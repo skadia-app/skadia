@@ -86,8 +86,8 @@ func TestDryRunRuleToolReturnsFirstMatchedBranchActions(t *testing.T) {
 		t.Fatalf("branch row = %#v, want activity %s branch 1", row, activityID)
 	}
 	encoded, _ := json.Marshal(row["actions"])
-	if !strings.Contains(string(encoded), "fallback") || strings.Contains(string(encoded), "cycling") {
-		t.Fatalf("actions = %s, want fallback branch only", encoded)
+	if !strings.Contains(string(encoded), "set_name") || strings.Contains(string(encoded), "params") || strings.Contains(string(encoded), "fallback") {
+		t.Fatalf("actions = %s, want only the chosen action name without parameters", encoded)
 	}
 }
 

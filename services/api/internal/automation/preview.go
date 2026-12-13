@@ -22,78 +22,60 @@ func PreviewRuleMatches(ctx context.Context, db *database.DB, userID string, rul
 	if strings.TrimSpace(userID) == "" {
 		return nil, fmt.Errorf("RLS context not initialized: userID is required")
 	}
-	actMaps := make(map[string]map[string]any, len(activityIDs))
-	tx, err := db.Pool.BeginTx(ctx, pgx.TxOptions{AccessMode: pgx.ReadOnly})
-	if err != nil {
-		return nil, err
+	if rule.TriggerEvent == "on_gear_usage_update" || rule.UserID != userID {
+		return nil, database.ErrNotFound
 	}
-	defer tx.Rollback(ctx)
-	if _, err := tx.Exec(ctx, "SELECT set_config('app.current_user_id', $1, true)", userID); err != nil {
-		return nil, fmt.Errorf("set local rls context: %w", err)
-	}
-	ownedIDs := make([]string, 0, len(activityIDs))
-	for _, activityID := range activityIDs {
-		owned, err := db.ActivityOwnedByTx(ctx, tx, activityID, userID)
-		if err != nil {
-			return nil, err
+	matches := []RulePreviewMatch{}
+	err := db.RulePreviewTx(ctx, userID, func(tx pgx.Tx) error {
+		if err := database.ValidateRuleTargets(ctx, tx, userID, rule); err != nil {
+			return err
 		}
-		if !owned {
-			continue
+		if len(activityIDs) > 500 {
+			activityIDs = activityIDs[:500]
 		}
-		ownedIDs = append(ownedIDs, activityID)
-		actMap, err := db.GetActivityAsMapTx(ctx, tx, activityID, userID)
-		if err != nil {
-			return nil, err
+		inputs := make(map[string]map[string]any, len(activityIDs))
+		var ids []string
+		for _, id := range activityIDs {
+			owned, err := db.ActivityOwnedByTx(ctx, tx, id, userID)
+			if err != nil {
+				return err
+			}
+			if !owned {
+				continue
+			}
+			input, err := db.GetActivityAsMapTx(ctx, tx, id, userID)
+			if err != nil {
+				return err
+			}
+			if input != nil {
+				inputs[id] = input
+				ids = append(ids, id)
+			}
 		}
-		if actMap != nil {
-			actMaps[activityID] = actMap
+		InjectTrackGeofenceResultsBatchTx(ctx, db, tx, ids, inputs, []model.AutomationRule{rule})
+		for _, id := range ids {
+			d := rules.Decide(rule, inputs[id], false)
+			if d.Status != "matched" {
+				continue
+			}
+			actions := make([]map[string]any, 0, len(d.Actions))
+			for i, a := range d.Actions {
+				actions = append(actions, map[string]any{"action": a.Action, "suppressed": d.Suppressed[i] != ""})
+			}
+			data, err := json.Marshal(actions)
+			if err != nil {
+				return err
+			}
+			matches = append(matches, RulePreviewMatch{ActivityID: id, BranchIndex: branchIndex(d), Actions: data})
 		}
-	}
-	InjectTrackGeofenceResultsBatchTx(ctx, db, tx, ownedIDs, actMaps, []model.AutomationRule{rule})
-	if err := tx.Commit(ctx); err != nil {
-		return nil, err
-	}
-
-	matches := make([]RulePreviewMatch, 0)
-	for _, activityID := range activityIDs {
-		actMap := actMaps[activityID]
-		if actMap == nil {
-			continue
-		}
-		matched, branchIndex, actions := previewRuleAgainstActivity(rule, actMap)
-		if !matched {
-			continue
-		}
-		matches = append(matches, RulePreviewMatch{
-			ActivityID:  activityID,
-			BranchIndex: branchIndex,
-			Actions:     actions,
-		})
-	}
-	return matches, nil
+		return nil
+	})
+	return matches, err
 }
 
-func previewRuleAgainstActivity(rule model.AutomationRule, actMap map[string]any) (bool, *int, json.RawMessage) {
-	if rule.HasBranches() {
-		branches := rules.ParseBranches(rule.Branches)
-		for i, br := range branches {
-			branchMatched := false
-			if br.Type == "else" {
-				if i > 0 {
-					branchMatched = true
-				}
-			} else if len(br.ConditionGroups) > 0 {
-				branchMatched = rules.EvaluateGroups(br.ConditionGroups, actMap)
-			}
-			if branchMatched {
-				idx := i
-				return true, &idx, br.Actions
-			}
-		}
-		return false, nil, nil
+func branchIndex(d rules.Decision) *int {
+	if d.BranchIndex < 0 {
+		return nil
 	}
-	if !EvaluateRule(rule, actMap) {
-		return false, nil, nil
-	}
-	return true, nil, rule.Actions
+	return &d.BranchIndex
 }
