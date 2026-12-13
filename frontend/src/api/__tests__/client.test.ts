@@ -5,6 +5,7 @@ import {
   apiDownload,
   clearETagCache,
   getCachedETag,
+  parseContentDisposition,
   storeETagForPath,
   triggerNativeDownload,
 } from '@/api/client'
@@ -322,6 +323,47 @@ describe('apiDownload', () => {
       status: 400,
     })
     expect(fetchSpy).not.toHaveBeenCalled()
+  })
+})
+
+describe('parseContentDisposition', () => {
+  it.each([
+    ['attachment; filename="skadia-export.zip"', 'skadia-export.zip'],
+    ['attachment; filename=plain.gpx', 'plain.gpx'],
+    ['Attachment; FileName="mixed-case.gpx"', 'mixed-case.gpx'],
+    ['inline; filename="O\'Brien.pdf"', "O'Brien.pdf"],
+    ['inline; filename="Copy; 2.pdf"', 'Copy; 2.pdf'],
+    ['inline; filename="a\\"b.pdf"', 'a"b.pdf'],
+    ['inline; filename="back\\\\slash.pdf"', 'back\\slash.pdf'],
+    ['inline; filename="100% synthetic.pdf"', '100% synthetic.pdf'],
+    ['inline; filename="a%20b.pdf"', 'a%20b.pdf'],
+    ["attachment; filename*=utf-8''Gr%C3%BC%C3%9Fe.pdf", 'Grüße.pdf'],
+    ["attachment; filename*=UTF-8'en'na%C3%AFve%20file.pdf", 'naïve file.pdf'],
+    ["attachment; filename*=iso-8859-1''caf%E9.pdf", 'café.pdf'],
+    ['attachment; filename="fallback.pdf"; filename*=utf-8\'\'Gr%C3%BC%C3%9Fe.pdf', 'Grüße.pdf'],
+    ['attachment; filename*=utf-8\'\'Gr%C3%BC%C3%9Fe.pdf; filename="fallback.pdf"', 'Grüße.pdf'],
+  ])('parses %s', (header, expected) => {
+    expect(parseContentDisposition(header)).toBe(expected)
+  })
+
+  it.each([
+    [
+      'broken percent-encoding',
+      'attachment; filename="fallback.pdf"; filename*=utf-8\'\'bad%ZZname.pdf',
+      'fallback.pdf',
+    ],
+    ['invalid UTF-8 bytes', 'attachment; filename="fallback.pdf"; filename*=utf-8\'\'bad%FFname.pdf', 'fallback.pdf'],
+    ['unknown charset', 'attachment; filename="fallback.pdf"; filename*=nope\'\'name.pdf', 'fallback.pdf'],
+    ['missing ext-value quotes', 'attachment; filename="fallback.pdf"; filename*=name.pdf', 'fallback.pdf'],
+  ])('falls back to filename for %s', (_label, header, expected) => {
+    expect(parseContentDisposition(header)).toBe(expected)
+  })
+
+  it('returns nothing without a usable file name', () => {
+    expect(parseContentDisposition(null)).toBeUndefined()
+    expect(parseContentDisposition('attachment')).toBeUndefined()
+    expect(parseContentDisposition('attachment; filename=""')).toBeUndefined()
+    expect(parseContentDisposition("attachment; filename*=utf-8''bad%ZZ")).toBeUndefined()
   })
 })
 
