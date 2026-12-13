@@ -68,11 +68,10 @@ jobs:
           build-mode: ${{ matrix.build-mode }}
           config-file: ./.github/codeql/codeql-config.yml
 
-      - name: Build Go modules for CodeQL
+      - name: Build Go module for CodeQL
         if: matrix.language == 'go'
         run: |
           (cd services/api && go build ./...)
-          (cd scripts/lift_fixture_promote && go build ./...)
 
       - name: Perform CodeQL analysis
         # github/codeql-action v4.39.5 — pinned by SHA.
