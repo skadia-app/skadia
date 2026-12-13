@@ -179,6 +179,9 @@ func summarizeApplyAutomationRuleRetroactively(ctx context.Context, deps *Deps, 
 	if err != nil || rule == nil {
 		return WriteSummary{}, fmt.Errorf("automation rule not found")
 	}
+	if !automation.CanApplyManually(*rule) {
+		return WriteSummary{}, fmt.Errorf("automation rule cannot be applied to activities")
+	}
 	return WriteSummary{
 		Text:   fmt.Sprintf("Apply rule '%s' retroactively to all activities", rule.Name),
 		Params: map[string]any{"rule": rule.Name},
@@ -193,6 +196,9 @@ func executeApplyAutomationRuleRetroactively(ctx context.Context, deps *WriteExe
 	rule, err := deps.DB.GetRule(ctx, args.RuleID, userID)
 	if err != nil || rule == nil {
 		return nil, fmt.Errorf("automation rule not found")
+	}
+	if !automation.CanApplyManually(*rule) {
+		return nil, fmt.Errorf("automation rule cannot be applied to activities")
 	}
 	activityIDs, err := deps.DB.ListActivityIDsForUser(ctx, userID)
 	if err != nil {
@@ -210,7 +216,7 @@ func executeApplyAutomationRuleRetroactively(ctx context.Context, deps *WriteExe
 		failed := false
 		errText := ""
 		for i, activityID := range activityIDs {
-			if err := automation.ApplyRulesToActivity(jobCtx, db, activityID, userID, []model.AutomationRule{ruleCopy}, ""); err != nil {
+			if err := automation.ApplyRulesToActivity(jobCtx, db, activityID, userID, []model.AutomationRule{ruleCopy}, automation.Manual); err != nil {
 				failed = true
 				if errText == "" {
 					errText = err.Error()

@@ -1776,7 +1776,7 @@ func (h *Handler) reprocessTags(ctx context.Context, activityID, userID string) 
 	if err != nil {
 		return fmt.Errorf("list rules: %w", err)
 	}
-	if err := h.ApplyRulesToActivity(ctx, activityID, userID, allRules, ""); err != nil {
+	if err := h.ApplyRulesToActivity(ctx, activityID, userID, allRules, "recompute"); err != nil {
 		if errors.Is(err, automation.ErrRulesEnginePaused) {
 			slog.Warn("reprocess tags skipped because rules engine is paused", "activity_id", activityID, "error", err)
 			return nil

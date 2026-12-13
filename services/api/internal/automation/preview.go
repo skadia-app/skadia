@@ -41,7 +41,7 @@ func PreviewRuleMatches(ctx context.Context, db *database.DB, userID string, rul
 			continue
 		}
 		ownedIDs = append(ownedIDs, activityID)
-		actMap, err := db.GetActivityAsMapTx(ctx, tx, activityID)
+		actMap, err := db.GetActivityAsMapTx(ctx, tx, activityID, userID)
 		if err != nil {
 			return nil, err
 		}
