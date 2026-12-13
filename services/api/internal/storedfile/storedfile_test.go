@@ -96,6 +96,34 @@ func TestClassifyDocument(t *testing.T) {
 	}
 }
 
+func TestDocumentContentType(t *testing.T) {
+	pdf := []byte("%PDF-1.7\n")
+	png := []byte("\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR")
+	html := []byte("<!DOCTYPE html><html></html>")
+	svg := []byte(`<svg xmlns="http://www.w3.org/2000/svg"></svg>`)
+	cases := []struct {
+		name     string
+		recorded string
+		data     []byte
+		want     string
+	}{
+		{"html recorded and bytes", "text/html", html, "application/octet-stream"},
+		{"svg recorded and bytes", "image/svg+xml", svg, "application/octet-stream"},
+		{"javascript without bytes", "text/javascript", nil, "application/octet-stream"},
+		{"html recorded over pdf bytes", "text/html", pdf, "application/pdf"},
+		{"html recorded over png bytes", "text/html", png, "image/png"},
+		{"pdf recorded and bytes", "application/pdf", pdf, "application/pdf"},
+		{"pdf recorded without bytes", "application/pdf", nil, "application/pdf"},
+		{"recorded type normalised", "Application/PDF; x=1", nil, "application/pdf"},
+		{"empty without bytes", "", nil, "application/octet-stream"},
+	}
+	for _, tc := range cases {
+		if got := DocumentContentType(tc.recorded, tc.data); got != tc.want {
+			t.Errorf("%s: DocumentContentType(%q) = %q, want %q", tc.name, tc.recorded, got, tc.want)
+		}
+	}
+}
+
 func TestContentDisposition(t *testing.T) {
 	cases := []struct {
 		name        string

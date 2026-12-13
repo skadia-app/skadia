@@ -274,6 +274,9 @@ func (e *Engine) importTable(
 		var localDeferred []deferredFK
 		var localCleared []string
 		prepared := e.prepareRow(spec, rawRow, rowIDMap, userID, insertCols, &localDeferred, &localCleared)
+		if spec.Name == "gear_documents" {
+			e.normalizeImportedGearDocumentType(ctx, userID, prepared)
+		}
 
 		if _, err := tx.Exec(ctx, "SAVEPOINT import_row"); err != nil {
 			return fmt.Errorf("importTable %s row %d: savepoint: %w", spec.Name, rowIndex, err)

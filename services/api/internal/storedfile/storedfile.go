@@ -100,6 +100,19 @@ func ClassifyDocument(declared string, data []byte) string {
 	return OctetStream
 }
 
+// DocumentContentType classifies a document whose type was recorded
+// elsewhere (for example in an imported archive) with ClassifyDocument and
+// returns the normalised type when the upload would accept it, otherwise
+// application/octet-stream. data holds the leading bytes of the file, or nil
+// when they are not available; then only the recorded type is checked.
+func DocumentContentType(recorded string, data []byte) string {
+	ct := normalize(ClassifyDocument(recorded, data))
+	if documentContentTypes[ct] {
+		return ct
+	}
+	return OctetStream
+}
+
 // ServePolicy returns the content type to send for a stored file and whether
 // it may be shown inline. Allowlisted types keep their (normalised) type and
 // are inline; every other type becomes application/octet-stream and is sent
