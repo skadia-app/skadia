@@ -3462,6 +3462,16 @@
       "uncertain": "Il risultato precedente è incerto perché l’ordine dei passaggi sul segmento non era definito.",
       "warning": "Le regole possono ora corrispondere a più attività. Si applicano anche alle attività precedenti non mostrate qui. La rimozione può eliminare anche i tag assegnati a mano."
     },
+    "delivery": {
+      "review": "Verifica invio",
+      "enable": "Autorizza invio",
+      "revoke": "Revoca autorizzazione",
+      "enabled": "Invio autorizzato",
+      "previewOnly": "Solo anteprima",
+      "hint": "Verifica messaggi e destinazioni. Per i webhook vedi solo l’indirizzo del server. L’autorizzazione permette l’invio ai prossimi cambi di utilizzo se la regola è attiva. Dopo una modifica, autorizza di nuovo l’invio.",
+      "checked": "Controllati {{scanned}} elementi su {{total}}. Corrispondenze trovate {{matches}}.",
+      "failed": "Impossibile modificare l’invio. Riapri l’anteprima per verificare la regola attuale."
+    },
     "reasons": {
       "invalid": "Controlla la regola.",
       "invalid_array": "Un elenco in questa regola ha un formato non valido.",

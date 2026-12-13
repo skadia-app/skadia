@@ -83,6 +83,12 @@ export interface DryRunSingleMatch {
 }
 
 export interface DryRunSingleResult {
+  target?: 'activity' | 'gear'
+  definition_digest?: string
+  definition?: AutomationRule
+  gear_matches?: { gear_id: string; branch_index: number | null; delivery_enabled: boolean }[]
+  scanned_gear?: number
+  total_gear?: number
   comparison?: RuleComparison
   matches: DryRunSingleMatch[]
   total_matches: number
@@ -105,6 +111,13 @@ export async function dryRunSingleRule(ruleId: string, compare = true, offset = 
   return apiClient<DryRunSingleResult>(`/automation-rules/${ruleId}/apply?${previewQuery(compare, offset)}`, {
     method: 'POST',
   })
+}
+
+export async function setGearDelivery(
+  ruleId: string,
+  body: { enabled: true; definition_digest: string } | { enabled: false },
+): Promise<{ delivery_enabled: boolean }> {
+  return apiClient(`/automation-rules/${ruleId}/gear-delivery`, { method: 'PUT', body })
 }
 
 export async function applySingleRule(ruleId: string): Promise<{ job_id: string }> {

@@ -3462,6 +3462,16 @@
       "uncertain": "Earlier result is uncertain because the order of segment efforts was undefined.",
       "warning": "Rules can now match more activities. Applying them includes older activities beyond this preview. A removal action can also remove manually assigned tags."
     },
+    "delivery": {
+      "review": "Review delivery",
+      "enable": "Enable delivery",
+      "revoke": "Revoke delivery",
+      "enabled": "Delivery approved",
+      "previewOnly": "Preview only",
+      "hint": "Check the messages and destinations. Only the server address is shown for webhooks. Approval allows future sends when gear usage changes and the rule is active. Editing the rule requires fresh approval.",
+      "checked": "Checked {{scanned}} of {{total}} items of gear. Matches found {{matches}}.",
+      "failed": "Delivery settings could not be changed. Reopen the preview to check the latest rule."
+    },
     "reasons": {
       "invalid": "Check the rule definition.",
       "invalid_array": "A list in this rule has an invalid format.",

@@ -446,6 +446,11 @@ function RuleCard({
                 ? t(TRIGGER_LABEL_KEYS[rule.trigger_event])
                 : t('ruleEditor.unlisted', { value: rule.trigger_event })}
             </span>
+            {gear && (
+              <span className="text-xs">
+                {t(rule.delivery_enabled ? 'automationRules.delivery.enabled' : 'automationRules.delivery.previewOnly')}
+              </span>
+            )}
             {rule.stop_on_match && (
               <span className="text-xs text-amber-500 tabular-nums">· {t('automationRules.card.stops')}</span>
             )}
@@ -489,14 +494,18 @@ function RuleCard({
               aria-label={t('automationRules.card.toggleActive', { name: ruleLabel })}
             />
 
-            {!gear && (
-              <button
-                onClick={onPreview}
-                className="text-xs px-2 py-1 rounded border border-neutral-300 dark:border-neutral-600 hover:text-accent-DEFAULT cursor-pointer"
-              >
-                {t(rule.is_active ? 'automationRules.card.backfill' : 'automationRules.comparison.simulate')}
-              </button>
-            )}
+            <button
+              onClick={onPreview}
+              className="text-xs px-2 py-1 rounded border border-neutral-300 dark:border-neutral-600 hover:text-accent-DEFAULT cursor-pointer"
+            >
+              {t(
+                gear
+                  ? 'automationRules.delivery.review'
+                  : rule.is_active
+                    ? 'automationRules.card.backfill'
+                    : 'automationRules.comparison.simulate',
+              )}
+            </button>
             {/* Delete button: disabled with tooltip for system rules, active for user rules */}
             <button
               onClick={rule.is_system ? undefined : onDelete}

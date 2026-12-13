@@ -5,7 +5,7 @@ import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import AutomationRulesPage from '../AutomationRulesPage'
 import { ApiError } from '@/api/client'
-import { applyRules, dryRunSingleRule, dryRunAllRules, updateRule } from '@/api/rules'
+import { applyRules, dryRunSingleRule, setGearDelivery, dryRunAllRules, updateRule } from '@/api/rules'
 import type { AutomationRule } from '@/api/types'
 import { ToastProvider, useToast } from '@/lib/toast'
 import { i18n } from '@/i18n/i18n'
@@ -69,6 +69,7 @@ vi.mock('@/api/rules', () => ({
   dryRunAllRules: vi.fn(),
   dryRunSingleRule: vi.fn(),
   applySingleRule: vi.fn(),
+  setGearDelivery: vi.fn(),
 }))
 
 vi.mock('@/api/tags', () => ({
@@ -510,6 +511,40 @@ describe('Saved rule previews', () => {
     expect(applyRules).not.toHaveBeenCalled()
     expect(screen.getByText(/manually assigned tags/)).toBeInTheDocument()
   })
+  it('presents the previewed delivery targets without revealing secrets or applying the gear rule', async () => {
+    const saved = rule({
+      name: 'Distance alert',
+      trigger_event: 'on_gear_usage_update',
+      conditions: [{ field: 'gear_total_distance_m', op: 'gt', value: 10000 }],
+      actions: [
+        { action: 'webhook', params: { url: 'https://example.org/secret-path?token=secret' } },
+        { action: 'notify', params: { template: 'Service due' } },
+      ],
+    })
+    rules.push({ ...saved, actions: [] })
+    const definition_digest = 'a'.repeat(64)
+    vi.mocked(dryRunSingleRule).mockResolvedValueOnce({
+      target: 'gear',
+      matches: [],
+      total_matches: 0,
+      truncated: false,
+      gear_matches: [],
+      scanned_gear: 0,
+      total_gear: 0,
+      definition: saved,
+      definition_digest,
+    })
+    vi.mocked(setGearDelivery).mockResolvedValueOnce({ delivery_enabled: true })
+    renderPage()
+    fireEvent.click(await screen.findByRole('button', { name: 'Review delivery' }))
+    expect(await screen.findByText('(https://example.org)', { exact: false })).toBeInTheDocument()
+    expect(screen.getByText(/Service due/)).toBeInTheDocument()
+    expect(screen.queryByText(/secret/)).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Apply now' })).toBeNull()
+    expect(setGearDelivery).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'Enable delivery' }))
+    await waitFor(() => expect(setGearDelivery).toHaveBeenCalledWith(saved.id, { enabled: true, definition_digest }))
+  })
 })
 
 describe('Saved rule safeguards', () => {
@@ -517,6 +552,30 @@ describe('Saved rule safeguards', () => {
     vi.clearAllMocks()
     rules.splice(baseRuleCount)
     await i18n.changeLanguage('en')
+  })
+  it('does not expose approval for a different rule returned by a stale gear preview', async () => {
+    const saved = rule({
+      name: 'Inspect gear',
+      trigger_event: 'on_gear_usage_update',
+      actions: [{ action: 'notify', params: { template: 'Measure' } }],
+    })
+    rules.push(saved)
+    vi.mocked(dryRunSingleRule).mockResolvedValueOnce({
+      target: 'gear',
+      matches: [],
+      total_matches: 0,
+      truncated: false,
+      gear_matches: [],
+      scanned_gear: 0,
+      total_gear: 0,
+      definition: { ...saved, id: 'different' },
+      definition_digest: 'a'.repeat(64),
+    })
+    renderPage()
+    fireEvent.click(await screen.findByRole('button', { name: 'Review delivery' }))
+    await screen.findByRole('dialog')
+    await waitFor(() => expect(screen.queryByText('Checking...')).toBeNull())
+    expect(screen.queryByRole('button', { name: 'Enable delivery' })).toBeNull()
   })
   it('uses the comparison page even if the match page is empty and never applies an inactive rule', async () => {
     const saved = rule({ id: 'paused', name: 'Paused', is_active: false })
