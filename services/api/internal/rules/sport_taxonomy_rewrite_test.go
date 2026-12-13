@@ -6,8 +6,36 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/sport"
 )
+
+func TestRewriteUpdateRuleSportTaxonomyRejectsIncomingMixedTupleAndLegacyList(t *testing.T) {
+	conditions := json.RawMessage(`[
+		{"field":"sport_type","op":"in","value":["running"]},
+		{"field":"sport_tuple","op":"in","value":[{"sport_type":"cycling"}]}
+	]`)
+	update := model.AutomationRuleUpdate{Conditions: &conditions}
+	err := RewriteSportTaxonomyUpdate(&update, "and")
+	if err == nil || !strings.Contains(err.Error(), "mixed sport_type in and sport_tuple in") {
+		t.Fatalf("error = %v, want mixed-shape rejection", err)
+	}
+}
+
+func TestRewriteUpdateRuleSportTaxonomyPreservesLegacySportTypeIn(t *testing.T) {
+	conditions := json.RawMessage(`[{"field":"sport_type","op":"in","value":["running","swimming"]}]`)
+	update := model.AutomationRuleUpdate{Conditions: &conditions}
+	if err := RewriteSportTaxonomyUpdate(&update, "and"); err != nil {
+		t.Fatalf("RewriteSportTaxonomyUpdate: %v", err)
+	}
+	var got []map[string]any
+	if err := json.Unmarshal(*update.Conditions, &got); err != nil {
+		t.Fatalf("unmarshal conditions: %v", err)
+	}
+	if got[0]["field"] != "sport_type" || got[0]["op"] != "in" {
+		t.Fatalf("legacy sport_type in was not preserved: %s", *update.Conditions)
+	}
+}
 
 func TestSportTaxonomyRewriteActions(t *testing.T) {
 	input := SportTaxonomyRuleJSON{
@@ -350,5 +378,19 @@ func assertRawJSONEqual(t *testing.T, got, want json.RawMessage, label string) {
 	}
 	if !reflect.DeepEqual(gotValue, wantValue) {
 		t.Fatalf("%s changed:\n got  %s\n want %s", label, got, want)
+	}
+}
+
+func TestSportTaxonomyRewriteRejectsMalformedActionSubtype(t *testing.T) {
+	for _, raw := range []string{"1", "null", "false", "[]", "{}"} {
+		actions := `[{"action":"set_sport_type","params":{"sport_type":"running","sub_type":` + raw + `}}]`
+		for _, input := range []SportTaxonomyRuleJSON{
+			{Actions: json.RawMessage(actions)},
+			{Branches: json.RawMessage(`[{"type":"if","actions":` + actions + `}]`)},
+		} {
+			if _, _, err := RewriteSportTaxonomyRuleJSON(input); err == nil || !strings.Contains(err.Error(), "sub_type") {
+				t.Errorf("sub_type %s: got %v, want rejection", raw, err)
+			}
+		}
 	}
 }
