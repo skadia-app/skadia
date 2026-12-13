@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"mime"
 	"net/http"
 	"strconv"
 	"strings"
@@ -19,6 +18,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/imageutil"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/shadowfs"
+	"github.com/skadia-app/skadia/services/api/internal/storedfile"
 )
 
 // routePhotoParent is the ParentType for route photo files.
@@ -333,16 +333,11 @@ func (h *Handler) streamRoutePhotoVariant(w http.ResponseWriter, r *http.Request
 	defer rc.Close()
 
 	contentType, fileName, sizeBytes := h.routePhotoFileMetadata(r.Context(), userID, fileID)
-	if contentType == "" {
-		contentType = "application/octet-stream"
-	}
 	if fileName == "" {
 		fileName = "route-photo"
 	}
+	storedfile.SetServeHeaders(w.Header(), contentType, fileName)
 	w.Header().Set("Cache-Control", "private, max-age=86400")
-	w.Header().Set("X-Content-Type-Options", "nosniff")
-	w.Header().Set("Content-Disposition", mime.FormatMediaType("inline", map[string]string{"filename": fileName}))
-	w.Header().Set("Content-Type", contentType)
 	if sizeBytes > 0 {
 		w.Header().Set("Content-Length", strconv.FormatInt(sizeBytes, 10))
 	}

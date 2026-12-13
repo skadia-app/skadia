@@ -38,6 +38,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/shadowfs"
+	"github.com/skadia-app/skadia/services/api/internal/storedfile"
 )
 
 func (h *Handler) ListGear(w http.ResponseWriter, r *http.Request) {
@@ -1289,20 +1290,6 @@ type docUploadConfig struct {
 	publishEvent bool
 }
 
-func classifyGearDocumentContentType(declared string, data []byte) string {
-	detected := http.DetectContentType(data)
-	if bytes.HasPrefix(bytes.TrimSpace(data), []byte("%PDF-")) {
-		return "application/pdf"
-	}
-	if strings.HasPrefix(detected, "image/") {
-		return detected
-	}
-	if declared != "" {
-		return declared
-	}
-	return detected
-}
-
 // processDocumentUpload implements the shared multipart upload pipeline used by
 // UploadGearDocument and UploadComponentDocument. It writes the HTTP response
 // directly and returns false on any error so callers can return immediately.
@@ -1327,18 +1314,8 @@ func (h *Handler) processDocumentUpload(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 
-	contentType := classifyGearDocumentContentType(header.Header.Get("Content-Type"), data)
-
-	allowed := map[string]bool{
-		"image/jpeg":      true,
-		"image/png":       true,
-		"image/webp":      true,
-		"image/gif":       true,
-		"image/tiff":      true,
-		"image/bmp":       true,
-		"application/pdf": true,
-	}
-	if !allowed[contentType] {
+	contentType := storedfile.ClassifyDocument(header.Header.Get("Content-Type"), data)
+	if !storedfile.IsDocumentContentType(contentType) {
 		httputil.WriteError(w, http.StatusBadRequest, "Invalid file type", "Allowed: JPEG, PNG, WebP, GIF, TIFF, BMP, PDF", r.URL.Path)
 		return
 	}
@@ -1869,10 +1846,6 @@ func (h *Handler) DownloadGearDocument(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	w.Header().Set("Content-Type", doc.ContentType)
-	w.Header().Set("Content-Disposition", fmt.Sprintf(`inline; filename="%s"`, doc.OriginalFilename))
-	w.Header().Set("Cache-Control", "private, max-age=86400")
-
 	// Serve from ShadowFS.
 	if h.ShadowFS != nil && doc.FileID != nil && *doc.FileID != "" {
 		rc, getErr := h.ShadowFS.Get(r.Context(), userID, *doc.FileID)
@@ -1882,6 +1855,8 @@ func (h *Handler) DownloadGearDocument(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		defer rc.Close()
+		storedfile.SetServeHeaders(w.Header(), doc.ContentType, doc.OriginalFilename)
+		w.Header().Set("Cache-Control", "private, max-age=86400")
 		io.Copy(w, rc) //nolint:errcheck
 		return
 	}
