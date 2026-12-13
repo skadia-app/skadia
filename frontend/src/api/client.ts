@@ -362,10 +362,60 @@ function apiErrorFromXhr(xhr: XMLHttpRequest): ApiError {
   return new ApiError(xhr.status, text)
 }
 
-/** Parse filename from Content-Disposition header. */
+// Reads the parameters of a Content-Disposition value; names are lower-cased,
+// `;` separates parameters only outside a quoted-string (RFC 6266 §4.1).
+function parseHeaderParams(header: string): Map<string, string> {
+  const params = new Map<string, string>()
+  let i = header.indexOf(';')
+  while (i >= 0 && i < header.length) {
+    i++
+    while (i < header.length && /[\s;]/.test(header[i])) i++
+    const nameStart = i
+    while (i < header.length && header[i] !== '=' && header[i] !== ';') i++
+    const name = header.slice(nameStart, i).trim().toLowerCase()
+    if (header[i] !== '=') continue
+    i++
+    while (i < header.length && /\s/.test(header[i])) i++
+    let value = ''
+    if (header[i] === '"') {
+      i++
+      while (i < header.length && header[i] !== '"') {
+        if (header[i] === '\\' && i + 1 < header.length) i++
+        value += header[i++]
+      }
+      i++
+      while (i < header.length && header[i] !== ';') i++
+    } else {
+      const valueStart = i
+      while (i < header.length && header[i] !== ';') i++
+      value = header.slice(valueStart, i).trim()
+    }
+    if (name && !params.has(name)) params.set(name, value)
+  }
+  return params
+}
+
+// RFC 5987 ext-value: charset'language'percent-encoded-bytes.
+function decodeExtValue(value: string): string | undefined {
+  const parts = /^([^']*)'[^']*'(.*)$/.exec(value)
+  if (!parts || !/^(?:[A-Za-z0-9!#$&+\-.^_`|~]|%[0-9A-Fa-f]{2})*$/.test(parts[2])) return undefined
+  try {
+    const bytes = Uint8Array.from(
+      parts[2].replace(/%([0-9A-Fa-f]{2})/g, (_, hex: string) => String.fromCharCode(Number.parseInt(hex, 16))),
+      c => c.charCodeAt(0),
+    )
+    return new TextDecoder(parts[1] || 'utf-8', { fatal: true }).decode(bytes) || undefined
+  } catch {
+    return undefined
+  }
+}
+
+/** Parse the file name from a Content-Disposition header (`filename*` before `filename`). */
 export function parseContentDisposition(header: string | null): string | undefined {
-  const match = (header ?? '').match(/filename[*]?=(?:UTF-8'')?["']?([^"';\r\n]+)["']?/i)
-  return match?.[1] ? decodeURIComponent(match[1]) : undefined
+  if (!header) return undefined
+  const params = parseHeaderParams(header)
+  const extended = params.get('filename*')
+  return (extended !== undefined ? decodeExtValue(extended) : undefined) || params.get('filename') || undefined
 }
 
 function resolveDownloadUrl(path: string): string {
