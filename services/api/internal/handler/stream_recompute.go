@@ -404,6 +404,20 @@ func (h *Handler) recomputeStreamDerived(ctx context.Context, activityID, userID
 		return res, nil
 	}
 
+	info, err := h.DB.GetActivityReprocessInfo(ctx, activityID)
+	if err != nil || info == nil || info.UserID != userID {
+		return res, err
+	}
+	if info.ImportPending || info.TotalsUnavailable {
+		return res, fmt.Errorf("stream recompute inputs pending")
+	}
+	pending := []string{"load"}
+	if act.HasGPS {
+		pending = append(pending, "ascents", "intervals", "stops", "segments", "laps")
+	}
+	if err := h.DB.SetRuleSourcesUnavailable(ctx, userID, activityID, true, pending...); err != nil {
+		return res, err
+	}
 	var errs []error
 	if act.HasGPS {
 		userSettings, err := h.DB.GetEnrichmentSettings(ctx, userID)
@@ -417,6 +431,8 @@ func (h *Handler) recomputeStreamDerived(ctx context.Context, activityID, userID
 		// Lifts are a check input, not a derived result: running them
 		// would re-evaluate the totals and could queue this recompute again.
 		streamSettings.EnableLiftDetection = false
+		streamSettings.PublishRuleSources = true
+		streamSettings.FailOnModuleError = true
 		streamSettings.SkipGearRefresh = true
 		streamSettings.ForceDisableOSMSnap = h.featureNotAvailableReasonWithContext(ctx, capabilities.KeyOSMLiftSnap) != ""
 		if err := enrichment.RunStreamEnrichment(ctx, h.DB, userID, activityID, streamSettings); err != nil {

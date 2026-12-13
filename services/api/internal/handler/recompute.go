@@ -697,6 +697,9 @@ dispatch:
 		if rerr := h.DB.UpdateSegmentEffortRanks(ctx, segID); rerr != nil {
 			slog.Warn("reprocess-all: deferred segment ranking failed", "segment_id", segID, "error", rerr)
 		}
+		if _, err := h.DB.RebuildTargetObservationsFromSegmentEfforts(ctx, segID, 1000); err != nil {
+			slog.Warn("reprocess-all: rebuild target observations failed", "segment_id", segID, "error", err)
+		}
 	})
 
 	slog.Info("reprocess-all: finished", "user_id", userID, "total", total, "processed", processed,
@@ -959,18 +962,76 @@ func (h *Handler) reprocessActivity(ctx context.Context, activityID, userID stri
 		return errReprocessPending
 	}
 
+	// A tags-only run consumes the stored snapshot. Re-parsing is still
+	// required for the identity checks above, but must not refresh weather,
+	// light, sessions, or any other unselected inputs.
+	doStage1 := doStreams || doMetrics || doSportType || doSensors || doDetails || doGeo
+	doGeoData := doSummits || doSettlements || doForests || doWater || doBorders || doSurfaces
+	doTotals := doMetrics || doSportType || ((doStreams || doSensors || doDetails) && mf == nil) || doSpeedSmooth
+	var pending []string
+	if doStage1 {
+		pending = append(pending, "stage1", "light")
+	}
+	if doTotals {
+		pending = append(pending, "totals")
+	}
+	if doSensors && mf == nil {
+		pending = append(pending, "sensors")
+	}
+	if doStops {
+		pending = append(pending, "stops")
+	}
+	if doAscents {
+		pending = append(pending, "ascents")
+	}
+	if doIntervals {
+		pending = append(pending, "intervals")
+	}
+	if doSummits {
+		pending = append(pending, "summits")
+	}
+	if doBorders {
+		pending = append(pending, "borders")
+	}
+	if doSurfaces {
+		pending = append(pending, "surfaces")
+	}
+	if doLifts {
+		pending = append(pending, "lift")
+	}
+	if doGeoData {
+		pending = append(pending, "geo")
+	}
+	if doSegments {
+		pending = append(pending, "segments", "laps")
+	}
+	if allScope {
+		pending = append(pending, "load", "weather")
+	}
+	if err := h.DB.SetRuleSourcesUnavailable(ctx, userID, activityID, true, pending...); err != nil {
+		return err
+	}
+	ready := func(sources ...string) error {
+		return h.DB.SetRuleSourcesUnavailable(ctx, userID, activityID, false, sources...)
+	}
+
 	// Do this before rewriting any other category. An explicit device-only
 	// run reports a protected association for review. A broader run keeps it
 	// in place and can still refresh the other data.
 	if d := data.RecordingDevice; scopeFlags.doDevices && d != nil && mf == nil {
 		// An unidentified exporter provides no evidence for a new assignment.
 		if !model.IsExportedRecorder(d.Type, d.ManufacturerID, d.ProductID) || data.SourceDevice != "" {
+			if err := h.DB.SetRuleSourcesUnavailable(ctx, userID, activityID, true, "recorder"); err != nil {
+				return err
+			}
 			d.UserID, d.SeenAt = userID, data.StartedAt
 			if err := h.DB.ReprocessRecordingDevice(ctx, activityID, *d, skipAnalyticsEvent); err != nil {
 				if devicesOnly || !errors.Is(err, database.ErrRecorderConfigured) {
 					return fmt.Errorf("reprocess recording device: %w", err)
 				}
 				slog.Warn("reprocess: kept configured recording device", "activity_id", activityID)
+			} else if err := ready("recorder"); err != nil {
+				return err
 			}
 		}
 	}
@@ -983,18 +1044,23 @@ func (h *Handler) reprocessActivity(ctx context.Context, activityID, userID stri
 	fromSidecar := mf != nil
 	if fromSidecar {
 		doStreams, doSensors, doDetails = false, false, false
-		existing, getErr := h.DB.GetActivity(ctx, activityID)
-		if getErr != nil {
-			slog.Warn("reprocess: read existing activity before sidecar title update failed", "id", activityID, "error", getErr)
-		}
-		enrichFields := manualSidecarEnrichmentFields(mf, existing)
-		if len(enrichFields) > 0 {
-			if eErr := h.DB.UpdateEnrichmentFields(ctx, activityID, enrichFields); eErr != nil {
-				slog.Error("reprocess: update title/description failed", "id", activityID, "error", eErr)
+		if doStage1 {
+			existing, getErr := h.DB.GetActivity(ctx, activityID)
+			if getErr != nil {
+				return getErr
+			}
+			if existing == nil || existing.UserID != userID {
+				return pgx.ErrNoRows
+			}
+			enrichFields := manualSidecarEnrichmentFields(mf, existing)
+			if len(enrichFields) > 0 {
+				if eErr := h.DB.UpdateEnrichmentFields(ctx, activityID, enrichFields); eErr != nil {
+					slog.Error("reprocess: update title/description failed", "id", activityID, "error", eErr)
+				}
 			}
 		}
-	}
 
+	}
 	// Sport columns are rewritten from the file only when the sport_type scope
 	// is requested and the user has not set the sport by hand.
 	skipSport := info.SportTypeIsManual || !doSportType
@@ -1057,11 +1123,7 @@ func (h *Handler) reprocessActivity(ctx context.Context, activityID, userID stri
 			}
 		}
 
-		// Heatmap rows are derived data, rebuilt best-effort; failures are
-		// logged and do not affect streams or track.
-		h.rebuildActivityHeatmap(ctx, userID, activityID, activitySport, activitySubType, data)
 	}
-
 	// 5. Delete + re-insert sensors.
 	if doSensors {
 		if err := h.DB.DeleteSensors(ctx, activityID); err != nil {
@@ -1071,18 +1133,25 @@ func (h *Handler) reprocessActivity(ctx context.Context, activityID, userID stri
 			return fmt.Errorf("insert sensors: %w", err)
 		}
 
+		sensorsOK := true
 		// Register Sensor Device FKs.
 		for _, sensor := range data.Sensors {
-			if sensor.DeviceUpsert != nil {
+			if sensor.DeviceUpsert == nil {
+				sensorsOK = false
+			} else {
 				sensor.DeviceUpsert.UserID = userID
 				sensor.DeviceUpsert.SeenAt = data.StartedAt
 				deviceID, err := h.DB.UpsertHWDevice(ctx, *sensor.DeviceUpsert)
 				if err != nil {
+					sensorsOK = false
 					slog.Error("recompute: upsert sensor device failed", "error", err)
 					continue
 				}
-				if deviceID != "" {
+				if deviceID == "" {
+					sensorsOK = false
+				} else {
 					if err := h.DB.SetSensorDeviceID(ctx, activityID, sensor, deviceID); err != nil {
+						sensorsOK = false
 						slog.Error("recompute: set sensor device id failed", "error", err)
 					}
 				}
@@ -1106,15 +1175,24 @@ func (h *Handler) reprocessActivity(ctx context.Context, activityID, userID stri
 				SeenAt:      data.StartedAt,
 			})
 			if err != nil {
+				sensorsOK = false
 				slog.Error("recompute: upsert developer app device failed", "error", err)
 				continue
 			}
-			if deviceID != "" {
-				_ = h.DB.SetDeveloperAppDeviceID(ctx, activityID, app.ApplicationID, deviceID)
+			if deviceID == "" {
+				sensorsOK = false
+			} else {
+				if err := h.DB.SetDeveloperAppDeviceID(ctx, activityID, app.ApplicationID, deviceID); err != nil {
+					sensorsOK = false
+				}
+			}
+		}
+		if sensorsOK {
+			if err := ready("sensors"); err != nil {
+				return err
 			}
 		}
 	}
-
 	// 5b. Delete + re-insert activity details (laps, splits, lengths, climb pro, events, sets, jumps, hr data, segment laps, time-in-zone).
 	if doDetails {
 		// Batch all 10 deletes in one round-trip (laps are deleted inside InsertLaps).
@@ -1228,18 +1306,23 @@ func (h *Handler) reprocessActivity(ctx context.Context, activityID, userID stri
 	// final sport, not the parsed reference tuple.
 	finalData := reprocessFinalActivityData(data, info, !skipSport, activitySport, activitySubType)
 
-	// Rewrite .meta companion with updated data + user-editable fields.
-	activity, actErr := h.DB.GetActivity(ctx, activityID)
-	if actErr != nil {
-		slog.Error("reprocess: get activity for meta failed", "id", activityID, "error", actErr)
+	reload := func() (*model.Activity, error) {
+		a, err := h.DB.GetActivity(ctx, activityID)
+		if err != nil {
+			return nil, err
+		}
+		if a == nil || a.UserID != userID {
+			return nil, pgx.ErrNoRows
+		}
+		return a, nil
 	}
 	if fromSidecar {
+		activity, err := reload()
+		if err != nil {
+			return err
+		}
 		keepStoredTotalsAbsentFromSidecar(finalData, activity)
 	}
-	if h.ShadowFS != nil && activity != nil && activity.FileID != nil && *activity.FileID != "" {
-		sidecar.WriteMetaCompanion(ctx, h.ShadowFS, h.DB, userID, activityID, *activity.FileID, finalData, activity)
-	}
-
 	// 7d. Geo data cleanup (summits, settlements, forests, water, lifts, track analysis, borders).
 	// Deletes are per-submodule so only selected data is cleared.
 	if doGeo {
@@ -1302,85 +1385,86 @@ func (h *Handler) reprocessActivity(ctx context.Context, activityID, userID stri
 		// between this DELETE and its own commit would leave the activity with
 		// zero enrichment rows. doSurfaces is intentionally NOT queued here.
 		if n > 0 {
-			gbr := h.DB.Pool.SendBatch(ctx, geoBatch)
-			for range n {
-				if _, err := gbr.Exec(); err != nil {
-					slog.Error("reprocess: batch delete geo data failed", "id", activityID, "error", err)
+			if err := h.DB.Pool.SendBatch(ctx, geoBatch).Close(); err != nil {
+				return fmt.Errorf("clear selected geo data: %w", err)
+			}
+		}
+	}
+	// Apply speed smoothing before calculations and rule evaluation. — opt-in only (not part of "all").
+	// Loads existing streams, applies a median filter to speed_ms, and writes
+	// the smoothed values back. Does not re-parse the original file.
+	if doSpeedSmooth {
+		w := smoothWindow
+		if w <= 0 {
+			w = activityutil.DefaultSpeedSmoothingWindow
+		}
+		streamPts, sErr := h.DB.GetStreamPoints(ctx, activityID)
+		if sErr != nil {
+			return sErr
+		} else if len(streamPts) >= 3 {
+			streamPts = activityutil.SmoothSpeed(streamPts, w)
+			if err := h.DB.UpdateStreamSpeeds(ctx, activityID, streamPts); err != nil {
+				return err
+			} else {
+				slog.Info("reprocess: speed smoothing applied", "activity_id", activityID, "window", smoothWindow)
+				// The stored speed is a check input; the decisions must
+				// match the rewritten stream.
+				if _, err := h.DB.ApplyActivityTotals(ctx, activityID, database.TotalsOptions{ExistingOnly: true, Bulk: skipAnalyticsEvent}); err != nil {
+					return err
 				}
 			}
-			gbr.Close()
 		}
 	}
 
-	// 8. Stage 1 Enrichment (synchronous, ~50ms).
-	// Skip for speed_smooth-only recompute: RunStage1 writes fields["tags"] from the
-	// freshly re-parsed file, which overwrites activities.tags and erases every tag
-	// accumulated after the original import (manual, auto-enrichment, automation-rules).
-	// Speed smoothing only touches stream speeds — it has no business rewriting tags.
-	//
-	// Stage 1 trigger rule: scopes that either re-parse the file (streams, sensors,
-	// details, metrics, sport_type) or that rewrite activity metadata (tags, geo)
-	// DO set doStage1, because Stage 1 recomputes start_city, is_commute, and base
-	// tags from the fresh data. The following scopes deliberately do NOT
-	// trigger Stage 1:
-	//   - doSegments:    operates on streams + pre-existing metadata; no dependency
-	//                    on start_city / is_commute.
-	//   - doBestEfforts: pure stream computation; no metadata dependency.
-	//   - doRunningForm: pure stream computation; no metadata dependency.
-	//   - doSpeedSmooth: rewrites stream speed values only; explicitly must not
-	//                    re-run Stage 1 to preserve user tags (see above).
-	// If any of those scopes ever grows a dependency on Stage-1 output
-	// (start_city, is_commute, base tags, etc.), add it to the
-	// expression below.
-	doStage1 := scopeFlags.doStage1
-
-	// geoViaStage1: when true, RunStage1 handles all geo modules (allScope path).
-	// When false, geo is handled here per-submodule after RunStage1 (skipGeo=true).
-	// This allows selective geo reprocess (e.g. only surfaces) without running all modules.
-	geoViaStage1 := allScope
-	if data.HasGPS && data.StartLat != 0 && doStage1 {
-		var gr routing.GraphReader
-		if h.GraphManager != nil {
-			gr = h.GraphManager.Reader()
+	if doStage1 {
+		if err := enrichment.RunImportStage1(ctx, h.DB, userID, activityID, finalData, h.Stage1Deps); err != nil {
+			slog.Warn("reprocess scalar enrichment", "activity_id", activityID, "error", err)
+		} else if err := ready("stage1", "light"); err != nil {
+			return err
 		}
-		forceDisableOSMSnap := h.featureNotAvailableReasonWithContext(ctx, capabilities.KeyOSMLiftSnap) != ""
-		stage1RunsStream := geoViaStage1 && !forceDisableOSMSnap
-		enrichment.RunStage1(ctx, h.DB, userID, activityID, finalData, false, !stage1RunsStream, gr, !geoViaStage1, h.Stage1Deps)
-		if geoViaStage1 && forceDisableOSMSnap {
-			streamSettings := enrichment.AllStreamEnabled()
-			if userSettings, err := h.DB.GetEnrichmentSettings(ctx, userID); err == nil && userSettings != nil {
-				streamSettings = enrichment.StreamSettingsFromModel(userSettings)
+	}
+	if doTotals {
+		if _, err := h.DB.ApplyActivityTotals(ctx, activityID, database.TotalsOptions{ExistingOnly: true, Bulk: skipAnalyticsEvent}); err != nil {
+			return err
+		}
+		if err := ready("totals"); err != nil {
+			return err
+		}
+	}
+	var gr routing.GraphReader
+	if h.GraphManager != nil {
+		gr = h.GraphManager.Reader()
+	}
+	if doStreamEnrichment && data.HasGPS {
+		stream := enrichment.StreamEnrichmentSettings{EnableStopDetection: doStops, EnableAscentDetection: doAscents, EnableIntervalDetection: doIntervals, EnableLiftDetection: doLifts}
+		if allScope {
+			settings, err := h.DB.GetEnrichmentSettings(ctx, userID)
+			if err != nil {
+				return err
 			}
-			streamSettings.ForceDisableOSMSnap = true
-			if err := enrichment.RunStreamEnrichment(ctx, h.DB, userID, activityID, streamSettings); err != nil {
-				slog.Warn("reprocess: stream enrichment failed (non-fatal)", "id", activityID, "error", err)
-			}
+			stream = enrichment.StreamSettingsFromModel(settings)
+		}
+		stream.ForceDisableOSMSnap = h.featureNotAvailableReasonWithContext(ctx, capabilities.KeyOSMLiftSnap) != ""
+		stream.FailOnModuleError = true
+		stream.PublishRuleSources = true
+		stream.Bulk = skipAnalyticsEvent
+		if err := enrichment.RunStreamEnrichment(ctx, h.DB, userID, activityID, stream); err != nil {
+			slog.Warn("reprocess stream enrichment failed", "activity_id", activityID, "error", err)
 		}
 	}
-
-	// Scoped stream enrichment: stops, ascents, and intervals are derived from
-	// activity_streams and are not geo modules. allScope delegates to RunStage1.
-	if !allScope && doStreamEnrichment && data.HasGPS {
-		streamSettings := enrichment.StreamEnrichmentSettings{
-			EnableStopDetection:     doStops,
-			EnableAscentDetection:   doAscents,
-			EnableIntervalDetection: doIntervals,
-			EnableLiftDetection:     doLifts,
-			ForceDisableOSMSnap:     h.featureNotAvailableReasonWithContext(ctx, capabilities.KeyOSMLiftSnap) != "",
-		}
-		if err := enrichment.RunStreamEnrichment(ctx, h.DB, userID, activityID, streamSettings); err != nil {
-			slog.Warn("reprocess: stream enrichment failed (non-fatal)", "id", activityID, "error", err)
+	if doGeoData {
+		if err := enrichment.RefreshImportLocations(ctx, h.DB, userID, activityID, finalData, h.Stage1Deps); err != nil {
+			slog.Warn("reprocess location failed", "activity_id", activityID, "error", err)
+		} else if err := ready("geo"); err != nil {
+			return err
 		}
 	}
-
-	// Per-submodule geo enrichment: runs when geo is requested but not as part of allScope.
-	// allScope delegates geo to RunStage1 (above); scoped reprocess runs only selected modules.
-	if doGeo && !geoViaStage1 && data.HasGPS {
-		var gr routing.GraphReader
-		if h.GraphManager != nil {
-			gr = h.GraphManager.Reader()
+	if doGeoData && data.HasGPS && allScope {
+		if err := enrichment.RunImportGeo(ctx, h.DB, userID, activityID, activitySport, finalData.IsVirtual, gr); err != nil {
+			slog.Warn("reprocess geo enrichment failed", "activity_id", activityID, "error", err)
 		}
-
+	}
+	if doGeoData && data.HasGPS && !allScope {
 		// Build GeoEnrichmentSettings from selected submodule flags.
 		// User-configured radius is preserved by loading enrichment settings.
 		geoSettings := enrichment.GeoEnrichmentSettings{
@@ -1392,10 +1476,14 @@ func (h *Handler) reprocessActivity(ctx context.Context, activityID, userID stri
 			EnableSurfaceDetection:    doSurfaces,
 			SummitDetectionRadiusM:    80.0, // default; overridden below if user settings exist
 		}
-		if userSettings, err := h.DB.GetEnrichmentSettings(ctx, userID); err == nil && userSettings != nil {
-			geoSettings.SummitDetectionRadiusM = userSettings.SummitDetectionRadiusM
+		userSettings, err := h.DB.GetEnrichmentSettings(ctx, userID)
+		if err != nil {
+			return err
 		}
-
+		geoSettings.SummitDetectionRadiusM = userSettings.SummitDetectionRadiusM
+		if !finalData.IsVirtual {
+			geoSettings.RuleUserID = userID
+		}
 		if err := enrichment.RunGeoEnrichment(ctx, h.DB, activityID, geoSettings); err != nil {
 			slog.Warn("reprocess: per-submodule geo enrichment failed (non-fatal)", "id", activityID, "error", err)
 		}
@@ -1405,7 +1493,10 @@ func (h *Handler) reprocessActivity(ctx context.Context, activityID, userID stri
 		if doSurfaces && enrichment.ShouldEnrichSurfacesData(finalData) {
 			var surfStream []enrichment.EnrichmentStreamPoint
 			if gr != nil {
-				surfStream, _ = enrichment.GetEnrichmentStream(ctx, h.DB, activityID)
+				surfStream, err = enrichment.GetEnrichmentStream(ctx, h.DB, activityID)
+				if err != nil {
+					return err
+				}
 			}
 			// Load user settings for track analysis config. The "surfaces" submodule
 			// in the merged surfaces+scales toggle UX is a single user-visible
@@ -1414,15 +1505,13 @@ func (h *Handler) reprocessActivity(ctx context.Context, activityID, userID stri
 			// produce a partial recompute that omits sac/mtb/vf scales even though
 			// the user has no UI to set scales independently anymore. Mirrors the
 			// re_enrich.go path for the same reason.
-			surfSettings, _ := h.DB.GetEnrichmentSettings(ctx, userID)
-			if surfSettings == nil {
-				// Surface settings only; not a full settings value.
-				surfSettings = &model.EnrichmentSettings{}
-			}
+			surfSettings := userSettings
 			surfSettings.EnableSurfaceDetection = true
 			surfSettings.EnableDifficultyScales = true
 			if err := enrichment.EnrichTrackAnalysis(ctx, h.DB, activityID, surfSettings, gr, surfStream); err != nil {
 				slog.Warn("reprocess: surfaces enrichment failed (non-fatal)", "id", activityID, "error", err)
+			} else if err := ready("surfaces"); err != nil {
+				return err
 			}
 		}
 
@@ -1446,87 +1535,54 @@ func (h *Handler) reprocessActivity(ctx context.Context, activityID, userID stri
 		}
 	}
 
-	// 8b. Apply automation rules (all activities — not just GPS, since Frost/Nacht/etc. apply to indoor too).
-	// On full recompute: always run. On tags-only: run if !allScope.
-	if allScope || (doTags && !allScope) {
+	if allScope {
+		if err := enrichment.RefreshImportWeather(ctx, h.DB, userID, activityID, finalData, h.Stage1Deps); err != nil {
+			slog.Warn("reprocess weather failed", "activity_id", activityID, "error", err)
+		} else if err := ready("weather"); err != nil {
+			return err
+		}
+		if _, err := h.recomputeActivityTSS(ctx, userID, activityID); err != nil {
+			slog.Warn("reprocess training load failed", "activity_id", activityID, "error", err)
+		}
+	}
+	activity, err := reload()
+	if err != nil {
+		return err
+	}
+	if doSegments {
+		matchCtx, cancel := context.WithTimeout(ctx, 120*time.Second)
+		sportType, subType := segmentMatchSportTupleForReprocess(nil, activity)
+		segmentErr := matchActivitySegments(matchCtx, h.DB, activityID, userID, sportType, subType, activity.GearID, activity.StartedAt, segColl)
+		lapErr := DetectAndStoreLaps(matchCtx, h.DB, activityID, userID)
+		cancel()
+		if err := errors.Join(segmentErr, lapErr); err != nil {
+			slog.Warn("reprocess matching failed", "activity_id", activityID, "error", err)
+		}
+	}
+	if doTags {
 		if err := h.reprocessTags(ctx, activityID, userID); err != nil {
-			slog.Error("reprocess: tags update failed", "id", activityID, "error", err)
+			return fmt.Errorf("recompute rules: %w", err)
+		}
+		activity, err = reload()
+		if err != nil {
+			return err
 		}
 	}
-
-	// 8c. Segment-Efforts + Detected Laps recompute (only when segments scope is selected).
-	if data.HasGPS && doSegments {
-		// Collect affected segment IDs before matching; activity matching
-		// supersedes existing active efforts instead of deleting history.
-		affectedSegIDs, _ := h.DB.GetAffectedSegmentIDs(ctx, activityID)
-
-		// Re-run segment matching synchronously (includes lap detection).
-		var gearIDPtr *string
-		activityStartedAt := data.StartedAt
-		activity, aErr := h.DB.GetActivity(ctx, activityID)
-		if aErr == nil && activity != nil {
-			if activity.GearID != nil {
-				gearIDPtr = activity.GearID
-			}
-			activityStartedAt = activity.StartedAt
-		}
-		matchSportType, matchSubType := segmentMatchSportTupleForReprocess(data, activity)
-		MatchActivitySegments(ctx, h.DB, activityID, userID, matchSportType, matchSubType, gearIDPtr, activityStartedAt)
-
-		// Lap detection on the effective GPS stream (replace semantics).
-		if err := DetectAndStoreLaps(ctx, h.DB, activityID, userID); err != nil {
-			slog.Error("reprocess: detect laps failed", "id", activityID, "error", err)
-		}
-
-		// Segment rank updates: either defer into the collector (bulk recompute)
-		// or update immediately (single-activity recompute).
-		if segColl != nil {
-			// Deferred: add all previously-affected IDs to the collector.
-			// Newly-matched segment IDs are handled by MatchActivitySegments
-			// which calls UpdateSegmentEffortRanks directly; here we ensure
-			// segments that *lost* efforts also get re-ranked.
-			for _, segID := range affectedSegIDs {
-				segColl.add(segID)
-			}
-		} else {
-			for _, segID := range affectedSegIDs {
-				if err := h.DB.UpdateSegmentEffortRanks(ctx, segID); err != nil {
-					slog.Warn("reprocess: update segment ranks failed", "segment_id", segID, "error", err)
-				}
-			}
+	activitySport, activitySubType = segmentMatchSportTupleForReprocess(nil, activity)
+	finalData.SportType, finalData.SubType = activitySport, activitySubType
+	finalData.IsIndoor, finalData.IsElectric, finalData.IsVirtual, finalData.IsCommute = activity.IsIndoor, activity.IsElectric, activity.IsVirtual, activity.IsCommute
+	if doStreams || doTags || doSportType {
+		if err := h.DB.RebuildRuleActivityHeatmap(ctx, activity); err != nil {
+			return fmt.Errorf("rebuild activity heatmap: %w", err)
 		}
 	}
-
+	if h.ShadowFS != nil && activity.FileID != nil && *activity.FileID != "" {
+		sidecar.WriteMetaCompanion(ctx, h.ShadowFS, h.DB, userID, activityID, *activity.FileID, finalData, activity)
+	}
 	// 8d+8e. Shared stream load for Best Efforts and Running Form.
 	// Both blocks need stream points — load once to avoid a redundant DB round-trip.
 	if (doBestEfforts && h.BestEfforts != nil) || doRunningForm {
 		_ = h.recomputeBestEffortsAndRunningForm(ctx, activityID, activitySport, doBestEfforts, doRunningForm)
-	}
-
-	// 8f. Speed smoothing — opt-in only (not part of "all").
-	// Loads existing streams, applies a median filter to speed_ms, and writes
-	// the smoothed values back. Does not re-parse the original file.
-	if doSpeedSmooth {
-		w := smoothWindow
-		if w <= 0 {
-			w = activityutil.DefaultSpeedSmoothingWindow
-		}
-		streamPts, sErr := h.DB.GetStreamPoints(ctx, activityID)
-		if sErr != nil {
-			slog.Error("reprocess: load streams for speed smoothing failed", "id", activityID, "error", sErr)
-		} else if len(streamPts) >= 3 {
-			streamPts = activityutil.SmoothSpeed(streamPts, w)
-			if err := h.DB.UpdateStreamSpeeds(ctx, activityID, streamPts); err != nil {
-				slog.Error("reprocess: update smoothed speeds failed", "id", activityID, "error", err)
-			} else {
-				slog.Info("reprocess: speed smoothing applied", "activity_id", activityID, "window", smoothWindow)
-				// The stored speed is a check input; the decisions must
-				// match the rewritten stream.
-				if _, err := h.DB.ApplyActivityTotals(ctx, activityID, database.TotalsOptions{ExistingOnly: true, Bulk: skipAnalyticsEvent}); err != nil {
-					slog.Warn("reprocess: apply totals after speed smoothing failed (non-fatal)", "id", activityID, "error", err)
-				}
-			}
-		}
 	}
 
 	if doStage1 || doMetrics || doSportType || doDetails || doStreams || doSensors || doTags || doGeo {
@@ -1543,7 +1599,7 @@ func (h *Handler) reprocessActivity(ctx context.Context, activityID, userID stri
 			ActivityID: activityID,
 			UserID:     userID,
 			SportType:  activitySport,
-			HasGPS:     data.HasGPS,
+			HasGPS:     activity.HasGPS,
 		}
 		if err := h.ActivityUploadedPublisher.PublishActivityUploaded(evt); err != nil {
 			slog.Error("reprocess: event publish failed", "id", activityID, "error", err)
@@ -1858,6 +1914,11 @@ func (h *Handler) recomputeBestEffortsAndRunningForm(
 	needBestEfforts := doBestEfforts && h.BestEfforts != nil
 	cat := sport.CategoryForSport(sportType)
 	needRunningForm := doRunningForm && cat.Key == "run" && sportType == "running"
+	if doRunningForm && !needRunningForm {
+		if err := h.DB.UpdateRunningForm(ctx, activityID, nil, nil, nil, nil, nil, nil); err != nil {
+			return err
+		}
+	}
 	if !needBestEfforts && !needRunningForm {
 		return nil
 	}

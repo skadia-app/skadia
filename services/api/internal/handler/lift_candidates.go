@@ -20,30 +20,39 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 )
 
-// reapplyRulesAfterLiftChange re-fires the rules engine with the narrow
-// trigger 'on_enrichment_complete' so the lift_detected SystemRule (and any
-// user rule that depends on has_lift / lift_count and chose that trigger)
-// re-evaluates against the new lift_count. Phase 4b.B.4.
-//
-// We intentionally do NOT pass "" (= match every trigger) — that would also
-// re-fire Frost/Nacht/Rundtour with retraction semantics and could strip
-// those tags as a side-effect of confirming a single lift candidate.
-//
-// It is a re-evaluation of an existing, possibly old activity, not a fresh
-// enrichment: webhooks fire as before, a run_task action starts no run
-// (automation.ReapplyRulesToActivity). The activity's governed totals are
-// re-checked before the rules fire.
-//
-// Errors are logged-and-swallowed because the user-facing 204 response is
-// already correct (the DB write succeeded); the rules re-fire is a
-// best-effort secondary effect.
+// A lift correction is a maintenance run. Only enrichment rules can
+// change data, and a failed totals recheck must not trigger retraction.
 func (h *Handler) reapplyRulesAfterLiftChange(r *http.Request, activityID, userID string) {
-	// Lifts are check inputs of the governed totals. The lift change queued a
-	// durable re-check in its transaction; re-check here as well so the
-	// rules below read the re-checked distance.
-	if _, err := h.DB.ApplyActivityTotals(r.Context(), activityID, database.TotalsOptions{}); err != nil {
-		slog.Warn("lift candidate change: re-check totals failed",
-			"activity_id", activityID, "error", err)
+	ctx := r.Context()
+	release, err := h.DB.AcquireActivityPostProcessLock(ctx, activityID)
+	if err != nil {
+		slog.Warn("lift correction lock failed", "activity_id", activityID, "error", err)
+		return
+	}
+	defer release()
+	info, err := h.DB.GetActivityReprocessInfo(ctx, activityID)
+	if err != nil || info == nil || info.UserID != userID || info.ImportPending {
+		slog.Warn("lift correction inputs unavailable", "activity_id", activityID, "error", err)
+		return
+	}
+	if err := h.DB.SetRuleSourcesUnavailable(ctx, userID, activityID, true, "totals"); err != nil {
+		slog.Warn("lift correction mark totals failed", "activity_id", activityID, "error", err)
+		return
+	}
+	change, err := h.DB.ApplyActivityTotals(ctx, activityID, database.TotalsOptions{})
+	if err != nil {
+		slog.Warn("lift correction recheck totals failed", "activity_id", activityID, "error", err)
+	} else {
+		if change.EffectiveChanged {
+			if err := h.DB.SetRuleSourcesUnavailable(ctx, userID, activityID, true, "load"); err != nil {
+				slog.Warn("lift correction mark load failed", "activity_id", activityID, "error", err)
+				return
+			}
+		}
+		if err := h.DB.SetRuleSourcesUnavailable(ctx, userID, activityID, false, "totals"); err != nil {
+			slog.Warn("lift correction publish totals failed", "activity_id", activityID, "error", err)
+			return
+		}
 	}
 	allRules, listErr := h.DB.ListRules(r.Context(), userID)
 	if listErr != nil {
@@ -53,7 +62,7 @@ func (h *Handler) reapplyRulesAfterLiftChange(r *http.Request, activityID, userI
 	}
 	if rulesErr := automation.ReapplyRulesToActivity(
 		r.Context(), h.DB, activityID, userID, allRules,
-		"on_enrichment_complete",
+		automation.Enriched,
 	); rulesErr != nil {
 		if errors.Is(rulesErr, automation.ErrRulesEnginePaused) {
 			slog.Warn("lift confirm/reject: rules skipped — engine paused",
