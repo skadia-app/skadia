@@ -627,3 +627,42 @@ func TestReprocessValueTotals_ConcurrentStreamWriters(t *testing.T) {
 		t.Errorf("distance %s, decision %s applied %s, want auto with its applied value", rvtF(c.DistanceM), rvtStr(d.Origin), rvtF(d.Applied))
 	}
 }
+
+func TestReprocessPartialRuleSources(t *testing.T) {
+	e := newRVTEnv(t)
+	id, _ := e.activity(rvtFIT(t, 4000))
+	e.exec("UPDATE activities SET trimp=123, rule_unavailable_sources=ARRAY['ascents','stops','intervals'] WHERE id=$1", id)
+	e.reprocess(id, "metrics", "ascents")
+	var preserved bool
+	if err := e.pool.QueryRow(e.ctx, `
+        SELECT trimp=123 AND NOT 'ascents'=ANY(rule_unavailable_sources)
+            AND rule_unavailable_sources @> ARRAY['stops','intervals']
+        FROM activities WHERE id=$1`, id).Scan(&preserved); err != nil || !preserved {
+		t.Fatalf("partial run changed unrelated sources or failed to publish ascents: %v", err)
+	}
+}
+
+func TestWeatherBackfillRechecksEligibility(t *testing.T) {
+	e := newRVTEnv(t)
+	id, _ := e.activity(rvtFIT(t, 4000))
+	e.exec(`UPDATE activities SET has_gps=true, start_location=ST_SetSRID(ST_MakePoint(12,40),4326) WHERE id=$1`, id)
+	ids, err := e.h.DB.WeatherBackfillIDs(e.ctx, e.userID)
+	if err != nil || len(ids) != 1 || ids[0] != id {
+		t.Fatalf("candidates %v: %v", ids, err)
+	}
+	e.exec("UPDATE activities SET import_pending_hash='pending' WHERE id=$1", id)
+	if err := e.h.backfillActivity(e.ctx, e.userID, id, nil); !errors.Is(err, errReprocessPending) {
+		t.Fatalf("pending import should skip enrichment backfill, got %v", err)
+	}
+	if in, err := e.h.DB.WeatherBackfillInput(e.ctx, e.userID, id); err != nil || in != nil {
+		t.Fatalf("candidate is pending: %v, %v", in, err)
+	}
+	e.exec("UPDATE activities SET import_pending_hash=NULL, start_location=ST_SetSRID(ST_MakePoint(10,20),4326) WHERE id=$1", id)
+	if in, err := e.h.DB.WeatherBackfillInput(e.ctx, e.userID, id); err != nil || in == nil || in.StartLat != 20 || in.StartLng != 10 {
+		t.Fatalf("new coordinates not loaded: %v, %v", in, err)
+	}
+	e.exec("UPDATE activities SET is_virtual=true WHERE id=$1", id)
+	if in, err := e.h.DB.WeatherBackfillInput(e.ctx, e.userID, id); err != nil || in != nil {
+		t.Fatalf("candidate is now virtual: %v, %v", in, err)
+	}
+}
