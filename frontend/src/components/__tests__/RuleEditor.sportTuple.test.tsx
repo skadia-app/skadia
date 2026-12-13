@@ -150,13 +150,13 @@ describe('RuleEditor sport tuple controls', () => {
   })
 
   it('does not use raw RuleEditor labels as translation fallbacks for known controls', () => {
-    const source = readFileSync(resolve(process.cwd(), 'src/components/RuleEditor.tsx'), 'utf8')
+    const source = readFileSync(resolve(process.cwd(), 'src/components/rule-editor/catalog.ts'), 'utf8')
 
     expect(source).not.toMatch(/defaultValue:\s*(category|field|option)\.label/)
   })
 
   it('does not fall back to raw backend segment preview codes', async () => {
-    const source = readFileSync(resolve(process.cwd(), 'src/components/RuleEditor.tsx'), 'utf8')
+    const source = readFileSync(resolve(process.cwd(), 'src/components/rule-editor/Conditions.tsx'), 'utf8')
 
     expect(source).not.toMatch(/ruleEditor\.segmentPreview\.[^`]+`,\s*\{\s*defaultValue:/)
     for (const locale of ['de', 'en', 'fr', 'it', 'es']) {
