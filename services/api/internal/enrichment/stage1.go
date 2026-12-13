@@ -1053,3 +1053,94 @@ func abs64(v int64) int64 {
 	}
 	return v
 }
+
+// RefreshImportWeather uses the committed stream and replaces weather and tags
+// exactly once, including successful empty and non-applicable results.
+func RefreshImportWeather(parent context.Context, db *database.DB, userID, activityID string, data *model.ActivityData, deps *Stage1Deps) error {
+	return refreshWeather(parent, db, userID, activityID, data, deps, false)
+}
+
+// RefreshBackfillWeather also accepts a non-GPS activity with a verified
+// location tag. Such activities get one reading at the start time.
+func RefreshBackfillWeather(parent context.Context, db *database.DB, userID, activityID string, data *model.ActivityData, deps *Stage1Deps) error {
+	return refreshWeather(parent, db, userID, activityID, data, deps, true)
+}
+
+func refreshWeather(parent context.Context, db *database.DB, userID, activityID string, data *model.ActivityData, deps *Stage1Deps, allowLocationTag bool) error {
+	ctx, cancel := context.WithTimeout(parent, 30*time.Second)
+	defer cancel()
+	if (!data.HasGPS && !allowLocationTag) || !usableLocation(data) {
+		return db.ReplaceActivityWeather(ctx, userID, activityID, nil, false)
+	}
+	settings, err := db.GetEnrichmentSettings(ctx, userID)
+	if err != nil {
+		return err
+	}
+	if !settings.EnableWeatherEnrichment {
+		return errors.New("weather enrichment disabled")
+	}
+	prefs, err := db.GetWeatherPrefs(ctx, userID)
+	if err != nil {
+		return err
+	}
+	var reqs []WeatherRequest
+	if data.HasGPS {
+		reqs, err = trackWeatherRequests(ctx, db, activityID, data, prefs)
+		if err != nil {
+			return err
+		}
+	} else {
+		reqs = []WeatherRequest{{ReadingType: "single", Lat: data.StartLat, Lng: data.StartLng, At: data.StartedAt}}
+	}
+	weather, _ := resolveStage1Deps(deps)
+	readings, err := weather.FetchReadings(ctx, reqs)
+	if err != nil {
+		return err
+	}
+	return db.ReplaceActivityWeather(ctx, userID, activityID, readings, prefs.AutoTags)
+}
+
+func trackWeatherRequests(ctx context.Context, db *database.DB, activityID string, data *model.ActivityData, prefs model.WeatherPrefs) ([]WeatherRequest, error) {
+	var minPtr, maxPtr *float64
+	if data.MinElevationM != 0 {
+		v := data.MinElevationM
+		minPtr = &v
+	}
+	if data.MaxElevationM != 0 {
+		v := data.MaxElevationM
+		maxPtr = &v
+	}
+
+	var summitLat, summitLng *float64
+	var summitAlt float64
+	var summitAt *time.Time
+	var midLat, midLng, midMeanAlt float64
+	var midAt *time.Time
+
+	c := DetermineWeatherCase(data.ElapsedTimeS, data.MinElevationM, data.MaxElevationM, prefs)
+	if c == CaseMountain {
+		if slat, slng, salt, sat, ok, err := summitPointForWeather(ctx, db.Pool, activityID); err != nil {
+			return nil, err
+		} else if ok {
+			summitLat, summitLng, summitAlt = &slat, &slng, salt
+			summitAt = &sat
+		}
+	}
+	if c == CaseMountain || c == CaseLong {
+		if mlat, mlng, malt, mat, ok, err := midpointGPSForWeather(ctx, db.Pool, activityID); err != nil {
+			return nil, err
+		} else if ok {
+			midLat, midLng, midMeanAlt = mlat, mlng, malt
+			midAt = &mat
+		}
+	}
+
+	return BuildWeatherRequests(
+		data.StartLat, data.StartLng, data.StartedAt,
+		data.ElapsedTimeS, minPtr, maxPtr,
+		summitLat, summitLng, summitAlt,
+		midLat, midLng, midMeanAlt,
+		summitAt, midAt,
+		prefs,
+	), nil
+}

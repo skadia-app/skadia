@@ -908,63 +908,8 @@ func (s *Service) runWeatherStreamRefinement(activityID, userID string, data *mo
 	ctx2, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
-	prefs := model.DefaultWeatherPrefs()
-	var minPtr, maxPtr *float64
-	if data.MinElevationM != 0 {
-		v := data.MinElevationM
-		minPtr = &v
-	}
-	if data.MaxElevationM != 0 {
-		v := data.MaxElevationM
-		maxPtr = &v
-	}
-
-	var summitLat, summitLng *float64
-	var summitAlt float64
-	var summitAt *time.Time
-	var midLat, midLng, midMeanAlt float64
-	var midAt *time.Time
-
-	c := enrichment.DetermineWeatherCase(data.ElapsedTimeS, data.MinElevationM, data.MaxElevationM, prefs)
-	if c == enrichment.CaseMountain {
-		if slat, slng, salt, sat, ok := enrichment.SummitPoint(ctx2, s.DB.Pool, activityID); ok {
-			summitLat, summitLng, summitAlt = &slat, &slng, salt
-			summitAt = &sat
-		}
-	}
-	if c == enrichment.CaseMountain || c == enrichment.CaseLong {
-		if mlat, mlng, malt, mat, ok := enrichment.MidpointGPS(ctx2, s.DB.Pool, activityID); ok {
-			midLat, midLng, midMeanAlt = mlat, mlng, malt
-			midAt = &mat
-		}
-	}
-
-	reqs := enrichment.BuildWeatherRequests(
-		data.StartLat, data.StartLng, data.StartedAt,
-		data.ElapsedTimeS, minPtr, maxPtr,
-		summitLat, summitLng, summitAlt,
-		midLat, midLng, midMeanAlt,
-		summitAt, midAt,
-		prefs,
-	)
-	readings, err := enrichment.FetchWeatherReadings(ctx2, reqs)
-	if err != nil {
-		slog.Warn("stream weather refinement fetch failed", "activity_id", activityID, "error", err)
-		return
-	}
-	if err := s.DB.InsertWeatherReadings(ctx2, activityID, readings); err != nil {
-		slog.Warn("stream weather refinement insert failed", "activity_id", activityID, "error", err)
-	} else {
-		weatherPrefs, _ := s.DB.GetWeatherPrefs(ctx2, userID)
-		if weatherPrefs.AutoTags {
-			var allWeatherTags []string
-			for _, r := range readings {
-				allWeatherTags = append(allWeatherTags, r.Tags...)
-			}
-			if err := s.DB.SyncWeatherTagsToActivityTags(ctx2, activityID, userID, allWeatherTags); err != nil {
-				slog.Warn("stream weather refinement: sync weather tags failed", "activity_id", activityID, "error", err)
-			}
-		}
+	if err := enrichment.RefreshImportWeather(ctx2, s.DB, userID, activityID, data, s.Stage1Deps); err != nil {
+		slog.Warn("stream weather refinement failed", "activity_id", activityID, "error", err)
 	}
 }
 

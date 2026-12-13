@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -181,93 +180,51 @@ func (db *DB) GetWeatherReadings(ctx context.Context, activityID string) ([]mode
 	return readings, rows.Err()
 }
 
-// ActivityWeatherCandidate holds data needed for weather backfill queries.
-type ActivityWeatherCandidate struct {
-	ID            string
-	StartedAt     time.Time
-	StartLat      float64
-	StartLng      float64
-	MinElevationM *float64
-	MaxElevationM *float64
-	ElapsedTimeS  *int
-	IsIndoor      bool
-	HasGPS        bool
-}
+// A failed refresh can leave older readings in place. Include those
+// activities in a retry even when the previous rows still exist.
+const weatherBackfillFrom = `
+ FROM activities a
+ LEFT JOIN activities p ON p.id=a.parent_id AND p.user_id=a.user_id
+ LEFT JOIN LATERAL (
+     SELECT t.lat, t.lng FROM activity_tags atg
+     JOIN tags t ON t.id=atg.tag_id AND t.user_id=a.user_id
+     WHERE atg.activity_id=a.id AND NOT a.has_gps
+       AND t.lat BETWEEN -90 AND 90 AND t.lng BETWEEN -180 AND 180
+       AND (t.lat<>0 OR t.lng<>0)
+     ORDER BY t.id LIMIT 1
+ ) location ON true
+ WHERE a.user_id=$1 AND NOT a.is_virtual
+   AND a.import_pending_hash IS NULL AND p.import_pending_hash IS NULL
+   AND ((a.has_gps AND a.start_location IS NOT NULL) OR location.lat IS NOT NULL)
+   AND ('weather'=ANY(a.rule_unavailable_sources) OR
+        NOT EXISTS (SELECT FROM activity_weather aw WHERE aw.activity_id=a.id))`
 
-// GetActivitiesForWeatherBackfill returns activities without weather readings yet.
-func (db *DB) GetActivitiesForWeatherBackfill(ctx context.Context, userID string) ([]ActivityWeatherCandidate, error) {
-	rows, err := db.Pool.Query(ctx, `
-		SELECT a.id, a.started_at,
-		       ST_Y(a.start_location::geometry) AS start_lat,
-		       ST_X(a.start_location::geometry) AS start_lng,
-		       a.min_elevation_m, a.max_elevation_m, a.elapsed_time_s,
-		       a.is_indoor, a.has_gps
-		FROM activities a
-		WHERE a.user_id = $1
-		  AND a.start_location IS NOT NULL
-		  AND NOT EXISTS (
-		      SELECT 1 FROM activity_weather aw WHERE aw.activity_id = a.id
-		  )
-		ORDER BY a.started_at DESC`, userID)
+// WeatherBackfillIDs queues identities only. WeatherBackfillInput repeats
+// the eligibility check after the post-process lock has been acquired.
+func (db *DB) WeatherBackfillIDs(ctx context.Context, userID string) ([]string, error) {
+	rows, err := db.Pool.Query(ctx, "SELECT a.id"+weatherBackfillFrom+" ORDER BY a.started_at DESC", userID)
 	if err != nil {
-		return nil, fmt.Errorf("get activities for weather backfill: %w", err)
+		return nil, err
 	}
-	defer rows.Close()
-
-	var result []ActivityWeatherCandidate
-	for rows.Next() {
-		var c ActivityWeatherCandidate
-		if err := rows.Scan(&c.ID, &c.StartedAt, &c.StartLat, &c.StartLng,
-			&c.MinElevationM, &c.MaxElevationM, &c.ElapsedTimeS,
-			&c.IsIndoor, &c.HasGPS); err != nil {
-			return nil, err
-		}
-		result = append(result, c)
-	}
-	return result, rows.Err()
+	return pgx.CollectRows(rows, pgx.RowTo[string])
 }
 
-// IndoorActivityWithLocation holds data for indoor activities that have a location tag.
-type IndoorActivityWithLocation struct {
-	ID        string
-	StartedAt time.Time
-	Lat       float64
-	Lng       float64
-}
-
-// GetIndoorActivitiesWithLocationTags returns indoor activities (has_gps=false) that
-// have at least one location tag (with coordinates) but no weather readings yet.
-// Used by the weather backfill to cover indoor activities.
-func (db *DB) GetIndoorActivitiesWithLocationTags(ctx context.Context, userID string) ([]IndoorActivityWithLocation, error) {
-	rows, err := db.Pool.Query(ctx, `
-		SELECT id, started_at, lat, lng
-		FROM (
-			SELECT DISTINCT ON (a.id) a.id, a.started_at, t.lat, t.lng
-			FROM activities a
-			JOIN activity_tags at2 ON at2.activity_id = a.id
-			JOIN tags t ON t.id = at2.tag_id
-			WHERE a.user_id = $1
-			  AND a.has_gps = false
-			  AND t.lat IS NOT NULL
-			  AND t.lng IS NOT NULL
-			  AND NOT EXISTS (SELECT 1 FROM activity_weather aw WHERE aw.activity_id = a.id)
-			ORDER BY a.id
-		) sub
-		ORDER BY started_at DESC`, userID)
+func (db *DB) WeatherBackfillInput(ctx context.Context, userID, id string) (*model.ActivityData, error) {
+	var data model.ActivityData
+	err := db.Pool.QueryRow(ctx, `
+        SELECT a.has_gps, a.started_at,
+            CASE WHEN a.has_gps THEN ST_Y(a.start_location) ELSE location.lat END,
+            CASE WHEN a.has_gps THEN ST_X(a.start_location) ELSE location.lng END,
+            COALESCE(a.elapsed_time_s,0), COALESCE(a.min_elevation_m,0), COALESCE(a.max_elevation_m,0)`+
+		weatherBackfillFrom+" AND a.id=$2", userID, id).Scan(&data.HasGPS, &data.StartedAt,
+		&data.StartLat, &data.StartLng, &data.ElapsedTimeS, &data.MinElevationM, &data.MaxElevationM)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
 	if err != nil {
-		return nil, fmt.Errorf("get indoor activities with location tags: %w", err)
+		return nil, err
 	}
-	defer rows.Close()
-
-	var result []IndoorActivityWithLocation
-	for rows.Next() {
-		var c IndoorActivityWithLocation
-		if err := rows.Scan(&c.ID, &c.StartedAt, &c.Lat, &c.Lng); err != nil {
-			return nil, err
-		}
-		result = append(result, c)
-	}
-	return result, rows.Err()
+	return &data, nil
 }
 
 // GetWeatherPrefs returns the weather preferences for a user.
