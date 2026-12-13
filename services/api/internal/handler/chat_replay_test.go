@@ -2,6 +2,7 @@ package handler
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -84,5 +85,37 @@ func TestClientToolCallsRemovesReplayFields(t *testing.T) {
 	}
 	if clientToolCalls(nil) != nil {
 		t.Fatal("empty tool calls should stay empty")
+	}
+}
+
+func TestReusedCallIDsKeepDecisionsAndOrphanResultsSeparate(t *testing.T) {
+	rec := httptest.NewRecorder()
+	sink := &chatPersistSink{SSESink: agent.NewHTTPSSESink(rec, rec)}
+	for i, events := range [][]string{
+		{agent.EventToolCall, agent.EventToolConfirmRequest, agent.EventToolConfirmed, agent.EventToolResult},
+		{agent.EventToolCall, agent.EventToolConfirmRequest, agent.EventToolDeclined, agent.EventToolResult},
+		{agent.EventToolCall, agent.EventToolAutoConfirmed, agent.EventToolResult},
+		{agent.EventToolResult},
+	} {
+		for _, kind := range events {
+			e := agent.SSEEvent{Type: kind, ID: "m1", Tool: "tool", ToolCallID: "same", CallIndex: i + 1, Summary: fmt.Sprint(i)}
+			if err := sink.Send(e); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	snap := sink.snapshot()
+	if len(snap.toolCalls) != 4 || len(snap.confirmations) != 3 {
+		t.Fatal(snap)
+	}
+	for i, c := range snap.toolCalls {
+		if c.Result != fmt.Sprint(i) || c.CallIndex != i+1 {
+			t.Fatal(c)
+		}
+	}
+	for i, c := range snap.confirmations {
+		if c.CallIndex != i+1 || c.Status != []string{"confirmed", "declined", "confirmed"}[i] {
+			t.Fatal(c)
+		}
 	}
 }

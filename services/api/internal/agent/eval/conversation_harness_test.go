@@ -733,45 +733,19 @@ func storedToolSteps(events []agent.SSEEvent) [][]agent.HistoryToolCall {
 // without replay data, with their public arguments. Pair only open calls:
 // an unplanned result with a reused ID must never overwrite an earlier pair.
 func storedHistory(events []agent.SSEEvent) ([]agent.HistoryToolCall, [][]agent.HistoryToolCall) {
-	type key struct {
-		step     int
-		id, name string
-	}
-	pending := map[key]int{}
-	var stored []agent.SSEEvent
+	var stored []agent.StoredToolCall
 	for _, e := range events {
-		k := key{e.ToolStep, e.ToolCallID, e.Tool}
-		switch e.Type {
-		case agent.EventToolCall:
-			pending[k] = len(stored)
-			stored = append(stored, e)
-		case agent.EventToolResult:
-			if idx, ok := pending[k]; ok {
-				stored[idx].ModelResult = e.ModelResult
-				stored[idx].NotExecuted = e.NotExecuted
-				delete(pending, k)
-			} else {
-				stored = append(stored, e)
-			}
-		}
+		stored = agent.StoreToolEvent(stored, e)
 	}
 	var calls []agent.HistoryToolCall
-	byStep := map[int][]agent.HistoryToolCall{}
-	for _, e := range stored {
-		args := e.ModelArgs
+	for _, c := range stored {
+		args := c.ModelArgs
 		if len(args) == 0 {
-			args = e.Args
+			args = c.Args
 		}
-		calls = append(calls, agent.HistoryToolCall{Tool: e.Tool, Args: args, NotExecuted: e.NotExecuted})
-		if e.ToolStep > 0 && e.Tool != "" {
-			byStep[e.ToolStep] = append(byStep[e.ToolStep], agent.HistoryToolCall{Tool: e.Tool, Args: e.ModelArgs, Result: e.ModelResult, NotExecuted: e.NotExecuted})
-		}
+		calls = append(calls, agent.HistoryToolCall{Tool: c.Tool, Args: args, NotExecuted: c.NotExecuted})
 	}
-	var steps [][]agent.HistoryToolCall
-	for _, step := range slices.Sorted(maps.Keys(byStep)) {
-		steps = append(steps, byStep[step])
-	}
-	return calls, steps
+	return calls, agent.StoredToolSteps(stored)
 }
 
 // nonDataTools are tools that read no user data.
