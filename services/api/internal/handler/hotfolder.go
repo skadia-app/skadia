@@ -245,7 +245,7 @@ func (h *Handler) UploadFromFile(ctx context.Context, userID, filePath string) e
 			tracker.Error(ctx, importErr)
 			return importErr
 		}
-		if err := h.ImportService.PostProcess(ctx, userID, result.ActivityID, data, rec.ID, format, filename); err != nil {
+		if err := h.ImportService.PostProcess(ctx, userID, result.ActivityID, data, rec.ID, format, filename, result.Origin()); err != nil {
 			tracker.Error(ctx, err)
 			return fmt.Errorf("post-process activity: %w", err)
 		}

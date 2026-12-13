@@ -219,3 +219,61 @@ func TestProcessActivity_StrategyReplaceAll_RefusesEmptyStreamsBeforeMutation(t 
 		t.Fatalf("after refused PostProcess: streams=%d laps=%d, want 2 and 1", streamCount, lapCount)
 	}
 }
+
+func TestPostProcessConcurrentIndependentRulePhases(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
+	defer cancel()
+	db, err := database.New(ctx, testdb.RequireSafeDSN(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(db.Close)
+	pool := db.Pool
+	svc := &Service{DB: db}
+	start := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+	type target struct{ user, id string }
+	var runs [8]target
+	for i := range runs {
+		user, id := insertImporterTestUserAndActivity(t, ctx, db, start, "Synthetic", "parallel-"+uuid.NewString())
+		runs[i] = target{user, id}
+		for _, phase := range []string{"on_import", "on_enrichment_complete"} {
+			if _, err := pool.Exec(ctx, `INSERT INTO automation_rules(user_id,name,trigger_event,apply_retroactively,conditions,actions)
+ VALUES ($1,$2,$2,true,'[{"field":"sport_type","op":"eq","value":"cycling"}]','[{"action":"notify","params":{"template":"Synthetic"}}]')`, user, phase); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	var wg sync.WaitGroup
+	began := time.Now()
+	for _, r := range runs {
+		wg.Go(func() {
+			data := &model.ActivityData{SportType: "cycling", StartedAt: start, EndedAt: start.Add(time.Minute), ElapsedTimeS: 60, DistanceM: 600, Streams: []model.StreamPoint{{Time: start}, {Time: start.Add(time.Minute)}}}
+			if err := svc.PostProcess(ctx, r.user, r.id, data, "", "fit", "parallel.fit", newImport); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	done := make(chan struct{})
+	go func() { wg.Wait(); close(done) }()
+	var peak int32
+	timer := time.NewTicker(5 * time.Millisecond)
+	defer timer.Stop()
+wait:
+	for {
+		select {
+		case <-done:
+			break wait
+		case <-timer.C:
+			peak = max(peak, pool.Stat().AcquiredConns())
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		}
+	}
+	t.Logf("8 synthetic imports: %s, peak observed connections=%d, pool limit=%d", time.Since(began), peak, pool.Stat().MaxConns())
+	for _, r := range runs {
+		var n int
+		if err := pool.QueryRow(ctx, "SELECT count(*) FROM notifications WHERE user_id=$1 AND category='rule'", r.user).Scan(&n); err != nil || n != 2 {
+			t.Errorf("notifications %d, want two: %v", n, err)
+		}
+	}
+}

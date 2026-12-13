@@ -279,6 +279,16 @@ func (db *DB) AfterTotalsChange(ctx context.Context, ch TotalsChange) error {
 	return nil
 }
 
+type deferredParentMetricsKey struct{}
+
+// WithDeferredParentMetrics scopes a recording import to one parent. Child
+// writes can reach AfterTotalsChange through several enrichment paths. Only
+// the recording importer can aggregate once all legs are ready and it has
+// registered the parent's gear under its own post-process lock.
+func WithDeferredParentMetrics(ctx context.Context, parentID string) context.Context {
+	return context.WithValue(ctx, deferredParentMetricsKey{}, parentID)
+}
+
 // afterEffectiveTotalsChange runs the steps of AfterTotalsChange that
 // follow an effective change.
 func (db *DB) afterEffectiveTotalsChange(ctx context.Context, ch TotalsChange) error {
@@ -298,7 +308,7 @@ func (db *DB) afterEffectiveTotalsChange(ctx context.Context, ch TotalsChange) e
 	if err := db.InvalidateAnalyticsCache(ctx, ch.UserID); err != nil {
 		return fmt.Errorf("invalidate analytics cache: %w", err)
 	}
-	if ch.ParentID != "" {
+	if ch.ParentID != "" && ctx.Value(deferredParentMetricsKey{}) != ch.ParentID {
 		if err := db.AggregateParentMetrics(ctx, ch.ParentID); err != nil {
 			return fmt.Errorf("aggregate parent metrics: %w", err)
 		}

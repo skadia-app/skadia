@@ -26,6 +26,15 @@ func (r *ActivityResult) ShouldPostProcess() bool {
 	return r != nil && r.PostProcessRequired
 }
 
+// Origin grants delivery only to a newly inserted, non-resumed recording.
+// Missing provenance and legacy callers default to data changes only.
+func (r *ActivityResult) Origin() PostProcessOption {
+	if r.ShouldPostProcess() && r.Status == "created" && !r.ResumeStorage {
+		return newImport
+	}
+	return repeatImport
+}
+
 // PhotoMetadata carries information about a photo being imported.
 type PhotoMetadata struct {
 	OriginalFilename string

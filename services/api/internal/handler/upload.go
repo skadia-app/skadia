@@ -285,7 +285,7 @@ func (h *Handler) processUploadBytes(w http.ResponseWriter, r *http.Request, use
 			return
 		}
 
-		if err := h.ImportService.PostProcess(r.Context(), userID, fitActivity.ID, data, fitFileID, format, filename, importer.ArchivePreviousOriginal); err != nil {
+		if err := h.ImportService.PostProcess(r.Context(), userID, fitActivity.ID, data, fitFileID, format, filename, importer.ArchivePreviousOriginal, fitResult.Origin()); err != nil {
 			tracker.Error(r.Context(), err)
 			httputil.WriteError(w, http.StatusInternalServerError, "Import Error", "failed to process activity", r.URL.Path)
 			return
@@ -428,7 +428,7 @@ func (h *Handler) processUploadBytes(w http.ResponseWriter, r *http.Request, use
 		return
 	}
 
-	if err := h.ImportService.PostProcess(r.Context(), userID, gpxActivity.ID, data, gpxFileID, format, filename, importer.ArchivePreviousOriginal); err != nil {
+	if err := h.ImportService.PostProcess(r.Context(), userID, gpxActivity.ID, data, gpxFileID, format, filename, importer.ArchivePreviousOriginal, gpxResult.Origin()); err != nil {
 		tracker.Error(r.Context(), err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Import Error", "failed to process activity", r.URL.Path)
 		return
