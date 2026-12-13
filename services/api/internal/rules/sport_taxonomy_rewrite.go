@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/sport"
 )
 
@@ -15,11 +16,14 @@ type SportTaxonomyRewriteWarning struct {
 }
 
 type SportTaxonomyRuleJSON struct {
+	ConditionsLogic string
 	Conditions      json.RawMessage
 	ConditionGroups json.RawMessage
 	Branches        json.RawMessage
 	Actions         json.RawMessage
 }
+
+var ErrMixedSportConditions = errors.New("mixed sport_type in and sport_tuple in conditions are not supported")
 
 type SportTaxonomyValidationError struct {
 	Err error
@@ -60,7 +64,7 @@ func RewriteSportTaxonomyRuleJSON(input SportTaxonomyRuleJSON) (SportTaxonomyRul
 	var warnings []SportTaxonomyRewriteWarning
 	var err error
 
-	out.Conditions, err = rewriteConditionArrayRaw(input.Conditions, "conditions", false)
+	out.Conditions, err = rewriteConditionArrayRaw(input.Conditions, "conditions", normalizedLogic(input.ConditionsLogic) == "or")
 	if err != nil {
 		return SportTaxonomyRuleJSON{}, warnings, err
 	}
@@ -90,6 +94,41 @@ func NormalizeAndValidateSportTaxonomyRuleJSON(input SportTaxonomyRuleJSON) (Spo
 	return rewritten, warnings, nil
 }
 
+// RewriteSportTaxonomyUpdate rewrites only submitted fields. Flat sport
+// predicates can expand into a conjunction, so writes must use the logic
+// from the locked row unless the patch explicitly replaces it.
+func RewriteSportTaxonomyUpdate(update *model.AutomationRuleUpdate, storedLogic string) error {
+	input := SportTaxonomyRuleJSON{ConditionsLogic: storedLogic, Branches: update.Branches}
+	if update.ConditionsLogic != nil {
+		input.ConditionsLogic = *update.ConditionsLogic
+	}
+	if update.Conditions != nil {
+		input.Conditions = *update.Conditions
+	}
+	if update.ConditionGroups != nil {
+		input.ConditionGroups = *update.ConditionGroups
+	}
+	if update.Actions != nil {
+		input.Actions = *update.Actions
+	}
+	rewritten, _, err := NormalizeAndValidateSportTaxonomyRuleJSON(input)
+	if err != nil {
+		return err
+	}
+	if update.Conditions != nil {
+		update.Conditions = &rewritten.Conditions
+	}
+	if update.ConditionGroups != nil {
+		update.ConditionGroups = &rewritten.ConditionGroups
+	}
+	if update.Actions != nil {
+		update.Actions = &rewritten.Actions
+	}
+	update.Branches = rewritten.Branches
+
+	return nil
+}
+
 func ValidateSportTaxonomyRuleJSON(input SportTaxonomyRuleJSON) error {
 	state := sportTaxonomyRuleValidationState{}
 	if err := validateRuleConditionArrayRaw(input.Conditions, "conditions", &state); err != nil {
@@ -102,7 +141,7 @@ func ValidateSportTaxonomyRuleJSON(input SportTaxonomyRuleJSON) error {
 		return err
 	}
 	if state.hasSportTupleIn && state.hasLegacySportTypeList {
-		return fmt.Errorf("mixed sport_type in and sport_tuple in conditions are not supported")
+		return ErrMixedSportConditions
 	}
 	return nil
 }
@@ -378,7 +417,10 @@ func rewriteActionMaps(actions []map[string]any, surface string) ([]map[string]a
 			rewritten = append(rewritten, action)
 			continue
 		}
-		rawSubType, _ := params["sub_type"].(string)
+		rawSubType, valid := params["sub_type"].(string)
+		if _, present := params["sub_type"]; present && !valid {
+			return nil, &ValidationError{Path: fmt.Sprintf("%s[%d].params.sub_type", surface, i), Code: "invalid_params"}
+		}
 		tuple, patch, err := sport.NormalizeSelectableSportTuple(rawSport, rawSubType)
 		if err != nil {
 			return nil, fmt.Errorf("%s[%d]: %w", surface, i, err)
@@ -440,7 +482,9 @@ func modifierWrite(action map[string]any) (string, bool, bool) {
 			continue
 		}
 		if name == def.ActionName {
-			return def.JSONKey, boolParam(action, def.ActionParam, true), true
+			params, _ := action["params"].(map[string]any)
+			value, valid := modifierBool(params, def.ActionParam)
+			return def.JSONKey, value, valid
 		}
 	}
 	if name == "set_field" {
@@ -490,20 +534,6 @@ func modifierPatchActions(patch sport.ModifierPatch, modifierWrites map[string]m
 		})
 	}
 	return actions, nil
-}
-
-func boolParam(action map[string]any, name string, fallback bool) bool {
-	params, _ := action["params"].(map[string]any)
-	if params == nil {
-		return fallback
-	}
-	if value, ok := params[name].(bool); ok {
-		return value
-	}
-	if value, ok := params["value"].(bool); ok {
-		return value
-	}
-	return fallback
 }
 
 func rewriteBranchesRaw(raw json.RawMessage) (json.RawMessage, error) {

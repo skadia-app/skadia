@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -646,102 +647,69 @@ func (h *Handler) AssignActivitiesToTag(w http.ResponseWriter, r *http.Request) 
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// backfillWeatherForLocationTag fetches weather for indoor activities using the tag's coordinates.
-// When recompute=true, all activities linked to the tag are re-fetched (activityIDs is ignored
-// and the NOT EXISTS filter is dropped). When recompute is true, activityIDs is ignored and all
-// indoor activities linked to the tag are reprocessed.
-// When recompute=false, only activities in activityIDs that have no weather data yet are processed.
-func (h *Handler) backfillWeatherForLocationTag(
-	ctx context.Context, userID, tagID string, activityIDs []string, recompute bool,
-) error {
-	if recompute && len(activityIDs) > 0 {
-		slog.Warn("backfillWeatherForLocationTag: activityIDs passed with recompute=true, IDs will be ignored", "tag_id", tagID, "activity_count", len(activityIDs))
+// A location edit refreshes every linked indoor activity. Newly assigned
+// tags fill missing or previously failed weather only.
+func (h *Handler) backfillWeatherForLocationTag(ctx context.Context, userID, tagID string, activityIDs []string, recompute bool) error {
+	rows, err := h.DB.Pool.Query(ctx, "SELECT a.id"+locationWeatherFrom+
+		" AND ($3 OR a.id=ANY($4::uuid[])) ORDER BY a.id", userID, tagID, recompute, activityIDs)
+	if err != nil {
+		return err
 	}
-	// Read tag coordinates
-	var lat, lng *float64
-	err := h.DB.Pool.QueryRow(ctx,
-		`SELECT lat, lng FROM tags WHERE id = $1 AND user_id = $2`,
-		tagID, userID,
-	).Scan(&lat, &lng)
-	if err != nil || lat == nil || lng == nil {
-		return nil // not a location tag
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return err
 	}
+	var firstErr error
+	for _, id := range ids {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if err := h.refreshLocationWeather(ctx, userID, tagID, id, recompute); err != nil {
+			slog.Warn("location weather update failed", "activity_id", id, "error", err)
+			if firstErr == nil {
+				firstErr = err
+			}
+		}
+	}
+	return firstErr
+}
 
-	var rows pgx.Rows
-	if recompute {
-		// Re-compute weather for ALL indoor activities linked to this tag
-		rows, err = h.DB.Pool.Query(ctx, `
-			SELECT a.id, a.started_at
-			FROM activities a
-			JOIN activity_tags at ON at.activity_id = a.id
-			WHERE at.tag_id = $1
-			  AND a.user_id = $2
-			  AND a.has_gps = false
-			  AND a.is_virtual = false
-			  AND a.started_at IS NOT NULL`,
-			tagID, userID,
-		)
-	} else {
-		// Only fill missing weather for the given activity IDs
-		rows, err = h.DB.Pool.Query(ctx, `
-			SELECT a.id, a.started_at
-			FROM activities a
-			WHERE a.id = ANY($1)
-			  AND a.user_id = $2
-			  AND a.has_gps = false
-			  AND a.is_virtual = false
-			  AND NOT EXISTS (SELECT 1 FROM activity_weather aw WHERE aw.activity_id = a.id)`,
-			activityIDs, userID,
-		)
+// Repeat the candidate predicate under the activity lock. An activity may
+// have changed recordings or lost its location while the job was queued.
+const locationWeatherFrom = `
+ FROM activities a
+ JOIN activity_tags link ON link.activity_id=a.id
+ JOIN tags t ON t.id=link.tag_id AND t.user_id=a.user_id
+ LEFT JOIN activities p ON p.id=a.parent_id AND p.user_id=a.user_id
+ WHERE a.user_id=$1 AND t.id=$2 AND NOT a.has_gps AND NOT a.is_virtual
+   AND a.import_pending_hash IS NULL AND p.import_pending_hash IS NULL
+   AND t.lat BETWEEN -90 AND 90 AND t.lng BETWEEN -180 AND 180
+   AND (t.lat<>0 OR t.lng<>0)
+   AND ($3 OR 'weather'=ANY(a.rule_unavailable_sources) OR
+        NOT EXISTS (SELECT FROM activity_weather aw WHERE aw.activity_id=a.id))`
+
+func (h *Handler) refreshLocationWeather(ctx context.Context, userID, tagID, id string, recompute bool) error {
+	unlock, err := h.DB.AcquireActivityPostProcessLock(ctx, id)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	var data model.ActivityData
+	err = h.DB.Pool.QueryRow(ctx, "SELECT a.started_at, t.lat, t.lng"+locationWeatherFrom+" AND a.id=$4",
+		userID, tagID, recompute, id).Scan(&data.StartedAt, &data.StartLat, &data.StartLng)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
 	}
 	if err != nil {
 		return err
 	}
-	defer rows.Close()
-
-	type candidate struct {
-		id        string
-		startedAt time.Time
+	if err := h.DB.SetRuleSourcesUnavailable(ctx, userID, id, true, "weather"); err != nil {
+		return err
 	}
-	var candidates []candidate
-	for rows.Next() {
-		var c candidate
-		if err := rows.Scan(&c.id, &c.startedAt); err == nil {
-			candidates = append(candidates, c)
-		}
+	if err := enrichment.RefreshBackfillWeather(ctx, h.DB, userID, id, &data, h.Stage1Deps); err != nil {
+		return err
 	}
-	rows.Close()
-
-	for _, c := range candidates {
-		req := enrichment.WeatherRequest{
-			ReadingType: "single",
-			Lat:         *lat,
-			Lng:         *lng,
-			ElevationM:  0,
-			At:          c.startedAt,
-		}
-		readings, err := enrichment.FetchWeatherReadings(ctx, []enrichment.WeatherRequest{req})
-		if err != nil {
-			slog.Warn("location pin weather fetch failed", "activity_id", c.id, "error", err)
-			continue
-		}
-		if err := h.DB.InsertWeatherReadings(ctx, c.id, readings); err != nil {
-			slog.Warn("location pin weather insert failed", "activity_id", c.id, "error", err)
-		} else {
-			// Sync weather tags to activity_tags junction table
-			weatherPrefs, _ := h.DB.GetWeatherPrefs(ctx, userID)
-			if weatherPrefs.AutoTags {
-				var allWeatherTags []string
-				for _, r := range readings {
-					allWeatherTags = append(allWeatherTags, r.Tags...)
-				}
-				if err := h.DB.SyncWeatherTagsToActivityTags(ctx, c.id, userID, allWeatherTags); err != nil {
-					slog.Warn("location pin weather: sync weather tags failed", "activity_id", c.id, "error", err)
-				}
-			}
-		}
-	}
-	return nil
+	return h.DB.SetRuleSourcesUnavailable(ctx, userID, id, false, "weather")
 }
 
 // backfillSunTimesForLocationTag fills sunrise_at, sunset_at and time_of_day for

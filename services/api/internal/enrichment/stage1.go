@@ -2,8 +2,10 @@ package enrichment
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -53,11 +55,10 @@ func DetermineTimezone(lat, lng float64) string {
 // because every geo query reads from activity_tracks.track_full.
 // This is a separate function from RunStage1 so that the import path (service.go)
 // can defer geo work to Phase 2 while still running scalar enrichment in Phase 0.
-func RunImportGeo(ctx context.Context, db *database.DB, userID, activityID string, sportType string, isVirtual bool, graphReader routing.GraphReader) {
+func RunImportGeo(ctx context.Context, db *database.DB, userID, activityID string, sportType string, isVirtual bool, graphReader routing.GraphReader) error {
 	enrichSettings, settingsErr := db.GetEnrichmentSettings(ctx, userID)
 	if settingsErr != nil {
-		slog.Warn("RunImportGeo: could not load enrichment settings, running all geo modules",
-			"user_id", userID, "error", settingsErr)
+		return settingsErr
 	}
 
 	geoSettings := allGeoEnabled()
@@ -65,9 +66,10 @@ func RunImportGeo(ctx context.Context, db *database.DB, userID, activityID strin
 		geoSettings = geoSettingsFromModel(enrichSettings)
 	}
 
-	if err := RunGeoEnrichment(ctx, db, activityID, geoSettings); err != nil {
-		slog.Warn("RunImportGeo: geo enrichment failed (non-fatal)", "activity_id", activityID, "error", err)
+	if !isVirtual {
+		geoSettings.RuleUserID = userID
 	}
+	geoErr := RunGeoEnrichment(ctx, db, activityID, geoSettings)
 
 	// Skip surface detection for virtual/indoor activities and water sports —
 	// OSM road surface matching produces nonsensical results for these.
@@ -84,12 +86,20 @@ func RunImportGeo(ctx context.Context, db *database.DB, userID, activityID strin
 		}
 		var surfStream []EnrichmentStreamPoint
 		if graphReader != nil {
-			surfStream, _ = getEnrichmentStream(ctx, db, activityID)
+			var err error
+			surfStream, err = getEnrichmentStream(ctx, db, activityID)
+			if err != nil {
+				return errors.Join(geoErr, err)
+			}
 		}
 		if err := EnrichTrackAnalysis(ctx, db, activityID, trackSettings, graphReader, surfStream); err != nil {
-			slog.Warn("RunImportGeo: surfaces enrichment failed (non-fatal)", "activity_id", activityID, "error", err)
+			return errors.Join(geoErr, err)
+		}
+		if trackSettings.EnableSurfaceDetection {
+			return errors.Join(geoErr, db.SetRuleSourcesUnavailable(ctx, userID, activityID, false, "surfaces"))
 		}
 	}
+	return geoErr
 }
 
 // GoNativeModules lists enrichment modules that run in Go SQL (not via ML service).
@@ -114,36 +124,35 @@ const enableDEMEnrichment = false
 // responsible for calling it separately after streams have been written to the DB
 // (import path: activity_streams is empty until InsertStreams completes in Phase 1).
 func RunStage1(ctx context.Context, db *database.DB, userID, activityID string, data *model.ActivityData, asyncWeather bool, skipStreamEnrichment bool, graphReader routing.GraphReader, skipGeo bool, deps *Stage1Deps) {
+	_ = runStage1(ctx, db, userID, activityID, data, asyncWeather, skipStreamEnrichment, graphReader, skipGeo, deps, false)
+}
+
+// RunImportStage1 prepares only the scalar data. The caller coordinates
+// weather, streams and geo after the track and import rules have committed.
+func RunImportStage1(ctx context.Context, db *database.DB, userID, activityID string, data *model.ActivityData, deps *Stage1Deps) error {
+	return runStage1(ctx, db, userID, activityID, data, false, true, nil, true, deps, true)
+}
+
+func runStage1(ctx context.Context, db *database.DB, userID, activityID string, data *model.ActivityData, asyncWeather bool, skipStreamEnrichment bool, graphReader routing.GraphReader, skipGeo bool, deps *Stage1Deps, coordinated bool) error {
 	weatherFetcher, geocoder := resolveStage1Deps(deps)
 	fields := make(map[string]any)
+	if coordinated {
+		// Retire missing measurements from the previous recording, too.
+		for _, field := range []string{"intensity", "time_of_day", "sunrise_at", "sunset_at", "efficiency_factor", "variability_index", "aerobic_decoupling"} {
+			fields[field] = nil
+		}
+	}
+	var sourceErr error
 
 	// Load user profile for HR-based calculations
 	profile, profileErr := db.GetUserProfile(ctx, userID)
 	if profileErr != nil {
 		slog.Warn("stage1: could not load user profile", "user_id", userID, "error", profileErr)
 		profile = &model.UserProfile{}
+		sourceErr = profileErr
 	}
 
-	// Time of day (requires GPS + start/end time; skip virtual — GPS is simulated)
-	if data.StartLat != 0 && data.StartLng != 0 && !data.StartedAt.IsZero() && !data.EndedAt.IsZero() && !data.IsVirtual {
-		if periods := TimeOfDayPeriods(data.StartLat, data.StartLng, data.StartedAt, data.EndedAt); len(periods) > 0 {
-			fields["time_of_day"] = periods
-		}
-	}
-
-	// Sunrise/Sunset (requires GPS + start/end time; skip virtual — GPS is simulated)
-	if data.StartLat != 0 && !data.StartedAt.IsZero() && !data.EndedAt.IsZero() && !data.IsVirtual {
-		sun := CalculateSunTimes(
-			data.StartLat, data.StartLng, data.EndLat, data.EndLng,
-			data.StartedAt, data.EndedAt, data.Streams,
-		)
-		if sun.SunriseAt != nil {
-			fields["sunrise_at"] = *sun.SunriseAt
-		}
-		if sun.SunsetAt != nil {
-			fields["sunset_at"] = *sun.SunsetAt
-		}
-	}
+	addLightFields(fields, data)
 
 	// Timezone from GPS coordinates (skip virtual — GPS is simulated)
 	if data.StartLat != 0 && !data.IsVirtual {
@@ -210,8 +219,12 @@ func RunStage1(ctx context.Context, db *database.DB, userID, activityID string, 
 			restingHR := profile.EffectiveRestingHR()
 			trimp := pmc.CalculateTRIMP(hrStream, restingHR, maxHR)
 			if trimp > 0 {
-				fields["trimp"] = trimp // activities.trimp (migration 000003)
-				data.TRIMP = trimp      // make available for intensity tag fallback
+				// This estimate is only an input for intensity. Coordinated runs
+				// publish TRIMP through the final load calculation.
+				if !coordinated {
+					fields["trimp"] = trimp
+				}
+				data.TRIMP = trimp
 			}
 		}
 	}
@@ -340,44 +353,15 @@ func RunStage1(ctx context.Context, db *database.DB, userID, activityID string, 
 		}
 	}
 
-	// Reverse geocoding (PostGIS primary; optional external fallback via user
-	// settings — Nominatim or Photon when osm_boundaries has no match).
-	// Skip virtual activities: GPS is simulated.
-	if data.StartLat != 0 && data.StartLng != 0 && !data.IsVirtual {
-		if geo, err := geocoder.Reverse(ctx, db, userID, data.StartLat, data.StartLng); err == nil && geo != nil {
-			if geo.City != "" {
-				fields["start_city"] = geo.City
-			}
-			if geo.State != "" {
-				fields["start_state"] = geo.State
-			}
-			if geo.Country != "" {
-				fields["start_country"] = geo.Country
-			}
-			if geo.CountryCode != "" {
-				fields["start_country_code"] = geo.CountryCode
-			}
-		}
-	}
-	if data.EndLat != 0 && data.EndLng != 0 && !data.IsVirtual {
-		if geo, err := geocoder.Reverse(ctx, db, userID, data.EndLat, data.EndLng); err == nil && geo != nil {
-			if geo.City != "" {
-				fields["end_city"] = geo.City
-			}
-			if geo.Country != "" {
-				fields["end_country"] = geo.Country
-			}
-			if geo.CountryCode != "" {
-				fields["end_country_code"] = geo.CountryCode
-			}
-		}
+	if !coordinated {
+		_ = addLocationFields(ctx, db, userID, data, geocoder, fields)
 	}
 
 	// Weather enrichment — case-based, 1–2 readings stored in activity_weather.
 	// Streams are not yet available here, so summit/midpoint GPS is unknown.
 	// Stream-Refinement (summit/midpoint GPS) runs in service.go after stream insert.
 	// Skip virtual activities — GPS is simulated, weather at virtual location is irrelevant.
-	if data.StartLat != 0 && data.StartLng != 0 && !data.StartedAt.IsZero() && !data.IsVirtual {
+	if !coordinated && data.StartLat != 0 && data.StartLng != 0 && !data.StartedAt.IsZero() && !data.IsVirtual {
 		if asyncWeather {
 			// Import path: tracked by shutdown supervisor so graceful shutdown
 			// cancels in-flight weather fetches and waits for clean exit.
@@ -395,7 +379,7 @@ func RunStage1(ctx context.Context, db *database.DB, userID, activityID string, 
 		if err != nil {
 			slog.Warn("stage1: load existing title state failed", "activity_id", activityID, "error", err)
 		}
-		if existing == nil || !existing.TitleIsManual {
+		if err == nil && existing != nil && !existing.TitleIsManual {
 			fields["title"] = data.Title
 		}
 	}
@@ -509,7 +493,7 @@ func RunStage1(ctx context.Context, db *database.DB, userID, activityID string, 
 	}
 
 	if len(fields) == 0 && len(autoTagsToAdd) == 0 && len(systemTagPlan) == 0 {
-		return
+		return sourceErr
 	}
 
 	// Atomic system-modifier-tag block. The whole sequence runs inside
@@ -527,7 +511,10 @@ func RunStage1(ctx context.Context, db *database.DB, userID, activityID string, 
 		_, _ = db.Pool.Exec(resetCtx,
 			`UPDATE activities SET enrichment_status = 'pending' WHERE id = $1 AND enrichment_status = 'running'`,
 			activityID)
-		return
+		return err
+	}
+	if coordinated {
+		return sourceErr
 	}
 
 	var enrichSettings *model.EnrichmentSettings
@@ -586,6 +573,95 @@ func RunStage1(ctx context.Context, db *database.DB, userID, activityID string, 
 		}
 	}
 
+	return sourceErr
+}
+
+func addLightFields(fields map[string]any, data *model.ActivityData) {
+	// Time of day (requires GPS + start/end time; skip virtual — GPS is simulated)
+	if usableLocation(data) && data.EndedAt.After(data.StartedAt) {
+		if periods := TimeOfDayPeriods(data.StartLat, data.StartLng, data.StartedAt, data.EndedAt); len(periods) > 0 {
+			fields["time_of_day"] = periods
+		}
+
+		sun := CalculateSunTimes(
+			data.StartLat, data.StartLng, data.EndLat, data.EndLng,
+			data.StartedAt, data.EndedAt, data.Streams,
+		)
+		if sun.SunriseAt != nil {
+			fields["sunrise_at"] = *sun.SunriseAt
+		}
+		if sun.SunsetAt != nil {
+			fields["sunset_at"] = *sun.SunsetAt
+		}
+	}
+
+}
+
+// RefreshImportLight handles a rule changing the virtual flag. It never
+// regenerates intensity, title or automatic modifier tags.
+func RefreshImportLight(ctx context.Context, db *database.DB, activityID string, data *model.ActivityData) error {
+	fields := map[string]any{"time_of_day": nil, "sunrise_at": nil, "sunset_at": nil}
+	addLightFields(fields, data)
+	return db.UpdateEnrichmentFields(ctx, activityID, fields)
+}
+
+func addLocationFields(ctx context.Context, db *database.DB, userID string, data *model.ActivityData, geocoder ReverseGeocoder, fields map[string]any) error {
+	var result error
+	// Reverse geocoding (PostGIS primary; optional external fallback via user
+	// settings — Nominatim or Photon when osm_boundaries has no match).
+	// Skip virtual activities: GPS is simulated.
+	if data.StartLat != 0 && data.StartLng != 0 && !data.IsVirtual {
+		geo, err := geocoder.Reverse(ctx, db, userID, data.StartLat, data.StartLng)
+		result = errors.Join(result, err)
+		if geo != nil && err == nil {
+			if geo.City != "" {
+				fields["start_city"] = geo.City
+			}
+			if geo.State != "" {
+				fields["start_state"] = geo.State
+			}
+			if geo.Country != "" {
+				fields["start_country"] = geo.Country
+			}
+			if geo.CountryCode != "" {
+				fields["start_country_code"] = geo.CountryCode
+			}
+		}
+	}
+	if data.EndLat != 0 && data.EndLng != 0 && !data.IsVirtual {
+		geo, err := geocoder.Reverse(ctx, db, userID, data.EndLat, data.EndLng)
+		result = errors.Join(result, err)
+		if geo != nil && err == nil {
+			if geo.City != "" {
+				fields["end_city"] = geo.City
+			}
+			if geo.Country != "" {
+				fields["end_country"] = geo.Country
+			}
+			if geo.CountryCode != "" {
+				fields["end_country_code"] = geo.CountryCode
+			}
+		}
+	}
+
+	return result
+}
+
+// RefreshImportLocations resolves the endpoints after import rules have
+// decided whether the track is virtual. A failed lookup keeps geo blocked.
+func RefreshImportLocations(ctx context.Context, db *database.DB, userID, activityID string, data *model.ActivityData, deps *Stage1Deps) error {
+	fields := map[string]any{"start_city": nil, "start_state": nil, "start_country": nil, "start_country_code": nil, "end_city": nil, "end_country": nil, "end_country_code": nil}
+	if data.HasGPS {
+		_, geocoder := resolveStage1Deps(deps)
+		if err := addLocationFields(ctx, db, userID, data, geocoder, fields); err != nil {
+			return err
+		}
+	}
+	return db.UpdateEnrichmentFields(ctx, activityID, fields)
+}
+
+func usableLocation(d *model.ActivityData) bool {
+	return !d.IsVirtual && !d.StartedAt.IsZero() && (d.StartLat != 0 || d.StartLng != 0) && math.Abs(d.StartLat) <= 90 && math.Abs(d.StartLng) <= 180
 }
 
 func shouldSyncEBikeSystemTag(data *model.ActivityData) bool {
@@ -717,20 +793,12 @@ func fetchAndInsertWeather(parentCtx context.Context, db *database.DB, userID, a
 		slog.Warn("stage1: weather fetch failed (non-fatal)", "activity_id", activityID, "error", err)
 		return
 	}
-	if err := db.InsertWeatherReadings(ctx, activityID, readings); err != nil {
-		slog.Warn("stage1: weather insert failed (non-fatal)", "activity_id", activityID, "error", err)
-		return
+	prefs, err := db.GetWeatherPrefs(ctx, userID)
+	if err == nil {
+		err = db.ReplaceActivityWeather(ctx, userID, activityID, readings, prefs.AutoTags)
 	}
-	// Sync weather tags to activity_tags junction table
-	prefs, _ := db.GetWeatherPrefs(ctx, userID)
-	if prefs.AutoTags {
-		var allWeatherTags []string
-		for _, r := range readings {
-			allWeatherTags = append(allWeatherTags, r.Tags...)
-		}
-		if err := db.SyncWeatherTagsToActivityTags(ctx, activityID, userID, allWeatherTags); err != nil {
-			slog.Warn("stage1: sync weather tags failed (non-fatal)", "activity_id", activityID, "error", err)
-		}
+	if err != nil {
+		slog.Warn("stage1: weather update failed", "activity_id", activityID, "error", err)
 	}
 }
 
@@ -984,4 +1052,95 @@ func abs64(v int64) int64 {
 		return -v
 	}
 	return v
+}
+
+// RefreshImportWeather uses the committed stream and replaces weather and tags
+// exactly once, including successful empty and non-applicable results.
+func RefreshImportWeather(parent context.Context, db *database.DB, userID, activityID string, data *model.ActivityData, deps *Stage1Deps) error {
+	return refreshWeather(parent, db, userID, activityID, data, deps, false)
+}
+
+// RefreshBackfillWeather also accepts a non-GPS activity with a verified
+// location tag. Such activities get one reading at the start time.
+func RefreshBackfillWeather(parent context.Context, db *database.DB, userID, activityID string, data *model.ActivityData, deps *Stage1Deps) error {
+	return refreshWeather(parent, db, userID, activityID, data, deps, true)
+}
+
+func refreshWeather(parent context.Context, db *database.DB, userID, activityID string, data *model.ActivityData, deps *Stage1Deps, allowLocationTag bool) error {
+	ctx, cancel := context.WithTimeout(parent, 30*time.Second)
+	defer cancel()
+	if (!data.HasGPS && !allowLocationTag) || !usableLocation(data) {
+		return db.ReplaceActivityWeather(ctx, userID, activityID, nil, false)
+	}
+	settings, err := db.GetEnrichmentSettings(ctx, userID)
+	if err != nil {
+		return err
+	}
+	if !settings.EnableWeatherEnrichment {
+		return errors.New("weather enrichment disabled")
+	}
+	prefs, err := db.GetWeatherPrefs(ctx, userID)
+	if err != nil {
+		return err
+	}
+	var reqs []WeatherRequest
+	if data.HasGPS {
+		reqs, err = trackWeatherRequests(ctx, db, activityID, data, prefs)
+		if err != nil {
+			return err
+		}
+	} else {
+		reqs = []WeatherRequest{{ReadingType: "single", Lat: data.StartLat, Lng: data.StartLng, At: data.StartedAt}}
+	}
+	weather, _ := resolveStage1Deps(deps)
+	readings, err := weather.FetchReadings(ctx, reqs)
+	if err != nil {
+		return err
+	}
+	return db.ReplaceActivityWeather(ctx, userID, activityID, readings, prefs.AutoTags)
+}
+
+func trackWeatherRequests(ctx context.Context, db *database.DB, activityID string, data *model.ActivityData, prefs model.WeatherPrefs) ([]WeatherRequest, error) {
+	var minPtr, maxPtr *float64
+	if data.MinElevationM != 0 {
+		v := data.MinElevationM
+		minPtr = &v
+	}
+	if data.MaxElevationM != 0 {
+		v := data.MaxElevationM
+		maxPtr = &v
+	}
+
+	var summitLat, summitLng *float64
+	var summitAlt float64
+	var summitAt *time.Time
+	var midLat, midLng, midMeanAlt float64
+	var midAt *time.Time
+
+	c := DetermineWeatherCase(data.ElapsedTimeS, data.MinElevationM, data.MaxElevationM, prefs)
+	if c == CaseMountain {
+		if slat, slng, salt, sat, ok, err := summitPointForWeather(ctx, db.Pool, activityID); err != nil {
+			return nil, err
+		} else if ok {
+			summitLat, summitLng, summitAlt = &slat, &slng, salt
+			summitAt = &sat
+		}
+	}
+	if c == CaseMountain || c == CaseLong {
+		if mlat, mlng, malt, mat, ok, err := midpointGPSForWeather(ctx, db.Pool, activityID); err != nil {
+			return nil, err
+		} else if ok {
+			midLat, midLng, midMeanAlt = mlat, mlng, malt
+			midAt = &mat
+		}
+	}
+
+	return BuildWeatherRequests(
+		data.StartLat, data.StartLng, data.StartedAt,
+		data.ElapsedTimeS, minPtr, maxPtr,
+		summitLat, summitLng, summitAlt,
+		midLat, midLng, midMeanAlt,
+		summitAt, midAt,
+		prefs,
+	), nil
 }

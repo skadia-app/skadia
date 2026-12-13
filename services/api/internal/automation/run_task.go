@@ -50,40 +50,40 @@ func runTaskFires(triggerEvent string) bool {
 // changes nothing; any other refusal sets a rule warning with its code; a
 // request that went through clears the run_task warnings, never a warning of
 // another action.
-func runTaskChange(ctx context.Context, db *database.DB, activityID, userID string, rule model.AutomationRule, change rules.ActivityChange, ac applyContext) {
+func runTaskChange(ctx context.Context, db *database.DB, activityID, userID string, rule model.AutomationRule, change rules.ActivityChange, ac applyContext) (bool, error) {
 	if ac.reapply || !runTaskFires(ac.trigger) {
 		slog.Debug("run_task skipped for this trigger", "rule_id", rule.ID, "trigger_event", ac.trigger, "reapply", ac.reapply)
-		return
+		return false, nil
 	}
 	scheduleID, _ := change.Value.(string)
 	if scheduleID == "" {
-		return
+		return false, nil
 	}
 	starter := scheduleStarter()
 	if starter == nil {
 		slog.Warn("run_task skipped: background job engine not running", "rule_id", rule.ID, "schedule_id", scheduleID)
-		return
+		return false, nil
 	}
 	_, err := starter.RuleRunNow(ctx, userID, scheduleID)
 	if err == nil {
 		if err := db.ClearRuleWarningCode(ctx, rule.ID, userID, database.RunTaskRuleWarnings...); err != nil {
-			slog.Warn("clear rule warning", "rule_id", rule.ID, "error", err)
+			return true, err
 		}
-		return
+		return true, nil
 	}
 	te, ok := tasks.AsError(err)
 	if !ok {
-		slog.Warn("run_task request failed", "activity_id", activityID, "rule_id", rule.ID, "schedule_id", scheduleID, "error", err)
-		return
+		return false, fmt.Errorf("start rule task: %w", err)
 	}
 	code, msg := runTaskWarning(te.Code, scheduleID)
 	if code == "" {
 		slog.Debug("run_task request not needed", "rule_id", rule.ID, "schedule_id", scheduleID, "reason", te.Code, "details", te.Details)
-		return
+		return false, nil
 	}
 	if err := db.SetRuleWarning(ctx, rule.ID, userID, code, msg); err != nil {
-		slog.Warn("set rule warning", "rule_id", rule.ID, "error", err)
+		return false, err
 	}
+	return false, nil
 }
 
 // runTaskWarning maps a RuleRunNow error code to the rule warning code and

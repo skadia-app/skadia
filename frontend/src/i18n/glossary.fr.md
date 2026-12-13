@@ -15,3 +15,4 @@
 - Vérification des valeurs : hint = remarque, suggested value = suggestion, implausible = peu plausible, elevation (indicateur) = dénivelé, moving time = temps en mouvement.
 - Évaluation des modèles (LLM) — reasoning effort = effort de raisonnement, test case = test, requests per minute = requêtes par minute, interrupted = interrompue.
 - Dans le chat, « Confirmé » indique la décision et « Exécuté » la réussite de l’opération. Le décompte peut porter sur toute la sélection même si la carte indique « Détails abrégés ».
+- Règles d'automatisation — light phase = Phase de luminosité, enable delivery = Autoriser l’envoi, preview only = Aperçu uniquement, simulate = Simuler, weather tag = tag météo.

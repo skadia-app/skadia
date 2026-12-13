@@ -27,8 +27,15 @@ func normalizeSportTaxonomyImportRow(table string, row map[string]any, targetCol
 			return nil, err
 		}
 	case "automation_rules":
-		if err := normalizeAutomationRuleSportJSON(row); err != nil {
+		if err := normalizeLegacyAutomationRuleConditions(row); err != nil {
 			return nil, err
+		}
+		// A sparse system rule inherits its logic from the locked local row.
+		if !boolValue(row["is_system"]) || row["conditions_logic"] != nil {
+			logic, _ := row["conditions_logic"].(string)
+			if err := normalizeAutomationRuleSportJSON(row, logic); err != nil {
+				return nil, err
+			}
 		}
 	case "gear":
 		if err := normalizeGearImportRow(row, targetCols); err != nil {
@@ -357,11 +364,8 @@ func normalizePredicateList(value any) ([]any, sport.ModifierPatch, error) {
 	return out, modifierPatch, nil
 }
 
-func normalizeAutomationRuleSportJSON(row map[string]any) error {
-	if err := normalizeLegacyAutomationRuleConditions(row); err != nil {
-		return err
-	}
-	input := rules.SportTaxonomyRuleJSON{}
+func normalizeAutomationRuleSportJSON(row map[string]any, logic string) error {
+	input := rules.SportTaxonomyRuleJSON{ConditionsLogic: logic}
 	if raw, ok, err := rawMessageFromRowValue(row["conditions"]); err != nil {
 		return fmt.Errorf("conditions: %w", err)
 	} else if ok {

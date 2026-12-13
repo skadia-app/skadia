@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
+	"slices"
 	"testing"
 	"time"
 
@@ -42,9 +43,9 @@ func TestShouldEvaluateRule(t *testing.T) {
 			"on_import", false,
 		},
 		{
-			"empty trigger matches all (manual apply)",
+			"empty trigger never matches",
 			model.AutomationRule{IsActive: true, TriggerEvent: "on_enrichment_complete"},
-			"", true,
+			"", false,
 		},
 		{
 			"inactive rule always skipped",
@@ -77,7 +78,7 @@ func TestShouldEvaluateRule(t *testing.T) {
 			"on_import", true,
 		},
 		{
-			"on_manual_apply only matches empty trigger",
+			"on_manual_apply skips import",
 			model.AutomationRule{IsActive: true, TriggerEvent: "on_manual_apply"},
 			"on_import", false,
 		},
@@ -99,6 +100,19 @@ func TestShouldEvaluateRule(t *testing.T) {
 			model.AutomationRule{IsActive: true, TriggerEvent: "on_enrichment_complete", SystemType: new("lift_detected")},
 			"on_import", false,
 		},
+	}
+	for _, tc := range []struct {
+		event, trigger string
+		want           bool
+	}{
+		{"backfill", "on_manual_apply", false}, {"recompute", "on_manual_apply", false},
+		{"recompute", "on_import", true}, {"backfill", "on_enrichment_complete", true},
+		{"manual", "on_manual_apply", true}, {"manual", "on_import", true}, {"manual", "on_enrichment_complete", true},
+		{"manual", "on_gear_usage_update", false}, {"on_gear_usage_update", "on_gear_usage_update", false},
+	} {
+		if got := shouldEvaluateRule(model.AutomationRule{IsActive: true, TriggerEvent: tc.trigger}, tc.event); got != tc.want {
+			t.Errorf("%s with %s = %v", tc.event, tc.trigger, got)
+		}
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -231,7 +245,7 @@ func TestEvaluateRule(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			rule := model.AutomationRule{
-				Conditions: json.RawMessage(tt.conditions),
+				Conditions: json.RawMessage(tt.conditions), TriggerEvent: "on_import", Actions: json.RawMessage(`[{"action":"notify","params":{"template":"ok"}}]`),
 			}
 			if got := EvaluateRule(rule, actMap); got != tt.want {
 				t.Errorf("EvaluateRule() = %v, want %v", got, tt.want)
@@ -377,5 +391,43 @@ func TestResolveNameTemplate(t *testing.T) {
 				t.Errorf("resolveNameTemplate(%q) = %q, want %q", tt.tmpl, got, tt.want)
 			}
 		})
+	}
+}
+
+func TestRuleOccasionsAndHistory(t *testing.T) {
+	created := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		ac       applyContext
+		triggers []string
+		external bool
+	}{
+		{applyContext{trigger: "on_import", importing: true}, []string{"on_import"}, true},
+		{applyContext{trigger: "on_enrichment_complete", importing: true}, []string{"on_enrichment_complete"}, true},
+		{applyContext{trigger: "on_import", importing: true, reapply: true}, []string{"on_import"}, false},
+		{applyContext{trigger: "on_enrichment_complete", importing: true, reapply: true}, []string{"on_enrichment_complete"}, false},
+		{applyContext{trigger: "on_enrichment_complete", reapply: true}, []string{"on_enrichment_complete"}, false},
+		{applyContext{trigger: "recompute"}, []string{"on_import", "on_enrichment_complete"}, false},
+		{applyContext{trigger: "backfill"}, []string{"on_import", "on_enrichment_complete"}, false},
+		{applyContext{trigger: "manual"}, []string{"on_import", "on_enrichment_complete", "on_manual_apply"}, false},
+	} {
+		if tc.ac.external() != tc.external {
+			t.Errorf("%+v: external eligibility", tc.ac)
+		}
+		for _, trigger := range []string{"on_import", "on_enrichment_complete", "on_manual_apply", "on_gear_usage_update"} {
+			for _, stamp := range []time.Time{{}, created.Add(-time.Second), created, created.Add(time.Second)} {
+				for _, active := range []bool{false, true} {
+					for _, variant := range []string{"normal", "retroactive", "system", "sync"} {
+						rule := model.AutomationRule{CreatedAt: created, TriggerEvent: trigger, IsActive: active, ApplyRetroactive: variant == "retroactive", IsSystem: variant == "system" || variant == "sync"}
+						if variant == "sync" {
+							rule.SystemType = new("indoor_sync")
+						}
+						want := active && slices.Contains(tc.triggers, trigger) && variant != "sync" && (tc.ac.trigger == "manual" || variant != "normal" || !stamp.Before(created))
+						if got := tc.ac.eligible(rule, stamp); got != want {
+							t.Errorf("%+v: %s %s active=%v created=%v got %v", tc.ac, trigger, variant, active, stamp, got)
+						}
+					}
+				}
+			}
+		}
 	}
 }

@@ -52,7 +52,7 @@ func TestUpdateRuleRejectsPartialMixedSportTupleAndLegacyList(t *testing.T) {
 	rule, err := db.CreateRule(context.Background(), userID, &model.AutomationRuleCreate{
 		Name:       "Legacy",
 		Conditions: json.RawMessage(`[{"field":"sport_type","op":"in","value":["running"]}]`),
-		Actions:    json.RawMessage(`[]`),
+		Actions:    json.RawMessage(`[{"action":"notify","params":{"template":"ok"}}]`),
 	})
 	if err != nil {
 		t.Fatalf("CreateRule: %v", err)
@@ -72,7 +72,7 @@ func TestUpdateRuleRejectsPartialMixedLegacyListAndSportTuple(t *testing.T) {
 		ConditionGroups: json.RawMessage(`[
 			{"logic":"and","conditions":[{"field":"sport_tuple","op":"in","value":[{"sport_type":"cycling"}]}]}
 		]`),
-		Actions: json.RawMessage(`[]`),
+		Actions: json.RawMessage(`[{"action":"notify","params":{"template":"ok"}}]`),
 	})
 	if err != nil {
 		t.Fatalf("CreateRule: %v", err)

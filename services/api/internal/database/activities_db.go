@@ -158,7 +158,7 @@ func insertActivityOnQuerier(ctx context.Context, q rowQuerier, userID string, d
 			gps_accuracy_m,
 			-- Suunto Training Load
 			suunto_vo2max, suunto_peak_epoc, suunto_recovery_time_h,
-			is_commute, import_pending_hash
+			is_commute, import_pending_hash, rule_unavailable_sources
 		) VALUES (
 			-- Core ($1-$4, parsed reuses $3/$4)
 			$1, $2, $3, $4,
@@ -265,7 +265,7 @@ func insertActivityOnQuerier(ctx context.Context, q rowQuerier, userID string, d
 			-- Suunto Training Load ($159-$161)
 			$159, $160, $161,
 			-- Importer/runtime modifier ($162)
-			$162, $163
+			$162, $163, $164
 		)
 		RETURNING id, is_electric, is_virtual, created_at, updated_at`,
 		userID, nilIfEmpty(data.FileHash), data.SportType, nilIfEmpty(data.SubType), // $1-$4
@@ -329,7 +329,7 @@ func insertActivityOnQuerier(ctx context.Context, q rowQuerier, userID string, d
 		data.Vo2MaxMlKgMin, data.Vo2MaxCalibrated, data.Vo2MaxHrSource, data.Vo2MaxSpeedSource, // $154-$157
 		nilIfZeroInt(data.GpsAccuracyM),                                  // $158
 		data.SuuntoVO2max, data.SuuntoPeakEPOC, data.SuuntoRecoveryTimeH, // $159-$161
-		data.IsCommute, nilIfEmpty(data.ImportPendingHash), // $162-$163
+		data.IsCommute, nilIfEmpty(data.ImportPendingHash), initialRuleSources(data.ImportPendingHash), // $162-$164
 	).Scan(&id, &isElectric, &isVirtual, &createdAt, &updatedAt)
 	if err != nil {
 		return nil, fmt.Errorf("insert activity: %w", err)
@@ -714,6 +714,22 @@ func (db *DB) InsertTrackWithRateTx(ctx context.Context, tx pgx.Tx, activityID s
 // ReplaceTrackTx updates the geometry and its privacy mask in the same
 // transaction as the stream rewrite, including removal for non-GPS files.
 func (db *DB) ReplaceTrackTx(ctx context.Context, tx pgx.Tx, activityID, userID string, data *model.ActivityData) error {
+	// Point geofences and sun elevation use the stored endpoints, not
+	// track_full. Retire the previous file's points in this transaction too.
+	tag, err := tx.Exec(ctx, `
+		UPDATE activities SET
+		    rule_unavailable_sources = array_remove(rule_unavailable_sources, 'track'),
+		    start_location = CASE WHEN $3::boolean AND $4::float8 BETWEEN -90 AND 90 AND $5::float8 BETWEEN -180 AND 180
+		        AND ($4<>0 OR $5<>0) THEN ST_SetSRID(ST_MakePoint($5, $4), 4326) END,
+		    end_location = CASE WHEN $3 AND $6::float8 BETWEEN -90 AND 90 AND $7::float8 BETWEEN -180 AND 180
+		        AND ($6<>0 OR $7<>0) THEN ST_SetSRID(ST_MakePoint($7, $6), 4326) END
+		WHERE id=$1 AND user_id=$2`, activityID, userID, data.HasGPS, data.StartLat, data.StartLng, data.EndLat, data.EndLng)
+	if err != nil {
+		return fmt.Errorf("replace track endpoints: %w", err)
+	}
+	if tag.RowsAffected() != 1 {
+		return pgx.ErrNoRows
+	}
 	if err := db.DeleteTrackTx(ctx, tx, activityID); err != nil {
 		return err
 	}
@@ -806,9 +822,13 @@ func (db *DB) InsertSensors(ctx context.Context, activityID string, sensors []mo
 // links the newly stored original (LinkActivityOriginalFile). Empty values
 // keep the stored ones.
 func (db *DB) SetReplacedFileIdentity(ctx context.Context, id, fileHash, format, filename string) error {
-	_, err := db.Pool.Exec(ctx, `
-		UPDATE activities a SET
-			import_pending_hash = $2,
+	return setReplacedFileIdentity(ctx, db.Pool, id, fileHash, format, filename)
+}
+
+func setReplacedFileIdentity(ctx context.Context, q Querier, id, fileHash, format, filename string) error {
+	_, err := q.Exec(ctx, `
+  UPDATE activities a SET
+   import_pending_hash = $2,
 			file_hash = CASE
 				WHEN $2::text IS NULL THEN a.file_hash
 				WHEN EXISTS (SELECT 1 FROM activities o
@@ -1772,29 +1792,43 @@ func (db *DB) UpdateActivity(ctx context.Context, id, userID string, update *mod
 		}
 	}
 
-	// Apply primary gear assignment outside of the activities UPDATE — it lives
-	// in activity_gear_assignments since the activities.gear_id column was
-	// dropped. We rely on the user-match trigger to enforce that gear belongs
-	// to the same user as the activity (and reject cross-user assignments).
-	if clearPrimaryGear {
-		if err := ClearPrimaryGearForActivityTx(ctx, db.Pool, id); err != nil {
-			return nil, fmt.Errorf("update activity: clear gear: %w", err)
+	// RETURNING captures the displaced item in the statement that changes it.
+	if clearPrimaryGear || setPrimaryGearID != "" {
+		var impacted []string
+		if clearPrimaryGear {
+			var oldID string
+			// The deletion trigger handles existing assignments. An explicit
+			// clear also confirms absence when a restore left no row to delete.
+			err := db.Pool.QueryRow(ctx, `
+				WITH removed AS (
+				    DELETE FROM activity_gear_assignments
+				    WHERE activity_id=$1 AND user_id=$2 AND role_key='primary'
+				    RETURNING gear_id
+				), confirmed_empty AS (
+				    UPDATE activities SET rule_unavailable_sources=array_remove(rule_unavailable_sources,'gear')
+				    WHERE id=$1 AND user_id=$2 AND 'gear'=ANY(rule_unavailable_sources)
+				      AND NOT EXISTS (SELECT FROM removed)
+				)
+				SELECT COALESCE((SELECT gear_id::text FROM removed),'')
+				FROM activities WHERE id=$1 AND user_id=$2`, id, userID).Scan(&oldID)
+			if errors.Is(err, pgx.ErrNoRows) {
+				return nil, ErrNotFound
+			}
+			if err != nil {
+				return nil, fmt.Errorf("update activity: clear gear: %w", err)
+			}
+			if oldID != "" {
+				impacted = []string{oldID}
+			}
+		} else {
+			var err error
+			impacted, err = SetUserPrimaryGearTx(ctx, db.Pool, userID, setPrimaryGearID, []string{id})
+			if err != nil {
+				return nil, fmt.Errorf("update activity: assign gear: %w", err)
+			}
 		}
-	} else if setPrimaryGearID != "" {
-		// Verify the gear belongs to the same user before writing the aga row.
-		// This produces a clean error instead of relying on the trigger raise.
-		var owns bool
-		if err := db.Pool.QueryRow(ctx,
-			`SELECT EXISTS(SELECT 1 FROM gear WHERE id = $1 AND user_id = $2)`,
-			setPrimaryGearID, userID,
-		).Scan(&owns); err != nil {
-			return nil, fmt.Errorf("update activity: verify gear ownership: %w", err)
-		}
-		if !owns {
-			return nil, fmt.Errorf("update activity: gear %s does not belong to user %s", setPrimaryGearID, userID)
-		}
-		if err := SetPrimaryGearForActivityTx(ctx, db.Pool, id, setPrimaryGearID, "user"); err != nil {
-			return nil, fmt.Errorf("update activity: set gear: %w", err)
+		if err := db.RefreshDirectGearUsage(ctx, userID, impacted); err != nil {
+			return nil, fmt.Errorf("update activity: refresh assigned gear: %w", err)
 		}
 	}
 	if update.ExcludeLiftSubtraction != nil {
@@ -2250,6 +2284,19 @@ func (db *DB) ListActivityIDsForUser(ctx context.Context, userID string) ([]stri
 	return ids, nil
 }
 
+// ImportRuleSources are invalid until the corresponding import step has
+// committed. Direct inserts outside the import pipeline keep their defaults.
+func ImportRuleSources() []string {
+	return []string{"light", "recorder", "sensors", "laps", "segments", "weather", "load", "geo", "summits", "borders", "surfaces", "stops", "ascents", "intervals", "lift", "totals", "stage1"}
+}
+
+func initialRuleSources(pending string) []string {
+	if pending == "" {
+		return []string{}
+	}
+	return ImportRuleSources()
+}
+
 // UpdateRunningForm persists computed running form metrics for an activity.
 func (db *DB) UpdateRunningForm(ctx context.Context, activityID string, dutyFactor, verticalRatio, gctAsymmetry, fatigueDuty, fatigueVR *float64, tier *int) error {
 	_, err := db.Pool.Exec(ctx, `
@@ -2449,9 +2496,10 @@ type ReprocessInfo struct {
 	SportTypeIsManual bool
 	OriginalFilename  string
 	ReprocessOriginal
-	ParentFilename string
-	ImportPending  bool
-	UserID         string // activity owner
+	ParentFilename    string
+	ImportPending     bool
+	TotalsUnavailable bool   `json:"-"`
+	UserID            string // activity owner
 
 	// Stored sport state. A re-parse whose file carries no sport keeps it
 	// instead of resetting the activity to the unknown sport.
@@ -2473,6 +2521,7 @@ func (db *DB) GetActivityReprocessInfo(ctx context.Context, activityID string) (
 		        COALESCE(a.file_id::text, ''), COALESCE(a.file_hash, ''), a.user_id,
 		        COALESCE(p.id::text, ''), COALESCE(p.file_id::text, ''), COALESCE(p.file_hash, ''), COALESCE(p.original_filename, ''),
 		        a.import_pending_hash IS NOT NULL OR p.import_pending_hash IS NOT NULL,
+                'totals'=ANY(a.rule_unavailable_sources),
 		        COALESCE(a.sport_type, ''), COALESCE(a.sub_type, ''),
 		        COALESCE(a.parsed_sport_type, ''), COALESCE(a.parsed_sub_type, ''),
 		        COALESCE(a.is_electric, false), COALESCE(a.is_indoor, false), COALESCE(a.is_virtual, false),
@@ -2483,7 +2532,7 @@ func (db *DB) GetActivityReprocessInfo(ctx context.Context, activityID string) (
 		 WHERE a.id = $1`,
 		activityID,
 	).Scan(&info.FileFormat, &info.SportTypeIsManual, &info.OriginalFilename, &info.FileID, &info.FileHash, &info.UserID,
-		&info.ParentID, &info.ParentFileID, &info.ParentFileHash, &info.ParentFilename, &info.ImportPending,
+		&info.ParentID, &info.ParentFileID, &info.ParentFileHash, &info.ParentFilename, &info.ImportPending, &info.TotalsUnavailable,
 		&info.SportType, &info.SubType,
 		&info.ParsedSportType, &info.ParsedSubType,
 		&info.IsElectric, &info.IsIndoor, &info.IsVirtual, &info.IsCommute)
@@ -2735,8 +2784,8 @@ func buildActivityMetricsUpdateSQL(activityID string, data *model.ActivityData, 
 	// Training load
 	sets = append(sets, fmt.Sprintf("tss = %s", idx()))
 	args = append(args, nilIfZeroF64(data.TSS))
-	sets = append(sets, fmt.Sprintf("trimp = %s", idx()))
-	args = append(args, nilIfZeroF64(data.TRIMP))
+	// TRIMP is owned by the load calculation. A metrics-only reparse
+	// must leave the last completed load intact.
 	sets = append(sets, fmt.Sprintf("total_calories = %s", idx()))
 	args = append(args, sessionIntMetric(data.TotalCalories, data.TotalCaloriesValid))
 	sets = append(sets, fmt.Sprintf("aerobic_training_effect = %s", idx()))

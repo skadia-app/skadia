@@ -116,7 +116,6 @@ var checkInputWriterExceptions = map[string]string{
 
 	// Not a check input after all.
 	"internal/database/activity_country_backfill.go:backfillActivityCountries": "dynamic SET list of geocoded place-name columns only",
-	"internal/database/weather.go:SyncWeatherTagsToActivityTags":               "weather tags only; none is a system modifier tag (Indoor, Pendeln, E-Bike), so the tag trigger leaves the flags alone",
 	"internal/enrichment/intervals.go:retractIntervalTag":                      "the interval-training tag only; not a system modifier tag, so the tag trigger leaves the flags alone",
 	"internal/enrichment/intervals.go:upsertIntervalTag":                       "the interval-training tag only; not a system modifier tag, so the tag trigger leaves the flags alone",
 

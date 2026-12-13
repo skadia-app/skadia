@@ -494,15 +494,20 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 			SourcePlatform:   "strava",
 			ConflictStrategy: params.Options.ConflictStrategy,
 		}
+		if gearName != "" {
+			data.ImportGearID, err = resolveStravaActivityGear(ctx, params, gearName, stravaID)
+			if err != nil {
+				result.Errors = append(result.Errors, fmt.Sprintf("resolve activity gear strava_id=%d: %s", stravaID, err))
+				tracker.Error(ctx, err)
+				continue
+			}
+		}
 		actResult, err := params.ImportService.ProcessActivity(ctx, params.UserID, data, fileBytes, importMeta)
 		if err != nil {
 			slog.Warn("strava activities: ProcessActivity failed", "strava_id", stravaID, "error", err)
 			result.Errors = append(result.Errors, fmt.Sprintf("process strava_id=%d: %s", stravaID, err))
 			tracker.Error(ctx, err)
 			continue
-		}
-		if gearName != "" {
-			assignStravaActivityGear(ctx, params, actResult.ActivityID, gearName, stravaID)
 		}
 
 		if actResult.Status == "skipped" {
@@ -511,7 +516,7 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 			continue
 		}
 		if !actResult.ResumeStorage && actResult.Status != "created" && actResult.ShouldPostProcess() {
-			if postErr := params.ImportService.PostProcess(ctx, params.UserID, actResult.ActivityID, data, fileID, format, filename); postErr != nil {
+			if postErr := params.ImportService.PostProcess(ctx, params.UserID, actResult.ActivityID, data, fileID, format, filename, actResult.Origin()); postErr != nil {
 				tracker.Error(ctx, postErr)
 				result.Errors = append(result.Errors, fmt.Sprintf("post-process %s: %s", actResult.ActivityID, postErr))
 				continue
@@ -563,7 +568,7 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 		}
 
 		// New activity inserted: run PostProcess (streams, track, heatmap, Stage 1, NATS…)
-		if err := params.ImportService.PostProcess(ctx, params.UserID, actResult.ActivityID, data, fileID, format, filename); err != nil {
+		if err := params.ImportService.PostProcess(ctx, params.UserID, actResult.ActivityID, data, fileID, format, filename, actResult.Origin()); err != nil {
 			tracker.Error(ctx, err)
 			result.Errors = append(result.Errors, fmt.Sprintf("post-process %s: %s", actResult.ActivityID, err))
 			continue
@@ -608,19 +613,17 @@ func stravaActivityGearName(row []string, hdr map[string]int) string {
 	return ""
 }
 
-func assignStravaActivityGear(ctx context.Context, params ImportParams, activityID, gearName string, stravaID int64) {
+func resolveStravaActivityGear(ctx context.Context, params ImportParams, gearName string, stravaID int64) (string, error) {
 	exists, gearID, err := params.DB.GearExistsByNameForUser(ctx, params.UserID, gearName)
 	if err != nil {
 		slog.Warn("strava activities: gear lookup failed", "strava_id", stravaID, "gear", gearName, "error", err)
-		return
+		return "", err
 	}
 	if !exists {
 		slog.Debug("strava activities: gear not found for activity assignment", "strava_id", stravaID, "gear", gearName)
-		return
+		return "", nil
 	}
-	if err := database.SetPrimaryGearForActivityTx(ctx, params.DB.Pool, activityID, gearID, "import"); err != nil {
-		slog.Warn("strava activities: gear assignment failed", "strava_id", stravaID, "gear", gearName, "error", err)
-	}
+	return gearID, nil
 }
 
 func csvRowToMap(row []string, hdr map[string]int) map[string]string {

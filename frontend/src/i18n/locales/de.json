@@ -2798,7 +2798,7 @@
     "nameRequiredLabel": "Name *",
     "namePlaceholder": "z. B. Mountainbike-Aktivitäten automatisch taggen",
     "priority": "Priorität",
-    "priorityHelp": "Höhere Werte laufen zuerst. Bei gleicher Priorität entscheidet die Listenreihenfolge. Mit \"Weitere Regeln stoppen\" verhinderst du spätere Regeln.",
+    "priorityHelp": "Kleinere Zahlen kommen zuerst, danach entscheiden Name und ID. Ein Treffer kann weitere Regeln stoppen.",
     "trigger": "Auslöser",
     "triggers": {
       "onImport": "Beim Import",
@@ -2838,7 +2838,13 @@
       "startsWith": "beginnt mit",
       "endsWith": "endet mit",
       "in": "in",
-      "between": "zwischen"
+      "between": "zwischen",
+      "any": "Mindestens einer",
+      "all": "Alle",
+      "none": "Keiner",
+      "notIn": "nicht in",
+      "isNull": "ist leer",
+      "isNotNull": "ist gesetzt"
     },
     "conditionControls": {
       "sportType": "Sportart",
@@ -2936,7 +2942,10 @@
       "intensity": {
         "locker": "Locker",
         "moderat": "Moderat",
-        "intensiv": "Intensiv"
+        "intensiv": "Intensiv",
+        "aerob": "Aerob",
+        "schwellenbereich": "Schwellenbereich",
+        "hochintensiv": "Hochintensiv"
       },
       "timeOfDay": {
         "nacht": "Nacht",
@@ -2944,7 +2953,12 @@
         "morgen": "Morgen",
         "mittag": "Mittag",
         "nachmittag": "Nachmittag",
-        "abend": "Abend"
+        "abend": "Abend",
+        "astronomische-daemmerung": "Astronomische Dämmerung",
+        "nautische-daemmerung": "Nautische Dämmerung",
+        "buergerliche-daemmerung": "Bürgerliche Dämmerung",
+        "goldene-stunde": "Goldene Stunde",
+        "tag": "Tageslicht"
       },
       "sensorTypes": {
         "heart_rate": "Herzfrequenz",
@@ -3030,6 +3044,25 @@
           "fish": "Angeln",
           "generic": "Allgemein"
         }
+      },
+      "weather": {
+        "klar": "Klar",
+        "überwiegend klar": "Überwiegend klar",
+        "teilweise bewölkt": "Teilweise bewölkt",
+        "bedeckt": "Bedeckt",
+        "unbekannt": "Unbekannt",
+        "Nebel": "Nebel",
+        "Nieselregen": "Nieselregen",
+        "gefrierender Nieselregen": "Gefrierender Nieselregen",
+        "Regen": "Regen",
+        "gefrierender Regen": "Gefrierender Regen",
+        "Schneefall": "Schneefall",
+        "Schneegriesel": "Schneegriesel",
+        "Regenschauer": "Regenschauer",
+        "Schneeschauer": "Schneeschauer",
+        "Gewitter": "Gewitter",
+        "Gewitter mit leichtem Hagel": "Gewitter mit leichtem Hagel",
+        "Gewitter mit starkem Hagel": "Gewitter mit starkem Hagel"
       }
     },
     "segmentPreview": {
@@ -3073,7 +3106,9 @@
       "radiusMeters": "Radius in Metern",
       "latitude": "Breite:",
       "longitude": "Länge:",
-      "setCenterHint": "Klicke auf die Karte oder ziehe den Pin, um den Mittelpunkt zu setzen."
+      "setCenterHint": "Klicke auf die Karte oder ziehe den Pin, um den Mittelpunkt zu setzen.",
+      "dwell": "Aufenthalt",
+      "duration": "Mindestaufenthalt (s)"
     },
     "choices": {
       "any": "egal",
@@ -3139,6 +3174,8 @@
       "taxonomyConditionValueRequired": "Taxonomie-Bedingung braucht mindestens einen Wert in Gruppe {{index}}",
       "numericConditionValueRequired": "Numerische Bedingung braucht einen gültigen Zahlenwert in Gruppe {{index}}",
       "numericConditionValueRequiredInBranch": "Numerische Bedingung braucht einen gültigen Zahlenwert im Zweig „Sonst wenn“ {{branch}}, Gruppe {{index}}",
+      "duplicateSportAction": "Lege die Sportart in Zweig {{index}} nur einmal fest.",
+      "gearNotificationText": "Entferne die Platzhalter aus der Ausrüstungsbenachrichtigung in Zweig {{index}}.",
       "duplicateSportSelection": "Sportauswahl enthält Duplikate in Gruppe {{index}}",
       "chooseSchedule": "Geplante Aufgabe wählen"
     },
@@ -3146,7 +3183,24 @@
       "actionsConflict": "Aktionen widersprechen sich",
       "actionConflictsTag": "{{action}} widerspricht Tag {{tag}}",
       "actionConflictsTagRemoval": "{{action}} widerspricht Tag {{tag}} entfernen"
-    }
+    },
+    "noGearHint": "Auch Aktivitäten ohne zugewiesene Ausrüstung.",
+    "retroactive": "Beim Neuverarbeiten auch früher hochgeladene Aktivitäten berücksichtigen",
+    "unlisted": "Nicht gelistet ({{value}})",
+    "removeUnlisted": "Nicht gelisteten Wert „{{value}}“ entfernen",
+    "noChoices": "Keine Auswahl verfügbar",
+    "invalidCondition": "Prüfe die Werte in Gruppe {{index}}. Ersetze oder entferne nicht unterstützte Werte.",
+    "unreadable": "Diese Regel kann nicht gelesen werden. Beim Umbenennen bleiben die gespeicherten Bedingungen und Aktionen erhalten.",
+    "rebuild": "Bedingungen und Aktionen neu anlegen",
+    "weatherTagUnavailable": "Wetter-Tags sind beim Import noch nicht verfügbar. Wähle einen anderen Tag oder wechsle den Auslöser.",
+    "incompatible": "Für diesen Auslöser nicht verfügbar. Wechsle den Auslöser oder ersetze den Eintrag.",
+    "deviceTSS": "Nur Geräte-TSS",
+    "moreSegments": "Weitere Segmente laden",
+    "rank": "Platz",
+    "time_s": "Zeit (s)",
+    "unknownGeometry": "Unbekanntes Gebiet. Ersetze diese Bedingung.",
+    "notification": "Benachrichtigungstext",
+    "webhookUrl": "Webhook-URL"
   },
   "automationRules": {
     "title": "Automatisierungsregeln",
@@ -3246,7 +3300,9 @@
         "set_virtual": "Virtuell",
         "set_commute": "Pendeln",
         "set_field": "Feld setzen",
-        "run_task": "Aufgabe starten"
+        "run_task": "Aufgabe starten",
+        "notify": "Benachrichtigung senden",
+        "webhook": "Webhook senden"
       },
       "fields": {
         "sport_type": "Sportart",
@@ -3264,7 +3320,7 @@
         "weekday": "Wochentag",
         "month": "Monat",
         "season": "Jahreszeit",
-        "time_of_day": "Tageszeit",
+        "time_of_day": "Lichtphase",
         "distance_m": "Distanz",
         "avg_speed_ms": "Ø Geschwindigkeit",
         "max_speed_ms": "Max. Geschwindigkeit",
@@ -3369,7 +3425,14 @@
         "efficiency_factor": "Efficiency Factor",
         "intensity_factor": "Intensity Factor",
         "workout_rpe": "RPE",
-        "workout_feel": "Gefühl"
+        "workout_feel": "Gefühl",
+        "tags": "Tags",
+        "is_round_trip": "Rundtour",
+        "is_electric": "E-Antrieb",
+        "is_virtual": "Virtuell",
+        "is_commute": "Pendeln",
+        "exclude_from_heatmap": "Aus Heatmap ausschließen",
+        "exclude_from_stats": "Aus Statistiken ausschließen"
       },
       "unknownSchedule": "Zeitplan nicht gefunden"
     },
@@ -3379,6 +3442,58 @@
       "task_disabled": "Die geplante Aufgabe dieser Regel ist deaktiviert. Aktiviere sie in der Werkstatt, sonst startet die Regel nichts.",
       "task_not_startable": "Die Aufgabe dieser Regel lässt sich nicht starten (ereignisgesteuert, eingestellt oder auf dem Server abgeschaltet). Wähle einen anderen Zeitplan.",
       "unknown": "Die Regel hat beim letzten Lauf einen Hinweis gemeldet."
+    },
+    "comparison": {
+      "title": "Änderungen in den geprüften Aktivitäten",
+      "added": "Neue Treffer",
+      "removed": "Entfallene Treffer",
+      "changed": "Geändert",
+      "skipped": "Übersprungen",
+      "invalid": "Ungültig",
+      "matched": "Treffer",
+      "no_match": "Kein Treffer",
+      "branch": "Zweig {{index}}",
+      "before": "Vorher",
+      "after": "Jetzt",
+      "retraction": "Rücknahme",
+      "planned": "Geplant",
+      "suppressed": "Unterdrückt",
+      "simulate": "Simulieren",
+      "uncertain": "Das frühere Ergebnis ist unsicher, weil die Reihenfolge der Segmentzeiten nicht feststand.",
+      "warning": "Regeln können jetzt mehr Aktivitäten treffen. Die Anwendung umfasst auch ältere Aktivitäten außerhalb der Vorschau. Die Aktion „Tag entfernen“ kann auch manuell vergebene Tags entfernen."
+    },
+    "delivery": {
+      "review": "Versand prüfen",
+      "enable": "Versand freigeben",
+      "revoke": "Freigabe widerrufen",
+      "enabled": "Versand freigegeben",
+      "previewOnly": "Nur Vorschau",
+      "hint": "Prüfe Nachrichten und Ziele. Bei Webhooks siehst du nur die Serveradresse. Die Freigabe erlaubt künftigen Versand bei geänderter Nutzung und aktiver Regel. Nach einer Änderung musst du die Regel erneut freigeben.",
+      "checked": "{{scanned}} von {{total}} Ausrüstungsgegenständen geprüft. {{matches}} Treffer.",
+      "failed": "Versand konnte nicht geändert werden. Öffne die Vorschau erneut, um die aktuelle Regel zu prüfen."
+    },
+    "reasons": {
+      "invalid": "Prüfe die Regel.",
+      "invalid_array": "Eine Liste in dieser Regel hat ein ungültiges Format.",
+      "invalid_trigger": "Wähle einen unterstützten Auslöser.",
+      "invalid_logic": "Wähle UND oder ODER für die Bedingungen.",
+      "invalid_branch": "Prüfe die Reihenfolge der Zweige.",
+      "unexpected_groups": "Entferne die Bedingungen aus dem Sonst-Zweig.",
+      "missing_groups": "Füge diesem Zweig eine Bedingungsgruppe hinzu.",
+      "webhook_limit": "Verringere die Anzahl der Webhooks in dieser Regel.",
+      "invalid_reference": "Ein verknüpfter Eintrag ist nicht verfügbar.",
+      "external_suppressed": "Diese Aktion läuft beim manuellen Anwenden nicht.",
+      "source_unavailable": "Daten nicht verfügbar",
+      "manual_assignment": "Manuelle Zuordnung geschützt",
+      "removed_by_user": "Manuell entfernt",
+      "unchanged": "Bereits gesetzt",
+      "missing_target": "Ziel fehlt",
+      "stop_on_match": "Von früherer Regel gestoppt",
+      "system_sync": "Automatischer Abgleich",
+      "legacy_time_of_day": "Ersetze die alte Tageszeit durch eine Lichtphase.",
+      "invalid_operand": "Prüfe den Vergleichswert.",
+      "invalid_operator": "Wähle einen unterstützten Operator.",
+      "invalid_params": "Prüfe die Einstellungen der Aktion."
     }
   },
   "tagsPage": {

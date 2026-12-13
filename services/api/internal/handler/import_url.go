@@ -370,7 +370,7 @@ func (h *Handler) importFileBytes(ctx context.Context, userID string, fileBytes 
 	if !result.ResumeStorage && (result.Status == "enriched" || result.Status == "replaced") {
 		slog.Info("import_url: activity enriched/replaced", "status", result.Status, "id", result.ActivityID)
 		if result.ShouldPostProcess() {
-			if postErr := h.ImportService.PostProcess(ctx, userID, result.ActivityID, actData, "", format, filename); postErr != nil {
+			if postErr := h.ImportService.PostProcess(ctx, userID, result.ActivityID, actData, "", format, filename, result.Origin()); postErr != nil {
 				tracker.Error(ctx, postErr)
 				return nil, &importError{importErrGeneral, "failed to process activity"}
 			}
@@ -436,7 +436,7 @@ func (h *Handler) importFileBytes(ctx context.Context, userID string, fileBytes 
 		return nil, &importError{importErrGeneral, "failed to fetch inserted activity"}
 	}
 
-	if postErr := h.ImportService.PostProcess(ctx, userID, result.ActivityID, actData, fileID, format, filename); postErr != nil {
+	if postErr := h.ImportService.PostProcess(ctx, userID, result.ActivityID, actData, fileID, format, filename, result.Origin()); postErr != nil {
 		tracker.Error(ctx, postErr)
 		return nil, &importError{importErrGeneral, "failed to process activity"}
 	}

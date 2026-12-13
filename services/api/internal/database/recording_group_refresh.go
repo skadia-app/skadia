@@ -124,7 +124,7 @@ func runRecordingGroupRefreshDetached(userID string, fn func(ctx context.Context
 }
 
 // scheduleRecordingGroupRefreshTail runs the post-commit steps that cannot
-// share the mutation transaction (gear usage rule evaluation and the heatmap
+// share the mutation transaction (the heatmap
 // restore) detached from the caller's context.
 func (db *DB) scheduleRecordingGroupRefreshTail(targets recordingGroupRefreshTargets) {
 	if len(targets.gearIDs) == 0 && len(targets.heatmapActivityIDs) == 0 {
@@ -135,16 +135,11 @@ func (db *DB) scheduleRecordingGroupRefreshTail(targets recordingGroupRefreshTar
 	})
 }
 
-// completeRecordingGroupRefresh evaluates gear usage rules and restores
+// completeRecordingGroupRefresh restores
 // missing heatmap rows for the targets. Failures are logged and do not undo
 // the committed group change. The terra incognita cache is derived from
 // heatmap_lines only, so it is invalidated only when rows were restored.
 func (db *DB) completeRecordingGroupRefresh(ctx context.Context, targets recordingGroupRefreshTargets) {
-	if len(targets.gearIDs) > 0 {
-		if err := db.EvaluateGearUsageRulesForGear(ctx, targets.gearIDs); err != nil {
-			slog.Warn("recording group refresh: evaluate gear usage rules", "user_id", targets.userID, "error", err)
-		}
-	}
 	restoredAny := false
 	for _, activityID := range targets.heatmapActivityIDs {
 		restored, err := db.RestoreHeatmapDataIfMissing(ctx, activityID)
@@ -215,8 +210,7 @@ func SnapshotRecordingGroupFlags(ctx context.Context, q Querier, userID string, 
 
 // RefreshRecordingGroupFlagChanges runs after the mutation committed. It
 // re-reads the flags of the snapshot's activities, and for every activity whose
-// flag changed recomputes the owner's gear totals and re-evaluates gear usage
-// rules. Heatmap rows are restored only for activities that stopped being
+// flag changed recomputes the owner's gear totals. Heatmap rows are restored only for activities that stopped being
 // group secondaries; new secondaries keep theirs (see #181). Activities
 // deleted in the meantime are skipped. Gear refresh errors are returned; rule
 // and heatmap failures are logged. It runs synchronously in ctx; request paths

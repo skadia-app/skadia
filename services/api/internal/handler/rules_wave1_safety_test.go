@@ -12,6 +12,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 	"github.com/skadia-app/skadia/services/api/internal/middleware"
 	"github.com/skadia-app/skadia/services/api/internal/rules"
 )
@@ -140,6 +141,11 @@ func TestUpdateRuleClearsBranchesAndDeactivatesLegacyRule(t *testing.T) {
 
 	rr = httptest.NewRecorder()
 	h.UpdateRule(rr, ruleSafetyRequest(http.MethodPut, "/api/v1/automation-rules/"+ruleID, owner, ruleID, `{"branches":null}`))
+	if rr.Code != http.StatusBadRequest {
+		t.Fatalf("invalid fallback status = %d", rr.Code)
+	}
+	rr = httptest.NewRecorder()
+	h.UpdateRule(rr, ruleSafetyRequest(http.MethodPut, "/api/v1/automation-rules/"+ruleID, owner, ruleID, `{"branches":null,"conditions":`+ruleSafetyConditions+`,"actions":[{"action":"add_tag","params":{"tag_id":"`+tag+`"}}]}`))
 	if rr.Code != http.StatusOK {
 		t.Fatalf("clear branches: status = %d, body = %s, want 200", rr.Code, rr.Body.String())
 	}
@@ -264,5 +270,265 @@ func TestCreateRuleRunTaskValidation(t *testing.T) {
 	h.CreateRule(rr, ruleSafetyRequest(http.MethodPost, "/api/v1/automation-rules", owner, "", body(`{"schedule_id":"`+schedule(owner, "manual")+`"}`)))
 	if rr.Code != http.StatusCreated {
 		t.Fatalf("own schedule: status = %d, body = %s", rr.Code, rr.Body.String())
+	}
+}
+
+func TestRuleCommuteRemovalForOtherAndUnassignedBikes(t *testing.T) {
+	pool := fusionTestPool(t)
+	owner := insertTestUser(t, pool)
+	h := newTestHandler(t, pool)
+	ctx := t.Context()
+	tag := ruleSafetyTag(t, pool, owner, "Pendeln", true)
+	if _, err := createCommuteRule(ctx, h.DB, owner, 11, 12, 13, 14, 100, tag); err != nil {
+		t.Fatal(err)
+	}
+	var bikeA, bikeB string
+	for i, dest := range []*string{&bikeA, &bikeB} {
+		if err := pool.QueryRow(ctx, `INSERT INTO gear(user_id,name,type,scope)VALUES($1,$2,'bike','bike') RETURNING id::text`, owner, fmt.Sprint("Bike ", i)).Scan(dest); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var ruleID string
+	if err := pool.QueryRow(ctx, `INSERT INTO automation_rules(user_id,name,priority,trigger_event,conditions,actions)
+ VALUES($1,'Remove commute',1,'on_enrichment_complete',$2::jsonb,$3::jsonb) RETURNING id::text`, owner,
+		`[{"field":"gear_id","op":"neq","value":"`+bikeA+`"}]`, `[{"action":"remove_tag","params":{"tag_id":"`+tag+`"}}]`).Scan(&ruleID); err != nil {
+		t.Fatal(err)
+	}
+	var ids []string
+	for _, bike := range []string{bikeA, bikeB, ""} {
+		var id string
+		if err := pool.QueryRow(ctx, `INSERT INTO activities(user_id,sport_type,started_at,start_location,end_location)
+ VALUES($1,'cycling',now(),ST_SetSRID(ST_Point(12,11),4326),ST_SetSRID(ST_Point(14,13),4326)) RETURNING id::text`, owner).Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, id)
+		if bike != "" {
+			if _, err := pool.Exec(ctx, `INSERT INTO activity_gear_assignments(user_id,activity_id,gear_id,role_key,source)VALUES($1,$2,$3,'primary','user')`, owner, id, bike); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	rr := httptest.NewRecorder()
+	h.ApplySingleRule(rr, ruleSafetyRequest(http.MethodPost, "/automation-rules/"+ruleID+"/apply?dry_run=true&compare=true", owner, ruleID, ""))
+	var response struct {
+		Matches    int `json:"total_matches"`
+		Comparison struct {
+			Added int `json:"added_count"`
+		} `json:"comparison"`
+	}
+	if err := json.Unmarshal(rr.Body.Bytes(), &response); err != nil || response.Matches != 2 || response.Comparison.Added != 1 {
+		t.Fatalf("expected B and no assignment, with one new match: %s", rr.Body)
+	}
+	// The first rule creates the tag. Removing it in the next rule is
+	// executable even if the tag was absent at the start of this phase.
+	rr = httptest.NewRecorder()
+	h.ApplyRules(rr, ruleSafetyRequest(http.MethodPost, "/automation-rules/apply?dry_run=true&compare=true", owner, "", ""))
+	var combined struct {
+		Comparison struct {
+			Items []struct {
+				Rule     string `json:"rule_id"`
+				Activity string `json:"activity_id"`
+				After    struct {
+					Effects []struct {
+						Executable bool `json:"executable"`
+					} `json:"effects"`
+				} `json:"after"`
+			} `json:"items"`
+		} `json:"comparison"`
+	}
+	if err := json.Unmarshal(rr.Body.Bytes(), &combined); err != nil {
+		t.Fatal(err)
+	}
+	executable := false
+	for _, item := range combined.Comparison.Items {
+		if item.Rule == ruleID && item.Activity == ids[2] && len(item.After.Effects) == 1 {
+			executable = item.After.Effects[0].Executable
+		}
+	}
+	if !executable {
+		t.Fatalf("expected effective removal after commute match: %s", rr.Body)
+	}
+	all, err := h.DB.ListRules(ctx, owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, id := range ids {
+		for range 2 {
+			if err := h.ApplyRulesToActivity(ctx, id, owner, all, "on_enrichment_complete"); err != nil {
+				t.Fatal(err)
+			}
+			var flag, cached, assigned bool
+			if err := pool.QueryRow(ctx, `SELECT a.is_commute,COALESCE('Pendeln'=ANY(a.tags),false),EXISTS(SELECT FROM activity_tags WHERE activity_id=a.id AND tag_id=$2) FROM activities a WHERE a.id=$1`, id, tag).Scan(&flag, &cached, &assigned); err != nil {
+				t.Fatal(err)
+			}
+			if flag != (i == 0) || cached != flag || assigned != flag {
+				t.Errorf("bike %d flag=%v cached=%v assigned=%v", i, flag, cached, assigned)
+			}
+		}
+	}
+	var count int
+	if err := pool.QueryRow(ctx, "SELECT activity_count FROM tags WHERE id=$1", tag).Scan(&count); err != nil || count != 1 {
+		t.Fatalf("commute count %d %v", count, err)
+	}
+}
+
+func TestRuleComparisonReadonlyPagesAndOwnership(t *testing.T) {
+	pool := fusionTestPool(t)
+	owner, other := insertTestUser(t, pool), insertTestUser(t, pool)
+	h := newTestHandler(t, pool)
+	h.DB.ReadonlyPool = testdb.OpenReadonly(t)
+	ctx := t.Context()
+	rule := ruleSafetyRule(t, pool, owner, true, nil, `[{"action":"notify","params":{"template":"Synthetic"}}]`)
+	request := func(user, query string, status int) []byte {
+		t.Helper()
+		rr := httptest.NewRecorder()
+		h.ApplySingleRule(rr, ruleSafetyRequest(http.MethodPost, "/automation-rules/"+rule+"/apply?"+query, user, rule, ""))
+		if rr.Code != status {
+			t.Fatalf("preview status %d, want %d: %s", rr.Code, status, rr.Body)
+		}
+		return rr.Body.Bytes()
+	}
+	request(other, "compare=true&dry_run=true", 404)
+	request(owner, "compare=true", 400)
+	for _, total := range []int{0, 500, 501} {
+		if total > 0 {
+			if _, err := pool.Exec(ctx, `INSERT INTO activities(user_id,sport_type,started_at,distance_m)
+    SELECT $1,'cycling',now()-i*interval '1 minute',2000 FROM generate_series(1,$2::integer) i`, owner, map[int]int{500: 500, 501: 1}[total]); err != nil {
+				t.Fatal(err)
+			}
+		}
+		var result struct {
+			Scanned    int               `json:"scanned_activities"`
+			Total      int               `json:"total_activities"`
+			Capped     bool              `json:"scan_capped"`
+			Matches    []json.RawMessage `json:"matches"`
+			Comparison struct {
+				Changed   int               `json:"changed_count"`
+				Items     []json.RawMessage `json:"items"`
+				Truncated bool              `json:"truncated"`
+			} `json:"comparison"`
+		}
+		raw := request(owner, "compare=true&dry_run=true&offset=498&limit=1", 200)
+		if err := json.Unmarshal(raw, &result); err != nil {
+			t.Fatal(err)
+		}
+		if result.Scanned != min(500, total) || result.Total != total || result.Capped != (total > 500) || result.Comparison.Changed != result.Scanned || result.Comparison.Truncated != (total > 499) || result.Matches == nil || result.Comparison.Items == nil || len(result.Matches) != min(1, total) || len(result.Comparison.Items) != min(1, total) {
+			t.Fatalf("unexpected page %s", raw)
+		}
+	}
+	var changed bool
+	if err := pool.QueryRow(ctx, `SELECT times_applied<>0 OR last_evaluated_at IS NOT NULL OR EXISTS(SELECT FROM notifications WHERE user_id=$1 AND category='rule') FROM automation_rules WHERE user_id=$1 AND id=$2`, owner, rule).Scan(&changed); err != nil || changed {
+		t.Fatalf("preview changed state: %v, %v", changed, err)
+	}
+}
+
+func TestGearDeliveryNeedsOwnedCurrentPreview(t *testing.T) {
+	pool := fusionTestPool(t)
+	owner, other := insertTestUser(t, pool), insertTestUser(t, pool)
+	h := newTestHandler(t, pool)
+	h.DB.ReadonlyPool = testdb.OpenReadonly(t)
+	ctx := t.Context()
+	var id string
+	if err := pool.QueryRow(ctx, `INSERT INTO automation_rules(user_id,name,trigger_event,is_active,conditions,actions)
+ VALUES ($1,'Reminder','on_gear_usage_update',false,'[{"field":"gear_total_activities","op":"gte","value":0}]',
+ '[{"action":"webhook","params":{"url":"https://hooks.example.com/private-path?token=private-value"}}]') RETURNING id::text`, owner).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO gear(user_id,name,type,scope)VALUES($1,'A','bike','bike'),($2,'B','bike','bike')`, owner, other); err != nil {
+		t.Fatal(err)
+	}
+	invoke := func(user, query, body string, status int) []byte {
+		t.Helper()
+		rr := httptest.NewRecorder()
+		if body != "" {
+			h.SetGearDelivery(rr, ruleSafetyRequest(http.MethodPut, "/automation-rules/"+id+"/gear-delivery", user, id, body))
+		} else {
+			h.ApplySingleRule(rr, ruleSafetyRequest(http.MethodPost, "/automation-rules/"+id+"/apply"+query, user, id, ""))
+		}
+		if rr.Code != status {
+			t.Fatalf("status %d, want %d: %s", rr.Code, status, rr.Body)
+		}
+		return rr.Body.Bytes()
+	}
+	invoke(owner, "", "", 409)
+	invoke(owner, "?dry_run=true&compare=true", "", 400)
+	preview := func(enabled bool) string {
+		t.Helper()
+		data := invoke(owner, "?dry_run=true", "", 200)
+		var result struct {
+			Digest  string `json:"definition_digest"`
+			Total   int    `json:"total_gear"`
+			Matches []struct {
+				Enabled bool `json:"delivery_enabled"`
+			} `json:"gear_matches"`
+		}
+		if err := json.Unmarshal(data, &result); err != nil || len(result.Digest) != 64 || result.Total != 1 || len(result.Matches) != 1 || result.Matches[0].Enabled != enabled || bytes.Contains(data, []byte("private-")) || !bytes.Contains(data, []byte("https://hooks.example.com")) {
+			t.Fatalf("unexpected gear preview %s", data)
+		}
+		return `{"enabled":true,"definition_digest":"` + result.Digest + `"}`
+	}
+	approve := preview(false)
+	invoke(other, "", approve, 404)
+	invoke(owner, "", `{"enabled":true}`, 400)
+	if _, err := pool.Exec(ctx, "UPDATE automation_rules SET priority=priority+1 WHERE id=$1", id); err != nil {
+		t.Fatal(err)
+	}
+	invoke(owner, "", approve, 409)
+	invoke(owner, "", preview(false), 200)
+	preview(true)
+	invoke(owner, "", `{"enabled":false}`, 200)
+	preview(false)
+}
+
+func TestRuleWeatherTagCannotRunDuringImport(t *testing.T) {
+	pool := fusionTestPool(t)
+	owner := insertTestUser(t, pool)
+	h := newTestHandler(t, pool)
+	tag := ruleSafetyTag(t, pool, owner, "Synthetic", true)
+	if _, err := pool.Exec(t.Context(), "UPDATE tags SET category='weather' WHERE id=$1", tag); err != nil {
+		t.Fatal(err)
+	}
+	for _, field := range []string{"has_tag", "tags"} {
+		op := "eq"
+		if field == "tags" {
+			op = "contains"
+		}
+		body := `{"name":"Weather","trigger_event":"on_import","conditions":[{"field":"` + field + `","op":"` + op + `","value":"Synthetic"}],"actions":[{"action":"notify","params":{"template":"Test"}}]}`
+		rr := httptest.NewRecorder()
+		h.CreateRule(rr, ruleSafetyRequest(http.MethodPost, "/automation-rules", owner, "", body))
+		if rr.Code != 400 || !bytes.Contains(rr.Body.Bytes(), []byte("conditions[0].value")) || !bytes.Contains(rr.Body.Bytes(), []byte("field_trigger")) {
+			t.Fatalf("%s status=%d body=%s", field, rr.Code, rr.Body)
+		}
+	}
+}
+
+func TestUpdateRuleRewritesSportWithLockedLogic(t *testing.T) {
+	pool := fusionTestPool(t)
+	owner := insertTestUser(t, pool)
+	h := newTestHandler(t, pool)
+	id := ruleSafetyRule(t, pool, owner, true, nil, `[{"action":"notify","params":{"template":"ok"}}]`)
+	if _, err := pool.Exec(t.Context(), "UPDATE automation_rules SET conditions_logic='or' WHERE id=$1", id); err != nil {
+		t.Fatal(err)
+	}
+	const conditions = `"conditions":[{"field":"sport_type","op":"eq","value":"mountain_biking"}]`
+	for _, tc := range []struct {
+		body string
+		want int
+	}{
+		{`{` + conditions + `}`, http.StatusBadRequest},
+		{`{"conditions_logic":"and",` + conditions + `}`, http.StatusOK},
+		{`{"conditions_logic":"or",` + conditions + `}`, http.StatusBadRequest},
+	} {
+		rr := httptest.NewRecorder()
+		h.UpdateRule(rr, ruleSafetyRequest(http.MethodPatch, "/api/v1/automation-rules/"+id, owner, id, tc.body))
+		if rr.Code != tc.want {
+			t.Fatalf("patch %s: got %d %s, want %d", tc.body, rr.Code, rr.Body.String(), tc.want)
+		}
+	}
+	var canonical bool
+	if err := pool.QueryRow(t.Context(), `SELECT conditions_logic='and' AND conditions =
+		'[{"field":"sport_type","op":"eq","value":"cycling"},{"field":"sub_type","op":"eq","value":"mountain"}]'::jsonb
+		FROM automation_rules WHERE id=$1`, id).Scan(&canonical); err != nil || !canonical {
+		t.Fatalf("expected unchanged canonical conjunction: %v", err)
 	}
 }

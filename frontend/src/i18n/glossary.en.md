@@ -15,3 +15,4 @@
 - Value check: hint = hint, suggested value = suggestion, implausible = implausible, elevation (metric) = elevation (“elevation gain” only for the ascent alone), moving time = moving time.
 - Model evaluation (LLM) — reasoning effort = reasoning effort, test case = test case, requests per minute = requests per minute, interrupted = interrupted.
 - In chat, “Confirmed” records a decision and “Executed” means the operation succeeded. A count can cover the entire selection even when the card says “Details shortened”.
+- Automation rules — light phase = Light phase, enable delivery = Enable delivery, preview only = Preview only, simulate = Simulate, weather tag = weather tag.

@@ -158,3 +158,47 @@ func TestComputeActivityTSS_EffectiveSpeed(t *testing.T) {
 		t.Errorf("RecomputeAllTSS NGP %.6f, want %.6f", got, effective)
 	}
 }
+
+func TestRecomputeAllTSSSkipsPendingInputs(t *testing.T) {
+	e := newEffRunEnv(t)
+	if _, err := e.db.Pool.Exec(e.ctx, "UPDATE activities SET computed_tss=123, import_pending_hash='pending' WHERE id=$1", e.id); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.svc.RecomputeAllTSS(e.ctx, e.user); err == nil {
+		t.Fatal("pending activity counted as a successful refresh")
+	}
+	var blocked bool
+	if err := e.db.Pool.QueryRow(e.ctx, "SELECT computed_tss=123 AND 'load'=ANY(rule_unavailable_sources) FROM activities WHERE id=$1", e.id).Scan(&blocked); err != nil || !blocked {
+		t.Fatalf("old load overwritten or published: blocked=%v err=%v", blocked, err)
+	}
+	if _, err := e.db.Pool.Exec(e.ctx, "UPDATE activities SET import_pending_hash=NULL WHERE id=$1", e.id); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.svc.RecomputeAllTSS(e.ctx, e.user); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.db.Pool.QueryRow(e.ctx, "SELECT 'load'=ANY(rule_unavailable_sources) FROM activities WHERE id=$1", e.id).Scan(&blocked); err != nil || blocked {
+		t.Fatalf("load still blocked after retry: blocked=%v err=%v", blocked, err)
+	}
+}
+
+func TestRecomputeAllTSSPublishesReadyDaysOnPartialFailure(t *testing.T) {
+	e := newEffRunEnv(t)
+	// Keep the dates within the PMC calculation window, independent of the
+	// synthetic recording year.
+	if _, err := e.db.Pool.Exec(e.ctx, `UPDATE activities SET started_at=now()-interval '2 days', ended_at=now()-interval '2 days'+interval '30 minutes' WHERE id=$1`, e.id); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.db.Pool.Exec(e.ctx, `INSERT INTO activities(user_id,sport_type,started_at,computed_tss,rule_unavailable_sources)
+	VALUES($1,'cycling',now(),123,ARRAY['totals'])`, e.user); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.svc.RecomputeAllTSS(e.ctx, e.user); err == nil {
+		t.Fatal("incomplete inputs were not reported")
+	}
+	var ready, published float64
+	if err := e.db.Pool.QueryRow(e.ctx, `SELECT a.computed_tss, (SELECT sum(tss) FROM pmc_daily WHERE user_id=a.user_id AND sport_group='__combined__')
+	FROM activities a WHERE a.id=$1`, e.id).Scan(&ready, &published); err != nil || ready <= 0 || math.Abs(published-ready) > .01 {
+		t.Fatalf("ready load %v, published %v, error %v", ready, published, err)
+	}
+}

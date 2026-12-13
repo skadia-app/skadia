@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"slices"
 	"strings"
 
 	"github.com/google/uuid"
@@ -152,7 +153,7 @@ func normalizeActionMaps(actions []ruleActionMap, tagNameByID map[string]string)
 				return nil, err
 			}
 			states[stateKey] = modifierState{seen: true, value: value}
-			if value {
+			if value && modifier.TagName != "" && systemTagAppliesToModifier(modifier, modifier.TagName, cyclingActionContext) {
 				out = removeSystemTagActions(out, modifier.TagName, tagNameByID, "add_tag")
 			}
 			out = append(out, action)
@@ -190,6 +191,26 @@ func normalizeActionMaps(actions []ruleActionMap, tagNameByID map[string]string)
 func validateRuleActionParams(action ruleActionMap, surface string) error {
 	actionName, _ := action["action"].(string)
 	params, _ := action["params"].(map[string]any)
+	def, ok := actionIndex[actionName]
+	if !ok {
+		return invalidParams("%s: unsupported action", surface)
+	}
+	for key := range params {
+		if !slices.Contains(def.Params, key) {
+			if actionName == "webhook" && key == "allowlist" {
+				return invalidParams("%s: webhook params.allowlist is not permitted; allowlists are server-configured", surface)
+			}
+			return invalidParams("%s: unsupported parameter", surface)
+		}
+	}
+	if modifier, ok := modifierForAction(actionName); ok {
+		value, valid := modifierBool(params, modifier.Param)
+		if !valid {
+			return invalidParams("%s: %s requires an unambiguous boolean", surface, actionName)
+		}
+		params[modifier.Param] = value
+		delete(params, "value")
+	}
 	switch actionName {
 	case "set_gear":
 		if !nonEmptyStringParam(params, "gear_id") {
@@ -231,21 +252,15 @@ func validateRuleActionParams(action ruleActionMap, surface string) error {
 			return invalidParams("%s: set_field params.value must be a boolean", surface)
 		}
 	case "run_task":
-		if !nonEmptyStringParam(params, "schedule_id") {
-			return invalidParams("%s: run_task requires params.schedule_id", surface)
-		}
 		scheduleID, _ := params["schedule_id"].(string)
 		if !isCanonicalUUID(scheduleID) {
-			return invalidParams("%s: run_task params.schedule_id %q is not a canonical UUID", surface, scheduleID)
+			return &ValidationError{Path: surface + ".params.schedule_id", Code: "invalid_params"}
 		}
 	case "notify", "webhook":
 		if !nonEmptyStringParam(params, "template") && actionName == "notify" {
 			return invalidParams("%s: notify requires params.template", surface)
 		}
 		if actionName == "webhook" {
-			if _, hasAllowlist := params["allowlist"]; hasAllowlist {
-				return invalidParams("%s: webhook params.allowlist is not permitted; allowlists are server-configured", surface)
-			}
 			if !nonEmptyStringParam(params, "url") {
 				return invalidParams("%s: webhook requires params.url", surface)
 			}
@@ -278,9 +293,15 @@ func validateWebhookURLSyntax(raw string) error {
 
 // referenceParams names the id parameter of each action that references a
 // row of the user.
-var referenceParams = map[string]string{
-	"add_tag": "tag_id", "remove_tag": "tag_id", "set_gear": "gear_id", "run_task": "schedule_id",
-}
+var referenceParams = func() map[string]string {
+	refs := map[string]string{}
+	for _, a := range Actions {
+		if a.Reference != "" {
+			refs[a.Action] = a.Params[0]
+		}
+	}
+	return refs
+}()
 
 // lowercaseReferenceID stores a canonical UUID reference in lower case, the
 // form the database returns, so that comparisons with stored ids and the
@@ -312,7 +333,7 @@ func nonEmptyStringParam(params map[string]any, key string) bool {
 		return false
 	}
 	value, _ := params[key].(string)
-	return value != ""
+	return strings.TrimSpace(value) != ""
 }
 
 func ruleActionsSetCycling(actions []ruleActionMap) bool {
@@ -363,7 +384,9 @@ func modifierForField(field string) (systemModifier, bool) {
 func modifierWriteFromAction(action ruleActionMap) (systemModifier, string, bool, bool) {
 	actionName, _ := action["action"].(string)
 	if modifier, ok := modifierForAction(actionName); ok {
-		return modifier, modifier.Field, actionBoolParam(action, modifier.Param, true), true
+		params, _ := action["params"].(map[string]any)
+		value, valid := modifierBool(params, modifier.Param)
+		return modifier, modifier.Field, value, valid
 	}
 	if actionName != "set_field" {
 		return systemModifier{}, "", false, false
@@ -381,18 +404,17 @@ func modifierWriteFromAction(action ruleActionMap) (systemModifier, string, bool
 	return modifier, field, value, ok
 }
 
-func actionBoolParam(action ruleActionMap, param string, fallback bool) bool {
-	params, _ := action["params"].(map[string]any)
-	if params == nil {
-		return fallback
+// A legacy value is accepted only when every supplied spelling is a bool
+// and both spellings agree. Missing parameters never imply a write.
+func modifierBool(params map[string]any, param string) (bool, bool) {
+	raw, named := params[param]
+	fallback, legacy := params["value"]
+	v, valid := raw.(bool)
+	alt, altValid := fallback.(bool)
+	if !named {
+		return alt, altValid
 	}
-	if v, ok := params[param].(bool); ok {
-		return v
-	}
-	if v, ok := params["value"].(bool); ok {
-		return v
-	}
-	return fallback
+	return v, valid && (!legacy || (altValid && alt == v))
 }
 
 func tagNameForAction(action ruleActionMap, tagNameByID map[string]string) string {

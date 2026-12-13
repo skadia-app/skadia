@@ -152,13 +152,6 @@ func allTables() []tableSpec {
 			NaturalKey: []string{"name"},
 		},
 		{
-			Name:       "automation_rules",
-			Phase:      2,
-			PKField:    "id",
-			Conflict:   cmMergeID,
-			NaturalKey: []string{"name"},
-		},
-		{
 			Name:    "oauth_connections",
 			Phase:   2,
 			PKField: "id",
@@ -501,6 +494,16 @@ func allTables() []tableSpec {
 			UserCol:  "user_id",
 			FKFields: []string{"subject_id", "target_version_id", "activity_id", "access_scope_id"},
 			Conflict: cmSkipWarn,
+		},
+
+		// Rule JSON references tags, devices, gear and segments. Import
+		// after deferred references so validation sees the final target IDs.
+		{
+			Name:       "automation_rules",
+			Phase:      9,
+			PKField:    "id",
+			Conflict:   cmMergeID,
+			NaturalKey: []string{"name"},
 		},
 
 		// ── Skipped ────────────────────────────────────────────────────────────

@@ -2,15 +2,16 @@ package handler
 
 import (
 	"context"
-	"encoding/json"
+	"encoding/hex"
+
 	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
 	"strconv"
-	"time"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
 
 	"github.com/skadia-app/skadia/services/api/internal/automation"
 	"github.com/skadia-app/skadia/services/api/internal/database"
@@ -32,6 +33,23 @@ func (h *Handler) ListRules(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	for i := range items {
+		rule := &items[i]
+		err := database.ValidateRuleTargets(r.Context(), h.DB.Pool, userID, *rule)
+		if e, ok := errors.AsType[*rules.ValidationError](err); ok {
+			rule.ValidationWarnings = []model.RuleDiagnostic{{Path: e.Path, Code: e.Code}}
+		} else if errors.Is(err, database.ErrRuleReference) {
+			rule.ValidationWarnings = []model.RuleDiagnostic{{Path: "conditions", Code: "invalid_reference"}}
+		} else if err != nil {
+			httputil.WriteError(w, 500, "Internal Error", "failed to validate rules", r.URL.Path)
+			return
+		} else if rule.TriggerEvent == "on_manual_apply" {
+			copy := *rule
+			if e, ok := errors.AsType[*rules.ValidationError](rules.NormalizeRule(&copy, nil)); ok && e.Code == "action_trigger" {
+				rule.ValidationWarnings = []model.RuleDiagnostic{{Path: e.Path, Code: "external_suppressed"}}
+			}
+		}
+	}
 	httputil.WriteJSON(w, http.StatusOK, items)
 }
 
@@ -49,44 +67,10 @@ func (h *Handler) CreateRule(w http.ResponseWriter, r *http.Request) {
 		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "name is required", r.URL.Path)
 		return
 	}
-	hasBranches := model.HasNonEmptyBranches(create.Branches)
-	if !hasBranches {
-		if len(create.Conditions) == 0 && len(create.ConditionGroups) == 0 {
-			httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "conditions or condition_groups are required", r.URL.Path)
-			return
-		}
-		if len(create.Actions) == 0 {
-			httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "actions are required", r.URL.Path)
-			return
-		}
-	}
-	tagNames, err := h.ruleTagNames(r.Context(), userID)
-	if err != nil {
-		slog.Error("create rule list tags failed", "error", err)
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to validate rule actions", r.URL.Path)
-		return
-	}
 	if err := rewriteCreateRuleSportTaxonomy(&create); err != nil {
-		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", err.Error(), r.URL.Path)
+		writeRuleSaveError(w, r, rules.MarkSportTaxonomyValidationError(err))
 		return
 	}
-	if err := rules.ValidateGearConditionJSON(create.Conditions, create.ConditionGroups, create.Branches); err != nil {
-		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", err.Error(), r.URL.Path)
-		return
-	}
-	if err := rules.ValidateConditionValuesJSON(create.Conditions, create.ConditionGroups, create.Branches); err != nil {
-		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", err.Error(), r.URL.Path)
-		return
-	}
-	if create.Actions, err = rules.NormalizeRuleActions(create.Actions, tagNames); err != nil {
-		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", err.Error(), r.URL.Path)
-		return
-	}
-	if create.Branches, err = rules.NormalizeRuleBranches(create.Branches, tagNames); err != nil {
-		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", err.Error(), r.URL.Path)
-		return
-	}
-
 	rule, err := h.DB.CreateRule(r.Context(), userID, &create)
 	if err != nil {
 		if writeRuleSaveError(w, r, err) {
@@ -111,49 +95,6 @@ func (h *Handler) UpdateRule(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	tagNames, err := h.ruleTagNames(r.Context(), userID)
-	if err != nil {
-		slog.Error("update rule list tags failed", "error", err)
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to validate rule actions", r.URL.Path)
-		return
-	}
-	if err := rewriteUpdateRuleSportTaxonomy(&update); err != nil {
-		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", err.Error(), r.URL.Path)
-		return
-	}
-	var updateConditions json.RawMessage
-	var updateConditionGroups json.RawMessage
-	if update.Conditions != nil {
-		updateConditions = *update.Conditions
-	}
-	if update.ConditionGroups != nil {
-		updateConditionGroups = *update.ConditionGroups
-	}
-	if err := rules.ValidateGearConditionJSON(updateConditions, updateConditionGroups, update.Branches); err != nil {
-		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", err.Error(), r.URL.Path)
-		return
-	}
-	// Only the fields present in the request are checked so a legacy rule with
-	// an invalid stored condition can still be deactivated.
-	if err := rules.ValidateConditionValuesJSON(updateConditions, updateConditionGroups, update.Branches); err != nil {
-		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", err.Error(), r.URL.Path)
-		return
-	}
-	if update.Actions != nil {
-		normalized, err := rules.NormalizeRuleActions(*update.Actions, tagNames)
-		if err != nil {
-			httputil.WriteError(w, http.StatusBadRequest, "Bad Request", err.Error(), r.URL.Path)
-			return
-		}
-		update.Actions = &normalized
-	}
-	if model.HasNonEmptyBranches(update.Branches) {
-		if update.Branches, err = rules.NormalizeRuleBranches(update.Branches, tagNames); err != nil {
-			httputil.WriteError(w, http.StatusBadRequest, "Bad Request", err.Error(), r.URL.Path)
-			return
-		}
-	}
-
 	rule, err := h.DB.UpdateRule(r.Context(), id, userID, &update)
 	if err != nil {
 		if err.Error() == "this system rule is read-only" {
@@ -177,6 +118,7 @@ func (h *Handler) UpdateRule(w http.ResponseWriter, r *http.Request) {
 
 func rewriteCreateRuleSportTaxonomy(create *model.AutomationRuleCreate) error {
 	rewritten, _, err := rules.NormalizeAndValidateSportTaxonomyRuleJSON(rules.SportTaxonomyRuleJSON{
+		ConditionsLogic: create.ConditionsLogic,
 		Conditions:      create.Conditions,
 		ConditionGroups: create.ConditionGroups,
 		Branches:        create.Branches,
@@ -195,68 +137,37 @@ func rewriteCreateRuleSportTaxonomy(create *model.AutomationRuleCreate) error {
 // writeRuleSaveError maps rule validation errors from the database layer to
 // 400/403 responses. It reports false for errors it does not handle.
 func writeRuleSaveError(w http.ResponseWriter, r *http.Request, err error) bool {
+	if invalid, ok := errors.AsType[*rules.ValidationError](err); ok {
+		httputil.WriteJSON(w, http.StatusBadRequest, invalid)
+		return true
+	}
 	switch {
+	case errors.Is(err, database.ErrRuleReference):
+		httputil.WriteJSON(w, http.StatusBadRequest, model.RuleDiagnostic{Path: "conditions", Code: "invalid_reference"})
+		return true
 	case errors.Is(err, database.ErrSystemRuleActionsImmutable):
 		httputil.WriteError(w, http.StatusForbidden, "Forbidden", err.Error(), r.URL.Path)
 		return true
-	case rules.IsSportTaxonomyValidationError(err),
-		errors.Is(err, rules.ErrInvalidConditionValue),
-		errors.Is(err, rules.ErrInvalidActionParams),
-		errors.Is(err, rules.ErrWebhookLimitExceeded),
-		errors.Is(err, database.ErrInvalidRuleReference):
-		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", err.Error(), r.URL.Path)
+	case errors.Is(err, rules.ErrMixedSportConditions):
+		httputil.WriteJSON(w, http.StatusBadRequest, model.RuleDiagnostic{Path: "conditions", Code: "mixed_sport_conditions"})
+		return true
+	case errors.Is(err, database.ErrInvalidRuleSchedule):
+		httputil.WriteJSON(w, http.StatusBadRequest, model.RuleDiagnostic{Path: "actions", Code: "invalid_task_schedule"})
+		return true
+	case rules.IsSportTaxonomyValidationError(err), errors.Is(err, rules.ErrInvalidConditionValue):
+		httputil.WriteJSON(w, http.StatusBadRequest, model.RuleDiagnostic{Path: "conditions", Code: "invalid_value"})
+		return true
+	case errors.Is(err, rules.ErrWebhookLimitExceeded):
+		httputil.WriteJSON(w, http.StatusBadRequest, model.RuleDiagnostic{Path: "actions", Code: "webhook_limit"})
+		return true
+	case errors.Is(err, database.ErrInvalidRuleReference):
+		httputil.WriteJSON(w, http.StatusBadRequest, model.RuleDiagnostic{Path: "actions", Code: "invalid_reference"})
+		return true
+	case errors.Is(err, rules.ErrInvalidActionParams):
+		httputil.WriteJSON(w, http.StatusBadRequest, model.RuleDiagnostic{Path: "actions", Code: "invalid_params"})
 		return true
 	}
 	return false
-}
-
-func rewriteUpdateRuleSportTaxonomy(update *model.AutomationRuleUpdate) error {
-	// An explicit "branches": null / [] is a clear request: the rewriter sees
-	// no branches, but update.Branches keeps the original bytes so the database
-	// layer can clear the stored branches.
-	input := rules.SportTaxonomyRuleJSON{}
-	branchesNonEmpty := model.HasNonEmptyBranches(update.Branches)
-	if branchesNonEmpty {
-		input.Branches = update.Branches
-	}
-	if update.Conditions != nil {
-		input.Conditions = *update.Conditions
-	}
-	if update.ConditionGroups != nil {
-		input.ConditionGroups = *update.ConditionGroups
-	}
-	if update.Actions != nil {
-		input.Actions = *update.Actions
-	}
-	rewritten, _, err := rules.NormalizeAndValidateSportTaxonomyRuleJSON(input)
-	if err != nil {
-		return err
-	}
-	if update.Conditions != nil {
-		*update.Conditions = rewritten.Conditions
-	}
-	if update.ConditionGroups != nil {
-		*update.ConditionGroups = rewritten.ConditionGroups
-	}
-	if update.Actions != nil {
-		*update.Actions = rewritten.Actions
-	}
-	if branchesNonEmpty {
-		update.Branches = rewritten.Branches
-	}
-	return nil
-}
-
-func (h *Handler) ruleTagNames(ctx context.Context, userID string) (map[string]string, error) {
-	tags, err := h.DB.ListTags(ctx, userID)
-	if err != nil {
-		return nil, err
-	}
-	names := make(map[string]string, len(tags))
-	for _, tag := range tags {
-		names[tag.ID] = tag.Name
-	}
-	return names, nil
 }
 
 func (h *Handler) DeleteRule(w http.ResponseWriter, r *http.Request) {
@@ -289,8 +200,12 @@ func (h *Handler) ApplyRules(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if r.URL.Query().Get("compare") == "true" && r.URL.Query().Get("dry_run") != "true" {
+		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "compare requires dry_run", r.URL.Path)
+		return
+	}
 	if r.URL.Query().Get("dry_run") == "true" {
-		h.dryRunAllRules(w, r, userID)
+		h.previewRules(w, r, userID, "")
 		return
 	}
 
@@ -304,7 +219,7 @@ func (h *Handler) ApplyRules(w http.ResponseWriter, r *http.Request) {
 
 	var activeRules []model.AutomationRule
 	for _, rule := range allRules {
-		if rule.IsActive {
+		if automation.CanApplyManually(rule) {
 			activeRules = append(activeRules, rule)
 		}
 	}
@@ -330,8 +245,9 @@ func (h *Handler) ApplyRules(w http.ResponseWriter, r *http.Request) {
 	jobName := "Automation rules"
 	jobID, err := h.DB.InsertBackgroundJob(r.Context(), userID, "apply_rules", nil, &jobName, int64(len(activityIDs)))
 	if err != nil {
-		slog.Warn("apply rules: failed to insert background job", "error", err)
-		jobID = ""
+		slog.Error("apply rules: failed to insert background job", "error", err)
+		httputil.WriteError(w, 500, "Internal Error", "failed to create rule job", r.URL.Path)
+		return
 	}
 
 	// All heavy processing happens in a goroutine; we return 202 immediately.
@@ -341,9 +257,10 @@ func (h *Handler) ApplyRules(w http.ResponseWriter, r *http.Request) {
 		pausedCount := 0
 
 		for i, activityID := range activityIDs {
-			if err := h.ApplyRulesToActivity(ctx, activityID, userID, activeRules, ""); err != nil {
+			if err := h.ApplyRulesToActivity(ctx, activityID, userID, activeRules, automation.Manual); err != nil {
 				if errors.Is(err, automation.ErrRulesEnginePaused) {
 					pausedCount++
+					failed = true
 					slog.Warn("apply rules skipped because rules engine is paused", "activity_id", activityID, "error", err)
 				} else {
 					failed = true
@@ -351,7 +268,7 @@ func (h *Handler) ApplyRules(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 
-			if jobID != "" && (i%10 == 0 || i == len(activityIDs)-1) {
+			if i%10 == 0 || i == len(activityIDs)-1 {
 				if err := h.DB.UpdateBackgroundJobProgress(ctx, jobID, int64(i+1)); err != nil {
 					slog.Warn("apply rules: update progress", "job_id", jobID, "error", err)
 				}
@@ -375,7 +292,7 @@ func (h *Handler) ApplyRules(w http.ResponseWriter, r *http.Request) {
 
 // ApplyRulesToActivity applies automation rules and refreshes any linked local
 // activity file path because rule actions can change schema-relevant fields.
-func (h *Handler) ApplyRulesToActivity(ctx context.Context, activityID, userID string, allRules []model.AutomationRule, triggerEvent string) error {
+func (h *Handler) ApplyRulesToActivity(ctx context.Context, activityID, userID string, allRules []model.AutomationRule, triggerEvent automation.Occasion) error {
 	if err := automation.ApplyRulesToActivity(ctx, h.DB, activityID, userID, allRules, triggerEvent); err != nil {
 		return err
 	}
@@ -383,176 +300,29 @@ func (h *Handler) ApplyRulesToActivity(ctx context.Context, activityID, userID s
 	return nil
 }
 
-func (h *Handler) dryRunAllRules(w http.ResponseWriter, r *http.Request, userID string) {
-	limit := 50
-	offset := 0
-	if v := r.URL.Query().Get("limit"); v != "" {
-		if n, err := strconv.Atoi(v); err == nil && n > 0 && n <= 200 {
-			limit = n
-		}
+const maxSyncDryRunActivities = automation.PreviewLimit
+
+func (h *Handler) previewRules(w http.ResponseWriter, r *http.Request, userID, id string) {
+	limit, err := strconv.Atoi(r.URL.Query().Get("limit"))
+	if err != nil || limit <= 0 || limit > 200 {
+		limit = 50
 	}
-	if v := r.URL.Query().Get("offset"); v != "" {
-		if n, err := strconv.Atoi(v); err == nil && n >= 0 {
-			offset = n
-		}
+	offset, err := strconv.Atoi(r.URL.Query().Get("offset"))
+	if err != nil || offset < 0 {
+		offset = 0
 	}
-
-	allRules, err := h.DB.ListRules(r.Context(), userID)
-	if err != nil {
-		slog.Error("dry-run all rules: list rules", "error", err)
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to list rules", r.URL.Path)
-		return
+	result, err := automation.SimulateSavedRules(r.Context(), h.DB, userID, id, r.URL.Query().Get("compare") == "true", offset, limit)
+	switch {
+	case err == nil:
+		httputil.WriteJSON(w, http.StatusOK, result)
+	case errors.Is(err, database.ErrNotFound):
+		httputil.WriteError(w, 404, "Not Found", "rule not found", r.URL.Path)
+	case errors.Is(err, automation.ErrGearCompare):
+		httputil.WriteError(w, 400, "Bad Request", err.Error(), r.URL.Path)
+	default:
+		slog.Error("preview rules", "error", err)
+		httputil.WriteError(w, 500, "Internal Error", "failed to preview rules", r.URL.Path)
 	}
-	actIDs, err := listActivityIDsForRuleDryRun(r.Context(), h.DB, userID)
-	if err != nil {
-		slog.Error("dry-run all rules: list activities", "error", err)
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to list activities", r.URL.Path)
-		return
-	}
-	totalActivities := len(actIDs)
-	actIDs, scanCapped := capDryRunActivityIDs(actIDs)
-
-	// Tag-Namen vorladen für menschenlesbare Action-Strings
-	tagNameByID := map[string]string{}
-	if tags, err := h.DB.ListTags(r.Context(), userID); err == nil {
-		for _, t := range tags {
-			tagNameByID[t.ID] = t.Name
-		}
-	}
-
-	syncSystemTypes := map[string]bool{
-		"electric_sync": true,
-		"virtual_sync":  true,
-		"indoor_sync":   true,
-	}
-
-	type ruleMatch struct {
-		RuleName string `json:"rule_name"`
-		Action   string `json:"action"`
-	}
-	type matchResult struct {
-		ActivityID    string      `json:"activity_id"`
-		ActivityTitle string      `json:"activity_title"`
-		StartedAt     string      `json:"started_at"`
-		SportType     string      `json:"sport_type"`
-		DistanceM     float64     `json:"distance_m"`
-		Rules         []ruleMatch `json:"rules"`
-	}
-
-	// Pre-load all activity maps and batch-inject track geofence results.
-	allActMaps := make(map[string]map[string]any, len(actIDs))
-	for _, actID := range actIDs {
-		actMap, err := h.DB.GetActivityAsMap(r.Context(), actID)
-		if err != nil || actMap == nil {
-			continue
-		}
-		allActMaps[actID] = actMap
-	}
-	automation.InjectTrackGeofenceResultsBatch(r.Context(), h.DB, actIDs, allActMaps, allRules)
-
-	var matches []matchResult
-	totalMatches := 0
-
-	for _, actID := range actIDs {
-		actMap, ok := allActMaps[actID]
-		if !ok {
-			continue
-		}
-
-		var actRules []ruleMatch
-		for _, rule := range allRules {
-			if !rule.IsActive {
-				continue
-			}
-			if rule.SystemType != nil && syncSystemTypes[*rule.SystemType] {
-				continue
-			}
-			if automation.EvaluateRule(rule, actMap) {
-				var actions []rules.Action
-				if rule.HasBranches() {
-					branches := rules.ParseBranches(rule.Branches)
-					for i, br := range branches {
-						var matched bool
-						if br.Type == "else" {
-							if i > 0 {
-								matched = true
-							}
-							// else: ELSE at position 0 is invalid, skip
-						} else if len(br.ConditionGroups) > 0 && rules.EvaluateGroups(br.ConditionGroups, actMap) {
-							matched = true
-						}
-						if matched {
-							_ = json.Unmarshal(br.Actions, &actions)
-							break
-						}
-					}
-				} else {
-					_ = json.Unmarshal(rule.Actions, &actions)
-				}
-				for _, a := range actions {
-					actionStr := a.Action
-					if a.Action == "add_tag" || a.Action == "remove_tag" {
-						var p struct {
-							TagID string `json:"tag_id"`
-						}
-						_ = json.Unmarshal(a.Params, &p)
-						if name, ok := tagNameByID[p.TagID]; ok {
-							actionStr = a.Action + ": " + name
-						}
-					}
-					actRules = append(actRules, ruleMatch{RuleName: rule.Name, Action: actionStr})
-				}
-			}
-		}
-
-		if len(actRules) > 0 {
-			totalMatches++
-			if totalMatches > offset && len(matches) < limit {
-				title, _ := actMap["title"].(string)
-				sportType, _ := actMap["sport_type"].(string)
-				distanceM, _ := actMap["distance_m"].(float64)
-
-				// Fallback-Titel aus Sport + Stadt
-				if title == "" {
-					city, _ := actMap["start_city"].(string)
-					if sportType != "" && city != "" {
-						title = sportType + " in " + city
-					} else if sportType != "" {
-						title = sportType
-					}
-				}
-
-				startedAtStr := ""
-				if sa, ok := actMap["started_at"]; ok && sa != nil {
-					if t, ok := sa.(time.Time); ok {
-						startedAtStr = t.Format("2006-01-02")
-					}
-				}
-
-				matches = append(matches, matchResult{
-					ActivityID:    actID,
-					ActivityTitle: title,
-					StartedAt:     startedAtStr,
-					SportType:     sportType,
-					DistanceM:     distanceM,
-					Rules:         actRules,
-				})
-			}
-		}
-	}
-
-	if matches == nil {
-		matches = []matchResult{}
-	}
-
-	httputil.WriteJSON(w, http.StatusOK, map[string]any{
-		"matches":            matches,
-		"total_matches":      totalMatches,
-		"truncated":          totalMatches > offset+limit,
-		"scanned_activities": len(actIDs),
-		"total_activities":   totalActivities,
-		"scan_capped":        scanCapped,
-	})
 }
 
 // ApplySingleRule evaluates a single rule against all activities for the user.
@@ -563,28 +333,29 @@ func (h *Handler) ApplySingleRule(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ruleID := chi.URLParam(r, "id")
-	dryRun := r.URL.Query().Get("dry_run") == "true"
-
-	allRules, err := h.DB.ListRules(r.Context(), userID)
-	if err != nil {
-		slog.Error("apply single rule: list rules", "error", err)
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to list rules", r.URL.Path)
+	if r.URL.Query().Get("compare") == "true" && r.URL.Query().Get("dry_run") != "true" {
+		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "compare requires dry_run", r.URL.Path)
 		return
 	}
-	var targetRule *model.AutomationRule
-	for i := range allRules {
-		if allRules[i].ID == ruleID {
-			targetRule = &allRules[i]
-			break
-		}
+	if _, err := uuid.Parse(ruleID); err != nil {
+		httputil.WriteError(w, 404, "Not Found", "rule not found", r.URL.Path)
+		return
+	}
+	if r.URL.Query().Get("dry_run") == "true" {
+		h.previewRules(w, r, userID, ruleID)
+		return
+	}
+	targetRule, err := h.DB.GetRule(r.Context(), ruleID, userID)
+	if err != nil {
+		httputil.WriteError(w, 500, "Internal Error", "failed to load rule", r.URL.Path)
+		return
 	}
 	if targetRule == nil {
-		httputil.WriteError(w, http.StatusNotFound, "Not Found", "rule not found", r.URL.Path)
+		httputil.WriteError(w, 404, "Not Found", "rule not found", r.URL.Path)
 		return
 	}
-
-	if dryRun {
-		h.applySingleRuleDryRun(w, r, userID, *targetRule)
+	if targetRule.TriggerEvent == "on_gear_usage_update" {
+		httputil.WriteError(w, http.StatusConflict, "Conflict", "gear rules run automatically on usage changes", r.URL.Path)
 		return
 	}
 	if !targetRule.IsActive {
@@ -627,119 +398,6 @@ func (h *Handler) ApplySingleRule(w http.ResponseWriter, r *http.Request) {
 	httputil.WriteJSON(w, http.StatusAccepted, map[string]string{"job_id": jobID})
 }
 
-func (h *Handler) applySingleRuleDryRun(w http.ResponseWriter, r *http.Request, userID string, rule model.AutomationRule) {
-	limit := 50
-	offset := 0
-	if v := r.URL.Query().Get("limit"); v != "" {
-		if n, err := strconv.Atoi(v); err == nil && n > 0 && n <= 200 {
-			limit = n
-		}
-	}
-	if v := r.URL.Query().Get("offset"); v != "" {
-		if n, err := strconv.Atoi(v); err == nil && n >= 0 {
-			offset = n
-		}
-	}
-
-	activityIDs, err := listActivityIDsForRuleDryRun(r.Context(), h.DB, userID)
-	if err != nil {
-		slog.Error("apply single rule dry-run: list activities", "error", err)
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to list activities", r.URL.Path)
-		return
-	}
-	totalActivities := len(activityIDs)
-	activityIDs, scanCapped := capDryRunActivityIDs(activityIDs)
-
-	type matchResult struct {
-		ActivityID    string  `json:"activity_id"`
-		ActivityTitle string  `json:"activity_title"`
-		StartedAt     string  `json:"started_at"`
-		SportType     string  `json:"sport_type"`
-		DistanceM     float64 `json:"distance_m"`
-	}
-
-	// Pre-load all activity maps and batch-inject track geofence results.
-	singleRuleSlice := []model.AutomationRule{rule}
-	allActMaps := make(map[string]map[string]any, len(activityIDs))
-	for _, actID := range activityIDs {
-		actMap, err := h.DB.GetActivityAsMap(r.Context(), actID)
-		if err != nil || actMap == nil {
-			continue
-		}
-		allActMaps[actID] = actMap
-	}
-	automation.InjectTrackGeofenceResultsBatch(r.Context(), h.DB, activityIDs, allActMaps, singleRuleSlice)
-
-	var matches []matchResult
-	totalMatches := 0
-
-	for _, actID := range activityIDs {
-		actMap, ok := allActMaps[actID]
-		if !ok {
-			continue
-		}
-		if automation.EvaluateRule(rule, actMap) {
-			totalMatches++
-			if totalMatches > offset && len(matches) < limit {
-				title, _ := actMap["title"].(string)
-				sportType, _ := actMap["sport_type"].(string)
-				distanceM, _ := actMap["distance_m"].(float64)
-
-				// Fallback-Titel aus Sport + Stadt
-				if title == "" {
-					city, _ := actMap["start_city"].(string)
-					if sportType != "" && city != "" {
-						title = sportType + " in " + city
-					} else if sportType != "" {
-						title = sportType
-					}
-				}
-
-				startedAtStr := ""
-				if sa, ok := actMap["started_at"]; ok && sa != nil {
-					if t, ok := sa.(time.Time); ok {
-						startedAtStr = t.Format("2006-01-02")
-					}
-				}
-
-				matches = append(matches, matchResult{
-					ActivityID:    actID,
-					ActivityTitle: title,
-					StartedAt:     startedAtStr,
-					SportType:     sportType,
-					DistanceM:     distanceM,
-				})
-			}
-		}
-	}
-
-	// Ensure nil slice serialises as [] not null
-	if matches == nil {
-		matches = []matchResult{}
-	}
-
-	httputil.WriteJSON(w, http.StatusOK, map[string]any{
-		"matches":            matches,
-		"total_matches":      totalMatches,
-		"truncated":          totalMatches > offset+limit,
-		"scanned_activities": len(activityIDs),
-		"total_activities":   totalActivities,
-		"scan_capped":        scanCapped,
-	})
-}
-
-// maxSyncDryRunActivities caps how many activities a synchronous dry-run
-// request evaluates. Activity IDs are ordered newest first, so the scan covers
-// the most recent activities.
-const maxSyncDryRunActivities = 500
-
-func capDryRunActivityIDs(ids []string) ([]string, bool) {
-	if len(ids) > maxSyncDryRunActivities {
-		return ids[:maxSyncDryRunActivities], true
-	}
-	return ids, false
-}
-
 // isReadonlySyncSystemRule reports whether systemType is one of the
 // trigger-managed sync rules that have no actions to apply.
 func isReadonlySyncSystemRule(systemType *string) bool {
@@ -753,13 +411,6 @@ func isReadonlySyncSystemRule(systemType *string) bool {
 	return false
 }
 
-func listActivityIDsForRuleDryRun(ctx context.Context, db *database.DB, userID string) ([]string, error) {
-	if db != nil && db.ReadonlyPool != nil {
-		return database.ListActivityIDsForRulePreview(ctx, db.ReadonlyPool, userID)
-	}
-	return db.ListActivityIDsForUser(ctx, userID)
-}
-
 func (h *Handler) applySingleRuleToAll(ctx context.Context, userID string, rule model.AutomationRule, jobID string) error {
 	actIDs, err := h.DB.ListActivityIDsForUser(ctx, userID)
 	if err != nil {
@@ -771,7 +422,7 @@ func (h *Handler) applySingleRuleToAll(ctx context.Context, userID string, rule 
 	var firstFailedID string
 	var firstFailedErr error
 	for i, actID := range actIDs {
-		if err := h.ApplyRulesToActivity(ctx, actID, userID, singleRule, ""); err != nil {
+		if err := h.ApplyRulesToActivity(ctx, actID, userID, singleRule, automation.Manual); err != nil {
 			if errors.Is(err, automation.ErrRulesEnginePaused) {
 				pausedCount++
 				slog.Warn("apply single rule skipped because rules engine is paused", "activity_id", actID, "rule_id", rule.ID, "error", err)
@@ -791,8 +442,47 @@ func (h *Handler) applySingleRuleToAll(ctx context.Context, userID string, rule 
 		}
 	}
 	slog.Info("apply single rule: done", "user_id", userID, "rule_id", rule.ID, "total", len(actIDs), "errors", errorCount, "paused_skipped", pausedCount)
+	if pausedCount > 0 {
+		return automation.ErrRulesEnginePaused
+	}
 	if errorCount > 0 {
 		return fmt.Errorf("%d errors processing %d activities (first failure: activity %s: %w)", errorCount, len(actIDs), firstFailedID, firstFailedErr)
 	}
 	return nil
+}
+
+func (h *Handler) SetGearDelivery(w http.ResponseWriter, r *http.Request) {
+	userID, ok := httputil.RequireUserID(w, r)
+	if !ok {
+		return
+	}
+	in, ok := httputil.DecodeJSON[struct {
+		Enabled *bool  `json:"enabled"`
+		Digest  string `json:"definition_digest"`
+	}](w, r)
+	if !ok {
+		return
+	}
+	if _, err := uuid.Parse(chi.URLParam(r, "id")); err != nil {
+		httputil.WriteError(w, 404, "Not Found", "rule not found", r.URL.Path)
+		return
+	}
+	_, decodeErr := hex.DecodeString(in.Digest)
+	if in.Enabled == nil || (*in.Enabled && (len(in.Digest) != 64 || decodeErr != nil)) {
+		httputil.WriteError(w, 400, "Bad Request", "invalid delivery confirmation", r.URL.Path)
+		return
+	}
+	err := h.DB.SetGearDelivery(r.Context(), userID, chi.URLParam(r, "id"), *in.Enabled, in.Digest)
+	switch {
+	case err == nil:
+		httputil.WriteJSON(w, 200, map[string]bool{"delivery_enabled": *in.Enabled})
+	case errors.Is(err, database.ErrNotFound):
+		httputil.WriteError(w, 404, "Not Found", "rule not found", r.URL.Path)
+	case errors.Is(err, database.ErrGearDefinitionChanged):
+		httputil.WriteError(w, 409, "Conflict", "review the saved gear rule again", r.URL.Path)
+	default:
+		if !writeRuleSaveError(w, r, err) {
+			httputil.WriteError(w, 500, "Internal Error", "failed to change delivery", r.URL.Path)
+		}
+	}
 }

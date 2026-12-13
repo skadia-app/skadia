@@ -209,7 +209,7 @@ func TestRunTaskFiresOnlyForImportAndEnrichment(t *testing.T) {
 	// Apply rules over the whole rule path does not fire either.
 	manualRule := rule
 	manualRule.TriggerEvent = "on_manual_apply"
-	if err := ApplyRulesToActivity(env.ctx, env.db, act, env.user, []model.AutomationRule{manualRule}, ""); err != nil {
+	if err := ApplyRulesToActivity(env.ctx, env.db, act, env.user, []model.AutomationRule{manualRule}, "manual"); err != nil {
 		t.Fatal(err)
 	}
 	if got := env.starter.calls.Load(); got != 0 {
@@ -478,8 +478,21 @@ func TestRunTaskNotFiredByRetraction(t *testing.T) {
 	if err := ApplyRulesToActivity(env.ctx, env.db, act, env.user, allRules, "on_import"); err != nil {
 		t.Fatal(err)
 	}
-	// Positive control: the retraction ran and reset the rule's field.
+	// Without the canonical tag we cannot check for a manual assignment.
 	var roundTrip bool
+	if err := env.db.Pool.QueryRow(env.ctx, `SELECT is_round_trip FROM activities WHERE id = $1`, act).Scan(&roundTrip); err != nil || !roundTrip {
+		t.Fatalf("retraction without a canonical tag: is_round_trip = %v %v", roundTrip, err)
+	}
+	if _, err := env.db.Pool.Exec(env.ctx, `INSERT INTO tags (user_id,name,color,is_system) VALUES ($1,'Rundtour','#111111',true)`, env.user); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = env.db.Pool.Exec(context.Background(), `UPDATE tags SET is_system=false WHERE user_id=$1`, env.user)
+	})
+	if err := ApplyRulesToActivity(env.ctx, env.db, act, env.user, allRules, "on_import"); err != nil {
+		t.Fatal(err)
+	}
+	// Positive control: the canonical tag exists and the retraction ran.
 	if err := env.db.Pool.QueryRow(env.ctx, `SELECT is_round_trip FROM activities WHERE id = $1`, act).Scan(&roundTrip); err != nil || roundTrip {
 		t.Fatalf("retraction did not run: is_round_trip = %v %v", roundTrip, err)
 	}

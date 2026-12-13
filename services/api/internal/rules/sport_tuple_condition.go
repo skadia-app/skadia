@@ -21,8 +21,8 @@ func ValidateSportTupleCondition(condition Condition, surface string) error {
 	if condition.Field != "sport_tuple" {
 		return fmt.Errorf("%s: field must be sport_tuple", surface)
 	}
-	if strings.ToLower(strings.TrimSpace(condition.Op)) != "in" {
-		return fmt.Errorf("%s: sport_tuple op must be in", surface)
+	if op := strings.ToLower(strings.TrimSpace(condition.Op)); op != "in" && op != "not_in" {
+		return fmt.Errorf("%s: sport_tuple op must be in or not_in", surface)
 	}
 	tuples, err := parseSportTupleConditionValues(condition.Value, surface)
 	if err != nil {

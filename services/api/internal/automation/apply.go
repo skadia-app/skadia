@@ -50,11 +50,11 @@ func probeRulesEnginePause(ctx context.Context, db *database.DB) (bool, error) {
 // sendWebhookChange queues a webhook delivery for an ActivityChange with
 // field=="webhook" (Value is the target URL). It never blocks rule evaluation:
 // delivery, SSRF checks and error logging happen on the webhook dispatcher.
-func sendWebhookChange(userID, activityID string, rule model.AutomationRule, change rules.ActivityChange) {
+func sendWebhookChange(userID, activityID string, rule model.AutomationRule, change rules.ActivityChange) bool {
 	webhookURL, ok := change.Value.(string)
 	if !ok || strings.TrimSpace(webhookURL) == "" {
 		slog.Debug("webhook action without URL skipped", "rule_id", rule.ID)
-		return
+		return false
 	}
 	payload, err := json.Marshal(map[string]any{
 		"activity_id": activityID,
@@ -63,17 +63,28 @@ func sendWebhookChange(userID, activityID string, rule model.AutomationRule, cha
 	})
 	if err != nil {
 		slog.Warn("webhook payload", "rule_id", rule.ID, "error", err)
-		return
-	}
-	defaultWebhookDispatcher.Enqueue(userID, rule.ID, webhookURL, payload)
-}
-
-// shouldEvaluateRule checks if a rule should be evaluated for the given trigger event.
-func shouldEvaluateRule(rule model.AutomationRule, triggerEvent string) bool {
-	if !rule.IsActive {
 		return false
 	}
-	if triggerEvent != "" && rule.TriggerEvent != triggerEvent {
+	return defaultWebhookDispatcher.Enqueue(userID, rule.ID, webhookURL, payload)
+}
+
+// Occasion describes an invocation, independent of the trigger stored on a rule.
+type Occasion string
+
+const (
+	Manual    Occasion = "manual"
+	Recompute Occasion = "recompute"
+	Backfill  Occasion = "backfill"
+	Import    Occasion = "on_import"
+	Enriched  Occasion = "on_enrichment_complete"
+)
+
+func CanApplyManually(r model.AutomationRule) bool {
+	return shouldEvaluateRule(r, string(Manual))
+}
+
+func shouldEvaluateRule(rule model.AutomationRule, triggerEvent string) bool {
+	if !rule.IsActive {
 		return false
 	}
 	if rule.SystemType != nil {
@@ -82,41 +93,59 @@ func shouldEvaluateRule(rule model.AutomationRule, triggerEvent string) bool {
 			return false
 		}
 	}
-	return true
+	switch Occasion(rule.TriggerEvent) {
+	case Import, Enriched:
+		switch Occasion(triggerEvent) {
+		case Manual, Recompute, Backfill:
+			return true
+		default:
+			return triggerEvent == rule.TriggerEvent
+		}
+	case "on_manual_apply":
+		return Occasion(triggerEvent) == Manual || triggerEvent == "on_manual_apply"
+	}
+	return false
 }
 
-// applyContext says why rules are applied to an activity.
 type applyContext struct {
-	// trigger is the trigger event; "" applies every rule.
-	trigger string
-	// reapply marks a re-evaluation of an existing activity after a
-	// correction (a lift confirmed or rejected), not a new import or a
-	// completed enrichment: run_task does not fire for it.
-	reapply bool
+	trigger   string
+	reapply   bool
+	importing bool
 }
 
-// ApplyRulesToActivity evaluates rules against a single activity.
-// triggerEvent filters which rules to evaluate: "on_import", "on_enrichment_complete",
-// "on_manual_apply", or "" for all (used by the apply rules button).
-// Evaluated system rules have retraction semantics:
-// - Match + no removal → add tag + set_field
-// - No match + tag present → remove tag + invert set_field (bool→false)
-// User rules only add, never retract.
-func ApplyRulesToActivity(ctx context.Context, db *database.DB, activityID, userID string, allRules []model.AutomationRule, triggerEvent string) error {
-	return applyRulesToActivity(ctx, db, activityID, userID, allRules, applyContext{trigger: triggerEvent})
+func (ac applyContext) external() bool { return !ac.reapply && runTaskFires(ac.trigger) }
+
+func (ac applyContext) eligible(rule model.AutomationRule, created time.Time) bool {
+	if !shouldEvaluateRule(rule, ac.trigger) {
+		return false
+	}
+	if Occasion(ac.trigger) == Manual || ac.trigger == "on_manual_apply" || rule.IsSystem || rule.ApplyRetroactive {
+		return true
+	}
+	return !created.IsZero() && !rule.CreatedAt.IsZero() && !created.Before(rule.CreatedAt)
 }
 
-// ReapplyRulesToActivity evaluates the rules of triggerEvent again on an
-// existing activity after a correction, such as a lift confirmed or
-// rejected. It behaves like ApplyRulesToActivity, webhooks included, except
-// that a run_task action starts no run: the activity is neither new nor
-// freshly enriched, and old activities never start runs.
-func ReapplyRulesToActivity(ctx context.Context, db *database.DB, activityID, userID string, allRules []model.AutomationRule, triggerEvent string) error {
-	return applyRulesToActivity(ctx, db, activityID, userID, allRules, applyContext{trigger: triggerEvent, reapply: true})
+// ApplyRulesToActivity runs a new import phase or an explicit maintenance/manual invocation.
+func ApplyRulesToActivity(ctx context.Context, db *database.DB, activityID, userID string, allRules []model.AutomationRule, occasion Occasion) error {
+	return applyRulesToActivity(ctx, db, activityID, userID, allRules, applyContext{trigger: string(occasion), importing: occasion == Import || occasion == Enriched})
+}
+
+// ReprocessImport uses pending gear totals but suppresses external actions.
+func ReprocessImport(ctx context.Context, db *database.DB, activityID, userID string, allRules []model.AutomationRule, occasion Occasion) error {
+	return applyRulesToActivity(ctx, db, activityID, userID, allRules, applyContext{trigger: string(occasion), reapply: true, importing: true})
+}
+
+// ReapplyRulesToActivity handles corrections, replacements and resumed imports without external effects.
+func ReapplyRulesToActivity(ctx context.Context, db *database.DB, activityID, userID string, allRules []model.AutomationRule, occasion Occasion) error {
+	return applyRulesToActivity(ctx, db, activityID, userID, allRules, applyContext{trigger: string(occasion), reapply: true})
 }
 
 func applyRulesToActivity(ctx context.Context, db *database.DB, activityID, userID string, allRules []model.AutomationRule, ac applyContext) error {
-	triggerEvent := ac.trigger
+	switch Occasion(ac.trigger) {
+	case Import, Enriched, Recompute, Backfill, Manual, "on_manual_apply":
+	default:
+		return errors.New("invalid rule execution occasion")
+	}
 	paused, err := rulesEnginePauseProbe(ctx, db)
 	if err != nil {
 		return fmt.Errorf("probe rules engine pause: %w", err)
@@ -125,125 +154,61 @@ func applyRulesToActivity(ctx context.Context, db *database.DB, activityID, user
 		return ErrRulesEnginePaused
 	}
 
-	actMap, err := db.GetActivityAsMap(ctx, activityID)
-	if err != nil || actMap == nil {
+	actMap, err := db.GetOwnedRuleInput(ctx, userID, activityID)
+	if err != nil {
 		return err
 	}
-
-	// Pre-compute track geofence results for this single activity
+	if actMap == nil {
+		return database.ErrNotFound
+	}
+	if ac.importing {
+		// The postprocess owner has already installed the new track. Other
+		// invocations cannot use partial inputs before import completion.
+		delete(actMap, "rule_pending_import")
+	}
 	injectTrackGeofenceResults(ctx, db, activityID, actMap, allRules)
-
-	// NOTE: No transaction wrapping individual ApplyRuleChange calls.
-	// ApplyRuleChange still writes directly, while rule counter/evaluation
-	// updates use user-scoped DB helpers so automation_rules FORCE RLS applies.
-	// Inconsistency risk is low: each ApplyRuleChange is idempotent
-	// (ON CONFLICT DO NOTHING for add_tag, simple UPDATE for fields).
-	// A future refactor could introduce a querier interface.
-	ruleMatchCounts := map[string]int{}
-	ruleEvaluatedIDs := map[string]bool{}
+	created, _ := actMap["created_at"].(time.Time)
 	for _, rule := range allRules {
-		if !shouldEvaluateRule(rule, triggerEvent) {
+		if rule.UserID != userID {
 			continue
 		}
-		// apply_retroactively filter: on_import only evaluates new activities
-		// unless the rule is retroactive or a system rule.
-		// "created_at" = Upload-Zeitpunkt (nicht started_at, weil started_at bei Garmin-Sync in der Vergangenheit sein kann).
-		// "" (manual apply) skips this check entirely.
-		if triggerEvent == "on_import" && !rule.ApplyRetroactive && !rule.IsSystem {
-			if actCreatedAt, ok := actMap["created_at"].(time.Time); ok {
-				if actCreatedAt.Before(rule.CreatedAt) {
-					continue
-				}
+		if !ac.eligible(rule, created) {
+			if shouldEvaluateRule(rule, ac.trigger) && (created.IsZero() || rule.CreatedAt.IsZero()) {
+				slog.Warn("rule skipped: missing creation time", "rule_id", rule.ID, "activity_id", activityID)
 			}
-		}
-
-		var actions []rules.Action
-		if err := json.Unmarshal(rule.Actions, &actions); err != nil {
 			continue
 		}
-
-		ruleEvaluatedIDs[rule.ID] = true
-
-		// === Branches-rules: evaluate each branch independently ===
-		if rule.HasBranches() {
-			branches := rules.ParseBranches(rule.Branches)
-			if branches == nil {
-				slog.Warn("malformed branches JSON", "rule_id", rule.ID)
-			} else if len(branches) > 0 {
-				anyBranchMatched := false
-				for i, br := range branches {
-					branchMatched := false
-					if br.Type == "else" {
-						if i > 0 { // ELSE only valid after at least one IF/ELSE_IF
-							branchMatched = true
-						} else {
-							continue // skip lone ELSE at position 0
-						}
-					} else if len(br.ConditionGroups) > 0 {
-						branchMatched = rules.EvaluateGroups(br.ConditionGroups, actMap)
-					}
-					if branchMatched {
-						anyBranchMatched = true
-						var branchActions []rules.Action
-						if err2 := json.Unmarshal(br.Actions, &branchActions); err2 == nil {
-							applyChanges(ctx, db, activityID, userID, rule, branchActions, actMap, ac)
-						}
-						break // first matching branch wins
-					}
-				}
-				if anyBranchMatched {
-					if err := db.IncrementRuleApplied(ctx, rule.ID, userID); err != nil {
-						slog.Warn("increment rule applied", "rule_id", rule.ID, "error", err)
-					}
-					ruleMatchCounts[rule.ID]++
-					if rule.StopOnMatch {
-						break
-					}
-				} else if rule.IsSystem {
-					// Retraction for branches-rules is not implemented; warn so it doesn't silently do nothing.
-					slog.Warn("system rule with branches did not match — retraction for branches not implemented", "rule_id", rule.ID)
-				}
-			}
-			continue // branches-rule handled, skip flat evaluation
+		decision := rules.Decide(rule, actMap, ac.external())
+		if decision.Status != "matched" && decision.Status != "no_match" {
+			continue
 		}
-
-		// === Flat-condition rules ===
-		matched := EvaluateRule(rule, actMap)
-
-		if matched {
-			applyChanges(ctx, db, activityID, userID, rule, actions, actMap, ac)
+		if err := database.ValidateRuleTargets(ctx, db.Pool, userID, rule); err != nil {
+			if errors.Is(err, database.ErrRuleReference) {
+				continue
+			}
+			return err
+		}
+		count := 0
+		if decision.Status == "matched" {
+			count = 1
+			if err := applyChanges(ctx, db, activityID, userID, rule, decision.Actions, actMap, ac); err != nil {
+				return fmt.Errorf("apply rule %s: %w", rule.ID, err)
+			}
 			if err := db.IncrementRuleApplied(ctx, rule.ID, userID); err != nil {
-				slog.Warn("increment rule applied", "rule_id", rule.ID, "error", err)
+				return err
 			}
-			ruleMatchCounts[rule.ID]++
-			if rule.StopOnMatch {
-				break
+		} else if rule.IsSystem && !rule.HasBranches() {
+			if err := retractSystemRule(ctx, db, activityID, userID, rule); err != nil {
+				return err
 			}
-		} else if rule.IsSystem {
-			// Retraction: system rules reset their canonical tag/fields when
-			// conditions no longer match.
-			retractSystemRule(ctx, db, activityID, userID, rule)
 		}
-		// User rules: no match → do nothing (no retraction)
-	}
-
-	// Update last_evaluated_at and last_matched_count for each matched rule.
-	for ruleID, matchCount := range ruleMatchCounts {
-		count := matchCount
-		if err := db.SetRuleEvaluation(ctx, ruleID, userID, &count); err != nil {
-			slog.Warn("update rule evaluation", "rule_id", ruleID, "error", err)
+		if err := db.SetRuleEvaluation(ctx, rule.ID, userID, &count); err != nil {
+			return err
+		}
+		if count > 0 && rule.StopOnMatch {
+			break
 		}
 	}
-	// Update last_evaluated_at for evaluated-but-unmatched rules.
-	for ruleID := range ruleEvaluatedIDs {
-		if _, alreadyUpdated := ruleMatchCounts[ruleID]; alreadyUpdated {
-			continue
-		}
-		if err := db.SetRuleEvaluation(ctx, ruleID, userID, nil); err != nil {
-			slog.Warn("update rule evaluation", "rule_id", ruleID, "error", err)
-		}
-	}
-
 	return nil
 }
 
@@ -254,22 +219,24 @@ func applyRulesToActivity(ctx context.Context, db *database.DB, activityID, user
 // rule/system/enrichment-provenance junctions; manual assignments stay, and
 // boolean fields are not reset while the canonical tag is manually assigned.
 // Unknown or on-demand system types are not retracted (fail closed).
-func retractSystemRule(ctx context.Context, db *database.DB, activityID, userID string, rule model.AutomationRule) {
+func retractSystemRule(ctx context.Context, db *database.DB, activityID, userID string, rule model.AutomationRule) error {
 	if rule.SystemType == nil {
-		return
+		return nil
 	}
 	spec, ok := SystemRuleSpecByType(*rule.SystemType)
 	if !ok {
-		return
+		return nil
 	}
 	canonicalTagID, err := db.GetSystemTagID(ctx, userID, spec.TagName)
 	if err != nil {
-		slog.Warn("system rule retraction: canonical tag not found", "rule_id", rule.ID, "tag", spec.TagName, "error", err)
-		canonicalTagID = ""
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		return fmt.Errorf("resolve canonical tag: %w", err)
 	}
 	if canonicalTagID != "" {
 		if err := db.ApplyRuleChange(ctx, userID, activityID, "remove_tag_retract", canonicalTagID); err != nil {
-			slog.Warn("system rule retraction: remove tag", "activity_id", activityID, "rule_id", rule.ID, "error", err)
+			return fmt.Errorf("retract system tag: %w", err)
 		}
 	}
 	for _, action := range spec.Actions {
@@ -285,17 +252,17 @@ func retractSystemRule(ctx context.Context, db *database.DB, activityID, userID 
 		if canonicalTagID != "" {
 			manual, err := db.ActivityHasManualTag(ctx, userID, activityID, canonicalTagID)
 			if err != nil {
-				slog.Warn("system rule retraction: check manual tag", "activity_id", activityID, "rule_id", rule.ID, "error", err)
-				continue
+				return fmt.Errorf("check tag provenance: %w", err)
 			}
 			if manual {
 				continue
 			}
 		}
 		if err := db.ApplyRuleChange(ctx, userID, activityID, field, defVal); err != nil {
-			slog.Warn("system rule retraction: reset field", "activity_id", activityID, "rule_id", rule.ID, "field", field, "error", err)
+			return fmt.Errorf("retract field %s: %w", field, err)
 		}
 	}
+	return nil
 }
 
 func systemRuleRetractionDefault(field string) (any, bool) {
@@ -314,52 +281,9 @@ func systemRuleRetractionDefault(field string) (any, bool) {
 	}
 }
 
-// EvaluateRule checks whether a rule's conditions match the given activity map.
-// EvaluateRule checks whether a rule matches the given activity.
-// For branches-rules, returns true if ANY branch matches.
-// For flat-condition rules, evaluates conditions normally.
+// EvaluateRule returns the common matcher's decision for a complete rule.
 func EvaluateRule(rule model.AutomationRule, actMap map[string]any) bool {
-	// Branches-rules: check if any branch matches
-	if rule.HasBranches() {
-		branches := rules.ParseBranches(rule.Branches)
-		if len(branches) > 0 {
-			for i, br := range branches {
-				if br.Type == "else" {
-					if i > 0 { // ELSE only valid after at least one IF/ELSE_IF
-						return true
-					}
-					continue // skip lone ELSE at position 0
-				}
-				if len(br.ConditionGroups) > 0 && rules.EvaluateGroups(br.ConditionGroups, actMap) {
-					return true
-				}
-			}
-			return false
-		}
-	}
-	// Flat conditions. Empty arrays (`[]`) are treated as no-match (false) —
-	// this is the safe default so a User-Preview or Bulk-Apply on a rule with
-	// no conditions does NOT accidentally match every activity (which would be
-	// destructive for actions like add_tag / set_field).
-	if len(rule.ConditionGroups) > 0 && string(rule.ConditionGroups) != "null" {
-		var groups []rules.ConditionGroup
-		if err := json.Unmarshal(rule.ConditionGroups, &groups); err == nil {
-			if len(groups) == 0 {
-				return false
-			}
-			return rules.EvaluateGroups(groups, actMap)
-		}
-	}
-	if len(rule.Conditions) > 0 && string(rule.Conditions) != "null" {
-		var conditions []rules.Condition
-		if err := json.Unmarshal(rule.Conditions, &conditions); err == nil {
-			if len(conditions) == 0 {
-				return false
-			}
-			return rules.Evaluate(conditions, actMap)
-		}
-	}
-	return false
+	return rules.Decide(rule, actMap, false).Status == "matched"
 }
 
 var reToken = regexp.MustCompile(`\{([^}]+)\}`)
@@ -374,63 +298,89 @@ var reToken = regexp.MustCompile(`\{([^}]+)\}`)
 // applyChanges applies a set of rule actions to an activity, handling
 // template resolution, notifications, webhooks, and DB changes.
 //
-// Webhooks only fire for import/enrichment triggers; bulk or manual apply
-// (triggerEvent "" or "on_manual_apply") never fans out webhook deliveries.
-// run_task fires only for on_import and on_enrichment_complete and never
-// for a re-evaluation (runTaskChange). Each action sets and clears only the
-// rule warnings of its own family.
-func applyChanges(ctx context.Context, db *database.DB, activityID, userID string, rule model.AutomationRule, ruleActions []rules.Action, actMap map[string]any, ac applyContext) {
-	triggerEvent := ac.trigger
+// External actions require a new import, including its initial enrichment.
+func applyChanges(ctx context.Context, db *database.DB, activityID, userID string, rule model.AutomationRule, ruleActions []rules.Action, actMap map[string]any, ac applyContext) error {
+	var suppressed, applied, skipped int
+	defer func() {
+		slog.Debug("rule actions", "rule_id", rule.ID, "activity_id", activityID, "matched", true, "suppressed", suppressed, "applied", applied, "skipped", skipped)
+	}()
+	var templateInput map[string]any
 	for _, change := range rules.Apply(ruleActions) {
+		if !ac.external() && (change.Field == "webhook" || change.Field == "run_task" || change.Field == "notify") {
+			suppressed++
+			continue
+		}
 		val := change.Value
+		if (change.Field == "notify" || change.Field == "set_name_template") && templateInput == nil {
+			templateInput = rules.TemplateInput(rule.TriggerEvent, actMap)
+		}
 		if change.Field == "set_name_template" {
 			if tmpl, ok := val.(string); ok {
-				val = resolveNameTemplate(tmpl, actMap)
+				val = resolveNameTemplate(tmpl, templateInput)
 			}
 		}
 		if change.Field == "notify" {
 			if tmpl, ok := val.(string); ok && tmpl != "" {
-				body := resolveNameTemplate(tmpl, actMap)
+				body := resolveNameTemplate(tmpl, templateInput)
 				if err := db.CreateNotificationKeyed(ctx, userID, "rule", rule.Name, body, "notifications.automation.ruleNotification", map[string]any{
 					"ruleName": rule.Name,
 					"message":  body,
 				}); err != nil {
-					slog.Warn("rule notify", "activity_id", activityID, "rule_id", rule.ID, "error", err)
+					return fmt.Errorf("notify: %w", err)
 				}
+				applied++
 			}
 			continue
 		}
 		if change.Field == "webhook" {
-			if triggerEvent == "" || triggerEvent == "on_manual_apply" {
-				slog.Debug("webhook skipped for bulk/manual apply", "rule_id", rule.ID, "trigger_event", triggerEvent)
-				continue
+			if sendWebhookChange(userID, activityID, rule, change) {
+				applied++
+			} else {
+				skipped++
 			}
-			sendWebhookChange(userID, activityID, rule, change)
 			continue
 		}
 		if change.Field == "run_task" {
-			runTaskChange(ctx, db, activityID, userID, rule, change, ac)
+			started, err := runTaskChange(ctx, db, activityID, userID, rule, change, ac)
+			if err != nil {
+				return err
+			}
+			if started {
+				applied++
+			} else {
+				skipped++
+			}
 			continue
 		}
 		if change.Field == "gear_id" {
 			gearID, _ := val.(string)
 			valid, reason, err := db.ValidateRuleGearAssignment(ctx, activityID, userID, gearID)
 			if err != nil {
-				slog.Warn("validate rule gear action", "activity_id", activityID, "rule_id", rule.ID, "gear_id", gearID, "error", err)
-				continue
+				return fmt.Errorf("validate rule gear: %w", err)
 			}
 			if !valid {
+				skipped++
 				warnSkippedGearAction(ctx, db, rule, userID, gearID, reason)
 				continue
 			}
 			if err := db.ClearRuleWarningCode(ctx, rule.ID, userID, database.GearRuleWarnings...); err != nil {
-				slog.Warn("clear rule warning", "rule_id", rule.ID, "error", err)
+				return fmt.Errorf("clear gear warning: %w", err)
+			}
+			// Import changes remain pending until the postprocess owner finalizes them.
+			if ac.importing {
+				if err := db.ApplyImportGearChange(ctx, userID, activityID, gearID); err != nil {
+					return fmt.Errorf("apply import gear: %w", err)
+				}
+				applied++
+				continue
 			}
 		}
 		if err := db.ApplyRuleChange(ctx, userID, activityID, change.Field, val); err != nil {
-			slog.Warn("apply rule change", "activity_id", activityID, "rule_id", rule.ID, "field", change.Field, "error", err)
+			return fmt.Errorf("apply %s: %w", change.Field, err)
 		}
+		applied++
 	}
+	return nil
 }
 
 // InjectTrackGeofenceResults pre-computes track intersection results for geofence
@@ -450,57 +400,18 @@ func InjectTrackGeofenceResultsBatchTx(ctx context.Context, db *database.DB, tx 
 	injectTrackGeofenceResultsBatch(ctx, db, tx, activityIDs, actMaps, allRules)
 }
 
-// collectTrackGeofences returns the distinct track/dwell geofence conditions
-// of all active rules (top-level condition groups and branches). Geometry is
-// parsed with rules.ParseGeofenceTrackSpec, the same parser the engine uses,
-// so the injected keys match what evaluation reads. Conditions with missing
-// or invalid geometry are skipped; the engine never matches them.
+// Collect only the effective representation, including inactive simulations.
 func collectTrackGeofences(allRules []model.AutomationRule) []rules.GeofenceTrackSpec {
 	seen := map[string]bool{}
 	var geofences []rules.GeofenceTrackSpec
-
-	scanGroups := func(raw json.RawMessage) {
-		if len(raw) == 0 || string(raw) == "null" {
-			return
-		}
-		rawStr := string(raw)
-		if !strings.Contains(rawStr, `"track"`) && !strings.Contains(rawStr, `"dwell"`) {
-			return
-		}
-		var groups []rules.ConditionGroup
-		if err := json.Unmarshal(raw, &groups); err != nil {
-			return
-		}
-		for _, g := range groups {
-			for _, c := range g.Conditions {
-				if c.Field != "geofence" {
-					continue
-				}
-				spec, ok := rules.ParseGeofenceTrackSpec(c.Value)
-				if !ok || seen[spec.Key] {
-					continue
-				}
+	for _, r := range allRules {
+		for _, c := range rules.ActiveConditions(r) {
+			if c.Field != "geofence" {
+				continue
+			}
+			if spec, ok := rules.ParseGeofenceTrackSpec(c.Value); ok && !seen[spec.Key] {
 				seen[spec.Key] = true
 				geofences = append(geofences, spec)
-			}
-		}
-	}
-
-	for _, rule := range allRules {
-		if !rule.IsActive {
-			continue
-		}
-		scanGroups(rule.ConditionGroups)
-
-		if rule.HasBranches() {
-			type branch struct {
-				ConditionGroups json.RawMessage `json:"condition_groups"`
-			}
-			var branches []branch
-			if err := json.Unmarshal(rule.Branches, &branches); err == nil {
-				for _, b := range branches {
-					scanGroups(b.ConditionGroups)
-				}
 			}
 		}
 	}
@@ -508,11 +419,10 @@ func collectTrackGeofences(allRules []model.AutomationRule) []rules.GeofenceTrac
 }
 
 func injectTrackGeofenceResultsBatch(ctx context.Context, db *database.DB, tx pgx.Tx, activityIDs []string, actMaps map[string]map[string]any, allRules []model.AutomationRule) {
-	geofences := collectTrackGeofences(allRules)
-	if len(geofences) == 0 {
-		return
-	}
+	injectTrackSpecs(ctx, db, tx, activityIDs, actMaps, collectTrackGeofences(allRules))
+}
 
+func injectTrackSpecs(ctx context.Context, db *database.DB, tx pgx.Tx, activityIDs []string, actMaps map[string]map[string]any, geofences []rules.GeofenceTrackSpec) {
 	for _, gf := range geofences {
 		var results map[string]bool
 		var err error
@@ -548,7 +458,8 @@ func injectTrackGeofenceResultsBatch(ctx context.Context, db *database.DB, tx pg
 				continue
 			}
 		}
-		for actID, hit := range results {
+		for _, actID := range activityIDs {
+			hit := results[actID]
 			if actMap, ok := actMaps[actID]; ok {
 				actMap[gf.Key] = hit
 			}

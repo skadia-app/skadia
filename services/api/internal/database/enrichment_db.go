@@ -60,6 +60,7 @@ var validEnrichmentCols = map[string]bool{
 	"max_elevation_m":   true,
 	"min_elevation_m":   true,
 	"tss":               true,
+	"has_gps":           true, "fit_sport_id": true, "fit_sub_sport_id": true,
 	// Stage-1 enrichment fields (from enrichment/stage1.go)
 	"time_of_day":          true,
 	"sunrise_at":           true,
@@ -1176,12 +1177,6 @@ func (db *DB) recomputeLiftStatsTx(
 
 func (db *DB) afterLiftStatsCommit(ctx context.Context, userID, activityID string, gearIDs []string) {
 	if len(gearIDs) > 0 {
-		if err := db.EvaluateGearUsageRulesForGear(ctx, gearIDs); err != nil {
-			slog.Warn("evaluate gear usage rules",
-				"activity_id", activityID,
-				"user_id", userID,
-				"error", err)
-		}
 		slog.Debug("recomputeLiftStats: refreshed gear usage",
 			"activity_id", activityID,
 			"user_id", userID,

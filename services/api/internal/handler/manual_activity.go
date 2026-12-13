@@ -217,6 +217,8 @@ func (h *Handler) createManualActivityInner(w http.ResponseWriter, r *http.Reque
 		if gearExists {
 			if err := database.SetPrimaryGearForActivityTx(r.Context(), h.DB.Pool, activity.ID, req.GearID, "user"); err != nil {
 				slog.Warn("manual activity: set gear failed", "id", activity.ID, "error", err)
+			} else if err := h.DB.RefreshDirectGearUsage(r.Context(), userID, []string{req.GearID}); err != nil {
+				slog.Warn("manual activity: refresh gear usage failed", "id", activity.ID, "error", err)
 			}
 		}
 	}

@@ -75,6 +75,9 @@ func executeDryRunRule(ctx context.Context, deps *PreviewExecutionDeps, userID s
 	if err != nil {
 		return nil, err
 	}
+	if rule.TriggerEvent == "on_gear_usage_update" {
+		return nil, fmt.Errorf("gear rules require a gear preview")
+	}
 	activityIDs, err := listDryRunActivityIDs(ctx, deps.Readonly, userID, in)
 	if err != nil {
 		return nil, err
@@ -196,7 +199,7 @@ func listDryRunActivityIDs(ctx context.Context, pool *pgxpool.Pool, userID strin
 		}
 	}
 	params = append(params, limit)
-	query := fmt.Sprintf(`SELECT id::text FROM activities WHERE %s ORDER BY started_at DESC NULLS LAST, created_at DESC LIMIT $%d`, strings.Join(where, " AND "), len(params))
+	query := fmt.Sprintf(`SELECT id::text FROM activities WHERE %s ORDER BY started_at DESC NULLS LAST, id DESC LIMIT $%d`, strings.Join(where, " AND "), len(params))
 	ids := make([]string, 0, limit)
 	if err := withReadonlyPoolUserTx(ctx, pool, userID, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, query, params...)

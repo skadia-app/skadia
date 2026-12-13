@@ -8,13 +8,16 @@ package handler
 
 import (
 	"context"
-	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
+	"errors"
 	"testing"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
+	"github.com/skadia-app/skadia/services/api/internal/enrichment"
+	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
 func backfillTestPool(t *testing.T) *pgxpool.Pool {
@@ -96,5 +99,73 @@ func TestGeocodingBackfill_IdempotencyGuard(t *testing.T) {
 	}
 	if thirdID == "" {
 		t.Error("third job ID is empty")
+	}
+}
+
+type locationWeatherProbe struct {
+	calls int
+	lat   float64
+	err   error
+}
+
+func (p *locationWeatherProbe) FetchReadings(_ context.Context, reqs []enrichment.WeatherRequest) ([]model.WeatherReading, error) {
+	p.calls++
+	p.lat = reqs[0].Lat
+	if p.err != nil {
+		return nil, p.err
+	}
+	return []model.WeatherReading{{ReadingType: "single", RecordedAt: reqs[0].At, TempC: new(12.0), Tags: []string{"regen"}}}, nil
+}
+
+func TestLocationWeatherBackfillRechecksInputsAndRetries(t *testing.T) {
+	ctx := t.Context()
+	pool := backfillTestPool(t)
+	user := backfillTestUser(t, pool)
+	probe := &locationWeatherProbe{}
+	h := &Handler{DB: &database.DB{Pool: pool}, Stage1Deps: &enrichment.Stage1Deps{Weather: probe}}
+	id, tag := uuid.NewString(), uuid.NewString()
+	exec := func(query string, args ...any) {
+		t.Helper()
+		if _, err := pool.Exec(ctx, query, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec("INSERT INTO activities(id,user_id,sport_type,started_at,has_gps,is_virtual) VALUES ($1,$2,'cycling',now(),false,false)", id, user)
+	exec("INSERT INTO tags(id,user_id,name,lat,lng) VALUES ($1,$2,'Studio',20,10)", tag, user)
+	exec("INSERT INTO tags(user_id,name,is_system,category) VALUES($1,'Regen',true,'weather') ON CONFLICT (user_id,name) DO UPDATE SET category='weather',is_system=true", user)
+	exec("INSERT INTO activity_tags(activity_id,tag_id) VALUES($1,$2)", id, tag)
+	run := func(force bool) error {
+		return h.backfillWeatherForLocationTag(ctx, user, tag, []string{id}, force)
+	}
+	if err := run(false); err != nil || probe.calls != 1 || probe.lat != 20 {
+		t.Fatalf("first run %+v err=%v", probe, err)
+	}
+	exec("UPDATE tags SET lat=21 WHERE id=$1", tag)
+	probe.err = errors.New("unavailable")
+	if err := run(true); !errors.Is(err, probe.err) {
+		t.Fatalf("fetch error not reported: %v", err)
+	}
+	check := func(wantBlocked, wantTag bool) {
+		t.Helper()
+		var blocked, linked bool
+		var readings int
+		if err := pool.QueryRow(ctx, `
+            SELECT 'weather'=ANY(a.rule_unavailable_sources),
+                EXISTS(SELECT FROM activity_tags atg JOIN tags t ON t.id=atg.tag_id WHERE atg.activity_id=a.id AND t.name='Regen'),
+                (SELECT count(*) FROM activity_weather WHERE activity_id=a.id)
+            FROM activities a WHERE a.id=$1`, id).Scan(&blocked, &linked, &readings); err != nil || blocked != wantBlocked || linked != wantTag || readings != 1 {
+			t.Fatalf("blocked=%v linked=%v readings=%d err=%v", blocked, linked, readings, err)
+		}
+	}
+	check(true, true)
+	probe.err = nil
+	exec("UPDATE users SET weather_auto_tags=false WHERE id=$1", user)
+	if err := run(false); err != nil || probe.calls != 3 || probe.lat != 21 {
+		t.Fatalf("retry %+v err=%v", probe, err)
+	}
+	check(false, false)
+	exec("DELETE FROM activity_tags WHERE activity_id=$1 AND tag_id=$2", id, tag)
+	if err := h.refreshLocationWeather(ctx, user, tag, id, true); err != nil || probe.calls != 3 {
+		t.Fatalf("removed location: %+v err=%v", probe, err)
 	}
 }
