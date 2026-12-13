@@ -11,7 +11,7 @@ tuple_selectors:
   - key: condition_sport_tuple
     labels: {de: Sportauswahl}
     field: sport_tuple
-    operators: [in]
+    operators: [in, not_in]
     source: selectable_sport_tuples
   - key: action_set_sport_type
     labels: {de: Sportart setzen}
@@ -21,7 +21,7 @@ trait_conditions:
   - key: sport_environment
     labels: {de: Umgebung}
     field: sport_environment
-    operators: [in]
+    operators: [in, not_in]
     source: traits.environments
     option_labels:
       water: {de: Wasser}
@@ -29,14 +29,14 @@ trait_conditions:
   - key: sport_equipment_family
     labels: {de: Ausrüstungsart}
     field: sport_equipment_family
-    operators: [in]
+    operators: [in, not_in]
     source: traits.equipment_families
     option_labels:
       board: {de: Board}
   - key: sport_movement_family
     labels: {de: Bewegungsart}
     field: sport_movement_family
-    operators: [in]
+    operators: [in, not_in]
     source: traits.movement_families
     option_labels:
       paddle: {de: Paddeln}
@@ -49,7 +49,7 @@ tuple_selectors:
   - key: condition_sport_tuple
     labels: {de: Sportauswahl}
     field: sport_tuple
-    operators: [in]
+    operators: [in, not_in]
     source: selectable_sport_tuples
 modifiers:
   - key: is_electric
@@ -61,17 +61,17 @@ trait_conditions:
   - key: sport_environment
     labels: {de: Umgebung}
     field: sport_environment
-    operators: [in]
+    operators: [in, not_in]
     source: traits.environments
   - key: sport_equipment_family
     labels: {de: Ausrüstungsart}
     field: sport_equipment_family
-    operators: [in]
+    operators: [in, not_in]
     source: traits.equipment_families
   - key: sport_movement_family
     labels: {de: Bewegungsart}
     field: sport_movement_family
-    operators: [in]
+    operators: [in, not_in]
     source: traits.movement_families
 `)
 	_, err := LoadRuleProjection(src, taxonomy, modifierRegistryForTest())
