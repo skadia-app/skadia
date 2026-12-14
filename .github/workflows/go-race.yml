@@ -1,0 +1,125 @@
+name: Go race detector
+
+# Runs the Go tests with the race detector, in the same four shards as the
+# test workflow. Too slow for every pull request; it runs on main, nightly,
+# on demand and on pull requests that change this workflow or the shard
+# script. The migrations package is not part of it: its tests apply SQL
+# and hold no Go concurrency.
+
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "41 2 * * *"
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/go-race.yml
+      - scripts/go-test-shard.sh
+
+permissions:
+  contents: read
+
+concurrency:
+  group: go-race-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  race:
+    name: Go race detector (${{ matrix.shard }})
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [handler, database, rest-1, rest-2]
+    services:
+      postgres:
+        image: timescale/timescaledb-ha@sha256:a1fb8d618c2c835f7c90ac2731c0ab219129dc673304c3551d8dcdba2272c837
+        env:
+          POSTGRES_USER: skadia
+          POSTGRES_PASSWORD: skadia_dev_password
+          POSTGRES_DB: skadia
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U skadia -d postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    steps:
+      - name: Check out repository
+        # actions/checkout v7.0.1 - pinned by SHA against tag-move attacks.
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - name: Switch off database telemetry
+        # The image enables the TimescaleDB usage report; a test database
+        # sends none. The setting applies without a restart.
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          docker exec -e PGPASSWORD=skadia_dev_password "$PG_CONTAINER" \
+            psql -h 127.0.0.1 -U skadia -d postgres -v ON_ERROR_STOP=1 \
+            -c "ALTER SYSTEM SET timescaledb.telemetry_level = 'off'" \
+            -c "SELECT pg_reload_conf()"
+
+      - name: Set up Go
+        # actions/setup-go v7.1.0 - pinned by SHA. Cache: see tests.yml go-checks.
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version-file: services/api/go.mod
+          cache: false
+
+      - name: Restore Go caches
+        # actions/cache v6.1.0 - pinned by SHA. Saved by tests.yml go-checks on main.
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: go-${{ runner.os }}-${{ hashFiles('services/api/go.mod', 'services/api/go.sum') }}-${{ github.sha }}
+          restore-keys: |
+            go-${{ runner.os }}-${{ hashFiles('services/api/go.mod', 'services/api/go.sum') }}-
+            go-${{ runner.os }}-
+
+      - name: Install PostgreSQL client
+        run: |
+          if ! command -v psql >/dev/null 2>&1; then
+            sudo apt-get update -o Acquire::Retries=3
+            sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends postgresql-client
+          fi
+
+      - name: Run Go tests with the race detector
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: |
+          ./scripts/test_db.sh run -- bash -euo pipefail <<'EOF'
+          list="$(scripts/go-test-shard.sh "$SHARD")"
+          mapfile -t pkgs <<<"$list"
+          cd services/api
+          echo "Shard $SHARD: ${#pkgs[@]} packages"
+          # Pre-compile the race-instrumented test binaries in parallel.
+          go test -race -run '^$' "${pkgs[@]}"
+          go test -race -timeout 50m -p 1 -count=1 "${pkgs[@]}"
+          EOF
+
+  report:
+    name: Report a failed scheduled run
+    needs: [race]
+    if: ${{ failure() && github.event_name == 'schedule' }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - name: Check out repository
+        # actions/checkout v7.0.1 - pinned by SHA against tag-move attacks.
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - name: Report the failure
+        uses: ./.github/actions/report-scheduled-failure
