@@ -88,7 +88,9 @@ type TestSegmentOpts struct {
 // boolPtr returns a pointer to the given bool value.
 // Use with TestSegmentOpts.Bidirectional to explicitly set false (the zero value
 // of *bool is nil, which insertTestSegment treats as the default true).
-func boolPtr(b bool) *bool { return &b }
+//
+//go:fix inline
+func boolPtr(b bool) *bool { return new(b) }
 
 func insertTestSegment(t *testing.T, pool *pgxpool.Pool, userID string, opts TestSegmentOpts) string {
 	t.Helper()
@@ -213,5 +215,8 @@ func randomHex(n int) string {
 	return hex.EncodeToString(buf)
 }
 
-func fusionPtrF64(v float64) *float64 { return &v }
-func fusionPtrI16(v int16) *int16     { return &v }
+//go:fix inline
+func fusionPtrF64(v float64) *float64 { return new(v) }
+
+//go:fix inline
+func fusionPtrI16(v int16) *int16 { return new(v) }

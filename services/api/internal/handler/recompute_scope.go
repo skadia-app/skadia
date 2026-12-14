@@ -3,6 +3,7 @@ package handler
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sort"
 
 	"github.com/skadia-app/skadia/services/api/internal/capabilities"
@@ -207,10 +208,8 @@ func recomputeScopeRequiredCapabilities(scope map[string]bool) []string {
 	flags := buildRecomputeScopeFlags(scope)
 	keys := make([]string, 0, 2)
 	add := func(key string) {
-		for _, existing := range keys {
-			if existing == key {
-				return
-			}
+		if slices.Contains(keys, key) {
+			return
 		}
 		keys = append(keys, key)
 	}

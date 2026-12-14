@@ -170,8 +170,7 @@ func writeMediaUploadProblem(w http.ResponseWriter, r *http.Request, err error) 
 		httputil.WriteProblem(w, http.StatusConflict, "Conflict", "activity photo limit reached", codeActivityPhotoLimitReached, r.URL.Path)
 		return true
 	}
-	var routeLimit *routePhotoLimitError
-	if errors.As(err, &routeLimit) {
+	if _, ok := errors.AsType[*routePhotoLimitError](err); ok {
 		httputil.WriteProblem(w, http.StatusConflict, "Conflict", "route photo limit reached", codeRoutePhotoLimitReached, r.URL.Path)
 		return true
 	}

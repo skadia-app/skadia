@@ -103,7 +103,6 @@ func largeFITCases(t *testing.T) []largeFITTestCase {
 
 func TestLargeInputParseMultiSessionFIT(t *testing.T) {
 	for _, tc := range largeFITCases(t) {
-		tc := tc
 		t.Run(tc.name, func(t *testing.T) {
 			data := tc.build(t)
 			runLargeInputCase(t, fmt.Sprintf("%d MiB", len(data)/1024/1024), func() {
@@ -115,7 +114,6 @@ func TestLargeInputParseMultiSessionFIT(t *testing.T) {
 
 func TestLargeInputParseFIT(t *testing.T) {
 	for _, tc := range largeFITCases(t) {
-		tc := tc
 		t.Run(tc.name, func(t *testing.T) {
 			data := tc.build(t)
 			runLargeInputCase(t, fmt.Sprintf("%d MiB", len(data)/1024/1024), func() {

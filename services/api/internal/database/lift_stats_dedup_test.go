@@ -302,7 +302,7 @@ func TestRecomputeLiftStats_CableHoldMergedRideCountsOnce(t *testing.T) {
 	`, effortID, fx.activityID, fx.segmentID, fx.versionID, fx.userID, now); err != nil {
 		t.Fatalf("segment_effort: %v", err)
 	}
-	for i := 0; i < 3; i++ {
+	for i := range 3 {
 		started := now.Add(time.Duration(i*200) * time.Second)
 		ended := started.Add(150 * time.Second)
 		if _, err := fx.pool.Exec(ctx, `

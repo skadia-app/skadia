@@ -105,14 +105,14 @@ func TestPlanDB_MeasuredFiguresAndLongRun(t *testing.T) {
 	// A present 4.5 GB source with an adopted area, and stats of earlier runs
 	// in another area.
 	if err := UpsertSource(ctx, tx, Source{ID: "germany", PBFURL: "https://example.invalid/de.pbf", State: SourcePresent,
-		SizeBytes: ptr(int64(4500 * mb)), Sequence: ptr(int64(1)),
-		SourceTimestamp: ptr(time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC))}); err != nil {
+		SizeBytes: new(int64(4500 * mb)), Sequence: new(int64(1)),
+		SourceTimestamp: new(time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC))}); err != nil {
 		t.Fatal(err)
 	}
 	de := adoptedArea(FeatureOSMData)
 	de.ID, de.SourceIDs, de.Label = "germany", []string{"germany"}, "Deutschland"
-	de.OSMImportedSources = map[string]ImportedSource{"germany": {Sequence: ptr(int64(1)),
-		SourceTimestamp: ptr(time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC))}}
+	de.OSMImportedSources = map[string]ImportedSource{"germany": {Sequence: new(int64(1)),
+		SourceTimestamp: new(time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC))}}
 	if err := InsertAreaRow(ctx, tx, de); err != nil {
 		t.Fatal(err)
 	}
@@ -342,7 +342,7 @@ func TestPlanDB_RemovalCountsSharedSourceOnce(t *testing.T) {
 	tx := adoptTestTx(t)
 	ctx := context.Background()
 	if err := UpsertSource(ctx, tx, Source{ID: "pl-shared", PBFURL: "https://example.invalid/s.pbf", State: SourcePresent,
-		SizeBytes: ptr(int64(50 * mb))}); err != nil {
+		SizeBytes: new(int64(50 * mb))}); err != nil {
 		t.Fatal(err)
 	}
 	for _, id := range []string{"pl-a", "pl-b", "pl-c"} {
@@ -433,7 +433,7 @@ func TestPlanDB_CellSizeMedianNeedsFiveCells(t *testing.T) {
 		t.Helper()
 		var arts []Artifact
 		for _, c := range cells {
-			arts = append(arts, Artifact{Kind: kind, Cell: c, State: ArtifactPresent, Origin: &origin, SizeBytes: ptr(size)})
+			arts = append(arts, Artifact{Kind: kind, Cell: c, State: ArtifactPresent, Origin: &origin, SizeBytes: new(size)})
 		}
 		if err := UpsertArtifacts(ctx, tx, arts); err != nil {
 			t.Fatal(err)
@@ -480,7 +480,7 @@ func TestPlanDB_AddRectangle(t *testing.T) {
 	ne, _ := osm.RegionByID("nord-est")
 	sizes := &fakeSizes{sizes: map[string]int64{ne.URL: 380 * mb}}
 	if err := UpsertSource(ctx, tx, Source{ID: "austria", PBFURL: at.URL, State: SourcePresent,
-		SizeBytes: ptr(int64(700 * mb)), Sequence: ptr(int64(1))}); err != nil {
+		SizeBytes: new(int64(700 * mb)), Sequence: new(int64(1))}); err != nil {
 		t.Fatal(err)
 	}
 	env := planTestEnv(tx, inventoryTestDirs(t), sizes, okCheck)
@@ -637,7 +637,7 @@ func TestPlanDB_ReplacementSizes(t *testing.T) {
 	const url = "https://example.invalid/replacement.pbf"
 	sizes := &fakeSizes{sizes: map[string]int64{}}
 	env := planTestEnv(tx, inventoryTestDirs(t), sizes, okCheck)
-	if err := UpsertSource(ctx, tx, Source{ID: id, PBFURL: url, State: SourcePresent, SizeBytes: ptr(int64(100 * mb)), SizeCheckedAt: ptr(env.now())}); err != nil {
+	if err := UpsertSource(ctx, tx, Source{ID: id, PBFURL: url, State: SourcePresent, SizeBytes: new(int64(100 * mb)), SizeCheckedAt: new(env.now())}); err != nil {
 		t.Fatal(err)
 	}
 	insertPlanArea(t, tx, id, planTestBox, []string{id}, FeatureOSMData)

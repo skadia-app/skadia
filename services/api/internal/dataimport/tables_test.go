@@ -112,13 +112,7 @@ func TestJSONBRemapKeysCompleteness(t *testing.T) {
 
 	// Reverse check: no stale entries.
 	for key := range jsonbRemapKeys {
-		found := false
-		for _, k := range knownUUIDKeys {
-			if k == key {
-				found = true
-				break
-			}
-		}
+		found := slices.Contains(knownUUIDKeys, key)
 		if !found {
 			t.Errorf("jsonbRemapKeys has %q but it's not in the known UUID key list — remove if no longer used", key)
 		}

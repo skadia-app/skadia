@@ -7,7 +7,7 @@ import (
 )
 
 func TestModifierPatchHasGeneratedFieldsForModifierPatchKeys(t *testing.T) {
-	typ := reflect.TypeOf(ModifierPatch{})
+	typ := reflect.TypeFor[ModifierPatch]()
 	for _, key := range SportModifierKeysWithCapability("modifier_patch") {
 		modifier, ok := SportModifierByKey(key)
 		if !ok {
@@ -17,7 +17,7 @@ func TestModifierPatchHasGeneratedFieldsForModifierPatchKeys(t *testing.T) {
 		if !ok {
 			t.Fatalf("ModifierPatch missing %s for %s", modifier.GoField, key)
 		}
-		if field.Type.Kind() != reflect.Ptr || field.Type.Elem().Kind() != reflect.Bool {
+		if field.Type.Kind() != reflect.Pointer || field.Type.Elem().Kind() != reflect.Bool {
 			t.Fatalf("ModifierPatch.%s type = %s, want *bool", modifier.GoField, field.Type)
 		}
 		if got := field.Tag.Get("json"); !strings.HasPrefix(got, modifier.JSONKey) {
@@ -36,7 +36,7 @@ func TestSportModifierExists(t *testing.T) {
 }
 
 func TestModifierValuesHasGeneratedFieldsForActivityStateKeys(t *testing.T) {
-	typ := reflect.TypeOf(ModifierValues{})
+	typ := reflect.TypeFor[ModifierValues]()
 	for _, key := range SportModifierKeysWithCapability("activity_state") {
 		modifier, ok := SportModifierByKey(key)
 		if !ok {

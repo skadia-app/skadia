@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -952,10 +953,8 @@ func traitsOverlap(a, b []string) bool {
 		if left == "" || left == "generic" {
 			continue
 		}
-		for _, right := range b {
-			if left == right {
-				return true
-			}
+		if slices.Contains(b, left) {
+			return true
 		}
 	}
 	return false

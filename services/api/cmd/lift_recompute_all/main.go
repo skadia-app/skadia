@@ -243,7 +243,6 @@ func run(ctx context.Context, cfg runConfig) int {
 				g, gctx := errgroup.WithContext(ctx)
 				g.SetLimit(cfg.maxParallel)
 				for i, act := range page {
-					i, act := i, act
 					g.Go(func() error {
 						deleted, gearIDs, err := processActivity(gctx, db, act, userID, logID)
 						results[i] = result{deleted: deleted, gearIDs: gearIDs, err: err, actID: act.ID}

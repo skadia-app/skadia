@@ -24,12 +24,12 @@ func TestDetectAscentsFromSmoothed_EndsAtLastClimbingPoint(t *testing.T) {
 func TestDetectAscentsFromStream_DoesNotBridgeLongRecordingGap(t *testing.T) {
 	base := time.Date(2026, 5, 6, 12, 0, 0, 0, time.UTC)
 	stream := []EnrichmentStreamPoint{
-		{Time: base, AltitudeM: f64ptr(0), DistanceM: f64ptr(0)},
-		{Time: base.Add(1 * time.Second), AltitudeM: f64ptr(1), DistanceM: f64ptr(10)},
+		{Time: base, AltitudeM: new(float64(0)), DistanceM: new(float64(0))},
+		{Time: base.Add(1 * time.Second), AltitudeM: new(float64(1)), DistanceM: new(float64(10))},
 		// Ten-minute gap. Without a gap guard this forms one false 120m ascent.
-		{Time: base.Add(10 * time.Minute), AltitudeM: f64ptr(100), DistanceM: f64ptr(200)},
-		{Time: base.Add(10*time.Minute + time.Second), AltitudeM: f64ptr(110), DistanceM: f64ptr(300)},
-		{Time: base.Add(10*time.Minute + 2*time.Second), AltitudeM: f64ptr(120), DistanceM: f64ptr(400)},
+		{Time: base.Add(10 * time.Minute), AltitudeM: new(float64(100)), DistanceM: new(float64(200))},
+		{Time: base.Add(10*time.Minute + time.Second), AltitudeM: new(float64(110)), DistanceM: new(float64(300))},
+		{Time: base.Add(10*time.Minute + 2*time.Second), AltitudeM: new(float64(120)), DistanceM: new(float64(400))},
 	}
 
 	got := detectAscentsFromStream(stream, 5, 50)
@@ -62,8 +62,8 @@ func TestDetectAscentsFromStream_RemovesTransientAltitudeExcursion(t *testing.T)
 	for i, p := range points {
 		stream[i] = EnrichmentStreamPoint{
 			Time:      base.Add(time.Duration(i) * time.Second),
-			AltitudeM: f64ptr(p.alt),
-			DistanceM: f64ptr(p.dist),
+			AltitudeM: new(p.alt),
+			DistanceM: new(p.dist),
 		}
 	}
 
@@ -180,8 +180,9 @@ func TestMaxGradientPct_UsesFiftyMeterWindow(t *testing.T) {
 	}
 }
 
+//go:fix inline
 func f64ptr(v float64) *float64 {
-	return &v
+	return new(v)
 }
 
 func TestClassifyClimb_CyclingCategories(t *testing.T) {

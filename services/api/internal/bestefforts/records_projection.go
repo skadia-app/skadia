@@ -44,8 +44,9 @@ type RecordMatchRule struct {
 	Modifiers       map[string]*bool
 }
 
+//go:fix inline
 func recordBoolPtr(v bool) *bool {
-	return &v
+	return new(v)
 }
 
 var recordMatchRulesBySportType = sync.OnceValue(func() map[string][]RecordMatchRule {

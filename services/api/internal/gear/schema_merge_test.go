@@ -1,6 +1,7 @@
 package gear_test
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/skadia-app/skadia/services/api/internal/gear"
@@ -190,10 +191,5 @@ func findGearType(types []gear.GearType, key string) (gear.GearType, bool) {
 }
 
 func containsString(ss []string, s string) bool {
-	for _, v := range ss {
-		if v == s {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(ss, s)
 }

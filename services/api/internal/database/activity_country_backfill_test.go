@@ -22,11 +22,11 @@ func TestResolveBackfillCountry(t *testing.T) {
 	}{
 		{"no local country", nil, nil, "", "", false},
 		{"empty point takes local pair", nil, nz, "Testland A", "NZ", true},
-		{"empty point takes local name without code", strPtr(" "), &CountryBoundary{Name: "Enclave E"}, "Enclave E", "", true},
-		{"same name receives code", strPtr("testland a"), nz, "testland a", "NZ", true},
-		{"name of the code in another language", strPtr("Neuseeland"), nz, "Neuseeland", "NZ", true},
-		{"other country keeps its name without code", strPtr("Australia"), nz, "", "", false},
-		{"no local code for an existing name", strPtr("Enclave E"), &CountryBoundary{Name: "Enclave E"}, "", "", false},
+		{"empty point takes local name without code", new(" "), &CountryBoundary{Name: "Enclave E"}, "Enclave E", "", true},
+		{"same name receives code", new("testland a"), nz, "testland a", "NZ", true},
+		{"name of the code in another language", new("Neuseeland"), nz, "Neuseeland", "NZ", true},
+		{"other country keeps its name without code", new("Australia"), nz, "", "", false},
+		{"no local code for an existing name", new("Enclave E"), &CountryBoundary{Name: "Enclave E"}, "", "", false},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -136,10 +136,10 @@ func TestBackfillActivityCountries(t *testing.T) {
 		start: &[2]float64{168, -45}, end: &[2]float64{179.5, -40}, track: trackAcrossFixtures,
 	})
 	translated := insertCountryBackfillActivity(t, ctx, tx, userID, countryBackfillActivity{
-		start: &[2]float64{168, -45}, startCountry: strPtr("Neuseeland"),
+		start: &[2]float64{168, -45}, startCountry: new("Neuseeland"),
 	})
 	mismatch := insertCountryBackfillActivity(t, ctx, tx, userID, countryBackfillActivity{
-		start: &[2]float64{168, -45}, startCountry: strPtr("Australia"),
+		start: &[2]float64{168, -45}, startCountry: new("Australia"),
 	})
 	virtual := insertCountryBackfillActivity(t, ctx, tx, userID, countryBackfillActivity{
 		virtual: true, start: &[2]float64{168, -45},
@@ -216,7 +216,7 @@ func TestListActivityCountryBackfillCandidates(t *testing.T) {
 		virtual: true, start: &[2]float64{168, -45},
 	})
 	codeOnly := insertCountryBackfillActivity(t, ctx, tx, userID, countryBackfillActivity{
-		startCountry: strPtr("Schweiz"), startCountryCode: strPtr("CH"),
+		startCountry: new("Schweiz"), startCountryCode: new("CH"),
 	})
 	ours := map[string]bool{missing: true, noLocation: true, virtual: true, codeOnly: true}
 

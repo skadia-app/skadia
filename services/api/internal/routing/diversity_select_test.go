@@ -5,7 +5,8 @@ import (
 	"testing"
 )
 
-func ptrF64(v float64) *float64 { return &v }
+//go:fix inline
+func ptrF64(v float64) *float64 { return new(v) }
 
 func TestPickDiverseIndices_LessOrEqualK(t *testing.T) {
 	metrics := []CandidateMetrics{

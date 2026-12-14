@@ -95,10 +95,7 @@ func NewConfirmationManagerWithPool(pool *pgxpool.Pool, ttl time.Duration) *Conf
 	}
 	pollInterval := 2 * time.Second
 	if ttl < pollInterval {
-		pollInterval = ttl / 2
-		if pollInterval < 20*time.Millisecond {
-			pollInterval = 20 * time.Millisecond
-		}
+		pollInterval = max(ttl/2, 20*time.Millisecond)
 	}
 	return &ConfirmationManager{
 		pool:         pool,

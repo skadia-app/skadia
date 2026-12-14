@@ -40,7 +40,6 @@ func TestHasOwnUUIDPK_MatchesRealSchema(t *testing.T) {
 	}
 
 	for _, table := range tables {
-		table := table // capture
 		t.Run(table, func(t *testing.T) {
 			// Query whether the table has an "id" column that participates in
 			// ANY unique index (PK index, UNIQUE constraint, or standalone UNIQUE INDEX) —

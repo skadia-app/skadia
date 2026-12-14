@@ -66,7 +66,7 @@ func buildVeTailProfile(reader veTailProfileReader, ve *VirtualEndpoint,
 		if e == dem.NoData {
 			prof[i].EleM = nil
 		} else {
-			prof[i].EleM = PtrEle(float64(e) / 10.0)
+			prof[i].EleM = new(float64(e) / 10.0)
 		}
 	}
 

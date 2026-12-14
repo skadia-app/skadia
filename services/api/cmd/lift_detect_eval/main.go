@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/skadia-app/skadia/services/api/internal/enrichment/lifts"
@@ -84,15 +85,15 @@ func main() {
 				}
 			}
 			// Find last stream sample at or before EndedAt with lat/lng for end coord.
-			for k := len(pts) - 1; k >= 0; k-- {
-				if pts[k].Time.After(r.EndedAt) {
+			for _, pt := range slices.Backward(pts) {
+				if pt.Time.After(r.EndedAt) {
 					continue
 				}
-				if pts[k].Lat != nil && pts[k].Lng != nil {
-					eLat = *pts[k].Lat
-					eLng = *pts[k].Lng
-					if pts[k].AltitudeM != nil {
-						eAlt = *pts[k].AltitudeM
+				if pt.Lat != nil && pt.Lng != nil {
+					eLat = *pt.Lat
+					eLng = *pt.Lng
+					if pt.AltitudeM != nil {
+						eAlt = *pt.AltitudeM
 					}
 					break
 				}
@@ -150,12 +151,12 @@ func main() {
 					break
 				}
 			}
-			for k := len(pts) - 1; k >= 0; k-- {
-				if pts[k].Time.After(r.EndedAt) {
+			for _, pt := range slices.Backward(pts) {
+				if pt.Time.After(r.EndedAt) {
 					continue
 				}
-				if pts[k].Lat != nil && pts[k].Lng != nil {
-					ep.eLat, ep.eLng = *pts[k].Lat, *pts[k].Lng
+				if pt.Lat != nil && pt.Lng != nil {
+					ep.eLat, ep.eLng = *pt.Lat, *pt.Lng
 					break
 				}
 			}

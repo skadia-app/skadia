@@ -3,6 +3,7 @@ package database
 import (
 	"context"
 	"fmt"
+	"maps"
 	"math"
 
 	"github.com/jackc/pgx/v5"
@@ -21,9 +22,7 @@ func storedDeveloperFields(fields map[string]any, format int) map[string]any {
 		return fields
 	}
 	stored := make(map[string]any, len(fields)+1)
-	for k, v := range fields {
-		stored[k] = v
-	}
+	maps.Copy(stored, fields)
 	stored[model.DeveloperFieldsFormatKey] = format
 	return stored
 }

@@ -308,10 +308,7 @@ func (h *Handler) triggerFusionQueueCompute(ctx context.Context, userID string, 
 	// GET /recording-groups polls.
 	debounce := h.fusionQueueDebounce()
 	if !forceImmediate && debounce > 0 && state.InvalidatedAt != nil {
-		age := state.DBNow.Sub(*state.InvalidatedAt)
-		if age < 0 {
-			age = 0
-		}
+		age := max(state.DBNow.Sub(*state.InvalidatedAt), 0)
 		if age < debounce {
 			remaining := debounce - age + fusionQueueRescheduleSlack
 			h.scheduleFusionQueueCompute(userID, remaining)
@@ -403,7 +400,7 @@ func (h *Handler) completeFusionJobCancelled(jobID string) {
 
 func (h *Handler) replaceFusionCandidatesWithRetry(ctx context.Context, userID string, candidates []database.FusionCandidateInsert, computedSeq int64) (int, error) {
 	var lastErr error
-	for attempt := 0; attempt < maxFusionReplaceRetries; attempt++ {
+	for attempt := range maxFusionReplaceRetries {
 		newCount, err := h.DB.ReplaceFusionCandidatesReturningNewCount(ctx, userID, candidates, computedSeq)
 		if err == nil {
 			return newCount, nil
@@ -607,10 +604,7 @@ func (h *Handler) runFusionQueueCompute(ctx context.Context, jobID, userID strin
 		}
 		debounce := h.fusionQueueDebounce()
 		if debounce > 0 && nextState.InvalidatedAt != nil {
-			age := nextState.DBNow.Sub(*nextState.InvalidatedAt)
-			if age < 0 {
-				age = 0
-			}
+			age := max(nextState.DBNow.Sub(*nextState.InvalidatedAt), 0)
 			if age < debounce {
 				// Writes are still arriving; finish this job and schedule a debounced follow-up.
 				followUpDelay = debounce - age + fusionQueueRescheduleSlack
@@ -819,8 +813,7 @@ func (h *Handler) DismissFusionCandidate(w http.ResponseWriter, r *http.Request)
 		B string `json:"activity_id_b"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		var maxBytesErr *http.MaxBytesError
-		if errors.As(err, &maxBytesErr) {
+		if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
 			httputil.WriteError(w, http.StatusRequestEntityTooLarge, "Too Large", "body exceeds 1 KiB limit", r.URL.Path)
 			return
 		}

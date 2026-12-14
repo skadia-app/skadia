@@ -78,7 +78,7 @@ func TestMatcherSkipsReverseTraversal(t *testing.T) {
 	userID := insertTestUser(t, pool)
 	segmentID := insertTestSegment(t, pool, userID, TestSegmentOpts{
 		Track:         "LINESTRING(0 0, 1 0)",
-		Bidirectional: boolPtr(false),
+		Bidirectional: new(false),
 		SegmentType:   "standard",
 	})
 
@@ -157,7 +157,7 @@ func TestMatcherAllowsReverseTraversalWhenBidirectional(t *testing.T) {
 	userID := insertTestUser(t, pool)
 	segmentID := insertTestSegment(t, pool, userID, TestSegmentOpts{
 		Track:         "LINESTRING(0 0, 1 0)",
-		Bidirectional: boolPtr(true),
+		Bidirectional: new(true),
 		SegmentType:   "standard",
 	})
 

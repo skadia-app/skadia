@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"errors"
+	"maps"
 	"strings"
 	"testing"
 
@@ -489,9 +490,7 @@ func evalIdentityReportWithContext(role, backendType, host, modelName string, co
 }
 
 func mergeEvalReport(base map[string]any, extra map[string]any) map[string]any {
-	for key, value := range extra {
-		base[key] = value
-	}
+	maps.Copy(base, extra)
 	return base
 }
 

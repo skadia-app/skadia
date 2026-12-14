@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"slices"
 	"testing"
 	"time"
@@ -20,12 +21,8 @@ func policyWrite(before, updates map[string]string) settings.Write {
 	for _, k := range []string{DerivedRebuildKey, BRouterModeKey} {
 		w.Before[k] = settings.KeysByKey[k].Default
 	}
-	for k, v := range before {
-		w.Before[k] = v
-	}
-	for k, v := range w.Before {
-		w.After[k] = v
-	}
+	maps.Copy(w.Before, before)
+	maps.Copy(w.After, w.Before)
 	for k, v := range updates {
 		w.After[k], w.Updated[k] = v, true
 	}

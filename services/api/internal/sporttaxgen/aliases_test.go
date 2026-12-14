@@ -214,8 +214,8 @@ func TestRenderTSSourceAliasesEmitsLegacyAliases(t *testing.T) {
 		Source: "legacy",
 		Aliases: []SourceAlias{
 			{Raw: "mountain_biking", SportType: "cycling", SubType: "mountain"},
-			{Raw: "e_bike", SportType: "cycling", Modifiers: SourceAliasModifiers{"is_electric": ptrBoolForTest(true)}},
-			{Raw: "wheelchair_push_walk", RawSub: "indoor_wheelchair_walk", SportType: "wheelchair_push", SubType: "walk_speed", Modifiers: SourceAliasModifiers{"is_indoor": ptrBoolForTest(true)}},
+			{Raw: "e_bike", SportType: "cycling", Modifiers: SourceAliasModifiers{"is_electric": new(true)}},
+			{Raw: "wheelchair_push_walk", RawSub: "indoor_wheelchair_walk", SportType: "wheelchair_push", SubType: "walk_speed", Modifiers: SourceAliasModifiers{"is_indoor": new(true)}},
 		},
 	}}, modifierRegistryForTest(), sourceAliasPredicateForTest())
 	if err != nil {
@@ -249,8 +249,8 @@ func TestBuildGearDefaultProjectionCollapsesAliasesToTopLevelSports(t *testing.T
 		Source: "strava",
 		Aliases: []SourceAlias{
 			{Raw: "Mountain Bike Ride", SportType: "cycling", SubType: "mountain"},
-			{Raw: "E-Bike Ride", SportType: "cycling", Modifiers: SourceAliasModifiers{"is_electric": ptrBoolForTest(true)}},
-			{Raw: "Virtual Ride", SportType: "cycling", Modifiers: SourceAliasModifiers{"is_virtual": ptrBoolForTest(true)}},
+			{Raw: "E-Bike Ride", SportType: "cycling", Modifiers: SourceAliasModifiers{"is_electric": new(true)}},
+			{Raw: "Virtual Ride", SportType: "cycling", Modifiers: SourceAliasModifiers{"is_virtual": new(true)}},
 			{Raw: "Badminton", SportType: "racket", SubType: "badminton"},
 			{Raw: "Elliptical", SportType: "fitness_equipment", SubType: "elliptical"},
 		},
@@ -512,6 +512,7 @@ func gearDefaultProjectionConfigForTest(sources ...string) GearDefaultProjection
 	return GearDefaultProjectionConfig{ProjectionSources: sources}
 }
 
+//go:fix inline
 func ptrBoolForTest(v bool) *bool {
-	return &v
+	return new(v)
 }

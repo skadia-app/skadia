@@ -21,13 +21,13 @@ func hwImported() WorkState {
 	a := Area{
 		ID: "hw", Kind: AreaKindCatalog, Features: slices.Clone(AllFeatures), SourceIDs: []string{"hw"},
 		DesiredRev: 3, AppliedRev: 3, OSMGeneration: 2, EnrichedGeneration: 2,
-		OSMImportedSources: map[string]ImportedSource{"hw": {Sequence: hwInt(100), SourceTimestamp: new(hwT0)}},
+		OSMImportedSources: map[string]ImportedSource{"hw": {Sequence: new(int64(100)), SourceTimestamp: new(hwT0)}},
 		DerivedGeneration:  map[Feature]int64{FeatureCoverage: 2, FeatureRoutingBadRouter: 2},
 	}
 	return WorkState{
 		Area:               a,
 		Work:               Work{Rev: 3},
-		Sources:            []Source{{ID: "hw", State: SourcePresent, Sequence: hwInt(100), SourceTimestamp: new(hwT0)}},
+		Sources:            []Source{{ID: "hw", State: SourcePresent, Sequence: new(int64(100)), SourceTimestamp: new(hwT0)}},
 		ImportedCategories: []string{},
 		CellsComplete:      map[CellKind]bool{KindDEMCell: true, KindBRouterSegment: true},
 	}
@@ -88,7 +88,7 @@ func TestHasWork_Decisions(t *testing.T) {
 		{"refresh after the source was patched", func(s *WorkState) {
 			s.Work.RefreshAt = new(hwT0)
 			s.Attempt.Done = []string{string(StepSourceFetch)}
-			s.Sources[0].Sequence = hwInt(105)
+			s.Sources[0].Sequence = new(int64(105))
 		}, []StepID{StepOSMImport}},
 		{"source patched by another area's run", func(s *WorkState) {
 			s.Sources[0].SourceTimestamp = new(hwT0.Add(time.Hour))

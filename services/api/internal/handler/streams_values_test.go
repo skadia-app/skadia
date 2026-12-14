@@ -44,9 +44,9 @@ func decodeStreams(t *testing.T, rec *httptest.ResponseRecorder) []model.StreamR
 
 func lastDistance(t *testing.T, s []model.StreamResponse) float64 {
 	t.Helper()
-	for i := len(s) - 1; i >= 0; i-- {
-		if s[i].DistanceM != nil {
-			return *s[i].DistanceM
+	for _, v := range slices.Backward(s) {
+		if v.DistanceM != nil {
+			return *v.DistanceM
 		}
 	}
 	t.Fatalf("no distance in %d rows", len(s))

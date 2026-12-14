@@ -26,7 +26,8 @@ type windowTestSession struct {
 	timer     *time.Duration
 }
 
-func durPtr(d time.Duration) *time.Duration { return &d }
+//go:fix inline
+func durPtr(d time.Duration) *time.Duration { return new(d) }
 
 // encodeWindowTestFIT builds a single-session cycling FIT file. Records carry
 // only a timestamp and a heart rate (no GPS, no speed), one every interval
@@ -89,8 +90,8 @@ func parseWindowTestFIT(t *testing.T, raw []byte) (started, ended time.Time, ela
 func TestParseFIT_SummaryFirstSessionTimestampEqualsStart(t *testing.T) {
 	raw := encodeWindowTestFIT(t, windowTestSession{
 		timestamp: windowTestStart,
-		elapsed:   durPtr(40 * time.Minute),
-		timer:     durPtr(38 * time.Minute),
+		elapsed:   new(40 * time.Minute),
+		timer:     new(38 * time.Minute),
 	}, 40*time.Minute, 10*time.Second, true)
 
 	started, ended, elapsed, moving := parseWindowTestFIT(t, raw)
@@ -115,8 +116,8 @@ func TestParseFIT_SummaryFirstSessionTimestampEqualsStart(t *testing.T) {
 func TestParseFIT_BrokenShortSessionUsesRecordSpan(t *testing.T) {
 	raw := encodeWindowTestFIT(t, windowTestSession{
 		timestamp: windowTestStart.Add(2 * time.Second),
-		elapsed:   durPtr(2 * time.Second),
-		timer:     durPtr(36 * time.Minute),
+		elapsed:   new(2 * time.Second),
+		timer:     new(36 * time.Minute),
 	}, 43*time.Minute, 5*time.Second, false)
 
 	_, ended, elapsed, moving := parseWindowTestFIT(t, raw)
@@ -140,8 +141,8 @@ func TestParseFIT_BrokenShortSessionUsesRecordSpan(t *testing.T) {
 func TestParseFIT_MissingSessionTimestamp(t *testing.T) {
 	t.Run("elapsed present", func(t *testing.T) {
 		raw := encodeWindowTestFIT(t, windowTestSession{
-			elapsed: durPtr(30 * time.Minute),
-			timer:   durPtr(30 * time.Minute),
+			elapsed: new(30 * time.Minute),
+			timer:   new(30 * time.Minute),
 		}, 30*time.Minute, 10*time.Second, false)
 
 		_, ended, elapsed, _ := parseWindowTestFIT(t, raw)
@@ -171,8 +172,8 @@ func TestParseFIT_MissingSessionTimestamp(t *testing.T) {
 func TestParseFIT_ConsistentSessionUnchanged(t *testing.T) {
 	raw := encodeWindowTestFIT(t, windowTestSession{
 		timestamp: windowTestStart.Add(35 * time.Minute),
-		elapsed:   durPtr(30 * time.Minute),
-		timer:     durPtr(28 * time.Minute),
+		elapsed:   new(30 * time.Minute),
+		timer:     new(28 * time.Minute),
 	}, 30*time.Minute, 10*time.Second, false)
 
 	_, ended, elapsed, moving := parseWindowTestFIT(t, raw)
@@ -192,8 +193,8 @@ func TestParseFIT_ConsistentSessionUnchanged(t *testing.T) {
 func TestParseFIT_TrailingRecordsExtendWindow(t *testing.T) {
 	raw := encodeWindowTestFIT(t, windowTestSession{
 		timestamp: windowTestStart.Add(30 * time.Minute),
-		elapsed:   durPtr(30 * time.Minute),
-		timer:     durPtr(30 * time.Minute),
+		elapsed:   new(30 * time.Minute),
+		timer:     new(30 * time.Minute),
 	}, 32*time.Minute, 10*time.Second, false)
 
 	_, ended, elapsed, _ := parseWindowTestFIT(t, raw)

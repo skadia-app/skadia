@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"strings"
 
 	"github.com/skadia-app/skadia/services/api/internal/model"
@@ -47,8 +48,7 @@ func MarkSportTaxonomyValidationError(err error) error {
 	if err == nil {
 		return nil
 	}
-	var validationErr *SportTaxonomyValidationError
-	if errors.As(err, &validationErr) {
+	if _, ok := errors.AsType[*SportTaxonomyValidationError](err); ok {
 		return err
 	}
 	return &SportTaxonomyValidationError{Err: err}
@@ -588,9 +588,7 @@ func actionName(action map[string]any) string {
 
 func cloneMap(in map[string]any) map[string]any {
 	out := make(map[string]any, len(in))
-	for k, v := range in {
-		out[k] = v
-	}
+	maps.Copy(out, in)
 	return out
 }
 

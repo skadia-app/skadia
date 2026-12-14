@@ -27,10 +27,10 @@ func TestConsolidateStreamsByTime_ExactDuplicates(t *testing.T) {
 	t1 := t0.Add(time.Second)
 
 	in := []model.StreamPoint{
-		{Time: t0, Lat: new(47.1), Lng: new(11.2), HeartRate: ptrI16(145)},
-		{Time: t0, Lat: new(47.1), Lng: new(11.2), HeartRate: ptrI16(145)},
-		{Time: t0, Lat: new(47.1), Lng: new(11.2), HeartRate: ptrI16(145)},
-		{Time: t1, Lat: new(47.2), Lng: new(11.3), HeartRate: ptrI16(150)},
+		{Time: t0, Lat: new(47.1), Lng: new(11.2), HeartRate: new(int16(145))},
+		{Time: t0, Lat: new(47.1), Lng: new(11.2), HeartRate: new(int16(145))},
+		{Time: t0, Lat: new(47.1), Lng: new(11.2), HeartRate: new(int16(145))},
+		{Time: t1, Lat: new(47.2), Lng: new(11.3), HeartRate: new(int16(150))},
 	}
 
 	res := ConsolidateStreamsByTime(in, ConflictSkip)
@@ -52,8 +52,8 @@ func TestConsolidateStreamsByTime_LosslessComplementarySplit(t *testing.T) {
 	t0 := time.Date(2026, 5, 1, 10, 0, 0, 0, time.UTC)
 	in := []model.StreamPoint{
 		{Time: t0, Lat: new(47.1), Lng: new(11.2), AltitudeM: new(820.5)},
-		{Time: t0, HeartRate: ptrI16(162), PowerW: ptrI16(240)},
-		{Time: t0, Cadence: ptrI16(88), DeveloperFields: map[string]any{"stamina_potential": 95}, DeveloperFieldsFormat: model.DeveloperFieldsFormatScaled},
+		{Time: t0, HeartRate: new(int16(162)), PowerW: new(int16(240))},
+		{Time: t0, Cadence: new(int16(88)), DeveloperFields: map[string]any{"stamina_potential": 95}, DeveloperFieldsFormat: model.DeveloperFieldsFormatScaled},
 	}
 
 	res := ConsolidateStreamsByTime(in, ConflictSkip)
@@ -85,8 +85,8 @@ func TestConsolidateStreamsByTime_LosslessComplementarySplit(t *testing.T) {
 func TestConsolidateStreamsByTime_PartialLatLngConflict(t *testing.T) {
 	t0 := time.Date(2026, 5, 1, 10, 0, 0, 0, time.UTC)
 	in := []model.StreamPoint{
-		{Time: t0, Lat: new(47.1), Lng: nil, HeartRate: ptrI16(140)},
-		{Time: t0, Lat: new(47.1), Lng: new(11.2), HeartRate: ptrI16(140)},
+		{Time: t0, Lat: new(47.1), Lng: nil, HeartRate: new(int16(140))},
+		{Time: t0, Lat: new(47.1), Lng: new(11.2), HeartRate: new(int16(140))},
 	}
 
 	// Under ConflictSkip, partial Lat/Lng must be flagged and original rows preserved.
@@ -114,9 +114,9 @@ func TestConsolidateStreamsByTime_PartialLatLngConflict(t *testing.T) {
 func TestConsolidateStreamsByTime_ConflictPoliciesAndDeterministicTieBreak(t *testing.T) {
 	t0 := time.Date(2026, 5, 1, 10, 0, 0, 0, time.UTC)
 
-	rowA := model.StreamPoint{Time: t0, HeartRate: ptrI16(140), PowerW: ptrI16(200)}
-	rowB := model.StreamPoint{Time: t0, HeartRate: ptrI16(155), PowerW: ptrI16(250)}
-	rowC := model.StreamPoint{Time: t0, HeartRate: ptrI16(160), PowerW: ptrI16(210)}
+	rowA := model.StreamPoint{Time: t0, HeartRate: new(int16(140)), PowerW: new(int16(200))}
+	rowB := model.StreamPoint{Time: t0, HeartRate: new(int16(155)), PowerW: new(int16(250))}
+	rowC := model.StreamPoint{Time: t0, HeartRate: new(int16(160)), PowerW: new(int16(210))}
 
 	// 1. ConflictSkip preserves all 3 rows verbatim and reports sorted columns.
 	skipRes := ConsolidateStreamsByTime([]model.StreamPoint{rowA, rowB, rowC}, ConflictSkip)
@@ -215,12 +215,12 @@ func TestConsolidateParsedStreams_MonotonicRunsAndClockJumps(t *testing.T) {
 	in := []model.StreamPoint{
 		// Run 1: t+10 (dup), t+11
 		{Time: t0.Add(10 * time.Second), Lat: new(47.1), Lng: new(11.1)},
-		{Time: t0.Add(10 * time.Second), HeartRate: ptrI16(130)},
-		{Time: t0.Add(11 * time.Second), HeartRate: ptrI16(132)},
+		{Time: t0.Add(10 * time.Second), HeartRate: new(int16(130))},
+		{Time: t0.Add(11 * time.Second), HeartRate: new(int16(132))},
 		// Clock jump backward to t+5 (dup), then reaches t+10 again in Run 2
-		{Time: t0.Add(5 * time.Second), HeartRate: ptrI16(110)},
-		{Time: t0.Add(5 * time.Second), HeartRate: ptrI16(115)},
-		{Time: t0.Add(10 * time.Second), Lat: new(48.0), Lng: new(12.0), HeartRate: ptrI16(170)},
+		{Time: t0.Add(5 * time.Second), HeartRate: new(int16(110))},
+		{Time: t0.Add(5 * time.Second), HeartRate: new(int16(115))},
+		{Time: t0.Add(10 * time.Second), Lat: new(48.0), Lng: new(12.0), HeartRate: new(int16(170))},
 	}
 
 	res := ConsolidateParsedStreams(in, ConflictLastNonNil)
@@ -250,8 +250,8 @@ func TestConsolidateStreamsByTime_MonotonicClockTypedSlicesNegZeroAndInf(t *test
 	nowWithMono := time.Now()
 	nowWithoutMono := nowWithMono.Round(0)
 	monoRes := ConsolidateStreamsByTime([]model.StreamPoint{
-		{Time: nowWithMono, HeartRate: ptrI16(140)},
-		{Time: nowWithoutMono, PowerW: ptrI16(230)},
+		{Time: nowWithMono, HeartRate: new(int16(140))},
+		{Time: nowWithoutMono, PowerW: new(int16(230))},
 	}, ConflictSkip)
 	if len(monoRes.Points) != 1 || *monoRes.Points[0].HeartRate != 140 || *monoRes.Points[0].PowerW != 230 {
 		t.Fatalf("monotonic clock mismatch prevented grouping: %+v", monoRes)
@@ -331,10 +331,10 @@ func TestConsolidateStreamsByTime_SubSecondPreservedAndNaNConflict(t *testing.T)
 	t04 := t0.Add(400 * time.Millisecond)
 
 	in := []model.StreamPoint{
-		{Time: t0, HeartRate: ptrI16(140)},
-		{Time: t02, HeartRate: ptrI16(141)},
-		{Time: t02, PowerW: ptrI16(220)},
-		{Time: t04, HeartRate: ptrI16(142)},
+		{Time: t0, HeartRate: new(int16(140))},
+		{Time: t02, HeartRate: new(int16(141))},
+		{Time: t02, PowerW: new(int16(220))},
+		{Time: t04, HeartRate: new(int16(142))},
 	}
 	res := ConsolidateStreamsByTime(in, ConflictSkip)
 	if len(res.Points) != 3 {
@@ -396,7 +396,6 @@ func TestConsolidateStreamsCoversAllStreamPointFields(t *testing.T) {
 	t0 := time.Date(2026, 5, 1, 10, 0, 0, 0, time.UTC)
 
 	for sf := range typ.Fields() {
-		sf := sf
 		if !sf.IsExported() {
 			continue
 		}

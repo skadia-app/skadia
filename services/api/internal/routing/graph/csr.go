@@ -214,8 +214,8 @@ func BuildCSRFromFile(nodes []Coord, nodeTags []uint8, edgeTmpPath string) (*Gra
 		g.EdgeOSMIdx[pos] = osmIdx
 		startIdx := uint32(len(allGeomLat))
 		if reversed {
-			for j := len(geomLat) - 1; j >= 0; j-- {
-				allGeomLat = append(allGeomLat, geomLat[j])
+			for j, g := range slices.Backward(geomLat) {
+				allGeomLat = append(allGeomLat, g)
 				allGeomLon = append(allGeomLon, geomLon[j])
 			}
 		} else {

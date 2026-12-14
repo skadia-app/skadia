@@ -133,14 +133,14 @@ func TestInterpolateProfileEleAt_EdgeCases(t *testing.T) {
 	assertInDelta(t, 0.0, InterpolateProfileEleAt([]ElevationPoint{}, 50), 0.0001, "empty profile")
 
 	// Single-point profile clamps both ways
-	single := []ElevationPoint{{DistM: 100, EleM: PtrEle(500)}}
+	single := []ElevationPoint{{DistM: 100, EleM: new(float64(500))}}
 	assertInDelta(t, 500.0, InterpolateProfileEleAt(single, 0), 0.0001, "single-point clamp-start")
 	assertInDelta(t, 500.0, InterpolateProfileEleAt(single, 9999), 0.0001, "single-point clamp-end")
 
 	p := []ElevationPoint{
-		{DistM: 0, EleM: PtrEle(100)},
-		{DistM: 100, EleM: PtrEle(200)},
-		{DistM: 250, EleM: PtrEle(350)},
+		{DistM: 0, EleM: new(float64(100))},
+		{DistM: 100, EleM: new(float64(200))},
+		{DistM: 250, EleM: new(float64(350))},
 	}
 	// Clamp-start
 	assertInDelta(t, 100.0, InterpolateProfileEleAt(p, -10), 0.0001, "clamp-start negative")
@@ -163,8 +163,8 @@ func TestApplyProfileToCoords_OverwritesEleInPlace(t *testing.T) {
 		{Lat: 0.002, Lon: 0.0, Ele: 999}, // ~222.64m
 	}
 	profile := []ElevationPoint{
-		{DistM: 0, EleM: PtrEle(100)},
-		{DistM: 222.64, EleM: PtrEle(300)},
+		{DistM: 0, EleM: new(float64(100))},
+		{DistM: 222.64, EleM: new(float64(300))},
 	}
 	applyProfileToCoords(coords, profile)
 	assertInDelta(t, 100.0, coords[0].Ele, 0.5, "coords[0].Ele")
@@ -185,7 +185,7 @@ func TestApplyProfileToCoords_NilEleM_ZerosCoordEle(t *testing.T) {
 		{Lat: 0.002, Lon: 0.0, Ele: 999}, // dist ≈ 222.64m — clamps to profile[1], EleM=nil → INVALID (zeroed)
 	}
 	profile := []ElevationPoint{
-		{DistM: 0, EleM: PtrEle(100)},
+		{DistM: 0, EleM: new(float64(100))},
 		{DistM: 222.64, EleM: nil}, // DEM NoData at end
 	}
 	applyProfileToCoords(coords, profile)
@@ -226,5 +226,5 @@ func TestApplyProfileToCoords_NoOpsOnEmpty(t *testing.T) {
 	}
 
 	// empty-coords must not panic even with a non-empty profile.
-	applyProfileToCoords(nil, []ElevationPoint{{DistM: 0, EleM: PtrEle(100)}}) // must not panic
+	applyProfileToCoords(nil, []ElevationPoint{{DistM: 0, EleM: new(float64(100))}}) // must not panic
 }

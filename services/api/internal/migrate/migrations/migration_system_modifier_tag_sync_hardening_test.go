@@ -21,6 +21,7 @@ import (
 	"os"
 	"reflect"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -910,12 +911,7 @@ func TestSystemModifierTagSyncDirectionAUpdateNonCyclingEBikeStripStillWorks(t *
 
 // containsStr returns true when s is found in the slice ss.
 func containsStr(ss []string, s string) bool {
-	for _, v := range ss {
-		if v == s {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(ss, s)
 }
 
 // TestSkadiaResyncSystemModifierTagsActivityCountUnderConcurrency runs two
@@ -1583,7 +1579,7 @@ func TestTriggerAcquiresReservedTagLocksInDeterministicOrder(t *testing.T) {
 		errc <- nil
 	}
 
-	for i := 0; i < iterations; i++ {
+	for i := range iterations {
 		errc := make(chan error, 2)
 		var wg sync.WaitGroup
 		wg.Add(2)

@@ -62,11 +62,9 @@ func TestRebuildHeatmapData_ExcludedAndConcurrentNoDuplicates(t *testing.T) {
 	var wg sync.WaitGroup
 	errs := make(chan error, 4)
 	for range 4 {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			errs <- db.RebuildHeatmapData(ctx, actID)
-		}()
+		})
 	}
 	wg.Wait()
 	close(errs)

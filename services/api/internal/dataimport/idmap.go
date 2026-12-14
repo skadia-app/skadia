@@ -1,6 +1,7 @@
 package dataimport
 
 import (
+	"maps"
 	"sync"
 
 	"github.com/google/uuid"
@@ -70,9 +71,7 @@ func (m *IDMap) Clone() *IDMap {
 		sourceUserID: m.sourceUserID,
 		targetUserID: m.targetUserID,
 	}
-	for oldID, newID := range m.m {
-		out.m[oldID] = newID
-	}
+	maps.Copy(out.m, m.m)
 	return out
 }
 
@@ -80,15 +79,11 @@ func (m *IDMap) Clone() *IDMap {
 func (m *IDMap) MergeFrom(other *IDMap) {
 	other.mu.RLock()
 	snapshot := make(map[string]string, len(other.m))
-	for oldID, newID := range other.m {
-		snapshot[oldID] = newID
-	}
+	maps.Copy(snapshot, other.m)
 	other.mu.RUnlock()
 
 	m.mu.Lock()
-	for oldID, newID := range snapshot {
-		m.m[oldID] = newID
-	}
+	maps.Copy(m.m, snapshot)
 	m.mu.Unlock()
 }
 

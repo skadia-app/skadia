@@ -89,7 +89,7 @@ func TestSubTypeLabels(t *testing.T) {
 }
 
 func TestSportDefHasNoSubTypePromotionField(t *testing.T) {
-	if _, ok := reflect.TypeOf(SportDef{}).FieldByName("SubTypePromotion"); ok {
+	if _, ok := reflect.TypeFor[SportDef]().FieldByName("SubTypePromotion"); ok {
 		t.Fatal("SportDef still has SubTypePromotion field")
 	}
 }

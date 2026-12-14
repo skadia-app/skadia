@@ -57,8 +57,8 @@ func insertSegmentTitleFixture(t *testing.T, db *DB, userID string) string {
 		manual    bool
 		startedAt time.Time
 	}{
-		{uuid.NewString(), "Manual title", segmentTitleStringPtr("Generated manual"), true, now},
-		{uuid.NewString(), "   ", segmentTitleStringPtr("Generated title"), false, now.Add(-time.Minute)},
+		{uuid.NewString(), "Manual title", new("Generated manual"), true, now},
+		{uuid.NewString(), "   ", new("Generated title"), false, now.Add(-time.Minute)},
 		{uuid.NewString(), "Source fallback", nil, false, now.Add(-2 * time.Minute)},
 	}
 	for _, row := range rows {
@@ -99,6 +99,7 @@ func TestGetSegmentPerformancesUseAutoTitleForEmptySourceUnlessManual(t *testing
 	}
 }
 
+//go:fix inline
 func segmentTitleStringPtr(s string) *string {
-	return &s
+	return new(s)
 }

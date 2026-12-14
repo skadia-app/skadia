@@ -45,8 +45,8 @@ func planTestInputs(present bool) areaInputs {
 			KindDEMCell: {Total: 2}, KindBRouterSegment: {Total: 1}, KindRoutingTile: {Total: 2}, KindCoverageTile: {Total: 2},
 		}}
 	if present {
-		in.sources["tl"] = Source{ID: "tl", State: SourcePresent, SizeBytes: ptr(int64(100 * mb)),
-			Sequence: ptr(int64(10)), SourceTimestamp: ptr(time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC))}
+		in.sources["tl"] = Source{ID: "tl", State: SourcePresent, SizeBytes: new(int64(100 * mb)),
+			Sequence: new(int64(10)), SourceTimestamp: new(time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC))}
 		in.importedCats = []string{}
 	}
 	return in
@@ -177,8 +177,8 @@ func TestPlan_NoOSMDataIgnoresSourceSize(t *testing.T) {
 func adoptedArea(features ...Feature) Area {
 	a := newPlanArea(features...)
 	a.AppliedRev, a.OSMGeneration, a.EnrichedGeneration = 1, 1, 1
-	a.OSMImportedSources = map[string]ImportedSource{"tl": {Sequence: ptr(int64(10)),
-		SourceTimestamp: ptr(time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC))}}
+	a.OSMImportedSources = map[string]ImportedSource{"tl": {Sequence: new(int64(10)),
+		SourceTimestamp: new(time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC))}}
 	a.DerivedGeneration = map[Feature]int64{FeatureCoverage: 1, FeatureRoutingBadRouter: 1}
 	return a
 }
@@ -192,7 +192,7 @@ func TestPlan_NothingPending(t *testing.T) {
 
 func TestPlan_RefreshRunsOSMStepsOnly(t *testing.T) {
 	a := adoptedArea(AllFeatures...)
-	a.RefreshRequestedAt = ptr(time.Now())
+	a.RefreshRequestedAt = new(time.Now())
 	p, warns := planSteps(a, planTestInputs(true), rates{}, nil)
 	if !slices.Equal(stepNames(p), []StepID{StepSourceFetch, StepOSMImport, StepOSMEnrich}) || len(warns) != 0 {
 		t.Fatalf("refresh steps = %v %v", stepNames(p), warns)
@@ -274,7 +274,7 @@ func TestPlan_ChangesOfAnAdoptedArea(t *testing.T) {
 	// A source patched by another run: import again.
 	in2 := planTestInputs(true)
 	s := in2.sources["tl"]
-	s.Sequence = ptr(int64(11))
+	s.Sequence = new(int64(11))
 	in2.sources["tl"] = s
 	a = adoptedArea(FeatureOSMData)
 	a.DesiredRev = 2
@@ -518,7 +518,7 @@ func TestPlan_ImportBooksTheFilteredCopy(t *testing.T) {
 	}
 	// A refresh fetches the source: the fresh copy is rewritten.
 	refresh := adoptedArea(FeatureOSMData)
-	refresh.RefreshRequestedAt = ptr(time.Now())
+	refresh.RefreshRequestedAt = new(time.Now())
 	in.filtered["tl"] = filteredCopy{exists: true, fresh: true}
 	if p, _ = planSteps(refresh, in, r, nil); osmVol(p) != (PlanVolume{Name: tasks.VolumeOSM, Transient: 50 * mb}) {
 		t.Fatalf("refresh: %+v", osmVol(p))
@@ -591,7 +591,7 @@ func (f fakeReplication) CurrentSequence(context.Context, string) (int64, error)
 // replication URL (a changed feed resets the sequence) needs a download.
 func TestPlan_TooOldToPatch(t *testing.T) {
 	url := "https://example.invalid/updates"
-	s := Source{ID: "tl", ReplicationURL: &url, Sequence: ptr(int64(5000)), State: SourcePresent}
+	s := Source{ID: "tl", ReplicationURL: &url, Sequence: new(int64(5000)), State: SourcePresent}
 	for cur, want := range map[int64]bool{4990: false, 5000: false, 5090: false, 5091: true} {
 		e := PlanEnv{Replication: fakeReplication{cur: cur}}
 		if got := e.tooOldToPatch(context.Background(), s); got != want {
@@ -821,7 +821,7 @@ func TestPlan_CellsToBuild(t *testing.T) {
 // stays with the OSM steps.
 func TestPlan_RefreshWithUpdates(t *testing.T) {
 	a := adoptedArea(FeatureOSMData, FeatureCoverage, FeatureRoutingBadRouter)
-	a.RefreshRequestedAt = ptr(time.Now())
+	a.RefreshRequestedAt = new(time.Now())
 	in := planTestInputs(true)
 	in.cells[KindRoutingTile] = CellCounts{Present: 2, Total: 2}
 	in.cells[KindCoverageTile] = CellCounts{Present: 2, Total: 2}
@@ -1038,10 +1038,10 @@ func TestPlanFeatureEditSources(t *testing.T) {
 	before := adoptedArea(FeatureOSMData)
 	in := planTestInputs(true)
 	in.tooOld["tl"] = true
-	before.RefreshRequestedAt = ptr(time.Now())
+	before.RefreshRequestedAt = new(time.Now())
 	offline := before
 	offline.Features = []Feature{FeatureOSMData, FeatureOfflineMap}
-	offline.OfflineMaxZoom = ptr(13)
+	offline.OfflineMaxZoom = new(13)
 	changes := []PlanChange{{Op: ChangeUpdate, ID: before.ID}}
 	check := func(a Area, kind string, decision bool) {
 		t.Helper()

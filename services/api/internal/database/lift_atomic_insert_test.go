@@ -80,7 +80,7 @@ func TestInsertHeuristicCandidateIfNotRejected_ConcurrentInsertsSuppressedByPreE
 		var wg sync.WaitGroup
 		wg.Add(concurrency)
 
-		var insertedCount int32
+		var insertedCount atomic.Int32
 		errCh := make(chan error, concurrency)
 
 		for offset := range insertOffsets {
@@ -104,7 +104,7 @@ func TestInsertHeuristicCandidateIfNotRejected_ConcurrentInsertsSuppressedByPreE
 					return
 				}
 				if inserted {
-					atomic.AddInt32(&insertedCount, 1)
+					insertedCount.Add(1)
 				}
 			}()
 		}
@@ -116,7 +116,7 @@ func TestInsertHeuristicCandidateIfNotRejected_ConcurrentInsertsSuppressedByPreE
 			t.Errorf("iteration %d: goroutine error: %v", i, err)
 		}
 
-		if got := atomic.LoadInt32(&insertedCount); got != 0 {
+		if got := insertedCount.Load(); got != 0 {
 			t.Errorf("iteration %d: %d insert(s) escaped suppression — every concurrent insert in the ±5 s "+
 				"tolerance window of a pre-existing rejected row must be blocked",
 				i, got)
@@ -182,7 +182,7 @@ func TestInsertHeuristicCandidateIfNotRejected_ConcurrentInsertsSerializedByLock
 
 		var wg sync.WaitGroup
 		wg.Add(concurrency)
-		var insertedCount int32
+		var insertedCount atomic.Int32
 		errCh := make(chan error, concurrency)
 
 		for offset := range insertOffsets {
@@ -206,7 +206,7 @@ func TestInsertHeuristicCandidateIfNotRejected_ConcurrentInsertsSerializedByLock
 					return
 				}
 				if inserted {
-					atomic.AddInt32(&insertedCount, 1)
+					insertedCount.Add(1)
 				}
 			}()
 		}
@@ -234,9 +234,9 @@ func TestInsertHeuristicCandidateIfNotRejected_ConcurrentInsertsSerializedByLock
 		// We expect at most concurrency rows (one per distinct started_at),
 		// minus whatever was skipped because the lock couldn't be acquired
 		// in time. inserted-true count must equal the table row count.
-		if totalRows != int(atomic.LoadInt32(&insertedCount)) {
+		if totalRows != int(insertedCount.Load()) {
 			t.Errorf("iteration %d: rows in table=%d but inserted-true count=%d — counts must match",
-				i, totalRows, atomic.LoadInt32(&insertedCount))
+				i, totalRows, insertedCount.Load())
 		}
 		if totalRows > concurrency {
 			t.Errorf("iteration %d: %d rows in table but concurrency=%d — duplicate started_at slipped through",

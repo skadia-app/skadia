@@ -9,8 +9,8 @@ import (
 )
 
 func TestExportedActivityFileTagsCarryGeneratedActivityStateModifiers(t *testing.T) {
-	exportType := reflect.TypeOf(exportedActivityFileTags{})
-	inputType := reflect.TypeOf(shadowfs.ActivitySchemaTagsInput{})
+	exportType := reflect.TypeFor[exportedActivityFileTags]()
+	inputType := reflect.TypeFor[shadowfs.ActivitySchemaTagsInput]()
 	for _, key := range sport.SportModifierKeysWithCapability("activity_state") {
 		modifier, ok := sport.SportModifierByKey(key)
 		if !ok {

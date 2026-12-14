@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -356,8 +357,8 @@ func (e *Engine) cleanupImportedFiles(ctx context.Context, userID string, result
 	if e.ShadowFS == nil || result == nil {
 		return
 	}
-	for i := len(result.importedFileIDs) - 1; i >= 0; i-- {
-		fileID := result.importedFileIDs[i]
+	for _, fileID := range slices.Backward(result.importedFileIDs) {
+
 		if fileID == "" {
 			continue
 		}

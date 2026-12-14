@@ -324,7 +324,7 @@ func validateConditionRefs(schema *Schema) []string {
 	for _, gt := range schema.GearTypes {
 		scope := map[string]struct{}{}
 		cur := gt.Key
-		for i := 0; i < 32; i++ {
+		for range 32 {
 			node, ok := gearTypeByKey[cur]
 			if !ok {
 				break
@@ -346,7 +346,7 @@ func validateConditionRefs(schema *Schema) []string {
 	for _, ct := range schema.ComponentTypes {
 		scope := map[string]struct{}{}
 		cur := ct.Key
-		for i := 0; i < 32; i++ {
+		for range 32 {
 			node, ok := componentTypeByKey[cur]
 			if !ok {
 				break
@@ -371,7 +371,7 @@ func validateConditionRefs(schema *Schema) []string {
 	for _, gt := range schema.GearTypes {
 		// Walk gear_type parent chain and collect every slot encountered.
 		cur := gt.Key
-		for i := 0; i < 32; i++ {
+		for range 32 {
 			node, ok := gearTypeByKey[cur]
 			if !ok {
 				break
@@ -393,7 +393,7 @@ func validateConditionRefs(schema *Schema) []string {
 	for _, ct := range schema.ComponentTypes {
 		// Walk component parent_key chain and merge ancestors' gear_type sets.
 		cur := ct.Key
-		for i := 0; i < 32; i++ {
+		for range 32 {
 			node, ok := componentTypeByKey[cur]
 			if !ok {
 				break
@@ -418,7 +418,7 @@ func validateConditionRefs(schema *Schema) []string {
 	for _, gt := range schema.GearTypes {
 		set := map[string]struct{}{}
 		cur := gt.Key
-		for i := 0; i < 32; i++ {
+		for range 32 {
 			node, ok := gearTypeByKey[cur]
 			if !ok {
 				break

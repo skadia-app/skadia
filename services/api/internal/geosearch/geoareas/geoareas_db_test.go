@@ -87,9 +87,9 @@ func testResolver(tx pgx.Tx) *Resolver {
 func TestAreasDescribePoints(t *testing.T) {
 	tx := testTx(t)
 	areas, err := testResolver(tx).Areas(context.Background(), []geosearch.AreaPoint{
-		{Point: geosearch.Point{Lat: 47.01, Lng: 10.021}, Street: true},
-		{Point: geosearch.Point{Lat: 47, Lng: 10}},
-		{Point: geosearch.Point{Lat: 47.1, Lng: 10.3}, Street: true},
+		{Lat: 47.01, Lng: 10.021, Street: true},
+		{Lat: 47, Lng: 10},
+		{Lat: 47.1, Lng: 10.3, Street: true},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -218,7 +218,7 @@ func TestAreasWithoutCountry(t *testing.T) {
 	r := &Resolver{Q: tx, Country: func(context.Context, float64, float64) (*database.CountryBoundary, error) {
 		return nil, errors.New("country index unavailable")
 	}}
-	areas, err := r.Areas(context.Background(), []geosearch.AreaPoint{{Point: geosearch.Point{Lat: 47, Lng: 10}}})
+	areas, err := r.Areas(context.Background(), []geosearch.AreaPoint{{Lat: 47, Lng: 10}})
 	if err != nil {
 		t.Fatal(err)
 	}

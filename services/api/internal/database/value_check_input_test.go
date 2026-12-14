@@ -60,7 +60,8 @@ func TestValueCheckPauseRanges(t *testing.T) {
 	})
 }
 
-func vcF(x float64) *float64 { return &x }
+//go:fix inline
+func vcF(x float64) *float64 { return new(x) }
 
 func vcBaseKey() ValueCheckKey {
 	return ValueCheckKey{
@@ -68,11 +69,11 @@ func vcBaseKey() ValueCheckKey {
 		StreamsRev:       3,
 		Start:            vcAt(0),
 		End:              vcAt(3600),
-		ElapsedS:         vcF(3600),
+		ElapsedS:         new(float64(3600)),
 		Paused:           []valuecheck.TimeRange{{Start: vcAt(100), End: vcAt(160)}},
 		Lifts:            []valuecheck.TimeRange{{Start: vcAt(1000), End: vcAt(1300)}},
 		File: valuecheck.FileValues{
-			DistanceM: vcF(10000), ElevationGainM: vcF(300), ElevationLossM: vcF(290), MovingTimeS: vcF(3400),
+			DistanceM: new(float64(10000)), ElevationGainM: new(float64(300)), ElevationLossM: new(float64(290)), MovingTimeS: new(float64(3400)),
 		},
 		SportType:     "running",
 		SubType:       "trail",
@@ -115,7 +116,7 @@ func TestValueCheckKeyHash(t *testing.T) {
 		{"start", func(k *ValueCheckKey) { k.Start = vcAt(1) }},
 		{"end", func(k *ValueCheckKey) { k.End = vcAt(3599) }},
 		{"end unset", func(k *ValueCheckKey) { k.End = time.Time{} }},
-		{"elapsed", func(k *ValueCheckKey) { k.ElapsedS = vcF(3601) }},
+		{"elapsed", func(k *ValueCheckKey) { k.ElapsedS = new(float64(3601)) }},
 		{"elapsed nil", func(k *ValueCheckKey) { k.ElapsedS = nil }},
 		{"pause moved", func(k *ValueCheckKey) { k.Paused[0].End = vcAt(161) }},
 		{"pause added", func(k *ValueCheckKey) {
@@ -125,16 +126,16 @@ func TestValueCheckKeyHash(t *testing.T) {
 		{"lift moved", func(k *ValueCheckKey) { k.Lifts[0].Start = vcAt(999) }},
 		{"lifts removed", func(k *ValueCheckKey) { k.Lifts = nil }},
 		{"window edited", func(k *ValueCheckKey) { k.WindowEdited = true }},
-		{"file distance", func(k *ValueCheckKey) { k.File.DistanceM = vcF(10000.5) }},
+		{"file distance", func(k *ValueCheckKey) { k.File.DistanceM = new(10000.5) }},
 		{"file distance nil", func(k *ValueCheckKey) { k.File.DistanceM = nil }},
-		{"file gain", func(k *ValueCheckKey) { k.File.ElevationGainM = vcF(301) }},
+		{"file gain", func(k *ValueCheckKey) { k.File.ElevationGainM = new(float64(301)) }},
 		{"file moving time derived", func(k *ValueCheckKey) { k.File.MovingTimeDerived = true }},
 		{"swim", func(k *ValueCheckKey) { k.Flags.Swim = true }},
 		{"untyped swim", func(k *ValueCheckKey) { k.Flags.SwimUntyped = true }},
 		{"pool swim", func(k *ValueCheckKey) { k.Flags.PoolSwim = true }},
 		{"file elevation platform", func(k *ValueCheckKey) { k.File.ElevationPlatform = true }},
-		{"file loss", func(k *ValueCheckKey) { k.File.ElevationLossM = vcF(291) }},
-		{"file moving time", func(k *ValueCheckKey) { k.File.MovingTimeS = vcF(3401) }},
+		{"file loss", func(k *ValueCheckKey) { k.File.ElevationLossM = new(float64(291)) }},
+		{"file moving time", func(k *ValueCheckKey) { k.File.MovingTimeS = new(float64(3401)) }},
 		{"file moving time fallback nil", func(k *ValueCheckKey) { k.File.MovingTimeS = nil }},
 		{"manual", func(k *ValueCheckKey) { k.Flags.IsManual = true }},
 		{"virtual", func(k *ValueCheckKey) { k.Flags.IsVirtual = true }},
@@ -275,7 +276,7 @@ func vcInsertStream(t *testing.T, ctx context.Context, pool *pgxpool.Pool, activ
 func vcTrack(from, n int) []vcStreamRow {
 	rows := make([]vcStreamRow, n)
 	for i := range rows {
-		rows[i] = vcStreamRow{s: from + i, dist: vcF(float64(i) * 11), seed: i}
+		rows[i] = vcStreamRow{s: from + i, dist: new(float64(i) * 11), seed: i}
 	}
 	return rows
 }
@@ -315,12 +316,12 @@ func TestLoadValueCheckInput_StreamWindowAndContext(t *testing.T) {
 	// Rows outside the window (5, 55) and three rows sharing second 30,
 	// inserted out of device order.
 	vcInsertStream(t, ctx, pool, id, []vcStreamRow{
-		{s: 55, dist: vcF(500), seed: 9},
+		{s: 55, dist: new(float64(500)), seed: 9},
 		{s: 30, dist: nil, seed: 3},
-		{s: 30, dist: vcF(300), seed: 2},
-		{s: 5, dist: vcF(0), seed: 0},
-		{s: 30, dist: vcF(290), seed: 1},
-		{s: 20, dist: vcF(200), seed: 4},
+		{s: 30, dist: new(float64(300)), seed: 2},
+		{s: 5, dist: new(float64(0)), seed: 0},
+		{s: 30, dist: new(float64(290)), seed: 1},
+		{s: 20, dist: new(float64(200)), seed: 4},
 	})
 	// Timer: stop at 25, start at 35; a trailing stop at 45 runs to the end.
 	for _, e := range []struct{ s, typ int }{{10, 0}, {25, 4}, {35, 0}, {45, 1}} {
@@ -347,7 +348,7 @@ func TestLoadValueCheckInput_StreamWindowAndContext(t *testing.T) {
 		}
 	}
 
-	file := valuecheck.FileValues{DistanceM: vcF(1234), MovingTimeS: nil}
+	file := valuecheck.FileValues{DistanceM: new(float64(1234)), MovingTimeS: nil}
 	ci, k := vcLoad(t, ctx, pool, id, file, true)
 
 	wantOrder := []int{0, 4, 1, 2, 3, 9} // seeds by time ASC, distance ASC NULLS LAST
@@ -650,7 +651,7 @@ func TestValueCheckCache_RoundTrip(t *testing.T) {
 		t.Fatalf("empty cache: ok=%t err=%v", ok, err)
 	}
 
-	ci, k := vcLoad(t, ctx, pool, id, valuecheck.FileValues{DistanceM: vcF(1300)}, false)
+	ci, k := vcLoad(t, ctx, pool, id, valuecheck.FileValues{DistanceM: new(float64(1300))}, false)
 	res := valuecheck.Check(ci)
 	if err := cache.Put(ctx, pool, id, userID, k.Hash(), res); err != nil {
 		t.Fatalf("put: %v", err)

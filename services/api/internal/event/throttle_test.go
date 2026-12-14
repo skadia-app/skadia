@@ -64,7 +64,7 @@ func TestThrottler_MemoryCap(t *testing.T) {
 	t0 := time.Date(2026, 5, 1, 12, 0, 0, 0, time.UTC)
 
 	// Fill to cap with old entries.
-	for i := 0; i < cap; i++ {
+	for i := range cap {
 		thr.AllowAt(fmt.Sprintf("u-%d", i), t0)
 	}
 	if got := thr.Size(); got != cap {
@@ -87,7 +87,7 @@ func TestThrottler_ForceDropBranch(t *testing.T) {
 	t0 := time.Date(2026, 5, 1, 12, 0, 0, 0, time.UTC)
 
 	// Fill to cap with fresh-now entries (all in-window).
-	for i := 0; i < cap; i++ {
+	for i := range cap {
 		thr.AllowAt(fmt.Sprintf("u-%d", i), t0)
 	}
 	if got := thr.Size(); got != cap {
@@ -96,7 +96,7 @@ func TestThrottler_ForceDropBranch(t *testing.T) {
 
 	// Burst more unique keys at the same t0: cutoff pass is a no-op (all
 	// in-window), force-drop reduces the map before admitting each new caller.
-	for i := 0; i < cap; i++ {
+	for i := range cap {
 		thr.AllowAt(fmt.Sprintf("burst-%d", i), t0)
 	}
 	if got := thr.Size(); got > cap {
@@ -116,7 +116,7 @@ func TestThrottler_NilSafe(t *testing.T) {
 // TestThrottler_ZeroWindowDisables — window <= 0 disables throttling.
 func TestThrottler_ZeroWindowDisables(t *testing.T) {
 	thr := NewThrottler(0, 10_000)
-	for i := 0; i < 5; i++ {
+	for i := range 5 {
 		if !thr.Allow("user-1") {
 			t.Errorf("call #%d must admit when throttling is disabled", i)
 		}
@@ -137,18 +137,16 @@ func TestThrottler_RaceFreeUnderConcurrentLoad(t *testing.T) {
 	)
 	t0 := time.Date(2026, 5, 1, 12, 0, 0, 0, time.UTC)
 
-	for g := 0; g < goroutines; g++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for i := 0; i < perGoroutine; i++ {
+	for range goroutines {
+		wg.Go(func() {
+			for range perGoroutine {
 				if thr.AllowAt("hot-key", t0) {
 					mu.Lock()
 					admitted++
 					mu.Unlock()
 				}
 			}
-		}()
+		})
 	}
 	wg.Wait()
 

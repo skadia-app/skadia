@@ -87,12 +87,12 @@ func bboxWork() WorkState {
 	s.Area.Features = []Feature{FeatureOSMData}
 	s.Area.SourceIDs = []string{"luxembourg", "bayern"}
 	s.Area.OSMImportedSources = map[string]ImportedSource{
-		"luxembourg": {Sequence: hwInt(100), SourceTimestamp: new(hwT0)},
-		"bayern":     {Sequence: hwInt(200), SourceTimestamp: new(hwT0)},
+		"luxembourg": {Sequence: new(int64(100)), SourceTimestamp: new(hwT0)},
+		"bayern":     {Sequence: new(int64(200)), SourceTimestamp: new(hwT0)},
 	}
 	s.Sources = []Source{
-		{ID: "luxembourg", State: SourcePresent, Sequence: hwInt(100), SourceTimestamp: new(hwT0)},
-		{ID: "bayern", State: SourcePresent, Sequence: hwInt(200), SourceTimestamp: new(hwT0)},
+		{ID: "luxembourg", State: SourcePresent, Sequence: new(int64(100)), SourceTimestamp: new(hwT0)},
+		{ID: "bayern", State: SourcePresent, Sequence: new(int64(200)), SourceTimestamp: new(hwT0)},
 	}
 	return s
 }
@@ -112,7 +112,7 @@ func TestHasWork_Extract(t *testing.T) {
 			s.ImportedCategories = nil
 		}, []StepID{StepSourceFetch, StepOSMExtract, StepOSMImport}},
 		{"one source patched", func(s *WorkState) {
-			s.Sources[1].Sequence = hwInt(201)
+			s.Sources[1].Sequence = new(int64(201))
 		}, []StepID{StepOSMExtract, StepOSMImport}},
 		{"reimport", func(s *WorkState) {
 			s.Area.DesiredRev, s.Work.Rev = 4, 4

@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"slices"
 	"strings"
 )
 
@@ -114,8 +115,8 @@ func resolveClientIPFromXFF(headers []string, isTrusted func(netip.Addr) bool) (
 	var lastValidTrusted netip.Addr
 	var hasValidTrusted bool
 
-	for h := len(headers) - 1; h >= 0; h-- {
-		rem := headers[h]
+	for _, rem := range slices.Backward(headers) {
+
 		for {
 			var token string
 			if idx := strings.LastIndexByte(rem, ','); idx >= 0 {

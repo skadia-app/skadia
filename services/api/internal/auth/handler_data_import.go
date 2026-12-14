@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -1421,14 +1422,10 @@ func (h *Handler) DataImportStatus(w http.ResponseWriter, r *http.Request) {
 		var meta map[string]any
 		if json.Unmarshal(metadata, &meta) == nil {
 			if progress, ok := meta["import_progress"].(map[string]any); ok {
-				for k, v := range progress {
-					resp[k] = v
-				}
+				maps.Copy(resp, progress)
 			}
 			if result, ok := meta["import_result"].(map[string]any); ok {
-				for k, v := range result {
-					resp[k] = v
-				}
+				maps.Copy(resp, result)
 			}
 			var envelope struct {
 				ImportUpload importUploadMetadata `json:"import_upload"`

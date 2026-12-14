@@ -59,7 +59,7 @@ func ComputeApplicableSportPredicates(typeKey string, modifiers map[string]any) 
 			p := sport.ModifierPatch{}
 			patch = &p
 		}
-		sport.SetModifierPatchValue(patch, key, boolPtr(b))
+		sport.SetModifierPatchValue(patch, key, new(b))
 	}
 
 	out := make([]GearDefaultPredicate, len(base))
@@ -73,4 +73,5 @@ func ComputeApplicableSportPredicates(typeKey string, modifiers map[string]any) 
 	return out, nil
 }
 
-func boolPtr(v bool) *bool { return &v }
+//go:fix inline
+func boolPtr(v bool) *bool { return new(v) }

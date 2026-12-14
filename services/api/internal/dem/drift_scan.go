@@ -279,7 +279,7 @@ func extractHGTManifestFromFile(path string) (*rawHGTManifest, error) {
 	var sectionOffset int64
 	var sectionLength int
 	found := false
-	for i := 0; i < sectionCnt; i++ {
+	for i := range sectionCnt {
 		off := i * sectionEntrySize
 		typ := binary.LittleEndian.Uint16(dirBuf[off : off+2])
 		rawOff := uint64(dirBuf[off+2]) |
@@ -336,7 +336,7 @@ func extractHGTManifest(data []byte) (*rawHGTManifest, error) {
 	var sectionOffset int
 	var sectionLength int
 	found := false
-	for i := 0; i < sectionCnt; i++ {
+	for i := range sectionCnt {
 		off := dirStart + i*12
 		typ := binary.LittleEndian.Uint16(data[off : off+2])
 		offset := uint64(data[off+2]) |
@@ -383,7 +383,7 @@ func decodeRawHGTManifest(buf []byte) (*rawHGTManifest, error) {
 	}
 
 	cells := make([]hgtManifestEntry, 0, count)
-	for i := uint64(0); i < count; i++ {
+	for i := range count {
 		nameLen, n2 := binary.Uvarint(buf[pos:])
 		if n2 <= 0 {
 			return nil, fmt.Errorf("truncated name length at cell %d", i)

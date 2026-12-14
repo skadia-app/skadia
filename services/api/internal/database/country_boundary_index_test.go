@@ -605,16 +605,16 @@ func TestPickCountryIgnoresRowOrder(t *testing.T) {
 		if code == "" {
 			return countryBoundaryRow{}
 		}
-		return countryBoundaryRow{storedCode: strPtr(code)}
+		return countryBoundaryRow{storedCode: new(code)}
 	}
 	matches := []countryBoundaryMatch{
-		{osmID: id(7), name: strPtr("Dupland"), row: row("")},
-		{osmID: id(7), name: strPtr("Dupland"), row: row("SM")},
-		{osmID: id(7), name: strPtr("Dupland"), row: row("AD")},
-		{osmID: id(3), name: strPtr("Codeless"), row: row("")},
-		{osmID: id(9), name: strPtr("Later"), row: row("FR")},
-		{osmID: nil, name: strPtr("Unknown"), row: row("AA")},
-		{osmID: id(1), name: strPtr(" "), row: row("ZZ")},
+		{osmID: id(7), name: new("Dupland"), row: row("")},
+		{osmID: id(7), name: new("Dupland"), row: row("SM")},
+		{osmID: id(7), name: new("Dupland"), row: row("AD")},
+		{osmID: id(3), name: new("Codeless"), row: row("")},
+		{osmID: id(9), name: new("Later"), row: row("FR")},
+		{osmID: nil, name: new("Unknown"), row: row("AA")},
+		{osmID: id(1), name: new(" "), row: row("ZZ")},
 	}
 	want := CountryBoundary{Name: "Dupland", Code: "AD"}
 	for i := range len(matches) {

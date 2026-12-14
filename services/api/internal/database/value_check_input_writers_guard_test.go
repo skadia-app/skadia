@@ -203,7 +203,7 @@ func classifyCheckInputSQL(s string) string {
 		}
 	}
 	for _, m := range reTruncate.FindAllStringSubmatch(s, -1) {
-		for _, item := range strings.Split(m[1], ",") {
+		for item := range strings.SplitSeq(m[1], ",") {
 			t := reTruncateTable.FindStringSubmatch(strings.TrimSpace(item))
 			if t == nil {
 				continue

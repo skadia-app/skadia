@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -122,12 +123,7 @@ func ValidateToolArgs(tool *Tool, args json.RawMessage) error {
 }
 
 func stringInList(values []string, want string) bool {
-	for _, value := range values {
-		if value == want {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(values, want)
 }
 
 func (r *AgentToolRuntime) capabilityFilteredNames(ctx context.Context, filter []string, expandEmpty bool) []string {

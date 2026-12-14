@@ -1,5 +1,4 @@
 //go:build poc
-// +build poc
 
 package handler
 
@@ -155,7 +154,7 @@ func generateSyntheticPoolFull(region string, targetM float64, hasCoverage bool,
 	ascents := []float64{baseAscent * 0.7, baseAscent * 1.0, baseAscent * 1.5}
 
 	pool := make([]RouteCandidate, 3)
-	for i := 0; i < 3; i++ {
+	for i := range 3 {
 		pool[i] = RouteCandidate{
 			NodeID:      uint64(i + 1),
 			DistanceM:   distances[i],

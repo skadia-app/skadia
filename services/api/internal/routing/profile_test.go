@@ -697,12 +697,15 @@ func TestDefaultSportTypes(t *testing.T) {
 	}
 }
 
-func intPtr(v int) *int             { return &v }
-func float32Ptr(v float32) *float32 { return &v }
+//go:fix inline
+func intPtr(v int) *int { return new(v) }
+
+//go:fix inline
+func float32Ptr(v float32) *float32 { return new(v) }
 
 func TestMergeProfile_TrailVisibilityOverrideWins(t *testing.T) {
-	base := ProfileConfig{Profile: "hiking", MaxTrailVisibility: intPtr(4), TrailVisibilityPenalty: float32Ptr(0.3)}
-	override := ProfileConfig{Profile: "hiking", MaxTrailVisibility: intPtr(3), TrailVisibilityPenalty: float32Ptr(0.8)}
+	base := ProfileConfig{Profile: "hiking", MaxTrailVisibility: new(4), TrailVisibilityPenalty: new(float32(0.3))}
+	override := ProfileConfig{Profile: "hiking", MaxTrailVisibility: new(3), TrailVisibilityPenalty: new(float32(0.8))}
 	merged := MergeProfile(base, override)
 	if *merged.MaxTrailVisibility != 3 {
 		t.Errorf("MaxTrailVisibility: want 3, got %d", *merged.MaxTrailVisibility)
@@ -713,7 +716,7 @@ func TestMergeProfile_TrailVisibilityOverrideWins(t *testing.T) {
 }
 
 func TestMergeProfile_TrailVisibilityNilOverrideKeepsBase(t *testing.T) {
-	base := ProfileConfig{Profile: "hiking", MaxTrailVisibility: intPtr(4), TrailVisibilityPenalty: float32Ptr(0.3)}
+	base := ProfileConfig{Profile: "hiking", MaxTrailVisibility: new(4), TrailVisibilityPenalty: new(float32(0.3))}
 	override := ProfileConfig{Profile: "hiking"}
 	merged := MergeProfile(base, override)
 	if *merged.MaxTrailVisibility != 4 {
@@ -803,7 +806,7 @@ func mergeWithDefaults(t *testing.T, p ProfileConfig) ProfileConfig {
 }
 
 func TestBuildEdgeCostClosure_TrailVisibilityBlock(t *testing.T) {
-	p := mergeWithDefaults(t, ProfileConfig{Profile: "hiking", MaxTrailVisibility: intPtr(3)})
+	p := mergeWithDefaults(t, ProfileConfig{Profile: "hiking", MaxTrailVisibility: new(3)})
 	closure := buildEdgeCostClosure(p)
 	tags1 := uint64(16) // highway=path
 	if closure(tags1, tv2tags(2)).Flat >= costBlocked {
@@ -815,7 +818,7 @@ func TestBuildEdgeCostClosure_TrailVisibilityBlock(t *testing.T) {
 }
 
 func TestBuildEdgeCostClosure_TrailVisibilityPenaltyAdditive(t *testing.T) {
-	p := mergeWithDefaults(t, ProfileConfig{Profile: "hiking", TrailVisibilityPenalty: float32Ptr(0.5)})
+	p := mergeWithDefaults(t, ProfileConfig{Profile: "hiking", TrailVisibilityPenalty: new(float32(0.5))})
 	closure := buildEdgeCostClosure(p)
 	tags1 := uint64(16)
 	baseCf := closure(tags1, 0).Flat
@@ -827,7 +830,7 @@ func TestBuildEdgeCostClosure_TrailVisibilityPenaltyAdditive(t *testing.T) {
 }
 
 func TestBuildEdgeCostClosure_TrailVisibilitySeverityScale(t *testing.T) {
-	p := mergeWithDefaults(t, ProfileConfig{Profile: "hiking", TrailVisibilityPenalty: float32Ptr(0.5)})
+	p := mergeWithDefaults(t, ProfileConfig{Profile: "hiking", TrailVisibilityPenalty: new(float32(0.5))})
 	closure := buildEdgeCostClosure(p)
 	tags1 := uint64(16)
 	baseCf := closure(tags1, 0).Flat
@@ -838,7 +841,7 @@ func TestBuildEdgeCostClosure_TrailVisibilitySeverityScale(t *testing.T) {
 }
 
 func TestBuildEdgeCostClosure_TrailVisibilityUnknownNoChange(t *testing.T) {
-	p := mergeWithDefaults(t, ProfileConfig{Profile: "hiking", TrailVisibilityPenalty: float32Ptr(0.5), MaxTrailVisibility: intPtr(3)})
+	p := mergeWithDefaults(t, ProfileConfig{Profile: "hiking", TrailVisibilityPenalty: new(float32(0.5)), MaxTrailVisibility: new(3)})
 	closure := buildEdgeCostClosure(p)
 	tags1 := uint64(16)
 	tv0Cf := closure(tags1, tv2tags(0)).Flat
@@ -865,10 +868,10 @@ func TestEdgeCostInteractionCombinatorics(t *testing.T) {
 	//   vs baseCF=1.2 (hiking, highway=path, surface=unknown): finalCF=3.15, ratio 2.63 ≤ 4.0.
 	p := mergeWithDefaults(t, ProfileConfig{
 		Profile:                "hiking",
-		NoisePenalty:           float32Ptr(0.4),
-		TrafficPenalty:         float32Ptr(0.4),
-		TrailVisibilityPenalty: float32Ptr(0.25),
-		MaxTrailVisibility:     intPtr(6),
+		NoisePenalty:           new(float32(0.4)),
+		TrafficPenalty:         new(float32(0.4)),
+		TrailVisibilityPenalty: new(float32(0.25)),
+		MaxTrailVisibility:     new(6),
 	})
 	closure := buildEdgeCostClosure(p)
 	tags1 := uint64(16)
@@ -917,7 +920,6 @@ func TestEdgeCostInteraction_PerProfileSeeds(t *testing.T) {
 	}
 
 	for _, profileName := range []string{"hiking", "mtb", "gravel", "trekking", "road"} {
-		profileName := profileName
 		t.Run(profileName, func(t *testing.T) {
 			// Load noise_penalty / traffic_penalty live from JSON — no silent drift.
 			base, err := BuiltinProfile(profileName)
@@ -933,8 +935,8 @@ func TestEdgeCostInteraction_PerProfileSeeds(t *testing.T) {
 				NoisePenalty:   base.NoisePenalty,
 				TrafficPenalty: base.TrafficPenalty,
 				// PR2 target seeds (intentional literals — block-gate tested separately):
-				TrailVisibilityPenalty: float32Ptr(tvPenalty),
-				MaxTrailVisibility:     intPtr(6), // open gate: no blocking, pure additive cap check
+				TrailVisibilityPenalty: new(tvPenalty),
+				MaxTrailVisibility:     new(6), // open gate: no blocking, pure additive cap check
 			})
 			closure := buildEdgeCostClosure(p)
 			tags1 := uint64(16) // highway=path, no surface, no SAC tag
@@ -962,7 +964,6 @@ func TestEdgeCostInteraction_PerProfileSeeds(t *testing.T) {
 // any regression where tv > maxTv fails to return costBlocked.
 func TestEdgeCostInteraction_BlockGate_PerProfile(t *testing.T) {
 	for _, profileName := range []string{"hiking", "mtb", "gravel", "trekking", "road"} {
-		profileName := profileName
 		t.Run(profileName, func(t *testing.T) {
 			p, err := BuiltinProfile(profileName)
 			if err != nil {
@@ -1019,7 +1020,7 @@ func vfProfile(t *testing.T, maxVF int, allowUnscaled *bool) ProfileConfig {
 	t.Helper()
 	p := mergeWithDefaults(t, ProfileConfig{
 		Profile:                 "hiking",
-		MaxViaFerrata:           intPtr(maxVF),
+		MaxViaFerrata:           new(maxVF),
 		AllowUnscaledViaFerrata: allowUnscaled,
 	})
 	return p
@@ -1031,7 +1032,7 @@ func TestRoutingCost_BlocksUnscaledViaFerrata(t *testing.T) {
 	tags2 := uint64(0)  // vfScale=0 (bits 33-35 unset)
 
 	// Case 1: MaxViaFerrata=3, AllowUnscaledViaFerrata=false → BLOCKED
-	c1 := buildEdgeCostClosure(vfProfile(t, 3, boolPtr(false)))
+	c1 := buildEdgeCostClosure(vfProfile(t, 3, new(false)))
 	if got := c1(tags1, tags2); got.Flat < costBlocked {
 		t.Fatalf("unscaled VF with AllowUnscaled=false MUST be blocked; got Flat=%v", got.Flat)
 	}
@@ -1043,13 +1044,13 @@ func TestRoutingCost_BlocksUnscaledViaFerrata(t *testing.T) {
 	}
 
 	// Case 3: MaxViaFerrata=3, AllowUnscaledViaFerrata=true → NOT BLOCKED
-	c3 := buildEdgeCostClosure(vfProfile(t, 3, boolPtr(true)))
+	c3 := buildEdgeCostClosure(vfProfile(t, 3, new(true)))
 	if got := c3(tags1, tags2); got.Flat >= costBlocked {
 		t.Fatalf("unscaled VF with AllowUnscaled=true MUST pass; got Flat=%v", got.Flat)
 	}
 
 	// Case 4: MaxViaFerrata=0 → BLOCKED regardless of AllowUnscaled
-	c4 := buildEdgeCostClosure(vfProfile(t, 0, boolPtr(true)))
+	c4 := buildEdgeCostClosure(vfProfile(t, 0, new(true)))
 	if got := c4(tags1, tags2); got.Flat < costBlocked {
 		t.Fatalf("MaxViaFerrata=0 MUST block even with AllowUnscaled=true; got Flat=%v", got.Flat)
 	}
@@ -1061,19 +1062,19 @@ func TestRoutingCost_AllowsScaledViaFerrata(t *testing.T) {
 	tags2 := uint64(2) << 33
 
 	// MaxViaFerrata=3, AllowUnscaled=false → PASS (K2 ≤ K3, scaled so no unscaled-check)
-	c1 := buildEdgeCostClosure(vfProfile(t, 3, boolPtr(false)))
+	c1 := buildEdgeCostClosure(vfProfile(t, 3, new(false)))
 	if got := c1(tags1, tags2); got.Flat >= costBlocked {
 		t.Fatalf("K2 with Max=3 MUST pass; got Flat=%v", got.Flat)
 	}
 
 	// MaxViaFerrata=1, AllowUnscaled=false → BLOCKED (K2 > K1)
-	c2 := buildEdgeCostClosure(vfProfile(t, 1, boolPtr(false)))
+	c2 := buildEdgeCostClosure(vfProfile(t, 1, new(false)))
 	if got := c2(tags1, tags2); got.Flat < costBlocked {
 		t.Fatalf("K2 with Max=1 MUST block; got Flat=%v", got.Flat)
 	}
 
 	// MaxViaFerrata=0 → BLOCKED even for K2 (all VF disabled)
-	c3 := buildEdgeCostClosure(vfProfile(t, 0, boolPtr(true)))
+	c3 := buildEdgeCostClosure(vfProfile(t, 0, new(true)))
 	if got := c3(tags1, tags2); got.Flat < costBlocked {
 		t.Fatalf("MaxViaFerrata=0 MUST block K2; got Flat=%v", got.Flat)
 	}
@@ -1097,7 +1098,7 @@ func TestRoutingCost_Roadcycling_IgnoresAllVf(t *testing.T) {
 		{"K6", uint64(6) << 33},
 	}
 
-	allowUnscaledVariants := []*bool{nil, boolPtr(false), boolPtr(true)}
+	allowUnscaledVariants := []*bool{nil, new(false), new(true)}
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1115,7 +1116,9 @@ func TestRoutingCost_Roadcycling_IgnoresAllVf(t *testing.T) {
 }
 
 // boolPtr returns a pointer to b. Complements intPtr / float32Ptr.
-func boolPtr(b bool) *bool { return &b }
+//
+//go:fix inline
+func boolPtr(b bool) *bool { return new(b) }
 
 // --- Landmark closure admissibility tests ---
 

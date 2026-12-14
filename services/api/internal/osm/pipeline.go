@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -189,8 +190,7 @@ var categoryEnvVars = map[string][]string{
 func (p *Pipeline) RunEnrichmentAndSplitting(ctx context.Context,
 	regionFilter string, reporter ProgressReporter) {
 	if err := p.RunEnrichmentAndSplittingErr(ctx, regionFilter, EnrichmentOptions{}, reporter); err != nil {
-		var pe *PipelineError
-		if errors.As(err, &pe) {
+		if pe, ok := errors.AsType[*PipelineError](err); ok {
 			reportPipelineFailure(reporter, pe.Code, pe.Params, pe.Message)
 		} else {
 			reporter.Fail(err.Error())
@@ -586,9 +586,9 @@ func buildOSM2PGSQLPGOptions(existing string, maintWorkMemMB int64, maxParallelM
 
 func getEnvVar(env []string, key string) string {
 	prefix := key + "="
-	for i := len(env) - 1; i >= 0; i-- {
-		if strings.HasPrefix(env[i], prefix) {
-			return strings.TrimPrefix(env[i], prefix)
+	for _, kv := range slices.Backward(env) {
+		if value, ok := strings.CutPrefix(kv, prefix); ok {
+			return value
 		}
 	}
 	return ""

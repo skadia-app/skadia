@@ -35,11 +35,11 @@ func sqlBlockFrom(sql, marker string) string {
 		return ""
 	}
 	rest := sql[start:]
-	end := strings.Index(rest, "\n\n")
-	if end < 0 {
+	before, _, ok := strings.Cut(rest, "\n\n")
+	if !ok {
 		return rest
 	}
-	return rest[:end]
+	return before
 }
 
 func TestMigration000339SQLFilesDeclareRequiredContracts(t *testing.T) {
@@ -414,7 +414,7 @@ func TestMigration000339PredicateValidatorMatchesGoFixtures(t *testing.T) {
 		name  string
 		preds []sport.Predicate
 	}{
-		{name: "cycling mountain", preds: []sport.Predicate{{Sport: "cycling", SubType: strPtr000339("mountain")}}},
+		{name: "cycling mountain", preds: []sport.Predicate{{Sport: "cycling", SubType: new("mountain")}}},
 		{name: "road explicit none", preds: []sport.Predicate{{Sport: "cycling", SubType: &empty}}},
 		{name: "hiking open", preds: []sport.Predicate{{Sport: "hiking"}}},
 		{name: "invalid subtype", preds: []sport.Predicate{{Sport: "cycling", SubType: &badSubType}}},
@@ -709,7 +709,7 @@ func TestMigration000339PreflightAllowsCanonicalNonEqSportOperator(t *testing.T)
 
 func stripSQLComments(sql string) string {
 	var out []string
-	for _, line := range strings.Split(sql, "\n") {
+	for line := range strings.SplitSeq(sql, "\n") {
 		if idx := strings.Index(line, "--"); idx >= 0 {
 			line = line[:idx]
 		}
@@ -718,6 +718,7 @@ func stripSQLComments(sql string) string {
 	return strings.Join(out, "\n")
 }
 
+//go:fix inline
 func strPtr000339(v string) *string {
-	return &v
+	return new(v)
 }

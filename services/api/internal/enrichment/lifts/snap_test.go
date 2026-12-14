@@ -823,10 +823,9 @@ type syntheticRide struct {
 func newSyntheticRide(t *testing.T, start time.Time, startX, endX, y, startAlt, endAlt float64) syntheticRide {
 	t.Helper()
 	dt := time.Second
-	steps := int((endX - startX) / 5.0) // one sample every 5m → speed = 5 m/s
-	if steps < 2 {
-		steps = 2
-	}
+	steps := max(
+		// one sample every 5m → speed = 5 m/s
+		int((endX-startX)/5.0), 2)
 	samples := make([]StreamPoint, 0, steps+1)
 	for i := 0; i <= steps; i++ {
 		frac := float64(i) / float64(steps)

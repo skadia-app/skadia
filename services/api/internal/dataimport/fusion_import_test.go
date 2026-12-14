@@ -3,6 +3,7 @@ package dataimport
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"sort"
 	"testing"
 	"time"
@@ -408,9 +409,7 @@ func TestImport_VOldFusionPath(t *testing.T) {
 			"created_at": now.Format(time.RFC3339),
 			"updated_at": now.Format(time.RFC3339),
 		}
-		for k, v := range extraFields {
-			row[k] = v
-		}
+		maps.Copy(row, extraFields)
 		return row
 	}
 
@@ -519,8 +518,8 @@ func TestMembershipsEqual(t *testing.T) {
 	b := []rawMembership{{MergedID: "M1", SourceID: "S2", FieldKey: "power"}, {MergedID: "M1", SourceID: "S1", FieldKey: "gps"}}
 
 	// Convert to database.FusionMembership for MembershipsEqual.
-	toDBSlice := func(raw []rawMembership) []interface{} {
-		out := make([]interface{}, len(raw))
+	toDBSlice := func(raw []rawMembership) []any {
+		out := make([]any, len(raw))
 		for i, r := range raw {
 			out[i] = r
 		}

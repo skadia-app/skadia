@@ -117,10 +117,7 @@ func (c retryConfig) computeDelay(attempt int, retryAfterHeader string) (time.Du
 	if attempt < 1 {
 		attempt = 1
 	}
-	shift := attempt - 1
-	if shift > 10 {
-		shift = 10
-	}
+	shift := min(attempt-1, 10)
 	delay := c.InitialBackoff << shift
 	if delay <= 0 || delay > c.MaxBackoff {
 		delay = c.MaxBackoff

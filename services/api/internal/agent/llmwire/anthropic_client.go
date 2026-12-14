@@ -130,7 +130,7 @@ func (c *AnthropicMessagesClient) ListModels(ctx context.Context) ([]model.LLMMo
 	out := make([]model.LLMModelInfo, 0)
 	afterID := ""
 
-	for page := 0; page < maxAnthropicModelListPages; page++ {
+	for range maxAnthropicModelListPages {
 		endpoint := fmt.Sprintf("%s/models?limit=%d", c.BaseURL, anthropicModelListPageLimit)
 		if afterID != "" {
 			endpoint += "&after_id=" + url.QueryEscape(afterID)

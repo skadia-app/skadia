@@ -86,13 +86,11 @@ func (m *Manager) Go(id string, fn func(ctx context.Context)) {
 	m.cancels.Store(id, cancel)
 
 	wg := m.currentWG()
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
+	wg.Go(func() {
 		defer m.cancels.Delete(id)
 		defer cancel()
 		fn(ctx)
-	}()
+	})
 }
 
 // IsClosed reports whether Shutdown has been called on the Manager.

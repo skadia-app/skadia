@@ -19,6 +19,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"slices"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -209,12 +210,7 @@ func IsValidSystemType(s string) bool {
 			return true
 		}
 	}
-	for _, t := range OnDemandSystemTypes {
-		if t == s {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(OnDemandSystemTypes, s)
 }
 
 // OnDemandSystemTypes lists system_types that are NOT default-seeded by
@@ -230,12 +226,10 @@ func SystemRuleDisplayKeysBySystemType(systemType string) (labelKey, description
 			return r.LabelKey, r.DescriptionKey, true
 		}
 	}
-	for _, t := range OnDemandSystemTypes {
-		if t == systemType {
-			return "automation.system_rules." + systemType + ".label",
-				"automation.system_rules." + systemType + ".description",
-				true
-		}
+	if slices.Contains(OnDemandSystemTypes, systemType) {
+		return "automation.system_rules." + systemType + ".label",
+			"automation.system_rules." + systemType + ".description",
+			true
 	}
 	return "", "", false
 }

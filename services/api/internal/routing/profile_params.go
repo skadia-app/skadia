@@ -178,11 +178,10 @@ func ValidateCustomBRouterProfileParams(profile string, params map[string]string
 // ProfileConfigOverrideParamKeys returns the JSON keys that can be used as
 // sparse BadRouter profile overrides.
 func ProfileConfigOverrideParamKeys() []string {
-	t := reflect.TypeOf(ProfileConfig{})
+	t := reflect.TypeFor[ProfileConfig]()
 	keys := make([]string, 0, t.NumField())
-	for i := 0; i < t.NumField(); i++ {
-		field := t.Field(i)
-		key := strings.Split(field.Tag.Get("json"), ",")[0]
+	for field := range t.Fields() {
+		key, _, _ := strings.Cut(field.Tag.Get("json"), ",")
 		switch key {
 		case "", "-", "profile", "name", "sport_types", "predicates", "modifier_filters":
 			continue

@@ -12,10 +12,10 @@ import (
 
 func TestSliceEdgeElevProf_FullEdge(t *testing.T) {
 	prof := []ElevationPoint{
-		{DistM: 0, EleM: PtrEle(100)},
-		{DistM: 100, EleM: PtrEle(110)},
-		{DistM: 200, EleM: PtrEle(120)},
-		{DistM: 300, EleM: PtrEle(130)},
+		{DistM: 0, EleM: new(float64(100))},
+		{DistM: 100, EleM: new(float64(110))},
+		{DistM: 200, EleM: new(float64(120))},
+		{DistM: 300, EleM: new(float64(130))},
 	}
 	got := SliceEdgeElevProf(prof, 0.0, 1.0)
 	if len(got) != len(prof) {
@@ -43,10 +43,10 @@ func TestSliceEdgeElevProf_PartialEdge_InterpolatedEndpoints(t *testing.T) {
 	// Interpolated end at dist 225 (between p2 and p3): ele = 120 + (225-200)/(300-200)*(130-120) = 122.5
 	// Output dist axis resets to 0: [0, 25, 125, 150].
 	prof := []ElevationPoint{
-		{DistM: 0, EleM: PtrEle(100)},
-		{DistM: 100, EleM: PtrEle(110)},
-		{DistM: 200, EleM: PtrEle(120)},
-		{DistM: 300, EleM: PtrEle(130)},
+		{DistM: 0, EleM: new(float64(100))},
+		{DistM: 100, EleM: new(float64(110))},
+		{DistM: 200, EleM: new(float64(120))},
+		{DistM: 300, EleM: new(float64(130))},
 	}
 	got := SliceEdgeElevProf(prof, 0.25, 0.75)
 	// Expect 4 points: interpolated start, p1 offset, p2 offset, interpolated end.
@@ -90,8 +90,8 @@ func TestSliceEdgeElevProf_PartialEdge_InterpolatedEndpoints(t *testing.T) {
 func TestSliceEdgeElevProf_DegenerateRange(t *testing.T) {
 	// fStart == fEnd: single interpolated point at that fraction, DistM must be 0.
 	prof := []ElevationPoint{
-		{DistM: 0, EleM: PtrEle(100)},
-		{DistM: 100, EleM: PtrEle(110)},
+		{DistM: 0, EleM: new(float64(100))},
+		{DistM: 100, EleM: new(float64(110))},
 	}
 	got := SliceEdgeElevProf(prof, 0.5, 0.5)
 	if len(got) != 1 {
@@ -109,8 +109,8 @@ func TestSliceEdgeElevProf_DegenerateRange(t *testing.T) {
 func TestSliceEdgeElevProf_ClampsBounds(t *testing.T) {
 	// fStart < 0 and fEnd > 1 must be clamped to [0, 1].
 	prof := []ElevationPoint{
-		{DistM: 0, EleM: PtrEle(100)},
-		{DistM: 100, EleM: PtrEle(110)},
+		{DistM: 0, EleM: new(float64(100))},
+		{DistM: 100, EleM: new(float64(110))},
 	}
 	got := SliceEdgeElevProf(prof, -0.1, 1.5)
 	full := SliceEdgeElevProf(prof, 0.0, 1.0)
@@ -136,9 +136,9 @@ func TestSliceEdgeElevProf_NilEleHandling(t *testing.T) {
 	// a nil segment must also yield nil (NoData propagation).
 	// Interior nil points pass through as nil.
 	prof := []ElevationPoint{
-		{DistM: 0, EleM: PtrEle(100)},
+		{DistM: 0, EleM: new(float64(100))},
 		{DistM: 100, EleM: nil}, // no DEM data
-		{DistM: 200, EleM: PtrEle(120)},
+		{DistM: 200, EleM: new(float64(120))},
 	}
 	// Slice 0-1 (full): nil mid-point must be preserved.
 	got := SliceEdgeElevProf(prof, 0.0, 1.0)
@@ -196,7 +196,7 @@ func fiveVertexEdge() (coords [][2]int32, prof []ElevationPoint) {
 	eles := []float64{100, 110, 120, 130, 140}
 	prof = make([]ElevationPoint, len(coords))
 	for i := range coords {
-		prof[i] = ElevationPoint{DistM: dists[i], EleM: PtrEle(eles[i])}
+		prof[i] = ElevationPoint{DistM: dists[i], EleM: new(eles[i])}
 	}
 	return coords, prof
 }

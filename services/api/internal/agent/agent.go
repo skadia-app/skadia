@@ -422,9 +422,9 @@ func (a *Agent) chatParams(cfg LLMConfig, profile *ModelProfile, messages []conv
 	params := llmwire.ChatRequest{
 		Model:        cfg.Model,
 		Messages:     toLLMMessages(messages),
-		Temperature:  floatPtr(profile.Temperature),
-		TopP:         floatPtr(profile.TopP),
-		MaxTokens:    intPtr(maxTokens),
+		Temperature:  new(profile.Temperature),
+		TopP:         new(profile.TopP),
+		MaxTokens:    new(maxTokens),
 		IncludeUsage: cfg.SupportsStreamingUsage(),
 		// Parallel tool calls are only switched off when the profile allows a
 		// single registry call per step; otherwise calls over the limit get a
@@ -435,7 +435,7 @@ func (a *Agent) chatParams(cfg LLMConfig, profile *ModelProfile, messages []conv
 		PromptCache: true,
 	}
 	if profile.PresencePenalty != 0 && cfg.BackendType != model.LLMBackendAnthropic {
-		params.PresencePenalty = floatPtr(profile.PresencePenalty)
+		params.PresencePenalty = new(profile.PresencePenalty)
 	}
 	if allowTools && len(tools) > 0 {
 		params.Tools = tools
@@ -488,10 +488,7 @@ func responseTokenBudget(profile *ModelProfile, contextWindow int) int {
 	if contextWindow <= 0 {
 		return maxTokens
 	}
-	capTokens := contextWindow / 4
-	if capTokens < minResponseTokens {
-		capTokens = minResponseTokens
-	}
+	capTokens := max(contextWindow/4, minResponseTokens)
 	if maxTokens > capTokens {
 		maxTokens = capTokens
 	}
@@ -1210,12 +1207,14 @@ func trailingMarkerPrefixLen(text string, markers []string) int {
 	return best
 }
 
+//go:fix inline
 func floatPtr(value float64) *float64 {
-	return &value
+	return new(value)
 }
 
+//go:fix inline
 func intPtr(value int) *int {
-	return &value
+	return new(value)
 }
 
 func compressOldToolResults(messages []conversationMessage) {
@@ -1230,7 +1229,7 @@ func compressOldToolResults(messages []conversationMessage) {
 		return
 	}
 	cutoff := boundaries[len(boundaries)-2]
-	for i := 0; i < cutoff; i++ {
+	for i := range cutoff {
 		if messages[i].Role == "tool" && !messages[i].IsMeta && !messages[i].IsReplay {
 			messages[i].reduce(400)
 		}

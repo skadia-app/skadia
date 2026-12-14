@@ -168,7 +168,7 @@ func TestReconcileReadiness_PublishDelay(t *testing.T) {
 	pool := reconcileTestPool(t)
 
 	// Seed 3 stale users.
-	for i := 0; i < 3; i++ {
+	for i := range 3 {
 		seedReconcileUser(t, pool, time.Now().Add(-time.Duration(i+1)*24*time.Hour))
 	}
 
@@ -198,7 +198,7 @@ func TestReconcileReadiness_ContextCancelDuringDelay(t *testing.T) {
 	pool := reconcileTestPool(t)
 
 	// Seed 3 stale users so there are multiple sleeps to cancel.
-	for i := 0; i < 3; i++ {
+	for i := range 3 {
 		seedReconcileUser(t, pool, time.Now().Add(-time.Duration(i+1)*24*time.Hour))
 	}
 

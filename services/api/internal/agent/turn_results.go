@@ -160,7 +160,7 @@ func (a *Agent) executeToolCall(ctx context.Context, req ChatRequest, call pendi
 }
 
 func skippedResult(reason, summary string) ToolRuntimeResult {
-	return ToolRuntimeResult{ResultStatus: ResultStatus{Outcome: OutcomeSkipped, ReasonCode: reason}, Summary: summary}
+	return ToolRuntimeResult{Outcome: OutcomeSkipped, ReasonCode: reason, Summary: summary}
 }
 
 func (p toolProjection) cardText() string {

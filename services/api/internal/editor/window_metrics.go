@@ -2,6 +2,7 @@ package editor
 
 import (
 	"errors"
+	"slices"
 
 	"github.com/skadia-app/skadia/services/api/internal/activityutil"
 	"github.com/skadia-app/skadia/services/api/internal/model"
@@ -43,8 +44,8 @@ func WindowMetrics(points []model.StreamPoint, sportType, subType string) (Windo
 			break
 		}
 	}
-	for i := len(points) - 1; i >= 0; i-- {
-		if p := points[i]; p.Lat != nil && p.Lng != nil {
+	for _, p := range slices.Backward(points) {
+		if p.Lat != nil && p.Lng != nil {
 			t.EndLat, t.EndLng = p.Lat, p.Lng
 			break
 		}

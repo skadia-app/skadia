@@ -234,7 +234,7 @@ func findCoordIndex(coords []Coord, lon, lat float64, startIdx int) (int, bool) 
 
 func parseWayTags(s string) *graph.RawTags {
 	tags := map[string]string{}
-	for _, field := range strings.Fields(s) {
+	for field := range strings.FieldsSeq(s) {
 		key, value, ok := strings.Cut(field, "=")
 		if !ok || key == "" || value == "" {
 			continue

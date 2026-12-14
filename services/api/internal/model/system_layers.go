@@ -31,7 +31,8 @@ type SystemLayerDescriptor struct {
 	RequiredCapability string              `json:"required_capability,omitempty"`
 }
 
-func ptr[T any](v T) *T { return &v }
+//go:fix inline
+func ptr[T any](v T) *T { return new(v) }
 
 // SystemLayers is the canonical list of 14 built-in layer keys.
 // CI-test (system_layers_consistency_test.go) verifies bidirectional equality
@@ -43,14 +44,14 @@ var SystemLayers = []SystemLayerDescriptor{
 	{Key: "visited_pois", Category: SystemLayerCategoryVector, DefaultLabel: "Besuchte Einkehr", RequiredCapability: capabilities.KeySystemLayersVector},
 	{Key: "amenities_tiles", Category: SystemLayerCategoryVector, DefaultLabel: "Einkehr-Tiles", RequiredCapability: capabilities.KeySystemLayersVector},
 	{Key: "segments_lines", Category: SystemLayerCategoryVector, DefaultLabel: "Segmente Linien"},
-	{Key: "coverage_landuse", Category: SystemLayerCategoryCoverage, CompositeGroup: ptr(CoverageGroupNature), DefaultLabel: "Landnutzung", RequiredCapability: capabilities.KeySystemLayersCoverage},
-	{Key: "coverage_forest", Category: SystemLayerCategoryCoverage, CompositeGroup: ptr(CoverageGroupNature), DefaultLabel: "Wald-Coverage", RequiredCapability: capabilities.KeySystemLayersCoverage},
-	{Key: "coverage_water", Category: SystemLayerCategoryCoverage, CompositeGroup: ptr(CoverageGroupNature), DefaultLabel: "Wasser-Coverage", RequiredCapability: capabilities.KeySystemLayersCoverage},
-	{Key: "coverage_river_proximity", Category: SystemLayerCategoryCoverage, CompositeGroup: ptr(CoverageGroupNature), DefaultLabel: "Flussnähe", RequiredCapability: capabilities.KeySystemLayersCoverage},
-	{Key: "coverage_protected", Category: SystemLayerCategoryCoverage, CompositeGroup: ptr(CoverageGroupNature), DefaultLabel: "Schutzgebiete", RequiredCapability: capabilities.KeySystemLayersCoverage},
-	{Key: "coverage_noise", Category: SystemLayerCategoryCoverage, CompositeGroup: ptr(CoverageGroupNoise), DefaultLabel: "Lärm", RequiredCapability: capabilities.KeySystemLayersCoverage},
-	{Key: "coverage_traffic", Category: SystemLayerCategoryCoverage, CompositeGroup: ptr(CoverageGroupTrafficUrban), DefaultLabel: "Verkehr", RequiredCapability: capabilities.KeySystemLayersCoverage},
-	{Key: "coverage_urbanization", Category: SystemLayerCategoryCoverage, CompositeGroup: ptr(CoverageGroupTrafficUrban), DefaultLabel: "Urbanisierung", RequiredCapability: capabilities.KeySystemLayersCoverage},
+	{Key: "coverage_landuse", Category: SystemLayerCategoryCoverage, CompositeGroup: new(CoverageGroupNature), DefaultLabel: "Landnutzung", RequiredCapability: capabilities.KeySystemLayersCoverage},
+	{Key: "coverage_forest", Category: SystemLayerCategoryCoverage, CompositeGroup: new(CoverageGroupNature), DefaultLabel: "Wald-Coverage", RequiredCapability: capabilities.KeySystemLayersCoverage},
+	{Key: "coverage_water", Category: SystemLayerCategoryCoverage, CompositeGroup: new(CoverageGroupNature), DefaultLabel: "Wasser-Coverage", RequiredCapability: capabilities.KeySystemLayersCoverage},
+	{Key: "coverage_river_proximity", Category: SystemLayerCategoryCoverage, CompositeGroup: new(CoverageGroupNature), DefaultLabel: "Flussnähe", RequiredCapability: capabilities.KeySystemLayersCoverage},
+	{Key: "coverage_protected", Category: SystemLayerCategoryCoverage, CompositeGroup: new(CoverageGroupNature), DefaultLabel: "Schutzgebiete", RequiredCapability: capabilities.KeySystemLayersCoverage},
+	{Key: "coverage_noise", Category: SystemLayerCategoryCoverage, CompositeGroup: new(CoverageGroupNoise), DefaultLabel: "Lärm", RequiredCapability: capabilities.KeySystemLayersCoverage},
+	{Key: "coverage_traffic", Category: SystemLayerCategoryCoverage, CompositeGroup: new(CoverageGroupTrafficUrban), DefaultLabel: "Verkehr", RequiredCapability: capabilities.KeySystemLayersCoverage},
+	{Key: "coverage_urbanization", Category: SystemLayerCategoryCoverage, CompositeGroup: new(CoverageGroupTrafficUrban), DefaultLabel: "Urbanisierung", RequiredCapability: capabilities.KeySystemLayersCoverage},
 }
 
 // SystemLayerKeySet returns a set for O(1) membership checks.

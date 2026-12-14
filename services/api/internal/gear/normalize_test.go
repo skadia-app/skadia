@@ -7,7 +7,8 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/sport"
 )
 
-func boolPtr(v bool) *bool { return &v }
+//go:fix inline
+func boolPtr(v bool) *bool { return new(v) }
 
 func assertBoolPatch(t *testing.T, field string, got, want *bool) {
 	t.Helper()
@@ -49,8 +50,8 @@ func TestGearDefaultPredicateForSourcePreservesSubtypeAndModifiers(t *testing.T)
 		wantVirtual  *bool
 	}{
 		{raw: "Mountain Bike Ride", wantSport: "cycling", wantSubType: "mountain"},
-		{raw: "E-Mountain Bike Ride", wantSport: "cycling", wantSubType: "mountain", wantElectric: boolPtr(true)},
-		{raw: "Virtual Ride", wantSport: "cycling", wantVirtual: boolPtr(true)},
+		{raw: "E-Mountain Bike Ride", wantSport: "cycling", wantSubType: "mountain", wantElectric: new(true)},
+		{raw: "Virtual Ride", wantSport: "cycling", wantVirtual: new(true)},
 	}
 	for _, tt := range tests {
 		t.Run(tt.raw, func(t *testing.T) {
@@ -92,12 +93,12 @@ func TestNormalizeGearDefaultPredicates(t *testing.T) {
 		{
 			SportType: " cycling ",
 			SubType:   &subType,
-			Modifiers: &sport.ModifierPatch{IsElectric: boolPtr(true)},
+			Modifiers: &sport.ModifierPatch{IsElectric: new(true)},
 		},
 		{
 			SportType: "cycling",
 			SubType:   &subType,
-			Modifiers: &sport.ModifierPatch{IsElectric: boolPtr(true)},
+			Modifiers: &sport.ModifierPatch{IsElectric: new(true)},
 		},
 		{SportType: "fitness_equipment"},
 	})
@@ -113,7 +114,7 @@ func TestNormalizeGearDefaultPredicates(t *testing.T) {
 	if got[0].Modifiers == nil {
 		t.Fatal("first predicate modifiers = nil, want electric modifier")
 	}
-	assertBoolPatch(t, "is_electric", got[0].Modifiers.IsElectric, boolPtr(true))
+	assertBoolPatch(t, "is_electric", got[0].Modifiers.IsElectric, new(true))
 	if got[1].SportType != "fitness_equipment" || got[1].SubType != nil || got[1].Modifiers != nil {
 		t.Fatalf("second predicate = %#v, want broad fitness_equipment", got[1])
 	}
@@ -128,7 +129,7 @@ func TestNormalizeGearDefaultPredicatesRejectsUnknown(t *testing.T) {
 func TestNormalizeGearDefaultPredicatesRejectsCommuteModifier(t *testing.T) {
 	if _, err := gear.NormalizeGearDefaultPredicates([]gear.GearDefaultPredicate{{
 		SportType: "cycling",
-		Modifiers: &sport.ModifierPatch{IsCommute: boolPtr(true)},
+		Modifiers: &sport.ModifierPatch{IsCommute: new(true)},
 	}}); err == nil {
 		t.Fatal("NormalizeGearDefaultPredicates accepted commute modifier")
 	}
@@ -139,7 +140,7 @@ func TestGearDefaultPredicateMatchesActivity(t *testing.T) {
 	predicate := gear.GearDefaultPredicate{
 		SportType: "cycling",
 		SubType:   &mountain,
-		Modifiers: &sport.ModifierPatch{IsElectric: boolPtr(true)},
+		Modifiers: &sport.ModifierPatch{IsElectric: new(true)},
 	}
 	if !gear.GearDefaultPredicateMatchesActivity(predicate, "cycling", "mountain", sport.ModifierValues{IsElectric: true}) {
 		t.Fatal("predicate did not match electric mountain cycling")
@@ -230,7 +231,7 @@ func TestGearNormalizeDefaultsOnlyAppliesGearApplicableModifiers(t *testing.T) {
 	t.Run("accepts is_electric", func(t *testing.T) {
 		got, err := gear.NormalizeGearDefaultPredicates([]gear.GearDefaultPredicate{{
 			SportType: "cycling",
-			Modifiers: &sport.ModifierPatch{IsElectric: boolPtr(true)},
+			Modifiers: &sport.ModifierPatch{IsElectric: new(true)},
 		}})
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
@@ -242,7 +243,7 @@ func TestGearNormalizeDefaultsOnlyAppliesGearApplicableModifiers(t *testing.T) {
 	t.Run("rejects is_commute", func(t *testing.T) {
 		_, err := gear.NormalizeGearDefaultPredicates([]gear.GearDefaultPredicate{{
 			SportType: "cycling",
-			Modifiers: &sport.ModifierPatch{IsCommute: boolPtr(true)},
+			Modifiers: &sport.ModifierPatch{IsCommute: new(true)},
 		}})
 		if err == nil {
 			t.Fatal("expected error for non-applicable is_commute modifier")
@@ -257,7 +258,7 @@ func TestGearMatchPredicateRespectsTypeKeyAndModifiers(t *testing.T) {
 	predicate := gear.GearDefaultPredicate{
 		SportType: "cycling",
 		SubType:   &mountain,
-		Modifiers: &sport.ModifierPatch{IsElectric: boolPtr(true)},
+		Modifiers: &sport.ModifierPatch{IsElectric: new(true)},
 	}
 	if !gear.GearDefaultPredicateMatchesActivity(predicate, "cycling", "mountain", sport.ModifierValues{IsElectric: true}) {
 		t.Fatal("predicate failed to match electric mountain cycling")
@@ -274,9 +275,9 @@ func TestGearMatchPredicateRespectsTypeKeyAndModifiers(t *testing.T) {
 // distinguishing predicates that differ only in modifier values.
 func TestGearCacheKeyDistinguishesByModifier(t *testing.T) {
 	got, err := gear.NormalizeGearDefaultPredicates([]gear.GearDefaultPredicate{
-		{SportType: "cycling", Modifiers: &sport.ModifierPatch{IsElectric: boolPtr(true)}},
-		{SportType: "cycling", Modifiers: &sport.ModifierPatch{IsElectric: boolPtr(false)}},
-		{SportType: "cycling", Modifiers: &sport.ModifierPatch{IsElectric: boolPtr(true)}}, // duplicate of first
+		{SportType: "cycling", Modifiers: &sport.ModifierPatch{IsElectric: new(true)}},
+		{SportType: "cycling", Modifiers: &sport.ModifierPatch{IsElectric: new(false)}},
+		{SportType: "cycling", Modifiers: &sport.ModifierPatch{IsElectric: new(true)}}, // duplicate of first
 	})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)

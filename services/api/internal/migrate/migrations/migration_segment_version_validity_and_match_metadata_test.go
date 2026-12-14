@@ -394,8 +394,8 @@ func TestMigration_SegmentVersionValidityAndMatchMetadata_BackfillsSegmentElevat
 		{name: "bergfahrt uphill", segmentTyp: "standard", climbType: "bergfahrt", wantKind: "uphill", wantClimb: "bergfahrt"},
 		{name: "bergab downhill", segmentTyp: "standard", climbType: "bergab", wantKind: "downhill", wantClimb: "bergab"},
 		{name: "talfahrt downhill", segmentTyp: "standard", climbType: "talfahrt", wantKind: "downhill", wantClimb: "talfahrt"},
-		{name: "lap forces flat", segmentTyp: "lap", climbType: "bergauf", requested: stringPtr("hilly"), wantKind: "flat", wantClimb: "standard"},
-		{name: "reject rolling", segmentTyp: "standard", climbType: "standard", requested: stringPtr("rolling"), expectError: true},
+		{name: "lap forces flat", segmentTyp: "lap", climbType: "bergauf", requested: new("hilly"), wantKind: "flat", wantClimb: "standard"},
+		{name: "reject rolling", segmentTyp: "standard", climbType: "standard", requested: new("rolling"), expectError: true},
 	}
 
 	for _, tc := range cases {
@@ -568,6 +568,7 @@ func poolBegin(ctx context.Context, pool execer) (pgx.Tx, error) {
 	return pool.(beginner).Begin(ctx)
 }
 
+//go:fix inline
 func stringPtr(value string) *string {
-	return &value
+	return new(value)
 }

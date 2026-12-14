@@ -82,15 +82,16 @@ func (fx gearLiftFixture) insertActivityForGear(t *testing.T, gearID string, dis
 	return activityID
 }
 
+//go:fix inline
 func ptrFloat64(v float64) *float64 {
-	return &v
+	return new(v)
 }
 
 func TestGearLiftSubtraction_UpdateGearStatsNetsLiftTotals(t *testing.T) {
 	fx := newGearLiftFixture(t)
 	ctx := context.Background()
 
-	fx.insertActivity(t, 20000, 3600, 800, 1200, ptrFloat64(4000), ptrFloat64(600), ptrFloat64(350))
+	fx.insertActivity(t, 20000, 3600, 800, 1200, new(float64(4000)), new(float64(600)), new(float64(350)))
 	fx.insertActivity(t, 15000, 2700, 500, 700, nil, nil, nil)
 
 	if err := fx.db.UpdateGearStatsOwnerVerified(ctx, fx.gearID); err != nil {
@@ -128,7 +129,7 @@ func TestGearLiftSubtraction_UpdateGearStatsNetsLiftTotals(t *testing.T) {
 func TestGearLiftSubtraction_SummaryUsesNetLiftTotals(t *testing.T) {
 	fx := newGearLiftFixture(t)
 
-	fx.insertActivity(t, 10000, 1800, 900, 600, ptrFloat64(2000), ptrFloat64(250), ptrFloat64(120))
+	fx.insertActivity(t, 10000, 1800, 900, 600, new(float64(2000)), new(float64(250)), new(float64(120)))
 
 	summary, err := fx.db.GetGearSummary(context.Background(), fx.userID, GearSummaryFilter{})
 	if err != nil {
@@ -156,7 +157,7 @@ func TestGearLiftSubtraction_MergeGearUsesNetLiftTotals(t *testing.T) {
 		secondaryID, fx.userID); err != nil {
 		t.Fatalf("insert secondary gear: %v", err)
 	}
-	fx.insertActivityForGear(t, secondaryID, 10000, 1800, 900, 600, ptrFloat64(2000), ptrFloat64(250), ptrFloat64(120))
+	fx.insertActivityForGear(t, secondaryID, 10000, 1800, 900, 600, new(float64(2000)), new(float64(250)), new(float64(120)))
 
 	if err := fx.db.MergeGear(ctx, fx.userID, fx.gearID, secondaryID); err != nil {
 		t.Fatalf("MergeGear: %v", err)
@@ -182,7 +183,7 @@ func TestGearLiftSubtraction_MergeGearUsesNetLiftTotals(t *testing.T) {
 func TestGearLiftSubtraction_UpdateActivityExcludeRefreshesGearTotals(t *testing.T) {
 	fx := newGearLiftFixture(t)
 	ctx := context.Background()
-	activityID := fx.insertActivity(t, 10000, 1800, 900, 600, ptrFloat64(2000), ptrFloat64(250), ptrFloat64(120))
+	activityID := fx.insertActivity(t, 10000, 1800, 900, 600, new(float64(2000)), new(float64(250)), new(float64(120)))
 
 	if err := fx.db.UpdateGearStatsOwnerVerified(ctx, fx.gearID); err != nil {
 		t.Fatalf("initial UpdateGearStatsOwnerVerified: %v", err)
@@ -275,7 +276,7 @@ func TestRecomputeLiftStats_SkipGearRefreshLeavesGearTotalsUntouched(t *testing.
 func TestRecalculateActivityLifts_RefreshesGearTotalsAfterReset(t *testing.T) {
 	fx := newGearLiftFixture(t)
 	ctx := context.Background()
-	activityID := fx.insertActivity(t, 10000, 1800, 900, 600, ptrFloat64(2000), ptrFloat64(250), ptrFloat64(120))
+	activityID := fx.insertActivity(t, 10000, 1800, 900, 600, new(float64(2000)), new(float64(250)), new(float64(120)))
 
 	if err := fx.db.UpdateGearStatsOwnerVerified(ctx, fx.gearID); err != nil {
 		t.Fatalf("initial UpdateGearStatsOwnerVerified: %v", err)

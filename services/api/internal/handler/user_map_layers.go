@@ -358,7 +358,7 @@ func (h *Handler) BulkSortUserMapLayers(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	var lastErr error
-	for attempt := 0; attempt < 3; attempt++ {
+	for range 3 {
 		// Honor client cancellation: stop retrying if the request context is done.
 		if ctxErr := r.Context().Err(); ctxErr != nil {
 			return

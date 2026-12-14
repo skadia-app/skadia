@@ -189,10 +189,7 @@ func DetectHeuristicWithIndices(rows []StreamPoint, cfg DetectorConfig) []RideWi
 		// separates the two — shuffle stays well under 1.5 m/s, slow-
 		// cable stays at 2.0 m/s+. Clamp lowerBound to start only when
 		// the trimmed region was shuffle (mean speed < 1.5 m/s).
-		lowerBound := prevFinalEnd + 1
-		if lowerBound < 0 {
-			lowerBound = 0
-		}
+		lowerBound := max(prevFinalEnd+1, 0)
 		if start > preTrimStart && lowerBound < start {
 			const trimCableMeanMs = 1.5
 			if trimRegionMeanSpeed(rows, preTrimStart, start) < trimCableMeanMs {
@@ -908,10 +905,7 @@ func movingAverage(xs []float64, w int) []float64 {
 	out := make([]float64, len(xs))
 	half := w / 2
 	for i := range xs {
-		lo := i - half
-		if lo < 0 {
-			lo = 0
-		}
+		lo := max(i-half, 0)
 		hi := i + half
 		if hi >= len(xs) {
 			hi = len(xs) - 1

@@ -23,8 +23,8 @@ func TestMergeStreamFieldsTx_BumpsStreamsRevOnlyWhenWriting(t *testing.T) {
 	base := time.Now().UTC().Truncate(time.Second)
 	insertStreams(t, db, targetID, []model.StreamPoint{{Time: base}, {Time: base.Add(time.Second)}})
 	insertStreams(t, db, sourceID, []model.StreamPoint{
-		{Time: base, HeartRate: fusionPtrI16(140)},
-		{Time: base.Add(time.Second), HeartRate: fusionPtrI16(141)},
+		{Time: base, HeartRate: new(int16(140))},
+		{Time: base.Add(time.Second), HeartRate: new(int16(141))},
 	})
 
 	rev := func() int64 {

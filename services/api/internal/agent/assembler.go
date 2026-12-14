@@ -144,10 +144,7 @@ func collectFewShots(skills []*Skill, maxCount int) []map[string]any {
 		if skill == nil {
 			continue
 		}
-		limit := 2
-		if len(skill.FewShotExamples) < limit {
-			limit = len(skill.FewShotExamples)
-		}
+		limit := min(len(skill.FewShotExamples), 2)
 		out = append(out, skill.FewShotExamples[:limit]...)
 	}
 	if len(out) > maxCount {

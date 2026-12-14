@@ -288,16 +288,14 @@ func TestReverseSegmentConcurrentCallsSerialize_DB(t *testing.T) {
 	// 2 concurrent requests
 	var wg sync.WaitGroup
 	results := make(chan int, 2)
-	for i := 0; i < 2; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+	for range 2 {
+		wg.Go(func() {
 			req := httptest.NewRequest("POST", "/api/v1/segments/"+segmentID+"/reverse", nil)
 			req = req.WithContext(withUserAndAdmin(req.Context(), userID, false))
 			rec := httptest.NewRecorder()
 			r.ServeHTTP(rec, req)
 			results <- rec.Code
-		}()
+		})
 	}
 	wg.Wait()
 	close(results)

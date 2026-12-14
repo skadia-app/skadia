@@ -11,16 +11,16 @@ import (
 func TestRoutingProfileMatchesSuggestionRequest(t *testing.T) {
 	profile := database.RoutingProfile{
 		Name:       "MTB",
-		Predicates: []sport.Predicate{{Sport: "cycling", SubType: strPtr("mountain")}},
+		Predicates: []sport.Predicate{{Sport: "cycling", SubType: new("mountain")}},
 	}
 
 	if routingProfileMatchesSuggestionRequest(profile, RouteSuggestionRequest{SportType: "cycling"}) {
 		t.Fatal("expected broad cycling request not to match exact MTB profile")
 	}
-	if !routingProfileMatchesSuggestionRequest(profile, RouteSuggestionRequest{SportType: "cycling", SubType: strPtr("mountain")}) {
+	if !routingProfileMatchesSuggestionRequest(profile, RouteSuggestionRequest{SportType: "cycling", SubType: new("mountain")}) {
 		t.Fatal("expected cycling/mountain request to match MTB profile")
 	}
-	if routingProfileMatchesSuggestionRequest(profile, RouteSuggestionRequest{SportType: "cycling", SubType: strPtr("road")}) {
+	if routingProfileMatchesSuggestionRequest(profile, RouteSuggestionRequest{SportType: "cycling", SubType: new("road")}) {
 		t.Fatal("expected cycling/road request not to match MTB profile")
 	}
 }
@@ -54,20 +54,20 @@ func TestRoutingProfileMatchesStoredPredicatesAndModifierFilters(t *testing.T) {
 	falseValue := false
 	profile := database.RoutingProfile{
 		Name:            "Stored MTB",
-		Predicates:      []sport.Predicate{{Sport: "cycling", SubType: strPtr("mountain")}},
+		Predicates:      []sport.Predicate{{Sport: "cycling", SubType: new("mountain")}},
 		ModifierFilters: sport.ModifierFilters{IsElectric: &trueValue},
 	}
 
 	if !routingProfileMatchesSuggestionRequest(profile, RouteSuggestionRequest{
 		SportType: "cycling",
-		SubType:   strPtr("mountain"),
+		SubType:   new("mountain"),
 		Modifiers: &sport.ModifierFilters{IsElectric: &trueValue},
 	}) {
 		t.Fatal("expected stored cycling/mountain + electric filter to match")
 	}
 	if routingProfileMatchesSuggestionRequest(profile, RouteSuggestionRequest{
 		SportType: "cycling",
-		SubType:   strPtr("road"),
+		SubType:   new("road"),
 		Modifiers: &sport.ModifierFilters{IsElectric: &trueValue},
 	}) {
 		t.Fatal("expected cycling/road request to reject stored MTB predicate")
@@ -80,7 +80,7 @@ func TestRoutingProfileMatchesStoredPredicatesAndModifierFilters(t *testing.T) {
 	}
 	if routingProfileMatchesSuggestionRequest(profile, RouteSuggestionRequest{
 		SportType: "cycling",
-		SubType:   strPtr("mountain"),
+		SubType:   new("mountain"),
 		Modifiers: &sport.ModifierFilters{IsElectric: &falseValue},
 	}) {
 		t.Fatal("expected nonmatching stored electric filter to reject")
@@ -91,13 +91,13 @@ func TestRoutingProfileMatchesStoredFalseModifierWhenRequestOmitsModifiers(t *te
 	falseValue := false
 	profile := database.RoutingProfile{
 		Name:            "Acoustic MTB",
-		Predicates:      []sport.Predicate{{Sport: "cycling", SubType: strPtr("mountain")}},
+		Predicates:      []sport.Predicate{{Sport: "cycling", SubType: new("mountain")}},
 		ModifierFilters: sport.ModifierFilters{IsElectric: &falseValue},
 	}
 
 	if !routingProfileMatchesSuggestionRequest(profile, RouteSuggestionRequest{
 		SportType: "cycling",
-		SubType:   strPtr("mountain"),
+		SubType:   new("mountain"),
 	}) {
 		t.Fatal("expected absent request modifier to mean false and match is_electric=false")
 	}
@@ -107,10 +107,10 @@ func TestBuiltinProfileMatchesSuggestionRequest(t *testing.T) {
 	if !builtinProfileMatchesSuggestionRequest("trekking", RouteSuggestionRequest{SportType: "cycling"}) {
 		t.Fatal("expected broad cycling route to match trekking")
 	}
-	if builtinProfileMatchesSuggestionRequest("trekking", RouteSuggestionRequest{SportType: "cycling", SubType: strPtr("mountain")}) {
+	if builtinProfileMatchesSuggestionRequest("trekking", RouteSuggestionRequest{SportType: "cycling", SubType: new("mountain")}) {
 		t.Fatal("expected cycling/mountain route not to match trekking")
 	}
-	if !builtinProfileMatchesSuggestionRequest("mtb", RouteSuggestionRequest{SportType: "cycling", SubType: strPtr("mountain")}) {
+	if !builtinProfileMatchesSuggestionRequest("mtb", RouteSuggestionRequest{SportType: "cycling", SubType: new("mountain")}) {
 		t.Fatal("expected cycling/mountain route to match mtb")
 	}
 	if builtinProfileMatchesSuggestionRequest("mtb", RouteSuggestionRequest{SportType: "cycling"}) {

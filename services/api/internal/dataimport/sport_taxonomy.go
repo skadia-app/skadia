@@ -3,6 +3,7 @@ package dataimport
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"strings"
 
 	"github.com/skadia-app/skadia/services/api/internal/gear"
@@ -240,9 +241,7 @@ func modifierFilterMap(value any) (map[string]any, error) {
 	switch v := value.(type) {
 	case map[string]any:
 		out := make(map[string]any, len(v))
-		for key, val := range v {
-			out[key] = val
-		}
+		maps.Copy(out, v)
 		return out, nil
 	case json.RawMessage, []byte, string:
 		raw, _, err := rawMessageFromRowValue(v)

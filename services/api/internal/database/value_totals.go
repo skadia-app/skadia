@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"slices"
 	"strings"
@@ -848,9 +849,7 @@ type totalsPlan struct {
 // and their stored applied values reused. It writes nothing.
 func planActivityTotals(st totalsState, res *valuecheck.Result, policy map[valuecheck.Metric]valuecheck.DevicePolicy, settings totalsSettings) (totalsPlan, error) {
 	decisions := make(map[valuecheck.Metric]*valueDecision, len(st.Decisions))
-	for m, d := range st.Decisions {
-		decisions[m] = d
-	}
+	maps.Copy(decisions, st.Decisions)
 	if ud := st.UserDecision; ud != nil {
 		if err := applyUserDecision(st, res, ud, decisions); err != nil {
 			return totalsPlan{}, err
@@ -1339,9 +1338,7 @@ func cloneParams(p map[string]float64) map[string]float64 {
 		return nil
 	}
 	out := make(map[string]float64, len(p))
-	for k, v := range p {
-		out[k] = v
-	}
+	maps.Copy(out, p)
 	return out
 }
 

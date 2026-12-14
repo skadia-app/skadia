@@ -2,7 +2,8 @@ package gearcompat
 
 import "testing"
 
-func strPtr(v string) *string { return &v }
+//go:fix inline
+func strPtr(v string) *string { return new(v) }
 
 type fakeSchemaView struct{}
 
@@ -16,10 +17,10 @@ func (fakeSchemaView) ComponentTypeAppliesToGear(component, target string) bool 
 
 func TestAllowsPresetComponentOnlyForMatchingGearType(t *testing.T) {
 	schema := fakeSchemaView{}
-	if !CanTransferComponent(Component{TypeKey: "bike.frame", SourceGearTypeKey: "bike", PresetGearTypeKey: strPtr("bike")}, Gear{TypeKey: "bike.mtb.enduro"}, schema) {
+	if !CanTransferComponent(Component{TypeKey: "bike.frame", SourceGearTypeKey: "bike", PresetGearTypeKey: new("bike")}, Gear{TypeKey: "bike.mtb.enduro"}, schema) {
 		t.Fatalf("bike frame should transfer between bikes")
 	}
-	if CanTransferComponent(Component{TypeKey: "bike.frame", SourceGearTypeKey: "bike", PresetGearTypeKey: strPtr("bike")}, Gear{TypeKey: "shoes"}, schema) {
+	if CanTransferComponent(Component{TypeKey: "bike.frame", SourceGearTypeKey: "bike", PresetGearTypeKey: new("bike")}, Gear{TypeKey: "shoes"}, schema) {
 		t.Fatalf("bike frame must not transfer to shoes")
 	}
 }
@@ -29,7 +30,7 @@ func TestLegacyEBikeTargetIsBikeCompatible(t *testing.T) {
 	component := Component{
 		TypeKey:           "bike.frame",
 		SourceGearTypeKey: "bike",
-		PresetGearTypeKey: strPtr("bike"),
+		PresetGearTypeKey: new("bike"),
 	}
 
 	if !CanTransferComponent(component, Gear{TypeKey: "e_bike"}, schema) {
@@ -61,7 +62,7 @@ func (presetSchemaView) GearTypeAppliesToTarget(source, target string) bool {
 		"bike.road":       "bike",
 	}
 	cur := target
-	for i := 0; i < 8; i++ {
+	for range 8 {
 		if cur == source {
 			return true
 		}
@@ -99,7 +100,7 @@ func TestPresetGearTypeKeyOverridesTypeFallback(t *testing.T) {
 	frame := Component{
 		TypeKey:           "bike.frame",
 		SourceGearTypeKey: "bike",
-		PresetGearTypeKey: strPtr("bike.mtb"),
+		PresetGearTypeKey: new("bike.mtb"),
 	}
 	if CanTransferComponent(frame, Gear{TypeKey: "bike.road"}, schema) {
 		t.Errorf("preset-locked mtb frame must not transfer to road bike")

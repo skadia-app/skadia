@@ -13,8 +13,8 @@ func TestBuildTrackSummary_JSONShapeNullFields(t *testing.T) {
 
 	summary, err := buildTrackSummary([]trackSummaryEnrichmentRow{
 		{Category: "forest_pct", Percentage: forestPct, Ranges: []edgetags.CoordRange{{From: 2, To: 5}}},
-		{Category: "surface", Type: "asphalt", Percentage: 75, LengthM: ptrFloat64(1500)},
-		{Category: "highway", Type: "track", Percentage: 25, LengthM: ptrFloat64(500)},
+		{Category: "surface", Type: "asphalt", Percentage: 75, LengthM: new(float64(1500))},
+		{Category: "highway", Type: "track", Percentage: 25, LengthM: new(float64(500))},
 	}, nil, nil)
 	if err != nil {
 		t.Fatalf("buildTrackSummary: %v", err)
@@ -68,9 +68,9 @@ func TestBuildTrackSummary_GroupsScalesAndGeoTags(t *testing.T) {
 		{Category: "vf_scale", Type: "K2", Percentage: 4, Ranges: []edgetags.CoordRange{{From: 8, To: 9}}},
 		{Category: "vf_unknown", Percentage: 2, Ranges: []edgetags.CoordRange{{From: 10, To: 11}}},
 	}, []trackSummaryGeoTagRow{
-		{Category: "summit", Name: "Peak", OSMID: ptrInt64(100), Lat: ptrFloat64(47.1), Lng: ptrFloat64(11.1), EleM: ptrFloat64(2000), DistM: ptrFloat64(18), TrackPos: &trackPos},
-		{Category: "flowing_water", Name: "Creek", OSMID: ptrInt64(200)},
-		{Category: "settlement", Name: "Village", OSMID: ptrInt64(300)},
+		{Category: "summit", Name: "Peak", OSMID: new(int64(100)), Lat: new(47.1), Lng: new(11.1), EleM: new(float64(2000)), DistM: new(float64(18)), TrackPos: &trackPos},
+		{Category: "flowing_water", Name: "Creek", OSMID: new(int64(200))},
+		{Category: "settlement", Name: "Village", OSMID: new(int64(300))},
 	}, nil)
 	if err != nil {
 		t.Fatalf("buildTrackSummary: %v", err)
@@ -105,21 +105,21 @@ func TestBuildTrackSummary_SurfaceAndHighwayRanges(t *testing.T) {
 			Category:   "surface",
 			Type:       "asphalt",
 			Percentage: 60,
-			LengthM:    ptrFloat64(1200),
+			LengthM:    new(float64(1200)),
 			Ranges:     []edgetags.CoordRange{{From: 0, To: 10}, {From: 20, To: 30}},
 		},
 		{
 			Category:   "surface",
 			Type:       "gravel",
 			Percentage: 40,
-			LengthM:    ptrFloat64(800),
+			LengthM:    new(float64(800)),
 			Ranges:     []edgetags.CoordRange{{From: 10, To: 20}},
 		},
 		{
 			Category:   "highway",
 			Type:       "path",
 			Percentage: 75,
-			LengthM:    ptrFloat64(1500),
+			LengthM:    new(float64(1500)),
 			Ranges:     []edgetags.CoordRange{{From: 0, To: 25}},
 		},
 	}, nil, nil)
@@ -165,7 +165,7 @@ func TestBuildTrackSummary_SurfaceAndHighwayRanges(t *testing.T) {
 func TestBuildTrackSummary_SurfaceRangesNullWhenAbsent(t *testing.T) {
 	// Surface rows without ranges → surface_ranges must be null in JSON.
 	summary, err := buildTrackSummary([]trackSummaryEnrichmentRow{
-		{Category: "surface", Type: "asphalt", Percentage: 100, LengthM: ptrFloat64(2000)},
+		{Category: "surface", Type: "asphalt", Percentage: 100, LengthM: new(float64(2000))},
 	}, nil, nil)
 	if err != nil {
 		t.Fatalf("buildTrackSummary: %v", err)
@@ -201,7 +201,7 @@ func TestBuildTrackSummary_GraphSnapUsedFromMeta(t *testing.T) {
 	// path='sql' → graph_snap_used must be false, even if surface rows with ranges exist.
 	pathSQL := "sql"
 	summarySQL, err := buildTrackSummary([]trackSummaryEnrichmentRow{
-		{Category: "surface", Type: "asphalt", Percentage: 100, LengthM: ptrFloat64(1000),
+		{Category: "surface", Type: "asphalt", Percentage: 100, LengthM: new(float64(1000)),
 			Ranges: []edgetags.CoordRange{{From: 0, To: 50}}},
 	}, nil, &pathSQL)
 	if err != nil {
@@ -216,7 +216,7 @@ func TestBuildTrackSummary_GraphSnapUsedFromMeta(t *testing.T) {
 
 	// nil enrichmentPath (not yet enriched) → graph_snap_used must be nil.
 	summaryNil, err := buildTrackSummary([]trackSummaryEnrichmentRow{
-		{Category: "surface", Type: "asphalt", Percentage: 100, LengthM: ptrFloat64(1000),
+		{Category: "surface", Type: "asphalt", Percentage: 100, LengthM: new(float64(1000)),
 			Ranges: []edgetags.CoordRange{{From: 0, To: 50}}},
 	}, nil, nil)
 	if err != nil {
@@ -246,8 +246,11 @@ func TestBuildTrackSummary_ResampleSpacingMPresent(t *testing.T) {
 	}
 }
 
-func ptrFloat64(v float64) *float64 { return &v }
-func ptrInt64(v int64) *int64       { return &v }
+//go:fix inline
+func ptrFloat64(v float64) *float64 { return new(v) }
+
+//go:fix inline
+func ptrInt64(v int64) *int64 { return new(v) }
 
 // TestTrackSummaryCacheControl_RegressionGuard pins the Cache-Control header
 // for the track-summary endpoint.

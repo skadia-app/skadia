@@ -63,7 +63,7 @@ func detectAnswerLanguage(text string) string {
 	for _, word := range words {
 		// Both parts of an elision or contraction count: l'aide,
 		// dell'anno, don't.
-		for _, part := range strings.Split(word, "'") {
+		for part := range strings.SplitSeq(word, "'") {
 			for lang, set := range sets {
 				if set[part] {
 					counts[lang]++

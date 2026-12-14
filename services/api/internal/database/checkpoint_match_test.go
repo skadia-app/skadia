@@ -277,7 +277,7 @@ func TestInsertCheckpointMatchedEffortsTxIsIdempotentWithEvidence(t *testing.T) 
 	PrepareCheckpointSequenceV1EffortMetadata(effort, SegmentMatchActivityContext{})
 	match := model.CheckpointMatchedEffort{Effort: effort, ControlHits: attempt.ControlHits}
 
-	for i := 0; i < 2; i++ {
+	for i := range 2 {
 		tx, err := db.Pool.Begin(ctx)
 		if err != nil {
 			t.Fatalf("begin tx: %v", err)

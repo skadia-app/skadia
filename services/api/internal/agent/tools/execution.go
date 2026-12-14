@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -189,10 +190,8 @@ func (e *ExecutionEnvelope) writeAllowed(ctx context.Context, userID, toolName s
 	if prefs == nil || !prefs.ChatWriteToolsEnabled {
 		return fmt.Errorf("write tools are disabled")
 	}
-	for _, allowed := range prefs.ChatAllowedWriteTools {
-		if allowed == toolName {
-			return nil
-		}
+	if slices.Contains(prefs.ChatAllowedWriteTools, toolName) {
+		return nil
 	}
 	return fmt.Errorf("write tool is not allowed: %s", toolName)
 }

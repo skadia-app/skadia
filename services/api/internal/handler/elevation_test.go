@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"maps"
 	"math"
 	"net/http"
 	"net/http/httptest"
@@ -28,9 +29,7 @@ func makeAtVerticesRequest(coords [][]float64, extraFields map[string]any) []byt
 		"geometry":    json.RawMessage(geomBytes),
 		"at_vertices": true,
 	}
-	for k, v := range extraFields {
-		body[k] = v
-	}
+	maps.Copy(body, extraFields)
 	b, _ := json.Marshal(body)
 	return b
 }

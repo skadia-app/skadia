@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -1233,10 +1234,8 @@ func (db *DB) canReadOverlayRow(ctx context.Context, userID, subjectKind, subjec
 		if accessScopeID == nil {
 			return false, nil
 		}
-		for _, scopeID := range visibleScopes {
-			if scopeID == *accessScopeID {
-				return true, nil
-			}
+		if slices.Contains(visibleScopes, *accessScopeID) {
+			return true, nil
 		}
 		if strings.TrimSpace(userID) == "" {
 			return false, nil

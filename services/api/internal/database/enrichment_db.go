@@ -1399,7 +1399,7 @@ func (db *DB) InsertHeuristicCandidateIfNotRejected(
 		retryBackoff = 10 * time.Millisecond // 10 retries × 10 ms ≈ 100 ms total
 	)
 	var locked bool
-	for attempt := 0; attempt < maxRetries; attempt++ {
+	for range maxRetries {
 		if err := lockConn.QueryRow(ctx, "SELECT pg_try_advisory_lock($1)", lockKey).Scan(&locked); err != nil {
 			return false, fmt.Errorf("insert heuristic candidate: try advisory lock: %w", err)
 		}

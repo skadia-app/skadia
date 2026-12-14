@@ -2,6 +2,7 @@ package agent
 
 import (
 	"fmt"
+	"maps"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -349,9 +350,7 @@ func skipRelationModifiers(tokens []string, index, end int) int {
 
 func cloneStringBoolMap(src map[string]bool) map[string]bool {
 	out := make(map[string]bool, len(src))
-	for k, v := range src {
-		out[k] = v
-	}
+	maps.Copy(out, src)
 	return out
 }
 

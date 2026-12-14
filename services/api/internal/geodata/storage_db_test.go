@@ -13,7 +13,8 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/tasks"
 )
 
-func ptr[T any](v T) *T { return &v }
+//go:fix inline
+func ptr[T any](v T) *T { return new(v) }
 
 // fakeProbe puts every directory on one file system with free bytes.
 func fakeProbe(free int64) tasks.FSProbe {
@@ -36,10 +37,10 @@ func TestStorage_Summary(t *testing.T) {
 	if err := RecordInventory(ctx, tx, inv, OriginAdopted); err != nil {
 		t.Fatal(err)
 	}
-	if err := UpsertSource(ctx, tx, Source{ID: "st-a", PBFURL: "u", State: SourcePresent, SizeBytes: ptr(int64(1000))}); err != nil {
+	if err := UpsertSource(ctx, tx, Source{ID: "st-a", PBFURL: "u", State: SourcePresent, SizeBytes: new(int64(1000))}); err != nil {
 		t.Fatal(err)
 	}
-	if err := UpsertSource(ctx, tx, Source{ID: "st-b", PBFURL: "u", State: SourceKnown, SizeBytes: ptr(int64(9000))}); err != nil {
+	if err := UpsertSource(ctx, tx, Source{ID: "st-b", PBFURL: "u", State: SourceKnown, SizeBytes: new(int64(9000))}); err != nil {
 		t.Fatal(err)
 	}
 	var before int64

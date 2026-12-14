@@ -11,7 +11,7 @@ import (
 func buildDescentStream(n int, speedMs, altStart, altEnd float64) []StreamPoint {
 	now := time.Unix(0, 0).UTC()
 	out := make([]StreamPoint, n)
-	for i := 0; i < n; i++ {
+	for i := range n {
 		t := now.Add(time.Duration(i) * time.Second)
 		frac := float64(i) / float64(n-1)
 		alt := altStart + (altEnd-altStart)*frac
@@ -159,7 +159,7 @@ func TestReclassifyPureDescentRides_AltRateBoundary(t *testing.T) {
 	n := 400
 	now := time.Unix(0, 0).UTC()
 	rows := make([]StreamPoint, n)
-	for i := 0; i < n; i++ {
+	for i := range n {
 		t := now.Add(time.Duration(i) * time.Second)
 		// Altitude: up 30 m then back to start over the stream.
 		halfFrac := float64(i) / float64(n/2)

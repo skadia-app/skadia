@@ -97,7 +97,7 @@ func TestEnsureSystemArtifacts_Idempotent(t *testing.T) {
 	userID := createTestUser(t, pool)
 	db := &database.DB{Pool: pool}
 
-	for i := 0; i < 2; i++ {
+	for i := range 2 {
 		if err := EnsureSystemArtifacts(ctx, db, userID); err != nil {
 			t.Fatalf("EnsureSystemArtifacts call %d: %v", i, err)
 		}
@@ -515,7 +515,7 @@ func TestEnsureSystemArtifactsForAllUsers_AdvisoryLock(t *testing.T) {
 	// While the lock is held, parallel calls must return nil without work.
 	var wg sync.WaitGroup
 	errs := make([]error, 2)
-	for i := 0; i < 2; i++ {
+	for i := range 2 {
 		wg.Add(1)
 		go func(idx int) {
 			defer wg.Done()

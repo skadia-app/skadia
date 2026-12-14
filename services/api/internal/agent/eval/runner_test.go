@@ -429,9 +429,9 @@ func TestWireClientExecutesAnthropicMessagesCase(t *testing.T) {
 	t.Cleanup(server.Close)
 
 	transcript, err := (WireClient{HTTPClient: server.Client()}).RunCase(context.Background(), Candidate{
-		Identity: Identity{BackendType: model.LLMBackendAnthropic, ModelName: "claude-test"},
-		APIBase:  server.URL + "/v1",
-		APIKey:   "sk-ant-eval",
+		BackendType: model.LLMBackendAnthropic, ModelName: "claude-test",
+		APIBase: server.URL + "/v1",
+		APIKey:  "sk-ant-eval",
 	}, Case{
 		ID:       "de",
 		Category: CategoryGermanFactual,
@@ -559,8 +559,8 @@ func TestWireClientFailsOnProviderStreamErrorEvent(t *testing.T) {
 	t.Cleanup(server.Close)
 
 	_, err := (WireClient{}).RunCase(context.Background(), Candidate{
-		Identity: Identity{ModelName: "candidate-model"},
-		APIBase:  server.URL,
+		ModelName: "candidate-model",
+		APIBase:   server.URL,
 	}, Case{
 		ID:       "de",
 		Category: CategoryGermanFactual,
@@ -584,8 +584,8 @@ func TestWireClientSendsVisionFixtureAsImageContent(t *testing.T) {
 	t.Cleanup(server.Close)
 
 	_, err := (WireClient{HTTPClient: server.Client()}).RunCase(context.Background(), Candidate{
-		Identity: Identity{ModelName: "candidate-model"},
-		APIBase:  server.URL,
+		ModelName: "candidate-model",
+		APIBase:   server.URL,
 	}, Case{
 		ID:           "vision",
 		Category:     CategoryVision,
@@ -610,8 +610,8 @@ func TestWireClientRejectsOutOfBoundsToolCallIndex(t *testing.T) {
 	t.Cleanup(server.Close)
 
 	_, err := (WireClient{HTTPClient: server.Client()}).RunCase(context.Background(), Candidate{
-		Identity: Identity{ModelName: "candidate-model"},
-		APIBase:  server.URL,
+		ModelName: "candidate-model",
+		APIBase:   server.URL,
 	}, Case{
 		ID:       "tool",
 		Category: CategoryToolCall,
@@ -728,12 +728,10 @@ func TestWireClientNormalizesStopFinishReasonWithToolCallsWithoutPromotingLength
 
 			client := WireClient{HTTPClient: srv.Client()}
 			transcript, err := client.RunCase(context.Background(), Candidate{
-				Identity: Identity{
-					Role:        model.LLMRoleToolAgent,
-					BackendType: model.LLMBackendOpenAI,
-					ModelName:   "test-model",
-				},
-				APIBase: srv.URL + "/v1",
+				Role:        model.LLMRoleToolAgent,
+				BackendType: model.LLMBackendOpenAI,
+				ModelName:   "test-model",
+				APIBase:     srv.URL + "/v1",
 			}, Case{
 				ID:     "probe",
 				Prompt: "call tool",

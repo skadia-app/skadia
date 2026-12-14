@@ -81,7 +81,7 @@ func TestLiftRecomputeAll_QueuesBulkDerivedRecompute(t *testing.T) {
 	}
 	el := float64(durationS)
 	r := valuecheck.Check(valuecheck.CheckInput{
-		Input:    valuecheck.Input{Points: pts, Start: pts[0].Time, End: pts[len(pts)-1].Time},
+		Points: pts, Start: pts[0].Time, End: pts[len(pts)-1].Time,
 		ElapsedS: &el,
 	})
 	recording := func(mr valuecheck.MetricResult) valuecheck.Candidate {

@@ -1188,14 +1188,12 @@ func writeSplitRequiresRecordedAltitude(w http.ResponseWriter, r *http.Request, 
 		detail = "the activity's elevation comes from the elevation model and no original file with recorded points is stored, so it cannot be split"
 	}
 	body := splitRequiresRecordedAltitudeProblem{
-		ProblemDetail: model.ProblemDetail{
-			Type:     "https://skadia.io/errors/" + splitCodeRequiresRecordedAltitude,
-			Title:    "Split Requires Recorded Elevation",
-			Status:   http.StatusUnprocessableEntity,
-			Detail:   detail,
-			Code:     splitCodeRequiresRecordedAltitude,
-			Instance: r.URL.Path,
-		},
+		Type:                  "https://skadia.io/errors/" + splitCodeRequiresRecordedAltitude,
+		Title:                 "Split Requires Recorded Elevation",
+		Status:                http.StatusUnprocessableEntity,
+		Detail:                detail,
+		Code:                  splitCodeRequiresRecordedAltitude,
+		Instance:              r.URL.Path,
 		ReapplyElevationModel: oneStep,
 	}
 	w.Header().Set("Content-Type", "application/problem+json")

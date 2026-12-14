@@ -2,6 +2,7 @@ package dataimport
 
 import (
 	"context"
+	"maps"
 	"net"
 	"strings"
 	"testing"
@@ -81,9 +82,7 @@ func TestImportUserMapLayerChecksAddresses(t *testing.T) {
 	sourceUserID := uuid.New().String()
 	layer := func(id int, name, kind string, extra map[string]any) map[string]any {
 		row := map[string]any{"id": id, "user_id": sourceUserID, "role": "overlay", "name": name, "source_kind": kind}
-		for k, v := range extra {
-			row[k] = v
-		}
+		maps.Copy(row, extra)
 		return row
 	}
 	rows := []map[string]any{

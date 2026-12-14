@@ -10,7 +10,7 @@ import (
 )
 
 func runtimeResult(data any, outcome, reason string) agent.ToolRuntimeResult {
-	return agent.ToolRuntimeResult{ResultStatus: agent.ResultStatus{Outcome: outcome, ReasonCode: reason}, Result: data, Summary: marshalToolResult(data)}
+	return agent.ToolRuntimeResult{Outcome: outcome, ReasonCode: reason, Result: data, Summary: marshalToolResult(data)}
 }
 
 func interruptedRead(status string) agent.ToolRuntimeResult {

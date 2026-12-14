@@ -450,8 +450,7 @@ func (h *Handler) reimportActivityDeveloperFields(ctx context.Context, c databas
 		return true, nil
 	})
 	if err != nil {
-		var rerr *reimportError
-		if errors.As(err, &rerr) {
+		if rerr, ok := errors.AsType[*reimportError](err); ok {
 			return developerFieldReimportResult{}, rerr
 		}
 		return developerFieldReimportResult{}, transientReimportError(reimportReasonDB, err)

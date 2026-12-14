@@ -164,15 +164,13 @@ func (h *Handler) CancelValueJob(w http.ResponseWriter, r *http.Request) {
 
 func writeValueJobNotRunning(w http.ResponseWriter, r *http.Request, job *database.BackgroundJob) {
 	body := valueJobNotRunningProblem{
-		ProblemDetail: model.ProblemDetail{
-			Type:     "https://skadia.io/errors/" + valueCodeValueJobNotRunning,
-			Title:    "Conflict",
-			Status:   http.StatusConflict,
-			Detail:   "the value check is no longer running",
-			Code:     valueCodeValueJobNotRunning,
-			Instance: r.URL.Path,
-			JobID:    job.ID,
-		},
+		Type:      "https://skadia.io/errors/" + valueCodeValueJobNotRunning,
+		Title:     "Conflict",
+		Status:    http.StatusConflict,
+		Detail:    "the value check is no longer running",
+		Code:      valueCodeValueJobNotRunning,
+		Instance:  r.URL.Path,
+		JobID:     job.ID,
 		JobStatus: job.Status,
 	}
 	w.Header().Set("Content-Type", "application/problem+json")

@@ -111,7 +111,6 @@ func TestRLSOnlySelectPoliciesForGearTables(t *testing.T) {
 	}
 
 	for _, tbl := range tables {
-		tbl := tbl
 		t.Run(tbl, func(t *testing.T) {
 			rows, err := pool.Query(ctx, `
 				SELECT cmd, public.skadia_db_role('skadia_readonly') = ANY(roles)

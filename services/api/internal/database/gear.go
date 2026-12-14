@@ -4882,13 +4882,13 @@ func (db *DB) SwapGearComponent(ctx context.Context, userID, gearID, slotKey str
 	var retiredID *string
 	if oldComponentID != nil && *oldComponentID != "" {
 		// Retire old component at swap date.
-		var retiredAt interface{}
+		var retiredAt any
 		if swapDate != nil && *swapDate != "" {
 			retiredAt = *swapDate
 		} else {
 			retiredAt = "now()"
 		}
-		var swapDateStr interface{} = swapDate
+		var swapDateStr any = swapDate
 		tag, err := tx.Exec(ctx,
 			`UPDATE gear_components
 			 SET is_retired = true, status = 'retired', removed_at = $1
@@ -4923,7 +4923,7 @@ func (db *DB) SwapGearComponent(ctx context.Context, userID, gearID, slotKey str
 
 	// Record swap event.
 	var swapEventID string
-	var swapDateVal interface{}
+	var swapDateVal any
 	if swapDate != nil && *swapDate != "" {
 		swapDateVal = *swapDate
 	} else {

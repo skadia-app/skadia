@@ -204,10 +204,7 @@ func TestRecordingGroupPrimaryRule(t *testing.T) {
 	t.Run("equal everything: lower id wins", func(t *testing.T) {
 		a := insertPrimaryRuleActivity(t, db, userID, primaryRuleActivity{spanS: 3600, richness: 2})
 		b := insertPrimaryRuleActivity(t, db, userID, primaryRuleActivity{spanS: 3600, richness: 2})
-		want := a
-		if b < a {
-			want = b
-		}
+		want := min(b, a)
 		if got := pickPrimary(t, db, []string{a, b}); got != want {
 			t.Fatalf("picked %s, want lower id %s", got, want)
 		}

@@ -98,7 +98,7 @@ func parseCoverageQueryLayers(raw string) ([]string, error) {
 	}
 	seen := map[string]bool{}
 	layers := make([]string, 0)
-	for _, part := range strings.Split(raw, ",") {
+	for part := range strings.SplitSeq(raw, ",") {
 		layer := strings.TrimSpace(part)
 		if layer == "" {
 			continue

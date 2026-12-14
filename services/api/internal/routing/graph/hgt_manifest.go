@@ -55,7 +55,7 @@ func DecodeHGTManifest(buf []byte) (*HGTManifest, error) {
 	}
 
 	cells := make([]HGTCellRef, 0, count)
-	for i := uint64(0); i < count; i++ {
+	for i := range count {
 		nameLen, n2 := binary.Uvarint(buf[pos:])
 		if n2 <= 0 {
 			return nil, fmt.Errorf("hgt manifest: truncated name length at cell %d", i)

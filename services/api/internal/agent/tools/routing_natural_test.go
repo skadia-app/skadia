@@ -473,21 +473,14 @@ func TestSuggestRouteGoalRejectsFixedEndAlongAvoidAndViaFerrata(t *testing.T) {
 }
 
 func containsRoutingTestString(values []string, want string) bool {
-	for _, value := range values {
-		if value == want {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(values, want)
 }
 
 func containsAnyString(raw any, want string) bool {
 	switch values := raw.(type) {
 	case []string:
-		for _, value := range values {
-			if value == want {
-				return true
-			}
+		if slices.Contains(values, want) {
+			return true
 		}
 	case []any:
 		for _, value := range values {

@@ -2,7 +2,7 @@ package pmtiles
 
 import (
 	"reflect"
-	"sort"
+	"slices"
 	"testing"
 )
 
@@ -31,7 +31,7 @@ func isError(t *testing.T, err error) {
 // fakeArchive writes a synthetic archive: distinct tile bytes in tile id
 // order (one entry per tile, run length 1), a root directory or, with
 // leafSize > 0, a root of leaf pointers over leaves of leafSize entries.
-func fakeArchive(t *testing.T, header HeaderV3, metadata map[string]interface{}, tiles map[Zxy][]byte, leafSize int, internalCompression Compression) []byte {
+func fakeArchive(t *testing.T, header HeaderV3, metadata map[string]any, tiles map[Zxy][]byte, leafSize int, internalCompression Compression) []byte {
 	t.Helper()
 	byTileID := make(map[uint64][]byte)
 	ids := make([]uint64, 0, len(tiles))
@@ -41,7 +41,7 @@ func fakeArchive(t *testing.T, header HeaderV3, metadata map[string]interface{},
 		byTileID[id] = b
 		ids = append(ids, id)
 	}
-	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
+	slices.Sort(ids)
 
 	var entries []EntryV3
 	var tileData []byte

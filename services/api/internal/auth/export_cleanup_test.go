@@ -182,8 +182,7 @@ func TestUnpublishedExportCleanupKeepsReservationWhenPrefixDeleteFails(t *testin
 func TestStartupSweepDoesNotAbortUnscopedIncompleteMultipartUploads(t *testing.T) {
 	var calls int32
 	h := &Handler{ArtifactStore: abortRecordingStore{calls: &calls}}
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := t.Context()
 
 	if err := h.RunGDPRArtifactMaintenance(ctx); err != nil {
 		t.Fatalf("RunGDPRArtifactMaintenance: %v", err)

@@ -102,7 +102,7 @@ func TestAgentRateLimitConcurrentAcrossReplicas(t *testing.T) {
 	var allowed atomic.Int32
 	var wg sync.WaitGroup
 	wg.Add(totalCalls)
-	for i := 0; i < totalCalls; i++ {
+	for i := range totalCalls {
 		target := replicaA
 		if i%2 == 1 {
 			target = replicaB

@@ -9,6 +9,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -70,16 +71,16 @@ func tracePts(rows []lifts.StreamPoint, cfg lifts.DetectorConfig, tStart, tEnd t
 	for i, r := range rides {
 		// Find end-position by locating the row at EndedAt time.
 		var endLat, endLng, endAlt float64
-		for k := len(rows) - 1; k >= 0; k-- {
-			if !rows[k].Time.After(r.EndedAt) {
-				if rows[k].Lat != nil {
-					endLat = *rows[k].Lat
+		for _, row := range slices.Backward(rows) {
+			if !row.Time.After(r.EndedAt) {
+				if row.Lat != nil {
+					endLat = *row.Lat
 				}
-				if rows[k].Lng != nil {
-					endLng = *rows[k].Lng
+				if row.Lng != nil {
+					endLng = *row.Lng
 				}
-				if rows[k].AltitudeM != nil {
-					endAlt = *rows[k].AltitudeM
+				if row.AltitudeM != nil {
+					endAlt = *row.AltitudeM
 				}
 				break
 			}

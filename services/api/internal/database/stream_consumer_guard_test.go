@@ -5,6 +5,7 @@ import (
 	"go/parser"
 	"go/token"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -592,9 +593,7 @@ func TestEveryActivityStreamsConsumerIsClassified(t *testing.T) {
 	if len(py) == 0 {
 		t.Fatal("scanner found no Python stream consumers; update the scanner")
 	}
-	for k, v := range py {
-		sites[k] = v
-	}
+	maps.Copy(sites, py)
 
 	var problems []string
 	for key, pos := range sites {

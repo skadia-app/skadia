@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -280,12 +281,7 @@ func brouterPreviewProfileToBadRouter(profile string) (string, error) {
 }
 
 func isValidBadRouterProfile(profile string) bool {
-	for _, valid := range routing.ValidProfileNames {
-		if profile == valid {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(routing.ValidProfileNames, profile)
 }
 
 func defaultRoutingProfilePredicates(baseProfile string) []sport.Predicate {

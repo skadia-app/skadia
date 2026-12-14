@@ -191,7 +191,7 @@ func TestMergeLatestWithOsmium(t *testing.T) {
 		t.Fatal(err)
 	}
 	var ways []string
-	for _, l := range strings.Split(string(got), "\n") {
+	for l := range strings.SplitSeq(string(got), "\n") {
 		if strings.HasPrefix(l, "w10 ") {
 			ways = append(ways, l)
 		}

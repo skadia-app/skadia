@@ -112,7 +112,8 @@ func (f *suggestionFixture) boxZone(user string, w, s, e, n float64) {
 	}
 }
 
-func strPtr(s string) *string { return &s }
+//go:fix inline
+func strPtr(s string) *string { return new(s) }
 
 // The owners' privacy settings hold for every user, the asking admin
 // included: an activity excluded from the heatmap or the stats and a start
@@ -282,7 +283,7 @@ func TestSuggestions_CountsThresholdAndPrivacy(t *testing.T) {
 	}
 	want := []Suggestion{
 		{RegionID: "z", OwnActivities: 2, OtherUsers: 0,
-			OwnBBox: &BBox{MinLon: -143.8, MinLat: -39.8, MaxLon: -142.4, MaxLat: -38.4}, AreaID: strPtr("z")},
+			OwnBBox: &BBox{MinLon: -143.8, MinLat: -39.8, MaxLon: -142.4, MaxLat: -38.4}, AreaID: new("z")},
 		{RegionID: "v", OwnActivities: 1, OtherUsers: 0,
 			OwnBBox: &BBox{MinLon: -149.05, MinLat: -35.05, MaxLon: -149.05, MaxLat: -35.05}},
 		{RegionID: "w2", OwnActivities: 1, OtherUsers: 0,
@@ -400,8 +401,8 @@ func findSuggestion(list []Suggestion, regionID string) *Suggestion {
 func TestSuggestion_ShapeCarriesNoForeignCoordinates(t *testing.T) {
 	var names []string
 	typ := reflect.TypeFor[Suggestion]()
-	for i := range typ.NumField() {
-		names = append(names, typ.Field(i).Name+" "+typ.Field(i).Type.String())
+	for field := range typ.Fields() {
+		names = append(names, field.Name+" "+field.Type.String())
 	}
 	want := []string{"RegionID string", "OwnActivities int", "OtherUsers int", "OwnBBox *geodata.BBox", "AreaID *string"}
 	if !slices.Equal(names, want) {

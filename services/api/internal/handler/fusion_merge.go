@@ -2015,9 +2015,9 @@ func applyFusionSportSelection(ctx context.Context, q database.Querier, db *data
 		if err := db.SetRecordingGroupSportTypeTx(ctx, tx, *groupID, database.RecordingGroupSportTuple{
 			SportType:  tuple.SportType,
 			SubType:    subTypePtr,
-			IsElectric: ptrBool(isElectric),
-			IsIndoor:   ptrBool(isIndoor),
-			IsVirtual:  ptrBool(isVirtual),
+			IsElectric: new(isElectric),
+			IsIndoor:   new(isIndoor),
+			IsVirtual:  new(isVirtual),
 		}); err != nil {
 			return err
 		}
@@ -2035,8 +2035,9 @@ func boolFromSelection(preferred, fallback *bool, defaultValue bool) bool {
 	return defaultValue
 }
 
+//go:fix inline
 func ptrBool(v bool) *bool {
-	return &v
+	return new(v)
 }
 
 func derefString(v *string) string {

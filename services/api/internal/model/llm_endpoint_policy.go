@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -430,24 +431,14 @@ func isLoopbackLLMIP(addr netip.Addr) bool {
 	if prefixLoopbackV4.Contains(addr) || prefixLoopbackV6.Contains(addr) {
 		return true
 	}
-	for _, emb := range extractEmbeddedIPv4(addr) {
-		if prefixLoopbackV4.Contains(emb) {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(extractEmbeddedIPv4(addr), prefixLoopbackV4.Contains)
 }
 
 func isLinkLocalLLMIP(addr netip.Addr) bool {
 	if prefixLinkLocalV4.Contains(addr) || prefixLinkLocalV6.Contains(addr) {
 		return true
 	}
-	for _, emb := range extractEmbeddedIPv4(addr) {
-		if prefixLinkLocalV4.Contains(emb) {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(extractEmbeddedIPv4(addr), prefixLinkLocalV4.Contains)
 }
 
 // IsHardBlockedLLMIP returns true for addresses that must never be reached by

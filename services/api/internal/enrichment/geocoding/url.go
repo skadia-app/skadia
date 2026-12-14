@@ -2,6 +2,7 @@ package geocoding
 
 import (
 	"fmt"
+	"maps"
 	"net/url"
 )
 
@@ -32,10 +33,8 @@ func buildProviderURL(base string, extra url.Values) (string, error) {
 		return "", fmt.Errorf("parse base %q: %w", base, err)
 	}
 	q := u.Query()
-	for k, vs := range extra {
-		// extra always sets single values in this package; replace wins.
-		q[k] = vs
-	}
+	// extra always sets single values in this package; replace wins.
+	maps.Copy(q, extra)
 	u.RawQuery = q.Encode()
 	return u.String(), nil
 }

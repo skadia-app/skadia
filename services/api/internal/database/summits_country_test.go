@@ -55,8 +55,8 @@ func newSummitCountryFixture(t *testing.T) summitCountryFixture {
 		code  *string
 		wkt   string
 	}{
-		{990000101, "Testland XA", strPtr("xa"), summitTestXA},
-		{shapeXB, "Testland XB", strPtr("XB"), summitTestXB},
+		{990000101, "Testland XA", new("xa"), summitTestXA},
+		{shapeXB, "Testland XB", new("XB"), summitTestXB},
 		{990000102, "Testland U", nil, summitTestU},
 	} {
 		if _, err := tx.Exec(ctx, `

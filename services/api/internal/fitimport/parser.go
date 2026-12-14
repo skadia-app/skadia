@@ -7,6 +7,7 @@ import (
 	"io"
 	"log/slog"
 	"math"
+	"slices"
 	"strings"
 	"time"
 
@@ -1433,8 +1434,8 @@ func buildActivityData(fit *proto.FIT, filename string) (*model.ActivityData, er
 	data.SuuntoVO2max, data.SuuntoPeakEPOC, data.SuuntoRecoveryTimeH = extractSuuntoSessionDevFields(session, fieldDescs)
 	if len(data.Streams) > 0 && (data.SuuntoVO2max == nil || data.SuuntoPeakEPOC == nil || data.SuuntoRecoveryTimeH == nil) {
 		recoveryUnit := findDevFieldUnits(fieldDescs, "recovery_time")
-		for i := len(data.Streams) - 1; i >= 0; i-- {
-			df := data.Streams[i].DeveloperFields
+		for _, v := range slices.Backward(data.Streams) {
+			df := v.DeveloperFields
 			if df == nil {
 				continue
 			}

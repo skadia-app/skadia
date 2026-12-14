@@ -717,8 +717,8 @@ func (h *Handler) acquireActivityPostProcessLocksSorted(ctx context.Context, ids
 
 	unlocks := make([]func(), 0, len(unique))
 	releaseAll := func() {
-		for i := len(unlocks) - 1; i >= 0; i-- {
-			unlocks[i]()
+		for _, unlock := range slices.Backward(unlocks) {
+			unlock()
 		}
 	}
 	for _, id := range unique {

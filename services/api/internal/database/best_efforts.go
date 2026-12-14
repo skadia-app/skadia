@@ -762,20 +762,18 @@ func (db *DB) GetBestEffortsForActivityRec(ctx context.Context, activityID, user
 	out := make([]bestefforts.BestEffortRankedRecord, len(ranked))
 	for i, r := range ranked {
 		out[i] = bestefforts.BestEffortRankedRecord{
-			BestEffortRecord: bestefforts.BestEffortRecord{
-				ID:             r.ID,
-				UserID:         r.UserID,
-				ActivityID:     r.ActivityID,
-				Category:       r.Category,
-				SportGroup:     r.SportGroup,
-				ElapsedTimeS:   r.ElapsedTimeS,
-				ValueNumeric:   r.ValueNumeric,
-				AchievedAt:     r.AchievedAt,
-				StreamStartIdx: r.StreamStartIdx,
-				StreamEndIdx:   r.StreamEndIdx,
-				Suspicious:     r.Suspicious,
-			},
-			Rank: r.Rank,
+			ID:             r.ID,
+			UserID:         r.UserID,
+			ActivityID:     r.ActivityID,
+			Category:       r.Category,
+			SportGroup:     r.SportGroup,
+			ElapsedTimeS:   r.ElapsedTimeS,
+			ValueNumeric:   r.ValueNumeric,
+			AchievedAt:     r.AchievedAt,
+			StreamStartIdx: r.StreamStartIdx,
+			StreamEndIdx:   r.StreamEndIdx,
+			Suspicious:     r.Suspicious,
+			Rank:           r.Rank,
 		}
 	}
 	return out, nil

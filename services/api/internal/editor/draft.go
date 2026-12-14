@@ -2,6 +2,7 @@ package editor
 
 import (
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/skadia-app/skadia/services/api/internal/model"
@@ -82,9 +83,9 @@ func snapStart(t time.Time, points []model.StreamPoint) *time.Time {
 
 func snapEnd(t time.Time, points []model.StreamPoint) *time.Time {
 	limit := t.Truncate(time.Millisecond).Add(time.Millisecond)
-	for i := len(points) - 1; i >= 0; i-- {
-		if points[i].Time.Before(limit) {
-			v := points[i].Time
+	for _, point := range slices.Backward(points) {
+		if point.Time.Before(limit) {
+			v := point.Time
 			return &v
 		}
 	}

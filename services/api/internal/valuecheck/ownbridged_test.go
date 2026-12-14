@@ -2,6 +2,7 @@ package valuecheck
 
 import (
 	"math"
+	"slices"
 	"testing"
 )
 
@@ -129,12 +130,7 @@ func TestCheckFrozenIgnoresBridges(t *testing.T) {
 }
 
 func hasReason(q Quality, r Reason) bool {
-	for _, x := range q.Reasons {
-		if x == r {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(q.Reasons, r)
 }
 
 // The lift share of a straight line across a gap is reported apart, so the

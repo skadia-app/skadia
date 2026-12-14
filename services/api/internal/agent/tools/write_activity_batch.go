@@ -53,7 +53,7 @@ var bulkTagActivitiesInputSchema = json.RawMessage(`{
 type bulkTagActivitiesArgs struct {
 	TagName             string                    `json:"tag_name"`
 	Mode                string                    `json:"mode"`
-	Selection           activitySelectionCriteria `json:"selection,omitempty"`
+	Selection           activitySelectionCriteria `json:"selection"`
 	Prepared            bool                      `json:"prepared,omitempty"`
 	PreparedTagID       string                    `json:"prepared_tag_id,omitempty"`
 	PreparedActivityIDs []string                  `json:"prepared_activity_ids,omitempty"`

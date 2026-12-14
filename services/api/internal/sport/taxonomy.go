@@ -720,9 +720,7 @@ func ModifierDefaultsForTuple(sportType, subType string) ModifierDefaults {
 
 func mergeModifierDefaults(parent, child ModifierDefaults) ModifierDefaults {
 	merged := cloneModifierDefaults(parent)
-	for key, value := range child {
-		merged[key] = value
-	}
+	maps.Copy(merged, child)
 	return merged
 }
 
@@ -731,9 +729,7 @@ func cloneModifierDefaults(defaults ModifierDefaults) ModifierDefaults {
 		return ModifierDefaults{}
 	}
 	cloned := make(ModifierDefaults, len(defaults))
-	for key, value := range defaults {
-		cloned[key] = value
-	}
+	maps.Copy(cloned, defaults)
 	return cloned
 }
 
@@ -968,10 +964,12 @@ func subTypeLabelCanStandAlone(d SportDef) bool {
 	}
 }
 
+//go:fix inline
 func ptrFloat64(v float64) *float64 {
-	return &v
+	return new(v)
 }
 
+//go:fix inline
 func ptrBool(v bool) *bool {
-	return &v
+	return new(v)
 }

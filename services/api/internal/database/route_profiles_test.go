@@ -192,7 +192,7 @@ func createRouteProfileTestSnapshot(t *testing.T, db *DB, userID string, enrichm
 		},
 		Segments:       segments,
 		Enrichment:     enrichment,
-		TotalDistanceM: routeProfilePtrFloat64(400),
+		TotalDistanceM: new(float64(400)),
 	}
 	routeID, err := db.CreateRoute(context.Background(), route)
 	if err != nil {
@@ -237,6 +237,7 @@ type routeProfileTestRange struct {
 	To   int `json:"to"`
 }
 
+//go:fix inline
 func routeProfilePtrFloat64(v float64) *float64 {
-	return &v
+	return new(v)
 }

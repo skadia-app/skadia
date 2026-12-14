@@ -61,7 +61,7 @@ func backfillSeedActivities(t *testing.T, ctx context.Context, pool *pgxpool.Poo
 	insertAct := `INSERT INTO activities (id, user_id, sport_type, title, started_at, file_hash, visibility, enrichment_status)
 	              VALUES ($1, $2, 'running', $3, $4, $5, 'private', 'complete')`
 	ids := make([]string, n)
-	for i := 0; i < n; i++ {
+	for i := range n {
 		ids[i] = uuid.New().String()
 		now := time.Now().UTC().Add(time.Duration(i) * time.Second)
 		if _, err := pool.Exec(ctx, insertAct,

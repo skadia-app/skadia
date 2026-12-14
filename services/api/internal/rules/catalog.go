@@ -92,7 +92,7 @@ func buildActions() []ActionDefinition {
 func buildFields() []FieldDefinition {
 	var fields []FieldDefinition
 	add := func(category, kind, unit, source, names string) {
-		for _, name := range strings.Fields(names) {
+		for name := range strings.FieldsSeq(names) {
 			f := FieldDefinition{Field: name, Label: name, Category: category, InputType: kind, Unit: unit, Source: source, Inputs: []string{name}, Options: []string{}, Triggers: activityTriggers}
 			switch source {
 			case "geo", "summits", "borders", "surfaces", "ascents", "stops", "intervals", "lift", "weather", "segments", "laps", "load":

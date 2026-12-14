@@ -69,7 +69,7 @@ func computeZScores(metrics []CandidateMetrics) (zs [][]float64, active []bool) 
 			continue
 		}
 		active[d] = true
-		for i := 0; i < n; i++ {
+		for i := range n {
 			zs[i][d] = (values[i] - mean) / std
 		}
 	}

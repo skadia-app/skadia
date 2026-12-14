@@ -43,7 +43,7 @@ func TestGINIndexUsedForApplicableSportPredicatesFilter(t *testing.T) {
 	// Insert 1000 gear rows with varied predicates so the planner has enough
 	// rows to consider an index scan.
 	sportTypes := []string{"cycling", "running", "swimming", "hiking", "skiing"}
-	for i := 0; i < 1000; i++ {
+	for i := range 1000 {
 		sport := sportTypes[i%len(sportTypes)]
 		var predicates string
 		if i%3 == 0 {

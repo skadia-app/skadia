@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"maps"
 	"slices"
 	"sort"
 	"strings"
@@ -430,9 +431,7 @@ func (e *Engine) prepareRow(
 	clearedRefsOut *[]string,
 ) map[string]any {
 	out := make(map[string]any, len(row))
-	for k, v := range row {
-		out[k] = v
-	}
+	maps.Copy(out, row)
 
 	// 1. User column.
 	if userCol := getUserCol(spec); userCol != "" {
@@ -1274,12 +1273,7 @@ func marshalGeoJSON(val any) ([]byte, error) {
 
 // isDeferred reports whether col appears in spec.Deferred.
 func isDeferred(spec tableSpec, col string) bool {
-	for _, d := range spec.Deferred {
-		if d == col {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(spec.Deferred, col)
 }
 
 // isHealthTable reports whether name belongs to the health_ table family.

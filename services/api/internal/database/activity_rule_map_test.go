@@ -473,10 +473,7 @@ func TestGetActivityAsMapSmokeAgainstLiveData(t *testing.T) {
 	}
 	if len(failures) > 0 {
 		msg := fmt.Sprintf("GetActivityAsMap failed for %d/%d activities", len(failures), len(ids))
-		shown := len(failures)
-		if shown > 10 {
-			shown = 10
-		}
+		shown := min(len(failures), 10)
 		for _, f := range failures[:shown] {
 			msg += fmt.Sprintf("\n  %s: %v", f.id, f.err)
 		}

@@ -36,7 +36,7 @@ func (r *resultRuntime) Execute(_ context.Context, req ToolRuntimeRequest, _ SSE
 	if i < len(r.replies) {
 		return r.replies[i], nil
 	}
-	return ToolRuntimeResult{ResultStatus: ResultStatus{Outcome: OutcomeSucceeded}, Summary: `{"components":[],"count":0}`}, nil
+	return ToolRuntimeResult{Outcome: OutcomeSucceeded, Summary: `{"components":[],"count":0}`}, nil
 }
 
 func resultAgent(runtime *resultRuntime, stream ChatStreamFunc) *Agent {
@@ -59,12 +59,12 @@ func TestReadGateUsesCurrentEvidence(t *testing.T) {
 		{"invalid SQL count", "run_sql", `{"sql":"SELECT id FROM gear"}`, ToolRuntimeResult{ResultStatus: success, Summary: `{"rows":[],"count":0,"visible_count":"zero","has_more":false}`}, "failed"},
 		{"plain SQL", "run_sql", `{"sql":"SELECT id FROM gear"}`, ToolRuntimeResult{ResultStatus: success, Summary: "map[rows:NaN]"}, "failed"},
 		{"route preview", "plan_route", "{}", ToolRuntimeResult{ResultStatus: success, Summary: `{"route":"preview"}`}, "failed"},
-		{"disabled documents", "search_documents", "{}", ToolRuntimeResult{ResultStatus: ResultStatus{Outcome: OutcomeBlocked}, Summary: `{"documents":[]}`}, "failed"},
+		{"disabled documents", "search_documents", "{}", ToolRuntimeResult{Outcome: OutcomeBlocked, Summary: `{"documents":[]}`}, "failed"},
 		{"empty documents", "search_documents", "{}", ToolRuntimeResult{ResultStatus: success, Summary: `{"documents":[]}`}, "mixed"},
 		{"preview", "preview_activity_selection", "{}", ToolRuntimeResult{ResultStatus: success, Summary: "preview"}, "failed"},
 		{"write", "retire_gear", "{}", ToolRuntimeResult{ResultStatus: success, Summary: "done"}, "failed"},
-		{"prior action", "retire_gear", "{}", ToolRuntimeResult{ResultStatus: ResultStatus{Outcome: OutcomeSucceeded, Source: SourcePriorAction}, Summary: "done"}, "failed"},
-		{"declined", "query_weather_at_point_time", "{}", ToolRuntimeResult{ResultStatus: ResultStatus{Outcome: OutcomeDeclined}, Summary: "refused"}, "failed"},
+		{"prior action", "retire_gear", "{}", ToolRuntimeResult{Outcome: OutcomeSucceeded, Source: SourcePriorAction, Summary: "done"}, "failed"},
+		{"declined", "query_weather_at_point_time", "{}", ToolRuntimeResult{Outcome: OutcomeDeclined, Summary: "refused"}, "failed"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			rt := &resultRuntime{failures: []error{sqlField}, replies: []ToolRuntimeResult{{}, tc.second}}

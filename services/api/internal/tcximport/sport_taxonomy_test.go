@@ -51,9 +51,9 @@ func TestMapTCXSportCoversAllConfiguredAliases(t *testing.T) {
 		{"roadcycling", "cycling", "road", nil},
 		{"mountainbikeride", "cycling", "mountain", nil},
 		{"mountain_biking", "cycling", "mountain", nil},
-		{"ebikeride", "cycling", "", boolPtr(true)},
-		{"e_bike_ride", "cycling", "", boolPtr(true)},
-		{"ebike", "cycling", "", boolPtr(true)},
+		{"ebikeride", "cycling", "", new(true)},
+		{"e_bike_ride", "cycling", "", new(true)},
+		{"ebike", "cycling", "", new(true)},
 		{"gravelride", "cycling", "gravel_cycling", nil},
 		{"gravel_ride", "cycling", "gravel_cycling", nil},
 		{"hiking", "hiking", "", nil},
@@ -74,8 +74,8 @@ func TestMapTCXSportCoversAllConfiguredAliases(t *testing.T) {
 		{"other", "generic", "", nil},
 	}
 	wantIndoorByInput := map[string]*bool{
-		"strength_training": boolPtr(true),
-		"strength":          boolPtr(true),
+		"strength_training": new(true),
+		"strength":          new(true),
 	}
 
 	for _, tt := range tests {
@@ -134,8 +134,9 @@ func minimalTCX(sport string) string {
 </TrainingCenterDatabase>`
 }
 
+//go:fix inline
 func boolPtr(v bool) *bool {
-	return &v
+	return new(v)
 }
 
 func assertBoolPatch(t *testing.T, name string, got *bool, want *bool) {

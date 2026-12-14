@@ -44,7 +44,6 @@ var requiredStreams = []natsgo.StreamConfig{
 
 func ensureRequiredStreams(js streamManager) {
 	for _, cfg := range requiredStreams {
-		cfg := cfg
 		if _, err := js.StreamInfo(cfg.Name); err == nil {
 			continue
 		}

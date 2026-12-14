@@ -60,13 +60,12 @@ func (h *Handler) GetActivityEdits(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	resp := editDraftResponse{EditSidecar: editor.EditSidecar{
+	resp := editDraftResponse{
 		Version:    1,
 		ActivityID: activityID,
 		CreatedAt:  time.Now(),
 		UpdatedAt:  time.Now(),
-		Edits:      []editor.Edit{},
-	}}
+		Edits:      []editor.Edit{}}
 	if rawData != nil {
 		if err := json.Unmarshal(rawData, &resp.EditSidecar); err != nil {
 			slog.Error("editor: unmarshal sidecar failed", "id", activityID, "error", err)

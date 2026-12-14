@@ -89,7 +89,7 @@ func seedFusionFixture(b *testing.B, ctx context.Context, pool *pgxpool.Pool, n 
 	              VALUES ($1, $2, 'running', $3, $4, $5, 'private', 'complete')`
 
 	ids := make([]string, n)
-	for i := 0; i < n; i++ {
+	for i := range n {
 		ids[i] = uuid.New().String()
 	}
 
@@ -123,7 +123,7 @@ func seedFusionFixture(b *testing.B, ctx context.Context, pool *pgxpool.Pool, n 
 	insertMembership := `INSERT INTO activity_fusion_memberships
 	                     (merged_id, source_id, field_key, user_id)
 	                     VALUES ($1, $2, 'gps', $3)`
-	for i := 0; i < numSources; i++ {
+	for i := range numSources {
 		srcID := ids[i]
 		mrgedID := ids[n-numSources+i]
 		if _, err := pool.Exec(ctx, insertMembership, mrgedID, srcID, userID); err != nil {

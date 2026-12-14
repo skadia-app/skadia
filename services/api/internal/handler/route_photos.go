@@ -96,8 +96,7 @@ func (h *Handler) UploadRoutePhoto(w http.ResponseWriter, r *http.Request) {
 
 	releaseLimit, limitErr := h.enforceRoutePhotoLimit(r.Context(), userID, routeID)
 	if limitErr != nil {
-		var routeLimit *routePhotoLimitError
-		if errors.As(limitErr, &routeLimit) {
+		if _, ok := errors.AsType[*routePhotoLimitError](limitErr); ok {
 			tracker.Skipped(r.Context(), "limit_reached", nil)
 		} else {
 			tracker.Error(r.Context(), limitErr)

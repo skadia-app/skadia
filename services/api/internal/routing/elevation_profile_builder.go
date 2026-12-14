@@ -48,7 +48,7 @@ func buildElevationProfile(
 			if i == 0 {
 				profile = append(profile, ElevationPoint{
 					DistM: distAccum,
-					EleM:  PtrEle(float64(elevs[0]) / 10.0),
+					EleM:  new(float64(elevs[0]) / 10.0),
 				})
 			}
 			distAccum += edgeDistM
@@ -70,7 +70,7 @@ func buildElevationProfile(
 		if i == 0 {
 			profile = append(profile, ElevationPoint{
 				DistM: distAccum,
-				EleM:  PtrEle(float64(elevs[0]) / 10.0),
+				EleM:  new(float64(elevs[0]) / 10.0),
 			})
 		}
 		// All subsequent points: emit. Distance ALWAYS accumulates including
@@ -80,7 +80,7 @@ func buildElevationProfile(
 			distAccum += float64(segDists[k-1]) / 100.0
 			profile = append(profile, ElevationPoint{
 				DistM: distAccum,
-				EleM:  PtrEle(float64(elevs[k]) / 10.0),
+				EleM:  new(float64(elevs[k]) / 10.0),
 			})
 		}
 		edgeEndDistM[i] = distAccum

@@ -26,8 +26,9 @@ func readMigration000349PredicateValidationSQL(t *testing.T) (upSQL, downSQL str
 	return string(upBytes), string(downBytes)
 }
 
+//go:fix inline
 func strPtr000349(v string) *string {
-	return &v
+	return new(v)
 }
 
 func generatedPredicateValidatorBlock(t *testing.T, sql string) string {
@@ -503,13 +504,13 @@ func TestMigration000349PredicateValidatorMatchesGoValidation(t *testing.T) {
 		preds []sport.Predicate
 	}{
 		{name: "empty predicate array", preds: []sport.Predicate{}},
-		{name: "cycling mountain", preds: []sport.Predicate{{Sport: "cycling", SubType: strPtr000349("mountain")}}},
+		{name: "cycling mountain", preds: []sport.Predicate{{Sport: "cycling", SubType: new("mountain")}}},
 		{name: "cycling parent exactly", preds: []sport.Predicate{{Sport: "cycling", SubType: &empty}}},
-		{name: "canonical non selectable subtype is valid storage", preds: []sport.Predicate{{Sport: "transition", SubType: strPtr000349("bike_to_run_transition")}}},
-		{name: "wheelchair walk speed", preds: []sport.Predicate{{Sport: "wheelchair_push", SubType: strPtr000349("walk_speed")}}},
-		{name: "racket badminton", preds: []sport.Predicate{{Sport: "racket", SubType: strPtr000349("badminton")}}},
+		{name: "canonical non selectable subtype is valid storage", preds: []sport.Predicate{{Sport: "transition", SubType: new("bike_to_run_transition")}}},
+		{name: "wheelchair walk speed", preds: []sport.Predicate{{Sport: "wheelchair_push", SubType: new("walk_speed")}}},
+		{name: "racket badminton", preds: []sport.Predicate{{Sport: "racket", SubType: new("badminton")}}},
 		{name: "unknown sport", preds: []sport.Predicate{{Sport: "not_a_sport"}}},
-		{name: "unknown subtype", preds: []sport.Predicate{{Sport: "cycling", SubType: strPtr000349("does_not_exist")}}},
+		{name: "unknown subtype", preds: []sport.Predicate{{Sport: "cycling", SubType: new("does_not_exist")}}},
 		{name: "legacy alias rejected", preds: []sport.Predicate{{Sport: "mountain_biking"}}},
 	}
 	for _, tc := range cases {

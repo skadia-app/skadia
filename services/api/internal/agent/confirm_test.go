@@ -13,8 +13,7 @@ import (
 )
 
 func TestConfirmationManagerRegisterResolve(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := t.Context()
 	manager := NewConfirmationManager(time.Minute)
 	defer manager.Close()
 
@@ -41,8 +40,7 @@ func TestConfirmationManagerRegisterResolve(t *testing.T) {
 }
 
 func TestConfirmationManagerDuplicateRegister(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := t.Context()
 	manager := NewConfirmationManager(time.Minute)
 	defer manager.Close()
 	p := &PendingConfirm{SessionID: "session-1", ToolCallID: "call-1"}
@@ -55,8 +53,7 @@ func TestConfirmationManagerDuplicateRegister(t *testing.T) {
 }
 
 func TestConfirmationManagerTimeout(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := t.Context()
 	manager := NewConfirmationManager(20 * time.Millisecond)
 	defer manager.Close()
 	ch, err := manager.Register(ctx, &PendingConfirm{SessionID: "session-1", ToolCallID: "call-1"})
@@ -74,8 +71,7 @@ func TestConfirmationManagerTimeout(t *testing.T) {
 }
 
 func TestConfirmationManagerConsumeResolvedAction(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := t.Context()
 	manager := NewConfirmationManager(time.Minute)
 	defer manager.Close()
 	ch, err := manager.Register(ctx, &PendingConfirm{
@@ -102,8 +98,7 @@ func TestConfirmationManagerConsumeResolvedAction(t *testing.T) {
 }
 
 func TestConfirmationManagerPrunesExpiredResolvedActions(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := t.Context()
 	manager := NewConfirmationManager(20 * time.Millisecond)
 	defer manager.Close()
 	if _, err := manager.Register(ctx, &PendingConfirm{
@@ -138,8 +133,7 @@ func TestConfirmationManagerSurvivesFirstRequestCancel(t *testing.T) {
 	<-ch1
 	cancelReq1()
 
-	req2Ctx, cancelReq2 := context.WithCancel(context.Background())
-	defer cancelReq2()
+	req2Ctx := t.Context()
 	ch2, err := manager.Register(req2Ctx, &PendingConfirm{SessionID: "session-2", ToolCallID: "call-2"})
 	if err != nil {
 		t.Fatalf("second Register: %v", err)

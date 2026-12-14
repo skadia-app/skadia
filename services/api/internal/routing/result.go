@@ -2,6 +2,7 @@ package routing
 
 import (
 	"encoding/json"
+	"maps"
 
 	"github.com/skadia-app/skadia/services/api/internal/geo"
 )
@@ -16,7 +17,9 @@ type ElevationPoint struct {
 }
 
 // PtrEle returns a pointer to v, for use in ElevationPoint literals.
-func PtrEle(v float64) *float64 { return &v }
+//
+//go:fix inline
+func PtrEle(v float64) *float64 { return new(v) }
 
 // RouteResult holds the complete routing result.
 type RouteResult struct {
@@ -190,9 +193,7 @@ func (r *RouteResult) ToGeoJSONWithExtras(extras map[string]any) json.RawMessage
 	}
 
 	props := r.buildProperties()
-	for k, v := range extras {
-		props[k] = v
-	}
+	maps.Copy(props, extras)
 
 	feature := map[string]any{
 		"type": "FeatureCollection",

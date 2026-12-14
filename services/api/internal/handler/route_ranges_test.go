@@ -364,7 +364,7 @@ func BenchmarkComputeRanges_Fused_vs_Single(b *testing.B) {
 	edgeCoordStart := make([]int, n)
 	edgeTags1 := make([]uint64, n)
 	edgeTags2 := make([]uint64, n)
-	for i := 0; i < n; i++ {
+	for i := range n {
 		edgeCoordStart[i] = i * 5
 		sacRaw := uint8((i % 6) + 1) // cycles 1..6
 		mtbRaw := uint8((i % 6) + 1)

@@ -1,5 +1,7 @@
 package gear
 
+import "slices"
+
 import "fmt"
 
 // UserSchemaDefinition carries per-type user customizations.
@@ -143,12 +145,7 @@ func MergeSchemaWithUserCustom(base GearSchema, custom []UserSchemaDefinition) (
 }
 
 func containsStr(ss []string, s string) bool {
-	for _, v := range ss {
-		if v == s {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(ss, s)
 }
 
 func hasOptionValue(os OptionSet, key string) bool {

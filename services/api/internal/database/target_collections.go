@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
@@ -1192,12 +1193,7 @@ func targetCollectionOwnerOrPermissionManagementView(ownerUserID *string, effect
 	if trimmedUserID != "" && ownerUserID != nil && *ownerUserID == trimmedUserID {
 		return true
 	}
-	for _, permission := range effectivePermissions {
-		if permission == "manage_members" {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(effectivePermissions, "manage_members")
 }
 
 func targetCollectionColumnsSQL(alias string) string {

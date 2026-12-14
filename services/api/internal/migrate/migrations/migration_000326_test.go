@@ -147,7 +147,6 @@ func TestMigration000326PreservesTruncatedUUIDs(t *testing.T) {
 	}
 
 	for _, tc := range cases {
-		tc := tc
 		t.Run(tc.label, func(t *testing.T) {
 			_, err := pool.Exec(ctx,
 				`INSERT INTO users (id, username, email, email_verified, registration_source, library_dir_name)

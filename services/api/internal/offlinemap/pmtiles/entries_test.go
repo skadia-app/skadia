@@ -116,7 +116,7 @@ func relevantRunReference(bitmap *roaring64.Bitmap, entry EntryV3) []EntryV3 {
 
 func TestRelevantEntriesRunsMatchReference(t *testing.T) {
 	r := rand.New(rand.NewSource(1))
-	for round := 0; round < 200; round++ {
+	for range 200 {
 		bitmap := roaring64.New()
 		for i := 0; i < r.Intn(60); i++ {
 			bitmap.Add(uint64(r.Intn(300)))
@@ -201,7 +201,7 @@ func TestMergeRangesEdgeCases(t *testing.T) {
 func TestRelevantEntriesLeavesMatchReference(t *testing.T) {
 	r := rand.New(rand.NewSource(2))
 	lastTile := ZxyToID(5, 0, 0)
-	for round := 0; round < 200; round++ {
+	for range 200 {
 		bitmap := roaring64.New()
 		for i := 0; i < r.Intn(40); i++ {
 			bitmap.Add(uint64(r.Intn(int(lastTile))))

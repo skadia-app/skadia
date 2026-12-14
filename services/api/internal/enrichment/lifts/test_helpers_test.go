@@ -234,7 +234,7 @@ func synthCableTrack(t *testing.T, spec synthSpec) []StreamPoint {
 	samples := int(float64(spec.durationS)*float64(spec.sampleRateHz)) + 1
 	base := time.Unix(0, 0).UTC()
 	out := make([]StreamPoint, 0, samples)
-	for i := 0; i < samples; i++ {
+	for i := range samples {
 		elapsed := float64(i) * stepS
 		x := spec.meanSpeedMs * elapsed
 		if spec.sinuosity > 1.0 {
@@ -408,8 +408,9 @@ func absInt(v int) int {
 	return v
 }
 
+//go:fix inline
 func mustFloat(v float64) *float64 {
-	return &v
+	return new(v)
 }
 
 func debugFixtureSample(x, alt float64, dtMS int64) canonicalSample {
@@ -417,8 +418,8 @@ func debugFixtureSample(x, alt float64, dtMS int64) canonicalSample {
 		DtMS:      dtMS,
 		XM:        x,
 		YM:        0,
-		AltM:      mustFloat(alt),
-		SpeedMS:   mustFloat(5),
-		DistanceM: mustFloat(x),
+		AltM:      new(alt),
+		SpeedMS:   new(float64(5)),
+		DistanceM: new(x),
 	}
 }

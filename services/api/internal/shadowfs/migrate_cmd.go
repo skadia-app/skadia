@@ -389,7 +389,7 @@ func processBatch(
 	close(ch)
 
 	var wg sync.WaitGroup
-	var batchErrors int64
+	var batchErrors atomic.Int64
 	for range workers {
 		wg.Go(func() {
 			for rec := range ch {
@@ -401,7 +401,7 @@ func processBatch(
 					slog.Error("migrate-storage: file failed",
 						"id", rec.ID, "path", rec.StoragePath, "error", err)
 					atomic.AddInt64(totalErrors, 1)
-					atomic.AddInt64(&batchErrors, 1)
+					batchErrors.Add(1)
 				} else {
 					m := atomic.AddInt64(totalMigrated, 1)
 					b := atomic.AddInt64(totalBytes, rec.SizeBytes)
@@ -415,7 +415,7 @@ func processBatch(
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if failed := atomic.LoadInt64(&batchErrors); failed > 0 {
+	if failed := batchErrors.Load(); failed > 0 {
 		return fmt.Errorf("%d of %d files failed in batch", failed, len(batch))
 	}
 	return nil

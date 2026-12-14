@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"log/slog"
+	"maps"
 	"math"
 	"net/http"
 	"os"
@@ -53,9 +54,7 @@ func adminJobAcceptedResponse(jobID string, legacy map[string]any, meta adminJob
 	if jobID != "" {
 		resp["job_id"] = jobID
 	}
-	for k, v := range legacy {
-		resp[k] = v
-	}
+	maps.Copy(resp, legacy)
 	addAdminJobI18n(resp, meta)
 	return resp
 }

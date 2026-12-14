@@ -74,10 +74,3 @@ func TestGetActivityHasGPSFromColumn(t *testing.T) {
 			"a.HasGPS should come from the activities.has_gps column via Scan — nothing else.")
 	}
 }
-
-func min(a, b int) int {
-	if a < b {
-		return a
-	}
-	return b
-}

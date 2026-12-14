@@ -46,7 +46,7 @@ func TestEnrichmentHandler_400_TooManyCoordinates(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			body, _ := json.Marshal(map[string]interface{}{
+			body, _ := json.Marshal(map[string]any{
 				"coordinates": coords,
 				"seg_type":    tc.segType,
 			})
@@ -72,7 +72,7 @@ func TestCoreBlocksSegmentEnrichmentSuggestAfterValidation(t *testing.T) {
 	r := chi.NewRouter()
 	r.Post("/api/v1/segments/enrichment-suggest", h.EnrichmentSuggest)
 
-	body, _ := json.Marshal(map[string]interface{}{
+	body, _ := json.Marshal(map[string]any{
 		"coordinates": [][2]float64{{11.0, 47.0}, {11.1, 47.1}},
 		"seg_type":    "trail",
 	})
@@ -97,8 +97,7 @@ func TestCoreBlocksSegmentEnrichmentSuggestAfterValidation(t *testing.T) {
 func TestEnrichmentHandler_RateLimit429(t *testing.T) {
 	pool := fusionTestPool(t)
 
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := t.Context()
 	authRL := middleware.NewRateLimiter(ctx)
 
 	h := newTestHandler(t, pool)
@@ -108,13 +107,13 @@ func TestEnrichmentHandler_RateLimit429(t *testing.T) {
 
 	userID := insertTestUser(t, pool)
 	coords := [][2]float64{{11.0, 47.0}, {11.1, 47.1}}
-	body, _ := json.Marshal(map[string]interface{}{
+	body, _ := json.Marshal(map[string]any{
 		"coordinates": coords,
 		"seg_type":    "trail",
 	})
 
 	var gotRateLimited bool
-	for i := 0; i < 35; i++ {
+	for range 35 {
 		req := httptest.NewRequest("POST", "/api/v1/segments/enrichment-suggest", bytes.NewReader(body))
 		req.Header.Set("Content-Type", "application/json")
 		req = req.WithContext(withUserAndAdmin(req.Context(), userID, false))
@@ -141,7 +140,7 @@ func TestEnrichmentHandler_Wassersport_ShortCircuit(t *testing.T) {
 	r.Post("/api/v1/segments/enrichment-suggest", h.EnrichmentSuggest)
 
 	userID := "00000000-0000-0000-0000-000000000002"
-	body, _ := json.Marshal(map[string]interface{}{
+	body, _ := json.Marshal(map[string]any{
 		"coordinates": [][2]float64{{11.0, 47.0}, {11.1, 47.1}},
 		"seg_type":    "wassersport",
 	})
@@ -182,7 +181,7 @@ func TestEnrichmentHandler_NoGraph_Returns200(t *testing.T) {
 	// Atlantic mid-ocean coords — osm_ways guaranteed empty here.
 	// Using -40°W / 0°N (South Atlantic) which contains no OSM way data
 	// in any realistic test DB seeded from land-based OSM extracts.
-	body, _ := json.Marshal(map[string]interface{}{
+	body, _ := json.Marshal(map[string]any{
 		"coordinates": [][2]float64{{-40.0, 0.0}, {-40.001, 0.001}},
 		"seg_type":    "standard",
 	})
@@ -239,7 +238,7 @@ func TestEnrichmentHandler_PostGISReturnsSurfaceSacMtbSuggestions(t *testing.T) 
 	})
 
 	userID := insertTestUser(t, pool)
-	body, _ := json.Marshal(map[string]interface{}{
+	body, _ := json.Marshal(map[string]any{
 		"coordinates": [][2]float64{{0, 0}, {0, 1}},
 		"seg_type":    "trail",
 	})

@@ -131,7 +131,7 @@ type QuotaState struct {
 	Status         QuotaStatus `json:"status"`
 	LimitPerHour   int         `json:"limit_per_hour,omitempty"`
 	Remaining      int         `json:"remaining,omitempty"`
-	ResetAt        time.Time   `json:"reset_at,omitempty"`
+	ResetAt        time.Time   `json:"reset_at"`
 	BlockingReason string      `json:"blocking_reason,omitempty"`
 	Used           bool        `json:"-"`
 }
@@ -259,10 +259,10 @@ func (s *Service) searchExternal(ctx context.Context, opts SearchOptions) ([]Res
 		return nil, ExternalStatusDisabled, nil, nil
 	case ExternalPolicyManualConfirm:
 		if s.external == nil {
-			return nil, ExternalStatusUnconfigured, quotaPtr(s.quota.Check(ctx, opts.UserID)), nil
+			return nil, ExternalStatusUnconfigured, new(s.quota.Check(ctx, opts.UserID)), nil
 		}
 		if !opts.ConsentConfirmed {
-			return nil, ExternalStatusRequiresUserConfirmation, quotaPtr(s.quota.Check(ctx, opts.UserID)), &ConsentRequest{Reason: "external_lookup"}
+			return nil, ExternalStatusRequiresUserConfirmation, new(s.quota.Check(ctx, opts.UserID)), &ConsentRequest{Reason: "external_lookup"}
 		}
 	case ExternalPolicyAllowed:
 	default:
@@ -270,13 +270,13 @@ func (s *Service) searchExternal(ctx context.Context, opts SearchOptions) ([]Res
 	}
 
 	if s.external == nil {
-		return nil, ExternalStatusUnconfigured, quotaPtr(s.quota.Check(ctx, opts.UserID)), nil
+		return nil, ExternalStatusUnconfigured, new(s.quota.Check(ctx, opts.UserID)), nil
 	}
 
 	key := externalCacheKey(opts)
 	if cached, ok := s.cache.get(key); ok {
 		quota := s.quota.Check(ctx, opts.UserID)
-		return cached, ExternalStatusCached, quotaPtr(quota), nil
+		return cached, ExternalStatusCached, new(quota), nil
 	}
 
 	quota := s.quota.Allow(ctx, opts.UserID)
@@ -297,8 +297,9 @@ func (s *Service) searchExternal(ctx context.Context, opts SearchOptions) ([]Res
 	return results, ExternalStatusAvailable, &quota, nil
 }
 
+//go:fix inline
 func quotaPtr(state QuotaState) *QuotaState {
-	return &state
+	return new(state)
 }
 
 func normalizeOptions(opts SearchOptions) SearchOptions {
@@ -647,7 +648,7 @@ func (l *localSearch) describe(ctx context.Context, results []Result) {
 	defer cancel()
 	points := make([]AreaPoint, len(results))
 	for i, r := range results {
-		points[i] = AreaPoint{Point: Point{Lat: r.Lat, Lng: r.Lng}, Street: r.Type == "street"}
+		points[i] = AreaPoint{Lat: r.Lat, Lng: r.Lng, Street: r.Type == "street"}
 	}
 	areas, err := l.s.Areas.Areas(actx, points)
 	if err != nil || len(areas) != len(results) {

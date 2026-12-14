@@ -5,6 +5,7 @@ package handler
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -21,9 +22,7 @@ func newLimitsHandler(t *testing.T, overrides map[string]string) *Handler {
 		"library.user_map_layer_limit":                "50",
 		"library.user_map_layer_rate_limit_per_10min": "60",
 	}
-	for k, v := range overrides {
-		defaults[k] = v
-	}
+	maps.Copy(defaults, overrides)
 	return &Handler{
 		Settings: settings.NewStoreForTest(defaults),
 	}

@@ -63,7 +63,7 @@ type liveReport struct {
 	Repeat        int                        `json:"repeat"`
 	FirstStep     string                     `json:"first_step,omitempty"`
 	StartedAt     time.Time                  `json:"started_at"`
-	FinishedAt    time.Time                  `json:"finished_at,omitempty"`
+	FinishedAt    time.Time                  `json:"finished_at"`
 	Aborted       string                     `json:"aborted,omitempty"`
 	ModelCalls    int                        `json:"model_calls"`
 	RateLimited   int                        `json:"rate_limited_calls"`
@@ -118,7 +118,7 @@ func summarizeRuns(runs []scenarioOutcome) map[string]map[string]rate {
 
 func envList(name string) []string {
 	out := []string{}
-	for _, part := range strings.Split(os.Getenv(name), ",") {
+	for part := range strings.SplitSeq(os.Getenv(name), ",") {
 		if part = strings.TrimSpace(part); part != "" {
 			out = append(out, part)
 		}
@@ -183,11 +183,11 @@ func readEnvFile(path string) (map[string]string, error) {
 
 func expandEnvRefs(value string, vars map[string]string) string {
 	return os.Expand(value, func(name string) string {
-		if def := strings.Index(name, ":-"); def >= 0 {
-			if v := vars[name[:def]]; v != "" {
+		if before, after, ok := strings.Cut(name, ":-"); ok {
+			if v := vars[before]; v != "" {
 				return v
 			}
-			return name[def+2:]
+			return after
 		}
 		return vars[name]
 	})
@@ -300,12 +300,10 @@ func (p *livePacer) takeTurn429() bool {
 // isRateLimited reports whether err is an upstream HTTP 429 or a stream error
 // object that stands for one.
 func isRateLimited(err error) bool {
-	var httpErr *llmwire.UpstreamHTTPError
-	if errors.As(err, &httpErr) {
+	if httpErr, ok := errors.AsType[*llmwire.UpstreamHTTPError](err); ok {
 		return httpErr.Status == http.StatusTooManyRequests
 	}
-	var streamErr *llmwire.UpstreamStreamError
-	if errors.As(err, &streamErr) {
+	if streamErr, ok := errors.AsType[*llmwire.UpstreamStreamError](err); ok {
 		return streamErr.Status == http.StatusTooManyRequests
 	}
 	return false
@@ -564,7 +562,7 @@ func TestConversationLive(t *testing.T) {
 	}
 	consecutive429 := 0
 run:
-	for rep := 0; rep < repeat; rep++ {
+	for range repeat {
 		for _, profile := range profiles {
 			for _, scenario := range suite.Scenarios {
 				if len(scenarioFilter) > 0 && !slices.Contains(scenarioFilter, scenario.ID) {

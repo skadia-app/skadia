@@ -162,10 +162,7 @@ func aggregateLegOutdoor(handles []uint64, reader routing.GraphReader) legOutdoo
 		vfScale := graph.DecodeViaFerrataScale(tags2)
 		tv := graph.DecodeTrailVisibility(tags2)
 
-		effMtb := mtb
-		if mtbUp > effMtb {
-			effMtb = mtbUp
-		}
+		effMtb := max(mtbUp, mtb)
 
 		if sac > 0 && distM > 0 {
 			out.TaggedDistSac += distM

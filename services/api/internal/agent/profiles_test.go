@@ -9,7 +9,7 @@ import (
 
 func TestDefaultProfilesExposeAgentPresets(t *testing.T) {
 	// 16 serialized JSON fields + 1 internal HasContextTokenOverride flag.
-	if fields := reflect.TypeOf(ModelProfile{}).NumField(); fields != 17 {
+	if fields := reflect.TypeFor[ModelProfile]().NumField(); fields != 17 {
 		t.Fatalf("ModelProfile field count = %d, want 17", fields)
 	}
 

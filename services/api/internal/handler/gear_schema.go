@@ -14,13 +14,13 @@ import (
 // Version 1 aligns with the initial gear schema generation (Phase 1).
 // Top-level keys use camelCase to match the frontend GearSchema TypeScript interface.
 type gearSchemaResponse struct {
-	Version         int         `json:"version"`
-	AssignmentRoles interface{} `json:"assignmentRoles"`
-	OptionSets      interface{} `json:"optionSets"`
-	UnitGroups      interface{} `json:"unitGroups,omitempty"`
-	Attributes      interface{} `json:"attributes"`
-	GearTypes       interface{} `json:"gearTypes"`
-	ComponentTypes  interface{} `json:"componentTypes,omitempty"`
+	Version         int `json:"version"`
+	AssignmentRoles any `json:"assignmentRoles"`
+	OptionSets      any `json:"optionSets"`
+	UnitGroups      any `json:"unitGroups,omitempty"`
+	Attributes      any `json:"attributes"`
+	GearTypes       any `json:"gearTypes"`
+	ComponentTypes  any `json:"componentTypes,omitempty"`
 }
 
 // GetGearSchema returns the effective gear schema for the authenticated user.

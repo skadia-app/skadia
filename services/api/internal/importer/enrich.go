@@ -3,6 +3,7 @@ package importer
 import (
 	"context"
 	"fmt"
+	"maps"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/model"
@@ -50,9 +51,7 @@ func buildEnrichFields(existing *model.Activity, newData *model.ActivityData) ma
 	if newData.TSS > 0 && (existing == nil || missingF(existing.TSS)) {
 		fields["tss"] = newData.TSS
 	}
-	for col, val := range duplicateSportUpdateFields(existing, newData) {
-		fields[col] = val
-	}
+	maps.Copy(fields, duplicateSportUpdateFields(existing, newData))
 	return fields
 }
 

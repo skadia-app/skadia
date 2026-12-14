@@ -71,7 +71,7 @@ type ActionStatusResult struct {
 }
 
 type actionDetail struct {
-	Caller CallerContext `json:"caller,omitempty"`
+	Caller CallerContext `json:"caller"`
 	Reason string        `json:"reason,omitempty"`
 	Error  string        `json:"error,omitempty"`
 	Result any           `json:"result,omitempty"`

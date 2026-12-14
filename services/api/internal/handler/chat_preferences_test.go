@@ -115,7 +115,7 @@ func TestChatPreferencesDoNotConsumeChatSendRateLimit(t *testing.T) {
 	userID := insertTestUser(t, pool)
 	h := newTestHandler(t, pool)
 
-	for i := 0; i < 10; i++ {
+	for i := range 10 {
 		req := chatPrefsRequest(t, http.MethodGet, "/preferences", userID, nil)
 		w := httptest.NewRecorder()
 		h.ChatRoutes().ServeHTTP(w, req)
@@ -761,7 +761,7 @@ func TestChatRateLimitSharedAcrossTwoHandlersInPostgres(t *testing.T) {
 	h2 := newTestHandler(t, pool)
 
 	// Two independent Handler instances sharing Postgres enforce the 10/min send limit together.
-	for i := 0; i < 10; i++ {
+	for i := range 10 {
 		target := h1
 		if i%2 == 1 {
 			target = h2
@@ -804,13 +804,11 @@ func TestChatPersistSinkMismatchedToolCallIDAndSanitizationAndFallbackRateLimitR
 	// Handler fallback rate limiter (nil DB) must be race-free and bucket-isolated under -race.
 	h := &Handler{}
 	var wg sync.WaitGroup
-	for i := 0; i < 8; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+	for range 8 {
+		wg.Go(func() {
 			_, _ = h.allowChatRateLimit(context.Background(), "u-race", "chat:send", 10)
 			_, _ = h.allowChatRateLimit(context.Background(), "u-race", "chat:confirm", 30)
-		}()
+		})
 	}
 	wg.Wait()
 }

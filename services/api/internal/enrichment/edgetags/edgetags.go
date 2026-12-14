@@ -38,7 +38,7 @@ func ContiguousRangesFromMatch(matches []bool, edgeCoordStart []int, lastCoordId
 
 	var out []CoordRange
 	var current *CoordRange
-	for i := 0; i < nEdges; i++ {
+	for i := range nEdges {
 		if !matches[i] {
 			if current != nil {
 				out = append(out, *current)
@@ -85,13 +85,13 @@ func ComputeAllRanges(edgeCoordStart []int, edgeTags1 []uint64, edgeTags2 []uint
 	protectedM := make([]bool, n)
 	vfUnknownM := make([]bool, n)
 	var sacM, mtbM, vfM [6][]bool
-	for i := 0; i < 6; i++ {
+	for i := range 6 {
 		sacM[i] = make([]bool, n)
 		mtbM[i] = make([]bool, n)
 		vfM[i] = make([]bool, n)
 	}
 
-	for i := 0; i < n; i++ {
+	for i := range n {
 		t1 := edgeTags1[i]
 		t2 := edgeTags2[i]
 
@@ -237,7 +237,7 @@ func AggregateForestProtected(coords []LatLng, edgeCoordStart []int, edgeTags2 [
 	var forestWeighted float64
 	var protectedWeighted float64
 
-	for i := 0; i < n; i++ {
+	for i := range n {
 		startIdx := edgeCoordStart[i]
 		endIdx := lastRealCoordIdx
 		if i+1 < n {
@@ -259,10 +259,7 @@ func AggregateForestProtected(coords []LatLng, edgeCoordStart []int, edgeTags2 [
 		}
 		totalDist += edgeDist
 
-		forestRaw := int(graph.DecodeForestPct(edgeTags2[i]))
-		if forestRaw > 100 {
-			forestRaw = 100
-		}
+		forestRaw := min(int(graph.DecodeForestPct(edgeTags2[i])), 100)
 		forestWeighted += (float64(forestRaw) / 100.0) * edgeDist
 		if graph.DecodeProtectedArea(edgeTags2[i]) > 0 {
 			protectedWeighted += edgeDist

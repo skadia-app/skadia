@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -84,9 +85,7 @@ func newDBBackedAuthHandler(t *testing.T, db *database.DB, overrides map[string]
 		"smtp.port":         "587",
 		"smtp.tls":          "starttls",
 	}
-	for k, v := range overrides {
-		values[k] = v
-	}
+	maps.Copy(values, overrides)
 	st := settings.NewStoreForTest(values)
 	cfg := &config.Config{
 		JWTSecret:          strings.Repeat("ab", 32),
@@ -501,7 +500,6 @@ func TestBootstrapAdminConcurrentCreatesOneSeededAdmin(t *testing.T) {
 		err    error
 	}, attempts)
 	for i := range attempts {
-		i := i
 		wg.Go(func() {
 			user, err := db.CreateBootstrapAdminSeeded(ctx,
 				"bootstrap@example.com", "bootstrap_admin", "hash", net.ParseIP("127.0.0.1"),

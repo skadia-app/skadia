@@ -21,7 +21,7 @@ func TestIDToZxy(t *testing.T) {
 }
 
 func TestManyTileIDs(t *testing.T) {
-	for z := uint8(0); z < 10; z++ {
+	for z := range uint8(10) {
 		for x := uint32(0); x < 1<<z; x++ {
 			for y := uint32(0); y < 1<<z; y++ {
 				rz, rx, ry := IDToZxy(ZxyToID(z, x, y))
@@ -34,7 +34,7 @@ func TestManyTileIDs(t *testing.T) {
 }
 
 func TestExtremes(t *testing.T) {
-	for tz := uint8(0); tz < 32; tz++ {
+	for tz := range uint8(32) {
 		dim := uint32(1)<<tz - 1
 		for _, c := range [][2]uint32{{0, 0}, {dim, 0}, {0, dim}, {dim, dim}} {
 			z, x, y := IDToZxy(ZxyToID(tz, c[0], c[1]))
@@ -50,8 +50,8 @@ func TestParentID(t *testing.T) {
 		pz     uint8
 		px, py uint32
 	}{{1, 0, 0}, {1, 0, 1}, {1, 1, 0}, {1, 1, 1}, {18, 500, 1}, {18, 1, 500}, {18, 2, 500}} {
-		for dx := uint32(0); dx < 2; dx++ {
-			for dy := uint32(0); dy < 2; dy++ {
+		for dx := range uint32(2) {
+			for dy := range uint32(2) {
 				child := ZxyToID(c.pz+1, c.px*2+dx, c.py*2+dy)
 				equal(t, ZxyToID(c.pz, c.px, c.py), ParentID(child))
 			}

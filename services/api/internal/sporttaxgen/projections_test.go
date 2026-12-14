@@ -2,6 +2,7 @@ package sporttaxgen
 
 import (
 	"os"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -607,12 +608,7 @@ func tupleKeys(leaves []ExpandedActivityFilterLeaf) []string {
 }
 
 func contains(values []string, want string) bool {
-	for _, value := range values {
-		if value == want {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(values, want)
 }
 
 func expandedHasSegmentTuple(projection ExpandedSegmentProjection, segmentType, sportType, subType string) bool {

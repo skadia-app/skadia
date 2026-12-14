@@ -189,7 +189,7 @@ func newSegmentGrid(track []orb.Point, cell float64, breaks ...int) *segmentGrid
 	}
 	maxSegSq := routeCoverageMaxSegmentM * routeCoverageMaxSegmentM
 	n := len(track)
-	for i := 0; i < n; i++ {
+	for i := range n {
 		p := track[i]
 		if len(breaks) > 0 && breaks[0] == i+1 {
 			breaks = breaks[1:]

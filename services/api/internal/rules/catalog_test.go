@@ -36,7 +36,7 @@ weather_wind_speed_ms weekday workout_feel workout_rpe
 `
 
 func TestCatalogCoversOriginalEditor(t *testing.T) {
-	for _, key := range strings.Fields(originalFields) {
+	for key := range strings.FieldsSeq(originalFields) {
 		if _, ok := fieldIndex[key]; !ok {
 			t.Errorf("original editor field %q is missing", key)
 		}

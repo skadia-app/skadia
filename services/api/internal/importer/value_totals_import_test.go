@@ -77,7 +77,7 @@ func ivReference(t *testing.T, start time.Time) ivRef {
 	pts := ivPoints(start)
 	el := float64(ivDurationS)
 	r := valuecheck.Check(valuecheck.CheckInput{
-		Input:    valuecheck.Input{Points: pts, Start: pts[0].Time, End: pts[len(pts)-1].Time},
+		Points: pts, Start: pts[0].Time, End: pts[len(pts)-1].Time,
 		ElapsedS: &el,
 	})
 	cand := func(mr valuecheck.MetricResult, src valuecheck.Source) valuecheck.Candidate {

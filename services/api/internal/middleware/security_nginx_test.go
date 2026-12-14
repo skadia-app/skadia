@@ -39,7 +39,7 @@ func readRepoFile(t *testing.T, path string) string {
 // nginxDirectives returns the non-comment lines of an nginx file, trimmed.
 func nginxDirectives(src string) []string {
 	var out []string
-	for _, line := range strings.Split(src, "\n") {
+	for line := range strings.SplitSeq(src, "\n") {
 		line = strings.TrimSpace(line)
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue
