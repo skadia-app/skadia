@@ -12,11 +12,85 @@ concurrency:
   group: tests-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+# The long suites run as several parallel jobs. One summary job per area
+# keeps the check names the branch protection requires (Tests / Go,
+# Tests / Frontend, Tests / Migrations) and fails unless every job of its
+# area succeeded.
+
 jobs:
-  go-tests:
-    name: Tests / Go
+  go-checks:
+    name: Tests / Go (format, vet, compile)
     runs-on: ubuntu-26.04
-    timeout-minutes: 25
+    timeout-minutes: 15
+    steps:
+      - name: Check out repository
+        # actions/checkout v7.0.1 - pinned by SHA against tag-move attacks.
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        # actions/setup-go v7.1.0 - pinned by SHA. Its own cache is off: it
+        # keys on go.sum and the Go version and is never saved again after
+        # a hit, so it goes stale until the next dependency change.
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version-file: services/api/go.mod
+          cache: false
+
+      - name: Restore Go caches
+        # actions/cache v6.1.0 - pinned by SHA. Only this job saves the Go
+        # caches, and only on pushes to main; every run restores the newest.
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: go-${{ runner.os }}-${{ hashFiles('services/api/go.mod', 'services/api/go.sum') }}-${{ github.sha }}
+          restore-keys: |
+            go-${{ runner.os }}-${{ hashFiles('services/api/go.mod', 'services/api/go.sum') }}-
+            go-${{ runner.os }}-
+
+      - name: Check Go formatting
+        run: |
+          unformatted="$(gofmt -l services/api)"
+          if [ -n "$unformatted" ]; then
+            echo "::error::Run gofmt -w on these files:"
+            echo "$unformatted"
+            exit 1
+          fi
+
+      - name: Run go vet
+        run: |
+          (cd services/api && go vet ./...)
+
+      - name: Compile all test binaries
+        # Compiles every test binary without running it (-exec /bin/true),
+        # so no database is needed; on main it fills the cache that later
+        # runs restore.
+        run: |
+          (cd services/api && go test -exec /bin/true ./...)
+
+      - name: Save Go caches
+        if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+        # actions/cache v6.1.0 - pinned by SHA.
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: go-${{ runner.os }}-${{ hashFiles('services/api/go.mod', 'services/api/go.sum') }}-${{ github.sha }}
+
+  go-tests:
+    name: Tests / Go (${{ matrix.shard }})
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        # handler and database are the two longest packages; the others
+        # are split in two halves by their position in `go list`.
+        shard: [handler, database, rest-1, rest-2]
     services:
       postgres:
         image: timescale/timescaledb-ha@sha256:a1fb8d618c2c835f7c90ac2731c0ab219129dc673304c3551d8dcdba2272c837
@@ -50,24 +124,23 @@ jobs:
             -c "SELECT pg_reload_conf()"
 
       - name: Set up Go
-        # actions/setup-go v7.1.0 - pinned by SHA.
+        # actions/setup-go v7.1.0 - pinned by SHA. Cache: see go-checks.
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
         with:
           go-version-file: services/api/go.mod
-          cache-dependency-path: services/api/go.sum
+          cache: false
 
-      - name: Check Go formatting
-        run: |
-          unformatted="$(gofmt -l services/api)"
-          if [ -n "$unformatted" ]; then
-            echo "::error::Run gofmt -w on these files:"
-            echo "$unformatted"
-            exit 1
-          fi
-
-      - name: Run go vet
-        run: |
-          (cd services/api && go vet ./...)
+      - name: Restore Go caches
+        # actions/cache v6.1.0 - pinned by SHA. Saved by go-checks on main.
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: go-${{ runner.os }}-${{ hashFiles('services/api/go.mod', 'services/api/go.sum') }}-${{ github.sha }}
+          restore-keys: |
+            go-${{ runner.os }}-${{ hashFiles('services/api/go.mod', 'services/api/go.sum') }}-
+            go-${{ runner.os }}-
 
       - name: Install PostgreSQL client
         run: |
@@ -77,14 +150,56 @@ jobs:
           fi
 
       - name: Run Go tests
+        env:
+          SHARD: ${{ matrix.shard }}
         run: |
           ./scripts/test_db.sh run -- bash -euo pipefail <<'EOF'
           cd services/api
-          mapfile -t pkgs < <(go list ./... | grep -v '/internal/migrate/migrations$')
-          # Pre-compile all test binaries in parallel before running packages serially.
+          internal="$(go list -m)/internal"
+          list="$(go list ./...)"
+          mapfile -t all < <(grep -v '/internal/migrate/migrations$' <<<"$list")
+          pkgs=()
+          rest=0
+          for pkg in "${all[@]}"; do
+            case "$pkg" in
+              "$internal/handler") group=handler ;;
+              "$internal/database") group=database ;;
+              *) group="rest-$((rest % 2 + 1))"; rest=$((rest + 1)) ;;
+            esac
+            if [ "$group" = "$SHARD" ]; then
+              pkgs+=("$pkg")
+            fi
+          done
+          if [ "${#pkgs[@]}" -eq 0 ]; then
+            echo "::error::No Go packages selected for shard $SHARD"
+            exit 1
+          fi
+          echo "Shard $SHARD: ${#pkgs[@]} of ${#all[@]} packages"
+          # Pre-compile the shard's test binaries in parallel before running packages serially.
           go test -run '^$' "${pkgs[@]}"
           go test -p 1 -count=1 "${pkgs[@]}"
           EOF
+
+  go:
+    name: Tests / Go
+    needs: [go-checks, go-tests]
+    # always(): a skipped required check counts as passed, so the summary
+    # also runs when the run is cancelled and then fails.
+    if: ${{ always() }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    steps:
+      - name: Require every Go job to pass
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "Results: $RESULTS"
+          for result in $RESULTS; do
+            if [ "$result" != success ]; then
+              echo "::error::A Go job ended with: $result"
+              exit 1
+            fi
+          done
 
   sport-taxonomy-generator:
     name: Tests / Sport taxonomy generator
@@ -98,11 +213,23 @@ jobs:
           persist-credentials: false
 
       - name: Set up Go
-        # actions/setup-go v7.1.0 - pinned by SHA.
+        # actions/setup-go v7.1.0 - pinned by SHA. Cache: see go-checks.
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
         with:
           go-version-file: services/api/go.mod
-          cache-dependency-path: services/api/go.sum
+          cache: false
+
+      - name: Restore Go caches
+        # actions/cache v6.1.0 - pinned by SHA. Saved by go-checks on main.
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: go-${{ runner.os }}-${{ hashFiles('services/api/go.mod', 'services/api/go.sum') }}-${{ github.sha }}
+          restore-keys: |
+            go-${{ runner.os }}-${{ hashFiles('services/api/go.mod', 'services/api/go.sum') }}-
+            go-${{ runner.os }}-
 
       - name: Check generated sport taxonomy artifacts
         run: scripts/generate-sport-taxonomy.sh --check
@@ -116,10 +243,10 @@ jobs:
       - name: Check generated gear schema artifacts
         run: scripts/generate-gear-schema.sh --check
 
-  migration-tests:
-    name: Tests / Migrations
+  migration-database:
+    name: Tests / Migrations (database)
     runs-on: ubuntu-26.04
-    timeout-minutes: 25
+    timeout-minutes: 20
     services:
       postgres:
         image: timescale/timescaledb-ha@sha256:a1fb8d618c2c835f7c90ac2731c0ab219129dc673304c3551d8dcdba2272c837
@@ -154,32 +281,28 @@ jobs:
             -c "SELECT pg_reload_conf()"
 
       - name: Set up Go
-        # actions/setup-go v7.1.0 - pinned by SHA.
+        # actions/setup-go v7.1.0 - pinned by SHA. Cache: see go-checks.
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
         with:
           go-version-file: services/api/go.mod
-          cache-dependency-path: services/api/go.sum
+          cache: false
+
+      - name: Restore Go caches
+        # actions/cache v6.1.0 - pinned by SHA. Saved by go-checks on main.
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: go-${{ runner.os }}-${{ hashFiles('services/api/go.mod', 'services/api/go.sum') }}-${{ github.sha }}
+          restore-keys: |
+            go-${{ runner.os }}-${{ hashFiles('services/api/go.mod', 'services/api/go.sum') }}-
+            go-${{ runner.os }}-
 
       - name: Install PostgreSQL client
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends postgresql-client
-
-      - name: Test migration finalizer
-        run: |
-          bash -n scripts/finalize-migration.sh scripts/finalize_migration_internal/test.sh
-          scripts/finalize_migration_internal/test.sh
-
-      - name: Test setup scripts
-        run: |
-          bash -n scripts/setup.sh scripts/init-garage.sh scripts/setup_internal/test.sh scripts/init_garage_internal/test.sh
-          scripts/setup_internal/test.sh
-          scripts/init_garage_internal/test.sh
-
-      - name: Test version watch
-        run: |
-          bash -n scripts/version_watch_internal/test.sh
-          scripts/version_watch_internal/test.sh
 
       - name: Check migration numbering finalized
         env:
@@ -217,10 +340,10 @@ jobs:
           bash -n scripts/test_db.sh scripts/test_db_internal/test.sh
           scripts/test_db_internal/test.sh
 
-  frontend-tests:
-    name: Tests / Frontend
+  migration-scripts:
+    name: Tests / Migrations (scripts)
     runs-on: ubuntu-26.04
-    timeout-minutes: 20
+    timeout-minutes: 15
     steps:
       - name: Check out repository
         # actions/checkout v7.0.1 - pinned by SHA against tag-move attacks.
@@ -228,13 +351,53 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Set up Go
-        # actions/setup-go v7.1.0 - pinned by SHA. Needed by
-        # generatedGearSchema.test.ts which invokes `go run ./cmd/geargen --check`.
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+      - name: Test migration finalizer
+        run: |
+          bash -n scripts/finalize-migration.sh scripts/finalize_migration_internal/test.sh
+          scripts/finalize_migration_internal/test.sh
+
+      - name: Test setup scripts
+        run: |
+          bash -n scripts/setup.sh scripts/init-garage.sh scripts/setup_internal/test.sh scripts/init_garage_internal/test.sh
+          scripts/setup_internal/test.sh
+          scripts/init_garage_internal/test.sh
+
+      - name: Test version watch
+        run: |
+          bash -n scripts/version_watch_internal/test.sh
+          scripts/version_watch_internal/test.sh
+
+  migrations:
+    name: Tests / Migrations
+    needs: [migration-database, migration-scripts]
+    # always(): a skipped required check counts as passed, so the summary
+    # also runs when the run is cancelled and then fails.
+    if: ${{ always() }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    steps:
+      - name: Require every migration job to pass
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "Results: $RESULTS"
+          for result in $RESULTS; do
+            if [ "$result" != success ]; then
+              echo "::error::A migration job ended with: $result"
+              exit 1
+            fi
+          done
+
+  frontend-checks:
+    name: Tests / Frontend (lint, format, build)
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    steps:
+      - name: Check out repository
+        # actions/checkout v7.0.1 - pinned by SHA against tag-move attacks.
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          go-version-file: services/api/go.mod
-          cache-dependency-path: services/api/go.sum
+          persist-credentials: false
 
       - name: Set up Node
         # actions/setup-node v7.1.0 - pinned by SHA.
@@ -260,15 +423,10 @@ jobs:
         working-directory: frontend
         run: npm run format:check -- --reporter=github
 
-      - name: Run frontend tests
-        # Still runs when only the lint or format check failed, so one CI
-        # round reports all problems together; the job fails either way.
-        if: ${{ success() || steps.lint.outcome == 'failure' || steps.format.outcome == 'failure' }}
-        working-directory: frontend
-        run: npm test -- --run
-
       - name: Cache basemap assets
         # actions/cache v6.1.0 — pinned by SHA.
+        # Still runs when only the lint or format check failed, so one CI
+        # round reports all problems together; the job fails either way.
         if: ${{ success() || steps.lint.outcome == 'failure' || steps.format.outcome == 'failure' }}
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
@@ -279,6 +437,82 @@ jobs:
         if: ${{ success() || steps.lint.outcome == 'failure' || steps.format.outcome == 'failure' }}
         working-directory: frontend
         run: npm run build
+
+  frontend-tests:
+    name: Tests / Frontend (tests ${{ matrix.shard }}/3)
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    steps:
+      - name: Check out repository
+        # actions/checkout v7.0.1 - pinned by SHA against tag-move attacks.
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        # actions/setup-go v7.1.0 - pinned by SHA. Needed by
+        # generatedGearSchema.test.ts which invokes `go run ./cmd/geargen --check`.
+        # Cache: see go-checks.
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version-file: services/api/go.mod
+          cache: false
+
+      - name: Restore Go caches
+        # actions/cache v6.1.0 - pinned by SHA. Saved by go-checks on main.
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: go-${{ runner.os }}-${{ hashFiles('services/api/go.mod', 'services/api/go.sum') }}-${{ github.sha }}
+          restore-keys: |
+            go-${{ runner.os }}-${{ hashFiles('services/api/go.mod', 'services/api/go.sum') }}-
+            go-${{ runner.os }}-
+
+      - name: Set up Node
+        # actions/setup-node v7.1.0 - pinned by SHA.
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          # Same major as local development (frontend/.nvmrc) and the images.
+          node-version-file: frontend/.nvmrc
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install frontend dependencies
+        working-directory: frontend
+        run: npm ci
+
+      - name: Run frontend tests
+        working-directory: frontend
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: npm test -- --shard="$SHARD/3"
+
+  frontend:
+    name: Tests / Frontend
+    needs: [frontend-checks, frontend-tests]
+    # always(): a skipped required check counts as passed, so the summary
+    # also runs when the run is cancelled and then fails.
+    if: ${{ always() }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    steps:
+      - name: Require every frontend job to pass
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "Results: $RESULTS"
+          for result in $RESULTS; do
+            if [ "$result" != success ]; then
+              echo "::error::A frontend job ended with: $result"
+              exit 1
+            fi
+          done
 
   ml-tests:
     name: Tests / ML
