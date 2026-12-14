@@ -4,7 +4,9 @@ name: Licences
 # review only sees what a pull request changes. The dependency data of the
 # default branch is checked against .github/licenses/; the Python packages
 # are read from the built ML image, because the dependency data lists only
-# the direct Python requirements without licences.
+# the direct Python requirements without licences. A third job checks that
+# the inventories under legal/dependency-inventory (THIRD_PARTY_NOTICES.md)
+# match the current dependency manifests.
 
 on:
   schedule:
@@ -16,6 +18,9 @@ on:
       - .github/workflows/licenses.yml
       - scripts/check-licenses.py
       - scripts/python-licenses.py
+      - scripts/legal/**
+      - legal/dependency-inventory/**
+      - THIRD_PARTY_NOTICES.md
 
 permissions:
   contents: read
@@ -73,9 +78,31 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
           python3 scripts/check-licenses.py --packages "$RUNNER_TEMP/python.tsv" --summary "$GITHUB_STEP_SUMMARY"
 
+  inventory:
+    name: Licences / inventories
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    steps:
+      - name: Check out repository
+        # actions/checkout v7.0.1 - pinned by SHA against tag-move attacks.
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - name: Check that the inventories are up to date
+        run: |
+          set -euo pipefail
+          scripts/legal/generate-third-party-inventory.sh
+          if ! git diff --quiet -- legal/dependency-inventory; then
+              git diff --stat -- legal/dependency-inventory
+              echo "::error::The third-party inventories are out of date. Run scripts/legal/generate-third-party-inventory.sh and commit legal/dependency-inventory."
+              exit 1
+          fi
+          echo "The inventories match the dependency manifests."
+
   report:
     name: Report a failed scheduled run
-    needs: [dependency-graph, python]
+    needs: [dependency-graph, python, inventory]
     if: ${{ failure() && github.event_name == 'schedule' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 5
