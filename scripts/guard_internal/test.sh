@@ -3414,14 +3414,15 @@ expect_status 1 "published remote: private term in an own commit is refused"
 expect_out "[private-term] commit $(git -C "$PU" rev-parse bad-term)" "published remote: own private term found"
 expect_out "[private-term] commit $PU_UP2" "published remote: upstream term still reported"
 expect_count 2 "^  \[private-term\]" "published remote: both private terms"
-# 5. other tracking refs, including nested remotes, exclude nothing
+# 5. other tracking refs, including nested ones, exclude nothing
 git init -q --bare "$TMP/pu-side.git"
 git -C "$PU" push -q "$TMP/pu-side.git" bad-term:refs/heads/x 2>/dev/null
 git -C "$PU" remote add side "$TMP/pu-side.git"
-git -C "$PU" remote add upstream/nest "$TMP/pu-side.git"
 git -C "$PU" fetch -q side 2>/dev/null
-git -C "$PU" fetch -q upstream/nest 2>/dev/null
-if [ "$(git -C "$PU" rev-parse refs/remotes/upstream/nest/x)" = "$(git -C "$PU" rev-parse bad-term)" ]; then ok; else bad "test set-up: nested remote not fetched"; fi
+# git refuses a remote named below an existing one, so the nested tracking
+# ref comes from a fetch by path.
+git -C "$PU" fetch -q "$TMP/pu-side.git" '+refs/heads/*:refs/remotes/upstream/nest/*' 2>/dev/null
+if [ "$(git -C "$PU" rev-parse refs/remotes/upstream/nest/x)" = "$(git -C "$PU" rev-parse bad-term)" ]; then ok; else bad "test set-up: nested tracking ref not fetched"; fi
 pu_run refs/heads/bad-term
 expect_status 1 "published remote: tracking refs of unlisted remotes exclude nothing"
 expect_out "[private-term] commit $(git -C "$PU" rev-parse bad-term)" "published remote: commit on an unlisted remote still scanned"
@@ -4097,8 +4098,15 @@ refuses "gate: command without its subcommand"
 gg "$GR" "$TMP/in.none" issue
 passes "gate: command alone prints its help"
 # Every command of the installed client is classified, and every alias its
-# help names stands for that command. Help output only, no network.
+# help names stands for that command. Help output only, no network. The
+# table describes one client version, so only that version is compared.
+gh_class() { # <words...>: the gate's "<command><TAB><class>"
+    "$KIT/gh-guard" --classify -- "$@" 2>&1
+}
+GH_TABLE_VERSION="$(sed -n 's/^GH_TABLE_VERSION="\([0-9.]*\)"$/\1/p' "$KIT/gh-guard")"
+if [ -n "$GH_TABLE_VERSION" ]; then ok; else bad "gate table: the client version of the table is not named"; fi
 GH_INSTALLED=""
+gh_ver=""
 IFS=: read -ra gh_dirs <<< "$GL_SAFE_PATH"
 for d in "${gh_dirs[@]}"; do
     case "$d" in /*) ;; *) continue ;; esac
@@ -4107,8 +4115,11 @@ for d in "${gh_dirs[@]}"; do
     GH_INSTALLED="$d/gh"
     break
 done
+[ -z "$GH_INSTALLED" ] || gh_ver="$("$GH_INSTALLED" --version 2>/dev/null | head -n 1)"
 if [ -z "$GH_INSTALLED" ]; then
     echo "NOTE: no client installed; the check of the gate's command table against its help was skipped."
+elif [ "$(printf '%s\n' "$gh_ver" | awk '{print $3}')" != "$GH_TABLE_VERSION" ]; then
+    echo "NOTE: the gate's command table describes gh $GH_TABLE_VERSION and the installed client is ${gh_ver:-of an unknown version}; the check of the table against its help was skipped."
 else
     mkdir -p "$TMP/ghcfg"
     gh_help() { # <command words...>
@@ -4124,10 +4135,6 @@ else
             s && /^  [a-z0-9-]+:/ {sub(/^  /, ""); sub(/:.*/, ""); print}'
     }
     gh_aliases() { awk '/^ALIASES$/ {s = 1; next} /^[A-Z]/ {s = 0} s && NF {gsub(/[ ,]+/, "\n"); print}' | awk 'NF'; }
-    gh_class() { # <words...>: the gate's "<command><TAB><class>"
-        "$KIT/gh-guard" --classify -- "$@" 2>&1
-    }
-    gh_ver="$("$GH_INSTALLED" --version 2>/dev/null | head -n 1)"
     : > "$TMP/gh-walk"
     gh_walk() { # <command words...>: "<words>|<aliases>" for it and below
         local h s
@@ -4160,15 +4167,6 @@ else
         done
     done < "$TMP/gh-walk"
     if [ "$n_walk" -gt 150 ]; then ok; else bad "gate table: only $n_walk commands of the installed client checked"; fi
-    case "$(gh_class zz-not-a-command)" in *"${TAB}unknown") ok ;; *) bad "gate table: an unknown command is unknown" ;; esac
-    for words in "repo deploy-key" "codespace ports"; do
-        read -ra w <<< "$words"
-        if [ "$(gh_class "${w[@]}" nonexistent)" = "$words nonexistent${TAB}unknown" ]; then
-            ok
-        else
-            bad "gate table: unknown leaf of $words"
-        fi
-    done
     # Compare both option spellings and which flags consume a value.
     # Descriptions in the help start after two or more spaces.
     while IFS='|' read -r words spec; do
@@ -4195,6 +4193,16 @@ else
         case "$(gh_class "$t" 1)" in *"${TAB}unknown") ok ;; *) bad "gate table: alias or extension '$t' is not refused" ;; esac
     done
 fi
+# These hold for every client version.
+case "$(gh_class zz-not-a-command)" in *"${TAB}unknown") ok ;; *) bad "gate table: an unknown command is unknown" ;; esac
+for words in "repo deploy-key" "codespace ports"; do
+    read -ra w <<< "$words"
+    if [ "$(gh_class "${w[@]}" nonexistent)" = "$words nonexistent${TAB}unknown" ]; then
+        ok
+    else
+        bad "gate table: unknown leaf of $words"
+    fi
+done
 gg "$GR" "$TMP/in.none" pr --zz-flag comment 1 --body x
 refuses "gate: option before the subcommand"
 if command -v script >/dev/null 2>&1; then
