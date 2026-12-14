@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/skadia-app/skadia/services/api/internal/routing/graph"
 )
@@ -45,6 +46,8 @@ func writeLandmarkTestTilesWithDist(t *testing.T, dir string, dist uint32) {
 			NodeLon:   []int32{lon, lon + 5000000, lon + 2500000},
 			NodeEle:   []int32{500, 600, 700},
 			IsBorder:  []bool{true, true, false},
+			// Fixed, so that tiles written at different moments are equal.
+			BuildTime: time.Unix(1_700_000_000, 0),
 		}
 		g.BorderIndex = graph.BuildBorderNodeIndex([]uint32{0, 1}, g.NodeLat, g.NodeLon)
 		if err := graph.Serialize(g, graph.TileFilePath(dir, id)); err != nil {
@@ -72,6 +75,43 @@ func landmarkSetsOf(t *testing.T, dir string, id uint32) []int {
 		}
 	}
 	return sets
+}
+
+// tileWithoutPreprocessingTime returns the tile file of dir with the
+// landmark preprocessing time in its landmark metadata and the file
+// checksum over it set to zero. Two runs on the same graph write the same
+// tile apart from these bytes; the time has a resolution of one second, so
+// it differs whenever the runs fall on both sides of a second boundary.
+func tileWithoutPreprocessingTime(t *testing.T, dir string, id uint32) []byte {
+	t.Helper()
+	data, err := os.ReadFile(graph.TileFilePath(dir, id))
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := int(binary.LittleEndian.Uint16(data[60:62]))
+	for i := range n {
+		off := graph.HeaderSize + i*12
+		if binary.LittleEndian.Uint16(data[off:off+2]) != graph.SectionLandmarkMeta {
+			continue
+		}
+		// The offset is 48 bits wide; the preprocessing time is the last 8
+		// of the 276 bytes of the metadata.
+		start := int(binary.LittleEndian.Uint64(append(slices.Clone(data[off+2:off+8]), 0, 0)))
+		length := int(binary.LittleEndian.Uint32(data[off+8 : off+12]))
+		if length != 276 {
+			t.Fatalf("tile %d: landmark metadata has %d bytes, want 276", id, length)
+		}
+		field := data[start+length-8 : start+length]
+		// A recent Unix time shows that the bytes are still the time field.
+		if ts := time.Unix(int64(binary.LittleEndian.Uint64(field)), 0); time.Since(ts) < 0 || time.Since(ts) > time.Minute {
+			t.Fatalf("tile %d: landmark metadata ends in %v, not in the preprocessing time", id, ts)
+		}
+		clear(field)
+		clear(data[len(data)-4:])
+		return data
+	}
+	t.Fatalf("tile %d has no landmark metadata", id)
+	return nil
 }
 
 func landmarkCheckpoints(t *testing.T, dir string) int {
@@ -164,14 +204,8 @@ func TestRunUnifiedLandmarkPreprocessing_RetryOnAnotherGraphRecomputes(t *testin
 		t.Fatalf("fresh run: %v", err)
 	}
 	for _, id := range []uint32{lmTestTileWest, lmTestTileEast} {
-		got, err := os.ReadFile(graph.TileFilePath(dir, id))
-		if err != nil {
-			t.Fatal(err)
-		}
-		want, err := os.ReadFile(graph.TileFilePath(fresh, id))
-		if err != nil {
-			t.Fatal(err)
-		}
+		got := tileWithoutPreprocessingTime(t, dir, id)
+		want := tileWithoutPreprocessingTime(t, fresh, id)
 		if !bytes.Equal(got, want) {
 			t.Fatalf("tile %d after the retry differs from a fresh run on the rebuilt tiles", id)
 		}
