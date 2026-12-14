@@ -1,0 +1,1323 @@
+#!/usr/bin/env bash
+#
+# Git pre-push hook: check everything a push would publish before anything
+# is uploaded.
+#
+# git runs it as `pre-push <remote name> <url>` with one line per ref on
+# standard input: <local ref> <local object> <remote ref> <remote object>.
+#
+# Checks:
+#   1. One read-only query of the remote at <url> (git ls-remote --symref)
+#      returns the refs it advertises (branches, tags, pull request heads)
+#      and its default branch. A failed query blocks the push, and so does
+#      a <url> that git would rewrite again for the query (rewrite rules
+#      in a chain): the query must read the repository the push goes to. Local
+#      remote-tracking refs are never taken as a statement about the remote.
+#      A default-branch tip missing locally is fetched from <url> right
+#      after the query, without updating any ref or FETCH_HEAD; a failed
+#      fetch blocks. Query and fetch run under the time limit
+#      skadia.guard.remoteTimeout (seconds, default 120); credential and
+#      passphrase prompts on the terminal keep working, and running out of
+#      time blocks the push.
+#   2. New commits per ref (deletions are skipped): reachable from the local
+#      object, not reachable from any advertised object that exists locally
+#      (the fetched default-branch tip included). Every later step works
+#      on these new commits. An annotated tag is
+#      peeled; the tag object itself is new when the remote does not
+#      advertise it. A ref whose object is no commit and no tag of a commit
+#      is refused.
+#   3. History: a pushed tip must not contain a commit listed in
+#      skadia.guard.forbiddenCommit (multi-valued, full commit ids), and
+#      every root commit of the tip must be a root commit of the remote's
+#      default branch or of another branch the remote advertises
+#      (refs/heads/*, as far as its tip exists locally). A root reachable
+#      only from other refs, such as pull request refs or tags, does not
+#      count. A remote without a default branch blocks (nothing to compare).
+#      Forbidden commits are looked for in the whole history of the tip,
+#      published commits included.
+#   4. Commit cap: more than 500 new commits in one push are refused unless
+#      SKADIA_GUARD_ALLOW_LARGE_PUSH=1. Above the cap, without that override,
+#      steps 5 and 8 are skipped. Message and name checks still run.
+#   5. guard-scan --range over the new commits (every rule, merge commits by
+#      what they add, the touch rule for private values). Each pushed tip
+#      is checked with the kit's data files of its own tree and with its
+#      own merge base with the default branch: one call per group of tips
+#      that share both.
+#   6. All new commit messages, annotated tag messages and tag objects
+#      merged into new commits (mergetag headers) use the commit-message
+#      profile with the private lists. Message and signature text goes
+#      through gitleaks under each applicable tip policy (step 8).
+#      The author and committer of every new commit and the tagger of
+#      every new annotated tag and merged tag must be an allowed identity
+#      (skadia.guard.allowedEmail, default user.email) or a service address
+#      of the hosting platform. The new
+#      commit and tag objects are read raw in one pass (git cat-file
+#      --batch): a header other than tree, parent, author, committer,
+#      encoding, gpgsig, gpgsig-sha256 and mergetag (object, type, tag and
+#      tagger in a tag), a missing, repeated or malformed header, a
+#      continuation line where none belongs, malformed signature armor,
+#      an encoding other than UTF-8 and a NUL byte are findings. Tag text
+#      includes apparent signatures. Readable armor headers also get the
+#      ref-name checks.
+#   7. The remote ref names and the names inside new annotated tags
+#      (ref-name profile), and the author, committer and tagger names of new
+#      commits, tags and merged tags (ref-name profile: private lists and
+#      local paths) unless listed in skadia.guard.allowedName
+#      (multi-valued).
+#   8. gitleaks over the new commits. Its configuration and ignore file come
+#      from the pushed commits (.gitleaks.toml and .gitleaksignore at each
+#      pushed tip; gitleaks' default rules and no ignore entries where a tip
+#      has none), never from the work tree: one run per group of tips with
+#      the same two files. A push that changes either file gets a notice.
+#      gitleaks gets the commits as the pushed tips and, after --not, the
+#      parents of new commits that the remote has; when that argument would
+#      be too long, the tips are spread over several runs.
+#      Required in strict mode (skadia.guard.strict); otherwise skipped with
+#      a notice when it is not installed.
+#
+# A configured skadia.guard.publishedRemote blocks the push. Local
+# tracking refs can be stale even when they refer to the destination.
+#
+# Every skadia.guard.* setting is read from the repository's own config file
+# (<git common dir>/config); guard-scan --check-env, run first, refuses one
+# given on the command line, in the environment or in a worktree config.
+#
+# Every finding is listed with its rule, the commit, tag or ref it belongs
+# to and its message (path and line where there is one), followed by one
+# summary line per ref. Exit codes: 0 push proceeds, 1 findings, 2 hook
+# error (fail-closed). Either non-zero code stops git before anything is
+# uploaded. The hook keeps no state between runs; its temporary files live
+# in <git common dir>/skadia-guard/tmp/ and are removed on exit.
+
+set -uo pipefail
+
+if [ -z "${BASH_VERSION:-}" ]; then
+    echo "pre-push: Bash required (this hook is not POSIX-portable)." >&2
+    exit 2
+fi
+
+PROG="pre-push"
+TAB=$'\t'
+MAX_NEW_COMMITS=500
+GITLEAKS_TIMEOUT_SEC=300
+# Upper bound in bytes for the one --log-opts argument of a gitleaks run:
+# half of the 128 KiB that Linux allows for a single argument
+# (MAX_ARG_STRLEN), so a run never fails to start for its size.
+GITLEAKS_LOG_OPTS_MAX=65536
+REMOTE_TIMEOUT_DEFAULT=120
+
+die() {
+    echo "$PROG: $*" >&2
+    echo "$PROG: push blocked." >&2
+    exit 2
+}
+
+guard_self_dir() {
+    local src="$1" dir target
+    while [ -L "$src" ]; do
+        dir=$(cd -P -- "$(dirname -- "$src")" && pwd) || return 1
+        target=$(readlink -- "$src") || return 1
+        case "$target" in
+            /*) src="$target" ;;
+            *) src="$dir/$target" ;;
+        esac
+    done
+    cd -P -- "$(dirname -- "$src")" && pwd
+}
+
+KIT_DIR=$(guard_self_dir "${BASH_SOURCE[0]}") || die "cannot resolve the kit directory"
+ENGINE="$KIT_DIR/guard-scan"
+[ -f "$ENGINE" ] && [ -x "$ENGINE" ] || die "scan engine not found: $ENGINE"
+
+REMOTE_NAME="${1:-}"
+URL="${2:-}"
+[ -n "$URL" ] || die "missing remote URL (git passes <remote name> <url>)"
+
+# A push sends the stored objects; replacement refs would make the scans
+# read other content. Policy paths must be literal and case sensitive.
+export GIT_NO_REPLACE_OBJECTS=1
+unset GIT_REPLACE_REF_BASE GIT_LITERAL_PATHSPECS GIT_GLOB_PATHSPECS GIT_NOGLOB_PATHSPECS GIT_ICASE_PATHSPECS
+
+# The common git directory holds the private lists, the guard settings and
+# the work directory. The variable has its own name: git reads
+# GIT_COMMON_DIR from the environment, and an inherited export must neither
+# be overwritten here nor pass on to the engine and the git calls below
+# unchecked.
+gcd=$(git rev-parse --git-common-dir 2>/dev/null) && [ -n "$gcd" ] || die "not inside a git repository"
+GUARD_COMMON_DIR=$(cd -P -- "$gcd" 2>/dev/null && pwd) || die "cannot resolve the git directory: $gcd"
+# An exported GIT_COMMON_DIR must name the common directory git finds
+# without it; otherwise the lists and settings of another repository would
+# apply. Once checked it is dropped (git finds the same directory without
+# it, and a relative value would name another place in the directories the
+# hook changes into).
+if [ -n "${GIT_COMMON_DIR+x}" ]; then
+    gcd=$(unset GIT_COMMON_DIR; git rev-parse --git-common-dir 2>/dev/null) && [ -n "$gcd" ] \
+        && gcd=$(cd -P -- "$gcd" 2>/dev/null && pwd) && [ "$gcd" = "$GUARD_COMMON_DIR" ] \
+        || die "GIT_COMMON_DIR is set in the environment ($GIT_COMMON_DIR) and does not name the common git directory of the repository being pushed. Unset it."
+    unset GIT_COMMON_DIR
+fi
+# The work tree git uses (GIT_WORK_TREE, core.worktree, or the current
+# directory when GIT_DIR is set; git sets GIT_DIR itself for hooks in
+# linked worktrees and for pushes started with -C or --git-dir) must not
+# belong to another repository: the engine reads the local configuration
+# and the legacy pattern file from it. A work tree that lies in no
+# repository of its own (a bare repository with a separate work tree) is
+# fine.
+TOP=$(git rev-parse --show-toplevel 2>/dev/null) || TOP=""
+if [ -n "$TOP" ]; then
+    wt_common=$(cd -- "$TOP" 2>/dev/null || exit 2
+        unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE
+        d=$(git rev-parse --git-common-dir 2>/dev/null) || exit 1
+        [ -n "$d" ] && cd -P -- "$d" 2>/dev/null && pwd || exit 2)
+    case "$?" in
+        0) [ "$wt_common" = "$GUARD_COMMON_DIR" ] \
+               || die "the work tree $TOP belongs to another repository ($wt_common) than the one being pushed ($GUARD_COMMON_DIR); GIT_DIR, GIT_WORK_TREE or core.worktree point elsewhere. Unset them or push from the repository's own work tree." ;;
+        1) ;;
+        *) die "cannot check the repository of the work tree $TOP" ;;
+    esac
+fi
+
+# The engine checks the guard directory and its children for links.
+# Run it before creating, protecting or pruning anything under that path.
+# In strict mode this also checks gitleaks, .gitleaks.toml and the private lists.
+"$ENGINE" --check-env < /dev/null || die "scan engine environment check failed"
+
+# Work directory next to the engine's (same base, same protection).
+W=""
+cleanup() { [ -z "$W" ] || rm -rf -- "$W"; }
+trap cleanup EXIT
+trap 'exit 2' HUP INT TERM
+work_base="$GUARD_COMMON_DIR/skadia-guard/tmp"
+(umask 077 && mkdir -p -- "$work_base") && chmod 700 "$work_base" \
+    || die "cannot create the work directory $work_base"
+now=$(date +%s) || die "cannot read the clock"
+for old in "$work_base"/push.*; do
+    [ -d "$old" ] || continue
+    mtime=$(stat -c %Y -- "$old" 2>/dev/null) || continue
+    if [ $((now - mtime)) -gt 86400 ]; then rm -rf -- "$old"; fi
+done
+W=$(mktemp -d "$work_base/push.XXXXXX" 2>/dev/null) || die "cannot create a work directory in $work_base"
+chmod 700 "$W" || die "cannot protect $W"
+# Ignore both repository and inherited grafts. An absent file in this
+# private directory avoids the warning Git emits even for an empty file.
+export GIT_GRAFT_FILE="$W/no-grafts"
+
+cat > "$W/stdin" || die "cannot read the ref list from standard input"
+
+# guard_config_get <git config options...> <key>: the repository's own
+# config file only (see --check-env above); exit 1 when unset.
+guard_config_get() {
+    git config --file "$GUARD_COMMON_DIR/config" "$@" 2>/dev/null
+}
+
+# Test presence, including empty and repeated entries, before skipping
+# deletions or contacting the destination.
+guard_config_get --get-all skadia.guard.publishedRemote > /dev/null
+case "$?" in
+    0) echo "$PROG: push blocked. Remove the unsupported setting with git config --unset-all skadia.guard.publishedRemote" >&2
+       exit 2 ;;
+    1) ;;
+    *) die "cannot read skadia.guard.publishedRemote" ;;
+esac
+
+REMOTE_TIMEOUT=$(guard_config_get --get skadia.guard.remoteTimeout)
+case "$?" in
+    0) [[ "$REMOTE_TIMEOUT" =~ ^[1-9][0-9]{0,4}$ ]] \
+           || die "invalid skadia.guard.remoteTimeout value '$REMOTE_TIMEOUT' (whole seconds, 1 to 99999)" ;;
+    1) REMOTE_TIMEOUT="$REMOTE_TIMEOUT_DEFAULT" ;;
+    *) die "cannot read skadia.guard.remoteTimeout" ;;
+esac
+# remote_git <git arguments...>: a git command that talks to the remote, under
+# the time limit. --foreground keeps git in the terminal's foreground process
+# group, so prompts for credentials or a key passphrase on the terminal keep
+# working; when the time is up git itself is stopped (TERM, KILL ten seconds
+# later); helpers it started, such as ssh, end when their pipes close.
+remote_git() {
+    timeout --foreground -k 10 "$REMOTE_TIMEOUT" git "$@"
+}
+# remote_failed <status> <what>: exit status of remote_git that is not 0.
+remote_failed() {
+    case "$1" in
+        124|137) die "$2: no answer from $URL within $REMOTE_TIMEOUT seconds (time limit: git config skadia.guard.remoteTimeout)" ;;
+    esac
+}
+
+is_oid() {
+    case "$1" in
+        *[!0-9a-f]*) return 1 ;;
+    esac
+    [ ${#1} -eq 40 ] || [ ${#1} -eq 64 ]
+}
+is_zero() {
+    case "$1" in
+        *[!0]*) return 1 ;;
+    esac
+    return 0
+}
+# count_lines <variable> <file>: the number of lines of <file> into
+# <variable>; a failed count stops the hook (an empty or garbled number
+# would switch every check that depends on it off).
+count_lines() {
+    local n
+    n=$(LC_ALL=C command awk 'END { print NR }' "$2") && [[ "$n" =~ ^[0-9]+$ ]] \
+        || die "cannot count the lines of ${2##*/}"
+    printf -v "$1" '%s' "$n"
+}
+# has_line <file> <line>: 0 when <file> holds exactly that line, 1 when
+# not; a failed search stops the hook.
+has_line() {
+    LC_ALL=C command grep -qxF -e "$2" -- "$1"
+    case "$?" in
+        0) return 0 ;;
+        1) return 1 ;;
+        *) die "cannot search ${1##*/}" ;;
+    esac
+}
+
+# ----------------------------------------------------------------------------
+# Refs to push (refs.tsv: index, local ref, local object, remote ref)
+# ----------------------------------------------------------------------------
+NREFS=0
+: > "$W/refs.tsv" || die "cannot initialize refs.tsv"
+while IFS= read -r line || [ -n "$line" ]; do
+    [ -n "$line" ] || continue
+    IFS=' ' read -r lref lobj rref robj rest <<EOF_LINE
+$line
+EOF_LINE
+    if [ -z "$rref" ] || [ -n "$rest" ] || ! is_oid "$lobj" || ! is_oid "$robj"; then
+        die "unexpected ref line on standard input: $line"
+    fi
+    is_zero "$lobj" && continue
+    NREFS=$((NREFS + 1))
+    printf '%s\t%s\t%s\t%s\n' "$NREFS" "$lref" "$lobj" "$rref" >> "$W/refs.tsv" || die "cannot record ref $rref"
+done < "$W/stdin" || die "cannot read the saved ref list"
+serialized=0
+count_lines serialized "$W/refs.tsv"
+[ "$serialized" = "$NREFS" ] || die "incomplete ref list: recorded $serialized of $NREFS refs"
+[ "$NREFS" -gt 0 ] || exit 0
+
+# A shallow boundary hides parents from both the root and forbidden
+# commit checks, even when the missing history is already published.
+shallow=$(git rev-parse --is-shallow-repository) \
+    || die "cannot determine whether the repository is shallow. Check the repository and retry."
+case "$shallow" in
+    false) ;;
+    true) die "shallow repository: obtain the full history with git fetch --unshallow before pushing." ;;
+    *) die "cannot determine whether the repository is shallow. Check the repository and retry." ;;
+esac
+
+# ----------------------------------------------------------------------------
+# 1. Remote query
+# ----------------------------------------------------------------------------
+# git hands the hook the URL it pushes to, with its url.<base>.insteadOf or
+# pushInsteadOf rule already applied. The remote query and the fetch below
+# pass that URL through url.<base>.insteadOf once more (and read a remote
+# of that name, if there is one). Only when that leaves the URL unchanged
+# do they read the repository the push goes to; otherwise (rewrite rules in
+# a chain, a remote named like the URL) the push is refused.
+# Compare the exact bytes, including the single newline git appends.
+# Command substitution would also remove newlines belonging to the URL.
+[[ "$URL" != *[[:cntrl:]]* ]] || die "remote URL contains a control character. Use a URL without control characters."
+# A custom receive service can write elsewhere even when the URL is
+# unchanged. Read the effective configuration seen by push. GIT_CONFIG
+# would redirect just the config query to a different file.
+receive_key="remote.$REMOTE_NAME.receivepack"
+(unset GIT_CONFIG; git config --get-all "$receive_key" > /dev/null)
+case "$?" in
+    0) die "$receive_key is set. Remove the custom receive service and use the default before pushing." ;;
+    1) ;;
+    *) die "cannot read $receive_key. Check the remote configuration and retry." ;;
+esac
+printf '%s\n' "$URL" > "$W/expected.url" || die "cannot record the remote URL"
+git ls-remote --get-url -- "$URL" < /dev/null > "$W/resolved.url" 2> "$W/git.err" \
+    || { cat "$W/git.err" >&2; die "cannot resolve the remote URL (git ls-remote --get-url failed)"; }
+cmp -s "$W/expected.url" "$W/resolved.url" \
+    || die "the destination cannot be checked. Use the final URL without a second rewrite or a conflicting remote name."
+remote_git ls-remote --symref -- "$URL" < /dev/null > "$W/remote" 2> "$W/remote.err"
+st=$?
+if [ "$st" -ne 0 ]; then
+    sed 's/^/    /' "$W/remote.err" >&2
+    remote_failed "$st" "cannot query the remote (git ls-remote)"
+    die "cannot query the remote at $URL (git ls-remote failed); its refs and default branch are needed to check this push"
+fi
+# adv.raw: advertised object ids; adv.branch: the ids of its branches
+# (refs/heads/*); DEF_REF / DEF_TIP: the remote's HEAD.
+LC_ALL=C command awk -F '\t' -v A="$W/adv.raw" -v B="$W/adv.branch" -v D="$W/default" '
+    BEGIN { printf "" > A; printf "" > B; dref = ""; dtip = "" }
+    /^ref: / { if ($2 == "HEAD") dref = substr($1, 6); next }
+    {
+        if (NF != 2 || $1 !~ /^[0-9a-f]+$/ || (length($1) != 40 && length($1) != 64)) {
+            print "pre-push: unexpected line from git ls-remote: " $0 > "/dev/stderr"; bad = 1; exit 3
+        }
+        print $1 > A
+        if (substr($2, 1, 11) == "refs/heads/") print $1 > B
+        if ($2 == "HEAD") dtip = $1
+    }
+    END { if (!bad) { print dref > D; print dtip > D } }
+' "$W/remote" || die "cannot read the answer of git ls-remote"
+{ IFS= read -r DEF_REF && IFS= read -r DEF_TIP; } < "$W/default" \
+    || die "cannot read the answer of git ls-remote"
+[ -z "$DEF_TIP" ] || is_oid "$DEF_TIP" || die "cannot read the default branch of the remote"
+LC_ALL=C sort -u "$W/adv.raw" > "$W/adv.ids" || die "sort failed"
+
+# The default-branch tip must exist locally before the new commits are
+# counted: commits the remote's default branch gained since the last fetch
+# (merges on the hosting side) are published history, not new.
+if [ -n "$DEF_TIP" ] && ! git cat-file -e "$DEF_TIP^{commit}" 2>/dev/null; then
+    fetch_ref="${DEF_REF:-HEAD}"
+    # A URL can also name a remote. Ignore its tracking mappings and
+    # pruning settings so the comparison cannot change a later lease.
+    remote_git fetch --quiet --refmap= --no-prune --no-prune-tags --no-tags --no-write-fetch-head --no-recurse-submodules \
+        --no-auto-maintenance -- "$URL" "$fetch_ref" < /dev/null 2> "$W/fetch.err"
+    st=$?
+    if [ "$st" -ne 0 ]; then
+        sed 's/^/    /' "$W/fetch.err" >&2
+        remote_failed "$st" "cannot fetch the remote's default branch ($fetch_ref)"
+        die "cannot fetch the remote's default branch ($fetch_ref) from $URL to compare root commits"
+    fi
+    git cat-file -e "$DEF_TIP^{commit}" 2>/dev/null \
+        || die "the remote's default branch changed while the push was checked; run the push again"
+fi
+
+# Advertised objects that exist locally, peeled to commits.
+: > "$W/adv.local" || die "cannot initialize adv.local"
+if [ -s "$W/adv.ids" ]; then
+    sed 's/$/^{commit}/' "$W/adv.ids" \
+        | git cat-file --batch-check='%(objectname)' > "$W/adv.check" 2> "$W/git.err" \
+        || { cat "$W/git.err" >&2; die "git cat-file failed on the advertised objects"; }
+    LC_ALL=C command awk 'NF == 1' "$W/adv.check" | LC_ALL=C sort -u > "$W/adv.local" \
+        || die "sort failed"
+fi
+
+# ----------------------------------------------------------------------------
+# Findings: pf.tsv (ref index or 0, rule, where, message)
+# ----------------------------------------------------------------------------
+: > "$W/pf.tsv" || die "cannot initialize pf.tsv"
+finding() { printf '%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "$4" >> "$W/pf.tsv" || die "cannot record a finding"; }
+
+# Local objects: type and peeled commit of every pushed object.
+LC_ALL=C command awk -F '\t' '{ print $3; print $3 "^{commit}" }' "$W/refs.tsv" \
+    | git cat-file --batch-check='%(objectname) %(objecttype)' > "$W/local.check" 2> "$W/git.err" \
+    || { cat "$W/git.err" >&2; die "git cat-file failed on the pushed objects"; }
+
+# refs.ok: index, local ref, local object, remote ref, type, tip commit.
+NC="$W/refs.noncommit" LC_ALL=C command awk -F '\t' -v OFS='\t' '
+    FILENAME == ARGV[1] { chk[FNR] = $0; next }
+    {
+        t = chk[2 * FNR - 1]; c = chk[2 * FNR]
+        split(t, a, " "); split(c, b, " ")
+        if (a[2] == "missing" || a[2] == "") { print "pre-push: pushed object " $3 " does not exist locally" > "/dev/stderr"; bad = 1; exit 3 }
+        if (b[2] != "commit") { print $1, "-", $2, $4 > ENVIRON["NC"]; next }
+        print $1, $2, $3, $4, a[2], b[1]
+    }' "$W/local.check" "$W/refs.tsv" > "$W/refs.ok" 2> "$W/awk.err" \
+    || { cat "$W/awk.err" >&2; die "cannot classify the pushed objects"; }
+ncommit=0
+count_lines ncommit "$W/refs.ok"
+nother=0
+if [ -s "$W/refs.noncommit" ]; then
+    count_lines nother "$W/refs.noncommit"
+    while IFS="$TAB" read -r i _ lref rref; do
+        finding "$i" non-commit "ref $rref" "NON-COMMIT: $lref points to an object that is neither a commit nor a tag of a commit; its content cannot be checked."
+    done < "$W/refs.noncommit" || die "cannot read the non-commit refs"
+fi
+[ "$((ncommit + nother))" = "$NREFS" ] || die "incomplete ref classification"
+
+# ----------------------------------------------------------------------------
+# 2. New commits and new annotated tags
+# ----------------------------------------------------------------------------
+# tips: the pushed tips that bring new commits.
+: > "$W/tips" || die "cannot initialize tips"
+: > "$W/new.all" || die "cannot initialize new.all"
+: > "$W/tags.new" || die "cannot initialize tags.new"
+while IFS="$TAB" read -r i lref lobj rref otype tip; do
+    { printf '%s\n' "$tip" || exit 2
+      if [ -s "$W/adv.local" ]; then printf -- '--not\n' && cat "$W/adv.local"; fi
+    } | git rev-list --stdin > "$W/new.$i" 2> "$W/git.err" \
+        || { cat "$W/git.err" >&2; die "git rev-list failed for $lref"; }
+    [ ! -s "$W/new.$i" ] || printf '%s\n' "$tip" >> "$W/tips" || die "cannot record the pushed tips"
+    cat "$W/new.$i" >> "$W/new.all" || die "cannot collect the new commits"
+    # Annotated tags: every tag object of the chain down to the commit that
+    # the remote does not advertise is new. Every type query must answer
+    # "tag" or, at the end of the chain, "commit".
+    if [ "$otype" = "tag" ]; then
+        obj="$lobj"
+        depth=0
+        while :; do
+            t=$(git cat-file -t "$obj" < /dev/null 2> "$W/git.err") \
+                || { cat "$W/git.err" >&2; die "cannot read the type of object $obj ($lref)"; }
+            case "$t" in
+                commit) break ;;
+                tag) ;;
+                *) die "$lref: the tag chain leads to a $t object, not to a commit" ;;
+            esac
+            depth=$((depth + 1))
+            [ "$depth" -le 20 ] || die "$lref: more than 20 nested tag objects"
+            ! has_line "$W/adv.ids" "$obj" || break
+            printf '%s\t%s\n' "$i" "$obj" >> "$W/tags.new" || die "cannot record the new tags"
+            obj=$(git cat-file tag "$obj" < /dev/null | LC_ALL=C command awk '/^$/ { exit } $1 == "object" { print $2; exit }') \
+                || die "cannot read tag object $obj"
+            is_oid "$obj" || die "cannot read the target of a tag object"
+        done
+    fi
+done < "$W/refs.ok" || die "cannot read the pushed refs"
+LC_ALL=C sort -u "$W/tips" -o "$W/tips" || die "sort failed"
+LC_ALL=C sort -u "$W/new.all" -o "$W/new.all" || die "sort failed"
+count_lines NNEW "$W/new.all"
+# tags.uniq: each new tag object once (with the first ref that brings it).
+LC_ALL=C sort -u -t "$TAB" -k2,2 "$W/tags.new" > "$W/tags.uniq" || die "sort failed on the new tags"
+ntags_new=0; ntags_uniq=0
+count_lines ntags_new "$W/tags.new"
+count_lines ntags_uniq "$W/tags.uniq"
+[ "$ntags_new" -eq 0 ] || [ "$ntags_uniq" -gt 0 ] || die "cannot list the new tags"
+
+# Boundary: the parents of new commits that are not new themselves. Every
+# tip in "tips" is new, and every path from such a tip to a commit the
+# remote has passes a boundary commit, so "<tips> --not <boundary>" selects
+# exactly the new commits, with far fewer ids than the advertised objects
+# (a remote can advertise thousands of branches, tags and pull request
+# refs).
+: > "$W/boundary" || die "cannot initialize boundary"
+if [ "$NNEW" -gt 0 ]; then
+    git rev-list --no-walk=unsorted --parents --stdin < "$W/new.all" > "$W/parents" 2> "$W/git.err" \
+        || { cat "$W/git.err" >&2; die "git rev-list failed on the parents of the new commits"; }
+    LC_ALL=C command awk 'FILENAME == ARGV[1] { n[$1] = 1; next }
+        { for (f = 2; f <= NF; f++) if (!($f in n)) print $f }' "$W/new.all" "$W/parents" \
+        | LC_ALL=C sort -u > "$W/boundary" || die "cannot list the boundary of the new commits"
+fi
+
+# ----------------------------------------------------------------------------
+# 3. History: forbidden commits and root commits
+# ----------------------------------------------------------------------------
+forbidden=$(guard_config_get --get-all skadia.guard.forbiddenCommit)
+case "$?" in
+    0|1) ;;
+    *) die "cannot read skadia.guard.forbiddenCommit" ;;
+esac
+: > "$W/forbidden" || die "cannot initialize forbidden"
+if [ -n "$forbidden" ]; then
+    while IFS= read -r f; do
+        f=$(printf '%s' "$f" | tr 'A-F' 'a-f') || die "cannot normalize a forbidden commit"
+        is_oid "$f" || die "invalid skadia.guard.forbiddenCommit value '$f' (a full commit id is expected)"
+        printf '%s\n' "$f" >> "$W/forbidden" || die "cannot record a forbidden commit"
+    done <<EOF_FORBIDDEN || die "cannot read forbidden commits"
+$forbidden
+EOF_FORBIDDEN
+fi
+
+: > "$W/known.roots" || die "cannot initialize known.roots"
+DEF_OK=0
+# Without a default branch every ref gets a finding below. The tip was
+# fetched after the remote query when it was missing. Known roots: those of
+# the default branch and of every advertised branch whose tip exists
+# locally. Pull request refs and tags do not count: anyone can open a pull
+# request with an unrelated history.
+if [ -n "$DEF_TIP" ]; then
+    : > "$W/branch.local" || die "cannot initialize branch.local"
+    if [ -s "$W/adv.branch" ]; then
+        LC_ALL=C sort -u "$W/adv.branch" | sed 's/$/^{commit}/' \
+            | git cat-file --batch-check='%(objectname)' > "$W/branch.check" 2> "$W/git.err" \
+            || { cat "$W/git.err" >&2; die "git cat-file failed on the advertised branches"; }
+        LC_ALL=C command awk 'NF == 1' "$W/branch.check" | LC_ALL=C sort -u > "$W/branch.local" \
+            || die "sort failed"
+    fi
+    { printf '%s\n' "$DEF_TIP" && cat "$W/branch.local"; } \
+        | git rev-list --stdin --max-parents=0 > "$W/known.roots" 2> "$W/git.err" \
+        || { cat "$W/git.err" >&2; die "git rev-list failed on the remote's branches"; }
+    DEF_OK=1
+fi
+DEF_NAME="${DEF_REF:-HEAD}"
+
+while IFS="$TAB" read -r i lref lobj rref otype tip; do
+    if [ "$DEF_OK" = 0 ]; then
+        finding "$i" history-root "ref $rref" "HISTORY: the remote reports no default branch (empty repository?), so the root commits of $lref cannot be compared with it. Create the default branch on the remote first."
+        continue
+    fi
+    git rev-list --parents "$tip" < /dev/null > "$W/hist" 2> "$W/git.err" \
+        || { cat "$W/git.err" >&2; die "git rev-list failed for $lref"; }
+    LC_ALL=C command awk -v i="$i" -v lref="$lref" -v rref="$rref" -v dn="$DEF_NAME" -v OFS='\t' '
+        FILENAME == ARGV[1] { fb[$1] = 1; next }
+        FILENAME == ARGV[2] { dr[$1] = 1; next }
+        {
+            if ($1 in fb) print i, "forbidden-commit", "commit " $1, "HISTORY: " lref " contains commit " $1 ", which is listed in skadia.guard.forbiddenCommit."
+            if (NF == 1 && !($1 in dr)) print i, "history-root", "commit " $1, "HISTORY: root commit " $1 " of " lref " is not a root commit of the remote default branch " dn " or of another branch on the remote; this would push an unrelated history."
+        }' "$W/forbidden" "$W/known.roots" "$W/hist" >> "$W/pf.tsv" || die "cannot check the history of $lref"
+done < "$W/refs.ok" || die "cannot read the pushed refs"
+
+# ----------------------------------------------------------------------------
+# 4. Commit cap
+# ----------------------------------------------------------------------------
+SCAN_CONTENT=1
+if [ "$NNEW" -gt "$MAX_NEW_COMMITS" ]; then
+    if [ "${SKADIA_GUARD_ALLOW_LARGE_PUSH:-0}" = "1" ]; then
+        echo "$PROG: SKADIA_GUARD_ALLOW_LARGE_PUSH=1: $NNEW new commits (more than $MAX_NEW_COMMITS) let through to the scans." >&2
+    else
+        finding 0 commit-cap "push" "COMMIT-CAP: $NNEW new commits in one push (more than $MAX_NEW_COMMITS). Skipped file content checks and secret scans of patches. Commit and tag messages, identities and names were still checked. On the maintainer's word: SKADIA_GUARD_ALLOW_LARGE_PUSH=1."
+        SCAN_CONTENT=0
+    fi
+fi
+
+# Engine call; tsv findings (rule, class, id, message) are appended to pf.tsv
+# with the given label for the id ("commit", "message", "name" or
+# "person"). ENG_TAG and ENG_OUT (defaults "-" and pf.tsv) name the first
+# column and the file for the range scans of step 5.
+ENG_TAG="-"
+ENG_OUT="$W/pf.tsv"
+engine_findings() {
+    local label="$1" st
+    shift
+    "$ENGINE" --format tsv "$@" < /dev/null > "$W/eng.out"
+    st=$?
+    case "$st" in
+        0|1) ;;
+        *) die "guard-scan failed (exit $st)" ;;
+    esac
+    # Every line must be a whole finding (rule, class, id, message). Exit 1
+    # needs at least one finding that is not a warning, exit 0 allows
+    # none: output that does not match the exit status is an engine error,
+    # never a pass.
+    LC_ALL=C command awk -F '\t' -v OFS='\t' -v label="$label" -v tag="$ENG_TAG" -v st="$st" '
+        NF < 4 || $1 == "" || $2 == "" || $3 == "" {
+            print "pre-push: malformed line from guard-scan: " substr($0, 1, 200) > "/dev/stderr"; bad = 1; exit 3
+        }
+        {
+            if ($2 != "warning") nb++
+            msg = substr($0, length($1) + length($2) + length($3) + 4)
+            id = $3
+            mt = (substr(id, 1, 9) == "mergetag:")
+            if (substr(id, 1, 4) == "tag:") where = "tag " substr(id, 5)
+            else if (mt) where = "commit " substr(id, 10) " (mergetag)"
+            else if (label == "name") where = "ref " id
+            else where = "commit " id
+            if (label == "message" && $1 != "identity" && !mt) where = where " (message)"
+            if (label == "name" && substr(id, 1, 4) == "tag:") where = where " (name)"
+            if (label == "person") where = where " (name)"
+            if (label == "header") where = where " (signature header)"
+            print tag, $1, where, msg
+        }
+        END {
+            if (bad) exit 3
+            if (st == 1 && nb == 0) { print "pre-push: guard-scan reported findings (exit 1) but listed none" > "/dev/stderr"; exit 3 }
+            if (st == 0 && nb > 0) { print "pre-push: guard-scan reported no finding (exit 0) but listed " nb > "/dev/stderr"; exit 3 }
+        }' "$W/eng.out" >> "$ENG_OUT" || die "guard-scan output does not match its exit status ($st)"
+}
+
+# ----------------------------------------------------------------------------
+# 5. Content of the new commits
+# ----------------------------------------------------------------------------
+NOT_ARGS=()
+if [ -s "$W/boundary" ]; then
+    NOT_ARGS=(--not)
+    while IFS= read -r o; do NOT_ARGS+=("$o"); done < "$W/boundary"
+fi
+
+# The engine reads the kit's data files (.githooks/<name>) at the tip of the
+# range it scans, and its suppression base is the merge base of that tip
+# with the default branch. So that no pushed ref is checked with the data
+# files or the suppression base of another, the tips with new commits are
+# grouped by the tree of .githooks at the tip and by that merge base, and
+# each group gets its own engine call: as many calls as distinct groups,
+# however many refs. A commit reachable from tips of several groups is
+# scanned once per group; an equal finding is listed once (grp.ref: ref
+# index, group; findings of these calls in pf.tsv carry "G:<groups>").
+: > "$W/grp.ref" || die "cannot initialize grp.ref"
+if [ "$SCAN_CONTENT" = 1 ] && [ "$NNEW" -gt 0 ]; then
+    if [ "$DEF_OK" = 1 ]; then base_args=(--default-tip "$DEF_TIP"); else base_args=(--no-default-tip); fi
+    # grp.tip: ref index and tip of the refs with new commits; grp.dir: the
+    # tree of .githooks at each of those tips ("-" when there is none).
+    : > "$W/grp.tip" || die "cannot initialize grp.tip"
+    while IFS="$TAB" read -r i lref lobj rref otype tip; do
+        [ ! -s "$W/new.$i" ] || printf '%s\t%s\n' "$i" "$tip" >> "$W/grp.tip" || die "cannot record a group member"
+    done < "$W/refs.ok" || die "cannot read the pushed refs"
+    LC_ALL=C command awk -F '\t' '{ print $2 ":.githooks" }' "$W/grp.tip" \
+        | git cat-file --batch-check='%(objectname) %(objecttype)' > "$W/grp.dir.raw" 2> "$W/git.err" \
+        || { cat "$W/git.err" >&2; die "git cat-file failed on the kit directories of the pushed tips"; }
+    # An object id, or "-" where git confirms that the tip has none; any
+    # other answer stops the hook.
+    LC_ALL=C command awk '
+        NF == 2 && $2 == "missing" { print "-"; next }
+        NF == 2 && $1 ~ /^[0-9a-f]+$/ && (length($1) == 40 || length($1) == 64) { print $1; next }
+        { print "pre-push: unexpected answer of git cat-file: " $0 > "/dev/stderr"; exit 3 }' "$W/grp.dir.raw" > "$W/grp.dir" \
+        || die "cannot read the kit directories of the pushed tips"
+    : > "$W/grp.in" || die "cannot initialize grp.in"
+    while IFS="$TAB" read -r i tip <&3 && IFS= read -r kdir <&4; do
+        mb="-"
+        if [ "$DEF_OK" = 1 ]; then
+            # The engine's own rule: no merge base, no suppression.
+            # git merge-base exits 1 when there is none; any other failure
+            # stops the hook.
+            mb=$(git merge-base "$DEF_TIP" "$tip" 2> "$W/git.err" < /dev/null)
+            case "$?" in
+                0) is_oid "$mb" || die "cannot read the merge base of $tip" ;;
+                1) mb="-" ;;
+                *) cat "$W/git.err" >&2; die "git merge-base failed for $tip" ;;
+            esac
+        fi
+        printf '%s\t%s %s\t%s\n' "$i" "$kdir" "$mb" "$tip" >> "$W/grp.in" || die "cannot group the pushed tips"
+    done 3< "$W/grp.tip" 4< "$W/grp.dir"
+    n_grp_in=0; n_grp_tip=0
+    count_lines n_grp_in "$W/grp.in"
+    count_lines n_grp_tip "$W/grp.tip"
+    [ "$n_grp_in" -gt 0 ] && [ "$n_grp_in" = "$n_grp_tip" ] || die "cannot group the pushed tips"
+    LC_ALL=C command awk -F '\t' -v OFS='\t' -v R="$W/grp.ref" '
+        {
+            if (!($2 in g)) g[$2] = ++n
+            k = g[$2]
+            print $1, k > R
+            if (!((k SUBSEP $3) in seen)) { seen[k SUBSEP $3] = 1; t[k] = (k in t) ? t[k] " " $3 : $3 }
+        }
+        END { for (k = 1; k <= n; k++) print k, t[k] }' "$W/grp.in" > "$W/grp.tips" \
+        || die "cannot group the pushed tips"
+    : > "$W/rng.raw" || die "cannot initialize rng.raw"
+    ENG_OUT="$W/rng.raw"
+    ngroups=0
+    while IFS="$TAB" read -r g tips_of_group; do
+        ngroups=$((ngroups + 1))
+        read -r -a group_tips <<< "$tips_of_group"
+        [ "${#group_tips[@]}" -gt 0 ] || die "empty group of pushed tips"
+        ENG_TAG="$g"
+        engine_findings commit "${base_args[@]}" --range "${group_tips[@]}" ${NOT_ARGS[@]+"${NOT_ARGS[@]}"}
+    done < "$W/grp.tips"
+    ENG_TAG="-"
+    ENG_OUT="$W/pf.tsv"
+    [ "$ngroups" -gt 0 ] || die "no range scan for the new commits"
+    # Equal findings of several groups: listed as often as the group that
+    # reports them most often, with every group that reports them.
+    LC_ALL=C command awk -F '\t' -v OFS='\t' '
+        {
+            g = $1; k = substr($0, length($1) + 2)
+            c = ++cnt[g SUBSEP k]
+            if (!(k in mx)) { order[++n] = k; mx[k] = 0; gl[k] = "" }
+            if (c > mx[k]) mx[k] = c
+            if (c == 1) gl[k] = gl[k] "," g
+        }
+        END {
+            for (i = 1; i <= n; i++) {
+                k = order[i]
+                for (j = 1; j <= mx[k]; j++) print "G:" substr(gl[k], 2), k
+            }
+        }' "$W/rng.raw" >> "$W/pf.tsv" || die "cannot merge the range findings"
+fi
+
+# ----------------------------------------------------------------------------
+# 6. Messages and identities (records: id, author, committer, text)
+# ----------------------------------------------------------------------------
+# The new commits and the new annotated tag objects are read as git stores
+# them (git cat-file --batch, length-delimited), never through formatted
+# log output, which ends a message at a NUL byte and re-encodes it. One awk
+# pass checks every header and builds
+#   records      id, author e-mail, committer e-mail, message (a tag or a
+#                merged tag: its tagger in both e-mail fields, id "tag:<id>"
+#                or "mergetag:<commit>"),
+#   persons.tsv  id and author, committer or tagger name,
+#   names        the tag names of new annotated tags (ref-name profile),
+#   sighdr       the free text of signature armor headers ("Comment: ..."),
+#   sigtext      commit armor headers outside the message records,
+# and reports a header it does not know, a header that is missing,
+# repeated or of the wrong form, a continuation line after a header that
+# takes none, signature data that is no signature (in a gpgsig header or
+# at the end of a tag message) and an encoding other than UTF-8 (messages
+# are checked as UTF-8). A NUL byte is reported per object; the text after
+# it is scanned with the byte read as a blank.
+: > "$W/records" || die "cannot initialize records"
+: > "$W/persons.tsv" || die "cannot initialize persons.tsv"
+: > "$W/names" || die "cannot initialize names"
+: > "$W/sighdr" || die "cannot initialize sighdr"
+: > "$W/sigtext" || die "cannot initialize sigtext"
+cut -f2 "$W/tags.uniq" > "$W/tags.ids" || die "cannot list the new tags"
+cat "$W/new.all" "$W/tags.ids" > "$W/obj.ids" || die "cannot list the new objects"
+NOBJ=0
+count_lines NOBJ "$W/obj.ids"
+# Include peeled tips of new tags even if they add no commits. Keep
+# those tips out of the patch arguments: the boundary only covers new
+# history. Share one grouping for both kinds of scan.
+: > "$W/gl.ref" || die "cannot initialize gl.ref"
+policy_groups=0
+patch_groups=0
+if [ "$NOBJ" -gt 0 ]; then
+    LC_ALL=C command awk -F '\t' '
+        FILENAME == ARGV[1] { fresh[$1] = 1; next }
+        FILENAME == ARGV[2] { tagged[$1] = 1; next }
+        ($6 in fresh) || ($1 in tagged) { print $6 }
+    ' "$W/tips" "$W/tags.new" "$W/refs.ok" | LC_ALL=C sort -u > "$W/gl.tips" || die "cannot list policy tips"
+    # Configuration and ignore file of each pushed tip (blob ids, "-"
+    # where git confirms that the tip has none); tips with the same pair
+    # share one run. Any other answer (a directory of that name, an
+    # unexpected line) stops the hook instead of falling back to the
+    # default rules.
+    # A batch lookup of tip:path says "missing" for both an absent
+    # path and an unreadable object. Only the tree decides membership.
+    while IFS= read -r tip; do
+        git -c color.ui=never ls-tree --full-tree "$tip" -- ':(top,literal).gitleaks.toml' ':(top,literal).gitleaksignore' > "$W/gl.files" \
+            || die "cannot inspect the gitleaks files of $tip"
+        cfg=-; ign=-
+        while IFS= read -r entry; do
+            [[ "$entry" =~ ^100(644|755)\ blob\ ([0-9a-f]{40}|[0-9a-f]{64})$'\t'(.+)$ ]] \
+                || die "expected regular files at .gitleaks.toml and .gitleaksignore in $tip. Restore the policy files."
+            case "${BASH_REMATCH[3]}" in
+                .gitleaks.toml) [ "$cfg" = - ] || die "duplicate .gitleaks.toml in $tip"; cfg=${BASH_REMATCH[2]} ;;
+                .gitleaksignore) [ "$ign" = - ] || die "duplicate .gitleaksignore in $tip"; ign=${BASH_REMATCH[2]} ;;
+                *) die "unexpected gitleaks file in $tip" ;;
+            esac
+        done < "$W/gl.files" || die "cannot read the gitleaks files of $tip"
+        printf '%s %s\t%s\n' "$cfg" "$ign" "$tip" || exit 2
+    done < "$W/gl.tips" | LC_ALL=C sort > "$W/gl.groups" || die "cannot read the gitleaks files of the pushed tips"
+    ntips=0; ngrouped=0
+    count_lines ntips "$W/gl.tips"
+    count_lines ngrouped "$W/gl.groups"
+    [ "$ntips" -gt 0 ] && [ "$ngrouped" = "$ntips" ] || die "incomplete gitleaks groups"
+    # Map each ref to its policy, and each policy to a representative
+    # commit and the subset of its tips which actually need patches.
+    GLREF="$W/gl.ref" LC_ALL=C command awk -F '\t' -v OFS='\t' '
+        FILENAME == ARGV[1] { fresh[$1] = 1; next }
+        FILENAME == ARGV[2] {
+            if (!($1 in group)) { group[$1] = ++n; pair[n] = $1; tip[n] = $2 }
+            g = group[$1]; bytip[$2] = g
+            if ($2 in fresh) patches[g] = (g in patches ? patches[g] " " : "") $2
+            next
+        }
+        FILENAME == ARGV[3] { tagged[$1] = 1; next }
+        ($6 in fresh) || ($1 in tagged) { print $1, bytip[$6] > ENVIRON["GLREF"] }
+        END { for (g = 1; g <= n; g++) print g, pair[g], tip[g], patches[g] }
+    ' "$W/tips" "$W/gl.groups" "$W/tags.new" "$W/refs.ok" > "$W/gl.runs" || die "cannot group the pushed tips for gitleaks"
+    # Verify both the policy list and the patch tips against the inputs.
+    # Losing a whole group must not enable the single-policy shortcut.
+    LC_ALL=C command awk -F '\t' '
+        FILENAME == ARGV[1] { needed[$1] = 1; next }
+        FILENAME == ARGV[2] {
+            if (!($1 in group)) group[$1] = ++n
+            bytip[$2] = group[$1]; next
+        }
+        FILENAME == ARGV[3] { tagged[$1] = 1; next }
+        FILENAME == ARGV[4] {
+            if (($1 in tagged) || ($6 in needed)) {
+                if (!($6 in bytip)) exit 3
+                expected[$1] = bytip[$6]
+            }
+            next
+        }
+        FILENAME == ARGV[5] {
+            if ($2 != expected[$1]) exit 3
+            delete expected[$1]; refs[$2]++; next
+        }
+        {
+            runs++
+            if ($1 != runs || group[$2] != runs || bytip[$3] != runs || !refs[runs]) exit 3
+            k = split($4, tips, " ")
+            for (i = 1; i <= k; i++) {
+                t = tips[i]
+                if (bytip[t] != runs || !(t in needed)) exit 3
+                delete needed[t]
+            }
+        }
+        END {
+            if (!n || runs != n) exit 3
+            for (t in needed) exit 3
+            for (i in expected) exit 3
+        }
+    ' "$W/tips" "$W/gl.groups" "$W/tags.new" "$W/refs.ok" "$W/gl.ref" "$W/gl.runs" || die "incomplete gitleaks groups"
+    count_lines policy_groups "$W/gl.runs"
+    [ "$policy_groups" -gt 0 ] || die "no policy for the new objects"
+fi
+# nul_scan <file of object ids> <object type>: a finding per object that
+# holds a NUL byte.
+nul_scan() {
+    local o n
+    while IFS= read -r o; do
+        n=$(git cat-file "$2" "$o" < /dev/null 2> "$W/git.err" | tr -cd '\000' | wc -c) \
+            || { cat "$W/git.err" >&2; die "cannot read $2 object $o"; }
+        n=${n//[[:space:]]/}
+        [[ "$n" =~ ^[0-9]+$ ]] || die "cannot search $2 object $o for NUL bytes"
+        [ "$n" -eq 0 ] || finding - nul-byte "$2 $o" "NUL-BYTE: the $2 object holds $n NUL byte(s); git shows its text only up to the first one, so the rest would be published unread. Recreate the $2 without them."
+    done < "$1"
+}
+if [ "$NOBJ" -gt 0 ]; then
+    git cat-file --batch < "$W/obj.ids" > "$W/obj.raw" 2> "$W/git.err" \
+        || { cat "$W/git.err" >&2; die "git cat-file failed on the new commits and tags"; }
+    nnul=$(tr -cd '\000' < "$W/obj.raw" | wc -c) || die "cannot search the new objects for NUL bytes"
+    nnul=${nnul//[[:space:]]/}
+    [[ "$nnul" =~ ^[0-9]+$ ]] || die "cannot search the new objects for NUL bytes"
+    if [ "$nnul" -gt 0 ]; then
+        nul_scan "$W/new.all" commit
+        nul_scan "$W/tags.ids" tag
+    fi
+    tr '\000' ' ' < "$W/obj.raw" \
+        | NM="$W/persons.tsv" REC="$W/records" TN="$W/names" HD="$W/sighdr" ST="$W/sigtext" \
+          DIR="$W" LC_ALL=C command awk -v OFS='\t' -v want="$NOBJ" -v groups="$policy_groups" '
+            function clean(v) { v = substr(v, 1, 40); gsub(/[^A-Za-z0-9_.:+-]/, "?", v); return v }
+            function find(rule, where, msg) { print "-", rule, where, msg }
+            function is_oid(v) { return (v ~ /^[0-9a-f]+$/ && (length(v) == 40 || length(v) == 64)) }
+            # git writes "Name <e-mail> <seconds> <+hhmm>"; nothing else may
+            # follow.
+            function is_ident(v) { return (v ~ /^[^<>]* <[^<>]*> [0-9]+ [-+][0-9][0-9][0-9][0-9]$/) }
+            function name_of(v,    n) { n = substr(v, 1, index(v, " <") - 1); sub(/ +$/, "", n); return n }
+            function mail_of(v,    lt, gt, m) {
+                lt = index(v, "<"); gt = index(v, ">"); m = substr(v, lt + 1, gt - lt - 1)
+                gsub(/[[:space:][:cntrl:]]/, "?", m)
+                return m
+            }
+            function person(id, nm) {
+                if (nm == "" || ((id SUBSEP nm) in seenp)) return
+                seenp[id SUBSEP nm] = 1
+                print id "\t" nm > ENVIRON["NM"]
+            }
+            # Shared objects belong to every policy of a ref bringing them.
+            # Route all records of the stored object together, including
+            # merged tags and signature headers outside the message.
+            function member(o, g) {
+                if (g == "") exit 3
+                if (!((o SUBSEP g) in seen)) {
+                    seen[o SUBSEP g] = 1
+                    policies[o] = policies[o] " " g
+                }
+            }
+            function record(f, id, a, c, t,    data, i, n, gs, file) {
+                data = id Z a Z c Z t Z
+                printf "%s", data > ENVIRON[f]
+                if (groups <= 1 || (f != "REC" && f != "ST")) return
+                if (!(oid in policies)) exit 3
+                n = split(policies[oid], gs, " ")
+                for (i = 1; i <= n; i++) {
+                    file = ENVIRON[f] "." gs[i]
+                    printf "%s", data >> file
+                    if (close(file) != 0) exit 3
+                }
+            }
+            function sig_kind(l) {
+                if (l == "-----BEGIN PGP SIGNATURE-----") return "PGP SIGNATURE"
+                if (l == "-----BEGIN SSH SIGNATURE-----") return "SSH SIGNATURE"
+                if (l == "-----BEGIN SIGNED MESSAGE-----") return "SIGNED MESSAGE"
+                return ""
+            }
+            # sig_block(A, from, to, ...): A[from..to] must be one signature
+            # block: begin marker, base64 lines, blank lines, and for an
+            # OpenPGP block armor headers, whose text is scanned; end marker.
+            function sig_block(A, from, to, where, rule, pfx, hid, what,    kind, i, l, ht) {
+                kind = sig_kind(A[from])
+                if (kind == "") {
+                    find(rule, where, pfx ": " what " does not start with a signature marker; it would be published unread. Recreate it.")
+                    return
+                }
+                if (to <= from || A[to] != "-----END " kind "-----") {
+                    find(rule, where, pfx ": " what " has no end marker; it would be published unread. Recreate it.")
+                    return
+                }
+                ht = ""
+                for (i = from + 1; i < to; i++) {
+                    l = A[i]
+                    if (l == "" || l ~ /^[A-Za-z0-9+\/=]+$/) continue
+                    if (kind == "PGP SIGNATURE" && l ~ /^[A-Za-z][A-Za-z0-9-]*: /) { ht = ht l "\n"; continue }
+                    find(rule, where, pfx ": " what " holds a line that is no signature data; it would be published unread. Recreate it.")
+                    return
+                }
+                if (ht != "") {
+                    record("HD", hid, "", "", ht)
+                    if (is_oid(hid)) record("ST", hid, "", "", ht)
+                }
+            }
+            # do_tag(A, from, to, id, where, rule, pfx, merged): a tag object
+            # in A[from..to]; merged = 1 for a mergetag header of a commit.
+            function do_tag(A, from, to, id, where, rule, pfx, merged,    i, j, k, l, sp, key, val, nobj, ntype, ntag, ntagger, tname, tem, tnm, msg, kind, full) {
+                nobj = ntype = ntag = ntagger = 0; tname = tem = tnm = ""
+                for (i = from; i <= to; i++) {
+                    l = A[i]
+                    if (l == "") break
+                    if (substr(l, 1, 1) == " ") {
+                        find(rule, where, pfx ": a continuation line in the tag header; it would be published unread. Recreate the tag.")
+                        continue
+                    }
+                    sp = index(l, " ")
+                    key = (sp > 0) ? substr(l, 1, sp - 1) : l
+                    val = (sp > 0) ? substr(l, sp + 1) : ""
+                    if (key == "object") { nobj++; if (!is_oid(val)) find(rule, where, pfx ": the tag header \"object\" has a malformed value; it would be published unread. Recreate the tag.") }
+                    else if (key == "type") { ntype++; if (val !~ /^(commit|tree|blob|tag)$/) find(rule, where, pfx ": the tag header \"type\" has a malformed value; it would be published unread. Recreate the tag.") }
+                    else if (key == "tag") { ntag++; tname = val; if (val == "") find(rule, where, pfx ": the tag has an empty name. Recreate the tag.") }
+                    else if (key == "tagger") {
+                        ntagger++
+                        if (is_ident(val)) { tnm = name_of(val); tem = mail_of(val) }
+                        else find(rule, where, pfx ": the tag header \"tagger\" has a malformed value; it would be published unread. Recreate the tag.")
+                    }
+                    else find(rule, where, pfx ": the tag carries a header \"" clean(key) "\" that this hook does not check; it would be published unread. Recreate the tag without it.")
+                }
+                if (nobj != 1 || ntype != 1 || ntag != 1 || ntagger > 1)
+                    find(rule, where, pfx ": the tag header needs object, type and tag once each and at most one tagger. Recreate the tag.")
+                # Armor is only a format check. Scan the stored text too:
+                # even a single word can look like encoded data. Keep the
+                # original check across the lines on either side of a block.
+                msg = ""
+                for (j = i + 1; j <= to; j++) {
+                    kind = sig_kind(A[j])
+                    if (kind == "") { msg = msg A[j] "\n"; continue }
+                    for (k = j + 1; k <= to && A[k] != "-----END " kind "-----"; k++) ;
+                    if (k > to) k = to
+                    sig_block(A, j, k, where, rule, pfx, id, "a signature in the tag message")
+                    j = k
+                }
+                if (k > 0) {
+                    full = merged ? tname "\n" : ""
+                    for (j = i + 1; j <= to; j++) full = full A[j] "\n"
+                    record("REC", id, tem, tem, full)
+                }
+                if (merged) {
+                    record("REC", id, tem, tem, tname "\n" msg)
+                    person(id, tnm)
+                } else {
+                    record("REC", id, tem, tem, msg)
+                    record("TN", id, "", "", tname)
+                    person(id, tnm)
+                }
+            }
+            function flush(oid, key) {
+                if (key == "mergetag") do_tag(B, 1, nb, "mergetag:" oid, "commit " oid " (mergetag)", "commit-header", "COMMIT-HEADER", 1)
+                else sig_block(B, 1, nb, "commit " oid, "commit-header", "COMMIT-HEADER", oid, "the signature in header \"" key "\"")
+            }
+            function do_commit(oid,    where, i, j, l, sp, key, val, pend, ntree, nauth, ncomm, nenc, aem, cem, msg, lv) {
+                where = "commit " oid
+                ntree = nauth = ncomm = nenc = 0; pend = key = aem = cem = ""; nb = 0
+                for (i = 1; i <= n; i++) {
+                    l = L[i]
+                    if (substr(l, 1, 1) == " ") {
+                        if (pend != "") { B[++nb] = substr(l, 2); continue }
+                        find("commit-header", where, "COMMIT-HEADER: a continuation line follows the header \"" clean(key) "\", which takes none; it would be published unread. Recreate the commit.")
+                        continue
+                    }
+                    if (pend != "") { flush(oid, pend); pend = "" }
+                    if (l == "") break
+                    sp = index(l, " ")
+                    key = (sp > 0) ? substr(l, 1, sp - 1) : l
+                    val = (sp > 0) ? substr(l, sp + 1) : ""
+                    if (key == "tree" || key == "parent") {
+                        if (key == "tree") ntree++
+                        if (!is_oid(val)) find("commit-header", where, "COMMIT-HEADER: the header \"" key "\" has a malformed value; it would be published unread. Recreate the commit.")
+                    }
+                    else if (key == "author" || key == "committer") {
+                        if (key == "author") nauth++; else ncomm++
+                        if (!is_ident(val)) find("commit-header", where, "COMMIT-HEADER: the header \"" key "\" has a malformed value (name <e-mail> time zone, nothing else); it would be published unread. Recreate the commit.")
+                        else {
+                            person(oid, name_of(val))
+                            if (key == "author") aem = mail_of(val); else cem = mail_of(val)
+                        }
+                    }
+                    else if (key == "encoding") {
+                        nenc++
+                        lv = tolower(val)
+                        if (lv != "utf-8" && lv != "utf8")
+                            find("commit-header", where, "COMMIT-HEADER: the commit declares the encoding \"" clean(val) "\"; messages are checked as UTF-8 only. Recreate the commit in UTF-8.")
+                    }
+                    else if (key == "gpgsig" || key == "gpgsig-sha256" || key == "mergetag") { pend = key; nb = 1; B[1] = val }
+                    else find("commit-header", where, "COMMIT-HEADER: the commit carries a header \"" clean(key) "\" that this hook does not check; it would be published unread. Recreate the commit without it.")
+                }
+                if (pend != "") flush(oid, pend)
+                if (ntree != 1 || nauth != 1 || ncomm != 1 || nenc > 1)
+                    find("commit-header", where, "COMMIT-HEADER: the commit needs tree, author and committer once each and at most one encoding. Recreate the commit.")
+                msg = ""
+                for (j = i + 1; j <= n; j++) msg = msg L[j] "\n"
+                record("REC", oid, aem, cem, msg)
+            }
+            BEGIN {
+                Z = sprintf("%c", 0); state = 0; nobj = 0
+                if (groups > 1) {
+                    dir = ENVIRON["DIR"]
+                    refs = dir "/gl.ref"; tags = dir "/tags.new"
+                    while ((rc = getline row < refs) > 0) {
+                        split(row, ref, "\t"); policy[ref[1]] = ref[2]
+                        file = dir "/new." ref[1]
+                        while ((r = getline obj < file) > 0) member(obj, ref[2])
+                        if (r < 0) exit 3
+                        close(file)
+                    }
+                    if (rc < 0) exit 3
+                    while ((rc = getline row < tags) > 0) {
+                        split(row, ref, "\t"); member(ref[2], policy[ref[1]])
+                    }
+                    if (rc < 0) exit 3
+                }
+            }
+            state == 0 {
+                if ($0 !~ /^[0-9a-f]+ (commit|tag) [0-9]+$/) { print "pre-push: unexpected object from git cat-file: " $0 > "/dev/stderr"; bad = 1; exit 3 }
+                split($0, hd, " "); oid = hd[1]; otype = hd[2]; size = hd[3] + 0; got = 0; n = 0; split("", L); state = 1
+                next
+            }
+            {
+                start = got
+                got += length($0) + 1
+                if (start < size) L[++n] = $0
+                if (got == size + 1) {
+                    if (otype == "commit") do_commit(oid)
+                    else do_tag(L, 1, n, "tag:" oid, "tag " oid, "tag-header", "TAG-HEADER", 0)
+                    nobj++; state = 0
+                }
+                else if (got > size + 1) { print "pre-push: object stream out of step" > "/dev/stderr"; bad = 1; exit 3 }
+            }
+            END {
+                if (bad) exit 3
+                if (state != 0) { print "pre-push: truncated object stream" > "/dev/stderr"; exit 3 }
+                if (nobj != want) { print "pre-push: git cat-file returned " nobj " of " want " objects" > "/dev/stderr"; exit 3 }
+            }' >> "$W/pf.tsv" \
+        || die "cannot read the new commits and tags"
+fi
+# With a single policy the normal records call also checks secrets.
+# With several, check identities once on the complete record set. The
+# engine includes the generic rules in policy calls as well, so merge
+# identical generic diagnostics independently of the policy.
+ENG_OUT="$W/message.findings"
+: > "$ENG_OUT" || die "cannot initialize message findings"
+if [ "$policy_groups" -gt 1 ]; then
+    engine_findings message --identities --profile commit-message --records "$W/records"
+fi
+if [ "$policy_groups" -gt 0 ]; then
+    scanned=0
+    while IFS="$TAB" read -r g pair policy_tip tips_of_group; do
+        scanned=$((scanned + 1))
+        [ "$g" = "$scanned" ] && is_oid "$policy_tip" || die "invalid gitleaks group"
+        if [ -n "$tips_of_group" ] && [ "$SCAN_CONTENT" = 1 ] && command -v gitleaks >/dev/null 2>&1; then
+            cfg_blob="${pair%% *}"; ign_blob="${pair##* }"
+            mkdir -- "$W/gl.ign.$g" || die "cannot create $W/gl.ign.$g"
+            if [ "$cfg_blob" = "-" ]; then
+                printf '[extend]\nuseDefault = true\n' > "$W/gl.cfg.$g.toml" || die "cannot write the gitleaks configuration"
+            else
+                git cat-file blob "$cfg_blob" > "$W/gl.cfg.$g.toml" 2> "$W/git.err" \
+                    || { cat "$W/git.err" >&2; die "cannot read .gitleaks.toml of a pushed tip"; }
+            fi
+            if [ "$ign_blob" != "-" ]; then
+                git cat-file blob "$ign_blob" > "$W/gl.ign.$g/.gitleaksignore" 2> "$W/git.err" \
+                    || { cat "$W/git.err" >&2; die "cannot read .gitleaksignore of a pushed tip"; }
+            fi
+            patch_groups=$((patch_groups + 1))
+        fi
+        suffix=".$g"
+        identity_args=()
+        if [ "$policy_groups" = 1 ]; then suffix=""; identity_args=(--identities); fi
+        ENG_TAG="P:$g"
+        policy_args=(--gitleaks --gitleaks-policy "$policy_tip" --profile commit-message)
+        [ -s "$W/records$suffix" ] || die "missing message records for $policy_tip"
+        engine_findings message "${identity_args[@]}" "${policy_args[@]}" --records "$W/records$suffix"
+        if [ -s "$W/sigtext$suffix" ]; then
+            engine_findings header "${policy_args[@]}" --records "$W/sigtext$suffix"
+        fi
+    done < "$W/gl.runs"
+    [ "$scanned" = "$policy_groups" ] || die "incomplete message policy scans"
+    ENG_TAG="-"
+fi
+# Keep the ref-name profile as well, since it recognizes extra coordinate separators.
+if [ -s "$W/sighdr" ]; then
+    engine_findings header --profile ref-name --records "$W/sighdr"
+fi
+# Keep the reporting policy set for each distinct scanner finding.
+policy_findings() {
+    LC_ALL=C command awk -F '\t' -v OFS='\t' '
+        {
+            k = substr($0, length($1) + 2)
+            if (!(k in seen)) { seen[k] = 1; order[++n] = k }
+            if ($2 ~ /^gitleaks:/ && !reported[$1 SUBSEP k]++)
+                scope[k] = scope[k] (scope[k] == "" ? "P:" : ",") substr($1, 3)
+        }
+        END {
+            for (i = 1; i <= n; i++) {
+                k = order[i]; print (scope[k] == "" ? "-" : scope[k]), k
+            }
+        }' "$1" >> "$W/pf.tsv" || die "cannot collect scanner findings"
+}
+policy_findings "$ENG_OUT"
+ENG_OUT="$W/pf.tsv"
+
+# ----------------------------------------------------------------------------
+# 7. Ref names and person names
+# ----------------------------------------------------------------------------
+named=0
+while IFS="$TAB" read -r i lref lobj rref; do
+    printf '%s\0\0\0%s\0' "$rref" "$rref" >> "$W/names" || die "cannot record ref name $rref"
+    named=$((named + 1))
+done < "$W/refs.tsv" || die "cannot read the ref names"
+[ "$named" = "$NREFS" ] || die "incomplete ref names"
+engine_findings name --profile ref-name --records "$W/names"
+
+# Author, committer and tagger names: one record per id and name, except
+# the names listed in skadia.guard.allowedName (exact match).
+allowed_names=$(guard_config_get --get-all skadia.guard.allowedName)
+case "$?" in
+    0|1) ;;
+    *) die "cannot read skadia.guard.allowedName" ;;
+esac
+if [ -s "$W/persons.tsv" ]; then
+    printf '%s\n' "$allowed_names" > "$W/names.allowed" || die "cannot record the allowed names"
+    LC_ALL=C command awk 'BEGIN { ORS = sprintf("%c", 0) }
+        FILENAME == ARGV[1] { if ($0 != "") ok[$0] = 1; next }
+        {
+            t = index($0, "\t"); id = substr($0, 1, t - 1); nm = substr($0, t + 1)
+            if (nm in ok) next
+            print id; print ""; print ""; print nm
+        }' "$W/names.allowed" "$W/persons.tsv" > "$W/persons" || die "cannot build the name records"
+    if [ -s "$W/persons" ]; then
+        engine_findings person --profile ref-name --records "$W/persons"
+    fi
+fi
+
+# ----------------------------------------------------------------------------
+# 8. gitleaks over the new commits
+# ----------------------------------------------------------------------------
+# Content that a merge commit adds itself (a conflict resolution) is not in
+# the patches gitleaks reads (git log without -m); the engine's own secret
+# rules cover it in the range scan of step 5.
+if [ "$SCAN_CONTENT" = 1 ] && [ "$NNEW" -gt 0 ]; then
+    if command -v gitleaks >/dev/null 2>&1; then
+        gl_changed=$({ cat "$W/tips" && { [ ! -s "$W/boundary" ] || { printf -- '--not\n' && cat "$W/boundary"; }; }; } \
+            | git rev-list --stdin -n 1 -- .gitleaks.toml .gitleaksignore 2> "$W/git.err") \
+            || { cat "$W/git.err" >&2; die "git rev-list failed on the gitleaks files"; }
+        if [ -n "$gl_changed" ]; then
+            echo "$PROG: this push changes .gitleaks.toml or .gitleaksignore; gitleaks checks each pushed tip with that tip's version." >&2
+        fi
+        # One line per finding: rule, commit, quoted path, line.
+        printf '%s' $'{{- range . }}{{ .RuleID }}\t{{ .Commit }}\t{{ printf "%q" .File }}\t{{ .StartLine }}\n{{ end -}}' \
+            > "$W/gl.tpl" || die "cannot write the gitleaks template"
+        # gitleaks also reads <scanned directory>/.gitleaksignore, so it runs
+        # from an empty directory against the repository named by GIT_DIR.
+        GL_GIT_DIR=$(git rev-parse --absolute-git-dir 2>/dev/null) || die "cannot resolve the git directory"
+        mkdir -- "$W/gl.src" || die "cannot create $W/gl.src"
+        # Pin the patch producer, not just the scanner display. The log
+        # options are the same bounded list of tips and exclusions passed
+        # to the scanner. Its other Git queries keep their own arguments.
+        GL_GIT=$(type -P git) || die "cannot find git"
+        mkdir "$W/gl.bin" || die "cannot prepare git for gitleaks"
+        cat > "$W/gl.bin/git" <<'GIT' || die "cannot prepare git for gitleaks"
+#!/bin/sh
+if [ "$1" = -C ]; then shift 2; fi
+if [ "$1" != log ]; then exec "$GL_GIT" "$@"; fi
+# Match guard-scan's Git settings here, after any caller overrides.
+# A low bigFileThreshold would otherwise turn text patches into binary notices.
+unset GIT_CONFIG GIT_DIFF_OPTS GIT_EXTERNAL_DIFF GIT_LITERAL_PATHSPECS GIT_GLOB_PATHSPECS \
+    GIT_NOGLOB_PATHSPECS GIT_ICASE_PATHSPECS
+set -f
+# Invalidate the previous state before starting Git. Only a successful
+# producer can leave a complete record, even if its caller ignores errors.
+: > "$GL_STATUS" || exit 2
+"$GL_GIT" \
+    -c advice.graftFileDeprecated=false -c core.quotePath=false -c core.bigFileThreshold=512m \
+    -c color.ui=never -c color.diff=never -c log.showSignature=false \
+    -c log.decorate=false -c format.pretty=medium -c diff.noprefix=false \
+    -c diff.mnemonicPrefix=false -c diff.relative=false -c diff.suppressBlankEmpty=false \
+    -c diff.context=3 -c diff.interHunkContext=0 -c diff.renames=false \
+    -c diff.orderFile=/dev/null \
+    log \
+    --pretty=medium --no-abbrev-commit --no-show-signature --no-notes --no-decorate --no-mailmap --date=default \
+    --no-color --no-ext-diff --no-textconv --no-renames --src-prefix=a/ --dst-prefix=b/ \
+    --inter-hunk-context=0 -p -U0 $GL_REVISIONS -- || exit 2
+printf 'complete\n' > "$GL_STATUS" || exit 2
+GIT
+        chmod 700 "$W/gl.bin/git" || die "cannot prepare git for gitleaks"
+        : > "$W/gl.all" || die "cannot initialize gl.all"
+        # The tips of a group are spread over as many runs as the size limit
+        # of --log-opts needs, each run with the whole boundary after --not:
+        # together the runs cover exactly the new commits of the group.
+        not_opts=""
+        [ "${#NOT_ARGS[@]}" -eq 0 ] || not_opts=" ${NOT_ARGS[*]}"
+        # Room for one tip (up to 64 hex digits) and its separator.
+        if [ $(( ${#not_opts} + 65 )) -gt "$GITLEAKS_LOG_OPTS_MAX" ]; then
+            die "the new commits build on $(( ${#NOT_ARGS[@]} - 1 )) commits the remote has; that list does not fit into one gitleaks argument ($GITLEAKS_LOG_OPTS_MAX bytes). Push fewer refs at once."
+        fi
+        # gitleaks_run <group> <log options>
+        gitleaks_run() {
+            local st nleak revisions
+            [ "${#2}" -le "$GITLEAKS_LOG_OPTS_MAX" ] || die "gitleaks argument over $GITLEAKS_LOG_OPTS_MAX bytes"
+            : > "$W/gl.out" || die "cannot initialize gl.out"
+            : > "$W/gl.status" || die "cannot initialize gitleaks git status"
+            (cd "$W/gl.src" && exec env -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GITLEAKS_CONFIG -u GITLEAKS_CONFIG_TOML \
+                PATH="$W/gl.bin:$PATH" GL_GIT="$GL_GIT" GL_STATUS="$W/gl.status" GL_REVISIONS="$2" \
+                GIT_DIR="$GL_GIT_DIR" timeout "$GITLEAKS_TIMEOUT_SEC" gitleaks git --no-banner --no-color --redact \
+                --ignore-gitleaks-allow --log-level error --exit-code 99 --config "$W/gl.cfg.$1.toml" --gitleaks-ignore-path "$W/gl.ign.$1" \
+                --report-format template --report-template "$W/gl.tpl" --report-path "$W/gl.out" \
+                --log-opts "$2" "$W/gl.src") < /dev/null > "$W/gl.log" 2>&1
+            st=$?
+            # An unsupported flag stops the scanner before it starts Git. Never retry without it.
+            cmp -s "$W/gl.status" - <<< complete \
+                || die "gitleaks git log did not complete. Check Git. Install gitleaks with --ignore-gitleaks-allow support if needed."
+            nleak=$(LC_ALL=C command awk 'NF { n++ } END { print n + 0 }' "$W/gl.out") && [[ "$nleak" =~ ^[0-9]+$ ]] \
+                || die "cannot count the gitleaks findings"
+            case "$st" in
+                0) [ "$nleak" -eq 0 ] || die "gitleaks reported no leak but wrote $nleak finding(s)" ;;
+                99) [ "$nleak" -gt 0 ] || { head -c 2000 "$W/gl.log" >&2; die "gitleaks reported leaks but wrote no finding"; } ;;
+                *) head -c 2000 "$W/gl.log" >&2; die "gitleaks failed (exit $st); the secret scan is inconclusive" ;;
+            esac
+            if [ "$nleak" -gt 0 ]; then
+                # Check the exact chunk, including this group's exclusions.
+                read -r -a revisions <<< "$2" || die "cannot read the gitleaks revisions"
+                git rev-list "${revisions[@]}" -- > "$W/gl.selected" || die "cannot verify the gitleaks revisions"
+                LC_ALL=C command awk -F '\t' '
+                    FILENAME == ARGV[1] { selected[$1] = 1; next }
+                    NF != 4 || $1 == "" || !($2 in selected) || $3 == "" || $4 !~ /^[0-9]+$/ { exit 1 }
+                ' "$W/gl.selected" "$W/gl.out" || die "invalid gitleaks finding or commit outside the push"
+            fi
+            LC_ALL=C command awk -F '\t' -v OFS='\t' -v g="$1" 'NF {
+                print "P:" g, "gitleaks:" $1, "commit " $2, "SECRET (gitleaks " $1 "): " $3 ":" $4 " (value redacted). If real, rotate it; if not, allowlist it in .gitleaks.toml."
+            }' "$W/gl.out" >> "$W/gl.all" || die "cannot collect the gitleaks report"
+        }
+        runs=0
+        while IFS="$TAB" read -r g _ _ tips_of_group; do
+            [ -n "$tips_of_group" ] || continue
+            runs=$((runs + 1))
+            read -r -a gl_tips <<< "$tips_of_group"
+            [ "${#gl_tips[@]}" -gt 0 ] || die "empty group of pushed tips for gitleaks"
+            chunk=""
+            for t in "${gl_tips[@]}"; do
+                if [ -n "$chunk" ] && [ $(( ${#chunk} + 1 + ${#t} + ${#not_opts} )) -gt "$GITLEAKS_LOG_OPTS_MAX" ]; then
+                    gitleaks_run "$g" "$chunk$not_opts"
+                    chunk=""
+                fi
+                chunk="${chunk:+$chunk }$t"
+            done
+            gitleaks_run "$g" "$chunk$not_opts"
+        done < "$W/gl.runs"
+        [ "$runs" -eq "$patch_groups" ] && [ "$runs" -gt 0 ] || die "no gitleaks run for the pushed tips"
+        policy_findings "$W/gl.all"
+    else
+        echo "$PROG: gitleaks not found in PATH; secret scan skipped." >&2
+    fi
+fi
+
+# ----------------------------------------------------------------------------
+# Output
+# ----------------------------------------------------------------------------
+count_lines NFIND "$W/pf.tsv"
+if [ "$NFIND" -gt 0 ]; then
+    {
+        echo ""
+        echo "$PROG: $NFIND finding(s); nothing was pushed."
+        echo ""
+        LC_ALL=C command awk -F '\t' '{ print "  [" $2 "] " $3 ": " substr($0, length($1) + length($2) + length($3) + 4) }' "$W/pf.tsv"
+        echo ""
+    } >&2
+fi
+# Per ref: new commits and the findings that belong to it (its own findings,
+# findings on its new commits, tags and name; a grouped finding only
+# when the applicable range or scanner policy group reported it).
+LC_ALL=C command awk -F '\t' -v W="$W" -v prog="$PROG" '
+    FILENAME == ARGV[1] { ref[++n] = $1; lref[$1] = $2; rref[$1] = $4; next }
+    FILENAME == ARGV[2] { tg[$1] = tg[$1] " " $2; next }
+    FILENAME == ARGV[3] { grp["G:" $1] = $2; next }
+    FILENAME == ARGV[4] { grp["P:" $1] = $2; next }
+    {
+        gs = ""
+        if ($1 ~ /^[GP]:/) { gs = "," substr($1, 3) ","; kind[m + 1] = substr($1, 1, 2) }
+        else if ($1 != "-") { own[$1]++; next }
+        split($3, w, " ")
+        key = (w[1] == "ref") ? "ref " w[2] : w[2]
+        fk[++m] = key; fg[m] = gs
+    }
+    END {
+        for (k = 1; k <= n; k++) {
+            i = ref[k]; c = 0; delete mine
+            file = W "/new." i
+            while ((getline line < file) > 0) { mine[line] = 1; c++ }
+            close(file)
+            mine["ref " rref[i]] = 1
+            split(tg[i], ts, " "); for (t in ts) mine[ts[t]] = 1
+            nf = own[i] + 0
+            for (j = 1; j <= m; j++) {
+                group = kind[j] i
+                if ((fk[j] in mine) && (fg[j] == "" || ((group in grp) && index(fg[j], "," grp[group] ",") > 0))) nf++
+            }
+            print prog ": " lref[i] " -> " rref[i] ": " c " new commit(s), " nf " finding(s)" > "/dev/stderr"
+        }
+    }' "$W/refs.tsv" "$W/tags.new" "$W/grp.ref" "$W/gl.ref" "$W/pf.tsv" || die "cannot write the summary"
+
+[ "$NFIND" -eq 0 ] || exit 1
+exit 0
