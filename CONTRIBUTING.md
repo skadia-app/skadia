@@ -29,13 +29,37 @@ and to AI coding agents working on their behalf.
      `zizmor`, `hadolint`.
    - `commit-msg` checks the commit message (see
      [Commit messages](#commit-messages)).
+   - `pre-push` checks what a push would publish before anything is
+     uploaded: every new commit with the same content checks, the commit
+     and tag messages, branch and tag names, and the author and committer
+     addresses (your `user.email`, unless `skadia.guard.allowedEmail` lists
+     others). It asks the remote which commits it already has and blocks
+     the push when that fails.
+   - A finding belongs to its commit: `pre-push` and CI look at every
+     commit on its own, so a later commit that removes the content does not
+     clear it. Amend or rebase the commit that added it.
+   - A new or changed image, font or PDF file needs a line in
+     `.githooks/media-signoff.txt` once a person has looked at the file;
+     the hook's message says which line.
+   - The hooks need Bash 4 or newer and the GNU command line tools
+     (`grep`, `awk`, `sed`, `stat`, `date`, `timeout` and others); a hook
+     that misses one names it and stops. Linux and WSL2 have them. macOS
+     ships an older Bash and no `timeout`: install a current Bash and the
+     GNU core utilities first and put them ahead in `PATH`.
+   - To block words of your own (names, places, tags), put one extended
+     regular expression per line into `.githooks/private-patterns.local.re`.
+     Git ignores the file, matching ignores case, and a line that starts
+     with `#` is a comment. The hooks apply it on your machine; CI never
+     sees it.
 3. Keep commits focused: one logical change per commit, each one building
    and passing its tests.
 4. Run the relevant checks locally (see [Tests](#tests)).
 5. Push your branch and open a PR. Fill in every section of the PR template,
    including the AI tooling disclosure if any AI assistance was involved.
-6. CI must be green before review. It runs the hooks again with the versions
-   from `main` (a PR cannot loosen its own checks), gitleaks, CodeQL,
+6. CI must be green before review. It checks every commit of the PR and
+   its message with the hooks from `main`, not with those of the PR
+   (reproduce a content finding with
+   `.githooks/guard-scan --range <base>..HEAD`), and runs gitleaks, CodeQL,
    actionlint, zizmor, hadolint, shellcheck, a file-size gate, the Go,
    frontend, ML, migration, and generator tests, the frontend and ML
    linters, and container image builds.
@@ -126,7 +150,7 @@ Run what your change touches; CI runs everything.
 | ML service | `cd services/ml && ruff check . && ruff format --check . && pytest -q` (after installing `requirements.txt` and `requirements-dev.txt`) |
 | Container images | `docker build -f services/api/Dockerfile .`, `docker build frontend`, `docker build services/ml` (Podman works the same way) |
 | Setup and helper scripts | `scripts/setup_internal/test.sh`, `scripts/init_garage_internal/test.sh` |
-| Hooks | `scripts/commit_msg_guard_internal/test.sh`, `scripts/public_content_guard_internal/test.sh` |
+| Hooks | `scripts/commit_msg_guard_internal/test.sh`, `scripts/public_content_guard_internal/test.sh`; after a change under `.githooks/` also `scripts/guard_internal/test.sh` and `scripts/guard_internal/setup_test.sh` (several minutes each) |
 | Migrations | `./scripts/test_db.sh ensure` (needs PostgreSQL) |
 | Generated files | `scripts/generate-sport-taxonomy.sh --check` and the other `scripts/generate-*.sh --check` |
 

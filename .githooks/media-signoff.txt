@@ -1,0 +1,21 @@
+# Media and synthetic fitness fixture sign-offs read by .githooks/guard-scan.
+#
+# Every new or changed image, PDF, video, audio file, SVG, vector tile,
+# font or listed fitness fixture needs a line here for its exact blob and
+# path in the index or at the tip of the ref being pushed. Keep earlier
+# lines so every version introduced in the range has its own entry.
+#
+#   <blob id> <path>
+#
+# Use git rev-parse :<path> for a staged file. Add a line only after checking
+# the file and removing embedded metadata. Files with Exif, XMP or GPS
+# metadata are refused regardless.
+
+# Synthetic fitness fixtures
+247a834c597fc611220073a1d0d2657a70445c62 services/api/internal/garmin/testdata/sample_type32_monitoring_b.fit
+3a861595df2b42c0759d72f874fda0ade1160e7c services/api/internal/garmin/testdata/sample_type32_monitoring_b_large.fit
+78ae5415ca09b676fe581892eacaab499f660a23 services/api/internal/garmin/testdata/sample_type44_hrv_night.fit
+90b38e31067683f55430a60270ff4ddf1f4b65b5 services/api/internal/garmin/testdata/sample_type44_hrv_night_large.fit
+f7c4df9672f056832b2050de8a1db66b488faab8 services/api/internal/garmin/testdata/sample_type49_sleep.fit
+445d77b6fad2bcecc7b63388e6c74c513fc48de2 services/api/internal/garmin/testdata/sample_type58_spo2.fit
+d121f19dd27f025402cd374c7b1d49af8389972c services/api/internal/garmin/testdata/sample_type68_monitor_main.fit

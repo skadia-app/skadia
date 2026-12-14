@@ -1,7 +1,9 @@
 name: pre-commit guard
 
-# Server-side enforcement of the same checks defined in .githooks/pre-commit
-# and .githooks/commit-msg, plus a dedicated secret scan via gitleaks.
+# Server-side enforcement of the content and message checks of the hook kit
+# in .githooks (the scan engine checks every commit of the range), plus a
+# dedicated secret scan via gitleaks. The linters the pre-commit hook runs
+# when they are installed have their own jobs in repo-hygiene.yml.
 #
 # Runs on every PR and push to main as a central backstop, regardless of
 # whether the contributor has activated the local hook via core.hooksPath.
@@ -36,6 +38,7 @@ env:
 jobs:
   guard:
     runs-on: ubuntu-26.04
+    timeout-minutes: 20
     steps:
       - name: Check out repository
         # actions/checkout v7.0.1 — pinned by SHA against tag-move attacks.
@@ -60,108 +63,125 @@ jobs:
             base="$PR_BASE_SHA"
             head="$PR_HEAD_SHA"
           else
-            # On push: compare against the parent commit. New branches whose
-            # `before` is the zero SHA, or force-pushes whose `before` is no
-            # longer reachable, fall back to `merge-base origin/main HEAD`.
+            # On push: compare against the previous tip. If that is the zero
+            # SHA or not in this clone (a forced push), the tip commit is
+            # checked against its first parent, with a warning; a tip without
+            # a parent is checked with all it reaches.
             before="$PUSH_BEFORE_SHA"
             head="$PUSH_AFTER_SHA"
-            if [ -z "$before" ] \
-                || [ "$before" = "0000000000000000000000000000000000000000" ] \
-                || ! git cat-file -e "$before^{commit}" 2>/dev/null; then
-                base=$(git merge-base origin/main "$head" 2>/dev/null || echo "$head~1")
-            else
+            if [ -n "$before" ] \
+                && [ "$before" != "0000000000000000000000000000000000000000" ] \
+                && git cat-file -e "$before^{commit}" 2>/dev/null; then
                 base="$before"
+            elif base=$(git rev-parse --verify --quiet "$head^"); then
+                echo "::warning::The start of this push cannot be resolved — only its tip commit and what it merges are checked."
+            else
+                base=""
+                echo "::warning::The start of this push cannot be resolved and its tip has no parent — its whole history is checked."
             fi
           fi
-          echo "base=$base" >> "$GITHUB_OUTPUT"
-          echo "head=$head" >> "$GITHUB_OUTPUT"
-
-      - name: Load hook from main branch (not from PR)
-        # Loading the hook from the PR branch would let a malicious PR ship a
-        # neutered hook alongside its bad content. We load the canonical
-        # version from origin/main instead. On the very first push to main,
-        # there's nothing to load against — fall back to the working-tree
-        # version since there's no untrusted PR-author yet.
-        run: |
-          if git cat-file -e origin/main:.githooks/pre-commit 2>/dev/null; then
-              git show origin/main:.githooks/pre-commit > /tmp/canonical-pre-commit
-              echo "Loaded canonical hook from origin/main"
+          if [ -n "$base" ]; then
+              range="$base..$head"
           else
-              cp .githooks/pre-commit /tmp/canonical-pre-commit
-              echo "::warning::origin/main has no .githooks/pre-commit yet — using working-tree version. Future PRs will load the canonical version once main has the hook."
+              range="$head"
           fi
-          chmod +x /tmp/canonical-pre-commit
+          {
+              echo "base=$base"
+              echo "head=$head"
+              echo "range=$range"
+          } >> "$GITHUB_OUTPUT"
 
-      - name: Load public-content helper from main branch (not from PR)
-        run: |
-          if git cat-file -e origin/main:.githooks/public-content-guard 2>/dev/null; then
-              git show origin/main:.githooks/public-content-guard > /tmp/canonical-public-content-guard
-              echo "Loaded canonical public-content helper from origin/main"
-          else
-              cp .githooks/public-content-guard /tmp/canonical-public-content-guard
-              echo "::warning::origin/main has no .githooks/public-content-guard yet — using working-tree version. Future PRs will load the canonical version once main has the helper."
-          fi
-          chmod +x /tmp/canonical-public-content-guard
-
-      - name: Load commit-message hook from main branch (not from PR)
-        run: |
-          if git cat-file -e origin/main:.githooks/commit-msg 2>/dev/null; then
-              git show origin/main:.githooks/commit-msg > /tmp/canonical-commit-msg
-              echo "Loaded canonical commit-message hook from origin/main"
-          else
-              cp .githooks/commit-msg /tmp/canonical-commit-msg
-              echo "::warning::origin/main has no .githooks/commit-msg yet — using working-tree version. Future PRs will load the canonical version once main has the hook."
-          fi
-          chmod +x /tmp/canonical-commit-msg
-
-      - name: Run hook smoke tests
-        env:
-          SKADIA_COMMIT_MSG_HOOK: /tmp/canonical-commit-msg
-          SKADIA_PUBLIC_CONTENT_GUARD: /tmp/canonical-public-content-guard
+      - name: Load hook kit from main branch (not from PR)
+        id: kit
+        # The checks below run the hook kit of origin/main, not the one of
+        # the checked-out tree. The kit is the whole .githooks directory:
+        # the hooks call the scan engine next to them. As long as
+        # origin/main has no scan engine, the kit of the checked-out tree
+        # is used.
         run: |
           set -euo pipefail
-          scripts/commit_msg_guard_internal/test.sh
-          scripts/public_content_guard_internal/test.sh
+          main_ref=refs/remotes/origin/main
+          if ! git rev-parse --verify --quiet "$main_ref^{commit}" > /dev/null; then
+              echo "::error::origin/main is missing — cannot load the hook kit."
+              exit 1
+          fi
+          kit_root="$RUNNER_TEMP/guard-kit"
+          mkdir -p "$kit_root"
+          if git cat-file -e "$main_ref:.githooks/guard-scan" 2>/dev/null; then
+              git archive "$main_ref" .githooks | tar -x -C "$kit_root"
+              echo "Loaded the hook kit from origin/main"
+          else
+              cp -R .githooks "$kit_root/"
+              echo "::warning::origin/main has no scan engine yet — using the kit of this tree. Later runs load the kit from main."
+          fi
+          "$kit_root/.githooks/guard-scan" --check-env
+          echo "dir=$kit_root/.githooks" >> "$GITHUB_OUTPUT"
 
-      - name: Run canonical commit-message hook
+      - name: Check commit messages
         env:
           BASE_SHA: ${{ steps.range.outputs.base }}
-          HEAD_SHA: ${{ steps.range.outputs.head }}
+          RANGE: ${{ steps.range.outputs.range }}
+          KIT_DIR: ${{ steps.kit.outputs.dir }}
+          # A stored message is scanned in full: no line is a comment.
+          GIT_EDITOR: ":"
         run: |
           set -euo pipefail
-          base="$BASE_SHA"
-          head="$HEAD_SHA"
 
           COMMITS_FILE=$(mktemp)
           MSG_FILE=$(mktemp)
-          trap 'rm -f "$COMMITS_FILE" "$MSG_FILE"' EXIT
+          KNOWN_FILE=$(mktemp)
+          trap 'rm -f "$COMMITS_FILE" "$MSG_FILE" "$KNOWN_FILE"' EXIT
 
-          git rev-list --reverse "$base..$head" > "$COMMITS_FILE"
+          git rev-list --reverse "$RANGE" > "$COMMITS_FILE"
           if [ ! -s "$COMMITS_FILE" ]; then
               echo "No new commits in this range — skipping commit-message check."
               exit 0
           fi
 
+          # Addresses that are commit identities on the base are public
+          # already. The hosting service repeats them in Co-authored-by
+          # lines when it squashes a pull request, so such a line is checked
+          # without its address.
+          if [ -n "$BASE_SHA" ]; then
+              git log --format='%ae%n%ce' "$BASE_SHA" | sort -u > "$KNOWN_FILE"
+          fi
+
+          # The engine is called as the commit-msg hook calls it, with the
+          # identity of the commit under test instead of the runner's.
+          no_blank='^[^[:space:][:cntrl:]]+$'
           while IFS= read -r commit; do
               [ -z "$commit" ] && continue
-              git log -1 --format=%B "$commit" > "$MSG_FILE"
-              if ! /tmp/canonical-commit-msg "$MSG_FILE"; then
+              git log -1 --format=%B "$commit" | awk -v known="$KNOWN_FILE" '
+                  BEGIN { while ((getline a < known) > 0) if (a != "") k[tolower(a)] = 1 }
+                  tolower($0) ~ /^co-authored-by:[ \t].*<[^<>]+>[ \t]*$/ {
+                      a = $0; sub(/^.*</, "", a); sub(/>[ \t]*$/, "", a)
+                      if (tolower(a) in k) sub(/<[^<>]+>[ \t]*$/, "<>")
+                  }
+                  { print }' > "$MSG_FILE"
+              args=(--format commit-msg --profile commit-message --text-file "$MSG_FILE")
+              author=$(git log -1 --format=%ae "$commit")
+              committer=$(git log -1 --format=%ce "$commit")
+              if [[ $author =~ $no_blank ]]; then args+=(--author-email "$author"); fi
+              if [[ $committer =~ $no_blank ]]; then args+=(--committer-email "$committer"); fi
+              if ! "$KIT_DIR/guard-scan" "${args[@]}"; then
                   subject=$(git log -1 --format=%s "$commit")
                   echo "::error title=Commit message blocked::${commit:0:12} $subject"
                   exit 1
               fi
           done < "$COMMITS_FILE"
 
-      - name: Run canonical commit-message hook on PR title
+      - name: Check the PR title
         if: github.event_name == 'pull_request'
         env:
           PR_TITLE: ${{ github.event.pull_request.title }}
+          KIT_DIR: ${{ steps.kit.outputs.dir }}
+          GIT_EDITOR: ":"
         run: |
           set -euo pipefail
           MSG_FILE=$(mktemp)
           trap 'rm -f "$MSG_FILE"' EXIT
           printf '%s\n' "$PR_TITLE" > "$MSG_FILE"
-          if ! /tmp/canonical-commit-msg "$MSG_FILE"; then
+          if ! "$KIT_DIR/commit-msg" "$MSG_FILE"; then
               echo "::error title=PR title blocked::Use a public-neutral title; it may become the default squash commit subject."
               exit 1
           fi
@@ -174,16 +194,21 @@ jobs:
           set -euo pipefail
           base="$BASE_SHA"
           head="$HEAD_SHA"
+          if [ -z "$base" ]; then
+              echo "No start commit — skipping the deletion check."
+              exit 0
+          fi
 
+          # --no-renames: moving a guard file away counts as deleting it.
           deleted=$(
-            git diff --name-only --diff-filter=D "$base...$head" -- \
-              .githooks/pre-commit \
-              .githooks/commit-msg \
-              .githooks/public-content-guard \
+            git diff --no-renames --name-only --diff-filter=D "$base...$head" -- \
+              .githooks \
               .github/workflows/pre-commit-guard.yml \
-              scripts/commit_msg_guard_internal/test.sh \
-              scripts/public_content_guard_internal/test.sh \
-              || true
+              scripts/commit_msg_guard_internal \
+              scripts/public_content_guard_internal \
+              scripts/guard_internal \
+              scripts/dev/install-guard.sh \
+              scripts/dev/gh-launcher.sh
           )
           if [ -n "$deleted" ]; then
               echo "::error title=Hardening file deletion blocked::These public-release guard files may not be deleted without changing the guard policy first."
@@ -191,64 +216,60 @@ jobs:
               exit 1
           fi
 
-      - name: Stage diff into index
+      - name: Note changes to guard files
+        # The sign-off list, the allowlists and the gitleaks configuration
+        # are read from the change under test, so an entry there is part of
+        # the review. This step makes such a change visible in the run.
         env:
           BASE_SHA: ${{ steps.range.outputs.base }}
           HEAD_SHA: ${{ steps.range.outputs.head }}
         run: |
           set -euo pipefail
-          base="$BASE_SHA"
-          head="$HEAD_SHA"
-          echo "Comparing $base...$head"
-
-          # `...` (three dots) = symmetric diff via merge-base, the correct
-          # semantic for "what does this PR add". `AMR` covers Add, Modify,
-          # and Rename — renames with content changes can carry secrets.
-          # Deletions have no added lines to scan; protected guard-file
-          # deletions are blocked in the previous step.
-          #
-          # NUL-separated diff goes to a TEMP FILE, never to a shell
-          # variable. Bash variable assignment via $(...) strips NUL
-          # bytes, which would concatenate filenames into one corrupt
-          # blob and either stage the wrong path or fail outright on
-          # multi-file PRs.
-          DIFF_FILE=$(mktemp)
-          trap 'rm -f "$DIFF_FILE"' EXIT
-          git diff --name-only --diff-filter=AMR -z "$base...$head" > "$DIFF_FILE" || true
-          if [ ! -s "$DIFF_FILE" ]; then
-              echo "No file additions/modifications/renames in this range — skipping check."
+          if [ -z "$BASE_SHA" ]; then
               exit 0
           fi
-
-          # Sanity cap: if a single PR/push touches more than 5000 files
-          # (force-push of a long-divergent branch, history rewrite, etc.) the
-          # subsequent staging loop becomes minutes-long. Bail loudly instead.
-          file_count=$(tr -cd '\0' < "$DIFF_FILE" | wc -c)
-          if [ "$file_count" -gt 5000 ]; then
-              echo "::error::diff range covers $file_count files — refusing to scan a window this large. Open a smaller PR or force-push to a clean base."
-              exit 1
+          changed=$(
+            git diff --no-renames --name-only "$BASE_SHA...$HEAD_SHA" -- \
+              .githooks \
+              .gitleaks.toml \
+              .gitleaksignore \
+              .github/workflows/pre-commit-guard.yml
+          )
+          if [ -n "$changed" ]; then
+              echo "::warning title=Guard files changed::This change touches files that decide what the guard accepts. Review them with care."
+              printf '%s\n' "$changed"
           fi
 
-          # Reset the index to the base tree while keeping the checked-out
-          # working tree. Without this, a clean PR checkout has no staged diff
-          # and the pre-commit mirror would scan nothing.
-          git reset --mixed "$base"
-
-          # Force-add even files that are now in .gitignore — staging is what
-          # the hook scans, not the gitignore. Read the NUL-separated list
-          # directly from the file via xargs -0 to preserve filenames with
-          # newlines or other special characters.
-          xargs -0 -r git add -f -- < "$DIFF_FILE"
-
-      - name: Run canonical pre-commit hook
+      - name: Scan every commit of the range
+        # The scan engine checks each commit on its own, a merge against both
+        # of its parents. Findings of the privacy class are printed without
+        # their text.
         env:
-          SKADIA_PUBLIC_CONTENT_GUARD: /tmp/canonical-public-content-guard
-        run: /tmp/canonical-pre-commit
+          RANGE: ${{ steps.range.outputs.range }}
+          KIT_DIR: ${{ steps.kit.outputs.dir }}
+        run: |
+          set -euo pipefail
+          first=$(git rev-list -n 1 "$RANGE")
+          if [ -z "$first" ]; then
+              echo "No new commits in this range — skipping the scan."
+              exit 0
+          fi
+          "$KIT_DIR/guard-scan" --redact --range "$RANGE"
+
+      - name: Run hook self-tests
+        # Last step of the job: it runs scripts of the checked-out tree. The
+        # tree's own kit is tested with the tree's own tests, so a change to
+        # a hook and to its tests is checked together.
+        run: |
+          set -euo pipefail
+          scripts/commit_msg_guard_internal/test.sh
+          scripts/public_content_guard_internal/test.sh
 
   gitleaks:
     # Independent secret scan with a much larger pattern library than the
     # in-house hook. Run in parallel — both must pass.
     runs-on: ubuntu-26.04
+    timeout-minutes: 15
     permissions:
       # Read-only is sufficient as a gate. `pull-requests: write` would
       # let gitleaks-action post inline annotations, but combining write
@@ -301,23 +322,28 @@ jobs:
             base="$PR_BASE_SHA"
             head="$PR_HEAD_SHA"
           else
+            # Same rule as in the guard job for a push whose previous tip
+            # cannot be resolved.
             before="$PUSH_BEFORE_SHA"
             head="$PUSH_AFTER_SHA"
-            if [ -z "$before" ] \
-                || [ "$before" = "0000000000000000000000000000000000000000" ] \
-                || ! git cat-file -e "$before^{commit}" 2>/dev/null; then
-                base=$(git merge-base origin/main "$head" 2>/dev/null || git rev-parse "${head}~1" 2>/dev/null || true)
-            else
+            if [ -n "$before" ] \
+                && [ "$before" != "0000000000000000000000000000000000000000" ] \
+                && git cat-file -e "$before^{commit}" 2>/dev/null; then
                 base="$before"
+            elif base=$(git rev-parse --verify --quiet "$head^"); then
+                echo "::warning::The start of this push cannot be resolved — only its tip commit and what it merges are scanned."
+            else
+                base=""
             fi
           fi
 
           if [ -n "$base" ]; then
-            if [ -z "$(git rev-list "${base}..${head}")" ]; then
+            first=$(git rev-list -n 1 "${base}..${head}")
+            if [ -z "$first" ]; then
               echo "No new commits in ${base}..${head} — skipping gitleaks scan."
               exit 0
             fi
-            gitleaks git --redact --verbose --config=.gitleaks.toml --log-opts="${base}..${head}" .
+            gitleaks git --ignore-gitleaks-allow --redact --verbose --config=.gitleaks.toml --log-opts="${base}..${head}" .
           else
-            gitleaks git --redact --verbose --config=.gitleaks.toml --log-opts="$head" .
+            gitleaks git --ignore-gitleaks-allow --redact --verbose --config=.gitleaks.toml --log-opts="$head" .
           fi

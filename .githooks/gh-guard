@@ -1,0 +1,1153 @@
+#!/usr/bin/env bash
+#
+# gh-guard: text gate of the hook kit in front of the hosting platform's
+# command line client. The `gh` launcher (scripts/dev/gh-launcher.sh) runs
+#
+#   gh-guard --real-gh <path of the real binary> --registry <file>
+#            [--kit-of <git common dir>] -- <arguments>
+#
+# `gh-guard --classify -- <arguments>` prints the command the arguments name
+# (aliases of the client replaced) and its class from the tables below
+# (help, read-only, refused, options, none, unknown), and exits.
+#
+# --kit-of names the git common directory whose kit resolver produced this
+# gate's kit.
+#
+# Registry: one line per repository, <owner>/<name><TAB><main checkout>.
+# A registry without entries is valid only when it holds the line
+# REG_EMPTY_MARK, which install-guard.sh --uninstall writes.
+#
+# Decision, in this order:
+#   1. Standalone help and version, an exact built-in command path
+#      followed by --help, and the read-only commands of GH_READ_ONLY
+#      (an `api` call only when it is provably a read: GET, explicit or
+#      implied, no field, header naming a method, input or GraphQL), run the
+#      real binary untouched.
+#   2. A registry that is missing, unreadable or empty without the marker
+#      refuses every other command. A marked uninstall passes through
+#      only outside a protected checkout. With one registration, its
+#      kit, rules and lists apply to all writes, regardless of the
+#      destination. Multiple registrations are unsupported.
+#   3. Only commands in GH_FLAGS can write. The API accepts a short
+#      list of methods, literal routes and fields. No raw request bodies,
+#      file uploads, dispatch through an extension, or visibility changes.
+#   4. Check the policy repository with guard-scan --check-env.
+#   5. Scan arguments, individual field values, private copies of body
+#      files and buffered standard input. Also check titles and merge
+#      messages with commit-message and release tags with ref-name. On success
+#      run the client with prompts disabled and the same files and input.
+#      Remove work files when the client no longer needs them.
+#
+# The maintainer can always call the real binary by its full path.
+# Exit codes of the gate itself: 1 blocked or refused, 2 gate or engine
+# error (fail closed).
+
+set -uo pipefail
+
+if [ -z "${BASH_VERSION:-}" ] || [ "${BASH_VERSINFO[0]}" -lt 4 ]; then
+    echo "gh-guard: Run with Bash 4 or newer." >&2
+    exit 2
+fi
+
+# ----------------------------------------------------------------------------
+# Command table. Derived from `gh --help` and `gh <command> <subcommand>
+# --help` of gh 2.45.0; review it when the client changes.
+# ----------------------------------------------------------------------------
+
+# Top-level commands the gate knows. Any other (user-defined aliases,
+# extensions) is refused while the gate applies.
+GH_KNOWN="alias api auth browse cache codespace completion config extension gist gpg-key help issue label org pr project release repo ruleset run search secret ssh-key status variable version workflow"
+
+# Top-level commands without subcommands, apart from help and version.
+GH_NO_SUB="api browse completion status"
+
+# Aliases the client defines for its commands, from the ALIASES sections of
+# its help: "<parent>|<alias>|<command>", parent "-" for a top-level
+# command (the group word for a subcommand of a group). Every table lookup
+# uses the command an alias stands for.
+GH_ALIASES="
+-|cs|codespace
+-|ext|extension
+-|extensions|extension
+-|rs|ruleset
+alias|ls|list
+cache|ls|list
+codespace|ls|list
+config|ls|list
+extension|ls|list
+gist|new|create
+gist|ls|list
+gpg-key|ls|list
+issue|new|create
+issue|ls|list
+label|ls|list
+org|ls|list
+pr|new|create
+pr|ls|list
+project|ls|list
+release|new|create
+release|ls|list
+repo|new|create
+repo|ls|list
+ruleset|ls|list
+run|ls|list
+secret|remove|delete
+secret|ls|list
+ssh-key|ls|list
+variable|remove|delete
+variable|ls|list
+workflow|ls|list
+deploy-key|ls|list
+"
+
+# Read-only commands pass through untouched.
+GH_READ_ONLY="
+alias list
+auth status
+auth token
+cache list
+codespace list
+codespace view
+config get
+config list
+extension list
+extension search
+gist clone
+gist list
+gist view
+gpg-key list
+issue list
+issue status
+issue view
+label list
+org list
+pr checkout
+pr checks
+pr diff
+pr list
+pr status
+pr view
+project field-list
+project item-list
+project list
+project view
+release download
+release list
+release view
+repo clone
+repo list
+repo view
+ruleset check
+ruleset list
+ruleset view
+run download
+run list
+run view
+run watch
+search code
+search commits
+search issues
+search prs
+search repos
+secret list
+ssh-key list
+status
+variable list
+workflow list
+workflow view
+"
+
+# Known but unsupported commands. Keep their names so the help walk
+# detects new commands and aliases, without parsing their options.
+GH_REFUSED="
+alias delete
+alias import
+alias set
+auth login
+auth logout
+auth refresh
+auth setup-git
+auth switch
+browse
+cache delete
+codespace code
+codespace cp
+codespace create
+codespace delete
+codespace edit
+codespace jupyter
+codespace logs
+codespace ports
+codespace ports forward
+codespace ports visibility
+codespace rebuild
+codespace ssh
+codespace stop
+completion
+config clear-cache
+config set
+extension browse
+extension create
+extension exec
+extension install
+extension remove
+extension upgrade
+gist create
+gist delete
+gist edit
+gist rename
+gpg-key add
+gpg-key delete
+issue close
+issue delete
+issue develop
+issue edit
+issue lock
+issue pin
+issue reopen
+issue transfer
+issue unlock
+issue unpin
+label clone
+label create
+label delete
+label edit
+pr lock
+pr reopen
+pr review
+pr unlock
+project close
+project copy
+project create
+project delete
+project edit
+project field-create
+project field-delete
+project item-add
+project item-archive
+project item-create
+project item-delete
+project item-edit
+project link
+project mark-template
+project unlink
+release delete
+release delete-asset
+release edit
+release upload
+repo archive
+repo create
+repo delete
+repo deploy-key
+repo deploy-key add
+repo deploy-key delete
+repo deploy-key list
+repo edit
+repo fork
+repo rename
+repo set-default
+repo sync
+repo unarchive
+run cancel
+run delete
+secret delete
+secret set
+ssh-key add
+ssh-key delete
+variable delete
+variable set
+workflow disable
+workflow enable
+workflow run
+"
+
+# Only these commands have a write path. Each option is short:long
+# (no short form: "-"), with =v for a value and =f for a file.
+# --help is recognised on every command.
+declare -A GH_FLAGS=(
+    [api]="-:cache=v F:field=v H:header=v -:hostname=v i:include q:jq=v X:method=v -:paginate p:preview=v f:raw-field=v -:silent t:template=v -:verbose"
+    [pr create]="R:repo=v a:assignee=v B:base=v b:body=v F:body-file=f d:draft f:fill -:fill-first -:fill-verbose H:head=v l:label=v m:milestone=v -:no-maintainer-edit p:project=v -:recover=v r:reviewer=v T:template=v t:title=v w:web"
+    [pr edit]="R:repo=v -:add-assignee=v -:add-label=v -:add-project=v -:add-reviewer=v B:base=v b:body=v F:body-file=f m:milestone=v -:remove-assignee=v -:remove-label=v -:remove-project=v -:remove-reviewer=v t:title=v"
+    [pr merge]="R:repo=v -:admin A:author-email=v -:auto b:body=v F:body-file=f d:delete-branch -:disable-auto -:match-head-commit=v m:merge r:rebase s:squash t:subject=v"
+    [pr comment]="R:repo=v b:body=v F:body-file=f -:edit-last e:editor w:web"
+    [pr ready]="-:undo R:repo=v"
+    [pr close]="c:comment=v d:delete-branch R:repo=v"
+    [pr update-branch]="R:repo=v"
+    [issue create]="R:repo=v a:assignee=v b:body=v F:body-file=f l:label=v m:milestone=v p:project=v -:recover=v T:template=v t:title=v w:web"
+    [issue comment]="R:repo=v b:body=v F:body-file=f -:edit-last e:editor w:web"
+    [release create]="R:repo=v -:discussion-category=v d:draft -:generate-notes -:latest n:notes=v F:notes-file=f -:notes-from-tag -:notes-start-tag=v p:prerelease -:target=v t:title=v -:verify-tag"
+    [run rerun]="d:debug -:failed j:job=v R:repo=v"
+)
+
+# The line that marks a registry emptied by install-guard.sh --uninstall.
+REG_EMPTY_MARK="# skadia-guard-registry: no repository registered"
+
+# Largest file or standard input the gate reads (bytes).
+MAX_TEXT_BYTES=$((16 * 1024 * 1024))
+
+# ----------------------------------------------------------------------------
+# Arguments of the launcher contract
+# ----------------------------------------------------------------------------
+PROG="gh-guard"
+TAB=$'\t'
+
+err() { printf '%s: %s\n' "$PROG" "$*" >&2; }
+die() {
+    err "$*"
+    err "nothing was sent."
+    exit 2
+}
+
+REAL=""
+REGISTRY=""
+KIT_OF=""
+CLASSIFY=0
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --classify) CLASSIFY=1; shift ;;
+        --real-gh) [ $# -ge 2 ] || die "--real-gh needs a path"; REAL="$2"; shift 2 ;;
+        --registry) [ $# -ge 2 ] || die "--registry needs a file"; REGISTRY="$2"; shift 2 ;;
+        --kit-of) [ $# -ge 2 ] || die "--kit-of needs a directory"; KIT_OF="$2"; shift 2 ;;
+        --) shift; break ;;
+        *) die "unknown argument: $1 (usage: gh-guard --real-gh <path> --registry <file> [--kit-of <dir>] -- <arguments>, or gh-guard --classify -- <arguments>)" ;;
+    esac
+done
+if [ "$CLASSIFY" = 0 ]; then
+    [ -n "$REAL" ] && [ -f "$REAL" ] && [ -x "$REAL" ] || die "the real binary is missing or not executable: ${REAL:-(none)}"
+    [ -n "$REGISTRY" ] || die "--registry is required"
+fi
+ARGS=("$@")
+NARGS=$#
+
+run_real() {
+    declare -F client_env > /dev/null && client_env
+    exec "$REAL" "${ARGS[@]}"
+}
+
+# ----------------------------------------------------------------------------
+# Command path: top-level command, -R/--repo options before the subcommand,
+# subcommand and the index of the first argument after it. Aliases of the
+# client are replaced by the commands they stand for.
+# ----------------------------------------------------------------------------
+# canon_word <parent> <word>: CANON is the command the word stands for.
+canon_word() {
+    local p a c
+    CANON="$2"
+    while IFS='|' read -r p a c; do
+        if [ "$p" = "$1" ] && [ "$a" = "$2" ]; then CANON="$c"; return; fi
+    done <<< "$GH_ALIASES"
+}
+canon_word - "${ARGS[0]-}"
+TOP="$CANON"
+SUB=""
+SUBI=1
+REPOS=()
+PRE_ODD=0       # 1 when an option other than -R/--repo precedes the subcommand
+i=1
+case " $GH_NO_SUB " in *" $TOP "*) i=$NARGS ;; esac
+while [ "$i" -lt "$NARGS" ]; do
+    a="${ARGS[i]}"
+    case "$a" in
+        --) PRE_ODD=1; break ;;
+        -R|--repo) REPOS+=("${ARGS[i+1]-}"); i=$((i + 2)) ;;
+        --repo=*|-R=?*) REPOS+=("${a#*=}"); i=$((i + 1)) ;;
+        -R?*) REPOS+=("${a#-R}"); i=$((i + 1)) ;;
+        -*) PRE_ODD=1; break ;;
+        *) break ;;
+    esac
+done
+if [ "$PRE_ODD" = 0 ] && [ "$i" -lt "$NARGS" ]; then
+    canon_word "$TOP" "${ARGS[i]}"
+    SUB="$CANON"
+    SUBI=$((i + 1))
+fi
+CMD="$TOP${SUB:+ $SUB}"
+
+# in_lines <table> <line>: match a complete command name.
+in_lines() {
+    local line
+    while IFS= read -r line; do
+        [ "$line" = "$2" ] && return 0
+    done <<< "$1"
+    return 1
+}
+KNOWN=0
+case " $GH_KNOWN " in *" $TOP "*) KNOWN=1 ;; esac
+case "$TOP" in ''|*[[:space:]]*) KNOWN=0 ;; esac
+# Resolve the complete command before reporting its class. No group
+# has a supported write, even if options precede its leaf.
+case "$CMD" in
+    "codespace ports"|"repo deploy-key")
+        case "${ARGS[SUBI]-}" in
+            ""|-*) ;;
+            *) canon_word "${CMD#* }" "${ARGS[SUBI]}"; CMD="$CMD $CANON" ;;
+        esac ;;
+esac
+CLASS=unknown
+if [ "$KNOWN" = 1 ]; then
+    if [ "$TOP" = help ] || [ "$TOP" = version ]; then
+        if [ "$NARGS" = 1 ]; then CLASS=help; else CLASS=refused; fi
+    elif [ -n "${GH_FLAGS[$CMD]-}" ]; then
+        CLASS=options
+    elif in_lines "$GH_READ_ONLY" "$CMD"; then
+        CLASS=read-only
+    elif in_lines "$GH_REFUSED" "$CMD"; then
+        CLASS=refused
+    elif [ -z "$SUB" ]; then
+        CLASS=none
+    fi
+fi
+if [ "$CLASSIFY" = 1 ]; then
+    printf '%s\t%s\n' "$CMD" "$CLASS"
+    exit 0
+fi
+
+# A leading help or version word can dispatch an alias, extension or
+# built-in command. Only a standalone word is safe. For trailing --help,
+# require an exact known command path without any intervening arguments.
+is_help_call() {
+    [ "$NARGS" -eq 0 ] && return 0
+    case "$TOP" in
+        --help|-h|--version|help|version) [ "$NARGS" -eq 1 ]; return ;;
+    esac
+    [ "$KNOWN" = 1 ] || return 1
+    [ "$NARGS" -eq 1 ] && [ "$CLASS" = none ] && return 0
+    [ "${ARGS[NARGS - 1]}" = "--help" ] || return 1
+    [ "$NARGS" -eq 2 ] && return 0
+    [ "$SUBI" -eq 2 ] && [ -n "$SUB" ] && [ "$CLASS" != unknown ] || return 1
+    case "$CMD" in
+        "repo deploy-key "*|"codespace ports "*) [ "$NARGS" -eq 4 ] ;;
+        *) [ "$NARGS" -eq 3 ] ;;
+    esac
+}
+is_help_call && run_real
+
+# ----------------------------------------------------------------------------
+# Option parser. The client parses with spf13/pflag; these are its rules
+# (parseArgs, parseLongArg, parseSingleShortArg): --long, --long=value,
+# --long value; a group of short letters is read letter by letter, a switch
+# takes "true" and the next letter follows, unless "=" and at least one more
+# character follow the letter (then that is the switch's value and the group
+# ends); the first letter that takes a value ends the group: "=" plus at
+# least one character gives the rest after "=", any other rest (also a lone
+# "=") is the value itself, no rest takes the next argument; "--" ends the
+# options and arguments may stand between options.
+# ----------------------------------------------------------------------------
+# parse_opts <spec> <arguments...>: fills, in order, OPT_NAME (long names),
+# OPT_VAL (values; "true" for a switch), OPT_KIND (0 for a switch, else the
+# kind from the spec), OPT_IDX (index of the argument holding the value, -1
+# for a switch) and OPT_PFX (what precedes the value in that argument), POS
+# and POS_IDX (positional arguments and their indexes), UNKNOWN (options
+# not in the spec, or lacking their value).
+parse_opts() {
+    local spec="$1" e s l a name val rest c n j k
+    shift
+    local -A takes=() short=()
+    for e in $spec -:help; do
+        s="${e%%:*}"; l="${e#*:}"
+        case "$l" in
+            *=?) takes[${l%=?}]="${l##*=}"; l="${l%=?}" ;;
+            *) takes[$l]=0 ;;
+        esac
+        [ "$s" = "-" ] || short[$s]="$l"
+    done
+    OPT_NAME=(); OPT_VAL=(); OPT_KIND=(); OPT_IDX=(); OPT_PFX=()
+    POS=(); POS_IDX=(); UNKNOWN=()
+    # opt_add <long name> <value> <argument index> <prefix>
+    opt_add() {
+        OPT_NAME+=("$1"); OPT_VAL+=("$2"); OPT_KIND+=("${takes[$1]}")
+        OPT_IDX+=("$3"); OPT_PFX+=("$4")
+    }
+    local args=("$@")
+    n=$#
+    k=0
+    while [ "$k" -lt "$n" ]; do
+        a="${args[k]}"
+        case "$a" in
+            --)
+                for ((j = k + 1; j < n; j++)); do POS+=("${args[j]}"); POS_IDX+=("$j"); done
+                break ;;
+            --?*)
+                name="${a#--}"
+                if [ -z "${name%%=*}" ]; then
+                    UNKNOWN+=("$a")
+                elif [ "${name#*=}" != "$name" ]; then
+                    val="${name#*=}"; name="${name%%=*}"
+                    if [ -z "${takes[$name]+x}" ]; then UNKNOWN+=("--$name"); else opt_add "$name" "$val" "$k" "--$name="; fi
+                elif [ -z "${takes[$name]+x}" ]; then
+                    UNKNOWN+=("--$name")
+                elif [ "${takes[$name]}" != 0 ]; then
+                    k=$((k + 1))
+                    if [ "$k" -ge "$n" ]; then UNKNOWN+=("--$name"); break; fi
+                    opt_add "$name" "${args[k]}" "$k" ""
+                else
+                    opt_add "$name" true -1 ""
+                fi ;;
+            -?*)
+                rest="${a#-}"
+                j=0
+                while [ "$j" -lt "${#rest}" ]; do
+                    c="${rest:j:1}"
+                    if [ -z "${short[$c]+x}" ]; then UNKNOWN+=("-$c"); break; fi
+                    l="${short[$c]}"
+                    val="${rest:j+1}"
+                    if [ "${val:0:1}" = "=" ] && [ "${#val}" -ge 2 ]; then
+                        opt_add "$l" "${val:1}" "$k" "-${rest:0:j+1}="
+                        break
+                    fi
+                    if [ "${takes[$l]}" = 0 ]; then
+                        opt_add "$l" true -1 ""
+                        j=$((j + 1))
+                        continue
+                    fi
+                    if [ -n "$val" ]; then
+                        opt_add "$l" "$val" "$k" "-${rest:0:j+1}"
+                    else
+                        k=$((k + 1))
+                        if [ "$k" -ge "$n" ]; then UNKNOWN+=("-$c"); break; fi
+                        opt_add "$l" "${args[k]}" "$k" ""
+                    fi
+                    break
+                done ;;
+            *) POS+=("$a"); POS_IDX+=("$k") ;;
+        esac
+        k=$((k + 1))
+    done
+}
+# has_opt <long name...>: 0 when one of them was given.
+has_opt() {
+    local o x
+    for o in "${OPT_NAME[@]+"${OPT_NAME[@]}"}"; do
+        for x in "$@"; do [ "$o" = "$x" ] && return 0; done
+    done
+    return 1
+}
+# has_switch <long name...>: 0 when one of them is on. A switch takes the
+# client's true values only (--name=false, =0, =f ... switch it off).
+has_switch() {
+    local m x
+    for ((m = 0; m < ${#OPT_NAME[@]}; m++)); do
+        for x in "$@"; do
+            [ "${OPT_NAME[m]}" = "$x" ] || continue
+            case "${OPT_VAL[m]}" in true|1|t|T|TRUE|True) return 0 ;; esac
+        done
+    done
+    return 1
+}
+
+# ----------------------------------------------------------------------------
+# 1. Read-only commands
+# ----------------------------------------------------------------------------
+# Parse the checked commands once. Only a field-free REST GET without
+# a method override can pass before consulting the registry.
+[ "$CLASS" != read-only ] || run_real
+OPT_NAME=(); OPT_VAL=(); OPT_KIND=(); OPT_IDX=(); OPT_PFX=()
+POS=(); POS_IDX=(); UNKNOWN=()
+if [ "$CLASS" = options ]; then
+    parse_opts "${GH_FLAGS[$CMD]}" "${ARGS[@]:SUBI}"
+fi
+API_METHOD=GET
+API_BRANCH=""
+API_ERROR=""
+if [ "$CMD" = api ] && [ "${#UNKNOWN[@]}" -eq 0 ]; then
+    if [ "${#POS[@]}" -ne 1 ]; then
+        API_ERROR="an API call needs exactly one endpoint"
+    else
+        ep="${POS[0]%%[?#]*}"
+        ep="${ep%/}"
+        case "${ep,,}" in graphql|/graphql) API_ERROR="GraphQL is not supported" ;; esac
+    fi
+    has_opt field raw-field && API_METHOD=POST
+    explicit=0
+    for ((m = 0; m < ${#OPT_NAME[@]}; m++)); do
+        case "${OPT_NAME[m]}" in
+            method)
+                if [ "$explicit" = 1 ] && [[ $API_METHOD != GET || ${OPT_VAL[m]^^} != GET ]]; then
+                    API_ERROR="specify only one method"
+                fi
+                explicit=1
+                API_METHOD="${OPT_VAL[m]^^}" ;;
+            header)
+                case "${OPT_VAL[m],,}" in *method*) API_ERROR="possible method override in API header" ;; esac ;;
+        esac
+    done
+    if [ -z "$API_ERROR" ] && [ "$API_METHOD" = GET ]; then
+        case "${ep,,}" in
+            */graphql) API_ERROR="GraphQL is not supported" ;;
+            *) has_opt field raw-field || run_real
+               API_ERROR="GET with fields is not supported" ;;
+        esac
+    fi
+fi
+
+# ----------------------------------------------------------------------------
+# 2. Does the gate apply?
+# ----------------------------------------------------------------------------
+# Read the entire registry before deciding that a marker stands alone.
+# Keep the final newline and expose NULs, which Bash would silently drop.
+SLUG=""
+CHECKOUT=""
+NREG=0
+REG_MARKED=0
+REG_STATE=ok
+if [ ! -e "$REGISTRY" ]; then
+    REG_STATE="missing"
+elif [ ! -f "$REGISTRY" ] || [ ! -r "$REGISTRY" ] ||
+     ! data=$(LC_ALL=C tr '\000' '\r' < "$REGISTRY" && printf .); then
+    REG_STATE="unreadable"
+else
+    while [[ $data = *$'\n'* ]]; do
+        line=${data%%$'\n'*}
+        data=${data#*$'\n'}
+        case "$line" in
+            *$'\r'*) REG_STATE=malformed; break ;;
+            "$REG_EMPTY_MARK") REG_MARKED=$((REG_MARKED + 1)); continue ;;
+            ''|'#'*) continue ;;
+        esac
+        SLUG=${line%%"$TAB"*}
+        CHECKOUT=${line#*"$TAB"}
+        if [[ ! $SLUG =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ || $CHECKOUT != /* ||
+              $CHECKOUT = *"$TAB"* || $CHECKOUT = *\\* ]]; then
+            REG_STATE=malformed
+            break
+        fi
+        NREG=$((NREG + 1))
+    done
+    if [[ $data != . || $REG_MARKED -gt 1 || ( $REG_MARKED = 1 && $NREG != 0 ) ]]; then
+        REG_STATE=malformed
+    fi
+fi
+if [ "$REG_STATE" = ok ] && [ "$NREG" -eq 0 ] && [ "$REG_MARKED" = 0 ]; then
+    REG_STATE="empty without the marker an uninstall writes"
+fi
+if [ "$REG_STATE" != ok ]; then
+    {
+        echo ""
+        echo "$PROG: refused: the registry $REGISTRY is $REG_STATE, so the gate cannot tell which repositories it protects; only help, version and read-only commands pass."
+        echo "$PROG: fix: run scripts/dev/install-guard.sh --gh in each repository to protect (or --uninstall in the last one to switch the gate off)."
+        echo "$PROG: nothing was sent. The maintainer can call the real binary by its full path."
+        echo ""
+    } >&2
+    exit 1
+fi
+
+if [ "$NREG" -gt 1 ]; then
+    err "refused: more than one repository is registered. Only one guard policy is supported."
+    err "fix: keep a single registration in $REGISTRY."
+    err "nothing was sent. The maintainer can call the real binary by its full path."
+    exit 1
+fi
+
+# Only the real client inherits repository selectors. The gate, resolver
+# and engine must see the registered checkout's own configuration.
+CLIENT_GIT_ENV=()
+git_local_vars=$(git rev-parse --local-env-vars) && [ -n "$git_local_vars" ] \
+    || die "cannot determine repository variables. Check the git installation"
+for v in $git_local_vars GIT_DIR GIT_COMMON_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_CONFIG \
+    GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES \
+    GIT_IMPLICIT_WORK_TREE GIT_GRAFT_FILE GIT_NO_REPLACE_OBJECTS GIT_REPLACE_REF_BASE GIT_PREFIX \
+    GIT_SHALLOW_FILE GIT_NAMESPACE GIT_QUARANTINE_PATH GIT_CEILING_DIRECTORIES \
+    "${!GIT_CONFIG_KEY_@}" "${!GIT_CONFIG_VALUE_@}"; do
+    case "$v" in *[!A-Za-z0-9_]*|'') continue ;; esac
+    [ -n "${!v+x}" ] || continue
+    CLIENT_GIT_ENV+=("$v=${!v}")
+    unset "$v" || die "cannot clear $v"
+done
+# client_env: puts the caller's variables back (before the client runs).
+client_env() {
+    local kv
+    for kv in "${CLIENT_GIT_ENV[@]+"${CLIENT_GIT_ENV[@]}"}"; do export "${kv?}"; done
+}
+# client_git <arguments...>: git as the client runs it.
+client_git() { (client_env && git "$@"); }
+
+# A failed probe cannot establish that an uninstall marker is safe.
+# Only the normal diagnostics for a non-repository count as absence.
+marked_checkout() {
+    local common res dir
+    common=$(LC_ALL=C "$@" rev-parse --path-format=absolute --git-common-dir 2>&1 && printf .)
+    case "$?:$common" in
+        "128:fatal: not a git repository (or any of the parent directories): .git" | \
+        "128:fatal: not a git repository (or any parent up to mount point "*")"$'\n'"Stopping at filesystem boundary (GIT_DISCOVERY_ACROSS_FILESYSTEM not set).")
+            return 0 ;;
+        0:/*$'\n.') common=${common%$'\n.'} ;;
+        *) die "cannot determine the current repository. Check git status and clear repository overrides" ;;
+    esac
+    [[ $common != *[[:cntrl:]]* && -d $common && -x $common ]] \
+        || die "cannot determine the current git directory. Check git status"
+    for dir in "$common/skadia-guard" "$common/skadia-guard/bin"; do
+        [ -e "$dir" ] || [ -L "$dir" ] || return 0
+        [[ -d $dir && -x $dir && ! -L $dir ]] || die "cannot determine the resolver location. Check permissions on $dir"
+    done
+    res="$common/skadia-guard/bin/kit-resolve"
+    [ -e "$res" ] || [ -L "$res" ] || return 0
+    [ -z "$gcd" ] || [ "$gcd" = "$common" ] || die "two protected checkouts are in use. Clear repository overrides and retry"
+    gcd="$common"
+}
+
+gcd=""
+if [ "$REG_MARKED" = 1 ]; then
+    marked_checkout git
+    if [ "${#CLIENT_GIT_ENV[@]}" -gt 0 ]; then marked_checkout client_git; fi
+    if [ -z "$gcd" ]; then
+        [ -z "$KIT_OF" ] || die "the active launcher has lost its resolver. Re-run install-guard.sh --gh"
+        run_real
+    fi
+    [[ $gcd = */.git ]] || die "cannot identify the protected checkout. Re-register it with install-guard.sh --gh"
+    CHECKOUT="${gcd%/.git}"
+fi
+
+# Require exactly one complete line, even for an origin containing a
+# newline or an extra empty value. A failed producer invalidates its output.
+one_line() {
+    local value
+    value=$("$@" && printf .) && [[ $value = *$'\n.' ]] || return 1
+    value=${value%$'\n.'}
+    [[ -n $value && $value != *[[:cntrl:]]* ]] && printf '%s' "$value"
+}
+
+# Upward discovery can silently land in a parent after a checkout moves.
+# A replacement can have a valid top level but a different origin.
+[ -d "$CHECKOUT" ] || die "the checkout of $SLUG is missing: $CHECKOUT. Re-run install-guard.sh --gh"
+top=$(one_line git -C "$CHECKOUT" rev-parse --show-toplevel) &&
+    [[ $top = "$CHECKOUT" && ! -L $top/.git && ( -d $top/.git || -f $top/.git ) ]] \
+    || die "cannot verify the checkout root of $SLUG. Re-run install-guard.sh --gh"
+common=$(one_line git -C "$CHECKOUT" rev-parse --path-format=absolute --git-common-dir) &&
+    [[ $common = /* && -d $common && ( -z $gcd || $gcd = "$common" ) &&
+       ( -f $top/.git || $top/.git -ef $common ) ]] \
+    || die "cannot verify the git directory of $CHECKOUT. Re-run install-guard.sh --gh"
+gcd="$common"
+origin_error="cannot verify the origin of ${SLUG:-the protected checkout}. Check remote.origin.url and re-run install-guard.sh --gh"
+url=$(one_line git -C "$CHECKOUT" config --local --includes --get-all remote.origin.url) &&
+    effective=$(one_line git -C "$CHECKOUT" config --get-all remote.origin.url) &&
+    [ "$url" = "$effective" ] || die "$origin_error"
+url=${url%/}; url=${url%.git}
+[[ $url != *[%?#]* && $url != *\\* && $url != */../* && $url != */./* &&
+   $url =~ (^|[/:])([A-Za-z0-9._-]+)/([A-Za-z0-9._-]+)$ ]] || die "$origin_error"
+origin="${BASH_REMATCH[2]}/${BASH_REMATCH[3]}"
+[[ /$origin/ != */./* && /$origin/ != */../* && ( -z $SLUG || ${SLUG,,} = "${origin,,}" ) ]] || die "$origin_error"
+SLUG=${SLUG:-$origin}
+
+guard_self_dir() {
+    local src="$1" dir target
+    while [ -L "$src" ]; do
+        dir=$(cd -P -- "$(dirname -- "$src")" && pwd) || return 1
+        target=$(readlink -- "$src") || return 1
+        case "$target" in
+            /*) src="$target" ;;
+            *) src="$dir/$target" ;;
+        esac
+    done
+    cd -P -- "$(dirname -- "$src")" && pwd
+}
+KIT_DIR=$(guard_self_dir "${BASH_SOURCE[0]}") || die "cannot resolve the kit directory"
+
+# Never hand a checked call to a different kit. A launcher may already
+# have resolved one, but the registration or the kit ref can change.
+resolver="$gcd/skadia-guard/bin/kit-resolve"
+[ -f "$resolver" ] && [ -x "$resolver" ] && [ ! -L "$resolver" ] \
+    || die "the guard is not installed for $SLUG (no kit resolver in $gcd). Run scripts/dev/install-guard.sh --gh in $CHECKOUT"
+[ -z "$KIT_OF" ] || [ "$KIT_OF" = "$gcd" ] || die "the launcher's kit is not from $SLUG. Re-run install-guard.sh --gh"
+kit=$(one_line "$resolver" gh < /dev/null) || die "the hook kit of $SLUG cannot be resolved. Re-run install-guard.sh --gh"
+[ "$kit" = "$KIT_DIR" ] && [ -f "$kit/gh-guard" ] && [ -x "$kit/gh-guard" ] \
+    || die "the hook kit of $SLUG does not match this gate. Re-run install-guard.sh --gh"
+
+# ----------------------------------------------------------------------------
+# 3. Refused forms
+# ----------------------------------------------------------------------------
+refuse() {
+    {
+        echo ""
+        echo "$PROG: refused for $SLUG: $1"
+        echo "$PROG: instead: $2"
+        echo "$PROG: nothing was sent. The maintainer can call the real binary by its full path."
+        echo ""
+    } >&2
+    exit 1
+}
+
+ARG_TEXT="put the text into --body/--body-file (or the command's text options) so it can be checked"
+# refuse_channel web|editor|recover: options that move the text out of reach.
+refuse_channel() {
+    case "$1" in
+        web) refuse "--web hands the text to the browser, where the gate cannot read it" "$ARG_TEXT" ;;
+        editor) refuse "--editor writes the text in an editor, where the gate cannot read it" "$ARG_TEXT" ;;
+        recover) refuse "--recover sends text saved by an earlier run, which the gate cannot read" "$ARG_TEXT" ;;
+    esac
+}
+
+case "$TOP" in
+    --help|-h|--version|help|version)
+        refuse "leading help and version arguments must stand alone" "use --version alone or put --help after the command name" ;;
+esac
+if [ "$KNOWN" = 0 ]; then
+    refuse "'${TOP:-(none)}' is not a command the gate knows (alias or extension)" \
+        "use the built-in command it stands for"
+fi
+if [ "$PRE_ODD" = 1 ]; then
+    refuse "an option other than -R/--repo stands before the subcommand of '$TOP'" \
+        "write the subcommand directly after '$TOP'"
+fi
+case "$CLASS" in
+    none) refuse "'$TOP' needs a subcommand" "name the subcommand" ;;
+    unknown) refuse "'$CMD' is not a subcommand the gate knows" \
+        "use a subcommand listed by 'gh $TOP --help' of gh 2.45.0" ;;
+esac
+[ "$CLASS" = options ] || refuse "'$CMD' is not supported" "check the command by hand"
+
+# Options that hand the text to a browser or an editor, anywhere.
+for ((k = 0; k < NARGS; k++)); do
+    case "${ARGS[k]}" in
+        --) break ;;
+        --web|--web=*) refuse_channel web ;;
+        --editor|--editor=*) refuse_channel editor ;;
+        --recover|--recover=*) refuse_channel recover ;;
+    esac
+done
+
+NEED_STDIN=0
+if [ "${#UNKNOWN[@]}" -gt 0 ]; then
+    refuse "option ${UNKNOWN[0]} of '$CMD' is not in the gate's table (or lacks its value)" \
+        "use supported options and supply their values"
+fi
+# Validate selectors only on writes. Never use them to choose a policy.
+# A lone empty option leaves the client's default in effect.
+refuse_target() {
+    refuse "the write needs one unambiguous literal repository" "use one [HOST/]OWNER/REPO or a literal issue or pull request URL"
+}
+if [ "$CMD" != api ]; then
+    for ((m = 0; m < ${#OPT_NAME[@]}; m++)); do
+        [ "${OPT_NAME[m]}" != repo ] || REPOS+=("${OPT_VAL[m]}")
+    done
+    [ "${#REPOS[@]}" -le 1 ] || refuse_target
+    target="${REPOS[0]:-${GH_REPO:-}}"
+    if [ -n "$target" ]; then
+        [[ $target =~ ^((https?://)?[a-zA-Z0-9_.-]+/)?[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+$ &&
+           /$target/ != */./* && /$target/ != */../* ]] || refuse_target
+    fi
+    case "$CMD" in
+        "issue comment"|"pr comment"|"pr edit"|"pr ready"|"pr close"|"pr merge"|"pr update-branch")
+            for arg in "${POS[@]}"; do
+                [[ $arg = *://* ]] || continue
+                [[ ${#REPOS[@]} = 0 && $arg =~ ^https?://[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+/(issues|pull)/[1-9][0-9]*$ &&
+                   $arg != */./* && $arg != */../* ]] || refuse_target
+            done ;;
+    esac
+fi
+has_switch web && refuse_channel web
+has_switch editor && refuse_channel editor
+has_opt recover && refuse_channel recover
+case "$CMD" in
+    "pr edit")
+        n_edit=0
+        for o in "${OPT_NAME[@]+"${OPT_NAME[@]}"}"; do
+            case "$o" in repo|help) ;; *) n_edit=$((n_edit + 1)) ;; esac
+        done
+        [ "$n_edit" -gt 0 ] \
+            || refuse "without an option to change the client prompts or opens an editor for the text" "pass the options to change (for example --title or --body)" ;;
+    "pr create")
+        has_switch fill fill-first fill-verbose \
+            && refuse "--fill takes the text from commits without showing it to the gate" "pass --title and --body (or --body-file)"
+        { has_opt title && has_opt body body-file; } \
+            || refuse "without --title and --body the client prompts or opens an editor for the text" "pass --title and --body (or --body-file)" ;;
+    "issue create")
+        { has_opt title && has_opt body body-file; } \
+            || refuse "without --title and --body the client prompts or opens an editor for the text" "pass --title and --body (or --body-file)" ;;
+    "pr comment"|"issue comment")
+        has_opt body body-file \
+            || refuse "without --body the client prompts or opens an editor for the comment" "pass --body or --body-file" ;;
+    "pr merge")
+        has_switch merge squash rebase disable-auto \
+            || refuse "without --merge, --squash or --rebase the client prompts and may open an editor" "name the merge method" ;;
+    "release create")
+        [ "${#POS[@]}" -le 1 ] || refuse "files after the tag are uploaded as release assets" "create the release without files; upload assets by hand"
+        [ "${#POS[@]}" -eq 1 ] || refuse "without a tag the client prompts" "name the tag"
+        has_opt generate-notes notes-from-tag notes-start-tag \
+            && refuse "generated release notes cannot be checked before publication" "pass --notes or --notes-file"
+        has_opt notes notes-file \
+            || refuse "without notes the client prompts or opens an editor" "pass --notes or --notes-file" ;;
+    api)
+        [ -z "$API_ERROR" ] || refuse "$API_ERROR" "use a field-free REST GET or a supported write"
+        # Require literal owner, repository and path components. A path
+        # must not change after substitution, decoding or normalization.
+        endpoint="${POS[0]}"
+        route_error="unsupported API route or method"
+        route_fix="use a literal repository path and the matching method"
+        if [[ ! $endpoint =~ ^repos/([a-zA-Z0-9_-]+)/([a-zA-Z0-9_.-]+)/(.+)$ ]] ||
+            [[ ${BASH_REMATCH[2]} = . || ${BASH_REMATCH[2]} = .. ]]; then
+            refuse "$route_error" "$route_fix"
+        fi
+        route="${BASH_REMATCH[3]}"
+        if [[ $API_METHOD = PUT && $route =~ ^pulls/[1-9][0-9]*/merge$ ]]; then
+            fields="merge_method sha commit_title commit_message"
+        elif [[ $API_METHOD = PATCH && $route =~ ^pulls/[1-9][0-9]*$ ]]; then
+            fields="base title body"
+        elif [[ $API_METHOD = PUT && $route =~ ^pulls/[1-9][0-9]*/update-branch$ ]]; then
+            fields="expected_head_sha"
+        elif [[ $API_METHOD = POST && $route =~ ^issues/[1-9][0-9]*/labels$ ]]; then
+            fields="labels[]"
+        elif [[ $API_METHOD = DELETE && $route =~ ^git/refs/heads/([a-zA-Z0-9_./+-]+)$ ]]; then
+            API_BRANCH="${BASH_REMATCH[1]}"
+            git check-ref-format "refs/heads/$API_BRANCH" || refuse "$route_error" "$route_fix"
+            fields=""
+        else
+            refuse "$route_error" "$route_fix"
+        fi
+        for ((m = 0; m < ${#OPT_NAME[@]}; m++)); do
+            case "${OPT_NAME[m]}" in field|raw-field) ;; *) continue ;; esac
+            pair="${OPT_VAL[m]}"
+            key="${pair%%=*}"
+            value="${pair#*=}"
+            # Compare entire keys, including the brackets of labels[].
+            # A substring search would accept two keys joined by a space.
+            if [[ $pair != *=* || -z $key || $key = *[[:space:]]* || " $fields " != *" $key "* ]]; then
+                refuse "unsupported API field name or missing value" "use only key=value fields for this route"
+            fi
+            if [[ ${OPT_NAME[m]} = field && ! $value =~ ^(true|false|0|-?[1-9][0-9]*)$ ]]; then
+                refuse "typed API fields require a canonical boolean or integer" "use -f for literal text"
+            fi
+        done ;;
+esac
+
+# ----------------------------------------------------------------------------
+# 4. Environment of the registered repository
+# ----------------------------------------------------------------------------
+ENGINE="$KIT_DIR/guard-scan"
+[ -f "$ENGINE" ] && [ -x "$ENGINE" ] || die "scan engine not found: $ENGINE"
+
+if ! (cd "$CHECKOUT" && "$ENGINE" --check-env < /dev/null); then
+    die "the guard set-up of $SLUG ($CHECKOUT) is incomplete (guard-scan --check-env failed)"
+fi
+
+# ----------------------------------------------------------------------------
+# 5. Texts
+# ----------------------------------------------------------------------------
+W=""
+cleanup() { [ -z "$W" ] || rm -rf -- "$W"; }
+trap cleanup EXIT
+trap 'exit 2' HUP INT TERM
+work_base="$gcd/skadia-guard/tmp"
+(umask 077 && mkdir -p -- "$work_base") && chmod 700 "$work_base" \
+    || die "cannot create the work directory $work_base"
+now=$(date +%s) || die "cannot read the clock"
+for old in "$work_base"/gh.*; do
+    [ -d "$old" ] || continue
+    mtime=$(stat -c %Y -- "$old" 2>/dev/null) || continue
+    if [ $((now - mtime)) -gt 86400 ]; then rm -rf -- "$old"; fi
+done
+W=$(mktemp -d "$work_base/gh.XXXXXX" 2>/dev/null) || die "cannot create a work directory in $work_base"
+chmod 700 "$W" || die "cannot protect $W"
+
+# Records: id, author, committer, text; NUL bytes of a text become line
+# breaks for the scan (the real binary gets the original bytes).
+declare -A SOURCES=()
+add_text() { # <records file> <id> <text>
+    printf '%s\0\0\0%s\0' "$2" "$3" >> "$1" || die "cannot write $1"
+    SOURCES[$1]+=" $2"
+}
+add_file() { # <records file> <id> <file>
+    local before after size
+    before=$(one_line stat -c %s -- "$1") && size=$(one_line stat -c %s -- "$3") \
+        || die "cannot measure the record input"
+    { printf '%s\0\0\0' "$2" && LC_ALL=C tr '\000' '\n' < "$3" && printf '\0'; } >> "$1" \
+        || die "cannot read $3"
+    # Translating NUL to LF preserves the size. Count the id and four
+    # separators as well, so a short read cannot leave a valid empty text.
+    after=$(one_line stat -c %s -- "$1") &&
+        [[ $before$size$after =~ ^[0-9]+$ && $after = "$((before + size + ${#2} + 4))" ]] \
+        || die "incomplete record for $3. Check disk space and retry"
+    SOURCES[$1]+=" $2"
+}
+: > "$W/body.rec" && : > "$W/cm.rec" && : > "$W/ref.rec" || die "cannot initialize the text records"
+# uses_stdin <path>: 0 when a file value makes the client read standard
+# input: "-", or a path that opens it. "@-" names an ordinary file.
+uses_stdin() {
+    case "$1" in
+        -|/dev/stdin|/dev/fd/0|/proc/self/fd/0) return 0 ;;
+    esac
+    return 1
+}
+
+# The arguments the real binary gets: file option values point at the
+# scanned copies.
+NEWARGS=("${ARGS[@]}")
+NCOPY=0
+declare -A COPY_OF=()
+# copy_file <file> <argument number>: copy each regular file once.
+# /dev/null is handed on as it is.
+copy_file() {
+    local f="$1" size key="file:$1"
+    if [ -n "${COPY_OF[$key]+x}" ]; then COPY="${COPY_OF[$key]}"; return 0; fi
+    if [ "$f" = "/dev/null" ]; then COPY="$f"; COPY_OF[$key]="$f"; return 0; fi
+    [ -e "$f" ] || refuse "the file '$f' named by argument $2 does not exist" "name an existing file"
+    [ ! -d "$f" ] || refuse "argument $2 names the directory '$f'" "name a file"
+    [ -f "$f" ] || refuse "argument $2 names '$f', which is not a regular file and cannot be read twice" \
+        "write the text to a regular file or pass it on standard input"
+    [ -r "$f" ] || refuse "cannot read the file '$f' named by argument $2" "make it readable or leave it out"
+    size=$(one_line stat -L -c %s -- "$f" 2>/dev/null) || refuse "cannot read the file '$f' named by argument $2" "make it readable or leave it out"
+    [ "$size" -le "$MAX_TEXT_BYTES" ] || refuse "the file '$f' is larger than $MAX_TEXT_BYTES bytes" "send less text"
+    NCOPY=$((NCOPY + 1))
+    COPY="$W/file.$NCOPY"
+    cat -- "$f" > "$COPY" 2>/dev/null || refuse "cannot read the file '$f' named by argument $2" "make it readable or leave it out"
+    local copied
+    copied=$(one_line stat -c %s -- "$COPY") && [ "$copied" = "$size" ] \
+        || die "incomplete copy of argument $2. Check the source file and retry"
+    COPY_OF[$key]="$COPY"
+}
+declare -A SCANNED=()
+scan_copy() { # <records file> <id> <copy>
+    [ "$3" != "/dev/null" ] || return 0
+    [ -z "${SCANNED[$1:$3]+x}" ] || return 0
+    SCANNED[$1:$3]=1
+    add_file "$1" "$2" "$3"
+}
+CM_STDIN=0       # standard input becomes a commit message (pr merge -F -)
+# Positional arguments are text. Only file options supply file contents.
+for ((k = 0; k < SUBI; k++)); do
+    add_text "$W/body.rec" "arg:$((k + 1))" "${ARGS[k]}"
+done
+for ((m = 0; m < ${#POS[@]}; m++)); do
+    n=$((SUBI + POS_IDX[m]))
+    v="${POS[m]}"
+    add_text "$W/body.rec" "arg:$((n + 1))" "$v"
+    if [ "$CMD" = api ] && [ -n "$API_BRANCH" ]; then
+        add_text "$W/body.rec" "arg:$((n + 1))" "$API_BRANCH"
+    elif [ "$CMD" = "release create" ]; then
+        # The sole positional argument can create a tag on the server.
+        add_text "$W/ref.rec" "arg:$((n + 1))" "$v"
+    fi
+done
+for ((m = 0; m < ${#OPT_NAME[@]}; m++)); do
+    [ "${OPT_IDX[m]}" -ge 0 ] || continue
+    n=$((SUBI + OPT_IDX[m]))
+    v="${OPT_VAL[m]}"
+    is_cm=0
+    case "$CMD:${OPT_NAME[m]}" in
+        *:title|"pr merge:subject"|"pr merge:body") add_text "$W/cm.rec" "cm-arg" "$v" ;;
+        "pr merge:body-file") is_cm=1 ;;
+        api:field|api:raw-field)
+            # Field names were validated separately. Preserve the exact
+            # literal value, including any further equals signs.
+            key="${v%%=*}"
+            v="${v#*=}"
+            case "$key" in
+                title|commit_title|commit_message) add_text "$W/cm.rec" "cm-arg" "$v" ;;
+            esac ;;
+    esac
+    case "${OPT_KIND[m]}" in
+        f)
+            if uses_stdin "$v"; then
+                NEED_STDIN=1
+                [ "$is_cm" = 0 ] || CM_STDIN=1
+                continue
+            fi
+            copy_file "$v" "$((n + 1))"
+            scan_copy "$W/body.rec" "file:$((n + 1))" "$COPY"
+            [ "$is_cm" = 0 ] || scan_copy "$W/cm.rec" "cm-file" "$COPY"
+            NEWARGS[n]="${OPT_PFX[m]}$COPY" ;;
+        *) add_text "$W/body.rec" "arg:$((n + 1))" "$v" ;;
+    esac
+done
+
+# Only an explicit file option can consume standard input.
+STDIN_MODE="empty"
+if [ "$NEED_STDIN" = 1 ]; then
+    [ ! -t 0 ] || refuse "an argument reads the text from the terminal" "pass the text in an argument, a file or a pipe"
+    cat > "$W/stdin" || die "cannot read standard input"
+    size=$(one_line stat -c %s -- "$W/stdin") && [[ $size =~ ^[0-9]+$ ]] || die "cannot measure standard input"
+    [ "$size" -le "$MAX_TEXT_BYTES" ] \
+        || refuse "standard input is larger than $MAX_TEXT_BYTES bytes" "send less text"
+    add_file "$W/body.rec" "stdin" "$W/stdin"
+    [ "$CM_STDIN" = 0 ] || add_file "$W/cm.rec" "cm-stdin" "$W/stdin"
+    STDIN_MODE="buffer"
+fi
+
+# Keep the engine decision independent of its diagnostics. Never join
+# profile outputs: an incomplete warning must not consume a later block.
+BLOCKED=0
+engine() { # <profile> <records file>
+    local st size result
+    [ -n "${SOURCES[$2]-}" ] || return 0
+    [ -s "$2" ] || die "missing records for $1"
+    (cd "$CHECKOUT" && "$ENGINE" --format tsv --profile "$1" --records "$2" < /dev/null) > "$W/eng.out"
+    st=$?
+    case "$st" in
+        0) ;;
+        1) BLOCKED=1 ;;
+        *) die "guard-scan failed (exit $st)" ;;
+    esac
+    size=$(one_line stat -c %s -- "$W/eng.out") && [[ $size =~ ^[0-9]+$ ]] || die "cannot measure guard-scan output"
+    # Count bytes including the required LF on every line. The final
+    # field is free text and can itself contain tabs.
+    result=$(LC_ALL=C command awk -F '\t' -v prog="$PROG" -v slug="$SLUG" \
+        -v size="$size" -v status="$st" -v profile="$1" -v sources="${SOURCES[$2]} " '
+    function where(id,    n) {
+        if (id == "stdin") return "standard input"
+        if (id == "cm-arg") return "commit message text (argument)"
+        if (id == "cm-file") return "commit message text (file)"
+        if (id == "cm-stdin") return "commit message text (standard input)"
+        n = substr(id, index(id, ":") + 1)
+        if (substr(id, 1, 4) == "arg:") return "argument " n
+        return "file named by argument " n
+    }
+    {
+        bytes += length($0) + 1
+        msg = substr($0, length($1) + length($2) + length($3) + 4)
+        if (NF < 4 || $1 == "" || $1 ~ /[[:space:][:cntrl:]]/ ||
+            $2 !~ /^(warning|privacy|wording|secret)$/ || ($2 == "warning" && profile != "public-body") ||
+            $3 == "" || $3 ~ /[[:space:][:cntrl:]]/ || !index(sources, " " $3 " ") ||
+            !length(msg) || index(msg, sprintf("%c", 0))) {
+            bad = 1
+            next
+        }
+        if (seen[$0]++) next
+        line = "  [" $1 "] " where($3) ": " msg
+        if ($2 == "warning") w[++nw] = line; else f[++nf] = line
+    }
+    END {
+        if (bad || bytes + 0 != size || (nf > 0) != status) exit 2
+        if (nw > 0) {
+            print "" > "/dev/stderr"
+            print prog ": " nw " warning(s), not blocking (wording for public texts):" > "/dev/stderr"
+            for (i = 1; i <= nw; i++) print w[i] > "/dev/stderr"
+        }
+        if (nf > 0) {
+            print "" > "/dev/stderr"
+            print prog ": " nf " finding(s) in the text for " slug "; nothing was sent." > "/dev/stderr"
+            print "" > "/dev/stderr"
+            for (i = 1; i <= nf; i++) print f[i] > "/dev/stderr"
+            print "" > "/dev/stderr"
+            print prog ": remove local paths, coordinates, file names, addresses and private names from the text." > "/dev/stderr"
+            print "" > "/dev/stderr"
+        }
+        if (nw > 0) print "" > "/dev/stderr"
+        print "ok"
+    }' "$W/eng.out") && [ "$result" = ok ] \
+        || die "invalid guard-scan output for $1 (exit $st). Check the kit and retry"
+}
+engine public-body "$W/body.rec"
+engine commit-message "$W/cm.rec"
+engine ref-name "$W/ref.rec"
+[ "$BLOCKED" = 0 ] || exit 1
+
+# No interactive input after the scan.
+export GH_PROMPT_DISABLED=1
+case "$STDIN_MODE" in
+    buffer) exec 0< "$W/stdin" || die "cannot reopen standard input" ;;
+    empty) exec 0< /dev/null || die "cannot reopen standard input" ;;
+esac
+if [ "$NCOPY" -eq 0 ]; then
+    # Nothing to keep: the real binary replaces this process.
+    rm -rf -- "$W" || die "cannot remove $W"
+    W=""
+    trap - EXIT HUP INT TERM
+    client_env
+    exec "$REAL" "${NEWARGS[@]}"
+fi
+# The client reads the scanned copies; the work directory is removed when
+# it ends. A signal to the process group reaches the client, and this
+# process waits for it before it cleans up.
+trap ':' HUP INT TERM
+client_env
+"$REAL" "${NEWARGS[@]}"
+exit $?
