@@ -88,22 +88,8 @@ func fetchDEMBatch(ctx context.Context, lats, lngs []float64) ([]float64, error)
 	return data.Elevation, nil
 }
 
-// extractStreamCoordinates extrahiert Lat/Lng-Arrays aus den Activity-Streams.
-// Nur Punkte mit vorhandenen GPS-Koordinaten werden berücksichtigt.
-// Gibt zusätzlich die originalen Indizes zurück, um die Zuordnung zu erhalten.
-func extractStreamCoordinates(streams []StreamPointForDEM) (lats, lngs []float64, indices []int) {
-	for i, s := range streams {
-		if s.Lat != nil && s.Lng != nil {
-			lats = append(lats, *s.Lat)
-			lngs = append(lngs, *s.Lng)
-			indices = append(indices, i)
-		}
-	}
-	return
-}
-
 // StreamPointForDEM ist ein Interface-kompatibler Typ, der von applyDEMCorrection
-// und extractStreamCoordinates genutzt wird. Wird direkt auf model.StreamPoint gemappt.
+// genutzt wird. Wird direkt auf model.StreamPoint gemappt.
 type StreamPointForDEM struct {
 	Lat      *float64
 	Lng      *float64

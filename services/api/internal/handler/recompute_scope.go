@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"slices"
-	"sort"
 
 	"github.com/skadia-app/skadia/services/api/internal/capabilities"
 )
@@ -135,15 +134,6 @@ func geoRecomputeScope(scope map[string]bool) map[string]bool {
 			out[leaf] = true
 		}
 	}
-	return out
-}
-
-func validRecomputeScopeList() []string {
-	out := make([]string, 0, len(validRecomputeScopes))
-	for scope := range validRecomputeScopes {
-		out = append(out, scope)
-	}
-	sort.Strings(out)
 	return out
 }
 

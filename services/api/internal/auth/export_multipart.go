@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log/slog"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -180,7 +181,9 @@ func (h *Handler) executeMultipartExportJobOnce(
 	if status == "failed" {
 		return fmt.Errorf("%s", topMsg)
 	}
-	h.DB.CompleteBackgroundJob(ctx, jobID, false, "")
+	if err := h.DB.CompleteBackgroundJob(ctx, jobID, false, ""); err != nil {
+		slog.Warn("gdpr export job: complete background job failed", "job_id", jobID, "error", err)
+	}
 	return nil
 }
 

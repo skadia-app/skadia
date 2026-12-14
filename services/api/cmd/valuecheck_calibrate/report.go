@@ -28,14 +28,6 @@ var metrics = []valuecheck.Metric{
 	valuecheck.MetricMovingTime,
 }
 
-var verdicts = []valuecheck.Verdict{
-	valuecheck.VerdictImpossible,
-	valuecheck.VerdictImpossibleUnverified,
-	valuecheck.VerdictNotable,
-	valuecheck.VerdictPlausible,
-	valuecheck.VerdictUnknown,
-}
-
 // classifySource maps the stored import facts to a calibration class. An
 // activity linked to an external platform record takes its totals from the
 // platform payload; otherwise the file format decides.

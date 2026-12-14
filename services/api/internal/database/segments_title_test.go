@@ -98,8 +98,3 @@ func TestGetSegmentPerformancesUseAutoTitleForEmptySourceUnlessManual(t *testing
 		}
 	}
 }
-
-//go:fix inline
-func segmentTitleStringPtr(s string) *string {
-	return new(s)
-}

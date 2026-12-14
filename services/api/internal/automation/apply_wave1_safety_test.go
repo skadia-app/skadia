@@ -30,19 +30,25 @@ func TestApplyChangesSkipsWebhooksForBulkAndManualApply(t *testing.T) {
 	actions := []rules.Action{{Action: "webhook", Params: json.RawMessage(`{"url":"https://hooks.example.com/x"}`)}}
 	for _, trigger := range []string{"", "on_manual_apply"} {
 		// db is never touched for webhook-only actions.
-		applyChanges(context.Background(), nil, uuid.NewString(), "user-a", rule, actions, nil, applyContext{trigger: trigger})
+		if err := applyChanges(context.Background(), nil, uuid.NewString(), "user-a", rule, actions, nil, applyContext{trigger: trigger}); err != nil {
+			t.Fatalf("applyChanges: %v", err)
+		}
 	}
 	time.Sleep(50 * time.Millisecond)
 	if got := sent.Load(); got != 0 {
 		t.Fatalf("webhooks sent for bulk/manual apply = %d, want 0", got)
 	}
 
-	applyChanges(context.Background(), nil, uuid.NewString(), "user-a", rule, actions, nil, applyContext{trigger: "on_import"})
+	if err := applyChanges(context.Background(), nil, uuid.NewString(), "user-a", rule, actions, nil, applyContext{trigger: "on_import"}); err != nil {
+		t.Fatalf("applyChanges: %v", err)
+	}
 	waitFor(t, "webhook delivery on import", func() bool { return sent.Load() == 1 })
 
 	// A correction must not send another webhook.
-	applyChanges(context.Background(), nil, uuid.NewString(), "user-a", rule, actions, nil,
-		applyContext{trigger: "on_enrichment_complete", reapply: true})
+	if err := applyChanges(context.Background(), nil, uuid.NewString(), "user-a", rule, actions, nil,
+		applyContext{trigger: "on_enrichment_complete", reapply: true}); err != nil {
+		t.Fatalf("applyChanges: %v", err)
+	}
 	time.Sleep(50 * time.Millisecond)
 	if sent.Load() != 1 {
 		t.Fatal("webhook repeated on correction")

@@ -634,24 +634,6 @@ func (h *Handler) RecomputePhotoThumbnails(w http.ResponseWriter, r *http.Reques
 	httputil.WriteJSON(w, http.StatusAccepted, map[string]any{"job_id": jobID, "total": len(photos)})
 }
 
-// videoContentTypeFromExt returns the MIME type for common video extensions.
-func videoContentTypeFromExt(ext string) string {
-	switch strings.ToLower(ext) {
-	case ".mp4", ".m4v":
-		return "video/mp4"
-	case ".mov":
-		return "video/quicktime"
-	case ".avi":
-		return "video/x-msvideo"
-	case ".mkv":
-		return "video/x-matroska"
-	case ".webm":
-		return "video/webm"
-	default:
-		return "video/mp4"
-	}
-}
-
 // RecomputePhotoEmbeddings re-queues CLIP embedding computation for all user
 // photos that currently have no embedding stored (clip_embedding IS NULL).
 // Runs as a background job; returns 202 Accepted immediately.

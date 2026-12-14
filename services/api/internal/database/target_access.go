@@ -120,35 +120,6 @@ func validateGovernancePermissions(actorType string, permissions []string) error
 	return nil
 }
 
-func visibleTargetAccessSQL(alias, ownerColumn, userExpr, adminExpr, resolvedScopesExpr string) string {
-	scopeClause := ""
-	if strings.TrimSpace(resolvedScopesExpr) != "" {
-		scopeClause = fmt.Sprintf(" OR %s.access_scope_id = ANY(%s)", alias, resolvedScopesExpr)
-	}
-	return fmt.Sprintf(`(
-		%s.visibility = 'public'
-		OR %s.%s = %s
-		OR %s = true
-		OR (
-			%s.visibility = 'shared'
-			AND (
-				EXISTS (
-					SELECT 1
-					FROM object_access_scopes oas
-					JOIN object_access_grants oag ON oag.access_scope_id = oas.id
-					WHERE oas.id = %s.access_scope_id
-					  AND oas.revoked_at IS NULL
-					  AND oag.revoked_at IS NULL
-					  AND oag.permission = 'view'
-					  AND oag.principal_kind = 'user'
-					  AND oag.principal_user_id = %s
-				)
-				%s
-			)
-		)
-	)`, alias, alias, ownerColumn, userExpr, adminExpr, alias, alias, userExpr, scopeClause)
-}
-
 func (db *DB) ValidateObjectAccessScopeForTargetOwner(ctx context.Context, scopeID, ownerKind, ownerUserID, ownerRef string) error {
 	scopeID = strings.TrimSpace(scopeID)
 	ownerKind = strings.TrimSpace(ownerKind)

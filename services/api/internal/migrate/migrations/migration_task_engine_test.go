@@ -360,7 +360,6 @@ func TestMigration_TaskEngine_DownUpCleanupAndSeed(t *testing.T) {
 		name    string
 		regions []string // INSERT statements
 		want    map[string]any
-		wantNil bool
 	}
 	cases := []seedCase{
 		{

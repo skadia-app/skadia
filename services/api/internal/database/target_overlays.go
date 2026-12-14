@@ -921,10 +921,6 @@ func validateCreateTargetUserContentInput(input model.CreateTargetUserContentInp
 	return validateOverlayVisibility(targetOverlayVisibilityOrDefault(input.Visibility), input.AccessScopeID)
 }
 
-func (db *DB) upsertTargetUserContent(ctx context.Context, userID string, input model.CreateTargetUserContentInput) (*model.TargetUserContent, error) {
-	return upsertTargetUserContentTx(ctx, db.Pool, userID, input)
-}
-
 func upsertTargetUserContentTx(ctx context.Context, q Querier, userID string, input model.CreateTargetUserContentInput) (*model.TargetUserContent, error) {
 	visibility := targetOverlayVisibilityOrDefault(input.Visibility)
 	payload := rawOrDefault(input.Payload, `{}`)

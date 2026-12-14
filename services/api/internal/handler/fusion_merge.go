@@ -2035,11 +2035,6 @@ func boolFromSelection(preferred, fallback *bool, defaultValue bool) bool {
 	return defaultValue
 }
 
-//go:fix inline
-func ptrBool(v bool) *bool {
-	return new(v)
-}
-
 func derefString(v *string) string {
 	if v == nil {
 		return ""

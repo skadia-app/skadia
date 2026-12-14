@@ -62,8 +62,12 @@ func gzipTile(t testing.TB, s string) []byte {
 	} else {
 		gzipTileW.Reset(&b)
 	}
-	gzipTileW.Write([]byte(s))
-	gzipTileW.Write(pad)
+	if _, err := gzipTileW.Write([]byte(s)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := gzipTileW.Write(pad); err != nil {
+		t.Fatal(err)
+	}
 	if err := gzipTileW.Close(); err != nil {
 		t.Fatal(err)
 	}

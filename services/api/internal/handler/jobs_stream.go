@@ -195,7 +195,11 @@ func (h *Handler) StreamJobProgress(w http.ResponseWriter, r *http.Request) {
 		httputil.WriteError(w, http.StatusInternalServerError, "Error", "subscription failed", r.URL.Path)
 		return
 	}
-	defer sub.Unsubscribe()
+	defer func() {
+		if err := sub.Unsubscribe(); err != nil {
+			slog.Debug("SSE NATS unsubscribe failed", "error", err)
+		}
+	}()
 
 	jobTicker := time.NewTicker(5 * time.Second)
 	defer jobTicker.Stop()

@@ -82,15 +82,8 @@ func insertTestUser(t *testing.T, pool *pgxpool.Pool, opts ...TestUserOpt) strin
 type TestSegmentOpts struct {
 	Track         string // WKT
 	SegmentType   string
-	Bidirectional *bool // nil = default true; use boolPtr(false) to explicitly disable
+	Bidirectional *bool // nil = default true; use new(false) to explicitly disable
 }
-
-// boolPtr returns a pointer to the given bool value.
-// Use with TestSegmentOpts.Bidirectional to explicitly set false (the zero value
-// of *bool is nil, which insertTestSegment treats as the default true).
-//
-//go:fix inline
-func boolPtr(b bool) *bool { return new(b) }
 
 func insertTestSegment(t *testing.T, pool *pgxpool.Pool, userID string, opts TestSegmentOpts) string {
 	t.Helper()
@@ -214,9 +207,3 @@ func randomHex(n int) string {
 	_, _ = rand.Read(buf)
 	return hex.EncodeToString(buf)
 }
-
-//go:fix inline
-func fusionPtrF64(v float64) *float64 { return new(v) }
-
-//go:fix inline
-func fusionPtrI16(v int16) *int16 { return new(v) }

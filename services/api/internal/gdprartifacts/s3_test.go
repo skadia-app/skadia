@@ -33,7 +33,6 @@ type fakeS3Client struct {
 	uploadPartCalls       int
 	completeCalls         int
 	abortCalls            int
-	abortIncompleteCalls  int
 	getRanges             []string
 	listMultipartPrefixes []string
 	deletePrefixes        []string

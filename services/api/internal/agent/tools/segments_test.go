@@ -418,11 +418,6 @@ func insertToolTestSegmentFixture(t *testing.T, pool *pgxpool.Pool, ownerID, oth
 	return ids
 }
 
-//go:fix inline
-func segmentBoolPtr(v bool) *bool {
-	return new(v)
-}
-
 func TestQuerySegmentsExecuteReadUsesReadonlyDeps(t *testing.T) {
 	reg := NewRegistry()
 	RegisterSegmentTools(reg)

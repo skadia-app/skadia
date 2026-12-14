@@ -170,7 +170,9 @@ func TestAuthConfigNoProviders(t *testing.T) {
 	h.AuthConfig(w, req)
 
 	var resp map[string]any
-	json.Unmarshal(w.Body.Bytes(), &resp)
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
 
 	providers := resp["social_providers"].([]any)
 	if len(providers) != 0 {
@@ -200,7 +202,9 @@ func TestRegistrationModeInviteBlocksRegister(t *testing.T) {
 	}
 
 	var resp map[string]string
-	json.Unmarshal(w.Body.Bytes(), &resp)
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
 	if resp["error"] != "registration_disabled" {
 		t.Errorf("expected error 'registration_disabled', got %q", resp["error"])
 	}
@@ -420,7 +424,9 @@ func TestRegisterPasswordTooShort(t *testing.T) {
 	}
 
 	var resp map[string]string
-	json.Unmarshal(w.Body.Bytes(), &resp)
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
 	if resp["error"] != "password_too_short" {
 		t.Errorf("unexpected error: %q", resp["error"])
 	}
@@ -517,7 +523,9 @@ func TestRefreshMissingCookie(t *testing.T) {
 	}
 
 	var resp map[string]string
-	json.Unmarshal(w.Body.Bytes(), &resp)
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
 	if resp["error"] != "session_expired" {
 		t.Errorf("expected error 'session_expired', got %q", resp["error"])
 	}
@@ -740,7 +748,9 @@ func TestLogoutWithoutCookie(t *testing.T) {
 	}
 
 	var resp map[string]string
-	json.Unmarshal(w.Body.Bytes(), &resp)
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
 	if resp["status"] != "logged_out" {
 		t.Errorf("expected status=logged_out, got %q", resp["status"])
 	}
@@ -992,7 +1002,9 @@ func TestLoginInvalidEmail(t *testing.T) {
 		t.Fatalf("expected 400 for invalid email, got %d: %s", w.Code, w.Body.String())
 	}
 	var resp map[string]string
-	json.Unmarshal(w.Body.Bytes(), &resp)
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
 	if resp["error"] != "invalid_email" {
 		t.Errorf("expected error 'invalid_email', got %q", resp["error"])
 	}
@@ -1044,7 +1056,9 @@ func TestLoginPasswordTooLong(t *testing.T) {
 		t.Fatalf("expected 401 for too-long password, got %d: %s", w.Code, w.Body.String())
 	}
 	var resp map[string]string
-	json.Unmarshal(w.Body.Bytes(), &resp)
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
 	if resp["error"] != "invalid_credentials" {
 		t.Errorf("expected error 'invalid_credentials', got %q", resp["error"])
 	}
@@ -1095,7 +1109,9 @@ func TestRegisterUsernameTooShort(t *testing.T) {
 		t.Fatalf("expected 400 for short username, got %d: %s", w.Code, w.Body.String())
 	}
 	var resp map[string]string
-	json.Unmarshal(w.Body.Bytes(), &resp)
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
 	if resp["error"] != "username_invalid_length" {
 		t.Errorf("expected error 'username_invalid_length', got %q", resp["error"])
 	}
@@ -1114,7 +1130,9 @@ func TestRegisterUsernameInvalidChars(t *testing.T) {
 		t.Fatalf("expected 400 for invalid username chars, got %d: %s", w.Code, w.Body.String())
 	}
 	var resp map[string]string
-	json.Unmarshal(w.Body.Bytes(), &resp)
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
 	if resp["error"] != "username_invalid_chars" {
 		t.Errorf("expected error 'username_invalid_chars', got %q", resp["error"])
 	}
@@ -1232,7 +1250,9 @@ func TestChangePasswordTooShort(t *testing.T) {
 	}
 	// Check error code is snake_case
 	var resp map[string]string
-	json.Unmarshal(w.Body.Bytes(), &resp)
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
 	if resp["error"] != "password_too_short" {
 		t.Errorf("expected password_too_short, got %s", resp["error"])
 	}
@@ -1293,7 +1313,9 @@ func TestAdminCannotDeactivateSelf(t *testing.T) {
 	}
 
 	var resp map[string]string
-	json.Unmarshal(w.Body.Bytes(), &resp)
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
 	if resp["error"] != "cannot_deactivate_self" {
 		t.Errorf("expected error 'cannot_deactivate_self', got %q", resp["error"])
 	}
@@ -1316,7 +1338,8 @@ func TestListMySessionsIsCurrent(t *testing.T) {
 	if err != nil {
 		t.Fatalf("connect to test DB: %v", err)
 	}
-	defer pool.Close()
+	// Close the pool after the row cleanup below, which t.Cleanup runs later than a defer.
+	t.Cleanup(pool.Close)
 
 	db := &database.DB{Pool: pool}
 
@@ -1331,8 +1354,12 @@ func TestListMySessionsIsCurrent(t *testing.T) {
 		t.Fatalf("insert test user: %v", err)
 	}
 	t.Cleanup(func() {
-		pool.Exec(ctx, "DELETE FROM refresh_tokens WHERE user_id = $1", userID)
-		pool.Exec(ctx, "DELETE FROM users WHERE id = $1", userID)
+		if _, err := pool.Exec(ctx, "DELETE FROM refresh_tokens WHERE user_id = $1", userID); err != nil {
+			t.Errorf("cleanup refresh_tokens: %v", err)
+		}
+		if _, err := pool.Exec(ctx, "DELETE FROM users WHERE id = $1", userID); err != nil {
+			t.Errorf("cleanup users: %v", err)
+		}
 	})
 
 	// Create a refresh token for this user.

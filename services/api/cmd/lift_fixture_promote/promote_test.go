@@ -530,9 +530,6 @@ func tinyFixtureGT() FixtureGT {
 	}
 }
 
-//go:fix inline
-func ptrFloat(v float64) *float64 { return new(v) }
-
 func sampleTurnAngle(a, b, c, d CanonicalSample) float64 {
 	v1x := b.XM - a.XM
 	v1y := b.YM - a.YM

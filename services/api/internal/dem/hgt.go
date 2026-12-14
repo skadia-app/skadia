@@ -2,6 +2,7 @@ package dem
 
 import (
 	"fmt"
+	"log/slog"
 	"math"
 	"os"
 	"path/filepath"
@@ -58,7 +59,7 @@ func OpenHGTGrid(path string) (*HGTGrid, error) {
 
 	south, west, err := parseHGTName(path)
 	if err != nil {
-		syscall.Munmap(data)
+		_ = syscall.Munmap(data) // already failing; the parse error is the one to report
 		f.Close()
 		return nil, err
 	}
@@ -103,7 +104,9 @@ func (g *HGTGrid) ElevationBatch(lats, lons []int32) []int32 {
 func (g *HGTGrid) Close() {
 	if g.data != nil {
 		_ = madvise(g.data, syscall.MADV_DONTNEED)
-		syscall.Munmap(g.data)
+		if err := syscall.Munmap(g.data); err != nil {
+			slog.Warn("dem: munmap failed", "error", err)
+		}
 		g.data = nil
 	}
 	if g.file != nil {

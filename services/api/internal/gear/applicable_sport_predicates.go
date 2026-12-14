@@ -72,6 +72,3 @@ func ComputeApplicableSportPredicates(typeKey string, modifiers map[string]any) 
 	}
 	return out, nil
 }
-
-//go:fix inline
-func boolPtr(v bool) *bool { return new(v) }

@@ -7,9 +7,6 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/sport"
 )
 
-//go:fix inline
-func boolPtr(v bool) *bool { return new(v) }
-
 func assertBoolPatch(t *testing.T, field string, got, want *bool) {
 	t.Helper()
 	if want == nil {

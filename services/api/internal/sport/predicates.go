@@ -262,8 +262,3 @@ func validatePredicateSubType(sportType, subType string) error {
 func boolFilterMatches(filter *bool, state bool) bool {
 	return filter == nil || *filter == state
 }
-
-//go:fix inline
-func stringPtr(v string) *string {
-	return new(v)
-}

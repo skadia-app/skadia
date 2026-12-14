@@ -28,7 +28,8 @@ const APITokenPrefix = "ska_"
 func writeJSONError(w http.ResponseWriter, status int, msg string) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
-	json.NewEncoder(w).Encode(map[string]string{"error": msg})
+	// Headers are already sent; a failed write to the client cannot be reported.
+	_ = json.NewEncoder(w).Encode(map[string]string{"error": msg})
 }
 
 // AuthCredentialKind classifies credentials extracted from HTTP headers.

@@ -16,9 +16,6 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
-//go:fix inline
-func fptr(v float64) *float64 { return new(v) }
-
 // TestFixDistanceResets_SingleLap — keine Änderung bei normalem Verlauf
 func TestFixDistanceResets_SingleLap(t *testing.T) {
 	now := time.Now()
@@ -799,9 +796,6 @@ func TestExtractStreams_RadarNearestRange(t *testing.T) {
 		})
 	}
 }
-
-//go:fix inline
-func ptrInt16(v int16) *int16 { return new(v) }
 
 func TestExtractStreams_PromotedDeveloperFields(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Second)

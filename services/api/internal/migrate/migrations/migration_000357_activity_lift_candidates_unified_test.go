@@ -73,7 +73,9 @@ func TestMigration_LiftCandidatesUnified_RejectsInvalidSource(t *testing.T) {
 		t.Fatalf("insert user: %v", err)
 	}
 	t.Cleanup(func() {
-		pool.Exec(ctx, "DELETE FROM users WHERE id = $1", userID)
+		if _, err := pool.Exec(ctx, "DELETE FROM users WHERE id = $1", userID); err != nil {
+			t.Errorf("cleanup: %v", err)
+		}
 	})
 
 	activityID := uuid.NewString()
@@ -84,7 +86,9 @@ func TestMigration_LiftCandidatesUnified_RejectsInvalidSource(t *testing.T) {
 		t.Fatalf("insert activity: %v", err)
 	}
 	t.Cleanup(func() {
-		pool.Exec(ctx, "DELETE FROM activities WHERE id = $1", activityID)
+		if _, err := pool.Exec(ctx, "DELETE FROM activities WHERE id = $1", activityID); err != nil {
+			t.Errorf("cleanup: %v", err)
+		}
 	})
 
 	_, err := pool.Exec(ctx, `
@@ -117,7 +121,9 @@ func TestMigration_LiftCandidatesUnified_AcceptsBothSources(t *testing.T) {
 		t.Fatalf("insert user: %v", err)
 	}
 	t.Cleanup(func() {
-		pool.Exec(ctx, "DELETE FROM users WHERE id = $1", userID)
+		if _, err := pool.Exec(ctx, "DELETE FROM users WHERE id = $1", userID); err != nil {
+			t.Errorf("cleanup: %v", err)
+		}
 	})
 
 	activityID := uuid.NewString()
@@ -128,7 +134,9 @@ func TestMigration_LiftCandidatesUnified_AcceptsBothSources(t *testing.T) {
 		t.Fatalf("insert activity: %v", err)
 	}
 	t.Cleanup(func() {
-		pool.Exec(ctx, "DELETE FROM activities WHERE id = $1", activityID)
+		if _, err := pool.Exec(ctx, "DELETE FROM activities WHERE id = $1", activityID); err != nil {
+			t.Errorf("cleanup: %v", err)
+		}
 	})
 
 	for i, src := range []string{"heuristic", "osm"} {
@@ -240,7 +248,9 @@ func TestMigration_LiftCandidatesUnified_RejectsUppercaseSource(t *testing.T) {
 		t.Fatalf("insert user: %v", err)
 	}
 	t.Cleanup(func() {
-		pool.Exec(ctx, "DELETE FROM users WHERE id = $1", userID)
+		if _, err := pool.Exec(ctx, "DELETE FROM users WHERE id = $1", userID); err != nil {
+			t.Errorf("cleanup: %v", err)
+		}
 	})
 
 	activityID := uuid.NewString()
@@ -251,7 +261,9 @@ func TestMigration_LiftCandidatesUnified_RejectsUppercaseSource(t *testing.T) {
 		t.Fatalf("insert activity: %v", err)
 	}
 	t.Cleanup(func() {
-		pool.Exec(ctx, "DELETE FROM activities WHERE id = $1", activityID)
+		if _, err := pool.Exec(ctx, "DELETE FROM activities WHERE id = $1", activityID); err != nil {
+			t.Errorf("cleanup: %v", err)
+		}
 	})
 
 	_, err := pool.Exec(ctx, `
@@ -290,7 +302,9 @@ func TestMigration_LiftCandidatesUnified_SegmentEffortFlagsDefaultFalse(t *testi
 		t.Fatalf("insert user: %v", err)
 	}
 	t.Cleanup(func() {
-		pool.Exec(ctx, "DELETE FROM users WHERE id = $1", userID)
+		if _, err := pool.Exec(ctx, "DELETE FROM users WHERE id = $1", userID); err != nil {
+			t.Errorf("cleanup: %v", err)
+		}
 	})
 
 	activityID := uuid.NewString()
@@ -301,7 +315,9 @@ func TestMigration_LiftCandidatesUnified_SegmentEffortFlagsDefaultFalse(t *testi
 		t.Fatalf("insert activity: %v", err)
 	}
 	t.Cleanup(func() {
-		pool.Exec(ctx, "DELETE FROM activities WHERE id = $1", activityID)
+		if _, err := pool.Exec(ctx, "DELETE FROM activities WHERE id = $1", activityID); err != nil {
+			t.Errorf("cleanup: %v", err)
+		}
 	})
 
 	segID := uuid.NewString()
@@ -313,7 +329,9 @@ func TestMigration_LiftCandidatesUnified_SegmentEffortFlagsDefaultFalse(t *testi
 		t.Fatalf("insert segment: %v", err)
 	}
 	t.Cleanup(func() {
-		pool.Exec(ctx, "DELETE FROM segments WHERE id = $1", segID)
+		if _, err := pool.Exec(ctx, "DELETE FROM segments WHERE id = $1", segID); err != nil {
+			t.Errorf("cleanup: %v", err)
+		}
 	})
 
 	versionID := uuid.NewString()
@@ -327,7 +345,9 @@ func TestMigration_LiftCandidatesUnified_SegmentEffortFlagsDefaultFalse(t *testi
 		t.Fatalf("insert segment_version: %v", err)
 	}
 	t.Cleanup(func() {
-		pool.Exec(ctx, "DELETE FROM segment_versions WHERE id = $1", versionID)
+		if _, err := pool.Exec(ctx, "DELETE FROM segment_versions WHERE id = $1", versionID); err != nil {
+			t.Errorf("cleanup: %v", err)
+		}
 	})
 
 	// Insert a segment_effort without specifying the three audit flag columns.
@@ -342,7 +362,9 @@ func TestMigration_LiftCandidatesUnified_SegmentEffortFlagsDefaultFalse(t *testi
 		t.Fatalf("insert segment_effort: %v", err)
 	}
 	t.Cleanup(func() {
-		pool.Exec(ctx, "DELETE FROM segment_efforts WHERE id = $1", effortID)
+		if _, err := pool.Exec(ctx, "DELETE FROM segment_efforts WHERE id = $1", effortID); err != nil {
+			t.Errorf("cleanup: %v", err)
+		}
 	})
 
 	var isLiftMatch, isMethodAOnly, isCableHoldMerge bool

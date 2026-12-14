@@ -290,7 +290,11 @@ func TestRepairCorruptedTable_BoundedWaitForMaintenanceLock(t *testing.T) {
 	if _, err := holder.Exec(ctx, "SELECT pg_advisory_lock($1)", repairTestLockKey); err != nil {
 		t.Fatal(err)
 	}
-	defer holder.Exec(context.Background(), "SELECT pg_advisory_unlock($1)", repairTestLockKey)
+	defer func() {
+		if _, err := holder.Exec(context.Background(), "SELECT pg_advisory_unlock($1)", repairTestLockKey); err != nil {
+			t.Errorf("release advisory lock: %v", err)
+		}
+	}()
 
 	opts := repairTestOptions(schema, repairTestIndexes)
 	opts.lockWait = 500 * time.Millisecond

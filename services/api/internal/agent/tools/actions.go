@@ -3,6 +3,7 @@ package tools
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"reflect"
 	"strconv"
@@ -214,7 +215,7 @@ func (e *ExecutionEnvelope) executeAction(ctx context.Context, actionID, userID 
 	}
 	confirm, args, ok := e.Deps.Confirm.PeekConfirmedAction(actionID)
 	if !ok || !confirm.Confirmed {
-		return nil, fmt.Errorf("Skadia confirmation is required")
+		return nil, errors.New("action requires Skadia confirmation")
 	}
 	if len(args) == 0 {
 		args = row.Args
@@ -390,7 +391,7 @@ func (e *ExecutionEnvelope) executeConfirmedAuditRow(ctx context.Context, action
 	}
 	consumed, _, ok := e.Deps.Confirm.ConsumeConfirmedAction(actionID)
 	if !ok {
-		return nil, fmt.Errorf("Skadia confirmation is required")
+		return nil, errors.New("action requires Skadia confirmation")
 	}
 	// The consumed confirmation is authoritative for its source.
 	source = confirmedAuditSource(consumed)

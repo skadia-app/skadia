@@ -1008,7 +1008,7 @@ func exportOriginal(h *Handler, w http.ResponseWriter, r *http.Request, activity
 
 	w.Header().Set("Content-Disposition", attachmentDisposition(filename))
 	w.Header().Set("Content-Type", "application/octet-stream")
-	w.Write(data)
+	writeResponseBody(w, data)
 }
 
 // --- GPX Export ---
@@ -1104,10 +1104,12 @@ func exportGPX(w http.ResponseWriter, activity *model.Activity, streams []model.
 	w.Header().Set("Content-Type", "application/gpx+xml")
 	w.Header().Set("Content-Disposition", attachmentDisposition(filename))
 
-	w.Write([]byte(`<?xml version="1.0" encoding="UTF-8"?>`))
+	writeResponseBody(w, []byte(`<?xml version="1.0" encoding="UTF-8"?>`))
 	enc := xml.NewEncoder(w)
 	enc.Indent("", "  ")
-	enc.Encode(gpx)
+	if err := enc.Encode(gpx); err != nil {
+		slog.Debug("gpx export: response write failed", "error", err)
+	}
 }
 
 // --- TCX Export ---
@@ -1241,10 +1243,12 @@ func exportTCX(w http.ResponseWriter, activity *model.Activity, streams []model.
 	filename := fmt.Sprintf("activity-%s.tcx", activity.StartedAt.Format("2006-01-02"))
 	w.Header().Set("Content-Type", "application/vnd.garmin.tcx+xml")
 	w.Header().Set("Content-Disposition", attachmentDisposition(filename))
-	w.Write([]byte(`<?xml version="1.0" encoding="UTF-8"?>`))
+	writeResponseBody(w, []byte(`<?xml version="1.0" encoding="UTF-8"?>`))
 	enc := xml.NewEncoder(w)
 	enc.Indent("", "  ")
-	enc.Encode(db)
+	if err := enc.Encode(db); err != nil {
+		slog.Debug("tcx export: response write failed", "error", err)
+	}
 }
 
 // --- FIT Export ---
@@ -1462,7 +1466,7 @@ func exportMultisportZip(h *Handler, w http.ResponseWriter, r *http.Request, par
 	filename := fmt.Sprintf("multisport-%s.zip", parent.StartedAt.Format("2006-01-02"))
 	w.Header().Set("Content-Type", "application/zip")
 	w.Header().Set("Content-Disposition", attachmentDisposition(filename))
-	w.Write(buf.Bytes())
+	writeResponseBody(w, buf.Bytes())
 }
 
 // exportMultiSessionFIT writes a multi-session FIT file for a multisport parent activity.
@@ -1509,7 +1513,7 @@ func exportMultiSessionFIT(
 	filename := fmt.Sprintf("%s_multisport.fit", parent.StartedAt.Format("2006-01-02"))
 	w.Header().Set("Content-Type", "application/octet-stream")
 	w.Header().Set("Content-Disposition", attachmentDisposition(filename))
-	w.Write(buf.Bytes())
+	writeResponseBody(w, buf.Bytes())
 }
 
 // --- Zone Distribution ---
@@ -1799,4 +1803,12 @@ func (h *Handler) UngroupActivities(w http.ResponseWriter, r *http.Request) {
 	defer cacheCancel()
 	h.DB.InvalidateTerraIncognitaCache(cacheCtx, userID)
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// writeResponseBody writes a fully buffered body. A failure here means the
+// client went away after the headers were sent, so it is only logged.
+func writeResponseBody(w http.ResponseWriter, body []byte) {
+	if _, err := w.Write(body); err != nil {
+		slog.Debug("response write failed", "error", err)
+	}
 }

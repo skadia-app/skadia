@@ -86,12 +86,24 @@ func newLiftDedupFixture(t *testing.T) liftDedupFixture {
 
 	cleanup := func() {
 		bg := context.Background()
-		pool.Exec(bg, "DELETE FROM activity_lift_candidates WHERE activity_id = $1", activityID)
-		pool.Exec(bg, "DELETE FROM segment_efforts WHERE activity_id = $1", activityID)
-		pool.Exec(bg, "DELETE FROM segment_versions WHERE id = $1", versionID)
-		pool.Exec(bg, "DELETE FROM segments WHERE id = $1", segmentID)
-		pool.Exec(bg, "DELETE FROM activities WHERE id = $1", activityID)
-		pool.Exec(bg, "DELETE FROM users WHERE id = $1", userID)
+		if _, err := pool.Exec(bg, "DELETE FROM activity_lift_candidates WHERE activity_id = $1", activityID); err != nil {
+			t.Errorf("cleanup: %v", err)
+		}
+		if _, err := pool.Exec(bg, "DELETE FROM segment_efforts WHERE activity_id = $1", activityID); err != nil {
+			t.Errorf("cleanup: %v", err)
+		}
+		if _, err := pool.Exec(bg, "DELETE FROM segment_versions WHERE id = $1", versionID); err != nil {
+			t.Errorf("cleanup: %v", err)
+		}
+		if _, err := pool.Exec(bg, "DELETE FROM segments WHERE id = $1", segmentID); err != nil {
+			t.Errorf("cleanup: %v", err)
+		}
+		if _, err := pool.Exec(bg, "DELETE FROM activities WHERE id = $1", activityID); err != nil {
+			t.Errorf("cleanup: %v", err)
+		}
+		if _, err := pool.Exec(bg, "DELETE FROM users WHERE id = $1", userID); err != nil {
+			t.Errorf("cleanup: %v", err)
+		}
 	}
 	t.Cleanup(cleanup)
 

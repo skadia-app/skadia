@@ -14,9 +14,6 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
-//go:fix inline
-func ptr(s string) *string { return new(s) }
-
 func setRulesEnginePauseProbeForTest(probe func(context.Context, *database.DB) (bool, error)) func() {
 	previous := rulesEnginePauseProbe
 	rulesEnginePauseProbe = probe
@@ -177,7 +174,11 @@ func TestApplyRulesToActivityReturnsPausedWhenAdvisoryLockHeld(t *testing.T) {
 	if _, err := lockConn.Exec(ctx, `SELECT pg_advisory_lock($1, $2)`, rulesEnginePauseLockNamespace, rulesEnginePauseLockKey); err != nil {
 		t.Fatalf("take advisory lock: %v", err)
 	}
-	defer lockConn.Exec(ctx, `SELECT pg_advisory_unlock($1, $2)`, rulesEnginePauseLockNamespace, rulesEnginePauseLockKey)
+	defer func() {
+		if _, err := lockConn.Exec(ctx, `SELECT pg_advisory_unlock($1, $2)`, rulesEnginePauseLockNamespace, rulesEnginePauseLockKey); err != nil {
+			t.Errorf("release advisory lock: %v", err)
+		}
+	}()
 
 	err = ApplyRulesToActivity(ctx, &database.DB{Pool: pool}, "missing-activity", "user-id", nil, "on_import")
 	if !errors.Is(err, ErrRulesEnginePaused) {

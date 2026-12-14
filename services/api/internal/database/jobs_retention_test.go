@@ -63,9 +63,6 @@ func backgroundJobExists(t *testing.T, ctx context.Context, db *DB, id string) b
 	return exists
 }
 
-//go:fix inline
-func ago(d time.Duration) *time.Duration { return new(d) }
-
 func cleanupRetentionTestUser(t *testing.T, db *DB, userID string) {
 	t.Cleanup(func() {
 		_, _ = db.Pool.Exec(context.Background(), `DELETE FROM background_jobs WHERE user_id = $1`, userID)

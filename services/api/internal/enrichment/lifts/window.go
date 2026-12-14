@@ -35,8 +35,8 @@ func buildInitialWindow(rows []StreamPoint, i int, cfg DetectorConfig) (start, e
 	return 0, 0, false
 }
 
-// effectiveSpeed returns one speed value for stream point at index k, with
-// preference: SpeedMs field if present and >= GPSDeltaSpeedFloorMs (sensor
+// effectiveSpeedCfg returns one speed value for stream point at index k, with
+// preference: SpeedMs field if present and >= cfg.GPSDeltaSpeedFloorMs (sensor
 // reports motion) → otherwise haversine(prev, cur) / dt → otherwise -1.
 //
 // The "0 wins over GPS" failure mode in the Python heuristic
@@ -44,10 +44,6 @@ func buildInitialWindow(rows []StreamPoint, i int, cfg DetectorConfig) (start, e
 // against: a single SpeedMs=0 in an otherwise GPS-moving window collapses
 // CV to >> MaxSpeedCV and rejects the candidate even though the GPS
 // clearly shows a lift.
-func effectiveSpeed(rows []StreamPoint, k int) (float64, bool) {
-	return effectiveSpeedCfg(rows, k, DefaultDetectorConfig(""))
-}
-
 func effectiveSpeedCfg(rows []StreamPoint, k int, cfg DetectorConfig) (float64, bool) {
 	if k < 0 || k >= len(rows) {
 		return 0, false
@@ -76,16 +72,4 @@ func effectiveSpeedCfg(rows []StreamPoint, k int, cfg DetectorConfig) (float64, 
 	}
 	d := Haversine(*prev.Lat, *prev.Lng, *p.Lat, *p.Lng)
 	return d / dt, true
-}
-
-// effectiveSpeeds returns one speed per index in [start, end] following the
-// preference order documented on effectiveSpeedCfg.
-func effectiveSpeeds(rows []StreamPoint, start, end int, cfg DetectorConfig) []float64 {
-	out := make([]float64, 0, end-start+1)
-	for k := start; k <= end; k++ {
-		if v, ok := effectiveSpeedCfg(rows, k, cfg); ok {
-			out = append(out, v)
-		}
-	}
-	return out
 }

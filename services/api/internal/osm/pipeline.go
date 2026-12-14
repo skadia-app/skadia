@@ -151,7 +151,6 @@ func reportPipelineFailure(reporter ProgressReporter, code string, params map[st
 // osm2pgsql 2.x Fortschritts-Pattern: "Processing: Node(12345k 1500.0/s) Way(0k 0.00/s) Relation(0 0.00/s)"
 var osmProgressNodeRe = regexp.MustCompile(`Node\((\d+)k`)
 var osmProgressWayRe = regexp.MustCompile(`Way\((\d+)k`)
-var osmProgressRelRe = regexp.MustCompile(`Relation\((\d+)\s`)
 
 // Env-Vars für Lua-Script (eine Kategorie kann mehrere Lua-Flags setzen)
 var categoryEnvVars = map[string][]string{
@@ -300,6 +299,9 @@ func downloadWithProgress(ctx context.Context, url, destPath string, progress fu
 		if err != nil {
 			return err
 		}
+	}
+	if err := f.Close(); err != nil {
+		return fmt.Errorf("close %s: %w", destPath, err)
 	}
 	progress(downloaded, total) // Final update
 	return nil
@@ -983,7 +985,11 @@ func (p *Pipeline) RunPerRegion(ctx context.Context, reg Region, config Pipeline
 		}, "Region wird bereits importiert")
 		return false
 	}
-	defer lockConn.Exec(context.Background(), "SELECT pg_advisory_unlock($1)", lockKey)
+	defer func() {
+		if _, err := lockConn.Exec(context.Background(), "SELECT pg_advisory_unlock($1)", lockKey); err != nil {
+			slog.Warn("osm import: advisory unlock failed", "region", regionID, "error", err)
+		}
+	}()
 
 	if err := os.MkdirAll(p.DataDir, 0755); err != nil {
 		slog.Error("osm import: failed to create data dir", "error", err)
@@ -1013,7 +1019,14 @@ func (p *Pipeline) RunPerRegion(ctx context.Context, reg Region, config Pipeline
 		}, "Lua-Script konnte nicht geschrieben werden: "+err.Error())
 		return false
 	}
-	luaTmp.Close()
+	if err := luaTmp.Close(); err != nil {
+		slog.Error("osm import: failed to close lua tmp", "error", err)
+		reportPipelineFailure(reporter, "osm.import.lua_write_failed", map[string]any{
+			"region_id": regionID,
+			"error":     err.Error(),
+		}, "Lua-Script konnte nicht geschrieben werden: "+err.Error())
+		return false
+	}
 
 	// === Phase 1: Download PBF ===
 	reporter.SetPhase("download")
@@ -1234,7 +1247,9 @@ func (p *Pipeline) RunPerRegion(ctx context.Context, reg Region, config Pipeline
 		if err := scanner.Err(); err != nil {
 			slog.Warn("osm2pgsql: scanner error, draining stderr", "error", err)
 		}
-		io.Copy(io.Discard, stderr)
+		if _, err := io.Copy(io.Discard, stderr); err != nil {
+			slog.Warn("osm2pgsql: draining stderr failed", "error", err)
+		}
 	}()
 
 	if err := cmd.Wait(); err != nil {

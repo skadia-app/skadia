@@ -1,7 +1,6 @@
 package graph
 
 import (
-	"math"
 	"testing"
 )
 
@@ -115,8 +114,4 @@ func TestBuildTopologyReverseOneway(t *testing.T) {
 		t.Errorf("reverse oneway edge direction: got %d→%d, want %d→%d",
 			result.Edges[0].From, result.Edges[0].To, fromID, toID)
 	}
-}
-
-func coordsEqual(a, b Coord) bool {
-	return math.Abs(a.Lat-b.Lat) < 1e-9 && math.Abs(a.Lon-b.Lon) < 1e-9
 }

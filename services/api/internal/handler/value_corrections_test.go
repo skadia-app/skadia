@@ -8,7 +8,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/go-chi/chi/v5"
 
@@ -95,43 +94,6 @@ func (e *rvtEnv) postAndRun(id, path string) {
 	}
 	if status, processed, failed := e.vtrJob(jobID); status != "completed" || processed != 1 || failed != 0 {
 		e.t.Fatalf("%s: job %s processed %d failed %d, want completed 1/0", path, status, processed, failed)
-	}
-}
-
-// runJob creates a background job and runs fn for it synchronously; it
-// returns the job's final status and error text.
-func (e *rvtEnv) runJob(jobType, activityID string, fn func(jobID string)) (status, errText string) {
-	e.t.Helper()
-	jobID, err := e.h.DB.InsertBackgroundJob(e.ctx, e.userID, jobType, &activityID, nil, 1)
-	if err != nil {
-		e.t.Fatalf("insert job: %v", err)
-	}
-	fn(jobID)
-	return e.jobState(jobID)
-}
-
-func (e *rvtEnv) jobState(jobID string) (status, errText string) {
-	e.t.Helper()
-	var msg *string
-	if err := e.pool.QueryRow(e.ctx, `SELECT status, error FROM background_jobs WHERE id = $1`, jobID).Scan(&status, &msg); err != nil {
-		e.t.Fatalf("read job: %v", err)
-	}
-	if msg != nil {
-		errText = *msg
-	}
-	return status, errText
-}
-
-// waitJob waits until the background job leaves running (2 min at most).
-func (e *rvtEnv) waitJob(jobID string) (status, errText string) {
-	e.t.Helper()
-	deadline := time.Now().Add(2 * time.Minute)
-	for {
-		status, errText = e.jobState(jobID)
-		if status != "running" || time.Now().After(deadline) {
-			return status, errText
-		}
-		time.Sleep(50 * time.Millisecond)
 	}
 }
 

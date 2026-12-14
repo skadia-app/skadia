@@ -84,14 +84,3 @@ func sanitizeFilename(name string) string {
 func attachmentDisposition(name string) string {
 	return storedfile.ContentDisposition("attachment", sanitizeFilename(name))
 }
-
-// isValidActivityFilename returns true if the filename has a valid activity extension.
-func isValidActivityFilename(name string) bool {
-	lower := strings.ToLower(name)
-	for _, ext := range []string{".fit", ".gpx", ".tcx"} {
-		if strings.HasSuffix(lower, ext) || strings.HasSuffix(lower, ext+".gz") {
-			return true
-		}
-	}
-	return false
-}

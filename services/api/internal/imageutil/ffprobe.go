@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"strconv"
 )
 
 // VideoMeta enthält die Metadaten eines Videos aus ffprobe.
@@ -46,7 +47,9 @@ func ProbeMedia(mediaBytes []byte, ext string) (VideoMeta, error) {
 		tmp.Close()
 		return VideoMeta{}, fmt.Errorf("ffprobe temp write: %w", err)
 	}
-	tmp.Close()
+	if err := tmp.Close(); err != nil {
+		return VideoMeta{}, fmt.Errorf("ffprobe temp close: %w", err)
+	}
 
 	out, err := exec.Command(
 		"ffprobe",
@@ -70,7 +73,9 @@ func ProbeMedia(mediaBytes []byte, ext string) (VideoMeta, error) {
 			meta.Width = s.Width
 			meta.Height = s.Height
 			if s.Duration != "" {
-				fmt.Sscanf(s.Duration, "%f", &meta.DurationS)
+				if d, err := strconv.ParseFloat(s.Duration, 64); err == nil {
+					meta.DurationS = d
+				}
 			}
 			break
 		}

@@ -7,9 +7,6 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
-//go:fix inline
-func f64(v float64) *float64 { return new(v) }
-
 func TestResolveAutoTitlePointToPoint(t *testing.T) {
 	in := AutoTitleInput{
 		SportType: "cycling",

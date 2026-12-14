@@ -31,9 +31,6 @@ type SystemLayerDescriptor struct {
 	RequiredCapability string              `json:"required_capability,omitempty"`
 }
 
-//go:fix inline
-func ptr[T any](v T) *T { return new(v) }
-
 // SystemLayers is the canonical list of 14 built-in layer keys.
 // CI-test (system_layers_consistency_test.go) verifies bidirectional equality
 // with the DB seed in migration 000333.

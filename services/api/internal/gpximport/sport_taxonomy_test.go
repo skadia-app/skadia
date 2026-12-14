@@ -180,11 +180,6 @@ func minimalGPX(trackType string) string {
 </gpx>`
 }
 
-//go:fix inline
-func boolPtr(v bool) *bool {
-	return new(v)
-}
-
 func assertBoolPatch(t *testing.T, name string, got *bool, want *bool) {
 	t.Helper()
 	if want == nil {

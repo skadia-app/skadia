@@ -134,11 +134,6 @@ func minimalTCX(sport string) string {
 </TrainingCenterDatabase>`
 }
 
-//go:fix inline
-func boolPtr(v bool) *bool {
-	return new(v)
-}
-
 func assertBoolPatch(t *testing.T, name string, got *bool, want *bool) {
 	t.Helper()
 	if want == nil {

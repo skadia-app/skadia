@@ -81,7 +81,7 @@ func (h *Handler) runDEMImportJob(jobID, source string) {
 	defer func() {
 		if rec := recover(); rec != nil {
 			slog.Error("dem import job panicked", "panic", rec, "job_id", jobID)
-			h.DB.CompleteBackgroundJob(ctx, jobID, true, "")
+			h.completeDEMImportJob(ctx, jobID, true)
 		}
 	}()
 
@@ -96,10 +96,10 @@ func (h *Handler) runDEMImportJob(jobID, source string) {
 	}
 	if _, err := h.DB.Pool.Exec(ctx, `ANALYZE dem.raster_tiles`); err != nil {
 		slog.Error("dem import: ANALYZE failed", "error", err, "job_id", jobID)
-		h.DB.CompleteBackgroundJob(ctx, jobID, true, "")
+		h.completeDEMImportJob(ctx, jobID, true)
 		return
 	}
-	h.DB.UpdateBackgroundJobProgress(ctx, jobID, 1)
+	h.updateDEMImportProgress(ctx, jobID, 1)
 
 	// Phase 2: Overview-Raster (optional, für schnelle Zoom-out-Abfragen)
 	// AddRasterConstraints stellt sicher, dass Metadaten korrekt sind.
@@ -113,7 +113,7 @@ func (h *Handler) runDEMImportJob(jobID, source string) {
 		// Nicht fatal — Constraints können bereits existieren oder Tabelle hat noch keine Daten
 		slog.Warn("dem import: AddRasterConstraints skipped", "error", err, "job_id", jobID)
 	}
-	h.DB.UpdateBackgroundJobProgress(ctx, jobID, 2)
+	h.updateDEMImportProgress(ctx, jobID, 2)
 
 	// Phase 3: VACUUM ANALYZE — gibt Bloat nach upserts frei
 	if err := h.DB.UpdateBackgroundJobPhase(ctx, jobID, "vacuum"); err != nil {
@@ -124,10 +124,22 @@ func (h *Handler) runDEMImportJob(jobID, source string) {
 		// Nicht fatal — VACUUM ist eine Optimierung, kein Fehler
 		slog.Warn("dem import: VACUUM ANALYZE skipped", "error", err, "job_id", jobID)
 	}
-	h.DB.UpdateBackgroundJobProgress(ctx, jobID, 3)
+	h.updateDEMImportProgress(ctx, jobID, 3)
 
 	slog.Info("dem import: post-import maintenance complete", "job_id", jobID, "source", source)
-	h.DB.CompleteBackgroundJob(ctx, jobID, false, "")
+	h.completeDEMImportJob(ctx, jobID, false)
+}
+
+func (h *Handler) completeDEMImportJob(ctx context.Context, jobID string, failed bool) {
+	if err := h.DB.CompleteBackgroundJob(ctx, jobID, failed, ""); err != nil {
+		slog.Error("dem import: failed to complete job", "error", err, "job_id", jobID)
+	}
+}
+
+func (h *Handler) updateDEMImportProgress(ctx context.Context, jobID string, current int64) {
+	if err := h.DB.UpdateBackgroundJobProgress(ctx, jobID, current); err != nil {
+		slog.Warn("dem import: failed to update progress", "error", err, "job_id", jobID)
+	}
 }
 
 // childApplicationName is the application_name of the pool's sessions; a

@@ -142,10 +142,7 @@ func (h *Handler) detectInputForGate() capabilities.DetectInput {
 }
 
 func (h *Handler) coreProfile() bool {
-	if h.deploymentProfile() == "core" {
-		return true
-	}
-	return false
+	return h.deploymentProfile() == "core"
 }
 
 func (h *Handler) requireImportPathAvailable(w http.ResponseWriter, r *http.Request, sourcePath string) bool {

@@ -31,7 +31,6 @@ import (
 )
 
 const mediaBucket = "skadia-media"
-const importQueuePrefix = "import-queue"
 
 // ProcessPhoto centralizes all photo import logic: SHA256 exact dedup, pHash near-duplicate
 // detection, thumbnail/preview generation, S3 upload, and DB insertion.
@@ -685,34 +684,6 @@ func (s *Service) deleteStoredPhotoOriginal(ctx context.Context, userID, fileID,
 	if err := s.ShadowFS.Delete(context.WithoutCancel(ctx), userID, fileID); err != nil {
 		slog.Warn("importer: ShadowFS.Delete stored photo failed", "file_id", fileID, "reason", reason, "err", err)
 	}
-}
-
-func (s *Service) netExistingPhotoFileForQuota(ctx context.Context, userID, fileID string) (func(), error) {
-	if s.DB == nil || fileID == "" {
-		return nil, nil
-	}
-	tag, err := s.DB.Pool.Exec(ctx,
-		`UPDATE user_files
-		 SET status = 'archived', updated_at = NOW()
-		 WHERE id = $1 AND user_id = $2 AND status = 'active'`,
-		fileID, userID,
-	)
-	if err != nil {
-		return nil, fmt.Errorf("net replaced photo quota: %w", err)
-	}
-	if tag.RowsAffected() == 0 {
-		return nil, nil
-	}
-	return func() {
-		if _, err := s.DB.Pool.Exec(context.WithoutCancel(ctx),
-			`UPDATE user_files
-			 SET status = 'active', replaced_by = NULL, updated_at = NOW()
-			 WHERE id = $1 AND user_id = $2 AND status = 'archived'`,
-			fileID, userID,
-		); err != nil {
-			slog.Warn("importer: restore replaced photo active status failed", "file_id", fileID, "err", err)
-		}
-	}, nil
 }
 
 func (s *Service) finalizeReplacedPhotoOriginal(ctx context.Context, userID, oldFileID, newFileID string) error {

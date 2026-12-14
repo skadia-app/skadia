@@ -5,9 +5,6 @@ import (
 	"testing"
 )
 
-//go:fix inline
-func ptr32(v float32) *float32 { return new(v) }
-
 func TestComputeZScores_UniformDimension(t *testing.T) {
 	metrics := []CandidateMetrics{
 		{DistanceM: 1000, AscentM: 100, AvgFlat: 0.5, NodeID: 1},

@@ -13,9 +13,6 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/tasks"
 )
 
-//go:fix inline
-func ptr[T any](v T) *T { return new(v) }
-
 // fakeProbe puts every directory on one file system with free bytes.
 func fakeProbe(free int64) tasks.FSProbe {
 	return func(string) (tasks.FSStat, error) {

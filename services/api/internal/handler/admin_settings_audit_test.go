@@ -127,7 +127,11 @@ func TestCompressionJobFailureAuditsOnlyCommittedSettings(t *testing.T) {
 	if err != nil || !created {
 		t.Fatalf("start compression for second administrator: created=%v err=%v", created, err)
 	}
-	defer pool.Exec(context.Background(), "DELETE FROM background_jobs WHERE id=$1", jobID)
+	defer func() {
+		if _, err := pool.Exec(context.Background(), "DELETE FROM background_jobs WHERE id=$1", jobID); err != nil {
+			t.Errorf("clean up compression job: %v", err)
+		}
+	}()
 	put(ctx, "", http.StatusConflict)
 	put(ctx, `,"limits.max_upload_bytes":"25600000"`, http.StatusConflict)
 	if h.Settings.Get("limits.max_upload_bytes").Value != "25600000" {

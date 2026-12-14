@@ -32,8 +32,10 @@ func TestApplySeedsIfMissingEmptyDB(t *testing.T) {
 	}
 
 	var count int
-	pool.QueryRow(ctx,
-		`SELECT count(*) FROM server_settings WHERE key LIKE 'library.default_schema.%'`).Scan(&count)
+	if err := pool.QueryRow(ctx,
+		`SELECT count(*) FROM server_settings WHERE key LIKE 'library.default_schema.%'`).Scan(&count); err != nil {
+		t.Fatalf("count seeds: %v", err)
+	}
 
 	if count != 5 {
 		t.Errorf("expected 5 seeded schema rows, got %d", count)
@@ -62,8 +64,10 @@ func TestApplySeedsIfMissingPreservesExisting(t *testing.T) {
 	}
 
 	var got string
-	pool.QueryRow(ctx,
-		`SELECT value FROM server_settings WHERE key = 'library.default_schema.activity'`).Scan(&got)
+	if err := pool.QueryRow(ctx,
+		`SELECT value FROM server_settings WHERE key = 'library.default_schema.activity'`).Scan(&got); err != nil {
+		t.Fatalf("read seed: %v", err)
+	}
 
 	if got != "custom/schema/{year}" {
 		t.Errorf("existing value was overwritten: got %q, want %q", got, "custom/schema/{year}")

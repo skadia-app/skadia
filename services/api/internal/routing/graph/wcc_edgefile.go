@@ -83,7 +83,6 @@ func FilterWCCEdgeFile(inputPath, outputPath string, minSize int,
 	for _, p := range pairs {
 		uf.union(int(p.from), int(p.to))
 	}
-	pairs = nil // free
 
 	// Determine which component roots to keep.
 	keepRoot := make(map[int]bool)
@@ -100,11 +99,9 @@ func FilterWCCEdgeFile(inputPath, outputPath string, minSize int,
 			keepRoot[root] = true
 		}
 	}
-	if borderNodes != nil {
-		for nodeID := range borderNodes {
-			if int(nodeID) < n {
-				keepRoot[uf.find(int(nodeID))] = true
-			}
+	for nodeID := range borderNodes {
+		if int(nodeID) < n {
+			keepRoot[uf.find(int(nodeID))] = true
 		}
 	}
 

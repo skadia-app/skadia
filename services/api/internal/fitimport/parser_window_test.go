@@ -26,9 +26,6 @@ type windowTestSession struct {
 	timer     *time.Duration
 }
 
-//go:fix inline
-func durPtr(d time.Duration) *time.Duration { return new(d) }
-
 // encodeWindowTestFIT builds a single-session cycling FIT file. Records carry
 // only a timestamp and a heart rate (no GPS, no speed), one every interval
 // from windowTestStart up to and including recordSpan. When summaryFirst is

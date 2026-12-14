@@ -998,9 +998,7 @@ func TestSkadiaResyncSystemModifierTagsActivityCountUnderConcurrency(t *testing.
 			return
 		}
 		defer func() {
-			if err := tx.Rollback(ctx); err != nil && err.Error() != "tx is closed" {
-				// already committed — ignore
-			}
+			_ = tx.Rollback(ctx) // already committed: pgx.ErrTxClosed is expected after commit
 		}()
 		if _, err := tx.Exec(ctx, `SET LOCAL skadia.skip_system_modifier_tag_sync = 'true'`); err != nil {
 			errs <- err
@@ -1554,9 +1552,7 @@ func TestTriggerAcquiresReservedTagLocksInDeterministicOrder(t *testing.T) {
 			return
 		}
 		defer func() {
-			if err := tx.Rollback(ctx); err != nil && err.Error() != "tx is closed" {
-				// committed — ignore
-			}
+			_ = tx.Rollback(ctx) // committed: pgx.ErrTxClosed is expected after commit
 		}()
 		// allowed modifier columns — whitelist to prevent accidental injection.
 		allowed := map[string]bool{"is_indoor": true, "is_electric": true, "is_commute": true}

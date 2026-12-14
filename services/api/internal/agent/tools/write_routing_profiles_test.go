@@ -230,11 +230,6 @@ func TestExecuteCreateRoutingProfileVariantPreservesBaseProfileScopeAndConfig(t 
 	}
 }
 
-//go:fix inline
-func stringPtr(value string) *string {
-	return new(value)
-}
-
 func containsRoutingProfileWriteTestString(values []string, want string) bool {
 	return slices.Contains(values, want)
 }

@@ -68,7 +68,6 @@ func TestSegmentRecomputePathsAvoidPreDelete(t *testing.T) {
 		file string
 		fn   string
 	}{
-		{"segments.go", "recomputeSegmentEfforts"},
 		{"segments.go", "RecomputeSegment"},
 		{"segments.go", "PublishSegment"},
 		{"segment_matching.go", "MatchActivitySegments"},

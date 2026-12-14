@@ -316,13 +316,3 @@ func aiBrokerTimeoutForTask(taskType string) time.Duration {
 	}
 	return 110 * time.Second
 }
-
-//go:fix inline
-func floatPtr(v float64) *float64 {
-	return new(v)
-}
-
-//go:fix inline
-func intPtr(v int) *int {
-	return new(v)
-}

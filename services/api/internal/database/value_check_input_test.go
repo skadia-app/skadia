@@ -60,9 +60,6 @@ func TestValueCheckPauseRanges(t *testing.T) {
 	})
 }
 
-//go:fix inline
-func vcF(x float64) *float64 { return new(x) }
-
 func vcBaseKey() ValueCheckKey {
 	return ValueCheckKey{
 		AlgorithmVersion: valuecheck.AlgorithmVersion,

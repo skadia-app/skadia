@@ -130,12 +130,16 @@ func TestSerializeDeserialize_V2_WithGeometry(t *testing.T) {
 		t.Fatal(err)
 	}
 	tags1 := EncodeOSMTags(&RawTags{Highway: "path"})
-	ew.WriteWay(100, tags1, 0, false, []WaySegment{
+	if err := ew.WriteWay(100, tags1, 0, false, []WaySegment{
 		{FromID: 0, ToID: 1, Dist: 11100,
 			GeomLat: []int32{470000000, 470005000, 470010000},
 			GeomLon: []int32{110000000, 110000000, 110000000}},
-	})
-	ew.CloseWithNodeCount(3)
+	}); err != nil {
+		t.Fatalf("write way: %v", err)
+	}
+	if err := ew.CloseWithNodeCount(3); err != nil {
+		t.Fatalf("close edge writer: %v", err)
+	}
 
 	g, err := BuildCSRFromFile(nodes, nodeTags, edgeTmpPath)
 	if err != nil {
@@ -194,12 +198,16 @@ func TestDeserializeMmap_RoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	tags1 := EncodeOSMTags(&RawTags{Highway: "path"})
-	ew.WriteWay(100, tags1, 0, false, []WaySegment{
+	if err := ew.WriteWay(100, tags1, 0, false, []WaySegment{
 		{FromID: 0, ToID: 1, Dist: 11100,
 			GeomLat: []int32{470000000, 470005000, 470010000},
 			GeomLon: []int32{110000000, 110000000, 110000000}},
-	})
-	ew.CloseWithNodeCount(3)
+	}); err != nil {
+		t.Fatalf("write way: %v", err)
+	}
+	if err := ew.CloseWithNodeCount(3); err != nil {
+		t.Fatalf("close edge writer: %v", err)
+	}
 
 	g, err := BuildCSRFromFile(nodes, nodeTags, edgeTmpPath)
 	if err != nil {
@@ -329,7 +337,9 @@ func TestCorruptedCRCDetected(t *testing.T) {
 
 	data, _ := os.ReadFile(path)
 	data[len(data)/2] ^= 0xFF
-	os.WriteFile(path, data, 0644)
+	if err := os.WriteFile(path, data, 0644); err != nil {
+		t.Fatalf("write file: %v", err)
+	}
 
 	_, err := Deserialize(path)
 	if err == nil {
@@ -482,7 +492,9 @@ func TestDeserializeV3Rejected(t *testing.T) {
 	binary.LittleEndian.PutUint32(crcBuf[:], crc)
 
 	fileData := append(payload, crcBuf[:]...)
-	os.WriteFile(path, fileData, 0644)
+	if err := os.WriteFile(path, fileData, 0644); err != nil {
+		t.Fatalf("write file: %v", err)
+	}
 
 	_, err := Deserialize(path)
 	if err == nil {

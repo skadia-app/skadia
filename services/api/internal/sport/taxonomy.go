@@ -894,17 +894,6 @@ func sourceHash(payload map[string]any) string {
 	return "sha256:" + hex.EncodeToString(sum[:])
 }
 
-func segmentProjectionActiveDomains(segmentType string) map[string]struct{} {
-	ensureSegmentProjectionIndex()
-	return segmentProjectionActiveByType[segmentType]
-}
-
-func segmentProjectionEntryIsActive(entry SegmentProjectionEntry) bool {
-	ensureSegmentProjectionIndex()
-	_, ok := segmentProjectionActiveByDomain[entry.SegmentType+":"+entry.Domain]
-	return ok
-}
-
 func ensureSegmentProjectionIndex() {
 	segmentProjectionIndexOnce.Do(func() {
 		segmentProjectionEntriesByType = map[string][]SegmentProjectionEntry{}

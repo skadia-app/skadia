@@ -477,9 +477,6 @@ func TestImport_VOldFusionPath(t *testing.T) {
 	}
 
 	// Verify field_key values are correct.
-	type memberRow struct {
-		FieldKey string
-	}
 	rows, err := pool.Query(context.Background(),
 		`SELECT afm.field_key
 		 FROM activity_fusion_memberships afm

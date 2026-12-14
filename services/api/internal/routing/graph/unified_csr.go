@@ -124,9 +124,6 @@ func BuildUnifiedCSR(
 		"elapsed", time.Since(t0).Round(time.Millisecond),
 	)
 
-	// Free borderDedup — not needed after Phase 1
-	borderDedup = nil
-
 	csr := &UnifiedCSR{NodeCount: nextDenseID}
 
 	// Phase 2, Pass 1: Count edges per dense node
@@ -163,7 +160,6 @@ func BuildUnifiedCSR(
 		csr.Offsets[i+1] = csr.Offsets[i] + edgeCounts[i]
 	}
 	csr.EdgeCount = csr.Offsets[nextDenseID]
-	edgeCounts = nil // free
 
 	slog.Info("unified CSR: edge count complete",
 		"edges", csr.EdgeCount,
@@ -228,7 +224,6 @@ func BuildUnifiedCSR(
 			progressFn("writing edges", ti+1, len(tileFiles))
 		}
 	}
-	writePos = nil
 
 	slog.Info("unified CSR: build complete",
 		"nodes", csr.NodeCount, "edges", csr.EdgeCount,

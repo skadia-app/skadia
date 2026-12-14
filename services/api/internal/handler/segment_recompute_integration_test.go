@@ -251,8 +251,11 @@ func TestMatchActivitySegmentsIsIdempotentForRepeatedRuns(t *testing.T) {
 		t.Fatalf("rebuild course eligibility projection: %v", err)
 	}
 
-	MatchActivitySegments(ctx, db, actID, userID, "cycling", "", nil, baseTime)
-	MatchActivitySegments(ctx, db, actID, userID, "cycling", "", nil, baseTime)
+	for range 2 {
+		if err := MatchActivitySegments(ctx, db, actID, userID, "cycling", "", nil, baseTime); err != nil {
+			t.Fatalf("match segments: %v", err)
+		}
+	}
 
 	var count int
 	if err := pool.QueryRow(ctx, `

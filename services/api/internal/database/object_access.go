@@ -523,10 +523,6 @@ func visibleSegmentAccessWithScopesSQL(alias, userExpr, adminExpr, resolvedScope
 	)`, alias, alias, userExpr, adminExpr, alias, alias, userExpr, scopeClause)
 }
 
-func sharedSegmentAccessSQL(alias, userExpr, adminExpr string) string {
-	return sharedSegmentAccessWithScopesSQL(alias, userExpr, adminExpr, "")
-}
-
 func sharedSegmentAccessWithScopesSQL(alias, userExpr, adminExpr, resolvedScopesExpr string) string {
 	scopeClause := ""
 	if strings.TrimSpace(resolvedScopesExpr) != "" {

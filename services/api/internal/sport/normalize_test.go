@@ -374,15 +374,3 @@ func gearDefaultOptionsBySportType(options []GearDefaultSportOption) map[string]
 	}
 	return out
 }
-
-func assertStringSlice(t *testing.T, got, want []string) {
-	t.Helper()
-	if len(got) != len(want) {
-		t.Fatalf("slice length = %d, want %d; got %#v want %#v", len(got), len(want), got, want)
-	}
-	for i := range got {
-		if got[i] != want[i] {
-			t.Fatalf("slice[%d] = %q, want %q; got %#v want %#v", i, got[i], want[i], got, want)
-		}
-	}
-}

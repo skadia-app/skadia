@@ -717,8 +717,3 @@ func stripSQLComments(sql string) string {
 	}
 	return strings.Join(out, "\n")
 }
-
-//go:fix inline
-func strPtr000339(v string) *string {
-	return new(v)
-}

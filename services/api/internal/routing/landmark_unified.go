@@ -573,15 +573,11 @@ func RunUnifiedLandmarkPreprocessing(
 			tileDistArrays[tile.TileID] = dists
 		}
 
-		// Free allCosts before tile write
-		allCosts = nil
-
 		progressFn(fmt.Sprintf("writing set %d", setIdx), setIdx, NumLandmarkSets)
 		if err := graph.WriteLandmarkSectionsForSet(tileDir, tiles, meta, sectionID, tileDistArrays); err != nil {
 			slog.Warn("landmark set not written to every tile", "set", setIdx, "error", err)
 			writeErrs = append(writeErrs, fmt.Errorf("write sections set %d: %w", setIdx, err))
 		}
-		tileDistArrays = nil
 		debug.FreeOSMemory()
 
 		slog.Info("landmark set written", "set", setIdx,

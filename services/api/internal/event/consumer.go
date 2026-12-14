@@ -45,7 +45,7 @@ func (c *Consumer) handleActivityUploaded(msg *natsgo.Msg) {
 	var evt ActivityUploadedEvent
 	if err := json.Unmarshal(msg.Data, &evt); err != nil {
 		slog.Error("failed to unmarshal activity event", "error", err)
-		msg.Nak()
+		nakMessage(msg)
 		return
 	}
 
@@ -54,11 +54,13 @@ func (c *Consumer) handleActivityUploaded(msg *natsgo.Msg) {
 
 	if err := c.handler.RecalculatePMC(ctx, evt.UserID, time.Now()); err != nil {
 		slog.Error("PMC recalculation failed", "user_id", evt.UserID, "error", err)
-		msg.Nak()
+		nakMessage(msg)
 		return
 	}
 
-	msg.Ack()
+	if err := msg.Ack(); err != nil {
+		slog.Warn("failed to ack activity event", "activity_id", evt.ActivityID, "error", err)
+	}
 	slog.Info("PMC recalculated after activity upload",
 		"activity_id", evt.ActivityID,
 		"user_id", evt.UserID,
@@ -68,6 +70,14 @@ func (c *Consumer) handleActivityUploaded(msg *natsgo.Msg) {
 // Stop unsubscribes the consumer.
 func (c *Consumer) Stop() {
 	if c.sub != nil {
-		c.sub.Unsubscribe()
+		if err := c.sub.Unsubscribe(); err != nil {
+			slog.Warn("failed to unsubscribe activity consumer", "error", err)
+		}
+	}
+}
+
+func nakMessage(msg *natsgo.Msg) {
+	if err := msg.Nak(); err != nil {
+		slog.Warn("failed to nak activity event", "error", err)
 	}
 }

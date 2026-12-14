@@ -1013,14 +1013,16 @@ func (h *Handler) runImportJob(jobID, userID, zipPath string) {
 			"message":           ev.Message,
 		})
 		phaseName := dataImportJobPhaseName(ev)
-		h.DB.Pool.Exec(ctx,
+		if _, err := h.DB.Pool.Exec(ctx,
 			`UPDATE background_jobs
 			 SET progress_current = $2, progress_total = $3,
 			     phase = $4,
 			     metadata = jsonb_set(COALESCE(metadata, '{}'::jsonb), '{import_progress}', $5::jsonb, true),
 			     updated_at = NOW()
 			 WHERE id = $1`,
-			jobID, ev.Phase, phasesTotal, phaseName, metaJSON)
+			jobID, ev.Phase, phasesTotal, phaseName, metaJSON); err != nil {
+			slog.Warn("data import: update progress failed", "job_id", jobID, "error", err)
+		}
 	}
 
 	result, err := engine.RunImport(ctx, dataimport.ImportInput{
@@ -1161,19 +1163,6 @@ func (h *Handler) loadImportUpload(ctx context.Context, jobID, userID string) ([
 		return nil, importUploadMetadata{}, fmt.Errorf("import_upload missing")
 	}
 	return metadata, envelope.ImportUpload, nil
-}
-
-func (h *Handler) loadImportUploadPart(ctx context.Context, jobID, userID, partName string) ([]byte, importUploadMetadata, int, error) {
-	metadata, upload, err := h.loadImportUpload(ctx, jobID, userID)
-	if err != nil {
-		return nil, importUploadMetadata{}, -1, err
-	}
-	for i := range upload.Parts {
-		if upload.Parts[i].Name == partName {
-			return metadata, upload, i, nil
-		}
-	}
-	return nil, importUploadMetadata{}, -1, fmt.Errorf("part not expected")
 }
 
 func (h *Handler) claimImportUploadPart(ctx context.Context, jobID, userID, partName string) ([]byte, importUploadMetadata, int, error) {

@@ -1207,16 +1207,6 @@ func trailingMarkerPrefixLen(text string, markers []string) int {
 	return best
 }
 
-//go:fix inline
-func floatPtr(value float64) *float64 {
-	return new(value)
-}
-
-//go:fix inline
-func intPtr(value int) *int {
-	return new(value)
-}
-
 func compressOldToolResults(messages []conversationMessage) {
 	// Only steps of the running turn count; replayed pairs are condensed.
 	boundaries := make([]int, 0)

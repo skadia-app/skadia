@@ -90,8 +90,3 @@ func TestGetSimilarRoutesUsesAutoTitleForEmptySourceUnlessManual(t *testing.T) {
 		}
 	}
 }
-
-//go:fix inline
-func stringPtr(s string) *string {
-	return new(s)
-}

@@ -150,7 +150,7 @@ func TestContinuousRoadClimbWithoutBoundaryCueRejected(t *testing.T) {
 }
 
 // TestEffectiveSpeedFloor — when SpeedMs is below GPSDeltaSpeedFloorMs,
-// effectiveSpeed must fall through to GPS-delta even on a single sample.
+// effectiveSpeedCfg must fall through to GPS-delta even on a single sample.
 func TestEffectiveSpeedFloor(t *testing.T) {
 	cfg := DefaultDetectorConfig("ski")
 	now := time.Now()

@@ -20,7 +20,9 @@ func setupTestCoverageDir(t *testing.T) string {
 			forest.Data[row*forest.Cols+col] = 1
 		}
 	}
-	WriteFCOV(filepath.Join(dir, "forest", "47_8.bin"), fcovHeaderFromGrid(forest), forest.Data)
+	if err := WriteFCOV(filepath.Join(dir, "forest", "47_8.bin"), fcovHeaderFromGrid(forest), forest.Data); err != nil {
+		t.Fatalf("write fcov: %v", err)
+	}
 
 	noise := NewGrid(core, 100)
 	for row := range noise.Rows {
@@ -28,7 +30,9 @@ func setupTestCoverageDir(t *testing.T) string {
 			noise.Data[row*noise.Cols+col] = 50
 		}
 	}
-	WriteFCOV(filepath.Join(dir, "noise", "47_8.bin"), fcovHeaderFromGrid(noise), noise.Data)
+	if err := WriteFCOV(filepath.Join(dir, "noise", "47_8.bin"), fcovHeaderFromGrid(noise), noise.Data); err != nil {
+		t.Fatalf("write fcov: %v", err)
+	}
 
 	pop := NewGrid(core, 100)
 	for row := range pop.Rows {
@@ -36,9 +40,13 @@ func setupTestCoverageDir(t *testing.T) string {
 			pop.Data[row*pop.Cols+col] = 42
 		}
 	}
-	WriteFCOV(filepath.Join(dir, "_traffic_populate", "47_8.bin"), fcovHeaderFromGrid(pop), pop.Data)
+	if err := WriteFCOV(filepath.Join(dir, "_traffic_populate", "47_8.bin"), fcovHeaderFromGrid(pop), pop.Data); err != nil {
+		t.Fatalf("write fcov: %v", err)
+	}
 
-	WriteBuildTimestamp(dir)
+	if err := WriteBuildTimestamp(dir); err != nil {
+		t.Fatalf("write build timestamp: %v", err)
+	}
 	return dir
 }
 

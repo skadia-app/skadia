@@ -658,24 +658,3 @@ func actionDepsWithConfirm(db *database.DB, userID string, confirm *agent.Confir
 		}},
 	}
 }
-
-func assertAuditDetailContains(t *testing.T, db *database.DB, userID, actionID, needle string) {
-	t.Helper()
-	id, err := parseActionID(actionID)
-	if err != nil {
-		t.Fatalf("parse action id: %v", err)
-	}
-	err = db.WithUserTx(context.Background(), userID, func(tx pgx.Tx) error {
-		var detail string
-		if err := tx.QueryRow(context.Background(), `SELECT COALESCE(result_detail::text, '') FROM agent_audit_log WHERE id = $1`, id).Scan(&detail); err != nil {
-			return err
-		}
-		if !strings.Contains(detail, needle) {
-			t.Fatalf("audit detail = %s, want containing %q", detail, needle)
-		}
-		return nil
-	})
-	if err != nil {
-		t.Fatalf("read audit detail: %v", err)
-	}
-}

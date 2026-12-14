@@ -79,8 +79,8 @@ func isSafeBRouterProfileName(name string) bool {
 		return false
 	}
 	for _, c := range name {
-		if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
-			(c >= '0' && c <= '9') || c == '_' || c == '-') {
+		if (c < 'a' || c > 'z') && (c < 'A' || c > 'Z') &&
+			(c < '0' || c > '9') && c != '_' && c != '-' {
 			return false
 		}
 	}
@@ -187,12 +187,12 @@ func (h *Handler) RouteViabrouter(w http.ResponseWriter, r *http.Request) {
 		lonlats = append(lonlats, fmt.Sprintf("%.6f,%.6f", wp[1], wp[0]))
 	}
 	var rawQuery strings.Builder
-	rawQuery.WriteString(fmt.Sprintf(
+	fmt.Fprintf(&rawQuery,
 		"lonlats=%s&profile=%s&alternativeidx=%d&format=geojson",
 		strings.Join(lonlats, "|"),
 		url.QueryEscape(req.Profile),
 		req.Alternatives,
-	))
+	)
 
 	// Append validated profile:key=value overrides for BRouter profile tuning.
 	for k, v := range req.ProfileParams {

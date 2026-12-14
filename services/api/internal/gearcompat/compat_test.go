@@ -2,9 +2,6 @@ package gearcompat
 
 import "testing"
 
-//go:fix inline
-func strPtr(v string) *string { return new(v) }
-
 type fakeSchemaView struct{}
 
 func (fakeSchemaView) GearTypeAppliesToTarget(source, target string) bool {

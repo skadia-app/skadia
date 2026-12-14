@@ -707,7 +707,9 @@ func main() {
 	}
 
 	// Clean up expired system_flags
-	db.Pool.Exec(ctx, `DELETE FROM system_flags WHERE expires_at < NOW()`)
+	if _, err := db.Pool.Exec(ctx, `DELETE FROM system_flags WHERE expires_at < NOW()`); err != nil {
+		slog.Warn("failed to clean up expired system_flags", "error", err)
+	}
 
 	exitIfMaintenanceMode(ctx, db.Pool, exitStartup)
 
@@ -1096,7 +1098,11 @@ func main() {
 		}); subErr != nil {
 			slog.Warn("document processed subscription failed", "error", subErr)
 		} else {
-			defer sub.Unsubscribe()
+			defer func() {
+				if err := sub.Unsubscribe(); err != nil {
+					slog.Warn("document processed unsubscribe failed", "error", err)
+				}
+			}()
 		}
 	}
 
@@ -1475,14 +1481,16 @@ func main() {
 			// before SIGKILL arrives. Only this process's sessions: other
 			// instances and command-line runs that share the database user
 			// keep their queries.
-			db.Pool.Exec(context.Background(), `
+			if _, err := db.Pool.Exec(context.Background(), `
 				SELECT pg_cancel_backend(pid)
 				FROM pg_stat_activity
 				WHERE usename = current_user
 				  AND application_name = $1
 				  AND pid != pg_backend_pid()
 				  AND state = 'active'
-				  AND query_start < now() - interval '5 seconds'`, taskEngine.ApplicationName())
+				  AND query_start < now() - interval '5 seconds'`, taskEngine.ApplicationName()); err != nil {
+				slog.Warn("failed to cancel active queries on shutdown", "error", err)
+			}
 		},
 		finishClosing: taskEngine.FinishShutdown,
 	})

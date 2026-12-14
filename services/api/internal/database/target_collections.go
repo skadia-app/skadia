@@ -2,7 +2,6 @@ package database
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -999,40 +998,6 @@ func targetRoutePublicationVisible(ctx context.Context, db *DB, id, userID strin
 	return exists, nil
 }
 
-func targetPrivacyZoneVisible(ctx context.Context, db *DB, id, userID string) (bool, error) {
-	if strings.TrimSpace(userID) == "" {
-		return false, nil
-	}
-	var exists bool
-	if err := db.Pool.QueryRow(ctx, `
-		SELECT EXISTS (
-			SELECT 1 FROM user_privacy_zones
-			WHERE id = $1 AND user_id = $2
-		)
-	`, id, strings.TrimSpace(userID)).Scan(&exists); err != nil {
-		return false, err
-	}
-	return exists, nil
-}
-
-func targetTagZoneVisible(ctx context.Context, db *DB, id, userID string) (bool, error) {
-	if strings.TrimSpace(userID) == "" {
-		return false, nil
-	}
-	var exists bool
-	if err := db.Pool.QueryRow(ctx, `
-		SELECT EXISTS (
-			SELECT 1
-			FROM tag_zones z
-			JOIN tags t ON t.id = z.tag_id
-			WHERE z.id = $1 AND t.user_id = $2
-		)
-	`, id, strings.TrimSpace(userID)).Scan(&exists); err != nil {
-		return false, err
-	}
-	return exists, nil
-}
-
 func (db *DB) validateTargetCollectionMemberVisibleTx(ctx context.Context, tx pgx.Tx, userID, memberKind string, memberID *string) error {
 	if memberKind == "external_ref" {
 		return nil
@@ -1301,11 +1266,4 @@ func targetDefault(value, fallback string) string {
 		return fallback
 	}
 	return strings.TrimSpace(value)
-}
-
-func targetJSON(raw json.RawMessage) json.RawMessage {
-	if len(raw) == 0 {
-		return json.RawMessage(`{}`)
-	}
-	return raw
 }

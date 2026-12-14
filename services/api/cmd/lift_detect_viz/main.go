@@ -240,8 +240,11 @@ func main() {
 	if err != nil {
 		panic(err)
 	}
-	defer w.Close()
 	if err := tpl.Execute(w, vm); err != nil {
+		w.Close()
+		panic(err)
+	}
+	if err := w.Close(); err != nil {
 		panic(err)
 	}
 	fmt.Printf("wrote %s (%d rides)\n", outPath, len(rideSegs))

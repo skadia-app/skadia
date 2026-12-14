@@ -194,8 +194,12 @@ func (db *DB) DeleteUserData(ctx context.Context, userID string, storageCleanup 
 	// leftover 'running' row from a crashed previous attempt and INSERT-RETURNING
 	// our own. We capture the id explicitly so all subsequent UPDATEs target
 	// THIS purge attempt and never accidentally hit a stale row.
-	conn.Exec(ctx, `DELETE FROM background_jobs
-		WHERE job_type = 'gdpr_purge' AND user_id = $1 AND status = 'running'`, userID)
+	if _, err := conn.Exec(ctx, `DELETE FROM background_jobs
+		WHERE job_type = 'gdpr_purge' AND user_id = $1 AND status = 'running'`, userID); err != nil {
+		// A real database failure also fails the INSERT below, which records
+		// gdpr_purge_failed; a leftover row alone does not block the purge.
+		slog.Warn("GDPR: clear stale purge rows failed", "user_id", userID, "error", err)
+	}
 	var purgeJobID string
 	if err := conn.QueryRow(ctx, `INSERT INTO background_jobs (id, job_type, user_id, status)
 		VALUES (gen_random_uuid(), 'gdpr_purge', $1, 'running')

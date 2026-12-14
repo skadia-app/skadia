@@ -9,12 +9,6 @@ import (
 
 var hwT0 = time.Date(2026, 3, 1, 4, 0, 0, 0, time.UTC)
 
-//go:fix inline
-func hwInt(v int64) *int64 { return new(v) }
-
-//go:fix inline
-func hwTime(t time.Time) *time.Time { return new(t) }
-
 // hwImported is an area with every feature, imported and built once, that
 // has nothing pending.
 func hwImported() WorkState {

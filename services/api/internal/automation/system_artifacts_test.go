@@ -47,7 +47,9 @@ func createTestUser(t *testing.T, pool *pgxpool.Pool) string {
 	}
 	t.Cleanup(func() {
 		// CASCADE removes tags + automation_rules.
-		pool.Exec(ctx, "DELETE FROM users WHERE id = $1", userID)
+		if _, err := pool.Exec(ctx, "DELETE FROM users WHERE id = $1", userID); err != nil {
+			t.Errorf("delete test user: %v", err)
+		}
 	})
 	return userID
 }
@@ -510,7 +512,11 @@ func TestEnsureSystemArtifactsForAllUsers_AdvisoryLock(t *testing.T) {
 	if !locked {
 		t.Skip("could not acquire sweep advisory lock — concurrent test holds it")
 	}
-	defer conn.Exec(ctx, `SELECT pg_advisory_unlock($1)`, sweepAdvisoryLockKey)
+	defer func() {
+		if _, err := conn.Exec(ctx, `SELECT pg_advisory_unlock($1)`, sweepAdvisoryLockKey); err != nil {
+			t.Errorf("release sweep advisory lock: %v", err)
+		}
+	}()
 
 	// While the lock is held, parallel calls must return nil without work.
 	var wg sync.WaitGroup

@@ -26,11 +26,6 @@ func readMigration000349PredicateValidationSQL(t *testing.T) (upSQL, downSQL str
 	return string(upBytes), string(downBytes)
 }
 
-//go:fix inline
-func strPtr000349(v string) *string {
-	return new(v)
-}
-
 func generatedPredicateValidatorBlock(t *testing.T, sql string) string {
 	t.Helper()
 	const begin = "-- BEGIN generated predicate validator"

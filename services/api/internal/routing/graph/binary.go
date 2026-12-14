@@ -402,7 +402,8 @@ func DeserializeMmap(path string) (*Graph, error) {
 
 	// cleanup helper for error paths
 	cleanup := func() {
-		syscall.Munmap(data)
+		// Best effort on an error path; the original error is returned.
+		_ = syscall.Munmap(data)
 		f.Close()
 	}
 

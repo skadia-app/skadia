@@ -1212,18 +1212,6 @@ func nilIfZero[T int | float64](v T) any {
 	return v
 }
 
-// mergeStreamFields copies the specified stream columns from the source activity's
-// streams into the matching time slots of the target activity's streams.
-// Only rows where both activities have a matching timestamp are updated.
-//
-// SQL string concatenation is intentional and safe: col is derived exclusively from
-// the switch statement below which acts as an allowlist — no user input reaches the query.
-func (h *Handler) mergeStreamFields(ctx context.Context, targetID, sourceID string, fields []string) error {
-	return h.DB.WithActivityStreamsLock(ctx, targetID, func(tx pgx.Tx) error {
-		return mergeStreamFieldsTx(ctx, tx, targetID, sourceID, fields)
-	})
-}
-
 func mergeStreamFieldsTx(ctx context.Context, tx pgx.Tx, targetID, sourceID string, fields []string) error {
 	if err := database.ConfigureStreamUpdateTx(ctx, tx); err != nil {
 		return err
@@ -1314,54 +1302,6 @@ func mergeStreamFieldsTx(ctx context.Context, tx pgx.Tx, targetID, sourceID stri
 		return nil
 	}
 	return database.BumpStreamsRevKeepTimesTx(ctx, tx, targetID)
-}
-
-// mergeActivityTags copies all tag associations from sourceID to targetID.
-func (h *Handler) mergeActivityTags(ctx context.Context, targetID, sourceID, userID string) error {
-	// Get all tag IDs from source.
-	rows, err := h.DB.Pool.Query(ctx,
-		`SELECT tag_id FROM activity_tags WHERE activity_id = $1`, sourceID,
-	)
-	if err != nil {
-		return err
-	}
-	defer rows.Close()
-
-	var tagIDs []string
-	for rows.Next() {
-		var tagID string
-		if err := rows.Scan(&tagID); err != nil {
-			return err
-		}
-		tagIDs = append(tagIDs, tagID)
-	}
-	rows.Close()
-
-	if len(tagIDs) == 0 {
-		return nil
-	}
-
-	// Link each tag to target (ON CONFLICT DO NOTHING to skip existing links).
-	for _, tagID := range tagIDs {
-		if err := h.DB.LinkActivityTag(ctx, targetID, tagID, "merge"); err != nil {
-			slog.Warn("merge: link tag failed", "tag_id", tagID, "error", err)
-		}
-	}
-
-	// Sync the denormalized tags TEXT[] cache on the target.
-	_, _ = h.DB.Pool.Exec(ctx, `
-		UPDATE activities a
-		SET tags = COALESCE(
-			ARRAY(
-				SELECT DISTINCT t.name
-				FROM activity_tags at_join
-				JOIN tags t ON t.id = at_join.tag_id
-				WHERE at_join.activity_id = a.id
-			), '{}'::TEXT[]
-		)
-		WHERE a.id = $1`, targetID,
-	)
-	return nil
 }
 
 // ── Sidecar helpers ───────────────────────────────────────────────────────────

@@ -352,7 +352,8 @@ func buildScaleSuggestion(totals map[string]float64, total float64, prefix strin
 	for k, v := range totals {
 		dist[k] = v / total
 		num := 0
-		fmt.Sscanf(k, prefix+"%d", &num)
+		// Labels without a numeric suffix keep num = 0.
+		_, _ = fmt.Sscanf(k, prefix+"%d", &num)
 		if num > maxNum {
 			maxNum = num
 			maxLabel = k

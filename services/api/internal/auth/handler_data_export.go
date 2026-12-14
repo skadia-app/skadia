@@ -231,11 +231,15 @@ func (h *Handler) DataExportLatest(w http.ResponseWriter, r *http.Request) {
 
 // runExportJob transitions the job to running, executes the export, and marks it failed on error.
 func (h *Handler) runExportJob(ctx context.Context, jobID, userID string) {
-	h.DB.Pool.Exec(ctx, `UPDATE background_jobs SET status = 'running', updated_at = NOW() WHERE id = $1`, jobID)
+	if _, err := h.DB.Pool.Exec(ctx, `UPDATE background_jobs SET status = 'running', updated_at = NOW() WHERE id = $1`, jobID); err != nil {
+		slog.Warn("gdpr export job: mark running failed", "job_id", jobID, "error", err)
+	}
 
 	if err := h.executeExportJob(ctx, jobID, userID); err != nil {
 		slog.Error("gdpr export job failed", "job_id", jobID, "error", err)
-		h.DB.Pool.Exec(ctx, `UPDATE background_jobs SET status = 'failed', error = $2, updated_at = NOW() WHERE id = $1`, jobID, err.Error())
+		if _, execErr := h.DB.Pool.Exec(ctx, `UPDATE background_jobs SET status = 'failed', error = $2, updated_at = NOW() WHERE id = $1`, jobID, err.Error()); execErr != nil {
+			slog.Warn("gdpr export job: mark failed failed", "job_id", jobID, "error", execErr)
+		}
 		if capacityErr := h.finalizeExportReservationAfterError(ctx, jobID, userID); capacityErr != nil {
 			slog.Warn("gdpr export job: finalize artifact reservation after error failed", "job_id", jobID, "error", capacityErr)
 		}
@@ -494,7 +498,9 @@ func (h *Handler) executeExportJobOnce(ctx context.Context, jobID, userID string
 	artifactPublished = true
 
 	// Mark completed + create notification (single call, avoids double update).
-	h.DB.CompleteBackgroundJob(ctx, jobID, false, "")
+	if err := h.DB.CompleteBackgroundJob(ctx, jobID, false, ""); err != nil {
+		slog.Warn("gdpr export job: complete background job failed", "job_id", jobID, "error", err)
+	}
 
 	return nil
 }

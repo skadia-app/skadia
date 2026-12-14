@@ -596,15 +596,3 @@ func activityWriteEnvelope(t *testing.T, pool *pgxpool.Pool, userID string, allo
 		}},
 	})
 }
-
-//go:fix inline
-func activityIntPtr(v int) *int { return new(v) }
-
-//go:fix inline
-func activityFloatPtr(v float64) *float64 { return new(v) }
-
-//go:fix inline
-func activityBoolPtr(v bool) *bool { return new(v) }
-
-//go:fix inline
-func activityStringPtr(v string) *string { return new(v) }

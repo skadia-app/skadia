@@ -82,11 +82,6 @@ func (fx gearLiftFixture) insertActivityForGear(t *testing.T, gearID string, dis
 	return activityID
 }
 
-//go:fix inline
-func ptrFloat64(v float64) *float64 {
-	return new(v)
-}
-
 func TestGearLiftSubtraction_UpdateGearStatsNetsLiftTotals(t *testing.T) {
 	fx := newGearLiftFixture(t)
 	ctx := context.Background()

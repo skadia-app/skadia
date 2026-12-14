@@ -117,7 +117,8 @@ func (s *providerStream) Next() bool {
 		}
 
 		marker, incomplete, empty := s.parser.end()
-		s.closeBody()
+		// The stream is fully read; a failing Close has no effect on the result.
+		_ = s.closeBody()
 		if empty && s.call.retryTransient("") {
 			s.parser = nil
 			continue

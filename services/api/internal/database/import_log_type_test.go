@@ -23,7 +23,9 @@ func importTypeTestDB(t *testing.T) (*DB, string) {
 		t.Fatalf("insert user: %v", err)
 	}
 	t.Cleanup(func() {
-		pool.Exec(context.Background(), `DELETE FROM users WHERE id = $1`, userID)
+		if _, err := pool.Exec(context.Background(), `DELETE FROM users WHERE id = $1`, userID); err != nil {
+			t.Errorf("cleanup: %v", err)
+		}
 	})
 	return &DB{Pool: pool}, userID
 }

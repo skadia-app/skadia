@@ -87,19 +87,6 @@ func normalizeSportPair(row map[string]any, sportKey, subTypeKey string) (sport.
 	return patch, nil
 }
 
-func normalizeSingleSportType(row map[string]any, sportKey string) error {
-	rawSport, ok := stringValue(row[sportKey])
-	if !ok || strings.TrimSpace(rawSport) == "" {
-		return nil
-	}
-	tuple, _, err := sport.NormalizeSportTuple(rawSport, "")
-	if err != nil {
-		return err
-	}
-	row[sportKey] = tuple.SportType
-	return nil
-}
-
 func normalizeGearImportRow(row map[string]any, targetCols []targetColumn) error {
 	if targetHasColumn(targetCols, "scope") {
 		rawScope, hasScope := stringValue(row["scope"])

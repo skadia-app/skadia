@@ -184,8 +184,3 @@ func TestPredicatesFromFilterTokens(t *testing.T) {
 		t.Fatalf("PredicatesFromFilterTokens() = %#v, want %#v", preds, expected)
 	}
 }
-
-//go:fix inline
-func strPtr(v string) *string {
-	return new(v)
-}

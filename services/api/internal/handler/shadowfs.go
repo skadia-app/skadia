@@ -25,8 +25,8 @@ type ShadowFSSettingsRequest struct {
 // GetShadowFSSettingsCompat is a backward-compatibility shim for GET /settings/shadow-fs.
 // It reads the activity schema from user_file_schemas (written by migration 000232) and
 // returns it in the legacy ShadowFSSettingsResponse shape so existing clients continue to work.
-//
-// Deprecated: use GET /settings/file-schemas and GET /settings/hotfolder.
+// The route is deprecated; clients use GET /settings/file-schemas and
+// GET /settings/hotfolder.
 func (h *Handler) GetShadowFSSettingsCompat(w http.ResponseWriter, r *http.Request) {
 	userID, ok := httputil.RequireUserID(w, r)
 	if !ok {
@@ -56,8 +56,8 @@ func (h *Handler) GetShadowFSSettingsCompat(w http.ResponseWriter, r *http.Reque
 // UpdateShadowFSSettingsCompat is a backward-compatibility shim for PUT /settings/shadow-fs.
 // Schema changes are written directly to user_file_schemas for the "activity" file type.
 // HotfolderEnabled is still managed via the users table (no ShadowFS equivalent).
-//
-// Deprecated: use PUT /settings/file-schemas/activity and PUT /settings/hotfolder.
+// The route is deprecated; clients use PUT /settings/file-schemas/activity and
+// PUT /settings/hotfolder.
 func (h *Handler) UpdateShadowFSSettingsCompat(w http.ResponseWriter, r *http.Request) {
 	userID, ok := httputil.RequireUserID(w, r)
 	if !ok {

@@ -394,32 +394,9 @@ func writeHashIntPtr(b *bytes.Buffer, value *int) {
 	writeHashInt(b, int64(*value))
 }
 
-func assertDelta(t *testing.T, label string, got, want, tolerance float64) {
-	t.Helper()
-	if math.Abs(got-want) > tolerance {
-		t.Fatalf("%s = %.1f, want %.1f ± %.1f", label, got, want, tolerance)
-	}
-}
-
 func absInt(v int) int {
 	if v < 0 {
 		return -v
 	}
 	return v
-}
-
-//go:fix inline
-func mustFloat(v float64) *float64 {
-	return new(v)
-}
-
-func debugFixtureSample(x, alt float64, dtMS int64) canonicalSample {
-	return canonicalSample{
-		DtMS:      dtMS,
-		XM:        x,
-		YM:        0,
-		AltM:      new(alt),
-		SpeedMS:   new(float64(5)),
-		DistanceM: new(x),
-	}
 }

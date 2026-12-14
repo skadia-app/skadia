@@ -10,18 +10,6 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
-//go:fix inline
-func ptrF64(v float64) *float64 { return new(v) }
-
-//go:fix inline
-func ptrF32(v float32) *float32 { return new(v) }
-
-//go:fix inline
-func ptrI16(v int16) *int16 { return new(v) }
-
-//go:fix inline
-func ptrI32(v int32) *int32 { return new(v) }
-
 func TestConsolidateStreamsByTime_ExactDuplicates(t *testing.T) {
 	t0 := time.Date(2026, 5, 1, 10, 0, 0, 0, time.UTC)
 	t1 := t0.Add(time.Second)

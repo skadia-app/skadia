@@ -180,11 +180,6 @@ func TestMaxGradientPct_UsesFiftyMeterWindow(t *testing.T) {
 	}
 }
 
-//go:fix inline
-func f64ptr(v float64) *float64 {
-	return new(v)
-}
-
 func TestClassifyClimb_CyclingCategories(t *testing.T) {
 	tests := []struct {
 		elevGain, gradient float64

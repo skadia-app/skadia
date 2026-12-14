@@ -54,7 +54,11 @@ func TestWebRefreshLimitSurvivesRotationAndPreservesCookie(t *testing.T) {
  VALUES ($1,$2,'test',true)`, id, "test_"+id[:8]); err != nil {
 		t.Fatal(err)
 	}
-	defer db.Pool.Exec(t.Context(), "DELETE FROM users WHERE id=$1", id)
+	defer func() {
+		if _, err := db.Pool.Exec(t.Context(), "DELETE FROM users WHERE id=$1", id); err != nil {
+			t.Errorf("delete user: %v", err)
+		}
+	}()
 	newSession := func() *http.Cookie {
 		token, err := auth.GenerateToken()
 		if err != nil {

@@ -56,5 +56,5 @@ func (h *Handler) HandleMLCallback(w http.ResponseWriter, r *http.Request) {
 	}
 
 	w.WriteHeader(http.StatusOK)
-	w.Write([]byte(`{"status":"ok"}`))
+	writeResponseBody(w, []byte(`{"status":"ok"}`))
 }

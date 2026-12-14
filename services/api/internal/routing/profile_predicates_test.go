@@ -100,11 +100,6 @@ func TestBuiltinProfileFilesDoNotStoreGenericSubtypeSentinel(t *testing.T) {
 	}
 }
 
-//go:fix inline
-func strPtr(v string) *string {
-	return new(v)
-}
-
 func TestValidateProfileConfigRejectsInvalidPredicates(t *testing.T) {
 	err := ValidateProfileConfig(ProfileConfig{
 		Profile:    "mtb",

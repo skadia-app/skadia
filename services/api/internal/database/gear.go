@@ -1848,13 +1848,23 @@ func (db *DB) createRuleOn(ctx context.Context, q Querier, userID string, create
 		return nil, fmt.Errorf("create rule: %w", err)
 	}
 	// Refresh has_automation for all tags of this user
-	q.Exec(ctx, `
+	if err := refreshTagAutomationFlags(ctx, q, userID); err != nil {
+		return nil, err
+	}
+	return &r, nil
+}
+
+// refreshTagAutomationFlags recomputes has_automation for all tags of a user.
+func refreshTagAutomationFlags(ctx context.Context, q Querier, userID string) error {
+	if _, err := q.Exec(ctx, `
 		UPDATE tags t SET has_automation = EXISTS (
 			SELECT 1 FROM automation_rules ar
 			WHERE ar.user_id = t.user_id AND ar.is_active = true
 			  AND (ar.actions::text LIKE '%' || t.id::text || '%' OR COALESCE(ar.branches::text, '') LIKE '%' || t.id::text || '%')
-		) WHERE t.user_id = $1`, userID) //nolint:errcheck
-	return &r, nil
+		) WHERE t.user_id = $1`, userID); err != nil {
+		return fmt.Errorf("refresh tag automation flags: %w", err)
+	}
+	return nil
 }
 
 func (db *DB) UpdateRule(ctx context.Context, id string, userID string, update *model.AutomationRuleUpdate) (*model.AutomationRule, error) {
@@ -2085,12 +2095,9 @@ func (db *DB) updateRuleOn(ctx context.Context, q Querier, id string, userID str
 		return nil, fmt.Errorf("update rule: %w", err)
 	}
 	// Refresh has_automation for all tags of this user
-	q.Exec(ctx, `
-		UPDATE tags t SET has_automation = EXISTS (
-			SELECT 1 FROM automation_rules ar
-			WHERE ar.user_id = t.user_id AND ar.is_active = true
-			  AND (ar.actions::text LIKE '%' || t.id::text || '%' OR COALESCE(ar.branches::text, '') LIKE '%' || t.id::text || '%')
-		) WHERE t.user_id = $1`, userID) //nolint:errcheck
+	if err := refreshTagAutomationFlags(ctx, q, userID); err != nil {
+		return nil, err
+	}
 	return &r, nil
 }
 
@@ -2372,12 +2379,9 @@ func (db *DB) deleteRuleOn(ctx context.Context, q Querier, id string, userID str
 		return fmt.Errorf("rule not found")
 	}
 	// Refresh has_automation for all tags of this user
-	q.Exec(ctx, `
-		UPDATE tags t SET has_automation = EXISTS (
-			SELECT 1 FROM automation_rules ar
-			WHERE ar.user_id = t.user_id AND ar.is_active = true
-			  AND (ar.actions::text LIKE '%' || t.id::text || '%' OR COALESCE(ar.branches::text, '') LIKE '%' || t.id::text || '%')
-		) WHERE t.user_id = $1`, userID) //nolint:errcheck
+	if err := refreshTagAutomationFlags(ctx, q, userID); err != nil {
+		return err
+	}
 	return nil
 }
 
@@ -3536,10 +3540,6 @@ func getActivityAsMap(ctx context.Context, q dbQueryer, activityID, userID strin
 	set("workout_feel", derefInt(workoutFeel))
 
 	return m, nil
-}
-
-func (db *DB) getSegmentEffortsForActivity(ctx context.Context, activityID string) ([]map[string]any, error) {
-	return getSegmentEffortsForActivityQ(ctx, db.Pool, activityID)
 }
 
 func getSegmentEffortsForActivityQ(ctx context.Context, q dbQueryer, activityID string) ([]map[string]any, error) {

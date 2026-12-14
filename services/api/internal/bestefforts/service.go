@@ -328,10 +328,6 @@ func recalcAllLoadedActivities(ctx context.Context, store Store, userID string, 
 				return err
 			}
 		}
-
-		// Discard stream slice immediately to avoid accumulating memory.
-		stream = nil
-
 	}
 
 	if err := flush(); err != nil {

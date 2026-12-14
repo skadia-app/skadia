@@ -17,9 +17,6 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/osm"
 )
 
-//go:fix inline
-func strPtr(s string) *string { return new(s) }
-
 // Catalog boxes (osm/regions.go) and boundary boxes as observed on an import.
 var (
 	italyMainBox     = bbox{6.6272658, 35.2889616, 18.7844746, 47.0921485}

@@ -112,9 +112,6 @@ func (f *suggestionFixture) boxZone(user string, w, s, e, n float64) {
 	}
 }
 
-//go:fix inline
-func strPtr(s string) *string { return new(s) }
-
 // The owners' privacy settings hold for every user, the asking admin
 // included: an activity excluded from the heatmap or the stats and a start
 // inside an active privacy zone of its owner (circle or polygon) do not

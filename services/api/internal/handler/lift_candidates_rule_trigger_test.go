@@ -48,8 +48,12 @@ func liftRuleTriggerTestSetup(t *testing.T) (*Handler, *database.DB, string, str
 		t.Fatalf("insert user: %v", err)
 	}
 	t.Cleanup(func() {
-		pool.Exec(context.Background(), `DELETE FROM activities WHERE user_id = $1`, userID)
-		pool.Exec(context.Background(), `DELETE FROM users WHERE id = $1`, userID)
+		if _, err := pool.Exec(context.Background(), `DELETE FROM activities WHERE user_id = $1`, userID); err != nil {
+			t.Errorf("clean up activities: %v", err)
+		}
+		if _, err := pool.Exec(context.Background(), `DELETE FROM users WHERE id = $1`, userID); err != nil {
+			t.Errorf("clean up user: %v", err)
+		}
 	})
 
 	db := &database.DB{Pool: pool}

@@ -210,8 +210,3 @@ func DefaultPredicates(profile string) []sport.Predicate {
 		return []sport.Predicate{}
 	}
 }
-
-//go:fix inline
-func stringPtr(v string) *string {
-	return new(v)
-}

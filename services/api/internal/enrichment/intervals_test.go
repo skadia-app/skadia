@@ -196,11 +196,6 @@ func TestIntervalSmoothWindow_Constant(t *testing.T) {
 	}
 }
 
-// intPtr is a helper to create *int from a literal.
-//
-//go:fix inline
-func intPtr(v int) *int { return new(v) }
-
 // TestClassifySegments_AvgHRRounding verifies that classifySegments now rounds
 // the HR mean instead of truncating via int-division (#62).
 //

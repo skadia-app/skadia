@@ -66,7 +66,7 @@ func (h *Handler) ChangePassword(w http.ResponseWriter, r *http.Request) {
 
 	// Default: current_password is required. Only loosen when we positively know
 	// the user is OAuth-only with no password set.
-	requireCurrentPassword := !(user != nil && user.PasswordHash == nil && user.MustChangePassword)
+	requireCurrentPassword := user == nil || user.PasswordHash != nil || !user.MustChangePassword
 
 	if requireCurrentPassword {
 		if req.CurrentPassword == "" {

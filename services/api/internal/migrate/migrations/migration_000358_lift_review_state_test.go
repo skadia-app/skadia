@@ -108,7 +108,9 @@ func TestMigration_LiftReviewState_ExistingRowsGetDefaultFalse(t *testing.T) {
 		t.Fatalf("insert user: %v", err)
 	}
 	t.Cleanup(func() {
-		pool.Exec(context.Background(), "DELETE FROM users WHERE id = $1", userID)
+		if _, err := pool.Exec(context.Background(), "DELETE FROM users WHERE id = $1", userID); err != nil {
+			t.Errorf("cleanup: %v", err)
+		}
 	})
 
 	activityID := uuid.NewString()
@@ -120,7 +122,9 @@ func TestMigration_LiftReviewState_ExistingRowsGetDefaultFalse(t *testing.T) {
 		t.Fatalf("insert activity: %v", err)
 	}
 	t.Cleanup(func() {
-		pool.Exec(context.Background(), "DELETE FROM activities WHERE id = $1", activityID)
+		if _, err := pool.Exec(context.Background(), "DELETE FROM activities WHERE id = $1", activityID); err != nil {
+			t.Errorf("cleanup: %v", err)
+		}
 	})
 
 	// Insert a candidate without specifying rejected_by_user — should default to false.

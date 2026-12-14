@@ -312,61 +312,6 @@ func extractHGTManifestFromFile(path string) (*rawHGTManifest, error) {
 	return decodeRawHGTManifest(sectionData)
 }
 
-// extractHGTManifest reads section 27 from raw tile bytes and decodes it.
-// Returns (nil, nil) when the section is absent (pre-manifest tile).
-// Returns an error on malformed data.
-//
-// Kept for use in tests that build in-memory tile blobs.
-func extractHGTManifest(data []byte) (*rawHGTManifest, error) {
-	if len(data) < tileHeaderSize+4 {
-		return nil, fmt.Errorf("tile too small (%d bytes)", len(data))
-	}
-	if string(data[0:4]) != tileGraphMagic {
-		return nil, fmt.Errorf("invalid magic %q", data[0:4])
-	}
-
-	sectionCnt := int(binary.LittleEndian.Uint16(data[60:62]))
-	dirStart := tileHeaderSize
-	requiredDir := dirStart + sectionCnt*12
-	if requiredDir > len(data) {
-		return nil, fmt.Errorf("section directory overflows file")
-	}
-
-	// Locate section 27.
-	var sectionOffset int
-	var sectionLength int
-	found := false
-	for i := range sectionCnt {
-		off := dirStart + i*12
-		typ := binary.LittleEndian.Uint16(data[off : off+2])
-		offset := uint64(data[off+2]) |
-			uint64(data[off+3])<<8 |
-			uint64(data[off+4])<<16 |
-			uint64(data[off+5])<<24 |
-			uint64(data[off+6])<<32 |
-			uint64(data[off+7])<<40
-		length := binary.LittleEndian.Uint32(data[off+8 : off+12])
-		if typ == sectionHGTManifest {
-			sectionOffset = int(offset)
-			sectionLength = int(length)
-			found = true
-			break
-		}
-	}
-	if !found {
-		return nil, nil // pre-manifest tile
-	}
-
-	end := sectionOffset + sectionLength
-	if sectionOffset < 0 || end > len(data) {
-		return nil, fmt.Errorf("section 27 out of bounds (offset=%d length=%d filesize=%d)",
-			sectionOffset, sectionLength, len(data))
-	}
-	sectionData := data[sectionOffset:end]
-
-	return decodeRawHGTManifest(sectionData)
-}
-
 // decodeRawHGTManifest decodes the section 27 payload (same format as
 // graph.DecodeHGTManifest but without importing the graph package).
 func decodeRawHGTManifest(buf []byte) (*rawHGTManifest, error) {

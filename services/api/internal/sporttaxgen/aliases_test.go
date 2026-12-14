@@ -511,8 +511,3 @@ func gearDefaultOptionsBySportType(options []GearDefaultSportOption) map[string]
 func gearDefaultProjectionConfigForTest(sources ...string) GearDefaultProjectionConfig {
 	return GearDefaultProjectionConfig{ProjectionSources: sources}
 }
-
-//go:fix inline
-func ptrBoolForTest(v bool) *bool {
-	return new(v)
-}

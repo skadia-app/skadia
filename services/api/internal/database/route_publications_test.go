@@ -699,8 +699,3 @@ func insertRoutePublicationReviewStates(t *testing.T, db *DB, snapshotID, snapsh
 	`, snapshotID, snapshotHash, audienceClass, state, "review-"+state)
 	return err
 }
-
-//go:fix inline
-func routePublicationPtrFloat64(v float64) *float64 {
-	return new(v)
-}

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"html"
 	"io"
+	"log/slog"
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
@@ -131,7 +132,6 @@ func (h *Handler) ExportSegments(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusOK)
 
 	zw := zip.NewWriter(w)
-	defer zw.Close()
 
 	// Track used filenames to handle duplicates.
 	usedNames := make(map[string]int)
@@ -166,6 +166,12 @@ func (h *Handler) ExportSegments(w http.ResponseWriter, r *http.Request) {
 		case "geojson":
 			writeSegmentGeoJSONWithMetadata(entry, seg, checkpointMetaBySegmentID[seg.ID])
 		}
+	}
+
+	// Writes the central directory; the headers are already sent, so a
+	// failure can only be logged.
+	if err := zw.Close(); err != nil {
+		slog.Warn("segment export: finalize zip failed", "error", err)
 	}
 }
 
@@ -241,11 +247,6 @@ func writeSegmentGPX(w io.Writer, seg *model.Segment) {
   </trk>
 </gpx>
 `)
-}
-
-// writeSegmentGeoJSON renders a GeoJSON Feature for a segment track to w.
-func writeSegmentGeoJSON(w io.Writer, seg *model.Segment) {
-	writeSegmentGeoJSONWithMetadata(w, seg, nil)
 }
 
 func segmentCheckpointExportMetadata(ctx context.Context, db *database.DB, seg *model.Segment) (*database.CheckpointCourseExportMetadata, error) {

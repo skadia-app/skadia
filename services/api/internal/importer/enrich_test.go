@@ -6,9 +6,6 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
-//go:fix inline
-func ptr[T any](v T) *T { return new(v) }
-
 // governedTotalsKeys are the columns only ApplyActivityTotals writes.
 var governedTotalsKeys = []string{
 	"distance_m", "elevation_gain_m", "elevation_loss_m", "moving_time_s",

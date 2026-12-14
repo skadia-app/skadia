@@ -36,3 +36,8 @@ linters:
     # linter tells reading from writing handles, so reviews have to.
     presets:
       - std-error-handling
+    rules:
+      # storeHealthFIT logs its own failures; its error result is always nil.
+      - path: internal/garmin/
+        linters: [errcheck]
+        source: '^\s*storeHealthFIT\('

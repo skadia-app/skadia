@@ -49,7 +49,7 @@ func NewLandmarkHeuristic(reader GraphReader, dstNode uint64, setID LandmarkSetI
 		pageNum: -1, // no page cached yet
 	}
 	dists := reader.LandmarkDists(setID, dstNode)
-	if dists != nil && len(dists) == LandmarksPerSet {
+	if len(dists) == LandmarksPerSet {
 		copy(h.dstDists[:], dists)
 		h.valid = true
 	}
@@ -68,14 +68,14 @@ func NewDualLandmarkHeuristic(reader GraphReader, dstA, dstB uint64,
 	}
 
 	distsA := reader.LandmarkDists(setID, dstA)
-	if distsA != nil && len(distsA) == LandmarksPerSet {
+	if len(distsA) == LandmarksPerSet {
 		copy(h.dstDists[:], distsA)
 		h.valid = true
 	}
 
 	if dstB != dstA {
 		distsB := reader.LandmarkDists(setID, dstB)
-		if distsB != nil && len(distsB) == LandmarksPerSet {
+		if len(distsB) == LandmarksPerSet {
 			h.dstDistsB = new([LandmarksPerSet]float32)
 			copy(h.dstDistsB[:], distsB)
 			h.costA = costA

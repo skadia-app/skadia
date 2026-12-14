@@ -412,7 +412,7 @@ func (e *Engine) importAllFiles(
 
 		if err := e.importFileByID(ctx, source, idMap, userID, oldFileID, fileIndex, activityTags, result); err != nil {
 			if errors.Is(err, shadowfs.ErrQuotaExceeded) {
-				return fileIndex, fmt.Errorf("Phase 0 file %s (%s): %w", oldFileID, rec.FileName, err)
+				return fileIndex, fmt.Errorf("phase 0 file %s (%s): %w", oldFileID, rec.FileName, err)
 			}
 			result.Warnings = append(result.Warnings,
 				fmt.Sprintf("Phase 0 file %s (%s): %v", oldFileID, rec.FileName, err))

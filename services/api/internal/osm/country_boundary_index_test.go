@@ -711,7 +711,11 @@ func TestRefreshCountryBoundaryIndex_SkipsWithoutWait(t *testing.T) {
 		if _, err := holder.Exec(ctx, `SELECT pg_advisory_lock($1)`, CountryBoundaryIndexLockKey); err != nil {
 			t.Fatalf("hold lock: %v", err)
 		}
-		defer holder.Exec(context.Background(), `SELECT pg_advisory_unlock($1)`, CountryBoundaryIndexLockKey)
+		defer func() {
+			if _, err := holder.Exec(context.Background(), `SELECT pg_advisory_unlock($1)`, CountryBoundaryIndexLockKey); err != nil {
+				t.Errorf("release advisory lock: %v", err)
+			}
+		}()
 
 		start := time.Now()
 		if stats, err := RefreshCountryBoundaryIndex(ctx, pool, false); err != nil || !stats.Skipped || stats.changed() {
@@ -735,7 +739,11 @@ func TestRefreshCountryBoundaryIndex_SkipsWithoutWait(t *testing.T) {
 			VALUES ($1, 'Test', 'test', '{}', 'importing')`, region); err != nil {
 			t.Fatalf("insert region: %v", err)
 		}
-		defer pool.Exec(context.Background(), `DELETE FROM public.osm_import_regions WHERE region_id = $1`, region)
+		defer func() {
+			if _, err := pool.Exec(context.Background(), `DELETE FROM public.osm_import_regions WHERE region_id = $1`, region); err != nil {
+				t.Errorf("delete test region: %v", err)
+			}
+		}()
 		holder, err := pool.Acquire(ctx)
 		if err != nil {
 			t.Fatalf("acquire: %v", err)

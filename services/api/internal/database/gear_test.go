@@ -296,11 +296,6 @@ func TestFindDefaultGearMatchesByPredicate(t *testing.T) {
 	}
 }
 
-//go:fix inline
-func boolPtr(v bool) *bool {
-	return new(v)
-}
-
 // TestMergeGearReassignsAGARows covers Critic-4 #3: MergeGear reassigns
 // activities.gear_id from secondary to primary, but if a user-authoritative
 // aga row points at the secondary, the mirror trigger refuses to overwrite

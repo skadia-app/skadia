@@ -491,7 +491,7 @@ func TestCopyStreams_ConsolidatesLosslessAndPreservesConflicts(t *testing.T) {
 		t.Fatalf("t+0s lossless merge unexpected: %+v", got[0])
 	}
 	hrs := []int16{*got[1].HeartRate, *got[2].HeartRate}
-	if !((hrs[0] == hr1 && hrs[1] == hr2) || (hrs[0] == hr2 && hrs[1] == hr1)) {
+	if (hrs[0] != hr1 || hrs[1] != hr2) && (hrs[0] != hr2 || hrs[1] != hr1) {
 		t.Fatalf("t+1s conflicting rows not preserved: got HR=%v, want {%d, %d}", hrs, hr1, hr2)
 	}
 }
@@ -556,7 +556,7 @@ func TestDEMRewriteStreams_PreservesTimestampConflict(t *testing.T) {
 		}
 	}
 	hrs := []int16{*got[0].HeartRate, *got[1].HeartRate}
-	if !((hrs[0] == hr1 && hrs[1] == hr2) || (hrs[0] == hr2 && hrs[1] == hr1)) {
+	if (hrs[0] != hr1 || hrs[1] != hr2) && (hrs[0] != hr2 || hrs[1] != hr1) {
 		t.Fatalf("DEM rewrite lost HR conflict: got %v, want {%d, %d}", hrs, hr1, hr2)
 	}
 }

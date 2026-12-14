@@ -401,17 +401,6 @@ func sleepTrend(pts []database.SleepAnalyticsPoint) string {
 	}
 }
 
-// clamp restricts v to [lo, hi].
-func clamp(v, lo, hi float64) float64 {
-	if v < lo {
-		return lo
-	}
-	if v > hi {
-		return hi
-	}
-	return v
-}
-
 // round2 rounds a float64 to 2 decimal places.
 func round2(v float64) float64 {
 	return math.Round(v*100) / 100

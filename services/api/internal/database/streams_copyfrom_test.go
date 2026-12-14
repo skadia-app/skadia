@@ -132,15 +132,3 @@ func TestStreamPoint_AllFieldsPopulated(t *testing.T) {
 	t.Log("StreamPoint sentinel values constructed successfully — all fields populated")
 	t.Log("Full integration test requires a database connection. Run with -tags integration and DATABASE_URL set.")
 }
-
-//go:fix inline
-func ptr(f float64) *float64 { return new(f) }
-
-//go:fix inline
-func ptrI16(i int16) *int16 { return new(i) }
-
-//go:fix inline
-func ptrI32(i int32) *int32 { return new(i) }
-
-//go:fix inline
-func ptrF32(f float32) *float32 { return new(f) }

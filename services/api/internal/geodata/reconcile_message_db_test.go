@@ -134,7 +134,9 @@ func TestReconcile_SuccessAndStopKeepTheInfoMessage(t *testing.T) {
 	h.addArea("rc-msg-stop", FeatureOSMData)
 	ctx, cancel := context.WithCancelCause(context.Background())
 	h.override[StepOSMImport] = func(context.Context, StepInput) (StepResult, error) {
-		infoPhase(ctx, h.rep, nil)
+		if _, err := infoPhase(ctx, h.rep, nil); err != nil {
+			return StepResult{}, err
+		}
 		cancel(tasks.ErrCauseCancelled)
 		return StepResult{}, context.Canceled
 	}

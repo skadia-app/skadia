@@ -126,9 +126,7 @@ type GeodataAreaView struct {
 	Update       GeodataAreaUpdate `json:"update"`
 	// PlannedChanges are the changes planned for later days, earliest
 	// first.
-	PlannedChanges []GeodataPlannedChange                   `json:"planned_changes"`
-	sourceStamp    *time.Time                               // osm.source_timestamp, for the user view
-	featureStates  map[geodata.Feature]GeodataFeatureStatus // keyed by feature, for the user view
+	PlannedChanges []GeodataPlannedChange `json:"planned_changes"`
 }
 
 // GeodataAreaOSM is the map data part of an area.

@@ -166,7 +166,9 @@ func TestWriteBoundariesJSONShape(t *testing.T) {
 	}
 
 	var buf bytes.Buffer
-	writeBoundariesJSON(&buf, "synth.gpx", rides, gtLifts)
+	if err := writeBoundariesJSON(&buf, "synth.gpx", rides, gtLifts); err != nil {
+		t.Fatalf("write boundaries: %v", err)
+	}
 
 	var parsed BoundariesJSON
 	if err := json.Unmarshal(buf.Bytes(), &parsed); err != nil {

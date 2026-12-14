@@ -334,10 +334,12 @@ func (db *DB) LogAuthEventStrict(ctx context.Context, userID, eventType, ipAddre
 // CompleteBackgroundJobByType marks all non-completed jobs of a given type for
 // a user as completed. Runs of the scheduler are left to the scheduler.
 func (db *DB) CompleteBackgroundJobByType(ctx context.Context, jobType, userID string) {
-	db.Pool.Exec(ctx,
+	if _, err := db.Pool.Exec(ctx,
 		`UPDATE background_jobs SET status = 'completed', completed_at = NOW()
          WHERE job_type = $1 AND user_id = $2 AND status != 'completed' AND task_key IS NULL`,
-		jobType, userID)
+		jobType, userID); err != nil {
+		slog.Warn("complete background jobs by type failed", "job_type", jobType, "user_id", userID, "error", err)
+	}
 }
 
 // CleanupExpiredTokens removes old tokens per retention policy.

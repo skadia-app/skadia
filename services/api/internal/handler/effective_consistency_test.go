@@ -159,7 +159,9 @@ func TestEffectiveConsumersAgree(t *testing.T) {
 	if err := e.h.DB.EnsureActivityTrack(e.ctx, id); err != nil {
 		t.Fatalf("EnsureActivityTrack: %v", err)
 	}
-	MatchActivitySegments(e.ctx, e.h.DB, id, e.userID, "running", "", nil, rvtStart)
+	if err := MatchActivitySegments(e.ctx, e.h.DB, id, e.userID, "running", "", nil, rvtStart); err != nil {
+		t.Fatalf("match segments: %v", err)
+	}
 	var avg *float64
 	var effStart time.Time
 	var elapsed float64

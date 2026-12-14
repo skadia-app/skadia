@@ -396,11 +396,6 @@ func (h *Handler) disableCompression(jobID string) {
 	_ = h.DB.CompleteBackgroundJob(ctx, jobID, false, "")
 }
 
-// strPtr returns a pointer to a copy of s. Used for settings Put calls.
-//
-//go:fix inline
-func strPtr(s string) *string { return new(s) }
-
 // AdminToggleUserHotfolder handles POST /api/v1/admin/users/{id}/hotfolder.
 // Enables or disables the per-user hotfolder watcher.
 // Request body: {"enabled": true|false}

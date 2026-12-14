@@ -246,12 +246,6 @@ func TestBuildTrackSummary_ResampleSpacingMPresent(t *testing.T) {
 	}
 }
 
-//go:fix inline
-func ptrFloat64(v float64) *float64 { return new(v) }
-
-//go:fix inline
-func ptrInt64(v int64) *int64 { return new(v) }
-
 // TestTrackSummaryCacheControl_RegressionGuard pins the Cache-Control header
 // for the track-summary endpoint.
 //

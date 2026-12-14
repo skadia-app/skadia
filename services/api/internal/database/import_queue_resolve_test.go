@@ -29,7 +29,9 @@ func TestResolveImportQueueItem_FlipsImportLogToCompleted(t *testing.T) {
 		t.Fatalf("insert user: %v", err)
 	}
 	t.Cleanup(func() {
-		pool.Exec(context.Background(), `DELETE FROM users WHERE id = $1`, userID)
+		if _, err := pool.Exec(context.Background(), `DELETE FROM users WHERE id = $1`, userID); err != nil {
+			t.Errorf("cleanup: %v", err)
+		}
 	})
 
 	// Create queue item + import_log entry with metadata.queue_id pointing to it.
@@ -82,7 +84,9 @@ func TestDeleteImportQueueItem_FlipsImportLogToSkipped(t *testing.T) {
 		t.Fatalf("insert user: %v", err)
 	}
 	t.Cleanup(func() {
-		pool.Exec(context.Background(), `DELETE FROM users WHERE id = $1`, userID)
+		if _, err := pool.Exec(context.Background(), `DELETE FROM users WHERE id = $1`, userID); err != nil {
+			t.Errorf("cleanup: %v", err)
+		}
 	})
 
 	queueID := uuid.NewString()
@@ -134,7 +138,9 @@ func TestResolveImportQueueItem_PropagatesActivityID(t *testing.T) {
 		t.Fatalf("insert user: %v", err)
 	}
 	t.Cleanup(func() {
-		pool.Exec(context.Background(), `DELETE FROM users WHERE id = $1`, userID)
+		if _, err := pool.Exec(context.Background(), `DELETE FROM users WHERE id = $1`, userID); err != nil {
+			t.Errorf("cleanup: %v", err)
+		}
 	})
 
 	// Create a minimal activity row so activity_id FK is satisfied.
@@ -215,7 +221,9 @@ func TestResolveImportQueueItem_CrossUserIsolation(t *testing.T) {
 		}
 	}
 	t.Cleanup(func() {
-		pool.Exec(context.Background(), `DELETE FROM users WHERE id = ANY($1)`, []string{userAID, userBID})
+		if _, err := pool.Exec(context.Background(), `DELETE FROM users WHERE id = ANY($1)`, []string{userAID, userBID}); err != nil {
+			t.Errorf("cleanup: %v", err)
+		}
 	})
 
 	// Both users share the same queue_id value in their import_log metadata,

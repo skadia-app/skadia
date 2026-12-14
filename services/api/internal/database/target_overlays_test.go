@@ -831,13 +831,3 @@ func insertTargetOverlayActivityFixture(t *testing.T, db *DB, userID, visibility
 	}
 	return activityID
 }
-
-//go:fix inline
-func targetOverlayStringPtr(value string) *string {
-	return new(value)
-}
-
-//go:fix inline
-func targetOverlayIntPtr(value int) *int {
-	return new(value)
-}

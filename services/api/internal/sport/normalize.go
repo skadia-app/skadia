@@ -378,11 +378,6 @@ func modifierGoFieldForCapability(key, capability string) (string, bool) {
 	return modifier.GoField, true
 }
 
-//go:fix inline
-func boolPtr(v bool) *bool {
-	return new(v)
-}
-
 func isLegacySportAlias(sportType string) bool {
 	sportType = strings.TrimSpace(sportType)
 	for _, alias := range generatedSourceAliases[SourceLegacy] {

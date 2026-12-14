@@ -133,10 +133,8 @@ var checkInputUncalledWriters = map[string]string{
 	"internal/database/enrichment_db.go:InsertHeuristicCandidateIfNotRejected": "lift candidate insert kept for tests",
 	"internal/database/enrichment_db.go:DeleteActivityLiftCandidates":          "lift candidate delete without a caller",
 	"internal/database/stream_rewrite.go:ReplaceStreams":                       "pool variant of ReplaceStreamsTx kept for tests",
-	"internal/handler/activity_edit_ops.go:mergeStreamFields":                  "stream field merge without a caller",
-	"internal/handler/activity_edit_ops.go:mergeActivityTags":                  "tag merge without a caller",
+	"internal/handler/activity_edit_ops.go:mergeStreamFieldsTx":                "stream field merge without a production caller; the tests drive it directly",
 	"internal/database/activities_db.go:DeleteStreams":                         "pool variant of DeleteStreamsTx kept for tests",
-	"internal/enrichment/lift_enrich.go:insertStage3SegmentEffortTx":           "legacy per-lift segment effort insert without a caller",
 	"internal/enrichment/lift_enrich.go:enrichStreamLifts":                     "lift detection entry kept for tests; the production paths call enrichStreamLiftsOpts",
 	"internal/database/recording_groups.go:RemoveRecordingGroupMember":         "member removal without a caller; it reads the members to re-check without lockRecordingGroupForUpdate and has no user scope, so a new caller must add both",
 }

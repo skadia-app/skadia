@@ -79,8 +79,3 @@ func TestBestEffortGroupingInputChanged(t *testing.T) {
 		})
 	}
 }
-
-//go:fix inline
-func stringPtrForBestEffortTest(v string) *string {
-	return new(v)
-}

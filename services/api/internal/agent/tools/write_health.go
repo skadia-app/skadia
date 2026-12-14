@@ -169,8 +169,3 @@ func optionalMinutesToSeconds(minutes *int) *int {
 	}
 	return new(*minutes * 60)
 }
-
-//go:fix inline
-func intPtr(v int) *int {
-	return new(v)
-}

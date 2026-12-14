@@ -1,12 +1,14 @@
 package auth
 
 import (
+	"errors"
 	"log/slog"
 	"net/http"
 	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/middleware"
@@ -31,9 +33,11 @@ func (h *Handler) ListMySessions(w http.ResponseWriter, r *http.Request) {
 	var currentFamilyID string
 	if cookie, err := r.Cookie(RefreshCookieName); err == nil && cookie.Value != "" {
 		hashedToken := HashToken(cookie.Value)
-		h.DB.Pool.QueryRow(r.Context(),
+		if err := h.DB.Pool.QueryRow(r.Context(),
 			`SELECT family_id::text FROM refresh_tokens WHERE token_hash = $1 AND revoked = false`,
-			hashedToken).Scan(&currentFamilyID)
+			hashedToken).Scan(&currentFamilyID); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			slog.Warn("lookup current session family failed", "error", err, "user_id", userID)
+		}
 	}
 
 	rows, err := h.DB.Pool.Query(r.Context(),

@@ -6,9 +6,6 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/enrichment/lifts"
 )
 
-//go:fix inline
-func boolPtr(v bool) *bool { return new(v) }
-
 func TestEffectiveLiftDetectionOpts(t *testing.T) {
 	t.Parallel()
 

@@ -236,8 +236,3 @@ type routeProfileTestRange struct {
 	From int `json:"from"`
 	To   int `json:"to"`
 }
-
-//go:fix inline
-func routeProfilePtrFloat64(v float64) *float64 {
-	return new(v)
-}

@@ -273,33 +273,3 @@ func detectMediaContentType(data []byte, filename string) string {
 func isVideoContentType(ct string) bool {
 	return strings.HasPrefix(ct, "video/")
 }
-
-// isVideoExtension reports whether the file extension (including the dot) is a known
-// video container format. Used to catch mis-detected content types where http.DetectContentType
-// returns image/* for a video file.
-func isVideoExtension(ext string) bool {
-	switch strings.ToLower(ext) {
-	case ".mp4", ".m4v", ".mov", ".avi", ".mkv", ".webm":
-		return true
-	}
-	return false
-}
-
-// videoContentTypeFromExt returns the most specific MIME type for a video extension
-// when content-type sniffing failed.
-func videoContentTypeFromExt(ext string) string {
-	switch strings.ToLower(ext) {
-	case ".mp4", ".m4v":
-		return "video/mp4"
-	case ".mov":
-		return "video/quicktime"
-	case ".avi":
-		return "video/x-msvideo"
-	case ".mkv":
-		return "video/x-matroska"
-	case ".webm":
-		return "video/webm"
-	default:
-		return "video/mp4"
-	}
-}

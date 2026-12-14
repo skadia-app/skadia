@@ -259,6 +259,3 @@ func ApplicableSportPredicatesDefaults() map[string][]GearDefaultPredicate {
 	maps.Copy(out, applicableSportPredicatesDefaults)
 	return out
 }
-
-//go:fix inline
-func strPtr(s string) *string { return new(s) }

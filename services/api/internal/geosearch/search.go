@@ -297,11 +297,6 @@ func (s *Service) searchExternal(ctx context.Context, opts SearchOptions) ([]Res
 	return results, ExternalStatusAvailable, &quota, nil
 }
 
-//go:fix inline
-func quotaPtr(state QuotaState) *QuotaState {
-	return new(state)
-}
-
 func normalizeOptions(opts SearchOptions) SearchOptions {
 	// NFC, the form map data names use, so a decomposed "o" plus combining
 	// diaeresis matches a stored precomposed letter.

@@ -648,7 +648,9 @@ func TestLoadBuiltinProfiles_ProfileMismatch(t *testing.T) {
 	dir := t.TempDir()
 	// Filename is mtb.json but content says profile="hiking"
 	bad := `{"profile":"hiking","uphill_cost":0,"downhill_cost":0,"uphill_cutoff_pct":1.5,"downhill_cutoff_pct":1.5,"elev_penalty_buffer_m":5,"elev_max_buffer_m":10,"elev_buffer_reduce":0,"allow_steps":false,"turn_cost":30,"pass0_coefficient":1.5}`
-	os.WriteFile(filepath.Join(dir, "mtb.json"), []byte(bad), 0o644)
+	if err := os.WriteFile(filepath.Join(dir, "mtb.json"), []byte(bad), 0o644); err != nil {
+		t.Fatalf("write profile: %v", err)
+	}
 
 	n, err := LoadBuiltinProfiles(dir)
 	if n != 0 {
@@ -664,7 +666,9 @@ func TestLoadBuiltinProfiles_IncompleteProfile(t *testing.T) {
 	dir := t.TempDir()
 	// Missing most required fields
 	incomplete := `{"profile":"hiking","uphill_cost":7,"downhill_cost":7}`
-	os.WriteFile(filepath.Join(dir, "hiking.json"), []byte(incomplete), 0o644)
+	if err := os.WriteFile(filepath.Join(dir, "hiking.json"), []byte(incomplete), 0o644); err != nil {
+		t.Fatalf("write profile: %v", err)
+	}
 
 	n, err := LoadBuiltinProfiles(dir)
 	if n != 0 {
@@ -696,12 +700,6 @@ func TestDefaultSportTypes(t *testing.T) {
 		t.Errorf("unknown should have empty sport types, got %v", st)
 	}
 }
-
-//go:fix inline
-func intPtr(v int) *int { return new(v) }
-
-//go:fix inline
-func float32Ptr(v float32) *float32 { return new(v) }
 
 func TestMergeProfile_TrailVisibilityOverrideWins(t *testing.T) {
 	base := ProfileConfig{Profile: "hiking", MaxTrailVisibility: new(4), TrailVisibilityPenalty: new(float32(0.3))}
@@ -1114,11 +1112,6 @@ func TestRoutingCost_Roadcycling_IgnoresAllVf(t *testing.T) {
 		})
 	}
 }
-
-// boolPtr returns a pointer to b. Complements intPtr / float32Ptr.
-//
-//go:fix inline
-func boolPtr(b bool) *bool { return new(b) }
 
 // --- Landmark closure admissibility tests ---
 

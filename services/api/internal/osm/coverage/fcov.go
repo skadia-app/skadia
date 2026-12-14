@@ -148,7 +148,8 @@ func mmapFCOVFile(f *os.File, label string) (FCOVHeader, []byte, func(), error) 
 	}
 
 	cleanup := func() {
-		syscall.Munmap(fullData)
+		// Munmap only fails for an invalid mapping; cleanup has no error path.
+		_ = syscall.Munmap(fullData)
 	}
 
 	if len(fullData) < fcovHeaderSize {

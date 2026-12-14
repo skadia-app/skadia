@@ -1291,16 +1291,6 @@ func extractOldID(row map[string]any, spec tableSpec) string {
 	return id
 }
 
-// extractKeysFromFirstRow returns the map keys of the first row, used as a
-// fallback when columns.json is absent. row slice variant for callers that
-// already hold all rows in memory (e.g. engine.go activity path).
-func extractKeysFromFirstRow(rows []map[string]any) []string {
-	if len(rows) == 0 {
-		return nil
-	}
-	return extractKeysFromRow(rows[0])
-}
-
 // extractKeysFromRow returns the map keys of a single row, used as a
 // fallback when columns.json is absent in the streaming import path.
 func extractKeysFromRow(row map[string]any) []string {

@@ -22,7 +22,11 @@ func TestCompleteBackgroundJob_PersistsErrorAndDoesNotOverwriteCancelledJob(t *t
 	); err != nil {
 		t.Fatalf("insert user: %v", err)
 	}
-	defer pool.Exec(context.Background(), `DELETE FROM users WHERE id = $1`, userID)
+	defer func() {
+		if _, err := pool.Exec(context.Background(), `DELETE FROM users WHERE id = $1`, userID); err != nil {
+			t.Errorf("cleanup: %v", err)
+		}
+	}()
 
 	name := "Test Region"
 	jobID, err := db.InsertBackgroundJob(ctx, userID, "osm_import", nil, &name, 100)
@@ -77,11 +81,23 @@ func TestOsmLiftsMultiRegionDuplicateOsmID_ImportLiftSegmentsDeterministic(t *te
 	); err != nil {
 		t.Fatalf("insert user: %v", err)
 	}
-	defer pool.Exec(context.Background(), `DELETE FROM users WHERE id = $1`, userID)
+	defer func() {
+		if _, err := pool.Exec(context.Background(), `DELETE FROM users WHERE id = $1`, userID); err != nil {
+			t.Errorf("cleanup: %v", err)
+		}
+	}()
 
 	const dupOSMID int64 = 98765432101
-	defer pool.Exec(context.Background(), `DELETE FROM segments WHERE osm_lift_id = $1`, dupOSMID)
-	defer pool.Exec(context.Background(), `DELETE FROM osm_lifts WHERE osm_id = $1`, dupOSMID)
+	defer func() {
+		if _, err := pool.Exec(context.Background(), `DELETE FROM segments WHERE osm_lift_id = $1`, dupOSMID); err != nil {
+			t.Errorf("cleanup: %v", err)
+		}
+	}()
+	defer func() {
+		if _, err := pool.Exec(context.Background(), `DELETE FROM osm_lifts WHERE osm_id = $1`, dupOSMID); err != nil {
+			t.Errorf("cleanup: %v", err)
+		}
+	}()
 
 	// Seed two cross-border copies of the same lift (one with richer metadata/longer geom).
 	if _, err := pool.Exec(ctx, `
