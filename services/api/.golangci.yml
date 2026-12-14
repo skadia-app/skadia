@@ -1,0 +1,25 @@
+# golangci-lint v2 configuration for the Go analysis workflow. The version
+# is pinned in .github/tools/go.mod (updated by Dependabot).
+#
+# Pull requests are checked for new findings only (--new-from-merge-base
+# in the workflow); the findings in older code are worked off separately.
+version: "2"
+
+run:
+  # Files behind these build tags are analysed too; without the tags no
+  # check sees them.
+  build-tags:
+    - integration
+    - poc
+    - largeinput
+    - gate
+
+linters:
+  default: none
+  enable:
+    - errcheck
+    - govet
+    - ineffassign
+    - modernize
+    - staticcheck
+    - unused
