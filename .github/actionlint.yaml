@@ -6,3 +6,9 @@ self-hosted-runner:
   # an entry once actionlint lists the label itself.
   labels:
     - ubuntu-26.04
+paths:
+  .github/workflows/tests.yml:
+    ignore:
+      # The code-quality permission (upload to the code coverage view) is
+      # newer than actionlint v1.7.12. Remove once actionlint knows it.
+      - 'unknown permission scope "code-quality"'

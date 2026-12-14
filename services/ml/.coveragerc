@@ -1,0 +1,4 @@
+# Coverage of the ML service code, measured in CI with pytest --cov.
+[run]
+source = .
+omit = tests/*
