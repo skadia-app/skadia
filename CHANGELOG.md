@@ -77,6 +77,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ### Security
 
+- Changing or resetting a password, confirming a new email address and deleting an account sign out all devices in the same step, including the current one. If ending the sessions fails, the change is not saved and an error is shown. A password change or reset also cancels a pending email change.
 - Each database now has its own restricted logins for map tiles and read-only queries. Update external tile servers to use the new login and grant database access explicitly to any additional services that relied on public connection privileges.
 - Map tiles and read-only queries require passwords separate from the database owner password. Run `scripts/setup.sh` before upgrading. Rotate the owner password in the database and update authorized clients if a service previously received it.
 - Model selection and saved credentials now follow the current role configuration. Concurrent edits are checked before saving changes or evaluation results.

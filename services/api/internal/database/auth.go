@@ -71,6 +71,16 @@ func (db *DB) RevokeAllUserTokens(ctx context.Context, userID string) error {
 	return err
 }
 
+// RevokeAllUserTokensTx revokes all refresh tokens for a user inside tx, so
+// the revocation commits or rolls back with the change that requires it.
+func (db *DB) RevokeAllUserTokensTx(ctx context.Context, tx pgx.Tx, userID string) error {
+	if _, err := tx.Exec(ctx,
+		"UPDATE refresh_tokens SET revoked = true WHERE user_id = $1 AND NOT revoked", userID); err != nil {
+		return fmt.Errorf("revoke user tokens: %w", err)
+	}
+	return nil
+}
+
 // ActiveRefreshFamily identifies a session for throttling without consuming
 // the cookie. Revoked tokens must still reach the replay detection path.
 func (db *DB) ActiveRefreshFamily(ctx context.Context, tokenHash string) (string, error) {

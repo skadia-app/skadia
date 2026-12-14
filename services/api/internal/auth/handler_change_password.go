@@ -113,24 +113,17 @@ func (h *Handler) ChangePassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Update password.
+	// Update password; this also revokes every refresh token.
 	if err := h.DB.UpdatePassword(r.Context(), userID, hash); err != nil {
 		slog.Error("update password failed", "error", err)
 		httputil.WriteJSONNoCache(w, http.StatusInternalServerError, map[string]string{"error": "internal_error"})
 		return
 	}
 
-	// Clear must_change_password and pending_email flags.
+	// Clear must_change_password; UpdatePassword already dropped a pending
+	// email change.
 	if err := h.DB.ClearMustChangePassword(r.Context(), userID); err != nil {
 		slog.Error("clear must_change_password after password change failed", "error", err)
-	}
-	if err := h.DB.ClearPendingEmail(r.Context(), userID); err != nil {
-		slog.Error("clear pending_email after password change failed", "error", err)
-	}
-
-	// Revoke ALL refresh tokens (force re-login everywhere).
-	if err := h.DB.RevokeAllUserTokens(r.Context(), userID); err != nil {
-		slog.Error("revoke tokens after password change failed", "error", err)
 	}
 
 	slog.Info("auth.password_change", "user_id", userID)
