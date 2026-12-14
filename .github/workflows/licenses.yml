@@ -1,0 +1,93 @@
+name: Licences
+
+# Full licence check of all dependencies, scheduled, because the dependency
+# review only sees what a pull request changes. The dependency data of the
+# default branch is checked against .github/licenses/; the Python packages
+# are read from the built ML image, because the dependency data lists only
+# the direct Python requirements without licences.
+
+on:
+  schedule:
+    - cron: "7 4 * * *"
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/licenses/**
+      - .github/workflows/licenses.yml
+      - scripts/check-licenses.py
+      - scripts/python-licenses.py
+
+permissions:
+  contents: read
+
+concurrency:
+  group: licenses-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  dependency-graph:
+    name: Licences / dependency graph
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    steps:
+      - name: Check out repository
+        # actions/checkout v7.0.1 - pinned by SHA against tag-move attacks.
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - name: Check the licences of the dependency graph
+        # The SBOM is that of the default branch, also on pull requests.
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/dependency-graph/sbom" > "$RUNNER_TEMP/sbom.json"
+          python3 scripts/check-licenses.py --sbom "$RUNNER_TEMP/sbom.json" --summary "$GITHUB_STEP_SUMMARY"
+
+  python:
+    name: Licences / Python
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    steps:
+      - name: Check out repository
+        # actions/checkout v7.0.1 - pinned by SHA against tag-move attacks.
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - name: Build ml image
+        run: docker build --file services/ml/Dockerfile --tag skadia-ml:licenses services/ml
+
+      - name: Check the licences of the installed Python packages
+        run: |
+          set -euo pipefail
+          docker run --rm -i --entrypoint python skadia-ml:licenses - < scripts/python-licenses.py > "$RUNNER_TEMP/python.tsv"
+          {
+            echo "### Python packages in the ML image"
+            echo
+            echo "| Package | Licence | Source |"
+            echo "|---|---|---|"
+            awk -F'\t' '{ printf "| `%s` | %s | %s |\n", $1, $2, $3 }' "$RUNNER_TEMP/python.tsv"
+            echo
+          } >> "$GITHUB_STEP_SUMMARY"
+          python3 scripts/check-licenses.py --packages "$RUNNER_TEMP/python.tsv" --summary "$GITHUB_STEP_SUMMARY"
+
+  report:
+    name: Report a failed scheduled run
+    needs: [dependency-graph, python]
+    if: ${{ failure() && github.event_name == 'schedule' }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - name: Check out repository
+        # actions/checkout v7.0.1 - pinned by SHA against tag-move attacks.
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - name: Report the failure
+        uses: ./.github/actions/report-scheduled-failure
