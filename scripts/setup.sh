@@ -673,22 +673,90 @@ seed_brouter_profiles() {
 # secrets, personal fitness tracks, public-surface privacy slips, and internal
 # workflow wording before they reach the remote. CI runs the generic rules from
 # .github/workflows/pre-commit-guard.yml; per-clone private patterns stay local.
-if git -C "$PROJECT_ROOT" rev-parse --is-inside-work-tree >/dev/null 2>&1 \
-    && [ -x "$PROJECT_ROOT/.githooks/pre-commit" ] \
-    && [ -x "$PROJECT_ROOT/.githooks/public-content-guard" ] \
-    && [ -x "$PROJECT_ROOT/.githooks/commit-msg" ]; then
-    current_hooks_path=$(git -C "$PROJECT_ROOT" config --get core.hooksPath 2>/dev/null || echo "")
-    if [ "$current_hooks_path" = ".githooks" ]; then
-        skipped "git hooks (core.hooksPath=.githooks)"
-    else
-        git -C "$PROJECT_ROOT" config core.hooksPath .githooks
-        ok "git hooks activated (core.hooksPath=.githooks)"
-    fi
-elif ! git -C "$PROJECT_ROOT" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
-    info "Not a git checkout — skipping git hook activation."
-else
-    warn ".githooks/pre-commit, .githooks/public-content-guard, or .githooks/commit-msg not found or not executable — git hooks NOT activated."
-fi
+# A repository where scripts/dev/install-guard.sh installed the guard (it
+# records skadia.guard.installRecord in the repository's own config file)
+# keeps core.hooksPath unset: git runs the guard's hook stubs only then.
+activate_git_hooks() {
+    (
+        unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_OBJECT_DIRECTORY \
+            GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_CONFIG GIT_NAMESPACE GIT_REPLACE_REF_BASE GIT_PREFIX
+        local root=$1 common_dir top current scope installed=0 effective
+        if ! top=$(git -C "$root" rev-parse --show-toplevel 2>/dev/null); then
+            info "Not a git checkout — skipping git hook activation."
+            return 0
+        fi
+        if [[ ! $top -ef $root ]]; then
+            warn "git hooks: run setup from the intended checkout root."
+            return 1
+        fi
+        if [[ ! -x $root/.githooks/pre-commit || ! -x $root/.githooks/public-content-guard || ! -x $root/.githooks/commit-msg ]]; then
+            warn ".githooks/pre-commit, .githooks/public-content-guard, or .githooks/commit-msg not found or not executable — git hooks NOT activated."
+            return 0
+        fi
+        if ! common_dir=$(git -C "$root" rev-parse --path-format=absolute --git-common-dir) ||
+            [[ $common_dir != /* || ! -f $common_dir/config || ! -r $common_dir/config ]]; then
+            warn "git hooks: cannot read common git directory or configuration for $root. Check the checkout and retry."
+            return 1
+        fi
+        # Share the installer's directory lock through the config write.
+        local guard_lock
+        if ! exec {guard_lock}<"$common_dir" || ! flock -n "$guard_lock"; then
+            warn "git hooks: cannot lock $common_dir. Check flock and retry after other hook changes finish."
+            return 1
+        fi
+        # Any value, including an empty one, reserves the installed route.
+        if git config --file "$common_dir/config" --get skadia.guard.installRecord >/dev/null; then
+            installed=1
+        elif [[ $? != 1 ]]; then
+            warn "git hooks: cannot read record skadia.guard.installRecord in $common_dir/config. Check the configuration and retry."
+            return 1
+        fi
+        if current=$(git -C "$root" config --show-scope --get core.hooksPath); then
+            scope=${current%%$'\t'*}
+            current=${current#*$'\t'}
+        elif [[ $? == 1 ]]; then
+            scope=''
+        else
+            warn "git hooks: cannot read path core.hooksPath for $root. Check the configuration and retry."
+            return 1
+        fi
+        if ((installed)); then
+            effective=$(git -C "$root" rev-parse --path-format=absolute --git-path hooks) || effective=''
+            if [[ ! $effective -ef $common_dir/hooks ]]; then
+                warn "git hooks: git runs the hooks in ${effective:-an unknown directory}, so git ignores the hooks scripts/dev/install-guard.sh installed; left as it is."
+            elif [[ -n $scope ]]; then
+                warn "git hooks: strict mode rejects core.hooksPath even when it points at $effective."
+            else
+                skipped "git hooks (installed by scripts/dev/install-guard.sh; core.hooksPath stays unset)"
+                return 0
+            fi
+            warn "Inspect the hook settings with scripts/dev/install-guard.sh --doctor from the checkout root."
+            return 0
+        fi
+        if [[ $scope == worktree || $scope == command ]]; then
+            warn "git hooks: $scope setting core.hooksPath=$current overrides repository settings. Check that setting and retry."
+            return 0
+        fi
+        unset GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT
+        if [[ $current != .githooks ]]; then
+            git config --file "$common_dir/config" core.hooksPath .githooks || {
+                warn "git hooks: cannot write $common_dir/config. Check permissions and retry."
+                return 1
+            }
+        fi
+        if ! effective=$(git -C "$root" rev-parse --path-format=absolute --git-path hooks) ||
+            [[ ! $effective -ef $root/.githooks ]]; then
+            warn "git hooks: cannot verify activation in $root/.githooks. Check core.hooksPath and retry."
+            return 1
+        fi
+        if [[ $current == .githooks ]]; then
+            skipped "git hooks (core.hooksPath=.githooks)"
+        else
+            ok "git hooks activated (core.hooksPath=.githooks)"
+        fi
+    )
+}
+activate_git_hooks "$PROJECT_ROOT"
 
 # ─── Step 2: Data Directories ─────────────────────────────────────────────────
 
