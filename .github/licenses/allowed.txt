@@ -23,6 +23,9 @@ BSD-3-Clause
 BSL-1.0
 CC-BY-4.0
 CC0-1.0
+# GPL-3.0: the deprecated SPDX identifier of GPL-3.0-only, still used by
+# the dependency graph for some modules.
+GPL-3.0
 GPL-3.0-only
 GPL-3.0-or-later
 HPND
