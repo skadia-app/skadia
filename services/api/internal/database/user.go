@@ -596,10 +596,20 @@ func (db *DB) SetEmailVerified(ctx context.Context, userID string) error {
 	return nil
 }
 
-// UpdatePassword sets a new password hash for the user.
+// UpdatePassword sets a new password hash for the user. In the same
+// statement it revokes the user's existing refresh tokens and drops a
+// pending email change with its tokens, so the change and its clean-up
+// commit together or not at all.
 func (db *DB) UpdatePassword(ctx context.Context, userID, passwordHash string) error {
 	_, err := db.Pool.Exec(ctx,
-		`UPDATE users SET password_hash = $2, password_changed_at = NOW(), updated_at = NOW() WHERE id = $1`,
+		`WITH revoked AS (
+			UPDATE refresh_tokens SET revoked = true WHERE user_id = $1 AND NOT revoked
+		), email_change_tokens AS (
+			DELETE FROM email_tokens WHERE user_id = $1 AND type = 'email_change'
+		)
+		UPDATE users SET password_hash = $2, password_changed_at = NOW(), updated_at = NOW(),
+			pending_email = NULL
+		WHERE id = $1`,
 		userID, passwordHash,
 	)
 	if err != nil {
@@ -647,11 +657,60 @@ func (db *DB) ClearMustChangePassword(ctx context.Context, userID string) error 
 	return err
 }
 
-// ClearPendingEmail removes a pending email change request.
-func (db *DB) ClearPendingEmail(ctx context.Context, userID string) error {
-	_, err := db.Pool.Exec(ctx,
-		`UPDATE users SET pending_email = NULL WHERE id = $1`, userID)
-	return err
+// ErrEmailChangeConflict reports that the pending address of an email change
+// is now used by another account.
+var ErrEmailChangeConflict = errors.New("pending email is used by another account")
+
+// ConfirmEmailChange consumes an email_change token, applies the user's
+// pending email and revokes the user's refresh tokens in one statement. The
+// token stays valid when the statement fails, so the link can be retried.
+//
+// It returns pgx.ErrNoRows for an unknown or expired token, and changed =
+// false when the token was valid but no pending email was left to apply.
+func (db *DB) ConfirmEmailChange(ctx context.Context, tokenHash string) (userID uuid.UUID, oldEmail, newEmail string, changed bool, err error) {
+	var oldPtr, newPtr *string
+	err = db.Pool.QueryRow(ctx,
+		`WITH consumed AS (
+			DELETE FROM email_tokens
+			WHERE token_hash = $1 AND type = 'email_change' AND expires_at > NOW()
+			RETURNING user_id
+		 ),
+		 old AS (SELECT u.id, u.email FROM users u WHERE u.id IN (SELECT user_id FROM consumed)),
+		 changed AS (
+			UPDATE users SET email = pending_email, pending_email = NULL, email_verified = true
+			WHERE id IN (SELECT user_id FROM consumed) AND pending_email IS NOT NULL
+			RETURNING id, email
+		 ),
+		 -- Revoke the sessions in the same statement as the change.
+		 revoked AS (
+			UPDATE refresh_tokens SET revoked = true
+			WHERE user_id IN (SELECT id FROM changed) AND NOT revoked
+		 )
+		 SELECT c.user_id, o.email, ch.email
+		 FROM consumed c
+		 LEFT JOIN old o ON o.id = c.user_id
+		 LEFT JOIN changed ch ON ch.id = c.user_id`,
+		tokenHash).Scan(&userID, &oldPtr, &newPtr)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return uuid.Nil, "", "", false, pgx.ErrNoRows
+	}
+	if isUniqueViolation(err, "") {
+		return uuid.Nil, "", "", false, ErrEmailChangeConflict
+	}
+	if err != nil {
+		return uuid.Nil, "", "", false, fmt.Errorf("confirm email change: %w", err)
+	}
+
+	// Best-effort cleanup of expired tokens.
+	_, _ = db.Pool.Exec(ctx, `DELETE FROM email_tokens WHERE expires_at < NOW()`)
+
+	if newPtr == nil {
+		return userID, "", "", false, nil
+	}
+	if oldPtr != nil {
+		oldEmail = *oldPtr
+	}
+	return userID, oldEmail, *newPtr, true, nil
 }
 
 // CreateUserWithoutPassword creates a new user without a password (for admin invite flow).

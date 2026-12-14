@@ -2,6 +2,7 @@ package auth
 
 import (
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
 	"net/mail"
@@ -10,7 +11,9 @@ import (
 
 	"github.com/alexedwards/argon2id"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
+	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/middleware"
 )
@@ -109,33 +112,26 @@ func (h *Handler) ConfirmEmailChange(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Validate + consume token (single-use, atomic).
-	userID, err := h.DB.ConsumeEmailToken(r.Context(), HashToken(req.Token), "email_change")
-	if err != nil {
+	// Consume the token, apply the change and revoke the sessions in one
+	// statement (single-use, atomic).
+	userID, oldEmail, newEmail, changed, err := h.DB.ConfirmEmailChange(r.Context(), HashToken(req.Token))
+	if errors.Is(err, pgx.ErrNoRows) {
 		httputil.WriteJSONNoCache(w, http.StatusBadRequest, map[string]string{"error": "invalid_or_expired_token"})
 		return
 	}
-
-	var oldEmail, newEmail string
-	err = h.DB.Pool.QueryRow(r.Context(),
-		`WITH old AS (SELECT email FROM users WHERE id = $1)
-		 UPDATE users SET email = pending_email, pending_email = NULL, email_verified = true
-		 WHERE id = $1 AND pending_email IS NOT NULL
-		 RETURNING (SELECT email FROM old) AS old_email, email AS new_email`,
-		userID).Scan(&oldEmail, &newEmail)
+	if errors.Is(err, database.ErrEmailChangeConflict) || (err == nil && !changed) {
+		httputil.WriteJSONNoCache(w, http.StatusOK, map[string]string{"error": "email_change_expired"})
+		return
+	}
 	if err != nil {
 		slog.Error("confirm-email-change: update email failed", "user_id", userID, "error", err)
-		httputil.WriteJSONNoCache(w, http.StatusOK, map[string]string{"error": "email_change_expired"})
+		httputil.WriteJSONNoCache(w, http.StatusInternalServerError, map[string]string{"error": "internal_error"})
 		return
 	}
 
 	go h.DB.LogAuthEvent(h.shutdownCtx, userID.String(), "email_changed",
 		middleware.ClientIP(r), r.UserAgent(),
 		map[string]string{"old_email": oldEmail, "new_email": newEmail})
-
-	if err := h.DB.RevokeAllUserTokens(r.Context(), userID.String()); err != nil {
-		slog.Error("revoke user tokens failed", "error", err, "user_id", userID.String())
-	}
 
 	httputil.WriteJSONNoCache(w, http.StatusOK, map[string]string{"status": "email_changed"})
 }

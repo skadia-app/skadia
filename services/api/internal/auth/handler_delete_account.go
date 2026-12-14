@@ -99,10 +99,15 @@ func (h *Handler) DeleteAccount(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Revoke all active API keys inside the same transaction so a later restore
-	// cannot resurrect dormant credentials.
+	// Revoke all active API keys and sessions inside the same transaction so a
+	// later restore cannot resurrect dormant credentials.
 	if _, err := h.DB.RevokeAllUserAPIKeysTx(r.Context(), tx, userID, userID); err != nil {
 		slog.Error("delete account: revoke api keys failed", "error", err)
+		httputil.WriteJSONNoCache(w, http.StatusInternalServerError, map[string]string{"error": "internal_error"})
+		return
+	}
+	if err := h.DB.RevokeAllUserTokensTx(r.Context(), tx, userID); err != nil {
+		slog.Error("delete account: revoke tokens failed", "error", err)
 		httputil.WriteJSONNoCache(w, http.StatusInternalServerError, map[string]string{"error": "internal_error"})
 		return
 	}
@@ -111,11 +116,6 @@ func (h *Handler) DeleteAccount(w http.ResponseWriter, r *http.Request) {
 		slog.Error("delete account: commit failed", "error", err)
 		httputil.WriteJSONNoCache(w, http.StatusInternalServerError, map[string]string{"error": "internal_error"})
 		return
-	}
-
-	// Revoke all sessions to force immediate logout everywhere.
-	if err := h.DB.RevokeAllUserTokens(r.Context(), userID); err != nil {
-		slog.Warn("delete account: revoke tokens failed", "error", err)
 	}
 
 	// Send cancellation email with a 30-day cancel link.
