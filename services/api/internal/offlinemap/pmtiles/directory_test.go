@@ -47,7 +47,7 @@ func TestDirectoryUnsupportedCompression(t *testing.T) {
 	if !errors.Is(err, ErrUnsupportedCompression) {
 		t.Fatalf("deserialize: %v", err)
 	}
-	_, err = SerializeMetadata(map[string]interface{}{}, Brotli)
+	_, err = SerializeMetadata(map[string]any{}, Brotli)
 	if !errors.Is(err, ErrUnsupportedCompression) {
 		t.Fatalf("metadata: %v", err)
 	}
@@ -58,7 +58,7 @@ func TestDirectoryCorrupt(t *testing.T) {
 	noError(t, err)
 
 	t.Run("every truncation is an error or a clean prefix", func(t *testing.T) {
-		for n := 0; n < len(good); n++ {
+		for n := range good {
 			// must not panic; a cut directory must not decode as complete
 			if _, err := DeserializeEntries(good[:n], NoCompression); err == nil {
 				t.Fatalf("truncated to %d of %d bytes decoded without error", n, len(good))
@@ -207,7 +207,7 @@ func TestBuildDirectories(t *testing.T) {
 	r := rand.New(rand.NewSource(3857))
 	entries = nil
 	var offset uint64
-	for i := uint64(0); i < 1000; i++ {
+	for i := range uint64(1000) {
 		size := r.Intn(1000000)
 		entries = append(entries, EntryV3{i, offset, uint32(size), 1})
 		offset += uint64(size)
@@ -312,7 +312,7 @@ func TestTileTypeAndCompressionNames(t *testing.T) {
 }
 
 func TestMetadataRoundtrip(t *testing.T) {
-	data := map[string]interface{}{"foo": "bar"}
+	data := map[string]any{"foo": "bar"}
 	for _, c := range []Compression{NoCompression, Gzip} {
 		b, err := SerializeMetadata(data, c)
 		noError(t, err)
@@ -331,7 +331,7 @@ func TestArchiveRoundtrip(t *testing.T) {
 			}
 		}
 	}
-	meta := map[string]interface{}{"schema_version": "4.15.2"}
+	meta := map[string]any{"schema_version": "4.15.2"}
 	header := HeaderV3{TileType: Mvt, TileCompression: Gzip, MinLonE7: -1800000000, MaxLonE7: 1800000000}
 
 	for _, tc := range []struct {
@@ -379,7 +379,7 @@ func TestArchiveRoundtrip(t *testing.T) {
 
 func TestIterateEntriesErrors(t *testing.T) {
 	tiles := map[Zxy][]byte{{1, 0, 0}: {1}, {1, 1, 0}: {2}, {1, 0, 1}: {3}, {1, 1, 1}: {4}}
-	archive := fakeArchive(t, HeaderV3{TileType: Mvt}, map[string]interface{}{}, tiles, 2, Gzip)
+	archive := fakeArchive(t, HeaderV3{TileType: Mvt}, map[string]any{}, tiles, 2, Gzip)
 	h, err := DeserializeHeader(archive)
 	noError(t, err)
 

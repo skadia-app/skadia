@@ -65,8 +65,7 @@ func seedCleanupRows(t *testing.T, tx pgx.Tx, rows ...Artifact) {
 }
 
 func cleanupCode(err error) string {
-	var ce *CleanupError
-	if errors.As(err, &ce) {
+	if ce, ok := errors.AsType[*CleanupError](err); ok {
 		return ce.Code + ":" + ce.Cell
 	}
 	if err != nil {

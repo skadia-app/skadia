@@ -185,10 +185,10 @@ func TestKomischesProfilRoute_NoSpike(t *testing.T) {
 	// overshoots between two distant sample points.
 	// -------------------------------------------------------------------------
 	spike := []routing.ElevationPoint{
-		{DistM: 0, EleM: routing.PtrEle(600)},
-		{DistM: 10, EleM: routing.PtrEle(600)},  // 10m horizontal, flat
-		{DistM: 11, EleM: routing.PtrEle(650)},  // 1m step, 50m ele rise — maximum allowed edge
-		{DistM: 200, EleM: routing.PtrEle(650)}, // long flat section after
+		{DistM: 0, EleM: new(float64(600))},
+		{DistM: 10, EleM: new(float64(600))},  // 10m horizontal, flat
+		{DistM: 11, EleM: new(float64(650))},  // 1m step, 50m ele rise — maximum allowed edge
+		{DistM: 200, EleM: new(float64(650))}, // long flat section after
 	}
 
 	// Verify interpolation does not overshoot between samples.
@@ -234,9 +234,9 @@ func TestKomischesProfilRoute_NoSpike(t *testing.T) {
 
 	// Profile derived from actual DEM: gentle 4m rise over ~400m.
 	profile := []routing.ElevationPoint{
-		{DistM: 0, EleM: routing.PtrEle(600)},
-		{DistM: 200, EleM: routing.PtrEle(602)},
-		{DistM: 400, EleM: routing.PtrEle(604)},
+		{DistM: 0, EleM: new(float64(600))},
+		{DistM: 200, EleM: new(float64(602))},
+		{DistM: 400, EleM: new(float64(604))},
 	}
 
 	// Manually apply InterpolateProfileEleAt (mirrors applyProfileToCoords logic).

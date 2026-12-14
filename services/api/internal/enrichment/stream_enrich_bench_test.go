@@ -102,7 +102,7 @@ func BenchmarkRunStreamEnrichment50k(b *testing.B) {
 		}
 		el := float64(n)
 		r := valuecheck.Check(valuecheck.CheckInput{
-			Input:    valuecheck.Input{Points: pts, Start: pts[0].Time, End: pts[len(pts)-1].Time},
+			Points: pts, Start: pts[0].Time, End: pts[len(pts)-1].Time,
 			ElapsedS: &el,
 		})
 		var gain, mt float64

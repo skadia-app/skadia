@@ -6,12 +6,9 @@ package enrichment
 // insertStage3SegmentEffortsBatched hardcodes confidence='high' in the UNNEST
 // batch INSERT. insertAuditCandidateTx uses ride.Confidence from the caller.
 // The two paths are parity-compatible because readStage3WindowRow always sets
-// auditRide.Confidence = "high" — so the only caller that feeds the single-row
-// helper from a Stage-3 context (insertStage3SegmentEffortTx) also produces
-// "high".
+// auditRide.Confidence = "high".
 //
-// This test exercises the legacy single-row path (insertStage3SegmentEffortTx)
-// and the readStage3WindowRow helper indirectly through the full enrichment
+// This test exercises the readStage3WindowRow helper indirectly through the full enrichment
 // pipeline on a minimal fixture. Because the test environment has no OSM data,
 // Stage 3 does not run — this test acts as a canary that the parity contract
 // holds for the accessible code path and the comment remains accurate.

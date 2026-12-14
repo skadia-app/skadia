@@ -2,9 +2,6 @@ package enrichment
 
 import "testing"
 
-//go:fix inline
-func ptr[T any](v T) *T { return new(v) }
-
 // makePoint is a convenience helper that creates a matchedPoint already
 // carrying pre-computed SurfaceClass and HighwayClass values (as the SQL
 // enrichment loop would set them before calling modeFilter).

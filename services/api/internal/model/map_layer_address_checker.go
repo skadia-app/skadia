@@ -68,8 +68,7 @@ func dnsUnavailable(err error) bool {
 	if !errors.Is(err, ErrHostResolutionFailed) {
 		return false
 	}
-	var dnsErr *net.DNSError
-	if errors.As(err, &dnsErr) {
+	if dnsErr, ok := errors.AsType[*net.DNSError](err); ok {
 		return dnsErr.IsTimeout || (dnsErr.IsTemporary && !dnsErr.IsNotFound)
 	}
 	return errors.Is(err, context.DeadlineExceeded)

@@ -45,7 +45,8 @@ func RelevantEntries(bitmap *roaring64.Bitmap, maxzoom uint8, dir []EntryV3) ([]
 	leaves := make([]EntryV3, 0)
 	tiles := make([]EntryV3, 0)
 	for idx, entry := range dir {
-		if entry.RunLength == 0 {
+		switch entry.RunLength {
+		case 0:
 			// a leaf covers the ids up to the next entry; the last one is
 			// bounded by the end of the archive's highest zoom
 			end := lastTile
@@ -55,11 +56,11 @@ func RelevantEntries(bitmap *roaring64.Bitmap, maxzoom uint8, dir []EntryV3) ([]
 			if intersectsRange(bitmap, entry.TileID, end) {
 				leaves = append(leaves, entry)
 			}
-		} else if entry.RunLength == 1 {
+		case 1:
 			if bitmap.Contains(entry.TileID) {
 				tiles = append(tiles, entry)
 			}
-		} else {
+		default:
 			// runlength > 1: emit the maximal consecutive stretches of the
 			// run that the bitmap holds, walking only the bitmap's members.
 			end := entry.TileID + uint64(entry.RunLength)

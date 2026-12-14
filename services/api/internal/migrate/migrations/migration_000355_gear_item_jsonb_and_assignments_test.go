@@ -260,7 +260,6 @@ func TestMigration_GearItemJSONBAndAssignments_Up(t *testing.T) {
 			"gear_component_swap_events",
 			"gear_idempotency_keys",
 		} {
-			tbl := tbl
 			t.Run(tbl, func(t *testing.T) {
 				if !hasTable000355(t, ctx, pool, tbl) {
 					t.Fatalf("table %q does not exist", tbl)

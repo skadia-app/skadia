@@ -114,7 +114,7 @@ func buildEdgeProfFromRaw(elevsDm []int32, segDistsCm []uint16) []ElevationPoint
 		if e == dem.NoData {
 			prof[i].EleM = nil
 		} else {
-			prof[i].EleM = PtrEle(float64(e) / 10.0)
+			prof[i].EleM = new(float64(e) / 10.0)
 		}
 	}
 	return prof

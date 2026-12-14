@@ -252,7 +252,7 @@ func (r *fixtureToolRuntime) Execute(ctx context.Context, req agent.ToolRuntimeR
 				if err := sink.Send(event); err != nil {
 					return agent.ToolRuntimeResult{}, err
 				}
-				return agent.ToolRuntimeResult{ResultStatus: agent.ResultStatus{Outcome: agent.OutcomeDeclined, ReasonCode: "declined"}, Summary: "USER_DECLINED: declined"}, nil
+				return agent.ToolRuntimeResult{Outcome: agent.OutcomeDeclined, ReasonCode: "declined", Summary: "USER_DECLINED: declined"}, nil
 			}
 			event.Type = agent.EventToolConfirmed
 			if err := sink.Send(event); err != nil {
@@ -274,7 +274,7 @@ func (r *fixtureToolRuntime) Execute(ctx context.Context, req agent.ToolRuntimeR
 		result = r.resultFor(tool)
 	}
 	record.Outcome = "succeeded"
-	return agent.ToolRuntimeResult{ResultStatus: agent.ResultStatus{Outcome: agent.OutcomeSucceeded, PreviewOnly: tool.AuditMode == tools.AuditPreview}, Result: result, Summary: string(result)}, nil
+	return agent.ToolRuntimeResult{Outcome: agent.OutcomeSucceeded, PreviewOnly: tool.AuditMode == tools.AuditPreview, Result: result, Summary: string(result)}, nil
 }
 
 func (r *fixtureToolRuntime) resultFor(tool *tools.Tool) json.RawMessage {
@@ -368,9 +368,7 @@ func (m *scriptedModel) stream(_ context.Context, _ agent.LLMConfig, params llmw
 		if len(missing) == 0 {
 			m.next++
 			calls := make([]scriptedCall, 0, len(step))
-			for _, call := range step {
-				calls = append(calls, call)
-			}
+			calls = append(calls, step...)
 			return m.emitCalls(calls)
 		}
 		// Like a model that reads the tool directory: load everything the

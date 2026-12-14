@@ -18,14 +18,20 @@ func offlineArea(id string, detail *int, fs ...Feature) NewArea {
 	return n
 }
 
-// wantAreaCode fails unless err is an *AreaError with code.
-func wantAreaCode(t *testing.T, what string, err error, code string) *AreaError {
+// wantAreaError fails unless err is an *AreaError with code and returns it.
+func wantAreaError(t *testing.T, what string, err error, code string) *AreaError {
 	t.Helper()
 	ae, ok := errors.AsType[*AreaError](err)
 	if !ok || ae.Code != code {
 		t.Fatalf("%s = %v, want %s", what, err, code)
 	}
 	return ae
+}
+
+// wantAreaCode fails the test unless err is an AreaError with the given code.
+func wantAreaCode(t *testing.T, what string, err error, code string) {
+	t.Helper()
+	_ = wantAreaError(t, what, err, code)
 }
 
 // resetOfflineState makes the transaction see no managed overview and no
@@ -93,7 +99,7 @@ func TestOfflineArea_CreateDetailAndMapOnly(t *testing.T) {
 	}
 
 	for _, d := range []int{6, 16, 0} {
-		ae := wantAreaCode(t, "detail", func() error {
+		ae := wantAreaError(t, "detail", func() error {
 			_, err := CreateArea(ctx, tx, offlineArea("st-om-bad", new(d)), ActionOptions{})
 			return err
 		}(), CodeOfflineDetailInvalid)
@@ -220,7 +226,7 @@ func TestOfflineArea_GateAndLegacyConfirmation(t *testing.T) {
 	for _, reason := range []string{OfflineNoWorker, OfflineStoreUnwritable} {
 		_, err := CreateArea(ctx, tx, offlineArea("st-om-gate", nil),
 			ActionOptions{Offline: &OfflineGate{Unavailable: reason}})
-		if ae := wantAreaCode(t, "create "+reason, err, CodeOfflineUnavailable); ae.Params["reason"] != reason {
+		if ae := wantAreaError(t, "create "+reason, err, CodeOfflineUnavailable); ae.Params["reason"] != reason {
 			t.Fatalf("reason = %v, want %s", ae.Params["reason"], reason)
 		}
 	}

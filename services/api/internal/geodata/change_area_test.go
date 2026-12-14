@@ -48,8 +48,7 @@ func TestParseChangeAreaParams(t *testing.T) {
 		return ""
 	}
 	featureCode := func(err error) string {
-		var fe *FeatureError
-		if errors.As(err, &fe) {
+		if fe, ok := errors.AsType[*FeatureError](err); ok {
 			return fe.Code
 		}
 		return ""

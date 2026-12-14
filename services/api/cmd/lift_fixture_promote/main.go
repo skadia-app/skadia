@@ -322,7 +322,7 @@ func sourceFingerprint(inputPath string) string {
 	h := sha256.New()
 	h.Write([]byte(seed))
 	h.Write([]byte(filepath.Clean(inputPath)))
-	h.Write([]byte(fmt.Sprintf("%d", info.ModTime().UnixNano())))
+	fmt.Fprintf(h, "%d", info.ModTime().UnixNano())
 	sum := h.Sum(nil)
 	return hex.EncodeToString(sum)
 }

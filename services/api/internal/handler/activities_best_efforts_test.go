@@ -19,7 +19,7 @@ func TestBestEffortGroupingInputChanged(t *testing.T) {
 		{
 			name:     "sport type changed",
 			existing: model.Activity{SportType: "running"},
-			update:   model.ActivityUpdate{SportType: stringPtrForBestEffortTest("cycling")},
+			update:   model.ActivityUpdate{SportType: new("cycling")},
 			want:     true,
 		},
 		{
@@ -31,25 +31,25 @@ func TestBestEffortGroupingInputChanged(t *testing.T) {
 		{
 			name:     "indoor changed",
 			existing: model.Activity{SportType: "cycling", IsIndoor: false},
-			update:   model.ActivityUpdate{IsIndoor: boolPtr(true)},
+			update:   model.ActivityUpdate{IsIndoor: new(true)},
 			want:     true,
 		},
 		{
 			name:     "virtual changed",
 			existing: model.Activity{SportType: "running", IsVirtual: false},
-			update:   model.ActivityUpdate{IsVirtual: boolPtr(true)},
+			update:   model.ActivityUpdate{IsVirtual: new(true)},
 			want:     true,
 		},
 		{
 			name:     "electric changed",
 			existing: model.Activity{SportType: "cycling", IsElectric: false},
-			update:   model.ActivityUpdate{IsElectric: boolPtr(true)},
+			update:   model.ActivityUpdate{IsElectric: new(true)},
 			want:     true,
 		},
 		{
 			name:     "exclude from stats changed",
 			existing: model.Activity{SportType: "running", ExcludeFromStats: false},
-			update:   model.ActivityUpdate{ExcludeFromStats: boolPtr(true)},
+			update:   model.ActivityUpdate{ExcludeFromStats: new(true)},
 			want:     true,
 		},
 		{
@@ -62,11 +62,11 @@ func TestBestEffortGroupingInputChanged(t *testing.T) {
 			name:     "same grouping values",
 			existing: model.Activity{SportType: "running", SubType: &trail, IsIndoor: true, IsVirtual: false, IsElectric: false},
 			update: model.ActivityUpdate{
-				SportType:  stringPtrForBestEffortTest("running"),
+				SportType:  new("running"),
 				SubType:    &trail,
-				IsIndoor:   boolPtr(true),
-				IsVirtual:  boolPtr(false),
-				IsElectric: boolPtr(false),
+				IsIndoor:   new(true),
+				IsVirtual:  new(false),
+				IsElectric: new(false),
 			},
 			want: false,
 		},
@@ -78,8 +78,4 @@ func TestBestEffortGroupingInputChanged(t *testing.T) {
 			}
 		})
 	}
-}
-
-func stringPtrForBestEffortTest(v string) *string {
-	return &v
 }

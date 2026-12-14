@@ -129,7 +129,7 @@ func ComputeDistanceBestEffort[T model.BestEffortPoint](stream []T, cat Category
 		return nil
 	}
 
-	var bestElapsed int = math.MaxInt32
+	var bestElapsed = math.MaxInt32
 	var bestStart, bestEnd int
 
 	left := 0
@@ -202,7 +202,7 @@ func ComputeElevationBestEffort[T model.BestEffortPoint](stream []T, cat Categor
 		cumGain[i] = cumGain[i-1] + delta
 	}
 
-	var bestElapsed int = math.MaxInt32
+	var bestElapsed = math.MaxInt32
 	var bestStart, bestEnd int
 
 	left := 0

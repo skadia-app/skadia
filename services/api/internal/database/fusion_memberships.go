@@ -42,7 +42,7 @@ func InsertFusionMemberships(ctx context.Context, tx pgx.Tx, memberships []Fusio
 	}
 	br := tx.SendBatch(ctx, batch)
 	defer br.Close()
-	for i := 0; i < len(memberships); i++ {
+	for i := range memberships {
 		if _, err := br.Exec(); err != nil {
 			return fmt.Errorf("insert membership %d: %w", i, err)
 		}

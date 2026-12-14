@@ -184,15 +184,6 @@ func gearCreateFromGarminDTO(dto garminGearDTO, defaultSports map[string]garminG
 	}
 }
 
-func garminDefaultSportsForDTO(dto garminGearDTO, defaults map[string]garminGearDefaults) []string {
-	for _, key := range garminGearDefaultKeys(dto.GearPk, dto.UUID) {
-		if defaultSet, ok := defaults[key]; ok {
-			return append([]string(nil), defaultSet.Sports...)
-		}
-	}
-	return nil
-}
-
 func garminDefaultPredicatesForDTO(dto garminGearDTO, defaults map[string]garminGearDefaults) []gear.GearDefaultPredicate {
 	for _, key := range garminGearDefaultKeys(dto.GearPk, dto.UUID) {
 		if defaultSet, ok := defaults[key]; ok {

@@ -29,7 +29,9 @@ func GenerateThumbnailFFmpeg(inputBytes []byte, ext string, maxSize int, offsetS
 		tmp.Close()
 		return nil, fmt.Errorf("ffmpeg temp write: %w", err)
 	}
-	tmp.Close()
+	if err := tmp.Close(); err != nil {
+		return nil, fmt.Errorf("ffmpeg temp close: %w", err)
+	}
 
 	scaleFilter := fmt.Sprintf(
 		"scale=%s:%s:force_original_aspect_ratio=decrease",

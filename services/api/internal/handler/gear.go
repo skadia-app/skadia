@@ -16,7 +16,6 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -28,7 +27,6 @@ import (
 	_ "golang.org/x/image/webp"
 
 	pdfcpuapi "github.com/pdfcpu/pdfcpu/pkg/api"
-	pdfcpumodel "github.com/pdfcpu/pdfcpu/pkg/pdfcpu/model"
 
 	"github.com/skadia-app/skadia/services/api/internal/capabilities"
 	"github.com/skadia-app/skadia/services/api/internal/database"
@@ -340,15 +338,6 @@ func (h *Handler) UpdateGear(w http.ResponseWriter, r *http.Request) {
 	}
 
 	httputil.WriteJSON(w, http.StatusOK, gear)
-}
-
-func normalizeGearDefaultPredicatesForRequest(w http.ResponseWriter, r *http.Request, values []gearpkg.GearDefaultPredicate) ([]gearpkg.GearDefaultPredicate, bool) {
-	predicates, err := gearpkg.NormalizeGearDefaultPredicates(values)
-	if err != nil {
-		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", err.Error(), r.URL.Path)
-		return nil, false
-	}
-	return predicates, true
 }
 
 func normalizeGearApplicablePredicatesForRequest(w http.ResponseWriter, r *http.Request, values []gearpkg.GearDefaultPredicate) ([]gearpkg.GearDefaultPredicate, bool) {
@@ -1609,42 +1598,6 @@ func (h *Handler) UploadGearDocument(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// generatePDFThumbnail rendert die erste Seite eines PDFs als JPEG.
-func generatePDFThumbnail(pdfData []byte, maxWidth int) ([]byte, error) {
-	tmpPDF, err := os.CreateTemp("", "skadia-pdf-*.pdf")
-	if err != nil {
-		return nil, err
-	}
-	defer os.Remove(tmpPDF.Name())
-	if _, err := tmpPDF.Write(pdfData); err != nil {
-		tmpPDF.Close()
-		return nil, err
-	}
-	tmpPDF.Close()
-
-	tmpOut, err := os.CreateTemp("", "skadia-thumb-*")
-	if err != nil {
-		return nil, err
-	}
-	tmpOutBase := strings.TrimSuffix(tmpOut.Name(), filepath.Ext(tmpOut.Name()))
-	tmpOut.Close()
-	os.Remove(tmpOut.Name())
-
-	cmd := exec.Command("pdftoppm",
-		"-f", "1", "-l", "1",
-		"-jpeg",
-		"-scale-to", fmt.Sprintf("%d", maxWidth),
-		tmpPDF.Name(), tmpOutBase,
-	)
-	if out, err := cmd.CombinedOutput(); err != nil {
-		return nil, fmt.Errorf("pdftoppm: %w: %s", err, out)
-	}
-
-	outPath := tmpOutBase + "-1.jpg"
-	defer os.Remove(outPath)
-	return os.ReadFile(outPath)
-}
-
 const pdfTextExtractTimeout = 30 * time.Second
 
 // extractPDFText uses pdfcpu to extract content streams from PDF data.
@@ -1676,12 +1629,18 @@ func extractPDFText(ctx context.Context, pdfData []byte) string {
 		tmpFile.Close()
 		return ""
 	}
-	tmpFile.Close()
+	if err := tmpFile.Close(); err != nil {
+		slog.Warn("pdfcpu: failed to close temp file", "error", err)
+		return ""
+	}
 
 	// The API container runs with HOME=/nonexistent. pdfcpu exits the process
 	// if it cannot initialize its config dir, so use the built-in defaults.
-	pdfcpuapi.DisableConfigDir()
-	conf := pdfcpumodel.NewDefaultConfiguration()
+	conf, err := pdfcpuapi.LoadConfiguration(pdfcpuapi.ConfigurationOptions{Mode: pdfcpuapi.ConfigurationModeStateless})
+	if err != nil {
+		slog.Warn("pdfcpu: failed to load configuration", "error", err)
+		return ""
+	}
 	outDir, err := os.MkdirTemp("", "pdfcpu-out-*")
 	if err != nil {
 		return ""

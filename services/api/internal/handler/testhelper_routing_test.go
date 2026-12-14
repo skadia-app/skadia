@@ -133,8 +133,8 @@ func newTestRoutingHandlerOpts(t *testing.T, withCoverage, withOutdoorTags bool)
 	nodeLon := make([]int32, nNodes)
 	nodeEle := make([]int32, nNodes) // decimetres
 
-	for r := 0; r < gridRows; r++ {
-		for c := 0; c < gridCols; c++ {
+	for r := range gridRows {
+		for c := range gridCols {
 			idx := nodeIdx(r, c)
 			lat := topLat - float64(r)*latStep
 			lon := leftLon + float64(c)*lonStep
@@ -182,23 +182,23 @@ func newTestRoutingHandlerOpts(t *testing.T, withCoverage, withOutdoorTags bool)
 	}
 
 	// Horizontal edges (same row, adjacent cols).
-	for r := 0; r < gridRows; r++ {
-		for c := 0; c < gridCols-1; c++ {
+	for r := range gridRows {
+		for c := range gridCols - 1 {
 			addBidir(r, c, r, c+1, distHorizCm)
 		}
 	}
 
 	// Vertical edges (same col, adjacent rows).
-	for c := 0; c < gridCols; c++ {
-		for r := 0; r < gridRows-1; r++ {
+	for c := range gridCols {
+		for r := range gridRows - 1 {
 			addBidir(r, c, r+1, c, distVertCm)
 		}
 	}
 
 	// Diagonal edges (every other cell) — create disjoint round-trip paths
 	// so that MergeLegs can find non-trivial loops.
-	for r := 0; r < gridRows-1; r++ {
-		for c := 0; c < gridCols-1; c++ {
+	for r := range gridRows - 1 {
+		for c := range gridCols - 1 {
 			if (r+c)%2 == 0 {
 				addBidir(r, c, r+1, c+1, distDiagCm)
 			}
@@ -215,7 +215,7 @@ func newTestRoutingHandlerOpts(t *testing.T, withCoverage, withOutdoorTags bool)
 	}
 
 	offsets := make([]uint32, nNodes+1)
-	for i := 0; i < nNodes; i++ {
+	for i := range nNodes {
 		offsets[i+1] = offsets[i] + degree[i]
 	}
 

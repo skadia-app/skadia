@@ -19,26 +19,26 @@ func TestDefaultPredicates(t *testing.T) {
 	}{
 		{
 			profile: "mtb",
-			want:    []sport.Predicate{{Sport: "cycling", SubType: strPtr("mountain")}},
+			want:    []sport.Predicate{{Sport: "cycling", SubType: new("mountain")}},
 		},
 		{
 			profile: "gravel",
-			want:    []sport.Predicate{{Sport: "cycling", SubType: strPtr("gravel_cycling")}},
+			want:    []sport.Predicate{{Sport: "cycling", SubType: new("gravel_cycling")}},
 		},
 		{
 			profile: "road",
 			want: []sport.Predicate{
 				{Sport: "cycling", SubType: &empty},
-				{Sport: "cycling", SubType: strPtr("road")},
-				{Sport: "cycling", SubType: strPtr("gravel_cycling")},
+				{Sport: "cycling", SubType: new("road")},
+				{Sport: "cycling", SubType: new("gravel_cycling")},
 			},
 		},
 		{
 			profile: "trekking",
 			want: []sport.Predicate{
 				{Sport: "cycling", SubType: &empty},
-				{Sport: "cycling", SubType: strPtr("road")},
-				{Sport: "cycling", SubType: strPtr("mixed_surface")},
+				{Sport: "cycling", SubType: new("road")},
+				{Sport: "cycling", SubType: new("mixed_surface")},
 			},
 		},
 	}
@@ -64,7 +64,7 @@ func TestLoadProfilesFromDirFillsAndValidatesPredicates(t *testing.T) {
 	}
 
 	mtb := profiles["mtb"]
-	if !reflect.DeepEqual(mtb.Predicates, []sport.Predicate{{Sport: "cycling", SubType: strPtr("mountain")}}) {
+	if !reflect.DeepEqual(mtb.Predicates, []sport.Predicate{{Sport: "cycling", SubType: new("mountain")}}) {
 		t.Fatalf("mtb predicates = %#v", mtb.Predicates)
 	}
 	if !reflect.DeepEqual(mtb.SportTypes, []string{"cycling"}) {
@@ -100,14 +100,10 @@ func TestBuiltinProfileFilesDoNotStoreGenericSubtypeSentinel(t *testing.T) {
 	}
 }
 
-func strPtr(v string) *string {
-	return &v
-}
-
 func TestValidateProfileConfigRejectsInvalidPredicates(t *testing.T) {
 	err := ValidateProfileConfig(ProfileConfig{
 		Profile:    "mtb",
-		Predicates: []sport.Predicate{{Sport: "cycling", SubType: strPtr("does_not_exist")}},
+		Predicates: []sport.Predicate{{Sport: "cycling", SubType: new("does_not_exist")}},
 	})
 	if err == nil {
 		t.Fatal("ValidateProfileConfig() expected invalid predicate error")

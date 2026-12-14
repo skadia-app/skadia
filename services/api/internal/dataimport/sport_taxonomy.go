@@ -3,6 +3,7 @@ package dataimport
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"strings"
 
 	"github.com/skadia-app/skadia/services/api/internal/gear"
@@ -84,19 +85,6 @@ func normalizeSportPair(row map[string]any, sportKey, subTypeKey string) (sport.
 		row[subTypeKey] = nil
 	}
 	return patch, nil
-}
-
-func normalizeSingleSportType(row map[string]any, sportKey string) error {
-	rawSport, ok := stringValue(row[sportKey])
-	if !ok || strings.TrimSpace(rawSport) == "" {
-		return nil
-	}
-	tuple, _, err := sport.NormalizeSportTuple(rawSport, "")
-	if err != nil {
-		return err
-	}
-	row[sportKey] = tuple.SportType
-	return nil
 }
 
 func normalizeGearImportRow(row map[string]any, targetCols []targetColumn) error {
@@ -240,9 +228,7 @@ func modifierFilterMap(value any) (map[string]any, error) {
 	switch v := value.(type) {
 	case map[string]any:
 		out := make(map[string]any, len(v))
-		for key, val := range v {
-			out[key] = val
-		}
+		maps.Copy(out, v)
 		return out, nil
 	case json.RawMessage, []byte, string:
 		raw, _, err := rawMessageFromRowValue(v)

@@ -375,12 +375,10 @@ func (o *s3Object) eof(n, asked int) (int, error) {
 }
 
 func isS3NotFound(err error) bool {
-	var noSuchKey *s3types.NoSuchKey
-	if errors.As(err, &noSuchKey) {
+	if _, ok := errors.AsType[*s3types.NoSuchKey](err); ok {
 		return true
 	}
-	var notFound *s3types.NotFound
-	if errors.As(err, &notFound) {
+	if _, ok := errors.AsType[*s3types.NotFound](err); ok {
 		return true
 	}
 	var apiErr interface{ ErrorCode() string }

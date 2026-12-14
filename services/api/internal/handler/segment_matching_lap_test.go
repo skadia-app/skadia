@@ -61,7 +61,9 @@ func TestMatcherFreezesMetadataForLapEfforts(t *testing.T) {
 		t.Fatalf("mark activity indoor/virtual: %v", err)
 	}
 
-	MatchActivitySegments(ctx, db, activityID, userID, "cycling", "", nil, time.Now().UTC())
+	if err := MatchActivitySegments(ctx, db, activityID, userID, "cycling", "", nil, time.Now().UTC()); err != nil {
+		t.Fatalf("match segments: %v", err)
+	}
 
 	var contractKey, matchIdentity, indoorState, virtualState, direction string
 	if err := pool.QueryRow(ctx, `

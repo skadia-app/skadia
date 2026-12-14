@@ -70,10 +70,6 @@ func (p *ProfileImporter) Import(ctx context.Context, params ImportParams) (*Imp
 			imp.Gender = "female"
 		}
 	}
-	if profile.BirthDate != "" {
-		// SetUserProfileFieldsIfNull expects AgeYears, but we can set birth_date directly via UpdateUserProfile.
-		// Use the dedicated method below that accepts an ISO date string.
-	}
 
 	if len(bioProfiles) > 0 {
 		bio := bioProfiles[0]

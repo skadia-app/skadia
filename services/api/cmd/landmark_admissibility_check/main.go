@@ -40,7 +40,6 @@ var profileNames = []string{"hiking", "mtb", "gravel", "trekking", "road"}
 type edgeSample struct {
 	tags1, tags2 uint64
 	landmarkFlat float32
-	profileFlat  float32
 }
 
 // profileStats accumulates per-profile admissibility statistics.

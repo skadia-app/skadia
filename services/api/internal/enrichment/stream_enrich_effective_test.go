@@ -142,7 +142,7 @@ func (e *seEnv) activity(pts []model.StreamPoint, fileDistM float64) string {
 	}
 	el := float64(seDurationS)
 	r := valuecheck.Check(valuecheck.CheckInput{
-		Input:    valuecheck.Input{Points: pts, Start: pts[0].Time, End: pts[len(pts)-1].Time},
+		Points: pts, Start: pts[0].Time, End: pts[len(pts)-1].Time,
 		ElapsedS: &el,
 	})
 	cand := func(mr valuecheck.MetricResult, src valuecheck.Source) valuecheck.Candidate {

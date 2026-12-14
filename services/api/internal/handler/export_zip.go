@@ -290,7 +290,9 @@ func writeGPXBytes(w *bytes.Buffer, activity *model.Activity, streams []model.St
 	w.WriteString(`<?xml version="1.0" encoding="UTF-8"?>`)
 	enc := xml.NewEncoder(w)
 	enc.Indent("", "  ")
-	enc.Encode(gpx)
+	if err := enc.Encode(gpx); err != nil {
+		slog.Warn("gpx export: encode failed", "error", err, "activity_id", activity.ID)
+	}
 }
 
 // writeTCXBytes writes TCX data to w. Mirrors exportTCX in activities.go.

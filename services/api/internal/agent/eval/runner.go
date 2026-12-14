@@ -194,10 +194,10 @@ func (r *Runner) Run(ctx context.Context, role string) (Report, error) {
 	}
 	alternate := r.modelNameOverride != "" && r.modelNameOverride != candidate.ModelName
 	if alternate {
-		candidate.Identity.ModelName = r.modelNameOverride
+		candidate.ModelName = r.modelNameOverride
 	}
-	candidate.Identity.SuiteID = r.suiteID
-	candidate.Identity.SuiteHash = r.suiteHash
+	candidate.SuiteID = r.suiteID
+	candidate.SuiteHash = r.suiteHash
 	cases := r.applicableCases(candidate)
 	if len(cases) == 0 {
 		return Report{}, fmt.Errorf("no eval cases apply to LLM role %q and capabilities %v", role, candidate.Capabilities)

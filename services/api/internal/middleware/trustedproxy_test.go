@@ -262,8 +262,7 @@ func TestTrustedProxyRealIP_LargeSpoofedXFFZeroSliceDoS(t *testing.T) {
 }
 
 func TestTrustedProxyRealIP_RateLimitSpoofPrevention(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := t.Context()
 
 	rl := NewRateLimiter(ctx)
 	chain := TrustedProxyRealIP("10.0.0.1")(

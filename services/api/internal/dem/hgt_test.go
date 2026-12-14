@@ -57,8 +57,12 @@ func TestNewReaderForTile_Cascade(t *testing.T) {
 	dir := t.TempDir()
 	highDir := filepath.Join(dir, "sonny-05")
 	lowDir := filepath.Join(dir, "glo30")
-	os.MkdirAll(highDir, 0o755)
-	os.MkdirAll(lowDir, 0o755)
+	if err := os.MkdirAll(highDir, 0o755); err != nil {
+		t.Fatalf("mkdir high-res dir: %v", err)
+	}
+	if err := os.MkdirAll(lowDir, 0o755); err != nil {
+		t.Fatalf("mkdir low-res dir: %v", err)
+	}
 
 	// Only low-res available for N47E008
 	createTestHGT(t, lowDir, "N47E008.hgt", func(r, c int) int16 { return 300 })
@@ -218,7 +222,9 @@ func TestHGTGrid_VoidInterpolation(t *testing.T) {
 func TestHGTGrid_InvalidFileSize(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "N47E008.hgt")
-	os.WriteFile(path, make([]byte, 1000), 0o644)
+	if err := os.WriteFile(path, make([]byte, 1000), 0o644); err != nil {
+		t.Fatalf("write hgt file: %v", err)
+	}
 
 	_, err := OpenHGTGrid(path)
 	if err == nil {

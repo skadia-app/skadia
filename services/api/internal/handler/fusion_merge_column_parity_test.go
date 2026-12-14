@@ -43,7 +43,6 @@ func TestFusionRelatedTablesCopyAllColumns(t *testing.T) {
 	}
 
 	for _, table := range tables {
-		table := table // capture
 		t.Run(table, func(t *testing.T) {
 			// Count columns in the live (public schema) table.
 			var sourceCount int

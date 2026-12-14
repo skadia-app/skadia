@@ -485,10 +485,8 @@ func normalizeDefinition(def *Definition) error {
 			return fmt.Errorf("param field %q: unknown kind %q", f.Key, f.Kind)
 		}
 	}
-	for _, k := range def.EventKeys {
-		if k == "" {
-			return errors.New("empty event key")
-		}
+	if slices.Contains(def.EventKeys, "") {
+		return errors.New("empty event key")
 	}
 	if len(def.EventKeys) > 0 && def.Scope != ScopeUser {
 		return errors.New("event keys are for user-scope tasks")

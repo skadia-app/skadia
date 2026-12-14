@@ -13,6 +13,7 @@ import (
 	"math"
 	"os"
 	"sort"
+	"strings"
 )
 
 // reportKind identifies which JSON schema a payload follows. Auto-detected
@@ -279,15 +280,16 @@ func formatBuckets(m map[string]int) string {
 		keys = append(keys, k)
 	}
 	sort.Strings(keys)
-	out := "{"
+	var out strings.Builder
+	out.WriteString("{")
 	for i, k := range keys {
 		if i > 0 {
-			out += " "
+			out.WriteString(" ")
 		}
-		out += fmt.Sprintf("%s=%d", k, m[k])
+		fmt.Fprintf(&out, "%s=%d", k, m[k])
 	}
-	out += "}"
-	return out
+	out.WriteString("}")
+	return out.String()
 }
 
 func unionKeys(a, b map[string]CaseReport) []string {

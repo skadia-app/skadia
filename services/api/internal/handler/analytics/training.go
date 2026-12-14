@@ -492,10 +492,6 @@ func (h *Handler) GetTrainingVolume(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Pivot into period-keyed map.
-	type periodEntry struct {
-		period  string
-		bySport map[string]float64
-	}
 	var periodOrder []string
 	periodMap := make(map[string]map[string]float64)
 

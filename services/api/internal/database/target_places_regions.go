@@ -637,16 +637,8 @@ func appendTargetObjectFilters(query string, args *[]any, params model.ListTarge
 	return query
 }
 
-func targetPlaceSelectSQL() string {
-	return `SELECT ` + targetPlaceColumnsSQL("t") + ` FROM target_places t `
-}
-
 func targetPlaceSelectSQLWithEffectivePermissions(actorUserExpr string) string {
 	return `SELECT ` + targetPlaceColumnsSQL("t") + `, ` + governanceEffectivePermissionsSQL("place", "t.id", actorUserExpr) + ` FROM target_places t `
-}
-
-func targetRegionSelectSQL() string {
-	return `SELECT ` + targetRegionColumnsSQL("t") + ` FROM target_regions t `
 }
 
 func targetRegionSelectSQLWithEffectivePermissions(actorUserExpr string) string {

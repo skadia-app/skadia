@@ -245,7 +245,7 @@ func TestConfirmAllLiftCandidates_BulkConfirmsAndAcknowledges(t *testing.T) {
 
 	now := time.Now().UTC().Truncate(time.Second)
 	heuristicIDs := make([]string, 0, 5)
-	for i := 0; i < 5; i++ {
+	for i := range 5 {
 		heuristicIDs = append(heuristicIDs,
 			insertHeuristicUnconfirmed(t, db, activityID, now.Add(time.Duration(i*10)*time.Minute)))
 	}
@@ -326,7 +326,7 @@ func TestRejectAllLiftCandidates_SoftRejectsAndAcknowledges(t *testing.T) {
 
 	now := time.Now().UTC().Truncate(time.Second)
 	heuristicIDs := make([]string, 0, 5)
-	for i := 0; i < 5; i++ {
+	for i := range 5 {
 		heuristicIDs = append(heuristicIDs,
 			insertHeuristicUnconfirmed(t, db, activityID, now.Add(time.Duration(i*10)*time.Minute)))
 	}

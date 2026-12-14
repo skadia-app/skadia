@@ -47,7 +47,7 @@ func TestMapGPXTypeCoversAllConfiguredAliases(t *testing.T) {
 		{"3", "swimming", "", nil},
 		{"4", "hiking", "", nil},
 		{"5", "walking", "", nil},
-		{"6", "cycling", "", boolPtr(true)},
+		{"6", "cycling", "", new(true)},
 		{"9", "alpine_skiing", "", nil},
 		{"10", "cross_country_skiing", "", nil},
 		{"11", "rock_climbing", "", nil},
@@ -72,10 +72,10 @@ func TestMapGPXTypeCoversAllConfiguredAliases(t *testing.T) {
 		{"mountain_biking", "cycling", "mountain", nil},
 		{"mountainbiking", "cycling", "mountain", nil},
 		{"mtb", "cycling", "mountain", nil},
-		{"ebikeride", "cycling", "", boolPtr(true)},
-		{"e_bike_ride", "cycling", "", boolPtr(true)},
-		{"ebike", "cycling", "", boolPtr(true)},
-		{"e-bike", "cycling", "", boolPtr(true)},
+		{"ebikeride", "cycling", "", new(true)},
+		{"e_bike_ride", "cycling", "", new(true)},
+		{"ebike", "cycling", "", new(true)},
+		{"e-bike", "cycling", "", new(true)},
 		{"gravelride", "cycling", "gravel_cycling", nil},
 		{"gravel_ride", "cycling", "gravel_cycling", nil},
 		{"gravel", "cycling", "gravel_cycling", nil},
@@ -129,15 +129,15 @@ func TestMapGPXTypeCoversAllConfiguredAliases(t *testing.T) {
 		{"multisport", "multisport", "", nil},
 	}
 	wantIndoorByInput := map[string]*bool{
-		"15":                boolPtr(true),
-		"17":                boolPtr(true),
-		"strength_training": boolPtr(true),
-		"strength":          boolPtr(true),
-		"weighttraining":    boolPtr(true),
-		"training":          boolPtr(true),
-		"yoga":              boolPtr(true),
-		"pilates":           boolPtr(true),
-		"hiit":              boolPtr(true),
+		"15":                new(true),
+		"17":                new(true),
+		"strength_training": new(true),
+		"strength":          new(true),
+		"weighttraining":    new(true),
+		"training":          new(true),
+		"yoga":              new(true),
+		"pilates":           new(true),
+		"hiit":              new(true),
 	}
 
 	for _, tt := range tests {
@@ -178,10 +178,6 @@ func minimalGPX(trackType string) string {
     </trkseg>
   </trk>
 </gpx>`
-}
-
-func boolPtr(v bool) *bool {
-	return &v
 }
 
 func assertBoolPatch(t *testing.T, name string, got *bool, want *bool) {

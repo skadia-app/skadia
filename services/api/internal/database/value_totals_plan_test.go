@@ -233,7 +233,7 @@ func BenchmarkApplyActivityTotals50k(b *testing.B) {
 	b.Run("check_only", func(b *testing.B) {
 		pts, _ := hike.points()
 		el := float64(hike.DurationS)
-		ci := valuecheck.CheckInput{Input: valuecheck.Input{Points: pts, Start: pts[0].Time, End: pts[len(pts)-1].Time}, ElapsedS: &el}
+		ci := valuecheck.CheckInput{Points: pts, Start: pts[0].Time, End: pts[len(pts)-1].Time, ElapsedS: &el}
 		for b.Loop() {
 			valuecheck.Check(ci)
 		}

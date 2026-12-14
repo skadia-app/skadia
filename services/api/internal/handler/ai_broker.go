@@ -292,8 +292,8 @@ func (h *Handler) forwardAIBrokerChat(
 	resp, err := provider.Complete(callCtx, llmwire.ChatRequest{
 		Model:       cfg.Model,
 		Messages:    messages,
-		Temperature: floatPtr(0.1),
-		MaxTokens:   intPtr(maxTokens),
+		Temperature: new(0.1),
+		MaxTokens:   new(maxTokens),
 	})
 	if err != nil {
 		return "", err
@@ -315,12 +315,4 @@ func aiBrokerTimeoutForTask(taskType string) time.Duration {
 		return timeout
 	}
 	return 110 * time.Second
-}
-
-func floatPtr(v float64) *float64 {
-	return &v
-}
-
-func intPtr(v int) *int {
-	return &v
 }

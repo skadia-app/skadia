@@ -700,8 +700,8 @@ func TestTargetOverlaySummaryCountsOnlyPublicLowCardinalityRows(t *testing.T) {
 		ReportType:        "condition",
 		Visibility:        "public",
 		AttributionMode:   "anonymous_public",
-		ConditionState:    targetOverlayStringPtr("wet"),
-		ConditionSeverity: targetOverlayIntPtr(2),
+		ConditionState:    new("wet"),
+		ConditionSeverity: new(2),
 		Description:       "public condition",
 		ObservedAt:        time.Now().UTC(),
 	}); err != nil {
@@ -830,12 +830,4 @@ func insertTargetOverlayActivityFixture(t *testing.T, db *DB, userID, visibility
 		t.Fatalf("insert activity fixture: %v", err)
 	}
 	return activityID
-}
-
-func targetOverlayStringPtr(value string) *string {
-	return &value
-}
-
-func targetOverlayIntPtr(value int) *int {
-	return &value
 }

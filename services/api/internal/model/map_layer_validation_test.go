@@ -363,7 +363,6 @@ func TestSanitizeAttribution(t *testing.T) {
 	}
 
 	for _, tc := range cases {
-		tc := tc
 		t.Run(tc.name, func(t *testing.T) {
 			got := model.SanitizeAttribution(tc.input)
 			for _, bad := range tc.badTerms {

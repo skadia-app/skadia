@@ -3,6 +3,7 @@ package tools
 import (
 	"fmt"
 	"math"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -135,9 +136,10 @@ func joinLabels(labels []string) string {
 	if len(labels) == 0 {
 		return ""
 	}
-	out := labels[0]
+	var out strings.Builder
+	out.WriteString(labels[0])
 	for _, label := range labels[1:] {
-		out += ", " + label
+		out.WriteString(", " + label)
 	}
-	return out
+	return out.String()
 }

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -752,7 +753,7 @@ func TestRestoreAltitudeFromParsed(t *testing.T) {
 
 	// A row without a parsed point takes the nearest recorded altitude and
 	// counts as unmatched; one of eight is over the limit.
-	extra := append(stored[:len(stored):len(stored)], pt(9, f(1.9), f(2.0), dem, f(90)))
+	extra := append(slices.Clip(stored), pt(9, f(1.9), f(2.0), dem, f(90)))
 	r = restoreAltitudeFromParsed(extra, parsed)
 	if r.Unmatched != 1 || r.exact() {
 		t.Fatalf("unmatched %d exact %t, want 1/false", r.Unmatched, r.exact())

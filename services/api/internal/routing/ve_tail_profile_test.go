@@ -50,15 +50,15 @@ func ptrEqualOrBothNil(a, b *float64, eps float64) bool {
 
 func TestReverseElevSlice_ReBasesDistFromZero(t *testing.T) {
 	in := []ElevationPoint{
-		{DistM: 0, EleM: PtrEle(100)},
-		{DistM: 50, EleM: PtrEle(110)},
-		{DistM: 120, EleM: PtrEle(130)},
+		{DistM: 0, EleM: new(float64(100))},
+		{DistM: 50, EleM: new(float64(110))},
+		{DistM: 120, EleM: new(float64(130))},
 	}
 	got := reverseElevSlice(in)
 	want := []ElevationPoint{
-		{DistM: 0, EleM: PtrEle(130)},
-		{DistM: 70, EleM: PtrEle(110)},
-		{DistM: 120, EleM: PtrEle(100)},
+		{DistM: 0, EleM: new(float64(130))},
+		{DistM: 70, EleM: new(float64(110))},
+		{DistM: 120, EleM: new(float64(100))},
 	}
 	if len(got) != len(want) {
 		t.Fatalf("len: want %d, got %d", len(want), len(got))
@@ -75,9 +75,9 @@ func TestReverseElevSlice_ReBasesDistFromZero(t *testing.T) {
 
 func TestReverseElevSlice_PropagatesNil(t *testing.T) {
 	in := []ElevationPoint{
-		{DistM: 0, EleM: PtrEle(100)},
+		{DistM: 0, EleM: new(float64(100))},
 		{DistM: 30, EleM: nil},
-		{DistM: 60, EleM: PtrEle(120)},
+		{DistM: 60, EleM: new(float64(120))},
 	}
 	got := reverseElevSlice(in)
 	if got[0].EleM == nil || *got[0].EleM != 120 {
@@ -98,17 +98,17 @@ func TestConcatProfilesWithJunctionDedup_ThreeParts(t *testing.T) {
 	// network: 0..200m, ele 110..130 (first point junction with src tail's last)
 	// dst tail: 0..40m, ele 130..125 (first point junction with network's last)
 	src := []ElevationPoint{
-		{DistM: 0, EleM: PtrEle(100)},
-		{DistM: 50, EleM: PtrEle(110)},
+		{DistM: 0, EleM: new(float64(100))},
+		{DistM: 50, EleM: new(float64(110))},
 	}
 	net := []ElevationPoint{
-		{DistM: 0, EleM: PtrEle(110)},
-		{DistM: 100, EleM: PtrEle(120)},
-		{DistM: 200, EleM: PtrEle(130)},
+		{DistM: 0, EleM: new(float64(110))},
+		{DistM: 100, EleM: new(float64(120))},
+		{DistM: 200, EleM: new(float64(130))},
 	}
 	dst := []ElevationPoint{
-		{DistM: 0, EleM: PtrEle(130)},
-		{DistM: 40, EleM: PtrEle(125)},
+		{DistM: 0, EleM: new(float64(130))},
+		{DistM: 40, EleM: new(float64(125))},
 	}
 	got := concatProfilesWithJunctionDedup(src, net, dst)
 	// Expected: 2 + (3-1) + (2-1) = 5 points
@@ -129,8 +129,8 @@ func TestConcatProfilesWithJunctionDedup_ThreeParts(t *testing.T) {
 
 func TestConcatProfilesWithJunctionDedup_SkipsEmpty(t *testing.T) {
 	net := []ElevationPoint{
-		{DistM: 0, EleM: PtrEle(100)},
-		{DistM: 100, EleM: PtrEle(120)},
+		{DistM: 0, EleM: new(float64(100))},
+		{DistM: 100, EleM: new(float64(120))},
 	}
 	got := concatProfilesWithJunctionDedup(nil, net, nil)
 	if len(got) != 2 {
@@ -151,10 +151,10 @@ func TestConcatProfilesWithJunctionDedup_SinglePointTail_NotEatenByDedup(t *test
 	// Edge case: src tail has only 1 point (degenerate fraction). The first
 	// non-empty part is emitted in full — dedup only applies to subsequent
 	// parts. So a 1-point src tail contributes its single sample.
-	src := []ElevationPoint{{DistM: 0, EleM: PtrEle(100)}}
+	src := []ElevationPoint{{DistM: 0, EleM: new(float64(100))}}
 	net := []ElevationPoint{
-		{DistM: 0, EleM: PtrEle(105)},
-		{DistM: 50, EleM: PtrEle(115)},
+		{DistM: 0, EleM: new(float64(105))},
+		{DistM: 50, EleM: new(float64(115))},
 	}
 	got := concatProfilesWithJunctionDedup(src, net, nil)
 	// First part emitted in full (1 point), second part minus its first → 1 point.

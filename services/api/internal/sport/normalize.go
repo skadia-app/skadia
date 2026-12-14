@@ -263,7 +263,7 @@ func normalizeCanonicalTuple(sportType, subType string) (Tuple, ModifierPatch, e
 func modifierDefaultsToPatch(defaults ModifierDefaults) ModifierPatch {
 	var patch ModifierPatch
 	for key, value := range defaults {
-		SetModifierPatchValue(&patch, key, boolPtr(value))
+		SetModifierPatchValue(&patch, key, new(value))
 	}
 	return patch
 }
@@ -302,13 +302,13 @@ func modifierPatchValue(patch ModifierPatch, key string) *bool {
 	if !value.IsValid() {
 		panic(fmt.Sprintf("ModifierPatch missing generated modifier field %s for %s", field, key))
 	}
-	if value.Kind() != reflect.Ptr || value.Type().Elem().Kind() != reflect.Bool {
+	if value.Kind() != reflect.Pointer || value.Type().Elem().Kind() != reflect.Bool {
 		panic(fmt.Sprintf("ModifierPatch.%s type = %s, want *bool for %s", field, value.Type(), key))
 	}
 	if value.IsNil() {
 		return nil
 	}
-	out, _ := value.Interface().(*bool)
+	out, _ := reflect.TypeAssert[*bool](value)
 	return out
 }
 
@@ -328,7 +328,7 @@ func SetModifierPatchValue(patch *ModifierPatch, key string, value *bool) bool {
 	if !target.IsValid() {
 		panic(fmt.Sprintf("ModifierPatch missing generated modifier field %s for %s", field, key))
 	}
-	if !target.CanSet() || target.Kind() != reflect.Ptr || target.Type().Elem().Kind() != reflect.Bool {
+	if !target.CanSet() || target.Kind() != reflect.Pointer || target.Type().Elem().Kind() != reflect.Bool {
 		panic(fmt.Sprintf("ModifierPatch.%s type = %s, want settable *bool for %s", field, target.Type(), key))
 	}
 	if value == nil {
@@ -376,10 +376,6 @@ func modifierGoFieldForCapability(key, capability string) (string, bool) {
 		return "", false
 	}
 	return modifier.GoField, true
-}
-
-func boolPtr(v bool) *bool {
-	return &v
 }
 
 func isLegacySportAlias(sportType string) bool {

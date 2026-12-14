@@ -68,7 +68,9 @@ func TestMigration000326ResetsUUIDShapedLabels(t *testing.T) {
 		t.Fatalf("insert test user: %v", err)
 	}
 	t.Cleanup(func() {
-		pool.Exec(ctx, "DELETE FROM users WHERE id = $1", userID)
+		if _, err := pool.Exec(ctx, "DELETE FROM users WHERE id = $1", userID); err != nil {
+			t.Errorf("cleanup: %v", err)
+		}
 	})
 
 	// Re-apply migration UPDATE.
@@ -106,7 +108,9 @@ func TestMigration000326PreservesCustomLabels(t *testing.T) {
 		t.Fatalf("insert test user: %v", err)
 	}
 	t.Cleanup(func() {
-		pool.Exec(ctx, "DELETE FROM users WHERE id = $1", userID)
+		if _, err := pool.Exec(ctx, "DELETE FROM users WHERE id = $1", userID); err != nil {
+			t.Errorf("cleanup: %v", err)
+		}
 	})
 
 	if _, err := pool.Exec(ctx, migration000326UpdateSQL); err != nil {
@@ -147,7 +151,6 @@ func TestMigration000326PreservesTruncatedUUIDs(t *testing.T) {
 	}
 
 	for _, tc := range cases {
-		tc := tc
 		t.Run(tc.label, func(t *testing.T) {
 			_, err := pool.Exec(ctx,
 				`INSERT INTO users (id, username, email, email_verified, registration_source, library_dir_name)
@@ -162,7 +165,9 @@ func TestMigration000326PreservesTruncatedUUIDs(t *testing.T) {
 				t.Fatalf("insert test user %q: %v", tc.id, err)
 			}
 			t.Cleanup(func() {
-				pool.Exec(ctx, "DELETE FROM users WHERE id = $1", tc.id)
+				if _, err := pool.Exec(ctx, "DELETE FROM users WHERE id = $1", tc.id); err != nil {
+					t.Errorf("cleanup: %v", err)
+				}
 			})
 
 			if _, err := pool.Exec(ctx, migration000326UpdateSQL); err != nil {
@@ -208,7 +213,9 @@ func TestMigration000326AuditLogEntry(t *testing.T) {
 		t.Fatalf("insert test user: %v", err)
 	}
 	t.Cleanup(func() {
-		pool.Exec(ctx, "DELETE FROM users WHERE id = $1", userID)
+		if _, err := pool.Exec(ctx, "DELETE FROM users WHERE id = $1", userID); err != nil {
+			t.Errorf("cleanup: %v", err)
+		}
 	})
 
 	// Run the REAL CTE from the migration file (verbatim copy of the production SQL).

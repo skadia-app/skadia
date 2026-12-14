@@ -10,7 +10,7 @@ import (
 // unit tests to drive specific shapes through DetectHeuristic.
 func makeStream(start time.Time, n int, latStart, lngStart, altStart, altRateMs, latRate, speedMs float64) []StreamPoint {
 	out := make([]StreamPoint, n)
-	for i := 0; i < n; i++ {
+	for i := range n {
 		t := start.Add(time.Duration(i) * time.Second)
 		la := latStart + latRate*float64(i)
 		ln := lngStart
@@ -73,7 +73,7 @@ func TestNegativeSteepHikingPath(t *testing.T) {
 	cfg := DefaultDetectorConfig("hiking")
 	now := time.Now()
 	rows := make([]StreamPoint, 200)
-	for i := 0; i < 200; i++ {
+	for i := range 200 {
 		t := now.Add(time.Duration(i) * time.Second)
 		// zigzag: lat oscillates ±1e-4
 		zig := 0.0
@@ -150,7 +150,7 @@ func TestContinuousRoadClimbWithoutBoundaryCueRejected(t *testing.T) {
 }
 
 // TestEffectiveSpeedFloor — when SpeedMs is below GPSDeltaSpeedFloorMs,
-// effectiveSpeed must fall through to GPS-delta even on a single sample.
+// effectiveSpeedCfg must fall through to GPS-delta even on a single sample.
 func TestEffectiveSpeedFloor(t *testing.T) {
 	cfg := DefaultDetectorConfig("ski")
 	now := time.Now()
@@ -222,7 +222,7 @@ func makeSyntheticLiftApproach(start time.Time) []StreamPoint {
 	}
 	appendPoint(0)
 	appendSegment := func(seconds int, lngRateDeg, altRateM, speed float64) {
-		for i := 0; i < seconds; i++ {
+		for range seconds {
 			b.t = b.t.Add(time.Second)
 			b.lng += lngRateDeg
 			b.alt += altRateM

@@ -10,9 +10,6 @@ import (
 	"time"
 )
 
-//go:fix inline
-func ptrTime(t time.Time) *time.Time { return new(t) }
-
 func intervalSchedule(sec int) scheduleRow {
 	return scheduleRow{ID: "s", TaskKey: "t", Scope: ScopeSystem, Enabled: true,
 		Timing: Timing{Kind: KindInterval, IntervalSeconds: sec}}

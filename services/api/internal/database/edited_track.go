@@ -3,6 +3,7 @@ package database
 import (
 	"context"
 	"fmt"
+	"slices"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/paulmach/orb"
@@ -81,8 +82,8 @@ func spliceHighRateTrack(line orb.LineString, before, after []editor.StreamPoint
 			line[indices[i]] == (orb.Point{*after[i].Lng, *after[i].Lat})
 	}
 	last := len(line) - 1
-	for i := len(indices) - 1; i >= 0; i-- {
-		j := indices[i]
+	for i, j := range slices.Backward(indices) {
+
 		if j < 0 {
 			continue
 		}

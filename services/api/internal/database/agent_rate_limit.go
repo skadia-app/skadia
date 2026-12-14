@@ -77,10 +77,7 @@ func (db *DB) AllowAgentRateLimitAt(ctx context.Context, userID, bucketKey strin
 		return RateLimitResult{}, err
 	}
 
-	remaining := limit - count
-	if remaining < 0 {
-		remaining = 0
-	}
+	remaining := max(limit-count, 0)
 	return RateLimitResult{
 		Allowed:   true,
 		Limit:     limit,
@@ -134,10 +131,7 @@ func (db *DB) PeekAgentRateLimitAt(ctx context.Context, userID, bucketKey string
 		return RateLimitResult{}, err
 	}
 
-	remaining := limit - count
-	if remaining < 0 {
-		remaining = 0
-	}
+	remaining := max(limit-count, 0)
 	return RateLimitResult{
 		Allowed:   remaining > 0,
 		Limit:     limit,

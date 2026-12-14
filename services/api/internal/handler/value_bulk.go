@@ -215,9 +215,7 @@ func valueBulkActivityIDs(raw []string) (ids []string, msg string) {
 // started = false; a running job that completes between the insert and the
 // lookup leaves no id, so the insert is tried once more.
 func (h *Handler) startValueBulkJob(ctx context.Context, sel database.ValueBulkSelection) (jobID string, started bool, err error) {
-	params, err := json.Marshal(database.ValueBulkJobParams{
-		UserID: sel.UserID, Action: sel.Action, Metrics: sel.Metrics, ActivityIDs: sel.ActivityIDs,
-	})
+	params, err := json.Marshal(database.ValueBulkJobParams(sel))
 	if err != nil {
 		return "", false, err
 	}

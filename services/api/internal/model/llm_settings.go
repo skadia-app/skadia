@@ -155,21 +155,11 @@ type LLMTestResult struct {
 }
 
 func IsValidLLMRole(role string) bool {
-	for _, valid := range ValidLLMRoles {
-		if role == valid {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(ValidLLMRoles, role)
 }
 
 func IsValidLLMBackendType(backendType string) bool {
-	for _, valid := range ValidLLMBackendTypes {
-		if backendType == valid {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(ValidLLMBackendTypes, backendType)
 }
 
 func IsDirectLLMBackendType(backendType string) bool {

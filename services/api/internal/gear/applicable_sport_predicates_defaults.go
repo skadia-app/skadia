@@ -1,5 +1,7 @@
 package gear
 
+import "maps"
+
 // applicableSportPredicatesDefaults maps gear type keys to their default
 // applicable-sport predicates as defined in
 // config/sport-taxonomy/projections/gear_defaults.yaml.
@@ -32,29 +34,29 @@ var applicableSportPredicatesDefaults = map[string][]GearDefaultPredicate{
 		{SportType: "cycling"},
 	},
 	"bike.gravel": {
-		{SportType: "cycling", SubType: strPtr("gravel_cycling")},
+		{SportType: "cycling", SubType: new("gravel_cycling")},
 	},
 	"bike.gravel.cyclocross": {
-		{SportType: "cycling", SubType: strPtr("gravel_cycling")},
-		{SportType: "cycling", SubType: strPtr("cyclocross")},
+		{SportType: "cycling", SubType: new("gravel_cycling")},
+		{SportType: "cycling", SubType: new("cyclocross")},
 	},
 	"bike.handcycle": {
-		{SportType: "cycling", SubType: strPtr("hand_cycling")},
+		{SportType: "cycling", SubType: new("hand_cycling")},
 	},
 	"bike.indoor": {
-		{SportType: "cycling", SubType: strPtr("indoor_cycling")},
+		{SportType: "cycling", SubType: new("indoor_cycling")},
 	},
 	"bike.kids": {
 		{SportType: "cycling"},
 	},
 	"bike.mtb": {
-		{SportType: "cycling", SubType: strPtr("mountain")},
+		{SportType: "cycling", SubType: new("mountain")},
 	},
 	"bike.recumbent": {
-		{SportType: "cycling", SubType: strPtr("recumbent")},
+		{SportType: "cycling", SubType: new("recumbent")},
 	},
 	"bike.road": {
-		{SportType: "cycling", SubType: strPtr("road")},
+		{SportType: "cycling", SubType: new("road")},
 	},
 	"bike.tandem": {
 		{SportType: "cycling"},
@@ -150,7 +152,7 @@ var applicableSportPredicatesDefaults = map[string][]GearDefaultPredicate{
 		{SportType: "cycling"},
 	},
 	"shoes.cycling.gravel": {
-		{SportType: "cycling", SubType: strPtr("gravel_cycling")},
+		{SportType: "cycling", SubType: new("gravel_cycling")},
 	},
 	"shoes.hiking": {
 		{SportType: "hiking"},
@@ -254,10 +256,6 @@ var applicableSportPredicatesDefaults = map[string][]GearDefaultPredicate{
 // applicableSportPredicatesDefaults map for use in tests and drift guards.
 func ApplicableSportPredicatesDefaults() map[string][]GearDefaultPredicate {
 	out := make(map[string][]GearDefaultPredicate, len(applicableSportPredicatesDefaults))
-	for k, v := range applicableSportPredicatesDefaults {
-		out[k] = v
-	}
+	maps.Copy(out, applicableSportPredicatesDefaults)
 	return out
 }
-
-func strPtr(s string) *string { return &s }

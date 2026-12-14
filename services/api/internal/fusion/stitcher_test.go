@@ -5,9 +5,6 @@ import (
 	"time"
 )
 
-//go:fix inline
-func float64Ptr(v float64) *float64 { return new(v) }
-
 func TestSortTimes(t *testing.T) {
 	now := time.Now()
 	times := []time.Time{

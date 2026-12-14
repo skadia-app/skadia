@@ -235,7 +235,7 @@ type EntryV3 struct {
 }
 
 // SerializeMetadata encodes the metadata JSON, uncompressed or gzipped.
-func SerializeMetadata(metadata map[string]interface{}, compression Compression) ([]byte, error) {
+func SerializeMetadata(metadata map[string]any, compression Compression) ([]byte, error) {
 	jsonBytes, err := json.Marshal(metadata)
 	if err != nil {
 		return nil, err
@@ -306,12 +306,12 @@ func DeserializeMetadataBytes(reader io.Reader, compression Compression) ([]byte
 }
 
 // DeserializeMetadata decodes the metadata JSON object.
-func DeserializeMetadata(reader io.Reader, compression Compression) (map[string]interface{}, error) {
+func DeserializeMetadata(reader io.Reader, compression Compression) (map[string]any, error) {
 	jsonBytes, err := DeserializeMetadataBytes(reader, compression)
 	if err != nil {
 		return nil, err
 	}
-	var metadata map[string]interface{}
+	var metadata map[string]any
 	if err := json.Unmarshal(jsonBytes, &metadata); err != nil {
 		return nil, err
 	}
@@ -552,10 +552,7 @@ func buildRootsLeaves(entries []EntryV3, leafSize int, compression Compression) 
 
 	for idx := 0; idx < len(entries); idx += leafSize {
 		numLeaves++
-		end := idx + leafSize
-		if idx+leafSize > len(entries) {
-			end = len(entries)
-		}
+		end := min(idx+leafSize, len(entries))
 		serialized, err := SerializeEntries(entries[idx:end], compression)
 		if err != nil {
 			return nil, nil, 0, err

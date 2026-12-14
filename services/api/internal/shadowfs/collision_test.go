@@ -9,8 +9,12 @@ import (
 func TestResolveCollision_MultipleCollisions(t *testing.T) {
 	dir := t.TempDir()
 	// Create files at base path to trigger collisions
-	os.WriteFile(filepath.Join(dir, "test.fit"), []byte("a"), 0644)
-	os.WriteFile(filepath.Join(dir, "test_1.fit"), []byte("b"), 0644)
+	if err := os.WriteFile(filepath.Join(dir, "test.fit"), []byte("a"), 0644); err != nil {
+		t.Fatalf("write fixture: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "test_1.fit"), []byte("b"), 0644); err != nil {
+		t.Fatalf("write fixture: %v", err)
+	}
 
 	result := ResolveCollision(dir, "test.fit")
 	if result != "test_2.fit" {

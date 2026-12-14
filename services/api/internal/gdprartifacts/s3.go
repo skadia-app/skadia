@@ -419,10 +419,7 @@ func (w *s3ObjectWriter) Write(p []byte) (int, error) {
 	}
 	w.written += int64(len(p))
 	for len(p) > 0 {
-		space := int(w.partSize) - w.buffer.Len()
-		if space > len(p) {
-			space = len(p)
-		}
+		space := min(int(w.partSize)-w.buffer.Len(), len(p))
 		if _, err := w.buffer.Write(p[:space]); err != nil {
 			return 0, err
 		}
@@ -617,8 +614,7 @@ func isS3NotFound(err error) bool {
 	if errors.Is(err, os.ErrNotExist) {
 		return true
 	}
-	var noSuchKey *s3types.NoSuchKey
-	if errors.As(err, &noSuchKey) {
+	if _, ok := errors.AsType[*s3types.NoSuchKey](err); ok {
 		return true
 	}
 	var notFound *s3types.NotFound

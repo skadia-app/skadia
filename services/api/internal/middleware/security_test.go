@@ -11,7 +11,7 @@ import (
 
 func parseCSPDirectives(csp string) map[string][]string {
 	out := make(map[string][]string)
-	for _, raw := range strings.Split(csp, ";") {
+	for raw := range strings.SplitSeq(csp, ";") {
 		raw = strings.TrimSpace(raw)
 		if raw == "" {
 			continue
@@ -43,8 +43,8 @@ func cspSourceListMatchesURL(sources []string, rawURL string) bool {
 		if strings.HasPrefix(expr, "'") {
 			continue
 		}
-		if strings.HasSuffix(expr, ":") {
-			if strings.EqualFold(strings.TrimSuffix(expr, ":"), scheme) {
+		if before, ok := strings.CutSuffix(expr, ":"); ok {
+			if strings.EqualFold(before, scheme) {
 				return true
 			}
 			continue

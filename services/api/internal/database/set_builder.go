@@ -26,9 +26,7 @@ func (b *setBuilder) Set(col string, val any) {
 
 func (b *setBuilder) SetExpr(expr string, vals ...any) {
 	b.sets = append(b.sets, expr) // for complex expressions or literals
-	for _, v := range vals {
-		b.args = append(b.args, v)
-	}
+	b.args = append(b.args, vals...)
 	// caller manages $N placeholders in expr
 }
 

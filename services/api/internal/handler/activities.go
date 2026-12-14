@@ -651,7 +651,8 @@ func (h *Handler) DeleteActivity(w http.ResponseWriter, r *http.Request) {
 	deleteCtx, deleteCancel := context.WithTimeout(context.WithoutCancel(r.Context()), 60*time.Second)
 	defer deleteCancel()
 
-	if sourcesMode == "restore" {
+	switch sourcesMode {
+	case "restore":
 		// Alle Kinder/Quellen wieder sichtbar machen.
 		if _, err := h.DB.Pool.Exec(deleteCtx,
 			`UPDATE activities SET parent_id = NULL WHERE parent_id = $1 AND user_id = $2`,
@@ -659,7 +660,7 @@ func (h *Handler) DeleteActivity(w http.ResponseWriter, r *http.Request) {
 		); err != nil {
 			slog.Warn("delete activity: restore sources failed", "error", err)
 		}
-	} else if sourcesMode == "delete" {
+	case "delete":
 		for _, cid := range childIDs {
 			h.cleanupActivityFiles(deleteCtx, userID, cid)
 			if err := h.DB.DeleteActivity(deleteCtx, userID, cid); err != nil && !errors.Is(err, database.ErrActivityNotFound) {
@@ -717,8 +718,8 @@ func (h *Handler) acquireActivityPostProcessLocksSorted(ctx context.Context, ids
 
 	unlocks := make([]func(), 0, len(unique))
 	releaseAll := func() {
-		for i := len(unlocks) - 1; i >= 0; i-- {
-			unlocks[i]()
+		for _, unlock := range slices.Backward(unlocks) {
+			unlock()
 		}
 	}
 	for _, id := range unique {
@@ -1007,7 +1008,7 @@ func exportOriginal(h *Handler, w http.ResponseWriter, r *http.Request, activity
 
 	w.Header().Set("Content-Disposition", attachmentDisposition(filename))
 	w.Header().Set("Content-Type", "application/octet-stream")
-	w.Write(data)
+	writeResponseBody(w, data)
 }
 
 // --- GPX Export ---
@@ -1103,10 +1104,12 @@ func exportGPX(w http.ResponseWriter, activity *model.Activity, streams []model.
 	w.Header().Set("Content-Type", "application/gpx+xml")
 	w.Header().Set("Content-Disposition", attachmentDisposition(filename))
 
-	w.Write([]byte(`<?xml version="1.0" encoding="UTF-8"?>`))
+	writeResponseBody(w, []byte(`<?xml version="1.0" encoding="UTF-8"?>`))
 	enc := xml.NewEncoder(w)
 	enc.Indent("", "  ")
-	enc.Encode(gpx)
+	if err := enc.Encode(gpx); err != nil {
+		slog.Debug("gpx export: response write failed", "error", err)
+	}
 }
 
 // --- TCX Export ---
@@ -1240,10 +1243,12 @@ func exportTCX(w http.ResponseWriter, activity *model.Activity, streams []model.
 	filename := fmt.Sprintf("activity-%s.tcx", activity.StartedAt.Format("2006-01-02"))
 	w.Header().Set("Content-Type", "application/vnd.garmin.tcx+xml")
 	w.Header().Set("Content-Disposition", attachmentDisposition(filename))
-	w.Write([]byte(`<?xml version="1.0" encoding="UTF-8"?>`))
+	writeResponseBody(w, []byte(`<?xml version="1.0" encoding="UTF-8"?>`))
 	enc := xml.NewEncoder(w)
 	enc.Indent("", "  ")
-	enc.Encode(db)
+	if err := enc.Encode(db); err != nil {
+		slog.Debug("tcx export: response write failed", "error", err)
+	}
 }
 
 // --- FIT Export ---
@@ -1461,7 +1466,7 @@ func exportMultisportZip(h *Handler, w http.ResponseWriter, r *http.Request, par
 	filename := fmt.Sprintf("multisport-%s.zip", parent.StartedAt.Format("2006-01-02"))
 	w.Header().Set("Content-Type", "application/zip")
 	w.Header().Set("Content-Disposition", attachmentDisposition(filename))
-	w.Write(buf.Bytes())
+	writeResponseBody(w, buf.Bytes())
 }
 
 // exportMultiSessionFIT writes a multi-session FIT file for a multisport parent activity.
@@ -1508,7 +1513,7 @@ func exportMultiSessionFIT(
 	filename := fmt.Sprintf("%s_multisport.fit", parent.StartedAt.Format("2006-01-02"))
 	w.Header().Set("Content-Type", "application/octet-stream")
 	w.Header().Set("Content-Disposition", attachmentDisposition(filename))
-	w.Write(buf.Bytes())
+	writeResponseBody(w, buf.Bytes())
 }
 
 // --- Zone Distribution ---
@@ -1542,9 +1547,10 @@ func (h *Handler) GetZoneDistribution(w http.ResponseWriter, r *http.Request) {
 	var hrZones, powerZones []model.TimeInZone
 	hasFitZones := false
 	for _, z := range zones {
-		if z.ZoneType == "hr" {
+		switch z.ZoneType {
+		case "hr":
 			hrZones = append(hrZones, z)
-		} else if z.ZoneType == "power" {
+		case "power":
 			powerZones = append(powerZones, z)
 		}
 		hasFitZones = true
@@ -1797,4 +1803,12 @@ func (h *Handler) UngroupActivities(w http.ResponseWriter, r *http.Request) {
 	defer cacheCancel()
 	h.DB.InvalidateTerraIncognitaCache(cacheCtx, userID)
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// writeResponseBody writes a fully buffered body. A failure here means the
+// client went away after the headers were sent, so it is only logged.
+func writeResponseBody(w http.ResponseWriter, body []byte) {
+	if _, err := w.Write(body); err != nil {
+		slog.Debug("response write failed", "error", err)
+	}
 }

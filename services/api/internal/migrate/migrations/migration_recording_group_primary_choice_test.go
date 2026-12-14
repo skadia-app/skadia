@@ -32,16 +32,16 @@ func originalSyncGroupSecondaryBody(t *testing.T) string {
 	t.Helper()
 	src := readRecordingGroupPrimaryChoiceSQL(t, recordingGroupsBaseMigration)
 	const head = "CREATE OR REPLACE FUNCTION fn_sync_group_secondary() RETURNS TRIGGER AS $$"
-	start := strings.Index(src, head)
-	if start < 0 {
+	_, after, ok := strings.Cut(src, head)
+	if !ok {
 		t.Fatalf("fn_sync_group_secondary not found in %s", recordingGroupsBaseMigration)
 	}
-	body := src[start+len(head):]
-	end := strings.Index(body, "$$ LANGUAGE plpgsql;")
-	if end < 0 {
+	body := after
+	before0, _, ok0 := strings.Cut(body, "$$ LANGUAGE plpgsql;")
+	if !ok0 {
 		t.Fatalf("end of fn_sync_group_secondary not found")
 	}
-	return body[:end]
+	return before0
 }
 
 type recordingGroupPrimaryChoiceSchema struct {

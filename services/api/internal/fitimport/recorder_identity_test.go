@@ -25,7 +25,11 @@ func TestExportedRecorderIdentity(t *testing.T) {
 		if err := db.Pool.QueryRow(t.Context(), "INSERT INTO users (username) VALUES ('recorder-' || gen_random_uuid()) RETURNING id").Scan(&uid); err != nil {
 			t.Fatal(err)
 		}
-		defer db.Pool.Exec(t.Context(), "DELETE FROM users WHERE id=$1", uid)
+		defer func() {
+			if _, err := db.Pool.Exec(t.Context(), "DELETE FROM users WHERE id=$1", uid); err != nil {
+				t.Errorf("delete user: %v", err)
+			}
+		}()
 		save := func(name string) string {
 			t.Helper()
 			input.ProductName = name

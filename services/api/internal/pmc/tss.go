@@ -171,8 +171,8 @@ func minettiCr(grade float64) float64 {
 		grade = 0.45
 	}
 	i := grade
-	return 155.4*math.Pow(i, 5) - 30.4*math.Pow(i, 4) - 43.3*math.Pow(i, 3) +
-		46.3*math.Pow(i, 2) + 19.5*i + 3.6
+	return 155.4*math.Pow(i, 5) - 30.4*math.Pow(i, 4) - 43.3*i*i*i +
+		46.3*i*i + 19.5*i + 3.6
 }
 
 // re3MetabolicRate returns metabolic energy expenditure rate (W/kg)

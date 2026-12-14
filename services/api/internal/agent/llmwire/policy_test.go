@@ -17,6 +17,13 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
+func writeBody(t *testing.T, w io.Writer, body string) {
+	t.Helper()
+	if _, err := io.WriteString(w, body); err != nil {
+		t.Errorf("write response: %v", err)
+	}
+}
+
 func policyProbe(t *testing.T, srv *httptest.Server, backend string, stream bool, policy Policy, req ChatRequest) error {
 	t.Helper()
 	c, err := NewProviderClient(backend, srv.URL, "", srv.Client(), policy)
@@ -166,7 +173,9 @@ func TestPolicyStaleTokenMappingReversalAndValueIsolation(t *testing.T) {
 		var posts atomic.Int32
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			var body map[string]any
-			json.NewDecoder(r.Body).Decode(&body)
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+				t.Errorf("decode request: %v", err)
+			}
 			if body["temperature"] != 0.8 || body["reasoning_effort"] != "low" {
 				t.Error("value rule removed unrelated values")
 			}
@@ -175,7 +184,7 @@ func TestPolicyStaleTokenMappingReversalAndValueIsolation(t *testing.T) {
 					t.Errorf("mapped budget %v", body)
 				}
 				w.WriteHeader(422)
-				io.WriteString(w, "Unsupported parameter: max_completion_tokens. Use max_tokens instead.")
+				writeBody(t, w, "Unsupported parameter: max_completion_tokens. Use max_tokens instead.")
 				return
 			}
 			if body["max_tokens"] != float64(4096) || body["max_completion_tokens"] != nil {
@@ -183,7 +192,7 @@ func TestPolicyStaleTokenMappingReversalAndValueIsolation(t *testing.T) {
 			}
 			if rejected {
 				w.WriteHeader(400)
-				io.WriteString(w, "Unsupported parameter: max_tokens")
+				writeBody(t, w, "Unsupported parameter: max_tokens")
 				return
 			}
 			writePolicySuccess(w, false, true)
@@ -221,7 +230,9 @@ func TestPolicyRetryBudgetAndCorrectionsPersist(t *testing.T) {
 			var posts atomic.Int32
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				var body map[string]any
-				json.NewDecoder(r.Body).Decode(&body)
+				if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+					t.Errorf("decode request: %v", err)
+				}
 				i := int(posts.Add(1)) - 1
 				if i > 0 && tc.status[0] == 400 && body["temperature"] != nil {
 					t.Error("lost correction")
@@ -231,12 +242,12 @@ func TestPolicyRetryBudgetAndCorrectionsPersist(t *testing.T) {
 				switch status {
 				case 400:
 					if i == 0 {
-						io.WriteString(w, "Unsupported parameter: temperature")
+						writeBody(t, w, "Unsupported parameter: temperature")
 					} else {
-						io.WriteString(w, "Unsupported parameter: presence_penalty")
+						writeBody(t, w, "Unsupported parameter: presence_penalty")
 					}
 				case 422:
-					io.WriteString(w, "top_p is not supported")
+					writeBody(t, w, "top_p is not supported")
 				case 200:
 					writePolicySuccess(w, false, stream)
 				}
@@ -340,14 +351,14 @@ func TestPolicyCancellationAndEarlierRetryBudgets(t *testing.T) {
 				switch kind {
 				case "disabled":
 					w.WriteHeader(400)
-					io.WriteString(w, "Unsupported parameter: top_p")
+					writeBody(t, w, "Unsupported parameter: top_p")
 				case "deadline":
 					w.Header().Set("Retry-After", "3")
 					w.WriteHeader(429)
 				case "quota":
 					w.Header().Set("Retry-After", "1")
 					w.WriteHeader(429)
-					io.WriteString(w, `{"error":{"code":"insufficient_quota"}}`)
+					writeBody(t, w, `{"error":{"code":"insufficient_quota"}}`)
 				case "cancelled 429":
 					w.WriteHeader(429)
 				case "long 503":
@@ -388,10 +399,10 @@ func TestPolicyDoesNotLearnFromIncompleteSuccess(t *testing.T) {
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if posts.Add(1) == 1 {
 					w.WriteHeader(400)
-					io.WriteString(w, "Unsupported parameter: temperature")
+					writeBody(t, w, "Unsupported parameter: temperature")
 					return
 				}
-				io.WriteString(w, body)
+				writeBody(t, w, body)
 			}))
 			learned := false
 			policy := Policy{Learn: func(context.Context, []Rule) { learned = true }}
@@ -419,7 +430,7 @@ func TestPolicyAppliesOnlySentOptionsAndPreservesTools(t *testing.T) {
 				t.Errorf("missing options %v", body)
 			}
 			w.WriteHeader(422)
-			io.WriteString(w, "Unknown parameters: parallel_tool_calls, stream_options and temperature")
+			writeBody(t, w, "Unknown parameters: parallel_tool_calls, stream_options and temperature")
 			return
 		}
 		if body["parallel_tool_calls"] != nil || body["stream_options"] != nil {
@@ -443,11 +454,11 @@ func TestPolicyNeverReplaysErrorAfterStreamingContent(t *testing.T) {
 			posts.Add(1)
 			w.Header().Set("Retry-After", "1")
 			if backend == model.LLMBackendAnthropic {
-				io.WriteString(w, "data: "+`{"type":"content_block_delta","delta":{"type":"text_delta","text":"partial"}}`+"\n\n")
+				writeBody(t, w, "data: "+`{"type":"content_block_delta","delta":{"type":"text_delta","text":"partial"}}`+"\n\n")
 			} else {
-				io.WriteString(w, "data: "+`{"choices":[{"delta":{"content":"partial"}}]}`+"\n\n")
+				writeBody(t, w, "data: "+`{"choices":[{"delta":{"content":"partial"}}]}`+"\n\n")
 			}
-			io.WriteString(w, "event: error\ndata: "+`{"error":{"code":429,"status":"RESOURCE_EXHAUSTED"}}`+"\n\n")
+			writeBody(t, w, "event: error\ndata: "+`{"error":{"code":429,"status":"RESOURCE_EXHAUSTED"}}`+"\n\n")
 		}))
 		var blocked time.Duration
 		err := policyProbe(t, srv, backend, true, Policy{Block: func(_ context.Context, _ string, d time.Duration) { blocked = d }}, ChatRequest{})
@@ -473,7 +484,7 @@ func TestPolicyBlocksAt429HeadersAndOnlyRefinesForQuota(t *testing.T) {
 					t.Error("cooldown was not published until after reading the body")
 				}
 				if quota {
-					io.WriteString(w, `{"error":{"code":"insufficient_quota"}}`)
+					writeBody(t, w, `{"error":{"code":"insufficient_quota"}}`)
 				}
 			}))
 			defer srv.Close()
@@ -516,7 +527,7 @@ func TestPolicyRespectsOuterAndInnerLimits(t *testing.T) {
 				w.Header().Set("Retry-After", "1")
 			}
 			w.WriteHeader(tc.status)
-			io.WriteString(w, tc.body)
+			writeBody(t, w, tc.body)
 		}))
 		var blocked string
 		policy := Policy{Block: func(_ context.Context, code string, d time.Duration) { blocked = code }}
@@ -534,7 +545,7 @@ func TestPolicyValueRejectionWithoutStructuredParam(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if posts.Add(1) == 1 {
 			w.WriteHeader(400)
-			io.WriteString(w, `{"error":{"code":"unsupported_value","message":"temperature is not supported"}}`)
+			writeBody(t, w, `{"error":{"code":"unsupported_value","message":"temperature is not supported"}}`)
 			return
 		}
 		writePolicySuccess(w, false, false)

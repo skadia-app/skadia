@@ -965,36 +965,6 @@ func (h *Handler) GetActivitySegmentEfforts(w http.ResponseWriter, r *http.Reque
 	httputil.WriteJSON(w, http.StatusOK, efforts)
 }
 
-// recomputeSegmentEfforts re-matches every eligible activity against the
-// version active at that activity's start time. Existing active rows are
-// superseded per activity instead of deleted, so recalculation remains auditable.
-// It is the library-level core used by both RecomputeSegment (HTTP-triggered,
-// with job tracking) and RecomputeEffortsForActivity (post-fusion, non-fatal).
-//
-// The caller is responsible for running this inside a shutdown.Go goroutine
-// or other long-running context when appropriate.
-func (h *Handler) recomputeSegmentEfforts(ctx context.Context, segmentID, userID string) error {
-	ids, err := h.DB.ListActivityIDsForSegmentBackfill(ctx, userID, segmentID)
-	if err != nil {
-		return fmt.Errorf("list activities for backfill: %w", err)
-	}
-
-	slog.Info("segment recompute: starting", "segment_id", segmentID, "activity_count", len(ids))
-	for _, actID := range ids {
-		if err := h.recomputeSegmentEffortsForActivity(ctx, segmentID, actID, userID); err != nil {
-			slog.Warn("segment recompute: activity match failed",
-				"segment_id", segmentID,
-				"activity_id", actID,
-				"error", err)
-		}
-	}
-	if err := h.DB.UpdateSegmentEffortRanks(ctx, segmentID); err != nil {
-		slog.Warn("segment recompute: final rank update failed", "segment_id", segmentID, "error", err)
-	}
-	slog.Info("segment recompute: done", "segment_id", segmentID)
-	return nil
-}
-
 // recomputeSegmentEffortsForActivity supersedes and re-matches segment_efforts
 // only for a specific (segment_id, activity_id) tuple. Used by
 // RecomputeEffortsForActivity (post-fusion cleanup) to avoid the user-wide

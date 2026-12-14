@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	maps0 "maps"
 	"slices"
 	"strings"
 	"sync"
@@ -340,9 +341,7 @@ func TestArchive_Resolve(t *testing.T) {
 	tiles := map[uint64][]byte{}
 	maps := []map[uint64][]byte{zoomTiles(0, 0, 0, 0), zoomTiles(2, 0, 0, 0), {pmtiles.ZxyToID(4, 5, 6): []byte("z4")}}
 	for _, m := range maps {
-		for k, v := range m {
-			tiles[k] = v
-		}
+		maps0.Copy(tiles, m)
 	}
 	a, _ := openTestArchive(t, buildTestArchive(t, tiles, testArchiveOptions{}))
 	ctx := context.Background()

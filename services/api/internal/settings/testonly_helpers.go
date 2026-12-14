@@ -28,8 +28,7 @@ import (
 //
 // ttl and lastLoad are initialised so that isStale() returns false and the
 // store does not attempt a background DB refresh during tests (MED #21).
-//
-// Deprecated: Test only. Do not use in production code.
+// For tests only; production code builds its store from the database.
 func NewStoreForTest(values map[string]string) *SettingsStore {
 	s := &SettingsStore{
 		cache:    make(map[string]CachedSetting, len(values)),

@@ -2015,9 +2015,9 @@ func applyFusionSportSelection(ctx context.Context, q database.Querier, db *data
 		if err := db.SetRecordingGroupSportTypeTx(ctx, tx, *groupID, database.RecordingGroupSportTuple{
 			SportType:  tuple.SportType,
 			SubType:    subTypePtr,
-			IsElectric: ptrBool(isElectric),
-			IsIndoor:   ptrBool(isIndoor),
-			IsVirtual:  ptrBool(isVirtual),
+			IsElectric: new(isElectric),
+			IsIndoor:   new(isIndoor),
+			IsVirtual:  new(isVirtual),
 		}); err != nil {
 			return err
 		}
@@ -2033,10 +2033,6 @@ func boolFromSelection(preferred, fallback *bool, defaultValue bool) bool {
 		return *fallback
 	}
 	return defaultValue
-}
-
-func ptrBool(v bool) *bool {
-	return &v
 }
 
 func derefString(v *string) string {
@@ -2867,7 +2863,7 @@ func (h *Handler) RevertFusion(w http.ResponseWriter, r *http.Request) {
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to begin revert tx", r.URL.Path)
 		return
 	}
-	defer flipTx.Rollback(ctx) //nolint:errcheck — no-op if committed
+	defer flipTx.Rollback(ctx)
 
 	// pg_try_advisory_xact_lock returns immediately: true = lock acquired, false = contention.
 	// On contention we return 409 immediately instead of blocking the connection indefinitely.

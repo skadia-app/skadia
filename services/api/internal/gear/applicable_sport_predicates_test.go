@@ -117,8 +117,8 @@ func TestLookupBaseDefaults_ParentFallback(t *testing.T) {
 		wantSport   string
 		wantSubType *string
 	}{
-		{"bike.road.endurance", "cycling", strPtr("road")},
-		{"bike.mtb.xc", "cycling", strPtr("mountain")},
+		{"bike.road.endurance", "cycling", new("road")},
+		{"bike.mtb.xc", "cycling", new("mountain")},
 		{"bike.unicycle", "cycling", nil},
 		{"shoes.cycling.indoor", "cycling", nil},
 	}

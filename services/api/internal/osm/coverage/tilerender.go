@@ -30,7 +30,7 @@ func RenderSingleLayerTile(grids []*MappedGrid, palette PaletteFunc, width, heig
 		rowOff := py * width * 4 // NRGBA stride
 		for px := range width {
 			lon := lonBase + float64(px)*lonStep
-			var val uint8 = OutOfBounds
+			var val = OutOfBounds
 			for _, mg := range grids {
 				v := mg.samplePoint(lat, lon)
 				if v != OutOfBounds {

@@ -234,7 +234,7 @@ func synthCableTrack(t *testing.T, spec synthSpec) []StreamPoint {
 	samples := int(float64(spec.durationS)*float64(spec.sampleRateHz)) + 1
 	base := time.Unix(0, 0).UTC()
 	out := make([]StreamPoint, 0, samples)
-	for i := 0; i < samples; i++ {
+	for i := range samples {
 		elapsed := float64(i) * stepS
 		x := spec.meanSpeedMs * elapsed
 		if spec.sinuosity > 1.0 {
@@ -394,31 +394,9 @@ func writeHashIntPtr(b *bytes.Buffer, value *int) {
 	writeHashInt(b, int64(*value))
 }
 
-func assertDelta(t *testing.T, label string, got, want, tolerance float64) {
-	t.Helper()
-	if math.Abs(got-want) > tolerance {
-		t.Fatalf("%s = %.1f, want %.1f ± %.1f", label, got, want, tolerance)
-	}
-}
-
 func absInt(v int) int {
 	if v < 0 {
 		return -v
 	}
 	return v
-}
-
-func mustFloat(v float64) *float64 {
-	return &v
-}
-
-func debugFixtureSample(x, alt float64, dtMS int64) canonicalSample {
-	return canonicalSample{
-		DtMS:      dtMS,
-		XM:        x,
-		YM:        0,
-		AltM:      mustFloat(alt),
-		SpeedMS:   mustFloat(5),
-		DistanceM: mustFloat(x),
-	}
 }

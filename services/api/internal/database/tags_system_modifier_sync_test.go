@@ -2,6 +2,7 @@ package database
 
 import (
 	"context"
+	"slices"
 	"sort"
 	"testing"
 	"time"
@@ -405,12 +406,7 @@ func TestAssignActivitiesToTagSilentlyDropsCrossUserActivityIDs(t *testing.T) {
 }
 
 func containsString(haystack []string, needle string) bool {
-	for _, s := range haystack {
-		if s == needle {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(haystack, needle)
 }
 
 func TestUnassignActivitiesFromTagEBikeSkipsNonCyclingActivities(t *testing.T) {

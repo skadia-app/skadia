@@ -8,11 +8,6 @@ import (
 type CoordRange = edgetags.CoordRange
 type AllRanges = edgetags.AllRanges
 
-const (
-	forestHighlightMin    = edgetags.ForestHighlightMin
-	protectedHighlightMin = edgetags.ProtectedHighlightMin
-)
-
 var (
 	sacLevels = edgetags.SacLevels
 	mtbLevels = edgetags.MtbLevels

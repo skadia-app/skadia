@@ -18,7 +18,7 @@ func TestRouteResult_BuildProperties_ElevationProfileNullVsSlice(t *testing.T) {
 		t.Fatalf("nil ElevationProfile: got %s, want null", string(raw))
 	}
 
-	profile := []ElevationPoint{{DistM: 0, EleM: PtrEle(593)}, {DistM: 100, EleM: PtrEle(610)}}
+	profile := []ElevationPoint{{DistM: 0, EleM: new(float64(593))}, {DistM: 100, EleM: new(float64(610))}}
 	rSet := &RouteResult{ElevationProfile: &profile}
 	propsSet := rSet.buildProperties()
 	raw2, err := json.Marshal(propsSet["elevation_profile"])
@@ -195,9 +195,9 @@ func makeTestLeg(distM float64, profile []ElevationPoint) *RouteResult {
 }
 
 func TestMergeLegs_DistanceAxisContinuity(t *testing.T) {
-	leg1 := makeTestLeg(50.0, []ElevationPoint{{0, PtrEle(100)}, {25, PtrEle(105)}, {50, PtrEle(110)}})
-	leg2 := makeTestLeg(40.0, []ElevationPoint{{0, PtrEle(110)}, {20, PtrEle(120)}, {40, PtrEle(130)}})
-	leg3 := makeTestLeg(60.0, []ElevationPoint{{0, PtrEle(130)}, {30, PtrEle(140)}, {60, PtrEle(150)}})
+	leg1 := makeTestLeg(50.0, []ElevationPoint{{0, new(float64(100))}, {25, new(float64(105))}, {50, new(float64(110))}})
+	leg2 := makeTestLeg(40.0, []ElevationPoint{{0, new(float64(110))}, {20, new(float64(120))}, {40, new(float64(130))}})
+	leg3 := makeTestLeg(60.0, []ElevationPoint{{0, new(float64(130))}, {30, new(float64(140))}, {60, new(float64(150))}})
 	merged := mergeLegs([]*RouteResult{leg1, leg2, leg3})
 	if merged.ElevationProfile == nil {
 		t.Fatal("merged.ElevationProfile is nil, want non-nil")
@@ -223,9 +223,9 @@ func TestMergeLegs_LegProfileDoesntStartAtZero_DistanceShiftPreservesContinuity(
 	// bleibt der Distanz-Shift mathematisch konsistent — der erste
 	// emittierte Punkt landet bei mergedDistM + legProfile[startIdx].DistM,
 	// also nicht zwingend bei mergedDistM.
-	leg1 := makeTestLeg(50.0, []ElevationPoint{{0, PtrEle(100)}, {50, PtrEle(110)}})
+	leg1 := makeTestLeg(50.0, []ElevationPoint{{0, new(float64(100))}, {50, new(float64(110))}})
 	// leg2 startet im internen Profile bei 5m (degenerate erste Edge):
-	leg2 := makeTestLeg(40.0, []ElevationPoint{{5, PtrEle(110)}, {40, PtrEle(130)}})
+	leg2 := makeTestLeg(40.0, []ElevationPoint{{5, new(float64(110))}, {40, new(float64(130))}})
 	merged := mergeLegs([]*RouteResult{leg1, leg2})
 	p := *merged.ElevationProfile
 	// leg1 emits 2 points (indices 0,1). leg2 has 2 input points but dedup
@@ -255,7 +255,7 @@ func TestMergeLegs_LegProfileDoesntStartAtZero_DistanceShiftPreservesContinuity(
 
 func TestMergeLegs_FirstLegNilProfile_NoDedupOnFollowLegStart(t *testing.T) {
 	leg1 := makeTestLeg(50.0, nil) // no profile
-	leg2 := makeTestLeg(40.0, []ElevationPoint{{0, PtrEle(110)}, {40, PtrEle(130)}})
+	leg2 := makeTestLeg(40.0, []ElevationPoint{{0, new(float64(110))}, {40, new(float64(130))}})
 	merged := mergeLegs([]*RouteResult{leg1, leg2})
 	if merged.ElevationProfile == nil {
 		t.Fatal("merged.ElevationProfile is nil, want non-nil")
@@ -272,9 +272,9 @@ func TestMergeLegs_FirstLegNilProfile_NoDedupOnFollowLegStart(t *testing.T) {
 }
 
 func TestMergeLegs_MiddleLegNilProfile_DistanceGap(t *testing.T) {
-	leg1 := makeTestLeg(50.0, []ElevationPoint{{0, PtrEle(100)}, {50, PtrEle(110)}})
+	leg1 := makeTestLeg(50.0, []ElevationPoint{{0, new(float64(100))}, {50, new(float64(110))}})
 	leg2 := makeTestLeg(40.0, nil)
-	leg3 := makeTestLeg(60.0, []ElevationPoint{{0, PtrEle(110)}, {60, PtrEle(150)}})
+	leg3 := makeTestLeg(60.0, []ElevationPoint{{0, new(float64(110))}, {60, new(float64(150))}})
 	merged := mergeLegs([]*RouteResult{leg1, leg2, leg3})
 	p := *merged.ElevationProfile
 	// Per §5.4: dedup gate is len(mergedProfile) > 0.
@@ -351,7 +351,7 @@ func TestMergeLegs_EmptyCoordsWithTags_InvariantSafe(t *testing.T) {
 }
 
 func TestElevationPoint_NullJSONRoundTrip(t *testing.T) {
-	in := []ElevationPoint{{DistM: 0, EleM: PtrEle(100.5)}, {DistM: 50, EleM: nil}}
+	in := []ElevationPoint{{DistM: 0, EleM: new(100.5)}, {DistM: 50, EleM: nil}}
 	buf, err := json.Marshal(in)
 	if err != nil {
 		t.Fatalf("marshal: %v", err)

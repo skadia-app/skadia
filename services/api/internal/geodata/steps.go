@@ -97,9 +97,6 @@ func (s StepID) CellKinds() []CellKind {
 	return nil
 }
 
-// isRemoval reports whether s is a removal step.
-func (s StepID) isRemoval() bool { return s == StepOSMRemove || s == StepSourceRemove }
-
 // Work names the work one attempt on an area carries out: the values
 // captured when the area started (§ resuming). An attempt is continued only
 // while all three are unchanged.

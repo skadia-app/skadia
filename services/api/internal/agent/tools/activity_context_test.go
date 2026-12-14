@@ -43,7 +43,7 @@ func TestActivityContextToolsMetadata(t *testing.T) {
 func TestBuildActivityTerrainSummarySQLScopesActivityAndEnrichments(t *testing.T) {
 	args := queryActivityTerrainSummaryArgs{
 		ActivityID: "00000000-0000-0000-0000-0000000000a1",
-		Limit:      activityIntPtr(500),
+		Limit:      new(500),
 	}
 	sql, params, criteria, err := buildActivityTerrainSummarySQL("00000000-0000-0000-0000-000000000001", args, fixedAgentToolNow())
 	if err != nil {
@@ -113,7 +113,7 @@ func TestBuildWeatherAtPointTimeSQLScopesThroughActivitiesAndRanksTargetTime(t *
 	args := queryWeatherAtPointTimeArgs{
 		ActivityID: "00000000-0000-0000-0000-0000000000a1",
 		AtTime:     "2026-05-12T08:30:00Z",
-		Limit:      activityIntPtr(100),
+		Limit:      new(100),
 	}
 	sql, params, err := buildWeatherAtPointTimeSQL("00000000-0000-0000-0000-000000000001", args)
 	if err != nil {
@@ -141,7 +141,7 @@ func TestBuildWeatherAtPointTimeSQLScopesThroughActivitiesAndRanksTargetTime(t *
 func TestBuildWeatherAtPointTimeSQLSupportsActivityOffset(t *testing.T) {
 	args := queryWeatherAtPointTimeArgs{
 		ActivityID: "00000000-0000-0000-0000-0000000000a1",
-		OffsetS:    activityFloatPtr(600),
+		OffsetS:    new(float64(600)),
 	}
 	sql, params, err := buildWeatherAtPointTimeSQL("user-1", args)
 	if err != nil {

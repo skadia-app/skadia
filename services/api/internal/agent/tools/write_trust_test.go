@@ -303,7 +303,8 @@ func runAskingWrite(t *testing.T, env writeTrustRuntimeEnv, req agent.ToolRuntim
 		t.Fatal("Resolve returned false")
 	}
 	select {
-	case <-done:
+	case err := <-done:
+		t.Logf("Execute returned: %v", err)
 	case <-time.After(2 * time.Second):
 		t.Fatal("Execute did not return")
 	}

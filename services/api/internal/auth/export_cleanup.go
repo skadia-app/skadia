@@ -176,10 +176,6 @@ func stripExpiredExportArtifactJSON(metadata []byte, artifact gdprartifacts.Arti
 	return json.Marshal(obj)
 }
 
-func (h *Handler) reconcileMissingArtifactsForStatus(ctx context.Context, jobID, userID string) {
-	h.reconcileExportArtifactForStatus(ctx, jobID, userID, nil)
-}
-
 func (h *Handler) reconcileExportArtifactForStatus(ctx context.Context, jobID, userID string, metadata []byte) ([]byte, string) {
 	if h == nil || h.DB == nil || h.ArtifactStore == nil || len(metadata) == 0 {
 		return metadata, ""

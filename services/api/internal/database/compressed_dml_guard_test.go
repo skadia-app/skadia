@@ -5,6 +5,7 @@ import (
 	"go/parser"
 	"go/token"
 	"io/fs"
+	"maps"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -128,9 +129,7 @@ func TestCompressedTableDMLGuard(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		for k, v := range findUnguardedCompressedDML(fset, file, filepath.ToSlash(rel)) {
-			found[k] = v
-		}
+		maps.Copy(found, findUnguardedCompressedDML(fset, file, filepath.ToSlash(rel)))
 		return nil
 	})
 	if err != nil {

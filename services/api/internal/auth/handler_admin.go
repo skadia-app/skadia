@@ -497,7 +497,9 @@ func (h *Handler) AdminSetUserAdmin(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Token revocation and audit log run after a successful commit.
-	h.DB.RevokeAllUserTokens(r.Context(), targetID)
+	if err := h.DB.RevokeAllUserTokens(r.Context(), targetID); err != nil {
+		slog.Error("revoke user tokens failed", "error", err, "target_user_id", targetID)
+	}
 	event := "admin_promote_user"
 	if !req.IsAdmin {
 		event = "admin_demote_user"
@@ -594,7 +596,9 @@ func (h *Handler) AdminDeleteUser(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Token revocation and audit log run after a successful commit.
-	h.DB.RevokeAllUserTokens(r.Context(), targetID)
+	if err := h.DB.RevokeAllUserTokens(r.Context(), targetID); err != nil {
+		slog.Error("revoke user tokens failed", "error", err, "target_user_id", targetID)
+	}
 	h.WatcherManager.SyncUser(h.DB, targetID)
 	go h.DB.LogAuthEvent(h.shutdownCtx, adminID, "admin_delete_user", middleware.ClientIP(r), r.UserAgent(),
 		map[string]string{"target_user_id": targetID, "target_username": target.Username})

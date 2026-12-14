@@ -202,8 +202,7 @@ func logEmailTemplateAudit(r *http.Request, h *Handler, adminID, eventType strin
 }
 
 func writeEmailTemplateDecodeError(w http.ResponseWriter, err error) {
-	var maxBytesErr *http.MaxBytesError
-	if errors.As(err, &maxBytesErr) {
+	if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
 		httputil.WriteJSONNoCache(w, http.StatusRequestEntityTooLarge, map[string]string{"error": "request_too_large"})
 		return
 	}

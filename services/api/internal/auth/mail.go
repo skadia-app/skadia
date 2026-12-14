@@ -225,7 +225,11 @@ func (m *Mailer) sendOrEnqueue(userID, to string, locale EmailLocale, templateKe
 		}
 		return
 	}
-	go m.sendTemplate(to, templateKey, locale, payload)
+	go func() {
+		if err := m.sendTemplate(to, templateKey, locale, payload); err != nil {
+			slog.Error("send email failed", "to", to, "template", templateKey, "error", err)
+		}
+	}()
 }
 
 func (m *Mailer) sendTemplate(to string, templateKey EmailTemplateKey, locale EmailLocale, payload map[string]string) error {

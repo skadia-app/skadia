@@ -2,6 +2,7 @@ package gear
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -328,10 +329,8 @@ func validateUnitNumberValue(attr Attribute, val any) *ValidationError {
 		// No constraint on allowed units.
 		return nil
 	}
-	for _, u := range attr.AllowedUnits {
-		if u == unitStr {
-			return nil
-		}
+	if slices.Contains(attr.AllowedUnits, unitStr) {
+		return nil
 	}
 	return &ValidationError{
 		Field: attr.Key,

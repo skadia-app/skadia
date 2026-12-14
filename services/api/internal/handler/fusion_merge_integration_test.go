@@ -286,17 +286,17 @@ func TestFusionMerge_UnifiedTimeline_IncludesAllSources(t *testing.T) {
 	t7 := base.Add(6 * time.Second)
 
 	insertStreams(t, db, srcA, []model.StreamPoint{
-		{Time: t1, HeartRate: fusionPtrI16(120)},
-		{Time: t2, HeartRate: fusionPtrI16(122)},
-		{Time: t3, HeartRate: fusionPtrI16(124)},
+		{Time: t1, HeartRate: new(int16(120))},
+		{Time: t2, HeartRate: new(int16(122))},
+		{Time: t3, HeartRate: new(int16(124))},
 	})
 	insertStreams(t, db, srcB, []model.StreamPoint{
-		{Time: t4, PowerW: fusionPtrI16(200)},
-		{Time: t5, PowerW: fusionPtrI16(205)},
+		{Time: t4, PowerW: new(int16(200))},
+		{Time: t5, PowerW: new(int16(205))},
 	})
 	insertStreams(t, db, srcC, []model.StreamPoint{
-		{Time: t6, HeartRate: fusionPtrI16(130)},
-		{Time: t7, HeartRate: fusionPtrI16(131)},
+		{Time: t6, HeartRate: new(int16(130))},
+		{Time: t7, HeartRate: new(int16(131))},
 	})
 
 	tx, err := pool.Begin(ctx)
@@ -374,16 +374,16 @@ func TestFusionMerge_GPSOverlayCOALESCEAltitude(t *testing.T) {
 	insertStreams(t, db, targetID, []model.StreamPoint{
 		{
 			Time:      now,
-			Lat:       fusionPtrF64(targetLat),
-			Lng:       fusionPtrF64(targetLng),
-			AltitudeM: fusionPtrF64(targetAlt),
+			Lat:       new(targetLat),
+			Lng:       new(targetLng),
+			AltitudeM: new(targetAlt),
 		},
 	})
 	insertStreams(t, db, sourceID, []model.StreamPoint{
 		{
 			Time:      now,
-			Lat:       fusionPtrF64(sourceLat),
-			Lng:       fusionPtrF64(sourceLng),
+			Lat:       new(sourceLat),
+			Lng:       new(sourceLng),
 			AltitudeM: nil, // explicitly NULL — source has no altitude
 		},
 	})
@@ -483,13 +483,13 @@ func TestFusionMerge_FuseGPSIncludesTarget(t *testing.T) {
 	// SrcB:   2 GPS points in time range 10:03–10:04 (no overlap)
 	base := time.Date(2024, 3, 15, 10, 0, 0, 0, time.UTC)
 	targetStreams := []model.StreamPoint{
-		{Time: base, Lat: fusionPtrF64(47.0), Lng: fusionPtrF64(11.0), AltitudeM: fusionPtrF64(600.0)},
-		{Time: base.Add(1 * time.Second), Lat: fusionPtrF64(47.01), Lng: fusionPtrF64(11.01), AltitudeM: fusionPtrF64(601.0)},
-		{Time: base.Add(2 * time.Second), Lat: fusionPtrF64(47.02), Lng: fusionPtrF64(11.02), AltitudeM: fusionPtrF64(602.0)},
+		{Time: base, Lat: new(47.0), Lng: new(11.0), AltitudeM: new(600.0)},
+		{Time: base.Add(1 * time.Second), Lat: new(47.01), Lng: new(11.01), AltitudeM: new(601.0)},
+		{Time: base.Add(2 * time.Second), Lat: new(47.02), Lng: new(11.02), AltitudeM: new(602.0)},
 	}
 	srcBStreams := []model.StreamPoint{
-		{Time: base.Add(3 * time.Second), Lat: fusionPtrF64(47.03), Lng: fusionPtrF64(11.03), AltitudeM: fusionPtrF64(603.0)},
-		{Time: base.Add(4 * time.Second), Lat: fusionPtrF64(47.04), Lng: fusionPtrF64(11.04), AltitudeM: fusionPtrF64(604.0)},
+		{Time: base.Add(3 * time.Second), Lat: new(47.03), Lng: new(11.03), AltitudeM: new(603.0)},
+		{Time: base.Add(4 * time.Second), Lat: new(47.04), Lng: new(11.04), AltitudeM: new(604.0)},
 	}
 
 	insertStreams(t, db, targetID, targetStreams)
@@ -609,9 +609,9 @@ func TestFusionMerge_AggregateMinTemperatureFilter(t *testing.T) {
 		{Time: base, TemperatureC: nil},                              // NULL — should be ignored
 		{Time: base.Add(1 * time.Second), TemperatureC: nil},         // NULL — should be ignored
 		{Time: base.Add(2 * time.Second), TemperatureC: &glitchTemp}, // 0°C glitch — should be ignored by fix
-		{Time: base.Add(3 * time.Second), TemperatureC: fusionPtrI16(19)},
-		{Time: base.Add(4 * time.Second), TemperatureC: fusionPtrI16(22)},
-		{Time: base.Add(5 * time.Second), TemperatureC: fusionPtrI16(25)},
+		{Time: base.Add(3 * time.Second), TemperatureC: new(int16(19))},
+		{Time: base.Add(4 * time.Second), TemperatureC: new(int16(22))},
+		{Time: base.Add(5 * time.Second), TemperatureC: new(int16(25))},
 	})
 
 	// --- Replicate the exact recompute query from applyFusionTxExtras ---
@@ -677,12 +677,12 @@ func TestFusionMerge_RevertFusion_DeletesStreams(t *testing.T) {
 
 	base := time.Now().UTC().Truncate(time.Second)
 	insertStreams(t, db, targetID, []model.StreamPoint{
-		{Time: base, HeartRate: fusionPtrI16(130)},
-		{Time: base.Add(1 * time.Second), HeartRate: fusionPtrI16(132)},
+		{Time: base, HeartRate: new(int16(130))},
+		{Time: base.Add(1 * time.Second), HeartRate: new(int16(132))},
 	})
 	insertStreams(t, db, sourceID, []model.StreamPoint{
-		{Time: base, PowerW: fusionPtrI16(200)},
-		{Time: base.Add(1 * time.Second), PowerW: fusionPtrI16(205)},
+		{Time: base, PowerW: new(int16(200))},
+		{Time: base.Add(1 * time.Second), PowerW: new(int16(205))},
 	})
 
 	// --- Create a merged activity (replicate the V1 merge path manually) ---
@@ -819,7 +819,7 @@ func TestFusionMerge_FinalizeStreams_ColumnCount(t *testing.T) {
 	insertStreams(t, db, targetID, []model.StreamPoint{
 		{
 			Time:                 base,
-			HeartRate:            fusionPtrI16(145),
+			HeartRate:            new(int16(145)),
 			RadarVehicleCount:    &radarCount,
 			RadarNearestRangeM:   &radarRange,
 			RadarTotalCount:      &radarTotal,
@@ -828,7 +828,7 @@ func TestFusionMerge_FinalizeStreams_ColumnCount(t *testing.T) {
 		},
 		{
 			Time:      base.Add(1 * time.Second),
-			HeartRate: fusionPtrI16(147),
+			HeartRate: new(int16(147)),
 		},
 	})
 
@@ -1030,12 +1030,12 @@ func TestRevertFusionClearsMemberships(t *testing.T) {
 
 	base := time.Now().UTC().Truncate(time.Second)
 	insertStreams(t, db, targetID, []model.StreamPoint{
-		{Time: base, HeartRate: fusionPtrI16(130)},
-		{Time: base.Add(1 * time.Second), HeartRate: fusionPtrI16(132)},
+		{Time: base, HeartRate: new(int16(130))},
+		{Time: base.Add(1 * time.Second), HeartRate: new(int16(132))},
 	})
 	insertStreams(t, db, sourceID, []model.StreamPoint{
-		{Time: base, PowerW: fusionPtrI16(200)},
-		{Time: base.Add(1 * time.Second), PowerW: fusionPtrI16(205)},
+		{Time: base, PowerW: new(int16(200))},
+		{Time: base.Add(1 * time.Second), PowerW: new(int16(205))},
 	})
 
 	// Seed merged activity + memberships + legacy flags in one tx.
@@ -1203,22 +1203,22 @@ func TestFusionMembershipsAfterFuse(t *testing.T) {
 	actC := insertMinimalActivity(t, db, userID)
 
 	base := time.Date(2024, 6, 1, 8, 0, 0, 0, time.UTC)
-	lat, lng := fusionPtrF64(47.0), fusionPtrF64(11.0)
+	lat, lng := new(47.0), new(11.0)
 
 	// A: GPS + HR
 	insertStreams(t, db, actA, []model.StreamPoint{
-		{Time: base, Lat: lat, Lng: lng, HeartRate: fusionPtrI16(120)},
-		{Time: base.Add(1 * time.Second), Lat: lat, Lng: lng, HeartRate: fusionPtrI16(122)},
+		{Time: base, Lat: lat, Lng: lng, HeartRate: new(int16(120))},
+		{Time: base.Add(1 * time.Second), Lat: lat, Lng: lng, HeartRate: new(int16(122))},
 	})
 	// B: GPS + HR (the "hr" source)
 	insertStreams(t, db, actB, []model.StreamPoint{
-		{Time: base, Lat: lat, Lng: lng, HeartRate: fusionPtrI16(140)},
-		{Time: base.Add(1 * time.Second), Lat: lat, Lng: lng, HeartRate: fusionPtrI16(142)},
+		{Time: base, Lat: lat, Lng: lng, HeartRate: new(int16(140))},
+		{Time: base.Add(1 * time.Second), Lat: lat, Lng: lng, HeartRate: new(int16(142))},
 	})
 	// C: GPS + Power (the "power" source)
 	insertStreams(t, db, actC, []model.StreamPoint{
-		{Time: base, Lat: lat, Lng: lng, PowerW: fusionPtrI16(200)},
-		{Time: base.Add(1 * time.Second), Lat: lat, Lng: lng, PowerW: fusionPtrI16(205)},
+		{Time: base, Lat: lat, Lng: lng, PowerW: new(int16(200))},
+		{Time: base.Add(1 * time.Second), Lat: lat, Lng: lng, PowerW: new(int16(205))},
 	})
 
 	// Build request: Sources=[A,B,C], FieldMap={"gps":"fuse","hr":B,"power":C}
@@ -1385,14 +1385,14 @@ func TestFusionMergeConcurrentSameUser(t *testing.T) {
 	actB := insertMinimalActivity(t, db, userID)
 
 	base := time.Date(2024, 7, 1, 9, 0, 0, 0, time.UTC)
-	lat, lng := fusionPtrF64(47.5), fusionPtrF64(11.5)
+	lat, lng := new(47.5), new(11.5)
 	insertStreams(t, db, actA, []model.StreamPoint{
-		{Time: base, Lat: lat, Lng: lng, HeartRate: fusionPtrI16(130)},
-		{Time: base.Add(1 * time.Second), Lat: lat, Lng: lng, HeartRate: fusionPtrI16(132)},
+		{Time: base, Lat: lat, Lng: lng, HeartRate: new(int16(130))},
+		{Time: base.Add(1 * time.Second), Lat: lat, Lng: lng, HeartRate: new(int16(132))},
 	})
 	insertStreams(t, db, actB, []model.StreamPoint{
-		{Time: base, Lat: lat, Lng: lng, PowerW: fusionPtrI16(210)},
-		{Time: base.Add(1 * time.Second), Lat: lat, Lng: lng, PowerW: fusionPtrI16(215)},
+		{Time: base, Lat: lat, Lng: lng, PowerW: new(int16(210))},
+		{Time: base.Add(1 * time.Second), Lat: lat, Lng: lng, PowerW: new(int16(215))},
 	})
 
 	// Build the request body: FusionMerge with sources=[A, B].
@@ -1411,10 +1411,8 @@ func TestFusionMergeConcurrentSameUser(t *testing.T) {
 	h := &Handler{DB: db}
 
 	var wg sync.WaitGroup
-	for i := 0; i < 2; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+	for range 2 {
+		wg.Go(func() {
 
 			httpReq := httptest.NewRequest(http.MethodPost, "/api/v1/fusion-merge",
 				strings.NewReader(reqBodyStr))
@@ -1429,7 +1427,7 @@ func TestFusionMergeConcurrentSameUser(t *testing.T) {
 
 			h.FusionMerge(rr, httpReq)
 			results <- result{code: rr.Code, body: rr.Body.String()}
-		}()
+		})
 	}
 
 	// Release both goroutines simultaneously.
@@ -1513,18 +1511,18 @@ func TestFusionMergeConcurrentSameUser_ThreeSources(t *testing.T) {
 	actC := insertMinimalActivity(t, db, userID)
 
 	base := time.Date(2024, 7, 1, 9, 0, 0, 0, time.UTC)
-	lat, lng := fusionPtrF64(47.5), fusionPtrF64(11.5)
+	lat, lng := new(47.5), new(11.5)
 	insertStreams(t, db, actA, []model.StreamPoint{
-		{Time: base, Lat: lat, Lng: lng, HeartRate: fusionPtrI16(130)},
-		{Time: base.Add(1 * time.Second), Lat: lat, Lng: lng, HeartRate: fusionPtrI16(132)},
+		{Time: base, Lat: lat, Lng: lng, HeartRate: new(int16(130))},
+		{Time: base.Add(1 * time.Second), Lat: lat, Lng: lng, HeartRate: new(int16(132))},
 	})
 	insertStreams(t, db, actB, []model.StreamPoint{
-		{Time: base, Lat: lat, Lng: lng, HeartRate: fusionPtrI16(135)},
-		{Time: base.Add(1 * time.Second), Lat: lat, Lng: lng, HeartRate: fusionPtrI16(137)},
+		{Time: base, Lat: lat, Lng: lng, HeartRate: new(int16(135))},
+		{Time: base.Add(1 * time.Second), Lat: lat, Lng: lng, HeartRate: new(int16(137))},
 	})
 	insertStreams(t, db, actC, []model.StreamPoint{
-		{Time: base, Lat: lat, Lng: lng, PowerW: fusionPtrI16(210)},
-		{Time: base.Add(1 * time.Second), Lat: lat, Lng: lng, PowerW: fusionPtrI16(215)},
+		{Time: base, Lat: lat, Lng: lng, PowerW: new(int16(210))},
+		{Time: base.Add(1 * time.Second), Lat: lat, Lng: lng, PowerW: new(int16(215))},
 	})
 
 	// Request body: all sources are equal (no target URL param).
@@ -1543,10 +1541,8 @@ func TestFusionMergeConcurrentSameUser_ThreeSources(t *testing.T) {
 	h := &Handler{DB: db}
 
 	var wg sync.WaitGroup
-	for i := 0; i < 2; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+	for range 2 {
+		wg.Go(func() {
 
 			httpReq := httptest.NewRequest(http.MethodPost,
 				"/api/v1/fusion-merge",
@@ -1560,7 +1556,7 @@ func TestFusionMergeConcurrentSameUser_ThreeSources(t *testing.T) {
 			<-start
 			h.FusionMerge(rr, httpReq)
 			results <- result{code: rr.Code, body: rr.Body.String()}
-		}()
+		})
 	}
 
 	close(start)
@@ -1635,7 +1631,7 @@ func TestFusionOfFusionLifecycle(t *testing.T) {
 	actC := insertMinimalActivity(t, db, userID)
 
 	base := time.Date(2024, 9, 1, 7, 0, 0, 0, time.UTC)
-	lat, lng := fusionPtrF64(47.2), fusionPtrF64(11.2)
+	lat, lng := new(47.2), new(11.2)
 
 	// A: GPS
 	insertStreams(t, db, actA, []model.StreamPoint{
@@ -1644,13 +1640,13 @@ func TestFusionOfFusionLifecycle(t *testing.T) {
 	})
 	// B: GPS + HR
 	insertStreams(t, db, actB, []model.StreamPoint{
-		{Time: base, Lat: lat, Lng: lng, HeartRate: fusionPtrI16(130)},
-		{Time: base.Add(1 * time.Second), Lat: lat, Lng: lng, HeartRate: fusionPtrI16(132)},
+		{Time: base, Lat: lat, Lng: lng, HeartRate: new(int16(130))},
+		{Time: base.Add(1 * time.Second), Lat: lat, Lng: lng, HeartRate: new(int16(132))},
 	})
 	// C: GPS + Power
 	insertStreams(t, db, actC, []model.StreamPoint{
-		{Time: base, Lat: lat, Lng: lng, PowerW: fusionPtrI16(200)},
-		{Time: base.Add(1 * time.Second), Lat: lat, Lng: lng, PowerW: fusionPtrI16(205)},
+		{Time: base, Lat: lat, Lng: lng, PowerW: new(int16(200))},
+		{Time: base.Add(1 * time.Second), Lat: lat, Lng: lng, PowerW: new(int16(205))},
 	})
 
 	h := &Handler{DB: db}
@@ -2215,14 +2211,14 @@ func TestRevertFusionRestoresPhotos(t *testing.T) {
 	actB := insertMinimalActivity(t, db, userID)
 
 	base := time.Date(2024, 10, 1, 8, 0, 0, 0, time.UTC)
-	lat, lng := fusionPtrF64(47.3), fusionPtrF64(11.4)
+	lat, lng := new(47.3), new(11.4)
 	insertStreams(t, db, actA, []model.StreamPoint{
-		{Time: base, Lat: lat, Lng: lng, HeartRate: fusionPtrI16(140)},
-		{Time: base.Add(1 * time.Second), Lat: lat, Lng: lng, HeartRate: fusionPtrI16(142)},
+		{Time: base, Lat: lat, Lng: lng, HeartRate: new(int16(140))},
+		{Time: base.Add(1 * time.Second), Lat: lat, Lng: lng, HeartRate: new(int16(142))},
 	})
 	insertStreams(t, db, actB, []model.StreamPoint{
-		{Time: base, Lat: lat, Lng: lng, PowerW: fusionPtrI16(220)},
-		{Time: base.Add(1 * time.Second), Lat: lat, Lng: lng, PowerW: fusionPtrI16(225)},
+		{Time: base, Lat: lat, Lng: lng, PowerW: new(int16(220))},
+		{Time: base.Add(1 * time.Second), Lat: lat, Lng: lng, PowerW: new(int16(225))},
 	})
 
 	// Insert photos: 2 for A, 1 for B.
@@ -2416,14 +2412,14 @@ func TestRevertFusionConcurrentSameUser(t *testing.T) {
 	actB := insertMinimalActivity(t, db, userID)
 
 	base := time.Date(2024, 11, 1, 9, 0, 0, 0, time.UTC)
-	lat, lng := fusionPtrF64(47.6), fusionPtrF64(11.6)
+	lat, lng := new(47.6), new(11.6)
 	insertStreams(t, db, actA, []model.StreamPoint{
-		{Time: base, Lat: lat, Lng: lng, HeartRate: fusionPtrI16(135)},
-		{Time: base.Add(1 * time.Second), Lat: lat, Lng: lng, HeartRate: fusionPtrI16(137)},
+		{Time: base, Lat: lat, Lng: lng, HeartRate: new(int16(135))},
+		{Time: base.Add(1 * time.Second), Lat: lat, Lng: lng, HeartRate: new(int16(137))},
 	})
 	insertStreams(t, db, actB, []model.StreamPoint{
-		{Time: base, Lat: lat, Lng: lng, PowerW: fusionPtrI16(215)},
-		{Time: base.Add(1 * time.Second), Lat: lat, Lng: lng, PowerW: fusionPtrI16(220)},
+		{Time: base, Lat: lat, Lng: lng, PowerW: new(int16(215))},
+		{Time: base.Add(1 * time.Second), Lat: lat, Lng: lng, PowerW: new(int16(220))},
 	})
 
 	// Fuse A + B → merged M.
@@ -2476,15 +2472,13 @@ func TestRevertFusionConcurrentSameUser(t *testing.T) {
 	start := make(chan struct{})
 
 	var wg sync.WaitGroup
-	for i := 0; i < 2; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+	for range 2 {
+		wg.Go(func() {
 			rr := httptest.NewRecorder()
 			<-start
 			h.RevertFusion(rr, buildRevertReq())
 			results <- result{code: rr.Code, body: rr.Body.String()}
-		}()
+		})
 	}
 
 	// Release both goroutines simultaneously.
@@ -2572,14 +2566,14 @@ func TestRevertFusionReturnsConflictWhenFusionLockHeld(t *testing.T) {
 	actB := insertMinimalActivity(t, db, userID)
 
 	base := time.Date(2024, 11, 2, 9, 0, 0, 0, time.UTC)
-	lat, lng := fusionPtrF64(47.6), fusionPtrF64(11.6)
+	lat, lng := new(47.6), new(11.6)
 	insertStreams(t, db, actA, []model.StreamPoint{
-		{Time: base, Lat: lat, Lng: lng, HeartRate: fusionPtrI16(135)},
-		{Time: base.Add(1 * time.Second), Lat: lat, Lng: lng, HeartRate: fusionPtrI16(137)},
+		{Time: base, Lat: lat, Lng: lng, HeartRate: new(int16(135))},
+		{Time: base.Add(1 * time.Second), Lat: lat, Lng: lng, HeartRate: new(int16(137))},
 	})
 	insertStreams(t, db, actB, []model.StreamPoint{
-		{Time: base, Lat: lat, Lng: lng, PowerW: fusionPtrI16(215)},
-		{Time: base.Add(1 * time.Second), Lat: lat, Lng: lng, PowerW: fusionPtrI16(220)},
+		{Time: base, Lat: lat, Lng: lng, PowerW: new(int16(215))},
+		{Time: base.Add(1 * time.Second), Lat: lat, Lng: lng, PowerW: new(int16(220))},
 	})
 
 	h := &Handler{DB: db}
@@ -2662,14 +2656,14 @@ func TestRevertFusionWrongUser(t *testing.T) {
 	actB := insertMinimalActivity(t, db, userA)
 
 	base := time.Date(2025, 1, 1, 10, 0, 0, 0, time.UTC)
-	lat, lng := fusionPtrF64(47.5), fusionPtrF64(11.5)
+	lat, lng := new(47.5), new(11.5)
 	insertStreams(t, db, actA, []model.StreamPoint{
-		{Time: base, Lat: lat, Lng: lng, HeartRate: fusionPtrI16(130)},
-		{Time: base.Add(1 * time.Second), Lat: lat, Lng: lng, HeartRate: fusionPtrI16(132)},
+		{Time: base, Lat: lat, Lng: lng, HeartRate: new(int16(130))},
+		{Time: base.Add(1 * time.Second), Lat: lat, Lng: lng, HeartRate: new(int16(132))},
 	})
 	insertStreams(t, db, actB, []model.StreamPoint{
-		{Time: base, Lat: lat, Lng: lng, PowerW: fusionPtrI16(200)},
-		{Time: base.Add(1 * time.Second), Lat: lat, Lng: lng, PowerW: fusionPtrI16(205)},
+		{Time: base, Lat: lat, Lng: lng, PowerW: new(int16(200))},
+		{Time: base.Add(1 * time.Second), Lat: lat, Lng: lng, PowerW: new(int16(205))},
 	})
 
 	// User A fuses A+B → M.
@@ -2819,20 +2813,20 @@ func TestTransitiveFusionPhotoRestore(t *testing.T) {
 	actC := insertMinimalActivity(t, db, userID)
 
 	base := time.Date(2025, 3, 1, 10, 0, 0, 0, time.UTC)
-	lat, lng := fusionPtrF64(47.1), fusionPtrF64(11.1)
+	lat, lng := new(47.1), new(11.1)
 
 	// Seed minimal streams so FusionMerge does not reject empty-stream sources.
 	insertStreams(t, db, actA, []model.StreamPoint{
-		{Time: base, Lat: lat, Lng: lng, HeartRate: fusionPtrI16(130)},
-		{Time: base.Add(1 * time.Second), Lat: lat, Lng: lng, HeartRate: fusionPtrI16(132)},
+		{Time: base, Lat: lat, Lng: lng, HeartRate: new(int16(130))},
+		{Time: base.Add(1 * time.Second), Lat: lat, Lng: lng, HeartRate: new(int16(132))},
 	})
 	insertStreams(t, db, actB, []model.StreamPoint{
-		{Time: base, Lat: lat, Lng: lng, PowerW: fusionPtrI16(200)},
-		{Time: base.Add(1 * time.Second), Lat: lat, Lng: lng, PowerW: fusionPtrI16(205)},
+		{Time: base, Lat: lat, Lng: lng, PowerW: new(int16(200))},
+		{Time: base.Add(1 * time.Second), Lat: lat, Lng: lng, PowerW: new(int16(205))},
 	})
 	insertStreams(t, db, actC, []model.StreamPoint{
-		{Time: base.Add(2 * time.Second), Lat: lat, Lng: lng, HeartRate: fusionPtrI16(135)},
-		{Time: base.Add(3 * time.Second), Lat: lat, Lng: lng, HeartRate: fusionPtrI16(137)},
+		{Time: base.Add(2 * time.Second), Lat: lat, Lng: lng, HeartRate: new(int16(135))},
+		{Time: base.Add(3 * time.Second), Lat: lat, Lng: lng, HeartRate: new(int16(137))},
 	})
 
 	// Each source gets exactly one photo with a unique file_hash so the
@@ -3199,14 +3193,14 @@ func TestCopyRelatedTablesUnionPartialFailureRollsBack(t *testing.T) {
 	actB := insertMinimalActivity(t, db, userID)
 
 	base := time.Date(2024, 11, 1, 9, 0, 0, 0, time.UTC)
-	lat, lng := fusionPtrF64(47.5), fusionPtrF64(11.0)
+	lat, lng := new(47.5), new(11.0)
 	insertStreams(t, db, actA, []model.StreamPoint{
-		{Time: base, Lat: lat, Lng: lng, HeartRate: fusionPtrI16(130)},
-		{Time: base.Add(time.Second), Lat: lat, Lng: lng, HeartRate: fusionPtrI16(132)},
+		{Time: base, Lat: lat, Lng: lng, HeartRate: new(int16(130))},
+		{Time: base.Add(time.Second), Lat: lat, Lng: lng, HeartRate: new(int16(132))},
 	})
 	insertStreams(t, db, actB, []model.StreamPoint{
-		{Time: base, Lat: lat, Lng: lng, PowerW: fusionPtrI16(200)},
-		{Time: base.Add(time.Second), Lat: lat, Lng: lng, PowerW: fusionPtrI16(205)},
+		{Time: base, Lat: lat, Lng: lng, PowerW: new(int16(200))},
+		{Time: base.Add(time.Second), Lat: lat, Lng: lng, PowerW: new(int16(205))},
 	})
 
 	// Insert 1 photo per source.
@@ -3433,7 +3427,7 @@ func TestFusionMerge_ElevationFromStreams_UpDown100m(t *testing.T) {
 	// Source B: minimal stream so Sources>=2 validation passes.
 	actB := insertMinimalActivity(t, db, userID)
 	insertStreams(t, db, actB, []model.StreamPoint{
-		{Time: now, AltitudeM: fusionPtrF64(50)},
+		{Time: now, AltitudeM: new(float64(50))},
 	})
 
 	// Fusion via HTTP-Handler; altitude field mapped to actA.
@@ -3495,7 +3489,7 @@ func TestFusionMerge_ElevationConstantAltitude(t *testing.T) {
 
 	actB := insertMinimalActivity(t, db, userID)
 	insertStreams(t, db, actB, []model.StreamPoint{
-		{Time: now, AltitudeM: fusionPtrF64(100)},
+		{Time: now, AltitudeM: new(float64(100))},
 	})
 
 	h := &Handler{DB: db}
@@ -3620,7 +3614,7 @@ func TestFusionMerge_ElevationSkipsNullGapsAndComputesOverNonNull(t *testing.T) 
 
 	actB := insertMinimalActivity(t, db, userID)
 	insertStreams(t, db, actB, []model.StreamPoint{
-		{Time: now, AltitudeM: fusionPtrF64(50)},
+		{Time: now, AltitudeM: new(float64(50))},
 	})
 
 	h := &Handler{DB: db}
@@ -3748,7 +3742,7 @@ func TestFusionMerge_ElevationTimeGapExcluded(t *testing.T) {
 
 	actB := insertMinimalActivity(t, db, userID)
 	insertStreams(t, db, actB, []model.StreamPoint{
-		{Time: now, AltitudeM: fusionPtrF64(0)},
+		{Time: now, AltitudeM: new(float64(0))},
 	})
 
 	h := &Handler{DB: db}
@@ -3818,7 +3812,7 @@ func TestFusionMerge_ElevationTimeGap60sIncluded(t *testing.T) {
 
 	actB := insertMinimalActivity(t, db, userID)
 	insertStreams(t, db, actB, []model.StreamPoint{
-		{Time: now, AltitudeM: fusionPtrF64(0)},
+		{Time: now, AltitudeM: new(float64(0))},
 	})
 
 	h := &Handler{DB: db}
@@ -4071,7 +4065,7 @@ func TestFusionMerge_AggregateFailureSkipsElevation(t *testing.T) {
 		{Time: now.Add(time.Second), AltitudeM: &alt100},
 	})
 	insertStreams(t, db, actB, []model.StreamPoint{
-		{Time: now, HeartRate: fusionPtrI16(130)},
+		{Time: now, HeartRate: new(int16(130))},
 	})
 
 	// Set a known pre-fusion elevation on actA so we can verify it was not changed.
@@ -4299,12 +4293,12 @@ func TestFusionMerge_MetadataOverrideWarnings_SurfaceInResponse(t *testing.T) {
 	actB := insertMinimalActivity(t, db, userID)
 
 	base := time.Date(2024, 7, 1, 9, 0, 0, 0, time.UTC)
-	lat, lng := fusionPtrF64(47.5), fusionPtrF64(11.5)
+	lat, lng := new(47.5), new(11.5)
 	insertStreams(t, db, actA, []model.StreamPoint{
-		{Time: base, Lat: lat, Lng: lng, HeartRate: fusionPtrI16(130)},
+		{Time: base, Lat: lat, Lng: lng, HeartRate: new(int16(130))},
 	})
 	insertStreams(t, db, actB, []model.StreamPoint{
-		{Time: base, Lat: lat, Lng: lng, PowerW: fusionPtrI16(210)},
+		{Time: base, Lat: lat, Lng: lng, PowerW: new(int16(210))},
 	})
 
 	// Inject a TxFactory that wraps the real tx in a mockTx failing on the

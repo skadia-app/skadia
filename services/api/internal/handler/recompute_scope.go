@@ -3,7 +3,7 @@ package handler
 import (
 	"context"
 	"fmt"
-	"sort"
+	"slices"
 
 	"github.com/skadia-app/skadia/services/api/internal/capabilities"
 )
@@ -137,15 +137,6 @@ func geoRecomputeScope(scope map[string]bool) map[string]bool {
 	return out
 }
 
-func validRecomputeScopeList() []string {
-	out := make([]string, 0, len(validRecomputeScopes))
-	for scope := range validRecomputeScopes {
-		out = append(out, scope)
-	}
-	sort.Strings(out)
-	return out
-}
-
 func buildRecomputeScopeFlags(scope map[string]bool) recomputeScopeFlags {
 	allScope := len(scope) == 0
 	geoAll := scope["geo"]
@@ -207,10 +198,8 @@ func recomputeScopeRequiredCapabilities(scope map[string]bool) []string {
 	flags := buildRecomputeScopeFlags(scope)
 	keys := make([]string, 0, 2)
 	add := func(key string) {
-		for _, existing := range keys {
-			if existing == key {
-				return
-			}
+		if slices.Contains(keys, key) {
+			return
 		}
 		keys = append(keys, key)
 	}

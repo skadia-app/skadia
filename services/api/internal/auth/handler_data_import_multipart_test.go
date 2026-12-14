@@ -313,7 +313,7 @@ func TestMultipartImportPartUploadRejectsSizeMismatch(t *testing.T) {
 
 func TestMultipartImportCreateEnforcesServerWideUploadLimit(t *testing.T) {
 	h, userID, _ := newMultipartImportHandlerForTest(t)
-	for i := 0; i < 2; i++ {
+	for i := range 2 {
 		otherUser := createArtifactExportUser(t, h.DB.Pool)
 		if _, err := h.DB.Pool.Exec(context.Background(), `
 			INSERT INTO background_jobs (id, job_type, user_id, status, started_at, updated_at, metadata)

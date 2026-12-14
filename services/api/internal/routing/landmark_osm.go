@@ -216,13 +216,11 @@ func SnapOSMLandmarksToGraph(landmarks []OSMLandmark, tileDir string) []SnappedL
 			continue
 		}
 		results = append(results, SnappedLandmark{
-			LandmarkCandidate: graph.LandmarkCandidate{
-				GlobalNodeID: graph.MakeGlobalNodeID(tileID, localID),
-				Lat:          g.NodeLat[localID],
-				Lon:          g.NodeLon[localID],
-				Ele:          g.NodeEle[localID],
-			},
-			SnapDistM: float64(distDm) / 10.0, // dm → m
+			GlobalNodeID: graph.MakeGlobalNodeID(tileID, localID),
+			Lat:          g.NodeLat[localID],
+			Lon:          g.NodeLon[localID],
+			Ele:          g.NodeEle[localID],
+			SnapDistM:    float64(distDm) / 10.0, // dm → m
 		})
 	}
 	return results

@@ -445,7 +445,9 @@ func (h *Handler) recomputeStreamDerived(ctx context.Context, activityID, userID
 		}
 		res.SegmentIDs = affected
 		sportType, subType := segmentMatchSportTupleForReprocess(nil, act)
-		MatchActivitySegments(ctx, h.DB, activityID, userID, sportType, subType, act.GearID, act.StartedAt)
+		if err := MatchActivitySegments(ctx, h.DB, activityID, userID, sportType, subType, act.GearID, act.StartedAt); err != nil {
+			errs = append(errs, err)
+		}
 		if err := DetectAndStoreLaps(ctx, h.DB, activityID, userID); err != nil {
 			errs = append(errs, err)
 		}

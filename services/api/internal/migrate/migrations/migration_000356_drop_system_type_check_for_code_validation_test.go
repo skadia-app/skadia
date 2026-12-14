@@ -63,7 +63,9 @@ func TestMigration_DropSystemTypeCheck_AcceptsNewSystemType(t *testing.T) {
 		t.Fatalf("insert user: %v", err)
 	}
 	t.Cleanup(func() {
-		pool.Exec(ctx, "DELETE FROM users WHERE id = $1", userID)
+		if _, err := pool.Exec(ctx, "DELETE FROM users WHERE id = $1", userID); err != nil {
+			t.Errorf("cleanup: %v", err)
+		}
 	})
 
 	// Insert with a system_type that is NOT in the historical whitelist.
@@ -82,7 +84,9 @@ func TestMigration_DropSystemTypeCheck_AcceptsNewSystemType(t *testing.T) {
 		t.Fatalf("expected insert with system_type='lift_detected' to succeed after migration, got: %v", err)
 	}
 	t.Cleanup(func() {
-		pool.Exec(ctx, "DELETE FROM automation_rules WHERE id = $1", ruleID)
+		if _, err := pool.Exec(ctx, "DELETE FROM automation_rules WHERE id = $1", ruleID); err != nil {
+			t.Errorf("cleanup: %v", err)
+		}
 	})
 }
 

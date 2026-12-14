@@ -57,7 +57,9 @@ func (e *wtEnv) smeMatch(id, segID string) (avg *float64, start time.Time, elaps
 	if err := e.db.EnsureActivityTrack(e.ctx, id); err != nil {
 		e.t.Fatalf("EnsureActivityTrack: %v", err)
 	}
-	MatchActivitySegments(e.ctx, e.db, id, e.user, "cycling", "", nil, wtStart)
+	if err := MatchActivitySegments(e.ctx, e.db, id, e.user, "cycling", "", nil, wtStart); err != nil {
+		e.t.Fatalf("match segments: %v", err)
+	}
 	if err := e.pool.QueryRow(e.ctx, `
 		SELECT avg_speed_ms, started_at, elapsed_time_s FROM segment_efforts
 		WHERE segment_id = $1 AND activity_id = $2 AND superseded_at IS NULL`, segID, id).Scan(&avg, &start, &elapsedS); err != nil {

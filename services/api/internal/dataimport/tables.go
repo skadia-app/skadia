@@ -631,12 +631,7 @@ func isOptionalRefColumn(table, col string) bool {
 
 // isFileRefColumn reports whether col on table is a file-reference column.
 func isFileRefColumn(table, col string) bool {
-	for _, c := range fileRefColumns[table] {
-		if c == col {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(fileRefColumns[table], col)
 }
 
 // requiredRefColumns lists NOT NULL FK columns resolved like

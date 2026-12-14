@@ -60,7 +60,7 @@ func TestCheckOsmBoundariesExists_PositiveResultCached(t *testing.T) {
 		return true, nil
 	}
 
-	for i := 0; i < 5; i++ {
+	for i := range 5 {
 		if !checkOsmBoundariesExists(context.Background(), probe) {
 			t.Fatalf("iteration %d: got false, want true", i)
 		}
@@ -134,14 +134,12 @@ func TestCheckOsmBoundariesExists_ConcurrentCallersDoNotStampede(t *testing.T) {
 	}
 
 	var wg sync.WaitGroup
-	for i := 0; i < 20; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+	for range 20 {
+		wg.Go(func() {
 			if !checkOsmBoundariesExists(context.Background(), probe) {
 				t.Errorf("concurrent call: got false, want true")
 			}
-		}()
+		})
 	}
 	wg.Wait()
 

@@ -93,7 +93,7 @@ func writeBoundariesJSON(w io.Writer, file string, rides []rideEndpoints, gtLift
 // across runs (raw float64 reprintings would jitter on the last digits).
 func roundDec(f float64, n int) float64 {
 	scale := 1.0
-	for i := 0; i < n; i++ {
+	for range n {
 		scale *= 10
 	}
 	if f >= 0 {

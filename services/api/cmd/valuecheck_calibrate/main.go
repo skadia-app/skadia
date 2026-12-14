@@ -195,12 +195,15 @@ func run(ctx context.Context, dbURL string, cfg config) error {
 	}()
 
 	var jw *json.Encoder
+	var jsonlFile *os.File
 	if cfg.jsonlPath != "" {
 		f, err := os.Create(cfg.jsonlPath)
 		if err != nil {
 			return fmt.Errorf("create jsonl: %w", err)
 		}
+		// Cleanup for early returns; the success path closes explicitly below.
 		defer f.Close()
+		jsonlFile = f
 		jw = json.NewEncoder(f)
 	}
 
@@ -251,6 +254,11 @@ func run(ctx context.Context, dbURL string, cfg config) error {
 		}
 		if n%25 == 0 || int(n) == len(ids) {
 			fmt.Fprintf(os.Stderr, "[%d/%d] failed=%d elapsed=%s\n", n, len(ids), failed.Load(), time.Since(start).Round(time.Second))
+		}
+	}
+	if jsonlFile != nil {
+		if err := jsonlFile.Close(); err != nil {
+			return fmt.Errorf("close jsonl: %w", err)
 		}
 	}
 	if detail {

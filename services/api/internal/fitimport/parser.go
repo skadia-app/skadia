@@ -7,6 +7,7 @@ import (
 	"io"
 	"log/slog"
 	"math"
+	"slices"
 	"strings"
 	"time"
 
@@ -351,9 +352,10 @@ func patchDeprecatedBaseTypes(raw []byte) []byte {
 				// field: [num, size, baseType]
 				bt := data[pos+2]
 				// Patch deprecated base types
-				if bt == 0x0B {
+				switch bt {
+				case 0x0B:
 					data[pos+2] = 0x8B // uint16z
-				} else if bt == 0x0C {
+				case 0x0C:
 					data[pos+2] = 0x8C // uint32z
 				}
 				sizes = append(sizes, data[pos+1])
@@ -1433,8 +1435,8 @@ func buildActivityData(fit *proto.FIT, filename string) (*model.ActivityData, er
 	data.SuuntoVO2max, data.SuuntoPeakEPOC, data.SuuntoRecoveryTimeH = extractSuuntoSessionDevFields(session, fieldDescs)
 	if len(data.Streams) > 0 && (data.SuuntoVO2max == nil || data.SuuntoPeakEPOC == nil || data.SuuntoRecoveryTimeH == nil) {
 		recoveryUnit := findDevFieldUnits(fieldDescs, "recovery_time")
-		for i := len(data.Streams) - 1; i >= 0; i-- {
-			df := data.Streams[i].DeveloperFields
+		for _, v := range slices.Backward(data.Streams) {
+			df := v.DeveloperFields
 			if df == nil {
 				continue
 			}
@@ -1931,62 +1933,62 @@ func extractFITSource(fileId *mesgdef.FileId, deviceInfos []*mesgdef.DeviceInfo)
 		mfrID = uint16(mfr)
 
 		// Determine source brand
-		switch {
-		case mfr == typedef.ManufacturerGarmin || mfr == typedef.ManufacturerDynastream || mfr == typedef.ManufacturerDynastreamOem:
+		switch mfr {
+		case typedef.ManufacturerGarmin, typedef.ManufacturerDynastream, typedef.ManufacturerDynastreamOem:
 			source = "Garmin"
-		case mfr == typedef.ManufacturerTacx:
+		case typedef.ManufacturerTacx:
 			source = "Tacx"
-		case mfr == typedef.ManufacturerWahooFitness:
+		case typedef.ManufacturerWahooFitness:
 			source = "Wahoo"
-		case mfr == typedef.ManufacturerHammerhead:
+		case typedef.ManufacturerHammerhead:
 			source = "Hammerhead"
-		case mfr == typedef.ManufacturerSuunto:
+		case typedef.ManufacturerSuunto:
 			source = "Suunto"
-		case mfr == typedef.ManufacturerPolarElectro:
+		case typedef.ManufacturerPolarElectro:
 			source = "Polar"
-		case mfr == typedef.ManufacturerBryton:
+		case typedef.ManufacturerBryton:
 			source = "Bryton"
-		case mfr == typedef.ManufacturerSigmasport:
+		case typedef.ManufacturerSigmasport:
 			source = "Sigma Sport"
-		case mfr == typedef.ManufacturerCoros:
+		case typedef.ManufacturerCoros:
 			source = "Coros"
-		case mfr == typedef.ManufacturerSrm:
+		case typedef.ManufacturerSrm:
 			source = "SRM"
-		case mfr == typedef.ManufacturerStrava:
+		case typedef.ManufacturerStrava:
 			source = "Strava"
-		case mfr == typedef.ManufacturerPeaksware:
+		case typedef.ManufacturerPeaksware:
 			source = "TrainingPeaks"
-		case mfr == typedef.ManufacturerTimex:
+		case typedef.ManufacturerTimex:
 			source = "Timex"
-		case mfr == typedef.ManufacturerTomtom:
+		case typedef.ManufacturerTomtom:
 			source = "TomTom"
-		case mfr == typedef.ManufacturerXplova:
+		case typedef.ManufacturerXplova:
 			source = "Xplova"
-		case mfr == typedef.ManufacturerConcept2:
+		case typedef.ManufacturerConcept2:
 			source = "Concept2"
-		case mfr == typedef.ManufacturerForm:
+		case typedef.ManufacturerForm:
 			source = "FORM"
-		case mfr == typedef.ManufacturerMagene:
+		case typedef.ManufacturerMagene:
 			source = "Magene"
-		case mfr == typedef.ManufacturerWattbike:
+		case typedef.ManufacturerWattbike:
 			source = "Wattbike"
-		case mfr == typedef.ManufacturerIgpsport:
+		case typedef.ManufacturerIgpsport:
 			source = "iGPSport"
-		case mfr == typedef.ManufacturerCycplus:
+		case typedef.ManufacturerCycplus:
 			source = "Cycplus"
-		case mfr == typedef.ManufacturerHuawei:
+		case typedef.ManufacturerHuawei:
 			source = "Huawei"
-		case mfr == typedef.ManufacturerZepp:
+		case typedef.ManufacturerZepp:
 			source = "Zepp"
-		case mfr == typedef.ManufacturerRunna:
+		case typedef.ManufacturerRunna:
 			source = "Runna"
-		case mfr == typedef.ManufacturerGotoes:
+		case typedef.ManufacturerGotoes:
 			source = "GOTOES"
-		case mfr == typedef.ManufacturerUnaWatch:
+		case typedef.ManufacturerUnaWatch:
 			source = "UNA Watch"
-		case mfr == typedef.ManufacturerTymewear:
+		case typedef.ManufacturerTymewear:
 			source = "Tymewear"
-		case mfr == typedef.ManufacturerDevelopment:
+		case typedef.ManufacturerDevelopment:
 			// manufacturer_id=255: Apple Watch, Amazfit, Huawei etc.
 			// Resolve from ProductName pattern (Watch7,12 → Apple Watch Ultra 3).
 			// For Huawei devices, ProductName is empty but Descriptor holds the model.

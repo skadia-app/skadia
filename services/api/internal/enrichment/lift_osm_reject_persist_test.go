@@ -126,7 +126,7 @@ func TestEnrichStreamLifts_RejectedOSMSnap_NotReinserted(t *testing.T) {
 			batch.WriteString(",")
 		}
 		off := len(args) + 1
-		batch.WriteString(fmt.Sprintf("($1,$%d,$%d,$%d,$%d,$%d,$%d)", off, off+1, off+2, off+3, off+4, off+5))
+		fmt.Fprintf(&batch, "($1,$%d,$%d,$%d,$%d,$%d,$%d)", off, off+1, off+2, off+3, off+4, off+5)
 		args = append(args, s.t, s.lat, s.lng, s.alt, s.spd, s.dst)
 	}
 	if _, err := pool.Exec(ctx, batch.String(), args...); err != nil {

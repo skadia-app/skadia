@@ -26,14 +26,6 @@ func makeStream(n int, speedMs float64) []model.StreamPoint {
 	return pts
 }
 
-// ptr helpers
-//
-//go:fix inline
-func f64(v float64) *float64 { return new(v) }
-
-//go:fix inline
-func i16(v int16) *int16 { return new(v) }
-
 // ── Distance tests ────────────────────────────────────────────────────────────
 
 // TestComputeDistanceBestEffort_Basic: 2000 pts at 3 m/s → 5 km best effort.

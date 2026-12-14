@@ -17,8 +17,6 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/osm"
 )
 
-func strPtr(s string) *string { return &s }
-
 // Catalog boxes (osm/regions.go) and boundary boxes as observed on an import.
 var (
 	italyMainBox     = bbox{6.6272658, 35.2889616, 18.7844746, 47.0921485}
@@ -56,12 +54,12 @@ func TestCountryBoundaryRowCode(t *testing.T) {
 		row  countryBoundaryRow
 		want string
 	}{
-		{"stored code wins", countryBoundaryRow{strPtr("pe"), strPtr("italy"), italyMainBox}, "PE"},
-		{"stored code without region", countryBoundaryRow{strPtr(" DE "), nil, bbox{}}, "DE"},
-		{"invalid stored code falls back to region", countryBoundaryRow{strPtr("ITA"), strPtr("italy"), italyMainBox}, "IT"},
-		{"empty stored code falls back to region", countryBoundaryRow{strPtr(""), strPtr("italy"), italyMainBox}, "IT"},
-		{"enclave does not inherit the region code", countryBoundaryRow{nil, strPtr("italy"), sanMarinoBox}, ""},
-		{"multi-country region", countryBoundaryRow{nil, strPtr("europe"), italyMainBox}, ""},
+		{"stored code wins", countryBoundaryRow{new("pe"), new("italy"), italyMainBox}, "PE"},
+		{"stored code without region", countryBoundaryRow{new(" DE "), nil, bbox{}}, "DE"},
+		{"invalid stored code falls back to region", countryBoundaryRow{new("ITA"), new("italy"), italyMainBox}, "IT"},
+		{"empty stored code falls back to region", countryBoundaryRow{new(""), new("italy"), italyMainBox}, "IT"},
+		{"enclave does not inherit the region code", countryBoundaryRow{nil, new("italy"), sanMarinoBox}, ""},
+		{"multi-country region", countryBoundaryRow{nil, new("europe"), italyMainBox}, ""},
 		{"no data", countryBoundaryRow{}, ""},
 	}
 	for _, tc := range tests {
@@ -171,7 +169,7 @@ func countryBoundaryTestTx(t *testing.T) (context.Context, pgx.Tx) {
 	}{
 		{990000001, "Testland A", nil, testlandA},
 		{990000002, "Enclave E", nil, enclaveE},
-		{990000003, "Testland B", strPtr("pe"), testlandB},
+		{990000003, "Testland B", new("pe"), testlandB},
 	} {
 		if _, err := tx.Exec(ctx, `
 			INSERT INTO public.osm_boundaries (osm_id, name, boundary_type, admin_level, country_code, source_region, geom)
@@ -306,7 +304,7 @@ const trackAcrossFixtures = "LINESTRING(169 -41.5, 179.5 -41.5)"
 
 func TestRefreshVisitedCountriesFromTrackBoundaries(t *testing.T) {
 	ctx, tx := countryBoundaryTestTx(t)
-	activityID := insertCountryTestActivity(t, ctx, tx, trackAcrossFixtures, strPtr("ch"))
+	activityID := insertCountryTestActivity(t, ctx, tx, trackAcrossFixtures, new("ch"))
 
 	if err := refreshActivityVisitedCountries(ctx, tx, probeColumns(t, ctx, tx), activityID); err != nil {
 		t.Fatalf("refresh: %v", err)
@@ -351,7 +349,7 @@ func TestRefreshVisitedCountriesWithoutTrackOrMatch(t *testing.T) {
 
 func TestRefreshVisitedCountriesWithoutBoundaryTable(t *testing.T) {
 	ctx, tx := countryBoundaryTestTx(t)
-	activityID := insertCountryTestActivity(t, ctx, tx, trackAcrossFixtures, strPtr("AT"))
+	activityID := insertCountryTestActivity(t, ctx, tx, trackAcrossFixtures, new("AT"))
 	if _, err := tx.Exec(ctx, `ALTER TABLE public.osm_boundaries RENAME TO osm_boundaries_moved_for_test`); err != nil {
 		t.Fatalf("rename osm_boundaries: %v", err)
 	}
@@ -452,13 +450,13 @@ func TestPickCountryRealBoundaryBeatsShape(t *testing.T) {
 		return countryBoundaryMatch{osmID: &id, name: &name, row: countryBoundaryRow{storedCode: code}}
 	}
 	got := pickCountry([]countryBoundaryMatch{
-		match(shapeID, "Shape XB", strPtr("XB")),
+		match(shapeID, "Shape XB", new("XB")),
 		match(realID, "Untagged Real", nil),
 	})
 	if got == nil || got.Name != "Untagged Real" || got.Code != "" {
 		t.Fatalf("pickCountry = %+v, want the untagged real boundary", got)
 	}
-	got = pickCountry([]countryBoundaryMatch{match(shapeID, "Shape XB", strPtr("XB"))})
+	got = pickCountry([]countryBoundaryMatch{match(shapeID, "Shape XB", new("XB"))})
 	if got == nil || got.Code != "XB" {
 		t.Fatalf("pickCountry(shape only) = %+v, want XB", got)
 	}

@@ -819,9 +819,9 @@ func TestApplyProfileToCoords_VESliceSkip(t *testing.T) {
 	// Profile: 3 points at 0m, 50m, 100m with distinct elevations.
 	// This simulates a 2-edge network covering 100m total.
 	profile := []ElevationPoint{
-		{DistM: 0, EleM: PtrEle(200.0)},
-		{DistM: 50, EleM: PtrEle(250.0)},
-		{DistM: 100, EleM: PtrEle(300.0)},
+		{DistM: 0, EleM: new(200.0)},
+		{DistM: 50, EleM: new(250.0)},
+		{DistM: 100, EleM: new(300.0)},
 	}
 
 	// Distinct sentinel elevations for VE coords so clamping would be visible.

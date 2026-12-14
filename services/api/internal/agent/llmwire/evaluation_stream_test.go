@@ -88,7 +88,7 @@ func TestEvaluationStreamEvidenceAlsoGatesLearning(t *testing.T) {
 					return
 				}
 				w.Header().Set("Content-Type", "text/event-stream")
-				io.WriteString(w, tc.body)
+				writeBody(t, w, tc.body)
 			}))
 			defer srv.Close()
 			learned := false
@@ -109,13 +109,14 @@ func TestEvaluationLimitsBeforeAccumulation(t *testing.T) {
 				var posts atomic.Int32
 				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 					posts.Add(1)
+					// The client aborts oversized streams, so write errors are expected here.
 					switch kind {
 					case "line":
-						io.WriteString(w, ":"+strings.Repeat("x", maxEvaluationFrame))
+						_, _ = io.WriteString(w, ":"+strings.Repeat("x", maxEvaluationFrame))
 					case "frame":
-						io.WriteString(w, strings.Repeat(": ping\n", 40000)+"\n")
+						_, _ = io.WriteString(w, strings.Repeat(": ping\n", 40000)+"\n")
 					case "answer":
-						io.WriteString(w, strings.Repeat(":"+strings.Repeat("x", 65534)+"\n\n", 64))
+						_, _ = io.WriteString(w, strings.Repeat(":"+strings.Repeat("x", 65534)+"\n\n", 64))
 					default:
 						field, delta := "content", "text"
 						count := 3
@@ -154,7 +155,7 @@ func TestEmptyEOFOnlyAndNoReplayAfterStreamError(t *testing.T) {
 			var posts atomic.Int32
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if posts.Add(1) == 1 {
-					io.WriteString(w, first)
+					writeBody(t, w, first)
 					return
 				}
 				writePolicySuccess(w, backend == model.LLMBackendAnthropic, true)
@@ -178,7 +179,7 @@ func TestCloseReleasesBodyWithoutLearning(t *testing.T) {
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if posts.Add(1) == 1 {
 					w.WriteHeader(400)
-					io.WriteString(w, "Unsupported parameter: temperature")
+					writeBody(t, w, "Unsupported parameter: temperature")
 					return
 				}
 				writePolicySuccess(w, backend == model.LLMBackendAnthropic, true)

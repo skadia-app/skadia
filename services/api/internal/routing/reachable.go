@@ -6,6 +6,7 @@ package routing
 import (
 	"context"
 	"math"
+	"slices"
 	"sort"
 
 	"github.com/fogleman/delaunay"
@@ -15,12 +16,7 @@ import (
 
 // frontContainsState checks whether the given stateID is still active in the front.
 func frontContainsState(front *paretoFront, stateID uint32) bool {
-	for _, id := range front.activeIDs {
-		if id == stateID {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(front.activeIDs, stateID)
 }
 
 // findReachable expands Pareto-Dijkstra from src until all reachable nodes within

@@ -13,6 +13,7 @@ package gear
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/skadia-app/skadia/services/api/internal/sport"
@@ -224,19 +225,20 @@ func normalizeGearDefaultModifierPatch(patch *sport.ModifierPatch) (*sport.Modif
 }
 
 func gearDefaultPredicateKey(predicate GearDefaultPredicate) string {
-	key := predicate.SportType
+	var key strings.Builder
+	key.WriteString(predicate.SportType)
 	if predicate.SubType != nil {
-		key += ":" + *predicate.SubType
+		key.WriteString(":" + *predicate.SubType)
 	}
 	if predicate.Modifiers != nil {
 		for _, modifierKey := range GearApplicableModifierKeys {
 			value := sport.ModifierPatchValue(*predicate.Modifiers, modifierKey)
 			if value != nil {
-				key += fmt.Sprintf("|%s=%t", modifierKey, *value)
+				fmt.Fprintf(&key, "|%s=%t", modifierKey, *value)
 			}
 		}
 	}
-	return key
+	return key.String()
 }
 
 // AllScopes returns the de-duplicated set of scope values defined in the gear schema.
@@ -258,10 +260,5 @@ func AllScopes() []string {
 
 // IsValidScope reports whether scope is a known scope value in the gear schema.
 func IsValidScope(scope string) bool {
-	for _, s := range AllScopes() {
-		if s == scope {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(AllScopes(), scope)
 }

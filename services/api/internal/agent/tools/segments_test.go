@@ -268,7 +268,7 @@ func TestQuerySegmentsAppliesEffortFilters(t *testing.T) {
 		Days:          365,
 		Limit:         5,
 		SportType:     "running",
-		InLeaderboard: segmentBoolPtr(false),
+		InLeaderboard: new(false),
 	})
 	if err != nil {
 		t.Fatalf("querySegments: %v", err)
@@ -416,10 +416,6 @@ func insertToolTestSegmentFixture(t *testing.T, pool *pgxpool.Pool, ownerID, oth
 		t.Fatalf("insert segment efforts: %v", err)
 	}
 	return ids
-}
-
-func segmentBoolPtr(v bool) *bool {
-	return &v
 }
 
 func TestQuerySegmentsExecuteReadUsesReadonlyDeps(t *testing.T) {

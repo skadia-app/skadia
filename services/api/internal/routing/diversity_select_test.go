@@ -5,8 +5,6 @@ import (
 	"testing"
 )
 
-func ptrF64(v float64) *float64 { return &v }
-
 func TestPickDiverseIndices_LessOrEqualK(t *testing.T) {
 	metrics := []CandidateMetrics{
 		{DistanceM: 1000, AscentM: 100, AvgFlat: 0.5, NodeID: 1},

@@ -719,7 +719,7 @@ func TestRecalculateActivityLifts_RequestCancelAfterJobInsertDoesNotStrandJob(t 
 	}
 
 	var status string
-	for i := 0; i < 100; i++ {
+	for range 100 {
 		if err := db.Pool.QueryRow(context.Background(),
 			`SELECT status FROM background_jobs WHERE id = $1`, jobID).Scan(&status); err != nil {
 			t.Fatalf("query job status: %v", err)

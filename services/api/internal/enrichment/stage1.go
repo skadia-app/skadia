@@ -1027,26 +1027,6 @@ func findCoordsAtTime(t time.Time, defaultLat, defaultLng float64, streams []mod
 	return defaultLat, defaultLng
 }
 
-// appendTagIfMissing appends a tag to the slice if it's not already present.
-func appendTagIfMissing(tags []string, tag string) []string {
-	if slices.Contains(tags, tag) {
-		return tags
-	}
-	return append(tags, tag)
-}
-
-// hasFrostTemperature returns true if any stream point recorded a temperature
-// below 0°C, or if the average temperature is negative.
-func hasFrostTemperature(streams []model.StreamPoint, avgTempC float64) bool {
-	for i := range streams {
-		if streams[i].TemperatureC != nil && *streams[i].TemperatureC < 0 {
-			return true
-		}
-	}
-	// Fallback: average temperature negative means frost conditions existed
-	return avgTempC < 0
-}
-
 func abs64(v int64) int64 {
 	if v < 0 {
 		return -v

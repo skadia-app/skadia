@@ -3,6 +3,7 @@ package applicablemodifiers
 import (
 	"fmt"
 	"os"
+	"slices"
 
 	"gopkg.in/yaml.v3"
 )
@@ -35,12 +36,9 @@ func LoadForSubsystem(modifiersPath, subsystem string) ([]string, error) {
 		known bool
 	)
 	for _, m := range doc.Modifiers {
-		for _, s := range m.Subsystems {
-			if s == subsystem {
-				keys = append(keys, m.Key)
-				known = true
-				break
-			}
+		if slices.Contains(m.Subsystems, subsystem) {
+			keys = append(keys, m.Key)
+			known = true
 		}
 	}
 	if !known {

@@ -2,6 +2,7 @@ package dataimport
 
 import (
 	"context"
+	"maps"
 	"testing"
 	"time"
 
@@ -26,9 +27,7 @@ func TestImportLegacyValueSources(t *testing.T) {
 			"id": uuid.NewString(), "user_id": src, "title": title, "sport_type": "hiking",
 			"started_at": now, "distance_m": 10000.0, "elevation_gain_m": 300.0, "elevation_loss_m": 290.0,
 		}
-		for k, v := range cols {
-			row[k] = v
-		}
+		maps.Copy(row, cols)
 		return row
 	}
 	zipPath := buildExportZip(t, zipBuildOpts{

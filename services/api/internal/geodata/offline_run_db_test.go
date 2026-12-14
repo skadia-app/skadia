@@ -1327,8 +1327,7 @@ func TestOfflineRun_SchemaMismatch(t *testing.T) {
 	h.host.set(h.monday, future)
 	h.host.set(h.latest, future)
 	err := h.run(false)
-	var failed *offlineCellsFailedError
-	if !errors.As(err, &failed) {
+	if _, ok := errors.AsType[*offlineCellsFailedError](err); !ok {
 		t.Fatalf("run = %v", err)
 	}
 	r := h.row("overview")

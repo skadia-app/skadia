@@ -106,8 +106,7 @@ func TestCloneCoversAllReferenceFields(t *testing.T) {
 		"Capabilities.GeodataVersion": true, // the value is copied
 	}
 	for _, typ := range []reflect.Type{reflect.TypeFor[Capabilities](), reflect.TypeFor[FeatureState]()} {
-		for i := range typ.NumField() {
-			field := typ.Field(i)
+		for field := range typ.Fields() {
 			name := typ.Name() + "." + field.Name
 			// Nested structs and arrays are flagged conservatively: they may
 			// carry references and need an explicit review.

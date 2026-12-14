@@ -130,13 +130,14 @@ func (e *Engine) request(ctx context.Context, where, arg string, mode RequestMod
 		}
 	} else {
 		res.Status = StatusRequested
-		if mode == Manual {
+		switch mode {
+		case Manual:
 			_, err = tx.Exec(ctx, `UPDATE task_schedules SET next_run_at = now(), next_trigger = 'manual',
 				ignore_window_once = true, requested_by = $2::uuid, updated_at = now() WHERE id = $1::uuid`, s.ID, requestedBy)
-		} else if mode == Rule {
+		case Rule:
 			_, err = tx.Exec(ctx, `UPDATE task_schedules SET next_run_at = now(), next_trigger = 'manual',
 				requested_by = $2::uuid, updated_at = now() WHERE id = $1::uuid`, s.ID, requestedBy)
-		} else {
+		default:
 			_, err = tx.Exec(ctx, `UPDATE task_schedules
 				   SET next_run_at = now(),
 				       next_trigger = CASE WHEN next_trigger = 'manual' THEN 'manual' ELSE 'task' END,

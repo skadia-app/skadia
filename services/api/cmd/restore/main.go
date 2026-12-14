@@ -434,7 +434,7 @@ func scanLocal(_ context.Context) ([]entry, error) {
 
 		// Extract the first path component of relPath to identify the user directory.
 		// relPath is like "alice/activities/2024/01/2024-01-15.fit" — first component = "alice".
-		userDirName := strings.SplitN(relPath, string(filepath.Separator), 2)[0]
+		userDirName, _, _ := strings.Cut(relPath, string(filepath.Separator))
 
 		entries = append(entries, entry{
 			meta:            meta,
@@ -547,7 +547,7 @@ func scanS3(ctx context.Context, client *s3.Client) ([]entry, error) {
 
 			// Extract the first path component (user directory / UUID).
 			// Key format: {user_id}/activities/... — first component = user dir.
-			userDirName := strings.SplitN(activityKey, "/", 2)[0]
+			userDirName, _, _ := strings.Cut(activityKey, "/")
 
 			entries = append(entries, entry{
 				meta:            meta,

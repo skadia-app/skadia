@@ -59,7 +59,9 @@ func insertActivityWithTrack(t *testing.T, pool *database.DB, userID, sportType,
 	}
 
 	t.Cleanup(func() {
-		pool.Pool.Exec(context.Background(), "DELETE FROM activities WHERE id = $1", activityID)
+		if _, err := pool.Pool.Exec(context.Background(), "DELETE FROM activities WHERE id = $1", activityID); err != nil {
+			t.Errorf("clean up activity: %v", err)
+		}
 	})
 	return activityID
 }
@@ -78,7 +80,7 @@ func TestMatcherSkipsReverseTraversal(t *testing.T) {
 	userID := insertTestUser(t, pool)
 	segmentID := insertTestSegment(t, pool, userID, TestSegmentOpts{
 		Track:         "LINESTRING(0 0, 1 0)",
-		Bidirectional: boolPtr(false),
+		Bidirectional: new(false),
 		SegmentType:   "standard",
 	})
 
@@ -97,12 +99,16 @@ func TestMatcherSkipsReverseTraversal(t *testing.T) {
 	fwdTrack := "LINESTRING(0 0, 0.25 0, 0.5 0, 0.75 0, 1 0)"
 	fwdActID := insertActivityWithTrack(t, db, userID, "cycling", fwdTrack, fwdPts)
 
-	MatchActivitySegments(ctx, db, fwdActID, userID, "cycling", "", nil, now)
+	if err := MatchActivitySegments(ctx, db, fwdActID, userID, "cycling", "", nil, now); err != nil {
+		t.Fatalf("match fwd segments: %v", err)
+	}
 
 	var fwdCount int
-	pool.QueryRow(ctx,
+	if err := pool.QueryRow(ctx,
 		`SELECT COUNT(*) FROM segment_efforts WHERE activity_id = $1 AND segment_id = $2`,
-		fwdActID, segmentID).Scan(&fwdCount)
+		fwdActID, segmentID).Scan(&fwdCount); err != nil {
+		t.Fatalf("count fwd efforts: %v", err)
+	}
 	if fwdCount != 1 {
 		t.Errorf("forward direction: segment_efforts count = %d, want 1", fwdCount)
 	}
@@ -140,12 +146,16 @@ func TestMatcherSkipsReverseTraversal(t *testing.T) {
 	revTrack := "LINESTRING(1 0, 0.75 0, 0.5 0, 0.25 0, 0 0)"
 	revActID := insertActivityWithTrack(t, db, userID, "cycling", revTrack, revPts)
 
-	MatchActivitySegments(ctx, db, revActID, userID, "cycling", "", nil, now)
+	if err := MatchActivitySegments(ctx, db, revActID, userID, "cycling", "", nil, now); err != nil {
+		t.Fatalf("match rev segments: %v", err)
+	}
 
 	var revCount int
-	pool.QueryRow(ctx,
+	if err := pool.QueryRow(ctx,
 		`SELECT COUNT(*) FROM segment_efforts WHERE activity_id = $1 AND segment_id = $2`,
-		revActID, segmentID).Scan(&revCount)
+		revActID, segmentID).Scan(&revCount); err != nil {
+		t.Fatalf("count rev efforts: %v", err)
+	}
 	if revCount != 0 {
 		t.Errorf("reverse direction: segment_efforts count = %d, want 0 (non-bidirectional)", revCount)
 	}
@@ -157,7 +167,7 @@ func TestMatcherAllowsReverseTraversalWhenBidirectional(t *testing.T) {
 	userID := insertTestUser(t, pool)
 	segmentID := insertTestSegment(t, pool, userID, TestSegmentOpts{
 		Track:         "LINESTRING(0 0, 1 0)",
-		Bidirectional: boolPtr(true),
+		Bidirectional: new(true),
 		SegmentType:   "standard",
 	})
 
@@ -173,7 +183,9 @@ func TestMatcherAllowsReverseTraversalWhenBidirectional(t *testing.T) {
 	reverseTrack := "LINESTRING(1 0, 0.75 0, 0.5 0, 0.25 0, 0 0)"
 	activityID := insertActivityWithTrack(t, db, userID, "cycling", reverseTrack, reversePts)
 
-	MatchActivitySegments(ctx, db, activityID, userID, "cycling", "", nil, now)
+	if err := MatchActivitySegments(ctx, db, activityID, userID, "cycling", "", nil, now); err != nil {
+		t.Fatalf("match segments: %v", err)
+	}
 
 	var count int
 	if err := pool.QueryRow(ctx, `

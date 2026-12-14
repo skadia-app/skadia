@@ -1334,8 +1334,8 @@ func jpegPhotoTestBytes(t *testing.T, width, height int, c color.RGBA, quality i
 
 func photoPatternImage(width, height int) image.Image {
 	img := image.NewRGBA(image.Rect(0, 0, width, height))
-	for y := 0; y < height; y++ {
-		for x := 0; x < width; x++ {
+	for y := range height {
+		for x := range width {
 			r := uint8(40 + (x * 150 / max(width-1, 1)))
 			g := uint8(60 + (y * 130 / max(height-1, 1)))
 			b := uint8(180 - ((x + y) * 90 / max(width+height-2, 1)))

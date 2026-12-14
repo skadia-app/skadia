@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"math"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -79,10 +80,8 @@ func effectiveDecisionSource(source, reason *string, allowed ...valuecheck.Sourc
 		return valuecheck.SourceFile
 	}
 	src := valuecheck.Source(*source)
-	for _, a := range allowed {
-		if src == a {
-			return src
-		}
+	if slices.Contains(allowed, src) {
+		return src
 	}
 	return valuecheck.SourceFile
 }
@@ -109,9 +108,9 @@ func LoadEffectiveDetailSources(ctx context.Context, q Querier, activityID strin
 		WHERE a.id = $1`, activityID).Scan(dest...)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return EffectiveDetailSources{
-			EffectiveStreamSources: model.EffectiveStreamSources{ActivityID: activityID, DistanceSource: string(valuecheck.SourceFile)},
-			ElevationSource:        valuecheck.SourceFile,
-			MovingTimeSource:       valuecheck.SourceFile,
+			ActivityID: activityID, DistanceSource: string(valuecheck.SourceFile),
+			ElevationSource:  valuecheck.SourceFile,
+			MovingTimeSource: valuecheck.SourceFile,
 		}, nil
 	}
 	if err != nil {

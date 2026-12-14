@@ -179,11 +179,12 @@ func TestMultisportRecordingDetection(t *testing.T) {
 					if ref != fullID && (m.ActivityIDB == parentID || m.ActivityIDB == legs[0].ID || m.ActivityIDB == legs[1].ID) {
 						t.Fatalf("recording matched itself: %+v", m)
 					}
-					if ref == parentID {
+					switch ref {
+					case parentID:
 						pairs = append(pairs, model.PairData{ActivityIDA: ref, ActivityIDB: m.ActivityIDB, OverlapPercent: m.OverlapPercent})
 						foundPartial = foundPartial || m.ActivityIDB == partialID && m.OverlapPercent < 75
 						foundFull = foundFull || m.ActivityIDB == fullID && m.OverlapPercent >= 95
-					} else if ref == fullID {
+					case fullID:
 						foundFull = foundFull || m.ActivityIDB == parentID && m.OverlapPercent >= 95
 					}
 				}

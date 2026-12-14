@@ -145,7 +145,7 @@ func (h *Handler) CoverageTile(w http.ResponseWriter, r *http.Request) {
 func writePNG(w http.ResponseWriter, data []byte) {
 	w.Header().Set("Content-Type", "image/png")
 	w.Header().Set("Cache-Control", "public, max-age=3600")
-	w.Write(data)
+	writeResponseBody(w, data)
 }
 
 func slippyTileBBox(z, x, y int) [4]float64 {

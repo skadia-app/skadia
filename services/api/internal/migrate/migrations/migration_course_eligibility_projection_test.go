@@ -223,7 +223,13 @@ func insertCourseEligibilityFixture(t *testing.T, ctx context.Context, pool cour
 		t.Fatalf("insert user: %v", err)
 	}
 	t.Cleanup(func() {
-		pool.Exec(context.Background(), `DELETE FROM users WHERE id = $1`, userID)
+		// segments.created_by does not cascade; remove the fixture segment first.
+		if _, err := pool.Exec(context.Background(), `DELETE FROM segments WHERE created_by = $1`, userID); err != nil {
+			t.Errorf("cleanup segments: %v", err)
+		}
+		if _, err := pool.Exec(context.Background(), `DELETE FROM users WHERE id = $1`, userID); err != nil {
+			t.Errorf("cleanup: %v", err)
+		}
 	})
 
 	activityID = uuid.NewString()

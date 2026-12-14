@@ -1,7 +1,6 @@
 package gdprartifacts
 
 import (
-	"bytes"
 	"context"
 	"fmt"
 	"io"
@@ -102,21 +101,3 @@ func (r *s3RangeReaderAt) readBlock(start int64) ([]byte, error) {
 	}
 	return body, nil
 }
-
-type memoryObjectReader struct {
-	*bytes.Reader
-	closeFn     func() error
-	size        int64
-	contentType string
-}
-
-func (r *memoryObjectReader) Close() error {
-	if r.closeFn != nil {
-		return r.closeFn()
-	}
-	return nil
-}
-
-func (r *memoryObjectReader) Size() int64 { return r.size }
-
-func (r *memoryObjectReader) ContentType() string { return r.contentType }

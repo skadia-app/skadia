@@ -270,8 +270,7 @@ func (h *Handler) SuggestRoutes(w http.ResponseWriter, r *http.Request) {
 
 	resp, err := h.SuggestRoutesForUser(r.Context(), userID, req)
 	if err != nil {
-		var suggestErr routeSuggestionError
-		if errors.As(err, &suggestErr) {
+		if suggestErr, ok := errors.AsType[routeSuggestionError](err); ok {
 			httputil.WriteProblem(w, suggestErr.Status, suggestErr.Title, suggestErr.Detail, suggestErr.Code, r.URL.Path)
 			return
 		}
@@ -800,10 +799,7 @@ func buildCandidatePool(
 		slog.Warn("candidate pool truncated", "limit", maxVariantPool, "original_size", originalSize)
 	}
 
-	poolSize := maxVariants + 2
-	if poolSize > 7 {
-		poolSize = 7
-	}
+	poolSize := min(maxVariants+2, 7)
 
 	minDist := routing.MinVariantDistanceM(targetDistanceM)
 	pool = routing.BuildCandidatePool(filtered, startLat, startLon, targetDistanceM, poolSize, minDist)

@@ -179,7 +179,7 @@ func TestWriteTrustAskingWritesDoNotUseTheLimit(t *testing.T) {
 	ctx := context.Background()
 	store := newDecisionStore(t, decisionSetup{level: TrustAutoSingle})
 	turn := NewWriteTrustTurn(store, decisionUser, decisionSession, decisionModelA)
-	for i := 0; i < 10; i++ {
+	for range 10 {
 		if d := turn.Decide(ctx, false, impactThree); d.Auto {
 			t.Fatalf("multi-object write ran automatically: %+v", d)
 		}

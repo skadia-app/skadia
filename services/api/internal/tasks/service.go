@@ -722,18 +722,18 @@ func (e *Engine) DeleteSchedule(ctx context.Context, id string) error {
 
 // ParseRunCursor parses "<started_at RFC3339>,<id>".
 func ParseRunCursor(c string) (time.Time, string, error) {
-	i := strings.LastIndex(c, ",")
-	if i < 0 {
+	before, after, ok := strings.CutLast(c, ",")
+	if !ok {
 		return time.Time{}, "", invalid(ErrCodeInvalidRequest, "before must be <started_at>,<id>")
 	}
-	t, err := time.Parse(time.RFC3339Nano, c[:i])
+	t, err := time.Parse(time.RFC3339Nano, before)
 	if err != nil {
 		return time.Time{}, "", invalid(ErrCodeInvalidRequest, "before: invalid time")
 	}
-	if _, err := uuid.Parse(c[i+1:]); err != nil {
+	if _, err := uuid.Parse(after); err != nil {
 		return time.Time{}, "", invalid(ErrCodeInvalidRequest, "before: invalid id")
 	}
-	return t, c[i+1:], nil
+	return t, after, nil
 }
 
 // RunCursor returns the keyset cursor of r.

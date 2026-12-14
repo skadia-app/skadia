@@ -147,10 +147,7 @@ func (l *Limiter) Check(userID string) QuotaState {
 
 	key := quotaKey(userID)
 	bucket := l.bucketForLocked(key)
-	remaining := l.limit - bucket.used
-	if remaining < 0 {
-		remaining = 0
-	}
+	remaining := max(l.limit-bucket.used, 0)
 	state := QuotaState{
 		Status:       QuotaStatusAvailable,
 		LimitPerHour: l.limit,
@@ -186,10 +183,7 @@ func (l *Limiter) Allow(userID string) QuotaState {
 
 	bucket.used++
 	l.users[key] = bucket
-	remaining = l.limit - bucket.used
-	if remaining < 0 {
-		remaining = 0
-	}
+	remaining = max(l.limit-bucket.used, 0)
 	return QuotaState{
 		Status:       QuotaStatusAvailable,
 		LimitPerHour: l.limit,

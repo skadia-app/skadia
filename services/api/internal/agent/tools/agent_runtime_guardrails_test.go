@@ -79,7 +79,7 @@ func TestAgentToolRuntimeRateLimitPerUserToolPerHour(t *testing.T) {
 	assertToolStatus(t, otherTool, "ok")
 	assertRateLimitState(t, otherTool, true, 1, 0)
 
-	for i := 0; i < 3; i++ {
+	for range 3 {
 		local := executeGuardrailTool(t, runtime, "user-a", "local_read", json.RawMessage(`{}`))
 		assertToolStatus(t, local, "ok")
 		if _, ok := toolResultMap(t, local)["rate_limit"]; ok {

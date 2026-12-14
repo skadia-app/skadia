@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"html/template"
 	"io/fs"
-	"sort"
+	"slices"
 	"strings"
 	texttemplate "text/template"
 	"time"
@@ -98,7 +98,7 @@ func EmailTemplateKeys() []EmailTemplateKey {
 	for key := range emailTemplateRegistry {
 		keys = append(keys, key)
 	}
-	sort.Slice(keys, func(i, j int) bool { return keys[i] < keys[j] })
+	slices.Sort(keys)
 	return keys
 }
 

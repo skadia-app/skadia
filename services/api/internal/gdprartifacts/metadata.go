@@ -48,7 +48,7 @@ type DownloadSessionRecord struct {
 	JobID          string                  `json:"job_id"`
 	AllowedObjects []DownloadSessionObject `json:"allowed_objects"`
 	ExpiresAt      time.Time               `json:"expires_at"`
-	CreatedAt      time.Time               `json:"created_at,omitempty"`
+	CreatedAt      time.Time               `json:"created_at"`
 }
 
 type JobMetadata struct {

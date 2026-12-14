@@ -76,9 +76,9 @@ func NormalizePredicates(preds []Predicate) ([]Predicate, error) {
 		out := Predicate{Sport: tuple.SportType}
 		switch {
 		case hasSubtype:
-			out.SubType = stringPtr(tuple.SubType)
+			out.SubType = new(tuple.SubType)
 		case isLegacySportAlias(pred.Sport) && tuple.SubType != "":
-			out.SubType = stringPtr(tuple.SubType)
+			out.SubType = new(tuple.SubType)
 		}
 		normalized = append(normalized, out)
 	}
@@ -186,7 +186,7 @@ func PredicatesFromSportTypes(sportTypes []string) ([]Predicate, error) {
 
 		pred := Predicate{Sport: tuple.SportType}
 		if isLegacySportAlias(sportType) && tuple.SubType != "" {
-			pred.SubType = stringPtr(tuple.SubType)
+			pred.SubType = new(tuple.SubType)
 		}
 		preds = append(preds, pred)
 	}
@@ -212,7 +212,7 @@ func PredicatesFromFilterTokens(raw string) ([]Predicate, error) {
 		}
 		pred := Predicate{Sport: sportType}
 		if hasSubType {
-			pred.SubType = stringPtr(subType)
+			pred.SubType = new(subType)
 		}
 		preds = append(preds, pred)
 	}
@@ -261,8 +261,4 @@ func validatePredicateSubType(sportType, subType string) error {
 
 func boolFilterMatches(filter *bool, state bool) bool {
 	return filter == nil || *filter == state
-}
-
-func stringPtr(v string) *string {
-	return &v
 }

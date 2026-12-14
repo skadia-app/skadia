@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"maps"
 	"os"
 	"strconv"
 	"strings"
@@ -401,9 +402,7 @@ func weatherToolResponse(status, detailStatus, queryKind, mode string, rateLimit
 	if status == "rate_limited" {
 		out["blocking_reason"] = "rate_limited"
 	}
-	for key, value := range extra {
-		out[key] = value
-	}
+	maps.Copy(out, extra)
 	return out
 }
 

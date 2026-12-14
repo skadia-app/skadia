@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"go/format"
+	"maps"
 	"sort"
 )
 
@@ -112,9 +113,7 @@ func effectiveSportModifierDefaults(s Sport) *ModifierDefaults {
 	}
 	defaults := ModifierDefaults{}
 	if s.ModifierDefaults != nil {
-		for key, value := range *s.ModifierDefaults {
-			defaults[key] = value
-		}
+		maps.Copy(defaults, *s.ModifierDefaults)
 	}
 	if s.IsIndoor {
 		if _, ok := defaults["is_indoor"]; !ok {

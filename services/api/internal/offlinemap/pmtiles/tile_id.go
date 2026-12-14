@@ -44,7 +44,7 @@ func IDToZxy(i uint64) (uint8, uint32, uint32) {
 	var acc = (uint64(1)<<(z*2) - 1) / 3
 	var t = i - acc
 	var tx, ty uint32
-	for a := uint8(0); a < z; a++ {
+	for a := range z {
 		var s = uint32(1) << a
 		var rx = 1 & (uint32(t) >> 1)
 		var ry = 1 & (uint32(t) ^ rx)

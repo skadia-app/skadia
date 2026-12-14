@@ -812,7 +812,7 @@ func buildMultiStationGondolaTraversal(base time.Time) []StreamPoint {
 // to ensure the recovery pass distinguishes cable from boarding/idle.
 func buildShortFastFlatSaddle(base time.Time) []StreamPoint {
 	pts := make([]StreamPoint, 0, 220)
-	for i := 0; i < 220; i++ {
+	for i := range 220 {
 		ts := base.Add(time.Duration(i) * time.Second)
 		var x, alt, v float64
 		switch {
@@ -852,7 +852,7 @@ func buildShortFastFlatSaddle(base time.Time) []StreamPoint {
 func buildSkiingTraverseSaddle(base time.Time) []StreamPoint {
 	pts := make([]StreamPoint, 0, 220)
 	skiPattern := []float64{12.0, 6.0, 14.0, 5.0, 10.0, 8.0, 13.0, 4.0, 11.0, 7.0}
-	for i := 0; i < 220; i++ {
+	for i := range 220 {
 		ts := base.Add(time.Duration(i) * time.Second)
 		var x, alt, v float64
 		switch {
@@ -889,7 +889,7 @@ func buildSkiingTraverseSaddle(base time.Time) []StreamPoint {
 // don't want the recovery pass to double-count or steal candidates.
 func buildHighMassClimb(base time.Time) []StreamPoint {
 	pts := make([]StreamPoint, 0, 220)
-	for i := 0; i < 220; i++ {
+	for i := range 220 {
 		ts := base.Add(time.Duration(i) * time.Second)
 		var x, alt, v float64
 		switch {
@@ -1127,7 +1127,7 @@ func TestBugF_RecoverSaddleCables_DualAnchor_RejectsOnlyStartAnchor(t *testing.T
 // path explodes the sinuosity gate.
 func buildHighSinuosityCable(base time.Time) []StreamPoint {
 	pts := make([]StreamPoint, 0, 220)
-	for i := 0; i < 220; i++ {
+	for i := range 220 {
 		ts := base.Add(time.Duration(i) * time.Second)
 		var x, y, alt, v float64
 		switch {
@@ -1264,7 +1264,7 @@ func TestBugG_ReclassifyPureDescent_PreservesSaddleBidir(t *testing.T) {
 // cable cruise side near s ≈ 180–240.
 func buildSlowChairliftWithBoardingAndConveyor(base time.Time) []StreamPoint {
 	pts := make([]StreamPoint, 0, 800)
-	for i := 0; i < 800; i++ {
+	for i := range 800 {
 		ts := base.Add(time.Duration(i) * time.Second)
 		var x, y, alt, v float64
 		switch {

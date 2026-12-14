@@ -54,7 +54,7 @@ func osmiumCalls(t *testing.T, logPath string) []string {
 		t.Fatal(err)
 	}
 	var out []string
-	for _, l := range strings.Split(strings.TrimSpace(string(b)), "\n") {
+	for l := range strings.SplitSeq(strings.TrimSpace(string(b)), "\n") {
 		out = append(out, strings.Fields(l)[0])
 	}
 	return out

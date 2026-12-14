@@ -549,11 +549,6 @@ func loadRoutePublicationByIDTx(ctx context.Context, tx pgx.Tx, id string) (*mod
 	return &publication, nil
 }
 
-func validateRoutePublicationPolicy(input model.PublishRouteSnapshotInput, publishPolicy, equivalenceDecision string) error {
-	_, _, err := normalizeRoutePublicationPolicy(input, publishPolicy, equivalenceDecision)
-	return err
-}
-
 func normalizeRoutePublicationPolicy(input model.PublishRouteSnapshotInput, publishPolicy, equivalenceDecision string) (string, string, error) {
 	if equivalenceDecision == "" {
 		equivalenceDecision = "version_specific"

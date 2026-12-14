@@ -86,12 +86,24 @@ func newLiftDedupFixture(t *testing.T) liftDedupFixture {
 
 	cleanup := func() {
 		bg := context.Background()
-		pool.Exec(bg, "DELETE FROM activity_lift_candidates WHERE activity_id = $1", activityID)
-		pool.Exec(bg, "DELETE FROM segment_efforts WHERE activity_id = $1", activityID)
-		pool.Exec(bg, "DELETE FROM segment_versions WHERE id = $1", versionID)
-		pool.Exec(bg, "DELETE FROM segments WHERE id = $1", segmentID)
-		pool.Exec(bg, "DELETE FROM activities WHERE id = $1", activityID)
-		pool.Exec(bg, "DELETE FROM users WHERE id = $1", userID)
+		if _, err := pool.Exec(bg, "DELETE FROM activity_lift_candidates WHERE activity_id = $1", activityID); err != nil {
+			t.Errorf("cleanup: %v", err)
+		}
+		if _, err := pool.Exec(bg, "DELETE FROM segment_efforts WHERE activity_id = $1", activityID); err != nil {
+			t.Errorf("cleanup: %v", err)
+		}
+		if _, err := pool.Exec(bg, "DELETE FROM segment_versions WHERE id = $1", versionID); err != nil {
+			t.Errorf("cleanup: %v", err)
+		}
+		if _, err := pool.Exec(bg, "DELETE FROM segments WHERE id = $1", segmentID); err != nil {
+			t.Errorf("cleanup: %v", err)
+		}
+		if _, err := pool.Exec(bg, "DELETE FROM activities WHERE id = $1", activityID); err != nil {
+			t.Errorf("cleanup: %v", err)
+		}
+		if _, err := pool.Exec(bg, "DELETE FROM users WHERE id = $1", userID); err != nil {
+			t.Errorf("cleanup: %v", err)
+		}
 	}
 	t.Cleanup(cleanup)
 
@@ -302,7 +314,7 @@ func TestRecomputeLiftStats_CableHoldMergedRideCountsOnce(t *testing.T) {
 	`, effortID, fx.activityID, fx.segmentID, fx.versionID, fx.userID, now); err != nil {
 		t.Fatalf("segment_effort: %v", err)
 	}
-	for i := 0; i < 3; i++ {
+	for i := range 3 {
 		started := now.Add(time.Duration(i*200) * time.Second)
 		ended := started.Add(150 * time.Second)
 		if _, err := fx.pool.Exec(ctx, `

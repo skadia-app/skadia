@@ -54,8 +54,8 @@ func TestSidecarActivityStateModifiersRoundTripThroughJSON(t *testing.T) {
 }
 
 func TestSidecarModifierFieldsMatchGeneratedActivityStateMetadata(t *testing.T) {
-	metaType := reflect.TypeOf(MetaFile{})
-	manualType := reflect.TypeOf(ManualActivityFile{})
+	metaType := reflect.TypeFor[MetaFile]()
+	manualType := reflect.TypeFor[ManualActivityFile]()
 	for _, key := range sport.SportModifierKeysWithCapability("activity_state") {
 		modifier, ok := sport.SportModifierByKey(key)
 		if !ok {

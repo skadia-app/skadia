@@ -52,7 +52,9 @@ func TestSeedSystemDefaults_DoesNotSeedSystemTagsOrRules(t *testing.T) {
 		t.Fatalf("insert user: %v", err)
 	}
 	t.Cleanup(func() {
-		pool.Exec(ctx, "DELETE FROM users WHERE id = $1", userID)
+		if _, err := pool.Exec(ctx, "DELETE FROM users WHERE id = $1", userID); err != nil {
+			t.Errorf("cleanup: %v", err)
+		}
 	})
 
 	db := &DB{Pool: pool}

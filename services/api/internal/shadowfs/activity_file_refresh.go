@@ -263,7 +263,7 @@ func renderedHasSidecar(ctx context.Context, pool *pgxpool.Pool, fileID, userID 
 
 func copyActivityFileWithCollisionRetry(root *os.Root, basePath, oldRel, targetRel string) (string, error) {
 	rel := targetRel
-	for attempt := 0; attempt < 10; attempt++ {
+	for range 10 {
 		if err := ValidateRelPath(basePath, rel); err != nil {
 			return "", fmt.Errorf("shadowfs: activity refresh target validation: %w", err)
 		}

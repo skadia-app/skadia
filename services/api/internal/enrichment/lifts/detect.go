@@ -189,10 +189,7 @@ func DetectHeuristicWithIndices(rows []StreamPoint, cfg DetectorConfig) []RideWi
 		// separates the two — shuffle stays well under 1.5 m/s, slow-
 		// cable stays at 2.0 m/s+. Clamp lowerBound to start only when
 		// the trimmed region was shuffle (mean speed < 1.5 m/s).
-		lowerBound := prevFinalEnd + 1
-		if lowerBound < 0 {
-			lowerBound = 0
-		}
+		lowerBound := max(prevFinalEnd+1, 0)
 		if start > preTrimStart && lowerBound < start {
 			const trimCableMeanMs = 1.5
 			if trimRegionMeanSpeed(rows, preTrimStart, start) < trimCableMeanMs {
@@ -559,33 +556,6 @@ func trimRegionMeanSpeed(rows []StreamPoint, lo, hi int) float64 {
 	return dist / dt
 }
 
-// trimRegionMeanAltRate returns the signed mean altitude rate across
-// rows[lo:hi] (positive = net ascent, negative = net descent). Together
-// with trimRegionMeanSpeed it discriminates between boarding-shuffle
-// (mean speed < 1.5 m/s, |altRate| ≈ 0) and slow-cable Anfang (mean
-// speed ≥ 1.8 m/s, |altRate| ≥ 0.4 m/s). Pure-mean-speed alone admits
-// false positives — bikepark queue rides at 1.6–2.0 m/s through alt-
-// flat terrain (e.g. Edge-830 L05 boarding plateau, SyntheticBikeparkA B
-// boarding strip) get misclassified as slow-cable without the altRate
-// gate. Returns 0 when the region cannot be measured.
-func trimRegionMeanAltRate(rows []StreamPoint, lo, hi int) float64 {
-	if hi <= lo || lo < 0 || hi >= len(rows) {
-		return 0
-	}
-	dt := rows[hi].Time.Sub(rows[lo].Time).Seconds()
-	if dt <= 0 {
-		return 0
-	}
-	var net float64
-	for k := lo; k < hi; k++ {
-		if rows[k].AltitudeM == nil || rows[k+1].AltitudeM == nil {
-			continue
-		}
-		net += *rows[k+1].AltitudeM - *rows[k].AltitudeM
-	}
-	return net / dt
-}
-
 // isGPSFrozenCableTraverse reports whether the gap between prev and cur
 // matches the "stuck GPS, cable still moving" signature: every in-gap
 // sample is pinned within frozenDriftM of the prev-end coord with an
@@ -901,60 +871,6 @@ func chunkedSpeeds(rows []StreamPoint, start, end int, chunkSecs float64) ([]flo
 	return out, len(out)
 }
 
-func movingAverage(xs []float64, w int) []float64 {
-	if len(xs) <= w {
-		return xs
-	}
-	out := make([]float64, len(xs))
-	half := w / 2
-	for i := range xs {
-		lo := i - half
-		if lo < 0 {
-			lo = 0
-		}
-		hi := i + half
-		if hi >= len(xs) {
-			hi = len(xs) - 1
-		}
-		var s float64
-		for j := lo; j <= hi; j++ {
-			s += xs[j]
-		}
-		out[i] = s / float64(hi-lo+1)
-	}
-	return out
-}
-
-func trimSpeeds(rows []StreamPoint, start, end int, speeds []float64, cfg DetectorConfig) []float64 {
-	if cfg.SpeedCVTrimSeconds <= 0 {
-		return speeds
-	}
-	totalDur := rows[end].Time.Sub(rows[start].Time).Seconds()
-	usable := totalDur - 2*float64(cfg.SpeedCVTrimSeconds)
-	if usable < 30 {
-		return speeds
-	}
-	// Determine sample indices that lie inside [start+trim, end-trim] in time.
-	trimStartT := rows[start].Time.Add(time.Duration(cfg.SpeedCVTrimSeconds) * time.Second)
-	trimEndT := rows[end].Time.Add(-time.Duration(cfg.SpeedCVTrimSeconds) * time.Second)
-	out := make([]float64, 0, len(speeds))
-	idx := 0
-	for k := start; k <= end; k++ {
-		if _, ok := effectiveSpeedCfg(rows, k, cfg); !ok {
-			continue
-		}
-		t := rows[k].Time
-		if !t.Before(trimStartT) && !t.After(trimEndT) {
-			out = append(out, speeds[idx])
-		}
-		idx++
-	}
-	if len(out) < 5 {
-		return speeds
-	}
-	return out
-}
-
 func classify(ws stats, cfg DetectorConfig) string {
 	if ws.sinuosity > cfg.MaxSinuosity {
 		return ""
@@ -1211,7 +1127,7 @@ func extendCandidate(rows []StreamPoint, start, initialEnd int, kind string, ws 
 			// has stopped (median drops below cable cruise band).
 			const cableCruiseMinSpd = 2.5
 			cutoff := nxt.Time.Add(-time.Duration(plateauWinS) * time.Second)
-			var refAlt float64 = math.NaN()
+			var refAlt = math.NaN()
 			refOK := false
 			for k := end; k >= start; k-- {
 				if rows[k].Time.Before(cutoff) {
@@ -2917,30 +2833,9 @@ func validateRide(ws stats, kind string, cfg DetectorConfig) bool {
 	return false
 }
 
-// altSecondsAgo searches backward from idx for the most recent sample whose
-// timestamp is at least `secs` seconds older than rows[idx].Time. It does not
-// look past `start`. Returns altitude and ok=true on hit.
-func altSecondsAgo(rows []StreamPoint, idx int, secs float64, start int) (float64, bool) {
-	if idx <= start || idx >= len(rows) {
-		return 0, false
-	}
-	target := rows[idx].Time.Add(-time.Duration(secs * float64(time.Second)))
-	for k := idx - 1; k >= start; k-- {
-		if !rows[k].Time.After(target) {
-			if rows[k].AltitudeM == nil {
-				continue
-			}
-			return *rows[k].AltitudeM, true
-		}
-	}
-	return 0, false
-}
-
 func boundarySpeedDropOK(rows []StreamPoint, start, end int, cfg DetectorConfig) bool {
-	dropFound := false
-	if meanSpeedAround(rows, start, -cfg.BoundarySpeedDropWindowS, cfg) < cfg.BoundarySpeedDropMs {
-		dropFound = true
-	}
+	dropFound := meanSpeedAround(rows, start, -cfg.BoundarySpeedDropWindowS, cfg) < cfg.BoundarySpeedDropMs
+
 	if !dropFound && meanSpeedAround(rows, end, +cfg.BoundarySpeedDropWindowS, cfg) < cfg.BoundarySpeedDropMs {
 		dropFound = true
 	}
@@ -2995,23 +2890,6 @@ func mean(xs []float64) float64 {
 		s += x
 	}
 	return s / float64(len(xs))
-}
-
-func coeffOfVariation(xs []float64) float64 {
-	if len(xs) < 2 {
-		return 0
-	}
-	m := mean(xs)
-	if m == 0 {
-		return 0
-	}
-	var sq float64
-	for _, x := range xs {
-		d := x - m
-		sq += d * d
-	}
-	std := math.Sqrt(sq / float64(len(xs)))
-	return std / math.Max(m, 0.001)
 }
 
 func signWithThresh(x, thresh float64) float64 {

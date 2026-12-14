@@ -70,14 +70,6 @@ func (e *vtEnv) edEffectiveD(id string) func(t time.Time) float64 {
 	}
 }
 
-func edSum(vals ...*float64) float64 {
-	s := 0.0
-	for _, v := range vals {
-		s += *v
-	}
-	return s
-}
-
 func edRelEqual(a, b, rel float64) bool {
 	return math.Abs(a-b) <= rel*math.Max(math.Abs(a), math.Abs(b))
 }

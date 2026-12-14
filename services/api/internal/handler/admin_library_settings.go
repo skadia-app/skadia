@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"slices"
 
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/shadowfs"
@@ -82,13 +83,7 @@ func (h *Handler) UpdateAdminLibrarySettings(w http.ResponseWriter, r *http.Requ
 			}
 		}
 		for ft := range body.DefaultSchemas {
-			found := false
-			for _, e := range expected {
-				if ft == e {
-					found = true
-					break
-				}
-			}
+			found := slices.Contains(expected, ft)
 			if !found {
 				extras = append(extras, ft)
 			}

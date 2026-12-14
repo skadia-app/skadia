@@ -889,10 +889,10 @@ func TestLoadValueCheckInput_RestoresParallelGather(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if k.pointCount != 3601 || len(ci.Input.Points) != 3601+7 {
-		t.Fatalf("point count %d, %d points", k.pointCount, len(ci.Input.Points))
+	if k.pointCount != 3601 || len(ci.Points) != 3601+7 {
+		t.Fatalf("point count %d, %d points", k.pointCount, len(ci.Points))
 	}
-	if c := cap(ci.Input.Points); c != 2*3601 {
+	if c := cap(ci.Points); c != 2*3601 {
 		t.Fatalf("capacity %d, want %d", c, 2*3601)
 	}
 	var v string

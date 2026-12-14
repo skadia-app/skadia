@@ -53,7 +53,9 @@ func TestFCOVValidation(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "bad.bin")
 
-	os.WriteFile(path, []byte("not a coverage file"), 0644)
+	if err := os.WriteFile(path, []byte("not a coverage file"), 0644); err != nil {
+		t.Fatal(err)
+	}
 	_, _, err := ReadFCOV(path)
 	if err == nil {
 		t.Error("expected error for invalid magic")

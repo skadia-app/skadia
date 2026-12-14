@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -54,12 +55,7 @@ func newBuildFixture(t *testing.T) *buildFixture {
 }
 
 func containsCell(cells []CellID, c CellID) bool {
-	for _, x := range cells {
-		if x == c {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(cells, c)
 }
 
 func (fx *buildFixture) open(t *testing.T) *Source {

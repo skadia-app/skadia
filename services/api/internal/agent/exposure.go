@@ -191,10 +191,7 @@ type exposureState struct {
 }
 
 func exposureReserveTokens(window int) int {
-	reserve := int(float64(window) * exposureReserveFraction)
-	if reserve < exposureReserveMinTokens {
-		reserve = exposureReserveMinTokens
-	}
+	reserve := max(int(float64(window)*exposureReserveFraction), exposureReserveMinTokens)
 	return reserve
 }
 
@@ -562,8 +559,8 @@ func (s *exposureState) evictCoreFill() (string, bool) {
 	if s.mode == ExposureFull {
 		return "", false
 	}
-	for idx := len(s.loaded) - 1; idx >= 0; idx-- {
-		if name := s.loaded[idx]; !s.protected[name] && s.source[name] == ToolSourceCoreFill {
+	for _, name := range slices.Backward(s.loaded) {
+		if !s.protected[name] && s.source[name] == ToolSourceCoreFill {
 			s.evict(name)
 			return name, true
 		}

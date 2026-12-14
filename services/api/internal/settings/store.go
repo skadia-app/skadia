@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -49,7 +50,7 @@ type SettingsStore struct {
 	lastLoad     time.Time
 	ttl          time.Duration
 	sfGroup      singleflight.Group
-	rebuildCount uint64 // atomic, for tests
+	rebuildCount atomic.Uint64 // atomic, for tests
 }
 
 // NewSettingsStore creates a store and eagerly loads the cache from the DB.
@@ -253,7 +254,7 @@ func (s *SettingsStore) Get(key string) CachedSetting {
 // the refreshed one.
 func (s *SettingsStore) triggerRebuild() {
 	_, _, _ = s.sfGroup.Do("cache", func() (any, error) {
-		atomic.AddUint64(&s.rebuildCount, 1)
+		s.rebuildCount.Add(1)
 		if err := s.loadCache(context.Background()); err != nil {
 			slog.Warn("settings: TTL rebuild failed", "error", err)
 		}
@@ -267,9 +268,7 @@ func (s *SettingsStore) triggerRebuild() {
 func (s *SettingsStore) GetAll() map[string]map[string]CachedSetting {
 	s.mu.RLock()
 	snapshot := make(map[string]CachedSetting, len(s.cache))
-	for k, v := range s.cache {
-		snapshot[k] = v
-	}
+	maps.Copy(snapshot, s.cache)
 	s.mu.RUnlock()
 
 	result := make(map[string]map[string]CachedSetting)
@@ -516,7 +515,7 @@ func (s *SettingsStore) setLastLoadForTest(t time.Time) {
 }
 
 func (s *SettingsStore) rebuildCountForTest() uint64 {
-	return atomic.LoadUint64(&s.rebuildCount)
+	return s.rebuildCount.Load()
 }
 
 // GetInt returns the integer value of a registered setting.
@@ -539,7 +538,7 @@ func (s *SettingsStore) GetInt(key string) (int, error) {
 func (s *SettingsStore) waitForRebuildAfterForTest(start uint64, timeout time.Duration) error {
 	deadline := time.Now().Add(timeout)
 	for time.Now().Before(deadline) {
-		if atomic.LoadUint64(&s.rebuildCount) > start {
+		if s.rebuildCount.Load() > start {
 			return nil
 		}
 		time.Sleep(10 * time.Millisecond)

@@ -323,7 +323,22 @@ func insertRoutePublicationMigrationFixture(t *testing.T, ctx context.Context, p
 		t.Fatalf("insert users: %v", err)
 	}
 	t.Cleanup(func() {
-		pool.Exec(ctx, `DELETE FROM users WHERE id IN ($1, $2)`, userID, otherUserID)
+		// segments.created_by and the course references restrict deletes, and
+		// an owned access scope may not lose its owner: remove the dependent
+		// rows before the users.
+		for _, q := range []string{
+			`DELETE FROM route_course_relationships WHERE source_course_segment_id IN (SELECT id FROM segments WHERE created_by IN ($1, $2)) OR target_course_segment_id IN (SELECT id FROM segments WHERE created_by IN ($1, $2))`,
+			`DELETE FROM route_course_publications WHERE course_segment_id IN (SELECT id FROM segments WHERE created_by IN ($1, $2))`,
+			`DELETE FROM segments WHERE created_by IN ($1, $2)`,
+			`DELETE FROM object_access_scopes WHERE owner_user_id IN ($1, $2) OR created_by IN ($1, $2)`,
+		} {
+			if _, err := pool.Exec(ctx, q, userID, otherUserID); err != nil {
+				t.Errorf("cleanup: %v", err)
+			}
+		}
+		if _, err := pool.Exec(ctx, `DELETE FROM users WHERE id IN ($1, $2)`, userID, otherUserID); err != nil {
+			t.Errorf("cleanup: %v", err)
+		}
 	})
 
 	if _, err := pool.Exec(ctx, `
@@ -394,43 +409,6 @@ func assertRoutePublicationColumnExists(t *testing.T, ctx context.Context, pool 
 	}
 	if !exists {
 		t.Fatalf("missing column %s.%s", table, column)
-	}
-}
-
-func assertRoutePublicationColumnMissingTx(t *testing.T, ctx context.Context, tx pgx.Tx, table, column string) {
-	t.Helper()
-	var exists bool
-	if err := tx.QueryRow(ctx, `
-		SELECT EXISTS (
-			SELECT 1
-			FROM information_schema.columns
-			WHERE table_schema = 'public'
-			  AND table_name = $1
-			  AND column_name = $2
-		)
-	`, table, column).Scan(&exists); err != nil {
-		t.Fatalf("query column %s.%s: %v", table, column, err)
-	}
-	if exists {
-		t.Fatalf("column %s.%s still exists", table, column)
-	}
-}
-
-func assertRoutePublicationTableMissingTx(t *testing.T, ctx context.Context, tx pgx.Tx, table string) {
-	t.Helper()
-	var exists bool
-	if err := tx.QueryRow(ctx, `
-		SELECT EXISTS (
-			SELECT 1
-			FROM information_schema.tables
-			WHERE table_schema = 'public'
-			  AND table_name = $1
-		)
-	`, table).Scan(&exists); err != nil {
-		t.Fatalf("query table %s: %v", table, err)
-	}
-	if exists {
-		t.Fatalf("table %s still exists", table)
 	}
 }
 

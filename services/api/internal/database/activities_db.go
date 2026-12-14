@@ -2070,8 +2070,7 @@ func withOptionalSavepoint(ctx context.Context, q dbQueryer, fn func(dbQueryer) 
 }
 
 func isOptionalMetadataIgnorableErr(err error) bool {
-	var pgErr *pgconn.PgError
-	if errors.As(err, &pgErr) {
+	if pgErr, ok := errors.AsType[*pgconn.PgError](err); ok {
 		switch pgErr.Code {
 		case "42501", // insufficient_privilege
 			"42P01", // undefined_table

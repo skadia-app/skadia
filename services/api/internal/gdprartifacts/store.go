@@ -53,8 +53,8 @@ type ObjectRef struct {
 	SHA256      string     `json:"sha256"`
 	SizeBytes   int64      `json:"size_bytes"`
 	ContentType string     `json:"content_type"`
-	CreatedAt   time.Time  `json:"created_at,omitempty"`
-	ExpiresAt   time.Time  `json:"expires_at,omitempty"`
+	CreatedAt   time.Time  `json:"created_at"`
+	ExpiresAt   time.Time  `json:"expires_at"`
 }
 
 type RangeSpec struct {

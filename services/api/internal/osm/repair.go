@@ -97,12 +97,20 @@ func repairCorruptedTableWith(ctx context.Context, pool *pgxpool.Pool, table str
 	if _, err := conn.Exec(ctx, "SET zero_damaged_pages = on"); err != nil {
 		return 0, 0, fmt.Errorf("SET zero_damaged_pages failed (superuser required?): %w", err)
 	}
-	defer conn.Exec(context.Background(), "SET zero_damaged_pages = off")
+	defer func() {
+		if _, err := conn.Exec(context.Background(), "SET zero_damaged_pages = off"); err != nil {
+			slog.Warn("repair: resetting zero_damaged_pages failed", "table", qualified, "error", err)
+		}
+	}()
 	// The copy and the index builds run for minutes on large tables.
 	if _, err := conn.Exec(ctx, "SET statement_timeout = 0"); err != nil {
 		return 0, 0, fmt.Errorf("SET statement_timeout: %w", err)
 	}
-	defer conn.Exec(context.Background(), "RESET statement_timeout")
+	defer func() {
+		if _, err := conn.Exec(context.Background(), "RESET statement_timeout"); err != nil {
+			slog.Warn("repair: resetting statement_timeout failed", "table", qualified, "error", err)
+		}
+	}()
 
 	cols, err := repairCopyColumns(ctx, conn, schema, table)
 	if err != nil {
@@ -172,7 +180,9 @@ func repairCorruptedTableWith(ctx context.Context, pool *pgxpool.Pool, table str
 		}
 	}
 
-	conn.Exec(ctx, "ANALYZE "+qualified)
+	if _, err := conn.Exec(ctx, "ANALYZE "+qualified); err != nil {
+		slog.Warn("repair: analyze failed", "table", qualified, "error", err)
+	}
 
 	slog.Info("repair: table repaired",
 		"table", qualified, "replaced", replaced, "rows_before", before, "rows_after", after,
@@ -188,7 +198,9 @@ func execInTx(ctx context.Context, conn *pgxpool.Conn, stmts ...string) error {
 	for _, stmt := range stmts {
 		if _, err := conn.Exec(ctx, stmt); err != nil {
 			rollbackCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-			conn.Exec(rollbackCtx, "ROLLBACK")
+			if _, rbErr := conn.Exec(rollbackCtx, "ROLLBACK"); rbErr != nil {
+				slog.Warn("repair: rollback failed", "error", rbErr)
+			}
 			cancel()
 			return err
 		}

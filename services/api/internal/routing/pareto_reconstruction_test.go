@@ -95,7 +95,7 @@ type buildRouteReaderMock struct {
 	// coords[nodeID] = (lat×1e7, lon×1e7, ele×10) — raw int32 values.
 	coords map[uint64][3]int32
 	// elevProfiles[handle] = (elevsDm, segDistsCm) — optional per-edge DEM data.
-	elevProfiles map[uint64][2]interface{} // [0]=[]int32, [1]=[]uint16
+	elevProfiles map[uint64][2]any // [0]=[]int32, [1]=[]uint16
 	// edgeDistCm[handle] = edge length in cm — optional, defaults to 0.
 	edgeDistCm map[uint64]uint32
 	// edgeGeom[handle] = (lats×1e7, lons×1e7) — optional intermediate geometry.
@@ -289,7 +289,7 @@ func TestBuildRouteResultFromEdges_NoSpike_NonMonotonicEdge(t *testing.T) {
 			10: {470000000, 110000000, 500}, // node 10: ele 50m (500 dm)
 			11: {470100000, 110150000, 600}, // node 11: ele 60m (600 dm)
 		},
-		elevProfiles: map[uint64][2]interface{}{
+		elevProfiles: map[uint64][2]any{
 			201: {[]int32{1000, 1050, 980, 1020}, []uint16{5000, 4000, 3000}},
 		},
 		edgeDistCm: map[uint64]uint32{201: 12000},
@@ -364,7 +364,7 @@ func TestBuildRouteResultFromEdges_CoordsConsistentWithProfile(t *testing.T) {
 			20: {470000000, 110000000, 50},
 			21: {470100000, 110150000, 50},
 		},
-		elevProfiles: map[uint64][2]interface{}{
+		elevProfiles: map[uint64][2]any{
 			301: {[]int32{1000, 2000}, []uint16{10000}},
 		},
 		edgeDistCm: map[uint64]uint32{301: 10000},

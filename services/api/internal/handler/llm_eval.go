@@ -54,7 +54,7 @@ func (h *Handler) runEvaluation(w http.ResponseWriter, r *http.Request, client e
 		return
 	}
 	stream := false
-	for _, item := range strings.Split(r.Header.Get("Accept"), ",") {
+	for item := range strings.SplitSeq(r.Header.Get("Accept"), ",") {
 		mime, _, _ := strings.Cut(item, ";")
 		if strings.EqualFold(strings.TrimSpace(mime), "application/x-ndjson") {
 			stream = true

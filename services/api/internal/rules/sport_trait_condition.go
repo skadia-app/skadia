@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/skadia-app/skadia/services/api/internal/sport"
@@ -49,10 +50,8 @@ func evalSportTraitIn(condition Condition, activity map[string]any) bool {
 	}
 	candidates := sportTraitValuesForField(traits, condition.Field)
 	for _, want := range values {
-		for _, candidate := range candidates {
-			if candidate == want {
-				return true
-			}
+		if slices.Contains(candidates, want) {
+			return true
 		}
 	}
 	return false

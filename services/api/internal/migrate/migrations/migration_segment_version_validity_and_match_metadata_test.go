@@ -394,8 +394,8 @@ func TestMigration_SegmentVersionValidityAndMatchMetadata_BackfillsSegmentElevat
 		{name: "bergfahrt uphill", segmentTyp: "standard", climbType: "bergfahrt", wantKind: "uphill", wantClimb: "bergfahrt"},
 		{name: "bergab downhill", segmentTyp: "standard", climbType: "bergab", wantKind: "downhill", wantClimb: "bergab"},
 		{name: "talfahrt downhill", segmentTyp: "standard", climbType: "talfahrt", wantKind: "downhill", wantClimb: "talfahrt"},
-		{name: "lap forces flat", segmentTyp: "lap", climbType: "bergauf", requested: stringPtr("hilly"), wantKind: "flat", wantClimb: "standard"},
-		{name: "reject rolling", segmentTyp: "standard", climbType: "standard", requested: stringPtr("rolling"), expectError: true},
+		{name: "lap forces flat", segmentTyp: "lap", climbType: "bergauf", requested: new("hilly"), wantKind: "flat", wantClimb: "standard"},
+		{name: "reject rolling", segmentTyp: "standard", climbType: "standard", requested: new("rolling"), expectError: true},
 	}
 
 	for _, tc := range cases {
@@ -491,7 +491,9 @@ func insertSegmentValidityFixture(t *testing.T, ctx context.Context, pool execer
 		t.Fatalf("insert activity: %v", err)
 	}
 	t.Cleanup(func() {
-		pool.Exec(context.Background(), `DELETE FROM activities WHERE id = $1`, activityID)
+		if _, err := pool.Exec(context.Background(), `DELETE FROM activities WHERE id = $1`, activityID); err != nil {
+			t.Errorf("cleanup: %v", err)
+		}
 	})
 
 	segmentID = uuid.NewString()
@@ -502,7 +504,9 @@ func insertSegmentValidityFixture(t *testing.T, ctx context.Context, pool execer
 		t.Fatalf("insert segment: %v", err)
 	}
 	t.Cleanup(func() {
-		pool.Exec(context.Background(), `DELETE FROM segments WHERE id = $1`, segmentID)
+		if _, err := pool.Exec(context.Background(), `DELETE FROM segments WHERE id = $1`, segmentID); err != nil {
+			t.Errorf("cleanup: %v", err)
+		}
 	})
 
 	versionID = uuid.NewString()
@@ -542,7 +546,13 @@ func insertSegmentValidityUser(t *testing.T, ctx context.Context, pool execer) s
 		t.Fatalf("insert user: %v", err)
 	}
 	t.Cleanup(func() {
-		pool.Exec(context.Background(), `DELETE FROM users WHERE id = $1`, userID)
+		// segments.created_by does not cascade; remove the fixture segments first.
+		if _, err := pool.Exec(context.Background(), `DELETE FROM segments WHERE created_by = $1`, userID); err != nil {
+			t.Errorf("cleanup segments: %v", err)
+		}
+		if _, err := pool.Exec(context.Background(), `DELETE FROM users WHERE id = $1`, userID); err != nil {
+			t.Errorf("cleanup: %v", err)
+		}
 	})
 	return userID
 }
@@ -566,8 +576,4 @@ type beginner interface {
 
 func poolBegin(ctx context.Context, pool execer) (pgx.Tx, error) {
 	return pool.(beginner).Begin(ctx)
-}
-
-func stringPtr(value string) *string {
-	return &value
 }

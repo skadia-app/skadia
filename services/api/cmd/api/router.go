@@ -486,6 +486,8 @@ func mountAPIRoutes(
 			r.Put("/settings/hotfolder", h.UpdateHotfolderSettings)
 
 			// Compat shims: read/write user_file_schemas (legacy column dropped).
+			// Kept registered for existing API clients; the deprecation notice
+			// on the handlers points new callers at the replacement routes.
 			r.Get("/settings/shadow-fs", h.GetShadowFSSettingsCompat)
 			r.Put("/settings/shadow-fs", h.UpdateShadowFSSettingsCompat)
 			r.Post("/shadow-fs/preview-rename", h.PreviewRename)

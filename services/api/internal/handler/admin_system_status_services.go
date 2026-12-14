@@ -113,11 +113,6 @@ func resolveNATSStream(js natsStreamInspector, queue expectedNATSQueue) (string,
 	return "", false
 }
 
-func (h *Handler) collectMLComponent(ctx context.Context) systemstatus.ComponentStatus {
-	snap, _ := h.collectMLSnapshot(ctx)
-	return systemstatus.MLStatusFromSnapshot(snap)
-}
-
 func (h *Handler) collectMLSnapshot(ctx context.Context) (systemstatus.MLSnapshot, *systemstatus.BuildInfo) {
 	snap := systemstatus.MLSnapshot{CheckedAt: time.Now().UTC()}
 	if h == nil || h.Config == nil || h.Config.MLServiceURL == "" || h.coreProfile() {

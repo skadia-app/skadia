@@ -334,7 +334,7 @@ func (h *Handler) enableCompression(jobID string) {
 	}
 
 	// F28: actor="system" — adminID is intentionally empty so updated_by is NULL (system-initiated).
-	if _, err := h.Settings.Put(ctx, map[string]*string{"timescale.compression": strPtr("true")}, ""); err != nil {
+	if _, err := h.Settings.Put(ctx, map[string]*string{"timescale.compression": new("true")}, ""); err != nil {
 		slog.Error("enableCompression: settings update failed", "error", err)
 		_ = h.DB.CompleteBackgroundJob(ctx, jobID, true, err.Error())
 		return
@@ -386,7 +386,7 @@ func (h *Handler) disableCompression(jobID string) {
 	}
 
 	// F28: actor="system" — adminID is intentionally empty so updated_by is NULL (system-initiated).
-	if _, err := h.Settings.Put(ctx, map[string]*string{"timescale.compression": strPtr("false")}, ""); err != nil {
+	if _, err := h.Settings.Put(ctx, map[string]*string{"timescale.compression": new("false")}, ""); err != nil {
 		slog.Error("disableCompression: settings update failed", "error", err)
 		_ = h.DB.CompleteBackgroundJob(ctx, jobID, true, err.Error())
 		return
@@ -395,9 +395,6 @@ func (h *Handler) disableCompression(jobID string) {
 	slog.Info("compression disabled successfully", "actor", "system", "job_id", jobID)
 	_ = h.DB.CompleteBackgroundJob(ctx, jobID, false, "")
 }
-
-// strPtr returns a pointer to a copy of s. Used for settings Put calls.
-func strPtr(s string) *string { return &s }
 
 // AdminToggleUserHotfolder handles POST /api/v1/admin/users/{id}/hotfolder.
 // Enables or disables the per-user hotfolder watcher.

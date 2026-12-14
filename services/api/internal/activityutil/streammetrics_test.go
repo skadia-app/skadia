@@ -8,9 +8,6 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
-//go:fix inline
-func fptr(v float64) *float64 { return new(v) }
-
 // TestFillGaps_AllNilDistance — classic pre-2015 Garmin: no distance at all.
 // Should derive cumulative distance from GPS.
 func TestFillGaps_AllNilDistance(t *testing.T) {

@@ -452,7 +452,7 @@ func TestOfflineFirstRunCheck_ErrorOfAnotherAttempt(t *testing.T) {
 	other := offlinemap.InputRef{AreaID: "fr-oth-a", GeomHash: "h-a", MaxZoom: 10}
 	setError := func(code string, inputs []offlinemap.InputRef) {
 		t.Helper()
-		raw, err := json.Marshal(offlineCellError{ErrorInfo: ErrorInfo{Code: code}, Inputs: inputs})
+		raw, err := json.Marshal(offlineCellError{Code: code, Inputs: inputs})
 		if err != nil {
 			t.Fatal(err)
 		}

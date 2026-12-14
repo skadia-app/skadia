@@ -514,7 +514,7 @@ func (h *Handler) BackfillMetaSidecars(w http.ResponseWriter, r *http.Request) {
 	shutdown.Go(jobID, func(ctx context.Context) {
 		sem := make(chan struct{}, 4)
 		var mu sync.Mutex
-		var processed int64
+		var processed atomic.Int64
 		anyFailed := false
 		var errMsgs []string
 
@@ -550,7 +550,7 @@ func (h *Handler) BackfillMetaSidecars(w http.ResponseWriter, r *http.Request) {
 					sidecar.WriteMetaCompanion(ctx, fs, db, row.UserID, row.ActivityID, row.FileID, nil, act)
 				}
 
-				cur := atomic.AddInt64(&processed, 1)
+				cur := processed.Add(1)
 				_ = db.UpdateBackgroundJobProgress(ctx, jobID, cur)
 			}()
 		}
@@ -597,7 +597,7 @@ func (h *Handler) BackfillMetaSidecars(w http.ResponseWriter, r *http.Request) {
 					mu.Unlock()
 				}
 
-				cur := atomic.AddInt64(&processed, 1)
+				cur := processed.Add(1)
 				_ = db.UpdateBackgroundJobProgress(ctx, jobID, cur)
 			}()
 		}

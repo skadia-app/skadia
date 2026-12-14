@@ -316,10 +316,10 @@ func TestModifierPatchJSONUsesSnakeCaseKeys(t *testing.T) {
 	if err := json.Unmarshal(data, &patch); err != nil {
 		t.Fatalf("json.Unmarshal() error = %v", err)
 	}
-	assertBoolPatch(t, "is_electric", patch.IsElectric, boolPtr(true))
-	assertBoolPatch(t, "is_indoor", patch.IsIndoor, boolPtr(false))
-	assertBoolPatch(t, "is_virtual", patch.IsVirtual, boolPtr(true))
-	assertBoolPatch(t, "is_commute", patch.IsCommute, boolPtr(false))
+	assertBoolPatch(t, "is_electric", patch.IsElectric, new(true))
+	assertBoolPatch(t, "is_indoor", patch.IsIndoor, new(false))
+	assertBoolPatch(t, "is_virtual", patch.IsVirtual, new(true))
+	assertBoolPatch(t, "is_commute", patch.IsCommute, new(false))
 
 	rendered, err := json.Marshal(patch)
 	if err != nil {
@@ -333,11 +333,11 @@ func TestModifierPatchJSONUsesSnakeCaseKeys(t *testing.T) {
 }
 
 func TestApplyModifierPatchHandlesCommute(t *testing.T) {
-	got := ApplyModifierPatch(ModifierValues{IsCommute: true}, ModifierPatch{IsCommute: boolPtr(false)})
+	got := ApplyModifierPatch(ModifierValues{IsCommute: true}, ModifierPatch{IsCommute: new(false)})
 	if got.IsCommute {
 		t.Fatal("ApplyModifierPatch did not apply is_commute=false")
 	}
-	if ModifierPatchIsEmpty(&ModifierPatch{IsCommute: boolPtr(false)}) {
+	if ModifierPatchIsEmpty(&ModifierPatch{IsCommute: new(false)}) {
 		t.Fatal("ModifierPatchIsEmpty treated is_commute patch as empty")
 	}
 }
@@ -373,16 +373,4 @@ func gearDefaultOptionsBySportType(options []GearDefaultSportOption) map[string]
 		out[option.SportType] = option
 	}
 	return out
-}
-
-func assertStringSlice(t *testing.T, got, want []string) {
-	t.Helper()
-	if len(got) != len(want) {
-		t.Fatalf("slice length = %d, want %d; got %#v want %#v", len(got), len(want), got, want)
-	}
-	for i := range got {
-		if got[i] != want[i] {
-			t.Fatalf("slice[%d] = %q, want %q; got %#v want %#v", i, got[i], want[i], got, want)
-		}
-	}
 }

@@ -63,8 +63,6 @@ func backgroundJobExists(t *testing.T, ctx context.Context, db *DB, id string) b
 	return exists
 }
 
-func ago(d time.Duration) *time.Duration { return &d }
-
 func cleanupRetentionTestUser(t *testing.T, db *DB, userID string) {
 	t.Cleanup(func() {
 		_, _ = db.Pool.Exec(context.Background(), `DELETE FROM background_jobs WHERE user_id = $1`, userID)
@@ -80,33 +78,33 @@ func TestDeleteExpiredBackgroundJobsDeletesOnlyExpiredTerminalJobs(t *testing.T)
 	day := 24 * time.Hour
 	old, recent, ancient := 40*day, 2*day, 400*day
 	expired := map[string]retentionTestJob{
-		"completed":             {"retention_completed", "completed", old, ago(old), nil, ""},
-		"failed":                {"retention_failed", "failed", old, ago(old), nil, ""},
-		"completed_with_errors": {"retention_partial", "completed_with_errors", old, ago(old), nil, ""},
-		"cancelled":             {"retention_cancelled", "cancelled", old, ago(old), nil, ""},
-		"failed without finish": {"retention_unfinished", "failed", old, nil, ago(old), ""},
+		"completed":             {"retention_completed", "completed", old, new(old), nil, ""},
+		"failed":                {"retention_failed", "failed", old, new(old), nil, ""},
+		"completed_with_errors": {"retention_partial", "completed_with_errors", old, new(old), nil, ""},
+		"cancelled":             {"retention_cancelled", "cancelled", old, new(old), nil, ""},
+		"failed without finish": {"retention_unfinished", "failed", old, nil, new(old), ""},
 		"no finish, no update":  {"retention_unfinished_noupdate", "failed", old, nil, nil, ""},
-		"released artifact":     {"gdpr_export", "completed", old, ago(old), nil, `{"artifact_expired_at":"2026-01-01T00:00:00Z"}`},
-		"artifact null":         {"gdpr_export", "failed", old, ago(old), nil, `{"artifact":null}`},
-		"file_path empty":       {"data_import", "failed", old, ago(old), nil, `{"file_path":""}`},
-		"file_path null":        {"data_import", "failed", old, ago(old), nil, `{"file_path":null}`},
-		"ancient dedup report":  {"admin_stream_dedup", "completed", ancient, ago(ancient), nil, ""},
-		"ancient purge record":  {"gdpr_purge", "completed", ancient, ago(ancient), nil, ""},
+		"released artifact":     {"gdpr_export", "completed", old, new(old), nil, `{"artifact_expired_at":"2026-01-01T00:00:00Z"}`},
+		"artifact null":         {"gdpr_export", "failed", old, new(old), nil, `{"artifact":null}`},
+		"file_path empty":       {"data_import", "failed", old, new(old), nil, `{"file_path":""}`},
+		"file_path null":        {"data_import", "failed", old, new(old), nil, `{"file_path":null}`},
+		"ancient dedup report":  {"admin_stream_dedup", "completed", ancient, new(ancient), nil, ""},
+		"ancient purge record":  {"gdpr_purge", "completed", ancient, new(ancient), nil, ""},
 	}
 	kept := map[string]retentionTestJob{
-		"recent completed":           {"retention_recent", "completed", recent, ago(recent), nil, ""},
-		"unfinished, recent update":  {"retention_unfinished_recent", "failed", old, nil, ago(recent), ""},
+		"recent completed":           {"retention_recent", "completed", recent, new(recent), nil, ""},
+		"unfinished, recent update":  {"retention_unfinished_recent", "failed", old, nil, new(recent), ""},
 		"old running":                {"retention_running", "running", old, nil, nil, ""},
 		"old queued":                 {"retention_queued", "queued", old, nil, nil, ""},
 		"old pending":                {"retention_pending", "pending", old, nil, nil, ""},
-		"old unknown status":         {"retention_unknown", "some_future_status", old, ago(old), nil, ""},
-		"artifact metadata":          {"gdpr_export", "completed", old, ago(old), nil, `{"artifact":{"objects":[]}}`},
-		"file_path":                  {"data_import", "failed", old, ago(old), nil, `{"file_path":"/data/imports/synthetic.zip"}`},
-		"old dedup report":           {"admin_stream_dedup", "completed", old, ago(old), nil, ""},
-		"old best-efforts report":    {"recalc_best_efforts_all", "completed", old, ago(old), nil, ""},
-		"old purge record":           {"gdpr_purge", "completed", old, ago(old), nil, ""},
+		"old unknown status":         {"retention_unknown", "some_future_status", old, new(old), nil, ""},
+		"artifact metadata":          {"gdpr_export", "completed", old, new(old), nil, `{"artifact":{"objects":[]}}`},
+		"file_path":                  {"data_import", "failed", old, new(old), nil, `{"file_path":"/data/imports/synthetic.zip"}`},
+		"old dedup report":           {"admin_stream_dedup", "completed", old, new(old), nil, ""},
+		"old best-efforts report":    {"recalc_best_efforts_all", "completed", old, new(old), nil, ""},
+		"old purge record":           {"gdpr_purge", "completed", old, new(old), nil, ""},
 		"ancient running dedup":      {"admin_stream_dedup", "running", ancient, nil, nil, ""},
-		"ancient report, recent upd": {"recalc_best_efforts_all", "failed", ancient, nil, ago(recent), ""},
+		"ancient report, recent upd": {"recalc_best_efforts_all", "failed", ancient, nil, new(recent), ""},
 	}
 	expiredIDs := map[string]string{}
 	for name, job := range expired {
@@ -143,8 +141,8 @@ func TestDeleteExpiredBackgroundJobsZeroDaysDisablesClass(t *testing.T) {
 	cleanupRetentionTestUser(t, db, userID)
 
 	ancient := 400 * 24 * time.Hour
-	ordinary := insertRetentionTestJob(t, ctx, db, userID, retentionTestJob{"retention_disabled", "completed", ancient, ago(ancient), nil, ""})
-	report := insertRetentionTestJob(t, ctx, db, userID, retentionTestJob{"admin_stream_dedup", "completed", ancient, ago(ancient), nil, ""})
+	ordinary := insertRetentionTestJob(t, ctx, db, userID, retentionTestJob{"retention_disabled", "completed", ancient, new(ancient), nil, ""})
+	report := insertRetentionTestJob(t, ctx, db, userID, retentionTestJob{"admin_stream_dedup", "completed", ancient, new(ancient), nil, ""})
 
 	if _, err := db.deleteExpiredBackgroundJobs(ctx, BackgroundJobRetention{Days: 0, ReportDays: 365}, 1000, 0); err != nil {
 		t.Fatalf("delete with ordinary retention disabled: %v", err)
@@ -156,7 +154,7 @@ func TestDeleteExpiredBackgroundJobsZeroDaysDisablesClass(t *testing.T) {
 		t.Fatal("expired report job survived")
 	}
 
-	report = insertRetentionTestJob(t, ctx, db, userID, retentionTestJob{"admin_stream_dedup", "completed", ancient, ago(ancient), nil, ""})
+	report = insertRetentionTestJob(t, ctx, db, userID, retentionTestJob{"admin_stream_dedup", "completed", ancient, new(ancient), nil, ""})
 	if _, err := db.deleteExpiredBackgroundJobs(ctx, BackgroundJobRetention{Days: 30, ReportDays: 0}, 1000, 0); err != nil {
 		t.Fatalf("delete with report retention disabled: %v", err)
 	}
@@ -191,8 +189,8 @@ func TestDeleteExpiredBackgroundJobsKeepsJobsWithActiveReservation(t *testing.T)
 	})
 
 	old := 40 * 24 * time.Hour
-	activeID := insertRetentionTestJob(t, ctx, db, userID, retentionTestJob{"gdpr_export", "failed", old, ago(old), nil, ""})
-	releasedID := insertRetentionTestJob(t, ctx, db, userID, retentionTestJob{"data_import", "failed", old, ago(old), nil, ""})
+	activeID := insertRetentionTestJob(t, ctx, db, userID, retentionTestJob{"gdpr_export", "failed", old, new(old), nil, ""})
+	releasedID := insertRetentionTestJob(t, ctx, db, userID, retentionTestJob{"data_import", "failed", old, new(old), nil, ""})
 	for _, r := range []struct {
 		jobID, kind string
 		released    bool
@@ -280,8 +278,8 @@ func TestDeleteExpiredBackgroundJobsSkipsRowsLockedByAnotherRunner(t *testing.T)
 	userID := uuid.NewString()
 	cleanupRetentionTestUser(t, db, userID)
 	old := 40 * 24 * time.Hour
-	lockedID := insertRetentionTestJob(t, ctx, db, userID, retentionTestJob{"retention_locked", "completed", old, ago(old), nil, ""})
-	freeID := insertRetentionTestJob(t, ctx, db, userID, retentionTestJob{"retention_free", "completed", old, ago(old), nil, ""})
+	lockedID := insertRetentionTestJob(t, ctx, db, userID, retentionTestJob{"retention_locked", "completed", old, new(old), nil, ""})
+	freeID := insertRetentionTestJob(t, ctx, db, userID, retentionTestJob{"retention_free", "completed", old, new(old), nil, ""})
 
 	tx, err := db.Pool.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
@@ -314,7 +312,7 @@ func TestRunBackgroundJobRetentionSkipsWhileAnotherInstanceHoldsTheLock(t *testi
 	userID := uuid.NewString()
 	cleanupRetentionTestUser(t, db, userID)
 	old := 40 * 24 * time.Hour
-	jobID := insertRetentionTestJob(t, ctx, db, userID, retentionTestJob{"retention_advisory", "completed", old, ago(old), nil, ""})
+	jobID := insertRetentionTestJob(t, ctx, db, userID, retentionTestJob{"retention_advisory", "completed", old, new(old), nil, ""})
 
 	unlock, acquired, err := db.tryAcquireSessionAdvisoryLock(ctx, LockBackgroundJobRetention, "test")
 	if err != nil || !acquired {
@@ -366,7 +364,7 @@ func TestDeleteExpiredBackgroundJobsAcceptsMaximumRetention(t *testing.T) {
 	userID := uuid.NewString()
 	cleanupRetentionTestUser(t, db, userID)
 	old := 400 * 24 * time.Hour
-	jobID := insertRetentionTestJob(t, ctx, db, userID, retentionTestJob{"retention_max", "completed", old, ago(old), nil, ""})
+	jobID := insertRetentionTestJob(t, ctx, db, userID, retentionTestJob{"retention_max", "completed", old, new(old), nil, ""})
 	max := BackgroundJobRetention{Days: backgroundJobRetentionMaxDays, ReportDays: backgroundJobRetentionMaxDays}
 	if _, err := db.deleteExpiredBackgroundJobs(ctx, max, 1000, 0); err != nil {
 		t.Fatalf("maximum retention: %v", err)

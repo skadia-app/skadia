@@ -164,7 +164,7 @@ func (h *Handler) Isochrone(w http.ResponseWriter, r *http.Request) {
 
 		points := make([]orb.Point, 0, len(reachable)/2)
 		for _, rn := range reachable {
-			if rn.Cost <= bandBudget {
+			if rn.States[0].Cost <= bandBudget {
 				points = append(points, orb.Point{rn.Lon, rn.Lat})
 			}
 		}
@@ -364,7 +364,7 @@ func nearestReachableNode(lat, lon float64, reachable []routing.ReachableNode, g
 				d := dx*dx + dy*dy
 				if d < bestDist {
 					bestDist = d
-					bestCost = rn.Cost
+					bestCost = rn.States[0].Cost
 					found = true
 				}
 			}
@@ -383,7 +383,7 @@ func nearestReachableNode(lat, lon float64, reachable []routing.ReachableNode, g
 		d := dx*dx + dy*dy
 		if d < bestDist {
 			bestDist = d
-			bestCost = rn.Cost
+			bestCost = rn.States[0].Cost
 			found = true
 		}
 	}

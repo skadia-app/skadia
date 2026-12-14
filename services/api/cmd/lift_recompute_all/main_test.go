@@ -386,7 +386,7 @@ func TestMain_DryRun_NoMutation(t *testing.T) {
 		t.Fatalf("insert activity: %v", err)
 	}
 	// Seed two non-rejected candidates.
-	for i := 0; i < 2; i++ {
+	for i := range 2 {
 		start := now.Add(time.Duration(i) * 10 * time.Minute)
 		if _, err := pool.Exec(ctx, `
 			INSERT INTO activity_lift_candidates

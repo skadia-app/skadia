@@ -63,19 +63,25 @@ func TestBuildCSRFromFile_Triangle(t *testing.T) {
 	}
 	// Way 1: node 0 ↔ node 1 (bidirectional)
 	tags1a := EncodeOSMTags(&RawTags{Highway: "path"})
-	ew.WriteWay(100, tags1a, 0, false, []WaySegment{
+	if err := ew.WriteWay(100, tags1a, 0, false, []WaySegment{
 		{FromID: 0, ToID: 1, Dist: 11100,
 			GeomLat: []int32{470000000, 470010000},
 			GeomLon: []int32{110000000, 110000000}},
-	})
+	}); err != nil {
+		t.Fatalf("write way: %v", err)
+	}
 	// Way 2: node 1 ↔ node 2 (bidirectional)
 	tags1b := EncodeOSMTags(&RawTags{Highway: "track"})
-	ew.WriteWay(200, tags1b, 0, false, []WaySegment{
+	if err := ew.WriteWay(200, tags1b, 0, false, []WaySegment{
 		{FromID: 1, ToID: 2, Dist: 11100,
 			GeomLat: []int32{470010000, 470000000},
 			GeomLon: []int32{110000000, 110010000}},
-	})
-	ew.CloseWithNodeCount(3)
+	}); err != nil {
+		t.Fatalf("write way: %v", err)
+	}
+	if err := ew.CloseWithNodeCount(3); err != nil {
+		t.Fatalf("close edge writer: %v", err)
+	}
 
 	g, err := BuildCSRFromFile(nodes, nodeTags, tmpFile)
 	if err != nil {

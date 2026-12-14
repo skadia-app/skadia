@@ -46,7 +46,9 @@ func TestLocalBackend_WriteExclusive(t *testing.T) {
 	be := shadowfs.NewLocalBackend(dir)
 	ctx := context.Background()
 
-	be.Write(ctx, "excl.txt", bytes.NewReader([]byte("first")), "", true, nil)
+	if _, _, err := be.Write(ctx, "excl.txt", bytes.NewReader([]byte("first")), "", true, nil); err != nil {
+		t.Fatalf("write excl.txt: %v", err)
+	}
 	_, _, err := be.Write(ctx, "excl.txt", bytes.NewReader([]byte("second")), "", true, nil)
 	if err == nil {
 		t.Error("expected O_EXCL error on second write")
@@ -63,7 +65,9 @@ func TestLocalBackend_Exists(t *testing.T) {
 		t.Error("should not exist")
 	}
 
-	be.Write(ctx, "yes.txt", bytes.NewReader([]byte("x")), "", false, nil)
+	if _, _, err := be.Write(ctx, "yes.txt", bytes.NewReader([]byte("x")), "", false, nil); err != nil {
+		t.Fatalf("write yes.txt: %v", err)
+	}
 	exists, _ = be.Exists(ctx, "yes.txt", nil)
 	if !exists {
 		t.Error("should exist")
@@ -75,7 +79,9 @@ func TestLocalBackend_Delete(t *testing.T) {
 	be := shadowfs.NewLocalBackend(dir)
 	ctx := context.Background()
 
-	be.Write(ctx, "del.txt", bytes.NewReader([]byte("x")), "", false, nil)
+	if _, _, err := be.Write(ctx, "del.txt", bytes.NewReader([]byte("x")), "", false, nil); err != nil {
+		t.Fatalf("write del.txt: %v", err)
+	}
 	if err := be.Delete(ctx, "del.txt", nil); err != nil {
 		t.Fatal(err)
 	}
@@ -101,15 +107,23 @@ func TestLocalBackend_ListFunc(t *testing.T) {
 	be := shadowfs.NewLocalBackend(dir)
 	ctx := context.Background()
 
-	be.Write(ctx, "a/1.txt", bytes.NewReader([]byte("1")), "", false, nil)
-	be.Write(ctx, "a/2.txt", bytes.NewReader([]byte("2")), "", false, nil)
-	be.Write(ctx, "b/3.txt", bytes.NewReader([]byte("3")), "", false, nil)
+	if _, _, err := be.Write(ctx, "a/1.txt", bytes.NewReader([]byte("1")), "", false, nil); err != nil {
+		t.Fatalf("write a/1.txt: %v", err)
+	}
+	if _, _, err := be.Write(ctx, "a/2.txt", bytes.NewReader([]byte("2")), "", false, nil); err != nil {
+		t.Fatalf("write a/2.txt: %v", err)
+	}
+	if _, _, err := be.Write(ctx, "b/3.txt", bytes.NewReader([]byte("3")), "", false, nil); err != nil {
+		t.Fatalf("write b/3.txt: %v", err)
+	}
 
 	var paths []string
-	be.ListFunc(ctx, "a/", nil, func(path string) error {
+	if err := be.ListFunc(ctx, "a/", nil, func(path string) error {
 		paths = append(paths, path)
 		return nil
-	})
+	}); err != nil {
+		t.Fatalf("list: %v", err)
+	}
 	if len(paths) != 2 {
 		t.Errorf("expected 2 paths under a/, got %d", len(paths))
 	}
@@ -120,11 +134,19 @@ func TestLocalBackend_DeletePrefix(t *testing.T) {
 	be := shadowfs.NewLocalBackend(dir)
 	ctx := context.Background()
 
-	be.Write(ctx, "pfx/a.txt", bytes.NewReader([]byte("a")), "", false, nil)
-	be.Write(ctx, "pfx/b.txt", bytes.NewReader([]byte("b")), "", false, nil)
-	be.Write(ctx, "other/c.txt", bytes.NewReader([]byte("c")), "", false, nil)
+	if _, _, err := be.Write(ctx, "pfx/a.txt", bytes.NewReader([]byte("a")), "", false, nil); err != nil {
+		t.Fatalf("write pfx/a.txt: %v", err)
+	}
+	if _, _, err := be.Write(ctx, "pfx/b.txt", bytes.NewReader([]byte("b")), "", false, nil); err != nil {
+		t.Fatalf("write pfx/b.txt: %v", err)
+	}
+	if _, _, err := be.Write(ctx, "other/c.txt", bytes.NewReader([]byte("c")), "", false, nil); err != nil {
+		t.Fatalf("write other/c.txt: %v", err)
+	}
 
-	be.DeletePrefix(ctx, "pfx/", nil)
+	if err := be.DeletePrefix(ctx, "pfx/", nil); err != nil {
+		t.Fatalf("delete prefix: %v", err)
+	}
 
 	exists, _ := be.Exists(ctx, "pfx/a.txt", nil)
 	if exists {

@@ -110,9 +110,9 @@ func TestPrivacySelfCheckUsesRealIdentifierSideOfReplacementList(t *testing.T) {
 
 func TestResynthesizeWindowIsDeterministicAndIgnoresSourceSeed(t *testing.T) {
 	raw := RawWindow{Samples: []RawSample{
-		{DtMS: 0, XM: 0, YM: 0, AltM: ptrFloat(1000), SpeedMS: ptrFloat(2), DistanceM: ptrFloat(0)},
-		{DtMS: 1000, XM: 2, YM: 0, AltM: ptrFloat(1001), SpeedMS: ptrFloat(2), DistanceM: ptrFloat(2)},
-		{DtMS: 2000, XM: 4, YM: 0, AltM: ptrFloat(1002), SpeedMS: ptrFloat(2), DistanceM: ptrFloat(4)},
+		{DtMS: 0, XM: 0, YM: 0, AltM: new(float64(1000)), SpeedMS: new(float64(2)), DistanceM: new(float64(0))},
+		{DtMS: 1000, XM: 2, YM: 0, AltM: new(float64(1001)), SpeedMS: new(float64(2)), DistanceM: new(float64(2))},
+		{DtMS: 2000, XM: 4, YM: 0, AltM: new(float64(1002)), SpeedMS: new(float64(2)), DistanceM: new(float64(4))},
 	}}
 	opts := ResynthesizeOptions{
 		RepoSeedHex:  "00112233445566778899aabbccddeeff",
@@ -146,11 +146,11 @@ func TestResynthesizeWindowIsDeterministicAndIgnoresSourceSeed(t *testing.T) {
 
 func TestResynthesizeWindowDoesNotPreserveSourceTurnGeometry(t *testing.T) {
 	raw := RawWindow{FormatVersion: FormatVersion, Samples: []RawSample{
-		{DtMS: 0, XM: 0, YM: 0, AltM: ptrFloat(1000), SpeedMS: ptrFloat(1), DistanceM: ptrFloat(0)},
-		{DtMS: 1000, XM: 10, YM: 0, AltM: ptrFloat(1000), SpeedMS: ptrFloat(1), DistanceM: ptrFloat(10)},
-		{DtMS: 2000, XM: 20, YM: 0, AltM: ptrFloat(1000), SpeedMS: ptrFloat(1), DistanceM: ptrFloat(20)},
-		{DtMS: 3000, XM: 20, YM: 10, AltM: ptrFloat(1000), SpeedMS: ptrFloat(1), DistanceM: ptrFloat(30)},
-		{DtMS: 4000, XM: 20, YM: 20, AltM: ptrFloat(1000), SpeedMS: ptrFloat(1), DistanceM: ptrFloat(40)},
+		{DtMS: 0, XM: 0, YM: 0, AltM: new(float64(1000)), SpeedMS: new(float64(1)), DistanceM: new(float64(0))},
+		{DtMS: 1000, XM: 10, YM: 0, AltM: new(float64(1000)), SpeedMS: new(float64(1)), DistanceM: new(float64(10))},
+		{DtMS: 2000, XM: 20, YM: 0, AltM: new(float64(1000)), SpeedMS: new(float64(1)), DistanceM: new(float64(20))},
+		{DtMS: 3000, XM: 20, YM: 10, AltM: new(float64(1000)), SpeedMS: new(float64(1)), DistanceM: new(float64(30))},
+		{DtMS: 4000, XM: 20, YM: 20, AltM: new(float64(1000)), SpeedMS: new(float64(1)), DistanceM: new(float64(40))},
 	}}
 
 	fixture, _, err := ResynthesizeWindow(raw, ResynthesizeOptions{
@@ -362,8 +362,8 @@ func TestRunResynthesizeWritesCanonicalAndGT(t *testing.T) {
 	gtPath := filepath.Join(dir, "case.gt.yaml")
 	privacyPath := filepath.Join(dir, "privacy.txt")
 	raw := RawWindow{FormatVersion: FormatVersion, Samples: []RawSample{
-		{DtMS: 0, XM: 0, YM: 0, AltM: ptrFloat(1000), SpeedMS: ptrFloat(2), DistanceM: ptrFloat(0)},
-		{DtMS: 1000, XM: 2, YM: 0, AltM: ptrFloat(1001), SpeedMS: ptrFloat(2), DistanceM: ptrFloat(2)},
+		{DtMS: 0, XM: 0, YM: 0, AltM: new(float64(1000)), SpeedMS: new(float64(2)), DistanceM: new(float64(0))},
+		{DtMS: 1000, XM: 2, YM: 0, AltM: new(float64(1001)), SpeedMS: new(float64(2)), DistanceM: new(float64(2))},
 	}}
 	rawBytes, err := json.Marshal(raw)
 	if err != nil {
@@ -489,8 +489,8 @@ func tinyCanonicalFixture() CanonicalFixture {
 		ScenarioKind:  "single_ride",
 		RidesExpected: 1,
 		Samples: []CanonicalSample{
-			{DtMS: 0, XM: 0, YM: 0, AltM: ptrFloat(1000), SpeedMS: ptrFloat(2), DistanceM: ptrFloat(0)},
-			{DtMS: 1000, XM: 2, YM: 0, AltM: ptrFloat(1001), SpeedMS: ptrFloat(2), DistanceM: ptrFloat(2)},
+			{DtMS: 0, XM: 0, YM: 0, AltM: new(float64(1000)), SpeedMS: new(float64(2)), DistanceM: new(float64(0))},
+			{DtMS: 1000, XM: 2, YM: 0, AltM: new(float64(1001)), SpeedMS: new(float64(2)), DistanceM: new(float64(2))},
 		},
 	}
 }
@@ -530,8 +530,6 @@ func tinyFixtureGT() FixtureGT {
 	}
 }
 
-func ptrFloat(v float64) *float64 { return &v }
-
 func sampleTurnAngle(a, b, c, d CanonicalSample) float64 {
 	v1x := b.XM - a.XM
 	v1y := b.YM - a.YM
@@ -565,9 +563,9 @@ func rawCableWindowWithStations() RawWindow {
 			DtMS:      int64(i) * 10000,
 			Lat:       &lat,
 			Lng:       &lng,
-			AltM:      ptrFloat(1000 + float64(i)*3.2),
-			SpeedMS:   ptrFloat(2.2),
-			DistanceM: ptrFloat(x),
+			AltM:      new(1000 + float64(i)*3.2),
+			SpeedMS:   new(2.2),
+			DistanceM: new(x),
 		})
 	}
 	valleyLat, valleyLng := syntheticLatLng(lat0, lng0, 12, 0)

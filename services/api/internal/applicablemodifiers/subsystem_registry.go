@@ -75,13 +75,7 @@ func LoadSubsystemRegistry(path string) ([]Subsystem, error) {
 	}
 	out := make([]Subsystem, 0, len(doc.Subsystems))
 	for _, s := range doc.Subsystems {
-		out = append(out, Subsystem{
-			Name:           s.Name,
-			GoPackage:      s.GoPackage,
-			GoOut:          s.GoOut,
-			TSExportPrefix: s.TSExportPrefix,
-			TSOut:          s.TSOut,
-		})
+		out = append(out, Subsystem(s))
 	}
 	return out, nil
 }

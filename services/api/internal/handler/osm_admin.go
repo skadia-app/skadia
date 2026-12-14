@@ -3,7 +3,10 @@ package handler
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"io"
 	"log/slog"
+	"maps"
 	"math"
 	"net/http"
 	"os"
@@ -13,6 +16,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/skadia-app/skadia/services/api/internal/capabilities"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/enrichment/geocoding"
@@ -53,9 +57,7 @@ func adminJobAcceptedResponse(jobID string, legacy map[string]any, meta adminJob
 	if jobID != "" {
 		resp["job_id"] = jobID
 	}
-	for k, v := range legacy {
-		resp[k] = v
-	}
+	maps.Copy(resp, legacy)
 	addAdminJobI18n(resp, meta)
 	return resp
 }
@@ -155,9 +157,11 @@ func (h *Handler) GetOSMStatus(w http.ResponseWriter, r *http.Request) {
 		{"osm_landuse", &landuse}, {"osm_railways", &railways},
 	}
 	for _, tc := range approxCounts {
-		h.DB.Pool.QueryRow(ctx,
+		if err := h.DB.Pool.QueryRow(ctx,
 			`SELECT COALESCE(reltuples, 0)::bigint FROM pg_class WHERE relname = $1`,
-			tc.table).Scan(tc.ptr)
+			tc.table).Scan(tc.ptr); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			slog.Warn("osm status: approximate row count failed", "table", tc.table, "error", err)
+		}
 	}
 
 	hasData := len(categories) > 0 || ways > 0 || lifts > 0 || routes > 0
@@ -525,7 +529,10 @@ func (h *Handler) RetryOSMEnrichment(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Regions []string `json:"regions"`
 	}
-	json.NewDecoder(r.Body).Decode(&req)
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil && !errors.Is(err, io.EOF) {
+		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "invalid request body", r.URL.Path)
+		return
+	}
 
 	// Concurrent-Guard: nur ein Enrichment gleichzeitig
 	if running, _ := h.DB.HasRunningJobGlobal(r.Context(), "osm_enrichment"); running {
@@ -541,8 +548,12 @@ func (h *Handler) RetryOSMEnrichment(w http.ResponseWriter, r *http.Request) {
 	// Ways-Vorprüfung wenn Regionen angegeben
 	if len(req.Regions) > 0 {
 		var wayCount int
-		h.DB.Pool.QueryRow(r.Context(),
-			`SELECT count(*) FROM osm_way_regions WHERE region_id = ANY($1)`, req.Regions).Scan(&wayCount)
+		if err := h.DB.Pool.QueryRow(r.Context(),
+			`SELECT count(*) FROM osm_way_regions WHERE region_id = ANY($1)`, req.Regions).Scan(&wayCount); err != nil {
+			slog.Error("osm enrichment: way pre-check failed", "error", err)
+			httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "way pre-check failed", r.URL.Path)
+			return
+		}
 		if wayCount == 0 {
 			httputil.WriteError(w, http.StatusBadRequest, "Bad Request",
 				"Keine Ways für die gewählten Regionen vorhanden. Enrichment benötigt importierte Ways.", r.URL.Path)

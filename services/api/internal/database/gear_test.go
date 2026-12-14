@@ -37,7 +37,7 @@ func TestCreateGearStoresDefaultSportPredicates(t *testing.T) {
 	preds := []gearpkg.GearDefaultPredicate{{
 		SportType: "cycling",
 		SubType:   &mountain,
-		Modifiers: &sport.ModifierPatch{IsElectric: boolPtr(true)},
+		Modifiers: &sport.ModifierPatch{IsElectric: new(true)},
 	}}
 	gear, err := db.CreateGear(context.Background(), userID, &model.GearCreate{
 		Name:                   "E-MTB",
@@ -257,7 +257,7 @@ func TestFindDefaultGearMatchesByPredicate(t *testing.T) {
 	emtbPreds := []gearpkg.GearDefaultPredicate{{
 		SportType: "cycling",
 		SubType:   &mountain,
-		Modifiers: &sport.ModifierPatch{IsElectric: boolPtr(true)},
+		Modifiers: &sport.ModifierPatch{IsElectric: new(true)},
 	}}
 	emtb, err := db.CreateGear(context.Background(), userID, &model.GearCreate{
 		Name:                   "E-MTB",
@@ -294,10 +294,6 @@ func TestFindDefaultGearMatchesByPredicate(t *testing.T) {
 	if got != emtb.ID {
 		t.Fatalf("e-mtb match = %q, want %q", got, emtb.ID)
 	}
-}
-
-func boolPtr(v bool) *bool {
-	return &v
 }
 
 // TestMergeGearReassignsAGARows covers Critic-4 #3: MergeGear reassigns

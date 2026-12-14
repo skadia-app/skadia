@@ -91,7 +91,7 @@ func executeRecordHealthMetric(ctx context.Context, deps *WriteExecutionDeps, us
 		}
 		deepSeconds := optionalMinutesToSeconds(args.DeepMinutes)
 		remSeconds := optionalMinutesToSeconds(args.RemMinutes)
-		lightSeconds := intPtr(*args.TotalMinutes * 60)
+		lightSeconds := new(*args.TotalMinutes * 60)
 		if deepSeconds != nil {
 			*lightSeconds -= *deepSeconds
 		}
@@ -167,9 +167,5 @@ func optionalMinutesToSeconds(minutes *int) *int {
 	if minutes == nil {
 		return nil
 	}
-	return intPtr(*minutes * 60)
-}
-
-func intPtr(v int) *int {
-	return &v
+	return new(*minutes * 60)
 }

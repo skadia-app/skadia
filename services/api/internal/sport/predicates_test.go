@@ -25,11 +25,11 @@ func TestPredicatesMatchSubtypeStates(t *testing.T) {
 		{name: "open sport predicate matches empty subtype", preds: []Predicate{{Sport: "cycling"}}, sport: "cycling", subType: &empty, expected: true},
 		{name: "exact subtype matches same subtype", preds: []Predicate{{Sport: "cycling", SubType: &mountain}}, sport: "cycling", subType: &mountain, expected: true},
 		{name: "exact subtype rejects nil subtype", preds: []Predicate{{Sport: "cycling", SubType: &mountain}}, sport: "cycling", expected: false},
-		{name: "exact subtype rejects different subtype", preds: []Predicate{{Sport: "cycling", SubType: &mountain}}, sport: "cycling", subType: strPtr("road"), expected: false},
+		{name: "exact subtype rejects different subtype", preds: []Predicate{{Sport: "cycling", SubType: &mountain}}, sport: "cycling", subType: new("road"), expected: false},
 		{name: "empty subtype sentinel matches nil subtype", preds: []Predicate{{Sport: "cycling", SubType: &empty}}, sport: "cycling", expected: true},
 		{name: "empty subtype sentinel matches empty subtype", preds: []Predicate{{Sport: "cycling", SubType: &empty}}, sport: "cycling", subType: &empty, expected: true},
 		{name: "empty subtype sentinel rejects concrete subtype", preds: []Predicate{{Sport: "cycling", SubType: &empty}}, sport: "cycling", subType: &mountain, expected: false},
-		{name: "open sport predicate rejects unknown stored subtype", preds: []Predicate{{Sport: "cycling"}}, sport: "cycling", subType: strPtr("does_not_exist"), expected: false},
+		{name: "open sport predicate rejects unknown stored subtype", preds: []Predicate{{Sport: "cycling"}}, sport: "cycling", subType: new("does_not_exist"), expected: false},
 		{name: "sport mismatch rejects", preds: []Predicate{{Sport: "cycling"}}, sport: "running", expected: false},
 	}
 
@@ -60,7 +60,7 @@ func TestValidatePredicates(t *testing.T) {
 		{name: "accepts empty subtype sentinel", preds: []Predicate{{Sport: "cycling", SubType: &empty}}},
 		{name: "rejects generic subtype storage sentinel", preds: []Predicate{{Sport: "cycling", SubType: &generic}}, wantErr: true},
 		{name: "rejects unknown sport", preds: []Predicate{{Sport: "does_not_exist"}}, wantErr: true},
-		{name: "rejects unknown subtype", preds: []Predicate{{Sport: "cycling", SubType: strPtr("does_not_exist")}}, wantErr: true},
+		{name: "rejects unknown subtype", preds: []Predicate{{Sport: "cycling", SubType: new("does_not_exist")}}, wantErr: true},
 		{name: "rejects legacy sport alias", preds: []Predicate{{Sport: "mountain_biking"}}, wantErr: true},
 	}
 
@@ -78,16 +78,16 @@ func TestNormalizePredicates(t *testing.T) {
 	preds, err := NormalizePredicates([]Predicate{
 		{Sport: "mountain_biking"},
 		{Sport: "gravel_cycling"},
-		{Sport: "cycling", SubType: strPtr("road")},
+		{Sport: "cycling", SubType: new("road")},
 	})
 	if err != nil {
 		t.Fatalf("NormalizePredicates() error = %v", err)
 	}
 
 	expected := []Predicate{
-		{Sport: "cycling", SubType: strPtr("mountain")},
-		{Sport: "cycling", SubType: strPtr("gravel_cycling")},
-		{Sport: "cycling", SubType: strPtr("road")},
+		{Sport: "cycling", SubType: new("mountain")},
+		{Sport: "cycling", SubType: new("gravel_cycling")},
+		{Sport: "cycling", SubType: new("road")},
 	}
 	if !reflect.DeepEqual(preds, expected) {
 		t.Fatalf("NormalizePredicates() = %#v, want %#v", preds, expected)
@@ -155,7 +155,7 @@ func TestPredicatesFromSportTypesAndBack(t *testing.T) {
 	}
 
 	expected := []Predicate{
-		{Sport: "cycling", SubType: strPtr("mountain")},
+		{Sport: "cycling", SubType: new("mountain")},
 		{Sport: "cycling"},
 		{Sport: "cycling"},
 	}
@@ -176,15 +176,11 @@ func TestPredicatesFromFilterTokens(t *testing.T) {
 	}
 
 	expected := []Predicate{
-		{Sport: "cycling", SubType: strPtr("mountain")},
-		{Sport: "running", SubType: strPtr("trail")},
+		{Sport: "cycling", SubType: new("mountain")},
+		{Sport: "running", SubType: new("trail")},
 		{Sport: "cycling"},
 	}
 	if !reflect.DeepEqual(preds, expected) {
 		t.Fatalf("PredicatesFromFilterTokens() = %#v, want %#v", preds, expected)
 	}
-}
-
-func strPtr(v string) *string {
-	return &v
 }

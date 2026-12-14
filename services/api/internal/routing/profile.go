@@ -16,7 +16,7 @@ type ProfileConfig struct {
 	Name            string                `json:"name,omitempty"`
 	SportTypes      []string              `json:"sport_types,omitempty"`
 	Predicates      []sport.Predicate     `json:"predicates,omitempty"`
-	ModifierFilters sport.ModifierFilters `json:"modifier_filters,omitempty"`
+	ModifierFilters sport.ModifierFilters `json:"modifier_filters"`
 
 	// Elevation
 	UphillCost        *float32 `json:"uphill_cost,omitempty"`

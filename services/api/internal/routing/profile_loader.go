@@ -185,32 +185,28 @@ func DefaultPredicates(profile string) []sport.Predicate {
 	case "hiking":
 		return []sport.Predicate{
 			{Sport: "hiking"},
-			{Sport: "running", SubType: stringPtr("trail")},
+			{Sport: "running", SubType: new("trail")},
 			{Sport: "running"},
 			{Sport: "walking"},
 			{Sport: "mountaineering"},
 		}
 	case "mtb":
-		return []sport.Predicate{{Sport: "cycling", SubType: stringPtr("mountain")}}
+		return []sport.Predicate{{Sport: "cycling", SubType: new("mountain")}}
 	case "gravel":
-		return []sport.Predicate{{Sport: "cycling", SubType: stringPtr("gravel_cycling")}}
+		return []sport.Predicate{{Sport: "cycling", SubType: new("gravel_cycling")}}
 	case "trekking":
 		return []sport.Predicate{
 			{Sport: "cycling", SubType: &empty},
-			{Sport: "cycling", SubType: stringPtr("road")},
-			{Sport: "cycling", SubType: stringPtr("mixed_surface")},
+			{Sport: "cycling", SubType: new("road")},
+			{Sport: "cycling", SubType: new("mixed_surface")},
 		}
 	case "road":
 		return []sport.Predicate{
 			{Sport: "cycling", SubType: &empty},
-			{Sport: "cycling", SubType: stringPtr("road")},
-			{Sport: "cycling", SubType: stringPtr("gravel_cycling")},
+			{Sport: "cycling", SubType: new("road")},
+			{Sport: "cycling", SubType: new("gravel_cycling")},
 		}
 	default:
 		return []sport.Predicate{}
 	}
-}
-
-func stringPtr(v string) *string {
-	return &v
 }

@@ -16,7 +16,7 @@ func TestRoutingProfileListItemIncludesComputedPredicates(t *testing.T) {
 		Name:            "MTB",
 		BaseProfile:     "mtb",
 		SportTypes:      []string{"cycling"},
-		Predicates:      []sport.Predicate{{Sport: "cycling", SubType: strPtr("mountain")}},
+		Predicates:      []sport.Predicate{{Sport: "cycling", SubType: new("mountain")}},
 		ModifierFilters: sport.ModifierFilters{IsElectric: &trueValue},
 		Source:          "system",
 	}
@@ -40,7 +40,7 @@ func TestRoutingProfileListItemJSONIncludesPredicateFields(t *testing.T) {
 		Engine:          "badrouter",
 		BaseProfile:     "mtb",
 		SportTypes:      []string{"cycling"},
-		Predicates:      []sport.Predicate{{Sport: "cycling", SubType: strPtr("mountain")}},
+		Predicates:      []sport.Predicate{{Sport: "cycling", SubType: new("mountain")}},
 		ModifierFilters: sport.ModifierFilters{},
 		Source:          "system",
 		Editable:        false,
@@ -58,7 +58,7 @@ func TestRoutingProfileListItemJSONIncludesPredicateFields(t *testing.T) {
 
 func TestProfileStorageFieldsPreferPredicatesOverLegacySportTypes(t *testing.T) {
 	preds := []sport.Predicate{{Sport: "cycling"}}
-	filters := sport.ModifierFilters{IsElectric: boolPtr(true)}
+	filters := sport.ModifierFilters{IsElectric: new(true)}
 
 	gotPreds, gotFilters, gotSportTypes, err := normalizeProfileStorageFields(&preds, &filters, []string{"cycling"})
 	if err != nil {

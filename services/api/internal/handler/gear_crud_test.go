@@ -169,7 +169,7 @@ func TestLookupByNameDisambiguatesAndReturns409OnConflict(t *testing.T) {
 
 	// Create two gear items with the same name via raw SQL.
 	ctx := context.Background()
-	for i := 0; i < 2; i++ {
+	for i := range 2 {
 		if _, err := pool.Exec(ctx,
 			`INSERT INTO gear (user_id, name, type, scope)
 			 VALUES ($1, 'Stevens P18', 'bike', 'bike')`,

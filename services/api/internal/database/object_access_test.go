@@ -325,11 +325,6 @@ func insertObjectAccessTestUser(t *testing.T, db *DB) string {
 	return userID
 }
 
-//go:fix inline
-func objectAccessPtrString(v string) *string {
-	return new(v)
-}
-
 func objectAccessContainsString(values []string, want string) bool {
 	return slices.Contains(values, want)
 }

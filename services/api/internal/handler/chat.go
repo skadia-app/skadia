@@ -388,8 +388,7 @@ func (h *Handler) SendChatMessage(w http.ResponseWriter, r *http.Request) {
 		Message   string `json:"message"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		var maxBytesErr *http.MaxBytesError
-		if errors.As(err, &maxBytesErr) {
+		if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
 			httputil.WriteError(w, http.StatusRequestEntityTooLarge, "Request Entity Too Large", "request body too large", r.URL.Path)
 			return
 		}
@@ -899,8 +898,8 @@ func (h *Handler) chatUserLocale(ctx context.Context, userID string) string {
 // of the session, in call order and without duplicates. The agent preloads
 // them so follow-up requests reach the same tools in any language.
 func previousTurnTools(history []*model.ChatMessage) []string {
-	for idx := len(history) - 1; idx >= 0; idx-- {
-		m := history[idx]
+	for _, m := range slices.Backward(history) {
+
 		if m == nil || m.Role != "assistant" {
 			continue
 		}

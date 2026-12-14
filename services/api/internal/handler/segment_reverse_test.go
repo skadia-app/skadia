@@ -84,8 +84,12 @@ func TestReverseSegmentFlipsGeometryAndEfforts_DB(t *testing.T) {
 	// a segment creates a new current version, but it must not rewrite frozen
 	// effort direction metadata from older versions.
 	var e1Rev, e2Rev bool
-	pool.QueryRow(context.Background(), "SELECT is_reverse FROM segment_efforts WHERE id = $1", effort1ID).Scan(&e1Rev)
-	pool.QueryRow(context.Background(), "SELECT is_reverse FROM segment_efforts WHERE id = $1", effort2ID).Scan(&e2Rev)
+	if err := pool.QueryRow(context.Background(), "SELECT is_reverse FROM segment_efforts WHERE id = $1", effort1ID).Scan(&e1Rev); err != nil {
+		t.Fatalf("read e1Rev: %v", err)
+	}
+	if err := pool.QueryRow(context.Background(), "SELECT is_reverse FROM segment_efforts WHERE id = $1", effort2ID).Scan(&e2Rev); err != nil {
+		t.Fatalf("read e2Rev: %v", err)
+	}
 	if e1Rev {
 		t.Error("effort 1 should remain forward")
 	}
@@ -288,16 +292,14 @@ func TestReverseSegmentConcurrentCallsSerialize_DB(t *testing.T) {
 	// 2 concurrent requests
 	var wg sync.WaitGroup
 	results := make(chan int, 2)
-	for i := 0; i < 2; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+	for range 2 {
+		wg.Go(func() {
 			req := httptest.NewRequest("POST", "/api/v1/segments/"+segmentID+"/reverse", nil)
 			req = req.WithContext(withUserAndAdmin(req.Context(), userID, false))
 			rec := httptest.NewRecorder()
 			r.ServeHTTP(rec, req)
 			results <- rec.Code
-		}()
+		})
 	}
 	wg.Wait()
 	close(results)

@@ -823,19 +823,6 @@ func getSecret(key, defaultValue string) string {
 	return defaultValue
 }
 
-func getSecretWithFallback(key, fallbackKey, defaultValue string) string {
-	if filePath := os.Getenv(key + "_FILE"); filePath != "" {
-		return getSecret(key, defaultValue)
-	}
-	if v := os.Getenv(key); v != "" {
-		return v
-	}
-	if fallbackKey != "" {
-		return getSecret(fallbackKey, defaultValue)
-	}
-	return defaultValue
-}
-
 func getEnvDefault(key, defaultValue string) string {
 	if v := os.Getenv(key); v != "" {
 		return v
@@ -913,7 +900,7 @@ func parseColonList(s string) []string {
 		return nil
 	}
 	var out []string
-	for _, part := range strings.Split(s, ":") {
+	for part := range strings.SplitSeq(s, ":") {
 		part = strings.TrimSpace(part)
 		if part == "" {
 			continue

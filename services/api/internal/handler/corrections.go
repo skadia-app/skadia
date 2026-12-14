@@ -110,20 +110,3 @@ func (h *Handler) originalFileReadable(ctx context.Context, activityID string) (
 	_ = rc.Close()
 	return true, nil
 }
-
-// requireReadableOriginalFile writes 422 with msg when the activity's
-// original file cannot be read (500 on a database error) and reports
-// whether the caller may go on.
-func (h *Handler) requireReadableOriginalFile(w http.ResponseWriter, r *http.Request, activityID, msg string) bool {
-	ok, err := h.originalFileReadable(r.Context(), activityID)
-	if err != nil {
-		slog.Error("check original file failed", "activity_id", activityID, "error", err)
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to load activity", r.URL.Path)
-		return false
-	}
-	if !ok {
-		httputil.WriteError(w, http.StatusUnprocessableEntity, "No Original File", msg, r.URL.Path)
-		return false
-	}
-	return true
-}

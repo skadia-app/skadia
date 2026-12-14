@@ -133,7 +133,9 @@ func (h *Handler) ConfirmEmailChange(w http.ResponseWriter, r *http.Request) {
 		middleware.ClientIP(r), r.UserAgent(),
 		map[string]string{"old_email": oldEmail, "new_email": newEmail})
 
-	h.DB.RevokeAllUserTokens(r.Context(), userID.String())
+	if err := h.DB.RevokeAllUserTokens(r.Context(), userID.String()); err != nil {
+		slog.Error("revoke user tokens failed", "error", err, "user_id", userID.String())
+	}
 
 	httputil.WriteJSONNoCache(w, http.StatusOK, map[string]string{"status": "email_changed"})
 }

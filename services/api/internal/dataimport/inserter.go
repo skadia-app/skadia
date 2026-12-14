@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"maps"
 	"slices"
 	"sort"
 	"strings"
@@ -430,9 +431,7 @@ func (e *Engine) prepareRow(
 	clearedRefsOut *[]string,
 ) map[string]any {
 	out := make(map[string]any, len(row))
-	for k, v := range row {
-		out[k] = v
-	}
+	maps.Copy(out, row)
 
 	// 1. User column.
 	if userCol := getUserCol(spec); userCol != "" {
@@ -1274,12 +1273,7 @@ func marshalGeoJSON(val any) ([]byte, error) {
 
 // isDeferred reports whether col appears in spec.Deferred.
 func isDeferred(spec tableSpec, col string) bool {
-	for _, d := range spec.Deferred {
-		if d == col {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(spec.Deferred, col)
 }
 
 // isHealthTable reports whether name belongs to the health_ table family.
@@ -1295,16 +1289,6 @@ func extractOldID(row map[string]any, spec tableSpec) string {
 	}
 	id, _ := stringVal(row[spec.PKField])
 	return id
-}
-
-// extractKeysFromFirstRow returns the map keys of the first row, used as a
-// fallback when columns.json is absent. row slice variant for callers that
-// already hold all rows in memory (e.g. engine.go activity path).
-func extractKeysFromFirstRow(rows []map[string]any) []string {
-	if len(rows) == 0 {
-		return nil
-	}
-	return extractKeysFromRow(rows[0])
 }
 
 // extractKeysFromRow returns the map keys of a single row, used as a

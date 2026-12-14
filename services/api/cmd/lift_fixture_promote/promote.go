@@ -379,7 +379,7 @@ func privacyTerms(listPath string) ([]string, error) {
 		return nil, err
 	}
 	var terms []string
-	for _, line := range strings.Split(string(data), "\n") {
+	for line := range strings.SplitSeq(string(data), "\n") {
 		line = strings.TrimSpace(line)
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue
@@ -696,11 +696,8 @@ func AssertDetectorEquivalent(source, resynth []lifts.RideWithIndices, tolerance
 func DetectorTraceDiff(source, resynth []lifts.RideWithIndices) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "source_rides=%d resynth_rides=%d", len(source), len(resynth))
-	limit := len(source)
-	if len(resynth) < limit {
-		limit = len(resynth)
-	}
-	for i := 0; i < limit; i++ {
+	limit := min(len(resynth), len(source))
+	for i := range limit {
 		want := source[i].Ride
 		got := resynth[i].Ride
 		fmt.Fprintf(&b, "\nride[%d] confidence=%s/%s duration_s=%d/%d ascent_m=%.3f/%.3f descent_m=%.3f/%.3f distance_m=%.3f/%.3f",

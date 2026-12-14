@@ -294,7 +294,9 @@ func (h *Handler) resumeSegmentPublish(job database.BackgroundJob) {
 					"error", err)
 			}
 			if i%10 == 0 || i == len(ids)-1 {
-				h.DB.UpdateBackgroundJobProgress(ctx, job.ID, int64(i+1))
+				if err := h.DB.UpdateBackgroundJobProgress(ctx, job.ID, int64(i+1)); err != nil {
+					slog.Warn("resume segment_publish: progress update failed", "job_id", job.ID, "error", err)
+				}
 			}
 		}
 		if ctx.Err() != nil {

@@ -201,7 +201,9 @@ func TestRunTaskFiresOnlyForImportAndEnrichment(t *testing.T) {
 	actions := []rules.Action{{Action: "run_task", Params: json.RawMessage(`{"schedule_id":"` + sched + `"}`)}}
 	act := env.activity()
 	for _, trigger := range []string{"", "on_manual_apply", "on_gear_usage_update"} {
-		applyChanges(env.ctx, env.db, act, env.user, rule, actions, map[string]any{}, applyContext{trigger: trigger})
+		if err := applyChanges(env.ctx, env.db, act, env.user, rule, actions, map[string]any{}, applyContext{trigger: trigger}); err != nil {
+			t.Fatalf("applyChanges: %v", err)
+		}
 	}
 	if got := env.starter.calls.Load(); got != 0 {
 		t.Fatalf("calls for bulk and manual triggers = %d", got)
@@ -215,7 +217,9 @@ func TestRunTaskFiresOnlyForImportAndEnrichment(t *testing.T) {
 	if got := env.starter.calls.Load(); got != 0 {
 		t.Fatalf("calls for apply rules = %d", got)
 	}
-	applyChanges(env.ctx, env.db, act, env.user, rule, actions, map[string]any{}, applyContext{trigger: "on_enrichment_complete"})
+	if err := applyChanges(env.ctx, env.db, act, env.user, rule, actions, map[string]any{}, applyContext{trigger: "on_enrichment_complete"}); err != nil {
+		t.Fatalf("applyChanges: %v", err)
+	}
 	if got := env.starter.requested.Load(); got != 1 {
 		t.Fatalf("requested on enrichment = %d", got)
 	}
@@ -223,7 +227,9 @@ func TestRunTaskFiresOnlyForImportAndEnrichment(t *testing.T) {
 	if _, err := env.db.Pool.Exec(env.ctx, `UPDATE task_schedules SET next_run_at = NULL, next_trigger = NULL WHERE id = $1::uuid`, sched); err != nil {
 		t.Fatal(err)
 	}
-	applyChanges(env.ctx, env.db, act, env.user, rule, actions, map[string]any{}, applyContext{trigger: "on_import"})
+	if err := applyChanges(env.ctx, env.db, act, env.user, rule, actions, map[string]any{}, applyContext{trigger: "on_import"}); err != nil {
+		t.Fatalf("applyChanges: %v", err)
+	}
 	if got := env.starter.requested.Load(); got != 2 {
 		t.Fatalf("requested on import = %d", got)
 	}
@@ -242,7 +248,9 @@ func TestRunTaskWarningsAndScoping(t *testing.T) {
 		if err := json.Unmarshal([]byte(actions), &list); err != nil {
 			t.Fatal(err)
 		}
-		applyChanges(env.ctx, env.db, act, env.user, rule, list, map[string]any{}, applyContext{trigger: "on_import"})
+		if err := applyChanges(env.ctx, env.db, act, env.user, rule, list, map[string]any{}, applyContext{trigger: "on_import"}); err != nil {
+			t.Fatalf("applyChanges: %v", err)
+		}
 	}
 
 	// Ownership at execution: a foreign schedule (e.g. an imported rule)
@@ -390,7 +398,9 @@ func TestRunTaskWarningNotOverwrittenByGear(t *testing.T) {
 		if err := json.Unmarshal([]byte(actions), &list); err != nil {
 			t.Fatal(err)
 		}
-		applyChanges(env.ctx, env.db, act, env.user, r, list, map[string]any{}, applyContext{trigger: "on_import"})
+		if err := applyChanges(env.ctx, env.db, act, env.user, r, list, map[string]any{}, applyContext{trigger: "on_import"}); err != nil {
+			t.Fatalf("applyChanges: %v", err)
+		}
 	}
 	apply(runTaskActions(sched))
 	if w := env.warning(r.ID); w != ruleWarningTaskDisabled {

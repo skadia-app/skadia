@@ -282,7 +282,7 @@ func TestRuleRunNow_MarkerAndGap(t *testing.T) {
 	wantCode(t, "second within the hour", func() error { _, err := a.RuleRunNow(ctx, u, m1.ID); return err }(),
 		ErrCodeRuleMarker, http.StatusTooManyRequests)
 
-	te := wantCode(t, "other schedule while a request waits", func() error { _, err := a.RuleRunNow(ctx, u, m2.ID); return err }(),
+	te := wantError(t, "other schedule while a request waits", func() error { _, err := a.RuleRunNow(ctx, u, m2.ID); return err }(),
 		ErrCodeTooSoon, http.StatusTooManyRequests)
 	if te.Details["conflict"] != "pending_request" {
 		t.Fatalf("details = %v", te.Details)
@@ -296,7 +296,7 @@ func TestRuleRunNow_MarkerAndGap(t *testing.T) {
 
 	// L11: the other schedule of the task keeps the gap to the user's last run.
 	resetMarker(m2.ID)
-	te = wantCode(t, "other schedule after a recent run", func() error { _, err := a.RuleRunNow(ctx, u, m2.ID); return err }(),
+	te = wantError(t, "other schedule after a recent run", func() error { _, err := a.RuleRunNow(ctx, u, m2.ID); return err }(),
 		ErrCodeTooSoon, http.StatusTooManyRequests)
 	if te.Details["conflict"] != "last_run" || te.Details["min_gap_s"] != int64((def.MinInterval/4).Seconds()) {
 		t.Fatalf("details = %v", te.Details)
@@ -411,7 +411,7 @@ func TestRuleRunNow_PendingAnyTrigger(t *testing.T) {
 	pending := func(what, user, id string) {
 		t.Helper()
 		_, err := a.RuleRunNow(ctx, user, id)
-		te := wantCode(t, what, err, ErrCodeTooSoon, http.StatusTooManyRequests)
+		te := wantError(t, what, err, ErrCodeTooSoon, http.StatusTooManyRequests)
 		if te.Details["conflict"] != "pending_request" {
 			t.Fatalf("%s: details = %v", what, te.Details)
 		}
@@ -551,7 +551,7 @@ func TestRuleRunNow_OwnerLockSeesConcurrentRequest(t *testing.T) {
 		t.Fatal(err)
 	}
 	err = <-done
-	te := wantCode(t, "request that waited for the lock", err, ErrCodeTooSoon, http.StatusTooManyRequests)
+	te := wantError(t, "request that waited for the lock", err, ErrCodeTooSoon, http.StatusTooManyRequests)
 	if te.Details["conflict"] != "pending_request" {
 		t.Fatalf("details = %v", te.Details)
 	}

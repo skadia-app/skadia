@@ -29,7 +29,7 @@ func IsValidSacList(s string) bool {
 	if s == "" {
 		return true
 	}
-	for _, v := range strings.Split(s, ",") {
+	for v := range strings.SplitSeq(s, ",") {
 		if !sacScaleRe.MatchString(v) {
 			return false
 		}
@@ -41,7 +41,7 @@ func IsValidMtbList(s string) bool {
 	if s == "" {
 		return true
 	}
-	for _, v := range strings.Split(s, ",") {
+	for v := range strings.SplitSeq(s, ",") {
 		if !mtbScaleRe.MatchString(v) {
 			return false
 		}
@@ -53,7 +53,7 @@ func IsValidSurfaceList(s string) bool {
 	if s == "" {
 		return true
 	}
-	for _, v := range strings.Split(s, ",") {
+	for v := range strings.SplitSeq(s, ",") {
 		if !validSurfaces[v] {
 			return false
 		}

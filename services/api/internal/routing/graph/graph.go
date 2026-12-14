@@ -2,6 +2,7 @@
 package graph
 
 import (
+	"log/slog"
 	"os"
 	"sync"
 	"syscall"
@@ -196,7 +197,9 @@ type LandmarkMetaData struct {
 // closeMmap releases mmap resources. Called by GC finalizer, not directly.
 func (g *Graph) closeMmap() {
 	if g.mmapData != nil {
-		syscall.Munmap(g.mmapData)
+		if err := syscall.Munmap(g.mmapData); err != nil {
+			slog.Warn("graph munmap failed", "error", err)
+		}
 		g.mmapData = nil
 	}
 	mf := g.mmapFile

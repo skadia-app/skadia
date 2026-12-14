@@ -139,7 +139,7 @@ func TestGDPRAnonymizesTargetChangeEvents(t *testing.T) {
 	if err != nil {
 		t.Fatalf("begin target audit fixture: %v", err)
 	}
-	if err := writeTargetChangeEventTx(ctx, tx, "place", place.ID, objectAccessPtrString("place"), &place.ID, nil, userID, "update_place", nil, place); err != nil {
+	if err := writeTargetChangeEventTx(ctx, tx, "place", place.ID, new("place"), &place.ID, nil, userID, "update_place", nil, place); err != nil {
 		tx.Rollback(ctx) //nolint:errcheck
 		t.Fatalf("write target audit fixture: %v", err)
 	}
@@ -196,7 +196,7 @@ func TestGDPRDeletesPrivateTargetSnapshotsBySubjectOwner(t *testing.T) {
 	if err != nil {
 		t.Fatalf("begin target audit fixture: %v", err)
 	}
-	if err := writeTargetChangeEventTx(ctx, tx, "place", place.ID, objectAccessPtrString("place"), &place.ID, nil, adminID, "admin_update_place", nil, place); err != nil {
+	if err := writeTargetChangeEventTx(ctx, tx, "place", place.ID, new("place"), &place.ID, nil, adminID, "admin_update_place", nil, place); err != nil {
 		tx.Rollback(ctx) //nolint:errcheck
 		t.Fatalf("write target audit fixture: %v", err)
 	}
@@ -227,7 +227,7 @@ func TestGDPRRemovesGovernanceRolesAndBindings(t *testing.T) {
 	userRole := addGovernanceRoleFixture(t, db, ownerID, scope.ID, userID, []string{"edit_metadata"})
 	if _, err := db.AddGovernanceActorRole(ctx, ownerID, scope.ID, model.GovernanceActorRoleCreate{
 		ActorType:    "external_party_credit",
-		ActorRef:     objectAccessPtrString("credit:gdpr-safe"),
+		ActorRef:     new("credit:gdpr-safe"),
 		Role:         "sponsor",
 		PublicCredit: "listed",
 	}); err != nil {

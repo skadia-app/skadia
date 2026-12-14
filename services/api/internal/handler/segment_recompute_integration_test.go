@@ -80,12 +80,12 @@ func TestRecomputeEffortsForActivity_NoDuplicatesAcrossSegments(t *testing.T) {
 	//   - Hausdorff distance ≈ 0 (GPS track follows segment exactly)
 	baseTime := time.Date(2024, 3, 1, 9, 0, 0, 0, time.UTC)
 	gpsPoints := []model.StreamPoint{
-		{Time: baseTime, Lat: fusionPtrF64(48.2010), Lng: fusionPtrF64(16.3610)},
-		{Time: baseTime.Add(3 * time.Second), Lat: fusionPtrF64(48.2012), Lng: fusionPtrF64(16.3612)},
-		{Time: baseTime.Add(6 * time.Second), Lat: fusionPtrF64(48.2014), Lng: fusionPtrF64(16.3614)},
-		{Time: baseTime.Add(9 * time.Second), Lat: fusionPtrF64(48.2016), Lng: fusionPtrF64(16.3616)},
-		{Time: baseTime.Add(12 * time.Second), Lat: fusionPtrF64(48.2018), Lng: fusionPtrF64(16.3618)},
-		{Time: baseTime.Add(15 * time.Second), Lat: fusionPtrF64(48.2020), Lng: fusionPtrF64(16.3620)},
+		{Time: baseTime, Lat: new(48.2010), Lng: new(16.3610)},
+		{Time: baseTime.Add(3 * time.Second), Lat: new(48.2012), Lng: new(16.3612)},
+		{Time: baseTime.Add(6 * time.Second), Lat: new(48.2014), Lng: new(16.3614)},
+		{Time: baseTime.Add(9 * time.Second), Lat: new(48.2016), Lng: new(16.3616)},
+		{Time: baseTime.Add(12 * time.Second), Lat: new(48.2018), Lng: new(16.3618)},
+		{Time: baseTime.Add(15 * time.Second), Lat: new(48.2020), Lng: new(16.3620)},
 	}
 	insertStreams(t, db, actID, gpsPoints)
 
@@ -212,12 +212,12 @@ func TestMatchActivitySegmentsIsIdempotentForRepeatedRuns(t *testing.T) {
 	actID := insertMinimalActivity(t, db, userID)
 	baseTime := time.Date(2024, 3, 1, 9, 0, 0, 0, time.UTC)
 	insertStreams(t, db, actID, []model.StreamPoint{
-		{Time: baseTime, Lat: fusionPtrF64(48.2010), Lng: fusionPtrF64(16.3610)},
-		{Time: baseTime.Add(3 * time.Second), Lat: fusionPtrF64(48.2012), Lng: fusionPtrF64(16.3612)},
-		{Time: baseTime.Add(6 * time.Second), Lat: fusionPtrF64(48.2014), Lng: fusionPtrF64(16.3614)},
-		{Time: baseTime.Add(9 * time.Second), Lat: fusionPtrF64(48.2016), Lng: fusionPtrF64(16.3616)},
-		{Time: baseTime.Add(12 * time.Second), Lat: fusionPtrF64(48.2018), Lng: fusionPtrF64(16.3618)},
-		{Time: baseTime.Add(15 * time.Second), Lat: fusionPtrF64(48.2020), Lng: fusionPtrF64(16.3620)},
+		{Time: baseTime, Lat: new(48.2010), Lng: new(16.3610)},
+		{Time: baseTime.Add(3 * time.Second), Lat: new(48.2012), Lng: new(16.3612)},
+		{Time: baseTime.Add(6 * time.Second), Lat: new(48.2014), Lng: new(16.3614)},
+		{Time: baseTime.Add(9 * time.Second), Lat: new(48.2016), Lng: new(16.3616)},
+		{Time: baseTime.Add(12 * time.Second), Lat: new(48.2018), Lng: new(16.3618)},
+		{Time: baseTime.Add(15 * time.Second), Lat: new(48.2020), Lng: new(16.3620)},
 	})
 	if err := db.EnsureActivityTrack(ctx, actID); err != nil {
 		t.Fatalf("EnsureActivityTrack: %v", err)
@@ -251,8 +251,11 @@ func TestMatchActivitySegmentsIsIdempotentForRepeatedRuns(t *testing.T) {
 		t.Fatalf("rebuild course eligibility projection: %v", err)
 	}
 
-	MatchActivitySegments(ctx, db, actID, userID, "cycling", "", nil, baseTime)
-	MatchActivitySegments(ctx, db, actID, userID, "cycling", "", nil, baseTime)
+	for range 2 {
+		if err := MatchActivitySegments(ctx, db, actID, userID, "cycling", "", nil, baseTime); err != nil {
+			t.Fatalf("match segments: %v", err)
+		}
+	}
 
 	var count int
 	if err := pool.QueryRow(ctx, `
@@ -278,12 +281,12 @@ func TestRecomputeEffortsForActivityIgnoresFutureOnlyVersion(t *testing.T) {
 	actID := insertMinimalActivity(t, db, userID)
 	baseTime := time.Now().UTC().Truncate(time.Second)
 	insertStreams(t, db, actID, []model.StreamPoint{
-		{Time: baseTime, Lat: fusionPtrF64(48.2010), Lng: fusionPtrF64(16.3610)},
-		{Time: baseTime.Add(3 * time.Second), Lat: fusionPtrF64(48.2012), Lng: fusionPtrF64(16.3612)},
-		{Time: baseTime.Add(6 * time.Second), Lat: fusionPtrF64(48.2014), Lng: fusionPtrF64(16.3614)},
-		{Time: baseTime.Add(9 * time.Second), Lat: fusionPtrF64(48.2016), Lng: fusionPtrF64(16.3616)},
-		{Time: baseTime.Add(12 * time.Second), Lat: fusionPtrF64(48.2018), Lng: fusionPtrF64(16.3618)},
-		{Time: baseTime.Add(15 * time.Second), Lat: fusionPtrF64(48.2020), Lng: fusionPtrF64(16.3620)},
+		{Time: baseTime, Lat: new(48.2010), Lng: new(16.3610)},
+		{Time: baseTime.Add(3 * time.Second), Lat: new(48.2012), Lng: new(16.3612)},
+		{Time: baseTime.Add(6 * time.Second), Lat: new(48.2014), Lng: new(16.3614)},
+		{Time: baseTime.Add(9 * time.Second), Lat: new(48.2016), Lng: new(16.3616)},
+		{Time: baseTime.Add(12 * time.Second), Lat: new(48.2018), Lng: new(16.3618)},
+		{Time: baseTime.Add(15 * time.Second), Lat: new(48.2020), Lng: new(16.3620)},
 	})
 	if err := db.EnsureActivityTrack(ctx, actID); err != nil {
 		t.Fatalf("EnsureActivityTrack: %v", err)

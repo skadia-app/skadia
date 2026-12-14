@@ -23,8 +23,12 @@ func TestReadColdFloat32Section(t *testing.T) {
 	for i, v := range values {
 		binary.LittleEndian.PutUint32(buf[i*4:], math.Float32bits(v))
 	}
-	f.Write(buf)
-	f.Sync()
+	if _, err := f.Write(buf); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	if err := f.Sync(); err != nil {
+		t.Fatalf("sync: %v", err)
+	}
 
 	entry := sectionEntry{Offset: 0, Length: uint32(len(buf))}
 

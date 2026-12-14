@@ -85,7 +85,10 @@ func (ts *TileStatus) Save() error {
 		os.Remove(tmp)
 		return err
 	}
-	f.Close()
+	if err := f.Close(); err != nil {
+		os.Remove(tmp)
+		return err
+	}
 	return os.Rename(tmp, ts.path)
 }
 
@@ -223,7 +226,11 @@ func DownloadCells(ctx context.Context, cfg DEMSourceConfig, cells []HGTCell,
 
 	// Load tile status manifest (land vs ocean knowledge from previous downloads)
 	manifest := LoadTileStatus(cfg.OutputDir)
-	defer manifest.Save() // persist any new discoveries
+	defer func() { // persist any new discoveries
+		if err := manifest.Save(); err != nil {
+			slog.Warn("dem download: save tile status manifest failed", "error", err)
+		}
+	}()
 
 	results := make([]CellResult, len(cells))
 	var missing []int

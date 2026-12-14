@@ -25,6 +25,13 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
+func writeBody(t *testing.T, w io.Writer, body string) {
+	t.Helper()
+	if _, err := io.WriteString(w, body); err != nil {
+		t.Errorf("write response: %v", err)
+	}
+}
+
 func TestBackendScopes(t *testing.T) {
 	const (
 		base    = "https://llm.example/v1"
@@ -200,23 +207,23 @@ func TestClientLearnsAcrossPoolsAndCallModes(t *testing.T) {
 				t.Errorf("first request %v", body)
 			}
 			w.WriteHeader(400)
-			io.WriteString(w, "Penalty is not enabled")
+			writeBody(t, w, "Penalty is not enabled")
 		case 2:
 			if body["presence_penalty"] != nil || body["reasoning_effort"] != "high" {
 				t.Errorf("second request %v", body)
 			}
 			w.WriteHeader(422)
-			io.WriteString(w, `{"error":{"code":"unsupported_value","param":"reasoning_effort"}}`)
+			writeBody(t, w, `{"error":{"code":"unsupported_value","param":"reasoning_effort"}}`)
 		case 3:
 			if body["presence_penalty"] != nil || body["reasoning_effort"] != nil {
 				t.Errorf("third request %v", body)
 			}
-			io.WriteString(w, "data: {\"choices\":[{\"delta\":{\"content\":\"ok\"}}]}\n\ndata: [DONE]\n\n")
+			writeBody(t, w, "data: {\"choices\":[{\"delta\":{\"content\":\"ok\"}}]}\n\ndata: [DONE]\n\n")
 		case 4, 5:
 			if body["presence_penalty"] != nil || posts.Load() == 4 && body["reasoning_effort"] != nil || posts.Load() == 5 && body["reasoning_effort"] != "low" {
 				t.Errorf("incorrect persisted rule application: %v", body)
 			}
-			io.WriteString(w, `{"choices":[{"message":{"content":"ok"},"finish_reason":"stop"}]}`)
+			writeBody(t, w, `{"choices":[{"message":{"content":"ok"},"finish_reason":"stop"}]}`)
 		default:
 			t.Error("unexpected extra request")
 		}

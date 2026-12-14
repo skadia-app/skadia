@@ -107,7 +107,7 @@ func TestExposureSizes(t *testing.T) {
 			t.Errorf("%s has %d tokens, budget %d", check.name, check.value, check.max)
 		}
 	}
-	if !(domains.System+domains.Tools < index.System+index.Tools && index.System+index.Tools < full.System+full.Tools) {
+	if domains.System+domains.Tools >= index.System+index.Tools || index.System+index.Tools >= full.System+full.Tools {
 		t.Errorf("fixed parts are not ordered domains < index < full: %s", fmt.Sprint(domains, index, full))
 	}
 }

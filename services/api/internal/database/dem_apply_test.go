@@ -265,7 +265,7 @@ func TestApplyDEMElevation_Refused(t *testing.T) {
 	remove = e.demApplyTile(demApplyFlatElev, 1)
 	rev := e.demApplyStreamsRev(id)
 	_, _, err = e.db.ApplyDEMElevation(e.ctx, id, nil)
-	check(id, err, ErrValueSourceUnavailable)
+	_ = check(id, err, ErrValueSourceUnavailable)
 	if got := e.demApplyStreamsRev(id); got != rev {
 		t.Fatalf("indoor: streams_rev %d → %d after a rollback", rev, got)
 	}
@@ -273,7 +273,7 @@ func TestApplyDEMElevation_Refused(t *testing.T) {
 	// A failing guard writes nothing.
 	id = e.demApplyActivity(demApplyFlatHike(), false, 0, 0)
 	_, _, err = e.db.ApplyDEMElevation(e.ctx, id, func(pgx.Tx) error { return ErrValueTransitionSuperseded })
-	check(id, err, ErrValueTransitionSuperseded)
+	_ = check(id, err, ErrValueTransitionSuperseded)
 	remove()
 }
 

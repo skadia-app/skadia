@@ -364,7 +364,10 @@ func (h *Handler) BackfillTimezones(w http.ResponseWriter, r *http.Request) {
 			}
 			tz := enrichment.DetermineTimezone(lat, lng)
 			if tz != "" {
-				h.DB.SetActivityTimezone(ctx, id, tz)
+				if err := h.DB.SetActivityTimezone(ctx, id, tz); err != nil {
+					slog.Warn("enrichment: set activity timezone failed", "error", err, "activity_id", id)
+					continue
+				}
 				updated++
 			}
 		}

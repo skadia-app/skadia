@@ -335,7 +335,7 @@ func frontendEnumParams(t *testing.T) []string {
 		t.Fatal("ENUM_PARAMS not found in writeSummary.ts")
 	}
 	var params []string
-	for _, part := range strings.Split(string(m[1]), ",") {
+	for part := range strings.SplitSeq(string(m[1]), ",") {
 		part = strings.Trim(strings.TrimSpace(part), "'\"")
 		if part != "" {
 			params = append(params, part)

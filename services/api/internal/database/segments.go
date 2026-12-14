@@ -26,11 +26,6 @@ var (
 	ErrSegmentPublishPrivacyConfirmationRequired = errors.New("segment publish privacy confirmation required")
 )
 
-const (
-	segmentEffortActivePredicate = "se.superseded_at IS NULL"
-	segmentEffortActiveWhere     = "superseded_at IS NULL"
-)
-
 func normalizeSegmentPredicates(preds []sport.Predicate) ([]sport.Predicate, error) {
 	normalized, err := sport.NormalizePredicates(preds)
 	if err != nil {
@@ -964,7 +959,9 @@ func (db *DB) CreateSegment(ctx context.Context, userID string, create *model.Se
 	}
 
 	// Re-fetch distance
-	tx.QueryRow(ctx, `SELECT distance_m FROM segments WHERE id = $1`, s.ID).Scan(&s.DistanceM)
+	if err := tx.QueryRow(ctx, `SELECT distance_m FROM segments WHERE id = $1`, s.ID).Scan(&s.DistanceM); err != nil {
+		return nil, fmt.Errorf("re-fetch distance: %w", err)
+	}
 
 	if err := db.RebuildSegmentCourseEligibilityProjectionTx(ctx, tx, s.ID); err != nil {
 		return nil, err

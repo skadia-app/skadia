@@ -502,8 +502,8 @@ func sanitizeTileProxyHost(raw string) (string, bool) {
 	}
 	for i := range len(host) {
 		c := host[i]
-		if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
-			(c >= '0' && c <= '9') || c == '.' || c == '-' || c == ':' || c == '[' || c == ']') {
+		if (c < 'a' || c > 'z') && (c < 'A' || c > 'Z') &&
+			(c < '0' || c > '9') && c != '.' && c != '-' && c != ':' && c != '[' && c != ']' {
 			return "", false
 		}
 	}

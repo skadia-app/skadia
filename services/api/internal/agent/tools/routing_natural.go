@@ -801,10 +801,6 @@ func decodeRouteResolverRefForUser(raw, userID string) (routeResolverRef, error)
 	return ref, nil
 }
 
-func resolveRoutePoint(point routePoint) (routeResolverRef, error) {
-	return resolveRoutePointForUser(point, "")
-}
-
 func resolveRoutePointForUser(point routePoint, userID string) (routeResolverRef, error) {
 	if point.Ref != "" {
 		return decodeRouteResolverRefForUser(point.Ref, userID)
@@ -816,10 +812,6 @@ func resolveRoutePointForUser(point routePoint, userID string) (routeResolverRef
 		return routeResolverRef{}, fmt.Errorf("route point coordinates out of range")
 	}
 	return routeResolverRef{Kind: "coordinate", Source: "user", Name: "coordinate", Lat: *point.Lat, Lng: *point.Lng}, nil
-}
-
-func routeCoveragePoints(args getRoutingCoverageArgs) ([]routeResolverRef, []string) {
-	return routeCoveragePointsForUser(args, "")
 }
 
 func routeCoveragePointsForUser(args getRoutingCoverageArgs, userID string) ([]routeResolverRef, []string) {

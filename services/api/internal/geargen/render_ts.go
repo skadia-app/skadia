@@ -225,7 +225,7 @@ export interface GearSchema {
 		}
 		out := make([]tsCondition, len(conds))
 		for i, c := range conds {
-			out[i] = tsCondition{Ref: c.Ref, Op: c.Op, Value: c.Value, Values: c.Values}
+			out[i] = tsCondition(c)
 		}
 		return out
 	}
@@ -313,10 +313,7 @@ export interface GearSchema {
 		if gt.Recommended != nil {
 			rc := &tsRecommendedConstraints{}
 			for _, ra := range gt.Recommended.Attributes {
-				rc.Attributes = append(rc.Attributes, tsRecommendedAttribute{
-					Key:    ra.Key,
-					Values: ra.Values,
-				})
+				rc.Attributes = append(rc.Attributes, tsRecommendedAttribute(ra))
 			}
 			tsGT.Recommended = rc
 		}

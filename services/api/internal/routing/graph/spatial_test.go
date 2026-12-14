@@ -1,7 +1,6 @@
 package graph
 
 import (
-	"math"
 	"testing"
 )
 
@@ -79,12 +78,4 @@ func TestNearestNodeExactMatch(t *testing.T) {
 	if dist > 1 {
 		t.Errorf("exact match dist: got %d, want ~0", dist)
 	}
-}
-
-func testDist(lat1, lon1, lat2, lon2 float64) float64 {
-	dLat := (lat2 - lat1) * math.Pi / 180
-	dLon := (lon2 - lon1) * math.Pi / 180
-	meanLat := (lat1 + lat2) / 2 * math.Pi / 180
-	x := dLon * math.Cos(meanLat)
-	return math.Sqrt(dLat*dLat+x*x) * 6371000
 }

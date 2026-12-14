@@ -196,7 +196,7 @@ func TestValueCheckKey_SiblingWindowContext(t *testing.T) {
 	db := &DB{Pool: pool}
 	userID, ids := vskGroup(t, ctx, pool, vskSpec{members: 3, windowS: 1800, events: 4, lifts: 2, liftFromS: 600, streamN: 1800})
 	own, sibA, sibB := ids[0], ids[1], ids[2]
-	file := valuecheck.FileValues{DistanceM: vcF(19000)}
+	file := valuecheck.FileValues{DistanceM: new(float64(19000))}
 
 	_, k := vcLoad(t, ctx, pool, own, file, false)
 	if len(k.Siblings) != 2 {
@@ -346,8 +346,8 @@ func TestLoadValueCheckInput_SiblingContextMatchesPerSiblingReads(t *testing.T) 
 				}
 			}
 			for _, file := range []valuecheck.FileValues{
-				{DistanceM: vcF(19800), ElevationGainM: vcF(400), ElevationLossM: vcF(400), MovingTimeS: vcF(1700)},
-				{DistanceM: vcF(8000)},
+				{DistanceM: new(float64(19800)), ElevationGainM: new(float64(400)), ElevationLossM: new(float64(400)), MovingTimeS: new(float64(1700))},
+				{DistanceM: new(float64(8000))},
 			} {
 				tx := vskReadTx(t, ctx, pool)
 				ci, k, err := LoadValueCheckInputTx(ctx, tx, ids[0], file, false)

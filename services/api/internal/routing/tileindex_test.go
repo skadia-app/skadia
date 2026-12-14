@@ -40,7 +40,9 @@ func TestTileIndex_TileForCoord(t *testing.T) {
 	dir := t.TempDir()
 	id := graph.TileIDFromCoord(47.37, 8.54)
 	path := filepath.Join(dir, graph.TileFileName(id))
-	os.WriteFile(path, []byte("dummy"), 0o644)
+	if err := os.WriteFile(path, []byte("dummy"), 0o644); err != nil {
+		t.Fatalf("write tile: %v", err)
+	}
 	idx, _ := ScanTileIndex(dir)
 	tid, ok := idx.TileForCoord(47.37, 8.54)
 	if !ok || tid != id {

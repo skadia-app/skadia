@@ -152,7 +152,7 @@ func TestChooseSourcesDB_PresentCountryFile(t *testing.T) {
 	munich := BBox{MinLon: 11.5, MinLat: 48.0, MaxLon: 11.7, MaxLat: 48.2}
 	de, _ := osm.RegionByID("germany")
 	if err := UpsertSource(ctx, tx, Source{ID: "germany", PBFURL: de.URL, State: SourcePresent,
-		SizeBytes: ptr(int64(4000 * mb))}); err != nil {
+		SizeBytes: new(int64(4000 * mb))}); err != nil {
 		t.Fatal(err)
 	}
 	c, err := ChooseSources(ctx, tx, munich)
@@ -237,9 +237,9 @@ func TestRefreshSourceURLsDB(t *testing.T) {
 	mkOld := strings.TrimSuffix(mk.UpdatesURL, "/macedonia/updates") + "/north-macedonia-updates"
 	for _, s := range []Source{
 		{ID: "liechtenstein", PBFURL: "https://example.invalid/li.osm.pbf", ReplicationURL: &old, State: SourcePresent,
-			SizeBytes: ptr(int64(3 * mb)), Sequence: ptr(int64(4700)), SourceTimestamp: ptr(time.Now().UTC())},
-		{ID: "austria", PBFURL: at.URL, ReplicationURL: &atOld, State: SourcePresent, Sequence: ptr(int64(4800))},
-		{ID: "north-macedonia", PBFURL: mk.URL, ReplicationURL: &mkOld, State: SourcePresent, Sequence: ptr(int64(4900))},
+			SizeBytes: new(int64(3 * mb)), Sequence: new(int64(4700)), SourceTimestamp: new(time.Now().UTC())},
+		{ID: "austria", PBFURL: at.URL, ReplicationURL: &atOld, State: SourcePresent, Sequence: new(int64(4800))},
+		{ID: "north-macedonia", PBFURL: mk.URL, ReplicationURL: &mkOld, State: SourcePresent, Sequence: new(int64(4900))},
 		{ID: "ireland", PBFURL: "https://example.invalid/ie.osm.pbf", State: SourceKnown},
 		{ID: "testland", PBFURL: "https://example.invalid/tl.osm.pbf", ReplicationURL: &old, State: SourceKnown},
 	} {

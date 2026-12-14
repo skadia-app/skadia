@@ -52,7 +52,11 @@ func (h *Handler) Upload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.MultipartForm != nil {
-		defer r.MultipartForm.RemoveAll()
+		defer func() {
+			if err := r.MultipartForm.RemoveAll(); err != nil {
+				slog.Warn("remove multipart temp files", "error", err)
+			}
+		}()
 	}
 
 	file, header, err := r.FormFile("file")

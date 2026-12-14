@@ -35,14 +35,15 @@ func TestRateLimitMapLayerWrite_BurstThenThrottle(t *testing.T) {
 	uid := "user-" + t.Name()
 	var passed, throttled int
 	const total = 20
-	for i := 0; i < total; i++ {
+	for range total {
 		rr := httptest.NewRecorder()
 		handler.ServeHTTP(rr, requestWithUser(uid))
-		if rr.Code == http.StatusOK {
+		switch rr.Code {
+		case http.StatusOK:
 			passed++
-		} else if rr.Code == http.StatusTooManyRequests {
+		case http.StatusTooManyRequests:
 			throttled++
-		} else {
+		default:
 			t.Errorf("unexpected status %d", rr.Code)
 		}
 	}
@@ -64,7 +65,7 @@ func TestRateLimitMapLayerWrite_PerUserKeying(t *testing.T) {
 	handler := mw(nextHandler)
 
 	// 10 distinct users, 1 request each: all should pass (burst >= 1 per user).
-	for i := 0; i < 10; i++ {
+	for i := range 10 {
 		uid := "distinct-user-" + t.Name() + "-" + string(rune('a'+i))
 		rr := httptest.NewRecorder()
 		handler.ServeHTTP(rr, requestWithUser(uid))
@@ -87,7 +88,7 @@ func TestRateLimitMapLayerWrite_RetryAfterHeader(t *testing.T) {
 
 	uid := "retry-header-user-" + t.Name()
 	var lastThrottled *httptest.ResponseRecorder
-	for i := 0; i < 10; i++ {
+	for range 10 {
 		rr := httptest.NewRecorder()
 		handler.ServeHTTP(rr, requestWithUser(uid))
 		if rr.Code == http.StatusTooManyRequests {

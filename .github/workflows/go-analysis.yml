@@ -2,7 +2,7 @@ name: Go analysis
 
 # Static analysis of the Go service with pinned tools: golangci-lint
 # (errcheck, govet, ineffassign, modernize, staticcheck, unused; see
-# services/api/.golangci.yml) on the changes of a pull request, govulncheck
+# services/api/.golangci.yml) and go fix over the whole service, govulncheck
 # (known vulnerabilities reachable from the code) and a check that go.mod
 # and go.sum match the code. The nightly run catches vulnerabilities that
 # are published without any change in the repository.
@@ -25,10 +25,8 @@ concurrency:
 jobs:
   lint:
     name: Go analysis / golangci-lint
-    # Reports only findings in lines a pull request adds or changes; older
-    # code has findings that are worked off separately. On main there is
-    # nothing new to compare, so the job runs on pull requests only.
-    if: ${{ github.event_name == 'pull_request' }}
+    # Pinned tools on unchanged code: nothing new to find in the nightly run.
+    if: ${{ github.event_name != 'schedule' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 15
     steps:
@@ -37,8 +35,6 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-          # The merge base with the target branch decides what is new.
-          fetch-depth: 0
 
       - name: Set up Go
         # actions/setup-go v7.1.0 - pinned by SHA. Cache: see tests.yml go-checks.
@@ -60,14 +56,20 @@ jobs:
             go-${{ runner.os }}-
 
 
-      - name: Run golangci-lint on the changes
+      - name: Run golangci-lint
         # Version from .github/tools/go.mod (updated by Dependabot).
         working-directory: services/api
-        env:
-          BASE_REF: ${{ github.base_ref }}
-        run: |
-          go tool -modfile="$GITHUB_WORKSPACE/.github/tools/go.mod" golangci-lint run \
-            --new-from-merge-base="origin/$BASE_REF" ./...
+        run: go tool -modfile="$GITHUB_WORKSPACE/.github/tools/go.mod" golangci-lint run ./...
+
+      - name: Check that go fix has nothing to change
+        # The fixers of the Go toolchain in services/api/go.mod, with every
+        # build tag of the service (keep the list in step with the build-tags
+        # job and services/api/.golangci.yml). Prints the changes and fails
+        # if there are any; run the command without -diff to apply them.
+        # Runs after a lint failure too, so one run shows both.
+        if: ${{ !cancelled() }}
+        working-directory: services/api
+        run: go fix -diff -tags integration,poc,largeinput,gate ./...
 
   govulncheck:
     name: Go analysis / govulncheck

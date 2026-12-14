@@ -7,17 +7,15 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
-func f64(v float64) *float64 { return &v }
-
 func TestResolveAutoTitlePointToPoint(t *testing.T) {
 	in := AutoTitleInput{
 		SportType: "cycling",
 		SubType:   "road",
 		StartCity: "Beispielstadt West",
 		EndCity:   "Muenchen",
-		StartLat:  f64(48.3705), StartLng: f64(10.8978),
-		EndLat: f64(48.1372), EndLng: f64(11.5756),
-		MinElevationM: f64(480), MaxElevationM: f64(520),
+		StartLat:  new(48.3705), StartLng: new(10.8978),
+		EndLat: new(48.1372), EndLng: new(11.5756),
+		MinElevationM: new(float64(480)), MaxElevationM: new(float64(520)),
 		WeatherPrefs: model.WeatherPrefs{MountainThresholdM: 500},
 	}
 
@@ -36,9 +34,9 @@ func TestResolveAutoTitleNoLoopNameWhenStartEndClose(t *testing.T) {
 		SubType:   "trail",
 		StartCity: "Tegernsee",
 		EndCity:   "Tegernsee",
-		StartLat:  f64(47.7080), StartLng: f64(11.7580),
-		EndLat: f64(47.7090), EndLng: f64(11.7590),
-		MinElevationM: f64(740), MaxElevationM: f64(900),
+		StartLat:  new(47.7080), StartLng: new(11.7580),
+		EndLat: new(47.7090), EndLng: new(11.7590),
+		MinElevationM: new(float64(740)), MaxElevationM: new(float64(900)),
 		WeatherPrefs: model.WeatherPrefs{MountainThresholdM: 500},
 	}
 
@@ -55,17 +53,17 @@ func TestResolveAutoTitleSummitRequiresWeatherMountainGate(t *testing.T) {
 	in := AutoTitleInput{
 		SportType: "hiking",
 		StartCity: "Marquartstein",
-		StartLat:  f64(47.7580), StartLng: f64(12.4620),
-		EndLat: f64(47.7590), EndLng: f64(12.4630),
-		MinElevationM: f64(600), MaxElevationM: f64(900),
+		StartLat:  new(47.7580), StartLng: new(12.4620),
+		EndLat: new(47.7590), EndLng: new(12.4630),
+		MinElevationM: new(float64(600)), MaxElevationM: new(float64(900)),
 		WeatherPrefs: model.WeatherPrefs{MountainThresholdM: 500},
 		GeoTags: []model.GeoTag{{
 			Category: "summit",
 			Name:     "Hochplatte",
-			Lat:      f64(47.7430),
-			Lng:      f64(12.3980),
-			EleM:     f64(1586),
-			DistM:    f64(20),
+			Lat:      new(47.7430),
+			Lng:      new(12.3980),
+			EleM:     new(float64(1586)),
+			DistM:    new(float64(20)),
 		}},
 	}
 
@@ -83,17 +81,17 @@ func TestResolveAutoTitleSummitWithEndOnSummitSuppressesNachTarget(t *testing.T)
 		SportType: "hiking",
 		StartCity: "Marquartstein",
 		EndCity:   "Hochplatte",
-		StartLat:  f64(47.7580), StartLng: f64(12.4620), StartElevationM: f64(600),
-		EndLat: f64(47.7431), EndLng: f64(12.3981), EndElevationM: f64(1570),
-		MinElevationM: f64(600), MaxElevationM: f64(1586),
+		StartLat:  new(47.7580), StartLng: new(12.4620), StartElevationM: new(float64(600)),
+		EndLat: new(47.7431), EndLng: new(12.3981), EndElevationM: new(float64(1570)),
+		MinElevationM: new(float64(600)), MaxElevationM: new(float64(1586)),
 		WeatherPrefs: model.WeatherPrefs{MountainThresholdM: 500},
 		GeoTags: []model.GeoTag{{
 			Category: "summit",
 			Name:     "Hochplatte",
-			Lat:      f64(47.7430),
-			Lng:      f64(12.3980),
-			EleM:     f64(1586),
-			DistM:    f64(20),
+			Lat:      new(47.7430),
+			Lng:      new(12.3980),
+			EleM:     new(float64(1586)),
+			DistM:    new(float64(20)),
 		}},
 	}
 
@@ -108,17 +106,17 @@ func TestResolveAutoTitleSummitTraversalAddsTargetWhenTargetIsNotSummit(t *testi
 		SportType: "hiking",
 		StartCity: "Marquartstein",
 		EndCity:   "Schleching",
-		StartLat:  f64(47.7580), StartLng: f64(12.4620), StartElevationM: f64(600),
-		EndLat: f64(47.7200), EndLng: f64(12.3940), EndElevationM: f64(580),
-		MinElevationM: f64(580), MaxElevationM: f64(1586),
+		StartLat:  new(47.7580), StartLng: new(12.4620), StartElevationM: new(float64(600)),
+		EndLat: new(47.7200), EndLng: new(12.3940), EndElevationM: new(float64(580)),
+		MinElevationM: new(float64(580)), MaxElevationM: new(float64(1586)),
 		WeatherPrefs: model.WeatherPrefs{MountainThresholdM: 500},
 		GeoTags: []model.GeoTag{{
 			Category: "summit",
 			Name:     "Hochplatte",
-			Lat:      f64(47.7430),
-			Lng:      f64(12.3980),
-			EleM:     f64(1586),
-			DistM:    f64(20),
+			Lat:      new(47.7430),
+			Lng:      new(12.3980),
+			EleM:     new(float64(1586)),
+			DistM:    new(float64(20)),
 		}},
 	}
 
@@ -133,17 +131,17 @@ func TestResolveAutoTitleSummitStartOnSummit(t *testing.T) {
 		SportType: "hiking",
 		StartCity: "Hochplatte",
 		EndCity:   "Marquartstein",
-		StartLat:  f64(47.7431), StartLng: f64(12.3981), StartElevationM: f64(1570),
-		EndLat: f64(47.7580), EndLng: f64(12.4620), EndElevationM: f64(600),
-		MinElevationM: f64(600), MaxElevationM: f64(1586),
+		StartLat:  new(47.7431), StartLng: new(12.3981), StartElevationM: new(float64(1570)),
+		EndLat: new(47.7580), EndLng: new(12.4620), EndElevationM: new(float64(600)),
+		MinElevationM: new(float64(600)), MaxElevationM: new(float64(1586)),
 		WeatherPrefs: model.WeatherPrefs{MountainThresholdM: 500},
 		GeoTags: []model.GeoTag{{
 			Category: "summit",
 			Name:     "Hochplatte",
-			Lat:      f64(47.7430),
-			Lng:      f64(12.3980),
-			EleM:     f64(1586),
-			DistM:    f64(20),
+			Lat:      new(47.7430),
+			Lng:      new(12.3980),
+			EleM:     new(float64(1586)),
+			DistM:    new(float64(20)),
 		}},
 	}
 
@@ -159,12 +157,12 @@ func TestAutoTitleInputFromDBInputCopiesFields(t *testing.T) {
 		SubType:       "mountain",
 		StartCity:     "Start",
 		EndCity:       "End",
-		StartLat:      f64(47.0),
-		StartLng:      f64(12.0),
-		EndLat:        f64(47.1),
-		EndLng:        f64(12.1),
-		MinElevationM: f64(500),
-		MaxElevationM: f64(1200),
+		StartLat:      new(47.0),
+		StartLng:      new(12.0),
+		EndLat:        new(47.1),
+		EndLng:        new(12.1),
+		MinElevationM: new(float64(500)),
+		MaxElevationM: new(float64(1200)),
 	}
 	got := AutoTitleInputFromDBInput(&dbIn, model.WeatherPrefs{MountainThresholdM: 500}, nil)
 	if got.SportType != "cycling" || got.SubType != "mountain" || got.StartCity != "Start" || got.EndCity != "End" {

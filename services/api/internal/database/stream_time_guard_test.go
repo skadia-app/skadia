@@ -97,11 +97,11 @@ func streamTimeChangesTime(sql string) bool {
 		return false
 	}
 	rest := sql[i:]
-	j := strings.Index(rest, " set ")
-	if j < 0 {
+	_, after, ok := strings.Cut(rest, " set ")
+	if !ok {
 		return false
 	}
-	set := rest[j+len(" set "):]
+	set := after
 	for _, end := range []string{" from ", " where ", " returning "} {
 		if k := strings.Index(set, end); k >= 0 {
 			set = set[:k]

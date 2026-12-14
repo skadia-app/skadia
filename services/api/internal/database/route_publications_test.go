@@ -620,7 +620,7 @@ func createRoutePublicationTestSnapshot(t *testing.T, db *DB, userID, name strin
 			},
 		},
 		Enrichment:     []byte(`{"enrichment_version":1,"forest_pct":0.1,"protected_pct":0.2}`),
-		TotalDistanceM: routePublicationPtrFloat64(300),
+		TotalDistanceM: new(float64(300)),
 	}
 	routeID, err := db.CreateRoute(context.Background(), route)
 	if err != nil {
@@ -698,8 +698,4 @@ func insertRoutePublicationReviewStates(t *testing.T, db *DB, snapshotID, snapsh
 			updated_at = NOW()
 	`, snapshotID, snapshotHash, audienceClass, state, "review-"+state)
 	return err
-}
-
-func routePublicationPtrFloat64(v float64) *float64 {
-	return &v
 }

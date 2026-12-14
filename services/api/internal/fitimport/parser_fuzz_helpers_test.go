@@ -38,7 +38,7 @@ func synthesizeMinimalActivityFIT() ([]byte, error) {
 	const totalDistM = 25_000.0                             // 25 km total
 
 	var records []proto.Message
-	for i := 0; i < recordCount; i++ {
+	for i := range recordCount {
 		rec := mesgdef.NewRecord(nil)
 		rec.Timestamp = start.Add(time.Duration(i*intervalSec) * time.Second)
 		// Small drift: ~0.001° per record ≈ ~111 m — plausible cycling speed.

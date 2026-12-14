@@ -182,7 +182,7 @@ func TestExternalCreditDoesNotGrantPermission(t *testing.T) {
 	scope := createGovernanceScopeFixture(t, db, ownerID, "place", place.ID)
 	if _, err := db.AddGovernanceActorRole(ctx, ownerID, scope.ID, model.GovernanceActorRoleCreate{
 		ActorType:    "external_party_credit",
-		ActorRef:     objectAccessPtrString("credit:trail-crew"),
+		ActorRef:     new("credit:trail-crew"),
 		Role:         "sponsor",
 		PublicCredit: "listed",
 	}); err != nil {
@@ -190,7 +190,7 @@ func TestExternalCreditDoesNotGrantPermission(t *testing.T) {
 	}
 	addGovernanceBindingFixture(t, db, ownerID, scope.ID, "place", place.ID, "metadata")
 
-	targets, err := db.ListGovernanceEffectiveTargets(ctx, model.GovernanceActor{ActorType: "external_party_credit", ActorRef: objectAccessPtrString("credit:trail-crew")}, model.GovernanceEffectiveTargetFilter{})
+	targets, err := db.ListGovernanceEffectiveTargets(ctx, model.GovernanceActor{ActorType: "external_party_credit", ActorRef: new("credit:trail-crew")}, model.GovernanceEffectiveTargetFilter{})
 	if err != nil {
 		t.Fatalf("ListGovernanceEffectiveTargets: %v", err)
 	}
@@ -302,7 +302,7 @@ func TestGovernanceRejectsUnauthorizedScopeBootstrap(t *testing.T) {
 	place := createTargetPlaceFixture(t, db, ownerID, "foreign place", "public", nil, `[8,49]`)
 	_, err := db.CreateGovernanceScope(ctx, otherID, model.GovernanceScopeCreate{
 		Kind:             "region_scope",
-		AnchorTargetKind: objectAccessPtrString("place"),
+		AnchorTargetKind: new("place"),
 		AnchorTargetID:   &place.ID,
 		OwnerScope:       "user",
 		OriginKey:        "manual",
@@ -373,7 +373,7 @@ func TestGovernanceCreateScopeRejectsWrongKindAnchors(t *testing.T) {
 			name: "user_space_with_target_anchor",
 			input: model.GovernanceScopeCreate{
 				Kind:             "user_space",
-				AnchorTargetKind: objectAccessPtrString("place"),
+				AnchorTargetKind: new("place"),
 				AnchorTargetID:   &place.ID,
 				OwnerScope:       "user",
 				OriginKey:        "manual",
@@ -383,7 +383,7 @@ func TestGovernanceCreateScopeRejectsWrongKindAnchors(t *testing.T) {
 			name: "region_scope_with_place_anchor",
 			input: model.GovernanceScopeCreate{
 				Kind:             "region_scope",
-				AnchorTargetKind: objectAccessPtrString("place"),
+				AnchorTargetKind: new("place"),
 				AnchorTargetID:   &place.ID,
 				OwnerScope:       "user",
 				OriginKey:        "manual",
@@ -402,7 +402,7 @@ func TestGovernanceCreateScopeRejectsWrongKindAnchors(t *testing.T) {
 			name: "collection_scope_with_target_anchor",
 			input: model.GovernanceScopeCreate{
 				Kind:             "collection_scope",
-				AnchorTargetKind: objectAccessPtrString("region"),
+				AnchorTargetKind: new("region"),
 				AnchorTargetID:   &region.ID,
 				OwnerScope:       "user",
 				OriginKey:        "manual",
@@ -438,7 +438,7 @@ func TestGovernanceCreateCollectionAndRegionScopesRequireCorrectAnchors(t *testi
 
 	regionScope, err := db.CreateGovernanceScope(ctx, ownerID, model.GovernanceScopeCreate{
 		Kind:             "region_scope",
-		AnchorTargetKind: objectAccessPtrString("region"),
+		AnchorTargetKind: new("region"),
 		AnchorTargetID:   &region.ID,
 		OwnerScope:       "user",
 		OriginKey:        "manual",

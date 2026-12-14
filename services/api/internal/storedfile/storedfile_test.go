@@ -138,7 +138,7 @@ func TestContentDisposition(t *testing.T) {
 		{"nul and tab stripped", "inline", "na\x00me\t.pdf", "name.pdf"},
 		{"umlauts", "inline", "Rechnung Fahrradgeschäft Größe.pdf", "Rechnung Fahrradgeschäft Größe.pdf"},
 		{"path components dropped", "inline", "../../etc/passwd", "passwd"},
-		{"bidi override stripped", "attachment", "invoice‮fdp.exe", "invoicefdp.exe"},
+		{"bidi override stripped", "attachment", "invoice\u202efdp.exe", "invoicefdp.exe"},
 		{"invalid utf8 dropped", "attachment", "bad\xffname.pdf", "badname.pdf"},
 	}
 	for _, tc := range cases {

@@ -3097,7 +3097,7 @@ func TestFileRestoreTagsActivityFileFromExportedActivity(t *testing.T) {
 		t.Fatalf("RunImport: %v", err)
 	}
 
-	entry, ok := fs.mockShadowFS.entryByFileName("legacy.fit")
+	entry, ok := fs.entryByFileName("legacy.fit")
 	if !ok {
 		t.Fatal("restored activity file was not passed to ShadowFS")
 	}
@@ -3156,7 +3156,7 @@ func TestFileRestoreWithoutActivityRowDoesNotWriteRawTaxonomyTags(t *testing.T) 
 		t.Fatalf("RunImport: %v", err)
 	}
 
-	entry, ok := fs.mockShadowFS.entryByFileName("orphan.fit")
+	entry, ok := fs.entryByFileName("orphan.fit")
 	if !ok {
 		t.Fatal("orphan activity file was not passed to ShadowFS")
 	}

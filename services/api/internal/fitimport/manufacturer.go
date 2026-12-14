@@ -121,10 +121,10 @@ func ResolveDevelopmentManufacturer(productName, descriptor string) (source, dev
 	// the creator descriptor identifies the actual wearable/app brand.
 	if strings.HasPrefix(productName, "iPhone") && descriptor != "" {
 		descLower := strings.ToLower(strings.TrimSpace(descriptor))
-		switch {
-		case descLower == "whoop":
+		switch descLower {
+		case "whoop":
 			return "WHOOP", "WHOOP"
-		case descLower == "wahoo":
+		case "wahoo":
 			return "Wahoo", "Wahoo"
 		}
 	}

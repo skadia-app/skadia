@@ -238,7 +238,7 @@ func TestAnalyticsCacheWithMetaRoundTrip(t *testing.T) {
 
 func jsonEqual(t *testing.T, a, b json.RawMessage) bool {
 	t.Helper()
-	var av, bv interface{}
+	var av, bv any
 	if err := json.Unmarshal(a, &av); err != nil {
 		t.Fatalf("unmarshal a: %v (%s)", err, a)
 	}

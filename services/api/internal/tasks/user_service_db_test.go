@@ -63,12 +63,19 @@ func errCode(err error) string {
 	return ""
 }
 
-func wantCode(t *testing.T, what string, err error, code string, status int) *Error {
+func wantCode(t *testing.T, what string, err error, code string, status int) {
 	t.Helper()
 	te, ok := AsError(err)
 	if !ok || te.Code != code || te.HTTPStatus() != status {
 		t.Fatalf("%s: %v, want %d %s", what, err, status, code)
 	}
+}
+
+// wantError is wantCode that also returns the matched error for further checks.
+func wantError(t *testing.T, what string, err error, code string, status int) *Error {
+	t.Helper()
+	wantCode(t, what, err, code, status)
+	te, _ := AsError(err)
 	return te
 }
 
@@ -219,7 +226,7 @@ func TestUserService_ScheduleLimit(t *testing.T) {
 		}
 		tenth = s
 	}
-	te := wantCode(t, "eleventh", func() error {
+	te := wantError(t, "eleventh", func() error {
 		_, err := a.CreateUserSchedule(ctx, u, CreateScheduleInput{TaskKey: def.Key, Timing: weekly()})
 		return err
 	}(), ErrCodeScheduleLimit, http.StatusConflict)
@@ -322,7 +329,7 @@ func TestUserService_TimingRules(t *testing.T) {
 	if _, err := a.CreateUserSchedule(ctx, u, CreateScheduleInput{TaskKey: env.key("missing"), Timing: weekly()}); errCode(err) != ErrCodeUnknownTask {
 		t.Fatalf("unknown task = %v", err)
 	}
-	te := wantCode(t, "daily", func() error {
+	te := wantError(t, "daily", func() error {
 		_, err := a.CreateUserSchedule(ctx, u, CreateScheduleInput{TaskKey: def.Key,
 			Timing: Timing{Kind: KindCalendar, Frequency: FreqDaily, Time: "03:00"}})
 		return err
@@ -371,7 +378,7 @@ func TestUserService_TimingRules(t *testing.T) {
 		t.Fatal(err)
 	}
 	soon := time.Now().Add(41 * time.Hour)
-	te = wantCode(t, "once after the last run", func() error {
+	te = wantError(t, "once after the last run", func() error {
 		_, err := a.CreateUserSchedule(ctx, u, CreateScheduleInput{TaskKey: def.Key, Timing: Timing{Kind: KindOnce, RunAt: &soon}})
 		return err
 	}(), ErrCodeOnceTooClose, http.StatusUnprocessableEntity)
@@ -384,7 +391,7 @@ func TestUserService_TimingRules(t *testing.T) {
 		t.Fatal(err)
 	}
 	near := first.Add(-41 * time.Hour)
-	te = wantCode(t, "once near another", func() error {
+	te = wantError(t, "once near another", func() error {
 		_, err := a.CreateUserSchedule(ctx, u, CreateScheduleInput{TaskKey: def.Key, Timing: Timing{Kind: KindOnce, RunAt: &near}})
 		return err
 	}(), ErrCodeOnceTooClose, http.StatusUnprocessableEntity)

@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -145,8 +146,8 @@ func currentUpMigrationSQLForFunction(t *testing.T, functionName string) string 
 		t.Fatalf("glob migrations: %v", err)
 	}
 	sort.Strings(matches)
-	for i := len(matches) - 1; i >= 0; i-- {
-		sql := readMigrationSQLFile(t, matches[i])
+	for _, matche := range slices.Backward(matches) {
+		sql := readMigrationSQLFile(t, matche)
 		if !strings.Contains(sql, functionName) {
 			continue
 		}
@@ -155,7 +156,7 @@ func currentUpMigrationSQLForFunction(t *testing.T, functionName string) string 
 			return sql
 		}
 		if strings.Contains(sql, "DROP FUNCTION") {
-			t.Fatalf("latest migration mentioning %s is %s and drops it without a current replacement", functionName, matches[i])
+			t.Fatalf("latest migration mentioning %s is %s and drops it without a current replacement", functionName, matche)
 		}
 	}
 	t.Fatalf("no up migration contains current definition for function %q", functionName)

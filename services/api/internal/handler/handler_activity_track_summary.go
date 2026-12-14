@@ -432,18 +432,7 @@ func buildTrackSummary(
 }
 
 func geoTagItemFromRow(row trackSummaryGeoTagRow) geoTagItem {
-	return geoTagItem{
-		ID:       row.ID,
-		Category: row.Category,
-		Name:     row.Name,
-		OSMType:  row.OSMType,
-		OSMID:    row.OSMID,
-		Lat:      row.Lat,
-		Lng:      row.Lng,
-		EleM:     row.EleM,
-		DistM:    row.DistM,
-		TrackPos: row.TrackPos,
-	}
+	return geoTagItem(row)
 }
 
 func waterItemFromRow(row trackSummaryGeoTagRow, kind string) waterItem {

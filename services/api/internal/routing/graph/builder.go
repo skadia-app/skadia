@@ -459,7 +459,9 @@ func StreamTopology(ctx context.Context, pool *pgxpool.Pool, totalWays int64,
 	}
 	defer func() {
 		if ew != nil {
-			ew.CloseWithNodeCount(uint32(len(nodes)))
+			if err := ew.CloseWithNodeCount(uint32(len(nodes))); err != nil {
+				slog.Warn("close edge writer failed", "error", err)
+			}
 		}
 	}()
 

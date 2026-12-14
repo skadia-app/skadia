@@ -15,7 +15,7 @@ func buildSaddleCableStream(n int) ([]StreamPoint, []anchorPos) {
 	now := time.Unix(0, 0).UTC()
 	rows := make([]StreamPoint, n)
 	const mean = 3.5
-	for i := 0; i < n; i++ {
+	for i := range n {
 		t := now.Add(time.Duration(i) * time.Second)
 		frac := float64(i) / float64(n-1)
 		// Saddle shape: alt goes up 20 m then down 20 m (total mass 40 m).
@@ -59,7 +59,7 @@ func TestFindSaddleCableInSpan_LongUncoveredSpan(t *testing.T) {
 	const prefix = 200
 	noise := make([]StreamPoint, prefix)
 	base := time.Unix(0, 0).UTC().Add(-time.Duration(prefix) * time.Second)
-	for i := 0; i < prefix; i++ {
+	for i := range prefix {
 		t := base.Add(time.Duration(i) * time.Second)
 		lat, lng := projectToWGS84(100, 0)
 		noise[i] = StreamPoint{Time: t, Lat: &lat, Lng: &lng}
@@ -89,7 +89,7 @@ func BenchmarkRecoverSaddleCables_LongSpan(b *testing.B) {
 	const mean = 3.5
 	now := time.Unix(0, 0).UTC()
 	rows := make([]StreamPoint, n)
-	for i := 0; i < n; i++ {
+	for i := range n {
 		t := now.Add(time.Duration(i) * time.Second)
 		frac := float64(i) / float64(n-1)
 		var alt float64

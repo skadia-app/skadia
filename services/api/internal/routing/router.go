@@ -210,12 +210,12 @@ func (r *UnifiedRouter) routeSameEdge(srcVE, dstVE *VirtualEndpoint, cfg *CostCo
 			// DistM=[0,0] would fail IsT0FormCompliant's strict-monotonicity check.
 			// Emit a single anchor point instead — zero-distance route, one position.
 			slicedProfile = []ElevationPoint{
-				{DistM: 0, EleM: PtrEle(float64(srcVE.Proj.ProjEleDm) / 10.0)},
+				{DistM: 0, EleM: new(float64(srcVE.Proj.ProjEleDm) / 10.0)},
 			}
 		} else {
 			slicedProfile = []ElevationPoint{
-				{DistM: 0, EleM: PtrEle(float64(srcVE.Proj.ProjEleDm) / 10.0)},
-				{DistM: fallbackDist, EleM: PtrEle(float64(dstVE.Proj.ProjEleDm) / 10.0)},
+				{DistM: 0, EleM: new(float64(srcVE.Proj.ProjEleDm) / 10.0)},
+				{DistM: fallbackDist, EleM: new(float64(dstVE.Proj.ProjEleDm) / 10.0)},
 			}
 		}
 	}
@@ -792,10 +792,7 @@ func (r *UnifiedRouter) buildDenseApproach(
 			},
 			[]ElevationPoint{{DistM: 0, EleM: srcEle}}
 	}
-	subdivisions := int(math.Ceil(totalM / approachDensifyStepM))
-	if subdivisions < 1 {
-		subdivisions = 1
-	}
+	subdivisions := max(int(math.Ceil(totalM/approachDensifyStepM)), 1)
 	n := subdivisions + 1
 
 	// Resolve elevations for the n-2 intermediate samples in a single batch.
@@ -822,15 +819,15 @@ func (r *UnifiedRouter) buildDenseApproach(
 
 	coords := make([]LatLonEle, n)
 	profile := make([]ElevationPoint, n)
-	for i := 0; i < n; i++ {
+	for i := range n {
 		t := float64(i) / float64(n-1)
 		lat := srcLat + (dstLat-srcLat)*t
 		lon := srcLon + (dstLon-srcLon)*t
 		var ele *float64
-		switch {
-		case i == 0:
+		switch i {
+		case 0:
 			ele = srcEle
-		case i == n-1:
+		case n - 1:
 			ele = dstEle
 		default:
 			ele = intermediateEles[i-1]

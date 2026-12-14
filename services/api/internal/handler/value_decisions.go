@@ -455,14 +455,12 @@ type demUnavailableProblem struct {
 // writeDEMUnavailable writes 422 dem_unavailable with the reason.
 func writeDEMUnavailable(w http.ResponseWriter, r *http.Request, reason string, pct *float64) {
 	body := demUnavailableProblem{
-		ProblemDetail: model.ProblemDetail{
-			Type:     "https://skadia.io/errors/" + valueCodeDEMUnavailable,
-			Title:    "Elevation Model Unavailable",
-			Status:   http.StatusUnprocessableEntity,
-			Detail:   "the elevation model cannot be selected for this activity: " + reason,
-			Code:     valueCodeDEMUnavailable,
-			Instance: r.URL.Path,
-		},
+		Type:        "https://skadia.io/errors/" + valueCodeDEMUnavailable,
+		Title:       "Elevation Model Unavailable",
+		Status:      http.StatusUnprocessableEntity,
+		Detail:      "the elevation model cannot be selected for this activity: " + reason,
+		Code:        valueCodeDEMUnavailable,
+		Instance:    r.URL.Path,
 		Reason:      reason,
 		CoveragePct: pct,
 	}
@@ -505,15 +503,13 @@ type splitInProgressProblem struct {
 // split {split_at, new_activity_id} is the pending split.
 func writeSplitInProgress(w http.ResponseWriter, r *http.Request, split database.ValueTransitionSplit) {
 	body := splitInProgressProblem{
-		ProblemDetail: model.ProblemDetail{
-			Type:     "https://skadia.io/errors/" + valueCodeSplitInProgress,
-			Title:    "Split In Progress",
-			Status:   http.StatusConflict,
-			Detail:   "the activity is being split; elevation changes are possible once the split is done",
-			Code:     valueCodeSplitInProgress,
-			Instance: r.URL.Path,
-		},
-		Split: database.ActivityValueTransitionSplit{SplitAt: split.At, NewActivityID: split.NewActivityID},
+		Type:     "https://skadia.io/errors/" + valueCodeSplitInProgress,
+		Title:    "Split In Progress",
+		Status:   http.StatusConflict,
+		Detail:   "the activity is being split; elevation changes are possible once the split is done",
+		Code:     valueCodeSplitInProgress,
+		Instance: r.URL.Path,
+		Split:    database.ActivityValueTransitionSplit{SplitAt: split.At, NewActivityID: split.NewActivityID},
 	}
 	w.Header().Set("Content-Type", "application/problem+json")
 	w.WriteHeader(http.StatusConflict)
@@ -534,14 +530,12 @@ func (h *Handler) writeValueDecisionError(w http.ResponseWriter, r *http.Request
 			return
 		}
 		body := valueDecisionConflict{
-			ProblemDetail: model.ProblemDetail{
-				Type:     "https://skadia.io/errors/" + valueCodeVersionConflict,
-				Title:    "Conflict",
-				Status:   http.StatusConflict,
-				Detail:   "the value decision changed since it was read; value_check holds the current state",
-				Code:     valueCodeVersionConflict,
-				Instance: r.URL.Path,
-			},
+			Type:       "https://skadia.io/errors/" + valueCodeVersionConflict,
+			Title:      "Conflict",
+			Status:     http.StatusConflict,
+			Detail:     "the value decision changed since it was read; value_check holds the current state",
+			Code:       valueCodeVersionConflict,
+			Instance:   r.URL.Path,
 			ValueCheck: vc,
 		}
 		w.Header().Set("Content-Type", "application/problem+json")

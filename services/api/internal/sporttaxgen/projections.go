@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -913,9 +914,7 @@ func newProjectionIndexes(taxonomy Taxonomy) projectionIndexes {
 
 func cloneLocaleMap(in LocaleMap) LocaleMap {
 	out := make(LocaleMap, len(in))
-	for key, value := range in {
-		out[key] = value
-	}
+	maps.Copy(out, in)
 	return out
 }
 

@@ -76,8 +76,8 @@ func baseSettings() *model.EnrichmentSettings {
 		ClimbMinGradientPct:        5.0,
 		ClimbMinElevationM:         100,
 		RoundTripThresholdM:        150,
-		OCRInvoicePrompt:           strPtr("custom invoice prompt"),
-		OCRGearPrompt:              strPtr("custom gear prompt"),
+		OCRInvoicePrompt:           new("custom invoice prompt"),
+		OCRGearPrompt:              new("custom gear prompt"),
 		EnableForestDetection:      true,
 		EnableWaterDetection:       true,
 		EnableSettlementDetection:  true,
@@ -93,7 +93,7 @@ func baseSettings() *model.EnrichmentSettings {
 		VideoClipFrames:            4,
 		PhashThresholdBits:         3,
 		GeocodeFallbackProvider:    "off",
-		GeocodeFallbackURL:         strPtr("https://my-proxy.example/nominatim"),
+		GeocodeFallbackURL:         new("https://my-proxy.example/nominatim"),
 		GeocodeFallbackTimeoutS:    5,
 	}
 }

@@ -156,12 +156,11 @@ func BuildCSRFromFile(nodes []Coord, nodeTags []uint8, edgeTmpPath string) (*Gra
 
 	g.EdgeCount = edgeCount
 
-	// Build offsets from degree counts, then free degree array
+	// Build offsets from degree counts
 	g.Offsets = make([]uint32, nodeCount+1)
 	for i := range nodeCount {
 		g.Offsets[i+1] = g.Offsets[i] + degree[i]
 	}
-	degree = nil
 
 	// Build OSM ID pool as sorted slice (142 MB) instead of map (1.8 GB).
 	// Binary search during Read 2 for pool index.
@@ -214,8 +213,8 @@ func BuildCSRFromFile(nodes []Coord, nodeTags []uint8, edgeTmpPath string) (*Gra
 		g.EdgeOSMIdx[pos] = osmIdx
 		startIdx := uint32(len(allGeomLat))
 		if reversed {
-			for j := len(geomLat) - 1; j >= 0; j-- {
-				allGeomLat = append(allGeomLat, geomLat[j])
+			for j, g := range slices.Backward(geomLat) {
+				allGeomLat = append(allGeomLat, g)
 				allGeomLon = append(allGeomLon, geomLon[j])
 			}
 		} else {

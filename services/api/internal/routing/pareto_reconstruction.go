@@ -28,7 +28,7 @@ func ReconstructPath(
 	var edges []EdgeHandle
 	curID := targetStateID
 
-	for i := 0; i < maxHops; i++ {
+	for range maxHops {
 		if curID == rootStateID {
 			slices.Reverse(edges)
 			return edges, targetState, nil
@@ -72,7 +72,7 @@ func reconstructPathWithNodes(
 	var hops []hop
 	curID := targetStateID
 
-	for i := 0; i < maxHops; i++ {
+	for range maxHops {
 		if curID == rootStateID {
 			slices.Reverse(hops)
 			// Build separate edge and nodeID slices.
@@ -288,9 +288,6 @@ func ComputeWayIDOverlap(a, b map[int64]bool) float64 {
 			intersection++
 		}
 	}
-	minLen := len(a)
-	if len(b) < minLen {
-		minLen = len(b)
-	}
+	minLen := min(len(b), len(a))
 	return float64(intersection) / float64(minLen)
 }
