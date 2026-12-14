@@ -95,9 +95,9 @@ jobs:
         id: kit
         # The checks below run the hook kit of origin/main, not the one of
         # the checked-out tree. The kit is the whole .githooks directory:
-        # the hooks call the scan engine next to them. As long as
-        # origin/main has no scan engine, the kit of the checked-out tree
-        # is used.
+        # the hooks call the scan engine next to them. Without a scan engine
+        # on origin/main the job fails; the kit of the checked-out tree is
+        # never used for these checks.
         run: |
           set -euo pipefail
           main_ref=refs/remotes/origin/main
@@ -107,13 +107,12 @@ jobs:
           fi
           kit_root="$RUNNER_TEMP/guard-kit"
           mkdir -p "$kit_root"
-          if git cat-file -e "$main_ref:.githooks/guard-scan" 2>/dev/null; then
-              git archive "$main_ref" .githooks | tar -x -C "$kit_root"
-              echo "Loaded the hook kit from origin/main"
-          else
-              cp -R .githooks "$kit_root/"
-              echo "::warning::origin/main has no scan engine yet — using the kit of this tree. Later runs load the kit from main."
+          if ! git cat-file -e "$main_ref:.githooks/guard-scan" 2>/dev/null; then
+              echo "::error::origin/main has no scan engine (.githooks/guard-scan) — cannot load the hook kit."
+              exit 1
           fi
+          git archive "$main_ref" .githooks | tar -x -C "$kit_root"
+          echo "Loaded the hook kit from origin/main"
           "$kit_root/.githooks/guard-scan" --check-env
           echo "dir=$kit_root/.githooks" >> "$GITHUB_OUTPUT"
 
