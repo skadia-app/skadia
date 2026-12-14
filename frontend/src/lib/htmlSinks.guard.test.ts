@@ -751,5 +751,7 @@ describe('HTML sink guard: source tree', () => {
       scanSource(readFileSync(path, 'utf8'), relative(SRC, path).split(sep).join('/')),
     )
     expect(violations.map(v => `${v.file}:${v.line} ${v.rule}: ${v.detail}`)).toEqual([])
-  })
+    // The scan reads the whole source tree; under coverage (CI) it takes
+    // several times as long as without.
+  }, 30_000)
 })

@@ -12,6 +12,14 @@ export default defineConfig({
     globals: true,
     setupFiles: ['./src/test/setup.ts'],
     alias: [{ find: '@', replacement: path.resolve(import.meta.dirname, './src') }],
+    // Measured only with --coverage (CI). Every source file is listed, so
+    // the reports of the test shards can be added up line by line.
+    coverage: {
+      provider: 'v8',
+      include: ['src/**/*.{ts,tsx}'],
+      exclude: ['src/**/*.test.{ts,tsx}', 'src/**/__tests__/**', 'src/test/**', 'src/test-utils/**', 'src/**/*.d.ts'],
+      reporter: ['cobertura'],
+    },
   },
   plugins: [
     {

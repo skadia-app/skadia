@@ -15,7 +15,8 @@ concurrency:
 # The long suites run as several parallel jobs. One summary job per area
 # keeps the check names the branch protection requires (Tests / Go,
 # Tests / Frontend, Tests / Migrations) and fails unless every job of its
-# area succeeded.
+# area succeeded. The test jobs measure line coverage; Tests / Coverage
+# merges it into the run summary (script: scripts/coverage-report.py).
 
 jobs:
   go-checks:
@@ -67,9 +68,10 @@ jobs:
       - name: Compile all test binaries
         # Compiles every test binary without running it (-exec /bin/true),
         # so no database is needed; on main it fills the cache that later
-        # runs restore.
+        # runs restore. Same coverage flags as the test shards, whose
+        # instrumented builds share no cache entries with plain ones.
         run: |
-          (cd services/api && go test -exec /bin/true ./...)
+          (cd services/api && go test -exec /bin/true -cover -coverpkg=./... ./...)
 
       - name: Save Go caches
         if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
@@ -157,10 +159,24 @@ jobs:
           mapfile -t pkgs <<<"$list"
           cd services/api
           echo "Shard $SHARD: ${#pkgs[@]} packages"
+          # Coverage counts every package of the module that a test binary
+          # links, also when the tests of another package run its code; the
+          # coverage job merges the raw data of all shards.
+          cover=(-cover -coverpkg=./...)
+          mkdir -p "$RUNNER_TEMP/go-coverage"
           # Pre-compile the shard's test binaries in parallel before running packages serially.
-          go test -run '^$' "${pkgs[@]}"
-          go test -p 1 -count=1 "${pkgs[@]}"
+          go test -run '^$' "${cover[@]}" "${pkgs[@]}"
+          go test -p 1 -count=1 "${cover[@]}" "${pkgs[@]}" -args -test.gocoverdir="$RUNNER_TEMP/go-coverage"
           EOF
+
+      - name: Keep the coverage data
+        # actions/upload-artifact v7.0.2 - pinned by SHA.
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: go-coverage-${{ matrix.shard }}
+          path: ${{ runner.temp }}/go-coverage
+          if-no-files-found: error
+          retention-days: 3
 
   go:
     name: Tests / Go
@@ -314,8 +330,22 @@ jobs:
           test "$dirty" = "f"
 
       - name: Run migration tests
+        # With coverage, as the Go test shards.
         run: |
-          ./scripts/test_db.sh run -- sh -c 'cd services/api && go test -count=1 ./internal/migrate/migrations'
+          mkdir -p "$RUNNER_TEMP/go-coverage"
+          ./scripts/test_db.sh run -- bash -euo pipefail <<'EOF'
+          cd services/api
+          go test -count=1 -cover -coverpkg=./... ./internal/migrate/migrations -args -test.gocoverdir="$RUNNER_TEMP/go-coverage"
+          EOF
+
+      - name: Keep the coverage data
+        # actions/upload-artifact v7.0.2 - pinned by SHA.
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: go-coverage-migrations
+          path: ${{ runner.temp }}/go-coverage
+          if-no-files-found: error
+          retention-days: 3
 
       - name: Test the test-database helper
         run: |
@@ -473,7 +503,17 @@ jobs:
         working-directory: frontend
         env:
           SHARD: ${{ matrix.shard }}
-        run: npm test -- --shard="$SHARD/3"
+        # Coverage settings: vite.config.ts.
+        run: npm test -- --shard="$SHARD/3" --coverage
+
+      - name: Keep the coverage report
+        # actions/upload-artifact v7.0.2 - pinned by SHA.
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: frontend-coverage-${{ matrix.shard }}
+          path: frontend/coverage/cobertura-coverage.xml
+          if-no-files-found: error
+          retention-days: 3
 
   frontend:
     name: Tests / Frontend
@@ -554,6 +594,123 @@ jobs:
         # lint and test problems together; the job fails either way.
         if: ${{ success() || steps.lint.outcome == 'failure' }}
         working-directory: services/ml
+        # Coverage settings: services/ml/.coveragerc; the second run adds
+        # to the data of the first.
         run: |
-          pytest -q
-          pytest -q tests/test_nats_consumer.py tests/test_clip.py
+          pytest -q --cov --cov-report=
+          pytest -q --cov --cov-append --cov-report=xml:coverage.xml tests/test_nats_consumer.py tests/test_clip.py
+
+      - name: Keep the coverage report
+        # actions/upload-artifact v7.0.2 - pinned by SHA.
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: ml-coverage
+          path: services/ml/coverage.xml
+          if-no-files-found: error
+          retention-days: 3
+
+  coverage:
+    name: Tests / Coverage
+    # A report, not a gate: it runs when every test job passed and is not a
+    # required check.
+    needs: [go-tests, migration-database, frontend-tests, ml-tests]
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      # Upload to the repository's code coverage view.
+      code-quality: write
+    steps:
+      - name: Check out repository
+        # actions/checkout v7.0.1 - pinned by SHA against tag-move attacks.
+        # Depth 2: on a pull request HEAD is the merge commit and HEAD^1 the
+        # base branch, the reference for the changed lines.
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+
+      - name: Set up Go
+        # actions/setup-go v7.1.0 - pinned by SHA.
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version-file: services/api/go.mod
+          # Only the two small coverage tools are built here.
+          cache: false
+
+      - name: Download the coverage data
+        # actions/download-artifact v8.0.2 - pinned by SHA.
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          pattern: "*-coverage*"
+          path: ${{ runner.temp }}/coverage-in
+
+      - name: Merge and summarise the coverage
+        env:
+          IN: ${{ runner.temp }}/coverage-in
+          OUT: ${{ runner.temp }}/coverage
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          mkdir -p "$OUT"
+          # Go: merge the raw data of all shards, then convert it with the
+          # pinned tool, which resolves the packages in the module.
+          dirs="$(find "$IN" -maxdepth 1 -type d -name 'go-coverage-*' | sort | paste -sd, -)"
+          go tool covdata textfmt -i="$dirs" -o "$OUT/go.out"
+          (cd services/api && go tool -modfile="$GITHUB_WORKSPACE/.github/tools/go.mod" gocover-cobertura -ignore-non-code-lines < "$OUT/go.out" > "$OUT/go-raw.xml")
+          frontend="$(find "$IN" -path '*/frontend-coverage-*/cobertura-coverage.xml' | sort | paste -sd, -)"
+          diff_base=()
+          if [ "$EVENT_NAME" = pull_request ]; then
+            diff_base=(--diff-base HEAD^1)
+          fi
+          python3 scripts/coverage-report.py --out-dir "$OUT" "${diff_base[@]}" \
+            "Go=$OUT/go-raw.xml" \
+            "TypeScript=$frontend" \
+            "Python=$IN/ml-coverage/coverage.xml" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Keep the merged reports
+        # actions/upload-artifact v7.0.2 - pinned by SHA.
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: coverage-reports
+          path: |
+            ${{ runner.temp }}/coverage/go.xml
+            ${{ runner.temp }}/coverage/typescript.xml
+            ${{ runner.temp }}/coverage/python.xml
+          if-no-files-found: error
+          retention-days: 14
+
+      # The uploads do not fail the job: the view is in preview, and the
+      # summary above holds the figures either way. Pull requests from forks
+      # and from Dependabot get no write token, so they skip them. On a pull
+      # request the tests ran on the merge commit while the view shows the
+      # head commit: line numbers of files that also changed on main since
+      # the branch point can be off there.
+      - name: Upload Go coverage
+        if: ${{ github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]') }}
+        # actions/upload-code-coverage v1.4.4 - pinned by SHA.
+        uses: actions/upload-code-coverage@2b21a77928be8d5168c2b9581a67f2adbebacc52
+        with:
+          file: ${{ runner.temp }}/coverage/go.xml
+          language: Go
+          label: code-coverage/go
+          fail-on-error: false
+
+      - name: Upload frontend coverage
+        if: ${{ github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]') }}
+        # actions/upload-code-coverage v1.4.4 - pinned by SHA.
+        uses: actions/upload-code-coverage@2b21a77928be8d5168c2b9581a67f2adbebacc52
+        with:
+          file: ${{ runner.temp }}/coverage/typescript.xml
+          language: TypeScript
+          label: code-coverage/vitest
+          fail-on-error: false
+
+      - name: Upload ML coverage
+        if: ${{ github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]') }}
+        # actions/upload-code-coverage v1.4.4 - pinned by SHA.
+        uses: actions/upload-code-coverage@2b21a77928be8d5168c2b9581a67f2adbebacc52
+        with:
+          file: ${{ runner.temp }}/coverage/python.xml
+          language: Python
+          label: code-coverage/pytest
+          fail-on-error: false

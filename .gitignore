@@ -29,6 +29,8 @@ frontend/public/basemap-assets/
 
 # Python
 __pycache__/
+services/ml/.coverage
+services/ml/coverage.xml
 *.py[cod]
 *.pyo
 

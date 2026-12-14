@@ -30,7 +30,8 @@ updates:
         update-types: [minor, patch]
     labels: [dependencies, go]
 
-  # Pinned CI tools (golangci-lint, govulncheck) of the Go analysis workflow.
+  # Pinned CI tools: golangci-lint and govulncheck (Go analysis workflow),
+  # gocover-cobertura (coverage job of the tests workflow).
   - package-ecosystem: gomod
     directory: /.github/tools
     schedule:
@@ -104,6 +105,9 @@ updates:
     groups:
       i18next:
         patterns: ["i18next", "react-i18next"]
+      # The coverage provider requires the same vitest version.
+      vitest:
+        patterns: ["vitest", "@vitest/*"]
       # Linter updates get their own PR, see ml-lint above.
       biome:
         patterns: ["@biomejs/*"]
