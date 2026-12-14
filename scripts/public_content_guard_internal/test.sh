@@ -4,6 +4,31 @@ set -euo pipefail
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 HOOK="${SKADIA_PUBLIC_CONTENT_GUARD:-$REPO_ROOT/.githooks/public-content-guard}"
 
+# Hermetic run: the hook runs outside any repository without user or system
+# git configuration, and a kit hook runs from a copy of its kit without the
+# ignored local files. Local private lists and settings of the calling
+# machine never take part, so the result is the same everywhere.
+unset SKADIA_PUBLIC_CONTENT_PRIVATE_PATTERNS SKADIA_COMMIT_MSG_PRIVATE_PATTERNS \
+    SKADIA_HOOK_NO_LOCAL_CONFIG SKADIA_ALLOW_PRIVATE_PATH_ADDS \
+    GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_OBJECT_DIRECTORY \
+    GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT
+export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
+HERMETIC_DIR="$(mktemp -d)"
+trap 'rm -rf "$HERMETIC_DIR"' EXIT
+export GIT_CEILING_DIRECTORIES="$HERMETIC_DIR"
+HOOK_DIR="$(dirname "$HOOK")"
+if [ -f "$HOOK_DIR/guard-scan" ]; then
+    mkdir "$HERMETIC_DIR/kit"
+    for f in "$HOOK_DIR"/*; do
+        [ -f "$f" ] && [ ! -L "$f" ] || continue
+        case "${f##*/}" in *.local.*) continue ;; esac
+        cp -p "$f" "$HERMETIC_DIR/kit/"
+    done
+    HOOK="$HERMETIC_DIR/kit/${HOOK##*/}"
+fi
+mkdir "$HERMETIC_DIR/work"
+cd "$HERMETIC_DIR/work"
+
 LAST_STATUS=0
 LAST_OUTPUT=""
 
@@ -43,8 +68,9 @@ assert_blocks_with() {
     local needle="$2"
     local patterns_file="${3:-}"
     run_guard "$diff_text" "$patterns_file"
-    if [ "$LAST_STATUS" -eq 0 ]; then
-        fail "expected diff to be blocked"
+    if [ "$LAST_STATUS" -ne 1 ]; then
+        fail "expected exit 1 for '$needle', got $LAST_STATUS for: ${diff_text%%$'\n'*}
+$LAST_OUTPUT"
     fi
     case "$LAST_OUTPUT" in
         *"$needle"*) ;;
@@ -53,6 +79,15 @@ assert_blocks_with() {
 $LAST_OUTPUT"
             ;;
     esac
+}
+
+assert_pattern_error() {
+    local diff_text="$1" needle="$2" file="$3"
+    run_guard "$diff_text" "$file"
+    if [[ "$LAST_STATUS" != 2 || "$LAST_OUTPUT" != *"$needle$file"* ]]; then
+        fail "expected exit 2 with '$needle$file', got $LAST_STATUS for: ${diff_text%%$'\n'*}
+$LAST_OUTPUT"
+    fi
 }
 
 public_changelog_diff='diff --git a/CHANGELOG.md b/CHANGELOG.md
@@ -426,14 +461,14 @@ rm -f "$private_patterns"
 
 invalid_patterns="$(mktemp)"
 printf '%s\n' '[' > "$invalid_patterns"
-assert_blocks_with "$test_coordinate_diff" "invalid regex" "$invalid_patterns"
+assert_pattern_error "$test_coordinate_diff" "invalid regex in " "$invalid_patterns"
 rm -f "$invalid_patterns"
 
 if [ "$(id -u)" != "0" ]; then
     unreadable_patterns="$(mktemp)"
     printf '%s\n' 'PrivatePlaceForContentGuardTest' > "$unreadable_patterns"
     chmod 000 "$unreadable_patterns"
-    assert_blocks_with "$test_coordinate_diff" "not readable" "$unreadable_patterns"
+    assert_pattern_error "$test_coordinate_diff" "not readable: " "$unreadable_patterns"
     chmod 600 "$unreadable_patterns"
     rm -f "$unreadable_patterns"
 fi

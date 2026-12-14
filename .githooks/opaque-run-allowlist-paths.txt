@@ -1,0 +1,4 @@
+# Paths read by .githooks/guard-scan where added lines may contain runs of
+# 1024 or more base64 or hex characters (lock files are always exempt).
+# One entry per line: an exact path, or a directory prefix ending in "/".
+# No globs, no absolute paths, no "..".
