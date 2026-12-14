@@ -101,7 +101,7 @@ func TestActivitySchemaTagsDurationSortsLexicographically(t *testing.T) {
 	if long["duration_h"] != "0010-00" {
 		t.Fatalf("long duration_h = %q, want 0010-00", long["duration_h"])
 	}
-	if !(short["duration_h"] < long["duration_h"]) {
+	if short["duration_h"] >= long["duration_h"] {
 		t.Fatalf("duration_h values do not sort lexicographically: %q >= %q", short["duration_h"], long["duration_h"])
 	}
 }

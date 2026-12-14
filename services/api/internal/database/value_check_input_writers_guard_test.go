@@ -337,8 +337,8 @@ func typeName(e ast.Expr) string {
 
 // pathDir returns the directory of a slash path relative to services/api.
 func pathDir(rel string) string {
-	if i := strings.LastIndexByte(rel, '/'); i >= 0 {
-		return rel[:i]
+	if before, _, ok := strings.CutLast(rel, "/"); ok {
+		return before
 	}
 	return ""
 }

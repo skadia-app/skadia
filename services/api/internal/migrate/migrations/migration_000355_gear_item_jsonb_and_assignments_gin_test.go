@@ -46,11 +46,12 @@ func TestGINIndexUsedForApplicableSportPredicatesFilter(t *testing.T) {
 	for i := range 1000 {
 		sport := sportTypes[i%len(sportTypes)]
 		var predicates string
-		if i%3 == 0 {
+		switch i % 3 {
+		case 0:
 			predicates = `[{"sport_type":"` + sport + `"}]`
-		} else if i%3 == 1 {
+		case 1:
 			predicates = `[]`
-		} else {
+		default:
 			predicates = `[{"sport_type":"running"},{"sport_type":"hiking"}]`
 		}
 		if _, err := tx.Exec(ctx, `

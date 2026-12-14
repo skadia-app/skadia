@@ -563,7 +563,7 @@ func (h *Handler) ServeTagCover(w http.ResponseWriter, r *http.Request) {
 // to skip: a non-promoted row with IsSystem=false and a reserved name still
 // belongs to the handler.
 func tagOwnsHandlerRemovalReconcile(tag *model.Tag) bool {
-	return !(tag.IsSystem && database.IsSystemModifierTagName(tag.Name))
+	return !tag.IsSystem || !database.IsSystemModifierTagName(tag.Name)
 }
 
 // isSystemNonModifierTag reports whether a tag is a system tag that is NOT

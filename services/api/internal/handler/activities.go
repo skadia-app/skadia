@@ -651,7 +651,8 @@ func (h *Handler) DeleteActivity(w http.ResponseWriter, r *http.Request) {
 	deleteCtx, deleteCancel := context.WithTimeout(context.WithoutCancel(r.Context()), 60*time.Second)
 	defer deleteCancel()
 
-	if sourcesMode == "restore" {
+	switch sourcesMode {
+	case "restore":
 		// Alle Kinder/Quellen wieder sichtbar machen.
 		if _, err := h.DB.Pool.Exec(deleteCtx,
 			`UPDATE activities SET parent_id = NULL WHERE parent_id = $1 AND user_id = $2`,
@@ -659,7 +660,7 @@ func (h *Handler) DeleteActivity(w http.ResponseWriter, r *http.Request) {
 		); err != nil {
 			slog.Warn("delete activity: restore sources failed", "error", err)
 		}
-	} else if sourcesMode == "delete" {
+	case "delete":
 		for _, cid := range childIDs {
 			h.cleanupActivityFiles(deleteCtx, userID, cid)
 			if err := h.DB.DeleteActivity(deleteCtx, userID, cid); err != nil && !errors.Is(err, database.ErrActivityNotFound) {
@@ -1542,9 +1543,10 @@ func (h *Handler) GetZoneDistribution(w http.ResponseWriter, r *http.Request) {
 	var hrZones, powerZones []model.TimeInZone
 	hasFitZones := false
 	for _, z := range zones {
-		if z.ZoneType == "hr" {
+		switch z.ZoneType {
+		case "hr":
 			hrZones = append(hrZones, z)
-		} else if z.ZoneType == "power" {
+		case "power":
 			powerZones = append(powerZones, z)
 		}
 		hasFitZones = true

@@ -368,9 +368,7 @@ func (m *scriptedModel) stream(_ context.Context, _ agent.LLMConfig, params llmw
 		if len(missing) == 0 {
 			m.next++
 			calls := make([]scriptedCall, 0, len(step))
-			for _, call := range step {
-				calls = append(calls, call)
-			}
+			calls = append(calls, step...)
 			return m.emitCalls(calls)
 		}
 		// Like a model that reads the tool directory: load everything the

@@ -824,10 +824,10 @@ func (r *UnifiedRouter) buildDenseApproach(
 		lat := srcLat + (dstLat-srcLat)*t
 		lon := srcLon + (dstLon-srcLon)*t
 		var ele *float64
-		switch {
-		case i == 0:
+		switch i {
+		case 0:
 			ele = srcEle
-		case i == n-1:
+		case n - 1:
 			ele = dstEle
 		default:
 			ele = intermediateEles[i-1]

@@ -191,7 +191,7 @@ func parseRule(r model.AutomationRule, tagNameByID map[string]string, stored boo
 	for i := range p.branches {
 		b := &p.branches[i]
 		path := fmt.Sprintf("branches[%d]", i)
-		if (i == 0 && b.Type != "if") || (i > 0 && b.Type != "else_if" && !(i == len(p.branches)-1 && b.Type == "else")) {
+		if (i == 0 && b.Type != "if") || (i > 0 && b.Type != "else_if" && (i != len(p.branches)-1 || b.Type != "else")) {
 			return p, &ValidationError{path + ".type", "invalid_branch"}
 		}
 		if b.Type == "else" {
@@ -356,7 +356,7 @@ func normalizeOperand(f FieldDefinition, c *Condition) string {
 			if f.Field == "sport_type" && validateCanonicalSportValue(value, "", c.Op) != nil {
 				return invalid
 			}
-			if len(f.Options) > 0 && f.InputType != "text" && !slices.Contains(f.Options, value) && !(f.Field == "intensity" && value == "intensiv") {
+			if len(f.Options) > 0 && f.InputType != "text" && !slices.Contains(f.Options, value) && (f.Field != "intensity" || value != "intensiv") {
 				if f.Field == "time_of_day" && slices.Contains([]string{"frueh", "morgen", "mittag", "nachmittag", "abend"}, value) {
 					return "legacy_time_of_day"
 				}
@@ -432,7 +432,7 @@ func (p parsedRule) checkActions(list *[]Action, path string, tags map[string]st
 		if !ok {
 			return &ValidationError{item + ".action", "invalid_action"}
 		}
-		if !slices.Contains(def.Triggers, p.trigger) && !(stored && p.trigger == manualTrigger && def.External) {
+		if !slices.Contains(def.Triggers, p.trigger) && (!stored || p.trigger != manualTrigger || !def.External) {
 			return &ValidationError{item + ".action", "action_trigger"}
 		}
 		var params map[string]any
@@ -450,7 +450,7 @@ func (p parsedRule) checkActions(list *[]Action, path string, tags map[string]st
 		case "set_intensity", "set_visibility":
 			key := def.Params[0]
 			value := params[key].(string)
-			if !slices.Contains(fieldIndex[key].Options, value) && !(key == "intensity" && value == "intensiv") {
+			if !slices.Contains(fieldIndex[key].Options, value) && (key != "intensity" || value != "intensiv") {
 				return &ValidationError{item + ".params." + key, "invalid_params"}
 			}
 		case "set_sport_type":

@@ -2263,7 +2263,7 @@ func guardSystemRuleActions(ctx context.Context, q Querier, userID string, sysTy
 	if update.Actions != nil && !jsonActionsEqual(*update.Actions, currentActions) {
 		return fmt.Errorf("%w: actions of system rules are fixed", ErrSystemRuleActionsImmutable)
 	}
-	if update.Branches != nil && !(jsonBranchesEmpty(update.Branches) && jsonBranchesEmpty(currentBranches)) {
+	if update.Branches != nil && (!jsonBranchesEmpty(update.Branches) || !jsonBranchesEmpty(currentBranches)) {
 		return fmt.Errorf("%w: system rules cannot have branches", ErrSystemRuleActionsImmutable)
 	}
 	return nil

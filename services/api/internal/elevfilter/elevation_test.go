@@ -30,9 +30,10 @@ func TestSmoothElevation_NoisyClimb(t *testing.T) {
 		dist[i] = float64(i) * 5.0 // 5m steps
 		alt[i] = 500.0 + float64(i)*1.0
 		// Simulate GPS noise
-		if i%3 == 0 {
+		switch i % 3 {
+		case 0:
 			alt[i] += 3.0
-		} else if i%3 == 1 {
+		case 1:
 			alt[i] -= 3.0
 		}
 	}

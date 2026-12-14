@@ -286,7 +286,7 @@ func formatBuckets(m map[string]int) string {
 		if i > 0 {
 			out.WriteString(" ")
 		}
-		out.WriteString(fmt.Sprintf("%s=%d", k, m[k]))
+		fmt.Fprintf(&out, "%s=%d", k, m[k])
 	}
 	out.WriteString("}")
 	return out.String()

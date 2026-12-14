@@ -159,7 +159,7 @@ func (e *Engine) GetUserSchedule(ctx context.Context, userID, id string) (Schedu
 // countsTowardLimit reports whether a schedule counts toward
 // UserScheduleLimit.
 func countsTowardLimit(kind string, enabled, interactive bool) bool {
-	return !interactive && kind != KindEvent && !(kind == KindOnce && !enabled)
+	return !interactive && kind != KindEvent && (kind != KindOnce || enabled)
 }
 
 // checkUserLimit refuses another counted schedule of the user when the

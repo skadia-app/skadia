@@ -308,7 +308,7 @@ func modifierPatchValue(patch ModifierPatch, key string) *bool {
 	if value.IsNil() {
 		return nil
 	}
-	out, _ := value.Interface().(*bool)
+	out, _ := reflect.TypeAssert[*bool](value)
 	return out
 }
 

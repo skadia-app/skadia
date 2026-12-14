@@ -1205,7 +1205,7 @@ func extendCandidate(rows []StreamPoint, start, initialEnd int, kind string, ws 
 			// has stopped (median drops below cable cruise band).
 			const cableCruiseMinSpd = 2.5
 			cutoff := nxt.Time.Add(-time.Duration(plateauWinS) * time.Second)
-			var refAlt float64 = math.NaN()
+			var refAlt = math.NaN()
 			refOK := false
 			for k := end; k >= start; k-- {
 				if rows[k].Time.Before(cutoff) {
@@ -2931,10 +2931,8 @@ func altSecondsAgo(rows []StreamPoint, idx int, secs float64, start int) (float6
 }
 
 func boundarySpeedDropOK(rows []StreamPoint, start, end int, cfg DetectorConfig) bool {
-	dropFound := false
-	if meanSpeedAround(rows, start, -cfg.BoundarySpeedDropWindowS, cfg) < cfg.BoundarySpeedDropMs {
-		dropFound = true
-	}
+	dropFound := meanSpeedAround(rows, start, -cfg.BoundarySpeedDropWindowS, cfg) < cfg.BoundarySpeedDropMs
+
 	if !dropFound && meanSpeedAround(rows, end, +cfg.BoundarySpeedDropWindowS, cfg) < cfg.BoundarySpeedDropMs {
 		dropFound = true
 	}

@@ -234,7 +234,7 @@ func gearDefaultPredicateKey(predicate GearDefaultPredicate) string {
 		for _, modifierKey := range GearApplicableModifierKeys {
 			value := sport.ModifierPatchValue(*predicate.Modifiers, modifierKey)
 			if value != nil {
-				key.WriteString(fmt.Sprintf("|%s=%t", modifierKey, *value))
+				fmt.Fprintf(&key, "|%s=%t", modifierKey, *value)
 			}
 		}
 	}

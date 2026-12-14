@@ -1,8 +1,6 @@
 # golangci-lint v2 configuration for the Go analysis workflow. The version
 # is pinned in .github/tools/go.mod (updated by Dependabot).
 #
-# Pull requests are checked for new findings only (--new-from-merge-base
-# in the workflow); the findings in older code are worked off separately.
 version: "2"
 
 run:
@@ -23,3 +21,18 @@ linters:
     - modernize
     - staticcheck
     - unused
+
+  settings:
+    errcheck:
+      exclude-functions:
+        # `defer tx.Rollback(ctx)` also runs after a successful Commit, where
+        # it returns pgx.ErrTxClosed; after a failure the first error is the
+        # one returned.
+        - (github.com/jackc/pgx/v5.Tx).Rollback
+
+  exclusions:
+    # Unchecked Close, Flush, os.Remove(All), print functions and Setenv.
+    # Close on a file that was written must still check its error: no
+    # linter tells reading from writing handles, so reviews have to.
+    presets:
+      - std-error-handling

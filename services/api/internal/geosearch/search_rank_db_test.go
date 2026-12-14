@@ -384,7 +384,7 @@ func TestLocalSearchRestoresTransactionSettings(t *testing.T) {
 	if err := tx.QueryRow(ctx, `SELECT reset_val FROM pg_settings WHERE name = 'statement_timeout'`).Scan(&before); err != nil {
 		t.Fatal(err)
 	}
-	if timeout != before && !(timeout == "0" && before == "0") {
+	if timeout != before && (timeout != "0" || before != "0") {
 		t.Fatalf("statement_timeout = %s after the search, want %s", timeout, before)
 	}
 }

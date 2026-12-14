@@ -318,12 +318,12 @@ func (f *tableFootnotes) formatModel(model string) string {
 }
 
 func splitTrailingParenthetical(s string) (base, note string, ok bool) {
-	idx := strings.LastIndex(s, " (")
-	if idx < 0 || !strings.HasSuffix(s, ")") {
+	before, after, ok := strings.CutLast(s, " (")
+	if !ok || !strings.HasSuffix(s, ")") {
 		return "", "", false
 	}
-	base = strings.TrimSpace(s[:idx])
-	note = strings.TrimSpace(strings.TrimSuffix(s[idx+2:], ")"))
+	base = strings.TrimSpace(before)
+	note = strings.TrimSpace(strings.TrimSuffix(after, ")"))
 	return base, note, base != "" && note != ""
 }
 

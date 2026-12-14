@@ -32,7 +32,7 @@ func TestStartupBackfillsCourseEligibilityAfterMigrationsWithoutBlockingHealthz(
 	if serverIdx < 0 {
 		t.Fatalf("startup server anchor missing")
 	}
-	if !(migrateIdx < readyGateIdx && readyGateIdx < routerIdx && routerIdx < backfillIdx && backfillIdx < serverIdx) {
+	if migrateIdx >= readyGateIdx || readyGateIdx >= routerIdx || routerIdx >= backfillIdx || backfillIdx >= serverIdx {
 		t.Fatalf("course eligibility startup order invalid: migrate=%d readyGate=%d router=%d backfill=%d server=%d", migrateIdx, readyGateIdx, routerIdx, backfillIdx, serverIdx)
 	}
 }

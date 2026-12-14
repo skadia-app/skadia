@@ -271,13 +271,13 @@ func (p *offlinePlanner) work(before *Area, after Area, refresh bool) offlineAre
 			continue
 		}
 		refs := spec.InputRefs()
-		if !(refresh && mine[c]) && published && r.Fingerprint != nil &&
+		if (!refresh || !mine[c]) && published && r.Fingerprint != nil &&
 			*r.Fingerprint == offlinemap.FingerprintOf(refs, offlinemap.SchemaMajor) {
 			continue
 		}
 		p.counted[name] = true
 		w.cells++
-		if !(refresh && mine[c]) && published && onSchemaMajor(r.Schema) && r.Build != nil &&
+		if (!refresh || !mine[c]) && published && onSchemaMajor(r.Schema) && r.Build != nil &&
 			offlinemap.ShrinkableFrom(refs, r.Inputs) {
 			w.local++
 			continue

@@ -471,8 +471,8 @@ func (s *LocalDBSearcher) SearchLocal(ctx context.Context, opts SearchOptions) (
 					out.LocalityUnresolved = true
 				}
 			}
-			switch {
-			case in.text == "":
+			switch in.text {
+			case "":
 				// Only a locality (and postcode): the locality is the result.
 				results = localityPlaces
 			default:

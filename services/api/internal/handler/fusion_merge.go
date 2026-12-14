@@ -2868,7 +2868,7 @@ func (h *Handler) RevertFusion(w http.ResponseWriter, r *http.Request) {
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to begin revert tx", r.URL.Path)
 		return
 	}
-	defer flipTx.Rollback(ctx) //nolint:errcheck — no-op if committed
+	defer flipTx.Rollback(ctx)
 
 	// pg_try_advisory_xact_lock returns immediately: true = lock acquired, false = contention.
 	// On contention we return 409 immediately instead of blocking the connection indefinitely.

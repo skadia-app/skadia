@@ -205,8 +205,7 @@ func upsertHWDevice(ctx context.Context, q rowQuerier, d model.DeviceUpsert) (st
 		// Note: COALESCE in index requires passing the expression — use DO NOTHING to avoid re-insert races.
 		// For the DO UPDATE case we handle duplicates as DO NOTHING + re-read by product_name.
 		// Simpler: plain INSERT, ignore duplicate, re-read on conflict.
-		var insertErr error
-		insertErr = q.QueryRow(ctx,
+		var insertErr error = q.QueryRow(ctx,
 			`INSERT INTO devices (
 				user_id, type, manufacturer, manufacturer_id, product_name, product_id,
 				serial_number, ant_device_number, device_types, source_type,

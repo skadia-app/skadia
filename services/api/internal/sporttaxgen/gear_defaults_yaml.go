@@ -9,7 +9,7 @@ type gearDefaultsPredicateYAML struct {
 }
 
 func (p gearDefaultsPredicateYAML) ToSportPredicateEntry() SportPredicateEntry {
-	return SportPredicateEntry{SportType: p.SportType, SubType: p.SubType}
+	return SportPredicateEntry(p)
 }
 
 // gearDefaultsPredicateEntryYAML is the YAML wire shape for one gear-type

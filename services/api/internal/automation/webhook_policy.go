@@ -156,11 +156,11 @@ func (p *WebhookEndpointPolicy) addEntry(entry string) error {
 		}
 		portPart = rest[1:]
 	} else {
-		idx := strings.LastIndex(entry, ":")
-		if idx < 0 {
+		before, after, ok := strings.CutLast(entry, ":")
+		if !ok {
 			return errors.New("explicit port required (use host:port)")
 		}
-		hostPart, portPart = entry[:idx], entry[idx+1:]
+		hostPart, portPart = before, after
 		if strings.Contains(hostPart, ":") {
 			return errors.New("IPv6 addresses must be enclosed in brackets: [ipv6]:port")
 		}

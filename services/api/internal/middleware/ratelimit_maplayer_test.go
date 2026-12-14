@@ -38,11 +38,12 @@ func TestRateLimitMapLayerWrite_BurstThenThrottle(t *testing.T) {
 	for range total {
 		rr := httptest.NewRecorder()
 		handler.ServeHTTP(rr, requestWithUser(uid))
-		if rr.Code == http.StatusOK {
+		switch rr.Code {
+		case http.StatusOK:
 			passed++
-		} else if rr.Code == http.StatusTooManyRequests {
+		case http.StatusTooManyRequests:
 			throttled++
-		} else {
+		default:
 			t.Errorf("unexpected status %d", rr.Code)
 		}
 	}

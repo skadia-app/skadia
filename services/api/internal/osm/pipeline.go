@@ -223,7 +223,7 @@ func (p *Pipeline) RunEnrichmentAndSplittingErr(ctx context.Context, regionFilte
 	// replaces SQL-based polygon joins (forest, landuse, water, protected, urbanization, river, noise).
 
 	if err := RunSpatialEnrichmentOpts(ctx, p.Pool, regionFilter,
-		SpatialEnrichmentOptions{NoGlobalFallback: opts.NoGlobalFallback, Extent: opts.Extent}, func(current, total int64) {
+		SpatialEnrichmentOptions(opts), func(current, total int64) {
 			if current == 0 && total > 0 {
 				reporter.SetTotal(total)
 			}

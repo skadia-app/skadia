@@ -50,8 +50,8 @@ func decodeSport(raw []byte) (parsedSportData, error) {
 	}
 
 	var (
-		sport    typedef.Sport    = typedef.SportInvalid
-		subSport typedef.SubSport = typedef.SubSportInvalid
+		sport    = typedef.SportInvalid
+		subSport = typedef.SubSportInvalid
 
 		zonesTarget *mesgdef.ZonesTarget
 
