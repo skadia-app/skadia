@@ -51,8 +51,9 @@ fi
 
 # ----------------------------------------------------------------------------
 # Command table. Derived from `gh --help` and `gh <command> <subcommand>
-# --help` of gh 2.45.0; review it when the client changes.
+# --help` of the client version below; review it when the client changes.
 # ----------------------------------------------------------------------------
+GH_TABLE_VERSION="2.45.0"
 
 # Top-level commands the gate knows. Any other (user-defined aliases,
 # extensions) is refused while the gate applies.
@@ -791,7 +792,7 @@ fi
 case "$CLASS" in
     none) refuse "'$TOP' needs a subcommand" "name the subcommand" ;;
     unknown) refuse "'$CMD' is not a subcommand the gate knows" \
-        "use a subcommand listed by 'gh $TOP --help' of gh 2.45.0" ;;
+        "use a subcommand listed by 'gh $TOP --help' of gh $GH_TABLE_VERSION" ;;
 esac
 [ "$CLASS" = options ] || refuse "'$CMD' is not supported" "check the command by hand"
 
