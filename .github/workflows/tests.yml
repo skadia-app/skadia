@@ -88,8 +88,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # handler and database are the two longest packages; the others
-        # are split in two halves by their position in `go list`.
+        # Package selection: scripts/go-test-shard.sh.
         shard: [handler, database, rest-1, rest-2]
     services:
       postgres:
@@ -154,27 +153,10 @@ jobs:
           SHARD: ${{ matrix.shard }}
         run: |
           ./scripts/test_db.sh run -- bash -euo pipefail <<'EOF'
+          list="$(scripts/go-test-shard.sh "$SHARD")"
+          mapfile -t pkgs <<<"$list"
           cd services/api
-          internal="$(go list -m)/internal"
-          list="$(go list ./...)"
-          mapfile -t all < <(grep -v '/internal/migrate/migrations$' <<<"$list")
-          pkgs=()
-          rest=0
-          for pkg in "${all[@]}"; do
-            case "$pkg" in
-              "$internal/handler") group=handler ;;
-              "$internal/database") group=database ;;
-              *) group="rest-$((rest % 2 + 1))"; rest=$((rest + 1)) ;;
-            esac
-            if [ "$group" = "$SHARD" ]; then
-              pkgs+=("$pkg")
-            fi
-          done
-          if [ "${#pkgs[@]}" -eq 0 ]; then
-            echo "::error::No Go packages selected for shard $SHARD"
-            exit 1
-          fi
-          echo "Shard $SHARD: ${#pkgs[@]} of ${#all[@]} packages"
+          echo "Shard $SHARD: ${#pkgs[@]} packages"
           # Pre-compile the shard's test binaries in parallel before running packages serially.
           go test -run '^$' "${pkgs[@]}"
           go test -p 1 -count=1 "${pkgs[@]}"

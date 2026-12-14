@@ -1,0 +1,86 @@
+name: Guard suites
+
+# Runs the two large test suites of the hook kit (scan engine, hooks and
+# client gate; installer and launcher) when the kit, its installer or the
+# suites change. The guard workflow runs only the small suites.
+
+on:
+  pull_request:
+    paths:
+      - .githooks/**
+      - scripts/guard_internal/**
+      - scripts/dev/install-guard.sh
+      - scripts/dev/gh-launcher.sh
+      - .github/workflows/guard-suites.yml
+  push:
+    branches: [main]
+    paths:
+      - .githooks/**
+      - scripts/guard_internal/**
+      - scripts/dev/install-guard.sh
+      - scripts/dev/gh-launcher.sh
+      - .github/workflows/guard-suites.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: guard-suites-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  LC_ALL: C.UTF-8
+
+jobs:
+  suites:
+    name: Guard suites (${{ matrix.suite }})
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [kit, setup]
+    steps:
+      - name: Check out repository
+        # actions/checkout v7.0.1 - pinned by SHA against tag-move attacks.
+        # Full history: the kit suite compares with the kit of origin/main.
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Install gitleaks CLI
+        # Same pinned release and checksum as the gitleaks job of
+        # pre-commit-guard.yml; bump all copies together.
+        env:
+          GITLEAKS_VERSION: v8.30.1
+          # SHA-256 of the linux_x64 release archive from official checksums.txt.
+          # Bump together with GITLEAKS_VERSION.
+          GITLEAKS_TARBALL_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+        run: |
+          set -euo pipefail
+          NUM="${GITLEAKS_VERSION#v}"
+          TMPDIR="$(mktemp -d)"
+          trap 'rm -rf "$TMPDIR"' EXIT
+          ARCHIVE="${TMPDIR}/gitleaks-release"
+          curl -sSfL -o "$ARCHIVE" \
+              "https://github.com/gitleaks/gitleaks/releases/download/${GITLEAKS_VERSION}/gitleaks_${NUM}_linux_x64.tar.gz"
+          echo "${GITLEAKS_TARBALL_SHA256}  ${ARCHIVE}" | sha256sum -c -
+          tar -xzf "$ARCHIVE" -C "$TMPDIR"
+          # Outside /usr/local/bin: the set-up suite runs some checks with a
+          # PATH of only the system directories, where gitleaks must be
+          # missing.
+          BIN="${RUNNER_TEMP}/gitleaks-bin"
+          mkdir -p "$BIN"
+          install -m 0755 "${TMPDIR}/gitleaks" "$BIN/gitleaks"
+          echo "$BIN" >> "$GITHUB_PATH"
+          "$BIN/gitleaks" version
+
+      - name: Run the suite
+        env:
+          SUITE: ${{ matrix.suite }}
+        run: |
+          case "$SUITE" in
+            kit) scripts/guard_internal/test.sh ;;
+            setup) scripts/guard_internal/setup_test.sh ;;
+          esac

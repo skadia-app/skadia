@@ -636,7 +636,7 @@ func (r *UnifiedRouter) snapToNode(lat, lon float64, cfg *CostConfig) (uint64, f
 		globalID := MakeGlobalNodeID(tileID, nid)
 		return r.nodeHasUsableEdge(globalID, cfg)
 	})
-	if filteredDist >= 65535 {
+	if filteredDist == math.MaxUint16 {
 		return 0, 0, false
 	}
 

@@ -1,0 +1,26 @@
+name: Report a failed scheduled run
+description: >-
+  Opens an issue for a failed scheduled run of the calling workflow, or
+  comments on the open one with the same title. The calling job needs
+  the permission issues: write.
+runs:
+  using: composite
+  steps:
+    - name: Open or update the issue
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        WORKFLOW: ${{ github.workflow }}
+        RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      run: |
+        set -euo pipefail
+        title="Scheduled run failed: $WORKFLOW"
+        number="$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --label ci \
+          --search "\"$title\" in:title" --json number,title \
+          | jq -r --arg t "$title" 'map(select(.title == $t)) | first | .number // empty')"
+        if [ -n "$number" ]; then
+          gh issue comment "$number" --repo "$GITHUB_REPOSITORY" --body "Failed again: $RUN_URL"
+        else
+          gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --label ci \
+            --body "The scheduled run of the workflow failed: $RUN_URL"
+        fi

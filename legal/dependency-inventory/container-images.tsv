@@ -4,9 +4,9 @@ docker-compose.yml	86	compose-image	dxflrs/garage:v2.6.0@sha256:4b5a318fc9fe2fbe
 docker-compose.yml	110	compose-image	nats:2.15-alpine
 docker-compose.yml	127	compose-image	natsio/nats-box:0.20.2@sha256:5162fca0f56ebe6f78e612e1ded143ce978e088393476033020e6251358dba6f
 docker-compose.yml	315	compose-image	ghcr.io/abrensch/brouter:v1.7.8@sha256:3c6c8a616f054f9237c900760add5fec6b88fc17108348fb2733a1dd62444165
-docker-compose.yml	336	compose-image	ghcr.io/maplibre/martin:2.0.0-legacycpu@sha256:08226a6ee0468326b87cc36ae61587085280d86f537741ff9fa85469459610dc
+docker-compose.yml	336	compose-image	ghcr.io/maplibre/martin:2.1.0-legacycpu@sha256:aa7a0a175aa17e82ddac2c194b85bda3fb03fcff60973c9b8a14611b84ea6fa0
 docker-compose.yml	369	compose-image	ghcr.io/abrensch/brouter:v1.7.8@sha256:3c6c8a616f054f9237c900760add5fec6b88fc17108348fb2733a1dd62444165
-docker-compose.yml	390	compose-image	ollama/ollama:0.40.19@sha256:7e8c7ba387b11b09dcce1eff1118b1ab433564ed263434a7730c209f2ee346f4
+docker-compose.yml	390	compose-image	ollama/ollama:0.40.21@sha256:8079c3b9ed3c128e1eb2f5f59157f5ad895b7050eb8a9fcd4c06f496b282c3fd
 docker-compose.yml	472	compose-image	traefik:v3.8.2@sha256:72627d0bb6cf903d5bf83bc5c7ed623172b1d1abc3dd750cc00fb8f6890fe531
 frontend/Dockerfile	1	dockerfile-base	scratch
 frontend/Dockerfile	3	dockerfile-base	node:26-alpine@sha256:0b8e30cad39525bc7475b098af04fae90f37a981945a51bc129288087ec9129f

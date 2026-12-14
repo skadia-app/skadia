@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"context"
 	"encoding/json"
 	"strings"
 	"testing"
@@ -116,7 +117,7 @@ func TestPrepareSavePlannedRouteRejectsTamperedPreviewMetadata(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, err := prepareSavePlannedRoute(nil, nil, userID, raw); err == nil || !strings.Contains(err.Error(), "route metadata does not match preview") {
+	if _, err := prepareSavePlannedRoute(context.Background(), nil, userID, raw); err == nil || !strings.Contains(err.Error(), "route metadata does not match preview") {
 		t.Fatalf("prepareSavePlannedRoute err = %v, want route metadata mismatch", err)
 	}
 }

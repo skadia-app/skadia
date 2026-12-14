@@ -513,15 +513,8 @@ func TestSwapComponentRetiresOldAndAssignsNewAtomically(t *testing.T) {
 		"swap_date": "2026-04-15",
 	}
 	b, _ := json.Marshal(body)
-	req := httptest.NewRequest(http.MethodPost, fmt.Sprintf("/api/gear/%s/components/swap", gearID), bytes.NewReader(b))
-	req.Header.Set("Content-Type", "application/json")
-	req = req.WithContext(context.WithValue(req.Context(), middleware.UserIDKey, userID))
-
-	// Inject gear id via chi URLParam simulation.
-	rr := httptest.NewRecorder()
-	// We call SwapComponent directly so we need to set the URL param via chi context.
-	// Use a router wrapper to inject path params.
-	rr = callSwapComponent(t, h, userID, gearID, b)
+	// callSwapComponent builds the request and injects the gear id as chi URL param.
+	rr := callSwapComponent(t, h, userID, gearID, b)
 
 	if rr.Code != http.StatusCreated {
 		t.Fatalf("expected 201, got %d: %s", rr.Code, rr.Body.String())

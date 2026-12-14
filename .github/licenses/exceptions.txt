@@ -1,0 +1,55 @@
+# Packages exempt from the licence checks, each with its reason.
+# Format: <package URL> <reason>. A package URL without @version covers
+# every version. With @version, the scheduled full licence check
+# (scripts/check-licenses.py) accepts only that version, so an update is
+# looked at again there; the dependency review on pull requests compares
+# names only and accepts every version of a listed package.
+# Attribution duties of these licences: THIRD_PARTY_NOTICES.md.
+#
+# Not listed here and not checked from the dependency data: GitHub
+# Actions (they run only in CI and are not part of the product) and
+# Python packages (the dependency data lists only the direct requirements,
+# without version and licence; the scheduled check reads the licences of
+# every package installed in the built ML image instead).
+
+# Go modules of the Go project: BSD-3-Clause plus the Go patent grant,
+# which the dependency data lists as a separate licence reference.
+pkg:golang/golang.org/x/crypto BSD-3-Clause and the Go patent grant
+pkg:golang/golang.org/x/exp/typeparams BSD-3-Clause and the Go patent grant
+pkg:golang/golang.org/x/image BSD-3-Clause and the Go patent grant
+pkg:golang/golang.org/x/mod BSD-3-Clause and the Go patent grant
+pkg:golang/golang.org/x/net BSD-3-Clause and the Go patent grant
+pkg:golang/golang.org/x/oauth2 BSD-3-Clause and the Go patent grant
+pkg:golang/golang.org/x/sync BSD-3-Clause and the Go patent grant
+pkg:golang/golang.org/x/sys BSD-3-Clause and the Go patent grant
+pkg:golang/golang.org/x/telemetry BSD-3-Clause and the Go patent grant
+pkg:golang/golang.org/x/text BSD-3-Clause and the Go patent grant
+pkg:golang/golang.org/x/time BSD-3-Clause and the Go patent grant
+pkg:golang/golang.org/x/tools BSD-3-Clause and the Go patent grant
+pkg:golang/golang.org/x/vuln BSD-3-Clause and the Go patent grant
+
+# Code under MIT, time zone data under ODbL-1.0 (attribution and
+# share-alike for the database).
+pkg:golang/github.com/ringsaturn/tzf-dist@v0.0.2026-c-fix1 MIT code, ODbL-1.0 time zone data
+
+# No licence in the dependency data; the module's LICENSE file is MIT.
+pkg:golang/github.com/lestrrat-go/option/v3@v3.0.0-alpha1 LICENSE file: MIT
+
+# Public domain and Unlicense.
+pkg:npm/robust-predicates@3.0.3 public domain and Unlicense
+
+# BSD-3-Clause text that deviates from the standard wording (names the
+# project in the third clause); also contains BSD-3-Clause code of an
+# earlier map library version.
+pkg:npm/kt-maplibre-gl@4.3.4 BSD-3-Clause with a project name in the third clause
+
+# BSD-3-Clause; the licence file adds CC-BY-3.0 for the gopher artwork,
+# which these modules do not contain. Used only by CI tools.
+pkg:golang/github.com/alfatraining/structtag BSD-3-Clause (CC-BY-3.0 only for artwork that is not included)
+pkg:golang/github.com/fatih/structtag BSD-3-Clause (CC-BY-3.0 only for artwork that is not included)
+
+# Python packages of the ML image (checked by the scheduled licence check).
+# Apache-2.0 for the module's own code; the CNRI-Python part is code derived
+# from the re module of CPython under CNRI's Python 1.6 licence, which is
+# part of the allowed Python-2.0 licence stack.
+pkg:pypi/regex Apache-2.0 and CNRI-Python (code derived from CPython)

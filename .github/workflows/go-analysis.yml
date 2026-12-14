@@ -1,0 +1,211 @@
+name: Go analysis
+
+# Static analysis of the Go service with pinned tools: golangci-lint
+# (errcheck, govet, ineffassign, modernize, staticcheck, unused; see
+# services/api/.golangci.yml) on the changes of a pull request, govulncheck
+# (known vulnerabilities reachable from the code) and a check that go.mod
+# and go.sum match the code. The nightly run catches vulnerabilities that
+# are published without any change in the repository.
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "23 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: go-analysis-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  lint:
+    name: Go analysis / golangci-lint
+    # Reports only findings in lines a pull request adds or changes; older
+    # code has findings that are worked off separately. On main there is
+    # nothing new to compare, so the job runs on pull requests only.
+    if: ${{ github.event_name == 'pull_request' }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    steps:
+      - name: Check out repository
+        # actions/checkout v7.0.1 - pinned by SHA against tag-move attacks.
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          # The merge base with the target branch decides what is new.
+          fetch-depth: 0
+
+      - name: Set up Go
+        # actions/setup-go v7.1.0 - pinned by SHA. Cache: see tests.yml go-checks.
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version-file: services/api/go.mod
+          cache: false
+
+      - name: Restore Go caches
+        # actions/cache v6.1.0 - pinned by SHA. Saved by tests.yml go-checks on main.
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: go-${{ runner.os }}-${{ hashFiles('services/api/go.mod', 'services/api/go.sum') }}-${{ github.sha }}
+          restore-keys: |
+            go-${{ runner.os }}-${{ hashFiles('services/api/go.mod', 'services/api/go.sum') }}-
+            go-${{ runner.os }}-
+
+
+      - name: Run golangci-lint on the changes
+        # Version from .github/tools/go.mod (updated by Dependabot).
+        working-directory: services/api
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          go tool -modfile="$GITHUB_WORKSPACE/.github/tools/go.mod" golangci-lint run \
+            --new-from-merge-base="origin/$BASE_REF" ./...
+
+  govulncheck:
+    name: Go analysis / govulncheck
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    steps:
+      - name: Check out repository
+        # actions/checkout v7.0.1 - pinned by SHA against tag-move attacks.
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        # actions/setup-go v7.1.0 - pinned by SHA. The Go version of the
+        # service, for loading its packages. Cache: see tests.yml go-checks.
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version-file: services/api/go.mod
+          cache: false
+
+      - name: Restore Go caches
+        # actions/cache v6.1.0 - pinned by SHA. Saved by tests.yml go-checks on main.
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: go-${{ runner.os }}-${{ hashFiles('services/api/go.mod', 'services/api/go.sum') }}-${{ github.sha }}
+          restore-keys: |
+            go-${{ runner.os }}-${{ hashFiles('services/api/go.mod', 'services/api/go.sum') }}-
+            go-${{ runner.os }}-
+
+
+      - name: Run govulncheck
+        # Version from .github/tools/go.mod (updated by Dependabot). Run
+        # through `go tool`: a govulncheck binary started directly next to
+        # Go 1.27 stops on the standard library ("requires go1.27 or
+        # later"). The standard library is checked in the version shown.
+        working-directory: services/api
+        run: |
+          go version
+          go tool -modfile="$GITHUB_WORKSPACE/.github/tools/go.mod" govulncheck ./...
+
+  modules:
+    name: Go analysis / go.mod and go.sum
+    if: ${{ github.event_name != 'schedule' }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    steps:
+      - name: Check out repository
+        # actions/checkout v7.0.1 - pinned by SHA against tag-move attacks.
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        # actions/setup-go v7.1.0 - pinned by SHA. Cache: see tests.yml go-checks.
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version-file: services/api/go.mod
+          cache: false
+
+      - name: Restore Go caches
+        # actions/cache v6.1.0 - pinned by SHA. Saved by tests.yml go-checks on main.
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: go-${{ runner.os }}-${{ hashFiles('services/api/go.mod', 'services/api/go.sum') }}-${{ github.sha }}
+          restore-keys: |
+            go-${{ runner.os }}-${{ hashFiles('services/api/go.mod', 'services/api/go.sum') }}-
+            go-${{ runner.os }}-
+
+      - name: Check that go.mod and go.sum match the code
+        # -diff prints the change go mod tidy would make and fails if there
+        # is one; verify checks the downloaded modules against go.sum.
+        run: |
+          status=0
+          for dir in services/api .github/tools; do
+            echo "== $dir"
+            (cd "$dir" && go mod tidy -diff && go mod verify) || status=1
+          done
+          exit "$status"
+
+  build-tags:
+    name: Go analysis / build tags
+    if: ${{ github.event_name != 'schedule' }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    steps:
+      - name: Check out repository
+        # actions/checkout v7.0.1 - pinned by SHA against tag-move attacks.
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        # actions/setup-go v7.1.0 - pinned by SHA. Cache: see tests.yml go-checks.
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version-file: services/api/go.mod
+          cache: false
+
+      - name: Restore Go caches
+        # actions/cache v6.1.0 - pinned by SHA. Saved by tests.yml go-checks on main.
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: go-${{ runner.os }}-${{ hashFiles('services/api/go.mod', 'services/api/go.sum') }}-${{ github.sha }}
+          restore-keys: |
+            go-${{ runner.os }}-${{ hashFiles('services/api/go.mod', 'services/api/go.sum') }}-
+            go-${{ runner.os }}-
+
+      - name: Run go vet with all build tags
+        # The test workflow builds and vets without tags, so files behind
+        # them (integration tests and others) are checked here. Keep the
+        # list in step with run.build-tags in services/api/.golangci.yml.
+        working-directory: services/api
+        run: go vet -tags=integration,poc,largeinput,gate ./...
+
+  report:
+    name: Report a failed scheduled run
+    needs: [lint, govulncheck, modules, build-tags]
+    if: ${{ failure() && github.event_name == 'schedule' }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - name: Check out repository
+        # actions/checkout v7.0.1 - pinned by SHA against tag-move attacks.
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - name: Report the failure
+        uses: ./.github/actions/report-scheduled-failure

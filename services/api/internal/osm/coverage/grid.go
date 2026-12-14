@@ -24,8 +24,24 @@ const (
 )
 
 // gridPool recycles Data slices to reduce GC pressure (700 tiles = 26 GB allocs).
+// It stores *[]uint8 so that Put does not box the slice header into an interface.
 var gridPool = sync.Pool{
-	New: func() any { return []uint8(nil) },
+	New: func() any { return new([]uint8) },
+}
+
+// getGridData returns a zeroed slice of length size, reusing pooled capacity.
+func getGridData(size int) []uint8 {
+	data := *gridPool.Get().(*[]uint8)
+	if cap(data) >= size {
+		data = data[:size]
+		clear(data)
+		return data
+	}
+	return make([]uint8, size)
+}
+
+func putGridData(data []uint8) {
+	gridPool.Put(&data)
 }
 
 type CoverageGrid struct {
@@ -47,14 +63,7 @@ func NewGrid(bbox orb.Bound, resolutionM float64) *CoverageGrid {
 	cols := max(1, int(math.Ceil(lonSpanM/resolutionM)))
 	size := rows * cols
 
-	// Try to reuse a pooled slice
-	data := gridPool.Get().([]uint8)
-	if cap(data) >= size {
-		data = data[:size]
-		clear(data)
-	} else {
-		data = make([]uint8, size)
-	}
+	data := getGridData(size)
 
 	return &CoverageGrid{
 		Bound: bbox, Rows: rows, Cols: cols, ResM: resolutionM,
@@ -67,7 +76,7 @@ func NewGrid(bbox orb.Bound, resolutionM float64) *CoverageGrid {
 // Release returns the Data slice to the pool. Call when the grid is no longer needed.
 func (g *CoverageGrid) Release() {
 	if g.Data != nil {
-		gridPool.Put(g.Data)
+		putGridData(g.Data)
 		g.Data = nil
 	}
 }

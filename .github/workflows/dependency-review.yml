@@ -1,0 +1,72 @@
+name: Dependency review
+
+# Checks the dependencies a pull request adds or changes: known
+# vulnerabilities of moderate severity or higher, and licences against
+# .github/licenses/allowed.txt with the exceptions of
+# .github/licenses/exceptions.txt. A dependency without a licence in the
+# dependency data fails too, except GitHub Actions (CI only) and Python
+# packages (checked from the built ML image by the licence workflow).
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dependency-review-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  review:
+    name: Dependency review
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    steps:
+      - name: Check out repository
+        # actions/checkout v7.0.1 - pinned by SHA against tag-move attacks.
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - name: Read the licence lists
+        id: lists
+        run: |
+          set -euo pipefail
+          allowed="$(grep -Ev '^[[:space:]]*(#|$)' .github/licenses/allowed.txt | paste -sd, -)"
+          exceptions="$(grep -Ev '^[[:space:]]*(#|$)' .github/licenses/exceptions.txt | awk '{print $1}' | paste -sd, -)"
+          {
+            echo "allowed=$allowed"
+            echo "exceptions=$exceptions"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Review dependency changes
+        id: review
+        # actions/dependency-review-action v5.0.1 - pinned by SHA.
+        uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec
+        with:
+          fail-on-severity: moderate
+          allow-licenses: ${{ steps.lists.outputs.allowed }}
+          allow-dependencies-licenses: ${{ steps.lists.outputs.exceptions }}
+
+      - name: Fail on added dependencies without a licence
+        # The review step only lists these; an unknown licence must be
+        # looked at like a licence outside the allow list.
+        if: ${{ !cancelled() && steps.review.outcome != 'skipped' }}
+        env:
+          INVALID: ${{ steps.review.outputs.invalid-license-changes }}
+        run: |
+          set -euo pipefail
+          json="${INVALID:-}"
+          [ -n "$json" ] || json='{}'
+          missing="$(jq -r '(.unlicensed // [])[]
+            | select(.change_type == "added")
+            | select(.ecosystem != "actions" and .ecosystem != "pip")
+            | .package_url' <<<"$json")"
+          if [ -n "$missing" ]; then
+            while IFS= read -r purl; do
+              echo "::error::No licence in the dependency data: $purl. Check its licence and add an exception with the reason to .github/licenses/exceptions.txt."
+            done <<<"$missing"
+            exit 1
+          fi
+          echo "Every added dependency has a licence."

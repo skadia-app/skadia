@@ -88,12 +88,25 @@ NODE
 python3 <<'PY' > "$OUT/go-api-modules.tsv"
 from pathlib import Path
 import json
+import shutil
 import subprocess
+import tempfile
 
 root = Path.cwd()
 api_dir = root / "services/api"
 
-subprocess.run(["go", "mod", "download"], cwd=api_dir, check=True)
+# "all": without it only the modules needed for the build are fetched, and
+# the others would have no directory to read their notice files, so the
+# result would depend on the local module cache. The download runs on a
+# copy of go.mod, because it adds checksums to the go.sum next to it.
+with tempfile.TemporaryDirectory() as tmp:
+    for name in ("go.mod", "go.sum"):
+        shutil.copy(api_dir / name, Path(tmp) / name)
+    subprocess.run(
+        ["go", "mod", "download", "-modfile", str(Path(tmp) / "go.mod"), "all"],
+        cwd=api_dir,
+        check=True,
+    )
 raw_json = subprocess.check_output(
     ["go", "list", "-mod=readonly", "-m", "-json", "all"],
     cwd=api_dir,
@@ -288,6 +301,10 @@ rows = [
     ("Protomaps basemap assets", "Self-hosted offline basemap glyphs (Noto Sans) and v4 sprites", "frontend/basemap-assets.manifest.json; frontend/scripts/fetch-basemap-assets.mjs; THIRD_PARTY_NOTICES.md", "Fetched and checksum-verified at build time; glyphs are SIL OFL 1.1 (OFL.txt shipped alongside glyphs), sprites are MIT-licensed (derived from tangrams/icons)."),
     ("Copernicus GLO-30 DEM", "Elevation data for DEM import and BRouter/HGT conversion", "scripts/dem-download-glo30.sh; scripts/dem-download-all-regions.sh", "Downloaded runtime data is not committed; source is Copernicus GLO-30 via AWS Open Data mirror."),
     ("Nominatim / Photon", "Optional external geocoding fallback", "services/api/internal/migrate/migrations/000300_reverse_geocode_cache_and_fallback_settings.up.sql", "Only used when configured; operators must comply with provider terms and rate limits."),
+    ("Model amazon/chronos-t5-small", "Time series forecasting in the ML service", "services/ml/models/tsfm.py", "Model weights under Apache-2.0 (model card); downloaded at runtime, not committed."),
+    ("Model google/siglip2-so400m-patch14-384", "Image embeddings in the ML service", "services/ml/models/clip.py", "Model weights under Apache-2.0 (model card); downloaded at runtime, not committed."),
+    ("Model ibm-granite/granite-timeseries-tspulse-r1", "Time series anomaly scores in the ML service", "services/ml/models/tsfm.py", "Model weights under Apache-2.0 (model card); downloaded at runtime, not committed."),
+    ("Model ibm-granite/granite-timeseries-ttm-r2", "Time series forecasting in the ML service", "services/ml/models/tsfm.py", "Model weights under Apache-2.0 (model card); downloaded at runtime, not committed."),
     ("OpenFreeMap", "Hosted vector basemap styles (dark), tiles, sprites, and fonts", "services/api/internal/migrate/migrations/000390_map_layers_openfreemap_dark.up.sql; services/api/internal/middleware/security.go", "Keyless external style and tile service; preserves OpenFreeMap, OpenMapTiles, and OpenStreetMap attribution."),
 ]
 for row in rows:

@@ -193,14 +193,14 @@ func TestTiledGraphReader_EdgeTags2_CrossTile(t *testing.T) {
 	reader := NewTiledGraphReader(dir, 100_000_000)
 
 	// Tile 1, edge 0 → must return tile1's Tags2 value.
-	handle1 := uint64(tileID1)<<32 | 0
+	handle1 := uint64(tileID1) << 32
 	got1 := reader.EdgeTags2(handle1)
 	if got1 != 0xAAAA000000000001 {
 		t.Errorf("tile1 edge0 Tags2: expected 0xAAAA000000000001, got 0x%X", got1)
 	}
 
 	// Tile 2, edge 0 → must return tile2's Tags2 value (different tile).
-	handle2 := uint64(tileID2)<<32 | 0
+	handle2 := uint64(tileID2) << 32
 	got2 := reader.EdgeTags2(handle2)
 	if got2 != 0xBBBB000000000002 {
 		t.Errorf("tile2 edge0 Tags2: expected 0xBBBB000000000002, got 0x%X", got2)
@@ -268,14 +268,14 @@ func TestTiledGraphReader_EdgeTags1_CrossTile(t *testing.T) {
 	reader := NewTiledGraphReader(dir, 100_000_000)
 
 	// Tile 1, edge 0 → must return tile1's Tags1 value.
-	handle1 := uint64(tileID1)<<32 | 0
+	handle1 := uint64(tileID1) << 32
 	got1 := reader.EdgeTags1(handle1)
 	if got1 != 0xAAAA000000000001 {
 		t.Errorf("tile1 edge0 Tags1: expected 0xAAAA000000000001, got 0x%X", got1)
 	}
 
 	// Tile 2, edge 0 → must return tile2's Tags1 value (different tile).
-	handle2 := uint64(tileID2)<<32 | 0
+	handle2 := uint64(tileID2) << 32
 	got2 := reader.EdgeTags1(handle2)
 	if got2 != 0xBBBB000000000002 {
 		t.Errorf("tile2 edge0 Tags1: expected 0xBBBB000000000002, got 0x%X", got2)
@@ -341,14 +341,14 @@ func TestTiledGraphReader_EdgeDistanceCm_CrossTile(t *testing.T) {
 	reader := NewTiledGraphReader(dir, 100_000_000)
 
 	// Tile 1, edge 0 → must return tile1's EdgeDist value.
-	handle1 := uint64(tileID1)<<32 | 0
+	handle1 := uint64(tileID1) << 32
 	got1 := reader.EdgeDistanceCm(handle1)
 	if got1 != 12345 {
 		t.Errorf("tile1 edge0 EdgeDistanceCm: expected 12345, got %d", got1)
 	}
 
 	// Tile 2, edge 0 → must return tile2's EdgeDist value (different tile).
-	handle2 := uint64(tileID2)<<32 | 0
+	handle2 := uint64(tileID2) << 32
 	got2 := reader.EdgeDistanceCm(handle2)
 	if got2 != 67890 {
 		t.Errorf("tile2 edge0 EdgeDistanceCm: expected 67890, got %d", got2)
@@ -369,7 +369,7 @@ func TestTiledGraphReader_EdgeDistanceCm_MissingTile(t *testing.T) {
 
 	// Any handle to a missing tile must return 0 without panic.
 	missingTileID := graph.TileIDFromCoord(55.0, 25.0)
-	handle := uint64(missingTileID)<<32 | 0
+	handle := uint64(missingTileID) << 32
 	got := reader.EdgeDistanceCm(handle)
 	if got != 0 {
 		t.Errorf("missing tile: expected 0, got %d", got)

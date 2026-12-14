@@ -10,8 +10,14 @@ current dependency manifests into [`legal/dependency-inventory/`](legal/dependen
 Regenerate the inventories after dependency changes:
 
 ```sh
-SKADIA_FETCH_PYPI=1 scripts/legal/generate-third-party-inventory.sh
+scripts/legal/generate-third-party-inventory.sh
 ```
+
+A scheduled check regenerates them and reports when the committed files are
+out of date. `SKADIA_FETCH_PYPI=1` adds licence data from PyPI to the Python
+list for a local look; the committed list is generated without it. The
+licences of all installed Python packages are checked from the built ML
+image instead.
 
 ## Dependency Inventories
 
@@ -94,6 +100,8 @@ Important limitations:
   license; review this dependency before changing Skadia's distribution model.
 - Scientific Python wheels can bundle native libraries with their own notices;
   preserve wheel-provided license files in binary distributions.
+- The ML service downloads model weights at runtime; they are not part of the
+  repository. Their sources and licences are listed in `data-sources.tsv`.
 
 ## Runtime Images
 
