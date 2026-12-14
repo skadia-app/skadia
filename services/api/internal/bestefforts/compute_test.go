@@ -450,14 +450,16 @@ func TestComputePowerBestEffort_SuspiciousFlag(t *testing.T) {
 	}
 
 	medianPower := medianPowerFromStream(pts) // median of equal halves 200+800 → 500W
-	stuckRegions := findStuckPowerRegions(pts, medianPower, 120.0, 2.0)
+	if regions := findStuckPowerRegions(pts, medianPower, 120.0, 2.0); len(regions) != 0 {
+		t.Fatalf("default threshold multiplier 2.0: expected no stuck region, got %v", regions)
+	}
 	// 800 > 2 × 500 = 1000? No, 800 < 1000. Let us use a lower median.
 	// Recalculate manually: 300 pts at 200W, 300 pts at 800W → sorted list:
 	//   positions 0-299 → 200, positions 300-599 → 800.
 	//   n=600, mid=300, even: (vals[299]+vals[300])/2 = (200+800)/2 = 500.
 	// threshold = 2 × 500 = 1000, but 800 < 1000 → no stuck region with default params.
 	// Use threshold multiplier = 1.5 for this test to force detection.
-	stuckRegions = findStuckPowerRegions(pts, medianPower, 120.0, 1.5)
+	stuckRegions := findStuckPowerRegions(pts, medianPower, 120.0, 1.5)
 	// 800 > 1.5 × 500 = 750 → yes, stuck region detected.
 
 	cat := Category{Key: "5min_power", Type: TypeValueHigher, DurationS: 300}
@@ -493,13 +495,16 @@ func TestComputePowerBestEffort_NotSuspicious(t *testing.T) {
 
 	// Force a stuck region over [300,599] at 800W > 2×400=800? Exactly at boundary.
 	// Use median = 350W so threshold = 700W < 800W → detected.
-	stuckRegions := findStuckPowerRegions(pts, 350.0, 120.0, 2.0)
+	detected := findStuckPowerRegions(pts, 350.0, 120.0, 2.0)
+	if len(detected) != 1 || detected[0] != (StuckRegion{StartIdx: 300, EndIdx: 599}) {
+		t.Fatalf("expected the 800W run [300,599] as the only stuck region, got %v", detected)
+	}
 
 	// Best window for 5min at 400W (indices 0-299) vs 800W (indices 300-599).
 	// 800 > 400, so best window is actually in the stuck region.
 	// For NotSuspicious test, use a range that places the best effort before the stuck.
 	// Override: build a stream where 400W segment is first and there's no stuck there.
-	stuckRegions = []StuckRegion{{StartIdx: 400, EndIdx: 599}}
+	stuckRegions := []StuckRegion{{StartIdx: 400, EndIdx: 599}}
 
 	cat := Category{Key: "1min_power", Type: TypeValueHigher, DurationS: 60}
 	result := ComputePowerBestEffort(pts, cat, stuckRegions)

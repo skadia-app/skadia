@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/paulmach/orb"
+	"github.com/paulmach/orb/encoding/ewkb"
 )
 
 func TestMarshalEWKB(t *testing.T) {
@@ -17,13 +18,15 @@ func TestMarshalEWKB(t *testing.T) {
 		if len(data) == 0 {
 			t.Fatal("MarshalEWKB() returned empty bytes")
 		}
-		// Unmarshal back to verify round-trip
-		got, err := UnmarshalWKB(data[4:]) // EWKB has 4-byte SRID prefix
-		_ = got
-		// EWKB includes SRID prefix not handled by plain WKB — just verify bytes are non-empty
-		// and can be parsed without error by ewkb-aware code
-		if len(data) < 21 { // min WKB point = 21 bytes; EWKB adds 4 bytes for SRID
-			t.Errorf("EWKB data too short: %d bytes", len(data))
+		got, srid, err := ewkb.Unmarshal(data)
+		if err != nil {
+			t.Fatalf("ewkb.Unmarshal() error = %v", err)
+		}
+		if srid != 4326 {
+			t.Errorf("ewkb.Unmarshal() srid = %d, want 4326", srid)
+		}
+		if got != orb.Geometry(p) {
+			t.Errorf("round-trip got %v, want %v", got, p)
 		}
 	})
 

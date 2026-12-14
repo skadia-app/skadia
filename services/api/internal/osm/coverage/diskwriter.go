@@ -36,13 +36,7 @@ func CropGridToCore(g *CoverageGrid, core orb.Bound) *CoverageGrid {
 	}
 
 	size := dstRows * dstCols
-	data := gridPool.Get().([]uint8)
-	if cap(data) >= size {
-		data = data[:size]
-		clear(data)
-	} else {
-		data = make([]uint8, size)
-	}
+	data := getGridData(size)
 
 	// Copy row-by-row from expanded grid
 	for r := range dstRows {

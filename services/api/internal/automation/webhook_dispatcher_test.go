@@ -97,8 +97,11 @@ func TestWebhookDispatcher_PerUserLimit(t *testing.T) {
 	defer close(b.release)
 	d, _ := newTestDispatcher(t, 4, 16, 2, b.send)
 
-	if !d.Enqueue("user-a", "r", "a", nil) || !d.Enqueue("user-a", "r", "a", nil) {
-		t.Fatal("first two jobs of user A must be accepted")
+	if !d.Enqueue("user-a", "r", "a", nil) {
+		t.Fatal("first job of user A must be accepted")
+	}
+	if !d.Enqueue("user-a", "r", "a", nil) {
+		t.Fatal("second job of user A must be accepted")
 	}
 	if d.Enqueue("user-a", "r", "a", nil) {
 		t.Fatal("third concurrent job of user A must be dropped")

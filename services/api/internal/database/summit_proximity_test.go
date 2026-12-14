@@ -1,6 +1,7 @@
 package database
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"math"
@@ -26,7 +27,7 @@ func TestExpandDegForRadius(t *testing.T) {
 // invalid / missing inputs without requiring a database connection.
 func TestFindSummitsAlongGeom_EmptyGuards(t *testing.T) {
 	// radiusM = 0 → nil, nil regardless of geomWKB content.
-	result, err := FindSummitsAlongGeom(nil, nil, []byte{0x01}, 0)
+	result, err := FindSummitsAlongGeom(context.Background(), nil, []byte{0x01}, 0)
 	if err != nil {
 		t.Errorf("radiusM=0: unexpected error: %v", err)
 	}
@@ -35,7 +36,7 @@ func TestFindSummitsAlongGeom_EmptyGuards(t *testing.T) {
 	}
 
 	// negative radius → nil, nil.
-	result, err = FindSummitsAlongGeom(nil, nil, []byte{0x01}, -5)
+	result, err = FindSummitsAlongGeom(context.Background(), nil, []byte{0x01}, -5)
 	if err != nil {
 		t.Errorf("radiusM<0: unexpected error: %v", err)
 	}
@@ -44,7 +45,7 @@ func TestFindSummitsAlongGeom_EmptyGuards(t *testing.T) {
 	}
 
 	// empty geomWKB with valid radius → nil, nil.
-	result, err = FindSummitsAlongGeom(nil, nil, []byte{}, 80)
+	result, err = FindSummitsAlongGeom(context.Background(), nil, []byte{}, 80)
 	if err != nil {
 		t.Errorf("empty WKB: unexpected error: %v", err)
 	}
@@ -53,7 +54,7 @@ func TestFindSummitsAlongGeom_EmptyGuards(t *testing.T) {
 	}
 
 	// nil geomWKB with valid radius → nil, nil.
-	result, err = FindSummitsAlongGeom(nil, nil, nil, 80)
+	result, err = FindSummitsAlongGeom(context.Background(), nil, nil, 80)
 	if err != nil {
 		t.Errorf("nil WKB: unexpected error: %v", err)
 	}
@@ -65,7 +66,7 @@ func TestFindSummitsAlongGeom_EmptyGuards(t *testing.T) {
 // TestFindSummitsAlongActivityTrack_ZeroRadius verifies early-return for
 // radiusM ≤ 0 without a DB connection.
 func TestFindSummitsAlongActivityTrack_ZeroRadius(t *testing.T) {
-	result, err := FindSummitsAlongActivityTrack(nil, nil, "any-uuid", 0)
+	result, err := FindSummitsAlongActivityTrack(context.Background(), nil, "any-uuid", 0)
 	if err != nil {
 		t.Errorf("radiusM=0: unexpected error: %v", err)
 	}
@@ -73,7 +74,7 @@ func TestFindSummitsAlongActivityTrack_ZeroRadius(t *testing.T) {
 		t.Errorf("radiusM=0: expected nil result, got %v", result)
 	}
 
-	result, err = FindSummitsAlongActivityTrack(nil, nil, "any-uuid", -1)
+	result, err = FindSummitsAlongActivityTrack(context.Background(), nil, "any-uuid", -1)
 	if err != nil {
 		t.Errorf("radiusM<0: unexpected error: %v", err)
 	}
