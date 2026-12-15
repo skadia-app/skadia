@@ -289,17 +289,27 @@ func normalizeOperand(f FieldDefinition, c *Condition) string {
 		c.Value, _ = parseSportTraitConditionValues(c.Value, "")
 		return ""
 	}
+	validNumber := func(n float64) bool {
+		switch c.Field {
+		case "local_start_hour":
+			return n >= 0 && n <= 23 && math.Trunc(n) == n
+		case "moving_ratio":
+			return n >= 0 && n <= 100
+		default:
+			return true
+		}
+	}
 	switch shape {
 	case "tupleList":
 		if ValidateSportTupleCondition(*c, "") != nil {
 			return invalid
 		}
 	case "number":
-		if _, ok := toFloatOK(c.Value); !ok {
+		if n, ok := toFloatOK(c.Value); !ok || !validNumber(n) {
 			return invalid
 		}
 	case "range":
-		if _, _, ok := parseBetweenRange(c.Value); !ok {
+		if lo, hi, ok := parseBetweenRange(c.Value); !ok || !validNumber(lo) || !validNumber(hi) {
 			return invalid
 		}
 	case "bool":

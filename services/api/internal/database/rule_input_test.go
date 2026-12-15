@@ -84,3 +84,37 @@ func assertRuleInputFields(t *testing.T, got, want map[string]any) {
 		}
 	}
 }
+
+func TestRuleInputDerivedMetrics(t *testing.T) {
+	db, user := activitiesParentTestDB(t)
+	ctx := t.Context()
+	for _, tc := range []struct {
+		manual                          bool
+		format                          string
+		distance, gain                  float64
+		moving, elapsed, hr, watts      int
+		wantFormat, wantGain, wantRatio any
+	}{
+		{false, "GPX", 100, 8, 30, 40, 100, 80, "gpx", 80.0, 75.0},
+		{true, "fit", 99, 8, 60, 30, 0, 0, "manual", nil, 100.0},
+		{false, "Custom", 2000, 0, 0, 30, 0, 1, "custom", 0.0, 0.0},
+		{false, "", 0, 0, 0, 0, 90, 0, nil, nil, nil},
+	} {
+		var id string
+		if err := db.Pool.QueryRow(ctx, `
+			INSERT INTO activities(user_id, sport_type, started_at, is_manual_entry, original_file_format,
+				distance_m, elevation_gain_m, moving_time_s, elapsed_time_s, max_heart_rate, normalized_power_w)
+			VALUES ($1,'cycling',now(),$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id`,
+			user, tc.manual, tc.format, tc.distance, tc.gain, tc.moving, tc.elapsed, tc.hr, tc.watts).Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		m, err := db.GetOwnedRuleInput(ctx, user, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		assertRuleInputFields(t, m, map[string]any{
+			"file_format": tc.wantFormat, "elevation_gain_per_km": tc.wantGain, "moving_ratio": tc.wantRatio,
+			"has_heart_rate": tc.hr > 0, "has_power": tc.watts > 0,
+		})
+	}
+}

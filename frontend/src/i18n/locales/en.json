@@ -2888,17 +2888,18 @@
       "mtb": "MTB",
       "ebike": "E-Bike",
       "multisport": "Multisport",
-      "training": "Training metrics"
+      "training": "Training metrics",
+      "recording": "Recording"
     },
     "optionLabels": {
       "sources": {
         "manual": "Manual"
       },
       "seasons": {
-        "spring": "Spring (Mar-May)",
-        "summer": "Summer (Jun-Aug)",
-        "autumn": "Autumn (Sep-Nov)",
-        "winter": "Winter (Dec-Feb)"
+        "spring": "Spring",
+        "summer": "Summer",
+        "autumn": "Autumn",
+        "winter": "Winter"
       },
       "weekdays": {
         "0": "Sun",
@@ -3420,7 +3421,18 @@
         "is_virtual": "Virtual",
         "is_commute": "Commute",
         "exclude_from_heatmap": "Exclude from Heatmap",
-        "exclude_from_stats": "Exclude from statistics"
+        "exclude_from_stats": "Exclude from statistics",
+        "local_start_hour": "Local start hour (0–23)",
+        "is_weekend": "Starts on a weekend",
+        "is_group_primary": "Current primary recording in group",
+        "is_group_secondary": "Current secondary recording in group",
+        "is_fused": "Result of merging recordings",
+        "file_format": "File format",
+        "has_heart_rate": "Heart rate recorded",
+        "has_power": "Power recorded",
+        "elevation_gain_per_km": "Elevation gain per distance",
+        "moving_ratio": "Share of time in motion",
+        "effective_min_temp_c": "Minimum temperature from weather or sensor"
       },
       "unknownSchedule": "schedule not found",
       "unknownTag": "tag not found"
@@ -9968,7 +9980,7 @@
       },
       "frost": {
         "label": "Frost",
-        "description": "Activity in freezing conditions."
+        "description": "The minimum temperature is 0 °C or lower. If weather data is missing, the device reading is used."
       },
       "weather_cloudy": {
         "label": "cloudy",
@@ -9996,7 +10008,7 @@
       },
       "nacht": {
         "label": "Night",
-        "description": "Activity at night."
+        "description": "Part of the activity falls in darkness (sun elevation ≤ −6°), calculated for the start date and location."
       },
       "lift": {
         "label": "Lift",
@@ -10064,11 +10076,11 @@
       },
       "frost": {
         "label": "Frost",
-        "description": "Automatically set when the minimum temperature is at or below 0 °C."
+        "description": "The minimum temperature is 0 °C or lower. If weather data is missing, the device reading is used."
       },
       "nacht": {
         "label": "Night",
-        "description": "Automatically set when the activity mostly happens at night."
+        "description": "Part of the activity falls in darkness (sun elevation ≤ −6°), calculated for the start date and location."
       },
       "lift_detected": {
         "label": "Lift",

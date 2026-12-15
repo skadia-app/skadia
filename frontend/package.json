@@ -9,6 +9,7 @@
     "predev": "npm run assets:basemap",
     "prebuild": "npm run assets:basemap",
     "assets:basemap": "node scripts/fetch-basemap-assets.mjs",
+    "typecheck": "tsc -b",
     "build": "tsc -b && vite build",
     "preview": "vite preview",
     "test": "vitest run",

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -345,6 +346,14 @@ func scanActivityRuleMap(row pgx.Row) (activityRuleInput, error) {
 	} else {
 		m["weekday"], m["month"], m["local_start_hour"], m["is_weekend"] = nil, nil, nil, nil
 	}
+	m["moving_ratio"] = nil
+	if movingTimeS != nil && elapsedTimeS != nil && *elapsedTimeS > 0 {
+		m["moving_ratio"] = min(100.0, max(0.0, float64(*movingTimeS)/float64(*elapsedTimeS)*100))
+	}
+	m["elevation_gain_per_km"] = nil
+	if distanceM != nil && *distanceM >= 100 && elevGainM != nil {
+		m["elevation_gain_per_km"] = *elevGainM / (*distanceM / 1000)
+	}
 	m["distance_m"] = ruleValue(distanceM)
 	m["avg_speed_ms"] = ruleValue(avgSpeedMS)
 	m["max_speed_ms"] = ruleValue(maxSpeedMS)
@@ -353,6 +362,9 @@ func scanActivityRuleMap(row pgx.Row) (activityRuleInput, error) {
 	m["elevation_loss_m"] = ruleValue(elevLossM)
 	m["max_elevation_m"] = ruleValue(maxElevM)
 	m["min_elevation_m"] = ruleValue(minElevM)
+	positive := func(n *float64) bool { return n != nil && *n > 0 }
+	m["has_heart_rate"] = positive(avgHR) || positive(maxHR)
+	m["has_power"] = positive(avgPowerW) || positive(maxPowerW) || positive(normPowerW)
 	m["avg_heart_rate"] = ruleValue(avgHR)
 	m["max_heart_rate"] = ruleValue(maxHR)
 	m["min_heart_rate"] = ruleValue(minHR)
@@ -380,6 +392,12 @@ func scanActivityRuleMap(row pgx.Row) (activityRuleInput, error) {
 	m["recording_device_manufacturer"] = ruleValue(manufacturer)
 	m["timezone"] = ruleValue(timezone)
 	m["original_file_format"] = ruleValue(fileFormat)
+	m["file_format"] = nil
+	if isManualEntry {
+		m["file_format"] = "manual"
+	} else if fileFormat != nil && *fileFormat != "" {
+		m["file_format"] = strings.ToLower(*fileFormat)
+	}
 	m["updated_at"] = updatedAt.Time
 	m["is_manual_entry"] = isManualEntry
 	m["sport_type_is_manual"] = manualSport

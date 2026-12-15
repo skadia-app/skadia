@@ -243,12 +243,19 @@ function isFiniteRuleNumber(v: unknown): boolean {
 }
 
 function hasValidNumericConditionValue(condition: RuleCondition): boolean {
+  function valid(value: unknown) {
+    if (!isFiniteRuleNumber(value)) return false
+    const n = Number(value)
+    if (condition.field === 'local_start_hour') return Number.isInteger(n) && n >= 0 && n <= 23
+    if (condition.field === 'moving_ratio') return n >= 0 && n <= 100
+    return true
+  }
   if (condition.op === 'between') {
     if (typeof condition.value !== 'string') return false
     const parts = condition.value.split(',')
-    return parts.length === 2 && parts.every(isFiniteRuleNumber) && Number(parts[0]) <= Number(parts[1])
+    return parts.length === 2 && parts.every(valid) && Number(parts[0]) <= Number(parts[1])
   }
-  return isFiniteRuleNumber(condition.value)
+  return valid(condition.value)
 }
 
 function validateConditionGroupsForSubmit(

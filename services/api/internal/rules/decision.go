@@ -112,8 +112,30 @@ func unavailableSources(data map[string]any) (map[string]bool, bool) {
 	return blocked, true
 }
 
+// A blocked weather source can still contain stale readings. Use the device
+// instead, but never turn an unavailable minimum into a known NULL.
+func effectiveMinimum(data map[string]any, weatherBlocked bool) (any, bool) {
+	weather, weatherLoaded := data["weather_temp_min_c"]
+	sensor, sensorLoaded := data["min_temperature_c"]
+	if !weatherBlocked && weather != nil {
+		return weather, true
+	}
+	if sensor != nil {
+		return sensor, true
+	}
+	return nil, !weatherBlocked && weatherLoaded && sensorLoaded
+}
+
 func conditionAvailable(c Condition, data map[string]any, blocked map[string]bool, trigger string) bool {
 	f := fieldIndex[c.Field]
+	if c.Field == "effective_min_temp_c" {
+		raw, loaded := effectiveMinimum(data, blocked["weather"])
+		if raw == nil {
+			return loaded
+		}
+		_, ok := toFloatOK(raw)
+		return ok
+	}
 	if blocked[f.Source] || (blocked["totals"] && dependsOnTotals(f.Field)) {
 		return false
 	}
@@ -233,6 +255,13 @@ func evalCondition(c Condition, activity map[string]any) bool {
 		return matchList(c, activity[f.Inputs[0]])
 	}
 	value, ok := activity[f.Inputs[0]]
+	if c.Field == "effective_min_temp_c" {
+		blocked, valid := unavailableSources(activity)
+		if !valid || blocked["base"] {
+			return false
+		}
+		value, ok = effectiveMinimum(activity, blocked["weather"])
+	}
 	if !ok {
 		return false
 	}

@@ -11,6 +11,7 @@ import {
 import type { ConditionField } from './catalog'
 type RuleUnit = ConditionField['unit']
 export const METERS_PER_MILE = 1609.344
+const GAIN_PER_DISTANCE_FACTOR = 5.28
 export function roundRuleNumber(value: number): number {
   return Number(value.toFixed(3))
 }
@@ -51,6 +52,8 @@ export function displayNumberValue(
   if (!Number.isFinite(numeric)) return ''
   if (fieldDef.unit === 'distance') return roundRuleNumber(distanceToDisplayValue(numeric, unitOptions.units))
   if (fieldDef.unit === 'length') return roundRuleNumber(elevationToDisplayValue(numeric, unitOptions.units))
+  if (fieldDef.unit === 'length_per_distance')
+    return unitOptions.units === 'imperial' ? roundRuleNumber(numeric * GAIN_PER_DISTANCE_FACTOR) : numeric
   if (fieldDef.unit === 'speed') return speedToDisplayValue(numeric, unitOptions.units)
   if (fieldDef.unit === 'pace') return paceToDisplayValue(numeric, unitOptions.units)
   if (fieldDef.unit === 'temperature') return temperatureToDisplayValue(numeric, unitOptions.units)
@@ -67,6 +70,8 @@ export function storedNumberValue(
   if (!Number.isFinite(numeric)) return ''
   if (fieldDef.unit === 'distance') return roundRuleNumber(distanceFromDisplayValue(numeric, unitOptions.units))
   if (fieldDef.unit === 'length') return roundRuleNumber(elevationFromDisplayValue(numeric, unitOptions.units))
+  if (fieldDef.unit === 'length_per_distance')
+    return unitOptions.units === 'imperial' ? roundRuleNumber(numeric / GAIN_PER_DISTANCE_FACTOR) : numeric
   if (fieldDef.unit === 'speed') return speedFromDisplayValue(numeric, unitOptions.units)
   if (fieldDef.unit === 'pace') return paceFromDisplayValue(numeric, unitOptions.units)
   if (fieldDef.unit === 'temperature') return temperatureFromDisplayValue(numeric, unitOptions.units)
@@ -91,6 +96,8 @@ export function unitLabel(unit: RuleUnit | undefined, unitOptions: UnitFormatOpt
       return distanceInputUnit(unitOptions.units)
     case 'length':
       return elevationInputUnit(unitOptions.units)
+    case 'length_per_distance':
+      return unitOptions.units === 'imperial' ? 'ft/mi' : 'm/km'
     case 'speed':
       return unitOptions.units === 'imperial' ? 'mph' : 'km/h'
     case 'pace':
