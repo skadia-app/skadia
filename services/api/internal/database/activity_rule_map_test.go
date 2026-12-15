@@ -139,6 +139,7 @@ func TestGetActivityAsMapPreservesValidZeroSessionMetrics(t *testing.T) {
 		AvgCoreTemperatureCValid:     true,
 		ThresholdPowerW:              0,
 		ThresholdPowerWValid:         true,
+		EndCnsPct:                    new(int16(0)),
 	})
 	if err != nil {
 		t.Fatalf("InsertActivity: %v", err)
@@ -157,6 +158,7 @@ func TestGetActivityAsMapPreservesValidZeroSessionMetrics(t *testing.T) {
 	assertMapInt(t, m, "session_rmssd_ms", 0)
 	assertMapFloat64(t, m, "avg_core_temperature_c", 0)
 	assertMapInt(t, m, "threshold_power_w", 0)
+	assertMapInt(t, m, "end_cns_pct", 0)
 
 	got, err := db.GetActivity(ctx, act.ID)
 	if err != nil {
@@ -493,7 +495,7 @@ func TestRuleProjectionDistinguishesMissingGearAndEmptySensors(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, key := range []string{"gear_id", "recording_device_id", "tss", "computed_tss"} {
+	for _, key := range []string{"gear_id", "recording_device_id", "tss", "computed_tss", "end_cns_pct"} {
 		if value, ok := m[key]; !ok || value != nil {
 			t.Errorf("%s must be a known NULL, got %v present=%v", key, value, ok)
 		}
