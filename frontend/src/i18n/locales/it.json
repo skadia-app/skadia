@@ -3441,7 +3441,8 @@
         "exclude_from_heatmap": "Escludi dalla Heatmap",
         "exclude_from_stats": "Escludi dalle statistiche"
       },
-      "unknownSchedule": "pianificazione non trovata"
+      "unknownSchedule": "pianificazione non trovata",
+      "unknownTag": "tag non trovato"
     },
     "warnings": {
       "gear_reference_invalid": "Un'attrezzatura di questa regola è stata saltata perché non è più disponibile. Controlla l'azione.",

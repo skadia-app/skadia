@@ -26,18 +26,20 @@ import (
 
 // ImportResult summarises a completed import run.
 type ImportResult struct {
-	UserID              string
-	PhasesCompleted     int
-	EntitiesImported    int
-	EntitiesSkipped     int
-	EntitiesFailed      int
-	FilesImported       int
-	BytesImported       int64
-	Errors              []ImportError
-	Warnings            []string
-	Duration            time.Duration
-	importedFileIDs     []string
-	legacyIntervalTagID string
+	UserID           string
+	PhasesCompleted  int
+	EntitiesImported int
+	EntitiesSkipped  int
+	EntitiesFailed   int
+	FilesImported    int
+	BytesImported    int64
+	Errors           []ImportError
+	Warnings         []string
+	Duration         time.Duration
+	importedFileIDs  []string
+	// Only committed activity IDs from archives predating UUID tag conditions.
+	legacyTagActivityIDs []string
+	legacyIntervalTagID  string
 	// clearedRefs counts imported rows per table and column whose optional
 	// reference was cleared because the target row was not imported.
 	clearedRefs  map[clearedRefKey]int
@@ -49,13 +51,15 @@ type ImportResult struct {
 // Exact case-sensitive names are resolved first; case-insensitive lookup is
 // allowed only when no two distinct backup tag names share the same folded key.
 // Live local tag names are resolved from DB by target tag UUID in later phases;
-// fallbackNameByID is used only when no DB transaction is supplied (unit tests).
+// targetNamesByID records which target IDs belong to imported tags. Its names
+// are only used as a fallback without a DB transaction.
 type restoredTagIndex struct {
-	byExactName      map[string]string
-	byLowerName      map[string]string
-	lowerExactOwner  map[string]string
-	ambiguousLower   map[string]bool
-	fallbackNameByID map[string]string
+	legacyConditionNames bool
+	byExactName          map[string]string
+	byLowerName          map[string]string
+	lowerExactOwner      map[string]string
+	ambiguousLower       map[string]bool
+	targetNamesByID      map[string]string
 }
 
 type restoredTagRecord struct {
@@ -66,11 +70,11 @@ type restoredTagRecord struct {
 
 func newRestoredTagIndex() *restoredTagIndex {
 	return &restoredTagIndex{
-		byExactName:      make(map[string]string),
-		byLowerName:      make(map[string]string),
-		lowerExactOwner:  make(map[string]string),
-		ambiguousLower:   make(map[string]bool),
-		fallbackNameByID: make(map[string]string),
+		byExactName:     make(map[string]string),
+		byLowerName:     make(map[string]string),
+		lowerExactOwner: make(map[string]string),
+		ambiguousLower:  make(map[string]bool),
+		targetNamesByID: make(map[string]string),
 	}
 }
 
@@ -85,7 +89,7 @@ func (idx *restoredTagIndex) record(backupName, targetID, targetName string) {
 	normID := normalizeIDKey(targetID)
 	idx.byExactName[backupName] = normID
 	if targetName != "" {
-		idx.fallbackNameByID[normID] = targetName
+		idx.targetNamesByID[normID] = targetName
 	}
 	lowerKey := strings.ToLower(strings.TrimSpace(backupName))
 	if lowerKey == "" {
@@ -132,6 +136,19 @@ func (idx *restoredTagIndex) resolveTargetTagID(name string) (string, bool) {
 	return id, ok
 }
 
+// isAmbiguousLower reports whether two or more distinct backup tag names shared
+// the same case-folded key during Phase 2 restoration.
+func (idx *restoredTagIndex) isAmbiguousLower(name string) bool {
+	if idx == nil {
+		return false
+	}
+	lowerKey := strings.ToLower(strings.TrimSpace(name))
+	if lowerKey == "" {
+		return false
+	}
+	return idx.ambiguousLower[lowerKey]
+}
+
 func (r *ImportResult) recordRestoredTag(backupName, targetID, targetName string) {
 	if r == nil || backupName == "" || targetID == "" {
 		return
@@ -157,7 +174,7 @@ func resolveLiveTagNamesTx(
 		if idx != nil {
 			for _, id := range tagIDs {
 				norm := normalizeIDKey(id)
-				if name, ok := idx.fallbackNameByID[norm]; ok && name != "" {
+				if name, ok := idx.targetNamesByID[norm]; ok && name != "" {
 					out[norm] = name
 				}
 			}
@@ -381,6 +398,13 @@ func (e *Engine) importTable(
 		result.gear.present = true
 	}
 
+	if spec.Name == "automation_rules" && exportMigration <= legacyTagMembershipsMaxMigration {
+		if result.restoredTags == nil {
+			result.restoredTags = newRestoredTagIndex()
+		}
+		result.restoredTags.legacyConditionNames = true
+	}
+
 	// 2b. Set up streaming JSON decoder.
 	dec := json.NewDecoder(rc)
 
@@ -510,11 +534,17 @@ func (e *Engine) importTable(
 			}
 		}
 		if spec.Name == "automation_rules" {
-			if err := mapRuleConditionIDs(rawRow, func(_ string, old string) string {
-				if mapped, ok := idMap.GetIfExists(old); ok {
-					return mapped
+			if err := mapRuleConditionIDs(rawRow, func(kind, old string) string {
+				mapped, ok := idMap.GetIfExists(old)
+				if !ok {
+					return old
 				}
-				return old
+				// The shared map also contains account and activity IDs. Those
+				// must not replace a tag label or an unresolved tag reference.
+				if kind == "tag" && (result.restoredTags == nil || result.restoredTags.targetNamesByID[normalizeIDKey(mapped)] == "") {
+					return old
+				}
+				return mapped
 			}); err != nil {
 				return fmt.Errorf("remap rule conditions: %w", err)
 			}

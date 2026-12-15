@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
 	"github.com/skadia-app/skadia/services/api/internal/automation"
@@ -32,13 +33,22 @@ func isRecoverableRuleRestoreErr(err error) bool {
 		errors.Is(err, rules.ErrWebhookLimitExceeded)
 }
 
-// rewriteRuleTagConditionNames rewrites name-based has_tag/tags condition
-// values in conditions, condition_groups, and branches to the authoritative
-// current local tag names resolved via each restored backup tag's mapped UUID.
-// Exact case-sensitive backup names are resolved first; case-insensitive
-// fallback is permitted only when unambiguous. Condition values remain
-// name-based.
-func rewriteRuleTagConditionNames(
+// resolveLegacyTagConditionNames rewrites legacy name-based has_tag/tags
+// condition values in conditions, condition_groups, and branches into target
+// tag lowercase UUIDs before rule validation runs.
+//
+// Resolution order for each string operand:
+//  1. Keep remapped IDs. Only legacy archives can use a UUID-shaped label
+//     when the value does not identify a tag owned by the destination.
+//  2. restoredTags exact-case-first lookup (then unambiguous case-insensitive
+//     fallback); if the folded name is ambiguous among backup tags, do not fall
+//     back to target DB case-insensitive lookup.
+//  3. Target DB fallback for pre-existing local tags not listed in the backup:
+//     exact case-sensitive match first, then single-match case-insensitive lookup.
+//
+// Ambiguous or unresolvable names are left unchanged so ValidateRestoredRule
+// downgrades user rules to inactive for repair.
+func resolveLegacyTagConditionNames(
 	ctx context.Context,
 	tx pgx.Tx,
 	userID string,
@@ -46,40 +56,89 @@ func rewriteRuleTagConditionNames(
 	restoredTags *restoredTagIndex,
 	put func(key string, value any),
 ) error {
-	if restoredTags == nil || restoredTags.isEmpty() {
-		return nil
-	}
-
-	liveNameCache := make(map[string]string)
-	lookupLiveName := func(targetID string) (string, error) {
-		if name, ok := liveNameCache[targetID]; ok {
-			return name, nil
-		}
-		names, err := resolveLiveTagNamesTx(ctx, tx, userID, []string{targetID}, restoredTags)
-		if err != nil {
-			return "", err
-		}
-		name := names[targetID]
-		liveNameCache[targetID] = name
-		return name, nil
-	}
-
+	dbCache := make(map[string]string)
 	resolveName := func(raw string) (string, bool, error) {
-		if strings.TrimSpace(raw) == "" {
+		trimmed := strings.TrimSpace(raw)
+		if trimmed == "" {
 			return raw, false, nil
 		}
-		targetID, ok := restoredTags.resolveTargetTagID(raw)
-		if !ok {
+		if id, err := uuid.Parse(trimmed); err == nil {
+			// A missing modern ID must never bind to an unrelated tag by name.
+			owned := false
+			legacy := restoredTags != nil && restoredTags.legacyConditionNames
+			if legacy && tx != nil {
+				if err := tx.QueryRow(ctx,
+					`SELECT EXISTS (SELECT 1 FROM tags WHERE user_id = $1 AND id = $2)`,
+					userID, id,
+				).Scan(&owned); err != nil {
+					return "", false, fmt.Errorf("check restored tag identity: %w", err)
+				}
+			}
+			if !legacy || owned {
+				lower := strings.ToLower(trimmed)
+				return lower, lower != raw, nil
+			}
+		}
+		if targetID, ok := restoredTags.resolveTargetTagID(raw); ok && strings.TrimSpace(targetID) != "" {
+			resolved := strings.ToLower(strings.TrimSpace(targetID))
+			return resolved, resolved != raw, nil
+		}
+		if restoredTags != nil && restoredTags.isAmbiguousLower(trimmed) {
 			return raw, false, nil
 		}
-		liveName, err := lookupLiveName(targetID)
+		if cached, ok := dbCache[trimmed]; ok {
+			if cached == "" {
+				return raw, false, nil
+			}
+			return cached, cached != raw, nil
+		}
+		if tx == nil || strings.TrimSpace(userID) == "" {
+			dbCache[trimmed] = ""
+			return raw, false, nil
+		}
+
+		// Target DB exact-case match first (unique per user_id + name).
+		var exactID string
+		err := tx.QueryRow(ctx,
+			`SELECT lower(id::text) FROM tags WHERE user_id = $1 AND name = $2 LIMIT 1`,
+			userID, trimmed,
+		).Scan(&exactID)
+		if err == nil && exactID != "" {
+			dbCache[trimmed] = exactID
+			return exactID, exactID != raw, nil
+		}
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return "", false, fmt.Errorf("resolve legacy tag condition exact %q: %w", trimmed, err)
+		}
+
+		// Unambiguous target DB case-insensitive fallback.
+		rows, err := tx.Query(ctx,
+			`SELECT lower(id::text) FROM tags WHERE user_id = $1 AND lower(name) = lower($2) LIMIT 2`,
+			userID, trimmed,
+		)
 		if err != nil {
-			return "", false, err
+			return "", false, fmt.Errorf("resolve legacy tag condition %q: %w", trimmed, err)
 		}
-		if liveName == "" {
-			return raw, false, nil
+		var matches []string
+		for rows.Next() {
+			var id string
+			if scanErr := rows.Scan(&id); scanErr != nil {
+				rows.Close()
+				return "", false, fmt.Errorf("scan legacy tag condition %q: %w", trimmed, scanErr)
+			}
+			matches = append(matches, id)
 		}
-		return liveName, liveName != raw, nil
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return "", false, fmt.Errorf("iterate legacy tag condition %q: %w", trimmed, err)
+		}
+		rows.Close()
+		if len(matches) == 1 {
+			dbCache[trimmed] = matches[0]
+			return matches[0], matches[0] != raw, nil
+		}
+		dbCache[trimmed] = ""
+		return raw, false, nil
 	}
 
 	var walk func(val any) (bool, error)
@@ -210,7 +269,7 @@ func prepareImportedRule(
 		}
 		put(key, walkAndRemap(v, ids))
 	}
-	if err := rewriteRuleTagConditionNames(ctx, tx, userID, row, restoredTags, put); err != nil {
+	if err := resolveLegacyTagConditionNames(ctx, tx, userID, row, restoredTags, put); err != nil {
 		return cols, failed, err
 	}
 	// Use only the typed importable fields. A sparse backup can legitimately
@@ -460,8 +519,8 @@ func jsonSemanticEqual(a, b json.RawMessage) bool {
 
 // prepareRecommendedRuleReplacement constructs a fresh model.AutomationRule
 // exclusively from the backup row (never inheriting columns such as branches
-// from the local seeded rule), remaps embedded UUIDs, rewrites tag condition
-// names to authoritative local names, and validates it under the import tx.
+// from the local seeded rule), remaps embedded UUIDs, resolves legacy tag-name
+// conditions to target tag UUIDs, and validates it under the import tx.
 func prepareRecommendedRuleReplacement(
 	ctx context.Context,
 	tx pgx.Tx,
@@ -487,7 +546,7 @@ func prepareRecommendedRuleReplacement(
 		}
 		put(key, walkAndRemap(v, ids))
 	}
-	if err := rewriteRuleTagConditionNames(ctx, tx, userID, row, restoredTags, put); err != nil {
+	if err := resolveLegacyTagConditionNames(ctx, tx, userID, row, restoredTags, put); err != nil {
 		return nil, failed, err
 	}
 

@@ -3441,7 +3441,8 @@
         "exclude_from_heatmap": "Exclude from Heatmap",
         "exclude_from_stats": "Exclude from statistics"
       },
-      "unknownSchedule": "schedule not found"
+      "unknownSchedule": "schedule not found",
+      "unknownTag": "tag not found"
     },
     "warnings": {
       "gear_reference_invalid": "A piece of gear in this rule was skipped because it is no longer available. Check the action.",

@@ -51,12 +51,17 @@ func ValidateRuleTargets(ctx context.Context, q Querier, userID string, r model.
 				query += " AND NOT is_retired AND status<>'retired'"
 			}
 			query += ")"
-		case "import_tag":
-			var weather bool
-			if err := q.QueryRow(ctx, "SELECT EXISTS(SELECT FROM tags WHERE name=$1 AND user_id=$2 AND is_system AND (category='weather' OR COALESCE(system_code, '') LIKE 'weather_%'))", ref.ID, userID).Scan(&weather); err != nil {
-				return err
+		case "tag":
+			var category, systemCode string
+			var isSystem bool
+			err := q.QueryRow(ctx, "SELECT COALESCE(category,''), COALESCE(system_code,''), is_system FROM tags WHERE id=$1 AND user_id=$2", ref.ID, userID).Scan(&category, &systemCode, &isSystem)
+			if errors.Is(err, pgx.ErrNoRows) {
+				return fmt.Errorf("%w: %w", ErrRuleReference, &rules.ValidationError{Path: ref.Path, Code: "invalid_reference"})
 			}
-			if weather {
+			if err != nil {
+				return fmt.Errorf("resolve rule reference: %w", err)
+			}
+			if r.TriggerEvent == "on_import" && isSystem && (category == "weather" || strings.HasPrefix(systemCode, "weather_")) {
 				return fmt.Errorf("%w: %w", ErrRuleReference, &rules.ValidationError{Path: ref.Path, Code: "field_trigger"})
 			}
 			continue

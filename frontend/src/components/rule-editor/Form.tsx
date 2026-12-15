@@ -330,6 +330,7 @@ export default function RuleEditor({ rule, initialData, onSave, onCancel, isSavi
                         onChange={updated => updateGroup(i, updated)}
                         onRemove={() => removeGroup(i)}
                         tags={tags}
+                        tagsLoaded={tagsLoaded}
                         gearList={gearList ?? []}
                         recorders={recorders}
                         sensors={sensors}

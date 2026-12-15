@@ -5,7 +5,7 @@ import type { AutomationRule, RuleSportTupleConditionValue } from '@/api/types'
 import { sameId, scheduleName } from '@/lib/ruleSchedules'
 import type { SupportedLanguage } from '@/i18n/languages'
 import { displayTagName } from '@/lib/i18nDisplay'
-import { effectiveBranches, modifierValue } from './normalize'
+import { effectiveBranches, isValidTagRecord, modifierValue, UUID_PATTERN } from './normalize'
 import { conditionFieldLabel, currentLanguage, findFieldDef, operatorLabel, optionLabel } from './catalog'
 import { sportDetailLabel, sportLabel } from '@/lib/sportTaxonomy'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
@@ -51,11 +51,30 @@ function formatNumericConditionValue(field: string, value: unknown, unitOptions:
   return null
 }
 
+type SummaryTag = {
+  id: string
+  name: string
+  is_system?: boolean
+  display_key?: string | null
+  system_code?: string | null
+}
+
+function formatTagReference(value: string, tags: SummaryTag[] | undefined, tagsLoaded: boolean, t: TFunction): string {
+  const trimmed = value.trim()
+  if (!trimmed) return ''
+  const tag = tags?.find(item => isValidTagRecord(item) && sameId(item.id, trimmed))
+  if (tag) return `"${displayTagName(tag, t)}"`
+  if (!tagsLoaded) return ''
+  return UUID_PATTERN.test(trimmed) ? t('automationRules.summary.unknownTag') : value
+}
+
 function formatConditionValue(
   c: { field: string; op: string; value?: unknown },
   t: TFunction,
   language: SupportedLanguage,
   unitOptions: UnitFormatOptions,
+  tags?: SummaryTag[],
+  tagsLoaded = tags !== undefined,
 ): string {
   if (c.op === 'is_null' || c.op === 'is_not_null') return ''
   if (c.field === 'sport_tuple') return formatSportTupleConditionValue(c.value, t, language)
@@ -64,7 +83,12 @@ function formatConditionValue(
 
   const def = findFieldDef(c.field)
   if (Array.isArray(c.value))
-    return c.value.map(value => formatConditionValue({ ...c, value }, t, language, unitOptions)).join(', ')
+    return c.value
+      .map(value => formatConditionValue({ ...c, value }, t, language, unitOptions, tags, tagsLoaded))
+      .join(', ')
+  if (def?.inputType === 'tag') {
+    return formatTagReference(String(c.value), tags, tagsLoaded, t)
+  }
   if (typeof c.value === 'object') {
     const details = c.value as Record<string, unknown>
     if ('segment_id' in c.value)
@@ -132,9 +156,8 @@ function formatSportTupleConditionValue(value: unknown, t: TFunction, language: 
 function formatActionParams(
   action: string,
   params: Record<string, unknown> | undefined,
-  tags:
-    | { id: string; name: string; is_system?: boolean; system_code?: string | null; display_key?: string | null }[]
-    | undefined,
+  tags: SummaryTag[] | undefined,
+  tagsLoaded: boolean,
   t: TFunction,
   language: SupportedLanguage,
   schedules?: UserTaskSchedule[],
@@ -148,8 +171,7 @@ function formatActionParams(
     return schedule ? `"${scheduleName(schedule)}"` : t('automationRules.summary.unknownSchedule')
   }
   if ((action === 'add_tag' || action === 'remove_tag') && params.tag_id) {
-    const tag = tags?.find(t => sameId(t.id, String(params.tag_id)))
-    return tag ? `"${displayTagName(tag, t)}"` : String(params.tag_id)
+    return formatTagReference(String(params.tag_id), tags, tagsLoaded, t)
   }
   if (action === 'set_field' && params.field) {
     const label = fieldLabel(String(params.field), t)
@@ -192,15 +214,18 @@ export function actionLabel(action: string, t: TFunction): string {
 export function RuleSummary({
   rule,
   tags,
+  tagsLoaded,
   schedules,
 }: {
   rule: AutomationRule
-  tags?: { id: string; name: string; is_system?: boolean; system_code?: string | null; display_key?: string | null }[]
+  tags?: SummaryTag[]
+  tagsLoaded?: boolean
   schedules?: UserTaskSchedule[]
 }) {
   const { t, i18n } = useTranslation()
   const language = currentLanguage(i18n.language)
   const { options } = useUnitFormatters()
+  const isTagsLoaded = tagsLoaded ?? tags !== undefined
   const branches = effectiveBranches(rule)
   if (!branches) return <p className="text-sm text-amber-700 dark:text-amber-300">{t('ruleEditor.unreadable')}</p>
   return (
@@ -218,7 +243,11 @@ export function RuleSummary({
                     : field
                       ? conditionFieldLabel(field, t, language)
                       : fieldLabel(c.field, t)
-                return [label, operatorLabel(c.op, t, c.field), formatConditionValue(c, t, language, options)]
+                return [
+                  label,
+                  operatorLabel(c.op, t, c.field),
+                  formatConditionValue(c, t, language, options, tags, isTagsLoaded),
+                ]
                   .filter(Boolean)
                   .join(' ')
               })
@@ -235,7 +264,7 @@ export function RuleSummary({
             a =>
               actionLabel(a.action, t) +
               '(' +
-              formatActionParams(a.action, a.params, tags, t, language, schedules) +
+              formatActionParams(a.action, a.params, tags, isTagsLoaded, t, language, schedules) +
               ')',
           )
           .join(', ')

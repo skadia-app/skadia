@@ -189,10 +189,14 @@ func TestApplyRulesToActivityReturnsPausedWhenAdvisoryLockHeld(t *testing.T) {
 }
 
 func TestEvaluateRule(t *testing.T) {
+	const (
+		outdoorID = "00000000-0000-4000-8000-000000000011"
+		indoorID  = "00000000-0000-4000-8000-000000000012"
+	)
 	actMap := map[string]any{
 		"sport_type": "running",
 		"distance_m": float64(25000),
-		"tags":       []string{"outdoor"},
+		"tag_ids":    []string{outdoorID},
 	}
 
 	tests := []struct {
@@ -222,17 +226,17 @@ func TestEvaluateRule(t *testing.T) {
 		},
 		{
 			"has_tag eq match",
-			`[{"field":"has_tag","op":"eq","value":"outdoor"}]`,
+			`[{"field":"has_tag","op":"eq","value":"` + outdoorID + `"}]`,
 			true,
 		},
 		{
 			"has_tag neq match (tag absent)",
-			`[{"field":"has_tag","op":"neq","value":"indoor"}]`,
+			`[{"field":"has_tag","op":"neq","value":"` + indoorID + `"}]`,
 			true,
 		},
 		{
 			"has_tag neq no match (tag present)",
-			`[{"field":"has_tag","op":"neq","value":"outdoor"}]`,
+			`[{"field":"has_tag","op":"neq","value":"` + outdoorID + `"}]`,
 			false,
 		},
 		{

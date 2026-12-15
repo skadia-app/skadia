@@ -30,6 +30,10 @@ var checkInputDBFunctions = map[string]struct {
 		[]string{"recording_group_members:trg_group_members_sync", "recording_groups:trg_group_primary_sync"},
 		"dissolves a group with fewer than two members after a member write; the member writes queue the group's (former) members",
 	},
+	"skadia_materialize_legacy_tag_memberships": {
+		nil,
+		"canonicalizes tag names under skadia.tag_rename_in_progress and only inserts modifier links consistent with existing flags, so no modifier flag changes",
+	},
 	"skadia_resync_system_modifier_tags": {
 		nil,
 		"rebuilds the modifier tags from the modifier flags; the flags, the check inputs, keep their values",

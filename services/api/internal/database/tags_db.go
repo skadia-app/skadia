@@ -453,11 +453,6 @@ func (db *DB) UpdateTagTx(ctx context.Context, tx pgx.Tx, tagID, userID, name, c
 		return nil, fmt.Errorf("update tag: %w", err)
 	}
 
-	if renaming {
-		if err := rewriteTagNameInAutomationRulesTx(ctx, tx, userID, existingName, trimmedName); err != nil {
-			return nil, fmt.Errorf("update tag: %w", err)
-		}
-	}
 	return &t, nil
 }
 
@@ -546,9 +541,8 @@ func deleteTagTx(ctx context.Context, tx pgx.Tx, tagID, userID string) ([]string
 		return nil, fmt.Errorf("delete tag: lock tag: %w", err)
 	}
 
-	// Mark referencing automation rules (both UUID and exact legacy name refs)
-	// so they never become silently broken.
-	ruleRefs, err := listTagAutomationRuleRefsWithNameTx(ctx, tx, userID, tagID, tagName)
+	// Flag rules that will lose a tag reference.
+	ruleRefs, err := ListTagAutomationRuleRefsTx(ctx, tx, userID, tagID)
 	if err != nil {
 		return nil, fmt.Errorf("delete tag: list rule refs: %w", err)
 	}
@@ -630,12 +624,10 @@ func (db *DB) GetTagDeleteImpact(ctx context.Context, userID, tagID string) (*Ta
 	defer tx.Rollback(ctx) //nolint:errcheck
 
 	var owned bool
-	var tagName string
 	var impact TagDeleteImpact
 	err = tx.QueryRow(ctx, `
 		SELECT
 			EXISTS (SELECT 1 FROM tags WHERE id = $1 AND user_id = $2) AS owned,
-			COALESCE((SELECT name FROM tags WHERE id = $1 AND user_id = $2), '') AS tag_name,
 			(SELECT COUNT(*)
 			 FROM activity_tags at
 			 JOIN activities a ON a.id = at.activity_id AND a.user_id = $2
@@ -655,14 +647,14 @@ func (db *DB) GetTagDeleteImpact(ctx context.Context, userID, tagID string) (*Ta
 			 JOIN activities a ON a.id = atr.activity_id AND a.user_id = $2
 			 WHERE atr.tag_id = $1) AS removal_history`,
 		tagID, userID,
-	).Scan(&owned, &tagName, &impact.ActivityAssignments, &impact.HasZone, &impact.RouteLinks, &impact.RemovalHistory)
+	).Scan(&owned, &impact.ActivityAssignments, &impact.HasZone, &impact.RouteLinks, &impact.RemovalHistory)
 	if err != nil {
 		return nil, fmt.Errorf("get tag delete impact: %w", err)
 	}
 	if !owned {
 		return nil, ErrNotFound
 	}
-	refs, err := listTagAutomationRuleRefsWithNameTx(ctx, tx, userID, tagID, tagName)
+	refs, err := ListTagAutomationRuleRefsTx(ctx, tx, userID, tagID)
 	if err != nil {
 		return nil, fmt.Errorf("get tag delete impact: rule refs: %w", err)
 	}
@@ -1187,7 +1179,7 @@ func mergeTagTx(ctx context.Context, tx pgx.Tx, targetTagID, sourceTagID, userID
 	}
 
 	// 3. Rewrite and validate referencing automation rules atomically.
-	_, rewrittenRules, conflicts, err := planMergeTagRulesTx(ctx, tx, userID, sourceTagID, sourceName, targetTagID, targetName, targetIsSystem, targetCategory, true)
+	_, rewrittenRules, conflicts, err := planMergeTagRulesTx(ctx, tx, userID, sourceTagID, targetTagID, targetIsSystem, targetCategory, true)
 	if err != nil {
 		return nil, fmt.Errorf("merge tags: plan rules: %w", err)
 	}

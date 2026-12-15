@@ -364,12 +364,16 @@ func TestMigration_TagSystemCodes_UpDownUpAndBackfills(t *testing.T) {
 		t.Fatalf("set RLS context for rule check: %v", err)
 	}
 	var rwConds, rwGroups, rwActions, rwBranches string
-	if err := tx.QueryRow(ctx, `
-		SELECT conditions::text, condition_groups::text, actions::text, branches::text
-		FROM automation_rules WHERE id = $1
-	`, upperRuleID).Scan(&rwConds, &rwGroups, &rwActions, &rwBranches); err != nil {
-		t.Fatalf("query rewritten race rule: %v", err)
+	readRaceRule := func(q pgx.Tx) {
+		t.Helper()
+		if err := q.QueryRow(ctx, `
+			SELECT conditions::text, condition_groups::text, actions::text, branches::text
+			FROM automation_rules WHERE id = $1
+		`, upperRuleID).Scan(&rwConds, &rwGroups, &rwActions, &rwBranches); err != nil {
+			t.Fatalf("query rewritten race rule: %v", err)
+		}
 	}
+	readRaceRule(tx)
 	for label, body := range map[string]string{
 		"conditions":       rwConds,
 		"condition_groups": rwGroups,
@@ -384,8 +388,25 @@ func TestMigration_TagSystemCodes_UpDownUpAndBackfills(t *testing.T) {
 		t.Fatalf("rewritten race rule missing winner identity: conds=%s groups=%s actions=%s branches=%s", rwConds, rwGroups, rwActions, rwBranches)
 	}
 
-	// Verify subsequent rule execution against the rewritten rule produces an add_tag
-	// targeting wettkampfWinnerID and attaching it makes the new activity match is_race=true.
+	// Run the current evaluator on the actual UUID upgrade, then return to
+	// the intermediate schema for the remaining consolidation checks.
+	upgrade, err := tx.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := upgrade.Exec(ctx, readRuleTagConditionsUUIDSQL(t, ruleTagConditionsUUIDUpFile)); err != nil {
+		t.Fatalf("upgrade consolidated race conditions: %v", err)
+	}
+	readRaceRule(upgrade)
+	var tagIDs []string
+	if err := upgrade.QueryRow(ctx, `
+		SELECT array_agg(tag_id::text) FROM activity_tags WHERE activity_id = $1
+	`, actUpperRaceID).Scan(&tagIDs); err != nil {
+		t.Fatal(err)
+	}
+	if err := upgrade.Rollback(ctx); err != nil {
+		t.Fatal(err)
+	}
 	rewrittenRule := model.AutomationRule{
 		ID:              upperRuleID,
 		UserID:          userID,
@@ -399,7 +420,7 @@ func TestMigration_TagSystemCodes_UpDownUpAndBackfills(t *testing.T) {
 		Branches:        json.RawMessage(rwBranches),
 	}
 	decision := rules.Decide(rewrittenRule, map[string]any{
-		"tags": []string{"Wettkampf", wettkampfWinnerID},
+		"tag_ids": tagIDs,
 	}, true)
 	if decision.Status != "matched" {
 		t.Fatalf("rewritten race rule Decide status = %q (reason=%q), want matched", decision.Status, decision.Reason)

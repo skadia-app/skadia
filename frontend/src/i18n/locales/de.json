@@ -3441,7 +3441,8 @@
         "exclude_from_heatmap": "Aus Heatmap ausschließen",
         "exclude_from_stats": "Aus Statistiken ausschließen"
       },
-      "unknownSchedule": "Zeitplan nicht gefunden"
+      "unknownSchedule": "Zeitplan nicht gefunden",
+      "unknownTag": "Tag nicht gefunden"
     },
     "warnings": {
       "gear_reference_invalid": "Eine Ausrüstung dieser Regel wurde übersprungen, weil sie nicht mehr verfügbar ist. Prüfe die Aktion.",

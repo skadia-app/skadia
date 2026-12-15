@@ -1105,7 +1105,7 @@ func TestImportCaseVariantTagsPreservedAcrossActivitiesAndRules(t *testing.T) {
 	}
 
 	// Verify case-variant tags have distinct IDs and accurate activity_count + has_automation.
-	var lowerFrostID, liftImportID string
+	var lowerFrostID, liftImportID, liftLowerID string
 	var lowerFrostAuto, liftImportAuto bool
 	if err := pool.QueryRow(ctx, `SELECT id::text, has_automation FROM tags WHERE user_id = $1 AND name = 'frost' AND is_system = false`, targetUserID).Scan(&lowerFrostID, &lowerFrostAuto); err != nil {
 		t.Fatalf("query custom frost: %v", err)
@@ -1113,11 +1113,14 @@ func TestImportCaseVariantTagsPreservedAcrossActivitiesAndRules(t *testing.T) {
 	if err := pool.QueryRow(ctx, `SELECT id::text, has_automation FROM tags WHERE user_id = $1 AND name = 'Lift (Import)' AND is_system = false`, targetUserID).Scan(&liftImportID, &liftImportAuto); err != nil {
 		t.Fatalf("query custom Lift (Import): %v", err)
 	}
+	if err := pool.QueryRow(ctx, `SELECT id::text FROM tags WHERE user_id = $1 AND name = 'lift' AND is_system = false`, targetUserID).Scan(&liftLowerID); err != nil {
+		t.Fatalf("query custom lift: %v", err)
+	}
 	if !lowerFrostAuto || !liftImportAuto {
 		t.Fatalf("has_automation = (frost=%v, Lift (Import)=%v), want (true, true)", lowerFrostAuto, liftImportAuto)
 	}
 
-	// Verify name-based rule conditions preserved exact case distinctions (and stayed name-based).
+	// Verify legacy name-based rule conditions resolved exact-case-first to distinct target tag UUIDs.
 	if err := db.WithUserTx(ctx, targetUserID, func(tx pgx.Tx) error {
 		var condUpper, actUpper, condLower, actLower []byte
 		if err := tx.QueryRow(ctx, `SELECT conditions, actions FROM automation_rules WHERE user_id = $1 AND name = 'Match Upper Lift'`, targetUserID).Scan(&condUpper, &actUpper); err != nil {
@@ -1126,11 +1129,11 @@ func TestImportCaseVariantTagsPreservedAcrossActivitiesAndRules(t *testing.T) {
 		if err := tx.QueryRow(ctx, `SELECT conditions, actions FROM automation_rules WHERE user_id = $1 AND name = 'Match Lower lift'`, targetUserID).Scan(&condLower, &actLower); err != nil {
 			return err
 		}
-		if !strings.Contains(string(condUpper), `"Lift (Import)"`) || !strings.Contains(strings.ToLower(string(actUpper)), strings.ToLower(lowerFrostID)) {
-			t.Fatalf("Match Upper Lift = (conds=%s actions=%s), want cond value \"Lift (Import)\" and action tag %s", condUpper, actUpper, lowerFrostID)
+		if !strings.Contains(strings.ToLower(string(condUpper)), strings.ToLower(liftImportID)) || !strings.Contains(strings.ToLower(string(actUpper)), strings.ToLower(lowerFrostID)) {
+			t.Fatalf("Match Upper Lift = (conds=%s actions=%s), want cond UUID %s and action tag %s", condUpper, actUpper, liftImportID, lowerFrostID)
 		}
-		if !strings.Contains(string(condLower), `"lift"`) || !strings.Contains(strings.ToLower(string(actLower)), strings.ToLower(liftImportID)) {
-			t.Fatalf("Match Lower lift = (conds=%s actions=%s), want cond value \"lift\" and action tag %s", condLower, actLower, liftImportID)
+		if !strings.Contains(strings.ToLower(string(condLower)), strings.ToLower(liftLowerID)) || !strings.Contains(strings.ToLower(string(actLower)), strings.ToLower(liftImportID)) {
+			t.Fatalf("Match Lower lift = (conds=%s actions=%s), want cond UUID %s and action tag %s", condLower, actLower, liftLowerID, liftImportID)
 		}
 		return nil
 	}); err != nil {
@@ -1381,8 +1384,12 @@ func TestImportAuthoritativeLiveTagNameResolutionAndRecommendedRuleReplacement(t
 		t.Fatalf("activities.tags = %v, want [TrailLiveRenamed]", actTags)
 	}
 
-	// Phase 9 resolved live DB tag name for rule condition, replaced unmodified recommended rules,
-	// preserved modified "Mit Einkehr", and refreshed has_automation transactionally.
+	// Phase 9 resolved legacy tag-name condition to target tag UUID (immune to mid-import rename),
+	// replaced unmodified recommended rules, preserved modified "Mit Einkehr", and refreshed has_automation.
+	var trailTargetID string
+	if err := pool.QueryRow(ctx, `SELECT lower(id::text) FROM tags WHERE user_id = $1 AND name = 'TrailLiveRenamed'`, targetUserID).Scan(&trailTargetID); err != nil {
+		t.Fatalf("query TrailLiveRenamed id: %v", err)
+	}
 	if err := db.WithUserTx(ctx, targetUserID, func(tx pgx.Tx) error {
 		var prio int
 		var active bool
@@ -1390,8 +1397,8 @@ func TestImportAuthoritativeLiveTagNameResolutionAndRecommendedRuleReplacement(t
 		if err := tx.QueryRow(ctx, `SELECT priority, is_active, conditions, branches FROM automation_rules WHERE id = $1`, laufID).Scan(&prio, &active, &conds, &branches); err != nil {
 			return err
 		}
-		if prio != 15 || !active || len(branches) != 0 || !strings.Contains(string(conds), `"TrailLiveRenamed"`) {
-			t.Fatalf("Laufdistanz = (prio=%d active=%v branches=%s conds=%s)", prio, active, branches, conds)
+		if prio != 15 || !active || len(branches) != 0 || !strings.Contains(string(conds), `"`+trailTargetID+`"`) {
+			t.Fatalf("Laufdistanz = (prio=%d active=%v branches=%s conds=%s), want tag UUID %s", prio, active, branches, conds, trailTargetID)
 		}
 
 		var intPrio int
@@ -1608,12 +1615,12 @@ func TestGDPRExportToFreshAccountRestoreRoundtripSingleAndMultipart(t *testing.T
 				if _, err := tx.Exec(ctx, `
 					UPDATE automation_rules
 					SET priority = 15,
-					    conditions = '[{"field":"has_tag","op":"eq","value":"Mountain"}]'::jsonb,
+					    conditions = jsonb_build_array(jsonb_build_object('field','has_tag','op','eq','value',lower($3::text))),
 					    actions = jsonb_build_array(jsonb_build_object('action','add_tag','params',jsonb_build_object('tag_id',$2::text))),
 					    branches = NULL,
 					    trigger_event = 'on_enrichment_complete'
 					WHERE user_id = $1 AND name = 'Laufdistanz' AND is_system = false
-				`, srcUserID, srcMarathonID); err != nil {
+				`, srcUserID, srcMarathonID, srcMountainID); err != nil {
 					return err
 				}
 				// Also customize Intervalltraining and Mit Einkehr in the source backup so
@@ -1636,11 +1643,11 @@ func TestGDPRExportToFreshAccountRestoreRoundtripSingleAndMultipart(t *testing.T
 				if _, err := tx.Exec(ctx, `
 					INSERT INTO automation_rules (user_id, name, is_system, is_active, priority, conditions, conditions_logic, actions, trigger_event, stop_on_match, apply_retroactively)
 					VALUES ($1, 'Lower Frost To Mountain', false, true, 25,
-						'[{"field":"has_tag","op":"eq","value":"frost"}]'::jsonb,
+						jsonb_build_array(jsonb_build_object('field','has_tag','op','eq','value',lower($3::text))),
 						'and',
 						jsonb_build_array(jsonb_build_object('action','add_tag','params',jsonb_build_object('tag_id',$2::text))),
 						'on_enrichment_complete', false, false)
-				`, srcUserID, srcMountainID); err != nil {
+				`, srcUserID, srcMountainID, srcLowerFrostID); err != nil {
 					return err
 				}
 				return database.RefreshTagAutomationTx(ctx, tx, srcUserID)
@@ -1978,10 +1985,10 @@ func TestGDPRExportToFreshAccountRestoreRoundtripSingleAndMultipart(t *testing.T
 					return err
 				}
 				if laufPrio != 15 || !laufActive || len(laufBranches) != 0 ||
-					!strings.Contains(string(laufConds), `"Mountain"`) ||
+					!strings.Contains(strings.ToLower(string(laufConds)), strings.ToLower(tgtMountainID)) ||
 					!strings.Contains(strings.ToLower(string(laufActions)), strings.ToLower(tgtMarathonID)) {
-					t.Fatalf("target Laufdistanz = (prio=%d active=%v branches=%s conds=%s actions=%s)",
-						laufPrio, laufActive, laufBranches, laufConds, laufActions)
+					t.Fatalf("target Laufdistanz = (prio=%d active=%v branches=%s conds=%s actions=%s), want cond UUID %s and action tag %s",
+						laufPrio, laufActive, laufBranches, laufConds, laufActions, tgtMountainID, tgtMarathonID)
 				}
 
 				var grenzPrio int
@@ -2029,10 +2036,10 @@ func TestGDPRExportToFreshAccountRestoreRoundtripSingleAndMultipart(t *testing.T
 					return err
 				}
 				if !customActive ||
-					!strings.Contains(string(customConds), `"frost"`) ||
+					!strings.Contains(strings.ToLower(string(customConds)), strings.ToLower(tgtLowerFrostID)) ||
 					!strings.Contains(strings.ToLower(string(customActions)), strings.ToLower(tgtMountainID)) {
-					t.Fatalf("target Lower Frost To Mountain = (active=%v conds=%s actions=%s), want cond \"frost\" and tag %s",
-						customActive, customConds, customActions, tgtMountainID)
+					t.Fatalf("target Lower Frost To Mountain = (active=%v conds=%s actions=%s), want cond UUID %s and tag %s",
+						customActive, customConds, customActions, tgtLowerFrostID, tgtMountainID)
 				}
 				return nil
 			}); err != nil {
@@ -2128,31 +2135,57 @@ func TestImportActivityTagRemovalsRemapsAndSkipsUnresolved(t *testing.T) {
 	}
 }
 
-func TestImportLegacyIntervalTagOwnership(t *testing.T) {
+func TestImportLegacyTagMembershipsDriveRestoredRules(t *testing.T) {
 	pool := openTagRestoreTestPool(t)
+	db := &database.DB{Pool: pool}
 	ctx := context.Background()
 	target := createTagRestoreTestUser(t, pool)
+	other := createTagRestoreTestUser(t, pool)
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO tags (user_id, name) VALUES
+			($1, 'LocalCase'), ($1, 'Split'), ($1, 'split'), ($2, 'ForeignOnly')`, target, other); err != nil {
+		t.Fatal(err)
+	}
+
 	srcUser, present, removed := uuid.NewString(), uuid.NewString(), uuid.NewString()
-	interval := uuid.NewString()
+	custom, interval, positive, negative := uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString()
 	tag := func(id, name string) map[string]any {
 		return map[string]any{"id": id, "user_id": srcUser, "name": name, "category": "custom",
 			"color": "#6366F1", "text_color": "#FFFFFF", "is_system": false, "is_auto": name == "Intervalltraining"}
 	}
+	rule := func(op, outcomeID string, priority int) map[string]any {
+		conditions := []any{map[string]any{"field": "has_tag", "op": op, "value": "customcase"}}
+		if op == "eq" {
+			// This operand has no definition in tags.json. Its identity must
+			// exist before the imported rule is converted and validated.
+			conditions = append(conditions, map[string]any{"field": "tags", "op": "contains", "value": "AMRAP"})
+		}
+		return map[string]any{
+			"id": uuid.NewString(), "user_id": srcUser, "name": "Legacy match " + op,
+			"is_system": false, "is_active": true, "priority": priority,
+			"conditions":       conditions,
+			"conditions_logic": "and", "trigger_event": "on_enrichment_complete",
+			"actions": []any{map[string]any{"action": "add_tag", "params": map[string]any{"tag_id": outcomeID}}},
+		}
+	}
 	src, err := dataimport.NewZipSource(buildTagRestoreZip(t, tagRestoreZipOpts{
 		sourceUserID: srcUser, schemaMigration: 440,
 		tags: []map[string]any{
-			tag(interval, "Intervalltraining"),
+			tag(custom, "CustomCase"), tag(interval, "Intervalltraining"),
+			tag(positive, "PresentResult"), tag(negative, "AbsentResult"),
 		},
 		activities: []map[string]any{
 			{"id": present, "user_id": srcUser, "title": "Array only", "sport_type": "running", "started_at": "2026-06-03T08:00:00Z",
-				"tags": []string{"Intervalltraining"}},
+				"tags": []string{"localcase", "CUSTOMCASE", "LocalCase", "AMRAP", "EMOM", "Intervalltraining", "SPLIT", "ForeignOnly"}},
 			{"id": removed, "user_id": srcUser, "title": "Removed", "sport_type": "running", "started_at": "2026-06-03T09:00:00Z",
-				"tags": []string{"Intervalltraining"}},
+				"tags": []string{"CustomCase", "Intervalltraining"}},
 		},
 		activityTags: []map[string]any{
 			{"activity_id": present, "tag_id": interval, "assigned_by": "auto"},
 			{"activity_id": removed, "tag_id": interval, "assigned_by": "manual"},
 		},
+		activityTagRemovals: []map[string]any{{"activity_id": removed, "tag_id": custom}},
+		automationRules:     []map[string]any{rule("eq", positive, 10), rule("neq", negative, 11)},
 	}))
 	if err != nil {
 		t.Fatal(err)
@@ -2160,12 +2193,16 @@ func TestImportLegacyIntervalTagOwnership(t *testing.T) {
 	defer src.Close()
 	runTagRestoreImport(t, pool, target, src, nil)
 
+	restored, err := db.ListRules(ctx, target)
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, tc := range []struct {
-		title       string
-		memberships []string
+		title, outcome string
+		memberships    []string
 	}{
-		{"Array only", []string{"Intervalltraining:rule:2"}},
-		{"Removed", []string{"Intervalltraining:manual:2"}},
+		{"Array only", "PresentResult", []string{"AMRAP:enrichment:1", "CustomCase:migration:1", "EMOM:enrichment:1", "Intervalltraining:rule:2", "LocalCase:migration:1"}},
+		{"Removed", "AbsentResult", []string{"Intervalltraining:manual:2"}},
 	} {
 		var activityID string
 		var names, memberships []string
@@ -2181,9 +2218,330 @@ func TestImportLegacyIntervalTagOwnership(t *testing.T) {
 		if !slices.Equal(memberships, tc.memberships) {
 			t.Errorf("%s memberships = %v, want %v", tc.title, memberships, tc.memberships)
 		}
+		if tc.title == "Array only" && !slices.Equal(names, []string{"LocalCase", "CustomCase", "AMRAP", "EMOM", "Intervalltraining", "SPLIT", "ForeignOnly"}) {
+			t.Errorf("unexpected canonical tag order: %v", names)
+		}
+		if tc.title == "Removed" && !slices.Equal(names, []string{"Intervalltraining"}) {
+			t.Errorf("removed tag survived in restored names: %v", names)
+		}
+		changed, err := automation.ApplyRulesToActivity(ctx, db, activityID, target, restored, automation.Manual)
+		if err != nil || !changed {
+			t.Fatalf("%s rule execution: changed=%v err=%v", tc.title, changed, err)
+		}
+		var outcomes []string
+		if err := pool.QueryRow(ctx, `
+			SELECT ARRAY(SELECT t.name FROM activity_tags atg JOIN tags t ON t.id = atg.tag_id
+				WHERE atg.activity_id = $1 AND t.user_id = $2 AND t.name IN ('PresentResult', 'AbsentResult'))`,
+			activityID, target).Scan(&outcomes); err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(outcomes, []string{tc.outcome}) {
+			t.Errorf("%s outcomes = %v, want only %s", tc.title, outcomes, tc.outcome)
+		}
 	}
 	var auto bool
 	if err := pool.QueryRow(ctx, `SELECT is_auto FROM tags WHERE user_id = $1 AND name = 'Intervalltraining'`, target).Scan(&auto); err != nil || auto {
 		t.Fatalf("interval is_auto = %v, want false (err=%v)", auto, err)
+	}
+}
+
+func TestImportLegacyNameBasedTagConditionRules(t *testing.T) {
+	pool := openTagRestoreTestPool(t)
+	ctx := context.Background()
+	db := &database.DB{Pool: pool}
+	schemaMig := currentMigrationForTagRestore(t, pool)
+
+	targetUserID := createTagRestoreTestUser(t, pool)
+	if err := automation.EnsureSystemArtifacts(ctx, db, targetUserID); err != nil {
+		t.Fatalf("EnsureSystemArtifacts: %v", err)
+	}
+
+	// Pre-seed local-only target tags (not present in backup tags.json) to test target DB fallback:
+	// - LocalOnly: unambiguous case-insensitive fallback
+	// - TargetMix & targetmix: case variants testing exact-case-first and ambiguous rejection
+	var localOnlyID, targetMixUpperID, targetMixLowerID, localFrostID string
+	if err := pool.QueryRow(ctx, `SELECT lower(id::text) FROM tags WHERE user_id = $1 AND system_code = 'frost'`, targetUserID).Scan(&localFrostID); err != nil {
+		t.Fatalf("query local frost: %v", err)
+	}
+	for _, spec := range []struct {
+		name string
+		dest *string
+	}{
+		{"LocalOnly", &localOnlyID},
+		{"TargetMix", &targetMixUpperID},
+		{"targetmix", &targetMixLowerID},
+	} {
+		if err := pool.QueryRow(ctx, `
+			INSERT INTO tags (user_id, name, color, text_color, category, is_system)
+			VALUES ($1, $2, '#10B981', '#FFFFFF', 'custom', false)
+			RETURNING lower(id::text)
+		`, targetUserID, spec.name).Scan(spec.dest); err != nil {
+			t.Fatalf("seed local tag %q: %v", spec.name, err)
+		}
+	}
+
+	srcUser := uuid.NewString()
+	oldSysFrostID := uuid.NewString()
+	oldBackupLiftUpperID := uuid.NewString()
+	oldBackupLiftLowerID := uuid.NewString()
+	oldResultTagID := uuid.NewString()
+
+	zipPath := buildTagRestoreZip(t, tagRestoreZipOpts{
+		sourceUserID:    srcUser,
+		schemaMigration: schemaMig,
+		columns: map[string][]string{
+			"tags":             {"id", "user_id", "name", "color", "text_color", "category", "is_system", "system_code"},
+			"automation_rules": {"id", "user_id", "name", "is_system", "is_active", "priority", "conditions", "conditions_logic", "condition_groups", "actions", "branches", "trigger_event", "stop_on_match", "apply_retroactively"},
+		},
+		tags: []map[string]any{
+			{"id": oldSysFrostID, "user_id": srcUser, "name": "Kälte", "color": "#38BDF8", "text_color": "#0C4A6E", "category": "system", "is_system": true, "system_code": "frost"},
+			{"id": oldBackupLiftUpperID, "user_id": srcUser, "name": "Lift", "color": "#EF4444", "text_color": "#FFFFFF", "category": "custom", "is_system": false, "system_code": nil},
+			{"id": oldBackupLiftLowerID, "user_id": srcUser, "name": "lift", "color": "#14B8A6", "text_color": "#FFFFFF", "category": "custom", "is_system": false, "system_code": nil},
+			{"id": oldResultTagID, "user_id": srcUser, "name": "RuleOutcome", "color": "#6366F1", "text_color": "#FFFFFF", "category": "custom", "is_system": false, "system_code": nil},
+		},
+		automationRules: []map[string]any{
+			{
+				// Flat conditions: backup exact-case ("Lift", "lift"), backup CI ("kälte"),
+				// and modern uppercase UUID (remapped & lowercased).
+				"id": uuid.NewString(), "user_id": srcUser, "name": "Legacy Flat Names",
+				"is_system": false, "is_active": true, "priority": 10,
+				"conditions": []any{
+					map[string]any{"field": "has_tag", "op": "eq", "value": "Lift"},
+					map[string]any{"field": "tags", "op": "contains", "value": "lift"},
+					map[string]any{"field": "has_tag", "op": "neq", "value": "kälte"},
+					map[string]any{"field": "has_tag", "op": "eq", "value": strings.ToUpper(oldResultTagID)},
+				},
+				"conditions_logic":    "and",
+				"condition_groups":    nil,
+				"actions":             []any{map[string]any{"action": "add_tag", "params": map[string]any{"tag_id": oldResultTagID}}},
+				"branches":            nil,
+				"trigger_event":       "on_enrichment_complete",
+				"stop_on_match":       false,
+				"apply_retroactively": false,
+			},
+			{
+				// Condition groups: target DB fallback (exact-case-first "TargetMix" + unambiguous CI "localonly").
+				"id": uuid.NewString(), "user_id": srcUser, "name": "Legacy Group DB Fallback",
+				"is_system": false, "is_active": true, "priority": 11,
+				"conditions":       []any{},
+				"conditions_logic": "and",
+				"condition_groups": []any{
+					map[string]any{
+						"logic": "and",
+						"conditions": []any{
+							map[string]any{"field": "has_tag", "op": "eq", "value": "TargetMix"},
+							map[string]any{"field": "tags", "op": "contains", "value": "localonly"},
+						},
+					},
+				},
+				"actions":             []any{map[string]any{"action": "set_field", "params": map[string]any{"field": "hide_map", "value": true}}},
+				"branches":            nil,
+				"trigger_event":       "on_enrichment_complete",
+				"stop_on_match":       false,
+				"apply_retroactively": false,
+			},
+			{
+				// Branches: legacy tag names inside if / else_if branch condition_groups.
+				"id": uuid.NewString(), "user_id": srcUser, "name": "Legacy Branched Names",
+				"is_system": false, "is_active": true, "priority": 12,
+				"conditions":       []any{},
+				"conditions_logic": "and",
+				"condition_groups": nil,
+				"actions":          []any{},
+				"branches": []any{
+					map[string]any{
+						"type": "if",
+						"condition_groups": []any{
+							map[string]any{
+								"logic": "and",
+								"conditions": []any{
+									map[string]any{"field": "has_tag", "op": "eq", "value": "Kälte"},
+								},
+							},
+						},
+						"actions": []any{map[string]any{"action": "add_tag", "params": map[string]any{"tag_id": oldResultTagID}}},
+					},
+					map[string]any{
+						"type": "else_if",
+						"condition_groups": []any{
+							map[string]any{
+								"logic": "and",
+								"conditions": []any{
+									map[string]any{"field": "tags", "op": "not_contains", "value": "targetmix"},
+								},
+							},
+						},
+						"actions": []any{map[string]any{"action": "set_field", "params": map[string]any{"field": "hide_map", "value": true}}},
+					},
+				},
+				"trigger_event":       "on_enrichment_complete",
+				"stop_on_match":       false,
+				"apply_retroactively": false,
+			},
+			{
+				// Ambiguous backup case variant ("LIFT" when backup has both "Lift" and "lift")
+				// must NOT guess and must be downgraded inactive.
+				"id": uuid.NewString(), "user_id": srcUser, "name": "Legacy Ambiguous Backup Case",
+				"is_system": false, "is_active": true, "priority": 13,
+				"conditions":          []any{map[string]any{"field": "has_tag", "op": "eq", "value": "LIFT"}},
+				"conditions_logic":    "and",
+				"condition_groups":    nil,
+				"actions":             []any{map[string]any{"action": "set_field", "params": map[string]any{"field": "hide_map", "value": true}}},
+				"branches":            nil,
+				"trigger_event":       "on_enrichment_complete",
+				"stop_on_match":       false,
+				"apply_retroactively": false,
+			},
+			{
+				// Ambiguous target DB case variant ("TARGETMIX") must NOT guess and must be downgraded inactive.
+				"id": uuid.NewString(), "user_id": srcUser, "name": "Legacy Ambiguous DB Case",
+				"is_system": false, "is_active": true, "priority": 14,
+				"conditions":          []any{map[string]any{"field": "tags", "op": "contains", "value": "TARGETMIX"}},
+				"conditions_logic":    "and",
+				"condition_groups":    nil,
+				"actions":             []any{map[string]any{"action": "set_field", "params": map[string]any{"field": "hide_map", "value": true}}},
+				"branches":            nil,
+				"trigger_event":       "on_enrichment_complete",
+				"stop_on_match":       false,
+				"apply_retroactively": false,
+			},
+			{
+				// Unresolvable missing tag name must be downgraded inactive.
+				"id": uuid.NewString(), "user_id": srcUser, "name": "Legacy Missing Tag",
+				"is_system": false, "is_active": true, "priority": 15,
+				"conditions":          []any{map[string]any{"field": "has_tag", "op": "eq", "value": "DoesNotExistAnywhere"}},
+				"conditions_logic":    "and",
+				"condition_groups":    nil,
+				"actions":             []any{map[string]any{"action": "set_field", "params": map[string]any{"field": "hide_map", "value": true}}},
+				"branches":            nil,
+				"trigger_event":       "on_enrichment_complete",
+				"stop_on_match":       false,
+				"apply_retroactively": false,
+			},
+		},
+	})
+
+	src, err := dataimport.NewZipSource(zipPath)
+	if err != nil {
+		t.Fatalf("NewZipSource: %v", err)
+	}
+	defer src.Close()
+	res := runTagRestoreImport(t, pool, targetUserID, src, nil)
+
+	var tgtLiftImportID, tgtLiftLowerID, tgtResultTagID string
+	if err := pool.QueryRow(ctx, `SELECT lower(id::text) FROM tags WHERE user_id = $1 AND name = 'Lift (Import)' AND is_system = false`, targetUserID).Scan(&tgtLiftImportID); err != nil {
+		t.Fatalf("query Lift (Import): %v", err)
+	}
+	if err := pool.QueryRow(ctx, `SELECT lower(id::text) FROM tags WHERE user_id = $1 AND name = 'lift' AND is_system = false`, targetUserID).Scan(&tgtLiftLowerID); err != nil {
+		t.Fatalf("query lift: %v", err)
+	}
+	if err := pool.QueryRow(ctx, `SELECT lower(id::text) FROM tags WHERE user_id = $1 AND name = 'RuleOutcome' AND is_system = false`, targetUserID).Scan(&tgtResultTagID); err != nil {
+		t.Fatalf("query RuleOutcome: %v", err)
+	}
+
+	if err := db.WithUserTx(ctx, targetUserID, func(tx pgx.Tx) error {
+		readRule := func(name string) (active bool, conds, groups, branches string) {
+			t.Helper()
+			if err := tx.QueryRow(ctx, `
+				SELECT is_active, COALESCE(conditions::text,''), COALESCE(condition_groups::text,''), COALESCE(branches::text,'')
+				FROM automation_rules WHERE user_id = $1 AND name = $2
+			`, targetUserID, name).Scan(&active, &conds, &groups, &branches); err != nil {
+				t.Fatalf("query rule %q: %v", name, err)
+			}
+			return active, conds, groups, branches
+		}
+
+		active, conds, _, _ := readRule("Legacy Flat Names")
+		if !active ||
+			!strings.Contains(conds, `"`+tgtLiftImportID+`"`) ||
+			!strings.Contains(conds, `"`+tgtLiftLowerID+`"`) ||
+			!strings.Contains(conds, `"`+localFrostID+`"`) ||
+			!strings.Contains(conds, `"`+tgtResultTagID+`"`) {
+			t.Fatalf("Legacy Flat Names = (active=%v conds=%s), want all 4 target UUIDs (%s, %s, %s, %s)",
+				active, conds, tgtLiftImportID, tgtLiftLowerID, localFrostID, tgtResultTagID)
+		}
+
+		active, _, groups, _ := readRule("Legacy Group DB Fallback")
+		if !active ||
+			!strings.Contains(groups, `"`+targetMixUpperID+`"`) ||
+			!strings.Contains(groups, `"`+localOnlyID+`"`) {
+			t.Fatalf("Legacy Group DB Fallback = (active=%v groups=%s), want (%s, %s)",
+				active, groups, targetMixUpperID, localOnlyID)
+		}
+
+		active, _, _, branches := readRule("Legacy Branched Names")
+		if !active ||
+			!strings.Contains(branches, `"`+localFrostID+`"`) ||
+			!strings.Contains(branches, `"`+targetMixLowerID+`"`) {
+			t.Fatalf("Legacy Branched Names = (active=%v branches=%s), want (%s, %s)",
+				active, branches, localFrostID, targetMixLowerID)
+		}
+
+		for _, name := range []string{"Legacy Ambiguous Backup Case", "Legacy Ambiguous DB Case", "Legacy Missing Tag"} {
+			active, _, _, _ := readRule(name)
+			if active {
+				t.Fatalf("rule %q expected downgraded inactive, got active=true (warnings=%v)", name, res.Warnings)
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("verify restored legacy rules: %v", err)
+	}
+}
+
+func TestImportUUIDShapedTagConditionNames(t *testing.T) {
+	pool := openTagRestoreTestPool(t)
+	db := &database.DB{Pool: pool}
+	ctx := context.Background()
+	for _, tc := range []struct {
+		name      string
+		migration int
+		legacy    bool
+	}{
+		{"legacy name", 441, true},
+		{"missing modern ID", 442, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			target := createTagRestoreTestUser(t, pool)
+			// A tag label can coincide with a non-tag ID in the archive.
+			source := uuid.NewString()
+			label := source
+			src, err := dataimport.NewZipSource(buildTagRestoreZip(t, tagRestoreZipOpts{
+				sourceUserID: source, schemaMigration: tc.migration,
+				tags: []map[string]any{{
+					"id": uuid.NewString(), "user_id": source, "name": label, "category": "custom",
+					"color": "#6366F1", "text_color": "#FFFFFF", "is_system": false,
+				}},
+				automationRules: []map[string]any{{
+					"id": uuid.NewString(), "user_id": source, "name": "Label match",
+					"is_system": false, "is_active": true, "priority": 1,
+					"conditions":       []any{map[string]any{"field": "has_tag", "op": "eq", "value": label}},
+					"conditions_logic": "and", "trigger_event": "on_enrichment_complete",
+					"actions": []any{map[string]any{"action": "set_field", "params": map[string]any{"field": "hide_map", "value": true}}},
+				}},
+			}))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer src.Close()
+			runTagRestoreImport(t, pool, target, src, nil)
+			var active bool
+			var value, tagID string
+			if err := db.WithUserTx(ctx, target, func(tx pgx.Tx) error {
+				return tx.QueryRow(ctx, `
+					SELECT r.is_active, r.conditions->0->>'value', t.id::text
+					FROM automation_rules r JOIN tags t ON t.user_id=r.user_id
+					WHERE r.user_id=$1 AND r.name='Label match' AND t.name=$2`, target, label).Scan(&active, &value, &tagID)
+			}); err != nil {
+				t.Fatal(err)
+			}
+			want := label
+			if tc.legacy {
+				want = tagID
+			}
+			if active != tc.legacy || value != want {
+				t.Fatalf("active=%v value=%q, want active=%v value=%q", active, value, tc.legacy, want)
+			}
+		})
 	}
 }

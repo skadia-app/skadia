@@ -1022,11 +1022,7 @@ func TestConcurrentDeleteTagFromEmptySetAndMergeTagWithAssign(t *testing.T) {
 	}
 }
 
-// TestNameBasedTagConditionsLifecycleCreateRenameMergeDelete verifies
-// transitional exact-name + UUID compatibility across create, rename, merge
-// (including weather on_import conflict detection), and delete on rules with
-// has_tag / tags conditions.
-func TestNameBasedTagConditionsLifecycleCreateRenameMergeDelete(t *testing.T) {
+func TestUUIDTagConditionsLifecycleCreateRenameMergeDelete(t *testing.T) {
 	db, userID := newTagLifecycleTestEnv(t)
 	ctx := context.Background()
 
@@ -1043,80 +1039,77 @@ func TestNameBasedTagConditionsLifecycleCreateRenameMergeDelete(t *testing.T) {
 		t.Fatalf("EnsureSystemTagTx weather_rain: %v", err)
 	}
 
-	// 1. Create rules referencing Berglauf by exact legacy name across flat conditions,
-	//    condition_groups, and branches (plus one UUID-based condition to ensure UUIDs stay UUIDs).
-	nameRule, err := db.CreateRule(ctx, userID, &model.AutomationRuleCreate{
-		Name:            "Name Cond Rule",
+	rule, err := db.CreateRule(ctx, userID, &model.AutomationRuleCreate{
+		Name:            "UUID condition rule",
 		TriggerEvent:    "on_import",
-		Conditions:      json.RawMessage(`[{"field":"has_tag","op":"eq","value":"Berglauf"}]`),
+		Conditions:      json.RawMessage(`[{"field":"has_tag","op":"eq","value":"` + tagA.ID + `"}]`),
 		ConditionsLogic: "and",
-		ConditionGroups: json.RawMessage(`[{"logic":"and","conditions":[{"field":"tags","op":"contains","value":"Berglauf"}]}]`),
+		ConditionGroups: json.RawMessage(`[{"logic":"and","conditions":[{"field":"tags","op":"contains","value":"` + tagA.ID + `"}]}]`),
 		Actions:         json.RawMessage(`[{"action":"set_field","params":{"field":"hide_map","value":true}}]`),
 		Branches: json.RawMessage(`[
-			{"type":"if","condition_groups":[{"logic":"and","conditions":[{"field":"has_tag","op":"eq","value":"Berglauf"},{"field":"tags","op":"contains","value":"` + tagA.ID + `"}]}],"actions":[{"action":"set_field","params":{"field":"hide_map","value":true}}]}
+			{"type":"if","condition_groups":[{"logic":"and","conditions":[{"field":"has_tag","op":"eq","value":"` + tagA.ID + `"},{"field":"tags","op":"contains","value":"` + tagA.ID + `"}]}],"actions":[{"action":"set_field","params":{"field":"hide_map","value":true}}]}
 		]`),
 	})
 	if err != nil {
-		t.Fatalf("CreateRule nameRule: %v", err)
+		t.Fatalf("CreateRule rule: %v", err)
 	}
 
-	// 2. Rename Berglauf -> Gipfellauf: exact name conditions MUST rewrite to "Gipfellauf"
-	//    while UUID condition stays tagA.ID.
+	// A tag whose name happens to be another tag's UUID has no rule references.
+	decoy, err := db.CreateTag(ctx, userID, tagA.ID, "#2563EB", "#FFFFFF", false, nil, nil, "", nil, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	decoyImpact, err := db.GetTagDeleteImpact(ctx, userID, decoy.ID)
+	if err != nil || decoyImpact.AutomationRuleRefs != 0 {
+		t.Fatalf("unexpected rule references for UUID-shaped name: %+v, err=%v", decoyImpact, err)
+	}
+	if _, err := db.UpdateTag(ctx, decoy.ID, userID, "Other", "", "", nil, nil, nil, nil, nil, nil, nil, false); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := db.UpdateTag(ctx, tagA.ID, userID, "Gipfellauf", "", "", nil, nil, nil, nil, nil, nil, nil, false); err != nil {
 		t.Fatalf("UpdateTag rename: %v", err)
 	}
-	afterRename, err := db.GetRule(ctx, nameRule.ID, userID)
+	afterRename, err := db.GetRule(ctx, rule.ID, userID)
 	if err != nil || afterRename == nil {
 		t.Fatalf("GetRule after rename: %v", err)
 	}
-	if !strings.Contains(string(afterRename.Conditions), `"Gipfellauf"`) || strings.Contains(string(afterRename.Conditions), `"Berglauf"`) {
-		t.Fatalf("conditions after rename = %s, want Gipfellauf", afterRename.Conditions)
-	}
-	if !strings.Contains(string(afterRename.ConditionGroups), `"Gipfellauf"`) {
-		t.Fatalf("condition_groups after rename = %s, want Gipfellauf", afterRename.ConditionGroups)
-	}
-	if !strings.Contains(string(afterRename.Branches), `"Gipfellauf"`) || !strings.Contains(string(afterRename.Branches), tagA.ID) {
-		t.Fatalf("branches after rename = %s, want both Gipfellauf and preserved UUID %s", afterRename.Branches, tagA.ID)
+	for _, raw := range []json.RawMessage{afterRename.Conditions, afterRename.ConditionGroups, afterRename.Branches} {
+		if !strings.Contains(string(raw), tagA.ID) || strings.Contains(string(raw), "Other") {
+			t.Fatalf("rename changed tag reference %s in %s", tagA.ID, raw)
+		}
 	}
 
-	// 3. Merge preview into weather system tag on an on_import rule MUST detect conflict!
 	weatherPreview, err := db.GetTagMergePreview(ctx, userID, weatherID, tagA.ID)
 	if err != nil {
 		t.Fatalf("GetTagMergePreview weather: %v", err)
 	}
 	if weatherPreview.BlockedReason == nil || *weatherPreview.BlockedReason != "rule_conflict" {
-		t.Fatalf("expected weather on_import conflict for name-based rule, got %+v", weatherPreview)
+		t.Fatalf("expected weather on_import conflict for UUID condition, got %+v", weatherPreview)
 	}
 	if len(weatherPreview.ConflictingRules) != 1 || weatherPreview.ConflictingRules[0].Reason != "field_trigger" {
 		t.Fatalf("weather ConflictingRules = %+v, want field_trigger", weatherPreview.ConflictingRules)
 	}
 
-	// 4. Merge Gipfellauf -> Trail: name conditions rewrite to "Trail", UUID condition rewrites to tagB.ID.
 	mergePreview, err := db.GetTagMergePreview(ctx, userID, tagB.ID, tagA.ID)
 	if err != nil {
 		t.Fatalf("GetTagMergePreview ordinary: %v", err)
 	}
-	if len(mergePreview.AffectedRules) != 1 || mergePreview.AffectedRules[0].ID != nameRule.ID {
-		t.Fatalf("mergePreview.AffectedRules = %+v, want [%s]", mergePreview.AffectedRules, nameRule.ID)
+	if len(mergePreview.AffectedRules) != 1 || mergePreview.AffectedRules[0].ID != rule.ID {
+		t.Fatalf("mergePreview.AffectedRules = %+v, want [%s]", mergePreview.AffectedRules, rule.ID)
 	}
 	if _, err := db.MergeTag(ctx, tagB.ID, tagA.ID, userID); err != nil {
 		t.Fatalf("MergeTag Gipfellauf -> Trail: %v", err)
 	}
-	afterMerge, err := db.GetRule(ctx, nameRule.ID, userID)
+	afterMerge, err := db.GetRule(ctx, rule.ID, userID)
 	if err != nil || afterMerge == nil {
 		t.Fatalf("GetRule after merge: %v", err)
 	}
-	if !strings.Contains(string(afterMerge.Conditions), `"Trail"`) || strings.Contains(string(afterMerge.Conditions), `"Gipfellauf"`) {
-		t.Fatalf("conditions after merge = %s, want Trail", afterMerge.Conditions)
-	}
-	if !strings.Contains(string(afterMerge.ConditionGroups), `"Trail"`) {
-		t.Fatalf("condition_groups after merge = %s, want Trail", afterMerge.ConditionGroups)
-	}
-	if !strings.Contains(string(afterMerge.Branches), `"Trail"`) || !strings.Contains(string(afterMerge.Branches), tagB.ID) {
-		t.Fatalf("branches after merge = %s, want Trail and UUID %s", afterMerge.Branches, tagB.ID)
+	for _, raw := range []json.RawMessage{afterMerge.Conditions, afterMerge.ConditionGroups, afterMerge.Branches} {
+		if !strings.Contains(string(raw), tagB.ID) || strings.Contains(string(raw), tagA.ID) {
+			t.Fatalf("merge did not replace %s with %s in %s", tagA.ID, tagB.ID, raw)
+		}
 	}
 
-	// 5. Delete impact & DeleteTag on Trail: name-based rule MUST be counted and stamped invalid_reference.
 	impact, err := db.GetTagDeleteImpact(ctx, userID, tagB.ID)
 	if err != nil {
 		t.Fatalf("GetTagDeleteImpact Trail: %v", err)
@@ -1127,7 +1120,7 @@ func TestNameBasedTagConditionsLifecycleCreateRenameMergeDelete(t *testing.T) {
 	if err := db.DeleteTag(ctx, tagB.ID, userID); err != nil {
 		t.Fatalf("DeleteTag Trail: %v", err)
 	}
-	afterDelete, err := db.GetRule(ctx, nameRule.ID, userID)
+	afterDelete, err := db.GetRule(ctx, rule.ID, userID)
 	if err != nil || afterDelete == nil {
 		t.Fatalf("GetRule after delete: %v", err)
 	}

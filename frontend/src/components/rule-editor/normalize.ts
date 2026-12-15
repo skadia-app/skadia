@@ -239,7 +239,12 @@ function validateConditionGroupsForSubmit(
       const type = def?.valueTypes[op]
       if (!def?.triggers.includes(trigger) || !type) throw new Error(t('ruleEditor.incompatible'))
       if (type === 'none') continue
-      if (def.inputType === 'tag' && tags.some(tag => tag.name === value && unavailableTag(tag, trigger)))
+      if (
+        def.inputType === 'tag' &&
+        typeof value === 'string' &&
+        value.trim() !== '' &&
+        tags.some(tag => isValidTagRecord(tag) && sameId(tag.id, value.trim()) && unavailableTag(tag, trigger))
+      )
         throw new Error(t('ruleEditor.weatherTagUnavailable'))
       if ((type === 'number' || type === 'range') && !hasValidNumericConditionValue(condition)) {
         throw new Error(

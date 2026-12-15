@@ -2,6 +2,7 @@ package rules_test
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/skadia-app/skadia/services/api/internal/rules"
@@ -387,26 +388,41 @@ func TestEvaluate_HasLift(t *testing.T) {
 }
 
 func TestEvalCondition_HasTag_Neq(t *testing.T) {
+	const (
+		indoorID  = "00000000-0000-4000-8000-000000000001"
+		frostID   = "00000000-0000-4000-8000-000000000002"
+		outdoorID = "00000000-0000-4000-8000-000000000003"
+	)
 	activity := map[string]any{
-		"tags": []string{"indoor", "frost"},
+		"tag_ids": []string{indoorID, frostID},
 	}
 	makeGroups := func(c rules.Condition) []rules.ConditionGroup {
 		return []rules.ConditionGroup{{Logic: "and", Conditions: []rules.Condition{c}}}
 	}
 	// neq = tag is NOT present → true
-	if !rules.EvaluateGroups(makeGroups(rules.Condition{Field: "has_tag", Op: "neq", Value: "outdoor"}), activity) {
+	if !rules.EvaluateGroups(makeGroups(rules.Condition{Field: "has_tag", Op: "neq", Value: outdoorID}), activity) {
 		t.Fatal("expected neq to return true when tag is absent")
 	}
 	// neq = tag IS present → false
-	if rules.EvaluateGroups(makeGroups(rules.Condition{Field: "has_tag", Op: "neq", Value: "indoor"}), activity) {
+	if rules.EvaluateGroups(makeGroups(rules.Condition{Field: "has_tag", Op: "neq", Value: indoorID}), activity) {
 		t.Fatal("expected neq to return false when tag is present")
 	}
-	// An empty list is conclusive only if the tags were loaded.
-	if !rules.EvaluateGroups(makeGroups(rules.Condition{Field: "has_tag", Op: "neq", Value: "anything"}), map[string]any{"tags": []string{}}) {
+	// Uppercase UUID operand matches case-insensitively in matchList.
+	if rules.EvaluateGroups(makeGroups(rules.Condition{Field: "has_tag", Op: "neq", Value: strings.ToUpper(indoorID)}), activity) {
+		t.Fatal("expected uppercase UUID neq to return false when tag is present")
+	}
+	if !rules.EvaluateGroups(makeGroups(rules.Condition{Field: "has_tag", Op: "eq", Value: strings.ToUpper(indoorID)}), activity) {
+		t.Fatal("expected uppercase UUID operand to match lowercase tag_ids")
+	}
+	if !rules.EvaluateGroups(makeGroups(rules.Condition{Field: "tags", Op: "contains", Value: indoorID}), map[string]any{"tag_ids": []string{strings.ToUpper(indoorID)}}) {
+		t.Fatal("expected lowercase UUID operand to match uppercase tag_ids value")
+	}
+	// An empty list is conclusive only if the tag_ids were loaded.
+	if !rules.EvaluateGroups(makeGroups(rules.Condition{Field: "has_tag", Op: "neq", Value: outdoorID}), map[string]any{"tag_ids": []string{}}) {
 		t.Fatal("expected neq to return true when activity has no tags")
 	}
-	if rules.EvaluateGroups(makeGroups(rules.Condition{Field: "has_tag", Op: "neq", Value: "anything"}), map[string]any{}) {
-		t.Fatal("missing tags must not match neq")
+	if rules.EvaluateGroups(makeGroups(rules.Condition{Field: "has_tag", Op: "neq", Value: outdoorID}), map[string]any{}) {
+		t.Fatal("missing tag_ids must not match neq")
 	}
 }
 
