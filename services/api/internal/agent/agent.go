@@ -16,8 +16,6 @@ const (
 	// defaultMaxHops is used when the profile sets no round limit.
 	defaultMaxHops          = 5
 	defaultResultCharFactor = 200
-	defaultContextWindow    = 8000
-	minResponseTokens       = 256
 )
 
 type Config struct {
@@ -184,9 +182,12 @@ func (a *Agent) Stream(ctx context.Context, req ChatRequest, sink SSESink) error
 			return nil
 		}
 		messages[0] = exposure.systemMessage()
-		// The choice step's offer does not hold the loaded tools, so evicting
-		// them would not shrink the request.
-		fit, ok := fitExposedRequest(messages, exposure, offer, toolsAllowed && !routing, profile, contextWindow)
+		// Keep the routing offer fixed, including tools carried over for follow-ups.
+		var adjustable *exposureState
+		if toolsAllowed && !routing {
+			adjustable = exposure
+		}
+		fit, ok := fitRequest(messages, profile, contextWindow, offer, adjustable)
 		if !ok {
 			sendChatError(sink, req.MessageID, ErrContextWindowExceeded)
 			return ErrContextWindowExceeded
@@ -432,113 +433,12 @@ func (a *Agent) chatParams(cfg LLMConfig, profile *ModelProfile, messages []conv
 	return params
 }
 
-func effectiveContextWindow(profile *ModelProfile, cfg LLMConfig) int {
-	if cfg.ContextWindow > 0 {
-		window := cfg.ContextWindow
-		if profile != nil && profile.HasContextTokenOverride && profile.MaxContextTokens > 0 && profile.MaxContextTokens < window {
-			window = profile.MaxContextTokens
-		}
-		return window
-	}
-	if profile != nil && profile.MaxContextTokens > 0 {
-		if profile.HasContextTokenOverride && profile.MaxContextTokens > defaultProfiles["large"].MaxContextTokens {
-			return defaultProfiles["large"].MaxContextTokens
-		}
-		return profile.MaxContextTokens
-	}
-	return defaultContextWindow
-}
-
-func responseTokenBudget(profile *ModelProfile, contextWindow int) int {
-	maxTokens := 1000
-	if profile != nil && profile.MaxResponseTokens > 0 {
-		maxTokens = profile.MaxResponseTokens
-	}
-	if contextWindow <= 0 {
-		return maxTokens
-	}
-	capTokens := max(contextWindow/4, minResponseTokens)
-	if maxTokens > capTokens {
-		maxTokens = capTokens
-	}
-	return maxTokens
-}
-
-type fittedChatRequest struct {
-	Messages  []conversationMessage
-	Tools     []llmwire.ToolDefinition
-	MaxTokens int
-}
-
-// fitChatRequest fits a request with a fixed tool list (the summary step).
-func fitChatRequest(messages []conversationMessage, tools []llmwire.ToolDefinition, profile *ModelProfile, contextWindow int) (fittedChatRequest, bool) {
-	maxTokens := responseTokenBudget(profile, contextWindow)
-	if contextWindow <= 0 {
-		return fittedChatRequest{Messages: messages, Tools: tools, MaxTokens: maxTokens}, true
-	}
-	messages = trimReplayToContext(messages, tools, maxTokens, contextWindow)
-	messages = trimConversationToContext(messages, tools, maxTokens, contextWindow)
-	messages = shrinkToolResultsToContext(messages, tools, maxTokens, contextWindow)
-	if estimatedRequestTokens(messages, tools, maxTokens) <= contextWindow {
-		return fittedChatRequest{Messages: messages, Tools: tools, MaxTokens: maxTokens}, true
-	}
-	baseTokens := estimatedRequestTokens(messages, tools, 0)
-	available := contextWindow - baseTokens
-	if available < minResponseTokens {
-		return fittedChatRequest{Messages: messages, Tools: tools, MaxTokens: maxTokens}, false
-	}
-	if maxTokens > available {
-		maxTokens = available
-	}
-	if estimatedRequestTokens(messages, tools, maxTokens) > contextWindow {
-		return fittedChatRequest{Messages: messages, Tools: tools, MaxTokens: maxTokens}, false
-	}
-	return fittedChatRequest{Messages: messages, Tools: tools, MaxTokens: maxTokens}, true
-}
-
 // maxHopsForProfile returns the round limit of a turn.
 func maxHopsForProfile(profile *ModelProfile) int {
 	if profile == nil || profile.MaxHops <= 0 {
 		return defaultMaxHops
 	}
 	return profile.MaxHops
-}
-
-// fitExposedRequest fits a request into the context window. It trims, in
-// order, the history, then unprotected loaded tools (when adjustOffer), then
-// tool results of the running turn. In full mode tools are never removed;
-// when trimming the history is not enough, the turn continues in index mode.
-func fitExposedRequest(messages []conversationMessage, exposure *exposureState, offer func() []llmwire.ToolDefinition, adjustOffer bool, profile *ModelProfile, contextWindow int) (fittedChatRequest, bool) {
-	maxTokens := responseTokenBudget(profile, contextWindow)
-	if contextWindow <= 0 {
-		return fittedChatRequest{Messages: messages, Tools: offer(), MaxTokens: maxTokens}, true
-	}
-	over := func() bool { return estimatedRequestTokens(messages, offer(), maxTokens) > contextWindow }
-	messages = trimReplayToContext(messages, offer(), maxTokens, contextWindow)
-	messages = trimConversationToContext(messages, offer(), maxTokens, contextWindow)
-	if adjustOffer && over() && exposure.mode == ExposureFull {
-		exposure.switchToIndex()
-		messages[0] = exposure.systemMessage()
-		messages = trimConversationToContext(messages, offer(), maxTokens, contextWindow)
-	}
-	for adjustOffer && over() {
-		if _, ok := exposure.evictOne(); !ok {
-			break
-		}
-	}
-	tools := offer()
-	messages = shrinkToolResultsToContext(messages, tools, maxTokens, contextWindow)
-	if estimatedRequestTokens(messages, tools, maxTokens) <= contextWindow {
-		return fittedChatRequest{Messages: messages, Tools: tools, MaxTokens: maxTokens}, true
-	}
-	available := contextWindow - estimatedRequestTokens(messages, tools, 0)
-	if available < minResponseTokens {
-		return fittedChatRequest{Messages: messages, Tools: tools, MaxTokens: maxTokens}, false
-	}
-	if maxTokens > available {
-		maxTokens = available
-	}
-	return fittedChatRequest{Messages: messages, Tools: tools, MaxTokens: maxTokens}, true
 }
 
 func (a *Agent) resolveLLM(ctx context.Context, userID string) (LLMConfig, error) {

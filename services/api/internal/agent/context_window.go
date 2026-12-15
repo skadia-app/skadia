@@ -7,6 +7,90 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/agent/llmwire"
 )
 
+const (
+	defaultContextWindow = 8000
+	minResponseTokens    = 256
+)
+
+func effectiveContextWindow(profile *ModelProfile, cfg LLMConfig) int {
+	if cfg.ContextWindow > 0 {
+		window := cfg.ContextWindow
+		if profile != nil && profile.HasContextTokenOverride && profile.MaxContextTokens > 0 && profile.MaxContextTokens < window {
+			window = profile.MaxContextTokens
+		}
+		return window
+	}
+	if profile != nil && profile.MaxContextTokens > 0 {
+		if profile.HasContextTokenOverride && profile.MaxContextTokens > defaultProfiles["large"].MaxContextTokens {
+			return defaultProfiles["large"].MaxContextTokens
+		}
+		return profile.MaxContextTokens
+	}
+	return defaultContextWindow
+}
+
+func responseTokenBudget(profile *ModelProfile, contextWindow int) int {
+	maxTokens := 1000
+	if profile != nil && profile.MaxResponseTokens > 0 {
+		maxTokens = profile.MaxResponseTokens
+	}
+	if contextWindow <= 0 {
+		return maxTokens
+	}
+	return min(maxTokens, max(contextWindow/4, minResponseTokens))
+}
+
+type fittedChatRequest struct {
+	Messages  []conversationMessage
+	Tools     []llmwire.ToolDefinition
+	MaxTokens int
+}
+
+// fitChatRequest fits a request with a fixed tool list (the summary step).
+func fitChatRequest(messages []conversationMessage, tools []llmwire.ToolDefinition, profile *ModelProfile, contextWindow int) (fittedChatRequest, bool) {
+	offer := func() []llmwire.ToolDefinition { return tools }
+	return fitRequest(messages, profile, contextWindow, offer, nil)
+}
+
+// fitRequest trims replay, history, adjustable tools and live results in that
+// order before reducing the response budget. A fixed offer cannot evict tools.
+func fitRequest(messages []conversationMessage, profile *ModelProfile, contextWindow int, offer func() []llmwire.ToolDefinition, adjustable *exposureState) (fittedChatRequest, bool) {
+	maxTokens := responseTokenBudget(profile, contextWindow)
+	tools := offer()
+	if contextWindow <= 0 {
+		return fittedChatRequest{Messages: messages, Tools: tools, MaxTokens: maxTokens}, true
+	}
+
+	messages = trimReplayToContext(messages, tools, maxTokens, contextWindow)
+	messages = trimConversationToContext(messages, tools, maxTokens, contextWindow)
+	if adjustable != nil {
+		// Full mode never evicts tools. Switch to index mode first.
+		if adjustable.mode == ExposureFull && estimatedRequestTokens(messages, tools, maxTokens) > contextWindow {
+			adjustable.switchToIndex()
+			messages[0] = adjustable.systemMessage()
+			tools = offer()
+			messages = trimConversationToContext(messages, tools, maxTokens, contextWindow)
+		}
+		for estimatedRequestTokens(messages, tools, maxTokens) > contextWindow {
+			if _, ok := adjustable.evictOne(); !ok {
+				break
+			}
+			tools = offer()
+		}
+	}
+
+	messages = shrinkToolResultsToContext(messages, tools, maxTokens, contextWindow)
+	fit := fittedChatRequest{Messages: messages, Tools: tools, MaxTokens: maxTokens}
+	available := contextWindow - estimatedRequestTokens(messages, tools, 0)
+	if available < maxTokens {
+		if available < minResponseTokens {
+			return fit, false
+		}
+		fit.MaxTokens = available
+	}
+	return fit, true
+}
+
 func shrinkToolResultsToContext(messages []conversationMessage, tools []llmwire.ToolDefinition, maxTokens int, contextWindow int) []conversationMessage {
 	if contextWindow <= 0 || estimatedRequestTokens(messages, tools, maxTokens) <= contextWindow {
 		return messages
