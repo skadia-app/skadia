@@ -956,6 +956,7 @@ func (e *Engine) doInsert(
 	targetCols []targetColumn,
 ) (insertResult, error) {
 	colParts := make([]string, 0, len(insertCols))
+	insertedCols := make([]string, 0, len(insertCols))
 	valParts := make([]string, 0, len(insertCols))
 	args := make([]any, 0, len(insertCols))
 
@@ -969,6 +970,7 @@ func (e *Engine) doInsert(
 			continue
 		}
 		colParts = append(colParts, pgx.Identifier{col}.Sanitize())
+		insertedCols = append(insertedCols, col)
 		if geometryCols[col] {
 			if val == nil {
 				valParts = append(valParts, fmt.Sprintf("$%d", n))
@@ -1007,7 +1009,30 @@ func (e *Engine) doInsert(
 	)
 
 	ignoreConflicts := isHealthTable(spec.Name) || spec.IgnoreConflicts
-	if ignoreConflicts {
+	if spec.Conflict == cmUpsert && len(spec.ConflictKeys) > 0 {
+		conflictTargets := make([]string, len(spec.ConflictKeys))
+		for i, k := range spec.ConflictKeys {
+			conflictTargets[i] = pgx.Identifier{k}.Sanitize()
+		}
+		var updateParts []string
+		for _, col := range insertedCols {
+			if slices.Contains(spec.ConflictKeys, col) {
+				continue
+			}
+			ident := pgx.Identifier{col}.Sanitize()
+			updateParts = append(updateParts, fmt.Sprintf("%s = EXCLUDED.%s", ident, ident))
+		}
+		if len(updateParts) > 0 {
+			query += fmt.Sprintf(
+				" ON CONFLICT (%s) DO UPDATE SET %s",
+				strings.Join(conflictTargets, ", "),
+				strings.Join(updateParts, ", "),
+			)
+		} else {
+			ignoreConflicts = true
+			query += fmt.Sprintf(" ON CONFLICT (%s) DO NOTHING", strings.Join(conflictTargets, ", "))
+		}
+	} else if ignoreConflicts {
 		query += " ON CONFLICT DO NOTHING"
 	}
 
@@ -1037,7 +1062,8 @@ func (e *Engine) doInsert(
 // derivation: sync_system_flags_and_tags coalesces is_indoor to false before
 // OR-ing in the 'Indoor' tag, so the default yields the same result.
 var nullDefaultColumns = map[string]map[string]bool{
-	"activities": {"is_indoor": true, "hide_map": true, "is_round_trip": true},
+	"activities":    {"is_indoor": true, "hide_map": true, "is_round_trip": true},
+	"activity_tags": {"assigned_by": true},
 }
 
 // nullFallsBackToDefault reports whether a NULL export value for table.col
