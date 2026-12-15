@@ -2228,11 +2228,17 @@ func (db *DB) refreshGroupsAfterActivityDelete(userID string, deletedIDs []strin
 }
 
 func (db *DB) ActivityOwnedBy(ctx context.Context, activityID, userID string) (bool, error) {
-	return activityOwnedBy(ctx, db.Pool, activityID, userID)
-}
-
-func (db *DB) ActivityOwnedByTx(ctx context.Context, tx pgx.Tx, activityID, userID string) (bool, error) {
-	return activityOwnedBy(ctx, tx, activityID, userID)
+	if strings.TrimSpace(userID) == "" {
+		return false, fmt.Errorf("userID must not be empty")
+	}
+	var owned bool
+	if err := db.Pool.QueryRow(ctx,
+		`SELECT EXISTS (SELECT 1 FROM activities WHERE id = $1 AND user_id = $2)`,
+		activityID, userID,
+	).Scan(&owned); err != nil {
+		return false, err
+	}
+	return owned, nil
 }
 
 type dbQueryer interface {
@@ -2282,20 +2288,6 @@ func isOptionalMetadataIgnorableErr(err error) bool {
 		}
 	}
 	return false
-}
-
-func activityOwnedBy(ctx context.Context, q dbQueryer, activityID, userID string) (bool, error) {
-	if strings.TrimSpace(userID) == "" {
-		return false, fmt.Errorf("userID must not be empty")
-	}
-	var owned bool
-	if err := q.QueryRow(ctx,
-		`SELECT EXISTS (SELECT 1 FROM activities WHERE id = $1 AND user_id = $2)`,
-		activityID, userID,
-	).Scan(&owned); err != nil {
-		return false, err
-	}
-	return owned, nil
 }
 
 // DeleteActivities deletes multiple activities by ID that belong to the given user.
