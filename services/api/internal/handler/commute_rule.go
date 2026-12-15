@@ -52,6 +52,11 @@ type commuteRuleRequest struct {
 	DestZoneID string   `json:"dest_zone_id"`
 }
 
+func validCommuteCoordinates(lat, lon float64) bool {
+	// Inclusive comparisons also reject NaN and infinities.
+	return -90 <= lat && lat <= 90 && -180 <= lon && lon <= 180
+}
+
 type commuteRuleResponse struct {
 	RuleID  string `json:"rule_id"`
 	Created bool   `json:"created"`
@@ -236,73 +241,76 @@ func (h *Handler) CreateOrExtendCommuteRule(w http.ResponseWriter, r *http.Reque
 	})
 }
 
-// commuteRouteExists returns true if a branch matching the given start/end coordinates
-// (within threshold meters, forward or reverse) already exists in the rule.
-func commuteRouteExists(rule *model.AutomationRule, startLat, startLon, endLat, endLon, threshold float64) bool {
-	if !rule.HasBranches() {
-		return false
-	}
+type commuteRoute struct {
+	startLat, startLon, destLat, destLon float64
+	roundTrip                            bool
+}
+
+// commuteRoutes never combines geofences from different condition groups.
+func commuteRoutes(raw json.RawMessage) []commuteRoute {
 	type condition struct {
-		Field string         `json:"field"`
-		Value map[string]any `json:"value"`
+		Field string          `json:"field"`
+		Value json.RawMessage `json:"value"`
 	}
-	type condGroup struct {
+	type group struct {
 		Conditions []condition `json:"conditions"`
 	}
-	type branch struct {
-		ConditionGroups []condGroup `json:"condition_groups"`
+	var branches []struct {
+		Groups []group `json:"condition_groups"`
 	}
-	var branches []branch
-	if err := json.Unmarshal(rule.Branches, &branches); err != nil {
-		return false
+	if json.Unmarshal(raw, &branches) != nil {
+		return nil
 	}
 
+	type geofence struct {
+		Check string   `json:"check"`
+		Lat   *float64 `json:"lat"`
+		Lon   *float64 `json:"lon"`
+	}
+	var routes []commuteRoute
 	for _, b := range branches {
-		if len(b.ConditionGroups) == 0 {
-			continue
-		}
-		var bStartLat, bStartLon, bEndLat, bEndLon float64
-		var bDwellLat, bDwellLon float64
-		var hasStart, hasEnd, hasDwell bool
-		for _, c := range b.ConditionGroups[0].Conditions {
-			if c.Field != "geofence" {
+		for _, g := range b.Groups {
+			var start, end, dwell *geofence
+			for _, c := range g.Conditions {
+				if c.Field != "geofence" {
+					continue
+				}
+				var fence geofence
+				if json.Unmarshal(c.Value, &fence) != nil || fence.Lat == nil || fence.Lon == nil ||
+					!validCommuteCoordinates(*fence.Lat, *fence.Lon) {
+					continue
+				}
+				switch fence.Check {
+				case "start":
+					start = &fence
+				case "end":
+					end = &fence
+				case "dwell":
+					dwell = &fence
+				}
+			}
+			if start == nil || end == nil {
 				continue
 			}
-			check, _ := c.Value["check"].(string)
-			lat, _ := c.Value["lat"].(float64)
-			lon, _ := c.Value["lon"].(float64)
-			switch check {
-			case "start":
-				bStartLat, bStartLon = lat, lon
-				hasStart = true
-			case "end":
-				bEndLat, bEndLon = lat, lon
-				hasEnd = true
-			case "dwell":
-				bDwellLat, bDwellLon = lat, lon
-				hasDwell = true
+			if dwell != nil {
+				end = dwell
 			}
+			routes = append(routes, commuteRoute{
+				startLat: *start.Lat, startLon: *start.Lon, destLat: *end.Lat, destLon: *end.Lon, roundTrip: dwell != nil,
+			})
 		}
-		if !hasStart || !hasEnd {
-			continue
-		}
-		if hasDwell {
-			// Roundtrip branch: start≈end≈home, discriminator is the dwell (work) location.
-			// The caller passes endLat/endLon as the work/dest location for roundtrip checks.
-			if geo.DistanceHaversine(startLat, startLon, bStartLat, bStartLon) <= threshold &&
-				geo.DistanceHaversine(endLat, endLon, bDwellLat, bDwellLon) <= threshold {
-				return true
-			}
-			continue
-		}
-		// Forward match.
-		if geo.DistanceHaversine(startLat, startLon, bStartLat, bStartLon) <= threshold &&
-			geo.DistanceHaversine(endLat, endLon, bEndLat, bEndLon) <= threshold {
+	}
+	return routes
+}
+
+func commuteRouteExists(rule *model.AutomationRule, startLat, startLon, endLat, endLon, threshold float64) bool {
+	for _, route := range commuteRoutes(rule.Branches) {
+		if geo.DistanceHaversine(startLat, startLon, route.startLat, route.startLon) <= threshold &&
+			geo.DistanceHaversine(endLat, endLon, route.destLat, route.destLon) <= threshold {
 			return true
 		}
-		// Reverse match.
-		if geo.DistanceHaversine(startLat, startLon, bEndLat, bEndLon) <= threshold &&
-			geo.DistanceHaversine(endLat, endLon, bStartLat, bStartLon) <= threshold {
+		if !route.roundTrip && geo.DistanceHaversine(startLat, startLon, route.destLat, route.destLon) <= threshold &&
+			geo.DistanceHaversine(endLat, endLon, route.startLat, route.startLon) <= threshold {
 			return true
 		}
 	}
