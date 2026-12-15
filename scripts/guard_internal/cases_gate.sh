@@ -105,6 +105,7 @@ gate_deny "'codespace cp' is not supported" codespace cp -c zz remote:zz.txt ../
 # --- request bodies and query documents have no accepted spelling -------------
 pull="repos/$GH_SLUG/pulls/3"
 labels="repos/$GH_SLUG/issues/3/labels"
+stacks="repos/$GH_SLUG/stacks"
 heads="repos/$GH_SLUG/git/refs/heads"
 DENY_INPUT="$TMP/gate-input"
 printf '{"body":"about %s"}' "$PT_A" > "$DENY_INPUT"
@@ -179,6 +180,25 @@ gate_deny "field name" api -XPUT "$pull/merge" -f body=plain
 gate_deny "field name" api -XPUT "$pull/update-branch" -f sha=abc
 gate_deny "field name" api -XPOST "$labels" -f labels=plain
 gate_deny "field name" api -XDELETE "$heads/zz" -f body=plain
+stack_pair=(-F 'pull_requests[]=101' -F 'pull_requests[]=102')
+gate_deny "route or method" api "$stacks" "${stack_pair[@]}"
+gate_deny "route or method" api -XPATCH "$stacks" "${stack_pair[@]}"
+gate_deny "route or method" api -XPOST "$stacks/1" "${stack_pair[@]}"
+gate_deny "route or method" api -XPOST "$stacks?x=1" "${stack_pair[@]}"
+gate_deny "field name" api -XPOST "$labels" "${stack_pair[@]}"
+gate_deny "at least two" api -XPOST "$stacks"
+gate_deny "at least two" api -XPOST "$stacks" -F 'pull_requests[]=101'
+gate_deny "duplicate pull request" api -XPOST "$stacks" "${stack_pair[@]}" -F 'pull_requests[]=101'
+gate_deny "unsupported stack option" api -XPOST "$stacks" "${stack_pair[@]}" -H 'Accept: application/json'
+gate_deny "unsupported stack option" api -XPOST "$stacks" "${stack_pair[@]}" --hostname example.invalid
+gate_deny "option --input" api -XPOST "$stacks" "${stack_pair[@]}" --input -
+gate_deny "typed positive integers" api -XPOST "$stacks" "${stack_pair[@]}" -f 'pull_requests[]=103'
+for name in 'pull_requests' 'pull_requests[0]' 'labels[]' 'title'; do
+    gate_deny "field name" api -XPOST "$stacks" "${stack_pair[@]}" -F "$name=103"
+done
+for value in 0 -3 003 +3 3.0 3e1 true false null '' '@-' '@../gate-key' '3=4' 9223372036854775808; do
+    gate_deny "typed positive integers" api -XPOST "$stacks" "${stack_pair[@]}" --field="pull_requests[]=$value"
+done
 for branch in '' '{branch}' ':branch' 'feature/../zz' 'feature//zz' 'feature/zz/' 'feature%2Fzz' 'feature?x' 'feature#x'; do
     gate_deny "route or method" api -XDELETE "$heads/$branch"
 done
@@ -206,6 +226,10 @@ gate_write api -XPUT "$pull/update-branch" -f expected_head_sha=abc
 gate_write api --method=PATCH "$pull" -f base=main -f "title=${PT_A% *}" --raw-field="body=${PT_A#* }"
 gate_write api -X POST "$labels" -f 'labels[]=one' -f 'labels[]=two'
 gate_write api "$labels" -f 'labels[]=one'
+gate_write api --method POST "$stacks" "${stack_pair[@]}"
+gate_write api -XPOST "$stacks" --field='pull_requests[]=103' "${stack_pair[@]}"
+gg "$GR" "$TMP/in.none" api -XPOST "$stacks" -F 'pull_requests[]=101' -F "pull_requests[]=$gate_number"
+blocks "api: second pull request in a stack" private-word "argument 7"
 gate_write api -XDELETE "$heads/zz/topic"
 gate_write api -XDELETE "$heads/topic/graphql"
 gate_write api -XPATCH "$pull" -f 'body=@../gate-key-term'

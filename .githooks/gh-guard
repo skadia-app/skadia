@@ -963,6 +963,10 @@ case "$CMD" in
             fields="expected_head_sha"
         elif [[ $API_METHOD = POST && $route =~ ^issues/[1-9][0-9]*/labels$ ]]; then
             fields="labels[]"
+        elif [[ $API_METHOD = POST && $explicit = 1 && $route = stacks ]]; then
+            fields="pull_requests[]"
+            stack_fix="use --method POST and repeat -F 'pull_requests[]=NUMBER' in stack order"
+            declare -A stack_numbers=()
         elif [[ $API_METHOD = DELETE && $route =~ ^git/refs/heads/([a-zA-Z0-9_./+-]+)$ ]]; then
             API_BRANCH="${BASH_REMATCH[1]}"
             git check-ref-format "refs/heads/$API_BRANCH" || refuse "$route_error" "$route_fix"
@@ -971,7 +975,13 @@ case "$CMD" in
             refuse "$route_error" "$route_fix"
         fi
         for ((m = 0; m < ${#OPT_NAME[@]}; m++)); do
-            case "${OPT_NAME[m]}" in field|raw-field) ;; *) continue ;; esac
+            case "${OPT_NAME[m]}" in
+                field|raw-field) ;;
+                method) continue ;;
+                *)
+                    [ "$route" != stacks ] || refuse "unsupported stack option" "$stack_fix"
+                    continue ;;
+            esac
             pair="${OPT_VAL[m]}"
             key="${pair%%=*}"
             value="${pair#*=}"
@@ -980,10 +990,20 @@ case "$CMD" in
             if [[ $pair != *=* || -z $key || $key = *[[:space:]]* || " $fields " != *" $key "* ]]; then
                 refuse "unsupported API field name or missing value" "use only key=value fields for this route"
             fi
-            if [[ ${OPT_NAME[m]} = field && ! $value =~ ^(true|false|0|-?[1-9][0-9]*)$ ]]; then
+            if [ "$route" = stacks ]; then
+                # Require typed fields. The test builtin also rejects integer overflow.
+                if [[ ${OPT_NAME[m]} != field || ! $value =~ ^[1-9][0-9]*$ ]] || ! [ "$value" -gt 0 ] 2>/dev/null; then
+                    refuse "stack entries require typed positive integers" "$stack_fix"
+                fi
+                [ -z "${stack_numbers[$value]+x}" ] || refuse "duplicate pull request in stack" "$stack_fix"
+                stack_numbers[$value]=1
+            elif [[ ${OPT_NAME[m]} = field && ! $value =~ ^(true|false|0|-?[1-9][0-9]*)$ ]]; then
                 refuse "typed API fields require a canonical boolean or integer" "use -f for literal text"
             fi
-        done ;;
+        done
+        if [[ $route = stacks && ${#stack_numbers[@]} -lt 2 ]]; then
+            refuse "a stack needs at least two pull requests" "$stack_fix"
+        fi ;;
 esac
 
 # ----------------------------------------------------------------------------
