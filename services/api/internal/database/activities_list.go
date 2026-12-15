@@ -8,6 +8,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
@@ -44,7 +46,7 @@ func (o activityListOrder) orderBy() string {
 }
 
 // after returns the page boundary and its arguments. A malformed sort
-// value starts at the first page. An empty numeric value denotes SQL NULL.
+// value or ID starts at the first page. An empty numeric value denotes SQL NULL.
 func (o activityListOrder) after(cursor string, next int) (string, []any) {
 	if cursor == "" {
 		return "", nil
@@ -54,7 +56,8 @@ func (o activityListOrder) after(cursor string, next int) (string, []any) {
 		return "", nil
 	}
 	value, id, ok := strings.Cut(string(decoded), "|")
-	if !ok {
+	// Cursors always carry a hyphenated UUID, including in the NULL group.
+	if !ok || len(id) != 36 || uuid.Validate(id) != nil {
 		return "", nil
 	}
 
@@ -71,7 +74,12 @@ func (o activityListOrder) after(cursor string, next int) (string, []any) {
 	if value == "" {
 		return fmt.Sprintf("AND %s IS NULL AND activities.id %s $%d", o.column, o.comparison, next), []any{id}
 	}
-	number, err := strconv.ParseFloat(value, 64)
+	var number any
+	if o.column == "elapsed_time_s" {
+		number, err = strconv.ParseInt(value, 10, 32)
+	} else {
+		number, err = strconv.ParseFloat(value, 64)
+	}
 	if err != nil {
 		return "", nil
 	}

@@ -88,11 +88,25 @@ func TestListActivitiesCursorOrder(t *testing.T) {
 			})
 		}
 		t.Run(tc.col+"/invalid", func(t *testing.T) {
-			badValue := base64.URLEncoding.EncodeToString([]byte("invalid|" + ids[0]))
-			for _, cursor := range []string{"%%%", badValue} {
+			encode := func(value, id string) string {
+				return base64.URLEncoding.EncodeToString([]byte(value + "|" + id))
+			}
+			value := "1"
+			if tc.col == "started_at" {
+				value = start.Format(time.RFC3339Nano)
+			}
+			badID := "z" + ids[0][1:]
+			cursors := []string{"%%%", encode("invalid", ids[0]), encode(value, ""), encode(value, badID)}
+			if tc.col != "started_at" {
+				cursors = append(cursors, encode("", badID))
+			}
+			if tc.col == "elapsed_time_s" {
+				cursors = append(cursors, encode("2147483648", ids[0]), encode("90.5", ids[4]))
+			}
+			for _, cursor := range cursors {
 				page, err := db.ListActivities(ctx, userID, cursor, 1, tc.col, "asc", filters)
 				if err != nil || len(page.Activities) != 1 || page.Activities[0].ID != ids[tc.asc[0]] {
-					t.Fatalf("malformed cursor should return first page, got %+v, %v", page, err)
+					t.Errorf("malformed cursor %q should return first page, got %+v, %v", cursor, page, err)
 				}
 			}
 		})
