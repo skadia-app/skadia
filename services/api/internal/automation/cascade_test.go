@@ -28,7 +28,7 @@ func TestCascadePreviewAndLiveAreIdempotent(t *testing.T) {
 	}
 	add(1, "Tag", `{"field":"sport_type","op":"eq","value":"cycling"}`, `{"action":"add_tag","params":{"tag_id":"`+tag.ID+`"}}`, false)
 	add(2, "Gear", `{"field":"tags","op":"contains","value":"`+tag.ID+`"}`, `{"action":"set_gear","params":{"gear_id":"`+gear+`"}}`, false)
-	add(3, "Title", `{"field":"gear_id","op":"eq","value":"`+gear+`"}`, `{"action":"set_name","params":{"template":"Ride"}}`, true)
+	add(3, "Title", `{"field":"gear_id","op":"eq","value":"`+gear+`"}`, `{"action":"set_name","params":{"template":"Ride {gear_name}"}}`, true)
 	add(4, "Stopped", `{"field":"sport_type","op":"eq","value":"cycling"}`, `{"action":"set_name","params":{"template":"Incorrect"}}`, false)
 	list, err := db.ListRules(ctx, owner)
 	if err != nil {
@@ -54,7 +54,7 @@ func TestCascadePreviewAndLiveAreIdempotent(t *testing.T) {
 			t.Fatalf("pass %d: changed=%v err=%v", i, changed, err)
 		}
 		input, err := db.GetOwnedRuleInput(ctx, owner, id)
-		if err != nil || input["title"] != "Ride" || input["gear_name"] != "Tour" {
+		if err != nil || input["title"] != "Ride Tour" || input["gear_name"] != "Tour" {
 			t.Fatalf("pass %d title=%v gear=%v err=%v", i, input["title"], input["gear_name"], err)
 		}
 	}

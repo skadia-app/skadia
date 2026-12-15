@@ -74,6 +74,10 @@ func (job RuleApplication) run(ctx context.Context) (result error) {
 			}
 		}
 	}()
+	templateOptions, err := templatePreferences(ctx, db, job.UserID)
+	if err != nil {
+		return err
+	}
 	specs := collectTrackGeofences(job.Rules)
 	done := 0
 	for ids := range slices.Chunk(job.IDs, ruleBatchSize) {
@@ -102,7 +106,7 @@ func (job RuleApplication) run(ctx context.Context) (result error) {
 		if err := injectTrackSpecs(ctx, db.Pool, ids, inputs, specs); err != nil {
 			return err
 		}
-		ac := applyContext{trigger: string(Manual), overrideTagRemovals: job.Options.OverrideTagRemovals, totals: stats, targets: targets}
+		ac := applyContext{templateOptions: templateOptions, trigger: string(Manual), overrideTagRemovals: job.Options.OverrideTagRemovals, totals: stats, targets: targets}
 		if len(job.Rules) > 1 {
 			ac.lookup, err = loadStateLookup(ctx, db.Pool, job.UserID)
 			if err != nil {

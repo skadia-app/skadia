@@ -6,8 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"math"
-	"regexp"
+
 	"strings"
 	"time"
 
@@ -120,6 +119,7 @@ type ApplyOptions struct {
 }
 
 type applyContext struct {
+	templateOptions     rules.TemplateOptions
 	lookup              StateLookup
 	outcomes            *[]CommittedChangeOutcome
 	totals              map[string]*ruleStats
@@ -200,6 +200,10 @@ func applyRulesToActivity(ctx context.Context, db *database.DB, activityID, user
 		delete(actMap, "rule_pending_import")
 	}
 	if err := injectActivityTrackSpecs(ctx, db.Pool, activityID, actMap, collectTrackGeofences(allRules)); err != nil {
+		return false, err
+	}
+	ac.templateOptions, err = templatePreferences(ctx, db, userID)
+	if err != nil {
 		return false, err
 	}
 	return applyLoadedRules(ctx, db, activityID, userID, allRules, actMap, ac)
@@ -372,15 +376,6 @@ func EvaluateRule(rule model.AutomationRule, actMap map[string]any) bool {
 	return rules.Decide(rule, actMap, false).Status == "matched"
 }
 
-var reToken = regexp.MustCompile(`\{([^}]+)\}`)
-
-// resolveNameTemplate substitutes {token} and {token|fallback} placeholders in
-// tmpl with values from the activity map. Supported tokens:
-//
-//   - Legacy aliases: {city} → start_city, {sport} → sport_type
-//   - Computed:       {distance_km}, {weekday}, {elevation_gain}, {duration}
-//   - Direct fields:  {start_city}, {start_state}, {start_country}, …
-//
 // applyChanges applies a set of rule actions to an activity, handling
 // template resolution, notifications, webhooks, and DB changes.
 //
@@ -408,17 +403,28 @@ func applyChanges(ctx context.Context, db *database.DB, activityID, userID strin
 			continue
 		}
 		val := change.Value
-		if (change.Field == "notify" || change.Field == "set_name_template") && templateInput == nil {
-			templateInput = rules.TemplateInput(rule.TriggerEvent, actMap)
+		_, textEdit := val.(rules.TextEdit)
+		if (textEdit || change.Field == "notify" || change.Field == "set_name_template") && templateInput == nil {
+			templateInput = rules.BuildTemplateContext(rule.TriggerEvent, actMap)
 		}
-		if change.Field == "set_name_template" {
-			if tmpl, ok := val.(string); ok {
-				val = resolveNameTemplate(tmpl, templateInput)
+		if textEdit || change.Field == "set_name_template" {
+			target, edit := renderTextChange(change, templateInput, ac.templateOptions)
+			stored, mutated, err := db.ApplyRuleText(ctx, userID, activityID, change.Field, edit, ac.changes)
+			if err != nil {
+				return anyMutated, err
 			}
+			if mutated {
+				ac.record(true, target, stored)
+				anyMutated = true
+				applied++
+			} else {
+				skipped++
+			}
+			continue
 		}
 		if change.Field == "notify" {
-			if tmpl, ok := val.(string); ok && tmpl != "" {
-				body := resolveNameTemplate(tmpl, templateInput)
+			tmpl, _ := val.(string)
+			if body := rules.RenderTemplate(tmpl, templateInput, ac.templateOptions); body != "" {
 				if err := db.CreateNotificationKeyed(ctx, userID, "rule", rule.Name, body, "notifications.automation.ruleNotification", map[string]any{
 					"ruleName": rule.Name,
 					"message":  body,
@@ -534,63 +540,4 @@ func injectTrackSpecs(ctx context.Context, q database.Querier, activityIDs []str
 		}
 	}
 	return nil
-}
-
-// If a field is missing or nil and no fallback is provided, the token is
-// replaced with an empty string.
-func resolveNameTemplate(tmpl string, actMap map[string]any) string {
-	// Token aliases for backwards compatibility
-	aliases := map[string]string{
-		"city":  "start_city",
-		"sport": "sport_type",
-	}
-
-	return reToken.ReplaceAllStringFunc(tmpl, func(match string) string {
-		inner := match[1 : len(match)-1] // strip { and }
-		field, fallback, hasFallback := strings.Cut(inner, "|")
-		field = strings.TrimSpace(field)
-
-		// Apply alias
-		if alias, ok := aliases[field]; ok {
-			field = alias
-		}
-
-		// Special computed tokens
-		switch field {
-		case "distance_km":
-			if d, ok := actMap["distance_m"]; ok && d != nil {
-				return fmt.Sprintf("%d km", int(math.Round(rules.ToFloat(d)/1000)))
-			}
-		case "weekday":
-			if t, ok := actMap["started_at"].(time.Time); ok {
-				days := []string{"Sonntag", "Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag"}
-				return days[t.Weekday()]
-			}
-		case "elevation_gain":
-			if v, ok := actMap["elevation_gain_m"]; ok && v != nil {
-				return fmt.Sprintf("%.0f", rules.ToFloat(v))
-			}
-		case "duration":
-			if v, ok := actMap["moving_time_s"]; ok && v != nil {
-				s := int(rules.ToFloat(v))
-				if s >= 3600 {
-					return fmt.Sprintf("%dh%02dm", s/3600, (s%3600)/60)
-				}
-				return fmt.Sprintf("%dm", s/60)
-			}
-		case "country":
-			field = "start_country"
-		}
-
-		// Direct field lookup
-		if val, ok := actMap[field]; ok && val != nil {
-			return fmt.Sprintf("%v", val)
-		}
-
-		// Fallback or empty string
-		if hasFallback {
-			return fallback
-		}
-		return ""
-	})
 }

@@ -261,6 +261,10 @@ func TestEvaluateRule(t *testing.T) {
 	}
 }
 
+func resolveNameTemplate(tmpl string, input map[string]any) string {
+	return rules.RenderTemplate(tmpl, input, rules.TemplateOptions{})
+}
+
 func TestResolveNameTemplate_CitySubstitution(t *testing.T) {
 	actMap := map[string]any{
 		"start_city": "Zürich",
