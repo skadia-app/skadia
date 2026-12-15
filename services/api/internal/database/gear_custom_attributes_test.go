@@ -2,10 +2,37 @@ package database
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
+	"strings"
 	"testing"
 
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
+
+func TestComponentAttributesListErrorContext(t *testing.T) {
+	db, userID := gearTestDB(t)
+	ctx := t.Context()
+	gear, err := db.CreateGear(ctx, userID, &model.GearCreate{Name: "Test bike", Type: "bike"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	component, err := db.CreateComponent(ctx, gear.ID, &model.GearComponentCreate{Name: "Fork", Type: "bike.fork"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Pool.Exec(ctx, `UPDATE gear_components SET attributes = '[]'::jsonb WHERE id = $1`, component.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	items, err := db.listComponents(ctx, gear.ID)
+	if items != nil || err == nil || !strings.HasPrefix(err.Error(), "scan component: scan component attributes: ") {
+		t.Fatalf("expected component and attribute context, got %v, %v", items, err)
+	}
+	if _, ok := errors.AsType[*json.UnmarshalTypeError](err); !ok {
+		t.Fatalf("lost attribute decoding error: %v", err)
+	}
+}
 
 // TestComponentAttributesAcceptUnknownKeyAndRoundTrip creates a component with
 // an attributes JSONB map that contains keys not defined in the gear schema

@@ -555,7 +555,7 @@ func interpolateElevationAtDistance(smoothed, distances []float64, si, ei int, t
 // classifyClimb returns a standard cycling climb category (HC, 1–4) based on
 // elevation gain (meters) and average gradient (percent).
 // Stored as text in activity_climbs.category for all sports. Consumers that
-// numerically aggregate the column (gear.go climb_category_max) must filter
+// numerically aggregate the column for climb_category_max must filter
 // HC out of the cast — HC presence is exposed separately as has_hc_climb.
 func classifyClimb(elevationGain, avgGradient float64) string {
 	switch {

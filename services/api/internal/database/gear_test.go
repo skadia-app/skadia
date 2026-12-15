@@ -2,7 +2,9 @@ package database
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"reflect"
 	"testing"
 	"time"
 
@@ -52,6 +54,94 @@ func TestCreateGearStoresDefaultSportPredicates(t *testing.T) {
 	}
 	if gear.DefaultSportPredicates[0].SubType == nil || *gear.DefaultSportPredicates[0].SubType != "mountain" {
 		t.Fatalf("DefaultSportPredicates = %#v, want mountain subtype", gear.DefaultSportPredicates)
+	}
+}
+
+func TestListGearPreservesDatesAndPredicateUpdates(t *testing.T) {
+	db, userID := gearTestDB(t)
+	ctx := t.Context()
+	legacy := []gearpkg.GearDefaultPredicate{{SportType: "cycling"}}
+	gear, err := db.CreateGear(ctx, userID, &model.GearCreate{
+		Name: "Touring bike", Type: "bike", PurchasedAt: new("2025-03-01"),
+		DefaultSportPredicates: &legacy,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = db.UpdateGear(ctx, gear.ID, &model.GearUpdate{
+		RetiredAt: new("2026-03-01"), Attributes: map[string]any{"size": "M"},
+		Modifiers: map[string]any{"electric": true},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	items, err := db.ListGear(ctx, userID, "")
+	if err != nil || len(items) != 1 {
+		t.Fatalf("ListGear returned %d items, err = %v", len(items), err)
+	}
+	got := items[0]
+	if got.PurchasedAt == nil || *got.PurchasedAt != "2025-03-01" || got.RetiredAt == nil || *got.RetiredAt != "2026-03-01" ||
+		got.Attributes["size"] != "M" || got.Modifiers["electric"] != true ||
+		!reflect.DeepEqual(got.ApplicableSportPredicates, gear.ApplicableSportPredicates) ||
+		!reflect.DeepEqual(got.DefaultSportPredicates, gear.ApplicableSportPredicates) {
+		t.Fatalf("unexpected gear after partial update: %+v", got)
+	}
+
+	// Explicitly clearing the current field takes precedence over a legacy value.
+	_, err = db.UpdateGear(ctx, gear.ID, &model.GearUpdate{
+		ApplicableSportPredicates: &[]gearpkg.GearDefaultPredicate{},
+		DefaultSportPredicates:    &legacy,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	items, err = db.ListGear(ctx, userID, gear.Status)
+	if err != nil || len(items) != 1 {
+		t.Fatalf("filtered ListGear returned %d items, err = %v", len(items), err)
+	}
+	if items[0].ApplicableSportPredicates == nil || len(items[0].ApplicableSportPredicates) != 0 ||
+		items[0].DefaultSportPredicates == nil || len(items[0].DefaultSportPredicates) != 0 {
+		t.Fatalf("expected two empty predicate lists, got %+v", items[0])
+	}
+	items, err = db.ListGear(ctx, userID, "stored")
+	if err != nil || items == nil || len(items) != 0 {
+		t.Fatalf("expected an empty list for a different status, got %+v, err = %v", items, err)
+	}
+}
+
+func TestListBikeSetupsPreservesSnapshot(t *testing.T) {
+	db, userID := gearTestDB(t)
+	ctx := t.Context()
+	gear, err := db.CreateGear(ctx, userID, &model.GearCreate{
+		Name: "Road bike", Type: "bike",
+		Components: []model.GearComponentInput{{Name: "Original chain", Type: "chain"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	setup, err := db.CreateBikeSetup(ctx, gear.ID, &model.BikeSetupCreate{
+		Name: "Road", CaptureComponents: true, IsActive: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	updated, err := db.UpdateGear(ctx, gear.ID, &model.GearUpdate{Components: &[]model.GearComponentInput{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if updated == nil || updated.Components == nil || len(updated.Components) != 0 {
+		t.Fatalf("expected no remaining components on the bike, got %+v", updated)
+	}
+	setups, err := db.ListBikeSetups(ctx, gear.ID)
+	if err != nil || !reflect.DeepEqual(setups, []model.BikeSetup{*setup}) {
+		t.Fatalf("ListBikeSetups = %+v, want the original setup, err = %v", setups, err)
+	}
+	var snapshot componentSnapshotEnvelope
+	if err := json.Unmarshal(setups[0].ComponentSnapshot, &snapshot); err != nil {
+		t.Fatal(err)
+	}
+	if snapshot.Version != 1 || len(snapshot.Components) != 1 || snapshot.Components[0].Name != "Original chain" {
+		t.Fatalf("expected a snapshot of the original chain, got %+v", snapshot)
 	}
 }
 
@@ -140,6 +230,26 @@ func TestInsertGearDocumentPersistsDocumentMetadata(t *testing.T) {
 	}
 	if doc.DocumentCurrency == nil || *doc.DocumentCurrency != currency {
 		t.Fatalf("DocumentCurrency = %#v, want %q", doc.DocumentCurrency, currency)
+	}
+
+	component, err := db.CreateComponent(ctx, gear.ID, &model.GearComponentCreate{Name: "Chain", Type: "chain"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	manual, err := db.InsertGearDocument(ctx, &model.GearDocument{
+		UserID: userID, ComponentID: &component.ID, DocType: "manual",
+		OriginalFilename: "manual.pdf", ContentType: "application/pdf", FileSizeBytes: 456,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	docs, err := db.ListGearDocuments(ctx, gear.ID)
+	if err != nil || !reflect.DeepEqual(docs, []model.GearDocument{*doc}) {
+		t.Fatalf("ListGearDocuments = %+v, want only the receipt, err = %v", docs, err)
+	}
+	docs, err = db.ListComponentDocuments(ctx, component.ID)
+	if err != nil || !reflect.DeepEqual(docs, []model.GearDocument{*manual}) {
+		t.Fatalf("ListComponentDocuments = %+v, want only the manual, err = %v", docs, err)
 	}
 }
 

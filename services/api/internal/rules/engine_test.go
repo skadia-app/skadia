@@ -359,9 +359,8 @@ func TestEvalCondition_EnrichmentFields(t *testing.T) {
 	}
 }
 
-// TestEvaluate_HasLift verifies the boolean has_lift enrichment field added
-// in Phase 4b.B.2. Mirrors the has_summit case above; the field is populated
-// in database/gear.go::buildActivityMap from derefInt(liftCount) > 0.
+// TestEvaluate_HasLift checks the boolean that GetActivityAsMap derives
+// from a positive lift count.
 func TestEvaluate_HasLift(t *testing.T) {
 	makeGroups := func(c rules.Condition) []rules.ConditionGroup {
 		return []rules.ConditionGroup{{Logic: "and", Conditions: []rules.Condition{c}}}
