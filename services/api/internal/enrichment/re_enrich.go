@@ -217,7 +217,7 @@ func reEnrichActivity(ctx context.Context, db *database.DB, userID, activityID s
 				trackSettings = defaultSurfaceTrackAnalysisSettings()
 			}
 			// User explicitly requested surfaces reprocess — force both gates
-			// regardless of stored preference. Mirrors handler/recompute.go for
+			// regardless of stored preference. Mirrors handler/recompute_enrichment.go for
 			// the merged surfaces+scales toggle UX (legacy split would otherwise
 			// no-op silently for users with stored enable_surface_detection=false
 			// or enable_difficulty_scales=false).

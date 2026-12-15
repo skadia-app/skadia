@@ -13,7 +13,6 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 
 	"github.com/skadia-app/skadia/services/api/internal/activitysync"
 	"github.com/skadia-app/skadia/services/api/internal/activityutil"
@@ -343,12 +342,6 @@ func (h *Handler) reprocessActivity(ctx context.Context, activityID, userID stri
 	doBestEfforts := flags.doBestEfforts
 	doRunningForm := flags.doRunningForm
 	doSpeedSmooth := flags.doSpeedSmooth
-	doSummits := flags.doSummits
-	doSettlements := flags.doSettlements
-	doForests := flags.doForests
-	doWater := flags.doWater
-	doBorders := flags.doBorders
-	doSurfaces := flags.doSurfaces
 	doLifts := flags.doLifts
 	doGeo := flags.doGeo
 	doStops := flags.doStops
@@ -356,80 +349,18 @@ func (h *Handler) reprocessActivity(ctx context.Context, activityID, userID stri
 	doIntervals := flags.doIntervals
 	doStreamEnrichment := flags.doStreamEnrichment
 	doStage1 := flags.doStage1
-	doGeoData := flags.doGeoData
 	doTotals := flags.rechecksTotals()
 
 	finalData, err := run.rewriteFromOriginal(ctx, original)
 	if err != nil {
 		return err
 	}
-	// 7d. Geo data cleanup (summits, settlements, forests, water, lifts, track analysis, borders).
-	// Deletes are per-submodule so only selected data is cleared.
-	if doGeo {
-		geoBatch := &pgx.Batch{}
-		n := 0 // track queued statements for the result loop
-		if doSummits {
-			geoBatch.Queue("DELETE FROM activity_geo_tags WHERE activity_id = $1 AND category IN ('summit', 'pass')", activityID)
-			n++
-		}
-		if doForests {
-			geoBatch.Queue("DELETE FROM activity_geo_tags WHERE activity_id = $1 AND category = 'forest'", activityID)
-			n++
-		}
-		if doWater {
-			geoBatch.Queue("DELETE FROM activity_geo_tags WHERE activity_id = $1 AND category IN ('still_water', 'flowing_water')", activityID)
-			n++
-		}
-		if doBorders {
-			geoBatch.Queue("DELETE FROM activity_geo_tags WHERE activity_id = $1 AND category = 'border'", activityID)
-			n++
-		}
-		if doSettlements {
-			geoBatch.Queue("DELETE FROM activity_geo_tags WHERE activity_id = $1 AND category = 'settlement'", activityID)
-			n++
-		}
-		if doLifts {
-			// Phase 4d: preserve rejected rows across re-enrichment (user-authored audit traces).
-			// Defence-in-depth: EXISTS guard ties the delete to the owning user.
-			geoBatch.Queue(`DELETE FROM activity_lift_candidates
-				WHERE activity_id = $1 AND NOT rejected_by_user
-				AND EXISTS (SELECT 1 FROM activities a WHERE a.id = $1 AND a.user_id = $2)`,
-				activityID, userID)
-			n++
-			// Null out the segment_effort_id pointer on rejected rows before deleting
-			// the referenced segment_efforts rows, so no dangling UUID reference is left
-			// on user-authored audit traces.
-			geoBatch.Queue(`UPDATE activity_lift_candidates
-				SET segment_effort_id = NULL
-				WHERE activity_id = $1 AND rejected_by_user = true
-				AND EXISTS (SELECT 1 FROM activities a WHERE a.id = $1 AND a.user_id = $2)`,
-				activityID, userID)
-			n++
-			// Retire active lift segment_efforts so ghost lift counts cannot
-			// accumulate across reprocess runs while historical effort rows remain
-			// auditable.
-			geoBatch.Queue(`UPDATE segment_efforts
-				SET superseded_at = NOW(),
-				    superseded_reason = 'admin_correction',
-				    superseded_by_effort_id = NULL
-				WHERE activity_id = $1
-				AND superseded_at IS NULL
-				AND segment_id IN (SELECT id FROM segments WHERE segment_type = 'lift')
-				AND EXISTS (SELECT 1 FROM activities a WHERE a.id = $1 AND a.user_id = $2)`,
-				activityID, userID)
-			n++
-		}
-		// Surfaces: the worker (enrichTrackAnalysisSQL / _graph) handles its own
-		// DELETE+INSERT atomically inside its own Tx — no outer DELETE needed.
-		// A pre-worker outer DELETE created a data-loss window: a worker crash
-		// between this DELETE and its own commit would leave the activity with
-		// zero enrichment rows. doSurfaces is intentionally NOT queued here.
-		if n > 0 {
-			if err := h.DB.Pool.SendBatch(ctx, geoBatch).Close(); err != nil {
-				return fmt.Errorf("clear selected geo data: %w", err)
-			}
+	if flags.doGeo {
+		if err := run.clearGeoData(ctx); err != nil {
+			return err
 		}
 	}
+
 	// Apply speed smoothing before calculations and rule evaluation. — opt-in only (not part of "all").
 	// Loads existing streams, applies a median filter to speed_ms, and writes
 	// the smoothed values back. Does not re-parse the original file.
@@ -492,69 +423,10 @@ func (h *Handler) reprocessActivity(ctx context.Context, activityID, userID stri
 			slog.Warn("reprocess stream enrichment failed", "activity_id", activityID, "error", err)
 		}
 	}
-	if doGeoData {
-		if err := enrichment.RefreshImportLocations(ctx, h.DB, userID, activityID, finalData, h.Stage1Deps); err != nil {
-			slog.Warn("reprocess location failed", "activity_id", activityID, "error", err)
-		} else if err := run.markSourcesReady(ctx, "geo"); err != nil {
+	if flags.doGeoData {
+		if err := run.enrichGeo(ctx, finalData, gr); err != nil {
 			return err
 		}
-	}
-	if doGeoData && finalData.HasGPS && allScope {
-		if err := enrichment.RunImportGeo(ctx, h.DB, userID, activityID, finalData.SportType, finalData.IsVirtual, gr); err != nil {
-			slog.Warn("reprocess geo enrichment failed", "activity_id", activityID, "error", err)
-		}
-	}
-	if doGeoData && finalData.HasGPS && !allScope {
-		// Build GeoEnrichmentSettings from selected submodule flags.
-		// User-configured radius is preserved by loading enrichment settings.
-		geoSettings := enrichment.GeoEnrichmentSettings{
-			EnableSummitDetection:     doSummits,
-			EnableSettlementDetection: doSettlements,
-			EnableForestDetection:     doForests,
-			EnableWaterDetection:      doWater,
-			EnableBorderDetection:     doBorders,
-			EnableSurfaceDetection:    doSurfaces,
-			SummitDetectionRadiusM:    80.0, // default; overridden below if user settings exist
-		}
-		userSettings, err := h.DB.GetEnrichmentSettings(ctx, userID)
-		if err != nil {
-			return err
-		}
-		geoSettings.SummitDetectionRadiusM = userSettings.SummitDetectionRadiusM
-		if !finalData.IsVirtual {
-			geoSettings.RuleUserID = userID
-		}
-		if err := enrichment.RunGeoEnrichment(ctx, h.DB, activityID, geoSettings); err != nil {
-			slog.Warn("reprocess: per-submodule geo enrichment failed (non-fatal)", "id", activityID, "error", err)
-		}
-
-		// Surfaces enrichment — only for GPS, non-virtual, non-water activities.
-		// Gate logic is shared via enrichment.ShouldEnrichSurfacesData (enrichment/gates.go).
-		if doSurfaces && enrichment.ShouldEnrichSurfacesData(finalData) {
-			var surfStream []enrichment.EnrichmentStreamPoint
-			if gr != nil {
-				surfStream, err = enrichment.GetEnrichmentStream(ctx, h.DB, activityID)
-				if err != nil {
-					return err
-				}
-			}
-			// Load user settings for track analysis config. The "surfaces" submodule
-			// in the merged surfaces+scales toggle UX is a single user-visible
-			// concept — we force BOTH gates to true regardless of stored preference.
-			// A legacy stored state of (surface=true, scales=false) would otherwise
-			// produce a partial recompute that omits sac/mtb/vf scales even though
-			// the user has no UI to set scales independently anymore. Mirrors the
-			// re_enrich.go path for the same reason.
-			surfSettings := userSettings
-			surfSettings.EnableSurfaceDetection = true
-			surfSettings.EnableDifficultyScales = true
-			if err := enrichment.EnrichTrackAnalysis(ctx, h.DB, activityID, surfSettings, gr, surfStream); err != nil {
-				slog.Warn("reprocess: surfaces enrichment failed (non-fatal)", "id", activityID, "error", err)
-			} else if err := run.markSourcesReady(ctx, "surfaces"); err != nil {
-				return err
-			}
-		}
-
 	}
 
 	// Lift detection above rewrote the lift segments the check reads;
