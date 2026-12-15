@@ -7,9 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/skadia-app/skadia/services/api/internal/agent/llmwire"
 	"github.com/skadia-app/skadia/services/api/internal/database"
-	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
 const (
@@ -147,76 +145,28 @@ func (a *Agent) Stream(ctx context.Context, req ChatRequest, sink SSESink) error
 		streamHop = stream
 	}
 
-	t := chatTurn{req: req, sink: sink, cfg: cfg, stream: streamHop}
+	t := chatTurn{
+		req: req, sink: sink, cfg: cfg, stream: streamHop,
+		profile: profile, contextWindow: contextWindow, exposure: exposure,
+		messages: messages, forcePending: exposure.forceFirstTool,
+	}
 	hasStreamedContent := false
 	var preface bool
 	turn := toolTurn{limit: resultLimit}
 	maxHops := maxHopsForProfile(profile)
 	hops := 0
 	metaSteps := 0
-	// routePending: the next call is the tool-choice step. forcePending: the
-	// next call over the whole offer requires a tool call.
 	routePending := exposure.routeFirst
-	forcePending := exposure.forceFirstTool
-	lastOffer := ""
 	stopReason := ""
 	for hops < maxHops {
 		// The last round offers no tools, so the model has to answer.
 		toolsAllowed := hops < maxHops-1
 		routing := routePending && toolsAllowed && !exposure.answerWithoutTools
 		routePending = false
-		offer := func() []llmwire.ToolDefinition {
-			if routing {
-				return exposure.choiceDefs()
-			}
-			if toolsAllowed {
-				if defs := exposure.activeDefs(); len(defs) > 0 {
-					return defs
-				}
-			}
-			if cfg.BackendType == model.LLMBackendAnthropic && conversationHasToolHistory(messages) {
-				return exposure.historyDefs()
-			}
-			return nil
+		params, err := t.stepRequest(toolsAllowed, routing)
+		if err != nil {
+			return err
 		}
-		messages[0] = exposure.systemMessage()
-		// Keep the routing offer fixed, including tools carried over for follow-ups.
-		var adjustable *exposureState
-		if toolsAllowed && !routing {
-			adjustable = exposure
-		}
-		fit, ok := fitRequest(messages, profile, contextWindow, offer, adjustable)
-		if !ok {
-			sendChatError(sink, req.MessageID, ErrContextWindowExceeded)
-			return ErrContextWindowExceeded
-		}
-		messages = fit.Messages
-		activeTools := fit.Tools
-		passToolsForHistory := len(activeTools) > 0 && (!toolsAllowed || exposure.answerWithoutTools)
-		// A tool-choice step with only the meta tools is not reported; the
-		// offer is reported once it holds tools.
-		if !passToolsForHistory && len(activeTools) > 0 && (!routing || len(activeTools) > 2) {
-			if key := exposure.mode + "|" + strings.Join(toolDefinitionNames(activeTools), ","); key != lastOffer {
-				lastOffer = key
-				if err := sink.Send(exposure.toolsLoadedEvent(req.MessageID, activeTools)); err != nil {
-					return err
-				}
-			}
-		}
-		toolChoice := ""
-		if passToolsForHistory {
-			toolChoice = "none"
-		} else if routing {
-			toolChoice = "required"
-		} else if forcePending && len(activeTools) > 0 {
-			toolChoice = "required"
-			forcePending = false
-		} else {
-			forcePending = false
-		}
-		t.reads = assessReads(messages)
-		params := fit.chatParams(cfg, profile, toolChoice)
-		storeFirstProjections(sink, messages)
 		res, err := t.streamResponse(ctx, params)
 		if err != nil {
 			return err
@@ -240,7 +190,7 @@ func (a *Agent) Stream(ctx context.Context, req ChatRequest, sink SSESink) error
 		// answered with notExecutedToolResult instead of running.
 		preface = preface || res.streamed
 		overLimit := registryCallsOverLimit(toolCalls, profile.MaxToolsPerTurn)
-		messages = append(messages, conversationMessage{
+		t.messages = append(t.messages, conversationMessage{
 			Role:             "assistant",
 			Content:          res.content,
 			ToolCalls:        toolCalls,
@@ -254,7 +204,7 @@ func (a *Agent) Stream(ctx context.Context, req ChatRequest, sink SSESink) error
 		exposure.choosing = routing
 		for idx, call := range toolCalls {
 			if content, isMeta, isErr := exposure.handleMetaCall(call); isMeta {
-				messages = append(messages, conversationMessage{Role: "tool", Content: content, ToolCallID: call.ID, IsError: isErr, IsMeta: true})
+				t.messages = append(t.messages, conversationMessage{Role: "tool", Content: content, ToolCallID: call.ID, IsError: isErr, IsMeta: true})
 				continue
 			}
 			msg, raw, err := a.executeToolCall(ctx, req, call, hops+1, sink, exposure, trust, &turn, overLimit[idx])
@@ -272,7 +222,7 @@ func (a *Agent) Stream(ctx context.Context, req ChatRequest, sink SSESink) error
 					entityLoads = append(entityLoads, [2]string{call.Args, raw})
 				}
 			}
-			messages = append(messages, msg)
+			t.messages = append(t.messages, msg)
 		}
 
 		exposure.choosing = false
@@ -281,7 +231,7 @@ func (a *Agent) Stream(ctx context.Context, req ChatRequest, sink SSESink) error
 		}
 		// A choice step that already ran a tool was the required first call.
 		if routing && executedRegistryTool {
-			forcePending = false
+			t.forcePending = false
 		}
 
 		// Steps with only load_tools or answer_without_tools do not count as a
@@ -291,7 +241,7 @@ func (a *Agent) Stream(ctx context.Context, req ChatRequest, sink SSESink) error
 			continue
 		}
 		hops++
-		compressOldToolResults(messages)
+		compressOldToolResults(t.messages)
 		if err := sink.Send(SSEEvent{
 			Type:   EventThinking,
 			ID:     req.MessageID,
@@ -309,30 +259,8 @@ func (a *Agent) Stream(ctx context.Context, req ChatRequest, sink SSESink) error
 	}
 
 	if !hasStreamedContent && hops > 0 && t.reads.status != "failed" {
-		messages = append(messages, conversationMessage{
-			Role: "user",
-			Content: "You received tool results but have not answered yet. " +
-				"Summarize the results now, briefly and factually, in the language of the user's last message. Only successful empty queries mean no matches. Identify failures, missing details and open questions separately.",
-			IsSummaryPrompt: true,
-		})
-		var summaryTools []llmwire.ToolDefinition
-		summaryToolChoice := ""
-		if cfg.BackendType == model.LLMBackendAnthropic && conversationHasToolHistory(messages) {
-			summaryTools = exposure.historyDefs()
-			summaryToolChoice = "none"
-		}
-		fit, ok := fitChatRequest(messages, summaryTools, profile, contextWindow)
-		if !ok {
-			sendChatError(sink, req.MessageID, ErrContextWindowExceeded)
-			return ErrContextWindowExceeded
-		}
-		messages = fit.Messages
-		t.reads = assessReads(messages)
-		if t.reads.status != "failed" {
-			params := fit.chatParams(cfg, profile, summaryToolChoice)
-			if _, err := t.streamResponse(ctx, params); err != nil {
-				return err
-			}
+		if err := t.summarize(ctx); err != nil {
+			return err
 		}
 	}
 	if err := ctx.Err(); err != nil {

@@ -9,10 +9,17 @@ import (
 
 // chatTurn owns the state shared by successive requests for one user message.
 type chatTurn struct {
-	req    ChatRequest
-	sink   SSESink
-	cfg    LLMConfig
-	stream ChatStreamFunc
+	req           ChatRequest
+	sink          SSESink
+	cfg           LLMConfig
+	stream        ChatStreamFunc
+	profile       *ModelProfile
+	contextWindow int
+	exposure      *exposureState
+
+	messages     []conversationMessage
+	forcePending bool
+	lastOffer    string
 
 	reads        readAssessment
 	usage        TokenUsage
@@ -53,4 +60,28 @@ func (r *collectedStreamResult) checkFinish(callable bool) error {
 		return ErrTruncatedReasoning
 	}
 	return nil
+}
+
+func (t *chatTurn) summarize(ctx context.Context) error {
+	t.messages = append(t.messages, conversationMessage{
+		Role: "user",
+		Content: "You received tool results but have not answered yet. " +
+			"Summarize the results now, briefly and factually, in the language of the user's last message. Only successful empty queries mean no matches. Identify failures, missing details and open questions separately.",
+		IsSummaryPrompt: true,
+	})
+	tools := t.historyTools()
+	fit, ok := fitChatRequest(t.messages, tools, t.profile, t.contextWindow)
+	if !ok {
+		sendChatError(t.sink, t.req.MessageID, ErrContextWindowExceeded)
+		return ErrContextWindowExceeded
+	}
+	// The extra prompt can displace the last usable read.
+	t.messages = fit.Messages
+	t.reads = assessReads(t.messages)
+	if t.reads.status == "failed" {
+		return nil
+	}
+	params := fit.chatParams(t.cfg, t.profile, "none")
+	_, err := t.streamResponse(ctx, params)
+	return err
 }
