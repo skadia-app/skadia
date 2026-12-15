@@ -4,7 +4,7 @@ import { useECharts } from '@/hooks/useECharts'
 import { getSegmentGroup } from '@/lib/sportTaxonomy'
 import { paceDisplayUnit, paceToDisplayValue, speedDisplayUnit, speedToDisplayValue } from '@/lib/units'
 import { escapeHtml } from '@/lib/html'
-import { hasValidData } from './chartData'
+import { hasValidData, paddedAxisRange } from './chartData'
 import { getChartAxis, buildSplitMarkLines } from './timeline'
 import { setupChartInteractions, type TimelinePanelProps } from './chartInteractions'
 import { buildTooltipPosLine, timelineOptions, indexedTooltip, lineMarkers } from './chartOptions'
@@ -163,9 +163,7 @@ export function SpeedPaceChartPanel(props: SpeedPaceChartPanelProps) {
       }
       includeRange(primary)
       for (const comparison of comparisons) includeRange(comparison.values)
-      const hasAnyPm = pmMin !== Infinity
-      const yMin = hasAnyPm ? Math.max(0, Math.floor(pmMin * 10) / 10 - 0.5) : 0
-      const yMax = hasAnyPm ? Math.ceil(pmMax * 10) / 10 + 0.5 : 15
+      const paceRange = pmMin === Infinity ? { min: 0, max: 15 } : paddedAxisRange(pmMin, pmMax, 5)
 
       const xy = (values: number[]) => values.map((v, i) => [xData[i], Number.isFinite(v) ? displayPaceMinutes(v) : v])
 
@@ -212,8 +210,7 @@ export function SpeedPaceChartPanel(props: SpeedPaceChartPanelProps) {
         yAxis: {
           type: 'value',
           inverse: true,
-          min: yMin,
-          max: yMax,
+          ...paceRange,
           axisLabel: {
             fontSize: 11,
             color: '#666',

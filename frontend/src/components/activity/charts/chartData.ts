@@ -185,6 +185,14 @@ export function finiteMinMax(arr: ArrayLike<number>): { min: number; max: number
   return min === Infinity ? null : { min, max }
 }
 
+// Pad in integer tenths so rounding cannot put a tick just outside the axis bounds.
+export function paddedAxisRange(min: number, max: number, paddingTenths: number) {
+  return {
+    min: Math.max(0, (Math.floor(min * 10) - paddingTenths) / 10),
+    max: (Math.ceil(max * 10) + paddingTenths) / 10,
+  }
+}
+
 export function calcAltitudeYRange(values: number[]): { min: number; max: number } | undefined {
   const mm = finiteMinMax(values)
   if (!mm) return undefined
