@@ -293,7 +293,7 @@ func (h *Handler) ApplyRules(w http.ResponseWriter, r *http.Request) {
 // ApplyRulesToActivity applies automation rules and refreshes any linked local
 // activity file path because rule actions can change schema-relevant fields.
 func (h *Handler) ApplyRulesToActivity(ctx context.Context, activityID, userID string, allRules []model.AutomationRule, triggerEvent automation.Occasion) error {
-	if err := automation.ApplyRulesToActivity(ctx, h.DB, activityID, userID, allRules, triggerEvent); err != nil {
+	if _, err := automation.ApplyRulesToActivity(ctx, h.DB, activityID, userID, allRules, triggerEvent); err != nil {
 		return err
 	}
 	h.refreshActivityFilePathBestEffort(ctx, userID, activityID, "")

@@ -76,7 +76,7 @@ func TestApplyChangesSkipsInvalidGearActionAndRecordsWarning(t *testing.T) {
 		t.Fatalf("insert gear: %v", err)
 	}
 
-	if err := applyChanges(ctx, db, activityID, userID, rule, []rules.Action{{
+	if _, err := applyChanges(ctx, db, activityID, userID, rule, []rules.Action{{
 		Action: "set_gear",
 		Params: json.RawMessage(`{"gear_id":"` + gearID + `"}`),
 	}}, map[string]any{}, applyContext{trigger: "on_import"}); err != nil {

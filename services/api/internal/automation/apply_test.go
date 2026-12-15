@@ -151,7 +151,7 @@ func TestApplyRulesToActivityReturnsPausedBeforeActivityRead(t *testing.T) {
 	})
 	defer restore()
 
-	err := ApplyRulesToActivity(context.Background(), nil, "activity-id", "user-id", nil, "on_import")
+	_, err := ApplyRulesToActivity(context.Background(), nil, "activity-id", "user-id", nil, "on_import")
 	if !errors.Is(err, ErrRulesEnginePaused) {
 		t.Fatalf("ApplyRulesToActivity error = %v, want ErrRulesEnginePaused", err)
 	}
@@ -180,7 +180,7 @@ func TestApplyRulesToActivityReturnsPausedWhenAdvisoryLockHeld(t *testing.T) {
 		}
 	}()
 
-	err = ApplyRulesToActivity(ctx, &database.DB{Pool: pool}, "missing-activity", "user-id", nil, "on_import")
+	_, err = ApplyRulesToActivity(ctx, &database.DB{Pool: pool}, "missing-activity", "user-id", nil, "on_import")
 	if !errors.Is(err, ErrRulesEnginePaused) {
 		t.Fatalf("ApplyRulesToActivity error = %v, want ErrRulesEnginePaused", err)
 	}

@@ -107,7 +107,12 @@ func shouldEvaluateRule(rule model.AutomationRule, triggerEvent string) bool {
 	return false
 }
 
+type ApplyOptions struct {
+	Changes *database.RuleChanges
+}
+
 type applyContext struct {
+	changes   *database.RuleChanges
 	trigger   string
 	reapply   bool
 	importing bool
@@ -126,40 +131,51 @@ func (ac applyContext) eligible(rule model.AutomationRule, created time.Time) bo
 }
 
 // ApplyRulesToActivity runs a new import phase or an explicit maintenance/manual invocation.
-func ApplyRulesToActivity(ctx context.Context, db *database.DB, activityID, userID string, allRules []model.AutomationRule, occasion Occasion) error {
-	return applyRulesToActivity(ctx, db, activityID, userID, allRules, applyContext{trigger: string(occasion), importing: occasion == Import || occasion == Enriched})
+// Returns changed=true whenever at least one committed rule action or
+// retraction mutated the activity, including when a later action fails.
+func ApplyRulesToActivity(ctx context.Context, db *database.DB, activityID, userID string, allRules []model.AutomationRule, occasion Occasion) (bool, error) {
+	return ApplyRulesToActivityWithOptions(ctx, db, activityID, userID, allRules, occasion, ApplyOptions{})
+}
+
+// ApplyRulesToActivityWithOptions can collect committed changes for reconciliation.
+func ApplyRulesToActivityWithOptions(ctx context.Context, db *database.DB, activityID, userID string, allRules []model.AutomationRule, occasion Occasion, opts ApplyOptions) (bool, error) {
+	return applyRulesToActivity(ctx, db, activityID, userID, allRules, applyContext{
+		trigger:   string(occasion),
+		importing: occasion == Import || occasion == Enriched,
+		changes:   opts.Changes,
+	})
 }
 
 // ReprocessImport uses pending gear totals but suppresses external actions.
-func ReprocessImport(ctx context.Context, db *database.DB, activityID, userID string, allRules []model.AutomationRule, occasion Occasion) error {
+func ReprocessImport(ctx context.Context, db *database.DB, activityID, userID string, allRules []model.AutomationRule, occasion Occasion) (bool, error) {
 	return applyRulesToActivity(ctx, db, activityID, userID, allRules, applyContext{trigger: string(occasion), reapply: true, importing: true})
 }
 
 // ReapplyRulesToActivity handles corrections, replacements and resumed imports without external effects.
-func ReapplyRulesToActivity(ctx context.Context, db *database.DB, activityID, userID string, allRules []model.AutomationRule, occasion Occasion) error {
+func ReapplyRulesToActivity(ctx context.Context, db *database.DB, activityID, userID string, allRules []model.AutomationRule, occasion Occasion) (bool, error) {
 	return applyRulesToActivity(ctx, db, activityID, userID, allRules, applyContext{trigger: string(occasion), reapply: true})
 }
 
-func applyRulesToActivity(ctx context.Context, db *database.DB, activityID, userID string, allRules []model.AutomationRule, ac applyContext) error {
+func applyRulesToActivity(ctx context.Context, db *database.DB, activityID, userID string, allRules []model.AutomationRule, ac applyContext) (bool, error) {
 	switch Occasion(ac.trigger) {
 	case Import, Enriched, Recompute, Backfill, Manual, "on_manual_apply":
 	default:
-		return errors.New("invalid rule execution occasion")
+		return false, errors.New("invalid rule execution occasion")
 	}
 	paused, err := rulesEnginePauseProbe(ctx, db)
 	if err != nil {
-		return fmt.Errorf("probe rules engine pause: %w", err)
+		return false, fmt.Errorf("probe rules engine pause: %w", err)
 	}
 	if paused {
-		return ErrRulesEnginePaused
+		return false, ErrRulesEnginePaused
 	}
 
 	actMap, err := db.GetOwnedRuleInput(ctx, userID, activityID)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if actMap == nil {
-		return database.ErrNotFound
+		return false, database.ErrNotFound
 	}
 	if ac.importing {
 		// The postprocess owner has already installed the new track. Other
@@ -168,6 +184,7 @@ func applyRulesToActivity(ctx context.Context, db *database.DB, activityID, user
 	}
 	injectTrackGeofenceResults(ctx, db, activityID, actMap, allRules)
 	created, _ := actMap["created_at"].(time.Time)
+	anyMutated := false
 	for _, rule := range allRules {
 		if rule.UserID != userID {
 			continue
@@ -186,30 +203,34 @@ func applyRulesToActivity(ctx context.Context, db *database.DB, activityID, user
 			if errors.Is(err, database.ErrRuleReference) {
 				continue
 			}
-			return err
+			return anyMutated, err
 		}
 		count := 0
 		if decision.Status == "matched" {
 			count = 1
-			if err := applyChanges(ctx, db, activityID, userID, rule, decision.Actions, actMap, ac); err != nil {
-				return fmt.Errorf("apply rule %s: %w", rule.ID, err)
+			mutated, err := applyChanges(ctx, db, activityID, userID, rule, decision.Actions, actMap, ac)
+			anyMutated = anyMutated || mutated
+			if err != nil {
+				return anyMutated, fmt.Errorf("apply rule %s: %w", rule.ID, err)
 			}
 			if err := db.IncrementRuleApplied(ctx, rule.ID, userID); err != nil {
-				return err
+				return anyMutated, err
 			}
 		} else if rule.IsSystem && !rule.HasBranches() {
-			if err := retractSystemRule(ctx, db, activityID, userID, rule); err != nil {
-				return err
+			mutated, err := retractSystemRule(ctx, db, activityID, userID, rule, ac.changes)
+			anyMutated = anyMutated || mutated
+			if err != nil {
+				return anyMutated, err
 			}
 		}
 		if err := db.SetRuleEvaluation(ctx, rule.ID, userID, &count); err != nil {
-			return err
+			return anyMutated, err
 		}
 		if count > 0 && rule.StopOnMatch {
 			break
 		}
 	}
-	return nil
+	return anyMutated, nil
 }
 
 // retractSystemRule undoes a default-seeded system rule on an activity that no
@@ -219,24 +240,27 @@ func applyRulesToActivity(ctx context.Context, db *database.DB, activityID, user
 // rule/system/enrichment-provenance junctions; manual assignments stay, and
 // boolean fields are not reset while the canonical tag is manually assigned.
 // Unknown or on-demand system types are not retracted (fail closed).
-func retractSystemRule(ctx context.Context, db *database.DB, activityID, userID string, rule model.AutomationRule) error {
+func retractSystemRule(ctx context.Context, db *database.DB, activityID, userID string, rule model.AutomationRule, changes *database.RuleChanges) (bool, error) {
 	if rule.SystemType == nil {
-		return nil
+		return false, nil
 	}
 	spec, ok := SystemRuleSpecByType(*rule.SystemType)
 	if !ok {
-		return nil
+		return false, nil
 	}
 	canonicalTagID, err := db.GetSystemTagID(ctx, userID, spec.TagName)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			return nil
+			return false, nil
 		}
-		return fmt.Errorf("resolve canonical tag: %w", err)
+		return false, fmt.Errorf("resolve canonical tag: %w", err)
 	}
+	mutated := false
 	if canonicalTagID != "" {
-		if err := db.ApplyRuleChange(ctx, userID, activityID, "remove_tag_retract", canonicalTagID); err != nil {
-			return fmt.Errorf("retract system tag: %w", err)
+		changed, err := db.ApplyRuleChangeWithOptions(ctx, userID, activityID, "remove_tag_retract", canonicalTagID, database.RuleChangeOptions{Changes: changes})
+		mutated = mutated || changed
+		if err != nil {
+			return mutated, fmt.Errorf("retract system tag: %w", err)
 		}
 	}
 	for _, action := range spec.Actions {
@@ -252,17 +276,19 @@ func retractSystemRule(ctx context.Context, db *database.DB, activityID, userID 
 		if canonicalTagID != "" {
 			manual, err := db.ActivityHasManualTag(ctx, userID, activityID, canonicalTagID)
 			if err != nil {
-				return fmt.Errorf("check tag provenance: %w", err)
+				return mutated, fmt.Errorf("check tag provenance: %w", err)
 			}
 			if manual {
 				continue
 			}
 		}
-		if err := db.ApplyRuleChange(ctx, userID, activityID, field, defVal); err != nil {
-			return fmt.Errorf("retract field %s: %w", field, err)
+		changed, err := db.ApplyRuleChangeWithOptions(ctx, userID, activityID, field, defVal, database.RuleChangeOptions{Changes: changes})
+		mutated = mutated || changed
+		if err != nil {
+			return mutated, fmt.Errorf("retract field %s: %w", field, err)
 		}
 	}
-	return nil
+	return mutated, nil
 }
 
 func systemRuleRetractionDefault(field string) (any, bool) {
@@ -299,12 +325,13 @@ var reToken = regexp.MustCompile(`\{([^}]+)\}`)
 // template resolution, notifications, webhooks, and DB changes.
 //
 // External actions require a new import, including its initial enrichment.
-func applyChanges(ctx context.Context, db *database.DB, activityID, userID string, rule model.AutomationRule, ruleActions []rules.Action, actMap map[string]any, ac applyContext) error {
+func applyChanges(ctx context.Context, db *database.DB, activityID, userID string, rule model.AutomationRule, ruleActions []rules.Action, actMap map[string]any, ac applyContext) (bool, error) {
 	var suppressed, applied, skipped int
 	defer func() {
 		slog.Debug("rule actions", "rule_id", rule.ID, "activity_id", activityID, "matched", true, "suppressed", suppressed, "applied", applied, "skipped", skipped)
 	}()
 	var templateInput map[string]any
+	anyMutated := false
 	for _, change := range rules.Apply(ruleActions) {
 		if !ac.external() && (change.Field == "webhook" || change.Field == "run_task" || change.Field == "notify") {
 			suppressed++
@@ -326,7 +353,7 @@ func applyChanges(ctx context.Context, db *database.DB, activityID, userID strin
 					"ruleName": rule.Name,
 					"message":  body,
 				}); err != nil {
-					return fmt.Errorf("notify: %w", err)
+					return anyMutated, fmt.Errorf("notify: %w", err)
 				}
 				applied++
 			}
@@ -343,7 +370,7 @@ func applyChanges(ctx context.Context, db *database.DB, activityID, userID strin
 		if change.Field == "run_task" {
 			started, err := runTaskChange(ctx, db, activityID, userID, rule, change, ac)
 			if err != nil {
-				return err
+				return anyMutated, err
 			}
 			if started {
 				applied++
@@ -356,7 +383,7 @@ func applyChanges(ctx context.Context, db *database.DB, activityID, userID strin
 			gearID, _ := val.(string)
 			valid, reason, err := db.ValidateRuleGearAssignment(ctx, activityID, userID, gearID)
 			if err != nil {
-				return fmt.Errorf("validate rule gear: %w", err)
+				return anyMutated, fmt.Errorf("validate rule gear: %w", err)
 			}
 			if !valid {
 				skipped++
@@ -364,23 +391,30 @@ func applyChanges(ctx context.Context, db *database.DB, activityID, userID strin
 				continue
 			}
 			if err := db.ClearRuleWarningCode(ctx, rule.ID, userID, database.GearRuleWarnings...); err != nil {
-				return fmt.Errorf("clear gear warning: %w", err)
+				return anyMutated, fmt.Errorf("clear gear warning: %w", err)
 			}
 			// Import changes remain pending until the postprocess owner finalizes them.
 			if ac.importing {
-				if err := db.ApplyImportGearChange(ctx, userID, activityID, gearID); err != nil {
-					return fmt.Errorf("apply import gear: %w", err)
+				mutated, err := db.ApplyImportGearChange(ctx, userID, activityID, gearID)
+				if mutated && ac.changes != nil {
+					ac.changes.Sidecar = true
+				}
+				anyMutated = anyMutated || mutated
+				if err != nil {
+					return anyMutated, fmt.Errorf("apply import gear: %w", err)
 				}
 				applied++
 				continue
 			}
 		}
-		if err := db.ApplyRuleChange(ctx, userID, activityID, change.Field, val); err != nil {
-			return fmt.Errorf("apply %s: %w", change.Field, err)
+		mutated, err := db.ApplyRuleChangeWithOptions(ctx, userID, activityID, change.Field, val, database.RuleChangeOptions{Changes: ac.changes})
+		anyMutated = anyMutated || mutated
+		if err != nil {
+			return anyMutated, fmt.Errorf("apply %s: %w", change.Field, err)
 		}
 		applied++
 	}
-	return nil
+	return anyMutated, nil
 }
 
 // InjectTrackGeofenceResults pre-computes track intersection results for geofence

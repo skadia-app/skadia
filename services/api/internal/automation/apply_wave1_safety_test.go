@@ -30,7 +30,7 @@ func TestApplyChangesSkipsWebhooksForBulkAndManualApply(t *testing.T) {
 	actions := []rules.Action{{Action: "webhook", Params: json.RawMessage(`{"url":"https://hooks.example.com/x"}`)}}
 	for _, trigger := range []string{"", "on_manual_apply"} {
 		// db is never touched for webhook-only actions.
-		if err := applyChanges(context.Background(), nil, uuid.NewString(), "user-a", rule, actions, nil, applyContext{trigger: trigger}); err != nil {
+		if _, err := applyChanges(context.Background(), nil, uuid.NewString(), "user-a", rule, actions, nil, applyContext{trigger: trigger}); err != nil {
 			t.Fatalf("applyChanges: %v", err)
 		}
 	}
@@ -39,13 +39,13 @@ func TestApplyChangesSkipsWebhooksForBulkAndManualApply(t *testing.T) {
 		t.Fatalf("webhooks sent for bulk/manual apply = %d, want 0", got)
 	}
 
-	if err := applyChanges(context.Background(), nil, uuid.NewString(), "user-a", rule, actions, nil, applyContext{trigger: "on_import"}); err != nil {
+	if _, err := applyChanges(context.Background(), nil, uuid.NewString(), "user-a", rule, actions, nil, applyContext{trigger: "on_import"}); err != nil {
 		t.Fatalf("applyChanges: %v", err)
 	}
 	waitFor(t, "webhook delivery on import", func() bool { return sent.Load() == 1 })
 
 	// A correction must not send another webhook.
-	if err := applyChanges(context.Background(), nil, uuid.NewString(), "user-a", rule, actions, nil,
+	if _, err := applyChanges(context.Background(), nil, uuid.NewString(), "user-a", rule, actions, nil,
 		applyContext{trigger: "on_enrichment_complete", reapply: true}); err != nil {
 		t.Fatalf("applyChanges: %v", err)
 	}
@@ -140,7 +140,7 @@ func TestSystemRuleRetractionUsesCanonicalTagAndKeepsManualAssignments(t *testin
 		t.Fatalf("ListRules: %v", err)
 	}
 	for _, id := range []string{ruleActivity, manualActivity} {
-		if err := ApplyRulesToActivity(ctx, db, id, userID, allRules, "on_import"); err != nil {
+		if _, err := ApplyRulesToActivity(ctx, db, id, userID, allRules, "on_import"); err != nil {
 			t.Fatalf("ApplyRulesToActivity: %v", err)
 		}
 	}

@@ -711,7 +711,7 @@ func TestValueRecheck_RuleChange(t *testing.T) {
 
 	apply := func(field string, value any) {
 		t.Helper()
-		if err := e.db.ApplyRuleChange(e.ctx, e.user, id, field, value); err != nil {
+		if _, err := e.db.ApplyRuleChange(e.ctx, e.user, id, field, value); err != nil {
 			t.Fatalf("rule change %s: %v", field, err)
 		}
 	}
@@ -763,7 +763,7 @@ func TestValueRecheck_RuleChange(t *testing.T) {
 
 	// Another user's rule changes nothing and queues nothing.
 	other := vcUser(t, e.ctx, e.pool)
-	if err := e.db.ApplyRuleChange(e.ctx, other, id, "is_indoor", true); err != nil {
+	if _, err := e.db.ApplyRuleChange(e.ctx, other, id, "is_indoor", true); err != nil {
 		t.Fatalf("foreign rule change: %v", err)
 	}
 	if _, ok := recheckLoad(e, id); ok {
@@ -1041,4 +1041,24 @@ func TestRecheck_GroupPeersAfterSiblingInputChange(t *testing.T) {
 	recheckQueued(e, false, own)
 	recheckDrain(e)
 	evidence(false)
+}
+
+func TestRuleChangesAccumulateOnlyPersistedMetadata(t *testing.T) {
+	var changes RuleChanges
+	var unchanged activityWriteInputs
+	for _, field := range []string{"intensity", "hide_map", "is_round_trip"} {
+		changes.record(field, unchanged, unchanged)
+		if changes != (RuleChanges{}) {
+			t.Fatalf("%s scheduled unrelated refreshes: %+v", field, changes)
+		}
+	}
+	changes.record("set_name_template", unchanged, unchanged)
+	if changes != (RuleChanges{FilePath: true}) {
+		t.Fatalf("generated title: %+v", changes)
+	}
+	changes.record("visibility", unchanged, unchanged)
+	changes.record("intensity", unchanged, unchanged)
+	if changes != (RuleChanges{Sidecar: true, FilePath: true}) {
+		t.Fatalf("accumulated changes: %+v", changes)
+	}
 }

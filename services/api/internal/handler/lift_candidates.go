@@ -60,7 +60,7 @@ func (h *Handler) reapplyRulesAfterLiftChange(r *http.Request, activityID, userI
 			"activity_id", activityID, "error", listErr)
 		return
 	}
-	if rulesErr := automation.ReapplyRulesToActivity(
+	if _, rulesErr := automation.ReapplyRulesToActivity(
 		r.Context(), h.DB, activityID, userID, allRules,
 		automation.Enriched,
 	); rulesErr != nil {

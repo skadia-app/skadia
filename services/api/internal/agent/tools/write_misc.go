@@ -216,7 +216,7 @@ func executeApplyAutomationRuleRetroactively(ctx context.Context, deps *WriteExe
 		failed := false
 		errText := ""
 		for i, activityID := range activityIDs {
-			if err := automation.ApplyRulesToActivity(jobCtx, db, activityID, userID, []model.AutomationRule{ruleCopy}, automation.Manual); err != nil {
+			if _, err := automation.ApplyRulesToActivity(jobCtx, db, activityID, userID, []model.AutomationRule{ruleCopy}, automation.Manual); err != nil {
 				failed = true
 				if errText == "" {
 					errText = err.Error()

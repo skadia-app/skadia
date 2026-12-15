@@ -159,7 +159,7 @@ func TestRunTaskBulkImportRequestsOneRun(t *testing.T) {
 	for range 16 {
 		wg.Go(func() {
 			for id := range work {
-				if err := ApplyRulesToActivity(env.ctx, env.db, id, env.user, allRules, "on_import"); err != nil {
+				if _, err := ApplyRulesToActivity(env.ctx, env.db, id, env.user, allRules, "on_import"); err != nil {
 					t.Errorf("apply %s: %v", id, err)
 				}
 			}
@@ -201,7 +201,7 @@ func TestRunTaskFiresOnlyForImportAndEnrichment(t *testing.T) {
 	actions := []rules.Action{{Action: "run_task", Params: json.RawMessage(`{"schedule_id":"` + sched + `"}`)}}
 	act := env.activity()
 	for _, trigger := range []string{"", "on_manual_apply", "on_gear_usage_update"} {
-		if err := applyChanges(env.ctx, env.db, act, env.user, rule, actions, map[string]any{}, applyContext{trigger: trigger}); err != nil {
+		if _, err := applyChanges(env.ctx, env.db, act, env.user, rule, actions, map[string]any{}, applyContext{trigger: trigger}); err != nil {
 			t.Fatalf("applyChanges: %v", err)
 		}
 	}
@@ -211,13 +211,13 @@ func TestRunTaskFiresOnlyForImportAndEnrichment(t *testing.T) {
 	// Apply rules over the whole rule path does not fire either.
 	manualRule := rule
 	manualRule.TriggerEvent = "on_manual_apply"
-	if err := ApplyRulesToActivity(env.ctx, env.db, act, env.user, []model.AutomationRule{manualRule}, "manual"); err != nil {
+	if _, err := ApplyRulesToActivity(env.ctx, env.db, act, env.user, []model.AutomationRule{manualRule}, "manual"); err != nil {
 		t.Fatal(err)
 	}
 	if got := env.starter.calls.Load(); got != 0 {
 		t.Fatalf("calls for apply rules = %d", got)
 	}
-	if err := applyChanges(env.ctx, env.db, act, env.user, rule, actions, map[string]any{}, applyContext{trigger: "on_enrichment_complete"}); err != nil {
+	if _, err := applyChanges(env.ctx, env.db, act, env.user, rule, actions, map[string]any{}, applyContext{trigger: "on_enrichment_complete"}); err != nil {
 		t.Fatalf("applyChanges: %v", err)
 	}
 	if got := env.starter.requested.Load(); got != 1 {
@@ -227,7 +227,7 @@ func TestRunTaskFiresOnlyForImportAndEnrichment(t *testing.T) {
 	if _, err := env.db.Pool.Exec(env.ctx, `UPDATE task_schedules SET next_run_at = NULL, next_trigger = NULL WHERE id = $1::uuid`, sched); err != nil {
 		t.Fatal(err)
 	}
-	if err := applyChanges(env.ctx, env.db, act, env.user, rule, actions, map[string]any{}, applyContext{trigger: "on_import"}); err != nil {
+	if _, err := applyChanges(env.ctx, env.db, act, env.user, rule, actions, map[string]any{}, applyContext{trigger: "on_import"}); err != nil {
 		t.Fatalf("applyChanges: %v", err)
 	}
 	if got := env.starter.requested.Load(); got != 2 {
@@ -248,7 +248,7 @@ func TestRunTaskWarningsAndScoping(t *testing.T) {
 		if err := json.Unmarshal([]byte(actions), &list); err != nil {
 			t.Fatal(err)
 		}
-		if err := applyChanges(env.ctx, env.db, act, env.user, rule, list, map[string]any{}, applyContext{trigger: "on_import"}); err != nil {
+		if _, err := applyChanges(env.ctx, env.db, act, env.user, rule, list, map[string]any{}, applyContext{trigger: "on_import"}); err != nil {
 			t.Fatalf("applyChanges: %v", err)
 		}
 	}
@@ -398,7 +398,7 @@ func TestRunTaskWarningNotOverwrittenByGear(t *testing.T) {
 		if err := json.Unmarshal([]byte(actions), &list); err != nil {
 			t.Fatal(err)
 		}
-		if err := applyChanges(env.ctx, env.db, act, env.user, r, list, map[string]any{}, applyContext{trigger: "on_import"}); err != nil {
+		if _, err := applyChanges(env.ctx, env.db, act, env.user, r, list, map[string]any{}, applyContext{trigger: "on_import"}); err != nil {
 			t.Fatalf("applyChanges: %v", err)
 		}
 	}
@@ -447,7 +447,7 @@ func TestRunTaskNotFiredByReapply(t *testing.T) {
 		t.Fatal(err)
 	}
 	act := env.activity()
-	if err := ReapplyRulesToActivity(env.ctx, env.db, act, env.user, []model.AutomationRule{rule}, "on_enrichment_complete"); err != nil {
+	if _, err := ReapplyRulesToActivity(env.ctx, env.db, act, env.user, []model.AutomationRule{rule}, "on_enrichment_complete"); err != nil {
 		t.Fatal(err)
 	}
 	if got := env.starter.calls.Load(); got != 0 {
@@ -458,7 +458,7 @@ func TestRunTaskNotFiredByReapply(t *testing.T) {
 		t.Fatalf("rule not evaluated on the re-apply: times_applied = %d %v", applied, err)
 	}
 	// Positive control: the completed enrichment itself starts the run.
-	if err := ApplyRulesToActivity(env.ctx, env.db, act, env.user, []model.AutomationRule{rule}, "on_enrichment_complete"); err != nil {
+	if _, err := ApplyRulesToActivity(env.ctx, env.db, act, env.user, []model.AutomationRule{rule}, "on_enrichment_complete"); err != nil {
 		t.Fatal(err)
 	}
 	if got := env.starter.requested.Load(); got != 1 {
@@ -485,7 +485,7 @@ func TestRunTaskNotFiredByRetraction(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := ApplyRulesToActivity(env.ctx, env.db, act, env.user, allRules, "on_import"); err != nil {
+	if _, err := ApplyRulesToActivity(env.ctx, env.db, act, env.user, allRules, "on_import"); err != nil {
 		t.Fatal(err)
 	}
 	// Without the canonical tag we cannot check for a manual assignment.
@@ -499,7 +499,7 @@ func TestRunTaskNotFiredByRetraction(t *testing.T) {
 	t.Cleanup(func() {
 		_, _ = env.db.Pool.Exec(context.Background(), `UPDATE tags SET is_system=false WHERE user_id=$1`, env.user)
 	})
-	if err := ApplyRulesToActivity(env.ctx, env.db, act, env.user, allRules, "on_import"); err != nil {
+	if _, err := ApplyRulesToActivity(env.ctx, env.db, act, env.user, allRules, "on_import"); err != nil {
 		t.Fatal(err)
 	}
 	// Positive control: the canonical tag exists and the retraction ran.
