@@ -33,6 +33,7 @@ import GearDetailHeader from '@/components/gear/detail/GearDetailHeader'
 import { GearImagesSection } from '@/components/gear/detail/GearImages'
 import ComponentsList from '@/components/gear/detail/ComponentsList'
 import ChainRotationSection from '@/components/gear/detail/ChainRotationSection'
+import { bikeSetupFields, serializeSetupSection, serializeTires } from '@/components/gear/detail/bikeSetupFields'
 
 // Valid tab values for URL-param sync.
 type GearDetailTab = 'stammdaten' | 'geometry' | 'sports' | 'components' | 'setups' | 'wear'
@@ -369,7 +370,7 @@ function SetupSection({ label, defaultOpen = false, children }: SetupSectionProp
   )
 }
 
-function JsonField({
+function SetupField({
   label,
   value,
   onChange,
@@ -421,29 +422,6 @@ function SelectField({
       </select>
     </label>
   )
-}
-
-function jsonValue(source: Record<string, any>, ...keys: string[]): string {
-  for (const key of keys) {
-    const value = source[key]
-    if (value !== undefined && value !== null && value !== '') return String(value)
-  }
-  return ''
-}
-
-function jsonString(source: Record<string, any>, key: string): string {
-  const value = source[key]
-  return typeof value === 'string' ? value : ''
-}
-
-function tirePressureBarValue(source: Record<string, any>, barKey: string, psiKey: string): string {
-  const barValue = source[barKey]
-  if (barValue !== undefined && barValue !== null && barValue !== '') return String(barValue)
-
-  const psi = Number(source[psiKey])
-  if (!Number.isFinite(psi)) return ''
-  const bar = psi / 14.5037738
-  return String(Math.round(bar * 100) / 100)
 }
 
 function BikeSetupsSection({ gearId }: { gearId: string }) {
@@ -767,71 +745,14 @@ function BikeSetupForm({
   const [isActive, setIsActive] = useState(setup?.is_active ?? false)
   const [captureComponents, setCaptureComponents] = useState(false)
 
-  // Fork/front suspension
-  const sf = setup?.suspension_front ?? {}
-  const [sfTravel, setSfTravel] = useState(sf.travel_mm?.toString() ?? '')
-  const [sfPressure, setSfPressure] = useState(sf.pressure_psi?.toString() ?? '')
-  const [sfLsr, setSfLsr] = useState(sf.lsr?.toString() ?? '')
-  const [sfHsr, setSfHsr] = useState(sf.hsr?.toString() ?? '')
-  const [sfLsc, setSfLsc] = useState(sf.lsc?.toString() ?? '')
-  const [sfHsc, setSfHsc] = useState(sf.hsc?.toString() ?? '')
-  const [sfSag, setSfSag] = useState(sf.sag_pct?.toString() ?? '')
-
-  // Shock/rear suspension
-  const sr = setup?.suspension_rear ?? {}
-  const [srTravel, setSrTravel] = useState(sr.travel_mm?.toString() ?? '')
-  const [srPressure, setSrPressure] = useState(sr.pressure_psi?.toString() ?? '')
-  const [srLsr, setSrLsr] = useState(sr.lsr?.toString() ?? '')
-  const [srHsr, setSrHsr] = useState(sr.hsr?.toString() ?? '')
-  const [srLsc, setSrLsc] = useState(sr.lsc?.toString() ?? '')
-  const [srHsc, setSrHsc] = useState(sr.hsc?.toString() ?? '')
-  const [srSag, setSrSag] = useState(sr.sag_pct?.toString() ?? '')
-  const [flipchipPosition, setFlipchipPosition] = useState(jsonString(sr, 'flipchip_position'))
-
-  // Tires
-  const tiresJson = setup?.tires ?? {}
-  const [tireFront, setTireFront] = useState(tiresJson.front_model ?? '')
-  const [tireRear, setTireRear] = useState(tiresJson.rear_model ?? '')
-  const [tireFrontBar, setTireFrontBar] = useState(
-    tirePressureBarValue(tiresJson, 'front_pressure_bar', 'front_pressure_psi'),
-  )
-  const [tireRearBar, setTireRearBar] = useState(
-    tirePressureBarValue(tiresJson, 'rear_pressure_bar', 'rear_pressure_psi'),
-  )
-  const [tireFrontWidth, setTireFrontWidth] = useState(jsonValue(tiresJson, 'front_width_in', 'front_width_mm'))
-  const [tireRearWidth, setTireRearWidth] = useState(jsonValue(tiresJson, 'rear_width_in', 'rear_width_mm'))
-
-  // Contact points
-  const cp = setup?.contact_points ?? {}
-  const [saddleHeight, setSaddleHeight] = useState(cp.saddle_height_mm?.toString() ?? '')
-  const [saddleModel, setSaddleModel] = useState(cp.saddle_model ?? '')
-  const [stemLength, setStemLength] = useState(cp.stem_length_mm?.toString() ?? '')
-  const [handlebarWidth, setHandlebarWidth] = useState(cp.handlebar_width_mm?.toString() ?? '')
-
-  // Brakes
-  const b = setup?.brakes ?? {}
-  const [brakeFrontPad, setBrakeFrontPad] = useState(b.front_pad_type ?? '')
-  const [brakeRearPad, setBrakeRearPad] = useState(b.rear_pad_type ?? '')
-  const [brakeFrontRotor, setBrakeFrontRotor] = useState(b.front_rotor_mm?.toString() ?? '')
-  const [brakeRearRotor, setBrakeRearRotor] = useState(b.rear_rotor_mm?.toString() ?? '')
-
-  // Drivetrain
-  const d = setup?.drivetrain ?? {}
-  const [chainring, setChainring] = useState(d.chainring ?? '')
-  const [cassette, setCassette] = useState(d.cassette ?? '')
-  const [chainLength, setChainLength] = useState(d.chain_length?.toString() ?? '')
-
-  function buildJson(fields: [string, string][]): Record<string, any> | null {
-    const obj: Record<string, any> = {}
-    let hasValue = false
-    for (const [key, val] of fields) {
-      if (val.trim()) {
-        const num = Number(val)
-        obj[key] = isNaN(num) ? val.trim() : num
-        hasValue = true
-      }
+  // A refetch must not change the unit associated with a width already in the draft.
+  const [initialTires] = useState(setup?.tires)
+  const [fields, setFields] = useState(() => bikeSetupFields(setup))
+  function field<S extends keyof typeof fields>(section: S, key: keyof (typeof fields)[S]) {
+    return {
+      value: fields[section][key],
+      onChange: (value: string) => setFields(prev => ({ ...prev, [section]: { ...prev[section], [key]: value } })),
     }
-    return hasValue ? obj : null
   }
 
   function handleSubmit(e: React.FormEvent) {
@@ -844,51 +765,14 @@ function BikeSetupForm({
       intended_use: intendedUse.trim() || null,
       notes: notes.trim() || null,
       is_active: isActive,
-      capture_components: captureComponents,
-      suspension_front: buildJson([
-        ['travel_mm', sfTravel],
-        ['pressure_psi', sfPressure],
-        ['lsr', sfLsr],
-        ['hsr', sfHsr],
-        ['lsc', sfLsc],
-        ['hsc', sfHsc],
-        ['sag_pct', sfSag],
-      ]),
-      suspension_rear: buildJson([
-        ['travel_mm', srTravel],
-        ['pressure_psi', srPressure],
-        ['lsr', srLsr],
-        ['hsr', srHsr],
-        ['lsc', srLsc],
-        ['hsc', srHsc],
-        ['sag_pct', srSag],
-        ['flipchip_position', flipchipPosition],
-      ]),
-      tires: buildJson([
-        ['front_model', tireFront],
-        ['rear_model', tireRear],
-        ['front_pressure_bar', tireFrontBar],
-        ['rear_pressure_bar', tireRearBar],
-        ['front_width_in', tireFrontWidth],
-        ['rear_width_in', tireRearWidth],
-      ]),
-      contact_points: buildJson([
-        ['saddle_height_mm', saddleHeight],
-        ['saddle_model', saddleModel],
-        ['stem_length_mm', stemLength],
-        ['handlebar_width_mm', handlebarWidth],
-      ]),
-      brakes: buildJson([
-        ['front_pad_type', brakeFrontPad],
-        ['rear_pad_type', brakeRearPad],
-        ['front_rotor_mm', brakeFrontRotor],
-        ['rear_rotor_mm', brakeRearRotor],
-      ]),
-      drivetrain: buildJson([
-        ['chainring', chainring],
-        ['cassette', cassette],
-        ['chain_length', chainLength],
-      ]),
+      // On update, false deletes the snapshot. Only request a fresh capture when selected.
+      ...(setup && !captureComponents ? {} : { capture_components: captureComponents }),
+      suspension_front: serializeSetupSection(fields.suspension_front),
+      suspension_rear: serializeSetupSection(fields.suspension_rear),
+      tires: serializeTires(fields.tires, initialTires),
+      contact_points: serializeSetupSection(fields.contact_points),
+      brakes: serializeSetupSection(fields.brakes),
+      drivetrain: serializeSetupSection(fields.drivetrain),
     })
   }
 
@@ -906,13 +790,13 @@ function BikeSetupForm({
             className="w-full rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 text-sm px-2.5 py-1.5 text-neutral-900 dark:text-neutral-100"
           />
         </div>
-        <JsonField
+        <SetupField
           label={t('gearPages.setups.riderWeightKg')}
           value={riderWeight}
           onChange={setRiderWeight}
           placeholder="75"
         />
-        <JsonField
+        <SetupField
           label={t('gearPages.setups.intendedUse')}
           value={intendedUse}
           onChange={setIntendedUse}
@@ -922,39 +806,52 @@ function BikeSetupForm({
 
       <SetupSection label={t('gearPages.setups.frontSuspension')}>
         <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-          <JsonField label={t('gearPages.setups.travelMm')} value={sfTravel} onChange={setSfTravel} placeholder="150" />
-          <JsonField
+          <SetupField
+            label={t('gearPages.setups.travelMm')}
+            {...field('suspension_front', 'travel_mm')}
+            placeholder="150"
+          />
+          <SetupField
             label={t('gearPages.setups.pressurePsi')}
-            value={sfPressure}
-            onChange={setSfPressure}
+            {...field('suspension_front', 'pressure_psi')}
             placeholder="65"
           />
-          <JsonField label={t('gearPages.setups.sagPercent')} value={sfSag} onChange={setSfSag} placeholder="25" />
-          <JsonField label={t('gearPages.setups.lsrClicks')} value={sfLsr} onChange={setSfLsr} placeholder="8" />
-          <JsonField label={t('gearPages.setups.hsrClicks')} value={sfHsr} onChange={setSfHsr} placeholder="3" />
-          <JsonField label={t('gearPages.setups.lscClicks')} value={sfLsc} onChange={setSfLsc} placeholder="5" />
-          <JsonField label={t('gearPages.setups.hscClicks')} value={sfHsc} onChange={setSfHsc} placeholder="2" />
+          <SetupField
+            label={t('gearPages.setups.sagPercent')}
+            {...field('suspension_front', 'sag_pct')}
+            placeholder="25"
+          />
+          <SetupField label={t('gearPages.setups.lsrClicks')} {...field('suspension_front', 'lsr')} placeholder="8" />
+          <SetupField label={t('gearPages.setups.hsrClicks')} {...field('suspension_front', 'hsr')} placeholder="3" />
+          <SetupField label={t('gearPages.setups.lscClicks')} {...field('suspension_front', 'lsc')} placeholder="5" />
+          <SetupField label={t('gearPages.setups.hscClicks')} {...field('suspension_front', 'hsc')} placeholder="2" />
         </div>
       </SetupSection>
 
       <SetupSection label={t('gearPages.setups.rearSuspension')}>
         <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-          <JsonField label={t('gearPages.setups.travelMm')} value={srTravel} onChange={setSrTravel} placeholder="140" />
-          <JsonField
+          <SetupField
+            label={t('gearPages.setups.travelMm')}
+            {...field('suspension_rear', 'travel_mm')}
+            placeholder="140"
+          />
+          <SetupField
             label={t('gearPages.setups.pressurePsi')}
-            value={srPressure}
-            onChange={setSrPressure}
+            {...field('suspension_rear', 'pressure_psi')}
             placeholder="180"
           />
-          <JsonField label={t('gearPages.setups.sagPercent')} value={srSag} onChange={setSrSag} placeholder="30" />
-          <JsonField label={t('gearPages.setups.lsrClicks')} value={srLsr} onChange={setSrLsr} placeholder="6" />
-          <JsonField label={t('gearPages.setups.hsrClicks')} value={srHsr} onChange={setSrHsr} placeholder="2" />
-          <JsonField label={t('gearPages.setups.lscClicks')} value={srLsc} onChange={setSrLsc} placeholder="4" />
-          <JsonField label={t('gearPages.setups.hscClicks')} value={srHsc} onChange={setSrHsc} placeholder="1" />
+          <SetupField
+            label={t('gearPages.setups.sagPercent')}
+            {...field('suspension_rear', 'sag_pct')}
+            placeholder="30"
+          />
+          <SetupField label={t('gearPages.setups.lsrClicks')} {...field('suspension_rear', 'lsr')} placeholder="6" />
+          <SetupField label={t('gearPages.setups.hsrClicks')} {...field('suspension_rear', 'hsr')} placeholder="2" />
+          <SetupField label={t('gearPages.setups.lscClicks')} {...field('suspension_rear', 'lsc')} placeholder="4" />
+          <SetupField label={t('gearPages.setups.hscClicks')} {...field('suspension_rear', 'hsc')} placeholder="1" />
           <SelectField
             label={t('gearPages.setups.flipchipPosition')}
-            value={flipchipPosition}
-            onChange={setFlipchipPosition}
+            {...field('suspension_rear', 'flipchip_position')}
             options={[
               { value: '', label: t('gearPages.common.notSet') },
               { value: 'high', label: t('gearPages.setups.flipchip.high') },
@@ -966,40 +863,34 @@ function BikeSetupForm({
 
       <SetupSection label={t('gearPages.setups.tires')}>
         <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-          <JsonField
+          <SetupField
             label={t('gearPages.setups.frontModel')}
-            value={tireFront}
-            onChange={setTireFront}
+            {...field('tires', 'front_model')}
             placeholder="Maxxis Minion DHF"
           />
-          <JsonField
+          <SetupField
             label={t('gearPages.setups.frontWidthIn')}
-            value={tireFrontWidth}
-            onChange={setTireFrontWidth}
+            {...field('tires', 'front_width_in')}
             placeholder="2.5"
           />
-          <JsonField
+          <SetupField
             label={t('gearPages.setups.frontPressureBar')}
-            value={tireFrontBar}
-            onChange={setTireFrontBar}
+            {...field('tires', 'front_pressure_bar')}
             placeholder="1.7"
           />
-          <JsonField
+          <SetupField
             label={t('gearPages.setups.rearModel')}
-            value={tireRear}
-            onChange={setTireRear}
+            {...field('tires', 'rear_model')}
             placeholder="Maxxis Dissector"
           />
-          <JsonField
+          <SetupField
             label={t('gearPages.setups.rearWidthIn')}
-            value={tireRearWidth}
-            onChange={setTireRearWidth}
+            {...field('tires', 'rear_width_in')}
             placeholder="2.4"
           />
-          <JsonField
+          <SetupField
             label={t('gearPages.setups.rearPressureBar')}
-            value={tireRearBar}
-            onChange={setTireRearBar}
+            {...field('tires', 'rear_pressure_bar')}
             placeholder="1.8"
           />
         </div>
@@ -1007,28 +898,24 @@ function BikeSetupForm({
 
       <SetupSection label={t('gearPages.setups.contactPoints')}>
         <div className="grid grid-cols-2 gap-2">
-          <JsonField
+          <SetupField
             label={t('gearPages.setups.saddleHeightMm')}
-            value={saddleHeight}
-            onChange={setSaddleHeight}
+            {...field('contact_points', 'saddle_height_mm')}
             placeholder="720"
           />
-          <JsonField
+          <SetupField
             label={t('gearPages.setups.saddleModel')}
-            value={saddleModel}
-            onChange={setSaddleModel}
+            {...field('contact_points', 'saddle_model')}
             placeholder="Ergon SM Sport"
           />
-          <JsonField
+          <SetupField
             label={t('gearPages.setups.stemLengthMm')}
-            value={stemLength}
-            onChange={setStemLength}
+            {...field('contact_points', 'stem_length_mm')}
             placeholder="50"
           />
-          <JsonField
+          <SetupField
             label={t('gearPages.setups.handlebarWidthMm')}
-            value={handlebarWidth}
-            onChange={setHandlebarWidth}
+            {...field('contact_points', 'handlebar_width_mm')}
             placeholder="780"
           />
         </div>
@@ -1036,28 +923,24 @@ function BikeSetupForm({
 
       <SetupSection label={t('gearPages.setups.brakes')}>
         <div className="grid grid-cols-2 gap-2">
-          <JsonField
+          <SetupField
             label={t('gearPages.setups.frontPadType')}
-            value={brakeFrontPad}
-            onChange={setBrakeFrontPad}
+            {...field('brakes', 'front_pad_type')}
             placeholder={t('gearPages.setups.placeholders.padType')}
           />
-          <JsonField
+          <SetupField
             label={t('gearPages.setups.frontRotorMm')}
-            value={brakeFrontRotor}
-            onChange={setBrakeFrontRotor}
+            {...field('brakes', 'front_rotor_mm')}
             placeholder="203"
           />
-          <JsonField
+          <SetupField
             label={t('gearPages.setups.rearPadType')}
-            value={brakeRearPad}
-            onChange={setBrakeRearPad}
+            {...field('brakes', 'rear_pad_type')}
             placeholder={t('gearPages.setups.placeholders.padType')}
           />
-          <JsonField
+          <SetupField
             label={t('gearPages.setups.rearRotorMm')}
-            value={brakeRearRotor}
-            onChange={setBrakeRearRotor}
+            {...field('brakes', 'rear_rotor_mm')}
             placeholder="180"
           />
         </div>
@@ -1065,22 +948,15 @@ function BikeSetupForm({
 
       <SetupSection label={t('gearPages.setups.drivetrain')}>
         <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-          <JsonField
-            label={t('gearPages.setups.chainring')}
-            value={chainring}
-            onChange={setChainring}
-            placeholder="32T"
-          />
-          <JsonField
+          <SetupField label={t('gearPages.setups.chainring')} {...field('drivetrain', 'chainring')} placeholder="32T" />
+          <SetupField
             label={t('gearPages.setups.cassette')}
-            value={cassette}
-            onChange={setCassette}
+            {...field('drivetrain', 'cassette')}
             placeholder="10-52T"
           />
-          <JsonField
+          <SetupField
             label={t('gearPages.setups.chainLengthLinks')}
-            value={chainLength}
-            onChange={setChainLength}
+            {...field('drivetrain', 'chain_length')}
             placeholder="116"
           />
         </div>

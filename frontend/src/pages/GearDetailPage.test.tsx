@@ -18,6 +18,7 @@ import {
   getChainRotation,
   updateChainRotation,
   listBikeSetups,
+  updateBikeSetup,
   updateGearStatus,
   uploadGearDocument,
   uploadComponentDocument,
@@ -819,6 +820,91 @@ describe('BikeSetupsSection — Setup tab', () => {
       expect(matches.length).toBeGreaterThanOrEqual(1)
     })
   })
+
+  it('keeps collapsed fields and converts legacy pressure when saving an existing setup', async () => {
+    const user = userEvent.setup()
+    const setup = {
+      ...MOCK_SETUP_1,
+      suspension_front: { travel_mm: 120, lsr: 0 },
+      suspension_rear: { travel_mm: 100, flipchip_position: 'high' },
+      tires: { front_pressure_psi: 29, rear_pressure_bar: 1.8, rear_pressure_psi: 29, front_width_mm: 57 },
+      brakes: { front_pad_type: ' resin ', rear_rotor_mm: 180 },
+      drivetrain: { chainring: 32, cassette: '10-52T' },
+    }
+    vi.mocked(listBikeSetups).mockResolvedValue([setup])
+    vi.mocked(updateBikeSetup).mockResolvedValueOnce(setup)
+    renderPage('/gear/g1?tab=setups')
+
+    const tab = await screen.findByRole('tabpanel', { name: 'Setups' })
+    await user.click(await within(tab).findByRole('button', { name: 'Bearbeiten' }))
+    await user.click(within(tab).getByRole('button', { name: 'Reifen' }))
+    const pressure = within(tab).getByLabelText('Vorne: Druck (bar)')
+    expect(pressure).toHaveValue('2')
+    await user.clear(pressure)
+    await user.type(pressure, '1.9')
+    const width = within(tab).getByLabelText('Vorne: Breite (in)')
+    await user.clear(width)
+    await user.type(width, '2.25')
+    await user.click(within(tab).getByRole('button', { name: 'Reifen' }))
+    await user.click(within(tab).getByRole('button', { name: 'Speichern' }))
+
+    await waitFor(() =>
+      expect(updateBikeSetup).toHaveBeenCalledWith(
+        's1',
+        expect.objectContaining({
+          suspension_front: setup.suspension_front,
+          suspension_rear: setup.suspension_rear,
+          tires: { front_pressure_bar: 1.9, rear_pressure_bar: 1.8, front_width_in: 2.25 },
+          contact_points: null,
+          brakes: { front_pad_type: 'resin', rear_rotor_mm: 180 },
+          drivetrain: setup.drivetrain,
+        }),
+      ),
+    )
+  })
+
+  it('keeps the original tire width unit when the setup refreshes during editing', async () => {
+    const user = userEvent.setup()
+    const setup = { ...MOCK_SETUP_1, tires: { front_width_mm: 57 } }
+    vi.mocked(listBikeSetups).mockResolvedValue([setup])
+    vi.mocked(updateBikeSetup).mockResolvedValueOnce(setup)
+    const { client } = renderPage('/gear/g1?tab=setups')
+
+    const tab = await screen.findByRole('tabpanel', { name: 'Setups' })
+    await user.click(await within(tab).findByRole('button', { name: 'Bearbeiten' }))
+    client.setQueryData(['bike-setups', 'g1'], [{ ...setup, name: 'Updated setup', tires: { front_width_in: 2.25 } }])
+    await within(tab).findByRole('option', { name: /Updated setup/ })
+    await user.click(within(tab).getByRole('button', { name: 'Speichern' }))
+
+    await waitFor(() => expect(updateBikeSetup).toHaveBeenCalledOnce())
+    expect(vi.mocked(updateBikeSetup).mock.calls[0][1].tires).toEqual({ front_width_mm: 57 })
+  })
+
+  it.each([false, true])(
+    'keeps legacy tire data and only requests a snapshot when selected (capture %s)',
+    async recapture => {
+      const user = userEvent.setup()
+      const setup = {
+        ...MOCK_SETUP_WITH_SNAPSHOT,
+        tires: { front_width_mm: 57, rear_width_mm: 2.4, front_pressure_psi: null, rear_pressure_psi: '' },
+      }
+      vi.mocked(listBikeSetups).mockResolvedValue([setup])
+      vi.mocked(updateBikeSetup).mockResolvedValueOnce(setup)
+      renderPage('/gear/g1?tab=setups')
+
+      const tab = await screen.findByRole('tabpanel', { name: 'Setups' })
+      await user.click(await within(tab).findByRole('button', { name: 'Bearbeiten' }))
+      if (recapture) await user.click(within(tab).getByRole('checkbox', { name: /Aktuelle Komponenten mitschreiben/ }))
+      await user.click(within(tab).getByRole('button', { name: 'Speichern' }))
+
+      await waitFor(() => expect(updateBikeSetup).toHaveBeenCalledOnce())
+      const [id, payload] = vi.mocked(updateBikeSetup).mock.calls[0]
+      expect(id).toBe(setup.id)
+      if (recapture) expect(payload.capture_components).toBe(true)
+      else expect(payload).not.toHaveProperty('capture_components')
+      expect(payload.tires).toEqual({ front_width_mm: 57, rear_width_mm: 2.4 })
+    },
+  )
 
   it('TestBikeSetupCaptureComponentsFlagSent', async () => {
     // Open "+ Neu", fill in a name, check "Aktuelle Komponenten mitschreiben", submit.
