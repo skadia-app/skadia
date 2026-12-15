@@ -535,29 +535,7 @@
     "segments": "Segmenti",
     "images": "Immagini",
     "customMaps": {
-      "title": "Mappe personali",
-      "deleteMapTitle": "Eliminare la mappa \"{{name}}\"?",
-      "deleteMarkerTitle": "Eliminare il marker \"{{name}}\"?",
-      "deleteWarning": "L'eliminazione non può essere annullata.",
-      "delete": "Elimina",
-      "hide": "Nascondi",
-      "show": "Mostra",
-      "deleteMap": "Elimina mappa",
-      "deleteMarker": "Elimina marker",
-      "clickMap": "+ Clic sulla mappa...",
-      "addMarker": "+ Aggiungi marker",
-      "mapNamePlaceholder": "Nome mappa",
-      "create": "Crea",
-      "newMap": "+ Nuova mappa",
-      "namePlaceholder": "Nome",
-      "descriptionPlaceholder": "Descrizione (facoltativa)",
-      "color": "Colore",
-      "imageUploadFailed": "Caricamento immagine non riuscito",
-      "replaceImage": "Sostituisci immagine",
-      "addImage": "Aggiungi immagine",
-      "saveFailed": "Salvataggio non riuscito",
-      "saving": "Salvataggio...",
-      "save": "Salva"
+      "title": "Mappe personali"
     },
     "requiresCapability": "Richiede: {{capability}}",
     "noRouteFoundTitle": "Nessun percorso trovato",
@@ -3218,21 +3196,15 @@
     "actions": {
       "checking": "Verifica...",
       "preview": "Anteprima",
-      "applying": "Applicazione...",
       "applyRules": "Applica regole",
       "createRule": "Crea regola",
-      "starting": "Avvio...",
       "applyNow": "Applica ora"
     },
     "toasts": {
       "previewFailed": "Anteprima non riuscita",
-      "rulesCouldNotBeEvaluated": "Impossibile valutare le regole",
-      "ruleCouldNotBeEvaluated": "Impossibile valutare la regola",
       "deleteFailed": "Impossibile eliminare la regola",
       "saveFailed": "Impossibile salvare la regola",
       "scheduleUnavailable": "La pianificazione scelta non è più disponibile. Scegli un'altra pianificazione nell'azione «Operazione pianificata».",
-      "ruleWillBeApplied": "La regola \"{{name}}\" viene applicata",
-      "backfillFailed": "Backfill non riuscito",
       "ruleCouldNotBeApplied": "Impossibile applicare la regola"
     },
     "results": {
@@ -3243,10 +3215,8 @@
     "preview": {
       "title": "Anteprima - applica regole",
       "noMatchesActive": "Nessuna attività sarebbe interessata dalle regole attive.",
-      "noMatchesSingle": "Nessuna attività sarebbe interessata da questa regola.",
       "oneMatch": "1 attività sarebbe interessata.",
       "matchCount": "{{count}} attività sarebbero interessate.",
-      "truncated": " (L'anteprima mostra i primi 50 risultati.)",
       "scanCapped": "Sono state controllate solo le {{scanned}} attività più recenti su {{total}}.",
       "overrideTagRemovals": "Sovrascrivi le rimozioni manuali dei tag",
       "overrideTagRemovalsHint": "Riapplica i tag gestiti dalle regole anche se li hai rimossi manualmente da un'attività.",
@@ -3276,7 +3246,6 @@
       "lastEvaluated": "Ultima: {{date}}",
       "matches": "{{count}} risultati",
       "toggleActive": "Attiva {{name}}",
-      "applyToAllTitle": "Applica la regola a tutte le attività",
       "backfill": "Backfill",
       "systemRulesCannotBeDeleted": "Le regole di sistema non possono essere eliminate",
       "deleteRule": "Elimina regola",
@@ -3622,7 +3591,6 @@
         "invalid_reference": "Un elemento collegato alla regola non è disponibile",
         "unknown": "Conflitto di regola con il tag di destinazione"
       },
-      "conflictTitle": "I tag non possono essere uniti",
       "sourceIsSystem": "Il tag sorgente è un tag di sistema.",
       "referencedByRule": "Il tag sorgente è usato da una regola.",
       "success": "I tag sono stati uniti in {{tag}}",
@@ -3637,8 +3605,6 @@
       "title": "Elimina tag",
       "confirmPrefix": "Eliminare davvero il tag",
       "confirmSuffix": "?",
-      "assignedCount_one": "Il tag è assegnato a un'attività.",
-      "assignedCount_other": "Il tag è assegnato a {{count}} attività.",
       "loadingImpact": "Verifica dell'impatto...",
       "impactError": "Impossibile caricare l'impatto dell'eliminazione.",
       "impactAssignments_one": "1 associazione a un'attività verrà rimossa.",
@@ -4022,8 +3988,6 @@
     },
     "log": {
       "label": "Log import",
-      "errorPrefix": "Errore:",
-      "completedPrefix": "Completato",
       "completedModules": "Completato — {{count}} moduli elaborati",
       "importFailed": "Import non riuscito",
       "errorWithMessage": "Errore: {{message}}",
@@ -4876,8 +4840,6 @@
     "archiving": "Archiviazione...",
     "tryAgain": "Riprova.",
     "memberRefPlaceholder": "Riferimento",
-    "chooseMember": "Seleziona",
-    "add": "Aggiungi",
     "invalidPointGeometry": "I luoghi richiedono una geometria di punto.",
     "invalidRegionGeometry": "Le aree richiedono una geometria Polygon o MultiPolygon.",
     "placeSaved": "Luogo salvato",
@@ -5378,15 +5340,11 @@
       "missingCapability": "{{name}} (capacità mancante: {{capability}})",
       "heatmapTerra": "Heatmap & Terra Incognita",
       "terraRadius": "Terra Incognita — raggio visibilità",
-      "radiusMin": "100 m (vicino al track)",
-      "radiusMax": "10 km (ampio)",
       "radiusMinHint": "vicino al track",
       "radiusMaxHint": "ampio",
       "radiusDescription": "Definisce il raggio intorno a ogni track in cui la mappa è visibile. Valori più piccoli richiedono più esplorazione.",
       "saveRadius": "Salva visibilità",
       "samplingInterval": "Intervallo campionamento Heatmap",
-      "intervalMin": "10 m (dettagliato)",
-      "intervalMax": "100 m (veloce)",
       "intervalMinHint": "dettagliato",
       "intervalMaxHint": "veloce",
       "intervalDescription": "Definisce la distanza tra i punti di campionamento Heatmap. Valori più piccoli creano più punti e una Heatmap più dettagliata, ma aumentano i dati.",
@@ -5424,13 +5382,9 @@
       "routeDuplicateTitle": "Rilevamento duplicati route (Komoot / Garmin / Strava)",
       "routeDuplicateDescription": "Importando route pianificate, i duplicati vengono rilevati tramite similarità GPS. Due route sono duplicate se deviazione massima e differenza di lunghezza sono sotto le soglie.",
       "maxGpsDeviation": "Deviazione GPS max. (Hausdorff)",
-      "hausdorffMin": "10 m (più rigoroso)",
-      "hausdorffMax": "200 m (più ampio)",
       "hausdorffMinHint": "più rigoroso",
       "hausdorffMaxHint": "più ampio",
       "maxLengthDifference": "Differenza lunghezza max.",
-      "lengthDiffMin": "100 m (più rigoroso)",
-      "lengthDiffMax": "2 km (più ampio)",
       "lengthDiffMinHint": "più rigoroso",
       "lengthDiffMaxHint": "più ampio",
       "photoDuplicateTitle": "Rilevamento duplicati foto",
@@ -5796,8 +5750,7 @@
       "save": "Salva",
       "saving": "Salvataggio...",
       "reverse": "Inverti",
-      "reverseDirection": "Inverti direzione",
-      "view": "Visualizza"
+      "reverseDirection": "Inverti direzione"
     },
     "fields": {
       "name": "Nome *",
@@ -5807,23 +5760,14 @@
       "bidirectional": "Abbina in entrambe le direzioni",
       "allowedSports": "Tipi di sport consentiti",
       "newVersion": "Crea nuova versione",
-      "newVersionHint": "Attiva solo se il percorso cambia in modo sostanziale. I migliori tempi esistenti restano assegnati alla vecchia versione.",
-      "namePlain": "Nome",
-      "type": "Tipo",
-      "surface": "Superficie",
-      "direction": "Direzione",
-      "visibility": "Visibilità",
-      "accessScope": "Condivisione segmento",
-      "bidirectionalMatch": "Abbina in entrambe le direzioni"
+      "newVersionHint": "Attiva solo se il percorso cambia in modo sostanziale. I migliori tempi esistenti restano assegnati alla vecchia versione."
     },
     "toasts": {
       "updated": "Segmento aggiornato",
       "publishStarted": "Calcolo avviato.",
       "reversedTitle": "Segmento invertito",
       "reversedMessage": "Gli effort esistenti restano assegnati alla loro versione originale.",
-      "reverseFailed": "Inversione non riuscita",
-      "created": "Segmento salvato",
-      "saveFailed": "Salvataggio non riuscito"
+      "reverseFailed": "Inversione non riuscita"
     },
     "modals": {
       "reverseTitle": "Invertire la direzione?",
@@ -5835,151 +5779,6 @@
       "forbidden": "Nessuna autorizzazione: non sei il proprietario di questo segmento.",
       "saveWithDetail": "Errore durante il salvataggio: {{detail}}",
       "save": "Errore durante il salvataggio."
-    },
-    "metrics": {
-      "distance": "Distanza",
-      "gain": "Salita",
-      "loss": "Discesa",
-      "highestPoint": "Punto più alto"
-    },
-    "sections": {
-      "difficultySurface": "Difficoltà e superficie"
-    },
-    "placeholders": {
-      "segmentName": "Nome segmento",
-      "noSelection": "—",
-      "accessScope": "Scegli condivisione",
-      "accessScopeFallback": "Condivisione {{id}}"
-    },
-    "visibility": {
-      "private": "Privato",
-      "shared": "Condiviso",
-      "public": "Pubblico"
-    },
-    "modalTitles": {
-      "track": "Segmento dal track",
-      "draw": "Disegna segmento",
-      "checkpoint": "Checkpoints",
-      "lap": "Definisci giro"
-    },
-    "surfaces": {
-      "Asphalt": "Asfalto",
-      "Pflaster": "Pavé",
-      "Schotter (fein)": "Ghiaia fine",
-      "Schotter (grob)": "Ghiaia grossa",
-      "Naturweg": "Sentiero naturale",
-      "Sand": "Sabbia",
-      "Gras": "Erba",
-      "Fels": "Roccia",
-      "Schnee": "Neve",
-      "Sportbelag": "Superficie sportiva",
-      "Wechselnd": "Mista",
-      "unknown": "Superficie sconosciuta"
-    },
-    "climbTypes": {
-      "standard": "Piano/misto",
-      "bergauf": "Salita",
-      "bergab": "Discesa"
-    },
-    "enrichment": {
-      "suggest": "Suggerimento OSM",
-      "suggestTitle": "Suggerisci superficie, scala SAC e MTB dai dati OSM",
-      "trailOnly": "Scala SAC/MTB solo per segmenti Trail",
-      "removeSource": "Rimuovi fonte OSM",
-      "loading": "Caricamento dati OSM...",
-      "fetchError": "Errore durante il recupero dei dati OSM",
-      "noOsmDataForSelection": "Nessun dato OSM per questa selezione",
-      "noGraph": "Grafo OSM non disponibile",
-      "noData": "Nessun dato OSM trovato",
-      "surfacePart": "Superficie {{surface}}",
-      "loadedWithDetails": "Dati OSM caricati: {{details}}, {{coverage}}% coverage",
-      "loaded": "Dati OSM caricati: {{coverage}}% coverage",
-      "disabled": {
-        "unavailable": "Non disponibile in questa installazione",
-        "winterSurface": "Non disponibile — superficie implicitamente neve/ghiaccio",
-        "noSelection": "Nessuna selezione",
-        "tooFewPoints": "Meno di 2 punti",
-        "lapMode": "Non disponibile in modalità giro",
-        "checkpointMode": "Non disponibile in modalità checkpoint"
-      }
-    },
-    "bottomBars": {
-      "lap": {
-        "detected_one": "{{count}} giro rilevato",
-        "detected_other": "{{count}} giri rilevati",
-        "pickStartFinish": "Clicca sul track — imposta partenza/arrivo"
-      },
-      "draw": {
-        "points_one": "{{count}} punto",
-        "points_other": "{{count}} punti",
-        "undo": "Annulla",
-        "undoTitle": "Annulla ultimo punto",
-        "clearConfirm": "Eliminare tutti i punti?",
-        "clearTitle": "Elimina tutti i punti",
-        "closeHint": "Doppio clic per chiudere la linea",
-        "reset": "Reset",
-        "resetTitle": "Ripristina lo stato salvato"
-      },
-      "checkpoint": {
-        "clear": "Svuota"
-      },
-      "track": {
-        "brushHint": "· Trascina brush = selezione · Sposta brush = posizione · Scroll = zoom",
-        "zoomResetTitle": "Reimposta zoom",
-        "zoomReset": "Reimposta",
-        "noElevation": "Nessun dato altimetrico",
-        "keyboardHint": "← → fine · ⇧ ×10",
-        "geometryResetTitle": "Reimposta solo la geometria (i valori del modulo restano)",
-        "geometry": "Geometria",
-        "resetAllConfirm": "Reimpostare tutto?",
-        "resetAllTitle": "Reimposta geometria e tutti i valori del modulo",
-        "end": "Arrivo",
-        "startPointAria": "Punto di partenza",
-        "endPointAria": "Punto di arrivo",
-        "decrement": "{{label}} meno 1",
-        "increment": "{{label}} più 1"
-      }
-    },
-    "checkpoints": {
-      "numbered": "Checkpoint {{number}}",
-      "shapeAria": "Forma checkpoint",
-      "radiusAria": "Raggio checkpoint in metri",
-      "multipolygonReadonly": "Il MultiPolygon è in sola lettura. Le singole aree non possono essere modificate qui.",
-      "moveUp": "Sposta checkpoint in alto",
-      "moveDown": "Sposta checkpoint in basso",
-      "remove": "Rimuovi checkpoint",
-      "newCheckpoint": "Nuovo checkpoint",
-      "form": "Forma",
-      "radius": "Raggio",
-      "shapes": {
-        "point": "Punto",
-        "circle": "Cerchio",
-        "polygon": "Poligono"
-      }
-    },
-    "mapPreview": {
-      "unavailable": "Anteprima mappa non disponibile"
-    },
-    "validation": {
-      "nameRequiredTitle": "Nome richiesto",
-      "nameRequiredMessage": "Dai un nome al segmento.",
-      "selectionTooShortTitle": "Selezione troppo corta",
-      "selectionTooShortMessage": "Seleziona almeno 2 punti del track.",
-      "segmentTooShortTitle": "Segmento troppo corto",
-      "segmentTooShortMessage": "Disegna almeno 2 punti.",
-      "checkpointsRequiredTitle": "Partenza e arrivo richiesti",
-      "checkpointsRequiredMessage": "Imposta almeno due checkpoint.",
-      "accessScopeRequiredTitle": "Condivisione richiesta",
-      "accessScopeRequiredMessage": "Scegli una condivisione per i segmenti condivisi."
-    },
-    "discardDialog": {
-      "title": "Scartare le modifiche?",
-      "message": "Ci sono modifiche non salvate. Se chiudi ora, andranno perse.",
-      "discard": "Scarta modifiche"
-    },
-    "privacyDialog": {
-      "title": "Pubblicare la geometria esatta?",
-      "message": "Questo percorso nasce da un’attività. Alla pubblicazione, la geometria scelta non viene accorciata o modificata."
     }
   },
   "dateRangePicker": {
@@ -6001,10 +5800,6 @@
     "today": "Oggi",
     "nextWeek": "Settimana prossima",
     "lastWeek": "Settimana scorsa"
-  },
-  "protectedExamples": {
-    "mountainbike": "Profilo Mountainbike",
-    "bodyBattery": "Body Battery"
   },
   "activityContext": {
     "autoGrouped": "Raggruppamento automatico",
@@ -6365,7 +6160,6 @@
     "costs": {
       "perHour": "Costo per ora",
       "perDistanceUnit": "Costo per {{unit}}",
-      "perKm": "Costo per km",
       "title": "Costi",
       "total": "Totale"
     },
@@ -6907,66 +6701,6 @@
       },
       "saveAsPng": "Salva come PNG"
     },
-    "zoneEditor": {
-      "modes": {
-        "circle": "Cerchio",
-        "polygon": "Poligono"
-      },
-      "instructions": {
-        "circle": "Fai clic sulla mappa per impostare il centro. Puoi anche trascinare il marker.",
-        "holeDrawing": "Disegno ritaglio: {{count}} punti. Doppio clic o usa \"Chiudi\" per terminare.",
-        "polygonDone": "Poligono completato. Trascina i vertici per modificarlo.",
-        "polygonStart": "Fai clic sulla mappa per aggiungere vertici ({{count}} di almeno 3).",
-        "polygonReady": "{{count}} vertici impostati. Doppio clic o usa \"Chiudi\" per chiudere il poligono."
-      },
-      "actions": {
-        "closePolygon": "Chiudi poligono",
-        "closeHole": "Chiudi ritaglio",
-        "addHole": "+ Aggiungi ritaglio",
-        "removeHole": "Rimuovi ritaglio"
-      },
-      "fields": {
-        "radius": "Raggio"
-      },
-      "pinPlacedAfterCenter": "Il pin viene posizionato dopo aver impostato il centro.",
-      "pointCount_one": "{{count}} punto",
-      "pointCount_other": "{{count}} punti",
-      "vertexCount_one": "{{count}} vertice",
-      "vertexCount_other": "{{count}} vertici",
-      "holeCountSuffix_one": ", {{count}} ritaglio",
-      "holeCountSuffix_other": ", {{count}} ritagli",
-      "holeListItem_one": "Ritaglio {{index}} ({{count}} punto)",
-      "holeListItem_other": "Ritaglio {{index}} ({{count}} punti)"
-    },
-    "privacyZoneEditor": {
-      "toasts": {
-        "created": "Zona creata",
-        "createFailed": "Impossibile creare la zona",
-        "updated": "Zona aggiornata",
-        "updateFailed": "Impossibile aggiornare la zona"
-      },
-      "instructions": {
-        "circle": "Fai clic sulla mappa per impostare il centro della zona. Puoi anche trascinare il marker.",
-        "polygonReady": "{{count}} vertici impostati. Fai clic su \"Chiudi\" o doppio clic per chiudere il poligono."
-      },
-      "fields": {
-        "name": "Nome",
-        "color": "Colore zona"
-      },
-      "placeholders": {
-        "name": "ad es. Casa, lavoro"
-      },
-      "offsetPin": {
-        "toggleAria": "Attiva pin spostato",
-        "title": "Pin spostato",
-        "pinLabel": "Pin",
-        "pinDescription": "= posizione esatta (per le regole). Sposta il punto blu sulla mappa.",
-        "zoneLabel": "Zona",
-        "zoneDescription": "= area di mascheramento (invisibile nella mappa di calore pubblica).",
-        "outsideWarning": "Il pin è fuori dalla zona - al salvataggio verrà riportato al centro della zona.",
-        "disabledHint": "Attiva questa opzione per separare la posizione esatta (pin) dall’area di mascheramento (zona)."
-      }
-    },
     "userCustomLayers": {
       "title": "Layer mappa personalizzati",
       "description": "Aggiungi server di tile personalizzati come layer aggiuntivi.",
@@ -7052,51 +6786,7 @@
         "border": "Confini",
         "stop": "Soste",
         "unknown": "Sconosciuto"
-      },
-      "poiTypes": {
-        "restaurant": "Ristorante",
-        "cafe": "Caffè",
-        "alpineHut": "Rifugio / malga",
-        "wildernessHut": "Bivacco",
-        "fastFood": "Fast food",
-        "iceCream": "Gelateria",
-        "bar": "Bar",
-        "pub": "Pub",
-        "biergarten": "Biergarten",
-        "kiosk": "Chiosco",
-        "bakery": "Panetteria",
-        "butcher": "Macelleria",
-        "foodCourt": "Area ristoro",
-        "guestHouse": "Pensione",
-        "hostel": "Ostello",
-        "hotel": "Hotel"
       }
-    },
-    "summitMapFullscreen": {
-      "collection": "Raccolta cime",
-      "allCountries": "Tutti i paesi",
-      "allYears": "Tutti gli anni",
-      "visitedCount": "visitato {{count}}×",
-      "selectHint": "Fai clic su una cima per i dettagli",
-      "summitCount_one": "{{count}} cima",
-      "summitCount_other": "{{count}} cime"
-    },
-    "summitBadges": {
-      "elevationClasses": "Classi di quota",
-      "summitCount_one": "{{count}} cima",
-      "summitCount_other": "{{count}} cime",
-      "milestonesTitle_one": "Traguardi - {{count}} cima totale",
-      "milestonesTitle_other": "Traguardi - {{count}} cime totali",
-      "milestoneLabel_one": "{{count}} cima",
-      "milestoneLabel_other": "{{count}} cime"
-    },
-    "summitActivityList": {
-      "title": "Attività",
-      "loadFailed": "Impossibile caricare le attività.",
-      "empty": "Nessuna attività trovata.",
-      "fallbackTitle": "Attività",
-      "activityCount_one": "{{count}} attività",
-      "activityCount_other": "{{count}} attività"
     },
     "userLLMModel": {
       "title": "Modello di chat personale",
@@ -7428,35 +7118,22 @@
       "backendRequired": "I ruoli attivi richiedono un backend.",
       "apiBaseRequired": "I ruoli attivi richiedono un URL base API.",
       "modelRequired": "I ruoli attivi richiedono un modello.",
-      "sharedOpenAiKeyRequired": "Per la modalità OpenAI condivisa reinserisci la chiave API per tutti i ruoli attivi.",
-      "openAiKeyRequired": "La modalità OpenAI richiede una chiave API.",
       "keyResetRequired": "Imposta una nuova chiave API o elimina quella esistente quando cambi fornitore.",
       "cloudKeyRequired": "Questo provider cloud richiede una chiave API.",
       "sharedCloudKeyRequired": "In modalità cloud condivisa, inserisci di nuovo la chiave API affinché la ricevano tutti i ruoli attivi."
     },
     "eval": {
-      "saveBeforeEval": "Salva prima della valutazione.",
       "saveBeforeEvalSentence": "Salva la connessione prima della valutazione.",
       "saveBeforeWaiver": "Salva prima della deroga.",
-      "allActivePassed": "Tutti i ruoli attivi sono verificati.",
-      "allPassed": "Tutte le verifiche superate.",
-      "passed": "verificato",
-      "failedSummary": "Valutazione non riuscita per {{summary}}",
-      "failed": "Valutazione non riuscita: {{error}}",
-      "passedMarker": "verificato",
       "failedCasesList": "Falliti: {{cases}}"
     },
     "waiver": {
       "reasonPlaceholder": "Perché questa deviazione è accettabile?",
       "reasonAriaLabel": "Motivo per {{role}}",
       "submit": "Concedi deroga",
-      "saved": "Deroga salvata",
-      "active": "Deroga attiva",
-      "reasonLabel": "Motivo",
-      "reasonPlaceholderLong": "Motivo richiesto"
+      "reasonLabel": "Motivo"
     },
     "fields": {
-      "backend": "Backend",
       "apiBaseUrl": "URL base API",
       "model": "Modello",
       "selectModel": "Seleziona modello",
@@ -7478,17 +7155,10 @@
       "loadModels": "Carica modelli",
       "testing": "Test...",
       "testConnection": "Test connessione",
-      "evaluating": "Valutazione...",
       "startEval": "Avvia valutazione"
     },
     "saveFailed": "Salvataggio non riuscito: {{error}}",
     "saveWarning": "Avviso: {{warning}}",
-    "backends": {
-      "ollama": "Ollama (Container)",
-      "llamaServer": "llama-server / compatibile con OpenAI",
-      "openai": "OpenAI API",
-      "anthropic": "Anthropic (Claude)"
-    },
     "models": {
       "empty": "Nessun modello restituito dall'endpoint.",
       "manualInput": "Inserisci manualmente",
@@ -7521,10 +7191,7 @@
       "inputPlaceholder": "Inserisci il nome del modello o scegli dall'elenco",
       "evalButton": "Valuta e approva modello alternativo",
       "saveFirst": "Salva prima le modifiche di connessione in sospeso.",
-      "sameAsPrimary": "Il modello alternativo deve essere diverso dal modello principale.",
-      "evalPassed": "Il modello alternativo \"{{model}}\" ha superato la valutazione ed è approvato per gli utenti.",
-      "evalFailed": "Valutazione per \"{{model}}\" non riuscita.",
-      "evalFailedWithCases": "Valutazione per \"{{model}}\" non riuscita ({{cases}})."
+      "sameAsPrimary": "Il modello alternativo deve essere diverso dal modello principale."
     },
     "writeTrustLimit": {
       "title": "Modifiche automatiche nella chat",
@@ -7567,10 +7234,7 @@
     },
     "inline": {
       "abortedBracket": "(Interrotto)",
-      "aborted": "Interrotto",
       "confirmAction": "Conferma azione",
-      "confirmedRunning": "Confermato - esecuzione in corso...",
-      "declinedWithReason": "Rifiutato ({{reason}})",
       "needsClarification": "L’Assistant richiede una domanda di chiarimento.",
       "unknownError": "Errore sconosciuto",
       "errorHeading": "(Errore)",
@@ -7637,7 +7301,6 @@
     "confirm": {
       "remainingAnnouncement": "Ancora {{count}} secondi",
       "remainingShort": "{{count}}s",
-      "confirmedRunning": "Confermato - esecuzione in corso...",
       "declined": "Rifiutato",
       "confirm": "Conferma",
       "cancel": "Annulla",
@@ -7991,24 +7654,6 @@
       "avgCadence": "Cadenza media"
     }
   },
-  "bestEffortBadges": {
-    "exclude": "Escludi dai PR",
-    "percentileTooltip": "Questa prestazione è nel tuo miglior {{percent}}% di tutti i tempi {{label}}",
-    "nearMissTooltip": "Quasi raggiunto: {{diff}} dal tuo PR {{label}}",
-    "nearMissLabel": "{{diff}} dal PR {{label}}",
-    "rank": {
-      "pr": "PR!",
-      "second": "2ª miglior prestazione",
-      "third": "3ª miglior prestazione",
-      "nth": "{{rank}}ª miglior prestazione"
-    },
-    "toasts": {
-      "excluded": "Escluso dai PR",
-      "excludedMessage": "{{label}} non viene più conteggiato.",
-      "excludeFailed": "Esclusione non riuscita",
-      "tryAgain": "Riprova."
-    }
-  },
   "colorMetricLabels": {
     "metrics": {
       "sport": "Predefinito",
@@ -8034,11 +7679,6 @@
     }
   },
   "activityOperations": {
-    "miniCard": {
-      "fallbackTitle": "Attività",
-      "photoCount_one": "{{count}} foto",
-      "photoCount_other": "{{count}} foto"
-    },
     "maintenance": {
       "title": "Avvisi di manutenzione",
       "entryCount_one": "{{count}} voce",
@@ -8072,23 +7712,6 @@
       "reset": "Reimposta filtri",
       "removeFilter": "Rimuovi filtro: {{label}}",
       "valueReviewOpen": "Controllo dei valori aperto"
-    },
-    "lifts": {
-      "title": "Tratte in impianto",
-      "detectionDisabled": "Il rilevamento degli impianti è disattivato per questa attività",
-      "unconfirmedCount_one": "{{count}} tratta in impianto non confermata",
-      "unconfirmedCount_other": "{{count}} tratte in impianto non confermate",
-      "rideCount_one": "{{count}} tratta in impianto",
-      "rideCount_other": "{{count}} tratte in impianto",
-      "tripCount_one": "{{count}} tratta",
-      "tripCount_other": "{{count}} tratte",
-      "net": "Netto",
-      "disableSubtraction": "Disattiva sottrazione impianti",
-      "confidenceHigh": "sicura",
-      "reject": "Scarta",
-      "undoTitle": "Le tratte in impianto confermate contano nelle statistiche dell’attività e totali. Annulla ripristina la conferma; il candidato resta disponibile e può essere confermato di nuovo.",
-      "detectedPrompt_one": "{{count}} tratta rilevata - conferma:",
-      "detectedPrompt_other": "{{count}} tratte rilevate - conferma:"
     },
     "intervals": {
       "title": "Intervalli",
@@ -8178,72 +7801,6 @@
         "excluded": "Escluso dai PR",
         "excludedMessage": "{{category}} non sarà più conteggiato.",
         "excludeFailed": "Esclusione non riuscita"
-      }
-    },
-    "enrichment": {
-      "toasts": {
-        "recomputed": "{{label}} recomputed",
-        "startFailed": "Failed to start",
-        "notRecomputable": "Cannot be recomputed manually"
-      },
-      "errorCount_one": "{{count}} error",
-      "errorCount_other": "{{count}} errors",
-      "description": "Active modules are shown in the detail view. Inactive modules can be recomputed by clicking them.",
-      "globallyDisabled_one": "{{count}} module is globally disabled.",
-      "globallyDisabled_other": "{{count}} modules are globally disabled.",
-      "recomputeAutoTitle": "Recompute auto title",
-      "tooltips": {
-        "globallyDisabled": "Globally disabled - enable under Settings > Analyses",
-        "hidden": "Hidden - click to show",
-        "completed": "Data available - click to hide",
-        "error": "Error - click to recompute",
-        "pending": "Pending",
-        "noData": "No data - click to compute"
-      },
-      "hitCount_one": "{{count}} hit",
-      "hitCount_other": "{{count}} hits",
-      "globallyOff": "globally off",
-      "modules": {
-        "auto_naming": "Automatic naming",
-        "summits": "Summits & passes",
-        "forests": "Forests",
-        "water": "Water bodies",
-        "settlements": "Settlements",
-        "borders": "Border crossings",
-        "stops": "Stops & food",
-        "lifts": "Lifts / cableways",
-        "lifts_osm": "OSM snap",
-        "lifts_heuristic": "Heuristic",
-        "surfaces": "Surface types",
-        "ascents": "Climbs",
-        "intervals": "Interval training",
-        "lap_detection": "Lap detection",
-        "embeddings": "Embeddings"
-      }
-    },
-    "duplicates": {
-      "recordingCount_one": "{{count}} registrazione",
-      "recordingCount_other": "{{count}} registrazioni",
-      "timeDiffMinutes_one": "Differenza oraria: {{count}} min",
-      "timeDiffMinutes_other": "Differenza oraria: {{count}} min",
-      "moreData": "Più dati",
-      "fieldCount_one": "{{count}} campo",
-      "fieldCount_other": "{{count}} campi",
-      "recordingLabel": "Registrazione {{index}}",
-      "viewGroup": "Vedi gruppo",
-      "chooseSportFirst": "Scegli prima uno sport",
-      "openEditor": "Apri editor",
-      "dissolving": "Separazione...",
-      "separateActivities": "Separa attività",
-      "chooseSportHint": "Scegli uno sport per aprire l’editor, oppure decidi nella vista gruppo.",
-      "empty": "Nessun candidato di fusione trovato.",
-      "groupDetected_one": "{{count}} gruppo di registrazioni rilevato.",
-      "groupDetected_other": "{{count}} gruppi di registrazioni rilevati.",
-      "instructions": "Scegli per ogni gruppo se le attività appartengono insieme.",
-      "refreshList": "Aggiorna lista",
-      "toasts": {
-        "dissolveFailed": "Separazione non riuscita",
-        "dissolveFailedMessage": "Impossibile sciogliere il gruppo"
       }
     },
     "sportConflict": {
@@ -8681,7 +8238,6 @@
     "allWorkouts": "Tutti gli allenamenti",
     "unnamed": "Allenamento senza nome",
     "stepCount": "Fasi: {{count}}",
-    "poolLength": "Pool: {{length}} m",
     "steps": "Fasi",
     "noSteps": "Nessuna fase disponibile.",
     "completed": "Completato",
