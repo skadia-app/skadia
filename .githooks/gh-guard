@@ -955,8 +955,15 @@ case "$CMD" in
             refuse "$route_error" "$route_fix"
         fi
         route="${BASH_REMATCH[3]}"
+        async_merge=0
         if [[ $API_METHOD = PUT && $route =~ ^pulls/[1-9][0-9]*/merge$ ]]; then
             fields="merge_method sha commit_title commit_message"
+        elif [[ $API_METHOD = PUT && $route =~ ^pulls/[1-9][0-9]*/merge-async$ ]]; then
+            # Bind the request to a reviewed head and an explicit history policy.
+            fields="sha merge_method"
+            async_merge=1
+            async_fix="use -f sha=<40 hex digits> and -f merge_method=merge, rebase or squash"
+            declare -A async_fields=()
         elif [[ $API_METHOD = PATCH && $route =~ ^pulls/[1-9][0-9]*$ ]]; then
             fields="base title body"
         elif [[ $API_METHOD = PUT && $route =~ ^pulls/[1-9][0-9]*/update-branch$ ]]; then
@@ -979,6 +986,7 @@ case "$CMD" in
                 field|raw-field) ;;
                 method) continue ;;
                 *)
+                    [ "$async_merge" = 0 ] || refuse "unsupported async merge option" "$async_fix"
                     [ "$route" != stacks ] || refuse "unsupported stack option" "$stack_fix"
                     continue ;;
             esac
@@ -990,7 +998,15 @@ case "$CMD" in
             if [[ $pair != *=* || -z $key || $key = *[[:space:]]* || " $fields " != *" $key "* ]]; then
                 refuse "unsupported API field name or missing value" "use only key=value fields for this route"
             fi
-            if [ "$route" = stacks ]; then
+            if [ "$async_merge" = 1 ]; then
+                [ "${OPT_NAME[m]}" = raw-field ] || refuse "async merge requires raw fields" "$async_fix"
+                [ -z "${async_fields[$key]+x}" ] || refuse "duplicate async merge field" "$async_fix"
+                case "$key" in
+                    sha) [[ $value =~ ^[0-9a-fA-F]{40}$ ]] || refuse "invalid head SHA" "$async_fix" ;;
+                    merge_method) [[ $value =~ ^(merge|rebase|squash)$ ]] || refuse "invalid merge method" "$async_fix" ;;
+                esac
+                async_fields[$key]=1
+            elif [ "$route" = stacks ]; then
                 # Require typed fields. The test builtin also rejects integer overflow.
                 if [[ ${OPT_NAME[m]} != field || ! $value =~ ^[1-9][0-9]*$ ]] || ! [ "$value" -gt 0 ] 2>/dev/null; then
                     refuse "stack entries require typed positive integers" "$stack_fix"
@@ -1001,6 +1017,9 @@ case "$CMD" in
                 refuse "typed API fields require a canonical boolean or integer" "use -f for literal text"
             fi
         done
+        if [[ $async_merge = 1 && ${#async_fields[@]} -ne 2 ]]; then
+            refuse "async merge requires both sha and merge_method" "$async_fix"
+        fi
         if [[ $route = stacks && ${#stack_numbers[@]} -lt 2 ]]; then
             refuse "a stack needs at least two pull requests" "$stack_fix"
         fi ;;
