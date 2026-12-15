@@ -44,7 +44,6 @@ import {
   fetchGearDocuments,
   uploadGearDocument,
   deleteGearDocument,
-  downloadGearDocumentBlob,
   uploadComponentDocument,
   listComponentDocuments,
   getGearCosts,
@@ -59,7 +58,6 @@ import type {
   GearServiceInterval,
   ComponentTypePreset,
   BikeSetup,
-  GearDocument,
   GearCostSummary,
   GearDefaultSportPredicate,
 } from '@/api/types'
@@ -93,6 +91,7 @@ import {
 } from '@/lib/units'
 import GearDetailHeader from '@/components/gear/detail/GearDetailHeader'
 import { formatDateShort } from '@/components/gear/detail/formatDate'
+import { AuthenticatedGearImage, ImageLightbox } from '@/components/gear/detail/GearImages'
 
 // Valid tab values for URL-param sync.
 type GearDetailTab = 'stammdaten' | 'geometry' | 'sports' | 'components' | 'setups' | 'wear'
@@ -2681,49 +2680,6 @@ function BikeSetupForm({
   )
 }
 
-// ── Authenticated Image ──────────────────────────────────────────────────────────
-
-/** Renders a gear document image using an authenticated fetch (Blob URL). */
-function AuthenticatedGearImage({ docId, className, alt }: { docId: string; className?: string; alt?: string }) {
-  const { t } = useTranslation()
-  const [blobUrl, setBlobUrl] = useState<string | null>(null)
-  const [error, setError] = useState(false)
-
-  useEffect(() => {
-    let url: string | null = null
-    downloadGearDocumentBlob(docId)
-      .then(u => {
-        url = u
-        setBlobUrl(u)
-      })
-      .catch(() => setError(true))
-    return () => {
-      if (url) URL.revokeObjectURL(url)
-    }
-  }, [docId])
-
-  if (error) {
-    return (
-      <div
-        className={`flex items-center justify-center bg-neutral-100 dark:bg-neutral-800 text-neutral-400 text-xs ${className ?? ''}`}
-      >
-        {t('gearPages.common.error')}
-      </div>
-    )
-  }
-  if (!blobUrl) {
-    return (
-      <div className={`flex items-center justify-center bg-neutral-100 dark:bg-neutral-800 ${className ?? ''}`}>
-        <svg className="animate-spin h-5 w-5 text-neutral-300" viewBox="0 0 24 24">
-          <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" fill="none" />
-          <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
-        </svg>
-      </div>
-    )
-  }
-  return <img src={blobUrl} alt={alt ?? ''} className={className} />
-}
-
 // ── Component Images ─────────────────────────────────────────────────────────────
 
 function ComponentImagesSection({ componentId }: { componentId: string }) {
@@ -3006,77 +2962,6 @@ function GearImagesSection({ gearId }: { gearId: string }) {
           onClose={() => setLightboxIdx(null)}
           onChange={setLightboxIdx}
         />
-      )}
-    </div>
-  )
-}
-
-function ImageLightbox({
-  images,
-  currentIndex,
-  onClose,
-  onChange,
-}: {
-  images: GearDocument[]
-  currentIndex: number
-  onClose: () => void
-  onChange: (idx: number) => void
-}) {
-  const doc = images[currentIndex]
-
-  useEffect(() => {
-    const handleKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose()
-      if (e.key === 'ArrowLeft' && currentIndex > 0) onChange(currentIndex - 1)
-      if (e.key === 'ArrowRight' && currentIndex < images.length - 1) onChange(currentIndex + 1)
-    }
-    window.addEventListener('keydown', handleKey)
-    return () => window.removeEventListener('keydown', handleKey)
-  }, [currentIndex, images.length, onClose, onChange])
-
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80" onClick={onClose}>
-      <button
-        onClick={onClose}
-        className="absolute top-4 right-4 w-10 h-10 rounded-full bg-white/10 text-white text-xl flex items-center justify-center hover:bg-white/20 transition-colors cursor-pointer z-10"
-      >
-        X
-      </button>
-
-      {currentIndex > 0 && (
-        <button
-          onClick={e => {
-            e.stopPropagation()
-            onChange(currentIndex - 1)
-          }}
-          className="absolute left-4 top-1/2 -translate-y-1/2 w-10 h-10 rounded-full bg-white/10 text-white text-xl flex items-center justify-center hover:bg-white/20 transition-colors cursor-pointer z-10"
-        >
-          &#8249;
-        </button>
-      )}
-
-      {currentIndex < images.length - 1 && (
-        <button
-          onClick={e => {
-            e.stopPropagation()
-            onChange(currentIndex + 1)
-          }}
-          className="absolute right-4 top-1/2 -translate-y-1/2 w-10 h-10 rounded-full bg-white/10 text-white text-xl flex items-center justify-center hover:bg-white/20 transition-colors cursor-pointer z-10"
-        >
-          &#8250;
-        </button>
-      )}
-
-      <AuthenticatedGearImage
-        docId={doc.id}
-        className="max-h-[90vh] max-w-[90vw] object-contain rounded-lg"
-        alt={doc.title ?? doc.original_filename}
-      />
-
-      {images.length > 1 && (
-        <div className="absolute bottom-4 text-sm text-white/60">
-          {currentIndex + 1} / {images.length}
-        </div>
       )}
     </div>
   )

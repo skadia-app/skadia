@@ -19,6 +19,8 @@ import {
   updateChainRotation,
   listBikeSetups,
   updateGearStatus,
+  fetchGearDocuments,
+  downloadGearDocumentBlob,
   createBikeSetup,
   activateBikeSetup,
   fetchComponentPresets,
@@ -182,6 +184,39 @@ describe('GearDetailPage tabs', () => {
     expect(await screen.findByText('Gelagert')).toBeInTheDocument()
     expect(updateGearStatus).toHaveBeenCalledWith('g1', 'stored')
     expect(client.getQueryData(['gear-detail', 'g1'])).toEqual(stored)
+  })
+
+  it('releases image URLs when a download finishes after leaving the page', async () => {
+    const revoke = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
+    let finishDownload!: (url: string) => void
+    const download = new Promise<string>(resolve => {
+      finishDownload = resolve
+    })
+    vi.mocked(downloadGearDocumentBlob).mockReturnValueOnce(download)
+    vi.mocked(fetchGearDocuments).mockResolvedValueOnce([
+      {
+        id: 'photo-1',
+        gear_id: 'g1',
+        component_id: null,
+        service_event_id: null,
+        doc_type: 'photo',
+        title: null,
+        original_filename: 'photo.jpg',
+        content_type: 'image/jpeg',
+        file_size_bytes: 10,
+        created_at: '2024-01-01T00:00:00Z',
+      },
+    ])
+
+    try {
+      const { unmount } = renderPage()
+      await waitFor(() => expect(downloadGearDocumentBlob).toHaveBeenCalledWith('photo-1'))
+      unmount()
+      finishDownload('blob:late-photo')
+      await waitFor(() => expect(revoke).toHaveBeenCalledWith('blob:late-photo'))
+    } finally {
+      revoke.mockRestore()
+    }
   })
 
   it('TestDefaultTabIsStammdatenWithNoURLParam', async () => {
