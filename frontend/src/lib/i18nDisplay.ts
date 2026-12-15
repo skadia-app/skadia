@@ -3,8 +3,101 @@ import type { MapLayer } from '@/api/mapLayers'
 
 type TagLike = {
   name: string
+  is_system?: boolean
+  system_code?: string | null
   display_key?: string | null
+  description?: string | null
+  description_key?: string | null
 }
+
+const SYSTEM_TAG_CODE_KEYS: Record<string, { label: string; description: string }> = {
+  round_trip: {
+    label: 'tags.system.round_trip.label',
+    description: 'tags.system.round_trip.description',
+  },
+  is_electric: {
+    label: 'tags.system.is_electric.label',
+    description: 'tags.system.is_electric.description',
+  },
+  is_commute: {
+    label: 'tags.system.is_commute.label',
+    description: 'tags.system.is_commute.description',
+  },
+  is_indoor: {
+    label: 'tags.system.is_indoor.label',
+    description: 'tags.system.is_indoor.description',
+  },
+  is_virtual: {
+    label: 'tags.system.is_virtual.label',
+    description: 'tags.system.is_virtual.description',
+  },
+  frost: {
+    label: 'tags.system.frost.label',
+    description: 'tags.system.frost.description',
+  },
+  nacht: {
+    label: 'tags.system.nacht.label',
+    description: 'tags.system.nacht.description',
+  },
+  lift: {
+    label: 'tags.system.lift.label',
+    description: 'tags.system.lift.description',
+  },
+  race: {
+    label: 'tags.system.race.label',
+    description: 'tags.system.race.description',
+  },
+  manual_entry: {
+    label: 'tags.system.manual_entry.label',
+    description: 'tags.system.manual_entry.description',
+  },
+  exclude_from_heatmap: {
+    label: 'tags.system.exclude_from_heatmap.label',
+    description: 'tags.system.exclude_from_heatmap.description',
+  },
+  interval_training: {
+    label: 'tags.system.interval_training.label',
+    description: 'tags.system.interval_training.description',
+  },
+  weather_sunny: {
+    label: 'tags.system.weather_sunny.label',
+    description: 'tags.system.weather_sunny.description',
+  },
+  weather_cloudy: {
+    label: 'tags.system.weather_cloudy.label',
+    description: 'tags.system.weather_cloudy.description',
+  },
+  weather_rain: {
+    label: 'tags.system.weather_rain.label',
+    description: 'tags.system.weather_rain.description',
+  },
+  weather_snow: {
+    label: 'tags.system.weather_snow.label',
+    description: 'tags.system.weather_snow.description',
+  },
+  weather_fog: {
+    label: 'tags.system.weather_fog.label',
+    description: 'tags.system.weather_fog.description',
+  },
+  weather_thunderstorm: {
+    label: 'tags.system.weather_thunderstorm.label',
+    description: 'tags.system.weather_thunderstorm.description',
+  },
+}
+
+const SEEDED_SYSTEM_TAG_DESCRIPTIONS = new Set([
+  'Automatisch bei Aktivitaeten die als Rundtour erkannt wurden (Sync mit is_round_trip)',
+  'Automatisch bei E-Bike-Aktivitäten (Sync mit is_electric)',
+  'Automatisch bei Pendel-Aktivitäten (Sync mit is_commute)',
+  'Automatisch bei Indoor-Aktivitäten (Sync mit is_indoor)',
+  'Automatisch bei virtuellen Aktivitäten (Sync mit is_virtual)',
+  'Automatisch bei Temperaturen unter 0 Grad C',
+  'Automatisch bei Aktivitaeten die in die astronomische Nacht fallen',
+  'Automatisch bei Aktivitäten mit erkannten Liftfahrten',
+  'Automatisch bei Wettkampf-Aktivitäten',
+  'Manuell erstellte Aktivität',
+  'Automatisch erkannt aus Wetterdaten',
+])
 
 const SYSTEM_TAG_KEYS: Record<string, string> = {
   Rundtour: 'tags.system.round_trip.label',
@@ -29,6 +122,10 @@ const SYSTEM_TAG_KEYS: Record<string, string> = {
   gewitter: 'tags.system.weather_thunderstorm.label',
   Nacht: 'tags.system.nacht.label',
   Lift: 'tags.system.lift.label',
+  Wettkampf: 'tags.system.race.label',
+  wettkampf: 'tags.system.race.label',
+  manuell: 'tags.system.manual_entry.label',
+  Manuell: 'tags.system.manual_entry.label',
   Ultramarathon: 'tags.system.ultra_marathon.label',
   Marathon: 'tags.system.marathon.label',
   Halbmarathon: 'tags.system.half_marathon.label',
@@ -46,10 +143,19 @@ const SERVICE_INTERVAL_KEYS: Record<string, string> = {
   Prüfen: 'gearPages.service.intervalNames.check',
 }
 
-function translatedOrFallback(t: TFunction, key: string | null | undefined, fallback: string): string {
-  if (!key) return fallback
+function translatedOrNull(t: TFunction, key: string | null | undefined): string | null {
+  if (!key) return null
   const value = t(key)
-  return value === key ? fallback : value
+  return value === key ? null : value
+}
+
+function translatedOrFallback(t: TFunction, key: string | null | undefined, fallback: string): string {
+  return translatedOrNull(t, key) ?? fallback
+}
+
+function isVerifiedSystemTag(tag: TagLike): boolean {
+  if (tag.is_system === false) return false
+  return Boolean(tag.is_system || tag.system_code || tag.display_key)
 }
 
 export function displaySystemTagName(name: string, t: TFunction): string {
@@ -57,7 +163,28 @@ export function displaySystemTagName(name: string, t: TFunction): string {
 }
 
 export function displayTagName(tag: TagLike, t: TFunction): string {
-  return translatedOrFallback(t, tag.display_key, displaySystemTagName(tag.name, t))
+  if (!isVerifiedSystemTag(tag)) return tag.name
+  const bySystemCode = tag.system_code ? translatedOrNull(t, SYSTEM_TAG_CODE_KEYS[tag.system_code]?.label) : null
+  if (bySystemCode !== null) return bySystemCode
+  const byDisplayKey = translatedOrNull(t, tag.display_key)
+  if (byDisplayKey !== null) return byDisplayKey
+  if (tag.is_system === true) return displaySystemTagName(tag.name, t)
+  return tag.name
+}
+
+export function displayTagDescription(tag: TagLike, t: TFunction): string {
+  const raw = tag.description ?? ''
+  if (tag.is_system === false) return raw
+  if (!tag.is_system && !tag.system_code && !tag.description_key) return raw
+  if (tag.description === '') return ''
+  if (tag.description != null && !SEEDED_SYSTEM_TAG_DESCRIPTIONS.has(tag.description)) {
+    return tag.description
+  }
+  const bySystemCode = tag.system_code ? translatedOrNull(t, SYSTEM_TAG_CODE_KEYS[tag.system_code]?.description) : null
+  if (bySystemCode !== null) return bySystemCode
+  const byDescKey = translatedOrNull(t, tag.description_key)
+  if (byDescKey !== null) return byDescKey
+  return raw
 }
 
 export function displayAutomationRuleName(

@@ -10387,6 +10387,18 @@
       "running_distance": {
         "label": "Distanza corsa",
         "description": "Regola per distanze di corsa."
+      },
+      "race": {
+        "label": "Gara",
+        "description": "Attività contrassegnata come gara."
+      },
+      "manual_entry": {
+        "label": "Manuale",
+        "description": "Attività creata manualmente."
+      },
+      "exclude_from_heatmap": {
+        "label": "Escludi dalla heatmap",
+        "description": "Escludi l'attività dalla heatmap."
       }
     }
   },

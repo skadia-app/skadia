@@ -10387,6 +10387,18 @@
       "running_distance": {
         "label": "Running distance",
         "description": "Rule for running distances."
+      },
+      "race": {
+        "label": "Race",
+        "description": "Activity marked as a race."
+      },
+      "manual_entry": {
+        "label": "Manual",
+        "description": "Manually created activity."
+      },
+      "exclude_from_heatmap": {
+        "label": "Exclude from heatmap",
+        "description": "Exclude activity from the heatmap."
       }
     }
   },

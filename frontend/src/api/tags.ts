@@ -49,6 +49,7 @@ export interface Tag {
   display_key?: string | null
   description_key?: string | null
   is_system: boolean
+  system_code?: string | null
   is_auto: boolean
   has_automation?: boolean
   // New group-based structure (preferred). Falls back to flat conditions + conditions_logic.
