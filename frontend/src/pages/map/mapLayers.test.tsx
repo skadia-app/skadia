@@ -1,9 +1,12 @@
 import type { ReactNode } from 'react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { renderHook } from '@testing-library/react'
+import { MemoryRouter } from 'react-router-dom'
+import { act, renderHook } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import type { MapFilterState, ViewMode } from '@/lib/mapFilterState'
 import { ModalProvider } from '@/lib/modal'
+import type { MapLayer } from '@/api/mapLayers'
+import { useLayerPanel } from './useLayerPanel'
 import type { MapRef } from './mapRef'
 import { useActivityLayers } from './useActivityLayers'
 import { useMapFilters } from './useMapFilters'
@@ -29,7 +32,9 @@ function mapFixture() {
   const canvas = document.createElement('canvas')
   const map = {
     getLayer: (id: string) => layers.has(id),
-    addLayer: ({ id }: { id: string }) => layers.add(id),
+    addLayer: vi.fn(({ id }: { id: string }) => layers.add(id)),
+    setLayoutProperty: vi.fn(),
+    moveLayer: vi.fn(),
     removeLayer: (id: string) => layers.delete(id),
     getStyle: () => ({ layers: [...layers].map(id => ({ id })) }),
     getSource: (id: string) => sources.get(id),
@@ -46,7 +51,9 @@ function mapFixture() {
   function wrapper({ children }: { children: ReactNode }) {
     return (
       <QueryClientProvider client={client}>
-        <ModalProvider>{children}</ModalProvider>
+        <MemoryRouter>
+          <ModalProvider>{children}</ModalProvider>
+        </MemoryRouter>
       </QueryClientProvider>
     )
   }
@@ -162,5 +169,62 @@ describe('map page layers', () => {
     expect(style.cursor).toBe('crosshair')
     expect(map.off.mock.calls).toHaveLength(map.on.mock.calls.length)
     for (const args of map.on.mock.calls) expect(map.off).toHaveBeenCalledWith(...args)
+  })
+
+  it('restores personal and system rasters with the selected visibility and opacity after a style change', () => {
+    const { mapRef, map, client, layers, sources, wrapper } = mapFixture()
+    const system: MapLayer = {
+      id: 1,
+      key: 'relief',
+      role: 'overlay',
+      name: 'Relief',
+      source_kind: 'raster_tiles',
+      url_template: '/tiles/{z}/{x}/{y}',
+      default_opacity: 80,
+      is_system: true,
+      enabled: true,
+      sort_order: 0,
+      proxy_through_backend: false,
+      created_at: '',
+      updated_at: '',
+    }
+    const catalog = [system]
+    client.setQueryData(['capabilities'], {})
+    client.setQueryData(['map-layers'], { layers: catalog, system_visibility: {} })
+    client.setQueryData(['user-map-layers', 'anon'], [{ ...system, id: 2, is_system: false }])
+    const { result, rerender } = renderHook(version => useLayerPanel(mapRef, version, catalog), {
+      wrapper,
+      initialProps: 1,
+    })
+    act(() => {
+      result.current.panel.onToggleSystemOverlay('relief', true)
+      result.current.panel.onSetSystemOverlayOpacity('relief', 25)
+    })
+    expect(map.addSource).toHaveBeenCalledTimes(2)
+    layers.clear()
+    sources.clear()
+    rerender(2)
+    expect(layers.has('user-overlay-2')).toBe(true)
+    expect(map.addLayer).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: 'relief',
+        layout: { visibility: 'visible' },
+        paint: { 'raster-opacity': 0.25 },
+      }),
+      undefined,
+    )
+    act(() => result.current.panel.onToggleSystemOverlay('relief', false))
+    layers.clear()
+    sources.clear()
+    rerender(3)
+    expect(map.addLayer).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: 'relief',
+        layout: { visibility: 'none' },
+        paint: { 'raster-opacity': 0.25 },
+      }),
+      undefined,
+    )
+    expect(map.addSource).toHaveBeenCalledTimes(6)
   })
 })

@@ -50,6 +50,10 @@ export function useLayerPanel(mapRef: MapRef, styleVersion: number, systemOverla
   // applyOrder into their dep array (which would cause re-fire loops).
   const applyOrderRef = useRef(applyOrder)
   applyOrderRef.current = applyOrder
+  // Keep the session settings when a new style replaces the raster layers.
+  const [sysOverlayEnabled, setSysOverlayEnabled] = useState<Record<string, boolean>>({})
+  const [sysOverlayOpacity, setSysOverlayOpacity] = useState<Record<string, number>>({})
+
   // System-overlay + user-custom stack re-apply
   //
   // Runs whenever the capability-passing system overlay list or user layers change.
@@ -66,10 +70,11 @@ export function useLayerPanel(mapRef: MapRef, styleVersion: number, systemOverla
     function applyStackOp(op: import('@/lib/mapLayerStackDiff').StackDiffOp) {
       if (!map) return
       const l = op.layer
+      const opacity = (l.is_system ? sysOverlayOpacity[l.key] : undefined) ?? l.default_opacity ?? 100
       if (op.op === 'paint-update') {
         if (map.getLayer(l.key)) {
           try {
-            map.setPaintProperty(l.key, 'raster-opacity', opacityPercentToFloat(l.default_opacity ?? 100))
+            map.setPaintProperty(l.key, 'raster-opacity', opacityPercentToFloat(opacity))
           } catch {
             /* layer might be transient */
           }
@@ -97,7 +102,8 @@ export function useLayerPanel(mapRef: MapRef, styleVersion: number, systemOverla
               id: l.key,
               type: 'raster',
               source: l.key,
-              paint: { 'raster-opacity': opacityPercentToFloat(l.default_opacity ?? 100) },
+              layout: { visibility: l.is_system && !sysOverlayEnabled[l.key] ? 'none' : 'visible' },
+              paint: { 'raster-opacity': opacityPercentToFloat(opacity) },
             },
             BEFORE_ID,
           )
@@ -134,7 +140,9 @@ export function useLayerPanel(mapRef: MapRef, styleVersion: number, systemOverla
       }))
 
     const next = [...sysOverlays, ...userOverlays]
-    const ops = mapLayerStackDiff(prevOverlayStackRef.current, next)
+    // A style reload can remove the layers even when the catalog is unchanged.
+    const mounted = prevOverlayStackRef.current.filter(layer => map.getLayer(layer.key))
+    const ops = mapLayerStackDiff(mounted, next)
     for (const op of ops) {
       applyStackOp(op)
     }
@@ -152,7 +160,7 @@ export function useLayerPanel(mapRef: MapRef, styleVersion: number, systemOverla
         reconcileMapLayerOrder(m, applyOrderRef.current)
       })
     }
-  }, [mapRef, styleVersion, systemOverlayLayers, userLayersData])
+  }, [mapRef, styleVersion, systemOverlayLayers, userLayersData, sysOverlayEnabled, sysOverlayOpacity])
   const coverageTilesAvailable = featureAvailable(caps, 'coverage_tiles')
   const {
     coverageState,
@@ -188,13 +196,6 @@ export function useLayerPanel(mapRef: MapRef, styleVersion: number, systemOverla
       return next
     })
   }, [])
-
-  // Overlay Picker: per-session enabled + opacity for system overlay layers
-  // These states shadow what's in the MapLibre GL layer stack (added by the diff
-  // pipeline). Callbacks patch the live map directly via setPaintProperty /
-  // setLayoutProperty — no re-run of the stack diff is needed.
-  const [sysOverlayEnabled, setSysOverlayEnabled] = useState<Record<string, boolean>>({})
-  const [sysOverlayOpacity, setSysOverlayOpacity] = useState<Record<string, number>>({})
 
   const handleToggleSystemOverlay = useCallback((key: string, enabled: boolean) => {
     setSysOverlayEnabled(prev => ({ ...prev, [key]: enabled }))
