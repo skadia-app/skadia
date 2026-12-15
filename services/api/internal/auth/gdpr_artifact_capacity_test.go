@@ -319,6 +319,14 @@ func TestDataExportDoesNotPublishArtifactWhenCapacityCommitFails(t *testing.T) {
 	if objectCount != 0 {
 		t.Fatalf("reservation committed despite capacity failure")
 	}
+	h.failExportJobAfterError(ctx, jobID, userID, err)
+	var released bool
+	if err := pool.QueryRow(ctx, `SELECT released_at IS NOT NULL FROM gdpr_artifact_reservations WHERE job_id = $1`, jobID).Scan(&released); err != nil {
+		t.Fatalf("query final reservation: %v", err)
+	}
+	if !released {
+		t.Fatal("terminal capacity failure left an active reservation")
+	}
 	if err := store.DeletePrefix(ctx, gdprartifacts.ArtifactPrefix{Kind: "export", UserID: userID, JobID: jobID}); err != nil {
 		t.Fatalf("cleanup export prefix: %v", err)
 	}

@@ -8,8 +8,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
+	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -252,6 +256,9 @@ func TestGDPRExportNonSuperuserRLS(t *testing.T) {
 		if status != "completed" {
 			t.Fatalf("job status = %q, want completed (error=%v metadata=%s)", status, errText, metadata)
 		}
+		if finishedAt == nil {
+			t.Fatal("multipart finished_at is nil, want non-nil timestamp")
+		}
 		if errText != nil {
 			t.Fatalf("multipart error = %q, want nil", *errText)
 		}
@@ -288,6 +295,689 @@ func TestGDPRExportNonSuperuserRLS(t *testing.T) {
 			t.Fatalf("open metadata.zip: %v", err)
 		}
 		assertExportedRLSFiles(t, zr, ownerID, ownerSeed)
+	})
+
+	t.Run("CompletionNotificationsEmittedForBothFormats", func(t *testing.T) {
+		var ownerNotifs, otherNotifs int
+		if err := adminPool.QueryRow(ctx,
+			`SELECT COUNT(*) FROM notifications WHERE user_id = $1 AND category = 'job' AND data->'params'->>'jobType' = 'gdpr_export'`,
+			ownerID,
+		).Scan(&ownerNotifs); err != nil {
+			t.Fatalf("count owner notifications: %v", err)
+		}
+		if ownerNotifs != 2 {
+			t.Fatalf("owner gdpr_export completion notifications = %d, want 2 (single-zip + multipart)", ownerNotifs)
+		}
+		if err := adminPool.QueryRow(ctx,
+			`SELECT COUNT(*) FROM notifications WHERE user_id = $1`,
+			otherID,
+		).Scan(&otherNotifs); err != nil {
+			t.Fatalf("count other user notifications: %v", err)
+		}
+		if otherNotifs != 0 {
+			t.Fatalf("other user notifications = %d, want 0", otherNotifs)
+		}
+	})
+}
+
+// TestGDPRExportJobTransitionGuards verifies that neither single-ZIP nor
+// multipart exports leave published artifacts behind when the background_jobs
+// row cannot transition to terminal state, and that runExportJob checks its
+// own status transitions.
+func TestGDPRExportJobTransitionGuards(t *testing.T) {
+	ctx := context.Background()
+	pool := testdb.Open(t)
+
+	ownerID := createGDPRExportRLSTestUser(t, pool)
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), `DELETE FROM notifications WHERE user_id = $1`, ownerID)
+		_, _ = pool.Exec(context.Background(), `DELETE FROM background_jobs WHERE user_id = $1`, ownerID)
+		_, _ = pool.Exec(context.Background(), `DELETE FROM users WHERE id = $1`, ownerID)
+	})
+
+	t.Run("SerializationRetryKeepsReservation", func(t *testing.T) {
+		for _, format := range []gdprartifacts.ArtifactFormat{gdprartifacts.ArtifactFormatSingleZIP, gdprartifacts.ArtifactFormatMultipart} {
+			t.Run(string(format), func(t *testing.T) {
+				jobID := uuid.NewString()
+				if _, err := pool.Exec(ctx, `
+					INSERT INTO background_jobs (id, job_type, user_id, status, started_at, updated_at)
+					VALUES ($1, 'gdpr_export', $2, 'queued', NOW(), NOW())`, jobID, ownerID); err != nil {
+					t.Fatal(err)
+				}
+				base, err := gdprartifacts.NewLocalStore(t.TempDir()+"/exports", t.TempDir()+"/imports")
+				if err != nil {
+					t.Fatal(err)
+				}
+				store := &rlsExportHookStore{Store: base}
+				h := &Handler{DB: &database.DB{Pool: pool}, Config: &config.Config{}, ArtifactStore: store}
+				if format == gdprartifacts.ArtifactFormatMultipart {
+					h.Config.GDPRExportMultipartThresholdBytes = 1
+					h.ShadowFS = &rlsTestExportShadowFS{files: []rlsTestExportFile{
+						{zipPath: "activity/sample.fit", fileName: "sample.fit", fileType: "activity", data: []byte("fit-payload")},
+					}}
+				}
+				if err := h.reserveGDPRArtifactCapacity(ctx, gdprArtifactCapacityRequest{
+					JobID: jobID, UserID: ownerID, Backend: "local", Kind: "export", ReservedBytes: 4096,
+				}); err != nil {
+					t.Fatal(err)
+				}
+
+				// Sequence increments survive rollback, so exactly the first
+				// publication of this job fails after storage has committed.
+				name := "test_export_retry_" + strings.ReplaceAll(jobID, "-", "")
+				if _, err := pool.Exec(ctx, `
+					CREATE SEQUENCE `+name+`;
+					CREATE FUNCTION `+name+`() RETURNS trigger LANGUAGE plpgsql AS $$
+					BEGIN
+						IF nextval('`+name+`') = 1 THEN
+							RAISE EXCEPTION 'retry publication' USING ERRCODE = '40001';
+						END IF;
+						RETURN NEW;
+					END $$;
+					CREATE TRIGGER `+name+` BEFORE UPDATE ON background_jobs
+					FOR EACH ROW WHEN (NEW.id = '`+jobID+`' AND NEW.metadata ? 'artifact')
+					EXECUTE FUNCTION `+name+`()`); err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() {
+					if _, err := pool.Exec(ctx, `DROP TRIGGER `+name+` ON background_jobs;
+						DROP FUNCTION `+name+`(); DROP SEQUENCE `+name); err != nil {
+						t.Error(err)
+					}
+				})
+
+				h.runExportJob(ctx, jobID, ownerID)
+				if got := store.deletePrefixCalls.Load(); got != 1 {
+					t.Fatalf("prefix deletions = %d, want one failed attempt cleaned up", got)
+				}
+				var metadata []byte
+				var reserved, committed int64
+				if err := pool.QueryRow(ctx, `
+					SELECT j.metadata, r.reserved_bytes, r.committed_bytes
+					FROM background_jobs j JOIN gdpr_artifact_reservations r ON r.job_id = j.id
+					WHERE j.id = $1 AND j.status = 'completed' AND r.released_at IS NULL`,
+					jobID).Scan(&metadata, &reserved, &committed); err != nil {
+					t.Fatalf("completed export with active reservation: %v", err)
+				}
+				meta, err := gdprartifacts.DecodeJobMetadata(metadata)
+				if err != nil || meta.Artifact == nil || meta.Artifact.Format != format {
+					t.Fatalf("expected %s artifact after retry, got %+v, err=%v", format, meta.Artifact, err)
+				}
+				if want := totalArtifactBytes(*meta.Artifact); committed != want || committed == 0 || reserved < committed {
+					t.Fatalf("reserved=%d committed=%d artifact bytes=%d", reserved, committed, want)
+				}
+			})
+		}
+	})
+
+	t.Run("LostPublicationResponse", func(t *testing.T) {
+		h := &Handler{DB: &database.DB{Pool: pool}}
+		for _, tc := range []struct {
+			format  string
+			failure string
+		}{
+			{"single_zip", ""},
+			{"multipart", "export incomplete"},
+		} {
+			t.Run(tc.format, func(t *testing.T) {
+				jobID, err := h.DB.InsertBackgroundJob(ctx, ownerID, "gdpr_export", nil, nil, 0)
+				if err != nil {
+					t.Fatal(err)
+				}
+				metadata := []byte(fmt.Sprintf(`{"artifact":{"artifact_format":%q,"objects":[{"job_id":%q}]}}`, tc.format, jobID))
+				// Persist the transition, then simulate losing the response by
+				// observing cancellation with the same publication already durable.
+				err = h.DB.CompleteOwnedBackgroundJobWithMetadata(ctx, jobID, ownerID, "gdpr_export",
+					tc.failure != "", tc.failure, metadata, database.CompleteJobOptions{SuppressFailureNotification: true})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := pool.Exec(ctx, `UPDATE background_jobs SET metadata = metadata || '{"download_sessions":{}}'::jsonb WHERE id = $1`, jobID); err != nil {
+					t.Fatal(err)
+				}
+				cancelled, cancel := context.WithCancel(ctx)
+				cancel()
+				keep, err := h.publishExportArtifact(cancelled, jobID, ownerID, metadata, tc.failure)
+				if !keep {
+					t.Fatal("committed archive would be deleted")
+				}
+				if tc.failure == "" {
+					if err != nil {
+						t.Fatalf("committed export: %v", err)
+					}
+				} else if partial, ok := errors.AsType[*partialExportError](err); !ok || partial.msg != tc.failure {
+					t.Fatalf("committed partial export: %v", err)
+				}
+
+				keep, err = h.publishExportArtifact(cancelled, jobID, ownerID, []byte(`{"artifact":{"objects":[]}}`), tc.failure)
+				if _, pending := errors.AsType[*unpublishedExportCleanupError](err); !pending || !keep {
+					t.Fatalf("different artifact sharing the prefix: keep=%v err=%v", keep, err)
+				}
+			})
+		}
+	})
+
+	t.Run("UnconfirmedPublicationDefersCleanupUntilTerminal", func(t *testing.T) {
+		base, err := gdprartifacts.NewLocalStore(t.TempDir()+"/exports", t.TempDir()+"/imports")
+		if err != nil {
+			t.Fatal(err)
+		}
+		h := &Handler{DB: &database.DB{Pool: pool}, ArtifactStore: base}
+		jobID, err := h.DB.InsertBackgroundJob(ctx, ownerID, "gdpr_export", nil, nil, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := pool.Exec(ctx, `
+			INSERT INTO gdpr_artifact_reservations
+				(job_id, user_id, backend, kind, reserved_bytes, committed_bytes, expires_at)
+			VALUES ($1, $2, 'local', 'export', 4096, 1024, NOW() + INTERVAL '1 hour')`,
+			jobID, ownerID); err != nil {
+			t.Fatal(err)
+		}
+		keep, err := h.resolveExportPublicationError(ctx, jobID, ownerID, []byte(`{"artifact":{}}`), false, io.ErrUnexpectedEOF)
+		if !keep || !errors.Is(err, io.ErrUnexpectedEOF) {
+			t.Fatalf("unconfirmed publication: keep=%v err=%v", keep, err)
+		}
+		h.failExportJobAfterError(ctx, jobID, ownerID, err)
+		assertPendingExportCleanupState(t, ctx, pool, jobID, "failed", true, false)
+		if err := h.cleanupFailedExportArtifactsWithoutMetadata(ctx); err != nil {
+			t.Fatal(err)
+		}
+		assertPendingExportCleanupState(t, ctx, pool, jobID, "failed", false, true)
+	})
+
+	t.Run("SingleZIP_CleansUpArtifactWhenJobAlreadyTerminal", func(t *testing.T) {
+		jobID := uuid.NewString()
+		if _, err := pool.Exec(ctx,
+			`INSERT INTO background_jobs (id, job_type, user_id, status, started_at, updated_at, finished_at, error)
+			 VALUES ($1, 'gdpr_export', $2, 'cancelled', NOW(), NOW(), NOW(), 'cancelled')`,
+			jobID, ownerID); err != nil {
+			t.Fatalf("insert cancelled job: %v", err)
+		}
+		exportDir := filepath.Join(t.TempDir(), "exports")
+		store, err := gdprartifacts.NewLocalStore(exportDir, filepath.Join(t.TempDir(), "imports"))
+		if err != nil {
+			t.Fatalf("NewLocalStore: %v", err)
+		}
+		h := &Handler{
+			DB:            &database.DB{Pool: pool},
+			Config:        &config.Config{},
+			ArtifactStore: store,
+			shutdownCtx:   ctx,
+		}
+		err = h.executeExportJobOnce(ctx, jobID, ownerID)
+		if !errors.Is(err, database.ErrBackgroundJobNotTransitioned) {
+			t.Fatalf("executeExportJobOnce err = %v, want ErrBackgroundJobNotTransitioned", err)
+		}
+		if files := listRegularFiles(t, exportDir); len(files) != 0 {
+			t.Fatalf("unpublished single-zip artifacts were not cleaned up: %v", files)
+		}
+		var status string
+		if err := pool.QueryRow(ctx, `SELECT status FROM background_jobs WHERE id = $1`, jobID).Scan(&status); err != nil {
+			t.Fatalf("read job status: %v", err)
+		}
+		if status != "cancelled" {
+			t.Fatalf("job status = %q, want cancelled", status)
+		}
+	})
+
+	t.Run("Multipart_CleansUpArtifactsWhenJobAlreadyTerminal", func(t *testing.T) {
+		jobID := uuid.NewString()
+		if _, err := pool.Exec(ctx,
+			`INSERT INTO background_jobs (id, job_type, user_id, status, started_at, updated_at, finished_at, error)
+			 VALUES ($1, 'gdpr_export', $2, 'cancelled', NOW(), NOW(), NOW(), 'cancelled')`,
+			jobID, ownerID); err != nil {
+			t.Fatalf("insert cancelled job: %v", err)
+		}
+		exportDir := filepath.Join(t.TempDir(), "exports")
+		store, err := gdprartifacts.NewLocalStore(exportDir, filepath.Join(t.TempDir(), "imports"))
+		if err != nil {
+			t.Fatalf("NewLocalStore: %v", err)
+		}
+		h := &Handler{
+			DB: &database.DB{Pool: pool},
+			Config: &config.Config{
+				GDPRExportMultipartThresholdBytes: 1,
+				GDPRExportPartTargetBytes:         1024,
+				GDPRMultipartMaxParts:             8,
+			},
+			ArtifactStore: store,
+			ShadowFS: &rlsTestExportShadowFS{files: []rlsTestExportFile{
+				{zipPath: "activity/sample.fit", fileName: "sample.fit", fileType: "activity", data: []byte("fit-payload")},
+			}},
+			shutdownCtx: ctx,
+		}
+		err = h.executeExportJobOnce(ctx, jobID, ownerID)
+		if !errors.Is(err, database.ErrBackgroundJobNotTransitioned) {
+			t.Fatalf("multipart executeExportJobOnce err = %v, want ErrBackgroundJobNotTransitioned", err)
+		}
+		if files := listRegularFiles(t, exportDir); len(files) != 0 {
+			t.Fatalf("unpublished multipart artifacts were not cleaned up: %v", files)
+		}
+		var status string
+		if err := pool.QueryRow(ctx, `SELECT status FROM background_jobs WHERE id = $1`, jobID).Scan(&status); err != nil {
+			t.Fatalf("read job status: %v", err)
+		}
+		if status != "cancelled" {
+			t.Fatalf("job status = %q, want cancelled", status)
+		}
+	})
+
+	t.Run("RunExportJob_SkipsTerminalAndMarksFailure", func(t *testing.T) {
+		cancelledID := uuid.NewString()
+		if _, err := pool.Exec(ctx,
+			`INSERT INTO background_jobs (id, job_type, user_id, status, started_at, updated_at, finished_at, error)
+			 VALUES ($1, 'gdpr_export', $2, 'cancelled', NOW(), NOW(), NOW(), 'cancelled')`,
+			cancelledID, ownerID); err != nil {
+			t.Fatalf("insert cancelled job: %v", err)
+		}
+		h := &Handler{
+			DB:          &database.DB{Pool: pool},
+			Config:      &config.Config{},
+			shutdownCtx: ctx,
+		}
+		h.runExportJob(ctx, cancelledID, ownerID)
+		var status string
+		if err := pool.QueryRow(ctx, `SELECT status FROM background_jobs WHERE id = $1`, cancelledID).Scan(&status); err != nil {
+			t.Fatalf("read cancelled job: %v", err)
+		}
+		if status != "cancelled" {
+			t.Fatalf("cancelled job status = %q, want cancelled", status)
+		}
+
+		queuedID := uuid.NewString()
+		if _, err := pool.Exec(ctx,
+			`INSERT INTO background_jobs (id, job_type, user_id, status, started_at, updated_at)
+			 VALUES ($1, 'gdpr_export', $2, 'queued', NOW(), NOW())`,
+			queuedID, ownerID); err != nil {
+			t.Fatalf("insert queued job: %v", err)
+		}
+		// ArtifactStore is nil, so executeExportJobOnce returns an error.
+		h.runExportJob(ctx, queuedID, ownerID)
+		var failedAt *time.Time
+		var errText *string
+		if err := pool.QueryRow(ctx,
+			`SELECT status, finished_at, error FROM background_jobs WHERE id = $1`, queuedID,
+		).Scan(&status, &failedAt, &errText); err != nil {
+			t.Fatalf("read failed job: %v", err)
+		}
+		if status != "failed" {
+			t.Fatalf("failed job status = %q, want failed", status)
+		}
+		if failedAt == nil {
+			t.Fatal("failed job finished_at is nil, want non-nil timestamp")
+		}
+		if errText == nil || !strings.Contains(*errText, "artifact_store_unconfigured") {
+			t.Fatalf("failed job error = %v, want artifact_store_unconfigured", errText)
+		}
+	})
+
+	t.Run("RunExportJob_DuplicateOnAlreadyRunningIsNoopAndPreservesReservation", func(t *testing.T) {
+		runningID := uuid.NewString()
+		if _, err := pool.Exec(ctx,
+			`INSERT INTO background_jobs (id, job_type, user_id, status, started_at, updated_at)
+			 VALUES ($1, 'gdpr_export', $2, 'running', NOW(), NOW())`,
+			runningID, ownerID); err != nil {
+			t.Fatalf("insert running job: %v", err)
+		}
+		if _, err := pool.Exec(ctx, `
+			INSERT INTO gdpr_artifact_reservations
+				(job_id, user_id, backend, kind, reserved_bytes, expires_at)
+			VALUES ($1, $2, 'local', 'export', 4096, NOW() + INTERVAL '1 hour')`,
+			runningID, ownerID); err != nil {
+			t.Fatalf("insert reservation: %v", err)
+		}
+		t.Cleanup(func() {
+			_, _ = pool.Exec(context.Background(), `DELETE FROM background_jobs WHERE id = $1`, runningID)
+		})
+
+		baseStore, err := gdprartifacts.NewLocalStore(filepath.Join(t.TempDir(), "exports"), filepath.Join(t.TempDir(), "imports"))
+		if err != nil {
+			t.Fatalf("NewLocalStore: %v", err)
+		}
+		hookStore := &rlsExportHookStore{Store: baseStore}
+		h := &Handler{
+			DB:            &database.DB{Pool: pool},
+			Config:        &config.Config{},
+			ArtifactStore: hookStore,
+			shutdownCtx:   ctx,
+		}
+
+		h.runExportJob(ctx, runningID, ownerID)
+
+		if got := hookStore.createWriterCalls.Load(); got != 0 {
+			t.Fatalf("CreateWriter calls on already-running job = %d, want 0", got)
+		}
+		if got := hookStore.deletePrefixCalls.Load(); got != 0 {
+			t.Fatalf("DeletePrefix calls on already-running job = %d, want 0", got)
+		}
+		var status string
+		var finishedAt *time.Time
+		var released bool
+		var reservedBytes int64
+		if err := pool.QueryRow(ctx, `
+			SELECT j.status, j.finished_at, r.released_at IS NOT NULL, r.reserved_bytes
+			FROM background_jobs j
+			JOIN gdpr_artifact_reservations r ON r.job_id = j.id
+			WHERE j.id = $1`, runningID,
+		).Scan(&status, &finishedAt, &released, &reservedBytes); err != nil {
+			t.Fatalf("query running job and reservation: %v", err)
+		}
+		if status != "running" || finishedAt != nil {
+			t.Fatalf("running job mutated to status=%q finished_at=%v, want running/nil", status, finishedAt)
+		}
+		if released || reservedBytes != 4096 {
+			t.Fatalf("reservation mutated to released=%v reserved_bytes=%d, want false/4096", released, reservedBytes)
+		}
+	})
+
+	t.Run("RunExportJob_ConcurrentSecondCallDuringExecutionIsNoopAndPreservesReservation", func(t *testing.T) {
+		// Clear the previous running job for ownerID before queuing a new active export.
+		if _, err := pool.Exec(ctx, `DELETE FROM background_jobs WHERE user_id = $1 AND job_type = 'gdpr_export'`, ownerID); err != nil {
+			t.Fatalf("cleanup prior jobs: %v", err)
+		}
+		queuedID := uuid.NewString()
+		if _, err := pool.Exec(ctx,
+			`INSERT INTO background_jobs (id, job_type, user_id, status, started_at, updated_at)
+			 VALUES ($1, 'gdpr_export', $2, 'queued', NOW(), NOW())`,
+			queuedID, ownerID); err != nil {
+			t.Fatalf("insert queued job: %v", err)
+		}
+		if _, err := pool.Exec(ctx, `
+			INSERT INTO gdpr_artifact_reservations
+				(job_id, user_id, backend, kind, reserved_bytes, expires_at)
+			VALUES ($1, $2, 'local', 'export', 4096, NOW() + INTERVAL '1 hour')`,
+			queuedID, ownerID); err != nil {
+			t.Fatalf("insert reservation: %v", err)
+		}
+		t.Cleanup(func() {
+			_, _ = pool.Exec(context.Background(), `DELETE FROM background_jobs WHERE id = $1`, queuedID)
+		})
+
+		baseStore, err := gdprartifacts.NewLocalStore(filepath.Join(t.TempDir(), "exports"), filepath.Join(t.TempDir(), "imports"))
+		if err != nil {
+			t.Fatalf("NewLocalStore: %v", err)
+		}
+		enteredWriter := make(chan struct{})
+		releaseWriter := make(chan struct{})
+		var enteredOnce sync.Once
+		hookStore := &rlsExportHookStore{
+			Store: baseStore,
+			onCreateWriter: func() {
+				enteredOnce.Do(func() { close(enteredWriter) })
+				<-releaseWriter
+			},
+		}
+		h := &Handler{
+			DB:            &database.DB{Pool: pool},
+			Config:        &config.Config{},
+			ArtifactStore: hookStore,
+			shutdownCtx:   ctx,
+		}
+
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			h.runExportJob(ctx, queuedID, ownerID)
+		}()
+
+		<-enteredWriter
+
+		// Second run invocation while the first worker is actively running must be a clean no-op.
+		h.runExportJob(ctx, queuedID, ownerID)
+
+		if got := hookStore.createWriterCalls.Load(); got != 1 {
+			close(releaseWriter)
+			<-done
+			t.Fatalf("CreateWriter calls during concurrent second run = %d, want 1", got)
+		}
+		if got := hookStore.deletePrefixCalls.Load(); got != 0 {
+			close(releaseWriter)
+			<-done
+			t.Fatalf("DeletePrefix calls during concurrent second run = %d, want 0", got)
+		}
+		var midStatus string
+		var midReleased bool
+		if err := pool.QueryRow(ctx, `
+			SELECT j.status, r.released_at IS NOT NULL
+			FROM background_jobs j
+			JOIN gdpr_artifact_reservations r ON r.job_id = j.id
+			WHERE j.id = $1`, queuedID,
+		).Scan(&midStatus, &midReleased); err != nil {
+			close(releaseWriter)
+			<-done
+			t.Fatalf("query mid-flight job: %v", err)
+		}
+		if midStatus != "running" || midReleased {
+			close(releaseWriter)
+			<-done
+			t.Fatalf("mid-flight status=%q released=%v, want running/false", midStatus, midReleased)
+		}
+
+		close(releaseWriter)
+		<-done
+
+		var finalStatus string
+		var finalReleased bool
+		var committedBytes int64
+		if err := pool.QueryRow(ctx, `
+			SELECT j.status, r.released_at IS NOT NULL, r.committed_bytes
+			FROM background_jobs j
+			JOIN gdpr_artifact_reservations r ON r.job_id = j.id
+			WHERE j.id = $1`, queuedID,
+		).Scan(&finalStatus, &finalReleased, &committedBytes); err != nil {
+			t.Fatalf("query completed job: %v", err)
+		}
+		if finalStatus != "completed" || finalReleased || committedBytes <= 0 {
+			t.Fatalf("final status=%q released=%v committed_bytes=%d, want completed/false/>0", finalStatus, finalReleased, committedBytes)
+		}
+	})
+
+	t.Run("SingleZIP_FailedCompletionAndFailedPrefixDeleteRetainsCapacityUntilMaintenanceDeletes", func(t *testing.T) {
+		if _, err := pool.Exec(ctx, `DELETE FROM background_jobs WHERE user_id = $1 AND job_type = 'gdpr_export'`, ownerID); err != nil {
+			t.Fatalf("cleanup prior jobs: %v", err)
+		}
+		jobID := uuid.NewString()
+		if _, err := pool.Exec(ctx,
+			`INSERT INTO background_jobs (id, job_type, user_id, status, started_at, updated_at)
+			 VALUES ($1, 'gdpr_export', $2, 'queued', NOW(), NOW())`,
+			jobID, ownerID); err != nil {
+			t.Fatalf("insert queued job: %v", err)
+		}
+		if _, err := pool.Exec(ctx, `
+			INSERT INTO gdpr_artifact_reservations
+				(job_id, user_id, backend, kind, reserved_bytes, expires_at)
+			VALUES ($1, $2, 'local', 'export', 4096, NOW() + INTERVAL '1 hour')`,
+			jobID, ownerID); err != nil {
+			t.Fatalf("insert reservation: %v", err)
+		}
+		t.Cleanup(func() {
+			_, _ = pool.Exec(context.Background(), `DELETE FROM background_jobs WHERE id = $1`, jobID)
+		})
+
+		exportDir := filepath.Join(t.TempDir(), "exports")
+		baseStore, err := gdprartifacts.NewLocalStore(exportDir, filepath.Join(t.TempDir(), "imports"))
+		if err != nil {
+			t.Fatalf("NewLocalStore: %v", err)
+		}
+		hookStore := &rlsExportHookStore{
+			Store: baseStore,
+			onAfterCommit: func(_ gdprartifacts.ObjectSpec) {
+				_, _ = pool.Exec(context.Background(),
+					`UPDATE background_jobs SET status = 'cancelled', finished_at = NOW(), error = 'cancelled' WHERE id = $1`,
+					jobID)
+			},
+		}
+		hookStore.failDeletePrefix.Store(true)
+
+		h := &Handler{
+			DB:            &database.DB{Pool: pool},
+			Config:        &config.Config{},
+			ArtifactStore: hookStore,
+			shutdownCtx:   ctx,
+		}
+		h.runExportJob(ctx, jobID, ownerID)
+
+		// Orphaned bytes remain on disk, pending cleanup is recorded durably, and capacity stays unreleased.
+		if files := listRegularFiles(t, exportDir); len(files) == 0 {
+			t.Fatal("expected orphaned single-zip artifact on disk after failed prefix delete")
+		}
+		assertPendingExportCleanupState(t, ctx, pool, jobID, "cancelled", true, false)
+
+		// While prefix deletion keeps failing, maintenance must keep the reservation unreleased.
+		if err := h.RunGDPRArtifactMaintenance(ctx); err != nil {
+			t.Fatalf("RunGDPRArtifactMaintenance (failing delete): %v", err)
+		}
+		if files := listRegularFiles(t, exportDir); len(files) == 0 {
+			t.Fatal("expected orphaned single-zip artifact to remain on disk while prefix delete fails")
+		}
+		assertPendingExportCleanupState(t, ctx, pool, jobID, "cancelled", true, false)
+
+		// Once prefix deletion recovers, maintenance deletes the orphaned prefix, clears pending metadata, and releases capacity.
+		hookStore.failDeletePrefix.Store(false)
+		if err := h.RunGDPRArtifactMaintenance(ctx); err != nil {
+			t.Fatalf("RunGDPRArtifactMaintenance (recovered delete): %v", err)
+		}
+		if files := listRegularFiles(t, exportDir); len(files) != 0 {
+			t.Fatalf("orphaned single-zip artifacts remain after recovered maintenance: %v", files)
+		}
+		assertPendingExportCleanupState(t, ctx, pool, jobID, "cancelled", false, true)
+	})
+
+	t.Run("Multipart_FailedCompletionAndFailedPrefixDeleteRetainsCapacityUntilMaintenanceDeletes", func(t *testing.T) {
+		if _, err := pool.Exec(ctx, `DELETE FROM background_jobs WHERE user_id = $1 AND job_type = 'gdpr_export'`, ownerID); err != nil {
+			t.Fatalf("cleanup prior jobs: %v", err)
+		}
+		jobID := uuid.NewString()
+		if _, err := pool.Exec(ctx,
+			`INSERT INTO background_jobs (id, job_type, user_id, status, started_at, updated_at)
+			 VALUES ($1, 'gdpr_export', $2, 'queued', NOW(), NOW())`,
+			jobID, ownerID); err != nil {
+			t.Fatalf("insert queued job: %v", err)
+		}
+		if _, err := pool.Exec(ctx, `
+			INSERT INTO gdpr_artifact_reservations
+				(job_id, user_id, backend, kind, reserved_bytes, expires_at)
+			VALUES ($1, $2, 'local', 'export', 4096, NOW() + INTERVAL '1 hour')`,
+			jobID, ownerID); err != nil {
+			t.Fatalf("insert reservation: %v", err)
+		}
+		t.Cleanup(func() {
+			_, _ = pool.Exec(context.Background(), `DELETE FROM background_jobs WHERE id = $1`, jobID)
+		})
+
+		exportDir := filepath.Join(t.TempDir(), "exports")
+		baseStore, err := gdprartifacts.NewLocalStore(exportDir, filepath.Join(t.TempDir(), "imports"))
+		if err != nil {
+			t.Fatalf("NewLocalStore: %v", err)
+		}
+		hookStore := &rlsExportHookStore{
+			Store: baseStore,
+			onAfterCommit: func(spec gdprartifacts.ObjectSpec) {
+				if spec.Role == gdprartifacts.RoleManifest {
+					_, _ = pool.Exec(context.Background(),
+						`UPDATE background_jobs SET status = 'cancelled', finished_at = NOW(), error = 'cancelled' WHERE id = $1`,
+						jobID)
+				}
+			},
+		}
+		hookStore.failDeletePrefix.Store(true)
+
+		h := &Handler{
+			DB: &database.DB{Pool: pool},
+			Config: &config.Config{
+				GDPRExportMultipartThresholdBytes: 1,
+				GDPRExportPartTargetBytes:         1024,
+				GDPRMultipartMaxParts:             8,
+			},
+			ArtifactStore: hookStore,
+			ShadowFS: &rlsTestExportShadowFS{files: []rlsTestExportFile{
+				{zipPath: "activity/sample.fit", fileName: "sample.fit", fileType: "activity", data: []byte("fit-payload")},
+			}},
+			shutdownCtx: ctx,
+		}
+		h.runExportJob(ctx, jobID, ownerID)
+
+		if files := listRegularFiles(t, exportDir); len(files) < 3 {
+			t.Fatalf("expected orphaned multipart artifacts on disk after failed prefix delete, got %v", files)
+		}
+		assertPendingExportCleanupState(t, ctx, pool, jobID, "cancelled", true, false)
+
+		if err := h.RunGDPRArtifactMaintenance(ctx); err != nil {
+			t.Fatalf("RunGDPRArtifactMaintenance (failing delete): %v", err)
+		}
+		assertPendingExportCleanupState(t, ctx, pool, jobID, "cancelled", true, false)
+
+		hookStore.failDeletePrefix.Store(false)
+		if err := h.RunGDPRArtifactMaintenance(ctx); err != nil {
+			t.Fatalf("RunGDPRArtifactMaintenance (recovered delete): %v", err)
+		}
+		if files := listRegularFiles(t, exportDir); len(files) != 0 {
+			t.Fatalf("orphaned multipart artifacts remain after recovered maintenance: %v", files)
+		}
+		assertPendingExportCleanupState(t, ctx, pool, jobID, "cancelled", false, true)
+	})
+
+	t.Run("SingleZIP_FailedJobWithFailedPrefixDeleteRetainsCapacityUntilMaintenanceDeletes", func(t *testing.T) {
+		if _, err := pool.Exec(ctx, `DELETE FROM background_jobs WHERE user_id = $1 AND job_type = 'gdpr_export'`, ownerID); err != nil {
+			t.Fatalf("cleanup prior jobs: %v", err)
+		}
+		jobID := uuid.NewString()
+		if _, err := pool.Exec(ctx,
+			`INSERT INTO background_jobs (id, job_type, user_id, status, started_at, updated_at)
+			 VALUES ($1, 'gdpr_export', $2, 'queued', NOW(), NOW())`,
+			jobID, ownerID); err != nil {
+			t.Fatalf("insert queued job: %v", err)
+		}
+		if _, err := pool.Exec(ctx, `
+			INSERT INTO gdpr_artifact_reservations
+				(job_id, user_id, backend, kind, reserved_bytes, expires_at)
+			VALUES ($1, $2, 'local', 'export', 1, NOW() + INTERVAL '1 hour')`,
+			jobID, ownerID); err != nil {
+			t.Fatalf("insert reservation: %v", err)
+		}
+		t.Cleanup(func() {
+			_, _ = pool.Exec(context.Background(), `DELETE FROM background_jobs WHERE id = $1`, jobID)
+		})
+
+		exportDir := filepath.Join(t.TempDir(), "exports")
+		baseStore, err := gdprartifacts.NewLocalStore(exportDir, filepath.Join(t.TempDir(), "imports"))
+		if err != nil {
+			t.Fatalf("NewLocalStore: %v", err)
+		}
+		hookStore := &rlsExportHookStore{Store: baseStore}
+		hookStore.failDeletePrefix.Store(true)
+
+		// User active quota of 1 byte causes commitGDPRArtifactCapacity to fail after storage commit.
+		h := &Handler{
+			DB: &database.DB{Pool: pool},
+			Config: &config.Config{
+				GDPRArtifactBackend:         "local",
+				GDPRArtifactUserActiveBytes: 1,
+			},
+			ArtifactStore: hookStore,
+			shutdownCtx:   ctx,
+		}
+		h.runExportJob(ctx, jobID, ownerID)
+
+		if files := listRegularFiles(t, exportDir); len(files) == 0 {
+			t.Fatal("expected orphaned single-zip artifact on disk after failed prefix delete")
+		}
+		assertPendingExportCleanupState(t, ctx, pool, jobID, "failed", true, false)
+
+		if err := h.RunGDPRArtifactMaintenance(ctx); err != nil {
+			t.Fatalf("RunGDPRArtifactMaintenance (failing delete): %v", err)
+		}
+		assertPendingExportCleanupState(t, ctx, pool, jobID, "failed", true, false)
+
+		hookStore.failDeletePrefix.Store(false)
+		if err := h.RunGDPRArtifactMaintenance(ctx); err != nil {
+			t.Fatalf("RunGDPRArtifactMaintenance (recovered delete): %v", err)
+		}
+		if files := listRegularFiles(t, exportDir); len(files) != 0 {
+			t.Fatalf("orphaned single-zip artifacts remain after recovered maintenance: %v", files)
+		}
+		assertPendingExportCleanupState(t, ctx, pool, jobID, "failed", false, true)
 	})
 }
 
@@ -532,6 +1222,27 @@ func assertExportedRLSFiles(t *testing.T, zr *zip.Reader, ownerID string, seed g
 	}
 }
 
+func listRegularFiles(t *testing.T, root string) []string {
+	t.Helper()
+	var files []string
+	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			if errors.Is(walkErr, fs.ErrNotExist) {
+				return nil
+			}
+			return walkErr
+		}
+		if !d.IsDir() {
+			files = append(files, path)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("walk %s: %v", root, err)
+	}
+	return files
+}
+
 func createGDPRExportRLSTestUser(t *testing.T, pool *pgxpool.Pool) string {
 	t.Helper()
 	id := uuid.NewString()
@@ -559,6 +1270,93 @@ func rlsArtifactRefByName(artifact gdprartifacts.Artifact, name string) (gdprart
 		}
 	}
 	return gdprartifacts.ObjectRef{}, fmt.Errorf("artifact object %q not found", name)
+}
+
+func assertPendingExportCleanupState(
+	t *testing.T,
+	ctx context.Context,
+	pool *pgxpool.Pool,
+	jobID, wantStatus string,
+	wantPending, wantReleased bool,
+) {
+	t.Helper()
+	var status string
+	var metadata []byte
+	var released bool
+	var committedBytes int64
+	if err := pool.QueryRow(ctx, `
+		SELECT j.status, COALESCE(j.metadata, '{}'::jsonb), r.released_at IS NOT NULL, r.committed_bytes
+		FROM background_jobs j
+		JOIN gdpr_artifact_reservations r ON r.job_id = j.id
+		WHERE j.id = $1`, jobID,
+	).Scan(&status, &metadata, &released, &committedBytes); err != nil {
+		t.Fatalf("query cleanup state for %s: %v", jobID, err)
+	}
+	if status != wantStatus {
+		t.Fatalf("job status = %q, want %q", status, wantStatus)
+	}
+	if rlsMetadataHasJSONKey(metadata, "artifact") {
+		t.Fatalf("job metadata unexpectedly contains artifact: %s", metadata)
+	}
+	if gotPending := rlsMetadataHasJSONKey(metadata, pendingArtifactCleanupKey); gotPending != wantPending {
+		t.Fatalf("pending_artifact_cleanup present = %v, want %v (metadata=%s)", gotPending, wantPending, metadata)
+	}
+	if released != wantReleased {
+		t.Fatalf("reservation released = %v, want %v (committed_bytes=%d metadata=%s)", released, wantReleased, committedBytes, metadata)
+	}
+	if wantReleased && committedBytes != 0 {
+		t.Fatalf("released reservation committed_bytes = %d, want 0", committedBytes)
+	}
+}
+
+type rlsExportHookStore struct {
+	gdprartifacts.Store
+	failDeletePrefix  atomic.Bool
+	createWriterCalls atomic.Int32
+	deletePrefixCalls atomic.Int32
+	onCreateWriter    func()
+	onAfterCommit     func(gdprartifacts.ObjectSpec)
+}
+
+func (s *rlsExportHookStore) CreateWriter(ctx context.Context, spec gdprartifacts.ObjectSpec) (gdprartifacts.ObjectWriter, error) {
+	s.createWriterCalls.Add(1)
+	if s.onCreateWriter != nil {
+		s.onCreateWriter()
+	}
+	w, err := s.Store.CreateWriter(ctx, spec)
+	if err != nil {
+		return nil, err
+	}
+	return &rlsExportHookWriter{
+		ObjectWriter:  w,
+		spec:          spec,
+		onAfterCommit: s.onAfterCommit,
+	}, nil
+}
+
+func (s *rlsExportHookStore) DeletePrefix(ctx context.Context, prefix gdprartifacts.ArtifactPrefix) error {
+	s.deletePrefixCalls.Add(1)
+	if s.failDeletePrefix.Load() {
+		return fmt.Errorf("injected delete prefix failure")
+	}
+	return s.Store.DeletePrefix(ctx, prefix)
+}
+
+type rlsExportHookWriter struct {
+	gdprartifacts.ObjectWriter
+	spec          gdprartifacts.ObjectSpec
+	onAfterCommit func(gdprartifacts.ObjectSpec)
+}
+
+func (w *rlsExportHookWriter) Commit(ctx context.Context) (gdprartifacts.ObjectRef, error) {
+	ref, err := w.ObjectWriter.Commit(ctx)
+	if err != nil {
+		return gdprartifacts.ObjectRef{}, err
+	}
+	if w.onAfterCommit != nil {
+		w.onAfterCommit(w.spec)
+	}
+	return ref, nil
 }
 
 type rlsTestExportFile struct {
