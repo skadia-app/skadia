@@ -16,3 +16,4 @@
 - Évaluation des modèles (LLM) — reasoning effort = effort de raisonnement, test case = test, requests per minute = requêtes par minute, interrupted = interrompue.
 - Dans le chat, « Confirmé » indique la décision et « Exécuté » la réussite de l’opération. Le décompte peut porter sur toute la sélection même si la carte indique « Détails abrégés ».
 - Règles d'automatisation — light phase = Phase de luminosité, enable delivery = Autoriser l’envoi, preview only = Aperçu uniquement, simulate = Simuler, weather tag = tag météo.
+- Règles d'automatisation — dwell = Séjour dans la zone, inactive copy = copie inactive, prepend to title = Ajouter au début du titre, append to title = Ajouter à la fin du titre, set description = Définir la description.
