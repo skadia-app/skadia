@@ -50,7 +50,7 @@ func TestRuleApplicationRefreshesStaleInputs(t *testing.T) {
 	}
 	job := RuleApplication{UserID: owner, Rules: []model.AutomationRule{*rule}, IDs: []string{id}, Reconciler: &activitysync.Reconciler{DB: db}}
 	stats := &ruleStats{}
-	if err := job.apply(ctx, id, snapshot[id], applyContext{trigger: string(Manual), totals: map[string]*ruleStats{rule.ID: stats}}); err != nil {
+	if err := job.apply(ctx, id, snapshot[id], nil, applyContext{trigger: string(Manual), totals: map[string]*ruleStats{rule.ID: stats}}); err != nil {
 		t.Fatal(err)
 	}
 	if stats.matched != 1 || stats.applied != 1 {

@@ -4,7 +4,7 @@ import (
 	"context"
 	"math"
 
-	"github.com/jackc/pgx/v5"
+	"github.com/skadia-app/skadia/services/api/internal/rules"
 )
 
 // IsValidGeofencePolygon checks the topology of a structurally validated
@@ -17,38 +17,19 @@ func IsValidGeofencePolygon(ctx context.Context, q Querier, geoJSONPolygon strin
 	return valid, err
 }
 
-// All four batch checks omit activities without usable GPS. A false result
+// TrackGeofenceMatches omits activities without usable GPS. A false result
 // means GPS was available but the track or stop did not match.
-func (db *DB) BatchTrackIntersectsCircle(ctx context.Context, ids []string, lat, lon, radiusM float64) (map[string]bool, error) {
-	return trackCircle(ctx, db.Pool, ids, lat, lon, radiusM)
-}
-
-func (db *DB) BatchTrackIntersectsCircleTx(ctx context.Context, tx pgx.Tx, ids []string, lat, lon, radiusM float64) (map[string]bool, error) {
-	return trackCircle(ctx, tx, ids, lat, lon, radiusM)
-}
-
-func (db *DB) BatchTrackIntersectsPolygon(ctx context.Context, ids []string, polygon string) (map[string]bool, error) {
-	return trackPolygon(ctx, db.Pool, ids, polygon)
-}
-
-func (db *DB) BatchTrackIntersectsPolygonTx(ctx context.Context, tx pgx.Tx, ids []string, polygon string) (map[string]bool, error) {
-	return trackPolygon(ctx, tx, ids, polygon)
-}
-
-func (db *DB) BatchDwellInCircle(ctx context.Context, ids []string, lat, lon, radiusM float64, minDwellSeconds int) (map[string]bool, error) {
-	return dwellCircle(ctx, db.Pool, ids, lat, lon, radiusM, minDwellSeconds)
-}
-
-func (db *DB) BatchDwellInCircleTx(ctx context.Context, tx pgx.Tx, ids []string, lat, lon, radiusM float64, minDwellSeconds int) (map[string]bool, error) {
-	return dwellCircle(ctx, tx, ids, lat, lon, radiusM, minDwellSeconds)
-}
-
-func (db *DB) BatchDwellInPolygon(ctx context.Context, ids []string, polygon string, minDwellSeconds int) (map[string]bool, error) {
-	return dwellPolygon(ctx, db.Pool, ids, polygon, minDwellSeconds)
-}
-
-func (db *DB) BatchDwellInPolygonTx(ctx context.Context, tx pgx.Tx, ids []string, polygon string, minDwellSeconds int) (map[string]bool, error) {
-	return dwellPolygon(ctx, tx, ids, polygon, minDwellSeconds)
+func TrackGeofenceMatches(ctx context.Context, q Querier, ids []string, gf rules.GeofenceTrackSpec) (map[string]bool, error) {
+	switch {
+	case gf.Dwell && gf.Polygon != "":
+		return dwellPolygon(ctx, q, ids, gf.Polygon, gf.MinDwellS)
+	case gf.Dwell:
+		return dwellCircle(ctx, q, ids, gf.Lat, gf.Lon, gf.RadiusM, gf.MinDwellS)
+	case gf.Polygon != "":
+		return trackPolygon(ctx, q, ids, gf.Polygon)
+	default:
+		return trackCircle(ctx, q, ids, gf.Lat, gf.Lon, gf.RadiusM)
+	}
 }
 
 // Both paths read GPS only through the visible activity row. The time

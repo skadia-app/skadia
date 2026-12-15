@@ -454,7 +454,7 @@ func SimulateSavedRulesWithOptions(ctx context.Context, db *database.DB, userID,
 			if len(batch) != len(chunk) {
 				return database.ErrNotFound
 			}
-			if err := injectTrackSpecs(ctx, db, tx, chunk, batch, specs); err != nil {
+			if err := injectTrackSpecs(ctx, tx, chunk, batch, specs); err != nil {
 				return err
 			}
 			for id, input := range batch {

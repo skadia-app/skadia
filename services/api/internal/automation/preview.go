@@ -52,7 +52,7 @@ func PreviewRuleMatches(ctx context.Context, db *database.DB, userID string, rul
 				ids = append(ids, id)
 			}
 		}
-		if err := InjectTrackGeofenceResultsBatchTx(ctx, db, tx, ids, inputs, []model.AutomationRule{rule}); err != nil {
+		if err := injectTrackSpecs(ctx, tx, ids, inputs, collectTrackGeofences([]model.AutomationRule{rule})); err != nil {
 			return err
 		}
 		for _, id := range ids {

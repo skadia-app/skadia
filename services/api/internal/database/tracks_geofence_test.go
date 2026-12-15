@@ -9,6 +9,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
+	"github.com/skadia-app/skadia/services/api/internal/rules"
 )
 
 const geofenceSquare = `{"type":"Polygon","coordinates":[[[-0.001,-0.001],[0.001,-0.001],[0.001,0.001],[-0.001,0.001],[-0.001,-0.001]]]}`
@@ -102,15 +103,9 @@ func TestGeofenceTrackAndDwell(t *testing.T) {
 		}
 	}
 	for i, kind := range []string{"track", "presence", "minute"} {
-		var circle, poly map[string]bool
-		var circleErr, polyErr error
-		if i == 0 {
-			circle, circleErr = db.BatchTrackIntersectsCircleTx(ctx, tx, ids, 0, 0, 100)
-			poly, polyErr = db.BatchTrackIntersectsPolygonTx(ctx, tx, ids, geofenceSquare)
-		} else {
-			circle, circleErr = db.BatchDwellInCircleTx(ctx, tx, ids, 0, 0, 100, (i-1)*60)
-			poly, polyErr = db.BatchDwellInPolygonTx(ctx, tx, ids, geofenceSquare, (i-1)*60)
-		}
+		dwell, seconds := i != 0, max(0, i-1)*60
+		circle, circleErr := TrackGeofenceMatches(ctx, tx, ids, rules.GeofenceTrackSpec{Dwell: dwell, MinDwellS: seconds, RadiusM: 100})
+		poly, polyErr := TrackGeofenceMatches(ctx, tx, ids, rules.GeofenceTrackSpec{Dwell: dwell, MinDwellS: seconds, Polygon: geofenceSquare})
 		check(kind+" circle", circle, circleErr, i)
 		check(kind+" polygon", poly, polyErr, i)
 	}
@@ -124,7 +119,7 @@ func TestGeofenceTrackAndDwell(t *testing.T) {
 	}
 	boundary := add(fix{0, 0, 0.1, 0, nil}, fix{60, 0, 0.1, 0, nil})
 	hole := add(start, finish)
-	got, err := db.BatchDwellInPolygonTx(ctx, tx, []string{hole, boundary}, withHole, 60)
+	got, err := dwellPolygon(ctx, tx, []string{hole, boundary}, withHole, 60)
 	if err != nil || len(got) != 2 || got[hole] || !got[boundary] {
 		t.Fatalf("hole and boundary: %v, %v", got, err)
 	}
@@ -134,7 +129,7 @@ func TestGeofenceTrackAndDwell(t *testing.T) {
 		{-89.9998, 0, 180},
 	} {
 		id := add(fix{0, tc.lat, tc.otherLon, 0, nil}, fix{60, tc.lat, tc.otherLon, 0, nil})
-		got, err := db.BatchDwellInCircleTx(ctx, tx, []string{id}, tc.lat, tc.lon, 100, 60)
+		got, err := dwellCircle(ctx, tx, []string{id}, tc.lat, tc.lon, 100, 60)
 		if err != nil || !got[id] {
 			t.Errorf("circle %+v: %v, %v", tc, got, err)
 		}
@@ -180,7 +175,7 @@ func TestGeofenceDwellCompressedReadonly(t *testing.T) {
 	}
 	for _, r := range []float64{500, 1000, 2000} {
 		before := time.Now()
-		got, err := db.BatchDwellInCircleTx(ctx, tx, all, -47.6, -132.4, r, 60)
+		got, err := dwellCircle(ctx, tx, all, -47.6, -132.4, r, 60)
 		if err != nil || len(got) != len(ids) {
 			t.Fatalf("compressed circle %v: %v, %v", r, got, err)
 		}
@@ -193,7 +188,7 @@ func TestGeofenceDwellCompressedReadonly(t *testing.T) {
 	}
 	polygon := `{"type":"Polygon","coordinates":[[[-133,-48],[-132,-48],[-132,-47],[-133,-47],[-133,-48]]]}`
 	before := time.Now()
-	got, err := db.BatchDwellInPolygonTx(ctx, tx, all, polygon, 0)
+	got, err := dwellPolygon(ctx, tx, all, polygon, 0)
 	if err != nil || len(got) != len(ids) {
 		t.Fatalf("compressed polygon: %v, %v", got, err)
 	}

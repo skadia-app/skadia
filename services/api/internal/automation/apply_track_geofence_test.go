@@ -86,7 +86,7 @@ func TestDwellOutsideRequiresUsableTrack(t *testing.T) {
 	}
 	key := rules.GeofenceDwellKey(zone)
 	input := map[string]any{key: false}
-	if err := InjectTrackGeofenceResults(ctx, db, id, input, []model.AutomationRule{*rule}); err != nil {
+	if err := injectActivityTrackSpecs(ctx, db.Pool, id, input, collectTrackGeofences([]model.AutomationRule{*rule})); err != nil {
 		t.Fatal(err)
 	}
 	if _, ok := input[key]; ok || rules.Decide(*rule, input, false).Status == "matched" {
@@ -141,7 +141,7 @@ func TestTrackQueryFailureStopsApplicationAndPreview(t *testing.T) {
 		t.Error("single application mutated an activity")
 	}
 	check("batch", job.run(ctx))
-	check("stale reload", job.apply(ctx, id, nil, applyContext{trigger: string(Manual)}))
+	check("stale reload", job.apply(ctx, id, nil, collectTrackGeofences(job.Rules), applyContext{trigger: string(Manual)}))
 	matches, err := PreviewRuleMatches(ctx, broken, owner, *rule, job.IDs)
 	check("preview", err)
 	if matches != nil {
