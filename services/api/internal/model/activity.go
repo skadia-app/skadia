@@ -1009,6 +1009,7 @@ func HasNonEmptyBranches(raw json.RawMessage) bool {
 
 // AutomationRuleCreate is the request body for creating an automation rule.
 type AutomationRuleCreate struct {
+	IsActive         *bool           `json:"is_active,omitempty"`
 	Name             string          `json:"name"`
 	Priority         int             `json:"priority"`
 	Conditions       json.RawMessage `json:"conditions"`

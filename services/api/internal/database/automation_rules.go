@@ -131,9 +131,11 @@ func (db *DB) createRuleOn(ctx context.Context, tx pgx.Tx, userID string, create
 	if err := validateRuleReferences(ctx, q, userID, create.Actions, create.Branches, nil); err != nil {
 		return nil, err
 	}
-	// New rules are always active.
-	if err := enforceActiveWebhookRuleCap(ctx, q, userID, "", create.Actions, create.Branches); err != nil {
-		return nil, err
+	active := create.IsActive == nil || *create.IsActive
+	if active {
+		if err := enforceActiveWebhookRuleCap(ctx, q, userID, "", create.Actions, create.Branches); err != nil {
+			return nil, err
+		}
 	}
 	// Absent, null or empty branches are stored as SQL NULL, never as a JSONB
 	// 'null' scalar.
@@ -143,11 +145,11 @@ func (db *DB) createRuleOn(ctx context.Context, tx pgx.Tx, userID string, create
 	}
 	var r model.AutomationRule
 	err := scanRuleRow(&r, q.QueryRow(ctx,
-		`INSERT INTO automation_rules (user_id, name, priority, conditions, conditions_logic, condition_groups, actions, trigger_event, stop_on_match, apply_retroactively, branches)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+		`INSERT INTO automation_rules (user_id, name, priority, conditions, conditions_logic, condition_groups, actions, trigger_event, stop_on_match, apply_retroactively, branches, is_active)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
 		 RETURNING `+ruleSelectCols,
 		userID, create.Name, create.Priority, create.Conditions, condLogic, create.ConditionGroups, create.Actions,
-		triggerEvent, create.StopOnMatch, create.ApplyRetroactive, branchesArg,
+		triggerEvent, create.StopOnMatch, create.ApplyRetroactive, branchesArg, active,
 	))
 	if err != nil {
 		return nil, fmt.Errorf("create rule: %w", err)
