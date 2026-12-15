@@ -3992,6 +3992,27 @@ gg "$GR" "$TMP/in.none" label create zz-label --recover=zz.json
 refuses "gate: --recover on a command without an option table"
 gg "$GR" "$TMP/in.none" issue create --recover zz.json
 refuses "gate: --recover"
+gg "$GR" "$TMP/in.none" pr comment 1 --body "plain words" --attach zz-attachment
+refuses "gate: --attach"
+expect_out "--attach uploads" "gate: --attach named"
+gg "$GR" "$TMP/in.none" issue create -t x -b y --attach=zz-attachment
+refuses "gate: --attach= form"
+expect_out "--attach uploads" "gate: --attach= form named"
+gg "$GR" "$TMP/in.none" label create zz-label --attach zz-attachment
+refuses "gate: --attach on a command without an option table"
+expect_out "'label create' is not supported" "gate: --attach on a command without an option table named"
+gg "$GR" "$TMP/in.none" issue artifact create 1 zz-attachment
+refuses "gate: command of a group"
+expect_out "'issue artifact create' is not supported" "gate: command of a group named"
+for c in "pr comment" "issue comment"; do
+    read -ra w <<< "$c"
+    gg "$GR" "$TMP/in.none" "${w[@]}" 1 --delete-last --yes
+    refuses "gate: $c --delete-last"
+    expect_out "--delete-last deletes a comment" "gate: $c --delete-last named"
+done
+gg "$GR" "$TMP/in.none" issue artifact zz-unknown
+refuses "gate: unknown command of a group"
+expect_out "'issue artifact zz-unknown' is not a subcommand" "gate: unknown command of a group named"
 gg "$GR" "$TMP/in.none" pr create -t "only a title"
 refuses "gate: pr create without body"
 gg "$GR" "$TMP/in.none" pr create --fill -t x -b y
@@ -4122,9 +4143,11 @@ elif [ "$(printf '%s\n' "$gh_ver" | awk '{print $3}')" != "$GH_TABLE_VERSION" ];
     echo "NOTE: the gate's command table describes gh $GH_TABLE_VERSION and the installed client is ${gh_ver:-of an unknown version}; the check of the table against its help was skipped."
 else
     mkdir -p "$TMP/ghcfg"
+    # "help <words>" prints what "<words> --help" prints, also for commands
+    # whose --help needs a login.
     gh_help() { # <command words...>
         GH_CONFIG_DIR="$TMP/ghcfg" GH_NO_UPDATE_NOTIFIER=1 GH_PROMPT_DISABLED=1 NO_COLOR=1 \
-            "$GH_INSTALLED" "$@" --help < /dev/null 2>&1
+            "$GH_INSTALLED" help "$@" < /dev/null 2>&1
     }
     # gh_subs [ALIAS|EXTENSION]: the commands of a help text, without the
     # user-defined aliases and extensions, or only those.
@@ -4134,11 +4157,22 @@ else
             /^[A-Z]/ {s = 0}
             s && /^  [a-z0-9-]+:/ {sub(/^  /, ""); sub(/:.*/, ""); print}'
     }
-    gh_aliases() { awk '/^ALIASES$/ {s = 1; next} /^[A-Z]/ {s = 0} s && NF {gsub(/[ ,]+/, "\n"); print}' | awk 'NF'; }
+    # An alias entry is a bare word, the alias of the last command word, or
+    # the whole command line ("gh cs ls"), printed without "gh" and with
+    # its words joined by "+".
+    gh_aliases() {
+        awk '/^ALIASES$/ {s = 1; next} /^[A-Z]/ {s = 0}
+            s && NF {n = split($0, e, /,/); for (i = 1; i <= n; i++) {k = split(e[i], w, / +/); f = ""; m = 0
+                for (j = 1; j <= k; j++) if (w[j] != "") {m++; if (!(m == 1 && w[j] == "gh")) f = f (f == "" ? "" : "+") w[j]}
+                if (f != "") print f}}'
+    }
     : > "$TMP/gh-walk"
     gh_walk() { # <command words...>: "<words>|<aliases>" for it and below
         local h s
-        h="$(gh_help "$@")"
+        if ! h="$(gh_help "$@")" || [[ $h != *$'\nUSAGE\n'* ]]; then
+            bad "gate table: no help for '$*' of the installed client ($gh_ver)"
+            return
+        fi
         printf '%s|%s\n' "$*" "$(printf '%s\n' "$h" | gh_aliases | tr '\n' ' ')" >> "$TMP/gh-walk"
         for s in $(printf '%s\n' "$h" | gh_subs); do gh_walk "$@" "$s"; done
     }
@@ -4153,7 +4187,12 @@ else
             *) okc="refused" ;;
         esac
         for form in "$words" $als; do
-            if [ "$form" = "$words" ]; then set -- "${w[@]}"; else set -- "${w[@]:0:${#w[@]}-1}" "$form"; fi
+            case "$form" in
+                "$words") set -- "${w[@]}" ;;
+                "${words// /+}") continue ;;
+                *+*) IFS=+ read -ra f <<< "$form"; set -- "${f[@]}" ;;
+                *) set -- "${w[@]:0:${#w[@]}-1}" "$form" ;;
+            esac
             got="$(gh_class "$@")"
             case " $okc " in
                 *" ${got#*"$TAB"} "*) [ "${got%%"$TAB"*}" = "$want" ] || got="" ;;
@@ -4172,13 +4211,14 @@ else
     while IFS='|' read -r words spec; do
         read -ra w <<< "$words"
         cmd_help="$(gh_help "${w[@]}")"
-        # Older clients have no update-branch command and show parent help.
-        if [ "$words" = "pr update-branch" ] && [[ $cmd_help != *"gh pr update-branch"* ]]; then continue; fi
+        if [[ $cmd_help != *"gh $words"* ]]; then bad "gate table: no help for '$words' of the installed client ($gh_ver)"; continue; fi
         listed="$(printf '%s\n' "$cmd_help" | awk '
             /^(INHERITED )?FLAGS$/ { flags=1; next }
             /^$/ { flags=0 }
             flags && /^ +-/ {
                 sub(/^ +/, "")
+                # A switch may be written --name[=true|false].
+                gsub(/\[=true[|]false\]/, "")
                 sub(/  .*/, "")
                 short="-"
                 if (/^-[a-zA-Z], /) { short=substr($0,2,1); sub(/^-.?, /,"") }
@@ -4195,7 +4235,10 @@ else
 fi
 # These hold for every client version.
 case "$(gh_class zz-not-a-command)" in *"${TAB}unknown") ok ;; *) bad "gate table: an unknown command is unknown" ;; esac
-for words in "repo deploy-key" "codespace ports"; do
+GH_GROUPS="$(sed -n 's/^GH_GROUPS="\(.*\)"$/\1/p' "$KIT/gh-guard")"
+if [ -n "$GH_GROUPS" ]; then ok; else bad "gate table: the groups are not named"; fi
+IFS='|' read -ra gh_groups <<< "$GH_GROUPS"
+for words in "${gh_groups[@]}"; do
     read -ra w <<< "$words"
     if [ "$(gh_class "${w[@]}" nonexistent)" = "$words nonexistent${TAB}unknown" ]; then
         ok
@@ -4591,6 +4634,14 @@ for entry in gg chain; do
     passes "$entry: built-in help"
     "$entry" "$PI" "$TMP/in.none" repo deploy-key ls --help
     passes "$entry: nested built-in help"
+    "$entry" "$PI" "$TMP/in.none" repo deploy-key --help
+    passes "$entry: group help"
+    "$entry" "$PI" "$TMP/in.none" cs ports --help
+    passes "$entry: group help through aliases"
+    "$entry" "$PI" "$TMP/in.none" repo deploy-key --repo=zz-owner/zz-repo --help
+    refuses "$entry: group help after an option"
+    "$entry" "$PI" "$TMP/in.none" repo deploy-key ls zz-extra --help
+    refuses "$entry: nested help after an argument"
     "$entry" "$PI" "$TMP/in.none" pr zz-unknown --help
     refuses "$entry: trailing help after unknown subcommand"
     expect_out "'pr zz-unknown' is not a subcommand" "$entry: unknown subcommand named"
