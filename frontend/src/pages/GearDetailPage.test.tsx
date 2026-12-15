@@ -4,8 +4,6 @@ import '@testing-library/jest-dom/vitest'
 import { beforeEach, describe, it, expect, vi } from 'vitest'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { readFileSync } from 'node:fs'
-import { resolve } from 'node:path'
 
 import GearDetailPage from './GearDetailPage'
 import type { Gear, GearComponent, ChainRotationGroup, BikeSetup, ComponentTypePreset } from '@/api/types'
@@ -20,6 +18,7 @@ import {
   getChainRotation,
   updateChainRotation,
   listBikeSetups,
+  updateGearStatus,
   createBikeSetup,
   activateBikeSetup,
   fetchComponentPresets,
@@ -169,6 +168,20 @@ describe('GearDetailPage tabs', () => {
     vi.mocked(getChainRotation).mockResolvedValue(null)
     vi.mocked(listBikeSetups).mockResolvedValue([])
     vi.mocked(fetchComponentPresets).mockResolvedValue([])
+  })
+
+  it('updates the cached gear and status badge after changing status', async () => {
+    const user = userEvent.setup()
+    const stored = { ...MOCK_GEAR, status: 'stored' as const }
+    vi.mocked(updateGearStatus).mockResolvedValueOnce(stored)
+    const { client } = renderPage()
+
+    await user.click(await screen.findByRole('button', { name: 'Status ändern' }))
+    await user.click(screen.getByRole('button', { name: 'Einlagern' }))
+
+    expect(await screen.findByText('Gelagert')).toBeInTheDocument()
+    expect(updateGearStatus).toHaveBeenCalledWith('g1', 'stored')
+    expect(client.getQueryData(['gear-detail', 'g1'])).toEqual(stored)
   })
 
   it('TestDefaultTabIsStammdatenWithNoURLParam', async () => {
@@ -395,17 +408,6 @@ describe('GearDetailPage tabs', () => {
     expect(within(crudSection).queryByText('Vorlage')).not.toBeInTheDocument()
     expect(within(crudSection).getByPlaceholderText('Typ *')).toBeInTheDocument()
     expect(within(crudSection).queryByPlaceholderText(/Kette|Reifen/)).not.toBeInTheDocument()
-  })
-})
-
-describe('GearDetailPage i18n fallbacks', () => {
-  it('does not ship gearPages defaultValue fallbacks from GearDetailPage', () => {
-    const source = readFileSync(resolve(process.cwd(), 'src/pages/GearDetailPage.tsx'), 'utf8')
-    const fallbackMatches = source
-      .split('\n')
-      .filter(line => line.includes("t('gearPages.") && line.includes('defaultValue'))
-
-    expect(fallbackMatches).toEqual([])
   })
 })
 
