@@ -2127,3 +2127,63 @@ func TestImportActivityTagRemovalsRemapsAndSkipsUnresolved(t *testing.T) {
 		t.Fatalf("EntitiesSkipped = %d, want >= 2 for unresolved activity_tag_removals rows (warnings=%v)", res.EntitiesSkipped, res.Warnings)
 	}
 }
+
+func TestImportLegacyIntervalTagOwnership(t *testing.T) {
+	pool := openTagRestoreTestPool(t)
+	ctx := context.Background()
+	target := createTagRestoreTestUser(t, pool)
+	srcUser, present, removed := uuid.NewString(), uuid.NewString(), uuid.NewString()
+	interval := uuid.NewString()
+	tag := func(id, name string) map[string]any {
+		return map[string]any{"id": id, "user_id": srcUser, "name": name, "category": "custom",
+			"color": "#6366F1", "text_color": "#FFFFFF", "is_system": false, "is_auto": name == "Intervalltraining"}
+	}
+	src, err := dataimport.NewZipSource(buildTagRestoreZip(t, tagRestoreZipOpts{
+		sourceUserID: srcUser, schemaMigration: 440,
+		tags: []map[string]any{
+			tag(interval, "Intervalltraining"),
+		},
+		activities: []map[string]any{
+			{"id": present, "user_id": srcUser, "title": "Array only", "sport_type": "running", "started_at": "2026-06-03T08:00:00Z",
+				"tags": []string{"Intervalltraining"}},
+			{"id": removed, "user_id": srcUser, "title": "Removed", "sport_type": "running", "started_at": "2026-06-03T09:00:00Z",
+				"tags": []string{"Intervalltraining"}},
+		},
+		activityTags: []map[string]any{
+			{"activity_id": present, "tag_id": interval, "assigned_by": "auto"},
+			{"activity_id": removed, "tag_id": interval, "assigned_by": "manual"},
+		},
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer src.Close()
+	runTagRestoreImport(t, pool, target, src, nil)
+
+	for _, tc := range []struct {
+		title       string
+		memberships []string
+	}{
+		{"Array only", []string{"Intervalltraining:rule:2"}},
+		{"Removed", []string{"Intervalltraining:manual:2"}},
+	} {
+		var activityID string
+		var names, memberships []string
+		if err := pool.QueryRow(ctx, `
+			SELECT a.id::text, a.tags, ARRAY(
+				SELECT t.name || ':' || atg.assigned_by || ':' || t.activity_count
+				FROM activity_tags atg JOIN tags t ON t.id = atg.tag_id
+				WHERE atg.activity_id = a.id ORDER BY t.name COLLATE "C"
+			)
+			FROM activities a WHERE a.user_id = $1 AND a.title = $2`, target, tc.title).Scan(&activityID, &names, &memberships); err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(memberships, tc.memberships) {
+			t.Errorf("%s memberships = %v, want %v", tc.title, memberships, tc.memberships)
+		}
+	}
+	var auto bool
+	if err := pool.QueryRow(ctx, `SELECT is_auto FROM tags WHERE user_id = $1 AND name = 'Intervalltraining'`, target).Scan(&auto); err != nil || auto {
+		t.Fatalf("interval is_auto = %v, want false (err=%v)", auto, err)
+	}
+}

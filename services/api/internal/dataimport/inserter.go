@@ -26,17 +26,18 @@ import (
 
 // ImportResult summarises a completed import run.
 type ImportResult struct {
-	UserID           string
-	PhasesCompleted  int
-	EntitiesImported int
-	EntitiesSkipped  int
-	EntitiesFailed   int
-	FilesImported    int
-	BytesImported    int64
-	Errors           []ImportError
-	Warnings         []string
-	Duration         time.Duration
-	importedFileIDs  []string
+	UserID              string
+	PhasesCompleted     int
+	EntitiesImported    int
+	EntitiesSkipped     int
+	EntitiesFailed      int
+	FilesImported       int
+	BytesImported       int64
+	Errors              []ImportError
+	Warnings            []string
+	Duration            time.Duration
+	importedFileIDs     []string
+	legacyIntervalTagID string
 	// clearedRefs counts imported rows per table and column whose optional
 	// reference was cleared because the target row was not imported.
 	clearedRefs  map[clearedRefKey]int
@@ -538,6 +539,10 @@ func (e *Engine) importTable(
 		var localDeferred []deferredFK
 		var localCleared []string
 		prepared := e.prepareRow(spec, rawRow, rowIDMap, userID, insertCols, &localDeferred, &localCleared)
+		if spec.Name == "activity_tags" && result.legacyIntervalTagID != "" &&
+			prepared["tag_id"] == result.legacyIntervalTagID && prepared["assigned_by"] == "auto" {
+			prepared["assigned_by"] = "rule"
+		}
 		if spec.Name == "gear_documents" {
 			e.normalizeImportedGearDocumentType(ctx, userID, prepared)
 		}
@@ -1149,6 +1154,13 @@ func (e *Engine) importTagsTable(
 			continue
 		}
 
+		// Track the imported interval tag by ID, even if its display name
+		// is disambiguated or changes before assignment import.
+		legacyInterval := exportMigration <= legacyTagMembershipsMaxMigration &&
+			rawRow["name"] == "Intervalltraining" && !boolValue(rawRow["is_system"])
+		if legacyInterval {
+			rawRow["is_auto"] = false
+		}
 		rowWarnings := normalizeImportColors(spec.Name, rawRow)
 		rowInsertCols, rowGeomCols := augmentInsertColumnsForRow(insertCols, geometryCols, targetCols, rawRow)
 
@@ -1184,6 +1196,9 @@ func (e *Engine) importTagsTable(
 			}
 			if localRestoredTag.backupName != "" && localRestoredTag.targetID != "" {
 				result.recordRestoredTag(localRestoredTag.backupName, localRestoredTag.targetID, localRestoredTag.targetName)
+				if legacyInterval && !boolValue(prepared["is_system"]) {
+					result.legacyIntervalTagID = localRestoredTag.targetID
+				}
 			}
 			if localRestoredTag.targetName != "" {
 				reservedNames[localRestoredTag.targetName] = true
