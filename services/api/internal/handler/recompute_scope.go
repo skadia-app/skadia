@@ -185,6 +185,10 @@ func buildRecomputeScopeFlags(scope map[string]bool) recomputeScopeFlags {
 	return flags
 }
 
+func recomputeDevicesOnly(scope map[string]bool) bool {
+	return len(scope) == 1 && scope["devices"]
+}
+
 func (h *Handler) recomputeScopeUnavailableReason(ctx context.Context, scope map[string]bool) (string, string) {
 	for _, key := range recomputeScopeRequiredCapabilities(scope) {
 		if reason := h.featureNotAvailableReasonWithContext(ctx, key); reason != "" {
