@@ -1,0 +1,163 @@
+package main
+
+import (
+	"context"
+	"log/slog"
+	"os"
+	"time"
+
+	natsgo "github.com/nats-io/nats.go"
+
+	"github.com/skadia-app/skadia/services/api/internal/config"
+	"github.com/skadia-app/skadia/services/api/internal/event"
+	"github.com/skadia-app/skadia/services/api/internal/handler"
+	"github.com/skadia-app/skadia/services/api/internal/importer"
+	"github.com/skadia-app/skadia/services/api/internal/model"
+	"github.com/skadia-app/skadia/services/api/internal/settings"
+	"github.com/skadia-app/skadia/services/api/internal/shadowfs"
+)
+
+func newHandlerConfig(cfg *config.Config, backends storageBackends, store *shadowfs.UnifiedShadowFS) *handler.HandlerConfig {
+	if cfg.MLCallbackSecret == "" {
+		// Log at Error level so it is clearly visible in logs; no os.Exit to allow dev startup.
+		slog.Error("SECURITY: ML_CALLBACK_SECRET is not set — the /internal/ml-callback endpoint is unavailable until configured")
+	}
+	if cfg.KomootEncryptionKey == "" {
+		slog.Warn("KOMOOT_ENCRYPTION_KEY is not set — Komoot import will be unavailable until configured")
+	}
+
+	return &handler.HandlerConfig{
+		DeploymentProfile:       cfg.DeploymentProfile,
+		DeploymentProfileSource: cfg.DeploymentProfileSource,
+		NatsURL:                 cfg.NatsURL,
+		APIReplicaCount:         cfg.APIReplicaCount,
+		SharedStorage:           cfg.SharedStorage,
+		StorageMode:             cfg.StorageMode,
+		LLMEncryptionKey:        cfg.LLMEncryptionKey,
+		LLMContextWindow:        cfg.LLMContextWindow,
+		LLMEndpointPolicy:       cfg.LLMEndpointPolicy,
+		MLServiceURL:            cfg.MLServiceURL,
+		MLCallbackSecret:        cfg.MLCallbackSecret,
+		MLLLMBrokerToken:        cfg.MLLLMBrokerToken,
+		BRouterURL:              cfg.BRouterURL,
+		BadRouterProfilesKnown:  true,
+		KomootEncryptionKey:     cfg.KomootEncryptionKey,
+		OAuthEncryptionKey:      cfg.OAuthEncryptionKey,
+		RoutingGraphPath:        cfg.RoutingGraphPath,
+		RoutingTimeout:          parseDuration(os.Getenv("ROUTING_TIMEOUT"), 30*time.Second),
+		MaxUploadSize:           cfg.MaxUploadSize,
+		LeaseJobConcurrency:     cfg.LeaseJobConcurrency,
+		ImportAllowedDirs:       cfg.ImportAllowedDirs,
+		OSMDataDir:              cfg.OSMDataDir,
+		GeosearchOnlineURL:      cfg.GeosearchOnlineURL,
+		DEMDataDir:              cfg.DEMDataDir,
+		BRouterSegmentsDir:      cfg.BRouterSegmentsDir,
+		BRouterProfilesDir:      cfg.BRouterProfilesDir,
+		TilesDir:                cfg.TilesDir,
+		LibraryBasePath:         cfg.LibraryBasePath,
+		StorageBackend:          cfg.StorageBackend,
+		KeepVersions:            cfg.LibraryKeepVersions,
+		SyncEnabled:             cfg.LibrarySyncEnabled,
+		LocalBE:                 backends.local,
+		S3BE:                    backends.s3,
+		BucketFn:                store.BucketFor,
+		FrontendStaticDir:       cfg.FrontendStaticDir,
+	}
+}
+
+func parseDuration(s string, defaultVal time.Duration) time.Duration {
+	if s == "" {
+		return defaultVal
+	}
+	d, err := time.ParseDuration(s)
+	if err != nil {
+		slog.Warn("invalid duration, using default", "value", s, "default", defaultVal, "error", err)
+		return defaultVal
+	}
+	return d
+}
+
+func newShadowFSConfig(cfg *config.Config) *shadowfs.ShadowFSConfig {
+	var shadowFSCfg *shadowfs.ShadowFSConfig
+	if cfg.ShadowFSBasePath != "" {
+		shadowFSCfg = &shadowfs.ShadowFSConfig{
+			BasePath:         cfg.ShadowFSBasePath,
+			HotfolderPath:    cfg.HotfolderPath,
+			HotfolderEnabled: cfg.HotfolderEnabled,
+		}
+		slog.Info("shadow file system configured", "base_path", cfg.ShadowFSBasePath)
+	}
+	return shadowFSCfg
+}
+
+func wireImporter(h *handler.Handler, cfg *config.Config, settingsStore *settings.SettingsStore) {
+	db := h.DB
+	importSvc := importer.NewService(db, h.ShadowFS, nil)
+	importSvc.PMC = h.PMC
+	importSvc.BestEfforts = h.BestEfforts
+	importSvc.ActivityPhotoCreateGuard = handler.NewActivityPhotoCreateGuard(db, settingsStore)
+	importSvc.ActivityFileRefresher = func(refreshCtx context.Context, userID, activityID, fileID string) {
+		if cfg.LibraryBasePath == "" {
+			return
+		}
+		refreshed, refreshErr := shadowfs.RefreshActivityFilePath(refreshCtx, shadowfs.ActivityFileRefreshRequest{
+			Pool:       db.Pool,
+			Settings:   settingsStore,
+			BasePath:   cfg.LibraryBasePath,
+			UserID:     userID,
+			ActivityID: activityID,
+			FileID:     fileID,
+		})
+		if refreshErr != nil {
+			slog.Warn("activity file path refresh after import failed", "activity_id", activityID, "file_id", fileID, "error", refreshErr)
+			return
+		}
+		if refreshed {
+			slog.Info("activity file path refreshed after import", "activity_id", activityID, "file_id", fileID)
+		}
+	}
+	// The importer waits for both sources before evaluating enrichment rules.
+	importSvc.SegmentMatcher = func(ctx context.Context, act *model.Activity) (error, error) {
+		var sub string
+		if act.SubType != nil {
+			sub = *act.SubType
+		}
+		matchErr := handler.MatchActivitySegments(ctx, db, act.ID, act.UserID, act.SportType, sub, act.GearID, act.StartedAt)
+		return matchErr, handler.DetectAndStoreLaps(ctx, db, act.ID, act.UserID)
+	}
+	importSvc.PostImportHook = h.MaybeTriggerFusionQueueCompute
+	h.ImportService = importSvc
+}
+
+// Keep the interfaces nil when the optional publisher is unavailable.
+// Assigning a typed nil would make callers try to publish through it.
+func wirePublishers(h *handler.Handler, pub *event.Publisher) {
+	if pub == nil {
+		return
+	}
+	h.ImportService.ActivityUploadedPublisher = pub
+	h.ImportService.AnalyticsInvalidator = pub
+	h.ImportService.PhotoEmbedPublisher = pub
+	h.AnalyticsInvalidator = pub
+	h.ActivityUploadedPublisher = pub
+	h.DocumentUploadedPublisher = pub
+	h.PhotoEmbedPublisher = pub
+	h.EventConn = pub
+}
+
+func subscribeDocuments(ctx context.Context, h *handler.Handler, pub *event.Publisher) func() {
+	sub, subErr := pub.Subscribe("skadia.document.processed", func(msg *natsgo.Msg) {
+		if err := h.HandleDocumentProcessedMessage(ctx, msg.Data); err != nil {
+			slog.Warn("document processed message ignored", "error", err)
+		}
+	})
+	if subErr != nil {
+		slog.Warn("document processed subscription failed", "error", subErr)
+		return func() {}
+	}
+	return func() {
+		if err := sub.Unsubscribe(); err != nil {
+			slog.Warn("document processed unsubscribe failed", "error", err)
+		}
+	}
+}

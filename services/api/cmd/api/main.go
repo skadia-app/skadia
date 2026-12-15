@@ -19,11 +19,8 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
-	natsgo "github.com/nats-io/nats.go"
 	"github.com/prometheus/client_golang/prometheus"
 
-	"github.com/skadia-app/skadia/services/api/internal/agent"
-	agenttools "github.com/skadia-app/skadia/services/api/internal/agent/tools"
 	"github.com/skadia-app/skadia/services/api/internal/analytics"
 	"github.com/skadia-app/skadia/services/api/internal/auth"
 	"github.com/skadia-app/skadia/services/api/internal/automation"
@@ -37,11 +34,9 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/gdprartifacts"
 	"github.com/skadia-app/skadia/services/api/internal/handler"
 	analyticshandler "github.com/skadia-app/skadia/services/api/internal/handler/analytics"
-	"github.com/skadia-app/skadia/services/api/internal/importer"
 	"github.com/skadia-app/skadia/services/api/internal/middleware"
 	"github.com/skadia-app/skadia/services/api/internal/migrate"
 	mlpkg "github.com/skadia-app/skadia/services/api/internal/ml"
-	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/observability"
 	"github.com/skadia-app/skadia/services/api/internal/offlinemap"
 	"github.com/skadia-app/skadia/services/api/internal/osm/coverage"
@@ -50,7 +45,6 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/settings"
 	"github.com/skadia-app/skadia/services/api/internal/shadowfs"
 	"github.com/skadia-app/skadia/services/api/internal/shutdown"
-	"github.com/skadia-app/skadia/services/api/internal/sport"
 	"github.com/skadia-app/skadia/services/api/internal/tasks"
 )
 
@@ -339,26 +333,8 @@ func main() {
 		}
 	}
 
-	// Shadow File System (optional)
-	var shadowFSCfg *shadowfs.ShadowFSConfig
-	if cfg.ShadowFSBasePath != "" {
-		shadowFSCfg = &shadowfs.ShadowFSConfig{
-			BasePath:         cfg.ShadowFSBasePath,
-			HotfolderPath:    cfg.HotfolderPath,
-			HotfolderEnabled: cfg.HotfolderEnabled,
-		}
-		slog.Info("shadow file system configured", "base_path", cfg.ShadowFSBasePath)
-	}
-
-	// Handler
-	mlCallbackSecret := cfg.MLCallbackSecret
-	if mlCallbackSecret == "" {
-		// Log at Error level so it is clearly visible in logs; no os.Exit to allow dev startup.
-		slog.Error("SECURITY: ML_CALLBACK_SECRET is not set — the /internal/ml-callback endpoint is unavailable until configured")
-	}
-	if cfg.KomootEncryptionKey == "" {
-		slog.Warn("KOMOOT_ENCRYPTION_KEY is not set — Komoot import will be unavailable until configured")
-	}
+	shadowFSCfg := newShadowFSConfig(cfg)
+	handlerCfg := newHandlerConfig(cfg, backends, store)
 
 	// DEM Service — lazy mmap per HGT cell, shared across all requests.
 	// Closed after HTTP shutdown so in-flight requests always have a valid service.
@@ -369,98 +345,19 @@ func main() {
 	// Does not block boot or affect routing correctness.
 	go demSvc.ScanTilesForDrift(cfg.TilesDir, 5)
 
-	// Build the ImportService which holds the shared post-processing pipeline.
-	// The SegmentMatcher callback is wired after the Handler is created
-	// (it references handler methods), so we set it below.
-	importSvc := importer.NewService(db, store, nil)
-	importSvc.PMC = pmcService
-	importSvc.BestEfforts = bestEffortsService
-	importSvc.ActivityPhotoCreateGuard = handler.NewActivityPhotoCreateGuard(db, settingsStore)
-	importSvc.ActivityFileRefresher = func(refreshCtx context.Context, userID, activityID, fileID string) {
-		if cfg.LibraryBasePath == "" {
-			return
-		}
-		refreshed, refreshErr := shadowfs.RefreshActivityFilePath(refreshCtx, shadowfs.ActivityFileRefreshRequest{
-			Pool:       db.Pool,
-			Settings:   settingsStore,
-			BasePath:   cfg.LibraryBasePath,
-			UserID:     userID,
-			ActivityID: activityID,
-			FileID:     fileID,
-		})
-		if refreshErr != nil {
-			slog.Warn("activity file path refresh after import failed", "activity_id", activityID, "file_id", fileID, "error", refreshErr)
-			return
-		}
-		if refreshed {
-			slog.Info("activity file path refreshed after import", "activity_id", activityID, "file_id", fileID)
-		}
+	h := &handler.Handler{
+		DB:                      db,
+		MartinBaseURL:           cfg.MartinURL,
+		PMC:                     pmcService,
+		BestEfforts:             bestEffortsService,
+		ShadowFS:                store,
+		ShadowFSConfig:          shadowFSCfg,
+		DEMSvc:                  demSvc,
+		StartupMaintenanceReady: courseEligibilityProjectionReady,
+		Config:                  handlerCfg,
 	}
-	// Wire segregated publisher interfaces. When NATS is unavailable
-	// (pub == nil) we leave the interface fields as untyped nil so that
-	// `if s.X != nil` checks behave as expected.
-	if pub != nil {
-		importSvc.ActivityUploadedPublisher = pub
-		importSvc.AnalyticsInvalidator = pub
-		importSvc.PhotoEmbedPublisher = pub
-	}
-
-	confirmMgr := agent.NewConfirmationManagerWithPool(db.Pool, 5*time.Minute)
-	shutdown.Go("agent-confirmation-gc", confirmMgr.RunGC)
-	llmResolver := agent.NewLLMResolver(db, agent.LLMResolverConfig{
-		Pool:           db.Pool,
-		EncryptionKey:  cfg.LLMEncryptionKey,
-		ContextWindow:  cfg.LLMContextWindow,
-		EndpointPolicy: cfg.LLMEndpointPolicy,
-	})
-	agentSkills, err := agent.LoadSkills("")
-	if err != nil {
-		slog.Warn("agent skills load failed; continuing without skill context", "error", err)
-		agentSkills = map[string]*agent.Skill{}
-	}
-	agentPrefs := &agent.PreferenceLoader{LoadFunc: func(ctx context.Context, userID string) (*agent.ChatPreferences, error) {
-		prefs, err := db.GetChatPrefs(ctx, userID)
-		if err != nil {
-			return nil, err
-		}
-		return &agent.ChatPreferences{
-			ChatExposeDocumentExtractedData: prefs.ExposeDocumentExtractedData,
-			ChatWriteToolsEnabled:           prefs.ChatWriteToolsEnabled,
-			ChatAllowedWriteTools:           prefs.ChatAllowedWriteTools,
-		}, nil
-	}}
-	toolRegistry := agenttools.NewRegistry()
-	agenttools.RegisterAll(toolRegistry)
-	var profileStatus badRouterProfileStartupStatus
-	toolDeps := &agenttools.Deps{
-		DB:                 db,
-		Readonly:           db.ReadonlyPool,
-		MLBaseURL:          cfg.MLServiceURL,
-		BRouterURL:         cfg.BRouterURL,
-		BRouterSegmentsDir: cfg.BRouterSegmentsDir,
-		DEMDataDir:         cfg.DEMDataDir,
-		RoutingGraphPath:   cfg.RoutingGraphPath,
-		RoutingTilesDir:    filepath.Join(filepath.Dir(cfg.RoutingGraphPath), "tiles"),
-		CoverageBaseDir:    filepath.Join(filepath.Dir(cfg.RoutingGraphPath), "coverage"),
-		InternalSecret:     mlCallbackSecret,
-		LLM:                llmResolver,
-		SQLAgent:           agent.NewSQLAgent(db),
-		Audit:              agent.NewAuditWriter(db),
-		Confirm:            confirmMgr,
-		Preferences:        agentPrefs,
-	}
-	toolEnvelope := agenttools.NewExecutionEnvelope(toolRegistry, toolDeps)
-	chatTrustStore := agent.NewPostgresTrustStore(db)
-	chatAgent := agent.New(agent.Config{
-		DB:             db,
-		LLMResolver:    llmResolver,
-		ProfileStore:   db,
-		Preferences:    agentPrefs,
-		Skills:         agentSkills,
-		Tools:          agenttools.NewAgentToolRuntime(toolRegistry, toolDeps, toolEnvelope),
-		DefaultProfile: "auto",
-		TrustStore:     chatTrustStore,
-	})
+	wireImporter(h, cfg, settingsStore)
+	wireAgent(h, cfg)
 
 	// Offline map: the API serves the basemap itself from the managed store
 	// or the legacy archive in TILES_DIR. A store that cannot be built is a
@@ -470,168 +367,19 @@ func main() {
 		slog.Error("invalid offline map store configuration", "error", err)
 		exitStartup(1)
 	}
-	offlineMap := offlinemap.NewServer(offlinemap.ServerConfig{
+	h.OfflineMap = offlinemap.NewServer(offlinemap.ServerConfig{
 		DB:         db.Pool,
 		Store:      offlineMapStore,
 		LegacyPath: offlinemap.LegacyPath(cfg.TilesDir),
 	})
-
-	h := &handler.Handler{
-		DB:                      db,
-		MartinBaseURL:           cfg.MartinURL,
-		OfflineMap:              offlineMap,
-		Confirm:                 confirmMgr,
-		Agent:                   chatAgent,
-		WriteTrust:              chatTrustStore,
-		LLMResolver:             llmResolver,
-		PMC:                     pmcService,
-		BestEfforts:             bestEffortsService,
-		ShadowFS:                store,
-		ShadowFSConfig:          shadowFSCfg,
-		ImportService:           importSvc,
-		DEMSvc:                  demSvc,
-		StartupMaintenanceReady: courseEligibilityProjectionReady,
-		Config: &handler.HandlerConfig{
-			DeploymentProfile:           cfg.DeploymentProfile,
-			DeploymentProfileSource:     cfg.DeploymentProfileSource,
-			NatsURL:                     cfg.NatsURL,
-			APIReplicaCount:             cfg.APIReplicaCount,
-			SharedStorage:               cfg.SharedStorage,
-			StorageMode:                 cfg.StorageMode,
-			LLMEncryptionKey:            cfg.LLMEncryptionKey,
-			LLMContextWindow:            cfg.LLMContextWindow,
-			LLMEndpointPolicy:           cfg.LLMEndpointPolicy,
-			MLServiceURL:                cfg.MLServiceURL,
-			MLCallbackSecret:            mlCallbackSecret,
-			MLLLMBrokerToken:            cfg.MLLLMBrokerToken,
-			BRouterURL:                  cfg.BRouterURL,
-			BadRouterProfilesKnown:      true,
-			BadRouterProfilesConfigured: profileStatus.Configured,
-			BadRouterProfilesAvailable:  profileStatus.Available,
-			BadRouterProfilesReason:     profileStatus.Reason,
-			KomootEncryptionKey:         cfg.KomootEncryptionKey,
-			OAuthEncryptionKey:          cfg.OAuthEncryptionKey,
-			RoutingGraphPath:            cfg.RoutingGraphPath,
-			RoutingTimeout:              parseDuration(os.Getenv("ROUTING_TIMEOUT"), 30*time.Second),
-			MaxUploadSize:               cfg.MaxUploadSize,
-			LeaseJobConcurrency:         cfg.LeaseJobConcurrency,
-			ImportAllowedDirs:           cfg.ImportAllowedDirs,
-			OSMDataDir:                  cfg.OSMDataDir,
-			GeosearchOnlineURL:          cfg.GeosearchOnlineURL,
-			DEMDataDir:                  cfg.DEMDataDir,
-			BRouterSegmentsDir:          cfg.BRouterSegmentsDir,
-			BRouterProfilesDir:          cfg.BRouterProfilesDir,
-			TilesDir:                    cfg.TilesDir,
-			LibraryBasePath:             cfg.LibraryBasePath,
-			StorageBackend:              cfg.StorageBackend,
-			KeepVersions:                cfg.LibraryKeepVersions,
-			SyncEnabled:                 cfg.LibrarySyncEnabled,
-			LocalBE:                     backends.local,
-			S3BE:                        backends.s3,
-			BucketFn:                    store.BucketFor,
-			FrontendStaticDir:           cfg.FrontendStaticDir,
-		},
-	}
-	// Agent tools see the same capabilities as the HTTP gate, including the
-	// routing features of the unified router attached to h below. The provider
-	// is only called per request, after startup wiring is complete.
-	toolDeps.CapabilityProvider = h.RuntimeCapabilities
 	if counter, ok := artifactStore.(gdprartifacts.IncompleteMultipartCounter); ok {
 		h.GDPRArtifactCounter = counter
 	}
-	toolDeps.RouteGoalSuggester = func(ctx context.Context, userID string, req agenttools.RouteGoalSuggestionRequest) (agenttools.RouteGoalSuggestionResponse, error) {
-		routeReq := handler.RouteSuggestionRequest{
-			Start:                [2]float64{req.StartLng, req.StartLat},
-			RoundTrip:            req.RoundTrip,
-			TargetDistanceM:      req.TargetDistanceM,
-			SportType:            req.SportType,
-			SubType:              req.SubType,
-			Profile:              req.Profile,
-			ProfileSportOverride: req.ProfileSportOverride,
-			SurfaceTendency:      req.SurfaceTendency,
-			MaxSacScale:          req.MaxSacScale,
-			MaxMtbScale:          req.MaxMtbScale,
-			TargetAscentM:        req.TargetAscentM,
-			AscentTolerancePct:   req.AscentTolerancePct,
-			MaxVariants:          req.MaxVariants,
-		}
-		if req.Modifiers.IsElectric != nil || req.Modifiers.IsIndoor != nil || req.Modifiers.IsVirtual != nil || req.Modifiers.IsCommute != nil {
-			routeReq.Modifiers = &sport.ModifierFilters{
-				IsElectric: req.Modifiers.IsElectric,
-				IsIndoor:   req.Modifiers.IsIndoor,
-				IsVirtual:  req.Modifiers.IsVirtual,
-				IsCommute:  req.Modifiers.IsCommute,
-			}
-		}
-		if len(req.LandscapePrefs) > 0 {
-			routeReq.LandscapePrefs = &handler.LandscapePreferences{
-				Forest:     req.LandscapePrefs["forest"],
-				Water:      req.LandscapePrefs["water"],
-				Protected:  req.LandscapePrefs["protected"],
-				LowNoise:   req.LandscapePrefs["low_noise"],
-				LowTraffic: req.LandscapePrefs["low_traffic"],
-			}
-		}
-		resp, err := h.SuggestRoutesForUser(ctx, userID, routeReq)
-		if err != nil {
-			return agenttools.RouteGoalSuggestionResponse{}, err
-		}
-		variants := make([]map[string]any, 0, len(resp.Suggestions))
-		for _, suggestion := range resp.Suggestions {
-			variants = append(variants, map[string]any{
-				"variant":                  suggestion.Variant,
-				"profile":                  suggestion.Profile,
-				"via_point":                suggestion.ViaPoint,
-				"variant_id":               suggestion.VariantID,
-				"variant_label_key":        suggestion.VariantLabelKey,
-				"distance_m":               suggestion.DistanceM,
-				"ascent_m":                 suggestion.AscentM,
-				"descent_m":                suggestion.DescentM,
-				"loop_quality":             suggestion.LoopQuality,
-				"overlap_pct":              suggestion.OverlapPct,
-				"distance_target_achieved": suggestion.DistanceTargetAchieved,
-				"ascent_target_achieved":   suggestion.AscentTargetAchieved,
-				"forest_pct":               suggestion.ForestPct,
-				"protected_pct":            suggestion.ProtectedPct,
-				"variant_descriptors":      suggestion.Descriptors,
-				"summits_passed":           suggestion.SummitsPassed,
-				"geojson":                  suggestion.GeoJSON,
-				"elevation_profile":        suggestion.ElevationProfile,
-				"is_fallback":              suggestion.IsFallback,
-				"saveable":                 false,
-				"preview_token":            nil,
-			})
-		}
-		return agenttools.RouteGoalSuggestionResponse{
-			Variants:          variants,
-			CoverageAvailable: resp.CoverageAvailable,
-			PartialSearch:     resp.PartialSearch,
-		}, nil
-	}
 
-	// Wire the segregated publisher interfaces. When NATS is unavailable
-	// (pub == nil) we leave the interface fields as untyped nil so that
-	// `if h.X != nil` checks work as expected (assigning a nil *Publisher
-	// directly would yield a non-nil interface holding a typed-nil pointer).
+	wirePublishers(h, pub)
 	if pub != nil {
-		h.AnalyticsInvalidator = pub
-		h.ActivityUploadedPublisher = pub
-		h.DocumentUploadedPublisher = pub
-		h.PhotoEmbedPublisher = pub
-		h.EventConn = pub
-		if sub, subErr := pub.Subscribe("skadia.document.processed", func(msg *natsgo.Msg) {
-			if err := h.HandleDocumentProcessedMessage(ctx, msg.Data); err != nil {
-				slog.Warn("document processed message ignored", "error", err)
-			}
-		}); subErr != nil {
-			slog.Warn("document processed subscription failed", "error", subErr)
-		} else {
-			defer func() {
-				if err := sub.Unsubscribe(); err != nil {
-					slog.Warn("document processed unsubscribe failed", "error", err)
-				}
-			}()
-		}
+		unsubscribe := subscribeDocuments(ctx, h, pub)
+		defer unsubscribe()
 	}
 
 	// Routing graph manager — initialize tiled routing (UnifiedRouter).
@@ -657,7 +405,7 @@ func main() {
 	// the tiled graph during initial import (graph path preferred over SQL).
 	// It is read per import: tiles may appear or change while the process
 	// runs.
-	importSvc.GraphReader = graphMgr.Reader
+	h.ImportService.GraphReader = graphMgr.Reader
 
 	h.CoverageBaseDir = filepath.Join(filepath.Dir(cfg.RoutingGraphPath), "coverage")
 
@@ -697,26 +445,13 @@ func main() {
 		coverage:       coverageHandle,
 		pngCache:       h.PNGCache,
 		offlineStore:   offlineMapStore,
-		offlineLegacy:  offlineMap.Legacy,
+		offlineLegacy:  h.OfflineMap.Legacy,
 	})
 	h.Geodata = geo.handler
 	h.GeodataReloader = geo.reloader
 	shutdown.Go("geodata-reloader", geo.reloader.Run)
 
 	db.GearWebhook = automation.EnqueueGearWebhook
-	// The importer waits for both sources before evaluating enrichment rules.
-	importSvc.SegmentMatcher = func(ctx context.Context, act *model.Activity) (error, error) {
-		var sub string
-		if act.SubType != nil {
-			sub = *act.SubType
-		}
-		matchErr := handler.MatchActivitySegments(ctx, db, act.ID, act.UserID, act.SportType, sub, act.GearID, act.StartedAt)
-		return matchErr, handler.DetectAndStoreLaps(ctx, db, act.ID, act.UserID)
-	}
-	// Wire PostImportHook: triggers fusion queue recompute after successful imports.
-	importSvc.PostImportHook = func(ctx context.Context, userID string) {
-		h.MaybeTriggerFusionQueueCompute(ctx, userID)
-	}
 
 	mlClient := mlpkg.NewClient(cfg.MLServiceURL)
 	analyticsHandler := analyticshandler.NewHandlerWithML(db, h.AnalyticsInvalidator, mlClient)
@@ -811,7 +546,7 @@ func main() {
 	if profileDir == "" {
 		profileDir = "config/badrouter"
 	}
-	profileStatus = loadBadRouterProfilesForStartup(cfg.DeploymentProfile, cfg.DeploymentProfileSource, profileDir)
+	profileStatus := loadBadRouterProfilesForStartup(cfg.DeploymentProfile, cfg.DeploymentProfileSource, profileDir)
 	h.Config.BadRouterProfilesKnown = true
 	h.Config.BadRouterProfilesConfigured = profileStatus.Configured
 	h.Config.BadRouterProfilesAvailable = profileStatus.Available
@@ -994,7 +729,7 @@ func main() {
 
 	// Phase 0: Stop debounced background-trigger timers so they cannot enqueue new
 	// jobs after shutdown begins.
-	importSvc.Close()
+	h.ImportService.Close()
 	h.StopPendingTimers()
 
 	// Phases 1 and 2: HTTP listener, then the task engine and the
@@ -1039,7 +774,7 @@ func main() {
 	// Release mmap'd DEM grids and the open offline map archives after all
 	// HTTP requests have drained.
 	demSvc.Close()
-	_ = offlineMap.Close()
+	_ = h.OfflineMap.Close()
 
 	slog.Info("server stopped")
 }
@@ -1137,18 +872,6 @@ func startInternalMetricsServer(srv *http.Server, exit func(int)) {
 			exit(1)
 		}
 	}()
-}
-
-func parseDuration(s string, defaultVal time.Duration) time.Duration {
-	if s == "" {
-		return defaultVal
-	}
-	d, err := time.ParseDuration(s)
-	if err != nil {
-		slog.Warn("invalid duration, using default", "value", s, "default", defaultVal, "error", err)
-		return defaultVal
-	}
-	return d
 }
 
 func apiWriteTimeout() time.Duration {
