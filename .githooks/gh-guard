@@ -53,14 +53,17 @@ fi
 # Command table. Derived from `gh --help` and `gh <command> <subcommand>
 # --help` of the client version below; review it when the client changes.
 # ----------------------------------------------------------------------------
-GH_TABLE_VERSION="2.45.0"
+GH_TABLE_VERSION="2.107.0"
 
 # Top-level commands the gate knows. Any other (user-defined aliases,
 # extensions) is refused while the gate applies.
-GH_KNOWN="alias api auth browse cache codespace completion config extension gist gpg-key help issue label org pr project release repo ruleset run search secret ssh-key status variable version workflow"
+GH_KNOWN="agent-task alias api attestation auth browse cache codespace completion config copilot discussion event extension gist gpg-key help issue label licenses org pr preview project release repo ruleset run search secret skill ssh-key status variable version workflow"
 
 # Top-level commands without subcommands, apart from help and version.
-GH_NO_SUB="api browse completion status"
+GH_NO_SUB="api browse completion copilot licenses status"
+
+# Subcommands that are groups: their commands have a third word.
+GH_GROUPS="codespace ports|event subscription|issue artifact|repo autolink|repo deploy-key|repo gitignore|repo license"
 
 # Aliases the client defines for its commands, from the ALIASES sections of
 # its help: "<parent>|<alias>|<command>", parent "-" for a top-level
@@ -99,11 +102,34 @@ variable|remove|delete
 variable|ls|list
 workflow|ls|list
 deploy-key|ls|list
+discussion|ls|list
+artifact|new|create
+artifact|ls|list
+pr|co|checkout
+autolink|new|create
+autolink|ls|list
+gitignore|ls|list
+license|ls|list
+-|skills|skill
+skill|add|install
+skill|ls|list
+skill|show|preview
+-|agent-tasks|agent-task
+-|agent|agent-task
+-|agents|agent-task
+-|at|attestation
+subscription|ls|list
+extension|uninstall|remove
 "
 
 # Read-only commands pass through untouched.
 GH_READ_ONLY="
+agent-task list
+agent-task view
 alias list
+attestation download
+attestation trusted-root
+attestation verify
 auth status
 auth token
 cache list
@@ -111,6 +137,8 @@ codespace list
 codespace view
 config get
 config list
+discussion list
+discussion view
 extension list
 extension search
 gist clone
@@ -121,6 +149,7 @@ issue list
 issue status
 issue view
 label list
+licenses
 org list
 pr checkout
 pr checks
@@ -134,9 +163,13 @@ project list
 project view
 release download
 release list
+release verify
+release verify-asset
 release view
 repo clone
 repo list
+repo read-dir
+repo read-file
 repo view
 ruleset check
 ruleset list
@@ -151,8 +184,12 @@ search issues
 search prs
 search repos
 secret list
+skill list
+skill preview
+skill search
 ssh-key list
 status
+variable get
 variable list
 workflow list
 workflow view
@@ -161,6 +198,7 @@ workflow view
 # Known but unsupported commands. Keep their names so the help walk
 # detects new commands and aliases, without parsing their options.
 GH_REFUSED="
+agent-task create
 alias delete
 alias import
 alias set
@@ -187,6 +225,16 @@ codespace stop
 completion
 config clear-cache
 config set
+copilot
+discussion comment
+discussion create
+discussion edit
+event listen
+event subscription
+event subscription create
+event subscription delete
+event subscription list
+event subscription view
 extension browse
 extension create
 extension exec
@@ -199,6 +247,13 @@ gist edit
 gist rename
 gpg-key add
 gpg-key delete
+issue artifact
+issue artifact create
+issue artifact delete
+issue artifact download
+issue artifact edit
+issue artifact list
+issue artifact view
 issue close
 issue delete
 issue develop
@@ -215,8 +270,10 @@ label delete
 label edit
 pr lock
 pr reopen
+pr revert
 pr review
 pr unlock
+preview prompter
 project close
 project copy
 project create
@@ -237,6 +294,11 @@ release delete-asset
 release edit
 release upload
 repo archive
+repo autolink
+repo autolink create
+repo autolink delete
+repo autolink list
+repo autolink view
 repo create
 repo delete
 repo deploy-key
@@ -245,6 +307,12 @@ repo deploy-key delete
 repo deploy-key list
 repo edit
 repo fork
+repo gitignore
+repo gitignore list
+repo gitignore view
+repo license
+repo license list
+repo license view
 repo rename
 repo set-default
 repo sync
@@ -253,6 +321,9 @@ run cancel
 run delete
 secret delete
 secret set
+skill install
+skill publish
+skill update
 ssh-key add
 ssh-key delete
 variable delete
@@ -266,17 +337,17 @@ workflow run
 # (no short form: "-"), with =v for a value and =f for a file.
 # --help is recognised on every command.
 declare -A GH_FLAGS=(
-    [api]="-:cache=v F:field=v H:header=v -:hostname=v i:include q:jq=v X:method=v -:paginate p:preview=v f:raw-field=v -:silent t:template=v -:verbose"
-    [pr create]="R:repo=v a:assignee=v B:base=v b:body=v F:body-file=f d:draft f:fill -:fill-first -:fill-verbose H:head=v l:label=v m:milestone=v -:no-maintainer-edit p:project=v -:recover=v r:reviewer=v T:template=v t:title=v w:web"
-    [pr edit]="R:repo=v -:add-assignee=v -:add-label=v -:add-project=v -:add-reviewer=v B:base=v b:body=v F:body-file=f m:milestone=v -:remove-assignee=v -:remove-label=v -:remove-project=v -:remove-reviewer=v t:title=v"
+    [api]="-:cache=v F:field=v H:header=v -:hostname=v i:include q:jq=v X:method=v -:paginate p:preview=v f:raw-field=v -:silent t:template=v -:verbose -:allow-escape-sequences -:slurp"
+    [pr create]="R:repo=v a:assignee=v B:base=v b:body=v F:body-file=f d:draft f:fill -:fill-first -:fill-verbose H:head=v l:label=v m:milestone=v -:no-maintainer-edit p:project=v -:recover=v r:reviewer=v T:template=v t:title=v w:web -:attach=v -:dry-run e:editor"
+    [pr edit]="R:repo=v -:add-assignee=v -:add-label=v -:add-project=v -:add-reviewer=v B:base=v b:body=v F:body-file=f m:milestone=v -:remove-assignee=v -:remove-label=v -:remove-project=v -:remove-reviewer=v t:title=v -:attach=v -:remove-milestone"
     [pr merge]="R:repo=v -:admin A:author-email=v -:auto b:body=v F:body-file=f d:delete-branch -:disable-auto -:match-head-commit=v m:merge r:rebase s:squash t:subject=v"
-    [pr comment]="R:repo=v b:body=v F:body-file=f -:edit-last e:editor w:web"
+    [pr comment]="R:repo=v b:body=v F:body-file=f -:edit-last e:editor w:web -:attach=v -:create-if-none -:delete-last -:yes"
     [pr ready]="-:undo R:repo=v"
     [pr close]="c:comment=v d:delete-branch R:repo=v"
-    [pr update-branch]="R:repo=v"
-    [issue create]="R:repo=v a:assignee=v b:body=v F:body-file=f l:label=v m:milestone=v p:project=v -:recover=v T:template=v t:title=v w:web"
-    [issue comment]="R:repo=v b:body=v F:body-file=f -:edit-last e:editor w:web"
-    [release create]="R:repo=v -:discussion-category=v d:draft -:generate-notes -:latest n:notes=v F:notes-file=f -:notes-from-tag -:notes-start-tag=v p:prerelease -:target=v t:title=v -:verify-tag"
+    [pr update-branch]="R:repo=v -:rebase"
+    [issue create]="R:repo=v a:assignee=v b:body=v F:body-file=f l:label=v m:milestone=v p:project=v -:recover=v T:template=v t:title=v w:web -:attach=v -:blocked-by=v -:blocking=v -:parent=v -:type=v e:editor"
+    [issue comment]="R:repo=v b:body=v F:body-file=f -:edit-last e:editor w:web -:attach=v -:create-if-none -:delete-last -:yes"
+    [release create]="R:repo=v -:discussion-category=v d:draft -:generate-notes -:latest n:notes=v F:notes-file=f -:notes-from-tag -:notes-start-tag=v p:prerelease -:target=v t:title=v -:verify-tag -:fail-on-no-commits"
     [run rerun]="d:debug -:failed j:job=v R:repo=v"
 )
 
@@ -377,12 +448,15 @@ case " $GH_KNOWN " in *" $TOP "*) KNOWN=1 ;; esac
 case "$TOP" in ''|*[[:space:]]*) KNOWN=0 ;; esac
 # Resolve the complete command before reporting its class. No group
 # has a supported write, even if options precede its leaf.
-case "$CMD" in
-    "codespace ports"|"repo deploy-key")
-        case "${ARGS[SUBI]-}" in
-            ""|-*) ;;
-            *) canon_word "${CMD#* }" "${ARGS[SUBI]}"; CMD="$CMD $CANON" ;;
-        esac ;;
+LEAF=0          # 1 when the third word of a group was read
+case "|$GH_GROUPS|" in
+    *"|$CMD|"*)
+        if [ -n "$SUB" ]; then
+            case "${ARGS[SUBI]-}" in
+                ""|-*) ;;
+                *) canon_word "$SUB" "${ARGS[SUBI]}"; CMD="$CMD $CANON"; LEAF=1 ;;
+            esac
+        fi ;;
 esac
 CLASS=unknown
 if [ "$KNOWN" = 1 ]; then
@@ -416,10 +490,7 @@ is_help_call() {
     [ "${ARGS[NARGS - 1]}" = "--help" ] || return 1
     [ "$NARGS" -eq 2 ] && return 0
     [ "$SUBI" -eq 2 ] && [ -n "$SUB" ] && [ "$CLASS" != unknown ] || return 1
-    case "$CMD" in
-        "repo deploy-key "*|"codespace ports "*) [ "$NARGS" -eq 4 ] ;;
-        *) [ "$NARGS" -eq 3 ] ;;
-    esac
+    [ "$NARGS" -eq $((3 + LEAF)) ]
 }
 is_help_call && run_real
 
@@ -768,12 +839,13 @@ refuse() {
 }
 
 ARG_TEXT="put the text into --body/--body-file (or the command's text options) so it can be checked"
-# refuse_channel web|editor|recover: options that move the text out of reach.
+# refuse_channel web|editor|recover|attach: options that move the text out of reach.
 refuse_channel() {
     case "$1" in
         web) refuse "--web hands the text to the browser, where the gate cannot read it" "$ARG_TEXT" ;;
         editor) refuse "--editor writes the text in an editor, where the gate cannot read it" "$ARG_TEXT" ;;
         recover) refuse "--recover sends text saved by an earlier run, which the gate cannot read" "$ARG_TEXT" ;;
+        attach) refuse "--attach uploads an image or video file, which the gate cannot read" "leave the file out; attach it by hand" ;;
     esac
 }
 
@@ -803,6 +875,7 @@ for ((k = 0; k < NARGS; k++)); do
         --web|--web=*) refuse_channel web ;;
         --editor|--editor=*) refuse_channel editor ;;
         --recover|--recover=*) refuse_channel recover ;;
+        --attach|--attach=*) refuse_channel attach ;;
     esac
 done
 
@@ -838,6 +911,7 @@ fi
 has_switch web && refuse_channel web
 has_switch editor && refuse_channel editor
 has_opt recover && refuse_channel recover
+has_opt attach && refuse_channel attach
 case "$CMD" in
     "pr edit")
         n_edit=0
@@ -855,6 +929,8 @@ case "$CMD" in
         { has_opt title && has_opt body body-file; } \
             || refuse "without --title and --body the client prompts or opens an editor for the text" "pass --title and --body (or --body-file)" ;;
     "pr comment"|"issue comment")
+        has_switch delete-last \
+            && refuse "--delete-last deletes a comment, which the gate does not support" "delete the comment by hand"
         has_opt body body-file \
             || refuse "without --body the client prompts or opens an editor for the comment" "pass --body or --body-file" ;;
     "pr merge")

@@ -235,7 +235,7 @@ gate_write issue comment 1 --repo="https://example.invalid/$GH_SLUG" -b plain
 gate_read pr -R 'zz-owner/%7Az-gated' view 1
 
 gate_write pr ready 1
-# Only the stand-in exercises this form. The installed 2.45.0 rejects the command itself.
+# Only the stand-in exercises this form. Older clients such as 2.45.0 lack the command.
 gate_write pr update-branch 1 -R "$GH_SLUG"
 gate_write run rerun 1 --failed
 gate_write pr close 1 -dcplain
