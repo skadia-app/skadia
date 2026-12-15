@@ -13,7 +13,12 @@ import (
 func TestEngine_ReaperWaitsForOwnHeartbeatToSettle(t *testing.T) {
 	env := newEngineTestEnv(t)
 	settle := 1500 * time.Millisecond
-	r := env.engine("r", func(c *Config) { c.Timing.ReapSettle = settle })
+	// This test drives every heartbeat and reaper pass synchronously.
+	now := time.Now()
+	r := env.engine("r", func(c *Config) {
+		c.Now = func() time.Time { return now }
+		c.Timing.ReapSettle = settle
+	})
 	peer := env.engine("peer")
 	ctx := context.Background()
 	jobID := env.insertStampedJob(peer.WorkerID(), env.key("peerjob"), false)
@@ -25,7 +30,7 @@ func TestEngine_ReaperWaitsForOwnHeartbeatToSettle(t *testing.T) {
 	if st, _, _ := env.jobStatus(jobID); st != "running" {
 		t.Fatalf("row reaped right after the registration: %s", st)
 	}
-	time.Sleep(settle)
+	now = now.Add(settle)
 	r.hbFault.Store(true)
 	r.heartbeatOnce(ctx)
 	r.ReapOnce(ctx)
@@ -38,7 +43,12 @@ func TestEngine_ReaperWaitsForOwnHeartbeatToSettle(t *testing.T) {
 	if st, _, _ := env.jobStatus(jobID); st != "running" {
 		t.Fatalf("row reaped right after the own heartbeat recovered: %s", st)
 	}
-	time.Sleep(settle)
+	now = now.Add(settle - time.Nanosecond)
+	r.ReapOnce(ctx)
+	if st, _, _ := env.jobStatus(jobID); st != "running" {
+		t.Fatalf("row reaped just before the heartbeat settled: %s", st)
+	}
+	now = now.Add(time.Nanosecond)
 	r.heartbeatOnce(ctx)
 	r.ReapOnce(ctx)
 	if st, e, _ := env.jobStatus(jobID); st != "failed" || e == nil || *e != CodeInterrupted {
@@ -58,16 +68,16 @@ func TestEngine_ReaperLoopWakesWhenHeartbeatSettled(t *testing.T) {
 		c.RunsTasks = false
 		c.Timing.ReapSettle = settle
 	})
-	start := time.Now()
+	// Registration records the local send time before the database round trip.
+	start := time.Unix(0, r.hbSince.Load())
 	if err := r.Start(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	time.Sleep(settle / 2)
-	if st, _, _ := env.jobStatus(jobID); st != "running" {
-		t.Fatalf("row reaped before the heartbeat settled: %s", st)
-	}
 	waitFor(t, "row reaped once the heartbeat settled", func() bool {
 		st, _, _ := env.jobStatus(jobID)
+		if st != "running" && st != "failed" {
+			t.Fatalf("unexpected orphan status: %s", st)
+		}
 		return st == "failed"
 	})
 	if took := time.Since(start); took < settle {
