@@ -27,7 +27,6 @@ import type {
   Gear,
   GearComponent,
   GearStatus,
-  ChainRotationMember,
   BikeSetup,
   GearCostSummary,
   GearDefaultSportPredicate,
@@ -52,6 +51,11 @@ import {
 import GearDetailHeader from '@/components/gear/detail/GearDetailHeader'
 import { GearImagesSection } from '@/components/gear/detail/GearImages'
 import ComponentsList from '@/components/gear/detail/ComponentsList'
+import {
+  CHAIN_ROTATION_METRICS,
+  type ChainRotationMetricKey,
+  RotationMembers,
+} from '@/components/gear/detail/ChainRotationSection'
 
 // Valid tab values for URL-param sync.
 type GearDetailTab = 'stammdaten' | 'geometry' | 'sports' | 'components' | 'setups' | 'wear'
@@ -355,44 +359,11 @@ function StatCard({ label, value }: { label: string; value: string | null }) {
 
 // ── Chain Rotation ──────────────────────────────────────────────────────────────
 
-// ── Chain-rotation metric helpers ──────────────────────────────────────────────
-
-type ChainRotationMetricKey =
-  | 'distance_m'
-  | 'moving_time_s'
-  | 'elapsed_time_s'
-  | 'elevation_gain_m'
-  | 'elevation_loss_m'
-
-const CHAIN_ROTATION_METRICS: ChainRotationMetricKey[] = [
-  'distance_m',
-  'moving_time_s',
-  'elapsed_time_s',
-  'elevation_gain_m',
-  'elevation_loss_m',
-]
-
 /** Convert a user-facing display value to base units (metres / seconds). */
 function chainMetricInputToBase(metric: ChainRotationMetricKey, value: string, units: UnitSystem): number {
   const parsed = parseFloat(value)
   if (!Number.isFinite(parsed) || parsed <= 0) return metric === 'distance_m' ? 500000 : 0
   return gearMetricInputToBase(metric, value, units)
-}
-
-/** Return the member's accumulated value for the given metric. */
-function chainRotationMemberValue(member: ChainRotationMember, metric: ChainRotationMetricKey): number {
-  switch (metric) {
-    case 'distance_m':
-      return member.total_distance_m ?? 0
-    case 'moving_time_s':
-      return member.total_moving_time_s ?? 0
-    case 'elapsed_time_s':
-      return member.total_time_s ?? 0
-    case 'elevation_gain_m':
-      return member.total_elevation_gain_m ?? 0
-    case 'elevation_loss_m':
-      return member.total_elevation_loss_m ?? 0
-  }
 }
 
 function ChainRotationSection({ gearId, components }: { gearId: string; components: GearComponent[] }) {
@@ -622,12 +593,6 @@ function ChainRotationSection({ gearId, components }: { gearId: string; componen
           {(() => {
             const metric = (rotation.swap_interval_metric_key || 'distance_m') as ChainRotationMetricKey
             const intervalValue = rotation.swap_interval_value ?? (rotation.swap_interval_km ?? 500) * 1000
-            // Sort members by their value for the selected sort metric (descending)
-            const sortedMembers = rotation.members
-              ? [...rotation.members].sort(
-                  (a, b) => chainRotationMemberValue(b, sortMetric) - chainRotationMemberValue(a, sortMetric),
-                )
-              : []
             return (
               <>
                 {/* Header row: name, swap-interval display, edit button */}
@@ -739,61 +704,13 @@ function ChainRotationSection({ gearId, components }: { gearId: string; componen
                   </div>
                 )}
 
-                {rotation.members && rotation.members.length > 0 && (
-                  <div className="space-y-1.5">
-                    <div className="flex items-center justify-between mb-1">
-                      <span className="text-xs text-neutral-400">{t('gearPages.chainRotation.sorting')}</span>
-                      <select
-                        value={sortMetric}
-                        onChange={e => setSortMetric(e.target.value as ChainRotationMetricKey)}
-                        className="text-xs rounded border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 px-1.5 py-0.5 text-neutral-700 dark:text-neutral-300"
-                      >
-                        {CHAIN_ROTATION_METRICS.map(m => (
-                          <option key={m} value={m}>
-                            {USAGE_METRIC_LABELS[m]}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                    {sortedMembers.map(m => {
-                      const currentValue = chainRotationMemberValue(m, metric)
-                      const progress = intervalValue > 0 ? Math.min((currentValue / intervalValue) * 100, 100) : 0
-                      const isDue = progress >= 100
-
-                      return (
-                        <div key={m.id} className="flex items-center gap-3">
-                          <div
-                            className={`w-2 h-2 rounded-full flex-shrink-0 ${m.is_active ? 'bg-emerald-500' : 'bg-neutral-300 dark:bg-neutral-600'}`}
-                          />
-                          <div className="flex-1 min-w-0">
-                            <div className="flex items-center justify-between text-xs">
-                              <span
-                                className={`font-medium ${m.is_active ? 'text-neutral-900 dark:text-neutral-100' : 'text-neutral-500 dark:text-neutral-400'}`}
-                              >
-                                {m.component_name}
-                                {m.is_active && (
-                                  <span className="ml-1 text-emerald-600 dark:text-emerald-400">
-                                    ({t('gearPages.chainRotation.installed')})
-                                  </span>
-                                )}
-                              </span>
-                              <span className={isDue ? 'text-rose-500 font-medium' : 'text-neutral-500'}>
-                                {formatGearUsageMetricValue(metric, currentValue, unitFormatters)} /{' '}
-                                {formatGearUsageMetricValue(metric, intervalValue, unitFormatters)}
-                              </span>
-                            </div>
-                            <div className="w-full h-1 rounded-full bg-neutral-200 dark:bg-neutral-700 mt-0.5">
-                              <div
-                                className={`h-full rounded-full transition-all ${isDue ? 'bg-rose-500' : 'bg-accent-400'}`}
-                                style={{ width: `${progress}%` }}
-                              />
-                            </div>
-                          </div>
-                        </div>
-                      )
-                    })}
-                  </div>
-                )}
+                <RotationMembers
+                  members={rotation.members}
+                  metric={metric}
+                  intervalValue={intervalValue}
+                  sortMetric={sortMetric}
+                  setSortMetric={setSortMetric}
+                />
               </>
             )
           })()}
