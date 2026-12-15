@@ -1,4 +1,4 @@
-import { useState, useCallback, useEffect } from 'react'
+import { useState, useEffect } from 'react'
 import { toLocalISO } from '@/lib/dateUtils'
 import { useParams, Link, useSearchParams } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
@@ -41,11 +41,6 @@ import {
   activateBikeSetup,
   type BikeSetupCreatePayload,
   type BikeSetupUpdatePayload,
-  fetchGearDocuments,
-  uploadGearDocument,
-  deleteGearDocument,
-  uploadComponentDocument,
-  listComponentDocuments,
   getGearCosts,
 } from '@/api/gear'
 import type {
@@ -70,7 +65,6 @@ import {
 } from '@/lib/gearUsageMetrics'
 import { displayServiceIntervalName } from '@/lib/i18nDisplay'
 import { supportedLanguageFrom } from '@/i18n/localizedString'
-import { useModal } from '@/lib/modal'
 import GearForm from '@/components/GearForm'
 import GearDocumentSection from '@/components/GearDocumentSection'
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs'
@@ -91,7 +85,7 @@ import {
 } from '@/lib/units'
 import GearDetailHeader from '@/components/gear/detail/GearDetailHeader'
 import { formatDateShort } from '@/components/gear/detail/formatDate'
-import { AuthenticatedGearImage, ImageLightbox } from '@/components/gear/detail/GearImages'
+import { GearImagesSection, ComponentImagesSection } from '@/components/gear/detail/GearImages'
 
 // Valid tab values for URL-param sync.
 type GearDetailTab = 'stammdaten' | 'geometry' | 'sports' | 'components' | 'setups' | 'wear'
@@ -2677,292 +2671,5 @@ function BikeSetupForm({
         </button>
       </div>
     </form>
-  )
-}
-
-// ── Component Images ─────────────────────────────────────────────────────────────
-
-function ComponentImagesSection({ componentId }: { componentId: string }) {
-  const { t } = useTranslation()
-  const queryClient = useQueryClient()
-  const { openModal } = useModal()
-  const [uploading, setUploading] = useState(false)
-  const [lightboxIdx, setLightboxIdx] = useState<number | null>(null)
-
-  const { data: documents = [] } = useQuery({
-    queryKey: ['component-documents', componentId],
-    queryFn: () => listComponentDocuments(componentId),
-    enabled: !!componentId,
-  })
-
-  const images = documents.filter(d => d.content_type.startsWith('image/'))
-
-  const uploadMutation = useMutation({
-    mutationFn: (file: File) => uploadComponentDocument(componentId, file),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['component-documents', componentId] })
-      setUploading(false)
-    },
-    onError: () => setUploading(false),
-  })
-
-  const deleteMutation = useMutation({
-    mutationFn: (docId: string) => deleteGearDocument(docId),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['component-documents', componentId] }),
-  })
-
-  if (images.length === 0 && !uploading) {
-    return (
-      <label className="text-xs text-neutral-400 hover:text-accent-DEFAULT cursor-pointer transition-colors">
-        {t('gearPages.images.addPhotoShort')}
-        <input
-          type="file"
-          accept="image/*"
-          className="hidden"
-          onChange={e => {
-            const file = e.target.files?.[0]
-            if (!file) return
-            setUploading(true)
-            uploadMutation.mutate(file)
-          }}
-        />
-      </label>
-    )
-  }
-
-  return (
-    <div className="mt-2">
-      <div className="flex items-center gap-2 flex-wrap">
-        {images.map((doc, idx) => (
-          <div
-            key={doc.id}
-            className="relative group w-16 h-16 rounded-lg overflow-hidden border border-neutral-200 dark:border-neutral-700 cursor-pointer"
-            onClick={() => setLightboxIdx(idx)}
-          >
-            <AuthenticatedGearImage
-              docId={doc.id}
-              className="w-full h-full object-cover transition-transform group-hover:scale-105"
-              alt={doc.title ?? doc.original_filename}
-            />
-            {/* Zoom-Indikator */}
-            <div className="absolute inset-0 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity bg-black/30">
-              <svg className="w-5 h-5 text-white" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-                <path
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  d="M21 21l-4.35-4.35M11 19a8 8 0 100-16 8 8 0 000 16z"
-                />
-                <path strokeLinecap="round" strokeLinejoin="round" d="M11 8v6M8 11h6" />
-              </svg>
-            </div>
-            <button
-              onClick={e => {
-                e.stopPropagation()
-                openModal({
-                  title: t('gearPages.images.deleteTitle'),
-                  message: t('gearPages.images.deleteMessage'),
-                  buttons: [
-                    { label: t('gearPages.actions.cancel'), variant: 'default', onClick: () => {} },
-                    {
-                      label: t('gearPages.actions.delete'),
-                      variant: 'destructive',
-                      onClick: () => deleteMutation.mutate(doc.id),
-                    },
-                  ],
-                })
-              }}
-              className="absolute top-0.5 right-0.5 w-5 h-5 rounded-full bg-black/60 text-white text-xs flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity cursor-pointer"
-            >
-              ×
-            </button>
-          </div>
-        ))}
-        <label className="w-16 h-16 rounded-lg border-2 border-dashed border-neutral-200 dark:border-neutral-700 flex items-center justify-center cursor-pointer hover:border-accent-400 transition-colors text-neutral-400 hover:text-accent-DEFAULT">
-          {uploading ? (
-            <svg className="animate-spin h-4 w-4" viewBox="0 0 24 24">
-              <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" fill="none" />
-              <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
-            </svg>
-          ) : (
-            <span className="text-lg">+</span>
-          )}
-          <input
-            type="file"
-            accept="image/*"
-            className="hidden"
-            onChange={e => {
-              const file = e.target.files?.[0]
-              if (!file) return
-              setUploading(true)
-              uploadMutation.mutate(file)
-            }}
-            disabled={uploading}
-          />
-        </label>
-      </div>
-
-      {lightboxIdx !== null && images.length > 0 && (
-        <ImageLightbox
-          images={images}
-          currentIndex={lightboxIdx}
-          onClose={() => setLightboxIdx(null)}
-          onChange={setLightboxIdx}
-        />
-      )}
-    </div>
-  )
-}
-
-// ── Gear Images ─────────────────────────────────────────────────────────────────
-
-function GearImagesSection({ gearId }: { gearId: string }) {
-  const { t } = useTranslation()
-  const queryClient = useQueryClient()
-  const { openModal } = useModal()
-  const [lightboxIdx, setLightboxIdx] = useState<number | null>(null)
-  const [uploading, setUploading] = useState(false)
-  const [dragOver, setDragOver] = useState(false)
-
-  const { data: documents = [] } = useQuery({
-    queryKey: ['gear-documents', gearId],
-    queryFn: () => fetchGearDocuments(gearId),
-    enabled: !!gearId,
-  })
-
-  const images = documents.filter(d => d.content_type.startsWith('image/'))
-
-  const uploadMutation = useMutation({
-    mutationFn: (file: File) => uploadGearDocument(gearId, file),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['gear-documents', gearId] })
-      setUploading(false)
-    },
-    onError: () => setUploading(false),
-  })
-
-  const deleteMutation = useMutation({
-    mutationFn: (docId: string) => deleteGearDocument(docId),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['gear-documents', gearId] }),
-  })
-
-  const handleFiles = useCallback(
-    (files: FileList | null) => {
-      if (!files || files.length === 0) return
-      setUploading(true)
-      uploadMutation.mutate(files[0])
-    },
-    [uploadMutation],
-  )
-
-  const handleDrop = useCallback(
-    (e: React.DragEvent) => {
-      e.preventDefault()
-      setDragOver(false)
-      handleFiles(e.dataTransfer.files)
-    },
-    [handleFiles],
-  )
-
-  const handleDelete = useCallback(
-    (docId: string, e: React.MouseEvent) => {
-      e.stopPropagation()
-      openModal({
-        title: t('gearPages.images.deleteTitle'),
-        message: t('gearPages.images.deleteMessage'),
-        buttons: [
-          { label: t('gearPages.actions.cancel'), variant: 'default', onClick: () => {} },
-          { label: t('gearPages.actions.delete'), variant: 'destructive', onClick: () => deleteMutation.mutate(docId) },
-        ],
-      })
-    },
-    [deleteMutation, openModal],
-  )
-
-  return (
-    <div>
-      <div className="flex items-center justify-between mb-3">
-        <h2 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">{t('gearPages.images.title')}</h2>
-        <label className="px-3 py-1.5 rounded-lg text-sm font-medium text-accent-600 dark:text-orange-400 hover:bg-orange-50 dark:hover:bg-orange-900/20 transition-colors cursor-pointer">
-          {t('gearPages.images.addPhoto')}
-          <input
-            type="file"
-            accept="image/*"
-            className="hidden"
-            onChange={e => handleFiles(e.target.files)}
-            disabled={uploading}
-          />
-        </label>
-      </div>
-
-      {/* Drop zone + gallery */}
-      <div
-        onDragOver={e => {
-          e.preventDefault()
-          setDragOver(true)
-        }}
-        onDragLeave={() => setDragOver(false)}
-        onDrop={handleDrop}
-        className={`rounded-xl border-2 border-dashed transition-colors p-3 ${
-          dragOver
-            ? 'border-accent-400 bg-orange-50 dark:bg-orange-900/10'
-            : 'border-neutral-200 dark:border-neutral-800'
-        }`}
-      >
-        {uploading && (
-          <div className="flex items-center justify-center py-4 text-sm text-neutral-400">
-            <svg className="animate-spin h-5 w-5 mr-2 text-accent-DEFAULT" viewBox="0 0 24 24">
-              <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" fill="none" />
-              <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
-            </svg>
-            {t('gearPages.images.uploading')}
-          </div>
-        )}
-
-        {images.length > 0 ? (
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
-            {images.map((doc, idx) => (
-              <div
-                key={doc.id}
-                className="relative group aspect-square rounded-lg overflow-hidden cursor-pointer"
-                onClick={() => setLightboxIdx(idx)}
-              >
-                <AuthenticatedGearImage
-                  docId={doc.id}
-                  className="w-full h-full object-cover"
-                  alt={doc.title ?? doc.original_filename}
-                />
-                <button
-                  onClick={e => handleDelete(doc.id, e)}
-                  className="absolute top-1 right-1 w-6 h-6 rounded-full bg-black/60 text-white text-xs flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity cursor-pointer"
-                >
-                  X
-                </button>
-              </div>
-            ))}
-          </div>
-        ) : !uploading ? (
-          <div className="text-center py-8 text-sm text-neutral-400">{t('gearPages.images.empty')}</div>
-        ) : null}
-      </div>
-
-      {uploadMutation.isError && (
-        <p className="text-sm text-rose-500 mt-2">
-          {t('gearPages.images.uploadFailed', {
-            message:
-              uploadMutation.error instanceof Error ? uploadMutation.error.message : t('gearPages.common.unknown'),
-          })}
-        </p>
-      )}
-
-      {/* Lightbox */}
-      {lightboxIdx !== null && images.length > 0 && (
-        <ImageLightbox
-          images={images}
-          currentIndex={lightboxIdx}
-          onClose={() => setLightboxIdx(null)}
-          onChange={setLightboxIdx}
-        />
-      )}
-    </div>
   )
 }

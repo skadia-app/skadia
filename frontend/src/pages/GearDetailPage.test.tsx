@@ -19,6 +19,9 @@ import {
   updateChainRotation,
   listBikeSetups,
   updateGearStatus,
+  uploadGearDocument,
+  uploadComponentDocument,
+  listComponentDocuments,
   fetchGearDocuments,
   downloadGearDocumentBlob,
   createBikeSetup,
@@ -184,6 +187,24 @@ describe('GearDetailPage tabs', () => {
     expect(await screen.findByText('Gelagert')).toBeInTheDocument()
     expect(updateGearStatus).toHaveBeenCalledWith('g1', 'stored')
     expect(client.getQueryData(['gear-detail', 'g1'])).toEqual(stored)
+  })
+
+  it('uploads photos and refreshes the correct gallery for gear and components', async () => {
+    const user = userEvent.setup()
+    const file = new File(['photo'], 'photo.jpg', { type: 'image/jpeg' })
+    renderPage()
+
+    await user.upload(await screen.findByLabelText('+ Foto hinzufügen'), file)
+    await waitFor(() => expect(fetchGearDocuments).toHaveBeenCalledTimes(2))
+    expect(uploadGearDocument).toHaveBeenCalledWith('g1', file)
+    expect(uploadComponentDocument).not.toHaveBeenCalled()
+
+    await user.click(screen.getByRole('tab', { name: 'Komponenten' }))
+    await user.click(await screen.findByRole('button', { name: /Testkette/ }))
+    await user.upload(await screen.findByLabelText('+ Foto'), file)
+    await waitFor(() => expect(listComponentDocuments).toHaveBeenCalledTimes(2))
+    expect(uploadComponentDocument).toHaveBeenCalledWith('c1', file)
+    expect(uploadGearDocument).toHaveBeenCalledTimes(1)
   })
 
   it('releases image URLs when a download finishes after leaving the page', async () => {
