@@ -1246,7 +1246,16 @@ func (h *Handler) GetMaintenanceAlerts(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	alerts, err := h.DB.GetMaintenanceAlerts(r.Context(), userID)
+	scope := strings.TrimSpace(r.URL.Query().Get("scope"))
+	if scope != "" {
+		if verr := gearpkg.ValidateScope(scope); verr != nil {
+			httputil.WriteMachineError(w, http.StatusBadRequest, verr.Code, verr.Message,
+				map[string]any{"field": "scope", "reason": verr.Message})
+			return
+		}
+	}
+
+	alerts, err := h.DB.GetMaintenanceAlerts(r.Context(), userID, scope)
 	if err != nil {
 		slog.Error("get maintenance alerts failed", "error", err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to get maintenance alerts", r.URL.Path)
