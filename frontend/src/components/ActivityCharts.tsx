@@ -1,6 +1,7 @@
+export type { SplitMarker } from './activity/charts/timeline'
+import * as echarts from 'echarts/core'
 import { useRef, useEffect, useMemo, useCallback, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import * as echarts from 'echarts/core'
 import { useQuery } from '@tanstack/react-query'
 import { useECharts } from '@/hooks/useECharts'
 import { LineChart, ScatterChart, GaugeChart } from 'echarts/charts'
@@ -37,15 +38,31 @@ import {
   VisualMapComponent,
 } from 'echarts/components'
 import { CanvasRenderer } from 'echarts/renderers'
-import type { StreamPoint, ActivityEvent, DeveloperFieldInfo } from '@/api/types'
+import { type StreamPoint, type ActivityEvent, type DeveloperFieldInfo } from '@/api/types'
 import { fetchDeveloperFields } from '@/api/activities'
 import { CHART_TAB } from '@/components/activity/ChartTabs'
 import { DiveDecoPanel } from '@/components/activity/DiveDecoPanel'
 import { GlucoseChartPanel } from '@/components/activity/GlucoseChartPanel'
 import { findClosestIdx } from '@/lib/utils'
-import { re3GradeAdjustedSpeed } from '@/lib/re3'
 import { isSupportedLanguage, type SupportedLanguage, FALLBACK_LANGUAGE } from '@/i18n/languages'
 import { escapeHtml } from '@/lib/html'
+import {
+  type ChartData,
+  buildChartData,
+  convertFiniteValues,
+  hasValidData,
+  finiteMinMax,
+  calcAltitudeYRange,
+} from './activity/charts/chartData'
+import {
+  type XMode,
+  type SplitMarker,
+  type SunMarkLine,
+  type GearPoint,
+  computeSunMarkLines,
+  computeGearData,
+  buildSplitMarkLines,
+} from './activity/charts/timeline'
 
 echarts.use([
   LineChart,
@@ -75,8 +92,6 @@ const SUNSET_SVG =
   "image://data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32' width='32' height='32'%3E%3Cline x1='16' y1='28' x2='16' y2='23' stroke='%23e67e22' stroke-width='2' stroke-linecap='round'/%3E%3Cline x1='6' y1='20' x2='9.5' y2='18' stroke='%23e67e22' stroke-width='2' stroke-linecap='round'/%3E%3Cline x1='26' y1='20' x2='22.5' y2='18' stroke='%23e67e22' stroke-width='2' stroke-linecap='round'/%3E%3Cpath d='M8 10 A8 8 0 0 0 24 10' fill='%23e67e22'/%3E%3Cline x1='4' y1='10' x2='28' y2='10' stroke='%23e67e22' stroke-width='2' stroke-linecap='round'/%3E%3C/svg%3E"
 
 // ── Types ─────────────────────────────────────────────────────────────────────
-
-type XMode = 'distance' | 'time'
 
 type ChartKey =
   | 'altitude'
@@ -160,257 +175,6 @@ function getTabCharts(tab: string, sportType: string): ChartKey[] | null {
   }
 }
 
-interface ChartData {
-  distanceKm: number[]
-  elapsedMin: number[]
-  altitude: number[]
-  grade: number[]
-  heartRate: number[]
-  power: number[]
-  cadence: number[]
-  speed: number[]
-  speedMs: number[]
-  temperature: number[]
-  coreTemperature: number[]
-  groundContactTime: number[]
-  verticalOscillation: number[]
-  stepLength: number[]
-  torqueEffL: number[]
-  torqueEffR: number[]
-  pedalSmL: number[]
-  pedalSmR: number[]
-  motorPower: number[]
-  batteryLevel: number[]
-  travelRange: number[]
-  depth: number[]
-  cycleLength: number[]
-  grit: number[]
-  flow: number[]
-  potentialStamina: number[]
-  staminaCurrent: number[]
-  pressure: number[]
-  paceMinKm: number[]
-  garminGapMinKm: number[]
-  re3Gap: number[]
-  strydNgpMinKm: number[]
-  corosEffortPaceMinKm: number[]
-  strydPower: number[]
-  ndlMin: number[]
-  cnsPct: number[]
-  n2Pct: number[]
-  decoStopM: number[]
-  po2: number[]
-  runningSmoothness: number[]
-  maxDist: number
-  maxElapsed: number
-}
-
-// ── Data processing ────────────────────────────────────────────────────────────
-
-/** Convert m/s to min/km. Returns NaN for speeds ≤ 0.3 m/s (stationary noise). */
-function msToMinPerKm(ms: number | null | undefined): number {
-  return ms != null && ms > 0.3 ? 1000 / ms / 60 : NaN
-}
-
-function buildChartData(streams: StreamPoint[]): ChartData {
-  const distanceKm: number[] = []
-  const elapsedMin: number[] = []
-  const altitude: number[] = []
-  const grade: number[] = []
-  const heartRate: number[] = []
-  const power: number[] = []
-  const cadence: number[] = []
-  const speed: number[] = []
-  const speedMs: number[] = []
-  const temperature: number[] = []
-  const coreTemperature: number[] = []
-  const groundContactTime: number[] = []
-  const verticalOscillation: number[] = []
-  const stepLength: number[] = []
-  const torqueEffL: number[] = []
-  const torqueEffR: number[] = []
-  const pedalSmL: number[] = []
-  const pedalSmR: number[] = []
-  const motorPower: number[] = []
-  const batteryLevel: number[] = []
-  const travelRange: number[] = []
-  const depth: number[] = []
-  const cycleLength: number[] = []
-  const grit: number[] = []
-  const flow: number[] = []
-  const potentialStamina: number[] = []
-  const staminaCurrent: number[] = []
-  const pressure: number[] = []
-  const paceMinKm: number[] = []
-  const garminGapMinKm: number[] = []
-  const re3Gap: number[] = []
-  const strydNgpMinKm: number[] = []
-  const corosEffortPaceMinKm: number[] = []
-  const strydPower: number[] = []
-  const ndlMin: number[] = []
-  const cnsPct: number[] = []
-  const n2Pct: number[] = []
-  const decoStopM: number[] = []
-  const po2: number[] = []
-  const runningSmoothness: number[] = []
-
-  const t0 = streams.length > 0 ? new Date(streams[0].time).getTime() : 0
-
-  for (const s of streams) {
-    distanceKm.push(
-      s.distance_m != null ? s.distance_m / 1000 : distanceKm.length > 0 ? distanceKm[distanceKm.length - 1] : 0,
-    )
-    elapsedMin.push((new Date(s.time).getTime() - t0) / 60000)
-    altitude.push(s.altitude_m ?? NaN)
-    grade.push(s.grade_pct ?? NaN)
-    heartRate.push(s.heart_rate ?? NaN)
-    power.push(s.power_w ?? NaN)
-    cadence.push(s.cadence != null && s.cadence > 0 ? s.cadence : NaN)
-    speed.push(s.speed_ms != null ? s.speed_ms * 3.6 : NaN)
-    speedMs.push(s.speed_ms ?? NaN)
-    temperature.push(s.temperature_c ?? NaN)
-    coreTemperature.push(s.core_temperature_c ?? NaN)
-    groundContactTime.push(s.ground_contact_time_ms ?? NaN)
-    verticalOscillation.push(s.vertical_oscillation_mm != null ? s.vertical_oscillation_mm / 10 : NaN)
-    stepLength.push(s.step_length_mm != null ? s.step_length_mm / 1000 : NaN)
-    torqueEffL.push(s.left_torque_effectiveness_pct ?? NaN)
-    torqueEffR.push(s.right_torque_effectiveness_pct ?? NaN)
-    pedalSmL.push(s.left_pedal_smoothness_pct ?? NaN)
-    pedalSmR.push(s.right_pedal_smoothness_pct ?? NaN)
-    motorPower.push(s.motor_power_w ?? NaN)
-    batteryLevel.push(s.ebike_battery_level_pct ?? NaN)
-    travelRange.push(s.ebike_travel_range_km ?? NaN)
-    depth.push(s.depth_m ?? NaN)
-    // Clamp: values > 50m are FIT parser artifacts (real stroke distance is 0.5–15m)
-    cycleLength.push(
-      s.cycle_length_m != null && s.cycle_length_m > 0 && s.cycle_length_m <= 50 ? s.cycle_length_m : NaN,
-    )
-    grit.push(s.grit ?? NaN)
-    flow.push(s.flow ?? NaN)
-    potentialStamina.push(s.potential_stamina ?? NaN)
-    staminaCurrent.push(s.stamina ?? NaN)
-    pressure.push(s.absolute_pressure_pa != null ? s.absolute_pressure_pa / 100 : NaN) // Pa → hPa
-
-    // GAP comparison: Pace, Garmin GAP, RE3 GAP — all in min/km
-    const speedVal = s.speed_ms ?? 0
-    paceMinKm.push(speedVal > 0 ? 1000 / speedVal / 60 : NaN)
-    garminGapMinKm.push(s.gap_speed_ms != null && s.gap_speed_ms > 0 ? 1000 / s.gap_speed_ms / 60 : NaN)
-    if (speedVal > 0 && s.grade_pct != null) {
-      const gradeVal = s.grade_pct / 100
-      const gasMs = re3GradeAdjustedSpeed(speedVal, gradeVal)
-      re3Gap.push(gasMs > 0 ? 1000 / gasMs / 60 : NaN)
-    } else {
-      re3Gap.push(NaN)
-    }
-
-    // Stryd developer fields
-    strydNgpMinKm.push(msToMinPerKm(s.developer_fields?.['ngp'] as number | undefined))
-
-    // Coros developer fields — "Effort Pace" in m/s like GAP
-    corosEffortPaceMinKm.push(msToMinPerKm(s.developer_fields?.['Effort Pace'] as number | undefined))
-    const strydPowerVal = s.developer_fields?.['Power'] as number | undefined
-    strydPower.push(strydPowerVal != null && strydPowerVal > 0 ? strydPowerVal : NaN)
-
-    // Deco data (diving)
-    ndlMin.push(s.ndl_time_s != null ? Math.min(Math.round(s.ndl_time_s / 60), 60) : NaN)
-    cnsPct.push(s.cns_load_pct ?? NaN)
-    n2Pct.push(s.n2_load_pct ?? NaN)
-    decoStopM.push((s.next_stop_depth_m ?? 0) > 0 ? s.next_stop_depth_m! : NaN)
-    po2.push(s.po2 != null && s.po2 > 0 ? s.po2 : NaN)
-    runningSmoothness.push(s.running_smoothness_pct ?? NaN)
-  }
-
-  const validDist = distanceKm.filter(v => !isNaN(v) && isFinite(v))
-  const rawMax = validDist.length > 0 ? Math.max(...validDist) : 1
-  const maxDist = Math.ceil(rawMax * 10) / 10
-  const maxElapsed = elapsedMin.length > 0 ? Math.ceil(elapsedMin[elapsedMin.length - 1]) : 0
-
-  return {
-    distanceKm,
-    elapsedMin,
-    altitude,
-    grade,
-    heartRate,
-    power,
-    cadence,
-    speed,
-    speedMs,
-    temperature,
-    coreTemperature,
-    groundContactTime,
-    verticalOscillation,
-    stepLength,
-    torqueEffL,
-    torqueEffR,
-    pedalSmL,
-    pedalSmR,
-    motorPower,
-    batteryLevel,
-    travelRange,
-    depth,
-    cycleLength,
-    grit,
-    flow,
-    potentialStamina,
-    staminaCurrent,
-    pressure,
-    paceMinKm,
-    garminGapMinKm,
-    re3Gap,
-    strydNgpMinKm,
-    corosEffortPaceMinKm,
-    strydPower,
-    ndlMin,
-    cnsPct,
-    n2Pct,
-    decoStopM,
-    po2,
-    runningSmoothness,
-    maxDist,
-    maxElapsed,
-  }
-}
-
-function hasValidData(arr: number[]): boolean {
-  return arr.some(v => !isNaN(v))
-}
-
-/**
- * Finite min/max without `Math.min(...arr)` — that form explodes the JS argument stack
- * around 100k+ elements (24h 1Hz activities). Loop-based, NaN/infinity-safe.
- * Returns null if no finite values exist.
- */
-function finiteMinMax(arr: ArrayLike<number>): { min: number; max: number } | null {
-  let min = Infinity
-  let max = -Infinity
-  for (let i = 0; i < arr.length; i++) {
-    const v = arr[i]
-    if (Number.isFinite(v)) {
-      if (v < min) min = v
-      if (v > max) max = v
-    }
-  }
-  return min === Infinity ? null : { min, max }
-}
-
-function calcAltitudeYRange(values: number[]): { min: number; max: number } | undefined {
-  const mm = finiteMinMax(values)
-  if (!mm) return undefined
-  const actualMin = mm.min
-  const actualMax = mm.max
-  const range = actualMax - actualMin
-  const padding = Math.max(5, range * 0.12)
-  let yMin = actualMin - padding
-  let yMax = actualMax + padding
-  const minRange = 50
-  if (yMax - yMin < minRange) {
-    const center = (yMin + yMax) / 2
-    yMin = center - minRange / 2
-    yMax = center + minRange / 2
-  }
-  return { min: Math.floor(yMin), max: Math.ceil(yMax) }
-}
-
 function formatElapsed(minutes: number, maxMinutes: number): string {
   if (maxMinutes < 60) return `${Math.round(minutes)}\u202fmin`
   const h = Math.floor(minutes / 60)
@@ -429,10 +193,6 @@ function formatDistancePosition(kilometers: number, unitOptions?: UnitFormatOpti
   return formatDistanceCompact(kilometers * 1000, unitOptions)
 }
 
-function convertFiniteValues(values: number[], convert: (value: number) => number): number[] {
-  return values.map(value => (Number.isFinite(value) ? convert(value) : value))
-}
-
 function buildTooltipPosLine(xVal: number, xMode: XMode, data: ChartData, unitOptions?: UnitFormatOptions): string {
   if (xMode === 'distance') {
     return formatDistancePosition(xVal, unitOptions)
@@ -440,17 +200,6 @@ function buildTooltipPosLine(xVal: number, xMode: XMode, data: ChartData, unitOp
   const idx = findClosestIdx(data.elapsedMin, xVal)
   const distance = formatDistancePosition(data.distanceKm[idx] ?? 0, unitOptions)
   return `${formatElapsed(xVal, data.maxElapsed)}\u2009\u00b7\u2009${distance}`
-}
-
-// ── Exported types ─────────────────────────────────────────────────────────────
-
-export interface SplitMarker {
-  /** Elapsed minutes from start of merged stream */
-  elapsedMin: number
-  /** Distance in km from start of merged stream */
-  distanceKm: number
-  /** Label shown above the line, e.g. "🏊→🚴" */
-  label: string
 }
 
 export interface ZoomRange {
@@ -464,13 +213,6 @@ export interface ZoomRange {
   startIdx: number
   /** Index into the streams array where the zoomed range ends */
   endIdx: number
-}
-
-interface SunMarkLine {
-  xAxis: number
-  label: string
-  color: string
-  type: 'sunrise' | 'sunset'
 }
 
 interface Props {
@@ -496,103 +238,6 @@ interface Props {
   gearEvents?: ActivityEvent[]
   /** Activity ID — required for the Deko tab (DiveDecoPanel). */
   activityId?: string
-}
-
-function computeSunMarkLines(
-  streams: StreamPoint[],
-  data: ChartData,
-  xMode: XMode,
-  sunriseAt?: string | null,
-  sunsetAt?: string | null,
-): SunMarkLine[] {
-  if (streams.length === 0) return []
-  const marks: SunMarkLine[] = []
-
-  const t0 = new Date(streams[0].time).getTime()
-  const tEnd = new Date(streams[streams.length - 1].time).getTime()
-
-  const addMark = (iso: string, label: string, color: string, markType: 'sunrise' | 'sunset') => {
-    const t = new Date(iso).getTime()
-    if (t < t0 || t > tEnd) return
-    // Find closest stream index by time
-    let bestIdx = 0
-    let bestDiff = Math.abs(new Date(streams[0].time).getTime() - t)
-    for (let i = 1; i < streams.length; i++) {
-      const d = Math.abs(new Date(streams[i].time).getTime() - t)
-      if (d < bestDiff) {
-        bestDiff = d
-        bestIdx = i
-      }
-    }
-    const xVal = xMode === 'distance' ? data.distanceKm[bestIdx] : data.elapsedMin[bestIdx]
-    marks.push({ xAxis: xVal, label, color, type: markType })
-  }
-
-  if (sunriseAt) addMark(sunriseAt, '\u2600', '#f59e0b', 'sunrise') // amber
-  if (sunsetAt) addMark(sunsetAt, '\u263E', '#e67e22', 'sunset') // warm orange
-
-  return marks
-}
-
-// ── Gear data computation ────────────────────────────────────────────────────
-
-interface GearPoint {
-  /** X-axis value (km or elapsed minutes) */
-  xVal: number
-  /** Front chainring tooth count */
-  frontGear: number
-  /** Rear sprocket tooth count */
-  rearGear: number
-  /** Front gear position number (1 = small, 2 = large) */
-  frontGearNum: number
-  /** Rear gear position number (1 = smallest/hardest, n = largest/easiest) */
-  rearGearNum: number
-}
-
-function computeGearData(
-  streams: StreamPoint[],
-  data: ChartData,
-  xMode: XMode,
-  gearEvents: ActivityEvent[],
-): GearPoint[] {
-  if (streams.length === 0 || gearEvents.length === 0) return []
-
-  // Pre-compute timestamps once — O(N) instead of O(N×M)
-  const streamTimes = streams.map(s => new Date(s.time).getTime())
-  const t0 = streamTimes[0]
-  const tEnd = streamTimes[streamTimes.length - 1]
-
-  const points: GearPoint[] = []
-
-  for (const ev of gearEvents) {
-    if (ev.front_gear == null || ev.rear_gear == null) continue
-    const t = new Date(ev.timestamp).getTime()
-    if (t < t0 || t > tEnd) continue
-
-    // Binary search for closest stream index
-    let lo = 0,
-      hi = streamTimes.length - 1
-    while (lo < hi) {
-      const mid = (lo + hi) >> 1
-      if (streamTimes[mid] < t) lo = mid + 1
-      else hi = mid
-    }
-    // Check neighbor for closer match
-    const bestIdx = lo > 0 && Math.abs(streamTimes[lo - 1] - t) < Math.abs(streamTimes[lo] - t) ? lo - 1 : lo
-
-    const xVal = xMode === 'distance' ? data.distanceKm[bestIdx] : data.elapsedMin[bestIdx]
-    points.push({
-      xVal,
-      frontGear: ev.front_gear,
-      rearGear: ev.rear_gear,
-      frontGearNum: ev.front_gear_num ?? 0,
-      rearGearNum: ev.rear_gear_num ?? 0,
-    })
-  }
-
-  // Sort by X position
-  points.sort((a, b) => a.xVal - b.xVal)
-  return points
 }
 
 // ── Main component ─────────────────────────────────────────────────────────────
@@ -1613,17 +1258,6 @@ export default function ActivityCharts({
       <p className="text-xs text-neutral-400 dark:text-neutral-600">{t('activityCharts.interactionHint')}</p>
     </div>
   )
-}
-
-// ── Shared chart helpers ───────────────────────────────────────────────────────
-
-function buildSplitMarkLines(splitMarkers: SplitMarker[] | undefined, xMode: XMode): Record<string, unknown>[] {
-  if (!splitMarkers?.length) return []
-  return splitMarkers.map(marker => ({
-    xAxis: xMode === 'distance' ? marker.distanceKm : marker.elapsedMin,
-    lineStyle: { color: '#94a3b8', type: 'dashed', width: 1, opacity: 0.8 },
-    label: { show: true, position: 'insideStartTop', formatter: marker.label, fontSize: 10, color: '#94a3b8' },
-  }))
 }
 
 interface ChartInteractionOpts {
