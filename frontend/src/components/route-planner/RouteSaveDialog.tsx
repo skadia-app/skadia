@@ -107,7 +107,7 @@ export default function RouteSaveDialog({
     is_commute: existingRoute?.is_commute ?? currentIsCommute ?? false,
     difficulty: existingRoute?.difficulty ?? '',
     tag_ids: existingRoute?.tags?.map(t => t.id) ?? [],
-    auto_tag: existingRoute?.auto_tag ?? true,
+    auto_tag: existingRoute?.auto_tag ?? false,
     profile_override: existingRoute?.profile ?? currentProfile,
   })
 
