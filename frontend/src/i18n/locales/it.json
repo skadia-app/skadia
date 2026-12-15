@@ -3245,7 +3245,13 @@
       "oneMatch": "1 attività sarebbe interessata.",
       "matchCount": "{{count}} attività sarebbero interessate.",
       "truncated": " (L'anteprima mostra i primi 50 risultati.)",
-      "scanCapped": "Sono state controllate solo le {{scanned}} attività più recenti su {{total}}."
+      "scanCapped": "Sono state controllate solo le {{scanned}} attività più recenti su {{total}}.",
+      "overrideTagRemovals": "Sovrascrivi le rimozioni manuali dei tag",
+      "overrideTagRemovalsHint": "Riapplica i tag gestiti dalle regole anche se li hai rimossi manualmente da un'attività.",
+      "manualRemovalsSuppressed_one": "1 assegnazione di tag viene saltata nelle attività controllate perché il tag è stato rimosso manualmente.",
+      "manualRemovalsSuppressed_other": "{{count}} assegnazioni di tag vengono saltate nelle attività controllate perché il tag è stato rimosso manualmente.",
+      "manualRemovalsAffectedActivities_one": "1 attività interessata.",
+      "manualRemovalsAffectedActivities_other": "{{count}} attività interessate."
     },
     "deleteDialog": {
       "title": "Eliminare regola?",
@@ -3487,6 +3493,8 @@
       "source_unavailable": "Dati non disponibili",
       "manual_assignment": "Assegnazione manuale protetta",
       "removed_by_user": "Rimosso a mano",
+      "ineligible_sport": "Non applicabile a questo tipo di sport",
+      "protected_modifier": "Protetto da un attributo dell'attività",
       "unchanged": "Già impostato",
       "missing_target": "Destinazione mancante",
       "stop_on_match": "Interruzione da una regola precedente",

@@ -48,7 +48,16 @@ function Side({ value, title }: { value: ComparisonState; title: string }) {
       ))}
       <ol>
         {value.effects?.map((e, i) => (
-          <li key={i} className={e.executable ? '' : 'text-neutral-500 dark:text-neutral-400'}>
+          <li
+            key={i}
+            className={
+              e.executable
+                ? ''
+                : e.reason === 'removed_by_user'
+                  ? 'text-amber-700 dark:text-amber-300'
+                  : 'text-neutral-500 dark:text-neutral-400'
+            }
+          >
             {e.type === 'retraction' && t('automationRules.comparison.retraction')} {actionLabel(e.action, t)}{' '}
             {e.action === 'set_field' &&
               t(`automationRules.summary.fields.${e.target}`, {
@@ -163,7 +172,7 @@ function ActivityMatches({
   )
 }
 
-function GearMatches({ result }: { result: DryRunSingleResult }) {
+function GearMatches({ result, tags }: { result: DryRunSingleResult; tags?: Tag[] }) {
   const { t } = useTranslation()
   const rule = result.definition
   return (
@@ -178,7 +187,7 @@ function GearMatches({ result }: { result: DryRunSingleResult }) {
             {t(rule.is_active ? 'common.active' : 'common.inactive')}{' '}
             {rule.stop_on_match && t('automationRules.card.stops')}
           </p>
-          <RuleSummary rule={rule} />
+          <RuleSummary rule={rule} tags={tags} />
           <p className="text-sm text-neutral-500 dark:text-neutral-400">{t('automationRules.delivery.hint')}</p>
         </div>
       )}
@@ -217,16 +226,25 @@ export function RulePreview({
   const userId = useCurrentUserId()
   const session = useId()
   const [offset, setOffset] = useState(0)
+  const [overrideTagRemovals, setOverrideTagRemovals] = useState(false)
   const all = selected === 'all' || selected === 'preview'
   const rule = rules.find(rule => rule.id === selected)
   const gear = rule?.trigger_event === 'on_gear_usage_update'
   const { data: tags } = useQuery({
-    queryKey: ['tags'],
+    queryKey: ['tags', userId],
     queryFn: fetchTags,
   })
+  const applyOptions = overrideTagRemovals ? { override_tag_removals: true } : undefined
   const query = useQuery<DryRunSingleResult>({
-    queryKey: ['rule-preview', userId, session, selected, gear, offset],
-    queryFn: () => (all ? dryRunAllRules(offset) : dryRunSingleRule(selected, !gear, offset)),
+    queryKey: ['rule-preview', userId, session, selected, gear, offset, overrideTagRemovals],
+    queryFn: () =>
+      all
+        ? applyOptions
+          ? dryRunAllRules(offset, applyOptions)
+          : dryRunAllRules(offset)
+        : applyOptions
+          ? dryRunSingleRule(selected, !gear, offset, applyOptions)
+          : dryRunSingleRule(selected, !gear, offset),
     enabled: all || !!rule,
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,
@@ -247,12 +265,33 @@ export function RulePreview({
     !definition.validation_warnings?.length &&
     !!effectiveBranches(definition)
   const canApply = !gear && selected !== 'preview' && (all || rule?.is_active) && !!result?.comparison
+  const fallbackManualRemovalCount =
+    result?.comparison?.items.reduce(
+      (count, item) => count + (item.after.effects?.filter(effect => effect.reason === 'removed_by_user').length ?? 0),
+      0,
+    ) ?? 0
+  const hasAuthoritativeSuppressedTotals = result?.suppressed_tag_removals_total != null
+  const manualRemovalCount = hasAuthoritativeSuppressedTotals
+    ? (result.suppressed_tag_removals_total ?? 0)
+    : fallbackManualRemovalCount
+  const manualRemovalActivityCount = hasAuthoritativeSuppressedTotals
+    ? result.suppressed_tag_removal_activities_total
+    : undefined
   const mutation = useMutation({
     mutationFn: async () => {
       if (gear) {
         if (approved) await setGearDelivery(selected, { enabled: false })
         else if (grant && digest) await setGearDelivery(selected, { enabled: true, definition_digest: digest })
-      } else if (canApply) onApplied(all ? await applyRules() : await applySingleRule(selected))
+      } else if (canApply)
+        onApplied(
+          all
+            ? applyOptions
+              ? await applyRules(applyOptions)
+              : await applyRules()
+            : applyOptions
+              ? await applySingleRule(selected, applyOptions)
+              : await applySingleRule(selected),
+        )
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['automation-rules'] })
@@ -278,7 +317,7 @@ export function RulePreview({
         {query.isError && <p role="alert">{t('automationRules.toasts.previewFailed')}</p>}
         {result &&
           (gear ? (
-            <GearMatches result={result} />
+            <GearMatches result={result} tags={tags} />
           ) : (
             <>
               {rule && (
@@ -286,7 +325,7 @@ export function RulePreview({
                   <h4 className="font-medium">
                     {displayAutomationRuleName(rule, t)} · {t(TRIGGER_LABEL_KEYS[rule.trigger_event])}
                   </h4>
-                  <RuleSummary rule={rule} />
+                  <RuleSummary rule={rule} tags={tags} />
                 </>
               )}
               {result.scan_capped && (
@@ -302,6 +341,39 @@ export function RulePreview({
             </>
           ))}
       </div>
+      {!gear && (
+        <div className="space-y-1">
+          {manualRemovalCount > 0 && !overrideTagRemovals && (
+            <p className="text-xs text-amber-700 dark:text-amber-300">
+              {t('automationRules.preview.manualRemovalsSuppressed', { count: manualRemovalCount })}
+              {manualRemovalActivityCount != null && manualRemovalActivityCount > 0 && (
+                <>
+                  {' '}
+                  {t('automationRules.preview.manualRemovalsAffectedActivities', { count: manualRemovalActivityCount })}
+                </>
+              )}
+            </p>
+          )}
+          <label className="flex items-start gap-2 text-sm cursor-pointer select-none">
+            <input
+              type="checkbox"
+              checked={overrideTagRemovals}
+              disabled={pending}
+              onChange={e => {
+                setOverrideTagRemovals(e.target.checked)
+                setOffset(0)
+              }}
+              className="mt-0.5 accent-accent-DEFAULT"
+            />
+            <span>
+              <span className="font-medium">{t('automationRules.preview.overrideTagRemovals')}</span>
+              <span className="block text-xs text-neutral-500 dark:text-neutral-400">
+                {t('automationRules.preview.overrideTagRemovalsHint')}
+              </span>
+            </span>
+          </label>
+        </div>
+      )}
       {canApply && (
         <p className="rounded-lg border px-3 py-2 text-sm bg-amber-50 dark:bg-amber-950/30 border-amber-200 dark:border-amber-800 text-amber-800 dark:text-amber-200">
           {t('automationRules.comparison.warning')}
