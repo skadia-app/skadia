@@ -3444,6 +3444,39 @@ describe('useRoutePlanner reads the current state in actions', () => {
     })
   })
 
+  it('discards late profile defaults when the same draft object is reloaded with new segments', async () => {
+    const { result } = await renderReady()
+    const { getProfileDefaults: fetchDefaults } = await import('@/api/routes')
+    const { getProfileDefaults, cacheServerDefaults } = await import('@/lib/routingProfiles')
+    const response = { ...(await fetchDefaults('mtb')), profile: 'mtb' }
+    let finish!: () => void
+    vi.mocked(fetchDefaults).mockReturnValueOnce(
+      new Promise(resolve => {
+        finish = () => resolve(response)
+      }),
+    )
+    vi.mocked(getProfileDefaults)
+      .mockReturnValueOnce(null)
+      .mockImplementation(profile => ({ profile }))
+    const draft = makeTestRoute({ profile: 'mtb' })
+    const newSegments = makeTestRoute().segments
+
+    await act(async () => {
+      result.current.loadRouteDraft(draft)
+      draft.profile = 'road'
+      draft.segments = newSegments
+      result.current.loadRouteDraft(draft)
+      finish()
+    })
+
+    expect(cacheServerDefaults).toHaveBeenCalledWith('mtb', response)
+    expect(readyProfile(result).name).toBe('road')
+    expect(result.current.segments).toBe(newSegments)
+    expect(result.current.editingRouteId).toBeNull()
+    expect(result.current.routeSchemaVersion).toBeNull()
+    expect(computeInternalRouteMock).not.toHaveBeenCalled()
+  })
+
   it('orders geometry for saving and drops duplicate junctions only in the stats index', async () => {
     const { updateRoute } = await import('@/api/routes')
     vi.mocked(updateRoute).mockClear()

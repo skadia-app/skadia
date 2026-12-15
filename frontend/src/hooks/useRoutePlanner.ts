@@ -1,4 +1,4 @@
-import { useState, useCallback, useEffect, useRef } from 'react'
+import { useState, useCallback, useRef } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import type {
@@ -9,21 +9,13 @@ import type {
   RouteSuggestion,
   RouteElevationPoint,
 } from '@/api/routes'
-import {
-  createRoute,
-  updateRoute,
-  computeInternalRoute,
-  computeRoute,
-  getProfileDefaults as fetchProfileDefaults,
-} from '@/api/routes'
-import { useCapabilities, CAPABILITIES_QUERY_KEY } from '@/hooks/useCapabilities'
+import { createRoute, updateRoute, computeInternalRoute, computeRoute } from '@/api/routes'
+import { useCapabilities } from '@/hooks/useCapabilities'
 import { needsMigration, migrateRouteCached } from './migrateRoute'
 import type { ProfileConfig } from '@/lib/routingProfiles'
-import { getProfileDefaults, cacheServerDefaults } from '@/lib/routingProfiles'
-import { featureAvailable, featureReason, isFeatureUnavailableError } from '@/lib/deploymentCapabilities'
+import { featureAvailable, featureReason } from '@/lib/deploymentCapabilities'
 import { storeETagForPath } from '@/api/client'
 import { useToast } from '@/lib/toast'
-import { normalizeSportTuple } from '@/lib/sportTaxonomy'
 import {
   errorWithoutSegments,
   involvesWaypoint,
@@ -54,6 +46,7 @@ import {
 import { INITIAL_STATE, usePlannerState, type RoutePlannerState } from './routePlanner/state'
 import { useRouteElevation } from './routePlanner/useRouteElevation'
 import { useOffroadEditing, useOffroadElevation } from './routePlanner/useOffroadEditing'
+import { useProfileDefaults, writeStoredProfile } from './routePlanner/useProfileDefaults'
 
 export { buildCombinedProfileFromSegments } from './routePlanner/geometry'
 export {
@@ -117,61 +110,6 @@ function withoutSegment(s: RoutePlannerState, fromId: string, toId: string): Rou
   }
 }
 
-// localStorage key for the last selected routing profile. Read on mount to
-// hydrate defaults, written whenever the user switches profiles. Convention
-// matches `skadia-map-viewport` / `skadia-map-defaults` (see lib/mapStyles.ts,
-// pages/MapPage.tsx).
-const ROUTING_PROFILE_STORAGE_KEY = 'skadia-routing-profile'
-const DEFAULT_ROUTING_PROFILE = 'hiking'
-const LEGACY_PROFILE_DEFAULT_ALIASES: Record<string, string> = {
-  outdoor: DEFAULT_ROUTING_PROFILE,
-}
-
-function profileDefaultsName(profile: string | null | undefined): string {
-  if (!profile) return DEFAULT_ROUTING_PROFILE
-  return LEGACY_PROFILE_DEFAULT_ALIASES[profile] ?? profile
-}
-
-function profileDefaultsNameForRoute(route: Pick<PlannedRoute, 'profile' | 'sport_type' | 'sub_type'>): string {
-  const storedProfile = route.profile?.trim()
-  if (storedProfile && storedProfile !== 'outdoor') return profileDefaultsName(storedProfile)
-
-  const tuple = normalizeSportTuple(route.sport_type ?? '', route.sub_type ?? null)
-  if (tuple.sportType === 'cycling') {
-    if (tuple.subType === 'mountain' || tuple.subType === 'mountain_biking') return 'mtb'
-    if (tuple.subType === 'gravel_cycling') return 'gravel'
-    if (tuple.subType === 'road' || tuple.subType === 'road_cycling') return 'road'
-    return 'trekking'
-  }
-  return DEFAULT_ROUTING_PROFILE
-}
-
-function readStoredProfile(): string {
-  try {
-    const stored = localStorage.getItem(ROUTING_PROFILE_STORAGE_KEY)
-    if (stored && stored.length > 0) return profileDefaultsName(stored)
-  } catch {
-    // localStorage unavailable (SSR / private mode / quota) — fall through.
-  }
-  return DEFAULT_ROUTING_PROFILE
-}
-
-function writeStoredProfile(name: string): void {
-  try {
-    localStorage.setItem(ROUTING_PROFILE_STORAGE_KEY, name)
-  } catch {
-    // Ignore — persistence is a UX polish, not critical.
-  }
-}
-
-function clearStoredProfile(): void {
-  try {
-    localStorage.removeItem(ROUTING_PROFILE_STORAGE_KEY)
-  } catch {
-    // Ignore.
-  }
-}
-
 export function useRoutePlanner() {
   const { t } = useTranslation()
   const planner = usePlannerState()
@@ -197,117 +135,6 @@ export function useRoutePlanner() {
   // ── Capabilities ────────────────────────────────────────────────────────────
 
   const capabilitiesQuery = useCapabilities()
-  const capabilitiesLoaded = capabilitiesQuery.data !== undefined
-  const capabilitiesFailed = capabilitiesQuery.isError
-  const badRouterAvailable = featureAvailable(capabilitiesQuery.data, 'badrouter')
-  const capabilitiesLoadedRef = useRef(capabilitiesLoaded)
-  const badRouterAvailableRef = useRef(badRouterAvailable)
-  capabilitiesLoadedRef.current = capabilitiesLoaded
-  badRouterAvailableRef.current = badRouterAvailable
-
-  // Track whether full server profile defaults have been hydrated (vs. lightweight
-  // BRouter fallback `{ profile }` when BadRouter is unavailable) and prevent
-  // concurrent mount-hydration requests.
-  const serverDefaultsHydratedRef = useRef(false)
-  const usingFallbackProfileRef = useRef(false)
-  const mountHydrationInFlightRef = useRef(false)
-
-  // Set default engine based on capabilities: if BadRouter is unavailable for
-  // fresh planning (or capabilities failed to load), fall back to BRouter and
-  // seed a lightweight profileConfig so BRouter planning, editing, and saving
-  // remain fully operational without waiting on BadRouter profile defaults.
-  useEffect(() => {
-    if ((!capabilitiesLoaded && !capabilitiesFailed) || badRouterAvailable) return
-    const fallbackProfile = readStoredProfile()
-    const s = getState()
-    const nextEngine =
-      s.routingEngine === 'badrouter' && s.editingRouteId === null && s.segments.length === 0
-        ? ('brouter' as const)
-        : s.routingEngine
-    const needsFallbackConfig = s.profileConfig === null
-    if (!needsFallbackConfig && nextEngine === s.routingEngine) return
-    const shouldRoutePendingWaypoints =
-      needsFallbackConfig && s.editingRouteId === null && s.segments.length === 0 && s.waypoints.length >= 2
-    if (needsFallbackConfig) usingFallbackProfileRef.current = true
-    updateState(prev => ({
-      ...prev,
-      routingEngine: nextEngine,
-      profileConfig: needsFallbackConfig ? { profile: fallbackProfile } : prev.profileConfig,
-    }))
-    // Waypoints set before any profile existed are routed now that one exists.
-    if (shouldRoutePendingWaypoints) void recalculateAll()
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [capabilitiesLoaded, capabilitiesFailed, badRouterAvailable])
-
-  // ── Mount-fetch: hydrate profile defaults from server (BadRouter only) ──────
-
-  useEffect(() => {
-    if (serverDefaultsHydratedRef.current || mountHydrationInFlightRef.current) return
-    if (!capabilitiesLoaded || !badRouterAvailable) return
-    // Never overwrite a loaded saved route or populated draft (Spec §7.4).
-    if (state.editingRouteId !== null || state.segments.length > 0) return
-    if (state.profileConfig !== null && !usingFallbackProfileRef.current) {
-      serverDefaultsHydratedRef.current = true
-      return
-    }
-    mountHydrationInFlightRef.current = true
-
-    const storedProfile = readStoredProfile()
-
-    const hydrate = (profileName: string): Promise<void> =>
-      fetchProfileDefaults(profileName).then(resp => {
-        cacheServerDefaults(profileName, resp)
-        serverDefaultsHydratedRef.current = true
-        const s = getState()
-        // Race-guard: another flow (e.g. loadRoute for deeplink or loaded draft)
-        // may have loaded a route between this useEffect firing and the fetch
-        // resolving. Never overwrite a loaded route or real profileConfig.
-        if (s.editingRouteId !== null || s.segments.length > 0) return
-        if (s.profileConfig !== null && !usingFallbackProfileRef.current) return
-        const fresh = getProfileDefaults(profileName)
-        if (!fresh) return
-        usingFallbackProfileRef.current = false
-        updateState(prev => ({ ...prev, profileConfig: fresh }))
-        // regression case: if waypoints were added before profileConfig was ready,
-        // they have no segments yet — recalculate now that we have a profile.
-        // recalculateAll reads the latest state, so it sees the new profileConfig.
-        if (s.waypoints.length >= 2) void recalculateAll()
-      })
-
-    hydrate(storedProfile)
-      .catch(err => {
-        if (isFeatureUnavailableError(err)) throw err
-        // Stored profile missing/renamed server-side — clear the stale entry
-        // and retry with the hardcoded default. Only then surface a toast.
-        if (storedProfile === DEFAULT_ROUTING_PROFILE) {
-          throw err
-        }
-        clearStoredProfile()
-        return hydrate(DEFAULT_ROUTING_PROFILE)
-      })
-      .catch(err => {
-        if (isFeatureUnavailableError(err)) {
-          void queryClient.invalidateQueries({ queryKey: CAPABILITIES_QUERY_KEY })
-          if (getState().profileConfig !== null) return
-          usingFallbackProfileRef.current = true
-          updateState(s => ({ ...s, profileConfig: { profile: storedProfile } }))
-          return
-        }
-        addToast({
-          type: 'error',
-          title: t('routePlanner.hook.profileDefaultsLoadFailed'),
-          message: t('routePlanner.hook.reloadPage'),
-          duration: 0,
-        })
-      })
-      .finally(() => {
-        mountHydrationInFlightRef.current = false
-      })
-    // Re-runs when capabilities resolve or BadRouter availability changes;
-    // serverDefaultsHydratedRef + mountHydrationInFlightRef prevent duplicate fetches.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [capabilitiesLoaded, badRouterAvailable])
-
   // ── Segment calculation ─────────────────────────────────────────────────────
 
   // Internal helper — wrapped in useCallback so callers (recalculateAll, etc.) get a stable reference
@@ -615,6 +442,8 @@ export function useRoutePlanner() {
     [_calculateSegment],
   )
 
+  const resolveProfile = useProfileDefaults(planner, capabilitiesQuery, recalculateAll)
+
   const setSportType = useCallback(
     (sportType: string, subType?: string | null) => {
       updateState(s => ({ ...s, sportType, subType: subType ?? null }))
@@ -646,18 +475,8 @@ export function useRoutePlanner() {
       resetScalePin()
       loadedRouteRef.current = route
 
-      // route.profile is a string — try cache first, then fetch async
-      const defaultsProfile = profileDefaultsNameForRoute(route)
-      const cached = getProfileDefaults(defaultsProfile)
-
+      const { profile: defaultsProfile, cached, skipFetch: skipBadRouterFetch } = resolveProfile(route, route.id)
       const routeStats = routeStatsForLoadedRoute(route)
-
-      const skipBadRouterFetch = capabilitiesLoadedRef.current && !badRouterAvailableRef.current
-      if (cached) {
-        usingFallbackProfileRef.current = false
-      } else if (skipBadRouterFetch) {
-        usingFallbackProfileRef.current = true
-      }
 
       updateState(s => ({
         ...s,
@@ -692,37 +511,6 @@ export function useRoutePlanner() {
         routingEngine: (route.routing_engine ?? s.routingEngine) as typeof s.routingEngine,
         dirtyEngines: { badrouter: false, brouter: false },
       }))
-
-      if (!cached && !skipBadRouterFetch) {
-        // Profile defaults were not in cache — fetch them (does NOT trigger
-        // recalculateAll; Spec §7.4 forbids it on load).
-        fetchProfileDefaults(defaultsProfile)
-          .then(resp => {
-            cacheServerDefaults(defaultsProfile, resp)
-            // Race-guard: another loadRoute may have been called while this
-            // fetch was in-flight. Only apply if we're still editing THIS route.
-            if (getState().editingRouteId !== route.id) return
-            const fresh = getProfileDefaults(defaultsProfile)
-            if (!fresh) return
-            usingFallbackProfileRef.current = false
-            updateState(s => ({ ...s, profileConfig: fresh }))
-          })
-          .catch(err => {
-            if (isFeatureUnavailableError(err)) {
-              void queryClient.invalidateQueries({ queryKey: CAPABILITIES_QUERY_KEY })
-              if (getState().editingRouteId !== route.id) return
-              usingFallbackProfileRef.current = true
-              updateState(s => ({ ...s, profileConfig: { profile: defaultsProfile } }))
-              return
-            }
-            addToast({
-              type: 'error',
-              title: t('routePlanner.hook.profileDefaultsLoadFailed'),
-              message: t('routePlanner.hook.profileLoadFailedMessage', { profile: defaultsProfile }),
-              duration: 0,
-            })
-          })
-      }
 
       if (savedLine && !skipBadRouterFetch) {
         const from = route.waypoints[0]
@@ -847,7 +635,7 @@ export function useRoutePlanner() {
         })
       })()
     },
-    [addToast, queryClient, t],
+    [addToast, resolveProfile, resetScalePin, t, getState, updateState],
   )
 
   const loadRouteDraft = useCallback(
@@ -856,18 +644,8 @@ export function useRoutePlanner() {
       resetScalePin()
       loadedRouteRef.current = null
 
-      const defaultsProfile = profileDefaultsNameForRoute(route)
-      const cached = getProfileDefaults(defaultsProfile)
+      const { profile: defaultsProfile, cached, skipFetch: skipBadRouterFetch } = resolveProfile(route, null)
       const routeStats = routeStatsForLoadedRoute(route)
-      const segmentsSnapshot = route.segments
-
-      const skipBadRouterFetch = capabilitiesLoadedRef.current && !badRouterAvailableRef.current
-      if (cached) {
-        usingFallbackProfileRef.current = false
-      } else if (skipBadRouterFetch) {
-        usingFallbackProfileRef.current = true
-      }
-
       updateState(s => ({
         ...s,
         waypoints: route.waypoints,
@@ -893,37 +671,8 @@ export function useRoutePlanner() {
         routingEngine: (route.routing_engine ?? s.routingEngine) as typeof s.routingEngine,
         dirtyEngines: { badrouter: false, brouter: false },
       }))
-
-      if (!cached && !skipBadRouterFetch) {
-        fetchProfileDefaults(defaultsProfile)
-          .then(resp => {
-            cacheServerDefaults(defaultsProfile, resp)
-            const s = getState()
-            if (s.editingRouteId !== null || s.segments !== segmentsSnapshot) return
-            const fresh = getProfileDefaults(defaultsProfile)
-            if (!fresh) return
-            usingFallbackProfileRef.current = false
-            updateState(prev => ({ ...prev, profileConfig: fresh }))
-          })
-          .catch(err => {
-            if (isFeatureUnavailableError(err)) {
-              void queryClient.invalidateQueries({ queryKey: CAPABILITIES_QUERY_KEY })
-              const s = getState()
-              if (s.editingRouteId !== null || s.segments !== segmentsSnapshot) return
-              usingFallbackProfileRef.current = true
-              updateState(prev => ({ ...prev, profileConfig: { profile: defaultsProfile } }))
-              return
-            }
-            addToast({
-              type: 'error',
-              title: t('routePlanner.hook.profileDefaultsLoadFailed'),
-              message: t('routePlanner.hook.profileLoadFailedMessage', { profile: defaultsProfile }),
-              duration: 0,
-            })
-          })
-      }
     },
-    [addToast, queryClient, t],
+    [resolveProfile, resetScalePin, updateState],
   )
 
   // Load waypoints into the planner without creating/linking a saved route.
