@@ -194,8 +194,38 @@ export function validGeofence(value: RuleCondition['value']) {
     !['inside', 'outside'].includes(value.mode)
   )
     return false
-  if (value.shape === 'polygon')
-    return value.check !== 'dwell' && typeof value.polygon === 'string' && value.polygon.trim() !== ''
+  if (
+    value.check === 'dwell' &&
+    (!Number.isSafeInteger(value.min_dwell_s) || value.min_dwell_s < 0 || value.min_dwell_s > 2147483647)
+  )
+    return false
+  if (value.shape === 'polygon') {
+    if (typeof value.polygon !== 'string') return false
+    try {
+      const polygon = JSON.parse(value.polygon)
+      const rings = polygon?.coordinates
+      if (polygon?.type !== 'Polygon' || !Array.isArray(rings) || !rings.length || rings.length > 32) return false
+      let remaining = 4096
+      for (const ring of rings) {
+        if (!Array.isArray(ring) || ring.length < 4 || ring.length > remaining) return false
+        remaining -= ring.length
+        for (const point of ring) {
+          if (
+            !Array.isArray(point) ||
+            point.length !== 2 ||
+            !point.every(Number.isFinite) ||
+            Math.abs(point[0]) > 180 ||
+            Math.abs(point[1]) > 90
+          )
+            return false
+        }
+        if (ring[0][0] !== ring.at(-1)[0] || ring[0][1] !== ring.at(-1)[1]) return false
+      }
+      return true
+    } catch {
+      return false
+    }
+  }
   return (
     value.shape === 'circle' &&
     Number.isFinite(value.lat) &&
@@ -203,8 +233,7 @@ export function validGeofence(value: RuleCondition['value']) {
     Math.abs(value.lat) <= 90 &&
     Math.abs(value.lon) <= 180 &&
     Number.isFinite(value.radius_m) &&
-    value.radius_m > 0 &&
-    (value.check !== 'dwell' || (Number.isSafeInteger(value.min_dwell_s) && value.min_dwell_s > 0))
+    value.radius_m > 0
   )
 }
 function isFiniteRuleNumber(v: unknown): boolean {
