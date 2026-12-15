@@ -2,6 +2,7 @@ package database
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -59,4 +60,50 @@ func TestSegmentWritesWithSingleConnection(t *testing.T) {
 			t.Fatalf("share segment: got %v, error %v", got, err)
 		}
 	})
+}
+
+func TestSegmentUpdateRejectsEmptyScopeForNonSharedVisibility(t *testing.T) {
+	db, owner := segmentPRTestDB(t)
+	segment := createCompletedFilterSegment(t, db, owner, "scope validation")
+	t.Cleanup(func() {
+		_, _ = db.Pool.Exec(context.Background(), "DELETE FROM segments WHERE id = $1", segment.ID)
+	})
+	for _, visibility := range []string{"private", "public"} {
+		got, err := db.UpdateSegment(t.Context(), segment.ID, owner, false, &model.SegmentUpdate{
+			NewVersion: true, Visibility: &visibility, AccessScopeID: new(""),
+		})
+		if got != nil || !errors.Is(err, ErrSegmentValidation) {
+			t.Errorf("%s with empty scope: got %v, error %v, want validation error", visibility, got, err)
+		}
+	}
+}
+
+func TestSegmentCreateRejectsEmptyScopeForNonSharedVisibility(t *testing.T) {
+	db, owner := segmentPRTestDB(t)
+	for _, visibility := range []string{"private", "public"} {
+		input := objectAccessSegmentCreate("empty scope", visibility, new(""))
+		got, err := db.CreateSegment(t.Context(), owner, input)
+		if got != nil || !errors.Is(err, ErrSegmentValidation) {
+			t.Errorf("%s with empty scope: got %v, error %v, want validation error", visibility, got, err)
+		}
+	}
+}
+
+func TestSegmentSharedVisibilityClearsScopeWhenMadePrivate(t *testing.T) {
+	db, owner := segmentPRTestDB(t)
+	viewer := insertObjectAccessTestUser(t, db)
+	scope := createTargetObjectAccessScope(t, db, owner, viewer)
+	segment, err := db.CreateSegment(t.Context(), owner, objectAccessSegmentCreate("withdraw share", "shared", &scope.ID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = db.Pool.Exec(context.Background(), "DELETE FROM segments WHERE id = $1", segment.ID)
+	})
+	got, err := db.UpdateSegment(t.Context(), segment.ID, owner, false, &model.SegmentUpdate{
+		NewVersion: true, Visibility: new("private"),
+	})
+	if err != nil || got == nil || got.Visibility != "private" || got.AccessScopeID != nil {
+		t.Fatalf("make segment private: got %v, error %v, want private without a scope", got, err)
+	}
 }

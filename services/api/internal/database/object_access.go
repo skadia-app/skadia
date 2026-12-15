@@ -577,7 +577,7 @@ func visibleSegmentExportSQL(alias, userExpr string) string {
 func validateSegmentAccessScopePair(visibility string, accessScopeID *string) error {
 	switch visibility {
 	case "", "public", "private":
-		if accessScopeID != nil && *accessScopeID != "" {
+		if accessScopeID != nil {
 			return fmt.Errorf("%w: access_scope_id is only valid for shared segments", ErrSegmentValidation)
 		}
 	case "shared":

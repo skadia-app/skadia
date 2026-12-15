@@ -95,10 +95,9 @@ func validateSegmentAccessUpdateTx(ctx context.Context, tx pgx.Tx, segmentID, us
 	if update.AccessScopeID != nil {
 		effectiveAccessScopeID = update.AccessScopeID
 	}
-	if effectiveVisibility != "shared" {
-		if update.AccessScopeID != nil {
-			return false, validateSegmentAccessScopePair(effectiveVisibility, update.AccessScopeID)
-		}
+	if effectiveVisibility != "shared" && update.AccessScopeID == nil {
+		// Leaving shared visibility clears the stored scope. Validate any
+		// explicitly supplied value, including an empty string.
 		effectiveAccessScopeID = nil
 	}
 	if err := validateSegmentAccessScopeForOwner(ctx, tx, effectiveVisibility, effectiveAccessScopeID, ownerUserID); err != nil {
