@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { readFileSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { auditSourceText } from './hardcodedTextAudit'
 
@@ -36,18 +36,26 @@ const activityChartFilesWithoutPowerPhaseFallbacks = [
   'src/components/activity/charts/DecoChartPanel.tsx',
 ]
 
+const detailDirectory = 'src/components/gear/detail'
+const gearDetailFiles = [
+  'src/pages/GearDetailPage.tsx',
+  ...readdirSync(resolve(process.cwd(), detailDirectory))
+    .filter(file => /(?<!\.test)\.tsx?$/.test(file))
+    .map(file => `${detailDirectory}/${file}`),
+]
+
 const rawBackendLabelFallbackWatchlist = [
   'src/components/GearDocumentSection.tsx',
   'src/components/SplitTable.tsx',
   'src/components/analytics/insights/WarningsPanel.tsx',
   'src/components/target-objects/targetLabels.ts',
   'src/lib/jobLabels.ts',
-  'src/pages/GearDetailPage.tsx',
+  ...gearDetailFiles,
   'src/pages/ImportsPage.tsx',
   'src/pages/TargetObjectDetailPage.tsx',
 ]
 
-const gearDocumentAndDetailFiles = ['src/components/GearDocumentSection.tsx', 'src/pages/GearDetailPage.tsx']
+const gearDocumentAndDetailFiles = ['src/components/GearDocumentSection.tsx', ...gearDetailFiles]
 
 const forbiddenHealthRangeFallbacks = ['Benutzerdefiniert', 'Letzte 7 Tage', '30 Tage', '90 Tage', '1 Jahr']
 
@@ -232,6 +240,16 @@ describe('auditSourceText', () => {
       )
     })
 
+    expect(issues).toEqual([])
+  })
+
+  it('keeps gear detail translations free of inline defaults', () => {
+    const issues = gearDetailFiles.flatMap(file =>
+      readFrontendFile(file)
+        .split('\n')
+        .filter(line => line.includes("t('gearPages.") && line.includes('defaultValue'))
+        .map(line => ({ file, line })),
+    )
     expect(issues).toEqual([])
   })
 

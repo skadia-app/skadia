@@ -4,8 +4,6 @@ import '@testing-library/jest-dom/vitest'
 import { beforeEach, describe, it, expect, vi } from 'vitest'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { readFileSync } from 'node:fs'
-import { resolve } from 'node:path'
 
 import GearDetailPage from './GearDetailPage'
 import type { Gear, GearComponent, ChainRotationGroup, BikeSetup, ComponentTypePreset } from '@/api/types'
@@ -20,6 +18,13 @@ import {
   getChainRotation,
   updateChainRotation,
   listBikeSetups,
+  updateBikeSetup,
+  updateGearStatus,
+  uploadGearDocument,
+  uploadComponentDocument,
+  listComponentDocuments,
+  fetchGearDocuments,
+  downloadGearDocumentBlob,
   createBikeSetup,
   activateBikeSetup,
   fetchComponentPresets,
@@ -169,6 +174,71 @@ describe('GearDetailPage tabs', () => {
     vi.mocked(getChainRotation).mockResolvedValue(null)
     vi.mocked(listBikeSetups).mockResolvedValue([])
     vi.mocked(fetchComponentPresets).mockResolvedValue([])
+  })
+
+  it('updates the cached gear and status badge after changing status', async () => {
+    const user = userEvent.setup()
+    const stored = { ...MOCK_GEAR, status: 'stored' as const }
+    vi.mocked(updateGearStatus).mockResolvedValueOnce(stored)
+    const { client } = renderPage()
+
+    await user.click(await screen.findByRole('button', { name: 'Status ändern' }))
+    await user.click(screen.getByRole('button', { name: 'Einlagern' }))
+
+    expect(await screen.findByText('Gelagert')).toBeInTheDocument()
+    expect(updateGearStatus).toHaveBeenCalledWith('g1', 'stored')
+    expect(client.getQueryData(['gear-detail', 'g1'])).toEqual(stored)
+  })
+
+  it('uploads photos and refreshes the correct gallery for gear and components', async () => {
+    const user = userEvent.setup()
+    const file = new File(['photo'], 'photo.jpg', { type: 'image/jpeg' })
+    renderPage()
+
+    await user.upload(await screen.findByLabelText('+ Foto hinzufügen'), file)
+    await waitFor(() => expect(fetchGearDocuments).toHaveBeenCalledTimes(2))
+    expect(uploadGearDocument).toHaveBeenCalledWith('g1', file)
+    expect(uploadComponentDocument).not.toHaveBeenCalled()
+
+    await user.click(screen.getByRole('tab', { name: 'Komponenten' }))
+    await user.click(await screen.findByRole('button', { name: /Testkette/ }))
+    await user.upload(await screen.findByLabelText('+ Foto'), file)
+    await waitFor(() => expect(listComponentDocuments).toHaveBeenCalledTimes(2))
+    expect(uploadComponentDocument).toHaveBeenCalledWith('c1', file)
+    expect(uploadGearDocument).toHaveBeenCalledTimes(1)
+  })
+
+  it('releases image URLs when a download finishes after leaving the page', async () => {
+    const revoke = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
+    let finishDownload!: (url: string) => void
+    const download = new Promise<string>(resolve => {
+      finishDownload = resolve
+    })
+    vi.mocked(downloadGearDocumentBlob).mockReturnValueOnce(download)
+    vi.mocked(fetchGearDocuments).mockResolvedValueOnce([
+      {
+        id: 'photo-1',
+        gear_id: 'g1',
+        component_id: null,
+        service_event_id: null,
+        doc_type: 'photo',
+        title: null,
+        original_filename: 'photo.jpg',
+        content_type: 'image/jpeg',
+        file_size_bytes: 10,
+        created_at: '2024-01-01T00:00:00Z',
+      },
+    ])
+
+    try {
+      const { unmount } = renderPage()
+      await waitFor(() => expect(downloadGearDocumentBlob).toHaveBeenCalledWith('photo-1'))
+      unmount()
+      finishDownload('blob:late-photo')
+      await waitFor(() => expect(revoke).toHaveBeenCalledWith('blob:late-photo'))
+    } finally {
+      revoke.mockRestore()
+    }
   })
 
   it('TestDefaultTabIsStammdatenWithNoURLParam', async () => {
@@ -395,17 +465,6 @@ describe('GearDetailPage tabs', () => {
     expect(within(crudSection).queryByText('Vorlage')).not.toBeInTheDocument()
     expect(within(crudSection).getByPlaceholderText('Typ *')).toBeInTheDocument()
     expect(within(crudSection).queryByPlaceholderText(/Kette|Reifen/)).not.toBeInTheDocument()
-  })
-})
-
-describe('GearDetailPage i18n fallbacks', () => {
-  it('does not ship gearPages defaultValue fallbacks from GearDetailPage', () => {
-    const source = readFileSync(resolve(process.cwd(), 'src/pages/GearDetailPage.tsx'), 'utf8')
-    const fallbackMatches = source
-      .split('\n')
-      .filter(line => line.includes("t('gearPages.") && line.includes('defaultValue'))
-
-    expect(fallbackMatches).toEqual([])
   })
 })
 
@@ -761,6 +820,91 @@ describe('BikeSetupsSection — Setup tab', () => {
       expect(matches.length).toBeGreaterThanOrEqual(1)
     })
   })
+
+  it('keeps collapsed fields and converts legacy pressure when saving an existing setup', async () => {
+    const user = userEvent.setup()
+    const setup = {
+      ...MOCK_SETUP_1,
+      suspension_front: { travel_mm: 120, lsr: 0 },
+      suspension_rear: { travel_mm: 100, flipchip_position: 'high' },
+      tires: { front_pressure_psi: 29, rear_pressure_bar: 1.8, rear_pressure_psi: 29, front_width_mm: 57 },
+      brakes: { front_pad_type: ' resin ', rear_rotor_mm: 180 },
+      drivetrain: { chainring: 32, cassette: '10-52T' },
+    }
+    vi.mocked(listBikeSetups).mockResolvedValue([setup])
+    vi.mocked(updateBikeSetup).mockResolvedValueOnce(setup)
+    renderPage('/gear/g1?tab=setups')
+
+    const tab = await screen.findByRole('tabpanel', { name: 'Setups' })
+    await user.click(await within(tab).findByRole('button', { name: 'Bearbeiten' }))
+    await user.click(within(tab).getByRole('button', { name: 'Reifen' }))
+    const pressure = within(tab).getByLabelText('Vorne: Druck (bar)')
+    expect(pressure).toHaveValue('2')
+    await user.clear(pressure)
+    await user.type(pressure, '1.9')
+    const width = within(tab).getByLabelText('Vorne: Breite (in)')
+    await user.clear(width)
+    await user.type(width, '2.25')
+    await user.click(within(tab).getByRole('button', { name: 'Reifen' }))
+    await user.click(within(tab).getByRole('button', { name: 'Speichern' }))
+
+    await waitFor(() =>
+      expect(updateBikeSetup).toHaveBeenCalledWith(
+        's1',
+        expect.objectContaining({
+          suspension_front: setup.suspension_front,
+          suspension_rear: setup.suspension_rear,
+          tires: { front_pressure_bar: 1.9, rear_pressure_bar: 1.8, front_width_in: 2.25 },
+          contact_points: null,
+          brakes: { front_pad_type: 'resin', rear_rotor_mm: 180 },
+          drivetrain: setup.drivetrain,
+        }),
+      ),
+    )
+  })
+
+  it('keeps the original tire width unit when the setup refreshes during editing', async () => {
+    const user = userEvent.setup()
+    const setup = { ...MOCK_SETUP_1, tires: { front_width_mm: 57 } }
+    vi.mocked(listBikeSetups).mockResolvedValue([setup])
+    vi.mocked(updateBikeSetup).mockResolvedValueOnce(setup)
+    const { client } = renderPage('/gear/g1?tab=setups')
+
+    const tab = await screen.findByRole('tabpanel', { name: 'Setups' })
+    await user.click(await within(tab).findByRole('button', { name: 'Bearbeiten' }))
+    client.setQueryData(['bike-setups', 'g1'], [{ ...setup, name: 'Updated setup', tires: { front_width_in: 2.25 } }])
+    await within(tab).findByRole('option', { name: /Updated setup/ })
+    await user.click(within(tab).getByRole('button', { name: 'Speichern' }))
+
+    await waitFor(() => expect(updateBikeSetup).toHaveBeenCalledOnce())
+    expect(vi.mocked(updateBikeSetup).mock.calls[0][1].tires).toEqual({ front_width_mm: 57 })
+  })
+
+  it.each([false, true])(
+    'keeps legacy tire data and only requests a snapshot when selected (capture %s)',
+    async recapture => {
+      const user = userEvent.setup()
+      const setup = {
+        ...MOCK_SETUP_WITH_SNAPSHOT,
+        tires: { front_width_mm: 57, rear_width_mm: 2.4, front_pressure_psi: null, rear_pressure_psi: '' },
+      }
+      vi.mocked(listBikeSetups).mockResolvedValue([setup])
+      vi.mocked(updateBikeSetup).mockResolvedValueOnce(setup)
+      renderPage('/gear/g1?tab=setups')
+
+      const tab = await screen.findByRole('tabpanel', { name: 'Setups' })
+      await user.click(await within(tab).findByRole('button', { name: 'Bearbeiten' }))
+      if (recapture) await user.click(within(tab).getByRole('checkbox', { name: /Aktuelle Komponenten mitschreiben/ }))
+      await user.click(within(tab).getByRole('button', { name: 'Speichern' }))
+
+      await waitFor(() => expect(updateBikeSetup).toHaveBeenCalledOnce())
+      const [id, payload] = vi.mocked(updateBikeSetup).mock.calls[0]
+      expect(id).toBe(setup.id)
+      if (recapture) expect(payload.capture_components).toBe(true)
+      else expect(payload).not.toHaveProperty('capture_components')
+      expect(payload.tires).toEqual({ front_width_mm: 57, rear_width_mm: 2.4 })
+    },
+  )
 
   it('TestBikeSetupCaptureComponentsFlagSent', async () => {
     // Open "+ Neu", fill in a name, check "Aktuelle Komponenten mitschreiben", submit.
