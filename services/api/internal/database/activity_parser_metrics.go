@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
 
 	"github.com/jackc/pgx/v5"
 
@@ -93,424 +92,272 @@ func (db *DB) UpdateActivityMetricsWithSportAndModifiers(ctx context.Context, ac
 // system modifier flags (is_indoor, is_electric, is_virtual, is_commute) are
 // omitted from the SET list — see UpdateActivityParserMetrics for context.
 func buildActivityMetricsUpdateSQL(activityID string, data *model.ActivityData, includeSportAndModifiers bool) (string, []any) {
-	args := []any{activityID} // $1
-	argIdx := 2
+	b := newSetBuilder(2) // $1 is the activity ID.
+	setParserSessionMetrics(b, data, includeSportAndModifiers)
+	setParserMovementMetrics(b, data)
+	setParserPowerAndSportMetrics(b, data)
+	setParserPhysiologyMetrics(b, data)
+	setParserWorkoutMetadata(b, data)
+	b.SetExpr("enrichment_status = 'pending'")
 
-	idx := func() string {
-		s := fmt.Sprintf("$%d", argIdx)
-		argIdx++
-		return s
-	}
+	query := fmt.Sprintf("UPDATE activities SET %s WHERE id = $1", b.Clause())
+	return query, append([]any{activityID}, b.Args()...)
+}
 
-	var sets []string
-
+func setParserSessionMetrics(b *setBuilder, data *model.ActivityData, includeSportAndModifiers bool) {
 	// Always update the parsed reference values so sport_type_is_manual
 	// can be correctly determined on future PATCH requests.
-	sets = append(sets, fmt.Sprintf("parsed_sport_type = %s", idx()))
-	args = append(args, data.SportType)
-	sets = append(sets, fmt.Sprintf("parsed_sub_type = %s", idx()))
-	args = append(args, nilIfEmpty(data.SubType))
+	b.Set("parsed_sport_type", data.SportType)
+	b.Set("parsed_sub_type", nilIfEmpty(data.SubType))
 
 	if includeSportAndModifiers {
-		sets = append(sets, fmt.Sprintf("sport_type = %s", idx()))
-		args = append(args, data.SportType)
-		sets = append(sets, fmt.Sprintf("sub_type = %s", idx()))
-		args = append(args, nilIfEmpty(data.SubType))
-		sets = append(sets, fmt.Sprintf("fit_sport_id = %s", idx()))
-		args = append(args, nilIfZeroI16(data.FitSportID))
-		sets = append(sets, fmt.Sprintf("fit_sub_sport_id = %s", idx()))
-		args = append(args, nilIfZeroI16(data.FitSubSportID))
+		b.Set("sport_type", data.SportType)
+		b.Set("sub_type", nilIfEmpty(data.SubType))
+		b.Set("fit_sport_id", nilIfZeroI16(data.FitSportID))
+		b.Set("fit_sub_sport_id", nilIfZeroI16(data.FitSubSportID))
 	}
 
 	// Time fields
-	sets = append(sets, fmt.Sprintf("started_at = %s", idx()))
-	args = append(args, data.StartedAt)
-	sets = append(sets, fmt.Sprintf("ended_at = %s", idx()))
-	args = append(args, nilIfZeroTime(data.EndedAt))
-	sets = append(sets, fmt.Sprintf("elapsed_time_s = %s", idx()))
-	args = append(args, nilIfZeroInt(data.ElapsedTimeS))
+	b.Set("started_at", data.StartedAt)
+	b.Set("ended_at", nilIfZeroTime(data.EndedAt))
+	b.Set("elapsed_time_s", nilIfZeroInt(data.ElapsedTimeS))
 
 	// Distance, elevation gain/loss, moving time and the average/maximum
 	// speed are governed totals: ApplyActivityTotalsTx writes them.
 
 	// Elevation range
-	sets = append(sets, fmt.Sprintf("max_elevation_m = %s", idx()))
-	args = append(args, nilIfZeroF64(data.MaxElevationM))
-	sets = append(sets, fmt.Sprintf("min_elevation_m = %s", idx()))
-	args = append(args, nilIfZeroF64(data.MinElevationM))
+	b.Set("max_elevation_m", nilIfZeroF64(data.MaxElevationM))
+	b.Set("min_elevation_m", nilIfZeroF64(data.MinElevationM))
 
 	// Heart rate
-	sets = append(sets, fmt.Sprintf("avg_heart_rate = %s", idx()))
-	args = append(args, nilIfZeroF64(data.AvgHeartRate))
-	sets = append(sets, fmt.Sprintf("max_heart_rate = %s", idx()))
-	args = append(args, nilIfZeroInt(data.MaxHeartRate))
-	sets = append(sets, fmt.Sprintf("min_heart_rate = %s", idx()))
-	args = append(args, sessionIntMetric(data.MinHeartRate, data.MinHeartRateValid))
+	b.Set("avg_heart_rate", nilIfZeroF64(data.AvgHeartRate))
+	b.Set("max_heart_rate", nilIfZeroInt(data.MaxHeartRate))
+	b.Set("min_heart_rate", sessionIntMetric(data.MinHeartRate, data.MinHeartRateValid))
 
 	// Power
-	sets = append(sets, fmt.Sprintf("avg_power_w = %s", idx()))
-	args = append(args, nilIfZeroF64(data.AvgPowerW))
-	sets = append(sets, fmt.Sprintf("max_power_w = %s", idx()))
-	args = append(args, nilIfZeroInt(data.MaxPowerW))
-	sets = append(sets, fmt.Sprintf("normalized_power_w = %s", idx()))
-	args = append(args, nilIfZeroF64(data.NormalizedPowerW))
+	b.Set("avg_power_w", nilIfZeroF64(data.AvgPowerW))
+	b.Set("max_power_w", nilIfZeroInt(data.MaxPowerW))
+	b.Set("normalized_power_w", nilIfZeroF64(data.NormalizedPowerW))
 
 	// Cadence / temperature
-	sets = append(sets, fmt.Sprintf("avg_cadence = %s", idx()))
-	args = append(args, nilIfZeroF64(data.AvgCadence))
-	sets = append(sets, fmt.Sprintf("avg_temperature_c = %s", idx()))
-	args = append(args, nilIfZeroF64(data.AvgTemperatureC))
+	b.Set("avg_cadence", nilIfZeroF64(data.AvgCadence))
+	b.Set("avg_temperature_c", nilIfZeroF64(data.AvgTemperatureC))
 
 	// Training load
-	sets = append(sets, fmt.Sprintf("tss = %s", idx()))
-	args = append(args, nilIfZeroF64(data.TSS))
+	b.Set("tss", nilIfZeroF64(data.TSS))
 	// TRIMP is owned by the load calculation. A metrics-only reparse
 	// must leave the last completed load intact.
-	sets = append(sets, fmt.Sprintf("total_calories = %s", idx()))
-	args = append(args, sessionIntMetric(data.TotalCalories, data.TotalCaloriesValid))
-	sets = append(sets, fmt.Sprintf("aerobic_training_effect = %s", idx()))
-	args = append(args, sessionF64Metric(data.AerobicTrainingEffect, data.AerobicTrainingEffectValid))
-	sets = append(sets, fmt.Sprintf("anaerobic_training_effect = %s", idx()))
-	args = append(args, sessionF64Metric(data.AnaerobicTrainingEffect, data.AnaerobicTrainingEffectValid))
-	sets = append(sets, fmt.Sprintf("training_load_peak = %s", idx()))
-	args = append(args, sessionF64Metric(data.TrainingLoadPeak, data.TrainingLoadPeakValid))
-	sets = append(sets, fmt.Sprintf("avg_spo2_pct = %s", idx()))
-	args = append(args, sessionIntMetric(data.AvgSpo2Pct, data.AvgSpo2PctValid))
-	sets = append(sets, fmt.Sprintf("avg_respiration_rate = %s", idx()))
-	args = append(args, sessionF64Metric(data.AvgRespirationRate, data.AvgRespirationRateValid))
-	sets = append(sets, fmt.Sprintf("avg_stress_level = %s", idx()))
-	args = append(args, sessionIntMetric(data.AvgStressLevel, data.AvgStressLevelValid))
-	sets = append(sets, fmt.Sprintf("session_rmssd_ms = %s", idx()))
-	args = append(args, sessionIntMetric(data.SessionRmssdMs, data.SessionRmssdMsValid))
-	sets = append(sets, fmt.Sprintf("avg_core_temperature_c = %s", idx()))
-	args = append(args, sessionF64Metric(data.AvgCoreTemperatureC, data.AvgCoreTemperatureCValid))
-	sets = append(sets, fmt.Sprintf("threshold_power_w = %s", idx()))
-	args = append(args, sessionIntMetric(data.ThresholdPowerW, data.ThresholdPowerWValid))
+	b.Set("total_calories", sessionIntMetric(data.TotalCalories, data.TotalCaloriesValid))
+	b.Set("aerobic_training_effect", sessionF64Metric(data.AerobicTrainingEffect, data.AerobicTrainingEffectValid))
+	b.Set("anaerobic_training_effect", sessionF64Metric(data.AnaerobicTrainingEffect, data.AnaerobicTrainingEffectValid))
+	b.Set("training_load_peak", sessionF64Metric(data.TrainingLoadPeak, data.TrainingLoadPeakValid))
+	b.Set("avg_spo2_pct", sessionIntMetric(data.AvgSpo2Pct, data.AvgSpo2PctValid))
+	b.Set("avg_respiration_rate", sessionF64Metric(data.AvgRespirationRate, data.AvgRespirationRateValid))
+	b.Set("avg_stress_level", sessionIntMetric(data.AvgStressLevel, data.AvgStressLevelValid))
+	b.Set("session_rmssd_ms", sessionIntMetric(data.SessionRmssdMs, data.SessionRmssdMsValid))
+	b.Set("avg_core_temperature_c", sessionF64Metric(data.AvgCoreTemperatureC, data.AvgCoreTemperatureCValid))
+	b.Set("threshold_power_w", sessionIntMetric(data.ThresholdPowerW, data.ThresholdPowerWValid))
 	if includeSportAndModifiers {
 		// is_indoor/is_electric/is_virtual/is_commute drive the system modifier
 		// tag triggers. Skip them in parser-metrics-only mode so the trigger
 		// has no Direction-B/C/D work to do for this UPDATE.
-		sets = append(sets, fmt.Sprintf("is_indoor = %s", idx()))
-		args = append(args, data.IsIndoor)
-		sets = append(sets, fmt.Sprintf("is_electric = %s", idx()))
-		args = append(args, data.IsElectric)
-		sets = append(sets, fmt.Sprintf("is_virtual = %s", idx()))
-		args = append(args, data.IsVirtual)
-		sets = append(sets, fmt.Sprintf("is_commute = %s", idx()))
-		args = append(args, data.IsCommute)
+		b.Set("is_indoor", data.IsIndoor)
+		b.Set("is_electric", data.IsElectric)
+		b.Set("is_virtual", data.IsVirtual)
+		b.Set("is_commute", data.IsCommute)
 	}
-	sets = append(sets, fmt.Sprintf("has_gps = %s", idx()))
-	args = append(args, data.HasGPS)
+	b.Set("has_gps", data.HasGPS)
 
-	// Location (start)
-	latIdx := idx()
-	lngIdx := idx()
-	sets = append(sets, fmt.Sprintf(
-		"start_location = CASE WHEN %s::float8 != 0 THEN ST_SetSRID(ST_MakePoint(%s::float8, %s::float8), 4326) ELSE NULL END",
-		latIdx, lngIdx, latIdx))
-	args = append(args, data.StartLat, data.StartLng)
-
-	// Location (end)
-	latIdx = idx()
-	lngIdx = idx()
-	sets = append(sets, fmt.Sprintf(
-		"end_location = CASE WHEN %s::float8 != 0 THEN ST_SetSRID(ST_MakePoint(%s::float8, %s::float8), 4326) ELSE NULL END",
-		latIdx, lngIdx, latIdx))
-	args = append(args, data.EndLat, data.EndLng)
+	setParserLocations(b, data)
 
 	// Source
-	sets = append(sets, fmt.Sprintf("source = %s", idx()))
-	args = append(args, nilIfEmpty(data.Source))
-	sets = append(sets, fmt.Sprintf("source_device = %s", idx()))
-	args = append(args, nilIfEmpty(data.SourceDevice))
+	b.Set("source", nilIfEmpty(data.Source))
+	b.Set("source_device", nilIfEmpty(data.SourceDevice))
+}
 
+// SetExpr leaves placeholder numbering to the caller. Each point binds a
+// latitude and a longitude, reusing the latitude for the missing-point check.
+func setParserLocations(b *setBuilder, data *model.ActivityData) {
+	i := b.NextIdx()
+	b.SetExpr(fmt.Sprintf(
+		"start_location = CASE WHEN $%[1]d::float8 != 0 THEN ST_SetSRID(ST_MakePoint($%[2]d::float8, $%[1]d::float8), 4326) ELSE NULL END",
+		i, i+1), data.StartLat, data.StartLng)
+	b.SetExpr(fmt.Sprintf(
+		"end_location = CASE WHEN $%[1]d::float8 != 0 THEN ST_SetSRID(ST_MakePoint($%[2]d::float8, $%[1]d::float8), 4326) ELSE NULL END",
+		i+2, i+3), data.EndLat, data.EndLng)
+	b.idx += 4
+}
+
+func setParserMovementMetrics(b *setBuilder, data *model.ActivityData) {
 	// FIT SDK — Workout
-	sets = append(sets, fmt.Sprintf("workout_id = %s", idx()))
-	args = append(args, data.WorkoutID)
+	b.Set("workout_id", data.WorkoutID)
 
 	// FIT SDK — Movement / Cycles
-	sets = append(sets, fmt.Sprintf("total_cycles = %s", idx()))
-	args = append(args, data.TotalCycles)
-	sets = append(sets, fmt.Sprintf("total_work_j = %s", idx()))
-	args = append(args, data.TotalWorkJ)
-	sets = append(sets, fmt.Sprintf("total_fat_calories = %s", idx()))
-	args = append(args, data.TotalFatCalories)
-	sets = append(sets, fmt.Sprintf("metabolic_calories = %s", idx()))
-	args = append(args, data.MetabolicCalories)
-	sets = append(sets, fmt.Sprintf("total_moving_time_s = %s", idx()))
-	args = append(args, data.TotalMovingTimeS)
+	b.Set("total_cycles", data.TotalCycles)
+	b.Set("total_work_j", data.TotalWorkJ)
+	b.Set("total_fat_calories", data.TotalFatCalories)
+	b.Set("metabolic_calories", data.MetabolicCalories)
+	b.Set("total_moving_time_s", data.TotalMovingTimeS)
 
 	// FIT SDK — Swimming
-	sets = append(sets, fmt.Sprintf("swim_stroke = %s", idx()))
-	args = append(args, data.SwimStroke)
-	sets = append(sets, fmt.Sprintf("pool_length_m = %s", idx()))
-	args = append(args, data.PoolLengthM)
-	sets = append(sets, fmt.Sprintf("pool_length_unit = %s", idx()))
-	args = append(args, data.PoolLengthUnit)
-	sets = append(sets, fmt.Sprintf("num_lengths = %s", idx()))
-	args = append(args, data.NumLengths)
-	sets = append(sets, fmt.Sprintf("num_active_lengths = %s", idx()))
-	args = append(args, data.NumActiveLengths)
-	sets = append(sets, fmt.Sprintf("avg_stroke_count = %s", idx()))
-	args = append(args, data.AvgStrokeCount)
-	sets = append(sets, fmt.Sprintf("avg_stroke_distance_m = %s", idx()))
-	args = append(args, data.AvgStrokeDistanceM)
-	sets = append(sets, fmt.Sprintf("stroke_count = %s", idx()))
-	args = append(args, data.StrokeCount)
-	sets = append(sets, fmt.Sprintf("zone_count = %s", idx()))
-	args = append(args, data.ZoneCount)
+	b.Set("swim_stroke", data.SwimStroke)
+	b.Set("pool_length_m", data.PoolLengthM)
+	b.Set("pool_length_unit", data.PoolLengthUnit)
+	b.Set("num_lengths", data.NumLengths)
+	b.Set("num_active_lengths", data.NumActiveLengths)
+	b.Set("avg_stroke_count", data.AvgStrokeCount)
+	b.Set("avg_stroke_distance_m", data.AvgStrokeDistanceM)
+	b.Set("stroke_count", data.StrokeCount)
+	b.Set("zone_count", data.ZoneCount)
 
 	// FIT SDK — Cadence Extended
-	sets = append(sets, fmt.Sprintf("avg_fractional_cadence = %s", idx()))
-	args = append(args, data.AvgFractionalCadence)
-	sets = append(sets, fmt.Sprintf("max_fractional_cadence = %s", idx()))
-	args = append(args, data.MaxFractionalCadence)
-	sets = append(sets, fmt.Sprintf("total_fractional_cycles = %s", idx()))
-	args = append(args, data.TotalFractionalCycles)
+	b.Set("avg_fractional_cadence", data.AvgFractionalCadence)
+	b.Set("max_fractional_cadence", data.MaxFractionalCadence)
+	b.Set("total_fractional_cycles", data.TotalFractionalCycles)
 
 	// FIT SDK — Running Dynamics
-	sets = append(sets, fmt.Sprintf("avg_vertical_oscillation_mm = %s", idx()))
-	args = append(args, data.AvgVerticalOscillationMm)
-	sets = append(sets, fmt.Sprintf("avg_stance_time_ms = %s", idx()))
-	args = append(args, data.AvgStanceTimeMs)
-	sets = append(sets, fmt.Sprintf("avg_stance_time_pct = %s", idx()))
-	args = append(args, data.AvgStanceTimePct)
-	sets = append(sets, fmt.Sprintf("avg_stance_time_balance_pct = %s", idx()))
-	args = append(args, data.AvgStanceTimeBalancePct)
-	sets = append(sets, fmt.Sprintf("avg_step_length_mm = %s", idx()))
-	args = append(args, data.AvgStepLengthMm)
-	sets = append(sets, fmt.Sprintf("avg_vertical_ratio_pct = %s", idx()))
-	args = append(args, data.AvgVerticalRatioPct)
+	b.Set("avg_vertical_oscillation_mm", data.AvgVerticalOscillationMm)
+	b.Set("avg_stance_time_ms", data.AvgStanceTimeMs)
+	b.Set("avg_stance_time_pct", data.AvgStanceTimePct)
+	b.Set("avg_stance_time_balance_pct", data.AvgStanceTimeBalancePct)
+	b.Set("avg_step_length_mm", data.AvgStepLengthMm)
+	b.Set("avg_vertical_ratio_pct", data.AvgVerticalRatioPct)
 
 	// FIT SDK — Grade
-	sets = append(sets, fmt.Sprintf("avg_grade_pct = %s", idx()))
-	args = append(args, data.AvgGradePct)
-	sets = append(sets, fmt.Sprintf("avg_pos_grade_pct = %s", idx()))
-	args = append(args, data.AvgPosGradePct)
-	sets = append(sets, fmt.Sprintf("avg_neg_grade_pct = %s", idx()))
-	args = append(args, data.AvgNegGradePct)
-	sets = append(sets, fmt.Sprintf("max_pos_grade_pct = %s", idx()))
-	args = append(args, data.MaxPosGradePct)
-	sets = append(sets, fmt.Sprintf("max_neg_grade_pct = %s", idx()))
-	args = append(args, data.MaxNegGradePct)
+	b.Set("avg_grade_pct", data.AvgGradePct)
+	b.Set("avg_pos_grade_pct", data.AvgPosGradePct)
+	b.Set("avg_neg_grade_pct", data.AvgNegGradePct)
+	b.Set("max_pos_grade_pct", data.MaxPosGradePct)
+	b.Set("max_neg_grade_pct", data.MaxNegGradePct)
 
 	// FIT SDK — Vertical Speed
-	sets = append(sets, fmt.Sprintf("avg_pos_vertical_speed_ms = %s", idx()))
-	args = append(args, data.AvgPosVerticalSpeedMs)
-	sets = append(sets, fmt.Sprintf("avg_neg_vertical_speed_ms = %s", idx()))
-	args = append(args, data.AvgNegVerticalSpeedMs)
-	sets = append(sets, fmt.Sprintf("max_pos_vertical_speed_ms = %s", idx()))
-	args = append(args, data.MaxPosVerticalSpeedMs)
-	sets = append(sets, fmt.Sprintf("max_neg_vertical_speed_ms = %s", idx()))
-	args = append(args, data.MaxNegVerticalSpeedMs)
-	sets = append(sets, fmt.Sprintf("avg_vam_ms = %s", idx()))
-	args = append(args, data.AvgVamMs)
+	b.Set("avg_pos_vertical_speed_ms", data.AvgPosVerticalSpeedMs)
+	b.Set("avg_neg_vertical_speed_ms", data.AvgNegVerticalSpeedMs)
+	b.Set("max_pos_vertical_speed_ms", data.MaxPosVerticalSpeedMs)
+	b.Set("max_neg_vertical_speed_ms", data.MaxNegVerticalSpeedMs)
+	b.Set("avg_vam_ms", data.AvgVamMs)
 
 	// FIT SDK — Altitude Extended
-	sets = append(sets, fmt.Sprintf("avg_altitude_m = %s", idx()))
-	args = append(args, data.AvgAltitudeM)
-	sets = append(sets, fmt.Sprintf("total_fractional_ascent_m = %s", idx()))
-	args = append(args, data.TotalFractionalAscentM)
-	sets = append(sets, fmt.Sprintf("total_fractional_descent_m = %s", idx()))
-	args = append(args, data.TotalFractionalDescentM)
+	b.Set("avg_altitude_m", data.AvgAltitudeM)
+	b.Set("total_fractional_ascent_m", data.TotalFractionalAscentM)
+	b.Set("total_fractional_descent_m", data.TotalFractionalDescentM)
+}
 
+func setParserPowerAndSportMetrics(b *setBuilder, data *model.ActivityData) {
 	// FIT SDK — Pedal Analytics
-	sets = append(sets, fmt.Sprintf("avg_left_torque_effectiveness_pct = %s", idx()))
-	args = append(args, data.AvgLeftTorqueEffectivenessPct)
-	sets = append(sets, fmt.Sprintf("avg_right_torque_effectiveness_pct = %s", idx()))
-	args = append(args, data.AvgRightTorqueEffectivenessPct)
-	sets = append(sets, fmt.Sprintf("avg_left_pedal_smoothness_pct = %s", idx()))
-	args = append(args, data.AvgLeftPedalSmoothnessPct)
-	sets = append(sets, fmt.Sprintf("avg_right_pedal_smoothness_pct = %s", idx()))
-	args = append(args, data.AvgRightPedalSmoothnessPct)
-	sets = append(sets, fmt.Sprintf("avg_combined_pedal_smoothness_pct = %s", idx()))
-	args = append(args, data.AvgCombinedPedalSmoothnessPct)
-	sets = append(sets, fmt.Sprintf("avg_left_pco_mm = %s", idx()))
-	args = append(args, data.AvgLeftPcoMm)
-	sets = append(sets, fmt.Sprintf("avg_right_pco_mm = %s", idx()))
-	args = append(args, data.AvgRightPcoMm)
-	sets = append(sets, fmt.Sprintf("avg_left_power_phase_start_deg = %s", idx()))
-	args = append(args, data.AvgLeftPowerPhaseStartDeg)
-	sets = append(sets, fmt.Sprintf("avg_left_power_phase_end_deg = %s", idx()))
-	args = append(args, data.AvgLeftPowerPhaseEndDeg)
-	sets = append(sets, fmt.Sprintf("avg_left_power_phase_peak_start_deg = %s", idx()))
-	args = append(args, data.AvgLeftPowerPhasePeakStartDeg)
-	sets = append(sets, fmt.Sprintf("avg_left_power_phase_peak_end_deg = %s", idx()))
-	args = append(args, data.AvgLeftPowerPhasePeakEndDeg)
-	sets = append(sets, fmt.Sprintf("avg_right_power_phase_start_deg = %s", idx()))
-	args = append(args, data.AvgRightPowerPhaseStartDeg)
-	sets = append(sets, fmt.Sprintf("avg_right_power_phase_end_deg = %s", idx()))
-	args = append(args, data.AvgRightPowerPhaseEndDeg)
-	sets = append(sets, fmt.Sprintf("avg_right_power_phase_peak_start_deg = %s", idx()))
-	args = append(args, data.AvgRightPowerPhasePeakStartDeg)
-	sets = append(sets, fmt.Sprintf("avg_right_power_phase_peak_end_deg = %s", idx()))
-	args = append(args, data.AvgRightPowerPhasePeakEndDeg)
+	b.Set("avg_left_torque_effectiveness_pct", data.AvgLeftTorqueEffectivenessPct)
+	b.Set("avg_right_torque_effectiveness_pct", data.AvgRightTorqueEffectivenessPct)
+	b.Set("avg_left_pedal_smoothness_pct", data.AvgLeftPedalSmoothnessPct)
+	b.Set("avg_right_pedal_smoothness_pct", data.AvgRightPedalSmoothnessPct)
+	b.Set("avg_combined_pedal_smoothness_pct", data.AvgCombinedPedalSmoothnessPct)
+	b.Set("avg_left_pco_mm", data.AvgLeftPcoMm)
+	b.Set("avg_right_pco_mm", data.AvgRightPcoMm)
+	b.Set("avg_left_power_phase_start_deg", data.AvgLeftPowerPhaseStartDeg)
+	b.Set("avg_left_power_phase_end_deg", data.AvgLeftPowerPhaseEndDeg)
+	b.Set("avg_left_power_phase_peak_start_deg", data.AvgLeftPowerPhasePeakStartDeg)
+	b.Set("avg_left_power_phase_peak_end_deg", data.AvgLeftPowerPhasePeakEndDeg)
+	b.Set("avg_right_power_phase_start_deg", data.AvgRightPowerPhaseStartDeg)
+	b.Set("avg_right_power_phase_end_deg", data.AvgRightPowerPhaseEndDeg)
+	b.Set("avg_right_power_phase_peak_start_deg", data.AvgRightPowerPhasePeakStartDeg)
+	b.Set("avg_right_power_phase_peak_end_deg", data.AvgRightPowerPhasePeakEndDeg)
 
 	// FIT SDK — Power/Cadence by Position
-	sets = append(sets, fmt.Sprintf("avg_power_position_w = %s", idx()))
-	args = append(args, data.AvgPowerPositionW)
-	sets = append(sets, fmt.Sprintf("max_power_position_w = %s", idx()))
-	args = append(args, data.MaxPowerPositionW)
-	sets = append(sets, fmt.Sprintf("avg_cadence_position = %s", idx()))
-	args = append(args, data.AvgCadencePosition)
-	sets = append(sets, fmt.Sprintf("max_cadence_position = %s", idx()))
-	args = append(args, data.MaxCadencePosition)
+	b.Set("avg_power_position_w", data.AvgPowerPositionW)
+	b.Set("max_power_position_w", data.MaxPowerPositionW)
+	b.Set("avg_cadence_position", data.AvgCadencePosition)
+	b.Set("max_cadence_position", data.MaxCadencePosition)
 
 	// FIT SDK — Standing/Sitting
-	sets = append(sets, fmt.Sprintf("time_standing_s = %s", idx()))
-	args = append(args, data.TimeStandingS)
-	sets = append(sets, fmt.Sprintf("stand_count = %s", idx()))
-	args = append(args, data.StandCount)
+	b.Set("time_standing_s", data.TimeStandingS)
+	b.Set("stand_count", data.StandCount)
 
 	// FIT SDK — E-Bike
-	sets = append(sets, fmt.Sprintf("avg_lev_motor_power_w = %s", idx()))
-	args = append(args, data.AvgLevMotorPowerW)
-	sets = append(sets, fmt.Sprintf("max_lev_motor_power_w = %s", idx()))
-	args = append(args, data.MaxLevMotorPowerW)
-	sets = append(sets, fmt.Sprintf("lev_battery_consumption_pct = %s", idx()))
-	args = append(args, data.LevBatteryConsumptionPct)
+	b.Set("avg_lev_motor_power_w", data.AvgLevMotorPowerW)
+	b.Set("max_lev_motor_power_w", data.MaxLevMotorPowerW)
+	b.Set("lev_battery_consumption_pct", data.LevBatteryConsumptionPct)
 
 	// FIT SDK — MTB Grit/Flow
-	sets = append(sets, fmt.Sprintf("total_grit = %s", idx()))
-	args = append(args, data.TotalGrit)
-	sets = append(sets, fmt.Sprintf("total_flow = %s", idx()))
-	args = append(args, data.TotalFlow)
-	sets = append(sets, fmt.Sprintf("avg_grit = %s", idx()))
-	args = append(args, data.AvgGrit)
-	sets = append(sets, fmt.Sprintf("avg_flow = %s", idx()))
-	args = append(args, data.AvgFlow)
+	b.Set("total_grit", data.TotalGrit)
+	b.Set("total_flow", data.TotalFlow)
+	b.Set("avg_grit", data.AvgGrit)
+	b.Set("avg_flow", data.AvgFlow)
 
 	// FIT SDK — Jumps
-	sets = append(sets, fmt.Sprintf("jump_count = %s", idx()))
-	args = append(args, data.JumpCount)
+	b.Set("jump_count", data.JumpCount)
 
 	// FIT SDK — Ball Sports
-	sets = append(sets, fmt.Sprintf("max_ball_speed_ms = %s", idx()))
-	args = append(args, data.MaxBallSpeedMs)
-	sets = append(sets, fmt.Sprintf("avg_ball_speed_ms = %s", idx()))
-	args = append(args, data.AvgBallSpeedMs)
-	sets = append(sets, fmt.Sprintf("player_score = %s", idx()))
-	args = append(args, data.PlayerScore)
-	sets = append(sets, fmt.Sprintf("opponent_score = %s", idx()))
-	args = append(args, data.OpponentScore)
-	sets = append(sets, fmt.Sprintf("opponent_name = %s", idx()))
-	args = append(args, data.OpponentName)
+	b.Set("max_ball_speed_ms", data.MaxBallSpeedMs)
+	b.Set("avg_ball_speed_ms", data.AvgBallSpeedMs)
+	b.Set("player_score", data.PlayerScore)
+	b.Set("opponent_score", data.OpponentScore)
+	b.Set("opponent_name", data.OpponentName)
+}
 
+func setParserPhysiologyMetrics(b *setBuilder, data *model.ActivityData) {
 	// FIT SDK — Hemoglobin
-	sets = append(sets, fmt.Sprintf("avg_total_hemoglobin_conc = %s", idx()))
-	args = append(args, data.AvgTotalHemoglobinConc)
-	sets = append(sets, fmt.Sprintf("min_total_hemoglobin_conc = %s", idx()))
-	args = append(args, data.MinTotalHemoglobinConc)
-	sets = append(sets, fmt.Sprintf("max_total_hemoglobin_conc = %s", idx()))
-	args = append(args, data.MaxTotalHemoglobinConc)
-	sets = append(sets, fmt.Sprintf("avg_saturated_hemoglobin_pct = %s", idx()))
-	args = append(args, data.AvgSaturatedHemoglobinPct)
-	sets = append(sets, fmt.Sprintf("min_saturated_hemoglobin_pct = %s", idx()))
-	args = append(args, data.MinSaturatedHemoglobinPct)
-	sets = append(sets, fmt.Sprintf("max_saturated_hemoglobin_pct = %s", idx()))
-	args = append(args, data.MaxSaturatedHemoglobinPct)
+	b.Set("avg_total_hemoglobin_conc", data.AvgTotalHemoglobinConc)
+	b.Set("min_total_hemoglobin_conc", data.MinTotalHemoglobinConc)
+	b.Set("max_total_hemoglobin_conc", data.MaxTotalHemoglobinConc)
+	b.Set("avg_saturated_hemoglobin_pct", data.AvgSaturatedHemoglobinPct)
+	b.Set("min_saturated_hemoglobin_pct", data.MinSaturatedHemoglobinPct)
+	b.Set("max_saturated_hemoglobin_pct", data.MaxSaturatedHemoglobinPct)
 
 	// FIT SDK — Diving
-	sets = append(sets, fmt.Sprintf("avg_depth_m = %s", idx()))
-	args = append(args, data.AvgDepthM)
-	sets = append(sets, fmt.Sprintf("max_depth_m = %s", idx()))
-	args = append(args, data.MaxDepthM)
-	sets = append(sets, fmt.Sprintf("surface_interval_s = %s", idx()))
-	args = append(args, data.SurfaceIntervalS)
-	sets = append(sets, fmt.Sprintf("dive_number = %s", idx()))
-	args = append(args, data.DiveNumber)
-	sets = append(sets, fmt.Sprintf("start_cns_pct = %s", idx()))
-	args = append(args, data.StartCnsPct)
-	sets = append(sets, fmt.Sprintf("end_cns_pct = %s", idx()))
-	args = append(args, data.EndCnsPct)
-	sets = append(sets, fmt.Sprintf("start_n2_pct = %s", idx()))
-	args = append(args, data.StartN2Pct)
-	sets = append(sets, fmt.Sprintf("end_n2_pct = %s", idx()))
-	args = append(args, data.EndN2Pct)
-	sets = append(sets, fmt.Sprintf("o2_toxicity_otu = %s", idx()))
-	args = append(args, data.O2ToxicityOtu)
+	b.Set("avg_depth_m", data.AvgDepthM)
+	b.Set("max_depth_m", data.MaxDepthM)
+	b.Set("surface_interval_s", data.SurfaceIntervalS)
+	b.Set("dive_number", data.DiveNumber)
+	b.Set("start_cns_pct", data.StartCnsPct)
+	b.Set("end_cns_pct", data.EndCnsPct)
+	b.Set("start_n2_pct", data.StartN2Pct)
+	b.Set("end_n2_pct", data.EndN2Pct)
+	b.Set("o2_toxicity_otu", data.O2ToxicityOtu)
 
 	// FIT SDK — Respiration / HRV Extended
-	sets = append(sets, fmt.Sprintf("max_respiration_rate = %s", idx()))
-	args = append(args, data.MaxRespirationRate)
-	sets = append(sets, fmt.Sprintf("min_respiration_rate = %s", idx()))
-	args = append(args, data.MinRespirationRate)
-	sets = append(sets, fmt.Sprintf("sdrr_hrv_ms = %s", idx()))
-	args = append(args, data.SdrrHrvMs)
+	b.Set("max_respiration_rate", data.MaxRespirationRate)
+	b.Set("min_respiration_rate", data.MinRespirationRate)
+	b.Set("sdrr_hrv_ms", data.SdrrHrvMs)
 
 	// FIT SDK — Temperature Extended
-	sets = append(sets, fmt.Sprintf("min_core_temperature_c = %s", idx()))
-	args = append(args, data.MinCoreTemperatureC)
-	sets = append(sets, fmt.Sprintf("max_core_temperature_c = %s", idx()))
-	args = append(args, data.MaxCoreTemperatureC)
+	b.Set("min_core_temperature_c", data.MinCoreTemperatureC)
+	b.Set("max_core_temperature_c", data.MaxCoreTemperatureC)
 
 	// FIT SDK — Misc
-	sets = append(sets, fmt.Sprintf("avg_lap_time_s = %s", idx()))
-	args = append(args, data.AvgLapTimeS)
-	sets = append(sets, fmt.Sprintf("best_lap_index = %s", idx()))
-	args = append(args, data.BestLapIndex)
-	sets = append(sets, fmt.Sprintf("num_laps = %s", idx()))
-	args = append(args, data.NumLaps)
-	sets = append(sets, fmt.Sprintf("first_lap_index = %s", idx()))
-	args = append(args, data.FirstLapIndex)
-	sets = append(sets, fmt.Sprintf("intensity_factor = %s", idx()))
-	args = append(args, data.IntensityFactor)
-	sets = append(sets, fmt.Sprintf("left_right_balance = %s", idx()))
-	args = append(args, data.LeftRightBalance)
-	sets = append(sets, fmt.Sprintf("sport_profile_name = %s", idx()))
-	args = append(args, data.SportProfileName)
-	sets = append(sets, fmt.Sprintf("sport_index = %s", idx()))
-	args = append(args, data.SportIndex)
-	sets = append(sets, fmt.Sprintf("nec_lat = %s", idx()))
-	args = append(args, data.NecLat)
-	sets = append(sets, fmt.Sprintf("nec_lng = %s", idx()))
-	args = append(args, data.NecLng)
-	sets = append(sets, fmt.Sprintf("swc_lat = %s", idx()))
-	args = append(args, data.SwcLat)
-	sets = append(sets, fmt.Sprintf("swc_lng = %s", idx()))
-	args = append(args, data.SwcLng)
+	b.Set("avg_lap_time_s", data.AvgLapTimeS)
+	b.Set("best_lap_index", data.BestLapIndex)
+	b.Set("num_laps", data.NumLaps)
+	b.Set("first_lap_index", data.FirstLapIndex)
+	b.Set("intensity_factor", data.IntensityFactor)
+	b.Set("left_right_balance", data.LeftRightBalance)
+	b.Set("sport_profile_name", data.SportProfileName)
+	b.Set("sport_index", data.SportIndex)
+	b.Set("nec_lat", data.NecLat)
+	b.Set("nec_lng", data.NecLng)
+	b.Set("swc_lat", data.SwcLat)
+	b.Set("swc_lng", data.SwcLng)
+}
 
+func setParserWorkoutMetadata(b *setBuilder, data *model.ActivityData) {
 	// Manual entry / Workout feel & RPE
-	sets = append(sets, fmt.Sprintf("is_manual_entry = %s", idx()))
-	args = append(args, data.IsManualEntry)
-	sets = append(sets, fmt.Sprintf("workout_feel = %s", idx()))
-	args = append(args, nilIfZeroInt(data.WorkoutFeel))
-	sets = append(sets, fmt.Sprintf("workout_rpe = %s", idx()))
-	args = append(args, nilIfZeroInt(data.WorkoutRpe))
+	b.Set("is_manual_entry", data.IsManualEntry)
+	b.Set("workout_feel", nilIfZeroInt(data.WorkoutFeel))
+	b.Set("workout_rpe", nilIfZeroInt(data.WorkoutRpe))
 
 	// FIT SDK — GPS quality
-	sets = append(sets, fmt.Sprintf("gps_accuracy_m = %s", idx()))
-	args = append(args, nilIfZeroInt(data.GpsAccuracyM))
+	b.Set("gps_accuracy_m", nilIfZeroInt(data.GpsAccuracyM))
 
 	// FIT SDK — New session fields (recompute support)
-	sets = append(sets, fmt.Sprintf("max_cadence = %s", idx()))
-	args = append(args, nilIfZeroInt(data.MaxCadence))
-	sets = append(sets, fmt.Sprintf("min_temperature_c = %s", idx()))
-	args = append(args, data.MinTemperatureC)
-	sets = append(sets, fmt.Sprintf("max_temperature_c = %s", idx()))
-	args = append(args, data.MaxTemperatureC)
-	sets = append(sets, fmt.Sprintf("num_sessions = %s", idx()))
-	args = append(args, nilIfZeroInt(data.NumSessions))
-	sets = append(sets, fmt.Sprintf("vo2max_ml_kg_min = %s", idx()))
-	args = append(args, data.Vo2MaxMlKgMin)
-	sets = append(sets, fmt.Sprintf("vo2max_calibrated = %s", idx()))
-	args = append(args, data.Vo2MaxCalibrated)
-	sets = append(sets, fmt.Sprintf("vo2max_hr_source = %s", idx()))
-	args = append(args, data.Vo2MaxHrSource)
-	sets = append(sets, fmt.Sprintf("vo2max_speed_source = %s", idx()))
-	args = append(args, data.Vo2MaxSpeedSource)
+	b.Set("max_cadence", nilIfZeroInt(data.MaxCadence))
+	b.Set("min_temperature_c", data.MinTemperatureC)
+	b.Set("max_temperature_c", data.MaxTemperatureC)
+	b.Set("num_sessions", nilIfZeroInt(data.NumSessions))
+	b.Set("vo2max_ml_kg_min", data.Vo2MaxMlKgMin)
+	b.Set("vo2max_calibrated", data.Vo2MaxCalibrated)
+	b.Set("vo2max_hr_source", data.Vo2MaxHrSource)
+	b.Set("vo2max_speed_source", data.Vo2MaxSpeedSource)
 
 	// Suunto — Training Load Metrics
-	sets = append(sets, fmt.Sprintf("suunto_vo2max = %s", idx()))
-	args = append(args, data.SuuntoVO2max)
-	sets = append(sets, fmt.Sprintf("suunto_peak_epoc = %s", idx()))
-	args = append(args, data.SuuntoPeakEPOC)
-	sets = append(sets, fmt.Sprintf("suunto_recovery_time_h = %s", idx()))
-	args = append(args, data.SuuntoRecoveryTimeH)
-
-	// Always reset enrichment and timestamp
-	sets = append(sets, "enrichment_status = 'pending'")
-
-	query := fmt.Sprintf("UPDATE activities SET %s WHERE id = $1", strings.Join(sets, ", "))
-	return query, args
+	b.Set("suunto_vo2max", data.SuuntoVO2max)
+	b.Set("suunto_peak_epoc", data.SuuntoPeakEPOC)
+	b.Set("suunto_recovery_time_h", data.SuuntoRecoveryTimeH)
 }

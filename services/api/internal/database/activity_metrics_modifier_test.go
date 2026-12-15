@@ -299,3 +299,40 @@ func TestActivityMetricsManualEditPathStillTriggersSync(t *testing.T) {
 	_ = userID
 	_ = fmt.Sprintf
 }
+
+// Location expressions bind two arguments each. Exercise both offsets and
+// check values on either side of the expressions, including a valid zero.
+func TestActivityMetricsLocationBindings(t *testing.T) {
+	db, userID, id := activityMetricsTestSetup(t)
+	ctx := context.Background()
+	start := time.Date(2032, 1, 2, 3, 0, 0, 0, time.UTC)
+	for _, withSport := range []bool{false, true} {
+		data := &model.ActivityData{
+			SportType: "running", StartedAt: start, EndedAt: start.Add(time.Hour),
+			HasGPS: true, StartLat: 11.25, StartLng: -21.5, EndLat: -32.75, EndLng: 42.25,
+			TotalCaloriesValid: true, SourceDevice: "test-recorder", TotalCycles: new(int32(31)),
+		}
+		update := db.UpdateActivityParserMetrics
+		if withSport {
+			update = db.UpdateActivityMetricsWithSportAndModifiers
+			data.StartLat, data.EndLng = 15.5, 23.5
+			data.SourceDevice = "other-recorder"
+		}
+		if err := update(ctx, id, data); err != nil {
+			t.Fatal(err)
+		}
+		points, err := db.GetActivityStartEnd(ctx, id, userID)
+		if err != nil || points != [4]float64{data.StartLat, data.StartLng, data.EndLat, data.EndLng} {
+			t.Fatalf("withSport=%t: endpoints %v, error %v", withSport, points, err)
+		}
+		a, err := db.GetActivity(ctx, id)
+		if err != nil || a == nil {
+			t.Fatalf("get activity: %v", err)
+		}
+		if a.TotalCalories == nil || *a.TotalCalories != 0 || a.MinHeartRate != nil ||
+			a.SourceDevice == nil || *a.SourceDevice != data.SourceDevice ||
+			a.TotalCycles == nil || *a.TotalCycles != *data.TotalCycles {
+			t.Fatalf("withSport=%t: expected a valid zero, absent heart rate, source device and cycles to round-trip", withSport)
+		}
+	}
+}
