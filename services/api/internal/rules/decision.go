@@ -93,6 +93,11 @@ func Decide(r model.AutomationRule, input map[string]any, allowExternal bool) De
 
 func unavailableSources(data map[string]any) (map[string]bool, bool) {
 	blocked := map[string]bool{}
+	// Virtual activities can still have recorded locations and light periods.
+	// Mask them for decisions and templates without changing stored failures.
+	if data["is_virtual"] == true {
+		blocked["light"], blocked["geo"], blocked["track"] = true, true, true
+	}
 	raw, ok := data["rule_unavailable_sources"]
 	if !ok {
 		return blocked, true

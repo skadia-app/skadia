@@ -51,8 +51,13 @@ func TestComparisonUsesOriginalTrackAndVirtualLightInputs(t *testing.T) {
 	key := all[0].Key
 	input := map[string]any{key: true, "is_virtual": true, "started_at": time.Date(2030, 6, 1, 12, 0, 0, 0, time.UTC), "start_lat": 11.0, "start_lon": 12.0, "sun_elevation": nil}
 	old := legacyProjection(input, newOnly)
-	if rules.LegacyDecision(flat, old).Status != "no_match" || rules.Decide(flat, input, false).Status != "matched" || old["sun_elevation"] == nil || input["sun_elevation"] != nil {
+	if rules.LegacyDecision(flat, old).Status != "no_match" || rules.Decide(flat, input, false).Status != "skipped" || old["sun_elevation"] == nil || input["sun_elevation"] != nil {
 		t.Fatalf("incorrect comparison inputs: old=%v new=%v", old, input)
+	}
+	current := RuleEvalState{}.fork(input)
+	ApplyOutcomeToRuleState(current, CommittedChangeOutcome{"is_virtual", false}, StateLookup{})
+	if rules.Decide(flat, current.values, false).Status != "matched" || current.values["sun_elevation"] != old["sun_elevation"] {
+		t.Fatalf("virtual flag cleared without restoring track and light: %v", current.values)
 	}
 	// The old batch shared any keys prepared by a grouped rule.
 	grouped := flat

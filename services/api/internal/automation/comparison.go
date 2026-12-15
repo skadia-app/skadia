@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"math"
 	"net/url"
 	"reflect"
 	"slices"
@@ -14,7 +13,6 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/sixdouglas/suncalc"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/rules"
@@ -351,12 +349,7 @@ func legacyProjection(input map[string]any, newOnly []string) map[string]any {
 		delete(old, key)
 	}
 	if input["is_virtual"] == true {
-		started, _ := input["started_at"].(time.Time)
-		lat, latOK := input["start_lat"].(float64)
-		lon, lonOK := input["start_lon"].(float64)
-		if latOK && lonOK && !started.IsZero() {
-			old["sun_elevation"] = suncalc.GetPosition(started, lat, lon).Altitude * 180 / math.Pi
-		}
+		old["sun_elevation"] = rules.SunElevation(input)
 	}
 	return old
 }

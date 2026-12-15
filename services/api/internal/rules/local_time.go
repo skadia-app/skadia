@@ -1,11 +1,14 @@
 package rules
 
 import (
+	"math"
 	"regexp"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/sixdouglas/suncalc"
 )
 
 var (
@@ -48,4 +51,17 @@ func LocalActivityTime(startedAt time.Time, tz *string) time.Time {
 	}
 	activityLocations.Store(name, loc)
 	return startedAt.In(loc)
+}
+
+// SunElevation returns the solar elevation in degrees at the recorded start,
+// or nil when the time or location is missing. Callers decide whether the
+// current or historical rule projection exposes it for virtual activities.
+func SunElevation(input map[string]any) any {
+	started, _ := input["started_at"].(time.Time)
+	lat, latOK := input["start_lat"].(float64)
+	lon, lonOK := input["start_lon"].(float64)
+	if !latOK || !lonOK || started.IsZero() {
+		return nil
+	}
+	return suncalc.GetPosition(started, lat, lon).Altitude * 180 / math.Pi
 }

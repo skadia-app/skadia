@@ -98,6 +98,7 @@ func (s *RuleEvalState) projectTag(id string, tag tagInfo, present bool, source 
 }
 
 func (s *RuleEvalState) projectModifier(field string, value bool) {
+	previous := s.values[field]
 	s.values[field] = value
 	switch field {
 	case "is_commute":
@@ -105,18 +106,17 @@ func (s *RuleEvalState) projectModifier(field string, value bool) {
 	case "is_virtual":
 		if value {
 			s.values["exclude_from_heatmap"] = true
-			if s.beforeVirtual == nil {
-				blocked, _ := s.values["rule_unavailable_sources"].([]string)
-				s.beforeVirtual = &virtualInputs{slices.Clone(blocked), s.values["sun_elevation"]}
+			if previous != true {
+				s.sunBeforeVirtual = s.values["sun_elevation"]
 			}
 			s.values["sun_elevation"] = nil
-			for _, source := range []string{"light", "geo", "track"} {
-				setMember(s.values, "rule_unavailable_sources", source, true)
+		} else if previous == true {
+			s.values["sun_elevation"] = s.sunBeforeVirtual
+			if s.sunBeforeVirtual == nil {
+				// An activity already virtual at load time has no saved elevation.
+				s.values["sun_elevation"] = rules.SunElevation(s.values)
 			}
-		} else if prior := s.beforeVirtual; prior != nil {
-			s.values["rule_unavailable_sources"] = prior.blocked
-			s.values["sun_elevation"] = prior.sun
-			s.beforeVirtual = nil
+			s.sunBeforeVirtual = nil
 		}
 	}
 }
@@ -192,12 +192,5 @@ type RuleEvalState struct {
 	values                               map[string]any
 	eligibleGear                         []string
 	gearManual, titleManual, sportManual bool
-	beforeVirtual                        *virtualInputs
-}
-
-// A later rule may undo a virtual flag set earlier in this pass. Only
-// restore sources that were available before the first such transition.
-type virtualInputs struct {
-	blocked []string
-	sun     any
+	sunBeforeVirtual                     any
 }

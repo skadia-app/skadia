@@ -50,11 +50,64 @@ func TestPreviewUnsetsVirtualWithoutLosingBlockedSources(t *testing.T) {
 		g.state(model.AutomationRule{}, d, nil)
 	}
 	set(true)
-	if g.values["sun_elevation"] != nil || !slices.Contains(g.values["rule_unavailable_sources"].([]string), "light") {
+	if _, visible := rules.TemplateInput("on_manual_apply", g.values)["sun_elevation"]; visible || g.values["sun_elevation"] != nil {
 		t.Fatal(g.values)
 	}
 	set(false)
 	if g.values["sun_elevation"] != 15.0 || !slices.Equal(g.values["rule_unavailable_sources"].([]string), []string{"geo", "weather"}) || g.values["exclude_from_heatmap"] != true {
 		t.Fatal(g.values)
+	}
+}
+
+func TestVirtualInputsMatchAfterReloadAndProjection(t *testing.T) {
+	db, ctx := openAutomationTestDB(t)
+	owner := insertAutomationTestUser(t, db, ctx)
+	var id string
+	if err := db.Pool.QueryRow(ctx, `
+		INSERT INTO activities(user_id, sport_type, started_at, is_virtual, exclude_from_heatmap,
+			start_location, end_location, start_city, time_of_day, rule_unavailable_sources)
+		VALUES($1, 'cycling', '2030-06-01 12:00:00+00', true, true,
+			ST_SetSRID(ST_MakePoint(12,11),4326), ST_SetSRID(ST_MakePoint(12,11),4326),
+			'Sample', ARRAY['tag'], ARRAY['weather'])
+		RETURNING id`, owner).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	initial, err := db.GetOwnedRuleInput(ctx, owner, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := func(values map[string]any, want string) {
+		t.Helper()
+		for _, condition := range []string{
+			`{"field":"start_city","op":"eq","value":"Sample"}`,
+			`{"field":"time_of_day","op":"contains","value":"tag"}`,
+			`{"field":"sun_elevation","op":"gt","value":0}`,
+			`{"field":"start_end_distance_m","op":"lt","value":10}`,
+			`{"field":"geofence","op":"eq","value":{"check":"start","mode":"inside","shape":"circle","lat":11,"lon":12,"radius_m":500}}`,
+		} {
+			rule := model.AutomationRule{TriggerEvent: "on_manual_apply", Conditions: json.RawMessage("[" + condition + "]"), Actions: json.RawMessage(`[{"action":"set_indoor","params":{"value":true}}]`)}
+			if d := rules.Decide(rule, values, false); d.Status != want || (want == "skipped" && d.Reason != "source_unavailable") {
+				t.Errorf("%s: got %+v, want %s", condition, d, want)
+			}
+		}
+		template := rules.TemplateInput("on_manual_apply", values)
+		for _, field := range []string{"start_city", "sun_elevation", "start_end_distance_m"} {
+			if _, visible := template[field]; visible != (want == "matched") {
+				t.Errorf("%s template visibility = %v, decision = %s", field, visible, want)
+			}
+		}
+		if _, visible := template["weather_temp_c"]; visible {
+			t.Error("originally unavailable weather became visible")
+		}
+	}
+	check(initial, "skipped")
+	state := RuleEvalState{}.fork(initial)
+	for _, virtual := range []bool{false, true, false} {
+		ApplyOutcomeToRuleState(state, CommittedChangeOutcome{"is_virtual", virtual}, StateLookup{})
+		if virtual {
+			check(state.values, "skipped")
+		} else {
+			check(state.values, "matched")
+		}
 	}
 }

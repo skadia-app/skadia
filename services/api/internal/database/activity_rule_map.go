@@ -4,13 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"math"
 	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
-	"github.com/sixdouglas/suncalc"
 
 	"github.com/skadia-app/skadia/services/api/internal/rules"
 )
@@ -440,9 +438,8 @@ func scanActivityRuleMap(row pgx.Row) (activityRuleInput, error) {
 	m["tag_ids"] = tagIDs
 
 	// Dynamic computed fields for rules engine
-	if !isVirtual && startLat != nil && startLon != nil && !startedAt.IsZero() {
-		pos := suncalc.GetPosition(startedAt, *startLat, *startLon)
-		m["sun_elevation"] = pos.Altitude * 180 / math.Pi
+	if !isVirtual {
+		m["sun_elevation"] = rules.SunElevation(m)
 	}
 	if startLat != nil && startLon != nil && endLat != nil && endLon != nil {
 		m["start_end_distance_m"] = rules.HaversineM(*startLat, *startLon, *endLat, *endLon)
