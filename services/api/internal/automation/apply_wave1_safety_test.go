@@ -40,7 +40,7 @@ func TestApplyChangesSkipsWebhooksForBulkAndManualApply(t *testing.T) {
 	}
 
 	stats := &ruleStats{}
-	ac := applyContext{trigger: "on_import", stats: stats}
+	ac := applyContext{trigger: "on_import", allowExternal: true, stats: stats}
 	defaultWebhookDispatcher = &WebhookDispatcher{isClosed: func() bool { return true }}
 	if _, err := applyChanges(context.Background(), nil, uuid.NewString(), "user-a", rule, actions, nil, ac); err != nil {
 		t.Fatal(err)
@@ -61,7 +61,7 @@ func TestApplyChangesSkipsWebhooksForBulkAndManualApply(t *testing.T) {
 
 	// A correction must not send another webhook.
 	if _, err := applyChanges(context.Background(), nil, uuid.NewString(), "user-a", rule, actions, nil,
-		applyContext{trigger: "on_enrichment_complete", reapply: true}); err != nil {
+		applyContext{trigger: "on_enrichment_complete"}); err != nil {
 		t.Fatalf("applyChanges: %v", err)
 	}
 	time.Sleep(50 * time.Millisecond)

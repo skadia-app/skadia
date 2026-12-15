@@ -110,6 +110,10 @@ func shouldEvaluateRule(rule model.AutomationRule, triggerEvent string) bool {
 // ApplyOptions controls optional behavior during a single rule run.
 type ApplyOptions struct {
 	Filter database.ActivityRuleFilter
+	// Only the file importer can defer usage until FinishRuleGearImport.
+	DeferGearTotals bool
+	// External effects are opt-in and limited to fresh import phases.
+	AllowExternal bool
 	// OverrideTagRemovals is honored only for explicit manual runs.
 	OverrideTagRemovals bool
 	Changes             *database.RuleChanges
@@ -124,8 +128,8 @@ type applyContext struct {
 	overrideTagRemovals bool
 	changes             *database.RuleChanges
 	trigger             string
-	reapply             bool
-	importing           bool
+	allowExternal       bool
+	deferGearTotals     bool
 }
 
 func (ac applyContext) record(mutated bool, field string, value any) {
@@ -134,7 +138,7 @@ func (ac applyContext) record(mutated bool, field string, value any) {
 	}
 }
 
-func (ac applyContext) external() bool { return !ac.reapply && runTaskFires(ac.trigger) }
+func (ac applyContext) external() bool { return ac.allowExternal && runTaskFires(ac.trigger) }
 
 func (ac applyContext) eligible(rule model.AutomationRule, created time.Time) bool {
 	if !shouldEvaluateRule(rule, ac.trigger) {
@@ -150,27 +154,23 @@ func (ac applyContext) eligible(rule model.AutomationRule, created time.Time) bo
 // Returns changed=true whenever at least one committed rule action or
 // retraction mutated the activity, including when a later action fails.
 func ApplyRulesToActivity(ctx context.Context, db *database.DB, activityID, userID string, allRules []model.AutomationRule, occasion Occasion) (bool, error) {
-	return ApplyRulesToActivityWithOptions(ctx, db, activityID, userID, allRules, occasion, ApplyOptions{})
+	return ApplyRulesToActivityWithOptions(ctx, db, activityID, userID, allRules, occasion, ApplyOptions{AllowExternal: true})
 }
 
 // ApplyRulesToActivityWithOptions can collect committed changes for reconciliation.
 func ApplyRulesToActivityWithOptions(ctx context.Context, db *database.DB, activityID, userID string, allRules []model.AutomationRule, occasion Occasion, opts ApplyOptions) (bool, error) {
 	return applyRulesToActivity(ctx, db, activityID, userID, allRules, applyContext{
 		trigger:             string(occasion),
-		importing:           occasion == Import || occasion == Enriched,
+		deferGearTotals:     opts.DeferGearTotals,
+		allowExternal:       opts.AllowExternal,
 		changes:             opts.Changes,
 		overrideTagRemovals: occasion == Manual && opts.OverrideTagRemovals,
 	})
 }
 
-// ReprocessImport uses pending gear totals but suppresses external actions.
-func ReprocessImport(ctx context.Context, db *database.DB, activityID, userID string, allRules []model.AutomationRule, occasion Occasion) (bool, error) {
-	return applyRulesToActivity(ctx, db, activityID, userID, allRules, applyContext{trigger: string(occasion), reapply: true, importing: true})
-}
-
 // ReapplyRulesToActivity handles corrections, replacements and resumed imports without external effects.
 func ReapplyRulesToActivity(ctx context.Context, db *database.DB, activityID, userID string, allRules []model.AutomationRule, occasion Occasion) (bool, error) {
-	return applyRulesToActivity(ctx, db, activityID, userID, allRules, applyContext{trigger: string(occasion), reapply: true})
+	return ApplyRulesToActivityWithOptions(ctx, db, activityID, userID, allRules, occasion, ApplyOptions{})
 }
 
 func applyRulesToActivity(ctx context.Context, db *database.DB, activityID, userID string, allRules []model.AutomationRule, ac applyContext) (bool, error) {
@@ -194,7 +194,7 @@ func applyRulesToActivity(ctx context.Context, db *database.DB, activityID, user
 	if actMap == nil {
 		return false, database.ErrNotFound
 	}
-	if ac.importing {
+	if ac.deferGearTotals {
 		// The postprocess owner has already installed the new track. Other
 		// invocations cannot use partial inputs before import completion.
 		delete(actMap, "rule_pending_import")
@@ -468,7 +468,7 @@ func applyChanges(ctx context.Context, db *database.DB, activityID, userID strin
 			}
 			ac.stats.observe(database.GearRuleWarnings, "", "")
 			// Import changes remain pending until the postprocess owner finalizes them.
-			if ac.importing {
+			if ac.deferGearTotals {
 				mutated, err := db.ApplyImportGearChange(ctx, userID, activityID, gearID)
 				ac.record(mutated, change.Field, val)
 				if mutated && ac.changes != nil {

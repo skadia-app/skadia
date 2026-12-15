@@ -408,14 +408,15 @@ func TestRuleOccasionsAndHistory(t *testing.T) {
 		triggers []string
 		external bool
 	}{
-		{applyContext{trigger: "on_import", importing: true}, []string{"on_import"}, true},
-		{applyContext{trigger: "on_enrichment_complete", importing: true}, []string{"on_enrichment_complete"}, true},
-		{applyContext{trigger: "on_import", importing: true, reapply: true}, []string{"on_import"}, false},
-		{applyContext{trigger: "on_enrichment_complete", importing: true, reapply: true}, []string{"on_enrichment_complete"}, false},
-		{applyContext{trigger: "on_enrichment_complete", reapply: true}, []string{"on_enrichment_complete"}, false},
-		{applyContext{trigger: "recompute"}, []string{"on_import", "on_enrichment_complete"}, false},
+		{applyContext{trigger: "on_import", deferGearTotals: true, allowExternal: true}, []string{"on_import"}, true},
+		{applyContext{trigger: "on_enrichment_complete", deferGearTotals: true, allowExternal: true}, []string{"on_enrichment_complete"}, true},
+		{applyContext{trigger: "on_import", deferGearTotals: true}, []string{"on_import"}, false},
+		{applyContext{trigger: "on_enrichment_complete", deferGearTotals: true}, []string{"on_enrichment_complete"}, false},
+		{applyContext{trigger: "on_enrichment_complete"}, []string{"on_enrichment_complete"}, false},
+		{applyContext{trigger: "on_import", allowExternal: true}, []string{"on_import"}, true},
+		{applyContext{trigger: "recompute", allowExternal: true}, []string{"on_import", "on_enrichment_complete"}, false},
 		{applyContext{trigger: "backfill"}, []string{"on_import", "on_enrichment_complete"}, false},
-		{applyContext{trigger: "manual"}, []string{"on_import", "on_enrichment_complete", "on_manual_apply"}, false},
+		{applyContext{trigger: "manual", allowExternal: true}, []string{"on_import", "on_enrichment_complete", "on_manual_apply"}, false},
 	} {
 		if tc.ac.external() != tc.external {
 			t.Errorf("%+v: external eligibility", tc.ac)
