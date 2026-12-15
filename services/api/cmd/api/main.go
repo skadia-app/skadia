@@ -34,12 +34,7 @@ import (
 
 func main() {
 	configureLogging()
-	if len(os.Args) > 1 {
-		if run := lookupCommand(os.Args[1]); run != nil {
-			os.Exit(run(os.Args[2:]))
-		}
-	}
-	runServer()
+	os.Exit(runAPI(os.Args[1:], runServer))
 }
 
 func configureLogging() {

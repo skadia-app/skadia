@@ -24,17 +24,38 @@ func TestCommandExitCodesWithoutDatabase(t *testing.T) {
 		{"import", nil, 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			run := lookupCommand(tc.name)
-			if run == nil {
-				t.Fatal("expected a registered command handler")
+			// Both an unknown command and a recognized command with
+			// invalid flags can return status 2.
+			if apiCommands[tc.name] == nil {
+				t.Fatal("missing command handler")
 			}
-			if got := run(tc.args); got != tc.want {
+			args := append([]string{tc.name}, tc.args...)
+			got := runAPI(args, func() { t.Fatal("command started the server") })
+			if got != tc.want {
 				t.Fatalf("exit code = %d, want %d", got, tc.want)
 			}
 		})
 	}
-	if lookupCommand("unknown") != nil {
-		t.Fatal("unrecognized command resolved to a handler")
+}
+
+func TestOnlyBareInvocationStartsServer(t *testing.T) {
+	for _, tc := range []struct {
+		args       []string
+		wantCode   int
+		wantStarts int
+	}{
+		{nil, 0, 1},
+		{[]string{""}, 2, 0},
+		{[]string{"repair-regsitry", "-dry-run"}, 2, 0},
+		{[]string{"--unknown"}, 2, 0},
+		{[]string{"--help"}, 0, 0},
+		{[]string{"-h"}, 0, 0},
+	} {
+		starts := 0
+		code := runAPI(tc.args, func() { starts++ })
+		if code != tc.wantCode || starts != tc.wantStarts {
+			t.Errorf("args %q: exit code %d, server starts %d, want %d and %d", tc.args, code, starts, tc.wantCode, tc.wantStarts)
+		}
 	}
 }
 
