@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/sixdouglas/suncalc"
 
 	"github.com/skadia-app/skadia/services/api/internal/rules"
@@ -64,8 +65,7 @@ const activityRuleMapSQL = `
             COALESCE(ARRAY(SELECT lower(t.id::text) FROM tags t WHERE t.user_id=a.user_id AND t.is_system AND (t.category='weather' OR COALESCE(t.system_code, '') LIKE 'weather_%') ORDER BY 1), '{}'::text[]),
 			a.avg_temperature_c, a.min_temperature_c, a.max_temperature_c,
 			a.start_city, a.start_state, a.start_country, a.start_country_code, a.end_city,
-			(SELECT aga.gear_id::text FROM activity_gear_assignments aga
-			 WHERE aga.activity_id = a.id AND aga.user_id=a.user_id AND aga.role_key = 'primary' LIMIT 1) AS gear_id,
+			assigned.gear_id, assigned.gear_name,
 			a.tags,
 			COALESCE(ARRAY(
 				SELECT DISTINCT lower(at.tag_id::text)
@@ -90,50 +90,69 @@ const activityRuleMapSQL = `
 			w.wind_speed_ms AS weather_wind_speed_ms,
 			w.wind_gusts_ms AS weather_wind_gusts_ms,
 			w.condition AS weather_condition,
-			wm.temp_min AS weather_temp_min_c,
-			wm.temp_max AS weather_temp_max_c,
+			w.temp_min AS weather_temp_min_c,
+			w.temp_max AS weather_temp_max_c,
 			a.created_at AS activity_created_at,
-			gt.summit_count, gt.has_pass, gt.border_crossing_count,
+			gt.summit_count, gt.highest_summit, gt.has_pass, gt.border_crossing_count,
 			st.has_gastronomy_stop, st.stop_count,
 			iv.has_structured_intervals, iv.interval_count,
-			hc.has_hc_climb,
-			sf.surface_paved_pct, sf.surface_gravel_pct, sf.surface_trail_pct, sf.surface_unknown_pct,
+			cd.has_hc_climb,
+			sf.surface_row_count, sf.surface_paved_pct, sf.surface_gravel_pct, sf.surface_trail_pct, sf.surface_unknown_pct,
 			a.is_commute,
 			a.swim_stroke, a.pool_length_m, a.num_active_lengths,
 			a.max_depth_m, a.avg_depth_m, a.end_cns_pct,
 			a.jump_count, a.total_grit, a.avg_flow,
 			a.avg_lev_motor_power_w, a.lev_battery_consumption_pct,
-				a.parent_id, (COALESCE(a.num_sessions,0)>1 OR (a.sport_type='multisport' AND a.parent_id IS NULL AND EXISTS (SELECT FROM activities c WHERE c.parent_id=a.id AND c.user_id=a.user_id))),
-				a.total_calories,
-				a.aerobic_training_effect, a.anaerobic_training_effect,
-				a.training_load_peak,
-				a.avg_spo2_pct, a.avg_respiration_rate, a.avg_stress_level,
-				a.session_rmssd_ms, a.avg_core_temperature_c, a.threshold_power_w,
-				a.aerobic_decoupling, a.variability_index, a.efficiency_factor,
-				a.intensity_factor, a.workout_rpe, a.workout_feel
+			a.parent_id, (COALESCE(a.num_sessions,0)>1 OR (a.sport_type='multisport' AND a.parent_id IS NULL AND EXISTS (SELECT FROM activities c WHERE c.parent_id=a.id AND c.user_id=a.user_id))),
+			a.total_calories,
+			a.aerobic_training_effect, a.anaerobic_training_effect,
+			a.training_load_peak,
+			a.avg_spo2_pct, a.avg_respiration_rate, a.avg_stress_level,
+			a.session_rmssd_ms, a.avg_core_temperature_c, a.threshold_power_w,
+			a.aerobic_decoupling, a.variability_index, a.efficiency_factor,
+			a.intensity_factor, a.workout_rpe, a.workout_feel,
+			a.updated_at, a.timezone, a.is_manual_entry, a.original_file_format,
+			COALESCE(a.sport_type_is_manual, false), a.is_group_secondary,
+			EXISTS (SELECT 1 FROM recording_group_members rgm WHERE rgm.activity_id = a.id)
+				AND NOT a.is_group_secondary AS is_group_primary,
+			EXISTS (SELECT 1 FROM activity_fusion_memberships afm
+				WHERE afm.merged_id = a.id AND afm.user_id = a.user_id) AS is_fused,
+			d.id::text, d.product_name, d.manufacturer
 		FROM activities a
-		LEFT JOIN (SELECT activity_id, COUNT(*)::int AS cnt FROM activity_photos GROUP BY activity_id) pc ON pc.activity_id = a.id
-		LEFT JOIN (SELECT activity_id, COUNT(*)::int AS cnt FROM activity_detected_laps GROUP BY activity_id) lc ON lc.activity_id = a.id
-		LEFT JOIN (
-			SELECT activity_id,
-			       COUNT(*)::int AS climb_count,
-			       MIN(CASE WHEN category ~ '^[0-9]+$' THEN category::int END) AS max_category
-			FROM activity_climbs GROUP BY activity_id
-		) cd ON cd.activity_id = a.id
+		LEFT JOIN devices d ON d.id = a.recording_device_id AND d.user_id = a.user_id
 		LEFT JOIN LATERAL (
-			SELECT temp_c, humidity, wind_speed_ms, wind_gusts_ms, condition
+			SELECT g.id::text AS gear_id, g.name AS gear_name
+			FROM activity_gear_assignments aga
+			JOIN gear g ON g.id = aga.gear_id AND g.user_id = a.user_id
+			WHERE aga.activity_id = a.id AND aga.user_id = a.user_id AND aga.role_key = 'primary'
+			LIMIT 1
+		) assigned ON true
+		LEFT JOIN LATERAL (
+			SELECT COUNT(*)::int AS cnt FROM activity_photos WHERE activity_id = a.id
+		) pc ON true
+		LEFT JOIN LATERAL (
+			SELECT COUNT(*)::int AS cnt FROM activity_detected_laps WHERE activity_id = a.id
+		) lc ON true
+		LEFT JOIN LATERAL (
+			SELECT COUNT(*)::int AS climb_count,
+			       MIN(CASE WHEN category ~ '^[0-9]+$' THEN category::int END) AS max_category,
+			       COALESCE(BOOL_OR(category = 'HC'), false) AS has_hc_climb
+			FROM activity_climbs WHERE activity_id = a.id
+		) cd ON true
+		LEFT JOIN LATERAL (
+			SELECT temp_c, humidity, wind_speed_ms, wind_gusts_ms, condition,
+			       MIN(temp_c) OVER () AS temp_min, MAX(temp_c) OVER () AS temp_max
 			FROM activity_weather
 			WHERE activity_id = a.id
 			ORDER BY CASE reading_type WHEN 'single' THEN 0 WHEN 'start' THEN 1 ELSE 2 END
 			LIMIT 1
 		) w ON true
 		LEFT JOIN LATERAL (
-			SELECT MIN(temp_c) AS temp_min, MAX(temp_c) AS temp_max
-			FROM activity_weather WHERE activity_id = a.id
-		) wm ON true
-		LEFT JOIN LATERAL (
 			SELECT
 				COUNT(*) FILTER (WHERE category = 'summit')::int AS summit_count,
+				(SELECT g.name FROM activity_geo_tags g
+				 WHERE g.activity_id = a.id AND g.category = 'summit' AND g.name IS NOT NULL AND g.name <> ''
+				 ORDER BY COALESCE(g.ele_m, g.ele) DESC NULLS LAST, g.name, g.id LIMIT 1) AS highest_summit,
 				(COUNT(*) FILTER (WHERE category = 'pass') > 0) AS has_pass,
 				COUNT(*) FILTER (WHERE category = 'border' AND admin_level = 2)::int AS border_crossing_count
 			FROM activity_geo_tags WHERE activity_id = a.id
@@ -151,11 +170,8 @@ const activityRuleMapSQL = `
 			FROM activity_intervals WHERE activity_id = a.id
 		) iv ON true
 		LEFT JOIN LATERAL (
-			SELECT (COUNT(*) FILTER (WHERE category = 'HC') > 0) AS has_hc_climb
-			FROM activity_climbs WHERE activity_id = a.id
-		) hc ON true
-		LEFT JOIN LATERAL (
 			SELECT
+				COUNT(*)::int AS surface_row_count,
 				COALESCE(SUM(percentage) FILTER (WHERE type IN ('asphalt','paved','concrete','concrete:plates','concrete:lanes','paving_stones','sett')), 0) AS surface_paved_pct,
 				COALESCE(SUM(percentage) FILTER (WHERE type IN ('gravel','compacted','fine_gravel','pebblestone')), 0) AS surface_gravel_pct,
 				COALESCE(SUM(percentage) FILTER (WHERE type IN ('ground','dirt','earth','grass','mud','sand','wood','woodchips','rock','stepping_stones')), 0) AS surface_trail_pct,
@@ -167,6 +183,11 @@ const activityRuleMapSQL = `
 func scanActivityRuleMap(row pgx.Row) (map[string]any, error) {
 	var pendingImport, excludeHeatmap, excludeStats bool
 	var (
+		updatedAt                                                             pgtype.Timestamptz
+		timezone, fileFormat, gearName, highestSummit                         *string
+		deviceID, deviceName, manufacturer                                    *string
+		isManualEntry, manualSport, secondary, primary, fused                 bool
+		surfaceRowCount                                                       int
 		unavailable, weatherTags, weatherTagIDs                               []string
 		sportType, subType, source, intensity, title, description             *string
 		isIndoor, isElectric, isVirtual, hasGPS, hideMap, isRoundTrip         bool
@@ -235,7 +256,7 @@ func scanActivityRuleMap(row pgx.Row) (map[string]any, error) {
 		&avgPowerW, &maxPowerW, &minPowerW, &normPowerW, &tss, &computedTSS, &trimp, &unavailable, &pendingImport, &excludeHeatmap, &excludeStats, &weatherTags, &weatherTagIDs,
 		&avgTempC, &minTempC, &maxTempC,
 		&startCity, &startState, &startCountry, &startCountryCode, &endCity,
-		&gearID, &tags, &tagIDs,
+		&gearID, &gearName, &tags, &tagIDs,
 		&startedAt,
 		&startLat, &startLon,
 		&endLat, &endLon,
@@ -246,11 +267,11 @@ func scanActivityRuleMap(row pgx.Row) (map[string]any, error) {
 		&weatherTempC, &weatherHumidity, &weatherWindSpeedMS, &weatherWindGustsMS,
 		&weatherCondition, &weatherTempMinC, &weatherTempMaxC,
 		&activityCreatedAt,
-		&summitCount, &hasPass, &borderCrossingCount,
+		&summitCount, &highestSummit, &hasPass, &borderCrossingCount,
 		&hasGastroStop, &stopCount,
 		&hasStructuredIntervals, &intervalCount,
 		&hasHCClimb,
-		&surfacePavedPct, &surfaceGravelPct, &surfaceTrailPct, &surfaceUnknownPct,
+		&surfaceRowCount, &surfacePavedPct, &surfaceGravelPct, &surfaceTrailPct, &surfaceUnknownPct,
 		&isCommute,
 		&swimStroke, &poolLengthM, &numActiveLengths,
 		&maxDepthM, &avgDepthM, &endCnsPct,
@@ -263,6 +284,8 @@ func scanActivityRuleMap(row pgx.Row) (map[string]any, error) {
 		&sessionRmssdMs, &avgCoreTemperature, &thresholdPowerW,
 		&aerobicDecoupling, &variabilityIndex,
 		&efficiencyFactor, &intensityFactor, &workoutRPE, &workoutFeel,
+		&updatedAt, &timezone, &isManualEntry, &fileFormat, &manualSport, &secondary, &primary, &fused,
+		&deviceID, &deviceName, &manufacturer,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
@@ -334,6 +357,20 @@ func scanActivityRuleMap(row pgx.Row) (map[string]any, error) {
 	m["start_country_code"] = ruleValue(startCountryCode)
 	m["end_city"] = ruleValue(endCity)
 	m["gear_id"] = ruleValue(gearID)
+	m["gear_name"] = ruleValue(gearName)
+	m["highest_summit"] = ruleValue(highestSummit)
+	m["recording_device_id"] = ruleValue(deviceID)
+	m["recording_device_product_name"] = ruleValue(deviceName)
+	m["recording_device_manufacturer"] = ruleValue(manufacturer)
+	m["timezone"] = ruleValue(timezone)
+	m["original_file_format"] = ruleValue(fileFormat)
+	m["updated_at"] = updatedAt.Time
+	m["is_manual_entry"] = isManualEntry
+	m["sport_type_is_manual"] = manualSport
+	m["is_group_secondary"] = secondary
+	m["is_group_primary"] = primary
+	m["is_fused"] = fused
+	m["surface_row_count"] = surfaceRowCount
 	m["start_lat"] = ruleValue(startLat)
 	m["start_lon"] = ruleValue(startLon)
 	m["end_lat"] = ruleValue(endLat)
@@ -450,21 +487,6 @@ func loadOptionalRuleInputs(ctx context.Context, q dbQueryer, activityID string,
 			m["segment_efforts"] = efforts
 		}
 		return err
-	}); err != nil {
-		return err
-	}
-	if err := withOptionalSavepoint(ctx, q, func(sq dbQueryer) error {
-		var device, name, manufacturer *string
-		if err := sq.QueryRow(ctx, `
-            SELECT d.id::text,d.product_name,d.manufacturer FROM activities a
-            LEFT JOIN devices d ON d.id=a.recording_device_id AND d.user_id=a.user_id
-            WHERE a.id=$1`, activityID).Scan(&device, &name, &manufacturer); err != nil {
-			return err
-		}
-		m["recording_device_id"] = ruleValue(device)
-		m["recording_device_product_name"] = ruleValue(name)
-		m["recording_device_manufacturer"] = ruleValue(manufacturer)
-		return nil
 	}); err != nil {
 		return err
 	}

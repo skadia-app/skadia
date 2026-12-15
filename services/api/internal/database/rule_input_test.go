@@ -1,0 +1,78 @@
+package database
+
+import (
+	"reflect"
+	"testing"
+	"time"
+)
+
+func TestRuleInputMainRow(t *testing.T) {
+	db, userID, gearID, actID := seedGearAndActivity(t)
+	ctx := t.Context()
+	tx, err := db.Pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+
+	var deviceID string
+	if err := tx.QueryRow(ctx, `
+		INSERT INTO devices (user_id, type, manufacturer, product_name)
+		VALUES ($1, 'recorder', 'Synthetic', 'Recorder') RETURNING id`, userID).Scan(&deviceID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(ctx, `
+		UPDATE activities SET recording_device_id = $1, timezone = '+05:45',
+			original_file_format = 'gpx', sport_type_is_manual = true
+		WHERE id = $2`, deviceID, actID); err != nil {
+		t.Fatal(err)
+	}
+	for _, query := range []string{
+		`INSERT INTO activity_weather (activity_id, reading_type, temp_c, condition)
+		 VALUES ($1,'summit',-3,'snow'), ($1,'start',17,'rain'), ($1,'single',6,'cloudy')`,
+		`INSERT INTO activity_climbs (activity_id, climb_number, category)
+		 VALUES ($1,1,'HC'), ($1,2,'2'), ($1,3,'4')`,
+		`INSERT INTO activity_geo_tags (activity_id, category, name, ele_m, ele)
+		 VALUES ($1,'summit','Bravo',200,NULL), ($1,'summit','Alpha',NULL,200),
+		        ($1,'summit','Charlie',100,300), ($1,'summit','',400,NULL)`,
+		`INSERT INTO activity_enrichments (activity_id, category, type, percentage, length_m)
+		 VALUES ($1,'surface','gravel',100,1000)`,
+	} {
+		if _, err := tx.Exec(ctx, query, actID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	m, err := db.GetActivityAsMapTx(ctx, tx, actID, userID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertRuleInputFields(t, m, map[string]any{
+		"recording_device_id": deviceID, "recording_device_manufacturer": "Synthetic",
+		"recording_device_product_name": "Recorder", "gear_id": gearID, "gear_name": "TestBike-" + userID[:8],
+		"highest_summit": "Alpha", "climb_count": 3, "climb_category_max": 2, "has_hc_climb": true,
+		"weather_temp_c": 6.0, "weather_temp_min_c": -3.0, "weather_temp_max_c": 17.0, "weather_condition": "cloudy",
+		"surface_row_count": 1, "surface_gravel_pct": 100.0,
+		"timezone": "+05:45", "original_file_format": "gpx", "sport_type_is_manual": true,
+		"is_group_primary": false, "is_group_secondary": false, "is_manual_entry": false, "is_fused": false,
+	})
+	if updated, ok := m["updated_at"].(time.Time); !ok || updated.IsZero() {
+		t.Errorf("missing revision timestamp: %v", m["updated_at"])
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM activity_weather WHERE activity_id = $1 AND reading_type = 'single'`, actID); err != nil {
+		t.Fatal(err)
+	}
+	m, err = db.GetActivityAsMapTx(ctx, tx, actID, userID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertRuleInputFields(t, m, map[string]any{"weather_temp_c": 17.0, "weather_condition": "rain"})
+}
+
+func assertRuleInputFields(t *testing.T, got, want map[string]any) {
+	t.Helper()
+	for key, expected := range want {
+		if value, ok := got[key]; !ok || !reflect.DeepEqual(value, expected) {
+			t.Errorf("%s = %#v (present %t), want %#v", key, value, ok, expected)
+		}
+	}
+}
