@@ -1,10 +1,10 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import '@testing-library/jest-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import RuleEditor from '../RuleEditor'
 import { fetchTags, type Tag } from '@/api/tags'
-import { parseBranches } from '../rule-editor/normalize'
+import { parseBranches, serializeBranches } from '../rule-editor/normalize'
 import type { AutomationRule, RuleCondition } from '@/api/types'
 import { i18n } from '@/i18n/i18n'
 
@@ -318,12 +318,15 @@ describe('Editing saved rules', () => {
     ['has_tag', 'neq'],
     ['tags', 'contains'],
   ])('prevents import matches on weather tags in %s without losing the selection', async (field, op) => {
+    const precipId = 'abcd1234-ef56-4111-abcd-1234567890ef'
+    const windId = 'beef2222-cafe-4222-8222-22222222222b'
+    const customId = 'dead3333-face-4333-8333-33333333333c'
     vi.mocked(fetchTags).mockResolvedValueOnce([
-      { id: 'precipitation', name: 'Drizzle', category: 'weather', is_system: true },
-      { id: 'wind', name: 'Gale', category: 'weather', is_system: true },
-      { id: 'custom', name: 'Storm ride', category: 'weather', is_system: false },
+      { id: precipId, name: 'Drizzle', category: 'weather', is_system: true },
+      { id: windId, name: 'Gale', category: 'weather', is_system: true },
+      { id: customId, name: 'Storm ride', category: 'weather', is_system: false },
     ] as Tag[])
-    const onSave = renderEditor({ branches: withElseIf({ field, op, value: 'Drizzle' }) })
+    const onSave = renderEditor({ branches: withElseIf({ field, op, value: precipId.toUpperCase() }) })
     await screen.findByRole('option', { name: 'Storm ride' })
     expect(screen.queryByRole('option', { name: 'Gale' })).toBeNull()
     expect(screen.getByRole('option', { name: 'Drizzle' })).toBeDisabled()
@@ -337,8 +340,127 @@ describe('Editing saved rules', () => {
     expect(onSave.mock.calls[0][0].branches[1].condition_groups[0].conditions[0]).toEqual({
       field,
       op,
-      value: 'Drizzle',
+      value: precipId,
     })
+  })
+
+  it('shows a repair warning and retains unlisted missing tag IDs without crashing', async () => {
+    const missingId = 'dead0000-beef-4999-8999-99999999999f'
+    vi.mocked(fetchTags).mockResolvedValueOnce([
+      { id: 'cafe4444-4444-4444-8444-44444444444f', name: 'Existing', category: 'custom', is_system: false },
+    ] as Tag[])
+    const onSave = renderEditor({
+      condition_groups: mainGroup({ field: 'has_tag', op: 'eq', value: missingId.toUpperCase() }),
+    })
+    await screen.findByRole('option', { name: 'Existing' })
+    const unlistedOption = screen.getByRole('option', { name: `Unlisted (${missingId})` })
+    expect(unlistedOption).toBeInTheDocument()
+    const tagSelect = unlistedOption.closest('select')!
+    expect(tagSelect).toHaveValue(missingId)
+    expect(tagSelect).toHaveAttribute('aria-invalid', 'true')
+    expect(screen.getByRole('alert')).toHaveTextContent('The selected tag is no longer available. Choose another tag.')
+    save()
+    await waitFor(() => expect(onSave).toHaveBeenCalled())
+    expect(onSave.mock.calls[0][0].conditions[0]).toEqual({
+      field: 'has_tag',
+      op: 'eq',
+      value: missingId,
+    })
+  })
+
+  it('excludes empty-ID orphan tag records from condition and action dropdowns and warns on legacy tag names', async () => {
+    const validId = 'abcd1234-ef56-4789-abcd-1234567890ef'
+    vi.mocked(fetchTags).mockResolvedValueOnce([
+      { id: '', name: 'EmptyOrphan', category: 'custom', is_system: false },
+      { id: '   ', name: 'BlankOrphan', category: 'custom', is_system: false },
+      { id: validId.toUpperCase(), name: 'ValidTag', category: 'custom', is_system: false },
+    ] as Tag[])
+    const onSave = renderEditor({
+      condition_groups: mainGroup({ field: 'tags', op: 'contains', value: 'LegacyTagName' }),
+      actions: [{ action: 'add_tag', params: { tag_id: validId.toUpperCase() } }],
+    })
+    await screen.findAllByRole('option', { name: 'ValidTag' })
+    expect(screen.queryByRole('option', { name: 'EmptyOrphan' })).toBeNull()
+    expect(screen.queryByRole('option', { name: 'BlankOrphan' })).toBeNull()
+
+    const unlistedCondOption = screen.getByRole('option', { name: 'Unlisted (LegacyTagName)' })
+    const condSelect = unlistedCondOption.closest('select')!
+    expect(condSelect).toHaveValue('LegacyTagName')
+    expect(condSelect).toHaveAttribute('aria-invalid', 'true')
+    expect(
+      within(condSelect)
+        .getAllByRole('option')
+        .map(o => (o as HTMLOptionElement).value),
+    ).toEqual(['', 'LegacyTagName', validId])
+    expect(screen.getByRole('alert')).toHaveTextContent('The selected tag is no longer available. Choose another tag.')
+
+    save()
+    await waitFor(() => expect(onSave).toHaveBeenCalled())
+    expect(onSave.mock.calls[0][0].actions).toEqual([{ action: 'add_tag', params: { tag_id: validId } }])
+  })
+
+  it('shows a repair warning on missing add_tag action references and normalizes uppercase UUIDs', async () => {
+    const missingActionTagId = 'face0000-dead-4000-8000-abcdef123456'
+    vi.mocked(fetchTags).mockResolvedValueOnce([
+      { id: '1234abcd-ef56-4789-abcd-000000000001', name: 'Owned', category: 'custom', is_system: false },
+    ] as Tag[])
+    const onSave = renderEditor({
+      actions: [{ action: 'remove_tag', params: { tag_id: missingActionTagId.toUpperCase() } }],
+    })
+    await screen.findByRole('option', { name: 'Owned' })
+    const unlistedActionOption = screen.getByRole('option', { name: `Unlisted (${missingActionTagId})` })
+    const actionSelect = unlistedActionOption.closest('select')!
+    expect(actionSelect).toHaveValue(missingActionTagId)
+    expect(actionSelect).toHaveAttribute('aria-invalid', 'true')
+    expect(screen.getByRole('alert')).toHaveTextContent('The selected tag is no longer available. Choose another tag.')
+
+    save()
+    await waitFor(() => expect(onSave).toHaveBeenCalled())
+    expect(onSave.mock.calls[0][0].actions).toEqual([{ action: 'remove_tag', params: { tag_id: missingActionTagId } }])
+  })
+
+  it('canonicalizes uppercase hex UUIDs for catalog reference fields and actions while leaving non-UUIDs untouched', () => {
+    const tagUuid = 'abcd1234-ef56-4789-abcd-1234567890ef'
+    const gearUuid = 'beef0000-1111-4222-8333-abcdefabcdef'
+    const segUuid = 'cafe0000-2222-4333-8444-fedcbafedcba'
+    const deviceUuid = 'dead0000-3333-4444-8555-0123456789ab'
+    const loaded = parseBranches({
+      condition_groups: [
+        {
+          logic: 'and',
+          conditions: [
+            { field: 'has_tag', op: 'eq', value: tagUuid.toUpperCase() },
+            { field: 'tags', op: 'contains', value: tagUuid.toUpperCase() },
+            { field: 'gear_id', op: 'in', value: [gearUuid.toUpperCase(), gearUuid] },
+            { field: 'segment_effort_rank', op: 'lte', value: { segment_id: segUuid.toUpperCase(), rank: 3 } },
+            { field: 'sensor_device_ids', op: 'contains', value: [deviceUuid.toUpperCase()] },
+            { field: 'title', op: 'eq', value: 'ABCD1234-EF56-4789-ABCD-1234567890EF' },
+          ],
+        },
+      ],
+      actions: [
+        { action: 'add_tag', params: { tag_id: tagUuid.toUpperCase() } },
+        { action: 'set_gear', params: { gear_id: gearUuid.toUpperCase() } },
+      ],
+    })
+    expect(loaded?.[0].condition_groups[0].conditions).toEqual([
+      { field: 'has_tag', op: 'eq', value: tagUuid },
+      { field: 'tags', op: 'contains', value: tagUuid },
+      { field: 'gear_id', op: 'in', value: [gearUuid] },
+      { field: 'segment_effort_rank', op: 'lte', value: { segment_id: segUuid, rank: 3 } },
+      { field: 'sensor_device_ids', op: 'contains', value: [deviceUuid] },
+      { field: 'title', op: 'eq', value: 'ABCD1234-EF56-4789-ABCD-1234567890EF' },
+    ])
+    expect(loaded?.[0].actions).toEqual([
+      { action: 'add_tag', params: { tag_id: tagUuid } },
+      { action: 'set_gear', params: { gear_id: gearUuid } },
+    ])
+
+    const serialized = serializeBranches(loaded!, 'on_enrichment_complete', [], ((key: string) => key) as never, 'en')
+    expect(serialized.actions).toEqual([
+      { action: 'add_tag', params: { tag_id: tagUuid } },
+      { action: 'set_gear', params: { gear_id: gearUuid } },
+    ])
   })
 
   it('keeps weather substrings and highlights trigger conflicts in secondary branches', () => {

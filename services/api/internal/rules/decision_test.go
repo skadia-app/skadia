@@ -95,7 +95,10 @@ func TestDecisionOperators(t *testing.T) {
 		{"avg_pace_min_km", "lt", "5", "avg_speed_ms", 0, "no_match"},
 		{"segment_effort_rank", "lte", `{"segment_id":"` + testTarget + `","rank":2}`, "segment_efforts", []map[string]any{{"segment_id": testTarget, "rank": 4}, {"segment_id": testTarget, "rank": 2}}, "matched"},
 		{"has_segment_effort", "neq", `"` + testTarget + `"`, "segment_efforts", []map[string]any{}, "matched"},
-		{"has_tag", "neq", `"tag"`, "tags", []string{}, "matched"},
+		{"has_tag", "neq", `"` + testTarget + `"`, "tag_ids", []string{}, "matched"},
+		{"has_tag", "eq", `"` + strings.ToUpper(testTarget) + `"`, "tag_ids", []string{testTarget}, "matched"},
+		{"tags", "contains", `"` + strings.ToUpper(testTarget) + `"`, "tag_ids", []string{testTarget}, "matched"},
+		{"tags", "not_contains", `"` + testTarget + `"`, "tag_ids", []string{}, "matched"},
 	} {
 		r := decisionRule(`[{"field":"` + tc.field + `","op":"` + tc.op + `","value":` + tc.value + `}]`)
 		if d := Decide(r, map[string]any{tc.key: tc.source}, true); d.Status != tc.want {
@@ -195,5 +198,45 @@ func TestSourceRuleUsesCanonicalValuesOnlyForNewMatcher(t *testing.T) {
 	}
 	if data["source"] != "Komoot" || LegacyDecision(r, data).Status != "no_match" {
 		t.Fatal("legacy comparison must retain the original input and case-sensitive matching")
+	}
+}
+
+func TestTagConditionUppercaseUUIDAndWeatherTagIDs(t *testing.T) {
+	upperTag := strings.ToUpper(testTarget)
+	otherTag := "0a1b2c3d-0000-4000-8000-000000000002"
+	for _, tc := range []struct {
+		field, op, operand string
+		tagIDs             []string
+		want               string
+	}{
+		{"has_tag", "eq", upperTag, []string{testTarget}, "matched"},
+		{"has_tag", "eq", testTarget, []string{upperTag}, "matched"},
+		{"has_tag", "neq", upperTag, []string{testTarget}, "no_match"},
+		{"has_tag", "neq", upperTag, []string{otherTag}, "matched"},
+		{"tags", "contains", upperTag, []string{testTarget}, "matched"},
+		{"tags", "contains", testTarget, []string{upperTag}, "matched"},
+		{"tags", "not_contains", upperTag, []string{testTarget}, "no_match"},
+		{"tags", "not_contains", upperTag, []string{otherTag}, "matched"},
+	} {
+		r := decisionRule(`[{"field":"` + tc.field + `","op":"` + tc.op + `","value":"` + tc.operand + `"}]`)
+		if d := Decide(r, map[string]any{"tag_ids": tc.tagIDs}, true); d.Status != tc.want {
+			t.Errorf("%s %s operand=%s tag_ids=%v: got %+v, want %s", tc.field, tc.op, tc.operand, tc.tagIDs, d, tc.want)
+		}
+		if err := NormalizeRule(&r, nil); err != nil {
+			t.Fatalf("NormalizeRule(%s): %v", tc.field, err)
+		}
+		if strings.Contains(string(r.Conditions), upperTag) {
+			t.Fatalf("NormalizeRule did not lowercase UUID in %s: %s", tc.field, r.Conditions)
+		}
+	}
+
+	weatherRule := decisionRule(`[{"field":"has_tag","op":"eq","value":"` + upperTag + `"}]`)
+	weatherRule.TriggerEvent = importTrigger
+	d := Decide(weatherRule, map[string]any{
+		"tag_ids":              []string{testTarget},
+		"rule_weather_tag_ids": []string{testTarget},
+	}, true)
+	if d.Status != "skipped" || d.Reason != "source_unavailable" {
+		t.Fatalf("on_import weather tag condition got %+v, want skipped/source_unavailable", d)
 	}
 }

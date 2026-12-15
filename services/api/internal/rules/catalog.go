@@ -162,10 +162,13 @@ func buildFields() []FieldDefinition {
 				f.Triggers = Triggers
 				f.Nullable = true
 			case "has_tag":
-				f.Inputs = []string{"tags"}
+				f.Inputs = []string{"tag_ids"}
+				f.Reference = "tag"
 				f.Resolver = "tags"
 			case "tags":
+				f.Inputs = []string{"tag_ids"}
 				f.Operators = []string{"contains", "not_contains"}
+				f.Reference = "tag"
 				f.Resolver = "tags"
 			case "visibility":
 				f.Options = strings.Fields("private bekannte instanz federation public")

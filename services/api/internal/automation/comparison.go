@@ -550,6 +550,7 @@ func SimulateSavedRulesWithOptions(ctx context.Context, db *database.DB, userID,
 				return err
 			}
 		}
+		var tagNamesByLowerID map[string]string
 		if compare {
 			if slices.ContainsFunc(active, func(r model.AutomationRule) bool {
 				return slices.ContainsFunc(rules.ActiveConditions(r), func(c rules.Condition) bool {
@@ -561,6 +562,7 @@ func SimulateSavedRulesWithOptions(ctx context.Context, db *database.DB, userID,
 					return err
 				}
 			}
+			tagNamesByLowerID = buildTagNamesByLowerID(userTags)
 		}
 		matches := []map[string]any{}
 		diff := comparison{Items: []changeItem{}}
@@ -598,7 +600,7 @@ func SimulateSavedRulesWithOptions(ctx context.Context, db *database.DB, userID,
 				}
 				var newState previewState
 				if compare {
-					before := rules.LegacyDecision(r, oldInput)
+					before := rules.LegacyDecisionWithTagNames(r, oldInput, tagNamesByLowerID)
 					if oldStopped {
 						before = rules.Decision{Status: "no_match", BranchIndex: -1, Reason: "stop_on_match"}
 					}
@@ -680,6 +682,19 @@ func SimulateSavedRulesWithOptions(ctx context.Context, db *database.DB, userID,
 		return nil
 	})
 	return result, err
+}
+
+func buildTagNamesByLowerID(tags map[string]tagInfo) map[string]string {
+	if len(tags) == 0 {
+		return nil
+	}
+	namesByLowerID := make(map[string]string, len(tags))
+	for id, info := range tags {
+		if info.name != "" {
+			namesByLowerID[strings.ToLower(id)] = info.name
+		}
+	}
+	return namesByLowerID
 }
 
 func simulateGear(ctx context.Context, tx pgx.Tx, r model.AutomationRule, offset, limit int, result map[string]any) error {

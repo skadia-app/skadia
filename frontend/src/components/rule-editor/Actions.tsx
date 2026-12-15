@@ -9,7 +9,7 @@ import { ruleModifierControlsForTuple } from '@/lib/ruleSportProjection'
 import { modifierActionParam, modifierLabel } from '@/lib/sportModifiers'
 import { RULE_SET_FIELD_COLUMNS } from '@/lib/ruleCatalog.generated'
 import { inputClass, optionLabel, findFieldDef, TRIGGER_LABEL_KEYS, actionAllowed } from './catalog'
-import { modifierValue } from './normalize'
+import { canonicalUuid, modifierValue, resolveTagSelection, type RuleTag } from './normalize'
 import {
   type RuleTupleModifierKey,
   type ModifierChoice,
@@ -114,6 +114,7 @@ export function ActionParams({
   params,
   gearList,
   tags,
+  tagsLoaded,
   schedules,
   unusableSchedules,
   schedulesLoaded,
@@ -125,7 +126,8 @@ export function ActionParams({
   action: string
   params: Record<string, any>
   gearList: Gear[]
-  tags: Array<{ id: string; name: string; color: string }>
+  tags: RuleTag[]
+  tagsLoaded?: boolean
   schedules: UserTaskSchedule[]
   unusableSchedules: UserTaskSchedule[]
   schedulesLoaded: boolean
@@ -218,23 +220,36 @@ export function ActionParams({
     )
   }
   if (action === 'add_tag' || action === 'remove_tag') {
+    const { validTags, rawValue, matchedTag, missing, selectValue } = resolveTagSelection(
+      tags,
+      params.tag_id,
+      tagsLoaded,
+    )
     return (
-      <select
-        value={params.tag_id ?? ''}
-        onChange={e => onChange({ tag_id: e.target.value })}
-        className={inputClass + ' flex-1 min-w-0'}
-      >
-        <option value="">{t('ruleEditor.actionParams.chooseTag')}</option>
+      <div className="flex-1 min-w-0 space-y-1">
+        <select
+          aria-invalid={missing || undefined}
+          value={selectValue}
+          onChange={e => onChange({ tag_id: canonicalUuid(e.target.value) })}
+          className={`${inputClass} w-full min-w-0 ${missing ? 'border-amber-400 dark:border-amber-600' : ''}`}
+        >
+          <option value="">{t('ruleEditor.actionParams.chooseTag')}</option>
 
-        {params.tag_id && !tags.some(tag => tag.id === params.tag_id) && (
-          <option value={params.tag_id}>{t('ruleEditor.unlisted', { value: params.tag_id })}</option>
+          {rawValue && !matchedTag && (
+            <option value={selectValue}>{t('ruleEditor.unlisted', { value: selectValue })}</option>
+          )}
+          {validTags.map(tag => (
+            <option key={tag.id} value={canonicalUuid(tag.id)}>
+              {displayTagName(tag, t)}
+            </option>
+          ))}
+        </select>
+        {missing && (
+          <p role="alert" className="text-xs text-amber-700 dark:text-amber-300">
+            {t('ruleEditor.conditionControls.tagMissingWarning')}
+          </p>
         )}
-        {tags.map(tag => (
-          <option key={tag.id} value={tag.id}>
-            {displayTagName(tag, t)}
-          </option>
-        ))}
-      </select>
+      </div>
     )
   }
   if (action === 'set_visibility') {

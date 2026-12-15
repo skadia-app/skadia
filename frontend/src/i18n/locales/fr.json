@@ -2856,6 +2856,7 @@
       "to": "à",
       "valuePlaceholder": "Valeur",
       "chooseTag": "Choisir un tag...",
+      "tagMissingWarning": "Le tag sélectionné n'est plus disponible. Choisis un autre tag.",
       "chooseSegment": "Choisir un segment",
       "chooseSegmentWithDots": "Choisir un segment...",
       "unlistedSegment": "Segment non listé ({{id}})",
@@ -3440,7 +3441,8 @@
         "exclude_from_heatmap": "Exclure de la Heatmap",
         "exclude_from_stats": "Exclure des statistiques"
       },
-      "unknownSchedule": "planning introuvable"
+      "unknownSchedule": "planning introuvable",
+      "unknownTag": "tag introuvable"
     },
     "warnings": {
       "gear_reference_invalid": "Un équipement de cette règle a été ignoré car il n'est plus disponible. Vérifie l'action.",

@@ -317,25 +317,21 @@ const tagAutomationRuleRefsWhereSQL = `
 			  AND $2 <> ''
 			  AND lower(COALESCE(act->'params'->>'tag_id', '')) = lower($2)
 		)
-		-- Flat conditions (UUID or exact legacy tag name)
+		-- Flat conditions
 		OR EXISTS (
 			SELECT 1
 			FROM jsonb_array_elements(CASE WHEN jsonb_typeof(ar.conditions) = 'array' THEN ar.conditions ELSE '[]'::jsonb END) AS c
 			WHERE jsonb_typeof(c) = 'object'
 			  AND c->>'field' IN ('has_tag', 'tags')
 			  AND (
-				  (jsonb_typeof(c->'value') = 'string' AND (
-					  ($2 <> '' AND lower(btrim(c->>'value')) = lower($2))
-					  OR ($3 <> '' AND c->>'value' = $3)
-				  ))
+				  (jsonb_typeof(c->'value') = 'string' AND lower(btrim(c->>'value')) = lower($2))
 				  OR (jsonb_typeof(c->'value') = 'array' AND EXISTS (
 					  SELECT 1 FROM jsonb_array_elements_text(c->'value') AS v(val)
-					  WHERE ($2 <> '' AND lower(btrim(v.val)) = lower($2))
-					     OR ($3 <> '' AND v.val = $3)
+					  WHERE lower(btrim(v.val)) = lower($2)
 				  ))
 			  )
 		)
-		-- Top-level condition_groups (UUID or exact legacy tag name)
+		-- Top-level condition_groups
 		OR EXISTS (
 			SELECT 1
 			FROM jsonb_array_elements(CASE WHEN jsonb_typeof(ar.condition_groups) = 'array' THEN ar.condition_groups ELSE '[]'::jsonb END) AS grp
@@ -343,18 +339,14 @@ const tagAutomationRuleRefsWhereSQL = `
 			WHERE jsonb_typeof(c) = 'object'
 			  AND c->>'field' IN ('has_tag', 'tags')
 			  AND (
-				  (jsonb_typeof(c->'value') = 'string' AND (
-					  ($2 <> '' AND lower(btrim(c->>'value')) = lower($2))
-					  OR ($3 <> '' AND c->>'value' = $3)
-				  ))
+				  (jsonb_typeof(c->'value') = 'string' AND lower(btrim(c->>'value')) = lower($2))
 				  OR (jsonb_typeof(c->'value') = 'array' AND EXISTS (
 					  SELECT 1 FROM jsonb_array_elements_text(c->'value') AS v(val)
-					  WHERE ($2 <> '' AND lower(btrim(v.val)) = lower($2))
-					     OR ($3 <> '' AND v.val = $3)
+					  WHERE lower(btrim(v.val)) = lower($2)
 				  ))
 			  )
 		)
-		-- Branch condition_groups (UUID or exact legacy tag name)
+		-- Branch condition_groups
 		OR EXISTS (
 			SELECT 1
 			FROM jsonb_array_elements(CASE WHEN jsonb_typeof(ar.branches) = 'array' THEN ar.branches ELSE '[]'::jsonb END) AS br
@@ -363,32 +355,18 @@ const tagAutomationRuleRefsWhereSQL = `
 			WHERE jsonb_typeof(c) = 'object'
 			  AND c->>'field' IN ('has_tag', 'tags')
 			  AND (
-				  (jsonb_typeof(c->'value') = 'string' AND (
-					  ($2 <> '' AND lower(btrim(c->>'value')) = lower($2))
-					  OR ($3 <> '' AND c->>'value' = $3)
-				  ))
+				  (jsonb_typeof(c->'value') = 'string' AND lower(btrim(c->>'value')) = lower($2))
 				  OR (jsonb_typeof(c->'value') = 'array' AND EXISTS (
 					  SELECT 1 FROM jsonb_array_elements_text(c->'value') AS v(val)
-					  WHERE ($2 <> '' AND lower(btrim(v.val)) = lower($2))
-					     OR ($3 <> '' AND v.val = $3)
+					  WHERE lower(btrim(v.val)) = lower($2)
 				  ))
 			  )
 		)
 	)`
 
 // ListTagAutomationRuleRefsTx returns all automation rules owned by userID that
-// reference tagID (or its current exact tag name for transitional has_tag/tags
-// conditions) via structured JSONB fields (actions, branches, conditions,
-// condition_groups). Sets app.current_user_id locally inside tx.
+// reference tagID in their actions or conditions, including nested branches.
 func ListTagAutomationRuleRefsTx(ctx context.Context, tx pgx.Tx, userID, tagID string) ([]TagRuleRef, error) {
-	var tagName string
-	if err := tx.QueryRow(ctx, `SELECT name FROM tags WHERE id = $1 AND user_id = $2`, tagID, userID).Scan(&tagName); err != nil && !errors.Is(err, pgx.ErrNoRows) {
-		return nil, fmt.Errorf("list tag rule refs: load tag name: %w", err)
-	}
-	return listTagAutomationRuleRefsWithNameTx(ctx, tx, userID, tagID, tagName)
-}
-
-func listTagAutomationRuleRefsWithNameTx(ctx context.Context, tx pgx.Tx, userID, tagID, tagName string) ([]TagRuleRef, error) {
 	if _, err := tx.Exec(ctx, "SELECT set_config('app.current_user_id', $1, true)", userID); err != nil {
 		return nil, fmt.Errorf("list tag rule refs: set RLS context: %w", err)
 	}
@@ -397,7 +375,7 @@ func listTagAutomationRuleRefsWithNameTx(ctx context.Context, tx pgx.Tx, userID,
 		FROM automation_rules ar
 		WHERE `+tagAutomationRuleRefsWhereSQL+`
 		ORDER BY ar.id`,
-		userID, tagID, tagName,
+		userID, tagID,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("list tag rule refs: %w", err)
@@ -417,91 +395,17 @@ func listTagAutomationRuleRefsWithNameTx(ctx context.Context, tx pgx.Tx, userID,
 	return refs, nil
 }
 
-// rewriteTagNameInAutomationRulesTx rewrites exact legacy tag-name references in
-// has_tag/tags conditions (flat conditions, condition_groups, and branch
-// condition_groups) from oldName to newName inside tx. UUID-based references are
-// preserved unchanged. Callers must hold LockUserTagAutomationLifecycleTx.
-func rewriteTagNameInAutomationRulesTx(ctx context.Context, tx pgx.Tx, userID, oldName, newName string) error {
-	if oldName == "" || newName == "" || oldName == newName {
-		return nil
-	}
-	if _, err := tx.Exec(ctx, "SELECT set_config('app.current_user_id', $1, true)", userID); err != nil {
-		return fmt.Errorf("rename tag rules: set RLS context: %w", err)
-	}
-	rows, err := tx.Query(ctx, `
-		SELECT ar.id::text, ar.conditions, ar.condition_groups, ar.branches
-		FROM automation_rules ar
-		WHERE `+tagAutomationRuleRefsWhereSQL+`
-		ORDER BY ar.id
-		FOR UPDATE`,
-		userID, "", oldName,
-	)
-	if err != nil {
-		return fmt.Errorf("rename tag rules: load rules: %w", err)
-	}
-	type ruleSlice struct {
-		id              string
-		conditions      json.RawMessage
-		conditionGroups json.RawMessage
-		branches        json.RawMessage
-	}
-	var loaded []ruleSlice
-	for rows.Next() {
-		var r ruleSlice
-		if err := rows.Scan(&r.id, &r.conditions, &r.conditionGroups, &r.branches); err != nil {
-			rows.Close()
-			return fmt.Errorf("rename tag rules: scan rule: %w", err)
-		}
-		loaded = append(loaded, r)
-	}
-	if err := rows.Err(); err != nil {
-		return fmt.Errorf("rename tag rules: iterate rules: %w", err)
-	}
-
-	for _, r := range loaded {
-		newConds, cChanged, _, err := rewriteTagRefInConditionsJSON(r.conditions, "", "", oldName, newName)
-		if err != nil {
-			return fmt.Errorf("rename tag rules: rewrite conditions for %s: %w", r.id, err)
-		}
-		newGroups, gChanged, _, err := rewriteTagRefInConditionGroupsJSON(r.conditionGroups, "", "", oldName, newName)
-		if err != nil {
-			return fmt.Errorf("rename tag rules: rewrite condition_groups for %s: %w", r.id, err)
-		}
-		newBranches, _, _, bChanged, err := rewriteTagRefInBranchesJSON(r.branches, "", "", oldName, newName)
-		if err != nil {
-			return fmt.Errorf("rename tag rules: rewrite branches for %s: %w", r.id, err)
-		}
-		if !cChanged && !gChanged && !bChanged {
-			continue
-		}
-		if _, err := tx.Exec(ctx, `
-			UPDATE automation_rules
-			SET conditions = $1,
-			    condition_groups = $2,
-			    branches = $3
-			WHERE id = $4 AND user_id = $5`,
-			newConds, newGroups, newBranches, r.id, userID,
-		); err != nil {
-			return fmt.Errorf("rename tag rules: update rule %s: %w", r.id, err)
-		}
-	}
-	return nil
-}
-
 type rewrittenMergeRule struct {
 	rule model.AutomationRule
 }
 
-// planMergeTagRulesTx loads all user rules referencing sourceTagID (or exact
-// sourceName in transitional has_tag/tags conditions), rewrites every reference
-// to targetTagID / targetName (preserving UUID vs exact-name representation and
-// deduplicating only newly converged target actions), validates each rewritten
-// rule through the full write contract, and verifies read-only and
-// post-normalization system-rule action immutability.
+// planMergeTagRulesTx rewrites references from sourceTagID to targetTagID,
+// deduplicates converging actions and validates the result against the full
+// write contract, including the immutability of system rule actions.
 func planMergeTagRulesTx(
 	ctx context.Context,
 	tx pgx.Tx,
-	userID, sourceTagID, sourceName, targetTagID, targetName string,
+	userID, sourceTagID, targetTagID string,
 	targetIsSystem bool,
 	targetCategory string,
 	forUpdate bool,
@@ -521,7 +425,7 @@ func planMergeTagRulesTx(
 	if forUpdate {
 		query += ` FOR UPDATE`
 	}
-	rows, err := tx.Query(ctx, query, userID, sourceTagID, sourceName)
+	rows, err := tx.Query(ctx, query, userID, sourceTagID)
 	if err != nil {
 		return nil, nil, nil, fmt.Errorf("load rules referencing source tag: %w", err)
 	}
@@ -572,21 +476,21 @@ func planMergeTagRulesTx(
 			actionsMutated = true
 		}
 
-		newConds, _, condRefsTarget, err := rewriteTagRefInConditionsJSON(orig.Conditions, srcLower, tgtLower, sourceName, targetName)
+		newConds, _, condRefsTarget, err := rewriteTagRefInConditionsJSON(orig.Conditions, srcLower, tgtLower)
 		if err != nil {
 			conflicts = append(conflicts, TagMergeRuleConflict{ID: orig.ID, Name: orig.Name, Reason: "invalid_conditions"})
 			continue
 		}
 		next.Conditions = newConds
 
-		newGroups, _, grpRefsTarget, err := rewriteTagRefInConditionGroupsJSON(orig.ConditionGroups, srcLower, tgtLower, sourceName, targetName)
+		newGroups, _, grpRefsTarget, err := rewriteTagRefInConditionGroupsJSON(orig.ConditionGroups, srcLower, tgtLower)
 		if err != nil {
 			conflicts = append(conflicts, TagMergeRuleConflict{ID: orig.ID, Name: orig.Name, Reason: "invalid_condition_groups"})
 			continue
 		}
 		next.ConditionGroups = newGroups
 
-		newBranches, brActChanged, brCondRefsTarget, _, err := rewriteTagRefInBranchesJSON(orig.Branches, srcLower, tgtLower, sourceName, targetName)
+		newBranches, brActChanged, brCondRefsTarget, _, err := rewriteTagRefInBranchesJSON(orig.Branches, srcLower, tgtLower)
 		if err != nil {
 			conflicts = append(conflicts, TagMergeRuleConflict{ID: orig.ID, Name: orig.Name, Reason: "invalid_branches"})
 			continue
@@ -816,7 +720,7 @@ func (db *DB) GetTagMergePreview(ctx context.Context, userID, targetTagID, sourc
 		return nil, fmt.Errorf("merge preview: counts: %w", err)
 	}
 
-	refs, _, conflicts, err := planMergeTagRulesTx(ctx, tx, userID, sourceTagID, sourceName, targetTagID, targetName, targetIsSystem, targetCategory, false)
+	refs, _, conflicts, err := planMergeTagRulesTx(ctx, tx, userID, sourceTagID, targetTagID, targetIsSystem, targetCategory, false)
 	if err != nil {
 		return nil, err
 	}
@@ -910,7 +814,7 @@ func rewriteTagIDInActionsJSON(raw json.RawMessage, srcLower, tgtLower string) (
 	return b, true, nil
 }
 
-func rewriteTagRefInConditionsJSON(raw json.RawMessage, srcLower, tgtLower, srcName, tgtName string) (json.RawMessage, bool, bool, error) {
+func rewriteTagRefInConditionsJSON(raw json.RawMessage, srcLower, tgtLower string) (json.RawMessage, bool, bool, error) {
 	trimmed := bytes.TrimSpace(raw)
 	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
 		return raw, false, false, nil
@@ -933,17 +837,12 @@ func rewriteTagRefInConditionsJSON(raw json.RawMessage, srcLower, tgtLower, srcN
 				c["value"] = tgtLower
 				changed = true
 				refsTarget = true
-			} else if srcName != "" && v == srcName {
-				c["value"] = tgtName
-				changed = true
-				refsTarget = true
-			} else if (tgtLower != "" && norm == tgtLower) || (tgtName != "" && v == tgtName) {
+			} else if norm == tgtLower {
 				refsTarget = true
 			}
 		case []any:
 			out := make([]any, 0, len(v))
 			seenTargetUUID := false
-			seenTargetName := false
 			arrChanged := false
 			for _, item := range v {
 				s, ok := item.(string)
@@ -960,14 +859,6 @@ func rewriteTagRefInConditionsJSON(raw json.RawMessage, srcLower, tgtLower, srcN
 					}
 					seenTargetUUID = true
 					out = append(out, tgtLower)
-				} else if srcName != "" && s == srcName {
-					arrChanged = true
-					refsTarget = true
-					if seenTargetName {
-						continue
-					}
-					seenTargetName = true
-					out = append(out, tgtName)
 				} else if tgtLower != "" && norm == tgtLower {
 					refsTarget = true
 					if seenTargetUUID {
@@ -975,14 +866,6 @@ func rewriteTagRefInConditionsJSON(raw json.RawMessage, srcLower, tgtLower, srcN
 						continue
 					}
 					seenTargetUUID = true
-					out = append(out, item)
-				} else if tgtName != "" && s == tgtName {
-					refsTarget = true
-					if seenTargetName {
-						arrChanged = true
-						continue
-					}
-					seenTargetName = true
 					out = append(out, item)
 				} else {
 					out = append(out, item)
@@ -1004,7 +887,7 @@ func rewriteTagRefInConditionsJSON(raw json.RawMessage, srcLower, tgtLower, srcN
 	return b, true, refsTarget, nil
 }
 
-func rewriteTagRefInConditionGroupsJSON(raw json.RawMessage, srcLower, tgtLower, srcName, tgtName string) (json.RawMessage, bool, bool, error) {
+func rewriteTagRefInConditionGroupsJSON(raw json.RawMessage, srcLower, tgtLower string) (json.RawMessage, bool, bool, error) {
 	trimmed := bytes.TrimSpace(raw)
 	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
 		return raw, false, false, nil
@@ -1024,7 +907,7 @@ func rewriteTagRefInConditionGroupsJSON(raw json.RawMessage, srcLower, tgtLower,
 		if err != nil {
 			return raw, false, false, err
 		}
-		newBytes, cChanged, cRefs, err := rewriteTagRefInConditionsJSON(condBytes, srcLower, tgtLower, srcName, tgtName)
+		newBytes, cChanged, cRefs, err := rewriteTagRefInConditionsJSON(condBytes, srcLower, tgtLower)
 		if err != nil {
 			return raw, false, false, err
 		}
@@ -1050,7 +933,7 @@ func rewriteTagRefInConditionGroupsJSON(raw json.RawMessage, srcLower, tgtLower,
 	return b, true, refsTarget, nil
 }
 
-func rewriteTagRefInBranchesJSON(raw json.RawMessage, srcLower, tgtLower, srcName, tgtName string) (json.RawMessage, bool, bool, bool, error) {
+func rewriteTagRefInBranchesJSON(raw json.RawMessage, srcLower, tgtLower string) (json.RawMessage, bool, bool, bool, error) {
 	trimmed := bytes.TrimSpace(raw)
 	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
 		return raw, false, false, false, nil
@@ -1089,7 +972,7 @@ func rewriteTagRefInBranchesJSON(raw json.RawMessage, srcLower, tgtLower, srcNam
 			if err != nil {
 				return raw, false, false, false, err
 			}
-			newGrps, gChanged, gRefs, err := rewriteTagRefInConditionGroupsJSON(grpBytes, srcLower, tgtLower, srcName, tgtName)
+			newGrps, gChanged, gRefs, err := rewriteTagRefInConditionGroupsJSON(grpBytes, srcLower, tgtLower)
 			if err != nil {
 				return raw, false, false, false, err
 			}

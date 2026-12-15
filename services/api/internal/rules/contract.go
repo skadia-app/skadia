@@ -254,11 +254,6 @@ func (p *parsedRule) conditions(list []Condition, path string) error {
 		if code := normalizeOperand(f, c); code != "" {
 			return &ValidationError{item + ".value", code}
 		}
-		if f.Source == "tags" && p.trigger == importTrigger {
-			if name, ok := c.Value.(string); ok {
-				p.refs = append(p.refs, Reference{Kind: "import_tag", ID: name, Path: item + ".value"})
-			}
-		}
 		if f.Reference == "" || c.Value == nil {
 			continue
 		}

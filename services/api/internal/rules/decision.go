@@ -121,8 +121,9 @@ func conditionAvailable(c Condition, data map[string]any, blocked map[string]boo
 		if data["rule_weather_tags_unknown"] == true {
 			return false
 		}
-		weather, _ := data["rule_weather_tags"].([]string)
-		if slices.Contains(weather, toStringValue(c.Value)) {
+		weatherIDs, _ := data["rule_weather_tag_ids"].([]string)
+		val := strings.ToLower(toStringValue(c.Value))
+		if slices.ContainsFunc(weatherIDs, func(id string) bool { return strings.ToLower(id) == val }) {
 			return false
 		}
 	}
@@ -308,16 +309,17 @@ func matchList(c Condition, raw any) bool {
 	if len(wants) == 0 {
 		return false
 	}
+	caseInsensitiveRef := fieldIndex[c.Field].Reference != ""
 	present := map[string]bool{}
 	for _, v := range have {
-		if c.Field == "sensor_device_ids" {
+		if caseInsensitiveRef {
 			v = strings.ToLower(v)
 		}
 		present[v] = true
 	}
 	anyMatch, all := false, true
 	for _, v := range wants {
-		if c.Field == "sensor_device_ids" {
+		if caseInsensitiveRef {
 			v = strings.ToLower(v)
 		}
 		if c.Field == "time_of_day" && !slices.Contains(fieldIndex[c.Field].Options, v) {

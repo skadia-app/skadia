@@ -3,6 +3,7 @@ import type { TFunction } from 'i18next'
 import type { Device } from '@/api/hardware'
 import { fetchSegments, type Segment } from '@/api/segments'
 import { displayTagName } from '@/lib/i18nDisplay'
+import { sameId } from '@/lib/ruleSchedules'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
 import { useInfiniteQuery } from '@tanstack/react-query'
 import { X } from 'lucide-react'
@@ -26,7 +27,14 @@ import {
   RULE_TRAIT_CONDITION_FIELD_KEYS,
   type ConditionField,
 } from './catalog'
-import { changeOperator, defaultCondition, unavailableTag, type RuleTag } from './normalize'
+import {
+  canonicalUuid,
+  changeOperator,
+  defaultCondition,
+  resolveTagSelection,
+  unavailableTag,
+  type RuleTag,
+} from './normalize'
 import { sportTupleControlFields } from './sport'
 import { SportTupleListConditionControl } from './SportControl'
 import { UnifiedGeofenceEditor } from './Geofence'
@@ -63,7 +71,7 @@ function ConditionValueEditor({
   fieldDef,
   cond,
   onChange,
-  tags,
+  tagSelection,
   gearList,
   recorders,
   sensors,
@@ -72,7 +80,7 @@ function ConditionValueEditor({
   fieldDef: ConditionField
   cond: RuleCondition
   onChange: (patch: Partial<RuleCondition>) => void
-  tags: RuleTag[]
+  tagSelection?: ReturnType<typeof resolveTagSelection>
   gearList: Gear[]
   recorders?: Device[]
   sensors?: Device[]
@@ -283,22 +291,24 @@ function ConditionValueEditor({
     )
   }
 
-  if (inputType === 'tag') {
+  if (tagSelection) {
+    const { validTags, rawValue, matchedTag, missing, selectValue } = tagSelection
     return (
       <select
-        value={String(cond.value ?? '')}
-        onChange={e => onChange({ value: e.target.value })}
-        className={inputClass + ' flex-1 min-w-0'}
+        aria-invalid={missing || undefined}
+        value={selectValue}
+        onChange={e => onChange({ value: canonicalUuid(e.target.value) })}
+        className={`${inputClass} flex-1 min-w-0 ${missing ? 'border-amber-400 dark:border-amber-600' : ''}`}
       >
         <option value="">{t('ruleEditor.conditionControls.chooseTag')}</option>
 
-        {cond.value && !tags.some(tag => tag.name === cond.value) && (
-          <option value={cond.value}>{t('ruleEditor.unlisted', { value: cond.value })}</option>
+        {rawValue && !matchedTag && (
+          <option value={selectValue}>{t('ruleEditor.unlisted', { value: selectValue })}</option>
         )}
-        {tags
-          .filter(tag => !unavailableTag(tag, trigger) || tag.name === cond.value)
+        {validTags
+          .filter(tag => !unavailableTag(tag, trigger) || sameId(tag.id, rawValue))
           .map(tag => (
-            <option key={tag.id} value={tag.name} disabled={unavailableTag(tag, trigger)}>
+            <option key={tag.id} value={canonicalUuid(tag.id)} disabled={unavailableTag(tag, trigger)}>
               {displayTagName(tag, t)}
             </option>
           ))}
@@ -394,6 +404,7 @@ function ConditionRow({
   onUpdate,
   onRemove,
   tags,
+  tagsLoaded,
   gearList,
   recorders,
   sensors,
@@ -403,6 +414,7 @@ function ConditionRow({
   onUpdate: (patch: Partial<RuleCondition>) => void
   onRemove: () => void
   tags: RuleTag[]
+  tagsLoaded?: boolean
   gearList: Gear[]
   recorders?: Device[]
   sensors?: Device[]
@@ -411,6 +423,7 @@ function ConditionRow({
   const language = currentLanguage(i18n.language)
   const categories = categoriesForTrigger(trigger)
   const current = findFieldDef(cond.field)
+  const tagSelection = current?.inputType === 'tag' ? resolveTagSelection(tags, cond.value, tagsLoaded) : undefined
   const category = categories.find(c => c.key === current?.category)
   const allowed = current?.triggers.includes(trigger)
   const shape = current?.valueTypes[cond.op]
@@ -486,7 +499,7 @@ function ConditionRow({
             fieldDef={current}
             cond={cond}
             onChange={onUpdate}
-            tags={tags}
+            tagSelection={tagSelection}
             gearList={gearList}
             recorders={recorders}
             sensors={sensors}
@@ -504,8 +517,13 @@ function ConditionRow({
       {current?.inputType === 'geofence' && (
         <UnifiedGeofenceEditor value={cond.value} onChange={value => onUpdate({ value })} />
       )}
-      {current?.inputType === 'tag' && tags.some(tag => tag.name === cond.value && unavailableTag(tag, trigger)) && (
+      {tagSelection?.matchedTag && unavailableTag(tagSelection.matchedTag, trigger) && (
         <p className="text-xs text-amber-700 dark:text-amber-300">{t('ruleEditor.weatherTagUnavailable')}</p>
+      )}
+      {tagSelection?.missing && (
+        <p role="alert" className="text-xs text-amber-700 dark:text-amber-300">
+          {t('ruleEditor.conditionControls.tagMissingWarning')}
+        </p>
       )}
       {conflict && <p className="text-xs text-amber-700 dark:text-amber-300">{t('ruleEditor.incompatible')}</p>}
       {cond.field === 'gear_id' && ['neq', 'not_in'].includes(cond.op) && trigger !== 'on_gear_usage_update' && (
@@ -522,6 +540,7 @@ export function ConditionGroupBlock({
   onChange,
   onRemove,
   tags,
+  tagsLoaded,
   gearList,
   recorders,
   sensors,
@@ -533,6 +552,7 @@ export function ConditionGroupBlock({
   onChange: (g: RuleConditionGroup) => void
   onRemove: () => void
   tags: RuleTag[]
+  tagsLoaded?: boolean
   gearList: Gear[]
   recorders?: Device[]
   sensors?: Device[]
@@ -624,6 +644,7 @@ export function ConditionGroupBlock({
               onUpdate={patch => updateCondition(index, patch)}
               onRemove={() => removeCondition(index)}
               tags={tags}
+              tagsLoaded={tagsLoaded}
               gearList={gearList}
               recorders={recorders}
               sensors={sensors}

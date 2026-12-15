@@ -513,7 +513,7 @@ func TestRuleWeatherTagCannotRunDuringImport(t *testing.T) {
 		if field == "tags" {
 			op = "contains"
 		}
-		body := `{"name":"Weather","trigger_event":"on_import","conditions":[{"field":"` + field + `","op":"` + op + `","value":"Synthetic"}],"actions":[{"action":"notify","params":{"template":"Test"}}]}`
+		body := `{"name":"Weather","trigger_event":"on_import","conditions":[{"field":"` + field + `","op":"` + op + `","value":"` + tag + `"}],"actions":[{"action":"notify","params":{"template":"Test"}}]}`
 		rr := httptest.NewRecorder()
 		h.CreateRule(rr, ruleSafetyRequest(http.MethodPost, "/automation-rules", owner, "", body))
 		if rr.Code != 400 || !bytes.Contains(rr.Body.Bytes(), []byte("conditions[0].value")) || !bytes.Contains(rr.Body.Bytes(), []byte("field_trigger")) {

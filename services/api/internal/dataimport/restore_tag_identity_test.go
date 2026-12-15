@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -132,11 +133,16 @@ func TestDeriveLegacySystemTagCode(t *testing.T) {
 	}
 }
 
-func TestRewriteRuleTagConditionNamesExactCaseFirst(t *testing.T) {
+func TestResolveLegacyTagConditionNamesExactCaseFirst(t *testing.T) {
+	frostTargetID := strings.ToLower(uuid.NewString())
+	liftImportTargetID := strings.ToLower(uuid.NewString())
+	liftLowerTargetID := strings.ToLower(uuid.NewString())
+	existingUpperUUID := strings.ToUpper(uuid.NewString())
+
 	idx := newRestoredTagIndex()
-	idx.record("Kälte", uuid.NewString(), "Frost")
-	idx.record("Lift", uuid.NewString(), "Lift (Import)")
-	idx.record("lift", uuid.NewString(), "lift")
+	idx.record("Kälte", frostTargetID, "Frost")
+	idx.record("Lift", liftImportTargetID, "Lift (Import)")
+	idx.record("lift", liftLowerTargetID, "lift")
 
 	row := map[string]any{
 		"conditions": []any{
@@ -144,6 +150,7 @@ func TestRewriteRuleTagConditionNamesExactCaseFirst(t *testing.T) {
 			map[string]any{"field": "tags", "op": "contains", "value": "Lift"},
 			map[string]any{"field": "has_tag", "op": "neq", "value": "lift"},
 			map[string]any{"field": "has_tag", "op": "eq", "value": "LIFT"},
+			map[string]any{"field": "has_tag", "op": "eq", "value": existingUpperUUID},
 		},
 		"condition_groups": []any{
 			map[string]any{
@@ -172,29 +179,32 @@ func TestRewriteRuleTagConditionNamesExactCaseFirst(t *testing.T) {
 	put := func(key string, value any) {
 		row[key] = value
 	}
-	if err := rewriteRuleTagConditionNames(context.Background(), nil, "", row, idx, put); err != nil {
-		t.Fatalf("rewriteRuleTagConditionNames: %v", err)
+	if err := resolveLegacyTagConditionNames(context.Background(), nil, "", row, idx, put); err != nil {
+		t.Fatalf("resolveLegacyTagConditionNames: %v", err)
 	}
 
 	conds := row["conditions"].([]any)
-	if got := conds[0].(map[string]any)["value"]; got != "Frost" {
-		t.Fatalf("conditions[0] value = %v, want Frost", got)
+	if got := conds[0].(map[string]any)["value"]; got != frostTargetID {
+		t.Fatalf("conditions[0] value = %v, want %s", got, frostTargetID)
 	}
-	if got := conds[1].(map[string]any)["value"]; got != "Lift (Import)" {
-		t.Fatalf("conditions[1] value = %v, want Lift (Import)", got)
+	if got := conds[1].(map[string]any)["value"]; got != liftImportTargetID {
+		t.Fatalf("conditions[1] value = %v, want %s", got, liftImportTargetID)
 	}
-	if got := conds[2].(map[string]any)["value"]; got != "lift" {
-		t.Fatalf("conditions[2] value = %v, want lift", got)
+	if got := conds[2].(map[string]any)["value"]; got != liftLowerTargetID {
+		t.Fatalf("conditions[2] value = %v, want %s", got, liftLowerTargetID)
 	}
 	// Ambiguous "LIFT" has both "Lift" and "lift" in the backup, so it must stay unchanged.
 	if got := conds[3].(map[string]any)["value"]; got != "LIFT" {
 		t.Fatalf("conditions[3] ambiguous value = %v, want LIFT", got)
 	}
+	if got := conds[4].(map[string]any)["value"]; got != strings.ToLower(existingUpperUUID) {
+		t.Fatalf("conditions[4] UUID value = %v, want %s", got, strings.ToLower(existingUpperUUID))
+	}
 
 	groups := row["condition_groups"].([]any)
 	groupConds := groups[0].(map[string]any)["conditions"].([]any)
 	gotArr := groupConds[0].(map[string]any)["value"].([]any)
-	wantArr := []any{"Lift (Import)", "lift", "Frost"}
+	wantArr := []any{liftImportTargetID, liftLowerTargetID, frostTargetID}
 	if !slices.Equal(gotArr, wantArr) {
 		t.Fatalf("condition_groups[0] value = %v, want %v", gotArr, wantArr)
 	}
@@ -202,8 +212,8 @@ func TestRewriteRuleTagConditionNamesExactCaseFirst(t *testing.T) {
 	branches := row["branches"].([]any)
 	brGroups := branches[0].(map[string]any)["condition_groups"].([]any)
 	brConds := brGroups[0].(map[string]any)["conditions"].([]any)
-	if got := brConds[0].(map[string]any)["value"]; got != "Frost" {
-		t.Fatalf("branches[0] value = %v, want Frost", got)
+	if got := brConds[0].(map[string]any)["value"]; got != frostTargetID {
+		t.Fatalf("branches[0] value = %v, want %s", got, frostTargetID)
 	}
 }
 
@@ -228,7 +238,7 @@ func TestRewriteActivityTagsOmitsVanishedMappedIDsAndPreservesUnmapped(t *testin
 	idx.record("Vanished", vanishedID, "Vanished")
 	// Simulate vanishedID being deleted after Phase 2 by removing it from the
 	// fallback live-name table (analogous to missing DB row in resolveLiveTagNamesTx).
-	delete(idx.fallbackNameByID, normalizeIDKey(vanishedID))
+	delete(idx.targetNamesByID, normalizeIDKey(vanishedID))
 
 	row := map[string]any{
 		"tags": []any{"Vanished", "Kept", "FreeformUnmapped"},

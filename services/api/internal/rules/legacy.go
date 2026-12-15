@@ -12,6 +12,12 @@ import (
 // LegacyDecision simulates the former manual apply for read-only comparison.
 // It intentionally omits NULLs and empty lists and ignores flat OR logic.
 func LegacyDecision(r model.AutomationRule, input map[string]any) Decision {
+	return LegacyDecisionWithTagNames(r, input, nil)
+}
+
+// LegacyDecisionWithTagNames resolves tag IDs to the names used by the former
+// matcher. Unknown references and literal names keep their original value.
+func LegacyDecisionWithTagNames(r model.AutomationRule, input map[string]any, tagNamesByLowerID map[string]string) Decision {
 	data := make(map[string]any, len(input))
 	for k, v := range input {
 		if v == nil || k == "computed_tss" || strings.HasPrefix(k, "rule_") {
@@ -46,7 +52,7 @@ func LegacyDecision(r model.AutomationRule, input map[string]any) Decision {
 			return d
 		}
 		for i, b := range branches {
-			if (b.Type == "else" && i > 0) || (b.Type != "else" && legacyGroups(b.ConditionGroups, data)) {
+			if (b.Type == "else" && i > 0) || (b.Type != "else" && legacyGroups(b.ConditionGroups, data, tagNamesByLowerID)) {
 				d.Status = "matched"
 				d.BranchIndex = i
 				if json.Unmarshal(b.Actions, &actions) != nil {
@@ -64,7 +70,7 @@ func LegacyDecision(r model.AutomationRule, input map[string]any) Decision {
 			}
 			groups = []ConditionGroup{{Conditions: conditions}}
 		}
-		if legacyGroups(groups, data) {
+		if legacyGroups(groups, data, tagNamesByLowerID) {
 			d.Status = "matched"
 		}
 	}
@@ -91,7 +97,7 @@ func LegacyDecision(r model.AutomationRule, input map[string]any) Decision {
 	return d
 }
 
-func legacyGroups(groups []ConditionGroup, data map[string]any) bool {
+func legacyGroups(groups []ConditionGroup, data map[string]any, tagNamesByLowerID map[string]string) bool {
 	if len(groups) == 0 {
 		return false
 	}
@@ -102,7 +108,7 @@ func legacyGroups(groups []ConditionGroup, data map[string]any) bool {
 		anyMatch := g.Logic == "or"
 		matched := !anyMatch
 		for _, c := range g.Conditions {
-			if legacyCondition(c, data) == anyMatch {
+			if legacyCondition(c, data, tagNamesByLowerID) == anyMatch {
 				matched = anyMatch
 				break
 			}
@@ -114,7 +120,7 @@ func legacyGroups(groups []ConditionGroup, data map[string]any) bool {
 	return true
 }
 
-func legacyCondition(c Condition, activity map[string]any) bool {
+func legacyCondition(c Condition, activity map[string]any, tagNamesByLowerID map[string]string) bool {
 	if c.Field == "sport_tuple" {
 		return evalSportTupleIn(c, activity)
 	}
@@ -139,13 +145,21 @@ func legacyCondition(c Condition, activity map[string]any) bool {
 		}
 		return match
 	}
-	if c.Field == "has_tag" {
-		return legacyHasTag(c, activity)
+	if c.Field == "has_tag" || c.Field == "tags" {
+		if id, ok := c.Value.(string); ok && len(tagNamesByLowerID) > 0 {
+			if name := tagNamesByLowerID[strings.ToLower(strings.TrimSpace(id))]; name != "" {
+				c.Value = name
+			}
+		}
+		if c.Field == "has_tag" {
+			return legacyHasTag(c, activity)
+		}
+		return legacyArrayContains(c, activity)
 	}
 	if c.Field == "has_segment_effort" || c.Field == "segment_effort_rank" || c.Field == "segment_effort_time_s" {
 		return legacySegment(c, activity)
 	}
-	if c.Field == "time_of_day" || c.Field == "tags" || c.Field == "has_sensor_type" || c.Field == "sensor_device_ids" {
+	if c.Field == "time_of_day" || c.Field == "has_sensor_type" || c.Field == "sensor_device_ids" {
 		return legacyArrayContains(c, activity)
 	}
 

@@ -630,6 +630,16 @@ func (e *Engine) runSingleTXPhase(
 		return fmt.Errorf("phase %d set RLS context: %w", phase, err)
 	}
 
+	if phase == 6 && len(result.legacyTagActivityIDs) > 0 {
+		// Canonicalization writes activities.tags. Lock those rows before
+		// the junction triggers can acquire tag locks during table import.
+		if _, err := tx.Exec(ctx, `SELECT 1 FROM activities
+			WHERE user_id = $1 AND id = ANY($2::uuid[]) ORDER BY id FOR NO KEY UPDATE`,
+			input.TargetUserID, result.legacyTagActivityIDs); err != nil {
+			return fmt.Errorf("lock restored activities for tag repair: %w", err)
+		}
+	}
+
 	for _, spec := range specs {
 		if spec.Skip {
 			continue
@@ -658,6 +668,12 @@ func (e *Engine) runSingleTXPhase(
 	}
 
 	if phase == 6 {
+		if len(result.legacyTagActivityIDs) > 0 {
+			if err := restoreLegacyTagMembershipsTx(ctx, tx, input.TargetUserID, result.legacyTagActivityIDs); err != nil {
+				return fmt.Errorf("restore legacy tag memberships: %w", err)
+			}
+			result.legacyTagActivityIDs = nil
+		}
 		if err := recomputeTagActivityCountsTx(ctx, tx, input.TargetUserID); err != nil {
 			return fmt.Errorf("phase %d recompute tag activity counts: %w", phase, err)
 		}
@@ -833,6 +849,11 @@ func (e *Engine) runPhase5Activities(
 			result.EntitiesImported++
 			activityCount++
 			result.gear.recordActivity(prepared, idMap)
+			if exportMigration <= legacyTagMembershipsMaxMigration {
+				if id, ok := stringVal(prepared["id"]); ok && id != "" {
+					result.legacyTagActivityIDs = append(result.legacyTagActivityIDs, id)
+				}
+			}
 			result.recordClearedRefs(activitySpec.Name, localCleared)
 		case skipped:
 			result.EntitiesSkipped++
