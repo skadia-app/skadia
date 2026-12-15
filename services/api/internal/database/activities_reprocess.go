@@ -139,61 +139,33 @@ func (db *DB) ListActivityIDsFiltered(ctx context.Context, userID string, filter
 		return db.ListActivityIDsForUser(ctx, userID)
 	}
 
-	// If explicit IDs are given, use only those (scoped to user).
-	if len(filter.IDs) > 0 {
-		idQuery := `SELECT id FROM activities WHERE user_id = $1 AND id = ANY($2)`
-		idArgs := []any{userID, filter.IDs}
-		if len(filter.BBox) > 0 {
-			clause, bboxArgs := bboxActivityClause(filter.BBox, 3)
-			idQuery += " AND " + clause
-			idArgs = append(idArgs, bboxArgs...)
-		}
-		rows, err := db.Pool.Query(ctx, idQuery+` ORDER BY started_at DESC`, idArgs...)
-		if err != nil {
-			return nil, fmt.Errorf("list filtered ids: %w", err)
-		}
-		defer rows.Close()
-		var ids []string
-		for rows.Next() {
-			var id string
-			if err := rows.Scan(&id); err != nil {
-				return nil, fmt.Errorf("scan id: %w", err)
-			}
-			ids = append(ids, id)
-		}
-		if err := rows.Err(); err != nil {
-			return nil, fmt.Errorf("list filtered ids: %w", err)
-		}
-		return ids, nil
-	}
-
-	// Build dynamic WHERE clause.
 	where := []string{"user_id = $1"}
 	args := []any{userID}
-	argIdx := 2
-
-	if len(filter.SportTypes) > 0 {
-		where = append(where, fmt.Sprintf("sport_type = ANY($%d)", argIdx))
-		args = append(args, filter.SportTypes)
-		argIdx++
-	}
-	if filter.Format != "" {
-		where = append(where, fmt.Sprintf("original_file_format = $%d", argIdx))
-		args = append(args, filter.Format)
-		argIdx++
-	}
-	if filter.Before != nil {
-		where = append(where, fmt.Sprintf("started_at < $%d", argIdx))
-		args = append(args, *filter.Before)
-		argIdx++
-	}
-	if filter.After != nil {
-		where = append(where, fmt.Sprintf("started_at >= $%d", argIdx))
-		args = append(args, *filter.After)
-		argIdx++
+	// Explicit IDs replace the ordinary filters. Ownership and the bounding
+	// boxes still apply to both forms of selection.
+	if len(filter.IDs) > 0 {
+		where = append(where, "id = ANY($2)")
+		args = append(args, filter.IDs)
+	} else {
+		if len(filter.SportTypes) > 0 {
+			where = append(where, fmt.Sprintf("sport_type = ANY($%d)", len(args)+1))
+			args = append(args, filter.SportTypes)
+		}
+		if filter.Format != "" {
+			where = append(where, fmt.Sprintf("original_file_format = $%d", len(args)+1))
+			args = append(args, filter.Format)
+		}
+		if filter.Before != nil {
+			where = append(where, fmt.Sprintf("started_at < $%d", len(args)+1))
+			args = append(args, *filter.Before)
+		}
+		if filter.After != nil {
+			where = append(where, fmt.Sprintf("started_at >= $%d", len(args)+1))
+			args = append(args, *filter.After)
+		}
 	}
 	if len(filter.BBox) > 0 {
-		clause, bboxArgs := bboxActivityClause(filter.BBox, argIdx)
+		clause, bboxArgs := bboxActivityClause(filter.BBox, len(args)+1)
 		where = append(where, clause)
 		args = append(args, bboxArgs...)
 	}
