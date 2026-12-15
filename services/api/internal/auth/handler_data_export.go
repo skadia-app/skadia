@@ -294,7 +294,7 @@ func (h *Handler) executeExportJobOnce(ctx context.Context, jobID, userID string
 	//     baseline we will compare against inside the TX (regression case defense).
 	//     On error we use 0 — a mismatch will then always trigger on any non-zero
 	//     in-TX version, which is the conservative/safe direction.
-	preIntrospectMigration, err := migrate.CurrentVersion(ctx, h.DB.Pool)
+	preIntrospectMigration, err := migrate.ReadSchemaVersion(ctx, h.DB.Pool)
 	if err != nil {
 		slog.Warn("gdpr export: could not read pre-introspect schema version, defaulting to 0", "error", err)
 		preIntrospectMigration = 0
@@ -314,6 +314,10 @@ func (h *Handler) executeExportJobOnce(ctx context.Context, jobID, userID string
 		return fmt.Errorf("begin tx: %w", err)
 	}
 	defer tx.Rollback(ctx)
+
+	if _, err := tx.Exec(ctx, "SELECT set_config('app.current_user_id', $1, true)", userID); err != nil {
+		return fmt.Errorf("set export rls context: %w", err)
+	}
 
 	// 4. Read schema version from the TX snapshot so it matches the exported data.
 	schemaMigration, err := migrate.ReadSchemaVersion(ctx, tx)
