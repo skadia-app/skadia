@@ -8,5 +8,5 @@ package shadowfs
 // Referenced by:
 //   - handler/shadowfs_settings.go (allowedFileTypes)
 //   - handler/admin_library_settings.go (userFacingSchemaFileTypes)
-//   - cmd/api/main.go (librarySeedDefaults)
+//   - cmd/api/storage.go (seedLibraryDefaults)
 var UserFacingFileTypes = []string{"activity", "media", "document", "health", "route"}

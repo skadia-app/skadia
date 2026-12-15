@@ -11,7 +11,7 @@ import (
 // Missing keys are inserted with ON CONFLICT DO NOTHING — existing values are
 // never overwritten (admin may have customized them).
 //
-// The caller (main.go) constructs `defaults` from shadowfs.NewSchemaRenderer()
+// seedLibraryDefaults in cmd/api/storage.go builds defaults from shadowfs.NewSchemaRenderer()
 // — this function intentionally takes a plain map to avoid an import cycle
 // (shadowfs already imports settings via legacy_hotfolder.go:14).
 //

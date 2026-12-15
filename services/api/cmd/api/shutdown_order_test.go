@@ -2,7 +2,11 @@ package main
 
 import (
 	"context"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -97,5 +101,33 @@ func TestMainDeregistersTheWorkerOnFailedStartup(t *testing.T) {
 	}
 	if strings.Contains(body, "exitIfMaintenanceMode(ctx, db.Pool, os.Exit)") {
 		t.Fatal("the maintenance mode check after the registration exits without deregistering")
+	}
+}
+
+// Helpers must report failures to the entry point so a registered worker
+// can deregister before the process exits. Check callbacks as well as calls.
+func TestHelpersLeaveProcessExitToMain(t *testing.T) {
+	files, err := filepath.Glob("*.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fset := token.NewFileSet()
+	for _, name := range files {
+		if name == "main.go" || strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		file, err := parser.ParseFile(fset, name, nil, parser.SkipObjectResolution)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for node := range ast.Preorder(file) {
+			sel, ok := node.(*ast.SelectorExpr)
+			if !ok || sel.Sel.Name != "Exit" {
+				continue
+			}
+			if pkg, ok := sel.X.(*ast.Ident); ok && pkg.Name == "os" {
+				t.Errorf("%s: return the failure to main instead of using os.Exit", fset.Position(sel.Pos()))
+			}
+		}
 	}
 }
