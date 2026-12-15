@@ -45,12 +45,7 @@ import type {
   GearDefaultSportPredicate,
 } from '@/api/types'
 import { formatDuration } from '@/lib/utils'
-import {
-  PRODUCTIVE_SERVICE_METRICS,
-  USAGE_METRIC_LABELS,
-  formatUsageMetricValue,
-  type ServiceMetricKey,
-} from '@/lib/gearUsageMetrics'
+import { PRODUCTIVE_SERVICE_METRICS, USAGE_METRIC_LABELS, type ServiceMetricKey } from '@/lib/gearUsageMetrics'
 import { displayServiceIntervalName } from '@/lib/i18nDisplay'
 import GearForm from '@/components/GearForm'
 import GearDocumentSection from '@/components/GearDocumentSection'
@@ -59,17 +54,16 @@ import GearGeometryTab from '@/components/gear/GearGeometryTab'
 import GearSportsTab from '@/components/gear/GearSportsTab'
 import GearComponentsTab from '@/components/gear/GearComponentsTab'
 import GearWearTab from '@/components/gear/GearWearTab'
-import { useUnitFormatters, type UnitFormatters } from '@/lib/useUnitFormatters'
+import { useUnitFormatters } from '@/lib/useUnitFormatters'
+import { distanceInputUnit, distanceToDisplayValue, formatWeight, type UnitSystem } from '@/lib/units'
 import {
-  distanceFromDisplayValue,
-  distanceInputUnit,
-  distanceToDisplayValue,
-  elevationFromDisplayValue,
-  elevationInputUnit,
-  elevationToDisplayValue,
-  formatWeight,
-  type UnitSystem,
-} from '@/lib/units'
+  formatGearUsageMetricValue,
+  gearMetricInputUnit,
+  gearMetricInputPlaceholder,
+  serviceMetricInputStep,
+  gearMetricInputToBase,
+  gearMetricBaseToInputValue,
+} from '@/components/gear/detail/gearMetrics'
 import GearDetailHeader from '@/components/gear/detail/GearDetailHeader'
 import { formatDateShort } from '@/components/gear/detail/formatDate'
 import { GearImagesSection, ComponentImagesSection } from '@/components/gear/detail/GearImages'
@@ -602,101 +596,6 @@ function formatComponentDuration(seconds: number): string {
   const minutes = Math.round(Math.max(0, seconds) / 60)
   if (minutes < 60) return `${minutes} min`
   return `${Math.round(minutes / 60)} h`
-}
-
-function formatGearUsageMetricValue(
-  metric: string,
-  value: number | null | undefined,
-  unitFormatters: UnitFormatters,
-): string {
-  if (value == null || Number.isNaN(value)) return '\u2014'
-  switch (metric) {
-    case 'distance_m':
-      return unitFormatters.formatDistance(value)
-    case 'elevation_gain_m':
-    case 'elevation_loss_m':
-    case 'net_ascent_m':
-    case 'net_descent_m':
-    case 'lift_ascent_m':
-    case 'lift_descent_m':
-      return unitFormatters.formatElevation(value)
-    default:
-      return formatUsageMetricValue(metric, value, unitFormatters.options)
-  }
-}
-
-function gearMetricInputUnit(
-  metric: ServiceMetricKey | ChainRotationMetricKey,
-  units: UnitSystem,
-  t: ReturnType<typeof useTranslation>['t'],
-): string {
-  switch (metric) {
-    case 'distance_m':
-      return distanceInputUnit(units)
-    case 'moving_time_s':
-    case 'elapsed_time_s':
-      return 'h'
-    case 'activity_count':
-      return t('gearPages.service.units.count')
-    case 'elapsed_days':
-      return t('gearPages.service.units.days')
-    case 'elevation_gain_m':
-    case 'elevation_loss_m':
-      return elevationInputUnit(units)
-  }
-}
-
-function gearMetricInputPlaceholder(metric: ServiceMetricKey | ChainRotationMetricKey, units: UnitSystem): string {
-  switch (metric) {
-    case 'distance_m':
-      return units === 'imperial' ? '300' : '500'
-    case 'moving_time_s':
-    case 'elapsed_time_s':
-      return '50'
-    case 'activity_count':
-      return '20'
-    case 'elapsed_days':
-      return '90'
-    case 'elevation_gain_m':
-    case 'elevation_loss_m':
-      return units === 'imperial' ? '16000' : '5000'
-  }
-}
-
-function serviceMetricInputStep(metric: ServiceMetricKey): string {
-  switch (metric) {
-    case 'activity_count':
-    case 'elapsed_days':
-    case 'elevation_gain_m':
-    case 'elevation_loss_m':
-      return '1'
-    default:
-      return '0.1'
-  }
-}
-
-function gearMetricInputToBase(
-  metric: ServiceMetricKey | ChainRotationMetricKey,
-  value: string,
-  units: UnitSystem,
-): number {
-  const parsed = parseFloat(value)
-  if (!Number.isFinite(parsed) || parsed <= 0) return 0
-  if (metric === 'distance_m') return distanceFromDisplayValue(parsed, units)
-  if (metric === 'moving_time_s' || metric === 'elapsed_time_s') return parsed * 3600
-  if (metric === 'elevation_gain_m' || metric === 'elevation_loss_m') return elevationFromDisplayValue(parsed, units)
-  return parsed
-}
-
-function gearMetricBaseToInputValue(
-  metric: ServiceMetricKey | ChainRotationMetricKey,
-  value: number,
-  units: UnitSystem,
-): number {
-  if (metric === 'distance_m') return distanceToDisplayValue(value, units)
-  if (metric === 'moving_time_s' || metric === 'elapsed_time_s') return value / 3600
-  if (metric === 'elevation_gain_m' || metric === 'elevation_loss_m') return elevationToDisplayValue(value, units)
-  return value
 }
 
 function cssEscapeIdentifier(value: string): string {
