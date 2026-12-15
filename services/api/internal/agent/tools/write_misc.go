@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/skadia-app/skadia/services/api/internal/activitysync"
 	"github.com/skadia-app/skadia/services/api/internal/automation"
@@ -21,8 +22,15 @@ type mergeTagsArgs struct {
 	TargetTagID string `json:"target_tag_id"`
 }
 
+type ruleApplyFilter struct {
+	From      string `json:"from,omitempty"`
+	To        string `json:"to,omitempty"`
+	SportType string `json:"sport_type,omitempty"`
+}
+
 type applyAutomationRuleRetroArgs struct {
-	RuleID string `json:"rule_id"`
+	automationRuleIDArgs
+	ruleApplyFilter
 }
 
 // derivedRefreshJobType is distinct from the bulk recompute type so the per-user running-job
@@ -91,13 +99,14 @@ func MergeTagsTool() *Tool {
 func ApplyAutomationRuleRetroactivelyTool() *Tool {
 	return &Tool{
 		Name:                 "apply_automation_rule_retroactively",
-		Description:          "Apply one existing automation rule to all current user activities in a background job after confirmation.",
-		InputSchema:          json.RawMessage(`{"type":"object","required":["rule_id"],"properties":{"rule_id":{"type":"string","format":"uuid"}},"additionalProperties":false}`),
+		Description:          "Apply one existing automation rule to the current user's activities in a background job after confirmation. Optionally filter by sport_type, from and to (date or RFC3339).",
+		InputSchema:          json.RawMessage(`{"type":"object","required":["rule_id"],"properties":{"rule_id":{"type":"string","format":"uuid"},"expected_version":{"type":"integer","minimum":1},"from":{"type":"string"},"to":{"type":"string"},"sport_type":{"type":"string"}},"additionalProperties":false}`),
 		Permission:           PermissionWriteSafe,
 		RequiresConfirmation: true,
 		AuditMode:            AuditWrite,
 		IsUserOwned:          true,
 		SummaryForUser:       summarizeApplyAutomationRuleRetroactively,
+		PrepareWrite:         prepareApplyAutomationRuleRetroactively,
 		SummaryParams:        []string{"rule"},
 		ExecuteWrite:         executeApplyAutomationRuleRetroactively,
 	}
@@ -254,20 +263,46 @@ func reconcileMergeTagActivities(
 }
 
 func summarizeApplyAutomationRuleRetroactively(ctx context.Context, deps *Deps, userID string, raw json.RawMessage) (WriteSummary, error) {
+	return preparedRuleSummary(prepareApplyAutomationRuleRetroactively(ctx, deps, userID, raw))
+}
+
+func prepareApplyAutomationRuleRetroactively(ctx context.Context, deps *Deps, userID string, raw json.RawMessage) (*PreparedWrite, error) {
 	var args applyAutomationRuleRetroArgs
 	if err := json.Unmarshal(raw, &args); err != nil {
-		return WriteSummary{}, err
+		return nil, err
 	}
-	rule, err := deps.DB.GetRule(ctx, args.RuleID, userID)
-	if err != nil || rule == nil {
-		return WriteSummary{}, fmt.Errorf("automation rule not found")
+	rule, err := ownedAutomationRule(ctx, deps, userID, args.RuleID)
+	if err != nil {
+		return nil, err
 	}
 	if !automation.CanApplyManually(*rule) {
-		return WriteSummary{}, fmt.Errorf("automation rule cannot be applied to activities")
+		return nil, fmt.Errorf("automation rule cannot be applied to activities")
 	}
-	return WriteSummary{
-		Text:   fmt.Sprintf("Apply rule '%s' retroactively to all activities", rule.Name),
-		Params: map[string]any{"rule": rule.Name},
+	filter, err := database.ParseActivityRuleFilter(args.From, args.To, args.SportType)
+	if err != nil {
+		return nil, err
+	}
+	var count int
+	if err := withReadonlyUserTx(ctx, deps, userID, func(tx pgx.Tx) error {
+		_, total, err := database.ListActivityIDsForUserFiltered(ctx, tx, userID, filter, 1)
+		count = total
+		return err
+	}); err != nil {
+		return nil, err
+	}
+	preview, err := previewRule(ctx, deps, userID, *rule, nil)
+	if err != nil {
+		return nil, err
+	}
+	preview.Filter, preview.ActivityCount = &args.ruleApplyFilter, &count
+	args.ExpectedVersion = &rule.Version
+	pinned, err := json.Marshal(args)
+	if err != nil {
+		return nil, err
+	}
+	return &PreparedWrite{
+		Summary:       fmt.Sprintf("Apply rule '%s' retroactively to %d activities", rule.Name, count),
+		SummaryParams: map[string]any{"rule": rule.Name}, Preview: preview, Args: pinned,
 	}, nil
 }
 
@@ -276,14 +311,18 @@ func executeApplyAutomationRuleRetroactively(ctx context.Context, deps *WriteExe
 	if err := json.Unmarshal(raw, &args); err != nil {
 		return nil, err
 	}
-	rule, err := deps.DB.GetRuleTx(ctx, deps.Tx, args.RuleID, userID)
-	if err != nil || rule == nil {
-		return nil, fmt.Errorf("automation rule not found")
+	filter, err := database.ParseActivityRuleFilter(args.From, args.To, args.SportType)
+	if err != nil {
+		return nil, err
+	}
+	rule, err := lockConfirmedRule(ctx, deps, userID, args.automationRuleIDArgs)
+	if err != nil {
+		return nil, err
 	}
 	if !automation.CanApplyManually(*rule) {
 		return nil, fmt.Errorf("automation rule cannot be applied to activities")
 	}
-	activityIDs, _, err := database.ListActivityIDsForUserFiltered(ctx, deps.Tx, userID, database.ActivityRuleFilter{}, 0)
+	activityIDs, _, err := database.ListActivityIDsForUserFiltered(ctx, deps.Tx, userID, filter, 0)
 	if err != nil {
 		return nil, err
 	}

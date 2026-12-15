@@ -60,8 +60,8 @@ func CollectSensitiveActions(rule model.AutomationRule) []SensitiveActionInfo {
 				default:
 					continue
 				}
-			case "exclude_from_heatmap", "exclude_from_stats", "hide_map":
-				info.Action, info.Field = "set_field", name
+			case "set_exclude_from_heatmap", "set_exclude_from_stats", "set_hide_map":
+				info.Action, info.Field = "set_field", strings.TrimPrefix(name, "set_")
 			default:
 				continue
 			}

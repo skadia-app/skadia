@@ -233,6 +233,7 @@ func ruleWriteEnvelope(t *testing.T, pool *pgxpool.Pool, userID string, allowedT
 		t.Fatalf("upsert chat prefs: %v", err)
 	}
 	reg := NewRegistry()
+	reg.Register(ApplyAutomationRuleRetroactivelyTool())
 	for _, tool := range WriteRuleTools() {
 		reg.Register(tool)
 	}
@@ -411,14 +412,14 @@ func TestRuleSummaryUsesStoredLogicWithoutChangingExecutionPatch(t *testing.T) {
 		t.Fatal(err)
 	}
 	current := model.AutomationRule{TriggerEvent: "on_import", ConditionsLogic: "and", Actions: json.RawMessage(`[{"action":"notify","params":{"template":"ok"}}]`)}
-	if err := validateRuleSummary(current, in.Fields); err != nil {
+	if _, err := prepareCandidateRule(current, in.Fields, nil); err != nil {
 		t.Fatal(err)
 	}
 	if string(*patch.Conditions) != raw {
 		t.Fatalf("rewrote conditions before execution: %s", *patch.Conditions)
 	}
 	current.ConditionsLogic = "or"
-	if err := validateRuleSummary(current, in.Fields); err == nil {
+	if _, err := prepareCandidateRule(current, in.Fields, nil); err == nil {
 		t.Fatal("allowed a conjunction under stored OR logic")
 	}
 }
@@ -478,7 +479,7 @@ func TestRuleConfirmationPinsRevision(t *testing.T) {
 	pool := testdb.Open(t)
 	user := insertActivityToolUser(t, pool)
 	db := &database.DB{Pool: pool}
-	for _, tool := range []string{"update_automation_rule", "disable_automation_rule"} {
+	for _, tool := range []string{"update_automation_rule", "disable_automation_rule", "enable_automation_rule", "delete_automation_rule", "apply_automation_rule_retroactively"} {
 		rule := insertAutomationRuleToolRule(t, db, user, tool)
 		e := ruleWriteEnvelope(t, pool, user, tool)
 		payload := map[string]any{"rule_id": rule.ID}
@@ -504,6 +505,96 @@ func TestRuleConfirmationPinsRevision(t *testing.T) {
 		got, err := db.GetRule(t.Context(), rule.ID, user)
 		if err != nil || got.Name != name || !got.IsActive {
 			t.Fatalf("%s: %#v %v", tool, got, err)
+		}
+	}
+}
+
+func TestRuleConfirmationRedactsDestinationsAndPinsBranchActions(t *testing.T) {
+	ctx := t.Context()
+	pool := testdb.Open(t)
+	owner := insertActivityToolUser(t, pool)
+	tag := insertActivityToolTag(t, pool, owner, "Archived")
+	e := ruleWriteEnvelope(t, pool, owner, "create_automation_rule", "update_automation_rule")
+	e.Deps.Readonly = testdb.OpenReadonly(t)
+	branches := `[{"type":"if","condition_groups":[{"logic":"and","conditions":[{"field":"has_gps","op":"eq","value":true}]}],"actions":[{"action":"remove_tag","params":{"tag_id":"` + tag + `"}}]},
+ {"type":"else","actions":[{"action":"webhook","params":{"url":"https://receiver.example/hook?key=private-value#hidden-part"}}]}]`
+	req := ConfirmableActionRequest{UserID: owner, SessionID: uuid.NewString(), ToolCallID: uuid.NewString(), ToolName: "create_automation_rule", Args: json.RawMessage(`{"name":"  Branch actions  ","branches":` + branches + `}`)}
+	prepare := func() *PreparedAction {
+		t.Helper()
+		a, err := e.PrepareAction(ctx, req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		preview, ok := a.Preview.(*ruleConfirmationPreview)
+		if !ok || !a.Impact.RequireManualConfirm || preview.Rule["name"] != "Branch actions" || preview.TargetNames[tag] != "Archived" || len(preview.SensitiveActions) != 2 || !preview.SensitiveActions[1].Redacted || preview.SensitiveActions[1].URL != "https://receiver.example/hook" {
+			t.Fatalf("invalid branch preview: %+v", a.Preview)
+		}
+		raw, err := json.Marshal(preview)
+		if err != nil {
+			t.Fatal(err)
+		}
+		id, err := parseActionID(a.ActionID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		audit, err := e.loadActionAuditRow(ctx, id, owner)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, value := range []string{string(raw), string(audit.Args), a.Summary} {
+			if strings.Contains(value, "private-value") || strings.Contains(value, "hidden-part") || strings.Contains(value, "changed-query") || strings.Contains(value, owner) {
+				t.Fatal("confirmation included private data")
+			}
+		}
+		return a
+	}
+	action := prepare()
+	if retry := prepare(); retry.ActionID != action.ActionID {
+		t.Fatal("lost pending confirmation")
+	}
+	changed := strings.Replace(branches, "private-value", "changed-query", 1)
+	req.Args = json.RawMessage(strings.Replace(string(req.Args), branches, changed, 1))
+	if _, err := e.PrepareAction(ctx, req); err == nil {
+		t.Fatal("reused confirmation with different private arguments")
+	}
+	confirmEnvelopeTool(t, e, req.SessionID, req.ToolCallID)
+	result, err := e.ExecuteConfirmedAction(ctx, action.ActionID, owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := result.(map[string]any)["rule_id"].(string)
+	rule, err := e.Deps.DB.GetRule(ctx, id, owner)
+	if err != nil || rule == nil || !strings.Contains(string(rule.Branches), "private-value") || strings.Contains(string(rule.Branches), "changed-query") {
+		t.Fatalf("stored rule did not match original confirmation: %v", err)
+	}
+	req.ToolCallID, req.ToolName = uuid.NewString(), "update_automation_rule"
+	req.Args = json.RawMessage(`{"rule_id":"` + id + `","fields":{"branches":` + changed + `}}`)
+	edit := prepare().Preview.(*ruleConfirmationPreview)
+	if edit.Changes == nil || len(*edit.Changes) != 1 || (*edit.Changes)[0].Field != "branches" {
+		t.Fatal("private parameter change missing from preview")
+	}
+}
+
+func TestRuleConfirmationResolvesOnlyOwnedTargets(t *testing.T) {
+	pool := testdb.Open(t)
+	owner, other := insertActivityToolUser(t, pool), insertActivityToolUser(t, pool)
+	own := insertActivityToolTag(t, pool, owner, "Local label")
+	foreign := insertActivityToolTag(t, pool, other, "Other label")
+	schedule := insertRuleToolSchedule(t, pool, owner, "manual", false)
+	otherSchedule := insertRuleToolSchedule(t, pool, other, "manual", false)
+	e := ruleWriteEnvelope(t, pool, owner, "create_automation_rule")
+	for _, readonly := range []bool{false, true} {
+		if readonly {
+			e.Deps.Readonly = testdb.OpenReadonly(t)
+		}
+		args := json.RawMessage(`{"name":"Targets","conditions":[{"field":"has_tag","op":"eq","value":"` + own + `"}],"actions":[{"action":"remove_tag","params":{"tag_id":"` + foreign + `"}},{"action":"run_task","params":{"schedule_id":"` + schedule + `"}},{"action":"run_task","params":{"schedule_id":"` + otherSchedule + `"}}]}`)
+		prepared, err := prepareRuleCreate(t.Context(), e.Deps, owner, args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		names := prepared.Preview.(*ruleConfirmationPreview).TargetNames
+		if len(names) != 2 || names[own] != "Local label" || names[schedule] != "agenttools.rule_target" {
+			t.Fatalf("readonly=%v: target names = %v", readonly, names)
 		}
 	}
 }

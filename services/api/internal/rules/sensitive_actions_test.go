@@ -18,7 +18,7 @@ func TestCollectSensitiveActions(t *testing.T) {
  ]`),
 		Branches: json.RawMessage(`[
  {"actions":[{"action":"remove_tag"},{"action":"run_task"}]},
- {"actions":[{"action":"set_field","params":{"field":"exclude_from_stats"}},{"action":"exclude_from_heatmap"}]}
+ {"actions":[{"action":"set_field","params":{"field":"exclude_from_stats"}},{"action":"set_exclude_from_heatmap"}]}
  ]`)}
 	want := []SensitiveActionInfo{
 		{Action: "set_field", Field: "hide_map", Path: "actions[1]"},

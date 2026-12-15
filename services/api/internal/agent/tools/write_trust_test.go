@@ -10,6 +10,8 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/skadia-app/skadia/services/api/internal/agent"
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
+	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
 var trustTestModel = agent.LLMConfig{BackendType: "openai", BaseURL: "https://llm.example.test/v1", Model: "model-a"}
@@ -428,5 +430,86 @@ func TestAgentRuntimeAsksForBroadCallUnderAutoSingle(t *testing.T) {
 	}
 	if *env.writes != 0 {
 		t.Fatalf("writes = %d, want 0", *env.writes)
+	}
+}
+
+// Exercise the prepared impact rather than deriving sensitivity from the
+// request. A condition-only edit can retain a stored sensitive action.
+func TestPreparedRuleWriteTrust(t *testing.T) {
+	ctx := t.Context()
+	pool := testdb.Open(t)
+	owner := insertActivityToolUser(t, pool)
+	db := &database.DB{Pool: pool}
+	const sensitive = `[{"action":"set_field","params":{"field":"hide_map","value":true}}]`
+	const ordinary = `[{"action":"set_indoor","params":{"indoor":true}}]`
+	const conditions = `[{"field":"has_gps","op":"eq","value":true}]`
+	rule, err := db.CreateRule(ctx, owner, &model.AutomationRuleCreate{Name: "Visibility", Conditions: json.RawMessage(conditions), Actions: json.RawMessage(sensitive), TriggerEvent: "on_import", Priority: 9, StopOnMatch: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	insertActivityToolActivity(t, pool, owner, "Run")
+	insertActivityToolActivity(t, pool, insertActivityToolUser(t, pool), "Other run")
+	store := agent.NewMemoryTrustStore()
+	session := uuid.NewString()
+	store.AddSession(owner, session)
+	store.SetMaxAutoConfirmSetting("auto_all")
+	identity, err := agent.ModelIdentityFor(trustTestModel)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SetModelLevel(ctx, owner, identity, agent.TrustAutoAll); err != nil {
+		t.Fatal(err)
+	}
+	id := `"rule_id":"` + rule.ID + `"`
+	for _, tc := range []struct {
+		name, tool, args     string
+		manual, auto, active bool
+	}{
+		{"create", "create_automation_rule", `{"name":"New","is_active":false,"conditions":` + conditions + `,"actions":` + sensitive + `}`, true, false, false},
+		{"ordinary", "create_automation_rule", `{"name":"New","conditions":` + conditions + `,"actions":` + ordinary + `}`, false, true, true},
+		{"condition edit", "update_automation_rule", `{` + id + `,"fields":{"conditions":[{"field":"has_gps","op":"eq","value":false}]}}`, true, false, true},
+		{"remove sensitive action", "update_automation_rule", `{` + id + `,"fields":{"actions":` + ordinary + `}}`, false, true, true},
+		{"enable", "enable_automation_rule", `{` + id + `}`, true, false, true},
+		{"disable", "disable_automation_rule", `{` + id + `}`, false, true, false},
+		{"delete", "delete_automation_rule", `{` + id + `}`, false, true, true},
+		{"apply", "apply_automation_rule_retroactively", `{` + id + `,"sport_type":"running","from":"2000-01-01"}`, false, false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := ruleWriteEnvelope(t, pool, owner, tc.tool)
+			e.Deps.Readonly = testdb.OpenReadonly(t)
+			req := ConfirmableActionRequest{UserID: owner, SessionID: session, ToolCallID: uuid.NewString(), ToolName: tc.tool, Args: json.RawMessage(tc.args)}
+			first, err := e.PrepareAction(ctx, req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			retry, err := e.PrepareAction(ctx, req)
+			if err != nil || retry.ActionID != first.ActionID || retry.Impact != first.Impact {
+				t.Fatalf("pending retry: %+v, %v", retry, err)
+			}
+			turn := agent.NewWriteTrustTurn(store, owner, session, trustTestModel)
+			decision := DecideWriteTrust(ctx, agent.ToolRuntimeRequest{WriteTrust: turn}, retry.Impact)
+			if retry.Impact.RequireManualConfirm != tc.manual || decision.Auto != tc.auto || tc.manual && decision.Reason != agent.AutoConfirmSensitiveAction {
+				t.Fatalf("impact=%+v decision=%+v", retry.Impact, decision)
+			}
+			if retry.Impact.Destructive != (tc.name == "delete") {
+				t.Fatalf("destructive impact: %+v", retry.Impact)
+			}
+			p, ok := first.Preview.(*ruleConfirmationPreview)
+			if !ok || p.Kind != "automation_rule" || p.Rule["is_active"] != tc.active || p.Rule["trigger_event"] != "on_import" || p.Rule["conditions"] == nil || p.Rule["actions"] == nil {
+				t.Fatalf("preview = %+v", first.Preview)
+			}
+			if tc.tool != "create_automation_rule" && (p.Rule["priority"] != float64(9) || p.Rule["stop_on_match"] != true) {
+				t.Fatalf("lost stored fields: %+v", p.Rule)
+			}
+			if (p.Changes != nil) != (tc.tool == "update_automation_rule") || p.Changes != nil && len(*p.Changes) != 1 {
+				t.Fatalf("changes = %+v", p.Changes)
+			}
+			if tc.name == "condition edit" && (*p.Changes)[0].Field != "conditions" {
+				t.Fatalf("changes = %+v", p.Changes)
+			}
+			if tc.name == "apply" && (p.Filter == nil || p.Filter.SportType != "running" || p.Filter.From != "2000-01-01" || p.ActivityCount == nil || *p.ActivityCount != 1 || !retry.Impact.Broad) {
+				t.Fatalf("retroactive preview = %+v", p)
+			}
+		})
 	}
 }
