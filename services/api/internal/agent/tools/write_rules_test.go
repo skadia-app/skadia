@@ -407,7 +407,7 @@ func TestAgentCreatesBranchRuleWithoutMirrors(t *testing.T) {
 func TestRuleSummaryUsesStoredLogicWithoutChangingExecutionPatch(t *testing.T) {
 	const raw = `[{"field":"sport_type","op":"eq","value":"mountain_biking"}]`
 	args := json.RawMessage(`{"rule_id":"example","fields":{"conditions":` + raw + `}}`)
-	in, patch, err := decodeUpdateAutomationRuleArgs(t.Context(), nil, "", args)
+	in, err := decodeUpdateAutomationRuleArgs(args)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -415,8 +415,8 @@ func TestRuleSummaryUsesStoredLogicWithoutChangingExecutionPatch(t *testing.T) {
 	if _, err := prepareCandidateRule(current, in.Fields, nil); err != nil {
 		t.Fatal(err)
 	}
-	if string(*patch.Conditions) != raw {
-		t.Fatalf("rewrote conditions before execution: %s", *patch.Conditions)
+	if string(*in.Fields.Conditions) != raw {
+		t.Fatalf("rewrote conditions before execution: %s", *in.Fields.Conditions)
 	}
 	current.ConditionsLogic = "or"
 	if _, err := prepareCandidateRule(current, in.Fields, nil); err == nil {

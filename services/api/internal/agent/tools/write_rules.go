@@ -222,22 +222,11 @@ func executeCreateAutomationRule(ctx context.Context, deps *WriteExecutionDeps, 
 }
 
 func executeUpdateAutomationRule(ctx context.Context, deps *WriteExecutionDeps, userID string, args json.RawMessage) (any, error) {
-	in, update, err := decodeUpdateAutomationRuleArgs(ctx, deps.Deps, userID, args)
+	in, err := decodeUpdateAutomationRuleArgs(args)
 	if err != nil {
 		return nil, err
 	}
-	if in.ExpectedVersion == nil {
-		return nil, database.ErrRuleVersionMismatch
-	}
-	update.ExpectedVersion = in.ExpectedVersion
-	rule, err := deps.DB.UpdateRuleTx(ctx, deps.Tx, in.RuleID, userID, update)
-	if err != nil {
-		return nil, err
-	}
-	if rule == nil {
-		return nil, fmt.Errorf("FORBIDDEN")
-	}
-	return map[string]any{"affected_id": rule.ID, "rule_id": rule.ID, "status": "ok"}, nil
+	return applyRuleEdit(ctx, deps, userID, in)
 }
 
 func executeDeleteAutomationRule(ctx context.Context, deps *WriteExecutionDeps, userID string, args json.RawMessage) (any, error) {
@@ -259,10 +248,17 @@ func executeToggleAutomationRule(ctx context.Context, deps *WriteExecutionDeps, 
 	if err != nil {
 		return nil, err
 	}
+	return applyRuleEdit(ctx, deps, userID, updateAutomationRuleArgs{
+		RuleID: in.RuleID, ExpectedVersion: in.ExpectedVersion, Fields: model.AutomationRuleUpdate{IsActive: &active},
+	})
+}
+
+func applyRuleEdit(ctx context.Context, deps *WriteExecutionDeps, userID string, in updateAutomationRuleArgs) (any, error) {
 	if in.ExpectedVersion == nil {
 		return nil, database.ErrRuleVersionMismatch
 	}
-	rule, err := deps.DB.UpdateRuleTx(ctx, deps.Tx, in.RuleID, userID, &model.AutomationRuleUpdate{IsActive: &active, ExpectedVersion: in.ExpectedVersion})
+	in.Fields.ExpectedVersion = in.ExpectedVersion
+	rule, err := deps.DB.UpdateRuleTx(ctx, deps.Tx, in.RuleID, userID, &in.Fields)
 	if err != nil {
 		return nil, err
 	}
@@ -318,7 +314,7 @@ func ruleFromCreate(create *model.AutomationRuleCreate) model.AutomationRule {
 // used for the confirmation. Never send untouched fields as an update.
 func prepareRuleEdit(active *bool) rulePreparation {
 	return func(ctx context.Context, deps *Deps, userID string, args json.RawMessage) (*PreparedWrite, error) {
-		in, _, err := decodeUpdateAutomationRuleArgs(ctx, deps, userID, args)
+		in, err := decodeUpdateAutomationRuleArgs(args)
 		if err != nil {
 			return nil, err
 		}
@@ -424,27 +420,27 @@ func decodeCreateAutomationRuleArgs(ctx context.Context, deps *Deps, userID stri
 	return &create, nil
 }
 
-func decodeUpdateAutomationRuleArgs(ctx context.Context, deps *Deps, userID string, args json.RawMessage) (updateAutomationRuleArgs, *model.AutomationRuleUpdate, error) {
+func decodeUpdateAutomationRuleArgs(args json.RawMessage) (updateAutomationRuleArgs, error) {
 	var in updateAutomationRuleArgs
 	if err := json.Unmarshal(args, &in); err != nil {
-		return in, nil, err
+		return in, err
 	}
 	if strings.TrimSpace(in.RuleID) == "" {
-		return in, nil, fmt.Errorf("INVALID_ARGUMENT")
+		return in, fmt.Errorf("INVALID_ARGUMENT")
 	}
 	if in.Fields.Name != nil {
 		name := strings.TrimSpace(*in.Fields.Name)
 		if name == "" {
-			return in, nil, fmt.Errorf("INVALID_ARGUMENT")
+			return in, fmt.Errorf("INVALID_ARGUMENT")
 		}
 		in.Fields.Name = &name
 	}
 	if in.Fields.TriggerEvent != nil {
 		if err := validateAutomationTriggerEvent(*in.Fields.TriggerEvent); err != nil {
-			return in, nil, err
+			return in, err
 		}
 	}
-	return in, &in.Fields, nil
+	return in, nil
 }
 
 func decodeAutomationRuleIDArgs(args json.RawMessage) (automationRuleIDArgs, error) {
