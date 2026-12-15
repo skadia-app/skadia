@@ -58,17 +58,17 @@ export function SpeedPaceChartPanel(props: SpeedPaceChartPanelProps) {
   const segGroup = getSegmentGroup(sportType)
   const isRowingSport = sportType === 'rowing'
   const isSwimSport = segGroup === 'swim'
+  const paceDistanceM = isRowingSport ? 500 : isSwimSport ? 100 : 1000
   const paceSmoothed = useMemo(() => {
     if (speedMode !== 'pace') return null
-    const divisor = isRowingSport ? 500 : isSwimSport ? 100 : 1000
     const maxPace = 30
     const raw = data.speedMs.map(ms => {
       if (!ms || ms <= 0 || !isFinite(ms)) return NaN
-      const p = divisor / ms / 60
+      const p = paceDistanceM / ms / 60
       return p > maxPace ? NaN : p
     })
     return sma(raw)
-  }, [data, speedMode, isRowingSport, isSwimSport])
+  }, [data, speedMode, paceDistanceM])
 
   const comparisons = useMemo(() => {
     if (speedMode !== 'pace') return []
@@ -79,8 +79,15 @@ export function SpeedPaceChartPanel(props: SpeedPaceChartPanelProps) {
       { name: 'Coros Effort Pace', color: COLOR_COROS_EFFORT, values: data.corosEffortPaceMinKm },
     ]
       .filter(line => hasValidData(line.values))
-      .map(line => ({ ...line, values: sma(line.values) }))
-  }, [data, speedMode])
+      .map(line => {
+        // Comparisons arrive in min/km. Match the primary series before scaling the axis or formatting tooltips.
+        const values = sma(line.values)
+        if (paceDistanceM !== 1000) {
+          for (let i = 0; i < values.length; i++) values[i] *= paceDistanceM / 1000
+        }
+        return { ...line, values }
+      })
+  }, [data, speedMode, paceDistanceM])
 
   const displaySpeedUnit = speedDisplayUnit(unitOptions.units)
   const paceUnit = isRowingSport ? 'min/500m' : isSwimSport ? 'min/100m' : paceDisplayUnit(unitOptions.units)

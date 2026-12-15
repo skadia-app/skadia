@@ -48,13 +48,18 @@ describe('Activity chart series', () => {
   })
 
   it.each([
-    ['running', 1000],
-    ['rowing', 500],
-    ['swimming', 100],
-  ] as const)('uses the %s pace distance and elapsed split positions', (sportType, distance) => {
+    ['running', 1000, '8:20'],
+    ['rowing', 500, '4:10'],
+    ['swimming', 100, '0:50'],
+  ] as const)('uses the %s pace distance and elapsed split positions', (sportType, distance, expected) => {
     render(
       <ActivityCharts
-        streams={streams.map(s => ({ ...s, speed_ms: 2 }))}
+        streams={streams.map(s => ({
+          ...s,
+          speed_ms: 2,
+          gap_speed_ms: 2,
+          developer_fields: { ngp: 2, 'Effort Pace': 2 },
+        }))}
         sportType={sportType}
         onHover={vi.fn()}
         speedMode="pace"
@@ -65,7 +70,13 @@ describe('Activity chart series', () => {
     const pace = factories[0]()
     expect(pace.yAxis.inverse).toBe(true)
     expect(pace.series[0].data[1][0]).toBe(1)
-    expect(pace.series[0].data[1][1]).toBeCloseTo(distance / 2 / 60)
+    expect(pace.series).toHaveLength(4)
+    for (const series of pace.series) {
+      expect(series.data[1][1]).toBeCloseTo(distance / 2 / 60)
+    }
+    const tooltip = pace.tooltip.formatter([{ dataIndex: 1 }])
+    expect(tooltip.match(new RegExp(expected, 'g'))).toHaveLength(pace.series.length)
+    expect(pace.yAxis.max).toBeLessThan(distance / 2 / 60 + 1)
     expect(pace.series[0].markLine.data[0].xAxis).toBe(1)
   })
 
