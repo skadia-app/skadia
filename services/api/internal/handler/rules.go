@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
@@ -332,70 +333,66 @@ func (h *Handler) startRuleApplication(w http.ResponseWriter, r *http.Request, u
 // ApplyRulesToActivity applies automation rules and reconciles derived
 // activity side effects whenever at least one committed mutation occurred.
 func (h *Handler) ApplyRulesToActivity(ctx context.Context, activityID, userID string, allRules []model.AutomationRule, triggerEvent automation.Occasion) error {
-	return h.applyRulesToActivityWithSync(ctx, activityID, userID, allRules, triggerEvent, false, false, automation.ApplyOptions{})
+	_, err := h.applyRulesAndReconcile(ctx, activityID, userID, allRules, triggerEvent, automation.ApplyOptions{AllowExternal: true}, activitysync.ReconcileOptions{})
+	return err
 }
 
-// ApplyRulesToActivityBatch applies automation rules in a batch/loop context
-// with synchronous best-effort recomputation to avoid goroutine fan-out.
+// ApplyRulesToActivityBatch avoids goroutine fan-out and external actions.
 func (h *Handler) ApplyRulesToActivityBatch(ctx context.Context, activityID, userID string, allRules []model.AutomationRule, triggerEvent automation.Occasion) error {
-	return h.applyRulesToActivityWithSync(ctx, activityID, userID, allRules, triggerEvent, true, false, automation.ApplyOptions{})
+	_, err := h.applyRulesAndReconcile(ctx, activityID, userID, allRules, triggerEvent, automation.ApplyOptions{}, activitysync.ReconcileOptions{SyncBestEfforts: true})
+	return err
 }
 
-// ReapplyRulesToActivity re-applies automation rules without external actions
-// after a lift correction. Retry derived writes even if a previous attempt
-// committed the rule actions and failed while publishing their effects.
+// Retry derived writes even if a previous attempt committed the rule actions
+// and failed while publishing their effects.
 func (h *Handler) ReapplyRulesToActivity(ctx context.Context, activityID, userID string, allRules []model.AutomationRule, triggerEvent automation.Occasion) error {
-	return h.applyRulesToActivityWithSync(ctx, activityID, userID, allRules, triggerEvent, false, true, automation.ApplyOptions{})
+	_, err := h.applyRulesAndReconcile(ctx, activityID, userID, allRules, triggerEvent, automation.ApplyOptions{}, activitysync.ReconcileOptions{
+		SyncBestEfforts: true, ForceGroupingRefresh: true, ForceSidecarRefresh: true, ForceFilePathRefresh: true,
+	})
+	return err
 }
 
-func (h *Handler) applyRulesToActivityWithSync(
+// Return the committed mutation separately from any later failure. The caller
+// may already own the postprocess lock, so reconciliation must not reacquire it.
+func (h *Handler) applyRulesAndReconcile(
 	ctx context.Context,
 	activityID, userID string,
 	allRules []model.AutomationRule,
 	triggerEvent automation.Occasion,
-	syncBestEfforts bool,
-	reapply bool,
 	opts automation.ApplyOptions,
-) error {
+	syncOpts activitysync.ReconcileOptions,
+) (bool, error) {
 	if h.DB == nil {
-		return errors.New("load activity before rules: database not configured")
+		return false, errors.New("load activity before rules: database not configured")
 	}
-	before, beforeErr := h.DB.GetActivity(ctx, activityID)
-	if beforeErr != nil {
-		return fmt.Errorf("load activity before rules: %w", beforeErr)
+	before, err := h.DB.GetActivity(ctx, activityID)
+	if err != nil {
+		return false, fmt.Errorf("load activity before rules: %w", err)
 	}
 	if before == nil || before.UserID != userID {
-		return database.ErrNotFound
+		return false, database.ErrNotFound
 	}
-	var (
-		changed bool
-		err     error
-	)
-	var changes database.RuleChanges
-	opts.Changes = &changes
-	if reapply {
-		changed, err = automation.ReapplyRulesToActivity(ctx, h.DB, activityID, userID, allRules, triggerEvent)
-	} else {
+	opts.Changes = &syncOpts.RuleChanges
+	var changed bool
+	if len(allRules) != 0 {
 		changed, err = automation.ApplyRulesToActivityWithOptions(ctx, h.DB, activityID, userID, allRules, triggerEvent, opts)
 	}
-	var reconcileErr error
-	if changed || (reapply && err == nil) {
-		after, getErr := h.DB.GetActivity(ctx, activityID)
-		if getErr != nil {
-			reconcileErr = fmt.Errorf("reload activity after rule change: %w", getErr)
-		} else if after == nil || after.UserID != userID {
-			reconcileErr = fmt.Errorf("reload activity after rule change: %w", database.ErrNotFound)
-		} else if _, recErr := h.activitySync().ReconcileAfterChange(ctx, before, after, activitysync.ReconcileOptions{
-			RuleChanges:          changes,
-			SyncBestEfforts:      syncBestEfforts || reapply,
-			ForceGroupingRefresh: reapply,
-			ForceSidecarRefresh:  reapply,
-			ForceFilePathRefresh: reapply,
-		}); recErr != nil {
-			reconcileErr = fmt.Errorf("reconcile activity side effects: %w", recErr)
-		}
+	if !changed && !syncOpts.ForceSidecarRefresh && !syncOpts.ForceGroupingRefresh && !syncOpts.ForceFilePathRefresh {
+		return false, err
 	}
-	return errors.Join(err, reconcileErr)
+
+	// Earlier writes survive a later failed action or a cancelled request.
+	reconcile, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+	defer cancel()
+	after, getErr := h.DB.GetActivity(reconcile, activityID)
+	if getErr != nil {
+		return changed, errors.Join(err, fmt.Errorf("reload activity after rule change: %w", getErr))
+	}
+	if after == nil || after.UserID != userID {
+		return changed, errors.Join(err, database.ErrNotFound)
+	}
+	_, recErr := h.activitySync().ReconcileAfterChange(reconcile, before, after, syncOpts)
+	return changed, errors.Join(err, recErr)
 }
 
 const maxSyncDryRunActivities = automation.PreviewLimit
