@@ -2,8 +2,10 @@ package database
 
 import (
 	"context"
+	"slices"
 	"testing"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
@@ -145,5 +147,50 @@ func TestRuleEffortComparisonKeepsFormerRanks(t *testing.T) {
 	}
 	if len(before[id]) != 3 || len(after) != 2 || before[id][1]["rank"] != 3 || after[0]["rank"] != 2 || after[1]["rank"] != 1 {
 		t.Fatalf("unexpected rank projection %v -> %v", before, after)
+	}
+}
+
+func TestPreviewTagRemovalsIncludesCustomAndSystemTags(t *testing.T) {
+	db, owner := chatPrefsTestDB(t)
+	_, other := chatPrefsTestDB(t)
+	db.ReadonlyPool = agentAuditReadonlyPool(t)
+	ctx := context.Background()
+
+	var actOwner, actOther string
+	if err := db.Pool.QueryRow(ctx, `INSERT INTO activities(user_id,started_at,sport_type) VALUES($1,now(),'running') RETURNING id::text`, owner).Scan(&actOwner); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Pool.QueryRow(ctx, `INSERT INTO activities(user_id,started_at,sport_type) VALUES($1,now(),'running') RETURNING id::text`, other).Scan(&actOther); err != nil {
+		t.Fatal(err)
+	}
+	var sysTag, customTag, otherTag string
+	if err := db.Pool.QueryRow(ctx, `INSERT INTO tags(user_id,name,color,is_system,system_code) VALUES($1,'Frost','#38BDF8',true,'frost') RETURNING id::text`, owner).Scan(&sysTag); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Pool.QueryRow(ctx, `INSERT INTO tags(user_id,name,color,is_system) VALUES($1,'CustomRuleTag','#10B981',false) RETURNING id::text`, owner).Scan(&customTag); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Pool.QueryRow(ctx, `INSERT INTO tags(user_id,name,color,is_system) VALUES($1,'OtherTag','#10B981',false) RETURNING id::text`, other).Scan(&otherTag); err != nil {
+		t.Fatal(err)
+	}
+	for _, pair := range [][2]string{{actOwner, sysTag}, {actOwner, customTag}, {actOther, otherTag}} {
+		if _, err := db.Pool.Exec(ctx, `INSERT INTO activity_tag_removals(activity_id,tag_id) VALUES($1,$2)`, pair[0], pair[1]); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	var got map[string][]string
+	if err := db.RulePreviewTx(ctx, owner, func(tx pgx.Tx) error {
+		var err error
+		got, err = db.PreviewTagRemovals(ctx, tx, owner, []string{actOwner, actOther})
+		return err
+	}); err != nil {
+		t.Fatalf("RulePreviewTx: %v", err)
+	}
+	if !slices.Contains(got[actOwner], sysTag) || !slices.Contains(got[actOwner], customTag) || len(got[actOwner]) != 2 {
+		t.Fatalf("got[actOwner] = %v, want [%s %s]", got[actOwner], sysTag, customTag)
+	}
+	if len(got[actOther]) != 0 {
+		t.Fatalf("foreign removals leaked: %v", got[actOther])
 	}
 }

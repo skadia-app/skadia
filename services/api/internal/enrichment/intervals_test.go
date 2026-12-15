@@ -231,23 +231,3 @@ func TestClassifySegments_AvgHRRounding(t *testing.T) {
 		t.Errorf("avgHR = %d, want 151 (rounded) — regression to int-division truncation", got)
 	}
 }
-
-// TestLegacyIntervalTagNames_ContainsBoth verifies that retractIntervalTag
-// will clean up both the canonical and the legacy "Intervall-Training" name
-// (#23). This is a pure constant check — the actual DB retraction logic is
-// covered by integration tests when TEST_DATABASE_URL is set.
-func TestLegacyIntervalTagNames_ContainsBoth(t *testing.T) {
-	want := map[string]bool{
-		"Intervalltraining":  true,
-		"Intervall-Training": true,
-	}
-	got := make(map[string]bool, len(legacyIntervalTagNames))
-	for _, n := range legacyIntervalTagNames {
-		got[n] = true
-	}
-	for name := range want {
-		if !got[name] {
-			t.Errorf("legacyIntervalTagNames missing %q", name)
-		}
-	}
-}

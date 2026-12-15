@@ -4,14 +4,16 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 	"slices"
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 	"github.com/skadia-app/skadia/services/api/internal/model"
+	"github.com/skadia-app/skadia/services/api/internal/rules"
 )
 
 func setRulesEnginePauseProbeForTest(probe func(context.Context, *database.DB) (bool, error)) func() {
@@ -430,5 +432,349 @@ func TestRuleOccasionsAndHistory(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+func TestPreviewGuardsStateModifierEligibilityAndOverride(t *testing.T) {
+	customID := uuid.NewString()
+	ebikeID := uuid.NewString()
+	virtualID := uuid.NewString()
+
+	baseGuards := previewGuards{
+		tags: map[string]tagInfo{
+			customID:  {name: "Custom", system: false},
+			ebikeID:   {name: "E-Bike", system: true, systemCode: "is_electric"},
+			virtualID: {name: "virtuell", system: true, systemCode: "is_virtual"},
+		},
+		assigned: map[string]string{virtualID: "system"},
+		removed:  []string{customID, ebikeID},
+		values:   map[string]any{"sport_type": "running", "is_virtual": true},
+	}
+
+	// Custom tag suppressed by activity_tag_removals unless override is enabled.
+	customRule := model.AutomationRule{ID: uuid.NewString(), Name: "Add Custom"}
+	customDecision := rules.Decision{
+		Status:      "matched",
+		BranchIndex: -1,
+		Actions:     []rules.Action{{Action: "add_tag", Params: json.RawMessage(`{"tag_id":"` + customID + `"}`)}},
+	}
+	blocked := baseGuards.fork(baseGuards.values).state(customRule, customDecision, map[string]any{})
+	if len(blocked.Effects) != 1 || blocked.Effects[0].Executable || blocked.Effects[0].Reason != "removed_by_user" {
+		t.Fatalf("without override: effects = %+v, want Executable=false Reason=removed_by_user", blocked.Effects)
+	}
+
+	overrideGuards := baseGuards
+	overrideGuards.overrideTagRemovals = true
+	overridden := overrideGuards.fork(baseGuards.values).state(customRule, customDecision, map[string]any{})
+	if len(overridden.Effects) != 1 || !overridden.Effects[0].Executable || overridden.Effects[0].Reason != "" {
+		t.Fatalf("with override: effects = %+v, want Executable=true Reason=\"\"", overridden.Effects)
+	}
+
+	// is_electric add on running is rejected as ineligible_sport even with overrideTagRemovals=true.
+	ebikeRule := model.AutomationRule{ID: uuid.NewString(), Name: "Add E-Bike"}
+	ebikeDecision := rules.Decision{
+		Status:      "matched",
+		BranchIndex: -1,
+		Actions:     []rules.Action{{Action: "add_tag", Params: json.RawMessage(`{"tag_id":"` + ebikeID + `"}`)}},
+	}
+	for _, ov := range []bool{false, true} {
+		g := baseGuards
+		g.overrideTagRemovals = ov
+		res := g.fork(baseGuards.values).state(ebikeRule, ebikeDecision, map[string]any{})
+		if len(res.Effects) != 1 || res.Effects[0].Executable || res.Effects[0].Reason != "ineligible_sport" {
+			t.Fatalf("ebike on running (override=%v): effects = %+v, want Executable=false Reason=ineligible_sport", ov, res.Effects)
+		}
+	}
+
+	// is_virtual remove on a virtual activity is rejected as protected_modifier.
+	virtualRule := model.AutomationRule{ID: uuid.NewString(), Name: "Remove Virtual"}
+	virtualDecision := rules.Decision{
+		Status:      "matched",
+		BranchIndex: -1,
+		Actions:     []rules.Action{{Action: "remove_tag", Params: json.RawMessage(`{"tag_id":"` + virtualID + `"}`)}},
+	}
+	res := baseGuards.fork(baseGuards.values).state(virtualRule, virtualDecision, map[string]any{})
+	if len(res.Effects) != 1 || res.Effects[0].Executable || res.Effects[0].Reason != "protected_modifier" {
+		t.Fatalf("remove is_virtual on virtual activity: effects = %+v, want Executable=false Reason=protected_modifier", res.Effects)
+	}
+}
+
+func TestPreviewGuardsReevaluateSportAndVirtualProtection(t *testing.T) {
+	action := func(name, params string) rules.Action {
+		return rules.Action{Action: name, Params: json.RawMessage(params)}
+	}
+	virtual := action("set_virtual", `{"virtual":true}`)
+	clearExclusion := action("set_field", `{"field":"exclude_from_heatmap","value":false}`)
+	guards := previewGuards{}.fork(map[string]any{"is_virtual": true, "exclude_from_heatmap": false})
+	check := func(a rules.Action, reason string) {
+		t.Helper()
+		d := rules.Decision{Status: "matched", BranchIndex: -1, Actions: []rules.Action{a}}
+		effects := guards.state(model.AutomationRule{}, d, nil).Effects
+		if len(effects) != 1 || effects[0].Reason != reason || effects[0].Executable != (reason == "") {
+			t.Fatalf("%s %s: effects=%+v, want reason %q", a.Action, a.Params, effects, reason)
+		}
+	}
+	check(virtual, "")
+	check(virtual, "unchanged")
+	check(clearExclusion, "protected_modifier")
+	check(action("set_virtual", `{"virtual":false}`), "")
+	if guards.values["exclude_from_heatmap"] != true {
+		t.Fatal("clearing virtual also cleared the heatmap exclusion")
+	}
+	check(clearExclusion, "")
+	check(clearExclusion, "unchanged")
+
+	check(action("set_sport_type", `{"sport_type":"multisport"}`), "")
+	cycling := action("set_sport_type", `{"sport_type":"cycling"}`)
+	check(cycling, "manual_assignment")
+	guards = previewGuards{}.fork(map[string]any{"sport_type": "multisport", "is_multisport_child": true})
+	check(cycling, "")
+
+	tagID := uuid.NewString()
+	guards = previewGuards{
+		tags:    map[string]tagInfo{tagID: {system: true, systemCode: "is_electric"}},
+		removed: []string{tagID},
+	}.fork(map[string]any{"sport_type": "running", "is_electric": true})
+	addElectric := action("add_tag", `{"tag_id":"`+tagID+`"}`)
+	check(addElectric, "ineligible_sport")
+	check(cycling, "")
+	check(addElectric, "unchanged")
+	check(action("set_sport_type", `{"sport_type":"running"}`), "")
+	if guards.assigned[tagID] != "" || guards.values["is_electric"] != true {
+		t.Fatal("leaving cycling should remove the tag and preserve the electric flag")
+	}
+}
+
+func newRemovalPreviewFixture(t *testing.T) (*database.DB, string, string) {
+	t.Helper()
+	pool := testdb.Open(t)
+	db := &database.DB{Pool: pool}
+	ctx := context.Background()
+
+	userID := uuid.NewString()
+	if _, err := pool.Exec(ctx, `INSERT INTO users (id, username, email) VALUES ($1, $2, $3)`,
+		userID, "ovr_"+userID[:8], "ovr_"+userID[:8]+"@example.test"); err != nil {
+		t.Fatalf("insert user: %v", err)
+	}
+	t.Cleanup(func() {
+		for _, query := range []string{
+			`DELETE FROM activities WHERE user_id = $1`,
+			`UPDATE tags SET is_system = false, system_code = NULL WHERE user_id = $1`,
+			`DELETE FROM users WHERE id = $1`,
+		} {
+			if _, err := pool.Exec(ctx, query, userID); err != nil {
+				t.Errorf("clean up preview fixture: %v", err)
+			}
+		}
+	})
+
+	ebikeTagID, _, err := database.EnsureSystemTagTx(ctx, pool, userID, "is_electric", "E-Bike", "#16A34A", "#FFFFFF", "system", "")
+	if err != nil {
+		t.Fatalf("EnsureSystemTagTx is_electric: %v", err)
+	}
+
+	return db, userID, ebikeTagID
+}
+
+func TestSimulateAndApplyManualSportAndVirtualGuards(t *testing.T) {
+	db, userID, tagID := newRemovalPreviewFixture(t)
+	ctx := context.Background()
+	manualID, editableID := uuid.NewString(), uuid.NewString()
+	for _, id := range []string{manualID, editableID} {
+		if _, err := db.Pool.Exec(ctx, `
+			INSERT INTO activities (id, user_id, sport_type, sport_type_is_manual, is_virtual, exclude_from_heatmap, started_at)
+			VALUES ($1, $2, 'running', $3, true, true, now())`, id, userID, id == manualID); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.Pool.Exec(ctx, `INSERT INTO activity_tag_removals (activity_id, tag_id) VALUES ($1, $2)`, id, tagID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rule, err := db.CreateRule(ctx, userID, &model.AutomationRuleCreate{
+		Name:            "Classify virtual rides",
+		TriggerEvent:    "on_manual_apply",
+		ConditionsLogic: "and",
+		Conditions:      json.RawMessage(`[{"field":"is_virtual","op":"eq","value":true}]`),
+		Actions: json.RawMessage(`[
+			{"action":"set_sport_type","params":{"sport_type":"cycling"}},
+			{"action":"add_tag","params":{"tag_id":"` + tagID + `"}},
+			{"action":"set_field","params":{"field":"exclude_from_heatmap","value":false}}
+		]`),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, override := range []bool{false, true} {
+		opts := ApplyOptions{OverrideTagRemovals: override}
+		wantRemoved := 1
+		if override {
+			wantRemoved = 0
+		}
+		for _, compare := range []bool{false, true} {
+			sim, err := SimulateSavedRulesWithOptions(ctx, db, userID, rule.ID, compare, 0, 2, opts)
+			if err != nil {
+				t.Fatal(err)
+			}
+			matches := sim["matches"].([]map[string]any)
+			if len(matches) != 2 || sim["suppressed_tag_removals_total"] != wantRemoved || sim["suppressed_tag_removal_activities_total"] != wantRemoved {
+				t.Fatalf("compare=%v override=%v: only the editable ride should count a removal without override: %+v", compare, override, sim)
+			}
+			for _, match := range matches {
+				manual := match["activity_id"] == manualID
+				hits := match["rules"].([]map[string]any)
+				if len(hits) != 3 || hits[0]["suppressed"] != manual || hits[1]["suppressed"] != (manual || !override) || hits[2]["suppressed"] != true {
+					t.Fatalf("compare=%v override=%v manual=%v: unexpected actions %+v", compare, override, manual, hits)
+				}
+			}
+		}
+		changed, err := ApplyRulesToActivityWithOptions(ctx, db, manualID, userID, []model.AutomationRule{*rule}, Manual, opts)
+		if err != nil || changed {
+			t.Fatalf("override=%v: protected activity changed=%v err=%v", override, changed, err)
+		}
+	}
+
+	changed, err := ApplyRulesToActivityWithOptions(ctx, db, editableID, userID, []model.AutomationRule{*rule}, Manual, ApplyOptions{OverrideTagRemovals: true})
+	if err != nil || !changed {
+		t.Fatalf("editable activity changed=%v err=%v", changed, err)
+	}
+	for _, id := range []string{manualID, editableID} {
+		var cycling, excluded, linked, removed bool
+		if err := db.Pool.QueryRow(ctx, `
+			SELECT sport_type = 'cycling', exclude_from_heatmap,
+				EXISTS (SELECT FROM activity_tags WHERE activity_id=a.id AND tag_id=$3),
+				EXISTS (SELECT FROM activity_tag_removals WHERE activity_id=a.id AND tag_id=$3)
+			FROM activities a WHERE a.id=$1 AND a.user_id=$2`, id, userID, tagID).Scan(&cycling, &excluded, &linked, &removed); err != nil {
+			t.Fatal(err)
+		}
+		if cycling != (id == editableID) || !excluded || linked != cycling || removed == cycling {
+			t.Fatalf("manual=%v: cycling=%v excluded=%v linked=%v removed=%v", id == manualID, cycling, excluded, linked, removed)
+		}
+	}
+}
+
+func TestSimulateAndApplyOverrideTagRemovalsAndAggregateCount(t *testing.T) {
+	db, userID, ebikeTagID := newRemovalPreviewFixture(t)
+	pool := db.Pool
+	ctx := context.Background()
+
+	var customTagID string
+	if err := pool.QueryRow(ctx,
+		`INSERT INTO tags (user_id, name, color, is_system) VALUES ($1, 'CustomAuto', '#10B981', false) RETURNING id::text`,
+		userID,
+	).Scan(&customTagID); err != nil {
+		t.Fatalf("insert custom tag: %v", err)
+	}
+
+	// Create 3 running activities; 2 have customTagID removed, and all 3 match the rule.
+	actIDs := make([]string, 3)
+	for i := range 3 {
+		actIDs[i] = uuid.NewString()
+		if _, err := pool.Exec(ctx,
+			`INSERT INTO activities (id, user_id, sport_type, started_at, distance_m)
+			 VALUES ($1, $2, 'running', NOW() - ($3 * interval '1 hour'), 5000)`,
+			actIDs[i], userID, i,
+		); err != nil {
+			t.Fatalf("insert activity %d: %v", i, err)
+		}
+	}
+	for _, id := range actIDs[:2] {
+		if _, err := pool.Exec(ctx,
+			`INSERT INTO activity_tag_removals (activity_id, tag_id) VALUES ($1, $2)`,
+			id, customTagID,
+		); err != nil {
+			t.Fatalf("insert removal for %s: %v", id, err)
+		}
+	}
+	// Also seed a removal for ebikeTagID on actIDs[2] (running): invalid modifier
+	// add must be rejected as ineligible_sport, NOT counted in suppressed_tag_removals_total.
+	if _, err := pool.Exec(ctx,
+		`INSERT INTO activity_tag_removals (activity_id, tag_id) VALUES ($1, $2)`,
+		actIDs[2], ebikeTagID,
+	); err != nil {
+		t.Fatalf("insert ebike removal: %v", err)
+	}
+
+	rule, err := db.CreateRule(ctx, userID, &model.AutomationRuleCreate{
+		Name:             "Tag CustomAuto and E-Bike",
+		TriggerEvent:     "on_import",
+		ApplyRetroactive: true,
+		ConditionsLogic:  "and",
+		Conditions:       json.RawMessage(`[{"field":"distance_m","op":"gt","value":1000}]`),
+		Actions: json.RawMessage(`[
+			{"action":"add_tag","params":{"tag_id":"` + customTagID + `"}},
+			{"action":"add_tag","params":{"tag_id":"` + ebikeTagID + `"}}
+		]`),
+	})
+	if err != nil {
+		t.Fatalf("CreateRule: %v", err)
+	}
+
+	// Paginated dry-run (limit=1) must still report authoritative aggregate counts
+	// across ALL 3 evaluated activities in both compare=false and compare=true.
+	for _, compare := range []bool{false, true} {
+		sim, err := SimulateSavedRulesWithOptions(ctx, db, userID, rule.ID, compare, 0, 1, ApplyOptions{})
+		if err != nil {
+			t.Fatalf("SimulateSavedRulesWithOptions(compare=%v, override=false): %v", compare, err)
+		}
+		if got := sim["suppressed_tag_removals_total"]; got != 2 {
+			t.Fatalf("compare=%v override=false: suppressed_tag_removals_total = %v, want 2", compare, got)
+		}
+		if got := sim["suppressed_tag_removal_activities_total"]; got != 2 {
+			t.Fatalf("compare=%v override=false: suppressed_tag_removal_activities_total = %v, want 2", compare, got)
+		}
+
+		simOvr, err := SimulateSavedRulesWithOptions(ctx, db, userID, rule.ID, compare, 0, 1, ApplyOptions{OverrideTagRemovals: true})
+		if err != nil {
+			t.Fatalf("SimulateSavedRulesWithOptions(compare=%v, override=true): %v", compare, err)
+		}
+		if got := simOvr["suppressed_tag_removals_total"]; got != 0 {
+			t.Fatalf("compare=%v override=true: suppressed_tag_removals_total = %v, want 0", compare, got)
+		}
+		if got := simOvr["suppressed_tag_removal_activities_total"]; got != 0 {
+			t.Fatalf("compare=%v override=true: suppressed_tag_removal_activities_total = %v, want 0", compare, got)
+		}
+	}
+
+	// Non-manual triggers ignore OverrideTagRemovals=true and keep customTagID suppressed.
+	for _, occ := range []Occasion{Import, Enriched, Recompute, Backfill} {
+		changed, err := ApplyRulesToActivityWithOptions(ctx, db, actIDs[0], userID, []model.AutomationRule{*rule}, occ, ApplyOptions{OverrideTagRemovals: true})
+		if err != nil {
+			t.Fatalf("ApplyRulesToActivityWithOptions(%s): %v", occ, err)
+		}
+		if changed {
+			t.Fatalf("occasion %s mutated activity despite removal history and ineligible e-bike modifier", occ)
+		}
+	}
+
+	// Manual trigger without override keeps customTagID suppressed.
+	changed, err := ApplyRulesToActivityWithOptions(ctx, db, actIDs[0], userID, []model.AutomationRule{*rule}, Manual, ApplyOptions{})
+	if err != nil {
+		t.Fatalf("Manual without override: %v", err)
+	}
+	if changed {
+		t.Fatalf("Manual without override mutated activity unexpectedly")
+	}
+
+	// Manual trigger WITH override re-attaches customTagID and clears its removal row,
+	// while rejecting is_electric on running without touching e-bike junction or removal.
+	changed, err = ApplyRulesToActivityWithOptions(ctx, db, actIDs[0], userID, []model.AutomationRule{*rule}, Manual, ApplyOptions{OverrideTagRemovals: true})
+	if err != nil {
+		t.Fatalf("Manual with override: %v", err)
+	}
+	if !changed {
+		t.Fatalf("Manual with override: changed=false, want true")
+	}
+	var customLinked, customRemoval, ebikeLinked bool
+	if err := pool.QueryRow(ctx, `
+		SELECT EXISTS(SELECT 1 FROM activity_tags WHERE activity_id = $1 AND tag_id = $2),
+		       EXISTS(SELECT 1 FROM activity_tag_removals WHERE activity_id = $1 AND tag_id = $2),
+		       EXISTS(SELECT 1 FROM activity_tags WHERE activity_id = $1 AND tag_id = $3)
+	`, actIDs[0], customTagID, ebikeTagID).Scan(&customLinked, &customRemoval, &ebikeLinked); err != nil {
+		t.Fatal(err)
+	}
+	if !customLinked || customRemoval || ebikeLinked {
+		t.Fatalf("post-override state: customLinked=%v customRemoval=%v ebikeLinked=%v, want true/false/false",
+			customLinked, customRemoval, ebikeLinked)
 	}
 }

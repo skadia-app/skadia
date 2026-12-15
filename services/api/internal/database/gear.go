@@ -24,6 +24,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/rules"
 	"github.com/skadia-app/skadia/services/api/internal/sport"
+	"github.com/skadia-app/skadia/services/api/internal/tags"
 )
 
 // gearSelectCols are the columns returned by gear queries.
@@ -3604,7 +3605,9 @@ func (c *RuleChanges) record(field string, before, after activityWriteInputs) {
 }
 
 type RuleChangeOptions struct {
-	Changes *RuleChanges
+	// OverrideTagRemovals allows a manual run to restore a removed assignment.
+	OverrideTagRemovals bool
+	Changes             *RuleChanges
 }
 
 // ApplyRuleChange applies a single rule change to an activity owned by userID.
@@ -3672,7 +3675,7 @@ func (db *DB) ApplyRuleChangeWithOptions(ctx context.Context, userID, activityID
 	var before, after activityWriteInputs
 	recheckUsers, err := watchValueCheckInputsTx(ctx, tx, activityID, userID, func() error {
 		var applyErr error
-		mutated, applyErr = applyRuleActivityChangeTx(ctx, tx, userID, activityID, field, value)
+		mutated, applyErr = applyRuleActivityChangeTx(ctx, tx, userID, activityID, field, value, opts)
 		return applyErr
 	}, func(b, a activityWriteInputs) { before, after = b, a })
 	if err != nil {
@@ -3690,14 +3693,14 @@ func (db *DB) ApplyRuleChangeWithOptions(ctx context.Context, userID, activityID
 
 // applyRuleActivityChangeTx writes a rule change other than gear_id to the
 // user's activity in tx and reports whether any row actually changed.
-func applyRuleActivityChangeTx(ctx context.Context, tx pgx.Tx, userID, activityID, field string, value any) (bool, error) {
+func applyRuleActivityChangeTx(ctx context.Context, tx pgx.Tx, userID, activityID, field string, value any, opts RuleChangeOptions) (bool, error) {
 	switch field {
 	case "add_tag":
 		tagID, ok := value.(string)
 		if !ok {
 			return false, fmt.Errorf("add_tag value must be a tag_id string")
 		}
-		return applyRuleAddTagTx(ctx, tx, userID, activityID, tagID)
+		return applyRuleAddTagTx(ctx, tx, userID, activityID, tagID, opts.OverrideTagRemovals)
 	case "remove_tag", "remove_tag_retract":
 		tagID, ok := value.(string)
 		if !ok {
@@ -3805,54 +3808,72 @@ func applyRuleActivityChangeTx(ctx context.Context, tx pgx.Tx, userID, activityI
 	}
 }
 
-// ruleSportTypeIsManual reports whether the user's activity has a manually
-// set sport type as tx sees it. found is false when the activity does not
-// belong to userID.
+// RuleSportTypeProtected applies to the sport at the time of the write.
+// A preceding action may have turned the activity into a multisport parent.
+func RuleSportTypeProtected(manual bool, sportType string, hasParent bool) bool {
+	return manual || (sportType == "multisport" && !hasParent)
+}
+
+// ruleSportTypeIsManual checks the current row. A missing or unowned activity
+// returns found=false.
 func ruleSportTypeIsManual(ctx context.Context, tx pgx.Tx, userID, activityID string) (isManual, found bool, err error) {
+	var sportType string
+	var hasParent bool
 	err = tx.QueryRow(ctx,
-		`SELECT COALESCE(sport_type_is_manual, false) OR (sport_type='multisport' AND parent_id IS NULL) FROM activities WHERE id = $1 AND user_id = $2`,
+		`SELECT COALESCE(sport_type_is_manual, false), COALESCE(sport_type, ''), parent_id IS NOT NULL
+		 FROM activities WHERE id = $1 AND user_id = $2`,
 		activityID, userID,
-	).Scan(&isManual)
+	).Scan(&isManual, &sportType, &hasParent)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, false, nil
 	}
 	if err != nil {
 		return false, false, fmt.Errorf("resolve sport_type_is_manual: %w", err)
 	}
-	return isManual, true, nil
+	return RuleSportTypeProtected(isManual, sportType, hasParent), true, nil
 }
 
-// lockRuleActivityAndTagTx acquires locks in global activities -> tags
-// (complete set including all 4 modifier system tags) order before reading the
-// live tag name and system metadata so concurrent tag renames and modifier
-// sync triggers never deadlock or leave stale names in activities.tags.
-func lockRuleActivityAndTagTx(ctx context.Context, tx pgx.Tx, userID, activityID, tagID string) (tagName string, isSystem bool, found bool, err error) {
-	var actExists bool
+type lockedRuleTagContext struct {
+	tagName    string
+	isSystem   bool
+	systemCode string
+	sportType  string
+	isVirtual  bool
+}
+
+// lockRuleActivityAndTagTx acquires locks in global activities -> tags order (including all modifier tags)
+// before reading the live activity modifier context, tag name, and system
+// metadata so concurrent tag renames or activity edits cannot leave stale
+// names in activities.tags or violate modifier invariants.
+func lockRuleActivityAndTagTx(ctx context.Context, tx pgx.Tx, userID, activityID, tagID string) (lockedRuleTagContext, bool, error) {
+	var rc lockedRuleTagContext
 	if err := tx.QueryRow(ctx,
-		`SELECT true FROM activities WHERE id = $1 AND user_id = $2 FOR NO KEY UPDATE`,
+		`SELECT COALESCE(sport_type, ''), COALESCE(is_virtual, false)
+		 FROM activities WHERE id = $1 AND user_id = $2 FOR NO KEY UPDATE`,
 		activityID, userID,
-	).Scan(&actExists); err != nil {
+	).Scan(&rc.sportType, &rc.isVirtual); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			return "", false, false, nil
+			return lockedRuleTagContext{}, false, nil
 		}
-		return "", false, false, fmt.Errorf("lock activity: %w", err)
+		return lockedRuleTagContext{}, false, fmt.Errorf("lock activity: %w", err)
 	}
-	tagName, isSystem, _, _, err = lockTagWithModifiersTx(ctx, tx, tagID, userID)
+	var err error
+	rc.tagName, rc.isSystem, rc.systemCode, _, err = lockTagWithModifiersTx(ctx, tx, tagID, userID)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			return "", false, false, nil
+			return lockedRuleTagContext{}, false, nil
 		}
-		return "", false, false, fmt.Errorf("lock tag: %w", err)
+		return lockedRuleTagContext{}, false, fmt.Errorf("lock tag: %w", err)
 	}
-	return tagName, isSystem, true, nil
+	return rc, true, nil
 }
 
 // applyRuleAddTagTx links a tag to the user's activity in tx and reports
 // whether either the junction table or the denormalized tags array changed.
-func applyRuleAddTagTx(ctx context.Context, tx pgx.Tx, userID, activityID, tagID string) (bool, error) {
-	// Note: adding system modifier tags via this path triggers
+func applyRuleAddTagTx(ctx context.Context, tx pgx.Tx, userID, activityID, tagID string, overrideRemovals bool) (bool, error) {
+	// Note: adding eligible system modifier tags via this path triggers
 	// sync_system_flags_and_tags which keeps boolean flags and tags in sync.
-	tagName, isSystem, found, err := lockRuleActivityAndTagTx(ctx, tx, userID, activityID, tagID)
+	rc, found, err := lockRuleActivityAndTagTx(ctx, tx, userID, activityID, tagID)
 	if err != nil {
 		return false, fmt.Errorf("add_tag: resolve tag: %w", err)
 	}
@@ -3860,8 +3881,17 @@ func applyRuleAddTagTx(ctx context.Context, tx pgx.Tx, userID, activityID, tagID
 		slog.Warn("add_tag: tag not found for activity owner, skipping", "tag_id", tagID, "activity_id", activityID)
 		return false, nil
 	}
-	// System tags: respect activity_tag_removals
-	if isSystem {
+	// Enforce modifier eligibility before mutating activity_tags, activities.tags,
+	// or activity_tag_removals (e.g. is_electric is valid for cycling only).
+	if allowed, _ := tags.ModifierTagActionAllowed("add_tag", rc.isSystem, rc.systemCode, tags.ModifierActivityState{
+		SportType: rc.sportType,
+		IsVirtual: rc.isVirtual,
+	}); !allowed {
+		return false, nil
+	}
+	// Respect activity_tag_removals for all tags (system and custom/auto tags)
+	// unless an explicit manual run opted into override_tag_removals.
+	if !overrideRemovals {
 		var removed bool
 		if err := tx.QueryRow(ctx,
 			`SELECT EXISTS(SELECT 1 FROM activity_tag_removals WHERE activity_id = $1 AND tag_id = $2)`,
@@ -3883,22 +3913,44 @@ func applyRuleAddTagTx(ctx context.Context, tx pgx.Tx, userID, activityID, tagID
 	updCT, err := tx.Exec(ctx,
 		`UPDATE activities SET tags = array_append(tags, $1)
 		 WHERE id = $2 AND user_id = $3 AND NOT ($1 = ANY(COALESCE(tags, '{}')))`,
-		tagName, activityID, userID)
+		rc.tagName, activityID, userID)
 	if err != nil {
 		return false, fmt.Errorf("add_tag: update tag cache: %w", err)
 	}
-	return insCT.RowsAffected() > 0 || updCT.RowsAffected() > 0, nil
+	mutated := insCT.RowsAffected() > 0 || updCT.RowsAffected() > 0
+	// Clear removal history only after a valid assignment actually succeeds;
+	// never consume an override on a no-op or rejected modifier assignment.
+	if overrideRemovals && mutated {
+		if _, err := tx.Exec(ctx,
+			`DELETE FROM activity_tag_removals WHERE activity_id = $1 AND tag_id = $2`,
+			activityID, tagID); err != nil {
+			return false, fmt.Errorf("add_tag: clear tag removal override: %w", err)
+		}
+	}
+	return mutated, nil
 }
 
 // applyRuleRemoveTagTx removes a tag from a user's activity in tx. With retract set
 // only rule/system/enrichment-provenance junctions are deleted, and the tag
 // cache is only touched when a junction was actually removed.
 func applyRuleRemoveTagTx(ctx context.Context, tx pgx.Tx, userID, activityID, tagID string, retract bool) (bool, error) {
-	tagName, _, found, err := lockRuleActivityAndTagTx(ctx, tx, userID, activityID, tagID)
+	rc, found, err := lockRuleActivityAndTagTx(ctx, tx, userID, activityID, tagID)
 	if err != nil {
 		return false, fmt.Errorf("remove_tag: resolve tag: %w", err)
 	}
 	if !found {
+		return false, nil
+	}
+	action := "remove_tag"
+	if retract {
+		action = "remove_tag_retract"
+	}
+	// Enforce modifier eligibility before mutating activity_tags (e.g. the
+	// is_virtual system tag cannot be removed from virtual activities).
+	if allowed, _ := tags.ModifierTagActionAllowed(action, rc.isSystem, rc.systemCode, tags.ModifierActivityState{
+		SportType: rc.sportType,
+		IsVirtual: rc.isVirtual,
+	}); !allowed {
 		return false, nil
 	}
 	deleteSQL := `DELETE FROM activity_tags WHERE activity_id = $1 AND tag_id = $2`
@@ -3915,7 +3967,7 @@ func applyRuleRemoveTagTx(ctx context.Context, tx pgx.Tx, userID, activityID, ta
 	updCT, err := tx.Exec(ctx,
 		`UPDATE activities SET tags = array_remove(tags, $1)
 		 WHERE id = $2 AND user_id = $3 AND $1 = ANY(COALESCE(tags, '{}'))`,
-		tagName, activityID, userID)
+		rc.tagName, activityID, userID)
 	if err != nil {
 		return false, fmt.Errorf("remove_tag: update tag cache: %w", err)
 	}

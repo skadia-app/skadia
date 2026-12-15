@@ -3245,7 +3245,13 @@
       "oneMatch": "1 activity would be affected.",
       "matchCount": "{{count}} activities would be affected.",
       "truncated": " (Preview shows the first 50 matches.)",
-      "scanCapped": "Only the newest {{scanned}} of {{total}} activities were checked."
+      "scanCapped": "Only the newest {{scanned}} of {{total}} activities were checked.",
+      "overrideTagRemovals": "Override manual tag removals",
+      "overrideTagRemovalsHint": "Re-applies rule-managed tags even if you previously removed them manually from an activity.",
+      "manualRemovalsSuppressed_one": "1 tag assignment across the checked activities is skipped because the tag was manually removed.",
+      "manualRemovalsSuppressed_other": "{{count}} tag assignments across the checked activities are skipped because the tag was manually removed.",
+      "manualRemovalsAffectedActivities_one": "1 activity affected.",
+      "manualRemovalsAffectedActivities_other": "{{count}} activities affected."
     },
     "deleteDialog": {
       "title": "Delete rule?",
@@ -3487,6 +3493,8 @@
       "source_unavailable": "Data unavailable",
       "manual_assignment": "Manual assignment protected",
       "removed_by_user": "Manually removed",
+      "ineligible_sport": "Not applicable for this sport type",
+      "protected_modifier": "Protected by activity modifier",
       "unchanged": "Already set",
       "missing_target": "Missing target",
       "stop_on_match": "Stopped by an earlier rule",

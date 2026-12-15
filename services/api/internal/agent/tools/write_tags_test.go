@@ -284,3 +284,93 @@ func TestTagWriteToolColorsUseTheTagAPICheck(t *testing.T) {
 		}
 	}
 }
+
+func TestUpdateTagWriteToolExplicitConditionsNullClearsLegacyIsAutoAndLocksSystemTags(t *testing.T) {
+	pool := testdb.Open(t)
+	ctx := context.Background()
+	userID := insertActivityToolUser(t, pool)
+	envelope := tagWriteEnvelope(t, pool, userID, "update_tag")
+	sessionID := uuid.NewString()
+
+	// Seed a legacy custom tag with is_auto=true and conditions populated.
+	var customTagID string
+	if err := pool.QueryRow(ctx, `
+		INSERT INTO tags (user_id, name, color, text_color, category, is_system, is_auto, conditions)
+		VALUES ($1, 'LegacyAgentTag', '#10B981', '#FFFFFF', 'custom', false, true, '[{"field":"distance_m","op":"gt","value":1000}]'::jsonb)
+		RETURNING id::text
+	`, userID).Scan(&customTagID); err != nil {
+		t.Fatalf("insert legacy custom tag: %v", err)
+	}
+
+	args := []byte(`{"tag_id":"` + customTagID + `","fields":{"conditions":null}}`)
+	prepared, err := envelope.PrepareConfirmation(ctx, ToolExecutionRequest{
+		UserID: userID, SessionID: sessionID, ToolCallID: "call-clear-conds", ToolName: "update_tag", Args: args,
+	})
+	if err != nil {
+		t.Fatalf("PrepareConfirmation: %v", err)
+	}
+	if prepared.SummaryParams["fields"] != "conditions" {
+		t.Fatalf("summary fields = %v, want conditions", prepared.SummaryParams["fields"])
+	}
+	confirmEnvelopeTool(t, envelope, sessionID, "call-clear-conds")
+	if _, err := envelope.ExecuteConfirmed(ctx, ToolExecutionRequest{
+		UserID: userID, SessionID: sessionID, ToolCallID: "call-clear-conds", ToolName: "update_tag", Args: args,
+	}); err != nil {
+		t.Fatalf("ExecuteConfirmed(conditions: null): %v", err)
+	}
+
+	var isAuto bool
+	var condIsNull bool
+	if err := pool.QueryRow(ctx, `SELECT is_auto, conditions IS NULL FROM tags WHERE id = $1`, customTagID).Scan(&isAuto, &condIsNull); err != nil {
+		t.Fatalf("read updated custom tag: %v", err)
+	}
+	if isAuto || !condIsNull {
+		t.Fatalf("after update_tag(conditions: null): is_auto=%v conditions_is_null=%v, want false/true", isAuto, condIsNull)
+	}
+
+	// System tags must still reject conditions: null.
+	sysTagID, _, err := database.EnsureSystemTagTx(ctx, pool, userID, "weather_rain", "Regen", "#3B82F6", "#FFFFFF", "weather", "")
+	if err != nil {
+		t.Fatalf("EnsureSystemTagTx weather_rain: %v", err)
+	}
+	sysArgs := []byte(`{"tag_id":"` + sysTagID + `","fields":{"conditions":null}}`)
+	if _, err := envelope.PrepareConfirmation(ctx, ToolExecutionRequest{
+		UserID: userID, SessionID: sessionID, ToolCallID: "call-sys-conds", ToolName: "update_tag", Args: sysArgs,
+	}); err != nil {
+		t.Fatalf("PrepareConfirmation sys: %v", err)
+	}
+	confirmEnvelopeTool(t, envelope, sessionID, "call-sys-conds")
+	if _, err := envelope.ExecuteConfirmed(ctx, ToolExecutionRequest{
+		UserID: userID, SessionID: sessionID, ToolCallID: "call-sys-conds", ToolName: "update_tag", Args: sysArgs,
+	}); err == nil {
+		t.Fatalf("ExecuteConfirmed(conditions: null on system tag) succeeded, want immutable error")
+	}
+}
+
+func TestCreateTagWriteToolAcceptsExplicitNullConditions(t *testing.T) {
+	pool := testdb.Open(t)
+	ctx := t.Context()
+	userID := insertActivityToolUser(t, pool)
+	envelope := tagWriteEnvelope(t, pool, userID, "create_tag")
+	req := ToolExecutionRequest{
+		UserID: userID, SessionID: uuid.NewString(), ToolCallID: "call-create-manual", ToolName: "create_tag",
+		Args: []byte(`{"name":"Manual tag","conditions":null}`),
+	}
+	prepared, err := envelope.PrepareConfirmation(ctx, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if prepared.SummaryParams["kind"] != "plain" {
+		t.Fatalf("unexpected summary: %v", prepared.SummaryParams)
+	}
+	confirmEnvelopeTool(t, envelope, req.SessionID, req.ToolCallID)
+	result, err := envelope.ExecuteConfirmed(ctx, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var manual bool
+	if err := pool.QueryRow(ctx, `SELECT NOT is_auto AND conditions IS NULL FROM tags WHERE id = $1 AND user_id = $2`,
+		result.(map[string]any)["tag_id"], userID).Scan(&manual); err != nil || !manual {
+		t.Fatalf("manual=%v err=%v", manual, err)
+	}
+}

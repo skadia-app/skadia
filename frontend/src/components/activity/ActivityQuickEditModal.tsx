@@ -288,10 +288,19 @@ export default function ActivityQuickEditModal({
   }
 
   const tagSearchTrimmed = tagSearch.trim()
+  const tagSearchLower = tagSearchTrimmed.toLowerCase()
   const canCreateTag =
     tagSearchTrimmed.length > 0 &&
-    !selectableTags(allTags).some(tag => tag.name.toLowerCase() === tagSearchTrimmed.toLowerCase()) &&
-    !draft.tags.some(tag => tag.toLowerCase() === tagSearchTrimmed.toLowerCase())
+    !selectableTags(allTags).some(
+      tag => tag.name.toLowerCase() === tagSearchLower || displayTagName(tag, t).toLowerCase() === tagSearchLower,
+    ) &&
+    !draft.tags.some(tag => {
+      const tagObj = resolveTagByIdOrName(allTags, draft.tagIds?.[tag], tag)
+      return (
+        tag.toLowerCase() === tagSearchLower ||
+        (tagObj ? displayTagName(tagObj, t).toLowerCase() === tagSearchLower : false)
+      )
+    })
   const recordingDeviceName = baseActivity.recording_device_name || baseActivity.source_device
   const locationText = activityLocationText(baseActivity)
   const hasMapContext = Boolean(baseActivity.sunrise_at || baseActivity.sunset_at || locationText)

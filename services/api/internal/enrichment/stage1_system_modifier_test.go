@@ -410,15 +410,118 @@ func TestStage1ResolvesRenamedSystemTagsBySystemCode(t *testing.T) {
 	if sysCommuteCount != 1 {
 		t.Fatalf("sysCommute activity_count = %d, want 1", sysCommuteCount)
 	}
+
+	// AMRAP + EMOM workout tags materialize as custom tags (is_system=false, is_auto=false)
+	// with accurate activity_count during suspended modifier synchronization.
+	actAMRAP := stmtbActivity(t, pool, userID)
+	actEMOM := stmtbActivity(t, pool, userID)
+	RunStage1(ctx, db, userID, actAMRAP, &model.ActivityData{
+		SportType:    "hiit",
+		SubType:      "amrap",
+		StartedAt:    started,
+		EndedAt:      started.Add(30 * time.Minute),
+		ElapsedTimeS: 1800,
+	}, false, true, nil, true, nil)
+	RunStage1(ctx, db, userID, actEMOM, &model.ActivityData{
+		SportType:    "strength_training",
+		SubType:      "emom",
+		StartedAt:    started,
+		EndedAt:      started.Add(30 * time.Minute),
+		ElapsedTimeS: 1800,
+	}, false, true, nil, true, nil)
+
+	for _, tc := range []struct {
+		name  string
+		actID string
+	}{
+		{"AMRAP", actAMRAP},
+		{"EMOM", actEMOM},
+	} {
+		var isSystem, isAuto bool
+		var count int
+		var assignedBy string
+		if err := pool.QueryRow(ctx, `
+			SELECT t.is_system, t.is_auto, t.activity_count, atg.assigned_by
+			FROM tags t
+			JOIN activity_tags atg ON atg.tag_id = t.id
+			WHERE t.user_id = $1 AND t.name = $2 AND atg.activity_id = $3
+		`, userID, tc.name, tc.actID).Scan(&isSystem, &isAuto, &count, &assignedBy); err != nil {
+			t.Fatalf("query materialized %s tag: %v", tc.name, err)
+		}
+		if isSystem || isAuto || count != 1 || assignedBy != "enrichment" {
+			t.Fatalf("%s tag = (is_system=%v is_auto=%v count=%d assigned_by=%q), want (false, false, 1, enrichment)",
+				tc.name, isSystem, isAuto, count, assignedBy)
+		}
+	}
 }
 
-func TestStage1RespectsSystemTagRemovals(t *testing.T) {
+func TestStage1RespectsTagRemovalsIncludingMigrationProvenance(t *testing.T) {
 	pool := stmtbPool(t)
 	db := &database.DB{Pool: pool}
 	ctx := context.Background()
 	userID := stmtbUser(t, pool)
 
 	started := time.Now().UTC().Truncate(time.Second).Add(-time.Hour)
+
+	// 1. Seed a 'migration'-assigned AMRAP tag and remove it via UnassignActivitiesFromTag.
+	//    User removal must create an activity_tag_removals record and prevent Stage 1 re-attachment.
+	actAMRAP := stmtbActivity(t, pool, userID)
+	var amrapTagID string
+	if err := pool.QueryRow(ctx, `
+		INSERT INTO tags (user_id, name, color, text_color, category, is_system, is_auto)
+		VALUES ($1, 'AMRAP', '#6B7280', '#FFFFFF', 'custom', false, false) RETURNING id::text
+	`, userID).Scan(&amrapTagID); err != nil {
+		t.Fatalf("insert AMRAP tag: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO activity_tags (activity_id, tag_id, assigned_by) VALUES ($1, $2, 'migration')
+	`, actAMRAP, amrapTagID); err != nil {
+		t.Fatalf("link migration AMRAP: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE activities SET tags = ARRAY['AMRAP'] WHERE id = $1`, actAMRAP); err != nil {
+		t.Fatalf("seed AMRAP tags array: %v", err)
+	}
+
+	if _, err := db.UnassignActivitiesFromTag(ctx, amrapTagID, userID, []string{actAMRAP}); err != nil {
+		t.Fatalf("UnassignActivitiesFromTag(AMRAP): %v", err)
+	}
+	var removalRecorded bool
+	if err := pool.QueryRow(ctx,
+		`SELECT EXISTS(SELECT 1 FROM activity_tag_removals WHERE activity_id = $1 AND tag_id = $2)`,
+		actAMRAP, amrapTagID,
+	).Scan(&removalRecorded); err != nil {
+		t.Fatal(err)
+	}
+	if !removalRecorded {
+		t.Fatal("removing migration-assigned AMRAP tag must record activity_tag_removals")
+	}
+
+	// Re-run Stage 1 on the same AMRAP activity -> must NOT re-link or re-append to activities.tags.
+	RunStage1(ctx, db, userID, actAMRAP, &model.ActivityData{
+		SportType:    "hiit",
+		SubType:      "amrap",
+		StartedAt:    started,
+		EndedAt:      started.Add(30 * time.Minute),
+		ElapsedTimeS: 1800,
+	}, false, true, nil, true, nil)
+
+	var amrapLinked bool
+	var amrapActTags []string
+	var amrapCount int
+	if err := pool.QueryRow(ctx, `
+		SELECT EXISTS(SELECT 1 FROM activity_tags WHERE activity_id = $1 AND tag_id = $2),
+		       COALESCE(tags, '{}'),
+		       (SELECT activity_count FROM tags WHERE id = $2)
+		FROM activities WHERE id = $1
+	`, actAMRAP, amrapTagID).Scan(&amrapLinked, &amrapActTags, &amrapCount); err != nil {
+		t.Fatal(err)
+	}
+	if amrapLinked || slices.Contains(amrapActTags, "AMRAP") || amrapCount != 0 {
+		t.Fatalf("after Stage1 with AMRAP removal: linked=%v tags=%v count=%d, want false / no AMRAP / 0",
+			amrapLinked, amrapActTags, amrapCount)
+	}
+
+	// 2. Also verify race ("Wettkampf") and manual_entry ("manuell") respect activity_tag_removals.
 	actRaceManual := stmtbActivity(t, pool, userID)
 	raceID, err := db.GetSystemTagIDByCode(ctx, userID, "race")
 	if err != nil {

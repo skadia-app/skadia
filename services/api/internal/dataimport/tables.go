@@ -1,6 +1,9 @@
 package dataimport
 
-import "slices"
+import (
+	"slices"
+	"strings"
+)
 
 // conflictMode controls how an import row is reconciled with existing data.
 type conflictMode int
@@ -415,6 +418,15 @@ func allTables() []tableSpec {
 			ConflictKeys: []string{"activity_id", "tag_id"},
 		},
 		{
+			Name:            "activity_tag_removals",
+			Phase:           6,
+			PKField:         "",
+			UserCol:         "none",
+			FKFields:        []string{"activity_id", "tag_id"},
+			Conflict:        cmInsert,
+			IgnoreConflicts: true,
+		},
+		{
 			Name:     "activity_edits",
 			Phase:    6,
 			PKField:  "id",
@@ -646,7 +658,8 @@ func isFileRefColumn(table, col string) bool {
 // optionalRefColumns; a row whose target is unknown is skipped with a
 // warning (as file_attachments rows without their file are).
 var requiredRefColumns = map[string][]string{
-	"device_value_rules": {"device_id"},
+	"device_value_rules":    {"device_id"},
+	"activity_tag_removals": {"activity_id", "tag_id"},
 }
 
 // isRequiredRefColumn reports whether col on table is a required reference.
@@ -658,7 +671,11 @@ func isRequiredRefColumn(table, col string) bool {
 // table's required references.
 func missingRequiredRef(table string, row map[string]any) bool {
 	for _, col := range requiredRefColumns[table] {
-		if row[col] == nil {
+		val, ok := row[col]
+		if !ok || val == nil {
+			return true
+		}
+		if s, ok := val.(string); ok && strings.TrimSpace(s) == "" {
 			return true
 		}
 	}

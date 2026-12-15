@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -19,7 +20,7 @@ var createTagInputSchema = json.RawMessage(`{
     "color": {"type": "string"},
     "text_color": {"type": "string"},
     "description": {"type": "string"},
-    "conditions": {"type": "array"},
+    "conditions": {"type": ["array", "null"]},
     "condition_groups": {"type": "array"},
     "conditions_logic": {"type": "string", "enum": ["and", "or"]},
     "lat": {"type": "number"},
@@ -40,8 +41,8 @@ var updateTagInputSchema = json.RawMessage(`{
         "color": {"type": "string"},
         "text_color": {"type": "string"},
         "description": {"type": "string"},
-        "conditions": {"type": "array"},
-        "condition_groups": {"type": "array"},
+        "conditions": {"type": ["array", "null"]},
+        "condition_groups": {"type": ["array", "null"]},
         "conditions_logic": {"type": "string", "enum": ["and", "or"]},
         "lat": {"type": ["number", "null"]},
         "lng": {"type": ["number", "null"]}
@@ -80,7 +81,7 @@ func RegisterTagTools(reg *Registry) {
 func CreateTagTool() *Tool {
 	return &Tool{
 		Name:                 "create_tag",
-		Description:          "Create a manual or automation-backed tag after user confirmation.",
+		Description:          "Create a manual tag after user confirmation. Conditions may be null and do not enable automatic tagging.",
 		InputSchema:          createTagInputSchema,
 		Permission:           PermissionWriteSafe,
 		RequiresConfirmation: true,
@@ -137,15 +138,15 @@ type createTagArgs struct {
 type updateTagArgs struct {
 	TagID  string `json:"tag_id"`
 	Fields struct {
-		Name            *string          `json:"name"`
-		Color           *string          `json:"color"`
-		TextColor       *string          `json:"text_color"`
-		Description     *string          `json:"description"`
-		Conditions      *json.RawMessage `json:"conditions,omitempty"`
-		ConditionGroups *json.RawMessage `json:"condition_groups,omitempty"`
-		ConditionsLogic *string          `json:"conditions_logic,omitempty"`
-		Lat             *json.RawMessage `json:"lat"`
-		Lng             *json.RawMessage `json:"lng"`
+		Name            *string         `json:"name"`
+		Color           *string         `json:"color"`
+		TextColor       *string         `json:"text_color"`
+		Description     *string         `json:"description"`
+		Conditions      json.RawMessage `json:"conditions,omitempty"`
+		ConditionGroups json.RawMessage `json:"condition_groups,omitempty"`
+		ConditionsLogic *string         `json:"conditions_logic,omitempty"`
+		Lat             json.RawMessage `json:"lat"`
+		Lng             json.RawMessage `json:"lng"`
 	} `json:"fields"`
 }
 
@@ -175,7 +176,12 @@ func executeUpdateTag(ctx context.Context, deps *WriteExecutionDeps, userID stri
 		return nil, err
 	}
 	conditions, conditionGroups := rawPointerBytes(in.Fields.Conditions), rawPointerBytes(in.Fields.ConditionGroups)
-	tag, err := deps.DB.UpdateTagTx(ctx, deps.Tx, in.TagID, userID, trimmedStringValue(in.Fields.Name), tagColorValue(in.Fields.Color), tagColorValue(in.Fields.TextColor), nil, conditions, conditionGroups, in.Fields.ConditionsLogic, in.Fields.Description, lat, lng, locationPresent)
+	var isAuto *bool
+	if conditions != nil && bytes.Equal(bytes.TrimSpace(*conditions), []byte("null")) {
+		v := false
+		isAuto = &v
+	}
+	tag, err := deps.DB.UpdateTagTx(ctx, deps.Tx, in.TagID, userID, trimmedStringValue(in.Fields.Name), tagColorValue(in.Fields.Color), tagColorValue(in.Fields.TextColor), isAuto, conditions, conditionGroups, in.Fields.ConditionsLogic, in.Fields.Description, lat, lng, locationPresent)
 	if err != nil {
 		return nil, err
 	}
@@ -309,14 +315,7 @@ func decodeUpdateTagArgs(args json.RawMessage) (updateTagArgs, error) {
 	if in.Fields.TextColor, err = optionalTagColor("text_color", in.Fields.TextColor); err != nil {
 		return in, err
 	}
-	var conditions, conditionGroups json.RawMessage
-	if in.Fields.Conditions != nil {
-		conditions = *in.Fields.Conditions
-	}
-	if in.Fields.ConditionGroups != nil {
-		conditionGroups = *in.Fields.ConditionGroups
-	}
-	if err := rules.ValidateGearConditionJSON(conditions, conditionGroups, nil); err != nil {
+	if err := rules.ValidateGearConditionJSON(in.Fields.Conditions, in.Fields.ConditionGroups, nil); err != nil {
 		return in, err
 	}
 	if _, _, _, err := updateTagLocation(in); err != nil {
@@ -326,23 +325,27 @@ func decodeUpdateTagArgs(args json.RawMessage) (updateTagArgs, error) {
 }
 
 func updateTagLocation(in updateTagArgs) (*float64, *float64, bool, error) {
-	if in.Fields.Lat == nil && in.Fields.Lng == nil {
+	hasLat := len(in.Fields.Lat) > 0
+	hasLng := len(in.Fields.Lng) > 0
+	if !hasLat && !hasLng {
 		return nil, nil, false, nil
 	}
-	if in.Fields.Lat == nil || in.Fields.Lng == nil {
+	if !hasLat || !hasLng {
 		return nil, nil, false, fmt.Errorf("lat and lng must be provided together")
 	}
-	if string(*in.Fields.Lat) == "null" && string(*in.Fields.Lng) == "null" {
+	latNull := bytes.Equal(bytes.TrimSpace(in.Fields.Lat), []byte("null"))
+	lngNull := bytes.Equal(bytes.TrimSpace(in.Fields.Lng), []byte("null"))
+	if latNull && lngNull {
 		return nil, nil, true, nil
 	}
-	if string(*in.Fields.Lat) == "null" || string(*in.Fields.Lng) == "null" {
+	if latNull || lngNull {
 		return nil, nil, false, fmt.Errorf("lat and lng must be both numbers or both null")
 	}
 	var lat, lng float64
-	if err := json.Unmarshal(*in.Fields.Lat, &lat); err != nil {
+	if err := json.Unmarshal(in.Fields.Lat, &lat); err != nil {
 		return nil, nil, false, fmt.Errorf("decode lat: %w", err)
 	}
-	if err := json.Unmarshal(*in.Fields.Lng, &lng); err != nil {
+	if err := json.Unmarshal(in.Fields.Lng, &lng); err != nil {
 		return nil, nil, false, fmt.Errorf("decode lng: %w", err)
 	}
 	return &lat, &lng, true, nil
@@ -362,33 +365,33 @@ func updateTagFieldNames(in updateTagArgs) []string {
 	if in.Fields.Description != nil {
 		fields = append(fields, "description")
 	}
-	if in.Fields.Conditions != nil {
+	if len(in.Fields.Conditions) > 0 {
 		fields = append(fields, "conditions")
 	}
-	if in.Fields.ConditionGroups != nil {
+	if len(in.Fields.ConditionGroups) > 0 {
 		fields = append(fields, "condition_groups")
 	}
 	if in.Fields.ConditionsLogic != nil {
 		fields = append(fields, "conditions_logic")
 	}
-	if in.Fields.Lat != nil || in.Fields.Lng != nil {
+	if len(in.Fields.Lat) > 0 || len(in.Fields.Lng) > 0 {
 		fields = append(fields, "location")
 	}
 	return fields
 }
 
 func rawBytes(raw json.RawMessage) []byte {
-	if len(raw) == 0 {
+	if len(raw) == 0 || bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
 		return nil
 	}
 	return []byte(raw)
 }
 
-func rawPointerBytes(raw *json.RawMessage) *[]byte {
-	if raw == nil {
+func rawPointerBytes(raw json.RawMessage) *[]byte {
+	if len(raw) == 0 {
 		return nil
 	}
-	b := []byte(*raw)
+	b := []byte(raw)
 	return &b
 }
 

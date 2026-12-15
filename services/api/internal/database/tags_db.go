@@ -1,6 +1,7 @@
 package database
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -370,10 +371,18 @@ func (db *DB) UpdateTagTx(ctx context.Context, tx pgx.Tx, tagID, userID, name, c
 		b.Set("is_auto", *isAuto)
 	}
 	if conditions != nil {
-		b.Set("conditions", *conditions)
+		if bytes.Equal(bytes.TrimSpace(*conditions), []byte("null")) {
+			b.Set("conditions", nil)
+		} else {
+			b.Set("conditions", *conditions)
+		}
 	}
 	if conditionGroups != nil {
-		b.Set("condition_groups", *conditionGroups)
+		if bytes.Equal(bytes.TrimSpace(*conditionGroups), []byte("null")) {
+			b.Set("condition_groups", nil)
+		} else {
+			b.Set("condition_groups", *conditionGroups)
+		}
 	}
 	if conditionsLogic != nil {
 		b.Set("conditions_logic", *conditionsLogic)

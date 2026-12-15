@@ -246,7 +246,8 @@ func allStreamEnabled() StreamEnrichmentSettings {
 
 // RunStreamEnrichment executes stream-based enrichment modules for an activity.
 // Analog to RunGeoEnrichment: modules are run in sequence; failures are logged
-// per module and returned together when FailOnModuleError is set.
+// per module and returned together when FailOnModuleError is set. Interval
+// failures always propagate because the stored evidence feeds automation rules.
 //
 // The activity stream (a compressed TimescaleDB hypertable) is loaded ONCE and
 // shared across all modules to avoid repeated decompression overhead.
@@ -356,14 +357,15 @@ func RunStreamEnrichment(ctx context.Context, db *database.DB, userID, activityI
 	}
 
 	type module struct {
-		name    string
-		enabled bool
-		fn      func(context.Context, *database.DB, string, string, []EnrichmentStreamPoint) error
+		name                 string
+		enabled              bool
+		alwaysPropagateError bool
+		fn                   func(context.Context, *database.DB, string, string, []EnrichmentStreamPoint) error
 	}
 	modules := []module{
-		{"stops", settings.EnableStopDetection, enrichStreamStops},
-		{"ascents", settings.EnableAscentDetection, enrichStreamAscents},
-		{"intervals", settings.EnableIntervalDetection, enrichStreamIntervals},
+		{name: "stops", enabled: settings.EnableStopDetection, fn: enrichStreamStops},
+		{name: "ascents", enabled: settings.EnableAscentDetection, fn: enrichStreamAscents},
+		{name: "intervals", enabled: settings.EnableIntervalDetection, alwaysPropagateError: true, fn: enrichStreamIntervals},
 	}
 
 	var effective []EnrichmentStreamPoint
@@ -392,7 +394,7 @@ func RunStreamEnrichment(ctx context.Context, db *database.DB, userID, activityI
 				"activity_id", activityID,
 				"error", err,
 			)
-			if settings.FailOnModuleError {
+			if settings.FailOnModuleError || m.alwaysPropagateError {
 				moduleErr = errors.Join(moduleErr, fmt.Errorf("stream enrichment module %s: %w", m.name, err))
 			}
 			continue

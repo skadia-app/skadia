@@ -107,15 +107,19 @@ func shouldEvaluateRule(rule model.AutomationRule, triggerEvent string) bool {
 	return false
 }
 
+// ApplyOptions controls optional behavior during a single rule run.
 type ApplyOptions struct {
-	Changes *database.RuleChanges
+	// OverrideTagRemovals is honored only for explicit manual runs.
+	OverrideTagRemovals bool
+	Changes             *database.RuleChanges
 }
 
 type applyContext struct {
-	changes   *database.RuleChanges
-	trigger   string
-	reapply   bool
-	importing bool
+	overrideTagRemovals bool
+	changes             *database.RuleChanges
+	trigger             string
+	reapply             bool
+	importing           bool
 }
 
 func (ac applyContext) external() bool { return !ac.reapply && runTaskFires(ac.trigger) }
@@ -140,9 +144,10 @@ func ApplyRulesToActivity(ctx context.Context, db *database.DB, activityID, user
 // ApplyRulesToActivityWithOptions can collect committed changes for reconciliation.
 func ApplyRulesToActivityWithOptions(ctx context.Context, db *database.DB, activityID, userID string, allRules []model.AutomationRule, occasion Occasion, opts ApplyOptions) (bool, error) {
 	return applyRulesToActivity(ctx, db, activityID, userID, allRules, applyContext{
-		trigger:   string(occasion),
-		importing: occasion == Import || occasion == Enriched,
-		changes:   opts.Changes,
+		trigger:             string(occasion),
+		importing:           occasion == Import || occasion == Enriched,
+		changes:             opts.Changes,
+		overrideTagRemovals: occasion == Manual && opts.OverrideTagRemovals,
 	})
 }
 
@@ -407,7 +412,10 @@ func applyChanges(ctx context.Context, db *database.DB, activityID, userID strin
 				continue
 			}
 		}
-		mutated, err := db.ApplyRuleChangeWithOptions(ctx, userID, activityID, change.Field, val, database.RuleChangeOptions{Changes: ac.changes})
+		mutated, err := db.ApplyRuleChangeWithOptions(ctx, userID, activityID, change.Field, val, database.RuleChangeOptions{
+			Changes:             ac.changes,
+			OverrideTagRemovals: ac.overrideTagRemovals,
+		})
 		anyMutated = anyMutated || mutated
 		if err != nil {
 			return anyMutated, fmt.Errorf("apply %s: %w", change.Field, err)

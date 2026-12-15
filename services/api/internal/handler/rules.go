@@ -195,6 +195,8 @@ func (h *Handler) DeleteRule(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// ApplyRules evaluates all manually applicable automation rules across the user's activities.
+// POST /api/v1/automation-rules/apply?dry_run=true|false&compare=true|false&override_tag_removals=true|false
 func (h *Handler) ApplyRules(w http.ResponseWriter, r *http.Request) {
 	userID, ok := httputil.RequireUserID(w, r)
 	if !ok {
@@ -208,6 +210,9 @@ func (h *Handler) ApplyRules(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Query().Get("dry_run") == "true" {
 		h.previewRules(w, r, userID, "")
 		return
+	}
+	opts := automation.ApplyOptions{
+		OverrideTagRemovals: r.URL.Query().Get("override_tag_removals") == "true",
 	}
 
 	// Load all active rules upfront (fast, no heavy work in the request goroutine).
@@ -259,7 +264,7 @@ func (h *Handler) ApplyRules(w http.ResponseWriter, r *http.Request) {
 		pausedCount := 0
 
 		for i, activityID := range activityIDs {
-			if err := h.applyRulesToActivityWithSync(ctx, activityID, userID, activeRules, automation.Manual, true, false); err != nil {
+			if err := h.applyRulesToActivityWithSync(ctx, activityID, userID, activeRules, automation.Manual, true, false, opts); err != nil {
 				if errors.Is(err, automation.ErrRulesEnginePaused) {
 					pausedCount++
 					failed = true
@@ -301,20 +306,20 @@ func (h *Handler) ApplyRules(w http.ResponseWriter, r *http.Request) {
 // ApplyRulesToActivity applies automation rules and reconciles derived
 // activity side effects whenever at least one committed mutation occurred.
 func (h *Handler) ApplyRulesToActivity(ctx context.Context, activityID, userID string, allRules []model.AutomationRule, triggerEvent automation.Occasion) error {
-	return h.applyRulesToActivityWithSync(ctx, activityID, userID, allRules, triggerEvent, false, false)
+	return h.applyRulesToActivityWithSync(ctx, activityID, userID, allRules, triggerEvent, false, false, automation.ApplyOptions{})
 }
 
 // ApplyRulesToActivityBatch applies automation rules in a batch/loop context
 // with synchronous best-effort recomputation to avoid goroutine fan-out.
 func (h *Handler) ApplyRulesToActivityBatch(ctx context.Context, activityID, userID string, allRules []model.AutomationRule, triggerEvent automation.Occasion) error {
-	return h.applyRulesToActivityWithSync(ctx, activityID, userID, allRules, triggerEvent, true, false)
+	return h.applyRulesToActivityWithSync(ctx, activityID, userID, allRules, triggerEvent, true, false, automation.ApplyOptions{})
 }
 
 // ReapplyRulesToActivity re-applies automation rules without external actions
 // after a lift correction. Retry derived writes even if a previous attempt
 // committed the rule actions and failed while publishing their effects.
 func (h *Handler) ReapplyRulesToActivity(ctx context.Context, activityID, userID string, allRules []model.AutomationRule, triggerEvent automation.Occasion) error {
-	return h.applyRulesToActivityWithSync(ctx, activityID, userID, allRules, triggerEvent, false, true)
+	return h.applyRulesToActivityWithSync(ctx, activityID, userID, allRules, triggerEvent, false, true, automation.ApplyOptions{})
 }
 
 func (h *Handler) applyRulesToActivityWithSync(
@@ -324,6 +329,7 @@ func (h *Handler) applyRulesToActivityWithSync(
 	triggerEvent automation.Occasion,
 	syncBestEfforts bool,
 	reapply bool,
+	opts automation.ApplyOptions,
 ) error {
 	if h.DB == nil {
 		return errors.New("load activity before rules: database not configured")
@@ -340,10 +346,11 @@ func (h *Handler) applyRulesToActivityWithSync(
 		err     error
 	)
 	var changes database.RuleChanges
+	opts.Changes = &changes
 	if reapply {
 		changed, err = automation.ReapplyRulesToActivity(ctx, h.DB, activityID, userID, allRules, triggerEvent)
 	} else {
-		changed, err = automation.ApplyRulesToActivityWithOptions(ctx, h.DB, activityID, userID, allRules, triggerEvent, automation.ApplyOptions{Changes: &changes})
+		changed, err = automation.ApplyRulesToActivityWithOptions(ctx, h.DB, activityID, userID, allRules, triggerEvent, opts)
 	}
 	var reconcileErr error
 	if changed || (reapply && err == nil) {
@@ -376,7 +383,10 @@ func (h *Handler) previewRules(w http.ResponseWriter, r *http.Request, userID, i
 	if err != nil || offset < 0 {
 		offset = 0
 	}
-	result, err := automation.SimulateSavedRules(r.Context(), h.DB, userID, id, r.URL.Query().Get("compare") == "true", offset, limit)
+	opts := automation.ApplyOptions{
+		OverrideTagRemovals: r.URL.Query().Get("override_tag_removals") == "true",
+	}
+	result, err := automation.SimulateSavedRulesWithOptions(r.Context(), h.DB, userID, id, r.URL.Query().Get("compare") == "true", offset, limit, opts)
 	switch {
 	case err == nil:
 		httputil.WriteJSON(w, http.StatusOK, result)
@@ -391,7 +401,7 @@ func (h *Handler) previewRules(w http.ResponseWriter, r *http.Request, userID, i
 }
 
 // ApplySingleRule evaluates a single rule against all activities for the user.
-// POST /api/v1/automation-rules/{id}/apply?dry_run=true|false
+// POST /api/v1/automation-rules/{id}/apply?dry_run=true|false&compare=true|false&override_tag_removals=true|false
 func (h *Handler) ApplySingleRule(w http.ResponseWriter, r *http.Request) {
 	userID, ok := httputil.RequireUserID(w, r)
 	if !ok {
@@ -409,6 +419,9 @@ func (h *Handler) ApplySingleRule(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Query().Get("dry_run") == "true" {
 		h.previewRules(w, r, userID, ruleID)
 		return
+	}
+	opts := automation.ApplyOptions{
+		OverrideTagRemovals: r.URL.Query().Get("override_tag_removals") == "true",
 	}
 	targetRule, err := h.DB.GetRule(r.Context(), ruleID, userID)
 	if err != nil {
@@ -449,7 +462,7 @@ func (h *Handler) ApplySingleRule(w http.ResponseWriter, r *http.Request) {
 	rule := *targetRule
 	go func() {
 		ctx := context.Background()
-		applyErr := h.applySingleRuleToAll(ctx, userID, rule, jobID)
+		applyErr := h.applySingleRuleToAll(ctx, userID, rule, jobID, opts)
 		failed := applyErr != nil
 		errText := ""
 		if applyErr != nil {
@@ -476,7 +489,7 @@ func isReadonlySyncSystemRule(systemType *string) bool {
 	return false
 }
 
-func (h *Handler) applySingleRuleToAll(ctx context.Context, userID string, rule model.AutomationRule, jobID string) error {
+func (h *Handler) applySingleRuleToAll(ctx context.Context, userID string, rule model.AutomationRule, jobID string, opts automation.ApplyOptions) error {
 	actIDs, err := h.DB.ListActivityIDsForUser(ctx, userID)
 	if err != nil {
 		return err
@@ -487,7 +500,7 @@ func (h *Handler) applySingleRuleToAll(ctx context.Context, userID string, rule 
 	var firstFailedID string
 	var firstFailedErr error
 	for i, actID := range actIDs {
-		if err := h.applyRulesToActivityWithSync(ctx, actID, userID, singleRule, automation.Manual, true, false); err != nil {
+		if err := h.applyRulesToActivityWithSync(ctx, actID, userID, singleRule, automation.Manual, true, false, opts); err != nil {
 			if errors.Is(err, automation.ErrRulesEnginePaused) {
 				pausedCount++
 				slog.Warn("apply single rule skipped because rules engine is paused", "activity_id", actID, "rule_id", rule.ID, "error", err)

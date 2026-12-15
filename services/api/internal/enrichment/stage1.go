@@ -391,12 +391,12 @@ func runStage1(ctx context.Context, db *database.DB, userID, activityID string, 
 	// workers that also touch activities.tags. Instead we collect intents up
 	// front, resolve live tag names and removal locks atomically inside the
 	// helper tx, and merge them atomically in SQL via array || + unnest DISTINCT.
-	var autoTagsToAdd []string
-	addAutoTag := func(name string) {
-		if slices.Contains(autoTagsToAdd, name) {
+	var customAutoTags []string
+	addCustomAutoTag := func(name string) {
+		if slices.Contains(customAutoTags, name) {
 			return
 		}
-		autoTagsToAdd = append(autoTagsToAdd, name)
+		customAutoTags = append(customAutoTags, name)
 	}
 
 	var systemTagPlan []stage1SystemTagIntent
@@ -425,10 +425,10 @@ func runStage1(ctx context.Context, db *database.DB, userID, activityID string, 
 		})
 	}
 	if (data.SportType == "strength_training" || data.SportType == "hiit") && data.SubType == "amrap" {
-		addAutoTag("AMRAP")
+		addCustomAutoTag("AMRAP")
 	}
 	if (data.SportType == "strength_training" || data.SportType == "hiit") && data.SubType == "emom" {
-		addAutoTag("EMOM")
+		addCustomAutoTag("EMOM")
 	}
 
 	// Race sub-sports (FIT SubSport) → system tag race ("Wettkampf")
@@ -494,7 +494,7 @@ func runStage1(ctx context.Context, db *database.DB, userID, activityID string, 
 		})
 	}
 
-	if len(fields) == 0 && len(autoTagsToAdd) == 0 && len(systemTagPlan) == 0 {
+	if len(fields) == 0 && len(customAutoTags) == 0 && len(systemTagPlan) == 0 {
 		return sourceErr
 	}
 
@@ -506,7 +506,7 @@ func runStage1(ctx context.Context, db *database.DB, userID, activityID string, 
 	//    activities.tags, activity_tags, and tags.activity_count cannot end
 	//    up partially applied as they previously could under the
 	//    fire-and-forget best-effort pattern.
-	if err := runStage1ModifierTagBlock(ctx, db, activityID, userID, fields, autoTagsToAdd, systemTagPlan); err != nil {
+	if err := runStage1ModifierTagBlock(ctx, db, activityID, userID, fields, customAutoTags, systemTagPlan); err != nil {
 		slog.Error("stage1 modifier tag block failed", "activity_id", activityID, "error", err)
 		resetCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()
@@ -722,15 +722,15 @@ func runStage1ModifierTagBlock(
 	db *database.DB,
 	activityID, userID string,
 	fields map[string]any,
-	autoTagsToAdd []string,
+	customAutoTags []string,
 	systemTagPlan []stage1SystemTagIntent,
 ) error {
 	return db.WithSystemModifierTagSyncSuspendedForUser(ctx, "stage1_enrichment", userID, []string{activityID}, func(ctx context.Context, tx pgx.Tx) error {
 		// 1. Resolve/ensure all planned system tags via system_code (with
 		// skadia_ensure_system_tag fallback so existing custom tags are never hijacked).
-		resolved := make([]stage1ResolvedTag, 0, len(systemTagPlan))
-		resolvedIDs := make([]string, 0, len(systemTagPlan))
-		seenTagIDs := make(map[string]struct{}, len(systemTagPlan))
+		resolved := make([]stage1ResolvedTag, 0, len(systemTagPlan)+len(customAutoTags))
+		resolvedIDs := make([]string, 0, len(systemTagPlan)+len(customAutoTags))
+		seenTagIDs := make(map[string]struct{}, len(systemTagPlan)+len(customAutoTags))
 
 		for _, intent := range systemTagPlan {
 			tagID, liveName, err := database.EnsureSystemTagTx(
@@ -746,6 +746,33 @@ func runStage1ModifierTagBlock(
 				assignedBy:   intent.assignedBy,
 				checkRemoval: intent.checkRemoval,
 				label:        intent.systemCode,
+			})
+			if _, ok := seenTagIDs[tagID]; !ok {
+				seenTagIDs[tagID] = struct{}{}
+				resolvedIDs = append(resolvedIDs, tagID)
+			}
+		}
+
+		for _, tagName := range customAutoTags {
+			if _, err := tx.Exec(ctx, `
+				INSERT INTO tags (user_id, name, color, text_color, category, is_system, is_auto)
+				VALUES ($1, $2, '#6B7280', '#FFFFFF', 'custom', false, false)
+				ON CONFLICT (user_id, name) DO NOTHING
+			`, userID, tagName); err != nil {
+				return fmt.Errorf("stage1: ensure custom tag %q: %w", tagName, err)
+			}
+			var tagID string
+			if err := tx.QueryRow(ctx, `
+				SELECT id::text FROM tags WHERE user_id = $1 AND name = $2 AND NOT is_system
+			`, userID, tagName).Scan(&tagID); err != nil {
+				return fmt.Errorf("stage1: lookup custom tag %q: %w", tagName, err)
+			}
+			resolved = append(resolved, stage1ResolvedTag{
+				tagID:        tagID,
+				liveName:     tagName,
+				assignedBy:   "enrichment",
+				checkRemoval: true,
+				label:        tagName,
 			})
 			if _, ok := seenTagIDs[tagID]; !ok {
 				seenTagIDs[tagID] = struct{}{}
@@ -783,7 +810,7 @@ func runStage1ModifierTagBlock(
 			return fmt.Errorf("stage1: iterate locked tags: %w", err)
 		}
 
-		tagsToMerge := make([]string, 0, len(resolved)+len(autoTagsToAdd))
+		tagsToMerge := make([]string, 0, len(resolved))
 		appendTagName := func(name string) {
 			if name == "" || slices.Contains(tagsToMerge, name) {
 				return
@@ -791,8 +818,8 @@ func runStage1ModifierTagBlock(
 			tagsToMerge = append(tagsToMerge, name)
 		}
 
-		// 3. Link each resolved system tag after checking activity_tag_removals
-		// (for non-modifier system tags) so removed tags are neither linked nor
+		// 3. Link each resolved tag after checking activity_tag_removals
+		// (for non-modifier system and custom tags) so removed tags are neither linked nor
 		// merged into activities.tags.
 		for _, item := range resolved {
 			if item.checkRemoval {
@@ -814,9 +841,6 @@ func runStage1ModifierTagBlock(
 			if name == "" {
 				name = item.liveName
 			}
-			appendTagName(name)
-		}
-		for _, name := range autoTagsToAdd {
 			appendTagName(name)
 		}
 

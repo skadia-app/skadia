@@ -1,0 +1,381 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import '@testing-library/jest-dom'
+import { MemoryRouter } from 'react-router-dom'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { RulePreview } from '../Preview'
+import { applyRules, applySingleRule, dryRunAllRules, dryRunSingleRule } from '@/api/rules'
+import { fetchTags, type Tag } from '@/api/tags'
+import type { AutomationRule } from '@/api/types'
+import { i18n } from '@/i18n/i18n'
+
+const userPrefs = vi.hoisted(() => ({ locale: 'en', units: 'metric' as 'metric' | 'imperial' }))
+
+vi.mock('@/providers/UserProvider', () => ({
+  useUser: () => userPrefs,
+  useCurrentUserId: () => 'user-1',
+}))
+
+vi.mock('@/api/rules', () => ({
+  applyRules: vi.fn(),
+  applySingleRule: vi.fn(),
+  dryRunAllRules: vi.fn(),
+  dryRunSingleRule: vi.fn(),
+  setGearDelivery: vi.fn(),
+}))
+
+vi.mock('@/api/tags', () => ({
+  fetchTags: vi.fn(),
+}))
+
+function makeRule(overrides: Partial<AutomationRule> = {}): AutomationRule {
+  return {
+    id: 'rule-1',
+    user_id: 'user-1',
+    name: 'Race tagger',
+    is_active: true,
+    priority: 0,
+    trigger_event: 'on_import',
+    stop_on_match: false,
+    apply_retroactively: false,
+    conditions: [{ field: 'sport_type', op: 'eq', value: 'running' }],
+    condition_groups: null,
+    actions: [{ action: 'add_tag', params: { tag_id: 'tag-race' } }],
+    branches: null,
+    times_applied: 0,
+    is_system: false,
+    system_type: null,
+    created_at: '2026-06-01T00:00:00Z',
+    ...overrides,
+  }
+}
+
+function makeTag(overrides: Partial<Tag> = {}): Tag {
+  return {
+    id: 'tag-1',
+    name: 'Custom',
+    color: '#F97316',
+    text_color: '#ffffff',
+    category: 'user',
+    description: '',
+    is_system: false,
+    system_code: null,
+    is_auto: false,
+    conditions: null,
+    conditions_logic: 'and',
+    activity_count: 1,
+    created_at: '2026-06-01T00:00:00Z',
+    ...overrides,
+  }
+}
+
+function renderPreview(selected: string, rules: AutomationRule[] = [makeRule()], onApplied = vi.fn()) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
+  return render(
+    <QueryClientProvider client={client}>
+      <MemoryRouter>
+        <RulePreview selected={selected} rules={rules} onClose={vi.fn()} onApplied={onApplied} />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  )
+}
+
+describe('RulePreview', () => {
+  beforeEach(async () => {
+    vi.clearAllMocks()
+    userPrefs.locale = 'en'
+    await i18n.changeLanguage('en')
+    vi.mocked(fetchTags).mockResolvedValue([
+      makeTag({ id: 'tag-race', name: 'Wettkampf', is_system: true, system_code: 'race' }),
+      makeTag({ id: 'tag-lift', name: 'Lift', is_system: false, system_code: null }),
+    ])
+  })
+
+  it('displays authoritative suppressed tag removal totals even when comparison items are empty or paginated', async () => {
+    vi.mocked(dryRunAllRules).mockResolvedValueOnce({
+      matches: [],
+      total_matches: 120,
+      truncated: true,
+      suppressed_tag_removals_total: 14,
+      suppressed_tag_removal_activities_total: 9,
+      comparison: {
+        added_count: 0,
+        removed_count: 0,
+        changed_count: 0,
+        skipped_count: 0,
+        truncated: false,
+        items: [],
+      },
+    })
+
+    renderPreview('all')
+
+    expect(
+      await screen.findByText(
+        /14 tag assignments across the checked activities are skipped because the tag was manually removed\./,
+      ),
+    ).toBeInTheDocument()
+    expect(screen.getByText(/9 activities affected\./)).toBeInTheDocument()
+  })
+
+  it('falls back to comparison items only when authoritative suppressed totals are absent on legacy payloads', async () => {
+    const emptyState = { status: 'matched' as const, branch_index: 0, effects: [], reasons: [] }
+    vi.mocked(dryRunSingleRule).mockResolvedValueOnce({
+      matches: [],
+      total_matches: 1,
+      truncated: false,
+      comparison: {
+        added_count: 0,
+        removed_count: 0,
+        changed_count: 0,
+        skipped_count: 1,
+        truncated: false,
+        items: [
+          {
+            activity_id: 'act-1',
+            rule_id: 'rule-1',
+            kind: 'skipped',
+            before: emptyState,
+            after: {
+              ...emptyState,
+              effects: [
+                {
+                  type: 'action',
+                  action: 'add_tag',
+                  target: 'tag',
+                  executable: false,
+                  reason: 'removed_by_user',
+                },
+              ],
+            },
+          },
+        ],
+      },
+    })
+
+    renderPreview('rule-1')
+
+    expect(
+      await screen.findByText(
+        '1 tag assignment across the checked activities is skipped because the tag was manually removed.',
+      ),
+    ).toBeInTheDocument()
+  })
+
+  it('passes override_tag_removals to both dry-run preview and apply calls when checked', async () => {
+    const emptyComparison = {
+      added_count: 1,
+      removed_count: 0,
+      changed_count: 0,
+      skipped_count: 0,
+      truncated: false,
+      items: [],
+    }
+    vi.mocked(dryRunSingleRule)
+      .mockResolvedValueOnce({
+        matches: [],
+        total_matches: 1,
+        truncated: true,
+        suppressed_tag_removals_total: 3,
+        suppressed_tag_removal_activities_total: 2,
+        comparison: { ...emptyComparison, truncated: true },
+      })
+      .mockResolvedValueOnce({
+        matches: [],
+        total_matches: 1,
+        truncated: false,
+        suppressed_tag_removals_total: 3,
+        suppressed_tag_removal_activities_total: 2,
+        comparison: { ...emptyComparison, truncated: false },
+      })
+      .mockResolvedValueOnce({
+        matches: [],
+        total_matches: 2,
+        truncated: false,
+        suppressed_tag_removals_total: 0,
+        suppressed_tag_removal_activities_total: 0,
+        comparison: emptyComparison,
+      })
+    vi.mocked(applySingleRule).mockResolvedValueOnce({ job_id: 'job-1' })
+
+    const onApplied = vi.fn()
+    renderPreview('rule-1', [makeRule()], onApplied)
+
+    expect(await screen.findByText(/3 tag assignments across the checked activities/)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }))
+    await waitFor(() => expect(dryRunSingleRule).toHaveBeenLastCalledWith('rule-1', true, 50))
+
+    const checkbox = screen.getByRole('checkbox', { name: /Override manual tag removals/ })
+    fireEvent.click(checkbox)
+
+    await waitFor(() =>
+      expect(dryRunSingleRule).toHaveBeenLastCalledWith('rule-1', true, 0, { override_tag_removals: true }),
+    )
+    expect(screen.queryByText(/tag assignments across the checked activities/)).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Apply now' }))
+
+    await waitFor(() => expect(applySingleRule).toHaveBeenCalledWith('rule-1', { override_tag_removals: true }))
+    expect(onApplied).toHaveBeenCalledWith({ job_id: 'job-1' })
+  })
+
+  it('passes override_tag_removals to applyRules in all-rules preview', async () => {
+    vi.mocked(dryRunAllRules)
+      .mockResolvedValueOnce({
+        matches: [],
+        total_matches: 0,
+        truncated: false,
+        suppressed_tag_removals_total: 0,
+        suppressed_tag_removal_activities_total: 0,
+        comparison: {
+          added_count: 0,
+          removed_count: 0,
+          changed_count: 0,
+          skipped_count: 0,
+          truncated: false,
+          items: [],
+        },
+      })
+      .mockResolvedValueOnce({
+        matches: [],
+        total_matches: 0,
+        truncated: false,
+        suppressed_tag_removals_total: 0,
+        suppressed_tag_removal_activities_total: 0,
+        comparison: {
+          added_count: 0,
+          removed_count: 0,
+          changed_count: 0,
+          skipped_count: 0,
+          truncated: false,
+          items: [],
+        },
+      })
+    vi.mocked(applyRules).mockResolvedValueOnce({ job_id: 'job-all' })
+
+    renderPreview('all')
+
+    const checkbox = await screen.findByRole('checkbox', { name: /Override manual tag removals/ })
+    fireEvent.click(checkbox)
+    await waitFor(() => expect(dryRunAllRules).toHaveBeenLastCalledWith(0, { override_tag_removals: true }))
+
+    fireEvent.click(screen.getByRole('button', { name: 'Apply now' }))
+    await waitFor(() => expect(applyRules).toHaveBeenCalledWith({ override_tag_removals: true }))
+  })
+
+  it('hides override_tag_removals checkbox on gear rules', async () => {
+    const gearRule = makeRule({
+      id: 'gear-rule',
+      trigger_event: 'on_gear_usage_update',
+      actions: [{ action: 'notify', params: { template: 'Service due' } }],
+    })
+    vi.mocked(dryRunSingleRule).mockResolvedValueOnce({
+      target: 'gear',
+      matches: [],
+      total_matches: 0,
+      truncated: false,
+      gear_matches: [],
+      scanned_gear: 1,
+      total_gear: 1,
+      definition: gearRule,
+      definition_digest: 'b'.repeat(64),
+    })
+
+    renderPreview('gear-rule', [gearRule])
+    expect(await screen.findByText(/Service due/)).toBeInTheDocument()
+    expect(screen.queryByRole('checkbox', { name: /Override manual tag removals/ })).not.toBeInTheDocument()
+  })
+
+  it('displays localized labels for ineligible_sport, protected_modifier, and removed_by_user reasons plus system tag summaries', async () => {
+    const emptyBefore = { status: 'no_match' as const, branch_index: null, effects: [], reasons: [] }
+    vi.mocked(dryRunAllRules).mockResolvedValueOnce({
+      matches: [
+        {
+          activity_id: 'act-1',
+          activity_title: 'Morning Run',
+          rules: [
+            { rule_name: 'Race tagger', action: 'add_tag: Wettkampf', suppressed: false },
+            { rule_name: 'Custom lift', action: 'add_tag: Lift', suppressed: true },
+          ],
+        },
+      ],
+      total_matches: 1,
+      truncated: false,
+      suppressed_tag_removals_total: 1,
+      suppressed_tag_removal_activities_total: 1,
+      comparison: {
+        added_count: 0,
+        removed_count: 0,
+        changed_count: 0,
+        skipped_count: 1,
+        truncated: false,
+        items: [
+          {
+            activity_id: 'act-1',
+            rule_id: 'rule-1',
+            kind: 'skipped',
+            before: emptyBefore,
+            after: {
+              status: 'matched',
+              branch_index: 0,
+              reasons: [],
+              effects: [
+                {
+                  type: 'action',
+                  action: 'add_tag',
+                  target: 'tag',
+                  executable: false,
+                  reason: 'ineligible_sport',
+                },
+                {
+                  type: 'action',
+                  action: 'remove_tag',
+                  target: 'tag',
+                  executable: false,
+                  reason: 'protected_modifier',
+                },
+                {
+                  type: 'action',
+                  action: 'add_tag',
+                  target: 'tag',
+                  executable: false,
+                  reason: 'removed_by_user',
+                },
+              ],
+            },
+          },
+        ],
+      },
+    })
+
+    renderPreview('all')
+
+    expect(await screen.findByText(/Tag Not applicable for this sport type/)).toBeInTheDocument()
+    expect(screen.getByText(/Remove tag Protected by activity modifier/)).toBeInTheDocument()
+    expect(screen.getByText(/Tag Manually removed/)).toBeInTheDocument()
+    expect(screen.getByText(/Race tagger → Tag Race/)).toBeInTheDocument()
+    expect(screen.getByText(/Custom lift → Tag Lift/)).toBeInTheDocument()
+  })
+
+  it('localizes system tags inside single-rule preview RuleSummary via fetched tags', async () => {
+    vi.mocked(dryRunSingleRule).mockResolvedValueOnce({
+      matches: [{ activity_id: 'act-1', activity_title: 'Morning Run' }],
+      total_matches: 1,
+      truncated: false,
+      suppressed_tag_removals_total: 0,
+      suppressed_tag_removal_activities_total: 0,
+      comparison: {
+        added_count: 1,
+        removed_count: 0,
+        changed_count: 0,
+        skipped_count: 0,
+        truncated: false,
+        items: [],
+      },
+    })
+
+    renderPreview('rule-1')
+
+    expect(await screen.findByText(/Tag\("Race"\)/)).toBeInTheDocument()
+  })
+})
