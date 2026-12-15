@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
@@ -19,16 +21,84 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/skadia-app/skadia/services/api/internal/auth"
 	"github.com/skadia-app/skadia/services/api/internal/automation"
+	"github.com/skadia-app/skadia/services/api/internal/config"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 	"github.com/skadia-app/skadia/services/api/internal/dataimport"
+	"github.com/skadia-app/skadia/services/api/internal/gdprartifacts"
+	"github.com/skadia-app/skadia/services/api/internal/middleware"
+	"github.com/skadia-app/skadia/services/api/internal/settings"
 	"github.com/skadia-app/skadia/services/api/internal/shadowfs"
 )
 
 func openTagRestoreTestPool(t *testing.T) *pgxpool.Pool {
 	t.Helper()
 	return testdb.Open(t)
+}
+
+// openRestrictedTagRestorePool opens a pool whose connections run under a
+// temporary NOSUPERUSER NOBYPASSRLS role that inherits table ownership from
+// the schema owner. Non-forced RLS tables behave like a production non-superuser
+// application owner role, while FORCE ROW LEVEL SECURITY tables
+// (chat_user_preferences, automation_rules, chat_write_trust, agent_audit_log)
+// strictly enforce app.current_user_id policies.
+func openRestrictedTagRestorePool(t *testing.T, adminPool *pgxpool.Pool) *pgxpool.Pool {
+	t.Helper()
+	ctx := context.Background()
+
+	var tableOwner string
+	if err := adminPool.QueryRow(ctx, `
+		SELECT pg_get_userbyid(relowner)
+		FROM pg_class
+		WHERE relnamespace = 'public'::regnamespace
+		  AND relname = 'chat_user_preferences'
+	`).Scan(&tableOwner); err != nil {
+		t.Fatalf("resolve table owner for restricted pool: %v", err)
+	}
+
+	roleName := "di_nobypass_" + strings.ReplaceAll(uuid.NewString()[:8], "-", "")
+	if _, err := adminPool.Exec(ctx, `CREATE ROLE `+pgx.Identifier{roleName}.Sanitize()+` NOLOGIN INHERIT NOSUPERUSER NOBYPASSRLS`); err != nil {
+		t.Fatalf("create restricted role %s: %v", roleName, err)
+	}
+	if _, err := adminPool.Exec(ctx, `GRANT `+pgx.Identifier{tableOwner}.Sanitize()+` TO `+pgx.Identifier{roleName}.Sanitize()); err != nil {
+		_, _ = adminPool.Exec(context.Background(), `DROP ROLE IF EXISTS `+pgx.Identifier{roleName}.Sanitize())
+		t.Fatalf("grant owner %s to restricted role %s: %v", tableOwner, roleName, err)
+	}
+
+	cfg, err := pgxpool.ParseConfig(testdb.RequireSafeDSN(t))
+	if err != nil {
+		_, _ = adminPool.Exec(context.Background(), `DROP ROLE IF EXISTS `+pgx.Identifier{roleName}.Sanitize())
+		t.Fatalf("parse test DSN: %v", err)
+	}
+	cfg.AfterConnect = func(connCtx context.Context, conn *pgx.Conn) error {
+		_, err := conn.Exec(connCtx, `SET ROLE `+pgx.Identifier{roleName}.Sanitize())
+		return err
+	}
+
+	restrictedPool, err := pgxpool.NewWithConfig(ctx, cfg)
+	if err != nil {
+		_, _ = adminPool.Exec(context.Background(), `DROP ROLE IF EXISTS `+pgx.Identifier{roleName}.Sanitize())
+		t.Fatalf("open restricted pool: %v", err)
+	}
+	t.Cleanup(func() {
+		restrictedPool.Close()
+		_, _ = adminPool.Exec(context.Background(), `DROP ROLE IF EXISTS `+pgx.Identifier{roleName}.Sanitize())
+	})
+
+	var isSuper string
+	var bypassRLS bool
+	if err := restrictedPool.QueryRow(ctx, `
+		SELECT current_setting('is_superuser'),
+		       (SELECT rolbypassrls FROM pg_roles WHERE rolname = current_user)
+	`).Scan(&isSuper, &bypassRLS); err != nil {
+		t.Fatalf("verify restricted role attributes: %v", err)
+	}
+	if isSuper != "off" || bypassRLS {
+		t.Fatalf("restricted role must be NOSUPERUSER NOBYPASSRLS, got is_superuser=%q rolbypassrls=%v", isSuper, bypassRLS)
+	}
+	return restrictedPool
 }
 
 func createTagRestoreTestUser(t *testing.T, pool *pgxpool.Pool) string {
@@ -701,6 +771,138 @@ func TestImportLegacyAutoWettkampfConsolidatesIntoRaceSystemTag(t *testing.T) {
 	})
 }
 
+func TestImportUsedSeededRecommendedRulesProtected(t *testing.T) {
+	pool := openTagRestoreTestPool(t)
+	ctx := context.Background()
+	db := &database.DB{Pool: pool}
+	schemaMig := currentMigrationForTagRestore(t, pool)
+
+	targetUserID := createTagRestoreTestUser(t, pool)
+	if err := automation.EnsureSystemArtifacts(ctx, db, targetUserID); err != nil {
+		t.Fatalf("EnsureSystemArtifacts: %v", err)
+	}
+	db.SeedRecommendedRules(ctx, targetUserID)
+
+	evalTime := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	var intervallID, einkehrID, grenzID string
+	if err := db.WithUserTx(ctx, targetUserID, func(tx pgx.Tx) error {
+		if err := tx.QueryRow(ctx, `SELECT id::text FROM automation_rules WHERE user_id = $1 AND name = 'Intervalltraining' AND is_system = false`, targetUserID).Scan(&intervallID); err != nil {
+			return err
+		}
+		if err := tx.QueryRow(ctx, `SELECT id::text FROM automation_rules WHERE user_id = $1 AND name = 'Mit Einkehr' AND is_system = false`, targetUserID).Scan(&einkehrID); err != nil {
+			return err
+		}
+		if err := tx.QueryRow(ctx, `SELECT id::text FROM automation_rules WHERE user_id = $1 AND name = 'Grenzquerung' AND is_system = false`, targetUserID).Scan(&grenzID); err != nil {
+			return err
+		}
+		// Rule 1: unmodified default definition, ONLY times_applied > 0 (last_evaluated_at remains NULL).
+		if _, err := tx.Exec(ctx, `UPDATE automation_rules SET times_applied = 3, last_evaluated_at = NULL WHERE id = $1 AND user_id = $2`, intervallID, targetUserID); err != nil {
+			return err
+		}
+		// Rule 2: unmodified default definition, ONLY last_evaluated_at != NULL (times_applied remains 0).
+		if _, err := tx.Exec(ctx, `UPDATE automation_rules SET times_applied = 0, last_evaluated_at = $3 WHERE id = $1 AND user_id = $2`, einkehrID, targetUserID, evalTime); err != nil {
+			return err
+		}
+		// Rule 3 ("Grenzquerung"): completely unused and unmodified -> must be replaced by backup.
+		return nil
+	}); err != nil {
+		t.Fatalf("prepare seeded recommended rules: %v", err)
+	}
+
+	srcUser := uuid.NewString()
+	oldMarathonID := uuid.NewString()
+	zipPath := buildTagRestoreZip(t, tagRestoreZipOpts{
+		sourceUserID:    srcUser,
+		schemaMigration: schemaMig,
+		columns: map[string][]string{
+			"tags":             {"id", "user_id", "name", "color", "text_color", "category", "is_system", "system_code"},
+			"automation_rules": {"id", "user_id", "name", "is_system", "is_active", "priority", "conditions", "conditions_logic", "actions", "branches", "trigger_event", "stop_on_match", "apply_retroactively"},
+		},
+		tags: []map[string]any{
+			{"id": oldMarathonID, "user_id": srcUser, "name": "Marathon", "color": "#D97706", "text_color": "#FFFFFF", "category": "custom", "is_system": false, "system_code": nil},
+		},
+		automationRules: []map[string]any{
+			{
+				"id": uuid.NewString(), "user_id": srcUser, "name": "Intervalltraining",
+				"is_system": false, "is_active": false, "priority": 91,
+				"conditions":          []any{map[string]any{"field": "sport_type", "op": "eq", "value": "running"}},
+				"conditions_logic":    "and",
+				"actions":             []any{map[string]any{"action": "add_tag", "params": map[string]any{"tag_id": oldMarathonID}}},
+				"branches":            nil,
+				"trigger_event":       "on_import",
+				"stop_on_match":       true,
+				"apply_retroactively": false,
+			},
+			{
+				"id": uuid.NewString(), "user_id": srcUser, "name": "Mit Einkehr",
+				"is_system": false, "is_active": false, "priority": 92,
+				"conditions":          []any{map[string]any{"field": "sport_type", "op": "eq", "value": "cycling"}},
+				"conditions_logic":    "and",
+				"actions":             []any{map[string]any{"action": "add_tag", "params": map[string]any{"tag_id": oldMarathonID}}},
+				"branches":            nil,
+				"trigger_event":       "on_import",
+				"stop_on_match":       true,
+				"apply_retroactively": false,
+			},
+			{
+				"id": uuid.NewString(), "user_id": srcUser, "name": "Grenzquerung",
+				"is_system": false, "is_active": true, "priority": 67,
+				"conditions":          []any{map[string]any{"field": "border_crossing_count", "op": "gt", "value": 1}},
+				"conditions_logic":    "and",
+				"actions":             []any{map[string]any{"action": "add_tag", "params": map[string]any{"tag_id": oldMarathonID}}},
+				"branches":            nil,
+				"trigger_event":       "on_enrichment_complete",
+				"stop_on_match":       false,
+				"apply_retroactively": false,
+			},
+		},
+	})
+
+	src, err := dataimport.NewZipSource(zipPath)
+	if err != nil {
+		t.Fatalf("NewZipSource: %v", err)
+	}
+	defer src.Close()
+	runTagRestoreImport(t, pool, targetUserID, src, nil)
+
+	if err := db.WithUserTx(ctx, targetUserID, func(tx pgx.Tx) error {
+		var prio, timesApplied int
+		var active bool
+		var lastEval *time.Time
+		if err := tx.QueryRow(ctx, `
+			SELECT priority, is_active, times_applied, last_evaluated_at
+			FROM automation_rules WHERE id = $1
+		`, intervallID).Scan(&prio, &active, &timesApplied, &lastEval); err != nil {
+			return err
+		}
+		if prio != 40 || !active || timesApplied != 3 || lastEval != nil {
+			t.Fatalf("used-only-by-count Intervalltraining was modified: (prio=%d active=%v times_applied=%d last_eval=%v), want (40, true, 3, nil)",
+				prio, active, timesApplied, lastEval)
+		}
+
+		if err := tx.QueryRow(ctx, `
+			SELECT priority, is_active, times_applied, last_evaluated_at
+			FROM automation_rules WHERE id = $1
+		`, einkehrID).Scan(&prio, &active, &timesApplied, &lastEval); err != nil {
+			return err
+		}
+		if prio != 50 || !active || timesApplied != 0 || lastEval == nil || !lastEval.UTC().Equal(evalTime) {
+			t.Fatalf("used-only-by-last_evaluated_at Mit Einkehr was modified: (prio=%d active=%v times_applied=%d last_eval=%v), want (50, true, 0, %v)",
+				prio, active, timesApplied, lastEval, evalTime)
+		}
+
+		if err := tx.QueryRow(ctx, `SELECT priority, is_active FROM automation_rules WHERE id = $1`, grenzID).Scan(&prio, &active); err != nil {
+			return err
+		}
+		if prio != 67 || !active {
+			t.Fatalf("unused seeded Grenzquerung = (prio=%d active=%v), want replaced (67, true)", prio, active)
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("verify protected seeded rules: %v", err)
+	}
+}
+
 func TestImportCustomTagDisambiguationOrderIndependent(t *testing.T) {
 	pool := openTagRestoreTestPool(t)
 	ctx := context.Background()
@@ -1033,5 +1235,742 @@ func TestImportModifierTriggerJunctionsPreserveProvenanceAndCounts(t *testing.T)
 	}
 	if unusedCount != 0 {
 		t.Fatalf("UnusedStaleCount activity_count = %d, want 0 (must not trust stale backup count 77)", unusedCount)
+	}
+}
+
+func TestImportAuthoritativeLiveTagNameResolutionAndRecommendedRuleReplacement(t *testing.T) {
+	pool := openTagRestoreTestPool(t)
+	ctx := context.Background()
+	db := &database.DB{Pool: pool}
+	schemaMig := currentMigrationForTagRestore(t, pool)
+
+	targetUserID := createTagRestoreTestUser(t, pool)
+	if err := automation.EnsureSystemArtifacts(ctx, db, targetUserID); err != nil {
+		t.Fatalf("EnsureSystemArtifacts: %v", err)
+	}
+	db.SeedRecommendedRules(ctx, targetUserID)
+
+	// Record local recommended rule IDs and customize "Mit Einkehr" so it must NOT be overwritten.
+	var laufID, intervallID, einkehrID string
+	if err := db.WithUserTx(ctx, targetUserID, func(tx pgx.Tx) error {
+		if err := tx.QueryRow(ctx, `SELECT id::text FROM automation_rules WHERE user_id = $1 AND name = 'Laufdistanz'`, targetUserID).Scan(&laufID); err != nil {
+			return err
+		}
+		if err := tx.QueryRow(ctx, `SELECT id::text FROM automation_rules WHERE user_id = $1 AND name = 'Intervalltraining'`, targetUserID).Scan(&intervallID); err != nil {
+			return err
+		}
+		if err := tx.QueryRow(ctx, `SELECT id::text FROM automation_rules WHERE user_id = $1 AND name = 'Mit Einkehr'`, targetUserID).Scan(&einkehrID); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `UPDATE automation_rules SET priority = 55 WHERE id = $1 AND user_id = $2`, einkehrID, targetUserID); err != nil {
+			return err
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("prepare target recommended rules: %v", err)
+	}
+
+	srcUser := uuid.NewString()
+	oldTrailID := uuid.NewString()
+	oldMarathonID := uuid.NewString()
+	missingTagID := uuid.NewString()
+	oldActID := uuid.NewString()
+
+	zipPath := buildTagRestoreZip(t, tagRestoreZipOpts{
+		sourceUserID:    srcUser,
+		schemaMigration: schemaMig,
+		columns: map[string][]string{
+			"tags":             {"id", "user_id", "name", "color", "text_color", "category", "is_system", "system_code"},
+			"activities":       {"id", "user_id", "title", "sport_type", "started_at", "tags"},
+			"activity_tags":    {"activity_id", "tag_id", "assigned_by"},
+			"automation_rules": {"id", "user_id", "name", "is_system", "is_active", "priority", "conditions", "conditions_logic", "actions", "branches", "trigger_event", "stop_on_match", "apply_retroactively"},
+		},
+		tags: []map[string]any{
+			{"id": oldTrailID, "user_id": srcUser, "name": "TrailOld", "color": "#10B981", "text_color": "#FFFFFF", "category": "custom", "is_system": false, "system_code": nil},
+			{"id": oldMarathonID, "user_id": srcUser, "name": "Marathon", "color": "#D97706", "text_color": "#FFFFFF", "category": "custom", "is_system": false, "system_code": nil},
+		},
+		activities: []map[string]any{
+			{"id": oldActID, "user_id": srcUser, "title": "Renamed Tag Activity", "sport_type": "running", "started_at": "2026-06-05T08:00:00Z", "tags": []any{"TrailOld"}},
+		},
+		activityTags: []map[string]any{
+			{"activity_id": oldActID, "tag_id": oldTrailID, "assigned_by": "manual"},
+		},
+		automationRules: []map[string]any{
+			{
+				// Replaces unmodified seeded "Laufdistanz" with a flat rule referencing TrailOld (renamed mid-import!).
+				"id": uuid.NewString(), "user_id": srcUser, "name": "Laufdistanz",
+				"is_system": false, "is_active": true, "priority": 15,
+				"conditions":          []any{map[string]any{"field": "has_tag", "op": "eq", "value": "TrailOld"}},
+				"conditions_logic":    "and",
+				"actions":             []any{map[string]any{"action": "add_tag", "params": map[string]any{"tag_id": oldMarathonID}}},
+				"branches":            nil,
+				"trigger_event":       "on_enrichment_complete",
+				"stop_on_match":       false,
+				"apply_retroactively": false,
+			},
+			{
+				// Replaces unmodified seeded "Intervalltraining" with a rule referencing a missing tag -> downgraded inactive.
+				"id": uuid.NewString(), "user_id": srcUser, "name": "Intervalltraining",
+				"is_system": false, "is_active": true, "priority": 45,
+				"conditions":          []any{map[string]any{"field": "has_structured_intervals", "op": "eq", "value": true}},
+				"conditions_logic":    "and",
+				"actions":             []any{map[string]any{"action": "add_tag", "params": map[string]any{"tag_id": missingTagID}}},
+				"branches":            nil,
+				"trigger_event":       "on_enrichment_complete",
+				"stop_on_match":       false,
+				"apply_retroactively": false,
+			},
+			{
+				// Must NOT overwrite user-modified "Mit Einkehr".
+				"id": uuid.NewString(), "user_id": srcUser, "name": "Mit Einkehr",
+				"is_system": false, "is_active": false, "priority": 99,
+				"conditions":          []any{map[string]any{"field": "has_gastronomy_stop", "op": "eq", "value": true}},
+				"conditions_logic":    "and",
+				"actions":             []any{map[string]any{"action": "add_tag", "params": map[string]any{"tag_id": oldMarathonID}}},
+				"branches":            nil,
+				"trigger_event":       "on_enrichment_complete",
+				"stop_on_match":       false,
+				"apply_retroactively": false,
+			},
+		},
+	})
+
+	src, err := dataimport.NewZipSource(zipPath)
+	if err != nil {
+		t.Fatalf("NewZipSource: %v", err)
+	}
+	defer src.Close()
+
+	// Simulate a tag rename occurring AFTER Phase 2 commits and BEFORE Phase 5 / Phase 9 run.
+	renamed := false
+	res := runTagRestoreImport(t, pool, targetUserID, src, func(ev dataimport.ProgressEvent) {
+		if !renamed && ev.Phase == 5 {
+			renamed = true
+			if _, err := pool.Exec(ctx,
+				`UPDATE tags SET name = 'TrailLiveRenamed' WHERE user_id = $1 AND name = 'TrailOld'`,
+				targetUserID,
+			); err != nil {
+				t.Fatalf("mid-import rename TrailOld: %v", err)
+			}
+		}
+	})
+	if !renamed {
+		t.Fatalf("expected Phase 5 progress callback to run mid-import rename")
+	}
+
+	inactiveWarnings := 0
+	for _, w := range res.Warnings {
+		if strings.Contains(w, "restored inactive") {
+			inactiveWarnings++
+		}
+	}
+	if inactiveWarnings != 1 {
+		t.Fatalf("inactive rule warnings = %d, want 1 (warnings=%v)", inactiveWarnings, res.Warnings)
+	}
+
+	// Phase 5 resolved current live DB tag name via mapped tag_id.
+	var actTags []string
+	if err := pool.QueryRow(ctx, `SELECT tags FROM activities WHERE user_id = $1 AND title = 'Renamed Tag Activity'`, targetUserID).Scan(&actTags); err != nil {
+		t.Fatalf("query activity: %v", err)
+	}
+	if !slices.Equal(actTags, []string{"TrailLiveRenamed"}) {
+		t.Fatalf("activities.tags = %v, want [TrailLiveRenamed]", actTags)
+	}
+
+	// Phase 9 resolved live DB tag name for rule condition, replaced unmodified recommended rules,
+	// preserved modified "Mit Einkehr", and refreshed has_automation transactionally.
+	if err := db.WithUserTx(ctx, targetUserID, func(tx pgx.Tx) error {
+		var prio int
+		var active bool
+		var conds, branches []byte
+		if err := tx.QueryRow(ctx, `SELECT priority, is_active, conditions, branches FROM automation_rules WHERE id = $1`, laufID).Scan(&prio, &active, &conds, &branches); err != nil {
+			return err
+		}
+		if prio != 15 || !active || len(branches) != 0 || !strings.Contains(string(conds), `"TrailLiveRenamed"`) {
+			t.Fatalf("Laufdistanz = (prio=%d active=%v branches=%s conds=%s)", prio, active, branches, conds)
+		}
+
+		var intPrio int
+		var intActive bool
+		if err := tx.QueryRow(ctx, `SELECT priority, is_active FROM automation_rules WHERE id = $1`, intervallID).Scan(&intPrio, &intActive); err != nil {
+			return err
+		}
+		if intPrio != 45 || intActive {
+			t.Fatalf("Intervalltraining = (prio=%d active=%v), want (45, false)", intPrio, intActive)
+		}
+
+		var einPrio int
+		var einActive bool
+		if err := tx.QueryRow(ctx, `SELECT priority, is_active FROM automation_rules WHERE id = $1`, einkehrID).Scan(&einPrio, &einActive); err != nil {
+			return err
+		}
+		if einPrio != 55 || !einActive {
+			t.Fatalf("Mit Einkehr = (prio=%d active=%v), want (55, true)", einPrio, einActive)
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("verify rules: %v", err)
+	}
+
+	for tagName, wantAuto := range map[string]bool{
+		"Marathon":          true,
+		"Intervalltraining": false,
+		"Ultramarathon":     false,
+		"Mit Einkehr":       true,
+	} {
+		var got bool
+		if err := pool.QueryRow(ctx, `SELECT has_automation FROM tags WHERE user_id = $1 AND name = $2`, targetUserID, tagName).Scan(&got); err != nil {
+			t.Fatalf("query has_automation(%q): %v", tagName, err)
+		}
+		if got != wantAuto {
+			t.Fatalf("tag %q has_automation = %v, want %v", tagName, got, wantAuto)
+		}
+	}
+}
+
+func TestGDPRExportToFreshAccountRestoreRoundtripSingleAndMultipart(t *testing.T) {
+	pool := openTagRestoreTestPool(t)
+	ctx := context.Background()
+	db := &database.DB{Pool: pool}
+
+	modes := []struct {
+		name               string
+		multipartThreshold int64
+		wantFormat         gdprartifacts.ArtifactFormat
+	}{
+		{name: "single_zip", multipartThreshold: 1 << 30, wantFormat: gdprartifacts.ArtifactFormatSingleZIP},
+		{name: "multipart", multipartThreshold: 1, wantFormat: gdprartifacts.ArtifactFormatMultipart},
+	}
+
+	for _, mode := range modes {
+		t.Run(mode.name, func(t *testing.T) {
+			// ── 1. Seed source user with rich tag/rule/activity/preferences state ──
+			srcUserID := createTagRestoreTestUser(t, pool)
+			if err := automation.EnsureSystemArtifacts(ctx, db, srcUserID); err != nil {
+				t.Fatalf("source EnsureSystemArtifacts: %v", err)
+			}
+			db.SeedRecommendedRules(ctx, srcUserID)
+
+			// Seed FORCE-RLS chat_user_preferences (must restore under restricted role)
+			// and chat_write_trust (must remain deliberately excluded on restore).
+			if err := db.WithUserTx(ctx, srcUserID, func(tx pgx.Tx) error {
+				if _, err := tx.Exec(ctx, `
+					INSERT INTO chat_user_preferences (
+						user_id, chat_expose_document_extracted_data,
+						chat_write_tools_enabled, chat_allowed_write_tools
+					)
+					VALUES ($1, true, true, '["update_activity_title","create_automation_rule"]'::jsonb)
+				`, srcUserID); err != nil {
+					return err
+				}
+				_, err := tx.Exec(ctx, `
+					INSERT INTO chat_write_trust (user_id, identity_hash, model_label, level)
+					VALUES ($1, $2, 'test-model', 'auto_single')
+				`, srcUserID, strings.Repeat("a", 64))
+				return err
+			}); err != nil {
+				t.Fatalf("seed source chat preferences and write trust: %v", err)
+			}
+
+			var srcFrostID, srcLiftSysID, srcCommuteID, srcIndoorID, srcMarathonID string
+			if err := pool.QueryRow(ctx, `SELECT id::text FROM tags WHERE user_id = $1 AND system_code = 'frost'`, srcUserID).Scan(&srcFrostID); err != nil {
+				t.Fatalf("query src frost: %v", err)
+			}
+			if err := pool.QueryRow(ctx, `SELECT id::text FROM tags WHERE user_id = $1 AND system_code = 'lift'`, srcUserID).Scan(&srcLiftSysID); err != nil {
+				t.Fatalf("query src lift: %v", err)
+			}
+			if err := pool.QueryRow(ctx, `SELECT id::text FROM tags WHERE user_id = $1 AND system_code = 'is_commute'`, srcUserID).Scan(&srcCommuteID); err != nil {
+				t.Fatalf("query src commute: %v", err)
+			}
+			if err := pool.QueryRow(ctx, `SELECT id::text FROM tags WHERE user_id = $1 AND system_code = 'is_indoor'`, srcUserID).Scan(&srcIndoorID); err != nil {
+				t.Fatalf("query src indoor: %v", err)
+			}
+			if err := pool.QueryRow(ctx, `SELECT id::text FROM tags WHERE user_id = $1 AND name = 'Marathon' AND is_system = false`, srcUserID).Scan(&srcMarathonID); err != nil {
+				t.Fatalf("query src Marathon: %v", err)
+			}
+
+			// Customize system tag "Frost" presentation (color, text_color, description)
+			// and simulate a disambiguated system tag "Lift (System)" coexisting with a
+			// custom tag literally named "Lift" plus a genuine custom tag "Lift (Import)".
+			if _, err := pool.Exec(ctx, `
+				UPDATE tags
+				SET color = '#0284C7', text_color = '#F0F9FF', description = 'Customized frost description'
+				WHERE id = $1 AND user_id = $2
+			`, srcFrostID, srcUserID); err != nil {
+				t.Fatalf("customize src frost: %v", err)
+			}
+			if _, err := pool.Exec(ctx, `
+				UPDATE tags
+				SET name = 'Lift (System)', color = '#4F46E5', description = 'Customized lift description'
+				WHERE id = $1 AND user_id = $2
+			`, srcLiftSysID, srcUserID); err != nil {
+				t.Fatalf("rename src lift system tag: %v", err)
+			}
+
+			// Create custom tags: ordinary custom, case-variant custom ("frost"),
+			// colliding custom ("Lift"), and suffix-bearing custom ("Lift (Import)").
+			var srcMountainID, srcLowerFrostID, srcCustomLiftID, srcLiftImportID string
+			if err := pool.QueryRow(ctx, `
+				INSERT INTO tags (user_id, name, color, text_color, category, is_system)
+				VALUES ($1, 'Mountain', '#10B981', '#FFFFFF', 'custom', false)
+				RETURNING id::text
+			`, srcUserID).Scan(&srcMountainID); err != nil {
+				t.Fatalf("insert Mountain tag: %v", err)
+			}
+			if err := pool.QueryRow(ctx, `
+				INSERT INTO tags (user_id, name, color, text_color, category, is_system)
+				VALUES ($1, 'frost', '#64748B', '#FFFFFF', 'custom', false)
+				RETURNING id::text
+			`, srcUserID).Scan(&srcLowerFrostID); err != nil {
+				t.Fatalf("insert case-variant frost tag: %v", err)
+			}
+			if err := pool.QueryRow(ctx, `
+				INSERT INTO tags (user_id, name, color, text_color, category, is_system)
+				VALUES ($1, 'Lift', '#EF4444', '#FFFFFF', 'custom', false)
+				RETURNING id::text
+			`, srcUserID).Scan(&srcCustomLiftID); err != nil {
+				t.Fatalf("insert custom Lift tag: %v", err)
+			}
+			if err := pool.QueryRow(ctx, `
+				INSERT INTO tags (user_id, name, color, text_color, category, is_system)
+				VALUES ($1, 'Lift (Import)', '#EC4899', '#FFFFFF', 'custom', false)
+				RETURNING id::text
+			`, srcUserID).Scan(&srcLiftImportID); err != nil {
+				t.Fatalf("insert Lift (Import) tag: %v", err)
+			}
+
+			// Create modifier-flagged activities + explicit activity_tags provenance.
+			var act1ID, act2ID string
+			if err := pool.QueryRow(ctx, `
+				INSERT INTO activities (user_id, title, sport_type, started_at, ended_at, visibility, is_electric, is_commute, tags)
+				VALUES ($1, 'Alpine E-Bike Commute', 'cycling', '2026-06-10T07:00:00Z', '2026-06-10T08:00:00Z', 'private', true, true, ARRAY['E-Bike','Pendeln','Frost','Mountain','Lift (System)'])
+				RETURNING id::text
+			`, srcUserID).Scan(&act1ID); err != nil {
+				t.Fatalf("insert act1: %v", err)
+			}
+			if err := pool.QueryRow(ctx, `
+				INSERT INTO activities (user_id, title, sport_type, started_at, ended_at, visibility, is_indoor, is_virtual, tags)
+				VALUES ($1, 'Indoor Virtual Track', 'running', '2026-06-11T07:00:00Z', '2026-06-11T08:00:00Z', 'private', true, true, ARRAY['Indoor','virtuell','frost','Lift','Lift (Import)'])
+				RETURNING id::text
+			`, srcUserID).Scan(&act2ID); err != nil {
+				t.Fatalf("insert act2: %v", err)
+			}
+
+			// Upsert provenance on modifier junctions and insert non-modifier junctions.
+			for _, j := range []struct {
+				actID, tagID, assignedBy string
+			}{
+				{act1ID, srcCommuteID, "rule"},
+				{act1ID, srcFrostID, "rule"},
+				{act1ID, srcLiftSysID, "rule"},
+				{act1ID, srcMountainID, "manual"},
+				{act2ID, srcIndoorID, "manual"},
+				{act2ID, srcLowerFrostID, "manual"},
+				{act2ID, srcCustomLiftID, "manual"},
+				{act2ID, srcLiftImportID, "manual"},
+			} {
+				if _, err := pool.Exec(ctx, `
+					INSERT INTO activity_tags (activity_id, tag_id, assigned_by)
+					VALUES ($1, $2, $3)
+					ON CONFLICT (activity_id, tag_id) DO UPDATE SET assigned_by = EXCLUDED.assigned_by
+				`, j.actID, j.tagID, j.assignedBy); err != nil {
+					t.Fatalf("upsert src activity_tags (%s, %s): %v", j.actID, j.tagID, err)
+				}
+			}
+
+			// Customize source user's "Laufdistanz" recommended rule (flat rule) and add a custom rule.
+			if err := db.WithUserTx(ctx, srcUserID, func(tx pgx.Tx) error {
+				if err := database.LockUserTagAutomationLifecycleTx(ctx, tx, srcUserID); err != nil {
+					return err
+				}
+				if _, err := tx.Exec(ctx, `
+					UPDATE automation_rules
+					SET priority = 15,
+					    conditions = '[{"field":"has_tag","op":"eq","value":"Mountain"}]'::jsonb,
+					    actions = jsonb_build_array(jsonb_build_object('action','add_tag','params',jsonb_build_object('tag_id',$2::text))),
+					    branches = NULL,
+					    trigger_event = 'on_enrichment_complete'
+					WHERE user_id = $1 AND name = 'Laufdistanz' AND is_system = false
+				`, srcUserID, srcMarathonID); err != nil {
+					return err
+				}
+				// Also customize Intervalltraining and Mit Einkehr in the source backup so
+				// the roundtrip verifies target-side protection for rules marked used ONLY
+				// by times_applied > 0 or ONLY by last_evaluated_at IS NOT NULL.
+				if _, err := tx.Exec(ctx, `
+					UPDATE automation_rules
+					SET priority = 81
+					WHERE user_id = $1 AND name = 'Intervalltraining' AND is_system = false
+				`, srcUserID); err != nil {
+					return err
+				}
+				if _, err := tx.Exec(ctx, `
+					UPDATE automation_rules
+					SET priority = 82
+					WHERE user_id = $1 AND name = 'Mit Einkehr' AND is_system = false
+				`, srcUserID); err != nil {
+					return err
+				}
+				if _, err := tx.Exec(ctx, `
+					INSERT INTO automation_rules (user_id, name, is_system, is_active, priority, conditions, conditions_logic, actions, trigger_event, stop_on_match, apply_retroactively)
+					VALUES ($1, 'Lower Frost To Mountain', false, true, 25,
+						'[{"field":"has_tag","op":"eq","value":"frost"}]'::jsonb,
+						'and',
+						jsonb_build_array(jsonb_build_object('action','add_tag','params',jsonb_build_object('tag_id',$2::text))),
+						'on_enrichment_complete', false, false)
+				`, srcUserID, srcMountainID); err != nil {
+					return err
+				}
+				return database.RefreshTagAutomationTx(ctx, tx, srcUserID)
+			}); err != nil {
+				t.Fatalf("configure src rules: %v", err)
+			}
+
+			// ── 2. Run REAL GDPR export via auth.Handler.DataExport ──────────
+			exportCtx, cancelExport := context.WithCancel(ctx)
+			defer cancelExport()
+
+			store, err := gdprartifacts.NewLocalStore(filepath.Join(t.TempDir(), "exports"), filepath.Join(t.TempDir(), "imports"))
+			if err != nil {
+				t.Fatalf("NewLocalStore: %v", err)
+			}
+			srcFS := &tagRestoreTestShadowFS{
+				files: []tagRestoreExportFile{
+					{zipPath: fmt.Sprintf("%s/sample.gpx", srcUserID), data: []byte("<gpx version=\"1.1\"/>")},
+				},
+			}
+			cfg := &config.Config{
+				JWTSecret:                         strings.Repeat("ab", 32),
+				GDPRArtifactBackend:               "local",
+				GDPRExportMultipartThresholdBytes: mode.multipartThreshold,
+				GDPRExportPartTargetBytes:         1 << 20,
+				GDPRMultipartMaxParts:             16,
+			}
+			h := auth.NewHandler(db, cfg, settings.NewStoreForTest(map[string]string{}), &auth.Mailer{}, middleware.NewRateLimiter(exportCtx), exportCtx)
+			h.ShadowFS = srcFS
+			h.ArtifactStore = store
+
+			req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/data-export", nil).
+				WithContext(context.WithValue(ctx, middleware.UserIDKey, srcUserID))
+			rec := httptest.NewRecorder()
+			h.DataExport(rec, req)
+			if rec.Code != http.StatusAccepted {
+				t.Fatalf("DataExport status = %d body=%s", rec.Code, rec.Body.String())
+			}
+			var startResp struct {
+				JobID string `json:"job_id"`
+			}
+			if err := json.Unmarshal(rec.Body.Bytes(), &startResp); err != nil || startResp.JobID == "" {
+				t.Fatalf("decode DataExport response %q: %v", rec.Body.String(), err)
+			}
+			// Clean up only the export job created by this test (never touch unrelated jobs).
+			t.Cleanup(func() {
+				_, _ = pool.Exec(context.Background(), `DELETE FROM background_jobs WHERE id = $1 AND user_id = $2`, startResp.JobID, srcUserID)
+			})
+
+			// Wait for the background export job to reach a terminal state.
+			var jobStatus string
+			var jobErr *string
+			var rawMeta []byte
+			deadline := time.Now().Add(15 * time.Second)
+			for time.Now().Before(deadline) {
+				if err := pool.QueryRow(ctx,
+					`SELECT status, error, COALESCE(metadata, '{}'::jsonb) FROM background_jobs WHERE id = $1`,
+					startResp.JobID,
+				).Scan(&jobStatus, &jobErr, &rawMeta); err != nil {
+					t.Fatalf("poll export job: %v", err)
+				}
+				if jobStatus == "completed" || jobStatus == "failed" {
+					break
+				}
+				time.Sleep(25 * time.Millisecond)
+			}
+			if jobStatus != "completed" {
+				errMsg := ""
+				if jobErr != nil {
+					errMsg = *jobErr
+				}
+				t.Fatalf("export job status = %q (error=%q, metadata=%s), want completed", jobStatus, errMsg, rawMeta)
+			}
+
+			meta, err := gdprartifacts.DecodeJobMetadata(rawMeta)
+			if err != nil || meta.Artifact == nil {
+				t.Fatalf("DecodeJobMetadata(%s): err=%v artifact=%+v", rawMeta, err, meta.Artifact)
+			}
+			if meta.Artifact.Format != mode.wantFormat {
+				t.Fatalf("artifact format = %q, want %q", meta.Artifact.Format, mode.wantFormat)
+			}
+
+			var importSource dataimport.Source
+			if mode.wantFormat == gdprartifacts.ArtifactFormatSingleZIP {
+				if len(meta.Artifact.Objects) != 1 {
+					t.Fatalf("single_zip artifact objects = %d, want 1", len(meta.Artifact.Objects))
+				}
+				importSource, err = dataimport.NewArtifactZipSource(ctx, store, meta.Artifact.Objects[0])
+			} else {
+				importSource, err = dataimport.NewArtifactMultiPartSource(ctx, store, *meta.Artifact)
+			}
+			if err != nil {
+				t.Fatalf("open exported artifact source (%s): %v", mode.name, err)
+			}
+			defer importSource.Close()
+
+			// ── 3. Restore into a fresh target user account via restricted role ──
+			targetUserID := createTagRestoreTestUser(t, pool)
+			if err := automation.EnsureSystemArtifacts(ctx, db, targetUserID); err != nil {
+				t.Fatalf("target EnsureSystemArtifacts: %v", err)
+			}
+			db.SeedRecommendedRules(ctx, targetUserID)
+
+			// Modify target's "Grenzquerung" (priority), mark "Intervalltraining" used
+			// ONLY via times_applied > 0, and mark "Mit Einkehr" used ONLY via
+			// last_evaluated_at IS NOT NULL (both otherwise unmodified defaults).
+			targetEvalAt := time.Date(2026, 6, 9, 14, 30, 0, 0, time.UTC)
+			if err := db.WithUserTx(ctx, targetUserID, func(tx pgx.Tx) error {
+				if _, err := tx.Exec(ctx,
+					`UPDATE automation_rules SET priority = 66 WHERE user_id = $1 AND name = 'Grenzquerung' AND is_system = false`,
+					targetUserID,
+				); err != nil {
+					return err
+				}
+				if _, err := tx.Exec(ctx,
+					`UPDATE automation_rules SET times_applied = 2, last_evaluated_at = NULL WHERE user_id = $1 AND name = 'Intervalltraining' AND is_system = false`,
+					targetUserID,
+				); err != nil {
+					return err
+				}
+				_, err := tx.Exec(ctx,
+					`UPDATE automation_rules SET times_applied = 0, last_evaluated_at = $2 WHERE user_id = $1 AND name = 'Mit Einkehr' AND is_system = false`,
+					targetUserID, targetEvalAt,
+				)
+				return err
+			}); err != nil {
+				t.Fatalf("customize target recommended rules: %v", err)
+			}
+
+			restrictedPool := openRestrictedTagRestorePool(t, pool)
+			restrictedDB := &database.DB{Pool: restrictedPool}
+			runTagRestoreImport(t, restrictedPool, targetUserID, importSource, nil)
+
+			// Verify FORCE-RLS chat_user_preferences restored cleanly under the
+			// restricted NOSUPERUSER NOBYPASSRLS role while chat_write_trust stayed excluded.
+			if err := restrictedDB.WithUserTx(ctx, targetUserID, func(tx pgx.Tx) error {
+				var exposeDocs, writeTools bool
+				var allowedTools []byte
+				if err := tx.QueryRow(ctx, `
+					SELECT chat_expose_document_extracted_data, chat_write_tools_enabled, chat_allowed_write_tools
+					FROM chat_user_preferences WHERE user_id = $1
+				`, targetUserID).Scan(&exposeDocs, &writeTools, &allowedTools); err != nil {
+					return fmt.Errorf("select restored chat_user_preferences: %w", err)
+				}
+				if !exposeDocs || !writeTools {
+					t.Fatalf("restored chat_user_preferences booleans = (expose=%v write=%v), want (true, true)", exposeDocs, writeTools)
+				}
+				var gotTools []string
+				if err := json.Unmarshal(allowedTools, &gotTools); err != nil {
+					t.Fatalf("unmarshal chat_allowed_write_tools %s: %v", allowedTools, err)
+				}
+				if !slices.Equal(gotTools, []string{"update_activity_title", "create_automation_rule"}) {
+					t.Fatalf("restored chat_allowed_write_tools = %v, want [update_activity_title create_automation_rule]", gotTools)
+				}
+				var trustCount int
+				if err := tx.QueryRow(ctx, `SELECT COUNT(*) FROM chat_write_trust WHERE user_id = $1`, targetUserID).Scan(&trustCount); err != nil {
+					return fmt.Errorf("count chat_write_trust: %w", err)
+				}
+				if trustCount != 0 {
+					t.Fatalf("chat_write_trust count = %d, want 0 (must remain excluded on import)", trustCount)
+				}
+				return nil
+			}); err != nil {
+				t.Fatalf("verify restricted-role chat preferences/trust: %v", err)
+			}
+
+			// ── 4. Assert every restored tag, junction, count, automation, and rule ──
+			var tgtFrostID, tgtFrostColor, tgtFrostText, tgtFrostDesc string
+			var tgtFrostCount int
+			var tgtFrostAuto bool
+			if err := pool.QueryRow(ctx, `
+				SELECT id::text, color, text_color, COALESCE(description, ''), activity_count, has_automation
+				FROM tags WHERE user_id = $1 AND system_code = 'frost'
+			`, targetUserID).Scan(&tgtFrostID, &tgtFrostColor, &tgtFrostText, &tgtFrostDesc, &tgtFrostCount, &tgtFrostAuto); err != nil {
+				t.Fatalf("query target frost tag: %v", err)
+			}
+			if tgtFrostColor != "#0284C7" || tgtFrostText != "#F0F9FF" || tgtFrostDesc != "Customized frost description" || tgtFrostCount != 1 || !tgtFrostAuto {
+				t.Fatalf("target frost = (%q, %q, %q, count=%d, auto=%v)", tgtFrostColor, tgtFrostText, tgtFrostDesc, tgtFrostCount, tgtFrostAuto)
+			}
+
+			// Verify case-variant custom "frost", "Mountain", disambiguated custom "Lift (Import 2)",
+			// genuine custom "Lift (Import)", and local system "Lift" (preserving local name while adopting presentation).
+			var tgtLiftSysName, tgtLiftSysColor, tgtLiftSysDesc string
+			if err := pool.QueryRow(ctx, `
+				SELECT name, color, COALESCE(description, '')
+				FROM tags WHERE user_id = $1 AND system_code = 'lift'
+			`, targetUserID).Scan(&tgtLiftSysName, &tgtLiftSysColor, &tgtLiftSysDesc); err != nil {
+				t.Fatalf("query target lift system tag: %v", err)
+			}
+			if tgtLiftSysName != "Lift" || tgtLiftSysColor != "#4F46E5" || tgtLiftSysDesc != "Customized lift description" {
+				t.Fatalf("target lift system tag = (%q, %q, %q), want (Lift, #4F46E5, Customized lift description)", tgtLiftSysName, tgtLiftSysColor, tgtLiftSysDesc)
+			}
+
+			var tgtMountainID, tgtLowerFrostID, tgtMarathonID string
+			for _, check := range []struct {
+				name      string
+				isSystem  bool
+				wantCount int
+				wantAuto  bool
+				captureID *string
+			}{
+				{"frost", false, 1, false, &tgtLowerFrostID},
+				{"Mountain", false, 1, true, &tgtMountainID},
+				{"Lift", true, 1, true, nil},
+				{"Lift (Import)", false, 1, false, nil},
+				{"Lift (Import 2)", false, 1, false, nil},
+				{"Marathon", false, 0, true, &tgtMarathonID},
+				{"Ultramarathon", false, 0, false, nil},
+				{"E-Bike", true, 1, true, nil},
+				{"Pendeln", true, 1, false, nil},
+				{"Indoor", true, 1, true, nil},
+				{"virtuell", true, 1, true, nil},
+			} {
+				var id string
+				var cnt int
+				var auto bool
+				if err := pool.QueryRow(ctx, `
+					SELECT id::text, activity_count, has_automation
+					FROM tags WHERE user_id = $1 AND name = $2 AND is_system = $3
+				`, targetUserID, check.name, check.isSystem).Scan(&id, &cnt, &auto); err != nil {
+					t.Fatalf("query target tag %q (is_system=%v): %v", check.name, check.isSystem, err)
+				}
+				if cnt != check.wantCount || auto != check.wantAuto {
+					t.Fatalf("target tag %q = (count=%d, auto=%v), want (count=%d, auto=%v)",
+						check.name, cnt, auto, check.wantCount, check.wantAuto)
+				}
+				if check.captureID != nil {
+					*check.captureID = id
+				}
+			}
+			if tgtLowerFrostID == tgtFrostID {
+				t.Fatalf("case-variant custom frost collapsed into system Frost (%s)", tgtFrostID)
+			}
+
+			// Verify modifier flags, activity tag arrays, and preserved junction provenance.
+			var tgtAct1Tags, tgtAct2Tags []string
+			var isElectric, isCommute, isIndoor, isVirtual bool
+			if err := pool.QueryRow(ctx, `
+				SELECT is_electric, is_commute, tags FROM activities WHERE user_id = $1 AND title = 'Alpine E-Bike Commute'
+			`, targetUserID).Scan(&isElectric, &isCommute, &tgtAct1Tags); err != nil {
+				t.Fatalf("query target act1: %v", err)
+			}
+			if !isElectric || !isCommute || !slices.Contains(tgtAct1Tags, "Frost") || !slices.Contains(tgtAct1Tags, "Mountain") || !slices.Contains(tgtAct1Tags, "Lift") || slices.Contains(tgtAct1Tags, "Lift (System)") {
+				t.Fatalf("target act1 = (electric=%v commute=%v tags=%v)", isElectric, isCommute, tgtAct1Tags)
+			}
+			if err := pool.QueryRow(ctx, `
+				SELECT is_indoor, is_virtual, tags FROM activities WHERE user_id = $1 AND title = 'Indoor Virtual Track'
+			`, targetUserID).Scan(&isIndoor, &isVirtual, &tgtAct2Tags); err != nil {
+				t.Fatalf("query target act2: %v", err)
+			}
+			if !isIndoor || !isVirtual || !slices.Contains(tgtAct2Tags, "frost") || !slices.Contains(tgtAct2Tags, "Lift (Import)") || !slices.Contains(tgtAct2Tags, "Lift (Import 2)") || slices.Contains(tgtAct2Tags, "Lift") {
+				t.Fatalf("target act2 = (indoor=%v virtual=%v tags=%v)", isIndoor, isVirtual, tgtAct2Tags)
+			}
+
+			var commuteAssignedBy, indoorAssignedBy string
+			if err := pool.QueryRow(ctx, `
+				SELECT atg.assigned_by
+				FROM activity_tags atg
+				JOIN activities a ON a.id = atg.activity_id
+				JOIN tags t ON t.id = atg.tag_id
+				WHERE a.user_id = $1 AND a.title = 'Alpine E-Bike Commute' AND t.system_code = 'is_commute'
+			`, targetUserID).Scan(&commuteAssignedBy); err != nil {
+				t.Fatalf("query target commute junction: %v", err)
+			}
+			if commuteAssignedBy != "rule" {
+				t.Fatalf("target commute assigned_by = %q, want \"rule\"", commuteAssignedBy)
+			}
+			if err := pool.QueryRow(ctx, `
+				SELECT atg.assigned_by
+				FROM activity_tags atg
+				JOIN activities a ON a.id = atg.activity_id
+				JOIN tags t ON t.id = atg.tag_id
+				WHERE a.user_id = $1 AND a.title = 'Indoor Virtual Track' AND t.system_code = 'is_indoor'
+			`, targetUserID).Scan(&indoorAssignedBy); err != nil {
+				t.Fatalf("query target indoor junction: %v", err)
+			}
+			if indoorAssignedBy != "manual" {
+				t.Fatalf("target indoor assigned_by = %q, want \"manual\"", indoorAssignedBy)
+			}
+
+			// Verify restored rules under user RLS context.
+			if err := db.WithUserTx(ctx, targetUserID, func(tx pgx.Tx) error {
+				var laufPrio int
+				var laufActive bool
+				var laufConds, laufActions, laufBranches []byte
+				if err := tx.QueryRow(ctx, `
+					SELECT priority, is_active, conditions, actions, branches
+					FROM automation_rules WHERE user_id = $1 AND name = 'Laufdistanz' AND is_system = false
+				`, targetUserID).Scan(&laufPrio, &laufActive, &laufConds, &laufActions, &laufBranches); err != nil {
+					return err
+				}
+				if laufPrio != 15 || !laufActive || len(laufBranches) != 0 ||
+					!strings.Contains(string(laufConds), `"Mountain"`) ||
+					!strings.Contains(strings.ToLower(string(laufActions)), strings.ToLower(tgtMarathonID)) {
+					t.Fatalf("target Laufdistanz = (prio=%d active=%v branches=%s conds=%s actions=%s)",
+						laufPrio, laufActive, laufBranches, laufConds, laufActions)
+				}
+
+				var grenzPrio int
+				if err := tx.QueryRow(ctx, `
+					SELECT priority FROM automation_rules WHERE user_id = $1 AND name = 'Grenzquerung' AND is_system = false
+				`, targetUserID).Scan(&grenzPrio); err != nil {
+					return err
+				}
+				if grenzPrio != 66 {
+					t.Fatalf("target modified Grenzquerung priority = %d, want 66", grenzPrio)
+				}
+
+				var intervallPrio, intervallCount int
+				var intervallEvalAt *time.Time
+				if err := tx.QueryRow(ctx, `
+					SELECT priority, times_applied, last_evaluated_at
+					FROM automation_rules WHERE user_id = $1 AND name = 'Intervalltraining' AND is_system = false
+				`, targetUserID).Scan(&intervallPrio, &intervallCount, &intervallEvalAt); err != nil {
+					return err
+				}
+				if intervallPrio != 40 || intervallCount != 2 || intervallEvalAt != nil {
+					t.Fatalf("target used-count Intervalltraining = (prio=%d times_applied=%d last_eval=%v), want (40, 2, nil)",
+						intervallPrio, intervallCount, intervallEvalAt)
+				}
+
+				var einkehrPrio, einkehrCount int
+				var einkehrEvalAt *time.Time
+				if err := tx.QueryRow(ctx, `
+					SELECT priority, times_applied, last_evaluated_at
+					FROM automation_rules WHERE user_id = $1 AND name = 'Mit Einkehr' AND is_system = false
+				`, targetUserID).Scan(&einkehrPrio, &einkehrCount, &einkehrEvalAt); err != nil {
+					return err
+				}
+				if einkehrPrio != 50 || einkehrCount != 0 || einkehrEvalAt == nil || !einkehrEvalAt.UTC().Equal(targetEvalAt) {
+					t.Fatalf("target used-eval Mit Einkehr = (prio=%d times_applied=%d last_eval=%v), want (50, 0, %v)",
+						einkehrPrio, einkehrCount, einkehrEvalAt, targetEvalAt)
+				}
+
+				var customActive bool
+				var customConds, customActions []byte
+				if err := tx.QueryRow(ctx, `
+					SELECT is_active, conditions, actions
+					FROM automation_rules WHERE user_id = $1 AND name = 'Lower Frost To Mountain' AND is_system = false
+				`, targetUserID).Scan(&customActive, &customConds, &customActions); err != nil {
+					return err
+				}
+				if !customActive ||
+					!strings.Contains(string(customConds), `"frost"`) ||
+					!strings.Contains(strings.ToLower(string(customActions)), strings.ToLower(tgtMountainID)) {
+					t.Fatalf("target Lower Frost To Mountain = (active=%v conds=%s actions=%s), want cond \"frost\" and tag %s",
+						customActive, customConds, customActions, tgtMountainID)
+				}
+				return nil
+			}); err != nil {
+				t.Fatalf("verify target rules: %v", err)
+			}
+		})
 	}
 }

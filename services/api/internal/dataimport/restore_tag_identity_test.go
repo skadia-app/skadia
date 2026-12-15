@@ -207,6 +207,18 @@ func TestRewriteRuleTagConditionNamesExactCaseFirst(t *testing.T) {
 	}
 }
 
+func TestJSONSemanticEqual(t *testing.T) {
+	a := json.RawMessage(`[{"op": "eq", "field": "sport_type", "value": "running"}]`)
+	b := json.RawMessage(`[{"field":"sport_type","op":"eq","value":"running"}]`)
+	c := json.RawMessage(`[{"field":"sport_type","op":"eq","value":"cycling"}]`)
+	if !jsonSemanticEqual(a, b) {
+		t.Fatalf("expected semantically identical JSON to compare equal")
+	}
+	if jsonSemanticEqual(a, c) {
+		t.Fatalf("expected different JSON to compare unequal")
+	}
+}
+
 func TestRewriteActivityTagsOmitsVanishedMappedIDsAndPreservesUnmapped(t *testing.T) {
 	keptID := uuid.NewString()
 	vanishedID := uuid.NewString()

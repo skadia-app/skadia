@@ -1,6 +1,7 @@
 package dataimport
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -1601,16 +1602,99 @@ func (e *Engine) insertAutomationRule(
 			}
 			return res, err
 		}
+		if oldID != "" {
+			idMap.Set(oldID, existingID)
+		}
+		if err := updateExistingSystemAutomationRule(ctx, tx, existingID, userID, row, insertCols); err != nil {
+			return failed, err
+		}
+		return skipped, nil
+	}
+
+	// Non-system rule matched an existing local rule by name. If the local rule
+	// is still an unmodified, unused SeedRecommendedRules default, replace it
+	// completely from the backup; otherwise keep the user's local rule untouched.
+	unmodifiedSeed, err := isUnmodifiedSeededRecommendedRule(ctx, tx, userID, existingID)
+	if err != nil {
+		return failed, err
+	}
+	if !unmodifiedSeed {
+		if oldID != "" {
+			idMap.Set(oldID, existingID)
+		}
+		return skipped, nil
+	}
+	replacement, disposition, err := prepareRecommendedRuleReplacement(ctx, tx, userID, existingID, row, idMap, restoredTags)
+	if err != nil {
+		return failed, err
+	}
+	if err := replaceRecommendedAutomationRule(ctx, tx, existingID, userID, replacement); err != nil {
+		return failed, err
 	}
 	if oldID != "" {
 		idMap.Set(oldID, existingID)
 	}
-	if isSystem {
-		if err := updateExistingSystemAutomationRule(ctx, tx, existingID, userID, row, insertCols); err != nil {
-			return failed, err
-		}
+	return disposition, nil
+}
+
+func replaceRecommendedAutomationRule(ctx context.Context, tx pgx.Tx, existingID, userID string, r *model.AutomationRule) error {
+	conditions := []byte(r.Conditions)
+	if len(bytes.TrimSpace(conditions)) == 0 || string(bytes.TrimSpace(conditions)) == "null" {
+		conditions = []byte("[]")
 	}
-	return skipped, nil
+	actions := []byte(r.Actions)
+	if len(bytes.TrimSpace(actions)) == 0 || string(bytes.TrimSpace(actions)) == "null" {
+		actions = []byte("[]")
+	}
+	var condGroups any
+	if len(bytes.TrimSpace(r.ConditionGroups)) > 0 && string(bytes.TrimSpace(r.ConditionGroups)) != "null" {
+		condGroups = []byte(r.ConditionGroups)
+	}
+	var branches any
+	if len(bytes.TrimSpace(r.Branches)) > 0 && string(bytes.TrimSpace(r.Branches)) != "null" {
+		branches = []byte(r.Branches)
+	}
+	tag, err := tx.Exec(ctx, `
+		UPDATE automation_rules
+		SET name = $1,
+		    is_active = $2,
+		    priority = $3,
+		    conditions = $4::jsonb,
+		    conditions_logic = $5,
+		    condition_groups = $6::jsonb,
+		    actions = $7::jsonb,
+		    branches = $8::jsonb,
+		    trigger_event = $9,
+		    stop_on_match = $10,
+		    apply_retroactively = $11,
+		    last_warning_at = $12,
+		    last_warning_code = $13,
+		    last_warning_message = $14
+		WHERE id = $15 AND user_id = $16 AND is_system = false`,
+		r.Name,
+		r.IsActive,
+		r.Priority,
+		conditions,
+		r.ConditionsLogic,
+		condGroups,
+		actions,
+		branches,
+		r.TriggerEvent,
+		r.StopOnMatch,
+		r.ApplyRetroactive,
+		r.LastWarningAt,
+		r.LastWarningCode,
+		r.LastWarningMsg,
+		existingID,
+		userID,
+	)
+	if err != nil {
+		return fmt.Errorf("replace recommended automation rule: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return fmt.Errorf("replace recommended automation rule: target rule %s not updated", existingID)
+	}
+	return nil
 }
 
 func findAutomationRuleForImport(ctx context.Context, tx pgx.Tx, userID string, row map[string]any, isSystem bool) (string, bool, error) {
