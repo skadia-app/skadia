@@ -5,31 +5,46 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"maps"
+	"os"
+	"slices"
+	"strings"
 
 	"github.com/skadia-app/skadia/services/api/internal/config"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/migrate"
 )
 
-// lookupCommand returns nil when the name has no registered handler.
-func lookupCommand(name string) func([]string) int {
-	switch name {
-	case "migrate-storage":
-		return runMigrateStorageCLI
-	case "repair-registry":
-		return runRepairRegistryCLI
-	case "ensure-osm-indexes":
-		return runEnsureOSMIndexesCLI
-	case "repair-activity-formats":
-		return runRepairActivityFormatsCLI
-	case "geodata-adopt":
-		return runGeodataAdoptCLI
-	case "build-coverage":
-		return runBuildCoverageCLI
-	case "import":
-		return runImportCLI
+var apiCommands = map[string]func([]string) int{
+	"migrate-storage":         runMigrateStorageCLI,
+	"repair-registry":         runRepairRegistryCLI,
+	"ensure-osm-indexes":      runEnsureOSMIndexesCLI,
+	"repair-activity-formats": runRepairActivityFormatsCLI,
+	"geodata-adopt":           runGeodataAdoptCLI,
+	"build-coverage":          runBuildCoverageCLI,
+	"import":                  runImportCLI,
+}
+
+// Only a bare invocation may start the server and run startup migrations.
+func runAPI(args []string, serve func()) int {
+	if len(args) == 0 {
+		serve()
+		return 0
+	}
+
+	if run := apiCommands[args[0]]; run != nil {
+		return run(args[1:])
+	}
+
+	switch args[0] {
+	case "-h", "-help", "--help":
+		fmt.Println("Usage: api [command [options]]")
+		fmt.Println("Run without arguments to start the server.")
+		fmt.Println("Commands:", strings.Join(slices.Sorted(maps.Keys(apiCommands)), ", "))
+		return 0
 	default:
-		return nil
+		fmt.Fprintf(os.Stderr, "api: unknown command %q. Run 'api --help' for available commands.\n", args[0])
+		return 2
 	}
 }
 
