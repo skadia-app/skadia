@@ -22,6 +22,64 @@ type activityRecompute struct {
 	bulk       bool
 }
 
+// reprocessActivity refreshes the selected parts of an activity. An empty
+// scope selects all normal stages. Speed smoothing is always opt-in.
+// Bulk runs suppress per-activity analytics and can defer segment ranking
+// by supplying a collector shared by their workers.
+func (h *Handler) reprocessActivity(ctx context.Context, activityID, userID string, scope map[string]bool, smoothWindow int, skipAnalyticsEvent bool, segColl *segCollector) error {
+	if key, reason := h.recomputeScopeUnavailableReason(ctx, scope); key != "" {
+		return fmt.Errorf("feature %s unavailable: %s", key, reason)
+	}
+	flags := buildRecomputeScopeFlags(scope)
+	if flags.autoTitleOnly() {
+		return h.recomputeTitleOnly(ctx, activityID, userID)
+	}
+
+	original, err := h.loadRecomputeOriginal(ctx, activityID, userID)
+	if err != nil {
+		return err
+	}
+	if original.sidecar != nil {
+		flags = flags.forSidecar()
+	}
+	run := activityRecompute{
+		h: h, activityID: activityID, userID: userID, scope: flags, bulk: skipAnalyticsEvent,
+	}
+
+	// Parsing can overlap an import. Recheck both the child and parent
+	// identities under the writer lock and keep it through reconciliation.
+	unlockPostProcess, lockErr := h.DB.AcquireActivityPostProcessLock(ctx, activityID)
+	if lockErr != nil {
+		return fmt.Errorf("acquire postprocess lock: %w", lockErr)
+	}
+	defer unlockPostProcess()
+	if err := run.checkOriginal(ctx, original.info.ReprocessOriginal); err != nil {
+		return err
+	}
+	if err := h.DB.SetRuleSourcesUnavailable(ctx, userID, activityID, true, flags.pendingRuleSources()...); err != nil {
+		return err
+	}
+
+	devicesOnly := recomputeDevicesOnly(scope)
+	if flags.doDevices {
+		if err := run.assignRecorder(ctx, original.data, devicesOnly); err != nil {
+			return err
+		}
+	}
+	if devicesOnly {
+		return nil
+	}
+
+	finalData, err := run.rewriteFromOriginal(ctx, original)
+	if err != nil {
+		return err
+	}
+	if err := run.enrichActivity(ctx, finalData, smoothWindow); err != nil {
+		return err
+	}
+	return run.reconcileActivity(ctx, finalData, segColl)
+}
+
 func (h *Handler) recomputeTitleOnly(ctx context.Context, activityID, userID string) error {
 	info, err := h.DB.GetActivityReprocessInfo(ctx, activityID)
 	if err != nil {

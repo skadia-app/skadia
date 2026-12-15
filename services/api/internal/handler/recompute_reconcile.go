@@ -5,7 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"time"
 
+	"github.com/skadia-app/skadia/services/api/internal/activitysync"
+	"github.com/skadia-app/skadia/services/api/internal/automation"
 	"github.com/skadia-app/skadia/services/api/internal/capabilities"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/enrichment"
@@ -13,6 +16,73 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/sidecar"
 )
+
+// Match against the stored activity first. Rules may change its sport or
+// totals, so all dependent outputs use the refreshed row after those rules.
+func (r *activityRecompute) reconcileActivity(ctx context.Context, finalData *model.ActivityData, segColl *segCollector) error {
+	activity, err := r.reload(ctx)
+	if err != nil {
+		return err
+	}
+	if r.scope.doSegments {
+		matchCtx, cancel := context.WithTimeout(ctx, 120*time.Second)
+		sportType, subType := segmentMatchSportTupleForReprocess(nil, activity)
+		segmentErr := matchActivitySegments(matchCtx, r.h.DB, r.activityID, r.userID, sportType, subType, activity.GearID, activity.StartedAt, segColl)
+		lapErr := DetectAndStoreLaps(matchCtx, r.h.DB, r.activityID, r.userID)
+		cancel()
+		if err := errors.Join(segmentErr, lapErr); err != nil {
+			slog.Warn("reprocess matching failed", "activity_id", r.activityID, "error", err)
+		}
+	}
+
+	var changes database.RuleChanges
+	var reconcileErrs []error
+	if r.scope.doTags {
+		beforeTags := activity
+		tagsChanged, tagsErr := r.h.reprocessTags(ctx, r.activityID, r.userID, &changes)
+		if tagsErr != nil {
+			if !tagsChanged {
+				return fmt.Errorf("recompute rules: %w", tagsErr)
+			}
+			reconcileErrs = append(reconcileErrs, fmt.Errorf("recompute rules: %w", tagsErr))
+		}
+		activity, err = r.reload(ctx)
+		if err != nil {
+			reconcileErrs = append(reconcileErrs, err)
+			return errors.Join(reconcileErrs...)
+		}
+		if changes.Totals || activitysync.ValueCheckInputChanged(beforeTags, activity) {
+			if _, reErr := r.h.DB.ApplyActivityTotals(ctx, r.activityID, database.TotalsOptions{}); reErr != nil {
+				slog.Warn("reprocess tags: apply activity totals failed", "activity_id", r.activityID, "error", reErr)
+				reconcileErrs = append(reconcileErrs, fmt.Errorf("apply activity totals: %w", reErr))
+			}
+			// Always reload after ApplyActivityTotals when a value-check input
+			// changed so downstream steps never observe stale totals.
+			if refreshed, rErr := r.reload(ctx); rErr != nil {
+				reconcileErrs = append(reconcileErrs, fmt.Errorf("reload activity after totals: %w", rErr))
+			} else {
+				activity = refreshed
+			}
+		}
+		// Include changes visible only in the before/after snapshots as well
+		// as actions recorded by the rule engine under its own row locks.
+		changes.BestEfforts = changes.BestEfforts || activitysync.BestEffortInputChanged(beforeTags, activity)
+		changes.RunningForm = changes.RunningForm || activitysync.RunningFormInputChanged(beforeTags, activity)
+	}
+
+	// A later rule may have failed after earlier actions committed. Still
+	// reconcile those actions before returning the combined error.
+	if err := r.refreshOutputs(ctx, finalData, activity, changes); err != nil {
+		reconcileErrs = append(reconcileErrs, err)
+	}
+	if err := errors.Join(reconcileErrs...); err != nil {
+		return err
+	}
+	if !r.bulk {
+		r.publishRecomputedActivity(finalData.SportType, activity.HasGPS)
+	}
+	return nil
+}
 
 func (r *activityRecompute) refreshOutputs(ctx context.Context, finalData *model.ActivityData, activity *model.Activity, changes database.RuleChanges) error {
 	finalData.SportType, finalData.SubType = segmentMatchSportTupleForReprocess(nil, activity)
@@ -74,6 +144,26 @@ func (r *activityRecompute) publishRecomputedActivity(sportType string, hasGPS b
 			slog.Warn("reprocess: analytics invalidate failed", "user_id", r.userID, "error", err)
 		}
 	}
+}
+
+// reprocessTags re-evaluates automation rules for an activity directly because
+// reprocessActivity owns the bundled heatmap/sidecar/best-efforts end phase.
+// Returns changed=true whenever at least one rule action mutated the activity,
+// including when a later action fails.
+func (h *Handler) reprocessTags(ctx context.Context, activityID, userID string, changes *database.RuleChanges) (bool, error) {
+	allRules, err := h.DB.ListRules(ctx, userID)
+	if err != nil {
+		return false, fmt.Errorf("list rules: %w", err)
+	}
+	changed, err := automation.ApplyRulesToActivityWithOptions(ctx, h.DB, activityID, userID, allRules, automation.Recompute, automation.ApplyOptions{Changes: changes})
+	if err != nil {
+		if errors.Is(err, automation.ErrRulesEnginePaused) {
+			slog.Warn("reprocess tags skipped because rules engine is paused", "activity_id", activityID, "error", err)
+			return false, nil
+		}
+		return changed, err
+	}
+	return changed, nil
 }
 
 // recomputeBestEffortsAndRunningForm delegates to the shared reconciler so

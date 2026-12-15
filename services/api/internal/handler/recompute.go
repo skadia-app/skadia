@@ -9,14 +9,11 @@ import (
 	"log/slog"
 	"net/http"
 	"strconv"
-	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 
-	"github.com/skadia-app/skadia/services/api/internal/activitysync"
 	"github.com/skadia-app/skadia/services/api/internal/activityutil"
-	"github.com/skadia-app/skadia/services/api/internal/automation"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/model"
@@ -276,150 +273,6 @@ func writeRecomputeStartError(w http.ResponseWriter, r *http.Request, userID str
 	}
 	slog.Error("reprocess-all: start failed", "user_id", userID, "error", err)
 	httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to start recompute", r.URL.Path)
-}
-
-// reprocessActivity refreshes the selected parts of an activity. An empty
-// scope selects all normal stages. Speed smoothing is always opt-in.
-// Bulk runs suppress per-activity analytics and can defer segment ranking
-// by supplying a collector shared by their workers.
-func (h *Handler) reprocessActivity(ctx context.Context, activityID, userID string, scope map[string]bool, smoothWindow int, skipAnalyticsEvent bool, segColl *segCollector) error {
-	if key, reason := h.recomputeScopeUnavailableReason(ctx, scope); key != "" {
-		return fmt.Errorf("feature %s unavailable: %s", key, reason)
-	}
-	flags := buildRecomputeScopeFlags(scope)
-	if flags.autoTitleOnly() {
-		return h.recomputeTitleOnly(ctx, activityID, userID)
-	}
-
-	original, err := h.loadRecomputeOriginal(ctx, activityID, userID)
-	if err != nil {
-		return err
-	}
-	if original.sidecar != nil {
-		flags = flags.forSidecar()
-	}
-	run := activityRecompute{
-		h: h, activityID: activityID, userID: userID, scope: flags, bulk: skipAnalyticsEvent,
-	}
-
-	// Parsing can overlap an import. Recheck both the child and parent
-	// identities under the writer lock and keep it through reconciliation.
-	unlockPostProcess, lockErr := h.DB.AcquireActivityPostProcessLock(ctx, activityID)
-	if lockErr != nil {
-		return fmt.Errorf("acquire postprocess lock: %w", lockErr)
-	}
-	defer unlockPostProcess()
-	if err := run.checkOriginal(ctx, original.info.ReprocessOriginal); err != nil {
-		return err
-	}
-	if err := h.DB.SetRuleSourcesUnavailable(ctx, userID, activityID, true, flags.pendingRuleSources()...); err != nil {
-		return err
-	}
-
-	devicesOnly := recomputeDevicesOnly(scope)
-	if flags.doDevices {
-		if err := run.assignRecorder(ctx, original.data, devicesOnly); err != nil {
-			return err
-		}
-	}
-	if devicesOnly {
-		return nil
-	}
-
-	doTags := flags.doTags
-	doSegments := flags.doSegments
-
-	finalData, err := run.rewriteFromOriginal(ctx, original)
-	if err != nil {
-		return err
-	}
-	if err := run.enrichActivity(ctx, finalData, smoothWindow); err != nil {
-		return err
-	}
-	activity, err := run.reload(ctx)
-	if err != nil {
-		return err
-	}
-	if doSegments {
-		matchCtx, cancel := context.WithTimeout(ctx, 120*time.Second)
-		sportType, subType := segmentMatchSportTupleForReprocess(nil, activity)
-		segmentErr := matchActivitySegments(matchCtx, h.DB, activityID, userID, sportType, subType, activity.GearID, activity.StartedAt, segColl)
-		lapErr := DetectAndStoreLaps(matchCtx, h.DB, activityID, userID)
-		cancel()
-		if err := errors.Join(segmentErr, lapErr); err != nil {
-			slog.Warn("reprocess matching failed", "activity_id", activityID, "error", err)
-		}
-	}
-	var (
-		beforeTags    *model.Activity
-		changes       database.RuleChanges
-		reconcileErrs []error
-	)
-	if doTags {
-		beforeTags = activity
-		tagsChanged, tagsErr := h.reprocessTags(ctx, activityID, userID, &changes)
-		if tagsErr != nil {
-			if !tagsChanged {
-				return fmt.Errorf("recompute rules: %w", tagsErr)
-			}
-			reconcileErrs = append(reconcileErrs, fmt.Errorf("recompute rules: %w", tagsErr))
-		}
-		activity, err = run.reload(ctx)
-		if err != nil {
-			reconcileErrs = append(reconcileErrs, err)
-			return errors.Join(reconcileErrs...)
-		}
-		if changes.Totals || activitysync.ValueCheckInputChanged(beforeTags, activity) {
-			if _, reErr := h.DB.ApplyActivityTotals(ctx, activityID, database.TotalsOptions{}); reErr != nil {
-				slog.Warn("reprocess tags: apply activity totals failed", "activity_id", activityID, "error", reErr)
-				reconcileErrs = append(reconcileErrs, fmt.Errorf("apply activity totals: %w", reErr))
-			}
-			// Always reload after ApplyActivityTotals when a value-check input
-			// changed so downstream steps never observe stale totals.
-			if refreshed, rErr := run.reload(ctx); rErr != nil {
-				reconcileErrs = append(reconcileErrs, fmt.Errorf("reload activity after totals: %w", rErr))
-			} else {
-				activity = refreshed
-			}
-		}
-		// Include changes visible only in the before/after snapshots as well
-		// as actions recorded by the rule engine under its own row locks.
-		changes.BestEfforts = changes.BestEfforts || activitysync.BestEffortInputChanged(beforeTags, activity)
-		changes.RunningForm = changes.RunningForm || activitysync.RunningFormInputChanged(beforeTags, activity)
-	}
-
-	// A later rule may have failed after earlier actions committed. Still
-	// reconcile those actions before returning the combined error.
-	if err := run.refreshOutputs(ctx, finalData, activity, changes); err != nil {
-		reconcileErrs = append(reconcileErrs, err)
-	}
-	if err := errors.Join(reconcileErrs...); err != nil {
-		return err
-	}
-	if !run.bulk {
-		run.publishRecomputedActivity(finalData.SportType, activity.HasGPS)
-	}
-	return nil
-}
-
-// reprocessTags re-evaluates automation rules for an activity directly because
-// reprocessActivity owns the bundled heatmap/sidecar/best-efforts end phase.
-// Returns changed=true whenever at least one rule action mutated the activity,
-// including when a later action fails.
-func (h *Handler) reprocessTags(ctx context.Context, activityID, userID string, changes *database.RuleChanges) (bool, error) {
-	allRules, err := h.DB.ListRules(ctx, userID)
-	if err != nil {
-		return false, fmt.Errorf("list rules: %w", err)
-	}
-	changed, err := automation.ApplyRulesToActivityWithOptions(ctx, h.DB, activityID, userID, allRules, automation.Recompute, automation.ApplyOptions{Changes: changes})
-	if err != nil {
-		if errors.Is(err, automation.ErrRulesEnginePaused) {
-			slog.Warn("reprocess tags skipped because rules engine is paused", "activity_id", activityID, "error", err)
-			return false, nil
-		}
-		return changed, err
-	}
-	return changed, nil
 }
 
 // RecomputeAllTSS starts an async background job that recomputes TSS for all

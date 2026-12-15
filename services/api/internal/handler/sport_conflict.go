@@ -88,7 +88,7 @@ func (h *Handler) ResolveSportConflict(w http.ResponseWriter, r *http.Request) {
 	// Resolve queue entry (graceful if missing)
 	_ = h.DB.ResolveImportQueueByActivity(r.Context(), userID, activityID)
 
-	// Trigger recompute if sport changed (reuses existing reprocessActivity from recompute.go)
+	// Reprocess the activity if its sport changed.
 	if sportConflictResolutionChangesActivity(activity, resolution) {
 		// Create background_jobs entry so ActiveJobsIndicator shows progress
 		entityID := activityID
