@@ -461,6 +461,9 @@ func TestUpdateChainRotationPersistsMetricInterval(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetChainRotation: %v", err)
 	}
+	if updated.SwapIntervalKM != nil {
+		t.Errorf("expected the previous distance interval to be cleared, got %v", *updated.SwapIntervalKM)
+	}
 	if updated.SwapIntervalMetricKey == nil || *updated.SwapIntervalMetricKey != metric {
 		t.Fatalf("metric = %#v, want %s", updated.SwapIntervalMetricKey, metric)
 	}
