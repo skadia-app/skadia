@@ -4,10 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 	"github.com/skadia-app/skadia/services/api/internal/model"
@@ -145,5 +147,56 @@ func TestActivityEditOmittedAndEmptyTags(t *testing.T) {
 			}
 			applyAndCheck(model.ActivityUpdate{Title: &tc.name, Tags: tc.tags}, tc.linked)
 		})
+	}
+}
+
+func TestActivityEditMetadataMissingSportRow(t *testing.T) {
+	db, user, _ := activityEditTestDB(t)
+	ctx := context.Background()
+	tx, err := db.Pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck
+
+	// A subtype alone needs the current sport. A missing row must not
+	// turn into a validation error for an empty sport.
+	_, err = db.UpdateActivityMetadataTx(ctx, tx, uuid.NewString(), user, &model.ActivityUpdate{SubType: new("treadmill")})
+	if !errors.Is(err, ErrActivityNotFound) {
+		t.Fatalf("missing activity: got %v, want ErrActivityNotFound", err)
+	}
+}
+
+type activitySportReadErrorRow struct{ err error }
+
+func (r activitySportReadErrorRow) Scan(...any) error { return r.err }
+
+type activitySportReadErrorTx struct {
+	pgx.Tx
+	err error
+}
+
+func (tx activitySportReadErrorTx) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
+	// Fail only the sport lookup so a later metadata reload cannot mask a lost error.
+	if strings.Contains(sql, "parsed_sport_type") {
+		return activitySportReadErrorRow{tx.err}
+	}
+	return tx.Tx.QueryRow(ctx, sql, args...)
+}
+
+func TestActivityEditMetadataSportReadError(t *testing.T) {
+	db, user, id := activityEditTestDB(t)
+	ctx := t.Context()
+	tx, err := db.Pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck
+
+	want := errors.New("sport lookup failed")
+	failing := activitySportReadErrorTx{Tx: tx, err: want}
+	_, err = db.UpdateActivityMetadataTx(ctx, failing, id, user, &model.ActivityUpdate{SubType: new("treadmill")})
+	if !errors.Is(err, want) {
+		t.Fatalf("sport lookup: got %v, want wrapped %v", err, want)
 	}
 }

@@ -323,10 +323,15 @@ func (db *DB) UpdateActivityMetadataTx(ctx context.Context, tx pgx.Tx, id, userI
 	if update.SportType != nil || update.SubType != nil {
 		var currentSportType string
 		var currentSubType, parsedSportType, parsedSubType *string
-		_ = tx.QueryRow(ctx,
+		if err := tx.QueryRow(ctx,
 			`SELECT sport_type, sub_type, parsed_sport_type, parsed_sub_type FROM activities WHERE id = $1 AND user_id = $2`,
 			id, userID,
-		).Scan(&currentSportType, &currentSubType, &parsedSportType, &parsedSubType)
+		).Scan(&currentSportType, &currentSubType, &parsedSportType, &parsedSubType); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return nil, ErrActivityNotFound
+			}
+			return nil, fmt.Errorf("update activity metadata: read sport: %w", err)
+		}
 
 		patch, err := setActivitySport(b, update, currentSportType, currentSubType, parsedSportType, parsedSubType)
 		if err != nil {
