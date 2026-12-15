@@ -290,72 +290,32 @@ func (h *Handler) ApplyRules(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Load activity IDs to know the total for the progress counter.
-	activityIDs, err := h.DB.ListActivityIDsForUser(r.Context(), userID)
+	h.startRuleApplication(w, r, userID, activeRules, nil, opts)
+}
+
+func (h *Handler) startRuleApplication(w http.ResponseWriter, r *http.Request, userID string, active []model.AutomationRule, ruleID *string, opts automation.ApplyOptions) {
+	ids, err := h.DB.ListActivityIDsForUser(r.Context(), userID)
 	if err != nil {
-		slog.Error("apply rules: list activities failed", "error", err)
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to list activities", r.URL.Path)
+		httputil.WriteError(w, 500, "Internal Error", "failed to list activities", r.URL.Path)
 		return
 	}
-
-	// Create a background job record so the UI can track progress.
-	jobName := "Automation rules"
-	jobID, created, err := h.DB.InsertRuleApplyJobGuarded(r.Context(), userID, "apply_rules", nil, &jobName, int64(len(activityIDs)))
+	name, kind := "Apply automation rules", "apply_rules"
+	if ruleID != nil {
+		name, kind = fmt.Sprintf("Apply rule '%s'", active[0].Name), "rule_apply"
+	}
+	id, created, err := h.DB.InsertRuleApplyJobGuarded(r.Context(), userID, kind, ruleID, &name, int64(len(ids)))
 	if err != nil {
-		slog.Error("apply rules: failed to insert background job", "error", err)
+		slog.Error("reserve rule application", "error", err)
 		httputil.WriteError(w, 500, "Internal Error", "failed to create rule job", r.URL.Path)
 		return
 	}
 	if !created {
-		httputil.WriteJSON(w, http.StatusConflict, map[string]string{"error": "rule apply already running", "job_id": jobID})
+		httputil.WriteJSON(w, http.StatusConflict, map[string]string{"error": "rule apply already running", "job_id": id})
 		return
 	}
-
-	// All heavy processing happens in a goroutine; we return 202 immediately.
-	go func() {
-		ctx := context.Background()
-		failed := false
-		errText := ""
-		pausedCount := 0
-
-		for i, activityID := range activityIDs {
-			if err := h.applyRulesToActivityWithSync(ctx, activityID, userID, activeRules, automation.Manual, true, false, opts); err != nil {
-				if errors.Is(err, automation.ErrRulesEnginePaused) {
-					pausedCount++
-					failed = true
-					if errText == "" {
-						errText = err.Error()
-					}
-					slog.Warn("apply rules skipped because rules engine is paused", "activity_id", activityID, "error", err)
-				} else {
-					failed = true
-					if errText == "" {
-						errText = fmt.Sprintf("activity %s: %v", activityID, err)
-					}
-					slog.Warn("apply rules to activity", "activity_id", activityID, "error", err)
-				}
-			}
-
-			if i%10 == 0 || i == len(activityIDs)-1 {
-				if err := h.DB.UpdateBackgroundJobProgress(ctx, jobID, int64(i+1)); err != nil {
-					slog.Warn("apply rules: update progress", "job_id", jobID, "error", err)
-				}
-			}
-		}
-
-		slog.Info("apply rules: done", "user_id", userID, "total", len(activityIDs), "paused_skipped", pausedCount)
-
-		if jobID != "" {
-			if err := h.DB.CompleteBackgroundJob(ctx, jobID, failed, errText); err != nil {
-				slog.Warn("apply rules: complete job failed", "job_id", jobID, "error", err)
-			}
-		}
-	}()
-
-	httputil.WriteJSON(w, http.StatusAccepted, map[string]any{
-		"status": "apply rules started",
-		"job_id": jobID,
-	})
+	job := automation.RuleApplication{UserID: userID, JobID: id, IDs: ids, Rules: active, Options: opts, Reconciler: h.activitySync()}
+	job.Start()
+	httputil.WriteJSON(w, http.StatusAccepted, map[string]string{"status": "apply rules started", "job_id": id})
 }
 
 // ApplyRulesToActivity applies automation rules and reconciles derived
@@ -500,39 +460,7 @@ func (h *Handler) ApplySingleRule(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	actIDs, err := h.DB.ListActivityIDsForUser(r.Context(), userID)
-	if err != nil {
-		slog.Error("apply single rule: list activities", "error", err)
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to list activities", r.URL.Path)
-		return
-	}
-
-	jobName := fmt.Sprintf("Regel '%s' anwenden", targetRule.Name)
-	jobID, created, err := h.DB.InsertRuleApplyJobGuarded(r.Context(), userID, "rule_apply", &ruleID, &jobName, int64(len(actIDs)))
-	if err != nil {
-		slog.Error("apply single rule: insert job", "error", err)
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to create job", r.URL.Path)
-		return
-	}
-	if !created {
-		httputil.WriteJSON(w, http.StatusConflict, map[string]string{"error": "rule apply already running", "job_id": jobID})
-		return
-	}
-	rule := *targetRule
-	go func() {
-		ctx := context.Background()
-		applyErr := h.applySingleRuleToAll(ctx, userID, rule, jobID, opts)
-		failed := applyErr != nil
-		errText := ""
-		if applyErr != nil {
-			errText = applyErr.Error()
-		}
-		if err := h.DB.CompleteBackgroundJob(ctx, jobID, failed, errText); err != nil {
-			slog.Warn("apply single rule: complete job", "job_id", jobID, "error", err)
-		}
-	}()
-
-	httputil.WriteJSON(w, http.StatusAccepted, map[string]string{"job_id": jobID})
+	h.startRuleApplication(w, r, userID, []model.AutomationRule{*targetRule}, &ruleID, opts)
 }
 
 // isReadonlySyncSystemRule reports whether systemType is one of the
@@ -546,46 +474,6 @@ func isReadonlySyncSystemRule(systemType *string) bool {
 		return true
 	}
 	return false
-}
-
-func (h *Handler) applySingleRuleToAll(ctx context.Context, userID string, rule model.AutomationRule, jobID string, opts automation.ApplyOptions) error {
-	actIDs, err := h.DB.ListActivityIDsForUser(ctx, userID)
-	if err != nil {
-		return err
-	}
-	singleRule := []model.AutomationRule{rule}
-	var errorCount int
-	var pausedCount int
-	var firstFailedID string
-	var firstFailedErr error
-	for i, actID := range actIDs {
-		if err := h.applyRulesToActivityWithSync(ctx, actID, userID, singleRule, automation.Manual, true, false, opts); err != nil {
-			if errors.Is(err, automation.ErrRulesEnginePaused) {
-				pausedCount++
-				slog.Warn("apply single rule skipped because rules engine is paused", "activity_id", actID, "rule_id", rule.ID, "error", err)
-			} else {
-				errorCount++
-				if firstFailedID == "" {
-					firstFailedID = actID
-					firstFailedErr = err
-				}
-				slog.Warn("apply single rule to activity", "activity_id", actID, "rule_id", rule.ID, "error", err)
-			}
-		}
-		if i%50 == 0 || i == len(actIDs)-1 {
-			if err := h.DB.UpdateBackgroundJobProgress(ctx, jobID, int64(i+1)); err != nil {
-				slog.Warn("apply single rule: update progress", "job_id", jobID, "error", err)
-			}
-		}
-	}
-	slog.Info("apply single rule: done", "user_id", userID, "rule_id", rule.ID, "total", len(actIDs), "errors", errorCount, "paused_skipped", pausedCount)
-	if pausedCount > 0 {
-		return automation.ErrRulesEnginePaused
-	}
-	if errorCount > 0 {
-		return fmt.Errorf("%d errors processing %d activities (first failure: activity %s: %w)", errorCount, len(actIDs), firstFailedID, firstFailedErr)
-	}
-	return nil
 }
 
 func (h *Handler) SetGearDelivery(w http.ResponseWriter, r *http.Request) {
