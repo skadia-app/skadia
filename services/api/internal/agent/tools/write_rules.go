@@ -131,7 +131,7 @@ func CreateAutomationRuleTool() *Tool {
 		RequiresConfirmation: true,
 		AuditMode:            AuditWrite,
 		IsUserOwned:          true,
-		SummaryForUser:       summarizeCreateAutomationRule,
+		SummaryForUser:       ruleSummary(prepareRuleCreate),
 		PrepareWrite:         prepareRuleCreate,
 		SummaryParams:        []string{"rule", "trigger"},
 		ExecuteWrite:         executeCreateAutomationRule,
@@ -139,6 +139,7 @@ func CreateAutomationRuleTool() *Tool {
 }
 
 func UpdateAutomationRuleTool() *Tool {
+	prepare := prepareRuleEdit(nil)
 	return &Tool{
 		Name:                 "update_automation_rule",
 		Description:          "Update an automation rule after user confirmation.",
@@ -147,8 +148,8 @@ func UpdateAutomationRuleTool() *Tool {
 		RequiresConfirmation: true,
 		AuditMode:            AuditWrite,
 		IsUserOwned:          true,
-		SummaryForUser:       summarizeUpdateAutomationRule,
-		PrepareWrite:         prepareRuleEdit(nil),
+		SummaryForUser:       ruleSummary(prepare),
+		PrepareWrite:         prepare,
 		SummaryParams:        []string{"fields", "rule"},
 		ExecuteWrite:         executeUpdateAutomationRule,
 	}
@@ -163,7 +164,7 @@ func DeleteAutomationRuleTool() *Tool {
 		RequiresConfirmation: true,
 		AuditMode:            AuditWrite,
 		IsUserOwned:          true,
-		SummaryForUser:       summarizeDeleteAutomationRule,
+		SummaryForUser:       ruleSummary(prepareRuleDelete),
 		PrepareWrite:         prepareRuleDelete,
 		SummaryParams:        []string{"rule"},
 		ExecuteWrite:         executeDeleteAutomationRule,
@@ -179,6 +180,7 @@ func DisableAutomationRuleTool() *Tool {
 }
 
 func toggleAutomationRuleTool(name, description string, active bool) *Tool {
+	prepare := prepareRuleEdit(&active)
 	return &Tool{
 		Name:                 name,
 		Description:          description,
@@ -188,10 +190,8 @@ func toggleAutomationRuleTool(name, description string, active bool) *Tool {
 		AuditMode:            AuditWrite,
 		IsUserOwned:          true,
 		SummaryParams:        []string{"rule"},
-		PrepareWrite:         prepareRuleEdit(&active),
-		SummaryForUser: func(ctx context.Context, deps *Deps, userID string, args json.RawMessage) (WriteSummary, error) {
-			return summarizeToggleAutomationRule(ctx, deps, userID, args, active)
-		},
+		PrepareWrite:         prepare,
+		SummaryForUser:       ruleSummary(prepare),
 		ExecuteWrite: func(ctx context.Context, deps *WriteExecutionDeps, userID string, args json.RawMessage) (any, error) {
 			return executeToggleAutomationRule(ctx, deps, userID, args, active)
 		},
@@ -272,15 +272,16 @@ func executeToggleAutomationRule(ctx context.Context, deps *WriteExecutionDeps, 
 	return map[string]any{"affected_id": rule.ID, "rule_id": rule.ID, "status": "ok"}, nil
 }
 
-func summarizeCreateAutomationRule(ctx context.Context, deps *Deps, userID string, args json.RawMessage) (WriteSummary, error) {
-	return preparedRuleSummary(prepareRuleCreate(ctx, deps, userID, args))
-}
+type rulePreparation func(context.Context, *Deps, string, json.RawMessage) (*PreparedWrite, error)
 
-func preparedRuleSummary(prepared *PreparedWrite, err error) (WriteSummary, error) {
-	if err != nil {
-		return WriteSummary{}, err
+func ruleSummary(prepare rulePreparation) func(context.Context, *Deps, string, json.RawMessage) (WriteSummary, error) {
+	return func(ctx context.Context, deps *Deps, userID string, args json.RawMessage) (WriteSummary, error) {
+		prepared, err := prepare(ctx, deps, userID, args)
+		if err != nil {
+			return WriteSummary{}, err
+		}
+		return WriteSummary{Text: prepared.Summary, Params: prepared.SummaryParams}, nil
 	}
-	return WriteSummary{Text: prepared.Summary, Params: prepared.SummaryParams}, nil
 }
 
 func prepareRuleCreate(ctx context.Context, deps *Deps, userID string, args json.RawMessage) (*PreparedWrite, error) {
@@ -315,7 +316,7 @@ func ruleFromCreate(create *model.AutomationRuleCreate) model.AutomationRule {
 
 // Bind the normalized patch, including explicit clears, to the revision
 // used for the confirmation. Never send untouched fields as an update.
-func prepareRuleEdit(active *bool) func(context.Context, *Deps, string, json.RawMessage) (*PreparedWrite, error) {
+func prepareRuleEdit(active *bool) rulePreparation {
 	return func(ctx context.Context, deps *Deps, userID string, args json.RawMessage) (*PreparedWrite, error) {
 		in, _, err := decodeUpdateAutomationRuleArgs(ctx, deps, userID, args)
 		if err != nil {
@@ -381,18 +382,6 @@ func prepareRuleEdit(active *bool) func(context.Context, *Deps, string, json.Raw
 	}
 }
 
-func summarizeUpdateAutomationRule(ctx context.Context, deps *Deps, userID string, args json.RawMessage) (WriteSummary, error) {
-	return ruleEditSummary(ctx, deps, userID, args, nil)
-}
-
-func ruleEditSummary(ctx context.Context, deps *Deps, userID string, args json.RawMessage, active *bool) (WriteSummary, error) {
-	return preparedRuleSummary(prepareRuleEdit(active)(ctx, deps, userID, args))
-}
-
-func summarizeDeleteAutomationRule(ctx context.Context, deps *Deps, userID string, args json.RawMessage) (WriteSummary, error) {
-	return preparedRuleSummary(prepareRuleDelete(ctx, deps, userID, args))
-}
-
 func prepareRuleDelete(ctx context.Context, deps *Deps, userID string, args json.RawMessage) (*PreparedWrite, error) {
 	in, err := decodeAutomationRuleIDArgs(args)
 	if err != nil {
@@ -412,10 +401,6 @@ func prepareRuleDelete(ctx context.Context, deps *Deps, userID string, args json
 		return nil, err
 	}
 	return &PreparedWrite{Summary: fmt.Sprintf("Delete rule '%s'", rule.Name), SummaryParams: map[string]any{"rule": rule.Name}, Preview: preview, Args: pinned}, nil
-}
-
-func summarizeToggleAutomationRule(ctx context.Context, deps *Deps, userID string, args json.RawMessage, active bool) (WriteSummary, error) {
-	return ruleEditSummary(ctx, deps, userID, args, &active)
 }
 
 func decodeCreateAutomationRuleArgs(ctx context.Context, deps *Deps, userID string, args json.RawMessage) (*model.AutomationRuleCreate, error) {

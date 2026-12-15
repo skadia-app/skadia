@@ -105,7 +105,7 @@ func ApplyAutomationRuleRetroactivelyTool() *Tool {
 		RequiresConfirmation: true,
 		AuditMode:            AuditWrite,
 		IsUserOwned:          true,
-		SummaryForUser:       summarizeApplyAutomationRuleRetroactively,
+		SummaryForUser:       ruleSummary(prepareApplyAutomationRuleRetroactively),
 		PrepareWrite:         prepareApplyAutomationRuleRetroactively,
 		SummaryParams:        []string{"rule"},
 		ExecuteWrite:         executeApplyAutomationRuleRetroactively,
@@ -260,10 +260,6 @@ func reconcileMergeTagActivities(
 		return fmt.Errorf("tags merged, but side-effect reconciliation failed: %w", err)
 	}
 	return nil
-}
-
-func summarizeApplyAutomationRuleRetroactively(ctx context.Context, deps *Deps, userID string, raw json.RawMessage) (WriteSummary, error) {
-	return preparedRuleSummary(prepareApplyAutomationRuleRetroactively(ctx, deps, userID, raw))
 }
 
 func prepareApplyAutomationRuleRetroactively(ctx context.Context, deps *Deps, userID string, raw json.RawMessage) (*PreparedWrite, error) {
