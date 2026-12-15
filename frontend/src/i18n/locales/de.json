@@ -2856,6 +2856,7 @@
       "to": "bis",
       "valuePlaceholder": "Wert",
       "chooseTag": "Tag wählen...",
+      "tagMissingWarning": "Der ausgewählte Tag ist nicht mehr vorhanden. Wähle einen anderen Tag.",
       "chooseSegment": "Segment wählen",
       "chooseSegmentWithDots": "Segment wählen...",
       "unlistedSegment": "Nicht gelistetes Segment ({{id}})",

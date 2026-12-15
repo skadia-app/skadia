@@ -341,6 +341,26 @@ describe('Editing saved rules', () => {
     })
   })
 
+  it('shows a repair warning on missing add_tag action references and normalizes uppercase UUIDs', async () => {
+    const missingActionTagId = 'face0000-dead-4000-8000-abcdef123456'
+    vi.mocked(fetchTags).mockResolvedValueOnce([
+      { id: '1234abcd-ef56-4789-abcd-000000000001', name: 'Owned', category: 'custom', is_system: false },
+    ] as Tag[])
+    const onSave = renderEditor({
+      actions: [{ action: 'remove_tag', params: { tag_id: missingActionTagId.toUpperCase() } }],
+    })
+    await screen.findByRole('option', { name: 'Owned' })
+    const unlistedActionOption = screen.getByRole('option', { name: `Unlisted (${missingActionTagId})` })
+    const actionSelect = unlistedActionOption.closest('select')!
+    expect(actionSelect).toHaveValue(missingActionTagId)
+    expect(actionSelect).toHaveAttribute('aria-invalid', 'true')
+    expect(screen.getByRole('alert')).toHaveTextContent('The selected tag is no longer available. Choose another tag.')
+
+    save()
+    await waitFor(() => expect(onSave).toHaveBeenCalled())
+    expect(onSave.mock.calls[0][0].actions).toEqual([{ action: 'remove_tag', params: { tag_id: missingActionTagId } }])
+  })
+
   it('canonicalizes uppercase hex UUIDs for catalog reference fields and actions while leaving non-UUIDs untouched', () => {
     const tagUuid = 'abcd1234-ef56-4789-abcd-1234567890ef'
     const gearUuid = 'beef0000-1111-4222-8333-abcdefabcdef'

@@ -2856,6 +2856,7 @@
       "to": "a",
       "valuePlaceholder": "Valore",
       "chooseTag": "Scegli tag...",
+      "tagMissingWarning": "Il tag selezionato non è più disponibile. Scegli un altro tag.",
       "chooseSegment": "Scegli segmento",
       "chooseSegmentWithDots": "Scegli segmento...",
       "unlistedSegment": "Segmento non in elenco ({{id}})",

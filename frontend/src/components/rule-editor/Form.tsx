@@ -11,7 +11,7 @@ import {
   actionTypeLabel,
   TRIGGER_LABEL_KEYS,
 } from './catalog'
-import { parseBranches, serializeBranches, defaultGroup } from './normalize'
+import { parseBranches, serializeBranches, defaultGroup, isValidTagRecord } from './normalize'
 import { ConditionGroupBlock } from './Conditions'
 import { ActionParams } from './Actions'
 import { HelpCircle } from 'lucide-react'
@@ -72,7 +72,7 @@ export default function RuleEditor({ rule, initialData, onSave, onCancel, isSavi
     queryKey: ['gear-list', userId],
     queryFn: () => fetchGear(false),
   })
-  const { data: tagList } = useQuery({
+  const { data: tagList, isSuccess: tagsLoaded } = useQuery({
     queryKey: ['tags', userId],
     queryFn: fetchTags,
   })
@@ -87,7 +87,7 @@ export default function RuleEditor({ rule, initialData, onSave, onCancel, isSavi
 
   const { schedules: targetSchedules, unusable: unusableSchedules, loaded: schedulesLoaded } = useRuleTargetSchedules()
 
-  const tags = tagList ?? []
+  const tags = (tagList ?? []).filter(isValidTagRecord)
   const recorders = recorderList ?? []
   const sensors = sensorList ?? []
 
@@ -376,6 +376,7 @@ export default function RuleEditor({ rule, initialData, onSave, onCancel, isSavi
                           params={act.params}
                           gearList={gearList ?? []}
                           tags={tags}
+                          tagsLoaded={tagsLoaded}
                           schedules={targetSchedules}
                           unusableSchedules={unusableSchedules}
                           schedulesLoaded={schedulesLoaded}

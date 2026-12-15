@@ -130,6 +130,15 @@ export function canonicalUuid(value: string): string {
   return UUID_PATTERN.test(trimmed) ? trimmed.toLowerCase() : value
 }
 
+export function resolveTagSelection(tags: RuleTag[], value: unknown, tagsLoaded?: boolean) {
+  const validTags = tags.filter(isValidTagRecord)
+  const rawValue = typeof value === 'string' ? value.trim() : ''
+  const matchedTag = rawValue ? validTags.find(tag => sameId(tag.id, rawValue)) : undefined
+  const missing = Boolean(tagsLoaded && !matchedTag && value != null && value !== '')
+  const selectValue = canonicalUuid(matchedTag?.id ?? rawValue)
+  return { validTags, rawValue, matchedTag, missing, selectValue }
+}
+
 function normalizeReferenceString(value: string, field: string, reference: string): string {
   if (field === 'source') return value.toLowerCase()
   if (reference) return canonicalUuid(value)
