@@ -1,56 +1,20 @@
 import { useState } from 'react'
-import { useParams, Link, useSearchParams } from 'react-router-dom'
+import { useParams, Link } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { getActiveSchema } from '@/lib/gearSchema'
-import { gearTypeAttributes, gearTypeScope } from '@/lib/gearSchemaHelpers'
+import { gearTypeScope } from '@/lib/gearSchemaHelpers'
 import { fetchGearDetail, updateGear, updateGearStatus, getGearCosts } from '@/api/gear'
-import type { Gear, GearStatus, GearCostSummary, GearDefaultSportPredicate } from '@/api/types'
-import { formatDuration } from '@/lib/utils'
+import type { Gear, GearStatus } from '@/api/types'
 import GearForm from '@/components/GearForm'
-import GearDocumentSection from '@/components/GearDocumentSection'
-import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs'
-import GearGeometryTab from '@/components/gear/GearGeometryTab'
-import GearSportsTab from '@/components/gear/GearSportsTab'
-import GearComponentsTab from '@/components/gear/GearComponentsTab'
-import GearWearTab from '@/components/gear/GearWearTab'
-import { useUnitFormatters } from '@/lib/useUnitFormatters'
-import { distanceInputUnit } from '@/lib/units'
 import GearDetailHeader from '@/components/gear/detail/GearDetailHeader'
-import { GearImagesSection } from '@/components/gear/detail/GearImages'
-import ComponentsList from '@/components/gear/detail/ComponentsList'
-import ChainRotationSection from '@/components/gear/detail/ChainRotationSection'
-import BikeSetupsSection from '@/components/gear/detail/BikeSetupsSection'
-
-// Valid tab values for URL-param sync.
-type GearDetailTab = 'stammdaten' | 'geometry' | 'sports' | 'components' | 'setups' | 'wear'
-const VALID_TABS: GearDetailTab[] = ['stammdaten', 'geometry', 'sports', 'components', 'setups', 'wear']
-
-function isValidTab(v: string | null): v is GearDetailTab {
-  return v !== null && (VALID_TABS as string[]).includes(v)
-}
+import GearDetailTabs from '@/components/gear/detail/GearDetailTabs'
 
 export default function GearDetailPage() {
   const { id } = useParams<{ id: string }>()
   const queryClient = useQueryClient()
   const { t } = useTranslation()
   const [editing, setEditing] = useState(false)
-  const [searchParams, setSearchParams] = useSearchParams()
-
-  const rawTab = searchParams.get('tab')
-  const activeTab: GearDetailTab = isValidTab(rawTab) ? rawTab : 'stammdaten'
-
-  function switchTab(tab: GearDetailTab) {
-    setSearchParams(prev => {
-      const next = new URLSearchParams(prev)
-      if (tab === 'stammdaten') {
-        next.delete('tab')
-      } else {
-        next.set('tab', tab)
-      }
-      return next
-    })
-  }
 
   const { data: gear, isLoading } = useQuery({
     queryKey: ['gear-detail', id],
@@ -132,192 +96,10 @@ export default function GearDetailPage() {
           <GearDetailTabs
             gear={gear}
             costSummary={costSummary ?? null}
-            activeTab={activeTab}
-            focusComponentId={searchParams.get('component')}
-            onTabChange={switchTab}
             onSportsSave={predicates => updateMutation.mutate({ applicable_sport_predicates: predicates })}
           />
         </>
       )}
-    </div>
-  )
-}
-
-// ── GearDetailTabs ───────────────────────────────────────────────────────────────
-
-interface GearDetailTabsProps {
-  gear: Gear
-  costSummary: GearCostSummary | null
-  activeTab: GearDetailTab
-  focusComponentId: string | null
-  onTabChange: (tab: GearDetailTab) => void
-  onSportsSave: (predicates: GearDefaultSportPredicate[]) => void
-}
-
-function GearDetailTabs({
-  gear,
-  costSummary,
-  activeTab,
-  focusComponentId,
-  onTabChange,
-  onSportsSave,
-}: GearDetailTabsProps) {
-  const { t } = useTranslation()
-  const { formatDistance, formatElevationGain, formatElevationLoss, options: unitOptions } = useUnitFormatters()
-  const schema = getActiveSchema()
-  const attrs = gearTypeAttributes(schema, gear.type)
-  const hasGeometry = attrs.some(a => a.valueType === 'geometry' && a.subfields && a.subfields.length > 0)
-  const isBike = gearTypeScope(schema, gear.type, gear.scope) === 'bike'
-  const components = gear.components ?? []
-  const hasComponentHierarchy = components.some(component => component.parent_component_id)
-  const displayedTab = activeTab === 'setups' && !isBike ? 'components' : activeTab
-
-  return (
-    <Tabs value={displayedTab} onValueChange={v => onTabChange(v as GearDetailTab)}>
-      <TabsList className="flex-wrap h-auto">
-        <TabsTrigger value="stammdaten">{t('gearPages.detail.tabs.data')}</TabsTrigger>
-        {hasGeometry && <TabsTrigger value="geometry">{t('gearPages.detail.tabs.geometry')}</TabsTrigger>}
-        <TabsTrigger value="sports">{t('gearPages.detail.tabs.sports')}</TabsTrigger>
-        <TabsTrigger value="components">{t('gearPages.components.title')}</TabsTrigger>
-        {isBike && <TabsTrigger value="setups">{t('gearPages.setups.title')}</TabsTrigger>}
-        <TabsTrigger value="wear">{t('gearPages.detail.tabs.wear')}</TabsTrigger>
-      </TabsList>
-
-      {/* Data tab: stats, notes, images, documents, costs */}
-      <TabsContent value="stammdaten" className="space-y-6">
-        {/* Descent is a lead metric for ski and downhill-MTB gear; keep it
-            visible at the same level as ascent so neither hides in a sub-tab. */}
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4">
-          <StatCard label={t('gearPages.metrics.distance')} value={formatDistance(gear.total_distance_m)} />
-          <StatCard
-            label={t('gearPages.metrics.elevationGain')}
-            value={formatElevationGain(gear.total_elevation_gain_m) ?? '—'}
-          />
-          <StatCard
-            label={t('gearPages.metrics.elevationLoss')}
-            value={formatElevationLoss(gear.total_elevation_loss_m) ?? '—'}
-          />
-          <StatCard label={t('gearPages.metrics.time')} value={formatDuration(gear.total_time_s)} />
-          <StatCard label={t('gearPages.metrics.activities')} value={String(gear.total_activities)} />
-        </div>
-
-        {gear.weight_g != null && (
-          <div className="border border-neutral-200 dark:border-neutral-800 rounded-xl p-4">
-            <h3 className="text-sm font-medium text-neutral-700 dark:text-neutral-300 mb-1">
-              {t('gearPages.form.weight')}
-            </h3>
-            <p className="text-sm text-neutral-600 dark:text-neutral-400">{gear.weight_g} g</p>
-          </div>
-        )}
-
-        {gear.notes && (
-          <div className="border border-neutral-200 dark:border-neutral-800 rounded-xl p-4">
-            <h3 className="text-sm font-medium text-neutral-700 dark:text-neutral-300 mb-1">
-              {t('gearPages.form.notes')}
-            </h3>
-            <p className="text-sm text-neutral-600 dark:text-neutral-400 whitespace-pre-wrap">{gear.notes}</p>
-          </div>
-        )}
-
-        <GearImagesSection gearId={gear.id} />
-        <GearDocumentSection gearId={gear.id} />
-
-        {costSummary && costSummary.total_cost > 0 && (
-          <section className="rounded-xl border border-neutral-200 dark:border-neutral-800 p-6 space-y-4">
-            <h2 className="text-lg font-medium text-neutral-900 dark:text-neutral-100">{t('gearPages.costs.title')}</h2>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-              <div>
-                <div className="text-xs text-neutral-500 dark:text-neutral-400 mb-1">{t('gearPages.costs.total')}</div>
-                <div className="text-2xl font-semibold text-neutral-900 dark:text-neutral-100">
-                  {costSummary.total_cost.toFixed(2)} {costSummary.currency}
-                </div>
-              </div>
-              {costSummary.cost_per_km != null && (
-                <div>
-                  <div className="text-xs text-neutral-500 dark:text-neutral-400 mb-1">
-                    {t('gearPages.costs.perDistanceUnit', { unit: distanceInputUnit(unitOptions.units) })}
-                  </div>
-                  <div className="text-lg font-semibold text-neutral-700 dark:text-neutral-300">
-                    {(unitOptions.units === 'imperial'
-                      ? costSummary.cost_per_km * 1.609344
-                      : costSummary.cost_per_km
-                    ).toFixed(3)}{' '}
-                    {costSummary.currency}/{distanceInputUnit(unitOptions.units)}
-                  </div>
-                </div>
-              )}
-              {costSummary.cost_per_hour != null && (
-                <div>
-                  <div className="text-xs text-neutral-500 dark:text-neutral-400 mb-1">
-                    {t('gearPages.costs.perHour')}
-                  </div>
-                  <div className="text-lg font-semibold text-neutral-700 dark:text-neutral-300">
-                    {costSummary.cost_per_hour.toFixed(2)} {costSummary.currency}/h
-                  </div>
-                </div>
-              )}
-            </div>
-          </section>
-        )}
-      </TabsContent>
-
-      {/* Geometry tab: schema-driven subfield editor */}
-      {hasGeometry && (
-        <TabsContent value="geometry">
-          <GearGeometryTab item={gear} schema={schema} onChange={() => {}} />
-        </TabsContent>
-      )}
-
-      {/* Sport tab — applicable_sport_predicates editor */}
-      <TabsContent value="sports">
-        <GearSportsTab item={gear} onSave={onSportsSave} />
-      </TabsContent>
-
-      {/* Components tab: editable component list first.
-          The read-only hierarchy is only useful when parent-child links exist. */}
-      <TabsContent value="components" className="space-y-6">
-        <section data-testid="components-crud">
-          <ComponentsList
-            gearId={gear.id}
-            gearType={gear.type}
-            components={components}
-            focusComponentId={focusComponentId}
-          />
-        </section>
-        {hasComponentHierarchy && (
-          <section data-testid="components-hierarchy">
-            <h3 className="text-sm font-medium text-neutral-500 dark:text-neutral-400 mb-2 uppercase tracking-wide">
-              {t('gearPages.components.hierarchy')}
-            </h3>
-            <GearComponentsTab components={components} />
-          </section>
-        )}
-      </TabsContent>
-
-      {isBike && (
-        <TabsContent value="setups">
-          <BikeSetupsSection gearId={gear.id} />
-        </TabsContent>
-      )}
-
-      {/* Wear tab: usage aggregates and service events placeholder */}
-      <TabsContent value="wear" className="space-y-6">
-        {isBike && <ChainRotationSection gearId={gear.id} components={components} />}
-        <GearWearTab item={gear} />
-      </TabsContent>
-    </Tabs>
-  )
-}
-
-// ── Stats Card ──────────────────────────────────────────────────────────────────
-
-function StatCard({ label, value }: { label: string; value: string | null }) {
-  return (
-    <div className="rounded-lg border border-neutral-200 dark:border-neutral-800 p-3">
-      <div className="text-xs text-neutral-500 dark:text-neutral-400 mb-1">{label}</div>
-      <div className="text-lg font-semibold text-neutral-900 dark:text-neutral-100 tabular-nums">
-        {value ?? '\u2014'}
-      </div>
     </div>
   )
 }
