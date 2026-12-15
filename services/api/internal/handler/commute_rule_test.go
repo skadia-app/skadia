@@ -1,14 +1,17 @@
 package handler
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"math"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
+	"github.com/skadia-app/skadia/services/api/internal/dbutil"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
@@ -155,11 +158,11 @@ func TestCommuteRuleExtensionUsesLockedBranches(t *testing.T) {
 		t.Fatal(err)
 	}
 	reverse := makeCommuteBranches("else_if", 23, 24, 21, 22, commuteRadiusM, tag)
-	if err := extendCommuteRuleRaw(ctx, db, stale, reverse); !errors.Is(err, errCommuteDuplicate) {
+	if _, err := extendCommuteRuleRaw(ctx, db, stale, reverse); !errors.Is(err, errCommuteDuplicate) {
 		t.Fatalf("duplicate of edited route: %v", err)
 	}
 	extra := makeCommuteRoundtripBranches("else_if", 11, 12, 13, 14, commuteRadiusM, tag)
-	if err := extendCommuteRuleRaw(ctx, db, stale, extra); err != nil {
+	if _, err := extendCommuteRuleRaw(ctx, db, stale, extra); err != nil {
 		t.Fatal(err)
 	}
 
@@ -199,8 +202,71 @@ func TestCommuteRuleRoundTripHTTP(t *testing.T) {
 		body := `{"activity_id":"` + activityID + `"` + tc.dest + `}`
 		rr := httptest.NewRecorder()
 		h.CreateOrExtendCommuteRule(rr, ruleSafetyRequest(http.MethodPost, "/api/v1/automation-rules/commute", userID, "", body))
+		if rr.Code == http.StatusOK || rr.Code == http.StatusCreated {
+			var result commuteRuleResponse
+			if err := json.Unmarshal(rr.Body.Bytes(), &result); err != nil || !result.Saved || result.Applied || result.Reason != "unchanged" {
+				t.Fatalf("short round trip: %v %s", err, rr.Body)
+			}
+		}
 		if rr.Code != tc.want {
 			t.Fatalf("destination %q: HTTP %d, want %d: %s", tc.dest, rr.Code, tc.want, rr.Body.String())
+		}
+	}
+}
+
+func TestCommuteRuleAppliesOnlySavedRouteAfterUnlock(t *testing.T) {
+	h, db, user, _ := systemSyncHandlerEnv(t)
+	ctx := t.Context()
+	tag, err := db.GetSystemTagIDByCode(ctx, user, commuteTagSystemCode)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ruleSafetyRule(t, db.Pool, user, true, nil, `[{"action":"set_visibility","params":{"visibility":"public"}}]`)
+	// The tag write must be able to take the same lock on its own connection.
+	fn := "test_commute_lock_" + user[:8]
+	key := dbutil.AdvisoryLockKey(user + "_commute_rule")
+	if _, err := db.Pool.Exec(ctx, fmt.Sprintf(`
+		CREATE FUNCTION %[1]s() RETURNS trigger LANGUAGE plpgsql AS $$
+		BEGIN
+			IF NOT pg_try_advisory_xact_lock(%[2]d::bigint) THEN RAISE EXCEPTION 'save lock held'; END IF;
+			RETURN NEW;
+		END $$;
+		CREATE TRIGGER %[1]s BEFORE INSERT ON activity_tags
+		FOR EACH ROW WHEN (NEW.tag_id='%[3]s'::uuid) EXECUTE FUNCTION %[1]s();`, fn, key, tag)); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if _, err := db.Pool.Exec(context.Background(), `DROP TRIGGER `+fn+` ON activity_tags; DROP FUNCTION `+fn+`();`); err != nil {
+			t.Error(err)
+		}
+	}()
+	for i, reason := range []string{"", "", "unchanged", "rule_inactive"} {
+		var id string
+		if err := db.Pool.QueryRow(ctx, `INSERT INTO activities(user_id, sport_type, started_at, start_location, end_location, has_gps, distance_m)
+			VALUES ($1,'cycling',now(),ST_SetSRID(ST_Point(12,11),4326),ST_SetSRID(ST_Point($2,14),4326),true,5500)
+			RETURNING id`, user, float64(13+i)).Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		if reason == "unchanged" {
+			if err := db.RecordTagRemoval(ctx, id, tag); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if reason == "rule_inactive" {
+			if _, err := db.Pool.Exec(ctx, `UPDATE automation_rules SET is_active=false WHERE user_id=$1 AND system_type='commute_auto'`, user); err != nil {
+				t.Fatal(err)
+			}
+		}
+		rr := httptest.NewRecorder()
+		h.CreateOrExtendCommuteRule(rr, ruleSafetyRequest(http.MethodPost, "/api/v1/automation-rules/commute", user, "", `{"activity_id":"`+id+`"}`))
+		var result commuteRuleResponse
+		if err := json.Unmarshal(rr.Body.Bytes(), &result); err != nil || !result.Saved || result.Created != (i == 0) || result.Applied != (reason == "") || result.Reason != reason {
+			t.Fatalf("route %d: %s (%v)", i, rr.Body, err)
+		}
+		var valid bool
+		if err := db.Pool.QueryRow(ctx, `SELECT is_commute=$3 AND visibility<>'public' FROM activities WHERE user_id=$1 AND id=$2`,
+			user, id, result.Applied).Scan(&valid); err != nil || !valid {
+			t.Fatalf("route %d: unexpected commute or unrelated mutation: %v", i, err)
 		}
 	}
 }

@@ -278,7 +278,7 @@ func TestCommuteRulePathsRefreshHasAutomation(t *testing.T) {
 		t.Fatalf("GetRule: %v", err)
 	}
 	extBranches := makeCommuteBranches("else_if", 11, 12, 13, 14, commuteRadiusM, commuteTagID)
-	if err := extendCommuteRuleRaw(ctx, db, rule, extBranches); err != nil {
+	if _, err := extendCommuteRuleRaw(ctx, db, rule, extBranches); err != nil {
 		t.Fatalf("extendCommuteRuleRaw: %v", err)
 	}
 	if !hasAuto() {
