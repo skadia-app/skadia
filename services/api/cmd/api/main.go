@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"errors"
 	"log/slog"
 	"net/http"
 	_ "net/http/pprof"
@@ -15,9 +14,6 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
-	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/skadia-app/skadia/services/api/internal/analytics"
@@ -29,7 +25,6 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/dem"
 	"github.com/skadia-app/skadia/services/api/internal/event"
-	"github.com/skadia-app/skadia/services/api/internal/garmin"
 	"github.com/skadia-app/skadia/services/api/internal/gdprartifacts"
 	"github.com/skadia-app/skadia/services/api/internal/handler"
 	analyticshandler "github.com/skadia-app/skadia/services/api/internal/handler/analytics"
@@ -45,30 +40,6 @@ import (
 )
 
 const metricsAddrEnv = "SKADIA_METRICS_ADDR"
-
-// exitIfMaintenanceMode stops the startup through exit while the
-// maintenance mode flag is set (or cannot be read).
-func exitIfMaintenanceMode(ctx context.Context, pool *pgxpool.Pool, exit func(int)) {
-	var maintenanceValue string
-	var maintenanceSetAt time.Time
-	err := pool.QueryRow(ctx,
-		`SELECT value, set_at FROM system_flags WHERE key = 'maintenance_mode' AND expires_at > NOW()`).Scan(&maintenanceValue, &maintenanceSetAt)
-	if err == nil {
-		slog.Error("maintenance mode active — server cannot start",
-			"reason", maintenanceValue,
-			"set_at", maintenanceSetAt,
-			"help", "Complete the storage migration or see docs for recovery steps")
-		exit(1)
-	}
-	if errors.Is(err, pgx.ErrNoRows) {
-		return
-	}
-	if pgErr, ok := errors.AsType[*pgconn.PgError](err); ok && pgErr.Code == "42P01" {
-		return
-	}
-	slog.Error("failed to check maintenance mode", "error", err)
-	exit(1)
-}
 
 func main() {
 	// Parse LOG_LEVEL before config.Load() so startup logs use the correct level.
@@ -173,72 +144,9 @@ func main() {
 	}
 	tasks.SetDefault(taskEngine)
 
-	if devReconcile, err := db.ReconcileDevAuthUser(ctx, cfg.DevAuth); err != nil {
-		slog.Error("failed to reconcile dev auth user", "error", err)
-		exitStartup(1)
-	} else if devReconcile != database.DevUserReconcileAbsent && devReconcile != database.DevUserReconcilePreserved {
-		slog.Info("dev auth user reconciled", "dev_auth", cfg.DevAuth, "action", devReconcile)
-	}
-	// The tile server uses a database-specific login, which the migrations create
-	// without a password. It starts only after the API is healthy, so the
-	// password from TILES_DATABASE_URL is in place before its first login.
-	// Tiles are optional: a failure is logged and the API keeps starting.
-	if cfg.TilesDatabaseURL == "" {
-		slog.Info("TILES_DATABASE_URL not set; the API does not manage the tile server role password")
-	} else if database.TilesPasswordMatchesOwner(cfg.DatabaseURL, cfg.TilesDatabaseURL) {
-		slog.Error("the tile server requires its own password. Run scripts/setup.sh or set TILES_DB_PASSWORD")
-		exitStartup(1)
-	} else if applied, err := db.EnsureTilesRolePassword(ctx, cfg.TilesDatabaseURL); err != nil {
-		slog.Error("failed to set the tile server role password; the tile server cannot log in", "role", db.TilesRoleName(), "error", err)
-	} else if !applied {
-		slog.Warn("TILES_DATABASE_URL does not name the tile server role with a password; no role password was changed", "role", db.TilesRoleName())
-	}
-	courseEligibilityProjectionReady := &atomic.Bool{}
-	if cfg.ReadonlyDatabaseURL != "" {
-		if err := db.OpenReadonly(ctx, cfg.ReadonlyDatabaseURL); err != nil {
-			if !database.IsReadonlyAuthError(err) {
-				slog.Error("failed to connect to readonly database", "error", err)
-				exitStartup(1)
-			}
-			slog.Warn("readonly database connection failed; synchronizing the readonly role password and retrying", "error", err)
-			if syncErr := db.EnsureReadonlyRolePassword(ctx, cfg.ReadonlyDatabaseURL); syncErr != nil {
-				slog.Error("failed to synchronize readonly database role", "error", syncErr)
-				exitStartup(1)
-			}
-			if retryErr := db.OpenReadonly(ctx, cfg.ReadonlyDatabaseURL); retryErr != nil {
-				slog.Error("failed to connect to readonly database", "error", retryErr)
-				exitStartup(1)
-			}
-		}
-	} else {
-		slog.Warn("READONLY_DATABASE_URL is not configured; agent read tools will fall back to the owner database pool without readonly RLS enforcement, and SQL/preview tools will be unavailable")
-	}
-	if err := shadowfs.CanonicalizeParentTypes(ctx, db.Pool); err != nil {
-		slog.Error("failed to canonicalize parent_type values", "error", err)
+	if !prepareDatabase(ctx, db, cfg) {
 		exitStartup(1)
 	}
-
-	// Phase 4b.A.4: idempotent system-artifact backfill. Replaces the previous
-	// pattern of writing a one-shot migration for each new system rule. Safe
-	// to call on every startup — gated by users.system_artifacts_version
-	// (per-user) and pg_try_advisory_lock(sweepAdvisoryLockKey) across pods.
-	// Per-user failures log but do not abort startup.
-	if err := automation.EnsureSystemArtifactsForAllUsers(ctx, db); err != nil {
-		slog.Warn("system-artifacts backfill at startup failed (non-fatal)", "error", err)
-	}
-
-	// Ensure TimescaleDB Continuous Aggregates exist (cannot be created inside
-	// golang-migrate transactions — see migration 000242 placeholder).
-	if err := garmin.EnsureMonitoringDailyCA(ctx, db.Pool); err != nil {
-		slog.Error("failed to ensure health_monitoring_daily CA", "error", err)
-		exitStartup(1)
-	}
-
-	// Clean up expired system_flags
-	if _, err := db.Pool.Exec(ctx, `DELETE FROM system_flags WHERE expires_at < NOW()`); err != nil {
-		slog.Warn("failed to clean up expired system_flags", "error", err)
-	}
-
 	exitIfMaintenanceMode(ctx, db.Pool, exitStartup)
 
 	// Bootstrap admin from env vars (for headless/CI setup). An unusable
@@ -250,45 +158,15 @@ func main() {
 		exitStartup(1)
 	}
 
-	// PMC service — always created; used by event consumer and recompute endpoint.
+	courseEligibilityProjectionReady := &atomic.Bool{}
 	pmcService := &pmc.Service{DB: db}
-
-	// Best Efforts service — always created; used by recompute and recalc endpoints.
 	bestEffortsService := &bestefforts.Service{Store: db}
 
-	// Seed library.default_schema.* settings if not yet stored.
-	{
-		seedRenderer := shadowfs.NewSchemaRenderer()
-		librarySeedDefaults := make(map[string]string, len(shadowfs.UserFacingFileTypes))
-		for _, ft := range shadowfs.UserFacingFileTypes {
-			librarySeedDefaults["library.default_schema."+ft] = seedRenderer.DefaultSchema(ft)
-		}
-		if err := settings.ApplySeedsIfMissing(ctx, settingsStore, librarySeedDefaults); err != nil {
-			slog.Error("startup: ApplySeedsIfMissing failed", "error", err)
-		}
-	}
-
-	// ShadowFS (unified storage) — both backends always created when configured;
-	// UnifiedShadowFS routes to the target backend and can read from either.
+	seedLibraryDefaults(ctx, settingsStore)
 	backends := newStorageBackends(cfg)
 	store := backends.store(db.Pool, cfg, cfg.StorageBackend, settingsStore)
-	slog.Info("shadowfs: unified backend active", "target", cfg.StorageBackend)
-
-	// S3 startup connectivity check — fail fast when STORAGE_BACKEND=s3 but S3 is unreachable.
-	// Without this guard, imports silently lose media files (uploaded to non-existent S3,
-	// then temp directory cleaned up → data permanently lost).
-	if cfg.StorageBackend == "s3" && store.S3Configured() {
-		pingCtx, pingCancel := context.WithTimeout(context.Background(), 10*time.Second)
-		if err := store.PingS3(pingCtx); err != nil {
-			pingCancel()
-			slog.Error("STORAGE_BACKEND=s3 but S3 is unreachable — refusing to start (would cause silent data loss on imports)", "error", err)
-			if cfg.StorageMode == "s3-local-garage" {
-				slog.Error("local Garage S3 is selected: a fresh Garage has no layout, buckets, or access key until it is initialized — run ./scripts/init-garage.sh --start, then restart the api service")
-			}
-			exitStartup(1)
-		}
-		pingCancel()
-		slog.Info("shadowfs: S3 connectivity verified", "endpoint", cfg.S3Endpoint, "bucket", cfg.S3Bucket)
+	if !storageReady(cfg, store) {
+		exitStartup(1)
 	}
 
 	artifactStore, err := buildGDPRArtifactStore(cfg)
