@@ -1,0 +1,273 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { MemoryRouter } from 'react-router-dom'
+import { afterEach, expect, it, vi } from 'vitest'
+import { apiClient } from '@/api/client'
+import { getMe } from '@/api/auth'
+import { fetchTrackPreviews, type TrackPreviewsResponse } from '@/api/heatmap'
+import { assignActivitiesToTag, syncTagLocation } from '@/api/tags'
+import { i18n } from '@/i18n/i18n'
+import { GlobalSportSettingsProvider } from '@/lib/globalSportSettings'
+import { ModalProvider } from '@/lib/modal'
+import { ToastProvider } from '@/lib/toast'
+import { UserProvider } from '@/providers/UserProvider'
+import MapPage from '../MapPage'
+
+vi.mock('@/api/auth', async importOriginal => ({
+  ...(await importOriginal<typeof import('@/api/auth')>()),
+  getMe: vi.fn(),
+}))
+vi.mock('@/api/client', async importOriginal => ({
+  ...(await importOriginal<typeof import('@/api/client')>()),
+  apiClient: vi.fn(),
+}))
+vi.mock('@/api/heatmap', async importOriginal => ({
+  ...(await importOriginal<typeof import('@/api/heatmap')>()),
+  fetchTrackPreviews: vi.fn(),
+}))
+vi.mock('@/api/tags', async importOriginal => ({
+  ...(await importOriginal<typeof import('@/api/tags')>()),
+  assignActivitiesToTag: vi.fn(async () => {}),
+  syncTagLocation: vi.fn(async () => ({ updated_count: 1 })),
+}))
+
+// Use the page's actual hooks, editor and panels. Only the map renderer and HTTP boundary are simulated.
+function makeMap() {
+  const handlers = new Map<string, Set<(event: unknown) => void>>()
+  const canvas = document.createElement('canvas')
+  const sources = new Map<string, { tiles?: string[]; setData: ReturnType<typeof vi.fn> }>()
+  const layers = new Set<string>()
+  return {
+    on(event: string, handler: string | ((event: unknown) => void)) {
+      if (typeof handler === 'string') return
+      if (!handlers.has(event)) handlers.set(event, new Set())
+      handlers.get(event)!.add(handler)
+    },
+    off(event: string, handler: string | ((event: unknown) => void)) {
+      if (typeof handler !== 'string') handlers.get(event)?.delete(handler)
+    },
+    emit(event: string, data = {}) {
+      act(() => handlers.get(event)?.forEach(handler => handler(data)))
+    },
+    addControl: vi.fn(),
+    setMissingStyleImageResolver: vi.fn(),
+    isStyleLoaded: () => true,
+    resize: vi.fn(),
+    remove: vi.fn(),
+    getCanvas: () => canvas,
+    getCenter: () => ({ lng: 1, lat: 2 }),
+    getZoom: () => 8,
+    jumpTo: vi.fn(),
+    project: () => ({ x: 50, y: 50 }),
+    unproject: () => ({ lng: 3, lat: 4 }),
+    getStyle: () => ({ layers: [...layers].map(id => ({ id })) }),
+    setStyle: vi.fn(() => {
+      sources.clear()
+      layers.clear()
+    }),
+    getLayer: (id: string) => layers.has(id),
+    addLayer: ({ id }: { id: string }) => layers.add(id),
+    removeLayer: (id: string) => layers.delete(id),
+    moveLayer: vi.fn(),
+    addSource: vi.fn((id: string, spec: { tiles?: string[] }) => sources.set(id, { ...spec, setData: vi.fn() })),
+    getSource: (id: string) => sources.get(id),
+    removeSource: (id: string) => sources.delete(id),
+    setFilter: vi.fn(),
+    setLayoutProperty: vi.fn(),
+    setPaintProperty: vi.fn(),
+    queryRenderedFeatures: vi.fn((): { properties: { activity_id: string } }[] => []),
+  }
+}
+
+let map: ReturnType<typeof makeMap>
+vi.mock('@/lib/maplibre', async () => ({
+  ...(await import('maplibre-gl')),
+  Map: class {
+    constructor() {
+      map = makeMap()
+      Object.assign(this, map)
+    }
+  },
+  Marker: class {
+    constructor(private options: { element: HTMLElement }) {}
+    getElement() {
+      return this.options.element
+    }
+    setLngLat() {
+      return this
+    }
+    addTo() {
+      document.body.append(this.getElement())
+      return this
+    }
+    on() {
+      return this
+    }
+    remove() {
+      this.getElement().remove()
+    }
+  },
+}))
+
+const profile = { user_id: 'example', locale: 'de', units: 'metric' }
+const pin = { id: 'place', name: 'Place', lat: 2, lng: 1, color: '#ff0000', activity_count: 0 }
+function renderPage({ retryProfile = false, withPin = false } = {}) {
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe() {}
+      disconnect() {}
+      unobserve() {}
+    },
+  )
+  localStorage.setItem(
+    'skadia-map-viewport',
+    JSON.stringify({ center: [1, 2], zoom: 8, viewMode: 'tracks', baseStyle: 'first' }),
+  )
+  localStorage.setItem('skadia-map-overlays', JSON.stringify({ showWaters: true }))
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity, enabled: false } } })
+  client.setQueryDefaults(['me'], { enabled: true })
+  if (!retryProfile) client.setQueryData(['me'], profile)
+  client.setQueryData(['capabilities'], { routing: true })
+  client.setQueryData(['map-layers'], {
+    layers: ['first', 'second'].map((key, i) => ({
+      key,
+      id: i + 1,
+      name: key,
+      enabled: true,
+      is_system: true,
+      source_kind: 'vector_style',
+      style_url: location.origin + '/' + key + '.json',
+      role: 'base',
+    })),
+    system_visibility: {},
+  })
+  client.setQueryData(['sport-type-stats', ''], [])
+  client.setQueryData(['sport-type-stats', '|'], [])
+  client.setQueryData(['tags'], withPin ? [pin] : [])
+  vi.mocked(apiClient).mockImplementation(async <T,>(path: string, options?: { method?: string }) => {
+    if (path === '/me') return profile as T
+    if (path === '/tags' && options?.method === 'POST') return { id: 'new', name: 'New place' } as T
+    if (path === '/tags' && withPin) return [pin] as T
+    if (path === '/activities/four') return { tags: ['existing'] } as T
+    return [] as T
+  })
+  if (retryProfile) vi.mocked(getMe).mockRejectedValueOnce(new Error('temporary error'))
+  render(
+    <QueryClientProvider client={client}>
+      <MemoryRouter initialEntries={['/map']}>
+        <ToastProvider>
+          <ModalProvider>
+            <UserProvider>
+              <GlobalSportSettingsProvider>
+                <MapPage />
+              </GlobalSportSettingsProvider>
+            </UserProvider>
+          </ModalProvider>
+        </ToastProvider>
+      </MemoryRouter>
+    </QueryClientProvider>,
+  )
+}
+
+afterEach(() => {
+  cleanup()
+  localStorage.clear()
+  vi.unstubAllGlobals()
+  vi.resetAllMocks()
+})
+
+it('recovers the profile via the configured API and restores activity and geographic layers after a style change', async () => {
+  renderPage({ retryProfile: true })
+  await waitFor(() => expect(getMe).toHaveBeenCalledTimes(1))
+  await waitFor(() => expect(apiClient).toHaveBeenCalledWith('/me'))
+  map.emit('style.load')
+  await waitFor(() => expect(map.getLayer('heatmap-lines')).toBe(true))
+  expect(new URL(map.getSource('heatmap')!.tiles![0]).searchParams.get('user_id')).toBe(profile.user_id)
+  fireEvent.click(screen.getByText(i18n.t('map.viewModes.heatmap')))
+  expect(map.addSource.mock.calls.filter(([id]) => id === 'heatmap')).toHaveLength(2)
+  fireEvent.click(screen.getByLabelText('second'))
+  expect(map.setStyle).toHaveBeenCalledTimes(1)
+  map.emit('style.load')
+  expect(map.jumpTo).toHaveBeenCalledWith({ center: { lng: 1, lat: 2 }, zoom: 8 })
+  expect(map.getLayer('waters-layer')).toBe(true)
+  expect(map.getLayer('heatmap-base')).toBe(true)
+  expect(JSON.parse(localStorage.getItem('skadia-map-viewport')!)).toMatchObject({
+    baseStyle: 'second',
+    viewMode: 'heatmap',
+  })
+})
+
+it('ignores a stale track preview and keeps the editor active while the planner sidebar is collapsed', async () => {
+  renderPage()
+  map.emit('style.load')
+  const point = { x: 20, y: 25 }
+  const click = { point, lngLat: { lng: 1, lat: 2 }, originalEvent: { button: 0 } }
+  let finish!: (data: TrackPreviewsResponse) => void
+  vi.mocked(fetchTrackPreviews).mockReturnValueOnce(
+    new Promise(resolve => {
+      finish = resolve
+    }),
+  )
+  map.queryRenderedFeatures.mockReturnValueOnce([{ properties: { activity_id: 'track' } }])
+  map.emit('mousedown', click)
+  map.emit('dragstart')
+  map.emit('click', click)
+  expect(fetchTrackPreviews).not.toHaveBeenCalled()
+  map.emit('mousedown', click)
+  map.emit('click', click)
+  expect(fetchTrackPreviews).toHaveBeenCalledWith(['track'], { limit: 50, offset: 0 })
+  fireEvent.click(screen.getByTitle(i18n.t('map.routePlanner')))
+  fireEvent.click(screen.getByTitle(i18n.t('map.hideRoutePlanner')))
+  expect(localStorage.getItem('skadia-planner-panel-visible')).toBe('false')
+  map.emit('click', click)
+  expect(map.getSource('route-planner-waypoints-source')?.setData).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      features: [expect.objectContaining({ geometry: { type: 'Point', coordinates: [1, 2] } })],
+    }),
+  )
+  fireEvent.click(screen.getByTitle(i18n.t('map.showRoutePlanner')))
+  fireEvent.click(screen.getByTitle(i18n.t('routePlanner.panel.close')))
+  expect(map.getLayer('route-planner-line')).toBe(false)
+  await act(async () => finish({ total: 1, items: [{ id: 'track' } as TrackPreviewsResponse['items'][number]] }))
+  expect(map.setFilter).toHaveBeenLastCalledWith('heatmap-track-highlight-line', ['==', ['get', 'activity_id'], ''])
+  expect(fetchTrackPreviews).toHaveBeenCalledTimes(1)
+})
+
+it('assigns direct and nearby drops exactly once, and asks before creating a distant location', async () => {
+  renderPage({ withPin: true })
+  map.emit('style.load')
+  const canvas = map.getCanvas()
+  const drop = (element: Element, x: number, ids: unknown) => {
+    const event = new MouseEvent('drop', { clientX: x, clientY: 50, bubbles: true, cancelable: true })
+    Object.defineProperty(event, 'dataTransfer', {
+      value: { getData: (type: string) => (type === 'application/skadia-activities' ? JSON.stringify(ids) : '') },
+    })
+    fireEvent(element, event)
+  }
+  drop(canvas, 55, [123])
+  expect(assignActivitiesToTag).not.toHaveBeenCalled()
+  drop(document.querySelector('[data-tag-id="place"]')!, 50, ['one'])
+  await waitFor(() => expect(syncTagLocation).toHaveBeenCalledTimes(1))
+  drop(canvas, 55, ['two', 'three'])
+  await waitFor(() => expect(syncTagLocation).toHaveBeenCalledTimes(2))
+  expect(vi.mocked(assignActivitiesToTag).mock.calls).toEqual([
+    ['place', ['one']],
+    ['place', ['two', 'three']],
+  ])
+  drop(canvas, 300, ['four'])
+  const name = screen.getByPlaceholderText(i18n.t('map.locationTags.locationNamePlaceholder'))
+  expect(apiClient).not.toHaveBeenCalledWith('/tags', expect.objectContaining({ method: 'POST' }))
+  fireEvent.change(name, { target: { value: ' New place ' } })
+  fireEvent.click(screen.getByText(i18n.t('map.locationTags.createAndAssign')))
+  await waitFor(() => expect(syncTagLocation).toHaveBeenCalledWith('new'))
+  expect(apiClient).toHaveBeenCalledWith('/tags', {
+    method: 'POST',
+    body: expect.objectContaining({ name: 'New place', lng: 3, lat: 4 }),
+  })
+  expect(apiClient).toHaveBeenCalledWith('/activities/four', {
+    method: 'PATCH',
+    body: { tags: ['existing', 'New place'] },
+  })
+  expect(assignActivitiesToTag).toHaveBeenCalledTimes(2)
+})
