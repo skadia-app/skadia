@@ -2,13 +2,114 @@ package agent
 
 import (
 	"encoding/json"
+	"io"
 	"strings"
 
 	"github.com/google/uuid"
 	"github.com/skadia-app/skadia/services/api/internal/agent/llmwire"
 )
 
+type errorChatStream struct {
+	err error
+}
+
+func (s *errorChatStream) Next() bool                       { return false }
+func (s *errorChatStream) Current() llmwire.ChatStreamEvent { return llmwire.ChatStreamEvent{} }
+func (s *errorChatStream) Err() error                       { return s.err }
+
 var rawToolMarkupMarkers = []string{"<tool_call>", "<function="}
+
+type collectedStreamResult struct {
+	toolCalls        []pendingToolCall
+	content          string
+	reasoningContent string
+	hasReasoning     bool
+	reasoningDetails json.RawMessage
+	finishReason     string
+	streamed         bool
+	usage            TokenUsage
+}
+
+func collectLLMStream(messageID string, stream ChatStream, sink SSESink, usage *TokenUsage) (collectedStreamResult, error) {
+	return collectStream(messageID, stream, sink, usage, false)
+}
+
+func collectStream(messageID string, stream ChatStream, sink SSESink, usage *TokenUsage, suppressText bool) (collectedStreamResult, error) {
+	if closer, ok := stream.(io.Closer); ok {
+		defer closer.Close()
+	}
+	acc := llmwire.NewToolCallAccumulator(0)
+	var res collectedStreamResult
+	var visibleContent, reasoningContent strings.Builder
+	text := visibleText{suppressed: suppressText}
+	emit := func(chunk string) error {
+		if chunk == "" {
+			return nil
+		}
+		visibleContent.WriteString(chunk)
+		res.streamed = true
+		return sink.Send(SSEEvent{Type: EventChunk, ID: messageID, Delta: chunk})
+	}
+	result := func() collectedStreamResult {
+		res.content = visibleContent.String()
+		res.reasoningContent = reasoningContent.String()
+		return res
+	}
+
+	for stream.Next() {
+		event := stream.Current()
+		if event.Error != nil {
+			return result(), llmwire.NewUpstreamStreamError("chat", event.Error)
+		}
+		if event.Usage != nil {
+			res.usage.observe(*event.Usage)
+		}
+		if event.FinishReason != "" {
+			res.finishReason = event.FinishReason
+		}
+		if event.ReasoningDelta != "" {
+			// Only echo back reasoning_content when the provider emitted that
+			// specific field (e.g. DeepSeek); avoid fabricating reasoning_content
+			// from providers that stream under "reasoning" (Groq/OpenRouter/Ollama).
+			if event.ReasoningField == "" || event.ReasoningField == "reasoning_content" {
+				reasoningContent.WriteString(event.ReasoningDelta)
+			}
+			if !res.hasReasoning {
+				res.hasReasoning = true
+				if err := sink.Send(SSEEvent{Type: EventThinking, ID: messageID, Code: CodeReasoning, Step: ThinkingReasoning}); err != nil {
+					return result(), err
+				}
+			}
+		}
+		if len(event.ReasoningDetails) > 0 && string(event.ReasoningDetails) != "null" {
+			res.reasoningDetails = mergeReasoningDetails(res.reasoningDetails, event.ReasoningDetails)
+		}
+		for _, tc := range event.ToolCalls {
+			if err := acc.Add(tc); err != nil {
+				return result(), err
+			}
+		}
+		if event.Delta != "" {
+			if err := emit(text.push(event.Delta)); err != nil {
+				return result(), err
+			}
+		}
+	}
+	if err := stream.Err(); err != nil {
+		return result(), err
+	}
+	if err := emit(text.pending); err != nil {
+		return result(), err
+	}
+	res.toolCalls = pendingCalls(acc.Finalize())
+	if usage != nil && res.usage.TotalTokens > 0 {
+		usage.PromptTokens += res.usage.PromptTokens
+		usage.CompletionTokens += res.usage.CompletionTokens
+		usage.TotalTokens += res.usage.TotalTokens
+		usage.CachedPromptTokens += res.usage.CachedPromptTokens
+	}
+	return result(), nil
+}
 
 // Providers may repeat cumulative counts or report prompt and completion
 // tokens separately. Keep the highest counts within this request.

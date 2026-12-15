@@ -146,18 +146,9 @@ func (a *Agent) Stream(ctx context.Context, req ChatRequest, sink SSESink) error
 
 	streamHop := a.streamChat
 	if streamHop == nil {
-		httpClient := llmwire.NewSSRFProtectedHTTPClientWithPolicy(10*time.Minute, cfg.EndpointPolicy)
-		defer httpClient.CloseIdleConnections()
-		client, clientErr := newLLMClientWithHTTP(cfg, httpClient)
-		if clientErr != nil {
-			streamHop = func(context.Context, LLMConfig, llmwire.ChatRequest) ChatStream {
-				return &errorChatStream{err: clientErr}
-			}
-		} else {
-			streamHop = func(callCtx context.Context, _ LLMConfig, params llmwire.ChatRequest) ChatStream {
-				return client.Stream(callCtx, params)
-			}
-		}
+		stream, closeClient := newTurnStream(cfg)
+		defer closeClient()
+		streamHop = stream
 	}
 
 	var usage TokenUsage
@@ -443,14 +434,6 @@ func (a *Agent) chatParams(cfg LLMConfig, profile *ModelProfile, messages []conv
 	return params
 }
 
-type errorChatStream struct {
-	err error
-}
-
-func (s *errorChatStream) Next() bool                       { return false }
-func (s *errorChatStream) Current() llmwire.ChatStreamEvent { return llmwire.ChatStreamEvent{} }
-func (s *errorChatStream) Err() error                       { return s.err }
-
 func effectiveContextWindow(profile *ModelProfile, cfg LLMConfig) int {
 	if cfg.ContextWindow > 0 {
 		window := cfg.ContextWindow
@@ -676,95 +659,6 @@ func (a *Agent) resolveLLM(ctx context.Context, userID string) (LLMConfig, error
 
 func (a *Agent) loadPrefs(ctx context.Context, userID string) (*ChatPreferences, error) {
 	return a.preferences.LoadChatPreferences(ctx, userID)
-}
-
-type collectedStreamResult struct {
-	toolCalls        []pendingToolCall
-	content          string
-	reasoningContent string
-	hasReasoning     bool
-	reasoningDetails json.RawMessage
-	finishReason     string
-	streamed         bool
-	usage            TokenUsage
-}
-
-func collectLLMStream(messageID string, stream ChatStream, sink SSESink, usage *TokenUsage) (collectedStreamResult, error) {
-	return collectStream(messageID, stream, sink, usage, false)
-}
-
-func collectStream(messageID string, stream ChatStream, sink SSESink, usage *TokenUsage, suppressText bool) (collectedStreamResult, error) {
-	acc := llmwire.NewToolCallAccumulator(0)
-	var res collectedStreamResult
-	var visibleContent, reasoningContent strings.Builder
-	text := visibleText{suppressed: suppressText}
-	emit := func(chunk string) error {
-		if chunk == "" {
-			return nil
-		}
-		visibleContent.WriteString(chunk)
-		res.streamed = true
-		return sink.Send(SSEEvent{Type: EventChunk, ID: messageID, Delta: chunk})
-	}
-	result := func() collectedStreamResult {
-		res.content = visibleContent.String()
-		res.reasoningContent = reasoningContent.String()
-		return res
-	}
-
-	for stream.Next() {
-		event := stream.Current()
-		if event.Error != nil {
-			return result(), llmwire.NewUpstreamStreamError("chat", event.Error)
-		}
-		if event.Usage != nil {
-			res.usage.observe(*event.Usage)
-		}
-		if event.FinishReason != "" {
-			res.finishReason = event.FinishReason
-		}
-		if event.ReasoningDelta != "" {
-			// Only echo back reasoning_content when the provider emitted that
-			// specific field (e.g. DeepSeek); avoid fabricating reasoning_content
-			// from providers that stream under "reasoning" (Groq/OpenRouter/Ollama).
-			if event.ReasoningField == "" || event.ReasoningField == "reasoning_content" {
-				reasoningContent.WriteString(event.ReasoningDelta)
-			}
-			if !res.hasReasoning {
-				res.hasReasoning = true
-				if err := sink.Send(SSEEvent{Type: EventThinking, ID: messageID, Code: CodeReasoning, Step: ThinkingReasoning}); err != nil {
-					return result(), err
-				}
-			}
-		}
-		if len(event.ReasoningDetails) > 0 && string(event.ReasoningDetails) != "null" {
-			res.reasoningDetails = mergeReasoningDetails(res.reasoningDetails, event.ReasoningDetails)
-		}
-		for _, tc := range event.ToolCalls {
-			if err := acc.Add(tc); err != nil {
-				return result(), err
-			}
-		}
-		if event.Delta != "" {
-			if err := emit(text.push(event.Delta)); err != nil {
-				return result(), err
-			}
-		}
-	}
-	if err := stream.Err(); err != nil {
-		return result(), err
-	}
-	if err := emit(text.pending); err != nil {
-		return result(), err
-	}
-	res.toolCalls = pendingCalls(acc.Finalize())
-	if usage != nil && res.usage.TotalTokens > 0 {
-		usage.PromptTokens += res.usage.PromptTokens
-		usage.CompletionTokens += res.usage.CompletionTokens
-		usage.TotalTokens += res.usage.TotalTokens
-		usage.CachedPromptTokens += res.usage.CachedPromptTokens
-	}
-	return result(), nil
 }
 
 func compressOldToolResults(messages []conversationMessage) {

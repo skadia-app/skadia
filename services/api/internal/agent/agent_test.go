@@ -548,6 +548,50 @@ func TestAgentStreamStopsWhenBaseRequestCannotFitContext(t *testing.T) {
 	}
 }
 
+type closeTrackingStream struct {
+	fakeStream
+	closes int
+}
+
+func (s *closeTrackingStream) Close() error {
+	s.closes++
+	return nil
+}
+
+type failingEventSink struct {
+	captureSink
+	err error
+}
+
+func (s *failingEventSink) Send(SSEEvent) error { return s.err }
+
+func TestCollectLLMStreamClosesOnEarlyReturn(t *testing.T) {
+	collect := func(t *testing.T, event llmwire.ChatStreamEvent, sink SSESink) error {
+		t.Helper()
+		stream := &closeTrackingStream{}
+		stream.events = []llmwire.ChatStreamEvent{event, {Delta: "unread"}}
+		_, err := collectLLMStream("m", stream, sink, nil)
+		if stream.idx != 1 || stream.closes != 1 {
+			t.Errorf("events read = %d, closes = %d, want one of each", stream.idx, stream.closes)
+		}
+		return err
+	}
+
+	t.Run("sink failure", func(t *testing.T) {
+		sendErr := errors.New("client disconnected")
+		err := collect(t, llmwire.ChatStreamEvent{Delta: "answer"}, &failingEventSink{err: sendErr})
+		if !errors.Is(err, sendErr) {
+			t.Fatalf("collection error = %v, want %v", err, sendErr)
+		}
+	})
+	t.Run("invalid tool index", func(t *testing.T) {
+		event := llmwire.ChatStreamEvent{ToolCalls: []llmwire.ToolCallDelta{{Index: -1}}}
+		if err := collect(t, event, &captureSink{}); err == nil {
+			t.Fatal("expected invalid tool index error")
+		}
+	})
+}
+
 func TestCollectLLMStreamAccumulatesSplitToolDeltasAndGeneratesMissingIDs(t *testing.T) {
 	stream := &fakeStream{events: []llmwire.ChatStreamEvent{
 		{ToolCalls: []llmwire.ToolCallDelta{
