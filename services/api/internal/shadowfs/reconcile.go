@@ -47,8 +47,7 @@ type ReconcileResult struct {
 // NewReconcileJob creates a new reconciliation job.
 // local and s3 may be nil if the respective backend is not configured.
 // bucketFn maps fileType → S3 bucket name (may be nil when s3 is nil).
-// store is the server settings store; pass nil to skip lockdown enforcement
-// (call-sites in admin_storage.go and main.go need updating).
+// A nil settings store skips lockdown enforcement.
 func NewReconcileJob(pool *pgxpool.Pool, local, s3 StorageBackend, basePath string, bucketFn func(string) string, renderer *SchemaRenderer, store *settings.SettingsStore, keepVersions int) *ReconcileJob {
 	return &ReconcileJob{
 		pool:         pool,

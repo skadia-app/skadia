@@ -1,0 +1,200 @@
+package main
+
+import (
+	"context"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/skadia-app/skadia/services/api/internal/analytics"
+	"github.com/skadia-app/skadia/services/api/internal/auth"
+	"github.com/skadia-app/skadia/services/api/internal/capabilities"
+	"github.com/skadia-app/skadia/services/api/internal/config"
+	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/event"
+	"github.com/skadia-app/skadia/services/api/internal/handler"
+	"github.com/skadia-app/skadia/services/api/internal/pmc"
+	"github.com/skadia-app/skadia/services/api/internal/shadowfs"
+	"github.com/skadia-app/skadia/services/api/internal/shutdown"
+	"github.com/skadia-app/skadia/services/api/internal/tasks"
+)
+
+func startEvents(url string, pmcService *pmc.Service) (*event.Publisher, func()) {
+	pub, err := event.NewPublisher(url)
+	if err != nil {
+		slog.Warn("NATS unavailable, events will not be published", "error", err)
+		return nil, func() {}
+	}
+	// Bound repeated invalidations from all publishers per user.
+	pub.AnalyticsThrottle = event.NewThrottler(60*time.Second, 10_000)
+	consumer := event.NewConsumer(pub.JetStream(), pmcService)
+	if err := consumer.Start(); err != nil {
+		slog.Warn("PMC consumer failed to start", "error", err)
+		return pub, pub.Close
+	}
+	return pub, func() {
+		consumer.Stop()
+		pub.Close()
+	}
+}
+
+func startLocalWorkers(cfg *config.Config, db *database.DB, authMailer *auth.Mailer) {
+	if authMailer.HasOutbox() {
+		hostname, _ := os.Hostname()
+		if hostname == "" {
+			hostname = "api"
+		}
+		emailWorker := auth.NewEmailWorker("email-worker-"+hostname, authMailer, 10)
+		shutdown.Go("email-worker", func(ctx context.Context) { emailWorker.Run(ctx, 10*time.Second) })
+	}
+
+	// Library watcher (polling, local backend only)
+	if cfg.StorageBackend == "local" && cfg.LibrarySyncEnabled {
+		watcher := shadowfs.NewLibraryWatcher(db.Pool, cfg.LibraryBasePath, cfg.LibrarySyncAutoImport)
+		shutdown.Go("library-watcher", watcher.Run)
+	}
+}
+
+func newMaintenanceDeps(cfg *config.Config, h *handler.Handler, authHandler *auth.Handler, taskEngine *tasks.Engine, pub *event.Publisher) maintenanceDeps {
+	db := h.DB
+	// Maintenance runs as scheduled jobs of the task engine (one run per due
+	// time across all instances; local temp files per instance).
+	maintenance := maintenanceDeps{
+		importLogCleanup: runImportLogStaleCleanup(db),
+		gdprArtifacts:    authHandler.RunGDPRArtifactMaintenance,
+		localTransferFiles: func(ctx context.Context) error {
+			return authHandler.RunLocalTransferFileCleanup(ctx, taskEngine.WorkerID())
+		},
+		tokenCleanup:      db.CleanupExpiredTokens,
+		purgeDeletedUsers: runPurgeDeletedUsers(db, h.ShadowFS.DeleteAllForUser),
+		// The purge deletes files of a local store: only a worker that
+		// mounts the library may run it.
+		purgeNeedsLibrary:   cfg.LibraryBasePath != "" || cfg.StorageBackend == "local",
+		osmIndexes:          runOSMRequiredIndexes(db.Pool),
+		osmIndexMaintenance: cfg.OSMIndexMaintenance,
+		deviceOrphanCleanup: h.CleanupOrphanDevices,
+		idempotencyKeys:     runIdempotencyKeyCleanup(db),
+		agentRateLimits:     db.CleanupExpiredAgentRateLimits,
+	}
+	jobRetention := database.BackgroundJobRetention{
+		Days:       cfg.BackgroundJobRetentionDays,
+		ReportDays: cfg.BackgroundJobReportRetentionDays,
+	}
+	maintenance.jobRetention = runJobRetention(db, jobRetention)
+	maintenance.jobRetentionEnabled = jobRetention.Days != 0 || jobRetention.ReportDays != 0
+	if cfg.LibraryBasePath != "" {
+		reconcileJob := shadowfs.NewReconcileJob(db.Pool, h.Config.LocalBE, h.Config.S3BE, cfg.LibraryBasePath, h.Config.BucketFn, shadowfs.NewSchemaRenderer(), h.Settings, cfg.LibraryKeepVersions)
+		maintenance.shadowfsReconcile = runShadowfsReconcile(reconcileJob)
+	}
+	// Readiness reconcile needs NATS; its cadence stays env-driven
+	// (RECONCILE_TICK_INTERVAL_HOURS, see analytics.LoadReconcileConfig).
+	if pub != nil {
+		maintenance.readinessReconcile = func(ctx context.Context) error {
+			return analytics.ReconcileReadiness(ctx, db.Pool, pub)
+		}
+		maintenance.readinessInterval = analytics.LoadReconcileConfig().TickInterval
+	}
+	return maintenance
+}
+
+func startBackgroundJobs(ctx context.Context, cfg *config.Config, h *handler.Handler, authHandler *auth.Handler) func() {
+	// Restart the worker of segment recalculation runs left unfinished by a
+	// previous process; the runs keep their own lease, so this is safe on
+	// every instance.
+	go h.ResumeInterruptedJobs(ctx)
+
+	// Run lease jobs (resumable, multi-process safe): claims jobs whose lease
+	// is absent or expired, including ones a dead process left behind.
+	h.StartLeaseJobRunner()
+
+	// Start ML Service health probe (updates cached availability every 30s).
+	capabilities.StartMLProbe(ctx, cfg.MLServiceURL)
+
+	go cleanupImportDirs()
+	go recalculatePMC(ctx, h.DB, h.PMC)
+	stopWatchers := startHotfolderWatchers(ctx, cfg, h, authHandler)
+
+	// One-off: re-read developer field values of earlier imports from their
+	// original FIT files (recorded as done in server_settings once complete).
+	shutdown.Go("developer-field-reimport", func(ctx context.Context) {
+		if err := h.RunDeveloperFieldReimport(ctx); err != nil {
+			slog.Error("developer field reimport failed", "error", err)
+		}
+	})
+	return stopWatchers
+}
+
+// ZIP scans abandoned before import leave temporary directories behind.
+func cleanupImportDirs() {
+	tmpBase := os.TempDir()
+	entries, err := os.ReadDir(tmpBase)
+	if err != nil {
+		return
+	}
+	threshold := time.Now().Add(-2 * time.Hour)
+	for _, e := range entries {
+		if !e.IsDir() || !strings.HasPrefix(e.Name(), "skadia-import-") {
+			continue
+		}
+		info, err := e.Info()
+		if err != nil || info.ModTime().After(threshold) {
+			continue
+		}
+		path := filepath.Join(tmpBase, e.Name())
+		if rmErr := os.RemoveAll(path); rmErr != nil {
+			slog.Warn("startup cleanup: failed to remove orphaned temp dir", "path", path, "error", rmErr)
+		} else {
+			slog.Info("startup cleanup: removed orphaned temp dir", "path", path)
+		}
+	}
+}
+
+func recalculatePMC(ctx context.Context, db *database.DB, pmcService *pmc.Service) {
+	time.Sleep(2 * time.Second)
+	userIDs, err := db.ListActiveUserIDs(ctx)
+	if err != nil {
+		slog.Warn("startup PMC recalc: failed to list users", "error", err)
+		return
+	}
+	for _, uid := range userIDs {
+		if err := pmcService.RecalculatePMC(ctx, uid, time.Now()); err != nil {
+			slog.Warn("startup PMC recalc failed", "user_id", uid, "error", err)
+		}
+	}
+	slog.Info("startup PMC recalculation complete", "users", len(userIDs))
+}
+
+func startHotfolderWatchers(ctx context.Context, cfg *config.Config, h *handler.Handler, authHandler *auth.Handler) func() {
+	if h.ShadowFSConfig == nil || h.ShadowFSConfig.HotfolderPath == "" {
+		return func() {}
+	}
+	db := h.DB
+	if cfg.HotfolderUserID != "" {
+		slog.Warn("HOTFOLDER_USER_ID env var is deprecated and ignored; " +
+			"users control their hotfolder via the settings toggle")
+	}
+	serverCtx, serverCancel := context.WithCancel(context.Background())
+	upload := shadowfs.GuardHotfolderImports(serverCtx, db, h.UploadFromFile)
+	wm := shadowfs.NewWatcherManager(h.ShadowFSConfig.HotfolderPath, upload, h.Settings)
+	h.WatcherManager = wm
+	authHandler.WatcherManager = wm
+	wm.SyncUsers(ctx, db)
+	shutdown.Go("hotfolder-watchers", func(ctx context.Context) {
+		ticker := time.NewTicker(time.Minute)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				wm.SyncUsers(ctx, db)
+			}
+		}
+	})
+	return func() {
+		wm.StopAll()
+		serverCancel()
+	}
+}
