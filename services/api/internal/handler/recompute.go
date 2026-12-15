@@ -401,117 +401,17 @@ func (h *Handler) reprocessActivity(ctx context.Context, activityID, userID stri
 		}
 	}
 
-	// 4. Replace streams and track together: one transaction under the
-	// activity's stream lock, so a failure keeps both as stored. While the
-	// elevation decision is dem, the elevation model is re-applied to the
-	// re-parsed altitude before it is stored, and the totals are
-	// re-evaluated in the same transaction: when the model does not cover
-	// every GPS point or corrects none, the recorded altitude is stored and
-	// the decision falls back to the file value (dem_unavailable).
 	if doStreams {
-		var demTotals database.TotalsChange
-		err := h.DB.WithActivityStreamsLock(ctx, activityID, func(tx pgx.Tx) error {
-			demStream, _, err := h.DB.ReapplyDEMToParsedStreamsTx(ctx, tx, activityID, data.Streams)
-			if err != nil {
-				return err
-			}
-			if err := h.replaceStreamsAndTrackTx(ctx, tx, activityID, userID, data); err != nil {
-				return err
-			}
-			if demStream != database.DEMStreamUnchanged {
-				ch, err := h.DB.ApplyActivityTotalsTx(ctx, tx, activityID, database.TotalsOptions{
-					DEMStream:         demStream,
-					AltitudeRewritten: true,
-				})
-				if err != nil {
-					return fmt.Errorf("apply totals after DEM: %w", err)
-				}
-				demTotals = ch
-			}
-			return nil
-		})
-		if err != nil {
+		if err := run.replaceStreams(ctx, data); err != nil {
 			return err
 		}
-		if err := h.DB.AfterTotalsChange(ctx, demTotals); err != nil {
-			return fmt.Errorf("after totals change: %w", err)
-		}
-		if len(data.RRIntervals) > 0 {
-			if err := h.DB.InsertRRIntervals(ctx, activityID, data.RRIntervals); err != nil {
-				slog.Error("reprocess: insert rr intervals failed", "id", activityID, "error", err)
-			}
-		}
-
 	}
-	// 5. Delete + re-insert sensors.
 	if doSensors {
-		if err := h.DB.DeleteSensors(ctx, activityID); err != nil {
-			return fmt.Errorf("delete sensors: %w", err)
-		}
-		if err := h.DB.InsertSensors(ctx, activityID, data.Sensors); err != nil {
-			return fmt.Errorf("insert sensors: %w", err)
-		}
-
-		sensorsOK := true
-		// Register Sensor Device FKs.
-		for _, sensor := range data.Sensors {
-			if sensor.DeviceUpsert == nil {
-				sensorsOK = false
-			} else {
-				sensor.DeviceUpsert.UserID = userID
-				sensor.DeviceUpsert.SeenAt = data.StartedAt
-				deviceID, err := h.DB.UpsertHWDevice(ctx, *sensor.DeviceUpsert)
-				if err != nil {
-					sensorsOK = false
-					slog.Error("recompute: upsert sensor device failed", "error", err)
-					continue
-				}
-				if deviceID == "" {
-					sensorsOK = false
-				} else {
-					if err := h.DB.SetSensorDeviceID(ctx, activityID, sensor, deviceID); err != nil {
-						sensorsOK = false
-						slog.Error("recompute: set sensor device id failed", "error", err)
-					}
-				}
-			}
-		}
-
-		// Delete + re-insert developer apps.
-		if err := h.DB.DeleteDeveloperApps(ctx, activityID); err != nil {
-			return fmt.Errorf("delete developer apps: %w", err)
-		}
-		if err := h.DB.InsertDeveloperApps(ctx, activityID, data.DeveloperApps); err != nil {
-			return fmt.Errorf("insert developer apps: %w", err)
-		}
-
-		// Register Developer App Device FKs.
-		for _, app := range data.DeveloperApps {
-			deviceID, err := h.DB.UpsertHWDevice(ctx, model.DeviceUpsert{
-				UserID:      userID,
-				Type:        "sensor",
-				ProductName: app.AppName,
-				SeenAt:      data.StartedAt,
-			})
-			if err != nil {
-				sensorsOK = false
-				slog.Error("recompute: upsert developer app device failed", "error", err)
-				continue
-			}
-			if deviceID == "" {
-				sensorsOK = false
-			} else {
-				if err := h.DB.SetDeveloperAppDeviceID(ctx, activityID, app.ApplicationID, deviceID); err != nil {
-					sensorsOK = false
-				}
-			}
-		}
-		if sensorsOK {
-			if err := run.markSourcesReady(ctx, "sensors"); err != nil {
-				return err
-			}
+		if err := run.replaceSensors(ctx, data); err != nil {
+			return err
 		}
 	}
+
 	// 5b. Delete + re-insert activity details (laps, splits, lengths, climb pro, events, sets, jumps, hr data, segment laps, time-in-zone).
 	if doDetails {
 		// Batch all 10 deletes in one round-trip (laps are deleted inside InsertLaps).
