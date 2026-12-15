@@ -726,3 +726,132 @@ func TestApplyRuleChangeNameTemplateRespectsManualTitle(t *testing.T) {
 		t.Fatalf("manual activity = %q manual=%v, want Mine manual=true", title, isManual)
 	}
 }
+
+func TestApplyRuleChangeTagModifierEligibilityAndSafeRemovalOverride(t *testing.T) {
+	pool := rulesSafetyTestPool(t)
+	db := &DB{Pool: pool}
+	ctx := context.Background()
+	owner := rulesSafetyUser(t, pool)
+
+	ebikeID, _, err := EnsureSystemTagTx(ctx, pool, owner, "is_electric", "E-Bike", "#16A34A", "#FFFFFF", "system", "")
+	if err != nil {
+		t.Fatalf("EnsureSystemTagTx is_electric: %v", err)
+	}
+	virtualID, _, err := EnsureSystemTagTx(ctx, pool, owner, "is_virtual", "virtuell", "#8B5CF6", "#FFFFFF", "system", "")
+	if err != nil {
+		t.Fatalf("EnsureSystemTagTx is_virtual: %v", err)
+	}
+	customID := rulesSafetyTag(t, pool, owner, "RuleCustom", false)
+
+	// 1. Running activity: add_tag(is_electric) must be rejected BEFORE mutating
+	//    activity_tags or clearing activity_tag_removals (even with OverrideTagRemovals=true).
+	runAct := rulesSafetyActivity(t, pool, owner)
+	if _, err := pool.Exec(ctx, `UPDATE activities SET sport_type = 'running' WHERE id = $1`, runAct); err != nil {
+		t.Fatalf("set running: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO activity_tag_removals (activity_id, tag_id) VALUES ($1, $2)`, runAct, ebikeID); err != nil {
+		t.Fatalf("seed ebike removal: %v", err)
+	}
+	mutated, err := db.ApplyRuleChangeWithOptions(ctx, owner, runAct, "add_tag", ebikeID, RuleChangeOptions{OverrideTagRemovals: true})
+	if err != nil {
+		t.Fatalf("ApplyRuleChangeWithOptions(is_electric on running): %v", err)
+	}
+	if mutated {
+		t.Fatal("add_tag(is_electric) on running returned mutated=true, want false")
+	}
+	var ebikeLinked, ebikeRemovalExists, isElectric bool
+	if err := pool.QueryRow(ctx, `
+		SELECT EXISTS(SELECT 1 FROM activity_tags WHERE activity_id = $1 AND tag_id = $2),
+		       EXISTS(SELECT 1 FROM activity_tag_removals WHERE activity_id = $1 AND tag_id = $2),
+		       COALESCE(is_electric, false)
+		FROM activities WHERE id = $1
+	`, runAct, ebikeID).Scan(&ebikeLinked, &ebikeRemovalExists, &isElectric); err != nil {
+		t.Fatal(err)
+	}
+	if ebikeLinked || !ebikeRemovalExists || isElectric {
+		t.Fatalf("running after rejected is_electric override: linked=%v removal=%v is_electric=%v, want false/true/false",
+			ebikeLinked, ebikeRemovalExists, isElectric)
+	}
+
+	// 2. Cycling activity: add_tag(is_electric) with override succeeds and clears removal.
+	bikeAct := rulesSafetyActivity(t, pool, owner)
+	if _, err := pool.Exec(ctx, `UPDATE activities SET sport_type = 'cycling' WHERE id = $1`, bikeAct); err != nil {
+		t.Fatalf("set cycling: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO activity_tag_removals (activity_id, tag_id) VALUES ($1, $2)`, bikeAct, ebikeID); err != nil {
+		t.Fatalf("seed bike ebike removal: %v", err)
+	}
+	mutated, err = db.ApplyRuleChangeWithOptions(ctx, owner, bikeAct, "add_tag", ebikeID, RuleChangeOptions{OverrideTagRemovals: true})
+	if err != nil || !mutated {
+		t.Fatalf("ApplyRuleChangeWithOptions(is_electric on cycling) = (%v, %v), want (true, nil)", mutated, err)
+	}
+	if err := pool.QueryRow(ctx, `
+		SELECT EXISTS(SELECT 1 FROM activity_tags WHERE activity_id = $1 AND tag_id = $2),
+		       EXISTS(SELECT 1 FROM activity_tag_removals WHERE activity_id = $1 AND tag_id = $2),
+		       COALESCE(is_electric, false)
+		FROM activities WHERE id = $1
+	`, bikeAct, ebikeID).Scan(&ebikeLinked, &ebikeRemovalExists, &isElectric); err != nil {
+		t.Fatal(err)
+	}
+	if !ebikeLinked || ebikeRemovalExists || !isElectric {
+		t.Fatalf("cycling after is_electric override: linked=%v removal=%v is_electric=%v, want true/false/true",
+			ebikeLinked, ebikeRemovalExists, isElectric)
+	}
+
+	// 3. Virtual activity: remove_tag and remove_tag_retract on is_virtual must skip cleanly
+	//    without raising the DB trigger exception.
+	virtAct := rulesSafetyActivity(t, pool, owner)
+	if _, err := pool.Exec(ctx, `UPDATE activities SET is_virtual = true WHERE id = $1`, virtAct); err != nil {
+		t.Fatalf("set virtual: %v", err)
+	}
+	for _, field := range []string{"remove_tag", "remove_tag_retract"} {
+		mutated, err := db.ApplyRuleChange(ctx, owner, virtAct, field, virtualID)
+		if err != nil || mutated {
+			t.Fatalf("ApplyRuleChange(%s, is_virtual on virtual) = (%v, %v), want (false, nil)", field, mutated, err)
+		}
+	}
+	var virtLinked bool
+	if err := pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM activity_tags WHERE activity_id = $1 AND tag_id = $2)`, virtAct, virtualID).Scan(&virtLinked); err != nil {
+		t.Fatal(err)
+	}
+	if !virtLinked {
+		t.Fatal("is_virtual tag was unexpectedly removed from virtual activity")
+	}
+
+	// 4. Custom tag: no-op override (tag already assigned) must NOT consume/delete a
+	//    stale activity_tag_removals row; valid override after removal clears it.
+	if mutated, err := db.ApplyRuleChange(ctx, owner, runAct, "add_tag", customID); err != nil || !mutated {
+		t.Fatalf("initial custom add_tag = (%v, %v), want (true, nil)", mutated, err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO activity_tag_removals (activity_id, tag_id) VALUES ($1, $2)`, runAct, customID); err != nil {
+		t.Fatalf("seed stale custom removal: %v", err)
+	}
+	mutated, err = db.ApplyRuleChangeWithOptions(ctx, owner, runAct, "add_tag", customID, RuleChangeOptions{OverrideTagRemovals: true})
+	if err != nil || mutated {
+		t.Fatalf("no-op custom override = (%v, %v), want (false, nil)", mutated, err)
+	}
+	var customRemovalExists bool
+	if err := pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM activity_tag_removals WHERE activity_id = $1 AND tag_id = $2)`, runAct, customID).Scan(&customRemovalExists); err != nil {
+		t.Fatal(err)
+	}
+	if !customRemovalExists {
+		t.Fatal("no-op add_tag with OverrideTagRemovals=true must not delete activity_tag_removals")
+	}
+
+	// Now remove the custom tag, verify non-override respects removal, then override restores & clears.
+	if mutated, err := db.ApplyRuleChange(ctx, owner, runAct, "remove_tag", customID); err != nil || !mutated {
+		t.Fatalf("remove custom tag = (%v, %v), want (true, nil)", mutated, err)
+	}
+	if mutated, err := db.ApplyRuleChange(ctx, owner, runAct, "add_tag", customID); err != nil || mutated {
+		t.Fatalf("custom add_tag without override = (%v, %v), want (false, nil)", mutated, err)
+	}
+	if mutated, err := db.ApplyRuleChangeWithOptions(ctx, owner, runAct, "add_tag", customID, RuleChangeOptions{OverrideTagRemovals: true}); err != nil || !mutated {
+		t.Fatalf("custom add_tag with override = (%v, %v), want (true, nil)", mutated, err)
+	}
+	if err := pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM activity_tag_removals WHERE activity_id = $1 AND tag_id = $2)`, runAct, customID).Scan(&customRemovalExists); err != nil {
+		t.Fatal(err)
+	}
+	if customRemovalExists {
+		t.Fatal("valid custom add_tag override must clear activity_tag_removals")
+	}
+}
