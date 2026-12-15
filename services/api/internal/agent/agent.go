@@ -217,7 +217,7 @@ func (a *Agent) Stream(ctx context.Context, req ChatRequest, sink SSESink) error
 			forcePending = false
 		}
 		reads = assessReads(messages)
-		params := a.chatParams(cfg, profile, messages, activeTools, len(activeTools) > 0, toolChoice, fit.MaxTokens)
+		params := fit.chatParams(cfg, profile, toolChoice)
 		storeFirstProjections(sink, messages)
 		stream := streamHop(ctx, cfg, params)
 
@@ -356,7 +356,7 @@ func (a *Agent) Stream(ctx context.Context, req ChatRequest, sink SSESink) error
 		messages = fit.Messages
 		reads = assessReads(messages)
 		if reads.status != "failed" {
-			params := a.chatParams(cfg, profile, messages, fit.Tools, len(fit.Tools) > 0, summaryToolChoice, fit.MaxTokens)
+			params := fit.chatParams(cfg, profile, summaryToolChoice)
 			stream := streamHop(ctx, cfg, params)
 			if res, err := collectStream(req.MessageID, stream, sink, &usage, reads.status == "failed"); err != nil {
 				sendChatError(sink, req.MessageID, err)
@@ -400,37 +400,6 @@ func (a *Agent) Stream(ctx context.Context, req ChatRequest, sink SSESink) error
 		done.ContextUsage = &lastHopUsage
 	}
 	return sink.Send(done)
-}
-
-func (a *Agent) chatParams(cfg LLMConfig, profile *ModelProfile, messages []conversationMessage, tools []llmwire.ToolDefinition, allowTools bool, toolChoice string, maxTokens int) llmwire.ChatRequest {
-	if maxTokens <= 0 {
-		maxTokens = profile.MaxResponseTokens
-	}
-	params := llmwire.ChatRequest{
-		Model:        cfg.Model,
-		Messages:     toLLMMessages(messages),
-		Temperature:  new(profile.Temperature),
-		TopP:         new(profile.TopP),
-		MaxTokens:    new(maxTokens),
-		IncludeUsage: cfg.SupportsStreamingUsage(),
-		// Parallel tool calls are only switched off when the profile allows a
-		// single registry call per step; otherwise calls over the limit get a
-		// not_executed result.
-		DisableParallelToolCalls: allowTools && toolChoice != "none" && profile.MaxToolsPerTurn <= 1 && cfg.SupportsParallelToolControl(),
-		// Tool definitions and the fixed system part form a stable prefix;
-		// backends with explicit cache breakpoints mark it.
-		PromptCache: true,
-	}
-	if profile.PresencePenalty != 0 && cfg.BackendType != model.LLMBackendAnthropic {
-		params.PresencePenalty = new(profile.PresencePenalty)
-	}
-	if allowTools && len(tools) > 0 {
-		params.Tools = tools
-		if toolChoice != "" {
-			params.ToolChoice = toolChoice
-		}
-	}
-	return params
 }
 
 // maxHopsForProfile returns the round limit of a turn.

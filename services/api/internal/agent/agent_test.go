@@ -304,12 +304,11 @@ func TestAgentStreamRejectsUnplannedToolCallBeforeRuntime(t *testing.T) {
 }
 
 func TestAgentChatParamsUsesProviderSpecificOptionalFlags(t *testing.T) {
-	agent := New(Config{})
 	// tiny allows one registry call per step, so parallel calls are disabled.
 	profile := defaultProfiles["tiny"]
-	messages := []conversationMessage{{Role: "user", Content: "Hallo"}}
+	fit := fittedChatRequest{Tools: []llmwire.ToolDefinition{{Name: "query_activities"}}}
 
-	openAIParams := agent.chatParams(LLMConfig{Model: "model", BackendType: model.LLMBackendOpenAI}, &profile, messages, []llmwire.ToolDefinition{{Name: "query_activities"}}, true, "", profile.MaxResponseTokens)
+	openAIParams := fit.chatParams(LLMConfig{Model: "model", BackendType: model.LLMBackendOpenAI}, &profile, "")
 	if !openAIParams.IncludeUsage {
 		t.Fatal("OpenAI chat params did not request streaming usage")
 	}
@@ -317,7 +316,7 @@ func TestAgentChatParamsUsesProviderSpecificOptionalFlags(t *testing.T) {
 		t.Fatal("OpenAI chat params did not disable parallel tool calls when tools are allowed")
 	}
 
-	anthropicParams := agent.chatParams(LLMConfig{Model: "model", BackendType: model.LLMBackendAnthropic}, &profile, messages, []llmwire.ToolDefinition{{Name: "query_activities"}}, true, "", profile.MaxResponseTokens)
+	anthropicParams := fit.chatParams(LLMConfig{Model: "model", BackendType: model.LLMBackendAnthropic}, &profile, "")
 	if !anthropicParams.IncludeUsage || !anthropicParams.DisableParallelToolCalls {
 		t.Fatal("Anthropic chat params did not enable usage and parallel tool control")
 	}
@@ -325,7 +324,7 @@ func TestAgentChatParamsUsesProviderSpecificOptionalFlags(t *testing.T) {
 		t.Fatal("Anthropic chat params must omit presence_penalty")
 	}
 
-	llamaParams := agent.chatParams(LLMConfig{Model: "model", BackendType: model.LLMBackendLlamaServer}, &profile, messages, []llmwire.ToolDefinition{{Name: "query_activities"}}, true, "", profile.MaxResponseTokens)
+	llamaParams := fit.chatParams(LLMConfig{Model: "model", BackendType: model.LLMBackendLlamaServer}, &profile, "")
 	if llamaParams.IncludeUsage {
 		t.Fatal("llama_server chat params requested provider-specific streaming usage")
 	}
@@ -335,9 +334,7 @@ func TestAgentChatParamsUsesProviderSpecificOptionalFlags(t *testing.T) {
 }
 
 func TestAgentChatParamsDisablesParallelToolCallsOnlyForOneCallPerStep(t *testing.T) {
-	agent := New(Config{})
-	messages := []conversationMessage{{Role: "user", Content: "Hallo"}}
-	tools := []llmwire.ToolDefinition{{Name: "query_activities"}}
+	fit := fittedChatRequest{Tools: []llmwire.ToolDefinition{{Name: "query_activities"}}}
 	for _, tc := range []struct {
 		name            string
 		maxToolsPerTurn int
@@ -355,7 +352,7 @@ func TestAgentChatParamsDisablesParallelToolCallsOnlyForOneCallPerStep(t *testin
 		t.Run(tc.name, func(t *testing.T) {
 			profile := defaultProfiles["small"]
 			profile.MaxToolsPerTurn = tc.maxToolsPerTurn
-			params := agent.chatParams(LLMConfig{Model: "model", BackendType: tc.backend}, &profile, messages, tools, true, tc.toolChoice, profile.MaxResponseTokens)
+			params := fit.chatParams(LLMConfig{Model: "model", BackendType: tc.backend}, &profile, tc.toolChoice)
 			if params.DisableParallelToolCalls != tc.want {
 				t.Fatalf("DisableParallelToolCalls = %v, want %v", params.DisableParallelToolCalls, tc.want)
 			}
@@ -363,7 +360,7 @@ func TestAgentChatParamsDisablesParallelToolCallsOnlyForOneCallPerStep(t *testin
 	}
 	for _, preset := range []string{"small", "medium", "large"} {
 		profile := defaultProfiles[preset]
-		params := agent.chatParams(LLMConfig{Model: "model", BackendType: model.LLMBackendOpenAI}, &profile, messages, tools, true, "", profile.MaxResponseTokens)
+		params := fit.chatParams(LLMConfig{Model: "model", BackendType: model.LLMBackendOpenAI}, &profile, "")
 		if params.DisableParallelToolCalls {
 			t.Fatalf("%s preset disabled parallel tool calls", preset)
 		}
@@ -371,17 +368,9 @@ func TestAgentChatParamsDisablesParallelToolCallsOnlyForOneCallPerStep(t *testin
 }
 
 func TestAgentChatParamsCanRequireToolChoice(t *testing.T) {
-	agent := New(Config{})
 	profile := defaultProfiles["small"]
-	params := agent.chatParams(
-		LLMConfig{Model: "model", BackendType: model.LLMBackendLlamaServer},
-		&profile,
-		[]conversationMessage{{Role: "user", Content: "Wann war ich zuletzt schwimmen?"}},
-		[]llmwire.ToolDefinition{{Name: "query_activities"}},
-		true,
-		"required",
-		profile.MaxResponseTokens,
-	)
+	fit := fittedChatRequest{Tools: []llmwire.ToolDefinition{{Name: "query_activities"}}}
+	params := fit.chatParams(LLMConfig{Model: "model", BackendType: model.LLMBackendLlamaServer}, &profile, "required")
 	if params.ToolChoice != "required" {
 		t.Fatalf("ToolChoice = %q, want required", params.ToolChoice)
 	}
