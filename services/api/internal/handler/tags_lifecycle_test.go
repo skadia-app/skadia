@@ -459,3 +459,46 @@ func TestTagMutationBeforeSnapshotFailureAbortsAndMergeSurfacesReconcileError(t 
 		t.Fatal("primary merge mutation was not preserved: is_virtual = false, want true")
 	}
 }
+
+func TestUpdateTagExplicitConditionsNullClearsLegacyIsAuto(t *testing.T) {
+	h, db, userID, _ := systemSyncHandlerEnv(t)
+	ctx := context.Background()
+
+	// Seed a legacy custom tag with is_auto=true and conditions populated.
+	legacyConds := []byte(`[{"field":"distance_m","op":"gt","value":1000}]`)
+	tag, err := db.CreateTag(ctx, userID, "LegacyAutoCustom", "#10B981", "#FFFFFF", true, legacyConds, nil, "and", nil, nil, nil)
+	if err != nil {
+		t.Fatalf("CreateTag legacy custom: %v", err)
+	}
+
+	// Updating with explicit conditions: null must reset is_auto to false and clear conditions.
+	w := callUpdateTag(t, h, userID, tag.ID, map[string]any{"conditions": nil})
+	if w.Code != http.StatusOK {
+		t.Fatalf("UpdateTag(conditions: null) status = %d, body = %s", w.Code, w.Body.String())
+	}
+	var resp tagResponse
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	if resp.IsAuto {
+		t.Fatalf("UpdateTag(conditions: null) left is_auto=true, want false")
+	}
+	if len(resp.Conditions) != 0 {
+		t.Fatalf("UpdateTag(conditions: null) conditions = %s, want empty/null", string(resp.Conditions))
+	}
+
+	// Subsequent update with non-empty conditions must NEVER re-promote is_auto to true.
+	w = callUpdateTag(t, h, userID, tag.ID, map[string]any{
+		"conditions": []map[string]any{{"field": "distance_m", "op": "gt", "value": 2000}},
+	})
+	if w.Code != http.StatusOK {
+		t.Fatalf("UpdateTag(conditions: [...]) status = %d, body = %s", w.Code, w.Body.String())
+	}
+	var resp2 tagResponse
+	if err := json.Unmarshal(w.Body.Bytes(), &resp2); err != nil {
+		t.Fatalf("decode response2: %v", err)
+	}
+	if resp2.IsAuto {
+		t.Fatalf("UpdateTag(conditions: [...]) promoted is_auto=true, want false")
+	}
+}

@@ -414,7 +414,7 @@ func checkSummaryPlaceholders(t *testing.T, key, text string, params []string) {
 
 // summaryEnumSchemaProperty names the input-schema property behind each
 // enum-translated summary param that the tool echoes from its arguments. The
-// params kind and zone are derived in code (create_tag: plain/auto_rule,
+// params kind and zone are derived in code (create_tag: plain,
 // delete_tag: none/one) and listed in summaryEnumDerivedValues instead.
 var summaryEnumSchemaProperty = map[string]string{
 	"action": "mode",
@@ -423,7 +423,7 @@ var summaryEnumSchemaProperty = map[string]string{
 }
 
 var summaryEnumDerivedValues = map[string][]string{
-	"kind": {"plain", "auto_rule"},
+	"kind": {"plain"},
 	"zone": {"none", "one"},
 }
 

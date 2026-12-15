@@ -173,8 +173,14 @@ func (h *Handler) UpdateTag(w http.ResponseWriter, r *http.Request) {
 		condGroupBytes = &b
 	}
 
-	// Legacy tags.conditions is inactive; never promote is_auto from conditions.
+	// Legacy tags.conditions is inactive; never promote is_auto to true,
+	// but clearing conditions explicitly with null resets is_auto to false
+	// on custom tags. System tags remain locked in UpdateTagTx.
 	var isAuto *bool
+	if condBytes != nil && bytes.Equal(bytes.TrimSpace(*condBytes), []byte("null")) {
+		v := false
+		isAuto = &v
+	}
 
 	// Distinguish absent lat/lng from explicit "null" (clear) or numeric coordinates.
 	var lat, lng *float64
