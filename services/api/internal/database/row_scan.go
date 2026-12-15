@@ -33,14 +33,18 @@ func (r *listRow) Scan(dest ...any) error {
 	return nil
 }
 
-// scanList closes rows and returns a non-nil slice even when the query is empty.
 func scanList[T any](rows pgx.Rows, scan func(*T, pgx.Row) error, itemName, listName string) ([]T, error) {
-	defer rows.Close()
 	row := &listRow{Row: rows, name: itemName}
+	return collectList(rows, listName, func(item *T) error { return scan(item, row) })
+}
+
+// collectList closes rows and returns a non-nil slice even when the query is empty.
+func collectList[T any](rows pgx.Rows, listName string, scan func(*T) error) ([]T, error) {
+	defer rows.Close()
 	items := []T{}
 	for rows.Next() {
 		var item T
-		if err := scan(&item, row); err != nil {
+		if err := scan(&item); err != nil {
 			return nil, err
 		}
 		items = append(items, item)
