@@ -2,6 +2,7 @@
 set -euo pipefail
 hits=$(grep -rln "default_for_sports" \
   services/api/internal/database/gear*.go \
+  services/api/internal/database/*rule*.go \
   services/api/internal/model/activity.go \
   services/api/internal/dataimport/sport_taxonomy.go \
   services/api/internal/dataimport/sport_taxonomy_test.go \
