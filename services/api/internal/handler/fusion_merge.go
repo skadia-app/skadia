@@ -19,6 +19,8 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/skadia-app/skadia/services/api/internal/activitysync"
+	"github.com/skadia-app/skadia/services/api/internal/automation"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/dbutil"
 	"github.com/skadia-app/skadia/services/api/internal/enrichment"
@@ -785,37 +787,7 @@ func (h *Handler) postCommitFusionCleanup(ctx context.Context, p fusionFinalizeP
 			}
 		}
 
-		// Write .meta companion for merged activity (ShadowFS).
-		memberships, _ := h.DB.GetFusionMembershipsForMerged(cleanupCtx, p.merged.ID)
-		sourceIDs := make([]string, len(memberships))
-		for i, m := range memberships {
-			sourceIDs[i] = m.SourceID
-		}
-		var titles map[string]string
-		if len(sourceIDs) > 0 {
-			var titlesErr error
-			titles, titlesErr = h.DB.GetActivityTitles(cleanupCtx, sourceIDs)
-			if titlesErr != nil {
-				slog.Warn("post-commit: batch titles failed — sidecar will omit titles",
-					"action", "sidecar_titles_partial",
-					"merged_id", p.merged.ID,
-					"error", titlesErr)
-				titles = map[string]string{}
-			}
-		} else {
-			titles = map[string]string{}
-		}
-		snapshots := make([]sidecar.FusionMemberSnapshot, len(memberships))
-		for i, m := range memberships {
-			snapshots[i] = sidecar.FusionMemberSnapshot{
-				SourceID:    m.SourceID,
-				SourceTitle: titles[m.SourceID],
-				FieldKey:    m.FieldKey,
-			}
-		}
-		editData, _ := h.DB.GetLatestEditData(cleanupCtx, p.merged.ID, "fusion_merge")
-		meta := sidecar.GenerateMetaFusion(p.merged.ID, freshMerged, snapshots, editData)
-		sidecar.WriteMetaCompanionFor(cleanupCtx, h.ShadowFS, h.DB, p.userID, p.merged.ID, freshMerged.FileID, meta)
+		h.writeFusionMeta(cleanupCtx, freshMerged)
 		return true
 	}()
 
@@ -892,17 +864,6 @@ func (h *Handler) postCommitFusionCleanup(ctx context.Context, p fusionFinalizeP
 			return
 		}
 
-		tag, claimErr := h.DB.Pool.Exec(cleanupCtx,
-			`UPDATE activities SET enrichment_status = 'running'
-			 WHERE id = $1 AND enrichment_status = 'pending'`, p.merged.ID)
-		if claimErr != nil {
-			slog.Warn("fusion-merge: re-enrich: claim enrichment_status failed", "id", p.merged.ID, "error", claimErr)
-			return
-		}
-		if tag.RowsAffected() == 0 {
-			return
-		}
-
 		var gr routing.GraphReader
 		if h.GraphManager != nil {
 			gr = h.GraphManager.Reader()
@@ -933,6 +894,12 @@ func (h *Handler) postCommitFusionCleanup(ctx context.Context, p fusionFinalizeP
 		}
 		if act.ElevationLossM != nil {
 			data.ElevationLossM = *act.ElevationLossM
+		}
+		if act.MinElevationM != nil {
+			data.MinElevationM = *act.MinElevationM
+		}
+		if act.MaxElevationM != nil {
+			data.MaxElevationM = *act.MaxElevationM
 		}
 		if act.AvgSpeedMS != nil {
 			data.AvgSpeedMS = *act.AvgSpeedMS
@@ -971,9 +938,90 @@ func (h *Handler) postCommitFusionCleanup(ctx context.Context, p fusionFinalizeP
 		if act.EndLon != nil {
 			data.EndLng = *act.EndLon
 		}
-		enrichment.RunStage1(cleanupCtx, h.DB, p.userID, p.merged.ID, data,
-			true /* asyncWeather */, false /* skipStreamEnrichment */, gr, false /* skipGeo */, h.Stage1Deps)
+		if err := h.runFusionEnrichment(cleanupCtx, p.userID, p.merged.ID, data, gr); err != nil {
+			slog.Warn("fusion-merge: enrichment and rules", "id", p.merged.ID, "error", err)
+		}
 	}()
+}
+
+// The post-commit owner holds the activity lock across weather and rules.
+// Keep failed weather unavailable while allowing independent rules to run.
+func (h *Handler) runFusionEnrichment(ctx context.Context, userID, id string, data *model.ActivityData, gr routing.GraphReader) error {
+	// A failed weather marker must leave the activity pending for another attempt.
+	tag, err := h.DB.Pool.Exec(ctx, `UPDATE activities SET enrichment_status='running',
+		rule_unavailable_sources=ARRAY(SELECT DISTINCT k FROM
+			unnest(rule_unavailable_sources || ARRAY['weather']) k ORDER BY k)
+		WHERE user_id=$1 AND id=$2 AND enrichment_status='pending'`, userID, id)
+	if err != nil {
+		return fmt.Errorf("claim fusion enrichment: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return nil
+	}
+	if err := enrichment.RunFusionStage1(ctx, h.DB, userID, id, data, gr, h.Stage1Deps); err != nil {
+		return err
+	}
+	weatherErr := enrichment.RefreshImportWeather(ctx, h.DB, userID, id, data, h.Stage1Deps)
+	if weatherErr == nil {
+		if err := h.DB.SetRuleSourcesUnavailable(ctx, userID, id, false, "weather"); err != nil {
+			return err
+		}
+	}
+	allRules, err := h.DB.ListRules(ctx, userID)
+	if err != nil {
+		return errors.Join(weatherErr, err)
+	}
+	changed, applyErr := h.applyRulesAndReconcile(ctx, id, userID, allRules, automation.Enriched,
+		automation.ApplyOptions{}, activitysync.ReconcileOptions{SyncBestEfforts: true, SkipSidecar: true})
+	if changed {
+		publish, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+		defer cancel()
+		fresh, err := h.DB.GetActivity(publish, id)
+		if err != nil {
+			return errors.Join(weatherErr, applyErr, err)
+		}
+		if fresh != nil && fresh.UserID == userID {
+			h.writeFusionMeta(publish, fresh)
+		}
+	}
+	return errors.Join(weatherErr, applyErr)
+}
+
+func (h *Handler) writeFusionMeta(cleanupCtx context.Context, freshMerged *model.Activity) {
+	if h.ShadowFS == nil {
+		return
+	}
+	// Write .meta companion for merged activity (ShadowFS).
+	memberships, _ := h.DB.GetFusionMembershipsForMerged(cleanupCtx, freshMerged.ID)
+	sourceIDs := make([]string, len(memberships))
+	for i, m := range memberships {
+		sourceIDs[i] = m.SourceID
+	}
+	var titles map[string]string
+	if len(sourceIDs) > 0 {
+		var titlesErr error
+		titles, titlesErr = h.DB.GetActivityTitles(cleanupCtx, sourceIDs)
+		if titlesErr != nil {
+			slog.Warn("post-commit: batch titles failed — sidecar will omit titles",
+				"action", "sidecar_titles_partial",
+				"merged_id", freshMerged.ID,
+				"error", titlesErr)
+			titles = map[string]string{}
+		}
+	} else {
+		titles = map[string]string{}
+	}
+	snapshots := make([]sidecar.FusionMemberSnapshot, len(memberships))
+	for i, m := range memberships {
+		snapshots[i] = sidecar.FusionMemberSnapshot{
+			SourceID:    m.SourceID,
+			SourceTitle: titles[m.SourceID],
+			FieldKey:    m.FieldKey,
+		}
+	}
+	editData, _ := h.DB.GetLatestEditData(cleanupCtx, freshMerged.ID, "fusion_merge")
+	meta := sidecar.GenerateMetaFusion(freshMerged.ID, freshMerged, snapshots, editData)
+	sidecar.WriteMetaCompanionFor(cleanupCtx, h.ShadowFS, h.DB, freshMerged.UserID, freshMerged.ID, freshMerged.FileID, meta)
 }
 
 // fusionMergeStreamColumn kopiert eine einzelne Stream-Spalte von sourceID → tempName.
