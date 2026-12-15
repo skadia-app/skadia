@@ -38,9 +38,8 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/tasks"
 )
 
-// RecomputeActivity re-downloads the original file from S3, parses it again,
-// and replaces all derived data (streams, track, sensors, metrics). User-defined
-// fields (title, description, tags, visibility) are preserved.
+// RecomputeActivity starts a background job for one activity or the children
+// of a multisport recording. The requested scope selects what to refresh.
 //
 // POST /api/v1/activities/{id}/recompute
 func (h *Handler) RecomputeActivity(w http.ResponseWriter, r *http.Request) {
@@ -74,120 +73,24 @@ func (h *Handler) RecomputeActivity(w http.ResponseWriter, r *http.Request) {
 		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", scopeErr.Error(), r.URL.Path)
 		return
 	}
-	scopeFlags := buildRecomputeScopeFlags(scope)
 	if key, reason := h.recomputeScopeUnavailableReason(r.Context(), scope); key != "" {
 		writeFeatureUnavailable(w, r, key, reason)
 		return
 	}
-
-	// Multisport parent: reprocess all children asynchronously via background job.
 	if activity.SportType == "multisport" {
-		children, err := h.DB.GetChildActivities(r.Context(), id)
-		if err != nil {
-			slog.Error("reprocess multisport: get children failed", "id", id, "error", err)
-			httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to get child activities", r.URL.Path)
-			return
-		}
-		parentID := id
-		parentName := activity.Title
-		if parentName == nil {
-			auto := "Multisport"
-			parentName = &auto
-		}
-		jobID, err := h.DB.InsertBackgroundJob(r.Context(), userID, "recompute_multisport", &parentID, parentName, int64(len(children)+1))
-		if err != nil {
-			slog.Error("reprocess multisport: create job failed", "id", id, "error", err)
-			httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to create background job", r.URL.Path)
-			return
-		}
-
-		go func() {
-			ctx := context.Background()
-			failures := 0
-			defer func() {
-				message := ""
-				if failures > 0 {
-					message = "multisport_recompute_failed"
-					h.setBackgroundJobI18nMetadata(ctx, jobID, adminJobI18n{
-						MessageCode: "jobs.multisportFailed", StatusCode: "failed",
-						Params: map[string]any{"count": failures},
-					})
-				}
-				if err := h.DB.CompleteBackgroundJob(ctx, jobID, failures > 0, message); err != nil {
-					slog.Error("complete multisport recompute", "error", err)
-				}
-			}()
-			if scopeFlags.autoTitleOnly() {
-				_ = h.DB.UpdateBackgroundJobPhase(ctx, jobID, "Multisport")
-				if err := enrichment.RunAutoTitle(ctx, h.DB, userID, parentID); err != nil {
-					failures++
-					slog.Error("reprocess multisport: parent auto title failed", "parent_id", parentID, "error", err)
-				} else {
-					h.refreshActivityFilePathBestEffort(ctx, userID, parentID, "")
-				}
-				_ = h.DB.UpdateBackgroundJobProgress(ctx, jobID, 1)
-				for i, child := range children {
-					_ = h.DB.UpdateBackgroundJobPhase(ctx, jobID, fmt.Sprintf("Disziplin %d/%d", i+1, len(children)))
-					if err := enrichment.RunAutoTitle(ctx, h.DB, child.UserID, child.ID); err != nil {
-						failures++
-						slog.Error("reprocess multisport: child auto title failed", "parent_id", parentID, "child_id", child.ID, "error", err)
-					} else {
-						h.refreshActivityFilePathBestEffort(ctx, child.UserID, child.ID, "")
-					}
-					_ = h.DB.UpdateBackgroundJobProgress(ctx, jobID, int64(i+2))
-				}
-				slog.Info("reprocess multisport: auto title done", "id", parentID, "children", len(children))
-				return
-			}
-			for i, child := range children {
-				_ = h.DB.UpdateBackgroundJobPhase(ctx, jobID, fmt.Sprintf("Disziplin %d/%d", i+1, len(children)))
-				_ = h.DB.UpdateBackgroundJobProgress(ctx, jobID, int64(i))
-				if err := h.reprocessActivity(ctx, child.ID, child.UserID, scope, 0, false, nil); err != nil {
-					failures++
-					slog.Error("reprocess multisport: child failed", "parent_id", parentID, "child_id", child.ID, "error", err)
-					// Continue with remaining children — one failure must not abort the whole job.
-				}
-			}
-			if recomputeDevicesOnly(scope) {
-				_ = h.DB.UpdateBackgroundJobProgress(ctx, jobID, int64(len(children)+1))
-				return
-			}
-			_ = h.DB.UpdateBackgroundJobPhase(ctx, jobID, "Zusammenfassen")
-			_ = h.DB.UpdateBackgroundJobProgress(ctx, jobID, int64(len(children)))
-			if aggrErr := h.DB.AggregateParentMetrics(ctx, parentID); aggrErr != nil {
-				failures++
-				slog.Warn("reprocess multisport: aggregate failed", "id", parentID, "error", aggrErr)
-			}
-			if scopeFlags.doAutoTitle {
-				if err := enrichment.RunAutoTitle(ctx, h.DB, userID, parentID); err != nil {
-					failures++
-					slog.Error("reprocess multisport: parent auto title failed", "parent_id", parentID, "error", err)
-				} else {
-					h.refreshActivityFilePathBestEffort(ctx, userID, parentID, "")
-				}
-			}
-			slog.Info("reprocess multisport: done", "id", parentID, "children", len(children))
-		}()
-
-		httputil.WriteJSON(w, http.StatusAccepted, map[string]string{"job_id": jobID})
+		h.startMultisportRecompute(w, r, id, userID, activity.Title, scope)
 		return
 	}
 
-	// Parse optional smooth_window as half-radius (1-3, default 2).
-	// Total window = 2*smooth_window + 1 (always odd for clean median).
-	smoothWindow := activityutil.DefaultSpeedSmoothingWindow
-	if w := r.URL.Query().Get("smooth_window"); w != "" {
-		if wn, err := strconv.Atoi(w); err == nil && wn >= 1 && wn <= 3 {
-			smoothWindow = wn
-		}
+	// smooth_window is the half-width of the median filter.
+	smoothWindow, err := strconv.Atoi(r.URL.Query().Get("smooth_window"))
+	if err != nil || smoothWindow < 1 || smoothWindow > 3 {
+		smoothWindow = activityutil.DefaultSpeedSmoothingWindow
 	}
 
-	// Run in background goroutine with context.Background — client disconnect
-	// must NOT cancel the work. Returns 202 immediately with job_id for polling.
 	activityName := activity.Title
 	if activityName == nil {
-		auto := activity.SportType
-		activityName = &auto
+		activityName = &activity.SportType
 	}
 	jobID, jobErr := h.DB.InsertBackgroundJob(r.Context(), userID, "activity_recompute", &id, activityName, 1)
 	if jobErr != nil {
@@ -197,6 +100,7 @@ func (h *Handler) RecomputeActivity(w http.ResponseWriter, r *http.Request) {
 		jobID = uuid.New().String()
 	}
 
+	// A client disconnect must not cancel the job.
 	go func() {
 		ctx := context.Background()
 		if err := h.reprocessActivity(ctx, id, userID, scope, smoothWindow, false, nil); err != nil {
@@ -222,6 +126,96 @@ func (h *Handler) RecomputeActivity(w http.ResponseWriter, r *http.Request) {
 		"status": "running",
 		"job_id": jobID,
 	})
+}
+
+func (h *Handler) startMultisportRecompute(w http.ResponseWriter, r *http.Request, id, userID string, parentName *string, scope map[string]bool) {
+	children, err := h.DB.GetChildActivities(r.Context(), id)
+	if err != nil {
+		slog.Error("reprocess multisport: get children failed", "id", id, "error", err)
+		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to get child activities", r.URL.Path)
+		return
+	}
+	if parentName == nil {
+		parentName = new("Multisport")
+	}
+	jobID, err := h.DB.InsertBackgroundJob(r.Context(), userID, "recompute_multisport", &id, parentName, int64(len(children)+1))
+	if err != nil {
+		slog.Error("reprocess multisport: create job failed", "id", id, "error", err)
+		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to create background job", r.URL.Path)
+		return
+	}
+
+	go h.runMultisportRecompute(jobID, id, userID, children, scope)
+	httputil.WriteJSON(w, http.StatusAccepted, map[string]string{"job_id": jobID})
+}
+
+func (h *Handler) runMultisportRecompute(jobID, parentID, userID string, children []model.Activity, scope map[string]bool) {
+	ctx := context.Background()
+	failures := 0
+	defer func() {
+		message := ""
+		if failures > 0 {
+			message = "multisport_recompute_failed"
+			h.setBackgroundJobI18nMetadata(ctx, jobID, adminJobI18n{
+				MessageCode: "jobs.multisportFailed", StatusCode: "failed",
+				Params: map[string]any{"count": failures},
+			})
+		}
+		if err := h.DB.CompleteBackgroundJob(ctx, jobID, failures > 0, message); err != nil {
+			slog.Error("complete multisport recompute", "error", err)
+		}
+	}()
+
+	refreshParentTitle := func() {
+		if err := h.refreshRecomputeTitle(ctx, userID, parentID); err != nil {
+			failures++
+			slog.Error("reprocess multisport: parent auto title failed", "parent_id", parentID, "error", err)
+		}
+	}
+	flags := buildRecomputeScopeFlags(scope)
+	titlesOnly := flags.autoTitleOnly()
+	if titlesOnly {
+		_ = h.DB.UpdateBackgroundJobPhase(ctx, jobID, "Multisport")
+		refreshParentTitle()
+		_ = h.DB.UpdateBackgroundJobProgress(ctx, jobID, 1)
+	}
+
+	// Count failures independently so a failed leg never skips later ones.
+	for i := range children {
+		child := &children[i]
+		_ = h.DB.UpdateBackgroundJobPhase(ctx, jobID, fmt.Sprintf("Disziplin %d/%d", i+1, len(children)))
+		if titlesOnly {
+			if err := h.refreshRecomputeTitle(ctx, child.UserID, child.ID); err != nil {
+				failures++
+				slog.Error("reprocess multisport: child auto title failed", "parent_id", parentID, "child_id", child.ID, "error", err)
+			}
+			_ = h.DB.UpdateBackgroundJobProgress(ctx, jobID, int64(i+2))
+			continue
+		}
+		_ = h.DB.UpdateBackgroundJobProgress(ctx, jobID, int64(i))
+		if err := h.reprocessActivity(ctx, child.ID, child.UserID, scope, 0, false, nil); err != nil {
+			failures++
+			slog.Error("reprocess multisport: child failed", "parent_id", parentID, "child_id", child.ID, "error", err)
+		}
+	}
+	if titlesOnly {
+		slog.Info("reprocess multisport: auto title done", "id", parentID, "children", len(children))
+		return
+	}
+	if recomputeDevicesOnly(scope) {
+		_ = h.DB.UpdateBackgroundJobProgress(ctx, jobID, int64(len(children)+1))
+		return
+	}
+	_ = h.DB.UpdateBackgroundJobPhase(ctx, jobID, "Zusammenfassen")
+	_ = h.DB.UpdateBackgroundJobProgress(ctx, jobID, int64(len(children)))
+	if aggrErr := h.DB.AggregateParentMetrics(ctx, parentID); aggrErr != nil {
+		failures++
+		slog.Warn("reprocess multisport: aggregate failed", "id", parentID, "error", aggrErr)
+	}
+	if flags.doAutoTitle {
+		refreshParentTitle()
+	}
+	slog.Info("reprocess multisport: done", "id", parentID, "children", len(children))
 }
 
 // RecomputeAllActivities starts a recompute of the caller's activities as a
@@ -472,21 +466,7 @@ func (h *Handler) reprocessActivity(ctx context.Context, activityID, userID stri
 	doStreamEnrichment := scopeFlags.doStreamEnrichment
 
 	if scopeFlags.autoTitleOnly() {
-		info, err := h.DB.GetActivityReprocessInfo(ctx, activityID)
-		if err != nil {
-			return err
-		}
-		if info == nil || info.UserID != userID {
-			return pgx.ErrNoRows
-		}
-		if info.ImportPending {
-			return errReprocessPending
-		}
-		if err := enrichment.RunAutoTitle(ctx, h.DB, userID, activityID); err != nil {
-			return fmt.Errorf("auto title recompute: %w", err)
-		}
-		h.refreshActivityFilePathBestEffort(ctx, userID, activityID, "")
-		return nil
+		return h.recomputeTitleOnly(ctx, activityID, userID)
 	}
 
 	// 1.+2. Load reprocess info (format, manual sport flag, file_id) and the
@@ -1109,10 +1089,8 @@ func (h *Handler) reprocessActivity(ctx context.Context, activityID, userID stri
 	}
 
 	if scopeFlags.doAutoTitle {
-		if err := enrichment.RunAutoTitle(ctx, h.DB, userID, activityID); err != nil {
+		if err := h.refreshRecomputeTitle(ctx, userID, activityID); err != nil {
 			slog.Warn("reprocess: auto title failed", "activity_id", activityID, "error", err)
-		} else {
-			h.refreshActivityFilePathBestEffort(ctx, userID, activityID, "")
 		}
 	}
 

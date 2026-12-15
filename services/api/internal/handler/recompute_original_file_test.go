@@ -84,7 +84,8 @@ func TestLoadOriginalActivityFile_ParsesByContent(t *testing.T) {
 	}
 }
 
-func TestRecomputeDevicesBulkExpandsMultisportParent(t *testing.T) {
+func newRecorderMultisport(t *testing.T) (*Handler, string, string, [2]string) {
+	t.Helper()
 	ctx := t.Context()
 	pool := fusionTestPool(t)
 	h := newTestHandler(t, pool)
@@ -105,18 +106,66 @@ func TestRecomputeDevicesBulkExpandsMultisportParent(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	return h, userID, parent, children
+}
+
+func TestRecomputeDevicesBulkExpandsMultisportParent(t *testing.T) {
+	ctx := t.Context()
+	h, userID, parent, children := newRecorderMultisport(t)
 	filter := database.ReprocessFilter{IDs: []string{parent, children[0], parent}, Scope: []string{"devices"}}
 	processed, failed, err := h.runBulkRecompute(ctx, userID, filter, map[string]bool{"devices": true}, &recordingReporter{})
 	if err != nil || processed != 2 || failed != 0 {
 		t.Fatalf("processed %d, failed %d, want both legs once: %v", processed, failed, err)
 	}
 	var linked, parents int
-	if err := pool.QueryRow(ctx, `
+	if err := h.DB.Pool.QueryRow(ctx, `
 		SELECT count(*) FILTER (WHERE a.parent_id = $2 AND d.product_name = 'Example'),
 		       count(*) FILTER (WHERE a.id = $2 AND a.recording_device_id IS NOT NULL)
 		FROM activities a LEFT JOIN devices d ON d.id = a.recording_device_id
 		WHERE a.user_id = $1`, userID, parent).Scan(&linked, &parents); err != nil || linked != 2 || parents != 0 {
 		t.Fatalf("recorder links on legs = %d, on parent = %d: %v", linked, parents, err)
+	}
+}
+
+func TestRecomputeMultisportDevicesContinuesAfterFailedLeg(t *testing.T) {
+	ctx := t.Context()
+	h, userID, parent, ids := newRecorderMultisport(t)
+	pool := h.DB.Pool
+	if _, err := pool.Exec(ctx, "UPDATE activities SET file_hash='missing-session' WHERE id=$1", ids[0]); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, "UPDATE activities SET elapsed_time_s=42 WHERE id=$1", parent); err != nil {
+		t.Fatal(err)
+	}
+	children, err := h.DB.GetChildActivities(ctx, parent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	jobID, err := h.DB.InsertBackgroundJob(ctx, userID, "recompute_multisport", &parent, nil, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), "DELETE FROM background_jobs WHERE id=$1", jobID)
+	})
+	h.runMultisportRecompute(jobID, parent, userID, children, map[string]bool{"devices": true})
+
+	var status string
+	var failures, progress int
+	if err := pool.QueryRow(ctx, `
+		SELECT status, (metadata->'params'->>'count')::int, progress_current
+		FROM background_jobs WHERE id=$1`, jobID).Scan(&status, &failures, &progress); err != nil {
+		t.Fatal(err)
+	}
+	if status != "failed" || failures != 1 || progress != 3 {
+		t.Fatalf("status = %s, failures = %d, progress = %d, want failed, 1, 3", status, failures, progress)
+	}
+	var linked, preserved bool
+	if err := pool.QueryRow(ctx, `
+		SELECT leg.recording_device_id IS NOT NULL, parent.elapsed_time_s = 42
+		FROM activities leg JOIN activities parent ON parent.id=leg.parent_id
+		WHERE leg.id=$1`, ids[1]).Scan(&linked, &preserved); err != nil || !linked || !preserved {
+		t.Fatalf("second leg linked = %t, parent metrics preserved = %t: %v", linked, preserved, err)
 	}
 }
 
