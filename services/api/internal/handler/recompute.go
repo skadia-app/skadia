@@ -17,14 +17,10 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/activitysync"
 	"github.com/skadia-app/skadia/services/api/internal/activityutil"
 	"github.com/skadia-app/skadia/services/api/internal/automation"
-	"github.com/skadia-app/skadia/services/api/internal/capabilities"
 	"github.com/skadia-app/skadia/services/api/internal/database"
-	"github.com/skadia-app/skadia/services/api/internal/enrichment"
-	"github.com/skadia-app/skadia/services/api/internal/event"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/shutdown"
-	"github.com/skadia-app/skadia/services/api/internal/sidecar"
 	"github.com/skadia-app/skadia/services/api/internal/tasks"
 )
 
@@ -330,17 +326,8 @@ func (h *Handler) reprocessActivity(ctx context.Context, activityID, userID stri
 		return nil
 	}
 
-	doStreams := flags.doStreams
-	doSensors := flags.doSensors
-	doMetrics := flags.doMetrics
-	doSportType := flags.doSportType
 	doTags := flags.doTags
-	doDetails := flags.doDetails
 	doSegments := flags.doSegments
-	doBestEfforts := flags.doBestEfforts
-	doRunningForm := flags.doRunningForm
-	doGeo := flags.doGeo
-	doStage1 := flags.doStage1
 
 	finalData, err := run.rewriteFromOriginal(ctx, original)
 	if err != nil {
@@ -395,71 +382,23 @@ func (h *Handler) reprocessActivity(ctx context.Context, activityID, userID stri
 				activity = refreshed
 			}
 		}
-	}
-	activitySport, activitySubType := segmentMatchSportTupleForReprocess(nil, activity)
-	finalData.SportType, finalData.SubType = activitySport, activitySubType
-	finalData.IsIndoor, finalData.IsElectric, finalData.IsVirtual, finalData.IsCommute = activity.IsIndoor, activity.IsElectric, activity.IsVirtual, activity.IsCommute
-	if activity.DistanceM != nil {
-		finalData.DistanceM = *activity.DistanceM
-	}
-	if activity.ElevationGainM != nil {
-		finalData.ElevationGainM = *activity.ElevationGainM
-	}
-	if doStreams || doTags || doSportType {
-		if err := h.DB.RebuildActivityHeatmapAtomic(ctx, userID, activityID); err != nil {
-			reconcileErrs = append(reconcileErrs, fmt.Errorf("rebuild activity heatmap: %w", err))
-		}
-	}
-	if h.ShadowFS != nil && activity.FileID != nil && *activity.FileID != "" {
-		if err := sidecar.WriteMetaCompanionErr(ctx, h.ShadowFS, h.DB, userID, activityID, *activity.FileID, finalData, activity); err != nil {
-			slog.Warn("reprocess: write .meta sidecar failed", "activity_id", activityID, "file_id", *activity.FileID, "error", err)
-			reconcileErrs = append(reconcileErrs, fmt.Errorf("write .meta sidecar: %w", err))
-		}
-	}
-	// 8d+8e. Shared stream load for Best Efforts and Running Form.
-	// Also recompute when rules in doTags altered grouping inputs or toggled running sport.
-	ruleChangedGrouping := beforeTags != nil && activitysync.BestEffortInputChanged(beforeTags, activity)
-	ruleChangedRunning := beforeTags != nil && activitysync.RunningFormInputChanged(beforeTags, activity)
-	runBestEfforts := doBestEfforts || changes.BestEfforts || ruleChangedGrouping
-	runRunningForm := doRunningForm || changes.RunningForm || ruleChangedRunning
-	if (runBestEfforts && h.BestEfforts != nil) || runRunningForm {
-		if err := h.recomputeBestEffortsAndRunningForm(ctx, userID, activityID, activitySport, runBestEfforts, runRunningForm); err != nil {
-			reconcileErrs = append(reconcileErrs, err)
-		}
+		// Include changes visible only in the before/after snapshots as well
+		// as actions recorded by the rule engine under its own row locks.
+		changes.BestEfforts = changes.BestEfforts || activitysync.BestEffortInputChanged(beforeTags, activity)
+		changes.RunningForm = changes.RunningForm || activitysync.RunningFormInputChanged(beforeTags, activity)
 	}
 
-	if doStage1 || doMetrics || doSportType || doDetails || doStreams || doSensors || doTags || doGeo {
-		if err := h.refreshActivityFilePath(ctx, userID, activityID, ""); err != nil {
-			slog.Warn("reprocess: refresh activity file path failed", "activity_id", activityID, "error", err)
-			reconcileErrs = append(reconcileErrs, fmt.Errorf("refresh activity file path: %w", err))
-		}
+	// A later rule may have failed after earlier actions committed. Still
+	// reconcile those actions before returning the combined error.
+	if err := run.refreshOutputs(ctx, finalData, activity, changes); err != nil {
+		reconcileErrs = append(reconcileErrs, err)
 	}
 	if err := errors.Join(reconcileErrs...); err != nil {
 		return err
 	}
-
-	// 9. Publish NATS event (triggers PMC recalculation).
-	// A bulk recompute (skipAnalyticsEvent=true) suppresses every event:
-	// PublishActivityUploaded triggers a full PMC recalculation, which would
-	// overload the database for hundreds of activities in parallel. The caller
-	// (runBulkRecompute) publishes one PublishAnalyticsInvalidate at the end.
-	if h.ActivityUploadedPublisher != nil && !skipAnalyticsEvent {
-		evt := event.ActivityUploadedEvent{
-			ActivityID: activityID,
-			UserID:     userID,
-			SportType:  activitySport,
-			HasGPS:     activity.HasGPS,
-		}
-		if err := h.ActivityUploadedPublisher.PublishActivityUploaded(evt); err != nil {
-			slog.Error("reprocess: event publish failed", "id", activityID, "error", err)
-		}
-		if h.AnalyticsInvalidator != nil {
-			if err := h.AnalyticsInvalidator.PublishAnalyticsInvalidate(userID); err != nil {
-				slog.Warn("reprocess: analytics invalidate failed", "user_id", userID, "error", err)
-			}
-		}
+	if !run.bulk {
+		run.publishRecomputedActivity(finalData.SportType, activity.HasGPS)
 	}
-
 	return nil
 }
 
@@ -532,50 +471,4 @@ func (h *Handler) RecomputeAllTSS(w http.ResponseWriter, r *http.Request) {
 		"status": "started",
 		"job_id": jobID,
 	})
-}
-
-// recomputeBestEffortsAndRunningForm delegates to the shared reconciler so
-// eligibility checks, lock-safe cleanup, best-effort replacement, and running
-// form transitions stay identical across recompute and mutation paths.
-func (h *Handler) recomputeBestEffortsAndRunningForm(
-	ctx context.Context,
-	userID, activityID, sportType string,
-	doBestEfforts, doRunningForm bool,
-) error {
-	return h.activitySync().ReconcileBestEffortsAndRunningForm(ctx, userID, activityID, sportType, doBestEfforts, doRunningForm)
-}
-
-// recomputeDerivedFromStoredStreams recomputes only the derived consumers that
-// read directly from activity_streams (Best Efforts, GPS Stream Enrichment,
-// and Running Form). It intentionally does NOT recalculate session summary
-// metrics from the stream (the governed totals are re-evaluated only through
-// the lift step of RunStreamEnrichment; callers that rewrote the stream
-// re-evaluate them before) and does NOT rebuild activity_tracks or heatmap
-// data.
-//
-// Callers MUST invoke this outside WithActivityStreamsLock so no nested
-// transaction or lock re-entry occurs.
-func (h *Handler) recomputeDerivedFromStoredStreams(ctx context.Context, activityID, userID, sportType string, hasGPS bool) error {
-	var errs []error
-	// Stream enrichment first: its lift detection re-evaluates the totals,
-	// which the best efforts below read through the effective stream.
-	if hasGPS {
-		streamSettings := enrichment.AllStreamEnabled()
-		if userSettings, err := h.DB.GetEnrichmentSettings(ctx, userID); err == nil && userSettings != nil {
-			streamSettings = enrichment.StreamSettingsFromModel(userSettings)
-		}
-		streamSettings.SkipGearRefresh = true
-		// The stream dedup job runs over many activities.
-		streamSettings.Bulk = true
-		streamSettings.ForceDisableOSMSnap = h.featureNotAvailableReasonWithContext(ctx, capabilities.KeyOSMLiftSnap) != ""
-		if err := enrichment.RunStreamEnrichment(ctx, h.DB, userID, activityID, streamSettings); err != nil {
-			slog.Warn("stream dedup: stream enrichment failed (non-fatal)", "activity_id", activityID, "error", err)
-			errs = append(errs, fmt.Errorf("stream enrichment: %w", err))
-		}
-	}
-
-	if err := h.recomputeBestEffortsAndRunningForm(ctx, userID, activityID, sportType, true, true); err != nil {
-		errs = append(errs, err)
-	}
-	return errors.Join(errs...)
 }
