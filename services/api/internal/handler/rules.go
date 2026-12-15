@@ -258,12 +258,13 @@ func (h *Handler) ApplyRules(w http.ResponseWriter, r *http.Request) {
 		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "compare requires dry_run", r.URL.Path)
 		return
 	}
-	if r.URL.Query().Get("dry_run") == "true" {
-		h.previewRules(w, r, userID, "")
+	opts, valid := ruleApplicationOptions(w, r)
+	if !valid {
 		return
 	}
-	opts := automation.ApplyOptions{
-		OverrideTagRemovals: r.URL.Query().Get("override_tag_removals") == "true",
+	if r.URL.Query().Get("dry_run") == "true" {
+		h.previewRules(w, r, userID, "", opts)
+		return
 	}
 
 	// Load all active rules upfront (fast, no heavy work in the request goroutine).
@@ -293,8 +294,18 @@ func (h *Handler) ApplyRules(w http.ResponseWriter, r *http.Request) {
 	h.startRuleApplication(w, r, userID, activeRules, nil, opts)
 }
 
+func ruleApplicationOptions(w http.ResponseWriter, r *http.Request) (automation.ApplyOptions, bool) {
+	q := r.URL.Query()
+	filter, err := database.ParseActivityRuleFilter(q.Get("from"), q.Get("to"), q.Get("sport_type"))
+	if err != nil {
+		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", err.Error(), r.URL.Path)
+		return automation.ApplyOptions{}, false
+	}
+	return automation.ApplyOptions{Filter: filter, OverrideTagRemovals: q.Get("override_tag_removals") == "true"}, true
+}
+
 func (h *Handler) startRuleApplication(w http.ResponseWriter, r *http.Request, userID string, active []model.AutomationRule, ruleID *string, opts automation.ApplyOptions) {
-	ids, err := h.DB.ListActivityIDsForUser(r.Context(), userID)
+	ids, _, err := database.ListActivityIDsForUserFiltered(r.Context(), h.DB.Pool, userID, opts.Filter, 0)
 	if err != nil {
 		httputil.WriteError(w, 500, "Internal Error", "failed to list activities", r.URL.Path)
 		return
@@ -389,7 +400,7 @@ func (h *Handler) applyRulesToActivityWithSync(
 
 const maxSyncDryRunActivities = automation.PreviewLimit
 
-func (h *Handler) previewRules(w http.ResponseWriter, r *http.Request, userID, id string) {
+func (h *Handler) previewRules(w http.ResponseWriter, r *http.Request, userID, id string, opts automation.ApplyOptions) {
 	limit, err := strconv.Atoi(r.URL.Query().Get("limit"))
 	if err != nil || limit <= 0 || limit > 200 {
 		limit = 50
@@ -397,9 +408,6 @@ func (h *Handler) previewRules(w http.ResponseWriter, r *http.Request, userID, i
 	offset, err := strconv.Atoi(r.URL.Query().Get("offset"))
 	if err != nil || offset < 0 {
 		offset = 0
-	}
-	opts := automation.ApplyOptions{
-		OverrideTagRemovals: r.URL.Query().Get("override_tag_removals") == "true",
 	}
 	result, err := automation.SimulateSavedRulesWithOptions(r.Context(), h.DB, userID, id, r.URL.Query().Get("compare") == "true", offset, limit, opts)
 	switch {
@@ -431,12 +439,13 @@ func (h *Handler) ApplySingleRule(w http.ResponseWriter, r *http.Request) {
 		httputil.WriteError(w, 404, "Not Found", "rule not found", r.URL.Path)
 		return
 	}
-	if r.URL.Query().Get("dry_run") == "true" {
-		h.previewRules(w, r, userID, ruleID)
+	opts, valid := ruleApplicationOptions(w, r)
+	if !valid {
 		return
 	}
-	opts := automation.ApplyOptions{
-		OverrideTagRemovals: r.URL.Query().Get("override_tag_removals") == "true",
+	if r.URL.Query().Get("dry_run") == "true" {
+		h.previewRules(w, r, userID, ruleID, opts)
+		return
 	}
 	targetRule, err := h.DB.GetRule(r.Context(), ruleID, userID)
 	if err != nil {

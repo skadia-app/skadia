@@ -109,6 +109,7 @@ func shouldEvaluateRule(rule model.AutomationRule, triggerEvent string) bool {
 
 // ApplyOptions controls optional behavior during a single rule run.
 type ApplyOptions struct {
+	Filter database.ActivityRuleFilter
 	// OverrideTagRemovals is honored only for explicit manual runs.
 	OverrideTagRemovals bool
 	Changes             *database.RuleChanges

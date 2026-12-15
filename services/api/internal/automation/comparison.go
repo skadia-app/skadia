@@ -476,26 +476,13 @@ func SimulateSavedRulesWithOptions(ctx context.Context, db *database.DB, userID,
 		if err = rows.Err(); err != nil {
 			return err
 		}
-		rows, err = tx.Query(ctx, `SELECT id::text, count(*) OVER(), COALESCE(sport_type_is_manual, false)
-			FROM activities WHERE user_id=$1 ORDER BY started_at DESC NULLS LAST,id DESC LIMIT $2`, userID, PreviewLimit)
+		ids, total, err := database.ListActivityIDsForUserFiltered(ctx, tx, userID, opts.Filter, PreviewLimit)
 		if err != nil {
 			return err
 		}
-		var ids []string
-		var total int
-		guardsByActivity := make(map[string]*previewGuards)
-		for rows.Next() {
-			var id string
-			guards := &previewGuards{tags: userTags, overrideTagRemovals: opts.OverrideTagRemovals}
-			if err := rows.Scan(&id, &total, &guards.sportManual); err != nil {
-				rows.Close()
-				return err
-			}
-			ids = append(ids, id)
-			guardsByActivity[id] = guards
-		}
-		if err = rows.Err(); err != nil {
-			return err
+		guardsByActivity := make(map[string]*previewGuards, len(ids))
+		for _, id := range ids {
+			guardsByActivity[id] = &previewGuards{tags: userTags, overrideTagRemovals: opts.OverrideTagRemovals}
 		}
 		if len(ids) > 0 {
 			assignRows, err := tx.Query(ctx, `
@@ -540,6 +527,9 @@ func SimulateSavedRulesWithOptions(ctx context.Context, db *database.DB, userID,
 				return database.ErrNotFound
 			}
 			injectTrackSpecs(ctx, db, tx, chunk, batch, specs)
+			for id, input := range batch {
+				guardsByActivity[id].sportManual, _ = input["sport_type_is_manual"].(bool)
+			}
 			maps.Copy(inputs, batch)
 		}
 		var oldEfforts map[string][]map[string]any
