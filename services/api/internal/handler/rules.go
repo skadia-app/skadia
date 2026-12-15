@@ -300,10 +300,14 @@ func (h *Handler) ApplyRules(w http.ResponseWriter, r *http.Request) {
 
 	// Create a background job record so the UI can track progress.
 	jobName := "Automation rules"
-	jobID, err := h.DB.InsertBackgroundJob(r.Context(), userID, "apply_rules", nil, &jobName, int64(len(activityIDs)))
+	jobID, created, err := h.DB.InsertRuleApplyJobGuarded(r.Context(), userID, "apply_rules", nil, &jobName, int64(len(activityIDs)))
 	if err != nil {
 		slog.Error("apply rules: failed to insert background job", "error", err)
 		httputil.WriteError(w, 500, "Internal Error", "failed to create rule job", r.URL.Path)
+		return
+	}
+	if !created {
+		httputil.WriteJSON(w, http.StatusConflict, map[string]string{"error": "rule apply already running", "job_id": jobID})
 		return
 	}
 
@@ -504,10 +508,14 @@ func (h *Handler) ApplySingleRule(w http.ResponseWriter, r *http.Request) {
 	}
 
 	jobName := fmt.Sprintf("Regel '%s' anwenden", targetRule.Name)
-	jobID, err := h.DB.InsertBackgroundJob(r.Context(), userID, "rule_apply", &ruleID, &jobName, int64(len(actIDs)))
+	jobID, created, err := h.DB.InsertRuleApplyJobGuarded(r.Context(), userID, "rule_apply", &ruleID, &jobName, int64(len(actIDs)))
 	if err != nil {
 		slog.Error("apply single rule: insert job", "error", err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to create job", r.URL.Path)
+		return
+	}
+	if !created {
+		httputil.WriteJSON(w, http.StatusConflict, map[string]string{"error": "rule apply already running", "job_id": jobID})
 		return
 	}
 	rule := *targetRule
