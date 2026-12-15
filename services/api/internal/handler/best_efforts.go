@@ -257,7 +257,7 @@ func (h *Handler) RecalcBestEfforts(w http.ResponseWriter, r *http.Request) {
 
 	svc := h.BestEfforts
 	tasks.GoJob(jobID, func(ctx context.Context) {
-		err := svc.RecalcAll(ctx, userID, func(progress bestefforts.RecalcProgress) {
+		err := svc.RecalcAll(ctx, userID, func(ctx context.Context, progress bestefforts.RecalcProgress) {
 			_ = h.DB.UpdateBackgroundJobProgress(ctx, jobID, int64(progress.Done))
 			if progress.Done == 0 && progress.Total > 0 {
 				_ = h.DB.UpdateBackgroundJobTotal(ctx, jobID, int64(progress.Total))

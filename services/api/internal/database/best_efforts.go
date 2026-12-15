@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"math/rand/v2"
 	"sync"
 	"time"
 
@@ -21,54 +22,76 @@ type bestEffortExec interface {
 
 // ---- Advisory lock helpers (satisfy bestefforts.Store) ----
 
-// AcquireBestEffortLock acquires a session-level PostgreSQL advisory lock for
-// the given user's best-effort operations on a pinned connection. Blocks until
-// the lock is obtained.
-// The caller MUST invoke the returned unlock function when done (typically via
-// defer), which explicitly releases the session-level advisory lock before
-// returning the connection to pgxpool (or destroys the backend session on
-// unlock failure so a locked connection is never pooled).
-func (db *DB) AcquireBestEffortLock(ctx context.Context, userID string) (func(), error) {
-	conn, err := db.Pool.Acquire(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("acquire connection for best_effort lock user=%s: %w", userID, err)
-	}
-	key := bestefforts.BestEffortLockKey(userID)
-	if _, err = conn.Exec(ctx, "SELECT pg_advisory_lock($1)", key); err != nil {
-		if ctx.Err() != nil {
-			destroyPooledConn(conn)
-		} else {
-			conn.Release()
-		}
-		return nil, fmt.Errorf("pg_advisory_lock best_effort user=%s: %w", userID, err)
-	}
-	return newBestEffortUnlocker(conn, key, userID), nil
+// Use the pinned session for the entire computation, including effective
+// stream reads. A second checkout can deadlock even across different users
+// when each worker already holds one connection.
+type bestEffortSessionKey struct{ pool *pgxpool.Pool }
+type bestEffortSession interface {
+	Querier
+	Begin(context.Context) (pgx.Tx, error)
 }
 
-// TryAcquireBestEffortLock is a non-blocking variant of AcquireBestEffortLock.
-// Returns (unlock, true, nil) when the lock was obtained, (nil, false, nil)
-// when it is already held by another session.
-// The caller MUST invoke unlock when acquired.
+func (db *DB) bestEffortExecutor(ctx context.Context) bestEffortSession {
+	if conn, ok := ctx.Value(bestEffortSessionKey{db.Pool}).(*pgxpool.Conn); ok {
+		return conn
+	}
+	return db.Pool
+}
+
+// AcquireBestEffortLock waits for the user's session lock without tying up a
+// pool slot between attempts. Use the returned context synchronously until
+// unlock, including for stream loads. Never retain it beyond the lock.
+func (db *DB) AcquireBestEffortLock(ctx context.Context, userID string) (context.Context, func(), error) {
+	backoff := 10 * time.Millisecond
+	for {
+		if err := ctx.Err(); err != nil {
+			return nil, nil, err
+		}
+		conn, err := db.tryBestEffortSession(ctx, userID)
+		if err != nil {
+			return nil, nil, err
+		}
+		if conn != nil {
+			return context.WithValue(ctx, bestEffortSessionKey{db.Pool}, conn), newBestEffortUnlocker(conn, bestefforts.BestEffortLockKey(userID), userID), nil
+		}
+		timer := time.NewTimer(backoff + time.Duration(rand.Int64N(int64(backoff/2))))
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return nil, nil, ctx.Err()
+		case <-timer.C:
+		}
+		if backoff < 80*time.Millisecond {
+			backoff *= 2
+		}
+	}
+}
+
+// TryAcquireBestEffortLock attempts one acquisition. Call unlock if acquired.
 func (db *DB) TryAcquireBestEffortLock(ctx context.Context, userID string) (func(), bool, error) {
+	conn, err := db.tryBestEffortSession(ctx, userID)
+	if err != nil || conn == nil {
+		return nil, false, err
+	}
+	return newBestEffortUnlocker(conn, bestefforts.BestEffortLockKey(userID), userID), true, nil
+}
+
+func (db *DB) tryBestEffortSession(ctx context.Context, userID string) (*pgxpool.Conn, error) {
 	conn, err := db.Pool.Acquire(ctx)
 	if err != nil {
-		return nil, false, fmt.Errorf("acquire connection for best_effort lock user=%s: %w", userID, err)
+		return nil, fmt.Errorf("acquire connection for best effort lock: %w", err)
 	}
-	key := bestefforts.BestEffortLockKey(userID)
 	var acquired bool
-	if err = conn.QueryRow(ctx, "SELECT pg_try_advisory_lock($1)", key).Scan(&acquired); err != nil {
-		if ctx.Err() != nil {
-			destroyPooledConn(conn)
-		} else {
-			conn.Release()
-		}
-		return nil, false, fmt.Errorf("pg_try_advisory_lock best_effort user=%s: %w", userID, err)
+	if err := conn.QueryRow(ctx, "SELECT pg_try_advisory_lock($1)", bestefforts.BestEffortLockKey(userID)).Scan(&acquired); err != nil {
+		// A cancellation can race with lock acquisition on the server.
+		destroyPooledConn(conn)
+		return nil, fmt.Errorf("try best effort lock: %w", err)
 	}
 	if !acquired {
 		conn.Release()
-		return nil, false, nil
+		return nil, nil
 	}
-	return newBestEffortUnlocker(conn, key, userID), true, nil
+	return conn, nil
 }
 
 func newBestEffortUnlocker(conn *pgxpool.Conn, key int64, userID string) func() {
@@ -100,7 +123,7 @@ func (db *DB) DeleteOrphanedBestEfforts(ctx context.Context, userID string, keep
 	for _, group := range recordGroups {
 		validSportGroups = append(validSportGroups, group.Key)
 	}
-	_, err := db.Pool.Exec(ctx,
+	_, err := db.bestEffortExecutor(ctx).Exec(ctx,
 		`DELETE FROM best_efforts
 		 WHERE user_id = $1
 		   AND (
@@ -136,40 +159,6 @@ type BestEffortRanked struct {
 	BestEffort
 	Rank       int      `json:"rank"`
 	Percentile *float64 `json:"percentile,omitempty"`
-}
-
-// UpsertBestEffort inserts or updates a best effort record.
-// The conflict target is (activity_id, category, sport_group).
-func (db *DB) UpsertBestEffort(ctx context.Context, be BestEffort) error {
-	_, err := db.Pool.Exec(ctx,
-		`INSERT INTO best_efforts
-		    (id, user_id, activity_id, category, sport_group,
-		     elapsed_time_s, value_numeric, achieved_at,
-		     stream_start_idx, stream_end_idx, suspicious)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
-		 ON CONFLICT (activity_id, category, sport_group) DO UPDATE SET
-		     user_id          = EXCLUDED.user_id,
-		     elapsed_time_s   = EXCLUDED.elapsed_time_s,
-		     value_numeric    = EXCLUDED.value_numeric,
-		     achieved_at      = EXCLUDED.achieved_at,
-		     stream_start_idx = EXCLUDED.stream_start_idx,
-		     stream_end_idx   = EXCLUDED.stream_end_idx,
-		     suspicious       = EXCLUDED.suspicious`,
-		be.ID, be.UserID, be.ActivityID, be.Category, be.SportGroup,
-		be.ElapsedTimeS, be.ValueNumeric, be.AchievedAt,
-		be.StreamStartIdx, be.StreamEndIdx, be.Suspicious,
-	)
-	if err != nil {
-		return fmt.Errorf("upsert best effort: %w", err)
-	}
-	return nil
-}
-
-// BatchUpsertBestEfforts inserts or updates a slice of best effort records in a
-// single INSERT ... ON CONFLICT statement using UNNEST arrays. A no-op for an
-// empty slice.
-func (db *DB) BatchUpsertBestEfforts(ctx context.Context, records []BestEffort) error {
-	return batchUpsertBestEfforts(ctx, db.Pool, records)
 }
 
 func batchUpsertBestEfforts(ctx context.Context, exec bestEffortExec, records []BestEffort) error {
@@ -240,7 +229,7 @@ func (db *DB) ReplaceBestEffortsForActivities(ctx context.Context, userID string
 		return err
 	}
 
-	tx, err := db.Pool.Begin(ctx)
+	tx, err := db.bestEffortExecutor(ctx).Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("begin replace best efforts: %w", err)
 	}
@@ -310,25 +299,13 @@ func validateBestEffortReplacementRecords(userID string, activityIDs []string, r
 
 // DeleteBestEffortsForActivity removes all best effort records for a single activity.
 func (db *DB) DeleteBestEffortsForActivity(ctx context.Context, userID, activityID string) error {
-	_, err := db.Pool.Exec(ctx,
+	_, err := db.bestEffortExecutor(ctx).Exec(ctx,
 		`DELETE FROM best_efforts WHERE user_id = $1 AND activity_id = $2`,
 		userID,
 		activityID,
 	)
 	if err != nil {
 		return fmt.Errorf("delete best efforts for activity: %w", err)
-	}
-	return nil
-}
-
-// DeleteAllBestEfforts removes all best effort records for a user (for full recalc).
-func (db *DB) DeleteAllBestEfforts(ctx context.Context, userID string) error {
-	_, err := db.Pool.Exec(ctx,
-		`DELETE FROM best_efforts WHERE user_id = $1`,
-		userID,
-	)
-	if err != nil {
-		return fmt.Errorf("delete all best efforts: %w", err)
 	}
 	return nil
 }
@@ -367,7 +344,7 @@ func bestEffortActivityEligibilitySQL(activityAlias string) string {
 //
 // Only ranks 1–3 are returned; records outside the top-3 receive rank > 3.
 func (db *DB) GetBestEffortsForActivity(ctx context.Context, activityID, userID string) ([]BestEffortRanked, error) {
-	rows, err := db.Pool.Query(ctx,
+	rows, err := db.bestEffortExecutor(ctx).Query(ctx,
 		`WITH ranked AS (
 		    SELECT
 		        be.id,
@@ -578,7 +555,7 @@ func (db *DB) GetBestEffortRecalcIDs(ctx context.Context, userID string) ([]stri
 // This combines the logic of GetBestEffortRecalcIDs + GetBestEffortActivityInfo
 // into a single query, eliminating the N+1 pattern in RecalcAll.
 func (db *DB) GetBestEffortRecalcActivities(ctx context.Context, userID string) ([]bestefforts.ActivityInfo, error) {
-	rows, err := db.Pool.Query(ctx,
+	rows, err := db.bestEffortExecutor(ctx).Query(ctx,
 		`SELECT
 		     a.id,
 		     a.user_id,
@@ -642,7 +619,7 @@ func (db *DB) GetBestEffortRecalcActivities(ctx context.Context, userID string) 
 	for i := range activities {
 		ids[i] = activities[i].ID
 	}
-	sources, err := LoadEffectiveStreamSources(ctx, db.Pool, ids)
+	sources, err := LoadEffectiveStreamSources(ctx, db.bestEffortExecutor(ctx), ids)
 	if err != nil {
 		return nil, fmt.Errorf("get best effort recalc activities: %w", err)
 	}
@@ -659,7 +636,7 @@ func (db *DB) GetBestEffortRecalcActivities(ctx context.Context, userID string) 
 // GetBestEffortActivityInfo loads the activity metadata required to compute
 // best efforts for a single activity.
 func (db *DB) GetBestEffortActivityInfo(ctx context.Context, activityID string) (*bestefforts.ActivityInfo, error) {
-	row := db.Pool.QueryRow(ctx,
+	row := db.bestEffortExecutor(ctx).QueryRow(ctx,
 		`SELECT
 		     a.id,
 		     a.user_id,
@@ -705,51 +682,6 @@ func (db *DB) GetBestEffortActivityInfo(ctx context.Context, activityID string) 
 		return nil, fmt.Errorf("get best effort activity info: %w", err)
 	}
 	return &info, nil
-}
-
-// ---- bestefforts.Store adapter methods ----
-// These thin wrappers allow *DB to satisfy the bestefforts.Store interface
-// without importing the bestefforts package from service.go (which would
-// create an import cycle, since this file already imports bestefforts).
-
-// BatchUpsertBestEffortRecs converts a slice of bestefforts.BestEffortRecord to
-// []BestEffort and delegates to BatchUpsertBestEfforts. Satisfies bestefforts.Store.
-func (db *DB) BatchUpsertBestEffortRecs(ctx context.Context, records []bestefforts.BestEffortRecord) error {
-	bes := make([]BestEffort, len(records))
-	for i, r := range records {
-		bes[i] = BestEffort{
-			ID:             r.ID,
-			UserID:         r.UserID,
-			ActivityID:     r.ActivityID,
-			Category:       r.Category,
-			SportGroup:     r.SportGroup,
-			ElapsedTimeS:   r.ElapsedTimeS,
-			ValueNumeric:   r.ValueNumeric,
-			AchievedAt:     r.AchievedAt,
-			StreamStartIdx: r.StreamStartIdx,
-			StreamEndIdx:   r.StreamEndIdx,
-			Suspicious:     r.Suspicious,
-		}
-	}
-	return db.BatchUpsertBestEfforts(ctx, bes)
-}
-
-// UpsertBestEffortRec converts a bestefforts.BestEffortRecord to a BestEffort
-// and delegates to UpsertBestEffort. This satisfies bestefforts.Store.
-func (db *DB) UpsertBestEffortRec(ctx context.Context, be bestefforts.BestEffortRecord) error {
-	return db.UpsertBestEffort(ctx, BestEffort{
-		ID:             be.ID,
-		UserID:         be.UserID,
-		ActivityID:     be.ActivityID,
-		Category:       be.Category,
-		SportGroup:     be.SportGroup,
-		ElapsedTimeS:   be.ElapsedTimeS,
-		ValueNumeric:   be.ValueNumeric,
-		AchievedAt:     be.AchievedAt,
-		StreamStartIdx: be.StreamStartIdx,
-		StreamEndIdx:   be.StreamEndIdx,
-		Suspicious:     be.Suspicious,
-	})
 }
 
 // GetBestEffortsForActivityRec returns ranked best efforts as bestefforts.BestEffortRankedRecord

@@ -3,7 +3,6 @@ package bestefforts
 import (
 	"context"
 	"fmt"
-	"log/slog"
 	"time"
 
 	"github.com/google/uuid"
@@ -60,30 +59,25 @@ type RecalcProgress struct {
 	LastProcessedActivityID string
 }
 
-type RecalcProgressFunc func(RecalcProgress)
+// RecalcProgressFunc runs synchronously under the recalculation lock. Use
+// the supplied context for progress writes and discard it on return.
+type RecalcProgressFunc func(context.Context, RecalcProgress)
 
 // Store is the persistence interface required by Service.
 // It is implemented by *database.DB via adapter methods; the interface lives
 // here to break the import cycle that would arise if service.go imported the
 // database package (which already imports bestefforts for ActivityInfo).
 type Store interface {
-	UpsertBestEffortRec(ctx context.Context, be BestEffortRecord) error
-	BatchUpsertBestEffortRecs(ctx context.Context, records []BestEffortRecord) error
 	ReplaceBestEffortsForActivities(ctx context.Context, userID string, activityIDs []string, records []BestEffortRecord) error
-	DeleteAllBestEfforts(ctx context.Context, userID string) error
+
 	DeleteBestEffortsForActivity(ctx context.Context, userID, activityID string) error
 	// DeleteOrphanedBestEfforts removes best_efforts rows whose activity_id is not
 	// in keepActivityIDs. Used by RecalcAll to purge stale rows after a full upsert
 	// pass without ever leaving the table empty.
 	DeleteOrphanedBestEfforts(ctx context.Context, userID string, keepActivityIDs []string) error
-	// AcquireBestEffortLock acquires a session-level advisory lock on a pinned
-	// connection. Blocks until the lock is obtained.
-	// The caller MUST call the returned unlock function when done (typically via defer).
-	AcquireBestEffortLock(ctx context.Context, userID string) (func(), error)
-	// TryAcquireBestEffortLock is a non-blocking variant. Returns (unlock, true, nil)
-	// when the lock was obtained, (nil, false, nil) when it is already held by
-	// another session. The caller MUST call unlock when acquired.
-	TryAcquireBestEffortLock(ctx context.Context, userID string) (func(), bool, error)
+	// AcquireBestEffortLock returns the context for queries under the user
+	// lock. Use it synchronously and always call unlock when done.
+	AcquireBestEffortLock(ctx context.Context, userID string) (context.Context, func(), error)
 	GetBestEffortsForActivityRec(ctx context.Context, activityID, userID string) ([]BestEffortRankedRecord, error)
 	// GetBestEffortRecalcActivities replaces the former GetBestEffortRecalcIDs +
 	// GetBestEffortActivityInfo pair used in RecalcAll. A single query returns
@@ -107,33 +101,6 @@ type Service struct {
 }
 
 const bestEffortRecalcBatchLimit = 1000
-
-// computeForActivityInner performs the actual computation and upsert for a
-// single activity. It does NOT acquire any advisory lock — the caller is
-// responsible for serialisation.
-func computeForActivityInner[T model.BestEffortPoint](ctx context.Context, store Store, info ActivityInfo, stream []T) ([]BestEffortRankedRecord, error) {
-	sportGroup := DetermineSportGroup(info.SportType, info.SubType, info.IsIndoor, info.IsVirtual, info.IsElectric)
-	if sportGroup == "" {
-		if err := store.DeleteBestEffortsForActivity(ctx, info.UserID, info.ID); err != nil {
-			return nil, fmt.Errorf("delete stale best efforts for unsupported activity %s: %w", info.ID, err)
-		}
-		return nil, nil
-	}
-
-	efforts := computeBestEffortRecordsForSportGroup(info, stream, sportGroup)
-
-	// Delete before upsert so sport_group changes (e.g. running → running_trail after
-	// DetermineSportGroup was updated) don't leave stale rows behind.
-	if err := store.DeleteBestEffortsForActivity(ctx, info.UserID, info.ID); err != nil {
-		return nil, fmt.Errorf("delete stale best efforts for activity %s: %w", info.ID, err)
-	}
-
-	if err := store.BatchUpsertBestEffortRecs(ctx, efforts); err != nil {
-		return nil, fmt.Errorf("batch upsert best efforts for activity %s: %w", info.ID, err)
-	}
-
-	return store.GetBestEffortsForActivityRec(ctx, info.ID, info.UserID)
-}
 
 func computeBestEffortRecords[T model.BestEffortPoint](info ActivityInfo, stream []T) []BestEffortRecord {
 	sportGroup := DetermineSportGroup(info.SportType, info.SubType, info.IsIndoor, info.IsVirtual, info.IsElectric)
@@ -201,28 +168,70 @@ func computeBestEffortRecordsForSportGroup[T model.BestEffortPoint](info Activit
 	return efforts
 }
 
-// ComputeForActivity computes all best-effort records for the given activity
-// and upserts them into persistent storage. It returns the ranked results.
-//
-// Returns nil, nil when the activity's sport has no best-efforts semantics.
-//
-// This method uses a non-blocking advisory lock. If RecalcAll currently holds
-// the lock for this user, the call is a no-op (returns nil, nil) — RecalcAll
-// will cover this activity in its own full pass.
+// ComputeForActivity reuses a stream already loaded by import or fusion.
+// Re-read eligibility and grouping after waiting for any concurrent writer.
 func (s *Service) ComputeForActivity(ctx context.Context, info ActivityInfo, stream []model.StreamPoint) ([]BestEffortRankedRecord, error) {
-	unlock, acquired, err := s.Store.TryAcquireBestEffortLock(ctx, info.UserID)
+	return s.RecomputeActivity(ctx, info.UserID, info.ID, func(context.Context) ([]model.StreamPoint, error) {
+		return stream, nil
+	})
+}
+
+// RecomputeActivity serializes fresh eligibility lookup, stream loading,
+// atomic replacement, and ineligible/obsolete-group cleanup under a single
+// per-user blocking advisory lock.
+//
+// Under lock contention with another worker for the same user, it waits until
+// the lock becomes available or ctx is cancelled. If ctx expires before the
+// lock is obtained, no database rows are modified or deleted and an explicit
+// error is returned. The stream loader must use its supplied context only
+// for the duration of the call.
+func (s *Service) RecomputeActivity(
+	ctx context.Context,
+	userID, activityID string,
+	loadStream func(ctx context.Context) ([]model.StreamPoint, error),
+) ([]BestEffortRankedRecord, error) {
+	ctx, unlock, err := s.Store.AcquireBestEffortLock(ctx, userID)
 	if err != nil {
-		return nil, fmt.Errorf("try acquire best effort lock: %w", err)
-	}
-	if !acquired {
-		// RecalcAll holds the lock — skip; it will recompute this activity.
-		slog.DebugContext(ctx, "best efforts: skipping single-activity compute, RecalcAll running",
-			"activity_id", info.ID, "user_id", info.UserID)
-		return nil, nil
+		return nil, fmt.Errorf("acquire best effort lock: %w", err)
 	}
 	defer unlock()
 
-	return computeForActivityInner(ctx, s.Store, info, stream)
+	info, err := s.Store.GetBestEffortActivityInfo(ctx, activityID)
+	if err != nil {
+		return nil, fmt.Errorf("get best effort activity info: %w", err)
+	}
+	if info == nil {
+		if err := s.Store.DeleteBestEffortsForActivity(ctx, userID, activityID); err != nil {
+			return nil, fmt.Errorf("delete ineligible best efforts for activity %s: %w", activityID, err)
+		}
+		return nil, nil
+	}
+	if info.UserID != userID {
+		return nil, nil
+	}
+
+	sportGroup := DetermineSportGroup(info.SportType, info.SubType, info.IsIndoor, info.IsVirtual, info.IsElectric)
+	if sportGroup == "" {
+		if err := s.Store.DeleteBestEffortsForActivity(ctx, info.UserID, info.ID); err != nil {
+			return nil, fmt.Errorf("delete stale best efforts for unsupported activity %s: %w", info.ID, err)
+		}
+		return nil, nil
+	}
+
+	var stream []model.StreamPoint
+	if loadStream != nil {
+		stream, err = loadStream(ctx)
+		if err != nil {
+			return nil, fmt.Errorf("load best effort stream for activity %s: %w", info.ID, err)
+		}
+	}
+
+	efforts := computeBestEffortRecordsForSportGroup(*info, stream, sportGroup)
+	if err := s.Store.ReplaceBestEffortsForActivities(ctx, info.UserID, []string{info.ID}, efforts); err != nil {
+		return nil, fmt.Errorf("replace best efforts for activity %s: %w", info.ID, err)
+	}
+
+	return s.Store.GetBestEffortsForActivityRec(ctx, info.ID, info.UserID)
 }
 
 // RecalcAll recomputes all best-effort records for a user without first
@@ -244,7 +253,7 @@ func (s *Service) RecalcAll(ctx context.Context, userID string, progressFn Recal
 func (s *Service) RecalcAllFromCheckpoint(ctx context.Context, userID, afterActivityID string, progressFn RecalcProgressFunc) error {
 	// Acquire per-user advisory lock on a pinned connection — blocks until no
 	// other RecalcAll or ComputeForActivity is running for this user.
-	unlock, err := s.Store.AcquireBestEffortLock(ctx, userID)
+	ctx, unlock, err := s.Store.AcquireBestEffortLock(ctx, userID)
 	if err != nil {
 		return fmt.Errorf("acquire best effort lock: %w", err)
 	}
@@ -293,7 +302,7 @@ func recalcAllLoadedActivities(ctx context.Context, store Store, userID string, 
 		}
 		processedIDs = append(processedIDs, activityIDs...)
 		if progressFn != nil {
-			progressFn(RecalcProgress{
+			progressFn(ctx, RecalcProgress{
 				Done:                    len(processedIDs),
 				Total:                   total,
 				LastProcessedActivityID: processedIDs[len(processedIDs)-1],
@@ -310,7 +319,7 @@ func recalcAllLoadedActivities(ctx context.Context, store Store, userID string, 
 		if len(processedIDs) > 0 {
 			lastProcessedActivityID = processedIDs[len(processedIDs)-1]
 		}
-		progressFn(RecalcProgress{Done: len(processedIDs), Total: total, LastProcessedActivityID: lastProcessedActivityID})
+		progressFn(ctx, RecalcProgress{Done: len(processedIDs), Total: total, LastProcessedActivityID: lastProcessedActivityID})
 	}
 
 	for _, info := range activities[startIndex:] {
@@ -346,7 +355,7 @@ func recalcAllLoadedActivities(ctx context.Context, store Store, userID string, 
 		if len(processedIDs) > 0 {
 			lastProcessedActivityID = processedIDs[len(processedIDs)-1]
 		}
-		progressFn(RecalcProgress{Done: total, Total: total, LastProcessedActivityID: lastProcessedActivityID})
+		progressFn(ctx, RecalcProgress{Done: total, Total: total, LastProcessedActivityID: lastProcessedActivityID})
 	}
 
 	return nil

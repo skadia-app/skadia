@@ -134,7 +134,7 @@ func runAllUsersBestEffortsRecalcFromCheckpoint(ctx context.Context, db allUsers
 			}
 		}
 		var lastProgress bestefforts.RecalcProgress
-		if err := svc.RecalcAllFromCheckpoint(ctx, userID, afterActivityID, func(progress bestefforts.RecalcProgress) {
+		if err := svc.RecalcAllFromCheckpoint(ctx, userID, afterActivityID, func(ctx context.Context, progress bestefforts.RecalcProgress) {
 			lastProgress = progress
 			updateAllUsersBestEffortsCheckpoint(ctx, db, jobID, allUsersBestEffortsCheckpoint{
 				LastUserID:     userID,

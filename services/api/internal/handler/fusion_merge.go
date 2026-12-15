@@ -3044,8 +3044,7 @@ func (h *Handler) RevertFusion(w http.ResponseWriter, r *http.Request) {
 	h.DB.InvalidateTerraIncognitaCache(cacheCtx, userID)
 
 	// Recompute best efforts for restored source activities sequentially in a
-	// single background job so sibling sources for the same user do not collide
-	// on the non-blocking per-user TryAcquireBestEffortLock.
+	// single background job to avoid competing for the same user lock.
 	if h.BestEfforts != nil && len(sourceIDs) > 0 {
 		restoreIDs := append([]string(nil), sourceIDs...)
 		svc := h.BestEfforts

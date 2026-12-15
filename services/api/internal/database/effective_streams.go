@@ -556,7 +556,7 @@ func EffectiveDerivedFieldsTx(ctx context.Context, q Querier, src model.Effectiv
 // GetEffectiveStreamPoints is GetStreamPoints with effective per-point
 // values, limited to the activity window like GetEffectiveStreams.
 func (db *DB) GetEffectiveStreamPoints(ctx context.Context, activityID string) ([]model.StreamPoint, EffectiveStreamMeta, error) {
-	src, err := loadEffectiveStreamSource(ctx, db.Pool, activityID)
+	src, err := loadEffectiveStreamSource(ctx, db.bestEffortExecutor(ctx), activityID)
 	if err != nil {
 		return nil, EffectiveStreamMeta{}, err
 	}
@@ -567,7 +567,7 @@ func (db *DB) GetEffectiveStreamPoints(ctx context.Context, activityID string) (
 // loaded by the caller (LoadEffectiveStreamSources, once per bulk run).
 func (db *DB) GetEffectiveStreamPointsFor(ctx context.Context, src model.EffectiveStreamSources) ([]model.StreamPoint, EffectiveStreamMeta, error) {
 	pts := make([]model.StreamPoint, 0, src.PointCountHint)
-	unwindowed, err := queryEffectiveRows(ctx, db.Pool, effectiveFullLoad, src, func() { pts = pts[:0] }, func(rows pgx.Rows) error {
+	unwindowed, err := queryEffectiveRows(ctx, db.bestEffortExecutor(ctx), effectiveFullLoad, src, func() { pts = pts[:0] }, func(rows pgx.Rows) error {
 		var s model.StreamPoint
 		if err := rows.Scan(streamPointScanDest(&s)...); err != nil {
 			return fmt.Errorf("scan effective stream point: %w", err)
@@ -585,7 +585,7 @@ func (db *DB) GetEffectiveStreamPointsFor(ctx context.Context, src model.Effecti
 	case !src.Derives():
 		return pts, fileMeta(src), nil
 	}
-	d, err := deriveEffectiveWindow(ctx, db.Pool, src, pts, true)
+	d, err := deriveEffectiveWindow(ctx, db.bestEffortExecutor(ctx), src, pts, true)
 	if err != nil {
 		return nil, EffectiveStreamMeta{}, err
 	}
@@ -601,7 +601,7 @@ func (db *DB) GetEffectiveStreamPointsFor(ctx context.Context, src model.Effecti
 func (db *DB) GetEffectiveStreamPointsLightweight(ctx context.Context, src model.EffectiveStreamSources) ([]model.StreamPointLight, error) {
 	if !src.Derives() {
 		out := make([]model.StreamPointLight, 0, src.PointCountHint)
-		_, err := queryEffectiveRows(ctx, db.Pool, effectiveLightRawLoad, src, func() { out = out[:0] }, func(rows pgx.Rows) error {
+		_, err := queryEffectiveRows(ctx, db.bestEffortExecutor(ctx), effectiveLightRawLoad, src, func() { out = out[:0] }, func(rows pgx.Rows) error {
 			var p model.StreamPointLight
 			if err := rows.Scan(&p.Time, &p.DistanceM, &p.AltitudeM, &p.PowerW, &p.GpsAccuracyM); err != nil {
 				return fmt.Errorf("scan effective stream point lightweight: %w", err)
@@ -615,7 +615,7 @@ func (db *DB) GetEffectiveStreamPointsLightweight(ctx context.Context, src model
 		return out, nil
 	}
 	pts := make([]model.StreamPoint, 0, src.PointCountHint)
-	unwindowed, err := queryEffectiveRows(ctx, db.Pool, effectiveLightLoad, src, func() { pts = pts[:0] }, func(rows pgx.Rows) error {
+	unwindowed, err := queryEffectiveRows(ctx, db.bestEffortExecutor(ctx), effectiveLightLoad, src, func() { pts = pts[:0] }, func(rows pgx.Rows) error {
 		var p model.StreamPoint
 		if err := rows.Scan(&p.Time, &p.DistanceM, &p.AltitudeM, &p.PowerW, &p.GpsAccuracyM, &p.Lat, &p.Lng); err != nil {
 			return fmt.Errorf("scan effective stream point lightweight: %w", err)
@@ -627,7 +627,7 @@ func (db *DB) GetEffectiveStreamPointsLightweight(ctx context.Context, src model
 		return nil, fmt.Errorf("get effective stream points lightweight: %w", err)
 	}
 	if !unwindowed {
-		d, err := deriveEffectiveWindow(ctx, db.Pool, src, pts, false)
+		d, err := deriveEffectiveWindow(ctx, db.bestEffortExecutor(ctx), src, pts, false)
 		if err != nil {
 			return nil, err
 		}
