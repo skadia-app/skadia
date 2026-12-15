@@ -23,7 +23,6 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/event"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/model"
-	"github.com/skadia-app/skadia/services/api/internal/routing"
 	"github.com/skadia-app/skadia/services/api/internal/shutdown"
 	"github.com/skadia-app/skadia/services/api/internal/sidecar"
 	"github.com/skadia-app/skadia/services/api/internal/tasks"
@@ -331,7 +330,6 @@ func (h *Handler) reprocessActivity(ctx context.Context, activityID, userID stri
 		return nil
 	}
 
-	allScope := flags.allScope
 	doStreams := flags.doStreams
 	doSensors := flags.doSensors
 	doMetrics := flags.doMetrics
@@ -341,119 +339,15 @@ func (h *Handler) reprocessActivity(ctx context.Context, activityID, userID stri
 	doSegments := flags.doSegments
 	doBestEfforts := flags.doBestEfforts
 	doRunningForm := flags.doRunningForm
-	doSpeedSmooth := flags.doSpeedSmooth
-	doLifts := flags.doLifts
 	doGeo := flags.doGeo
-	doStops := flags.doStops
-	doAscents := flags.doAscents
-	doIntervals := flags.doIntervals
-	doStreamEnrichment := flags.doStreamEnrichment
 	doStage1 := flags.doStage1
-	doTotals := flags.rechecksTotals()
 
 	finalData, err := run.rewriteFromOriginal(ctx, original)
 	if err != nil {
 		return err
 	}
-	if flags.doGeo {
-		if err := run.clearGeoData(ctx); err != nil {
-			return err
-		}
-	}
-
-	// Apply speed smoothing before calculations and rule evaluation. — opt-in only (not part of "all").
-	// Loads existing streams, applies a median filter to speed_ms, and writes
-	// the smoothed values back. Does not re-parse the original file.
-	if doSpeedSmooth {
-		w := smoothWindow
-		if w <= 0 {
-			w = activityutil.DefaultSpeedSmoothingWindow
-		}
-		streamPts, sErr := h.DB.GetStreamPoints(ctx, activityID)
-		if sErr != nil {
-			return sErr
-		} else if len(streamPts) >= 3 {
-			streamPts = activityutil.SmoothSpeed(streamPts, w)
-			if err := h.DB.UpdateStreamSpeeds(ctx, activityID, streamPts); err != nil {
-				return err
-			} else {
-				slog.Info("reprocess: speed smoothing applied", "activity_id", activityID, "window", smoothWindow)
-				// The stored speed is a check input; the decisions must
-				// match the rewritten stream.
-				if _, err := h.DB.ApplyActivityTotals(ctx, activityID, database.TotalsOptions{ExistingOnly: true, Bulk: skipAnalyticsEvent}); err != nil {
-					return err
-				}
-			}
-		}
-	}
-
-	if doStage1 {
-		if err := enrichment.RunImportStage1(ctx, h.DB, userID, activityID, finalData, h.Stage1Deps); err != nil {
-			slog.Warn("reprocess scalar enrichment", "activity_id", activityID, "error", err)
-		} else if err := run.markSourcesReady(ctx, "stage1", "light"); err != nil {
-			return err
-		}
-	}
-	if doTotals {
-		if _, err := h.DB.ApplyActivityTotals(ctx, activityID, database.TotalsOptions{ExistingOnly: true, Bulk: skipAnalyticsEvent}); err != nil {
-			return err
-		}
-		if err := run.markSourcesReady(ctx, "totals"); err != nil {
-			return err
-		}
-	}
-	var gr routing.GraphReader
-	if h.GraphManager != nil {
-		gr = h.GraphManager.Reader()
-	}
-	if doStreamEnrichment && finalData.HasGPS {
-		stream := enrichment.StreamEnrichmentSettings{EnableStopDetection: doStops, EnableAscentDetection: doAscents, EnableIntervalDetection: doIntervals, EnableLiftDetection: doLifts}
-		if allScope {
-			settings, err := h.DB.GetEnrichmentSettings(ctx, userID)
-			if err != nil {
-				return err
-			}
-			stream = enrichment.StreamSettingsFromModel(settings)
-		}
-		stream.ForceDisableOSMSnap = h.featureNotAvailableReasonWithContext(ctx, capabilities.KeyOSMLiftSnap) != ""
-		stream.FailOnModuleError = true
-		stream.PublishRuleSources = true
-		stream.Bulk = skipAnalyticsEvent
-		if err := enrichment.RunStreamEnrichment(ctx, h.DB, userID, activityID, stream); err != nil {
-			slog.Warn("reprocess stream enrichment failed", "activity_id", activityID, "error", err)
-		}
-	}
-	if flags.doGeoData {
-		if err := run.enrichGeo(ctx, finalData, gr); err != nil {
-			return err
-		}
-	}
-
-	// Lift detection above rewrote the lift segments the check reads;
-	// RunStreamEnrichment re-evaluated the totals right after it, before the
-	// automation rules below read them.
-
-	if doStage1 || doGeo {
-		if err := h.DB.RefreshActivityVisitedCountries(ctx, activityID); err != nil {
-			slog.Warn("reprocess: refresh visited countries failed (non-fatal)", "id", activityID, "error", err)
-		}
-	}
-
-	if flags.doAutoTitle {
-		if err := h.refreshRecomputeTitle(ctx, userID, activityID); err != nil {
-			slog.Warn("reprocess: auto title failed", "activity_id", activityID, "error", err)
-		}
-	}
-
-	if allScope {
-		if err := enrichment.RefreshImportWeather(ctx, h.DB, userID, activityID, finalData, h.Stage1Deps); err != nil {
-			slog.Warn("reprocess weather failed", "activity_id", activityID, "error", err)
-		} else if err := run.markSourcesReady(ctx, "weather"); err != nil {
-			return err
-		}
-		if _, err := h.recomputeActivityTSS(ctx, userID, activityID); err != nil {
-			slog.Warn("reprocess training load failed", "activity_id", activityID, "error", err)
-		}
+	if err := run.enrichActivity(ctx, finalData, smoothWindow); err != nil {
+		return err
 	}
 	activity, err := run.reload(ctx)
 	if err != nil {

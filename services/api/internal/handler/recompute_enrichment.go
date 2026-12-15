@@ -7,10 +7,125 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/skadia-app/skadia/services/api/internal/activityutil"
+	"github.com/skadia-app/skadia/services/api/internal/capabilities"
+	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/enrichment"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/routing"
 )
+
+// Refresh rule inputs in dependency order. Direct calls to markSourcesReady
+// must succeed before the next stage runs.
+func (r *activityRecompute) enrichActivity(ctx context.Context, finalData *model.ActivityData, smoothWindow int) error {
+	if r.scope.doGeo {
+		if err := r.clearGeoData(ctx); err != nil {
+			return err
+		}
+	}
+	if r.scope.doSpeedSmooth {
+		if err := r.smoothSpeed(ctx, smoothWindow); err != nil {
+			return err
+		}
+	}
+	if r.scope.doStage1 {
+		if err := enrichment.RunImportStage1(ctx, r.h.DB, r.userID, r.activityID, finalData, r.h.Stage1Deps); err != nil {
+			slog.Warn("reprocess scalar enrichment", "activity_id", r.activityID, "error", err)
+		} else if err := r.markSourcesReady(ctx, "stage1", "light"); err != nil {
+			return err
+		}
+	}
+	if r.scope.rechecksTotals() {
+		if err := r.recheckExistingTotals(ctx); err != nil {
+			return err
+		}
+		if err := r.markSourcesReady(ctx, "totals"); err != nil {
+			return err
+		}
+	}
+	var gr routing.GraphReader
+	if r.h.GraphManager != nil {
+		gr = r.h.GraphManager.Reader()
+	}
+	if r.scope.doStreamEnrichment && finalData.HasGPS {
+		if err := r.enrichStreams(ctx); err != nil {
+			return err
+		}
+	}
+	if r.scope.doGeoData {
+		if err := r.enrichGeo(ctx, finalData, gr); err != nil {
+			return err
+		}
+	}
+	if r.scope.doStage1 {
+		if err := r.h.DB.RefreshActivityVisitedCountries(ctx, r.activityID); err != nil {
+			slog.Warn("reprocess: refresh visited countries failed (non-fatal)", "id", r.activityID, "error", err)
+		}
+	}
+	if r.scope.doAutoTitle {
+		if err := r.h.refreshRecomputeTitle(ctx, r.userID, r.activityID); err != nil {
+			slog.Warn("reprocess: auto title failed", "activity_id", r.activityID, "error", err)
+		}
+	}
+	if r.scope.allScope {
+		if err := enrichment.RefreshImportWeather(ctx, r.h.DB, r.userID, r.activityID, finalData, r.h.Stage1Deps); err != nil {
+			slog.Warn("reprocess weather failed", "activity_id", r.activityID, "error", err)
+		} else if err := r.markSourcesReady(ctx, "weather"); err != nil {
+			return err
+		}
+		if _, err := r.h.recomputeActivityTSS(ctx, r.userID, r.activityID); err != nil {
+			slog.Warn("reprocess training load failed", "activity_id", r.activityID, "error", err)
+		}
+	}
+	return nil
+}
+
+func (r *activityRecompute) recheckExistingTotals(ctx context.Context) error {
+	_, err := r.h.DB.ApplyActivityTotals(ctx, r.activityID, database.TotalsOptions{ExistingOnly: true, Bulk: r.bulk})
+	return err
+}
+
+func (r *activityRecompute) smoothSpeed(ctx context.Context, smoothWindow int) error {
+	window := smoothWindow
+	if window <= 0 {
+		window = activityutil.DefaultSpeedSmoothingWindow
+	}
+	points, err := r.h.DB.GetStreamPoints(ctx, r.activityID)
+	if err != nil || len(points) < 3 {
+		return err
+	}
+	points = activityutil.SmoothSpeed(points, window)
+	if err := r.h.DB.UpdateStreamSpeeds(ctx, r.activityID, points); err != nil {
+		return err
+	}
+	slog.Info("reprocess: speed smoothing applied", "activity_id", r.activityID, "window", smoothWindow)
+	// Account for the new speeds immediately, before scalar enrichment.
+	return r.recheckExistingTotals(ctx)
+}
+
+func (r *activityRecompute) enrichStreams(ctx context.Context) error {
+	stream := enrichment.StreamEnrichmentSettings{
+		EnableStopDetection:     r.scope.doStops,
+		EnableAscentDetection:   r.scope.doAscents,
+		EnableIntervalDetection: r.scope.doIntervals,
+		EnableLiftDetection:     r.scope.doLifts,
+	}
+	if r.scope.allScope {
+		settings, err := r.h.DB.GetEnrichmentSettings(ctx, r.userID)
+		if err != nil {
+			return err
+		}
+		stream = enrichment.StreamSettingsFromModel(settings)
+	}
+	stream.ForceDisableOSMSnap = r.h.featureNotAvailableReasonWithContext(ctx, capabilities.KeyOSMLiftSnap) != ""
+	stream.FailOnModuleError = true
+	stream.PublishRuleSources = true
+	stream.Bulk = r.bulk
+	if err := enrichment.RunStreamEnrichment(ctx, r.h.DB, r.userID, r.activityID, stream); err != nil {
+		slog.Warn("reprocess stream enrichment failed", "activity_id", r.activityID, "error", err)
+	}
+	return nil
+}
 
 func (r *activityRecompute) enrichGeo(ctx context.Context, finalData *model.ActivityData, gr routing.GraphReader) error {
 	if err := enrichment.RefreshImportLocations(ctx, r.h.DB, r.userID, r.activityID, finalData, r.h.Stage1Deps); err != nil {

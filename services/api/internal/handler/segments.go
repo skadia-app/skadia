@@ -1688,10 +1688,8 @@ func (h *Handler) EnrichmentSuggest(w http.ResponseWriter, r *http.Request) {
 		coords = append(coords, orb.Point{c[0], c[1]})
 	}
 
-	// Acquire graph reader — matches the pattern used by re_enrich.go, recompute.go,
-	// enrichment.go, fusion_merge.go.  When GraphManager is nil (e.g. in unit tests
-	// or when the graph is not yet built), gr stays nil and SuggestSegmentEnrichment
-	// falls through to the PostGIS fallback.
+	// As in enrichActivity, the graph reader is optional. With a nil reader,
+	// SuggestSegmentEnrichment falls back to PostGIS.
 	var gr routing.GraphReader
 	if h.GraphManager != nil {
 		gr = h.GraphManager.Reader()
