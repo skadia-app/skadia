@@ -2,6 +2,7 @@ package database
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"reflect"
 	"testing"
@@ -105,6 +106,42 @@ func TestListGearPreservesDatesAndPredicateUpdates(t *testing.T) {
 	items, err = db.ListGear(ctx, userID, "stored")
 	if err != nil || items == nil || len(items) != 0 {
 		t.Fatalf("expected an empty list for a different status, got %+v, err = %v", items, err)
+	}
+}
+
+func TestListBikeSetupsPreservesSnapshot(t *testing.T) {
+	db, userID := gearTestDB(t)
+	ctx := t.Context()
+	gear, err := db.CreateGear(ctx, userID, &model.GearCreate{
+		Name: "Road bike", Type: "bike",
+		Components: []model.GearComponentInput{{Name: "Original chain", Type: "chain"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	setup, err := db.CreateBikeSetup(ctx, gear.ID, &model.BikeSetupCreate{
+		Name: "Road", CaptureComponents: true, IsActive: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	updated, err := db.UpdateGear(ctx, gear.ID, &model.GearUpdate{Components: &[]model.GearComponentInput{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if updated == nil || updated.Components == nil || len(updated.Components) != 0 {
+		t.Fatalf("expected no remaining components on the bike, got %+v", updated)
+	}
+	setups, err := db.ListBikeSetups(ctx, gear.ID)
+	if err != nil || !reflect.DeepEqual(setups, []model.BikeSetup{*setup}) {
+		t.Fatalf("ListBikeSetups = %+v, want the original setup, err = %v", setups, err)
+	}
+	var snapshot componentSnapshotEnvelope
+	if err := json.Unmarshal(setups[0].ComponentSnapshot, &snapshot); err != nil {
+		t.Fatal(err)
+	}
+	if snapshot.Version != 1 || len(snapshot.Components) != 1 || snapshot.Components[0].Name != "Original chain" {
+		t.Fatalf("expected a snapshot of the original chain, got %+v", snapshot)
 	}
 }
 
