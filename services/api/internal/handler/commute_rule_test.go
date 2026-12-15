@@ -3,6 +3,8 @@ package handler
 import (
 	"encoding/json"
 	"math"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 
 	"github.com/skadia-app/skadia/services/api/internal/model"
@@ -41,7 +43,28 @@ func TestCommuteRouteExists(t *testing.T) {
 	}
 }
 
-func TestValidCommuteCoordinates(t *testing.T) {
+func TestCommuteRuleRejectsContradictoryOrPartialInput(t *testing.T) {
+	for _, body := range []string{
+		`{"activity_id":"a","dest_lat":1}`,
+		`{"activity_id":"a","dest_lon":2}`,
+		`{"activity_id":"a","dest_lat":null,"dest_lon":2}`,
+		`{"activity_id":"a","dest_lat":90.1,"dest_lon":0}`,
+		`{"activity_id":"a","dest_lat":0,"dest_lon":-180.1}`,
+		`{"activity_id":"a","dest_lat":0,"dest_lon":0,"dest_zone_id":"b"}`,
+		`{"activity_id":"a","start_zone_id":"b","end_zone_id":"c"}`,
+		`{"start_zone_id":"b"}`,
+		`{"end_zone_id":"c"}`,
+	} {
+		rr := httptest.NewRecorder()
+		h := &Handler{}
+		h.CreateOrExtendCommuteRule(rr, ruleSafetyRequest(http.MethodPost, "/api/v1/automation-rules/commute", "owner", "", body))
+		if rr.Code != http.StatusBadRequest {
+			t.Errorf("%s: got HTTP %d, want 400", body, rr.Code)
+		}
+	}
+}
+
+func TestValidLatLng(t *testing.T) {
 	for _, tc := range []struct {
 		lat, lon float64
 		want     bool
@@ -51,8 +74,35 @@ func TestValidCommuteCoordinates(t *testing.T) {
 		{math.Inf(1), 0, false}, {0, math.Inf(-1), false},
 		{math.NaN(), 0, false}, {0, math.NaN(), false},
 	} {
-		if got := validCommuteCoordinates(tc.lat, tc.lon); got != tc.want {
-			t.Errorf("validCommuteCoordinates(%v, %v) = %v, want %v", tc.lat, tc.lon, got, tc.want)
+		if got := validLatLng(tc.lat, tc.lon); got != tc.want {
+			t.Errorf("validLatLng(%v, %v) = %v, want %v", tc.lat, tc.lon, got, tc.want)
+		}
+	}
+}
+
+func TestCommuteRuleRoundTripHTTP(t *testing.T) {
+	h, db, userID, _ := systemSyncHandlerEnv(t)
+	var activityID string
+	if err := db.Pool.QueryRow(t.Context(), `
+		INSERT INTO activities(user_id, sport_type, started_at, start_location, end_location)
+		VALUES ($1, 'cycling', NOW(), ST_SetSRID(ST_Point(12, 11), 4326), ST_SetSRID(ST_Point(12, 11), 4326))
+		RETURNING id`, userID).Scan(&activityID); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		dest string
+		want int
+	}{
+		{"", http.StatusUnprocessableEntity},
+		{`,"dest_lat":13,"dest_lon":14`, http.StatusCreated},
+		{`,"dest_lat":13,"dest_lon":14`, http.StatusConflict},
+		{`,"dest_lat":15,"dest_lon":16`, http.StatusOK},
+	} {
+		body := `{"activity_id":"` + activityID + `"` + tc.dest + `}`
+		rr := httptest.NewRecorder()
+		h.CreateOrExtendCommuteRule(rr, ruleSafetyRequest(http.MethodPost, "/api/v1/automation-rules/commute", userID, "", body))
+		if rr.Code != tc.want {
+			t.Fatalf("destination %q: HTTP %d, want %d: %s", tc.dest, rr.Code, tc.want, rr.Body.String())
 		}
 	}
 }
