@@ -26,6 +26,7 @@ function withLoadedRoute(
 ): RoutePlannerState {
   return {
     ...state,
+    editSession: Symbol(),
     loadedRoute: saved ? route : null,
     editingRouteId: saved ? route.id : null,
     editingRouteVersion: saved ? (route.version ?? null) : null,
@@ -45,7 +46,7 @@ function withLoadedRoute(
     profileSource: route.elevation_profile?.length ? 'segments' : state.profileSource,
     routeStats: routeStatsForLoadedRoute(route),
     statsCache: {},
-    lazyFillInProgress: false,
+    pendingFill: null,
     lazyFillPendingSave: false,
     routingEngine: route.routing_engine ?? state.routingEngine,
     dirtyEngines: { badrouter: false, brouter: false },
@@ -58,24 +59,14 @@ async function hydrateSavedLine(
   route: PlannedRoute,
   line: GeoJSON.LineString,
   config: ProfileConfig,
-  updateState: PlannerActions['updateState'],
-) {
+): Promise<Partial<RoutePlannerState>> {
   const from = route.waypoints[0]
   const to = route.waypoints[route.waypoints.length - 1]
   const via = sampleViaPointsFromGeometry(line)
   const points = [from.latlng, ...via, to.latlng]
-  const segmentsSnapshot = route.segments
-  const isCurrent = (s: RoutePlannerState) => s.editingRouteId === route.id && s.segments === segmentsSnapshot
-  const fail = (failure: RoutingFailure) =>
-    updateState(s =>
-      isCurrent(s)
-        ? {
-            ...s,
-            lazyFillInProgress: false,
-            calculationError: routingCalculationError(failure, 'badrouter', 'saved_route', from, to, points),
-          }
-        : s,
-    )
+  const fail = (failure: RoutingFailure): Partial<RoutePlannerState> => ({
+    calculationError: routingCalculationError(failure, 'badrouter', 'saved_route', from, to, points),
+  })
 
   try {
     const result = await computeInternalRoute(from.latlng, to.latlng, config, via)
@@ -83,20 +74,16 @@ async function hydrateSavedLine(
     if (failure) return fail(failure)
     const feature = result.features[0]
     const segment = buildSegmentFromFeature(from, to, feature)
-    updateState(s => {
-      if (!isCurrent(s)) return { ...s, lazyFillInProgress: false }
-      return {
-        ...s,
-        segments: [segment],
-        routeStats: extractRouteStatsFromFeature(feature),
-        effectiveProfile: buildCombinedProfileFromSegments([segment], route.waypoints) ?? s.effectiveProfile,
-        routeSchemaVersion: 1,
-        lazyFillInProgress: false,
-        lazyFillPendingSave: true,
-      }
-    })
+    const effectiveProfile = buildCombinedProfileFromSegments([segment], route.waypoints)
+    return {
+      segments: [segment],
+      routeStats: extractRouteStatsFromFeature(feature),
+      ...(effectiveProfile && { effectiveProfile }),
+      routeSchemaVersion: 1,
+      lazyFillPendingSave: true,
+    }
   } catch {
-    fail({ status: 'error', pointIndices: [] })
+    return fail({ status: 'error', pointIndices: [] })
   }
 }
 
@@ -107,32 +94,6 @@ export function useRouteLoading(
 ) {
   const { t } = useTranslation()
   const { addToast } = useToast()
-
-  // Migration fills missing segment profiles in memory. Persist them only
-  // on an explicit save. Discard results after an edit or a newer load.
-  const migrate = useCallback(
-    async (route: PlannedRoute, token: number) => {
-      const segmentsSnapshot = route.segments
-      const isCurrent = (s: RoutePlannerState) => s.lazyFillToken === token && s.segments === segmentsSnapshot
-      try {
-        const segments = await migrateRouteCached(route)
-        updateState(s => ({
-          ...s,
-          segments: isCurrent(s) ? segments : s.segments,
-          lazyFillInProgress: false,
-        }))
-      } catch {
-        addToast({
-          type: 'error',
-          title: t('routePlanner.hook.elevationMigrationFailed'),
-          message: t('routePlanner.hook.elevationMigrationIncomplete'),
-          duration: 0,
-        })
-        updateState(s => (isCurrent(s) ? { ...s, lazyFillInProgress: false } : s))
-      }
-    },
-    [updateState, addToast, t],
-  )
 
   const load = useCallback(
     (incoming: PlannedRoute, mode: 'saved' | 'draft') => {
@@ -146,15 +107,40 @@ export function useRouteLoading(
       const savedLine = incoming.segments.length === 0 && !skipFetch ? route.segments[0]?.geometry : undefined
       if (!savedLine && !needsMigration(route)) return
 
-      const token = getState().lazyFillToken + 1
-      updateState(s => ({ ...s, lazyFillInProgress: true, lazyFillToken: token }))
+      // Only the owning request can finish the pending load. Editing the
+      // segments invalidates its result but still lets it finish its own work.
+      const token = Symbol()
+      const segmentsSnapshot = route.segments
+      updateState(s => ({ ...s, pendingFill: token }))
+      const finish = (changes: Partial<RoutePlannerState>) => {
+        updateState(s => {
+          if (s.pendingFill !== token) return s
+          if (s.segments !== segmentsSnapshot) return { ...s, pendingFill: null }
+          return { ...s, ...changes, pendingFill: null }
+        })
+      }
+
+      // Migration fills missing profiles in memory. Only a newly routed
+      // saved line sets the pending-save hint.
       if (savedLine) {
-        void hydrateSavedLine(route, savedLine, cached ?? { profile }, updateState)
+        void hydrateSavedLine(route, savedLine, cached ?? { profile }).then(finish)
       } else {
-        void migrate(route, token)
+        void migrateRouteCached(route).then(
+          segments => finish({ segments }),
+          () => {
+            if (getState().pendingFill !== token) return
+            finish({})
+            addToast({
+              type: 'error',
+              title: t('routePlanner.hook.elevationMigrationFailed'),
+              message: t('routePlanner.hook.elevationMigrationIncomplete'),
+              duration: 0,
+            })
+          },
+        )
       }
     },
-    [getState, updateState, resolveProfile, resetScalePin, migrate],
+    [getState, updateState, resolveProfile, resetScalePin, addToast, t],
   )
 
   const loadRoute = useCallback((route: PlannedRoute) => load(route, 'saved'), [load])
@@ -164,7 +150,10 @@ export function useRouteLoading(
     (waypoints: RouteWaypoint[]) => {
       updateState(s => ({
         ...s,
+        editSession: Symbol(),
         loadedRoute: null,
+        pendingFill: null,
+        lazyFillPendingSave: false,
         waypoints,
         segments: [],
         isCalculating: false,
@@ -189,7 +178,6 @@ export function useRouteLoading(
       if (!coords || coords.length < 2) {
         updateState(st => ({
           ...st,
-          loadedRoute: null,
           calculationError: { kind: 'message', message: t('routePlanner.hook.invalidSuggestionGeometry') },
         }))
         return
@@ -222,7 +210,10 @@ export function useRouteLoading(
       const stats = statsFromSuggestion(s, coords)
       updateState(st => ({
         ...st,
+        editSession: Symbol(),
         loadedRoute: null,
+        pendingFill: null,
+        lazyFillPendingSave: false,
         waypoints: [startWp, endWp],
         segments: [segment],
         statsCache: { [segmentKey(segment)]: stats },

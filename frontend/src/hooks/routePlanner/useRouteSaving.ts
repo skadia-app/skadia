@@ -1,4 +1,4 @@
-import { useCallback, useRef } from 'react'
+import { useCallback } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { storeETagForPath } from '@/api/client'
@@ -38,15 +38,18 @@ function routePayload(state: RoutePlannerState, profile: string): Partial<Planne
   }
 }
 
+interface SaveRequest {
+  state: RoutePlannerState
+  overrides: Partial<PlannedRoute>
+}
+
 export function useRouteSaving({ getState, updateState }: PlannerActions, loadRoute: (route: PlannedRoute) => void) {
   const { t } = useTranslation()
   const { addToast } = useToast()
   const queryClient = useQueryClient()
-  const savingRouteIdRef = useRef<string | null>(null)
 
-  const saveRouteMutation = useMutation({
-    mutationFn: (overrides: Partial<PlannedRoute>) => {
-      const latest = getState()
+  const { mutate, mutateAsync, isPending, error } = useMutation({
+    mutationFn: ({ state: latest, overrides }: SaveRequest) => {
       if (!latest.profileConfig) {
         addToast({
           type: 'error',
@@ -67,36 +70,35 @@ export function useRouteSaving({ getState, updateState }: PlannerActions, loadRo
         return Promise.reject(new Error('route has no geometry'))
       }
       const payload = { ...route, ...overrides }
-      savingRouteIdRef.current = latest.editingRouteId
       return latest.editingRouteId !== null ? updateRoute(latest.editingRouteId, payload) : createRoute(payload)
     },
-    onSuccess: saved => {
+    onSuccess: (saved, { state, overrides }) => {
       void queryClient.invalidateQueries({ queryKey: ['routes'] })
       void queryClient.invalidateQueries({ queryKey: ['route', saved.id] })
-      const routeId = savingRouteIdRef.current
+      const routeId = state.editingRouteId
       updateState(s => {
-        // If a different route was loaded during an update, leave it alone.
-        if (routeId !== null && s.editingRouteId !== routeId) return s
+        if (s.editSession !== state.editSession || s.editingRouteId !== routeId) return s
+        const savedSegments = overrides.segments ?? state.segments
         return {
           ...s,
           editingRouteId: saved.id,
           editingRouteVersion: saved.version ?? s.editingRouteVersion,
           routeSchemaVersion: saved.route_schema_version ?? 1,
-          lazyFillPendingSave: false,
-          lazyFillToken: s.lazyFillToken + 1,
+          lazyFillPendingSave: s.lazyFillPendingSave && s.segments !== savedSegments,
+          pendingFill: null,
         }
       })
       if (routeId !== null) {
         addToast({ type: 'success', title: t('routePlanner.save.updated'), message: saved.name || undefined })
       }
     },
-    onError: err => {
+    onError: (err, { state }) => {
       // Only accept the conflict ETag when the user explicitly reloads.
       // Otherwise a retry could overwrite the other edit without warning.
       const apiErr = err as { status?: number; json?: PlannedRoute; serverETag?: string } | null
       if (apiErr?.status !== 412 || !apiErr.json) return
       const { json: serverRoute, serverETag } = apiErr
-      const routeId = savingRouteIdRef.current
+      const routeId = state.editingRouteId
       addToast({
         type: 'warning',
         title: t('routePlanner.hook.routeChangedElsewhere'),
@@ -113,9 +115,17 @@ export function useRouteSaving({ getState, updateState }: PlannerActions, loadRo
     },
   })
 
-  const { mutateAsync } = saveRouteMutation
+  const saveRoute = useCallback(
+    (overrides: Partial<PlannedRoute> = {}) => mutate({ state: getState(), overrides }),
+    [getState, mutate],
+  )
+  const saveRouteAsync = useCallback(
+    (overrides: Partial<PlannedRoute>) => mutateAsync({ state: getState(), overrides }),
+    [getState, mutateAsync],
+  )
+
   const forceMigrateAndSave = useCallback(async (): Promise<PlannedRoute | null> => {
-    const { loadedRoute, waypoints, segments, effectiveProfile } = getState()
+    const { editSession, loadedRoute, waypoints, segments, effectiveProfile } = getState()
     if (!loadedRoute) return null
 
     const routeForMigration: PlannedRoute = {
@@ -125,6 +135,7 @@ export function useRouteSaving({ getState, updateState }: PlannerActions, loadRo
       elevation_profile: effectiveProfile,
     }
     const migratedSegments = await migrateRouteCached(routeForMigration)
+    if (getState().editSession !== editSession) return null
     const migratedProfile = buildCombinedProfileFromSegments(migratedSegments, waypoints)
 
     updateState(s => ({
@@ -132,17 +143,17 @@ export function useRouteSaving({ getState, updateState }: PlannerActions, loadRo
       segments: migratedSegments,
       effectiveProfile: migratedProfile,
       routeSchemaVersion: 1,
-      lazyFillInProgress: false,
+      pendingFill: null,
     }))
 
-    const saved = await mutateAsync({
+    const saved = await saveRouteAsync({
       segments: migratedSegments,
       elevation_profile: migratedProfile,
       route_schema_version: 1,
     })
-    updateState(s => ({ ...s, loadedRoute: saved }))
+    updateState(s => (s.editSession === editSession ? { ...s, loadedRoute: saved } : s))
     return saved
-  }, [getState, updateState, mutateAsync])
+  }, [getState, updateState, saveRouteAsync])
 
-  return { saveRouteMutation, forceMigrateAndSave }
+  return { saveRoute, saveRouteAsync, isSaving: isPending, saveError: error, forceMigrateAndSave }
 }

@@ -23,6 +23,8 @@ export interface RoutePlannerState {
   editingRouteVersion: number | null
   routingEngine: RoutingEngine
   brouterProfile: string
+  // Each load or clear starts a new edit, even for the same object or an unsaved draft.
+  editSession: symbol
   loadedRoute: PlannedRoute | null
   routeStats: RouteStats | null
   // Per-segment stats and the aggregate must change atomically with the geometry.
@@ -30,8 +32,7 @@ export interface RoutePlannerState {
   effectiveProfile: RouteElevationPoint[] | null
   profileSource: 'segments' | 'dem-fallback' | 'none'
   routeSchemaVersion: number | null
-  lazyFillInProgress: boolean
-  lazyFillToken: number
+  pendingFill: symbol | null
   lazyFillPendingSave: boolean
   dirtyEngines: Record<RoutingEngine, boolean>
 }
@@ -54,12 +55,12 @@ export const INITIAL_STATE: RoutePlannerState = {
   brouterProfile: 'hiking-mountain',
   routeStats: null,
   statsCache: {},
+  editSession: Symbol(),
   loadedRoute: null,
   profileSource: 'none',
   effectiveProfile: null,
   routeSchemaVersion: null,
-  lazyFillInProgress: false,
-  lazyFillToken: 0,
+  pendingFill: null,
   lazyFillPendingSave: false,
   dirtyEngines: { badrouter: false, brouter: false },
 }

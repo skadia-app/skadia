@@ -66,7 +66,7 @@ export function useRoutePlanner() {
   const offroad = useOffroadEditing(planner, routing.calculateSegment, scheduleFill)
   const resolveProfile = useProfileDefaults(planner, capabilities, routing.recalculateAll)
   const loading = useRouteLoading(planner, resolveProfile, resetScalePin)
-  const { saveRouteMutation, forceMigrateAndSave } = useRouteSaving(planner, loading.loadRoute)
+  const { forceMigrateAndSave, ...saving } = useRouteSaving(planner, loading.loadRoute)
   const elevation = useRouteElevation(planner)
 
   const setSportType = useCallback(
@@ -92,6 +92,7 @@ export function useRoutePlanner() {
   const clear = useCallback(() => {
     updateState(s => ({
       ...INITIAL_STATE,
+      editSession: Symbol(),
       profileConfig: s.profileConfig,
       sportType: s.sportType,
       subType: s.subType,
@@ -118,10 +119,7 @@ export function useRoutePlanner() {
           setConfig: routing.setProfile,
           setAndRecalculate: routing.setProfileAndRecalculate,
           recalculate: routing.recalculateAll,
-          saveRoute: (overrides?: Partial<PlannedRoute>) => saveRouteMutation.mutate(overrides ?? {}),
-          saveRouteAsync: saveRouteMutation.mutateAsync,
-          isSaving: saveRouteMutation.isPending,
-          saveError: saveRouteMutation.error,
+          ...saving,
         }
 
   return {
@@ -141,7 +139,7 @@ export function useRoutePlanner() {
     routingEngine: state.routingEngine,
     brouterProfile: state.brouterProfile,
     totals: segmentTotals(state.segments),
-    canSave: state.waypoints.length >= 2 && !state.isCalculating && !saveRouteMutation.isPending,
+    canSave: state.waypoints.length >= 2 && !state.isCalculating && !saving.isSaving,
     isDirty: state.waypoints.length > 0,
     ...waypoints,
     calculateSegment: routing.calculateSegment,
@@ -165,7 +163,7 @@ export function useRoutePlanner() {
     resetScalePin,
     routeStats: state.routeStats,
     lazyFillPendingSave: state.lazyFillPendingSave,
-    lazyFillInProgress: state.lazyFillInProgress,
+    lazyFillInProgress: state.pendingFill !== null,
     forceMigrateAndSave,
   }
 }
