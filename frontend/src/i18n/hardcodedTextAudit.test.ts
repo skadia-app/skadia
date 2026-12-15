@@ -30,7 +30,11 @@ const editorPoiLabelFilesWithoutRawDefaultFallbacks = [
   'src/components/route-planner/POISearchInput.tsx',
 ]
 
-const activityChartFilesWithoutPowerPhaseFallbacks = ['src/components/ActivityCharts.tsx']
+const activityChartFilesWithoutPowerPhaseFallbacks = [
+  'src/components/ActivityCharts.tsx',
+  'src/components/activity/charts/PowerPhaseGaugePanel.tsx',
+  'src/components/activity/charts/DecoChartPanel.tsx',
+]
 
 const rawBackendLabelFallbackWatchlist = [
   'src/components/GearDocumentSection.tsx',
