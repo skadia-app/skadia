@@ -231,6 +231,26 @@ func TestInsertGearDocumentPersistsDocumentMetadata(t *testing.T) {
 	if doc.DocumentCurrency == nil || *doc.DocumentCurrency != currency {
 		t.Fatalf("DocumentCurrency = %#v, want %q", doc.DocumentCurrency, currency)
 	}
+
+	component, err := db.CreateComponent(ctx, gear.ID, &model.GearComponentCreate{Name: "Chain", Type: "chain"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	manual, err := db.InsertGearDocument(ctx, &model.GearDocument{
+		UserID: userID, ComponentID: &component.ID, DocType: "manual",
+		OriginalFilename: "manual.pdf", ContentType: "application/pdf", FileSizeBytes: 456,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	docs, err := db.ListGearDocuments(ctx, gear.ID)
+	if err != nil || !reflect.DeepEqual(docs, []model.GearDocument{*doc}) {
+		t.Fatalf("ListGearDocuments = %+v, want only the receipt, err = %v", docs, err)
+	}
+	docs, err = db.ListComponentDocuments(ctx, component.ID)
+	if err != nil || !reflect.DeepEqual(docs, []model.GearDocument{*manual}) {
+		t.Fatalf("ListComponentDocuments = %+v, want only the manual, err = %v", docs, err)
+	}
 }
 
 func TestInsertGearDocumentHonorsProcessingStatus(t *testing.T) {
