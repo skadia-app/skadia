@@ -3285,6 +3285,47 @@ describe('useRoutePlanner reads the current state in actions', () => {
     return profile
   }
 
+  it.each(['recalculate', 'profile', 'engine'])(
+    'keeps a new segment pending after %s with just one waypoint',
+    async mode => {
+      const { result } = await renderReady()
+      if (mode === 'engine') {
+        await act(async () => {
+          await result.current.setRoutingEngine('brouter')
+        })
+      }
+      await act(async () => {
+        await result.current.addWaypoint([40, 10])
+      })
+      let finish!: () => void
+      computeInternalRouteMock.mockReturnValueOnce(
+        new Promise(resolve => {
+          finish = () =>
+            resolve(
+              okRoute([
+                [10, 40],
+                [11, 41],
+              ]),
+            )
+        }),
+      )
+      await act(async () => {
+        const current = readyProfile(result)
+        if (mode === 'recalculate') void current.recalculate()
+        if (mode === 'profile') void current.setAndRecalculate({ profile: 'hiking' })
+        if (mode === 'engine') void result.current.setRoutingEngine('badrouter')
+        await result.current.addWaypoint([41, 11])
+      })
+      expect(computeInternalRouteMock).toHaveBeenCalledTimes(1)
+      expect(result.current.isCalculating).toBe(true)
+      expect(result.current.canSave).toBe(false)
+      await act(async () => {
+        finish()
+      })
+      expect(result.current.isCalculating).toBe(false)
+    },
+  )
+
   it('recalculate recomputes every segment of a loaded route', async () => {
     const route = makeTestRoute()
     const { result } = await renderReady()

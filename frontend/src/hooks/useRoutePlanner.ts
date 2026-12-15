@@ -9,7 +9,7 @@ import type {
   RouteSuggestion,
   RouteElevationPoint,
 } from '@/api/routes'
-import { createRoute, updateRoute, computeInternalRoute, computeRoute } from '@/api/routes'
+import { createRoute, updateRoute, computeInternalRoute } from '@/api/routes'
 import { useCapabilities } from '@/hooks/useCapabilities'
 import { needsMigration, migrateRouteCached } from './migrateRoute'
 import type { ProfileConfig } from '@/lib/routingProfiles'
@@ -22,7 +22,6 @@ import {
   isSegment,
   routingCalculationError,
   routingFailureOf,
-  withFailedSegment,
   type RoutingEngine,
   type RoutingFailure,
 } from './routePlanner/routingErrors'
@@ -38,15 +37,15 @@ import {
 import { routeWithGeometryFallback, sampleViaPointsFromGeometry } from './routePlanner/legacyGeometry'
 import {
   extractRouteStatsFromFeature,
-  mergeSegmentStatsForState,
   routeStatsForLoadedRoute,
   serializeRouteStats,
   statsFromSuggestion,
 } from './routePlanner/stats'
-import { INITIAL_STATE, usePlannerState, type RoutePlannerState } from './routePlanner/state'
+import { INITIAL_STATE, usePlannerState } from './routePlanner/state'
 import { useRouteElevation } from './routePlanner/useRouteElevation'
 import { useOffroadEditing, useOffroadElevation } from './routePlanner/useOffroadEditing'
 import { useProfileDefaults, writeStoredProfile } from './routePlanner/useProfileDefaults'
+import { useRouting } from './routePlanner/useRouting'
 
 export { buildCombinedProfileFromSegments } from './routePlanner/geometry'
 export {
@@ -59,17 +58,6 @@ export {
 } from './routePlanner/routingErrors'
 export type { SegmentKey } from './routePlanner/state'
 export { deserializeRouteStats, mergeSegmentStatsForState, type RouteStats } from './routePlanner/stats'
-
-/** Options of a single segment calculation. */
-interface SegmentCalculationOptions {
-  /**
-   * A waypoint of the segment moved since its line was computed. If the
-   * calculation fails, the old line is removed: it no longer reaches the
-   * waypoint, and keeping it would carry a wrong line into the map, the
-   * distance, the elevation and a save.
-   */
-  endpointsMoved?: boolean
-}
 
 /** Profile actions are available once defaults have loaded. */
 export type RoutePlannerProfileState =
@@ -89,26 +77,6 @@ export type RoutePlannerProfileState =
     }
 
 type Scale = 'sac' | 'mtb' | 'vf'
-
-/**
- * State without the segment between `fromId` and `toId`, with its cached
- * stats. The aggregate stats follow the remaining segments when all of them
- * are cached; otherwise they are dropped, since their ranges point into the
- * line of the removed segment.
- */
-function withoutSegment(s: RoutePlannerState, fromId: string, toId: string): RoutePlannerState {
-  const segments = s.segments.filter(seg => !(seg.from_waypoint === fromId && seg.to_waypoint === toId))
-  if (segments.length === s.segments.length) return s
-  const statsCache = { ...s.statsCache }
-  delete statsCache[`${fromId}:${toId}`]
-  const allCached = segments.every(seg => statsCache[`${seg.from_waypoint}:${seg.to_waypoint}`])
-  return {
-    ...s,
-    segments,
-    statsCache,
-    routeStats: allCached ? mergeSegmentStatsForState(segments, statsCache) : null,
-  }
-}
 
 export function useRoutePlanner() {
   const { t } = useTranslation()
@@ -135,131 +103,7 @@ export function useRoutePlanner() {
   // ── Capabilities ────────────────────────────────────────────────────────────
 
   const capabilitiesQuery = useCapabilities()
-  // ── Segment calculation ─────────────────────────────────────────────────────
-
-  // Internal helper — wrapped in useCallback so callers (recalculateAll, etc.) get a stable reference
-  // MUST be declared before addWaypoint/moveWaypoint which reference it
-  const _calculateSegment = useCallback(
-    async (
-      from: RouteWaypoint,
-      to: RouteWaypoint,
-      profileConfig: ProfileConfig,
-      engine: RoutingEngine = 'badrouter',
-      brouterProf: string = 'hiking-mountain',
-      options: SegmentCalculationOptions = {},
-    ): Promise<void> => {
-      if (engine === 'badrouter' && capabilitiesQuery.data && !featureAvailable(capabilitiesQuery.data, 'badrouter')) {
-        const reason = featureReason(capabilitiesQuery.data, 'badrouter') ?? t('routePlanner.hook.notAvailable')
-        addToast({
-          type: 'error',
-          title: t('routePlanner.hook.badRouterUnavailable'),
-          message: t('routePlanner.hook.recalculateUnavailable', { reason }),
-          duration: 5000,
-        })
-        updateState(s => ({ ...s, isCalculating: false, calculationError: { kind: 'unavailable' } }))
-        return
-      }
-      // A failure of another segment stays visible while this one is computed
-      // (recalculateAll computes the segments one after another); any other
-      // error ends with the new calculation.
-      updateState(s => ({
-        ...s,
-        isCalculating: true,
-        calculationError:
-          s.calculationError?.kind === 'routing' && s.calculationError.source === 'segment'
-            ? errorWithoutSegments(s.calculationError, isSegment(from.id, to.id))
-            : null,
-      }))
-      // Request points in request order: both routers get [from, to] here.
-      const points: [number, number][] = [from.latlng, to.latlng]
-      try {
-        const result =
-          engine === 'brouter'
-            ? await computeRoute(points, brouterProf)
-            : await computeInternalRoute(from.latlng, to.latlng, profileConfig)
-        const failure = routingFailureOf(result)
-        if (failure) {
-          // A failed segment is not stored. An existing segment between the
-          // two waypoints stays when it still ends on them (new profile or
-          // router); after a waypoint moved it is removed, so no line ends at
-          // the old position. A missing one stays missing.
-          updateState(s => ({
-            ...(options.endpointsMoved ? withoutSegment(s, from.id, to.id) : s),
-            isCalculating: false,
-            calculationError: withFailedSegment(
-              s.calculationError,
-              routingCalculationError(failure, engine, 'segment', from, to, points),
-            ),
-          }))
-          return
-        }
-        const feature = result.features[0]
-        const segment = buildSegmentFromFeature(from, to, feature)
-
-        const statsForSegment = extractRouteStatsFromFeature(feature)
-        const segmentKey = `${from.id}:${to.id}`
-
-        updateState(s => {
-          // Replace existing segment between these two waypoints, or append
-          const idx = s.segments.findIndex(seg => seg.from_waypoint === from.id && seg.to_waypoint === to.id)
-          const rawSegments =
-            idx >= 0 ? s.segments.map((seg, i) => (i === idx ? segment : seg)) : [...s.segments, segment]
-
-          const newSegments = segmentsInWaypointOrder(rawSegments, s.waypoints)
-
-          // Update statsCache atomically with segments.
-          const newCache = { ...s.statsCache }
-          if (statsForSegment) {
-            newCache[segmentKey] = statsForSegment
-          } else {
-            delete newCache[segmentKey]
-          }
-
-          // Bug A fix (2026-04-25): preserve stats for loaded routes.
-          // RouteSegment (api/routes.ts:19-34) does NOT persist per-segment stats;
-          // the aggregated routeStats comes from route.enrichment JSONB.
-          // If the user moves/adds a waypoint after loadRoute, statsCache contains
-          // only the newly calculated entry and the other segments are absent from
-          // the cache. mergeSegmentStatsForState would then return only the new
-          // segment's stats, making other segments' summit/forest/SAC stats disappear
-          // from the side panel.
-          //
-          // Guard rule: if (a) deserialized baseStats exist (s.routeStats != null)
-          // AND (b) the cache does NOT have entries for all segments, keep the old
-          // routeStats. Best-effort favors a slightly stale aggregate over completely
-          // lost enrichment. Once the user triggers recalculateAll() or all segments
-          // are individually recalculated, the cache is complete and the merge takes over again.
-          const allSegmentsInCache = newSegments.every(seg => newCache[`${seg.from_waypoint}:${seg.to_waypoint}`])
-          const mergedStats = mergeSegmentStatsForState(newSegments, newCache)
-          const nextRouteStats = allSegmentsInCache || s.routeStats === null ? mergedStats : s.routeStats
-
-          return {
-            ...s,
-            segments: newSegments,
-            statsCache: newCache,
-            routeStats: nextRouteStats,
-            isCalculating: false,
-            calculationError: errorWithoutSegments(s.calculationError, isSegment(from.id, to.id)),
-            dirtyEngines: { ...s.dirtyEngines, [engine]: false },
-          }
-        })
-
-        if (segment.mode === 'offroad' && segment.geometry) scheduleFill(segment)
-      } catch {
-        // Transport or HTTP failure: the panel shows a general routing error.
-        updateState(s => ({
-          ...(options.endpointsMoved ? withoutSegment(s, from.id, to.id) : s),
-          isCalculating: false,
-          calculationError: withFailedSegment(
-            s.calculationError,
-            routingCalculationError({ status: 'error', pointIndices: [] }, engine, 'segment', from, to, points),
-          ),
-        }))
-      }
-      // updateState is stable
-    },
-    [capabilitiesQuery.data, addToast, scheduleFill],
-  )
+  const routing = useRouting(planner, capabilitiesQuery.data, scheduleFill)
 
   // ── Waypoint management ─────────────────────────────────────────────────────
 
@@ -278,10 +122,10 @@ export function useRoutePlanner() {
       const updated = assignWaypointTypes([...s.waypoints, newWp])
       updateState(prev => ({ ...prev, waypoints: updated }))
       if (updated.length >= 2 && s.profileConfig) {
-        void _calculateSegment(updated[updated.length - 2], newWp, s.profileConfig, s.routingEngine, s.brouterProfile)
+        void routing.calculateSegment(updated[updated.length - 2], newWp)
       }
     },
-    [_calculateSegment],
+    [routing.calculateSegment, getState, updateState],
   )
 
   const removeWaypoint = useCallback((wpId: string) => {
@@ -311,20 +155,11 @@ export function useRoutePlanner() {
       const newWaypoints = s.waypoints.map(w => (w.id === wpId ? { ...w, latlng: newLatlng } : w))
       updateState(prev => ({ ...prev, waypoints: newWaypoints }))
       const idx = newWaypoints.findIndex(w => w.id === wpId)
-      const config = s.profileConfig
-      if (idx === -1 || !config) return
-      const pairs: Array<[RouteWaypoint, RouteWaypoint]> = []
-      if (idx > 0) pairs.push([newWaypoints[idx - 1], newWaypoints[idx]])
-      if (idx < newWaypoints.length - 1) pairs.push([newWaypoints[idx], newWaypoints[idx + 1]])
-      // The neighbouring segments are computed one after another; the move
-      // itself returns at once.
-      void (async () => {
-        for (const [from, to] of pairs) {
-          await _calculateSegment(from, to, config, s.routingEngine, s.brouterProfile, { endpointsMoved: true })
-        }
-      })()
+      if (idx === -1 || !s.profileConfig) return
+      const adjacent = newWaypoints.slice(Math.max(0, idx - 1), idx + 2)
+      void routing.routeWaypoints(adjacent, { endpointsMoved: true })
     },
-    [_calculateSegment],
+    [routing.routeWaypoints, getState, updateState],
   )
 
   const reorderWaypoints = useCallback((newOrder: RouteWaypoint[]) => {
@@ -367,27 +202,11 @@ export function useRoutePlanner() {
     })
   }, [])
 
-  const calculateSegment = useCallback(
-    (from: RouteWaypoint, to: RouteWaypoint) => {
-      const s = getState()
-      if (!s.profileConfig) return Promise.resolve()
-      return _calculateSegment(from, to, s.profileConfig, s.routingEngine, s.brouterProfile)
-    },
-    [_calculateSegment],
-  )
-
   const recalculateAll = useCallback(async () => {
     resetScalePin()
-    const { waypoints, profileConfig, routingEngine, brouterProfile } = getState()
+    const { waypoints, profileConfig } = getState()
     updateState(s => {
-      // regression case fix (Option b): do NOT clear existing segments here.
-      // Keeps DB-loaded segments visible while re-routing is in-flight, preventing
-      // the visible flash (route → blank → route). _calculateSegment replaces each
-      // segment in-place via findIndex+map (source 1 path).
-      // Stats cache IS cleared: will be repopulated per-segment by _calculateSegment.
-      // Bug #4 fix: mark the active engine dirty BEFORE kicking off the recompute,
-      // so the invariant "dirty=true iff this engine has uncomputed pending changes"
-      // holds during the entire in-flight window. _calculateSegment clears it on completion.
+      // Keep the existing line visible until replacement segments arrive.
       return {
         ...s,
         isCalculating: true,
@@ -401,13 +220,11 @@ export function useRoutePlanner() {
       updateState(s => ({ ...s, isCalculating: false }))
       return
     }
-    for (let i = 0; i < waypoints.length - 1; i++) {
-      await _calculateSegment(waypoints[i], waypoints[i + 1], profileConfig, routingEngine, brouterProfile)
-    }
+    if (waypoints.length >= 2) await routing.routeWaypoints(waypoints)
     updateState(s => ({ ...s, isCalculating: false }))
-  }, [_calculateSegment])
+  }, [getState, updateState, resetScalePin, routing.routeWaypoints])
 
-  const offroad = useOffroadEditing(planner, calculateSegment, scheduleFill)
+  const offroad = useOffroadEditing(planner, routing.calculateSegment, scheduleFill)
 
   // ── Profile ─────────────────────────────────────────────────────────────────
 
@@ -418,11 +235,8 @@ export function useRoutePlanner() {
 
   const setProfileAndRecalculate = useCallback(
     async (profileConfig: ProfileConfig) => {
-      const { waypoints, routingEngine, brouterProfile } = getState()
+      const { waypoints } = getState()
       updateState(s => {
-        // Bug #4 fix: mark the active engine dirty BEFORE kicking off recompute so
-        // the invariant "dirty=true iff this engine has uncomputed pending changes"
-        // holds during the in-flight window. _calculateSegment clears it on completion.
         return {
           ...s,
           profileConfig,
@@ -434,12 +248,10 @@ export function useRoutePlanner() {
         }
       })
       writeStoredProfile(profileConfig.profile)
-      for (let i = 0; i < waypoints.length - 1; i++) {
-        await _calculateSegment(waypoints[i], waypoints[i + 1], profileConfig, routingEngine, brouterProfile)
-      }
+      if (waypoints.length >= 2) await routing.routeWaypoints(waypoints)
       updateState(s => ({ ...s, isCalculating: false }))
     },
-    [_calculateSegment],
+    [getState, updateState, routing.routeWaypoints],
   )
 
   const resolveProfile = useProfileDefaults(planner, capabilitiesQuery, recalculateAll)
@@ -588,9 +400,7 @@ export function useRoutePlanner() {
       // above, so the no-migration path is a plain return.
       if (!needsMigration(route)) return
 
-      // Snapshot the segments-array reference BEFORE the await.
-      // Any user mutation (moveWaypoint/add/delete → _calculateSegment replaces
-      // the segments array) will break the === check in the post-await callback.
+      // Discard the result if edits have replaced the segments.
       const segmentsSnapshot = route.segments
 
       // Token-counter prevents a concurrent loadRoute(R2) from overwriting an
@@ -814,11 +624,6 @@ export function useRoutePlanner() {
       const hasSegments = latest.segments.length > 0
       const targetEngineDirty = latest.dirtyEngines[engine]
       const needsRecompute = !(isLoadedRoute && hasSegments && !targetEngineDirty)
-      const recomputeArgs =
-        needsRecompute && latest.profileConfig
-          ? { wps: latest.waypoints, cfg: latest.profileConfig, profile: latest.brouterProfile }
-          : null
-
       if (!needsRecompute) {
         // Display-only: keep saved geometry visible, just swap the engine flag.
         updateState(s => ({ ...s, routingEngine: engine }))
@@ -835,28 +640,18 @@ export function useRoutePlanner() {
         statsCache: {},
       }))
 
-      if (!recomputeArgs) {
+      if (!latest.profileConfig) {
         updateState(s => ({ ...s, isCalculating: false }))
         return
       }
-      // Pass the new engine value explicitly; recomputeArgs was read before the
-      // engine changed.
-      for (let i = 0; i < recomputeArgs.wps.length - 1; i++) {
-        await _calculateSegment(
-          recomputeArgs.wps[i],
-          recomputeArgs.wps[i + 1],
-          recomputeArgs.cfg,
-          engine,
-          recomputeArgs.profile,
-        )
-      }
+      if (latest.waypoints.length >= 2) await routing.routeWaypoints(latest.waypoints)
       updateState(s => ({
         ...s,
         isCalculating: false,
         dirtyEngines: { ...s.dirtyEngines, [engine]: false },
       }))
     },
-    [_calculateSegment, capabilitiesQuery.data, addToast, t],
+    [getState, updateState, routing.routeWaypoints, capabilitiesQuery.data, addToast, t],
   )
 
   const setBrouterProfile = useCallback(
@@ -866,9 +661,6 @@ export function useRoutePlanner() {
       const latest = getState()
       const isActiveBrouter = latest.routingEngine === 'brouter'
       const canRecompute = isActiveBrouter && latest.waypoints.length >= 2 && latest.profileConfig !== null
-      const recomputeArgs =
-        canRecompute && latest.profileConfig ? { wps: latest.waypoints, cfg: latest.profileConfig } : null
-
       if (canRecompute) {
         updateState(s => ({
           ...s,
@@ -889,17 +681,15 @@ export function useRoutePlanner() {
         }))
       }
 
-      if (!recomputeArgs) return
-      for (let i = 0; i < recomputeArgs.wps.length - 1; i++) {
-        await _calculateSegment(recomputeArgs.wps[i], recomputeArgs.wps[i + 1], recomputeArgs.cfg, 'brouter', profile)
-      }
+      if (!canRecompute) return
+      await routing.routeWaypoints(latest.waypoints)
       updateState(s => ({
         ...s,
         isCalculating: false,
         dirtyEngines: { ...s.dirtyEngines, brouter: false },
       }))
     },
-    [_calculateSegment],
+    [getState, updateState, routing.routeWaypoints],
   )
 
   /**
@@ -1136,8 +926,7 @@ export function useRoutePlanner() {
     reorderWaypoints,
     insertViaWaypoint,
 
-    // ── Segment actions (null-tolerant) ───────────────────────────────────
-    calculateSegment, // no-op when profileConfig null
+    calculateSegment: routing.calculateSegment,
     ...offroad,
     // ── Sport / Engine ────────────────────────────────────────────────────
     setSportType,
