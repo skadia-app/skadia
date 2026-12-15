@@ -8,10 +8,13 @@ import (
 
 	natsgo "github.com/nats-io/nats.go"
 
+	"github.com/skadia-app/skadia/services/api/internal/auth"
 	"github.com/skadia-app/skadia/services/api/internal/config"
 	"github.com/skadia-app/skadia/services/api/internal/event"
+	"github.com/skadia-app/skadia/services/api/internal/gdprartifacts"
 	"github.com/skadia-app/skadia/services/api/internal/handler"
 	"github.com/skadia-app/skadia/services/api/internal/importer"
+	"github.com/skadia-app/skadia/services/api/internal/middleware"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/settings"
 	"github.com/skadia-app/skadia/services/api/internal/shadowfs"
@@ -160,4 +163,18 @@ func subscribeDocuments(ctx context.Context, h *handler.Handler, pub *event.Publ
 			slog.Warn("document processed unsubscribe failed", "error", err)
 		}
 	}
+}
+
+func wireAuth(ctx context.Context, h *handler.Handler, cfg *config.Config, settingsStore *settings.SettingsStore, artifactStore gdprartifacts.Store) *auth.Handler {
+	db := h.DB
+	authMailer := auth.NewMailerWithDB(db, settingsStore, cfg.SettingsEncryptionKey)
+	authRL := middleware.NewRateLimiter(ctx)
+	authHandler := auth.NewHandler(db, cfg, settingsStore, authMailer, authRL, ctx)
+	authHandler.ShadowFS = h.ShadowFS
+	authHandler.ArtifactStore = artifactStore
+
+	// Wire settings store and mailer into main handler (needed for admin settings endpoints).
+	h.Settings = settingsStore
+	h.Mailer = authMailer
+	return authHandler
 }

@@ -4,10 +4,8 @@ import (
 	"context"
 	"log/slog"
 	"net/http"
-	_ "net/http/pprof"
 	"os"
 	"os/signal"
-	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"syscall"
@@ -16,32 +14,35 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/prometheus/client_golang/prometheus"
 
-	"github.com/skadia-app/skadia/services/api/internal/analytics"
 	"github.com/skadia-app/skadia/services/api/internal/auth"
 	"github.com/skadia-app/skadia/services/api/internal/automation"
 	"github.com/skadia-app/skadia/services/api/internal/bestefforts"
-	"github.com/skadia-app/skadia/services/api/internal/capabilities"
 	"github.com/skadia-app/skadia/services/api/internal/config"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/dem"
-	"github.com/skadia-app/skadia/services/api/internal/event"
 	"github.com/skadia-app/skadia/services/api/internal/gdprartifacts"
 	"github.com/skadia-app/skadia/services/api/internal/handler"
 	analyticshandler "github.com/skadia-app/skadia/services/api/internal/handler/analytics"
-	"github.com/skadia-app/skadia/services/api/internal/middleware"
 	"github.com/skadia-app/skadia/services/api/internal/migrate"
 	mlpkg "github.com/skadia-app/skadia/services/api/internal/ml"
 	"github.com/skadia-app/skadia/services/api/internal/observability"
 	"github.com/skadia-app/skadia/services/api/internal/pmc"
 	"github.com/skadia-app/skadia/services/api/internal/settings"
-	"github.com/skadia-app/skadia/services/api/internal/shadowfs"
 	"github.com/skadia-app/skadia/services/api/internal/shutdown"
 	"github.com/skadia-app/skadia/services/api/internal/tasks"
 )
 
-const metricsAddrEnv = "SKADIA_METRICS_ADDR"
-
 func main() {
+	configureLogging()
+	if len(os.Args) > 1 {
+		if run := lookupCommand(os.Args[1]); run != nil {
+			os.Exit(run(os.Args[2:]))
+		}
+	}
+	runServer()
+}
+
+func configureLogging() {
 	// Parse LOG_LEVEL before config.Load() so startup logs use the correct level.
 	logLevel := slog.LevelInfo
 	switch strings.ToLower(os.Getenv("LOG_LEVEL")) {
@@ -55,23 +56,9 @@ func main() {
 	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{
 		Level: logLevel,
 	})))
+}
 
-	if len(os.Args) > 1 {
-		if run := lookupCommand(os.Args[1]); run != nil {
-			os.Exit(run(os.Args[2:]))
-		}
-	}
-
-	// L69: pprof server gated behind ENABLE_PPROF=true to avoid unintentional exposure.
-	if os.Getenv("ENABLE_PPROF") == "true" {
-		go func() {
-			slog.Info("pprof server listening", "addr", "127.0.0.1:6060")
-			if err := http.ListenAndServe("127.0.0.1:6060", nil); err != nil {
-				slog.Error("pprof server failed", "error", err)
-			}
-		}()
-	}
-
+func loadServerConfig() *config.Config {
 	cfg, err := config.Load()
 	if err != nil {
 		slog.Error("failed to load config", "error", err)
@@ -89,6 +76,12 @@ func main() {
 		os.Exit(1)
 	}
 	automation.SetDefaultWebhookPolicy(webhookPolicy)
+	return cfg
+}
+
+func runServer() {
+	startProfiler()
+	cfg := loadServerConfig()
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -105,7 +98,6 @@ func main() {
 
 	exitIfMaintenanceMode(ctx, db.Pool, os.Exit)
 
-	// Run database migrations
 	if err := migrate.Run(ctx, db.Pool); err != nil {
 		slog.Error("failed to run migrations", "error", err)
 		os.Exit(1)
@@ -114,11 +106,8 @@ func main() {
 	// Settings store — write-through cache over server_settings table.
 	settingsStore := settings.NewSettingsStore(db, cfg.SettingsEncryptionKey, cfg.StorageBackend)
 
-	// Task engine. Its worker row is written right after the migrations,
-	// before the HTTP listener starts or any job row can be inserted, so a
-	// stamped job row always names a registered worker; its heartbeat keeps
-	// the row alive from then on. The engine starts (seeding, claims,
-	// reaper) once every task is registered.
+	// Register the worker before any job can reference its ID. Claims
+	// start only after all task definitions and resume hooks are installed.
 	resumeHooks := &legacyResumeHooks{}
 	taskCfg, err := taskEngineConfig(cfg, workerID, settingsStore)
 	if err != nil {
@@ -182,41 +171,14 @@ func main() {
 	}
 	artifactLifecycleCancel()
 
-	// NATS (optional - log warning if unavailable)
-	var pub *event.Publisher
-	pub, err = event.NewPublisher(cfg.NatsURL)
-	if err != nil {
-		slog.Warn("NATS unavailable, events will not be published", "error", err)
-		pub = nil
-	} else {
-		// Centralized throttle for analytics-invalidate publishes (R2-L5).
-		// 60s window per user_id, 10k user cap. Bounds runaway trigger loops
-		// and per-user spam from any caller (readiness GET, health-data
-		// ingest, manual activity, recompute, garmin import) without
-		// per-handler coordination.
-		pub.AnalyticsThrottle = event.NewThrottler(60*time.Second, 10_000)
-
-		defer pub.Close()
-
-		// Start PMC consumer
-		consumer := event.NewConsumer(pub.JetStream(), pmcService)
-		if err := consumer.Start(); err != nil {
-			slog.Warn("PMC consumer failed to start", "error", err)
-		} else {
-			defer consumer.Stop()
-		}
-	}
+	pub, stopEvents := startEvents(cfg.NatsURL, pmcService)
+	defer stopEvents()
 
 	shadowFSCfg := newShadowFSConfig(cfg)
 	handlerCfg := newHandlerConfig(cfg, backends, store)
 
-	// DEM Service — lazy mmap per HGT cell, shared across all requests.
-	// Closed after HTTP shutdown so in-flight requests always have a valid service.
+	// Keep the shared DEM grids open until HTTP requests have drained.
 	demSvc := dem.NewService(dem.HGTDirsForConfig(cfg.DEMDataDir))
-
-	// Boot-time HGT drift scan — async, best-effort. Samples up to 5 tiles and
-	// records any HGT manifest mismatches in demSvc.Health().TileDriftCells.
-	// Does not block boot or affect routing correctness.
 	go demSvc.ScanTilesForDrift(cfg.TilesDir, 5)
 
 	h := &handler.Handler{
@@ -258,69 +220,10 @@ func main() {
 	mlClient := mlpkg.NewClient(cfg.MLServiceURL)
 	analyticsHandler := analyticshandler.NewHandlerWithML(db, h.AnalyticsInvalidator, mlClient)
 
-	// Auth handler (Go-native auth)
-	authMailer := auth.NewMailerWithDB(db, settingsStore, cfg.SettingsEncryptionKey)
-	authRL := middleware.NewRateLimiter(ctx)
-	authHandler := auth.NewHandler(db, cfg, settingsStore, authMailer, authRL, ctx)
-	authHandler.ShadowFS = store
-	authHandler.ArtifactStore = artifactStore
+	authHandler := wireAuth(ctx, h, cfg, settingsStore, artifactStore)
+	startLocalWorkers(cfg, db, authHandler.Mailer)
 
-	// Wire settings store and mailer into main handler (needed for admin settings endpoints).
-	h.Settings = settingsStore
-	h.Mailer = authMailer
-
-	if authMailer.HasOutbox() {
-		hostname, _ := os.Hostname()
-		if hostname == "" {
-			hostname = "api"
-		}
-		emailWorker := auth.NewEmailWorker("email-worker-"+hostname, authMailer, 10)
-		shutdown.Go("email-worker", func(ctx context.Context) { emailWorker.Run(ctx, 10*time.Second) })
-	}
-
-	// Library watcher (polling, local backend only)
-	if cfg.StorageBackend == "local" && cfg.LibrarySyncEnabled {
-		watcher := shadowfs.NewLibraryWatcher(db.Pool, cfg.LibraryBasePath, cfg.LibrarySyncAutoImport)
-		shutdown.Go("library-watcher", func(ctx context.Context) { watcher.Run(ctx) })
-	}
-
-	// Maintenance runs as scheduled jobs of the task engine (one run per due
-	// time across all instances; local temp files per instance).
-	maintenance := maintenanceDeps{
-		importLogCleanup: runImportLogStaleCleanup(db),
-		gdprArtifacts:    authHandler.RunGDPRArtifactMaintenance,
-		localTransferFiles: func(ctx context.Context) error {
-			return authHandler.RunLocalTransferFileCleanup(ctx, taskEngine.WorkerID())
-		},
-		tokenCleanup:      db.CleanupExpiredTokens,
-		purgeDeletedUsers: runPurgeDeletedUsers(db, store.DeleteAllForUser),
-		// The purge deletes files of a local store: only a worker that
-		// mounts the library may run it.
-		purgeNeedsLibrary:   cfg.LibraryBasePath != "" || cfg.StorageBackend == "local",
-		osmIndexes:          runOSMRequiredIndexes(db.Pool),
-		osmIndexMaintenance: cfg.OSMIndexMaintenance,
-		deviceOrphanCleanup: h.CleanupOrphanDevices,
-		idempotencyKeys:     runIdempotencyKeyCleanup(db),
-		agentRateLimits:     db.CleanupExpiredAgentRateLimits,
-	}
-	jobRetention := database.BackgroundJobRetention{
-		Days:       cfg.BackgroundJobRetentionDays,
-		ReportDays: cfg.BackgroundJobReportRetentionDays,
-	}
-	maintenance.jobRetention = runJobRetention(db, jobRetention)
-	maintenance.jobRetentionEnabled = jobRetention.Days != 0 || jobRetention.ReportDays != 0
-	if cfg.LibraryBasePath != "" {
-		reconcileJob := shadowfs.NewReconcileJob(db.Pool, backends.local, backends.s3, cfg.LibraryBasePath, store.BucketFor, shadowfs.NewSchemaRenderer(), settingsStore, cfg.LibraryKeepVersions)
-		maintenance.shadowfsReconcile = runShadowfsReconcile(reconcileJob)
-	}
-	// Readiness reconcile needs NATS; its cadence stays env-driven
-	// (RECONCILE_TICK_INTERVAL_HOURS, see analytics.LoadReconcileConfig).
-	if pub != nil {
-		maintenance.readinessReconcile = func(ctx context.Context) error {
-			return analytics.ReconcileReadiness(ctx, db.Pool, pub)
-		}
-		maintenance.readinessInterval = analytics.LoadReconcileConfig().TickInterval
-	}
+	maintenance := newMaintenanceDeps(cfg, h, authHandler, taskEngine, pub)
 	if err := validateMaintenanceDeps(maintenance); err != nil {
 		slog.Error("maintenance wiring failed", "error", err)
 		exitStartup(1)
@@ -332,128 +235,23 @@ func main() {
 	startGeodataAdoption(cfg, db, taskCfg, geo)
 	seedRoutingProfiles(ctx, cfg, h)
 
-	// Router
 	r := chi.NewRouter()
-	mountAPIRoutes(r, cfg, db, settingsStore, authRL, authHandler, h, analyticsHandler, ctx)
+	mountAPIRoutes(r, cfg, db, settingsStore, authHandler.RL, authHandler, h, analyticsHandler, ctx)
 
 	if mounted := mountFrontendStatic(r, cfg.FrontendStaticDir); mounted {
 		slog.Info("frontend static assets mounted", "dir", cfg.FrontendStaticDir)
 	}
 
-	// Server with graceful shutdown
-	srv := &http.Server{
-		Addr:         cfg.ListenAddr,
-		Handler:      r,
-		ReadTimeout:  30 * time.Second,
-		WriteTimeout: apiWriteTimeout(),
-		IdleTimeout:  120 * time.Second,
-	}
+	srv := newAPIServer(cfg.ListenAddr, r)
 	metricsSrv := newInternalMetricsServer(os.Getenv(metricsAddrEnv), observability.NewMetricsHandler(prometheus.DefaultGatherer))
 
-	// Start the task engine: seed the built-in schedules, then the reaper
-	// (which takes over or ends the jobs of instances that are gone), claims
-	// and the instance-local maintenance. The heartbeat runs since the
-	// registration.
 	installLegacyResumeHooks(resumeHooks, h)
 	if err := taskEngine.Start(ctx); err != nil {
 		slog.Error("failed to start the task engine", "error", err)
 		exitStartup(1)
 	}
-	// Restart the worker of segment recalculation runs left unfinished by a
-	// previous process; the runs keep their own lease, so this is safe on
-	// every instance.
-	go h.ResumeInterruptedJobs(ctx)
-
-	// Run lease jobs (resumable, multi-process safe): claims jobs whose lease
-	// is absent or expired, including ones a dead process left behind.
-	h.StartLeaseJobRunner()
-
-	// Start ML Service health probe (updates cached availability every 30s).
-	capabilities.StartMLProbe(ctx, cfg.MLServiceURL)
-
-	// Clean up orphaned ZIP-scan temp directories from previous server runs.
-	// These are created by UploadGarminZIPScan / UploadStravaZIPScan and only
-	// removed by the subsequent start-import call. If the user abandons the
-	// wizard they linger until the next restart.
-	go func() {
-		tmpBase := os.TempDir()
-		entries, err := os.ReadDir(tmpBase)
-		if err != nil {
-			return
-		}
-		threshold := time.Now().Add(-2 * time.Hour)
-		for _, e := range entries {
-			if !e.IsDir() || !strings.HasPrefix(e.Name(), "skadia-import-") {
-				continue
-			}
-			info, err := e.Info()
-			if err != nil || info.ModTime().After(threshold) {
-				continue
-			}
-			path := filepath.Join(tmpBase, e.Name())
-			if rmErr := os.RemoveAll(path); rmErr != nil {
-				slog.Warn("startup cleanup: failed to remove orphaned temp dir", "path", path, "error", rmErr)
-			} else {
-				slog.Info("startup cleanup: removed orphaned temp dir", "path", path)
-			}
-		}
-	}()
-
-	// Background: recalculate PMC for all active users on startup.
-	// Ensures historical data is populated after service changes or fresh deploys.
-	go func() {
-		time.Sleep(2 * time.Second)
-		userIDs, err := db.ListActiveUserIDs(ctx)
-		if err != nil {
-			slog.Warn("startup PMC recalc: failed to list users", "error", err)
-			return
-		}
-		for _, uid := range userIDs {
-			if err := pmcService.RecalculatePMC(ctx, uid, time.Now()); err != nil {
-				slog.Warn("startup PMC recalc failed", "user_id", uid, "error", err)
-			}
-		}
-		slog.Info("startup PMC recalculation complete", "users", len(userIDs))
-	}()
-
-	// Start per-user hotfolder watchers if the hotfolder base path is configured.
-	// Each user gets an isolated subdirectory: {HotfolderPath}/{userID}/.
-	// HOTFOLDER_USER_ID is no longer used; each user controls their own watcher
-	// via the hotfolder_enabled toggle in their settings.
-	if shadowFSCfg != nil && shadowFSCfg.HotfolderPath != "" {
-		if cfg.HotfolderUserID != "" {
-			slog.Warn("HOTFOLDER_USER_ID env var is deprecated and ignored; " +
-				"users control their hotfolder via the settings toggle")
-		}
-		serverCtx, serverCancel := context.WithCancel(context.Background())
-		defer serverCancel()
-		upload := shadowfs.GuardHotfolderImports(serverCtx, db, h.UploadFromFile)
-		wm := shadowfs.NewWatcherManager(shadowFSCfg.HotfolderPath, upload, settingsStore)
-		h.WatcherManager = wm
-		authHandler.WatcherManager = wm
-		defer wm.StopAll()
-		wm.SyncUsers(ctx, db)
-		shutdown.Go("hotfolder-watchers", func(ctx context.Context) {
-			ticker := time.NewTicker(time.Minute)
-			defer ticker.Stop()
-			for {
-				select {
-				case <-ctx.Done():
-					return
-				case <-ticker.C:
-					wm.SyncUsers(ctx, db)
-				}
-			}
-		})
-	}
-
-	// One-off: re-read developer field values of earlier imports from their
-	// original FIT files (recorded as done in server_settings once complete).
-	shutdown.Go("developer-field-reimport", func(ctx context.Context) {
-		if err := h.RunDeveloperFieldReimport(ctx); err != nil {
-			slog.Error("developer field reimport failed", "error", err)
-		}
-	})
+	stopWatchers := startBackgroundJobs(ctx, cfg, h, authHandler)
+	defer stopWatchers()
 
 	go func() {
 		slog.Info("course eligibility projection backfill starting")
@@ -465,7 +263,6 @@ func main() {
 		slog.Info("course eligibility projection backfill complete")
 	}()
 
-	// Start server in goroutine
 	go func() {
 		slog.Info("server starting", "addr", cfg.ListenAddr)
 		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
@@ -482,49 +279,22 @@ func main() {
 
 	slog.Info("shutting down server...")
 
-	// Phase 0: Stop debounced background-trigger timers so they cannot enqueue new
-	// jobs after shutdown begins.
+	// Stop debounced timers before draining the listener and jobs.
 	h.ImportService.Close()
 	h.StopPendingTimers()
 
-	// Phases 1 and 2: HTTP listener, then the task engine and the
-	// background jobs (see stopServing).
 	stopServing(servingShutdown{
 		stopHTTP:     srv.Shutdown,
 		beginClosing: taskEngine.BeginShutdown,
 		drainJobs:    shutdown.Shutdown,
 		cancelQueries: func() {
-			// Active DB queries from orphaned goroutines would block locks
-			// indefinitely. Kill them so PostgreSQL can release row-locks
-			// before SIGKILL arrives. Only this process's sessions: other
-			// instances and command-line runs that share the database user
-			// keep their queries.
-			if _, err := db.Pool.Exec(context.Background(), `
-				SELECT pg_cancel_backend(pid)
-				FROM pg_stat_activity
-				WHERE usename = current_user
-				  AND application_name = $1
-				  AND pid != pg_backend_pid()
-				  AND state = 'active'
-				  AND query_start < now() - interval '5 seconds'`, taskEngine.ApplicationName()); err != nil {
-				slog.Warn("failed to cancel active queries on shutdown", "error", err)
-			}
+			cancelWorkerQueries(db.Pool, taskEngine.ApplicationName())
 		},
 		finishClosing: taskEngine.FinishShutdown,
 	})
 
-	// Phase 3: Cancel main context (tickers, probes, scheduler)
 	cancel()
-
-	// Phase 4: Stop the internal metrics listener.
-	shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer shutdownCancel()
-
-	if metricsSrv != nil {
-		if err := metricsSrv.Shutdown(shutdownCtx); err != nil {
-			slog.Error("metrics server forced to shutdown", "error", err)
-		}
-	}
+	stopInternalMetricsServer(metricsSrv)
 
 	// Release mmap'd DEM grids and the open offline map archives after all
 	// HTTP requests have drained.
@@ -532,84 +302,4 @@ func main() {
 	_ = h.OfflineMap.Close()
 
 	slog.Info("server stopped")
-}
-
-// servingShutdown are the steps of an orderly stop of the HTTP listener and
-// the background work, in the order stopServing calls them.
-type servingShutdown struct {
-	stopHTTP      func(context.Context) error
-	beginClosing  func(context.Context)
-	drainJobs     func(time.Duration) bool
-	cancelQueries func()
-	finishClosing func(ctx context.Context, drained bool)
-}
-
-// Time budget of an orderly stop: docker-compose stop_grace_period is 30s.
-const (
-	shutdownHTTPTimeout = 5 * time.Second
-	shutdownJobsTimeout = 20 * time.Second
-)
-
-// stopServing stops the HTTP listener first and finishes in-flight requests,
-// so that no handler starts a job once the task engine closes. Then the
-// engine stops claiming, marks its running scheduled jobs and cancels its
-// local jobs with the cause "shutdown" (they start again after the restart),
-// and all background jobs are cancelled and awaited. Jobs that do not end in
-// time get their queries cancelled. Last the heartbeat stops; the worker row
-// is deleted only when everything drained, otherwise its lease expires once
-// the process is gone. A job stamped with this worker after the row was
-// deleted would look abandoned to the other instances while this process
-// still writes it, hence the listener goes first.
-func stopServing(s servingShutdown) (drained bool) {
-	httpCtx, httpCancel := context.WithTimeout(context.Background(), shutdownHTTPTimeout)
-	if err := s.stopHTTP(httpCtx); err != nil {
-		slog.Error("server forced to shutdown", "error", err)
-	}
-	httpCancel()
-
-	s.beginClosing(context.Background())
-	drained = s.drainJobs(shutdownJobsTimeout)
-	if !drained {
-		slog.Warn("shutdown: background jobs did not finish, killing stale DB queries")
-		s.cancelQueries()
-	}
-	s.finishClosing(context.Background(), drained)
-	return drained
-}
-
-func mountMetricsRoute(r chi.Router, handler http.Handler) {
-	r.With(middleware.RequireSessionJWT(), middleware.RequireAdmin()).Get("/metrics", handler.ServeHTTP)
-}
-
-func newInternalMetricsServer(addr string, handler http.Handler) *http.Server {
-	addr = strings.TrimSpace(addr)
-	if addr == "" {
-		return nil
-	}
-	mux := http.NewServeMux()
-	mux.Handle("/metrics", handler)
-	return &http.Server{
-		Addr:         addr,
-		Handler:      mux,
-		ReadTimeout:  5 * time.Second,
-		WriteTimeout: 10 * time.Second,
-		IdleTimeout:  30 * time.Second,
-	}
-}
-
-func startInternalMetricsServer(srv *http.Server, exit func(int)) {
-	if srv == nil {
-		return
-	}
-	go func() {
-		slog.Info("internal metrics server starting", "addr", srv.Addr)
-		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-			slog.Error("internal metrics server failed", "error", err)
-			exit(1)
-		}
-	}()
-}
-
-func apiWriteTimeout() time.Duration {
-	return 10 * time.Minute
 }
