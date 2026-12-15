@@ -133,10 +133,11 @@ func RuleGearMaps(ctx context.Context, tx pgx.Tx, userID string) ([]map[string]a
 	return items, total, rows.Err()
 }
 
-// PreviewTagRemovals reads only the selected owner's system-tag exclusions.
-// The restricted role cannot read this junction. Import the same snapshot into
-// a short read-only transaction on the application pool, without granting new
-// privileges or changing the connection used for rule evaluation.
+// PreviewTagRemovals reads only the selected owner's tag exclusions (both
+// system and custom/auto tags). The restricted role cannot read this junction.
+// Import the same snapshot into a short read-only transaction on the
+// application pool, without granting new privileges or changing the connection
+// used for rule evaluation.
 func (db *DB) PreviewTagRemovals(ctx context.Context, tx pgx.Tx, userID string, ids []string) (map[string][]string, error) {
 	out := make(map[string][]string)
 	if len(ids) == 0 {
@@ -167,7 +168,7 @@ func (db *DB) PreviewTagRemovals(ctx context.Context, tx pgx.Tx, userID string, 
 	}
 	rows, err := q.Query(ctx, `SELECT r.activity_id::text,r.tag_id::text
  FROM activity_tag_removals r JOIN activities a ON a.id=r.activity_id
- JOIN tags t ON t.id=r.tag_id AND t.user_id=a.user_id AND t.is_system
+ JOIN tags t ON t.id=r.tag_id AND t.user_id=a.user_id
  WHERE a.user_id=$1 AND a.id=ANY($2::uuid[])`, userID, ids)
 	if err != nil {
 		return nil, err

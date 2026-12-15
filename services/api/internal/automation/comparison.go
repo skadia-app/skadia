@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"reflect"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -64,29 +65,36 @@ type previewGuards struct {
 	tags                                 map[string]tagInfo
 	assigned                             map[string]string
 	removed                              []string
+	overrideTagRemovals                  bool
 	values                               map[string]any
 	eligibleGear                         []string
 	gearManual, titleManual, sportManual bool
 }
 
-func (g *previewGuards) load(ctx context.Context, tx pgx.Tx, userID, id string) error {
-	return tx.QueryRow(ctx, `SELECT COALESCE(a.title_is_manual,false),COALESCE(a.sport_type_is_manual,false) OR (a.sport_type='multisport' AND a.parent_id IS NULL),
+func (g *previewGuards) loadComparisonDetails(ctx context.Context, tx pgx.Tx, userID, id string) error {
+	return tx.QueryRow(ctx, `SELECT COALESCE(a.title_is_manual,false),
  EXISTS(SELECT FROM activity_gear_assignments WHERE user_id=a.user_id AND activity_id=a.id AND role_key='primary' AND source='user'),
- COALESCE((SELECT jsonb_object_agg(at.tag_id::text,at.assigned_by) FROM activity_tags at WHERE at.activity_id=a.id),'{}'::jsonb),
  ARRAY(SELECT g.id::text FROM gear g WHERE g.user_id=a.user_id AND
  (NOT g.is_retired OR (g.retired_at IS NOT NULL AND a.started_at::date<=g.retired_at)))
- FROM activities a WHERE a.user_id=$1 AND a.id=$2`, userID, id).Scan(&g.titleManual, &g.sportManual, &g.gearManual, &g.assigned, &g.eligibleGear)
+ FROM activities a WHERE a.user_id=$1 AND a.id=$2`, userID, id).Scan(&g.titleManual, &g.gearManual, &g.eligibleGear)
 }
 
 // Conditions and templates see the original inputs. Write guards, however,
 // must see the preceding effects on their own side of the comparison.
 func (g previewGuards) fork(input map[string]any) previewGuards {
 	g.values = maps.Clone(input)
+	if g.values == nil {
+		g.values = map[string]any{}
+	}
 	g.assigned = maps.Clone(g.assigned)
+	if g.assigned == nil {
+		g.assigned = map[string]string{}
+	}
 	return g
 }
 
 func (g previewGuards) setTag(id string, present bool) {
+	id = strings.ToLower(strings.TrimSpace(id))
 	if present {
 		g.assigned[id] = "rule"
 	} else {
@@ -96,8 +104,44 @@ func (g previewGuards) setTag(id string, present bool) {
 		for _, sync := range tags.SystemTagSyncs {
 			if sync.ModifierKey == t.systemCode {
 				g.values[sync.ModifierKey] = present
+				if sync.ModifierKey == "is_virtual" && present {
+					g.values["exclude_from_heatmap"] = true
+				}
 			}
 		}
+	}
+}
+
+// syncModifierTag reflects changes to a flag or to the sport that makes the
+// flag eligible. Changing sport leaves the underlying flag intact.
+func (g previewGuards) syncModifierTag(sync tags.SystemTagSync) {
+	sportType, _ := g.values["sport_type"].(string)
+	want := g.values[sync.ModifierKey] == true && (sync.OnlySportType == "" || sportType == sync.OnlySportType)
+	for id, t := range g.tags {
+		if !t.system || t.systemCode != sync.ModifierKey {
+			continue
+		}
+		if !want {
+			delete(g.assigned, id)
+		} else if g.assigned[id] == "" {
+			g.assigned[id] = "system"
+		}
+	}
+}
+
+// fieldReason mirrors live field updates, including retractions. A virtual
+// activity must stay excluded even if the exclusion was set by an earlier action.
+func (g previewGuards) fieldReason(field string, value any) string {
+	switch {
+	case field == "exclude_from_heatmap" && value == false && g.values["is_virtual"] == true:
+		return "protected_modifier"
+	case field == "is_virtual" && value == true && g.values["exclude_from_heatmap"] != true:
+		// Setting virtual also repairs a missing exclusion.
+		return ""
+	case reflect.DeepEqual(g.values[field], value):
+		return "unchanged"
+	default:
+		return ""
 	}
 }
 
@@ -120,21 +164,21 @@ func (g previewGuards) state(r model.AutomationRule, d rules.Decision, input map
 		case "notify", "webhook", "run_task":
 		case "sport_tuple":
 			if tuple, ok := value.(rules.SportTupleChange); ok {
+				previous := g.values["sport_type"]
 				g.values["sport_type"], g.values["sub_type"] = tuple.SportType, tuple.SubType
+				for _, sync := range tags.SystemTagSyncs {
+					if sync.OnlySportType != "" && (previous == sync.OnlySportType) != (tuple.SportType == sync.OnlySportType) {
+						g.syncModifierTag(sync)
+					}
+				}
 			}
 		default:
 			g.values[target] = value
+			if target == "is_virtual" && value == true {
+				g.values["exclude_from_heatmap"] = true
+			}
 			if sync, ok := tags.SystemTagSyncByModifierKey(target); ok {
-				for id, t := range g.tags {
-					if t.system && t.systemCode == sync.ModifierKey {
-						if value == true && g.assigned[id] == "" {
-							g.assigned[id] = "system"
-						}
-						if value == false {
-							delete(g.assigned, id)
-						}
-					}
-				}
+				g.syncModifierTag(sync)
 			}
 		}
 	}
@@ -162,6 +206,16 @@ func (g previewGuards) state(r model.AutomationRule, d rules.Decision, input map
 			s.Reasons = append(s.Reasons, "missing_target")
 			return s
 		}
+		if reason == "" {
+			sportType, _ := g.values["sport_type"].(string)
+			isVirtual, _ := g.values["is_virtual"].(bool)
+			if allowed, modReason := tags.ModifierTagActionAllowed("remove_tag_retract", g.tags[id].system, g.tags[id].systemCode, tags.ModifierActivityState{
+				SportType: sportType,
+				IsVirtual: isVirtual,
+			}); !allowed {
+				reason = modReason
+			}
+		}
 		add("retraction", "remove_tag", "tag", reason, id)
 		for _, a := range spec.Actions {
 			if a["action"] != "set_field" {
@@ -170,11 +224,9 @@ func (g previewGuards) state(r model.AutomationRule, d rules.Decision, input map
 			params, _ := a["params"].(map[string]any)
 			field, _ := params["field"].(string)
 			if v, ok := systemRuleRetractionDefault(field); ok {
-				why := ""
+				why := g.fieldReason(field, v)
 				if g.assigned[id] == "manual" {
 					why = "manual_assignment"
-				} else if reflect.DeepEqual(g.values[field], v) {
-					why = "unchanged"
 				}
 				add("retraction", "set_field", field, why, v)
 			}
@@ -196,14 +248,24 @@ func (g previewGuards) state(r model.AutomationRule, d rules.Decision, input map
 		case "add_tag", "remove_tag":
 			target = "tag"
 			id, _ := value.(string)
+			id = strings.ToLower(strings.TrimSpace(id))
+			value = id
 			tag, ok := g.tags[id]
+			sportType, _ := g.values["sport_type"].(string)
+			isVirtual, _ := g.values["is_virtual"].(bool)
+			allowed, modReason := tags.ModifierTagActionAllowed(change.Field, tag.system, tag.systemCode, tags.ModifierActivityState{
+				SportType: sportType,
+				IsVirtual: isVirtual,
+			})
 			switch {
 			case !ok:
 				reason = "missing_target"
-			case change.Field == "add_tag" && tag.system && slices.Contains(g.removed, id):
-				reason = "removed_by_user"
+			case !allowed:
+				reason = modReason
 			case (change.Field == "add_tag") == (g.assigned[id] != ""):
 				reason = "unchanged"
+			case change.Field == "add_tag" && !g.overrideTagRemovals && slices.Contains(g.removed, id):
+				reason = "removed_by_user"
 			}
 		case "gear_id":
 			target = "gear"
@@ -223,7 +285,8 @@ func (g previewGuards) state(r model.AutomationRule, d rules.Decision, input map
 				reason = "unchanged"
 			}
 		case "sport_tuple":
-			if g.sportManual {
+			sportType, _ := g.values["sport_type"].(string)
+			if database.RuleSportTypeProtected(g.sportManual, sportType, g.values["is_multisport_child"] == true) {
 				reason = "manual_assignment"
 			} else if tuple, ok := value.(rules.SportTupleChange); ok {
 				sub, _ := g.values["sub_type"].(string)
@@ -232,8 +295,8 @@ func (g previewGuards) state(r model.AutomationRule, d rules.Decision, input map
 				}
 			}
 		default:
-			if reason == "" && reflect.DeepEqual(g.values[change.Field], value) {
-				reason = "unchanged"
+			if reason == "" {
+				reason = g.fieldReason(change.Field, value)
 			}
 		}
 		add("action", a.Action, target, reason, value)
@@ -357,6 +420,12 @@ func legacyProjection(input map[string]any, newOnly []string) map[string]any {
 // SimulateSavedRules compares both matchers against the same bounded, owned
 // selection. Statements run on the same connection, never a nested pool lease.
 func SimulateSavedRules(ctx context.Context, db *database.DB, userID, ruleID string, compare bool, offset, limit int) (map[string]any, error) {
+	return SimulateSavedRulesWithOptions(ctx, db, userID, ruleID, compare, offset, limit, ApplyOptions{})
+}
+
+// SimulateSavedRulesWithOptions simulates saved rules for manual preview with
+// explicit ApplyOptions (e.g. OverrideTagRemovals for manual re-run previews).
+func SimulateSavedRulesWithOptions(ctx context.Context, db *database.DB, userID, ruleID string, compare bool, offset, limit int, opts ApplyOptions) (map[string]any, error) {
 	result := map[string]any{}
 	err := db.RulePreviewTx(ctx, userID, func(tx pgx.Tx) error {
 		candidates, err := db.PreviewRulesTx(ctx, tx, userID, ruleID)
@@ -390,8 +459,8 @@ func SimulateSavedRules(ctx context.Context, db *database.DB, userID, ruleID str
 				}
 			}
 		}
-		tags := map[string]tagInfo{}
-		rows, err := tx.Query(ctx, "SELECT id::text,name,is_system,COALESCE(system_code,'') FROM tags WHERE user_id=$1", userID)
+		userTags := map[string]tagInfo{}
+		rows, err := tx.Query(ctx, "SELECT lower(id::text),name,is_system,COALESCE(system_code,'') FROM tags WHERE user_id=$1", userID)
 		if err != nil {
 			return err
 		}
@@ -402,27 +471,57 @@ func SimulateSavedRules(ctx context.Context, db *database.DB, userID, ruleID str
 				rows.Close()
 				return err
 			}
-			tags[id] = t
+			userTags[id] = t
 		}
 		if err = rows.Err(); err != nil {
 			return err
 		}
-		rows, err = tx.Query(ctx, `SELECT id::text,count(*) OVER() FROM activities WHERE user_id=$1 ORDER BY started_at DESC NULLS LAST,id DESC LIMIT $2`, userID, PreviewLimit)
+		rows, err = tx.Query(ctx, `SELECT id::text, count(*) OVER(), COALESCE(sport_type_is_manual, false)
+			FROM activities WHERE user_id=$1 ORDER BY started_at DESC NULLS LAST,id DESC LIMIT $2`, userID, PreviewLimit)
 		if err != nil {
 			return err
 		}
 		var ids []string
 		var total int
+		guardsByActivity := make(map[string]*previewGuards)
 		for rows.Next() {
 			var id string
-			if err := rows.Scan(&id, &total); err != nil {
+			guards := &previewGuards{tags: userTags, overrideTagRemovals: opts.OverrideTagRemovals}
+			if err := rows.Scan(&id, &total, &guards.sportManual); err != nil {
 				rows.Close()
 				return err
 			}
 			ids = append(ids, id)
+			guardsByActivity[id] = guards
 		}
 		if err = rows.Err(); err != nil {
 			return err
+		}
+		if len(ids) > 0 {
+			assignRows, err := tx.Query(ctx, `
+				SELECT at.activity_id::text, lower(at.tag_id::text), at.assigned_by
+				FROM activity_tags at
+				JOIN activities a ON a.id = at.activity_id
+				WHERE a.user_id = $1 AND a.id = ANY($2::uuid[])`,
+				userID, ids)
+			if err != nil {
+				return err
+			}
+			for assignRows.Next() {
+				var actID, tagID, assignedBy string
+				if err := assignRows.Scan(&actID, &tagID, &assignedBy); err != nil {
+					assignRows.Close()
+					return err
+				}
+				guards := guardsByActivity[actID]
+				if guards.assigned == nil {
+					guards.assigned = map[string]string{}
+				}
+				guards.assigned[tagID] = assignedBy
+			}
+			if err := assignRows.Err(); err != nil {
+				return err
+			}
 		}
 		inputs := make(map[string]map[string]any, len(ids))
 		for _, id := range ids {
@@ -445,6 +544,12 @@ func SimulateSavedRules(ctx context.Context, db *database.DB, userID, ruleID str
 		}
 		var oldEfforts map[string][]map[string]any
 		var removed map[string][]string
+		if !opts.OverrideTagRemovals {
+			removed, err = db.PreviewTagRemovals(ctx, tx, userID, ids)
+			if err != nil {
+				return err
+			}
+		}
 		if compare {
 			if slices.ContainsFunc(active, func(r model.AutomationRule) bool {
 				return slices.ContainsFunc(rules.ActiveConditions(r), func(c rules.Condition) bool {
@@ -456,34 +561,33 @@ func SimulateSavedRules(ctx context.Context, db *database.DB, userID, ruleID str
 					return err
 				}
 			}
-			removed, err = db.PreviewTagRemovals(ctx, tx, userID, ids)
-			if err != nil {
-				return err
-			}
 		}
 		matches := []map[string]any{}
 		diff := comparison{Items: []changeItem{}}
 		count := 0
+		suppressedTagRemovalsTotal := 0
+		suppressedTagRemovalActivitiesTotal := 0
 		for _, id := range ids {
 			input := inputs[id]
-			guards := previewGuards{tags: tags, removed: removed[id]}
-			var oldGuards, newGuards previewGuards
-			if compare {
-				if err := guards.load(ctx, tx, userID, id); err != nil {
-					return err
-				}
-				oldGuards, newGuards = guards.fork(input), guards.fork(input)
-			}
+			guards := guardsByActivity[id]
+			guards.removed = removed[id]
+			var oldGuards previewGuards
 			oldInput := input
 			if compare {
+				if err := guards.loadComparisonDetails(ctx, tx, userID, id); err != nil {
+					return err
+				}
+				oldGuards = guards.fork(input)
 				oldInput = legacyProjection(input, newOnly)
 				if oldEfforts != nil {
 					oldInput["segment_efforts"] = oldEfforts[id]
 				}
 			}
+			newGuards := guards.fork(input)
 			templates := map[string]map[string]any{}
 			var hits []map[string]any
 			stopped, oldStopped := false, false
+			actHadSuppressedRemoval := false
 			for _, r := range active {
 				d := rules.Decide(r, input, false)
 				if reason := blocked[r.ID]; reason != "" {
@@ -492,6 +596,7 @@ func SimulateSavedRules(ctx context.Context, db *database.DB, userID, ruleID str
 				if stopped {
 					d = rules.Decision{Status: "no_match", BranchIndex: -1, Reason: "stop_on_match"}
 				}
+				var newState previewState
 				if compare {
 					before := rules.LegacyDecision(r, oldInput)
 					if oldStopped {
@@ -503,26 +608,49 @@ func SimulateSavedRules(ctx context.Context, db *database.DB, userID, ruleID str
 					if templates[r.TriggerEvent] == nil && slices.ContainsFunc(d.Actions, func(a rules.Action) bool { return a.Action == "set_name" }) {
 						templates[r.TriggerEvent] = rules.TemplateInput(r.TriggerEvent, input)
 					}
-					diff.record(id, r.ID, oldGuards.state(r, before, oldInput), newGuards.state(r, d, templates[r.TriggerEvent]), uncertainEfforts(r, oldInput), offset, limit)
+					newState = newGuards.state(r, d, templates[r.TriggerEvent])
+					diff.record(id, r.ID, oldGuards.state(r, before, oldInput), newState, uncertainEfforts(r, oldInput), offset, limit)
+				} else if d.Status == "matched" || (d.Status == "no_match" && r.IsSystem) {
+					newState = newGuards.state(r, d, input)
 				}
 				if d.Status != "matched" {
 					continue
 				}
 				for i, a := range d.Actions {
 					label := a.Action
+					suppressed := d.Suppressed[i] != ""
 					if label == "add_tag" || label == "remove_tag" {
 						var p struct {
 							ID string `json:"tag_id"`
 						}
-						if json.Unmarshal(a.Params, &p) == nil && tags[p.ID].name != "" {
-							label += ": " + tags[p.ID].name
+						if json.Unmarshal(a.Params, &p) == nil {
+							tagID := strings.ToLower(strings.TrimSpace(p.ID))
+							if userTags[tagID].name != "" {
+								label += ": " + userTags[tagID].name
+							}
 						}
 					}
-					hits = append(hits, map[string]any{"rule_name": r.Name, "action": label, "suppressed": d.Suppressed[i] != ""})
+					if i < len(newState.Effects) {
+						effect := newState.Effects[i]
+						switch effect.Reason {
+						case "removed_by_user":
+							suppressed = true
+							suppressedTagRemovalsTotal++
+							actHadSuppressedRemoval = true
+						case "ineligible_sport", "protected_modifier":
+							suppressed = true
+						case "manual_assignment":
+							suppressed = suppressed || effect.Target == "sport_tuple"
+						}
+					}
+					hits = append(hits, map[string]any{"rule_name": r.Name, "action": label, "suppressed": suppressed})
 				}
 				if r.StopOnMatch {
 					stopped = true
 				}
+			}
+			if actHadSuppressedRemoval {
+				suppressedTagRemovalActivitiesTotal++
 			}
 			if len(hits) == 0 {
 				continue
@@ -544,6 +672,8 @@ func SimulateSavedRules(ctx context.Context, db *database.DB, userID, ruleID str
 		}
 		result["matches"], result["total_matches"], result["truncated"] = matches, count, count-offset > limit
 		result["scanned_activities"], result["total_activities"], result["scan_capped"] = len(ids), total, len(ids) < total
+		result["suppressed_tag_removals_total"] = suppressedTagRemovalsTotal
+		result["suppressed_tag_removal_activities_total"] = suppressedTagRemovalActivitiesTotal
 		if compare {
 			result["comparison"] = diff
 		}
@@ -578,6 +708,8 @@ func simulateGear(ctx context.Context, tx pgx.Tx, r model.AutomationRule, offset
 	result["target"], result["matches"], result["gear_matches"] = "gear", []any{}, matches
 	result["scanned_activities"], result["total_activities"] = 0, 0
 	result["scanned_gear"], result["total_gear"], result["scan_capped"] = len(items), total, len(items) < total
+	result["suppressed_tag_removals_total"] = 0
+	result["suppressed_tag_removal_activities_total"] = 0
 	result["total_matches"], result["truncated"] = count, count-offset > limit
 	return nil
 }
