@@ -8,8 +8,14 @@ import { setActivityDetail } from '@/lib/activityDetailCache'
 import { useClickOutside } from '@/hooks/useClickOutside'
 import { fetchTags, createTag, unassignActivitiesFromTag, assignActivitiesToTag } from '@/api/tags'
 import { updateActivity } from '@/api/activities'
-import { getTagBadgeStyle } from '@/lib/tagUtils'
-import { displaySystemTagName, displayTagName } from '@/lib/i18nDisplay'
+import {
+  getTagBadgeStyle,
+  isSystemModifierTag,
+  resolveTagByIdOrName,
+  resolveTagByName,
+  selectableTags,
+} from '@/lib/tagUtils'
+import { displayTagName } from '@/lib/i18nDisplay'
 import CommuteModal from './CommuteModal'
 
 interface CommuteContext {
@@ -47,24 +53,24 @@ export default function TagsBadges({ tags, activityId, isVirtual, commuteContext
   const fallbackColors = ['#F97316', '#3B82F6', '#22C55E', '#A855F7', '#F43F5E', '#06B6D4']
 
   function getTagStyle(tagName: string, index: number): CSSProperties {
-    const tagObj = (allTags ?? []).find(t => t.name.toLowerCase() === tagName.toLowerCase())
+    const tagObj = resolveTagByName(allTags, tagName)
     if (tagObj?.color) return getTagBadgeStyle(tagObj.color)
     return getTagBadgeStyle(fallbackColors[index % fallbackColors.length])
   }
 
   const removeMut = useMutation({
-    mutationFn: async (tagToRemove: string) => {
+    mutationFn: async ({ name: tagToRemove, tagId }: { name: string; tagId?: string }) => {
       // Read fresh data from cache to avoid stale closure over allTags.
       // Tags with id === '' are "orphan" tags (in activities.tags TEXT[] but not in tags table).
       const currentTags = queryClient.getQueryData<typeof allTags>(['tags']) ?? []
-      const tagObj = currentTags.find(t => t.name.toLowerCase() === tagToRemove.toLowerCase())
-      if (tagObj && tagObj.id) {
+      const resolvedId = tagId || resolveTagByName(currentTags, tagToRemove)?.id
+      if (resolvedId) {
         // Proper removal: delete from activity_tags junction table + sync TEXT[] cache.
-        await unassignActivitiesFromTag(tagObj.id, [activityId])
+        await unassignActivitiesFromTag(resolvedId, [activityId])
         // Return fresh activity data for cache update.
         return updateActivity(activityId, {})
       } else {
-        // Orphan tag (not in tags table): update TEXT[] cache directly.
+        // Orphan tag (not in tags table): remove only this exact entry from TEXT[] cache.
         return updateActivity(activityId, { tags: tags.filter(t => t !== tagToRemove) })
       }
     },
@@ -75,25 +81,31 @@ export default function TagsBadges({ tags, activityId, isVirtual, commuteContext
   })
 
   const addMut = useMutation({
-    mutationFn: async (tagToAdd: string) => {
+    mutationFn: async ({ name: tagToAdd, tagId }: { name: string; tagId?: string }) => {
       // Read fresh data from cache to avoid stale closure over allTags.
       const currentTags = queryClient.getQueryData<typeof allTags>(['tags']) ?? []
-      const tagObj = currentTags.find(t => t.name.toLowerCase() === tagToAdd.toLowerCase())
-      if (tagObj?.id) {
+      const resolvedId = tagId || resolveTagByName(currentTags, tagToAdd)?.id
+      if (resolvedId) {
         // Existing tag → use proper API (clears removal records)
-        await assignActivitiesToTag(tagObj.id, [activityId])
+        await assignActivitiesToTag(resolvedId, [activityId])
+        return updateActivity(activityId, {})
+      }
+      if (tags.includes(tagToAdd)) {
         return updateActivity(activityId, {})
       }
       // Orphan tag or edge case → direct TEXT[] update
       return updateActivity(activityId, { tags: [...tags, tagToAdd] })
     },
-    onSuccess: (updated, tagName) => {
+    onSuccess: (updated, { name: tagName, tagId }) => {
       setActivityDetail(queryClient, activityId, updated)
       setSearch('')
       setAddOpen(false)
 
-      // Show commute modal when Pendeln tag is added to GPS activity with sufficient distance
-      if (tagName.toLowerCase() === 'pendeln' && commuteContext && commuteContext.distanceM >= 400) {
+      // Show commute modal when commute system tag is added to GPS activity with sufficient distance
+      const currentTags = queryClient.getQueryData<typeof allTags>(['tags']) ?? allTags ?? []
+      const tagObj = resolveTagByIdOrName(currentTags, tagId, tagName)
+      const isCommuteTag = isSystemModifierTag(tagObj) && tagObj?.system_code === 'is_commute'
+      if (isCommuteTag && commuteContext && commuteContext.distanceM >= 400) {
         const startEndDist = haversineM(
           commuteContext.startLat,
           commuteContext.startLon,
@@ -141,14 +153,30 @@ export default function TagsBadges({ tags, activityId, isVirtual, commuteContext
     if (addOpen) searchRef.current?.focus()
   }, [addOpen])
 
-  const tagsLower = new Set(tags.map(t => t.toLowerCase()))
-  const filtered = (allTags ?? [])
-    .filter(t => !tagsLower.has(t.name.toLowerCase()))
-    .filter(t => !search || t.name.toLowerCase().includes(search.toLowerCase()))
+  const selectable = selectableTags(allTags)
+  const assignedIds = new Set(
+    tags.flatMap(tagName => {
+      const resolved = resolveTagByName(selectable, tagName)
+      return resolved?.id ? [resolved.id] : []
+    }),
+  )
+  const assignedExactNames = new Set(tags)
+  const searchLower = search.toLowerCase()
+  const filtered = selectable
+    .filter(tag => !assignedIds.has(tag.id) && !assignedExactNames.has(tag.name))
+    .filter(
+      tag =>
+        !search ||
+        tag.name.toLowerCase().includes(searchLower) ||
+        displayTagName(tag, t).toLowerCase().includes(searchLower),
+    )
     .sort((a, b) => b.activity_count - a.activity_count)
 
   const searchTrimmed = search.trim()
-  const exactMatch = (allTags ?? []).some(t => t.name.toLowerCase() === searchTrimmed.toLowerCase())
+  const searchTrimmedLower = searchTrimmed.toLowerCase()
+  const exactMatch = selectable.some(
+    tag => tag.name.toLowerCase() === searchTrimmedLower || displayTagName(tag, t).toLowerCase() === searchTrimmedLower,
+  )
   const showCreate = searchTrimmed.length > 0 && !exactMatch
 
   return (
@@ -179,7 +207,7 @@ export default function TagsBadges({ tags, activityId, isVirtual, commuteContext
                 {filtered.map(tag => (
                   <button
                     key={tag.id}
-                    onClick={() => addMut.mutate(tag.name)}
+                    onClick={() => addMut.mutate({ name: tag.name, tagId: tag.id })}
                     className="flex w-full items-center justify-between px-3 py-1.5 text-left text-sm text-neutral-700 hover:bg-neutral-100 dark:text-neutral-300 dark:hover:bg-neutral-800"
                   >
                     <span>{displayTagName(tag, t)}</span>
@@ -203,18 +231,19 @@ export default function TagsBadges({ tags, activityId, isVirtual, commuteContext
         </div>
 
         {tags.map((tag, i) => {
-          const isHardcoded = tag === 'virtuell' && isVirtual
-          const tagLabel = displaySystemTagName(tag, t)
+          const tagObj = resolveTagByName(allTags, tag)
+          const isHardcoded = Boolean(isVirtual) && isSystemModifierTag(tagObj) && tagObj?.system_code === 'is_virtual'
+          const tagLabel = tagObj ? displayTagName(tagObj, t) : tag
           return (
             <span
-              key={tag}
+              key={`${tag}-${i}`}
               className="group inline-flex items-center rounded-full px-2.5 py-1 text-xs font-medium"
               style={getTagStyle(tag, i)}
             >
               {tagLabel}
               {!isHardcoded && (
                 <button
-                  onClick={() => removeMut.mutate(tag)}
+                  onClick={() => removeMut.mutate({ name: tag, tagId: tagObj?.id })}
                   className="ml-1.5 text-xs opacity-0 transition-opacity group-hover:opacity-100"
                   title={t('tagsBadges.remove', { tag: tagLabel })}
                 >

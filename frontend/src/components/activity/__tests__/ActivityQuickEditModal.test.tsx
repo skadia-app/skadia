@@ -276,4 +276,70 @@ describe('ActivityQuickEditModal', () => {
       }),
     )
   })
+
+  it('targets the exact tag UUID across case variants and keeps custom indoor separate from the modifier', async () => {
+    await i18n.changeLanguage('en')
+    userPrefs.locale = 'en'
+    const user = userEvent.setup()
+    const initial = activity({
+      title: 'Case variant test',
+      is_indoor: true,
+      tags: ['Frost', 'Indoor'],
+    })
+    vi.mocked(fetchActivity).mockResolvedValue(initial)
+    vi.mocked(fetchTags).mockResolvedValue([
+      tag({ id: 'sys-frost', name: 'Frost', is_system: true, system_code: 'frost', activity_count: 10 }),
+      tag({ id: 'cust-frost', name: 'frost', is_system: false, system_code: null, activity_count: 5 }),
+      tag({ id: 'sys-indoor', name: 'Indoor', is_system: true, system_code: 'is_indoor', activity_count: 8 }),
+      tag({ id: 'cust-indoor', name: 'indoor', is_system: false, system_code: null, activity_count: 4 }),
+    ])
+    vi.mocked(assignActivitiesToTag).mockResolvedValue(undefined)
+    vi.mocked(updateActivity).mockResolvedValue({ ...initial, tags: ['Frost', 'Indoor', 'frost', 'indoor'] })
+
+    renderModal(initial)
+
+    await screen.findByLabelText('Title')
+    await user.click(screen.getByRole('button', { name: 'frost' }))
+    await user.click(screen.getByRole('button', { name: 'indoor' }))
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+
+    expect(assignActivitiesToTag).toHaveBeenCalledWith('cust-frost', ['act-1'], { deferActivityFileRefresh: true })
+    expect(assignActivitiesToTag).toHaveBeenCalledWith('cust-indoor', ['act-1'], { deferActivityFileRefresh: true })
+    expect(assignActivitiesToTag).not.toHaveBeenCalledWith('sys-frost', expect.anything(), expect.anything())
+    expect(assignActivitiesToTag).not.toHaveBeenCalledWith('sys-indoor', expect.anything(), expect.anything())
+    expect(updateActivity).toHaveBeenCalledWith('act-1', {})
+  })
+
+  it('excludes empty-id orphan choices and preserves unresolved legacy tags unless explicitly removed', async () => {
+    await i18n.changeLanguage('en')
+    userPrefs.locale = 'en'
+    const user = userEvent.setup()
+    const initial = activity({
+      title: 'Legacy orphan test',
+      tags: ['AssignedTag', 'LegacyOrphan', 'KeepOrphan'],
+    })
+    vi.mocked(fetchActivity).mockResolvedValue(initial)
+    vi.mocked(fetchTags).mockResolvedValue([
+      tag({ id: 'real-id', name: 'AssignedTag' }),
+      tag({ id: '', name: 'EmptyIdOrphan', category: 'orphan', activity_count: 20 }),
+      tag({ id: 'tag-added', name: 'AddedTag', activity_count: 3 }),
+    ])
+    vi.mocked(assignActivitiesToTag).mockResolvedValue(undefined)
+    vi.mocked(updateActivity).mockResolvedValue({ ...initial, tags: ['KeepOrphan', 'AddedTag'] })
+
+    renderModal(initial)
+
+    await screen.findByLabelText('Title')
+    expect(screen.queryByRole('button', { name: 'EmptyIdOrphan' })).toBeNull()
+
+    await user.click(screen.getByRole('button', { name: 'AddedTag' }))
+    await user.click(screen.getByRole('button', { name: 'Remove AssignedTag' }))
+    await user.click(screen.getByRole('button', { name: 'Remove LegacyOrphan' }))
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+
+    expect(unassignActivitiesFromTag).toHaveBeenCalledWith('real-id', ['act-1'], { deferActivityFileRefresh: true })
+    expect(updateActivity).toHaveBeenCalledWith('act-1', { tags: ['KeepOrphan'] })
+    expect(assignActivitiesToTag).toHaveBeenCalledWith('tag-added', ['act-1'], { deferActivityFileRefresh: true })
+    expect(updateActivity).toHaveBeenCalledWith('act-1', {})
+  })
 })

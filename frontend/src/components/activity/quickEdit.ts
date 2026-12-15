@@ -11,6 +11,7 @@ import {
   type SportModifierTSField,
 } from '@/lib/sportModifiers'
 import { QuickEditApplicableModifierKeys } from '@/lib/generatedQuickEditApplicableModifiers'
+import { isSystemModifierTag, resolveTagByIdOrName, resolveTagByName, selectableTags } from '@/lib/tagUtils'
 import type { updateActivity } from '@/api/activities'
 
 export type ActivityQuickEditPatch = Parameters<typeof updateActivity>[1]
@@ -29,7 +30,10 @@ export interface ActivityQuickEditDraft {
   workoutRpe: number | null
   workoutFeel: number | null
   tags: string[]
+  tagIds?: Record<string, string>
 }
+
+export type QuickEditTagInput = string | { name: string; id?: string }
 
 const COUPLED_TAGS = new Set(
   QuickEditApplicableModifierKeys.flatMap(key => {
@@ -45,8 +49,64 @@ const DEFAULT_DATA_VISIBILITY: DataVisibility = {
 }
 
 export interface QuickEditTagCandidate {
+  id?: string
   name: string
   activity_count?: number
+  system_code?: string | null
+  is_system?: boolean
+  display_key?: string | null
+}
+
+function tagInputName(input: QuickEditTagInput): string {
+  return (typeof input === 'string' ? input : input.name).trim()
+}
+
+function tagInputId(draft: ActivityQuickEditDraft, input: QuickEditTagInput): string | undefined {
+  if (typeof input !== 'string' && input.id) return input.id
+  return draft.tagIds?.[tagInputName(input)]
+}
+
+function resolvedSystemTag(
+  modifierKey: SportModifierKey,
+  allTags?: QuickEditTagCandidate[],
+): { name: string; id?: string } | null {
+  if (allTags && allTags.length > 0) {
+    const match = selectableTags(allTags).find(tag => isSystemModifierTag(tag) && tag.system_code === modifierKey)
+    return match ? { name: match.name, id: match.id } : null
+  }
+  const fallback = modifierTagSync(modifierKey)?.systemTag
+  return fallback ? { name: fallback } : null
+}
+
+function modifierKeyForTag(
+  tagName: string,
+  allTags?: QuickEditTagCandidate[],
+  tagId?: string,
+): SportModifierKey | null {
+  if (allTags && allTags.length > 0) {
+    const match = resolveTagByIdOrName(allTags, tagId, tagName)
+    if (
+      match &&
+      isSystemModifierTag(match) &&
+      QuickEditApplicableModifierKeys.includes(match.system_code as SportModifierKey)
+    ) {
+      return match.system_code as SportModifierKey
+    }
+    return null
+  }
+  const key = normalizedTagName(tagName)
+  for (const modifierKey of QuickEditApplicableModifierKeys) {
+    const sync = modifierTagSync(modifierKey)
+    if (sync && normalizedTagName(sync.systemTag) === key) return modifierKey
+  }
+  return null
+}
+
+function isCoupledModifierTag(tagName: string, allTags?: QuickEditTagCandidate[], tagId?: string): boolean {
+  if (allTags && allTags.length > 0) {
+    return modifierKeyForTag(tagName, allTags, tagId) !== null
+  }
+  return COUPLED_TAGS.has(normalizedTagName(tagName))
 }
 
 function sameNullableString(a: string | null | undefined, b: string | null | undefined): boolean {
@@ -62,17 +122,26 @@ function uniqueTags(tags: string[]): string[] {
   const out: string[] = []
   for (const raw of tags) {
     const tag = raw.trim()
-    if (!tag) continue
-    const key = normalizedTagName(tag)
-    if (seen.has(key)) continue
-    seen.add(key)
+    if (!tag || seen.has(tag)) continue
+    seen.add(tag)
     out.push(tag)
   }
   return out
 }
 
-export function activityQuickEditDraftFromActivity(activity: Activity): ActivityQuickEditDraft {
+export function activityQuickEditDraftFromActivity(
+  activity: Activity,
+  allTags?: QuickEditTagCandidate[],
+): ActivityQuickEditDraft {
   const modifiers = quickEditModifiersFromActivity(activity)
+  const tags = uniqueTags(activity.tags ?? [])
+  const tagIds: Record<string, string> = {}
+  if (allTags && allTags.length > 0) {
+    for (const name of tags) {
+      const resolved = resolveTagByName(allTags, name)
+      if (resolved?.id) tagIds[name] = resolved.id
+    }
+  }
   return {
     title: editableActivityTitleSeed(activity),
     description: activity.description ?? '',
@@ -86,7 +155,8 @@ export function activityQuickEditDraftFromActivity(activity: Activity): Activity
     dataVisibility: dataVisibilityFromActivity(activity.data_visibility),
     workoutRpe: activity.workout_rpe ?? null,
     workoutFeel: activity.workout_feel ?? null,
-    tags: uniqueTags(activity.tags ?? []),
+    tags,
+    ...(Object.keys(tagIds).length > 0 ? { tagIds } : {}),
   }
 }
 
@@ -142,15 +212,20 @@ export function defaultDataVisibility(): DataVisibility {
   return { ...DEFAULT_DATA_VISIBILITY }
 }
 
-export function diffQuickEditTags(currentTags: string[], draftTags: string[]): { add: string[]; remove: string[] } {
-  const current = uniqueTags(currentTags).filter(tag => !COUPLED_TAGS.has(normalizedTagName(tag)))
-  const next = uniqueTags(draftTags).filter(tag => !COUPLED_TAGS.has(normalizedTagName(tag)))
-  const currentKeys = new Set(current.map(normalizedTagName))
-  const nextKeys = new Set(next.map(normalizedTagName))
+export function diffQuickEditTags(
+  currentTags: string[],
+  draftTags: string[],
+  allTags?: QuickEditTagCandidate[],
+  draftTagIds?: Record<string, string>,
+): { add: string[]; remove: string[] } {
+  const current = uniqueTags(currentTags).filter(tag => !isCoupledModifierTag(tag, allTags))
+  const next = uniqueTags(draftTags).filter(tag => !isCoupledModifierTag(tag, allTags, draftTagIds?.[tag]))
+  const currentSet = new Set(current)
+  const nextSet = new Set(next)
 
   return {
-    add: next.filter(tag => !currentKeys.has(normalizedTagName(tag))),
-    remove: current.filter(tag => !nextKeys.has(normalizedTagName(tag))),
+    add: next.filter(tag => !currentSet.has(tag)),
+    remove: current.filter(tag => !nextSet.has(tag)),
   }
 }
 
@@ -158,38 +233,61 @@ export function quickEditTagSuggestions(
   allTags: QuickEditTagCandidate[],
   draftTags: string[],
   search: string,
+  getDisplayName?: (tag: QuickEditTagCandidate) => string,
+  draftTagIds?: Record<string, string>,
 ): QuickEditTagCandidate[] {
-  const selected = new Set(draftTags.map(normalizedTagName))
+  const pool = selectableTags(allTags)
+  const selectedIds = new Set(
+    draftTags.flatMap(tagName => {
+      const resolved = resolveTagByIdOrName(pool, draftTagIds?.[tagName], tagName)
+      return resolved?.id ? [resolved.id] : []
+    }),
+  )
+  const selectedExactNames = new Set(draftTags.map(tag => tag.trim()).filter(Boolean))
   const q = search.trim().toLowerCase()
   const limit = q ? 30 : 18
-  return allTags
-    .filter(tag => !selected.has(normalizedTagName(tag.name)))
-    .filter(tag => !q || tag.name.toLowerCase().includes(q))
+  return pool
+    .filter(tag => !(tag.id && selectedIds.has(tag.id)) && !selectedExactNames.has(tag.name.trim()))
+    .filter(
+      tag =>
+        !q ||
+        tag.name.toLowerCase().includes(q) ||
+        (getDisplayName ? getDisplayName(tag).toLowerCase().includes(q) : false),
+    )
     .sort((a, b) => (b.activity_count ?? 0) - (a.activity_count ?? 0))
     .slice(0, limit)
 }
 
 export function quickEditTagDraftAfterToggle(
   draft: ActivityQuickEditDraft,
-  tagName: string,
+  tagInput: QuickEditTagInput,
   selected: boolean,
+  allTags?: QuickEditTagCandidate[],
 ): ActivityQuickEditDraft {
-  const tag = tagName.trim()
+  const tag = tagInputName(tagInput)
   if (!tag) return draft
-  const key = normalizedTagName(tag)
-  if (quickEditTagRemovalLocked(draft, tag) && !selected) {
+  const explicitId = tagInputId(draft, tagInput)
+  if (quickEditTagRemovalLocked(draft, { name: tag, id: explicitId }, allTags) && !selected) {
     return draft
   }
 
-  const withoutTag = draft.tags.filter(t => normalizedTagName(t) !== key)
+  const withoutTag = draft.tags.filter(t => t.trim() !== tag)
   const tags = selected ? uniqueTags([...withoutTag, tag]) : withoutTag
-  const next: ActivityQuickEditDraft = { ...draft, tags }
+  const nextTagIds = { ...(draft.tagIds ?? {}) }
+  if (selected) {
+    const resolvedId = explicitId || resolveTagByName(allTags, tag)?.id
+    if (resolvedId) nextTagIds[tag] = resolvedId
+  } else {
+    delete nextTagIds[tag]
+  }
+  const next: ActivityQuickEditDraft = {
+    ...draft,
+    tags,
+    ...(Object.keys(nextTagIds).length > 0 ? { tagIds: nextTagIds } : { tagIds: undefined }),
+  }
 
-  for (const modifierKey of QuickEditApplicableModifierKeys) {
-    const sync = modifierTagSync(modifierKey)
-    if (!sync || normalizedTagName(sync.systemTag) !== key) continue
-    const onlySportType = modifierTagSyncOnlySportType(modifierKey)
-    if (onlySportType && onlySportType !== draft.sportType) continue
+  const modifierKey = quickEditSyncedModifierForTag(next, { name: tag, id: explicitId }, allTags)
+  if (modifierKey) {
     setQuickEditModifier(next, modifierKey, selected)
   }
 
@@ -200,15 +298,16 @@ export function quickEditTagDraftAfterModifier(
   draft: ActivityQuickEditDraft,
   modifier: SportModifierKey | SportModifierTSField,
   selected: boolean,
+  allTags?: QuickEditTagCandidate[],
 ): ActivityQuickEditDraft {
   const modifierKey = normalizeQuickEditModifierKey(modifier)
   if (!modifierKey) return draft
   const next = { ...draft }
   setQuickEditModifier(next, modifierKey, selected)
-  const sync = modifierTagSync(modifierKey)
+  const sysTag = resolvedSystemTag(modifierKey, allTags)
   const onlySportType = modifierTagSyncOnlySportType(modifierKey)
-  if (sync && (!onlySportType || onlySportType === draft.sportType)) {
-    return quickEditTagDraftAfterToggle(next, sync.systemTag, selected)
+  if (sysTag && (!onlySportType || onlySportType === draft.sportType)) {
+    return quickEditTagDraftAfterToggle(next, sysTag, selected, allTags)
   }
   return next
 }
@@ -232,27 +331,38 @@ export function quickEditModifierSelected(draft: ActivityQuickEditDraft, modifie
   return Boolean(draft.modifiers[modifierTSField(modifier)])
 }
 
-export function quickEditSyncedModifierForTag(draft: ActivityQuickEditDraft, tagName: string): SportModifierKey | null {
-  const tagKey = normalizedTagName(tagName)
-  for (const modifierKey of QuickEditApplicableModifierKeys) {
-    const sync = modifierTagSync(modifierKey)
-    if (!sync || normalizedTagName(sync.systemTag) !== tagKey) continue
-    const onlySportType = modifierTagSyncOnlySportType(modifierKey)
-    if (onlySportType && onlySportType !== draft.sportType) continue
-    return modifierKey
-  }
-  return null
+export function quickEditSyncedModifierForTag(
+  draft: ActivityQuickEditDraft,
+  tagInput: QuickEditTagInput,
+  allTags?: QuickEditTagCandidate[],
+): SportModifierKey | null {
+  const tagName = tagInputName(tagInput)
+  const tagId = tagInputId(draft, tagInput)
+  const modifierKey = modifierKeyForTag(tagName, allTags, tagId)
+  if (!modifierKey) return null
+  const onlySportType = modifierTagSyncOnlySportType(modifierKey)
+  if (onlySportType && onlySportType !== draft.sportType) return null
+  return modifierKey
 }
 
-export function quickEditTagRemovalLocked(draft: ActivityQuickEditDraft, tagName: string): boolean {
+export function quickEditTagRemovalLocked(
+  draft: ActivityQuickEditDraft,
+  tagInput: QuickEditTagInput,
+  allTags?: QuickEditTagCandidate[],
+): boolean {
   return (
-    quickEditSyncedModifierForTag(draft, tagName) === HEATMAP_LOCKING_MODIFIER &&
+    quickEditSyncedModifierForTag(draft, tagInput, allTags) === HEATMAP_LOCKING_MODIFIER &&
     quickEditModifierSelected(draft, HEATMAP_LOCKING_MODIFIER)
   )
 }
 
-export function quickEditTagRemovalLabel(draft: ActivityQuickEditDraft, tagName: string): string {
-  const modifierKey = quickEditSyncedModifierForTag(draft, tagName)
+export function quickEditTagRemovalLabel(
+  draft: ActivityQuickEditDraft,
+  tagInput: QuickEditTagInput,
+  allTags?: QuickEditTagCandidate[],
+): string {
+  const tagName = tagInputName(tagInput)
+  const modifierKey = quickEditSyncedModifierForTag(draft, tagInput, allTags)
   if (modifierKey && quickEditModifierSelected(draft, modifierKey)) {
     return `${tagName} entfernen (setzt ${modifierLabel(modifierKey)} aus)`
   }
