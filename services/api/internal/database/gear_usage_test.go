@@ -1564,3 +1564,43 @@ func TestGearImportExpiredMultisportHandoffWaitsForRecordingLock(t *testing.T) {
 	release()
 	check(1000)
 }
+
+func TestImmediateGearRuleRollsBackAssignmentOnUsageFailure(t *testing.T) {
+	db := mapLayerTestDB(t)
+	ctx := t.Context()
+	owner := insertTestUser(t, db)
+	oldID, newID := insertGearForUsageTest(t, db, owner, "Previous"), insertGearForUsageTest(t, db, owner, "Replacement")
+	id := insertActivityForUsageTest(t, db, owner, oldID, 1000, 60, 90, 10, 20)
+	if _, err := db.Pool.Exec(ctx, `UPDATE activity_gear_assignments SET source='rule' WHERE user_id=$1 AND activity_id=$2`, owner, id); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.RefreshDirectGearUsage(ctx, owner, []string{oldID}); err != nil {
+		t.Fatal(err)
+	}
+	fn := "fail_gear_usage_" + id[:8]
+	if _, err := db.Pool.Exec(ctx, `
+		CREATE FUNCTION `+fn+`() RETURNS trigger LANGUAGE plpgsql AS $$
+		BEGIN
+			RAISE EXCEPTION 'usage update rejected';
+		END $$;
+		CREATE TRIGGER `+fn+` BEFORE UPDATE ON gear FOR EACH ROW
+		WHEN (NEW.id = '`+newID+`'::uuid) EXECUTE FUNCTION `+fn+`();`); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if _, err := db.Pool.Exec(context.Background(), `DROP TRIGGER `+fn+` ON gear; DROP FUNCTION `+fn+`();`); err != nil {
+			t.Error(err)
+		}
+	}()
+	changed, err := db.ApplyRuleChange(ctx, owner, id, "gear_id", newID)
+	if changed || err == nil || !strings.Contains(err.Error(), "usage update rejected") {
+		t.Fatalf("changed=%t err=%v", changed, err)
+	}
+	var unchanged bool
+	if err := db.Pool.QueryRow(ctx, `SELECT aga.gear_id=$3 AND g.total_activities=1 AND
+		cardinality(a.rule_pending_gear_ids)=0 AND NOT ('processing'=ANY(a.rule_unavailable_sources))
+		FROM activities a JOIN activity_gear_assignments aga ON aga.activity_id=a.id JOIN gear g ON g.id=aga.gear_id
+		WHERE a.user_id=$1 AND a.id=$2 AND aga.role_key='primary'`, owner, id, oldID).Scan(&unchanged); err != nil || !unchanged {
+		t.Fatalf("previous assignment or usage lost: %v", err)
+	}
+}

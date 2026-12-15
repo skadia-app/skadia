@@ -174,10 +174,24 @@ func (db *DB) AssignGearByRulesForActivity(ctx context.Context, userID, activity
 		return nil
 	}
 
-	// Only assign if no primary aga row exists yet (preserves prior manual
-	// or import-derived assignments; matches pre-DROP behaviour of the
-	// `WHERE gear_id IS NULL` guard on the legacy activities.gear_id update).
-	return SetPrimaryGearForActivityIfUnsetTx(ctx, db.Pool, activityID, gearID, "rule")
+	return db.changeAndRefreshUsage(ctx, userID, activityID, []string{gearID}, false, func(tx pgx.Tx) (bool, error) {
+		return true, SetPrimaryGearForActivityIfUnsetTx(ctx, tx, activityID, gearID, "rule")
+	})
+}
+
+// AssignManualActivityGear records an explicit choice and delivers usage
+// notifications only after the assignment and totals have committed.
+func (db *DB) AssignManualActivityGear(ctx context.Context, userID, activityID, gearID string) error {
+	return db.changeAndRefreshUsage(ctx, userID, activityID, []string{gearID}, true, func(tx pgx.Tx) (bool, error) {
+		var owned bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM gear WHERE id=$1 AND user_id=$2)`, gearID, userID).Scan(&owned); err != nil {
+			return false, err
+		}
+		if !owned {
+			return false, ErrNotFound
+		}
+		return true, SetPrimaryGearForActivityTx(ctx, tx, activityID, gearID, "user")
+	})
 }
 
 func (db *DB) findDefaultGearForActivity(ctx context.Context, userID string, activityTuple sport.Tuple, modifiers sport.ModifierValues) (string, error) {
@@ -259,43 +273,35 @@ func (db *DB) ValidateRuleGearAssignment(ctx context.Context, activityID, userID
 	return true, "", nil
 }
 
-// ApplyImportGearChange registers the assignment for the import's final usage refresh.
+// ApplyImportGearChange registers both gears for the importer's final refresh.
 func (db *DB) ApplyImportGearChange(ctx context.Context, userID, activityID, gearID string) (bool, error) {
 	return db.applyRuleGearChange(ctx, userID, activityID, gearID, true)
 }
 
-// applyRuleGearChange preserves manual assignments. Outside imports it
-// refreshes usage after commit so the pool sees the new assignment.
 func (db *DB) applyRuleGearChange(ctx context.Context, userID, activityID, gearID string, importing bool) (bool, error) {
-	tx, err := db.Pool.Begin(ctx)
-	if err != nil {
-		return false, fmt.Errorf("gear_id rule change: begin: %w", err)
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-
-	if importing {
-		if err := registerGear(ctx, tx, userID, activityID, []string{gearID}); err != nil {
-			return false, err
-		}
-	}
 	var changed bool
-	var oldGearID string
-	if gearID == "" {
-		changed, oldGearID, err = ClearPrimaryGearForActivityRespectingUserTx(ctx, tx, activityID, userID)
+	assign := func(tx pgx.Tx) error {
+		var err error
+		if gearID == "" {
+			changed, _, err = ClearPrimaryGearForActivityRespectingUserTx(ctx, tx, activityID, userID)
+		} else {
+			changed, _, err = SetPrimaryGearForActivityRespectingUserTx(ctx, tx, activityID, userID, gearID, "rule")
+		}
+		return err
+	}
+	var err error
+	if importing {
+		err = db.WithUserTx(ctx, userID, func(tx pgx.Tx) error {
+			if err := registerGear(ctx, tx, userID, activityID, []string{gearID}); err != nil {
+				return err
+			}
+			return assign(tx)
+		})
 	} else {
-		changed, oldGearID, err = SetPrimaryGearForActivityRespectingUserTx(ctx, tx, activityID, userID, gearID, "rule")
+		err = db.changeAndRefreshUsage(ctx, userID, activityID, []string{gearID}, false, func(tx pgx.Tx) (bool, error) {
+			err := assign(tx)
+			return changed, err
+		})
 	}
-	if err != nil {
-		return false, err
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return false, fmt.Errorf("gear_id rule change: commit: %w", err)
-	}
-	if !changed || importing {
-		return changed, nil
-	}
-	if err := db.refreshUsage(ctx, userID, "", []string{gearID, oldGearID}, false); err != nil {
-		return changed, err
-	}
-	return changed, nil
+	return changed && err == nil, err
 }
