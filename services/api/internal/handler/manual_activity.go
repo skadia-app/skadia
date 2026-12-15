@@ -223,22 +223,20 @@ func (h *Handler) createManualActivityInner(w http.ResponseWriter, r *http.Reque
 		}
 	}
 
-	// Resolve tag IDs to names and link via junction table.
-	if len(req.Tags) > 0 {
-		var tagNames []string
-		for _, tagID := range req.Tags {
-			var name string
-			err := h.DB.Pool.QueryRow(r.Context(),
-				"SELECT name FROM tags WHERE id = $1 AND user_id = $2", tagID, userID).Scan(&name)
-			if err == nil {
-				tagNames = append(tagNames, name)
-				_ = h.DB.LinkActivityTag(r.Context(), activity.ID, tagID, "manual")
-			}
+	// Assign user-selected owned tags via AssignActivitiesToTag so both
+	// activity_tags and activities.tags stay canonically synced under lock
+	// without overwriting trigger-appended modifier tags.
+	seenTags := make(map[string]struct{}, len(req.Tags))
+	for _, tagID := range req.Tags {
+		if tagID == "" {
+			continue
 		}
-		if len(tagNames) > 0 {
-			if err := h.DB.UpdateEnrichmentFields(r.Context(), activity.ID, map[string]any{"tags": tagNames}); err != nil {
-				slog.Warn("manual activity: set tag names failed", "id", activity.ID, "error", err)
-			}
+		if _, dup := seenTags[tagID]; dup {
+			continue
+		}
+		seenTags[tagID] = struct{}{}
+		if _, err := h.DB.AssignActivitiesToTag(r.Context(), tagID, userID, []string{activity.ID}); err != nil {
+			slog.Warn("manual activity: assign tag failed", "id", activity.ID, "tag_id", tagID, "error", err)
 		}
 	}
 
