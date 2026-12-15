@@ -134,9 +134,10 @@ export function resolveTagSelection(tags: RuleTag[], value: unknown, tagsLoaded?
   const validTags = tags.filter(isValidTagRecord)
   const rawValue = typeof value === 'string' ? value.trim() : ''
   const matchedTag = rawValue ? validTags.find(tag => sameId(tag.id, rawValue)) : undefined
-  const missing = Boolean(tagsLoaded && !matchedTag && value != null && value !== '')
+  const values = Array.isArray(value) ? value.map(String) : rawValue ? [rawValue] : []
+  const missing = Boolean(tagsLoaded && values.some(id => !validTags.some(tag => sameId(tag.id, id))))
   const selectValue = canonicalUuid(matchedTag?.id ?? rawValue)
-  return { validTags, rawValue, matchedTag, missing, selectValue }
+  return { validTags, rawValue, matchedTag, missing, selectValue, values }
 }
 
 function normalizeReferenceString(value: string, field: string, reference: string): string {
@@ -153,7 +154,12 @@ export function changeOperator(condition: RuleCondition, op: string): RuleCondit
   if (to === 'none') return { field, op }
   if (from === to && from) return { field, op, value }
   if (to === 'list' && from === 'string' && value) return { field, op, value: [value] }
-  if (from === 'list' && to === 'string' && Array.isArray(value) && value.length === 1)
+  if (
+    from === 'list' &&
+    to === 'string' &&
+    Array.isArray(value) &&
+    (value.length === 1 || (findFieldDef(field)?.inputType === 'tag' && value.length > 0))
+  )
     return { field, op, value: value[0] }
   return { field, op, value: to === 'list' ? [] : '' }
 }
@@ -277,9 +283,11 @@ function validateConditionGroupsForSubmit(
       if (type === 'none') continue
       if (
         def.inputType === 'tag' &&
-        typeof value === 'string' &&
-        value.trim() !== '' &&
-        tags.some(tag => isValidTagRecord(tag) && sameId(tag.id, value.trim()) && unavailableTag(tag, trigger))
+        (Array.isArray(value) ? value : [value]).some(
+          id =>
+            typeof id === 'string' &&
+            tags.some(tag => isValidTagRecord(tag) && sameId(tag.id, id.trim()) && unavailableTag(tag, trigger)),
+        )
       )
         throw new Error(t('ruleEditor.weatherTagUnavailable'))
       if ((type === 'number' || type === 'range') && !hasValidNumericConditionValue(condition)) {

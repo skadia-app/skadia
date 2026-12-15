@@ -344,6 +344,32 @@ describe('Editing saved rules', () => {
     })
   })
 
+  it('checks every selected tag and lets the user remove a missing target', async () => {
+    const ordinary = 'dead3333-face-4333-8333-33333333333c'
+    const weather = 'beef2222-cafe-4222-8222-22222222222b'
+    const missing = 'dead0000-beef-4999-8999-99999999999f'
+    vi.mocked(fetchTags).mockResolvedValueOnce([
+      { id: ordinary, name: 'Road', category: 'custom', is_system: false },
+      { id: weather, name: 'Gale', category: 'weather', is_system: true },
+    ] as Tag[])
+    const onSave = renderEditor({
+      condition_groups: mainGroup({
+        field: 'tags',
+        op: 'contains_all',
+        value: [ordinary, weather.toUpperCase(), missing],
+      }),
+    })
+    await screen.findByRole('button', { name: 'Road', pressed: true })
+    fireEvent.click(screen.getByRole('button', { name: new RegExp(missing) }))
+    expect(screen.getByText(/Weather tags/)).toBeInTheDocument()
+    save()
+    expect(onSave).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'Gale', pressed: true }))
+    save()
+    await waitFor(() => expect(onSave).toHaveBeenCalled())
+    expect(onSave.mock.calls[0][0].conditions[0].value).toEqual([ordinary])
+  })
+
   it('shows a repair warning and retains unlisted missing tag IDs without crashing', async () => {
     const missingId = 'dead0000-beef-4999-8999-99999999999f'
     vi.mocked(fetchTags).mockResolvedValueOnce([

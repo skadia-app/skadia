@@ -334,7 +334,7 @@ func normalizeOperand(f FieldDefinition, c *Condition) string {
 		params["segment_id"] = strings.ToLower(id)
 	case "list", "string":
 		var values []string
-		if shape == "string" || c.Op == "contains" || c.Op == "contains_all" || c.Op == "not_contains" {
+		if shape == "string" || (f.Reference != "tag" && (c.Op == "contains" || c.Op == "contains_all" || c.Op == "not_contains")) {
 			if v, ok := c.Value.(string); ok {
 				values = []string{v}
 			}

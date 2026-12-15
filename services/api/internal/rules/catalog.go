@@ -167,12 +167,13 @@ func buildFields() []FieldDefinition {
 				f.Triggers = Triggers
 				f.Nullable = true
 			case "has_tag":
+				f.Operators = []string{"eq", "neq", "in", "not_in"}
 				f.Inputs = []string{"tag_ids"}
 				f.Reference = "tag"
 				f.Resolver = "tags"
 			case "tags":
 				f.Inputs = []string{"tag_ids"}
-				f.Operators = []string{"contains", "not_contains"}
+				f.Operators = []string{"contains", "not_contains", "contains_all"}
 				f.Reference = "tag"
 				f.Resolver = "tags"
 			case "visibility":
@@ -354,7 +355,7 @@ func operandType(f FieldDefinition, op string) string {
 	case "geofence":
 		return "geofence"
 	}
-	if op == "in" || op == "not_in" {
+	if op == "in" || op == "not_in" || op == "contains_all" {
 		return "list"
 	}
 	if f.InputType == "number" || f.InputType == "bool" {

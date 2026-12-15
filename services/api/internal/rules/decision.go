@@ -144,9 +144,16 @@ func conditionAvailable(c Condition, data map[string]any, blocked map[string]boo
 			return false
 		}
 		weatherIDs, _ := data["rule_weather_tag_ids"].([]string)
-		val := strings.ToLower(toStringValue(c.Value))
-		if slices.ContainsFunc(weatherIDs, func(id string) bool { return strings.ToLower(id) == val }) {
+		values, err := sportConditionListValues(c.Value)
+		if id, ok := c.Value.(string); ok {
+			values = []string{id}
+		} else if err != nil {
 			return false
+		}
+		for _, value := range values {
+			if slices.ContainsFunc(weatherIDs, func(id string) bool { return strings.EqualFold(id, value) }) {
+				return false
+			}
 		}
 	}
 	switch c.Field {
