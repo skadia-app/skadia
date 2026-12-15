@@ -1,23 +1,20 @@
 import { useState, useCallback, useRef } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
-import type { RouteSegment, PlannedRoute, RouteElevationPoint } from '@/api/routes'
-import { createRoute, updateRoute, computeInternalRoute } from '@/api/routes'
+import type { PlannedRoute, RouteElevationPoint } from '@/api/routes'
+import { createRoute, updateRoute } from '@/api/routes'
 import { useCapabilities } from '@/hooks/useCapabilities'
-import { needsMigration, migrateRouteCached } from './migrateRoute'
+import { migrateRouteCached } from './migrateRoute'
 import type { ProfileConfig } from '@/lib/routingProfiles'
 import { storeETagForPath } from '@/api/client'
 import { useToast } from '@/lib/toast'
-import { routingCalculationError, routingFailureOf, type RoutingFailure } from './routePlanner/routingErrors'
 import {
   buildCombinedProfileFromSegments,
-  buildSegmentFromFeature,
   combinedCoordinates as joinCoordinates,
   segmentsInWaypointOrder,
   segmentTotals,
 } from './routePlanner/geometry'
-import { routeWithGeometryFallback, sampleViaPointsFromGeometry } from './routePlanner/legacyGeometry'
-import { extractRouteStatsFromFeature, routeStatsForLoadedRoute, serializeRouteStats } from './routePlanner/stats'
+import { serializeRouteStats } from './routePlanner/stats'
 import { INITIAL_STATE, usePlannerState } from './routePlanner/state'
 import { useRouteElevation } from './routePlanner/useRouteElevation'
 import { useOffroadEditing, useOffroadElevation } from './routePlanner/useOffroadEditing'
@@ -105,216 +102,7 @@ export function useRoutePlanner() {
     [updateState],
   )
 
-  // ── Load route into planner ─────────────────────────────────────────────────
-
-  const loadRoute = useCallback(
-    (incomingRoute: PlannedRoute) => {
-      const route = routeWithGeometryFallback(incomingRoute)
-      const savedLine = incomingRoute.segments.length === 0 ? route.segments[0]?.geometry : undefined
-      // Spec Rev 2.3 §7.4 / F3: Saved routes load instantly from DB
-      // (waypoints + segments + profile + enrichment). NEVER recalculateAll().
-      resetScalePin()
-
-      const { profile: defaultsProfile, cached, skipFetch: skipBadRouterFetch } = resolveProfile(route, route.id)
-      const routeStats = routeStatsForLoadedRoute(route)
-
-      updateState(s => ({
-        ...s,
-        loadedRoute: route,
-        waypoints: route.waypoints,
-        segments: route.segments,
-        // profileConfig: use cached if present; when BadRouter is known unavailable,
-        // preserve the loaded route's profile name as a lightweight fallback config.
-        profileConfig: cached ?? (skipBadRouterFetch ? { profile: defaultsProfile } : s.profileConfig),
-        sportType: route.sport_type,
-        subType: route.sub_type ?? null,
-        isElectric: route.is_electric ?? false,
-        isIndoor: route.is_indoor ?? false,
-        isVirtual: route.is_virtual ?? false,
-        isCommute: route.is_commute ?? false,
-        isCalculating: false,
-        calculationError: null,
-        editingRouteId: route.id,
-        editingRouteVersion: route.version ?? null,
-        // Spec §6.2 / §7.4: hydrate effectiveProfile + routeStats from DB.
-        effectiveProfile: route.elevation_profile ?? null,
-        profileSource: route.elevation_profile?.length ? 'segments' : s.profileSource,
-        routeSchemaVersion: route.route_schema_version ?? 0,
-        routeStats,
-        statsCache: {},
-        lazyFillInProgress: false,
-        lazyFillPendingSave: false,
-        // Bug B (2026-04-24): treat the loaded geometry as already rendered by
-        // the persisted engine (or current selection for legacy routes without
-        // routing_engine). Also seed routingEngine so the engine-toggle UI
-        // reflects the engine that actually produced the saved geometry.
-        // regression case (2026-04-24): seed from route.routing_engine, not s.routingEngine.
-        routingEngine: (route.routing_engine ?? s.routingEngine) as typeof s.routingEngine,
-        dirtyEngines: { badrouter: false, brouter: false },
-      }))
-
-      if (savedLine && !skipBadRouterFetch) {
-        const from = route.waypoints[0]
-        const to = route.waypoints[route.waypoints.length - 1]
-        const profileConfig = cached ?? ({ profile: defaultsProfile } as ProfileConfig)
-        const via = sampleViaPointsFromGeometry(savedLine)
-        const segmentsSnapshot = route.segments
-
-        updateState(s => {
-          const newToken = (s.lazyFillToken ?? 0) + 1
-          return { ...s, lazyFillInProgress: true, lazyFillToken: newToken }
-        })
-
-        // Request points in request order (from, via…, to); only the first
-        // and the last stand for waypoints, the vias are sampled from the line.
-        const requestPoints: [number, number][] = [from.latlng, ...via, to.latlng]
-        // The saved line stays shown; the panel says why it was not recomputed.
-        const failHydration = (failure: RoutingFailure) =>
-          updateState(s =>
-            s.editingRouteId === route.id && s.segments === segmentsSnapshot
-              ? {
-                  ...s,
-                  lazyFillInProgress: false,
-                  calculationError: routingCalculationError(
-                    failure,
-                    // A saved line is always recomputed with the built-in router.
-                    'badrouter',
-                    'saved_route',
-                    from,
-                    to,
-                    requestPoints,
-                  ),
-                }
-              : s,
-          )
-
-        void computeInternalRoute(from.latlng, to.latlng, profileConfig, via)
-          .then(result => {
-            const failure = routingFailureOf(result)
-            if (failure) {
-              failHydration(failure)
-              return
-            }
-            const feature = result.features[0]
-            const hydratedSegment = buildSegmentFromFeature(from, to, feature)
-            const hydratedStats = extractRouteStatsFromFeature(feature)
-
-            updateState(s => {
-              if (s.editingRouteId !== route.id || s.segments !== segmentsSnapshot) {
-                return { ...s, lazyFillInProgress: false }
-              }
-              return {
-                ...s,
-                segments: [hydratedSegment],
-                routeStats: hydratedStats,
-                effectiveProfile:
-                  buildCombinedProfileFromSegments([hydratedSegment], route.waypoints) ?? s.effectiveProfile,
-                routeSchemaVersion: 1,
-                lazyFillInProgress: false,
-                lazyFillPendingSave: true,
-              }
-            })
-          })
-          .catch(() => {
-            failHydration({ status: 'error', pointIndices: [] })
-          })
-        return
-      }
-
-      // ── Pre-T0 Migration (Phase E / Spec §5.3-5.5) ────────────────────────────
-      // Only migrate when the route needs it — T0 steady-state routes are
-      // served with route_schema_version=1 and all segments having profiles,
-      // so needsMigration returns false and we skip this entire path.
-      // Note: segments + lazyFillInProgress=false are already set by the update
-      // above, so the no-migration path is a plain return.
-      if (!needsMigration(route)) return
-
-      // Discard the result if edits have replaced the segments.
-      const segmentsSnapshot = route.segments
-
-      // Token-counter prevents a concurrent loadRoute(R2) from overwriting an
-      // in-flight loadRoute(R1) migration result.
-      const expectedToken = (getState().lazyFillToken ?? 0) + 1
-      updateState(s => ({ ...s, lazyFillInProgress: true, lazyFillToken: expectedToken }))
-
-      void (async () => {
-        let migratedSegments: RouteSegment[]
-        try {
-          migratedSegments = await migrateRouteCached(route)
-        } catch {
-          // DEM endpoint unavailable or migration error: silent graceful degradation.
-          // Toast is shown so the user knows the profile may be incomplete.
-          addToast({
-            type: 'error',
-            title: t('routePlanner.hook.elevationMigrationFailed'),
-            message: t('routePlanner.hook.elevationMigrationIncomplete'),
-            duration: 0,
-          })
-          updateState(s => {
-            if (s.lazyFillToken !== expectedToken || s.segments !== segmentsSnapshot) return s
-            return { ...s, lazyFillInProgress: false }
-          })
-          return
-        }
-
-        updateState(s => {
-          // Race-guard: user triggered a segment mutation or a newer loadRoute
-          // incremented the token while migration was in-flight → discard.
-          if (s.lazyFillToken !== expectedToken || s.segments !== segmentsSnapshot) {
-            return { ...s, lazyFillInProgress: false }
-          }
-          // Migration is strictly read-only (Spec §5.4): do NOT set
-          // lazyFillPendingSave=true. The next explicit user save will persist
-          // the filled profiles and set route_schema_version=1 server-side.
-          return {
-            ...s,
-            segments: migratedSegments,
-            lazyFillInProgress: false,
-          }
-        })
-      })()
-    },
-    [addToast, resolveProfile, resetScalePin, t, getState, updateState],
-  )
-
-  const loadRouteDraft = useCallback(
-    (incomingRoute: PlannedRoute) => {
-      const route = routeWithGeometryFallback(incomingRoute)
-      resetScalePin()
-
-      const { profile: defaultsProfile, cached, skipFetch: skipBadRouterFetch } = resolveProfile(route, null)
-      const routeStats = routeStatsForLoadedRoute(route)
-      updateState(s => ({
-        ...s,
-        loadedRoute: null,
-        waypoints: route.waypoints,
-        segments: route.segments,
-        profileConfig: cached ?? (skipBadRouterFetch ? { profile: defaultsProfile } : s.profileConfig),
-        sportType: route.sport_type,
-        subType: route.sub_type ?? null,
-        isElectric: route.is_electric ?? false,
-        isIndoor: route.is_indoor ?? false,
-        isVirtual: route.is_virtual ?? false,
-        isCommute: route.is_commute ?? false,
-        isCalculating: false,
-        calculationError: null,
-        editingRouteId: null,
-        editingRouteVersion: null,
-        effectiveProfile: route.elevation_profile ?? null,
-        profileSource: route.elevation_profile?.length ? 'segments' : s.profileSource,
-        routeSchemaVersion: null,
-        routeStats,
-        statsCache: {},
-        lazyFillInProgress: false,
-        lazyFillPendingSave: false,
-        routingEngine: (route.routing_engine ?? s.routingEngine) as typeof s.routingEngine,
-        dirtyEngines: { badrouter: false, brouter: false },
-      }))
-    },
-    [resolveProfile, resetScalePin, updateState],
-  )
-
-  const loading = useRouteLoading(planner, resetScalePin)
+  const loading = useRouteLoading(planner, resolveProfile, resetScalePin)
 
   const clear = useCallback(() => {
     updateState(s => ({
@@ -340,7 +128,7 @@ export function useRoutePlanner() {
   // Captured synchronously in mutationFn so onSuccess can tell update vs. create.
   const wasUpdateRef = useRef(false)
   // Captured synchronously in mutationFn so onSuccess can detect a concurrent
-  // loadRoute() that replaced editingRouteId while the PATCH was in-flight.
+  // loading.loadRoute() that replaced editingRouteId while the PATCH was in-flight.
   const savingRouteIdRef = useRef<string | null>(null)
 
   const saveRouteMutation = useMutation({
@@ -413,7 +201,7 @@ export function useRoutePlanner() {
       queryClient.invalidateQueries({ queryKey: ['routes'] })
       queryClient.invalidateQueries({ queryKey: ['route', saved.id] })
       updateState(s => {
-        // Guard against concurrent loadRoute(): read editingRouteId from the
+        // Guard against concurrent loading.loadRoute(): read editingRouteId from the
         // *current* state snapshot (not the stale closure) so we catch any
         // route swap that happened while the PATCH was in-flight.
         // If we were updating route X and state now shows a different route, skip
@@ -474,7 +262,7 @@ export function useRoutePlanner() {
               if (conflictETag && conflictRouteId) {
                 storeETagForPath(`/routes/${conflictRouteId}`, conflictETag)
               }
-              loadRoute(serverRoute)
+              loading.loadRoute(serverRoute)
             },
           },
         })
@@ -557,8 +345,6 @@ export function useRoutePlanner() {
     setRouteModifiers,
     setRoutingEngine: routing.setRoutingEngine,
     setBrouterProfile: routing.setBrouterProfile,
-    loadRoute,
-    loadRouteDraft,
     ...loading,
     clear,
     clearError,
