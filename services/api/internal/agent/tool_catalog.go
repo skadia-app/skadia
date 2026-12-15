@@ -2,6 +2,9 @@ package agent
 
 import (
 	"context"
+	"slices"
+	"strings"
+	"unicode/utf8"
 
 	"github.com/skadia-app/skadia/services/api/internal/agent/llmwire"
 )
@@ -72,4 +75,61 @@ func (c ToolCatalog) lookup(name string) (ToolInfo, bool) {
 		}
 	}
 	return ToolInfo{}, false
+}
+
+// toolCatalog describes the tools visible to the user in this turn, with the
+// tool schemas as the model sees them.
+func (a *Agent) toolCatalog(ctx context.Context, prefs *ChatPreferences, isAdmin bool, profile *ModelProfile) ToolCatalog {
+	return withModelFacingSchemas(a.registryToolCatalog(ctx, prefs, isAdmin, profile))
+}
+
+func (a *Agent) registryToolCatalog(ctx context.Context, prefs *ChatPreferences, isAdmin bool, profile *ModelProfile) ToolCatalog {
+	req := ToolCatalogRequest{Prefs: prefs, IsAdmin: isAdmin, SQLEnabled: profileAllowsSQL(profile)}
+	if provider, ok := a.tools.(ToolCatalogProvider); ok {
+		return provider.ToolCatalog(ctx, req)
+	}
+	catalog := ToolCatalog{Unavailable: map[string]string{}, Areas: []ToolArea{{Name: "other", Description: "Tools"}}}
+	for _, def := range a.toolDefinitions(nil, prefs, isAdmin) {
+		if def.Name == "run_sql" && !req.SQLEnabled {
+			catalog.Unavailable[def.Name] = ToolUnavailableDisabledByUser
+			continue
+		}
+		catalog.Visible = append(catalog.Visible, ToolInfo{Name: def.Name, Area: "other", Summary: truncate(def.Description, 90), Definition: def})
+	}
+	slices.SortFunc(catalog.Visible, func(x, y ToolInfo) int { return strings.Compare(x.Name, y.Name) })
+	return catalog
+}
+
+func toolDefinitionNames(tools []llmwire.ToolDefinition) []string {
+	out := make([]string, 0, len(tools))
+	for _, tool := range tools {
+		out = append(out, tool.Name)
+	}
+	return out
+}
+
+func (a *Agent) toolDefinitions(filter []string, prefs *ChatPreferences, isAdmin bool) []llmwire.ToolDefinition {
+	if a.tools == nil {
+		return nil
+	}
+	if adminAware, ok := a.tools.(interface {
+		DefinitionsForUser(filter []string, prefs *ChatPreferences, isAdmin bool) []llmwire.ToolDefinition
+	}); ok {
+		return adminAware.DefinitionsForUser(filter, prefs, isAdmin)
+	}
+	return a.tools.Definitions(filter, prefs)
+}
+
+func truncate(value string, max int) string {
+	if max <= 0 || utf8.RuneCountInString(value) <= max {
+		return value
+	}
+	count := 0
+	for idx := range value {
+		if count == max {
+			return value[:idx]
+		}
+		count++
+	}
+	return value
 }

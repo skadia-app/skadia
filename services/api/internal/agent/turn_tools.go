@@ -1,0 +1,188 @@
+package agent
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"strings"
+)
+
+// notExecutedToolResult is the tool result of a registry call over the
+// per-step limit. The model may call the tool again in the next step.
+const notExecutedToolResult = `{"status":"not_executed","reason":"per_step_limit"}`
+
+// runTools pairs calls with results in delivery order. A user question ends
+// the turn immediately, even when the response contains more calls.
+func (t *chatTurn) runTools(ctx context.Context, res collectedStreamResult, routing bool) (askedUser bool, err error) {
+	t.messages = append(t.messages, conversationMessage{
+		Role:             "assistant",
+		Content:          res.content,
+		ToolCalls:        res.toolCalls,
+		ReasoningContent: res.reasoningContent,
+		ReasoningDetails: res.reasoningDetails,
+	})
+	overLimit := registryCallsOverLimit(res.toolCalls, t.profile.MaxToolsPerTurn)
+	exposure := t.exposure
+	exposure.choosing = routing
+	executedRegistryTool := false
+	// Defer entity loads so they cannot evict tools needed later in this step.
+	type entityLoad struct{ args, result string }
+	var entityLoads []entityLoad
+	for idx, call := range res.toolCalls {
+		if content, isMeta, isErr := exposure.handleMetaCall(call); isMeta {
+			t.messages = append(t.messages, conversationMessage{
+				Role: "tool", Content: content, ToolCallID: call.ID, IsError: isErr, IsMeta: true,
+			})
+			continue
+		}
+		msg, raw, err := t.agent.executeToolCall(ctx, t.req, call, t.hops+1, t.sink, exposure, t.trust, &t.tools, overLimit[idx])
+		if err != nil {
+			return false, err
+		}
+		if msg.Role == "" {
+			exposure.choosing = false
+			return true, nil
+		}
+		if !overLimit[idx] {
+			executedRegistryTool = true
+			exposure.markCalled(call.Name)
+			if call.Name == "resolve_entity" && !msg.IsError {
+				entityLoads = append(entityLoads, entityLoad{call.Args, raw})
+			}
+		}
+		t.messages = append(t.messages, msg)
+	}
+	exposure.choosing = false
+	for _, load := range entityLoads {
+		exposure.loadForEntity(load.args, load.result)
+	}
+	// A choice step that already ran a tool was the required first call.
+	if routing && executedRegistryTool {
+		t.forcePending = false
+	}
+	if !executedRegistryTool && t.metaSteps < maxMetaStepsPerTurn {
+		t.metaSteps++
+		return false, nil
+	}
+	t.hops++
+	compressOldToolResults(t.messages)
+	return false, t.sink.Send(SSEEvent{
+		Type:   EventThinking,
+		ID:     t.req.MessageID,
+		Code:   CodeHop,
+		Params: map[string]any{ParamHopN: t.hops, ParamHopMax: t.maxHops},
+		Step:   fmt.Sprintf(ThinkingHopFmt, t.hops, t.maxHops),
+	})
+}
+
+// registryCallsOverLimit marks, in delivered order, the registry tool calls
+// of a step after the first maxCalls. Meta tool calls are never marked and do
+// not count towards the limit.
+func registryCallsOverLimit(calls []pendingToolCall, maxCalls int) []bool {
+	if maxCalls <= 0 {
+		maxCalls = 1
+	}
+	over := make([]bool, len(calls))
+	registry := 0
+	skipped := 0
+	for idx, call := range calls {
+		if isMetaTool(call.Name) {
+			continue
+		}
+		if registry >= maxCalls {
+			over[idx] = true
+			skipped++
+			continue
+		}
+		registry++
+	}
+	if skipped > 0 {
+		slog.Info("chat tool calls over the per-step limit", "count", len(calls), "max", maxCalls, "not_executed", skipped)
+	}
+	return over
+}
+
+// publicToolCallArgs returns the arguments of a call that may be shown to the
+// user, or nil.
+func (a *Agent) publicToolCallArgs(name string, args json.RawMessage) json.RawMessage {
+	if gate, ok := a.tools.(interface {
+		PublicToolCallArgs(toolName string, args json.RawMessage) (json.RawMessage, bool)
+	}); ok {
+		if sanitized, include := gate.PublicToolCallArgs(name, args); include {
+			return sanitized
+		}
+	}
+	return nil
+}
+
+// resultHasForeignText reports whether a registry tool result can carry
+// third-party text. Without a classifying runtime every result counts.
+func (a *Agent) resultHasForeignText(toolName string, args json.RawMessage) bool {
+	if isMetaTool(toolName) {
+		return false
+	}
+	classifier, ok := a.tools.(ForeignTextClassifier)
+	if !ok {
+		return true
+	}
+	return classifier.ResultHasForeignText(toolName, args)
+}
+
+// historyHasForeignText reports whether a stored tool call of the history
+// can have put third-party text in front of the model. Calls stored as not
+// executed are skipped; every other stored call counts, an error result
+// included, like a live call (see executeToolCall).
+// ToolCalls already holds every stored call; ToolSteps is scanned as well
+// as a fail-closed safety net (see ChatHistoryMessage).
+func (a *Agent) historyHasForeignText(history []ChatHistoryMessage) bool {
+	for _, item := range history {
+		for _, call := range item.ToolCalls {
+			if !call.NotExecuted && a.resultHasForeignText(call.Tool, call.Args) {
+				return true
+			}
+		}
+		for _, step := range item.ToolSteps {
+			for _, call := range step {
+				if !call.NotExecuted && a.resultHasForeignText(call.Tool, call.Args) {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+func safeToolErrorSummary(err error) string {
+	if err == nil {
+		return "Error: tool execution failed"
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return "Error: tool execution timed out"
+	}
+	if errors.Is(err, context.Canceled) {
+		return "Error: tool execution cancelled"
+	}
+	lower := strings.ToLower(err.Error())
+	switch {
+	case strings.Contains(lower, "not available for this turn"):
+		return "Error: tool is not available for this turn"
+	case strings.Contains(lower, "unknown tool"):
+		return "Error: unknown tool"
+	case strings.Contains(lower, "admin"), strings.Contains(lower, "forbidden"), strings.Contains(lower, "permission"):
+		return "Error: insufficient permissions"
+	case strings.Contains(lower, "invalid"), strings.Contains(lower, "validation"), strings.Contains(lower, "schema"):
+		return "Error: invalid tool arguments"
+	default:
+		return "Error: tool execution failed"
+	}
+}
+
+func marshalResult(value any) string {
+	raw, err := json.Marshal(value)
+	if err != nil {
+		return fmt.Sprint(value)
+	}
+	return string(raw)
+}

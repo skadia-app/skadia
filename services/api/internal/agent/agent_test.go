@@ -304,12 +304,11 @@ func TestAgentStreamRejectsUnplannedToolCallBeforeRuntime(t *testing.T) {
 }
 
 func TestAgentChatParamsUsesProviderSpecificOptionalFlags(t *testing.T) {
-	agent := New(Config{})
 	// tiny allows one registry call per step, so parallel calls are disabled.
 	profile := defaultProfiles["tiny"]
-	messages := []conversationMessage{{Role: "user", Content: "Hallo"}}
+	fit := fittedChatRequest{Tools: []llmwire.ToolDefinition{{Name: "query_activities"}}}
 
-	openAIParams := agent.chatParams(LLMConfig{Model: "model", BackendType: model.LLMBackendOpenAI}, &profile, messages, []llmwire.ToolDefinition{{Name: "query_activities"}}, true, "", profile.MaxResponseTokens)
+	openAIParams := fit.chatParams(LLMConfig{Model: "model", BackendType: model.LLMBackendOpenAI}, &profile, "")
 	if !openAIParams.IncludeUsage {
 		t.Fatal("OpenAI chat params did not request streaming usage")
 	}
@@ -317,7 +316,7 @@ func TestAgentChatParamsUsesProviderSpecificOptionalFlags(t *testing.T) {
 		t.Fatal("OpenAI chat params did not disable parallel tool calls when tools are allowed")
 	}
 
-	anthropicParams := agent.chatParams(LLMConfig{Model: "model", BackendType: model.LLMBackendAnthropic}, &profile, messages, []llmwire.ToolDefinition{{Name: "query_activities"}}, true, "", profile.MaxResponseTokens)
+	anthropicParams := fit.chatParams(LLMConfig{Model: "model", BackendType: model.LLMBackendAnthropic}, &profile, "")
 	if !anthropicParams.IncludeUsage || !anthropicParams.DisableParallelToolCalls {
 		t.Fatal("Anthropic chat params did not enable usage and parallel tool control")
 	}
@@ -325,7 +324,7 @@ func TestAgentChatParamsUsesProviderSpecificOptionalFlags(t *testing.T) {
 		t.Fatal("Anthropic chat params must omit presence_penalty")
 	}
 
-	llamaParams := agent.chatParams(LLMConfig{Model: "model", BackendType: model.LLMBackendLlamaServer}, &profile, messages, []llmwire.ToolDefinition{{Name: "query_activities"}}, true, "", profile.MaxResponseTokens)
+	llamaParams := fit.chatParams(LLMConfig{Model: "model", BackendType: model.LLMBackendLlamaServer}, &profile, "")
 	if llamaParams.IncludeUsage {
 		t.Fatal("llama_server chat params requested provider-specific streaming usage")
 	}
@@ -335,9 +334,7 @@ func TestAgentChatParamsUsesProviderSpecificOptionalFlags(t *testing.T) {
 }
 
 func TestAgentChatParamsDisablesParallelToolCallsOnlyForOneCallPerStep(t *testing.T) {
-	agent := New(Config{})
-	messages := []conversationMessage{{Role: "user", Content: "Hallo"}}
-	tools := []llmwire.ToolDefinition{{Name: "query_activities"}}
+	fit := fittedChatRequest{Tools: []llmwire.ToolDefinition{{Name: "query_activities"}}}
 	for _, tc := range []struct {
 		name            string
 		maxToolsPerTurn int
@@ -355,7 +352,7 @@ func TestAgentChatParamsDisablesParallelToolCallsOnlyForOneCallPerStep(t *testin
 		t.Run(tc.name, func(t *testing.T) {
 			profile := defaultProfiles["small"]
 			profile.MaxToolsPerTurn = tc.maxToolsPerTurn
-			params := agent.chatParams(LLMConfig{Model: "model", BackendType: tc.backend}, &profile, messages, tools, true, tc.toolChoice, profile.MaxResponseTokens)
+			params := fit.chatParams(LLMConfig{Model: "model", BackendType: tc.backend}, &profile, tc.toolChoice)
 			if params.DisableParallelToolCalls != tc.want {
 				t.Fatalf("DisableParallelToolCalls = %v, want %v", params.DisableParallelToolCalls, tc.want)
 			}
@@ -363,7 +360,7 @@ func TestAgentChatParamsDisablesParallelToolCallsOnlyForOneCallPerStep(t *testin
 	}
 	for _, preset := range []string{"small", "medium", "large"} {
 		profile := defaultProfiles[preset]
-		params := agent.chatParams(LLMConfig{Model: "model", BackendType: model.LLMBackendOpenAI}, &profile, messages, tools, true, "", profile.MaxResponseTokens)
+		params := fit.chatParams(LLMConfig{Model: "model", BackendType: model.LLMBackendOpenAI}, &profile, "")
 		if params.DisableParallelToolCalls {
 			t.Fatalf("%s preset disabled parallel tool calls", preset)
 		}
@@ -371,17 +368,9 @@ func TestAgentChatParamsDisablesParallelToolCallsOnlyForOneCallPerStep(t *testin
 }
 
 func TestAgentChatParamsCanRequireToolChoice(t *testing.T) {
-	agent := New(Config{})
 	profile := defaultProfiles["small"]
-	params := agent.chatParams(
-		LLMConfig{Model: "model", BackendType: model.LLMBackendLlamaServer},
-		&profile,
-		[]conversationMessage{{Role: "user", Content: "Wann war ich zuletzt schwimmen?"}},
-		[]llmwire.ToolDefinition{{Name: "query_activities"}},
-		true,
-		"required",
-		profile.MaxResponseTokens,
-	)
+	fit := fittedChatRequest{Tools: []llmwire.ToolDefinition{{Name: "query_activities"}}}
+	params := fit.chatParams(LLMConfig{Model: "model", BackendType: model.LLMBackendLlamaServer}, &profile, "required")
 	if params.ToolChoice != "required" {
 		t.Fatalf("ToolChoice = %q, want required", params.ToolChoice)
 	}
@@ -546,6 +535,50 @@ func TestAgentStreamStopsWhenBaseRequestCannotFitContext(t *testing.T) {
 	if streamCalls != 0 {
 		t.Fatalf("stream calls = %d, want 0", streamCalls)
 	}
+}
+
+type closeTrackingStream struct {
+	fakeStream
+	closes int
+}
+
+func (s *closeTrackingStream) Close() error {
+	s.closes++
+	return nil
+}
+
+type failingEventSink struct {
+	captureSink
+	err error
+}
+
+func (s *failingEventSink) Send(SSEEvent) error { return s.err }
+
+func TestCollectLLMStreamClosesOnEarlyReturn(t *testing.T) {
+	collect := func(t *testing.T, event llmwire.ChatStreamEvent, sink SSESink) error {
+		t.Helper()
+		stream := &closeTrackingStream{}
+		stream.events = []llmwire.ChatStreamEvent{event, {Delta: "unread"}}
+		_, err := collectLLMStream("m", stream, sink, nil)
+		if stream.idx != 1 || stream.closes != 1 {
+			t.Errorf("events read = %d, closes = %d, want one of each", stream.idx, stream.closes)
+		}
+		return err
+	}
+
+	t.Run("sink failure", func(t *testing.T) {
+		sendErr := errors.New("client disconnected")
+		err := collect(t, llmwire.ChatStreamEvent{Delta: "answer"}, &failingEventSink{err: sendErr})
+		if !errors.Is(err, sendErr) {
+			t.Fatalf("collection error = %v, want %v", err, sendErr)
+		}
+	})
+	t.Run("invalid tool index", func(t *testing.T) {
+		event := llmwire.ChatStreamEvent{ToolCalls: []llmwire.ToolCallDelta{{Index: -1}}}
+		if err := collect(t, event, &captureSink{}); err == nil {
+			t.Fatal("expected invalid tool index error")
+		}
+	})
 }
 
 func TestCollectLLMStreamAccumulatesSplitToolDeltasAndGeneratesMissingIDs(t *testing.T) {
@@ -1391,6 +1424,71 @@ func TestAgentStreamEmitsCumulativeUsageAndLastHopContextUsage(t *testing.T) {
 	}
 	if done.ContextUsage.TotalTokens != 1700 || done.ContextUsage.PromptTokens != 1500 || done.ContextUsage.CompletionTokens != 200 {
 		t.Fatalf("done.ContextUsage = %+v, want {1500 200 1700}", done.ContextUsage)
+	}
+}
+
+func TestAgentStreamSummaryAfterEmptyAnswer(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		summary llmwire.ChatStreamEvent
+	}{
+		{"answer", llmwire.ChatStreamEvent{Delta: "No activities.", FinishReason: "stop", Usage: &llmwire.ChatUsage{TotalTokens: 30}}},
+		{"truncated", llmwire.ChatStreamEvent{ReasoningDelta: "thinking", FinishReason: "length"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			runtime := &fakeToolRuntime{result: ToolRuntimeResult{
+				ResultStatus: ResultStatus{Outcome: OutcomeSucceeded}, Summary: `{"activities":[]}`,
+			}}
+			steps := []llmwire.ChatStreamEvent{
+				{
+					Delta: "Checking.", ToolCalls: []llmwire.ToolCallDelta{loopCall("q", "query_activities", "{}")},
+					FinishReason: "stop", Usage: &llmwire.ChatUsage{TotalTokens: 10},
+				},
+				{FinishReason: "stop", Usage: &llmwire.ChatUsage{TotalTokens: 20}},
+				tc.summary,
+			}
+			a := New(Config{
+				LLMResolver: NewLLMResolver(backendLLMConfigStore{backend: model.LLMBackendAnthropic, baseURL: "https://api.anthropic.com/v1"}, LLMResolverConfig{}),
+				Tools:       runtime,
+				StreamChat: func(_ context.Context, _ LLMConfig, req llmwire.ChatRequest) ChatStream {
+					if len(steps) == 0 {
+						t.Fatal("unexpected request after summary")
+					}
+					if len(steps) == 1 {
+						if req.ToolChoice != "none" || !hasLLMToolDefinition(req.Tools, "query_activities") {
+							t.Fatal("summary must keep tool definitions for history and disable calls")
+						}
+						if last := req.Messages[len(req.Messages)-1]; last.Role != "user" {
+							t.Fatalf("summary prompt role = %q", last.Role)
+						}
+					}
+					event := steps[0]
+					steps = steps[1:]
+					return &fakeStream{events: []llmwire.ChatStreamEvent{event}}
+				},
+			})
+			sink := &captureSink{}
+			err := a.Stream(t.Context(), ChatRequest{UserID: "u", MessageID: "m", Message: "Show my activities."}, sink)
+			if len(steps) != 0 {
+				t.Fatalf("missing summary after empty answer, err = %v", err)
+			}
+			last := sink.events[len(sink.events)-1]
+			if tc.name == "truncated" {
+				if !errors.Is(err, ErrTruncatedReasoning) || last.Type != EventError || last.Code != CodeTruncatedReasoning {
+					t.Fatalf("summary error = %v, final event = %+v", err, last)
+				}
+				return
+			}
+			if err != nil || last.Type != EventDone || last.Hops != 1 || last.StopReason != StopReasonCompleted || last.ReadStatus != "available" {
+				t.Fatalf("summary error = %v, final event = %+v", err, last)
+			}
+			if last.Usage == nil || last.Usage.TotalTokens != 60 || last.ContextUsage == nil || last.ContextUsage.TotalTokens != 30 {
+				t.Fatalf("usage = %+v, context usage = %+v", last.Usage, last.ContextUsage)
+			}
+			if answer := sink.events[len(sink.events)-2]; answer.Type != EventChunk || answer.Delta != "No activities." {
+				t.Fatalf("summary chunk = %+v", answer)
+			}
+		})
 	}
 }
 
