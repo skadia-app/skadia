@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -549,5 +550,155 @@ func TestUpdateRuleRewritesSportWithLockedLogic(t *testing.T) {
 		'[{"field":"sport_type","op":"eq","value":"cycling"},{"field":"sub_type","op":"eq","value":"mountain"}]'::jsonb
 		FROM automation_rules WHERE id=$1`, id).Scan(&canonical); err != nil || !canonical {
 		t.Fatalf("expected unchanged canonical conjunction: %v", err)
+	}
+}
+
+func TestApplyRulesAndSingleRuleOverrideTagRemovalsAndAggregateCount(t *testing.T) {
+	pool := fusionTestPool(t)
+	ctx := context.Background()
+	owner := insertTestUser(t, pool)
+	h := newTestHandler(t, pool)
+
+	customTag := ruleSafetyTag(t, pool, owner, "OverrideCustom", false)
+	ruleID := ruleSafetyRule(t, pool, owner, true, nil, `[{"action":"add_tag","params":{"tag_id":"`+customTag+`"}}]`)
+	if _, err := pool.Exec(ctx, `
+		UPDATE automation_rules
+		SET conditions = '[{"field":"distance_m","op":"gt","value":1000}]'::jsonb,
+		    apply_retroactively = true
+		WHERE id = $1`, ruleID); err != nil {
+		t.Fatalf("update rule conditions: %v", err)
+	}
+
+	actIDs := make([]string, 2)
+	for i := range 2 {
+		if err := pool.QueryRow(ctx, `
+			INSERT INTO activities (user_id, sport_type, started_at, distance_m)
+			VALUES ($1, 'running', NOW() - ($2 * interval '1 hour'), 5000) RETURNING id::text`,
+			owner, i,
+		).Scan(&actIDs[i]); err != nil {
+			t.Fatalf("insert activity %d: %v", i, err)
+		}
+		if _, err := pool.Exec(ctx,
+			`INSERT INTO activity_tag_removals (activity_id, tag_id) VALUES ($1, $2)`,
+			actIDs[i], customTag,
+		); err != nil {
+			t.Fatalf("insert removal %d: %v", i, err)
+		}
+	}
+
+	assertPreview := func(path, ruleParam string, wantSuppressed bool, wantTotal int) {
+		t.Helper()
+		rr := httptest.NewRecorder()
+		if ruleParam == "" {
+			h.ApplyRules(rr, ruleSafetyRequest(http.MethodPost, path, owner, "", ""))
+		} else {
+			h.ApplySingleRule(rr, ruleSafetyRequest(http.MethodPost, path, owner, ruleParam, ""))
+		}
+		if rr.Code != http.StatusOK {
+			t.Fatalf("POST %s status=%d body=%s", path, rr.Code, rr.Body.String())
+		}
+		var body struct {
+			SuppressedTagRemovalsTotal          int `json:"suppressed_tag_removals_total"`
+			SuppressedTagRemovalActivitiesTotal int `json:"suppressed_tag_removal_activities_total"`
+			Matches                             []struct {
+				Rules []struct {
+					Suppressed bool `json:"suppressed"`
+				} `json:"rules"`
+			} `json:"matches"`
+		}
+		if err := json.Unmarshal(rr.Body.Bytes(), &body); err != nil {
+			t.Fatalf("decode %s: %v", path, err)
+		}
+		if body.SuppressedTagRemovalsTotal != wantTotal || body.SuppressedTagRemovalActivitiesTotal != wantTotal {
+			t.Fatalf("POST %s aggregate suppressed = (%d, %d), want (%d, %d)",
+				path, body.SuppressedTagRemovalsTotal, body.SuppressedTagRemovalActivitiesTotal, wantTotal, wantTotal)
+		}
+		if len(body.Matches) != 1 || len(body.Matches[0].Rules) != 1 {
+			t.Fatalf("POST %s unexpected matches (limit=1): %s", path, rr.Body.String())
+		}
+		if got := body.Matches[0].Rules[0].Suppressed; got != wantSuppressed {
+			t.Fatalf("POST %s suppressed=%v, want %v", path, got, wantSuppressed)
+		}
+	}
+
+	// Paginated limit=1 still returns total=2 suppressed removals across all 2 activities.
+	assertPreview("/api/v1/automation-rules/apply?dry_run=true&compare=true&limit=1", "", true, 2)
+	assertPreview("/api/v1/automation-rules/apply?dry_run=true&compare=true&limit=1&override_tag_removals=true", "", false, 0)
+	assertPreview("/api/v1/automation-rules/"+ruleID+"/apply?dry_run=true&compare=true&limit=1", ruleID, true, 2)
+	assertPreview("/api/v1/automation-rules/"+ruleID+"/apply?dry_run=true&compare=true&limit=1&override_tag_removals=true", ruleID, false, 0)
+
+	waitJobDone := func(jobID string) {
+		t.Helper()
+		deadline := time.Now().Add(5 * time.Second)
+		for time.Now().Before(deadline) {
+			var status string
+			if err := pool.QueryRow(ctx, `SELECT status FROM background_jobs WHERE id = $1`, jobID).Scan(&status); err == nil {
+				if status == "completed" || status == "failed" {
+					if status != "completed" {
+						t.Fatalf("job %s finished with status %q", jobID, status)
+					}
+					return
+				}
+			}
+			time.Sleep(25 * time.Millisecond)
+		}
+		t.Fatalf("timed out waiting for job %s", jobID)
+	}
+
+	// Single-rule live apply with override_tag_removals=true restores tags and clears removals.
+	rr := httptest.NewRecorder()
+	h.ApplySingleRule(rr, ruleSafetyRequest(http.MethodPost, "/api/v1/automation-rules/"+ruleID+"/apply?override_tag_removals=true", owner, ruleID, ""))
+	if rr.Code != http.StatusAccepted {
+		t.Fatalf("ApplySingleRule live status=%d body=%s", rr.Code, rr.Body.String())
+	}
+	var jobResp struct {
+		JobID string `json:"job_id"`
+	}
+	if err := json.Unmarshal(rr.Body.Bytes(), &jobResp); err != nil || jobResp.JobID == "" {
+		t.Fatalf("decode job_id: %v (%s)", err, rr.Body.String())
+	}
+	waitJobDone(jobResp.JobID)
+
+	for _, actID := range actIDs {
+		var linked, removalExists bool
+		if err := pool.QueryRow(ctx, `
+			SELECT EXISTS(SELECT 1 FROM activity_tags WHERE activity_id = $1 AND tag_id = $2),
+			       EXISTS(SELECT 1 FROM activity_tag_removals WHERE activity_id = $1 AND tag_id = $2)`,
+			actID, customTag,
+		).Scan(&linked, &removalExists); err != nil {
+			t.Fatal(err)
+		}
+		if !linked || removalExists {
+			t.Fatalf("after ApplySingleRule override=true (%s): linked=%v removalExists=%v, want true/false", actID, linked, removalExists)
+		}
+	}
+
+	// Re-remove manually and test ApplyRules bulk endpoint with override_tag_removals=true.
+	if _, err := h.DB.UnassignActivitiesFromTag(ctx, customTag, owner, actIDs); err != nil {
+		t.Fatalf("UnassignActivitiesFromTag: %v", err)
+	}
+	rr = httptest.NewRecorder()
+	h.ApplyRules(rr, ruleSafetyRequest(http.MethodPost, "/api/v1/automation-rules/apply?override_tag_removals=true", owner, "", ""))
+	if rr.Code != http.StatusAccepted {
+		t.Fatalf("ApplyRules live status=%d body=%s", rr.Code, rr.Body.String())
+	}
+	jobResp.JobID = ""
+	if err := json.Unmarshal(rr.Body.Bytes(), &jobResp); err != nil || jobResp.JobID == "" {
+		t.Fatalf("decode ApplyRules job_id: %v (%s)", err, rr.Body.String())
+	}
+	waitJobDone(jobResp.JobID)
+
+	for _, actID := range actIDs {
+		var linked, removalExists bool
+		if err := pool.QueryRow(ctx, `
+			SELECT EXISTS(SELECT 1 FROM activity_tags WHERE activity_id = $1 AND tag_id = $2),
+			       EXISTS(SELECT 1 FROM activity_tag_removals WHERE activity_id = $1 AND tag_id = $2)`,
+			actID, customTag,
+		).Scan(&linked, &removalExists); err != nil {
+			t.Fatal(err)
+		}
+		if !linked || removalExists {
+			t.Fatalf("after ApplyRules override=true (%s): linked=%v removalExists=%v, want true/false", actID, linked, removalExists)
+		}
 	}
 }
