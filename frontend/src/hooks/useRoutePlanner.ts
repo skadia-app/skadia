@@ -7,8 +7,6 @@ import type {
   RouteSubSegment,
   PlannedRoute,
   RouteSuggestion,
-  CoordRange,
-  PassedSummit,
   RouteElevationPoint,
 } from '@/api/routes'
 import {
@@ -54,6 +52,14 @@ import {
   segmentTotals,
 } from './routePlanner/geometry'
 import { routeWithGeometryFallback, sampleViaPointsFromGeometry } from './routePlanner/legacyGeometry'
+import {
+  extractRouteStatsFromFeature,
+  mergeSegmentStatsForState,
+  routeStatsForLoadedRoute,
+  serializeRouteStats,
+  statsFromSuggestion,
+  type RouteStats,
+} from './routePlanner/stats'
 
 export { buildCombinedProfileFromSegments } from './routePlanner/geometry'
 export {
@@ -64,6 +70,7 @@ export {
   type RoutingFailure,
   type RoutingFailureStatus,
 } from './routePlanner/routingErrors'
+export { deserializeRouteStats, mergeSegmentStatsForState, type RouteStats } from './routePlanner/stats'
 
 // ─── Exported types ──────────────────────────────────────────────────────────
 
@@ -129,10 +136,10 @@ interface RoutePlannerState {
   // V6 retrofit: aggregated stats shape across all segments. null means no stats
   // are available (BRouter engine, or no segments).
   routeStats: RouteStats | null
-  // _statsCache: per-segment cache keyed by `${from_waypoint}:${to_waypoint}`.
+  // statsCache: per-segment cache keyed by `${from_waypoint}:${to_waypoint}`.
   // Not returned by the hook; internal only. It lives in the same state object
   // as segments[] so a state update stays atomic.
-  _statsCache: Record<string, RouteStats>
+  statsCache: Record<string, RouteStats>
   // Spec Rev 2.3 / §6.2: central profile state fed by four sources
   // (segment profiles, BRouter fallback, lazy fill, loaded route).
   effectiveProfile: RouteElevationPoint[] | null
@@ -173,7 +180,7 @@ const INITIAL_STATE: RoutePlannerState = {
   routingEngine: 'badrouter',
   brouterProfile: 'hiking-mountain',
   routeStats: null,
-  _statsCache: {},
+  statsCache: {},
   effectiveProfile: null,
   routeSchemaVersion: null,
   lazyFillInProgress: false,
@@ -195,14 +202,14 @@ const INITIAL_STATE: RoutePlannerState = {
 function withoutSegment(s: RoutePlannerState, fromId: string, toId: string): RoutePlannerState {
   const segments = s.segments.filter(seg => !(seg.from_waypoint === fromId && seg.to_waypoint === toId))
   if (segments.length === s.segments.length) return s
-  const _statsCache = { ...s._statsCache }
-  delete _statsCache[`${fromId}:${toId}`]
-  const allCached = segments.every(seg => _statsCache[`${seg.from_waypoint}:${seg.to_waypoint}`])
+  const statsCache = { ...s.statsCache }
+  delete statsCache[`${fromId}:${toId}`]
+  const allCached = segments.every(seg => statsCache[`${seg.from_waypoint}:${seg.to_waypoint}`])
   return {
     ...s,
     segments,
-    _statsCache,
-    routeStats: allCached ? mergeSegmentStatsForState(segments, _statsCache) : null,
+    statsCache,
+    routeStats: allCached ? mergeSegmentStatsForState(segments, statsCache) : null,
   }
 }
 
@@ -259,236 +266,6 @@ function clearStoredProfile(): void {
   } catch {
     // Ignore.
   }
-}
-
-// ─── RouteStats types + helpers ───────────────────────────────────────────────
-
-// Central stats shape. It is filled from /routing/route-internal (source 1),
-// loadSuggestion (source 2), and recalculateAll (source 3), then set to null on
-// segment reset (source 4: recalculateAll, clear, setRoutingEngine, loadWaypoints).
-// Keys match RouteSuggestion enrichment exactly (Spec §4.2.4 E).
-//
-// CoordRange shape: {from: number, to: number} (to exclusive), verified in
-// api/routes.ts:375-378. PassedSummit has no coord_index field; position is via
-// lat/lng, verified in api/routes.ts:380-388.
-export type RouteStats = {
-  forest_pct: number | null
-  protected_pct: number | null
-  forest_ranges: CoordRange[] | null
-  protected_ranges: CoordRange[] | null
-  sac_ranges: Record<string, CoordRange[]> | null
-  mtb_ranges: Record<string, CoordRange[]> | null
-  vf_ranges: Record<string, CoordRange[]> | null
-  vf_unknown_ranges: CoordRange[] | null
-  summits_passed: PassedSummit[] | null
-  // coordinates: reference coordinate array used to resolve all range indexes.
-  // In the multi-segment case, concatenate all segment coordinates and dedupe
-  // the first coordinate of each following segment (Spec §4.2.4 E).
-  coordinates: number[][]
-}
-
-function extractRouteStatsFromFeature(feature: GeoJSON.Feature | undefined): RouteStats | null {
-  const props = feature?.properties
-  if (!props) return null
-  const hasAnyKey =
-    'forest_pct' in props ||
-    'protected_pct' in props ||
-    'sac_ranges' in props ||
-    'mtb_ranges' in props ||
-    'vf_ranges' in props ||
-    'vf_unknown_ranges' in props ||
-    'summits_passed' in props ||
-    'forest_ranges' in props ||
-    'protected_ranges' in props
-  if (!hasAnyKey) return null
-  const coords = ((feature?.geometry as GeoJSON.LineString | undefined)?.coordinates ?? []) as number[][]
-  return {
-    forest_pct: (props.forest_pct as number) ?? null,
-    protected_pct: (props.protected_pct as number) ?? null,
-    forest_ranges: (props.forest_ranges as RouteStats['forest_ranges']) ?? null,
-    protected_ranges: (props.protected_ranges as RouteStats['protected_ranges']) ?? null,
-    sac_ranges: (props.sac_ranges as RouteStats['sac_ranges']) ?? null,
-    mtb_ranges: (props.mtb_ranges as RouteStats['mtb_ranges']) ?? null,
-    vf_ranges: (props.vf_ranges as RouteStats['vf_ranges']) ?? null,
-    vf_unknown_ranges: (props.vf_unknown_ranges as RouteStats['vf_unknown_ranges']) ?? null,
-    summits_passed: (props.summits_passed as RouteStats['summits_passed']) ?? null,
-    coordinates: coords,
-  }
-}
-
-/** Exported for unit tests only — do not use in production code outside this file. */
-export function mergeSegmentStatsForState(
-  segments: RouteSegment[],
-  cache: Record<string, RouteStats>,
-): RouteStats | null {
-  if (segments.length === 0) return null
-
-  // Early-out: no segment has a cache entry, so this is a full BRouter route.
-  const anyStats = segments.some(s => cache[`${s.from_waypoint}:${s.to_waypoint}`])
-  if (!anyStats) return null
-
-  // Distance-weighted percentage values (forest_pct, protected_pct).
-  let totalDist = 0
-  let forestWeighted = 0
-  let protectedWeighted = 0
-
-  // Range maps with coordinate-offset shifts per segment.
-  const sacMerged: Record<string, CoordRange[]> = {}
-  const mtbMerged: Record<string, CoordRange[]> = {}
-  const vfMerged: Record<string, CoordRange[]> = {}
-  const vfUnknownMerged: CoordRange[] = []
-  const forestRangesMerged: CoordRange[] = []
-  const protectedRangesMerged: CoordRange[] = []
-  const summitsMerged: PassedSummit[] = []
-  const coordinatesMerged: number[][] = []
-
-  /** Shift flat CoordRange[] by coordOffset and push into dst. */
-  const shiftFlatRanges = (src: CoordRange[] | null, dst: CoordRange[]) => {
-    if (!src) return
-    for (const r of src) {
-      dst.push({ from: r.from + coordOffset, to: r.to + coordOffset })
-    }
-  }
-
-  let coordOffset = 0
-  for (let i = 0; i < segments.length; i++) {
-    const seg = segments[i]
-    const stats = cache[`${seg.from_waypoint}:${seg.to_waypoint}`]
-    const segCoords = (seg.geometry?.coordinates ?? []) as number[][]
-    const segLen = segCoords.length
-
-    // Merge coordinates with dedupe: skip the first coordinate from segment 2 onward.
-    if (i === 0) {
-      for (const c of segCoords) coordinatesMerged.push(c)
-    } else {
-      for (let j = 1; j < segLen; j++) coordinatesMerged.push(segCoords[j])
-    }
-
-    // regression case fix: always add seg.distance_m to totalDist so that segments
-    // without stats (e.g. BRouter-fallover leg) count as 0 % rather than being
-    // excluded from the denominator. This keeps forest_pct / protected_pct
-    // proportional to the full route distance, not just the BadRouter portion.
-    totalDist += seg.distance_m
-    if (stats) {
-      if (stats.forest_pct != null) forestWeighted += stats.forest_pct * seg.distance_m
-      if (stats.protected_pct != null) protectedWeighted += stats.protected_pct * seg.distance_m
-
-      const shiftRangesInto = (src: Record<string, CoordRange[]> | null, dst: Record<string, CoordRange[]>) => {
-        if (!src) return
-        for (const [key, ranges] of Object.entries(src)) {
-          if (!dst[key]) dst[key] = []
-          for (const r of ranges) {
-            dst[key].push({ from: r.from + coordOffset, to: r.to + coordOffset })
-          }
-        }
-      }
-      shiftRangesInto(stats.sac_ranges, sacMerged)
-      shiftRangesInto(stats.mtb_ranges, mtbMerged)
-      shiftRangesInto(stats.vf_ranges, vfMerged)
-      if (stats.vf_unknown_ranges) {
-        for (const r of stats.vf_unknown_ranges) {
-          vfUnknownMerged.push({ from: r.from + coordOffset, to: r.to + coordOffset })
-        }
-      }
-      shiftFlatRanges(stats.forest_ranges, forestRangesMerged)
-      shiftFlatRanges(stats.protected_ranges, protectedRangesMerged)
-      if (stats.summits_passed) {
-        // Dedupe summits that can appear twice at segment boundaries.
-        // regression case fix: osm_id=0 (DB import bug) uses coordinate fallback key instead of osm_id,
-        // otherwise all osm_id=0 summits are incorrectly treated as duplicates. Real summits are keyed
-        // by OSM type + id: a node and a way can share the same id number.
-        const dedupKey = (sm: { osm_id: number; osm_type?: string; lat: number; lng: number }) =>
-          sm.osm_id > 0 ? `${sm.osm_type ?? ''}${sm.osm_id}` : `${sm.lat.toFixed(5)},${sm.lng.toFixed(5)}`
-        const seenKeys = new Set(summitsMerged.map(dedupKey))
-        for (const sm of stats.summits_passed) {
-          const key = dedupKey(sm)
-          if (!seenKeys.has(key)) {
-            seenKeys.add(key)
-            summitsMerged.push(sm)
-          }
-        }
-      }
-    }
-
-    // Advance the coordinate offset. For i==0, it grows by segLen.
-    // For i>0, it grows by segLen-1 because the first coordinate was skipped.
-    coordOffset += i === 0 ? segLen : Math.max(segLen - 1, 0)
-  }
-
-  return {
-    forest_pct: totalDist > 0 ? forestWeighted / totalDist : null,
-    protected_pct: totalDist > 0 ? protectedWeighted / totalDist : null,
-    forest_ranges: forestRangesMerged.length > 0 ? forestRangesMerged : null,
-    protected_ranges: protectedRangesMerged.length > 0 ? protectedRangesMerged : null,
-    sac_ranges: Object.keys(sacMerged).length > 0 ? sacMerged : null,
-    mtb_ranges: Object.keys(mtbMerged).length > 0 ? mtbMerged : null,
-    vf_ranges: Object.keys(vfMerged).length > 0 ? vfMerged : null,
-    vf_unknown_ranges: vfUnknownMerged.length > 0 ? vfUnknownMerged : null,
-    summits_passed: summitsMerged.length > 0 ? summitsMerged : null,
-    coordinates: coordinatesMerged,
-  }
-}
-
-// ─── RouteStats persistence helpers ───────────────────────────────────────────
-
-/**
- * Serialize RouteStats into a JSON-safe object for the enrichment JSONB payload.
- * The `coordinates` field is NOT persisted (it is a runtime index into the
- * combined segment geometry and is rebuilt on load).
- */
-function serializeRouteStats(stats: RouteStats): Record<string, unknown> {
-  return {
-    forest_pct: stats.forest_pct,
-    protected_pct: stats.protected_pct,
-    forest_ranges: stats.forest_ranges,
-    protected_ranges: stats.protected_ranges,
-    sac_ranges: stats.sac_ranges,
-    mtb_ranges: stats.mtb_ranges,
-    vf_ranges: stats.vf_ranges,
-    vf_unknown_ranges: stats.vf_unknown_ranges,
-    summits_passed: stats.summits_passed,
-  }
-}
-
-/**
- * Deserialize a stored enrichment JSONB payload back into RouteStats.
- * Returns null if the payload is absent or has an unrecognised version.
- * `coordinates` is set to [] — it is rebuilt from segment geometries at runtime.
- *
- * Used in T5.4 (loadRoute hydration).
- */
-export function deserializeRouteStats(enrichment: Record<string, unknown> | null | undefined): RouteStats | null {
-  if (!enrichment || enrichment.enrichment_version !== 1) return null
-  return {
-    forest_pct: enrichment.forest_pct as number | null,
-    protected_pct: enrichment.protected_pct as number | null,
-    forest_ranges: enrichment.forest_ranges as RouteStats['forest_ranges'],
-    protected_ranges: enrichment.protected_ranges as RouteStats['protected_ranges'],
-    sac_ranges: enrichment.sac_ranges as RouteStats['sac_ranges'],
-    mtb_ranges: enrichment.mtb_ranges as RouteStats['mtb_ranges'],
-    vf_ranges: enrichment.vf_ranges as RouteStats['vf_ranges'],
-    vf_unknown_ranges: enrichment.vf_unknown_ranges as RouteStats['vf_unknown_ranges'],
-    summits_passed: enrichment.summits_passed as RouteStats['summits_passed'],
-    coordinates: [],
-  }
-}
-
-/** Distance and climb of a route, summed over its segments. */
-function routeStatsForLoadedRoute(route: PlannedRoute): RouteStats | null {
-  const baseStats = deserializeRouteStats(route.enrichment ?? null)
-  if (!baseStats) return null
-
-  const sortedSegs = segmentsInWaypointOrder(route.segments, route.waypoints)
-  const coords: number[][] = []
-  for (let i = 0; i < sortedSegs.length; i++) {
-    const segCoords = (sortedSegs[i].geometry?.coordinates ?? []) as number[][]
-    if (i === 0) {
-      for (const c of segCoords) coords.push(c)
-    } else {
-      for (let j = 1; j < segCoords.length; j++) coords.push(segCoords[j])
-    }
-  }
-  return { ...baseStats, coordinates: coords }
 }
 
 const OFFROAD_DENSIFY_STEP_M = 25
@@ -766,13 +543,6 @@ export function useRoutePlanner() {
         const feature = result.features[0]
         const segment = buildSegmentFromFeature(from, to, feature)
 
-        // V6 retrofit source 1: extract stats from the response. extractRouteStatsFromFeature
-        // has a hasAnyKey guard and returns null when the response contains no enrichment
-        // keys (current BRouter proxy, Spec §3 Non-Goal + §4.1.5b). No engine gate here;
-        // the function is self-guarding. Note: the hasAnyKey check looks for hard-coded
-        // snake_case keys (forest_pct, sac_ranges, etc.). If BRouter should ever emit stats,
-        // extractRouteStatsFromFeature must be adapted to the concrete key schema; the
-        // "robust against future backend changes" claim only holds while key names stay consistent.
         const statsForSegment = extractRouteStatsFromFeature(feature)
         const segmentKey = `${from.id}:${to.id}`
 
@@ -784,8 +554,8 @@ export function useRoutePlanner() {
 
           const newSegments = segmentsInWaypointOrder(rawSegments, s.waypoints)
 
-          // Update _statsCache atomically with segments.
-          const newCache = { ...s._statsCache }
+          // Update statsCache atomically with segments.
+          const newCache = { ...s.statsCache }
           if (statsForSegment) {
             newCache[segmentKey] = statsForSegment
           } else {
@@ -795,7 +565,7 @@ export function useRoutePlanner() {
           // Bug A fix (2026-04-25): preserve stats for loaded routes.
           // RouteSegment (api/routes.ts:19-34) does NOT persist per-segment stats;
           // the aggregated routeStats comes from route.enrichment JSONB.
-          // If the user moves/adds a waypoint after loadRoute, _statsCache contains
+          // If the user moves/adds a waypoint after loadRoute, statsCache contains
           // only the newly calculated entry and the other segments are absent from
           // the cache. mergeSegmentStatsForState would then return only the new
           // segment's stats, making other segments' summit/forest/SAC stats disappear
@@ -813,7 +583,7 @@ export function useRoutePlanner() {
           return {
             ...s,
             segments: newSegments,
-            _statsCache: newCache,
+            statsCache: newCache,
             routeStats: nextRouteStats,
             isCalculating: false,
             calculationError: errorWithoutSegments(s.calculationError, isSegment(from.id, to.id)),
@@ -930,7 +700,7 @@ export function useRoutePlanner() {
         waypoints: newWaypoints,
         segments: newSegments,
         routeStats: null,
-        _statsCache: {},
+        statsCache: {},
         // A failure of a segment that no longer exists is no longer shown.
         calculationError: errorWithoutSegments(s.calculationError, involvesWaypoint(wpId)),
       }
@@ -971,7 +741,7 @@ export function useRoutePlanner() {
         waypoints: retyped,
         segments: [],
         routeStats: null,
-        _statsCache: {},
+        statsCache: {},
         calculationError: s.calculationError?.kind === 'routing' ? null : s.calculationError,
       }
     })
@@ -988,14 +758,14 @@ export function useRoutePlanner() {
       const newSegments = s.segments.filter(seg => !(seg.from_waypoint === afterId && seg.to_waypoint === nextWp.id))
       // V6 retrofit source 4: evict stats cache. The affected segment is gone;
       // two new segments will be calculated and will repopulate via source 1.
-      const newCache = { ...s._statsCache }
+      const newCache = { ...s.statsCache }
       delete newCache[`${afterId}:${nextWp.id}`]
       return {
         ...s,
         waypoints: newWaypoints,
         segments: newSegments,
         routeStats: null,
-        _statsCache: newCache,
+        statsCache: newCache,
         calculationError: errorWithoutSegments(s.calculationError, isSegment(afterId, nextWp.id)),
       }
     })
@@ -1027,7 +797,7 @@ export function useRoutePlanner() {
         isCalculating: true,
         calculationError: null,
         routeStats: null,
-        _statsCache: {},
+        statsCache: {},
         dirtyEngines: { ...s.dirtyEngines, [s.routingEngine]: true },
       }
     })
@@ -1212,7 +982,7 @@ export function useRoutePlanner() {
           isCalculating: true,
           calculationError: null,
           routeStats: null,
-          _statsCache: {},
+          statsCache: {},
           dirtyEngines: { ...s.dirtyEngines, [s.routingEngine]: true },
         }
       })
@@ -1257,12 +1027,6 @@ export function useRoutePlanner() {
       const defaultsProfile = profileDefaultsNameForRoute(route)
       const cached = getProfileDefaults(defaultsProfile)
 
-      // Critic #3 (BLOCKER): deserializeRouteStats sets coordinates: [].
-      // MapPage memo-guard (routeStats.coordinates.length >= 2) gates the
-      // SAC/MTB/VF range overlays + scale-color base — without rebuilding
-      // coordinates from segment geometry here, those overlays never render
-      // for loaded routes. Mirrors the merge logic in mergeSegmentStatsForState
-      // (junction-dedup: skip first coord of each segment after the first).
       const routeStats = routeStatsForLoadedRoute(route)
 
       // Bug B (2026-04-25): mark the deserialized profile as "segments"-grade
@@ -1301,7 +1065,7 @@ export function useRoutePlanner() {
         effectiveProfile: route.elevation_profile ?? null,
         routeSchemaVersion: route.route_schema_version ?? 0,
         routeStats,
-        _statsCache: {},
+        statsCache: {},
         lazyFillInProgress: false,
         lazyFillPendingSave: false,
         // Bug B (2026-04-24): treat the loaded geometry as already rendered by
@@ -1511,7 +1275,7 @@ export function useRoutePlanner() {
         effectiveProfile: route.elevation_profile ?? null,
         routeSchemaVersion: null,
         routeStats,
-        _statsCache: {},
+        statsCache: {},
         lazyFillInProgress: false,
         lazyFillPendingSave: false,
         routingEngine: (route.routing_engine ?? s.routingEngine) as typeof s.routingEngine,
@@ -1563,7 +1327,7 @@ export function useRoutePlanner() {
       editingRouteId: null,
       editingRouteVersion: null,
       routeStats: null,
-      _statsCache: {},
+      statsCache: {},
       routeSchemaVersion: null,
     }))
   }, [])
@@ -1620,28 +1384,15 @@ export function useRoutePlanner() {
       elevation_profile: segElevationProfile,
     }
 
-    // V6 retrofit source 2: take stats directly from the suggestion and cache them synthetically.
-    const suggestionCoords = (s.geojson?.features?.[0]?.geometry?.coordinates ?? []) as number[][]
-    const statsFromSuggestion: RouteStats = {
-      forest_pct: s.forest_pct ?? null,
-      protected_pct: s.protected_pct ?? null,
-      forest_ranges: s.forest_ranges ?? null,
-      protected_ranges: s.protected_ranges ?? null,
-      sac_ranges: s.sac_ranges ?? null,
-      mtb_ranges: s.mtb_ranges ?? null,
-      vf_ranges: s.vf_ranges ?? null,
-      vf_unknown_ranges: s.vf_unknown_ranges ?? null,
-      summits_passed: s.summits_passed ?? null,
-      coordinates: suggestionCoords,
-    }
+    const stats = statsFromSuggestion(s, coords)
     const synthKey = `${startWp.id}:${endWp.id}`
 
     updateState(st => ({
       ...st,
       waypoints: [startWp, endWp],
       segments: [segment],
-      _statsCache: { [synthKey]: statsFromSuggestion },
-      routeStats: statsFromSuggestion, // no shift needed: single segment, coordOffset=0
+      statsCache: { [synthKey]: stats },
+      routeStats: stats,
       editingRouteId: null,
       editingRouteVersion: null,
       routeSchemaVersion: null,
@@ -1731,7 +1482,7 @@ export function useRoutePlanner() {
         isCalculating: true,
         calculationError: null,
         routeStats: null,
-        _statsCache: {},
+        statsCache: {},
       }))
 
       if (!recomputeArgs) {
@@ -1777,7 +1528,7 @@ export function useRoutePlanner() {
           isCalculating: true,
           calculationError: null,
           routeStats: null,
-          _statsCache: {},
+          statsCache: {},
           dirtyEngines: { ...s.dirtyEngines, brouter: true },
         }))
       } else {
