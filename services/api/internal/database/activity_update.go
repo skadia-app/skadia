@@ -52,10 +52,71 @@ func (db *DB) UpdateActivityWithSnapshot(ctx context.Context, id, userID string,
 
 func (db *DB) updateLockedActivity(ctx context.Context, tx pgx.Tx, before *model.Activity, update *model.ActivityUpdate, parsedSportType, parsedSubType *string) (*model.Activity, error) {
 	id, userID := before.ID, before.UserID
-	b := newSetBuilder(3)
 	clearSportConflict := update.SportType != nil || update.SubType != nil ||
 		update.IsIndoor != nil || update.IsElectric != nil || update.IsVirtual != nil
+	b, err := activityEditColumns(before, update, parsedSportType, parsedSubType)
+	if err != nil {
+		return nil, err
+	}
+	if clearSportConflict {
+		b.Set("sport_conflict_pending", false)
+	}
 
+	var recheckUsers []string
+	if b.HasSets() || update.Tags != nil {
+		recheckUsers, err = updateActivityColumnsWithTags(ctx, tx, id, userID, b, update.Tags, before.Tags)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, fmt.Errorf("update activity: commit: %w", err)
+	}
+	db.StartQueuedRecompute(ctx, recheckUsers...)
+	if clearSportConflict {
+		if err := db.ResolveImportQueueByActivity(ctx, userID, id); err != nil {
+			slog.Warn("update activity: failed to resolve sport conflict queue", "activity_id", id, "user_id", userID, "error", err)
+		}
+	}
+
+	if err := db.applyPrimaryGearEdit(ctx, id, userID, update.GearID); err != nil {
+		return nil, err
+	}
+	if update.ExcludeLiftSubtraction != nil {
+		if _, err := db.RefreshGearUsageForActivityMetricChange(ctx, id, userID); err != nil {
+			return nil, fmt.Errorf("update activity: refresh gear usage: %w", err)
+		}
+	}
+
+	return db.GetActivity(ctx, id)
+}
+
+// setActivitySport applies a partial sport edit to the current tuple. Both
+// edit paths compare with the parsed tuple, but only the full edit accepts
+// explicit modifier overrides in addition to those implied by the sport.
+func setActivitySport(b *setBuilder, update *model.ActivityUpdate, currentSport string, currentSub, parsedSport, parsedSub *string) (sport.ModifierPatch, error) {
+	rawSport := derefOr(update.SportType, currentSport)
+	rawSub := derefOr(update.SubType, derefOr(currentSub, ""))
+	tuple, patch, err := sport.NormalizeSelectableSportTuple(rawSport, rawSub)
+	if err != nil {
+		return sport.ModifierPatch{}, err
+	}
+	b.Set("sport_type", tuple.SportType)
+	if tuple.SubType == "" {
+		b.SetExpr("sub_type = NULL")
+	} else {
+		b.Set("sub_type", tuple.SubType)
+	}
+	manual := tuple.SportType != derefOr(parsedSport, "") || tuple.SubType != derefOr(parsedSub, "")
+	b.SetExpr(fmt.Sprintf("sport_type_is_manual = %t", manual))
+	if patch.IsIndoor == nil && sport.IsIndoor(tuple.SportType, tuple.SubType) {
+		patch.IsIndoor = new(true)
+	}
+	return patch, nil
+}
+
+func activityEditColumns(before *model.Activity, update *model.ActivityUpdate, parsedSport, parsedSub *string) (*setBuilder, error) {
+	b := newSetBuilder(3)
 	if update.ClearTitle != nil && *update.ClearTitle {
 		b.SetExpr("title = NULL")
 		b.SetExpr("title_is_manual = false")
@@ -69,39 +130,16 @@ func (db *DB) updateLockedActivity(ctx context.Context, tx pgx.Tx, before *model
 		b.Set("description", *update.Description)
 	}
 	if update.SportType != nil || update.SubType != nil {
-		rawSportType := before.SportType
-		if update.SportType != nil {
-			rawSportType = *update.SportType
-		}
-		rawSubType := derefOr(before.SubType, "")
-		if update.SubType != nil {
-			rawSubType = *update.SubType
-		}
-		tuple, patch, err := sport.NormalizeSelectableSportTuple(rawSportType, rawSubType)
+		patch, err := setActivitySport(b, update, before.SportType, before.SubType, parsedSport, parsedSub)
 		if err != nil {
 			return nil, err
-		}
-		b.Set("sport_type", tuple.SportType)
-		if tuple.SubType == "" {
-			b.SetExpr("sub_type = NULL")
-		} else {
-			b.Set("sub_type", tuple.SubType)
 		}
 		if patch.IsElectric != nil {
 			update.IsElectric = patch.IsElectric
 		}
 		if patch.IsIndoor != nil {
 			update.IsIndoor = patch.IsIndoor
-		} else if sport.IsIndoor(tuple.SportType, tuple.SubType) {
-			v := true
-			update.IsIndoor = &v
 		}
-
-		// Determine if the effective values differ from parsed values.
-		parsedST := derefOr(parsedSportType, "")
-		parsedSub := derefOr(parsedSubType, "")
-		isManual := tuple.SportType != parsedST || tuple.SubType != parsedSub
-		b.SetExpr(fmt.Sprintf("sport_type_is_manual = %t", isManual))
 	}
 	if update.IsIndoor != nil {
 		b.Set("is_indoor", *update.IsIndoor)
@@ -109,13 +147,18 @@ func (db *DB) updateLockedActivity(ctx context.Context, tx pgx.Tx, before *model
 	if update.IsElectric != nil {
 		b.Set("is_electric", *update.IsElectric)
 	}
+	virtual := before.IsVirtual
 	if update.IsVirtual != nil {
-		b.Set("is_virtual", *update.IsVirtual)
-		if *update.IsVirtual {
-			b.Set("exclude_from_heatmap", true)
-		} else if update.ExcludeFromHeatmap == nil {
-			b.Set("exclude_from_heatmap", false)
+		virtual = *update.IsVirtual
+		b.Set("is_virtual", virtual)
+	}
+	if update.ExcludeFromHeatmap != nil {
+		if virtual && !*update.ExcludeFromHeatmap {
+			return nil, ErrVirtualHeatmapRequired
 		}
+		b.Set("exclude_from_heatmap", *update.ExcludeFromHeatmap)
+	} else if update.IsVirtual != nil {
+		b.Set("exclude_from_heatmap", virtual)
 	}
 	if update.Visibility != nil {
 		b.Set("visibility", *update.Visibility)
@@ -125,26 +168,6 @@ func (db *DB) updateLockedActivity(ctx context.Context, tx pgx.Tx, before *model
 	}
 	if update.DataVisibility != nil {
 		b.Set("data_visibility", update.DataVisibility)
-	}
-	// gear_id is no longer a column on activities; it is derived from
-	// activity_gear_assignments (primary role). We capture the desired state
-	// here and apply it after the activities UPDATE finishes.
-	var (
-		clearPrimaryGear bool
-		setPrimaryGearID string
-	)
-	if update.GearID != nil {
-		if string(update.GearID) == "null" {
-			clearPrimaryGear = true
-		} else {
-			var gearID string
-			if err := json.Unmarshal(update.GearID, &gearID); err == nil && gearID != "" {
-				setPrimaryGearID = gearID
-			} else if err == nil {
-				// Empty string explicitly sent → treat as clear.
-				clearPrimaryGear = true
-			}
-		}
 	}
 	if update.LocationLat != nil {
 		b.Set("location_lat", *update.LocationLat)
@@ -165,60 +188,27 @@ func (db *DB) updateLockedActivity(ctx context.Context, tx pgx.Tx, before *model
 	} else if update.WorkoutRpe != nil {
 		b.Set("workout_rpe", *update.WorkoutRpe)
 	}
-	if update.ExcludeFromHeatmap != nil {
-		skipExplicitHeatmap := false
-		if update.IsVirtual != nil && *update.IsVirtual {
-			if !*update.ExcludeFromHeatmap {
-				return nil, ErrVirtualHeatmapRequired
-			}
-			skipExplicitHeatmap = true
-		}
-		if !skipExplicitHeatmap && !*update.ExcludeFromHeatmap {
-			effectiveVirtual := before.IsVirtual
-			if update.IsVirtual != nil {
-				effectiveVirtual = *update.IsVirtual
-			}
-			if effectiveVirtual {
-				return nil, ErrVirtualHeatmapRequired
-			}
-		}
-		if !skipExplicitHeatmap {
-			b.Set("exclude_from_heatmap", *update.ExcludeFromHeatmap)
-		}
-	}
 	if update.ExcludeFromStats != nil {
 		b.Set("exclude_from_stats", *update.ExcludeFromStats)
 	}
-	if clearSportConflict {
-		b.Set("sport_conflict_pending", false)
-	}
+	return b, nil
+}
 
-	var recheckUsers []string
-	if b.HasSets() || update.Tags != nil {
-		var err error
-		recheckUsers, err = updateActivityColumnsWithTags(ctx, tx, id, userID, b, update.Tags, before.Tags)
-		if err != nil {
-			return nil, err
-		}
+// The primary gear assignment is updated after the activity transaction.
+// An omitted or malformed value leaves it unchanged. JSON null and an
+// empty string both decode to an empty ID and clear the assignment.
+func (db *DB) applyPrimaryGearEdit(ctx context.Context, id, userID string, raw json.RawMessage) error {
+	var gearID string
+	if raw == nil || json.Unmarshal(raw, &gearID) != nil {
+		return nil
 	}
-	if err := tx.Commit(ctx); err != nil {
-		return nil, fmt.Errorf("update activity: commit: %w", err)
-	}
-	db.StartQueuedRecompute(ctx, recheckUsers...)
-	if clearSportConflict {
-		if err := db.ResolveImportQueueByActivity(ctx, userID, id); err != nil {
-			slog.Warn("update activity: failed to resolve sport conflict queue", "activity_id", id, "user_id", userID, "error", err)
-		}
-	}
-
 	// RETURNING captures the displaced item in the statement that changes it.
-	if clearPrimaryGear || setPrimaryGearID != "" {
-		var impacted []string
-		if clearPrimaryGear {
-			var oldID string
-			// The deletion trigger handles existing assignments. An explicit
-			// clear also confirms absence when a restore left no row to delete.
-			err := db.Pool.QueryRow(ctx, `
+	var impacted []string
+	if gearID == "" {
+		var oldID string
+		// The deletion trigger handles existing assignments. An explicit
+		// clear also confirms absence when a restore left no row to delete.
+		err := db.Pool.QueryRow(ctx, `
 				WITH removed AS (
 				    DELETE FROM activity_gear_assignments
 				    WHERE activity_id=$1 AND user_id=$2 AND role_key='primary'
@@ -230,33 +220,26 @@ func (db *DB) updateLockedActivity(ctx context.Context, tx pgx.Tx, before *model
 				)
 				SELECT COALESCE((SELECT gear_id::text FROM removed),'')
 				FROM activities WHERE id=$1 AND user_id=$2`, id, userID).Scan(&oldID)
-			if errors.Is(err, pgx.ErrNoRows) {
-				return nil, ErrNotFound
-			}
-			if err != nil {
-				return nil, fmt.Errorf("update activity: clear gear: %w", err)
-			}
-			if oldID != "" {
-				impacted = []string{oldID}
-			}
-		} else {
-			var err error
-			impacted, err = SetUserPrimaryGearTx(ctx, db.Pool, userID, setPrimaryGearID, []string{id})
-			if err != nil {
-				return nil, fmt.Errorf("update activity: assign gear: %w", err)
-			}
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrNotFound
 		}
-		if err := db.RefreshDirectGearUsage(ctx, userID, impacted); err != nil {
-			return nil, fmt.Errorf("update activity: refresh assigned gear: %w", err)
+		if err != nil {
+			return fmt.Errorf("update activity: clear gear: %w", err)
+		}
+		if oldID != "" {
+			impacted = []string{oldID}
+		}
+	} else {
+		var err error
+		impacted, err = SetUserPrimaryGearTx(ctx, db.Pool, userID, gearID, []string{id})
+		if err != nil {
+			return fmt.Errorf("update activity: assign gear: %w", err)
 		}
 	}
-	if update.ExcludeLiftSubtraction != nil {
-		if _, err := db.RefreshGearUsageForActivityMetricChange(ctx, id, userID); err != nil {
-			return nil, fmt.Errorf("update activity: refresh gear usage: %w", err)
-		}
+	if err := db.RefreshDirectGearUsage(ctx, userID, impacted); err != nil {
+		return fmt.Errorf("update activity: refresh assigned gear: %w", err)
 	}
-
-	return db.GetActivity(ctx, id)
+	return nil
 }
 
 // updateActivityColumnsWithTags writes the columns of b and, when newTags is
@@ -484,35 +467,16 @@ func (db *DB) UpdateActivityMetadataTx(ctx context.Context, tx pgx.Tx, id, userI
 			id, userID,
 		).Scan(&currentSportType, &currentSubType, &parsedSportType, &parsedSubType)
 
-		rawSportType := currentSportType
-		if update.SportType != nil {
-			rawSportType = *update.SportType
-		}
-		rawSubType := derefOr(currentSubType, "")
-		if update.SubType != nil {
-			rawSubType = *update.SubType
-		}
-		tuple, patch, err := sport.NormalizeSelectableSportTuple(rawSportType, rawSubType)
+		patch, err := setActivitySport(b, update, currentSportType, currentSubType, parsedSportType, parsedSubType)
 		if err != nil {
 			return nil, err
-		}
-		b.Set("sport_type", tuple.SportType)
-		if tuple.SubType == "" {
-			b.SetExpr("sub_type = NULL")
-		} else {
-			b.Set("sub_type", tuple.SubType)
 		}
 		if patch.IsElectric != nil {
 			b.Set("is_electric", *patch.IsElectric)
 		}
 		if patch.IsIndoor != nil {
 			b.Set("is_indoor", *patch.IsIndoor)
-		} else if sport.IsIndoor(tuple.SportType, tuple.SubType) {
-			b.Set("is_indoor", true)
 		}
-		parsedST := derefOr(parsedSportType, "")
-		parsedSub := derefOr(parsedSubType, "")
-		b.SetExpr(fmt.Sprintf("sport_type_is_manual = %t", tuple.SportType != parsedST || tuple.SubType != parsedSub))
 	}
 	if clearSportConflict {
 		b.Set("sport_conflict_pending", false)
