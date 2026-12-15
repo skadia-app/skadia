@@ -11,6 +11,7 @@ package handler
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -20,6 +21,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/skadia-app/skadia/services/api/internal/activitysync"
 	"github.com/skadia-app/skadia/services/api/internal/automation"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
@@ -128,6 +130,32 @@ func TestConfirmLiftCandidate_TriggersLiftSystemRule(t *testing.T) {
 
 	if !hasLiftTag(t, db, activityID) {
 		t.Errorf("after Confirm, Lift tag should be attached to activity %s — handler did not re-fire rules", activityID)
+	}
+}
+
+func TestConfirmLiftCandidateRetriesFailedReconciliation(t *testing.T) {
+	h, db, userID, activityID, candID := liftRuleTriggerTestSetup(t)
+	calls := 0
+	h.ActivitySync = &activitysync.Reconciler{
+		DB: db,
+		RefreshFilePath: func(_ context.Context, uid, aid string) error {
+			if uid != userID || aid != activityID {
+				t.Fatal("wrong activity selected for path refresh")
+			}
+			calls++
+			if calls == 1 {
+				return errors.New("storage unavailable")
+			}
+			return nil
+		},
+	}
+	rec := callConfirmHandler(t, h, userID, activityID, candID)
+	if rec.Code != http.StatusInternalServerError || calls != 1 || !hasLiftTag(t, db, activityID) {
+		t.Fatalf("first confirmation: status=%d refreshes=%d, want 500 after committed rule change", rec.Code, calls)
+	}
+	rec = callConfirmHandler(t, h, userID, activityID, candID)
+	if rec.Code != http.StatusNoContent || calls != 2 || !hasLiftTag(t, db, activityID) {
+		t.Fatalf("retry: status=%d refreshes=%d, want 204 after repairing path", rec.Code, calls)
 	}
 }
 

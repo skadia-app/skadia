@@ -126,7 +126,7 @@ func TestEffectiveConsumersAgree(t *testing.T) {
 	}
 
 	// Best efforts.
-	if err := e.h.recomputeBestEffortsAndRunningForm(e.ctx, id, "running", true, false); err != nil {
+	if err := e.h.recomputeBestEffortsAndRunningForm(e.ctx, e.userID, id, "running", true, false); err != nil {
 		t.Fatalf("recompute best efforts: %v", err)
 	}
 	group := bestefforts.DetermineSportGroup("running", "", false, false, false)

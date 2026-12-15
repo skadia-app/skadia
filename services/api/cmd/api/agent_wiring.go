@@ -45,6 +45,7 @@ func wireAgent(h *handler.Handler, cfg *config.Config) {
 	toolDeps := &agenttools.Deps{
 		DB:                 db,
 		Readonly:           db.ReadonlyPool,
+		ActivitySync:       h.ActivitySync,
 		MLBaseURL:          cfg.MLServiceURL,
 		BRouterURL:         cfg.BRouterURL,
 		BRouterSegmentsDir: cfg.BRouterSegmentsDir,

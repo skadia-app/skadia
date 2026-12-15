@@ -151,7 +151,6 @@ var streamConsumers = map[string]streamConsumer{
 	"internal/handler/fusion_merge.go:postCommitFusionCleanup:GetEffectiveStreamPoints":               {consumerEffective, "best efforts after fusion"},
 	"internal/handler/fusion_merge.go:recomputeFusionAggregates:sql":                                  {consumerRaw, "fusion aggregates are file values of the fused recording"},
 	"internal/handler/lap_detection.go:DetectAndStoreLaps:GetEffectiveGPSStream":                      {consumerEffective, "laps are detected on the effective GPS speed"},
-	"internal/handler/recompute.go:recomputeBestEffortsAndRunningForm:GetEffectiveStreamPoints":       {consumerEffective, "best efforts are derived results; running form reads no governed column"},
 	"internal/handler/recompute.go:reprocessActivity:GetEnrichmentStream":                             {consumerNA, "surface analysis reads geometry only"},
 	"internal/handler/recompute.go:reprocessActivity:GetStreamPoints":                                 {consumerRaw, "speed smoothing rewrites the stored speed"},
 	"internal/handler/route_from_activity.go:RouteDraftFromActivity:GetActivityGPSStream":             {consumerRaw, "route geometry from the recording"},

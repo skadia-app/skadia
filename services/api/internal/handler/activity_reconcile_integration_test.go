@@ -10,12 +10,15 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 	"github.com/skadia-app/skadia/services/api/internal/activitysync"
+	"github.com/skadia-app/skadia/services/api/internal/automation"
 	"github.com/skadia-app/skadia/services/api/internal/bestefforts"
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/settings"
 	"github.com/skadia-app/skadia/services/api/internal/shadowfs"
 	"github.com/skadia-app/skadia/services/api/internal/sidecar"
@@ -130,6 +133,463 @@ func TestUpdateActivityEmptyPUTRefreshesSidecarAndFilePath(t *testing.T) {
 	}
 }
 
+func TestApplyRulesToActivityReconcilesPartialFailure(t *testing.T) {
+	pool := fusionTestPool(t)
+	db := &database.DB{Pool: pool}
+	ctx := context.Background()
+
+	basePath := t.TempDir()
+	userID := insertTestUser(t, pool)
+	actID := uuid.NewString()
+	fileID := uuid.NewString()
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), `DELETE FROM activities WHERE id = $1`, actID)
+		_, _ = pool.Exec(context.Background(), `DELETE FROM user_files WHERE id = $1`, fileID)
+	})
+
+	relPath := filepath.Join(userID, shadowfs.DirForType("activity"), "2024", "partial.fit")
+	fullPath := filepath.Join(basePath, relPath)
+	if err := os.MkdirAll(filepath.Dir(fullPath), 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	if err := os.WriteFile(fullPath, []byte("fit-bytes"), 0o644); err != nil {
+		t.Fatalf("write fit: %v", err)
+	}
+
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO activities (
+			id, user_id, title, sport_type, has_gps, is_virtual, exclude_from_heatmap,
+			started_at, distance_m, elapsed_time_s, original_file_format, source, file_hash
+		)
+		VALUES ($1, $2, 'Partial Run', 'running', true, false, false,
+		        '2024-06-02 09:00:00+00', 10000, 3000, 'fit', 'upload', $3)
+	`, actID, userID, uuid.NewString()); err != nil {
+		t.Fatalf("insert activity: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO user_files (
+			id, user_id, file_type, file_name, content_type, storage_backend,
+			storage_path, size_bytes, file_hash, parent_type, parent_id, has_sidecar, status
+		)
+		VALUES ($1, $2, 'activity', 'partial.fit', 'application/octet-stream', 'local',
+		        $3, 9, $4, 'activity', $5, false, 'active')
+	`, fileID, userID, relPath, uuid.NewString(), actID); err != nil {
+		t.Fatalf("insert user_files: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE activities SET file_id = $1 WHERE id = $2`, fileID, actID); err != nil {
+		t.Fatalf("link file_id: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO heatmap_points (user_id, activity_id, sport_type, activity_date, geom)
+		VALUES ($1, $2, 'running', CURRENT_DATE, ST_SetSRID(ST_MakePoint(11.0, 47.0), 4326))
+	`, userID, actID); err != nil {
+		t.Fatalf("insert heatmap_points: %v", err)
+	}
+
+	localFS := shadowfs.NewUnifiedShadowFS(
+		pool, shadowfs.NewLocalBackend(basePath), nil, "local",
+		basePath, shadowfs.NewSchemaRenderer(), nil, 0, 0, "", "", "",
+	)
+	h := &Handler{
+		DB:          db,
+		ShadowFS:    localFS,
+		BestEfforts: &bestefforts.Service{Store: db},
+	}
+
+	trigFn := "test_fail_partial_rule_" + actID[:8]
+	if _, err := pool.Exec(ctx, `
+		CREATE FUNCTION `+trigFn+`() RETURNS trigger LANGUAGE plpgsql AS $$
+		BEGIN
+			IF NEW.id = '`+actID+`'::uuid AND NEW.visibility = 'public' THEN
+				RAISE EXCEPTION 'simulated second action failure';
+			END IF;
+			RETURN NEW;
+		END;
+		$$;
+		CREATE TRIGGER `+trigFn+` BEFORE UPDATE ON activities
+		FOR EACH ROW EXECUTE FUNCTION `+trigFn+`();
+	`); err != nil {
+		t.Fatalf("create failure trigger: %v", err)
+	}
+	defer func() {
+		_, _ = pool.Exec(context.Background(), `DROP TRIGGER IF EXISTS `+trigFn+` ON activities; DROP FUNCTION IF EXISTS `+trigFn+`();`)
+	}()
+
+	rule := model.AutomationRule{
+		ID:               uuid.NewString(),
+		UserID:           userID,
+		Name:             "Virtual then failing visibility",
+		IsActive:         true,
+		TriggerEvent:     "on_manual_apply",
+		ApplyRetroactive: true,
+		ConditionsLogic:  "and",
+		Conditions:       json.RawMessage(`[{"field":"sport_type","op":"eq","value":"running"}]`),
+		Actions: json.RawMessage(`[
+			{"action":"set_virtual","params":{"virtual":true}},
+			{"action":"set_visibility","params":{"visibility":"public"}}
+		]`),
+	}
+
+	err := h.ApplyRulesToActivityBatch(ctx, actID, userID, []model.AutomationRule{rule}, automation.Manual)
+	if err == nil {
+		t.Fatalf("expected error from failing second action, got nil")
+	}
+
+	// Committed is_virtual=true must still have been reconciled despite action 2 error.
+	var hmCount int
+	if err := pool.QueryRow(ctx, `SELECT COUNT(*) FROM heatmap_points WHERE activity_id = $1`, actID).Scan(&hmCount); err != nil {
+		t.Fatalf("count heatmap_points: %v", err)
+	}
+	if hmCount != 0 {
+		t.Fatalf("heatmap_points = %d after partial rule failure, want 0 (committed mutation must reconcile)", hmCount)
+	}
+	metaBytes, err := os.ReadFile(fullPath + ".meta")
+	if err != nil {
+		t.Fatalf("read .meta sidecar after partial failure: %v", err)
+	}
+	meta, err := sidecar.ReadMeta(metaBytes)
+	if err != nil {
+		t.Fatalf("parse .meta sidecar: %v", err)
+	}
+	if !meta.IsVirtual || !meta.ExcludeFromHeatmap {
+		t.Fatalf(".meta virtual/heatmap = (%v, %v), want (true, true)", meta.IsVirtual, meta.ExcludeFromHeatmap)
+	}
+}
+
+func TestTagsOnlyRecomputeParity_RunningFormAndStatsExclusion(t *testing.T) {
+	pool := fusionTestPool(t)
+	db := &database.DB{Pool: pool}
+	ctx := context.Background()
+
+	insertRule := func(t *testing.T, userID, name, condJSON, actionsJSON string) {
+		t.Helper()
+		tx, err := pool.Begin(ctx)
+		if err != nil {
+			t.Fatalf("begin rule tx: %v", err)
+		}
+		defer tx.Rollback(ctx)
+		if _, err := tx.Exec(ctx, `SELECT set_config('app.current_user_id', $1, true)`, userID); err != nil {
+			t.Fatalf("set rls: %v", err)
+		}
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO automation_rules (
+				id, user_id, name, is_active, priority, conditions, conditions_logic,
+				actions, trigger_event, stop_on_match, apply_retroactively
+			)
+			VALUES ($1, $2, $3, true, 10, $4::jsonb, 'and', $5::jsonb, 'on_import', false, true)
+		`, uuid.NewString(), userID, name, condJSON, actionsJSON); err != nil {
+			t.Fatalf("insert rule %q: %v", name, err)
+		}
+		if err := tx.Commit(ctx); err != nil {
+			t.Fatalf("commit rule: %v", err)
+		}
+	}
+
+	basePath := t.TempDir()
+	localFS := shadowfs.NewUnifiedShadowFS(
+		pool, shadowfs.NewLocalBackend(basePath), nil, "local",
+		basePath, shadowfs.NewSchemaRenderer(), nil, 0, 0, "", "", "",
+	)
+	h := &Handler{
+		DB:          db,
+		ShadowFS:    localFS,
+		BestEfforts: &bestefforts.Service{Store: db},
+	}
+
+	attachManualFile := func(t *testing.T, userID, actID, sportType, title string, startedAt time.Time, distM, gainM float64, elapsedS int) {
+		t.Helper()
+		fileID := uuid.NewString()
+		relPath := filepath.Join(userID, shadowfs.DirForType("activity"), "2024", actID+".json")
+		fullPath := filepath.Join(basePath, relPath)
+		if err := os.MkdirAll(filepath.Dir(fullPath), 0o755); err != nil {
+			t.Fatalf("mkdir manual file: %v", err)
+		}
+		mf := sidecar.ManualActivityFile{
+			SchemaVersion:  1,
+			SkadiaID:       actID,
+			FileFormat:     "manual",
+			SportType:      sportType,
+			Title:          title,
+			StartedAt:      startedAt,
+			ElapsedTimeS:   float64(elapsedS),
+			DistanceM:      distM,
+			ElevationGainM: gainM,
+		}
+		raw, err := json.Marshal(mf)
+		if err != nil {
+			t.Fatalf("marshal manual file: %v", err)
+		}
+		if err := os.WriteFile(fullPath, raw, 0o644); err != nil {
+			t.Fatalf("write manual file: %v", err)
+		}
+		if _, err := pool.Exec(ctx, `
+			INSERT INTO user_files (
+				id, user_id, file_type, file_name, content_type, storage_backend,
+				storage_path, size_bytes, file_hash, parent_type, parent_id, has_sidecar, status
+			)
+			VALUES ($1, $2, 'activity', $3, 'application/json', 'local',
+			        $4, $5, $6, 'activity', $7, false, 'active')
+		`, fileID, userID, actID+".json", relPath, len(raw), uuid.NewString(), actID); err != nil {
+			t.Fatalf("insert user_files: %v", err)
+		}
+		if _, err := pool.Exec(ctx, `
+			UPDATE activities SET file_id = $1, original_file_format = 'manual' WHERE id = $2
+		`, fileID, actID); err != nil {
+			t.Fatalf("link manual file_id: %v", err)
+		}
+		t.Cleanup(func() {
+			_, _ = pool.Exec(context.Background(), `DELETE FROM user_files WHERE id = $1`, fileID)
+		})
+	}
+
+	t.Run("leaving running clears running form and replaces best efforts", func(t *testing.T) {
+		userID := insertTestUser(t, pool)
+		actID := uuid.NewString()
+		t.Cleanup(func() {
+			_, _ = pool.Exec(context.Background(), `DELETE FROM activities WHERE id = $1`, actID)
+		})
+		startedAt := time.Date(2024, 7, 1, 8, 0, 0, 0, time.UTC)
+		if _, err := pool.Exec(ctx, `
+			INSERT INTO activities (
+				id, user_id, title, sport_type, started_at, distance_m, elevation_gain_m,
+				elapsed_time_s, running_form_duty_factor, running_form_tier
+			)
+			VALUES ($1, $2, 'Switch To Bike', 'running', $3, 15000, 200, 3600, 0.36, 2)
+		`, actID, userID, startedAt); err != nil {
+			t.Fatalf("insert activity: %v", err)
+		}
+		attachManualFile(t, userID, actID, "running", "Switch To Bike", startedAt, 15000, 200, 3600)
+		if _, err := pool.Exec(ctx, `
+			INSERT INTO best_efforts (user_id, activity_id, sport_group, category, elapsed_time_s, achieved_at)
+			VALUES ($1, $2, 'running', '1k', 240, NOW())
+		`, userID, actID); err != nil {
+			t.Fatalf("insert best effort: %v", err)
+		}
+		insertRule(t, userID, "Convert to cycling",
+			`[{"field":"sport_type","op":"eq","value":"running"}]`,
+			`[{"action":"set_sport_type","params":{"sport_type":"cycling"}}]`)
+
+		if err := h.reprocessActivity(ctx, actID, userID, map[string]bool{"tags": true}, 0, true, nil); err != nil {
+			t.Fatalf("reprocessActivity tags-only: %v", err)
+		}
+
+		var rfDuty *float64
+		if err := pool.QueryRow(ctx, `SELECT running_form_duty_factor FROM activities WHERE id = $1`, actID).Scan(&rfDuty); err != nil {
+			t.Fatalf("query running_form: %v", err)
+		}
+		if rfDuty != nil {
+			t.Fatalf("running_form_duty_factor = %v, want nil after leaving running", *rfDuty)
+		}
+		var runBE, bikeBE int
+		if err := pool.QueryRow(ctx, `SELECT COUNT(*) FROM best_efforts WHERE activity_id = $1 AND sport_group = 'running'`, actID).Scan(&runBE); err != nil {
+			t.Fatalf("count running best efforts: %v", err)
+		}
+		if err := pool.QueryRow(ctx, `SELECT COUNT(*) FROM best_efforts WHERE activity_id = $1 AND sport_group = 'cycling'`, actID).Scan(&bikeBE); err != nil {
+			t.Fatalf("count cycling best efforts: %v", err)
+		}
+		if runBE != 0 || bikeBE == 0 {
+			t.Fatalf("best_efforts after leaving running: running=%d cycling=%d, want 0 and >0", runBE, bikeBE)
+		}
+	})
+
+	t.Run("entering running rebuilds running form and replaces best efforts", func(t *testing.T) {
+		userID := insertTestUser(t, pool)
+		actID := uuid.NewString()
+		t.Cleanup(func() {
+			_, _ = pool.Exec(context.Background(), `DELETE FROM activities WHERE id = $1`, actID)
+		})
+		startedAt := time.Date(2024, 7, 2, 8, 0, 0, 0, time.UTC)
+		if _, err := pool.Exec(ctx, `
+			INSERT INTO activities (
+				id, user_id, title, sport_type, started_at, distance_m, elevation_gain_m, elapsed_time_s
+			)
+			VALUES ($1, $2, 'Switch To Run', 'cycling', $3, 10000, 120, 3000)
+		`, actID, userID, startedAt); err != nil {
+			t.Fatalf("insert activity: %v", err)
+		}
+		attachManualFile(t, userID, actID, "cycling", "Switch To Run", startedAt, 10000, 120, 3000)
+		if _, err := pool.Exec(ctx, `
+			INSERT INTO best_efforts (user_id, activity_id, sport_group, category, value_numeric, achieved_at)
+			VALUES ($1, $2, 'cycling', 'longest_distance', 10000, NOW())
+		`, userID, actID); err != nil {
+			t.Fatalf("insert cycling best effort: %v", err)
+		}
+		if _, err := pool.Exec(ctx, `
+			INSERT INTO activity_streams (activity_id, time, ground_contact_time_ms, cadence)
+			SELECT $1, $2::timestamptz + (gs * INTERVAL '1 second'), 250, 180
+			FROM generate_series(0, 960) AS gs
+		`, actID, startedAt); err != nil {
+			t.Fatalf("insert running dynamics stream: %v", err)
+		}
+		insertRule(t, userID, "Convert to running",
+			`[{"field":"sport_type","op":"eq","value":"cycling"}]`,
+			`[{"action":"set_sport_type","params":{"sport_type":"running"}}]`)
+
+		if err := h.reprocessActivity(ctx, actID, userID, map[string]bool{"tags": true}, 0, true, nil); err != nil {
+			t.Fatalf("reprocessActivity tags-only: %v", err)
+		}
+
+		var rfDuty *float64
+		var rfTier *int
+		if err := pool.QueryRow(ctx, `SELECT running_form_duty_factor, running_form_tier FROM activities WHERE id = $1`, actID).Scan(&rfDuty, &rfTier); err != nil {
+			t.Fatalf("query running_form: %v", err)
+		}
+		if rfDuty == nil || rfTier == nil || *rfTier < 1 {
+			t.Fatalf("expected running_form rebuilt when entering running, got duty=%v tier=%v", rfDuty, rfTier)
+		}
+		var bikeBE, runBE int
+		if err := pool.QueryRow(ctx, `SELECT COUNT(*) FROM best_efforts WHERE activity_id = $1 AND sport_group = 'cycling'`, actID).Scan(&bikeBE); err != nil {
+			t.Fatalf("count cycling best efforts: %v", err)
+		}
+		if err := pool.QueryRow(ctx, `SELECT COUNT(*) FROM best_efforts WHERE activity_id = $1 AND sport_group = 'running'`, actID).Scan(&runBE); err != nil {
+			t.Fatalf("count running best efforts: %v", err)
+		}
+		if bikeBE != 0 || runBE == 0 {
+			t.Fatalf("best_efforts after entering running: cycling=%d running=%d, want 0 and >0", bikeBE, runBE)
+		}
+	})
+
+	t.Run("statistics exclusion deletes stale best efforts", func(t *testing.T) {
+		userID := insertTestUser(t, pool)
+		actID := uuid.NewString()
+		t.Cleanup(func() {
+			_, _ = pool.Exec(context.Background(), `DELETE FROM activities WHERE id = $1`, actID)
+		})
+		startedAt := time.Date(2024, 7, 3, 8, 0, 0, 0, time.UTC)
+		if _, err := pool.Exec(ctx, `
+			INSERT INTO activities (
+				id, user_id, title, sport_type, exclude_from_stats, started_at, distance_m, elapsed_time_s
+			)
+			VALUES ($1, $2, 'Exclude Stats Run', 'running', false, $3, 10000, 3000)
+		`, actID, userID, startedAt); err != nil {
+			t.Fatalf("insert activity: %v", err)
+		}
+		attachManualFile(t, userID, actID, "running", "Exclude Stats Run", startedAt, 10000, 0, 3000)
+		if _, err := pool.Exec(ctx, `
+			INSERT INTO best_efforts (user_id, activity_id, sport_group, category, elapsed_time_s, achieved_at)
+			VALUES ($1, $2, 'running', '1k', 240, NOW())
+		`, userID, actID); err != nil {
+			t.Fatalf("insert best effort: %v", err)
+		}
+		insertRule(t, userID, "Exclude from stats",
+			`[{"field":"sport_type","op":"eq","value":"running"}]`,
+			`[{"action":"set_field","params":{"field":"exclude_from_stats","value":true}}]`)
+
+		if err := h.reprocessActivity(ctx, actID, userID, map[string]bool{"tags": true}, 0, true, nil); err != nil {
+			t.Fatalf("reprocessActivity tags-only: %v", err)
+		}
+
+		var totalBE int
+		if err := pool.QueryRow(ctx, `SELECT COUNT(*) FROM best_efforts WHERE activity_id = $1`, actID).Scan(&totalBE); err != nil {
+			t.Fatalf("count best efforts: %v", err)
+		}
+		if totalBE != 0 {
+			t.Fatalf("best_efforts = %d after exclude_from_stats=true, want 0", totalBE)
+		}
+	})
+
+	t.Run("partial rule failure during tags-only recompute still reconciles committed stats exclusion", func(t *testing.T) {
+		userID := insertTestUser(t, pool)
+		actID := uuid.NewString()
+		t.Cleanup(func() {
+			_, _ = pool.Exec(context.Background(), `DELETE FROM activities WHERE id = $1`, actID)
+		})
+		startedAt := time.Date(2024, 7, 4, 8, 0, 0, 0, time.UTC)
+		if _, err := pool.Exec(ctx, `
+			INSERT INTO activities (
+				id, user_id, title, sport_type, exclude_from_stats, started_at, distance_m, elapsed_time_s
+			)
+			VALUES ($1, $2, 'Partial Recompute Run', 'running', false, $3, 10000, 3000)
+		`, actID, userID, startedAt); err != nil {
+			t.Fatalf("insert activity: %v", err)
+		}
+		attachManualFile(t, userID, actID, "running", "Partial Recompute Run", startedAt, 10000, 0, 3000)
+		if _, err := pool.Exec(ctx, `
+			INSERT INTO best_efforts (user_id, activity_id, sport_group, category, elapsed_time_s, achieved_at)
+			VALUES ($1, $2, 'running', '1k', 240, NOW())
+		`, userID, actID); err != nil {
+			t.Fatalf("insert best effort: %v", err)
+		}
+		trigFn := "test_fail_recompute_rule_" + actID[:8]
+		if _, err := pool.Exec(ctx, `
+			CREATE FUNCTION `+trigFn+`() RETURNS trigger LANGUAGE plpgsql AS $$
+			BEGIN
+				IF NEW.id = '`+actID+`'::uuid AND NEW.visibility = 'public' THEN
+					RAISE EXCEPTION 'simulated second action failure';
+				END IF;
+				RETURN NEW;
+			END;
+			$$;
+			CREATE TRIGGER `+trigFn+` BEFORE UPDATE ON activities
+			FOR EACH ROW EXECUTE FUNCTION `+trigFn+`();
+		`); err != nil {
+			t.Fatalf("create failure trigger: %v", err)
+		}
+		defer func() {
+			_, _ = pool.Exec(context.Background(), `DROP TRIGGER IF EXISTS `+trigFn+` ON activities; DROP FUNCTION IF EXISTS `+trigFn+`();`)
+		}()
+		insertRule(t, userID, "Exclude then failing visibility",
+			`[{"field":"sport_type","op":"eq","value":"running"}]`,
+			`[
+				{"action":"set_field","params":{"field":"exclude_from_stats","value":true}},
+				{"action":"set_visibility","params":{"visibility":"public"}}
+			]`)
+
+		err := h.reprocessActivity(ctx, actID, userID, map[string]bool{"tags": true}, 0, true, nil)
+		if err == nil {
+			t.Fatalf("expected error from failing second rule action, got nil")
+		}
+
+		var totalBE int
+		if err := pool.QueryRow(ctx, `SELECT COUNT(*) FROM best_efforts WHERE activity_id = $1`, actID).Scan(&totalBE); err != nil {
+			t.Fatalf("count best efforts: %v", err)
+		}
+		if totalBE != 0 {
+			t.Fatalf("best_efforts = %d after partial recompute rule failure, want 0", totalBE)
+		}
+	})
+}
+
+func TestApplyRulesToActivityFailsBeforeMutatingOnBeforeSnapshotError(t *testing.T) {
+	pool := fusionTestPool(t)
+	db := &database.DB{Pool: pool}
+	ctx := context.Background()
+
+	userID := insertTestUser(t, pool)
+	actID := insertMinimalActivity(t, db, userID)
+	h := &Handler{DB: db}
+
+	rule := model.AutomationRule{
+		ID:               uuid.NewString(),
+		UserID:           userID,
+		Name:             "Mark virtual",
+		IsActive:         true,
+		TriggerEvent:     "on_manual_apply",
+		ApplyRetroactive: true,
+		ConditionsLogic:  "and",
+		Conditions:       json.RawMessage(`[{"field":"sport_type","op":"eq","value":"running"}]`),
+		Actions:          json.RawMessage(`[{"action":"set_virtual","params":{"virtual":true}}]`),
+	}
+
+	canceledCtx, cancel := context.WithCancel(ctx)
+	cancel()
+	if err := h.ApplyRulesToActivityBatch(canceledCtx, actID, userID, []model.AutomationRule{rule}, automation.Manual); err == nil {
+		t.Fatalf("expected before-snapshot error with cancelled context, got nil")
+	}
+	var isVirtual bool
+	if err := pool.QueryRow(ctx, `SELECT is_virtual FROM activities WHERE id = $1`, actID).Scan(&isVirtual); err != nil {
+		t.Fatalf("query is_virtual: %v", err)
+	}
+	if isVirtual {
+		t.Fatalf("activity mutated despite before-snapshot read failure")
+	}
+
+	otherUserID := insertTestUser(t, pool)
+	if err := h.ApplyRulesToActivityBatch(ctx, actID, otherUserID, []model.AutomationRule{rule}, automation.Manual); !errors.Is(err, database.ErrNotFound) {
+		t.Fatalf("cross-user ApplyRulesToActivityBatch err = %v, want database.ErrNotFound", err)
+	}
+}
+
 func TestUpdateActivitySurfacesPostCommitReconcileErrorWithoutRollback(t *testing.T) {
 	pool := fusionTestPool(t)
 	db := &database.DB{Pool: pool}
@@ -202,5 +662,72 @@ func TestAssignActivitiesToTagSurfacesPostCommitReconcileError(t *testing.T) {
 	}
 	if !isIndoor {
 		t.Fatalf("primary tag mutation was not preserved: is_indoor = false, want true")
+	}
+}
+
+// A writer can make a track visible between the rule's initial read and its
+// update. Both outer snapshots then say "excluded" even though the rule must
+// remove the newly published points.
+func TestApplyRulesReconcilesInterveningHeatmapChange(t *testing.T) {
+	pool := fusionTestPool(t)
+	h := &Handler{DB: &database.DB{Pool: pool}}
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	userID := insertTestUser(t, pool)
+	id := insertMinimalActivity(t, h.DB, userID)
+	if _, err := pool.Exec(ctx, "UPDATE activities SET has_gps=true, exclude_from_heatmap=true WHERE id=$1", id); err != nil {
+		t.Fatal(err)
+	}
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(context.Background()) //nolint:errcheck
+	if _, err := tx.Exec(ctx, "UPDATE activities SET exclude_from_heatmap=false WHERE id=$1", id); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO heatmap_points(user_id,activity_id,sport_type,activity_date,geom)
+      VALUES ($1,$2,'cycling',CURRENT_DATE,ST_SetSRID(ST_MakePoint(1,2),4326))`, userID, id); err != nil {
+		t.Fatal(err)
+	}
+	rule := model.AutomationRule{
+		ID: uuid.NewString(), UserID: userID, Name: "Exclude ride", IsActive: true,
+		TriggerEvent: "on_manual_apply", ConditionsLogic: "and",
+		Conditions: json.RawMessage(`[{"field":"sport_type","op":"eq","value":"cycling"}]`),
+		Actions:    json.RawMessage(`[{"action":"set_field","params":{"field":"exclude_from_heatmap","value":true}}]`),
+	}
+	done := make(chan error, 1)
+	go func() {
+		done <- h.ApplyRulesToActivityBatch(ctx, id, userID, []model.AutomationRule{rule}, automation.Manual)
+	}()
+	for {
+		var waiting bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (
+            SELECT FROM pg_locks held JOIN pg_locks waiter USING (transactionid)
+            WHERE held.pid=pg_backend_pid() AND held.granted AND NOT waiter.granted)`).Scan(&waiting); err != nil {
+			t.Fatal(err)
+		}
+		if waiting {
+			break
+		}
+		select {
+		case err := <-done:
+			t.Fatalf("rule ended before the competing write committed: %v", err)
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	var excluded, visible bool
+	if err := pool.QueryRow(ctx, `SELECT exclude_from_heatmap, EXISTS(SELECT FROM heatmap_points WHERE activity_id=$1)
+      FROM activities WHERE id=$1`, id).Scan(&excluded, &visible); err != nil {
+		t.Fatal(err)
+	}
+	if !excluded || visible {
+		t.Fatalf("excluded=%t visible=%t, want excluded and no points", excluded, visible)
 	}
 }

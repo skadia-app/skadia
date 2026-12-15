@@ -10,7 +10,9 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/skadia-app/skadia/services/api/internal/activitysync"
 	"github.com/skadia-app/skadia/services/api/internal/automation"
+	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
@@ -208,6 +210,10 @@ func executeApplyAutomationRuleRetroactively(ctx context.Context, deps *WriteExe
 	jobID := uuid.NewString()
 	ruleCopy := *rule
 	db := deps.DB
+	reconciler := deps.ActivitySync
+	if reconciler == nil {
+		reconciler = &activitysync.Reconciler{DB: db}
+	}
 	if err := appendAfterCommit(deps, func(jobCtx context.Context) {
 		if err := db.InsertBackgroundJobWithID(jobCtx, jobID, userID, "rule_apply", &args.RuleID, &jobName, int64(len(activityIDs))); err != nil {
 			slog.Warn("agent apply automation rule: insert job failed", "job_id", jobID, "error", err)
@@ -216,7 +222,31 @@ func executeApplyAutomationRuleRetroactively(ctx context.Context, deps *WriteExe
 		failed := false
 		errText := ""
 		for i, activityID := range activityIDs {
-			if _, err := automation.ApplyRulesToActivity(jobCtx, db, activityID, userID, []model.AutomationRule{ruleCopy}, automation.Manual); err != nil {
+			var err error
+			before, beforeErr := db.GetActivity(jobCtx, activityID)
+			if beforeErr != nil {
+				err = fmt.Errorf("load activity before rules: %w", beforeErr)
+			} else if before == nil || before.UserID != userID {
+				err = database.ErrNotFound
+			} else {
+				var changed bool
+				var changes database.RuleChanges
+				changed, err = automation.ApplyRulesToActivityWithOptions(jobCtx, db, activityID, userID, []model.AutomationRule{ruleCopy}, automation.Manual, automation.ApplyOptions{Changes: &changes})
+				if changed {
+					after, getErr := db.GetActivity(jobCtx, activityID)
+					if getErr != nil {
+						err = errors.Join(err, fmt.Errorf("reload activity after rule change: %w", getErr))
+					} else if after == nil || after.UserID != userID {
+						err = errors.Join(err, fmt.Errorf("reload activity after rule change: %w", database.ErrNotFound))
+					} else if _, recErr := reconciler.ReconcileAfterChange(jobCtx, before, after, activitysync.ReconcileOptions{
+						RuleChanges:     changes,
+						SyncBestEfforts: true,
+					}); recErr != nil {
+						err = errors.Join(err, fmt.Errorf("reconcile activity side effects: %w", recErr))
+					}
+				}
+			}
+			if err != nil {
 				failed = true
 				if errText == "" {
 					errText = err.Error()

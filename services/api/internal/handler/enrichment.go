@@ -222,7 +222,7 @@ func (h *Handler) backfillActivity(ctx context.Context, userID, id string, allRu
 	failures = errors.Join(failures, enrichment.RunAutoTitle(ctx, h.DB, userID, id))
 	// A module failure leaves its own source blocked. Independent rules
 	// can still run, but the activity is counted as a failed backfill.
-	return errors.Join(failures, h.ApplyRulesToActivity(ctx, id, userID, allRules, automation.Backfill))
+	return errors.Join(failures, h.ApplyRulesToActivityBatch(ctx, id, userID, allRules, automation.Backfill))
 }
 
 // BackfillSunriseSunset calculates sunrise/sunset times for all activities.

@@ -13,6 +13,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 
+	"github.com/skadia-app/skadia/services/api/internal/activitysync"
 	"github.com/skadia-app/skadia/services/api/internal/automation"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
@@ -254,16 +255,23 @@ func (h *Handler) ApplyRules(w http.ResponseWriter, r *http.Request) {
 	go func() {
 		ctx := context.Background()
 		failed := false
+		errText := ""
 		pausedCount := 0
 
 		for i, activityID := range activityIDs {
-			if err := h.ApplyRulesToActivity(ctx, activityID, userID, activeRules, automation.Manual); err != nil {
+			if err := h.applyRulesToActivityWithSync(ctx, activityID, userID, activeRules, automation.Manual, true, false); err != nil {
 				if errors.Is(err, automation.ErrRulesEnginePaused) {
 					pausedCount++
 					failed = true
+					if errText == "" {
+						errText = err.Error()
+					}
 					slog.Warn("apply rules skipped because rules engine is paused", "activity_id", activityID, "error", err)
 				} else {
 					failed = true
+					if errText == "" {
+						errText = fmt.Sprintf("activity %s: %v", activityID, err)
+					}
 					slog.Warn("apply rules to activity", "activity_id", activityID, "error", err)
 				}
 			}
@@ -278,7 +286,7 @@ func (h *Handler) ApplyRules(w http.ResponseWriter, r *http.Request) {
 		slog.Info("apply rules: done", "user_id", userID, "total", len(activityIDs), "paused_skipped", pausedCount)
 
 		if jobID != "" {
-			if err := h.DB.CompleteBackgroundJob(ctx, jobID, failed, ""); err != nil {
+			if err := h.DB.CompleteBackgroundJob(ctx, jobID, failed, errText); err != nil {
 				slog.Warn("apply rules: complete job failed", "job_id", jobID, "error", err)
 			}
 		}
@@ -290,14 +298,71 @@ func (h *Handler) ApplyRules(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// ApplyRulesToActivity applies automation rules and refreshes any linked local
-// activity file path because rule actions can change schema-relevant fields.
+// ApplyRulesToActivity applies automation rules and reconciles derived
+// activity side effects whenever at least one committed mutation occurred.
 func (h *Handler) ApplyRulesToActivity(ctx context.Context, activityID, userID string, allRules []model.AutomationRule, triggerEvent automation.Occasion) error {
-	if _, err := automation.ApplyRulesToActivity(ctx, h.DB, activityID, userID, allRules, triggerEvent); err != nil {
-		return err
+	return h.applyRulesToActivityWithSync(ctx, activityID, userID, allRules, triggerEvent, false, false)
+}
+
+// ApplyRulesToActivityBatch applies automation rules in a batch/loop context
+// with synchronous best-effort recomputation to avoid goroutine fan-out.
+func (h *Handler) ApplyRulesToActivityBatch(ctx context.Context, activityID, userID string, allRules []model.AutomationRule, triggerEvent automation.Occasion) error {
+	return h.applyRulesToActivityWithSync(ctx, activityID, userID, allRules, triggerEvent, true, false)
+}
+
+// ReapplyRulesToActivity re-applies automation rules without external actions
+// after a lift correction. Retry derived writes even if a previous attempt
+// committed the rule actions and failed while publishing their effects.
+func (h *Handler) ReapplyRulesToActivity(ctx context.Context, activityID, userID string, allRules []model.AutomationRule, triggerEvent automation.Occasion) error {
+	return h.applyRulesToActivityWithSync(ctx, activityID, userID, allRules, triggerEvent, false, true)
+}
+
+func (h *Handler) applyRulesToActivityWithSync(
+	ctx context.Context,
+	activityID, userID string,
+	allRules []model.AutomationRule,
+	triggerEvent automation.Occasion,
+	syncBestEfforts bool,
+	reapply bool,
+) error {
+	if h.DB == nil {
+		return errors.New("load activity before rules: database not configured")
 	}
-	h.refreshActivityFilePathBestEffort(ctx, userID, activityID, "")
-	return nil
+	before, beforeErr := h.DB.GetActivity(ctx, activityID)
+	if beforeErr != nil {
+		return fmt.Errorf("load activity before rules: %w", beforeErr)
+	}
+	if before == nil || before.UserID != userID {
+		return database.ErrNotFound
+	}
+	var (
+		changed bool
+		err     error
+	)
+	var changes database.RuleChanges
+	if reapply {
+		changed, err = automation.ReapplyRulesToActivity(ctx, h.DB, activityID, userID, allRules, triggerEvent)
+	} else {
+		changed, err = automation.ApplyRulesToActivityWithOptions(ctx, h.DB, activityID, userID, allRules, triggerEvent, automation.ApplyOptions{Changes: &changes})
+	}
+	var reconcileErr error
+	if changed || (reapply && err == nil) {
+		after, getErr := h.DB.GetActivity(ctx, activityID)
+		if getErr != nil {
+			reconcileErr = fmt.Errorf("reload activity after rule change: %w", getErr)
+		} else if after == nil || after.UserID != userID {
+			reconcileErr = fmt.Errorf("reload activity after rule change: %w", database.ErrNotFound)
+		} else if _, recErr := h.activitySync().ReconcileAfterChange(ctx, before, after, activitysync.ReconcileOptions{
+			RuleChanges:          changes,
+			SyncBestEfforts:      syncBestEfforts || reapply,
+			ForceGroupingRefresh: reapply,
+			ForceSidecarRefresh:  reapply,
+			ForceFilePathRefresh: reapply,
+		}); recErr != nil {
+			reconcileErr = fmt.Errorf("reconcile activity side effects: %w", recErr)
+		}
+	}
+	return errors.Join(err, reconcileErr)
 }
 
 const maxSyncDryRunActivities = automation.PreviewLimit
@@ -422,7 +487,7 @@ func (h *Handler) applySingleRuleToAll(ctx context.Context, userID string, rule 
 	var firstFailedID string
 	var firstFailedErr error
 	for i, actID := range actIDs {
-		if err := h.ApplyRulesToActivity(ctx, actID, userID, singleRule, automation.Manual); err != nil {
+		if err := h.applyRulesToActivityWithSync(ctx, actID, userID, singleRule, automation.Manual, true, false); err != nil {
 			if errors.Is(err, automation.ErrRulesEnginePaused) {
 				pausedCount++
 				slog.Warn("apply single rule skipped because rules engine is paused", "activity_id", actID, "rule_id", rule.ID, "error", err)
