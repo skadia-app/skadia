@@ -290,9 +290,9 @@
     }
   },
   "mapLayersAdmin": {
-    "title": "Layers de mapa (admin)",
-    "description": "Layers de teselas del sistema: orden, visibilidad, URL y capacidades.",
-    "addButton": "Añadir layer",
+    "title": "Capas del mapa (administración)",
+    "description": "Capas de teselas del sistema, con su orden, visibilidad, URL y capacidades.",
+    "addButton": "Añadir capa",
     "editButton": "Editar",
     "deleteButton": "Eliminar",
     "upButton": "Subir",
@@ -302,24 +302,24 @@
     "httpsBadge": "Necesita una dirección https",
     "httpsBadgeTitle": "El navegador no carga esta capa por http. Cambia su dirección a https:// para que vuelva a mostrarse.",
     "capWarning": "Capacidad no cumplida",
-    "modalAddTitle": "Añadir layer",
-    "modalEditTitle": "Editar layer",
+    "modalAddTitle": "Añadir capa",
+    "modalEditTitle": "Editar capa",
     "modalSave": "Guardar",
     "modalSaving": "Guardando...",
-    "deleteConfirmTitle": "¿Eliminar layer?",
+    "deleteConfirmTitle": "¿Eliminar capa?",
     "deleteConfirmMsg": "¿Eliminar \"{{name}}\" permanentemente?",
     "deleteConfirmLabel": "Eliminar",
-    "systemDeleteDisabled": "Los layers de sistema no se pueden eliminar",
-    "loading": "Cargando layers...",
+    "systemDeleteDisabled": "Las capas del sistema no se pueden eliminar",
+    "loading": "Cargando capas...",
     "fields": {
       "name": "Nombre",
       "role": "Rol",
       "roleBase": "Mapa base",
-      "roleOverlay": "Overlay",
+      "roleOverlay": "Capa superpuesta",
       "sourceKind": "Fuente",
-      "urlTemplate": "Plantilla URL (tile URL)",
-      "styleUrl": "Style-URL (Vector / Protomaps)",
-      "attribution": "Attribution",
+      "urlTemplate": "Plantilla de URL de teselas",
+      "styleUrl": "URL del estilo (vectorial / Protomaps)",
+      "attribution": "Atribución",
       "minZoom": "Zoom mín.",
       "maxZoom": "Zoom máx.",
       "defaultOpacity": "Opacidad predeterminada (%)",
@@ -328,38 +328,38 @@
       "capabilityNone": "(ninguna)"
     },
     "toasts": {
-      "created": "Layer creado",
-      "updated": "Layer guardado",
-      "deleted": "Layer eliminado",
+      "created": "Capa creada",
+      "updated": "Capa guardada",
+      "deleted": "Capa eliminada",
       "sortSaved": "Orden guardado",
-      "outdated": "Obsoleto - recarga e inténtalo de nuevo.",
-      "fieldImmutable": "Estos campos no se pueden cambiar después de crear el layer",
+      "outdated": "Los datos han cambiado. Recarga la página e inténtalo de nuevo.",
+      "fieldImmutable": "Estos campos no se pueden cambiar después de crear la capa",
       "privateAddress": "Las direcciones privadas no están permitidas",
       "httpsRequired": "La dirección debe empezar por https://"
     },
     "systemVisibility": {
-      "title": "Visibilidad de layers del sistema",
-      "description": "Activación y valores predeterminados de los layers fijos del sistema para todos los usuarios.",
-      "groupVector": "Layers vectoriales",
-      "groupCoverage": "Layers de cobertura",
+      "title": "Visibilidad de las capas del sistema",
+      "description": "Activación y valores predeterminados de las capas fijas del sistema para todos los usuarios.",
+      "groupVector": "Capas vectoriales",
+      "groupCoverage": "Capas de datos del entorno",
       "colEnabled": "Activo",
       "colDefaultNew": "Predeterminado para nuevos usuarios",
       "colOpacity": "Opacidad",
-      "colLabel": "Label",
-      "colOpacityAndLabel": "Opacidad / label",
-      "placeholderLabel": "Sobrescribir label",
+      "colLabel": "Etiqueta",
+      "colOpacityAndLabel": "Opacidad / etiqueta",
+      "placeholderLabel": "Sobrescribir etiqueta",
       "unavailable": "No disponible",
       "unavailableWithReason": "No disponible: {{reason}}",
       "enabledAria": "Activar {{label}}",
       "defaultNewAria": "Activar {{label}} de forma predeterminada para nuevos usuarios",
       "opacityAria": "Opacidad de {{label}}",
-      "labelAria": "Sobrescritura de label para {{label}}",
-      "toastSaved": "Layer del sistema guardado",
-      "toastError": "No se pudo guardar el layer del sistema",
-      "loading": "Cargando layers del sistema..."
+      "labelAria": "Etiqueta personalizada de {{label}}",
+      "toastSaved": "Capa del sistema guardada",
+      "toastError": "No se pudo guardar la capa del sistema",
+      "loading": "Cargando capas del sistema..."
     },
     "sourceKinds": {
-      "rasterTiles": "Teselas raster",
+      "rasterTiles": "Teselas ráster",
       "vectorStyle": "Estilo vectorial (MapLibre)",
       "protomapsOffline": "Protomaps sin conexión"
     },
@@ -417,7 +417,7 @@
     "table": {
       "selectAll": "Seleccionar todo",
       "date": "Fecha",
-      "sport": "Sport",
+      "sport": "Deporte",
       "title": "Título",
       "distance": "Distancia",
       "time": "Tiempo",
@@ -427,7 +427,7 @@
       "title": "Vueltas",
       "detectedTitle": "Vueltas detectadas",
       "swimLengthsTitle": "Largos",
-      "best": "BEST",
+      "best": "MEJOR",
       "headers": {
         "duration": "Duración",
         "pace": "Ritmo",
@@ -572,9 +572,9 @@
       "locationNamePlaceholder": "Nombre de la ubicación",
       "createAndAssign": "Crear ubicación + asignar",
       "mergeTitle": "¿Fusionar tags?",
-      "mergeWith": "con",
-      "mergeQuestion": "fusionar? Todas las actividades se",
-      "mergeAssigned": "asignarán a este tag.",
+      "mergeWith": "con el tag",
+      "mergeQuestion": "se asignarán todas las actividades a",
+      "mergeAssigned": "y el tag",
       "mergeDeleted": "se eliminará.",
       "merge": "Fusionar",
       "merging": "Fusionando...",
@@ -589,17 +589,17 @@
       "galleryCount_other": "Galería ({{count}} fotos)",
       "chooseCoverPhoto": "Elegir foto como imagen de portada",
       "photoAlt": "Foto",
-      "tagLabel": "Tag"
+      "tagLabel": "Al fusionar el tag"
     },
     "dem": {
-      "hgtTiles": "Tiles HGT",
+      "hgtTiles": "teselas HGT",
       "statusUnknown": "Estado de los datos de altitud desconocido: se determinará en la próxima ejecución de las zonas con datos de altitud",
-      "incomplete": "Datos DEM incompletos - necesarios para tiles de routing",
+      "incomplete": "Datos DEM incompletos. Son necesarios para las teselas de enrutamiento.",
       "noImportedRegions": "Aún no hay datos de altitud instalados. Elige la función «Datos de altitud» para una zona en la pestaña «Datos».",
-      "sourcesSummary": "Fuentes de altitud ({{count}} tiles raster DB)",
+      "sourcesSummary": "Fuentes de altitud (teselas ráster en la base de datos: {{count}})",
       "source": "Fuente",
       "resolution": "Resolución",
-      "tiles": "Tiles",
+      "tiles": "Teselas",
       "importGuide": "Fuentes de datos y guía de importación",
       "eea10Title": "Copernicus EEA-10 (10 m - recomendado para los Alpes)",
       "requestAccess": "Solicitar acceso",
@@ -608,7 +608,7 @@
       "sonnyTitle": "Sonny's 4lima LiDAR .hgt (DACH ~1,5 GB, compatible con BRouter)",
       "sonnyDescription": "utilizable directamente como srtm-dir para generar segmentos BRouter",
       "glo30Title": "Copernicus GLO-30 (30 m - cobertura global)",
-      "glo30Description": "Fuente estándar para tiles DEM, útil como fallback fuera de regiones de alta resolución.",
+      "glo30Description": "Fuente predeterminada de teselas DEM, útil como alternativa fuera de las regiones de alta resolución.",
       "benefit": "Una resolución mayor mejora perfiles de altitud, cálculo de pendientes y costes de routing."
     },
     "filters": {
@@ -633,9 +633,9 @@
         "title": "Segmentos",
         "type": "Tipo",
         "terrain": {
-          "standard": "Standard",
+          "standard": "Estándar",
           "trail": "Trail",
-          "lift": "Lift",
+          "lift": "Remonte",
           "winter": "Deportes de invierno",
           "water": "Deportes acuáticos"
         },
@@ -646,18 +646,18 @@
         },
         "riddenOnly": "Solo recorridos ya hechos",
         "favoritesOnly": "Solo favoritos",
-        "sport": "Sport",
+        "sport": "Deporte",
         "sportGroups": {
           "bike": "Bici",
           "foot": "A pie",
-          "ski": "Ski",
-          "paddle": "Paddle",
+          "ski": "Esquí",
+          "paddle": "Deportes de remo",
           "generic": "General"
         },
         "color": {
-          "standard": "Standard",
+          "standard": "Estándar",
           "trail": "Trail",
-          "lift": "Lift",
+          "lift": "Remonte",
           "winter": "Invierno",
           "water": "Agua",
           "checkpoint": "Checkpoint",
@@ -678,7 +678,7 @@
       "aboveActivities": "Sobre actividades",
       "belowActivities": "Bajo actividades",
       "summits": {
-        "onlyVisited": "Solo cumbres y puertos visitados",
+        "onlyVisited": "Solo cumbres y pasos visitados",
         "openCollection": "Abrir colección de cumbres"
       },
       "coverage": {
@@ -694,17 +694,17 @@
         "urbanization": "Urbanización"
       },
       "system": {
-        "summits": "Cumbres y puertos",
+        "summits": "Cumbres y pasos",
         "waters": "Aguas",
         "forests": "Bosques",
         "visitedPois": "Paradas visitadas",
-        "amenities": "Paradas (tiles)"
+        "amenities": "Paradas (teselas)"
       }
     },
     "customMapPanel": {
       "title": "Mapas personalizados",
-      "deleteMapTitle": "Eliminar mapa \"{{name}}\"?",
-      "deleteMarkerTitle": "Eliminar marcador \"{{name}}\"?",
+      "deleteMapTitle": "¿Eliminar el mapa «{{name}}»?",
+      "deleteMarkerTitle": "¿Eliminar el marcador «{{name}}»?",
       "deleteWarning": "La eliminación no se puede deshacer.",
       "delete": "Eliminar",
       "hide": "Ocultar",
@@ -733,7 +733,7 @@
     },
     "markerPrompt": {
       "title": "Nombre del marker",
-      "placeholder": "p. ej. \"Cafe favorito\""
+      "placeholder": "p. ej. «Café favorito»"
     },
     "loading": {
       "tracks": "Cargando tracks",
@@ -1241,10 +1241,10 @@
       "applyRules": "Aplicar reglas",
       "ruleApply": "Aplicar regla",
       "routingGraphBuild": "Crear grafo de routing",
-      "tileBuild": "Crear Routing-Tiles",
+      "tileBuild": "Crear teselas de enrutamiento",
       "brouterSegmentBuild": "Crear segmentos BRouter",
       "brouterSegmentDownload": "Descargar segmentos BRouter",
-      "coverageBuild": "Crear grids Coverage",
+      "coverageBuild": "Crear cuadrículas de datos del entorno",
       "weatherBackfill": "Completar datos meteorológicos",
       "geocodingBackfill": "Añadir nombres de lugares",
       "heatmapRebuild": "Actualizar heatmap",
@@ -1302,8 +1302,8 @@
       "activities": "{{current}} / {{total}} actividades",
       "categories": "{{current}} / {{total}} categorías",
       "tours": "{{current}} / {{total}} tours",
-      "tiles": "{{current}} / {{total}} tiles",
-      "ways": "{{current}} / {{total}} ways"
+      "tiles": "{{current}} / {{total}} teselas",
+      "ways": "{{current}} / {{total}} vías"
     },
     "phase": {
       "enrichment": "Fase 1/2 - Enrichment",
@@ -1317,8 +1317,8 @@
       "analyze": "Análisis",
       "brouterSegments": "Segmentos BRouter",
       "demDownload": "Descarga DEM",
-      "coverage": "Creación de Coverage",
-      "tiles": "Creación de tiles",
+      "coverage": "Creación de datos del entorno",
+      "tiles": "Creación de teselas",
       "patch": "Aplicación del patch",
       "overview": "Creación de vista general",
       "vacuum": "Ejecución de vacuum",
@@ -1720,7 +1720,7 @@
       },
       "routing": {
         "description": "Motores de routing disponibles y funciones de mapa dependientes.",
-        "unavailableHint": "No hay servicio de routing disponible. BRouter requiere segmentos RD5 y perfiles .brf. BadRouter requiere tiles de routing con DEM."
+        "unavailableHint": "No hay ningún servicio de enrutamiento disponible. BRouter requiere segmentos RD5 y perfiles .brf. BadRouter requiere teselas de enrutamiento con DEM."
       },
       "osm": {
         "empty": "No hay datos OSM importados.",
@@ -1947,7 +1947,7 @@
         },
         "routing": {
           "title": "Routing y geodatos",
-          "description": "Motores de routing, geodatos locales, modelo de elevación, Coverage y archivos de mapa."
+          "description": "Motores de enrutamiento, geodatos locales, modelo de elevación, datos del entorno y archivos cartográficos."
         },
         "features": {
           "title": "Matriz de funcionalidades",
@@ -1963,8 +1963,8 @@
         "ml": "Servicio ML",
         "osm": "Geodatos OSM",
         "dem": "Datos de elevación",
-        "tiles": "Mapa offline (PMTiles)",
-        "coverage": "Coverage"
+        "tiles": "Mapa sin conexión (PMTiles)",
+        "coverage": "Datos del entorno"
       },
       "states": {
         "ok": "OK",
@@ -1984,8 +1984,8 @@
         "brouter": "BRouter",
         "brouter_segment_build": "Generar segmentos BRouter",
         "brouter_segment_download": "Descargar segmentos BRouter",
-        "coverage": "Coverage",
-        "coverage_tiles": "Teselas Coverage",
+        "coverage": "Datos del entorno",
+        "coverage_tiles": "Teselas de datos del entorno",
         "dem_correction": "Corrección de elevación",
         "deployment_profile": "Perfil de despliegue",
         "direct_upload_lifecycle": "Upload directo",
@@ -2002,23 +2002,23 @@
         "offline_map": "Mapa offline",
         "osm_enrichment": "Enriquecimiento OSM",
         "osm_import": "Import OSM",
-        "osm_lift_snap": "Snap de lift vía OSM",
+        "osm_lift_snap": "Ajuste de remontes mediante OSM",
         "photo_embedding_storage_access": "Acceso al Storage de fotos",
         "photo_embeddings": "Indexación de fotos",
-        "route_photo_media": "Fotos de route",
-        "route_suggestion": "Sugerencias de route",
+        "route_photo_media": "Fotos de rutas",
+        "route_suggestion": "Sugerencias de rutas",
         "routing": "Routing local",
         "routing_tiles": "Teselas de routing",
         "segment_enrichment_suggest": "Sugerencias de segmentos",
-        "segment_osm_lift_import": "Segmentos de lift desde OSM",
+        "segment_osm_lift_import": "Segmentos de remontes de OSM",
         "segment_publish": "Publicación de segmentos",
         "segment_recompute": "Recálculo de segmentos",
         "segment_version_workflow": "Versionado de segmentos",
-        "segments": "Segments",
+        "segments": "Segmentos",
         "storage_backend": "Storage backend",
         "storage_mode": "Modo Storage",
         "surface_enrichment": "Enriquecimiento de superficies",
-        "system_layers_coverage": "Capa de sistema Coverage",
+        "system_layers_coverage": "Capas del sistema de datos del entorno",
         "system_layers_vector": "Capa de sistema vectorial",
         "unknown": "Funcionalidad desconocida"
       },
@@ -2028,8 +2028,8 @@
         "brouter_unreachable": "BRouter no está disponible.",
         "consumer_lag": "El procesamiento de queues tiene retraso.",
         "core_profile": "Desactivado en el perfil core.",
-        "coverage_corrupt_cells": "Los datos Coverage contienen celdas corruptas.",
-        "coverage_missing": "Faltan datos Coverage.",
+        "coverage_corrupt_cells": "Los datos del entorno contienen celdas dañadas.",
+        "coverage_missing": "Faltan datos del entorno.",
         "db_extension_missing": "Falta una extensión de base de datos requerida.",
         "db_not_configured": "Base de datos no configurada.",
         "db_unreachable": "Base de datos no disponible.",
@@ -2119,7 +2119,7 @@
         "stuck_jobs_count": "Jobs bloqueados",
         "tile_count": "Teselas",
         "uncompressed_chunks_count": "Chunks sin comprimir",
-        "version": "Version",
+        "version": "Versión",
         "extension_fuzzystrmatch": "Extensión fuzzystrmatch",
         "extension_pg_trgm": "Extensión pg_trgm",
         "extension_pgcrypto": "Extensión pgcrypto",
@@ -2172,7 +2172,7 @@
       "preferUnknown": "Preferir Terra Incognita",
       "preferUnknownDescription": "Los caminos y áreas desconocidos tienen más peso",
       "landscape": "Paisaje",
-      "noCoverageEffect": "(sin datos de coverage - las preferencias de paisaje no tienen efecto)",
+      "noCoverageEffect": "(sin datos del entorno, las preferencias de paisaje no tienen efecto)",
       "landscapePrefs": {
         "forest": "Preferir bosque",
         "water": "Agua / cursos de agua",
@@ -2441,16 +2441,16 @@
       "unavailable": "Perfil de elevación no disponible",
       "forestTitle": "Porcentaje de bosque en esta ruta",
       "protectedTitle": "Porcentaje por zona protegida en esta ruta",
-      "vfUnknownLabel": "⚠️ Via ferrata K?",
-      "vfUnknownTitle": "Via ferrata en esta ruta, dificultad no confirmada en OSM - precaución",
-      "vfUnknownAriaLabel": "Via ferrata sin dificultad confirmada en esta ruta",
+      "vfUnknownLabel": "⚠️ Vía ferrata K?",
+      "vfUnknownTitle": "Vía ferrata en esta ruta. Precaución, la dificultad no está confirmada en OSM.",
+      "vfUnknownAriaLabel": "Vía ferrata sin dificultad confirmada en esta ruta",
       "resetZoom": "Restablecer zoom",
       "scaleMax": "hasta {{level}}",
       "scaleAria": "{{kind}}, hasta {{level}}, abrir desglose",
       "scaleKind": {
         "sac": "Escala del Club Alpino Suizo",
         "mtb": "Escala Mountainbike",
-        "vf": "Escala via ferrata"
+        "vf": "Escala de vía ferrata"
       },
       "offroad": "Offroad"
     },
@@ -2542,7 +2542,7 @@
           "hint": "0=S0, 1=S1, 2=S2, 3=S3, 4=S4, 5=S5"
         },
         "max_via_ferrata": {
-          "label": "Via ferrata máx.",
+          "label": "Dificultad máx. de vía ferrata",
           "hint": "0=ninguna, 1=A, 2=B, 3=C, 4=D, 5=E, 6=F"
         },
         "max_trail_visibility": {
@@ -2603,9 +2603,9 @@
           "hint": "Factor de coste para el primer pass de la búsqueda A*"
         }
       },
-      "viaFerrataConfirmedOnly": "Solo se permiten tramos via ferrata con escala confirmada (K1-K{{level}}). Para tramos sin dificultad OSM, usa el opt-in de abajo.",
-      "allowUnscaledViaFerrata": "Permitir tramos via ferrata sin escala",
-      "unscaledViaFerrataWarning": "Atención: habilita el routing por ways via ferrata sin dificultad confirmada en OSM. La dificultad real puede ser de K1 a K6. Actívalo solo con conocimiento local.",
+      "viaFerrataConfirmedOnly": "Solo se permiten tramos de vía ferrata con dificultad confirmada (K1-K{{level}}). Para incluir tramos sin dificultad indicada en OSM, activa la opción de abajo.",
+      "allowUnscaledViaFerrata": "Permitir tramos de vía ferrata sin graduar",
+      "unscaledViaFerrataWarning": "Atención, esta opción permite calcular rutas por vías ferratas sin dificultad confirmada en OSM. La dificultad real puede ir de K1 a K6. Actívala solo si conoces la zona.",
       "highway": {
         "title": "Costes por tipo de vía",
         "pavedTracksOnly": "solo caminos firmes",
@@ -2635,7 +2635,7 @@
       }
     },
     "poiSearch": {
-      "placeholder": "Buscar cima, refugio o lugar...",
+      "placeholder": "Buscar cumbre, refugio o lugar...",
       "searchAria": "Buscar POI",
       "clearSearch": "Borrar búsqueda",
       "resultsAria": "Resultados de búsqueda POI",
@@ -2644,11 +2644,11 @@
       "importHint": "Consejo: los datos OSM deben estar importados para la región.",
       "filters": {
         "all": "Todos",
-        "summits": "Cimas",
+        "summits": "Cumbres",
         "amenities": "Lugares"
       },
       "types": {
-        "summit": "Cima",
+        "summit": "Cumbre",
         "volcano": "Volcán",
         "saddle": "Collado",
         "alpine_hut": "Refugio alpino",
@@ -2656,9 +2656,9 @@
         "restaurant": "Restaurante",
         "cafe": "Café",
         "bar": "Bar",
-        "fast_food": "Fast food",
+        "fast_food": "Comida rápida",
         "hotel": "Hotel",
-        "hostel": "Hostal",
+        "hostel": "Albergue",
         "camp_site": "Camping",
         "drinking_water": "Agua potable",
         "toilets": "Baños",
@@ -2871,7 +2871,7 @@
       "description": "Descripción",
       "sport": "Tipo de deporte",
       "taxonomy": "Taxonomía",
-      "modifiers": "Modifiers",
+      "modifiers": "Modificadores",
       "activity": "Actividad",
       "time": "Tiempo",
       "distance": "Distancia",
@@ -2888,7 +2888,7 @@
       "tags": "Tags",
       "media": "Medios",
       "visibility": "Visibilidad",
-      "lift": "Lift",
+      "lift": "Remonte",
       "segments": "Segmentos",
       "device": "Dispositivos y sensores",
       "enrichment": "Enrichment",
@@ -2937,7 +2937,7 @@
         "private": "Privado",
         "bekannte": "Personas conocidas",
         "instanz": "Instancia",
-        "federation": "Federation",
+        "federation": "Federación",
         "public": "Público"
       },
       "intensity": {
@@ -3071,7 +3071,7 @@
         "standard": "Estándar",
         "trail": "Trail",
         "lap": "Vuelta",
-        "lift": "Lift",
+        "lift": "Remonte",
         "wintersport": "Deporte de invierno",
         "wassersport": "Deporte acuático",
         "unknown": "Tipo de segmento desconocido"
@@ -3365,12 +3365,12 @@
         "hide_map": "Mapa oculto",
         "sun_elevation": "Altura del sol",
         "start_end_distance_m": "Distancia inicio-fin",
-        "has_lift": "Lift",
-        "lift_count": "Lifts",
+        "has_lift": "Remonte",
+        "lift_count": "Remontes",
         "climb_count": "Ascensos",
         "climb_category_max": "Categoría más dura",
-        "has_summit": "Cima",
-        "summit_count": "Número de cimas",
+        "has_summit": "Cumbre",
+        "summit_count": "Número de cumbres",
         "has_pass": "Puerto",
         "border_crossing_count": "Cruces de frontera",
         "has_gastronomy_stop": "Parada gastronómica",
@@ -3397,10 +3397,10 @@
         "weather_wind_gusts_ms": "Rachas",
         "start_country_code": "Código de país",
         "geofence": "Geofence",
-        "lift_ascent_m": "Ascenso Lift",
-        "lift_descent_m": "Descenso Lift",
-        "lift_distance_m": "Distancia Lift",
-        "lift_duration_s": "Duración Lift",
+        "lift_ascent_m": "Ascenso en remonte",
+        "lift_descent_m": "Descenso en remonte",
+        "lift_distance_m": "Distancia en remonte",
+        "lift_duration_s": "Duración en remonte",
         "net_ascent_m": "Ascenso neto",
         "net_descent_m": "Descenso neto",
         "net_distance_m": "Distancia neta",
@@ -3509,7 +3509,7 @@
   },
   "tagsPage": {
     "loading": "Cargando tags...",
-    "backToWorkshop": "Workshop",
+    "backToWorkshop": "Taller",
     "title": "Tags",
     "createRule": "Crear regla de automatización",
     "createTag": "Crear tag",
@@ -3913,7 +3913,7 @@
       "types": {
         "activity": "Actividad",
         "route": "Ruta",
-        "workout": "Workout",
+        "workout": "Entrenamiento",
         "monitoring": "Monitoring",
         "photo": "Foto",
         "video": "Vídeo",
@@ -4462,12 +4462,12 @@
         "private": "Privado",
         "known": "Contactos conocidos",
         "instance": "Instancia",
-        "federation": "Federation",
+        "federation": "Federación",
         "public": "Público"
       }
     },
     "workout": {
-      "title": "Workout",
+      "title": "Entrenamiento",
       "repeatFromHere": "Repetir desde aquí",
       "intensity": {
         "interval": "Intervalo",
@@ -4490,7 +4490,7 @@
       "summit": "Cumbre",
       "pass": "Paso",
       "stillWater": "Agua",
-      "flowingWater": "Arroyo/rio",
+      "flowingWater": "Arroyo/río",
       "settlement": "Lugar"
     },
     "maximize": "Maximizar mapa"
@@ -4628,7 +4628,7 @@
       "strava": "Strava",
       "komoot": "Komoot",
       "manual": "Import manual",
-      "mobile": "Mobile app",
+      "mobile": "Aplicación móvil",
       "unknown": "Fuente desconocida"
     },
     "refusals": {
@@ -4911,7 +4911,7 @@
       "private_area": "Área privada",
       "public_pool": "Pool público",
       "venue_area": "Recinto",
-      "privacy_zone_mirror": "Referencia de Privacy zone",
+      "privacy_zone_mirror": "Referencia a una zona de privacidad",
       "admin_area": "Área admin",
       "protected_area": "Área protegida",
       "unknown": "Tipo de área desconocido"
@@ -5212,10 +5212,10 @@
       "private_map": "Mapa privado",
       "public_pool": "Pool público",
       "venue_pool": "Pool de recinto",
-      "route_set": "Set de rutas",
-      "course_set": "Set de courses",
-      "rule_set": "Set de reglas",
-      "privacy_set": "Privacy set",
+      "route_set": "Conjunto de rutas",
+      "course_set": "Conjunto de recorridos",
+      "rule_set": "Conjunto de reglas",
+      "privacy_set": "Conjunto de zonas de privacidad",
       "custom": "Colección personalizada",
       "unknown": "Tipo de colección desconocido"
     }
@@ -5255,20 +5255,20 @@
     "permissionNote": "La gestión de gobernanza aún no está completamente disponible aquí; solo se muestran los permisos efectivos de la respuesta de detalle.",
     "tryAgain": "Inténtalo de nuevo.",
     "memberKinds": {
-      "course": "Segment/course",
-      "route_publication": "Course publicado",
+      "course": "Segmento/recorrido",
+      "route_publication": "Recorrido publicado",
       "place": "Lugar",
       "region": "Área",
       "collection": "Colección",
-      "privacy_zone": "Privacy zone",
-      "tag_zone": "Tag zone",
+      "privacy_zone": "Zona de privacidad",
+      "tag_zone": "Zona de ubicación del tag",
       "external_ref": "Referencia externa",
       "unknown": "Tipo de entrada desconocido"
     }
   },
   "analyticsPage": {
     "tabs": {
-      "training": "Training",
+      "training": "Entrenamiento",
       "health": "Salud",
       "stats": "Estadísticas",
       "insights": "Insights",
@@ -5482,7 +5482,7 @@
       "mlUnavailable": "ML-Service no disponible",
       "activateModule": "Activar {{module}}",
       "summitRadius": "Radio de detección de cumbres",
-      "summitRadiusDescription": "Distancia máxima desde la route para detectar cumbres y pasos (Enrichment + planificador de route).",
+      "summitRadiusDescription": "Distancia máxima desde la ruta para detectar cumbres y pasos (Enrichment y planificador de rutas).",
       "thresholds": "Umbrales",
       "climbMinGradient": "Gradiente mínimo de subida",
       "climbMinElevation": "Desnivel mínimo de subida",
@@ -5500,10 +5500,10 @@
       "modules": {
         "auto_naming": {
           "label": "Nombre automático",
-          "description": "Genera automáticamente un título según la route y el tipo de actividad."
+          "description": "Genera automáticamente un título según la ruta y el tipo de actividad."
         },
         "summits": {
-          "label": "Cumbres & pasos",
+          "label": "Cumbres y pasos",
           "description": "Detecta cumbres y pasos de montaña visitados."
         },
         "forests": {
@@ -5512,7 +5512,7 @@
         },
         "water": {
           "label": "Agua",
-          "description": "Detecta lagos y cursos de agua a lo largo de la route."
+          "description": "Detecta lagos y cursos de agua a lo largo de la ruta."
         },
         "settlements": {
           "label": "Poblaciones",
@@ -5528,11 +5528,11 @@
         },
         "lifts": {
           "label": "Remontes / teleféricos",
-          "description": "Detecta góndolas y telesillas."
+          "description": "Detecta telecabinas y telesillas."
         },
         "lifts_osm": {
           "label": "OSM-Snap",
-          "description": "Ajusta rides heurísticos a geometrías de remontes conocidas desde OSM (máxima precisión, requiere datos OSM en la región)."
+          "description": "Ajusta los trayectos detectados por heurística a los trazados de remontes conocidos en OSM para lograr la máxima precisión. Requiere datos OSM de la región."
         },
         "lifts_heuristic": {
           "label": "Heurística",
@@ -5540,7 +5540,7 @@
         },
         "surfaces": {
           "label": "Tipos de superficie",
-          "description": "Detecta tipos de camino, superficies, proporciones de bosque/área protegida y dificultad de sendero (SAC/MTB/Klettersteig)."
+          "description": "Detecta los tipos de camino y de superficie, la proporción de bosque y de zonas protegidas y la dificultad de los senderos (SAC, MTB y vías ferratas)."
         },
         "ascents": {
           "label": "Subidas",
@@ -5693,7 +5693,7 @@
     "notFound": "Segmento no encontrado",
     "actions": {
       "edit": "Editar",
-      "recomputeTitle": "Recalcular matching",
+      "recomputeTitle": "Recalcular coincidencias",
       "recomputing": "En curso...",
       "recompute": "Recalcular",
       "exportAs": "Exportar {{format}}",
@@ -5711,9 +5711,9 @@
       "unknown": "Grupo deportivo desconocido"
     },
     "types": {
-      "standard": "Standard",
+      "standard": "Estándar",
       "trail": "Trail",
-      "lift": "Lift",
+      "lift": "Remonte",
       "lap": "Vuelta",
       "wintersport": "Deportes de invierno",
       "wassersport": "Deportes acuáticos",
@@ -5730,8 +5730,8 @@
       "private": "Privado"
     },
     "stats": {
-      "efforts_one": "{{count}} effort total",
-      "efforts_other": "{{count}} efforts totales",
+      "efforts_one": "{{count}} intento en total",
+      "efforts_other": "{{count}} intentos en total",
       "ownEfforts_one": "{{count}} propio",
       "ownEfforts_other": "{{count}} propios",
       "athletes_one": "{{count}} atleta",
@@ -5752,19 +5752,19 @@
     },
     "toasts": {
       "publishSuccessTitle": "Segmento publicado",
-      "publishSuccessMessage": "Recompute iniciado.",
+      "publishSuccessMessage": "Se inició el recálculo.",
       "publishFailed": "Error al publicar",
       "deleteFailed": "Error al eliminar",
-      "exportFailedTitle": "Error de export",
-      "exportFailedMessage": "No se pudo crear el export."
+      "exportFailedTitle": "Error al exportar",
+      "exportFailedMessage": "No se pudo crear el archivo de exportación."
     },
     "modals": {
-      "privacyTitle": "¿Confirmar Privacy Zone?",
-      "privacyMessage": "La actividad de origen cruza una Privacy Zone activa. Publica el segmento solo si la geometría actual del segmento o del recorrido puede seguir siendo visible públicamente.",
+      "privacyTitle": "¿Publicar aunque el recorrido atraviese una zona de privacidad?",
+      "privacyMessage": "La actividad de origen cruza una zona de privacidad activa. Publica el segmento solo si quieres que la geometría actual del segmento o del recorrido siga siendo visible para todo el mundo.",
       "publishAnyway": "Publicar de todos modos",
       "publishTitle": "¿Publicar segmento?",
-      "publishAdminMessage": "Acción admin: estás publicando un segmento de otro usuario. Después todos los usuarios podrán verlo y todas las actividades se matcharán retroactivamente. El creador no recibirá una notificación.",
-      "publishMessage": "Después todos los usuarios podrán ver el segmento. Se iniciará un job Recompute.",
+      "publishAdminMessage": "Como administrador, vas a publicar un segmento de otro usuario. Todos los usuarios podrán verlo y se buscarán coincidencias en todas las actividades anteriores. El creador no recibirá ninguna notificación.",
+      "publishMessage": "Todos los usuarios podrán ver el segmento. Se iniciará un job de recálculo.",
       "deleteTitle": "¿Eliminar segmento?",
       "deleteMessage": "La eliminación no se puede deshacer."
     },
@@ -5779,8 +5779,8 @@
       "directions": {
         "liftUp": "Subida",
         "liftDown": "Bajada",
-        "standard": "Standard",
-        "reverse": "Reverse"
+        "standard": "Sentido normal",
+        "reverse": "Sentido inverso"
       }
     },
     "minimap": {
@@ -5819,14 +5819,14 @@
       "updated": "Segmento actualizado",
       "publishStarted": "Cálculo iniciado.",
       "reversedTitle": "Segmento invertido",
-      "reversedMessage": "Los efforts existentes permanecen asignados a su versión original.",
+      "reversedMessage": "Los intentos anteriores siguen asignados a su versión original.",
       "reverseFailed": "Error al invertir",
       "created": "Segmento guardado",
       "saveFailed": "Error al guardar"
     },
     "modals": {
       "reverseTitle": "¿Invertir dirección?",
-      "reverseWithEfforts": "La dirección se guardará como una nueva versión del segmento. Los efforts existentes permanecen asignados a su versión original. Esta acción no se puede deshacer.",
+      "reverseWithEfforts": "El cambio de sentido se guardará como una nueva versión del segmento. Los intentos anteriores seguirán asignados a su versión original. Esta acción no se puede deshacer.",
       "reverseMessage": "¿Guardar la dirección del segmento como nueva versión?",
       "publishMessage": "Después todos los usuarios podrán ver el segmento. Se iniciará un recálculo."
     },
@@ -6114,17 +6114,17 @@
       "compactTitle": "Detección",
       "loading": "Cargando modo de detección ...",
       "overrideSet": "Override activo",
-      "resetUnavailable": "No hay detector de lift activo disponible",
+      "resetUnavailable": "No hay ningún detector de remontes activo",
       "resetOverride": "Restablecer ajuste específico de la actividad",
       "heuristic": "Heurística",
       "disabling": "Desactivando ...",
       "calculating": "Calculando ...",
-      "masterOff": "La detección global de lifts está desactivada, consulta Ajustes",
+      "masterOff": "La detección global de remontes está desactivada. Consulta los ajustes.",
       "toasts": {
         "jobAlreadyRunning": "El job ya se está ejecutando - espera"
       },
       "errors": {
-        "configMissing": "Falta la configuración de detección de lifts",
+        "configMissing": "Falta la configuración de detección de remontes",
         "unknown": "Error desconocido"
       }
     },
@@ -6141,13 +6141,13 @@
         "end": "Fin"
       },
       "endpoint": {
-        "start": "Inicio del lift",
-        "end": "Fin del lift"
+        "start": "Inicio del remonte",
+        "end": "Fin del remonte"
       },
       "legend": {
         "aria": "Leyenda del mapa",
         "title": "Leyenda",
-        "openHelp": "Abrir ayuda de la leyenda de detección de lifts"
+        "openHelp": "Abrir la ayuda de la leyenda de detección de remontes"
       }
     },
     "review": {
@@ -6158,15 +6158,15 @@
         },
         "osm": {
           "label": "Coincidencia OSM",
-          "description": "Coincidencia geométrica con un lift OSM."
+          "description": "El trazado coincide con el de un remonte de OSM."
         },
         "high": {
-          "label": "Heurística (speed + pendiente)",
-          "description": "Heurística con señal de speed y pendiente."
+          "label": "Heurística (velocidad + pendiente)",
+          "description": "Detección basada en la velocidad y la pendiente."
         },
         "bidir": {
           "label": "Heurística (bidireccional)",
-          "description": "El movimiento de elevación de la Cable es plausible en ambas direcciones, revisar."
+          "description": "El tramo incluye subidas y bajadas. Comprueba si corresponde a un trayecto en remonte."
         },
         "medium": {
           "label": "Heurística (velocidad vertical)",
@@ -6242,28 +6242,28 @@
       "compactTitle": "Sugerencias de remontes"
     },
     "help": {
-      "title": "Cómo Skadia detecta lifts",
-      "intro": "Skadia detecta trayectos en lift a partir de datos OSM y del stream de actividad. Ambos métodos pueden proponer candidatos para revisar.",
+      "title": "Cómo detecta Skadia los remontes",
+      "intro": "Skadia detecta trayectos en remonte a partir de los datos de OSM y de los registros de la actividad. Ambos métodos pueden proponer tramos para revisar.",
       "osm": {
         "title": "Método A: coincidencia OSM",
-        "body": "Cuando el track pasa cerca de lifts OSM conocidos, Skadia propone un candidato lift con contexto OSM.",
+        "body": "Cuando el track pasa cerca de un remonte registrado en OSM, Skadia propone el tramo con los datos de OSM.",
         "rejectableLead": "Se puede rechazar:",
         "rejectableBody": "Una coincidencia OSM rechazada queda oculta para esta actividad.",
         "editLead": "Corregir OSM:",
-        "editBody": "Si el lift falta o es incorrecto en OSM, puedes editarlo en OSM:",
+        "editBody": "Si el remonte falta en OSM o sus datos son incorrectos, puedes editarlos en OSM:",
         "editLink": "Guía de edición",
         "editSuffix": "."
       },
       "heuristic": {
-        "title": "Método B: heurística desde el stream",
-        "body": "La heurística busca patrones típicos de lift: movimiento constante, dirección vertical coherente y perfiles speed/pendiente inusuales."
+        "title": "Método B: heurística a partir de los datos de la actividad",
+        "body": "La heurística busca patrones típicos de un remonte, como un movimiento constante, un sentido vertical coherente y perfiles de velocidad y pendiente poco habituales."
       },
       "classes": {
         "title": "Clases de señal",
-        "intro": "El color indica cuánto respaldan la propuesta los datos del stream.",
+        "intro": "El color indica hasta qué punto los datos de la actividad respaldan la propuesta.",
         "high": {
-          "title": "Heurística (speed + pendiente)",
-          "body": "Patrón lift claro con movimiento coherente y cambio de altitud plausible."
+          "title": "Heurística (velocidad + pendiente)",
+          "body": "Patrón claro de remonte con movimiento uniforme y cambio de altitud plausible."
         },
         "medium": {
           "title": "Heurística (velocidad vertical)",
@@ -6271,44 +6271,44 @@
         },
         "bidir": {
           "title": "Heurística (bidireccional)",
-          "body1": "La sección parece un lift en ambas direcciones y puede requerir una revisión especial.",
+          "body1": "El tramo presenta subidas y bajadas aunque empieza y termina casi a la misma altitud.",
           "importantLead": "Importante:",
-          "body2": "Bidireccional se refiere al trazado de la Cable o línea de lift, no a la dirección del recorrido.",
+          "body2": "«Bidireccional» se refiere al perfil de altitud del remonte, no al sentido del trayecto.",
           "typicalCases": "Casos típicos:",
           "caseValley": "Cruce de valle con poco esfuerzo propio.",
-          "caseRidge": "Lift de cresta o de conexión con dirección variable.",
-          "diagramLabel": "Diagrama de lift bidireccional",
-          "diagram": "Estación superior A  <==== Cable/lift? ====>  Estación superior B",
+          "caseRidge": "Remonte de cresta o de enlace con cambios de dirección.",
+          "diagramLabel": "Diagrama de un remonte bidireccional",
+          "diagram": "Estación superior A  <==== ¿Remonte? ====>  Estación superior B",
           "body3": "Revisa el mapa, el perfil de altitud y el intervalo de tiempo antes de confirmar la propuesta."
         }
       },
       "pipeline": {
-        "title": "Pipeline de detección",
+        "title": "Proceso de detección",
         "introPrefix": "La detección combina",
         "osmSnap": "OSM-Snap",
         "and": "y",
         "heuristic": "heurística",
         "bothOn": {
           "title": "Ambos activos",
-          "body": "Las coincidencias OSM y la heurística del stream se complementan."
+          "body": "Las coincidencias de OSM y la heurística basada en los datos de la actividad se complementan."
         },
         "osmOnly": {
           "title": "Solo OSM-Snap",
-          "body": "Las propuestas surgen solo por cercanía a lifts OSM."
+          "body": "Solo se proponen tramos cercanos a remontes de OSM."
         },
         "heuristicOnly": {
           "title": "Solo heurística",
-          "body": "Las propuestas surgen solo del stream de actividad."
+          "body": "Las propuestas se basan únicamente en los datos de la actividad."
         },
         "bothOff": {
           "title": "Ambos desactivados",
-          "body": "No se generan nuevas propuestas de lift."
+          "body": "No se generan nuevas propuestas de remontes."
         },
         "applyNote": "Los cambios se aplican en la próxima detección o recálculo."
       },
       "pauseGaps": {
         "title": "Huecos por pausa",
-        "bodyPrefix": "Cuando la grabación se pausó, faltan datos del stream. El mapa puede conectar secciones, pero la detección solo evalúa datos",
+        "bodyPrefix": "Durante las pausas de grabación faltan datos de la actividad. El mapa puede unir los tramos, pero el detector solo evalúa los datos",
         "where": "donde existen puntos reales",
         "bodySuffix": "."
       }
@@ -6754,7 +6754,7 @@
           "auto": "Automático",
           "autoResolved": "Automático ({{preset}})",
           "tiny": "Compacto",
-          "small": "Standard",
+          "small": "Estándar",
           "medium": "Robusto",
           "large": "Máximo / API",
           "custom": "Personalizado"
@@ -6765,7 +6765,7 @@
         "description": "Permitir consultas directas a la base de datos"
       },
       "maxToolsPerTurn": "Llamadas a herramientas por respuesta",
-      "toolResultLimit": "Límite de resultados de herramientas",
+      "toolResultLimit": "Longitud máxima del resultado de una herramienta (× 200 caracteres)",
       "fewShotCount": "Ejemplos few-shot",
       "maxContextTokens": "Tokens máximos de contexto",
       "historyMessages": "Historial de chat (mensajes)",
@@ -6774,7 +6774,7 @@
         "label": "Modo del prompt de sistema",
         "options": {
           "compact": "Compacto (pocos tokens)",
-          "standard": "Standard",
+          "standard": "Estándar",
           "rich": "Detallado (más contexto)"
         }
       },
@@ -6845,7 +6845,7 @@
       "selectAll": "Seleccionar todo",
       "deselectAll": "Deseleccionar todo",
       "groups": {
-        "gear": "Gear",
+        "gear": "Equipo",
         "activities": "Actividades",
         "health": "Salud",
         "tags": "Etiquetas",
@@ -6853,16 +6853,16 @@
         "routes": "Rutas"
       },
       "tools": {
-        "create_gear": "Crear Gear",
-        "update_gear_metadata": "Modificar metadatos Gear",
-        "retire_gear": "Retirar Gear",
-        "set_activity_gear": "Asignar Gear a una actividad",
-        "batch_set_activity_gear": "Asignar Gear a muchas actividades",
-        "add_gear_component": "Crear componente Gear",
+        "create_gear": "Crear equipo",
+        "update_gear_metadata": "Modificar metadatos del equipo",
+        "retire_gear": "Retirar equipo",
+        "set_activity_gear": "Asignar equipo a una actividad",
+        "batch_set_activity_gear": "Asignar equipo a varias actividades",
+        "add_gear_component": "Crear un componente del equipo",
         "update_gear_component_status": "Modificar estado del componente",
         "record_gear_service_event": "Registrar evento de service",
         "create_chain_rotation": "Crear rotación de cadenas",
-        "update_gear_default_predicates": "Modificar reglas Gear predeterminadas",
+        "update_gear_default_predicates": "Modificar las reglas predeterminadas del equipo",
         "update_activity_metadata": "Modificar metadatos de actividad",
         "rename_activity": "Renombrar actividad",
         "tag_activity": "Etiquetar actividad",
@@ -6879,7 +6879,7 @@
         "enable_automation_rule": "Activar regla",
         "disable_automation_rule": "Desactivar regla",
         "apply_automation_rule_retroactively": "Aplicar regla retroactivamente",
-        "save_planned_route": "Guardar route planificada",
+        "save_planned_route": "Guardar ruta planificada",
         "create_routing_profile_variant": "Crear variante de perfil de routing"
       }
     },
@@ -7369,7 +7369,7 @@
       },
       "document_extract": {
         "label": "Documentos",
-        "description": "Extracción de texto OCR/PDF, documentos de gear y campos estructurados."
+        "description": "Extracción de texto de OCR/PDF, documentos del equipo y campos estructurados."
       },
       "markdown_extract": {
         "label": "Markdown",
@@ -7413,7 +7413,7 @@
       "title": "Prompts OCR",
       "description": "Instrucciones propias para reconocimiento de documentos. Vacío = prompt predeterminado.",
       "invoice": "Facturas",
-      "gearDocuments": "Documentos gear",
+      "gearDocuments": "Documentos del equipo",
       "placeholder": "Usar prompt predeterminado (dejar vacío)"
     },
     "shared": {
@@ -7658,7 +7658,7 @@
           "add": "añadir"
         },
         "tag": "Tag",
-        "gear": "Gear",
+        "gear": "Equipo",
         "name": "Nombre",
         "externalRead": {
           "purpose": "Propósito",
@@ -7738,19 +7738,19 @@
           "summary": "Guardar la ruta '{{route}}'"
         },
         "create_gear": {
-          "summary": "Crear nuevo Gear: {{gear}} ({{type}}), componentes: {{components}}"
+          "summary": "Crear nuevo equipo: {{gear}} ({{type}}), componentes: {{components}}"
         },
         "update_gear_metadata": {
-          "summary": "Modificar el Gear {{gear}}: {{fields}}"
+          "summary": "Modificar el equipo {{gear}}: {{fields}}"
         },
         "retire_gear": {
-          "summary": "Retirar el Gear {{gear}}"
+          "summary": "Retirar el equipo {{gear}}"
         },
         "set_activity_gear": {
-          "summary": "Asignar el Gear {{gear}} a la actividad {{activity}} como principal"
+          "summary": "Asignar el equipo {{gear}} a la actividad {{activity}} como principal"
         },
         "add_gear_component": {
-          "summary": "Añadir el componente {{component}} ({{type}}) al Gear {{gear}}"
+          "summary": "Añadir el componente {{component}} ({{type}}) al equipo {{gear}}"
         },
         "update_gear_component_status": {
           "summary": "Establecer el estado del componente {{component}} en {{status}}"
@@ -7759,19 +7759,19 @@
           "summary": "Registrar {{description}} del componente {{component}} el {{date}}"
         },
         "create_chain_rotation": {
-          "summary": "Crear la rotación de cadenas {{name}} para el Gear {{gear}} con {{count}} componentes",
-          "summary_one": "Crear la rotación de cadenas {{name}} para el Gear {{gear}} con {{count}} componente",
-          "summary_other": "Crear la rotación de cadenas {{name}} para el Gear {{gear}} con {{count}} componentes"
+          "summary": "Crear la rotación de cadenas {{name}} para el equipo {{gear}} con {{count}} componentes",
+          "summary_one": "Crear la rotación de cadenas {{name}} para el equipo {{gear}} con {{count}} componente",
+          "summary_other": "Crear la rotación de cadenas {{name}} para el equipo {{gear}} con {{count}} componentes"
         },
         "update_gear_default_predicates": {
-          "summary": "Reemplazar las condiciones predeterminadas del Gear {{gear}} ({{count}} condiciones)",
-          "summary_one": "Reemplazar las condiciones predeterminadas del Gear {{gear}} ({{count}} condición)",
-          "summary_other": "Reemplazar las condiciones predeterminadas del Gear {{gear}} ({{count}} condiciones)"
+          "summary": "Reemplazar las condiciones predeterminadas del equipo {{gear}} ({{count}} condiciones)",
+          "summary_one": "Reemplazar las condiciones predeterminadas del equipo {{gear}} ({{count}} condición)",
+          "summary_other": "Reemplazar las condiciones predeterminadas del equipo {{gear}} ({{count}} condiciones)"
         },
         "batch_set_activity_gear": {
-          "summary": "Establecer el Gear {{gear}} como principal para {{count}} actividades",
-          "summary_one": "Establecer el Gear {{gear}} como principal para {{count}} actividad",
-          "summary_other": "Establecer el Gear {{gear}} como principal para {{count}} actividades"
+          "summary": "Establecer el equipo {{gear}} como principal para {{count}} actividades",
+          "summary_one": "Establecer el equipo {{gear}} como principal para {{count}} actividad",
+          "summary_other": "Establecer el equipo {{gear}} como principal para {{count}} actividades"
         },
         "record_health_metric": {
           "summary": "Registrar {{metric}} = {{value}} para el {{date}}"
@@ -8329,8 +8329,8 @@
       "unknown": "Superficie desconocida"
     },
     "selection": {
-      "selected_one": "{{count}} selected",
-      "selected_other": "{{count}} selected"
+      "selected_one": "{{count}} seleccionado",
+      "selected_other": "{{count}} seleccionados"
     },
     "bulkDelete": {
       "title": "¿Eliminar segmentos?",
@@ -8345,8 +8345,8 @@
       "completedOnly": "No se encontraron segmentos completados."
     },
     "cards": {
-      "ownEfforts_one": "{{count}} own",
-      "ownEfforts_other": "{{count}} own"
+      "ownEfforts_one": "{{count}} propio",
+      "ownEfforts_other": "{{count}} propios"
     },
     "performance": {
       "title": "Evolución del rendimiento",
@@ -8490,7 +8490,7 @@
       "points_one": "{{count}} punto",
       "points_other": "{{count}} puntos",
       "undoTitle": "Deshacer último punto",
-      "undo": "Undo",
+      "undo": "Deshacer",
       "clearConfirm": "¿Eliminar todos los puntos?",
       "clearTitle": "Eliminar todos los puntos",
       "doubleClickHint": "Doble clic para cerrar la línea",
@@ -8516,7 +8516,7 @@
     "common": {
       "reverseDirection": "Invertir dirección",
       "reverse": "Invertir",
-      "reset": "Reset"
+      "reset": "Restablecer"
     },
     "climbTypes": {
       "standard": "Llano/Mixto",
@@ -8620,83 +8620,83 @@
     }
   },
   "manualActivity": {
-    "title": "Create activity",
-    "create": "Create activity",
-    "optional": "(optional)",
-    "none": "- none -",
-    "emptyTags": "No tags available.",
+    "title": "Crear actividad",
+    "create": "Crear actividad",
+    "optional": "(opcional)",
+    "none": "- ninguno -",
+    "emptyTags": "No hay tags disponibles.",
     "fields": {
-      "sport": "Sport",
-      "subType": "Subtype",
-      "date": "Date",
-      "time": "Time",
-      "duration": "Duration",
-      "distance": "Distance",
-      "ascent": "Ascent",
-      "descent": "Descent",
-      "activityTitle": "Title",
-      "description": "Description",
+      "sport": "Deporte",
+      "subType": "Subtipo",
+      "date": "Fecha",
+      "time": "Hora",
+      "duration": "Duración",
+      "distance": "Distancia",
+      "ascent": "Ascenso",
+      "descent": "Descenso",
+      "activityTitle": "Título",
+      "description": "Descripción",
       "tags": "Tags",
-      "gear": "Gear",
-      "electricAssist": "E-assist",
+      "gear": "Equipo",
+      "electricAssist": "Asistencia eléctrica",
       "virtual": "Virtual",
-      "rpe": "Effort (RPE)",
-      "feel": "How was it?"
+      "rpe": "Esfuerzo percibido (RPE)",
+      "feel": "¿Cómo te sentiste?"
     },
     "units": {
       "secondsShort": "s"
     },
     "hints": {
-      "electricAssist": "Electrically assisted",
-      "virtual": "Simulated GPS route"
+      "electricAssist": "Actividad con asistencia eléctrica",
+      "virtual": "Ruta GPS simulada"
     },
     "placeholders": {
-      "title": "Activity title",
-      "description": "Activity notes..."
+      "title": "Título de la actividad",
+      "description": "Notas de la actividad..."
     },
     "rpe": {
-      "setHint": "Click to set"
+      "setHint": "Haz clic para indicar el esfuerzo"
     },
     "feel": {
-      "exhausted": "Exhausted",
-      "bad": "Bad",
-      "neutral": "Neutral",
-      "good": "Good",
-      "great": "Great"
+      "exhausted": "Sin fuerzas",
+      "bad": "Mal",
+      "neutral": "Regular",
+      "good": "Bien",
+      "great": "Genial"
     },
     "toasts": {
-      "durationMissingTitle": "Duration missing",
-      "durationMissingMessage": "Enter a duration.",
-      "subTypeMissingTitle": "Subtype missing",
-      "subTypeMissingMessage": "Choose a concrete subtype.",
-      "created": "Activity created",
-      "createFailed": "Activity could not be created."
+      "durationMissingTitle": "Falta la duración",
+      "durationMissingMessage": "Indica la duración.",
+      "subTypeMissingTitle": "Falta el subtipo",
+      "subTypeMissingMessage": "Elige un subtipo concreto.",
+      "created": "Actividad creada",
+      "createFailed": "No se pudo crear la actividad."
     }
   },
   "workoutDetail": {
-    "loading": "Loading workout...",
-    "loadFailed": "Workout could not be loaded.",
-    "backToOverview": "Back to overview",
-    "allWorkouts": "All workouts",
-    "unnamed": "Unnamed workout",
-    "stepCount": "{{count}} steps",
+    "loading": "Cargando entrenamiento...",
+    "loadFailed": "No se pudo cargar el entrenamiento.",
+    "backToOverview": "Volver al resumen",
+    "allWorkouts": "Todos los entrenamientos",
+    "unnamed": "Entrenamiento sin nombre",
+    "stepCount": "Pasos: {{count}}",
     "poolLength": "Pool: {{length}} m",
-    "steps": "Steps",
-    "noSteps": "No steps available.",
-    "completed": "Completed",
-    "notCompletedYet": "Not completed yet.",
-    "repeatTimes": "repeat {{count}}x",
-    "repeat": "Repeat",
+    "steps": "Pasos",
+    "noSteps": "No hay pasos disponibles.",
+    "completed": "Actividades completadas",
+    "notCompletedYet": "Aún no has completado este entrenamiento.",
+    "repeatTimes": "Repetir {{count}}×",
+    "repeat": "Repetir",
     "table": {
-      "name": "Name",
-      "durationDistance": "Duration / distance",
-      "intensity": "Intensity"
+      "name": "Nombre",
+      "durationDistance": "Duración / distancia",
+      "intensity": "Intensidad"
     },
     "intensities": {
-      "interval": "Interval",
-      "warmup": "Warm-up",
-      "cooldown": "Cool-down",
-      "rest": "Rest"
+      "interval": "Intervalo",
+      "warmup": "Calentamiento",
+      "cooldown": "Vuelta a la calma",
+      "rest": "Descanso"
     }
   },
   "activityMiniCard": {
@@ -8747,7 +8747,7 @@
         "description": "Genera automáticamente un título según la ruta y el tipo de actividad."
       },
       "summits": {
-        "label": "Cumbres & puertos",
+        "label": "Cumbres y pasos",
         "description": "Detecta cumbres y puertos visitados."
       },
       "forests": {
@@ -8822,7 +8822,7 @@
       "unknown": "Desconocido"
     },
     "poiTypes": {
-      "restaurant": "Restaurant",
+      "restaurant": "Restaurante",
       "cafe": "Café",
       "alpine_hut": "Refugio alpino",
       "wilderness_hut": "Refugio de montaña",
@@ -8831,12 +8831,12 @@
       "bar": "Bar",
       "pub": "Pub",
       "biergarten": "Cervecería al aire libre",
-      "kiosk": "Kiosk",
+      "kiosk": "Quiosco",
       "bakery": "Panadería",
       "butcher": "Carnicería",
       "food_court": "Zona de restauración",
       "guest_house": "Casa de huéspedes",
-      "hostel": "Hostel",
+      "hostel": "Albergue",
       "hotel": "Hotel",
       "unknown": "Desconocido"
     }
@@ -8864,63 +8864,63 @@
     "liftElevation": "Remonte ↑ / ↓"
   },
   "activityEditor": {
-    "loading": "Loading activity...",
-    "notFound": "Activity not found",
-    "backToList": "Back to list",
-    "backToDetail": "Back to activity detail",
-    "title": "Edit track",
-    "noTitle": "No title",
-    "edited": "Edited",
-    "editMetadata": "Edit metadata",
-    "track": "Route",
-    "gpsPointCount": "{{count}} GPS points",
-    "outliersMarked": "{{count}} outliers marked",
-    "spikesMarked": "{{count}} spikes marked",
-    "correctedPreview": "Preview (corrected)",
+    "loading": "Cargando actividad...",
+    "notFound": "Actividad no encontrada",
+    "backToList": "Volver a la lista",
+    "backToDetail": "Volver al detalle de la actividad",
+    "title": "Editar track",
+    "noTitle": "Sin título",
+    "edited": "Editada",
+    "editMetadata": "Editar metadatos",
+    "track": "Ruta",
+    "gpsPointCount": "Puntos GPS: {{count}}",
+    "outliersMarked": "Valores atípicos marcados: {{count}}",
+    "spikesMarked": "Picos marcados: {{count}}",
+    "correctedPreview": "Vista previa de la corrección",
     "original": "Original",
-    "showCorrectedPreview": "Show corrected preview",
-    "detectedSpikes": "Detected spikes",
-    "correctedValues": "Corrected values",
-    "noHeartRate": "This activity contains no heart-rate data.",
-    "tools": "Tools",
-    "detecting": "Detecting...",
-    "detectHrSpikes": "Detect HR spikes",
-    "correctSpikes": "Correct spikes ({{count}})",
-    "detectGpsOutliers": "Detect GPS outliers",
-    "correctGps": "Correct GPS ({{count}})",
-    "saveEditsFirst": "Save edits first",
-    "applyTitle": "Apply edits and recompute metrics",
-    "computing": "Computing...",
-    "apply": "Apply",
-    "resetting": "Resetting...",
-    "reset": "Reset",
-    "savedEdits": "Saved edits ({{count}}):",
+    "showCorrectedPreview": "Mostrar vista previa de la corrección",
+    "detectedSpikes": "Picos detectados",
+    "correctedValues": "Valores corregidos",
+    "noHeartRate": "Esta actividad no contiene datos de frecuencia cardíaca.",
+    "tools": "Herramientas",
+    "detecting": "Detectando...",
+    "detectHrSpikes": "Detectar picos de FC",
+    "correctSpikes": "Corregir picos ({{count}})",
+    "detectGpsOutliers": "Detectar valores atípicos del GPS",
+    "correctGps": "Corregir GPS ({{count}})",
+    "saveEditsFirst": "Guarda primero los cambios",
+    "applyTitle": "Aplicar cambios y recalcular métricas",
+    "computing": "Calculando...",
+    "apply": "Aplicar",
+    "resetting": "Restableciendo...",
+    "reset": "Restablecer",
+    "savedEdits": "Cambios guardados ({{count}}):",
     "methods": {
-      "interpolate": "Interpolate",
-      "remove": "Remove"
+      "interpolate": "Interpolar",
+      "remove": "Eliminar"
     },
     "status": {
-      "hrSpikesDetected": "{{count}} HR spikes detected (threshold: {{threshold}} bpm)",
-      "spikeDetectionFailed": "Spike detection failed.",
-      "editsSaved": "Edits saved.",
-      "saveFailed": "Save failed.",
-      "applied": "Edits applied and metrics recomputed.",
-      "applyFailed": "Apply failed.",
+      "hrSpikesDetected": "Picos de FC detectados: {{count}} (umbral: {{threshold}} bpm)",
+      "spikeDetectionFailed": "No se pudieron detectar los picos de FC.",
+      "editsSaved": "Cambios guardados.",
+      "saveFailed": "No se pudieron guardar los cambios.",
+      "applied": "Se aplicaron los cambios y se recalcularon las métricas.",
+      "applyFailed": "No se pudieron aplicar los cambios.",
       "trimOutsideSplit": "El recorte va más allá de la división. Elige el inicio y el fin dentro de esta parte de la actividad.",
       "trimStateChanged": "La actividad acaba de cambiar. Aplica los cambios de nuevo.",
-      "resetDone": "Edits reset.",
-      "resetFailed": "Reset failed.",
-      "gpsOutliersDetected": "{{count}} GPS outliers detected (max {{maxSpeed}} m/s for {{sport}})",
-      "noGpsOutliers": "No GPS outliers detected.",
-      "gpsDetectionFailed": "GPS outlier detection failed.",
-      "gpsCorrectionSaved": "GPS correction saved."
+      "resetDone": "Se deshicieron los cambios.",
+      "resetFailed": "No se pudieron deshacer los cambios.",
+      "gpsOutliersDetected": "Valores atípicos del GPS detectados: {{count}} (máx. {{maxSpeed}} m/s para {{sport}})",
+      "noGpsOutliers": "No se detectaron valores atípicos del GPS.",
+      "gpsDetectionFailed": "Falló la detección de valores atípicos del GPS.",
+      "gpsCorrectionSaved": "Corrección del GPS guardada."
     },
     "editLabels": {
-      "hrSpikeSmooth": "Smooth HR spikes: {{count}} points ({{method}})",
-      "gpsOutlierSmooth": "Correct GPS outliers: {{count}} points ({{method}})",
-      "trimStart": "Trim start from {{timestamp}}",
-      "trimEnd": "Trim end until {{timestamp}}",
-      "crop": "Crop: {{from}} - {{to}}"
+      "hrSpikeSmooth": "Suavizar picos de FC ({{method}}). Puntos: {{count}}",
+      "gpsOutlierSmooth": "Corregir valores atípicos del GPS ({{method}}). Puntos: {{count}}",
+      "trimStart": "Nuevo inicio: {{timestamp}}",
+      "trimEnd": "Nuevo fin: {{timestamp}}",
+      "crop": "Recorte: {{from}} - {{to}}"
     },
     "heartRate": "Frecuencia cardíaca",
     "heartRateAxis": "FC (bpm)",
@@ -9683,12 +9683,12 @@
       "everestAscents": "{{count}}× Mount Everest subido",
       "everestDescents": "{{count}}× Mount Everest bajado",
       "funFacts": "Datos curiosos",
-      "liftDistance": "Distancia Lift",
-      "liftDown": "Lift ↓",
-      "liftRides": "Trayectos Lift",
-      "liftRidesLifetime": "Trayectos Lift (Lifetime)",
-      "liftUp": "Lift ↑",
-      "loadError": "Error al cargar las estadísticas Lifetime",
+      "liftDistance": "Distancia en remonte",
+      "liftDown": "Remonte ↓",
+      "liftRides": "Trayectos en remonte",
+      "liftRidesLifetime": "Total de trayectos en remonte",
+      "liftUp": "Remonte ↑",
+      "loadError": "Error al cargar las estadísticas históricas",
       "moonTrips": "{{count}}× hasta la Luna y vuelta",
       "recordStreak": "Racha récord"
     },
@@ -9857,9 +9857,9 @@
       "componentType": "Tipo de componente",
       "noAttributes": "No hay atributos definidos para este tipo de componente.",
       "selectType": "Elegir tipo...",
-      "presetGearType": "Preajuste del tipo de Gear",
+      "presetGearType": "Tipo de equipo predefinido",
       "presetGearTypeNone": "Sin preajuste",
-      "presetGearTypeHelp": "Vincula el componente a un tipo de Gear. La transferencia solo es posible a Gears compatibles.",
+      "presetGearTypeHelp": "Vincula el componente a un tipo de equipo. Solo podrás transferirlo a equipos compatibles.",
       "unsavedChangesConfirm": "¿Descartar cambios? Se perderán las entradas no guardadas.",
       "customFieldsHeader": "Campos personalizados",
       "customFieldsHint": "Los campos personalizados se guardan por separado del esquema.",
@@ -9933,18 +9933,18 @@
           "errorTitle": "Error al guardar las zonas Power"
         },
         "speed": {
-          "heading": "Zonas Speed",
+          "heading": "Zonas de velocidad",
           "thresholdPlaceholder": "Opcional",
-          "saveLabel": "Guardar zonas Speed",
-          "successTitle": "Zonas Speed guardadas",
-          "errorTitle": "Error al guardar las zonas Speed"
+          "saveLabel": "Guardar zonas de velocidad",
+          "successTitle": "Zonas de velocidad guardadas",
+          "errorTitle": "Error al guardar las zonas de velocidad"
         }
       }
     }
   },
   "mapEditor": {
     "trimSplit": {
-      "modeTrim": "Trim / Crop",
+      "modeTrim": "Recortar",
       "modeSplit": "Dividir",
       "trimTitle": "Recortar inicio y fin",
       "trimActive": "Inicio/fin recortados",
@@ -9967,14 +9967,14 @@
       "splitNow": "Dividir ahora",
       "splitting": "Dividiendo…",
       "cancel": "Cancelar",
-      "saveTrim": "Guardar trim",
+      "saveTrim": "Guardar recorte",
       "saving": "Guardando...",
       "toast": {
         "splitSuccessTitle": "Actividad dividida",
         "splitSuccessMessage": "Se crearon dos actividades.",
         "splitFailed": "División fallida",
-        "trimSaved": "Trim guardado",
-        "trimSaveFailed": "Error al guardar el trim"
+        "trimSaved": "Recorte guardado",
+        "trimSaveFailed": "No se pudo guardar el recorte"
       }
     },
     "geoSearch": {
@@ -9989,7 +9989,7 @@
         "standard": "Estándar",
         "trail": "Trail",
         "lap": "Vuelta",
-        "lift": "Lift",
+        "lift": "Remonte",
         "wintersport": "Deporte de invierno",
         "wassersport": "Deporte acuático"
       },
@@ -10007,10 +10007,10 @@
     }
   },
   "workouts": {
-    "loading": "Cargando Workouts...",
-    "empty": "No se han importado Workouts. Los Workouts se extraen automáticamente de archivos FIT.",
-    "untitled": "Workout sin título",
-    "steps": "{{count}} pasos",
+    "loading": "Cargando entrenamientos...",
+    "empty": "No se han importado entrenamientos. Los entrenamientos se extraen automáticamente de los archivos FIT.",
+    "untitled": "Entrenamiento sin título",
+    "steps": "Pasos: {{count}}",
     "loadMore": "Cargar más",
     "title": "Entrenamientos",
     "completedCount": "{{count}}× completado"
@@ -10227,7 +10227,7 @@
         "grade": "Grado",
         "duration": "Duración",
         "distance": "Distancia",
-        "speed": "Speed",
+        "speed": "Velocidad",
         "ascent": "Ascenso",
         "descent": "Descenso"
       },
@@ -10261,7 +10261,7 @@
     },
     "diveGas": {
       "modes": {
-        "closedCircuitDiluent": "Diluent (CCR)"
+        "closedCircuitDiluent": "Diluyente (CCR)"
       }
     },
     "sensors": {
@@ -10279,8 +10279,8 @@
     "ballSports": {
       "title": "Score",
       "result": "Resultado",
-      "maxBallSpeed": "Speed máxima de la pelota",
-      "avgBallSpeed": "Speed media de la pelota"
+      "maxBallSpeed": "Velocidad máxima de la pelota",
+      "avgBallSpeed": "Velocidad media de la pelota"
     },
     "zones": {
       "title": "Distribución de zonas",
@@ -10353,7 +10353,7 @@
     "titles": {
       "sac": "Escala de senderismo SAC",
       "mtb": "Dificultad MTB",
-      "vf": "Via ferrata"
+      "vf": "Vía ferrata"
     },
     "ariaLabel": "Leyenda de {{title}}",
     "unscaled": "sin escala"
@@ -10430,7 +10430,7 @@
         "description": "Actividad nocturna."
       },
       "lift": {
-        "label": "Lift",
+        "label": "Remonte",
         "description": "Actividad con apoyo de remontes."
       },
       "ultra_marathon": {
@@ -10502,7 +10502,7 @@
         "description": "Se aplica automáticamente cuando la actividad ocurre principalmente de noche."
       },
       "lift_detected": {
-        "label": "Lift",
+        "label": "Remonte",
         "description": "Se aplica automáticamente cuando se detecta uso de remontes."
       },
       "commute_auto": {
@@ -11387,7 +11387,7 @@
       "oldAutoOff": "Datos cartográficos de hace {{age}}, actualizaciones automáticas desactivadas",
       "derivedFrom": "Los datos de enrutamiento se basan en los datos cartográficos del {{date}}",
       "derivedOutdated": "Los datos de enrutamiento se basan en datos cartográficos más antiguos",
-      "derivedInputsChanged": "Los datos de enrutamiento están desactualizados porque sus entradas han cambiado, p. ej. por un área superpuesta",
+      "derivedInputsChanged": "Los datos de enrutamiento están desactualizados porque sus entradas han cambiado, p. ej. por una zona superpuesta",
       "slowUpdate": "Una actualización tarda unos {{duration}}, más que la programación (cada {{period}}): se actualiza aproximadamente cada {{every}}",
       "nextAttempt": "próximo intento automático: {{time}}",
       "timeLimit": "Límite de tiempo del trabajo cartográfico:",
@@ -11511,9 +11511,9 @@
       "cells_failed_one": "No se pudo descargar 1 celda. El resto se conservó; vuelve a intentarlo para obtener la celda que falta.",
       "cells_failed_other": "No se pudieron descargar {{count}} celdas. El resto se conservó; vuelve a intentarlo para obtener las celdas que faltan.",
       "coverage_build_failed": "Falló la creación de los datos del entorno. Vuelve a intentarlo; si sigue fallando, revisa el registro del servidor.",
-      "coverage_not_loaded": "No se crearon los mosaicos de enrutamiento porque los datos del entorno no están cargados. Actualiza primero los datos del entorno y vuelve a crear los mosaicos de enrutamiento.",
-      "routing_tiles_failed": "Falló la creación de los mosaicos de enrutamiento. Vuelve a intentarlo; si sigue fallando, revisa el registro del servidor.",
-      "routing_rebuild_in_progress": "En este servidor ya se están creando mosaicos de enrutamiento. Espera a que termine y vuelve a intentarlo.",
+      "coverage_not_loaded": "No se crearon las teselas de enrutamiento porque los datos del entorno no están cargados. Actualiza primero los datos del entorno y vuelve a crear las teselas de enrutamiento.",
+      "routing_tiles_failed": "Falló la creación de las teselas de enrutamiento. Vuelve a intentarlo. Si sigue fallando, revisa el registro del servidor.",
+      "routing_rebuild_in_progress": "En este servidor ya se están creando teselas de enrutamiento. Espera a que termine el proceso y vuelve a intentarlo.",
       "osm_remove_failed": "Falló la eliminación de los datos del mapa. Vuelve a intentarlo; si sigue fallando, revisa el registro del servidor.",
       "step_failed": "El paso «{{step}}» falló. Los detalles están en el registro del servidor.",
       "interruptedNoStep": "Interrumpida",
@@ -12017,7 +12017,7 @@
       "adminHint": "Gestiona las zonas y los geodatos de este servidor en <a>Admin › Datos</a>."
     },
     "source_remove": {
-      "file_kept": "No se pudo eliminar el archivo de mapa {{source}} y se conservó en el servidor. El área se eliminó de todos modos. Elimina el archivo manualmente para liberar espacio."
+      "file_kept": "No se pudo eliminar el archivo cartográfico {{source}} y se conservó en el servidor. La zona se eliminó de todos modos. Elimina el archivo manualmente para liberar espacio."
     },
     "cancelRun": {
       "title": "¿Cancelar el trabajo de geodatos de {{label}}?",
@@ -12397,7 +12397,7 @@
       "areaError": "Mapa sin conexión: {{reason}}",
       "section": {
         "title": "Mapa sin conexión",
-        "description": "El mapa sin conexión guarda teselas para las áreas que lo usan. Este servidor lo mantiene al día.",
+        "description": "El mapa sin conexión guarda teselas para las zonas que lo usan. Este servidor lo mantiene al día.",
         "unavailable": "Ahora mismo no se puede crear el mapa sin conexión: {{reason}}",
         "notShared": "Varias instancias pueden construir el mapa sin conexión, pero su almacenamiento es local: las demás instancias no ven los archivos. Configura un almacenamiento de objetos compartido (OFFLINE_MAP_STORE=s3).",
         "mode": "Se muestra",
@@ -12411,14 +12411,14 @@
           "local": "local en este servidor",
           "s3": "almacenamiento de objetos"
         },
-        "target": "Versión de destino",
-        "targetValue": "Versión {{date}} (esquema de teselas {{schema}})",
-        "targetNone": "todavía no se ha elegido ninguna",
+        "target": "Estado de destino",
+        "targetValue": "Estado del {{date}} (esquema de teselas {{schema}})",
+        "targetNone": "todavía no se ha elegido ninguno",
         "schemaIncompatible": "– esta versión no puede mostrar el esquema",
-        "latest": "Versión más reciente de la fuente",
-        "latestNone": "desconocida",
+        "latest": "Estado más reciente de la fuente",
+        "latestNone": "desconocido",
         "overview": "Vista general",
-        "overviewValue": "{{size}}, versión {{date}}",
+        "overviewValue": "{{size}}, estado del {{date}}",
         "overviewMissing": "todavía no creada",
         "cells": "Celdas",
         "cellsValue": "{{present}} de {{desired}} · {{size}}",
@@ -12426,12 +12426,12 @@
         "cellsWorking_other": "{{count}} en curso",
         "cellsFailed_one": "{{count}} fallida",
         "cellsFailed_other": "{{count}} fallidas",
-        "cellsPerBuild_one": "Versión {{date}}: {{count}} celda",
-        "cellsPerBuild_other": "Versión {{date}}: {{count}} celdas",
+        "cellsPerBuild_one": "Estado del {{date}}: {{count}} celda",
+        "cellsPerBuild_other": "Estado del {{date}}: {{count}} celdas",
         "areaLine_one": "{{label}}: nivel {{zoom}} · {{count}} celda · {{size}}",
         "areaLine_other": "{{label}}: nivel {{zoom}} · {{count}} celdas · {{size}}",
-        "move": "El mapa sin conexión pasa a la versión {{date}}: {{done}} de {{total}} celdas",
-        "moveNoTarget": "El mapa sin conexión pasa a una versión más reciente: {{done}} de {{total}} celdas",
+        "move": "El mapa sin conexión pasa al estado del {{date}}: {{done}} de {{total}} celdas",
+        "moveNoTarget": "El mapa sin conexión pasa a un estado más reciente: {{done}} de {{total}} celdas",
         "moveFailed_one": "{{count}} celda ha fallado.",
         "moveFailed_other": "{{count}} celdas han fallado.",
         "moveProgress": "Progreso de la actualización del mapa sin conexión",
@@ -12445,15 +12445,15 @@
         "retryRequested": "Se reintentan las celdas fallidas.",
         "update": "Poner al día",
         "updating": "Calculando el tamaño …",
-        "updateHint": "Vuelve a descargar las celdas de todas las áreas con mapa sin conexión desde la versión más reciente de la fuente.",
+        "updateHint": "Vuelve a descargar las celdas de todas las zonas con mapa sin conexión a partir del estado más reciente de la fuente.",
         "updateRequested": "Se está actualizando el mapa sin conexión.",
-        "alreadyCurrent": "El mapa sin conexión ya está en la versión {{date}}.",
+        "alreadyCurrent": "El mapa sin conexión ya usa el estado del {{date}}.",
         "estimateFailed": "No se pudo calcular el tamaño de la actualización",
-        "none": "Ninguna área usa el mapa sin conexión. Elige la función «Mapa sin conexión» en un área.",
+        "none": "Ninguna zona usa el mapa sin conexión. Elige la función «Mapa sin conexión» en una zona.",
         "updateConfirm": {
           "title": "¿Actualizar el mapa sin conexión?",
-          "message_one": "Se descargará {{count}} celda ({{size}}) de la versión {{date}}.",
-          "message_other": "Se descargarán {{count}} celdas ({{size}}) de la versión {{date}}.",
+          "message_one": "Se descargará {{count}} celda ({{size}}) del estado del {{date}}.",
+          "message_other": "Se descargarán {{count}} celdas ({{size}}) del estado del {{date}}.",
           "note": "Puede tardar y se ejecuta en segundo plano. Hasta entonces se mantiene el mapa actual."
         },
         "legacy": {
@@ -12468,17 +12468,17 @@
           "saveFailed": "No se pudo guardar el ajuste",
           "invalid": "Introduce un número entero de {{min}} a {{max}}.",
           "refreshDays": "Actualizar tras",
-          "refreshDaysHint": "En cuanto la celda más antigua de una zona con actualización automática alcanza esta antigüedad, el servidor vuelve a descargar todas las celdas de esas zonas, desde la versión semanal preferida.",
+          "refreshDaysHint": "En cuanto la celda más antigua de una zona con actualización automática alcanza esta antigüedad, el servidor vuelve a descargar todas las celdas de esas zonas a partir del estado semanal preferido.",
           "daysUnit": "días",
-          "moveBudget": "Cantidad de datos por ejecución al pasar a una versión nueva",
-          "moveBudgetHint": "Limita cuánto se descarga por ejecución al pasar a una versión nueva y al actualizar tras las actualizaciones de la aplicación. Los cambios de zonas y la vista general siempre se construyen y no cuentan. 0 quita el límite."
+          "moveBudget": "Cantidad de datos por ejecución al pasar a un estado nuevo",
+          "moveBudgetHint": "Limita cuánto se descarga por ejecución al pasar a un estado nuevo y al renovar los datos tras una actualización de la aplicación. Los cambios de zonas y la vista general siempre se procesan y no cuentan para este límite. El valor 0 quita el límite."
         }
       }
     },
     "tileServer": {
-      "title": "Servidor de tiles vectoriales",
-      "description": "Servidor local de tiles vectoriales, servido a través del proxy API autenticado en",
-      "sources": "Fuentes de tiles ({{count}})"
+      "title": "Servidor de teselas vectoriales",
+      "description": "Servidor local de teselas vectoriales, accesible a través del proxy autenticado de la API en",
+      "sources": "Fuentes de teselas ({{count}})"
     }
   },
   "workshopTasks": {
@@ -12510,7 +12510,7 @@
     },
     "afterMapUpdates": {
       "label": "Reprocesar las actividades afectadas tras las actualizaciones de los datos cartográficos",
-      "hint": "Cuando el servidor carga nuevos datos cartográficos, tus actividades en las zonas modificadas se reprocesan a partir de los archivos originales, como mucho una vez al día. Solo se renuevan los análisis relacionados con el mapa, como cimas, lugares y superficies del camino. Con muchas actividades puede tardar un rato.",
+      "hint": "Cuando el servidor carga nuevos datos cartográficos, tus actividades en las zonas modificadas se reprocesan a partir de los archivos originales, como mucho una vez al día. Solo se renuevan los análisis relacionados con el mapa, como cumbres, lugares y superficies del camino. Con muchas actividades puede tardar un rato.",
       "saveFailed": "No se pudo guardar el ajuste.",
       "lastRunTime": "Última ejecución: {{time}}",
       "lastRunStatus": "Última ejecución: {{time}} · {{status}}"

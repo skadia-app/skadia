@@ -55,7 +55,7 @@ describe('LiftHelpModal', () => {
     render(<LiftHelpModal open={true} onClose={() => {}} />)
     expect(screen.getByText(/Wichtig:/)).toBeTruthy()
     // Content explaining bidir refers to the lift route shape, not user direction
-    expect(screen.getByText(/Verlauf der/)).toBeTruthy()
+    expect(screen.getByText(/Höhenprofil der/)).toBeTruthy()
     expect(screen.getByText(/nicht auf die Richtung der Fahrt/)).toBeTruthy()
   })
 

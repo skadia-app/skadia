@@ -265,7 +265,7 @@ describe('ComponentDetailModal', () => {
     )
     // The selector must include bike.mtb and its descendant bike.mtb.enduro,
     // and must NOT include bike.road (sibling subtree) or bike (ancestor).
-    const presetSelect = screen.getByLabelText('Geartyp-Voreinstellung') as HTMLSelectElement
+    const presetSelect = screen.getByLabelText('Voreingestellter Ausrüstungstyp') as HTMLSelectElement
     const optionValues = Array.from(presetSelect.options)
       .map(o => o.value)
       .sort()
@@ -286,7 +286,7 @@ describe('ComponentDetailModal', () => {
     render(
       <ComponentDetailModal slot={forkSlot} component={null} schema={schema} onSave={vi.fn()} onCancel={vi.fn()} />,
     )
-    expect(screen.queryByLabelText('Geartyp-Voreinstellung')).not.toBeInTheDocument()
+    expect(screen.queryByLabelText('Voreingestellter Ausrüstungstyp')).not.toBeInTheDocument()
   })
 
   it('TestPresetClearsToNullWhenLeftEmpty', () => {
