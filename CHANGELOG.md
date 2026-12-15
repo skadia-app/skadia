@@ -90,6 +90,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ### Fixed
 
+- Gear category pages now show maintenance alerts only for equipment in that category instead of alerts from unrelated categories.
 - Pace comparisons now use the same distance as the main curve, including 500 m for rowing and 100 m for swimming.
 - Pinned climbs stay highlighted at the correct position when you switch between time and distance or the elevation chart redraws. Switching recordings clears the previous climb.
 - Pace and gear charts now display reliably when a steady pace or gear ratio puts a tick at the edge of the scale.

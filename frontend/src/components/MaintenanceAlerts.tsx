@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { fetchMaintenanceAlerts } from '@/api/gear'
 import type { MaintenanceAlert } from '@/api/types'
+import type { GearCategoryScope } from '@/lib/gearSchemaTypes'
 import { formatUsageMetricValue } from '@/lib/gearUsageMetrics'
 import { displayServiceIntervalName } from '@/lib/i18nDisplay'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
@@ -14,11 +15,15 @@ type AlertGroup = {
   alerts: MaintenanceAlert[]
 }
 
-export default function MaintenanceAlerts() {
+type MaintenanceAlertsProps = {
+  scope?: GearCategoryScope
+}
+
+export default function MaintenanceAlerts({ scope }: MaintenanceAlertsProps) {
   const { t } = useTranslation()
   const { data: alerts } = useQuery({
-    queryKey: ['maintenance-alerts'],
-    queryFn: fetchMaintenanceAlerts,
+    queryKey: ['maintenance-alerts', ...(scope ? [scope] : [])],
+    queryFn: () => fetchMaintenanceAlerts(scope),
   })
 
   if (!alerts || alerts.length === 0) return null

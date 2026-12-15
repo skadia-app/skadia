@@ -7,6 +7,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import GearPage from './GearPage'
 import { downloadGearDocumentBlob, fetchGear, fetchGearDocuments } from '@/api/gear'
 import type { Gear, GearDocument } from '@/api/types'
+import type { GearCategoryScope } from '@/lib/gearSchemaTypes'
 
 const mockUserPrefs = vi.hoisted((): { locale: string; units: 'metric' | 'imperial' } => ({
   locale: 'de',
@@ -23,8 +24,10 @@ vi.mock('@/api/gear', () => ({
 vi.mock('@/api/hardware', () => ({
   fetchDevices: vi.fn(() => Promise.resolve([])),
 }))
+const mockMaintenanceAlerts = vi.hoisted(() => vi.fn((_props: { scope?: GearCategoryScope }) => null))
+
 vi.mock('@/components/MaintenanceAlerts', () => ({
-  default: () => null,
+  default: (props: { scope?: GearCategoryScope }) => mockMaintenanceAlerts(props),
 }))
 vi.mock('@/components/GearMergePanel', () => ({
   default: () => null,
@@ -48,6 +51,7 @@ describe('GearPage', () => {
   beforeEach(() => {
     mockUserPrefs.locale = 'de'
     mockUserPrefs.units = 'metric'
+    mockMaintenanceAlerts.mockClear()
     vi.mocked(fetchGear).mockResolvedValue([])
     vi.mocked(fetchGearDocuments).mockResolvedValue([])
     vi.mocked(downloadGearDocumentBlob).mockResolvedValue('blob:gear-photo')
@@ -167,6 +171,52 @@ describe('GearPage', () => {
     expect(await screen.findByText('Status Test')).toBeInTheDocument()
     expect(screen.getByText('Unbekannter Status')).toBeInTheDocument()
     expect(screen.queryByText('private_backend_status')).not.toBeInTheDocument()
+  })
+
+  it('passes the active category scope to MaintenanceAlerts when ?type= is valid', async () => {
+    vi.mocked(fetchGear).mockResolvedValue([
+      gearFixture({ id: 'bike-1', name: 'Trail Bike', type: 'bike', scope: 'bike' }),
+      gearFixture({ id: 'shoe-1', name: 'Trail Shoe', type: 'shoes', scope: 'shoes' }),
+    ])
+
+    renderGearPage('/gear?type=shoes')
+
+    expect(await screen.findByText('Trail Shoe')).toBeInTheDocument()
+    expect(mockMaintenanceAlerts).toHaveBeenLastCalledWith({ scope: 'shoes' })
+  })
+
+  it('passes the active category scope to MaintenanceAlerts even when the category has no gear items', async () => {
+    vi.mocked(fetchGear).mockResolvedValue([
+      gearFixture({ id: 'bike-1', name: 'Trail Bike', type: 'bike', scope: 'bike' }),
+    ])
+
+    renderGearPage('/gear?type=shoes')
+
+    expect(await screen.findByText('Noch keine Ausrüstung in dieser Kategorie.')).toBeInTheDocument()
+    expect(mockMaintenanceAlerts).toHaveBeenLastCalledWith({ scope: 'shoes' })
+  })
+
+  it('does not forward an unrecognized ?type= value as MaintenanceAlerts scope', async () => {
+    vi.mocked(fetchGear).mockResolvedValue([
+      gearFixture({ id: 'bike-1', name: 'Trail Bike', type: 'bike', scope: 'bike' }),
+    ])
+
+    renderGearPage('/gear?type=unknown_scope')
+
+    expect(await screen.findByText('Trail Bike')).toBeInTheDocument()
+    expect(mockMaintenanceAlerts).toHaveBeenLastCalledWith({ scope: undefined })
+  })
+
+  it('passes no scope to MaintenanceAlerts on the category overview', async () => {
+    vi.mocked(fetchGear).mockResolvedValue([
+      gearFixture({ id: 'bike-1', name: 'Trail Bike', type: 'bike', scope: 'bike' }),
+    ])
+
+    renderGearPage('/gear')
+
+    expect(await screen.findByText('1')).toBeInTheDocument()
+    expect(screen.getByText('Räder')).toBeInTheDocument()
+    expect(mockMaintenanceAlerts).toHaveBeenLastCalledWith({})
   })
 })
 

@@ -1,5 +1,6 @@
 import { apiClient, apiDownload, apiUpload, API_BASE } from './client'
 import { getToken } from '@/lib/auth'
+import type { GearCategoryScope } from '@/lib/gearSchemaTypes'
 import type {
   Gear,
   MaintenanceAlert,
@@ -213,8 +214,9 @@ export async function fetchComponentPresets(gearType?: string): Promise<Componen
   return apiClient<ComponentTypePreset[]>(`/gear/component-presets${params}`)
 }
 
-export async function fetchMaintenanceAlerts(): Promise<MaintenanceAlert[]> {
-  return apiClient<MaintenanceAlert[]>('/gear/maintenance-alerts')
+export async function fetchMaintenanceAlerts(scope?: GearCategoryScope): Promise<MaintenanceAlert[]> {
+  const params = scope ? `?scope=${encodeURIComponent(scope)}` : ''
+  return apiClient<MaintenanceAlert[]>(`/gear/maintenance-alerts${params}`)
 }
 
 // --- Bike Setups ---
