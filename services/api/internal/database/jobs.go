@@ -190,6 +190,11 @@ func (db *DB) UpdateRunningBackgroundJobMetadata(ctx context.Context, jobID stri
 	return tag.RowsAffected() > 0, nil
 }
 
+// ErrBackgroundJobNotTransitioned is returned when a required background_jobs
+// state transition affected zero rows (for example, the job does not exist,
+// does not match the expected owner/type, or already reached a terminal state).
+var ErrBackgroundJobNotTransitioned = errors.New("background job not transitioned")
+
 // CompleteJobOptions controls notification emission when completing a background job.
 type CompleteJobOptions struct {
 	SuppressSuccessNotification bool
@@ -202,6 +207,98 @@ type CompleteJobOptions struct {
 // notifications are not emitted. It also creates a best-effort notification.
 func (db *DB) CompleteBackgroundJob(ctx context.Context, jobID string, failed bool, errorText string) error {
 	return db.CompleteBackgroundJobWithOptions(ctx, jobID, failed, errorText, CompleteJobOptions{})
+}
+
+// ClaimOwnedBackgroundJobForRun atomically claims a queued background job
+// owned by userID of jobType for execution by transitioning it to 'running'
+// and updating started_at and updated_at. It returns (true, nil) when this
+// caller acquired the claim, or (false, nil) when no matching queued job
+// exists (for example, it is already running, terminal, owned by another user,
+// or a scheduler task).
+func (db *DB) ClaimOwnedBackgroundJobForRun(
+	ctx context.Context,
+	jobID, userID, jobType string,
+) (bool, error) {
+	tag, err := db.Pool.Exec(ctx,
+		`UPDATE background_jobs
+		 SET status = 'running',
+		     started_at = NOW(),
+		     updated_at = NOW()
+		 WHERE id = $1::uuid
+		   AND user_id = $2
+		   AND job_type = $3
+		   AND status = 'queued'
+		   AND task_key IS NULL`,
+		jobID, userID, jobType,
+	)
+	if err != nil {
+		return false, err
+	}
+	return tag.RowsAffected() > 0, nil
+}
+
+// CompleteOwnedBackgroundJobWithMetadata atomically persists metadata and
+// transitions a running or pending job owned by userID of jobType to
+// 'completed' or 'failed', setting finished_at and updated_at.
+//
+// Unlike CompleteBackgroundJob, it returns ErrBackgroundJobNotTransitioned when
+// zero rows were updated so callers publishing external artifacts can abort and
+// clean up instead of leaving an artifact attached to a nonterminal or foreign
+// job. On transition it emits the same best-effort completion notification as
+// CompleteBackgroundJobWithOptions.
+func (db *DB) CompleteOwnedBackgroundJobWithMetadata(
+	ctx context.Context,
+	jobID, userID, jobType string,
+	failed bool,
+	errorText string,
+	metadata []byte,
+	opts CompleteJobOptions,
+) error {
+	status := "completed"
+	if failed {
+		status = "failed"
+	}
+	if len(metadata) == 0 {
+		metadata = []byte("{}")
+	}
+	var entityName *string
+	err := db.Pool.QueryRow(ctx,
+		`UPDATE background_jobs
+		 SET status = $4,
+		     error = NULLIF($5, ''),
+		     metadata = $6::jsonb,
+		     finished_at = NOW(),
+		     updated_at = NOW()
+		 WHERE id = $1::uuid
+		   AND user_id = $2
+		   AND job_type = $3
+		   AND status IN ('running', 'pending')
+		   AND task_key IS NULL
+		 RETURNING entity_name`,
+		jobID, userID, jobType, status, errorText, string(metadata),
+	).Scan(&entityName)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return fmt.Errorf("%w: job %s (%s)", ErrBackgroundJobNotTransitioned, jobID, jobType)
+	}
+	if err != nil {
+		return err
+	}
+	if (!failed && opts.SuppressSuccessNotification) || (failed && opts.SuppressFailureNotification) {
+		return nil
+	}
+	if failed && jobStopNotNotified(errorText) {
+		return nil
+	}
+	if userID == SystemJobUserID {
+		if failed {
+			if err := NotifyAdminsOfSystemJobFailure(ctx, db.Pool, jobType, entityName, errorText); err != nil {
+				slog.Warn("notify admins of system job failure", "job_id", jobID, "job_type", jobType, "error", err)
+			}
+		}
+		return nil
+	}
+	db.notifyJobCompletion(ctx, userID, jobType, entityName, failed)
+	return nil
 }
 
 // GetBackgroundJobByType loads a single background job by ID, scoped to
