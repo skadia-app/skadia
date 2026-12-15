@@ -129,7 +129,7 @@ type Service struct {
 
 // NewService constructs a Service with the provided dependencies.
 // segmentMatcher may be nil; the step will be skipped. Publisher interfaces
-// are wired by the caller after construction (see cmd/api/main.go) so that
+// are wired by the caller after construction (see cmd/api/handler_wiring.go) so that
 // untyped-nil semantics survive when NATS is unavailable.
 func NewService(
 	db *database.DB,
