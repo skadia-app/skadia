@@ -45,6 +45,9 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 ### Changed
 
 - At startup, Skadia loads only your chosen language and the English fallback. If the download fails, you can keep using the current language and retry without reloading the page.
+- Automation rules run once in priority order. A later rule can use tags, equipment and other changes made by an earlier rule. Day and hour conditions use the activity’s local time when available. A stop inside an area requires a continuous stay, and missing tracks no longer count as visits outside the area.
+- The default Frost rule uses the recorded temperature when weather data is unavailable. The default Night rule includes nautical and astronomical twilight. Customized defaults stay unchanged. Upgrading does not reapply rules to existing activities. Preview the changes before applying them to older recordings.
+
 - An equipment condition such as “is not Bike A” also matches activities without primary equipment. Add “is set” to limit it to other assigned equipment. An explicit tag removal can remove manually assigned tags.
 - Manual rule runs, recalculations and repeated imports update activity data without sending notifications, dispatching webhooks or starting scheduled tasks. New imports evaluate enrichment rules after processing the activity.
 
