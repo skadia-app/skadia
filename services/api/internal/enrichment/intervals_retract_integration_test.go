@@ -1,20 +1,24 @@
 package enrichment
 
-// Integration tests for retractIntervalTag — verify the transaction wrapper
-// from #22 and the legacy-name cleanup from #23.
+// Integration tests for clearActivityIntervals — verify interval cleanup
+// deletes activity_intervals without touching tags, activity_tags, or
+// activities.tags (tag ownership lives in the automation rule).
 //
 // Requires TEST_DATABASE_URL to be set; the whole suite is skipped otherwise.
 
 import (
 	"context"
-	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/skadia-app/skadia/services/api/internal/automation"
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 )
 
 func retractTestPool(t *testing.T) *pgxpool.Pool {
@@ -70,7 +74,7 @@ func retractInsertTag(t *testing.T, pool *pgxpool.Pool, userID, name string) str
 	var tagID string
 	err := pool.QueryRow(context.Background(), `
 		INSERT INTO tags (user_id, name, color, text_color, is_auto, category)
-		VALUES ($1, $2, '#EF4444', '#FFFFFF', true, 'activity')
+		VALUES ($1, $2, '#EF4444', '#FFFFFF', false, 'custom')
 		ON CONFLICT (user_id, name) DO UPDATE SET name = tags.name
 		RETURNING id
 	`, userID, name).Scan(&tagID)
@@ -92,74 +96,31 @@ func retractLinkTag(t *testing.T, pool *pgxpool.Pool, activityID, tagID, assigne
 	}
 }
 
-// TestRetractIntervalTag_RemovesBothCanonicalAndLegacy verifies that
-// retractIntervalTag cleans up both "Intervalltraining" (canonical) and the
-// legacy "Intervall-Training" name in a single transaction (#22, #23).
-func TestRetractIntervalTag_RemovesBothCanonicalAndLegacy(t *testing.T) {
+// TestClearActivityIntervals_DeletesIntervalsWithoutTouchingTags verifies that
+// clearActivityIntervals wipes activity_intervals while leaving tags,
+// activity_tags, and activities.tags completely untouched.
+func TestClearActivityIntervals_DeletesIntervalsWithoutTouchingTags(t *testing.T) {
 	pool := retractTestPool(t)
 	db := &database.DB{Pool: pool}
 	userID := retractTestUser(t, pool)
 	activityID := retractTestActivity(t, pool, userID,
-		[]string{"Intervalltraining", "Intervall-Training", "manual-tag"})
+		[]string{"Intervalltraining", "manual-tag"})
 
-	// Seed both tag names linked to the activity as auto-assigned.
-	canonicalID := retractInsertTag(t, pool, userID, "Intervalltraining")
-	legacyID := retractInsertTag(t, pool, userID, "Intervall-Training")
-	retractLinkTag(t, pool, activityID, canonicalID, "auto")
-	retractLinkTag(t, pool, activityID, legacyID, "auto")
+	intervalTagID := retractInsertTag(t, pool, userID, "Intervalltraining")
+	retractLinkTag(t, pool, activityID, intervalTagID, "rule")
 
-	// Insert a fake interval row so we can verify it is wiped by the retraction.
-	_, err := pool.Exec(context.Background(), `
+	if _, err := pool.Exec(context.Background(), `
 		INSERT INTO activity_intervals
 		    (activity_id, segment_num, start_time, end_time, duration_s, intensity)
 		VALUES ($1, 1, NOW(), NOW() + INTERVAL '60 seconds', 60, 'hard')
-	`, activityID)
-	if err != nil {
+	`, activityID); err != nil {
 		t.Fatalf("seed interval: %v", err)
 	}
 
-	retractIntervalTag(context.Background(), db, activityID, userID)
-
-	// Verify both tag names are unlinked.
-	var remainingLinks int
-	if err := pool.QueryRow(context.Background(), `
-		SELECT COUNT(*) FROM activity_tags at
-		JOIN tags t ON at.tag_id = t.id
-		WHERE at.activity_id = $1
-		  AND t.name IN ('Intervalltraining', 'Intervall-Training')
-	`, activityID).Scan(&remainingLinks); err != nil {
-		t.Fatalf("count links: %v", err)
-	}
-	if remainingLinks != 0 {
-		t.Errorf("expected 0 remaining interval-tag links, got %d", remainingLinks)
+	if err := clearActivityIntervals(t.Context(), db, activityID); err != nil {
+		t.Fatal(err)
 	}
 
-	// Verify both names are stripped from the denormalised tags array.
-	var remainingTags []string
-	if err := pool.QueryRow(context.Background(),
-		`SELECT COALESCE(tags, '{}') FROM activities WHERE id = $1`,
-		activityID).Scan(&remainingTags); err != nil {
-		t.Fatalf("fetch tags: %v", err)
-	}
-	for _, name := range []string{"Intervalltraining", "Intervall-Training"} {
-		for _, t2 := range remainingTags {
-			if t2 == name {
-				t.Errorf("tags array still contains %q: %v", name, remainingTags)
-			}
-		}
-	}
-	// "manual-tag" must be preserved.
-	hasManual := false
-	for _, t2 := range remainingTags {
-		if t2 == "manual-tag" {
-			hasManual = true
-		}
-	}
-	if !hasManual {
-		t.Errorf("non-interval tag 'manual-tag' was erroneously removed: %v", remainingTags)
-	}
-
-	// Verify intervals are wiped.
 	var intervalCount int
 	if err := pool.QueryRow(context.Background(),
 		`SELECT COUNT(*) FROM activity_intervals WHERE activity_id = $1`,
@@ -167,49 +128,145 @@ func TestRetractIntervalTag_RemovesBothCanonicalAndLegacy(t *testing.T) {
 		t.Fatalf("count intervals: %v", err)
 	}
 	if intervalCount != 0 {
-		t.Errorf("expected 0 intervals after retraction, got %d", intervalCount)
+		t.Errorf("expected 0 intervals after clearActivityIntervals, got %d", intervalCount)
 	}
-}
 
-// TestRetractIntervalTag_PreservesManualTag verifies that a manually-assigned
-// "Intervalltraining" tag survives the retraction (auto vs. manual distinction).
-func TestRetractIntervalTag_PreservesManualTag(t *testing.T) {
-	pool := retractTestPool(t)
-	db := &database.DB{Pool: pool}
-	userID := retractTestUser(t, pool)
-	activityID := retractTestActivity(t, pool, userID, []string{"Intervalltraining"})
-
-	tagID := retractInsertTag(t, pool, userID, "Intervalltraining")
-	retractLinkTag(t, pool, activityID, tagID, "manual")
-
-	retractIntervalTag(context.Background(), db, activityID, userID)
-
-	// Manual link must remain.
 	var remainingLinks int
 	if err := pool.QueryRow(context.Background(), `
-		SELECT COUNT(*) FROM activity_tags
-		WHERE activity_id = $1 AND tag_id = $2
-	`, activityID, tagID).Scan(&remainingLinks); err != nil {
+		SELECT COUNT(*) FROM activity_tags WHERE activity_id = $1 AND tag_id = $2
+	`, activityID, intervalTagID).Scan(&remainingLinks); err != nil {
 		t.Fatalf("count links: %v", err)
 	}
 	if remainingLinks != 1 {
-		t.Errorf("manual-assigned Intervalltraining link was removed (got %d, want 1)", remainingLinks)
+		t.Errorf("expected rule-assigned interval tag link to remain untouched, got %d", remainingLinks)
 	}
 
-	// Tag must still be in the denormalised array.
 	var remainingTags []string
 	if err := pool.QueryRow(context.Background(),
 		`SELECT COALESCE(tags, '{}') FROM activities WHERE id = $1`,
 		activityID).Scan(&remainingTags); err != nil {
 		t.Fatalf("fetch tags: %v", err)
 	}
-	found := false
-	for _, t2 := range remainingTags {
-		if t2 == "Intervalltraining" {
-			found = true
+	if !slices.Contains(remainingTags, "Intervalltraining") || !slices.Contains(remainingTags, "manual-tag") {
+		t.Errorf("activities.tags modified unexpectedly: %v", remainingTags)
+	}
+}
+
+// TestExtractIntervalsFromSplits_DoesNotWriteTags verifies that Tier-1 split
+// extraction persists activity_intervals without creating or linking tags.
+func TestExtractIntervalsFromSplits_DoesNotWriteTags(t *testing.T) {
+	pool := retractTestPool(t)
+	db := &database.DB{Pool: pool}
+	userID := retractTestUser(t, pool)
+	activityID := retractTestActivity(t, pool, userID, []string{})
+	now := time.Now().UTC().Truncate(time.Second)
+
+	for i, st := range []string{"interval_warmup", "interval_active", "interval_rest"} {
+		start := now.Add(time.Duration(i*60) * time.Second)
+		end := start.Add(60 * time.Second)
+		if _, err := pool.Exec(context.Background(), `
+			INSERT INTO activity_splits (activity_id, message_index, split_type, start_time, end_time, total_elapsed_time_s)
+			VALUES ($1, $2, $3, $4, $5, 60)
+		`, activityID, i, st, start, end); err != nil {
+			t.Fatalf("seed split %d: %v", i, err)
 		}
 	}
-	if !found {
-		t.Errorf("manually-tagged Intervalltraining was stripped from tags array: %v", remainingTags)
+
+	count, err := extractIntervalsFromSplits(context.Background(), db, activityID, userID)
+	if err != nil {
+		t.Fatalf("extractIntervalsFromSplits: %v", err)
 	}
+	if count != 3 {
+		t.Fatalf("extracted interval count = %d, want 3", count)
+	}
+
+	var tagCount int
+	if err := pool.QueryRow(context.Background(),
+		`SELECT COUNT(*) FROM tags WHERE user_id = $1 AND name = 'Intervalltraining'`,
+		userID).Scan(&tagCount); err != nil {
+		t.Fatalf("count tags: %v", err)
+	}
+	if tagCount != 0 {
+		t.Fatalf("extractIntervalsFromSplits must not create Intervalltraining tag, found %d", tagCount)
+	}
+
+	var actTags []string
+	if err := pool.QueryRow(context.Background(),
+		`SELECT COALESCE(tags, '{}') FROM activities WHERE id = $1`,
+		activityID).Scan(&actTags); err != nil {
+		t.Fatalf("read activities.tags: %v", err)
+	}
+	if len(actTags) != 0 {
+		t.Fatalf("activities.tags = %v, want empty", actTags)
+	}
+}
+
+func TestRunStreamEnrichmentPropagatesIntervalCleanupFailure(t *testing.T) {
+	pool := retractTestPool(t)
+	ctx := t.Context()
+	userID := retractTestUser(t, pool)
+	id := retractTestActivity(t, pool, userID, []string{})
+	if _, err := pool.Exec(ctx, `INSERT INTO activity_streams (activity_id, time) VALUES ($1, now())`, id); err != nil {
+		t.Fatal(err)
+	}
+	cfg := pool.Config()
+	cfg.ConnConfig.RuntimeParams["default_transaction_read_only"] = "on"
+	readOnly, err := pgxpool.NewWithConfig(ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer readOnly.Close()
+	db := &database.DB{Pool: readOnly}
+	for _, strict := range []bool{false, true} {
+		err := RunStreamEnrichment(ctx, db, userID, id, StreamEnrichmentSettings{
+			EnableIntervalDetection: true, FailOnModuleError: strict,
+		})
+		if err == nil || !strings.Contains(err.Error(), "intervals: clear stale evidence") {
+			t.Fatalf("strict=%t: expected interval cleanup failure, got %v", strict, err)
+		}
+	}
+}
+
+func TestRecommendedIntervalRuleIsOptionalAndAdditive(t *testing.T) {
+	pool := retractTestPool(t)
+	ctx := t.Context()
+	db := &database.DB{Pool: pool}
+	userID := retractTestUser(t, pool)
+	db.SeedRecommendedRules(ctx, userID)
+	id := retractTestActivity(t, pool, userID, []string{})
+	if _, err := pool.Exec(ctx, `INSERT INTO activity_intervals
+		(activity_id, segment_num, start_time, end_time, duration_s, intensity)
+		VALUES ($1, 1, now(), now()+interval '60 seconds',60,'hard')`, id); err != nil {
+		t.Fatal(err)
+	}
+	all, err := db.ListRules(ctx, userID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range all {
+		if all[i].Name != "Intervalltraining" || all[i].IsSystem {
+			continue
+		}
+		rule := all[i : i+1]
+		apply := func(enabled, want bool) {
+			t.Helper()
+			rule[0].IsActive = enabled
+			if _, err := automation.ApplyRulesToActivity(ctx, db, id, userID, rule, automation.Enriched); err != nil {
+				t.Fatal(err)
+			}
+			var linked bool
+			if err := pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM activity_tags a JOIN tags t ON t.id=a.tag_id
+				WHERE a.activity_id=$1 AND t.user_id=$2 AND t.name='Intervalltraining' AND a.assigned_by='rule')`, id, userID).Scan(&linked); err != nil || linked != want {
+				t.Fatalf("enabled=%v linked=%v want=%v err=%v", enabled, linked, want, err)
+			}
+		}
+		apply(false, false)
+		apply(true, true)
+		if err := enrichStreamIntervalsHeuristic(ctx, db, userID, id, nil, false); err != nil {
+			t.Fatal(err)
+		}
+		apply(true, true)
+		return
+	}
+	t.Fatal("recommended interval rule missing")
 }

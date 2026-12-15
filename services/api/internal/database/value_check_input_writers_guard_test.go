@@ -116,8 +116,6 @@ var checkInputWriterExceptions = map[string]string{
 
 	// Not a check input after all.
 	"internal/database/activity_country_backfill.go:backfillActivityCountries": "dynamic SET list of geocoded place-name columns only",
-	"internal/enrichment/intervals.go:retractIntervalTag":                      "the interval-training tag only; not a system modifier tag, so the tag trigger leaves the flags alone",
-	"internal/enrichment/intervals.go:upsertIntervalTag":                       "the interval-training tag only; not a system modifier tag, so the tag trigger leaves the flags alone",
 
 	// Re-check on demand, by design.
 	"internal/database/device_value_rules.go:PutDeviceValueRule": "a stored rule takes effect when the device's activities are re-checked: the explicit apply (ApplyDeviceValueRules starts the value_check job) or the activity's next check",

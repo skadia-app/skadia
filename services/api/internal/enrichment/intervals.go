@@ -175,14 +175,6 @@ func extractIntervalsFromSplits(ctx context.Context, db *database.DB, activityID
 		return 0, fmt.Errorf("intervals: commit tx: %w", err)
 	}
 
-	// Auto-tag "Intervalltraining"
-	if count > 0 {
-		if err := upsertIntervalTag(ctx, db, activityID, userID); err != nil {
-			slog.Warn("intervals: auto-tag from splits failed",
-				"activity_id", activityID, "error", err)
-		}
-	}
-
 	slog.Info("intervals: extracted from FIT splits",
 		"activity_id", activityID, "intervals", count)
 	return count, nil
@@ -230,10 +222,12 @@ func enrichStreamIntervals(ctx context.Context, db *database.DB, userID, activit
 	var sportType string
 	var isElectric bool
 	if err := db.Pool.QueryRow(ctx,
-		"SELECT sport_type, COALESCE(is_electric, false) FROM activities WHERE id = $1",
-		activityID).Scan(&sportType, &isElectric); err != nil && !errors.Is(err, pgx.ErrNoRows) {
-		slog.Warn("intervals: load sport_type/is_electric failed",
-			"activity_id", activityID, "error", err)
+		"SELECT sport_type, COALESCE(is_electric, false) FROM activities WHERE id = $1 AND user_id = $2",
+		activityID, userID).Scan(&sportType, &isElectric); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		return fmt.Errorf("intervals: load sport: %w", err)
 	}
 
 	eligible := intervalEligibleExtra[sportType]
@@ -247,15 +241,13 @@ func enrichStreamIntervals(ctx context.Context, db *database.DB, userID, activit
 		}
 	}
 	if !eligible {
-		retractIntervalTag(ctx, db, activityID, userID)
-		return nil
+		return clearActivityIntervals(ctx, db, activityID)
 	}
 
 	// Tier 1: FIT Splits (zero false positives).
 	inserted, err := extractIntervalsFromSplits(ctx, db, activityID, userID)
 	if err != nil {
-		slog.Warn("intervals: splits extraction failed, falling through to heuristic",
-			"activity_id", activityID, "error", err)
+		return err
 	}
 	if inserted > 0 {
 		return nil // Tier-1 found intervals, done
@@ -268,8 +260,10 @@ func enrichStreamIntervals(ctx context.Context, db *database.DB, userID, activit
 // enrichStreamIntervalsHeuristic is the Tier-2 binary-segmentation detector.
 // It mirrors services/ml/enrichment/intervals.py but with additional gates:
 //   - minimum intervalMinHardSegments (3) hard phases required
-//   - confidence score >= 0.7 required before tagging
-//   - retraction: removes auto-tag + intervals when evidence is insufficient
+//   - confidence score >= 0.7 required before storing intervals
+//
+// The recommended Intervalltraining rule is additive. Losing the evidence
+// clears intervals but does not remove previously assigned tags.
 //
 // isElectric suppresses the Power channel (motor assist dominates the signal
 // on e-bikes, so high power does not imply a hard training phase).
@@ -286,26 +280,22 @@ func enrichStreamIntervalsHeuristic(ctx context.Context, db *database.DB, userID
 		}
 	}
 
-	// Any early exit path below must also retract a stale tag + activity_intervals
-	// rows from a previous enrichment. Without this, a device that once recorded
-	// HR but no longer does (battery empty, strap removed, e-bike with power-only
-	// sensor after a firmware change) would keep its old "Intervalltraining" tag
-	// forever via the has_structured_intervals automation rule.
+	// Any early exit path below clears stale activity_intervals rows from a
+	// previous enrichment so downstream automation rules (has_structured_intervals)
+	// see accurate interval state. Tag ownership lives exclusively in the
+	// automation rule, so enrichment never mutates tags directly.
 	if len(pts) < 2 {
-		retractIntervalTag(ctx, db, activityID, userID)
-		return nil
+		return clearActivityIntervals(ctx, db, activityID)
 	}
 	durationS := pts[len(pts)-1].T.Sub(pts[0].T).Seconds()
 	if durationS < intervalMinActivityS {
-		retractIntervalTag(ctx, db, activityID, userID)
-		return nil
+		return clearActivityIntervals(ctx, db, activityID)
 	}
 
 	// 2. Extract + smooth primary signal.
 	signal := extractSignal(pts, isElectric)
 	if signal == nil {
-		retractIntervalTag(ctx, db, activityID, userID)
-		return nil
+		return clearActivityIntervals(ctx, db, activityID)
 	}
 
 	// 3. Binary segmentation.
@@ -318,8 +308,7 @@ func enrichStreamIntervalsHeuristic(ctx context.Context, db *database.DB, userID
 	sortSegments(segs)
 
 	if len(segs) == 0 {
-		retractIntervalTag(ctx, db, activityID, userID)
-		return nil
+		return clearActivityIntervals(ctx, db, activityID)
 	}
 
 	// 4. Classify segments.
@@ -332,21 +321,24 @@ func enrichStreamIntervalsHeuristic(ctx context.Context, db *database.DB, userID
 		}
 	}
 	if hardCount < intervalMinHardSegments {
-		retractIntervalTag(ctx, db, activityID, userID)
-		return nil
+		return clearActivityIntervals(ctx, db, activityID)
 	}
 
-	// 5. Confidence check — only tag at confidence >= 0.7.
+	// 5. Confidence check — only persist intervals at confidence >= 0.7.
 	confidence := computeIntervalConfidence(classified)
 	if confidence < 0.7 {
 		slog.Debug("intervals: rejected — confidence too low",
 			"activity_id", activityID, "confidence", confidence, "hard_segments", hardCount)
-		retractIntervalTag(ctx, db, activityID, userID)
-		return nil
+		return clearActivityIntervals(ctx, db, activityID)
 	}
 
-	// 6. Persist results.
-	if _, err := db.Pool.Exec(ctx,
+	// Replace all intervals atomically so a partial detection cannot feed rules.
+	tx, err := db.Pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("intervals: begin replacement: %w", err)
+	}
+	defer tx.Rollback(ctx)
+	if _, err := tx.Exec(ctx,
 		"DELETE FROM activity_intervals WHERE activity_id = $1",
 		activityID,
 	); err != nil {
@@ -354,7 +346,7 @@ func enrichStreamIntervalsHeuristic(ctx context.Context, db *database.DB, userID
 	}
 
 	for i, seg := range classified {
-		if _, err := db.Pool.Exec(ctx, `
+		if _, err := tx.Exec(ctx, `
 			INSERT INTO activity_intervals
 			    (activity_id, segment_num, start_time, end_time,
 			     duration_s, avg_power_w, avg_heart_rate,
@@ -366,18 +358,11 @@ func enrichStreamIntervalsHeuristic(ctx context.Context, db *database.DB, userID
 			seg.avgSpeed, seg.avgCad,
 			seg.intensity,
 		); err != nil {
-			slog.Warn("intervals: insert segment failed",
-				"activity_id", activityID,
-				"segment_num", i+1,
-				"error", err,
-			)
+			return fmt.Errorf("intervals: insert segment %d: %w", i+1, err)
 		}
 	}
-
-	// 7. Auto-tag "Intervalltraining".
-	if err := upsertIntervalTag(ctx, db, activityID, userID); err != nil {
-		slog.Warn("intervals: auto-tag failed",
-			"activity_id", activityID, "error", err)
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("intervals: commit replacement: %w", err)
 	}
 
 	slog.Info("intervals: heuristic enrichment complete",
@@ -492,111 +477,13 @@ func computeIntervalConfidence(classified []classifiedSegment) float64 {
 	}
 }
 
-// legacyIntervalTagNames lists historical auto-tag names that must also be
-// retracted so residual tags from older releases don't persist forever.
-// The canonical tag is "Intervalltraining"; "Intervall-Training" was written
-// by a previous release (see 298/299 episode) and is still on some activities.
-var legacyIntervalTagNames = []string{"Intervalltraining", "Intervall-Training"}
-
-// retractIntervalTag removes the auto-assigned "Intervalltraining" tag (plus
-// the legacy "Intervall-Training" name) and deletes any existing
-// activity_intervals rows. Called when the algorithm determines an activity
-// does NOT have structured intervals.
-// Manual tags assigned by the user are protected and never removed.
-//
-// All three statements (delete intervals, delete tag link, update tags array)
-// run inside a single transaction so parallel enrichment runs for the same
-// activity cannot interleave and leave inconsistent state (#22).
-func retractIntervalTag(ctx context.Context, db *database.DB, activityID, userID string) {
-	err := pgx.BeginFunc(ctx, db.Pool, func(tx pgx.Tx) error {
-		// Delete interval rows.
-		if _, err := tx.Exec(ctx,
-			"DELETE FROM activity_intervals WHERE activity_id = $1", activityID); err != nil {
-			return fmt.Errorf("delete intervals: %w", err)
-		}
-
-		for _, tagName := range legacyIntervalTagNames {
-			// Find the auto-assigned tag entry for this legacy name.
-			var tagID string
-			err := tx.QueryRow(ctx, `
-				SELECT t.id FROM tags t
-				JOIN activity_tags at ON at.tag_id = t.id
-				WHERE at.activity_id = $1 AND t.user_id = $2
-				  AND t.name = $3 AND at.assigned_by = 'auto'
-			`, activityID, userID, tagName).Scan(&tagID)
-			if errors.Is(err, pgx.ErrNoRows) {
-				continue // no auto-tag with this name — nothing to retract
-			}
-			if err != nil {
-				return fmt.Errorf("lookup auto-tag %q: %w", tagName, err)
-			}
-
-			if _, err := tx.Exec(ctx,
-				"DELETE FROM activity_tags WHERE activity_id = $1 AND tag_id = $2",
-				activityID, tagID); err != nil {
-				return fmt.Errorf("unlink auto-tag %q: %w", tagName, err)
-			}
-
-			// Only strip the name from the denormalised tags array when no
-			// manual tag with that exact name remains. array_remove removes
-			// ALL occurrences, which would also wipe a manual entry.
-			var hasManualTag bool
-			if err := tx.QueryRow(ctx, `
-				SELECT EXISTS(
-					SELECT 1 FROM activity_tags at
-					JOIN tags t ON at.tag_id = t.id
-					WHERE at.activity_id = $1 AND t.name = $2
-					  AND at.assigned_by != 'auto'
-				)`, activityID, tagName).Scan(&hasManualTag); err != nil {
-				return fmt.Errorf("check manual tag %q: %w", tagName, err)
-			}
-
-			if !hasManualTag {
-				if _, err := tx.Exec(ctx,
-					`UPDATE activities SET tags = array_remove(tags, $2) WHERE id = $1`,
-					activityID, tagName); err != nil {
-					return fmt.Errorf("remove %q from tags array: %w", tagName, err)
-				}
-			}
-		}
-		return nil
-	})
-	if err != nil {
-		slog.Warn("intervals: retract tag transaction failed",
-			"activity_id", activityID, "error", err)
+// clearActivityIntervals deletes stale activity_intervals rows when the
+// detector determines an activity does not contain structured intervals.
+func clearActivityIntervals(ctx context.Context, db *database.DB, activityID string) error {
+	if _, err := db.Pool.Exec(ctx,
+		"DELETE FROM activity_intervals WHERE activity_id = $1", activityID); err != nil {
+		return fmt.Errorf("intervals: clear stale evidence: %w", err)
 	}
-}
-
-// upsertIntervalTag inserts (or ignores) the "Intervalltraining" auto-tag and
-// assigns it to the activity.
-func upsertIntervalTag(ctx context.Context, db *database.DB, activityID, userID string) error {
-	var tagID string
-	if err := db.Pool.QueryRow(ctx, `
-		INSERT INTO tags (user_id, name, color, text_color, is_auto, category)
-		VALUES ($1, 'Intervalltraining', '#EF4444', '#FFFFFF', true, 'activity')
-		ON CONFLICT (user_id, name) DO UPDATE SET name = tags.name
-		RETURNING id
-	`, userID).Scan(&tagID); err != nil {
-		return fmt.Errorf("upsert tag: %w", err)
-	}
-
-	if _, err := db.Pool.Exec(ctx, `
-		INSERT INTO activity_tags (activity_id, tag_id, assigned_by)
-		VALUES ($1, $2, 'auto')
-		ON CONFLICT (activity_id, tag_id) DO NOTHING
-	`, activityID, tagID); err != nil {
-		return fmt.Errorf("assign tag: %w", err)
-	}
-
-	if _, err := db.Pool.Exec(ctx, `
-		UPDATE activities
-		SET tags = array_append(tags, 'Intervalltraining')
-		WHERE id = $1
-		  AND NOT ('Intervalltraining' = ANY(COALESCE(tags, '{}')))
-	`, activityID); err != nil {
-		return fmt.Errorf("update activities.tags: %w", err)
-	}
-
 	return nil
 }
 
