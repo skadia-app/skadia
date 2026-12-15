@@ -524,23 +524,23 @@ func SimulateSavedRulesWithOptions(ctx context.Context, db *database.DB, userID,
 			}
 		}
 		inputs := make(map[string]map[string]any, len(ids))
-		for _, id := range ids {
-			input, err := db.GetActivityAsMapTx(ctx, tx, id, userID)
+		var newOnly []string
+		var specs []rules.GeofenceTrackSpec
+		if compare {
+			specs, newOnly = comparisonGeofences(active)
+		} else {
+			specs = collectTrackGeofences(active)
+		}
+		for chunk := range slices.Chunk(ids, ruleBatchSize) {
+			batch, err := db.GetActivitiesAsMapBatchTx(ctx, tx, userID, chunk)
 			if err != nil {
 				return err
 			}
-			if input == nil {
+			if len(batch) != len(chunk) {
 				return database.ErrNotFound
 			}
-			inputs[id] = input
-		}
-		var newOnly []string
-		if compare {
-			var specs []rules.GeofenceTrackSpec
-			specs, newOnly = comparisonGeofences(active)
-			injectTrackSpecs(ctx, db, tx, ids, inputs, specs)
-		} else {
-			InjectTrackGeofenceResultsBatchTx(ctx, db, tx, ids, inputs, active)
+			injectTrackSpecs(ctx, db, tx, chunk, batch, specs)
+			maps.Copy(inputs, batch)
 		}
 		var oldEfforts map[string][]map[string]any
 		var removed map[string][]string
