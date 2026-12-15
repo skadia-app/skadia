@@ -2,12 +2,10 @@ package agent
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"log/slog"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/skadia-app/skadia/services/api/internal/agent/llmwire"
 	"github.com/skadia-app/skadia/services/api/internal/database"
@@ -498,106 +496,6 @@ func fitChatRequest(messages []conversationMessage, tools []llmwire.ToolDefiniti
 	return fittedChatRequest{Messages: messages, Tools: tools, MaxTokens: maxTokens}, true
 }
 
-func shrinkToolResultsToContext(messages []conversationMessage, tools []llmwire.ToolDefinition, maxTokens int, contextWindow int) []conversationMessage {
-	if contextWindow <= 0 || estimatedRequestTokens(messages, tools, maxTokens) <= contextWindow {
-		return messages
-	}
-	const minKeepRunes = 200
-	out := append([]conversationMessage(nil), messages...)
-	for estimatedRequestTokens(out, tools, maxTokens) > contextWindow {
-		longest := -1
-		for i, msg := range out {
-			if msg.Role == "tool" && !msg.IsMeta && !msg.IsReplay && utf8.RuneCountInString(msg.Content) > minKeepRunes && (longest < 0 || len(msg.Content) > len(out[longest].Content)) {
-				longest = i
-			}
-		}
-		if longest < 0 {
-			break
-		}
-		msg := &out[longest]
-		// The token estimate uses bytes, whereas projection budgets use runes.
-		size := utf8.RuneCountInString(msg.Content)
-		excess := (estimatedRequestTokens(out, tools, maxTokens) - contextWindow) * 3
-		cut := max(1, excess*size/len(msg.Content))
-		msg.reduce(max(minKeepRunes, size-cut))
-		if utf8.RuneCountInString(msg.Content) >= size {
-			break
-		}
-	}
-	return out
-}
-
-func currentUserAnchorIndex(messages []conversationMessage) int {
-	for i := len(messages) - 1; i >= 1; i-- {
-		if messages[i].Role == "user" && !messages[i].IsSummaryPrompt {
-			return i
-		}
-	}
-	for i := len(messages) - 1; i >= 1; i-- {
-		if messages[i].Role == "user" {
-			return i
-		}
-	}
-	return -1
-}
-
-func trimConversationToContext(messages []conversationMessage, tools []llmwire.ToolDefinition, maxTokens int, contextWindow int) []conversationMessage {
-	if contextWindow <= 0 || len(messages) <= 2 {
-		return messages
-	}
-	out := append([]conversationMessage(nil), messages...)
-	for estimatedRequestTokens(out, tools, maxTokens) > contextWindow {
-		anchorIdx := currentUserAnchorIndex(out)
-		if anchorIdx <= 1 {
-			break
-		}
-		// Remove oldest history message before the current user question atomically
-		// with any paired tool results so we never leave orphaned role="tool"
-		// messages or discard the active user turn.
-		dropEnd := 2
-		if out[1].Role == "assistant" && len(out[1].ToolCalls) > 0 {
-			for dropEnd < anchorIdx && out[dropEnd].Role == "tool" {
-				dropEnd++
-			}
-		} else if out[1].Role == "tool" {
-			for dropEnd < anchorIdx && out[dropEnd].Role == "tool" {
-				dropEnd++
-			}
-		}
-		out = append(out[:1], out[dropEnd:]...)
-		// Keep conversation starting with a user message right after system prompt.
-		for {
-			anchorIdx = currentUserAnchorIndex(out)
-			if anchorIdx <= 1 || out[1].Role == "user" {
-				break
-			}
-			nextEnd := 2
-			if out[1].Role == "assistant" && len(out[1].ToolCalls) > 0 {
-				for nextEnd < anchorIdx && out[nextEnd].Role == "tool" {
-					nextEnd++
-				}
-			}
-			out = append(out[:1], out[nextEnd:]...)
-		}
-	}
-	return out
-}
-
-func estimatedRequestTokens(messages []conversationMessage, tools []llmwire.ToolDefinition, maxTokens int) int {
-	raw, _ := json.Marshal(struct {
-		Messages []llmwire.ChatMessage    `json:"messages"`
-		Tools    []llmwire.ToolDefinition `json:"tools,omitempty"`
-	}{
-		Messages: toLLMMessages(messages),
-		Tools:    tools,
-	})
-	total := (len(raw) + 2) / 3
-	if maxTokens > 0 {
-		total += maxTokens
-	}
-	return total
-}
-
 // maxHopsForProfile returns the round limit of a turn.
 func maxHopsForProfile(profile *ModelProfile) int {
 	if profile == nil || profile.MaxHops <= 0 {
@@ -659,23 +557,4 @@ func (a *Agent) resolveLLM(ctx context.Context, userID string) (LLMConfig, error
 
 func (a *Agent) loadPrefs(ctx context.Context, userID string) (*ChatPreferences, error) {
 	return a.preferences.LoadChatPreferences(ctx, userID)
-}
-
-func compressOldToolResults(messages []conversationMessage) {
-	// Only steps of the running turn count; replayed pairs are condensed.
-	boundaries := make([]int, 0)
-	for idx, msg := range messages {
-		if msg.Role == "assistant" && len(msg.ToolCalls) > 0 && !msg.IsReplay {
-			boundaries = append(boundaries, idx)
-		}
-	}
-	if len(boundaries) < 3 {
-		return
-	}
-	cutoff := boundaries[len(boundaries)-2]
-	for i := range cutoff {
-		if messages[i].Role == "tool" && !messages[i].IsMeta && !messages[i].IsReplay {
-			messages[i].reduce(400)
-		}
-	}
 }
