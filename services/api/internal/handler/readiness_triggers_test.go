@@ -19,11 +19,8 @@ import (
 
 // These tests pin the readiness-trigger contract added in Phase 6: each
 // listed handler must call AnalyticsInvalidator.PublishAnalyticsInvalidate
-// with the authenticated user's ID after a successful write. Coverage of
-// the remaining trigger sites (garmin_import.go:135/195, recompute.go:1147,
-// manual_activity.go:231) is deferred — those handlers depend on Garmin
-// ZIP fixtures, full PMC pipeline state, or sport-import wiring that this
-// segregated-interface refactor does not unblock on its own.
+// with the authenticated user's ID after a successful write.
+// recompute_triggers_test.go covers RecomputeAllTSS separately.
 
 // ingestHealthBody helper builds a JSON body for /import/health-data.
 func ingestHealthBody(t *testing.T, typ, date string, data any) []byte {

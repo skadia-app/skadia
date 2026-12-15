@@ -46,8 +46,8 @@ type demWriterClass struct {
 // demStreamWritePrimitives. Keys are "<path relative to services/api>:<func>".
 var demStreamWriters = map[string]demWriterClass{
 	// Parsed altitude over an existing stream.
-	"internal/handler/recompute.go:reprocessActivity":   {demWriterParsed, "reprocess stores the re-parsed file"},
-	"internal/importer/service.go:replaceParsedStreams": {demWriterParsed, "import and re-import store the parsed file (PostProcess group A)"},
+	"internal/handler/recompute_writes.go:replaceStreams": {demWriterParsed, "reprocess stores the re-parsed file"},
+	"internal/importer/service.go:replaceParsedStreams":   {demWriterParsed, "import and re-import store the parsed file (PostProcess group A)"},
 
 	// New activities.
 	"cmd/restore/main.go:restoreOne": {demWriterNew, "restore creates the activity; a dem decision is restored afterwards through ApplyDEMElevation or its fallback"},
@@ -111,7 +111,7 @@ func TestEveryParsedAltitudeWriterReappliesDEM(t *testing.T) {
 		reapplies[where] = c.reapplies
 	}
 	for _, want := range []string{
-		"internal/handler/recompute.go:reprocessActivity",
+		"internal/handler/recompute_writes.go:replaceStreams",
 		"internal/importer/service.go:replaceParsedStreams",
 		"cmd/restore/main.go:restoreOne",
 	} {

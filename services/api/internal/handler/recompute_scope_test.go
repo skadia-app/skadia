@@ -30,6 +30,27 @@ func TestBuildRecomputeScopeFlagsStreamModulesAreStandalone(t *testing.T) {
 	}
 }
 
+func TestBuildRecomputeScopeFlagsTagsUseStoredInputs(t *testing.T) {
+	for _, tc := range []struct {
+		scopes []string
+		stage1 bool
+	}{
+		{[]string{"tags"}, false},
+		{[]string{"tags", "ascents"}, false},
+		{[]string{"tags", "metrics"}, true},
+		{[]string{"tags", "lifts"}, true},
+	} {
+		scope, err := parseRecomputeScopeValues(tc.scopes)
+		if err != nil {
+			t.Fatal(err)
+		}
+		flags := buildRecomputeScopeFlags(scope)
+		if !flags.doTags || flags.doStage1 != tc.stage1 {
+			t.Errorf("scopes %v: tags = %t, stage 1 = %t, want true, %t", tc.scopes, flags.doTags, flags.doStage1, tc.stage1)
+		}
+	}
+}
+
 func TestBuildRecomputeScopeFlagsSettlementsAndBordersAreSeparate(t *testing.T) {
 	scope, err := parseRecomputeScopeValues([]string{"settlements"})
 	if err != nil {
@@ -72,11 +93,8 @@ func TestBuildRecomputeScopeFlagsGeoKeepsLegacyCoverage(t *testing.T) {
 	}
 }
 
-// scope=["lifts"] must enable doStreamEnrichment so the scoped branch in
-// recompute.go runs RunStreamEnrichment with EnableLiftDetection=true after
-// the cleanup batch wipes activity_lift_candidates / lift segment_efforts.
-// Without this, the cleanup runs but detection never re-runs, leaving the
-// activity in a silent data-loss state.
+// Lift cleanup retires active efforts. Stream enrichment must rebuild them
+// even when lifts are the only requested scope.
 func TestBuildRecomputeScopeFlagsLiftsOnlyTriggersStreamEnrichment(t *testing.T) {
 	scope, err := parseRecomputeScopeValues([]string{"lifts"})
 	if err != nil {

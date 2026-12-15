@@ -10,8 +10,7 @@ import (
 // treadmill) activities and for water-sport activities (diving, swimming etc.)
 // where OSM road-surface matching produces nonsensical results.
 //
-// Used by enrichment/re_enrich.go. For handler/recompute.go which operates on
-// *model.ActivityData, use ShouldEnrichSurfacesData.
+// Reprocessing uses ShouldEnrichSurfacesData for the parsed activity.
 func ShouldEnrichSurfaces(act *model.Activity) bool {
 	if act.IsVirtual {
 		return false
@@ -23,8 +22,6 @@ func ShouldEnrichSurfaces(act *model.Activity) bool {
 }
 
 // ShouldEnrichSurfacesData is the *model.ActivityData variant of ShouldEnrichSurfaces.
-// Used by handler/recompute.go which operates on parsed activity data rather than
-// the persisted activity record.
 func ShouldEnrichSurfacesData(data *model.ActivityData) bool {
 	if data.IsVirtual {
 		return false

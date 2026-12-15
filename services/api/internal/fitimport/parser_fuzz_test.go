@@ -16,7 +16,7 @@ import (
 //   - handler/hotfolder.go     (filesystem drop)
 //   - handler/import_url.go    (URL-based imports)
 //   - handler/import_zip.go    (GDPR-archive ZIP, FIT bytes per entry)
-//   - handler/recompute.go     (re-parse existing activities)
+//   - handler/recompute_original.go (re-parse existing activities)
 //   - garmin/importer_activities.go
 //   - strava/importer_activities.go
 //   - komoot/importer_activities.go
