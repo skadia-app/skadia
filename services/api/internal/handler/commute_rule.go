@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"slices"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/skadia-app/skadia/services/api/internal/automation"
@@ -171,14 +172,12 @@ func (h *Handler) CreateOrExtendCommuteRule(w http.ResponseWriter, r *http.Reque
 	}
 
 	if existingRule != nil {
-		if commuteRouteExists(existingRule, startLat, startLon, endLat, endLon, commuteRadiusM) {
-			httputil.WriteJSON(w, http.StatusConflict, commuteRuleResponse{RuleID: existingRule.ID, Message: "Route already exists in commute rule"})
-			return
-		}
 		branches := makeBranches("else_if", startLat, startLon, endLat, endLon, commuteRadiusM, tagID)
 		err := extendCommuteRuleRaw(ctx, h.DB, existingRule, branches)
 		switch {
-		case err != nil && err.Error() == "max 20 commute routes reached":
+		case errors.Is(err, errCommuteDuplicate):
+			httputil.WriteJSON(w, http.StatusConflict, commuteRuleResponse{RuleID: existingRule.ID, Message: "Route already exists in commute rule"})
+		case errors.Is(err, errCommuteLimit):
 			httputil.WriteError(w, http.StatusUnprocessableEntity, "Limit Reached", "max 20 commute routes — delete old routes in /workshop/rules", r.URL.Path)
 		case err != nil:
 			slog.Error("commute rule: extend failed", "error", err)
@@ -261,18 +260,12 @@ func commuteRoutes(raw json.RawMessage) []commuteRoute {
 	return routes
 }
 
-func commuteRouteExists(rule *model.AutomationRule, startLat, startLon, endLat, endLon, threshold float64) bool {
-	for _, route := range commuteRoutes(rule.Branches) {
-		if geo.DistanceHaversine(startLat, startLon, route.startLat, route.startLon) <= threshold &&
-			geo.DistanceHaversine(endLat, endLon, route.destLat, route.destLon) <= threshold {
-			return true
-		}
-		if !route.roundTrip && geo.DistanceHaversine(startLat, startLon, route.destLat, route.destLon) <= threshold &&
-			geo.DistanceHaversine(endLat, endLon, route.startLat, route.startLon) <= threshold {
-			return true
-		}
-	}
-	return false
+func commuteRouteExists(routes []commuteRoute, candidate commuteRoute) bool {
+	return slices.ContainsFunc(routes, func(route commuteRoute) bool {
+		return route.roundTrip == candidate.roundTrip &&
+			geo.DistanceHaversine(candidate.startLat, candidate.startLon, route.startLat, route.startLon) <= commuteRadiusM &&
+			geo.DistanceHaversine(candidate.destLat, candidate.destLon, route.destLat, route.destLon) <= commuteRadiusM
+	})
 }
 
 // makeCommuteBranches builds a pair of branches (branchType + "else_if") for A→B and B→A.
@@ -320,35 +313,34 @@ func createCommuteRule(ctx context.Context, db *database.DB, userID string, star
 	return createCommuteRuleRaw(ctx, db, userID, makeCommuteBranches("if", startLat, startLon, endLat, endLon, radiusM, tagID))
 }
 
+var (
+	errCommuteDuplicate = errors.New("commute route already exists")
+	errCommuteLimit     = errors.New("max 20 commute routes reached")
+)
+
+// Only use the initial lookup for identity. An editor may have changed the
+// branches before the lifecycle lock was acquired.
 func extendCommuteRuleRaw(ctx context.Context, db *database.DB, rule *model.AutomationRule, newBranches json.RawMessage) error {
-	var existing []json.RawMessage
-	if err := json.Unmarshal(rule.Branches, &existing); err != nil {
-		return err
-	}
-	var newParsed []json.RawMessage
-	if err := json.Unmarshal(newBranches, &newParsed); err != nil {
-		return err
-	}
-	if len(existing)+len(newParsed) > 40 { // 20 routes × 2 branches (roundtrip uses 3)
-		return fmt.Errorf("max 20 commute routes reached")
-	}
-	all := append(existing, newParsed...)
-	allJSON, err := json.Marshal(all)
-	if err != nil {
-		return err
-	}
-	if err := validateCommuteRuleBranches(allJSON); err != nil {
-		return err
-	}
 	return db.WithUserTx(ctx, rule.UserID, func(tx pgx.Tx) error {
 		if err := database.LockUserTagAutomationLifecycleTx(ctx, tx, rule.UserID); err != nil {
 			return err
 		}
-		result, err := tx.Exec(ctx,
-			`UPDATE automation_rules SET branches = $1::jsonb
-    WHERE id = $2 AND user_id = $3 AND is_system AND system_type = 'commute_auto'
-      AND trigger_event = 'on_enrichment_complete' AND branches = $4::jsonb`,
-			allJSON, rule.ID, rule.UserID, rule.Branches)
+		var current model.AutomationRule
+		if err := tx.QueryRow(ctx, `
+			SELECT branches FROM automation_rules
+			WHERE id = $1 AND user_id = $2 AND is_system AND system_type = 'commute_auto'
+			  AND trigger_event = 'on_enrichment_complete'
+			FOR UPDATE`, rule.ID, rule.UserID).Scan(&current.Branches); err != nil {
+			return err
+		}
+
+		allJSON, err := insertCommuteBranches(current.Branches, newBranches)
+		if err != nil {
+			return err
+		}
+		result, err := tx.Exec(ctx, `
+			UPDATE automation_rules SET branches = $1::jsonb, version = version + 1, updated_at = NOW()
+			WHERE id = $2 AND user_id = $3`, allJSON, rule.ID, rule.UserID)
 		if err != nil {
 			return err
 		}
@@ -357,6 +349,51 @@ func extendCommuteRuleRaw(ctx context.Context, db *database.DB, rule *model.Auto
 		}
 		return database.RefreshTagAutomationTx(ctx, tx, rule.UserID)
 	})
+}
+
+func insertCommuteBranches(branches, newBranches json.RawMessage) (json.RawMessage, error) {
+	var existing, newParsed []json.RawMessage
+	if err := json.Unmarshal(branches, &existing); err != nil {
+		return nil, err
+	}
+	if err := json.Unmarshal(newBranches, &newParsed); err != nil {
+		return nil, err
+	}
+	// The builders emit one directed route per branch. A return trip with
+	// a stop remains distinct from both of the direct legs.
+	routes, requested := commuteRoutes(branches), commuteRoutes(newBranches)
+	if len(requested) != len(newParsed) {
+		return nil, errors.New("invalid commute route branches")
+	}
+	missing := newParsed[:0]
+	for i, route := range requested {
+		if !commuteRouteExists(routes, route) {
+			missing = append(missing, newParsed[i])
+		}
+	}
+	if len(missing) == 0 {
+		return nil, errCommuteDuplicate
+	}
+	if len(existing)+len(missing) > 40 {
+		return nil, errCommuteLimit
+	}
+	at := len(existing)
+	if at > 0 {
+		var last struct {
+			Type string `json:"type"`
+		}
+		if err := json.Unmarshal(existing[at-1], &last); err != nil {
+			return nil, err
+		}
+		if last.Type == "else" {
+			at--
+		}
+	}
+	all, err := json.Marshal(slices.Insert(existing, at, missing...))
+	if err != nil {
+		return nil, err
+	}
+	return all, validateCommuteRuleBranches(all)
 }
 
 // createCommuteRuleRaw inserts a new commute_auto system rule with pre-built branches JSON.
