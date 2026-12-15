@@ -9,7 +9,6 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/google/uuid"
 	"github.com/skadia-app/skadia/services/api/internal/agent/llmwire"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/model"
@@ -679,8 +678,6 @@ func (a *Agent) loadPrefs(ctx context.Context, userID string) (*ChatPreferences,
 	return a.preferences.LoadChatPreferences(ctx, userID)
 }
 
-var rawToolMarkupMarkers = []string{"<tool_call>", "<function="}
-
 type collectedStreamResult struct {
 	toolCalls        []pendingToolCall
 	content          string
@@ -698,71 +695,33 @@ func collectLLMStream(messageID string, stream ChatStream, sink SSESink, usage *
 
 func collectStream(messageID string, stream ChatStream, sink SSESink, usage *TokenUsage, suppressText bool) (collectedStreamResult, error) {
 	acc := llmwire.NewToolCallAccumulator(0)
-	visibleContent := strings.Builder{}
-	reasoningContent := strings.Builder{}
-	var reasoningDetails json.RawMessage
-	emittedReasoning := false
-	pendingText := ""
-	suppressMarkup := false
-	streamed := false
-	finishReason := ""
-	var hopUsage TokenUsage
-
-	emitVisible := func(chunk string) error {
-		if suppressText || chunk == "" {
+	var res collectedStreamResult
+	var visibleContent, reasoningContent strings.Builder
+	text := visibleText{suppressed: suppressText}
+	emit := func(chunk string) error {
+		if chunk == "" {
 			return nil
 		}
 		visibleContent.WriteString(chunk)
-		streamed = true
+		res.streamed = true
 		return sink.Send(SSEEvent{Type: EventChunk, ID: messageID, Delta: chunk})
 	}
-
-	buildResult := func(calls []pendingToolCall) collectedStreamResult {
-		return collectedStreamResult{
-			toolCalls:        calls,
-			content:          visibleContent.String(),
-			reasoningContent: reasoningContent.String(),
-			hasReasoning:     emittedReasoning,
-			reasoningDetails: reasoningDetails,
-			finishReason:     finishReason,
-			streamed:         streamed,
-			usage:            hopUsage,
-		}
+	result := func() collectedStreamResult {
+		res.content = visibleContent.String()
+		res.reasoningContent = reasoningContent.String()
+		return res
 	}
 
 	for stream.Next() {
 		event := stream.Current()
 		if event.Error != nil {
-			return buildResult(nil), llmwire.NewUpstreamStreamError("chat", event.Error)
+			return result(), llmwire.NewUpstreamStreamError("chat", event.Error)
 		}
 		if event.Usage != nil {
-			// Providers may emit cumulative usage on every streaming chunk or split
-			// prompt/completion counts across start/delta events; track the per-hop
-			// high-water mark and add to the cumulative turn total once at end.
-			evTotal := event.Usage.TotalTokens
-			if evTotal == 0 && (event.Usage.PromptTokens > 0 || event.Usage.CompletionTokens > 0) {
-				evTotal = event.Usage.PromptTokens + event.Usage.CompletionTokens
-			}
-			if evTotal > 0 {
-				if event.Usage.PromptTokens > hopUsage.PromptTokens {
-					hopUsage.PromptTokens = event.Usage.PromptTokens
-				}
-				if event.Usage.CompletionTokens > hopUsage.CompletionTokens {
-					hopUsage.CompletionTokens = event.Usage.CompletionTokens
-				}
-				if evTotal > hopUsage.TotalTokens {
-					hopUsage.TotalTokens = evTotal
-				}
-				if event.Usage.CachedPromptTokens > hopUsage.CachedPromptTokens {
-					hopUsage.CachedPromptTokens = event.Usage.CachedPromptTokens
-				}
-				if sum := hopUsage.PromptTokens + hopUsage.CompletionTokens; sum > hopUsage.TotalTokens {
-					hopUsage.TotalTokens = sum
-				}
-			}
+			res.usage.observe(*event.Usage)
 		}
 		if event.FinishReason != "" {
-			finishReason = event.FinishReason
+			res.finishReason = event.FinishReason
 		}
 		if event.ReasoningDelta != "" {
 			// Only echo back reasoning_content when the provider emitted that
@@ -771,113 +730,41 @@ func collectStream(messageID string, stream ChatStream, sink SSESink, usage *Tok
 			if event.ReasoningField == "" || event.ReasoningField == "reasoning_content" {
 				reasoningContent.WriteString(event.ReasoningDelta)
 			}
-			if !emittedReasoning {
-				emittedReasoning = true
+			if !res.hasReasoning {
+				res.hasReasoning = true
 				if err := sink.Send(SSEEvent{Type: EventThinking, ID: messageID, Code: CodeReasoning, Step: ThinkingReasoning}); err != nil {
-					return buildResult(nil), err
+					return result(), err
 				}
 			}
 		}
 		if len(event.ReasoningDetails) > 0 && string(event.ReasoningDetails) != "null" {
-			reasoningDetails = mergeReasoningDetails(reasoningDetails, event.ReasoningDetails)
+			res.reasoningDetails = mergeReasoningDetails(res.reasoningDetails, event.ReasoningDetails)
 		}
 		for _, tc := range event.ToolCalls {
 			if err := acc.Add(tc); err != nil {
-				return buildResult(nil), err
+				return result(), err
 			}
 		}
-		if event.Delta != "" && !suppressMarkup {
-			pendingText += event.Delta
-			if idx := firstMarkerIndex(pendingText, rawToolMarkupMarkers); idx >= 0 {
-				if err := emitVisible(pendingText[:idx]); err != nil {
-					return buildResult(nil), err
-				}
-				pendingText = ""
-				suppressMarkup = true
-				continue
-			}
-			holdback := trailingMarkerPrefixLen(pendingText, rawToolMarkupMarkers)
-			flushLen := len(pendingText) - holdback
-			if flushLen > 0 {
-				if err := emitVisible(pendingText[:flushLen]); err != nil {
-					return buildResult(nil), err
-				}
-				pendingText = pendingText[flushLen:]
+		if event.Delta != "" {
+			if err := emit(text.push(event.Delta)); err != nil {
+				return result(), err
 			}
 		}
 	}
 	if err := stream.Err(); err != nil {
-		return buildResult(nil), err
+		return result(), err
 	}
-	if pendingText != "" && !suppressMarkup {
-		if err := emitVisible(pendingText); err != nil {
-			return buildResult(nil), err
-		}
+	if err := emit(text.pending); err != nil {
+		return result(), err
 	}
-	rawCalls := acc.Finalize()
-	calls := make([]pendingToolCall, 0, len(rawCalls))
-	for _, slot := range rawCalls {
-		callID := slot.ID
-		if callID == "" {
-			callID = uuid.NewString()
-		}
-		calls = append(calls, pendingToolCall{
-			Index:        slot.Index,
-			ID:           callID,
-			Name:         slot.Name,
-			Args:         slot.Args,
-			ExtraContent: slot.ExtraContent,
-		})
+	res.toolCalls = pendingCalls(acc.Finalize())
+	if usage != nil && res.usage.TotalTokens > 0 {
+		usage.PromptTokens += res.usage.PromptTokens
+		usage.CompletionTokens += res.usage.CompletionTokens
+		usage.TotalTokens += res.usage.TotalTokens
+		usage.CachedPromptTokens += res.usage.CachedPromptTokens
 	}
-	if usage != nil && hopUsage.TotalTokens > 0 {
-		usage.PromptTokens += hopUsage.PromptTokens
-		usage.CompletionTokens += hopUsage.CompletionTokens
-		usage.TotalTokens += hopUsage.TotalTokens
-		usage.CachedPromptTokens += hopUsage.CachedPromptTokens
-	}
-	return buildResult(calls), nil
-}
-
-// mergeReasoningDetails merges streamed reasoning_details payloads. When both
-// existing and incoming values are JSON arrays (e.g. OpenRouter streaming
-// reasoning blocks across chunks), their elements are concatenated in order.
-func mergeReasoningDetails(existing, incoming json.RawMessage) json.RawMessage {
-	if len(existing) == 0 {
-		return append(json.RawMessage(nil), incoming...)
-	}
-	var prevArr []json.RawMessage
-	var nextArr []json.RawMessage
-	if json.Unmarshal(existing, &prevArr) == nil && json.Unmarshal(incoming, &nextArr) == nil {
-		combined := append(prevArr, nextArr...)
-		if raw, err := json.Marshal(combined); err == nil {
-			return raw
-		}
-	}
-	return append(json.RawMessage(nil), incoming...)
-}
-
-func firstMarkerIndex(text string, markers []string) int {
-	best := -1
-	for _, marker := range markers {
-		if idx := strings.Index(text, marker); idx >= 0 && (best < 0 || idx < best) {
-			best = idx
-		}
-	}
-	return best
-}
-
-func trailingMarkerPrefixLen(text string, markers []string) int {
-	best := 0
-	for _, marker := range markers {
-		maxLen := min(len(text), len(marker)-1)
-		for n := maxLen; n > best; n-- {
-			if strings.HasSuffix(text, marker[:n]) {
-				best = n
-				break
-			}
-		}
-	}
-	return best
+	return result(), nil
 }
 
 func compressOldToolResults(messages []conversationMessage) {
