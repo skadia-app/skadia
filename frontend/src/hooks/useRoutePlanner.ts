@@ -13,15 +13,9 @@ import { createRoute, updateRoute, computeInternalRoute } from '@/api/routes'
 import { useCapabilities } from '@/hooks/useCapabilities'
 import { needsMigration, migrateRouteCached } from './migrateRoute'
 import type { ProfileConfig } from '@/lib/routingProfiles'
-import { featureAvailable, featureReason } from '@/lib/deploymentCapabilities'
 import { storeETagForPath } from '@/api/client'
 import { useToast } from '@/lib/toast'
-import {
-  routingCalculationError,
-  routingFailureOf,
-  type RoutingEngine,
-  type RoutingFailure,
-} from './routePlanner/routingErrors'
+import { routingCalculationError, routingFailureOf, type RoutingFailure } from './routePlanner/routingErrors'
 import {
   buildCombinedProfileFromSegments,
   buildSegmentFromFeature,
@@ -40,7 +34,7 @@ import {
 import { INITIAL_STATE, usePlannerState } from './routePlanner/state'
 import { useRouteElevation } from './routePlanner/useRouteElevation'
 import { useOffroadEditing, useOffroadElevation } from './routePlanner/useOffroadEditing'
-import { useProfileDefaults, writeStoredProfile } from './routePlanner/useProfileDefaults'
+import { useProfileDefaults } from './routePlanner/useProfileDefaults'
 import { useRouting } from './routePlanner/useRouting'
 import { useWaypointEditing } from './routePlanner/useWaypointEditing'
 
@@ -97,66 +91,13 @@ export function useRoutePlanner() {
     setScaleHover(null)
   }, [])
 
-  // ── Capabilities ────────────────────────────────────────────────────────────
+  const capabilities = useCapabilities()
 
-  const capabilitiesQuery = useCapabilities()
-  const routing = useRouting(planner, capabilitiesQuery.data, scheduleFill)
-
+  const routing = useRouting(planner, capabilities.data, resetScalePin, scheduleFill)
   const waypoints = useWaypointEditing(planner, routing)
 
-  const recalculateAll = useCallback(async () => {
-    resetScalePin()
-    const { waypoints, profileConfig } = getState()
-    updateState(s => {
-      // Keep the existing line visible until replacement segments arrive.
-      return {
-        ...s,
-        isCalculating: true,
-        calculationError: null,
-        routeStats: null,
-        statsCache: {},
-        dirtyEngines: { ...s.dirtyEngines, [s.routingEngine]: true },
-      }
-    })
-    if (!profileConfig) {
-      updateState(s => ({ ...s, isCalculating: false }))
-      return
-    }
-    if (waypoints.length >= 2) await routing.routeWaypoints(waypoints)
-    updateState(s => ({ ...s, isCalculating: false }))
-  }, [getState, updateState, resetScalePin, routing.routeWaypoints])
-
   const offroad = useOffroadEditing(planner, routing.calculateSegment, scheduleFill)
-
-  // ── Profile ─────────────────────────────────────────────────────────────────
-
-  const setProfile = useCallback((profileConfig: ProfileConfig) => {
-    updateState(s => ({ ...s, profileConfig }))
-    writeStoredProfile(profileConfig.profile)
-  }, [])
-
-  const setProfileAndRecalculate = useCallback(
-    async (profileConfig: ProfileConfig) => {
-      const { waypoints } = getState()
-      updateState(s => {
-        return {
-          ...s,
-          profileConfig,
-          isCalculating: true,
-          calculationError: null,
-          routeStats: null,
-          statsCache: {},
-          dirtyEngines: { ...s.dirtyEngines, [s.routingEngine]: true },
-        }
-      })
-      writeStoredProfile(profileConfig.profile)
-      if (waypoints.length >= 2) await routing.routeWaypoints(waypoints)
-      updateState(s => ({ ...s, isCalculating: false }))
-    },
-    [getState, updateState, routing.routeWaypoints],
-  )
-
-  const resolveProfile = useProfileDefaults(planner, capabilitiesQuery, recalculateAll)
+  const resolveProfile = useProfileDefaults(planner, capabilities, routing.recalculateAll)
 
   const setSportType = useCallback(
     (sportType: string, subType?: string | null) => {
@@ -497,114 +438,6 @@ export function useRoutePlanner() {
     updateState(s => ({ ...s, calculationError: null }))
   }, [updateState])
 
-  // ── Routing engine ──────────────────────────────────────────────────────────
-
-  const setRoutingEngine = useCallback(
-    async (engine: RoutingEngine) => {
-      if (engine === 'badrouter' && capabilitiesQuery.data && !featureAvailable(capabilitiesQuery.data, 'badrouter')) {
-        const reason = featureReason(capabilitiesQuery.data, 'badrouter') ?? t('routePlanner.hook.notAvailable')
-        addToast({
-          type: 'error',
-          title: t('routePlanner.hook.badRouterUnavailable'),
-          message: t('routePlanner.hook.savedBadRouterVisibleOnly', { reason }),
-          duration: 5000,
-        })
-        return
-      }
-      // Bug B (2026-04-24): switching engines on a LOADED saved route must not
-      // wipe its persisted geometry — display-only swap unless the target
-      // engine has pending profile/setting changes since the last render.
-      // FRESH planning (editingRouteId === null) keeps the original behaviour:
-      // recompute so the user can compare engines on a route they're building.
-      //
-      // The recompute decision is made from the latest state before any update,
-      // never from values taken out of a state updater.
-      const latest = getState()
-      if (latest.routingEngine === engine) return
-
-      const isLoadedRoute = latest.editingRouteId !== null
-      const hasSegments = latest.segments.length > 0
-      const targetEngineDirty = latest.dirtyEngines[engine]
-      const needsRecompute = !(isLoadedRoute && hasSegments && !targetEngineDirty)
-      if (!needsRecompute) {
-        // Display-only: keep saved geometry visible, just swap the engine flag.
-        updateState(s => ({ ...s, routingEngine: engine }))
-        return
-      }
-
-      updateState(s => ({
-        ...s,
-        routingEngine: engine,
-        segments: [],
-        isCalculating: true,
-        calculationError: null,
-        routeStats: null,
-        statsCache: {},
-      }))
-
-      if (!latest.profileConfig) {
-        updateState(s => ({ ...s, isCalculating: false }))
-        return
-      }
-      if (latest.waypoints.length >= 2) await routing.routeWaypoints(latest.waypoints)
-      updateState(s => ({
-        ...s,
-        isCalculating: false,
-        dirtyEngines: { ...s.dirtyEngines, [engine]: false },
-      }))
-    },
-    [getState, updateState, routing.routeWaypoints, capabilitiesQuery.data, addToast, t],
-  )
-
-  const setBrouterProfile = useCallback(
-    async (profile: string) => {
-      // The recompute decision is made from the latest state before any update,
-      // never from values taken out of a state updater.
-      const latest = getState()
-      const isActiveBrouter = latest.routingEngine === 'brouter'
-      const canRecompute = isActiveBrouter && latest.waypoints.length >= 2 && latest.profileConfig !== null
-      if (canRecompute) {
-        updateState(s => ({
-          ...s,
-          brouterProfile: profile,
-          segments: [],
-          isCalculating: true,
-          calculationError: null,
-          routeStats: null,
-          statsCache: {},
-          dirtyEngines: { ...s.dirtyEngines, brouter: true },
-        }))
-      } else {
-        // Inactive engine OR not enough waypoints: just flag dirty.
-        updateState(s => ({
-          ...s,
-          brouterProfile: profile,
-          dirtyEngines: { ...s.dirtyEngines, brouter: true },
-        }))
-      }
-
-      if (!canRecompute) return
-      await routing.routeWaypoints(latest.waypoints)
-      updateState(s => ({
-        ...s,
-        isCalculating: false,
-        dirtyEngines: { ...s.dirtyEngines, brouter: false },
-      }))
-    },
-    [getState, updateState, routing.routeWaypoints],
-  )
-
-  /**
-   * Bug B (2026-04-24): Public API to flag an engine as having pending
-   * profile/setting changes. UI panels that mutate engine-specific settings
-   * (e.g. BadRouter slider panel, BRouter profile selector) call this so
-   * a subsequent engine-switch back to that engine triggers a recompute
-   * instead of a stale display-only swap.
-   *
-   * No-op when engine === currently active engine AND profile/settings are
-   * already in lockstep with the rendered geometry — callers may invoke
-   * defensively without checking.
-   */
   // ── Save mutation ────────────────────────────────────────────────────────────
 
   // Captured synchronously in mutationFn so onSuccess can tell update vs. create.
@@ -792,9 +625,9 @@ export function useRoutePlanner() {
           status: 'ready',
           config: state.profileConfig,
           name: state.profileConfig.profile,
-          setConfig: setProfile,
-          setAndRecalculate: setProfileAndRecalculate,
-          recalculate: recalculateAll,
+          setConfig: routing.setProfile,
+          setAndRecalculate: routing.setProfileAndRecalculate,
+          recalculate: routing.recalculateAll,
           saveRoute: (overrides?: Partial<PlannedRoute>) => saveRouteMutation.mutate(overrides ?? {}),
           saveRouteAsync: saveRouteMutation.mutateAsync,
           isSaving: saveRouteMutation.isPending,
@@ -824,12 +657,10 @@ export function useRoutePlanner() {
     ...waypoints,
     calculateSegment: routing.calculateSegment,
     ...offroad,
-    // ── Sport / Engine ────────────────────────────────────────────────────
     setSportType,
     setRouteModifiers,
-    setRoutingEngine,
-    setBrouterProfile,
-
+    setRoutingEngine: routing.setRoutingEngine,
+    setBrouterProfile: routing.setBrouterProfile,
     // ── Route lifecycle ───────────────────────────────────────────────────
     loadRoute,
     loadRouteDraft,
@@ -838,10 +669,8 @@ export function useRoutePlanner() {
     clear,
     clearError,
 
-    // ── React Query: capabilities ─────────────────────────────────────────
-    capabilities: capabilitiesQuery.data ?? null,
-    capabilitiesLoading: capabilitiesQuery.isLoading,
-
+    capabilities: capabilities.data ?? null,
+    capabilitiesLoading: capabilities.isLoading,
     ...elevation,
     profile: profileState,
     scalePin,

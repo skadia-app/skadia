@@ -3518,6 +3518,39 @@ describe('useRoutePlanner reads the current state in actions', () => {
     expect(computeInternalRouteMock).not.toHaveBeenCalled()
   })
 
+  it('keeps saved geometry on engine switches until the target profile changes', async () => {
+    const routes = await import('@/api/routes')
+    const route = makeTestRoute({ route_schema_version: 1, routing_engine: 'badrouter' })
+    route.segments[0].elevation_profile = [{ dist_m: 0, ele_m: 100 }]
+    const { result } = await renderReady()
+    const compute = vi.spyOn(routes, 'computeRoute').mockResolvedValue({
+      type: 'FeatureCollection',
+      features: [{ type: 'Feature', geometry: route.segments[0].geometry!, properties: { 'track-length': 450 } }],
+    })
+    try {
+      await act(async () => {
+        result.current.loadRoute(route)
+        await result.current.setRoutingEngine('brouter')
+        await result.current.setRoutingEngine('badrouter')
+        await result.current.setBrouterProfile('cycling')
+      })
+      expect(result.current.segments).toBe(route.segments)
+      expect(compute).not.toHaveBeenCalled()
+      expect(computeInternalRouteMock).not.toHaveBeenCalled()
+
+      await act(async () => {
+        await result.current.setRoutingEngine('brouter')
+      })
+      expect(compute).toHaveBeenCalledExactlyOnceWith(
+        route.waypoints.map(w => w.latlng),
+        'cycling',
+      )
+      expect(result.current.totals.distance_m).toBe(450)
+    } finally {
+      compute.mockRestore()
+    }
+  })
+
   it('orders geometry for saving and drops duplicate junctions only in the stats index', async () => {
     const { updateRoute } = await import('@/api/routes')
     vi.mocked(updateRoute).mockClear()

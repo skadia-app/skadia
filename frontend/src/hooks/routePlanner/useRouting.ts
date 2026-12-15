@@ -8,8 +8,10 @@ import {
   type RouteWaypoint,
 } from '@/api/routes'
 import { featureAvailable, featureReason } from '@/lib/deploymentCapabilities'
+import type { ProfileConfig } from '@/lib/routingProfiles'
 import { useToast } from '@/lib/toast'
 import { buildSegmentFromFeature, segmentsInWaypointOrder } from './geometry'
+import { writeStoredProfile } from './useProfileDefaults'
 import {
   errorWithoutSegments,
   isSegment,
@@ -77,9 +79,21 @@ function withCalculatedSegment(
   }
 }
 
+function beginRecalculation(s: RoutePlannerState, geometry: 'keep' | 'clear'): RoutePlannerState {
+  return {
+    ...s,
+    segments: geometry === 'keep' ? s.segments : [],
+    isCalculating: true,
+    calculationError: null,
+    routeStats: null,
+    statsCache: {},
+  }
+}
+
 export function useRouting(
   { getState, updateState }: PlannerActions,
   capabilities: Capabilities | undefined,
+  resetScalePin: () => void,
   scheduleFill: (segment: RouteSegment) => void,
 ) {
   const { t } = useTranslation()
@@ -173,5 +187,89 @@ export function useRouting(
     [getState, requestSegment],
   )
 
-  return { calculateSegment, routeWaypoints }
+  const setProfile = useCallback(
+    (profileConfig: ProfileConfig) => {
+      updateState(s => ({ ...s, profileConfig }))
+      writeStoredProfile(profileConfig.profile)
+    },
+    [updateState],
+  )
+
+  // An explicit recalculate resets the scale selection. A profile change
+  // preserves it. Both leave the old line visible while requests are pending.
+  const recalculate = useCallback(
+    async (config?: ProfileConfig) => {
+      if (!config) resetScalePin()
+      updateState(s => ({
+        ...beginRecalculation(s, 'keep'),
+        profileConfig: config ?? s.profileConfig,
+        dirtyEngines: { ...s.dirtyEngines, [s.routingEngine]: true },
+      }))
+      if (config) writeStoredProfile(config.profile)
+      const { profileConfig, waypoints } = getState()
+      if (profileConfig && waypoints.length >= 2) await routeWaypoints(waypoints)
+      updateState(s => ({ ...s, isCalculating: false }))
+    },
+    [getState, updateState, resetScalePin, routeWaypoints],
+  )
+
+  const recalculateAll = useCallback(() => recalculate(), [recalculate])
+
+  const recomputeForEngine = useCallback(
+    async (engine: RoutingEngine) => {
+      const { profileConfig, waypoints } = getState()
+      if (!profileConfig) {
+        updateState(s => ({ ...s, isCalculating: false }))
+        return
+      }
+      if (waypoints.length >= 2) await routeWaypoints(waypoints)
+      updateState(s => ({
+        ...s,
+        isCalculating: false,
+        dirtyEngines: { ...s.dirtyEngines, [engine]: false },
+      }))
+    },
+    [getState, updateState, routeWaypoints],
+  )
+
+  const setRoutingEngine = useCallback(
+    async (engine: RoutingEngine) => {
+      if (unavailable(engine, 'switch')) return
+      const latest = getState()
+      if (latest.routingEngine === engine) return
+
+      // A saved route already has a line. Only reroute it for changed settings.
+      if (latest.editingRouteId !== null && latest.segments.length > 0 && !latest.dirtyEngines[engine]) {
+        updateState(s => ({ ...s, routingEngine: engine }))
+        return
+      }
+      updateState(s => ({ ...beginRecalculation(s, 'clear'), routingEngine: engine }))
+      await recomputeForEngine(engine)
+    },
+    [unavailable, getState, updateState, recomputeForEngine],
+  )
+
+  const setBrouterProfile = useCallback(
+    async (profile: string) => {
+      const s = getState()
+      const active = s.routingEngine === 'brouter' && s.waypoints.length >= 2 && s.profileConfig !== null
+      updateState(prev => ({
+        ...(active ? beginRecalculation(prev, 'clear') : prev),
+        brouterProfile: profile,
+        dirtyEngines: { ...prev.dirtyEngines, brouter: true },
+      }))
+      if (active) await recomputeForEngine('brouter')
+    },
+    [getState, updateState, recomputeForEngine],
+  )
+
+  return {
+    calculateSegment,
+    routeWaypoints,
+    recalculateAll,
+    setProfile,
+    setProfileAndRecalculate: recalculate,
+    setRoutingEngine,
+    setBrouterProfile,
+  }
 }
