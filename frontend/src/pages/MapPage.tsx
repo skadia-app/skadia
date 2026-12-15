@@ -13,12 +13,7 @@ import { getTagBadgeStyle } from '@/lib/tagUtils'
 import { fmtDateCompact } from '@/lib/format'
 import { displayActivityTitle } from '@/lib/activityTitle'
 import { useAuthImage } from '@/hooks/useAuthImage'
-import { useModal } from '@/lib/modal'
-import { listCustomMaps, listCustomMapMarkers, createCustomMapMarker, updateCustomMapMarker } from '@/api/customMaps'
-import { listMapPhotos, type MapPhotoEntry } from '@/api/activityPhotos'
-import { apiClient, apiDownload } from '@/api/client'
 import AuthenticatedImage from '@/components/AuthenticatedImage'
-import { fetchSegments, type Segment } from '@/api/segments'
 import {
   fetchTags,
   updateTag,
@@ -31,29 +26,31 @@ import {
   type TagActivity,
 } from '@/api/tags'
 import { fetchActivity, updateActivity } from '@/api/activities'
-import { SegmentsOverlay, segmentNamePopupHtml } from '@/components/map/SegmentsOverlay'
+import { SegmentsOverlay } from '@/components/map/SegmentsOverlay'
 import { findNearbyLocationTag } from '@/lib/geoUtils'
-import { enforceRouteLayersOnTop } from '@/lib/mapRouteLayers'
 import { registerSummitMarkerImages } from '@/lib/summitMarkers'
 import GeoSearch from '@/components/map/GeoSearch'
 import { useGlobalSportSettings } from '@/lib/globalSportSettings'
-import { isSupportedLanguage, localeForLanguage, FALLBACK_LANGUAGE } from '@/i18n/languages'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
 import { TrackInspectorPopover } from '@/components/map/TrackInspectorPopover'
 import { createLocationTagPinElement } from '@/components/map/locationTagPin'
-import { DEFAULT_CUSTOM_MAP_COLOR, DEFAULT_TAG_COLOR, safeCssColor } from '@/lib/cssColor'
+import { DEFAULT_TAG_COLOR, safeCssColor } from '@/lib/cssColor'
 import { useMapViewport, useMapStyle } from './map/useMapViewport'
 import { useMapFilters } from './map/useMapFilters'
 import { useMapLayout } from './map/useMapLayout'
 import { useMapPlanner } from './map/useMapPlanner'
 import { useLayerPanel, useRestoreLayerOrder } from './map/useLayerPanel'
 import { useActivityLayers } from './map/useActivityLayers'
+import { useCustomMapMarkers } from './map/useCustomMapMarkers'
+import { usePhotoMarkers, PhotoLightbox } from './map/MapPhotos'
 import { useTrackInspector } from './map/useTrackInspector'
+import { useSegmentLayer } from './map/useSegmentLayer'
 import { useGeographicOverlays } from './map/useGeographicOverlays'
 import { PlannerSidebar, PlannerDialogs, PlannerProfile } from './map/PlannerPanels'
 import { MapLayerPicker } from './map/MapLayerPicker'
 import { ViewModePicker } from './map/ViewModePicker'
 import type { MeData } from '@/api/auth'
+import { apiClient } from '@/api/client'
 
 import 'maplibre-gl/dist/maplibre-gl.css'
 
@@ -64,7 +61,7 @@ export type { SportOption } from '@/lib/sportOptions'
 export { getAllSportKeys } from '@/lib/sportOptions'
 
 export default function MapPage() {
-  const { t, i18n } = useTranslation()
+  const { t } = useTranslation()
 
   const mapRef = useRef<maplibregl.Map | null>(null)
   // Cleanup of the shared summit marker images (missing-image resolver).
@@ -101,7 +98,6 @@ export default function MapPage() {
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const { formatDistanceCompact } = useUnitFormatters()
-  const activeLocale = localeForLanguage(isSupportedLanguage(i18n.language) ? i18n.language : FALLBACK_LANGUAGE)
 
   const route = useMapPlanner(mapRef, styleVersion, catalog)
   const { plannerActive, plannerAvailable, plannerPanelOpen, routePlannerMapRef, plannerCombinedCoords } = route
@@ -124,293 +120,8 @@ export default function MapPage() {
     highlightedActivityId,
     globalSportColors,
   })
-  const [addMarkerModeMapID, setAddMarkerModeMapID] = useState<string | null>(null)
-  const [selectedPhoto, setSelectedPhoto] = useState<MapPhotoEntry | null>(null)
-  const photoMarkersRef = useRef<maplibregl.Marker[]>([])
-  const [segmentBbox, setSegmentBbox] = useState<string>('')
-  const segmentPopupRef = useRef<maplibregl.Popup | null>(null)
-  // Load custom map data
-  const { data: customMaps = [] } = useQuery({
-    queryKey: ['custom-maps'],
-    queryFn: listCustomMaps,
-  })
-
-  // Load all markers for visible maps
-  const { data: allMarkers = [] } = useQuery({
-    queryKey: [
-      'all-custom-map-markers',
-      customMaps
-        .filter(m => m.is_visible)
-        .map(m => m.id)
-        .join(','),
-    ],
-    queryFn: async () => {
-      const results = await Promise.all(
-        customMaps
-          .filter(m => m.is_visible)
-          .map(m =>
-            listCustomMapMarkers(m.id).then(markers =>
-              markers.map(mk => ({
-                ...mk,
-                mapColor: m.color,
-              })),
-            ),
-          ),
-      )
-      return results.flat()
-    },
-    enabled: customMaps.length > 0,
-  })
-
-  // Map Photos
-  const { data: mapPhotos = [] } = useQuery({
-    queryKey: ['map-photos'],
-    queryFn: listMapPhotos,
-    enabled: showPhotos,
-  })
-
-  // Segments
-  const { data: segmentRaw } = useQuery({
-    queryKey: ['map-segments', segmentBbox],
-    queryFn: () => fetchSegments({ ...(segmentBbox ? { bbox: segmentBbox } : {}), include_geojson: true, limit: -1 }),
-    enabled: showSegments,
-  })
-  const segmentData = segmentRaw?.segments ?? []
-  // Create marker mutation
-  const createMarkerMutation = useMutation({
-    mutationFn: ({ mapID, lat, lng, name }: { mapID: string; lat: number; lng: number; name: string }) =>
-      createCustomMapMarker(mapID, { name, lat, lng }),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['all-custom-map-markers'] })
-      queryClient.invalidateQueries({ queryKey: ['custom-maps'] })
-      queryClient.invalidateQueries({ queryKey: ['custom-map-markers'] })
-    },
-  })
-  // ── Custom Map Marker-Layer ──────────────────────────────────────────────
-  useEffect(() => {
-    const map = mapRef.current
-    if (!map || styleVersion === 0) return
-
-    // Remove old marker layers
-    if (map.getLayer('custom-markers-labels')) map.removeLayer('custom-markers-labels')
-    if (map.getLayer('custom-markers-circles')) map.removeLayer('custom-markers-circles')
-    if (map.getSource('custom-markers')) map.removeSource('custom-markers')
-
-    if (!showCustomMaps || allMarkers.length === 0) return
-
-    const geojson: GeoJSON.FeatureCollection = {
-      type: 'FeatureCollection',
-      features: allMarkers.map(mk => ({
-        type: 'Feature',
-        geometry: { type: 'Point', coordinates: [mk.lng, mk.lat] },
-        properties: {
-          id: mk.id,
-          name: mk.name,
-          color: safeCssColor(mk.color, safeCssColor(mk.mapColor, DEFAULT_CUSTOM_MAP_COLOR)),
-          map_id: mk.map_id,
-        },
-      })),
-    }
-
-    map.addSource('custom-markers', { type: 'geojson', data: geojson })
-
-    map.addLayer({
-      id: 'custom-markers-circles',
-      type: 'circle',
-      source: 'custom-markers',
-      paint: {
-        'circle-radius': 8,
-        'circle-color': ['get', 'color'],
-        'circle-stroke-width': 2,
-        'circle-stroke-color': '#ffffff',
-      },
-    })
-
-    map.addLayer({
-      id: 'custom-markers-labels',
-      type: 'symbol',
-      source: 'custom-markers',
-      layout: {
-        'text-field': ['get', 'name'],
-        'text-font': ['Noto Sans Regular'],
-        'text-size': 11,
-        'text-offset': [0, 1.5],
-        'text-anchor': 'top',
-      },
-      paint: {
-        'text-color': '#1a1a1a',
-        'text-halo-color': '#ffffff',
-        'text-halo-width': 2,
-      },
-    })
-  }, [showCustomMaps, allMarkers, styleVersion]) // eslint-disable-line react-hooks/exhaustive-deps
-
-  // ── Custom Map Marker Drag ────────────────────────────────────────────
-  useEffect(() => {
-    const map = mapRef.current
-    if (!map || !showCustomMaps) return
-
-    let dragging: { id: string; mapId: string } | null = null
-
-    function onMouseDown(e: maplibregl.MapLayerMouseEvent) {
-      const f = e.features?.[0]
-      if (!f) return
-      e.preventDefault()
-      dragging = { id: f.properties?.id as string, mapId: f.properties?.map_id as string }
-      map!.getCanvas().style.cursor = 'grabbing'
-      map!.dragPan.disable()
-    }
-
-    function onMouseMove(e: maplibregl.MapMouseEvent) {
-      if (!dragging) return
-      const src = map!.getSource('custom-markers') as maplibregl.GeoJSONSource | undefined
-      if (!src) return
-      const { lng, lat } = e.lngLat
-      // Update GeoJSON feature position in real-time
-      const geojson: GeoJSON.FeatureCollection = {
-        type: 'FeatureCollection',
-        features: allMarkers.map(mk => ({
-          type: 'Feature' as const,
-          geometry: {
-            type: 'Point' as const,
-            coordinates: mk.id === dragging!.id ? [lng, lat] : [mk.lng, mk.lat],
-          },
-          properties: {
-            id: mk.id,
-            name: mk.name,
-            color: safeCssColor(mk.color, safeCssColor(mk.mapColor, DEFAULT_CUSTOM_MAP_COLOR)),
-            map_id: mk.map_id,
-          },
-        })),
-      }
-      src.setData(geojson)
-    }
-
-    function onMouseUp(e: maplibregl.MapMouseEvent) {
-      if (!dragging) return
-      const { lng, lat } = e.lngLat
-      const d = dragging
-      dragging = null
-      map!.getCanvas().style.cursor = ''
-      map!.dragPan.enable()
-      updateCustomMapMarker(d.mapId, d.id, { lat, lng })
-        .then(() => {
-          queryClient.invalidateQueries({ queryKey: ['all-custom-map-markers'] })
-          queryClient.invalidateQueries({ queryKey: ['custom-map-markers', d.mapId] })
-        })
-        .catch(() => {
-          /* silent */
-        })
-    }
-
-    map.on('mousedown', 'custom-markers-circles', onMouseDown)
-    map.on('mousemove', onMouseMove)
-    map.on('mouseup', onMouseUp)
-    map.on('mouseenter', 'custom-markers-circles', () => {
-      if (!dragging) map.getCanvas().style.cursor = 'grab'
-    })
-    map.on('mouseleave', 'custom-markers-circles', () => {
-      if (!dragging) map.getCanvas().style.cursor = ''
-    })
-
-    return () => {
-      map.off('mousedown', 'custom-markers-circles', onMouseDown)
-      map.off('mousemove', onMouseMove)
-      map.off('mouseup', onMouseUp)
-    }
-  }, [showCustomMaps, allMarkers, styleVersion]) // eslint-disable-line react-hooks/exhaustive-deps
-
-  // ── Click handler for adding markers ─────────────────────────────────────
-  const { openPromptModal } = useModal()
-
-  useEffect(() => {
-    const map = mapRef.current
-    if (!map) return
-    if (!addMarkerModeMapID) {
-      map.getCanvas().style.cursor = ''
-      return
-    }
-    map.getCanvas().style.cursor = 'crosshair'
-
-    function handleClick(e: maplibregl.MapMouseEvent) {
-      if (!addMarkerModeMapID) return
-      const { lng, lat } = e.lngLat
-
-      openPromptModal({
-        title: t('map.markerPrompt.title'),
-        placeholder: t('map.markerPrompt.placeholder'),
-        onConfirm: async name => {
-          if (name.trim()) {
-            createMarkerMutation.mutate({ mapID: addMarkerModeMapID, lat, lng, name })
-          }
-          setAddMarkerModeMapID(null)
-          map!.getCanvas().style.cursor = ''
-        },
-        onCancel: () => {
-          setAddMarkerModeMapID(null)
-          map!.getCanvas().style.cursor = ''
-        },
-      })
-    }
-
-    map.on('click', handleClick)
-    return () => {
-      map.off('click', handleClick)
-      map.getCanvas().style.cursor = ''
-    }
-  }, [addMarkerModeMapID, openPromptModal]) // eslint-disable-line react-hooks/exhaustive-deps
-
-  // ── Photo Markers ──────────────────────────────────────────────────────
-  useEffect(() => {
-    const map = mapRef.current
-    if (!map) return
-
-    // Remove old photo markers
-    photoMarkersRef.current.forEach(m => m.remove())
-    photoMarkersRef.current = []
-
-    if (!showPhotos || mapPhotos.length === 0) return
-
-    mapPhotos.forEach(photo => {
-      const el = document.createElement('div')
-      el.style.cssText = `
-        width: 48px; height: 48px;
-        border-radius: 4px;
-        border: 2px solid white;
-        box-shadow: 0 2px 4px rgba(0,0,0,0.3);
-        overflow: hidden;
-        cursor: pointer;
-        background: #333;
-      `
-      const img = document.createElement('img')
-      img.style.cssText = 'width: 100%; height: 100%; object-fit: cover;'
-      apiDownload(photo.thumb_url)
-        .then(({ blob }) => {
-          const blobUrl = URL.createObjectURL(blob)
-          img.src = blobUrl
-          img.addEventListener('load', () => URL.revokeObjectURL(blobUrl), { once: true })
-        })
-        .catch(() => {
-          /* thumbnail load failed — marker shows background color */
-        })
-      el.appendChild(img)
-
-      el.addEventListener('click', e => {
-        e.stopPropagation()
-        setSelectedPhoto(photo)
-      })
-
-      const marker = new maplibregl.Marker({ element: el }).setLngLat([photo.lng, photo.lat]).addTo(map)
-
-      photoMarkersRef.current.push(marker)
-    })
-
-    return () => {
-      photoMarkersRef.current.forEach(m => m.remove())
-      photoMarkersRef.current = []
-    }
-  }, [showPhotos, mapPhotos, styleVersion]) // eslint-disable-line react-hooks/exhaustive-deps
-
+  const { addMarkerModeMapID, setAddMarkerModeMapID } = useCustomMapMarkers(mapRef, styleVersion, showCustomMaps)
+  const { selectedPhoto, setSelectedPhoto } = usePhotoMarkers(mapRef, styleVersion, showPhotos)
   // Location Tags
   const locationTagMarkersRef = useRef<maplibregl.Marker[]>([])
   const snapMarkerRef = useRef<{ marker: maplibregl.Marker; el: HTMLElement } | null>(null)
@@ -942,191 +653,7 @@ export default function MapPage() {
     setHighlightedActivityId,
     enabled: viewMode === 'tracks' && !plannerActive && !addMarkerModeMapID && !showIndoorAssign && !newLocationPick,
   })
-  // ── Segment Layer ──────────────────────────────────────────────────────
-  useEffect(() => {
-    const map = mapRef.current
-    if (!map || styleVersion === 0) return
-
-    // Cleanup old segment layers
-    if (map.getLayer('segment-direction-arrows')) map.removeLayer('segment-direction-arrows')
-    if (map.getSource('segments-tracks')) map.removeSource('segments-tracks')
-    if (map.getLayer('segments-lines')) map.removeLayer('segments-lines')
-    if (map.getSource('segments-geojson')) map.removeSource('segments-geojson')
-    if (segmentPopupRef.current) {
-      segmentPopupRef.current.remove()
-      segmentPopupRef.current = null
-    }
-
-    if (!showSegments || segmentData.length === 0) return
-
-    // Build GeoJSON point features from segments that have coordinate data
-    const features: GeoJSON.Feature[] = segmentData
-      .filter((s: Segment) => {
-        const meta = s.segment_type_meta as Record<string, unknown> | undefined
-        return meta && typeof meta.start_lat === 'number' && typeof meta.start_lng === 'number'
-      })
-      .map((s: Segment) => {
-        const meta = s.segment_type_meta as Record<string, unknown>
-        return {
-          type: 'Feature' as const,
-          geometry: {
-            type: 'Point' as const,
-            coordinates: [meta.start_lng as number, meta.start_lat as number],
-          },
-          properties: {
-            id: s.id,
-            name: s.name,
-            sport_group: s.sport_group,
-            distance_m: s.distance_m ?? 0,
-            effort_count: s.effort_count,
-          },
-        }
-      })
-
-    if (features.length === 0) return
-
-    const SEGMENT_COLORS: Record<string, string> = {
-      bike: '#F97316',
-      foot: '#22C55E',
-      swim: '#06B6D4',
-      ski: '#3B82F6',
-      paddle: '#3B82F6',
-      generic: '#6B7280',
-    }
-
-    map.addSource('segments-geojson', {
-      type: 'geojson',
-      data: { type: 'FeatureCollection', features },
-    })
-
-    map.addLayer({
-      id: 'segments-lines',
-      type: 'circle',
-      source: 'segments-geojson',
-      paint: {
-        'circle-radius': 7,
-        'circle-color': [
-          'match',
-          ['get', 'sport_group'],
-          'bike',
-          SEGMENT_COLORS.bike,
-          'foot',
-          SEGMENT_COLORS.foot,
-          'swim',
-          SEGMENT_COLORS.swim,
-          'ski',
-          SEGMENT_COLORS.ski,
-          'paddle',
-          SEGMENT_COLORS.paddle,
-          SEGMENT_COLORS.generic,
-        ] as maplibregl.ExpressionSpecification,
-        'circle-stroke-width': 2,
-        'circle-stroke-color': '#ffffff',
-        'circle-opacity': 0.9,
-      },
-    })
-    // Wave 3, Fix 5: bring route layers back to the top.
-    enforceRouteLayersOnTop(map)
-
-    // Build LineString features for direction arrows (segments with track_geojson)
-    const trackFeatures: GeoJSON.Feature[] = segmentData
-      .filter((s: Segment) => !!s.track_geojson)
-      .reduce<GeoJSON.Feature[]>((acc, s: Segment) => {
-        let geometry: GeoJSON.Geometry
-        try {
-          geometry = JSON.parse(s.track_geojson!) as GeoJSON.Geometry
-        } catch {
-          return acc
-        }
-        acc.push({
-          type: 'Feature' as const,
-          geometry,
-          properties: {
-            id: s.id,
-            name: s.name,
-            sport_group: s.sport_group,
-          },
-        })
-        return acc
-      }, [])
-
-    if (trackFeatures.length > 0) {
-      map.addSource('segments-tracks', {
-        type: 'geojson',
-        data: { type: 'FeatureCollection', features: trackFeatures },
-      })
-
-      // Register arrow icon and add symbol layer for direction arrows.
-      const arrowSVG = `<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 20 20"><path d="M10 3 L16 17 L10 13 L4 17 Z" fill="white" opacity="0.9"/></svg>`
-      const arrowImg = new Image(20, 20)
-      arrowImg.src = 'data:image/svg+xml,' + encodeURIComponent(arrowSVG)
-      arrowImg.onload = () => {
-        if (!map.hasImage('segment-arrow')) {
-          map.addImage('segment-arrow', arrowImg)
-        }
-        if (!map.getLayer('segment-direction-arrows')) {
-          map.addLayer({
-            id: 'segment-direction-arrows',
-            type: 'symbol',
-            source: 'segments-tracks',
-            layout: {
-              'symbol-placement': 'line',
-              'symbol-spacing': 120,
-              'icon-image': 'segment-arrow',
-              'icon-size': 0.7,
-              'icon-allow-overlap': true,
-              'icon-rotation-alignment': 'map',
-            },
-            paint: {
-              'icon-opacity': 0.75,
-            },
-          })
-          // Wave 3, Fix 5: bring route layers back to the top.
-          enforceRouteLayersOnTop(map)
-        }
-      }
-    }
-
-    // Hover tooltip
-    const popup = new maplibregl.Popup({
-      closeButton: false,
-      closeOnClick: false,
-      offset: 12,
-    })
-    segmentPopupRef.current = popup
-
-    map.on('mouseenter', 'segments-lines', e => {
-      map.getCanvas().style.cursor = 'pointer'
-      if (e.features?.[0]) {
-        const coords = (e.features[0].geometry as GeoJSON.Point).coordinates.slice() as [number, number]
-        const name = e.features[0].properties?.name ?? ''
-        popup.setLngLat(coords).setHTML(segmentNamePopupHtml(name)).addTo(map)
-      }
-    })
-
-    map.on('mouseleave', 'segments-lines', () => {
-      map.getCanvas().style.cursor = ''
-      popup.remove()
-    })
-  }, [showSegments, segmentData, styleVersion]) // eslint-disable-line react-hooks/exhaustive-deps
-
-  // ── Update segment bbox on map move ────────────────────────────────────
-  useEffect(() => {
-    const map = mapRef.current
-    if (!map || !showSegments) return
-
-    function updateBbox() {
-      const bounds = map!.getBounds()
-      const bbox = `${bounds.getWest().toFixed(6)},${bounds.getSouth().toFixed(6)},${bounds.getEast().toFixed(6)},${bounds.getNorth().toFixed(6)}`
-      setSegmentBbox(bbox)
-    }
-
-    updateBbox()
-    map.on('moveend', updateBbox)
-    return () => {
-      map.off('moveend', updateBbox)
-    }
-  }, [showSegments]) // eslint-disable-line react-hooks/exhaustive-deps
+  useSegmentLayer(mapRef, styleVersion, showSegments)
   useGeographicOverlays({ mapRef, styleVersion, catalog, currentUserId, overlayState, registerIds })
   useRestoreLayerOrder(mapRef, styleVersion, applyOrder)
 
@@ -1678,45 +1205,7 @@ export default function MapPage() {
               </div>
             )}
 
-            {/* Photo Lightbox */}
-            {selectedPhoto && (
-              <div
-                className="fixed inset-0 z-50 flex items-center justify-center bg-black/70"
-                onClick={() => setSelectedPhoto(null)}
-              >
-                <div
-                  className="bg-white dark:bg-neutral-900 rounded-xl shadow-2xl max-w-lg w-full mx-4 overflow-hidden"
-                  onClick={e => e.stopPropagation()}
-                >
-                  <AuthenticatedImage
-                    src={selectedPhoto.thumb_url.replace('/thumb', '/full')}
-                    alt={selectedPhoto.activity_title ?? t('map.locationTags.photoAlt')}
-                    className="w-full object-contain max-h-96"
-                  />
-                  <div className="p-4">
-                    {selectedPhoto.activity_id && selectedPhoto.activity_title && (
-                      <a
-                        href={`/activities/${selectedPhoto.activity_id}`}
-                        className="text-sm font-medium text-accent-DEFAULT hover:underline"
-                      >
-                        {selectedPhoto.activity_title}
-                      </a>
-                    )}
-                    {selectedPhoto.taken_at && (
-                      <p className="text-xs text-neutral-500 mt-1">
-                        {new Date(selectedPhoto.taken_at).toLocaleString(activeLocale)}
-                      </p>
-                    )}
-                    <button
-                      onClick={() => setSelectedPhoto(null)}
-                      className="mt-3 w-full text-xs text-neutral-400 hover:text-neutral-600 cursor-pointer"
-                    >
-                      {t('common.close')}
-                    </button>
-                  </div>
-                </div>
-              </div>
-            )}
+            {selectedPhoto && <PhotoLightbox selectedPhoto={selectedPhoto} onClose={() => setSelectedPhoto(null)} />}
 
             {inspector && (
               <TrackInspectorPopover

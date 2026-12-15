@@ -7,6 +7,8 @@ import { ModalProvider } from '@/lib/modal'
 import type { MapRef } from './mapRef'
 import { useActivityLayers } from './useActivityLayers'
 import { useMapFilters } from './useMapFilters'
+import { useSegmentLayer } from './useSegmentLayer'
+import { useCustomMapMarkers } from './useCustomMapMarkers'
 
 vi.mock('@/lib/maplibre', () => ({
   Popup: class {
@@ -122,5 +124,43 @@ describe('map page layers', () => {
     layers.clear()
     rerender({ ...active, styleVersion: 2 })
     expect(layers.has('heatmap-lines')).toBe(true)
+  })
+
+  it('detaches segment and custom marker handlers on toggles, style changes and unmount', () => {
+    const { mapRef, map, client, wrapper } = mapFixture()
+    const segments = [{ id: 'segment', name: 'Sample', segment_type_meta: { start_lat: 2, start_lng: 1 } }]
+    for (const bbox of ['', '1.000000,2.000000,3.000000,4.000000']) {
+      client.setQueryData(['map-segments', bbox], { segments })
+    }
+    client.setQueryData(['custom-maps'], [])
+    const { rerender, unmount } = renderHook(
+      ({ visible, version }) => {
+        useCustomMapMarkers(mapRef, version, visible)
+        useSegmentLayer(mapRef, version, visible)
+      },
+      { wrapper, initialProps: { visible: true, version: 1 } },
+    )
+    function hover(layer: string) {
+      const enter = [...map.on.mock.calls].reverse().find(([event, id]) => event === 'mouseenter' && id === layer)
+      expect(enter).toBeDefined()
+      enter![2]({})
+    }
+    const { style } = map.getCanvas()
+    hover('segments-lines')
+    expect(style.cursor).toBe('pointer')
+    rerender({ visible: false, version: 1 })
+    expect(style.cursor).toBe('')
+    expect(map.off.mock.calls).toHaveLength(map.on.mock.calls.length)
+    rerender({ visible: true, version: 1 })
+    hover('custom-markers-circles')
+    expect(style.cursor).toBe('grab')
+    rerender({ visible: true, version: 2 })
+    expect(style.cursor).toBe('')
+    hover('segments-lines')
+    style.cursor = 'crosshair'
+    unmount()
+    expect(style.cursor).toBe('crosshair')
+    expect(map.off.mock.calls).toHaveLength(map.on.mock.calls.length)
+    for (const args of map.on.mock.calls) expect(map.off).toHaveBeenCalledWith(...args)
   })
 })
