@@ -130,7 +130,7 @@ function PreferencesSection() {
   const unitDetailKeys = ['distanceElevation', 'weight', 'temperature', 'speed', 'pace']
 
   const handleLocaleChange = async (nextLocale: SupportedLanguage) => {
-    if (nextLocale === locale || savingLocale) return
+    if (savingLocale) return
     setSavingLocale(nextLocale)
     try {
       await setLocale(nextLocale)

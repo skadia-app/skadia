@@ -4,7 +4,6 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import type { TFunction } from 'i18next'
 import { apiClient, apiUploadWithProgress } from '@/api/client'
-import deLocale from '@/i18n/locales/de.json'
 import {
   scanGarminExport,
   scanStravaExport,
@@ -28,15 +27,6 @@ import {
 import { FALLBACK_LANGUAGE } from '@/i18n/languages'
 
 const ImportQueueTab = lazy(() => import('@/components/ImportQueueTab'))
-const DEFAULT_IMPORTS_PAGE_COPY = deLocale.importsPage
-
-function interpolate(template: string, values: Record<string, string | number>): string {
-  return template.replace(/\{\{(\w+)\}\}/g, (match, key: string) => {
-    const value = values[key]
-    return value === undefined ? match : String(value)
-  })
-}
-
 function safeBackendIdentifier(value: string): string {
   return /^[A-Za-z0-9_.:-]+$/.test(value) ? value : 'unknown'
 }
@@ -82,22 +72,22 @@ export interface KomootImportSelection {
   importPhotos: boolean
 }
 
-function komootSelectionUnit(selection: KomootImportSelection, t?: TFunction): { singular: string; plural: string } {
+function komootSelectionUnit(selection: KomootImportSelection, t: TFunction): { singular: string; plural: string } {
   if (selection.importPlanned && !selection.importRecorded && !selection.importPhotos) {
     return {
-      singular: t ? t('importsPage.komoot.units.route_one') : DEFAULT_IMPORTS_PAGE_COPY.komoot.units.route_one,
-      plural: t ? t('importsPage.komoot.units.route_other') : DEFAULT_IMPORTS_PAGE_COPY.komoot.units.route_other,
+      singular: t('importsPage.komoot.units.route_one'),
+      plural: t('importsPage.komoot.units.route_other'),
     }
   }
   if (selection.importRecorded && !selection.importPlanned && !selection.importPhotos) {
     return {
-      singular: t ? t('importsPage.komoot.units.activity_one') : DEFAULT_IMPORTS_PAGE_COPY.komoot.units.activity_one,
-      plural: t ? t('importsPage.komoot.units.activity_other') : DEFAULT_IMPORTS_PAGE_COPY.komoot.units.activity_other,
+      singular: t('importsPage.komoot.units.activity_one'),
+      plural: t('importsPage.komoot.units.activity_other'),
     }
   }
   return {
-    singular: t ? t('importsPage.komoot.units.entry_one') : DEFAULT_IMPORTS_PAGE_COPY.komoot.units.entry_one,
-    plural: t ? t('importsPage.komoot.units.entry_other') : DEFAULT_IMPORTS_PAGE_COPY.komoot.units.entry_other,
+    singular: t('importsPage.komoot.units.entry_one'),
+    plural: t('importsPage.komoot.units.entry_other'),
   }
 }
 
@@ -105,38 +95,26 @@ export function komootProgressLabel(
   current: number,
   total: number,
   selection: KomootImportSelection,
-  t?: TFunction,
+  t: TFunction,
 ): string {
   const unit = komootSelectionUnit(selection, t)
   return `${unit.singular} ${current} / ${total}`
 }
 
-export function komootCompletionLog(importedCount: number, selection: KomootImportSelection, t?: TFunction): string {
-  if (!t) {
-    if (importedCount <= 0) return DEFAULT_IMPORTS_PAGE_COPY.komoot.log.completedEmpty
-    const unit = komootSelectionUnit(selection)
-    return interpolate(DEFAULT_IMPORTS_PAGE_COPY.komoot.log.completedImported, {
-      count: importedCount,
-      unit: unit.plural,
-    })
-  }
+export function komootCompletionLog(importedCount: number, selection: KomootImportSelection, t: TFunction): string {
   if (importedCount <= 0) return t('importsPage.komoot.log.completedEmpty')
   const unit = komootSelectionUnit(selection, t)
   return t('importsPage.komoot.log.completedImported', { count: importedCount, unit: unit.plural })
 }
 
-export function komootAvailabilityText(selection: KomootImportSelection, t?: TFunction): string {
+export function komootAvailabilityText(selection: KomootImportSelection, t: TFunction): string {
   if (selection.importPlanned && !selection.importRecorded && !selection.importPhotos) {
-    return t ? t('importsPage.komoot.availability.routes') : DEFAULT_IMPORTS_PAGE_COPY.komoot.availability.routes
+    return t('importsPage.komoot.availability.routes')
   }
   if (selection.importRecorded && !selection.importPlanned && !selection.importPhotos) {
-    return t
-      ? t('importsPage.komoot.availability.activities')
-      : DEFAULT_IMPORTS_PAGE_COPY.komoot.availability.activities
+    return t('importsPage.komoot.availability.activities')
   }
-  return t
-    ? t('importsPage.komoot.availability.activitiesAndRoutes')
-    : DEFAULT_IMPORTS_PAGE_COPY.komoot.availability.activitiesAndRoutes
+  return t('importsPage.komoot.availability.activitiesAndRoutes')
 }
 
 export function komootPhaseLabel(phase: string | null | undefined, t: TFunction): string {

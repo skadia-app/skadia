@@ -3,6 +3,7 @@
     "settings": "Paramètres",
     "logout": "Se déconnecter",
     "language": "Langue",
+    "languageLoadFailed": "Impossible de charger la langue « {{language}} ».",
     "openUserMenu": "Ouvrir le menu utilisateur",
     "loading": "Chargement...",
     "close": "Fermer",

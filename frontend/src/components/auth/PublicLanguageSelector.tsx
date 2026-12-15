@@ -9,8 +9,8 @@ import { restoreSessionQuietly } from '@/lib/auth'
 import { cn } from '@/lib/utils'
 
 /**
- * Language picker for pages reachable without a session. The page switches
- * immediately and the choice is saved in the browser. If a session exists
+ * Language picker for pages reachable without a session. The choice is saved
+ * immediately and the page switches once the catalog is ready. If a session exists
  * (probed quietly, since public pages do not restore it themselves, e.g. an
  * email link opened in a new tab) the choice is also saved to the profile like
  * the in-app selector, because the profile locale would otherwise override it

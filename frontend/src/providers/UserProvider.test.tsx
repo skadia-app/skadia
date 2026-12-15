@@ -1,24 +1,22 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { describe, expect, it, vi, beforeEach } from 'vitest'
+import { MemoryRouter } from 'react-router-dom'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import UserMenu from '@/components/UserMenu'
+import { I18nProvider } from '@/i18n/I18nProvider'
+import { i18n } from '@/i18n/i18n'
+import { readStoredLanguage } from '@/i18n/languagePreference'
+import { resources } from '@/i18n/resources'
 
 const authMock = vi.hoisted(() => ({
   getMe: vi.fn(),
   updateMe: vi.fn(),
 }))
 
-const i18nMock = vi.hoisted(() => ({
-  setLanguagePreference: vi.fn(),
-}))
-
 vi.mock('@/api/auth', () => ({
   getMe: authMock.getMe,
   updateMe: authMock.updateMe,
-}))
-
-vi.mock('@/i18n/i18n', () => ({
-  setLanguagePreference: i18nMock.setLanguagePreference,
 }))
 
 import { UserProvider, useUser } from './UserProvider'
@@ -37,13 +35,13 @@ const baseUser = {
   units: 'metric',
 }
 
-function renderProvider() {
+function renderProvider(child = <PreferenceConsumer />) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
   return render(
     <QueryClientProvider client={queryClient}>
-      <UserProvider>
-        <PreferenceConsumer />
-      </UserProvider>
+      <I18nProvider>
+        <UserProvider>{child}</UserProvider>
+      </I18nProvider>
     </QueryClientProvider>,
   )
 }
@@ -78,6 +76,11 @@ describe('UserProvider preferences', () => {
     authMock.getMe.mockResolvedValue(baseUser)
   })
 
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    if (!i18n.hasResourceBundle('it', 'translation')) i18n.addResourceBundle('it', 'translation', resources.it)
+  })
+
   it('updates the cached locale and switches the active i18n language', async () => {
     authMock.updateMe.mockResolvedValue({ ...baseUser, locale: 'en' })
 
@@ -88,7 +91,7 @@ describe('UserProvider preferences', () => {
 
     await waitFor(() => {
       expect(authMock.updateMe.mock.calls[0]?.[0]).toEqual({ locale: 'en' })
-      expect(i18nMock.setLanguagePreference).toHaveBeenCalledWith('en')
+      expect(i18n.language).toBe('en')
       expect(screen.getByTestId('locale').textContent).toBe('en')
     })
   })
@@ -99,8 +102,39 @@ describe('UserProvider preferences', () => {
     renderProvider()
 
     await waitFor(() => {
-      expect(i18nMock.setLanguagePreference).toHaveBeenCalledWith('fr')
+      expect(i18n.language).toBe('fr')
+      expect(readStoredLanguage()).toBe('fr')
     })
+  })
+
+  it('retries a saved locale after dismissing a download error without saving the profile again', async () => {
+    i18n.removeResourceBundle('it', 'translation')
+    const fetchCatalog = vi
+      .fn()
+      .mockResolvedValueOnce(new Response(null, { status: 503 }))
+      .mockResolvedValueOnce(Response.json(resources.it))
+    vi.stubGlobal('fetch', fetchCatalog)
+    authMock.updateMe.mockResolvedValue({ ...baseUser, locale: 'it' })
+    renderProvider(
+      <MemoryRouter>
+        <UserMenu />
+      </MemoryRouter>,
+    )
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Benutzermenü öffnen' }))
+    const italian = screen.getByRole('button', { name: 'Italiano, Italian' })
+    await userEvent.click(italian)
+    const close = await screen.findByRole('button', { name: 'Schließen' })
+    expect(italian).toHaveAttribute('aria-pressed', 'true')
+    expect(i18n.language).toBe('de')
+    expect(fetchCatalog).toHaveBeenCalledTimes(1)
+
+    await userEvent.click(close)
+    await userEvent.click(screen.getByRole('button', { name: 'Benutzermenü öffnen' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Italiano, Italian' }))
+    await waitFor(() => expect(i18n.language).toBe('it'))
+    expect(fetchCatalog).toHaveBeenCalledTimes(2)
+    expect(authMock.updateMe).toHaveBeenCalledTimes(1)
   })
 
   it('updates the cached unit preference', async () => {

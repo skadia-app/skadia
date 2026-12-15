@@ -8,11 +8,11 @@ import { AUTH_INPUT_CLASS } from '@/pages/auth/styles'
 import { getAuthErrorMessage } from '@/pages/auth/errorMessages'
 import { useToast } from '@/lib/toast'
 import { API_BASE } from '@/api/client'
-import { activeLanguage } from '@/i18n/localizedString'
+import { getRequestedLanguage } from '@/i18n/i18n'
 
 /** Social sign-in carries the UI language so a newly created account starts in it. */
 function socialLoginUrl(provider: 'strava' | 'google'): string {
-  return `${API_BASE}/auth/social/${provider}?locale=${activeLanguage()}`
+  return `${API_BASE}/auth/social/${provider}?locale=${getRequestedLanguage()}`
 }
 
 const LOGIN_MESSAGE_KEYS: Record<string, string> = {
