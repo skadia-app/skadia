@@ -507,74 +507,60 @@ func injectTrackGeofenceResultsBatch(ctx context.Context, db *database.DB, tx pg
 
 func injectTrackSpecs(ctx context.Context, db *database.DB, tx pgx.Tx, activityIDs []string, actMaps map[string]map[string]any, geofences []rules.GeofenceTrackSpec) {
 	for _, gf := range geofences {
-		var results map[string]bool
-		var err error
-		if tx != nil {
-			sp, spErr := tx.Begin(ctx)
-			if spErr != nil {
-				slog.Warn("batch track geofence savepoint failed", "key", gf.Key, "error", spErr)
-				continue
-			}
-			if gf.Dwell {
-				results, err = db.BatchDwellInCircleTx(ctx, sp, activityIDs, gf.Lat, gf.Lon, gf.RadiusM, gf.MinDwellS)
-			} else if gf.Polygon != "" {
-				results, err = db.BatchTrackIntersectsPolygonTx(ctx, sp, activityIDs, gf.Polygon)
-			} else {
-				results, err = db.BatchTrackIntersectsCircleTx(ctx, sp, activityIDs, gf.Lat, gf.Lon, gf.RadiusM)
-			}
-			if err != nil {
-				_ = sp.Rollback(ctx)
-				slog.Warn("batch track geofence query failed", "key", gf.Key, "error", err)
-				continue
-			}
-			_ = sp.Commit(ctx)
-		} else {
-			if gf.Dwell {
-				results, err = db.BatchDwellInCircle(ctx, activityIDs, gf.Lat, gf.Lon, gf.RadiusM, gf.MinDwellS)
-			} else if gf.Polygon != "" {
-				results, err = db.BatchTrackIntersectsPolygon(ctx, activityIDs, gf.Polygon)
-			} else {
-				results, err = db.BatchTrackIntersectsCircle(ctx, activityIDs, gf.Lat, gf.Lon, gf.RadiusM)
-			}
-			if err != nil {
-				slog.Warn("batch track geofence query failed", "key", gf.Key, "error", err)
-				continue
-			}
+		for _, id := range activityIDs {
+			delete(actMaps[id], gf.Key)
 		}
-		for _, actID := range activityIDs {
-			hit := results[actID]
-			if actMap, ok := actMaps[actID]; ok {
-				actMap[gf.Key] = hit
+		results, err := trackMatches(ctx, db, tx, activityIDs, gf)
+		if err != nil {
+			slog.Warn("batch track geofence query failed", "key", gf.Key, "error", err)
+			continue
+		}
+		for id, hit := range results {
+			if input := actMaps[id]; input != nil {
+				input[gf.Key] = hit
 			}
 		}
 	}
 }
 
-// injectTrackGeofenceResults pre-computes track intersection results for geofence
-// conditions with check:"track" or check:"dwell" and injects them into the activity map.
-func injectTrackGeofenceResults(ctx context.Context, db *database.DB, activityID string, actMap map[string]any, allRules []model.AutomationRule) {
-	geofences := collectTrackGeofences(allRules)
-	if len(geofences) == 0 {
-		return
+func trackMatches(ctx context.Context, db *database.DB, tx pgx.Tx, ids []string, gf rules.GeofenceTrackSpec) (map[string]bool, error) {
+	if tx == nil {
+		switch {
+		case gf.Dwell && gf.Polygon != "":
+			return db.BatchDwellInPolygon(ctx, ids, gf.Polygon, gf.MinDwellS)
+		case gf.Dwell:
+			return db.BatchDwellInCircle(ctx, ids, gf.Lat, gf.Lon, gf.RadiusM, gf.MinDwellS)
+		case gf.Polygon != "":
+			return db.BatchTrackIntersectsPolygon(ctx, ids, gf.Polygon)
+		default:
+			return db.BatchTrackIntersectsCircle(ctx, ids, gf.Lat, gf.Lon, gf.RadiusM)
+		}
 	}
+	// Keep the surrounding preview usable if a single track query fails.
+	sp, err := tx.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer sp.Rollback(ctx)
+	var results map[string]bool
+	switch {
+	case gf.Dwell && gf.Polygon != "":
+		results, err = db.BatchDwellInPolygonTx(ctx, sp, ids, gf.Polygon, gf.MinDwellS)
+	case gf.Dwell:
+		results, err = db.BatchDwellInCircleTx(ctx, sp, ids, gf.Lat, gf.Lon, gf.RadiusM, gf.MinDwellS)
+	case gf.Polygon != "":
+		results, err = db.BatchTrackIntersectsPolygonTx(ctx, sp, ids, gf.Polygon)
+	default:
+		results, err = db.BatchTrackIntersectsCircleTx(ctx, sp, ids, gf.Lat, gf.Lon, gf.RadiusM)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return results, sp.Commit(ctx)
+}
 
-	ids := []string{activityID}
-	for _, gf := range geofences {
-		var result map[string]bool
-		var err error
-		if gf.Dwell {
-			result, err = db.BatchDwellInCircle(ctx, ids, gf.Lat, gf.Lon, gf.RadiusM, gf.MinDwellS)
-		} else if gf.Polygon != "" {
-			result, err = db.BatchTrackIntersectsPolygon(ctx, ids, gf.Polygon)
-		} else {
-			result, err = db.BatchTrackIntersectsCircle(ctx, ids, gf.Lat, gf.Lon, gf.RadiusM)
-		}
-		if err != nil {
-			slog.Warn("track geofence query failed", "key", gf.Key, "error", err)
-			continue
-		}
-		actMap[gf.Key] = result[activityID]
-	}
+func injectTrackGeofenceResults(ctx context.Context, db *database.DB, activityID string, actMap map[string]any, allRules []model.AutomationRule) {
+	injectTrackSpecs(ctx, db, nil, []string{activityID}, map[string]map[string]any{activityID: actMap}, collectTrackGeofences(allRules))
 }
 
 // If a field is missing or nil and no fallback is provided, the token is

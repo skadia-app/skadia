@@ -55,3 +55,31 @@ func TestComparisonUsesOriginalTrackAndVirtualLightInputs(t *testing.T) {
 		t.Fatalf("shared track: %v %v", all, newOnly)
 	}
 }
+
+func TestDwellOutsideRequiresUsableTrack(t *testing.T) {
+	db, ctx := openAutomationTestDB(t)
+	owner := insertAutomationTestUser(t, db, ctx)
+	var id string
+	if err := db.Pool.QueryRow(ctx, `INSERT INTO activities(user_id,started_at,sport_type,has_gps) VALUES($1,now(),'running',false) RETURNING id`, owner).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	zone := map[string]any{"mode": "outside", "shape": "polygon", "check": "dwell", "min_dwell_s": 0, "polygon": `{"type":"Polygon","coordinates":[[[0,0],[1,0],[1,1],[0,0]]]}`}
+	create := func() (*model.AutomationRule, error) {
+		raw, _ := json.Marshal([]rules.Condition{{Field: "geofence", Op: "eq", Value: zone}})
+		return db.CreateRule(ctx, owner, &model.AutomationRuleCreate{Name: "Stop", Conditions: raw, Actions: json.RawMessage(`[{"action":"set_visibility","params":{"visibility":"private"}}]`)})
+	}
+	rule, err := create()
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := rules.GeofenceDwellKey(zone)
+	input := map[string]any{key: false}
+	injectTrackGeofenceResults(ctx, db, id, input, []model.AutomationRule{*rule})
+	if _, ok := input[key]; ok || rules.Decide(*rule, input, false).Status == "matched" {
+		t.Fatal("missing track counted as outside")
+	}
+	zone["polygon"] = `{"type":"Polygon","coordinates":[[[0,0],[2,2],[2,0],[0,2],[0,0]]]}`
+	if _, err := create(); err == nil {
+		t.Fatal("self-intersection accepted")
+	}
+}

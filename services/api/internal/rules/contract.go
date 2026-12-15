@@ -10,9 +10,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/paulmach/orb"
-	"github.com/paulmach/orb/geojson"
-
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/sport"
 )
@@ -254,6 +251,10 @@ func (p *parsedRule) conditions(list []Condition, path string) error {
 		if code := normalizeOperand(f, c); code != "" {
 			return &ValidationError{item + ".value", code}
 		}
+		if zone, ok := c.Value.(map[string]any); c.Field == "geofence" && ok && zone["shape"] == "polygon" {
+			raw, _ := zone["polygon"].(string)
+			p.refs = append(p.refs, Reference{Kind: "polygon", ID: raw, Path: item + ".value.polygon"})
+		}
 		if f.Reference == "" || c.Value == nil {
 			continue
 		}
@@ -382,31 +383,6 @@ func validGeometry(value any) bool {
 	for name, choices := range map[string][]string{"check": {"", "start", "end", "track", "dwell"}, "mode": {"", "inside", "outside"}, "shape": {"", "circle", "polygon"}} {
 		if v, present := params[name]; present {
 			if s, ok := v.(string); !ok || !slices.Contains(choices, s) {
-				return false
-			}
-		}
-	}
-	if params["shape"] != "polygon" {
-		return true
-	}
-	if params["check"] == "dwell" {
-		return false
-	}
-	raw, _ := params["polygon"].(string)
-	geom, err := geojson.UnmarshalGeometry([]byte(raw))
-	if err != nil || geom == nil {
-		return false
-	}
-	poly, ok := geom.Geometry().(orb.Polygon)
-	if !ok || len(poly) == 0 {
-		return false
-	}
-	for _, ring := range poly {
-		if len(ring) < 4 || ring[0] != ring[len(ring)-1] {
-			return false
-		}
-		for _, point := range ring {
-			if math.Abs(point[0]) > 180 || math.Abs(point[1]) > 90 {
 				return false
 			}
 		}
