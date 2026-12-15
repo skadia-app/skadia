@@ -20,6 +20,151 @@ func systemRuleWarning(row int) string {
 	return fmt.Sprintf("table automation_rules row %d: skipped unknown, protected or invalid system rule", row)
 }
 
+// rewriteRuleTagConditionNames rewrites name-based has_tag/tags condition
+// values in conditions, condition_groups, and branches to the authoritative
+// current local tag names resolved via each restored backup tag's mapped UUID.
+// Exact case-sensitive backup names are resolved first; case-insensitive
+// fallback is permitted only when unambiguous. Condition values remain
+// name-based.
+func rewriteRuleTagConditionNames(
+	ctx context.Context,
+	tx pgx.Tx,
+	userID string,
+	row map[string]any,
+	restoredTags *restoredTagIndex,
+	put func(key string, value any),
+) error {
+	if restoredTags == nil || restoredTags.isEmpty() {
+		return nil
+	}
+
+	liveNameCache := make(map[string]string)
+	lookupLiveName := func(targetID string) (string, error) {
+		if name, ok := liveNameCache[targetID]; ok {
+			return name, nil
+		}
+		names, err := resolveLiveTagNamesTx(ctx, tx, userID, []string{targetID}, restoredTags)
+		if err != nil {
+			return "", err
+		}
+		name := names[targetID]
+		liveNameCache[targetID] = name
+		return name, nil
+	}
+
+	resolveName := func(raw string) (string, bool, error) {
+		if strings.TrimSpace(raw) == "" {
+			return raw, false, nil
+		}
+		targetID, ok := restoredTags.resolveTargetTagID(raw)
+		if !ok {
+			return raw, false, nil
+		}
+		liveName, err := lookupLiveName(targetID)
+		if err != nil {
+			return "", false, err
+		}
+		if liveName == "" {
+			return raw, false, nil
+		}
+		return liveName, liveName != raw, nil
+	}
+
+	var walk func(val any) (bool, error)
+	walk = func(val any) (bool, error) {
+		switch v := val.(type) {
+		case []any:
+			changed := false
+			for _, child := range v {
+				c, err := walk(child)
+				if err != nil {
+					return false, err
+				}
+				if c {
+					changed = true
+				}
+			}
+			return changed, nil
+		case map[string]any:
+			field, _ := v["field"].(string)
+			if field == "has_tag" || field == "tags" {
+				switch operand := v["value"].(type) {
+				case string:
+					resolved, changed, err := resolveName(operand)
+					if err != nil {
+						return false, err
+					}
+					if changed {
+						v["value"] = resolved
+					}
+					return changed, nil
+				case []any:
+					changed := false
+					for i, item := range operand {
+						s, ok := item.(string)
+						if !ok {
+							continue
+						}
+						resolved, c, err := resolveName(s)
+						if err != nil {
+							return false, err
+						}
+						if c {
+							operand[i] = resolved
+							changed = true
+						}
+					}
+					return changed, nil
+				}
+				return false, nil
+			}
+			changed := false
+			for _, child := range v {
+				c, err := walk(child)
+				if err != nil {
+					return false, err
+				}
+				if c {
+					changed = true
+				}
+			}
+			return changed, nil
+		default:
+			return false, nil
+		}
+	}
+
+	for _, col := range []string{"conditions", "condition_groups", "branches"} {
+		val := row[col]
+		if val == nil {
+			continue
+		}
+		decoded := false
+		switch val.(type) {
+		case string, json.RawMessage, []byte:
+			raw, present, err := rawMessageFromRowValue(val)
+			if err != nil {
+				return err
+			}
+			if !present {
+				continue
+			}
+			if err := json.Unmarshal(raw, &val); err != nil {
+				return err
+			}
+			decoded = true
+		}
+		changed, err := walk(val)
+		if err != nil {
+			return err
+		}
+		if changed || decoded {
+			put(col, val)
+		}
+	}
+	return nil
+}
+
 // Apply the historical JSONB remapper exactly once, only to the incoming
 // values. Rewriting the whole target table after import could also change
 // existing local rules and would bypass validation of the final references.
