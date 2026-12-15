@@ -4280,6 +4280,8 @@
       "toasts": {
         "ruleCreated": "Règle de trajet créée",
         "routeAdded": "Trajet ajouté",
+        "applyFailed": "Règle de trajet enregistrée. Le traitement de l’activité a échoué.",
+        "savedOnly": "Règle de trajet enregistrée. L’activité reste inchangée.",
         "routeAlreadyExists": "Le trajet existe déjà dans la règle de trajet",
         "createFailed": "Erreur lors de la création de la règle"
       }

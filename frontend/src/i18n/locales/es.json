@@ -4280,6 +4280,8 @@
       "toasts": {
         "ruleCreated": "Regla de trayecto creada",
         "routeAdded": "Trayecto recurrente añadido",
+        "applyFailed": "Regla de trayecto guardada. No se pudo procesar la actividad.",
+        "savedOnly": "Regla de trayecto guardada. La actividad no ha cambiado.",
         "routeAlreadyExists": "La ruta ya existe en la regla de trayecto",
         "createFailed": "Error al crear la regla"
       }

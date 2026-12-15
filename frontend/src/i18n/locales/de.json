@@ -4280,6 +4280,8 @@
       "toasts": {
         "ruleCreated": "Pendel-Regel erstellt",
         "routeAdded": "Pendel-Route hinzugefügt",
+        "applyFailed": "Pendel-Regel gespeichert. Die Verarbeitung der Aktivität ist fehlgeschlagen.",
+        "savedOnly": "Pendel-Regel gespeichert. Die Aktivität bleibt unverändert.",
         "routeAlreadyExists": "Strecke bereits in Pendel-Regel vorhanden",
         "createFailed": "Fehler beim Erstellen der Regel"
       }

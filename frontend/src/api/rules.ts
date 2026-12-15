@@ -175,6 +175,9 @@ export async function applySingleRule(ruleId: string, options?: ApplyRuleOptions
 }
 
 export interface CommuteRuleResult {
+  saved: boolean
+  applied: boolean
+  reason?: 'rule_inactive' | 'unchanged' | 'apply_failed' | 'no_activity'
   rule_id: string
   created: boolean
   message: string

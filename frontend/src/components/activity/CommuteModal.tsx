@@ -29,12 +29,17 @@ export default function CommuteModal({ activityId, isRoundTrip, onClose }: Commu
         ? createCommuteRule(activityId, { zoneId: selectedZone })
         : createCommuteRule(activityId),
     onSuccess: result => {
-      addToast({
-        type: 'success',
-        title: result.created
-          ? t('activityDetail.commute.toasts.ruleCreated')
-          : t('activityDetail.commute.toasts.routeAdded'),
-      })
+      if (result.reason === 'apply_failed') {
+        addToast({ type: 'warning', title: t('activityDetail.commute.toasts.applyFailed') })
+      } else if (result.applied === false) {
+        addToast({ type: 'info', title: t('activityDetail.commute.toasts.savedOnly') })
+      } else
+        addToast({
+          type: 'success',
+          title: result.created
+            ? t('activityDetail.commute.toasts.ruleCreated')
+            : t('activityDetail.commute.toasts.routeAdded'),
+        })
       onClose()
     },
     onError: (error: unknown) => {

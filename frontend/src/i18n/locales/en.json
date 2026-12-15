@@ -4280,6 +4280,8 @@
       "toasts": {
         "ruleCreated": "Commute rule created",
         "routeAdded": "Commute route added",
+        "applyFailed": "Commute rule saved. Processing the activity failed.",
+        "savedOnly": "Commute rule saved. The activity is unchanged.",
         "routeAlreadyExists": "Route already exists in commute rule",
         "createFailed": "Error creating rule"
       }

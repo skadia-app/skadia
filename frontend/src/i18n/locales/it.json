@@ -4280,6 +4280,8 @@
       "toasts": {
         "ruleCreated": "Regola percorso creata",
         "routeAdded": "Percorso casa-lavoro aggiunto",
+        "applyFailed": "Regola percorso salvata. Elaborazione dell’attività non riuscita.",
+        "savedOnly": "Regola percorso salvata. L’attività è invariata.",
         "routeAlreadyExists": "Il percorso esiste già nella regola percorso",
         "createFailed": "Errore durante la creazione della regola"
       }
