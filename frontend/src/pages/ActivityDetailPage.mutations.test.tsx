@@ -51,7 +51,11 @@ vi.mock('@/api/recordingGroups', () => ({ fetchRecordingGroup: vi.fn() }))
 vi.mock('@/api/settings', () => ({ getWeatherSettings: vi.fn() }))
 vi.mock('@/api/tags', () => ({ fetchTags: vi.fn() }))
 vi.mock('@/api/activityPhotos', () => ({ uploadActivityPhoto: vi.fn() }))
-vi.mock('@/api/enrichment', () => ({ fetchGeoTags: vi.fn(), fetchStops: vi.fn() }))
+vi.mock('@/api/enrichment', () => ({
+  fetchGeoTags: vi.fn(),
+  fetchStops: vi.fn(),
+  fetchActivityClimbs: vi.fn(async () => []),
+}))
 vi.mock('@/api/bestEfforts', () => ({ fetchActivityBestEfforts: vi.fn() }))
 vi.mock('@/api/trackSummary', () => ({ useActivityTrackSummary: vi.fn(), useActivityTrackSummaries: vi.fn(() => []) }))
 vi.mock('@/hooks/useCapabilities', () => ({
@@ -93,7 +97,13 @@ vi.mock('@/components/LiftSection', async () => {
 
 vi.mock('@/components/lift/LiftReviewModal', () => ({ default: () => null }))
 vi.mock('@/components/ActivityLocationTagSection', () => ({ default: () => null }))
-vi.mock('@/components/ActivityCharts', () => ({ default: () => null }))
+vi.mock('@/components/ActivityCharts', () => ({
+  default: ({ activityId, highlightRange }: { activityId: string; highlightRange: unknown }) => (
+    <output>
+      {activityId}-{highlightRange ? 'highlighted' : 'clear'}
+    </output>
+  ),
+}))
 vi.mock('@/components/MapFullscreen', () => ({ default: () => null }))
 vi.mock('@/components/WeatherBadge', () => ({ default: () => null }))
 vi.mock('@/components/GeoTagsList', () => ({ default: () => null }))
@@ -103,7 +113,6 @@ vi.mock('@/components/LapTable', () => ({ default: () => null }))
 vi.mock('@/components/SplitTable', () => ({ default: () => null }))
 vi.mock('@/components/SwimLengthTable', () => ({ default: () => null }))
 vi.mock('@/components/ClimbProChart', () => ({ default: () => null }))
-vi.mock('@/components/ClimbsSection', () => ({ default: () => null }))
 vi.mock('@/components/IntervalSection', () => ({ default: () => null }))
 vi.mock('@/components/StopsSection', () => ({ default: () => null }))
 vi.mock('@/components/SurfacesSection', () => ({ default: () => null }))
@@ -238,7 +247,7 @@ function wrapper(queryClient: QueryClient) {
   )
 }
 
-describe('ActivityDetailPage mutation errors', () => {
+describe('ActivityDetailPage', () => {
   beforeEach(async () => {
     await i18n.changeLanguage('de')
     vi.clearAllMocks()
@@ -294,6 +303,55 @@ describe('ActivityDetailPage mutation errors', () => {
         headers: { 'Content-Type': 'application/json' },
       })
     })
+  })
+
+  it('clears the pinned climb when switching between cached recordings', () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } })
+    const ids = ['act-1', 'act-2']
+    queryClient.setQueryData(['recording-group', 'group-1'], {
+      id: 'group-1',
+      members: ids.map(activity_id => ({ activity_id, source_device: activity_id })),
+    })
+    for (const id of ids) {
+      queryClient.setQueryData(['activity', id], {
+        ...makeActivity(),
+        id,
+        has_gps: true,
+        recording_group_id: 'group-1',
+      })
+      queryClient.setQueryData(['activity-streams', id], [{ time: '2026-01-01T10:00:00Z', altitude_m: 50 }])
+      queryClient.setQueryData(
+        ['activity-climbs', id],
+        [
+          {
+            id: 'climb-1',
+            climb_number: 1,
+            start_distance_m: 1000,
+            end_distance_m: 1600,
+            length_m: 600,
+            elevation_gain_m: 42,
+            avg_gradient_pct: 7,
+            max_gradient_pct: 11,
+            category: '4',
+          },
+        ],
+      )
+    }
+    render(<ActivityDetailPage />, { wrapper: wrapper(queryClient) })
+    fireEvent.click(screen.getByText('7.0%'))
+    expect(screen.getByText('act-1-highlighted')).toBeInTheDocument()
+
+    const history = vi.spyOn(window.history, 'replaceState').mockImplementation(() => {})
+    try {
+      fireEvent.click(screen.getByRole('button', { name: 'act-1' }))
+      expect(screen.getByText('act-1-highlighted')).toBeInTheDocument()
+      fireEvent.click(screen.getByRole('button', { name: 'act-2' }))
+    } finally {
+      history.mockRestore()
+    }
+    expect(screen.getByText('act-2-clear')).toBeInTheDocument()
+    fireEvent.click(screen.getByText('7.0%'))
+    expect(screen.getByText('act-2-highlighted')).toBeInTheDocument()
   })
 
   it('does not invalidate the activity after exclude-lift PATCH fails', async () => {

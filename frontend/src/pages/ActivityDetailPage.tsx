@@ -120,6 +120,11 @@ export default function ActivityDetailPage() {
   const { formatDistance, formatElevation } = useUnitFormatters()
   const { id: urlId } = useParams<{ id: string }>()
   const [activeActivityId, setActiveActivityId] = useState(urlId!)
+  const [hoveredClimbRange, setHoveredClimbRange] = useState<{ startKm: number; endKm: number } | null>(null)
+  const selectActivity = useCallback((id: string) => {
+    setActiveActivityId(id)
+    setHoveredClimbRange(null)
+  }, [])
   const queryClient = useQueryClient()
   const { addToast } = useToast()
   const { data: capabilities } = useCapabilities()
@@ -129,8 +134,8 @@ export default function ActivityDetailPage() {
 
   // Sync when URL changes from external navigation (not tab clicks)
   useEffect(() => {
-    setActiveActivityId(urlId!)
-  }, [urlId])
+    selectActivity(urlId!)
+  }, [urlId, selectActivity])
 
   const { data: activity, isLoading } = useQuery({
     queryKey: ['activity', activeActivityId],
@@ -268,7 +273,6 @@ export default function ActivityDetailPage() {
 
   const [hoverIndex, setHoverIndex] = useState<number | null>(null)
   const [zoomRange, setZoomRange] = useState<ZoomRange | null>(null)
-  const [hoveredClimbRange, setHoveredClimbRange] = useState<{ startKm: number; endKm: number } | null>(null)
   const [mapFullscreen, setMapFullscreen] = useState(false)
   const [hoveredChildId, setHoveredChildId] = useState<string | null>(null)
   const [highlightedPoiHoverKind, setHighlightedPoiHoverKind] = useState<HighlightedPoiHoverKind | null>(null)
@@ -697,7 +701,8 @@ export default function ActivityDetailPage() {
         valueCheck={valueCheck}
         activeActivityId={activeActivityId}
         onActiveActivityChange={nextId => {
-          setActiveActivityId(nextId)
+          if (nextId === activeActivityId) return
+          selectActivity(nextId)
           window.history.replaceState(null, '', `/activities/${nextId}`)
         }}
         bestEfforts={bestEffortsData?.best_efforts ?? []}
@@ -1116,7 +1121,7 @@ export default function ActivityDetailPage() {
 
       {/* Climbs (only meaningful for GPS activities) */}
       {activity.has_gps && !hiddenModules.has('ascents') && (
-        <ClimbsSection activityId={activity.id} onClimbHover={setHoveredClimbRange} />
+        <ClimbsSection key={activity.id} activityId={activity.id} onClimbHover={setHoveredClimbRange} />
       )}
 
       {/* Interval training */}
