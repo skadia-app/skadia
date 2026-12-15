@@ -55,6 +55,13 @@ func TestRuleInputMainRow(t *testing.T) {
 		"timezone": "+05:45", "original_file_format": "gpx", "sport_type_is_manual": true,
 		"is_group_primary": false, "is_group_secondary": false, "is_manual_entry": false, "is_fused": false,
 	})
+	batch, err := db.GetActivitiesAsMapBatchTx(ctx, tx, userID, []string{actID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(m, batch[actID]) {
+		t.Error("main row differs between single and batch inputs")
+	}
 	if updated, ok := m["updated_at"].(time.Time); !ok || updated.IsZero() {
 		t.Errorf("missing revision timestamp: %v", m["updated_at"])
 	}

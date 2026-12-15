@@ -36,18 +36,32 @@ func (db *DB) GetOwnedRuleInput(ctx context.Context, userID, activityID string) 
 }
 
 func getActivityAsMap(ctx context.Context, q dbQueryer, activityID, userID string) (map[string]any, error) {
-	m, err := scanActivityRuleMap(q.QueryRow(ctx, activityRuleMapSQL, activityID, userID))
-	if err != nil || m == nil {
+	row := q.QueryRow(ctx, activityRuleMapSQL+`
+		WHERE a.id = $1 AND ($2::text='' OR a.user_id=NULLIF($2,'')::uuid)`,
+		activityID, userID,
+	)
+	input, err := scanActivityRuleMap(row)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
 		return nil, err
 	}
-	if err := loadOptionalRuleInputs(ctx, q, activityID, m); err != nil {
+	inputs := map[string]map[string]any{input.id: input.fields}
+	if err := loadRuleInputMetadata(ctx, q, input.userID, []string{input.id}, inputs); err != nil {
 		return nil, err
 	}
-	return m, nil
+	return input.fields, nil
+}
+
+type activityRuleInput struct {
+	id, userID string
+	fields     map[string]any
 }
 
 const activityRuleMapSQL = `
 		SELECT
+			a.id, a.user_id,
 			a.sport_type, a.sub_type, a.source, a.intensity, a.title, a.description,
 			COALESCE(a.is_indoor, false), a.is_electric, a.is_virtual, a.has_gps, a.visibility, COALESCE(a.hide_map, false), COALESCE(a.is_round_trip, false),
 			a.elapsed_time_s, a.moving_time_s,
@@ -178,11 +192,12 @@ const activityRuleMapSQL = `
 				COALESCE(SUM(percentage) FILTER (WHERE type NOT IN ('asphalt','paved','concrete','concrete:plates','concrete:lanes','paving_stones','sett','gravel','compacted','fine_gravel','pebblestone','ground','dirt','earth','grass','mud','sand','wood','woodchips','rock','stepping_stones') OR type IS NULL), 0) AS surface_unknown_pct
 			FROM activity_enrichments WHERE activity_id = a.id AND category = 'surface'
 		) sf ON true
-		WHERE a.id = $1 AND ($2::text='' OR a.user_id=NULLIF($2,'')::uuid)`
+`
 
-func scanActivityRuleMap(row pgx.Row) (map[string]any, error) {
-	var pendingImport, excludeHeatmap, excludeStats bool
+func scanActivityRuleMap(row pgx.Row) (activityRuleInput, error) {
 	var (
+		input                                                                 activityRuleInput
+		pendingImport, excludeHeatmap, excludeStats                           bool
 		updatedAt                                                             pgtype.Timestamptz
 		timezone, fileFormat, gearName, highestSummit                         *string
 		deviceID, deviceName, manufacturer                                    *string
@@ -245,6 +260,7 @@ func scanActivityRuleMap(row pgx.Row) (map[string]any, error) {
 	)
 
 	err := row.Scan(
+		&input.id, &input.userID,
 		&sportType, &subType, &source, &intensity, &title, &description,
 		&isIndoor, &isElectric, &isVirtual, &hasGPS, &visibility, &hideMap, &isRoundTrip,
 		&elapsedTimeS, &movingTimeS, &weekday, &month, &timeOfDay,
@@ -287,11 +303,8 @@ func scanActivityRuleMap(row pgx.Row) (map[string]any, error) {
 		&updatedAt, &timezone, &isManualEntry, &fileFormat, &manualSport, &secondary, &primary, &fused,
 		&deviceID, &deviceName, &manufacturer,
 	)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, nil
-	}
 	if err != nil {
-		return nil, fmt.Errorf("get activity map: %w", err)
+		return input, fmt.Errorf("get activity map: %w", err)
 	}
 
 	m := map[string]any{
@@ -467,7 +480,8 @@ func scanActivityRuleMap(row pgx.Row) (map[string]any, error) {
 	m["workout_rpe"] = ruleValue(workoutRPE)
 	m["workout_feel"] = ruleValue(workoutFeel)
 
-	return m, nil
+	input.fields = m
+	return input, nil
 }
 
 // An absent key means the source was unavailable. A loaded SQL NULL
@@ -477,68 +491,4 @@ func ruleValue[T any](v *T) any {
 		return nil
 	}
 	return *v
-}
-
-// Keep each lookup in its own savepoint. Only add keys for successful reads.
-func loadOptionalRuleInputs(ctx context.Context, q dbQueryer, activityID string, m map[string]any) error {
-	if err := withOptionalSavepoint(ctx, q, func(sq dbQueryer) error {
-		efforts, err := getSegmentEffortsForActivityQ(ctx, sq, activityID)
-		if err == nil {
-			m["segment_efforts"] = efforts
-		}
-		return err
-	}); err != nil {
-		return err
-	}
-	if err := withOptionalSavepoint(ctx, q, func(sq dbQueryer) error {
-		var types, ids []string
-		if err := sq.QueryRow(ctx, `
-            SELECT ARRAY(SELECT DISTINCT unnest(all_device_types) FROM activity_sensors WHERE activity_id=$1),
-                   ARRAY(SELECT DISTINCT device_id::text FROM activity_sensors WHERE activity_id=$1 AND device_id IS NOT NULL)`, activityID).Scan(&types, &ids); err != nil {
-			return err
-		}
-		m["has_sensor_type"] = types
-		m["sensor_device_ids"] = ids
-		return nil
-	}); err != nil {
-		return err
-	}
-	return nil
-}
-
-func getSegmentEffortsForActivityQ(ctx context.Context, q dbQueryer, activityID string) ([]map[string]any, error) {
-	rows, err := q.Query(ctx, `
-		SELECT
-			se.segment_id::text,
-			se.elapsed_time_s,
-			(SELECT COUNT(*) + 1 FROM segment_efforts se2
-			 WHERE se2.segment_id = se.segment_id AND se2.elapsed_time_s < se.elapsed_time_s
-			 AND se2.user_id = se.user_id AND se2.superseded_at IS NULL)::int AS rank
-		FROM segment_efforts se
-		JOIN activities a ON a.id=se.activity_id AND a.user_id=se.user_id
- WHERE se.activity_id = $1 AND se.superseded_at IS NULL ORDER BY se.started_at,se.id`,
-		activityID,
-	)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	result := []map[string]any{}
-	for rows.Next() {
-		var segID string
-		var elapsedS, rank int
-		if err := rows.Scan(&segID, &elapsedS, &rank); err != nil {
-			return nil, err
-		}
-		result = append(result, map[string]any{
-			"segment_id":     segID,
-			"elapsed_time_s": elapsedS,
-			"rank":           rank,
-		})
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return result, nil
 }

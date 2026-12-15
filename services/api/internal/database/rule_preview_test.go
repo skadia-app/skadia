@@ -145,10 +145,11 @@ func TestRuleEffortComparisonKeepsFormerRanks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	after, err := getSegmentEffortsForActivityQ(ctx, tx, id)
+	active, err := getRuleSegmentEfforts(ctx, tx, user, []string{id})
 	if err != nil {
 		t.Fatal(err)
 	}
+	after := active[id]
 	if len(before[id]) != 3 || len(after) != 2 || before[id][1]["rank"] != 3 || after[0]["rank"] != 2 || after[1]["rank"] != 1 {
 		t.Fatalf("unexpected rank projection %v -> %v", before, after)
 	}
