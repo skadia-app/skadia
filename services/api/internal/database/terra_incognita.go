@@ -90,7 +90,16 @@ func (db *DB) GetTerraIncognitaCoverage(ctx context.Context, userID string, radi
 // InvalidateTerraIncognitaCache deletes the cache entry for a user.
 // Call this after new heatmap_lines are inserted or the radius setting changes.
 func (db *DB) InvalidateTerraIncognitaCache(ctx context.Context, userID string) {
-	_, _ = db.Pool.Exec(ctx, `DELETE FROM terra_incognita_cache WHERE user_id = $1`, userID)
+	_ = db.InvalidateTerraIncognitaCacheErr(ctx, userID)
+}
+
+// InvalidateTerraIncognitaCacheErr deletes the cache entry for a user and
+// returns any database error.
+func (db *DB) InvalidateTerraIncognitaCacheErr(ctx context.Context, userID string) error {
+	if _, err := db.Pool.Exec(ctx, `DELETE FROM terra_incognita_cache WHERE user_id = $1`, userID); err != nil {
+		return fmt.Errorf("invalidate terra incognita cache: %w", err)
+	}
+	return nil
 }
 
 // GetTerraIncognitaCoverageCached returns the terra incognita rings from cache

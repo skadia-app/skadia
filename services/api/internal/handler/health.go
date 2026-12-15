@@ -8,6 +8,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/skadia-app/skadia/services/api/internal/activitysync"
 	"github.com/skadia-app/skadia/services/api/internal/agent"
 	"github.com/skadia-app/skadia/services/api/internal/auth"
 	"github.com/skadia-app/skadia/services/api/internal/bestefforts"
@@ -67,6 +68,7 @@ type Handler struct {
 
 	ShadowFS           shadowfs.ShadowFS        // nil when not yet initialized
 	ShadowFSConfig     *shadowfs.ShadowFSConfig // nil when shadow FS is not configured
+	ActivitySync       *activitysync.Reconciler // nil lazily falls back to Handler deps
 	WatcherManager     *shadowfs.WatcherManager // nil when per-user hotfolder is not configured
 	Config             *HandlerConfig           // Handler configuration
 	ImportService      *importer.Service        // shared post-processing pipeline

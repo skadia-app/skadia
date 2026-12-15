@@ -200,11 +200,18 @@ func (db *DB) RebuildHeatmapData(ctx context.Context, activityID string) error {
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck
 
-	var excludeHeatmap, isGroupSecondary bool
-	if err := tx.QueryRow(ctx,
-		`SELECT has_gps, exclude_from_heatmap, is_group_secondary FROM activities WHERE id = $1 FOR NO KEY UPDATE`,
+	if _, err := tx.Exec(ctx,
+		`SELECT pg_advisory_xact_lock(hashtext('skadia_heatmap_activity'), hashtext($1::text))`,
 		activityID,
-	).Scan(&hasGPS, &excludeHeatmap, &isGroupSecondary); err != nil {
+	); err != nil {
+		return fmt.Errorf("rebuild heatmap data: advisory lock: %w", err)
+	}
+
+	var isVirtual, excludeHeatmap, isGroupSecondary bool
+	if err := tx.QueryRow(ctx,
+		`SELECT has_gps, is_virtual, exclude_from_heatmap, is_group_secondary FROM activities WHERE id = $1 FOR NO KEY UPDATE`,
+		activityID,
+	).Scan(&hasGPS, &isVirtual, &excludeHeatmap, &isGroupSecondary); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
 		}
@@ -218,7 +225,7 @@ func (db *DB) RebuildHeatmapData(ctx context.Context, activityID string) error {
 		return fmt.Errorf("rebuild heatmap data: clear points: %w", err)
 	}
 
-	if hasGPS && !excludeHeatmap && !isGroupSecondary {
+	if hasGPS && !isVirtual && !excludeHeatmap && !isGroupSecondary {
 		if err := insertHeatmapRebuildTx(ctx, tx, activityID, intervalM); err != nil {
 			return err
 		}

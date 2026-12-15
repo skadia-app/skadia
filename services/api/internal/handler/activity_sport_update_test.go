@@ -78,6 +78,9 @@ func TestUpdateActivityVirtualToggleRefreshesHeatmapRows(t *testing.T) {
 	h := &Handler{DB: db}
 	userID := insertTestUser(t, pool)
 	activityID := insertMinimalActivity(t, db, userID)
+	if _, err := pool.Exec(context.Background(), `UPDATE activities SET has_gps = true WHERE id = $1`, activityID); err != nil {
+		t.Fatalf("mark GPS activity: %v", err)
+	}
 	if err := db.InsertTrack(context.Background(), activityID, []model.TrackPoint{
 		{Lat: 48.0, Lng: 11.0},
 		{Lat: 48.001, Lng: 11.001},

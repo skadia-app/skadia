@@ -309,7 +309,9 @@ func (h *Handler) afterAltitudeRestore(ctx context.Context, item database.ValueT
 		slog.Info("value_transition: recorded altitude restored", "activity_id", item.ActivityID,
 			"reparsed", restore.Reparsed, "unmatched_rows", restore.UnmatchedRows)
 		if restore.Reparsed && orig != nil {
-			h.rebuildSwitchBackHeatmap(ctx, item, orig.data)
+			if err := h.DB.RebuildActivityHeatmapAtomic(ctx, item.UserID, item.ActivityID); err != nil {
+				slog.Error("value_transition: rebuild heatmap after track replacement failed", "activity_id", item.ActivityID, "error", err)
+			}
 		}
 	}
 	h.refreshActivityMetaCompanion(ctx, item.UserID, item.ActivityID)
@@ -473,18 +475,6 @@ func switchBackElevationFile(ctx context.Context, tx pgx.Tx, activityID string, 
 		}, nil
 	}
 	return nil, nil
-}
-
-// rebuildSwitchBackHeatmap rebuilds the heatmap rows after a switch-back
-// replaced the track, with the activity's stored sport.
-func (h *Handler) rebuildSwitchBackHeatmap(ctx context.Context, item database.ValueTransition, data *model.ActivityData) {
-	var sport, subType string
-	if err := h.DB.Pool.QueryRow(ctx, `SELECT COALESCE(sport_type, ''), COALESCE(sub_type, '') FROM activities WHERE id = $1`,
-		item.ActivityID).Scan(&sport, &subType); err != nil {
-		slog.Error("value_transition: load sport for the heatmap failed", "activity_id", item.ActivityID, "error", err)
-		return
-	}
-	h.rebuildActivityHeatmap(ctx, item.UserID, item.ActivityID, sport, subType, data)
 }
 
 // runValueTransition runs the item's target; an item without one fails

@@ -2,9 +2,11 @@ package database
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
@@ -97,6 +99,7 @@ func (db *DB) BackfillHeatmapAll(ctx context.Context, userID string, intervalM i
 		  JOIN activity_tracks t ON t.activity_id = a.id
 		  WHERE a.user_id = $1
 		    AND t.track_full IS NOT NULL
+		    AND a.has_gps AND NOT a.is_virtual
 		    AND NOT a.exclude_from_heatmap
 		    AND NOT a.is_group_secondary
 		    AND (
@@ -199,20 +202,134 @@ func (db *DB) UpdateUserHeatmapInterval(ctx context.Context, userID string, inte
 	return db.UpdateHeatmapSettings(ctx, userID, s)
 }
 
-// RebuildRuleActivityHeatmap reads the privacy-masked track already committed
-// by the importer. Exclusions, secondary recordings and missing tracks leave
-// no heatmap entries and still invalidate the user's cache.
-func (db *DB) RebuildRuleActivityHeatmap(ctx context.Context, a *model.Activity) error {
-	if err := db.DeleteHeatmapData(ctx, a.ID); err != nil {
-		return err
+// RebuildActivityHeatmapAtomic serializes per-activity heatmap rebuilds inside
+// one database transaction. It acquires a transaction-scoped advisory lock for
+// activityID, reloads live eligibility and metadata from activities under
+// FOR SHARE, deletes existing heatmap rows, and inserts fresh heatmap_lines
+// and heatmap_points from the committed track only when the activity still
+// exists and is eligible (has_gps && !is_virtual && !exclude_from_heatmap &&
+// !is_group_secondary). The user's Terra Incognita cache is invalidated after
+// the transaction commits.
+func (db *DB) RebuildActivityHeatmapAtomic(ctx context.Context, userID, activityID string) error {
+	tx, err := db.Pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("rebuild activity heatmap: begin tx: %w", err)
 	}
-	defer db.InvalidateTerraIncognitaCache(ctx, a.UserID)
-	if a.ExcludeFromHeatmap || a.IsGroupSecondary || !a.HasGPS || a.IsVirtual {
+	defer tx.Rollback(ctx) //nolint:errcheck
+
+	if _, err := tx.Exec(ctx,
+		`SELECT pg_advisory_xact_lock(hashtext('skadia_heatmap_activity'), hashtext($1::text))`,
+		activityID,
+	); err != nil {
+		return fmt.Errorf("rebuild activity heatmap: advisory lock: %w", err)
+	}
+
+	var (
+		ownerID            string
+		sportType          string
+		subType            *string
+		startedAt          time.Time
+		hasGPS             bool
+		isVirtual          bool
+		excludeFromHeatmap bool
+		isGroupSecondary   bool
+	)
+	err = tx.QueryRow(ctx, `
+		SELECT user_id::text, sport_type, sub_type, started_at,
+		       has_gps, is_virtual, exclude_from_heatmap, is_group_secondary
+		FROM activities
+		WHERE id = $1
+		FOR SHARE`,
+		activityID,
+	).Scan(&ownerID, &sportType, &subType, &startedAt, &hasGPS, &isVirtual, &excludeFromHeatmap, &isGroupSecondary)
+	if errors.Is(err, pgx.ErrNoRows) {
+		if _, delErr := tx.Exec(ctx, `DELETE FROM heatmap_lines WHERE activity_id = $1`, activityID); delErr != nil {
+			return fmt.Errorf("rebuild activity heatmap: clear missing activity lines: %w", delErr)
+		}
+		if _, delErr := tx.Exec(ctx, `DELETE FROM heatmap_points WHERE activity_id = $1`, activityID); delErr != nil {
+			return fmt.Errorf("rebuild activity heatmap: clear missing activity points: %w", delErr)
+		}
+		if commitErr := tx.Commit(ctx); commitErr != nil {
+			return fmt.Errorf("rebuild activity heatmap: commit missing activity cleanup: %w", commitErr)
+		}
+		if userID != "" {
+			if cacheErr := db.InvalidateTerraIncognitaCacheErr(ctx, userID); cacheErr != nil {
+				return fmt.Errorf("rebuild activity heatmap: invalidate cache: %w", cacheErr)
+			}
+		}
 		return nil
 	}
-	interval, err := db.GetUserHeatmapInterval(ctx, a.UserID)
 	if err != nil {
-		return err
+		return fmt.Errorf("rebuild activity heatmap: load activity: %w", err)
 	}
-	return db.InsertHeatmapData(ctx, a.UserID, a.ID, a.SportType, a.SubType, a.StartedAt, interval)
+	if userID != "" && ownerID != userID {
+		return nil
+	}
+
+	if _, err := tx.Exec(ctx, `DELETE FROM heatmap_lines WHERE activity_id = $1`, activityID); err != nil {
+		return fmt.Errorf("rebuild activity heatmap: clear lines: %w", err)
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM heatmap_points WHERE activity_id = $1`, activityID); err != nil {
+		return fmt.Errorf("rebuild activity heatmap: clear points: %w", err)
+	}
+
+	if hasGPS && !isVirtual && !excludeFromHeatmap && !isGroupSecondary {
+		intervalM := 20
+		if err := tx.QueryRow(ctx,
+			`SELECT COALESCE(heatmap_sample_interval_m, 20) FROM users WHERE id = $1`,
+			ownerID,
+		).Scan(&intervalM); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return fmt.Errorf("rebuild activity heatmap: load user interval: %w", err)
+		}
+
+		if _, err := tx.Exec(ctx, `
+			CREATE TEMP TABLE _heatmap_activity_rebuild ON COMMIT DROP AS
+			SELECT l.geom
+			FROM activity_tracks t
+			CROSS JOIN LATERAL skadia_heatmap_track_lines(COALESCE(t.track_public, t.track_full)) AS l(geom)
+			WHERE t.activity_id = $1
+			  AND t.track_full IS NOT NULL`,
+			activityID,
+		); err != nil {
+			return fmt.Errorf("rebuild activity heatmap: decompose track: %w", err)
+		}
+
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO heatmap_lines (user_id, activity_id, sport_type, sub_type, geom, geom_3857, activity_date)
+			SELECT $1, $2, $3, $5, geom, ST_Transform(geom, 3857), $4::date
+			FROM _heatmap_activity_rebuild
+			WHERE geom IS NOT NULL`,
+			ownerID, activityID, sportType, startedAt, subType,
+		); err != nil {
+			return fmt.Errorf("rebuild activity heatmap: insert lines: %w", err)
+		}
+
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO heatmap_points (user_id, activity_id, sport_type, sub_type, activity_date, geom)
+			SELECT $1, $2, $3, $5, $4::date,
+			       (ST_DumpPoints(ST_Segmentize(geom::geography, $6)::geometry)).geom
+			FROM _heatmap_activity_rebuild
+			WHERE geom IS NOT NULL`,
+			ownerID, activityID, sportType, startedAt, subType, intervalM,
+		); err != nil {
+			return fmt.Errorf("rebuild activity heatmap: insert points: %w", err)
+		}
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("rebuild activity heatmap: commit: %w", err)
+	}
+	if err := db.InvalidateTerraIncognitaCacheErr(ctx, ownerID); err != nil {
+		return fmt.Errorf("rebuild activity heatmap: invalidate cache: %w", err)
+	}
+	return nil
+}
+
+// RebuildRuleActivityHeatmap delegates to RebuildActivityHeatmapAtomic so rule
+// and import paths always serialize per activity and validate live eligibility.
+func (db *DB) RebuildRuleActivityHeatmap(ctx context.Context, a *model.Activity) error {
+	if a == nil {
+		return nil
+	}
+	return db.RebuildActivityHeatmapAtomic(ctx, a.UserID, a.ID)
 }

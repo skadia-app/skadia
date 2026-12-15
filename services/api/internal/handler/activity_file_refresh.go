@@ -4,9 +4,32 @@ import (
 	"context"
 	"log/slog"
 
+	"github.com/skadia-app/skadia/services/api/internal/activitysync"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/shadowfs"
 )
+
+func (h *Handler) activitySync() *activitysync.Reconciler {
+	if h == nil {
+		return nil
+	}
+	if h.ActivitySync != nil {
+		return h.ActivitySync
+	}
+	return h.NewActivityReconciler()
+}
+
+// NewActivityReconciler shares the handler dependencies with other activity writers.
+func (h *Handler) NewActivityReconciler() *activitysync.Reconciler {
+	return &activitysync.Reconciler{
+		DB:          h.DB,
+		ShadowFS:    h.ShadowFS,
+		BestEfforts: h.BestEfforts,
+		RefreshFilePath: func(ctx context.Context, userID, activityID string) error {
+			return h.refreshActivityFilePath(ctx, userID, activityID, "")
+		},
+	}
+}
 
 func activityUpdateAffectsFileSchema(update *model.ActivityUpdate) bool {
 	if update == nil {
@@ -51,12 +74,12 @@ func activityUpdateIsEmpty(update *model.ActivityUpdate) bool {
 		update.ExcludeFromStats == nil
 }
 
-func (h *Handler) refreshActivityFilePathBestEffort(ctx context.Context, userID, activityID, fileID string) {
+func (h *Handler) refreshActivityFilePath(ctx context.Context, userID, activityID, fileID string) error {
 	if h == nil || h.DB == nil || h.DB.Pool == nil || h.Config == nil {
-		return
+		return nil
 	}
 	if h.Config.LibraryBasePath == "" {
-		return
+		return nil
 	}
 	refreshed, err := shadowfs.RefreshActivityFilePath(ctx, shadowfs.ActivityFileRefreshRequest{
 		Pool:       h.DB.Pool,
@@ -67,10 +90,16 @@ func (h *Handler) refreshActivityFilePathBestEffort(ctx context.Context, userID,
 		FileID:     fileID,
 	})
 	if err != nil {
-		slog.Warn("activity file path refresh failed", "activity_id", activityID, "file_id", fileID, "error", err)
-		return
+		return err
 	}
 	if refreshed {
 		slog.Info("activity file path refreshed", "activity_id", activityID, "file_id", fileID)
+	}
+	return nil
+}
+
+func (h *Handler) refreshActivityFilePathBestEffort(ctx context.Context, userID, activityID, fileID string) {
+	if err := h.refreshActivityFilePath(ctx, userID, activityID, fileID); err != nil {
+		slog.Warn("activity file path refresh failed", "activity_id", activityID, "file_id", fileID, "error", err)
 	}
 }
