@@ -2774,6 +2774,16 @@
     }
   },
   "ruleEditor": {
+    "conflict": {
+      "message": "La regola è cambiata durante la modifica. La tua bozza è ancora qui. Se carichi la versione più recente, la bozza verrà sostituita.",
+      "keep": "Mantieni la bozza",
+      "copy": "Copia la bozza",
+      "reload": "Carica la versione più recente",
+      "copied": "Bozza copiata.",
+      "copyFailed": "Impossibile copiare la bozza.",
+      "reloadFailed": "Impossibile caricare la versione più recente. La tua bozza è ancora qui.",
+      "toggle": "La regola è cambiata. Verifica lo stato attuale prima di riprovare."
+    },
     "nameRequiredLabel": "Nome *",
     "namePlaceholder": "es. taggare automaticamente le attività Mountainbike",
     "priority": "Priorità",

@@ -2774,6 +2774,16 @@
     }
   },
   "ruleEditor": {
+    "conflict": {
+      "message": "Die Regel wurde inzwischen geändert. Dein Entwurf ist noch hier. Wenn du den aktuellen Stand lädst, wird der Entwurf ersetzt.",
+      "keep": "Entwurf behalten",
+      "copy": "Entwurf kopieren",
+      "reload": "Aktuellen Stand laden",
+      "copied": "Entwurf kopiert.",
+      "copyFailed": "Der Entwurf konnte nicht kopiert werden.",
+      "reloadFailed": "Der aktuelle Stand konnte nicht geladen werden. Dein Entwurf bleibt erhalten.",
+      "toggle": "Die Regel wurde inzwischen geändert. Prüfe den aktuellen Stand, bevor du erneut umschaltest."
+    },
     "nameRequiredLabel": "Name *",
     "namePlaceholder": "z. B. Mountainbike-Aktivitäten automatisch taggen",
     "priority": "Priorität",

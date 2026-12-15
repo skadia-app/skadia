@@ -27,6 +27,8 @@ function makeRule(overrides: Partial<AutomationRule>): AutomationRule {
     times_applied: 0,
     is_system: false,
     system_type: null,
+    version: 3,
+    updated_at: '2026-06-01T00:00:00Z',
     created_at: '2026-05-03T00:00:00Z',
     ...overrides,
   }

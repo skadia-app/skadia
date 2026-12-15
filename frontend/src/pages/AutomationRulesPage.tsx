@@ -28,10 +28,17 @@ function isReadonlySyncRule(rule: AutomationRule): boolean {
   )
 }
 
-export default function AutomationRulesPage() {
-  const { t } = useTranslation()
+function isRuleConflict(error: unknown) {
+  return error instanceof ApiError && (error.status === 412 || error.status === 409)
+}
 
+export default function AutomationRulesPage() {
   const userId = useCurrentUserId()
+  return <UserRules key={userId} userId={userId} />
+}
+
+function UserRules({ userId }: { userId: string }) {
+  const { t } = useTranslation()
   const [preview, setPreview] = useState<string | null>(null)
   const queryClient = useQueryClient()
   const [searchParams, setSearchParams] = useSearchParams()
@@ -44,12 +51,17 @@ export default function AutomationRulesPage() {
   const { addToast } = useToast()
 
   const [creating, setCreating] = useState(urlNew)
-  const [editingId, setEditingId] = useState<string | null>(null)
+  // The draft and its revision must survive list refreshes, including changes to search matches.
+  const [editing, setEditing] = useState<AutomationRule | null>(null)
   const [applyResult, setApplyResult] = useState<ApplyResult | null>(null)
   const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null)
   const [showReadonlySyncRules, setShowReadonlySyncRules] = useState(false)
   const [search, setSearch] = useState('')
-  const { data: rules, isLoading } = useQuery({
+  const {
+    data: rules,
+    isLoading,
+    refetch,
+  } = useQuery({
     queryKey: ['automation-rules', userId],
     queryFn: fetchRules,
   })
@@ -100,12 +112,28 @@ export default function AutomationRulesPage() {
   })
 
   const updateMutation = useMutation({
-    mutationFn: ({ id, data }: { id: string; data: Partial<AutomationRule> }) => updateRule(id, data),
-    onSuccess: () => {
+    mutationFn: ({ base, data }: { base: AutomationRule; data: Partial<AutomationRule> }) =>
+      updateRule(base.id, { ...data, version: base.version }),
+    onSuccess: (_, { base }) => {
       queryClient.invalidateQueries({ queryKey: ['automation-rules'] })
-      setEditingId(null)
+      setEditing(current => (current === base ? null : current))
     },
-    onError: showSaveError,
+    onError: error => {
+      if (!isRuleConflict(error)) showSaveError(error)
+    },
+  })
+
+  const reloadMutation = useMutation({
+    mutationFn: async (base: AutomationRule) => {
+      const result = await refetch({ throwOnError: true })
+      const latest = result.data?.find(rule => rule.id === base.id)
+      if (!latest || latest.version <= base.version) throw new Error('No newer rule revision')
+      return latest
+    },
+    onSuccess: (latest, base) => {
+      setEditing(current => (current === base ? { ...latest } : current))
+    },
+    onError: () => addToast({ type: 'error', title: t('ruleEditor.conflict.reloadFailed'), duration: 0 }),
   })
 
   const deleteMutation = useMutation({
@@ -130,14 +158,58 @@ export default function AutomationRulesPage() {
   })
 
   const toggleMutation = useMutation({
-    mutationFn: ({ id, is_active }: { id: string; is_active: boolean }) => updateRule(id, { is_active }),
+    mutationFn: ({ rule, active }: { rule: AutomationRule; active: boolean }) =>
+      updateRule(rule.id, { is_active: active, version: rule.version }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['automation-rules'] })
     },
-
-    onError: showSaveError,
+    onError: error => {
+      if (!isRuleConflict(error)) return showSaveError(error)
+      queryClient.invalidateQueries({ queryKey: ['automation-rules', userId] })
+      addToast({ type: 'warning', title: t('ruleEditor.conflict.toggle'), duration: 0 })
+    },
   })
+
+  function renderRule(rule: AutomationRule) {
+    if (editing && editing.id === rule.id) {
+      return (
+        <div key={rule.id} className="border border-neutral-200 dark:border-neutral-800 rounded-xl p-6">
+          <h2 className="text-lg font-medium text-neutral-900 dark:text-neutral-100 mb-4">
+            {t('automationRules.editRule')}
+          </h2>
+          <RuleEditor
+            key={editing.version}
+            rule={editing}
+            onSave={data => updateMutation.mutate({ base: editing, data })}
+            onCancel={() => setEditing(null)}
+            isSaving={updateMutation.isPending || reloadMutation.isPending}
+            conflict={updateMutation.variables?.base === editing && isRuleConflict(updateMutation.error)}
+            onKeep={updateMutation.reset}
+            onReload={() => reloadMutation.mutate(editing)}
+          />
+        </div>
+      )
+    }
+    return (
+      <RuleCard
+        key={rule.id}
+        rule={rule}
+        tags={allTags}
+        schedules={schedulesLoaded ? targetSchedules : undefined}
+        onEdit={() => {
+          updateMutation.reset()
+          // A late response from an earlier edit of this same rule must not close this draft.
+          setEditing({ ...rule })
+        }}
+        onToggle={active => toggleMutation.mutate({ rule, active })}
+        onDelete={() => setDeleteConfirmId(rule.id)}
+        onPreview={() => setPreview(rule.id)}
+      />
+    )
+  }
+
   const visibleRules = (rules ?? []).filter(r => {
+    if (r.id === editing?.id) return true
     if (!showReadonlySyncRules && isReadonlySyncRule(r)) {
       return false
     }
@@ -152,6 +224,8 @@ export default function AutomationRulesPage() {
     }
     return true
   })
+
+  if (editing && !visibleRules.some(rule => rule.id === editing.id)) visibleRules.push(editing)
 
   const systemRules = visibleRules.filter(r => r.is_system)
   const userRules = visibleRules.filter(r => !r.is_system)
@@ -251,35 +325,7 @@ export default function AutomationRulesPage() {
           <h3 className="text-sm font-medium text-neutral-500 dark:text-neutral-400 mb-2">
             {t('automationRules.systemRules')}
           </h3>
-          <div className="space-y-3">
-            {sortedSystemRules.map(rule => (
-              <div key={rule.id}>
-                {editingId === rule.id ? (
-                  <div className="border border-neutral-200 dark:border-neutral-800 rounded-xl p-6">
-                    <h2 className="text-lg font-medium text-neutral-900 dark:text-neutral-100 mb-4">
-                      {t('automationRules.editRule')}
-                    </h2>
-                    <RuleEditor
-                      rule={rule}
-                      onSave={data => updateMutation.mutate({ id: rule.id, data })}
-                      onCancel={() => setEditingId(null)}
-                      isSaving={updateMutation.isPending}
-                    />
-                  </div>
-                ) : (
-                  <RuleCard
-                    rule={rule}
-                    tags={allTags}
-                    schedules={schedulesLoaded ? targetSchedules : undefined}
-                    onEdit={() => setEditingId(rule.id)}
-                    onToggle={active => toggleMutation.mutate({ id: rule.id, is_active: active })}
-                    onDelete={() => setDeleteConfirmId(rule.id)}
-                    onPreview={() => setPreview(rule.id)}
-                  />
-                )}
-              </div>
-            ))}
-          </div>
+          <div className="space-y-3">{sortedSystemRules.map(renderRule)}</div>
         </div>
       )}
 
@@ -291,35 +337,7 @@ export default function AutomationRulesPage() {
               {t('automationRules.myRules')}
             </h3>
           )}
-          <div className="space-y-3">
-            {userRules.map(rule => (
-              <div key={rule.id}>
-                {editingId === rule.id ? (
-                  <div className="border border-neutral-200 dark:border-neutral-800 rounded-xl p-6">
-                    <h2 className="text-lg font-medium text-neutral-900 dark:text-neutral-100 mb-4">
-                      {t('automationRules.editRule')}
-                    </h2>
-                    <RuleEditor
-                      rule={rule}
-                      onSave={data => updateMutation.mutate({ id: rule.id, data })}
-                      onCancel={() => setEditingId(null)}
-                      isSaving={updateMutation.isPending}
-                    />
-                  </div>
-                ) : (
-                  <RuleCard
-                    rule={rule}
-                    tags={allTags}
-                    schedules={schedulesLoaded ? targetSchedules : undefined}
-                    onEdit={() => setEditingId(rule.id)}
-                    onToggle={active => toggleMutation.mutate({ id: rule.id, is_active: active })}
-                    onDelete={() => setDeleteConfirmId(rule.id)}
-                    onPreview={() => setPreview(rule.id)}
-                  />
-                )}
-              </div>
-            ))}
-          </div>
+          <div className="space-y-3">{userRules.map(renderRule)}</div>
         </div>
       ) : (
         !creating &&

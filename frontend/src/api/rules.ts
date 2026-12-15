@@ -12,8 +12,15 @@ export async function createRule(data: Partial<AutomationRule>): Promise<Automat
   return apiClient<AutomationRule>('/automation-rules', { method: 'POST', body: data })
 }
 
-export async function updateRule(id: string, data: Partial<AutomationRule>): Promise<AutomationRule> {
-  return apiClient<AutomationRule>(`/automation-rules/${id}`, { method: 'PUT', body: data })
+export async function updateRule(
+  id: string,
+  data: Partial<AutomationRule> & { version: number },
+): Promise<AutomationRule> {
+  return apiClient<AutomationRule>(`/automation-rules/${id}`, {
+    method: 'PUT',
+    body: data,
+    headers: { 'If-Match': `"${data.version}"` },
+  })
 }
 
 export async function deleteRule(id: string): Promise<void> {

@@ -2774,6 +2774,16 @@
     }
   },
   "ruleEditor": {
+    "conflict": {
+      "message": "La règle a changé pendant la modification. Ton brouillon est toujours là. Charger la dernière version le remplacera.",
+      "keep": "Garder le brouillon",
+      "copy": "Copier le brouillon",
+      "reload": "Charger la dernière version",
+      "copied": "Brouillon copié.",
+      "copyFailed": "Impossible de copier le brouillon.",
+      "reloadFailed": "Impossible de charger la dernière version. Ton brouillon est conservé.",
+      "toggle": "La règle a changé. Vérifie son état actuel avant de réessayer."
+    },
     "nameRequiredLabel": "Nom *",
     "namePlaceholder": "p. ex. taguer automatiquement les activités Mountainbike",
     "priority": "Priorité",

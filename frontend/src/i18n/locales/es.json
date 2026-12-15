@@ -2774,6 +2774,16 @@
     }
   },
   "ruleEditor": {
+    "conflict": {
+      "message": "La regla cambió mientras la editabas. Tu borrador sigue aquí. Si cargas la última versión, se sustituirá el borrador.",
+      "keep": "Conservar borrador",
+      "copy": "Copiar borrador",
+      "reload": "Cargar la última versión",
+      "copied": "Borrador copiado.",
+      "copyFailed": "No se pudo copiar el borrador.",
+      "reloadFailed": "No se pudo cargar la última versión. Tu borrador sigue aquí.",
+      "toggle": "La regla ha cambiado. Comprueba su estado actual antes de volver a intentarlo."
+    },
     "nameRequiredLabel": "Nombre *",
     "namePlaceholder": "p. ej. etiquetar automáticamente actividades Mountainbike",
     "priority": "Prioridad",

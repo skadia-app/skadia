@@ -45,12 +45,25 @@ interface RuleEditorProps {
   onSave: (data: Partial<AutomationRule>) => void
   onCancel: () => void
   isSaving?: boolean
+  conflict?: boolean
+  onKeep?: () => void
+  onReload?: () => void
 }
 
-export default function RuleEditor({ rule, initialData, onSave, onCancel, isSaving }: RuleEditorProps) {
+export default function RuleEditor({
+  rule,
+  initialData,
+  onSave,
+  onCancel,
+  isSaving,
+  conflict,
+  onKeep,
+  onReload,
+}: RuleEditorProps) {
   const { t, i18n } = useTranslation()
   const language = currentLanguage(i18n.language)
   const seed = rule ?? initialData
+  const [copyStatus, setCopyStatus] = useState<'copied' | 'copyFailed' | null>(null)
   const [name, setName] = useState(seed?.name ?? '')
   const [priority, setPriority] = useState(seed?.priority ?? 0)
   const [triggerEvent, setTriggerEvent] = useState<
@@ -117,9 +130,27 @@ export default function RuleEditor({ rule, initialData, onSave, onCancel, isSavi
         triggerEvent === rule.trigger_event &&
         stopOnMatch === rule.stop_on_match &&
         retroactive === rule.apply_retroactively))
+  async function copyDraft() {
+    try {
+      const draft = {
+        name,
+        priority,
+        trigger_event: triggerEvent,
+        stop_on_match: stopOnMatch,
+        apply_retroactively: retroactive,
+        branches,
+      }
+      await navigator.clipboard.writeText(JSON.stringify(unreadable ? { name } : draft, null, 2))
+      setCopyStatus('copied')
+    } catch {
+      setCopyStatus('copyFailed')
+    }
+  }
+
   function handleSubmit(e: React.FormEvent) {
     e.preventDefault()
-    if (!name.trim()) return
+    if (!name.trim() || isSaving) return
+    setCopyStatus(null)
     setActionError(null)
     if (renameOnly) {
       onSave({ name: name.trim() })
@@ -141,7 +172,14 @@ export default function RuleEditor({ rule, initialData, onSave, onCancel, isSavi
     }
   }
   return (
-    <form onSubmit={handleSubmit} onChange={() => setActionError(null)} className="space-y-6">
+    <form
+      onSubmit={handleSubmit}
+      onChange={() => {
+        setActionError(null)
+        setCopyStatus(null)
+      }}
+      className="space-y-6"
+    >
       {/* Name & Priority */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         <div className="sm:col-span-2">
@@ -434,6 +472,24 @@ export default function RuleEditor({ rule, initialData, onSave, onCancel, isSavi
               {t('ruleEditor.addElse')}
             </button>
           )}
+        </div>
+      )}
+
+      {conflict && (
+        <div className="space-y-2 rounded-lg border px-3 py-2 text-sm bg-amber-50 dark:bg-amber-950/30 border-amber-200 dark:border-amber-800 text-amber-800 dark:text-amber-200">
+          <p role="alert">{t('ruleEditor.conflict.message')}</p>
+          <div className="flex flex-wrap gap-4">
+            <button type="button" className="cursor-pointer underline" disabled={isSaving} onClick={onKeep}>
+              {t('ruleEditor.conflict.keep')}
+            </button>
+            <button type="button" className="cursor-pointer underline" disabled={isSaving} onClick={copyDraft}>
+              {t('ruleEditor.conflict.copy')}
+            </button>
+            <button type="button" className="cursor-pointer underline" disabled={isSaving} onClick={onReload}>
+              {t('ruleEditor.conflict.reload')}
+            </button>
+          </div>
+          {copyStatus && <p role="status">{t(`ruleEditor.conflict.${copyStatus}`)}</p>}
         </div>
       )}
 
