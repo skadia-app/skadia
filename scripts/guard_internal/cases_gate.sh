@@ -180,6 +180,35 @@ gate_deny "field name" api -XPUT "$pull/merge" -f body=plain
 gate_deny "field name" api -XPUT "$pull/update-branch" -f sha=abc
 gate_deny "field name" api -XPOST "$labels" -f labels=plain
 gate_deny "field name" api -XDELETE "$heads/zz" -f body=plain
+async="$pull/merge-async"
+merge_sha=$(printf 'abcd1234%.0s' {1..5})
+merge_args=(-f "sha=$merge_sha" -f merge_method=merge)
+gate_read api "$async/00000000-0000-0000-0000-000000000001"
+gate_deny "route or method" api "$async" "${merge_args[@]}"
+gate_deny "route or method" api -XPOST "$async" "${merge_args[@]}"
+for path in "$async/1" "$async?x=1" "repos/$GH_SLUG/pulls/0/merge-async" "repos/$GH_SLUG/pulls/01/merge-async"; do
+    gate_deny "route or method" api -XPUT "$path" "${merge_args[@]}"
+done
+gate_deny "one method" api -XPUT -XPUT "$async" "${merge_args[@]}"
+gate_deny "unsupported async merge option" api -XPUT "$async" "${merge_args[@]}" -H 'Accept: application/json'
+gate_deny "unsupported async merge option" api -XPUT "$async" "${merge_args[@]}" --hostname example.invalid
+gate_deny "option --input" api -XPUT "$async" --input -
+for field in bypass_rules=true merge_action=merge_queue commit_title=x commit_message=x 'sha[]=x'; do
+    gate_deny "field name" api -XPUT "$async" "${merge_args[@]}" -f "$field"
+done
+gate_deny "requires both" api -XPUT "$async"
+gate_deny "requires both" api -XPUT "$async" -f "sha=$merge_sha"
+gate_deny "requires both" api -XPUT "$async" -f merge_method=merge
+gate_deny "raw fields" api -XPUT "$async" -F "sha=$merge_sha" -f merge_method=merge
+gate_deny "raw fields" api -XPUT "$async" -f "sha=$merge_sha" -F merge_method=merge
+gate_deny "duplicate" api -XPUT "$async" "${merge_args[@]}" --raw-field="sha=$merge_sha"
+gate_deny "duplicate" api -XPUT "$async" "${merge_args[@]}" -f merge_method=rebase
+for value in '' HEAD "${merge_sha:1}" "${merge_sha}0" "z${merge_sha:1}" '@-'; do
+    gate_deny "head SHA" api -XPUT "$async" -f "sha=$value" -f merge_method=merge
+done
+for value in '' MERGE auto 'merge=squash'; do
+    gate_deny "merge method" api -XPUT "$async" -f "sha=$merge_sha" -f "merge_method=$value"
+done
 stack_pair=(-F 'pull_requests[]=101' -F 'pull_requests[]=102')
 gate_deny "route or method" api "$stacks" "${stack_pair[@]}"
 gate_deny "route or method" api -XPATCH "$stacks" "${stack_pair[@]}"
@@ -226,6 +255,12 @@ gate_write api -XPUT "$pull/update-branch" -f expected_head_sha=abc
 gate_write api --method=PATCH "$pull" -f base=main -f "title=${PT_A% *}" --raw-field="body=${PT_A#* }"
 gate_write api -X POST "$labels" -f 'labels[]=one' -f 'labels[]=two'
 gate_write api "$labels" -f 'labels[]=one'
+gate_write api --method PUT "$async" "${merge_args[@]}"
+gate_write api -XPUT "$async" --raw-field=merge_method=rebase -f "sha=$merge_sha"
+gate_write api --method=PUT "$async" --raw-field="sha=${merge_sha^^}" -f merge_method=squash
+printf '%s\n' "$merge_sha" >> "$GR/.git/skadia-guard/private/words.block.txt"
+gg "$GR" "$TMP/in.none" api -XPUT "$async" "${merge_args[@]}"
+blocks "api: listed async merge head" private-word "argument 5"
 gate_write api --method POST "$stacks" "${stack_pair[@]}"
 gate_write api -XPOST "$stacks" --field='pull_requests[]=103' "${stack_pair[@]}"
 gg "$GR" "$TMP/in.none" api -XPOST "$stacks" -F 'pull_requests[]=101' -F "pull_requests[]=$gate_number"
