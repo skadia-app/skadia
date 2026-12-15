@@ -1427,6 +1427,71 @@ func TestAgentStreamEmitsCumulativeUsageAndLastHopContextUsage(t *testing.T) {
 	}
 }
 
+func TestAgentStreamSummaryAfterEmptyAnswer(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		summary llmwire.ChatStreamEvent
+	}{
+		{"answer", llmwire.ChatStreamEvent{Delta: "No activities.", FinishReason: "stop", Usage: &llmwire.ChatUsage{TotalTokens: 30}}},
+		{"truncated", llmwire.ChatStreamEvent{ReasoningDelta: "thinking", FinishReason: "length"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			runtime := &fakeToolRuntime{result: ToolRuntimeResult{
+				ResultStatus: ResultStatus{Outcome: OutcomeSucceeded}, Summary: `{"activities":[]}`,
+			}}
+			steps := []llmwire.ChatStreamEvent{
+				{
+					Delta: "Checking.", ToolCalls: []llmwire.ToolCallDelta{loopCall("q", "query_activities", "{}")},
+					FinishReason: "stop", Usage: &llmwire.ChatUsage{TotalTokens: 10},
+				},
+				{FinishReason: "stop", Usage: &llmwire.ChatUsage{TotalTokens: 20}},
+				tc.summary,
+			}
+			a := New(Config{
+				LLMResolver: NewLLMResolver(backendLLMConfigStore{backend: model.LLMBackendAnthropic, baseURL: "https://api.anthropic.com/v1"}, LLMResolverConfig{}),
+				Tools:       runtime,
+				StreamChat: func(_ context.Context, _ LLMConfig, req llmwire.ChatRequest) ChatStream {
+					if len(steps) == 0 {
+						t.Fatal("unexpected request after summary")
+					}
+					if len(steps) == 1 {
+						if req.ToolChoice != "none" || !hasLLMToolDefinition(req.Tools, "query_activities") {
+							t.Fatal("summary must keep tool definitions for history and disable calls")
+						}
+						if last := req.Messages[len(req.Messages)-1]; last.Role != "user" {
+							t.Fatalf("summary prompt role = %q", last.Role)
+						}
+					}
+					event := steps[0]
+					steps = steps[1:]
+					return &fakeStream{events: []llmwire.ChatStreamEvent{event}}
+				},
+			})
+			sink := &captureSink{}
+			err := a.Stream(t.Context(), ChatRequest{UserID: "u", MessageID: "m", Message: "Show my activities."}, sink)
+			if len(steps) != 0 {
+				t.Fatalf("missing summary after empty answer, err = %v", err)
+			}
+			last := sink.events[len(sink.events)-1]
+			if tc.name == "truncated" {
+				if !errors.Is(err, ErrTruncatedReasoning) || last.Type != EventError || last.Code != CodeTruncatedReasoning {
+					t.Fatalf("summary error = %v, final event = %+v", err, last)
+				}
+				return
+			}
+			if err != nil || last.Type != EventDone || last.Hops != 1 || last.StopReason != StopReasonCompleted || last.ReadStatus != "available" {
+				t.Fatalf("summary error = %v, final event = %+v", err, last)
+			}
+			if last.Usage == nil || last.Usage.TotalTokens != 60 || last.ContextUsage == nil || last.ContextUsage.TotalTokens != 30 {
+				t.Fatalf("usage = %+v, context usage = %+v", last.Usage, last.ContextUsage)
+			}
+			if answer := sink.events[len(sink.events)-2]; answer.Type != EventChunk || answer.Delta != "No activities." {
+				t.Fatalf("summary chunk = %+v", answer)
+			}
+		})
+	}
+}
+
 func TestToLLMMessagesCoalescesConsecutiveSameRoleMessages(t *testing.T) {
 	conv := buildConversation("sys", []ChatHistoryMessage{
 		{Role: "user", Content: "first question"},

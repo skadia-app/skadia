@@ -147,12 +147,10 @@ func (a *Agent) Stream(ctx context.Context, req ChatRequest, sink SSESink) error
 		streamHop = stream
 	}
 
-	var usage TokenUsage
-	var lastHopUsage TokenUsage
+	t := chatTurn{req: req, sink: sink, cfg: cfg, stream: streamHop}
 	hasStreamedContent := false
 	var preface bool
 	turn := toolTurn{limit: resultLimit}
-	var reads readAssessment
 	maxHops := maxHopsForProfile(profile)
 	hops := 0
 	metaSteps := 0
@@ -216,40 +214,15 @@ func (a *Agent) Stream(ctx context.Context, req ChatRequest, sink SSESink) error
 		} else {
 			forcePending = false
 		}
-		reads = assessReads(messages)
+		t.reads = assessReads(messages)
 		params := fit.chatParams(cfg, profile, toolChoice)
 		storeFirstProjections(sink, messages)
-		stream := streamHop(ctx, cfg, params)
-
-		res, err := collectStream(req.MessageID, stream, sink, &usage, reads.status == "failed")
+		res, err := t.streamResponse(ctx, params)
 		if err != nil {
-			sendChatError(sink, req.MessageID, err)
 			return err
 		}
-		if res.usage.TotalTokens > 0 {
-			lastHopUsage = res.usage
-		}
 		toolCalls := res.toolCalls
-		finishReason := res.finishReason
-		// Calls returned in a step that offered no callable tools (last
-		// round, after answer_without_tools, or nothing offered) are not run.
-		ignoreCalls := passToolsForHistory || len(activeTools) == 0
-		if len(toolCalls) > 0 && !ignoreCalls && (finishReason == "" || finishReason == "stop") {
-			finishReason = "tool_calls"
-		}
-		if finishReason != "tool_calls" || len(toolCalls) == 0 || ignoreCalls {
-			if len(toolCalls) > 0 && !ignoreCalls && (finishReason == "length" || finishReason == "content_filter") {
-				cause := ErrTruncatedMaxTokens
-				if finishReason == "content_filter" {
-					cause = ErrContentFiltered
-				}
-				sendChatError(sink, req.MessageID, cause)
-				return fmt.Errorf("tool call aborted (%s): %w", finishReason, cause)
-			}
-			if !res.streamed && finishReason == "length" && res.hasReasoning {
-				sendChatError(sink, req.MessageID, ErrTruncatedReasoning)
-				return ErrTruncatedReasoning
-			}
+		if len(toolCalls) == 0 {
 			hasStreamedContent = hasStreamedContent || res.streamed
 			stopReason = StopReasonCompleted
 			// The tool-free last round is only reached when the step before
@@ -335,7 +308,7 @@ func (a *Agent) Stream(ctx context.Context, req ChatRequest, sink SSESink) error
 		stopReason = StopReasonHopLimit
 	}
 
-	if !hasStreamedContent && hops > 0 && reads.status != "failed" {
+	if !hasStreamedContent && hops > 0 && t.reads.status != "failed" {
 		messages = append(messages, conversationMessage{
 			Role: "user",
 			Content: "You received tool results but have not answered yet. " +
@@ -354,21 +327,11 @@ func (a *Agent) Stream(ctx context.Context, req ChatRequest, sink SSESink) error
 			return ErrContextWindowExceeded
 		}
 		messages = fit.Messages
-		reads = assessReads(messages)
-		if reads.status != "failed" {
+		t.reads = assessReads(messages)
+		if t.reads.status != "failed" {
 			params := fit.chatParams(cfg, profile, summaryToolChoice)
-			stream := streamHop(ctx, cfg, params)
-			if res, err := collectStream(req.MessageID, stream, sink, &usage, reads.status == "failed"); err != nil {
-				sendChatError(sink, req.MessageID, err)
+			if _, err := t.streamResponse(ctx, params); err != nil {
 				return err
-			} else {
-				if res.usage.TotalTokens > 0 {
-					lastHopUsage = res.usage
-				}
-				if !res.streamed && res.finishReason == "length" && res.hasReasoning {
-					sendChatError(sink, req.MessageID, ErrTruncatedReasoning)
-					return ErrTruncatedReasoning
-				}
 			}
 		}
 	}
@@ -377,12 +340,12 @@ func (a *Agent) Stream(ctx context.Context, req ChatRequest, sink SSESink) error
 	}
 	done := SSEEvent{
 		Type: EventDone, ID: req.MessageID, Sources: []string{"llm"},
-		ReadStatus: reads.status, AuxiliaryRead: reads.auxiliary,
+		ReadStatus: t.reads.status, AuxiliaryRead: t.reads.auxiliary,
 		Hops: hops, StopReason: stopReason, ContextWindow: contextWindow,
 	}
-	if reads.status == "failed" {
+	if t.reads.status == "failed" {
 		done.Code, done.CodeText = CodeReadFailed, "I could not check the data just now."
-		if reads.declined {
+		if t.reads.declined {
 			done.Code, done.CodeText = CodeReadDeclined, "I left the requested data unchecked because you declined the query."
 		}
 		delta := done.CodeText
@@ -393,11 +356,12 @@ func (a *Agent) Stream(ctx context.Context, req ChatRequest, sink SSESink) error
 			return err
 		}
 	}
-	if usage.TotalTokens > 0 {
-		done.Usage = &usage
+	// A sink retaining the counts should not retain the entire conversation.
+	if t.usage.TotalTokens > 0 {
+		done.Usage = new(t.usage)
 	}
-	if lastHopUsage.TotalTokens > 0 {
-		done.ContextUsage = &lastHopUsage
+	if t.lastHopUsage.TotalTokens > 0 {
+		done.ContextUsage = new(t.lastHopUsage)
 	}
 	return sink.Send(done)
 }
