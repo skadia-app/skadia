@@ -96,6 +96,8 @@ func (e *ExecutionEnvelope) PrepareAction(ctx context.Context, req ConfirmableAc
 	if err != nil {
 		return nil, err
 	}
+	impact := tool.WriteImpactFor(preparedPayload.Args)
+	impact.RequireManualConfirm = impact.RequireManualConfirm || preparedPayload.RequireManualConfirm
 	actionReq := req
 	actionReq.Args = preparedPayload.Args
 	claimed, existing, err := e.audit().ClaimPending(ctx, auditRowFromAction(actionReq, tool.Name))
@@ -135,7 +137,7 @@ func (e *ExecutionEnvelope) PrepareAction(ctx context.Context, req ConfirmableAc
 				Status:        ActionStatusPending,
 				Caller:        callerFromDetail(pending.Metadata),
 				Response:      response,
-				Impact:        tool.WriteImpactFor(preparedPayload.Args),
+				Impact:        impact,
 			}, nil
 		}
 		return &PreparedAction{
@@ -178,7 +180,7 @@ func (e *ExecutionEnvelope) PrepareAction(ctx context.Context, req ConfirmableAc
 		Status:        ActionStatusPending,
 		Caller:        req.Caller,
 		Response:      response,
-		Impact:        tool.WriteImpactFor(preparedPayload.Args),
+		Impact:        impact,
 	}, nil
 }
 
@@ -475,6 +477,7 @@ func (e *ExecutionEnvelope) prepareWritePayload(ctx context.Context, tool *Tool,
 			out.Summary = prepared.Summary
 			out.SummaryParams = prepared.SummaryParams
 			out.Preview = prepared.Preview
+			out.RequireManualConfirm = prepared.RequireManualConfirm
 		}
 	}
 	if len(out.Args) == 0 {
