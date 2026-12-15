@@ -444,7 +444,7 @@ func TestPreviewGuardsStateModifierEligibilityAndOverride(t *testing.T) {
 	ebikeID := uuid.NewString()
 	virtualID := uuid.NewString()
 
-	baseGuards := previewGuards{
+	baseGuards := RuleEvalState{
 		tags: map[string]tagInfo{
 			customID:  {name: "Custom", system: false},
 			ebikeID:   {name: "E-Bike", system: true, systemCode: "is_electric"},
@@ -509,7 +509,7 @@ func TestPreviewGuardsReevaluateSportAndVirtualProtection(t *testing.T) {
 	}
 	virtual := action("set_virtual", `{"virtual":true}`)
 	clearExclusion := action("set_field", `{"field":"exclude_from_heatmap","value":false}`)
-	guards := previewGuards{}.fork(map[string]any{"is_virtual": true, "exclude_from_heatmap": false})
+	guards := RuleEvalState{}.fork(map[string]any{"is_virtual": true, "exclude_from_heatmap": false})
 	check := func(a rules.Action, reason string) {
 		t.Helper()
 		d := rules.Decision{Status: "matched", BranchIndex: -1, Actions: []rules.Action{a}}
@@ -531,11 +531,11 @@ func TestPreviewGuardsReevaluateSportAndVirtualProtection(t *testing.T) {
 	check(action("set_sport_type", `{"sport_type":"multisport"}`), "")
 	cycling := action("set_sport_type", `{"sport_type":"cycling"}`)
 	check(cycling, "manual_assignment")
-	guards = previewGuards{}.fork(map[string]any{"sport_type": "multisport", "is_multisport_child": true})
+	guards = RuleEvalState{}.fork(map[string]any{"sport_type": "multisport", "is_multisport_child": true})
 	check(cycling, "")
 
 	tagID := uuid.NewString()
-	guards = previewGuards{
+	guards = RuleEvalState{
 		tags:    map[string]tagInfo{tagID: {system: true, systemCode: "is_electric"}},
 		removed: []string{tagID},
 	}.fork(map[string]any{"sport_type": "running", "is_electric": true})
