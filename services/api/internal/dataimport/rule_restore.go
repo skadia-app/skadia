@@ -20,6 +20,32 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/rules"
 )
 
+// A newer archive may intentionally use the previous default as a custom rule.
+const lightAndTemperatureDefaultsMigration = 444
+
+// Match the old default only after tag IDs have been remapped. A sparse
+// update must not inherit the missing parts of the signature from the
+// local rule. The enabled state and display name are preserved.
+func isLegacyClimateDefault(row map[string]any, r model.AutomationRule, template automation.SystemRuleSpec, baseline json.RawMessage) bool {
+	var oldConditions string
+	switch template.SystemType {
+	case "frost":
+		oldConditions = `[{"field":"min_temperature_c","op":"lte","value":0}]`
+	case "nacht":
+		oldConditions = `[{"field":"sun_elevation","op":"lte","value":-6}]`
+	default:
+		return false
+	}
+	for _, key := range []string{"conditions", "actions", "trigger_event", "priority", "conditions_logic", "stop_on_match", "apply_retroactively"} {
+		if row[key] == nil {
+			return false
+		}
+	}
+	return r.TriggerEvent == "on_import" && r.Priority == template.Priority && r.ConditionsLogic == "and" &&
+		!r.StopOnMatch && !r.ApplyRetroactive && !r.HasBranches() && !model.HasNonEmptyBranches(r.ConditionGroups) &&
+		jsonSemanticEqual(r.Conditions, json.RawMessage(oldConditions)) && jsonSemanticEqual(r.Actions, baseline)
+}
+
 func systemRuleWarning(row int) string {
 	return fmt.Sprintf("table automation_rules row %d: skipped unknown, protected or invalid system rule", row)
 }
@@ -336,6 +362,11 @@ func prepareImportedRule(
 				return cols, failed, err
 			}
 			baseline = json.RawMessage(strings.ReplaceAll(string(raw), "{{TAG_ID}}", tagID))
+			if restoredTags != nil && restoredTags.legacySystemRules && isLegacyClimateDefault(row, r, template, baseline) {
+				r.Conditions = json.RawMessage(template.Conditions)
+				r.TriggerEvent = template.TriggerEvent
+				put("trigger_event", r.TriggerEvent)
+			}
 		} else if *r.SystemType != "commute_auto" || !r.HasBranches() || r.TriggerEvent != "on_enrichment_complete" {
 			return cols, skippedSystemRule, nil
 		}

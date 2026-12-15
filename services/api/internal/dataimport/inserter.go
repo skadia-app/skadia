@@ -55,6 +55,7 @@ type ImportResult struct {
 // are only used as a fallback without a DB transaction.
 type restoredTagIndex struct {
 	legacyConditionNames bool
+	legacySystemRules    bool
 	byExactName          map[string]string
 	byLowerName          map[string]string
 	lowerExactOwner      map[string]string
@@ -398,11 +399,12 @@ func (e *Engine) importTable(
 		result.gear.present = true
 	}
 
-	if spec.Name == "automation_rules" && exportMigration <= legacyTagMembershipsMaxMigration {
+	if spec.Name == "automation_rules" {
 		if result.restoredTags == nil {
 			result.restoredTags = newRestoredTagIndex()
 		}
-		result.restoredTags.legacyConditionNames = true
+		result.restoredTags.legacyConditionNames = exportMigration <= legacyTagMembershipsMaxMigration
+		result.restoredTags.legacySystemRules = exportMigration < lightAndTemperatureDefaultsMigration
 	}
 
 	// 2b. Set up streaming JSON decoder.
