@@ -15,8 +15,9 @@ import {
   type DryRunSingleResult,
   type DryRunAllMatch,
 } from '@/api/rules'
+import { fetchTags, type Tag } from '@/api/tags'
 import { ModalShell } from '@/components/ui/ModalShell'
-import { displayAutomationRuleName, displaySystemTagName } from '@/lib/i18nDisplay'
+import { displayAutomationRuleName, displayTagName } from '@/lib/i18nDisplay'
 import { sportLabel } from '@/lib/sportTaxonomy'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
 import { useCurrentUserId } from '@/providers/UserProvider'
@@ -104,7 +105,15 @@ function Comparison({ diff, rules }: { diff: RuleComparison; rules: AutomationRu
   )
 }
 
-function ActivityMatches({ result }: { result: DryRunSingleResult }) {
+function ActivityMatches({
+  result,
+  rules,
+  tags,
+}: {
+  result: DryRunSingleResult
+  rules: AutomationRule[]
+  tags?: Tag[]
+}) {
   const { t, i18n } = useTranslation()
   const units = useUnitFormatters()
   return (
@@ -130,10 +139,15 @@ function ActivityMatches({ result }: { result: DryRunSingleResult }) {
             {m.rules?.map((match, index) => {
               const [action, ...parts] = match.action.split(': ')
               const tag = (action === 'add_tag' || action === 'remove_tag') && parts.join(': ')
+              const matchedRule = rules.find(r => r.name === match.rule_name)
+              const matchedTag = tag
+                ? (tags?.find(item => item.name === tag) ??
+                  tags?.find(item => item.name.toLowerCase() === tag.toLowerCase()))
+                : undefined
               return (
                 <p key={index}>
-                  {displaySystemTagName(match.rule_name, t)} → {actionLabel(action, t)}{' '}
-                  {tag && displaySystemTagName(tag, t)}{' '}
+                  {matchedRule ? displayAutomationRuleName(matchedRule, t) : match.rule_name} → {actionLabel(action, t)}{' '}
+                  {tag && (matchedTag ? displayTagName(matchedTag, t) : tag)}{' '}
                   {match.suppressed && (
                     <span className="text-xs text-neutral-500 dark:text-neutral-400">
                       {t('automationRules.comparison.suppressed')}
@@ -206,6 +220,10 @@ export function RulePreview({
   const all = selected === 'all' || selected === 'preview'
   const rule = rules.find(rule => rule.id === selected)
   const gear = rule?.trigger_event === 'on_gear_usage_update'
+  const { data: tags } = useQuery({
+    queryKey: ['tags'],
+    queryFn: fetchTags,
+  })
   const query = useQuery<DryRunSingleResult>({
     queryKey: ['rule-preview', userId, session, selected, gear, offset],
     queryFn: () => (all ? dryRunAllRules(offset) : dryRunSingleRule(selected, !gear, offset)),
@@ -280,7 +298,7 @@ export function RulePreview({
                 </p>
               )}
               {result.comparison && <Comparison diff={result.comparison} rules={rules} />}
-              <ActivityMatches result={result} />
+              <ActivityMatches result={result} rules={rules} tags={tags} />
             </>
           ))}
       </div>

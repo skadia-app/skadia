@@ -3441,6 +3441,7 @@
       "task_not_found": "La tâche planifiée de cette règle n'existe plus ou n'appartient pas à ton compte. Choisis-en une autre.",
       "task_disabled": "La tâche planifiée de cette règle est désactivée. Active-la dans l'Atelier, sinon la règle ne démarre rien.",
       "task_not_startable": "La tâche de cette règle ne peut pas être démarrée (pilotée par événement, retirée ou désactivée sur le serveur). Choisis un autre planning.",
+      "invalid_reference": "Un tag ou élément lié à cette règle a été supprimé ou n'est plus disponible. Vérifie la règle.",
       "unknown": "La règle a signalé une remarque lors de sa dernière exécution."
     },
     "comparison": {

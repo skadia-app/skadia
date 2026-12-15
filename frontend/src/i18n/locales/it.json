@@ -3441,6 +3441,7 @@
       "task_not_found": "L'operazione pianificata di questa regola non esiste più o non appartiene al tuo account. Scegline un'altra.",
       "task_disabled": "L'operazione pianificata di questa regola è disattivata. Attivala nel Workshop, altrimenti la regola non avvia nulla.",
       "task_not_startable": "L'operazione di questa regola non può essere avviata (guidata da eventi, ritirata o disattivata sul server). Scegli un'altra pianificazione.",
+      "invalid_reference": "Un tag o elemento collegato a questa regola è stato eliminato o non è più disponibile. Controlla la regola.",
       "unknown": "La regola ha segnalato un avviso nell'ultima esecuzione."
     },
     "comparison": {

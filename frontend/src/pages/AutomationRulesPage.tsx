@@ -400,7 +400,7 @@ function RuleCard({
   onPreview,
 }: {
   rule: AutomationRule
-  tags?: { id: string; name: string; display_key?: string | null }[]
+  tags?: { id: string; name: string; is_system?: boolean; system_code?: string | null; display_key?: string | null }[]
   /** Schedules a "start task" action can name; undefined until they are loaded. */
   schedules?: UserTaskSchedule[]
   onEdit: () => void
@@ -548,7 +548,13 @@ function ruleSaveErrorMessage(err: unknown, t: TFunction): string {
 }
 
 /** Codes of rule warnings that have their own text under `automationRules.warnings`. */
-const RULE_WARNING_CODES = ['gear_reference_invalid', 'task_not_found', 'task_disabled', 'task_not_startable'] as const
+const RULE_WARNING_CODES = [
+  'gear_reference_invalid',
+  'task_not_found',
+  'task_disabled',
+  'task_not_startable',
+  'invalid_reference',
+] as const
 
 /** Localized text of a rule warning by its code; unknown codes get a generic text. */
 function ruleWarningText(code: string, t: TFunction): string {

@@ -132,7 +132,9 @@ function formatSportTupleConditionValue(value: unknown, t: TFunction, language: 
 function formatActionParams(
   action: string,
   params: Record<string, unknown> | undefined,
-  tags: { id: string; name: string; display_key?: string | null }[] | undefined,
+  tags:
+    | { id: string; name: string; is_system?: boolean; system_code?: string | null; display_key?: string | null }[]
+    | undefined,
   t: TFunction,
   language: SupportedLanguage,
   schedules?: UserTaskSchedule[],
@@ -193,7 +195,7 @@ export function RuleSummary({
   schedules,
 }: {
   rule: AutomationRule
-  tags?: { id: string; name: string; display_key?: string | null }[]
+  tags?: { id: string; name: string; is_system?: boolean; system_code?: string | null; display_key?: string | null }[]
   schedules?: UserTaskSchedule[]
 }) {
   const { t, i18n } = useTranslation()
