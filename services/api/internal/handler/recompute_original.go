@@ -8,13 +8,16 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"time"
 
+	"github.com/skadia-app/skadia/services/api/internal/activityutil"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/fitimport"
 	"github.com/skadia-app/skadia/services/api/internal/importer"
 	"github.com/skadia-app/skadia/services/api/internal/importutil"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/sidecar"
+	"github.com/skadia-app/skadia/services/api/internal/sport"
 	"github.com/skadia-app/skadia/services/api/internal/strava"
 )
 
@@ -171,4 +174,206 @@ func parseFITForReprocess(raw []byte, filename string) (*model.ActivityData, err
 		return activities[0], nil
 	}
 	return fitimport.ParseFIT(bytes.NewReader(raw), filename)
+}
+
+func segmentMatchSportTupleForReprocess(data *model.ActivityData, activity *model.Activity) (string, string) {
+	if activity != nil && activity.SportType != "" {
+		subType := ""
+		if activity.SubType != nil {
+			subType = *activity.SubType
+		}
+		return activity.SportType, subType
+	}
+	if data == nil {
+		return "", ""
+	}
+	return data.SportType, data.SubType
+}
+
+// sportCarriesNoInformation reports whether a parsed sport type is the
+// placeholder for a file without a usable activity type.
+func sportCarriesNoInformation(sportType string) bool {
+	switch sport.CanonicalSportTypeID(sportType) {
+	case "", sport.GenericSportType, sport.UnknownSportType:
+		return true
+	}
+	return false
+}
+
+// prepareReprocessSport reconciles the re-parsed sport with the stored sport
+// state and returns the sport tuple the activity carries after the reprocess.
+//
+// A file without a usable activity type (an importer may have applied a
+// platform sport after parsing, which the file does not record) carries no
+// sport information. The re-parse then keeps the stored system sport instead
+// of resetting it to unknown: the parsed reference tuple, or the stored tuple
+// when the reference holds no sport and the sport was not set by hand. The
+// stored electric, indoor, virtual and commute flags are kept along with it.
+// data's tuple is written to parsed_sport_type/parsed_sub_type, and to
+// sport_type/sub_type when rewritesSport is true. A file with a sport is used
+// as parsed. A manually set sport is never used as the system reference.
+//
+// The kept tuple also goes to parsed_sport_type on purpose. That column is the
+// reference a later sport edit is compared with (sport_type_is_manual = edited
+// tuple != reference), and the system sport of an imported activity is the
+// tuple after importer mapping (a platform sport included), not the raw file
+// sport. Writing the file's empty sport there instead would flag a later user
+// choice of the activity's own system sport as manual, which then blocks every
+// following sport reprocess. When the kept tuple is the stored reference, the
+// write is a no-op. When the reference held
+// no sport (lost by an earlier reprocess), the stored non-manual sport is the
+// only system sport left, whether the importer, a rule or a resolved conflict
+// set it, so it becomes the reference again.
+//
+// When recomputeMovingTime is true, moving time is recomputed with the
+// returned tuple (the parser used its own sport's threshold): from the
+// streams for GPX, bounded by the device timer for FIT and TCX.
+func prepareReprocessSport(data *model.ActivityData, info *database.ReprocessInfo, rewritesSport, recomputeMovingTime bool) (string, string) {
+	if info != nil && sportCarriesNoInformation(data.SportType) {
+		sportType, subType := info.ParsedSportType, info.ParsedSubType
+		if sportCarriesNoInformation(sportType) && !info.SportTypeIsManual {
+			sportType, subType = info.SportType, info.SubType
+		}
+		if !sportCarriesNoInformation(sportType) {
+			data.SportType, data.SubType = sportType, subType
+			data.IsElectric = data.IsElectric || info.IsElectric
+			data.IsIndoor = data.IsIndoor || info.IsIndoor
+			data.IsVirtual = data.IsVirtual || info.IsVirtual
+			data.IsCommute = data.IsCommute || info.IsCommute
+		}
+	}
+
+	sportType, subType := data.SportType, data.SubType
+	if !rewritesSport && info != nil && info.SportType != "" {
+		sportType, subType = info.SportType, info.SubType
+	}
+
+	if recomputeMovingTime {
+		activityutil.RecomputeMovingTimeForSport(data, sportType, subType)
+	}
+	return sportType, subType
+}
+
+// reprocessFinalActivityData returns a copy of data that carries the sport
+// tuple and modifiers the activity has after the reprocess. data itself holds
+// the parsed reference tuple; consumers that derive output from the
+// activity's sport (Stage 1 labels and tags, the surface gate, the .meta
+// companion) need the final state, which differs from it when the sport is
+// manual or the sport_type scope was not requested. Without a sport rewrite
+// the stored modifiers stay in place, so they are the final ones.
+func reprocessFinalActivityData(data *model.ActivityData, info *database.ReprocessInfo, rewritesSport bool, sportType, subType string) *model.ActivityData {
+	final := *data
+	final.SportType, final.SubType = sportType, subType
+	if !rewritesSport && info != nil {
+		final.IsElectric = info.IsElectric
+		final.IsIndoor = info.IsIndoor
+		final.IsVirtual = info.IsVirtual
+		final.IsCommute = info.IsCommute
+	}
+	return &final
+}
+
+func activityDataFromManualSidecar(mf *sidecar.ManualActivityFile) *model.ActivityData {
+	data := &model.ActivityData{
+		FileFormat:      mf.FileFormat,
+		Source:          mf.Source,
+		SportType:       mf.SportType,
+		SubType:         mf.SubType,
+		StartedAt:       mf.StartedAt,
+		ElapsedTimeS:    int(mf.ElapsedTimeS),
+		MovingTimeS:     int(mf.MovingTimeS),
+		DistanceM:       mf.DistanceM,
+		ElevationGainM:  mf.ElevationGainM,
+		ElevationLossM:  mf.ElevationLossM,
+		AvgSpeedMS:      mf.AvgSpeedMS,
+		MaxSpeedMS:      mf.MaxSpeedMS,
+		MaxElevationM:   mf.MaxElevationM,
+		MinElevationM:   mf.MinElevationM,
+		AvgHeartRate:    mf.AvgHeartRate,
+		MaxHeartRate:    mf.MaxHeartRate,
+		AvgCadence:      mf.AvgCadence,
+		TotalCalories:   mf.TotalCalories,
+		AvgTemperatureC: mf.AvgTempC,
+		IsElectric:      mf.IsElectric,
+		IsIndoor:        mf.IsIndoor,
+		IsVirtual:       mf.IsVirtual,
+		IsCommute:       mf.IsCommute,
+		TotalsOrigins: model.TotalsOrigins{
+			Distance:   model.OriginParserDerived,
+			Elevation:  model.OriginParserDerived,
+			MovingTime: model.OriginParserDerived,
+		},
+	}
+	if mf.ElapsedTimeS > 0 {
+		data.EndedAt = mf.StartedAt.Add(time.Duration(mf.ElapsedTimeS) * time.Second)
+	}
+	return data
+}
+
+// keepStoredTotalsAbsentFromSidecar fills totals the sidecar does not carry
+// from the activity row, so the .meta companion shows the same values the
+// metrics rewrite left in the columns (UpdateSidecarActivityMetrics keeps them:
+// in SQL for its own columns, as kept file values for the governed totals).
+//
+// A zero value in the sidecar means "absent", not "zero": sidecar numbers are
+// written with omitempty, and older sidecars omit fields added later. A
+// reprocess therefore resets only the totals the sidecar carries and cannot
+// reset an omitted total to a legitimate zero.
+func keepStoredTotalsAbsentFromSidecar(data *model.ActivityData, existing *model.Activity) {
+	if data == nil || existing == nil {
+		return
+	}
+	if data.ElapsedTimeS == 0 && existing.ElapsedTimeS != nil {
+		data.ElapsedTimeS = *existing.ElapsedTimeS
+	}
+	if data.MovingTimeS == 0 && existing.MovingTimeS != nil {
+		data.MovingTimeS = *existing.MovingTimeS
+	}
+	if data.DistanceM == 0 && existing.DistanceM != nil {
+		data.DistanceM = *existing.DistanceM
+	}
+	if data.ElevationGainM == 0 && existing.ElevationGainM != nil {
+		data.ElevationGainM = *existing.ElevationGainM
+	}
+	if data.ElevationLossM == 0 && existing.ElevationLossM != nil {
+		data.ElevationLossM = *existing.ElevationLossM
+	}
+	if data.AvgSpeedMS == 0 && existing.AvgSpeedMS != nil {
+		data.AvgSpeedMS = *existing.AvgSpeedMS
+	}
+	if data.MaxSpeedMS == 0 && existing.MaxSpeedMS != nil {
+		data.MaxSpeedMS = *existing.MaxSpeedMS
+	}
+	if data.MaxElevationM == 0 && existing.MaxElevationM != nil {
+		data.MaxElevationM = *existing.MaxElevationM
+	}
+	if data.MinElevationM == 0 && existing.MinElevationM != nil {
+		data.MinElevationM = *existing.MinElevationM
+	}
+	if data.AvgHeartRate == 0 && existing.AvgHeartRate != nil {
+		data.AvgHeartRate = *existing.AvgHeartRate
+	}
+	if data.MaxHeartRate == 0 && existing.MaxHeartRate != nil {
+		data.MaxHeartRate = *existing.MaxHeartRate
+	}
+	if data.AvgCadence == 0 && existing.AvgCadence != nil {
+		data.AvgCadence = *existing.AvgCadence
+	}
+	if data.TotalCalories == 0 && existing.TotalCalories != nil {
+		data.TotalCalories = *existing.TotalCalories
+	}
+	if data.AvgTemperatureC == 0 && existing.AvgTemperatureC != nil {
+		data.AvgTemperatureC = *existing.AvgTemperatureC
+	}
+}
+
+func manualSidecarEnrichmentFields(mf *sidecar.ManualActivityFile, existing *model.Activity) map[string]any {
+	enrichFields := make(map[string]any)
+	if mf.Title != "" && (existing == nil || !existing.TitleIsManual) {
+		enrichFields["title"] = mf.Title
+	}
+	if mf.Description != "" {
+		enrichFields["description"] = mf.Description
+	}
+	return enrichFields
 }
