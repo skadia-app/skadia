@@ -1224,6 +1224,7 @@
       "brouterSegmentBuild": "Construire les segments BRouter",
       "brouterSegmentDownload": "Télécharger les segments BRouter",
       "coverageBuild": "Créer les grilles de données d’environnement",
+      "enrichmentBackfill": "Recalculer l’enrichissement des activités",
       "weatherBackfill": "Compléter les données météo",
       "geocodingBackfill": "Ajouter les noms de lieux",
       "heatmapRebuild": "Mettre à jour la heatmap",
@@ -5458,10 +5459,10 @@
       "recompute": "Recalcul",
       "running": "En cours…",
       "recomputeEnrichment": "Recalculer l'Enrichment",
-      "backfillComplete": "Enrichment terminé",
-      "backfillResult": "{{processed}} traités, {{errors}} erreurs",
+      "backfillStarted": "Enrichment lancé",
+      "backfillAlreadyRunning": "L’Enrichment est déjà en cours",
       "backfillStartFailed": "L'Enrichment n'a pas pu démarrer",
-      "result": "Résultat : {{processed}} traités, {{errors}} erreurs",
+      "backfillProgress": "Activités traitées : {{current}} / {{total}}",
       "applyNote": "Les changements s'appliquent aux nouvelles activités et lors d'un recalcul manuel.",
       "modules": {
         "auto_naming": {

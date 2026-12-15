@@ -1224,6 +1224,7 @@
       "brouterSegmentBuild": "Build BRouter segments",
       "brouterSegmentDownload": "Download BRouter segments",
       "coverageBuild": "Build surroundings data grids",
+      "enrichmentBackfill": "Recompute activity enrichment",
       "weatherBackfill": "Backfill weather data",
       "geocodingBackfill": "Add place names",
       "heatmapRebuild": "Update heatmap",
@@ -5458,10 +5459,10 @@
       "recompute": "Recompute",
       "running": "Running…",
       "recomputeEnrichment": "Recompute Enrichment",
-      "backfillComplete": "Enrichment completed",
-      "backfillResult": "{{processed}} processed, {{errors}} errors",
+      "backfillStarted": "Enrichment started",
+      "backfillAlreadyRunning": "Enrichment is already running",
       "backfillStartFailed": "Enrichment could not be started",
-      "result": "Result: {{processed}} processed, {{errors}} errors",
+      "backfillProgress": "Activities processed: {{current}} / {{total}}",
       "applyNote": "Changes apply to new activities and when recomputing manually.",
       "modules": {
         "auto_naming": {

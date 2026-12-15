@@ -45,6 +45,7 @@ export interface ActiveJob {
     | 'apply_rules'
     | 'rule_apply'
     | 'activity_re_enrich'
+    | 'enrichment_backfill'
     | 'weather_backfill'
     | 'geocoding_backfill'
     // Storage & files
@@ -127,6 +128,7 @@ export interface ActiveJob {
   progress_total: number
   started_at: string
   finished_at?: string
+  error?: string
   message_code?: string
   status_code?: string
   entity_key?: string
