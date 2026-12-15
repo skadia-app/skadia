@@ -1629,6 +1629,17 @@ func (e *Engine) insertAutomationRule(
 	if (!valid && row["is_system"] != nil) || (!isSystem && row["system_type"] != nil) {
 		return skippedSystemRule, nil
 	}
+	// Revisions are local to this installation. Preserve the source timestamp
+	// even for older archives that only recorded creation time.
+	delete(row, "version")
+	if row["updated_at"] == nil {
+		row["updated_at"] = row["created_at"]
+	}
+	if row["updated_at"] == nil {
+		delete(row, "updated_at") // use the database default on insert
+	} else if !slices.Contains(insertCols, "updated_at") {
+		insertCols = append(slices.Clip(insertCols), "updated_at")
+	}
 	row["is_system"] = isSystem
 	existingID, found, err := findAutomationRuleForImport(ctx, tx, userID, row, isSystem)
 	if err != nil {
@@ -1673,7 +1684,7 @@ func (e *Engine) insertAutomationRule(
 	if err != nil {
 		return failed, err
 	}
-	if err := replaceRecommendedAutomationRule(ctx, tx, existingID, userID, replacement); err != nil {
+	if err := replaceRecommendedAutomationRule(ctx, tx, existingID, userID, replacement, row["updated_at"]); err != nil {
 		return failed, err
 	}
 	if oldID != "" {
@@ -1682,7 +1693,7 @@ func (e *Engine) insertAutomationRule(
 	return disposition, nil
 }
 
-func replaceRecommendedAutomationRule(ctx context.Context, tx pgx.Tx, existingID, userID string, r *model.AutomationRule) error {
+func replaceRecommendedAutomationRule(ctx context.Context, tx pgx.Tx, existingID, userID string, r *model.AutomationRule, updatedAt any) error {
 	conditions := []byte(r.Conditions)
 	if len(bytes.TrimSpace(conditions)) == 0 || string(bytes.TrimSpace(conditions)) == "null" {
 		conditions = []byte("[]")
@@ -1714,7 +1725,9 @@ func replaceRecommendedAutomationRule(ctx context.Context, tx pgx.Tx, existingID
 		    apply_retroactively = $11,
 		    last_warning_at = $12,
 		    last_warning_code = $13,
-		    last_warning_message = $14
+		    last_warning_message = $14,
+		    version = version + 1,
+		    updated_at = COALESCE($17::timestamptz, NOW())
 		WHERE id = $15 AND user_id = $16 AND is_system = false`,
 		r.Name,
 		r.IsActive,
@@ -1732,6 +1745,7 @@ func replaceRecommendedAutomationRule(ctx context.Context, tx pgx.Tx, existingID
 		r.LastWarningMsg,
 		existingID,
 		userID,
+		updatedAt,
 	)
 	if err != nil {
 		return fmt.Errorf("replace recommended automation rule: %w", err)
@@ -1814,6 +1828,8 @@ func updateExistingSystemAutomationRule(ctx context.Context, tx pgx.Tx, existing
 	if len(sets) == 0 {
 		return nil
 	}
+	args = append(args, row["updated_at"])
+	sets = append(sets, "version = version + 1", fmt.Sprintf("updated_at = COALESCE($%d::timestamptz, NOW())", len(args)))
 	args = append(args, existingID, userID)
 	query := fmt.Sprintf(
 		`UPDATE automation_rules SET %s WHERE id = $%d AND user_id = $%d AND is_system = true`,
