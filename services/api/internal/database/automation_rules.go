@@ -401,11 +401,16 @@ func (db *DB) DeleteRuleTx(ctx context.Context, tx pgx.Tx, id string, userID str
 	return db.deleteRuleOn(ctx, tx, id, userID)
 }
 
+// GetRuleTx reads the owner's saved rule without leaving a caller's transaction.
+func (db *DB) GetRuleTx(ctx context.Context, tx pgx.Tx, id, userID string) (*model.AutomationRule, error) {
+	return scanRule(tx.QueryRow(ctx, `SELECT `+ruleSelectCols+` FROM automation_rules WHERE id = $1 AND user_id = $2`, id, userID))
+}
+
 func (db *DB) GetRule(ctx context.Context, id string, userID string) (*model.AutomationRule, error) {
 	var rule *model.AutomationRule
 	err := db.WithUserTx(ctx, userID, func(tx pgx.Tx) error {
 		var err error
-		rule, err = scanRule(tx.QueryRow(ctx, `SELECT `+ruleSelectCols+` FROM automation_rules WHERE id = $1 AND user_id = $2`, id, userID))
+		rule, err = db.GetRuleTx(ctx, tx, id, userID)
 		return err
 	})
 	if err != nil {
