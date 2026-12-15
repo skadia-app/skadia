@@ -118,3 +118,31 @@ describe('Gear interface — new fields round-trip', () => {
     expect((gear as Record<string, unknown>).source_document_id).toBeUndefined()
   })
 })
+
+describe('fetchMaintenanceAlerts — optional scope parameter', () => {
+  let apiClientSpy: ReturnType<typeof vi.spyOn>
+
+  beforeEach(() => {
+    apiClientSpy = vi.spyOn(clientModule, 'apiClient').mockResolvedValue([] as any)
+  })
+
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  it('requests unscoped maintenance alerts when scope is omitted', async () => {
+    const { fetchMaintenanceAlerts } = await import('@/api/gear')
+    await fetchMaintenanceAlerts()
+
+    expect(apiClientSpy).toHaveBeenCalledTimes(1)
+    expect(apiClientSpy).toHaveBeenCalledWith('/gear/maintenance-alerts')
+  })
+
+  it('appends scope query param when scope is provided', async () => {
+    const { fetchMaintenanceAlerts } = await import('@/api/gear')
+    await fetchMaintenanceAlerts('shoes')
+
+    expect(apiClientSpy).toHaveBeenCalledTimes(1)
+    expect(apiClientSpy).toHaveBeenCalledWith('/gear/maintenance-alerts?scope=shoes')
+  })
+})

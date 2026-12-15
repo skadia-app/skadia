@@ -137,7 +137,7 @@ export default function GearPage() {
           </div>
         </div>
 
-        <MaintenanceAlerts />
+        <MaintenanceAlerts scope={categoryScope ?? undefined} />
 
         {showMerge && (
           <div className="rounded-xl border border-neutral-200 dark:border-neutral-800 p-6">
