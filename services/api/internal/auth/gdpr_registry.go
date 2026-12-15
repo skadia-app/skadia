@@ -27,6 +27,7 @@ var GDPRRegistry = map[string]TableCategory{
 	"activities":                   Export,
 	"activity_edits":               Export,
 	"activity_tags":                Export,
+	"activity_tag_removals":        Export,
 	"activity_photos":              Export,
 	"activity_developer_apps":      Export,
 	"automation_rules":             Export,
@@ -137,7 +138,6 @@ var GDPRRegistry = map[string]TableCategory{
 	"activity_streams":                               Derived,
 	"activity_enrichments":                           Derived,
 	"activity_enrichment_meta":                       Derived, // path (graph|sql) + resample_spacing_m; cascades via activity_id FK
-	"activity_tag_removals":                          Derived,
 	"activity_time_in_zone":                          Derived, // FIT-zone data, cascades from activities
 	"activity_tracks":                                Derived,
 	"activity_value_check_cache":                     Derived, // regenerable plausibility check results
@@ -280,6 +280,7 @@ var ExportedTables = []string{
 	"route_photos",
 	"gear_documents",
 	"activity_tags",
+	"activity_tag_removals",
 	"activity_photos",
 	"user_privacy_zones",
 	"custom_maps",

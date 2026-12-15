@@ -129,13 +129,14 @@ func currentMigrationForTagRestore(t *testing.T, pool *pgxpool.Pool) int {
 }
 
 type tagRestoreZipOpts struct {
-	sourceUserID    string
-	schemaMigration int
-	columns         map[string][]string
-	tags            []map[string]any
-	activities      []map[string]any
-	activityTags    []map[string]any
-	automationRules []map[string]any
+	sourceUserID        string
+	schemaMigration     int
+	columns             map[string][]string
+	tags                []map[string]any
+	activities          []map[string]any
+	activityTags        []map[string]any
+	activityTagRemovals []map[string]any
+	automationRules     []map[string]any
 }
 
 func buildTagRestoreZip(t *testing.T, opts tagRestoreZipOpts) string {
@@ -184,6 +185,9 @@ func buildTagRestoreZip(t *testing.T, opts tagRestoreZipOpts) string {
 	}
 	if opts.activityTags != nil {
 		writeJSON("data/activity_tags.json", opts.activityTags)
+	}
+	if opts.activityTagRemovals != nil {
+		writeJSON("data/activity_tag_removals.json", opts.activityTagRemovals)
 	}
 	if opts.automationRules != nil {
 		writeJSON("data/automation_rules.json", opts.automationRules)
@@ -1578,6 +1582,24 @@ func TestGDPRExportToFreshAccountRestoreRoundtripSingleAndMultipart(t *testing.T
 				}
 			}
 
+			// Seed activity_tag_removals for system tag (Frost), ordinary custom tag (Mountain),
+			// and colliding custom tag (Lift -> disambiguated to Lift (Import 2) on target).
+			for _, rem := range []struct {
+				actID, tagID string
+			}{
+				{act2ID, srcFrostID},
+				{act2ID, srcMountainID},
+				{act1ID, srcCustomLiftID},
+			} {
+				if _, err := pool.Exec(ctx, `
+					INSERT INTO activity_tag_removals (activity_id, tag_id)
+					VALUES ($1, $2)
+					ON CONFLICT (activity_id, tag_id) DO NOTHING
+				`, rem.actID, rem.tagID); err != nil {
+					t.Fatalf("insert src activity_tag_removals (%s, %s): %v", rem.actID, rem.tagID, err)
+				}
+			}
+
 			// Customize source user's "Laufdistanz" recommended rule (flat rule) and add a custom rule.
 			if err := db.WithUserTx(ctx, srcUserID, func(tx pgx.Tx) error {
 				if err := database.LockUserTagAutomationLifecycleTx(ctx, tx, srcUserID); err != nil {
@@ -1899,6 +1921,51 @@ func TestGDPRExportToFreshAccountRestoreRoundtripSingleAndMultipart(t *testing.T
 				t.Fatalf("target indoor assigned_by = %q, want \"manual\"", indoorAssignedBy)
 			}
 
+			// Verify activity_tag_removals exported and restored cleanly with remapped
+			// activity_id and tag_id (system frost, custom Mountain, and disambiguated Lift (Import 2)).
+			var tgtAct1ID, tgtAct2ID, tgtLiftImport2ID string
+			if err := pool.QueryRow(ctx, `SELECT id::text FROM activities WHERE user_id = $1 AND title = 'Alpine E-Bike Commute'`, targetUserID).Scan(&tgtAct1ID); err != nil {
+				t.Fatalf("query tgtAct1ID: %v", err)
+			}
+			if err := pool.QueryRow(ctx, `SELECT id::text FROM activities WHERE user_id = $1 AND title = 'Indoor Virtual Track'`, targetUserID).Scan(&tgtAct2ID); err != nil {
+				t.Fatalf("query tgtAct2ID: %v", err)
+			}
+			if err := pool.QueryRow(ctx, `SELECT id::text FROM tags WHERE user_id = $1 AND name = 'Lift (Import 2)' AND is_system = false`, targetUserID).Scan(&tgtLiftImport2ID); err != nil {
+				t.Fatalf("query tgtLiftImport2ID: %v", err)
+			}
+			var totalRemovals int
+			if err := pool.QueryRow(ctx, `
+				SELECT COUNT(*)
+				FROM activity_tag_removals atr
+				JOIN activities a ON a.id = atr.activity_id
+				WHERE a.user_id = $1
+			`, targetUserID).Scan(&totalRemovals); err != nil {
+				t.Fatalf("count target activity_tag_removals: %v", err)
+			}
+			if totalRemovals != 3 {
+				t.Fatalf("target activity_tag_removals count = %d, want 3", totalRemovals)
+			}
+			for _, wantRem := range []struct {
+				label string
+				actID string
+				tagID string
+			}{
+				{"act2+frost", tgtAct2ID, tgtFrostID},
+				{"act2+Mountain", tgtAct2ID, tgtMountainID},
+				{"act1+Lift (Import 2)", tgtAct1ID, tgtLiftImport2ID},
+			} {
+				var exists bool
+				if err := pool.QueryRow(ctx,
+					`SELECT EXISTS(SELECT 1 FROM activity_tag_removals WHERE activity_id = $1 AND tag_id = $2)`,
+					wantRem.actID, wantRem.tagID,
+				).Scan(&exists); err != nil {
+					t.Fatalf("check target removal %s: %v", wantRem.label, err)
+				}
+				if !exists {
+					t.Fatalf("target activity_tag_removals missing expected row %s", wantRem.label)
+				}
+			}
+
 			// Verify restored rules under user RLS context.
 			if err := db.WithUserTx(ctx, targetUserID, func(tx pgx.Tx) error {
 				var laufPrio int
@@ -1972,5 +2039,91 @@ func TestGDPRExportToFreshAccountRestoreRoundtripSingleAndMultipart(t *testing.T
 				t.Fatalf("verify target rules: %v", err)
 			}
 		})
+	}
+}
+
+func TestImportActivityTagRemovalsRemapsAndSkipsUnresolved(t *testing.T) {
+	pool := openTagRestoreTestPool(t)
+	ctx := context.Background()
+	db := &database.DB{Pool: pool}
+	schemaMig := currentMigrationForTagRestore(t, pool)
+
+	targetUserID := createTagRestoreTestUser(t, pool)
+	if err := automation.EnsureSystemArtifacts(ctx, db, targetUserID); err != nil {
+		t.Fatalf("EnsureSystemArtifacts: %v", err)
+	}
+	var localFrostID string
+	if err := pool.QueryRow(ctx, `SELECT id::text FROM tags WHERE user_id = $1 AND system_code = 'frost'`, targetUserID).Scan(&localFrostID); err != nil {
+		t.Fatalf("query local frost tag: %v", err)
+	}
+
+	srcUser := uuid.NewString()
+	oldFrostID := uuid.NewString()
+	oldCustomID := uuid.NewString()
+	oldActID := uuid.NewString()
+
+	zipPath := buildTagRestoreZip(t, tagRestoreZipOpts{
+		sourceUserID:    srcUser,
+		schemaMigration: schemaMig,
+		columns: map[string][]string{
+			"tags":                  {"id", "user_id", "name", "color", "text_color", "category", "is_system", "system_code"},
+			"activities":            {"id", "user_id", "title", "sport_type", "started_at", "tags"},
+			"activity_tag_removals": {"activity_id", "tag_id"},
+		},
+		tags: []map[string]any{
+			{"id": oldFrostID, "user_id": srcUser, "name": "Frost", "color": "#38BDF8", "text_color": "#0C4A6E", "category": "system", "is_system": true, "system_code": "frost"},
+			{"id": oldCustomID, "user_id": srcUser, "name": "SuppressedCustom", "color": "#10B981", "text_color": "#FFFFFF", "category": "custom", "is_system": false, "system_code": nil},
+		},
+		activities: []map[string]any{
+			{"id": oldActID, "user_id": srcUser, "title": "Removal Restore Run", "sport_type": "running", "started_at": "2026-06-12T08:00:00Z", "tags": []any{}},
+		},
+		activityTagRemovals: []map[string]any{
+			// Valid rows (including uppercase UUIDs to verify case-insensitive IDMap lookup).
+			{"activity_id": strings.ToUpper(oldActID), "tag_id": strings.ToUpper(oldFrostID)},
+			{"activity_id": oldActID, "tag_id": oldCustomID},
+			// Duplicate of valid row -> ignored cleanly via IgnoreConflicts.
+			{"activity_id": oldActID, "tag_id": oldCustomID},
+			// Unresolved activity_id and unresolved tag_id -> skipped with warnings without failing import.
+			{"activity_id": uuid.NewString(), "tag_id": oldCustomID},
+			{"activity_id": oldActID, "tag_id": uuid.NewString()},
+		},
+	})
+
+	src, err := dataimport.NewZipSource(zipPath)
+	if err != nil {
+		t.Fatalf("NewZipSource: %v", err)
+	}
+	defer src.Close()
+	res := runTagRestoreImport(t, pool, targetUserID, src, nil)
+
+	var tgtActID, tgtCustomID string
+	if err := pool.QueryRow(ctx, `SELECT id::text FROM activities WHERE user_id = $1 AND title = 'Removal Restore Run'`, targetUserID).Scan(&tgtActID); err != nil {
+		t.Fatalf("query target activity: %v", err)
+	}
+	if err := pool.QueryRow(ctx, `SELECT id::text FROM tags WHERE user_id = $1 AND name = 'SuppressedCustom'`, targetUserID).Scan(&tgtCustomID); err != nil {
+		t.Fatalf("query target custom tag: %v", err)
+	}
+
+	var count int
+	if err := pool.QueryRow(ctx, `SELECT COUNT(*) FROM activity_tag_removals WHERE activity_id = $1`, tgtActID).Scan(&count); err != nil {
+		t.Fatalf("count restored removals: %v", err)
+	}
+	if count != 2 {
+		t.Fatalf("restored activity_tag_removals count = %d, want 2 (warnings=%v)", count, res.Warnings)
+	}
+	for _, wantTagID := range []string{localFrostID, tgtCustomID} {
+		var exists bool
+		if err := pool.QueryRow(ctx,
+			`SELECT EXISTS(SELECT 1 FROM activity_tag_removals WHERE activity_id = $1 AND tag_id = $2)`,
+			tgtActID, wantTagID,
+		).Scan(&exists); err != nil {
+			t.Fatal(err)
+		}
+		if !exists {
+			t.Fatalf("missing expected restored removal for tag %s", wantTagID)
+		}
+	}
+	if res.EntitiesSkipped < 2 {
+		t.Fatalf("EntitiesSkipped = %d, want >= 2 for unresolved activity_tag_removals rows (warnings=%v)", res.EntitiesSkipped, res.Warnings)
 	}
 }

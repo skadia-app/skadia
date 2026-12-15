@@ -105,3 +105,49 @@ func TestDeviceValueRuleWithoutDeviceIsSkipped(t *testing.T) {
 		t.Errorf("insertRow = (%v, %v), want (skippedWithWarning, nil)", res, err)
 	}
 }
+
+func TestActivityTagRemovalsMissingRequiredRefIsSkipped(t *testing.T) {
+	srcUser, dstUser := uuid.NewString(), uuid.NewString()
+	idMap := NewIDMap(srcUser, dstUser)
+	oldAct, newAct := uuid.NewString(), uuid.NewString()
+	oldTag, newTag := uuid.NewString(), uuid.NewString()
+	idMap.Set(oldAct, newAct)
+	idMap.Set(oldTag, newTag)
+
+	spec := findSpec("activity_tag_removals", allTables())
+	if spec.Name != "activity_tag_removals" || spec.Phase != 6 || spec.Conflict != cmInsert || !spec.IgnoreConflicts {
+		t.Fatalf("unexpected activity_tag_removals spec: %+v", spec)
+	}
+	e := &Engine{}
+
+	known := e.prepareRow(spec, map[string]any{
+		"activity_id": oldAct,
+		"tag_id":      oldTag,
+	}, idMap.Clone(), dstUser, nil, &[]deferredFK{}, nil)
+	if known["activity_id"] != newAct || known["tag_id"] != newTag {
+		t.Fatalf("known remapped = (%v, %v), want (%s, %s)", known["activity_id"], known["tag_id"], newAct, newTag)
+	}
+	if missingRequiredRef(spec.Name, known) {
+		t.Fatal("row with known activity_id and tag_id reported missing required ref")
+	}
+
+	for _, tc := range []struct {
+		name string
+		row  map[string]any
+	}{
+		{"unknown activity_id", map[string]any{"activity_id": uuid.NewString(), "tag_id": oldTag}},
+		{"unknown tag_id", map[string]any{"activity_id": oldAct, "tag_id": uuid.NewString()}},
+		{"blank tag_id", map[string]any{"activity_id": oldAct, "tag_id": "   "}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			out := e.prepareRow(spec, tc.row, idMap.Clone(), dstUser, nil, &[]deferredFK{}, nil)
+			if !missingRequiredRef(spec.Name, out) {
+				t.Fatalf("%s: expected missingRequiredRef=true, row=%+v", tc.name, out)
+			}
+			res, err := e.insertRow(context.Background(), nil, spec, out, idMap, "", dstUser, nil, nil, nil)
+			if err != nil || res != skippedWithWarning {
+				t.Fatalf("%s: insertRow = (%v, %v), want (skippedWithWarning, nil)", tc.name, res, err)
+			}
+		})
+	}
+}

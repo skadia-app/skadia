@@ -591,6 +591,7 @@ func gdprExportTables() []gdprExportTableSpec {
 		{"data/route_photos.json", "route_photos", "user_id = $1"},
 		{"data/gear_documents.json", "gear_documents", "user_id = $1"},
 		{"data/activity_tags.json", "activity_tags", "activity_id IN (SELECT id FROM activities WHERE user_id = $1)"},
+		{"data/activity_tag_removals.json", "activity_tag_removals", "activity_id IN (SELECT id FROM activities WHERE user_id = $1)"},
 		{"data/activity_photos.json", "activity_photos", "user_id = $1 ORDER BY activity_id, created_at"},
 		{"data/user_privacy_zones.json", "user_privacy_zones", "user_id = $1"},
 		{"data/custom_maps.json", "custom_maps", "user_id = $1"},
