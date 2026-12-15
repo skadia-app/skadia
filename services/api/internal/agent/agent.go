@@ -10,12 +10,6 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/database"
 )
 
-const (
-	// defaultMaxHops is used when the profile sets no round limit.
-	defaultMaxHops          = 5
-	defaultResultCharFactor = 200
-)
-
 type Config struct {
 	DB             *database.DB
 	LLMResolver    *LLMResolver
@@ -80,6 +74,7 @@ func (a *Agent) DefaultProfile() string {
 	return a.defaultProfile
 }
 
+// Stream runs one chat turn. All mutable conversation state belongs to this call.
 func (a *Agent) Stream(ctx context.Context, req ChatRequest, sink SSESink) error {
 	if sink == nil {
 		return fmt.Errorf("sse sink is nil")
@@ -106,14 +101,16 @@ func (a *Agent) Stream(ctx context.Context, req ChatRequest, sink SSESink) error
 		"capability_resolved_from", profileResolution.CapabilityResolvedFrom,
 	)
 
-	prefs, err := a.loadPrefs(ctx, req.UserID)
+	prefs, err := a.preferences.LoadChatPreferences(ctx, req.UserID)
 	if err != nil {
 		slog.Warn("chat preferences load failed", "error", err)
 		prefs = &ChatPreferences{}
 	}
 
 	contextWindow := effectiveContextWindow(profile, cfg)
-	exposure, err := selectExposure(a.toolCatalog(ctx, prefs, req.IsAdmin, profile), a.skills, profile, contextWindow, BaseSystemPrompt(*profile), TurnContext{Today: a.now(), Locale: req.Locale}, a.firstStep)
+	catalog := a.toolCatalog(ctx, prefs, req.IsAdmin, profile)
+	exposure, err := selectExposure(catalog, a.skills, profile, contextWindow, BaseSystemPrompt(*profile),
+		TurnContext{Today: a.now(), Locale: req.Locale}, a.firstStep)
 	if err != nil {
 		sendChatError(sink, req.MessageID, err)
 		return err
@@ -125,116 +122,31 @@ func (a *Agent) Stream(ctx context.Context, req ChatRequest, sink SSESink) error
 	}
 
 	trust := NewWriteTrustTurn(a.trustStore, req.UserID, req.SessionID, cfg)
-	// Earlier turns of the history (and the tool results replayed from them)
-	// put their tool results in front of the model again.
+	// Earlier turns can put third-party text back in front of the model.
 	if a.historyHasForeignText(req.History) {
 		trust.MarkForeignContent(ctx)
 	}
 
-	// The system message is set from the exposure before every step.
-	messages := buildConversation("", req.History, req.Message, profile.HistoryMessages, replayOptions{Turns: profile.ReplayTurns, Allowed: exposure.replayAllowed})
+	replay := replayOptions{Turns: profile.ReplayTurns, Allowed: exposure.replayAllowed}
+	const defaultResultCharFactor = 200
 	resultLimit := profile.ToolResultLimit * defaultResultCharFactor
 	if resultLimit <= 0 {
 		resultLimit = 1000
 	}
 
-	streamHop := a.streamChat
-	if streamHop == nil {
-		stream, closeClient := newTurnStream(cfg)
-		defer closeClient()
-		streamHop = stream
-	}
-
-	t := chatTurn{
-		agent: a, req: req, sink: sink, cfg: cfg, stream: streamHop,
+	turn := chatTurn{
+		agent: a, req: req, sink: sink, cfg: cfg, stream: a.streamChat,
 		profile: profile, contextWindow: contextWindow, exposure: exposure,
 		trust: trust, tools: toolTurn{limit: resultLimit},
-		messages: messages, maxHops: maxHopsForProfile(profile),
-		forcePending: exposure.forceFirstTool,
+		messages: buildConversation("", req.History, req.Message, profile.HistoryMessages, replay),
+		maxHops:  maxHopsForProfile(profile), forcePending: exposure.forceFirstTool,
 	}
-	hasStreamedContent := false
-	var preface bool
-	routePending := exposure.routeFirst
-	stopReason := ""
-	for t.hops < t.maxHops {
-		// The last round offers no tools, so the model has to answer.
-		toolsAllowed := t.hops < t.maxHops-1
-		routing := routePending && toolsAllowed && !exposure.answerWithoutTools
-		routePending = false
-		params, err := t.stepRequest(toolsAllowed, routing)
-		if err != nil {
-			return err
-		}
-		res, err := t.streamResponse(ctx, params)
-		if err != nil {
-			return err
-		}
-		if len(res.toolCalls) == 0 {
-			hasStreamedContent = hasStreamedContent || res.streamed
-			stopReason = StopReasonCompleted
-			// The tool-free last round is only reached when the step before
-			// still called tools, so the answer may be cut short even if the
-			// model would have stopped there; the note errs on that side.
-			if !toolsAllowed {
-				stopReason = StopReasonHopLimit
-			}
-			break
-		}
-
-		preface = preface || res.streamed
-		askedUser, err := t.runTools(ctx, res, routing)
-		if err != nil || askedUser {
-			return err
-		}
+	if turn.stream == nil {
+		stream, closeClient := newTurnStream(cfg)
+		defer closeClient()
+		turn.stream = stream
 	}
-	if stopReason == "" {
-		// The loop ran out of rounds: the model returned tool calls even in
-		// the last round.
-		stopReason = StopReasonHopLimit
-	}
-
-	if !hasStreamedContent && t.hops > 0 && t.reads.status != "failed" {
-		if err := t.summarize(ctx); err != nil {
-			return err
-		}
-	}
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	done := SSEEvent{
-		Type: EventDone, ID: req.MessageID, Sources: []string{"llm"},
-		ReadStatus: t.reads.status, AuxiliaryRead: t.reads.auxiliary,
-		Hops: t.hops, StopReason: stopReason, ContextWindow: contextWindow,
-	}
-	if t.reads.status == "failed" {
-		done.Code, done.CodeText = CodeReadFailed, "I could not check the data just now."
-		if t.reads.declined {
-			done.Code, done.CodeText = CodeReadDeclined, "I left the requested data unchecked because you declined the query."
-		}
-		delta := done.CodeText
-		if preface {
-			delta = "\n\n" + delta
-		}
-		if err := sink.Send(SSEEvent{Type: EventChunk, ID: req.MessageID, Delta: delta}); err != nil {
-			return err
-		}
-	}
-	// A sink retaining the counts should not retain the entire conversation.
-	if t.usage.TotalTokens > 0 {
-		done.Usage = new(t.usage)
-	}
-	if t.lastHopUsage.TotalTokens > 0 {
-		done.ContextUsage = new(t.lastHopUsage)
-	}
-	return sink.Send(done)
-}
-
-// maxHopsForProfile returns the round limit of a turn.
-func maxHopsForProfile(profile *ModelProfile) int {
-	if profile == nil || profile.MaxHops <= 0 {
-		return defaultMaxHops
-	}
-	return profile.MaxHops
+	return turn.run(ctx)
 }
 
 func (a *Agent) resolveLLM(ctx context.Context, userID string) (LLMConfig, error) {
@@ -249,8 +161,4 @@ func (a *Agent) resolveLLM(ctx context.Context, userID string) (LLMConfig, error
 		return LLMConfig{}, fmt.Errorf("LLM configuration is incomplete: %w", ErrLLMRoleIncomplete)
 	}
 	return cfg, nil
-}
-
-func (a *Agent) loadPrefs(ctx context.Context, userID string) (*ChatPreferences, error) {
-	return a.preferences.LoadChatPreferences(ctx, userID)
 }
