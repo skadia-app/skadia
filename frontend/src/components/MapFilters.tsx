@@ -6,7 +6,7 @@ import { DayPicker } from 'react-day-picker'
 import 'react-day-picker/style.css'
 import type { DateRange } from 'react-day-picker'
 import { MonthYearCaption } from '@/components/DateRangePicker'
-import type { MapFilterState } from '@/pages/MapPage'
+import type { MapFilterState, ViewMode } from '@/lib/mapFilterState'
 import type { SportOption } from '@/lib/sportOptions'
 import { filterToExistingSports, getAllSportKeys, getOptionKey, DEFAULT_SPORT_COLORS } from '@/lib/sportOptions'
 import { useGlobalSportSettings } from '@/lib/globalSportSettings'
@@ -56,7 +56,7 @@ interface Props {
   filters: MapFilterState
   onChange: (filters: MapFilterState) => void
   forceDark?: boolean
-  viewMode?: 'off' | 'tracks' | 'heatmap' | 'terra_incognita'
+  viewMode?: ViewMode
   /** When true, renders as a flex column child (no absolute positioning). */
   docked?: boolean
   showSegmentsOverlay?: boolean

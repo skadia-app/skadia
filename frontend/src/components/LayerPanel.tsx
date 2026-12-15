@@ -1,7 +1,7 @@
 import { useState, useId, useCallback, useEffect, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useNavigate, Link } from 'react-router-dom'
-import type { MapOverlayState } from '@/pages/MapPage'
+import type { MapOverlayState } from '@/lib/mapFilterState'
 import type { CoverageOverlayState, CoverageCompositeState } from '@/hooks/useCoverageOverlays'
 import type { MapLayer, UserMapLayer } from '@/api/mapLayers'
 import type { LayerEntry } from '@/hooks/useLayerOrder'

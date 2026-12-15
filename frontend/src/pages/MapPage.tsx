@@ -3,7 +3,6 @@ import { useTranslation } from 'react-i18next'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { useNavigate, useLocation } from 'react-router-dom'
 import * as maplibregl from '@/lib/maplibre'
-import 'maplibre-gl/dist/maplibre-gl.css'
 import MapFilters from '@/components/MapFilters'
 import CustomMapsPanel from '@/components/CustomMapsPanel'
 import IndoorAssignPanel from '@/components/IndoorAssignPanel'
@@ -30,27 +29,19 @@ import { displayMapLayerName } from '@/lib/i18nDisplay'
 import { fmtDateCompact } from '@/lib/format'
 import { displayActivityTitle } from '@/lib/activityTitle'
 import { useRouteEditor } from '@/components/route-planner/useRouteEditor'
-import { getAllSportKeys, DEFAULT_SPORT_COLORS } from '@/lib/sportOptions'
-import { buildMapLineColor } from '@/lib/mapSportColors'
-import { expandSwitch, opacityPercentToFloat, type BaseStyle } from '@/lib/mapStyles'
-import { loadDefaultBaseStyle } from '@/lib/mapDefaults'
+import { expandSwitch, opacityPercentToFloat } from '@/lib/mapStyles'
 import { getTileBaseUrl } from '@/lib/mapRequestTransform'
 import { featureAvailable } from '@/lib/deploymentCapabilities'
 import { mapLayerStackDiff } from '@/lib/mapLayerStackDiff'
-import { useBaseMapStyleMerged } from '@/hooks/useBaseMapStyle'
 import { useCapabilities } from '@/hooks/useCapabilities'
 import { useUserMapLayers, useUserMapLayersMutations } from '@/hooks/useUserMapLayers'
 import { LayerPanel } from '@/components/LayerPanel'
 import { useLayerOrder } from '@/hooks/useLayerOrder'
 import type { MapLayer, UserMapLayer } from '@/api/mapLayers'
 import { useCurrentUserId } from '@/providers/UserProvider'
-import { HEATMAP_SOURCE_ID, addHeatmapLayers as addHeatmapGlowLayers, removeHeatmapLayers } from '@/lib/mapHeatmap'
-import { useTheme } from '@/lib/theme'
 import { useAuthImage } from '@/hooks/useAuthImage'
-import { useCoverageOverlays, findFirstVectorOverlayLayer } from '@/hooks/useCoverageOverlays'
+import { useCoverageOverlays } from '@/hooks/useCoverageOverlays'
 import { useModal } from '@/lib/modal'
-import { getHeatmapSettings } from '@/api/settings'
-import { applyMapModifierParams } from '@/lib/mapFilterUrl'
 import { listCustomMaps, listCustomMapMarkers, createCustomMapMarker, updateCustomMapMarker } from '@/api/customMaps'
 import { listMapPhotos, type MapPhotoEntry } from '@/api/activityPhotos'
 import { apiClient, apiDownload } from '@/api/client'
@@ -69,17 +60,9 @@ import {
   type TagActivity,
 } from '@/api/tags'
 import { fetchActivity, updateActivity } from '@/api/activities'
-import {
-  SegmentsOverlay,
-  segmentNamePopupHtml,
-  DEFAULT_SEGMENT_FILTERS,
-  type SegmentColorConfig,
-  type SegmentsOverlayFilters,
-} from '@/components/map/SegmentsOverlay'
-import { fetchTerraIncognita, type TerraIncognitaCoverage } from '@/api/terraIncognita'
+import { SegmentsOverlay, segmentNamePopupHtml } from '@/components/map/SegmentsOverlay'
 import { useToast } from '@/lib/toast'
 import { findNearbyLocationTag, pickMaxZoomForBounds } from '@/lib/geoUtils'
-import { removeTerraIncognitaLayers, addTerraIncognitaLayers } from '@/lib/mapTerraIncognita'
 import { enforceRouteLayersOnTop } from '@/lib/mapRouteLayers'
 import {
   SUMMITS_LAYER,
@@ -112,17 +95,24 @@ import type { CoordRange } from '@/api/routes'
 import { useGlobalSportSettings } from '@/lib/globalSportSettings'
 import { isSupportedLanguage, localeForLanguage, FALLBACK_LANGUAGE } from '@/i18n/languages'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
-import { fetchTrackPreviews, type TrackPreviewItem } from '@/api/heatmap'
-import {
-  extractUniqueHitActivityIds,
-  hasInspectableTrackFeature,
-  isClickWithinDragThreshold,
-} from '@/components/map/trackInspectorGeometry'
 import { TrackInspectorPopover } from '@/components/map/TrackInspectorPopover'
 import { createLocationTagPinElement } from '@/components/map/locationTagPin'
 import { DEFAULT_CUSTOM_MAP_COLOR, DEFAULT_TAG_COLOR, safeCssColor } from '@/lib/cssColor'
+import { useMapViewport, useMapStyle } from './map/useMapViewport'
+import { useMapFilters } from './map/useMapFilters'
+import { useMapLayout } from './map/useMapLayout'
+import { useActivityLayers } from './map/useActivityLayers'
+import { useTrackInspector } from './map/useTrackInspector'
+import { ViewModePicker } from './map/ViewModePicker'
+import type { MeData } from '@/api/auth'
+import type { MapOverlayState } from '@/lib/mapFilterState'
+import { reconcileMapLayerOrder } from './map/mapLayerOrder'
 
-// Re-export so existing consumers (if any) of the old MapPage exports still compile.
+import 'maplibre-gl/dist/maplibre-gl.css'
+
+export type { MapFilterState, MapOverlayState } from '@/lib/mapFilterState'
+export type { MapSportColorConfig as SportColorConfig } from '@/lib/mapSportColors'
+
 export type { SportOption } from '@/lib/sportOptions'
 export { getAllSportKeys } from '@/lib/sportOptions'
 
@@ -142,42 +132,6 @@ const SOURCE_SUMMIT_MARKERS = 'route-summit-markers-source'
 // On-screen size of the route-planner summit markers (images are 24 CSS px).
 const ROUTE_SUMMIT_ICON_PX = 18
 
-type ViewMode = 'off' | 'tracks' | 'heatmap' | 'terra_incognita'
-const VALID_VIEW_MODES: readonly ViewMode[] = ['off', 'tracks', 'heatmap', 'terra_incognita']
-
-const ALL_SPORT_KEYS = getAllSportKeys()
-
-export interface SportColorConfig {
-  mode: 'uniform' | 'per-type'
-  uniformColor: string
-  colors: Record<string, string>
-}
-
-export interface MapFilterState {
-  sportTypes: Set<string> | null
-  dateFrom: string
-  dateTo: string
-  opacity: number
-  colorConfig: SportColorConfig
-  showLocationTags: boolean
-  heatmapColor: string
-  tagFilters: import('@/components/TagFilterInput').TagFilter[]
-  gearFilters: import('@/components/GearFilterInput').GearFilter[]
-  countryCodes: string[]
-  isElectric: boolean | null // null=neutral, true=only electric drive, false=exclude electric drive
-  isCommute: boolean | null // null=neutral, true=only commute, false=exclude commute
-}
-
-export interface MapOverlayState {
-  showSummits: boolean
-  summitsOnlyVisited: boolean
-  showWaters: boolean
-  showForests: boolean
-  showVisitedPois: boolean
-  showAmenities: boolean
-  showSegmentsOverlay: boolean
-}
-
 const defaultOverlayState: MapOverlayState = {
   showSummits: false,
   summitsOnlyVisited: false,
@@ -188,158 +142,57 @@ const defaultOverlayState: MapOverlayState = {
   showSegmentsOverlay: false,
 }
 
-const defaultFilters: MapFilterState = {
-  sportTypes: null,
-  dateFrom: '',
-  dateTo: '',
-  opacity: 70,
-  colorConfig: {
-    mode: 'uniform',
-    uniformColor: '#F97316',
-    colors: { ...DEFAULT_SPORT_COLORS },
-  },
-  showLocationTags: true,
-  heatmapColor: '#F97316',
-  tagFilters: [],
-  gearFilters: [],
-  countryCodes: [],
-  isElectric: null,
-  isCommute: null,
-}
-
-function loadColorConfig(): SportColorConfig {
-  try {
-    const saved = localStorage.getItem('skadia-sport-colors')
-    if (saved) return { ...defaultFilters.colorConfig, ...JSON.parse(saved) }
-  } catch {
-    /* ignore */
-  }
-  return defaultFilters.colorConfig
-}
-
-function loadHeatmapColor(): string {
-  try {
-    const saved = localStorage.getItem('skadia-sport-colors')
-    if (saved) {
-      const parsed = JSON.parse(saved)
-      if (typeof parsed.heatmapColor === 'string') return parsed.heatmapColor
-    }
-  } catch {
-    /* ignore */
-  }
-  return defaultFilters.heatmapColor
-}
-
-// ── Viewport persistence ─────────────────────────────────────────────────
-const VIEWPORT_KEY = 'skadia-map-viewport'
-
-interface StoredViewport {
-  center: [number, number]
-  zoom: number
-  viewMode: ViewMode
-  baseStyle: BaseStyle
-}
-
-function loadViewport(): StoredViewport | null {
-  try {
-    const s = localStorage.getItem(VIEWPORT_KEY)
-    return s ? JSON.parse(s) : null
-  } catch {
-    return null
-  }
-}
-
-function saveViewport(v: StoredViewport) {
-  try {
-    localStorage.setItem(VIEWPORT_KEY, JSON.stringify(v))
-  } catch {
-    /* ignore */
-  }
-}
-
-function buildTileUrl(
-  source: 'heatmap_lines' | 'heatmap_points',
-  filters: MapFilterState,
-  teleportThresholdM: number, // 0 = no filter
-  samplingIntervalM?: number, // undefined = no filter (default value from DB)
-  userId?: string, // privacy: filter by current user
-): string {
-  // Heatmap tiles are routed through the Go API for authentication + per-user isolation.
-  // MapLibre v5 loads tiles in a web worker. Workers cannot resolve relative URLs
-  // → always force an absolute URL.
-  const martinBase = getTileBaseUrl()
-  const base = `${martinBase}/${source}/{z}/{x}/{y}`
-  const params = new URLSearchParams()
-
-  if (userId) params.set('user_id', userId)
-
-  const allSelected = filters.sportTypes === null || filters.sportTypes.size === ALL_SPORT_KEYS.length
-  if (!allSelected && filters.sportTypes !== null && filters.sportTypes.size > 0) {
-    params.set('sport_type', Array.from(filters.sportTypes).join(','))
-  }
-  if (filters.dateFrom) params.set('date_from', filters.dateFrom)
-  if (filters.dateTo) params.set('date_to', filters.dateTo)
-  if (teleportThresholdM > 0) {
-    params.set('teleport_threshold_m', String(teleportThresholdM))
-  }
-  if (samplingIntervalM != null && samplingIntervalM > 0) {
-    params.set('sample_interval_m', String(samplingIntervalM))
-  }
-  const effectiveIncludeTags = new Set((filters.tagFilters ?? []).filter(f => f.state === 'include').map(f => f.id))
-  const effectiveExcludeTags = new Set((filters.tagFilters ?? []).filter(f => f.state === 'exclude').map(f => f.id))
-  applyMapModifierParams(params, filters)
-  const includeGear = (filters.gearFilters ?? []).filter(f => f.state === 'include').map(f => f.id)
-  const excludeGear = (filters.gearFilters ?? []).filter(f => f.state === 'exclude').map(f => f.id)
-  if (effectiveIncludeTags.size) params.set('include_tags', Array.from(effectiveIncludeTags).join(','))
-  if (effectiveExcludeTags.size) params.set('exclude_tags', Array.from(effectiveExcludeTags).join(','))
-  if (includeGear.length) params.set('include_gear', includeGear.join(','))
-  if (excludeGear.length) params.set('exclude_gear', excludeGear.join(','))
-  if (filters.countryCodes.length) params.set('country_codes', filters.countryCodes.join(','))
-
-  // Cache buster: forces fresh tiles after MVT function changes.
-  // Bump after every heatmap_lines_mvt / heatmap_points_mvt migration.
-  params.set('_v', '000387-1')
-
-  const qs = params.toString()
-  return qs ? `${base}?${qs}` : base
-}
-
 export default function MapPage() {
   const { t, i18n } = useTranslation()
-  const { formatDistanceCompact, options: unitOptions } = useUnitFormatters()
-  const mapRelativeRef = useRef<HTMLDivElement>(null)
-  const mapRef = useRef<maplibregl.Map | null>(null)
-  const routePlannerMapRef = useRef<RoutePlannerMapHandle>(null)
-  const navigate = useNavigate()
-  const location = useLocation()
-  const activeLocale = localeForLanguage(isSupportedLanguage(i18n.language) ? i18n.language : FALLBACK_LANGUAGE)
-  const { theme: uiTheme, setTheme: setUiTheme } = useTheme()
-  const themeBeforeDarkMap = useRef<'light' | 'dark'>('light')
-  const [savedViewport] = useState<StoredViewport | null>(loadViewport)
 
-  const [baseStyle, setBaseStyle] = useState<BaseStyle>(savedViewport?.baseStyle ?? loadDefaultBaseStyle())
-  // DB-driven layer catalog, merged with user-owned custom layers, gated on
-  // both map-layers and capabilities loading before resolving a style.
+  const mapRef = useRef<maplibregl.Map | null>(null)
+  // Cleanup of the shared summit marker images (missing-image resolver).
+  const summitImagesCleanupRef = useRef<(() => void) | null>(null)
+  const [styleVersion, setStyleVersion] = useState(0)
+  const [isMapTilesLoading, setIsMapTilesLoading] = useState(false)
+  const { catalog, baseStyle, setBaseStyle, viewMode, setViewMode, getViewportSnapshot, savedViewport } =
+    useMapViewport()
+  const { layer: selectedBaseLayer } = catalog
   const {
-    layer: selectedBaseLayer,
-    style: resolvedBaseStyle,
-    styleKey: resolvedStyleKey,
+    filters,
+    handleFilterChange,
+    segmentFilters,
+    setSegmentFilters,
+    segmentColors,
+    setSegmentColors,
+    filterPanelVisible,
+    toggleFilters,
+  } = useMapFilters()
+  const {
+    mapRelativeRef,
+    topButtonsRef,
+    baseStylesFullRowRef,
+    viewModeGroupRef,
+    searchRef,
+    topOverlap,
+    baseStylesCollapsed,
+  } = useMapLayout()
+
+  const { customColors: globalSportColors, getSportColor } = useGlobalSportSettings()
+  const [showCustomMaps, setShowCustomMaps] = useState(false)
+  const [showPhotos, setShowPhotos] = useState(false)
+  const [showSegments, setShowSegments] = useState(false)
+  const navigate = useNavigate()
+  const queryClient = useQueryClient()
+  const { formatDistanceCompact, options: unitOptions } = useUnitFormatters()
+  const activeLocale = localeForLanguage(isSupportedLanguage(i18n.language) ? i18n.language : FALLBACK_LANGUAGE)
+  const location = useLocation()
+  const {
     baseLayers,
-    systemOverlay: systemOverlayLayers,
     disabledLayers,
-    isFallbackActive: isOfflineFallbackActive,
+    systemOverlay: systemOverlayLayers,
+    style: resolvedBaseStyle,
     flavor: baseFlavor,
-  } = useBaseMapStyleMerged({ selectedKey: baseStyle })
+  } = catalog
   // Summit label colours follow the resolved base, not the UI theme.
   const summitLabelPaint = useMemo(
     () => summitLabelColors(selectedBaseLayer, baseFlavor),
     [selectedBaseLayer, baseFlavor],
-  )
-  // Route-planner summits are a subset of all summits: they never hide the
-  // offline map's own peaks (label rule 3), so only rule 1 / 2 apply.
-  const routeSummitTextField = useMemo(
-    () => summitTextField(summitLabelMode(selectedBaseLayer, false), unitOptions),
-    [selectedBaseLayer, unitOptions],
   )
   const { data: caps } = useCapabilities()
   // Overlay re-apply: track the previous stack to compute minimal diffs.
@@ -362,143 +215,25 @@ export default function MapPage() {
   // applyOrder into their dep array (which would cause re-fire loops).
   const applyOrderRef = useRef(applyOrder)
   applyOrderRef.current = applyOrder
-
-  // Ref for accessing the current baseStyle in unmount cleanup (closure would be stale)
-  const baseStyleRef = useRef<BaseStyle>(savedViewport?.baseStyle ?? loadDefaultBaseStyle())
-  const [filters, setFilters] = useState<MapFilterState>({
-    ...defaultFilters,
-    colorConfig: loadColorConfig(),
-    heatmapColor: loadHeatmapColor(),
-  })
-  const { customColors: globalSportColors, getSportColor } = useGlobalSportSettings()
-  const [viewMode, setViewMode] = useState<ViewMode>(
-    VALID_VIEW_MODES.includes(savedViewport?.viewMode as ViewMode) ? (savedViewport!.viewMode as ViewMode) : 'tracks',
-  )
-  // Dark map → UI dark mode: switching to the 'dark' map switches the full UI
-  // to dark mode; switching away restores the previous state.
-  // An automatic offline fallback away from 'dark' must not flip the UI theme.
-  const darkMapAppliedRef = useRef(false)
-  useEffect(() => {
-    baseStyleRef.current = baseStyle
-    if (isOfflineFallbackActive || !selectedBaseLayer) return
-    // SCOPE-GAP: hardcoded check on layer key 'dark' to trigger UI dark theme.
-    // Spec §Future Considerations #9 (2026-04-26-map-layer-admin-design.md):
-    // proper fix is a `triggers_dark_ui` column on map_layers — deferred to a
-    // dedicated UX feature plan. If admin disables the 'dark' system layer,
-    // this check silently no-ops; that is accepted Phase-1 behaviour.
-    // User gate: map-layer-admin plan Task 28, 2026-04-26.
-    if (selectedBaseLayer.key === 'dark') {
-      if (!darkMapAppliedRef.current) {
-        themeBeforeDarkMap.current = uiTheme
-        darkMapAppliedRef.current = true
-        setUiTheme('dark')
-      }
-    } else if (darkMapAppliedRef.current) {
-      darkMapAppliedRef.current = false
-      setUiTheme(themeBeforeDarkMap.current)
-    }
-    // Intentionally omit uiTheme as a dependency — only base layer changes should trigger this.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [baseStyle, isOfflineFallbackActive, selectedBaseLayer?.key])
-
-  // On page exit: reset dark theme if the dark map was active.
-  // The normal else branch in the effect above does not run on unmount, so use a dedicated cleanup.
-  useEffect(() => {
-    return () => {
-      if (darkMapAppliedRef.current) {
-        setUiTheme(themeBeforeDarkMap.current)
-      }
-    }
-  }, []) // eslint-disable-line react-hooks/exhaustive-deps
-
   // Track which user_id was last used for each source so changes
   // (for example after loading the /me response) trigger a reload. The summit
   // source also tracks the tile version, see the summit layer effect.
   const lastSummitsSourceKey = useRef<string>('')
-  // Cleanup of the shared summit marker images (missing-image resolver).
-  const summitImagesCleanupRef = useRef<(() => void) | null>(null)
   const lastForestsUserId = useRef<string>('')
   const lastPoisUserId = useRef<string>('')
-
-  // Custom Maps
-  const [showCustomMaps, setShowCustomMaps] = useState(false)
-  const [addMarkerModeMapID, setAddMarkerModeMapID] = useState<string | null>(null)
-
-  // Photos
-  const [showPhotos, setShowPhotos] = useState(false)
-  const [selectedPhoto, setSelectedPhoto] = useState<MapPhotoEntry | null>(null)
-  const photoMarkersRef = useRef<maplibregl.Marker[]>([])
-
-  // Segments
-  const [showSegments, setShowSegments] = useState(false)
-  const [segmentBbox, setSegmentBbox] = useState<string>('')
-  const segmentPopupRef = useRef<maplibregl.Popup | null>(null)
-  const [segmentColors, setSegmentColors] = useState<Partial<SegmentColorConfig>>(() => {
-    try {
-      const saved = localStorage.getItem('skadia-segment-colors')
-      return saved ? JSON.parse(saved) : {}
-    } catch {
-      return {}
-    }
-  })
-  const [segmentFilters, setSegmentFilters] = useState<SegmentsOverlayFilters>(DEFAULT_SEGMENT_FILTERS)
-  const handleSegmentFiltersChange = useCallback((f: SegmentsOverlayFilters) => setSegmentFilters(f), [])
-  const handleSegmentColorsChange = useCallback((c: Partial<SegmentColorConfig>) => setSegmentColors(c), [])
-
-  // Terra Incognita
-  const terraIncognitaRef = useRef<TerraIncognitaCoverage | null>(null)
-  const { data: terraIncognitaData, isFetching: terraIncognitaFetching } = useQuery({
-    queryKey: ['terra-incognita'],
-    queryFn: () => fetchTerraIncognita(),
-    staleTime: Infinity, // server-side cache — no automatic refetch
-  })
-
-  const [isMapTilesLoading, setIsMapTilesLoading] = useState(false)
-
-  // Location Tags
-  const locationTagMarkersRef = useRef<maplibregl.Marker[]>([])
-  const snapMarkerRef = useRef<{ marker: maplibregl.Marker; el: HTMLElement } | null>(null)
-  const snapClearTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const [selectedLocationTagId, setSelectedLocationTagId] = useState<string | null>(null)
-  const [tagActivitiesLoading, setTagActivitiesLoading] = useState(false)
-  const [tagActivities, setTagActivities] = useState<TagActivity[]>([])
-  const [tagActivitiesVersion, setTagActivitiesVersion] = useState(0)
-  const [newLocationPick, setNewLocationPick] = useState<{
-    name: string
-    color: string
-    activityIDs: string[]
-    dropLngLat?: { lng: number; lat: number }
-  } | null>(null)
-  const [showIndoorAssign, setShowIndoorAssign] = useState(false)
-  const locationTagsRef = useRef<Tag[]>([])
-
-  // ── Track Inspector (Tracks mode) ─────────────────────────────────────────
-  interface TrackInspectorState {
-    inspectionKey: number
-    anchorPoint: { x: number; y: number }
-    activityIds: string[]
-    truncated: boolean
-    items: TrackPreviewItem[]
-    total: number
-    nextOffset: number
-    hasMore: boolean
-    loading: boolean
-    loadingMore: boolean
-    error: string | null
-    initialHitCount: number
-  }
-  const [trackInspector, setTrackInspector] = useState<TrackInspectorState | null>(null)
-  const trackInspectorRef = useRef<TrackInspectorState | null>(null)
-  trackInspectorRef.current = trackInspector
-  const [highlightedActivityId, setHighlightedActivityId] = useState<string | null>(null)
-  const highlightedActivityIdRef = useRef<string | null>(null)
-  highlightedActivityIdRef.current = highlightedActivityId
-  const trackInspectorReqIdRef = useRef(0)
-  const didMoveSinceDownRef = useRef(false)
-  const pointerDownPointRef = useRef<{ x: number; y: number } | null>(null)
-  const trackCursorActiveRef = useRef(false)
-
-  // ── Route Planner ─────────────────────────────────────────────────────────
+  const [layerMenuOpen, setLayerMenuOpen] = useState(false)
+  const [layerPanelOpen, setLayerPanelOpen] = useState(false)
+  // Reset panel open state when layout switches between wide and collapsed variants
+  useEffect(() => {
+    setLayerPanelOpen(false)
+  }, [baseStylesCollapsed])
+  const routePlannerMapRef = useRef<RoutePlannerMapHandle>(null)
+  // Route-planner summits are a subset of all summits: they never hide the
+  // offline map's own peaks (label rule 3), so only rule 1 / 2 apply.
+  const routeSummitTextField = useMemo(
+    () => summitTextField(summitLabelMode(selectedBaseLayer, false), unitOptions),
+    [selectedBaseLayer, unitOptions],
+  )
   // Activated via toolbar button or URL param ?planner=1 (e.g. from RoutesPage)
   const searchParams = new URLSearchParams(location.search)
   const editRouteIDFromURL = searchParams.get('edit_route_id')?.trim() ?? ''
@@ -514,15 +249,6 @@ export default function MapPage() {
   const [hoveredSuggestion, setHoveredSuggestion] = useState<number | null>(null)
   const [bottomBarCollapsed, setBottomBarCollapsed] = useState(false)
   const highlight = useStickyHighlight()
-  const [filterPanelVisible, setFilterPanelVisible] = useState(() => {
-    try {
-      const saved = localStorage.getItem('skadia-filter-panel-visible')
-      return saved !== null ? saved === 'true' : true
-    } catch {
-      return true
-    }
-  })
-
   const [plannerPanelOpen, setPlannerPanelOpen] = useState(() => {
     try {
       const saved = localStorage.getItem('skadia-planner-panel-visible')
@@ -535,16 +261,6 @@ export default function MapPage() {
   const planner = useRoutePlanner()
   const { addToast } = useToast()
   const preT0HoverToastRouteRef = useRef<string | null>(null)
-  const [layerMenuOpen, setLayerMenuOpen] = useState(false)
-  const [layerPanelOpen, setLayerPanelOpen] = useState(false)
-
-  const topButtonsRef = useRef<HTMLDivElement>(null)
-  const baseStylesFullRowRef = useRef<HTMLDivElement>(null)
-  const viewModeGroupRef = useRef<HTMLDivElement>(null)
-  const searchRef = useRef<HTMLDivElement>(null)
-  const [topOverlap, setTopOverlap] = useState(false)
-  const [baseStylesCollapsed, setBaseStylesCollapsedState] = useState(false)
-
   // Clear URL params after reading them (avoid re-activating on back-navigation)
   useEffect(() => {
     if (searchParams.get('planner') === '1' || searchParams.get('edit_route_id')) {
@@ -557,12 +273,6 @@ export default function MapPage() {
   useEffect(() => {
     if (plannerActive) setPlannerPanelOpen(true)
   }, [plannerActive])
-
-  // Reset panel open state when layout switches between wide and collapsed variants
-  useEffect(() => {
-    setLayerPanelOpen(false)
-  }, [baseStylesCollapsed])
-
   // Load route planner state from navigation state (mount-only: reads initial location.state, then clears it)
   // Handles both editRouteId (from RoutesPage edit button) and plannerRouteDraft (from ActivityDetailPage).
   // Both paths are independent — if somehow both are present, both run before the single navigate clears state.
@@ -694,9 +404,6 @@ export default function MapPage() {
   const handleProfileBrushReset = useCallback(() => {
     routePlannerMapRef.current?.fitBoundsToFullRoute()
   }, [])
-
-  // Style version counter for re-adding layers after style changes
-  const [styleVersion, setStyleVersion] = useState(0)
 
   // Fit map bounds when a saved route is loaded into the planner.
   // The ref tracks which editingRouteId has already been fitted so that
@@ -1114,112 +821,6 @@ export default function MapPage() {
     setupLayers()
   }, [styleVersion])
 
-  // ── System-overlay + user-custom stack re-apply ───────────────────────────
-  //
-  // Runs whenever the capability-passing system overlay list or user layers change.
-  // Uses mapLayerStackDiff to compute minimal add/remove/replace operations so
-  // MapLibre only re-fetches tiles for layers that actually changed.
-  //
-  // applyStackOp is defined inline here to keep this self-contained in MapPage
-  // until Task 37 factors it out. Placement: before 'gps-track-line-casing' so
-  // system overlays render below GPS tracks.
-  useEffect(() => {
-    const map = mapRef.current
-    if (!map || styleVersion === 0) return
-
-    const BEFORE_ID = map.getLayer('gps-track-line-casing') ? 'gps-track-line-casing' : undefined
-
-    function applyStackOp(op: import('@/lib/mapLayerStackDiff').StackDiffOp) {
-      if (!map) return
-      const l = op.layer
-      if (op.op === 'paint-update') {
-        if (map.getLayer(l.key)) {
-          try {
-            map.setPaintProperty(l.key, 'raster-opacity', opacityPercentToFloat(l.default_opacity ?? 100))
-          } catch {
-            /* layer might be transient */
-          }
-        }
-        return
-      }
-      if (op.op === 'remove' || op.op === 'replace') {
-        if (map.getLayer(l.key)) map.removeLayer(l.key)
-        if (map.getSource(l.key)) map.removeSource(l.key)
-      }
-      if (op.op === 'add' || op.op === 'replace') {
-        if (!map.getSource(l.key)) {
-          map.addSource(l.key, {
-            type: 'raster',
-            tiles: expandSwitch(l.url_template!),
-            tileSize: 256,
-            attribution: l.attribution ?? '',
-            ...(l.min_zoom != null && { minzoom: l.min_zoom }),
-            ...(l.max_zoom != null && { maxzoom: l.max_zoom }),
-          })
-        }
-        if (!map.getLayer(l.key)) {
-          map.addLayer(
-            {
-              id: l.key,
-              type: 'raster',
-              source: l.key,
-              paint: { 'raster-opacity': opacityPercentToFloat(l.default_opacity ?? 100) },
-            },
-            BEFORE_ID,
-          )
-        }
-      }
-    }
-
-    // System overlays: role='overlay', enabled=true, capability-passing.
-    const sysOverlays = systemOverlayLayers.filter(l => l.enabled && l.source_kind === 'raster_tiles')
-
-    // User-custom raster overlays only: role='overlay', source_kind='raster_tiles'.
-    // vector_style user overlays are out of scope — MapLibre style-composition would be
-    // needed and is not yet implemented. Base-role user layers are excluded here because
-    // they switch the whole map style (handled in the base-style selector, not the diff stack).
-    const userOverlays: MapLayer[] = (userLayersData ?? [])
-      .filter(ul => ul.enabled && ul.role === 'overlay' && ul.source_kind === 'raster_tiles')
-      .map(ul => ({
-        id: ul.id,
-        key: `user-overlay-${ul.id}`,
-        role: 'overlay' as const,
-        name: ul.name,
-        source_kind: 'raster_tiles' as const,
-        url_template: ul.url_template,
-        attribution: ul.attribution,
-        min_zoom: ul.min_zoom,
-        max_zoom: ul.max_zoom,
-        default_opacity: ul.default_opacity,
-        is_system: false,
-        enabled: ul.enabled,
-        sort_order: ul.sort_order,
-        proxy_through_backend: false,
-        created_at: ul.created_at,
-        updated_at: ul.updated_at,
-      }))
-
-    const next = [...sysOverlays, ...userOverlays]
-    const ops = mapLayerStackDiff(prevOverlayStackRef.current, next)
-    for (const op of ops) {
-      applyStackOp(op)
-    }
-    prevOverlayStackRef.current = next
-
-    // Re-apply layer ordering whenever overlays were added or replaced.
-    // Without this, addLayer's BEFORE_ID anchor (gps-track-line-casing or top-of-stack)
-    // wins over the user-controlled order in layerEntries, and overlay positions
-    // drift to the top whenever userLayersData refetches (toggles, opacity, etc.).
-    // paint-update keeps the layer in place, so no reorder needed.
-    if (ops.some(op => op.op === 'add' || op.op === 'replace')) {
-      requestAnimationFrame(() => {
-        const m = mapRef.current
-        if (!m) return
-        reconcileMapLayerOrder(m, applyOrderRef.current)
-      })
-    }
-  }, [mapRef, styleVersion, systemOverlayLayers, userLayersData]) // eslint-disable-line react-hooks/exhaustive-deps
-
   // ── parsedCoords: shared coordinate array for both overlay useMemos ───────
   //
   // V6 retrofit (regression case): coordinates now come from planner.routeStats.coordinates
@@ -1410,15 +1011,114 @@ export default function MapPage() {
     const src = map.getSource(SOURCE_RANGE_HIGHLIGHT) as maplibregl.GeoJSONSource | undefined
     src?.setData({ type: 'FeatureCollection', features: highlightFeatures })
   }, [highlightFeatures, layersReady, styleVersion])
+  const plannerAvailable = featureAvailable(planner.capabilities, 'routing')
+  const badRouterAvailable = featureAvailable(planner.capabilities, 'badrouter')
+  const routeSuggestionAvailable = featureAvailable(planner.capabilities, 'route_suggestion')
+  // ── System-overlay + user-custom stack re-apply ───────────────────────────
+  //
+  // Runs whenever the capability-passing system overlay list or user layers change.
+  // Uses mapLayerStackDiff to compute minimal add/remove/replace operations so
+  // MapLibre only re-fetches tiles for layers that actually changed.
+  //
+  // applyStackOp is defined inline here to keep this self-contained in MapPage
+  // until Task 37 factors it out. Placement: before 'gps-track-line-casing' so
+  // system overlays render below GPS tracks.
+  useEffect(() => {
+    const map = mapRef.current
+    if (!map || styleVersion === 0) return
 
-  // Drag-to-merge: dialog state
-  const [tagMergeDialog, setTagMergeDialog] = useState<{
-    draggedTag: Tag
-    nearbyTag: Tag
-    marker: maplibregl.Marker
-    originalLngLat: { lng: number; lat: number }
-  } | null>(null)
+    const BEFORE_ID = map.getLayer('gps-track-line-casing') ? 'gps-track-line-casing' : undefined
 
+    function applyStackOp(op: import('@/lib/mapLayerStackDiff').StackDiffOp) {
+      if (!map) return
+      const l = op.layer
+      if (op.op === 'paint-update') {
+        if (map.getLayer(l.key)) {
+          try {
+            map.setPaintProperty(l.key, 'raster-opacity', opacityPercentToFloat(l.default_opacity ?? 100))
+          } catch {
+            /* layer might be transient */
+          }
+        }
+        return
+      }
+      if (op.op === 'remove' || op.op === 'replace') {
+        if (map.getLayer(l.key)) map.removeLayer(l.key)
+        if (map.getSource(l.key)) map.removeSource(l.key)
+      }
+      if (op.op === 'add' || op.op === 'replace') {
+        if (!map.getSource(l.key)) {
+          map.addSource(l.key, {
+            type: 'raster',
+            tiles: expandSwitch(l.url_template!),
+            tileSize: 256,
+            attribution: l.attribution ?? '',
+            ...(l.min_zoom != null && { minzoom: l.min_zoom }),
+            ...(l.max_zoom != null && { maxzoom: l.max_zoom }),
+          })
+        }
+        if (!map.getLayer(l.key)) {
+          map.addLayer(
+            {
+              id: l.key,
+              type: 'raster',
+              source: l.key,
+              paint: { 'raster-opacity': opacityPercentToFloat(l.default_opacity ?? 100) },
+            },
+            BEFORE_ID,
+          )
+        }
+      }
+    }
+
+    // System overlays: role='overlay', enabled=true, capability-passing.
+    const sysOverlays = systemOverlayLayers.filter(l => l.enabled && l.source_kind === 'raster_tiles')
+
+    // User-custom raster overlays only: role='overlay', source_kind='raster_tiles'.
+    // vector_style user overlays are out of scope — MapLibre style-composition would be
+    // needed and is not yet implemented. Base-role user layers are excluded here because
+    // they switch the whole map style (handled in the base-style selector, not the diff stack).
+    const userOverlays: MapLayer[] = (userLayersData ?? [])
+      .filter(ul => ul.enabled && ul.role === 'overlay' && ul.source_kind === 'raster_tiles')
+      .map(ul => ({
+        id: ul.id,
+        key: `user-overlay-${ul.id}`,
+        role: 'overlay' as const,
+        name: ul.name,
+        source_kind: 'raster_tiles' as const,
+        url_template: ul.url_template,
+        attribution: ul.attribution,
+        min_zoom: ul.min_zoom,
+        max_zoom: ul.max_zoom,
+        default_opacity: ul.default_opacity,
+        is_system: false,
+        enabled: ul.enabled,
+        sort_order: ul.sort_order,
+        proxy_through_backend: false,
+        created_at: ul.created_at,
+        updated_at: ul.updated_at,
+      }))
+
+    const next = [...sysOverlays, ...userOverlays]
+    const ops = mapLayerStackDiff(prevOverlayStackRef.current, next)
+    for (const op of ops) {
+      applyStackOp(op)
+    }
+    prevOverlayStackRef.current = next
+
+    // Re-apply layer ordering whenever overlays were added or replaced.
+    // Without this, addLayer's BEFORE_ID anchor (gps-track-line-casing or top-of-stack)
+    // wins over the user-controlled order in layerEntries, and overlay positions
+    // drift to the top whenever userLayersData refetches (toggles, opacity, etc.).
+    // paint-update keeps the layer in place, so no reorder needed.
+    if (ops.some(op => op.op === 'add' || op.op === 'replace')) {
+      requestAnimationFrame(() => {
+        const m = mapRef.current
+        if (!m) return
+        reconcileMapLayerOrder(m, applyOrderRef.current)
+      })
+    }
+  }, [mapRef, styleVersion, systemOverlayLayers, userLayersData]) // eslint-disable-line react-hooks/exhaustive-deps
   const coverageTilesAvailable = featureAvailable(caps, 'coverage_tiles')
   const {
     coverageState,
@@ -1438,72 +1138,6 @@ export default function MapPage() {
     registerIds('coverage-noise', ['coverage-noise-layer'])
     registerIds('coverage-traffic', ['coverage-urbanization-layer', 'coverage-traffic-layer'])
   }, [styleVersion, coverageTilesAvailable, registerIds])
-
-  const queryClient = useQueryClient()
-  const locationSyncTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map())
-
-  // Cleanup locationSyncTimers on unmount
-  useEffect(
-    () => () => {
-      locationSyncTimersRef.current.forEach(t => clearTimeout(t))
-    },
-    [],
-  )
-
-  // Load heatmap settings (teleport filter)
-  const { data: heatmapSettings } = useQuery({
-    queryKey: ['heatmap-settings'],
-    queryFn: getHeatmapSettings,
-  })
-
-  // Load custom map data
-  const { data: customMaps = [] } = useQuery({
-    queryKey: ['custom-maps'],
-    queryFn: listCustomMaps,
-  })
-
-  // Load all markers for visible maps
-  const { data: allMarkers = [] } = useQuery({
-    queryKey: [
-      'all-custom-map-markers',
-      customMaps
-        .filter(m => m.is_visible)
-        .map(m => m.id)
-        .join(','),
-    ],
-    queryFn: async () => {
-      const results = await Promise.all(
-        customMaps
-          .filter(m => m.is_visible)
-          .map(m =>
-            listCustomMapMarkers(m.id).then(markers =>
-              markers.map(mk => ({
-                ...mk,
-                mapColor: m.color,
-              })),
-            ),
-          ),
-      )
-      return results.flat()
-    },
-    enabled: customMaps.length > 0,
-  })
-
-  // Map Photos
-  const { data: mapPhotos = [] } = useQuery({
-    queryKey: ['map-photos'],
-    queryFn: listMapPhotos,
-    enabled: showPhotos,
-  })
-
-  // Segments
-  const { data: segmentRaw } = useQuery({
-    queryKey: ['map-segments', segmentBbox],
-    queryFn: () => fetchSegments({ ...(segmentBbox ? { bbox: segmentBbox } : {}), include_geojson: true, limit: -1 }),
-    enabled: showSegments,
-  })
-  const segmentData = segmentRaw?.segments ?? []
-
   const [overlayState, setOverlayState] = useState<MapOverlayState>(() => {
     try {
       const saved = localStorage.getItem('skadia-map-overlays')
@@ -1584,39 +1218,98 @@ export default function MapPage() {
       navigate(location.pathname, { replace: true, state: null })
     }
   }, []) // eslint-disable-line react-hooks/exhaustive-deps
+  // System overlay layers from the catalog (raster or vector_style, enabled).
+  const sysOverlaysForPicker = systemOverlayLayers.filter(l => l.enabled && l.is_system)
+  // User raster overlays only — vector_style overlays are out of scope for overlay use.
+  const userOverlaysForPicker = useMemo(
+    () => (userLayersData ?? []).filter(ul => ul.role === 'overlay' && ul.source_kind === 'raster_tiles'),
+    [userLayersData],
+  )
 
-  const { data: meData } = useQuery({
-    queryKey: ['me'],
-    queryFn: () => apiClient<{ user_id: string }>('/me'),
-    staleTime: Infinity,
+  // Sync user overlay entries into layerOrder
+  const layerEntriesRef = useRef(layerEntries)
+  layerEntriesRef.current = layerEntries
+
+  useEffect(() => {
+    const activeKeys = new Set(userOverlaysForPicker.map(ul => `user-${ul.id}`))
+    // Add new (idempotent — addUserEntry is no-op if key exists)
+    userOverlaysForPicker.forEach(ul => {
+      addUserEntry(`user-${ul.id}`, 'below', [`user-overlay-${ul.id}`])
+    })
+    // Remove stale entries
+    layerEntriesRef.current
+      .filter(e => e.key.startsWith('user-') && !activeKeys.has(e.key))
+      .forEach(e => removeUserEntry(e.key))
+  }, [userOverlaysForPicker, addUserEntry, removeUserEntry])
+
+  const { data: me } = useQuery({ queryKey: ['me'], queryFn: () => apiClient<MeData>('/me'), staleTime: Infinity })
+  const currentUserId = me?.user_id ?? ''
+  const onStyleReady = useCallback(() => setStyleVersion(v => v + 1), [])
+  const { initialMapStyle, handleMapStyleLoad } = useMapStyle(mapRef, catalog, onStyleReady)
+
+  const [highlightedActivityId, setHighlightedActivityId] = useState<string | null>(null)
+  const { teleportThresholdM, terraIncognitaData, terraIncognitaFetching } = useActivityLayers({
+    mapRef,
+    styleVersion,
+    applyOrderRef,
+    currentUserId,
+    filters,
+    viewMode,
+    highlightedActivityId,
+    globalSportColors,
   })
-  const currentUserId = meData?.user_id ?? ''
-
-  // The summit tiles carry the user's visited state and are cached by URL, so the
-  // URL includes a version that changes when the user's summit visits change.
-  // The layer waits until the lookup has settled; a failed lookup only means
-  // the URL has no version.
-  const { visibility: systemLayerVisibility } = useSystemLayerVisibility()
-  // The admin can disable the summits layer (layer visibility config) while
-  // the user's saved overlay state still has it switched on.
-  const summitsAdminEnabled = systemLayerVisibility('summits').enabled
-  const { data: summitTileVersion, isPending: summitTileVersionPending } = useQuery({
-    queryKey: ['summit-tile-version', currentUserId],
-    queryFn: fetchSummitTileVersion,
-    enabled:
-      summitOverlayEnabled({ showSummits: overlayState.showSummits, adminEnabled: summitsAdminEnabled }) &&
-      currentUserId !== '',
-    staleTime: 0,
-    refetchOnMount: 'always',
-    retry: false,
+  const [addMarkerModeMapID, setAddMarkerModeMapID] = useState<string | null>(null)
+  const [selectedPhoto, setSelectedPhoto] = useState<MapPhotoEntry | null>(null)
+  const photoMarkersRef = useRef<maplibregl.Marker[]>([])
+  const [segmentBbox, setSegmentBbox] = useState<string>('')
+  const segmentPopupRef = useRef<maplibregl.Popup | null>(null)
+  // Load custom map data
+  const { data: customMaps = [] } = useQuery({
+    queryKey: ['custom-maps'],
+    queryFn: listCustomMaps,
   })
 
-  const { data: visitedPoisGeoJSON } = useQuery({
-    queryKey: ['visited-pois'],
-    queryFn: () => apiClient<GeoJSON.FeatureCollection>('/geo/visited-pois'),
-    enabled: overlayState.showVisitedPois,
+  // Load all markers for visible maps
+  const { data: allMarkers = [] } = useQuery({
+    queryKey: [
+      'all-custom-map-markers',
+      customMaps
+        .filter(m => m.is_visible)
+        .map(m => m.id)
+        .join(','),
+    ],
+    queryFn: async () => {
+      const results = await Promise.all(
+        customMaps
+          .filter(m => m.is_visible)
+          .map(m =>
+            listCustomMapMarkers(m.id).then(markers =>
+              markers.map(mk => ({
+                ...mk,
+                mapColor: m.color,
+              })),
+            ),
+          ),
+      )
+      return results.flat()
+    },
+    enabled: customMaps.length > 0,
   })
 
+  // Map Photos
+  const { data: mapPhotos = [] } = useQuery({
+    queryKey: ['map-photos'],
+    queryFn: listMapPhotos,
+    enabled: showPhotos,
+  })
+
+  // Segments
+  const { data: segmentRaw } = useQuery({
+    queryKey: ['map-segments', segmentBbox],
+    queryFn: () => fetchSegments({ ...(segmentBbox ? { bbox: segmentBbox } : {}), include_geojson: true, limit: -1 }),
+    enabled: showSegments,
+  })
+  const segmentData = segmentRaw?.segments ?? []
   // Create marker mutation
   const createMarkerMutation = useMutation({
     mutationFn: ({ mapID, lat, lng, name }: { mapID: string; lat: number; lng: number; name: string }) =>
@@ -1627,606 +1320,6 @@ export default function MapPage() {
       queryClient.invalidateQueries({ queryKey: ['custom-map-markers'] })
     },
   })
-
-  // Location Tags
-  const { data: allTags = [] } = useQuery({
-    queryKey: ['tags'],
-    queryFn: fetchTags,
-    enabled: true,
-  })
-  const locationTags = useMemo(() => allTags.filter(t => t.lat != null && t.lng != null), [allTags])
-  locationTagsRef.current = locationTags
-
-  // Derive selected tag from fresh query data to avoid stale state
-  const selectedLocationTag = selectedLocationTagId
-    ? (locationTags.find(t => t.id === selectedLocationTagId) ?? null)
-    : null
-  const coverImageBlobUrl = useAuthImage(
-    selectedLocationTag?.cover_file_id ? `/api/v1/tags/${selectedLocationTag.id}/cover` : undefined,
-  )
-
-  const updateTagLocationMutation = useMutation({
-    mutationFn: ({ id, lat, lng }: { id: string; lat: number; lng: number }) => updateTag(id, { lat, lng }),
-    onSuccess: updatedTag => {
-      // Optimistic update already done on dragend; sync with server response
-      queryClient.setQueryData<Tag[]>(['tags'], prev =>
-        prev ? prev.map(t => (t.id === updatedTag.id ? updatedTag : t)) : prev,
-      )
-    },
-  })
-
-  const mergeTagMutation = useMutation({
-    mutationFn: ({ targetId, sourceId }: { targetId: string; sourceId: string }) => mergeTags(targetId, sourceId),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['tags'] })
-      setTagMergeDialog(null)
-    },
-  })
-
-  const teleportThresholdM = heatmapSettings?.teleport_filter_map ? (heatmapSettings.teleport_threshold_m ?? 2000) : 0
-
-  const samplingIntervalM = heatmapSettings?.sampling_interval_m ?? 20
-
-  // Refs so the style.load handler always sees current values without
-  // needing to be registered again every time.
-  const filtersRef = useRef(filters)
-  const globalSportColorsRef = useRef(globalSportColors)
-  const viewModeRef = useRef(viewMode)
-  const teleportRef = useRef(teleportThresholdM)
-  const samplingRef = useRef(samplingIntervalM)
-  const appliedStyleKeyRef = useRef<string | null>(resolvedStyleKey)
-  const lastPersistedBaseStyleRef = useRef<BaseStyle>(baseStyle)
-  // Save camera state before setStyle() → persistent style.load handler restores it.
-  const pendingCameraRestoreRef = useRef<{ center: maplibregl.LngLat; zoom: number } | null>(null)
-  useEffect(() => {
-    filtersRef.current = filters
-  }, [filters])
-  useEffect(() => {
-    globalSportColorsRef.current = globalSportColors
-  }, [globalSportColors])
-  useEffect(() => {
-    viewModeRef.current = viewMode
-    const stored = loadViewport()
-    if (stored) {
-      saveViewport({ ...stored, viewMode })
-    }
-  }, [viewMode])
-  const currentUserIdRef = useRef(currentUserId)
-  useEffect(() => {
-    currentUserIdRef.current = currentUserId
-  }, [currentUserId])
-  useEffect(() => {
-    teleportRef.current = teleportThresholdM
-  }, [teleportThresholdM])
-  useEffect(() => {
-    samplingRef.current = samplingIntervalM
-  }, [samplingIntervalM])
-
-  const initialMapStyle = useMemo(
-    () => resolvedBaseStyle ?? ({ version: 8, sources: {}, layers: [] } as import('maplibre-gl').StyleSpecification),
-    // Initial style is consumed only by RoutePlannerMap's mount effect.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [],
-  )
-
-  const handleMapStyleLoad = useCallback((map: maplibregl.Map) => {
-    // Restore camera position atomically after style changes (prevents the race condition
-    // where map.once('style.load') is registered too late for synchronous setStyle()).
-    if (pendingCameraRestoreRef.current) {
-      map.jumpTo(pendingCameraRestoreRef.current)
-      pendingCameraRestoreRef.current = null
-    }
-    map.resize()
-    // Cleanup only — layers are built exclusively by the useEffect (styleVersion dep).
-    // Prevents duplicate addSource→removeSource→addSource, which caused canceled
-    // tile requests and gaps during client-side navigation.
-    removeOverlayLayers(map)
-    removeTerraIncognitaLayers(map)
-    setStyleVersion(v => v + 1)
-  }, [])
-
-  const getViewportSnapshot = useCallback(
-    () => ({
-      center: savedViewport ? savedViewport.center : ([10.45, 51.16] as [number, number]),
-      zoom: savedViewport ? savedViewport.zoom : 6,
-      viewMode: viewModeRef.current,
-      baseStyle: baseStyleRef.current,
-    }),
-    [savedViewport],
-  )
-
-  useEffect(() => {
-    let rafId = 0
-    const measure = () => {
-      const buttons = topButtonsRef.current?.getBoundingClientRect()
-      const search = searchRef.current?.getBoundingClientRect()
-      const base = baseStylesFullRowRef.current?.getBoundingClientRect()
-      const view = viewModeGroupRef.current?.getBoundingClientRect()
-      const gap = 8
-      if (buttons && search && buttons.width > 0 && search.width > 0) {
-        setTopOverlap(search.right + gap > buttons.left)
-      }
-      if (base && view && base.width > 0 && view.width > 0) {
-        setBaseStylesCollapsedState(base.right + gap > view.left)
-      }
-    }
-    const schedule = () => {
-      cancelAnimationFrame(rafId)
-      rafId = requestAnimationFrame(measure)
-    }
-    schedule()
-    const ro = new ResizeObserver(schedule)
-    if (mapRelativeRef.current) ro.observe(mapRelativeRef.current)
-    if (topButtonsRef.current) ro.observe(topButtonsRef.current)
-    if (baseStylesFullRowRef.current) ro.observe(baseStylesFullRowRef.current)
-    if (viewModeGroupRef.current) ro.observe(viewModeGroupRef.current)
-    window.addEventListener('resize', schedule)
-    return () => {
-      cancelAnimationFrame(rafId)
-      ro.disconnect()
-      window.removeEventListener('resize', schedule)
-    }
-  }, [])
-
-  // ── Apply / switch map style whenever the resolved styleKey changes ──────
-  // Waits until both map layers and capabilities have loaded (resolvedStyleKey
-  // is null while loading) so cold loads never get stuck on an interim base.
-  useEffect(() => {
-    const map = mapRef.current
-    if (!map || !resolvedBaseStyle || !resolvedStyleKey) return
-    if (appliedStyleKeyRef.current === resolvedStyleKey) return
-    const hadAppliedStyle = appliedStyleKeyRef.current !== null
-    appliedStyleKeyRef.current = resolvedStyleKey
-
-    if (hadAppliedStyle) {
-      // Save camera before setStyle() — persistent style.load handler restores it.
-      pendingCameraRestoreRef.current = { center: map.getCenter(), zoom: map.getZoom() }
-    }
-    map.setStyle(resolvedBaseStyle)
-  }, [resolvedBaseStyle, resolvedStyleKey])
-
-  // Persist explicit user baseStyle selections only (never session fallbacks).
-  useEffect(() => {
-    if (lastPersistedBaseStyleRef.current === baseStyle) return
-    lastPersistedBaseStyleRef.current = baseStyle
-    const stored = loadViewport()
-    if (stored) {
-      saveViewport({ ...stored, baseStyle })
-    }
-  }, [baseStyle])
-
-  // ── Update overlay on filter/mode/settings changes ────────────────────────
-  // Intentionally do NOT include showLocationTags in deps — that flag affects only
-  // MapLibre markers, not tile layers → no unnecessary layer rebuild.
-  // styleVersion must be in deps: after setStyle(), all custom sources/layers are
-  // deleted; the style.load handler adds them back and increments styleVersion
-  // so this effect fires again and cleanly restores layer state.
-  useEffect(() => {
-    const map = mapRef.current
-    // styleVersion === 0 means: style.load has never fired → map not initialized yet.
-    // isStyleLoaded() is NOT checked: it returns false while tiles are still being
-    // decoded by web workers, even though addSource/addLayer work fine.
-    if (!map || styleVersion === 0) return
-    if (viewMode === 'terra_incognita') {
-      // When switching to Terra Incognita: remove overlay source completely (incl. tile cache),
-      // because the source is no longer needed for Terra Incognita.
-      removeOverlayLayers(map)
-      removeTerraIncognitaLayers(map)
-      // Immediate fog (when terraIncognitaData is missing: full-world coverage as fallback).
-      const rings = terraIncognitaRef.current?.rings ?? []
-      if (rings.length) addTerraIncognitaLayers(map, rings)
-    } else if (viewMode === 'off') {
-      removeOverlayLayers(map)
-      removeTerraIncognitaLayers(map)
-    } else {
-      removeOverlayLayers(map)
-      removeTerraIncognitaLayers(map)
-      // Per-user tiles: wait for the user id so the source URL never lacks it.
-      if (currentUserId && (filters.sportTypes === null || filters.sportTypes.size > 0)) {
-        addOverlayLayers(
-          map,
-          filters,
-          viewMode,
-          teleportThresholdM,
-          samplingIntervalM,
-          currentUserId,
-          globalSportColors,
-          highlightedActivityIdRef.current,
-        )
-      }
-    }
-    reconcileMapLayerOrder(map, applyOrderRef.current)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [
-    filters.sportTypes,
-    filters.dateFrom,
-    filters.dateTo,
-    filters.opacity,
-    filters.colorConfig,
-    filters.heatmapColor,
-    filters.tagFilters,
-    filters.gearFilters,
-    filters.countryCodes,
-    filters.isElectric,
-    filters.isCommute,
-    viewMode,
-    heatmapSettings,
-    teleportThresholdM,
-    samplingIntervalM,
-    styleVersion,
-    currentUserId,
-    globalSportColors,
-  ])
-
-  // ── Reactive highlight & dimming for Track Inspector ─────────────────────
-  useEffect(() => {
-    const map = mapRef.current
-    if (!map || styleVersion === 0 || viewMode !== 'tracks') return
-
-    const { lineOpacity, glowOpacity } = computeTracksOpacity(filters.opacity, Boolean(highlightedActivityId))
-    const filterExpr: maplibregl.FilterSpecification = ['==', ['get', 'activity_id'], highlightedActivityId ?? '']
-    const lineColor = buildMapLineColor(filters.colorConfig, globalSportColors)
-
-    if (map.getLayer('heatmap-lines')) {
-      map.setPaintProperty('heatmap-lines', 'line-opacity', lineOpacity)
-    }
-    if (map.getLayer('heatmap-tracks-glow')) {
-      map.setPaintProperty('heatmap-tracks-glow', 'line-opacity', glowOpacity)
-    }
-    if (map.getLayer('heatmap-track-highlight-halo')) {
-      map.setFilter('heatmap-track-highlight-halo', filterExpr)
-    }
-    if (map.getLayer('heatmap-track-highlight-line')) {
-      map.setFilter('heatmap-track-highlight-line', filterExpr)
-      map.setPaintProperty('heatmap-track-highlight-line', 'line-color', lineColor)
-    }
-  }, [
-    highlightedActivityId,
-    viewMode,
-    filters.opacity,
-    filters.colorConfig,
-    globalSportColors,
-    heatmapSettings,
-    styleVersion,
-  ])
-
-  const closeTrackInspector = useCallback(() => {
-    trackInspectorReqIdRef.current += 1
-    setTrackInspector(null)
-    setHighlightedActivityId(null)
-  }, [])
-
-  const loadTrackPreviewsPage = useCallback(
-    async (ids: string[], offset: number, reqId: number) => {
-      try {
-        const resp = await fetchTrackPreviews(ids, { limit: 50, offset })
-        if (trackInspectorReqIdRef.current !== reqId) return
-
-        if (offset === 0) {
-          if (resp.total === 0 || resp.items.length === 0) {
-            closeTrackInspector()
-            return
-          }
-          if (resp.total === 1 && resp.items.length === 1) {
-            setHighlightedActivityId(resp.items[0].id)
-          }
-          const nextOffset = resp.items.length
-          setTrackInspector(prev =>
-            prev
-              ? {
-                  ...prev,
-                  items: resp.items,
-                  total: resp.total,
-                  nextOffset,
-                  hasMore: nextOffset > 0 && nextOffset < resp.total,
-                  loading: false,
-                  loadingMore: false,
-                  error: null,
-                }
-              : null,
-          )
-        } else {
-          setTrackInspector(prev => {
-            if (!prev) return null
-            const seen = new Set(prev.items.map(it => it.id))
-            const merged = [...prev.items, ...resp.items.filter(it => !seen.has(it.id))]
-            const nextOffset = offset + resp.items.length
-            return {
-              ...prev,
-              items: merged,
-              total: resp.total,
-              nextOffset,
-              hasMore: resp.items.length > 0 && nextOffset < resp.total,
-              loading: false,
-              loadingMore: false,
-              error: null,
-            }
-          })
-        }
-      } catch (err) {
-        if (trackInspectorReqIdRef.current !== reqId) return
-        if (offset === 0) {
-          setHighlightedActivityId(null)
-        }
-        const message = err instanceof Error ? err.message : 'Failed to load activities'
-        setTrackInspector(prev =>
-          prev
-            ? {
-                ...prev,
-                loading: false,
-                loadingMore: false,
-                error: message,
-              }
-            : null,
-        )
-      }
-    },
-    [closeTrackInspector],
-  )
-
-  const handleTrackInspectorLoadMore = useCallback(() => {
-    const current = trackInspectorRef.current
-    if (!current || current.loadingMore || !current.hasMore) return
-    const reqId = ++trackInspectorReqIdRef.current
-    setTrackInspector(prev => (prev ? { ...prev, loadingMore: true, error: null } : null))
-    void loadTrackPreviewsPage(current.activityIds, current.nextOffset, reqId)
-  }, [loadTrackPreviewsPage])
-
-  const handleTrackInspectorRetry = useCallback(() => {
-    const current = trackInspectorRef.current
-    if (!current) return
-    const reqId = ++trackInspectorReqIdRef.current
-    setTrackInspector(prev => (prev ? { ...prev, loading: true, error: null } : null))
-    void loadTrackPreviewsPage(current.activityIds, 0, reqId)
-  }, [loadTrackPreviewsPage])
-
-  const handleZoomToTrack = useCallback((bbox: [number, number, number, number]) => {
-    const map = mapRef.current
-    if (!map) return
-    const rect = map.getContainer().getBoundingClientRect()
-    const maxPad = Math.max(0, Math.floor(Math.min(rect.width, rect.height) * 0.25))
-    const padding = Math.min(80, maxPad)
-    map.fitBounds(
-      [
-        [bbox[0], bbox[1]],
-        [bbox[2], bbox[3]],
-      ],
-      {
-        padding,
-        maxZoom: 16,
-        duration: 600,
-      },
-    )
-  }, [])
-
-  // ── Track Inspector click, drag-guard & rAF hover cursor (Tracks mode) ────
-  useEffect(() => {
-    const map = mapRef.current
-    if (
-      !map ||
-      styleVersion === 0 ||
-      viewMode !== 'tracks' ||
-      plannerActive ||
-      addMarkerModeMapID ||
-      showIndoorAssign ||
-      newLocationPick
-    ) {
-      return
-    }
-
-    let hoverRafId = 0
-
-    const getExistingPriorityLayers = (): string[] =>
-      TRACK_INSPECTOR_PRIORITY_LAYERS.filter(id => Boolean(map.getLayer(id)))
-
-    const clearOwnedCursor = () => {
-      if (trackCursorActiveRef.current) {
-        if (map.getCanvas().style.cursor === 'pointer') {
-          map.getCanvas().style.cursor = ''
-        }
-        trackCursorActiveRef.current = false
-      }
-    }
-
-    const onMouseDown = (e: maplibregl.MapMouseEvent) => {
-      if (e.originalEvent.button === 0) {
-        didMoveSinceDownRef.current = false
-        pointerDownPointRef.current = { x: e.point.x, y: e.point.y }
-      } else {
-        didMoveSinceDownRef.current = true
-        pointerDownPointRef.current = null
-      }
-    }
-
-    const onTouchStart = (e: maplibregl.MapTouchEvent) => {
-      if (e.points && e.points.length === 1) {
-        didMoveSinceDownRef.current = false
-        pointerDownPointRef.current = { x: e.point.x, y: e.point.y }
-      } else {
-        didMoveSinceDownRef.current = true
-        pointerDownPointRef.current = null
-      }
-    }
-
-    const onMoveOrZoom = () => {
-      didMoveSinceDownRef.current = true
-      if (hoverRafId) {
-        cancelAnimationFrame(hoverRafId)
-        hoverRafId = 0
-      }
-      clearOwnedCursor()
-    }
-
-    const onMouseOut = () => {
-      if (hoverRafId) {
-        cancelAnimationFrame(hoverRafId)
-        hoverRafId = 0
-      }
-      clearOwnedCursor()
-    }
-
-    const onMouseMove = (e: maplibregl.MapMouseEvent) => {
-      if (e.originalEvent.buttons !== 0 || map.isMoving() || map.isZooming()) {
-        clearOwnedCursor()
-        return
-      }
-      const pt = { x: e.point.x, y: e.point.y }
-      if (hoverRafId) cancelAnimationFrame(hoverRafId)
-      hoverRafId = requestAnimationFrame(() => {
-        hoverRafId = 0
-        const existingPriority = getExistingPriorityLayers()
-        if (
-          existingPriority.length > 0 &&
-          map.queryRenderedFeatures([pt.x, pt.y], { layers: existingPriority }).length > 0
-        ) {
-          // Yield cursor ownership to the priority layer without resetting its cursor style.
-          trackCursorActiveRef.current = false
-          return
-        }
-        if (!map.getLayer('heatmap-lines')) {
-          clearOwnedCursor()
-          return
-        }
-        const hitFeatures = map.queryRenderedFeatures(
-          [
-            [pt.x - 5, pt.y - 5],
-            [pt.x + 5, pt.y + 5],
-          ],
-          { layers: ['heatmap-lines'] },
-        )
-        if (hasInspectableTrackFeature(hitFeatures)) {
-          map.getCanvas().style.cursor = 'pointer'
-          trackCursorActiveRef.current = true
-        } else {
-          clearOwnedCursor()
-        }
-      })
-    }
-
-    const onClick = (e: maplibregl.MapMouseEvent) => {
-      const moved = didMoveSinceDownRef.current
-      const downPt = pointerDownPointRef.current
-      didMoveSinceDownRef.current = false
-      pointerDownPointRef.current = null
-
-      if (moved || !isClickWithinDragThreshold(downPt, { x: e.point.x, y: e.point.y }, 5)) {
-        return
-      }
-
-      const existingPriority = getExistingPriorityLayers()
-      if (existingPriority.length > 0 && map.queryRenderedFeatures(e.point, { layers: existingPriority }).length > 0) {
-        return
-      }
-
-      if (!map.getLayer('heatmap-lines')) return
-
-      const features = map.queryRenderedFeatures(
-        [
-          [e.point.x - 6, e.point.y - 6],
-          [e.point.x + 6, e.point.y + 6],
-        ],
-        { layers: ['heatmap-lines'] },
-      )
-      const { ids, truncated } = extractUniqueHitActivityIds(features, 500)
-      if (ids.length === 0) {
-        closeTrackInspector()
-        return
-      }
-
-      const reqId = ++trackInspectorReqIdRef.current
-      setHighlightedActivityId(ids.length === 1 ? ids[0] : null)
-      setTrackInspector({
-        inspectionKey: reqId,
-        anchorPoint: { x: e.point.x, y: e.point.y },
-        activityIds: ids,
-        truncated,
-        items: [],
-        total: 0,
-        nextOffset: 0,
-        hasMore: false,
-        loading: true,
-        loadingMore: false,
-        error: null,
-        initialHitCount: ids.length,
-      })
-      void loadTrackPreviewsPage(ids, 0, reqId)
-    }
-
-    map.on('mousedown', onMouseDown)
-    map.on('touchstart', onTouchStart)
-    map.on('dragstart', onMoveOrZoom)
-    map.on('movestart', onMoveOrZoom)
-    map.on('zoomstart', onMoveOrZoom)
-    map.on('mousemove', onMouseMove)
-    map.on('mouseout', onMouseOut)
-    map.on('click', onClick)
-
-    return () => {
-      if (hoverRafId) cancelAnimationFrame(hoverRafId)
-      map.off('mousedown', onMouseDown)
-      map.off('touchstart', onTouchStart)
-      map.off('dragstart', onMoveOrZoom)
-      map.off('movestart', onMoveOrZoom)
-      map.off('zoomstart', onMoveOrZoom)
-      map.off('mousemove', onMouseMove)
-      map.off('mouseout', onMouseOut)
-      map.off('click', onClick)
-      didMoveSinceDownRef.current = false
-      pointerDownPointRef.current = null
-      clearOwnedCursor()
-    }
-  }, [
-    styleVersion,
-    viewMode,
-    plannerActive,
-    addMarkerModeMapID,
-    showIndoorAssign,
-    newLocationPick,
-    closeTrackInspector,
-    loadTrackPreviewsPage,
-  ])
-
-  // ── Auto-close Track Inspector on mode/tool/data-filter changes ──────────
-  useEffect(() => {
-    if (viewMode !== 'tracks' || plannerActive || addMarkerModeMapID || showIndoorAssign || newLocationPick) {
-      closeTrackInspector()
-    }
-  }, [viewMode, plannerActive, addMarkerModeMapID, showIndoorAssign, newLocationPick, closeTrackInspector])
-
-  useEffect(() => {
-    closeTrackInspector()
-  }, [
-    filters.sportTypes,
-    filters.dateFrom,
-    filters.dateTo,
-    filters.tagFilters,
-    filters.gearFilters,
-    filters.countryCodes,
-    filters.isElectric,
-    filters.isCommute,
-    teleportThresholdM,
-    closeTrackInspector,
-  ])
-
-  // ── Terra Incognita Overlay Layer ────────────────────────────────────────
-  // styleVersion in deps: after style changes, the overlay must be rebuilt because
-  // setStyle() deletes all custom layers. This effect updates the ref and rebuilds
-  // the layer. Note: the style.load handler reads terraIncognitaRef synchronously,
-  // but may see a stale ref (not yet populated by this effect). styleVersion ensures
-  // the layer is present by the next styleVersion trigger at the latest.
-  useEffect(() => {
-    const map = mapRef.current
-    // styleVersion === 0: map not initialized yet — isStyleLoaded() would return false anyway.
-    // After the first style.load (styleVersion >= 1), addSource/addLayer are safe even if
-    // isStyleLoaded() still returns false because tile decoding is in progress.
-    if (!map || styleVersion === 0) return
-    terraIncognitaRef.current = terraIncognitaData ?? null
-    removeTerraIncognitaLayers(map)
-    if (viewMode === 'terra_incognita' && terraIncognitaData?.rings?.length) {
-      addTerraIncognitaLayers(map, terraIncognitaData.rings)
-    }
-  }, [viewMode, terraIncognitaData, styleVersion])
-
   // ── Custom Map Marker-Layer ──────────────────────────────────────────────
   useEffect(() => {
     const map = mapRef.current
@@ -2452,6 +1545,72 @@ export default function MapPage() {
     }
   }, [showPhotos, mapPhotos, styleVersion]) // eslint-disable-line react-hooks/exhaustive-deps
 
+  // Location Tags
+  const locationTagMarkersRef = useRef<maplibregl.Marker[]>([])
+  const snapMarkerRef = useRef<{ marker: maplibregl.Marker; el: HTMLElement } | null>(null)
+  const snapClearTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const [selectedLocationTagId, setSelectedLocationTagId] = useState<string | null>(null)
+  const [tagActivitiesLoading, setTagActivitiesLoading] = useState(false)
+  const [tagActivities, setTagActivities] = useState<TagActivity[]>([])
+  const [tagActivitiesVersion, setTagActivitiesVersion] = useState(0)
+  const [newLocationPick, setNewLocationPick] = useState<{
+    name: string
+    color: string
+    activityIDs: string[]
+    dropLngLat?: { lng: number; lat: number }
+  } | null>(null)
+  const [showIndoorAssign, setShowIndoorAssign] = useState(false)
+  const locationTagsRef = useRef<Tag[]>([])
+  // Drag-to-merge: dialog state
+  const [tagMergeDialog, setTagMergeDialog] = useState<{
+    draggedTag: Tag
+    nearbyTag: Tag
+    marker: maplibregl.Marker
+    originalLngLat: { lng: number; lat: number }
+  } | null>(null)
+  const locationSyncTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map())
+
+  // Cleanup locationSyncTimers on unmount
+  useEffect(
+    () => () => {
+      locationSyncTimersRef.current.forEach(t => clearTimeout(t))
+    },
+    [],
+  )
+  // Location Tags
+  const { data: allTags = [] } = useQuery({
+    queryKey: ['tags'],
+    queryFn: fetchTags,
+    enabled: true,
+  })
+  const locationTags = useMemo(() => allTags.filter(t => t.lat != null && t.lng != null), [allTags])
+  locationTagsRef.current = locationTags
+
+  // Derive selected tag from fresh query data to avoid stale state
+  const selectedLocationTag = selectedLocationTagId
+    ? (locationTags.find(t => t.id === selectedLocationTagId) ?? null)
+    : null
+  const coverImageBlobUrl = useAuthImage(
+    selectedLocationTag?.cover_file_id ? `/api/v1/tags/${selectedLocationTag.id}/cover` : undefined,
+  )
+
+  const updateTagLocationMutation = useMutation({
+    mutationFn: ({ id, lat, lng }: { id: string; lat: number; lng: number }) => updateTag(id, { lat, lng }),
+    onSuccess: updatedTag => {
+      // Optimistic update already done on dragend; sync with server response
+      queryClient.setQueryData<Tag[]>(['tags'], prev =>
+        prev ? prev.map(t => (t.id === updatedTag.id ? updatedTag : t)) : prev,
+      )
+    },
+  })
+
+  const mergeTagMutation = useMutation({
+    mutationFn: ({ targetId, sourceId }: { targetId: string; sourceId: string }) => mergeTags(targetId, sourceId),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['tags'] })
+      setTagMergeDialog(null)
+    },
+  })
   // ── Location Tag Markers ────────────────────────────────────────────────
   useEffect(() => {
     const map = mapRef.current
@@ -2869,6 +2028,54 @@ export default function MapPage() {
     }
   }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
+  // Load activities for the selected location tag popup
+  useEffect(() => {
+    if (!selectedLocationTagId) {
+      setTagActivities([])
+      setTagActivitiesLoading(false)
+      return
+    }
+    let cancelled = false
+    setTagActivitiesLoading(true)
+    fetchTagActivities(selectedLocationTagId)
+      .then(acts => {
+        if (!cancelled) setTagActivities(acts)
+      })
+      .catch(() => {
+        if (!cancelled) setTagActivities([])
+      })
+      .finally(() => {
+        if (!cancelled) setTagActivitiesLoading(false)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [selectedLocationTagId, tagActivitiesVersion])
+
+  // Location tag popup: gallery state + photo loading
+  const [tagPhotos, setTagPhotos] = useState<import('@/api/activityPhotos').ActivityPhoto[]>([])
+  const [tagGalleryOpen, setTagGalleryOpen] = useState(false)
+  const [tagGallerySelectMode, setTagGallerySelectMode] = useState(false)
+  const [tagLightboxPhoto, setTagLightboxPhoto] = useState<string | null>(null)
+
+  useEffect(() => {
+    if (!selectedLocationTagId || tagActivities.length === 0) {
+      setTagPhotos([])
+      return
+    }
+    Promise.all(
+      tagActivities.map(act => import('@/api/activityPhotos').then(m => m.listActivityPhotos(act.id)).catch(() => [])),
+    ).then(results => setTagPhotos(results.flat()))
+  }, [selectedLocationTagId, tagActivities])
+
+  const inspector = useTrackInspector({
+    mapRef,
+    styleVersion,
+    filters,
+    teleportThresholdM,
+    setHighlightedActivityId,
+    enabled: viewMode === 'tracks' && !plannerActive && !addMarkerModeMapID && !showIndoorAssign && !newLocationPick,
+  })
   // ── Segment Layer ──────────────────────────────────────────────────────
   useEffect(() => {
     const map = mapRef.current
@@ -3054,55 +2261,30 @@ export default function MapPage() {
       map.off('moveend', updateBbox)
     }
   }, [showSegments]) // eslint-disable-line react-hooks/exhaustive-deps
+  // The summit tiles carry the user's visited state and are cached by URL, so the
+  // URL includes a version that changes when the user's summit visits change.
+  // The layer waits until the lookup has settled; a failed lookup only means
+  // the URL has no version.
+  const { visibility: systemLayerVisibility } = useSystemLayerVisibility()
+  // The admin can disable the summits layer (layer visibility config) while
+  // the user's saved overlay state still has it switched on.
+  const summitsAdminEnabled = systemLayerVisibility('summits').enabled
+  const { data: summitTileVersion, isPending: summitTileVersionPending } = useQuery({
+    queryKey: ['summit-tile-version', currentUserId],
+    queryFn: fetchSummitTileVersion,
+    enabled:
+      summitOverlayEnabled({ showSummits: overlayState.showSummits, adminEnabled: summitsAdminEnabled }) &&
+      currentUserId !== '',
+    staleTime: 0,
+    refetchOnMount: 'always',
+    retry: false,
+  })
 
-  const handleFilterChange = useCallback((next: MapFilterState) => {
-    setFilters(next)
-    localStorage.setItem(
-      'skadia-sport-colors',
-      JSON.stringify({ ...next.colorConfig, heatmapColor: next.heatmapColor }),
-    )
-  }, [])
-
-  // Load activities for the selected location tag popup
-  useEffect(() => {
-    if (!selectedLocationTagId) {
-      setTagActivities([])
-      setTagActivitiesLoading(false)
-      return
-    }
-    let cancelled = false
-    setTagActivitiesLoading(true)
-    fetchTagActivities(selectedLocationTagId)
-      .then(acts => {
-        if (!cancelled) setTagActivities(acts)
-      })
-      .catch(() => {
-        if (!cancelled) setTagActivities([])
-      })
-      .finally(() => {
-        if (!cancelled) setTagActivitiesLoading(false)
-      })
-    return () => {
-      cancelled = true
-    }
-  }, [selectedLocationTagId, tagActivitiesVersion])
-
-  // Location tag popup: gallery state + photo loading
-  const [tagPhotos, setTagPhotos] = useState<import('@/api/activityPhotos').ActivityPhoto[]>([])
-  const [tagGalleryOpen, setTagGalleryOpen] = useState(false)
-  const [tagGallerySelectMode, setTagGallerySelectMode] = useState(false)
-  const [tagLightboxPhoto, setTagLightboxPhoto] = useState<string | null>(null)
-
-  useEffect(() => {
-    if (!selectedLocationTagId || tagActivities.length === 0) {
-      setTagPhotos([])
-      return
-    }
-    Promise.all(
-      tagActivities.map(act => import('@/api/activityPhotos').then(m => m.listActivityPhotos(act.id)).catch(() => [])),
-    ).then(results => setTagPhotos(results.flat()))
-  }, [selectedLocationTagId, tagActivities])
-
+  const { data: visitedPoisGeoJSON } = useQuery({
+    queryKey: ['visited-pois'],
+    queryFn: () => apiClient<GeoJSON.FeatureCollection>('/geo/visited-pois'),
+    enabled: overlayState.showVisitedPois,
+  })
   // ── Summit layer ─────────────────────────────────────────────────────────
   // Rule 3 of the summit labels: on the offline base, the overlay showing all
   // summits hides the offline map's own peaks and labels its markers instead.
@@ -3336,38 +2518,9 @@ export default function MapPage() {
     return () => cancelAnimationFrame(id)
   }, [styleVersion, layerEntries, applyOrder])
 
-  const plannerAvailable = featureAvailable(planner.capabilities, 'routing')
-  const badRouterAvailable = featureAvailable(planner.capabilities, 'badrouter')
-  const routeSuggestionAvailable = featureAvailable(planner.capabilities, 'route_suggestion')
-
-  // System overlay layers from the catalog (raster or vector_style, enabled).
-  const sysOverlaysForPicker = systemOverlayLayers.filter(l => l.enabled && l.is_system)
-  // User raster overlays only — vector_style overlays are out of scope for overlay use.
-  const userOverlaysForPicker = useMemo(
-    () => (userLayersData ?? []).filter(ul => ul.role === 'overlay' && ul.source_kind === 'raster_tiles'),
-    [userLayersData],
-  )
-
-  // Sync user overlay entries into layerOrder
-  const layerEntriesRef = useRef(layerEntries)
-  layerEntriesRef.current = layerEntries
-
-  useEffect(() => {
-    const activeKeys = new Set(userOverlaysForPicker.map(ul => `user-${ul.id}`))
-    // Add new (idempotent — addUserEntry is no-op if key exists)
-    userOverlaysForPicker.forEach(ul => {
-      addUserEntry(`user-${ul.id}`, 'below', [`user-overlay-${ul.id}`])
-    })
-    // Remove stale entries
-    layerEntriesRef.current
-      .filter(e => e.key.startsWith('user-') && !activeKeys.has(e.key))
-      .forEach(e => removeUserEntry(e.key))
-  }, [userOverlaysForPicker, addUserEntry, removeUserEntry])
-
   return (
     <div className="fixed inset-0 z-40 flex flex-col" style={{ top: '3.5rem' }}>
       <div className="flex flex-row flex-1 min-h-0 relative overflow-hidden">
-        {/* ── Planner panel (left, absolute overlay with tab) ────────────── */}
         {plannerAvailable && (
           <div
             className={`absolute left-0 top-0 bottom-0 z-10 w-72 flex flex-row-reverse transition-transform duration-200 ease-in-out ${plannerActive && plannerPanelOpen ? 'translate-x-0' : '-translate-x-[calc(100%-1.25rem)]'}`}
@@ -3441,30 +2594,7 @@ export default function MapPage() {
                     if (planner.profile.status === 'ready') void planner.profile.recalculate()
                   }}
                   onMakeSegmentOffroad={planner.makeSegmentOffroad}
-                  onToggleHeatmap={enabled => {
-                    const map = mapRef.current
-                    if (!map) return
-                    removeOverlayLayers(map)
-                    removeTerraIncognitaLayers(map)
-                    if (enabled) {
-                      if (filtersRef.current.sportTypes === null || filtersRef.current.sportTypes.size > 0) {
-                        addOverlayLayers(
-                          map,
-                          filtersRef.current,
-                          'heatmap',
-                          teleportRef.current,
-                          samplingRef.current,
-                          currentUserIdRef.current,
-                          globalSportColorsRef.current,
-                          highlightedActivityIdRef.current,
-                        )
-                      }
-                      reconcileMapLayerOrder(map, applyOrderRef.current)
-                      setViewMode('heatmap')
-                    } else {
-                      setViewMode('off')
-                    }
-                  }}
+                  onToggleHeatmap={enabled => setViewMode(enabled ? 'heatmap' : 'off')}
                   onClearRoute={planner.clear}
                   onSave={() => {
                     if (planner.editingRouteId) {
@@ -3492,8 +2622,6 @@ export default function MapPage() {
             )}
           </div>
         )}
-
-        {/* ── Middle column: map + bottom bar ────────────────────────────── */}
         <div
           className="flex flex-col flex-1 min-h-0 min-w-0"
           style={{
@@ -3501,7 +2629,6 @@ export default function MapPage() {
             paddingRight: filterPanelVisible ? '16rem' : '1.25rem',
           }}
         >
-          {/* ── Map area ───────────────────────────────────────────────────── */}
           <div ref={mapRelativeRef} className="relative flex-1 min-h-0 overflow-hidden">
             <RoutePlannerMap
               ref={routePlannerMapRef}
@@ -3525,15 +2652,10 @@ export default function MapPage() {
               getViewportSnapshot={getViewportSnapshot}
             />
 
-            {/* Scale legend: appears on hover OR click on a scale badge
-            (scaleEffective = scalePin ?? scaleHover). Explains the 6 rainbow
-            colors of the map overlay; badge dots use the 3-color DAV
-            convention (see ScaleBadge.tsx). */}
             <ScaleLegend
               kind={planner.scaleEffective}
               hasUnknownVf={(planner.routeStats?.vf_unknown_ranges?.length ?? 0) > 0}
             />
-
             {/* Base style selector: full row when wide, dropdown when narrow */}
             {/* max-w + overflow-x-auto: prevents clipping in the parent overflow-hidden map container */}
             <div
@@ -3716,142 +2838,14 @@ export default function MapPage() {
                 />
               </div>
             )}
-
-            {/* ── View mode + badges — bottom center ────────────────────────── */}
-            <div className="absolute bottom-4 left-1/2 -translate-x-1/2 z-10 flex flex-col items-center gap-1.5">
-              {/* Loading indicator */}
-              {(isMapTilesLoading || (viewMode === 'terra_incognita' && terraIncognitaFetching)) && (
-                <div className="flex items-center justify-center gap-2 px-3 py-1.5 rounded-lg bg-white/90 dark:bg-neutral-800/90 backdrop-blur-sm border border-neutral-300 dark:border-neutral-600 shadow-md pointer-events-none">
-                  <div className="w-3 h-3 rounded-full border-2 border-neutral-300 dark:border-neutral-600 border-t-orange-500 animate-spin flex-shrink-0" />
-                  <span className="text-xs font-medium text-neutral-700 dark:text-neutral-200 whitespace-nowrap">
-                    {viewMode === 'tracks' && t('map.loading.tracks')}
-                    {viewMode === 'heatmap' && t('map.loading.heatmap')}
-                    {viewMode === 'terra_incognita' && t('map.loading.terraIncognita')}
-                    <span className="inline-flex gap-px ml-0.5">
-                      <span className="animate-[bounce_1.2s_ease-in-out_0s_infinite]">.</span>
-                      <span className="animate-[bounce_1.2s_ease-in-out_0.2s_infinite]">.</span>
-                      <span className="animate-[bounce_1.2s_ease-in-out_0.4s_infinite]">.</span>
-                    </span>
-                  </span>
-                </div>
-              )}
-
-              {/* Terra Incognita area badge */}
-              {viewMode === 'terra_incognita' &&
-                terraIncognitaData &&
-                !isMapTilesLoading &&
-                !terraIncognitaFetching && (
-                  <div className="flex justify-center px-3 py-1.5 rounded-lg bg-white/90 dark:bg-neutral-800/90 backdrop-blur-sm border border-neutral-300 dark:border-neutral-600 shadow-md">
-                    <span className="text-xs font-medium text-neutral-700 dark:text-neutral-200 whitespace-nowrap">
-                      {t('map.terraIncognitaDiscovered', { area: terraIncognitaData.area_km2.toFixed(1) })}
-                    </span>
-                  </div>
-                )}
-
-              {/* View mode group */}
-              <div
-                ref={viewModeGroupRef}
-                className="flex rounded-lg overflow-hidden border border-neutral-300 dark:border-neutral-600 bg-white/90 dark:bg-neutral-800/90 backdrop-blur-sm shadow-md"
-              >
-                <button
-                  onClick={() => {
-                    const map = mapRef.current
-                    if (map) {
-                      removeOverlayLayers(map)
-                      removeTerraIncognitaLayers(map)
-                    }
-                    setViewMode('off')
-                  }}
-                  className={`px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer ${
-                    viewMode === 'off'
-                      ? 'bg-neutral-500 text-white'
-                      : 'text-neutral-600 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-700'
-                  }`}
-                >
-                  {t('map.viewModes.off')}
-                </button>
-                <button
-                  onClick={() => {
-                    if (viewMode === 'tracks') return
-                    const map = mapRef.current
-                    if (map) {
-                      removeOverlayLayers(map)
-                      removeTerraIncognitaLayers(map)
-                      if (filtersRef.current.sportTypes === null || filtersRef.current.sportTypes.size > 0) {
-                        addOverlayLayers(
-                          map,
-                          filtersRef.current,
-                          'tracks',
-                          teleportRef.current,
-                          samplingRef.current,
-                          currentUserIdRef.current,
-                          globalSportColorsRef.current,
-                          highlightedActivityIdRef.current,
-                        )
-                      }
-                      reconcileMapLayerOrder(map, applyOrderRef.current)
-                    }
-                    setViewMode('tracks')
-                  }}
-                  className={`px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer ${
-                    viewMode === 'tracks'
-                      ? 'bg-accent-DEFAULT text-white'
-                      : 'text-neutral-600 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-700'
-                  }`}
-                >
-                  {t('map.viewModes.tracks')}
-                </button>
-                <button
-                  onClick={() => {
-                    const map = mapRef.current
-                    if (map) {
-                      removeOverlayLayers(map)
-                      removeTerraIncognitaLayers(map)
-                      if (filtersRef.current.sportTypes === null || filtersRef.current.sportTypes.size > 0) {
-                        addOverlayLayers(
-                          map,
-                          filtersRef.current,
-                          'heatmap',
-                          teleportRef.current,
-                          samplingRef.current,
-                          currentUserIdRef.current,
-                          globalSportColorsRef.current,
-                          highlightedActivityIdRef.current,
-                        )
-                      }
-                      reconcileMapLayerOrder(map, applyOrderRef.current)
-                    }
-                    setViewMode('heatmap')
-                  }}
-                  className={`px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer ${
-                    viewMode === 'heatmap'
-                      ? 'bg-accent-DEFAULT text-white'
-                      : 'text-neutral-600 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-700'
-                  }`}
-                >
-                  {t('map.viewModes.heatmap')}
-                </button>
-                <button
-                  onClick={() => {
-                    const map = mapRef.current
-                    if (map) {
-                      removeOverlayLayers(map)
-                      removeTerraIncognitaLayers(map)
-                      const rings = terraIncognitaRef.current?.rings ?? []
-                      if (rings.length) addTerraIncognitaLayers(map, rings)
-                    }
-                    setViewMode('terra_incognita')
-                  }}
-                  className={`px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer ${
-                    viewMode === 'terra_incognita'
-                      ? 'bg-accent-DEFAULT text-white'
-                      : 'text-neutral-600 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-700'
-                  }`}
-                >
-                  {t('map.viewModes.terraIncognitaShort')}
-                </button>
-              </div>
-            </div>
+            <ViewModePicker
+              viewModeGroupRef={viewModeGroupRef}
+              viewMode={viewMode}
+              setViewMode={setViewMode}
+              isMapTilesLoading={isMapTilesLoading}
+              terraIncognitaFetching={terraIncognitaFetching}
+              terraIncognitaData={terraIncognitaData}
+            />
 
             {/* Geocoding search — centered, drops below buttons on narrow widths */}
             <div
@@ -3911,46 +2905,35 @@ export default function MapPage() {
                 </svg>
                 {t('map.planner')}
               </button>
-              <button
-                onClick={() => setShowIndoorAssign(!showIndoorAssign)}
-                className={`px-3 py-1.5 text-xs font-medium rounded-lg border shadow-md backdrop-blur-sm transition-colors cursor-pointer ${
-                  showIndoorAssign
-                    ? 'bg-accent-DEFAULT text-white border-accent-DEFAULT'
-                    : 'bg-white/90 dark:bg-neutral-800/90 text-neutral-600 dark:text-neutral-300 border-neutral-300 dark:border-neutral-600 hover:bg-neutral-100 dark:hover:bg-neutral-700'
-                }`}
-              >
-                {t('map.assignment')}
-              </button>
-              <button
-                onClick={() => setShowSegments(!showSegments)}
-                className={`px-3 py-1.5 text-xs font-medium rounded-lg border shadow-md backdrop-blur-sm transition-colors cursor-pointer ${
-                  showSegments
-                    ? 'bg-accent-DEFAULT text-white border-accent-DEFAULT'
-                    : 'bg-white/90 dark:bg-neutral-800/90 text-neutral-600 dark:text-neutral-300 border-neutral-300 dark:border-neutral-600 hover:bg-neutral-100 dark:hover:bg-neutral-700'
-                }`}
-              >
-                {t('map.segments')}
-              </button>
-              <button
-                onClick={() => setShowPhotos(!showPhotos)}
-                className={`px-3 py-1.5 text-xs font-medium rounded-lg border shadow-md backdrop-blur-sm transition-colors cursor-pointer ${
-                  showPhotos
-                    ? 'bg-accent-DEFAULT text-white border-accent-DEFAULT'
-                    : 'bg-white/90 dark:bg-neutral-800/90 text-neutral-600 dark:text-neutral-300 border-neutral-300 dark:border-neutral-600 hover:bg-neutral-100 dark:hover:bg-neutral-700'
-                }`}
-              >
-                {t('map.images')}
-              </button>
-              <button
-                onClick={() => setShowCustomMaps(!showCustomMaps)}
-                className={`px-3 py-1.5 text-xs font-medium rounded-lg border shadow-md backdrop-blur-sm transition-colors cursor-pointer ${
-                  showCustomMaps
-                    ? 'bg-accent-DEFAULT text-white border-accent-DEFAULT'
-                    : 'bg-white/90 dark:bg-neutral-800/90 text-neutral-600 dark:text-neutral-300 border-neutral-300 dark:border-neutral-600 hover:bg-neutral-100 dark:hover:bg-neutral-700'
-                }`}
-              >
-                {t('map.customMaps.title')}
-              </button>
+              {[
+                {
+                  key: 'assignment',
+                  label: t('map.assignment'),
+                  active: showIndoorAssign,
+                  toggle: setShowIndoorAssign,
+                },
+                { key: 'segments', label: t('map.segments'), active: showSegments, toggle: setShowSegments },
+                { key: 'images', label: t('map.images'), active: showPhotos, toggle: setShowPhotos },
+                {
+                  key: 'customMaps',
+                  label: t('map.customMaps.title'),
+                  active: showCustomMaps,
+                  toggle: setShowCustomMaps,
+                },
+              ].map(({ key, label, active, toggle }) => (
+                <button
+                  key={key}
+                  onClick={() => toggle(!active)}
+                  aria-pressed={active}
+                  className={`px-3 py-1.5 text-xs font-medium rounded-lg border shadow-md backdrop-blur-sm transition-colors cursor-pointer ${
+                    active
+                      ? 'bg-accent-DEFAULT text-white border-accent-DEFAULT'
+                      : 'bg-white/90 dark:bg-neutral-800/90 text-neutral-600 dark:text-neutral-300 border-neutral-300 dark:border-neutral-600 hover:bg-neutral-100 dark:hover:bg-neutral-700'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
             </div>
 
             {/* Segments overlay — segment lines as a map layer */}
@@ -3986,7 +2969,6 @@ export default function MapPage() {
                 }}
               />
             )}
-
             {/* Route Suggestion Dialog */}
             {showSuggestionDialog &&
               routeSuggestionAvailable &&
@@ -4073,7 +3055,6 @@ export default function MapPage() {
                 }}
               />
             )}
-
             {/* Drop-Location Name Dialog */}
             {isDropMode && (
               <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-50 w-72 rounded-xl border border-neutral-200 dark:border-neutral-800 bg-white/95 dark:bg-neutral-900/95 backdrop-blur-sm shadow-xl p-4 space-y-3">
@@ -4513,39 +3494,23 @@ export default function MapPage() {
               </div>
             )}
 
-            {trackInspector && (
+            {inspector && (
               <TrackInspectorPopover
-                anchorPoint={trackInspector.anchorPoint}
-                inspectionKey={trackInspector.inspectionKey}
+                {...inspector}
                 containerRef={mapRelativeRef}
-                items={trackInspector.items}
-                total={trackInspector.total}
-                hasMore={trackInspector.hasMore}
-                initialHitCount={trackInspector.initialHitCount}
-                truncated={trackInspector.truncated}
-                loading={trackInspector.loading}
-                loadingMore={trackInspector.loadingMore}
-                error={trackInspector.error}
                 suspendKeyboard={Boolean(
                   selectedPhoto ||
                     selectedLocationTag ||
                     tagLightboxPhoto ||
                     tagMergeDialog ||
+                    isDropMode ||
                     showSuggestionDialog ||
-                    showSaveDialog ||
-                    isDropMode,
+                    showSaveDialog,
                 )}
                 getSportColor={getSportColor}
-                onActiveActivityChange={setHighlightedActivityId}
-                onZoomToTrack={handleZoomToTrack}
-                onLoadMore={handleTrackInspectorLoadMore}
-                onRetry={handleTrackInspectorRetry}
-                onClose={closeTrackInspector}
               />
             )}
           </div>
-          {/* End: map area (relative flex-1 min-h-0) */}
-
           {/* ── Bottom bar: elevation profile (docked, collapsible) ────────── */}
           {plannerActive && planner.elevationProfile && planner.elevationProfile.length > 0 && (
             <div className="flex-shrink-0 border-t border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900">
@@ -4604,24 +3569,13 @@ export default function MapPage() {
             </div>
           )}
         </div>
-        {/* End: middle column (flex flex-col flex-1 min-h-0 min-w-0) */}
-
-        {/* ── Filter panel (right, absolute overlay, no layout impact) ───── */}
         {/* Overlay approach: map container never changes width → no WebGL flicker */}
         <div
           className={`absolute right-0 top-0 bottom-0 z-10 w-64 flex transition-transform duration-200 ease-in-out ${filterPanelVisible ? 'translate-x-0' : 'translate-x-[calc(100%-1.25rem)]'}`}
         >
           {/* Collapse toggle tab */}
           <button
-            onClick={() => {
-              const next = !filterPanelVisible
-              setFilterPanelVisible(next)
-              try {
-                localStorage.setItem('skadia-filter-panel-visible', String(next))
-              } catch {
-                /* ignore */
-              }
-            }}
+            onClick={toggleFilters}
             className="w-5 flex-shrink-0 flex flex-col items-center justify-center gap-1.5 bg-neutral-50 dark:bg-neutral-800 border-l border-neutral-200 dark:border-neutral-700 hover:bg-neutral-100 dark:hover:bg-neutral-700 cursor-pointer transition-colors overflow-hidden"
             title={filterPanelVisible ? t('map.hideFilters') : t('map.showFilters')}
           >
@@ -4653,200 +3607,13 @@ export default function MapPage() {
               docked
               showSegmentsOverlay={overlayState.showSegmentsOverlay}
               segmentFilters={segmentFilters}
-              onSegmentFiltersChange={handleSegmentFiltersChange}
+              onSegmentFiltersChange={setSegmentFilters}
               segmentColors={segmentColors}
-              onSegmentColorsChange={handleSegmentColorsChange}
+              onSegmentColorsChange={setSegmentColors}
             />
           </div>
         </div>
       </div>
-      {/* End: row wrapper (flex flex-row flex-1 min-h-0) */}
     </div>
   )
-}
-
-const TRACK_INSPECTOR_PRIORITY_LAYERS = [
-  'custom-markers-circles',
-  'segments-lines',
-  'segments-overlay-favorites',
-  'segments-overlay-trails',
-  'segments-wintersport',
-  'segments-wassersport',
-  'segments-overlay-lines',
-  'segments-overlay-dots',
-  'segments-overlay-checkpoint-lines',
-  'segments-overlay-checkpoint-points',
-  'suggestion-layer-0',
-  'suggestion-layer-1',
-  'suggestion-layer-2',
-] as const
-
-const TRACKS_LAYER_IDS = [
-  'heatmap-tracks-glow',
-  'heatmap-lines',
-  'heatmap-track-highlight-halo',
-  'heatmap-track-highlight-line',
-] as const
-
-const INTERACTIVE_OVERLAY_LAYERS_ABOVE_TRACKS = [
-  'segments-lines',
-  'segment-direction-arrows',
-  'segments-overlay-favorites',
-  'segments-overlay-lines',
-  'segments-overlay-checkpoint-lines',
-  'segments-overlay-checkpoint-areas',
-  'segments-overlay-checkpoint-area-outlines',
-  'segments-overlay-checkpoint-points',
-  'segments-overlay-checkpoint-labels',
-  'segments-overlay-trails',
-  'segments-wintersport',
-  'segments-wassersport',
-  'segments-overlay-dots',
-  'custom-markers-circles',
-  'custom-markers-labels',
-  'suggestion-layer-0',
-  'suggestion-layer-1',
-  'suggestion-layer-2',
-] as const
-
-function reconcileMapLayerOrder(
-  map: maplibregl.Map,
-  applyOrder: (map: maplibregl.Map, belowAnchorId?: string) => void,
-) {
-  applyOrder(map, findFirstVectorOverlayLayer(map))
-  for (const id of INTERACTIVE_OVERLAY_LAYERS_ABOVE_TRACKS) {
-    if (map.getLayer(id)) {
-      try {
-        map.moveLayer(id)
-      } catch {
-        // tolerate concurrent layer removal
-      }
-    }
-  }
-  enforceRouteLayersOnTop(map)
-}
-
-function computeTracksOpacity(opacityPercent: number, dimmed: boolean): { lineOpacity: number; glowOpacity: number } {
-  const baseOpacity = Math.pow(opacityPercentToFloat(opacityPercent), 2)
-  const lineOpacity =
-    dimmed && baseOpacity > 0
-      ? baseOpacity <= 0.08
-        ? baseOpacity * 0.22
-        : Math.max(0.08, baseOpacity * 0.22)
-      : baseOpacity
-  return {
-    lineOpacity,
-    glowOpacity: lineOpacity * 0.35,
-  }
-}
-
-function removeOverlayLayers(map: maplibregl.Map) {
-  for (const id of TRACKS_LAYER_IDS) {
-    if (map.getLayer(id)) map.removeLayer(id)
-  }
-  removeHeatmapLayers(map)
-}
-
-function addOverlayLayers(
-  map: maplibregl.Map,
-  filters: MapFilterState,
-  viewMode: ViewMode,
-  teleportThresholdM: number,
-  samplingIntervalM?: number,
-  userId?: string,
-  globalSportColors: Record<string, string> = {},
-  highlightedActivityId: string | null = null,
-) {
-  // Fully remove and rebuild layers and source.
-  // removeOverlayLayers() ensures no "Source already exists" error occurs.
-  removeOverlayLayers(map)
-
-  const tileUrl = buildTileUrl('heatmap_lines', filters, teleportThresholdM, samplingIntervalM, userId)
-
-  if (viewMode === 'tracks') {
-    map.addSource(HEATMAP_SOURCE_ID, {
-      type: 'vector',
-      tiles: [tileUrl],
-      minzoom: 0,
-      maxzoom: 14,
-    })
-
-    const lineColor = buildMapLineColor(filters.colorConfig, globalSportColors)
-    const { lineOpacity, glowOpacity } = computeTracksOpacity(filters.opacity, Boolean(highlightedActivityId))
-    const highlightFilter: maplibregl.FilterSpecification = ['==', ['get', 'activity_id'], highlightedActivityId ?? '']
-
-    // Subtle glow layer below the actual tracks
-    map.addLayer({
-      id: 'heatmap-tracks-glow',
-      type: 'line',
-      source: HEATMAP_SOURCE_ID,
-      'source-layer': 'heatmap_lines',
-      paint: {
-        'line-color': '#F97316',
-        'line-width': 5,
-        'line-opacity': glowOpacity,
-        'line-blur': 2,
-      },
-    })
-
-    // Actual track lines with user-defined color
-    map.addLayer({
-      id: 'heatmap-lines',
-      type: 'line',
-      source: HEATMAP_SOURCE_ID,
-      'source-layer': 'heatmap_lines',
-      paint: {
-        'line-color': lineColor,
-        'line-width': 2,
-        'line-opacity': lineOpacity,
-      },
-    })
-
-    // Crisp white halo underneath the highlighted track
-    map.addLayer({
-      id: 'heatmap-track-highlight-halo',
-      type: 'line',
-      source: HEATMAP_SOURCE_ID,
-      'source-layer': 'heatmap_lines',
-      filter: highlightFilter,
-      layout: {
-        'line-cap': 'round',
-        'line-join': 'round',
-      },
-      paint: {
-        'line-color': '#FFFFFF',
-        'line-width': 8,
-        'line-blur': 2,
-        'line-opacity': 0.9,
-      },
-    })
-
-    // Full-opacity highlighted track line above all other tracks
-    map.addLayer({
-      id: 'heatmap-track-highlight-line',
-      type: 'line',
-      source: HEATMAP_SOURCE_ID,
-      'source-layer': 'heatmap_lines',
-      filter: highlightFilter,
-      layout: {
-        'line-cap': 'round',
-        'line-join': 'round',
-      },
-      paint: {
-        'line-color': lineColor,
-        'line-width': 4,
-        'line-opacity': 1,
-      },
-    })
-  } else {
-    // Heatmap: 5 stacked glow layers — alpha compositing creates natural
-    // brightness differences: heavily used routes glow brighter/warmer.
-    addHeatmapGlowLayers(
-      map,
-      tileUrl,
-      filters.heatmapColor,
-      undefined,
-      Math.pow(opacityPercentToFloat(filters.opacity), 2),
-    )
-  }
 }
