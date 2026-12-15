@@ -3,8 +3,6 @@ package main
 import (
 	"context"
 	"errors"
-	"flag"
-	"fmt"
 	"log/slog"
 	"net/http"
 	_ "net/http/pprof"
@@ -18,8 +16,6 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
-	"github.com/google/uuid"
-
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -35,7 +31,6 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/capabilities"
 	"github.com/skadia-app/skadia/services/api/internal/config"
 	"github.com/skadia-app/skadia/services/api/internal/database"
-	"github.com/skadia-app/skadia/services/api/internal/dataimport"
 	"github.com/skadia-app/skadia/services/api/internal/dem"
 	"github.com/skadia-app/skadia/services/api/internal/event"
 	"github.com/skadia-app/skadia/services/api/internal/garmin"
@@ -43,14 +38,12 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/handler"
 	analyticshandler "github.com/skadia-app/skadia/services/api/internal/handler/analytics"
 	"github.com/skadia-app/skadia/services/api/internal/importer"
-	"github.com/skadia-app/skadia/services/api/internal/importutil"
 	"github.com/skadia-app/skadia/services/api/internal/middleware"
 	"github.com/skadia-app/skadia/services/api/internal/migrate"
 	mlpkg "github.com/skadia-app/skadia/services/api/internal/ml"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/observability"
 	"github.com/skadia-app/skadia/services/api/internal/offlinemap"
-	"github.com/skadia-app/skadia/services/api/internal/osm"
 	"github.com/skadia-app/skadia/services/api/internal/osm/coverage"
 	"github.com/skadia-app/skadia/services/api/internal/pmc"
 	"github.com/skadia-app/skadia/services/api/internal/routing"
@@ -102,465 +95,10 @@ func main() {
 		Level: logLevel,
 	})))
 
-	// ── migrate-storage subcommand ─────────────────────────────────────────────
-	// Usage: api migrate-storage -target=s3 [-dry-run] [-batch-size=100]
-	//                                        [-workers=1] [-cleanup-source]
-	// Must run BEFORE the HTTP server starts (offline migration).
-	if len(os.Args) > 1 && os.Args[1] == "migrate-storage" {
-		fs := flag.NewFlagSet("migrate-storage", flag.ExitOnError)
-		target := fs.String("target", "", "Target backend: 'local' or 's3' (required)")
-		dryRun := fs.Bool("dry-run", false, "List files and check reachability without copying")
-		batchSize := fs.Int("batch-size", 100, "Files per batch")
-		workers := fs.Int("workers", 1, "Parallel workers (each buffers up to 500 MB for S3)")
-		cleanupSource := fs.Bool("cleanup-source", false, "Verify source is empty after migration")
-		if err := fs.Parse(os.Args[2:]); err != nil {
-			fmt.Fprintf(os.Stderr, "migrate-storage: flag parse error: %v\n", err)
-			os.Exit(1)
+	if len(os.Args) > 1 {
+		if run := lookupCommand(os.Args[1]); run != nil {
+			os.Exit(run(os.Args[2:]))
 		}
-		if *workers > 16 {
-			fmt.Fprintf(os.Stderr, "migrate-storage: max 16 workers supported, got %d\n", *workers)
-			os.Exit(1)
-		}
-		if *target == "" {
-			fmt.Fprintf(os.Stderr, "migrate-storage: -target is required (use 'local' or 's3')\n")
-			fs.Usage()
-			os.Exit(1)
-		}
-		if *target != "local" && *target != "s3" {
-			fmt.Fprintf(os.Stderr, "migrate-storage: -target must be 'local' or 's3', got %q\n", *target)
-			os.Exit(1)
-		}
-
-		// Load config + DB (migrations included).
-		cfg, err := config.Load()
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "migrate-storage: config load failed: %v\n", err)
-			os.Exit(1)
-		}
-		ctx := context.Background()
-		db, err := database.New(ctx, cfg.DatabaseURL)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "migrate-storage: database connect failed: %v\n", err)
-			os.Exit(1)
-		}
-		defer db.Close()
-		if err := migrate.Run(ctx, db.Pool); err != nil {
-			fmt.Fprintf(os.Stderr, "migrate-storage: migrations failed: %v\n", err)
-			os.Exit(1)
-		}
-		if err := shadowfs.CanonicalizeParentTypes(ctx, db.Pool); err != nil {
-			fmt.Fprintf(os.Stderr, "migrate-storage: canonicalize parent_type failed: %v\n", err)
-			os.Exit(1)
-		}
-
-		// Build backends.
-		var localBE, s3BE shadowfs.StorageBackend
-		if cfg.LibraryBasePath != "" {
-			localBE = shadowfs.NewLocalBackend(cfg.LibraryBasePath)
-		}
-		if cfg.S3Endpoint != "" {
-			s3BE = shadowfs.NewS3Backend(cfg.S3Endpoint, cfg.S3AccessKey, cfg.S3SecretKey,
-				cfg.S3Bucket, cfg.S3Region, cfg.S3ForcePathStyle)
-		}
-
-		// Determine source/target backends.
-		var srcBE, tgtBE shadowfs.StorageBackend
-		switch *target {
-		case "s3":
-			srcBE, tgtBE = localBE, s3BE
-		case "local":
-			srcBE, tgtBE = s3BE, localBE
-		}
-		if srcBE == nil {
-			fmt.Fprintf(os.Stderr, "migrate-storage: source backend not configured\n")
-			os.Exit(1)
-		}
-		if tgtBE == nil {
-			fmt.Fprintf(os.Stderr, "migrate-storage: target backend not configured\n")
-			os.Exit(1)
-		}
-
-		store := shadowfs.NewUnifiedShadowFS(db.Pool, localBE, s3BE, *target,
-			cfg.LibraryBasePath, shadowfs.NewSchemaRenderer(), nil,
-			cfg.LibraryKeepVersions, cfg.MaxUserStorageBytes,
-			cfg.S3Bucket, cfg.S3BucketActivity, cfg.S3BucketMedia)
-
-		migrSettingsStore := settings.NewSettingsStore(db, cfg.SettingsEncryptionKey, cfg.StorageBackend)
-
-		if err := shadowfs.RunMigrateStorage(
-			ctx, db.Pool,
-			srcBE, tgtBE, *target,
-			store.BucketFor,
-			cfg.LibraryBasePath,
-			shadowfs.NewSchemaRenderer(),
-			migrSettingsStore,
-			*dryRun, *batchSize, *workers, *cleanupSource,
-		); err != nil {
-			fmt.Fprintf(os.Stderr, "migrate-storage: FAILED: %v\n", err)
-			os.Exit(1)
-		}
-		os.Exit(0)
-	}
-
-	// ── repair-registry subcommand ─────────────────────────────────────────────
-	// Usage: api repair-registry
-	// Fills size_bytes=0 and file_hash IS NULL entries in user_files by reading
-	// each file from its registered backend. Rows for missing files are skipped.
-	if len(os.Args) > 1 && os.Args[1] == "repair-registry" {
-		cfg, err := config.Load()
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "repair-registry: config load failed: %v\n", err)
-			os.Exit(1)
-		}
-		ctx := context.Background()
-		db, err := database.New(ctx, cfg.DatabaseURL)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "repair-registry: database connect failed: %v\n", err)
-			os.Exit(1)
-		}
-		defer db.Close()
-		if err := migrate.Run(ctx, db.Pool); err != nil {
-			fmt.Fprintf(os.Stderr, "repair-registry: migrations failed: %v\n", err)
-			os.Exit(1)
-		}
-
-		var localBE, s3BE shadowfs.StorageBackend
-		if cfg.LibraryBasePath != "" {
-			localBE = shadowfs.NewLocalBackend(cfg.LibraryBasePath)
-		}
-		if cfg.S3Endpoint != "" {
-			s3BE = shadowfs.NewS3Backend(cfg.S3Endpoint, cfg.S3AccessKey, cfg.S3SecretKey,
-				cfg.S3Bucket, cfg.S3Region, cfg.S3ForcePathStyle)
-		}
-
-		store := shadowfs.NewUnifiedShadowFS(db.Pool, localBE, s3BE, "s3",
-			cfg.LibraryBasePath, shadowfs.NewSchemaRenderer(), nil,
-			cfg.LibraryKeepVersions, cfg.MaxUserStorageBytes,
-			cfg.S3Bucket, cfg.S3BucketActivity, cfg.S3BucketMedia)
-
-		if err := shadowfs.RunRepairRegistry(ctx, db.Pool, localBE, s3BE, store.BucketFor); err != nil {
-			fmt.Fprintf(os.Stderr, "repair-registry: FAILED: %v\n", err)
-			os.Exit(1)
-		}
-		os.Exit(0)
-	}
-
-	// ── ensure-osm-indexes subcommand ──────────────────────────────────────────
-	// Usage: api ensure-osm-indexes [-print-sql]
-	// Builds the required indexes of the OSM tables that are missing and
-	// rebuilds invalid ones (CREATE INDEX CONCURRENTLY), the same run the API
-	// starts in the background. Idempotent. It never migrates: the schema
-	// must already be current. -print-sql prints the equivalent psql script
-	// (plain CREATE INDEX) without connecting.
-	// Exit codes: 0 done (missing tables or columns do not count as errors),
-	// 75 (EX_TEMPFAIL) try again later (database unreachable, schema not yet
-	// migrated to this binary's version, maintenance lock held, region import
-	// running, connection lost), 1 failure (an index could not be built, a
-	// name is taken, duplicates block a unique index, or invalid
-	// configuration).
-	if len(os.Args) > 1 && os.Args[1] == "ensure-osm-indexes" {
-		const exTempFail = 75
-		fs := flag.NewFlagSet("ensure-osm-indexes", flag.ExitOnError)
-		fs.Usage = func() {
-			fmt.Fprintln(fs.Output(), "Usage: api ensure-osm-indexes [-print-sql]")
-			fmt.Fprintln(fs.Output(), "Builds missing required OSM indexes. Exit codes: 0 done, 75 try again later (database unreachable, schema not current, lock held, import running), 1 failure.")
-			fs.PrintDefaults()
-		}
-		printSQL := fs.Bool("print-sql", false, "Print the psql script that builds missing indexes and exit")
-		if err := fs.Parse(os.Args[2:]); err != nil {
-			fmt.Fprintf(os.Stderr, "ensure-osm-indexes: flag parse error: %v\n", err)
-			os.Exit(1)
-		}
-		if *printSQL {
-			fmt.Print(osm.RequiredIndexesSQL())
-			os.Exit(0)
-		}
-		cfg, err := config.Load()
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "ensure-osm-indexes: config load failed: %v\n", err)
-			os.Exit(1)
-		}
-		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-		db, err := database.New(ctx, cfg.DatabaseURL)
-		if err != nil {
-			stop()
-			fmt.Fprintf(os.Stderr, "ensure-osm-indexes: database connect failed: %v\n", err)
-			os.Exit(exTempFail)
-		}
-		code := func() int {
-			defer stop()
-			defer db.Close()
-			if err := migrate.RequireCurrentSchema(ctx, db.Pool); err != nil {
-				fmt.Fprintf(os.Stderr, "ensure-osm-indexes: %v\n", err)
-				return exTempFail
-			}
-			res, err := osm.EnsureRequiredIndexes(ctx, db.Pool)
-			if err != nil {
-				fmt.Fprintf(os.Stderr, "ensure-osm-indexes: stopped: %v\n", err)
-				return exTempFail
-			}
-			if res.Skipped != "" {
-				fmt.Fprintf(os.Stderr, "ensure-osm-indexes: skipped (%s), try again later\n", res.Skipped)
-				return exTempFail
-			}
-			fmt.Fprintf(os.Stderr, "ensure-osm-indexes: present=%d created=%d rebuilt=%d table_missing=%d column_missing=%d name_conflict=%d unique_violation=%d failed=%d\n",
-				res.Actions[osm.IndexPresent], res.Actions[osm.IndexCreated], res.Actions[osm.IndexRebuilt],
-				res.Actions[osm.IndexTableMissing], res.Actions[osm.IndexColumnMissing], res.Actions[osm.IndexNameConflict],
-				res.Actions[osm.IndexUniqueViolation], res.Actions[osm.IndexFailed])
-			if res.Failed() {
-				return 1
-			}
-			return 0
-		}()
-		os.Exit(code)
-	}
-
-	// ── repair-activity-formats subcommand ─────────────────────────────────────
-	// Usage: api repair-activity-formats [-dry-run] [-user=<uuid>]
-	// Sets original_file_format of activities with a stored original to the
-	// format recognised in the file content where the two differ. Idempotent.
-	// It never migrates: the schema must already be current. Reprocess the
-	// relabeled activities afterwards so their data is re-parsed. Exits 1 when
-	// any stored original could not be read.
-	if len(os.Args) > 1 && os.Args[1] == "repair-activity-formats" {
-		fs := flag.NewFlagSet("repair-activity-formats", flag.ExitOnError)
-		dryRun := fs.Bool("dry-run", false, "Report affected activities without changing them")
-		userFlag := fs.String("user", "", "Limit the repair to one user ID (default: all users)")
-		if err := fs.Parse(os.Args[2:]); err != nil {
-			fmt.Fprintf(os.Stderr, "repair-activity-formats: flag parse error: %v\n", err)
-			os.Exit(1)
-		}
-		userID := ""
-		if *userFlag != "" {
-			parsed, err := uuid.Parse(*userFlag)
-			if err != nil {
-				fmt.Fprintf(os.Stderr, "repair-activity-formats: -user must be a UUID: %v\n", err)
-				os.Exit(1)
-			}
-			userID = parsed.String()
-		}
-		cfg, err := config.Load()
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "repair-activity-formats: config load failed: %v\n", err)
-			os.Exit(1)
-		}
-		ctx := context.Background()
-		db, err := database.New(ctx, cfg.DatabaseURL)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "repair-activity-formats: database connect failed: %v\n", err)
-			os.Exit(1)
-		}
-		defer db.Close()
-		if err := migrate.RequireCurrentSchema(ctx, db.Pool); err != nil {
-			fmt.Fprintf(os.Stderr, "repair-activity-formats: %v\n", err)
-			os.Exit(1)
-		}
-
-		var localBE, s3BE shadowfs.StorageBackend
-		if cfg.LibraryBasePath != "" {
-			localBE = shadowfs.NewLocalBackend(cfg.LibraryBasePath)
-		}
-		if cfg.S3Endpoint != "" {
-			s3BE = shadowfs.NewS3Backend(cfg.S3Endpoint, cfg.S3AccessKey, cfg.S3SecretKey,
-				cfg.S3Bucket, cfg.S3Region, cfg.S3ForcePathStyle)
-		}
-		store := shadowfs.NewUnifiedShadowFS(db.Pool, localBE, s3BE, cfg.StorageBackend,
-			cfg.LibraryBasePath, shadowfs.NewSchemaRenderer(), nil,
-			cfg.LibraryKeepVersions, cfg.MaxUserStorageBytes,
-			cfg.S3Bucket, cfg.S3BucketActivity, cfg.S3BucketMedia)
-
-		stats, err := importutil.RepairActivityFileFormats(ctx, db.Pool, store, userID, *dryRun)
-		fmt.Fprintf(os.Stderr, "repair-activity-formats: checked=%d relabeled=%d unreadable=%d dry_run=%t\n",
-			stats.Checked, stats.Repaired, stats.Errors, *dryRun)
-		for transition, n := range stats.Relabels {
-			fmt.Fprintf(os.Stderr, "repair-activity-formats:   %s: %d\n", transition, n)
-		}
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "repair-activity-formats: FAILED: %v\n", err)
-			os.Exit(1)
-		}
-		if stats.Errors > 0 {
-			fmt.Fprintf(os.Stderr, "repair-activity-formats: %d stored originals could not be read; see the log\n", stats.Errors)
-			os.Exit(1)
-		}
-		os.Exit(0)
-	}
-
-	// ── geodata-adopt subcommand ──────────────────────────────────────────────
-	// Usage: api geodata-adopt --dry-run
-	// Prints what adopting the existing map data into geodata areas writes.
-	if len(os.Args) > 1 && os.Args[1] == "geodata-adopt" {
-		os.Exit(runGeodataAdoptCLI(os.Args[2:]))
-	}
-
-	// ── build-coverage subcommand ─────────────────────────────────────────────
-	// Usage: api build-coverage [--layer=noise] [--region=austria] [--tile=47,8] [--workers=4]
-	if len(os.Args) > 1 && os.Args[1] == "build-coverage" {
-		fs := flag.NewFlagSet("build-coverage", flag.ExitOnError)
-		layer := fs.String("layer", "", "Build only this layer")
-		tile := fs.String("tile", "", "Build only this tile (lat,lon)")
-		region := fs.String("region", "", "Area id or catalogue region id (e.g. austria)")
-		workers := fs.Int("workers", 4, "Parallel workers")
-		if err := fs.Parse(os.Args[2:]); err != nil {
-			fmt.Fprintf(os.Stderr, "build-coverage: flag parse error: %v\n", err)
-			os.Exit(1)
-		}
-
-		cfg, err := config.Load()
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "build-coverage: config load failed: %v\n", err)
-			os.Exit(1)
-		}
-		ctx := context.Background()
-		db, err := database.New(ctx, cfg.DatabaseURL)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "build-coverage: database connect failed: %v\n", err)
-			os.Exit(1)
-		}
-		defer db.Close()
-		if err := migrate.Run(ctx, db.Pool); err != nil {
-			fmt.Fprintf(os.Stderr, "build-coverage: migrations failed: %v\n", err)
-			os.Exit(1)
-		}
-
-		opts := coverage.BuildCoverageOptions{
-			BaseDir: filepath.Join(filepath.Dir(cfg.RoutingGraphPath), "coverage"),
-			Layer:   *layer,
-			Region:  *region,
-			Workers: *workers,
-		}
-		if *region != "" {
-			bbox, err := coverageRegionBBox(ctx, db.Pool, *region)
-			if err != nil {
-				fmt.Fprintf(os.Stderr, "build-coverage: %v\n", err)
-				os.Exit(1)
-			}
-			opts.RegionBBox = bbox
-		}
-		if *tile != "" {
-			var lat, lon int
-			if _, err := fmt.Sscanf(*tile, "%d,%d", &lat, &lon); err != nil {
-				fmt.Fprintf(os.Stderr, "build-coverage: invalid --tile format, expected lat,lon: %v\n", err)
-				os.Exit(1)
-			}
-			opts.TileLat = lat
-			opts.TileLon = lon
-			opts.SingleTile = true
-		}
-
-		if err := coverage.RunBuildCoverage(ctx, db.Pool, opts, func(current, total int64) {
-			slog.Info("progress", "current", current, "total", total)
-		}); err != nil {
-			slog.Error("build-coverage failed", "error", err)
-			os.Exit(1)
-		}
-		os.Exit(0)
-	}
-
-	// ── import subcommand ──────────────────────────────────────────────────────
-	// Usage: api import --archive <path> --target-user <uuid>
-	// Imports a GDPR export ZIP or directory into an existing user account.
-	// The target account must have no existing activities or uploaded files.
-	if len(os.Args) > 1 && os.Args[1] == "import" {
-		fs := flag.NewFlagSet("import", flag.ExitOnError)
-		archivePath := fs.String("archive", "", "Path to export ZIP or directory (required)")
-		targetUser := fs.String("target-user", "", "Target user UUID (required)")
-		if err := fs.Parse(os.Args[2:]); err != nil {
-			fmt.Fprintf(os.Stderr, "import: flag parse error: %v\n", err)
-			os.Exit(1)
-		}
-
-		if *archivePath == "" || *targetUser == "" {
-			fmt.Fprintln(os.Stderr, "Usage: api import --archive <path> --target-user <uuid>")
-			os.Exit(1)
-		}
-
-		cfg, err := config.Load()
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "import: config load failed: %v\n", err)
-			os.Exit(1)
-		}
-		ctx := context.Background()
-		db, err := database.New(ctx, cfg.DatabaseURL)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "import: database connect failed: %v\n", err)
-			os.Exit(1)
-		}
-		defer db.Close()
-		if err := migrate.Run(ctx, db.Pool); err != nil {
-			fmt.Fprintf(os.Stderr, "import: migrations failed: %v\n", err)
-			os.Exit(1)
-		}
-		settingsStore := settings.NewSettingsStore(db, cfg.SettingsEncryptionKey, cfg.StorageBackend)
-
-		var localBE, s3BE shadowfs.StorageBackend
-		if cfg.LibraryBasePath != "" {
-			localBE = shadowfs.NewLocalBackend(cfg.LibraryBasePath)
-		}
-		if cfg.S3Endpoint != "" {
-			s3BE = shadowfs.NewS3Backend(cfg.S3Endpoint, cfg.S3AccessKey, cfg.S3SecretKey,
-				cfg.S3Bucket, cfg.S3Region, cfg.S3ForcePathStyle)
-		}
-
-		sfs := shadowfs.NewUnifiedShadowFS(db.Pool, localBE, s3BE, cfg.StorageBackend,
-			cfg.LibraryBasePath, shadowfs.NewSchemaRenderer(), settingsStore,
-			cfg.LibraryKeepVersions, cfg.MaxUserStorageBytes,
-			cfg.S3Bucket, cfg.S3BucketActivity, cfg.S3BucketMedia)
-
-		source, err := dataimport.OpenSource(*archivePath)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "import: open source failed: %v\n", err)
-			os.Exit(1)
-		}
-		defer source.Close()
-
-		engine := &dataimport.Engine{
-			DB:            db.Pool,
-			ShadowFS:      sfs,
-			SettingsStore: settingsStore,
-			Config: dataimport.EngineConfig{
-				StorageBackend:  cfg.StorageBackend,
-				LibraryBasePath: cfg.LibraryBasePath,
-				MaxStorageBytes: cfg.MaxUserStorageBytes,
-			},
-		}
-
-		vr, err := engine.ValidateAccount(ctx, *targetUser)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "import: ValidateAccount failed: %v\n", err)
-			os.Exit(1)
-		}
-		if !vr.CanImport {
-			fmt.Fprintf(os.Stderr, "import: %s\n", vr.Warnings[0])
-			os.Exit(1)
-		}
-
-		result, err := engine.RunImport(ctx, dataimport.ImportInput{
-			Source:       source,
-			TargetUserID: *targetUser,
-			OnProgress: func(ev dataimport.ProgressEvent) {
-				fmt.Fprintf(os.Stderr, "\r[Phase %d/%d] %s", ev.Phase, ev.PhasesTotal, ev.Message)
-			},
-		})
-		fmt.Fprintln(os.Stderr) // newline after progress
-
-		if result != nil {
-			fmt.Printf("Imported: %d entities, %d files (%d bytes)\n",
-				result.EntitiesImported, result.FilesImported, result.BytesImported)
-			fmt.Printf("Skipped: %d, Failed: %d\n", result.EntitiesSkipped, result.EntitiesFailed)
-			for _, w := range result.Warnings {
-				fmt.Fprintf(os.Stderr, "WARNING: %s\n", w)
-			}
-			for _, e := range result.Errors {
-				fmt.Fprintf(os.Stderr, "ERROR [phase %d, table %s, row %d]: %s\n",
-					e.Phase, e.Table, e.RowIndex, e.Error)
-			}
-		}
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "Import failed: %v\n", err)
-			os.Exit(1)
-		}
-		os.Exit(0)
 	}
 
 	// L69: pprof server gated behind ENABLE_PPROF=true to avoid unintentional exposure.
@@ -742,18 +280,8 @@ func main() {
 
 	// ShadowFS (unified storage) — both backends always created when configured;
 	// UnifiedShadowFS routes to the target backend and can read from either.
-	var localBE, s3BE shadowfs.StorageBackend
-	if cfg.LibraryBasePath != "" {
-		localBE = shadowfs.NewLocalBackend(cfg.LibraryBasePath)
-	}
-	if cfg.S3Endpoint != "" {
-		s3BE = shadowfs.NewS3Backend(cfg.S3Endpoint, cfg.S3AccessKey, cfg.S3SecretKey,
-			cfg.S3Bucket, cfg.S3Region, cfg.S3ForcePathStyle)
-	}
-	store := shadowfs.NewUnifiedShadowFS(db.Pool, localBE, s3BE, cfg.StorageBackend,
-		cfg.LibraryBasePath, shadowfs.NewSchemaRenderer(), settingsStore,
-		cfg.LibraryKeepVersions, cfg.MaxUserStorageBytes,
-		cfg.S3Bucket, cfg.S3BucketActivity, cfg.S3BucketMedia)
+	backends := newStorageBackends(cfg)
+	store := backends.store(db.Pool, cfg, cfg.StorageBackend, settingsStore)
 	slog.Info("shadowfs: unified backend active", "target", cfg.StorageBackend)
 
 	// S3 startup connectivity check — fail fast when STORAGE_BACKEND=s3 but S3 is unreachable.
@@ -998,8 +526,8 @@ func main() {
 			StorageBackend:              cfg.StorageBackend,
 			KeepVersions:                cfg.LibraryKeepVersions,
 			SyncEnabled:                 cfg.LibrarySyncEnabled,
-			LocalBE:                     localBE,
-			S3BE:                        s3BE,
+			LocalBE:                     backends.local,
+			S3BE:                        backends.s3,
 			BucketFn:                    store.BucketFor,
 			FrontendStaticDir:           cfg.FrontendStaticDir,
 		},
@@ -1245,7 +773,7 @@ func main() {
 	maintenance.jobRetention = runJobRetention(db, jobRetention)
 	maintenance.jobRetentionEnabled = jobRetention.Days != 0 || jobRetention.ReportDays != 0
 	if cfg.LibraryBasePath != "" {
-		reconcileJob := shadowfs.NewReconcileJob(db.Pool, localBE, s3BE, cfg.LibraryBasePath, store.BucketFor, shadowfs.NewSchemaRenderer(), settingsStore, cfg.LibraryKeepVersions)
+		reconcileJob := shadowfs.NewReconcileJob(db.Pool, backends.local, backends.s3, cfg.LibraryBasePath, store.BucketFor, shadowfs.NewSchemaRenderer(), settingsStore, cfg.LibraryKeepVersions)
 		maintenance.shadowfsReconcile = runShadowfsReconcile(reconcileJob)
 	}
 	// Readiness reconcile needs NATS; its cadence stays env-driven
