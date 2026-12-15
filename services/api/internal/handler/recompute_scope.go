@@ -30,6 +30,7 @@ type recomputeScopeFlags struct {
 	doBorders     bool
 	doSurfaces    bool
 	doLifts       bool
+	doGeoData     bool
 	doGeo         bool
 
 	doStops            bool
@@ -170,23 +171,63 @@ func buildRecomputeScopeFlags(scope map[string]bool) recomputeScopeFlags {
 		doAutoTitle: allScope || scope["auto_title"],
 	}
 
-	flags.doGeo = flags.doSummits || flags.doSettlements || flags.doForests ||
-		flags.doWater || flags.doBorders || flags.doSurfaces || flags.doLifts
-	// Lifts are derived in RunStreamEnrichment (Phase 4: NATS-Lift-Dispatch removed),
-	// so doLifts must gate the stream-enrichment branch in scoped recompute. Without
-	// this, scope=["lifts"] runs the cleanup batch (deletes activity_lift_candidates,
-	// nulls segment_effort_id on rejected audits, deletes lift segment_efforts) but
-	// the scoped enrichment branch in recompute.go is gated on doStreamEnrichment,
-	// leaving the activity with empty lift state.
+	// Lifts need geo cleanup but are rebuilt by stream enrichment.
+	flags.doGeoData = flags.doSummits || flags.doSettlements || flags.doForests ||
+		flags.doWater || flags.doBorders || flags.doSurfaces
+	flags.doGeo = flags.doGeoData || flags.doLifts
 	flags.doStreamEnrichment = flags.doStops || flags.doAscents || flags.doIntervals || flags.doLifts
-	flags.doStage1 = allScope || flags.doStreams || flags.doMetrics || flags.doSportType ||
-		flags.doTags || flags.doDetails || flags.doSensors || flags.doGeo
+	// Tags consume the stored rule inputs unless another scope refreshes them.
+	flags.doStage1 = flags.writesMetrics() || flags.replacesChildRows() || flags.doGeo
 
 	return flags
 }
 
 func recomputeDevicesOnly(scope map[string]bool) bool {
 	return len(scope) == 1 && scope["devices"]
+}
+
+// A sidecar can still refresh scalar fields for the requested scope. It has
+// no recording device or child rows to replace, so leave those inputs alone.
+func (f recomputeScopeFlags) forSidecar() recomputeScopeFlags {
+	f.doDevices, f.doStreams, f.doSensors, f.doDetails = false, false, false, false
+	return f
+}
+
+func (f recomputeScopeFlags) writesMetrics() bool {
+	return f.doMetrics || f.doSportType
+}
+
+func (f recomputeScopeFlags) replacesChildRows() bool {
+	return f.doStreams || f.doSensors || f.doDetails
+}
+
+func (f recomputeScopeFlags) rechecksTotals() bool {
+	return f.writesMetrics() || f.replacesChildRows() || f.doSpeedSmooth
+}
+
+// Each stage publishes its own sources on success. Recorder availability
+// depends on the parsed device and is handled when assigning it.
+func (f recomputeScopeFlags) pendingRuleSources() []string {
+	var pending []string
+	add := func(selected bool, sources ...string) {
+		if selected {
+			pending = append(pending, sources...)
+		}
+	}
+	add(f.doStage1, "stage1", "light")
+	add(f.rechecksTotals(), "totals")
+	add(f.doSensors, "sensors")
+	add(f.doStops, "stops")
+	add(f.doAscents, "ascents")
+	add(f.doIntervals, "intervals")
+	add(f.doSummits, "summits")
+	add(f.doBorders, "borders")
+	add(f.doSurfaces, "surfaces")
+	add(f.doLifts, "lift")
+	add(f.doGeoData, "geo")
+	add(f.doSegments, "segments", "laps")
+	add(f.allScope, "load", "weather")
+	return pending
 }
 
 func (h *Handler) recomputeScopeUnavailableReason(ctx context.Context, scope map[string]bool) (string, string) {
@@ -217,21 +258,6 @@ func recomputeScopeRequiredCapabilities(scope map[string]bool) []string {
 }
 
 func (f recomputeScopeFlags) autoTitleOnly() bool {
-	return f.doAutoTitle &&
-		!f.allScope &&
-		!f.doStreams &&
-		!f.doSensors &&
-		!f.doDevices &&
-		!f.doMetrics &&
-		!f.doSportType &&
-		!f.doTags &&
-		!f.doDetails &&
-		!f.doSegments &&
-		!f.doBestEfforts &&
-		!f.doRunningForm &&
-		!f.doSpeedSmooth &&
-		!f.doGeo &&
-		!f.doStops &&
-		!f.doAscents &&
-		!f.doIntervals
+	return f.doAutoTitle && !f.doStage1 && !f.doStreamEnrichment && !f.doDevices &&
+		!f.doTags && !f.doSegments && !f.doBestEfforts && !f.doRunningForm && !f.doSpeedSmooth
 }

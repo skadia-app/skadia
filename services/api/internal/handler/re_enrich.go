@@ -14,12 +14,8 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/shutdown"
 )
 
-// validReEnrichModules is kept for the geoSubmodules expansion logic below.
-// Module validation now delegates to enrichment.IsValidReEnrichModule which
-// reads from enrichment.ReEnrichModules — the single canonical source of truth.
-
-// geoSubmodules lists the individual geo module names that the legacy "geo"
-// aggregate key expands to. Kept in sync with recompute.go scope handling.
+// geoSubmodules lists the modules selected by "geo" for re-enrichment.
+// The recompute scope also includes lifts and stops (geoLeafRecomputeScopes).
 var geoSubmodules = []string{
 	"summits", "settlements", "forests", "water", "borders", "surfaces",
 }
@@ -47,8 +43,7 @@ func (h *Handler) ReEnrichActivities(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Expand the legacy "geo" aggregate key to individual submodule names so that
-	// re_enrich.go and recompute.go accept the same module vocabulary.
+	// Expand the legacy "geo" key before validating individual modules.
 	expanded := make([]string, 0, len(req.Modules))
 	for _, m := range req.Modules {
 		if m == "geo" {

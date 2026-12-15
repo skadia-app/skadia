@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"slices"
 	"testing"
 	"time"
 
@@ -122,6 +123,47 @@ func TestReprocessSidecarStreamScopesKeepChildRows(t *testing.T) {
 	}
 	if n != 1 {
 		t.Fatalf("sensor rows = %d, want 1 kept", n)
+	}
+}
+
+func TestReprocessSidecarSelectiveRuleSources(t *testing.T) {
+	original := []byte(`{"file_format":"manual","sport_type":"cycling","started_at":"2021-06-13T07:00:00Z","description":"from original"}`)
+	for _, tc := range []struct {
+		name               string
+		initial, remaining []string
+	}{
+		{"sensors and totals ready", []string{"light", "stage1"}, nil},
+		{"sensors and totals pending", []string{"light", "sensors", "stage1", "totals"}, []string{"sensors", "totals"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newSportFlowFixture(t)
+			id := f.sidecarActivity(t, "manual", original, "description = 'stored'")
+			if err := f.h.DB.SetRuleSourcesUnavailable(t.Context(), f.userID, id, true, tc.initial...); err != nil {
+				t.Fatal(err)
+			}
+
+			check := func(wantDescription string, wantPending []string) {
+				t.Helper()
+				var description string
+				var pending []string
+				err := f.pool.QueryRow(t.Context(), `
+					SELECT description, rule_unavailable_sources
+					  FROM activities WHERE id = $1`, id).Scan(&description, &pending)
+				if err != nil {
+					t.Fatal(err)
+				}
+				slices.Sort(pending)
+				if description != wantDescription || !slices.Equal(pending, wantPending) {
+					t.Fatalf("description = %q, pending = %v, want %q and %v", description, pending, wantDescription, wantPending)
+				}
+			}
+
+			f.reprocess(t, id, "tags")
+			check("stored", tc.initial)
+			// A sidecar can refresh scalar fields but cannot supply sensor or stream rows.
+			f.reprocess(t, id, "sensors", "details")
+			check("from original", tc.remaining)
+		})
 	}
 }
 

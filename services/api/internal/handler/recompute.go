@@ -285,82 +285,25 @@ func writeRecomputeStartError(w http.ResponseWriter, r *http.Request, userID str
 	httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to start recompute", r.URL.Path)
 }
 
-// reprocessActivity is the shared core logic: download -> parse -> selectively replace data.
-// scope controls which categories to reprocess (nil = all):
-//
-//   - "streams":      streams + track. Needs file re-parse. Triggers RunStage1
-//     (track geometry feeds start_city / is_commute).
-//   - "devices":      recording device from the original, without rewriting sensors or tags.
-//   - "sensors":      sensor records and developer apps. Needs file re-parse.
-//     Triggers RunStage1 because re-parse rewrites activity metadata.
-//   - "details":      laps, splits, split summaries, lengths, climb pro events. Needs
-//     file re-parse. Triggers RunStage1 for the same reason.
-//   - "metrics":      all computed metrics (times, distances, HR, power, etc.). Needs
-//     file re-parse. Triggers RunStage1.
-//   - "sport_type":   sport_type + sub_type (only if not manually set). Triggers
-//     RunStage1 because sport labels depend on sport type.
-//   - "tags":         re-evaluate autotag rules and update tags. Triggers RunStage1
-//     (Stage 1 writes base tags like "Commute", "Indoor").
-//   - "geo":          Legacy aggregate for geo enrichment (summits, settlements,
-//     forests, water, borders, surfaces, lifts) plus stops for backwards compat.
-//   - "segments":     segment efforts + lap detection. Works purely on streams +
-//     activity metadata that already exists — does NOT trigger
-//     RunStage1 (no dependency on start_city / tags).
-//   - "best_efforts": recompute best effort records for this activity. Works on the
-//     stream only. Does NOT trigger RunStage1.
-//   - "running_form": compute duty factor, vertical ratio, GCT asymmetry + fatigue
-//     indices for canonical running subtypes with running-dynamics streams.
-//     Works on the stream only.
-//     Does NOT trigger RunStage1.
-//   - "speed_smooth": opt-in median filter on speed_ms. Never part of "all". Does
-//     NOT trigger RunStage1 (stream-only; see comment in block 8.).
-//   - "auto_title":   recompute title_auto from persisted enrichment state. Selected
-//     alone, it does not re-parse the original activity file.
-//
-// skipAnalyticsEvent suppresses PublishAnalyticsInvalidate when true (used in bulk recompute
-// to avoid flooding — the caller publishes a single invalidation after all workers complete).
-//
-// segColl, when non-nil, causes segment ranking to be deferred: affected segment
-// IDs are collected into segColl instead of ranked immediately. The caller is
-// responsible for ranking them after all workers complete.
+// reprocessActivity refreshes the selected parts of an activity. An empty
+// scope selects all normal stages. Speed smoothing is always opt-in.
+// Bulk runs suppress per-activity analytics and can defer segment ranking
+// by supplying a collector shared by their workers.
 func (h *Handler) reprocessActivity(ctx context.Context, activityID, userID string, scope map[string]bool, smoothWindow int, skipAnalyticsEvent bool, segColl *segCollector) error {
-	scopeFlags := buildRecomputeScopeFlags(scope)
 	if key, reason := h.recomputeScopeUnavailableReason(ctx, scope); key != "" {
 		return fmt.Errorf("feature %s unavailable: %s", key, reason)
 	}
-	allScope := scopeFlags.allScope // nil/empty = reprocess everything
-	doStreams := scopeFlags.doStreams
-	doSensors := scopeFlags.doSensors
-	doMetrics := scopeFlags.doMetrics
-	doSportType := scopeFlags.doSportType
-	doTags := scopeFlags.doTags
-	doDetails := scopeFlags.doDetails
-	doSegments := scopeFlags.doSegments
-	doBestEfforts := scopeFlags.doBestEfforts
-	doRunningForm := scopeFlags.doRunningForm
-	doSpeedSmooth := scopeFlags.doSpeedSmooth
-
-	doSummits := scopeFlags.doSummits
-	doSettlements := scopeFlags.doSettlements
-	doForests := scopeFlags.doForests
-	doWater := scopeFlags.doWater
-	doBorders := scopeFlags.doBorders
-	doSurfaces := scopeFlags.doSurfaces
-	doLifts := scopeFlags.doLifts
-	doGeo := scopeFlags.doGeo
-
-	doStops := scopeFlags.doStops
-	doAscents := scopeFlags.doAscents
-	doIntervals := scopeFlags.doIntervals
-	doStreamEnrichment := scopeFlags.doStreamEnrichment
-
-	if scopeFlags.autoTitleOnly() {
+	flags := buildRecomputeScopeFlags(scope)
+	if flags.autoTitleOnly() {
 		return h.recomputeTitleOnly(ctx, activityID, userID)
 	}
 
 	original, err := h.loadRecomputeOriginal(ctx, activityID, userID)
 	if err != nil {
 		return err
+	}
+	if original.sidecar != nil {
+		flags = flags.forSidecar()
 	}
 	info, data, mf := original.info, original.data, original.sidecar
 	devicesOnly := recomputeDevicesOnly(scope)
@@ -384,63 +327,44 @@ func (h *Handler) reprocessActivity(ctx context.Context, activityID, userID stri
 		return errReprocessPending
 	}
 
-	// A tags-only run consumes the stored snapshot. Re-parsing is still
-	// required for the identity checks above, but must not refresh weather,
-	// light, sessions, or any other unselected inputs.
-	doStage1 := doStreams || doMetrics || doSportType || doSensors || doDetails || doGeo
-	doGeoData := doSummits || doSettlements || doForests || doWater || doBorders || doSurfaces
-	doTotals := doMetrics || doSportType || ((doStreams || doSensors || doDetails) && mf == nil) || doSpeedSmooth
-	var pending []string
-	if doStage1 {
-		pending = append(pending, "stage1", "light")
-	}
-	if doTotals {
-		pending = append(pending, "totals")
-	}
-	if doSensors && mf == nil {
-		pending = append(pending, "sensors")
-	}
-	if doStops {
-		pending = append(pending, "stops")
-	}
-	if doAscents {
-		pending = append(pending, "ascents")
-	}
-	if doIntervals {
-		pending = append(pending, "intervals")
-	}
-	if doSummits {
-		pending = append(pending, "summits")
-	}
-	if doBorders {
-		pending = append(pending, "borders")
-	}
-	if doSurfaces {
-		pending = append(pending, "surfaces")
-	}
-	if doLifts {
-		pending = append(pending, "lift")
-	}
-	if doGeoData {
-		pending = append(pending, "geo")
-	}
-	if doSegments {
-		pending = append(pending, "segments", "laps")
-	}
-	if allScope {
-		pending = append(pending, "load", "weather")
-	}
-	if err := h.DB.SetRuleSourcesUnavailable(ctx, userID, activityID, true, pending...); err != nil {
+	if err := h.DB.SetRuleSourcesUnavailable(ctx, userID, activityID, true, flags.pendingRuleSources()...); err != nil {
 		return err
 	}
 	ready := func(sources ...string) error {
 		return h.DB.SetRuleSourcesUnavailable(ctx, userID, activityID, false, sources...)
 	}
 
+	allScope := flags.allScope
+	doStreams := flags.doStreams
+	doSensors := flags.doSensors
+	doMetrics := flags.doMetrics
+	doSportType := flags.doSportType
+	doTags := flags.doTags
+	doDetails := flags.doDetails
+	doSegments := flags.doSegments
+	doBestEfforts := flags.doBestEfforts
+	doRunningForm := flags.doRunningForm
+	doSpeedSmooth := flags.doSpeedSmooth
+	doSummits := flags.doSummits
+	doSettlements := flags.doSettlements
+	doForests := flags.doForests
+	doWater := flags.doWater
+	doBorders := flags.doBorders
+	doSurfaces := flags.doSurfaces
+	doLifts := flags.doLifts
+	doGeo := flags.doGeo
+	doStops := flags.doStops
+	doAscents := flags.doAscents
+	doIntervals := flags.doIntervals
+	doStreamEnrichment := flags.doStreamEnrichment
+	doStage1 := flags.doStage1
+	doGeoData := flags.doGeoData
+	doTotals := flags.rechecksTotals()
+
 	// Do this before rewriting any other category. An explicit device-only
 	// run reports a protected association for review. A broader run keeps it
 	// in place and can still refresh the other data.
-	if d := data.RecordingDevice; scopeFlags.doDevices && d != nil && mf == nil {
+	if d := data.RecordingDevice; flags.doDevices && d != nil {
 		// An unidentified exporter provides no evidence for a new assignment.
 		if !model.IsExportedRecorder(d.Type, d.ManufacturerID, d.ProductID) || data.SourceDevice != "" {
 			if err := h.DB.SetRuleSourcesUnavailable(ctx, userID, activityID, true, "recorder"); err != nil {
@@ -461,11 +385,8 @@ func (h *Handler) reprocessActivity(ctx context.Context, activityID, userID stri
 		return nil
 	}
 
-	// A sidecar carries no streams, sensors or laps, so replacing the stored
-	// child rows from it would only delete them.
 	fromSidecar := mf != nil
 	if fromSidecar {
-		doStreams, doSensors, doDetails = false, false, false
 		if doStage1 {
 			existing, getErr := h.DB.GetActivity(ctx, activityID)
 			if getErr != nil {
@@ -949,7 +870,7 @@ func (h *Handler) reprocessActivity(ctx context.Context, activityID, userID stri
 		}
 	}
 
-	if scopeFlags.doAutoTitle {
+	if flags.doAutoTitle {
 		if err := h.refreshRecomputeTitle(ctx, userID, activityID); err != nil {
 			slog.Warn("reprocess: auto title failed", "activity_id", activityID, "error", err)
 		}
