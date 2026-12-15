@@ -1,4 +1,10 @@
 export type { SplitMarker } from './activity/charts/timeline'
+export type { ZoomRange } from './activity/charts/useChartZoom'
+export {
+  type ChartBrushArea,
+  normalizeDataZoomPercentRange,
+  resolveBrushAreaDataRange,
+} from './activity/charts/chartInteractions'
 import * as echarts from 'echarts/core'
 import { useRef, useEffect, useMemo, useCallback, useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -63,6 +69,8 @@ import {
   computeGearData,
   buildSplitMarkLines,
 } from './activity/charts/timeline'
+import { setupChartInteractions, type TimelinePanelProps } from './activity/charts/chartInteractions'
+import { type ZoomRange, useChartZoom } from './activity/charts/useChartZoom'
 
 echarts.use([
   LineChart,
@@ -202,19 +210,6 @@ function buildTooltipPosLine(xVal: number, xMode: XMode, data: ChartData, unitOp
   return `${formatElapsed(xVal, data.maxElapsed)}\u2009\u00b7\u2009${distance}`
 }
 
-export interface ZoomRange {
-  startKm: number
-  endKm: number
-  /** Value-based percentage (0–100) of the X-axis range */
-  startPct: number
-  /** Value-based percentage (0–100) of the X-axis range */
-  endPct: number
-  /** Index into the streams array where the zoomed range starts */
-  startIdx: number
-  /** Index into the streams array where the zoomed range ends */
-  endIdx: number
-}
-
 interface Props {
   streams: StreamPoint[]
   onHover: (index: number | null) => void
@@ -239,8 +234,6 @@ interface Props {
   /** Activity ID — required for the Deko tab (DiveDecoPanel). */
   activityId?: string
 }
-
-// ── Main component ─────────────────────────────────────────────────────────────
 
 export default function ActivityCharts({
   streams,
@@ -338,8 +331,17 @@ export default function ActivityCharts({
     }
   }, [streams])
 
-  const [isZoomed, setIsZoomed] = useState(false)
-  const [xMode, setXMode] = useState<XMode>(defaultXMode ?? 'distance')
+  const {
+    isZoomed,
+    xMode,
+    switchXMode,
+    handleResetZoom,
+    registerChart,
+    unregisterChart,
+    brushZoomLockRef,
+    syncZoom,
+    stableBrushZoom,
+  } = useChartZoom(data, defaultXMode, onZoomChange, highlightRange)
 
   // Persistent chart order & visibility (per segGroup)
   const storageKey = `skadia-charts-${segGroup}`
@@ -433,153 +435,6 @@ export default function ActivityCharts({
     setDropTargetId(null)
   }, [])
 
-  const chartInstancesRef = useRef<Map<string, echarts.ECharts>>(new Map())
-  const isSyncingRef = useRef(false)
-  // Shared lock across all ChartPanel instances to prevent cascading brushEnd
-  // events from echarts.connect propagation (see brushEnd handler comment).
-  const brushZoomLockRef = useRef(false)
-
-  const registerChart = useCallback((id: string, chart: echarts.ECharts) => {
-    chartInstancesRef.current.set(id, chart)
-    chart.group = 'activity-charts'
-    echarts.connect('activity-charts')
-  }, [])
-
-  const unregisterChart = useCallback((id: string) => {
-    chartInstancesRef.current.delete(id)
-  }, [])
-
-  // ── Climb highlight: markArea on altitude chart ─────────────────────────────
-  // With showGradeColor there are two series: series[0] = colored area, series[1] = green line.
-  // markArea goes on the last series (which carries markLine/markPoint decorations).
-  useEffect(() => {
-    const altChart = chartInstancesRef.current.get('altitude')
-    if (!altChart) return
-    const opt = altChart.getOption() as { series?: unknown[] }
-    const seriesCount = opt.series?.length ?? 1
-    const markAreaSeries = Array.from({ length: seriesCount }, (_, i) =>
-      i === seriesCount - 1
-        ? {
-            markArea: highlightRange
-              ? {
-                  silent: true,
-                  itemStyle: { color: 'rgba(249, 115, 22, 0.3)' },
-                  data: [[{ xAxis: highlightRange.startKm }, { xAxis: highlightRange.endKm }]],
-                }
-              : { data: [] },
-          }
-        : {},
-    )
-    altChart.setOption({ series: markAreaSeries })
-  }, [highlightRange])
-
-  // ── Helper: convert percentage-based zoom range to km + stream indices for map
-  const pctToZoomRange = useCallback(
-    (startPct: number, endPct: number): ZoomRange => {
-      const xArr = xMode === 'distance' ? data.distanceKm : data.elapsedMin
-      const xMax = xMode === 'distance' ? data.maxDist : data.maxElapsed
-      const startVal = (startPct / 100) * xMax
-      const endVal = (endPct / 100) * xMax
-
-      const startIdx = findClosestIdx(xArr, startVal)
-      const endIdx = findClosestIdx(xArr, endVal)
-
-      let startKm: number, endKm: number
-      if (xMode === 'distance') {
-        startKm = startVal
-        endKm = endVal
-      } else {
-        startKm = data.distanceKm[startIdx] ?? 0
-        endKm = data.distanceKm[endIdx] ?? data.maxDist
-      }
-      return { startKm, endKm, startPct, endPct, startIdx, endIdx }
-    },
-    [xMode, data],
-  )
-
-  // Dedup guard — prevents cascading renders from echarts.connect propagation
-  const lastSyncRef = useRef<{ s: number; e: number } | null>(null)
-
-  // ── Sync zoom across charts (mouse wheel / pan) ──────────────────────────
-  const syncZoom = useCallback(
-    (start: number, end: number, sourceId: string) => {
-      if (isSyncingRef.current) return
-      // Dedup: skip if same values (echarts.connect fires events on all connected charts)
-      const rs = Math.round(start * 100)
-      const re = Math.round(end * 100)
-      if (lastSyncRef.current && lastSyncRef.current.s === rs && lastSyncRef.current.e === re) return
-      lastSyncRef.current = { s: rs, e: re }
-
-      isSyncingRef.current = true
-      chartInstancesRef.current.forEach((chart, id) => {
-        if (id !== sourceId) {
-          chart.dispatchAction({ type: 'dataZoom', dataZoomIndex: 0, start, end })
-        }
-      })
-
-      const zoomed = start > 0.5 || end < 99.5
-      setIsZoomed(zoomed)
-      onZoomChange?.(zoomed ? pctToZoomRange(start, end) : null)
-
-      isSyncingRef.current = false
-    },
-    [onZoomChange, pctToZoomRange],
-  )
-
-  // ── Brush zoom: receives DATA VALUES, converts to percentage start/end ────
-  // Percentage-based dispatch is reliable with filterMode:'none' on value axes.
-  // After zooming, brush mode is deactivated so drag-to-pan works.
-  const handleBrushZoomFn = useCallback(
-    (startVal: number, endVal: number) => {
-      const xMax = xMode === 'distance' ? data.maxDist : data.maxElapsed
-      if (xMax <= 0) return
-
-      const startPct = Math.max(0, (startVal / xMax) * 100)
-      const endPct = Math.min(100, (endVal / xMax) * 100)
-      if (endPct - startPct < 0.5) return // ignore tiny selections
-
-      // Set dedup guard BEFORE dispatching so echarts.connect echoes are skipped
-      lastSyncRef.current = { s: Math.round(startPct * 100), e: Math.round(endPct * 100) }
-
-      isSyncingRef.current = true
-      chartInstancesRef.current.forEach(chart => {
-        chart.dispatchAction({ type: 'dataZoom', dataZoomIndex: 0, start: startPct, end: endPct })
-        chart.dispatchAction({ type: 'brush', command: 'clear', areas: [] })
-        chart.dispatchAction({
-          type: 'takeGlobalCursor',
-          key: 'brush',
-          brushOption: { brushType: false },
-        })
-      })
-      isSyncingRef.current = false
-
-      setIsZoomed(true)
-
-      // Compute stream indices + km range for the map highlight
-      const xArr = xMode === 'distance' ? data.distanceKm : data.elapsedMin
-      const startIdx = findClosestIdx(xArr, startVal)
-      const endIdx = findClosestIdx(xArr, endVal)
-
-      let startKm: number, endKm: number
-      if (xMode === 'distance') {
-        startKm = startVal
-        endKm = endVal
-      } else {
-        startKm = data.distanceKm[startIdx] ?? 0
-        endKm = data.distanceKm[endIdx] ?? data.maxDist
-      }
-      onZoomChange?.({ startKm, endKm, startPct, endPct, startIdx, endIdx })
-    },
-    [xMode, data, onZoomChange],
-  )
-
-  // Stable ref so ChartPanel closures always call the latest version
-  const brushHandlerRef = useRef(handleBrushZoomFn)
-  useEffect(() => {
-    brushHandlerRef.current = handleBrushZoomFn
-  }, [handleBrushZoomFn])
-  const stableBrushZoom = useCallback((s: number, e: number) => brushHandlerRef.current(s, e), [])
-
   const pendingChartOrderRef = useRef<string[] | null>(null)
   useEffect(() => {
     if (pendingChartOrderRef.current !== null) {
@@ -587,46 +442,6 @@ export default function ActivityCharts({
       pendingChartOrderRef.current = null
     }
   })
-
-  // ── Reset zoom: restore full view, reactivate brush ─────────────────────
-  const handleResetZoom = useCallback(() => {
-    lastSyncRef.current = null
-    isSyncingRef.current = true
-    chartInstancesRef.current.forEach(chart => {
-      chart.dispatchAction({ type: 'dataZoom', dataZoomIndex: 0, start: 0, end: 100 })
-      // Reactivate brush so the user can draw a new selection
-      chart.dispatchAction({
-        type: 'takeGlobalCursor',
-        key: 'brush',
-        brushOption: { brushType: 'lineX', brushMode: 'single' },
-      })
-    })
-    isSyncingRef.current = false
-    setIsZoomed(false)
-    onZoomChange?.(null)
-  }, [onZoomChange])
-
-  const switchXMode = useCallback(
-    (mode: XMode) => {
-      if (isZoomed) {
-        lastSyncRef.current = null
-        isSyncingRef.current = true
-        chartInstancesRef.current.forEach(chart => {
-          chart.dispatchAction({ type: 'dataZoom', dataZoomIndex: 0, start: 0, end: 100 })
-          chart.dispatchAction({
-            type: 'takeGlobalCursor',
-            key: 'brush',
-            brushOption: { brushType: 'lineX', brushMode: 'single' },
-          })
-        })
-        isSyncingRef.current = false
-        setIsZoomed(false)
-        onZoomChange?.(null)
-      }
-      setXMode(mode)
-    },
-    [isZoomed, onZoomChange],
-  )
 
   if (streams.length === 0) return null
 
@@ -1061,19 +876,7 @@ export default function ActivityCharts({
         color: DEV_FIELD_COLOR,
         tabKey: null,
       },
-      <DeveloperFieldChart
-        activityId={activityId}
-        streams={streams}
-        data={data}
-        xMode={xMode}
-        unitOptions={unitOptions}
-        onHover={wrappedOnHover}
-        onBrushZoom={stableBrushZoom}
-        onSyncZoom={syncZoom}
-        onRegister={registerChart}
-        onUnregister={unregisterChart}
-        brushZoomLockRef={brushZoomLockRef}
-      />,
+      <DeveloperFieldChart {...common} chartId="developer-fields" activityId={activityId} streams={streams} />,
     )
   }
 
@@ -1260,193 +1063,6 @@ export default function ActivityCharts({
   )
 }
 
-interface ChartInteractionOpts {
-  chart: echarts.ECharts
-  chartId: string
-  onHover: (index: number | null) => void
-  onBrushZoom: (startValue: number, endValue: number) => void
-  onSyncZoom: (start: number, end: number, sourceId: string) => void
-  onRegister: (id: string, chart: echarts.ECharts) => void
-  onUnregister: (id: string) => void
-  brushZoomLockRef: React.MutableRefObject<boolean>
-  xMax: number
-  xData: number[]
-}
-
-export type ChartBrushArea = { range?: [number, number]; coordRange?: [number, number] }
-
-export function resolveBrushAreaDataRange(
-  chart: Pick<echarts.ECharts, 'convertFromPixel'>,
-  area: ChartBrushArea,
-): [number, number] | null {
-  if (area.range) {
-    const start = chart.convertFromPixel({ xAxisIndex: 0 }, area.range[0])
-    const end = chart.convertFromPixel({ xAxisIndex: 0 }, area.range[1])
-    if (start == null || end == null) return null
-    return [start as number, end as number]
-  }
-  if (area.coordRange) return area.coordRange
-  return null
-}
-
-export function normalizeDataZoomPercentRange(params: unknown, xMax: number): [number, number] | null {
-  const p = params as {
-    batch?: Array<{ start?: number; end?: number; startValue?: number; endValue?: number }>
-    start?: number
-    end?: number
-    startValue?: number
-    endValue?: number
-  }
-  const z = p.batch?.[0] ?? p
-  if (typeof z.start === 'number' && typeof z.end === 'number') return [z.start, z.end]
-  if (typeof z.startValue === 'number' && typeof z.endValue === 'number' && xMax > 0) {
-    return [
-      Math.max(0, Math.min(100, (z.startValue / xMax) * 100)),
-      Math.max(0, Math.min(100, (z.endValue / xMax) * 100)),
-    ]
-  }
-  return null
-}
-
-function setupChartInteractions(opts: ChartInteractionOpts): () => void {
-  const { chart, chartId, onHover, onBrushZoom, onSyncZoom, onRegister, onUnregister, brushZoomLockRef, xMax, xData } =
-    opts
-
-  onRegister(chartId, chart)
-
-  chart.dispatchAction({
-    type: 'takeGlobalCursor',
-    key: 'brush',
-    brushOption: { brushType: 'lineX', brushMode: 'single' },
-  })
-
-  // ZRender mousemove for reliable real-hover detection.
-  // For type:'value' xAxis, showTip does NOT include dataIndex in real-hover params,
-  // so we use ZRender directly and convert pixel → axis value → closest stream index.
-  const zr = chart.getZr()
-  let lastHoverIdx: number | null = null
-
-  const zrMouseMove = (e: unknown) => {
-    const event = e as { offsetX?: number; offsetY?: number }
-    if (event.offsetX == null || event.offsetY == null) return
-    const inGrid = chart.containPixel({ gridIndex: 0 }, [event.offsetX, event.offsetY])
-    if (!inGrid) {
-      if (lastHoverIdx !== null) {
-        lastHoverIdx = null
-        onHover(null)
-      }
-      return
-    }
-    const xVal = chart.convertFromPixel({ xAxisIndex: 0 }, event.offsetX) as number | null
-    if (xVal == null) {
-      if (lastHoverIdx !== null) {
-        lastHoverIdx = null
-        onHover(null)
-      }
-      return
-    }
-    const idx = findClosestIdx(xData, xVal)
-    if (idx !== lastHoverIdx) {
-      lastHoverIdx = idx
-      onHover(idx)
-    }
-  }
-
-  const zrMouseOut = () => {
-    if (lastHoverIdx !== null) {
-      lastHoverIdx = null
-      onHover(null)
-    }
-  }
-
-  zr.on('mousemove', zrMouseMove)
-  zr.on('mouseout', zrMouseOut)
-
-  // showTip/hideTip sync: echarts.connect propagates tooltip events across all group members.
-  // ECharts' getDataParams()/axisTrigger already maps sample-indices back to raw stream indices
-  // via data.getRawIndex() — so params.dataIndex is safe to use even with sampling:'lttb'.
-  chart.on('showTip', (params: unknown) => {
-    const typed = params as { dataIndex?: number }
-    if (typed.dataIndex != null) {
-      const idx = typed.dataIndex
-      if (idx !== lastHoverIdx) {
-        lastHoverIdx = idx
-        onHover(idx)
-      }
-    }
-  })
-  chart.on('hideTip', () => {
-    if (lastHoverIdx !== null) {
-      lastHoverIdx = null
-      onHover(null)
-    }
-  })
-
-  let pendingBrushAreas: ChartBrushArea[] | null = null
-
-  chart.on('brush', (params: unknown) => {
-    const p = params as {
-      areas?: ChartBrushArea[]
-      batch?: Array<{ areas?: ChartBrushArea[] }>
-    }
-    const areas = p.areas ?? p.batch?.[0]?.areas
-    if (areas && areas.length > 0) pendingBrushAreas = [...areas]
-  })
-
-  // Brush gesture ended → zoom all charts + map.
-  // Uses shared brushZoomLockRef to prevent cascading: dataZoom dispatch
-  // triggers brushEnd again on all echarts.connect'd charts with the SAME
-  // pixel range but a DIFFERENT axis scale → exponential zoom-in.
-  chart.on('brushEnd', (params: unknown) => {
-    if (brushZoomLockRef.current) return
-    brushZoomLockRef.current = true
-
-    const p = params as {
-      areas?: ChartBrushArea[]
-      batch?: Array<{ areas?: ChartBrushArea[] }>
-    }
-    const directAreas = p.areas ?? p.batch?.[0]?.areas
-    const areas = directAreas && directAreas.length > 0 ? directAreas : pendingBrushAreas
-    pendingBrushAreas = null
-    if (!areas || areas.length === 0) {
-      brushZoomLockRef.current = false
-      return
-    }
-
-    const area = areas[0]
-    const dataRange = resolveBrushAreaDataRange(chart, area)
-    if (!dataRange) {
-      brushZoomLockRef.current = false
-      return
-    }
-    const [startData, endData] = dataRange
-
-    if (endData <= startData) {
-      brushZoomLockRef.current = false
-      return
-    }
-    onBrushZoom(Math.max(0, startData), Math.min(xMax, endData))
-
-    requestAnimationFrame(() => {
-      brushZoomLockRef.current = false
-    })
-  })
-
-  // Mouse-wheel / pan → sync all other charts + update map.
-  chart.on('dataZoom', (params: unknown) => {
-    const range = normalizeDataZoomPercentRange(params, xMax)
-    if (range) onSyncZoom(range[0], range[1], chartId)
-  })
-
-  return () => {
-    onUnregister(chartId)
-    zr.off('mousemove', zrMouseMove)
-    zr.off('mouseout', zrMouseOut)
-  }
-}
-
-// ── Developer Field Chart ─────────────────────────────────────────────────────
-
 const DEV_FIELD_MEANINGFUL_UNITS = new Set([
   'Watts',
   'kN/m',
@@ -1497,33 +1113,13 @@ function groupDevFieldsByUnit(fields: DeveloperFieldInfo[]): Map<string, Develop
 
 const DEV_FIELD_COLOR = '#8b5cf6'
 
-interface DeveloperFieldChartProps {
+interface DeveloperFieldChartProps extends TimelinePanelProps {
   activityId: string
   streams: StreamPoint[]
-  data: ChartData
-  xMode: XMode
-  onHover: (index: number | null) => void
-  onBrushZoom: (startValue: number, endValue: number) => void
-  onSyncZoom: (start: number, end: number, sourceId: string) => void
-  onRegister: (id: string, chart: echarts.ECharts) => void
-  onUnregister: (id: string) => void
-  brushZoomLockRef: React.MutableRefObject<boolean>
-  unitOptions?: UnitFormatOptions
 }
 
-function DeveloperFieldChart({
-  activityId,
-  streams,
-  data,
-  xMode,
-  onHover,
-  onBrushZoom,
-  onSyncZoom,
-  onRegister,
-  onUnregister,
-  brushZoomLockRef,
-  unitOptions,
-}: DeveloperFieldChartProps) {
+function DeveloperFieldChart(props: DeveloperFieldChartProps) {
+  const { activityId, streams, data, xMode, unitOptions } = props
   const { t } = useTranslation()
   const { data: devFieldInfos, isLoading } = useQuery<DeveloperFieldInfo[]>({
     queryKey: ['developer-fields', activityId],
@@ -1703,22 +1299,7 @@ function DeveloperFieldChart({
       }
     },
     [fields, fieldValues, data, xMode, unitOptions],
-    chart => {
-      const xData = xMode === 'distance' ? data.distanceKm : data.elapsedMin
-      const xMax = xMode === 'distance' ? data.maxDist : data.maxElapsed
-      return setupChartInteractions({
-        chart,
-        chartId: 'developer-fields',
-        onHover,
-        onBrushZoom,
-        onSyncZoom,
-        onRegister,
-        onUnregister,
-        brushZoomLockRef,
-        xMax,
-        xData,
-      })
-    },
+    chart => setupChartInteractions(chart, props),
   )
 
   return (
@@ -1744,35 +1325,8 @@ function DeveloperFieldChart({
   )
 }
 
-// ── Deco Time Series Chart Panel (Diving) ────────────────────────────────────
-
-interface DecoChartPanelProps {
-  chartId: string
-  data: ChartData
-  onHover: (index: number | null) => void
-  onBrushZoom: (startValue: number, endValue: number) => void
-  onSyncZoom: (start: number, end: number, sourceId: string) => void
-  onRegister: (id: string, chart: echarts.ECharts) => void
-  onUnregister: (id: string) => void
-  brushZoomLockRef: React.MutableRefObject<boolean>
-  xMode: XMode
-  unitOptions?: UnitFormatOptions
-  splitMarkers?: SplitMarker[]
-}
-
-function DecoChartPanel({
-  chartId,
-  data,
-  onHover,
-  onBrushZoom,
-  onSyncZoom,
-  onRegister,
-  onUnregister,
-  brushZoomLockRef,
-  xMode,
-  unitOptions,
-  splitMarkers,
-}: DecoChartPanelProps) {
+function DecoChartPanel(props: TimelinePanelProps) {
+  const { data, xMode, unitOptions, splitMarkers } = props
   const { t } = useTranslation()
   const hasNdl = hasValidData(data.ndlMin)
   const hasCns = hasValidData(data.cnsPct)
@@ -1978,22 +1532,7 @@ function DecoChartPanel({
       }
     },
     [data, xMode, splitMarkers, unitOptions, hasNdl, hasCns, hasN2, hasDecoStop],
-    chart => {
-      const xData = xMode === 'distance' ? data.distanceKm : data.elapsedMin
-      const xMax = xMode === 'distance' ? data.maxDist : data.maxElapsed
-      return setupChartInteractions({
-        chart,
-        chartId,
-        onHover,
-        onBrushZoom,
-        onSyncZoom,
-        onRegister,
-        onUnregister,
-        brushZoomLockRef,
-        xMax,
-        xData,
-      })
-    },
+    chart => setupChartInteractions(chart, props),
   )
 
   return (
@@ -2050,8 +1589,6 @@ function DecoChartPanel({
     </div>
   )
 }
-
-// ── Power Phase Gauge (Pedal Analytics) ──────────────────────────────────────
 
 interface PowerPhaseAvg {
   leftStart: number
@@ -2292,11 +1829,7 @@ function PowerPhaseGaugePanel({
   )
 }
 
-// ── Pedal Analytics Dual-Axis Chart Panel ─────────────────────────────────────
-
-interface PedalDualChartPanelProps {
-  chartId: string
-  data: ChartData
+interface PedalDualChartPanelProps extends TimelinePanelProps {
   leftValues: number[]
   rightValues: number[]
   leftLabel: string
@@ -2309,40 +1842,25 @@ interface PedalDualChartPanelProps {
   rightTooltipSuffix: string
   /** Unit string shown in the header after label (default: "%") */
   headerUnit?: string
-  onHover: (index: number | null) => void
-  onBrushZoom: (startValue: number, endValue: number) => void
-  onSyncZoom: (start: number, end: number, sourceId: string) => void
-  onRegister: (id: string, chart: echarts.ECharts) => void
-  onUnregister: (id: string) => void
-  brushZoomLockRef: React.MutableRefObject<boolean>
-  xMode: XMode
-  unitOptions?: UnitFormatOptions
-  splitMarkers?: SplitMarker[]
 }
 
-function PedalDualChartPanel({
-  chartId,
-  data,
-  leftValues,
-  rightValues,
-  leftLabel,
-  rightLabel,
-  leftColor,
-  rightColor,
-  tooltipTitle,
-  leftTooltipSuffix,
-  rightTooltipSuffix,
-  headerUnit = '%',
-  onHover,
-  onBrushZoom,
-  onSyncZoom,
-  onRegister,
-  onUnregister,
-  brushZoomLockRef,
-  xMode,
-  unitOptions,
-  splitMarkers,
-}: PedalDualChartPanelProps) {
+function PedalDualChartPanel(props: PedalDualChartPanelProps) {
+  const {
+    data,
+    leftValues,
+    rightValues,
+    leftLabel,
+    rightLabel,
+    leftColor,
+    rightColor,
+    tooltipTitle,
+    leftTooltipSuffix,
+    rightTooltipSuffix,
+    headerUnit = '%',
+    xMode,
+    unitOptions,
+    splitMarkers,
+  } = props
   const { t } = useTranslation()
   const containerRef = useECharts(
     () => {
@@ -2497,22 +2015,7 @@ function PedalDualChartPanel({
       rightTooltipSuffix,
       headerUnit,
     ],
-    chart => {
-      const xData = xMode === 'distance' ? data.distanceKm : data.elapsedMin
-      const xMax = xMode === 'distance' ? data.maxDist : data.maxElapsed
-      return setupChartInteractions({
-        chart,
-        chartId,
-        onHover,
-        onBrushZoom,
-        onSyncZoom,
-        onRegister,
-        onUnregister,
-        brushZoomLockRef,
-        xMax,
-        xData,
-      })
-    },
+    chart => setupChartInteractions(chart, props),
   )
 
   return (
@@ -2547,8 +2050,6 @@ function PedalDualChartPanel({
     </div>
   )
 }
-
-// ── Speed/Pace Unified Chart Panel ────────────────────────────────────────────
 
 /** 30-second simple moving average — smooths noisy per-second pace data. */
 function sma(arr: number[], window = 30): number[] {
@@ -2587,39 +2088,14 @@ const COLOR_GARMIN_GAP = '#F59E0B'
 const COLOR_RE3_GAP = '#10B981'
 const COLOR_COROS_EFFORT = '#06B6D4'
 
-interface SpeedPaceChartPanelProps {
-  chartId: string
-  data: ChartData
+interface SpeedPaceChartPanelProps extends TimelinePanelProps {
   speedMode: 'speed' | 'pace'
   onSpeedModeChange: (mode: 'speed' | 'pace') => void
   sportType: string
-  onHover: (index: number | null) => void
-  onBrushZoom: (startValue: number, endValue: number) => void
-  onSyncZoom: (start: number, end: number, sourceId: string) => void
-  onRegister: (id: string, chart: echarts.ECharts) => void
-  onUnregister: (id: string) => void
-  brushZoomLockRef: React.MutableRefObject<boolean>
-  xMode: XMode
-  unitOptions?: UnitFormatOptions
-  splitMarkers?: SplitMarker[]
 }
 
-function SpeedPaceChartPanel({
-  chartId,
-  data,
-  speedMode,
-  onSpeedModeChange,
-  sportType,
-  onHover,
-  onBrushZoom,
-  onSyncZoom,
-  onRegister,
-  onUnregister,
-  brushZoomLockRef,
-  xMode,
-  unitOptions,
-  splitMarkers,
-}: SpeedPaceChartPanelProps) {
+function SpeedPaceChartPanel(props: SpeedPaceChartPanelProps) {
+  const { data, speedMode, onSpeedModeChange, sportType, xMode, unitOptions, splitMarkers } = props
   const { t } = useTranslation()
   const segGroup = getSegmentGroup(sportType)
   const isRowingSport = sportType === 'rowing'
@@ -3063,22 +2539,7 @@ function SpeedPaceChartPanel({
       paceLabel,
       speedLabel,
     ], // eslint-disable-line react-hooks/exhaustive-deps
-    chart => {
-      const xData = xMode === 'distance' ? data.distanceKm : data.elapsedMin
-      const xMax = xMode === 'distance' ? data.maxDist : data.maxElapsed
-      return setupChartInteractions({
-        chart,
-        chartId,
-        onHover,
-        onBrushZoom,
-        onSyncZoom,
-        onRegister,
-        onUnregister,
-        brushZoomLockRef,
-        xMax,
-        xData,
-      })
-    },
+    chart => setupChartInteractions(chart, props),
   )
 
   return (
@@ -3178,35 +2639,8 @@ function SpeedPaceChartPanel({
   )
 }
 
-// ── Running Dynamics Dual-Axis Chart Panel ─────────────────────────────────────
-
-interface RunningDynamicsChartPanelProps {
-  chartId: string
-  data: ChartData
-  onHover: (index: number | null) => void
-  onBrushZoom: (startValue: number, endValue: number) => void
-  onSyncZoom: (start: number, end: number, sourceId: string) => void
-  onRegister: (id: string, chart: echarts.ECharts) => void
-  onUnregister: (id: string) => void
-  brushZoomLockRef: React.MutableRefObject<boolean>
-  xMode: XMode
-  unitOptions?: UnitFormatOptions
-  splitMarkers?: SplitMarker[]
-}
-
-function RunningDynamicsChartPanel({
-  chartId,
-  data,
-  onHover,
-  onBrushZoom,
-  onSyncZoom,
-  onRegister,
-  onUnregister,
-  brushZoomLockRef,
-  xMode,
-  unitOptions,
-  splitMarkers,
-}: RunningDynamicsChartPanelProps) {
+function RunningDynamicsChartPanel(props: TimelinePanelProps) {
+  const { data, xMode, unitOptions, splitMarkers } = props
   const { t, i18n } = useTranslation()
   const language = currentLanguage(i18n.language)
   const gctLabel = fieldLabel('groundContactTime', '', language)
@@ -3367,22 +2801,7 @@ function RunningDynamicsChartPanel({
       } as echarts.EChartsCoreOption
     },
     [data, xMode, splitMarkers, unitOptions, gctLabel, verticalOscillationLabel, t],
-    chart => {
-      const xData = xMode === 'distance' ? data.distanceKm : data.elapsedMin
-      const xMax = xMode === 'distance' ? data.maxDist : data.maxElapsed
-      return setupChartInteractions({
-        chart,
-        chartId,
-        onHover,
-        onBrushZoom,
-        onSyncZoom,
-        onRegister,
-        onUnregister,
-        brushZoomLockRef,
-        xMax,
-        xData,
-      })
-    },
+    chart => setupChartInteractions(chart, props),
   )
 
   return (
@@ -3412,35 +2831,8 @@ function RunningDynamicsChartPanel({
   )
 }
 
-// ── Running Smoothness Chart Panel ────────────────────────────────────────────
-
-interface RunningSmoothnessChartPanelProps {
-  chartId: string
-  data: ChartData
-  onHover: (index: number | null) => void
-  onBrushZoom: (startValue: number, endValue: number) => void
-  onSyncZoom: (start: number, end: number, sourceId: string) => void
-  onRegister: (id: string, chart: echarts.ECharts) => void
-  onUnregister: (id: string) => void
-  brushZoomLockRef: React.MutableRefObject<boolean>
-  xMode: XMode
-  unitOptions?: UnitFormatOptions
-  splitMarkers?: SplitMarker[]
-}
-
-function RunningSmoothnessChartPanel({
-  chartId,
-  data,
-  onHover,
-  onBrushZoom,
-  onSyncZoom,
-  onRegister,
-  onUnregister,
-  brushZoomLockRef,
-  xMode,
-  unitOptions,
-  splitMarkers,
-}: RunningSmoothnessChartPanelProps) {
+function RunningSmoothnessChartPanel(props: TimelinePanelProps) {
+  const { data, xMode, unitOptions, splitMarkers } = props
   const { t } = useTranslation()
   const containerRef = useECharts(
     () => {
@@ -3575,22 +2967,7 @@ function RunningSmoothnessChartPanel({
       } as echarts.EChartsCoreOption
     },
     [data, xMode, splitMarkers, unitOptions, t],
-    chart => {
-      const xData = xMode === 'distance' ? data.distanceKm : data.elapsedMin
-      const xMax = xMode === 'distance' ? data.maxDist : data.maxElapsed
-      return setupChartInteractions({
-        chart,
-        chartId,
-        onHover,
-        onBrushZoom,
-        onSyncZoom,
-        onRegister,
-        onUnregister,
-        brushZoomLockRef,
-        xMax,
-        xData,
-      })
-    },
+    chart => setupChartInteractions(chart, props),
   )
 
   return (
@@ -3612,43 +2989,15 @@ function RunningSmoothnessChartPanel({
   )
 }
 
-// ── Scatter Chart Panel (for sporadic data like stroke distance) ──────────────
-
-interface ScatterChartPanelProps {
-  chartId: string
-  data: ChartData
+interface ScatterChartPanelProps extends TimelinePanelProps {
   values: number[]
   label: string
   unit: string
   color: string
-  onHover: (index: number | null) => void
-  onBrushZoom: (startValue: number, endValue: number) => void
-  onSyncZoom: (start: number, end: number, sourceId: string) => void
-  onRegister: (id: string, chart: echarts.ECharts) => void
-  onUnregister: (id: string) => void
-  brushZoomLockRef: React.MutableRefObject<boolean>
-  xMode: XMode
-  unitOptions?: UnitFormatOptions
-  splitMarkers?: SplitMarker[]
 }
 
-function ScatterChartPanel({
-  chartId,
-  data,
-  values,
-  label,
-  unit,
-  color,
-  onHover,
-  onBrushZoom,
-  onSyncZoom,
-  onRegister,
-  onUnregister,
-  brushZoomLockRef,
-  xMode,
-  unitOptions,
-  splitMarkers,
-}: ScatterChartPanelProps) {
+function ScatterChartPanel(props: ScatterChartPanelProps) {
+  const { data, values, label, unit, color, xMode, unitOptions, splitMarkers } = props
   const { t } = useTranslation()
   const containerRef = useECharts(
     () => {
@@ -3793,22 +3142,7 @@ function ScatterChartPanel({
       } as echarts.EChartsCoreOption
     },
     [data, values, xMode, splitMarkers, color, label, unit],
-    chart => {
-      const xData = xMode === 'distance' ? data.distanceKm : data.elapsedMin
-      const xMax = xMode === 'distance' ? data.maxDist : data.maxElapsed
-      return setupChartInteractions({
-        chart,
-        chartId,
-        onHover,
-        onBrushZoom,
-        onSyncZoom,
-        onRegister,
-        onUnregister,
-        brushZoomLockRef,
-        xMax,
-        xData,
-      })
-    },
+    chart => setupChartInteractions(chart, props),
   )
 
   return (
@@ -3824,31 +3158,18 @@ function ScatterChartPanel({
   )
 }
 
-// ── Individual Chart Panel ─────────────────────────────────────────────────────
-
-interface ChartPanelProps {
-  chartId: string
-  data: ChartData
+interface ChartPanelProps extends TimelinePanelProps {
   /** Data field key. Optional when overrideValues is provided (overrideValues takes precedence). */
   field?: FieldKey
   label: string
   unit: string
   color: string
   area?: boolean
-  onHover: (index: number | null) => void
-  onBrushZoom: (startValue: number, endValue: number) => void
-  onSyncZoom: (start: number, end: number, sourceId: string) => void
-  onRegister: (id: string, chart: echarts.ECharts) => void
-  onUnregister: (id: string) => void
-  brushZoomLockRef: React.MutableRefObject<boolean>
   markLines?: 'none' | 'max' | 'minmax'
   altitudeSmartY?: boolean
   /** Elevation chart: use grade_pct data for grade-based area colorization */
   showGradeColor?: boolean
-  xMode: XMode
-  unitOptions?: UnitFormatOptions
   sunMarkLines?: SunMarkLine[]
-  splitMarkers?: SplitMarker[]
   /** Override the data values array (used for pace mode: pre-converted values). */
   overrideValues?: number[]
   /** Invert the Y axis (used for pace mode so slower pace = lower on screen). */
@@ -3873,33 +3194,27 @@ interface ChartPanelProps {
   }>
 }
 
-function ChartPanel({
-  chartId,
-  data,
-  field,
-  unit,
-  label,
-  color,
-  area,
-  onHover,
-  onBrushZoom,
-  onSyncZoom,
-  onRegister,
-  onUnregister,
-  brushZoomLockRef,
-  markLines = 'none',
-  altitudeSmartY,
-  showGradeColor,
-  xMode,
-  unitOptions,
-  sunMarkLines,
-  splitMarkers,
-  overrideValues,
-  invertY,
-  tooltipValueFn,
-  yAxisFixed,
-  extraSeries,
-}: ChartPanelProps) {
+function ChartPanel(props: ChartPanelProps) {
+  const {
+    data,
+    field,
+    unit,
+    label,
+    color,
+    area,
+    markLines = 'none',
+    altitudeSmartY,
+    showGradeColor,
+    xMode,
+    unitOptions,
+    sunMarkLines,
+    splitMarkers,
+    overrideValues,
+    invertY,
+    tooltipValueFn,
+    yAxisFixed,
+    extraSeries,
+  } = props
   const { t } = useTranslation()
   // Resolve the underlying value array (either override or looked up by field key).
   const values = useMemo<number[]>(() => {
@@ -4239,22 +3554,7 @@ function ChartPanel({
       } as echarts.EChartsCoreOption
     },
     [data, field, xMode, splitMarkers, showGradeColor, values, invertY, yAxisFixed, extraSeries, sunMarkLines, t], // eslint-disable-line react-hooks/exhaustive-deps
-    chart => {
-      const xData = xMode === 'distance' ? data.distanceKm : data.elapsedMin
-      const xMax = xMode === 'distance' ? data.maxDist : data.maxElapsed
-      return setupChartInteractions({
-        chart,
-        chartId,
-        onHover,
-        onBrushZoom,
-        onSyncZoom,
-        onRegister,
-        onUnregister,
-        brushZoomLockRef,
-        xMax,
-        xData,
-      })
-    },
+    chart => setupChartInteractions(chart, props),
   )
 
   return (
@@ -4281,37 +3581,12 @@ function ChartPanel({
   )
 }
 
-// ── Gear Chart Panel (Gangschaltung — Treppenfunktion) ────────────────────────
-
-interface GearChartPanelProps {
-  chartId: string
-  data: ChartData
+interface GearChartPanelProps extends TimelinePanelProps {
   gearPoints: GearPoint[]
-  onHover: (index: number | null) => void
-  onBrushZoom: (startValue: number, endValue: number) => void
-  onSyncZoom: (start: number, end: number, sourceId: string) => void
-  onRegister: (id: string, chart: echarts.ECharts) => void
-  onUnregister: (id: string) => void
-  brushZoomLockRef: React.MutableRefObject<boolean>
-  xMode: XMode
-  unitOptions?: UnitFormatOptions
-  splitMarkers?: SplitMarker[]
 }
 
-function GearChartPanel({
-  chartId,
-  data,
-  gearPoints,
-  onHover,
-  onBrushZoom,
-  onSyncZoom,
-  onRegister,
-  onUnregister,
-  brushZoomLockRef,
-  xMode,
-  unitOptions,
-  splitMarkers,
-}: GearChartPanelProps) {
+function GearChartPanel(props: GearChartPanelProps) {
+  const { data, gearPoints, xMode, unitOptions, splitMarkers } = props
   const { t } = useTranslation()
   const xMax = xMode === 'distance' ? data.maxDist : data.maxElapsed
 
@@ -4492,21 +3767,7 @@ function GearChartPanel({
       } as echarts.EChartsCoreOption
     },
     [data, stepData, gearPoints, xMode, splitMarkers, unitOptions, xMax, t], // eslint-disable-line react-hooks/exhaustive-deps
-    chart => {
-      const xData = xMode === 'distance' ? data.distanceKm : data.elapsedMin
-      return setupChartInteractions({
-        chart,
-        chartId,
-        onHover,
-        onBrushZoom,
-        onSyncZoom,
-        onRegister,
-        onUnregister,
-        brushZoomLockRef,
-        xMax,
-        xData,
-      })
-    },
+    chart => setupChartInteractions(chart, props),
   )
 
   if (stepData.length === 0) return null
