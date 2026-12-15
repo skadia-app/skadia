@@ -104,3 +104,46 @@ func TestActivityEditVirtualHeatmapAndGear(t *testing.T) {
 		t.Fatal("explicit null did not clear the gear assignment")
 	}
 }
+
+func TestActivityEditOmittedAndEmptyTags(t *testing.T) {
+	const name = "Test label"
+	for _, tc := range []struct {
+		name            string
+		initiallyLinked bool
+		tags            []string
+		linked          bool
+	}{
+		{"add once", false, []string{"", name, name}, true},
+		{"omit", true, nil, true},
+		{"clear", true, []string{}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			db, user, id := activityEditTestDB(t)
+			ctx := context.Background()
+			tag, err := db.CreateTag(ctx, user, name, "#2468AC", "#FFFFFF", false, nil, nil, "", nil, nil, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			applyAndCheck := func(update model.ActivityUpdate, wantLinked bool) {
+				t.Helper()
+				a, err := db.UpdateActivity(ctx, id, user, &update)
+				if err != nil {
+					t.Fatal(err)
+				}
+				var linked bool
+				if err := db.Pool.QueryRow(ctx, `SELECT EXISTS (
+				SELECT FROM activity_tags WHERE activity_id = $1 AND tag_id = $2)`, id, tag.ID).Scan(&linked); err != nil {
+					t.Fatal(err)
+				}
+				if linked != wantLinked || (wantLinked && (len(a.Tags) != 1 || a.Tags[0] != tag.Name)) ||
+					(!wantLinked && len(a.Tags) != 0) {
+					t.Fatalf("tags %v, linked %t, want linked %t", a.Tags, linked, wantLinked)
+				}
+			}
+			if tc.initiallyLinked {
+				applyAndCheck(model.ActivityUpdate{Tags: []string{tag.Name}}, true)
+			}
+			applyAndCheck(model.ActivityUpdate{Title: &tc.name, Tags: tc.tags}, tc.linked)
+		})
+	}
+}
