@@ -1643,6 +1643,9 @@ func (db *DB) UpdateActivityWithSnapshot(ctx context.Context, id, userID string,
 		return nil, nil, fmt.Errorf("update activity: begin tx: %w", err)
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck
+	if err := LockUserTagAutomationLifecycleTx(ctx, tx, userID); err != nil {
+		return nil, nil, fmt.Errorf("update activity: %w", err)
+	}
 	var parsedSportType, parsedSubType *string
 	err = tx.QueryRow(ctx, `SELECT parsed_sport_type, parsed_sub_type FROM activities
 		WHERE id = $1 AND user_id = $2 FOR NO KEY UPDATE`, id, userID).Scan(&parsedSportType, &parsedSubType)
@@ -1881,6 +1884,16 @@ func (db *DB) updateLockedActivity(ctx context.Context, tx pgx.Tx, before *model
 // returns the users to pass to StartQueuedRecompute after the commit (none
 // when nothing was queued or the user has no such activity).
 func updateActivityColumnsTx(ctx context.Context, tx pgx.Tx, id, userID string, b *setBuilder) ([]string, error) {
+	if err := LockUserTagAutomationLifecycleTx(ctx, tx, userID); err != nil {
+		return nil, fmt.Errorf("update activity: %w", err)
+	}
+	var exists bool
+	if err := tx.QueryRow(ctx,
+		`SELECT true FROM activities WHERE id = $1 AND user_id = $2 FOR NO KEY UPDATE`,
+		id, userID,
+	).Scan(&exists); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return nil, fmt.Errorf("update activity: lock activity: %w", err)
+	}
 	args := append([]any{id, userID}, b.Args()...)
 	users, err := watchValueCheckInputsTx(ctx, tx, id, userID, func() error {
 		_, err := tx.Exec(ctx,
@@ -1895,6 +1908,9 @@ func updateActivityColumnsTx(ctx context.Context, tx pgx.Tx, id, userID string, 
 }
 
 func (db *DB) UpdateActivityMetadataTx(ctx context.Context, tx pgx.Tx, id, userID string, update *model.ActivityUpdate) (*model.Activity, error) {
+	if err := LockUserTagAutomationLifecycleTx(ctx, tx, userID); err != nil {
+		return nil, fmt.Errorf("update activity metadata: %w", err)
+	}
 	b := newSetBuilder(3)
 	clearSportConflict := update.SportType != nil || update.SubType != nil
 

@@ -36,7 +36,7 @@ func TestWriteTagToolsMetadata(t *testing.T) {
 	}
 }
 
-func TestCreateTagWriteToolCreatesAutoLocationTag(t *testing.T) {
+func TestCreateTagWriteToolCreatesLocationTag(t *testing.T) {
 	pool := testdb.Open(t)
 	userID := insertActivityToolUser(t, pool)
 	envelope := tagWriteEnvelope(t, pool, userID, "create_tag")
@@ -49,8 +49,8 @@ func TestCreateTagWriteToolCreatesAutoLocationTag(t *testing.T) {
 	if err != nil {
 		t.Fatalf("PrepareConfirmation: %v", err)
 	}
-	if !strings.Contains(prepared.Summary, "auto rule") {
-		t.Fatalf("summary = %q, want auto rule marker", prepared.Summary)
+	if prepared.SummaryParams["kind"] != "plain" {
+		t.Fatalf("summary params = %#v, want kind=plain", prepared.SummaryParams)
 	}
 	confirmEnvelopeTool(t, envelope, sessionID, "call-create-tag")
 	result, err := envelope.ExecuteConfirmed(context.Background(), ToolExecutionRequest{
@@ -68,7 +68,7 @@ func TestCreateTagWriteToolCreatesAutoLocationTag(t *testing.T) {
 	).Scan(&name, &color, &textColor, &isAuto, &category); err != nil {
 		t.Fatalf("select tag: %v", err)
 	}
-	if name != "Trail Favorit" || color != "#112233" || textColor != "#FFFFFF" || !isAuto || category != "standort" {
+	if name != "Trail Favorit" || color != "#112233" || textColor != "#FFFFFF" || isAuto || category != "standort" {
 		t.Fatalf("unexpected tag row: name=%q color=%q text=%q isAuto=%v category=%q", name, color, textColor, isAuto, category)
 	}
 }

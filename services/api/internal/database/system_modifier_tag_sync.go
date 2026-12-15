@@ -44,6 +44,30 @@ func (db *DB) WithSystemModifierTagSyncSuspended(
 	caller string,
 	activityIDs []string,
 	fn func(ctx context.Context, tx pgx.Tx) error,
+) error {
+	return db.withSystemModifierTagSyncSuspended(ctx, caller, "", activityIDs, fn)
+}
+
+// WithSystemModifierTagSyncSuspendedForUser is WithSystemModifierTagSyncSuspended
+// when the owning userID is already known. It acquires
+// LockUserTagAutomationLifecycleTx(ctx, tx, userID) as the very first statement
+// in the transaction before locking owned activities in deterministic PK order.
+func (db *DB) WithSystemModifierTagSyncSuspendedForUser(
+	ctx context.Context,
+	caller string,
+	userID string,
+	activityIDs []string,
+	fn func(ctx context.Context, tx pgx.Tx) error,
+) error {
+	return db.withSystemModifierTagSyncSuspended(ctx, caller, userID, activityIDs, fn)
+}
+
+func (db *DB) withSystemModifierTagSyncSuspended(
+	ctx context.Context,
+	caller string,
+	userID string,
+	activityIDs []string,
+	fn func(ctx context.Context, tx pgx.Tx) error,
 ) (err error) {
 	if fn == nil {
 		return fmt.Errorf("WithSystemModifierTagSyncSuspended: fn is nil")
@@ -110,10 +134,61 @@ func (db *DB) WithSystemModifierTagSyncSuspended(
 		}
 	}()
 
+	// Level 1 of the global lock hierarchy: acquire per-user tag/automation
+	// lifecycle advisory lock(s) BEFORE acquiring any row locks on activities
+	// or tags.
+	if userID != "" {
+		if e := LockUserTagAutomationLifecycleTx(ctx, tx, userID); e != nil {
+			err = fmt.Errorf("lock lifecycle: %w", e)
+			return err
+		}
+	} else {
+		uRows, e := tx.Query(ctx,
+			`SELECT DISTINCT user_id::text FROM activities WHERE id = ANY($1::uuid[]) ORDER BY 1`,
+			deduped,
+		)
+		if e != nil {
+			err = fmt.Errorf("resolve activity owners: %w", e)
+			return err
+		}
+		ownerIDs, e := pgx.CollectRows(uRows, pgx.RowTo[string])
+		if e != nil {
+			err = fmt.Errorf("collect activity owners: %w", e)
+			return err
+		}
+		for _, uid := range ownerIDs {
+			if e := LockUserTagAutomationLifecycleTx(ctx, tx, uid); e != nil {
+				err = fmt.Errorf("lock lifecycle: %w", e)
+				return err
+			}
+		}
+	}
+
 	gateStart = time.Now()
 	if _, e := tx.Exec(ctx, `SET LOCAL skadia.skip_system_modifier_tag_sync = 'true'`); e != nil {
 		err = fmt.Errorf("set skip flag: %w", e)
 		return err
+	}
+
+	// Level 2 of the global lock hierarchy: lock target activities in
+	// deterministic PK order before fn runs so callers that touch tags cannot
+	// invert the lock order against concurrent activity writes.
+	if userID != "" {
+		if _, e := tx.Exec(ctx,
+			`SELECT 1 FROM activities WHERE id = ANY($1::uuid[]) AND user_id = $2 ORDER BY id FOR NO KEY UPDATE`,
+			deduped, userID,
+		); e != nil {
+			err = fmt.Errorf("lock activities: %w", e)
+			return err
+		}
+	} else {
+		if _, e := tx.Exec(ctx,
+			`SELECT 1 FROM activities WHERE id = ANY($1::uuid[]) ORDER BY id FOR NO KEY UPDATE`,
+			deduped,
+		); e != nil {
+			err = fmt.Errorf("lock activities: %w", e)
+			return err
+		}
 	}
 
 	if e := fn(ctx, tx); e != nil {
@@ -139,9 +214,19 @@ func (db *DB) WithSystemModifierTagSyncSuspended(
 
 	// Record metrics only after a successful commit so a rollback leaves
 	// all counters unchanged.
+	m.recordResyncMetrics(caller, len(deduped), junctionsInserted, junctionsDeleted, tagsPromoted, removalsDropped, systemTagsSeeded)
+	return nil
+}
+
+func (m *systemModifierTagSyncMetrics) recordResyncMetrics(
+	caller string,
+	activitiesProcessed, junctionsInserted, junctionsDeleted, tagsPromoted, removalsDropped, systemTagsSeeded int,
+) {
+	if m == nil {
+		return
+	}
 	m.resyncCallsTotal.WithLabelValues(caller).Inc()
-	m.resyncActivitiesProcessed.Observe(float64(len(deduped)))
-	// skipGateActiveSeconds is observed by the defer above.
+	m.resyncActivitiesProcessed.Observe(float64(activitiesProcessed))
 	if junctionsInserted > 0 {
 		m.repairsTotal.WithLabelValues("junction_inserted").Add(float64(junctionsInserted))
 	}
@@ -157,7 +242,6 @@ func (db *DB) WithSystemModifierTagSyncSuspended(
 	if systemTagsSeeded > 0 {
 		m.repairsTotal.WithLabelValues("system_tag_seeded").Add(float64(systemTagsSeeded))
 	}
-	return nil
 }
 
 // assertSystemModifierTagSyncSkipFlagSet verifies that the

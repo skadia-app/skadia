@@ -56,8 +56,9 @@ type comparison struct {
 	Truncated bool         `json:"truncated"`
 }
 type tagInfo struct {
-	name   string
-	system bool
+	name       string
+	system     bool
+	systemCode string
 }
 type previewGuards struct {
 	tags                                 map[string]tagInfo
@@ -91,9 +92,9 @@ func (g previewGuards) setTag(id string, present bool) {
 	} else {
 		delete(g.assigned, id)
 	}
-	if t := g.tags[id]; t.system {
+	if t := g.tags[id]; t.system && t.systemCode != "" {
 		for _, sync := range tags.SystemTagSyncs {
-			if sync.SystemTag == t.name {
+			if sync.ModifierKey == t.systemCode {
 				g.values[sync.ModifierKey] = present
 			}
 		}
@@ -125,7 +126,7 @@ func (g previewGuards) state(r model.AutomationRule, d rules.Decision, input map
 			g.values[target] = value
 			if sync, ok := tags.SystemTagSyncByModifierKey(target); ok {
 				for id, t := range g.tags {
-					if t.system && t.name == sync.SystemTag {
+					if t.system && t.systemCode == sync.ModifierKey {
 						if value == true && g.assigned[id] == "" {
 							g.assigned[id] = "system"
 						}
@@ -144,7 +145,7 @@ func (g previewGuards) state(r model.AutomationRule, d rules.Decision, input map
 		}
 		id := ""
 		for k, t := range g.tags {
-			if t.system && t.name == spec.TagName {
+			if t.system && t.systemCode == spec.TagCode {
 				id = k
 				break
 			}
@@ -390,14 +391,14 @@ func SimulateSavedRules(ctx context.Context, db *database.DB, userID, ruleID str
 			}
 		}
 		tags := map[string]tagInfo{}
-		rows, err := tx.Query(ctx, "SELECT id::text,name,is_system FROM tags WHERE user_id=$1", userID)
+		rows, err := tx.Query(ctx, "SELECT id::text,name,is_system,COALESCE(system_code,'') FROM tags WHERE user_id=$1", userID)
 		if err != nil {
 			return err
 		}
 		for rows.Next() {
 			var id string
 			var t tagInfo
-			if err := rows.Scan(&id, &t.name, &t.system); err != nil {
+			if err := rows.Scan(&id, &t.name, &t.system, &t.systemCode); err != nil {
 				rows.Close()
 				return err
 			}

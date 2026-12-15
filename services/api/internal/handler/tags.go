@@ -34,7 +34,14 @@ type tagResponse struct {
 }
 
 func tagResponseFromModel(tag model.Tag) tagResponse {
-	return tagResponse{Tag: tag}
+	resp := tagResponse{Tag: tag}
+	if tag.SystemCode != nil && *tag.SystemCode != "" {
+		if dispKey, descKey, ok := automation.SystemTagDisplayKeysByCode(*tag.SystemCode); ok {
+			resp.DisplayKey = &dispKey
+			resp.DescriptionKey = &descKey
+		}
+	}
+	return resp
 }
 
 func tagResponsesFromModels(tags []model.Tag) []tagResponse {
@@ -98,11 +105,12 @@ func (h *Handler) CreateTag(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Derive is_auto from presence of conditions — never trust client-supplied flag
-	isAuto := len(req.ConditionGroups) > 2 || len(req.Conditions) > 2
-
-	tag, err := h.DB.CreateTag(r.Context(), userID, req.Name, req.Color, req.TextColor, isAuto, []byte(req.Conditions), []byte(req.ConditionGroups), req.ConditionsLogic, req.Description, req.Lat, req.Lng)
+	tag, err := h.DB.CreateTag(r.Context(), userID, req.Name, req.Color, req.TextColor, false, []byte(req.Conditions), []byte(req.ConditionGroups), req.ConditionsLogic, req.Description, req.Lat, req.Lng)
 	if err != nil {
+		if errors.Is(err, database.ErrTagNameConflict) {
+			httputil.WriteError(w, http.StatusConflict, "Conflict", "a tag with this name already exists", r.URL.Path)
+			return
+		}
 		slog.Error("create tag failed", "error", err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to create tag", r.URL.Path)
 		return
@@ -119,7 +127,16 @@ func (h *Handler) UpdateTag(w http.ResponseWriter, r *http.Request) {
 	}
 	tagID := chi.URLParam(r, "id")
 
-	// Use json.RawMessage for lat/lng so we can distinguish "absent" from "null".
+	bodyBytes, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+	if err != nil {
+		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "invalid JSON body", r.URL.Path)
+		return
+	}
+	var rawFields map[string]json.RawMessage
+	if err := json.Unmarshal(bodyBytes, &rawFields); err != nil {
+		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "invalid JSON body", r.URL.Path)
+		return
+	}
 	var req struct {
 		Name            string           `json:"name"`
 		Color           string           `json:"color"`
@@ -131,7 +148,7 @@ func (h *Handler) UpdateTag(w http.ResponseWriter, r *http.Request) {
 		Lat             *json.RawMessage `json:"lat"`
 		Lng             *json.RawMessage `json:"lng"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := json.Unmarshal(bodyBytes, &req); err != nil {
 		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "invalid JSON body", r.URL.Path)
 		return
 	}
@@ -145,58 +162,56 @@ func (h *Handler) UpdateTag(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var condBytes *[]byte
-	if req.Conditions != nil {
-		b := []byte(*req.Conditions)
+	if rawCond, ok := rawFields["conditions"]; ok {
+		b := []byte(rawCond)
 		condBytes = &b
 	}
 
 	var condGroupBytes *[]byte
-	if req.ConditionGroups != nil {
-		b := []byte(*req.ConditionGroups)
+	if rawCG, ok := rawFields["condition_groups"]; ok {
+		b := []byte(rawCG)
 		condGroupBytes = &b
 	}
 
-	// Derive is_auto from updated conditions — never trust client-supplied flag.
-	// Only recompute when at least one conditions field is being updated.
+	// Legacy tags.conditions is inactive; never promote is_auto from conditions.
 	var isAuto *bool
-	if req.Conditions != nil || req.ConditionGroups != nil {
-		var condGroupLen, condLen int
-		if req.ConditionGroups != nil {
-			condGroupLen = len(*req.ConditionGroups)
-		}
-		if req.Conditions != nil {
-			condLen = len(*req.Conditions)
-		}
-		v := condGroupLen > 2 || condLen > 2
-		isAuto = &v
-	}
 
-	// Parse lat/lng from raw JSON — nil raw = field absent = don't update.
-	// "null" raw = clear location. A number = set location.
+	// Distinguish absent lat/lng from explicit "null" (clear) or numeric coordinates.
 	var lat, lng *float64
-	locationPresent := req.Lat != nil || req.Lng != nil
-	if req.Lat != nil && string(*req.Lat) != "null" {
+	rawLat, hasLat := rawFields["lat"]
+	rawLng, hasLng := rawFields["lng"]
+	locationPresent := hasLat || hasLng
+	if hasLat && !bytes.Equal(bytes.TrimSpace(rawLat), []byte("null")) {
 		var f float64
-		if err := json.Unmarshal(*req.Lat, &f); err == nil {
+		if err := json.Unmarshal(rawLat, &f); err == nil {
 			lat = &f
 		}
 	}
-	if req.Lng != nil && string(*req.Lng) != "null" {
+	if hasLng && !bytes.Equal(bytes.TrimSpace(rawLng), []byte("null")) {
 		var f float64
-		if err := json.Unmarshal(*req.Lng, &f); err == nil {
+		if err := json.Unmarshal(rawLng, &f); err == nil {
 			lng = &f
 		}
 	}
 
-	// Guard: renaming a system modifier tag to another reserved name would reach
-	// the DB as a UNIQUE-violation with no useful error message. Detect and reject
-	// early with a 409 so the frontend shows a clear explanation.
-	// Only fires when (a) the request changes the name, (b) the existing tag is a
-	// promoted system modifier tag (IsSystem=true AND IsSystemModifierTagName), and
-	// (c) the new name is also reserved. Non-system rows with a reserved name (not
-	// yet promoted) are not blocked here; regular renames of system tags to
-	// non-reserved names pass through to the m.2 trigger for propagation.
-	if req.Name != "" {
+	// Enforce a strict JSON key allowlist on system tag updates: only
+	// presentation fields (color, text_color, description) and an unchanged
+	// non-null name are permitted. Any other key (including location, lat, lng,
+	// category, conditions, is_system, is_auto, system_code) is rejected with
+	// 409 Conflict.
+	hasDisallowedSystemKey := false
+	for key, rawVal := range rawFields {
+		switch key {
+		case "color", "text_color", "description":
+		case "name":
+			if bytes.Equal(bytes.TrimSpace(rawVal), []byte("null")) {
+				hasDisallowedSystemKey = true
+			}
+		default:
+			hasDisallowedSystemKey = true
+		}
+	}
+	if hasDisallowedSystemKey {
 		existing, loadErr := h.DB.GetTagByID(r.Context(), tagID, userID)
 		if loadErr != nil {
 			slog.Error("update tag: load existing tag failed", "error", loadErr)
@@ -207,18 +222,26 @@ func (h *Handler) UpdateTag(w http.ResponseWriter, r *http.Request) {
 			httputil.WriteError(w, http.StatusNotFound, "Not Found", "tag not found", r.URL.Path)
 			return
 		}
-		if existing.IsSystem && database.IsSystemModifierTagName(existing.Name) &&
-			req.Name != existing.Name && database.IsSystemModifierTagName(req.Name) {
-			httputil.WriteError(w, http.StatusConflict, "Conflict",
-				fmt.Sprintf("cannot rename system modifier tag %q to another reserved name %q; reserved names (Indoor, Pendeln, virtuell, E-Bike) are bound to specific modifier columns and cannot be aliased",
-					existing.Name, req.Name),
-				r.URL.Path)
+		if existing.IsSystem {
+			httputil.WriteError(w, http.StatusConflict, "Conflict", "only color, text_color, and description can be updated on system tags", r.URL.Path)
 			return
 		}
 	}
 
 	tag, err := h.DB.UpdateTag(r.Context(), tagID, userID, req.Name, req.Color, req.TextColor, isAuto, condBytes, condGroupBytes, req.ConditionsLogic, req.Description, lat, lng, locationPresent)
 	if err != nil {
+		if errors.Is(err, database.ErrSystemTagNameImmutable) {
+			httputil.WriteError(w, http.StatusConflict, "Conflict", "system tag names cannot be changed", r.URL.Path)
+			return
+		}
+		if errors.Is(err, database.ErrSystemTagFieldImmutable) {
+			httputil.WriteError(w, http.StatusConflict, "Conflict", "only color, text_color, and description can be updated on system tags", r.URL.Path)
+			return
+		}
+		if errors.Is(err, database.ErrTagNameConflict) {
+			httputil.WriteError(w, http.StatusConflict, "Conflict", "a tag with this name already exists", r.URL.Path)
+			return
+		}
 		slog.Error("update tag failed", "error", err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to update tag", r.URL.Path)
 		return
@@ -273,8 +296,12 @@ func (h *Handler) DeleteTag(w http.ResponseWriter, r *http.Request) {
 	).Scan(&coverFileID)
 
 	if err := h.DB.DeleteTag(r.Context(), tagID, userID); err != nil {
-		if err.Error() == "tag not found" {
+		if errors.Is(err, database.ErrNotFound) || err.Error() == "tag not found" {
 			httputil.WriteError(w, http.StatusNotFound, "Not Found", "tag not found", r.URL.Path)
+			return
+		}
+		if errors.Is(err, database.ErrSystemTagProtected) {
+			httputil.WriteError(w, http.StatusConflict, "Conflict", "system tags cannot be deleted", r.URL.Path)
 			return
 		}
 		slog.Error("delete tag failed", "error", err)
@@ -554,26 +581,19 @@ func (h *Handler) ServeTagCover(w http.ResponseWriter, r *http.Request) {
 	serveResolvedFile(w, r, resolved)
 }
 
-// tagOwnsHandlerRemovalReconcile reports whether the handler is responsible
-// for clearing this tag's activity_tag_removals row on assign. The resync
-// function skadia_resync_system_modifier_tags owns that row for
-// registry-backed system modifier tags (Indoor, Pendeln, virtuell, E-Bike);
-// the handler must skip those. All other tags — regular user tags AND
-// non-modifier system tags such as Wettkampf, Wetter, Frost — keep the
-// handler-level path. Both IsSystem AND IsSystemModifierTagName must be true
-// to skip: a non-promoted row with IsSystem=false and a reserved name still
-// belongs to the handler.
-func tagOwnsHandlerRemovalReconcile(tag *model.Tag) bool {
-	return !tag.IsSystem || !database.IsSystemModifierTagName(tag.Name)
+func isSystemModifierTag(tag *model.Tag) bool {
+	if tag == nil || !tag.IsSystem || tag.SystemCode == nil {
+		return false
+	}
+	return database.IsSystemModifierCode(*tag.SystemCode)
 }
 
-// isSystemNonModifierTag reports whether a tag is a system tag that is NOT
-// a registry-backed modifier tag. The unassign path calls RecordTagRemoval
-// only for these tags (system modifier tags have their own resync path;
-// regular user tags are never auto-assigned by enrichment so they need no
-// removal record). Both IsSystem AND NOT IsSystemModifierTagName must hold.
+func tagOwnsHandlerRemovalReconcile(tag *model.Tag) bool {
+	return !isSystemModifierTag(tag)
+}
+
 func isSystemNonModifierTag(tag *model.Tag) bool {
-	return tag.IsSystem && !database.IsSystemModifierTagName(tag.Name)
+	return tag != nil && tag.IsSystem && !isSystemModifierTag(tag)
 }
 
 // AssignActivitiesToTag manually assigns a list of activities to a tag.
@@ -610,38 +630,15 @@ func (h *Handler) AssignActivitiesToTag(w http.ResponseWriter, r *http.Request) 
 	}
 
 	isModifier := !tagOwnsHandlerRemovalReconcile(tag)
-	var beforeByID map[string]*model.Activity
-	if isModifier {
-		var snapErr error
-		beforeByID, snapErr = h.snapshotActivities(r.Context(), userID, req.ActivityIDs)
-		if snapErr != nil {
-			slog.Error("assign activities: snapshot activities failed", "tag_id", tagID, "error", snapErr)
-			httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to load activities", r.URL.Path)
-			return
-		}
-	}
-
-	accepted, err := h.DB.AssignActivitiesToTag(r.Context(), tagID, userID, req.ActivityIDs)
+	accepted, beforeByID, err := h.DB.ChangeTagAssignmentsWithSnapshots(r.Context(), tagID, userID, req.ActivityIDs, true)
 	if err != nil {
 		slog.Error("assign activities to tag failed", "tag_id", tagID, "error", err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to assign activities", r.URL.Path)
 		return
 	}
 
-	// Clear removal records only for IDs the DB layer actually accepted.
-	// Cross-user IDs and (for cycling-only E-Bike) non-cycling IDs are silently
-	// dropped upstream — no removal record, file refresh, or backfill should run
-	// for them.
-	// For system modifier tags, activity_tag_removals reconcile is handled by
-	// skadia_resync_system_modifier_tags inside the helper tx; a second
-	// ClearTagRemoval call from the handler would be a redundant double-write.
 	var postCommitErr error
 	if !isModifier {
-		for _, actID := range accepted {
-			if err := h.DB.ClearTagRemoval(r.Context(), actID, tagID); err != nil {
-				slog.Warn("clear tag removal", "err", err, "activity", actID, "tag", tagID)
-			}
-		}
 		if !deferActivityFileRefresh(r) {
 			var refreshErrs []error
 			for _, actID := range accepted {
@@ -891,36 +888,13 @@ func (h *Handler) UnassignActivitiesFromTag(w http.ResponseWriter, r *http.Reque
 	}
 
 	isModifier := !tagOwnsHandlerRemovalReconcile(tag)
-	var beforeByID map[string]*model.Activity
-	if isModifier {
-		var snapErr error
-		beforeByID, snapErr = h.snapshotActivities(r.Context(), userID, req.ActivityIDs)
-		if snapErr != nil {
-			slog.Error("unassign activities: snapshot activities failed", "tag_id", tagID, "error", snapErr)
-			httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to load activities", r.URL.Path)
-			return
-		}
-	}
-
-	accepted, err := h.DB.UnassignActivitiesFromTag(r.Context(), tagID, userID, req.ActivityIDs)
+	accepted, beforeByID, err := h.DB.ChangeTagAssignmentsWithSnapshots(r.Context(), tagID, userID, req.ActivityIDs, false)
 	if err != nil {
 		slog.Error("unassign activities from tag failed", "tag_id", tagID, "error", err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to unassign activities", r.URL.Path)
 		return
 	}
 
-	// Record removals only for IDs the DB layer actually accepted. Cross-user
-	// IDs are dropped upstream and must never produce a removal record.
-	// For system modifier tags, activity_tag_removals reconcile is handled by
-	// skadia_resync_system_modifier_tags inside the helper tx; recording a
-	// removal from the handler would be a redundant double-write.
-	if isSystemNonModifierTag(tag) {
-		for _, actID := range accepted {
-			if err := h.DB.RecordTagRemoval(r.Context(), actID, tagID); err != nil {
-				slog.Warn("record tag removal", "err", err, "activity", actID, "tag", tagID)
-			}
-		}
-	}
 	var postCommitErr error
 	if isModifier {
 		postCommitErr = h.reconcileActivitySnapshots(r.Context(), userID, accepted, beforeByID, deferActivityFileRefresh(r))
@@ -991,44 +965,22 @@ func (h *Handler) MergeTag(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var (
-		beforeByID  map[string]*model.Activity
-		affectedIDs []string
-	)
-	targetTag, targetErr := h.DB.GetTagByID(r.Context(), targetTagID, userID)
-	if targetErr != nil {
-		slog.Error("merge tag: get target tag failed", "tag_id", targetTagID, "error", targetErr)
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to load target tag", r.URL.Path)
-		return
-	}
-	if targetTag != nil && !tagOwnsHandlerRemovalReconcile(targetTag) {
-		ids, listErr := h.DB.ListTagAffectedActivityIDs(r.Context(), userID, req.SourceTagID)
-		if listErr != nil {
-			slog.Error("merge tag: list affected activities failed", "source_tag_id", req.SourceTagID, "error", listErr)
-			httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to load affected activities", r.URL.Path)
-			return
-		}
-		if len(ids) > 0 {
-			var snapErr error
-			beforeByID, snapErr = h.snapshotActivities(r.Context(), userID, ids)
-			if snapErr != nil {
-				slog.Error("merge tag: snapshot affected activities failed", "source_tag_id", req.SourceTagID, "error", snapErr)
-				httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to load affected activities", r.URL.Path)
-				return
-			}
-			for _, id := range ids {
-				if beforeByID[id] != nil {
-					affectedIDs = append(affectedIDs, id)
-				}
-			}
-		}
-	}
-
-	tag, err := h.DB.MergeTag(r.Context(), targetTagID, req.SourceTagID, userID)
+	res, err := h.DB.MergeTagWithResult(r.Context(), targetTagID, req.SourceTagID, userID)
 	if err != nil {
 		errMsg := err.Error()
 		if errMsg == "target tag not found" || errMsg == "source tag not found" {
 			httputil.WriteError(w, http.StatusNotFound, "Not Found", errMsg, r.URL.Path)
+			return
+		}
+		if conflictErr, ok := errors.AsType[*database.TagMergeConflictError](err); ok {
+			payload := map[string]any{
+				"status": "conflict",
+				"reason": conflictErr.Reason,
+			}
+			if len(conflictErr.ConflictingRules) > 0 {
+				payload["conflicting_rules"] = conflictErr.ConflictingRules
+			}
+			httputil.WriteJSON(w, http.StatusOK, payload)
 			return
 		}
 		if errMsg == "source_is_system" || errMsg == "source_has_rule" {
@@ -1042,32 +994,15 @@ func (h *Handler) MergeTag(w http.ResponseWriter, r *http.Request) {
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to merge tags", r.URL.Path)
 		return
 	}
-	if len(affectedIDs) > 0 {
-		if recErr := h.reconcileActivitySnapshots(r.Context(), userID, affectedIDs, beforeByID, deferActivityFileRefresh(r)); recErr != nil {
+	if len(res.AffectedIDs) > 0 {
+		if recErr := h.reconcileActivitySnapshots(r.Context(), userID, res.AffectedIDs, res.BeforeSnapshots, deferActivityFileRefresh(r)); recErr != nil {
 			slog.Error("merge tag: reconcile affected activities failed", "tag_id", targetTagID, "error", recErr)
 			httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "tags merged, but side-effect reconciliation failed", r.URL.Path)
 			return
 		}
 	}
 
-	httputil.WriteJSON(w, http.StatusOK, tagResponseFromModel(*tag))
-}
-
-func (h *Handler) snapshotActivities(ctx context.Context, userID string, ids []string) (map[string]*model.Activity, error) {
-	snaps := make(map[string]*model.Activity, len(ids))
-	for _, id := range ids {
-		if _, seen := snaps[id]; seen {
-			continue
-		}
-		a, err := h.DB.GetActivity(ctx, id)
-		if err != nil {
-			return nil, fmt.Errorf("load activity %s before tag mutation: %w", id, err)
-		}
-		if a != nil && a.UserID == userID {
-			snaps[id] = a
-		}
-	}
-	return snaps, nil
+	httputil.WriteJSON(w, http.StatusOK, tagResponseFromModel(*res.Tag))
 }
 
 func (h *Handler) reconcileActivitySnapshots(ctx context.Context, userID string, ids []string, beforeByID map[string]*model.Activity, skipFilePath bool) error {
@@ -1079,6 +1014,9 @@ func (h *Handler) reconcileActivitySnapshots(ctx context.Context, userID string,
 	var errs []error
 	for _, id := range ids {
 		before := beforeByID[id]
+		if before == nil {
+			before = beforeByID[strings.ToLower(id)]
+		}
 		if before == nil {
 			err := fmt.Errorf("missing before-snapshot for activity %s", id)
 			slog.Warn("tag mutation: missing before-snapshot for accepted activity", "activity_id", id)
@@ -1097,13 +1035,8 @@ func (h *Handler) reconcileActivitySnapshots(ctx context.Context, userID string,
 			continue
 		}
 		if _, recErr := reconciler.ReconcileAfterChange(ctx, before, after, activitysync.ReconcileOptions{
-			// Until modifier writes return locked snapshots, the same state on
-			// both sides may conceal an intervening update by another writer.
-			ForceGroupingRefresh: true,
-			ForceSidecarRefresh:  true,
-			ForceFilePathRefresh: true,
-			SyncBestEfforts:      syncBestEfforts,
-			SkipFilePath:         skipFilePath,
+			SyncBestEfforts: syncBestEfforts,
+			SkipFilePath:    skipFilePath,
 		}); recErr != nil {
 			slog.Warn("tag mutation: reconcile activity side effects failed", "activity_id", id, "error", recErr)
 			errs = append(errs, fmt.Errorf("reconcile activity %s: %w", id, recErr))
@@ -1301,6 +1234,10 @@ func (h *Handler) DeleteOrphanTag(w http.ResponseWriter, r *http.Request) {
 	}
 
 	affected, err := h.DB.DeleteOrphanTag(r.Context(), userID, req.Name)
+	if errors.Is(err, database.ErrTagNameConflict) {
+		httputil.WriteError(w, http.StatusConflict, "Conflict", "tag is no longer orphaned", r.URL.Path)
+		return
+	}
 	if err != nil {
 		slog.Error("delete orphan tag failed", "error", err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to delete orphan tag", r.URL.Path)

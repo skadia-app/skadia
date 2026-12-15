@@ -1,11 +1,16 @@
 package analytics
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 )
 
 func TestParseFilters_DateRange(t *testing.T) {
@@ -248,5 +253,131 @@ func TestPureAggregateHandlers_NoUserID(t *testing.T) {
 				t.Errorf("%s (B): expected 401, got %d", hh.name, rrB.Code)
 			}
 		})
+	}
+}
+
+func TestBuildWhereClause_CommuteAndRaceUseSystemCode(t *testing.T) {
+	for _, tc := range []struct {
+		query string
+		want  string
+		forb  string
+	}{
+		{"is_commute=true", "t_c.system_code = 'is_commute'", "Pendeln"},
+		{"is_commute=false", "a.id NOT IN (SELECT at_c.activity_id FROM activity_tags at_c JOIN tags t_c ON at_c.tag_id = t_c.id WHERE t_c.system_code = 'is_commute'", "Pendeln"},
+		{"is_race=true", "t_r.system_code = 'race'", "Wettkampf"},
+		{"is_race=false", "a.id NOT IN (SELECT at_r.activity_id FROM activity_tags at_r JOIN tags t_r ON at_r.tag_id = t_r.id WHERE t_r.system_code = 'race'", "Wettkampf"},
+	} {
+		r := httptest.NewRequest("GET", "/test?"+tc.query, nil)
+		f := ParseFilters(r)
+		clause, _ := f.BuildWhereClause(1)
+		if !strings.Contains(clause, tc.want) {
+			t.Errorf("%s: clause %q missing %q", tc.query, clause, tc.want)
+		}
+		if strings.Contains(clause, tc.forb) {
+			t.Errorf("%s: clause %q must not hardcode %q", tc.query, clause, tc.forb)
+		}
+	}
+}
+
+func TestAnalyticsFilter_IsCommuteAndIsRaceMatchBySystemCode(t *testing.T) {
+	pool := testdb.Open(t)
+	ctx := context.Background()
+	userID := uuid.NewString()
+	if _, err := pool.Exec(ctx,
+		`INSERT INTO users (id, username, email, email_verified, registration_source)
+		 VALUES ($1, $2, $3, true, 'test')`,
+		userID, "anf_"+userID[:8], "anf_"+userID[:8]+"@example.com",
+	); err != nil {
+		t.Fatalf("insert user: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), `DELETE FROM activities WHERE user_id = $1`, userID)
+		_, _ = pool.Exec(context.Background(), `UPDATE tags SET is_system = false, system_code = NULL WHERE user_id = $1`, userID)
+		_, _ = pool.Exec(context.Background(), `DELETE FROM users WHERE id = $1`, userID)
+	})
+
+	insertTag := func(name string, isSystem bool, code *string) string {
+		var id string
+		if err := pool.QueryRow(ctx,
+			`INSERT INTO tags (user_id, name, color, is_system, system_code)
+			 VALUES ($1, $2, '#111111', $3, $4) RETURNING id::text`,
+			userID, name, isSystem, code,
+		).Scan(&id); err != nil {
+			t.Fatalf("insert tag %q: %v", name, err)
+		}
+		return id
+	}
+	commuteCode, raceCode := "is_commute", "race"
+	sysCommute := insertTag("Pendeln (System)", true, &commuteCode)
+	sysRace := insertTag("Wettkampf (System)", true, &raceCode)
+	customCommute := insertTag("Pendeln", false, nil)
+	customRace := insertTag("Wettkampf", false, nil)
+
+	insertAct := func(tagID string) string {
+		id := uuid.NewString()
+		now := time.Now().UTC().Truncate(time.Second)
+		if _, err := pool.Exec(ctx,
+			`INSERT INTO activities (id, user_id, sport_type, started_at, ended_at)
+			 VALUES ($1, $2, 'running', $3, $4)`,
+			id, userID, now, now.Add(20*time.Minute),
+		); err != nil {
+			t.Fatalf("insert activity: %v", err)
+		}
+		if tagID != "" {
+			if _, err := pool.Exec(ctx,
+				`INSERT INTO activity_tags (activity_id, tag_id, assigned_by) VALUES ($1, $2, 'manual')`,
+				id, tagID,
+			); err != nil {
+				t.Fatalf("link tag: %v", err)
+			}
+		}
+		return id
+	}
+
+	actSysCommute := insertAct(sysCommute)
+	actSysRace := insertAct(sysRace)
+	actCustomCommute := insertAct(customCommute)
+	actCustomRace := insertAct(customRace)
+	actPlain := insertAct("")
+
+	queryIDs := func(query string) []string {
+		req := httptest.NewRequest("GET", "/analytics?"+query, nil)
+		f := ParseFilters(req)
+		where, args := f.BuildWhereClause(2)
+		allArgs := append([]any{userID}, args...)
+		rows, err := pool.Query(ctx,
+			`SELECT a.id::text FROM activities a WHERE a.user_id = $1 `+where+` ORDER BY a.id`,
+			allArgs...,
+		)
+		if err != nil {
+			t.Fatalf("query %s: %v", query, err)
+		}
+		defer rows.Close()
+		var ids []string
+		for rows.Next() {
+			var id string
+			if err := rows.Scan(&id); err != nil {
+				t.Fatalf("scan: %v", err)
+			}
+			ids = append(ids, id)
+		}
+		return ids
+	}
+
+	if got := queryIDs("is_commute=true"); !slices.Equal(got, []string{actSysCommute}) {
+		t.Fatalf("is_commute=true = %v, want [%s]", got, actSysCommute)
+	}
+	if got := queryIDs("is_race=true"); !slices.Equal(got, []string{actSysRace}) {
+		t.Fatalf("is_race=true = %v, want [%s]", got, actSysRace)
+	}
+	nonRace := queryIDs("is_race=false")
+	if slices.Contains(nonRace, actSysRace) || !slices.Contains(nonRace, actCustomRace) || !slices.Contains(nonRace, actPlain) {
+		t.Fatalf("is_race=false = %v, expected customRace(%s) and plain(%s) included and sysRace(%s) excluded",
+			nonRace, actCustomRace, actPlain, actSysRace)
+	}
+	nonCommute := queryIDs("is_commute=false")
+	if slices.Contains(nonCommute, actSysCommute) || !slices.Contains(nonCommute, actCustomCommute) || !slices.Contains(nonCommute, actPlain) {
+		t.Fatalf("is_commute=false = %v, expected customCommute(%s) and plain(%s) included and sysCommute(%s) excluded",
+			nonCommute, actCustomCommute, actPlain, actSysCommute)
 	}
 }

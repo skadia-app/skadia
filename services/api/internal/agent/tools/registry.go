@@ -165,8 +165,9 @@ type PreparedWrite struct {
 
 type WriteExecutionDeps struct {
 	*Deps
-	Tx          pgx.Tx
-	AfterCommit *[]func(context.Context)
+	Tx              pgx.Tx
+	AfterCommit     *[]func(context.Context)
+	AfterCommitSync *[]func(context.Context) error
 }
 
 type PreviewExecutionDeps struct {

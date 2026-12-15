@@ -572,8 +572,10 @@ func TestImportSourceReplacement(t *testing.T) {
 	e := newIVEnv(t)
 	probe := new(ivWeatherProbe)
 	e.svc.Stage1Deps.Weather = probe
-	e.exec(`INSERT INTO tags(user_id, name, category, is_system) VALUES($1,'Regen','weather',true),($1,'Schnee','weather',true)
-	       ON CONFLICT (user_id,name) DO UPDATE SET category='weather', is_system=true`, e.user)
+	// Disambiguated labels must still match the incoming weather codes.
+	e.exec(`INSERT INTO tags(user_id, name, category, is_system, system_code)
+	       VALUES ($1,'Regen (System)','weather',true,'weather_rain'),
+	               ($1,'Schnee (System)','weather',true,'weather_snow')`, e.user)
 	ref := ivReference(t, ivStart)
 	data := e.hikeData(ivStart, ref, ref.GPS, "import-rule-sources")
 	data.StartLat, data.StartLng = ivLat0, ivLng0
@@ -582,13 +584,13 @@ func TestImportSourceReplacement(t *testing.T) {
 	if probe.calls != 1 {
 		t.Fatalf("weather calls = %d, want 1", probe.calls)
 	}
-	e.exec(`INSERT INTO activity_tags(activity_id,tag_id,assigned_by) SELECT $1,id,'manual' FROM tags WHERE user_id=$2 AND name='Schnee'`, id, e.user)
+	e.exec(`INSERT INTO activity_tags(activity_id,tag_id,assigned_by) SELECT $1,id,'manual' FROM tags WHERE user_id=$2 AND system_code='weather_snow'`, id, e.user)
 	check := func(blocked, hasWeather, hasLight, hasDeviceTSS bool) {
 		t.Helper()
 		var unavailable, readings, light, device, rainTag, snowTag bool
 		err := e.db.Pool.QueryRow(e.ctx, `SELECT 'weather'=ANY(rule_unavailable_sources),
 			EXISTS (SELECT 1 FROM activity_weather WHERE activity_id=a.id),time_of_day IS NOT NULL,tss IS NOT NULL,
-			'Regen'=ANY(tags), 'Schnee'=ANY(tags)
+			'Regen (System)'=ANY(tags), 'Schnee (System)'=ANY(tags)
 			FROM activities a WHERE a.id=$1`, id).Scan(&unavailable, &readings, &light, &device, &rainTag, &snowTag)
 		if err != nil || unavailable != blocked || readings != hasWeather || light != hasLight || device != hasDeviceTSS || rainTag != hasWeather || (!hasWeather && !snowTag) {
 			t.Fatalf("blocked=%v readings=%v light=%v device=%v tags=%v,%v err=%v", unavailable, readings, light, device, rainTag, snowTag, err)

@@ -132,7 +132,7 @@ func TestLocationWeatherBackfillRechecksInputsAndRetries(t *testing.T) {
 	}
 	exec("INSERT INTO activities(id,user_id,sport_type,started_at,has_gps,is_virtual) VALUES ($1,$2,'cycling',now(),false,false)", id, user)
 	exec("INSERT INTO tags(id,user_id,name,lat,lng) VALUES ($1,$2,'Studio',20,10)", tag, user)
-	exec("INSERT INTO tags(user_id,name,is_system,category) VALUES($1,'Regen',true,'weather') ON CONFLICT (user_id,name) DO UPDATE SET category='weather',is_system=true", user)
+	exec("INSERT INTO tags(user_id,name,is_system,category,system_code) VALUES($1,'Regen',true,'weather','weather_rain') ON CONFLICT (user_id,name) DO UPDATE SET category='weather',is_system=true,system_code='weather_rain'", user)
 	exec("INSERT INTO activity_tags(activity_id,tag_id) VALUES($1,$2)", id, tag)
 	run := func(force bool) error {
 		return h.backfillWeatherForLocationTag(ctx, user, tag, []string{id}, force)

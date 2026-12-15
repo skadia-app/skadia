@@ -422,3 +422,54 @@ func TestRuleSummaryUsesStoredLogicWithoutChangingExecutionPatch(t *testing.T) {
 		t.Fatal("allowed a conjunction under stored OR logic")
 	}
 }
+
+func TestCreateAutomationRuleToolIgnoresUncodedModifierNamedTags(t *testing.T) {
+	pool := testdb.Open(t)
+	ctx := context.Background()
+	db := &database.DB{Pool: pool}
+	userID := insertActivityToolUser(t, pool)
+
+	customIndoor, err := db.CreateTag(ctx, userID, "Indoor", "#3B82F6", "#FFFFFF", false, nil, nil, "", nil, nil, nil)
+	if err != nil {
+		t.Fatalf("CreateTag custom Indoor: %v", err)
+	}
+	var uncodedEBikeID string
+	if err := pool.QueryRow(ctx, `
+		INSERT INTO tags (user_id, name, color, text_color, is_system, category, system_code)
+		VALUES ($1, 'E-Bike', '#F59E0B', '#FFFFFF', true, 'system', NULL)
+		RETURNING id::text`, userID,
+	).Scan(&uncodedEBikeID); err != nil {
+		t.Fatalf("insert uncoded E-Bike tag: %v", err)
+	}
+	codedIndoorID, _, err := database.EnsureSystemTagTx(ctx, pool, userID, "is_indoor", "Indoor", "#3B82F6", "#FFFFFF", "system", "")
+	if err != nil {
+		t.Fatalf("EnsureSystemTagTx is_indoor: %v", err)
+	}
+
+	envelope := ruleWriteEnvelope(t, pool, userID, "create_automation_rule")
+	envelope.Deps.Readonly = pool
+
+	// Custom "Indoor" tag (system_code=NULL) must NOT trigger conflict in create_automation_rule.
+	argsCustom := json.RawMessage(`{"name":"Agent Custom Indoor","trigger_event":"on_import","conditions":[{"field":"has_gps","op":"eq","value":true}],"actions":[{"action":"set_indoor","params":{"indoor":false}},{"action":"add_tag","params":{"tag_id":"` + customIndoor.ID + `"}}]}`)
+	if _, err := envelope.PrepareConfirmation(ctx, ToolExecutionRequest{
+		UserID: userID, SessionID: uuid.NewString(), ToolCallID: "call-custom-indoor", ToolName: "create_automation_rule", Args: argsCustom,
+	}); err != nil {
+		t.Fatalf("custom Indoor tag unexpectedly failed confirmation: %v", err)
+	}
+
+	// Uncoded is_system=true "E-Bike" tag (system_code=NULL) must NOT trigger conflict.
+	argsUncoded := json.RawMessage(`{"name":"Agent Uncoded EBike","trigger_event":"on_import","conditions":[{"field":"sport_type","op":"eq","value":"cycling"}],"actions":[{"action":"set_sport_type","params":{"sport_type":"cycling"}},{"action":"set_electric","params":{"electric":false}},{"action":"add_tag","params":{"tag_id":"` + uncodedEBikeID + `"}}]}`)
+	if _, err := envelope.PrepareConfirmation(ctx, ToolExecutionRequest{
+		UserID: userID, SessionID: uuid.NewString(), ToolCallID: "call-uncoded-ebike", ToolName: "create_automation_rule", Args: argsUncoded,
+	}); err != nil {
+		t.Fatalf("uncoded E-Bike tag unexpectedly failed confirmation: %v", err)
+	}
+
+	// Real coded system tag (is_system=true, system_code='is_indoor') MUST trigger conflict.
+	argsCoded := json.RawMessage(`{"name":"Agent Coded Indoor","trigger_event":"on_import","conditions":[{"field":"has_gps","op":"eq","value":true}],"actions":[{"action":"set_indoor","params":{"indoor":false}},{"action":"add_tag","params":{"tag_id":"` + codedIndoorID + `"}}]}`)
+	if _, err := envelope.PrepareConfirmation(ctx, ToolExecutionRequest{
+		UserID: userID, SessionID: uuid.NewString(), ToolCallID: "call-coded-indoor", ToolName: "create_automation_rule", Args: argsCoded,
+	}); err == nil || !strings.Contains(err.Error(), "action_conflicts_tag") {
+		t.Fatalf("coded Indoor tag err = %v, want action_conflicts_tag", err)
+	}
+}

@@ -3,6 +3,7 @@ package rules
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"regexp"
@@ -29,7 +30,7 @@ func (e *ValidationError) Unwrap() error {
 	switch e.Code {
 	case "webhook_limit":
 		return ErrWebhookLimitExceeded
-	case "invalid_action", "invalid_params", "missing_actions", "action_trigger":
+	case "invalid_action", "invalid_params", "missing_actions", "action_trigger", "action_conflicts_tag":
 		return ErrInvalidActionParams
 	}
 	return ErrInvalidConditionValue
@@ -471,6 +472,9 @@ func (p parsedRule) checkActions(list *[]Action, path string, tags map[string]st
 	}
 	normalized, err := normalizeActionMaps(actions, tags)
 	if err != nil {
+		if errors.Is(err, ErrActionConflictsTag) {
+			return &ValidationError{path, "action_conflicts_tag"}
+		}
 		return &ValidationError{path, "invalid_params"}
 	}
 	out := make([]Action, 0, len(normalized))

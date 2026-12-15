@@ -3,6 +3,7 @@ package database
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 
@@ -107,18 +108,19 @@ func TestListRulesUsesSystemTagCountsForReadonlySyncRules(t *testing.T) {
 
 	for _, row := range []struct {
 		name       string
+		systemCode string
 		systemType string
 		count      int
 	}{
-		{name: systemTagNameForModifier("is_electric"), systemType: "electric_sync", count: 11},
-		{name: systemTagNameForModifier("is_indoor"), systemType: "indoor_sync", count: 22},
-		{name: systemTagNameForModifier("is_virtual"), systemType: "virtual_sync", count: 33},
+		{name: systemTagNameForModifier("is_electric"), systemCode: "is_electric", systemType: "electric_sync", count: 11},
+		{name: systemTagNameForModifier("is_indoor"), systemCode: "is_indoor", systemType: "indoor_sync", count: 22},
+		{name: systemTagNameForModifier("is_virtual"), systemCode: "is_virtual", systemType: "virtual_sync", count: 33},
 	} {
 		if _, err := db.Pool.Exec(ctx, `
-			INSERT INTO tags (user_id, name, color, text_color, category, is_system, activity_count)
-			VALUES ($1, $2, '#111111', '#ffffff', 'system', true, $3)
-			ON CONFLICT (user_id, name) DO UPDATE SET is_system = true, activity_count = EXCLUDED.activity_count
-		`, userID, row.name, row.count); err != nil {
+			INSERT INTO tags (user_id, name, color, text_color, category, is_system, system_code, activity_count)
+			VALUES ($1, $2, '#111111', '#ffffff', 'system', true, $3, $4)
+			ON CONFLICT (user_id, name) DO UPDATE SET is_system = true, system_code = EXCLUDED.system_code, activity_count = EXCLUDED.activity_count
+		`, userID, row.name, row.systemCode, row.count); err != nil {
 			t.Fatalf("insert tag %s: %v", row.name, err)
 		}
 		if _, err := db.Pool.Exec(ctx, `
@@ -165,4 +167,74 @@ func ruleValidationDB(t *testing.T) (*DB, string) {
 		_, _ = pool.Exec(context.Background(), `DELETE FROM users WHERE id = $1`, userID)
 	})
 	return &DB{Pool: pool}, userID
+}
+
+func TestCreateRuleDoesNotConflictWithUncodedModifierNamedTags(t *testing.T) {
+	db, userID := ruleValidationDB(t)
+	ctx := context.Background()
+
+	// 1. Custom tag named "Indoor" (is_system=false, system_code=NULL).
+	customIndoor, err := db.CreateTag(ctx, userID, "Indoor", "#3B82F6", "#FFFFFF", false, nil, nil, "", nil, nil, nil)
+	if err != nil {
+		t.Fatalf("CreateTag custom Indoor: %v", err)
+	}
+	// 2. Uncoded is_system=true tag named "E-Bike" (system_code=NULL).
+	var uncodedEBikeID string
+	if err := db.Pool.QueryRow(ctx, `
+		INSERT INTO tags (user_id, name, color, text_color, is_system, category, system_code)
+		VALUES ($1, 'E-Bike', '#F59E0B', '#FFFFFF', true, 'system', NULL)
+		RETURNING id::text`, userID,
+	).Scan(&uncodedEBikeID); err != nil {
+		t.Fatalf("insert uncoded E-Bike tag: %v", err)
+	}
+	// 3. Real coded system tag for is_indoor (disambiguated name, system_code='is_indoor').
+	codedIndoorID, _, err := EnsureSystemTagTx(ctx, db.Pool, userID, "is_indoor", "Indoor", "#3B82F6", "#FFFFFF", "system", "")
+	if err != nil {
+		t.Fatalf("EnsureSystemTagTx is_indoor: %v", err)
+	}
+
+	// Uncoded custom "Indoor" + set_indoor=false must NOT conflict.
+	if _, err := db.CreateRule(ctx, userID, &model.AutomationRuleCreate{
+		Name:            "Custom Indoor Allowed",
+		TriggerEvent:    "on_import",
+		Conditions:      json.RawMessage(`[{"field":"has_gps","op":"eq","value":true}]`),
+		ConditionsLogic: "and",
+		Actions: json.RawMessage(`[
+			{"action":"set_indoor","params":{"indoor":false}},
+			{"action":"add_tag","params":{"tag_id":"` + customIndoor.ID + `"}}
+		]`),
+	}); err != nil {
+		t.Fatalf("custom Indoor tag unexpectedly conflicted with set_indoor=false: %v", err)
+	}
+
+	// Uncoded is_system=true "E-Bike" (system_code=NULL) + set_electric=false must NOT conflict.
+	if _, err := db.CreateRule(ctx, userID, &model.AutomationRuleCreate{
+		Name:            "Uncoded System EBike Allowed",
+		TriggerEvent:    "on_import",
+		Conditions:      json.RawMessage(`[{"field":"sport_type","op":"eq","value":"cycling"}]`),
+		ConditionsLogic: "and",
+		Actions: json.RawMessage(`[
+			{"action":"set_sport_type","params":{"sport_type":"cycling"}},
+			{"action":"set_electric","params":{"electric":false}},
+			{"action":"add_tag","params":{"tag_id":"` + uncodedEBikeID + `"}}
+		]`),
+	}); err != nil {
+		t.Fatalf("uncoded system E-Bike tag unexpectedly conflicted with set_electric=false: %v", err)
+	}
+
+	// Real coded system tag (system_code='is_indoor') + set_indoor=false MUST conflict.
+	_, err = db.CreateRule(ctx, userID, &model.AutomationRuleCreate{
+		Name:            "Coded System Indoor Conflict",
+		TriggerEvent:    "on_import",
+		Conditions:      json.RawMessage(`[{"field":"has_gps","op":"eq","value":true}]`),
+		ConditionsLogic: "and",
+		Actions: json.RawMessage(`[
+			{"action":"set_indoor","params":{"indoor":false}},
+			{"action":"add_tag","params":{"tag_id":"` + codedIndoorID + `"}}
+		]`),
+	})
+	ve, ok := errors.AsType[*rules.ValidationError](err)
+	if !ok || ve.Code != "action_conflicts_tag" {
+		t.Fatalf("coded system Indoor tag err = %v, want action_conflicts_tag", err)
+	}
 }

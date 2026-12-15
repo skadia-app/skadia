@@ -60,6 +60,36 @@ func isolatedBootstrapDB(t *testing.T) *database.DB {
 			t.Fatalf("copy table %s: %v", table, err)
 		}
 	}
+	for _, table := range []string{"tags", "automation_rules"} {
+		if _, err := mainPool.Exec(ctx,
+			`ALTER TABLE `+schema+`.`+table+` ADD CONSTRAINT `+table+`_user_id_fkey FOREIGN KEY (user_id) REFERENCES `+schema+`.users(id) ON DELETE CASCADE`,
+		); err != nil {
+			t.Fatalf("add %s user fk: %v", table, err)
+		}
+	}
+	var fnDef string
+	if err := mainPool.QueryRow(ctx,
+		`SELECT pg_get_functiondef('public.skadia_ensure_system_tag(uuid,text,text,text,text,text,text)'::regprocedure)`,
+	).Scan(&fnDef); err != nil {
+		t.Fatalf("read skadia_ensure_system_tag def: %v", err)
+	}
+	var scopedFnDef string
+	switch {
+	case strings.Contains(fnDef, "FUNCTION public.skadia_ensure_system_tag("):
+		scopedFnDef = strings.Replace(fnDef, "FUNCTION public.skadia_ensure_system_tag(", "FUNCTION "+schema+".skadia_ensure_system_tag(", 1)
+	case strings.Contains(fnDef, "FUNCTION skadia_ensure_system_tag("):
+		scopedFnDef = strings.Replace(fnDef, "FUNCTION skadia_ensure_system_tag(", "FUNCTION "+schema+".skadia_ensure_system_tag(", 1)
+	default:
+		t.Fatalf("unexpected skadia_ensure_system_tag definition: %s", fnDef)
+	}
+	if _, err := mainPool.Exec(ctx, scopedFnDef); err != nil {
+		t.Fatalf("create scoped skadia_ensure_system_tag: %v", err)
+	}
+	if _, err := mainPool.Exec(ctx,
+		`ALTER FUNCTION `+schema+`.skadia_ensure_system_tag(uuid,text,text,text,text,text,text) SET search_path = `+schema+`, public`,
+	); err != nil {
+		t.Fatalf("set search_path on scoped skadia_ensure_system_tag: %v", err)
+	}
 	t.Cleanup(func() {
 		_, _ = mainPool.Exec(context.Background(), `DROP SCHEMA IF EXISTS `+schema+` CASCADE`)
 	})

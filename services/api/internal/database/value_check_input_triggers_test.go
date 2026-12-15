@@ -38,9 +38,9 @@ var checkInputDBFunctions = map[string]struct {
 		[]string{"activities:trg_sync_system_flags_and_tags"},
 		"derives the modifier flags from the tags column in the same row write; the guard counts the tags column as a check input, so that write queues",
 	},
-	"sync_system_flags_and_tags_insert_junction": {
-		[]string{"activities:trg_sync_system_flags_and_tags_insert_junction"},
-		"links the modifier tags of a new activity; the insert itself is a check-input write",
+	"sync_system_modifier_junctions": {
+		[]string{"activities:trg_sync_system_modifier_junctions"},
+		"reconciles activity_tags junctions for all four system modifiers after activity insert/update; the activity write itself is the check-input write",
 	},
 	"sync_system_modifier_tags_on_junction_delete": {
 		[]string{"activity_tags:trg_sync_system_modifier_tags_on_junction_delete"},
@@ -48,19 +48,7 @@ var checkInputDBFunctions = map[string]struct {
 	},
 	"sync_system_tag_rename_into_activities_tags": {
 		[]string{"tags:trg_sync_system_tag_rename_into_activities_tags"},
-		"swaps a renamed system tag's literal in the tags column under skadia.tag_rename_in_progress, which short-circuits the flag triggers: no flag changes",
-	},
-	"sync_virtual_tag": {
-		[]string{"activities:trg_sync_virtual_tag"},
-		"follows is_virtual into the tags; the is_virtual write itself is the check-input write",
-	},
-	"sync_virtual_tag_insert": {
-		[]string{"activities:trg_sync_virtual_tag_insert"},
-		"follows is_virtual into the tags of a new activity; the insert itself is a check-input write",
-	},
-	"sync_virtual_tag_insert_junction": {
-		[]string{"activities:trg_sync_virtual_tag_insert_junction"},
-		"links the virtual tag of a new activity; the insert itself is a check-input write",
+		"swaps a renamed tag's literal in the tags column under skadia.tag_rename_in_progress, which short-circuits the flag triggers: no flag changes",
 	},
 }
 

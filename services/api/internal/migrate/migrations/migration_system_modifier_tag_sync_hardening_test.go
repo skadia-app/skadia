@@ -160,8 +160,8 @@ func makeSystemModifierTagSyncFixture(t *testing.T, ctx context.Context, tx pgx.
 	// MANUAL tag for user1 so the resync verifies promotion instead of a
 	// duplicate row insert (tags is unique on (user_id, name)).
 	if err := tx.QueryRow(ctx, `
-		INSERT INTO tags (user_id, name, color, text_color, category, is_system, is_auto, description, activity_count)
-		VALUES ($1, 'Indoor', '#3B82F6', '#FFFFFF', 'system', true, false, 'Automatisch bei Indoor-Aktivitäten', 0)
+		INSERT INTO tags (user_id, name, color, text_color, category, is_system, is_auto, description, activity_count, system_code)
+		VALUES ($1, 'Indoor', '#3B82F6', '#FFFFFF', 'system', true, false, 'Automatisch bei Indoor-Aktivitäten', 0, 'is_indoor')
 		RETURNING id
 	`, f.user1ID).Scan(&f.indoorTagID); err != nil {
 		t.Fatalf("insert user1 Indoor tag: %v", err)
@@ -174,15 +174,15 @@ func makeSystemModifierTagSyncFixture(t *testing.T, ctx context.Context, tx pgx.
 		t.Fatalf("insert user1 Pendeln (manual) tag: %v", err)
 	}
 	if err := tx.QueryRow(ctx, `
-		INSERT INTO tags (user_id, name, color, text_color, category, is_system, is_auto, description, activity_count)
-		VALUES ($1, 'virtuell', '#8B5CF6', '#FFFFFF', 'system', true, false, 'Automatisch bei virtuellen Aktivitäten', 0)
+		INSERT INTO tags (user_id, name, color, text_color, category, is_system, is_auto, description, activity_count, system_code)
+		VALUES ($1, 'virtuell', '#8B5CF6', '#FFFFFF', 'system', true, false, 'Automatisch bei virtuellen Aktivitäten', 0, 'is_virtual')
 		RETURNING id
 	`, f.user1ID).Scan(&f.virtuellTagID); err != nil {
 		t.Fatalf("insert user1 virtuell tag: %v", err)
 	}
 	if err := tx.QueryRow(ctx, `
-		INSERT INTO tags (user_id, name, color, text_color, category, is_system, is_auto, description, activity_count)
-		VALUES ($1, 'E-Bike', '#16A34A', '#FFFFFF', 'system', true, false, 'Automatisch bei elektrischen Radfahrten', 0)
+		INSERT INTO tags (user_id, name, color, text_color, category, is_system, is_auto, description, activity_count, system_code)
+		VALUES ($1, 'E-Bike', '#16A34A', '#FFFFFF', 'system', true, false, 'Automatisch bei elektrischen Radfahrten', 0, 'is_electric')
 		RETURNING id
 	`, f.user1ID).Scan(&f.eBikeTagID); err != nil {
 		t.Fatalf("insert user1 E-Bike tag: %v", err)
@@ -270,7 +270,6 @@ func damageSystemModifierState(t *testing.T, ctx context.Context, tx pgx.Tx, f s
 	//    are re-enabled before the test calls the resync function.
 	for _, stmt := range []string{
 		`ALTER TABLE activities DISABLE TRIGGER trg_sync_system_flags_and_tags`,
-		`ALTER TABLE activities DISABLE TRIGGER trg_sync_virtual_tag`,
 	} {
 		if _, err := tx.Exec(ctx, stmt); err != nil {
 			t.Fatalf("damage: disable trigger: %v", err)
@@ -284,7 +283,6 @@ func damageSystemModifierState(t *testing.T, ctx context.Context, tx pgx.Tx, f s
 	}
 	for _, stmt := range []string{
 		`ALTER TABLE activities ENABLE TRIGGER trg_sync_system_flags_and_tags`,
-		`ALTER TABLE activities ENABLE TRIGGER trg_sync_virtual_tag`,
 	} {
 		if _, err := tx.Exec(ctx, stmt); err != nil {
 			t.Fatalf("damage: re-enable trigger: %v", err)
@@ -423,26 +421,34 @@ func TestMigration_SystemModifierTagSyncResyncRepairsAllCurrentModifiers(t *test
 		f.cyclingElectricID, f.runningElectricID, f.virtualID, f.commuteID, f.indoorID,
 	)
 
-	// user1 modifier-driven junctions are repaired.
+	// user1's pre-existing manual Pendeln tag must NOT be hijacked into a system
+	// tag; instead resync creates a disambiguated system_code='is_commute' tag.
+	if tagIsSystem(t, ctx, tx, f.pendelnTagID) {
+		t.Fatalf("user1 manual Pendeln tag was wrongly hijacked into is_system=true")
+	}
+	var commuteSystemTagID, commuteSystemTagName string
+	if err := tx.QueryRow(ctx, `
+		SELECT id, name FROM tags WHERE user_id = $1 AND system_code = 'is_commute' AND is_system = true
+	`, f.user1ID).Scan(&commuteSystemTagID, &commuteSystemTagName); err != nil {
+		t.Fatalf("lookup disambiguated commute system tag: %v", err)
+	}
+	if commuteSystemTagID == f.pendelnTagID || commuteSystemTagName == "Pendeln" {
+		t.Fatalf("expected disambiguated commute system tag, got id=%s name=%q", commuteSystemTagID, commuteSystemTagName)
+	}
+
+	// user1 modifier-driven junctions are repaired (commute uses disambiguated system tag).
 	hasSystemTagLink(t, ctx, tx, f.user1ID, f.cyclingElectricID, "E-Bike", true)
 	hasSystemTagLink(t, ctx, tx, f.user1ID, f.runningElectricID, "E-Bike", false) // running stays unbiked
 	hasSystemTagLink(t, ctx, tx, f.user1ID, f.virtualID, "virtuell", true)
-	hasSystemTagLink(t, ctx, tx, f.user1ID, f.commuteID, "Pendeln", true)
+	hasSystemTagLink(t, ctx, tx, f.user1ID, f.commuteID, commuteSystemTagName, true)
 	hasSystemTagLink(t, ctx, tx, f.user1ID, f.indoorID, "Indoor", true)
 
 	// activities.tags arrays are reconciled with modifier flags.
 	activityHasTag(t, ctx, tx, f.cyclingElectricID, "E-Bike", true)
 	activityHasTag(t, ctx, tx, f.runningElectricID, "E-Bike", false)
 	activityHasTag(t, ctx, tx, f.virtualID, "virtuell", true)
-	activityHasTag(t, ctx, tx, f.commuteID, "Pendeln", true)
+	activityHasTag(t, ctx, tx, f.commuteID, commuteSystemTagName, true)
 	activityHasTag(t, ctx, tx, f.indoorID, "Indoor", true)
-
-	// user1's pre-existing manual Pendeln tag has been promoted to the system
-	// shape, not duplicated. (tags is unique on (user_id, name), so there is
-	// at most one Pendeln per user.)
-	if !tagIsSystem(t, ctx, tx, f.pendelnTagID) {
-		t.Fatalf("user1 Pendeln tag was not promoted to is_system=true")
-	}
 
 	// Stale removal row for the Indoor activity is gone (tag is now present
 	// according to the modifier field).
@@ -452,10 +458,10 @@ func TestMigration_SystemModifierTagSyncResyncRepairsAllCurrentModifiers(t *test
 
 	// Counts for user1 system tags are correct.
 	want := map[string]int{
-		f.indoorTagID:   1,
-		f.pendelnTagID:  1,
-		f.virtuellTagID: 1,
-		f.eBikeTagID:    1,
+		f.indoorTagID:      1,
+		commuteSystemTagID: 1,
+		f.virtuellTagID:    1,
+		f.eBikeTagID:       1,
 	}
 	for tagID, w := range want {
 		if got := tagActivityCount(t, ctx, tx, tagID); got != w {
@@ -499,16 +505,17 @@ func TestMigration_SystemModifierTagSyncSkipGateRequiresExplicitResync(t *testin
 	hasSystemTagLink(t, ctx, tx, f.user1ID, f.indoorID, "Pendeln", false) // skipped
 	activityHasTag(t, ctx, tx, f.indoorID, "Pendeln", false)              // skipped
 
-	// Direction A still works: writing the tag array should still derive flags.
-	if _, err := tx.Exec(ctx, `UPDATE activities SET tags = ARRAY['Pendeln']::text[] WHERE id = $1`, f.runningElectricID); err != nil {
+	// Direction A still works: writing the tag array should still derive flags
+	// for seeded system modifier tags (Indoor has system_code='is_indoor').
+	if _, err := tx.Exec(ctx, `UPDATE activities SET tags = ARRAY['Indoor']::text[] WHERE id = $1`, f.runningElectricID); err != nil {
 		t.Fatalf("write tags array under skip: %v", err)
 	}
-	var isCommute bool
-	if err := tx.QueryRow(ctx, `SELECT is_commute FROM activities WHERE id = $1`, f.runningElectricID).Scan(&isCommute); err != nil {
-		t.Fatalf("query is_commute: %v", err)
+	var isIndoor bool
+	if err := tx.QueryRow(ctx, `SELECT is_indoor FROM activities WHERE id = $1`, f.runningElectricID).Scan(&isIndoor); err != nil {
+		t.Fatalf("query is_indoor: %v", err)
 	}
-	if !isCommute {
-		t.Fatalf("inbound tags→flag derivation must run even under skip flag, is_commute = false")
+	if !isIndoor {
+		t.Fatalf("inbound tags→flag derivation must run even under skip flag, is_indoor = false")
 	}
 
 	// Now drop the skip and run the resync explicitly. State must converge.
@@ -517,9 +524,13 @@ func TestMigration_SystemModifierTagSyncSkipGateRequiresExplicitResync(t *testin
 	}
 	callResync(t, ctx, tx, f.indoorID, f.runningElectricID)
 
-	hasSystemTagLink(t, ctx, tx, f.user1ID, f.indoorID, "Pendeln", true)
-	activityHasTag(t, ctx, tx, f.indoorID, "Pendeln", true)
-	hasSystemTagLink(t, ctx, tx, f.user1ID, f.runningElectricID, "Pendeln", true)
+	var commuteTagName string
+	if err := tx.QueryRow(ctx, `SELECT name FROM tags WHERE user_id = $1 AND system_code = 'is_commute'`, f.user1ID).Scan(&commuteTagName); err != nil {
+		t.Fatalf("lookup commute system tag: %v", err)
+	}
+	hasSystemTagLink(t, ctx, tx, f.user1ID, f.indoorID, commuteTagName, true)
+	activityHasTag(t, ctx, tx, f.indoorID, commuteTagName, true)
+	hasSystemTagLink(t, ctx, tx, f.user1ID, f.runningElectricID, "Indoor", true)
 }
 
 func TestMigration_SystemModifierTagSyncRespectsCyclingOnlyEBike(t *testing.T) {
@@ -564,8 +575,14 @@ func TestMigration_SystemModifierTagSyncRecomputesOnlyAffectedSystemCounts(t *te
 
 	// Tags whose counts MUST be recomputed (user1 system tags, regardless of
 	// modifier match — because the function repairs the four reserved system
-	// tags for any user with an affected activity).
-	mustRecomputed := []string{f.indoorTagID, f.pendelnTagID, f.virtuellTagID, f.eBikeTagID}
+	// tags for any user with an affected activity). Note: user1's manual
+	// Pendeln tag is no longer hijacked, so its count stays untouched while
+	// the newly seeded is_commute system tag gets count 0.
+	var commuteSystemTagID string
+	if err := tx.QueryRow(ctx, `SELECT id FROM tags WHERE user_id = $1 AND system_code = 'is_commute'`, f.user1ID).Scan(&commuteSystemTagID); err != nil {
+		t.Fatalf("lookup seeded commute system tag: %v", err)
+	}
+	mustRecomputed := []string{f.indoorTagID, commuteSystemTagID, f.virtuellTagID, f.eBikeTagID}
 	for _, id := range mustRecomputed {
 		if got := tagActivityCount(t, ctx, tx, id); got == 9999 {
 			t.Fatalf("tag %s activity_count was not recomputed (still 9999)", id)
@@ -573,7 +590,7 @@ func TestMigration_SystemModifierTagSyncRecomputesOnlyAffectedSystemCounts(t *te
 	}
 
 	// Tags whose counts MUST NOT be touched.
-	mustUntouched := []string{f.unrelatedTagID, f.user2EBikeManualTagID}
+	mustUntouched := []string{f.pendelnTagID, f.unrelatedTagID, f.user2EBikeManualTagID}
 	for _, id := range mustUntouched {
 		if got := tagActivityCount(t, ctx, tx, id); got != 9999 {
 			t.Fatalf("tag %s activity_count = %d, want 9999 (must not be recomputed)", id, got)
@@ -632,19 +649,20 @@ func makeDirectionAFixture(t *testing.T, ctx context.Context, tx pgx.Tx) directi
 	}
 	for _, row := range []struct {
 		name  string
+		code  string
 		color string
 		dest  *string
 	}{
-		{"Pendeln", "#6B7280", &f.pendelnTagID},
-		{"Indoor", "#3B82F6", &f.indoorTagID},
-		{"E-Bike", "#16A34A", &f.eBikeTagID},
-		{"virtuell", "#8B5CF6", &f.virtuellTagID},
+		{"Pendeln", "is_commute", "#6B7280", &f.pendelnTagID},
+		{"Indoor", "is_indoor", "#3B82F6", &f.indoorTagID},
+		{"E-Bike", "is_electric", "#16A34A", &f.eBikeTagID},
+		{"virtuell", "is_virtual", "#8B5CF6", &f.virtuellTagID},
 	} {
 		if err := tx.QueryRow(ctx, `
-			INSERT INTO tags (user_id, name, color, text_color, category, is_system, is_auto, description, activity_count)
-			VALUES ($1, $2, $3, '#FFFFFF', 'system', true, false, '', 0)
+			INSERT INTO tags (user_id, name, color, text_color, category, is_system, is_auto, description, activity_count, system_code)
+			VALUES ($1, $2, $3, '#FFFFFF', 'system', true, false, '', 0, $4)
 			RETURNING id
-		`, f.userID, row.name, row.color).Scan(row.dest); err != nil {
+		`, f.userID, row.name, row.color, row.code).Scan(row.dest); err != nil {
 			t.Fatalf("insert %s tag: %v", row.name, err)
 		}
 	}
@@ -943,18 +961,22 @@ func TestSkadiaResyncSystemModifierTagsActivityCountUnderConcurrency(t *testing.
 	// Insert four system tags (resync recomputes all four for the user).
 	var indoorTagID string
 	if err := pool.QueryRow(ctx, `
-		INSERT INTO tags (user_id, name, color, text_color, category, is_system, is_auto, description, activity_count)
-		VALUES ($1, 'Indoor', '#3B82F6', '#FFFFFF', 'system', true, false, '', 0)
+		INSERT INTO tags (user_id, name, color, text_color, category, is_system, is_auto, description, activity_count, system_code)
+		VALUES ($1, 'Indoor', '#3B82F6', '#FFFFFF', 'system', true, false, '', 0, 'is_indoor')
 		RETURNING id
 	`, userID).Scan(&indoorTagID); err != nil {
 		t.Fatalf("insert Indoor tag: %v", err)
 	}
-	for _, name := range []string{"Pendeln", "virtuell", "E-Bike"} {
+	for _, row := range []struct{ name, code string }{
+		{"Pendeln", "is_commute"},
+		{"virtuell", "is_virtual"},
+		{"E-Bike", "is_electric"},
+	} {
 		if _, err := pool.Exec(ctx, `
-			INSERT INTO tags (user_id, name, color, text_color, category, is_system, is_auto, description, activity_count)
-			VALUES ($1, $2, '#000000', '#FFFFFF', 'system', true, false, '', 0)
-		`, userID, name); err != nil {
-			t.Fatalf("insert %s tag: %v", name, err)
+			INSERT INTO tags (user_id, name, color, text_color, category, is_system, is_auto, description, activity_count, system_code)
+			VALUES ($1, $2, '#000000', '#FFFFFF', 'system', true, false, '', 0, $3)
+		`, userID, row.name, row.code); err != nil {
+			t.Fatalf("insert %s tag: %v", row.name, err)
 		}
 	}
 
@@ -1182,7 +1204,13 @@ func TestMigration000353DownRoundTripPreservesPre353State(t *testing.T) {
 
 	upSQL, downSQL := readSystemModifierTagSyncMigrationSQL(t)
 
-	// snapshot_initial: HEAD-applied state (post-353).
+	// Isolate against 000353 by applying 000353's up.sql first inside this
+	// rolled-back transaction (later migrations evolve these trigger bodies).
+	if _, err := tx.Exec(ctx, upSQL); err != nil {
+		t.Fatalf("prepare 000353 baseline: %v", err)
+	}
+
+	// snapshot_initial: 000353-applied state.
 	snapshotInitial := snapshotSystemModifierFunctionBodies(t, ctx, tx)
 	if snapshotInitial["__skadia_resync_system_modifier_tags_present__"] != "yes" {
 		t.Fatalf("pre-condition: skadia_resync_system_modifier_tags must be present at HEAD, snapshot=%v", snapshotInitial)
@@ -1344,7 +1372,6 @@ func injectMutationRound(t *testing.T, ctx context.Context, tx pgx.Tx, f systemM
 	disableTriggers := func() {
 		for _, stmt := range []string{
 			`ALTER TABLE activities DISABLE TRIGGER trg_sync_system_flags_and_tags`,
-			`ALTER TABLE activities DISABLE TRIGGER trg_sync_virtual_tag`,
 		} {
 			if _, err := tx.Exec(ctx, stmt); err != nil {
 				t.Fatalf("mutation round %d: disable trigger: %v", round, err)
@@ -1354,7 +1381,6 @@ func injectMutationRound(t *testing.T, ctx context.Context, tx pgx.Tx, f systemM
 	enableTriggers := func() {
 		for _, stmt := range []string{
 			`ALTER TABLE activities ENABLE TRIGGER trg_sync_system_flags_and_tags`,
-			`ALTER TABLE activities ENABLE TRIGGER trg_sync_virtual_tag`,
 		} {
 			if _, err := tx.Exec(ctx, stmt); err != nil {
 				t.Fatalf("mutation round %d: enable trigger: %v", round, err)
@@ -1525,12 +1551,17 @@ func TestTriggerAcquiresReservedTagLocksInDeterministicOrder(t *testing.T) {
 			t.Logf("cleanup user: %v", err)
 		}
 	})
-	for _, name := range []string{"Indoor", "Pendeln", "virtuell", "E-Bike"} {
+	for _, row := range []struct{ name, code string }{
+		{"Indoor", "is_indoor"},
+		{"Pendeln", "is_commute"},
+		{"virtuell", "is_virtual"},
+		{"E-Bike", "is_electric"},
+	} {
 		if _, err := pool.Exec(ctx, `
-			INSERT INTO tags (user_id, name, color, text_color, category, is_system, is_auto, description, activity_count)
-			VALUES ($1, $2, '#000000', '#FFFFFF', 'system', true, false, '', 0)
-		`, userID, name); err != nil {
-			t.Fatalf("insert %s tag: %v", name, err)
+			INSERT INTO tags (user_id, name, color, text_color, category, is_system, is_auto, description, activity_count, system_code)
+			VALUES ($1, $2, '#000000', '#FFFFFF', 'system', true, false, '', 0, $3)
+		`, userID, row.name, row.code); err != nil {
+			t.Fatalf("insert %s tag: %v", row.name, err)
 		}
 	}
 
@@ -1629,12 +1660,17 @@ func TestTriggerSkipFlagPreservesMidTxArrayConsistency(t *testing.T) {
 			t.Logf("cleanup user: %v", err)
 		}
 	})
-	for _, name := range []string{"Indoor", "Pendeln", "virtuell", "E-Bike"} {
+	for _, row := range []struct{ name, code string }{
+		{"Indoor", "is_indoor"},
+		{"Pendeln", "is_commute"},
+		{"virtuell", "is_virtual"},
+		{"E-Bike", "is_electric"},
+	} {
 		if _, err := pool.Exec(ctx, `
-			INSERT INTO tags (user_id, name, color, text_color, category, is_system, is_auto, description, activity_count)
-			VALUES ($1, $2, '#000000', '#FFFFFF', 'system', true, false, '', 0)
-		`, userID, name); err != nil {
-			t.Fatalf("insert %s tag: %v", name, err)
+			INSERT INTO tags (user_id, name, color, text_color, category, is_system, is_auto, description, activity_count, system_code)
+			VALUES ($1, $2, '#000000', '#FFFFFF', 'system', true, false, '', 0, $3)
+		`, userID, row.name, row.code); err != nil {
+			t.Fatalf("insert %s tag: %v", row.name, err)
 		}
 	}
 	var activityID string
@@ -1969,9 +2005,9 @@ func TestActivityTagsDeleteTriggerCASCADEFromTagsDelete(t *testing.T) {
 	hasSystemTagLink(t, ctx, tx, f.userID, act1, "Indoor", true)
 	hasSystemTagLink(t, ctx, tx, f.userID, act2, "Indoor", true)
 
-	// Demote: is_system=false. This makes prevent_system_tag_delete tolerate
-	// the subsequent DELETE.
-	if _, err := tx.Exec(ctx, `UPDATE tags SET is_system = false WHERE id = $1`, f.indoorTagID); err != nil {
+	// Demote: is_system=false and clear system_code (required by chk_tags_system_code_requires_system).
+	// This makes prevent_system_tag_delete tolerate the subsequent DELETE.
+	if _, err := tx.Exec(ctx, `UPDATE tags SET is_system = false, system_code = NULL WHERE id = $1`, f.indoorTagID); err != nil {
 		t.Fatalf("demote tag: %v", err)
 	}
 
@@ -2201,9 +2237,9 @@ func TestTagRenameTriggerNonSystemTagDoesNotPropagate(t *testing.T) {
 		t.Fatalf("rename custom tag: %v", err)
 	}
 
-	// Documented gap: array literal does NOT follow custom-tag rename.
-	activityHasTag(t, ctx, tx, actID, "Tour", true)
-	activityHasTag(t, ctx, tx, actID, "Wandern", false)
+	// Custom tag renames now propagate into activities.tags arrays as well.
+	activityHasTag(t, ctx, tx, actID, "Tour", false)
+	activityHasTag(t, ctx, tx, actID, "Wandern", true)
 }
 
 // TestTagRenameTriggerCrossUserIsolation verifies the trigger's
@@ -2231,15 +2267,15 @@ func TestTagRenameTriggerCrossUserIsolation(t *testing.T) {
 	}
 	var indoorA, indoorB string
 	if err := tx.QueryRow(ctx, `
-		INSERT INTO tags (user_id, name, color, text_color, category, is_system, is_auto, description, activity_count)
-		VALUES ($1, 'Indoor', '#3B82F6', '#FFFFFF', 'system', true, false, '', 0)
+		INSERT INTO tags (user_id, name, color, text_color, category, is_system, is_auto, description, activity_count, system_code)
+		VALUES ($1, 'Indoor', '#3B82F6', '#FFFFFF', 'system', true, false, '', 0, 'is_indoor')
 		RETURNING id
 	`, userA).Scan(&indoorA); err != nil {
 		t.Fatalf("insert userA Indoor: %v", err)
 	}
 	if err := tx.QueryRow(ctx, `
-		INSERT INTO tags (user_id, name, color, text_color, category, is_system, is_auto, description, activity_count)
-		VALUES ($1, 'Indoor', '#3B82F6', '#FFFFFF', 'system', true, false, '', 0)
+		INSERT INTO tags (user_id, name, color, text_color, category, is_system, is_auto, description, activity_count, system_code)
+		VALUES ($1, 'Indoor', '#3B82F6', '#FFFFFF', 'system', true, false, '', 0, 'is_indoor')
 		RETURNING id
 	`, userB).Scan(&indoorB); err != nil {
 		t.Fatalf("insert userB Indoor: %v", err)

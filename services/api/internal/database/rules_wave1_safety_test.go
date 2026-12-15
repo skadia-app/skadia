@@ -42,10 +42,29 @@ func rulesSafetyUser(t *testing.T, pool *pgxpool.Pool) string {
 
 func rulesSafetyTag(t *testing.T, pool *pgxpool.Pool, userID, name string, isSystem bool) string {
 	t.Helper()
+	var systemCode *string
+	if isSystem {
+		known := map[string]string{
+			"Pendeln":   "is_commute",
+			"Indoor":    "is_indoor",
+			"virtuell":  "is_virtual",
+			"E-Bike":    "is_electric",
+			"Frost":     "frost",
+			"Rundtour":  "round_trip",
+			"Gipfel":    "summit",
+			"Lift":      "lift",
+			"Wettkampf": "race",
+			"manuell":   "manual_entry",
+			"Regen":     "weather_rain",
+		}
+		if code, ok := known[name]; ok {
+			systemCode = &code
+		}
+	}
 	var id string
 	if err := pool.QueryRow(context.Background(),
-		`INSERT INTO tags (user_id, name, color, is_system) VALUES ($1, $2, '#111111', $3) RETURNING id::text`,
-		userID, name, isSystem).Scan(&id); err != nil {
+		`INSERT INTO tags (user_id, name, color, is_system, system_code) VALUES ($1, $2, '#111111', $3, $4) RETURNING id::text`,
+		userID, name, isSystem, systemCode).Scan(&id); err != nil {
 		t.Fatalf("insert tag %s: %v", name, err)
 	}
 	return id

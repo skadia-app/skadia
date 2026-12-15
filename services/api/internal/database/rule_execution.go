@@ -53,7 +53,7 @@ func ValidateRuleTargets(ctx context.Context, q Querier, userID string, r model.
 			query += ")"
 		case "import_tag":
 			var weather bool
-			if err := q.QueryRow(ctx, "SELECT EXISTS(SELECT FROM tags WHERE name=$1 AND user_id=$2 AND is_system AND category='weather')", ref.ID, userID).Scan(&weather); err != nil {
+			if err := q.QueryRow(ctx, "SELECT EXISTS(SELECT FROM tags WHERE name=$1 AND user_id=$2 AND is_system AND (category='weather' OR COALESCE(system_code, '') LIKE 'weather_%'))", ref.ID, userID).Scan(&weather); err != nil {
 				return err
 			}
 			if weather {
@@ -438,26 +438,26 @@ func setDeliveryStatus(r *model.AutomationRule, digest []byte) {
 	r.DeliveryEnabled = r.TriggerEvent == "on_gear_usage_update" && len(digest) == sha256.Size && hex.EncodeToString(digest) == GearDefinitionDigest(*r)
 }
 
-// normalizeForWrite validates the merged rule with the owner's actual tag
-// names. Only the leading representation is executed, but all are checked.
+// normalizeForWrite validates the merged rule with the owner's coded system
+// tag system_codes (is_system AND non-empty system_code only; no name fallback).
 func normalizeForWrite(ctx context.Context, q Querier, userID string, r *model.AutomationRule) error {
-	rows, err := q.Query(ctx, `SELECT id::text,name FROM tags WHERE user_id=$1 AND is_system`, userID)
+	rows, err := q.Query(ctx, `SELECT lower(id::text), system_code FROM tags WHERE user_id=$1 AND is_system AND system_code IS NOT NULL AND system_code <> ''`, userID)
 	if err != nil {
 		return err
 	}
-	tags := map[string]string{}
+	tagKeys := map[string]string{}
 	for rows.Next() {
-		var id, name string
-		if err := rows.Scan(&id, &name); err != nil {
+		var id, key string
+		if err := rows.Scan(&id, &key); err != nil {
 			rows.Close()
 			return err
 		}
-		tags[id] = name
+		tagKeys[id] = key
 	}
 	if err = rows.Err(); err != nil {
 		return err
 	}
-	if err = rules.NormalizeRule(r, tags); err != nil {
+	if err = rules.NormalizeRule(r, tagKeys); err != nil {
 		return err
 	}
 	return ValidateRuleTargets(ctx, q, userID, *r)

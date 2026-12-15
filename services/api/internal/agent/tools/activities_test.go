@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -504,6 +505,116 @@ func TestBulkTagActivitiesPrepareAndExecuteUsesPreparedIDsOnly(t *testing.T) {
 	assertActivityTagLinked(t, pool, ownMatch, tagID, true)
 	assertActivityTagLinked(t, pool, ownNonMatch, tagID, false)
 	assertActivityTagLinked(t, pool, otherUserActivity, tagID, false)
+}
+
+func TestBulkTagActivitiesConcurrentWithSingleActivityWriterNoDeadlock(t *testing.T) {
+	pool := testdb.Open(t)
+	ctx := context.Background()
+	userID := insertActivityToolUser(t, pool)
+	db := &database.DB{Pool: pool}
+
+	actIDs := make([]string, 6)
+	for i := range actIDs {
+		actIDs[i] = insertActivityToolActivity(t, pool, userID, fmt.Sprintf("BatchRace-%d", i))
+	}
+	tagID := insertActivityToolTag(t, pool, userID, "BatchRaceTag")
+
+	addRaw, err := json.Marshal(bulkTagActivitiesArgs{
+		TagName:             "BatchRaceTag",
+		Mode:                "add",
+		Prepared:            true,
+		PreparedTagID:       tagID,
+		PreparedActivityIDs: actIDs,
+		PreparedCount:       len(actIDs),
+	})
+	if err != nil {
+		t.Fatalf("marshal add args: %v", err)
+	}
+	remRaw, err := json.Marshal(bulkTagActivitiesArgs{
+		TagName:             "BatchRaceTag",
+		Mode:                "remove",
+		Prepared:            true,
+		PreparedTagID:       tagID,
+		PreparedActivityIDs: actIDs,
+		PreparedCount:       len(actIDs),
+	})
+	if err != nil {
+		t.Fatalf("marshal remove args: %v", err)
+	}
+
+	const rounds = 12
+	for r := range rounds {
+		start := make(chan struct{})
+		errc := make(chan error, 3)
+		var wg sync.WaitGroup
+
+		// Worker 1: bulk_tag_activities over all 6 activities in one transaction.
+		batchPayload := addRaw
+		if r%2 == 1 {
+			batchPayload = remRaw
+		}
+		wg.Go(func() {
+			<-start
+			tx, err := pool.Begin(ctx)
+			if err != nil {
+				errc <- err
+				return
+			}
+			defer func() { _ = tx.Rollback(ctx) }()
+			if _, err := executeBulkTagActivities(ctx, &WriteExecutionDeps{Deps: &Deps{DB: db}, Tx: tx}, userID, batchPayload); err != nil {
+				errc <- fmt.Errorf("bulk_tag_activities round %d: %w", r, err)
+				return
+			}
+			errc <- tx.Commit(ctx)
+		})
+
+		// Worker 2: single-activity AssignActivitiesToTag on the last activity (reverse lock risk if batch didn't prelock).
+		wg.Go(func() {
+			<-start
+			if _, err := db.AssignActivitiesToTag(ctx, tagID, userID, []string{actIDs[len(actIDs)-1]}); err != nil {
+				errc <- fmt.Errorf("AssignActivitiesToTag round %d: %w", r, err)
+				return
+			}
+			errc <- nil
+		})
+
+		// Worker 3: single-activity AssignActivityToTagTx on a middle activity.
+		wg.Go(func() {
+			<-start
+			tx, err := pool.Begin(ctx)
+			if err != nil {
+				errc <- err
+				return
+			}
+			defer func() { _ = tx.Rollback(ctx) }()
+			if _, err := db.AssignActivityToTagTx(ctx, tx, tagID, userID, actIDs[len(actIDs)/2], "add"); err != nil {
+				errc <- fmt.Errorf("AssignActivityToTagTx round %d: %w", r, err)
+				return
+			}
+			errc <- tx.Commit(ctx)
+		})
+
+		close(start)
+		wg.Wait()
+		close(errc)
+		for err := range errc {
+			if err != nil {
+				t.Fatalf("round %d deadlock or error: %v", r, err)
+			}
+		}
+	}
+
+	// Verify activity_count matches actual junctions after concurrent batch + single writes.
+	var stored, actual int
+	if err := pool.QueryRow(ctx, `
+		SELECT t.activity_count, (SELECT COUNT(DISTINCT activity_id) FROM activity_tags WHERE tag_id = t.id)
+		FROM tags t WHERE t.id = $1
+	`, tagID).Scan(&stored, &actual); err != nil {
+		t.Fatalf("verify tag count: %v", err)
+	}
+	if stored != actual {
+		t.Fatalf("tag count drift: stored=%d actual=%d", stored, actual)
+	}
 }
 
 func insertActivityToolUser(t *testing.T, pool *pgxpool.Pool) string {

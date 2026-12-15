@@ -20,6 +20,9 @@ type ruleActionMap map[string]any
 var (
 	// ErrInvalidActionParams marks a rule action whose params are malformed.
 	ErrInvalidActionParams = errors.New("invalid action params")
+	// ErrActionConflictsTag marks a modifier action that contradicts a tag action
+	// targeting the same modifier's system tag in the same action list.
+	ErrActionConflictsTag = errors.New("action conflicts with tag")
 	// ErrWebhookLimitExceeded marks a rule or user exceeding the webhook caps.
 	ErrWebhookLimitExceeded = errors.New("webhook limit exceeded")
 )
@@ -74,9 +77,10 @@ func systemModifiers() []systemModifier {
 }
 
 // NormalizeRuleActions validates and normalizes an automation-rule action array.
-// tagNameByID is user-scoped metadata resolved by the caller; unknown tag IDs are
-// preserved because imports may not have DB context for old explicit tag rules.
-func NormalizeRuleActions(raw json.RawMessage, tagNameByID map[string]string) (json.RawMessage, error) {
+// tagCodeByID maps user-owned system tag IDs to their non-empty system_code
+// (e.g. "is_indoor", "is_electric"); unknown or uncoded tag IDs are preserved
+// without name-based modifier matching.
+func NormalizeRuleActions(raw json.RawMessage, tagCodeByID map[string]string) (json.RawMessage, error) {
 	if trimmed := bytes.TrimSpace(raw); len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
 		return raw, nil
 	}
@@ -84,7 +88,7 @@ func NormalizeRuleActions(raw json.RawMessage, tagNameByID map[string]string) (j
 	if err := json.Unmarshal(raw, &actions); err != nil {
 		return nil, fmt.Errorf("decode actions: %w", err)
 	}
-	normalized, err := normalizeActionMaps(actions, tagNameByID)
+	normalized, err := normalizeActionMaps(actions, tagCodeByID)
 	if err != nil {
 		return nil, err
 	}
@@ -96,7 +100,7 @@ func NormalizeRuleActions(raw json.RawMessage, tagNameByID map[string]string) (j
 }
 
 // NormalizeRuleBranches applies NormalizeRuleActions to every branch action list.
-func NormalizeRuleBranches(raw json.RawMessage, tagNameByID map[string]string) (json.RawMessage, error) {
+func NormalizeRuleBranches(raw json.RawMessage, tagCodeByID map[string]string) (json.RawMessage, error) {
 	if trimmed := bytes.TrimSpace(raw); len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
 		return raw, nil
 	}
@@ -113,7 +117,7 @@ func NormalizeRuleBranches(raw json.RawMessage, tagNameByID map[string]string) (
 		if err != nil {
 			return nil, fmt.Errorf("branches[%d].actions: encode: %w", i, err)
 		}
-		normalized, err := NormalizeRuleActions(actionBytes, tagNameByID)
+		normalized, err := NormalizeRuleActions(actionBytes, tagCodeByID)
 		if err != nil {
 			return nil, fmt.Errorf("branches[%d].actions: %w", i, err)
 		}
@@ -138,6 +142,7 @@ func normalizeActionMaps(actions []ruleActionMap, tagNameByID map[string]string)
 	states := map[string]modifierState{}
 	out := make([]ruleActionMap, 0, len(actions))
 	cyclingActionContext := ruleActionsSetCycling(actions)
+	nonCyclingActionContext := ruleActionsSetNonCycling(actions)
 
 	for i, action := range actions {
 		if err := validateRuleActionParams(action, fmt.Sprintf("actions[%d]", i)); err != nil {
@@ -149,33 +154,36 @@ func normalizeActionMaps(actions []ruleActionMap, tagNameByID map[string]string)
 			if state := states[stateKey]; state.seen && state.value != value {
 				return nil, fmt.Errorf("conflicting writes to %s", stateKey)
 			}
-			if err := validateModifierAgainstExistingTags(modifier, value, out, tagNameByID, cyclingActionContext); err != nil {
+			if err := validateModifierAgainstExistingTags(modifier, value, out, tagNameByID, nonCyclingActionContext); err != nil {
 				return nil, err
 			}
 			states[stateKey] = modifierState{seen: true, value: value}
-			if value && modifier.TagName != "" && systemTagAppliesToModifier(modifier, modifier.TagName, cyclingActionContext) {
-				out = removeSystemTagActions(out, modifier.TagName, tagNameByID, "add_tag")
+			if value && modifier.TagName != "" && systemTagAppliesToModifier(modifier, modifier.Field, cyclingActionContext) {
+				out = removeSystemTagActions(out, modifier, tagNameByID, "add_tag")
 			}
 			out = append(out, action)
 			continue
 		}
 
 		if actionName == "add_tag" || actionName == "remove_tag" {
-			tagName := tagNameForAction(action, tagNameByID)
-			if tagName != "" {
+			tagKey := tagNameForAction(action, tagNameByID)
+			if tagKey != "" {
 				for _, modifier := range systemModifiers() {
-					if !systemTagAppliesToModifier(modifier, tagName, cyclingActionContext) {
+					if !modifierMatchesTagKey(modifier, tagKey) {
 						continue
 					}
 					state := states[modifier.Field]
-					if actionName == "add_tag" && state.seen && state.value {
+					if actionName == "add_tag" && state.seen && state.value && systemTagAppliesToModifier(modifier, tagKey, cyclingActionContext) {
 						goto skipAction
 					}
+					if !systemTagConflictsWithModifier(modifier, tagKey, nonCyclingActionContext) {
+						continue
+					}
 					if actionName == "add_tag" && state.seen && !state.value {
-						return nil, fmt.Errorf("%s=false conflicts with add_tag(%s)", modifier.HumanName, modifier.TagName)
+						return nil, fmt.Errorf("%w: %s=false conflicts with add_tag(%s)", ErrActionConflictsTag, modifier.HumanName, modifier.TagName)
 					}
 					if actionName == "remove_tag" && state.seen && state.value {
-						return nil, fmt.Errorf("%s=true conflicts with remove_tag(%s)", modifier.HumanName, modifier.TagName)
+						return nil, fmt.Errorf("%w: %s=true conflicts with remove_tag(%s)", ErrActionConflictsTag, modifier.HumanName, modifier.TagName)
 					}
 				}
 			}
@@ -353,12 +361,43 @@ func ruleActionsSetCycling(actions []ruleActionMap) bool {
 	return false
 }
 
-func systemTagAppliesToModifier(modifier systemModifier, tagName string, cyclingActionContext bool) bool {
-	if modifier.TagName != tagName {
+func ruleActionsSetNonCycling(actions []ruleActionMap) bool {
+	for _, action := range actions {
+		actionName, _ := action["action"].(string)
+		if actionName != "set_sport_type" {
+			continue
+		}
+		params, _ := action["params"].(map[string]any)
+		if params == nil {
+			continue
+		}
+		if sportType, _ := params["sport_type"].(string); sportType != "" && sportType != "cycling" {
+			return true
+		}
+	}
+	return false
+}
+
+func modifierMatchesTagKey(modifier systemModifier, tagKey string) bool {
+	return tagKey != "" && modifier.TagName != "" && tagKey == modifier.Field
+}
+
+func systemTagAppliesToModifier(modifier systemModifier, tagKey string, cyclingActionContext bool) bool {
+	if !modifierMatchesTagKey(modifier, tagKey) {
 		return false
 	}
 	if modifier.OnlySportType == "cycling" {
 		return cyclingActionContext
+	}
+	return true
+}
+
+func systemTagConflictsWithModifier(modifier systemModifier, tagKey string, nonCyclingActionContext bool) bool {
+	if !modifierMatchesTagKey(modifier, tagKey) {
+		return false
+	}
+	if modifier.OnlySportType == "cycling" {
+		return !nonCyclingActionContext
 	}
 	return true
 }
@@ -426,31 +465,35 @@ func tagNameForAction(action ruleActionMap, tagNameByID map[string]string) strin
 	if tagID == "" {
 		return ""
 	}
-	return tagNameByID[tagID]
+	if v, ok := tagNameByID[tagID]; ok {
+		return v
+	}
+	return tagNameByID[strings.ToLower(tagID)]
 }
 
-func validateModifierAgainstExistingTags(modifier systemModifier, value bool, actions []ruleActionMap, tagNameByID map[string]string, cyclingActionContext bool) error {
+func validateModifierAgainstExistingTags(modifier systemModifier, value bool, actions []ruleActionMap, tagNameByID map[string]string, nonCyclingActionContext bool) error {
 	for _, action := range actions {
 		actionName, _ := action["action"].(string)
-		tagName := tagNameForAction(action, tagNameByID)
-		if !systemTagAppliesToModifier(modifier, tagName, cyclingActionContext) {
+		tagKey := tagNameForAction(action, tagNameByID)
+		if !systemTagConflictsWithModifier(modifier, tagKey, nonCyclingActionContext) {
 			continue
 		}
 		if actionName == "add_tag" && !value {
-			return fmt.Errorf("%s=false conflicts with add_tag(%s)", modifier.HumanName, modifier.TagName)
+			return fmt.Errorf("%w: %s=false conflicts with add_tag(%s)", ErrActionConflictsTag, modifier.HumanName, modifier.TagName)
 		}
 		if actionName == "remove_tag" && value {
-			return fmt.Errorf("%s=true conflicts with remove_tag(%s)", modifier.HumanName, modifier.TagName)
+			return fmt.Errorf("%w: %s=true conflicts with remove_tag(%s)", ErrActionConflictsTag, modifier.HumanName, modifier.TagName)
 		}
 	}
 	return nil
 }
 
-func removeSystemTagActions(actions []ruleActionMap, tagName string, tagNameByID map[string]string, actionName string) []ruleActionMap {
+func removeSystemTagActions(actions []ruleActionMap, modifier systemModifier, tagNameByID map[string]string, actionName string) []ruleActionMap {
 	out := make([]ruleActionMap, 0, len(actions))
 	for _, action := range actions {
 		name, _ := action["action"].(string)
-		if name == actionName && tagNameForAction(action, tagNameByID) == tagName {
+		tagKey := tagNameForAction(action, tagNameByID)
+		if name == actionName && modifierMatchesTagKey(modifier, tagKey) {
 			continue
 		}
 		out = append(out, action)

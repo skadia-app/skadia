@@ -562,6 +562,7 @@ type Tag struct {
 	TextColor       string          `json:"text_color"`
 	Category        string          `json:"category"`
 	IsSystem        bool            `json:"is_system"`
+	SystemCode      *string         `json:"system_code,omitempty"`
 	IsAuto          bool            `json:"is_auto"`
 	Conditions      json.RawMessage `json:"conditions,omitempty"`
 	ConditionGroups json.RawMessage `json:"condition_groups,omitempty"`

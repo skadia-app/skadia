@@ -396,7 +396,13 @@ func (e *ExecutionEnvelope) executeConfirmedAuditRow(ctx context.Context, action
 	// The consumed confirmation is authoritative for its source.
 	source = confirmedAuditSource(consumed)
 	var afterCommit []func(context.Context)
-	result, execErr := tool.ExecuteWrite(ctx, &WriteExecutionDeps{Deps: e.Deps, Tx: tx, AfterCommit: &afterCommit}, row.UserID, req.Args)
+	var afterCommitSync []func(context.Context) error
+	result, execErr := tool.ExecuteWrite(ctx, &WriteExecutionDeps{
+		Deps:            e.Deps,
+		Tx:              tx,
+		AfterCommit:     &afterCommit,
+		AfterCommitSync: &afterCommitSync,
+	}, row.UserID, req.Args)
 	if execErr != nil {
 		_ = tx.Rollback(ctx)
 		_ = e.audit().CompletePendingWithSource(ctx, row.UserID, row.ID, string(ActionStatusError), source, actionDetailJSON(caller, "", execErr.Error(), nil))
@@ -408,10 +414,21 @@ func (e *ExecutionEnvelope) executeConfirmedAuditRow(ctx context.Context, action
 	if err := tx.Commit(ctx); err != nil {
 		return nil, err
 	}
+	var syncErrs []error
+	for _, hook := range afterCommitSync {
+		if hook != nil {
+			if err := hook(ctx); err != nil {
+				syncErrs = append(syncErrs, err)
+			}
+		}
+	}
 	for _, hook := range afterCommit {
 		if hook != nil {
 			go hook(context.Background())
 		}
+	}
+	if err := errors.Join(syncErrs...); err != nil {
+		return result, err
 	}
 	return result, nil
 }

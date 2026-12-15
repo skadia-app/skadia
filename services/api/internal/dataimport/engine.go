@@ -17,6 +17,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/migrate"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/settings"
@@ -42,6 +43,11 @@ type Engine struct {
 	// lookupLayerHost resolves map layer hosts; nil means the system
 	// resolver. Tests replace it.
 	lookupLayerHost model.HostLookup
+
+	// afterPhase5TagResolve is an optional test hook invoked inside the Phase 5
+	// activity transaction immediately after live tag-name resolution and before
+	// inserting the activity row.
+	afterPhase5TagResolve func(ctx context.Context)
 }
 
 type deferredFK struct {
@@ -298,7 +304,7 @@ func (e *Engine) RunImport(ctx context.Context, input ImportInput) (*ImportResul
 	if input.OnProgress != nil {
 		input.OnProgress(ProgressEvent{Phase: 8, PhasesTotal: totalPhases, Message: "Resolving deferred references..."})
 	}
-	if err := e.runPhase5b(ctx, idMap, deferredFKs); err != nil {
+	if err := e.runPhase5b(ctx, input.TargetUserID, idMap, deferredFKs); err != nil {
 		return result, fmt.Errorf("RunImport phase 8 (deferred FKs): %w", err)
 	}
 	result.PhasesCompleted++
@@ -309,9 +315,6 @@ func (e *Engine) RunImport(ctx context.Context, input ImportInput) (*ImportResul
 	}
 	if err := e.runSingleTXPhase(ctx, 9, byPhase[9], input, idMap, schemaMap, manifest.SchemaMigration, result, &deferredFKs); err != nil {
 		return result, fmt.Errorf("RunImport phase 9 (JSONB remap): %w", err)
-	}
-	if err := refreshImportedTagAutomationState(ctx, e.DB, input.TargetUserID); err != nil {
-		return result, fmt.Errorf("RunImport phase 9 (tag automation state): %w", err)
 	}
 	if err := refreshImportedTargetObjectState(ctx, e.DB, input.TargetUserID); err != nil {
 		return result, fmt.Errorf("RunImport phase 9 (target object state): %w", err)
@@ -369,26 +372,24 @@ func (e *Engine) cleanupImportedFiles(ctx context.Context, userID string, result
 	result.importedFileIDs = nil
 }
 
-func refreshImportedTagAutomationState(ctx context.Context, pool *pgxpool.Pool, userID string) error {
-	tx, err := pool.Begin(ctx)
-	if err != nil {
-		return fmt.Errorf("refresh tag automation state begin tx: %w", err)
+// recomputeTagActivityCountsTx recomputes tags.activity_count for userID from
+// the authoritative activity_tags junctions inside tx. It locks the user's tag
+// rows in deterministic PK order before recounting so READ COMMITTED sees a
+// fresh post-lock snapshot.
+func recomputeTagActivityCountsTx(ctx context.Context, tx pgx.Tx, userID string) error {
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM tags WHERE user_id = $1 ORDER BY id FOR NO KEY UPDATE`, userID); err != nil {
+		return fmt.Errorf("recompute tag activity counts: lock tags: %w", err)
 	}
-	defer tx.Rollback(ctx) //nolint:errcheck
-	if err := setImportUserRLS(ctx, tx, userID); err != nil {
-		return err
-	}
-	_, err = tx.Exec(ctx, `
-		UPDATE tags t SET has_automation = EXISTS (
-			SELECT 1 FROM automation_rules ar
-			WHERE ar.user_id = t.user_id AND ar.is_active = true
-			  AND (ar.actions::text LIKE '%' || t.id::text || '%' OR COALESCE(ar.branches::text, '') LIKE '%' || t.id::text || '%')
-		) WHERE t.user_id = $1`, userID)
-	if err != nil {
-		return fmt.Errorf("refresh tag automation state: %w", err)
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return fmt.Errorf("refresh tag automation state commit: %w", err)
+	if _, err := tx.Exec(ctx, `
+		UPDATE tags t
+		SET activity_count = (
+			SELECT COUNT(*)
+			FROM activity_tags atg
+			WHERE atg.tag_id = t.id
+		)
+		WHERE t.user_id = $1
+	`, userID); err != nil {
+		return fmt.Errorf("recompute tag activity counts: %w", err)
 	}
 	return nil
 }
@@ -399,6 +400,10 @@ func refreshImportedTargetObjectState(ctx context.Context, pool *pgxpool.Pool, u
 		return fmt.Errorf("target object state begin tx: %w", err)
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck
+
+	if err := setImportUserRLS(ctx, tx, userID); err != nil {
+		return fmt.Errorf("target object state set RLS context: %w", err)
+	}
 
 	if _, err := tx.Exec(ctx, `DELETE FROM target_object_search_projection WHERE owner_user_id = $1`, userID); err != nil {
 		return fmt.Errorf("delete target object search projection: %w", err)
@@ -614,6 +619,17 @@ func (e *Engine) runSingleTXPhase(
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck
 
+	// Acquire the per-user tag/automation lifecycle advisory lock before any
+	// table row locks in phases that mutate tags, junctions, or rules.
+	if phase == 2 || phase == 6 || phase == 9 {
+		if err := database.LockUserTagAutomationLifecycleTx(ctx, tx, input.TargetUserID); err != nil {
+			return fmt.Errorf("phase %d lock tag automation lifecycle: %w", phase, err)
+		}
+	}
+	if err := setImportUserRLS(ctx, tx, input.TargetUserID); err != nil {
+		return fmt.Errorf("phase %d set RLS context: %w", phase, err)
+	}
+
 	for _, spec := range specs {
 		if spec.Skip {
 			continue
@@ -638,6 +654,17 @@ func (e *Engine) runSingleTXPhase(
 			if err := markImportedDEMDecisionsFallbackTx(ctx, tx, input.TargetUserID); err != nil {
 				return fmt.Errorf("phase %d table %s: %w", phase, spec.Name, err)
 			}
+		}
+	}
+
+	if phase == 6 {
+		if err := recomputeTagActivityCountsTx(ctx, tx, input.TargetUserID); err != nil {
+			return fmt.Errorf("phase %d recompute tag activity counts: %w", phase, err)
+		}
+	}
+	if phase == 9 {
+		if err := database.RefreshTagAutomationTx(ctx, tx, input.TargetUserID); err != nil {
+			return fmt.Errorf("phase 9 refresh tag automation state: %w", err)
 		}
 	}
 
@@ -745,10 +772,29 @@ func (e *Engine) runPhase5Activities(
 			return activityCount, fmt.Errorf("activity row %d: begin tx: %w", i, err)
 		}
 
+		// Acquire the per-user tag/automation lifecycle advisory lock before
+		// resolving live tag names and hold it through activity insert commit so
+		// concurrent tag renames/deletes cannot race with activities.tags.
+		if err := database.LockUserTagAutomationLifecycleTx(ctx, tx, input.TargetUserID); err != nil {
+			tx.Rollback(ctx) //nolint:errcheck
+			return activityCount, fmt.Errorf("activity row %d: lock tag automation lifecycle: %w", i, err)
+		}
+		if err := setImportUserRLS(ctx, tx, input.TargetUserID); err != nil {
+			tx.Rollback(ctx) //nolint:errcheck
+			return activityCount, fmt.Errorf("activity row %d: set RLS context: %w", i, err)
+		}
+
 		rowIDMap := idMap.Clone()
 		var localDeferred []deferredFK
 		var localCleared []string
 		prepared := e.prepareRow(activitySpec, rawRow, rowIDMap, input.TargetUserID, insertCols, &localDeferred, &localCleared)
+		if err := rewriteActivityTagsTx(ctx, tx, input.TargetUserID, prepared, result.restoredTags); err != nil {
+			tx.Rollback(ctx) //nolint:errcheck
+			return activityCount, fmt.Errorf("activity row %d: rewrite tags: %w", i, err)
+		}
+		if e.afterPhase5TagResolve != nil {
+			e.afterPhase5TagResolve(ctx)
+		}
 
 		res, insertErr := e.insertRow(ctx, tx, activitySpec, prepared, rowIDMap, oldID, input.TargetUserID, insertCols, geometryCols, targetCols)
 
@@ -834,6 +880,10 @@ func (e *Engine) finishRestoredGear(ctx context.Context, userID string, restored
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck
 
+	if err := setImportUserRLS(ctx, tx, userID); err != nil {
+		return fmt.Errorf("backfill legacy aga: set RLS context: %w", err)
+	}
+
 	for activityID, gearID := range restored.legacy {
 		// Bind aga.user_id and assert via the activities/gear FK that they
 		// actually belong to userID — the user_match trigger does the deep
@@ -868,7 +918,7 @@ func (e *Engine) finishRestoredGear(ctx context.Context, userID string, restored
 
 // runPhase5b resolves deferred FK columns collected during earlier phases.
 // All updates are wrapped in a single transaction for atomicity.
-func (e *Engine) runPhase5b(ctx context.Context, idMap *IDMap, deferredFKs []deferredFK) error {
+func (e *Engine) runPhase5b(ctx context.Context, userID string, idMap *IDMap, deferredFKs []deferredFK) error {
 	if len(deferredFKs) == 0 {
 		return nil
 	}
@@ -878,6 +928,10 @@ func (e *Engine) runPhase5b(ctx context.Context, idMap *IDMap, deferredFKs []def
 		return fmt.Errorf("phase5b begin tx: %w", err)
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck
+
+	if err := setImportUserRLS(ctx, tx, userID); err != nil {
+		return fmt.Errorf("phase5b set RLS context: %w", err)
+	}
 
 	var groupIDs, unresolvedGroupIDs []string
 	for _, dfk := range deferredFKs {

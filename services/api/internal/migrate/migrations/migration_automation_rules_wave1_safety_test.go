@@ -211,7 +211,7 @@ func TestMigration_AutomationRulesWave1Safety_DownUpRoundtrip(t *testing.T) {
 	`, []string{activityA, activityPlain}); err != nil {
 		t.Fatalf("seed NULL booleans: %v", err)
 	}
-	if _, err := tx.Exec(ctx, `UPDATE activities SET tags = ARRAY['Pendeln'] WHERE id = $1`, activityCommute); err != nil {
+	if _, err := tx.Exec(ctx, `UPDATE activities SET tags = ARRAY['Pendeln'], is_commute = true WHERE id = $1`, activityCommute); err != nil {
 		t.Fatalf("seed commute tags: %v", err)
 	}
 

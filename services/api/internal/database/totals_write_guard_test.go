@@ -74,6 +74,8 @@ var totalsWriterExceptions = []totalsWriterException{
 		"column from rules.AllowedSetFieldBoolColumns (boolean activity flags only); TestRuleBoolColumnsExcludeGovernedTotals"},
 	{"internal/database/tags_db.go", "applyModifierFlagToActivities",
 		"column from the modifier registry (boolean modifier flags only)"},
+	{"internal/database/tags_db.go", "mergeTagActivitiesTx",
+		"column from the modifier registry (boolean modifier flags only) when merging into a system modifier tag"},
 	{"internal/database/activity_country_backfill.go", "backfillActivityCountries",
 		"dynamic SET list of geocoded place-name columns"},
 	{"internal/handler/fusion_merge.go", "applyFusionMetadataOverrides",

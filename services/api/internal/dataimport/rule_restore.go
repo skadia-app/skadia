@@ -20,6 +20,15 @@ func systemRuleWarning(row int) string {
 	return fmt.Sprintf("table automation_rules row %d: skipped unknown, protected or invalid system rule", row)
 }
 
+func isRecoverableRuleRestoreErr(err error) bool {
+	return errors.Is(err, database.ErrSystemRuleActionsImmutable) ||
+		errors.Is(err, database.ErrInvalidRuleReference) ||
+		errors.Is(err, database.ErrRuleReference) ||
+		errors.Is(err, rules.ErrInvalidActionParams) ||
+		errors.Is(err, rules.ErrInvalidConditionValue) ||
+		errors.Is(err, rules.ErrWebhookLimitExceeded)
+}
+
 // rewriteRuleTagConditionNames rewrites name-based has_tag/tags condition
 // values in conditions, condition_groups, and branches to the authoritative
 // current local tag names resolved via each restored backup tag's mapped UUID.
@@ -168,7 +177,15 @@ func rewriteRuleTagConditionNames(
 // Apply the historical JSONB remapper exactly once, only to the incoming
 // values. Rewriting the whole target table after import could also change
 // existing local rules and would bypass validation of the final references.
-func prepareImportedRule(ctx context.Context, tx pgx.Tx, userID, existingID string, row map[string]any, cols []string, ids *IDMap) ([]string, insertResult, error) {
+func prepareImportedRule(
+	ctx context.Context,
+	tx pgx.Tx,
+	userID, existingID string,
+	row map[string]any,
+	cols []string,
+	ids *IDMap,
+	restoredTags *restoredTagIndex,
+) ([]string, insertResult, error) {
 	cols = slices.Clone(cols)
 	put := func(key string, value any) {
 		row[key] = value
@@ -189,6 +206,9 @@ func prepareImportedRule(ctx context.Context, tx pgx.Tx, userID, existingID stri
 			return cols, failed, err
 		}
 		put(key, walkAndRemap(v, ids))
+	}
+	if err := rewriteRuleTagConditionNames(ctx, tx, userID, row, restoredTags, put); err != nil {
+		return cols, failed, err
 	}
 	// Use only the typed importable fields. A sparse backup can legitimately
 	// omit columns, in which case the locked local values must survive.
@@ -242,8 +262,7 @@ func prepareImportedRule(ctx context.Context, tx pgx.Tx, userID, existingID stri
 				put("actions", json.RawMessage("[]"))
 				return cols, inserted, nil
 			}
-			var tagID string
-			err := tx.QueryRow(ctx, `SELECT id::text FROM tags WHERE user_id=$1 AND name=$2 AND is_system`, userID, template.TagName).Scan(&tagID)
+			tagID, _, err := database.GetSystemTagByCodeTx(ctx, tx, userID, template.TagCode)
 			if errors.Is(err, pgx.ErrNoRows) {
 				return cols, skippedSystemRule, nil
 			}
@@ -260,7 +279,7 @@ func prepareImportedRule(ctx context.Context, tx pgx.Tx, userID, existingID stri
 		}
 	}
 	if err := database.ValidateRestoredRule(ctx, tx, userID, &r, baseline); err != nil {
-		if !errors.Is(err, database.ErrSystemRuleActionsImmutable) && !errors.Is(err, database.ErrInvalidRuleReference) && !errors.Is(err, database.ErrRuleReference) && !errors.Is(err, rules.ErrInvalidActionParams) && !errors.Is(err, rules.ErrInvalidConditionValue) && !errors.Is(err, rules.ErrWebhookLimitExceeded) {
+		if !isRecoverableRuleRestoreErr(err) {
 			return cols, failed, err
 		}
 		if r.IsSystem {

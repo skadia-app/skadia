@@ -1716,11 +1716,11 @@ func (db *DB) listRulesOn(ctx context.Context, q Querier, userID string) ([]mode
 	for _, sync := range readonlySyncs {
 		systemTypeParam := len(args) + 1
 		args = append(args, sync.SystemType)
-		tagNameParam := len(args) + 1
-		args = append(args, sync.SystemTagName)
+		codeParam := len(args) + 1
+		args = append(args, sync.ModifierKey)
 		caseParts = append(caseParts, fmt.Sprintf(
-			"WHEN ar.system_type = $%d THEN COALESCE((SELECT t.activity_count FROM tags t WHERE t.user_id = ar.user_id AND t.name = $%d LIMIT 1), 0)",
-			systemTypeParam, tagNameParam,
+			"WHEN ar.system_type = $%d THEN COALESCE((SELECT t.activity_count FROM tags t WHERE t.user_id = ar.user_id AND t.is_system = true AND t.system_code = $%d LIMIT 1), 0)",
+			systemTypeParam, codeParam,
 		))
 	}
 	timesAppliedExpr := "ar.times_applied"
@@ -1784,7 +1784,11 @@ func (db *DB) CreateRuleTx(ctx context.Context, tx pgx.Tx, userID string, create
 	return db.createRuleOn(ctx, tx, userID, create)
 }
 
-func (db *DB) createRuleOn(ctx context.Context, q Querier, userID string, create *model.AutomationRuleCreate) (*model.AutomationRule, error) {
+func (db *DB) createRuleOn(ctx context.Context, tx pgx.Tx, userID string, create *model.AutomationRuleCreate) (*model.AutomationRule, error) {
+	if err := LockUserTagAutomationLifecycleTx(ctx, tx, userID); err != nil {
+		return nil, fmt.Errorf("create rule: %w", err)
+	}
+	q := tx
 	condLogic := create.ConditionsLogic
 	if condLogic == "" {
 		condLogic = "and"
@@ -1847,24 +1851,10 @@ func (db *DB) createRuleOn(ctx context.Context, q Querier, userID string, create
 	if err != nil {
 		return nil, fmt.Errorf("create rule: %w", err)
 	}
-	// Refresh has_automation for all tags of this user
-	if err := refreshTagAutomationFlags(ctx, q, userID); err != nil {
+	if err := RefreshTagAutomationTx(ctx, tx, userID); err != nil {
 		return nil, err
 	}
 	return &r, nil
-}
-
-// refreshTagAutomationFlags recomputes has_automation for all tags of a user.
-func refreshTagAutomationFlags(ctx context.Context, q Querier, userID string) error {
-	if _, err := q.Exec(ctx, `
-		UPDATE tags t SET has_automation = EXISTS (
-			SELECT 1 FROM automation_rules ar
-			WHERE ar.user_id = t.user_id AND ar.is_active = true
-			  AND (ar.actions::text LIKE '%' || t.id::text || '%' OR COALESCE(ar.branches::text, '') LIKE '%' || t.id::text || '%')
-		) WHERE t.user_id = $1`, userID); err != nil {
-		return fmt.Errorf("refresh tag automation flags: %w", err)
-	}
-	return nil
 }
 
 func (db *DB) UpdateRule(ctx context.Context, id string, userID string, update *model.AutomationRuleUpdate) (*model.AutomationRule, error) {
@@ -1881,7 +1871,11 @@ func (db *DB) UpdateRuleTx(ctx context.Context, tx pgx.Tx, id string, userID str
 	return db.updateRuleOn(ctx, tx, id, userID, update)
 }
 
-func (db *DB) updateRuleOn(ctx context.Context, q Querier, id string, userID string, update *model.AutomationRuleUpdate) (*model.AutomationRule, error) {
+func (db *DB) updateRuleOn(ctx context.Context, tx pgx.Tx, id string, userID string, update *model.AutomationRuleUpdate) (*model.AutomationRule, error) {
+	if err := LockUserTagAutomationLifecycleTx(ctx, tx, userID); err != nil {
+		return nil, fmt.Errorf("update rule: %w", err)
+	}
+	q := tx
 	// Server-side guard: sync rules are fully read-only.
 	current, loadErr := scanRule(q.QueryRow(ctx, `SELECT `+ruleSelectCols+` FROM automation_rules WHERE id=$1 AND user_id=$2 FOR UPDATE`, id, userID))
 	if loadErr != nil || current == nil {
@@ -2094,8 +2088,7 @@ func (db *DB) updateRuleOn(ctx context.Context, q Querier, id string, userID str
 	if err != nil {
 		return nil, fmt.Errorf("update rule: %w", err)
 	}
-	// Refresh has_automation for all tags of this user
-	if err := refreshTagAutomationFlags(ctx, q, userID); err != nil {
+	if err := RefreshTagAutomationTx(ctx, tx, userID); err != nil {
 		return nil, err
 	}
 	return &r, nil
@@ -2233,7 +2226,7 @@ func guardSystemRuleActions(ctx context.Context, q Querier, userID string, sysTy
 	if sysType != nil && *sysType == "commute_auto" {
 		var pendelTagID string
 		err := q.QueryRow(ctx,
-			`SELECT id::text FROM tags WHERE user_id = $1 AND name = 'Pendeln' AND is_system = true`,
+			`SELECT id::text FROM tags WHERE user_id = $1 AND system_code = 'is_commute' AND is_system = true`,
 			userID,
 		).Scan(&pendelTagID)
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
@@ -2355,7 +2348,11 @@ func (db *DB) GetRule(ctx context.Context, id string, userID string) (*model.Aut
 	return rule, nil
 }
 
-func (db *DB) deleteRuleOn(ctx context.Context, q Querier, id string, userID string) error {
+func (db *DB) deleteRuleOn(ctx context.Context, tx pgx.Tx, id string, userID string) error {
+	if err := LockUserTagAutomationLifecycleTx(ctx, tx, userID); err != nil {
+		return fmt.Errorf("delete rule: %w", err)
+	}
+	q := tx
 	// Server-side guard: system rules cannot be deleted
 	var isSystem bool
 	if err := q.QueryRow(ctx,
@@ -2378,8 +2375,7 @@ func (db *DB) deleteRuleOn(ctx context.Context, q Querier, id string, userID str
 	if tag.RowsAffected() == 0 {
 		return fmt.Errorf("rule not found")
 	}
-	// Refresh has_automation for all tags of this user
-	if err := refreshTagAutomationFlags(ctx, q, userID); err != nil {
+	if err := RefreshTagAutomationTx(ctx, tx, userID); err != nil {
 		return err
 	}
 	return nil
@@ -3123,7 +3119,7 @@ func getActivityAsMap(ctx context.Context, q dbQueryer, activityID, userID strin
 			a.avg_cadence, a.max_cadence,
 			a.avg_power_w, a.max_power_w, a.min_power_w, a.normalized_power_w, a.tss, a.computed_tss, a.trimp, a.rule_unavailable_sources, a.import_pending_hash IS NOT NULL,
             COALESCE(a.exclude_from_heatmap,false), COALESCE(a.exclude_from_stats,false),
-            ARRAY(SELECT t.name FROM tags t WHERE t.user_id=a.user_id AND t.is_system AND t.category='weather'),
+            ARRAY(SELECT t.name FROM tags t WHERE t.user_id=a.user_id AND t.is_system AND (t.category='weather' OR COALESCE(t.system_code, '') LIKE 'weather_%')),
 			a.avg_temperature_c, a.min_temperature_c, a.max_temperature_c,
 			a.start_city, a.start_state, a.start_country, a.start_country_code, a.end_city,
 			(SELECT aga.gear_id::text FROM activity_gear_assignments aga
@@ -3657,6 +3653,21 @@ func (db *DB) ApplyRuleChangeWithOptions(ctx context.Context, userID, activityID
 		return false, fmt.Errorf("%s rule change: begin: %w", field, err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+	// Level 1: acquire per-user tag/automation lifecycle lock FIRST before any
+	// activity or tag row locks so concurrent rule writes, tag renames/deletes/
+	// merges, and activity edits follow one unified lock hierarchy.
+	if err := LockUserTagAutomationLifecycleTx(ctx, tx, userID); err != nil {
+		return false, fmt.Errorf("%s rule change: %w", field, err)
+	}
+	// Level 2: lock target activity row BEFORE watchValueCheckInputsTx reads its
+	// snapshot and before any tag row locks are acquired.
+	var actLocked bool
+	if err := tx.QueryRow(ctx,
+		`SELECT true FROM activities WHERE id = $1 AND user_id = $2 FOR NO KEY UPDATE`,
+		activityID, userID,
+	).Scan(&actLocked); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return false, fmt.Errorf("%s rule change: lock activity: %w", field, err)
+	}
 	var mutated bool
 	var before, after activityWriteInputs
 	recheckUsers, err := watchValueCheckInputsTx(ctx, tx, activityID, userID, func() error {
@@ -3811,29 +3822,43 @@ func ruleSportTypeIsManual(ctx context.Context, tx pgx.Tx, userID, activityID st
 	return isManual, true, nil
 }
 
-// ruleTagLookupSQL resolves a tag only when it belongs to userID and to the
-// owner of the target activity, so a foreign tag ID is never read or attached.
-const ruleTagLookupSQL = `
-	SELECT t.name, t.is_system
-	FROM tags t
-	JOIN activities a ON a.id = $2 AND a.user_id = t.user_id
-	WHERE t.id = $1 AND t.user_id = $3`
+// lockRuleActivityAndTagTx acquires locks in global activities -> tags
+// (complete set including all 4 modifier system tags) order before reading the
+// live tag name and system metadata so concurrent tag renames and modifier
+// sync triggers never deadlock or leave stale names in activities.tags.
+func lockRuleActivityAndTagTx(ctx context.Context, tx pgx.Tx, userID, activityID, tagID string) (tagName string, isSystem bool, found bool, err error) {
+	var actExists bool
+	if err := tx.QueryRow(ctx,
+		`SELECT true FROM activities WHERE id = $1 AND user_id = $2 FOR NO KEY UPDATE`,
+		activityID, userID,
+	).Scan(&actExists); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return "", false, false, nil
+		}
+		return "", false, false, fmt.Errorf("lock activity: %w", err)
+	}
+	tagName, isSystem, _, _, err = lockTagWithModifiersTx(ctx, tx, tagID, userID)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return "", false, false, nil
+		}
+		return "", false, false, fmt.Errorf("lock tag: %w", err)
+	}
+	return tagName, isSystem, true, nil
+}
 
 // applyRuleAddTagTx links a tag to the user's activity in tx and reports
 // whether either the junction table or the denormalized tags array changed.
 func applyRuleAddTagTx(ctx context.Context, tx pgx.Tx, userID, activityID, tagID string) (bool, error) {
-	// Note: adding system tags 'Indoor', 'E-Bike', or 'Pendeln' via this path
-	// triggers sync_system_flags_and_tags (migration 000268) which automatically
-	// sets is_indoor, is_electric, or is_commute on the activities row.
-	// This is intentional — the DB trigger keeps boolean flags and tags in sync.
-	var tagName string
-	var isSystem bool
-	if err := tx.QueryRow(ctx, ruleTagLookupSQL, tagID, activityID, userID).Scan(&tagName, &isSystem); err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			slog.Warn("add_tag: tag not found for activity owner, skipping", "tag_id", tagID, "activity_id", activityID)
-			return false, nil
-		}
+	// Note: adding system modifier tags via this path triggers
+	// sync_system_flags_and_tags which keeps boolean flags and tags in sync.
+	tagName, isSystem, found, err := lockRuleActivityAndTagTx(ctx, tx, userID, activityID, tagID)
+	if err != nil {
 		return false, fmt.Errorf("add_tag: resolve tag: %w", err)
+	}
+	if !found {
+		slog.Warn("add_tag: tag not found for activity owner, skipping", "tag_id", tagID, "activity_id", activityID)
+		return false, nil
 	}
 	// System tags: respect activity_tag_removals
 	if isSystem {
@@ -3862,25 +3887,19 @@ func applyRuleAddTagTx(ctx context.Context, tx pgx.Tx, userID, activityID, tagID
 	if err != nil {
 		return false, fmt.Errorf("add_tag: update tag cache: %w", err)
 	}
-	if _, err := tx.Exec(ctx,
-		`UPDATE tags SET activity_count = (SELECT COUNT(*) FROM activity_tags WHERE tag_id = $1) WHERE id = $1 AND user_id = $2`,
-		tagID, userID); err != nil {
-		return false, fmt.Errorf("add_tag: update activity_count: %w", err)
-	}
 	return insCT.RowsAffected() > 0 || updCT.RowsAffected() > 0, nil
 }
 
 // applyRuleRemoveTagTx removes a tag from a user's activity in tx. With retract set
 // only rule/system/enrichment-provenance junctions are deleted, and the tag
-// cache and counter are only touched when a junction was actually removed.
+// cache is only touched when a junction was actually removed.
 func applyRuleRemoveTagTx(ctx context.Context, tx pgx.Tx, userID, activityID, tagID string, retract bool) (bool, error) {
-	var tagName string
-	var isSystem bool
-	if err := tx.QueryRow(ctx, ruleTagLookupSQL, tagID, activityID, userID).Scan(&tagName, &isSystem); err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return false, nil
-		}
+	tagName, _, found, err := lockRuleActivityAndTagTx(ctx, tx, userID, activityID, tagID)
+	if err != nil {
 		return false, fmt.Errorf("remove_tag: resolve tag: %w", err)
+	}
+	if !found {
+		return false, nil
 	}
 	deleteSQL := `DELETE FROM activity_tags WHERE activity_id = $1 AND tag_id = $2`
 	if retract {
@@ -3899,11 +3918,6 @@ func applyRuleRemoveTagTx(ctx context.Context, tx pgx.Tx, userID, activityID, ta
 		tagName, activityID, userID)
 	if err != nil {
 		return false, fmt.Errorf("remove_tag: update tag cache: %w", err)
-	}
-	if _, err := tx.Exec(ctx,
-		`UPDATE tags SET activity_count = (SELECT COUNT(*) FROM activity_tags WHERE tag_id = $1) WHERE id = $1 AND user_id = $2`,
-		tagID, userID); err != nil {
-		return false, fmt.Errorf("remove_tag: update activity_count: %w", err)
 	}
 	return ct.RowsAffected() > 0 || updCT.RowsAffected() > 0, nil
 }

@@ -345,6 +345,17 @@ func TestSystemArtifactsExposeStableDisplayKeys(t *testing.T) {
 			t.Errorf("SystemTag %q DescriptionKey = %q, want %q", t2.Name, t2.DescriptionKey, want)
 		}
 	}
+	for _, t2 := range WeatherTagSpecs {
+		if t2.Code == "" {
+			t.Errorf("WeatherTag %q Code is empty", t2.Name)
+		}
+		if want := "tags.system." + t2.Code + ".label"; t2.DisplayKey != want {
+			t.Errorf("WeatherTag %q DisplayKey = %q, want %q", t2.Name, t2.DisplayKey, want)
+		}
+		if want := "tags.system." + t2.Code + ".description"; t2.DescriptionKey != want {
+			t.Errorf("WeatherTag %q DescriptionKey = %q, want %q", t2.Name, t2.DescriptionKey, want)
+		}
+	}
 	for _, r := range SystemRules {
 		if r.LabelKey == "" {
 			t.Errorf("SystemRule %q LabelKey is empty", r.SystemType)
@@ -374,7 +385,7 @@ func TestSystemArtifactsExposeStableDisplayKeys(t *testing.T) {
 	}
 }
 
-func TestEnsureSystemArtifacts_PromotesExistingCustomTagNameCollision(t *testing.T) {
+func TestEnsureSystemArtifacts_DoesNotHijackCustomTagNameCollision(t *testing.T) {
 	pool := systemArtifactsTestPool(t)
 	ctx := context.Background()
 	userID := createTestUser(t, pool)
@@ -393,29 +404,44 @@ func TestEnsureSystemArtifacts_PromotesExistingCustomTagNameCollision(t *testing
 
 	var isSystem bool
 	var category, color, textColor string
-	var ruleCount int
+	var customCode *string
 	if err := pool.QueryRow(ctx, `
-		SELECT is_system, category, color, text_color
+		SELECT is_system, category, color, text_color, system_code
 		FROM tags
 		WHERE user_id = $1 AND name = 'Lift'
-	`, userID).Scan(&isSystem, &category, &color, &textColor); err != nil {
-		t.Fatalf("query Lift tag: %v", err)
+	`, userID).Scan(&isSystem, &category, &color, &textColor, &customCode); err != nil {
+		t.Fatalf("query custom Lift tag: %v", err)
 	}
-	if !isSystem || category != "system" {
-		t.Fatalf("Lift collision was not promoted to system tag: is_system=%v category=%q", isSystem, category)
+	if isSystem || category != "custom" || customCode != nil {
+		t.Fatalf("custom Lift tag was hijacked: is_system=%v category=%q system_code=%v", isSystem, category, customCode)
 	}
 	if color != "#000000" || textColor != "#FFFFFF" {
-		t.Fatalf("Lift collision should preserve user tag colors, got %s/%s", color, textColor)
+		t.Fatalf("custom Lift tag colors changed: got %s/%s", color, textColor)
 	}
+
+	var sysID, sysName string
+	if err := pool.QueryRow(ctx, `
+		SELECT id::text, name
+		FROM tags
+		WHERE user_id = $1 AND is_system = true AND system_code = 'lift'
+	`, userID).Scan(&sysID, &sysName); err != nil {
+		t.Fatalf("query disambiguated lift system tag: %v", err)
+	}
+	if sysName != "Lift (System)" {
+		t.Fatalf("disambiguated lift system tag name = %q, want %q", sysName, "Lift (System)")
+	}
+
+	var ruleCount int
 	if err := pool.QueryRow(ctx, `
 		SELECT count(*)
 		FROM automation_rules
 		WHERE user_id = $1 AND is_system = true AND system_type = 'lift_detected'
-	`, userID).Scan(&ruleCount); err != nil {
+		  AND actions::text LIKE '%' || $2 || '%'
+	`, userID, sysID).Scan(&ruleCount); err != nil {
 		t.Fatalf("query lift rule count: %v", err)
 	}
 	if ruleCount != 1 {
-		t.Fatalf("lift_detected rule count = %d, want 1", ruleCount)
+		t.Fatalf("lift_detected rule referencing disambiguated lift system tag count = %d, want 1", ruleCount)
 	}
 }
 
