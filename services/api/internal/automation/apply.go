@@ -115,6 +115,8 @@ type ApplyOptions struct {
 }
 
 type applyContext struct {
+	totals              map[string]*ruleStats
+	targets             map[string]error
 	stats               *ruleStats
 	overrideTagRemovals bool
 	changes             *database.RuleChanges
@@ -189,6 +191,10 @@ func applyRulesToActivity(ctx context.Context, db *database.DB, activityID, user
 		delete(actMap, "rule_pending_import")
 	}
 	injectTrackGeofenceResults(ctx, db, activityID, actMap, allRules)
+	return applyLoadedRules(ctx, db, activityID, userID, allRules, actMap, ac)
+}
+
+func applyLoadedRules(ctx context.Context, db *database.DB, activityID, userID string, allRules []model.AutomationRule, actMap map[string]any, ac applyContext) (bool, error) {
 	created, _ := actMap["created_at"].(time.Time)
 	anyMutated := false
 	for _, rule := range allRules {
@@ -205,20 +211,39 @@ func applyRulesToActivity(ctx context.Context, db *database.DB, activityID, user
 		if decision.Status != "matched" && decision.Status != "no_match" {
 			continue
 		}
-		if err := database.ValidateRuleTargets(ctx, db.Pool, userID, rule); err != nil {
-			if errors.Is(err, database.ErrRuleReference) {
-				continue
-			}
-			return anyMutated, err
+		ac.stats = ac.totals[rule.ID]
+		if ac.stats == nil {
+			ac.stats = &ruleStats{}
 		}
-		ac.stats = &ruleStats{}
 		matched := decision.Status == "matched"
 		if matched {
 			ac.stats.matched++
+		}
+		targetErr, checked := ac.targets[rule.ID]
+		if !checked {
+			targetErr = database.ValidateRuleTargets(ctx, db.Pool, userID, rule)
+		}
+		if targetErr != nil {
+			if !errors.Is(targetErr, database.ErrRuleReference) {
+				return anyMutated, targetErr
+			}
+			ac.stats.observe([]string{"invalid_reference"}, "invalid_reference", "Rule target is unavailable")
+			if ac.totals == nil {
+				if err := ac.stats.publish(ctx, db, rule, userID, true); err != nil {
+					return anyMutated, err
+				}
+			}
+			continue
+		}
+		ac.stats.observe([]string{"invalid_reference"}, "", "")
+		if matched {
 			mutated, err := applyChanges(ctx, db, activityID, userID, rule, decision.Actions, actMap, ac)
 			anyMutated = anyMutated || mutated
 			if err != nil {
-				return anyMutated, errors.Join(fmt.Errorf("apply rule %s: %w", rule.ID, err), ac.stats.publish(ctx, db, rule, userID, false))
+				if ac.totals == nil {
+					err = errors.Join(err, ac.stats.publish(ctx, db, rule, userID, false))
+				}
+				return anyMutated, fmt.Errorf("apply rule %s: %w", rule.ID, err)
 			}
 		} else if rule.IsSystem && !rule.HasBranches() {
 			mutated, err := retractSystemRule(ctx, db, activityID, userID, rule, ac.changes)
@@ -227,8 +252,10 @@ func applyRulesToActivity(ctx context.Context, db *database.DB, activityID, user
 				return anyMutated, err
 			}
 		}
-		if err := ac.stats.publish(ctx, db, rule, userID, true); err != nil {
-			return anyMutated, err
+		if ac.totals == nil {
+			if err := ac.stats.publish(ctx, db, rule, userID, true); err != nil {
+				return anyMutated, err
+			}
 		}
 		if matched && rule.StopOnMatch {
 			break
