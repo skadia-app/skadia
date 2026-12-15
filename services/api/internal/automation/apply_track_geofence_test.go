@@ -55,7 +55,7 @@ func TestComparisonUsesOriginalTrackAndVirtualLightInputs(t *testing.T) {
 		t.Fatalf("incorrect comparison inputs: old=%v new=%v", old, input)
 	}
 	current := RuleEvalState{}.fork(input)
-	ApplyOutcomeToRuleState(current, CommittedChangeOutcome{"is_virtual", false}, StateLookup{})
+	ApplyOutcomeToRuleState(current, CommittedChangeOutcome{"is_virtual", false})
 	if rules.Decide(flat, current.values, false).Status != "matched" || current.values["sun_elevation"] != old["sun_elevation"] {
 		t.Fatalf("virtual flag cleared without restoring track and light: %v", current.values)
 	}

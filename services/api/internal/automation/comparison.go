@@ -122,7 +122,7 @@ func (g *RuleEvalState) state(r model.AutomationRule, d rules.Decision, input ma
 		case "gear":
 			field = "gear_id"
 		}
-		ApplyOutcomeToRuleState(g, CommittedChangeOutcome{field, value}, StateLookup{tags: g.tags, gearNames: g.gearNames})
+		ApplyOutcomeToRuleState(g, CommittedChangeOutcome{field, value})
 	}
 	if d.Status == "no_match" && d.Reason == "" && r.IsSystem && r.SystemType != nil && !r.HasBranches() {
 		spec, ok := SystemRuleSpecByType(*r.SystemType)
@@ -130,7 +130,7 @@ func (g *RuleEvalState) state(r model.AutomationRule, d rules.Decision, input ma
 			return s
 		}
 		id := ""
-		for k, t := range g.tags {
+		for k, t := range g.lookup.tags {
 			if t.system && t.systemCode == spec.TagCode {
 				id = k
 				break
@@ -151,7 +151,7 @@ func (g *RuleEvalState) state(r model.AutomationRule, d rules.Decision, input ma
 		if reason == "" {
 			sportType, _ := g.values["sport_type"].(string)
 			isVirtual, _ := g.values["is_virtual"].(bool)
-			if allowed, modReason := tags.ModifierTagActionAllowed("remove_tag_retract", g.tags[id].system, g.tags[id].systemCode, tags.ModifierActivityState{
+			if allowed, modReason := tags.ModifierTagActionAllowed("remove_tag_retract", g.lookup.tags[id].system, g.lookup.tags[id].systemCode, tags.ModifierActivityState{
 				SportType: sportType,
 				IsVirtual: isVirtual,
 			}); !allowed {
@@ -192,7 +192,7 @@ func (g *RuleEvalState) state(r model.AutomationRule, d rules.Decision, input ma
 			id, _ := value.(string)
 			id = strings.ToLower(strings.TrimSpace(id))
 			value = id
-			tag, ok := g.tags[id]
+			tag, ok := g.lookup.tags[id]
 			sportType, _ := g.values["sport_type"].(string)
 			isVirtual, _ := g.values["is_virtual"].(bool)
 			allowed, modReason := tags.ModifierTagActionAllowed(change.Field, tag.system, tag.systemCode, tags.ModifierActivityState{
@@ -407,7 +407,7 @@ func SimulateSavedRulesWithOptions(ctx context.Context, db *database.DB, userID,
 		}
 		guardsByActivity := make(map[string]*RuleEvalState, len(ids))
 		for _, id := range ids {
-			guardsByActivity[id] = &RuleEvalState{gearNames: lookup.gearNames, tags: userTags, overrideTagRemovals: opts.OverrideTagRemovals}
+			guardsByActivity[id] = &RuleEvalState{lookup: lookup, overrideTagRemovals: opts.OverrideTagRemovals}
 		}
 		if len(ids) > 0 {
 			if err := loadComparisonDetails(ctx, tx, userID, ids, guardsByActivity); err != nil {

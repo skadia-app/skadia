@@ -121,9 +121,9 @@ func (s *RuleEvalState) projectModifier(field string, value bool) {
 	}
 }
 
-func (s *RuleEvalState) syncModifierTag(sync tags.SystemTagSync, lookup StateLookup) {
+func (s *RuleEvalState) syncModifierTag(sync tags.SystemTagSync) {
 	want := s.values[sync.ModifierKey] == true && (sync.OnlySportType == "" || s.values["sport_type"] == sync.OnlySportType)
-	for id, t := range lookup.tags {
+	for id, t := range s.lookup.tags {
 		if t.system && t.systemCode == sync.ModifierKey {
 			s.projectTag(id, t, want, "system")
 			return
@@ -131,7 +131,7 @@ func (s *RuleEvalState) syncModifierTag(sync tags.SystemTagSync, lookup StateLoo
 	}
 }
 
-func ApplyOutcomeToRuleState(s *RuleEvalState, outcome CommittedChangeOutcome, lookup StateLookup) {
+func ApplyOutcomeToRuleState(s *RuleEvalState, outcome CommittedChangeOutcome) {
 	field, value := outcome.Field, outcome.Value
 	switch field {
 	case "sport_tuple":
@@ -150,12 +150,12 @@ func ApplyOutcomeToRuleState(s *RuleEvalState, outcome CommittedChangeOutcome, l
 		}
 		for _, sync := range tags.SystemTagSyncs {
 			if sync.OnlySportType != "" && (previous == sync.OnlySportType) != (normalized.SportType == sync.OnlySportType) {
-				s.syncModifierTag(sync, lookup)
+				s.syncModifierTag(sync)
 			}
 		}
 	case "add_tag", "remove_tag", "remove_tag_retract":
 		id := strings.ToLower(strings.TrimSpace(value.(string)))
-		tag := lookup.tags[id]
+		tag := s.lookup.tags[id]
 		present := field == "add_tag"
 		s.projectTag(id, tag, present, "rule")
 		if _, ok := tags.SystemTagSyncByModifierKey(tag.systemCode); ok && tag.system {
@@ -164,14 +164,14 @@ func ApplyOutcomeToRuleState(s *RuleEvalState, outcome CommittedChangeOutcome, l
 	case "gear_id":
 		id := strings.ToLower(value.(string))
 		s.values["gear_id"] = id
-		s.values["gear_name"] = lookup.gearNames[id]
+		s.values["gear_name"] = s.lookup.gearNames[id]
 	case "set_name_template":
 		s.values["title"] = value
 	case "notify", "run_task", "webhook":
 	default:
 		if sync, ok := tags.SystemTagSyncByModifierKey(field); ok {
 			s.projectModifier(field, value == true)
-			s.syncModifierTag(sync, lookup)
+			s.syncModifierTag(sync)
 		} else {
 			s.values[field] = value
 		}
@@ -184,8 +184,7 @@ type tagInfo struct {
 	systemCode string
 }
 type RuleEvalState struct {
-	gearNames                            map[string]string
-	tags                                 map[string]tagInfo
+	lookup                               StateLookup
 	assigned                             map[string]string
 	removed                              []string
 	overrideTagRemovals                  bool

@@ -445,11 +445,11 @@ func TestPreviewGuardsStateModifierEligibilityAndOverride(t *testing.T) {
 	virtualID := uuid.NewString()
 
 	baseGuards := RuleEvalState{
-		tags: map[string]tagInfo{
+		lookup: StateLookup{tags: map[string]tagInfo{
 			customID:  {name: "Custom", system: false},
 			ebikeID:   {name: "E-Bike", system: true, systemCode: "is_electric"},
 			virtualID: {name: "virtuell", system: true, systemCode: "is_virtual"},
-		},
+		}},
 		assigned: map[string]string{virtualID: "system"},
 		removed:  []string{customID, ebikeID},
 		values:   map[string]any{"sport_type": "running", "is_virtual": true},
@@ -536,7 +536,7 @@ func TestPreviewGuardsReevaluateSportAndVirtualProtection(t *testing.T) {
 
 	tagID := uuid.NewString()
 	guards = RuleEvalState{
-		tags:    map[string]tagInfo{tagID: {system: true, systemCode: "is_electric"}},
+		lookup:  StateLookup{tags: map[string]tagInfo{tagID: {system: true, systemCode: "is_electric"}}},
 		removed: []string{tagID},
 	}.fork(map[string]any{"sport_type": "running", "is_electric": true})
 	addElectric := action("add_tag", `{"tag_id":"`+tagID+`"}`)

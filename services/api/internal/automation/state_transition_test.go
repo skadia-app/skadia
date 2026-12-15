@@ -16,9 +16,9 @@ func TestStateTransitionPreservesIndependentInputs(t *testing.T) {
 		"c": {name: "Commute", system: true, systemCode: "is_commute"},
 	}, gearNames: map[string]string{"g": "Road"}}
 	original := map[string]any{"sport_type": "cycling", "sub_type": "road", "is_electric": true, "tag_ids": []string{"e"}, "tags": []string{"Electric"}, "time_of_day": []string{"day"}, "segment_efforts": []map[string]any{{"rank": 1}}, "rule_unavailable_sources": []string{"load"}}
-	state := RuleEvalState{assigned: map[string]string{"e": "system"}, removed: []string{"v"}, overrideTagRemovals: true}.fork(original)
+	state := RuleEvalState{lookup: lookup, assigned: map[string]string{"e": "system"}, removed: []string{"v"}, overrideTagRemovals: true}.fork(original)
 	apply := func(field string, value any) {
-		ApplyOutcomeToRuleState(state, CommittedChangeOutcome{field, value}, lookup)
+		ApplyOutcomeToRuleState(state, CommittedChangeOutcome{field, value})
 	}
 	apply("sport_tuple", rules.SportTupleChange{SportType: "running"})
 	if len(state.values["tags"].([]string)) != 0 || state.values["is_electric"] != true || state.values["sub_type"] != nil {
@@ -103,7 +103,7 @@ func TestVirtualInputsMatchAfterReloadAndProjection(t *testing.T) {
 	check(initial, "skipped")
 	state := RuleEvalState{}.fork(initial)
 	for _, virtual := range []bool{false, true, false} {
-		ApplyOutcomeToRuleState(state, CommittedChangeOutcome{"is_virtual", virtual}, StateLookup{})
+		ApplyOutcomeToRuleState(state, CommittedChangeOutcome{"is_virtual", virtual})
 		if virtual {
 			check(state.values, "skipped")
 		} else {

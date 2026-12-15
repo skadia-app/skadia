@@ -213,7 +213,7 @@ func applyLoadedRules(ctx context.Context, db *database.DB, activityID, userID s
 		}
 		ac.lookup = lookup
 	}
-	state := RuleEvalState{values: actMap, assigned: map[string]string{}, overrideTagRemovals: ac.overrideTagRemovals}
+	state := RuleEvalState{lookup: ac.lookup, values: actMap, assigned: map[string]string{}, overrideTagRemovals: ac.overrideTagRemovals}
 	var outcomes []CommittedChangeOutcome
 	ac.outcomes = &outcomes
 	created, _ := actMap["created_at"].(time.Time)
@@ -282,7 +282,7 @@ func applyLoadedRules(ctx context.Context, db *database.DB, activityID, userID s
 		// Action templates read the rule's entry snapshot. Only the next
 		// rule may observe the successfully committed writes.
 		for _, outcome := range outcomes {
-			ApplyOutcomeToRuleState(&state, outcome, ac.lookup)
+			ApplyOutcomeToRuleState(&state, outcome)
 		}
 		if matched && rule.StopOnMatch {
 			break
