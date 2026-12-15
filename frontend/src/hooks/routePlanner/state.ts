@@ -32,7 +32,6 @@ export interface RoutePlannerState {
   lazyFillInProgress: boolean
   lazyFillToken: number
   lazyFillPendingSave: boolean
-  fillTokens: Map<string, number>
   dirtyEngines: Record<RoutingEngine, boolean>
 }
 
@@ -60,7 +59,6 @@ export const INITIAL_STATE: RoutePlannerState = {
   lazyFillInProgress: false,
   lazyFillToken: 0,
   lazyFillPendingSave: false,
-  fillTokens: new Map(),
   dirtyEngines: { badrouter: false, brouter: false },
 }
 

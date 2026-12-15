@@ -16,7 +16,6 @@ import {
   computeRoute,
   getProfileDefaults as fetchProfileDefaults,
 } from '@/api/routes'
-import { getElevationAtVerticesChunked } from '@/api/elevation-chunked'
 import { useCapabilities, CAPABILITIES_QUERY_KEY } from '@/hooks/useCapabilities'
 import { needsMigration, migrateRouteCached } from './migrateRoute'
 import type { ProfileConfig } from '@/lib/routingProfiles'
@@ -40,9 +39,7 @@ import {
   buildCombinedProfileFromSegments,
   buildSegmentFromFeature,
   combinedCoordinates as joinCoordinates,
-  densifyLineString,
   extractElevationProfile,
-  rebuildOffroadGeometry,
   segmentsInWaypointOrder,
   segmentTotals,
 } from './routePlanner/geometry'
@@ -54,8 +51,9 @@ import {
   serializeRouteStats,
   statsFromSuggestion,
 } from './routePlanner/stats'
-import { INITIAL_STATE, usePlannerState, type RoutePlannerState, type SegmentKey } from './routePlanner/state'
+import { INITIAL_STATE, usePlannerState, type RoutePlannerState } from './routePlanner/state'
 import { useRouteElevation } from './routePlanner/useRouteElevation'
+import { useOffroadEditing, useOffroadElevation } from './routePlanner/useOffroadEditing'
 
 export { buildCombinedProfileFromSegments } from './routePlanner/geometry'
 export {
@@ -174,37 +172,6 @@ function clearStoredProfile(): void {
   }
 }
 
-const OFFROAD_DENSIFY_STEP_M = 25
-
-/**
- * Pure async helper: densifies an offroad segment's polyline to ≤25m vertex
- * spacing, samples DEM elevation at every (densified) vertex, and returns the
- * segment with both the dense geometry AND elevation_profile populated. The
- * dense geometry is what the map and the hover-coord-map consume so the
- * profile↔coord 1:1 invariant holds and hover tracks the user's offroad line
- * smoothly instead of jumping between the user's 2-3 click points.
- *
- * Returns the segment unchanged when:
- * - mode !== 'offroad' (no-op for routed segments)
- * - geometry is missing (segment not yet built)
- *
- * The addToast callback is forwarded to getElevationAtVerticesChunked so the
- * DEM-coverage warning (Spec §6 Class B) fires at most once per session.
- * Pass null to suppress (e.g. tests without a toast provider).
- */
-async function fillOffroadSegmentProfile(
-  seg: RouteSegment,
-  addToast: Parameters<typeof getElevationAtVerticesChunked>[1],
-): Promise<RouteSegment> {
-  if (seg.mode !== 'offroad' || !seg.geometry) return seg
-  const denseGeometry = densifyLineString(seg.geometry, OFFROAD_DENSIFY_STEP_M)
-  const profile = await getElevationAtVerticesChunked(denseGeometry, addToast)
-  // ele_m may be null (DEM coverage gap — Phase A.0 nullable); pass through as-is.
-  return { ...seg, geometry: denseGeometry, elevation_profile: profile }
-}
-
-// ─── Hook ─────────────────────────────────────────────────────────────────────
-
 export function useRoutePlanner() {
   const { t } = useTranslation()
   const planner = usePlannerState()
@@ -213,17 +180,7 @@ export function useRoutePlanner() {
   const { addToast } = useToast()
   const loadedRouteRef = useRef<PlannedRoute | null>(null)
 
-  // Ref to fillOffroadAndApply so _calculateSegment (stable [] deps) can call it
-  // without needing it as a dep (avoids recreating the calculate callback on
-  // every addToast identity change).
-  const _fillOffroadRef = useRef<((seg: RouteSegment) => Promise<void>) | null>(null)
-
-  // Per-segment fill-token counters. Allocated synchronously (ref, not state)
-  // so that token assignment never writes to outer variables inside a setState
-  // updater — which React StrictMode prohibits (updaters may run twice).
-  // The allocated value is then mirrored into state so the race-guard in the
-  // completion updater can compare against s.fillTokens without an extra ref read.
-  const _fillTokenCountersRef = useRef<Map<string, number>>(new Map())
+  const scheduleFill = useOffroadElevation(planner)
 
   const [scalePin, setScalePin] = useState<Scale | null>(null)
   const [scaleHover, setScaleHover] = useState<Scale | null>(null)
@@ -460,13 +417,7 @@ export function useRoutePlanner() {
           }
         })
 
-        // Phase D.2 — Trigger 1: kick off DEM fill for fallback (offroad) segments.
-        // The segment geometry was just stored in state; fill runs concurrently.
-        if (segment.mode === 'offroad' && segment.geometry) {
-          void Promise.resolve().then(() => {
-            _fillOffroadRef.current?.(segment)
-          })
-        }
+        if (segment.mode === 'offroad' && segment.geometry) scheduleFill(segment)
       } catch {
         // Transport or HTTP failure: the panel shows a general routing error.
         updateState(s => ({
@@ -480,56 +431,8 @@ export function useRoutePlanner() {
       }
       // updateState is stable
     },
-    [capabilitiesQuery.data, addToast],
+    [capabilitiesQuery.data, addToast, scheduleFill],
   )
-
-  // ── Offroad DEM fill (Phase D.2) ─────────────────────────────────────────────
-  //
-  // Per-segment token counter: fillTokens Map<segKey, counter> prevents stale
-  // in-flight results from landing when the same segment was re-edited.
-  //
-  // Token allocation is done via _fillTokenCountersRef (synchronous, outside
-  // setState) so that no side-effect writes to an outer variable inside a pure
-  // setState updater. The allocated value is then mirrored into state so that
-  // the race-guard in the completion updater can read s.fillTokens normally.
-
-  const fillOffroadAndApply = useCallback(
-    async (seg: RouteSegment) => {
-      const segKey = `${seg.from_waypoint}:${seg.to_waypoint}`
-
-      // Allocate token from the ref — synchronous, StrictMode-safe.
-      const allocatedToken = (_fillTokenCountersRef.current.get(segKey) ?? 0) + 1
-      _fillTokenCountersRef.current.set(segKey, allocatedToken)
-
-      // Mirror into state so the completion updater can use s.fillTokens for the
-      // race-guard check (pure updater — no outer-variable writes).
-      updateState(s => {
-        const fillTokens = new Map(s.fillTokens)
-        fillTokens.set(segKey, allocatedToken)
-        return { ...s, fillTokens }
-      })
-
-      const filled = await fillOffroadSegmentProfile(seg, addToast)
-
-      updateState(s => {
-        // Race-Guard: discard if a newer fill for the same segment was started.
-        if (s.fillTokens.get(segKey) !== allocatedToken) return s
-        // Segment-Identity-Check: segment may have been replaced (e.g. user removed
-        // and re-added a waypoint while the fetch was in-flight).
-        const idx = s.segments.findIndex(
-          x => x.from_waypoint === seg.from_waypoint && x.to_waypoint === seg.to_waypoint,
-        )
-        if (idx === -1) return s
-        const segments = [...s.segments]
-        segments[idx] = filled
-        return { ...s, segments }
-      })
-    },
-    [addToast],
-  )
-
-  // Keep the ref in sync so _calculateSegment can call it without a dep.
-  _fillOffroadRef.current = fillOffroadAndApply
 
   // ── Waypoint management ─────────────────────────────────────────────────────
 
@@ -677,156 +580,7 @@ export function useRoutePlanner() {
     updateState(s => ({ ...s, isCalculating: false }))
   }, [_calculateSegment])
 
-  // ── Offroad toggle ──────────────────────────────────────────────────────────
-
-  const toggleOffroad = useCallback(
-    (key: SegmentKey) => {
-      const s = getState()
-      const idx = s.segments.findIndex(seg => seg.from_waypoint === key.from && seg.to_waypoint === key.to)
-      if (idx < 0) return
-      const seg = { ...s.segments[idx] }
-      const fromWp = s.waypoints.find(w => w.id === seg.from_waypoint)
-      const toWp = s.waypoints.find(w => w.id === seg.to_waypoint)
-      let toggled: RouteSegment
-      if (seg.mode === 'routed') {
-        seg.mode = 'offroad'
-        seg.control_points = fromWp && toWp ? [fromWp.latlng, toWp.latlng] : seg.control_points
-        seg.geometry = undefined
-        toggled = rebuildOffroadGeometry(seg)
-      } else {
-        seg.mode = 'routed'
-        seg.control_points = []
-        toggled = seg
-      }
-      updateState(prev => ({
-        ...prev,
-        segments: prev.segments.map((x, i) => (i === idx ? toggled : x)),
-      }))
-
-      // A segment that is routed again is computed by the router.
-      if (toggled.mode === 'routed' && fromWp && toWp && s.profileConfig) {
-        void _calculateSegment(fromWp, toWp, s.profileConfig, s.routingEngine, s.brouterProfile)
-      }
-    },
-    [_calculateSegment],
-  )
-
-  /**
-   * Draws the segment between two neighbouring waypoints offroad (a straight
-   * line between them), also when routing it failed and no segment exists.
-   * Clears the routing failure of that segment.
-   */
-  const makeSegmentOffroad = useCallback((key: SegmentKey) => {
-    const s = getState()
-    const fromIdx = s.waypoints.findIndex(w => w.id === key.from)
-    const toWp = s.waypoints[fromIdx + 1]
-    if (fromIdx < 0 || !toWp || toWp.id !== key.to) return
-    const fromWp = s.waypoints[fromIdx]
-    const existing = s.segments.find(seg => seg.from_waypoint === key.from && seg.to_waypoint === key.to)
-    const offroad = rebuildOffroadGeometry({
-      ...(existing ?? {
-        from_waypoint: key.from,
-        to_waypoint: key.to,
-        smooth: true,
-        distance_m: 0,
-        elevation_gain: 0,
-        elevation_loss: 0,
-      }),
-      mode: 'offroad',
-      control_points: [fromWp.latlng, toWp.latlng],
-      geometry: undefined,
-      sub_segments: [],
-      elevation_profile: undefined,
-    })
-    updateState(prev => {
-      const wpOrder = new Map(prev.waypoints.map((wp, i) => [wp.id, i]))
-      if (wpOrder.get(key.to) !== (wpOrder.get(key.from) ?? -2) + 1) return prev
-      const segments = [
-        ...prev.segments.filter(seg => !(seg.from_waypoint === key.from && seg.to_waypoint === key.to)),
-        offroad,
-      ].sort((a, b) => (wpOrder.get(a.from_waypoint) ?? Infinity) - (wpOrder.get(b.from_waypoint) ?? Infinity))
-      return {
-        ...prev,
-        segments,
-        calculationError: errorWithoutSegments(prev.calculationError, isSegment(key.from, key.to)),
-      }
-    })
-    // Phase D.2: the new offroad line gets its elevation from the DEM.
-    void Promise.resolve().then(() => {
-      _fillOffroadRef.current?.(offroad)
-    })
-  }, [])
-
-  // ── Control point CRUD ──────────────────────────────────────────────────────
-
-  const updateControlPoint = useCallback((key: SegmentKey, cpIndex: number, latlng: [number, number]) => {
-    const s = getState()
-    const idx = s.segments.findIndex(seg => seg.from_waypoint === key.from && seg.to_waypoint === key.to)
-    if (idx < 0) return
-    const seg = { ...s.segments[idx] }
-    const cps = [...(seg.control_points ?? [])]
-    if (cpIndex < 0 || cpIndex >= cps.length) return
-    cps[cpIndex] = latlng
-    seg.control_points = cps
-    const updatedSeg = rebuildOffroadGeometry(seg)
-    updateState(prev => {
-      // Re-validate inside updater: the segment must still exist at the same position.
-      const i = prev.segments.findIndex(sg => sg.from_waypoint === key.from && sg.to_waypoint === key.to)
-      if (i < 0) return prev
-      const segments = [...prev.segments]
-      segments[i] = updatedSeg
-      return { ...prev, segments }
-    })
-    // Phase D.2 — Trigger 2: DEM fill after control point drag (geometry changed).
-    void Promise.resolve().then(() => {
-      _fillOffroadRef.current?.(updatedSeg)
-    })
-  }, [])
-
-  const insertControlPoint = useCallback((key: SegmentKey, afterCpIndex: number, latlng: [number, number]) => {
-    const s = getState()
-    const idx = s.segments.findIndex(seg => seg.from_waypoint === key.from && seg.to_waypoint === key.to)
-    if (idx < 0) return
-    const seg = { ...s.segments[idx] }
-    const cps = [...(seg.control_points ?? [])]
-    cps.splice(afterCpIndex + 1, 0, latlng)
-    seg.control_points = cps
-    const updatedSeg = rebuildOffroadGeometry(seg)
-    updateState(prev => {
-      const i = prev.segments.findIndex(sg => sg.from_waypoint === key.from && sg.to_waypoint === key.to)
-      if (i < 0) return prev
-      const segments = [...prev.segments]
-      segments[i] = updatedSeg
-      return { ...prev, segments }
-    })
-    // Phase D.2 — Trigger 2: DEM fill after control point insert.
-    void Promise.resolve().then(() => {
-      _fillOffroadRef.current?.(updatedSeg)
-    })
-  }, [])
-
-  const removeControlPoint = useCallback((key: SegmentKey, cpIndex: number) => {
-    const s = getState()
-    const idx = s.segments.findIndex(seg => seg.from_waypoint === key.from && seg.to_waypoint === key.to)
-    if (idx < 0) return
-    const seg = { ...s.segments[idx] }
-    const cps = [...(seg.control_points ?? [])]
-    if (cpIndex < 0 || cpIndex >= cps.length) return
-    cps.splice(cpIndex, 1)
-    seg.control_points = cps
-    const updatedSeg = rebuildOffroadGeometry(seg)
-    updateState(prev => {
-      const i = prev.segments.findIndex(sg => sg.from_waypoint === key.from && sg.to_waypoint === key.to)
-      if (i < 0) return prev
-      const segments = [...prev.segments]
-      segments[i] = updatedSeg
-      return { ...prev, segments }
-    })
-    // Phase D.2 — Trigger 2: DEM fill after control point removal.
-    void Promise.resolve().then(() => {
-      _fillOffroadRef.current?.(updatedSeg)
-    })
-  }, [])
+  const offroad = useOffroadEditing(planner, calculateSegment, scheduleFill)
 
   // ── Profile ─────────────────────────────────────────────────────────────────
 
@@ -1635,12 +1389,7 @@ export function useRoutePlanner() {
 
     // ── Segment actions (null-tolerant) ───────────────────────────────────
     calculateSegment, // no-op when profileConfig null
-    toggleOffroad,
-    makeSegmentOffroad,
-    updateControlPoint,
-    insertControlPoint,
-    removeControlPoint,
-
+    ...offroad,
     // ── Sport / Engine ────────────────────────────────────────────────────
     setSportType,
     setRouteModifiers,

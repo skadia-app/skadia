@@ -20,7 +20,7 @@ import type { RouteSegment, PlannedRoute, RouteWaypoint, ElevationPoint } from '
 import { makeFakeRouteStats, makeFakeSuggestion } from '@/test-utils/routeFixtures'
 import { clearMigrationCache } from '../migrateRoute'
 
-// Shared mock for getElevationAtVerticesChunked — used in D.2 token tests
+// Shared mock for pending elevation requests.
 const getElevationAtVerticesChunkedMock = vi.hoisted(() => vi.fn())
 
 // addToastMock must be hoisted so vi.mock factory can reference it
@@ -1409,15 +1409,7 @@ describe('useRoutePlanner lazy-fill distance-axis (Critic #10, §10 Q1 Phase-1)'
   })
 })
 
-// ── Phase D.2: fillOffroadProfile + per-segment fill tokens ──────────────────
-//
-// Tests cover:
-// 1. Happy path: fillOffroadProfile result applies when token is current.
-// 2. Parallel edits to different segments all apply (key differentiator vs global token).
-// 3. Re-edit same segment: earlier in-flight result is invalidated.
-// 4. Segment replaced (identity check): stale result is discarded.
-
-describe('fillOffroadProfile + per-segment fill tokens (Phase D.2)', () => {
+describe('offroad elevation after segment edits', () => {
   let qc: QueryClient
 
   // Minimal offroad segment factory
@@ -1444,7 +1436,7 @@ describe('fillOffroadProfile + per-segment fill tokens (Phase D.2)', () => {
       elevation_gain: 50,
       elevation_loss: 10,
       // Pre-populate elevation_profile so needsMigration() returns false for these
-      // test routes — tests here target fillOffroadAndApply, not lazy-fill migration.
+      // test routes, keeping background migration out of the segment tests.
       elevation_profile: [
         { dist_m: 0, ele_m: 500 },
         { dist_m: 5000, ele_m: 510 },
@@ -1506,9 +1498,7 @@ describe('fillOffroadProfile + per-segment fill tokens (Phase D.2)', () => {
     </ToastProvider>
   )
 
-  it('fillOffroadProfile applies result when token is current (happy path)', async () => {
-    // Wire: updateControlPoint triggers fillOffroadAndApply → getElevationAtVerticesChunked.
-    // After completion, the segment's elevation_profile must be set.
+  it('applies the profile to the edited segment', async () => {
     const { result } = renderHook(() => useRoutePlanner(), { wrapper })
     await waitFor(() => expect(result.current.profile.status).toBe('ready'))
 
@@ -1535,16 +1525,83 @@ describe('fillOffroadProfile + per-segment fill tokens (Phase D.2)', () => {
     expect(getElevationAtVerticesChunkedMock).toHaveBeenCalled()
   })
 
-  it('fillOffroadProfile per-segment-token: fills for different segments apply independently', async () => {
-    // Per-segment tokens ensure fills for DIFFERENT segments do not invalidate each other.
-    // A global token would: filling segment A increments the global counter, so the token
-    // that segment B's in-flight call captured is now stale → B's result discarded.
-    // With per-segment map: fillTokens.get('w1:w2') and fillTokens.get('w2:w3') are
-    // independent counters, so both results land correctly.
-    //
-    // Test: two-segment offroad route loaded, fill A triggered (hanging), fill B triggered
-    // (hanging — A still in-flight). Both resolved → both apply independently.
+  it('keeps the latest control point while its elevation request is pending', async () => {
+    const { result } = renderHook(() => useRoutePlanner(), { wrapper })
+    await waitFor(() => expect(result.current.profile.status).toBe('ready'))
+    const key = { from: 'wp1', to: 'wp2' }
+    let finishFirst!: () => void
+    let finishSecond!: () => void
+    getElevationAtVerticesChunkedMock
+      .mockReturnValueOnce(
+        new Promise(resolve => {
+          finishFirst = () => resolve([{ dist_m: 0, ele_m: 999 }])
+        }),
+      )
+      .mockReturnValueOnce(
+        new Promise(resolve => {
+          finishSecond = () => resolve([{ dist_m: 0, ele_m: 300 }])
+        }),
+      )
+    await act(async () => {
+      result.current.loadRoute(makeOffroadRoute(key.from, key.to))
+      result.current.updateControlPoint(key, 1, [47.03, 11.03])
+    })
+    await act(async () => {
+      finishFirst()
+      result.current.updateControlPoint(key, 1, [47.04, 11.04])
+    })
+    expect(getElevationAtVerticesChunkedMock).toHaveBeenCalledTimes(2)
+    expect(result.current.segments[0].control_points[1]).toEqual([47.04, 11.04])
+    expect(result.current.segments[0].elevation_profile?.[0].ele_m).not.toBe(999)
 
+    await act(async () => finishSecond())
+    expect(result.current.segments[0].elevation_profile?.[0].ele_m).toBe(300)
+  })
+
+  it('discards samples after reloading the same waypoint pair', async () => {
+    const { result } = renderHook(() => useRoutePlanner(), { wrapper })
+    await waitFor(() => expect(result.current.profile.status).toBe('ready'))
+    const route = makeOffroadRoute('wp1', 'wp2')
+    let finish!: () => void
+    getElevationAtVerticesChunkedMock.mockReturnValueOnce(
+      new Promise(resolve => {
+        finish = () => resolve([{ dist_m: 0, ele_m: 999 }])
+      }),
+    )
+    await act(async () => {
+      result.current.loadRoute(route)
+      result.current.updateControlPoint({ from: 'wp1', to: 'wp2' }, 1, [47.02, 11.02])
+    })
+    act(() => result.current.loadRoute(route))
+    await act(async () => finish())
+    expect(result.current.segments[0]).toBe(route.segments[0])
+  })
+
+  it('applies consecutive control point edits to the latest line and ignores invalid removals', async () => {
+    const { result } = renderHook(() => useRoutePlanner(), { wrapper })
+    await waitFor(() => expect(result.current.profile.status).toBe('ready'))
+    const route = makeOffroadRoute('a', 'b')
+    const key = { from: 'a', to: 'b' }
+    const original = route.segments[0].control_points
+
+    await act(async () => {
+      result.current.loadRoute(route)
+      result.current.insertControlPoint(key, 0, [47.01, 11.01])
+      result.current.updateControlPoint(key, 1, [47.02, 11.04])
+      result.current.removeControlPoint(key, 2)
+      result.current.removeControlPoint(key, -1)
+    })
+
+    expect(result.current.segments[0].control_points).toEqual([original[0], [47.02, 11.04], original[2]])
+    expect(result.current.segments[0].geometry?.coordinates).toContainEqual([
+      expect.closeTo(11.04, 8),
+      expect.closeTo(47.02, 8),
+    ])
+    expect(original[1]).toEqual([47.05, 11.05])
+    expect(getElevationAtVerticesChunkedMock).toHaveBeenCalledTimes(3)
+  })
+
+  it('applies elevation results for different segments independently', async () => {
     let resolveA!: (v: Array<{ dist_m: number; ele_m: number }>) => void
     let resolveB!: (v: Array<{ dist_m: number; ele_m: number }>) => void
     let callCount = 0
@@ -1615,8 +1672,6 @@ describe('fillOffroadProfile + per-segment fill tokens (Phase D.2)', () => {
     })
 
     // Resolve both fills: A → ele_m=100, B → ele_m=200.
-    // With per-segment tokens: both should apply because their token counters are
-    // independent (fillTokens.get('w1:w2')=1 and fillTokens.get('w2:w3')=1 are separate).
     await act(async () => {
       resolveA([
         { dist_m: 0, ele_m: 100 },
@@ -1628,7 +1683,6 @@ describe('fillOffroadProfile + per-segment fill tokens (Phase D.2)', () => {
       ])
     })
 
-    // Both fills must have applied independently (per-segment tokens)
     await waitFor(() => {
       const segA = result.current.segments.find(s => s.from_waypoint === 'w1' && s.to_waypoint === 'w2')
       const segB = result.current.segments.find(s => s.from_waypoint === 'w2' && s.to_waypoint === 'w3')
@@ -1637,11 +1691,7 @@ describe('fillOffroadProfile + per-segment fill tokens (Phase D.2)', () => {
     })
   })
 
-  it('fillOffroadProfile per-segment-token: re-edit same segment invalidates earlier in-flight', async () => {
-    // Edit seg A → in-flight call 1 (ele=999 stale).
-    // Edit seg A again → in-flight call 2 (ele=777 fresh).
-    // When call 1 resolves AFTER call 2: must be discarded (token mismatch).
-
+  it('discards an earlier result when the same segment is edited again', async () => {
     let resolveCall1!: (v: Array<{ dist_m: number; ele_m: number }>) => void
     let callCount = 0
     getElevationAtVerticesChunkedMock.mockImplementation(() => {
@@ -1694,7 +1744,6 @@ describe('fillOffroadProfile + per-segment fill tokens (Phase D.2)', () => {
       await Promise.resolve()
     })
 
-    // The stale 999 result must have been discarded (token counter mismatch).
     const seg = result.current.segments.find(s => s.from_waypoint === 'wp1' && s.to_waypoint === 'wp2')
     expect(seg?.elevation_profile![0].ele_m).toBe(777)
     expect(seg?.elevation_profile![0].ele_m).not.toBe(999)
