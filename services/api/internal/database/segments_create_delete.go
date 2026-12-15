@@ -85,7 +85,7 @@ func (db *DB) CreateSegment(ctx context.Context, userID string, create *model.Se
 	if visibility == "" {
 		visibility = "public"
 	}
-	if err := db.validateSegmentAccessScopeForOwner(ctx, visibility, create.AccessScopeID, userID); err != nil {
+	if err := validateSegmentAccessScopeForOwner(ctx, tx, visibility, create.AccessScopeID, userID); err != nil {
 		return nil, err
 	}
 

@@ -18,6 +18,11 @@ func (db *DB) UpdateSegment(ctx context.Context, segmentID, userID string, isAdm
 		return nil, fmt.Errorf("%w: segment matching, eligibility, privacy, and leaderboard metadata must use the versioned segment workflow", ErrSegmentValidation)
 	}
 
+	changes := segmentMetadataChanges(update)
+	if len(changes.set) == 0 && !update.NewVersion {
+		return db.GetSegment(ctx, segmentID, userID, isAdmin, false)
+	}
+
 	tx, err := db.Pool.Begin(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("begin segment update tx: %w", err)
@@ -25,12 +30,11 @@ func (db *DB) UpdateSegment(ctx context.Context, segmentID, userID string, isAdm
 	defer tx.Rollback(ctx)
 
 	if update.Visibility != nil || update.AccessScopeID != nil {
-		ok, err := db.validateSegmentAccessUpdateTx(ctx, tx, segmentID, userID, isAdmin, update)
+		ok, err := validateSegmentAccessUpdateTx(ctx, tx, segmentID, userID, isAdmin, update)
 		if err != nil || !ok {
 			return nil, err
 		}
 	}
-	changes := segmentMetadataChanges(update)
 	if len(update.AllowedPredicates) > 0 || update.SegmentType != nil {
 		ok, err := changes.applyPredicatesTx(ctx, tx, segmentID, userID, isAdmin, update)
 		if err != nil || !ok {
@@ -42,8 +46,6 @@ func (db *DB) UpdateSegment(ctx context.Context, segmentID, userID string, isAdm
 		if err != nil || !ok {
 			return nil, err
 		}
-	} else if !update.NewVersion {
-		return db.GetSegment(ctx, segmentID, userID, isAdmin, false)
 	}
 
 	if update.NewVersion {
@@ -68,7 +70,7 @@ func (db *DB) UpdateSegment(ctx context.Context, segmentID, userID string, isAdm
 	return db.GetSegment(ctx, segmentID, userID, isAdmin, false)
 }
 
-func (db *DB) validateSegmentAccessUpdateTx(ctx context.Context, tx pgx.Tx, segmentID, userID string, isAdmin bool, update *model.SegmentUpdate) (bool, error) {
+func validateSegmentAccessUpdateTx(ctx context.Context, tx pgx.Tx, segmentID, userID string, isAdmin bool, update *model.SegmentUpdate) (bool, error) {
 	var ownerUserID, currentVisibility string
 	var currentAccessScopeID *string
 	var err error
@@ -99,7 +101,7 @@ func (db *DB) validateSegmentAccessUpdateTx(ctx context.Context, tx pgx.Tx, segm
 		}
 		effectiveAccessScopeID = nil
 	}
-	if err := db.validateSegmentAccessScopeForOwner(ctx, effectiveVisibility, effectiveAccessScopeID, ownerUserID); err != nil {
+	if err := validateSegmentAccessScopeForOwner(ctx, tx, effectiveVisibility, effectiveAccessScopeID, ownerUserID); err != nil {
 		return false, err
 	}
 	return true, nil
