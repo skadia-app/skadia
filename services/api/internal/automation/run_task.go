@@ -66,9 +66,7 @@ func runTaskChange(ctx context.Context, db *database.DB, activityID, userID stri
 	}
 	_, err := starter.RuleRunNow(ctx, userID, scheduleID)
 	if err == nil {
-		if err := db.ClearRuleWarningCode(ctx, rule.ID, userID, database.RunTaskRuleWarnings...); err != nil {
-			return true, err
-		}
+		ac.stats.observe(database.RunTaskRuleWarnings, "", "")
 		return true, nil
 	}
 	te, ok := tasks.AsError(err)
@@ -80,24 +78,22 @@ func runTaskChange(ctx context.Context, db *database.DB, activityID, userID stri
 		slog.Debug("run_task request not needed", "rule_id", rule.ID, "schedule_id", scheduleID, "reason", te.Code, "details", te.Details)
 		return false, nil
 	}
-	if err := db.SetRuleWarning(ctx, rule.ID, userID, code, msg); err != nil {
-		return false, err
-	}
+	ac.stats.observe(database.RunTaskRuleWarnings, code, msg)
 	return false, nil
 }
 
 // runTaskWarning maps a RuleRunNow error code to the rule warning code and
-// its (German) message; "" for the hourly marker and the run gap, which are
+// its message; "" for the hourly marker and the run gap, which are
 // no warnings.
 func runTaskWarning(errCode, scheduleID string) (code, msg string) {
 	switch errCode {
 	case tasks.ErrCodeRuleMarker, tasks.ErrCodeTooSoon:
 		return "", ""
 	case tasks.ErrCodeNotFound:
-		return ruleWarningTaskNotFound, fmt.Sprintf("Aufgabe %s nicht gefunden", scheduleID)
+		return ruleWarningTaskNotFound, fmt.Sprintf("Task %s not found", scheduleID)
 	case tasks.ErrCodeDisabled:
-		return ruleWarningTaskDisabled, fmt.Sprintf("Aufgabe %s ist deaktiviert", scheduleID)
+		return ruleWarningTaskDisabled, fmt.Sprintf("Task %s is disabled", scheduleID)
 	default:
-		return ruleWarningTaskNotStartable, fmt.Sprintf("Aufgabe %s kann nicht gestartet werden", scheduleID)
+		return ruleWarningTaskNotStartable, fmt.Sprintf("Task %s cannot be started", scheduleID)
 	}
 }

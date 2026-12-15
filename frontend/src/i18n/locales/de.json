@@ -3429,6 +3429,7 @@
       "task_not_found": "Die geplante Aufgabe dieser Regel gibt es nicht mehr oder sie gehört nicht zu deinem Konto. Wähle eine andere.",
       "task_disabled": "Die geplante Aufgabe dieser Regel ist deaktiviert. Aktiviere sie in der Werkstatt, sonst startet die Regel nichts.",
       "task_not_startable": "Die Aufgabe dieser Regel lässt sich nicht starten (ereignisgesteuert, eingestellt oder auf dem Server abgeschaltet). Wähle einen anderen Zeitplan.",
+      "webhook_not_queued": "Der Webhook konnte nicht zum Versand vorgemerkt werden.",
       "invalid_reference": "Ein verknüpfter Tag oder Eintrag dieser Regel wurde gelöscht oder ist nicht mehr verfügbar. Prüfe die Regel.",
       "unknown": "Die Regel hat beim letzten Lauf einen Hinweis gemeldet."
     },

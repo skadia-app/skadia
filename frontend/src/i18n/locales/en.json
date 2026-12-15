@@ -3429,6 +3429,7 @@
       "task_not_found": "The scheduled task of this rule no longer exists or does not belong to your account. Choose another one.",
       "task_disabled": "The scheduled task of this rule is disabled. Enable it in the Workshop, otherwise the rule starts nothing.",
       "task_not_startable": "The task of this rule cannot be started (event-driven, retired or switched off on the server). Choose another schedule.",
+      "webhook_not_queued": "The webhook could not be queued for delivery.",
       "invalid_reference": "A linked tag or item in this rule was deleted or is no longer available. Check the rule.",
       "unknown": "The rule reported a notice on its last run."
     },

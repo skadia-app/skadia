@@ -219,3 +219,28 @@ func TestGearPreviewRejectsRetiredReferenceWithoutWriting(t *testing.T) {
 		t.Fatalf("preview wrote warning: %v", err)
 	}
 }
+
+func TestRuleStatsProtectRevisionAndEarlierWarning(t *testing.T) {
+	db, ctx := openAutomationTestDB(t)
+	owner := insertAutomationTestUser(t, db, ctx)
+	rule := insertAutomationTestRule(t, db, ctx, owner, "")
+	rule.Version = 1
+	stats := ruleStats{matched: 8, applied: 2}
+	stats.observe(database.GearRuleWarnings, ruleWarningGearReferenceInvalid, "invalid gear")
+	stats.observe(database.GearRuleWarnings, "", "")
+	if err := stats.publish(ctx, db, rule, owner, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Pool.Exec(ctx, `UPDATE automation_rules SET version=version+1 WHERE id=$1`, rule.ID); err != nil {
+		t.Fatal(err)
+	}
+	stale := ruleStats{matched: 100, applied: 20}
+	stale.observe(database.GearRuleWarnings, "", "")
+	if err := stale.publish(ctx, db, rule, owner, true); err != nil {
+		t.Fatal(err)
+	}
+	got, err := db.GetRule(ctx, rule.ID, owner)
+	if err != nil || got.LastWarningCode == nil || *got.LastWarningCode != ruleWarningGearReferenceInvalid || got.TimesApplied != 2 || got.LastMatchedCount != 8 {
+		t.Fatalf("metrics after stale publication: %#v %v", got, err)
+	}
+}

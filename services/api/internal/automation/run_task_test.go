@@ -453,9 +453,9 @@ func TestRunTaskNotFiredByReapply(t *testing.T) {
 	if got := env.starter.calls.Load(); got != 0 {
 		t.Fatalf("run_task calls on a re-apply = %d", got)
 	}
-	var applied int
-	if err := env.db.Pool.QueryRow(env.ctx, `SELECT times_applied FROM automation_rules WHERE id = $1`, rule.ID).Scan(&applied); err != nil || applied != 1 {
-		t.Fatalf("rule not evaluated on the re-apply: times_applied = %d %v", applied, err)
+	var applied, matched int
+	if err := env.db.Pool.QueryRow(env.ctx, `SELECT times_applied, last_matched_count FROM automation_rules WHERE id = $1`, rule.ID).Scan(&applied, &matched); err != nil || applied != 0 || matched != 1 {
+		t.Fatalf("suppressed re-apply: applied=%d matched=%d %v", applied, matched, err)
 	}
 	// Positive control: the completed enrichment itself starts the run.
 	if _, err := ApplyRulesToActivity(env.ctx, env.db, act, env.user, []model.AutomationRule{rule}, "on_enrichment_complete"); err != nil {
@@ -463,6 +463,9 @@ func TestRunTaskNotFiredByReapply(t *testing.T) {
 	}
 	if got := env.starter.requested.Load(); got != 1 {
 		t.Fatalf("requests on the enrichment = %d, want 1", got)
+	}
+	if err := env.db.Pool.QueryRow(env.ctx, `SELECT times_applied FROM automation_rules WHERE id = $1`, rule.ID).Scan(&applied); err != nil || applied != 1 {
+		t.Fatalf("successful request: applied=%d %v", applied, err)
 	}
 }
 

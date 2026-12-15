@@ -115,6 +115,7 @@ type ApplyOptions struct {
 }
 
 type applyContext struct {
+	stats               *ruleStats
 	overrideTagRemovals bool
 	changes             *database.RuleChanges
 	trigger             string
@@ -210,16 +211,14 @@ func applyRulesToActivity(ctx context.Context, db *database.DB, activityID, user
 			}
 			return anyMutated, err
 		}
-		count := 0
-		if decision.Status == "matched" {
-			count = 1
+		ac.stats = &ruleStats{}
+		matched := decision.Status == "matched"
+		if matched {
+			ac.stats.matched++
 			mutated, err := applyChanges(ctx, db, activityID, userID, rule, decision.Actions, actMap, ac)
 			anyMutated = anyMutated || mutated
 			if err != nil {
-				return anyMutated, fmt.Errorf("apply rule %s: %w", rule.ID, err)
-			}
-			if err := db.IncrementRuleApplied(ctx, rule.ID, userID); err != nil {
-				return anyMutated, err
+				return anyMutated, errors.Join(fmt.Errorf("apply rule %s: %w", rule.ID, err), ac.stats.publish(ctx, db, rule, userID, false))
 			}
 		} else if rule.IsSystem && !rule.HasBranches() {
 			mutated, err := retractSystemRule(ctx, db, activityID, userID, rule, ac.changes)
@@ -228,10 +227,10 @@ func applyRulesToActivity(ctx context.Context, db *database.DB, activityID, user
 				return anyMutated, err
 			}
 		}
-		if err := db.SetRuleEvaluation(ctx, rule.ID, userID, &count); err != nil {
+		if err := ac.stats.publish(ctx, db, rule, userID, true); err != nil {
 			return anyMutated, err
 		}
-		if count > 0 && rule.StopOnMatch {
+		if matched && rule.StopOnMatch {
 			break
 		}
 	}
@@ -330,7 +329,17 @@ var reToken = regexp.MustCompile(`\{([^}]+)\}`)
 // template resolution, notifications, webhooks, and DB changes.
 //
 // External actions require a new import, including its initial enrichment.
-func applyChanges(ctx context.Context, db *database.DB, activityID, userID string, rule model.AutomationRule, ruleActions []rules.Action, actMap map[string]any, ac applyContext) (bool, error) {
+func applyChanges(ctx context.Context, db *database.DB, activityID, userID string, rule model.AutomationRule, ruleActions []rules.Action, actMap map[string]any, ac applyContext) (changed bool, resultErr error) {
+	if ac.stats == nil {
+		ac.stats = &ruleStats{}
+		defer func() { resultErr = errors.Join(resultErr, ac.stats.publish(ctx, db, rule, userID, false)) }()
+	}
+	externalTriggered := false
+	defer func() {
+		if changed || externalTriggered {
+			ac.stats.applied++
+		}
+	}()
 	var suppressed, applied, skipped int
 	defer func() {
 		slog.Debug("rule actions", "rule_id", rule.ID, "activity_id", activityID, "matched", true, "suppressed", suppressed, "applied", applied, "skipped", skipped)
@@ -360,14 +369,19 @@ func applyChanges(ctx context.Context, db *database.DB, activityID, userID strin
 				}); err != nil {
 					return anyMutated, fmt.Errorf("notify: %w", err)
 				}
+				externalTriggered = true
 				applied++
 			}
 			continue
 		}
 		if change.Field == "webhook" {
+			const rejected = "webhook_not_queued"
 			if sendWebhookChange(userID, activityID, rule, change) {
+				ac.stats.observe([]string{rejected}, "", "")
+				externalTriggered = true
 				applied++
 			} else {
+				ac.stats.observe([]string{rejected}, rejected, "Webhook could not be queued")
 				skipped++
 			}
 			continue
@@ -378,6 +392,7 @@ func applyChanges(ctx context.Context, db *database.DB, activityID, userID strin
 				return anyMutated, err
 			}
 			if started {
+				externalTriggered = true
 				applied++
 			} else {
 				skipped++
@@ -392,12 +407,10 @@ func applyChanges(ctx context.Context, db *database.DB, activityID, userID strin
 			}
 			if !valid {
 				skipped++
-				warnSkippedGearAction(ctx, db, rule, userID, gearID, reason)
+				ac.stats.observe(database.GearRuleWarnings, ruleWarningGearReferenceInvalid, fmt.Sprintf("Skipped gear %s: %s", gearID, reason))
 				continue
 			}
-			if err := db.ClearRuleWarningCode(ctx, rule.ID, userID, database.GearRuleWarnings...); err != nil {
-				return anyMutated, fmt.Errorf("clear gear warning: %w", err)
-			}
+			ac.stats.observe(database.GearRuleWarnings, "", "")
 			// Import changes remain pending until the postprocess owner finalizes them.
 			if ac.importing {
 				mutated, err := db.ApplyImportGearChange(ctx, userID, activityID, gearID)

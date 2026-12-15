@@ -446,10 +446,7 @@ func (db *DB) deleteRuleOn(ctx context.Context, tx pgx.Tx, id string, userID str
 }
 
 func (db *DB) IncrementRuleApplied(ctx context.Context, id string, userID string) error {
-	err := db.WithUserTx(ctx, userID, func(tx pgx.Tx) error {
-		_, err := tx.Exec(ctx, `UPDATE automation_rules SET times_applied = times_applied + 1 WHERE id = $1 AND user_id = $2`, id, userID)
-		return err
-	})
+	err := db.IncrementRuleAppliedBy(ctx, id, userID, 1)
 	if err != nil {
 		return fmt.Errorf("increment rule applied: %w", err)
 	}
