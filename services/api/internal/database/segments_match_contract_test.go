@@ -205,6 +205,52 @@ func TestInsertSegmentEffortsBatchIsIdempotentByMatchIdentity(t *testing.T) {
 	}
 }
 
+func TestSegmentEffortBatchBindsDistinctRows(t *testing.T) {
+	db, userID := segmentPRTestDB(t)
+	ctx := t.Context()
+	activityID, segmentID, versionID, start := insertMatchContractFixture(t, db, userID)
+	t.Cleanup(func() {
+		_, _ = db.Pool.Exec(context.Background(), "DELETE FROM segments WHERE id = $1", segmentID)
+		_, _ = db.Pool.Exec(context.Background(), "DELETE FROM activities WHERE id = $1", activityID)
+	})
+	first := model.SegmentEffort{
+		SegmentID: segmentID, SegmentVersionID: versionID, ActivityID: activityID, UserID: userID,
+		StartedAt: start, ElapsedTimeS: 45, SportType: "cycling", SubType: "mountain",
+		InLeaderboard: true,
+	}
+	second := first
+	second.StartedAt = start.Add(time.Minute)
+	second.ElapsedTimeS = 55
+	second.IsReverse = true
+	second.ActivityTraitBucketKey = "test-batch"
+	second.EligibilityPolicyKey = courseEligibilityPolicyKey
+	second.EligibilityPolicyVersion = courseEligibilityPolicyVersion
+	second.EligibilitySourceHash = "batch-source"
+	PrepareCourseGPSV1EffortMetadata(&first, SegmentMatchActivityContext{})
+	PrepareCourseGPSV1EffortMetadata(&second, SegmentMatchActivityContext{})
+	if err := db.InsertSegmentEffortsBatch(ctx, []*model.SegmentEffort{&first, &second}); err != nil {
+		t.Fatal(err)
+	}
+	efforts, err := db.GetActivitySegmentEffortHistory(ctx, activityID, segmentID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(efforts) != 2 || efforts[0].ElapsedTimeS != 45 || efforts[0].IsReverse || efforts[0].InLeaderboard ||
+		efforts[1].ElapsedTimeS != 55 || !efforts[1].IsReverse || !efforts[1].InLeaderboard {
+		t.Fatalf("unexpected batch history: %+v", efforts)
+	}
+	if err := db.InsertSegmentEffort(ctx, &second); err != nil {
+		t.Fatal(err)
+	}
+	afterRetry, err := db.GetActivitySegmentEffortHistory(ctx, activityID, segmentID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(afterRetry) != 2 || afterRetry[0].ID != efforts[0].ID || afterRetry[1].ID != efforts[1].ID {
+		t.Fatalf("single insert changed batch history: %+v", afterRetry)
+	}
+}
+
 func TestInsertSegmentEffortIsIdempotentByMatchIdentity(t *testing.T) {
 	db, userID := segmentPRTestDB(t)
 	ctx := context.Background()
