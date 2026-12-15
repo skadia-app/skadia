@@ -1,14 +1,7 @@
 import { useState, useCallback, useRef } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
-import type {
-  RouteWaypoint,
-  RouteSegment,
-  RouteSubSegment,
-  PlannedRoute,
-  RouteSuggestion,
-  RouteElevationPoint,
-} from '@/api/routes'
+import type { RouteSegment, PlannedRoute, RouteElevationPoint } from '@/api/routes'
 import { createRoute, updateRoute, computeInternalRoute } from '@/api/routes'
 import { useCapabilities } from '@/hooks/useCapabilities'
 import { needsMigration, migrateRouteCached } from './migrateRoute'
@@ -20,23 +13,18 @@ import {
   buildCombinedProfileFromSegments,
   buildSegmentFromFeature,
   combinedCoordinates as joinCoordinates,
-  extractElevationProfile,
   segmentsInWaypointOrder,
   segmentTotals,
 } from './routePlanner/geometry'
 import { routeWithGeometryFallback, sampleViaPointsFromGeometry } from './routePlanner/legacyGeometry'
-import {
-  extractRouteStatsFromFeature,
-  routeStatsForLoadedRoute,
-  serializeRouteStats,
-  statsFromSuggestion,
-} from './routePlanner/stats'
+import { extractRouteStatsFromFeature, routeStatsForLoadedRoute, serializeRouteStats } from './routePlanner/stats'
 import { INITIAL_STATE, usePlannerState } from './routePlanner/state'
 import { useRouteElevation } from './routePlanner/useRouteElevation'
 import { useOffroadEditing, useOffroadElevation } from './routePlanner/useOffroadEditing'
 import { useProfileDefaults } from './routePlanner/useProfileDefaults'
 import { useRouting } from './routePlanner/useRouting'
 import { useWaypointEditing } from './routePlanner/useWaypointEditing'
+import { useRouteLoading } from './routePlanner/useRouteLoading'
 
 export { buildCombinedProfileFromSegments } from './routePlanner/geometry'
 export {
@@ -75,8 +63,6 @@ export function useRoutePlanner() {
   const { state, getState, updateState } = planner
   const queryClient = useQueryClient()
   const { addToast } = useToast()
-  const loadedRouteRef = useRef<PlannedRoute | null>(null)
-
   const scheduleFill = useOffroadElevation(planner)
 
   const [scalePin, setScalePin] = useState<Scale | null>(null)
@@ -128,13 +114,13 @@ export function useRoutePlanner() {
       // Spec Rev 2.3 §7.4 / F3: Saved routes load instantly from DB
       // (waypoints + segments + profile + enrichment). NEVER recalculateAll().
       resetScalePin()
-      loadedRouteRef.current = route
 
       const { profile: defaultsProfile, cached, skipFetch: skipBadRouterFetch } = resolveProfile(route, route.id)
       const routeStats = routeStatsForLoadedRoute(route)
 
       updateState(s => ({
         ...s,
+        loadedRoute: route,
         waypoints: route.waypoints,
         segments: route.segments,
         // profileConfig: use cached if present; when BadRouter is known unavailable,
@@ -295,12 +281,12 @@ export function useRoutePlanner() {
     (incomingRoute: PlannedRoute) => {
       const route = routeWithGeometryFallback(incomingRoute)
       resetScalePin()
-      loadedRouteRef.current = null
 
       const { profile: defaultsProfile, cached, skipFetch: skipBadRouterFetch } = resolveProfile(route, null)
       const routeStats = routeStatsForLoadedRoute(route)
       updateState(s => ({
         ...s,
+        loadedRoute: null,
         waypoints: route.waypoints,
         segments: route.segments,
         profileConfig: cached ?? (skipBadRouterFetch ? { profile: defaultsProfile } : s.profileConfig),
@@ -328,98 +314,9 @@ export function useRoutePlanner() {
     [resolveProfile, resetScalePin, updateState],
   )
 
-  // Load waypoints into the planner without creating/linking a saved route.
-  const loadWaypoints = useCallback((waypoints: RouteWaypoint[]) => {
-    loadedRouteRef.current = null
-    updateState(s => ({
-      ...s,
-      waypoints,
-      segments: [],
-      isCalculating: false,
-      calculationError: null,
-      editingRouteId: null,
-      editingRouteVersion: null,
-      routeStats: null,
-      statsCache: {},
-      routeSchemaVersion: null,
-    }))
-  }, [])
-
-  // Load a route suggestion directly as a segment — no re-routing.
-  // Takes the full geojson LineString geometry from the backend suggestion and
-  // stores it as a single 'routed' segment with backend-provided metrics.
-  // This prevents the previous bug where only 3 waypoints were extracted and
-  // the segment router re-calculated a completely different route.
-  const loadSuggestion = useCallback((s: RouteSuggestion) => {
-    // I3 invariant: must remain first; the ComparisonPanel apply flow depends on this reset.
-    resetScalePin()
-    loadedRouteRef.current = null
-    const firstFeature = s.geojson?.features?.[0]
-    const coords = firstFeature?.geometry?.coordinates as number[][] | undefined
-    if (!coords || coords.length < 2) {
-      updateState(st => ({
-        ...st,
-        calculationError: { kind: 'message', message: t('routePlanner.hook.invalidSuggestionGeometry') },
-      }))
-      return
-    }
-
-    const startWp: RouteWaypoint = {
-      id: crypto.randomUUID(),
-      latlng: [coords[0][1], coords[0][0]],
-      type: 'start',
-    }
-    const endWp: RouteWaypoint = {
-      id: crypto.randomUUID(),
-      latlng: [coords[coords.length - 1][1], coords[coords.length - 1][0]],
-      type: 'end',
-    }
-
-    const featureProps = (firstFeature?.properties ?? {}) as Record<string, unknown>
-    const rawSubSegments = featureProps['segments']
-    const subSegments = Array.isArray(rawSubSegments) ? (rawSubSegments as RouteSubSegment[]) : undefined
-    const segElevationProfile = extractElevationProfile(featureProps.elevation_profile)
-
-    const segment: RouteSegment = {
-      from_waypoint: startWp.id,
-      to_waypoint: endWp.id,
-      mode: 'routed',
-      geometry: {
-        type: 'LineString',
-        coordinates: coords,
-      },
-      control_points: [],
-      smooth: false,
-      distance_m: s.distance_m,
-      elevation_gain: s.ascent_m,
-      elevation_loss: s.descent_m,
-      sub_segments: subSegments,
-      elevation_profile: segElevationProfile,
-    }
-
-    const stats = statsFromSuggestion(s, coords)
-    const synthKey = `${startWp.id}:${endWp.id}`
-
-    updateState(st => ({
-      ...st,
-      waypoints: [startWp, endWp],
-      segments: [segment],
-      statsCache: { [synthKey]: stats },
-      routeStats: stats,
-      editingRouteId: null,
-      editingRouteVersion: null,
-      routeSchemaVersion: null,
-      calculationError: null,
-      isCalculating: false,
-      routingEngine: 'badrouter',
-      dirtyEngines: { ...st.dirtyEngines, badrouter: false },
-      profileSource: s.elevation_profile?.length ? 'segments' : st.profileSource,
-      effectiveProfile: s.elevation_profile ?? null,
-    }))
-  }, [])
+  const loading = useRouteLoading(planner, resetScalePin)
 
   const clear = useCallback(() => {
-    loadedRouteRef.current = null
     updateState(s => ({
       ...INITIAL_STATE,
       profileConfig: s.profileConfig,
@@ -586,10 +483,9 @@ export function useRoutePlanner() {
   })
 
   const forceMigrateAndSave = useCallback(async (): Promise<PlannedRoute | null> => {
-    const loadedRoute = loadedRouteRef.current
+    const { loadedRoute, waypoints, segments, effectiveProfile } = getState()
     if (!loadedRoute) return null
 
-    const { waypoints, segments, effectiveProfile } = getState()
     const routeForMigration: PlannedRoute = {
       ...loadedRoute,
       waypoints,
@@ -612,7 +508,7 @@ export function useRoutePlanner() {
       elevation_profile: migratedProfile,
       route_schema_version: 1,
     })
-    loadedRouteRef.current = saved
+    updateState(s => ({ ...s, loadedRoute: saved }))
     return saved
   }, [saveRouteMutation])
 
@@ -661,14 +557,11 @@ export function useRoutePlanner() {
     setRouteModifiers,
     setRoutingEngine: routing.setRoutingEngine,
     setBrouterProfile: routing.setBrouterProfile,
-    // ── Route lifecycle ───────────────────────────────────────────────────
     loadRoute,
     loadRouteDraft,
-    loadWaypoints,
-    loadSuggestion,
+    ...loading,
     clear,
     clearError,
-
     capabilities: capabilities.data ?? null,
     capabilitiesLoading: capabilities.isLoading,
     ...elevation,

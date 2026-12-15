@@ -1,5 +1,5 @@
 import { useState, useCallback, useRef } from 'react'
-import type { RouteWaypoint, RouteSegment, RouteElevationPoint } from '@/api/routes'
+import type { PlannedRoute, RouteWaypoint, RouteSegment, RouteElevationPoint } from '@/api/routes'
 import type { ProfileConfig } from '@/lib/routingProfiles'
 import type { RouteCalculationError, RoutingEngine } from './routingErrors'
 import type { RouteStats } from './stats'
@@ -23,6 +23,7 @@ export interface RoutePlannerState {
   editingRouteVersion: number | null
   routingEngine: RoutingEngine
   brouterProfile: string
+  loadedRoute: PlannedRoute | null
   routeStats: RouteStats | null
   // Per-segment stats and the aggregate must change atomically with the geometry.
   statsCache: Record<string, RouteStats>
@@ -53,6 +54,7 @@ export const INITIAL_STATE: RoutePlannerState = {
   brouterProfile: 'hiking-mountain',
   routeStats: null,
   statsCache: {},
+  loadedRoute: null,
   profileSource: 'none',
   effectiveProfile: null,
   routeSchemaVersion: null,
