@@ -52,7 +52,9 @@ func PreviewRuleMatches(ctx context.Context, db *database.DB, userID string, rul
 				ids = append(ids, id)
 			}
 		}
-		InjectTrackGeofenceResultsBatchTx(ctx, db, tx, ids, inputs, []model.AutomationRule{rule})
+		if err := InjectTrackGeofenceResultsBatchTx(ctx, db, tx, ids, inputs, []model.AutomationRule{rule}); err != nil {
+			return err
+		}
 		for _, id := range ids {
 			d := rules.Decide(rule, inputs[id], false)
 			if d.Status != "matched" {
@@ -70,7 +72,10 @@ func PreviewRuleMatches(ctx context.Context, db *database.DB, userID string, rul
 		}
 		return nil
 	})
-	return matches, err
+	if err != nil {
+		return nil, err
+	}
+	return matches, nil
 }
 
 func branchIndex(d rules.Decision) *int {

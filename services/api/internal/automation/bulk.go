@@ -98,7 +98,9 @@ func (job RuleApplication) run(ctx context.Context) (result error) {
 			}
 			targets[rule.ID] = err
 		}
-		InjectTrackGeofenceResultsBatch(ctx, db, ids, inputs, job.Rules)
+		if err := InjectTrackGeofenceResultsBatch(ctx, db, ids, inputs, job.Rules); err != nil {
+			return err
+		}
 		ac := applyContext{trigger: string(Manual), overrideTagRemovals: job.Options.OverrideTagRemovals, totals: stats, targets: targets}
 		if len(job.Rules) > 1 {
 			ac.lookup, err = loadStateLookup(ctx, db.Pool, job.UserID)
@@ -157,7 +159,9 @@ func (job RuleApplication) apply(ctx context.Context, id string, input map[strin
 		if input == nil {
 			return database.ErrNotFound
 		}
-		injectTrackGeofenceResults(ctx, db, id, input, job.Rules)
+		if err := InjectTrackGeofenceResults(ctx, db, id, input, job.Rules); err != nil {
+			return err
+		}
 	}
 	var changes database.RuleChanges
 	ac.changes = &changes

@@ -461,7 +461,9 @@ func SimulateSavedRulesWithOptions(ctx context.Context, db *database.DB, userID,
 			if len(batch) != len(chunk) {
 				return database.ErrNotFound
 			}
-			injectTrackSpecs(ctx, db, tx, chunk, batch, specs)
+			if err := injectTrackSpecs(ctx, db, tx, chunk, batch, specs); err != nil {
+				return err
+			}
 			for id, input := range batch {
 				guardsByActivity[id].sportManual, _ = input["sport_type_is_manual"].(bool)
 			}
@@ -604,7 +606,10 @@ func SimulateSavedRulesWithOptions(ctx context.Context, db *database.DB, userID,
 		}
 		return nil
 	})
-	return result, err
+	if err != nil {
+		return nil, err
+	}
+	return result, nil
 }
 
 func buildTagNamesByLowerID(tags map[string]tagInfo) map[string]string {
