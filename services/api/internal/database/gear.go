@@ -3120,12 +3120,20 @@ func getActivityAsMap(ctx context.Context, q dbQueryer, activityID, userID strin
 			a.avg_cadence, a.max_cadence,
 			a.avg_power_w, a.max_power_w, a.min_power_w, a.normalized_power_w, a.tss, a.computed_tss, a.trimp, a.rule_unavailable_sources, a.import_pending_hash IS NOT NULL,
             COALESCE(a.exclude_from_heatmap,false), COALESCE(a.exclude_from_stats,false),
-            ARRAY(SELECT t.name FROM tags t WHERE t.user_id=a.user_id AND t.is_system AND (t.category='weather' OR COALESCE(t.system_code, '') LIKE 'weather_%')),
+            COALESCE(ARRAY(SELECT t.name FROM tags t WHERE t.user_id=a.user_id AND t.is_system AND (t.category='weather' OR COALESCE(t.system_code, '') LIKE 'weather_%') ORDER BY 1), '{}'::text[]),
+            COALESCE(ARRAY(SELECT lower(t.id::text) FROM tags t WHERE t.user_id=a.user_id AND t.is_system AND (t.category='weather' OR COALESCE(t.system_code, '') LIKE 'weather_%') ORDER BY 1), '{}'::text[]),
 			a.avg_temperature_c, a.min_temperature_c, a.max_temperature_c,
 			a.start_city, a.start_state, a.start_country, a.start_country_code, a.end_city,
 			(SELECT aga.gear_id::text FROM activity_gear_assignments aga
 			 WHERE aga.activity_id = a.id AND aga.user_id=a.user_id AND aga.role_key = 'primary' LIMIT 1) AS gear_id,
 			a.tags,
+			COALESCE(ARRAY(
+				SELECT DISTINCT lower(at.tag_id::text)
+				FROM activity_tags at
+				JOIN tags t ON t.id = at.tag_id AND t.user_id = a.user_id
+				WHERE at.activity_id = a.id
+				ORDER BY 1
+			), '{}'::text[]) AS tag_ids,
 			a.started_at,
 			ST_Y(a.start_location::geometry) AS start_lat,
 			ST_X(a.start_location::geometry) AS start_lon,
@@ -3219,7 +3227,7 @@ func getActivityAsMap(ctx context.Context, q dbQueryer, activityID, userID strin
 	)
 
 	var (
-		unavailable, weatherTags                                              []string
+		unavailable, weatherTags, weatherTagIDs                               []string
 		sportType, subType, source, intensity, title, description             *string
 		isIndoor, isElectric, isVirtual, hasGPS, hideMap, isRoundTrip         bool
 		visibility                                                            *string
@@ -3235,7 +3243,7 @@ func getActivityAsMap(ctx context.Context, q dbQueryer, activityID, userID strin
 		startCity, startState, startCountry, startCountryCode                 *string
 		endCity                                                               *string
 		gearID                                                                *string
-		tags                                                                  []string
+		tags, tagIDs                                                          []string
 		startedAt                                                             time.Time
 		startLat, startLon                                                    *float64
 		endLat, endLon                                                        *float64
@@ -3284,10 +3292,10 @@ func getActivityAsMap(ctx context.Context, q dbQueryer, activityID, userID strin
 		&elevGainM, &elevLossM, &maxElevM, &minElevM,
 		&avgHR, &maxHR, &minHR,
 		&avgCadence, &maxCadence,
-		&avgPowerW, &maxPowerW, &minPowerW, &normPowerW, &tss, &computedTSS, &trimp, &unavailable, &pendingImport, &excludeHeatmap, &excludeStats, &weatherTags,
+		&avgPowerW, &maxPowerW, &minPowerW, &normPowerW, &tss, &computedTSS, &trimp, &unavailable, &pendingImport, &excludeHeatmap, &excludeStats, &weatherTags, &weatherTagIDs,
 		&avgTempC, &minTempC, &maxTempC,
 		&startCity, &startState, &startCountry, &startCountryCode, &endCity,
-		&gearID, &tags,
+		&gearID, &tags, &tagIDs,
 		&startedAt,
 		&startLat, &startLon,
 		&endLat, &endLon,
@@ -3360,6 +3368,10 @@ func getActivityAsMap(ctx context.Context, q dbQueryer, activityID, userID strin
 	m["exclude_from_heatmap"] = excludeHeatmap
 	m["exclude_from_stats"] = excludeStats
 	m["rule_weather_tags"] = weatherTags
+	if weatherTagIDs == nil {
+		weatherTagIDs = []string{}
+	}
+	m["rule_weather_tag_ids"] = weatherTagIDs
 	m["computed_tss"] = derefF(computedTSS)
 	m["start_end_distance_m"] = nil
 	m["sun_elevation"] = nil
@@ -3431,6 +3443,10 @@ func getActivityAsMap(ctx context.Context, q dbQueryer, activityID, userID strin
 		tags = []string{}
 	}
 	m["tags"] = tags
+	if tagIDs == nil {
+		tagIDs = []string{}
+	}
+	m["tag_ids"] = tagIDs
 
 	// Dynamic computed fields for rules engine
 	if !isVirtual && startLat != nil && startLon != nil && !startedAt.IsZero() {
