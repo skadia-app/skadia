@@ -90,6 +90,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ### Fixed
 
+- Manual activity entry, the activity editor and workout details now show instructions in French, Italian and Spanish where English text was missing a translation. Lift descriptions and equipment labels use more precise terms in all five languages.
 - Gear category pages now show maintenance alerts only for equipment in that category instead of alerts from unrelated categories.
 - Pace comparisons now use the same distance as the main curve, including 500 m for rowing and 100 m for swimming.
 - Pinned climbs stay highlighted at the correct position when you switch between time and distance or the elevation chart redraws. Switching recordings clears the previous climb.

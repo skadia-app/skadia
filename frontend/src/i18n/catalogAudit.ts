@@ -3,6 +3,8 @@ import { SUPPORTED_LANGUAGES, type SupportedLanguage } from './languages'
 import type { CatalogResources, TranslationTree } from './resources'
 
 export type CatalogAuditIssue =
+  | { code: 'interpolation-mismatch'; locale: SupportedLanguage; key: string; expected: string[]; actual: string[] }
+  | { code: 'english-block'; locale: SupportedLanguage; key: string }
   | { code: 'missing-key'; locale: SupportedLanguage; key: string }
   | { code: 'extra-key'; locale: SupportedLanguage; key: string }
   | { code: 'empty-value'; locale: SupportedLanguage; key: string }
@@ -10,6 +12,7 @@ export type CatalogAuditIssue =
   | { code: 'german-ascii-umlaut'; locale: 'de'; key: string; text: string }
 
 const GERMAN_ASCII_UMLAUT_PATTERNS = [
+  /\b(?:Naechstes|Maerz|Intensitaet|glaetten|Eintraegen?|ausserhalb)\b/i,
   /\bSchliessen\b/,
   /\bschliessen\b/,
   /\bVerfuegbare\b/,
@@ -41,6 +44,20 @@ function flattenCatalog(tree: TranslationTree, prefix = ''): Record<string, stri
   return out
 }
 
+function variables(text: string): string[] {
+  const names = Array.from(text.matchAll(/\{\{\s*-?\s*([^},]+?)(?:,[^}]*)?\}\}/g), match => match[1].trim())
+  return [...new Set(names)].sort()
+}
+
+// These views contain translatable prose as well as shared names and units.
+const proseSections = [
+  'manualActivity',
+  'activityEditor',
+  'workoutDetail',
+  'components.chatProfile',
+  'segmentsList.selection',
+]
+
 export function auditCatalogResources(resources: CatalogResources): CatalogAuditIssue[] {
   const flattened = Object.fromEntries(
     SUPPORTED_LANGUAGES.map(locale => [locale, flattenCatalog(resources[locale])]),
@@ -49,12 +66,26 @@ export function auditCatalogResources(resources: CatalogResources): CatalogAudit
   const sourceKeys = new Set(Object.keys(source))
   const issues: CatalogAuditIssue[] = []
 
+  const expectedVariables = new Map(Object.entries(source).map(([key, text]) => [key, variables(text)]))
   for (const locale of SUPPORTED_LANGUAGES) {
     const catalog = flattened[locale]
+    if (locale !== 'en') {
+      for (const prefix of proseSections) {
+        const keys = Object.keys(flattened.en).filter(key => key.startsWith(`${prefix}.`))
+        if (keys.length && keys.every(key => catalog[key] === flattened.en[key])) {
+          issues.push({ code: 'english-block', locale, key: prefix })
+        }
+      }
+    }
     for (const key of sourceKeys) {
       if (!(key in catalog)) {
         issues.push({ code: 'missing-key', locale, key })
         continue
+      }
+      const expected = expectedVariables.get(key) ?? []
+      const actual = variables(catalog[key])
+      if (expected.length !== actual.length || expected.some((name, i) => name !== actual[i])) {
+        issues.push({ code: 'interpolation-mismatch', locale, key, expected, actual })
       }
       if (catalog[key].trim() === '') {
         issues.push({ code: 'empty-value', locale, key })

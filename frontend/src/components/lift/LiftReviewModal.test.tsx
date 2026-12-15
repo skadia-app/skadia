@@ -1173,7 +1173,7 @@ describe('LiftReviewModal — Phase 11.9: signal-based badge labels', () => {
     expect(screen.queryByText('Heuristik (Talquerung)')).toBeNull()
   })
 
-  it('bidir candidate badge tooltip contains "Höhenbewegung der Cable"', async () => {
+  it('explains ascent and descent in the bidirectional lift tooltip', async () => {
     const bidirCandidates = makeCandidates([
       { id: 'bidir-2', source: 'heuristic' as const, confidence: 'bidir', confirmed: false },
     ])
@@ -1190,7 +1190,7 @@ describe('LiftReviewModal — Phase 11.9: signal-based badge labels', () => {
       const badgesWithTitle = document.querySelectorAll('[title]')
       const bidirBadge = Array.from(badgesWithTitle).find(el => el.textContent?.includes('Heuristik (bidirektional)'))
       expect(bidirBadge).toBeTruthy()
-      expect(bidirBadge!.getAttribute('title')).toContain('Höhenbewegung der Cable')
+      expect(bidirBadge!.getAttribute('title')).toContain('bergauf und bergab')
     })
   })
 

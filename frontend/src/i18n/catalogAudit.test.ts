@@ -222,6 +222,39 @@ describe('auditCatalogResources', () => {
     expect(issues).toEqual([])
   })
 
+  it('flags missing and extra variables but allows reordered and repeated variables', () => {
+    const source = { hint: '{{start}} – {{end}}' }
+    const issues = auditCatalogResources({
+      de: source,
+      en: source,
+      fr: { hint: '{{end}} {{start}} {{end}}' },
+      it: { hint: '{{start}}' },
+      es: { hint: '{{start}} {{end}} {{unexpected}}' },
+    })
+    expect(issues).toEqual([
+      { code: 'interpolation-mismatch', locale: 'it', key: 'hint', expected: ['end', 'start'], actual: ['start'] },
+      {
+        code: 'interpolation-mismatch',
+        locale: 'es',
+        key: 'hint',
+        expected: ['end', 'start'],
+        actual: ['end', 'start', 'unexpected'],
+      },
+    ])
+  })
+
+  it('flags a whole copied view while allowing shared terminology', () => {
+    const section = (title: string) => ({ manualActivity: { title, unit: 'FTP' } })
+    const issues = auditCatalogResources({
+      de: section('Aktivität'),
+      en: section('Activity'),
+      fr: section('Activity'),
+      it: section('Attività'),
+      es: section('Actividad'),
+    })
+    expect(issues).toEqual([{ code: 'english-block', locale: 'fr', key: 'manualActivity' }])
+  })
+
   it('reports missing keys in target locales', () => {
     const issues = auditCatalogResources({
       de: { common: { settings: 'Einstellungen', logout: 'Abmelden' } },

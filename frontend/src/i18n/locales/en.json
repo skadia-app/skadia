@@ -341,7 +341,7 @@
       "title": "System layer visibility",
       "description": "Activation and defaults for the fixed system layers for all users.",
       "groupVector": "Vector layers",
-      "groupCoverage": "Coverage layers",
+      "groupCoverage": "Surroundings data layers",
       "colEnabled": "Enabled",
       "colDefaultNew": "Default for new users",
       "colOpacity": "Opacity",
@@ -573,8 +573,8 @@
       "createAndAssign": "Create location + assign",
       "mergeTitle": "Merge tags?",
       "mergeWith": "with",
-      "mergeQuestion": "merge? All activities will be",
-      "mergeAssigned": "assigned to it.",
+      "mergeQuestion": "will assign all activities to",
+      "mergeAssigned": "and the tag",
       "mergeDeleted": "will be deleted.",
       "merge": "Merge",
       "merging": "Merging...",
@@ -589,7 +589,7 @@
       "galleryCount_other": "Gallery ({{count}} photos)",
       "chooseCoverPhoto": "Choose photo as cover image",
       "photoAlt": "Photo",
-      "tagLabel": "Tag"
+      "tagLabel": "Merging the tag"
     },
     "dem": {
       "hgtTiles": "HGT tiles",
@@ -1244,7 +1244,7 @@
       "tileBuild": "Build routing tiles",
       "brouterSegmentBuild": "Build BRouter segments",
       "brouterSegmentDownload": "Download BRouter segments",
-      "coverageBuild": "Build coverage grids",
+      "coverageBuild": "Build surroundings data grids",
       "weatherBackfill": "Backfill weather data",
       "geocodingBackfill": "Add place names",
       "heatmapRebuild": "Update heatmap",
@@ -1317,7 +1317,7 @@
       "analyze": "Analyzing",
       "brouterSegments": "BRouter segments",
       "demDownload": "Downloading DEM",
-      "coverage": "Building coverage",
+      "coverage": "Building surroundings data",
       "tiles": "Building tiles",
       "patch": "Applying patch",
       "overview": "Building overview",
@@ -1947,7 +1947,7 @@
         },
         "routing": {
           "title": "Routing and geodata",
-          "description": "Routing engines, local geodata, elevation model, Coverage, and map files."
+          "description": "Routing engines, local geodata, elevation model, surroundings data, and map files."
         },
         "features": {
           "title": "Feature matrix",
@@ -1964,7 +1964,7 @@
         "osm": "OSM geodata",
         "dem": "Elevation data",
         "tiles": "Offline map (PMTiles)",
-        "coverage": "Coverage"
+        "coverage": "Surroundings data"
       },
       "states": {
         "ok": "OK",
@@ -1984,8 +1984,8 @@
         "brouter": "BRouter",
         "brouter_segment_build": "Build BRouter segments",
         "brouter_segment_download": "Download BRouter segments",
-        "coverage": "Coverage",
-        "coverage_tiles": "Coverage tiles",
+        "coverage": "Surroundings data",
+        "coverage_tiles": "Surroundings data tiles",
         "dem_correction": "Elevation correction",
         "deployment_profile": "Deployment profile",
         "direct_upload_lifecycle": "Direct upload",
@@ -2018,7 +2018,7 @@
         "storage_backend": "Storage backend",
         "storage_mode": "Storage mode",
         "surface_enrichment": "Surface enrichment",
-        "system_layers_coverage": "Coverage system layer",
+        "system_layers_coverage": "Surroundings data system layer",
         "system_layers_vector": "Vector system layer",
         "unknown": "Unknown feature"
       },
@@ -2028,8 +2028,8 @@
         "brouter_unreachable": "BRouter is unreachable.",
         "consumer_lag": "Queue processing is lagging.",
         "core_profile": "Disabled in the core profile.",
-        "coverage_corrupt_cells": "Coverage data contains corrupt cells.",
-        "coverage_missing": "Coverage data is missing.",
+        "coverage_corrupt_cells": "Surroundings data contains corrupt cells.",
+        "coverage_missing": "Surroundings data is missing.",
         "db_extension_missing": "A required database extension is missing.",
         "db_not_configured": "Database is not configured.",
         "db_unreachable": "Database is unreachable.",
@@ -2172,7 +2172,7 @@
       "preferUnknown": "Prefer Terra Incognita",
       "preferUnknownDescription": "Unknown roads and areas are weighted more strongly",
       "landscape": "Landscape",
-      "noCoverageEffect": "(no coverage data - landscape preferences have no effect)",
+      "noCoverageEffect": "(no surroundings data - landscape preferences have no effect)",
       "landscapePrefs": {
         "forest": "Prefer forest",
         "water": "Water / waterways",
@@ -5540,7 +5540,7 @@
         },
         "surfaces": {
           "label": "Surface types",
-          "description": "Detects path types, surfaces, forest/protected-area shares and trail difficulties (SAC/MTB/Klettersteig)."
+          "description": "Detects path types, surfaces, forest/protected-area shares and trail difficulties (SAC/MTB/via ferrata)."
         },
         "ascents": {
           "label": "Climbs",
@@ -6166,7 +6166,7 @@
         },
         "bidir": {
           "label": "Heuristic (bidirectional)",
-          "description": "Cable elevation movement is plausible in both directions, please review."
+          "description": "The section includes both ascent and descent. Check whether it was a cable car ride."
         },
         "medium": {
           "label": "Heuristic (vertical rate)",
@@ -6271,14 +6271,14 @@
         },
         "bidir": {
           "title": "Heuristic (bidirectional)",
-          "body1": "The section looks lift-like in both directions and may need special review.",
+          "body1": "The route rises and falls even though the start and end are at roughly the same elevation.",
           "importantLead": "Important:",
-          "body2": "Bidirectional refers to the course of the Cable or lift line, not to the direction of travel.",
+          "body2": "Bidirectional refers to the elevation profile of the cable car or lift line, not to the direction of travel.",
           "typicalCases": "Typical cases:",
           "caseValley": "Valley crossing with little own effort.",
           "caseRidge": "Ridge or connector lift with changing direction.",
           "diagramLabel": "Bidirectional lift diagram",
-          "diagram": "Top station A  <==== Cable/lift? ====>  Top station B",
+          "diagram": "Top station A  <==== Cable car/lift? ====>  Top station B",
           "body3": "Check the map, elevation profile, and time range before confirming the suggestion."
         }
       },
@@ -6765,7 +6765,7 @@
         "description": "Allow direct DB queries"
       },
       "maxToolsPerTurn": "Tool calls per response",
-      "toolResultLimit": "Tool result limit",
+      "toolResultLimit": "Size limit per tool result (× 200 characters)",
       "fewShotCount": "Few-shot examples",
       "maxContextTokens": "Max. context tokens",
       "historyMessages": "Chat history (messages)",
@@ -9859,7 +9859,7 @@
       "selectType": "Choose type...",
       "presetGearType": "Gear type preset",
       "presetGearTypeNone": "No preset",
-      "presetGearTypeHelp": "Locks the component to a Gear type. Transfer is only possible to matching Gears.",
+      "presetGearTypeHelp": "You can only transfer this component to gear of the selected type.",
       "unsavedChangesConfirm": "Discard changes? Unsaved input will be lost.",
       "customFieldsHeader": "Custom fields",
       "customFieldsHint": "Custom fields are stored separately from the schema.",

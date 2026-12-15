@@ -91,7 +91,7 @@ describe('jobLabels', () => {
 
   it('labels known backend phases instead of treating them as unknown', () => {
     expect(getJobPhaseLabel('tiles')).toBe('Tiles erstellen')
-    expect(getJobPhaseLabel('coverage')).toBe('Coverage erstellen')
+    expect(getJobPhaseLabel('coverage')).toBe('Umgebungsdaten erstellen')
     expect(getJobPhaseLabel('dem_download')).toBe('DEM herunterladen')
     expect(getJobPhaseLabel('Multisport')).toBe('Multisport wird verarbeitet')
     expect(getJobPhaseLabel('Zusammenfassen')).toBe('Zusammenfassen')

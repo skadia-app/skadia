@@ -10,7 +10,7 @@
     "confirm": "Confirmer",
     "cancel": "Annuler",
     "retry": "Réessayer",
-    "sessionUnavailable": "Impossible de vérifier la session. Veuillez réessayer.",
+    "sessionUnavailable": "Impossible de vérifier la session. Réessaie.",
     "sessionChecking": "Vérification de la session...",
     "viewLoadError": "Erreur lors du chargement de cette vue",
     "delete": "Supprimer",
@@ -28,7 +28,7 @@
     "error": "Erreur",
     "back": "Retour",
     "next": "Suivant",
-    "reset": "Reinitialiser",
+    "reset": "Réinitialiser",
     "dialog": "Dialogue",
     "closeEsc": "Fermer (Esc)",
     "untitled": "Sans titre"
@@ -341,7 +341,7 @@
       "title": "Visibilité des layers système",
       "description": "Activation et valeurs par défaut des layers système fixes pour tous les utilisateurs.",
       "groupVector": "Layers vectoriels",
-      "groupCoverage": "Layers de couverture",
+      "groupCoverage": "Couches de données d’environnement",
       "colEnabled": "Actif",
       "colDefaultNew": "Par défaut pour les nouveaux utilisateurs",
       "colOpacity": "Opacité",
@@ -378,7 +378,7 @@
     "openTabsDialog": {
       "title_one": "Ouvrir 1 activité",
       "title_other": "Ouvrir {{count}} activités",
-      "popupHint": "Les bloqueurs de pop-up empêchent l'ouverture automatique de plusieurs onglets. Ouvrez chaque lien individuellement.",
+      "popupHint": "Les bloqueurs de fenêtres contextuelles empêchent l’ouverture automatique de plusieurs onglets. Ouvre chaque lien séparément.",
       "close": "Fermer"
     },
     "contextMenu": {
@@ -507,13 +507,13 @@
       "restoreWarning": "Le résultat de fusion sera supprimé. Les activités sources seront restaurées et de nouveau visibles.",
       "singleWarning": "Cette action est irréversible. Le fichier original sera définitivement supprimé du stockage.",
       "bulkWarning": "Cette action est irréversible. Tous les fichiers originaux seront définitivement supprimés du stockage.",
-      "sourcesQuestion": "Cette activité contient des activités originales liées. Que souhaitez-vous en faire ?",
+      "sourcesQuestion": "Cette activité est liée à des activités d’origine. Que souhaites-tu en faire ?",
       "restoreOriginals": "Restaurer les originaux",
       "restoreOriginalsHint": "Les activités sources seront de nouveau visibles ; seul le résultat sera supprimé",
       "deleteAll": "Tout supprimer",
       "deleteAllHint": "Le résultat ET toutes les activités sources seront définitivement supprimés",
       "deleteSourcesWarning": "Les activités sources fusionnées seront également définitivement supprimées.",
-      "error": "Échec de la suppression. Veuillez réessayer.",
+      "error": "Échec de la suppression. Réessaie.",
       "deleting": "Suppression...",
       "deleteLabel": "Supprimer {{label}}"
     }
@@ -524,7 +524,7 @@
     "oldElevationProfileMessage": "Cet itinéraire est enregistré dans l'ancien format de profil.",
     "remigrate": "Re-migrer",
     "plannerUnavailableTitle": "Planificateur d'itinéraire indisponible",
-    "plannerUnavailableMessage": "Nécessite des segments BRouter ou un graphe BadRouter. Configurez les deux sous Paramètres → Géodonnées.",
+    "plannerUnavailableMessage": "Des segments BRouter ou un graphe BadRouter sont nécessaires. Tu peux les configurer dans Paramètres → Géodonnées.",
     "plannerUnavailableTooltip": "Le planificateur nécessite des segments BRouter ou un graphe BadRouter.",
     "routePlanner": "Planificateur d'itinéraire",
     "showRoutePlanner": "Afficher le planificateur",
@@ -560,7 +560,7 @@
     },
     "requiresCapability": "Nécessite : {{capability}}",
     "noRouteFoundTitle": "Aucun itinéraire trouvé",
-    "noRouteFoundMessage": "Essayez une distance plus grande ou un autre point de départ",
+    "noRouteFoundMessage": "Essaie une distance plus grande ou un autre point de départ",
     "showElevationProfile": "Afficher le profil d'altitude",
     "hideElevationProfile": "Masquer le profil d'altitude",
     "showFilters": "Afficher les filtres",
@@ -573,8 +573,8 @@
       "createAndAssign": "Créer le lieu + attribuer",
       "mergeTitle": "Fusionner les tags ?",
       "mergeWith": "avec",
-      "mergeQuestion": "fusionner ? Toutes les activités seront",
-      "mergeAssigned": "attribuées à ce tag.",
+      "mergeQuestion": "toutes les activités seront attribuées à",
+      "mergeAssigned": "et le tag",
       "mergeDeleted": "sera supprimé.",
       "merge": "Fusionner",
       "merging": "Fusion...",
@@ -589,7 +589,7 @@
       "galleryCount_other": "Galerie ({{count}} photos)",
       "chooseCoverPhoto": "Choisir la photo comme image de titre",
       "photoAlt": "Photo",
-      "tagLabel": "Tag"
+      "tagLabel": "Si tu fusionnes le tag"
     },
     "dem": {
       "hgtTiles": "Tuiles HGT",
@@ -616,7 +616,7 @@
       "dateRange": "Période",
       "chooseDateRange": "Choisir une période",
       "countries": "Pays",
-      "chipCycleHint": "Cliquez sur une puce : inclure, exclure, retirer.",
+      "chipCycleHint": "Clique sur un filtre pour l’inclure, l’exclure ou le retirer.",
       "colors": "Couleurs",
       "heatmapColor": "Couleur de la heatmap",
       "resetDefault": "Réinitialiser",
@@ -792,25 +792,25 @@
     },
     "preferences": {
       "title": "Affichage",
-      "description": "Langue et unités pour votre compte.",
+      "description": "Langue et unités de ton compte.",
       "languageLabel": "Langue",
       "unitsLabel": "Unités"
     },
     "email": {
       "title": "E-mail",
-      "description": "Votre adresse e-mail pour la connexion et les notifications.",
+      "description": "Ton adresse e-mail pour la connexion et les notifications.",
       "change": "Modifier l'e-mail",
       "newEmail": "Nouvel e-mail",
       "changed": "E-mail modifié",
       "verificationSentTitle": "E-mail de confirmation envoyé",
-      "verificationSentMessage": "Cliquez sur le lien dans l'e-mail pour terminer la modification."
+      "verificationSentMessage": "Clique sur le lien dans l’e-mail pour terminer la modification."
     },
     "password": {
       "title": "Mot de passe",
       "description": "Modifier le mot de passe.",
-      "setDescription": "Définissez un mot de passe pour votre compte.",
-      "oauthOnly": "Aucun mot de passe n'est défini pour ce compte OAuth. Vous vous connectez via un fournisseur externe.",
-      "mustChange": "Vous devez modifier votre mot de passe avant de continuer.",
+      "setDescription": "Définis un mot de passe pour ton compte.",
+      "oauthOnly": "Aucun mot de passe n’est défini pour ce compte OAuth. Tu te connectes via un fournisseur externe.",
+      "mustChange": "Tu dois modifier ton mot de passe avant de continuer.",
       "current": "Mot de passe actuel",
       "new": "Nouveau mot de passe",
       "confirm": "Confirmer le mot de passe",
@@ -819,7 +819,7 @@
     },
     "sessions": {
       "title": "Sessions actives",
-      "description": "Tous les appareils et navigateurs où vous êtes connecté.",
+      "description": "Tous les appareils et navigateurs sur lesquels ta session est ouverte.",
       "loading": "Chargement des sessions...",
       "empty": "Aucune session active.",
       "browser": "Navigateur",
@@ -847,15 +847,15 @@
     },
     "dataExport": {
       "title": "Exporter les données",
-      "description": "Télécharger toutes vos données sous forme de fichier ZIP (RGPD art. 20).",
+      "description": "Télécharger toutes tes données sous forme de fichier ZIP (RGPD, art. 20).",
       "export": "Exporter",
       "exporting": "Export...",
       "startedTitle": "Export des données lancé",
       "timeoutTitle": "Délai d'export dépassé",
-      "timeoutMessage": "L'export des données a pris trop de temps. Veuillez réessayer plus tard.",
+      "timeoutMessage": "L’export des données a pris trop de temps. Réessaie plus tard.",
       "invalidUrlTitle": "URL de téléchargement invalide",
       "failedTitle": "Échec de l'export des données",
-      "failedGeneric": "Veuillez réessayer plus tard. Contactez le support si le problème persiste.",
+      "failedGeneric": "Réessaie plus tard. Contacte l’assistance si le problème persiste.",
       "completedTitle": "Export des données téléchargé",
       "downloadFailedTitle": "Échec du téléchargement",
       "artifactMissing": "Le fichier d'export n'est plus disponible.",
@@ -887,9 +887,9 @@
       "startedTitle": "Import lancé",
       "completedTitle": "Import terminé",
       "failedTitle": "Échec de l'import",
-      "failedGeneric": "Veuillez réessayer plus tard.",
+      "failedGeneric": "Réessaie plus tard.",
       "timeoutTitle": "Délai d'import dépassé",
-      "timeoutMessage": "L'import a pris trop de temps. Veuillez contacter le support.",
+      "timeoutMessage": "L’import a pris trop de temps. Contacte l’assistance.",
       "manifestMissing": "manifest.json est manquant.",
       "manifestNotMultipart": "manifest.json n'est pas un export Skadia multipart.",
       "manifestNoParts": "manifest.json ne contient aucune partie d'import.",
@@ -900,7 +900,7 @@
       "ready": "prêt",
       "open": "ouvert",
       "missingParts": "Parties manquantes : {{parts}}",
-      "oversizedPartsHint": "Les parties de plus de 4 GB ne peuvent pas être importées dans le navigateur. Utilisez l'import CLI.",
+      "oversizedPartsHint": "Le navigateur ne peut pas importer les parties de plus de 4 Go. Utilise l’import en ligne de commande.",
       "processing": "Traitement...",
       "waitingForStatus": "En attente des mises à jour de statut...",
       "progress": {
@@ -925,13 +925,13 @@
       "resultEnrichmentHint": "Les données dérivées (Best Efforts, PMC, segments) sont calculées en arrière-plan - cela peut prendre quelques minutes.",
       "resultOAuthHint": "Les connexions aux services externes (Garmin, Wahoo etc.) doivent être reconnectées après l'import.",
       "newImport": "Nouvel import",
-      "zipRequired": "Veuillez sélectionner un fichier .zip."
+      "zipRequired": "Sélectionne un fichier .zip."
     },
     "delete": {
       "title": "Supprimer le compte",
-      "description": "Votre compte sera définitivement supprimé dans 30 jours.",
-      "warning": "Votre compte sera supprimé dans 30 jours. Vous recevrez un e-mail pour annuler. Cette action peut être annulée pendant ce délai de 30 jours.",
-      "typeConfirmationPrefix": "Saisissez",
+      "description": "Ton compte sera définitivement supprimé dans 30 jours.",
+      "warning": "Ton compte sera supprimé dans 30 jours. Tu recevras un e-mail avec un lien pour annuler la suppression pendant ce délai.",
+      "typeConfirmationPrefix": "Saisis",
       "typeConfirmationSuffix": "pour confirmer",
       "deleting": "Suppression...",
       "confirmDelete": "Supprimer définitivement",
@@ -1053,7 +1053,7 @@
       "email": "E-mail"
     },
     "login": {
-      "subtitle": "Connectez-vous pour continuer",
+      "subtitle": "Connecte-toi pour continuer",
       "verificationRequested": "E-mail de confirmation demandé",
       "requestFailed": "Demande échouée",
       "resendVerification": "Renvoyer la confirmation",
@@ -1067,35 +1067,35 @@
     "loginMessages": {
       "passwordChanged": {
         "title": "Mot de passe modifié",
-        "description": "Veuillez vous connecter avec votre nouveau mot de passe."
+        "description": "Connecte-toi avec ton nouveau mot de passe."
       },
       "deletionScheduled": {
         "title": "Suppression du compte planifiée",
-        "description": "Votre compte sera supprimé dans 30 jours. Vous recevrez un e-mail pour l'annuler."
+        "description": "Ton compte sera supprimé dans 30 jours. Tu recevras un e-mail pour annuler la suppression."
       }
     },
     "register": {
       "title": "Créer un compte",
       "submit": "S'inscrire",
       "submitting": "Inscription...",
-      "hasAccount": "Vous avez déjà un compte ?",
+      "hasAccount": "Tu as déjà un compte ?",
       "successTitle": "Inscription réussie !",
-      "successDescription": "Nous vous avons envoyé un e-mail de confirmation. Cliquez sur le lien dans l'e-mail pour activer votre compte.",
+      "successDescription": "Nous t’avons envoyé un e-mail de confirmation. Clique sur le lien qu’il contient pour activer ton compte.",
       "bootstrapTitle": "Configuration initiale",
-      "bootstrapDescription": "Vous créez le premier compte de cette installation Skadia. Ce compte reçoit automatiquement les droits administrateur.",
+      "bootstrapDescription": "Tu crées le premier compte de cette installation Skadia. Ce compte reçoit automatiquement les droits d’administration.",
       "bootstrapSuccessTitle": "Compte administrateur créé !",
-      "bootstrapSuccessDescription": "Votre premier compte administrateur est actif. Vous pouvez maintenant vous connecter."
+      "bootstrapSuccessDescription": "Ton premier compte administrateur est actif. Tu peux maintenant te connecter."
     },
     "forgot": {
       "title": "Réinitialiser le mot de passe",
       "submit": "Réinitialiser",
-      "submitted": "Si un compte existe pour cette adresse e-mail, nous vous avons envoyé un lien de réinitialisation."
+      "submitted": "Si un compte existe pour cette adresse e-mail, nous t’avons envoyé un lien de réinitialisation."
     },
     "reset": {
       "title": "Définir un nouveau mot de passe",
       "submit": "Réinitialiser le mot de passe",
       "successTitle": "Mot de passe réinitialisé.",
-      "successDescription": "Vous pouvez maintenant vous connecter avec votre nouveau mot de passe.",
+      "successDescription": "Tu peux maintenant te connecter avec ton nouveau mot de passe.",
       "invalidLink": "Lien de réinitialisation invalide ou manquant."
     },
     "verify": {
@@ -1103,80 +1103,80 @@
       "submit": "Confirmer",
       "confirming": "Confirmation...",
       "successTitle": "E-mail vérifié avec succès !",
-      "successDescription": "Vous pouvez maintenant vous connecter.",
+      "successDescription": "Tu peux maintenant te connecter.",
       "invalidLink": "Lien de confirmation invalide ou manquant.",
-      "instructions": "Cliquez sur le bouton pour confirmer votre adresse e-mail."
+      "instructions": "Clique sur le bouton pour confirmer ton adresse e-mail."
     },
     "confirmEmail": {
       "title": "Confirmer l'adresse e-mail",
       "loading": "Confirmation de l'e-mail...",
       "successTitle": "Adresse e-mail modifiée avec succès !",
-      "successDescription": "Votre nouvelle adresse e-mail a été confirmée."
+      "successDescription": "Ta nouvelle adresse e-mail a été confirmée."
     },
     "cancelDeletion": {
       "title": "Annuler la suppression du compte",
       "loading": "Annulation de la suppression...",
       "successTitle": "Suppression du compte annulée !",
-      "successDescription": "Votre compte reste actif. Vous pouvez continuer à vous connecter."
+      "successDescription": "Ton compte reste actif. Tu peux continuer à te connecter."
     },
     "callback": {
       "processing": "Connexion en cours..."
     },
     "emailBanner": {
-      "unverified": "Votre adresse e-mail n'est pas encore confirmée. Veuillez vérifier votre boîte de réception.",
+      "unverified": "Ton adresse e-mail n’est pas encore confirmée. Vérifie ta boîte de réception.",
       "resend": "Renvoyer",
       "sent": "E-mail de confirmation envoyé !"
     },
     "errors": {
       "invalid_credentials": "E-mail ou mot de passe invalide.",
-      "account_delayed": "Trop de tentatives échouées. Veuillez réessayer plus tard.",
-      "email_not_verified": "Veuillez d'abord confirmer votre adresse e-mail.",
+      "account_delayed": "Trop de tentatives échouées. Réessaie plus tard.",
+      "email_not_verified": "Confirme d’abord ton adresse e-mail.",
       "password_too_short": "Le mot de passe doit contenir au moins 10 caractères.",
       "password_too_long": "Le mot de passe est trop long (max. 1000 caractères).",
-      "password_compromised": "Ce mot de passe a été trouvé dans une fuite de données. Veuillez en choisir un autre.",
+      "password_compromised": "Ce mot de passe figure dans une fuite de données. Choisis-en un autre.",
       "password_mismatch": "Les mots de passe ne correspondent pas.",
-      "invalid_email": "Veuillez saisir une adresse e-mail valide.",
+      "invalid_email": "Saisis une adresse e-mail valide.",
       "username_invalid_length": "Le nom d'utilisateur doit contenir entre 3 et 30 caractères.",
       "username_invalid_chars": "Le nom d'utilisateur contient des caractères invalides.",
       "email_and_password_required": "E-mail et mot de passe requis.",
       "registration_fields_required": "L'e-mail, le nom d'utilisateur et le mot de passe sont requis.",
-      "email_exists": "Cet e-mail est déjà enregistré. Connectez-vous avec e-mail et mot de passe.",
-      "provider_error": "Social Login échoué. Veuillez réessayer.",
-      "exchange_failed": "Connexion échouée. Veuillez réessayer.",
-      "invalid_state": "Session invalide. Veuillez réessayer.",
+      "email_exists": "Cette adresse e-mail est déjà enregistrée. Connecte-toi avec ton adresse e-mail et ton mot de passe.",
+      "provider_error": "Échec du Social Login. Réessaie.",
+      "exchange_failed": "Échec de la connexion. Réessaie.",
+      "invalid_state": "Session invalide. Réessaie.",
       "email_required": "Adresse e-mail requise.",
       "token_and_password_required": "Token et nouveau mot de passe requis.",
       "invalid_or_expired_token": "Lien invalide ou expiré.",
       "wrong_password": "Le mot de passe actuel est incorrect.",
-      "no_password_set": "Aucun mot de passe défini. Utilisez Social Login.",
+      "no_password_set": "Aucun mot de passe défini. Utilise le Social Login.",
       "current_and_new_password_required": "Mot de passe actuel et nouveau mot de passe requis.",
       "registration_disabled": "L'inscription est désactivée.",
       "admin_already_created": "Le premier compte a déjà été créé. Connecte-toi.",
       "invalid_session_id": "ID de session invalide.",
-      "session_expired": "Session expirée. Veuillez vous reconnecter.",
+      "session_expired": "Session expirée. Reconnecte-toi.",
       "invalid_user_id": "ID utilisateur invalide.",
-      "cannot_deactivate_self": "Vous ne pouvez pas désactiver votre propre compte.",
+      "cannot_deactivate_self": "Tu ne peux pas désactiver ton propre compte.",
       "admin_create_failed": "L'utilisateur n'a pas pu être créé.",
       "smtp_required_for_invite": "Sans configuration SMTP, un mot de passe temporaire doit être défini.",
       "user_not_found": "Utilisateur introuvable.",
       "cannot_restore_purged": "Grace Period expirée - les données ont déjà été supprimées.",
-      "last_admin": "Vous êtes le dernier administrateur. La suppression du compte est impossible.",
-      "password_change_required": "Veuillez changer votre mot de passe avant de continuer.",
+      "last_admin": "Tu es le dernier administrateur. Impossible de supprimer le compte.",
+      "password_change_required": "Modifie ton mot de passe avant de continuer.",
       "email_change_expired": "Le lien de confirmation a expiré.",
-      "deletion_scheduled": "Votre compte sera supprimé dans 30 jours.",
-      "deletion_cancelled": "La suppression de votre compte a été annulée.",
+      "deletion_scheduled": "Ton compte sera supprimé dans 30 jours.",
+      "deletion_cancelled": "La suppression de ton compte a été annulée.",
       "account_already_deleted": "Ce compte est déjà marqué pour suppression.",
-      "account_inactive": "Votre compte est désactivé.",
-      "account_pending_approval": "Votre compte attend l'approbation d'un administrateur.",
+      "account_inactive": "Ton compte est désactivé.",
+      "account_pending_approval": "Ton compte attend l’approbation d’un administrateur.",
       "export_already_running": "Un export de données est déjà en cours.",
-      "export_daily_limit": "Limite quotidienne d'export atteinte. Veuillez réessayer demain.",
-      "server_busy": "Le serveur est occupé. Veuillez réessayer plus tard.",
-      "already_verified": "Votre adresse e-mail est déjà confirmée.",
+      "export_daily_limit": "Limite quotidienne d’export atteinte. Réessaie demain.",
+      "server_busy": "Le serveur est occupé. Réessaie plus tard.",
+      "already_verified": "Ton adresse e-mail est déjà confirmée.",
       "smtp_not_configured": "L'envoi d'e-mails n'est pas configuré.",
       "username_taken": "Ce nom d'utilisateur est déjà pris.",
       "display_name_too_long": "Le nom affiché ne peut pas dépasser 100 caractères.",
-      "invalid_confirmation": "Confirmation invalide. Vérifiez la saisie et réessayez.",
-      "too_many_requests": "Trop de demandes. Veuillez patienter.",
+      "invalid_confirmation": "Confirmation invalide. Vérifie ta saisie et réessaie.",
+      "too_many_requests": "Trop de demandes. Patiente un instant.",
       "internal_error": "Une erreur interne s'est produite.",
       "invalid_request": "Demande invalide.",
       "invalid_locale": "La langue sélectionnée n'est pas prise en charge.",
@@ -1244,7 +1244,7 @@
       "tileBuild": "Construire les Routing-Tiles",
       "brouterSegmentBuild": "Construire les segments BRouter",
       "brouterSegmentDownload": "Télécharger les segments BRouter",
-      "coverageBuild": "Construire les grilles Coverage",
+      "coverageBuild": "Créer les grilles de données d’environnement",
       "weatherBackfill": "Compléter les données météo",
       "geocodingBackfill": "Ajouter les noms de lieux",
       "heatmapRebuild": "Mettre à jour la heatmap",
@@ -1302,8 +1302,8 @@
       "activities": "{{current}} / {{total}} activités",
       "categories": "{{current}} / {{total}} catégories",
       "tours": "{{current}} / {{total}} tours",
-      "tiles": "{{current}} / {{total}} tiles",
-      "ways": "{{current}} / {{total}} ways"
+      "tiles": "{{current}} / {{total}} tuiles",
+      "ways": "{{current}} / {{total}} chemins"
     },
     "phase": {
       "enrichment": "Phase 1/2 - Enrichissement",
@@ -1317,7 +1317,7 @@
       "analyze": "Analyse",
       "brouterSegments": "Segments BRouter",
       "demDownload": "Téléchargement DEM",
-      "coverage": "Création Coverage",
+      "coverage": "Création des données d’environnement",
       "tiles": "Création des tiles",
       "patch": "Application du patch",
       "overview": "Création de l'aperçu",
@@ -1544,7 +1544,7 @@
         "report": "Rapports",
         "edit": "Modifications",
         "chat": "Chat",
-        "thumb": "Thumbnails",
+        "thumb": "Miniatures",
         "preview": "Aperçus",
         "unknown": "Type de fichier inconnu"
       }
@@ -1626,7 +1626,7 @@
     },
     "notifications": {
       "title": "Notifications",
-      "description": "Choisissez les événements qui doivent apparaître comme notifications.",
+      "description": "Choisis les événements à afficher dans les notifications.",
       "saveFailed": "Le paramètre de notification n'a pas pu être enregistré",
       "removeDeviceFailed": "L'appareil n'a pas pu être supprimé",
       "toggleAria": "Activer {{label}}",
@@ -1654,7 +1654,7 @@
     },
     "weather": {
       "title": "Données météo",
-      "description": "Configurez la récupération et l'affichage des données météo pour les activités.",
+      "description": "Configure la récupération et l’affichage des données météo pour les activités.",
       "loadingSettings": "Chargement des paramètres...",
       "toasts": {
         "errorTitle": "Erreur",
@@ -1752,7 +1752,7 @@
       "description": "Tailles de téléversement et de stockage, plus versionnement des fichiers.",
       "loading": "Chargement des réglages...",
       "loadError": "Impossible de charger les réglages.",
-      "lockedHint": "Défini par variable d’environnement - supprimez {{envVar}} de .env",
+      "lockedHint": "Cette valeur est définie par une variable d’environnement. Supprime {{envVar}} du fichier .env pour la modifier.",
       "saveSuccess": "Limites enregistrées",
       "saveError": "Échec de l’enregistrement",
       "saving": "Enregistrement...",
@@ -1790,15 +1790,15 @@
       },
       "validationUpload": {
         "title": "Taille max. de téléversement invalide",
-        "message": "Saisissez un nombre positif ou laissez vide pour la valeur par défaut."
+        "message": "Saisis un nombre positif ou laisse le champ vide pour utiliser la valeur par défaut."
       },
       "validationStorage": {
         "title": "Stockage utilisateur max. invalide",
-        "message": "Saisissez 0 ou un nombre positif, ou laissez vide pour la valeur par défaut."
+        "message": "Saisis 0 ou un nombre positif, ou laisse le champ vide pour utiliser la valeur par défaut."
       },
       "validationMediaCount": {
         "title": "Limite de médias invalide",
-        "message": "Saisissez 0 ou un entier positif, ou laissez vide pour la valeur par défaut."
+        "message": "Saisis 0 ou un entier positif, ou laisse le champ vide pour utiliser la valeur par défaut."
       }
     },
     "adminSystem": {
@@ -1946,8 +1946,8 @@
           "description": "Services proches de l’API, ML et traitement des queues."
         },
         "routing": {
-          "title": "Routing et géodonnées",
-          "description": "Moteurs de routing, géodonnées locales, modèle d’altitude, Coverage et fichiers de carte."
+          "title": "Routage et géodonnées",
+          "description": "Moteurs de routage, géodonnées locales, modèle d’altitude, données d’environnement et fichiers cartographiques."
         },
         "features": {
           "title": "Matrice des fonctionnalités",
@@ -1957,14 +1957,14 @@
       "components": {
         "db": "Base de données",
         "timescale_compression": "Compression TimescaleDB",
-        "storage": "Storage",
+        "storage": "Stockage",
         "jobs": "Jobs",
         "gdpr_artifacts": "Artefacts GDPR",
         "ml": "Service ML",
         "osm": "Géodonnées OSM",
         "dem": "Données d’altitude",
         "tiles": "Carte hors ligne (PMTiles)",
-        "coverage": "Coverage"
+        "coverage": "Données d’environnement"
       },
       "states": {
         "ok": "OK",
@@ -1984,8 +1984,8 @@
         "brouter": "BRouter",
         "brouter_segment_build": "Générer les segments BRouter",
         "brouter_segment_download": "Télécharger les segments BRouter",
-        "coverage": "Coverage",
-        "coverage_tiles": "Tuiles Coverage",
+        "coverage": "Données d’environnement",
+        "coverage_tiles": "Tuiles de données d’environnement",
         "dem_correction": "Correction d’altitude",
         "deployment_profile": "Profil de déploiement",
         "direct_upload_lifecycle": "Upload direct",
@@ -2018,7 +2018,7 @@
         "storage_backend": "Storage backend",
         "storage_mode": "Mode Storage",
         "surface_enrichment": "Enrichissement des surfaces",
-        "system_layers_coverage": "Couche système Coverage",
+        "system_layers_coverage": "Couche système des données d’environnement",
         "system_layers_vector": "Couche système vectorielle",
         "unknown": "Fonctionnalité inconnue"
       },
@@ -2028,8 +2028,8 @@
         "brouter_unreachable": "BRouter est inaccessible.",
         "consumer_lag": "Le traitement des queues prend du retard.",
         "core_profile": "Désactivé dans le profil core.",
-        "coverage_corrupt_cells": "Les données Coverage contiennent des cellules corrompues.",
-        "coverage_missing": "Les données Coverage manquent.",
+        "coverage_corrupt_cells": "Les données d’environnement contiennent des cellules corrompues.",
+        "coverage_missing": "Les données d’environnement manquent.",
         "db_extension_missing": "Une extension de base de données requise manque.",
         "db_not_configured": "La base de données n’est pas configurée.",
         "db_unreachable": "La base de données est inaccessible.",
@@ -2160,8 +2160,8 @@
       "customProfile": "profil personnalisé",
       "profileDecision": {
         "noSubtype": "Cette sélection d'itinéraire n'a pas de sous-type Cycling spécifique.",
-        "mtbRequiresMountain": "Le profil MTB nécessite 'mountain'. Choisissez une option :",
-        "profileRequiresSubtype": "Ce profil nécessite '{{subType}}'. Choisissez une option :",
+        "mtbRequiresMountain": "Le profil MTB nécessite « mountain ». Choisis une option :",
+        "profileRequiresSubtype": "Ce profil nécessite « {{subType}} ». Choisis une option :",
         "useSubtype": "(a) Définir le sous-type Cycling de cette suggestion sur '{{subType}}'",
         "useTrekking": "(b) Utiliser le profil Trekking (adapté à broad cycling)",
         "overrideMtb": "(c) Utiliser quand même le profil MTB (forçage manuel avec avertissement)",
@@ -2172,7 +2172,7 @@
       "preferUnknown": "Privilégier Terra Incognita",
       "preferUnknownDescription": "Les routes et zones inconnues reçoivent une pondération plus forte",
       "landscape": "Paysage",
-      "noCoverageEffect": "(aucune donnée de coverage - les préférences de paysage n'ont aucun effet)",
+      "noCoverageEffect": "(en l’absence de données d’environnement, les préférences de paysage n’ont aucun effet)",
       "landscapePrefs": {
         "forest": "Privilégier la forêt",
         "water": "Eau / cours d'eau",
@@ -2249,7 +2249,7 @@
       "savedAsNew": "Enregistré comme nouvel itinéraire",
       "saveFailed": "Échec de l'enregistrement",
       "errors": {
-        "missingGeometry": "L'itinéraire n'a pas de géométrie. Placez d'abord des points de passage et calculez un itinéraire."
+        "missingGeometry": "L’itinéraire n’a pas de géométrie. Place d’abord des points de passage et calcule un itinéraire."
       }
     },
     "routeCard": {
@@ -2380,7 +2380,7 @@
       "offroadThreshold": "Seuil offroad",
       "offroadThresholdDescription": "Distance maximale jusqu'au prochain chemin lors du Snap",
       "profile": "Profil",
-      "setWaypointsHint": "Cliquez sur la carte pour placer des points de passage",
+      "setWaypointsHint": "Clique sur la carte pour placer des points de passage",
       "noRouteFound": "Aucun itinéraire trouvé",
       "noRouteDescription": "Il n'existe aucun chemin dans le réseau entre les points de passage.",
       "createOffroadSegment": "Créer un segment offroad",
@@ -2389,12 +2389,12 @@
       "ascent": "Montée",
       "descent": "Descente",
       "showHeatmap": "Afficher Heatmap",
-      "lazyFillSaveHint": "Le profil d'altitude a été ajouté automatiquement - veuillez enregistrer",
+      "lazyFillSaveHint": "Le profil d’altitude a été ajouté automatiquement. Enregistre l’itinéraire.",
       "saving": "Enregistrement...",
       "update": "Mettre à jour",
       "save": "Enregistrer",
       "clearRoute": "Effacer l'itinéraire",
-      "emptyHint": "Cliquez sur la carte pour définir le départ et l'arrivée. Ou utilisez \"Suggérer un itinéraire\" pour un itinéraire généré par IA.",
+      "emptyHint": "Clique sur la carte pour définir le départ et l’arrivée ou utilise « Suggérer un itinéraire » pour obtenir un itinéraire généré par IA.",
       "failure": {
         "unavailableTitle": "Service d'itinéraire injoignable",
         "unavailableDescription": "Réessaie plus tard.",
@@ -2413,21 +2413,21 @@
     },
     "hook": {
       "profileDefaultsLoadFailed": "Les valeurs par défaut du profil n'ont pas pu être chargées",
-      "reloadPage": "Veuillez recharger la page.",
+      "reloadPage": "Recharge la page.",
       "notAvailable": "non disponible",
       "badRouterUnavailable": "BadRouter indisponible",
       "recalculateUnavailable": "Cet itinéraire ne peut pas être recalculé avec ce profil ({{reason}}).",
       "profileLoadFailedMessage": "Le profil \"{{profile}}\" n'a pas pu être chargé.",
       "elevationMigrationFailed": "Migration du profil d'altitude échouée",
-      "elevationMigrationIncomplete": "Le profil d'altitude reste incomplet - veuillez recharger la page.",
+      "elevationMigrationIncomplete": "Le profil d’altitude reste incomplet. Recharge la page.",
       "invalidSuggestionGeometry": "La géométrie de la suggestion est manquante ou invalide",
       "savedBadRouterVisibleOnly": "Les géométries BadRouter enregistrées restent visibles mais ne peuvent pas être recalculées ({{reason}}).",
       "routeNotReadyToSave": "L'itinéraire n'est pas encore prêt à être enregistré",
       "profileDefaultsNotLoaded": "Les valeurs par défaut du profil ne sont pas encore chargées.",
       "routeCannotBeSaved": "L'itinéraire ne peut pas être enregistré",
-      "routeMissingGeometry": "L'itinéraire n'a pas de géométrie. Créez d'abord des points de passage et un segment.",
+      "routeMissingGeometry": "L’itinéraire n’a pas de géométrie. Crée d’abord des points de passage et un segment.",
       "routeChangedElsewhere": "L'itinéraire a été modifié ailleurs",
-      "routeChangedElsewhereMessage": "Cet itinéraire a été modifié ailleurs. Rechargez pour voir les modifications actuelles - les modifications locales seront perdues.",
+      "routeChangedElsewhereMessage": "Cet itinéraire a été modifié ailleurs. Recharge la page pour voir les changements. Les modifications locales seront perdues.",
       "reload": "Recharger"
     },
     "profileChart": {
@@ -3107,7 +3107,7 @@
       "radiusMeters": "Rayon en mètres",
       "latitude": "Lat. :",
       "longitude": "Lon. :",
-      "setCenterHint": "Cliquez sur la carte ou faites glisser le repère pour définir le centre.",
+      "setCenterHint": "Clique sur la carte ou fais glisser le repère pour définir le centre.",
       "dwell": "Séjour dans la zone",
       "duration": "Durée minimale (s)"
     },
@@ -3148,7 +3148,7 @@
       "noInclude": "Non (inclure)",
       "yesHideMap": "Oui (masquer la carte)",
       "noShowMap": "Non (afficher la carte)",
-      "hideMapWarning": "Attention : cette action masque la carte de façon permanente. Vérifiez que les conditions sont correctes.",
+      "hideMapWarning": "Attention, cette action masque la carte de façon permanente. Vérifie que les conditions sont correctes.",
       "runTaskSchedule": "Tâche planifiée",
       "chooseSchedule": "Choisir une tâche planifiée...",
       "scheduleMissingOption": "Plus disponible",
@@ -3509,7 +3509,7 @@
   },
   "tagsPage": {
     "loading": "Chargement des tags...",
-    "backToWorkshop": "Workshop",
+    "backToWorkshop": "Atelier",
     "title": "Tags",
     "createRule": "Créer une règle d’automatisation",
     "createTag": "Créer un tag",
@@ -3548,7 +3548,7 @@
       "create": "Créer",
       "error": "Erreur : {{message}}",
       "location": "Lieu",
-      "pinHint": "Définissez un point pour ce tag de lieu.",
+      "pinHint": "Définis un point pour ce tag de lieu.",
       "latitude": "Latitude",
       "latitudePlaceholder": "p. ex. 47.3769",
       "longitude": "Longitude",
@@ -3657,7 +3657,7 @@
     "title": "Lieu",
     "searchPlacePlaceholder": "Rechercher un lieu...",
     "clearSearch": "Effacer la recherche",
-    "mapHint": "Recherchez un lieu ou cliquez sur la carte pour définir un emplacement.",
+    "mapHint": "Recherche un lieu ou clique sur la carte pour définir un emplacement.",
     "selectedCoords": "Sélection : {{lat}}, {{lng}}",
     "saveLocation": "Enregistrer le lieu",
     "noLocationSet": "Aucun lieu défini.",
@@ -3706,7 +3706,7 @@
     "errors": {
       "addFailed": "L'équipement n'a pas pu être ajouté.",
       "endpointUnavailable": "L'endpoint API n'est pas encore disponible dans le backend en cours d'exécution.",
-      "retry": "Veuillez réessayer."
+      "retry": "Réessaie."
     }
   },
   "activityQuickEdit": {
@@ -3848,7 +3848,7 @@
   },
   "importsPage": {
     "title": "Import de données",
-    "description": "Importez activités, équipement et profils depuis un export local.",
+    "description": "Importe des activités, des équipements et des profils depuis un export local.",
     "loading": "Chargement…",
     "tabs": {
       "queue": "File d'attente"
@@ -4030,7 +4030,7 @@
       "jobStarted": "Job démarré ({{id}})"
     },
     "uploadExport": "Téléverser l'export",
-    "uploadExportHint": "Téléversez directement le ZIP d'export de votre compte.",
+    "uploadExportHint": "Téléverse directement le fichier ZIP d’export de ton compte.",
     "analyze": "Analyser",
     "analyzing": "Analyse…",
     "orUploadZip": "ou téléverser un ZIP",
@@ -4065,15 +4065,15 @@
         "import": "Import",
         "unknown": "Phase inconnue"
       },
-      "loginDescription": "Connectez-vous avec vos identifiants Komoot. Le mot de passe est chiffré en AES-256 et utilisé uniquement pour l'import.",
+      "loginDescription": "Connecte-toi avec tes identifiants Komoot. Le mot de passe est chiffré en AES-256 et utilisé uniquement pour l’import.",
       "email": "E-mail",
-      "emailPlaceholder": "vous@example.com",
+      "emailPlaceholder": "toi@example.com",
       "password": "Mot de passe",
       "saveCredentials": "Enregistrer les identifiants durablement",
       "saveCredentialsOn": "Le mot de passe est enregistré chiffré (pour les futures syncs).",
       "saveCredentialsOff": "Le mot de passe est utilisé uniquement pour cet import puis supprimé de façon sécurisée.",
       "invalidCredentials": "Identifiants invalides",
-      "missingStoredCredentials": "Aucun identifiant enregistré — veuillez vous reconnecter.",
+      "missingStoredCredentials": "Aucun identifiant enregistré. Reconnecte-toi.",
       "connecting": "Connexion…",
       "loginAndScan": "Se connecter et scanner",
       "scanning": "Scan…",
@@ -4097,17 +4097,17 @@
       "loginAgain": "← Se reconnecter",
       "progress": " · {{current}}/{{total}} {{unit}} ({{progress}} %)",
       "importCompleted": "Import Komoot terminé.",
-      "credentialsDeleted": "Vos identifiants Komoot ont été supprimés de façon sécurisée après l'import."
+      "credentialsDeleted": "Tes identifiants Komoot ont été supprimés de façon sécurisée après l’import."
     },
     "sources": {
       "garmin": {
         "dirLabel": "Répertoire d'export Garmin",
-        "dirHint": "Indiquez le chemin absolu vers l'export Garmin décompressé, ou téléversez directement le ZIP d'export.",
+        "dirHint": "Indique le chemin absolu vers l’export Garmin décompressé ou téléverse directement le fichier ZIP d’export.",
         "dirPlaceholder": "/chemin/vers/export/garmin"
       },
       "strava": {
         "dirLabel": "Répertoire d'export Strava",
-        "dirHint": "Indiquez le chemin absolu vers l'export Strava décompressé, ou téléversez directement le ZIP d'export.",
+        "dirHint": "Indique le chemin absolu vers l’export Strava décompressé ou téléverse directement le fichier ZIP d’export.",
         "dirPlaceholder": "/chemin/vers/export/strava"
       }
     }
@@ -4148,11 +4148,11 @@
     "activityCount_other": "{{count}} activités",
     "recomputeTitle": "Recalculer — {{label}}",
     "selectDetailsTitle": "Retraiter — sélectionner les détails",
-    "selectDetailsDescription": "Choisissez les parties de cette activité à retraiter.",
+    "selectDetailsDescription": "Choisis les parties de cette activité à reprocesser.",
     "preservation": "Le titre manuel, la description et la visibilité sont conservés.",
     "tagsReprocessed": " Les Tags sont réévalués par les règles et la logique système.",
     "tagsPreserved": " Les Tags restent inchangés sauf si \"Tags\" est sélectionné.",
-    "recomputeError": "Échec du recalcul. Veuillez réessayer.",
+    "recomputeError": "Échec du recalcul. Réessaie.",
     "started": "Démarré ✓",
     "running": "En cours…",
     "recompute": "Recalculer",
@@ -4213,7 +4213,7 @@
     "loading": "Chargement de l'activité...",
     "notFound": "Activité introuvable",
     "backToList": "Retour à la liste",
-    "dropPhotos": "Déposez les photos ici",
+    "dropPhotos": "Dépose les photos ici",
     "allActivities": "Toutes les activités",
     "multisportActivity": "Activité multisport",
     "multisportDisciplines": "Disciplines multisport",
@@ -4467,7 +4467,7 @@
       }
     },
     "workout": {
-      "title": "Workout",
+      "title": "Entraînement",
       "repeatFromHere": "Répéter à partir d'ici",
       "intensity": {
         "interval": "Intervalle",
@@ -4628,7 +4628,7 @@
       "strava": "Strava",
       "komoot": "Komoot",
       "manual": "Import manuel",
-      "mobile": "Mobile app",
+      "mobile": "Application mobile",
       "unknown": "Source inconnue"
     },
     "refusals": {
@@ -4873,7 +4873,7 @@
     "loading": "Chargement...",
     "archive": "Archiver",
     "archiving": "Archivage...",
-    "tryAgain": "Veuillez réessayer.",
+    "tryAgain": "Réessaie.",
     "memberRefPlaceholder": "Référence",
     "chooseMember": "Choisir",
     "add": "Ajouter",
@@ -4911,7 +4911,7 @@
       "private_area": "Zone privée",
       "public_pool": "Pool public",
       "venue_area": "Site",
-      "privacy_zone_mirror": "Référence de Privacy zone",
+      "privacy_zone_mirror": "Référence à une zone privée",
       "admin_area": "Zone admin",
       "protected_area": "Zone protégée",
       "unknown": "Type de zone inconnu"
@@ -4969,7 +4969,7 @@
       "recipient": "Destinataire",
       "create": "Créer",
       "linkTokenCreated": "Le jeton de lien a été créé",
-      "userIdPlaceholder": "User-ID"
+      "userIdPlaceholder": "ID utilisateur"
     }
   },
   "targetOverlays": {
@@ -5207,7 +5207,7 @@
     "createFailed": "La collection n'a pas pu être créée",
     "entryCount": "{{count}} entrées",
     "open": "Ouvrir",
-    "tryAgain": "Veuillez réessayer.",
+    "tryAgain": "Réessaie.",
     "kinds": {
       "private_map": "Carte privée",
       "public_pool": "Pool public",
@@ -5215,7 +5215,7 @@
       "route_set": "Set de routes",
       "course_set": "Set de courses",
       "rule_set": "Set de règles",
-      "privacy_set": "Privacy set",
+      "privacy_set": "Ensemble de zones privées",
       "custom": "Collection personnalisée",
       "unknown": "Type de collection inconnu"
     }
@@ -5253,15 +5253,15 @@
     "ownCollection": "Collection propre",
     "noDelegatedPermissions": "Aucune permission déléguée dans la réponse détaillée",
     "permissionNote": "La gestion de gouvernance n'est pas encore entièrement disponible ici ; seules les permissions effectives de la réponse détaillée sont affichées.",
-    "tryAgain": "Veuillez réessayer.",
+    "tryAgain": "Réessaie.",
     "memberKinds": {
       "course": "Segment/course",
       "route_publication": "Course publiée",
       "place": "Lieu",
       "region": "Zone",
       "collection": "Collection",
-      "privacy_zone": "Privacy zone",
-      "tag_zone": "Tag zone",
+      "privacy_zone": "Zone privée",
+      "tag_zone": "Zone de tag",
       "external_ref": "Référence externe",
       "unknown": "Type d'entrée inconnu"
     }
@@ -5360,13 +5360,13 @@
       "workshopHintPrefix": "Paramètre introuvable ? Les paramètres de gestion des médias sont dans",
       "workshopLink": "Atelier",
       "appearanceTitle": "Apparence",
-      "appearanceDescription": "Choisissez une couleur d'accent pour l'interface.",
+      "appearanceDescription": "Choisis une couleur d’accent pour l’interface.",
       "resetAccent": "Réinitialiser",
       "automationTitle": "Automatisation",
       "automationDescription": "Règles pour les affectations et tags automatiques.",
       "automationRules": "Règles d'automatisation",
       "privacyTitle": "Confidentialité",
-      "privacyDescription": "Définissez des zones où les données GPS sont automatiquement masquées dans les vues publiques.",
+      "privacyDescription": "Définis des zones où les données GPS sont automatiquement masquées dans les vues publiques.",
       "managePrivateZones": "Gérer les zones privées"
     },
     "map": {
@@ -5540,7 +5540,7 @@
         },
         "surfaces": {
           "label": "Types de surface",
-          "description": "Détecte types de chemins, surfaces, parts forêt/zone protégée et difficultés de chemin (SAC/MTB/Klettersteig)."
+          "description": "Identifie les types de chemins, les revêtements et les niveaux de difficulté (SAC, MTB, via ferrata). Calcule la part du parcours en forêt et en zone protégée."
         },
         "ascents": {
           "label": "Montées",
@@ -5759,8 +5759,8 @@
       "exportFailedMessage": "L'export n'a pas pu être créé."
     },
     "modals": {
-      "privacyTitle": "Confirmer la Privacy Zone ?",
-      "privacyMessage": "L'activité source traverse une Privacy Zone active. Publie ce segment uniquement si la géométrie actuelle du segment ou du parcours peut tout de même être visible publiquement.",
+      "privacyTitle": "Confirmer la zone privée ?",
+      "privacyMessage": "L’activité source traverse une zone privée active. Publie ce segment uniquement si le tracé actuel du segment ou du parcours peut être rendu public malgré cette zone.",
       "publishAnyway": "Publier quand même",
       "publishTitle": "Publier le segment ?",
       "publishAdminMessage": "Action admin : tu publies un segment appartenant à un autre utilisateur. Tous les utilisateurs pourront ensuite le voir et toutes les activités seront matchées rétroactivement. Le créateur ne sera pas notifié.",
@@ -5780,7 +5780,7 @@
         "liftUp": "Montée",
         "liftDown": "Descente",
         "standard": "Standard",
-        "reverse": "Reverse"
+        "reverse": "Sens inverse"
       }
     },
     "minimap": {
@@ -6158,7 +6158,7 @@
         },
         "osm": {
           "label": "Correspondance OSM",
-          "description": "Correspondance géométrique avec un lift OSM."
+          "description": "Le tracé correspond à celui d’une remontée mécanique dans OSM."
         },
         "high": {
           "label": "Heuristique (vitesse + pente)",
@@ -6166,7 +6166,7 @@
         },
         "bidir": {
           "label": "Heuristique (bidirectionnelle)",
-          "description": "Le mouvement vertical du Cable est plausible dans les deux directions, à vérifier."
+          "description": "Le profil de la remontée présente des montées et des descentes plausibles. Vérifie le tracé."
         },
         "medium": {
           "label": "Heuristique (vitesse verticale)",
@@ -6176,7 +6176,7 @@
       "toasts": {
         "jobNotStarted": "Le recalcul n’est pas apparu comme job actif",
         "alreadyRejected": "La remontée est déjà rejetée",
-        "jobAlreadyRunning": "Le job est déjà en cours - veuillez patienter",
+        "jobAlreadyRunning": "Le job est déjà en cours. Patiente un instant.",
         "recalculateFailed": "Nouvelle détection échouée",
         "confirmed_one": "{{count}} remontée confirmée",
         "confirmed_other": "{{count}} remontées confirmées",
@@ -6242,28 +6242,28 @@
       "compactTitle": "Suggestions de remontées"
     },
     "help": {
-      "title": "Comment Skadia détecte les lifts",
-      "intro": "Skadia détecte les trajets en lift à partir des données OSM et du stream d’activité. Les deux méthodes peuvent proposer des candidats à vérifier.",
+      "title": "Comment Skadia détecte les remontées mécaniques",
+      "intro": "Skadia détecte les trajets en remontée mécanique à partir des données OSM et des mesures enregistrées pendant l’activité. Les deux méthodes peuvent suggérer des trajets à vérifier.",
       "osm": {
         "title": "Méthode A : correspondance OSM",
-        "body": "Lorsque le track passe près de lifts OSM connus, Skadia propose un candidat lift avec contexte OSM.",
+        "body": "Lorsque la trace passe près d’une remontée mécanique répertoriée dans OSM, Skadia suggère un trajet et affiche les informations d’OSM.",
         "rejectableLead": "Rejet possible :",
         "rejectableBody": "Une correspondance OSM rejetée reste masquée pour cette activité.",
         "editLead": "Corriger OSM :",
-        "editBody": "Si le lift est absent ou incorrect dans OSM, vous pouvez le modifier dans OSM :",
+        "editBody": "Si la remontée manque dans OSM ou contient une erreur, tu peux la corriger dans OSM :",
         "editLink": "Guide de modification",
         "editSuffix": "."
       },
       "heuristic": {
-        "title": "Méthode B : heuristique du stream",
-        "body": "L’heuristique cherche des motifs typiques de lift : mouvement régulier, direction verticale cohérente et profils speed/pente inhabituels."
+        "title": "Méthode B : analyse des mesures enregistrées",
+        "body": "L’heuristique recherche les signes caractéristiques d’un trajet en remontée mécanique : mouvement régulier, évolution cohérente de l’altitude et profils de vitesse et de pente inhabituels."
       },
       "classes": {
         "title": "Classes de signal",
-        "intro": "La couleur indique dans quelle mesure les données de stream soutiennent la proposition.",
+        "intro": "La couleur indique dans quelle mesure les données enregistrées appuient la suggestion.",
         "high": {
           "title": "Heuristique (vitesse + pente)",
-          "body": "Motif de lift net avec mouvement cohérent et changement d’altitude plausible."
+          "body": "Signes nets d’un trajet en remontée mécanique, avec un mouvement régulier et une variation d’altitude plausible."
         },
         "medium": {
           "title": "Heuristique (vitesse verticale)",
@@ -6271,15 +6271,15 @@
         },
         "bidir": {
           "title": "Heuristique (bidirectionnelle)",
-          "body1": "La section ressemble à un lift dans les deux directions et peut donc demander une vérification particulière.",
+          "body1": "Le profil d’altitude de ce tronçon évoque une remontée mécanique avec des portions ascendantes et descendantes.",
           "importantLead": "Important :",
-          "body2": "Bidirectionnel décrit le tracé du Cable ou de la ligne de lift, pas la direction du trajet.",
+          "body2": "Le terme « bidirectionnel » décrit le tracé de la remontée mécanique. Il ne concerne pas le sens du trajet.",
           "typicalCases": "Cas typiques :",
-          "caseValley": "Traversée de vallée avec peu d’effort propre.",
-          "caseRidge": "Lift de crête ou de liaison avec direction variable.",
-          "diagramLabel": "Diagramme de lift bidirectionnel",
-          "diagram": "Station haute A  <==== Cable/lift ? ====>  Station haute B",
-          "body3": "Vérifiez la carte, le profil d’altitude et la période avant de confirmer la proposition."
+          "caseValley": "Traversée d’une vallée avec peu d’effort physique.",
+          "caseRidge": "Remontée de crête ou de liaison avec des changements de pente.",
+          "diagramLabel": "Schéma d’une remontée bidirectionnelle",
+          "diagram": "Station haute A  <==== téléphérique ? ====>  Station haute B",
+          "body3": "Vérifie la carte, le profil d’altitude et la période avant de confirmer la suggestion."
         }
       },
       "pipeline": {
@@ -6287,28 +6287,28 @@
         "introPrefix": "La détection combine",
         "osmSnap": "OSM-Snap",
         "and": "et",
-        "heuristic": "heuristique",
+        "heuristic": "l’heuristique",
         "bothOn": {
           "title": "Les deux actifs",
-          "body": "Les correspondances OSM et l’heuristique du stream se complètent."
+          "body": "Les correspondances OSM et l’analyse des mesures enregistrées se complètent."
         },
         "osmOnly": {
           "title": "OSM-Snap uniquement",
-          "body": "Les propositions proviennent uniquement de la proximité avec des lifts OSM."
+          "body": "Les suggestions se fondent uniquement sur la proximité de remontées mécaniques répertoriées dans OSM."
         },
         "heuristicOnly": {
           "title": "Heuristique uniquement",
-          "body": "Les propositions proviennent uniquement du stream d’activité."
+          "body": "Les suggestions se fondent uniquement sur les données enregistrées pendant l’activité."
         },
         "bothOff": {
           "title": "Les deux désactivés",
-          "body": "Aucune nouvelle proposition de lift n’est créée."
+          "body": "Aucune nouvelle remontée mécanique ne sera suggérée."
         },
         "applyNote": "Les modifications s’appliquent à la prochaine détection ou au prochain recalcul."
       },
       "pauseGaps": {
         "title": "Interruptions de pause",
-        "bodyPrefix": "Lorsque l’enregistrement a été mis en pause, des données de stream manquent. La carte peut relier les sections, mais la détection n’analyse les données que",
+        "bodyPrefix": "Une pause dans l’enregistrement laisse un intervalle sans mesures. La carte peut relier les tronçons, mais la détection n’analyse les données que",
         "where": "là où de vrais points existent",
         "bodySuffix": "."
       }
@@ -6540,7 +6540,7 @@
       "addPhotoShort": "+ Photo",
       "deleteMessage": "La photo sera supprimée définitivement.",
       "deleteTitle": "Supprimer la photo ?",
-      "empty": "Aucune image. Déposez des photos ici ou utilisez le bouton.",
+      "empty": "Aucune image. Dépose des photos ici ou utilise le bouton.",
       "title": "Images",
       "uploadFailed": "Échec du téléversement : {{message}}",
       "uploading": "Téléversement..."
@@ -6723,67 +6723,67 @@
   "components": {
     "chatProfile": {
       "title": "Assistant IA",
-      "description": "Configure behavior, tool use, and response size.",
-      "loading": "Loading agent settings...",
-      "loadError": "Agent settings could not be loaded.",
-      "defaultsError": "Profile defaults could not be loaded.",
+      "description": "Configure le comportement de l’agent, l’utilisation des outils et la longueur des réponses.",
+      "loading": "Chargement des paramètres de l’agent…",
+      "loadError": "Impossible de charger les paramètres de l’agent.",
+      "defaultsError": "Impossible de charger les valeurs par défaut du profil.",
       "toasts": {
-        "saved": "AI agent settings saved",
-        "saveFailed": "Save failed"
+        "saved": "Paramètres de l’assistant IA enregistrés",
+        "saveFailed": "Échec de l’enregistrement"
       },
       "validation": {
-        "contextTokens": "Max. context tokens must be between {{min}} and {{max}}.",
-        "maxHops": "Les étapes de travail max. doivent être comprises entre {{min}} et {{max}}."
+        "contextTokens": "Le nombre maximal de tokens de contexte doit être compris entre {{min}} et {{max}}.",
+        "maxHops": "Le nombre maximal d’étapes de travail doit être compris entre {{min}} et {{max}}."
       },
       "sections": {
-        "basic": "Basic settings",
-        "tools": "Tools & routing",
-        "schema": "Schema & SQL",
-        "prompt": "Prompt & context",
-        "response": "Response size"
+        "basic": "Paramètres de base",
+        "tools": "Outils et routage",
+        "schema": "Schéma et SQL",
+        "prompt": "Prompt et contexte",
+        "response": "Longueur des réponses"
       },
       "enabled": {
-        "label": "Enabled",
-        "description": "Allow new chat responses"
+        "label": "Activé",
+        "description": "Autoriser de nouvelles réponses dans le chat"
       },
       "profile": {
-        "label": "Agent profile",
-        "resetTitle": "Reset to preset defaults",
-        "hint": "Presets control agent behavior, not model quality. Switch to \"Custom\" for individual tuning.",
+        "label": "Profil de l’agent",
+        "resetTitle": "Rétablir les valeurs par défaut du profil",
+        "hint": "Les profils déterminent le comportement de l’agent sans modifier la qualité du modèle. Choisis « Personnalisé » pour ajuster les paramètres.",
         "options": {
           "auto": "Automatique",
           "autoResolved": "Automatique ({{preset}})",
           "tiny": "Compact",
           "small": "Standard",
-          "medium": "Robust",
+          "medium": "Robuste",
           "large": "Maximum / API",
-          "custom": "Custom"
+          "custom": "Personnalisé"
         }
       },
       "sqlAgent": {
-        "label": "SQL agent",
-        "description": "Allow direct DB queries"
+        "label": "Agent SQL",
+        "description": "Autoriser les requêtes directes sur la base de données"
       },
-      "maxToolsPerTurn": "Tool calls per response",
-      "toolResultLimit": "Tool result limit",
-      "fewShotCount": "Few-shot examples",
-      "maxContextTokens": "Max. context tokens",
-      "historyMessages": "Chat history (messages)",
-      "maxResponseTokens": "Max. response tokens",
+      "maxToolsPerTurn": "Appels d’outils par réponse",
+      "toolResultLimit": "Taille maximale du résultat d’un outil (× 200 caractères)",
+      "fewShotCount": "Exemples few-shot",
+      "maxContextTokens": "Nombre maximal de tokens de contexte",
+      "historyMessages": "Historique du chat (messages)",
+      "maxResponseTokens": "Nombre maximal de tokens par réponse",
       "systemPromptMode": {
-        "label": "System prompt mode",
+        "label": "Mode du prompt système",
         "options": {
-          "compact": "Compact (few tokens)",
+          "compact": "Compact (peu de tokens)",
           "standard": "Standard",
-          "rich": "Detailed (more context)"
+          "rich": "Détaillé (plus de contexte)"
         }
       },
-      "responseHint": "Choose a higher value when the agent should produce longer rules, structured suggestions, or detailed tool summaries.",
-      "customHint": "All parameters are freely configurable. Changes apply to new chat sessions.",
+      "responseHint": "Augmente cette valeur si tu veux que l’agent produise des règles plus longues, des suggestions structurées ou des résumés détaillés des résultats des outils.",
+      "customHint": "Tu peux modifier tous les paramètres. Les changements s’appliquent aux nouvelles sessions de chat.",
       "maxTools": "Max. d'outils par requête",
       "maxContextTokensPlaceholder": "Fenêtre de contexte du modèle ({{tokens}})",
       "maxContextTokensPlaceholderDefault": "Fenêtre de contexte du modèle",
-      "maxContextTokensHint": "Laisser vide pour utiliser automatiquement la fenêtre de contexte configurée du modèle. En mode « Personnalisé », vous pouvez définir une limite inférieure.",
+      "maxContextTokensHint": "Laisse ce champ vide pour utiliser la fenêtre de contexte configurée pour le modèle. En mode « Personnalisé », tu peux fixer une limite plus basse.",
       "capability": {
         "label": "Classe du modèle",
         "hint": "Capacité que l'agent attribue au modèle. Automatique suit le nom du modèle.",
@@ -6840,12 +6840,12 @@
       },
       "writeTools": {
         "label": "L’agent IA peut suggérer des modifications",
-        "description": "Les outils activés affichent un aperçu avant chaque modification et nécessitent votre confirmation explicite."
+        "description": "Les outils activés affichent un aperçu avant chaque modification et nécessitent ta confirmation explicite."
       },
       "selectAll": "Tout sélectionner",
       "deselectAll": "Tout désélectionner",
       "groups": {
-        "gear": "Gear",
+        "gear": "Équipement",
         "activities": "Activités",
         "health": "Santé",
         "tags": "Tags",
@@ -6853,16 +6853,16 @@
         "routes": "Routes"
       },
       "tools": {
-        "create_gear": "Créer un Gear",
-        "update_gear_metadata": "Modifier les métadonnées Gear",
-        "retire_gear": "Mettre un Gear à la retraite",
-        "set_activity_gear": "Assigner un Gear à une activité",
-        "batch_set_activity_gear": "Assigner un Gear à plusieurs activités",
-        "add_gear_component": "Créer un composant Gear",
+        "create_gear": "Créer un équipement",
+        "update_gear_metadata": "Modifier les métadonnées d’un équipement",
+        "retire_gear": "Retirer un équipement du service",
+        "set_activity_gear": "Associer un équipement à une activité",
+        "batch_set_activity_gear": "Associer un équipement à plusieurs activités",
+        "add_gear_component": "Ajouter un composant à un équipement",
         "update_gear_component_status": "Modifier le statut du composant",
         "record_gear_service_event": "Enregistrer un événement de service",
         "create_chain_rotation": "Créer une rotation de chaînes",
-        "update_gear_default_predicates": "Modifier les règles Gear par défaut",
+        "update_gear_default_predicates": "Modifier les règles d’attribution par défaut de l’équipement",
         "update_activity_metadata": "Modifier les métadonnées d’activité",
         "rename_activity": "Renommer une activité",
         "tag_activity": "Ajouter un tag à une activité",
@@ -6968,13 +6968,13 @@
     },
     "userCustomLayers": {
       "title": "Couches cartographiques personnalisées",
-      "description": "Ajoutez des serveurs de tuiles personnalisés comme couches supplémentaires.",
+      "description": "Ajoute des serveurs de tuiles personnalisés comme couches supplémentaires.",
       "limitDisplay": "{{used}} / {{max}} utilisés",
       "addButton": "Ajouter une couche",
       "editButton": "Modifier",
       "moveUp": "Monter",
       "moveDown": "Descendre",
-      "limitReachedHint": "Limite atteinte - supprimez des couches existantes pour libérer de la place.",
+      "limitReachedHint": "Limite atteinte. Supprime des couches existantes pour libérer de la place.",
       "toggleActive": "{{name}} - actif",
       "loading": "Chargement des couches...",
       "modal": {
@@ -7001,7 +7001,7 @@
       },
       "sourceKinds": {
         "raster": "Tuiles raster (URL XYZ)",
-        "vector": "Vector Style (MapLibre Style URL)"
+        "vector": "Style vectoriel (URL du style MapLibre)"
       },
       "placeholders": {
         "urlTemplate": "https://example.com/{z}/{x}/{y}.png",
@@ -7012,8 +7012,8 @@
       },
       "privacy": {
         "title": "Remarques sur la confidentialité",
-        "line1": "Les tuiles sont chargées directement par votre navigateur depuis le serveur de tuiles configuré. Ce serveur peut voir votre adresse IP et les coordonnées des zones de carte consultées.",
-        "line2": "N’ajoutez que des serveurs auxquels vous faites confiance."
+        "line1": "Ton navigateur charge les tuiles directement depuis le serveur de tuiles configuré. Ce serveur peut voir ton adresse IP et les coordonnées des zones consultées.",
+        "line2": "N’ajoute que des serveurs auxquels tu fais confiance."
       },
       "deleteConfirm": {
         "title": "Supprimer la couche ?",
@@ -7099,10 +7099,10 @@
     },
     "userLLMModel": {
       "title": "Modèle de chat personnel",
-      "description": "Choisissez un modèle alternatif approuvé par l'administrateur pour votre assistant de chat.",
+      "description": "Choisis pour ton assistant de chat un autre modèle approuvé par l’administrateur.",
       "modelLabel": "Modèle de chat",
       "systemDefault": "Par défaut du système ({{model}})",
-      "staleWarning": "Votre modèle précédemment sélectionné « {{model}} » n'est plus approuvé. Le modèle par défaut du système ({{defaultModel}}) est actuellement utilisé automatiquement.",
+      "staleWarning": "Le modèle « {{model}} » que tu avais choisi n’est plus approuvé. Le système utilise automatiquement le modèle par défaut ({{defaultModel}}).",
       "resetToDefault": "Réinitialiser sur le modèle par défaut",
       "toasts": {
         "saved": "Modèle de chat enregistré",
@@ -7232,7 +7232,7 @@
       "warningUser": "L’utilisateur {{username}} sera supprimé.",
       "warningSessions": "Toutes les sessions seront révoquées.",
       "warningData": "Les données utilisateur restent uniquement anonymisées.",
-      "confirmPrompt": "Saisissez {{username}} pour confirmer.",
+      "confirmPrompt": "Saisis {{username}} pour confirmer.",
       "confirm": "Supprimer définitivement",
       "toasts": {
         "deleted": "Utilisateur {{username}} supprimé"
@@ -7359,7 +7359,7 @@
     "description": "Configure des backends LLM directs compatibles OpenAI et l'API native Anthropic Messages par rôle.",
     "sharedToggle": {
       "title": "Un backend pour tous les rôles",
-      "description": "Mode par défaut : chat, documents, Markdown et vision utilisent la même connexion. Activez les rôles séparés uniquement pour séparer volontairement les modèles.",
+      "description": "Par défaut, le chat, les documents, Markdown et la vision utilisent la même connexion. Active les rôles séparés uniquement si tu souhaites utiliser des modèles distincts.",
       "ariaLabel": "Utiliser un backend pour tous les rôles"
     },
     "roles": {
@@ -7435,8 +7435,8 @@
     },
     "eval": {
       "saveBeforeEval": "Enregistrez avant l’évaluation.",
-      "saveBeforeEvalSentence": "Enregistrez la connexion avant l’évaluation.",
-      "saveBeforeWaiver": "Enregistrez avant la dérogation.",
+      "saveBeforeEvalSentence": "Enregistre la connexion avant l’évaluation.",
+      "saveBeforeWaiver": "Enregistre avant la dérogation.",
       "allActivePassed": "Tous les rôles actifs sont validés.",
       "allPassed": "Toutes les vérifications ont réussi.",
       "passed": "validé",
@@ -7461,7 +7461,7 @@
       "selectModel": "Sélectionner un modèle",
       "contextWindow": "Fenêtre de contexte",
       "contextWindowPlaceholder": "p. ex. 32768",
-      "contextWindowHint": "Vide = valeur système configurée par défaut. Pour les petits modèles locaux, indiquez la vraie fenêtre de contexte du modèle.",
+      "contextWindowHint": "Laisse ce champ vide pour utiliser la valeur système par défaut. Pour les petits modèles locaux, indique la fenêtre de contexte réelle du modèle.",
       "apiKey": "Clé API",
       "provider": "Fournisseur"
     },
@@ -7510,7 +7510,7 @@
     },
     "alternateModels": {
       "title": "Modèles alternatifs approuvés pour les utilisateurs",
-      "description": "Évaluez d'autres modèles d'agent de chat sur le même point de terminaison afin que les utilisateurs puissent les sélectionner dans leurs paramètres IA.",
+      "description": "Évalue d’autres modèles d’agent de chat sur le même point de terminaison pour que les utilisateurs puissent les sélectionner dans leurs paramètres IA.",
       "empty": "Aucun modèle alternatif approuvé pour le moment.",
       "statusApproved": "Approuvé",
       "statusFailed": "Échec",
@@ -7519,7 +7519,7 @@
       "inputLabel": "Modèle alternatif",
       "inputPlaceholder": "Saisir un nom de modèle ou choisir dans la liste",
       "evalButton": "Évaluer et approuver le modèle alternatif",
-      "saveFirst": "Enregistrez d'abord les modifications de connexion en cours.",
+      "saveFirst": "Enregistre d’abord les modifications de connexion en cours.",
       "sameAsPrimary": "Le modèle alternatif doit être différent du modèle principal.",
       "evalPassed": "Le modèle alternatif « {{model}} » a réussi l'évaluation et est approuvé pour les utilisateurs.",
       "evalFailed": "L'évaluation pour « {{model}} » a échoué.",
@@ -7658,7 +7658,7 @@
           "add": "ajouter"
         },
         "tag": "Tag",
-        "gear": "Gear",
+        "gear": "Équipement",
         "name": "Nom",
         "externalRead": {
           "purpose": "Objet",
@@ -7738,19 +7738,19 @@
           "summary": "Enregistrer la route « {{route}} »"
         },
         "create_gear": {
-          "summary": "Créer un nouveau Gear : {{gear}} ({{type}}), composants : {{components}}"
+          "summary": "Créer un équipement : {{gear}} ({{type}}), composants : {{components}}"
         },
         "update_gear_metadata": {
-          "summary": "Modifier le Gear {{gear}} : {{fields}}"
+          "summary": "Modifier l’équipement {{gear}} : {{fields}}"
         },
         "retire_gear": {
-          "summary": "Retirer le Gear {{gear}}"
+          "summary": "Retirer l’équipement {{gear}} du service"
         },
         "set_activity_gear": {
-          "summary": "Attribuer le Gear {{gear}} à l'activité {{activity}} comme Gear principal"
+          "summary": "Attribuer {{gear}} comme équipement principal à l’activité {{activity}}"
         },
         "add_gear_component": {
-          "summary": "Ajouter le composant {{component}} ({{type}}) au Gear {{gear}}"
+          "summary": "Ajouter le composant {{component}} ({{type}}) à l’équipement {{gear}}"
         },
         "update_gear_component_status": {
           "summary": "Définir le statut du composant {{component}} sur {{status}}"
@@ -7759,19 +7759,19 @@
           "summary": "Enregistrer {{description}} pour le composant {{component}} le {{date}}"
         },
         "create_chain_rotation": {
-          "summary": "Créer la rotation de chaînes {{name}} pour le Gear {{gear}} avec {{count}} composants",
-          "summary_one": "Créer la rotation de chaînes {{name}} pour le Gear {{gear}} avec {{count}} composant",
-          "summary_other": "Créer la rotation de chaînes {{name}} pour le Gear {{gear}} avec {{count}} composants"
+          "summary": "Créer la rotation de chaînes {{name}} pour l’équipement {{gear}} avec {{count}} composants",
+          "summary_one": "Créer la rotation de chaînes {{name}} pour l’équipement {{gear}} avec {{count}} composant",
+          "summary_other": "Créer la rotation de chaînes {{name}} pour l’équipement {{gear}} avec {{count}} composants"
         },
         "update_gear_default_predicates": {
-          "summary": "Remplacer les conditions par défaut du Gear {{gear}} ({{count}} conditions)",
-          "summary_one": "Remplacer les conditions par défaut du Gear {{gear}} ({{count}} condition)",
-          "summary_other": "Remplacer les conditions par défaut du Gear {{gear}} ({{count}} conditions)"
+          "summary": "Remplacer les conditions d’attribution par défaut de l’équipement {{gear}} ({{count}} conditions)",
+          "summary_one": "Remplacer les conditions d’attribution par défaut de l’équipement {{gear}} ({{count}} condition)",
+          "summary_other": "Remplacer les conditions d’attribution par défaut de l’équipement {{gear}} ({{count}} conditions)"
         },
         "batch_set_activity_gear": {
-          "summary": "Définir le Gear {{gear}} comme principal pour {{count}} activités",
-          "summary_one": "Définir le Gear {{gear}} comme principal pour {{count}} activité",
-          "summary_other": "Définir le Gear {{gear}} comme principal pour {{count}} activités"
+          "summary": "Définir {{gear}} comme équipement principal pour {{count}} activités",
+          "summary_one": "Définir {{gear}} comme équipement principal pour {{count}} activité",
+          "summary_other": "Définir {{gear}} comme équipement principal pour {{count}} activités"
         },
         "record_health_metric": {
           "summary": "Enregistrer {{metric}} = {{value}} pour le {{date}}"
@@ -8042,8 +8042,8 @@
       "title": "Alertes de maintenance",
       "entryCount_one": "{{count}} entrée",
       "entryCount_other": "{{count}} entrées",
-      "due": "Maintenance due",
-      "dueSoon": "Bientôt due",
+      "due": "Maintenance à effectuer",
+      "dueSoon": "Maintenance à prévoir",
       "overdueBy": "En retard de {{amount}}"
     },
     "gear": {
@@ -8451,15 +8451,15 @@
     },
     "validation": {
       "nameRequiredTitle": "Nom requis",
-      "nameRequiredMessage": "Donnez un nom au segment.",
+      "nameRequiredMessage": "Donne un nom au segment.",
       "selectionTooShortTitle": "Sélection trop courte",
-      "selectionTooShortMessage": "Sélectionnez au moins 2 points de trace.",
+      "selectionTooShortMessage": "Sélectionne au moins 2 points de la trace.",
       "segmentTooShortTitle": "Segment trop court",
-      "segmentTooShortMessage": "Dessinez au moins 2 points.",
+      "segmentTooShortMessage": "Dessine au moins 2 points.",
       "checkpointsRequiredTitle": "Départ et arrivée requis",
-      "checkpointsRequiredMessage": "Placez au moins deux checkpoints.",
+      "checkpointsRequiredMessage": "Place au moins deux checkpoints.",
       "scopeRequiredTitle": "Partage requis",
-      "scopeRequiredMessage": "Choisissez un partage pour les segments partagés."
+      "scopeRequiredMessage": "Choisis le mode de partage des segments partagés."
     },
     "checkpoint": {
       "newCheckpoint": "Nouveau checkpoint",
@@ -8490,7 +8490,7 @@
       "points_one": "{{count}} point",
       "points_other": "{{count}} points",
       "undoTitle": "Annuler le dernier point",
-      "undo": "Undo",
+      "undo": "Annuler",
       "clearConfirm": "Supprimer tous les points ?",
       "clearTitle": "Supprimer tous les points",
       "doubleClickHint": "Double-clic pour fermer la ligne",
@@ -8540,7 +8540,7 @@
     },
     "discard": {
       "title": "Ignorer les modifications ?",
-      "message": "Vous avez des modifications non enregistrées. Si vous fermez maintenant, elles seront perdues.",
+      "message": "Tu as des modifications non enregistrées. Si tu fermes maintenant, elles seront perdues.",
       "confirm": "Ignorer les modifications"
     },
     "privacy": {
@@ -8620,83 +8620,83 @@
     }
   },
   "manualActivity": {
-    "title": "Create activity",
-    "create": "Create activity",
-    "optional": "(optional)",
-    "none": "- none -",
-    "emptyTags": "No tags available.",
+    "title": "Créer une activité",
+    "create": "Créer l’activité",
+    "optional": "(facultatif)",
+    "none": "– aucun –",
+    "emptyTags": "Aucun tag disponible.",
     "fields": {
       "sport": "Sport",
-      "subType": "Subtype",
+      "subType": "Sous-type",
       "date": "Date",
-      "time": "Time",
-      "duration": "Duration",
+      "time": "Heure",
+      "duration": "Durée",
       "distance": "Distance",
-      "ascent": "Ascent",
-      "descent": "Descent",
-      "activityTitle": "Title",
+      "ascent": "Dénivelé positif",
+      "descent": "Dénivelé négatif",
+      "activityTitle": "Titre",
       "description": "Description",
       "tags": "Tags",
-      "gear": "Gear",
-      "electricAssist": "E-assist",
-      "virtual": "Virtual",
+      "gear": "Équipement",
+      "electricAssist": "Assistance électrique",
+      "virtual": "Activité virtuelle",
       "rpe": "Effort (RPE)",
-      "feel": "How was it?"
+      "feel": "Comment ça s’est passé ?"
     },
     "units": {
       "secondsShort": "s"
     },
     "hints": {
-      "electricAssist": "Electrically assisted",
-      "virtual": "Simulated GPS route"
+      "electricAssist": "Activité avec assistance électrique",
+      "virtual": "Parcours GPS simulé"
     },
     "placeholders": {
-      "title": "Activity title",
-      "description": "Activity notes..."
+      "title": "Titre de l’activité",
+      "description": "Notes sur l’activité…"
     },
     "rpe": {
-      "setHint": "Click to set"
+      "setHint": "Clique pour choisir le niveau d’effort"
     },
     "feel": {
-      "exhausted": "Exhausted",
-      "bad": "Bad",
-      "neutral": "Neutral",
-      "good": "Good",
-      "great": "Great"
+      "exhausted": "À bout de forces",
+      "bad": "Mal",
+      "neutral": "Neutre",
+      "good": "Bien",
+      "great": "Super"
     },
     "toasts": {
-      "durationMissingTitle": "Duration missing",
-      "durationMissingMessage": "Enter a duration.",
-      "subTypeMissingTitle": "Subtype missing",
-      "subTypeMissingMessage": "Choose a concrete subtype.",
-      "created": "Activity created",
-      "createFailed": "Activity could not be created."
+      "durationMissingTitle": "Durée manquante",
+      "durationMissingMessage": "Indique une durée.",
+      "subTypeMissingTitle": "Sous-type manquant",
+      "subTypeMissingMessage": "Choisis un sous-type précis.",
+      "created": "Activité créée",
+      "createFailed": "Impossible de créer l’activité."
     }
   },
   "workoutDetail": {
-    "loading": "Loading workout...",
-    "loadFailed": "Workout could not be loaded.",
-    "backToOverview": "Back to overview",
-    "allWorkouts": "All workouts",
-    "unnamed": "Unnamed workout",
-    "stepCount": "{{count}} steps",
+    "loading": "Chargement de l’entraînement…",
+    "loadFailed": "Impossible de charger l’entraînement.",
+    "backToOverview": "Retour à la vue d’ensemble",
+    "allWorkouts": "Tous les entraînements",
+    "unnamed": "Entraînement sans nom",
+    "stepCount": "Étapes : {{count}}",
     "poolLength": "Pool: {{length}} m",
-    "steps": "Steps",
-    "noSteps": "No steps available.",
-    "completed": "Completed",
-    "notCompletedYet": "Not completed yet.",
-    "repeatTimes": "repeat {{count}}x",
-    "repeat": "Repeat",
+    "steps": "Étapes",
+    "noSteps": "Aucune étape disponible.",
+    "completed": "Séances effectuées",
+    "notCompletedYet": "Entraînement pas encore effectué.",
+    "repeatTimes": "Répéter {{count}} fois",
+    "repeat": "Répétition",
     "table": {
-      "name": "Name",
-      "durationDistance": "Duration / distance",
-      "intensity": "Intensity"
+      "name": "Nom",
+      "durationDistance": "Durée / distance",
+      "intensity": "Intensité"
     },
     "intensities": {
-      "interval": "Interval",
-      "warmup": "Warm-up",
-      "cooldown": "Cool-down",
-      "rest": "Rest"
+      "interval": "Intervalle",
+      "warmup": "Échauffement",
+      "cooldown": "Retour au calme",
+      "rest": "Pause"
     }
   },
   "activityMiniCard": {
@@ -8831,12 +8831,12 @@
       "bar": "Bar",
       "pub": "Pub",
       "biergarten": "Jardin à bière",
-      "kiosk": "Kiosk",
+      "kiosk": "Kiosque",
       "bakery": "Boulangerie",
       "butcher": "Boucherie",
       "food_court": "Aire de restauration",
       "guest_house": "Maison d'hôtes",
-      "hostel": "Hostel",
+      "hostel": "Auberge de jeunesse",
       "hotel": "Hôtel",
       "unknown": "Inconnu"
     }
@@ -8864,63 +8864,63 @@
     "liftElevation": "Remontée ↑ / ↓"
   },
   "activityEditor": {
-    "loading": "Loading activity...",
-    "notFound": "Activity not found",
-    "backToList": "Back to list",
-    "backToDetail": "Back to activity detail",
-    "title": "Edit track",
-    "noTitle": "No title",
-    "edited": "Edited",
-    "editMetadata": "Edit metadata",
-    "track": "Route",
-    "gpsPointCount": "{{count}} GPS points",
-    "outliersMarked": "{{count}} outliers marked",
-    "spikesMarked": "{{count}} spikes marked",
-    "correctedPreview": "Preview (corrected)",
+    "loading": "Chargement de l’activité…",
+    "notFound": "Activité introuvable",
+    "backToList": "Retour à la liste",
+    "backToDetail": "Retour aux détails de l’activité",
+    "title": "Modifier la trace",
+    "noTitle": "Sans titre",
+    "edited": "Modifiée",
+    "editMetadata": "Modifier les métadonnées",
+    "track": "Tracé",
+    "gpsPointCount": "Points GPS : {{count}}",
+    "outliersMarked": "Points aberrants marqués : {{count}}",
+    "spikesMarked": "Pics marqués : {{count}}",
+    "correctedPreview": "Aperçu après correction",
     "original": "Original",
-    "showCorrectedPreview": "Show corrected preview",
-    "detectedSpikes": "Detected spikes",
-    "correctedValues": "Corrected values",
-    "noHeartRate": "This activity contains no heart-rate data.",
-    "tools": "Tools",
-    "detecting": "Detecting...",
-    "detectHrSpikes": "Detect HR spikes",
-    "correctSpikes": "Correct spikes ({{count}})",
-    "detectGpsOutliers": "Detect GPS outliers",
-    "correctGps": "Correct GPS ({{count}})",
-    "saveEditsFirst": "Save edits first",
-    "applyTitle": "Apply edits and recompute metrics",
-    "computing": "Computing...",
-    "apply": "Apply",
-    "resetting": "Resetting...",
-    "reset": "Reset",
-    "savedEdits": "Saved edits ({{count}}):",
+    "showCorrectedPreview": "Afficher l’aperçu après correction",
+    "detectedSpikes": "Pics détectés",
+    "correctedValues": "Valeurs corrigées",
+    "noHeartRate": "Cette activité ne contient aucune donnée de fréquence cardiaque.",
+    "tools": "Outils",
+    "detecting": "Détection…",
+    "detectHrSpikes": "Détecter les pics de FC",
+    "correctSpikes": "Corriger les pics ({{count}})",
+    "detectGpsOutliers": "Détecter les points GPS aberrants",
+    "correctGps": "Corriger les points GPS ({{count}})",
+    "saveEditsFirst": "Enregistre d’abord les modifications",
+    "applyTitle": "Appliquer les modifications et recalculer les indicateurs",
+    "computing": "Calcul…",
+    "apply": "Appliquer",
+    "resetting": "Réinitialisation…",
+    "reset": "Réinitialiser",
+    "savedEdits": "Modifications enregistrées ({{count}}) :",
     "methods": {
-      "interpolate": "Interpolate",
-      "remove": "Remove"
+      "interpolate": "Interpoler",
+      "remove": "Supprimer"
     },
     "status": {
-      "hrSpikesDetected": "{{count}} HR spikes detected (threshold: {{threshold}} bpm)",
-      "spikeDetectionFailed": "Spike detection failed.",
-      "editsSaved": "Edits saved.",
-      "saveFailed": "Save failed.",
-      "applied": "Edits applied and metrics recomputed.",
-      "applyFailed": "Apply failed.",
+      "hrSpikesDetected": "Pics de FC détectés : {{count}} (seuil : {{threshold}} bpm)",
+      "spikeDetectionFailed": "Échec de la détection des pics.",
+      "editsSaved": "Modifications enregistrées.",
+      "saveFailed": "Échec de l’enregistrement.",
+      "applied": "Modifications appliquées et indicateurs recalculés.",
+      "applyFailed": "Impossible d’appliquer les modifications.",
       "trimOutsideSplit": "Le rognage dépasse la division. Choisis le début et la fin dans cette partie de l’activité.",
       "trimStateChanged": "L’activité vient de changer. Applique à nouveau les modifications.",
-      "resetDone": "Edits reset.",
-      "resetFailed": "Reset failed.",
-      "gpsOutliersDetected": "{{count}} GPS outliers detected (max {{maxSpeed}} m/s for {{sport}})",
-      "noGpsOutliers": "No GPS outliers detected.",
-      "gpsDetectionFailed": "GPS outlier detection failed.",
-      "gpsCorrectionSaved": "GPS correction saved."
+      "resetDone": "Modifications réinitialisées.",
+      "resetFailed": "Échec de la réinitialisation.",
+      "gpsOutliersDetected": "Points GPS aberrants détectés : {{count}} (maximum de {{maxSpeed}} m/s pour {{sport}})",
+      "noGpsOutliers": "Aucun point GPS aberrant détecté.",
+      "gpsDetectionFailed": "Échec de la détection des points GPS aberrants.",
+      "gpsCorrectionSaved": "Correction GPS enregistrée."
     },
     "editLabels": {
-      "hrSpikeSmooth": "Smooth HR spikes: {{count}} points ({{method}})",
-      "gpsOutlierSmooth": "Correct GPS outliers: {{count}} points ({{method}})",
-      "trimStart": "Trim start from {{timestamp}}",
-      "trimEnd": "Trim end until {{timestamp}}",
-      "crop": "Crop: {{from}} - {{to}}"
+      "hrSpikeSmooth": "Lisser les pics de FC ({{method}}) – points : {{count}}",
+      "gpsOutlierSmooth": "Corriger les points GPS aberrants ({{method}}) – points : {{count}}",
+      "trimStart": "Nouveau début : {{timestamp}}",
+      "trimEnd": "Nouvelle fin : {{timestamp}}",
+      "crop": "Rognage de {{from}} à {{to}}"
     },
     "heartRate": "Fréquence cardiaque",
     "heartRateAxis": "FC (bpm)",
@@ -9036,7 +9036,7 @@
     },
     "workshop": {
       "title": "Atelier",
-      "description": "Gérez vos données importées et votre équipement.",
+      "description": "Gère tes données importées et ton équipement.",
       "sections": {
         "profileTitle": "Profil physiologique",
         "profileDescription": "Gérer les données corporelles, FTP, LTHR et les valeurs de fréquence cardiaque",
@@ -9169,11 +9169,11 @@
       "openEditor": "Ouvrir l'éditeur",
       "separating": "Séparation...",
       "separateActivities": "Séparer les activités",
-      "chooseSportHint": "Choisissez un sport pour ouvrir l'éditeur, ou décidez dans la vue du groupe.",
+      "chooseSportHint": "Choisis un sport pour ouvrir l’éditeur ou prends ta décision dans la vue du groupe.",
       "empty": "Aucun candidat Fusion trouvé.",
       "groupCount_one": "1 groupe d'enregistrements détecté.",
       "groupCount_other": "{{count}} groupes d'enregistrements détectés.",
-      "reviewInstruction": "Choisissez pour chaque groupe si les activités vont ensemble.",
+      "reviewInstruction": "Indique pour chaque groupe si les activités vont ensemble.",
       "refreshList": "Actualiser la liste",
       "toasts": {
         "dissolveFailedTitle": "Dissolution échouée",
@@ -9201,7 +9201,7 @@
       "title": "Fusionner les activités",
       "description": "Combiner GPS, HR, Power et autres Streams depuis jusqu'à 6 activités",
       "keepOriginals": "Une nouvelle activité est créée - tous les originaux sont conservés.",
-      "noSources": "Aucune activité source indiquée. Ouvrez cette page depuis un groupe ou avec ?ids=...",
+      "noSources": "Aucune activité source indiquée. Ouvre cette page depuis un groupe ou avec ?ids=...",
       "toActivityList": "Vers la liste des activités",
       "backToGroup": "<- Retour au groupe{{group}}",
       "backToCandidates": "<- Candidats Fusion",
@@ -9214,7 +9214,7 @@
       "gpsConfig": "Configuration GPS Fusion",
       "primaryGpsSource": "Source GPS primaire :",
       "extendTrack": "Étendre la trace (connecter les plages hors temps)",
-      "selectFieldHint": "Choisissez au moins un champ de données pour lancer la Fusion.",
+      "selectFieldHint": "Choisis au moins un champ de données pour lancer la fusion.",
       "configuredFields_one": "{{count}} champ configuré",
       "configuredFields_other": "{{count}} champs configurés",
       "merging": "Fusion en cours...",
@@ -9857,9 +9857,9 @@
       "componentType": "Type de composant",
       "noAttributes": "Aucun attribut n'est défini pour ce type de composant.",
       "selectType": "Choisir un type...",
-      "presetGearType": "Préréglage du type de Gear",
+      "presetGearType": "Type d’équipement prédéfini",
       "presetGearTypeNone": "Aucun préréglage",
-      "presetGearTypeHelp": "Associe le composant à un type de Gear. Le transfert n'est possible que vers des Gears compatibles.",
+      "presetGearTypeHelp": "Tu peux transférer ce composant uniquement vers un équipement du type choisi.",
       "unsavedChangesConfirm": "Annuler les modifications ? Les saisies non enregistrées seront perdues.",
       "customFieldsHeader": "Champs personnalisés",
       "customFieldsHint": "Les champs personnalisés sont stockés séparément du schéma.",
@@ -9944,7 +9944,7 @@
   },
   "mapEditor": {
     "trimSplit": {
-      "modeTrim": "Trim / Crop",
+      "modeTrim": "Rogner",
       "modeSplit": "Diviser",
       "trimTitle": "Rogner le début et la fin",
       "trimActive": "Début/fin rognés",
@@ -9967,14 +9967,14 @@
       "splitNow": "Diviser maintenant",
       "splitting": "Division…",
       "cancel": "Annuler",
-      "saveTrim": "Enregistrer le trim",
+      "saveTrim": "Enregistrer le rognage",
       "saving": "Enregistrement...",
       "toast": {
         "splitSuccessTitle": "Activité divisée",
         "splitSuccessMessage": "Deux activités ont été créées.",
         "splitFailed": "Division échouée",
-        "trimSaved": "Trim enregistré",
-        "trimSaveFailed": "Échec de l’enregistrement du trim"
+        "trimSaved": "Rognage enregistré",
+        "trimSaveFailed": "Échec de l’enregistrement du rognage"
       }
     },
     "geoSearch": {
@@ -10007,10 +10007,10 @@
     }
   },
   "workouts": {
-    "loading": "Chargement des Workouts...",
-    "empty": "Aucun Workout importé. Les Workouts sont extraits automatiquement des fichiers FIT.",
-    "untitled": "Workout sans titre",
-    "steps": "{{count}} étapes",
+    "loading": "Chargement des entraînements…",
+    "empty": "Aucun entraînement importé. Les entraînements sont extraits automatiquement des fichiers FIT.",
+    "untitled": "Entraînement sans titre",
+    "steps": "Étapes : {{count}}",
     "loadMore": "Charger plus",
     "title": "Entraînements",
     "completedCount": "{{count}}× effectué"
@@ -10227,7 +10227,7 @@
         "grade": "Cotation",
         "duration": "Durée",
         "distance": "Distance",
-        "speed": "Speed",
+        "speed": "Vitesse",
         "ascent": "Montée",
         "descent": "Descente"
       },

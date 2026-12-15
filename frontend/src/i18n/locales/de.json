@@ -341,7 +341,7 @@
       "title": "System-Layer-Sichtbarkeit",
       "description": "Aktivierung und Standardwerte der festen System-Layer für alle Benutzer.",
       "groupVector": "Vector-Layer",
-      "groupCoverage": "Abdeckungs-Layer",
+      "groupCoverage": "Ebenen für Umgebungsdaten",
       "colEnabled": "Aktiv",
       "colDefaultNew": "Standard für neue Nutzer",
       "colOpacity": "Deckkraft",
@@ -1244,7 +1244,7 @@
       "tileBuild": "Routing-Tiles erstellen",
       "brouterSegmentBuild": "BRouter-Segmente erstellen",
       "brouterSegmentDownload": "BRouter-Segmente herunterladen",
-      "coverageBuild": "Coverage-Grids erstellen",
+      "coverageBuild": "Raster für Umgebungsdaten erstellen",
       "weatherBackfill": "Wetter-Daten nachfüllen",
       "geocodingBackfill": "Ortsnamen nachtragen",
       "heatmapRebuild": "Heatmap aktualisieren",
@@ -1317,7 +1317,7 @@
       "analyze": "Analysieren",
       "brouterSegments": "BRouter-Segmente",
       "demDownload": "DEM herunterladen",
-      "coverage": "Coverage erstellen",
+      "coverage": "Umgebungsdaten erstellen",
       "tiles": "Tiles erstellen",
       "patch": "Patch anwenden",
       "overview": "Übersicht erstellen",
@@ -1947,7 +1947,7 @@
         },
         "routing": {
           "title": "Routing und Geodaten",
-          "description": "Routing-Engines, lokale Geodaten, Höhenmodell, Coverage und Kartendateien."
+          "description": "Routing-Engines, lokale Geodaten, Höhenmodell, Umgebungsdaten und Kartendateien."
         },
         "features": {
           "title": "Feature-Matrix",
@@ -1964,7 +1964,7 @@
         "osm": "OSM-Geodaten",
         "dem": "Höhendaten",
         "tiles": "Offline-Karte (PMTiles)",
-        "coverage": "Coverage"
+        "coverage": "Umgebungsdaten"
       },
       "states": {
         "ok": "OK",
@@ -1984,8 +1984,8 @@
         "brouter": "BRouter",
         "brouter_segment_build": "BRouter-Segmente erzeugen",
         "brouter_segment_download": "BRouter-Segmente herunterladen",
-        "coverage": "Coverage",
-        "coverage_tiles": "Coverage-Kacheln",
+        "coverage": "Umgebungsdaten",
+        "coverage_tiles": "Kacheln mit Umgebungsdaten",
         "dem_correction": "Höhenkorrektur",
         "deployment_profile": "Installationsprofil",
         "direct_upload_lifecycle": "Direkter Upload",
@@ -2018,7 +2018,7 @@
         "storage_backend": "Speicher-Backend",
         "storage_mode": "Speichermodus",
         "surface_enrichment": "Oberflächen-Anreicherung",
-        "system_layers_coverage": "Coverage-Systemlayer",
+        "system_layers_coverage": "Systemebene für Umgebungsdaten",
         "system_layers_vector": "Vektor-Systemlayer",
         "unknown": "Unbekanntes Feature"
       },
@@ -2028,8 +2028,8 @@
         "brouter_unreachable": "BRouter ist nicht erreichbar.",
         "consumer_lag": "Queue-Verarbeitung hängt zurück.",
         "core_profile": "Im Core-Profil deaktiviert.",
-        "coverage_corrupt_cells": "Coverage-Daten enthalten beschädigte Zellen.",
-        "coverage_missing": "Coverage-Daten fehlen.",
+        "coverage_corrupt_cells": "Umgebungsdaten enthalten beschädigte Zellen.",
+        "coverage_missing": "Umgebungsdaten fehlen.",
         "db_extension_missing": "Eine erforderliche Datenbankerweiterung fehlt.",
         "db_not_configured": "Datenbank ist nicht konfiguriert.",
         "db_unreachable": "Datenbank ist nicht erreichbar.",
@@ -2172,7 +2172,7 @@
       "preferUnknown": "Terra Incognita bevorzugen",
       "preferUnknownDescription": "Unbekannte Wege und Gebiete werden stärker gewichtet",
       "landscape": "Landschaft",
-      "noCoverageEffect": "(keine Coverage-Daten - Landschafts-Präferenzen ohne Effekt)",
+      "noCoverageEffect": "(keine Umgebungsdaten - Landschaftspräferenzen haben keine Wirkung)",
       "landscapePrefs": {
         "forest": "Wald bevorzugen",
         "water": "Wasser / Gewässer",
@@ -2603,9 +2603,9 @@
           "hint": "Kostenfaktor für den ersten Pass der A*-Suche"
         }
       },
-      "viaFerrataConfirmedOnly": "Nur bestätigt gescalede Klettersteige (K1-K{{level}}) werden erlaubt. Für Klettersteige ohne OSM-Schwierigkeitsangabe siehe Opt-In unten.",
-      "allowUnscaledViaFerrata": "Unscaled Klettersteige erlauben",
-      "unscaledViaFerrataWarning": "Achtung: Aktiviert Routing über Klettersteig-Ways ohne bestätigte Schwierigkeitsangabe in OSM. Tatsächliche Schwierigkeit kann K1 bis K6 sein. Nur mit Ortskenntnis aktivieren.",
+      "viaFerrataConfirmedOnly": "Nur Klettersteige mit bestätigtem Schwierigkeitsgrad (K1–K{{level}}) sind erlaubt. Klettersteige ohne Schwierigkeitsangabe in OSM kannst du unten zulassen.",
+      "allowUnscaledViaFerrata": "Klettersteige ohne Schwierigkeitsangabe erlauben",
+      "unscaledViaFerrataWarning": "Achtung: Erlaubt Routen über Klettersteige ohne bestätigte Schwierigkeitsangabe in OSM. Die Schwierigkeit kann zwischen K1 und K6 liegen. Nur mit Ortskenntnis aktivieren.",
       "highway": {
         "title": "Wegekosten",
         "pavedTracksOnly": "nur befestigte Wege",
@@ -5100,7 +5100,7 @@
       "zone": "Zone",
       "pinDescription": "genaue Position (für Regeln). Verschiebe den blauen Punkt auf der Karte.",
       "zoneDescription": "Maskierungsbereich (unsichtbar in öffentlicher Heatmap).",
-      "pinOutside": "Pin liegt ausserhalb der Zone — beim Speichern wird er automatisch zur Zone-Mitte zurückgesetzt.",
+      "pinOutside": "Pin liegt außerhalb der Zone — beim Speichern wird er automatisch zur Zonenmitte zurückgesetzt.",
       "offsetPinDisabledHint": "Aktiviere diese Option, um den genauen Standort (Pin) vom Maskierungsbereich (Zone) zu trennen.",
       "zoneColor": "Zonenfarbe",
       "precisePinTitle": "Genauer Pin (wahre Position)"
@@ -6166,7 +6166,7 @@
         },
         "bidir": {
           "label": "Heuristik (bidirektional)",
-          "description": "Höhenbewegung der Cable ist in beide Richtungen plausibel, bitte prüfen."
+          "description": "Der Abschnitt führt bergauf und bergab. Prüfe, ob es sich um eine Seilbahnfahrt handelt."
         },
         "medium": {
           "label": "Heuristik (Höhenrate)",
@@ -6271,14 +6271,14 @@
         },
         "bidir": {
           "title": "Heuristik (bidirektional)",
-          "body1": "Der Abschnitt sieht in beide Richtungen liftartig aus und kann deshalb eine Sonderprüfung brauchen.",
+          "body1": "Die Strecke führt bergauf und bergab, obwohl Start und Ziel fast auf gleicher Höhe liegen.",
           "importantLead": "Wichtig:",
-          "body2": "Bidirektional bezieht sich auf den Verlauf der Cable beziehungsweise Lifttrasse, nicht auf die Richtung der Fahrt.",
+          "body2": "Bidirektional bezieht sich auf das Höhenprofil der Seilbahn- oder Lifttrasse, nicht auf die Richtung der Fahrt.",
           "typicalCases": "Typische Fälle:",
           "caseValley": "Talquerung mit wenig Eigenleistung.",
           "caseRidge": "Grat- oder Verbindungslift mit wechselnder Richtung.",
           "diagramLabel": "Bidirektionales Lift-Diagramm",
-          "diagram": "Bergstation A  <==== Cable/Lift? ====>  Bergstation B",
+          "diagram": "Bergstation A  <==== Seilbahn/Lift? ====>  Bergstation B",
           "body3": "Prüfe Karte, Höhenprofil und Zeitbereich, bevor du den Vorschlag bestätigst."
         }
       },
@@ -6522,7 +6522,7 @@
         "processingFailed": "Dokumentverarbeitung fehlgeschlagen"
       },
       "types": {
-        "receipt": "Rechnung",
+        "receipt": "Beleg",
         "invoice": "Rechnung",
         "warranty": "Garantie",
         "manual": "Handbuch",
@@ -6765,7 +6765,7 @@
         "description": "Direkte DB-Abfragen erlauben"
       },
       "maxToolsPerTurn": "Tool-Aufrufe pro Antwort",
-      "toolResultLimit": "Tool-Ergebnis-Limit",
+      "toolResultLimit": "Maximale Länge pro Tool-Ergebnis (× 200 Zeichen)",
       "fewShotCount": "Few-Shot-Beispiele",
       "maxContextTokens": "Max. Kontext-Tokens",
       "historyMessages": "Chat-History (Nachrichten)",
@@ -8111,7 +8111,7 @@
       "highways": "Wegearten",
       "surfaces": "Oberflächen",
       "mapDataLoading": "Kartendaten werden geladen...",
-      "highlightUnavailable": "Karten-Highlight für Wege/Oberflächen ist für diese Aktivität nicht verfügbar (eingeschränkte Tile-Coverage).",
+      "highlightUnavailable": "Karten-Highlight für Wege/Oberflächen ist für diese Aktivität nicht verfügbar (unvollständige Kartenkacheln).",
       "other": "Sonstige"
     },
     "stops": {
@@ -8576,7 +8576,7 @@
     },
     "navigation": {
       "previousYear": "Vorheriges Jahr",
-      "nextYear": "Naechstes Jahr"
+      "nextYear": "Nächstes Jahr"
     },
     "summary": {
       "distance": "Distanz",
@@ -8603,7 +8603,7 @@
     "monthsShort": {
       "0": "Jan",
       "1": "Feb",
-      "2": "Maerz",
+      "2": "März",
       "3": "Apr",
       "4": "Mai",
       "5": "Jun",
@@ -8690,7 +8690,7 @@
     "table": {
       "name": "Name",
       "durationDistance": "Dauer / Distanz",
-      "intensity": "Intensitaet"
+      "intensity": "Intensität"
     },
     "intensities": {
       "interval": "Intervall",
@@ -8916,7 +8916,7 @@
       "gpsCorrectionSaved": "GPS-Korrektur gespeichert."
     },
     "editLabels": {
-      "hrSpikeSmooth": "HR-Spikes glaetten: {{count}} Punkte ({{method}})",
+      "hrSpikeSmooth": "HR-Spikes glätten: {{count}} Punkte ({{method}})",
       "gpsOutlierSmooth": "GPS-Ausreißer korrigieren: {{count}} Punkte ({{method}})",
       "trimStart": "Anfang trimmen ab {{timestamp}}",
       "trimEnd": "Ende trimmen bis {{timestamp}}",
@@ -9857,9 +9857,9 @@
       "componentType": "Bauteiltyp",
       "noAttributes": "Keine Attribute für diesen Bauteiltyp definiert.",
       "selectType": "Typ wählen...",
-      "presetGearType": "Geartyp-Voreinstellung",
+      "presetGearType": "Voreingestellter Ausrüstungstyp",
       "presetGearTypeNone": "Keine Voreinstellung",
-      "presetGearTypeHelp": "Bindet die Komponente an einen Geartyp. Übertragung nur an passende Gears möglich.",
+      "presetGearTypeHelp": "Die Komponente kann nur auf Ausrüstung des gewählten Typs übertragen werden.",
       "unsavedChangesConfirm": "Änderungen verwerfen? Nicht gespeicherte Eingaben gehen verloren.",
       "customFieldsHeader": "Eigene Felder",
       "customFieldsHint": "Custom-Felder werden separat vom Schema gespeichert.",
@@ -10074,7 +10074,7 @@
     "collapse": "Einklappen",
     "loading": "Lade Daten...",
     "loadError": "Fehler beim Laden des Audit-Logs.",
-    "empty": "Keine Eintraege gefunden.",
+    "empty": "Keine Einträge gefunden.",
     "filters": {
       "eventType": "Ereignistyp",
       "allTypes": "Alle Typen",
@@ -10092,8 +10092,8 @@
       "details": "Details"
     },
     "pagination": {
-      "range": "{{start}}–{{end}} von {{total}} Eintraegen",
-      "empty": "Keine Eintraege",
+      "range": "{{start}}–{{end}} von {{total}} Einträgen",
+      "empty": "Keine Einträge",
       "page": "Seite {{currentPage}} / {{totalPages}}"
     },
     "events": {
