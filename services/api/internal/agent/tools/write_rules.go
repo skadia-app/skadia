@@ -515,8 +515,7 @@ func prepareCandidateRule(current model.AutomationRule, u model.AutomationRuleUp
 	if u.ApplyRetroactive != nil {
 		current.ApplyRetroactive = *u.ApplyRetroactive
 	}
-	// Renaming and disabling remain available for obsolete rules.
-	if u.TriggerEvent == nil && u.Conditions == nil && u.ConditionsLogic == nil && u.ConditionGroups == nil && u.Actions == nil && u.Branches == nil && u.Priority == nil && u.StopOnMatch == nil && u.ApplyRetroactive == nil && (u.IsActive == nil || !*u.IsActive) {
+	if !u.RequiresValidation() {
 		return current, nil
 	}
 	if err := rules.RewriteSportTaxonomyUpdate(&u, current.ConditionsLogic); err != nil {
@@ -537,10 +536,10 @@ func prepareCandidateRule(current model.AutomationRule, u model.AutomationRuleUp
 	if u.Branches != nil {
 		current.Branches = u.Branches
 	}
+	if err := rules.ValidateConditionGroupUpdate(&u, current.ConditionGroups, current.Branches); err != nil {
+		return current, err
+	}
 	if u.ConditionGroups != nil {
-		if !model.HasNonEmptyBranches(*u.ConditionGroups) && model.HasNonEmptyBranches(current.ConditionGroups) && u.Conditions == nil && !current.HasBranches() {
-			return current, &rules.ValidationError{Path: "condition_groups", Code: "missing_conditions"}
-		}
 		current.ConditionGroups = *u.ConditionGroups
 	}
 	err := rules.NormalizeRule(&current, tagCodes)

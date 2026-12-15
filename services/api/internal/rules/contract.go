@@ -53,6 +53,16 @@ type parsedRule struct {
 	refs     []Reference
 }
 
+// ValidateConditionGroupUpdate prevents clearing the last group from
+// silently exposing stale flat conditions. Branches take precedence.
+func ValidateConditionGroupUpdate(u *model.AutomationRuleUpdate, previousGroups, effectiveBranches json.RawMessage) error {
+	if u.ConditionGroups != nil && u.Conditions == nil && !model.HasNonEmptyBranches(*u.ConditionGroups) &&
+		model.HasNonEmptyBranches(previousGroups) && !model.HasNonEmptyBranches(effectiveBranches) {
+		return &ValidationError{Path: "condition_groups", Code: "missing_conditions"}
+	}
+	return nil
+}
+
 // NormalizeRule only modifies r on success. A semantic write must use a
 // supported trigger, including for mirrored lists that will not execute.
 func NormalizeRule(r *model.AutomationRule, tagNameByID map[string]string) error {
