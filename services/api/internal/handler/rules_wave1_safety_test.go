@@ -598,11 +598,13 @@ func TestApplyRulesAndSingleRuleOverrideTagRemovalsAndAggregateCount(t *testing.
 			t.Fatalf("POST %s status=%d body=%s", path, rr.Code, rr.Body.String())
 		}
 		var body struct {
+			TotalMatches                        int `json:"total_matches"`
 			SuppressedTagRemovalsTotal          int `json:"suppressed_tag_removals_total"`
 			SuppressedTagRemovalActivitiesTotal int `json:"suppressed_tag_removal_activities_total"`
 			Matches                             []struct {
 				Rules []struct {
-					Suppressed bool `json:"suppressed"`
+					Action     string `json:"action"`
+					Suppressed bool   `json:"suppressed"`
 				} `json:"rules"`
 			} `json:"matches"`
 		}
@@ -613,7 +615,7 @@ func TestApplyRulesAndSingleRuleOverrideTagRemovalsAndAggregateCount(t *testing.
 			t.Fatalf("POST %s aggregate suppressed = (%d, %d), want (%d, %d)",
 				path, body.SuppressedTagRemovalsTotal, body.SuppressedTagRemovalActivitiesTotal, wantTotal, wantTotal)
 		}
-		if len(body.Matches) != 1 || len(body.Matches[0].Rules) != 1 {
+		if body.TotalMatches != 2 || len(body.Matches) != 1 || len(body.Matches[0].Rules) != 1 || body.Matches[0].Rules[0].Action != "add_tag: OverrideCustom" {
 			t.Fatalf("POST %s unexpected matches (limit=1): %s", path, rr.Body.String())
 		}
 		if got := body.Matches[0].Rules[0].Suppressed; got != wantSuppressed {

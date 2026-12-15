@@ -32,6 +32,22 @@ type previewEffect struct {
 	// Compare normalized operands internally. Never serialize action arguments.
 	value any
 }
+
+func (e previewEffect) hit(ruleName string, userTags map[string]tagInfo) map[string]any {
+	label := e.Action
+	if e.Target == "tag" {
+		id, _ := e.value.(string)
+		if name := userTags[id].name; name != "" {
+			label += ": " + name
+		}
+	}
+	hit := map[string]any{"rule_name": ruleName, "action": label, "suppressed": !e.Executable}
+	if e.Reason != "" {
+		hit["reason"] = e.Reason
+	}
+	return hit
+}
+
 type previewState struct {
 	Status  string          `json:"status"`
 	Branch  *int            `json:"branch_index"`
@@ -506,6 +522,8 @@ func SimulateSavedRulesWithOptions(ctx context.Context, db *database.DB, userID,
 			}
 			newGuards := guards.fork(input)
 			var hits []map[string]any
+			visible := count >= offset && len(matches) < limit
+			matched := false
 			stopped, oldStopped := false, false
 			actHadSuppressedRemoval := false
 			for _, r := range active {
@@ -544,35 +562,15 @@ func SimulateSavedRulesWithOptions(ctx context.Context, db *database.DB, userID,
 				if d.Status != "matched" {
 					continue
 				}
-				for i, a := range d.Actions {
-					label := a.Action
-					suppressed := d.Suppressed[i] != ""
-					reason := ""
-					if label == "add_tag" || label == "remove_tag" {
-						var p struct {
-							ID string `json:"tag_id"`
-						}
-						if json.Unmarshal(a.Params, &p) == nil {
-							tagID := strings.ToLower(strings.TrimSpace(p.ID))
-							if userTags[tagID].name != "" {
-								label += ": " + userTags[tagID].name
-							}
-						}
+				for _, effect := range newState.Effects {
+					matched = true
+					if effect.Reason == "removed_by_user" {
+						suppressedTagRemovalsTotal++
+						actHadSuppressedRemoval = true
 					}
-					if i < len(newState.Effects) {
-						effect := newState.Effects[i]
-						reason = effect.Reason
-						suppressed = !effect.Executable
-						if effect.Reason == "removed_by_user" {
-							suppressedTagRemovalsTotal++
-							actHadSuppressedRemoval = true
-						}
+					if visible {
+						hits = append(hits, effect.hit(r.Name, userTags))
 					}
-					hit := map[string]any{"rule_name": r.Name, "action": label, "suppressed": suppressed}
-					if reason != "" {
-						hit["reason"] = reason
-					}
-					hits = append(hits, hit)
 				}
 				if r.StopOnMatch {
 					stopped = true
@@ -581,11 +579,11 @@ func SimulateSavedRulesWithOptions(ctx context.Context, db *database.DB, userID,
 			if actHadSuppressedRemoval {
 				suppressedTagRemovalActivitiesTotal++
 			}
-			if len(hits) == 0 {
+			if !matched {
 				continue
 			}
 			count++
-			if count <= offset || len(matches) >= limit {
+			if !visible {
 				continue
 			}
 			title, _ := input["title"].(string)
