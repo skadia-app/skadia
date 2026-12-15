@@ -1,5 +1,5 @@
-import { useState, useCallback, useEffect, useMemo, useRef } from 'react'
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
+import { useState, useCallback, useEffect, useRef } from 'react'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import type {
   RouteWaypoint,
@@ -14,9 +14,6 @@ import {
   updateRoute,
   computeInternalRoute,
   computeRoute,
-  getElevationProfile,
-  legacyToRouteProfile,
-  type ElevationPoint,
   getProfileDefaults as fetchProfileDefaults,
 } from '@/api/routes'
 import { getElevationAtVerticesChunked } from '@/api/elevation-chunked'
@@ -45,7 +42,6 @@ import {
   combinedCoordinates as joinCoordinates,
   densifyLineString,
   extractElevationProfile,
-  profileFromOrderedSegments,
   rebuildOffroadGeometry,
   segmentsInWaypointOrder,
   segmentTotals,
@@ -59,6 +55,7 @@ import {
   statsFromSuggestion,
 } from './routePlanner/stats'
 import { INITIAL_STATE, usePlannerState, type RoutePlannerState, type SegmentKey } from './routePlanner/state'
+import { useRouteElevation } from './routePlanner/useRouteElevation'
 
 export { buildCombinedProfileFromSegments } from './routePlanner/geometry'
 export {
@@ -215,13 +212,6 @@ export function useRoutePlanner() {
   const queryClient = useQueryClient()
   const { addToast } = useToast()
   const loadedRouteRef = useRef<PlannedRoute | null>(null)
-
-  // Bug B (2026-04-25): tracks which source produced the current
-  // state.effectiveProfile ('segments' = full per-segment aggregate,
-  // 'dem-fallback' = 200-sample DEM resampling, 'none' = no profile yet).
-  // Used by the effectiveProfile-sync useEffect to reject regressions where
-  // a shorter dem-fallback would overwrite a longer segments-based profile.
-  const _prevSourceRef = useRef<'segments' | 'dem-fallback' | 'none'>('none')
 
   // Ref to fillOffroadAndApply so _calculateSegment (stable [] deps) can call it
   // without needing it as a dep (avoids recreating the calculate callback on
@@ -908,14 +898,6 @@ export function useRoutePlanner() {
 
       const routeStats = routeStatsForLoadedRoute(route)
 
-      // Bug B (2026-04-25): mark the deserialized profile as "segments"-grade
-      // so the effectiveProfile-sync useEffect's truncation-guard knows the
-      // current prev is full-resolution and rejects shorter dem-fallback
-      // candidates that may briefly appear during user edits.
-      if (route.elevation_profile != null && route.elevation_profile.length > 0) {
-        _prevSourceRef.current = 'segments'
-      }
-
       const skipBadRouterFetch = capabilitiesLoadedRef.current && !badRouterAvailableRef.current
       if (cached) {
         usingFallbackProfileRef.current = false
@@ -942,6 +924,7 @@ export function useRoutePlanner() {
         editingRouteVersion: route.version ?? null,
         // Spec §6.2 / §7.4: hydrate effectiveProfile + routeStats from DB.
         effectiveProfile: route.elevation_profile ?? null,
+        profileSource: route.elevation_profile?.length ? 'segments' : s.profileSource,
         routeSchemaVersion: route.route_schema_version ?? 0,
         routeStats,
         statsCache: {},
@@ -1124,10 +1107,6 @@ export function useRoutePlanner() {
       const routeStats = routeStatsForLoadedRoute(route)
       const segmentsSnapshot = route.segments
 
-      if (route.elevation_profile != null && route.elevation_profile.length > 0) {
-        _prevSourceRef.current = 'segments'
-      }
-
       const skipBadRouterFetch = capabilitiesLoadedRef.current && !badRouterAvailableRef.current
       if (cached) {
         usingFallbackProfileRef.current = false
@@ -1151,6 +1130,7 @@ export function useRoutePlanner() {
         editingRouteId: null,
         editingRouteVersion: null,
         effectiveProfile: route.elevation_profile ?? null,
+        profileSource: route.elevation_profile?.length ? 'segments' : s.profileSource,
         routeSchemaVersion: null,
         routeStats,
         statsCache: {},
@@ -1277,16 +1257,9 @@ export function useRoutePlanner() {
       isCalculating: false,
       routingEngine: 'badrouter',
       dirtyEngines: { ...st.dirtyEngines, badrouter: false },
-      // Critic #4 (MAJOR): hydrate effectiveProfile from suggestion top-level.
-      // Top-level is authoritative (Spec §6.4), per-feature is for per-segment
-      // wiring (already done via segElevationProfile above).
+      profileSource: s.elevation_profile?.length ? 'segments' : st.profileSource,
       effectiveProfile: s.elevation_profile ?? null,
     }))
-    // Bug B (2026-04-25): suggestion delivers a full top-level profile —
-    // mark as 'segments'-grade for the truncation-guard.
-    if (s.elevation_profile != null && s.elevation_profile.length > 0) {
-      _prevSourceRef.current = 'segments'
-    }
   }, [])
 
   const clear = useCallback(() => {
@@ -1615,130 +1588,7 @@ export function useRoutePlanner() {
     return saved
   }, [saveRouteMutation])
 
-  // ── Elevation profile (Spec §6.2 / Rev 2.3) ─────────────────────────────────
-  //
-  // Source 1 (primary): per-segment elevation_profile, delivered by the backend
-  //   in RouteSegment.elevation_profile (Phase 2/3.1) or later loaded by lazy fill (Phase 5).
-  // Source 2 (fallback): POST /elevation/profile against the combined geometry,
-  //   only when NO segment carries a profile.
-  // effectiveProfile is synchronized from these sources via useEffect and is the
-  // single source of truth for consumers and the save path.
-
-  // Build combined coordinate list from all segment geometries, sorted by
-  // waypoint order (state.segments is normally sorted, but defensive sort here
-  // covers the brief window between loadRoute and recalculateAll completing).
-  //
-  // Bug D fix (2026-04-25): combinedCoordinates, profileFromSegments, and
-  // _totalDistMForProfile used to be recalculated on EVERY render. Quickly setting
-  // multiple waypoints created constantly new array identities, causing a new
-  // queryKey for elevationProfileQuery, refetches, useEffect triggers, render storms,
-  // and UI jitter. useMemo binds these derivations to their real inputs only
-  // (segments + waypoints).
-  const { combinedCoordinates, profileFromSegments, _totalDistMForProfile } = useMemo(() => {
-    const sorted = segmentsInWaypointOrder(state.segments, state.waypoints)
-    const coords = joinCoordinates(sorted)
-    const totalDist = state.segments.reduce((acc, seg) => acc + seg.distance_m, 0)
-    const profile = profileFromOrderedSegments(sorted)
-    return {
-      combinedCoordinates: coords,
-      profileFromSegments: profile,
-      _totalDistMForProfile: totalDist,
-    }
-  }, [state.segments, state.waypoints])
-
-  // Fallback: POST /elevation/profile only when no segment carries a profile.
-  const needsBRouterFallback: boolean = profileFromSegments === null && combinedCoordinates.length >= 2
-
-  const combinedGeometry: GeoJSON.LineString | null = useMemo(
-    () => (needsBRouterFallback ? { type: 'LineString', coordinates: combinedCoordinates } : null),
-    [needsBRouterFallback, combinedCoordinates],
-  )
-
-  const elevationProfileQuery = useQuery<{ profile: ElevationPoint[] }>({
-    queryKey: [
-      'route-elevation-profile',
-      state.editingRouteId,
-      combinedCoordinates.length,
-      // Include first+last coordinate to detect waypoint moves with same point count
-      combinedCoordinates[0]?.toString(),
-      combinedCoordinates[combinedCoordinates.length - 1]?.toString(),
-    ],
-    queryFn: () => getElevationProfile(combinedGeometry!, { numPoints: 200 }),
-    enabled: needsBRouterFallback,
-    staleTime: 60 * 1000,
-  })
-
-  // Sync effectiveProfile from the two sources. Shallow-equality guard prevents
-  // re-render loops: buildCombinedProfileFromSegments returns a new array each
-  // render, so reference comparison alone would always trigger a state update.
-  //
-  // Bug B fix (2026-04-25): source tracking against elevation-profile truncation.
-  // Previously, the guard protected only `editingRouteId !== null` (loaded route).
-  // For a fresh route (editingRouteId=null), adding a waypoint with briefly incomplete
-  // profileFromSegments (new segment without an elevation_profile field, so distAccum
-  // advanced but no points were present) could let the DEM fallback (200-sample
-  // resampling) win and overwrite the existing full profile.
-  // New rule: when `prev` came from 'segments' and `next` comes from 'dem-fallback'
-  // AND `prev.length > next.length`, reject next. Engine-agnostic.
-  const nextSource: 'segments' | 'dem-fallback' | 'none' =
-    profileFromSegments !== null ? 'segments' : elevationProfileQuery.data ? 'dem-fallback' : 'none'
-  useEffect(() => {
-    const next: RouteElevationPoint[] | null =
-      profileFromSegments ??
-      (elevationProfileQuery.data
-        ? legacyToRouteProfile(elevationProfileQuery.data.profile, _totalDistMForProfile)
-        : null)
-    const s = getState()
-    const prev = s.effectiveProfile
-    if (prev === next) return
-    if (prev === null && next === null) return
-    // Perf (Wave 3, Fix 3): the equality check is intentionally O(1): length match
-    // plus first/last dist_m+ele_m. This is enough for 10k-point profiles because
-    // every profile modification changes either the length or the endpoint
-    // (waypoint moves change distAccum at the segment transition). A full scan would
-    // cost 40k comparisons per update without practical benefit.
-    if (
-      prev &&
-      next &&
-      prev.length === next.length &&
-      prev[0]?.dist_m === next[0]?.dist_m &&
-      prev[0]?.ele_m === next[0]?.ele_m &&
-      prev[prev.length - 1]?.dist_m === next[next.length - 1]?.dist_m &&
-      prev[prev.length - 1]?.ele_m === next[next.length - 1]?.ele_m
-    ) {
-      return
-    }
-    // Critic #6 (MAJOR, belt-and-suspenders): when editing a loaded route
-    // and a non-null full-resolution profile is already present (from
-    // route.elevation_profile or a completed lazy-fill), do NOT overwrite
-    // it with a shorter candidate (e.g. a 200-sample DEM resampling).
-    // The lazy-fill code-path is unaffected: it sets effectiveProfile via
-    // its own state update while prev is still null, so this guard is bypassed.
-    if (s.editingRouteId !== null && prev !== null && next !== null && prev.length > next.length) {
-      return
-    }
-    // Bug B fix (2026-04-25): engine-agnostic truncation protection.
-    // If the current profile came from the complete segment aggregate and the
-    // new candidate is a shorter DEM fallback (200-sample resampling), this is
-    // a regression. Typical symptom: a newly added segment briefly has no
-    // elevation_profile, so profileFromSegments becomes null and the DEM fallback
-    // wins. The previous editingRouteId guard only caught loaded routes.
-    // _prevSourceRef tracks the source of the current prev profile.
-    if (
-      prev !== null &&
-      next !== null &&
-      _prevSourceRef.current === 'segments' &&
-      nextSource === 'dem-fallback' &&
-      prev.length > next.length
-    ) {
-      return
-    }
-    _prevSourceRef.current = nextSource
-    updateState(st => ({ ...st, effectiveProfile: next }))
-    // profileFromSegments is recomputed each render (new identity), but the
-    // shallow-equality guard above no-ops when content is unchanged.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [state.segments, state.waypoints, elevationProfileQuery.data, _totalDistMForProfile])
+  const elevation = useRouteElevation(planner)
 
   const profileState: RoutePlannerProfileState =
     state.profileConfig === null
@@ -1809,12 +1659,7 @@ export function useRoutePlanner() {
     capabilities: capabilitiesQuery.data ?? null,
     capabilitiesLoading: capabilitiesQuery.isLoading,
 
-    // ── Elevation profile (Spec §6.2 / Rev 2.3) ──────────────────────────
-    // Single source of truth: effectiveProfile state (see useEffect above).
-    // Type: RouteElevationPoint[] — { dist_m, ele_m } in meters.
-    elevationProfile: state.effectiveProfile,
-    elevationProfileLoading: needsBRouterFallback && elevationProfileQuery.isLoading,
-
+    ...elevation,
     profile: profileState,
     scalePin,
     scaleHover,

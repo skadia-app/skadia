@@ -27,6 +27,7 @@ export interface RoutePlannerState {
   // Per-segment stats and the aggregate must change atomically with the geometry.
   statsCache: Record<string, RouteStats>
   effectiveProfile: RouteElevationPoint[] | null
+  profileSource: 'segments' | 'dem-fallback' | 'none'
   routeSchemaVersion: number | null
   lazyFillInProgress: boolean
   lazyFillToken: number
@@ -53,6 +54,7 @@ export const INITIAL_STATE: RoutePlannerState = {
   brouterProfile: 'hiking-mountain',
   routeStats: null,
   statsCache: {},
+  profileSource: 'none',
   effectiveProfile: null,
   routeSchemaVersion: null,
   lazyFillInProgress: false,
