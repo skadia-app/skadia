@@ -22,7 +22,7 @@ func TestRuleInputMainRow(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := tx.Exec(ctx, `
-		UPDATE activities SET recording_device_id = $1, timezone = '+05:45',
+		UPDATE activities SET recording_device_id = $1, timezone = '+05:45', started_at = '2025-01-31 18:30+00',
 			original_file_format = 'gpx', sport_type_is_manual = true
 		WHERE id = $2`, deviceID, actID); err != nil {
 		t.Fatal(err)
@@ -51,7 +51,8 @@ func TestRuleInputMainRow(t *testing.T) {
 		"recording_device_product_name": "Recorder", "gear_id": gearID, "gear_name": "TestBike-" + userID[:8],
 		"highest_summit": "Alpha", "climb_count": 3, "climb_category_max": 2, "has_hc_climb": true,
 		"weather_temp_c": 6.0, "weather_temp_min_c": -3.0, "weather_temp_max_c": 17.0, "weather_condition": "cloudy",
-		"surface_row_count": 1, "surface_gravel_pct": 100.0,
+		"surface_row_count": 1, "surface_gravel_pct": 100.0, "surface_paved_pct": 0.0,
+		"weekday": 6, "month": 2, "local_start_hour": 0, "is_weekend": true,
 		"timezone": "+05:45", "original_file_format": "gpx", "sport_type_is_manual": true,
 		"is_group_primary": false, "is_group_secondary": false, "is_manual_entry": false, "is_fused": false,
 	})

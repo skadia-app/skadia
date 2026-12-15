@@ -176,7 +176,7 @@ func conditionAvailable(c Condition, data map[string]any, blocked map[string]boo
 		}
 		return validLightPeriods(values)
 	case "season":
-		_, ok := seasonOf(data["month"])
+		_, ok := seasonOf(data["month"], data["start_lat"])
 		return ok
 	}
 	raw, loaded := data[f.Inputs[0]]
@@ -244,7 +244,7 @@ func evalCondition(c Condition, activity map[string]any) bool {
 	}
 	switch {
 	case c.Field == "season":
-		value, ok = seasonOf(value)
+		value, ok = seasonOf(value, activity["start_lat"])
 		if !ok {
 			return false
 		}
@@ -278,12 +278,16 @@ func evalCondition(c Condition, activity map[string]any) bool {
 	return compareScalar(c, value)
 }
 
-func seasonOf(value any) (string, bool) {
+func seasonOf(value, startLat any) (string, bool) {
 	month, ok := toFloatOK(value)
 	if !ok || month < 1 || month > 12 || math.Trunc(month) != month {
 		return "", false
 	}
-	return []string{"winter", "spring", "summer", "autumn"}[(int(month)%12)/3], true
+	idx := (int(month) % 12) / 3
+	if lat, ok := toFloatOK(startLat); ok && lat < 0 {
+		idx = (idx + 2) % 4
+	}
+	return []string{"winter", "spring", "summer", "autumn"}[idx], true
 }
 
 func validLightPeriods(values []string) bool {
