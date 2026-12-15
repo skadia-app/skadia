@@ -47,6 +47,7 @@ export interface DryRunRuleMatch {
   rule_name: string
   action: string
   suppressed: boolean
+  reason?: ComparisonEffectReason
 }
 
 export interface DryRunAllMatch {
@@ -63,6 +64,9 @@ export type ComparisonEffectReason =
   | 'ineligible_sport'
   | 'protected_modifier'
   | 'manual_assignment'
+  | 'manual_title'
+  | 'empty_template'
+  | 'description_not_empty'
   | 'external_suppressed'
   | 'source_unavailable'
   | 'unchanged'

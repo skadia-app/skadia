@@ -562,15 +562,10 @@ func SimulateSavedRulesWithOptions(ctx context.Context, db *database.DB, userID,
 					if i < len(newState.Effects) {
 						effect := newState.Effects[i]
 						reason = effect.Reason
-						switch effect.Reason {
-						case "removed_by_user":
-							suppressed = true
+						suppressed = !effect.Executable
+						if effect.Reason == "removed_by_user" {
 							suppressedTagRemovalsTotal++
 							actHadSuppressedRemoval = true
-						case "ineligible_sport", "protected_modifier", "missing_target":
-							suppressed = true
-						case "manual_assignment", "empty_template", "manual_title", "description_not_empty":
-							suppressed = true
 						}
 					}
 					hit := map[string]any{"rule_name": r.Name, "action": label, "suppressed": suppressed}

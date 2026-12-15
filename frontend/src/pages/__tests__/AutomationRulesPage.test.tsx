@@ -442,6 +442,7 @@ describe('Saved rule previews', () => {
           activity_title: 'Training',
           rules: [
             { rule_name: 'Send reminder', action: 'notify', suppressed: true },
+            { rule_name: 'Rename ride', action: 'set_name', suppressed: true, reason: 'manual_title' },
             { rule_name: 'Label outing', action: 'add_tag: Ride', suppressed: false },
           ],
         },
@@ -452,6 +453,7 @@ describe('Saved rule previews', () => {
     renderPage()
     fireEvent.click(await screen.findByRole('button', { name: 'Preview' }))
     expect(await screen.findByText(/Send reminder/)).toHaveTextContent('Suppressed')
+    expect(screen.getByText(/Rename ride/)).toHaveTextContent('Manual title protected')
     expect(screen.getByText(/Label outing/)).not.toHaveTextContent('Suppressed')
   })
 

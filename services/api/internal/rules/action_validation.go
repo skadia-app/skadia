@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 
@@ -235,6 +236,27 @@ func validateRuleActionParams(action ruleActionMap, surface string) error {
 	case "set_sport_type":
 		if !nonEmptyStringParam(params, "sport_type") {
 			return invalidParams("%s: set_sport_type requires params.sport_type", surface)
+		}
+	case "prepend_title", "append_title", "set_description":
+		limit, option := 200, "overwrite_manual"
+		tmpl, _ := params["template"].(string)
+		if actionName == "set_description" {
+			limit, option = 2000, "only_if_empty"
+		} else {
+			for _, token := range templateToken.FindAllString(tmpl, -1) {
+				key, _, _ := strings.Cut(token[1:len(token)-1], "|")
+				if strings.TrimSpace(key) == "title" {
+					return invalidParams("%s: title fragments cannot include {title}", surface)
+				}
+			}
+		}
+		if strings.TrimSpace(tmpl) == "" || utf8.RuneCountInString(tmpl) > limit {
+			return invalidParams("%s: %s requires a template of 1 to %d characters", surface, actionName, limit)
+		}
+		if value, ok := params[option]; ok {
+			if _, valid := value.(bool); !valid {
+				return invalidParams("%s: %s must be boolean", surface, option)
+			}
 		}
 	case "set_name":
 		if !nonEmptyStringParam(params, "template") {
