@@ -3,7 +3,6 @@ package database
 import (
 	"bytes"
 	"context"
-
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -27,21 +26,18 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/tags"
 )
 
-// gearSelectCols are the columns returned by gear queries.
-// total_moving_time_s + total_elevation_loss_m are aggregated server-side
-// (recompute-flow in RecomputeGearAggregates) and exposed for ski / downhill
-// disciplines where descent and moving-time are the primary load metrics.
 const gearSelectCols = `id, user_id, name, type, scope, sub_type, brand, model,
 	total_distance_m, total_time_s, total_moving_time_s,
 	total_elevation_gain_m, total_elevation_loss_m, total_activities,
 	purchased_at, retired_at, is_retired, status, applicable_sport_predicates, notes, created_at,
 	attributes, modifiers`
 
-// scanGear scans a gear row into a model.Gear.
-// pgx v5 uses binary protocol for dates (OID 1082) which cannot be scanned
-// directly into *string — use pgtype.Date as intermediate and format manually.
 func scanGear(row pgx.Row) (*model.Gear, error) {
-	var g model.Gear
+	return scanOptionalRow(row, scanGearRow)
+}
+
+func scanGearRow(g *model.Gear, row pgx.Row) error {
+	// Decode binary dates before formatting them for the API.
 	var purchasedAt, retiredAt pgtype.Date
 	var predicateJSON, attributesJSON, modifiersJSON []byte
 	err := row.Scan(
@@ -51,11 +47,8 @@ func scanGear(row pgx.Row) (*model.Gear, error) {
 		&purchasedAt, &retiredAt, &g.IsRetired, &g.Status, &predicateJSON, &g.Notes, &g.CreatedAt,
 		&attributesJSON, &modifiersJSON,
 	)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, nil
-	}
 	if err != nil {
-		return nil, err
+		return err
 	}
 	if purchasedAt.Valid {
 		s := purchasedAt.Time.Format("2006-01-02")
@@ -67,7 +60,7 @@ func scanGear(row pgx.Row) (*model.Gear, error) {
 	}
 	if len(predicateJSON) > 0 {
 		if err := json.Unmarshal(predicateJSON, &g.ApplicableSportPredicates); err != nil {
-			return nil, fmt.Errorf("scan gear applicable_sport_predicates: %w", err)
+			return fmt.Errorf("scan gear applicable_sport_predicates: %w", err)
 		}
 	}
 	if g.ApplicableSportPredicates == nil {
@@ -77,7 +70,7 @@ func scanGear(row pgx.Row) (*model.Gear, error) {
 	g.DefaultSportPredicates = g.ApplicableSportPredicates
 	if len(attributesJSON) > 0 && string(attributesJSON) != "{}" {
 		if err := json.Unmarshal(attributesJSON, &g.Attributes); err != nil {
-			return nil, fmt.Errorf("scan gear attributes: %w", err)
+			return fmt.Errorf("scan gear attributes: %w", err)
 		}
 	}
 	if g.Attributes == nil {
@@ -85,13 +78,13 @@ func scanGear(row pgx.Row) (*model.Gear, error) {
 	}
 	if len(modifiersJSON) > 0 && string(modifiersJSON) != "{}" {
 		if err := json.Unmarshal(modifiersJSON, &g.Modifiers); err != nil {
-			return nil, fmt.Errorf("scan gear modifiers: %w", err)
+			return fmt.Errorf("scan gear modifiers: %w", err)
 		}
 	}
 	if g.Modifiers == nil {
 		g.Modifiers = map[string]any{}
 	}
-	return &g, nil
+	return nil
 }
 
 // componentSelectCols are the columns returned by component queries.
@@ -147,8 +140,6 @@ func scanComponent(row pgx.Row) (*model.GearComponent, error) {
 	return &c, nil
 }
 
-// --- Gear CRUD ---
-
 func (db *DB) ListGear(ctx context.Context, userID string, status string) ([]model.Gear, error) {
 	var rows pgx.Rows
 	var err error
@@ -164,64 +155,23 @@ func (db *DB) ListGear(ctx context.Context, userID string, status string) ([]mod
 	if err != nil {
 		return nil, fmt.Errorf("list gear: %w", err)
 	}
-	defer rows.Close()
+	return scanList(rows, scanGearRow, "gear", "gear")
+}
 
-	var items []model.Gear
-	for rows.Next() {
-		var g model.Gear
-		var purchasedAt, retiredAt pgtype.Date
-		var predicateJSON, attributesJSON, modifiersJSON []byte
-		if err := rows.Scan(
-			&g.ID, &g.UserID, &g.Name, &g.Type, &g.Scope, &g.SubType, &g.Brand, &g.Model,
-			&g.TotalDistanceM, &g.TotalTimeS, &g.TotalMovingTimeS,
-			&g.TotalElevationGainM, &g.TotalElevationLossM, &g.TotalActivities,
-			&purchasedAt, &retiredAt, &g.IsRetired, &g.Status, &predicateJSON, &g.Notes, &g.CreatedAt,
-			&attributesJSON, &modifiersJSON,
-		); err != nil {
-			return nil, fmt.Errorf("scan gear: %w", err)
-		}
-		if purchasedAt.Valid {
-			s := purchasedAt.Time.Format("2006-01-02")
-			g.PurchasedAt = &s
-		}
-		if retiredAt.Valid {
-			s := retiredAt.Time.Format("2006-01-02")
-			g.RetiredAt = &s
-		}
-		if len(predicateJSON) > 0 {
-			if err := json.Unmarshal(predicateJSON, &g.ApplicableSportPredicates); err != nil {
-				return nil, fmt.Errorf("scan gear applicable_sport_predicates: %w", err)
-			}
-		}
-		if g.ApplicableSportPredicates == nil {
-			g.ApplicableSportPredicates = []gearpkg.GearDefaultPredicate{}
-		}
-		g.DefaultSportPredicates = g.ApplicableSportPredicates
-		if len(attributesJSON) > 0 && string(attributesJSON) != "{}" {
-			if err := json.Unmarshal(attributesJSON, &g.Attributes); err != nil {
-				return nil, fmt.Errorf("scan gear attributes: %w", err)
-			}
-		}
-		if g.Attributes == nil {
-			g.Attributes = map[string]any{}
-		}
-		if len(modifiersJSON) > 0 && string(modifiersJSON) != "{}" {
-			if err := json.Unmarshal(modifiersJSON, &g.Modifiers); err != nil {
-				return nil, fmt.Errorf("scan gear modifiers: %w", err)
-			}
-		}
-		if g.Modifiers == nil {
-			g.Modifiers = map[string]any{}
-		}
-		items = append(items, g)
+// An explicit empty list clears the predicates even when the legacy field
+// is populated. Updates skip this step entirely when both fields are absent.
+func marshalGearPredicates(applicable, legacy *[]gearpkg.GearDefaultPredicate) ([]byte, error) {
+	var raw []gearpkg.GearDefaultPredicate
+	if applicable != nil {
+		raw = *applicable
+	} else if legacy != nil {
+		raw = *legacy
 	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("list gear: %w", err)
+	predicates, err := gearpkg.NormalizeGearDefaultPredicates(raw)
+	if err != nil {
+		return nil, err
 	}
-	if items == nil {
-		items = []model.Gear{}
-	}
-	return items, nil
+	return json.Marshal(predicates)
 }
 
 func (db *DB) CreateGear(ctx context.Context, userID string, create *model.GearCreate) (*model.Gear, error) {
@@ -241,20 +191,7 @@ func (db *DB) CreateGear(ctx context.Context, userID string, create *model.GearC
 }
 
 func (db *DB) CreateGearTx(ctx context.Context, tx pgx.Tx, userID string, create *model.GearCreate) (*model.Gear, error) {
-	// Three-state merge: prefer ApplicableSportPredicates, fall back to
-	// DefaultSportPredicates; nil pointer means "not sent / use default".
-	// A non-nil pointer to an empty slice explicitly clears predicates.
-	var rawPredicates []gearpkg.GearDefaultPredicate
-	if create.ApplicableSportPredicates != nil {
-		rawPredicates = *create.ApplicableSportPredicates
-	} else if create.DefaultSportPredicates != nil {
-		rawPredicates = *create.DefaultSportPredicates
-	}
-	predicates, err := gearpkg.NormalizeGearDefaultPredicates(rawPredicates)
-	if err != nil {
-		return nil, fmt.Errorf("create gear: %w", err)
-	}
-	predicateJSON, err := json.Marshal(predicates)
+	predicateJSON, err := marshalGearPredicates(create.ApplicableSportPredicates, create.DefaultSportPredicates)
 	if err != nil {
 		return nil, fmt.Errorf("create gear: %w", err)
 	}
@@ -314,7 +251,11 @@ func (db *DB) CreateGearTx(ctx context.Context, tx pgx.Tx, userID string, create
 		}
 	}
 
-	components, err := listComponentsOn(ctx, tx, g.ID)
+	return gearWithComponents(ctx, tx, g)
+}
+
+func gearWithComponents(ctx context.Context, q Querier, g *model.Gear) (*model.Gear, error) {
+	components, err := listComponentsOn(ctx, q, g.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -333,13 +274,7 @@ func (db *DB) GetGear(ctx context.Context, id string) (*model.Gear, error) {
 		return nil, nil
 	}
 
-	// Load components
-	components, err := db.listComponents(ctx, id)
-	if err != nil {
-		return nil, err
-	}
-	g.Components = components
-	return g, nil
+	return gearWithComponents(ctx, db.Pool, g)
 }
 
 func (db *DB) UpdateGear(ctx context.Context, id string, update *model.GearUpdate) (*model.Gear, error) {
@@ -359,6 +294,45 @@ func (db *DB) UpdateGear(ctx context.Context, id string, update *model.GearUpdat
 }
 
 func (db *DB) UpdateGearTx(ctx context.Context, tx pgx.Tx, id string, update *model.GearUpdate) (*model.Gear, error) {
+	b, err := gearUpdateFields(update)
+	if err != nil {
+		return nil, err
+	}
+	var g *model.Gear
+	if b.HasSets() {
+		args := append(b.Args(), id)
+		query := fmt.Sprintf(
+			`UPDATE gear SET %s WHERE id = $%d RETURNING `+gearSelectCols,
+			b.Clause(), b.NextIdx(),
+		)
+		g, err = scanGear(tx.QueryRow(ctx, query, args...))
+		if err != nil {
+			return nil, fmt.Errorf("update gear: %w", err)
+		}
+	} else {
+		// No top-level fields changed — just look up the row inside the tx so
+		// downstream component-apply still has a consistent owner snapshot.
+		g, err = scanGear(tx.QueryRow(ctx,
+			`SELECT `+gearSelectCols+` FROM gear WHERE id = $1`, id,
+		))
+		if err != nil {
+			return nil, fmt.Errorf("update gear: lookup: %w", err)
+		}
+	}
+	if g == nil {
+		return nil, nil
+	}
+
+	if update.Components != nil {
+		if err := db.ApplyGearComponents(ctx, tx, id, g.UserID, *update.Components); err != nil {
+			return nil, fmt.Errorf("update gear: apply components: %w", err)
+		}
+	}
+
+	return gearWithComponents(ctx, tx, g)
+}
+
+func gearUpdateFields(update *model.GearUpdate) (*setBuilder, error) {
 	b := newSetBuilder(1)
 
 	if update.Name != nil {
@@ -385,25 +359,8 @@ func (db *DB) UpdateGearTx(ctx context.Context, tx pgx.Tx, id string, update *mo
 	if update.IsRetired != nil {
 		b.Set("is_retired", *update.IsRetired)
 	}
-	// Three-state merge: prefer ApplicableSportPredicates, fall back to
-	// DefaultSportPredicates. A nil pointer means the field was not sent —
-	// leave the DB column unchanged. A non-nil pointer to an empty slice
-	// explicitly clears the column to [].
-	var rawPredicates []gearpkg.GearDefaultPredicate
-	updatePredicates := false
-	if update.ApplicableSportPredicates != nil {
-		rawPredicates = *update.ApplicableSportPredicates
-		updatePredicates = true
-	} else if update.DefaultSportPredicates != nil {
-		rawPredicates = *update.DefaultSportPredicates
-		updatePredicates = true
-	}
-	if updatePredicates {
-		predicates, err := gearpkg.NormalizeGearDefaultPredicates(rawPredicates)
-		if err != nil {
-			return nil, fmt.Errorf("update gear: %w", err)
-		}
-		predicateJSON, err := json.Marshal(predicates)
+	if update.ApplicableSportPredicates != nil || update.DefaultSportPredicates != nil {
+		predicateJSON, err := marshalGearPredicates(update.ApplicableSportPredicates, update.DefaultSportPredicates)
 		if err != nil {
 			return nil, fmt.Errorf("update gear: %w", err)
 		}
@@ -438,48 +395,7 @@ func (db *DB) UpdateGearTx(ctx context.Context, tx pgx.Tx, id string, update *mo
 	if update.WeightG != nil {
 		b.Set("weight_g", *update.WeightG)
 	}
-
-	var g *model.Gear
-	var err error
-	if b.HasSets() {
-		args := append(b.Args(), id)
-		query := fmt.Sprintf(
-			`UPDATE gear SET %s WHERE id = $%d RETURNING `+gearSelectCols,
-			b.Clause(), b.NextIdx(),
-		)
-		g, err = scanGear(tx.QueryRow(ctx, query, args...))
-		if err != nil {
-			return nil, fmt.Errorf("update gear: %w", err)
-		}
-		if g == nil {
-			return nil, nil
-		}
-	} else {
-		// No top-level fields changed — just look up the row inside the tx so
-		// downstream component-apply still has a consistent owner snapshot.
-		g, err = scanGear(tx.QueryRow(ctx,
-			`SELECT `+gearSelectCols+` FROM gear WHERE id = $1`, id,
-		))
-		if err != nil {
-			return nil, fmt.Errorf("update gear: lookup: %w", err)
-		}
-		if g == nil {
-			return nil, nil
-		}
-	}
-
-	if update.Components != nil {
-		if err := db.ApplyGearComponents(ctx, tx, id, g.UserID, *update.Components); err != nil {
-			return nil, fmt.Errorf("update gear: apply components: %w", err)
-		}
-	}
-
-	components, err := listComponentsOn(ctx, tx, id)
-	if err != nil {
-		return nil, err
-	}
-	g.Components = components
-	return g, nil
+	return b, nil
 }
 
 func (db *DB) RetireGear(ctx context.Context, id string) error {
@@ -4906,8 +4822,6 @@ func (db *DB) UpdateGearIdempotencyResponse(ctx context.Context, userID, route, 
 	}
 	return nil
 }
-
-// --- Gear lookup-by-name ---
 
 // GearNameCandidate is a slim gear row returned for name-ambiguity resolution.
 type GearNameCandidate struct {
