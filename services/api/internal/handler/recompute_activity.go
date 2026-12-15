@@ -3,6 +3,7 @@ package handler
 import (
 	"context"
 	"fmt"
+	"log/slog"
 
 	"github.com/jackc/pgx/v5"
 
@@ -73,4 +74,61 @@ func (r *activityRecompute) reload(ctx context.Context) (*model.Activity, error)
 		return nil, pgx.ErrNoRows
 	}
 	return activity, nil
+}
+
+// rewriteFromOriginal keeps the parser's sport reference separate from the
+// sport used by enrichment, matching and the metadata companion.
+func (r *activityRecompute) rewriteFromOriginal(ctx context.Context, original *recomputeOriginal) (*model.ActivityData, error) {
+	data, info := original.data, original.info
+	if original.sidecar != nil && r.scope.doStage1 {
+		existing, err := r.reload(ctx)
+		if err != nil {
+			return nil, err
+		}
+		fields := manualSidecarEnrichmentFields(original.sidecar, existing)
+		if len(fields) > 0 {
+			if err := r.h.DB.UpdateEnrichmentFields(ctx, r.activityID, fields); err != nil {
+				slog.Error("reprocess: update title/description failed", "id", r.activityID, "error", err)
+			}
+		}
+	}
+
+	rewriteSport := r.scope.doSportType && !info.SportTypeIsManual
+	sportType, subType := prepareReprocessSport(data, info, rewriteSport, r.scope.writesMetrics())
+	// Trims and splits affect metrics and metadata. The stream and track
+	// still cover the whole recording.
+	if original.sidecar == nil {
+		if err := r.h.keepStoredEditWindow(ctx, r.activityID, info.UserID, data, sportType, subType); err != nil {
+			return nil, fmt.Errorf("keep edit window: %w", err)
+		}
+	}
+
+	if r.scope.doStreams {
+		if err := r.replaceStreams(ctx, data); err != nil {
+			return nil, err
+		}
+	}
+	if r.scope.doSensors {
+		if err := r.replaceSensors(ctx, data); err != nil {
+			return nil, err
+		}
+	}
+	if r.scope.doDetails {
+		if err := r.replaceDetails(ctx, data); err != nil {
+			return nil, err
+		}
+	}
+	if err := r.updateMetrics(ctx, original, rewriteSport); err != nil {
+		return nil, err
+	}
+
+	final := reprocessFinalActivityData(data, info, rewriteSport, sportType, subType)
+	if original.sidecar != nil {
+		activity, err := r.reload(ctx)
+		if err != nil {
+			return nil, err
+		}
+		keepStoredTotalsAbsentFromSidecar(final, activity)
+	}
+	return final, nil
 }

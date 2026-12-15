@@ -14,7 +14,6 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
-	"golang.org/x/sync/errgroup"
 
 	"github.com/skadia-app/skadia/services/api/internal/activitysync"
 	"github.com/skadia-app/skadia/services/api/internal/activityutil"
@@ -333,7 +332,6 @@ func (h *Handler) reprocessActivity(ctx context.Context, activityID, userID stri
 		return nil
 	}
 
-	info, data, mf := original.info, original.data, original.sidecar
 	allScope := flags.allScope
 	doStreams := flags.doStreams
 	doSensors := flags.doSensors
@@ -361,176 +359,9 @@ func (h *Handler) reprocessActivity(ctx context.Context, activityID, userID stri
 	doGeoData := flags.doGeoData
 	doTotals := flags.rechecksTotals()
 
-	fromSidecar := mf != nil
-	if fromSidecar {
-		if doStage1 {
-			existing, getErr := h.DB.GetActivity(ctx, activityID)
-			if getErr != nil {
-				return getErr
-			}
-			if existing == nil || existing.UserID != userID {
-				return pgx.ErrNoRows
-			}
-			enrichFields := manualSidecarEnrichmentFields(mf, existing)
-			if len(enrichFields) > 0 {
-				if eErr := h.DB.UpdateEnrichmentFields(ctx, activityID, enrichFields); eErr != nil {
-					slog.Error("reprocess: update title/description failed", "id", activityID, "error", eErr)
-				}
-			}
-		}
-
-	}
-	// Sport columns are rewritten from the file only when the sport_type scope
-	// is requested and the user has not set the sport by hand.
-	skipSport := info.SportTypeIsManual || !doSportType
-
-	// 3b. Reconcile the parsed sport with the stored one (a file without a
-	// sport keeps the stored sport) and derive moving time with the tuple
-	// the activity carries after this reprocess.
-	activitySport, activitySubType := prepareReprocessSport(data, info, !skipSport, doMetrics || doSportType)
-
-	// 3c. Keep the window the user trimmed or split the activity to: the
-	// parse covers the whole original file, while the metric columns, the
-	// heatmap start time, Stage 1 and the .meta companion must see the edited
-	// activity (heatmap lines and track stay whole, like the stored streams).
-	// A sidecar carries no streams to window; its values are the entered
-	// totals.
-	if !fromSidecar {
-		if err := h.keepStoredEditWindow(ctx, activityID, info.UserID, data, activitySport, activitySubType); err != nil {
-			return fmt.Errorf("keep edit window: %w", err)
-		}
-	}
-
-	if doStreams {
-		if err := run.replaceStreams(ctx, data); err != nil {
-			return err
-		}
-	}
-	if doSensors {
-		if err := run.replaceSensors(ctx, data); err != nil {
-			return err
-		}
-	}
-
-	// 5b. Delete + re-insert activity details (laps, splits, lengths, climb pro, events, sets, jumps, hr data, segment laps, time-in-zone).
-	if doDetails {
-		// Batch all 10 deletes in one round-trip (laps are deleted inside InsertLaps).
-		detailBatch := &pgx.Batch{}
-		detailBatch.Queue("DELETE FROM activity_splits WHERE activity_id = $1", activityID)
-		detailBatch.Queue("DELETE FROM activity_split_summaries WHERE activity_id = $1", activityID)
-		detailBatch.Queue("DELETE FROM activity_lengths WHERE activity_id = $1", activityID)
-		detailBatch.Queue("DELETE FROM activity_climb_pro_events WHERE activity_id = $1", activityID)
-		detailBatch.Queue("DELETE FROM activity_events WHERE activity_id = $1", activityID)
-		detailBatch.Queue("DELETE FROM activity_sets WHERE activity_id = $1", activityID)
-		detailBatch.Queue("DELETE FROM activity_jumps WHERE activity_id = $1", activityID)
-		detailBatch.Queue("DELETE FROM activity_hr_data WHERE activity_id = $1", activityID)
-		detailBatch.Queue("DELETE FROM activity_segment_laps WHERE activity_id = $1", activityID)
-		detailBatch.Queue("DELETE FROM activity_time_in_zone WHERE activity_id = $1", activityID)
-		br := h.DB.Pool.SendBatch(ctx, detailBatch)
-		for range 10 {
-			if _, err := br.Exec(); err != nil {
-				br.Close()
-				return fmt.Errorf("batch delete details: %w", err)
-			}
-		}
-		br.Close()
-
-		// Parallel inserts via errgroup.
-		g, gCtx := errgroup.WithContext(ctx)
-		g.Go(func() error { return h.DB.InsertLaps(gCtx, activityID, data.Laps) })
-		g.Go(func() error { return h.DB.InsertSplits(gCtx, activityID, data.Splits) })
-		g.Go(func() error { return h.DB.InsertSplitSummaries(gCtx, activityID, data.SplitSummaries) })
-		g.Go(func() error { return h.DB.InsertLengths(gCtx, activityID, data.Lengths) })
-		g.Go(func() error { return h.DB.InsertClimbProEvents(gCtx, activityID, data.ClimbProEvents) })
-		g.Go(func() error { return h.DB.InsertActivityEvents(gCtx, activityID, data.Events) })
-		g.Go(func() error { return h.DB.InsertActivitySets(gCtx, activityID, data.Sets) })
-		g.Go(func() error { return h.DB.InsertActivityJumps(gCtx, activityID, data.Jumps) })
-		g.Go(func() error { return h.DB.InsertActivityHrData(gCtx, activityID, data.HrData) })
-		g.Go(func() error { return h.DB.InsertActivitySegmentLaps(gCtx, activityID, data.SegmentLaps) })
-		if err := g.Wait(); err != nil {
-			return fmt.Errorf("insert details: %w", err)
-		}
-
-		// Session-level time-in-zone (after inserts since activity_time_in_zone was deleted above)
-		if len(data.TimeInZoneData) > 0 {
-			if err := h.DB.SaveTimeInZones(ctx, activityID, nil, nil, data.TimeInZoneData); err != nil {
-				slog.Warn("reprocess: save time-in-zone failed", "id", activityID, "error", err)
-			}
-		}
-		for lapID, zones := range data.LapTimeInZones {
-			id := lapID
-			if err := h.DB.SaveTimeInZones(ctx, activityID, &id, nil, zones); err != nil {
-				slog.Warn("reprocess: save lap time-in-zone", "err", err, "lap_id", id)
-			}
-		}
-		for slID, zones := range data.SegmentLapTimeInZones {
-			id := slID
-			if err := h.DB.SaveTimeInZones(ctx, activityID, nil, &id, zones); err != nil {
-				slog.Warn("reprocess: save segment-lap time-in-zone", "err", err, "segment_lap_id", id)
-			}
-		}
-
-		// Developer field definitions (idempotent upsert)
-		if len(data.DeveloperFieldDefs) > 0 {
-			if err := h.DB.UpsertDeveloperFieldDefs(ctx, data.DeveloperFieldDefs); err != nil {
-				slog.Warn("reprocess: upsert developer field defs failed", "id", activityID, "error", err)
-			}
-		}
-
-		// Workout + link to activity
-		if data.Workout != nil {
-			workoutID, err := h.DB.UpsertWorkout(ctx, userID, *data.Workout, data.WorkoutSteps)
-			if err != nil {
-				slog.Warn("reprocess: upsert workout failed", "id", activityID, "error", err)
-			} else if workoutID != "" {
-				if err := h.DB.SetActivityWorkoutID(ctx, activityID, workoutID); err != nil {
-					slog.Warn("reprocess: set activity workout id failed", "id", activityID, "error", err)
-				}
-			}
-		}
-	}
-
-	// 6. Update metrics in one of two explicit modes:
-	//   - parser-metrics-only when sport_type is user-managed (manual override) or
-	//     the caller did not request the sport_type scope. This path skips the
-	//     sport columns and the four system modifier flags entirely so the
-	//     BEFORE UPDATE trigger has zero Direction-B/C/D work to do.
-	//   - sport-and-modifier refresh otherwise. The DB method routes this through
-	//     WithSystemModifierTagSyncSuspended so the per-row trigger does not rewrite
-	//     denormalized tag state for the row; resync repairs once at commit.
-	if doMetrics || doSportType {
-		var metricsErr error
-		if fromSidecar {
-			metricsErr = h.DB.UpdateSidecarActivityMetrics(ctx, activityID, data, database.SidecarMetricsOptions{
-				IncludeSportAndModifiers: !skipSport,
-				ManualEntry:              info.FileFormat == "manual",
-			})
-		} else if skipSport {
-			metricsErr = h.DB.UpdateActivityParserMetrics(ctx, activityID, data)
-		} else {
-			metricsErr = h.DB.UpdateActivityMetricsWithSportAndModifiers(ctx, activityID, data)
-		}
-		if metricsErr != nil {
-			return fmt.Errorf("update metrics: %w", metricsErr)
-		}
-	} else if doStreams || doDetails || doSensors {
-		// The check reads the stream, the timer events and the sensors;
-		// re-evaluate the stored file values on the rewritten inputs.
-		if _, err := h.DB.ApplyActivityTotals(ctx, activityID, database.TotalsOptions{}); err != nil {
-			return fmt.Errorf("apply totals: %w", err)
-		}
-	}
-
-	// Stage 1, the surface gate and the .meta companion see the activity's
-	// final sport, not the parsed reference tuple.
-	finalData := reprocessFinalActivityData(data, info, !skipSport, activitySport, activitySubType)
-
-	if fromSidecar {
-		activity, err := run.reload(ctx)
-		if err != nil {
-			return err
-		}
-		keepStoredTotalsAbsentFromSidecar(finalData, activity)
+	finalData, err := run.rewriteFromOriginal(ctx, original)
+	if err != nil {
+		return err
 	}
 	// 7d. Geo data cleanup (summits, settlements, forests, water, lifts, track analysis, borders).
 	// Deletes are per-submodule so only selected data is cleared.
@@ -644,7 +475,7 @@ func (h *Handler) reprocessActivity(ctx context.Context, activityID, userID stri
 	if h.GraphManager != nil {
 		gr = h.GraphManager.Reader()
 	}
-	if doStreamEnrichment && data.HasGPS {
+	if doStreamEnrichment && finalData.HasGPS {
 		stream := enrichment.StreamEnrichmentSettings{EnableStopDetection: doStops, EnableAscentDetection: doAscents, EnableIntervalDetection: doIntervals, EnableLiftDetection: doLifts}
 		if allScope {
 			settings, err := h.DB.GetEnrichmentSettings(ctx, userID)
@@ -668,12 +499,12 @@ func (h *Handler) reprocessActivity(ctx context.Context, activityID, userID stri
 			return err
 		}
 	}
-	if doGeoData && data.HasGPS && allScope {
-		if err := enrichment.RunImportGeo(ctx, h.DB, userID, activityID, activitySport, finalData.IsVirtual, gr); err != nil {
+	if doGeoData && finalData.HasGPS && allScope {
+		if err := enrichment.RunImportGeo(ctx, h.DB, userID, activityID, finalData.SportType, finalData.IsVirtual, gr); err != nil {
 			slog.Warn("reprocess geo enrichment failed", "activity_id", activityID, "error", err)
 		}
 	}
-	if doGeoData && data.HasGPS && !allScope {
+	if doGeoData && finalData.HasGPS && !allScope {
 		// Build GeoEnrichmentSettings from selected submodule flags.
 		// User-configured radius is preserved by loading enrichment settings.
 		geoSettings := enrichment.GeoEnrichmentSettings{
@@ -799,7 +630,7 @@ func (h *Handler) reprocessActivity(ctx context.Context, activityID, userID stri
 			}
 		}
 	}
-	activitySport, activitySubType = segmentMatchSportTupleForReprocess(nil, activity)
+	activitySport, activitySubType := segmentMatchSportTupleForReprocess(nil, activity)
 	finalData.SportType, finalData.SubType = activitySport, activitySubType
 	finalData.IsIndoor, finalData.IsElectric, finalData.IsVirtual, finalData.IsCommute = activity.IsIndoor, activity.IsElectric, activity.IsVirtual, activity.IsCommute
 	if activity.DistanceM != nil {
