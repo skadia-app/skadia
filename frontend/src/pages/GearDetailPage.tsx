@@ -5,13 +5,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { CircleHelp } from 'lucide-react'
 import { getActiveSchema } from '@/lib/gearSchema'
-import {
-  gearTypeAppliesToTarget,
-  gearTypeAttributes,
-  gearTypeLabel as schemaGearTypeLabel,
-  gearSchemaLabelCandidates,
-  gearTypeScope,
-} from '@/lib/gearSchemaHelpers'
+import { gearTypeAttributes, gearSchemaLabelCandidates, gearTypeScope } from '@/lib/gearSchemaHelpers'
 import {
   fetchGearDetail,
   updateGear,
@@ -19,9 +13,6 @@ import {
   createComponent,
   updateComponent,
   deleteComponent,
-  transferComponent,
-  getComponentHistory,
-  fetchGear,
   getChainRotation,
   createChainRotation,
   updateChainRotation,
@@ -47,7 +38,6 @@ import type {
   Gear,
   GearComponent,
   GearStatus,
-  ComponentAssignment,
   ChainRotationMember,
   GearServiceEvent,
   GearServiceInterval,
@@ -64,7 +54,6 @@ import {
   type ServiceMetricKey,
 } from '@/lib/gearUsageMetrics'
 import { displayServiceIntervalName } from '@/lib/i18nDisplay'
-import { supportedLanguageFrom } from '@/i18n/localizedString'
 import GearForm from '@/components/GearForm'
 import GearDocumentSection from '@/components/GearDocumentSection'
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs'
@@ -86,6 +75,8 @@ import {
 import GearDetailHeader from '@/components/gear/detail/GearDetailHeader'
 import { formatDateShort } from '@/components/gear/detail/formatDate'
 import { GearImagesSection, ComponentImagesSection } from '@/components/gear/detail/GearImages'
+import TransferDialog from '@/components/gear/detail/TransferDialog'
+import ComponentHistoryPanel from '@/components/gear/detail/ComponentHistoryPanel'
 
 // Valid tab values for URL-param sync.
 type GearDetailTab = 'stammdaten' | 'geometry' | 'sports' | 'components' | 'setups' | 'wear'
@@ -573,7 +564,6 @@ function ComponentsList({
                   {transferringId === comp.id && (
                     <TransferDialog
                       component={comp}
-                      componentId={comp.id}
                       currentGearId={gearId}
                       currentGearType={gearType}
                       onClose={() => setTransferringId(null)}
@@ -715,154 +705,6 @@ function cssEscapeIdentifier(value: string): string {
     return CSS.escape(value)
   }
   return value.replace(/["\\]/g, '\\$&')
-}
-
-// ── Transfer Dialog ─────────────────────────────────────────────────────────────
-
-function TransferDialog({
-  component,
-  componentId,
-  currentGearId,
-  currentGearType,
-  onClose,
-}: {
-  component: GearComponent
-  componentId: string
-  currentGearId: string
-  currentGearType: string
-  onClose: () => void
-}) {
-  const { t, i18n } = useTranslation()
-  const language = supportedLanguageFrom(i18n.language)
-  const queryClient = useQueryClient()
-  const [targetId, setTargetId] = useState('')
-
-  const { data: allGear } = useQuery({
-    queryKey: ['gear-for-transfer'],
-    queryFn: () => fetchGear('active'),
-  })
-
-  const mutation = useMutation({
-    mutationFn: () => transferComponent(componentId, targetId),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['gear-detail'] })
-      queryClient.invalidateQueries({ queryKey: ['gear'] })
-      onClose()
-    },
-  })
-
-  const schema = getActiveSchema()
-  const targets =
-    allGear?.filter(g => g.id !== currentGearId && isTransferTargetCompatible(component, currentGearType, g, schema)) ??
-    []
-
-  return (
-    <div className="mt-3 p-3 bg-blue-50 dark:bg-blue-900/20 rounded-lg">
-      <div className="text-sm font-medium text-blue-900 dark:text-blue-300 mb-2">
-        {t('gearPages.components.transferComponent')}
-      </div>
-      <div className="flex items-center gap-2">
-        <select
-          value={targetId}
-          onChange={e => setTargetId(e.target.value)}
-          className="flex-1 rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 text-sm px-2.5 py-1.5 text-neutral-900 dark:text-neutral-100"
-        >
-          <option value="">{t('gearPages.components.chooseTarget')}</option>
-          {targets.map(g => (
-            <option key={g.id} value={g.id}>
-              {g.name} ({schemaGearTypeLabel(schema, g.type, language)})
-            </option>
-          ))}
-        </select>
-        <button
-          onClick={() => mutation.mutate()}
-          disabled={!targetId || mutation.isPending}
-          className="px-3 py-1.5 rounded-lg text-sm font-medium text-white bg-accent-DEFAULT hover:bg-accent-600 disabled:opacity-50 disabled:cursor-not-allowed transition-colors cursor-pointer"
-        >
-          {mutation.isPending ? '...' : t('gearPages.components.transfer')}
-        </button>
-        <button
-          onClick={onClose}
-          className="px-3 py-1.5 rounded-lg text-sm text-neutral-600 dark:text-neutral-400 hover:bg-neutral-100 dark:hover:bg-neutral-800 cursor-pointer"
-        >
-          {t('gearPages.actions.cancel')}
-        </button>
-      </div>
-      {mutation.isError && <p className="text-xs text-rose-500 mt-1">{t('gearPages.components.transferFailed')}</p>}
-      {allGear && targets.length === 0 && (
-        <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-2">
-          {t('gearPages.components.noCompatibleTarget')}
-        </p>
-      )}
-    </div>
-  )
-}
-
-function isTransferTargetCompatible(
-  component: GearComponent,
-  currentGearType: string,
-  target: Gear,
-  schema: ReturnType<typeof getActiveSchema>,
-): boolean {
-  const sourceScope = gearTypeScope(schema, currentGearType)
-  const targetScope = gearTypeScope(schema, target.type, target.scope)
-  if (sourceScope !== targetScope) return false
-
-  const presetType = component.preset_gear_type_key
-  if (presetType) {
-    if (presetType === 'bike' && target.type === 'e_bike') return true
-    return gearTypeAppliesToTarget(schema, presetType, target.type)
-  }
-
-  const componentScope = component.type.includes('.') ? component.type.split('.')[0] : ''
-  if (componentScope && componentScope !== targetScope) return false
-
-  return true
-}
-
-// ── Component History ───────────────────────────────────────────────────────────
-
-function ComponentHistoryPanel({ componentId }: { componentId: string }) {
-  const { t, i18n } = useTranslation()
-  const { data: history, isLoading } = useQuery({
-    queryKey: ['component-history', componentId],
-    queryFn: () => getComponentHistory(componentId),
-  })
-
-  // Resolve gear_id → human-readable name; gear-list is shared across query cache
-  const { data: gearList } = useQuery({
-    queryKey: ['gear-list'],
-    queryFn: () => fetchGear(),
-    staleTime: 60_000,
-  })
-
-  const gearName = (gearId: string) => gearList?.find(g => g.id === gearId)?.name ?? gearId.slice(0, 8)
-
-  if (isLoading) return <div className="text-xs text-neutral-400 mt-2">{t('gearPages.components.loadingHistory')}</div>
-
-  if (!history || history.length === 0) {
-    return <div className="text-xs text-neutral-400 mt-2">{t('gearPages.components.noTransferHistory')}</div>
-  }
-
-  return (
-    <div className="mt-3 space-y-1">
-      <div className="text-xs font-medium text-neutral-600 dark:text-neutral-300">
-        {t('gearPages.components.transferHistory')}
-      </div>
-      {history.map((a: ComponentAssignment) => (
-        <div key={a.id} className="flex items-center gap-2 text-xs text-neutral-500 dark:text-neutral-400">
-          <span className="w-2 h-2 rounded-full bg-accent-400 flex-shrink-0" />
-          <span className="font-medium text-neutral-700 dark:text-neutral-300">{gearName(a.gear_id)}</span>
-          <span>
-            {formatDateShort(a.installed_at, i18n.language)}
-            {a.removed_at
-              ? ` \u2013 ${formatDateShort(a.removed_at, i18n.language)}`
-              : ` \u2013 ${t('gearPages.common.now')}`}
-          </span>
-        </div>
-      ))}
-    </div>
-  )
 }
 
 // ── Service Events ──────────────────────────────────────────────────────────────
