@@ -6,7 +6,7 @@ import { sameId } from '@/lib/ruleSchedules'
 import { displayTagName } from '@/lib/i18nDisplay'
 import { normalizeSportTuple } from '@/lib/sportTaxonomy'
 import { ruleModifierControlsForTuple } from '@/lib/ruleSportProjection'
-import { RULE_SET_FIELD_COLUMNS } from '@/lib/ruleCatalog.generated'
+import { RULE_ACTIONS, RULE_SET_FIELD_COLUMNS } from '@/lib/ruleCatalog.generated'
 import {
   modifierActionName,
   modifierActionParam,
@@ -119,8 +119,21 @@ export function unavailableTag(tag: RuleTag, trigger: Trigger) {
   return trigger === 'on_import' && tag.is_system && tag.category === 'weather'
 }
 
+export const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
 export function isValidTagRecord(tag: Pick<RuleTag, 'id'>): boolean {
   return typeof tag.id === 'string' && tag.id.trim() !== ''
+}
+
+export function canonicalUuid(value: string): string {
+  const trimmed = value.trim()
+  return UUID_PATTERN.test(trimmed) ? trimmed.toLowerCase() : value
+}
+
+function normalizeReferenceString(value: string, field: string, reference: string): string {
+  if (field === 'source') return value.toLowerCase()
+  if (reference) return canonicalUuid(value)
+  return value
 }
 
 export function changeOperator(condition: RuleCondition, op: string): RuleCondition {
@@ -138,19 +151,30 @@ export function changeOperator(condition: RuleCondition, op: string): RuleCondit
 function normalizeCondition(c: RuleCondition): RuleCondition {
   const def = findFieldDef(c.field)
   const kind = def?.valueTypes[c.op]
+  const reference = def?.reference ?? ''
   if (kind === 'none') return { field: c.field, op: c.op }
   if (kind === 'list') {
     const list = Array.isArray(c.value) ? c.value : typeof c.value === 'string' && c.value.length ? [c.value] : []
     return {
       ...c,
-      value: [
-        ...new Set(
-          list.map(v => ((def?.reference || c.field === 'source') && typeof v === 'string' ? v.toLowerCase() : v)),
-        ),
-      ],
+      value: [...new Set(list.map(v => (typeof v === 'string' ? normalizeReferenceString(v, c.field, reference) : v)))],
     }
   }
-  if (c.field === 'source' && typeof c.value === 'string') return { ...c, value: c.value.toLowerCase() }
+  if (typeof c.value === 'string') {
+    const normalized = normalizeReferenceString(c.value, c.field, reference)
+    return normalized === c.value ? c : { ...c, value: normalized }
+  }
+  if (
+    reference &&
+    typeof c.value === 'object' &&
+    c.value !== null &&
+    !Array.isArray(c.value) &&
+    typeof (c.value as Record<string, unknown>).segment_id === 'string'
+  ) {
+    const segId = (c.value as Record<string, string>).segment_id
+    const normalized = normalizeReferenceString(segId, c.field, reference)
+    return normalized === segId ? c : { ...c, value: { ...c.value, segment_id: normalized } }
+  }
   return c
 }
 
@@ -258,11 +282,32 @@ const MODIFIER_ACTION_SPECS = RulesApplicableModifierKeys.map(key => ({
   onlySportType: modifierTagSyncOnlySportType(key),
 }))
 
+const REFERENCE_ACTION_PARAMS = new Map(
+  RULE_ACTIONS.filter(def => def.reference && !def.external).map(def => [def.action, def.params]),
+)
+
+function normalizeActionReferenceParams(action: RuleAction): RuleAction {
+  const paramKeys = REFERENCE_ACTION_PARAMS.get(action.action)
+  if (!paramKeys?.length || !action.params) return action
+  let nextParams: Record<string, any> | null = null
+  for (const key of paramKeys) {
+    const val = action.params[key]
+    if (typeof val === 'string') {
+      const normalized = canonicalUuid(val)
+      if (normalized !== val) {
+        nextParams ??= { ...action.params }
+        nextParams[key] = normalized
+      }
+    }
+  }
+  return nextParams ? { ...action, params: nextParams } : action
+}
+
 /** When loading saved rules, translate set_field actions back to frontend action types. */
 function denormaliseActions(raw: RuleAction[]): RuleAction[] {
   const out: RuleAction[] = []
   for (let i = 0; i < raw.length; i++) {
-    const a = { ...raw[i], params: raw[i].params ?? {} }
+    const a = normalizeActionReferenceParams({ ...raw[i], params: raw[i].params ?? {} })
     if (a.action === 'set_field' && a.params?.field && SET_FIELD_FIELD_TO_ACTION[a.params.field]) {
       out.push({ action: SET_FIELD_FIELD_TO_ACTION[a.params.field], params: { value: a.params.value } })
       continue
@@ -483,7 +528,7 @@ function normaliseActions(raw: RuleAction[], tags: RuleTag[], t: TFunction): Rul
       normalized.push({ ...a, params })
       continue
     }
-    normalized.push(a)
+    normalized.push(normalizeActionReferenceParams(a))
   }
   return dedupeSystemTagActions(normalized, tagForAction, t)
 }

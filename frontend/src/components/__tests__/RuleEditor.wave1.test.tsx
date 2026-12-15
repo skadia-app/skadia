@@ -4,7 +4,7 @@ import '@testing-library/jest-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import RuleEditor from '../RuleEditor'
 import { fetchTags, type Tag } from '@/api/tags'
-import { parseBranches } from '../rule-editor/normalize'
+import { parseBranches, serializeBranches } from '../rule-editor/normalize'
 import type { AutomationRule, RuleCondition } from '@/api/types'
 import { i18n } from '@/i18n/i18n'
 
@@ -339,6 +339,46 @@ describe('Editing saved rules', () => {
       op,
       value: 'Drizzle',
     })
+  })
+
+  it('canonicalizes uppercase hex UUIDs for catalog reference fields and actions while leaving non-UUIDs untouched', () => {
+    const tagUuid = 'abcd1234-ef56-4789-abcd-1234567890ef'
+    const gearUuid = 'beef0000-1111-4222-8333-abcdefabcdef'
+    const segUuid = 'cafe0000-2222-4333-8444-fedcbafedcba'
+    const deviceUuid = 'dead0000-3333-4444-8555-0123456789ab'
+    const loaded = parseBranches({
+      condition_groups: [
+        {
+          logic: 'and',
+          conditions: [
+            { field: 'gear_id', op: 'in', value: [gearUuid.toUpperCase(), gearUuid] },
+            { field: 'segment_effort_rank', op: 'lte', value: { segment_id: segUuid.toUpperCase(), rank: 3 } },
+            { field: 'sensor_device_ids', op: 'contains', value: [deviceUuid.toUpperCase()] },
+            { field: 'title', op: 'eq', value: 'ABCD1234-EF56-4789-ABCD-1234567890EF' },
+          ],
+        },
+      ],
+      actions: [
+        { action: 'add_tag', params: { tag_id: tagUuid.toUpperCase() } },
+        { action: 'set_gear', params: { gear_id: gearUuid.toUpperCase() } },
+      ],
+    })
+    expect(loaded?.[0].condition_groups[0].conditions).toEqual([
+      { field: 'gear_id', op: 'in', value: [gearUuid] },
+      { field: 'segment_effort_rank', op: 'lte', value: { segment_id: segUuid, rank: 3 } },
+      { field: 'sensor_device_ids', op: 'contains', value: [deviceUuid] },
+      { field: 'title', op: 'eq', value: 'ABCD1234-EF56-4789-ABCD-1234567890EF' },
+    ])
+    expect(loaded?.[0].actions).toEqual([
+      { action: 'add_tag', params: { tag_id: tagUuid } },
+      { action: 'set_gear', params: { gear_id: gearUuid } },
+    ])
+
+    const serialized = serializeBranches(loaded!, 'on_enrichment_complete', [], ((key: string) => key) as never, 'en')
+    expect(serialized.actions).toEqual([
+      { action: 'add_tag', params: { tag_id: tagUuid } },
+      { action: 'set_gear', params: { gear_id: gearUuid } },
+    ])
   })
 
   it('keeps weather substrings and highlights trigger conflicts in secondary branches', () => {
