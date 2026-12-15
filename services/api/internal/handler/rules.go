@@ -3,12 +3,13 @@ package handler
 import (
 	"context"
 	"encoding/hex"
-
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
@@ -54,6 +55,29 @@ func (h *Handler) ListRules(w http.ResponseWriter, r *http.Request) {
 	httputil.WriteJSON(w, http.StatusOK, items)
 }
 
+func writeVersionedRule(w http.ResponseWriter, status int, rule *model.AutomationRule) {
+	w.Header().Set("ETag", strconv.Quote(strconv.Itoa(rule.Version)))
+	httputil.WriteJSON(w, status, rule)
+}
+
+func (h *Handler) GetRule(w http.ResponseWriter, r *http.Request) {
+	userID, ok := httputil.RequireUserID(w, r)
+	if !ok {
+		return
+	}
+	rule, err := h.DB.GetRule(r.Context(), chi.URLParam(r, "id"), userID)
+	if err != nil {
+		slog.Error("get rule failed", "error", err)
+		httputil.WriteError(w, 500, "Internal Error", "failed to get rule", r.URL.Path)
+		return
+	}
+	if rule == nil {
+		httputil.WriteError(w, 404, "Not Found", "rule not found", r.URL.Path)
+		return
+	}
+	writeVersionedRule(w, http.StatusOK, rule)
+}
+
 func (h *Handler) CreateRule(w http.ResponseWriter, r *http.Request) {
 	userID, ok := httputil.RequireUserID(w, r)
 	if !ok {
@@ -82,7 +106,7 @@ func (h *Handler) CreateRule(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	httputil.WriteJSON(w, http.StatusCreated, rule)
+	writeVersionedRule(w, http.StatusCreated, rule)
 }
 
 func (h *Handler) UpdateRule(w http.ResponseWriter, r *http.Request) {
@@ -96,7 +120,34 @@ func (h *Handler) UpdateRule(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	headerVersion, state := parseIfMatchVersion(strings.Join(r.Header.Values("If-Match"), ","))
+	if state == ifMatchMalformed || headerVersion > math.MaxInt || (update.ExpectedVersion != nil && *update.ExpectedVersion <= 0) {
+		httputil.WriteJSON(w, http.StatusBadRequest, model.RuleDiagnostic{Path: "version", Code: "invalid_version"})
+		return
+	}
+	if state == ifMatchValid {
+		version := int(headerVersion)
+		if update.ExpectedVersion != nil && *update.ExpectedVersion != version {
+			httputil.WriteJSON(w, http.StatusBadRequest, model.RuleDiagnostic{Path: "version", Code: "conflicting_version_constraint"})
+			return
+		}
+		update.ExpectedVersion = &version
+	} else if update.ExpectedVersion == nil {
+		slog.Warn("updating automation rule without version constraint")
+	}
+
 	rule, err := h.DB.UpdateRule(r.Context(), id, userID, &update)
+	if errors.Is(err, database.ErrRuleVersionMismatch) {
+		if state == ifMatchValid {
+			writeVersionedRule(w, http.StatusPreconditionFailed, rule)
+		} else {
+			w.Header().Set("ETag", strconv.Quote(strconv.Itoa(rule.Version)))
+			httputil.WriteJSON(w, http.StatusConflict, map[string]any{
+				"code": "version_conflict", "message": "Rule has changed", "rule": rule,
+			})
+		}
+		return
+	}
 	if err != nil {
 		if err.Error() == "this system rule is read-only" {
 			httputil.WriteError(w, http.StatusForbidden, "Forbidden", "this system rule is read-only", r.URL.Path)
@@ -114,7 +165,7 @@ func (h *Handler) UpdateRule(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	httputil.WriteJSON(w, http.StatusOK, rule)
+	writeVersionedRule(w, http.StatusOK, rule)
 }
 
 func rewriteCreateRuleSportTaxonomy(create *model.AutomationRuleCreate) error {
