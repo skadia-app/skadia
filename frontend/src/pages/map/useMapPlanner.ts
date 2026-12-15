@@ -215,7 +215,7 @@ export function useMapPlanner(mapRef: MapRef, styleVersion: number, catalog: Use
     routePlannerMapRef.current.fitBoundsToFullRoute()
     setPlannerDraftFitKey(null)
   }, [plannerDraftFitKey, plannerCombinedCoords.length, styleVersion])
-  const { hoveredSuggestion, setHoveredSuggestion } = useSuggestionLayers(mapRef, routeSuggestions)
+  const { hoveredSuggestion, setHoveredSuggestion } = useSuggestionLayers(mapRef, routeSuggestions, styleVersion)
 
   // Build RoutePlannerState for useRouteEditor
   const routeEditorState = useMemo(

@@ -5,7 +5,9 @@ import { act, renderHook } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import type { MapFilterState, ViewMode } from '@/lib/mapFilterState'
 import { ModalProvider } from '@/lib/modal'
+import type { RouteSuggestion } from '@/api/routes'
 import type { MapLayer } from '@/api/mapLayers'
+import { useSuggestionLayers } from './useSuggestionLayers'
 import { useLayerPanel } from './useLayerPanel'
 import type { MapRef } from './mapRef'
 import { useActivityLayers } from './useActivityLayers'
@@ -13,7 +15,8 @@ import { useMapFilters } from './useMapFilters'
 import { useSegmentLayer } from './useSegmentLayer'
 import { useCustomMapMarkers } from './useCustomMapMarkers'
 
-vi.mock('@/lib/maplibre', () => ({
+vi.mock('@/lib/maplibre', async () => ({
+  LngLatBounds: (await import('maplibre-gl')).LngLatBounds,
   Popup: class {
     remove() {}
   },
@@ -35,6 +38,7 @@ function mapFixture() {
     addLayer: vi.fn(({ id }: { id: string }) => layers.add(id)),
     setLayoutProperty: vi.fn(),
     moveLayer: vi.fn(),
+    fitBounds: vi.fn(),
     removeLayer: (id: string) => layers.delete(id),
     getStyle: () => ({ layers: [...layers].map(id => ({ id })) }),
     getSource: (id: string) => sources.get(id),
@@ -226,5 +230,48 @@ describe('map page layers', () => {
       undefined,
     )
     expect(map.addSource).toHaveBeenCalledTimes(6)
+  })
+
+  it('restores suggested routes and their highlight without resetting the camera on a style change', () => {
+    const { mapRef, map, layers, sources, wrapper } = mapFixture()
+    const suggestions = [
+      {
+        geojson: {
+          features: [
+            {
+              geometry: {
+                coordinates: [
+                  [1, 2],
+                  [3, 4],
+                ],
+              },
+            },
+          ],
+        },
+      },
+    ] as RouteSuggestion[]
+    const initialProps: { version: number; routes: RouteSuggestion[] | null } = { version: 1, routes: suggestions }
+    const { result, rerender, unmount } = renderHook(
+      ({ version, routes }) => useSuggestionLayers(mapRef, routes, version),
+      { wrapper, initialProps },
+    )
+    expect(map.fitBounds).toHaveBeenCalledTimes(1)
+    act(() => result.current.setHoveredSuggestion(0))
+    map.setPaintProperty.mockClear()
+    sources.clear()
+    layers.clear()
+    rerender({ version: 2, routes: suggestions })
+    expect(layers.has('suggestion-layer-0')).toBe(true)
+    expect(map.setPaintProperty).toHaveBeenCalledWith('suggestion-layer-0', 'line-width', 6)
+    expect(map.fitBounds).toHaveBeenCalledTimes(1)
+    rerender({ version: 2, routes: null })
+    expect(sources.size).toBe(0)
+    rerender({ version: 2, routes: [...suggestions] })
+    expect(result.current.hoveredSuggestion).toBeNull()
+    expect(map.setPaintProperty).toHaveBeenLastCalledWith('suggestion-layer-0', 'line-width', 4)
+    expect(map.fitBounds).toHaveBeenCalledTimes(2)
+    unmount()
+    expect(map.off.mock.calls).toHaveLength(map.on.mock.calls.length)
+    expect(sources.size).toBe(0)
   })
 })

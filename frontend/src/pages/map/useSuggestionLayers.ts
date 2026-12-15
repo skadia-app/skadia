@@ -11,15 +11,21 @@ const SUGGESTION_OFFSETS: [number, number][] = [
   [3, 0],
 ]
 
-export function useSuggestionLayers(mapRef: MapRef, routeSuggestions: RouteSuggestion[] | null) {
+export function useSuggestionLayers(mapRef: MapRef, routeSuggestions: RouteSuggestion[] | null, styleVersion: number) {
   const [hoveredSuggestion, setHoveredSuggestion] = useState<number | null>(null)
+  // Removing the comparison panel can skip mouseleave. Only a new result set resets the selection.
+  useEffect(() => {
+    setHoveredSuggestion(null)
+  }, [routeSuggestions])
+
   useEffect(() => {
     const map = mapRef.current
-    if (!map) return
-    if (!routeSuggestions) return
+    if (!map || !styleVersion || !routeSuggestions) return
     const count = Math.min(routeSuggestions.length, SUGGESTION_OFFSETS.length)
 
+    let hovering = false
     const cleanup = () => {
+      if (hovering && map.getCanvas().style.cursor === 'pointer') map.getCanvas().style.cursor = ''
       for (let i = 0; i < count; i++) {
         const layerId = `suggestion-layer-${i}`
         const sourceId = `suggestion-source-${i}`
@@ -31,6 +37,7 @@ export function useSuggestionLayers(mapRef: MapRef, routeSuggestions: RouteSugge
     }
 
     function handleMouseEnter(e: maplibregl.MapLayerMouseEvent) {
+      hovering = true
       map!.getCanvas().style.cursor = 'pointer'
       const feature = e.features?.[0]
       if (feature?.layer?.id) {
@@ -40,6 +47,7 @@ export function useSuggestionLayers(mapRef: MapRef, routeSuggestions: RouteSugge
     }
 
     function handleMouseLeave() {
+      hovering = false
       map!.getCanvas().style.cursor = ''
       setHoveredSuggestion(null)
     }
@@ -75,7 +83,14 @@ export function useSuggestionLayers(mapRef: MapRef, routeSuggestions: RouteSugge
       map.on('mouseleave', layerId, handleMouseLeave)
     })
 
-    // Fit bounds to show all suggestions
+    return cleanup
+  }, [mapRef, routeSuggestions, styleVersion])
+
+  // Only new suggestions should move the camera. A style switch preserves the viewport.
+  const styleReady = styleVersion > 0
+  useEffect(() => {
+    const map = mapRef.current
+    if (!map || !styleReady || !routeSuggestions) return
     if (routeSuggestions.length > 0 && routeSuggestions[0]?.geojson?.features?.[0]?.geometry?.coordinates?.length) {
       const allCoords: [number, number][] = []
       routeSuggestions.forEach(s => {
@@ -94,13 +109,12 @@ export function useSuggestionLayers(mapRef: MapRef, routeSuggestions: RouteSugge
         map.fitBounds(bounds, { padding: 80, maxZoom: pickMaxZoomForBounds(sw.lat, sw.lng, ne.lat, ne.lng) })
       }
     }
+  }, [mapRef, routeSuggestions, styleReady])
 
-    return cleanup
-  }, [mapRef, routeSuggestions])
   // Update suggestion layer paint properties on hover without rebuilding layers
   useEffect(() => {
     const map = mapRef.current
-    if (!map || !routeSuggestions) return
+    if (!map || !styleVersion || !routeSuggestions) return
 
     for (let i = 0; i < routeSuggestions.length; i++) {
       const layerId = `suggestion-layer-${i}`
@@ -109,6 +123,6 @@ export function useSuggestionLayers(mapRef: MapRef, routeSuggestions: RouteSugge
       map.setPaintProperty(layerId, 'line-opacity', isHovered ? 0.9 : 0.4)
       map.setPaintProperty(layerId, 'line-width', isHovered ? 6 : 4)
     }
-  }, [hoveredSuggestion, routeSuggestions])
+  }, [mapRef, hoveredSuggestion, routeSuggestions, styleVersion])
   return { hoveredSuggestion, setHoveredSuggestion }
 }
