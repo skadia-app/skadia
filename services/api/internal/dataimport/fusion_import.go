@@ -367,6 +367,10 @@ func RunLegacyFusionMembershipsIfNeeded(
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck
 
+	if err := setImportUserRLS(ctx, tx, importUserID); err != nil {
+		return fmt.Errorf("RunLegacyFusionMemberships: set RLS context: %w", err)
+	}
+
 	if err := database.InsertFusionMemberships(ctx, tx, allMemberships); err != nil {
 		return fmt.Errorf("RunLegacyFusionMemberships: insert memberships: %w", err)
 	}

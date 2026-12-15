@@ -389,11 +389,11 @@ func normalizeAutomationRuleCreate(ctx context.Context, deps *Deps, userID strin
 		return err
 	}
 	candidate := model.AutomationRule{Conditions: rewritten.Conditions, ConditionGroups: rewritten.ConditionGroups, ConditionsLogic: create.ConditionsLogic, Actions: rewritten.Actions, Branches: rewritten.Branches, TriggerEvent: create.TriggerEvent}
-	tagNames, err := automationRuleTagNames(ctx, deps, userID)
+	tagCodes, err := automationRuleTagCodes(ctx, deps, userID)
 	if err != nil {
 		return err
 	}
-	if err = rules.NormalizeRule(&candidate, tagNames); err != nil {
+	if err = rules.NormalizeRule(&candidate, tagCodes); err != nil {
 		return err
 	}
 	create.Conditions, create.ConditionGroups, create.ConditionsLogic = candidate.Conditions, candidate.ConditionGroups, candidate.ConditionsLogic
@@ -441,16 +441,16 @@ func validateAutomationTriggerEvent(event string) error {
 	return nil
 }
 
-func automationRuleTagNames(ctx context.Context, deps *Deps, userID string) (map[string]string, error) {
-	rows, err := queryRowsForUser(ctx, deps, userID, `SELECT id::text AS id, name FROM tags WHERE user_id = $1 AND is_system`, userID)
+func automationRuleTagCodes(ctx context.Context, deps *Deps, userID string) (map[string]string, error) {
+	rows, err := queryRowsForUser(ctx, deps, userID, `SELECT lower(id::text) AS id, system_code AS tag_key FROM tags WHERE user_id = $1 AND is_system AND system_code IS NOT NULL AND system_code <> ''`, userID)
 	if err != nil {
 		return nil, fmt.Errorf("list tags: %w", err)
 	}
-	names := make(map[string]string, len(rows))
+	keys := make(map[string]string, len(rows))
 	for _, row := range rows {
-		names[stringValue(row["id"])] = stringValue(row["name"])
+		keys[stringValue(row["id"])] = stringValue(row["tag_key"])
 	}
-	return names, nil
+	return keys, nil
 }
 
 func ownedAutomationRule(ctx context.Context, deps *Deps, userID, ruleID string) (*model.AutomationRule, error) {

@@ -6,14 +6,15 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/sport"
 )
 
 func TestNormalizeRuleActionsDedupesSystemTagsWhenModifierContextMatches(t *testing.T) {
-	tagNames := map[string]string{
-		"tag-ebike":  "E-Bike",
-		"tag-indoor": "Indoor",
-		"tag-other":  "Urlaub",
+	tagCodes := map[string]string{
+		"tag-ebike":  "is_electric",
+		"tag-indoor": "is_indoor",
+		"tag-other":  "custom_code",
 	}
 	raw := json.RawMessage(`[
 		{"action":"set_sport_type","params":{"sport_type":"cycling"}},
@@ -24,7 +25,7 @@ func TestNormalizeRuleActionsDedupesSystemTagsWhenModifierContextMatches(t *test
 		{"action":"add_tag","params":{"tag_id":"tag-other"}}
 	]`)
 
-	got, err := NormalizeRuleActions(raw, tagNames)
+	got, err := NormalizeRuleActions(raw, tagCodes)
 	if err != nil {
 		t.Fatalf("NormalizeRuleActions: %v", err)
 	}
@@ -47,12 +48,12 @@ func TestNormalizeRuleActionsDedupesSystemTagsWhenModifierContextMatches(t *test
 }
 
 func TestNormalizeRuleActionsOnlyDedupesEBikeTagWithCyclingContext(t *testing.T) {
-	tagNames := map[string]string{"tag-ebike": "E-Bike"}
+	tagCodes := map[string]string{"tag-ebike": "is_electric"}
 
 	generic, err := NormalizeRuleActions(json.RawMessage(`[
 		{"action":"set_electric","params":{"electric":true}},
 		{"action":"add_tag","params":{"tag_id":"tag-ebike"}}
-	]`), tagNames)
+	]`), tagCodes)
 	if err != nil {
 		t.Fatalf("NormalizeRuleActions generic electric: %v", err)
 	}
@@ -64,7 +65,7 @@ func TestNormalizeRuleActionsOnlyDedupesEBikeTagWithCyclingContext(t *testing.T)
 		{"action":"set_sport_type","params":{"sport_type":"cycling"}},
 		{"action":"set_electric","params":{"electric":true}},
 		{"action":"add_tag","params":{"tag_id":"tag-ebike"}}
-	]`), tagNames)
+	]`), tagCodes)
 	if err != nil {
 		t.Fatalf("NormalizeRuleActions cycling electric: %v", err)
 	}
@@ -79,9 +80,9 @@ func TestRemoveSystemTagActionsDoesNotMutateInputBackingArray(t *testing.T) {
 		{"action": "add_tag", "params": map[string]any{"tag_id": "tag-other"}},
 	}
 
-	got := removeSystemTagActions(actions, "Indoor", map[string]string{
-		"tag-indoor": "Indoor",
-		"tag-other":  "Urlaub",
+	got := removeSystemTagActions(actions, systemModifier{Field: "is_indoor", TagName: "Indoor"}, map[string]string{
+		"tag-indoor": "is_indoor",
+		"tag-other":  "other",
 	}, "add_tag")
 
 	if len(got) != 1 {
@@ -117,7 +118,7 @@ func TestNormalizeRuleActionsRejectsMissingRequiredParams(t *testing.T) {
 }
 
 func TestNormalizeRuleActionsRejectsContradictorySystemTagActions(t *testing.T) {
-	tagNames := map[string]string{"tag-ebike": "E-Bike", "tag-indoor": "Indoor"}
+	tagCodes := map[string]string{"tag-ebike": "is_electric", "tag-indoor": "is_indoor"}
 	cases := []struct {
 		name string
 		raw  json.RawMessage
@@ -142,11 +143,42 @@ func TestNormalizeRuleActionsRejectsContradictorySystemTagActions(t *testing.T) 
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := NormalizeRuleActions(tc.raw, tagNames)
+			_, err := NormalizeRuleActions(tc.raw, tagCodes)
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("error = %v, want containing %q", err, tc.want)
 			}
 		})
+	}
+}
+
+func TestNormalizeRuleActionsDoesNotMatchModifierByTagName(t *testing.T) {
+	// Even if a caller passes raw tag display names instead of system codes,
+	// modifier matching must require system_code and never fall back to names.
+	rawNames := map[string]string{
+		"tag-ebike":   "E-Bike",
+		"tag-indoor":  "Indoor",
+		"tag-commute": "Pendeln",
+		"tag-virtual": "virtuell",
+	}
+	raw := json.RawMessage(`[
+		{"action":"set_sport_type","params":{"sport_type":"cycling"}},
+		{"action":"set_electric","params":{"electric":false}},
+		{"action":"add_tag","params":{"tag_id":"tag-ebike"}},
+		{"action":"set_indoor","params":{"indoor":false}},
+		{"action":"add_tag","params":{"tag_id":"tag-indoor"}},
+		{"action":"set_commute","params":{"commute":false}},
+		{"action":"add_tag","params":{"tag_id":"tag-commute"}},
+		{"action":"set_virtual","params":{"virtual":false}},
+		{"action":"add_tag","params":{"tag_id":"tag-virtual"}}
+	]`)
+	got, err := NormalizeRuleActions(raw, rawNames)
+	if err != nil {
+		t.Fatalf("name-keyed tags must not trigger modifier conflicts: %v", err)
+	}
+	for _, id := range []string{"tag-ebike", "tag-indoor", "tag-commute", "tag-virtual"} {
+		if !strings.Contains(string(got), id) {
+			t.Fatalf("name-keyed tag %s was unexpectedly dropped: %s", id, got)
+		}
 	}
 }
 
@@ -175,7 +207,7 @@ func TestNormalizeRuleActionsTreatsSetFieldModifierAsModifierWrite(t *testing.T)
 }
 
 func TestNormalizeRuleBranchesValidatesNestedActions(t *testing.T) {
-	tagNames := map[string]string{"tag-ebike": "E-Bike"}
+	tagCodes := map[string]string{"tag-ebike": "is_electric"}
 	raw := json.RawMessage(`[
 		{"type":"if","condition_groups":[],"actions":[
 			{"action":"set_sport_type","params":{"sport_type":"cycling"}},
@@ -184,21 +216,21 @@ func TestNormalizeRuleBranchesValidatesNestedActions(t *testing.T) {
 		]}
 	]`)
 
-	_, err := NormalizeRuleBranches(raw, tagNames)
+	_, err := NormalizeRuleBranches(raw, tagCodes)
 	if err == nil || !strings.Contains(err.Error(), "branches[0].actions") {
 		t.Fatalf("error = %v, want branch action context", err)
 	}
 }
 
 func TestNormalizeRuleActionsUsesGenericElectricModifierNameInConflicts(t *testing.T) {
-	tagNames := map[string]string{"tag-ebike": "E-Bike"}
+	tagCodes := map[string]string{"tag-ebike": "is_electric"}
 	raw := json.RawMessage(`[
 		{"action":"set_sport_type","params":{"sport_type":"cycling"}},
 		{"action":"set_electric","params":{"electric":false}},
 		{"action":"add_tag","params":{"tag_id":"tag-ebike"}}
 	]`)
 
-	_, err := NormalizeRuleActions(raw, tagNames)
+	_, err := NormalizeRuleActions(raw, tagCodes)
 	if err == nil || !strings.Contains(err.Error(), "E-Antrieb=false conflicts with add_tag(E-Bike)") {
 		t.Fatalf("error = %v, want generic E-Antrieb conflict text", err)
 	}
@@ -383,5 +415,68 @@ func TestNormalizeRuleActionsLowercasesReferenceIDs(t *testing.T) {
 	}
 	if !strings.Contains(string(branches), lower) {
 		t.Fatalf("normalized branches = %s", branches)
+	}
+}
+
+func TestNormalizeRuleEmitsActionConflictsTagAndRespectsRuntimeSportEligibility(t *testing.T) {
+	const (
+		ebikeID  = "0a1b2c3d-0000-4000-8000-000000000101"
+		indoorID = "0a1b2c3d-0000-4000-8000-000000000102"
+	)
+	// Map uses stable system_code keys (covering disambiguated system tag names).
+	tagKeys := map[string]string{
+		ebikeID:  "is_electric",
+		indoorID: "is_indoor",
+	}
+
+	// 1. Generic rule (no set_sport_type) can run on cycling activities at runtime:
+	//    set_electric=false + add_tag(is_electric) must emit action_conflicts_tag.
+	r1 := model.AutomationRule{
+		TriggerEvent:    "on_import",
+		Conditions:      json.RawMessage(`[{"field":"sport_type","op":"eq","value":"cycling"}]`),
+		ConditionsLogic: "and",
+		Actions: json.RawMessage(`[
+			{"action":"set_electric","params":{"electric":false}},
+			{"action":"add_tag","params":{"tag_id":"` + ebikeID + `"}}
+		]`),
+	}
+	err := NormalizeRule(&r1, tagKeys)
+	ve, ok := errors.AsType[*ValidationError](err)
+	if !ok || ve.Code != "action_conflicts_tag" {
+		t.Fatalf("generic electric conflict err = %v, want ValidationError{Code: action_conflicts_tag}", err)
+	}
+	if !errors.Is(err, ErrInvalidActionParams) {
+		t.Fatalf("action_conflicts_tag should still unwrap to ErrInvalidActionParams: %v", err)
+	}
+
+	// 2. Reverse order (add_tag before set_indoor=false) also emits action_conflicts_tag.
+	r2 := model.AutomationRule{
+		TriggerEvent:    "on_import",
+		Conditions:      json.RawMessage(`[{"field":"has_gps","op":"eq","value":true}]`),
+		ConditionsLogic: "and",
+		Actions: json.RawMessage(`[
+			{"action":"add_tag","params":{"tag_id":"` + indoorID + `"}},
+			{"action":"set_indoor","params":{"indoor":false}}
+		]`),
+	}
+	err = NormalizeRule(&r2, tagKeys)
+	ve, ok = errors.AsType[*ValidationError](err)
+	if !ok || ve.Code != "action_conflicts_tag" {
+		t.Fatalf("indoor conflict err = %v, want ValidationError{Code: action_conflicts_tag}", err)
+	}
+
+	// 3. Explicit non-cycling sport_type does not treat E-Bike as conflicting with set_electric.
+	r3 := model.AutomationRule{
+		TriggerEvent:    "on_import",
+		Conditions:      json.RawMessage(`[{"field":"has_gps","op":"eq","value":true}]`),
+		ConditionsLogic: "and",
+		Actions: json.RawMessage(`[
+			{"action":"set_sport_type","params":{"sport_type":"running"}},
+			{"action":"set_electric","params":{"electric":false}},
+			{"action":"add_tag","params":{"tag_id":"` + ebikeID + `"}}
+		]`),
+	}
+	if err := NormalizeRule(&r3, tagKeys); err != nil {
+		t.Fatalf("explicit non-cycling rule should not report electric tag conflict: %v", err)
 	}
 }

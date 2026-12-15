@@ -270,6 +270,8 @@ const UNAFFECTED: Record<string, string[]> = {
   ],
   'tags, rules and file schemas': [
     'tags',
+    'tag-delete-impact',
+    'tag-merge-preview',
     'automation-rules',
     'rule-editor-segments',
     'rename-preview',

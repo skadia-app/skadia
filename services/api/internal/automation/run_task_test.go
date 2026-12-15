@@ -493,11 +493,11 @@ func TestRunTaskNotFiredByRetraction(t *testing.T) {
 	if err := env.db.Pool.QueryRow(env.ctx, `SELECT is_round_trip FROM activities WHERE id = $1`, act).Scan(&roundTrip); err != nil || !roundTrip {
 		t.Fatalf("retraction without a canonical tag: is_round_trip = %v %v", roundTrip, err)
 	}
-	if _, err := env.db.Pool.Exec(env.ctx, `INSERT INTO tags (user_id,name,color,is_system) VALUES ($1,'Rundtour','#111111',true)`, env.user); err != nil {
+	if _, err := env.db.Pool.Exec(env.ctx, `INSERT INTO tags (user_id,name,color,is_system,system_code) VALUES ($1,'Rundtour','#111111',true,'round_trip')`, env.user); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		_, _ = env.db.Pool.Exec(context.Background(), `UPDATE tags SET is_system=false WHERE user_id=$1`, env.user)
+		_, _ = env.db.Pool.Exec(context.Background(), `UPDATE tags SET is_system=false, system_code=NULL WHERE user_id=$1`, env.user)
 	})
 	if _, err := ApplyRulesToActivity(env.ctx, env.db, act, env.user, allRules, "on_import"); err != nil {
 		t.Fatal(err)

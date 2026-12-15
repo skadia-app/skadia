@@ -117,7 +117,7 @@ func DeleteTagTool() *Tool {
 		AuditMode:            AuditWrite,
 		IsUserOwned:          true,
 		SummaryForUser:       summarizeDeleteTag,
-		SummaryParams:        []string{"assignments", "removals", "routes", "tag", "zone"},
+		SummaryParams:        []string{"assignments", "removals", "routes", "rules", "tag", "zone"},
 		ExecuteWrite:         executeDeleteTag,
 	}
 }
@@ -158,7 +158,7 @@ func executeCreateTag(ctx context.Context, deps *WriteExecutionDeps, userID stri
 	if err != nil {
 		return nil, err
 	}
-	tag, err := deps.DB.CreateTagTx(ctx, deps.Tx, userID, strings.TrimSpace(in.Name), defaultTagColor(in.Color), defaultTagTextColor(in.TextColor), tagHasAutomation(in.Conditions, in.ConditionGroups), rawBytes(in.Conditions), rawBytes(in.ConditionGroups), in.ConditionsLogic, in.Description, in.Lat, in.Lng)
+	tag, err := deps.DB.CreateTagTx(ctx, deps.Tx, userID, strings.TrimSpace(in.Name), defaultTagColor(in.Color), defaultTagTextColor(in.TextColor), false, rawBytes(in.Conditions), rawBytes(in.ConditionGroups), in.ConditionsLogic, in.Description, in.Lat, in.Lng)
 	if err != nil {
 		return nil, err
 	}
@@ -175,8 +175,7 @@ func executeUpdateTag(ctx context.Context, deps *WriteExecutionDeps, userID stri
 		return nil, err
 	}
 	conditions, conditionGroups := rawPointerBytes(in.Fields.Conditions), rawPointerBytes(in.Fields.ConditionGroups)
-	isAuto := updateTagIsAuto(in)
-	tag, err := deps.DB.UpdateTagTx(ctx, deps.Tx, in.TagID, userID, trimmedStringValue(in.Fields.Name), tagColorValue(in.Fields.Color), tagColorValue(in.Fields.TextColor), isAuto, conditions, conditionGroups, in.Fields.ConditionsLogic, in.Fields.Description, lat, lng, locationPresent)
+	tag, err := deps.DB.UpdateTagTx(ctx, deps.Tx, in.TagID, userID, trimmedStringValue(in.Fields.Name), tagColorValue(in.Fields.Color), tagColorValue(in.Fields.TextColor), nil, conditions, conditionGroups, in.Fields.ConditionsLogic, in.Fields.Description, lat, lng, locationPresent)
 	if err != nil {
 		return nil, err
 	}
@@ -203,13 +202,10 @@ func summarizeCreateTag(_ context.Context, _ *Deps, _ string, args json.RawMessa
 		return WriteSummary{}, err
 	}
 	name := strings.TrimSpace(in.Name)
-	kind := "plain"
-	text := fmt.Sprintf("Create new tag '%s'", name)
-	if tagHasAutomation(in.Conditions, in.ConditionGroups) {
-		kind = "auto_rule"
-		text += " (auto rule)"
-	}
-	return WriteSummary{Text: text, Params: map[string]any{"tag": name, "kind": kind}}, nil
+	return WriteSummary{
+		Text:   fmt.Sprintf("Create new tag '%s'", name),
+		Params: map[string]any{"tag": name, "kind": "plain"},
+	}, nil
 }
 
 func summarizeUpdateTag(ctx context.Context, deps *Deps, userID string, args json.RawMessage) (WriteSummary, error) {
@@ -257,14 +253,15 @@ func summarizeDeleteTag(ctx context.Context, deps *Deps, userID string, args jso
 		zoneText = "one zone"
 	}
 	return WriteSummary{
-		Text: fmt.Sprintf("Delete tag '%s' - removes %d activity assignments, %s, %d route links and %d removal history entries",
-			tag.Name, impact.ActivityAssignments, zoneText, impact.RouteLinks, impact.RemovalHistory),
+		Text: fmt.Sprintf("Delete tag '%s' - removes %d activity assignments, %s, %d route links, %d removal history entries and affects %d automation rules",
+			tag.Name, impact.ActivityAssignments, zoneText, impact.RouteLinks, impact.RemovalHistory, impact.AutomationRuleRefs),
 		Params: map[string]any{
 			"tag":         tag.Name,
 			"assignments": impact.ActivityAssignments,
 			"zone":        zone,
 			"routes":      impact.RouteLinks,
 			"removals":    impact.RemovalHistory,
+			"rules":       impact.AutomationRuleRefs,
 		},
 	}, nil
 }
@@ -351,20 +348,6 @@ func updateTagLocation(in updateTagArgs) (*float64, *float64, bool, error) {
 	return &lat, &lng, true, nil
 }
 
-func updateTagIsAuto(in updateTagArgs) *bool {
-	if in.Fields.Conditions == nil && in.Fields.ConditionGroups == nil {
-		return nil
-	}
-	v := false
-	if in.Fields.Conditions != nil {
-		v = v || len(*in.Fields.Conditions) > 2
-	}
-	if in.Fields.ConditionGroups != nil {
-		v = v || len(*in.Fields.ConditionGroups) > 2
-	}
-	return &v
-}
-
 func updateTagFieldNames(in updateTagArgs) []string {
 	var fields []string
 	if in.Fields.Name != nil {
@@ -392,10 +375,6 @@ func updateTagFieldNames(in updateTagArgs) []string {
 		fields = append(fields, "location")
 	}
 	return fields
-}
-
-func tagHasAutomation(conditions, conditionGroups json.RawMessage) bool {
-	return len(conditions) > 2 || len(conditionGroups) > 2
 }
 
 func rawBytes(raw json.RawMessage) []byte {

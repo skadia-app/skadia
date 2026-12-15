@@ -2,6 +2,8 @@ import type { TFunction } from 'i18next'
 import type { Tag } from '@/api/tags'
 import type { AutomationRule, RuleConditionGroup, RuleCondition, RuleAction, RuleBranch } from '@/api/types'
 import type { SupportedLanguage } from '@/i18n/languages'
+import { sameId } from '@/lib/ruleSchedules'
+import { displayTagName } from '@/lib/i18nDisplay'
 import { normalizeSportTuple } from '@/lib/sportTaxonomy'
 import { ruleModifierControlsForTuple } from '@/lib/ruleSportProjection'
 import { RULE_SET_FIELD_COLUMNS } from '@/lib/ruleCatalog.generated'
@@ -112,9 +114,13 @@ export function parseBranches(seed?: Partial<AutomationRule> | null) {
   }))
 }
 
-export type RuleTag = Pick<Tag, 'id' | 'name' | 'color' | 'category' | 'is_system' | 'display_key'>
+export type RuleTag = Pick<Tag, 'id' | 'name' | 'color' | 'category' | 'is_system' | 'system_code' | 'display_key'>
 export function unavailableTag(tag: RuleTag, trigger: Trigger) {
   return trigger === 'on_import' && tag.is_system && tag.category === 'weather'
+}
+
+export function isValidTagRecord(tag: Pick<RuleTag, 'id'>): boolean {
+  return typeof tag.id === 'string' && tag.id.trim() !== ''
 }
 
 export function changeOperator(condition: RuleCondition, op: string): RuleCondition {
@@ -285,7 +291,7 @@ function denormaliseActions(raw: RuleAction[]): RuleAction[] {
 
 function dedupeSystemTagActions(
   actions: RuleAction[],
-  tagNameForAction: (action: RuleAction) => string | undefined,
+  tagForAction: (action: RuleAction) => RuleTag | undefined,
   t: TFunction,
 ): RuleAction[] {
   const out: RuleAction[] = []
@@ -295,9 +301,9 @@ function dedupeSystemTagActions(
     action => action.action === 'set_sport_type' && action.params?.sport_type === 'cycling',
   )
 
-  function tagAppliesToModifier(spec: (typeof MODIFIER_ACTION_SPECS)[number], tagName: string): boolean {
+  function tagAppliesToModifier(spec: (typeof MODIFIER_ACTION_SPECS)[number], tag: RuleTag): boolean {
     if (!spec.tag) return false
-    if (spec.tag !== tagName) return false
+    if (!tag.is_system || tag.system_code !== spec.field) return false
     if (spec.onlySportType === 'cycling') return cyclingActionContext
     if (spec.onlySportType)
       return actions.some(
@@ -312,15 +318,20 @@ function dedupeSystemTagActions(
       const value = action.params?.[spec.param] ?? action.params?.value
       for (let i = out.length - 1; i >= 0; i--) {
         const existing = out[i]
-        const tagName = tagNameForAction(existing)
-        if (!tagName || !tagAppliesToModifier(spec, tagName)) continue
+        const tag = tagForAction(existing)
+        if (!tag || !tagAppliesToModifier(spec, tag)) continue
         if (existing.action === 'add_tag' && value === true) {
           out.splice(i, 1)
         } else if (existing.action === 'add_tag' && value === false) {
-          throw new Error(t('ruleEditor.errors.actionConflictsTag', { action: `${spec.action}(false)`, tag: spec.tag }))
+          throw new Error(
+            t('ruleEditor.errors.actionConflictsTag', { action: `${spec.action}(false)`, tag: displayTagName(tag, t) }),
+          )
         } else if (existing.action === 'remove_tag' && value === true) {
           throw new Error(
-            t('ruleEditor.errors.actionConflictsTagRemoval', { action: `${spec.action}(true)`, tag: spec.tag }),
+            t('ruleEditor.errors.actionConflictsTagRemoval', {
+              action: `${spec.action}(true)`,
+              tag: displayTagName(tag, t),
+            }),
           )
         }
       }
@@ -329,9 +340,9 @@ function dedupeSystemTagActions(
       continue
     }
 
-    const tagName = tagNameForAction(action)
-    if ((action.action === 'add_tag' || action.action === 'remove_tag') && tagName) {
-      const matchingSpec = specs.find(s => tagAppliesToModifier(s, tagName))
+    const tag = tagForAction(action)
+    if ((action.action === 'add_tag' || action.action === 'remove_tag') && tag) {
+      const matchingSpec = specs.find(s => tagAppliesToModifier(s, tag))
       if (matchingSpec) {
         const state = modifierState.get(matchingSpec.action)
         if (action.action === 'add_tag' && state === true) {
@@ -341,7 +352,7 @@ function dedupeSystemTagActions(
           throw new Error(
             t('ruleEditor.errors.actionConflictsTag', {
               action: `${matchingSpec.action}(false)`,
-              tag: matchingSpec.tag,
+              tag: displayTagName(tag, t),
             }),
           )
         }
@@ -349,7 +360,7 @@ function dedupeSystemTagActions(
           throw new Error(
             t('ruleEditor.errors.actionConflictsTagRemoval', {
               action: `${matchingSpec.action}(true)`,
-              tag: matchingSpec.tag,
+              tag: displayTagName(tag, t),
             }),
           )
         }
@@ -422,8 +433,11 @@ function validateRuleActionsForSubmit(
 }
 
 function normaliseActions(raw: RuleAction[], tags: RuleTag[], t: TFunction): RuleAction[] {
-  const tagNameByID = new Map(tags.map(tag => [tag.id.toLowerCase(), tag.name]))
-  const tagNameForAction = (action: RuleAction) => tagNameByID.get(String(action.params.tag_id).toLowerCase())
+  const validTags = tags.filter(isValidTagRecord)
+  const tagForAction = (action: RuleAction) => {
+    const rawId = typeof action.params?.tag_id === 'string' ? action.params.tag_id.trim() : ''
+    return rawId ? validTags.find(tag => sameId(tag.id, rawId)) : undefined
+  }
   const normalized: RuleAction[] = []
   for (const a of raw) {
     const mod = modifierKeyForAction(a.action)
@@ -471,7 +485,7 @@ function normaliseActions(raw: RuleAction[], tags: RuleTag[], t: TFunction): Rul
     }
     normalized.push(a)
   }
-  return dedupeSystemTagActions(normalized, tagNameForAction, t)
+  return dedupeSystemTagActions(normalized, tagForAction, t)
 }
 
 export function serializeBranches(

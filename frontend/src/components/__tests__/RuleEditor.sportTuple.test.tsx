@@ -29,8 +29,9 @@ vi.mock('@/api/gear', () => ({
 vi.mock('@/api/hardware', () => ({ fetchDevices: vi.fn(async () => []) }))
 vi.mock('@/api/tags', () => ({
   fetchTags: vi.fn(async () => [
-    { id: 'tag-ebike', name: 'E-Bike', color: '#a855f7' },
-    { id: 'tag-other', name: 'Urlaub', color: '#22c55e' },
+    { id: 'tag-ebike', name: 'E-Bike', color: '#a855f7', is_system: true, system_code: 'is_electric' },
+    { id: 'tag-custom-ebike', name: 'E-Bike', color: '#3b82f6', is_system: false, system_code: null },
+    { id: 'tag-other', name: 'Urlaub', color: '#22c55e', is_system: false, system_code: null },
   ]),
 }))
 vi.mock('@/api/segments', () => ({
@@ -718,6 +719,21 @@ describe('RuleEditor sport tuple controls', () => {
     fireEvent.click(screen.getAllByRole('button', { name: 'Speichern' }).at(-1)!)
     await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('set_electric(false)'))
     expect(blockedSave).not.toHaveBeenCalled()
+
+    const customSameNameSave = vi.fn()
+    renderEditor(
+      {
+        actions: [
+          { action: 'set_sport_type', params: { sport_type: 'cycling', electric: true } },
+          { action: 'add_tag', params: { tag_id: 'tag-custom-ebike' } },
+        ],
+      },
+      customSameNameSave,
+    )
+    await waitFor(() => expect(screen.getAllByDisplayValue('E-Bike').length).toBeGreaterThanOrEqual(3))
+    fireEvent.click(screen.getAllByRole('button', { name: 'Speichern' }).at(-1)!)
+    await waitFor(() => expect(customSameNameSave).toHaveBeenCalled())
+    expect(JSON.stringify(customSameNameSave.mock.calls[0][0].actions)).toContain('tag-custom-ebike')
   })
 
   it('keeps explicit E-Bike tag actions next to generic electric actions without cycling action context', async () => {

@@ -36,7 +36,7 @@ func TestUpdateEnrichmentFieldsModifierColumnConsistencyOnSlotRemoval(t *testing
 		_, _ = pool.Exec(bg, `DELETE FROM activity_tag_removals WHERE activity_id IN (SELECT id FROM activities WHERE user_id = $1)`, userID)
 		_, _ = pool.Exec(bg, `DELETE FROM activity_tags WHERE activity_id IN (SELECT id FROM activities WHERE user_id = $1)`, userID)
 		_, _ = pool.Exec(bg, `DELETE FROM automation_rules WHERE user_id = $1`, userID)
-		_, _ = pool.Exec(bg, `UPDATE tags SET is_system = false WHERE user_id = $1`, userID)
+		_, _ = pool.Exec(bg, `UPDATE tags SET is_system = false, system_code = NULL WHERE user_id = $1`, userID)
 		_, _ = pool.Exec(bg, `DELETE FROM tags WHERE user_id = $1`, userID)
 		_, _ = pool.Exec(bg, `DELETE FROM users WHERE id = $1`, userID)
 	})
@@ -44,6 +44,9 @@ func TestUpdateEnrichmentFieldsModifierColumnConsistencyOnSlotRemoval(t *testing
 	db := &DB{Pool: pool}
 	if err := db.SeedSystemDefaults(ctx, userID); err != nil {
 		t.Fatalf("SeedSystemDefaults: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `SELECT skadia_ensure_system_tag($1, 'is_commute', 'Pendeln', '#6B7280', '#FFFFFF', 'system', '')`, userID); err != nil {
+		t.Fatalf("ensure is_commute system tag: %v", err)
 	}
 
 	now := time.Now().UTC().Truncate(time.Second)

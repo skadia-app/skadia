@@ -248,7 +248,7 @@ func retractSystemRule(ctx context.Context, db *database.DB, activityID, userID 
 	if !ok {
 		return false, nil
 	}
-	canonicalTagID, err := db.GetSystemTagID(ctx, userID, spec.TagName)
+	canonicalTagID, err := db.GetSystemTagIDByCode(ctx, userID, spec.TagCode)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return false, nil

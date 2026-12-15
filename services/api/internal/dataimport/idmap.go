@@ -2,10 +2,15 @@ package dataimport
 
 import (
 	"maps"
+	"strings"
 	"sync"
 
 	"github.com/google/uuid"
 )
+
+func normalizeIDKey(id string) string {
+	return strings.ToLower(strings.TrimSpace(id))
+}
 
 // IDMap trackt old→new UUID Mappings für Cross-Server-Import.
 // Concurrent-safe via sync.RWMutex.
@@ -20,7 +25,7 @@ type IDMap struct {
 func NewIDMap(sourceUserID, targetUserID string) *IDMap {
 	return &IDMap{
 		m:            make(map[string]string),
-		sourceUserID: sourceUserID,
+		sourceUserID: normalizeIDKey(sourceUserID),
 		targetUserID: targetUserID,
 	}
 }
@@ -29,15 +34,16 @@ func NewIDMap(sourceUserID, targetUserID string) *IDMap {
 // Empty string returns empty string (NULL FK passthrough).
 // sourceUserID always maps to targetUserID.
 func (m *IDMap) Get(oldID string) string {
-	if oldID == "" {
+	key := normalizeIDKey(oldID)
+	if key == "" {
 		return ""
 	}
-	if oldID == m.sourceUserID {
+	if key == m.sourceUserID {
 		return m.targetUserID
 	}
 
 	m.mu.RLock()
-	newID, ok := m.m[oldID]
+	newID, ok := m.m[key]
 	m.mu.RUnlock()
 	if ok {
 		return newID
@@ -46,18 +52,22 @@ func (m *IDMap) Get(oldID string) string {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	// Double-check after acquiring write lock.
-	if newID, ok = m.m[oldID]; ok {
+	if newID, ok = m.m[key]; ok {
 		return newID
 	}
 	newID = uuid.New().String()
-	m.m[oldID] = newID
+	m.m[key] = newID
 	return newID
 }
 
 // Set explicitly maps oldID to newID (e.g. for cmMergeID, ShadowFS file IDs).
 func (m *IDMap) Set(oldID, newID string) {
+	key := normalizeIDKey(oldID)
+	if key == "" {
+		return
+	}
 	m.mu.Lock()
-	m.m[oldID] = newID
+	m.m[key] = newID
 	m.mu.Unlock()
 }
 
@@ -90,13 +100,17 @@ func (m *IDMap) MergeFrom(other *IDMap) {
 // GetIfExists returns the mapping for oldID only if it already exists.
 // sourceUserID always resolves to (targetUserID, true).
 func (m *IDMap) GetIfExists(oldID string) (string, bool) {
-	if oldID == m.sourceUserID {
+	key := normalizeIDKey(oldID)
+	if key == "" {
+		return "", false
+	}
+	if key == m.sourceUserID {
 		return m.targetUserID, true
 	}
 
 	m.mu.RLock()
 	defer m.mu.RUnlock()
-	newID, ok := m.m[oldID]
+	newID, ok := m.m[key]
 	return newID, ok
 }
 

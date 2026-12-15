@@ -9,7 +9,7 @@ const (
 	cmInsert   conflictMode = iota // New UUIDs → no conflict possible.
 	cmMergeID                      // Natural-key match → reuse existing ID.
 	cmReplace                      // DELETE existing, then INSERT.
-	cmUpsert                       // ON CONFLICT DO UPDATE (reserved, v1 unused).
+	cmUpsert                       // ON CONFLICT (ConflictKeys) DO UPDATE.
 	cmSkipWarn                     // FK target check, skip+warn if missing.
 )
 
@@ -20,6 +20,7 @@ type tableSpec struct {
 	FKFields        []string
 	PKField         string // "id" for most, "" for composite/BIGSERIAL PK.
 	Conflict        conflictMode
+	ConflictKeys    []string   // Composite conflict target columns for cmUpsert.
 	NaturalKey      []string   // Columns for conflict detection (besides user_id).
 	UniqueKeys      [][]string // Per-user unique keys tried before NaturalKey (cmMergeID); a key with a NULL value is skipped.
 	UserCol         string     // "" = default "user_id", "none" = no user col, other = explicit name.
@@ -401,10 +402,17 @@ func allTables() []tableSpec {
 			IgnoreConflicts: true, // composite PK; idempotent with ON CONFLICT DO NOTHING
 		},
 		{
-			Name:     "activity_tags",
-			Phase:    6,
-			PKField:  "id",
-			FKFields: []string{"activity_id", "tag_id"},
+			// Composite PK (activity_id, tag_id); no id or user_id column.
+			// Activity modifier triggers in Phase 5 may already create a junction
+			// with assigned_by='trigger'/'system', so Phase 6 upserts on the
+			// composite key to preserve backup assignment provenance.
+			Name:         "activity_tags",
+			Phase:        6,
+			PKField:      "",
+			UserCol:      "none",
+			FKFields:     []string{"activity_id", "tag_id"},
+			Conflict:     cmUpsert,
+			ConflictKeys: []string{"activity_id", "tag_id"},
 		},
 		{
 			Name:     "activity_edits",

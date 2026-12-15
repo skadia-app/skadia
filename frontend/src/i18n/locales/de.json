@@ -3441,6 +3441,7 @@
       "task_not_found": "Die geplante Aufgabe dieser Regel gibt es nicht mehr oder sie gehört nicht zu deinem Konto. Wähle eine andere.",
       "task_disabled": "Die geplante Aufgabe dieser Regel ist deaktiviert. Aktiviere sie in der Werkstatt, sonst startet die Regel nichts.",
       "task_not_startable": "Die Aufgabe dieser Regel lässt sich nicht starten (ereignisgesteuert, eingestellt oder auf dem Server abgeschaltet). Wähle einen anderen Zeitplan.",
+      "invalid_reference": "Ein verknüpfter Tag oder Eintrag dieser Regel wurde gelöscht oder ist nicht mehr verfügbar. Prüfe die Regel.",
       "unknown": "Die Regel hat beim letzten Lauf einen Hinweis gemeldet."
     },
     "comparison": {
@@ -3528,6 +3529,7 @@
     "form": {
       "name": "Name",
       "namePlaceholder": "Tag-Name",
+      "systemNameLockedHint": "Der Name von System-Tags ist geschützt und kann nicht geändert werden. Farbe und Beschreibung bleiben bearbeitbar.",
       "description": "Beschreibung",
       "descriptionPlaceholder": "Optionale Beschreibung",
       "color": "Farbe",
@@ -3571,6 +3573,44 @@
       "previewDeleted": "wird anschließend gelöscht.",
       "merge": "Fusionieren",
       "merging": "Fusioniere...",
+      "modalTitle": "Tags fusionieren",
+      "confirmMerge": "Fusionieren bestätigen",
+      "loadingPreview": "Vorschau wird geladen...",
+      "previewError": "Vorschau konnte nicht geladen werden.",
+      "modalIntoPrefix": "Führt",
+      "modalIntoMiddle": "in",
+      "modalIntoSuffix": "zusammen. Der Quell-Tag wird anschließend gelöscht.",
+      "previewStats": {
+        "transferable_one": "1 Aktivitätszuordnung wird übertragen.",
+        "transferable_other": "{{count}} Aktivitätszuordnungen werden übertragen.",
+        "alreadyPresent_one": "1 Aktivität hat den Ziel-Tag bereits.",
+        "alreadyPresent_other": "{{count}} Aktivitäten haben den Ziel-Tag bereits.",
+        "discarded_one": "Achtung: 1 Aktivitätszuordnung ist für den Ziel-Tag nicht zulässig (z. B. Nicht-Radfahr-Aktivität bei E-Bike) und wird beim Fusionieren verworfen.",
+        "discarded_other": "Achtung: {{count}} Aktivitätszuordnungen sind für den Ziel-Tag nicht zulässig (z. B. Nicht-Radfahr-Aktivitäten bei E-Bike) und werden beim Fusionieren verworfen.",
+        "routes_one": "1 Routen-Verknüpfung wird übertragen.",
+        "routes_other": "{{count}} Routen-Verknüpfungen werden übertragen."
+      },
+      "zoneNotice": {
+        "targetKept": "Der Ziel-Tag hat bereits eine Zone; sie bleibt erhalten und die Zone des Quell-Tags wird entfernt.",
+        "sourceMoved": "Die Standort-Zone des Quell-Tags wird auf den Ziel-Tag übertragen.",
+        "targetUnaffected": "Die bestehende Zone des Ziel-Tags bleibt unverändert."
+      },
+      "affectedRulesWarning_one": "1 Automatisierungsregel wird beim Fusionieren automatisch auf den Ziel-Tag umgeschrieben:",
+      "affectedRulesWarning_other": "{{count}} Automatisierungsregeln werden beim Fusionieren automatisch auf den Ziel-Tag umgeschrieben:",
+      "ruleConflictBlocked": "Das Fusionieren ist wegen eines Regelkonflikts blockiert:",
+      "conflictReasons": {
+        "system_rule_actions_immutable": "Aktionen einer System-Regel können nicht geändert werden",
+        "field_trigger": "Wetter-Tags können bei Import-Regeln nicht verwendet werden",
+        "conflicting_tag_actions": "Widersprüchliche Tag-Aktionen in derselben Regel",
+        "action_conflicts_tag": "Widersprüchliche Tag- und Modifikator-Aktion",
+        "invalid_actions": "Ungültige Aktionen in der Regel",
+        "invalid_conditions": "Ungültige Bedingungen in der Regel",
+        "invalid_condition_groups": "Ungültige Bedingungsgruppen in der Regel",
+        "invalid_branches": "Ungültige Zweige in der Regel",
+        "webhook_limit": "Webhook-Limit in der Regel überschritten",
+        "invalid_reference": "Ein verknüpfter Eintrag der Regel ist nicht mehr verfügbar",
+        "unknown": "Regelkonflikt mit dem Ziel-Tag"
+      },
       "conflictTitle": "Tags können nicht fusioniert werden",
       "sourceIsSystem": "Der Quell-Tag ist ein System-Tag.",
       "referencedByRule": "Der Quell-Tag wird von einer Regel verwendet.",
@@ -3588,6 +3628,18 @@
       "confirmSuffix": "wirklich gelöscht werden?",
       "assignedCount_one": "Der Tag ist einer Aktivität zugeordnet.",
       "assignedCount_other": "Der Tag ist {{count}} Aktivitäten zugeordnet.",
+      "loadingImpact": "Auswirkungen werden geprüft...",
+      "impactError": "Auswirkungen konnten nicht geladen werden.",
+      "impactAssignments_one": "1 Aktivitätszuordnung wird entfernt.",
+      "impactAssignments_other": "{{count}} Aktivitätszuordnungen werden entfernt.",
+      "impactZone": "Die verknüpfte Standort-Zone wird gelöscht.",
+      "impactRoutes_one": "1 Routen-Verknüpfung wird entfernt.",
+      "impactRoutes_other": "{{count}} Routen-Verknüpfungen werden entfernt.",
+      "impactRemovals_one": "1 Eintrag im Entfernungsverlauf wird gelöscht.",
+      "impactRemovals_other": "{{count}} Einträge im Entfernungsverlauf werden gelöscht.",
+      "impactRulesWarning_one": "Achtung: 1 Automatisierungsregel verweist auf diesen Tag und erhält nach dem Löschen eine Warnung.",
+      "impactRulesWarning_other": "Achtung: {{count}} Automatisierungsregeln verweisen auf diesen Tag und erhalten nach dem Löschen eine Warnung.",
+      "deleteFailed": "Tag konnte nicht gelöscht werden.",
       "deleting": "Wird gelöscht..."
     }
   },
@@ -7638,10 +7690,16 @@
           "summary": "Tag '{{tag}}' ändern: {{fields}}"
         },
         "delete_tag": {
-          "summary": "Tag '{{tag}}' löschen - betrifft {{assignments}} Aktivitätszuordnungen, {{zone}}, {{routes}} Routenverknüpfungen und {{removals}} Einträge im Entfernungsverlauf"
+          "summary": "Tag '{{tag}}' löschen - betrifft {{assignments}} Aktivitätszuordnungen, {{zone}}, {{routes}} Routenverknüpfungen und {{removals}} Einträge im Entfernungsverlauf",
+          "summaryWithRules": "Tag '{{tag}}' löschen - betrifft {{assignments}} Aktivitätszuordnungen, {{zone}}, {{routes}} Routenverknüpfungen, {{removals}} Einträge im Entfernungsverlauf und {{count}} Automatisierungsregeln",
+          "summaryWithRules_one": "Tag '{{tag}}' löschen - betrifft {{assignments}} Aktivitätszuordnungen, {{zone}}, {{routes}} Routenverknüpfungen, {{removals}} Einträge im Entfernungsverlauf und {{count}} Automatisierungsregel",
+          "summaryWithRules_other": "Tag '{{tag}}' löschen - betrifft {{assignments}} Aktivitätszuordnungen, {{zone}}, {{routes}} Routenverknüpfungen, {{removals}} Einträge im Entfernungsverlauf und {{count}} Automatisierungsregeln"
         },
         "merge_tags": {
-          "summary": "Tag '{{source}}' mit '{{target}}' zusammenführen"
+          "summary": "Tag '{{source}}' mit '{{target}}' zusammenführen",
+          "summaryWithRules": "Tag '{{source}}' mit '{{target}}' zusammenführen ({{rulesText}})",
+          "summaryWithDiscarded": "Tag '{{source}}' mit '{{target}}' zusammenführen ({{discardedText}})",
+          "summaryWithRulesAndDiscarded": "Tag '{{source}}' mit '{{target}}' zusammenführen ({{rulesText}}, {{discardedText}})"
         },
         "create_automation_rule": {
           "summary": "Neue Automatisierungsregel '{{rule}}' anlegen (Auslöser: {{trigger}})"
@@ -7737,7 +7795,12 @@
         },
         "description": {
           "empty": "Service-Eintrag"
-        }
+        },
+        "mergeRules_zero": "aktualisiert keine Automatisierungsregeln",
+        "mergeRules_one": "aktualisiert {{count}} Automatisierungsregel",
+        "mergeRules_other": "aktualisiert {{count}} Automatisierungsregeln",
+        "mergeDiscarded_one": "verwirft {{count}} nicht zulässige Aktivitätszuordnung",
+        "mergeDiscarded_other": "verwirft {{count}} nicht zulässige Aktivitätszuordnungen"
       },
       "autoConfirmed": {
         "label": "Automatisch bestätigt",
@@ -10387,6 +10450,18 @@
       "running_distance": {
         "label": "Laufdistanz",
         "description": "Regel für Laufdistanzen."
+      },
+      "race": {
+        "label": "Wettkampf",
+        "description": "Aktivität als Wettkampf markiert."
+      },
+      "manual_entry": {
+        "label": "Manuell",
+        "description": "Manuell erstellte Aktivität."
+      },
+      "exclude_from_heatmap": {
+        "label": "Von Heatmap ausschließen",
+        "description": "Aktivität von der Heatmap ausschließen."
       }
     }
   },

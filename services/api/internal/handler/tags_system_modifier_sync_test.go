@@ -48,7 +48,7 @@ func seedSystemSyncUser(t *testing.T, pool *pgxpool.Pool, db *database.DB, label
 		_, _ = pool.Exec(bg, `DELETE FROM activity_tag_removals WHERE activity_id IN (SELECT id FROM activities WHERE user_id = $1)`, userID)
 		_, _ = pool.Exec(bg, `DELETE FROM activity_tags WHERE activity_id IN (SELECT id FROM activities WHERE user_id = $1)`, userID)
 		_, _ = pool.Exec(bg, `DELETE FROM activities WHERE user_id = $1`, userID)
-		_, _ = pool.Exec(bg, `UPDATE tags SET is_system = false WHERE user_id = $1`, userID)
+		_, _ = pool.Exec(bg, `UPDATE tags SET is_system = false, system_code = NULL WHERE user_id = $1`, userID)
 		_, _ = pool.Exec(bg, `DELETE FROM tags WHERE user_id = $1`, userID)
 		_, _ = pool.Exec(bg, `DELETE FROM users WHERE id = $1`, userID)
 	})
@@ -326,32 +326,30 @@ func callUpdateTag(t *testing.T, h *Handler, userID, tagID string, body map[stri
 	return w
 }
 
-// TestUpdateTagRejectsSystemRenameToReservedName verifies that renaming a
-// promoted system modifier tag (Indoor) to another reserved name (E-Bike)
-// returns 409 with a message that mentions "reserved name".
-func TestUpdateTagRejectsSystemRenameToReservedName(t *testing.T) {
+// TestUpdateTagRejectsSystemRename verifies that renaming any system tag
+// returns 409 Conflict while color/description edits remain allowed.
+func TestUpdateTagRejectsSystemRename(t *testing.T) {
 	h, db, userID, _ := systemSyncHandlerEnv(t)
 	indoorTagID := mustHandlerSystemTagID(t, db, userID, "Indoor")
 
-	w := callUpdateTag(t, h, userID, indoorTagID, map[string]any{"name": "E-Bike"})
-	if w.Code != http.StatusConflict {
-		t.Fatalf("status = %d, body = %s, want 409", w.Code, w.Body.String())
+	for _, targetName := range []string{"E-Bike", "Hallensport"} {
+		w := callUpdateTag(t, h, userID, indoorTagID, map[string]any{"name": targetName})
+		if w.Code != http.StatusConflict {
+			t.Fatalf("rename to %q: status = %d, body = %s, want 409", targetName, w.Code, w.Body.String())
+		}
+		if body := w.Body.String(); !containsSubstring(body, "system tag names cannot be changed") {
+			t.Errorf("rename to %q: response body %q missing immutable name error", targetName, body)
+		}
 	}
-	if body := w.Body.String(); !containsSubstring(body, "reserved name") {
-		t.Errorf("response body %q does not mention 'reserved name'", body)
-	}
-}
 
-// TestUpdateTagAllowsSystemRenameToNonReservedName confirms the guard does not
-// over-block legitimate renames of a system modifier tag to a non-reserved name
-// (e.g. Indoor → Hallensport). The m.2 trigger handles propagation.
-func TestUpdateTagAllowsSystemRenameToNonReservedName(t *testing.T) {
-	h, db, userID, _ := systemSyncHandlerEnv(t)
-	indoorTagID := mustHandlerSystemTagID(t, db, userID, "Indoor")
-
-	w := callUpdateTag(t, h, userID, indoorTagID, map[string]any{"name": "Hallensport"})
+	// Updating color/description without changing the name remains allowed.
+	w := callUpdateTag(t, h, userID, indoorTagID, map[string]any{
+		"name":        "Indoor",
+		"color":       "#1D4ED8",
+		"description": "Custom description",
+	})
 	if w.Code != http.StatusOK {
-		t.Fatalf("status = %d, body = %s, want 200", w.Code, w.Body.String())
+		t.Fatalf("presentation edit status = %d, body = %s, want 200", w.Code, w.Body.String())
 	}
 }
 
@@ -370,7 +368,7 @@ func TestUpdateTagAllowsRegularUserTagRenameToReservedName(t *testing.T) {
 
 	// Remove the seeded Indoor tag so the rename target slot is free.
 	// The delete-system-tag trigger requires is_system=false first.
-	if _, err := db.Pool.Exec(ctx, `UPDATE tags SET is_system = false WHERE user_id = $1 AND name = 'Indoor'`, userID); err != nil {
+	if _, err := db.Pool.Exec(ctx, `UPDATE tags SET is_system = false, system_code = NULL WHERE user_id = $1 AND name = 'Indoor'`, userID); err != nil {
 		t.Fatalf("demote Indoor system tag: %v", err)
 	}
 	if _, err := db.Pool.Exec(ctx, `DELETE FROM tags WHERE user_id = $1 AND name = 'Indoor'`, userID); err != nil {
@@ -405,10 +403,10 @@ func containsSubstring(s, sub string) bool {
 }
 
 // TestTagOwnsHandlerRemovalReconcileAndGates pins the AND-gate semantics for
-// tagOwnsHandlerRemovalReconcile. Both IsSystem AND IsSystemModifierTagName
-// must be true to hand reconciliation over to the resync function; collapsing
-// to either condition alone would break the four cases below.
+// tagOwnsHandlerRemovalReconcile based on IsSystem and SystemCode.
 func TestTagOwnsHandlerRemovalReconcileAndGates(t *testing.T) {
+	indoorCode := "is_indoor"
+	weatherCode := "weather_rain"
 	cases := []struct {
 		name     string
 		tag      model.Tag
@@ -420,20 +418,17 @@ func TestTagOwnsHandlerRemovalReconcileAndGates(t *testing.T) {
 			wantOwns: true,
 		},
 		{
-			name:     "system non-modifier tag (e.g. Wetter)",
-			tag:      model.Tag{IsSystem: true, Name: "Wetter"},
+			name:     "system non-modifier tag (e.g. Regen)",
+			tag:      model.Tag{IsSystem: true, Name: "Regen", SystemCode: &weatherCode},
 			wantOwns: true,
 		},
 		{
-			name:     "system modifier tag (Indoor) — resync owns it",
-			tag:      model.Tag{IsSystem: true, Name: "Indoor"},
+			name:     "system modifier tag (is_indoor) — resync owns it",
+			tag:      model.Tag{IsSystem: true, Name: "Indoor", SystemCode: &indoorCode},
 			wantOwns: false,
 		},
 		{
-			// IsSystem=false with a reserved modifier tag name: promotion has not
-			// happened yet. The AND-gate must keep the handler in charge; collapsing
-			// to just IsSystemModifierTagName would incorrectly hand this to resync.
-			name:     "non-system row with reserved modifier name (not yet promoted)",
+			name:     "non-system row with default modifier name",
 			tag:      model.Tag{IsSystem: false, Name: "Indoor"},
 			wantOwns: true,
 		},
@@ -442,47 +437,34 @@ func TestTagOwnsHandlerRemovalReconcileAndGates(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			got := tagOwnsHandlerRemovalReconcile(&tc.tag)
 			if got != tc.wantOwns {
-				t.Errorf("tagOwnsHandlerRemovalReconcile({IsSystem:%v, Name:%q}) = %v, want %v",
-					tc.tag.IsSystem, tc.tag.Name, got, tc.wantOwns)
-			}
-			// RED-by-tweak: verify that removing the IsSystem check collapses case 4.
-			// If the function used only IsSystemModifierTagName (ignoring IsSystem),
-			// case 4 would incorrectly return false. We assert that here by computing
-			// the "name-only" path and confirming it diverges for case 4.
-			if tc.tag.Name == "Indoor" && !tc.tag.IsSystem {
-				nameOnlyResult := !database.IsSystemModifierTagName(tc.tag.Name)
-				if nameOnlyResult == true {
-					t.Log("name-only path also returns true — coincidental agreement, not a test failure")
-				}
-				// The actual AND-gate: both must be true to skip.
-				andGateSkip := tc.tag.IsSystem && database.IsSystemModifierTagName(tc.tag.Name)
-				if andGateSkip {
-					t.Errorf("AND-gate incorrectly skips non-promoted row (IsSystem=false, Name=%q)", tc.tag.Name)
-				}
+				t.Errorf("tagOwnsHandlerRemovalReconcile({IsSystem:%v, Name:%q, SystemCode:%v}) = %v, want %v",
+					tc.tag.IsSystem, tc.tag.Name, tc.tag.SystemCode, got, tc.wantOwns)
 			}
 		})
 	}
 }
 
 // TestIsSystemNonModifierTagAndGates pins that isSystemNonModifierTag requires
-// IsSystem=true AND the name is NOT a modifier name.
+// IsSystem=true AND the tag is not a system modifier code.
 func TestIsSystemNonModifierTagAndGates(t *testing.T) {
+	indoorCode := "is_indoor"
+	weatherCode := "weather_rain"
 	cases := []struct {
 		name string
 		tag  model.Tag
 		want bool
 	}{
 		{name: "non-system regular tag", tag: model.Tag{IsSystem: false, Name: "MyRide"}, want: false},
-		{name: "system modifier tag (Indoor)", tag: model.Tag{IsSystem: true, Name: "Indoor"}, want: false},
-		{name: "system non-modifier (Wetter)", tag: model.Tag{IsSystem: true, Name: "Wetter"}, want: true},
-		{name: "non-system with reserved name (not promoted)", tag: model.Tag{IsSystem: false, Name: "Indoor"}, want: false},
+		{name: "system modifier tag (is_indoor)", tag: model.Tag{IsSystem: true, Name: "Indoor", SystemCode: &indoorCode}, want: false},
+		{name: "system non-modifier (weather_rain)", tag: model.Tag{IsSystem: true, Name: "Regen", SystemCode: &weatherCode}, want: true},
+		{name: "non-system with default modifier name", tag: model.Tag{IsSystem: false, Name: "Indoor"}, want: false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			got := isSystemNonModifierTag(&tc.tag)
 			if got != tc.want {
-				t.Errorf("isSystemNonModifierTag({IsSystem:%v, Name:%q}) = %v, want %v",
-					tc.tag.IsSystem, tc.tag.Name, got, tc.want)
+				t.Errorf("isSystemNonModifierTag({IsSystem:%v, Name:%q, SystemCode:%v}) = %v, want %v",
+					tc.tag.IsSystem, tc.tag.Name, tc.tag.SystemCode, got, tc.want)
 			}
 		})
 	}

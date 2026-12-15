@@ -27,6 +27,7 @@ package enrichment
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -58,22 +59,26 @@ func stmtbUser(t *testing.T, pool *pgxpool.Pool) string {
 		userID, "stmtb-"+userID[:8], "stmtb-"+userID[:8]+"@example.com"); err != nil {
 		t.Fatalf("insert user: %v", err)
 	}
-	for _, tag := range []struct{ name, color string }{
-		{"Indoor", "#3B82F6"},
-		{"Pendeln", "#6B7280"},
-		{"virtuell", "#8B5CF6"},
-		{"E-Bike", "#16A34A"},
+	for _, tag := range []struct{ code, name, color string }{
+		{"is_indoor", "Indoor", "#3B82F6"},
+		{"is_commute", "Pendeln", "#6B7280"},
+		{"is_virtual", "virtuell", "#8B5CF6"},
+		{"is_electric", "E-Bike", "#16A34A"},
+		{"race", "Wettkampf", "#DC2626"},
+		{"manual_entry", "manuell", "#6B7280"},
 	} {
 		if _, err := pool.Exec(ctx,
-			`INSERT INTO tags (user_id, name, color, text_color, category, is_system, is_auto)
-			 VALUES ($1, $2, $3, '#FFFFFF', 'system', true, false)
+			`INSERT INTO tags (user_id, name, color, text_color, category, is_system, is_auto, system_code)
+			 VALUES ($1, $2, $3, '#FFFFFF', 'system', true, false, $4)
 			 ON CONFLICT (user_id, name) DO NOTHING`,
-			userID, tag.name, tag.color); err != nil {
+			userID, tag.name, tag.color, tag.code); err != nil {
 			t.Fatalf("insert system tag %s: %v", tag.name, err)
 		}
 	}
 	t.Cleanup(func() {
 		bg := context.Background()
+		_, _ = pool.Exec(bg, `DELETE FROM activities WHERE user_id = $1`, userID)
+		_, _ = pool.Exec(bg, `UPDATE tags SET is_system = false, system_code = NULL WHERE user_id = $1`, userID)
 		_, _ = pool.Exec(bg, `DELETE FROM users WHERE id = $1`, userID)
 	})
 	return userID
@@ -297,5 +302,160 @@ func TestRunImportStage1KeepsFinalLoad(t *testing.T) {
 	}
 	if trimp != 123 || data.TRIMP <= 0 || data.TRIMP == trimp || intensity == nil {
 		t.Fatalf("stored TRIMP %v, estimate %v, intensity %v", trimp, data.TRIMP, intensity)
+	}
+}
+
+func TestStage1ResolvesRenamedSystemTagsBySystemCode(t *testing.T) {
+	pool := stmtbPool(t)
+	db := &database.DB{Pool: pool}
+	ctx := context.Background()
+
+	userID := uuid.NewString()
+	if _, err := pool.Exec(ctx,
+		`INSERT INTO users (id, username, email, email_verified, registration_source)
+		 VALUES ($1, $2, $3, true, 'test')`,
+		userID, "s1code-"+userID[:8], "s1code-"+userID[:8]+"@example.com",
+	); err != nil {
+		t.Fatalf("insert user: %v", err)
+	}
+	t.Cleanup(func() {
+		bg := context.Background()
+		_, _ = pool.Exec(bg, `DELETE FROM activities WHERE user_id = $1`, userID)
+		_, _ = pool.Exec(bg, `UPDATE tags SET is_system = false, system_code = NULL WHERE user_id = $1`, userID)
+		_, _ = pool.Exec(bg, `DELETE FROM users WHERE id = $1`, userID)
+	})
+
+	// Seed a custom tag literally named "Wettkampf" and disambiguated system tags.
+	var customRaceID, sysRaceID, sysManualID, sysCommuteID string
+	if err := pool.QueryRow(ctx, `
+		INSERT INTO tags (user_id, name, color, text_color, category, is_system, is_auto)
+		VALUES ($1, 'Wettkampf', '#111111', '#FFFFFF', 'custom', false, false) RETURNING id::text
+	`, userID).Scan(&customRaceID); err != nil {
+		t.Fatalf("insert custom Wettkampf: %v", err)
+	}
+	if err := pool.QueryRow(ctx, `
+		INSERT INTO tags (user_id, name, color, text_color, category, is_system, is_auto, system_code)
+		VALUES ($1, 'Wettkampf (System)', '#DC2626', '#FFFFFF', 'system', true, false, 'race') RETURNING id::text
+	`, userID).Scan(&sysRaceID); err != nil {
+		t.Fatalf("insert system race tag: %v", err)
+	}
+	if err := pool.QueryRow(ctx, `
+		INSERT INTO tags (user_id, name, color, text_color, category, is_system, is_auto, system_code)
+		VALUES ($1, 'manuell', '#6B7280', '#FFFFFF', 'system', true, false, 'manual_entry') RETURNING id::text
+	`, userID).Scan(&sysManualID); err != nil {
+		t.Fatalf("insert system manual tag: %v", err)
+	}
+	if err := pool.QueryRow(ctx, `
+		INSERT INTO tags (user_id, name, color, text_color, category, is_system, is_auto, system_code)
+		VALUES ($1, 'Pendeln (System)', '#6B7280', '#FFFFFF', 'system', true, false, 'is_commute') RETURNING id::text
+	`, userID).Scan(&sysCommuteID); err != nil {
+		t.Fatalf("insert system commute tag: %v", err)
+	}
+
+	// Activity 1: ultra race + manual entry -> attaches disambiguated system race tag and manuell.
+	actRace := stmtbActivity(t, pool, userID)
+	started := time.Now().UTC().Truncate(time.Second).Add(-2 * time.Hour)
+	RunStage1(ctx, db, userID, actRace, &model.ActivityData{
+		SportType:     "running",
+		SubType:       "ultra",
+		StartedAt:     started,
+		EndedAt:       started.Add(time.Hour),
+		ElapsedTimeS:  3600,
+		IsManualEntry: true,
+	}, false, true, nil, true, nil)
+
+	var raceActTags []string
+	if err := pool.QueryRow(ctx, `SELECT COALESCE(tags, '{}') FROM activities WHERE id = $1`, actRace).Scan(&raceActTags); err != nil {
+		t.Fatalf("read actRace tags: %v", err)
+	}
+	if !slices.Contains(raceActTags, "Wettkampf (System)") || !slices.Contains(raceActTags, "manuell") || slices.Contains(raceActTags, "Wettkampf") {
+		t.Fatalf("actRace tags = %v, want [Wettkampf (System), manuell] without hijacking custom Wettkampf", raceActTags)
+	}
+	var sysRaceCount, sysManualCount, customRaceCount int
+	if err := pool.QueryRow(ctx, `SELECT activity_count FROM tags WHERE id = $1`, sysRaceID).Scan(&sysRaceCount); err != nil {
+		t.Fatal(err)
+	}
+	if err := pool.QueryRow(ctx, `SELECT activity_count FROM tags WHERE id = $1`, sysManualID).Scan(&sysManualCount); err != nil {
+		t.Fatal(err)
+	}
+	if err := pool.QueryRow(ctx, `SELECT activity_count FROM tags WHERE id = $1`, customRaceID).Scan(&customRaceCount); err != nil {
+		t.Fatal(err)
+	}
+	if sysRaceCount != 1 || sysManualCount != 1 || customRaceCount != 0 {
+		t.Fatalf("activity_count = (sysRace=%d sysManual=%d customRace=%d), want (1, 1, 0)", sysRaceCount, sysManualCount, customRaceCount)
+	}
+
+	// Activity 2: cycling + commuting resolves disambiguated is_commute system tag.
+	actCommute := stmtbActivity(t, pool, userID)
+	RunStage1(ctx, db, userID, actCommute, &model.ActivityData{
+		SportType:    "cycling",
+		SubType:      "commuting",
+		StartedAt:    started,
+		EndedAt:      started.Add(30 * time.Minute),
+		ElapsedTimeS: 1800,
+	}, false, true, nil, true, nil)
+
+	var commuteTags []string
+	var isCommute bool
+	if err := pool.QueryRow(ctx, `SELECT is_commute, COALESCE(tags, '{}') FROM activities WHERE id = $1`, actCommute).Scan(&isCommute, &commuteTags); err != nil {
+		t.Fatal(err)
+	}
+	if !isCommute || !slices.Contains(commuteTags, "Pendeln (System)") {
+		t.Fatalf("commute activity = (is_commute=%v tags=%v), want true + Pendeln (System)", isCommute, commuteTags)
+	}
+	var sysCommuteCount int
+	if err := pool.QueryRow(ctx, `SELECT activity_count FROM tags WHERE id = $1`, sysCommuteID).Scan(&sysCommuteCount); err != nil {
+		t.Fatal(err)
+	}
+	if sysCommuteCount != 1 {
+		t.Fatalf("sysCommute activity_count = %d, want 1", sysCommuteCount)
+	}
+}
+
+func TestStage1RespectsSystemTagRemovals(t *testing.T) {
+	pool := stmtbPool(t)
+	db := &database.DB{Pool: pool}
+	ctx := context.Background()
+	userID := stmtbUser(t, pool)
+
+	started := time.Now().UTC().Truncate(time.Second).Add(-time.Hour)
+	actRaceManual := stmtbActivity(t, pool, userID)
+	raceID, err := db.GetSystemTagIDByCode(ctx, userID, "race")
+	if err != nil {
+		t.Fatalf("GetSystemTagIDByCode(race): %v", err)
+	}
+	manualID, err := db.GetSystemTagIDByCode(ctx, userID, "manual_entry")
+	if err != nil {
+		t.Fatalf("GetSystemTagIDByCode(manual_entry): %v", err)
+	}
+	for _, tid := range []string{raceID, manualID} {
+		if _, err := pool.Exec(ctx,
+			`INSERT INTO activity_tag_removals (activity_id, tag_id) VALUES ($1, $2)`,
+			actRaceManual, tid,
+		); err != nil {
+			t.Fatalf("seed removal %s: %v", tid, err)
+		}
+	}
+
+	RunStage1(ctx, db, userID, actRaceManual, &model.ActivityData{
+		SportType:     "running",
+		SubType:       "ultra",
+		StartedAt:     started,
+		EndedAt:       started.Add(45 * time.Minute),
+		ElapsedTimeS:  2700,
+		IsManualEntry: true,
+	}, false, true, nil, true, nil)
+
+	var blockedLinks int
+	var blockedTags []string
+	if err := pool.QueryRow(ctx, `
+		SELECT (SELECT COUNT(*) FROM activity_tags WHERE activity_id = $1 AND tag_id = ANY($2::uuid[])),
+		       COALESCE(tags, '{}')
+		FROM activities WHERE id = $1
+	`, actRaceManual, []string{raceID, manualID}).Scan(&blockedLinks, &blockedTags); err != nil {
+		t.Fatal(err)
+	}
+	if blockedLinks != 0 || slices.Contains(blockedTags, "Wettkampf") || slices.Contains(blockedTags, "manuell") {
+		t.Fatalf("removed race/manual_entry tags re-attached: links=%d tags=%v", blockedLinks, blockedTags)
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -149,6 +150,34 @@ func executeBulkTagActivities(ctx context.Context, deps *WriteExecutionDeps, use
 	if deps == nil || deps.DB == nil || deps.Tx == nil {
 		return nil, fmt.Errorf("database transaction is not configured")
 	}
+	// Level 1: acquire per-user tag/automation lifecycle lock FIRST before any
+	// activity or tag row locks.
+	if err := database.LockUserTagAutomationLifecycleTx(ctx, deps.Tx, userID); err != nil {
+		return nil, err
+	}
+	sortedActivityIDs := slices.Clone(in.PreparedActivityIDs)
+	slices.Sort(sortedActivityIDs)
+	// Level 2: prelock ALL owned activity IDs in deterministic PK order BEFORE
+	// the per-activity loop acquires any tag locks, preventing tag -> activity
+	// lock inversion on iteration 2+ against concurrent single-activity writers.
+	if len(sortedActivityIDs) > 0 {
+		if _, err := deps.Tx.Exec(ctx,
+			`SELECT 1 FROM activities WHERE user_id = $1 AND id = ANY($2::uuid[]) ORDER BY id FOR NO KEY UPDATE`,
+			userID, sortedActivityIDs,
+		); err != nil {
+			return nil, fmt.Errorf("lock batch activities: %w", err)
+		}
+	}
+	affected := make([]string, 0, len(sortedActivityIDs))
+	recheck := false
+	for _, activityID := range sortedActivityIDs {
+		users, err := deps.DB.AssignActivityToTagTx(ctx, deps.Tx, in.PreparedTagID, userID, activityID, in.Mode)
+		if err != nil {
+			return nil, err
+		}
+		recheck = recheck || len(users) > 0
+		affected = append(affected, activityID)
+	}
 	var currentTagName string
 	if err := deps.Tx.QueryRow(ctx,
 		`SELECT name FROM tags WHERE id = $1 AND user_id = $2`,
@@ -158,16 +187,6 @@ func executeBulkTagActivities(ctx context.Context, deps *WriteExecutionDeps, use
 			return nil, database.ErrNotFound
 		}
 		return nil, fmt.Errorf("resolve prepared tag: %w", err)
-	}
-	affected := make([]string, 0, len(in.PreparedActivityIDs))
-	recheck := false
-	for _, activityID := range in.PreparedActivityIDs {
-		users, err := deps.DB.AssignActivityToTagTx(ctx, deps.Tx, in.PreparedTagID, userID, activityID, in.Mode)
-		if err != nil {
-			return nil, err
-		}
-		recheck = recheck || len(users) > 0
-		affected = append(affected, activityID)
 	}
 	if recheck {
 		// A tag with a modifier name changed a check input and queued a

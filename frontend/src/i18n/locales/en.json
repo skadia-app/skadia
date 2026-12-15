@@ -3441,6 +3441,7 @@
       "task_not_found": "The scheduled task of this rule no longer exists or does not belong to your account. Choose another one.",
       "task_disabled": "The scheduled task of this rule is disabled. Enable it in the Workshop, otherwise the rule starts nothing.",
       "task_not_startable": "The task of this rule cannot be started (event-driven, retired or switched off on the server). Choose another schedule.",
+      "invalid_reference": "A linked tag or item in this rule was deleted or is no longer available. Check the rule.",
       "unknown": "The rule reported a notice on its last run."
     },
     "comparison": {
@@ -3528,6 +3529,7 @@
     "form": {
       "name": "Name",
       "namePlaceholder": "Tag name",
+      "systemNameLockedHint": "System tag names are locked and cannot be changed. Color and description remain editable.",
       "description": "Description",
       "descriptionPlaceholder": "Optional description",
       "color": "Color",
@@ -3571,6 +3573,44 @@
       "previewDeleted": "will be deleted afterwards.",
       "merge": "Merge",
       "merging": "Merging...",
+      "modalTitle": "Merge tags",
+      "confirmMerge": "Confirm merge",
+      "loadingPreview": "Loading merge preview...",
+      "previewError": "Could not load merge preview.",
+      "modalIntoPrefix": "Merge",
+      "modalIntoMiddle": "into",
+      "modalIntoSuffix": ". The source tag will be deleted afterwards.",
+      "previewStats": {
+        "transferable_one": "1 activity assignment will be transferred.",
+        "transferable_other": "{{count}} activity assignments will be transferred.",
+        "alreadyPresent_one": "1 activity already has the target tag.",
+        "alreadyPresent_other": "{{count}} activities already have the target tag.",
+        "discarded_one": "Warning: 1 activity assignment is not eligible for the target tag (e.g. a non-cycling activity for E-Bike) and will be discarded on merge.",
+        "discarded_other": "Warning: {{count}} activity assignments are not eligible for the target tag (e.g. non-cycling activities for E-Bike) and will be discarded on merge.",
+        "routes_one": "1 route link will be transferred.",
+        "routes_other": "{{count}} route links will be transferred."
+      },
+      "zoneNotice": {
+        "targetKept": "The target tag already has a zone; it will be kept and the source tag's zone will be removed.",
+        "sourceMoved": "The source tag's location zone will be transferred to the target tag.",
+        "targetUnaffected": "The target tag's existing zone remains unchanged."
+      },
+      "affectedRulesWarning_one": "1 automation rule will be automatically rewritten to reference the target tag:",
+      "affectedRulesWarning_other": "{{count}} automation rules will be automatically rewritten to reference the target tag:",
+      "ruleConflictBlocked": "Merging is blocked due to a rule conflict:",
+      "conflictReasons": {
+        "system_rule_actions_immutable": "System rule actions cannot be modified",
+        "field_trigger": "Weather tags cannot be used in import rules",
+        "conflicting_tag_actions": "Contradictory tag actions in the same rule",
+        "action_conflicts_tag": "Contradictory tag and modifier action",
+        "invalid_actions": "Invalid actions in rule",
+        "invalid_conditions": "Invalid conditions in rule",
+        "invalid_condition_groups": "Invalid condition groups in rule",
+        "invalid_branches": "Invalid branches in rule",
+        "webhook_limit": "Webhook limit exceeded in rule",
+        "invalid_reference": "A referenced item in the rule is unavailable",
+        "unknown": "Rule conflict with target tag"
+      },
       "conflictTitle": "Tags cannot be merged",
       "sourceIsSystem": "The source tag is a system tag.",
       "referencedByRule": "The source tag is used by a rule.",
@@ -3588,6 +3628,18 @@
       "confirmSuffix": "really be deleted?",
       "assignedCount_one": "The tag is assigned to one activity.",
       "assignedCount_other": "The tag is assigned to {{count}} activities.",
+      "loadingImpact": "Checking impact...",
+      "impactError": "Could not load deletion impact.",
+      "impactAssignments_one": "1 activity assignment will be removed.",
+      "impactAssignments_other": "{{count}} activity assignments will be removed.",
+      "impactZone": "The linked location zone will be deleted.",
+      "impactRoutes_one": "1 route link will be removed.",
+      "impactRoutes_other": "{{count}} route links will be removed.",
+      "impactRemovals_one": "1 removal history entry will be deleted.",
+      "impactRemovals_other": "{{count}} removal history entries will be deleted.",
+      "impactRulesWarning_one": "Warning: 1 automation rule references this tag and will be flagged with a warning after deletion.",
+      "impactRulesWarning_other": "Warning: {{count}} automation rules reference this tag and will be flagged with a warning after deletion.",
+      "deleteFailed": "Tag could not be deleted.",
       "deleting": "Deleting..."
     }
   },
@@ -7638,10 +7690,16 @@
           "summary": "Update tag '{{tag}}': {{fields}}"
         },
         "delete_tag": {
-          "summary": "Delete tag '{{tag}}' - affects {{assignments}} activity assignments, {{zone}}, {{routes}} route links and {{removals}} removal history entries"
+          "summary": "Delete tag '{{tag}}' - affects {{assignments}} activity assignments, {{zone}}, {{routes}} route links and {{removals}} removal history entries",
+          "summaryWithRules": "Delete tag '{{tag}}' - affects {{assignments}} activity assignments, {{zone}}, {{routes}} route links, {{removals}} removal history entries and {{count}} automation rules",
+          "summaryWithRules_one": "Delete tag '{{tag}}' - affects {{assignments}} activity assignments, {{zone}}, {{routes}} route links, {{removals}} removal history entries and {{count}} automation rule",
+          "summaryWithRules_other": "Delete tag '{{tag}}' - affects {{assignments}} activity assignments, {{zone}}, {{routes}} route links, {{removals}} removal history entries and {{count}} automation rules"
         },
         "merge_tags": {
-          "summary": "Merge tag '{{source}}' into '{{target}}'"
+          "summary": "Merge tag '{{source}}' into '{{target}}'",
+          "summaryWithRules": "Merge tag '{{source}}' into '{{target}}' ({{rulesText}})",
+          "summaryWithDiscarded": "Merge tag '{{source}}' into '{{target}}' ({{discardedText}})",
+          "summaryWithRulesAndDiscarded": "Merge tag '{{source}}' into '{{target}}' ({{rulesText}}, {{discardedText}})"
         },
         "create_automation_rule": {
           "summary": "Create new automation rule '{{rule}}' (trigger: {{trigger}})"
@@ -7737,7 +7795,12 @@
         },
         "description": {
           "empty": "Service event"
-        }
+        },
+        "mergeRules_zero": "updates no automation rules",
+        "mergeRules_one": "updates {{count}} automation rule",
+        "mergeRules_other": "updates {{count}} automation rules",
+        "mergeDiscarded_one": "discards {{count}} ineligible activity assignment",
+        "mergeDiscarded_other": "discards {{count}} ineligible activity assignments"
       },
       "autoConfirmed": {
         "label": "Confirmed automatically",
@@ -10387,6 +10450,18 @@
       "running_distance": {
         "label": "Running distance",
         "description": "Rule for running distances."
+      },
+      "race": {
+        "label": "Race",
+        "description": "Activity marked as a race."
+      },
+      "manual_entry": {
+        "label": "Manual",
+        "description": "Manually created activity."
+      },
+      "exclude_from_heatmap": {
+        "label": "Exclude from heatmap",
+        "description": "Exclude activity from the heatmap."
       }
     }
   },

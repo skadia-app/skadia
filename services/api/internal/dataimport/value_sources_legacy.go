@@ -56,6 +56,10 @@ func convertLegacyValueSources(ctx context.Context, pool *pgxpool.Pool, userID s
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck
 
+	if err := setImportUserRLS(ctx, tx, userID); err != nil {
+		return fmt.Errorf("convert legacy value sources: set RLS context: %w", err)
+	}
+
 	if _, err := tx.Exec(ctx, `
 		INSERT INTO activity_value_decisions (
 		    activity_id, user_id, metric, source, origin,

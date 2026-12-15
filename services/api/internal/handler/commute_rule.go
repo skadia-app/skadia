@@ -38,7 +38,7 @@ func validateCommuteAutoSystemType() error {
 
 const (
 	commuteAutoSystemType = "commute_auto"
-	commuteTagName        = "Pendeln"
+	commuteTagSystemCode  = "is_commute"
 	commuteRadiusM        = 200.0
 )
 
@@ -129,7 +129,7 @@ func (h *Handler) CreateOrExtendCommuteRule(w http.ResponseWriter, r *http.Reque
 			return
 		}
 
-		pendelTagID, err := h.DB.GetSystemTagID(ctx, userID, commuteTagName)
+		pendelTagID, err := h.DB.GetSystemTagIDByCode(ctx, userID, commuteTagSystemCode)
 		if err != nil {
 			httputil.WriteError(w, http.StatusNotFound, "Not Found", "Pendeln tag not found — check enrichment settings", r.URL.Path)
 			return
@@ -184,7 +184,7 @@ func (h *Handler) CreateOrExtendCommuteRule(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
-	pendelTagID, err := h.DB.GetSystemTagID(ctx, userID, commuteTagName)
+	pendelTagID, err := h.DB.GetSystemTagIDByCode(ctx, userID, commuteTagSystemCode)
 	if err != nil {
 		httputil.WriteError(w, http.StatusNotFound, "Not Found", "Pendeln tag not found — check enrichment settings", r.URL.Path)
 		return
@@ -360,7 +360,10 @@ func createCommuteRule(ctx context.Context, db *database.DB, userID string, star
 	}
 	var ruleID string
 	err := db.WithUserTx(ctx, userID, func(tx pgx.Tx) error {
-		return tx.QueryRow(ctx, `
+		if err := database.LockUserTagAutomationLifecycleTx(ctx, tx, userID); err != nil {
+			return err
+		}
+		if err := tx.QueryRow(ctx, `
 			INSERT INTO automation_rules
 				(user_id, name, is_system, system_type, is_active, priority,
 				 trigger_event, conditions, conditions_logic, actions, branches, condition_groups)
@@ -368,7 +371,10 @@ func createCommuteRule(ctx context.Context, db *database.DB, userID string, star
 				'on_enrichment_complete', '[]'::jsonb, 'and', '[]'::jsonb, $2::jsonb, '[]'::jsonb)
 			RETURNING id`,
 			userID, branches,
-		).Scan(&ruleID)
+		).Scan(&ruleID); err != nil {
+			return err
+		}
+		return database.RefreshTagAutomationTx(ctx, tx, userID)
 	})
 	return ruleID, err
 }
@@ -401,15 +407,21 @@ func extendCommuteRuleRaw(ctx context.Context, db *database.DB, rule *model.Auto
 		return err
 	}
 	return db.WithUserTx(ctx, rule.UserID, func(tx pgx.Tx) error {
+		if err := database.LockUserTagAutomationLifecycleTx(ctx, tx, rule.UserID); err != nil {
+			return err
+		}
 		result, err := tx.Exec(ctx,
 			`UPDATE automation_rules SET branches = $1::jsonb
     WHERE id = $2 AND user_id = $3 AND is_system AND system_type = 'commute_auto'
       AND trigger_event = 'on_enrichment_complete' AND branches = $4::jsonb`,
 			allJSON, rule.ID, rule.UserID, rule.Branches)
-		if err == nil && result.RowsAffected() != 1 {
+		if err != nil {
+			return err
+		}
+		if result.RowsAffected() != 1 {
 			return fmt.Errorf("commute rule changed during extension")
 		}
-		return err
+		return database.RefreshTagAutomationTx(ctx, tx, rule.UserID)
 	})
 }
 
@@ -423,7 +435,10 @@ func createCommuteRuleRaw(ctx context.Context, db *database.DB, userID string, b
 	}
 	var ruleID string
 	err := db.WithUserTx(ctx, userID, func(tx pgx.Tx) error {
-		return tx.QueryRow(ctx, `
+		if err := database.LockUserTagAutomationLifecycleTx(ctx, tx, userID); err != nil {
+			return err
+		}
+		if err := tx.QueryRow(ctx, `
 			INSERT INTO automation_rules
 				(user_id, name, is_system, system_type, is_active, priority,
 				 trigger_event, conditions, conditions_logic, actions, branches, condition_groups)
@@ -431,7 +446,10 @@ func createCommuteRuleRaw(ctx context.Context, db *database.DB, userID string, b
 				'on_enrichment_complete', '[]'::jsonb, 'and', '[]'::jsonb, $2::jsonb, '[]'::jsonb)
 			RETURNING id`,
 			userID, branches,
-		).Scan(&ruleID)
+		).Scan(&ruleID); err != nil {
+			return err
+		}
+		return database.RefreshTagAutomationTx(ctx, tx, userID)
 	})
 	return ruleID, err
 }

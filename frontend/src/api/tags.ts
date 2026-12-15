@@ -49,6 +49,7 @@ export interface Tag {
   display_key?: string | null
   description_key?: string | null
   is_system: boolean
+  system_code?: string | null
   is_auto: boolean
   has_automation?: boolean
   // New group-based structure (preferred). Falls back to flat conditions + conditions_logic.
@@ -143,6 +144,53 @@ export async function updateTag(
   return normaliseTag(tag)
 }
 
+export interface TagDeleteImpact {
+  activity_assignments: number
+  has_zone: boolean
+  route_links: number
+  removal_history: number
+  automation_rule_refs: number
+}
+
+export async function getTagDeleteImpact(tagId: string): Promise<TagDeleteImpact> {
+  return apiClient<TagDeleteImpact>(`/tags/${tagId}/delete-impact`)
+}
+
+export interface TagRuleRef {
+  id: string
+  name: string
+}
+
+export interface TagMergeRuleConflict {
+  id: string
+  name: string
+  reason: string
+}
+
+export interface TagMergePreview {
+  activity_assignments: number
+  transferable_assignments: number
+  already_present_assignments: number
+  discarded_assignments: number
+  route_links: number
+  source_has_zone: boolean
+  target_has_zone: boolean
+  affected_rules: TagRuleRef[]
+  blocked_reason?: string | null
+  conflicting_rules?: TagMergeRuleConflict[]
+}
+
+export interface TagMergeConflictResult {
+  status: string
+  reason?: string
+  conflicting_rules?: TagMergeRuleConflict[]
+}
+
+export async function getTagMergePreview(targetTagId: string, sourceTagId: string): Promise<TagMergePreview> {
+  const params = new URLSearchParams({ source_tag_id: sourceTagId })
+  return apiClient<TagMergePreview>(`/tags/${targetTagId}/merge-preview?${params.toString()}`)
+}
+
 export async function deleteTag(id: string): Promise<void> {
   await apiClient(`/tags/${id}`, { method: 'DELETE' })
 }
@@ -221,17 +269,14 @@ export async function clearTagCoverImage(tagId: string): Promise<Tag> {
   return normaliseTag(tag)
 }
 
-export async function mergeTags(
-  targetId: string,
-  sourceId: string,
-): Promise<Tag | { status: string; reason?: string }> {
-  const result = await apiClient<Tag | { status: string; reason?: string }>(`/tags/${targetId}/merge`, {
+export async function mergeTags(targetId: string, sourceId: string): Promise<Tag | TagMergeConflictResult> {
+  const result = await apiClient<Tag | TagMergeConflictResult>(`/tags/${targetId}/merge`, {
     method: 'POST',
     body: { source_tag_id: sourceId },
   })
   // If the response is a conflict result, return it as-is
   if (result && 'status' in result && (result as { status: string }).status === 'conflict') {
-    return result as { status: string; reason?: string }
+    return result as TagMergeConflictResult
   }
   return normaliseTag(result as Tag)
 }

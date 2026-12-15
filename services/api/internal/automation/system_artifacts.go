@@ -22,7 +22,6 @@ import (
 	"slices"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 )
 
@@ -47,7 +46,8 @@ type SystemTagSpec struct {
 // Action params support a single template token "{{TAG_ID}}" which is resolved
 // to the per-user tag UUID at insert time (see EnsureSystemArtifacts).
 type SystemRuleSpec struct {
-	TagName        string // matches a SystemTagSpec.Name
+	TagName        string // matches a SystemTagSpec.Name (default rule name)
+	TagCode        string // matches a SystemTagSpec.Code (stable system_code)
 	SystemType     string // unique per (user_id, is_system=true)
 	LabelKey       string
 	DescriptionKey string
@@ -92,6 +92,49 @@ var SystemTags = []SystemTagSpec{
 	{Name: "Lift", Code: "lift", Color: "#6366F1", TextColor: "#FFFFFF",
 		Description: "Automatisch bei Aktivitäten mit erkannten Liftfahrten",
 		DisplayKey:  "tags.system.lift.label", DescriptionKey: "tags.system.lift.description"},
+	{Name: "Wettkampf", Code: "race", Color: "#DC2626", TextColor: "#FFFFFF",
+		Description: "Automatisch bei Wettkampf-Aktivitäten",
+		DisplayKey:  "tags.system.race.label", DescriptionKey: "tags.system.race.description"},
+	{Name: "manuell", Code: "manual_entry", Color: "#6B7280", TextColor: "#FFFFFF",
+		Description: "Manuell erstellte Aktivität",
+		DisplayKey:  "tags.system.manual_entry.label", DescriptionKey: "tags.system.manual_entry.description"},
+}
+
+// WeatherTagSpecs lists the weather system tags and their localization keys.
+var WeatherTagSpecs = []SystemTagSpec{
+	{Name: "sonnig", Code: "weather_sunny", Color: "#FCD34D", TextColor: "#1a1a1a",
+		Description: "Automatisch erkannt aus Wetterdaten",
+		DisplayKey:  "tags.system.weather_sunny.label", DescriptionKey: "tags.system.weather_sunny.description"},
+	{Name: "bewölkt", Code: "weather_cloudy", Color: "#9CA3AF", TextColor: "#1a1a1a",
+		Description: "Automatisch erkannt aus Wetterdaten",
+		DisplayKey:  "tags.system.weather_cloudy.label", DescriptionKey: "tags.system.weather_cloudy.description"},
+	{Name: "Regen", Code: "weather_rain", Color: "#3B82F6", TextColor: "#FFFFFF",
+		Description: "Automatisch erkannt aus Wetterdaten",
+		DisplayKey:  "tags.system.weather_rain.label", DescriptionKey: "tags.system.weather_rain.description"},
+	{Name: "Schnee", Code: "weather_snow", Color: "#F3F4F6", TextColor: "#1a1a1a",
+		Description: "Automatisch erkannt aus Wetterdaten",
+		DisplayKey:  "tags.system.weather_snow.label", DescriptionKey: "tags.system.weather_snow.description"},
+	{Name: "Nebel", Code: "weather_fog", Color: "#D1D5DB", TextColor: "#1a1a1a",
+		Description: "Automatisch erkannt aus Wetterdaten",
+		DisplayKey:  "tags.system.weather_fog.label", DescriptionKey: "tags.system.weather_fog.description"},
+	{Name: "Gewitter", Code: "weather_thunderstorm", Color: "#7C3AED", TextColor: "#FFFFFF",
+		Description: "Automatisch erkannt aus Wetterdaten",
+		DisplayKey:  "tags.system.weather_thunderstorm.label", DescriptionKey: "tags.system.weather_thunderstorm.description"},
+}
+
+// SystemTagDisplayKeysByCode returns localization keys for any system or weather tag code.
+func SystemTagDisplayKeysByCode(code string) (displayKey, descriptionKey string, ok bool) {
+	for _, t := range SystemTags {
+		if t.Code == code {
+			return t.DisplayKey, t.DescriptionKey, true
+		}
+	}
+	for _, t := range WeatherTagSpecs {
+		if t.Code == code {
+			return t.DisplayKey, t.DescriptionKey, true
+		}
+	}
+	return "", "", false
 }
 
 // SystemRules is the matching automation-rule list. Empty conditions/actions =
@@ -123,26 +166,26 @@ var SystemTags = []SystemTagSpec{
 // here. The Lift rule in 4b.B uses "on_enrichment_complete" because lift_count
 // is populated during enrichment, not at import time.
 var SystemRules = []SystemRuleSpec{
-	{TagName: "Rundtour", SystemType: "round_trip", LabelKey: "automation.system_rules.round_trip.label", DescriptionKey: "automation.system_rules.round_trip.description", Priority: -99,
+	{TagName: "Rundtour", TagCode: "round_trip", SystemType: "round_trip", LabelKey: "automation.system_rules.round_trip.label", DescriptionKey: "automation.system_rules.round_trip.description", Priority: -99,
 		Conditions: `[{"field":"start_end_distance_m","op":"lte","value":200}]`,
 		Actions: []map[string]any{
 			{"action": "add_tag", "params": map[string]any{"tag_id": "{{TAG_ID}}"}},
 			{"action": "set_field", "params": map[string]any{"field": "is_round_trip", "value": true}},
 		},
 		TriggerEvent: "on_import"},
-	{TagName: "E-Bike", SystemType: "electric_sync", LabelKey: "automation.system_rules.electric_sync.label", DescriptionKey: "automation.system_rules.electric_sync.description", Priority: -100,
+	{TagName: "E-Bike", TagCode: "is_electric", SystemType: "electric_sync", LabelKey: "automation.system_rules.electric_sync.label", DescriptionKey: "automation.system_rules.electric_sync.description", Priority: -100,
 		Conditions: `[]`, Actions: []map[string]any{}, TriggerEvent: "on_import"},
-	{TagName: "Indoor", SystemType: "indoor_sync", LabelKey: "automation.system_rules.indoor_sync.label", DescriptionKey: "automation.system_rules.indoor_sync.description", Priority: -100,
+	{TagName: "Indoor", TagCode: "is_indoor", SystemType: "indoor_sync", LabelKey: "automation.system_rules.indoor_sync.label", DescriptionKey: "automation.system_rules.indoor_sync.description", Priority: -100,
 		Conditions: `[]`, Actions: []map[string]any{}, TriggerEvent: "on_import"},
-	{TagName: "virtuell", SystemType: "virtual_sync", LabelKey: "automation.system_rules.virtual_sync.label", DescriptionKey: "automation.system_rules.virtual_sync.description", Priority: -100,
+	{TagName: "virtuell", TagCode: "is_virtual", SystemType: "virtual_sync", LabelKey: "automation.system_rules.virtual_sync.label", DescriptionKey: "automation.system_rules.virtual_sync.description", Priority: -100,
 		Conditions: `[]`, Actions: []map[string]any{}, TriggerEvent: "on_import"},
-	{TagName: "Frost", SystemType: "frost", LabelKey: "automation.system_rules.frost.label", DescriptionKey: "automation.system_rules.frost.description", Priority: -98,
+	{TagName: "Frost", TagCode: "frost", SystemType: "frost", LabelKey: "automation.system_rules.frost.label", DescriptionKey: "automation.system_rules.frost.description", Priority: -98,
 		Conditions: `[{"field":"min_temperature_c","op":"lte","value":0}]`,
 		Actions: []map[string]any{
 			{"action": "add_tag", "params": map[string]any{"tag_id": "{{TAG_ID}}"}},
 		},
 		TriggerEvent: "on_import"},
-	{TagName: "Nacht", SystemType: "nacht", LabelKey: "automation.system_rules.nacht.label", DescriptionKey: "automation.system_rules.nacht.description", Priority: -97,
+	{TagName: "Nacht", TagCode: "nacht", SystemType: "nacht", LabelKey: "automation.system_rules.nacht.label", DescriptionKey: "automation.system_rules.nacht.description", Priority: -97,
 		Conditions: `[{"field":"sun_elevation","op":"lte","value":-6}]`,
 		Actions: []map[string]any{
 			{"action": "add_tag", "params": map[string]any{"tag_id": "{{TAG_ID}}"}},
@@ -152,7 +195,7 @@ var SystemRules = []SystemRuleSpec{
 	// lift_count is populated during enrichment, not at import. Re-fired by
 	// handler/lift_candidates.go after recomputeLiftStats so heuristic
 	// (Method B) confirms also reach the rule (Phase 4b.B.4).
-	{TagName: "Lift", SystemType: "lift_detected", LabelKey: "automation.system_rules.lift_detected.label", DescriptionKey: "automation.system_rules.lift_detected.description", Priority: -96,
+	{TagName: "Lift", TagCode: "lift", SystemType: "lift_detected", LabelKey: "automation.system_rules.lift_detected.label", DescriptionKey: "automation.system_rules.lift_detected.description", Priority: -96,
 		Conditions: `[{"field":"has_lift","op":"eq","value":true}]`,
 		Actions: []map[string]any{
 			{"action": "add_tag", "params": map[string]any{"tag_id": "{{TAG_ID}}"}},
@@ -175,7 +218,9 @@ var SystemRules = []SystemRuleSpec{
 //
 // Future PRs that add or alter a spec MUST bump this constant in the same
 // commit that changes the spec list.
-const SystemArtifactsVersion = 2
+//   - Version 3 = adds "Wettkampf" (race) and "manuell" (manual_entry) SystemTags
+//     and moves system tag seeding onto stable system_code identity.
+const SystemArtifactsVersion = 3
 
 // sweepAdvisoryLockKey serialises EnsureSystemArtifactsForAllUsers across
 // multiple API instances via pg_try_advisory_lock. Today the deployment is
@@ -256,7 +301,7 @@ func SystemRuleSpecByType(systemType string) (SystemRuleSpec, bool) {
 // SystemArtifactsVersion so subsequent sweeps skip the user.
 func EnsureSystemArtifacts(ctx context.Context, db *database.DB, userID string) error {
 	return db.WithUserTx(ctx, userID, func(tx pgx.Tx) error {
-		return ensureSystemArtifactsWithQuerier(ctx, tx, userID)
+		return EnsureSystemArtifactsTx(ctx, tx, userID)
 	})
 }
 
@@ -264,38 +309,21 @@ func EnsureSystemArtifacts(ctx context.Context, db *database.DB, userID string) 
 // transaction. The caller controls commit/rollback, so user creation can keep
 // required account state and system artifacts in one atomic boundary.
 func EnsureSystemArtifactsTx(ctx context.Context, tx pgx.Tx, userID string) error {
-	return ensureSystemArtifactsWithQuerier(ctx, tx, userID)
-}
-
-type artifactQuerier interface {
-	Exec(context.Context, string, ...any) (pgconn.CommandTag, error)
-	QueryRow(context.Context, string, ...any) pgx.Row
-}
-
-func ensureSystemArtifactsWithQuerier(ctx context.Context, q artifactQuerier, userID string) error {
-	if _, err := q.Exec(ctx, "SELECT set_config('app.current_user_id', $1, true)", userID); err != nil {
+	if err := database.LockUserTagAutomationLifecycleTx(ctx, tx, userID); err != nil {
+		return fmt.Errorf("lock system artifact lifecycle: %w", err)
+	}
+	if _, err := tx.Exec(ctx, "SELECT set_config('app.current_user_id', $1, true)", userID); err != nil {
 		return fmt.Errorf("set system artifact RLS context: %w", err)
 	}
 	for _, t := range SystemTags {
-		if _, err := q.Exec(ctx, `
-			INSERT INTO tags (user_id, name, color, text_color, category, is_system, is_auto, description)
-			VALUES ($1, $2, $3, $4, 'system', true, false, $5)
-			ON CONFLICT (user_id, name) DO UPDATE
-			SET category = 'system',
-			    is_system = true,
-			    is_auto = false`,
-			userID, t.Name, t.Color, t.TextColor, t.Description,
-		); err != nil {
-			return fmt.Errorf("ensure tag %s: %w", t.Name, err)
+		if _, _, err := database.EnsureSystemTagTx(ctx, tx, userID, t.Code, t.Name, t.Color, t.TextColor, "system", t.Description); err != nil {
+			return fmt.Errorf("ensure tag %s: %w", t.Code, err)
 		}
 	}
 	for _, r := range SystemRules {
-		var tagID string
-		if err := q.QueryRow(ctx,
-			`SELECT id::text FROM tags WHERE user_id = $1 AND name = $2 AND is_system = true`,
-			userID, r.TagName,
-		).Scan(&tagID); err != nil {
-			return fmt.Errorf("lookup tag %s for rule %s: %w", r.TagName, r.SystemType, err)
+		tagID, _, err := database.GetSystemTagByCodeTx(ctx, tx, userID, r.TagCode)
+		if err != nil {
+			return fmt.Errorf("lookup tag %s for rule %s: %w", r.TagCode, r.SystemType, err)
 		}
 		// Resolve {{TAG_ID}} placeholders inside action params.
 		actions := make([]map[string]any, len(r.Actions))
@@ -318,7 +346,7 @@ func ensureSystemArtifactsWithQuerier(ctx context.Context, q artifactQuerier, us
 		if err != nil {
 			return fmt.Errorf("marshal actions for %s: %w", r.SystemType, err)
 		}
-		if _, err := q.Exec(ctx, `
+		if _, err := tx.Exec(ctx, `
 			INSERT INTO automation_rules (
 				user_id, name, is_system, system_type, is_active, priority,
 				conditions, conditions_logic, actions, trigger_event
@@ -331,27 +359,14 @@ func ensureSystemArtifactsWithQuerier(ctx context.Context, q artifactQuerier, us
 			return fmt.Errorf("ensure rule %s: %w", r.SystemType, err)
 		}
 	}
-	if err := refreshSystemArtifactAutomationState(ctx, q, userID); err != nil {
+	if err := database.RefreshTagAutomationTx(ctx, tx, userID); err != nil {
 		return err
 	}
-	if _, err := q.Exec(ctx,
+	if _, err := tx.Exec(ctx,
 		`UPDATE users SET system_artifacts_version = $1 WHERE id = $2`,
 		SystemArtifactsVersion, userID,
 	); err != nil {
 		return fmt.Errorf("update system_artifacts_version: %w", err)
-	}
-	return nil
-}
-
-func refreshSystemArtifactAutomationState(ctx context.Context, q artifactQuerier, userID string) error {
-	_, err := q.Exec(ctx, `
-		UPDATE tags t SET has_automation = EXISTS (
-			SELECT 1 FROM automation_rules ar
-			WHERE ar.user_id = t.user_id AND ar.is_active = true
-			  AND (ar.actions::text LIKE '%' || t.id::text || '%' OR COALESCE(ar.branches::text, '') LIKE '%' || t.id::text || '%')
-		) WHERE t.user_id = $1`, userID)
-	if err != nil {
-		return fmt.Errorf("refresh tag automation state: %w", err)
 	}
 	return nil
 }

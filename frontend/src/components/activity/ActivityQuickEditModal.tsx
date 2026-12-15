@@ -23,11 +23,12 @@ import {
   quickEditTagSuggestions,
   quickEditSyncedModifierForTag,
   type ActivityQuickEditDraft,
+  type QuickEditTagInput,
 } from './quickEdit'
 import { formatDuration } from '@/lib/utils'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
-import { getTagBadgeStyle } from '@/lib/tagUtils'
-import { displaySystemTagName, displayTagName } from '@/lib/i18nDisplay'
+import { getTagBadgeStyle, resolveTagByIdOrName, selectableTags } from '@/lib/tagUtils'
+import { displayTagName } from '@/lib/i18nDisplay'
 import { fmtTime } from '@/lib/format'
 import { modifierLabel, type SportModifierKey } from '@/lib/sportModifiers'
 import { QuickEditApplicableModifierKeys } from '@/lib/generatedQuickEditApplicableModifiers'
@@ -46,10 +47,6 @@ const VISIBILITY_OPTIONS: Activity['visibility'][] = ['private', 'bekannte', 'in
 const FEEL_OPTIONS = ['😫', '😕', '😐', '🙂', '😄'] as const
 
 const FALLBACK_TAG_COLORS = ['#F97316', '#3B82F6', '#22C55E', '#A855F7', '#F43F5E', '#06B6D4']
-
-function tagByName(tags: Tag[], name: string): Tag | undefined {
-  return tags.find(tag => tag.name.toLowerCase() === name.toLowerCase())
-}
 
 function hasPatchValues(patch: Record<string, unknown>): boolean {
   return Object.keys(patch).length > 0
@@ -78,18 +75,20 @@ function feelLabel(index: number, t: TFunction): string {
 
 function tagRemovalLabel(
   draft: ActivityQuickEditDraft,
-  tagName: string,
+  tagInput: QuickEditTagInput,
+  displayLabel: string,
   t: TFunction,
   language: SupportedLanguage,
+  allTags?: Tag[],
 ): string {
-  const modifierKey = quickEditSyncedModifierForTag(draft, tagName)
+  const modifierKey = quickEditSyncedModifierForTag(draft, tagInput, allTags)
   if (modifierKey && quickEditModifierSelected(draft, modifierKey)) {
     return t('activityQuickEdit.tags.removeDisablesModifier', {
-      tag: tagName,
+      tag: displayLabel,
       modifier: modifierLabel(modifierKey, language),
     })
   }
-  return t('activityQuickEdit.tags.remove', { tag: tagName })
+  return t('activityQuickEdit.tags.remove', { tag: displayLabel })
 }
 
 export default function ActivityQuickEditModal({
@@ -129,18 +128,18 @@ export default function ActivityQuickEditModal({
 
   const baseActivity = fullActivity ?? activity
 
-  useEffect(() => {
-    if (open && fullActivity && !draftDirty) {
-      setDraft(activityQuickEditDraftFromActivity(fullActivity))
-    }
-  }, [draftDirty, fullActivity, open])
-
   const { data: allTags } = useQuery({
     queryKey: ['tags'],
     queryFn: fetchTags,
     staleTime: 60_000,
     enabled: open,
   })
+
+  useEffect(() => {
+    if (open && fullActivity && !draftDirty) {
+      setDraft(activityQuickEditDraftFromActivity(fullActivity, allTags))
+    }
+  }, [allTags, draftDirty, fullActivity, open])
 
   const { data: streams = [], isLoading: streamsLoading } = useQuery({
     queryKey: ['activity-streams', activity.id],
@@ -151,8 +150,8 @@ export default function ActivityQuickEditModal({
   const trackCoords = useMemo(() => trackCoordsFromStreams(streams), [streams])
   const hasLoadedGpsTrack = trackCoords.length >= 2
   const visibleSuggestions = useMemo(() => {
-    return quickEditTagSuggestions(allTags ?? [], draft.tags, tagSearch)
-  }, [allTags, draft.tags, tagSearch])
+    return quickEditTagSuggestions(allTags ?? [], draft.tags, tagSearch, tag => displayTagName(tag, t), draft.tagIds)
+  }, [allTags, draft.tagIds, draft.tags, t, tagSearch])
   const quickEditModifierKeys = useMemo(() => [...QuickEditApplicableModifierKeys], [])
 
   if (!open) return null
@@ -172,14 +171,14 @@ export default function ActivityQuickEditModal({
     setDraft(prev => ({ ...prev, ...patch }))
   }
 
-  function toggleTag(tagName: string, selected: boolean) {
+  function toggleTag(tag: QuickEditTagInput, selected: boolean) {
     setDraftDirty(true)
-    setDraft(prev => quickEditTagDraftAfterToggle(prev, tagName, selected))
+    setDraft(prev => quickEditTagDraftAfterToggle(prev, tag, selected, allTags))
   }
 
   function toggleModifier(modifier: SportModifierKey, selected: boolean) {
     setDraftDirty(true)
-    setDraft(prev => quickEditTagDraftAfterModifier(prev, modifier, selected))
+    setDraft(prev => quickEditTagDraftAfterModifier(prev, modifier, selected, allTags))
   }
 
   function toggleDataVisibility(key: keyof ActivityQuickEditDraft['dataVisibility']) {
@@ -191,7 +190,7 @@ export default function ActivityQuickEditModal({
   }
 
   function tagStyle(tagName: string, index: number) {
-    const tag = (allTags ?? []).find(t => t.name.toLowerCase() === tagName.toLowerCase())
+    const tag = resolveTagByIdOrName(allTags, draft.tagIds?.[tagName], tagName)
     return getTagBadgeStyle(tag?.color || FALLBACK_TAG_COLORS[index % FALLBACK_TAG_COLORS.length])
   }
 
@@ -200,25 +199,27 @@ export default function ActivityQuickEditModal({
     nextTags: string[],
     latestActivity: Activity,
     knownTags: Tag[],
+    draftTagIds?: Record<string, string>,
     onMutated?: () => void,
   ): Promise<Activity> {
-    const diff = diffQuickEditTags(currentTags, nextTags)
+    const diff = diffQuickEditTags(currentTags, nextTags, knownTags, draftTagIds)
     let updated = latestActivity
 
     for (const tagName of diff.remove) {
-      const tag = tagByName(knownTags, tagName)
+      const tag = resolveTagByIdOrName(knownTags, draftTagIds?.[tagName], tagName)
       if (tag?.id) {
         await unassignActivitiesFromTag(tag.id, [activity.id], { deferActivityFileRefresh: true })
+        updated = { ...updated, tags: updated.tags.filter(value => value !== tagName) }
         onMutated?.()
       } else {
-        const remaining = updated.tags.filter(tagValue => tagValue.toLowerCase() !== tagName.toLowerCase())
+        const remaining = updated.tags.filter(tagValue => tagValue !== tagName)
         updated = await updateActivity(activity.id, { tags: remaining })
         onMutated?.()
       }
     }
 
     for (const tagName of diff.add) {
-      let tag = tagByName(knownTags, tagName)
+      let tag = resolveTagByIdOrName(knownTags, draftTagIds?.[tagName], tagName)
       if (!tag) {
         tag = await createTag({ name: tagName })
         onMutated?.()
@@ -242,11 +243,18 @@ export default function ActivityQuickEditModal({
       const patch = buildActivityQuickEditPatch(baseActivity, draft)
       const knownTags: Tag[] =
         allTags ?? (await queryClient.fetchQuery<Tag[]>({ queryKey: ['tags'], queryFn: fetchTags }))
-      const tagDiff = diffQuickEditTags(baseActivity.tags ?? [], draft.tags)
+      const tagDiff = diffQuickEditTags(baseActivity.tags ?? [], draft.tags, knownTags, draft.tagIds)
       const tagsChanged = tagDiff.add.length > 0 || tagDiff.remove.length > 0
-      let updated = await syncTagDiffs(baseActivity.tags ?? [], draft.tags, baseActivity, knownTags, () => {
-        savedAny = true
-      })
+      let updated = await syncTagDiffs(
+        baseActivity.tags ?? [],
+        draft.tags,
+        baseActivity,
+        knownTags,
+        draft.tagIds,
+        () => {
+          savedAny = true
+        },
+      )
       if (tagsChanged) savedAny = true
       if (hasPatchValues(patch)) {
         updated = await updateActivity(activity.id, patch)
@@ -263,7 +271,7 @@ export default function ActivityQuickEditModal({
           const current = await fetchActivity(activity.id)
           setActivityDetail(queryClient, activity.id, current)
           queryClient.invalidateQueries({ queryKey: ['activities'] })
-          setDraft(activityQuickEditDraftFromActivity(current))
+          setDraft(activityQuickEditDraftFromActivity(current, allTags))
           setDraftDirty(false)
           onSaved(current)
         } catch {
@@ -282,7 +290,7 @@ export default function ActivityQuickEditModal({
   const tagSearchTrimmed = tagSearch.trim()
   const canCreateTag =
     tagSearchTrimmed.length > 0 &&
-    !(allTags ?? []).some(tag => tag.name.toLowerCase() === tagSearchTrimmed.toLowerCase()) &&
+    !selectableTags(allTags).some(tag => tag.name.toLowerCase() === tagSearchTrimmed.toLowerCase()) &&
     !draft.tags.some(tag => tag.toLowerCase() === tagSearchTrimmed.toLowerCase())
   const recordingDeviceName = baseActivity.recording_device_name || baseActivity.source_device
   const locationText = activityLocationText(baseActivity)
@@ -465,21 +473,23 @@ export default function ActivityQuickEditModal({
               </span>
               <div className="rounded-lg border border-neutral-200 p-3 dark:border-neutral-700">
                 <div className="mb-2 flex flex-wrap gap-2">
-                  {draft.tags.map(tag => {
-                    const locked = quickEditTagRemovalLocked(draft, tag)
-                    const removalLabel = tagRemovalLabel(draft, tag, t, language)
-                    const tagLabel = displaySystemTagName(tag, t)
+                  {draft.tags.map((tag, index) => {
+                    const tagObj = resolveTagByIdOrName(allTags, draft.tagIds?.[tag], tag)
+                    const tagInput: QuickEditTagInput = tagObj?.id ? { name: tag, id: tagObj.id } : tag
+                    const tagLabel = tagObj ? displayTagName(tagObj, t) : tag
+                    const locked = quickEditTagRemovalLocked(draft, tagInput, allTags)
+                    const removalLabel = tagRemovalLabel(draft, tagInput, tagLabel, t, language, allTags)
                     return (
                       <span
                         key={tag}
                         className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-medium"
-                        style={tagStyle(tag, draft.tags.indexOf(tag))}
+                        style={tagStyle(tag, index)}
                       >
                         {tagLabel}
                         {!locked && (
                           <button
                             type="button"
-                            onClick={() => toggleTag(tag, false)}
+                            onClick={() => toggleTag(tagInput, false)}
                             className="opacity-70 hover:opacity-100"
                             aria-label={removalLabel}
                             title={removalLabel}
@@ -519,10 +529,10 @@ export default function ActivityQuickEditModal({
                     <div className="flex flex-wrap gap-1.5">
                       {visibleSuggestions.map(tag => (
                         <button
-                          key={tag.name}
+                          key={tag.id || tag.name}
                           type="button"
                           onClick={() => {
-                            toggleTag(tag.name, true)
+                            toggleTag({ name: tag.name, id: tag.id }, true)
                             setTagSearch('')
                           }}
                           className="rounded-full bg-neutral-100 px-2 py-1 text-xs font-medium text-neutral-700 transition-colors hover:bg-neutral-200 dark:bg-neutral-800 dark:text-neutral-300 dark:hover:bg-neutral-700"

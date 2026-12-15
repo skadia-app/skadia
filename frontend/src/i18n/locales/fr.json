@@ -3441,6 +3441,7 @@
       "task_not_found": "La tâche planifiée de cette règle n'existe plus ou n'appartient pas à ton compte. Choisis-en une autre.",
       "task_disabled": "La tâche planifiée de cette règle est désactivée. Active-la dans l'Atelier, sinon la règle ne démarre rien.",
       "task_not_startable": "La tâche de cette règle ne peut pas être démarrée (pilotée par événement, retirée ou désactivée sur le serveur). Choisis un autre planning.",
+      "invalid_reference": "Un tag ou élément lié à cette règle a été supprimé ou n'est plus disponible. Vérifie la règle.",
       "unknown": "La règle a signalé une remarque lors de sa dernière exécution."
     },
     "comparison": {
@@ -3528,6 +3529,7 @@
     "form": {
       "name": "Nom",
       "namePlaceholder": "Nom du tag",
+      "systemNameLockedHint": "Le nom des tags système est verrouillé et ne peut pas être modifié. La couleur et la description restent modifiables.",
       "description": "Description",
       "descriptionPlaceholder": "Description facultative",
       "color": "Couleur",
@@ -3571,6 +3573,44 @@
       "previewDeleted": "sera ensuite supprimé.",
       "merge": "Fusionner",
       "merging": "Fusion...",
+      "modalTitle": "Fusionner les tags",
+      "confirmMerge": "Confirmer la fusion",
+      "loadingPreview": "Chargement de l'aperçu...",
+      "previewError": "Impossible de charger l'aperçu de fusion.",
+      "modalIntoPrefix": "Fusionne",
+      "modalIntoMiddle": "dans",
+      "modalIntoSuffix": ". Le tag source sera ensuite supprimé.",
+      "previewStats": {
+        "transferable_one": "1 association à une activité sera transférée.",
+        "transferable_other": "{{count}} associations à des activités seront transférées.",
+        "alreadyPresent_one": "1 activité possède déjà le tag cible.",
+        "alreadyPresent_other": "{{count}} activités possèdent déjà le tag cible.",
+        "discarded_one": "Attention : 1 association à une activité n'est pas éligible pour le tag cible (par ex. activité non cycliste pour E-Bike) et sera abandonnée lors de la fusion.",
+        "discarded_other": "Attention : {{count}} associations à des activités ne sont pas éligibles pour le tag cible (par ex. activités non cyclistes pour E-Bike) et seront abandonnées lors de la fusion.",
+        "routes_one": "1 lien d'itinéraire sera transféré.",
+        "routes_other": "{{count}} liens d'itinéraire seront transférés."
+      },
+      "zoneNotice": {
+        "targetKept": "Le tag cible possède déjà une zone ; elle sera conservée et la zone du tag source sera supprimée.",
+        "sourceMoved": "La zone de lieu du tag source sera transférée au tag cible.",
+        "targetUnaffected": "La zone existante du tag cible reste inchangée."
+      },
+      "affectedRulesWarning_one": "1 règle d'automatisation sera automatiquement réécrite pour cibler le tag de destination :",
+      "affectedRulesWarning_other": "{{count}} règles d'automatisation seront automatiquement réécrites pour cibler le tag de destination :",
+      "ruleConflictBlocked": "La fusion est bloquée en raison d'un conflit de règle :",
+      "conflictReasons": {
+        "system_rule_actions_immutable": "Les actions d'une règle système ne peuvent pas être modifiées",
+        "field_trigger": "Les tags météo ne peuvent pas être utilisés dans les règles d'import",
+        "conflicting_tag_actions": "Actions de tag contradictoires dans la même règle",
+        "action_conflicts_tag": "Action de tag et de modificateur contradictoire",
+        "invalid_actions": "Actions invalides dans la règle",
+        "invalid_conditions": "Conditions invalides dans la règle",
+        "invalid_condition_groups": "Groupes de conditions invalides dans la règle",
+        "invalid_branches": "Branches invalides dans la règle",
+        "webhook_limit": "Limite de webhooks dépassée dans la règle",
+        "invalid_reference": "Un élément référencé dans la règle n'est plus disponible",
+        "unknown": "Conflit de règle avec le tag cible"
+      },
       "conflictTitle": "Les tags ne peuvent pas être fusionnés",
       "sourceIsSystem": "Le tag source est un tag système.",
       "referencedByRule": "Le tag source est utilisé par une règle.",
@@ -3588,6 +3628,18 @@
       "confirmSuffix": "doit-il vraiment être supprimé ?",
       "assignedCount_one": "Le tag est attribué à une activité.",
       "assignedCount_other": "Le tag est attribué à {{count}} activités.",
+      "loadingImpact": "Vérification de l'impact...",
+      "impactError": "Impossible de charger l'impact de la suppression.",
+      "impactAssignments_one": "1 association à une activité sera supprimée.",
+      "impactAssignments_other": "{{count}} associations à des activités seront supprimées.",
+      "impactZone": "La zone de lieu associée sera supprimée.",
+      "impactRoutes_one": "1 lien d'itinéraire sera supprimé.",
+      "impactRoutes_other": "{{count}} liens d'itinéraire seront supprimés.",
+      "impactRemovals_one": "1 entrée de l'historique des retraits sera supprimée.",
+      "impactRemovals_other": "{{count}} entrées de l'historique des retraits seront supprimées.",
+      "impactRulesWarning_one": "Attention : 1 règle d'automatisation fait référence à ce tag et recevra un avertissement après la suppression.",
+      "impactRulesWarning_other": "Attention : {{count}} règles d'automatisation font référence à ce tag et recevront un avertissement après la suppression.",
+      "deleteFailed": "Impossible de supprimer le tag.",
       "deleting": "Suppression..."
     }
   },
@@ -7638,10 +7690,16 @@
           "summary": "Modifier le tag « {{tag}} » : {{fields}}"
         },
         "delete_tag": {
-          "summary": "Supprimer le tag « {{tag}} » - concerne {{assignments}} attributions d'activités, {{zone}}, {{routes}} liens de routes et {{removals}} entrées de l'historique de retrait"
+          "summary": "Supprimer le tag « {{tag}} » - concerne {{assignments}} attributions d'activités, {{zone}}, {{routes}} liens de routes et {{removals}} entrées de l'historique de retrait",
+          "summaryWithRules": "Supprimer le tag « {{tag}} » - concerne {{assignments}} attributions d'activités, {{zone}}, {{routes}} liens de routes, {{removals}} entrées de l'historique de retrait et {{count}} règles d'automatisation",
+          "summaryWithRules_one": "Supprimer le tag « {{tag}} » - concerne {{assignments}} attributions d'activités, {{zone}}, {{routes}} liens de routes, {{removals}} entrées de l'historique de retrait et {{count}} règle d'automatisation",
+          "summaryWithRules_other": "Supprimer le tag « {{tag}} » - concerne {{assignments}} attributions d'activités, {{zone}}, {{routes}} liens de routes, {{removals}} entrées de l'historique de retrait et {{count}} règles d'automatisation"
         },
         "merge_tags": {
-          "summary": "Fusionner le tag « {{source}} » dans « {{target}} »"
+          "summary": "Fusionner le tag « {{source}} » dans « {{target}} »",
+          "summaryWithRules": "Fusionner le tag « {{source}} » dans « {{target}} » ({{rulesText}})",
+          "summaryWithDiscarded": "Fusionner le tag « {{source}} » dans « {{target}} » ({{discardedText}})",
+          "summaryWithRulesAndDiscarded": "Fusionner le tag « {{source}} » dans « {{target}} » ({{rulesText}}, {{discardedText}})"
         },
         "create_automation_rule": {
           "summary": "Créer une nouvelle règle d'automatisation « {{rule}} » (déclencheur : {{trigger}})"
@@ -7737,7 +7795,12 @@
         },
         "description": {
           "empty": "Événement d'entretien"
-        }
+        },
+        "mergeRules_zero": "ne met à jour aucune règle d'automatisation",
+        "mergeRules_one": "met à jour {{count}} règle d'automatisation",
+        "mergeRules_other": "met à jour {{count}} règles d'automatisation",
+        "mergeDiscarded_one": "abandonne {{count}} association à une activité non éligible",
+        "mergeDiscarded_other": "abandonne {{count}} associations à des activités non éligibles"
       },
       "autoConfirmed": {
         "label": "Confirmé automatiquement",
@@ -10387,6 +10450,18 @@
       "running_distance": {
         "label": "Distance de course",
         "description": "Règle pour les distances de course."
+      },
+      "race": {
+        "label": "Compétition",
+        "description": "Activité marquée comme compétition."
+      },
+      "manual_entry": {
+        "label": "Manuel",
+        "description": "Activité créée manuellement."
+      },
+      "exclude_from_heatmap": {
+        "label": "Exclure de la heatmap",
+        "description": "Exclure l'activité de la heatmap."
       }
     }
   },

@@ -6,6 +6,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/skadia-app/skadia/services/api/internal/automation"
+	"github.com/skadia-app/skadia/services/api/internal/database"
 )
 
 func TestNullFallsBackToDefault(t *testing.T) {
@@ -40,6 +42,9 @@ func TestNullFallsBackToDefault(t *testing.T) {
 func TestImportActivityWithNullFlags(t *testing.T) {
 	pool := testDB(t)
 	userID := createTestUser(t, pool)
+	if err := automation.EnsureSystemArtifacts(context.Background(), &database.DB{Pool: pool}, userID); err != nil {
+		t.Fatalf("EnsureSystemArtifacts: %v", err)
+	}
 	srcUser := uuid.New().String()
 	startedAt := time.Date(2024, 5, 7, 10, 0, 0, 0, time.UTC)
 

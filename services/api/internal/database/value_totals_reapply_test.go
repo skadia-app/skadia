@@ -1,6 +1,7 @@
 package database
 
 import (
+	"errors"
 	"testing"
 	"time"
 
@@ -702,9 +703,9 @@ func TestValueRecheck_RuleChange(t *testing.T) {
 	recheckDrain(e)
 	var indoorTag string
 	if err := e.pool.QueryRow(e.ctx, `
-		INSERT INTO tags (user_id, name, color, text_color, category, is_system, is_auto)
-		VALUES ($1, 'Indoor', '#3B82F6', '#FFFFFF', 'system', true, false)
-		ON CONFLICT (user_id, name) DO UPDATE SET name = EXCLUDED.name
+		INSERT INTO tags (user_id, name, color, text_color, category, is_system, system_code, is_auto)
+		VALUES ($1, 'Indoor', '#3B82F6', '#FFFFFF', 'system', true, 'is_indoor', false)
+		ON CONFLICT (user_id, name) DO UPDATE SET name = EXCLUDED.name, system_code = 'is_indoor'
 		RETURNING id`, e.user).Scan(&indoorTag); err != nil {
 		t.Fatalf("indoor tag: %v", err)
 	}
@@ -774,12 +775,22 @@ func TestValueRecheck_RuleChange(t *testing.T) {
 // vtSystemTag returns the user's system tag name, creating it.
 func vtSystemTag(e *vtEnv, name string) string {
 	e.t.Helper()
+	var systemCode *string
+	known := map[string]string{
+		"Indoor":   "is_indoor",
+		"Pendeln":  "is_commute",
+		"virtuell": "is_virtual",
+		"E-Bike":   "is_electric",
+	}
+	if code, ok := known[name]; ok {
+		systemCode = &code
+	}
 	var id string
 	if err := e.pool.QueryRow(e.ctx, `
-		INSERT INTO tags (user_id, name, color, text_color, category, is_system, is_auto)
-		VALUES ($1, $2, '#3B82F6', '#FFFFFF', 'system', true, false)
-		ON CONFLICT (user_id, name) DO UPDATE SET name = EXCLUDED.name
-		RETURNING id`, e.user, name).Scan(&id); err != nil {
+		INSERT INTO tags (user_id, name, color, text_color, category, is_system, is_auto, system_code)
+		VALUES ($1, $2, '#3B82F6', '#FFFFFF', 'system', true, false, $3)
+		ON CONFLICT (user_id, name) DO UPDATE SET name = EXCLUDED.name, system_code = COALESCE(tags.system_code, EXCLUDED.system_code)
+		RETURNING id`, e.user, name, systemCode).Scan(&id); err != nil {
 		e.t.Fatalf("system tag %s: %v", name, err)
 	}
 	return id
@@ -870,9 +881,9 @@ func TestValueRecheck_TagAndSportConflictPaths(t *testing.T) {
 		none("a plain tag", id)
 	})
 
-	// A tag that is no system tag but carries a reserved modifier name (a
-	// user tag created before the system tag was seeded) takes the plain
-	// branch, yet the tag trigger still derives the flag from the name.
+	// A plain custom tag (is_system=false, system_code=NULL) carrying a default
+	// modifier name must stay decoupled from the activity modifier flag and must
+	// not trigger value re-checks.
 	t.Run("plain tag with a modifier name", func(t *testing.T) {
 		e := newRecheckEnv(t)
 		e.setSwitch(true)
@@ -891,19 +902,21 @@ func TestValueRecheck_TagAndSportConflictPaths(t *testing.T) {
 		if _, err := e.db.AssignActivitiesToTag(e.ctx, tag, e.user, []string{a}); err != nil {
 			t.Fatalf("assign: %v", err)
 		}
-		if !indoor(a) {
-			t.Fatal("the tag trigger did not set is_indoor; the case no longer applies")
+		if indoor(a) {
+			t.Fatal("plain custom tag named Indoor unexpectedly flipped is_indoor")
 		}
-		recheckQueued(e, true, a)
-		recheckDrain(e)
+		if r, ok := recheckLoad(e, a); ok {
+			t.Fatalf("plain custom tag assign queued unexpected recheck: %+v", r)
+		}
 		if _, err := e.db.UnassignActivitiesFromTag(e.ctx, tag, e.user, []string{a}); err != nil {
 			t.Fatalf("unassign: %v", err)
 		}
 		if indoor(a) {
-			t.Fatal("unassign kept is_indoor")
+			t.Fatal("unassign flipped is_indoor")
 		}
-		recheckQueued(e, true, a)
-		recheckDrain(e)
+		if r, ok := recheckLoad(e, a); ok {
+			t.Fatalf("plain custom tag unassign queued unexpected recheck: %+v", r)
+		}
 
 		// The agent tool's single-activity variant.
 		for _, mode := range []string{"add", "remove"} {
@@ -918,11 +931,12 @@ func TestValueRecheck_TagAndSportConflictPaths(t *testing.T) {
 			if err := tx.Commit(e.ctx); err != nil {
 				t.Fatalf("commit: %v", err)
 			}
-			if indoor(b) != (mode == "add") {
-				t.Fatalf("agent %s: is_indoor = %v", mode, indoor(b))
+			if indoor(b) {
+				t.Fatalf("agent %s: plain custom tag flipped is_indoor = true", mode)
 			}
-			recheckQueued(e, false, b)
-			recheckDrain(e)
+			if r, ok := recheckLoad(e, b); ok {
+				t.Fatalf("agent %s: plain custom tag queued unexpected recheck: %+v", mode, r)
+			}
 		}
 	})
 
@@ -941,18 +955,23 @@ func TestValueRecheck_TagAndSportConflictPaths(t *testing.T) {
 		recheckDrain(e)
 	})
 
-	t.Run("orphan cleanup of a system modifier name", func(t *testing.T) {
-		e, indoorTag, _, newAct, _ := setup(t)
+	t.Run("stale orphan cleanup leaves an assigned modifier intact", func(t *testing.T) {
+		e, indoorTag, _, newAct, none := setup(t)
 		id := newAct()
 		if _, err := e.db.AssignActivitiesToTag(e.ctx, indoorTag, e.user, []string{id}); err != nil {
 			t.Fatalf("assign: %v", err)
 		}
 		recheckDrain(e)
-		if n, err := e.db.DeleteOrphanTag(e.ctx, e.user, "Indoor"); err != nil || n == 0 {
+		if n, err := e.db.DeleteOrphanTag(e.ctx, e.user, "Indoor"); !errors.Is(err, ErrTagNameConflict) || n != 0 {
 			t.Fatalf("orphan cleanup: %d %v", n, err)
 		}
-		recheckQueued(e, true, id)
-		recheckDrain(e)
+		none("refused orphan cleanup", id)
+		var intact bool
+		if err := e.pool.QueryRow(e.ctx, `SELECT is_indoor AND 'Indoor' = ANY(tags)
+			AND EXISTS (SELECT 1 FROM activity_tags WHERE activity_id = $1 AND tag_id = $2)
+			FROM activities WHERE id = $1`, id, indoorTag).Scan(&intact); err != nil || !intact {
+			t.Fatalf("modifier changed after stale cleanup: intact=%v err=%v", intact, err)
+		}
 	})
 
 	t.Run("sport conflict resolution", func(t *testing.T) {

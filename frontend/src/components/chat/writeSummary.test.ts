@@ -50,4 +50,90 @@ describe('renderWriteSummary', () => {
     expect(renderWriteSummary(t, ex, 'rename_activity', undefined, 'English text')).toBe('English text')
     expect(renderWriteSummary(t, ex, 'no_such_tool', { a: 'b' }, 'English text')).toBe('English text')
   })
+
+  it('includes affected automation rules on delete_tag when nonzero and omits when zero or absent', () => {
+    const baseParams = { tag: 'Pendeln', assignments: 3, zone: 'one', routes: 1, removals: 2 }
+
+    expect(renderWriteSummary(t, ex, 'delete_tag', baseParams, 'fallback')).toBe(
+      "Tag 'Pendeln' löschen - betrifft 3 Aktivitätszuordnungen, eine Zone, 1 Routenverknüpfungen und 2 Einträge im Entfernungsverlauf",
+    )
+    expect(renderWriteSummary(t, ex, 'delete_tag', { ...baseParams, rules: 0 }, 'fallback')).toBe(
+      "Tag 'Pendeln' löschen - betrifft 3 Aktivitätszuordnungen, eine Zone, 1 Routenverknüpfungen und 2 Einträge im Entfernungsverlauf",
+    )
+    expect(renderWriteSummary(t, ex, 'delete_tag', { ...baseParams, rules: 1 }, 'fallback')).toBe(
+      "Tag 'Pendeln' löschen - betrifft 3 Aktivitätszuordnungen, eine Zone, 1 Routenverknüpfungen, 2 Einträge im Entfernungsverlauf und 1 Automatisierungsregel",
+    )
+    expect(renderWriteSummary(t, ex, 'delete_tag', { ...baseParams, rules: 4 }, 'fallback')).toBe(
+      "Tag 'Pendeln' löschen - betrifft 3 Aktivitätszuordnungen, eine Zone, 1 Routenverknüpfungen, 2 Einträge im Entfernungsverlauf und 4 Automatisierungsregeln",
+    )
+  })
+
+  it('renders merge_tags with rules and discarded_assignments across zero, singular, and plural in all locales', () => {
+    expect(renderWriteSummary(t, ex, 'merge_tags', { source: 'Alt', target: 'Neu' }, 'fallback')).toBe(
+      "Tag 'Alt' mit 'Neu' zusammenführen",
+    )
+    expect(
+      renderWriteSummary(
+        t,
+        ex,
+        'merge_tags',
+        { source: 'Alt', target: 'Neu', rules: 0, discarded_assignments: 0 },
+        'fallback',
+      ),
+    ).toBe("Tag 'Alt' mit 'Neu' zusammenführen (aktualisiert keine Automatisierungsregeln)")
+    expect(
+      renderWriteSummary(
+        t,
+        ex,
+        'merge_tags',
+        { source: 'Alt', target: 'Neu', rules: 1, discarded_assignments: 1 },
+        'fallback',
+      ),
+    ).toBe(
+      "Tag 'Alt' mit 'Neu' zusammenführen (aktualisiert 1 Automatisierungsregel, verwirft 1 nicht zulässige Aktivitätszuordnung)",
+    )
+    expect(
+      renderWriteSummary(
+        t,
+        ex,
+        'merge_tags',
+        { source: 'Alt', target: 'Neu', rules: 2, discarded_assignments: 3 },
+        'fallback',
+      ),
+    ).toBe(
+      "Tag 'Alt' mit 'Neu' zusammenführen (aktualisiert 2 Automatisierungsregeln, verwirft 3 nicht zulässige Aktivitätszuordnungen)",
+    )
+
+    for (const lng of ['en', 'fr', 'it', 'es'] as const) {
+      const tl = i18n.getFixedT(lng)
+      const exl = { exists: (key: string) => i18n.exists(key, { lng }) }
+      const zeroSummary = renderWriteSummary(
+        tl,
+        exl,
+        'merge_tags',
+        { source: 'A', target: 'B', rules: 0, discarded_assignments: 0 },
+        'fallback',
+      )
+      const pluralSummary = renderWriteSummary(
+        tl,
+        exl,
+        'merge_tags',
+        { source: 'A', target: 'B', rules: 2, discarded_assignments: 3 },
+        'fallback',
+      )
+      const deleteRulesSummary = renderWriteSummary(
+        tl,
+        exl,
+        'delete_tag',
+        { tag: 'A', assignments: 1, zone: 'none', routes: 0, removals: 0, rules: 2 },
+        'fallback',
+      )
+      expect(zeroSummary).not.toContain('{{')
+      expect(pluralSummary).toContain('2')
+      expect(pluralSummary).toContain('3')
+      expect(pluralSummary).not.toContain('{{')
+      expect(deleteRulesSummary).toContain('2')
+      expect(deleteRulesSummary).not.toContain('{{')
+    }
+  })
 })

@@ -10,14 +10,14 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
-// weatherTagMapping maps lowercase mapWeatherCode() output to lowercase system tag names.
+// weatherTagMapping maps lowercase mapWeatherCode() output to stable weather tag system_codes.
 var weatherTagMapping = map[string]string{
-	"sonnig":   "sonnig",
-	"bewölkt":  "bewölkt",
-	"regen":    "Regen",
-	"schnee":   "Schnee",
-	"nebel":    "Nebel",
-	"gewitter": "Gewitter",
+	"sonnig":   "weather_sunny",
+	"bewölkt":  "weather_cloudy",
+	"regen":    "weather_rain",
+	"schnee":   "weather_snow",
+	"nebel":    "weather_fog",
+	"gewitter": "weather_thunderstorm",
 }
 
 // ReplaceActivityWeather commits measurements and their derived system
@@ -40,6 +40,9 @@ func (db *DB) SyncWeatherTagsToActivityTags(ctx context.Context, activityID, use
 func (db *DB) writeWeather(ctx context.Context, userID, activityID string, readings *[]model.WeatherReading, weatherTags []string) error {
 	var users []string
 	err := pgx.BeginFunc(ctx, db.Pool, func(tx pgx.Tx) error {
+		if err := LockUserTagAutomationLifecycleTx(ctx, tx, userID); err != nil {
+			return err
+		}
 		var one int
 		if err := tx.QueryRow(ctx, `SELECT 1 FROM activities WHERE id=$1 AND user_id=$2 FOR NO KEY UPDATE`, activityID, userID).Scan(&one); err != nil {
 			return err
@@ -62,10 +65,10 @@ func (db *DB) writeWeather(ctx context.Context, userID, activityID string, readi
 }
 
 func syncWeatherTagsTx(ctx context.Context, tx pgx.Tx, userID, activityID string, weatherTags []string) error {
-	names := make([]string, 0, len(weatherTags))
+	codes := make([]string, 0, len(weatherTags))
 	for _, tag := range weatherTags {
-		if name, ok := weatherTagMapping[tag]; ok {
-			names = append(names, name)
+		if code, ok := weatherTagMapping[tag]; ok {
+			codes = append(codes, code)
 		}
 	}
 	// Serialize count snapshots for concurrent imports by the same owner.
@@ -76,31 +79,29 @@ func syncWeatherTagsTx(ctx context.Context, tx pgx.Tx, userID, activityID string
   DELETE FROM activity_tags atg USING tags t
   WHERE atg.activity_id=$1 AND atg.tag_id=t.id AND atg.assigned_by='enrichment'
     AND t.user_id=$2 AND t.is_system AND t.category='weather'
-    AND (t.name<>ALL($3::text[]) OR EXISTS (
-        SELECT 1 FROM activity_tag_removals r WHERE r.activity_id=$1 AND r.tag_id=t.id))`, activityID, userID, names); err != nil {
+    AND (COALESCE(t.system_code, '')<>ALL($3::text[]) OR EXISTS (
+        SELECT 1 FROM activity_tag_removals r WHERE r.activity_id=$1 AND r.tag_id=t.id))`, activityID, userID, codes); err != nil {
 		return fmt.Errorf("remove old weather assignments: %w", err)
 	}
 	if _, err := tx.Exec(ctx, `
   INSERT INTO activity_tags (activity_id,tag_id,assigned_by)
   SELECT $1,t.id,'enrichment' FROM tags t
-  WHERE t.user_id=$2 AND t.is_system AND t.category='weather' AND t.name=ANY($3::text[])
+  WHERE t.user_id=$2 AND t.is_system AND t.category='weather' AND t.system_code=ANY($3::text[])
     AND NOT EXISTS (SELECT 1 FROM activity_tag_removals r WHERE r.activity_id=$1 AND r.tag_id=t.id)
-  ON CONFLICT (activity_id,tag_id) DO NOTHING`, activityID, userID, names); err != nil {
+  ON CONFLICT (activity_id,tag_id) DO NOTHING`, activityID, userID, codes); err != nil {
 		return fmt.Errorf("assign weather tags: %w", err)
 	}
 	if _, err := tx.Exec(ctx, `
   WITH weather AS (SELECT id,name FROM tags WHERE user_id=$2 AND is_system AND category='weather')
   UPDATE activities a SET tags=ARRAY(
-      SELECT name FROM unnest(a.tags) name WHERE name NOT IN (SELECT name FROM weather)
+      SELECT name FROM unnest(COALESCE(a.tags, ARRAY[]::text[])) name WHERE name NOT IN (SELECT name FROM weather)
   ) || ARRAY(
       SELECT w.name FROM weather w JOIN activity_tags atg ON w.id=atg.tag_id
       WHERE atg.activity_id=a.id ORDER BY w.name
   ) WHERE a.id=$1 AND a.user_id=$2`, activityID, userID); err != nil {
 		return fmt.Errorf("sync weather tag cache: %w", err)
 	}
-	_, err := tx.Exec(ctx, `UPDATE tags t SET activity_count=(SELECT count(*) FROM activity_tags WHERE tag_id=t.id)
-   WHERE t.user_id=$1 AND t.is_system AND t.category='weather'`, userID)
-	return err
+	return nil
 }
 
 // InsertWeatherReadings retains the measurements-only path for backfills.

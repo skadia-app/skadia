@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
@@ -81,6 +82,54 @@ func TestWriteToolsDeclareSummaryParams(t *testing.T) {
 	table := writeSummaryParamNames()
 	if len(table) != len(tools) {
 		t.Errorf("writeSummaryParamNames has %d tools, want %d", len(table), len(tools))
+	}
+}
+
+func TestTagDestructiveSummaryImpactParams(t *testing.T) {
+	fx := newGearToolFixture(t)
+	ctx := context.Background()
+
+	srcTagID := insertActivityToolTag(t, fx.pool, fx.userID, "Impact Source")
+	ebikeID, _, err := database.EnsureSystemTagTx(ctx, fx.pool, fx.userID, "is_electric", "E-Bike", "#F59E0B", "#FFFFFF", "system", "")
+	if err != nil {
+		t.Fatalf("EnsureSystemTagTx is_electric: %v", err)
+	}
+	runID := insertActivityToolActivity(t, fx.pool, fx.userID, "Morning Jog")
+	if _, err := fx.db.AssignActivitiesToTag(ctx, srcTagID, fx.userID, []string{runID}); err != nil {
+		t.Fatalf("AssignActivitiesToTag: %v", err)
+	}
+	if _, err := fx.db.CreateRule(ctx, fx.userID, &model.AutomationRuleCreate{
+		Name:            "Impact Rule",
+		TriggerEvent:    "on_import",
+		Conditions:      json.RawMessage(`[{"field":"has_gps","op":"eq","value":true}]`),
+		ConditionsLogic: "and",
+		Actions:         json.RawMessage(`[{"action":"add_tag","params":{"tag_id":"` + srcTagID + `"}}]`),
+	}); err != nil {
+		t.Fatalf("CreateRule: %v", err)
+	}
+
+	deps := &Deps{DB: fx.db, Readonly: fx.pool}
+
+	delSummary, err := DeleteTagTool().SummaryForUser(ctx, deps, fx.userID, json.RawMessage(fmt.Sprintf(`{"tag_id":"%s"}`, srcTagID)))
+	if err != nil {
+		t.Fatalf("delete_tag SummaryForUser: %v", err)
+	}
+	if delSummary.Params["rules"] != 1 || delSummary.Params["assignments"] != 1 {
+		t.Fatalf("delete_tag params = %#v, want rules=1 assignments=1", delSummary.Params)
+	}
+	if !strings.Contains(delSummary.Text, "1 automation rules") {
+		t.Fatalf("delete_tag fallback text = %q, want rule count", delSummary.Text)
+	}
+
+	mergeSummary, err := MergeTagsTool().SummaryForUser(ctx, deps, fx.userID, json.RawMessage(fmt.Sprintf(`{"source_tag_id":"%s","target_tag_id":"%s"}`, srcTagID, ebikeID)))
+	if err != nil {
+		t.Fatalf("merge_tags SummaryForUser: %v", err)
+	}
+	if mergeSummary.Params["rules"] != 1 || mergeSummary.Params["discarded_assignments"] != 1 {
+		t.Fatalf("merge_tags params = %#v, want rules=1 discarded_assignments=1", mergeSummary.Params)
+	}
+	if !strings.Contains(mergeSummary.Text, "updates 1 automation rules") || !strings.Contains(mergeSummary.Text, "discards 1 ineligible activity assignments") {
+		t.Fatalf("merge_tags fallback text = %q, want rule and discarded counts", mergeSummary.Text)
 	}
 }
 
@@ -222,11 +271,37 @@ func savedRouteExampleArgs(t *testing.T, userID string) json.RawMessage {
 
 var summaryPlaceholder = regexp.MustCompile(`\{\{\s*([A-Za-z0-9_]+)[^}]*\}\}`)
 
+// writeSummaryVariantSpecs describes write tools where writeSummary.ts consumes
+// raw numeric impact params to select or format variant templates instead of
+// interpolating them directly in the base `summary` template.
+type writeSummaryVariantSpec struct {
+	baseExcludedParams []string
+	variants           map[string][]string
+}
+
+var writeSummaryVariants = map[string]writeSummaryVariantSpec{
+	"delete_tag": {
+		baseExcludedParams: []string{"rules"},
+		variants: map[string][]string{
+			"summaryWithRules": {"assignments", "count", "removals", "routes", "tag", "zone"},
+		},
+	},
+	"merge_tags": {
+		baseExcludedParams: []string{"discarded_assignments", "rules"},
+		variants: map[string][]string{
+			"summaryWithRules":             {"rulesText", "source", "target"},
+			"summaryWithDiscarded":         {"discardedText", "source", "target"},
+			"summaryWithRulesAndDiscarded": {"discardedText", "rulesText", "source", "target"},
+		},
+	},
+}
+
 // TestWriteSummaryTranslations requires, for every write tool and interface
 // language, a translation chatPage.confirm.tools.<tool>.summary whose
-// {{placeholders}} are exactly the declared summary params. The write tools
-// live in this package, which the agent package cannot import, so this check
-// cannot sit next to TestAgentCodesHaveTranslations.
+// {{placeholders}} match the declared summary params (accounting for variant
+// templates selected by writeSummary.ts). The write tools live in this package,
+// which the agent package cannot import, so this check cannot sit next to
+// TestAgentCodesHaveTranslations.
 func TestWriteSummaryTranslations(t *testing.T) {
 	table := writeSummaryParamNames()
 	for _, locale := range model.SupportedUserLocales {
@@ -259,7 +334,39 @@ func TestWriteSummaryTranslations(t *testing.T) {
 					t.Errorf("chatPage.confirm.tools.%s.summary missing", name)
 					continue
 				}
-				checkSummaryPlaceholders(t, "chatPage.confirm.tools."+name+".summary", base, params)
+				baseParams := params
+				if spec, hasVariants := writeSummaryVariants[name]; hasVariants {
+					baseParams = slices.DeleteFunc(slices.Clone(params), func(p string) bool {
+						return slices.Contains(spec.baseExcludedParams, p)
+					})
+					variantNames := make([]string, 0, len(spec.variants))
+					for vk := range spec.variants {
+						variantNames = append(variantNames, vk)
+					}
+					sort.Strings(variantNames)
+					for _, vk := range variantNames {
+						vParams := spec.variants[vk]
+						vText, hasVariant := summaryText(entry[vk])
+						if !hasVariant {
+							t.Errorf("chatPage.confirm.tools.%s.%s missing", name, vk)
+							continue
+						}
+						checkSummaryPlaceholders(t, "chatPage.confirm.tools."+name+"."+vk, vText, vParams)
+						for _, suffix := range summaryPluralSuffixes {
+							rawPlural, present := entry[vk+suffix]
+							if !present {
+								continue
+							}
+							text, ok := summaryText(rawPlural)
+							if !ok {
+								t.Errorf("chatPage.confirm.tools.%s.%s%s is empty or not a string", name, vk, suffix)
+								continue
+							}
+							checkSummaryPlaceholders(t, "chatPage.confirm.tools."+name+"."+vk+suffix, text, vParams)
+						}
+					}
+				}
+				checkSummaryPlaceholders(t, "chatPage.confirm.tools."+name+".summary", base, baseParams)
 				for _, suffix := range summaryPluralSuffixes {
 					raw, present := entry["summary"+suffix]
 					if !present {
@@ -270,7 +377,7 @@ func TestWriteSummaryTranslations(t *testing.T) {
 						t.Errorf("chatPage.confirm.tools.%s.summary%s is empty or not a string", name, suffix)
 						continue
 					}
-					checkSummaryPlaceholders(t, "chatPage.confirm.tools."+name+".summary"+suffix, text, params)
+					checkSummaryPlaceholders(t, "chatPage.confirm.tools."+name+".summary"+suffix, text, baseParams)
 				}
 			}
 		})
@@ -419,7 +526,7 @@ func TestWriteSummaryEnumValueTranslations(t *testing.T) {
 			var catalog struct {
 				ChatPage struct {
 					Confirm struct {
-						SummaryValues map[string]map[string]json.RawMessage `json:"summaryValues"`
+						SummaryValues map[string]json.RawMessage `json:"summaryValues"`
 					} `json:"confirm"`
 				} `json:"chatPage"`
 			}
@@ -427,12 +534,27 @@ func TestWriteSummaryEnumValueTranslations(t *testing.T) {
 				t.Fatalf("parse locale: %v", err)
 			}
 			for param, vals := range values {
+				rawGroup, exists := catalog.ChatPage.Confirm.SummaryValues[param]
+				if !exists {
+					t.Errorf("chatPage.confirm.summaryValues.%s missing", param)
+					continue
+				}
+				var group map[string]json.RawMessage
+				if err := json.Unmarshal(rawGroup, &group); err != nil {
+					t.Errorf("chatPage.confirm.summaryValues.%s: %v", param, err)
+					continue
+				}
 				for value := range vals {
-					_, ok := summaryText(catalog.ChatPage.Confirm.SummaryValues[param][value])
+					_, ok := summaryText(group[value])
 					if !ok {
 						t.Errorf("chatPage.confirm.summaryValues.%s.%s missing or empty", param, value)
 						continue
 					}
+				}
+			}
+			for _, flatKey := range []string{"mergeRules_zero", "mergeRules_one", "mergeRules_other", "mergeDiscarded_one", "mergeDiscarded_other"} {
+				if _, ok := summaryText(catalog.ChatPage.Confirm.SummaryValues[flatKey]); !ok {
+					t.Errorf("chatPage.confirm.summaryValues.%s missing or empty", flatKey)
 				}
 			}
 		})

@@ -52,17 +52,17 @@ func activityMetricsTestSetup(t *testing.T) (*DB, string, string) {
 		_, _ = pool.Exec(context.Background(), `DELETE FROM users WHERE id = $1`, userID)
 	})
 
-	for _, tag := range []struct{ name, color string }{
-		{"Indoor", "#3B82F6"},
-		{"Pendeln", "#6B7280"},
-		{"virtuell", "#8B5CF6"},
-		{"E-Bike", "#16A34A"},
+	for _, tag := range []struct{ code, name, color string }{
+		{"is_indoor", "Indoor", "#3B82F6"},
+		{"is_commute", "Pendeln", "#6B7280"},
+		{"is_virtual", "virtuell", "#8B5CF6"},
+		{"is_electric", "E-Bike", "#16A34A"},
 	} {
 		if _, err := pool.Exec(ctx,
-			`INSERT INTO tags (user_id, name, color, text_color, category, is_system, is_auto)
-			 VALUES ($1, $2, $3, '#FFFFFF', 'system', true, false)
+			`INSERT INTO tags (user_id, name, color, text_color, category, is_system, is_auto, system_code)
+			 VALUES ($1, $2, $3, '#FFFFFF', 'system', true, false, $4)
 			 ON CONFLICT (user_id, name) DO NOTHING`,
-			userID, tag.name, tag.color); err != nil {
+			userID, tag.name, tag.color, tag.code); err != nil {
 			t.Fatalf("insert system tag %s: %v", tag.name, err)
 		}
 	}

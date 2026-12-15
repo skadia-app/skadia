@@ -86,22 +86,24 @@ func TestSystemRuleRetractionUsesCanonicalTagAndKeepsManualAssignments(t *testin
 	t.Cleanup(func() {
 		ctx := context.Background()
 		_, _ = pool.Exec(ctx, `DELETE FROM activities WHERE user_id = $1`, userID)
-		_, _ = pool.Exec(ctx, `UPDATE tags SET is_system = false WHERE user_id = $1`, userID)
+		_, _ = pool.Exec(ctx, `UPDATE tags SET is_system = false, system_code = NULL WHERE user_id = $1`, userID)
 		_, _ = pool.Exec(ctx, `DELETE FROM users WHERE id = $1`, userID)
 	})
 
-	insertTag := func(name string, isSystem bool) string {
+	insertTag := func(name string, isSystem bool, systemCode *string) string {
 		var id string
 		if err := pool.QueryRow(ctx,
-			`INSERT INTO tags (user_id, name, color, is_system) VALUES ($1, $2, '#111111', $3) RETURNING id::text`,
-			userID, name, isSystem).Scan(&id); err != nil {
+			`INSERT INTO tags (user_id, name, color, is_system, system_code) VALUES ($1, $2, '#111111', $3, $4) RETURNING id::text`,
+			userID, name, isSystem, systemCode).Scan(&id); err != nil {
 			t.Fatalf("insert tag %s: %v", name, err)
 		}
 		return id
 	}
-	roundTripTag := insertTag("Rundtour", true)
-	frostTag := insertTag("Frost", true)
-	otherTag := insertTag("Other", false)
+	rtCode := "round_trip"
+	frostCode := "frost"
+	roundTripTag := insertTag("Rundtour", true, &rtCode)
+	frostTag := insertTag("Frost", true, &frostCode)
+	otherTag := insertTag("Other", false, nil)
 
 	insertRule := func(systemType, conditions, actions string) {
 		if _, err := pool.Exec(ctx, `

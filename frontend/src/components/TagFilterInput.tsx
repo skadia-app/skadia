@@ -34,7 +34,10 @@ export default function TagFilterInput({ value, onChange, placeholder, compact }
 
   const filterMap = new Map(value.map(f => [f.id, f.state]))
 
-  const filtered = allTags.filter(t => t.name.toLowerCase().includes(search.toLowerCase().trim()))
+  const q = search.toLowerCase().trim()
+  const filtered = allTags.filter(
+    tag => !q || tag.name.toLowerCase().includes(q) || displayTagName(tag, t).toLowerCase().includes(q),
+  )
 
   function cycleTag(tag: { id: string; name: string; color: string }) {
     const current = filterMap.get(tag.id)

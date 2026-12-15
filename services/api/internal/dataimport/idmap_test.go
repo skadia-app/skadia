@@ -1,6 +1,7 @@
 package dataimport
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -92,5 +93,50 @@ func TestIDMap_GetIfExists(t *testing.T) {
 	got, ok = m.GetIfExists(setID)
 	if !ok || got != explicit {
 		t.Errorf("GetIfExists after Set = (%q, %v); want (%q, true)", got, ok, explicit)
+	}
+}
+
+func TestIDMap_NormalizesCaseAndWhitespace(t *testing.T) {
+	src := uuid.New().String()
+	tgt := uuid.New().String()
+	m := NewIDMap("  "+strings.ToUpper(src)+"  ", tgt)
+
+	if got := m.Get(" " + strings.ToLower(src) + " "); got != tgt {
+		t.Fatalf("Get(sourceUserID) = %q, want %q", got, tgt)
+	}
+	if got, ok := m.GetIfExists(strings.ToUpper(src)); !ok || got != tgt {
+		t.Fatalf("GetIfExists(UPPER sourceUserID) = (%q, %v), want (%q, true)", got, ok, tgt)
+	}
+
+	if got := m.Get("   "); got != "" {
+		t.Fatalf("Get(whitespace) = %q, want empty", got)
+	}
+	if got, ok := m.GetIfExists("   "); ok || got != "" {
+		t.Fatalf("GetIfExists(whitespace) = (%q, %v), want (\"\", false)", got, ok)
+	}
+
+	oldID := uuid.New().String()
+	mapped := uuid.New().String()
+	m.Set(" "+strings.ToUpper(oldID)+"\t", mapped)
+	if got, ok := m.GetIfExists(strings.ToLower(oldID)); !ok || got != mapped {
+		t.Fatalf("GetIfExists(lower) after Set(UPPER) = (%q, %v), want (%q, true)", got, ok, mapped)
+	}
+	if got := m.Get(strings.ToUpper(oldID)); got != mapped {
+		t.Fatalf("Get(UPPER) after Set = %q, want %q", got, mapped)
+	}
+
+	genID := uuid.New().String()
+	first := m.Get(strings.ToUpper(genID))
+	second := m.Get(" " + strings.ToLower(genID) + " ")
+	if first != second {
+		t.Fatalf("Get(UPPER) vs Get(lower) mismatch: %q vs %q", first, second)
+	}
+
+	clone := NewIDMap(src, tgt)
+	clone.Set(strings.ToUpper(oldID), mapped)
+	other := NewIDMap(src, tgt)
+	other.MergeFrom(clone)
+	if got, ok := other.GetIfExists(strings.ToLower(oldID)); !ok || got != mapped {
+		t.Fatalf("MergeFrom normalized lookup = (%q, %v), want (%q, true)", got, ok, mapped)
 	}
 }

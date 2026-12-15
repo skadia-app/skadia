@@ -73,7 +73,11 @@ vi.mock('@/api/rules', () => ({
 }))
 
 vi.mock('@/api/tags', () => ({
-  fetchTags: vi.fn(async () => [{ id: 'tag-roundtrip', name: 'Rundtour' }]),
+  fetchTags: vi.fn(async () => [
+    { id: 'tag-roundtrip', name: 'Rundtour', is_system: true, system_code: 'round_trip' },
+    { id: 'tag-race', name: 'Wettkampf', is_system: true, system_code: 'race' },
+    { id: 'tag-custom-lift', name: 'Lift', is_system: false, system_code: null },
+  ]),
 }))
 
 function rule(overrides: Partial<AutomationRule>): AutomationRule {
@@ -278,6 +282,7 @@ describe('AutomationRulesPage rule summaries', () => {
       ['task_not_found', /Die geplante Aufgabe dieser Regel gibt es nicht mehr oder sie gehört nicht zu deinem Konto/],
       ['task_disabled', /Die geplante Aufgabe dieser Regel ist deaktiviert/],
       ['task_not_startable', /Die Aufgabe dieser Regel lässt sich nicht starten/],
+      ['invalid_reference', /Ein verknüpfter Tag oder Eintrag dieser Regel wurde gelöscht/],
     ])('shows the %s warning in the user language, not the server message', async (code, text) => {
       rules.push(
         runTaskRule({
@@ -445,6 +450,28 @@ describe('Saved rule previews', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Preview' }))
     expect(await screen.findByText(/Send reminder/)).toHaveTextContent('Suppressed')
     expect(screen.getByText(/Label outing/)).not.toHaveTextContent('Suppressed')
+  })
+
+  it('localizes verified system tags in preview matches without hijacking custom tags', async () => {
+    rules.push(rule({ id: 'race-rule', name: 'Race Rule' }))
+    vi.mocked(dryRunAllRules).mockResolvedValueOnce({
+      matches: [
+        {
+          activity_id: 'act-1',
+          activity_title: 'Sunday Ride',
+          rules: [
+            { rule_name: 'Race Rule', action: 'add_tag: Wettkampf', suppressed: false },
+            { rule_name: 'Custom Lift Rule', action: 'add_tag: Lift', suppressed: false },
+          ],
+        },
+      ],
+      total_matches: 1,
+      truncated: false,
+    })
+    renderPage()
+    fireEvent.click(await screen.findByRole('button', { name: 'Preview' }))
+    expect(await screen.findByText(/Race Rule → Tag Race/)).toBeInTheDocument()
+    expect(screen.getByText(/Custom Lift Rule → Tag Lift/)).toBeInTheDocument()
   })
 
   it('keeps malformed rules visible and renameable without writing a replacement definition', async () => {

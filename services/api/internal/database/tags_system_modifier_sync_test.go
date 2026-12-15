@@ -49,7 +49,7 @@ func seedSyncTestUser(t *testing.T, db *DB, label string) string {
 		_, _ = db.Pool.Exec(bg, `DELETE FROM activity_tag_removals WHERE activity_id IN (SELECT id FROM activities WHERE user_id = $1)`, userID)
 		_, _ = db.Pool.Exec(bg, `DELETE FROM activity_tags WHERE activity_id IN (SELECT id FROM activities WHERE user_id = $1)`, userID)
 		_, _ = db.Pool.Exec(bg, `DELETE FROM activities WHERE user_id = $1`, userID)
-		_, _ = db.Pool.Exec(bg, `UPDATE tags SET is_system = false WHERE user_id = $1`, userID)
+		_, _ = db.Pool.Exec(bg, `UPDATE tags SET is_system = false, system_code = NULL WHERE user_id = $1`, userID)
 		_, _ = db.Pool.Exec(bg, `DELETE FROM tags WHERE user_id = $1`, userID)
 		_, _ = db.Pool.Exec(bg, `DELETE FROM users WHERE id = $1`, userID)
 	})
@@ -65,10 +65,10 @@ func seedSystemModifierTagsForTest(t *testing.T, db *DB, userID string) {
 	ctx := context.Background()
 	for _, sync := range systemModifierTagSyncs() {
 		if _, err := db.Pool.Exec(ctx, `
-			INSERT INTO tags (user_id, name, color, text_color, category, is_system, is_auto, description)
-			VALUES ($1, $2, $3, '#FFFFFF', 'system', true, false, $4)
+			INSERT INTO tags (user_id, name, color, text_color, category, is_system, is_auto, description, system_code)
+			VALUES ($1, $2, $3, '#FFFFFF', 'system', true, false, $4, $5)
 			ON CONFLICT (user_id, name) DO NOTHING`,
-			userID, sync.SystemTagName, sync.Color, sync.Description); err != nil {
+			userID, sync.SystemTagName, sync.Color, sync.Description, sync.ModifierKey); err != nil {
 			t.Fatalf("seed system modifier tag %s: %v", sync.SystemTagName, err)
 		}
 	}
@@ -334,7 +334,7 @@ func TestAssignActivitiesToTagSystemModifierCrossUserSameNameTag(t *testing.T) {
 	// Other-user has system Indoor seeded, but pretend they renamed it to a
 	// non-system manual tag for the sake of the test scenario:
 	if _, err := db.Pool.Exec(ctx, `
-		UPDATE tags SET is_system = false, category = 'custom'
+		UPDATE tags SET is_system = false, system_code = NULL, category = 'custom'
 		WHERE user_id = $1 AND name = 'Indoor'`, otherID); err != nil {
 		t.Fatalf("demote other user Indoor: %v", err)
 	}

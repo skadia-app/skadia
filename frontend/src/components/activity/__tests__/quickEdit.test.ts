@@ -4,13 +4,14 @@ import {
   buildActivityQuickEditPatch,
   diffQuickEditTags,
   quickEditModifierSelected,
+  quickEditSyncedModifierForTag,
   quickEditTagRemovalLabel,
   quickEditTagRemovalLocked,
   quickEditTagDraftAfterModifier,
   quickEditTagDraftAfterToggle,
   quickEditTagSuggestions,
 } from '../quickEdit'
-import type { ActivityQuickEditDraft } from '../quickEdit'
+import type { ActivityQuickEditDraft, QuickEditTagCandidate } from '../quickEdit'
 import type { Activity } from '@/api/types'
 
 const baseActivity = {
@@ -226,6 +227,7 @@ describe('activity quick edit helpers', () => {
 
   it('limits tag suggestions and orders them by usage when search is empty', () => {
     const tags = Array.from({ length: 40 }, (_, i) => ({
+      id: `tag-${i}`,
       name: `Tag ${i}`,
       activity_count: i,
     }))
@@ -239,10 +241,104 @@ describe('activity quick edit helpers', () => {
 
   it('allows more filtered tag suggestions while still capping the list', () => {
     const tags = Array.from({ length: 40 }, (_, i) => ({
+      id: `urlaub-${i}`,
       name: `Urlaub ${i}`,
       activity_count: i,
     }))
 
     expect(quickEditTagSuggestions(tags, [], 'urlaub')).toHaveLength(30)
+  })
+
+  it('resolves coupled modifier tags and virtual removal lock via system_code without hijacking custom tags', () => {
+    const allTags: QuickEditTagCandidate[] = [
+      { id: 'sys-indoor', name: 'Renamed Indoor', is_system: true, system_code: 'is_indoor' },
+      { id: 'sys-virtual', name: 'Renamed Virtual', is_system: true, system_code: 'is_virtual' },
+      { id: 'sys-commute', name: 'Renamed Commute', is_system: true, system_code: 'is_commute' },
+      { id: 'sys-electric', name: 'Renamed Electric', is_system: true, system_code: 'is_electric' },
+      { id: 'cust-indoor', name: 'Indoor', is_system: false, system_code: null },
+    ]
+
+    const afterModifier = quickEditTagDraftAfterModifier(
+      draft({ sportType: 'cycling', tags: [], modifiers: { isIndoor: false, isVirtual: false } }),
+      'is_indoor',
+      true,
+      allTags,
+    )
+    expect(afterModifier.tags).toContain('Renamed Indoor')
+    expect(quickEditTagRemovalLocked(draft({ modifiers: { isVirtual: true } }), 'Renamed Virtual', allTags)).toBe(true)
+
+    const diff = diffQuickEditTags(['Renamed Indoor', 'Indoor'], ['Renamed Indoor', 'Indoor', 'Neu'], allTags)
+    expect(diff).toEqual({ add: ['Neu'], remove: [] })
+
+    // Custom tag named "Indoor" without system_code must not toggle the is_indoor modifier.
+    const afterCustomToggle = quickEditTagDraftAfterToggle(
+      draft({ tags: [], modifiers: { isIndoor: false } }),
+      'Indoor',
+      true,
+      allTags,
+    )
+    expect(quickEditModifierSelected(afterCustomToggle, 'is_indoor')).toBe(false)
+
+    // Matches localized display name in suggestions.
+    const suggestions = quickEditTagSuggestions(allTags, [], 'commute', tag =>
+      tag.system_code === 'is_commute' ? 'Commute' : tag.name,
+    )
+    expect(suggestions.map(t => t.name)).toEqual(['Renamed Commute'])
+  })
+
+  it('preserves case variants separately and requires is_system === true for modifier coupling', () => {
+    const allTags: QuickEditTagCandidate[] = [
+      { id: 'sys-frost', name: 'Frost', is_system: true, system_code: 'frost' },
+      { id: 'cust-frost', name: 'frost', is_system: false, system_code: null },
+      { id: 'sys-indoor', name: 'Indoor', is_system: true, system_code: 'is_indoor' },
+      { id: 'cust-indoor', name: 'indoor', is_system: false, system_code: null },
+    ]
+
+    const seeded = activityQuickEditDraftFromActivity({ ...baseActivity, tags: ['Frost', 'frost'] }, allTags)
+    expect(seeded.tags).toEqual(['Frost', 'frost'])
+    expect(seeded.tagIds).toEqual({ Frost: 'sys-frost', frost: 'cust-frost' })
+
+    // Removing 'frost' keeps 'Frost' untouched.
+    const withoutLowerFrost = quickEditTagDraftAfterToggle(seeded, { name: 'frost', id: 'cust-frost' }, false, allTags)
+    expect(withoutLowerFrost.tags).toEqual(['Frost'])
+    expect(withoutLowerFrost.tagIds).toEqual({ Frost: 'sys-frost' })
+
+    // Suggestions keep custom 'frost' selectable when system 'Frost' is assigned.
+    expect(
+      quickEditTagSuggestions(allTags, ['Frost'], 'frost', undefined, { Frost: 'sys-frost' }).map(t => t.id),
+    ).toEqual(['cust-frost'])
+
+    // Custom 'indoor' is NOT treated as a coupled modifier tag in diff or toggle.
+    const toggledCustomIndoor = quickEditTagDraftAfterToggle(
+      draft({ tags: ['Indoor'], modifiers: { isIndoor: true } }),
+      { name: 'indoor', id: 'cust-indoor' },
+      true,
+      allTags,
+    )
+    expect(toggledCustomIndoor.tags).toEqual(['Indoor', 'indoor'])
+    expect(toggledCustomIndoor.tagIds).toEqual({ indoor: 'cust-indoor' })
+    expect(diffQuickEditTags(['Indoor'], ['Indoor', 'indoor'], allTags, { indoor: 'cust-indoor' })).toEqual({
+      add: ['indoor'],
+      remove: [],
+    })
+
+    // Ambiguous folded names ('INDOOR', 'FROST') do not hijack a tag or modifier.
+    expect(quickEditSyncedModifierForTag(draft({ tags: ['INDOOR'] }), 'INDOOR', allTags)).toBeNull()
+    expect(quickEditSyncedModifierForTag(draft({ tags: ['FROST'] }), 'FROST', allTags)).toBeNull()
+  })
+
+  it('excludes missing/empty-id orphan candidates and preserves unresolved legacy strings on diff', () => {
+    const allTags: QuickEditTagCandidate[] = [
+      { id: '', name: 'OrphanEmpty', activity_count: 99 },
+      { name: 'OrphanMissing', activity_count: 88 },
+      { id: 'real-1', name: 'RealTag', activity_count: 5 },
+    ]
+
+    expect(quickEditTagSuggestions(allTags, [], '')).toEqual([{ id: 'real-1', name: 'RealTag', activity_count: 5 }])
+
+    expect(diffQuickEditTags(['LegacyOrphan', 'RealTag'], ['LegacyOrphan'], allTags)).toEqual({
+      add: [],
+      remove: ['RealTag'],
+    })
   })
 })

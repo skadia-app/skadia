@@ -518,9 +518,7 @@ func (db *DB) CountRoutes(ctx context.Context, userID string, filters ...RouteLi
 // call this function (ownership checked in the handler layer via GetRoute).
 func (db *DB) GetRouteTags(ctx context.Context, routeID string) ([]model.Tag, error) {
 	rows, err := db.Pool.Query(ctx, `
-		SELECT t.id, t.user_id, t.name, t.color, t.text_color, t.category, t.is_system,
-			t.is_auto, t.conditions, t.condition_groups, t.conditions_logic, t.description, t.activity_count, t.created_at,
-			t.lat, t.lng
+		SELECT `+tagSelectColsAliased("t")+`
 		FROM tags t
 		JOIN route_tags rt ON rt.tag_id = t.id
 		WHERE rt.route_id = $1
@@ -533,14 +531,8 @@ func (db *DB) GetRouteTags(ctx context.Context, routeID string) ([]model.Tag, er
 
 	var tags []model.Tag
 	for rows.Next() {
-		var t model.Tag
-		if err := rows.Scan(
-			&t.ID, &t.UserID, &t.Name, &t.Color, &t.TextColor,
-			&t.Category, &t.IsSystem, &t.IsAuto, &t.Conditions,
-			&t.ConditionGroups, &t.ConditionsLogic,
-			&t.Description, &t.ActivityCount, &t.CreatedAt,
-			&t.Lat, &t.Lng,
-		); err != nil {
+		t, err := scanTag(rows)
+		if err != nil {
 			return nil, fmt.Errorf("scan route tag: %w", err)
 		}
 		tags = append(tags, t)
