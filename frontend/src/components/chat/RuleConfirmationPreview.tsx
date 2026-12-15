@@ -52,7 +52,7 @@ export default function RuleConfirmationPreview({ preview }: { preview: Record<s
   const rule = preview.rule
   if (!isRecord(rule)) return <p>{t('ruleEditor.unreadable')}</p>
   const branches = effectiveBranches(rule)
-  const trigger = rule.trigger_event
+  const trigger = textValue(rule.trigger_event)
   const conditionLogic = rule.conditions_logic
   const logicChange = changes.find(change => change.field === 'conditions_logic')
   const target = (id: unknown) =>
@@ -105,12 +105,7 @@ export default function RuleConfirmationPreview({ preview }: { preview: Record<s
 
   function condition(c: RuleCondition) {
     const def = findFieldDef(c.field)
-    const label =
-      c.field === 'tss' && trigger === 'on_import'
-        ? t('ruleEditor.deviceTSS')
-        : def
-          ? conditionFieldLabel(def, t, language)
-          : t('automationRules.summary.unknownField')
+    const label = def ? conditionFieldLabel(def, t, language, trigger) : t('automationRules.summary.unknownField')
     const value = c.value
     if (c.field === 'geofence')
       return (

@@ -477,9 +477,7 @@ function ConditionRow({
             )}
             {category.fields.map(field => (
               <option key={field.field} value={field.field}>
-                {field.field === 'tss' && trigger === 'on_import'
-                  ? t('ruleEditor.deviceTSS')
-                  : conditionFieldLabel(field, t, language)}
+                {conditionFieldLabel(field, t, language, trigger)}
               </option>
             ))}
           </select>
