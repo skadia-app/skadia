@@ -1,7 +1,7 @@
 import { useRef, useEffect, useState, useCallback, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { useNavigate, useLocation } from 'react-router-dom'
+import { useNavigate } from 'react-router-dom'
 import * as maplibregl from '@/lib/maplibre'
 import MapFilters from '@/components/MapFilters'
 import CustomMapsPanel from '@/components/CustomMapsPanel'
@@ -10,28 +10,15 @@ import ColorPicker from '@/components/ColorPicker'
 import { RoutePlannerMap } from '@/components/route-planner/RoutePlannerMap'
 import ScaleLegend from '@/components/route-planner/ScaleLegend'
 import { getTagBadgeStyle } from '@/lib/tagUtils'
-import { displayMapLayerName } from '@/lib/i18nDisplay'
 import { fmtDateCompact } from '@/lib/format'
 import { displayActivityTitle } from '@/lib/activityTitle'
-import { expandSwitch, opacityPercentToFloat } from '@/lib/mapStyles'
-import { getTileBaseUrl } from '@/lib/mapRequestTransform'
-import { featureAvailable } from '@/lib/deploymentCapabilities'
-import { mapLayerStackDiff } from '@/lib/mapLayerStackDiff'
-import { useCapabilities } from '@/hooks/useCapabilities'
-import { useUserMapLayers, useUserMapLayersMutations } from '@/hooks/useUserMapLayers'
-import { LayerPanel } from '@/components/LayerPanel'
-import { useLayerOrder } from '@/hooks/useLayerOrder'
-import type { MapLayer, UserMapLayer } from '@/api/mapLayers'
-import { useCurrentUserId } from '@/providers/UserProvider'
 import { useAuthImage } from '@/hooks/useAuthImage'
-import { useCoverageOverlays } from '@/hooks/useCoverageOverlays'
 import { useModal } from '@/lib/modal'
 import { listCustomMaps, listCustomMapMarkers, createCustomMapMarker, updateCustomMapMarker } from '@/api/customMaps'
 import { listMapPhotos, type MapPhotoEntry } from '@/api/activityPhotos'
 import { apiClient, apiDownload } from '@/api/client'
 import AuthenticatedImage from '@/components/AuthenticatedImage'
 import { fetchSegments, type Segment } from '@/api/segments'
-import { fetchSummitTileVersion } from '@/api/summits'
 import {
   fetchTags,
   updateTag,
@@ -47,23 +34,7 @@ import { fetchActivity, updateActivity } from '@/api/activities'
 import { SegmentsOverlay, segmentNamePopupHtml } from '@/components/map/SegmentsOverlay'
 import { findNearbyLocationTag } from '@/lib/geoUtils'
 import { enforceRouteLayersOnTop } from '@/lib/mapRouteLayers'
-import {
-  SUMMITS_LAYER,
-  SUMMITS_VISITED_LAYER,
-  summitOverlayActive,
-  summitOverlayEnabled,
-  syncSummitOverlay,
-} from '@/lib/summitOverlay'
-import { useSystemLayerVisibility } from '@/hooks/useSystemLayerVisibility'
 import { registerSummitMarkerImages } from '@/lib/summitMarkers'
-import {
-  applyOfflinePeakVisibility,
-  applySummitLabelStyle,
-  shouldHideOfflinePeaks,
-  summitLabelColors,
-  summitLabelMode,
-  summitTextField,
-} from '@/lib/summitLabels'
 import GeoSearch from '@/components/map/GeoSearch'
 import { useGlobalSportSettings } from '@/lib/globalSportSettings'
 import { isSupportedLanguage, localeForLanguage, FALLBACK_LANGUAGE } from '@/i18n/languages'
@@ -75,13 +46,14 @@ import { useMapViewport, useMapStyle } from './map/useMapViewport'
 import { useMapFilters } from './map/useMapFilters'
 import { useMapLayout } from './map/useMapLayout'
 import { useMapPlanner } from './map/useMapPlanner'
+import { useLayerPanel, useRestoreLayerOrder } from './map/useLayerPanel'
 import { useActivityLayers } from './map/useActivityLayers'
 import { useTrackInspector } from './map/useTrackInspector'
+import { useGeographicOverlays } from './map/useGeographicOverlays'
 import { PlannerSidebar, PlannerDialogs, PlannerProfile } from './map/PlannerPanels'
+import { MapLayerPicker } from './map/MapLayerPicker'
 import { ViewModePicker } from './map/ViewModePicker'
 import type { MeData } from '@/api/auth'
-import type { MapOverlayState } from '@/lib/mapFilterState'
-import { reconcileMapLayerOrder } from './map/mapLayerOrder'
 
 import 'maplibre-gl/dist/maplibre-gl.css'
 
@@ -90,16 +62,6 @@ export type { MapSportColorConfig as SportColorConfig } from '@/lib/mapSportColo
 
 export type { SportOption } from '@/lib/sportOptions'
 export { getAllSportKeys } from '@/lib/sportOptions'
-
-const defaultOverlayState: MapOverlayState = {
-  showSummits: false,
-  summitsOnlyVisited: false,
-  showWaters: false,
-  showForests: false,
-  showVisitedPois: false,
-  showAmenities: false,
-  showSegmentsOverlay: false,
-}
 
 export default function MapPage() {
   const { t, i18n } = useTranslation()
@@ -138,283 +100,13 @@ export default function MapPage() {
   const [showSegments, setShowSegments] = useState(false)
   const navigate = useNavigate()
   const queryClient = useQueryClient()
-  const { formatDistanceCompact, options: unitOptions } = useUnitFormatters()
+  const { formatDistanceCompact } = useUnitFormatters()
   const activeLocale = localeForLanguage(isSupportedLanguage(i18n.language) ? i18n.language : FALLBACK_LANGUAGE)
-  const location = useLocation()
-  const {
-    baseLayers,
-    disabledLayers,
-    systemOverlay: systemOverlayLayers,
-    style: resolvedBaseStyle,
-    flavor: baseFlavor,
-  } = catalog
-  // Summit label colours follow the resolved base, not the UI theme.
-  const summitLabelPaint = useMemo(
-    () => summitLabelColors(selectedBaseLayer, baseFlavor),
-    [selectedBaseLayer, baseFlavor],
-  )
-  const { data: caps } = useCapabilities()
-  // Overlay re-apply: track the previous stack to compute minimal diffs.
-  const prevOverlayStackRef = useRef<MapLayer[]>([])
-  // User-custom layers (personal raster overlays) — still fetched separately
-  // for the overlay diff pipeline (mapLayerStackDiff) which keeps its own logic.
-  const { data: userLayersData } = useUserMapLayers()
 
-  const {
-    layerEntries,
-    registerIds,
-    addUserEntry,
-    removeUserEntry,
-    moveTo: moveLayerTo,
-    changeZone: changeLayerZone,
-    applyOrder,
-  } = useLayerOrder()
-
-  // Ref-stable handle on applyOrder so effects can call it without taking
-  // applyOrder into their dep array (which would cause re-fire loops).
-  const applyOrderRef = useRef(applyOrder)
-  applyOrderRef.current = applyOrder
-  // Track which user_id was last used for each source so changes
-  // (for example after loading the /me response) trigger a reload. The summit
-  // source also tracks the tile version, see the summit layer effect.
-  const lastSummitsSourceKey = useRef<string>('')
-  const lastForestsUserId = useRef<string>('')
-  const lastPoisUserId = useRef<string>('')
-  const [layerMenuOpen, setLayerMenuOpen] = useState(false)
-  const [layerPanelOpen, setLayerPanelOpen] = useState(false)
-  // Reset panel open state when layout switches between wide and collapsed variants
-  useEffect(() => {
-    setLayerPanelOpen(false)
-  }, [baseStylesCollapsed])
   const route = useMapPlanner(mapRef, styleVersion, catalog)
   const { plannerActive, plannerAvailable, plannerPanelOpen, routePlannerMapRef, plannerCombinedCoords } = route
-  // ── System-overlay + user-custom stack re-apply ───────────────────────────
-  //
-  // Runs whenever the capability-passing system overlay list or user layers change.
-  // Uses mapLayerStackDiff to compute minimal add/remove/replace operations so
-  // MapLibre only re-fetches tiles for layers that actually changed.
-  //
-  // applyStackOp is defined inline here to keep this self-contained in MapPage
-  // until Task 37 factors it out. Placement: before 'gps-track-line-casing' so
-  // system overlays render below GPS tracks.
-  useEffect(() => {
-    const map = mapRef.current
-    if (!map || styleVersion === 0) return
-
-    const BEFORE_ID = map.getLayer('gps-track-line-casing') ? 'gps-track-line-casing' : undefined
-
-    function applyStackOp(op: import('@/lib/mapLayerStackDiff').StackDiffOp) {
-      if (!map) return
-      const l = op.layer
-      if (op.op === 'paint-update') {
-        if (map.getLayer(l.key)) {
-          try {
-            map.setPaintProperty(l.key, 'raster-opacity', opacityPercentToFloat(l.default_opacity ?? 100))
-          } catch {
-            /* layer might be transient */
-          }
-        }
-        return
-      }
-      if (op.op === 'remove' || op.op === 'replace') {
-        if (map.getLayer(l.key)) map.removeLayer(l.key)
-        if (map.getSource(l.key)) map.removeSource(l.key)
-      }
-      if (op.op === 'add' || op.op === 'replace') {
-        if (!map.getSource(l.key)) {
-          map.addSource(l.key, {
-            type: 'raster',
-            tiles: expandSwitch(l.url_template!),
-            tileSize: 256,
-            attribution: l.attribution ?? '',
-            ...(l.min_zoom != null && { minzoom: l.min_zoom }),
-            ...(l.max_zoom != null && { maxzoom: l.max_zoom }),
-          })
-        }
-        if (!map.getLayer(l.key)) {
-          map.addLayer(
-            {
-              id: l.key,
-              type: 'raster',
-              source: l.key,
-              paint: { 'raster-opacity': opacityPercentToFloat(l.default_opacity ?? 100) },
-            },
-            BEFORE_ID,
-          )
-        }
-      }
-    }
-
-    // System overlays: role='overlay', enabled=true, capability-passing.
-    const sysOverlays = systemOverlayLayers.filter(l => l.enabled && l.source_kind === 'raster_tiles')
-
-    // User-custom raster overlays only: role='overlay', source_kind='raster_tiles'.
-    // vector_style user overlays are out of scope — MapLibre style-composition would be
-    // needed and is not yet implemented. Base-role user layers are excluded here because
-    // they switch the whole map style (handled in the base-style selector, not the diff stack).
-    const userOverlays: MapLayer[] = (userLayersData ?? [])
-      .filter(ul => ul.enabled && ul.role === 'overlay' && ul.source_kind === 'raster_tiles')
-      .map(ul => ({
-        id: ul.id,
-        key: `user-overlay-${ul.id}`,
-        role: 'overlay' as const,
-        name: ul.name,
-        source_kind: 'raster_tiles' as const,
-        url_template: ul.url_template,
-        attribution: ul.attribution,
-        min_zoom: ul.min_zoom,
-        max_zoom: ul.max_zoom,
-        default_opacity: ul.default_opacity,
-        is_system: false,
-        enabled: ul.enabled,
-        sort_order: ul.sort_order,
-        proxy_through_backend: false,
-        created_at: ul.created_at,
-        updated_at: ul.updated_at,
-      }))
-
-    const next = [...sysOverlays, ...userOverlays]
-    const ops = mapLayerStackDiff(prevOverlayStackRef.current, next)
-    for (const op of ops) {
-      applyStackOp(op)
-    }
-    prevOverlayStackRef.current = next
-
-    // Re-apply layer ordering whenever overlays were added or replaced.
-    // Without this, addLayer's BEFORE_ID anchor (gps-track-line-casing or top-of-stack)
-    // wins over the user-controlled order in layerEntries, and overlay positions
-    // drift to the top whenever userLayersData refetches (toggles, opacity, etc.).
-    // paint-update keeps the layer in place, so no reorder needed.
-    if (ops.some(op => op.op === 'add' || op.op === 'replace')) {
-      requestAnimationFrame(() => {
-        const m = mapRef.current
-        if (!m) return
-        reconcileMapLayerOrder(m, applyOrderRef.current)
-      })
-    }
-  }, [mapRef, styleVersion, systemOverlayLayers, userLayersData]) // eslint-disable-line react-hooks/exhaustive-deps
-  const coverageTilesAvailable = featureAvailable(caps, 'coverage_tiles')
-  const {
-    coverageState,
-    updateComposite,
-    toggleLayer: toggleCoverageLayer,
-  } = useCoverageOverlays(mapRef.current, styleVersion, coverageTilesAvailable)
-
-  useEffect(() => {
-    if (styleVersion === 0 || !coverageTilesAvailable) return
-    registerIds('coverage-nature', [
-      'coverage-landuse-layer',
-      'coverage-forest-layer',
-      'coverage-water-layer',
-      'coverage-river_proximity-layer',
-      'coverage-protected-layer',
-    ])
-    registerIds('coverage-noise', ['coverage-noise-layer'])
-    registerIds('coverage-traffic', ['coverage-urbanization-layer', 'coverage-traffic-layer'])
-  }, [styleVersion, coverageTilesAvailable, registerIds])
-  const [overlayState, setOverlayState] = useState<MapOverlayState>(() => {
-    try {
-      const saved = localStorage.getItem('skadia-map-overlays')
-      return saved ? { ...defaultOverlayState, ...JSON.parse(saved) } : defaultOverlayState
-    } catch {
-      return defaultOverlayState
-    }
-  })
-
-  const updateOverlay = useCallback((key: keyof MapOverlayState, value: boolean) => {
-    setOverlayState(prev => {
-      const next = { ...prev, [key]: value }
-      localStorage.setItem('skadia-map-overlays', JSON.stringify(next))
-      return next
-    })
-  }, [])
-
-  // ── Overlay Picker: per-session enabled + opacity for system overlay layers ──
-  // These states shadow what's in the MapLibre GL layer stack (added by the diff
-  // pipeline). Callbacks patch the live map directly via setPaintProperty /
-  // setLayoutProperty — no re-run of the stack diff is needed.
-  const [sysOverlayEnabled, setSysOverlayEnabled] = useState<Record<string, boolean>>({})
-  const [sysOverlayOpacity, setSysOverlayOpacity] = useState<Record<string, number>>({})
-
-  const handleToggleSystemOverlay = useCallback((key: string, enabled: boolean) => {
-    setSysOverlayEnabled(prev => ({ ...prev, [key]: enabled }))
-    const map = mapRef.current
-    if (map && map.getLayer(key)) {
-      map.setLayoutProperty(key, 'visibility', enabled ? 'visible' : 'none')
-    }
-  }, [])
-
-  const handleSetSystemOverlayOpacity = useCallback((key: string, opacity: number) => {
-    setSysOverlayOpacity(prev => ({ ...prev, [key]: opacity }))
-    const map = mapRef.current
-    if (map && map.getLayer(key)) {
-      map.setPaintProperty(key, 'raster-opacity', opacityPercentToFloat(opacity))
-    }
-  }, [])
-
-  // User layer mutations for the overlay picker
-  const userLayerMutations = useUserMapLayersMutations()
-  const userMapLayersUserId = useCurrentUserId()
-
-  const handlePatchUserLayerFromPicker = useCallback(
-    (id: number, patch: Partial<{ enabled: boolean; default_opacity: number }>) => {
-      const queryKey = ['user-map-layers', userMapLayersUserId] as const
-      void queryClient.cancelQueries({ queryKey })
-      const optimisticPrev = queryClient.getQueryData<UserMapLayer[]>(queryKey)
-      queryClient.setQueryData<UserMapLayer[]>(queryKey, old =>
-        (old ?? []).map(l => (l.id === id ? { ...l, ...patch } : l)),
-      )
-      userLayerMutations.update.mutate({ id, body: patch, optimisticPrev })
-    },
-    [userLayerMutations.update, queryClient, userMapLayersUserId],
-  )
-
-  // Live preview during drag — cache-only, NO network PATCH. The slider's
-  // pointer-up handler triggers the single committing PATCH via
-  // handlePatchUserLayerFromPicker. At step=5 a 0→100 drag fires 21 onChange
-  // events; one PATCH per step trips the backend rate limiter (HTTP 429),
-  // and each failed PATCH rolls the cache back to the pre-mutation value,
-  // which the controlled slider then visibly snaps to.
-  const handleLiveOpacityFromPicker = useCallback(
-    (id: number, opacity: number) => {
-      queryClient.setQueryData<UserMapLayer[]>(['user-map-layers', userMapLayersUserId], old =>
-        (old ?? []).map(l => (l.id === id ? { ...l, default_opacity: opacity } : l)),
-      )
-    },
-    [queryClient, userMapLayersUserId],
-  )
-
-  // location.state: activateSegmentsOverlay — for example from SegmentsPage
-  useEffect(() => {
-    if (location.state?.activateSegmentsOverlay) {
-      updateOverlay('showSegmentsOverlay', true)
-      // Clear state so back-navigation does not activate it again.
-      navigate(location.pathname, { replace: true, state: null })
-    }
-  }, []) // eslint-disable-line react-hooks/exhaustive-deps
-  // System overlay layers from the catalog (raster or vector_style, enabled).
-  const sysOverlaysForPicker = systemOverlayLayers.filter(l => l.enabled && l.is_system)
-  // User raster overlays only — vector_style overlays are out of scope for overlay use.
-  const userOverlaysForPicker = useMemo(
-    () => (userLayersData ?? []).filter(ul => ul.role === 'overlay' && ul.source_kind === 'raster_tiles'),
-    [userLayersData],
-  )
-
-  // Sync user overlay entries into layerOrder
-  const layerEntriesRef = useRef(layerEntries)
-  layerEntriesRef.current = layerEntries
-
-  useEffect(() => {
-    const activeKeys = new Set(userOverlaysForPicker.map(ul => `user-${ul.id}`))
-    // Add new (idempotent — addUserEntry is no-op if key exists)
-    userOverlaysForPicker.forEach(ul => {
-      addUserEntry(`user-${ul.id}`, 'below', [`user-overlay-${ul.id}`])
-    })
-    // Remove stale entries
-    layerEntriesRef.current
-      .filter(e => e.key.startsWith('user-') && !activeKeys.has(e.key))
-      .forEach(e => removeUserEntry(e.key))
-  }, [userOverlaysForPicker, addUserEntry, removeUserEntry])
+  const { panel, applyOrderRef, applyOrder, registerIds } = useLayerPanel(mapRef, styleVersion, catalog.systemOverlay)
+  const { overlayState } = panel
 
   const { data: me } = useQuery({ queryKey: ['me'], queryFn: () => apiClient<MeData>('/me'), staleTime: Infinity })
   const currentUserId = me?.user_id ?? ''
@@ -1435,262 +1127,8 @@ export default function MapPage() {
       map.off('moveend', updateBbox)
     }
   }, [showSegments]) // eslint-disable-line react-hooks/exhaustive-deps
-  // The summit tiles carry the user's visited state and are cached by URL, so the
-  // URL includes a version that changes when the user's summit visits change.
-  // The layer waits until the lookup has settled; a failed lookup only means
-  // the URL has no version.
-  const { visibility: systemLayerVisibility } = useSystemLayerVisibility()
-  // The admin can disable the summits layer (layer visibility config) while
-  // the user's saved overlay state still has it switched on.
-  const summitsAdminEnabled = systemLayerVisibility('summits').enabled
-  const { data: summitTileVersion, isPending: summitTileVersionPending } = useQuery({
-    queryKey: ['summit-tile-version', currentUserId],
-    queryFn: fetchSummitTileVersion,
-    enabled:
-      summitOverlayEnabled({ showSummits: overlayState.showSummits, adminEnabled: summitsAdminEnabled }) &&
-      currentUserId !== '',
-    staleTime: 0,
-    refetchOnMount: 'always',
-    retry: false,
-  })
-
-  const { data: visitedPoisGeoJSON } = useQuery({
-    queryKey: ['visited-pois'],
-    queryFn: () => apiClient<GeoJSON.FeatureCollection>('/geo/visited-pois'),
-    enabled: overlayState.showVisitedPois,
-  })
-  // ── Summit layer ─────────────────────────────────────────────────────────
-  // Rule 3 of the summit labels: on the offline base, the overlay showing all
-  // summits hides the offline map's own peaks and labels its markers instead.
-  const summitOverlayGate = useMemo(
-    () => ({
-      showSummits: overlayState.showSummits,
-      adminEnabled: summitsAdminEnabled,
-      userId: currentUserId,
-      tileVersionPending: summitTileVersionPending,
-    }),
-    [overlayState.showSummits, summitsAdminEnabled, currentUserId, summitTileVersionPending],
-  )
-  // Peaks are hidden only while the summit layers are actually drawn.
-  const hideOfflinePeaks = shouldHideOfflinePeaks(selectedBaseLayer, {
-    overlayVisible: summitOverlayActive(summitOverlayGate),
-    onlyVisited: overlayState.summitsOnlyVisited,
-  })
-  const overlaySummitTextField = useMemo(
-    () => summitTextField(summitLabelMode(selectedBaseLayer, hideOfflinePeaks), unitOptions),
-    [selectedBaseLayer, hideOfflinePeaks, unitOptions],
-  )
-
-  // The saved layer order stores maplibre ids per entry: pick up both summit
-  // layers (visited last, so it stays above the unvisited markers).
-  useEffect(() => {
-    registerIds('summits', [SUMMITS_LAYER, SUMMITS_VISITED_LAYER])
-  }, [registerIds])
-
-  useEffect(() => {
-    const map = mapRef.current
-    if (!map || styleVersion === 0) return
-    syncSummitOverlay(map, {
-      ...summitOverlayGate,
-      onlyVisited: overlayState.summitsOnlyVisited,
-      tileVersion: summitTileVersion,
-      tileBaseUrl: getTileBaseUrl(),
-      lastSourceKey: lastSummitsSourceKey,
-      textField: overlaySummitTextField,
-      labelColors: summitLabelPaint,
-      applyLabelStyle: id => applySummitLabelStyle(map, id, overlaySummitTextField, summitLabelPaint),
-      // Wave 3, Fix 5: bring route layers back to the top.
-      onLayersReady: () => enforceRouteLayersOnTop(map),
-    })
-  }, [
-    summitOverlayGate,
-    overlayState.summitsOnlyVisited,
-    styleVersion,
-    summitTileVersion,
-    overlaySummitTextField,
-    summitLabelPaint,
-  ])
-
-  // Offline base: hide its own peaks while the overlay shows all summits, and
-  // restore them otherwise. Built from the freshly built style object and
-  // re-applied on every style reload, so it is idempotent.
-  useEffect(() => {
-    const map = mapRef.current
-    if (!map || styleVersion === 0) return
-    applyOfflinePeakVisibility(map, resolvedBaseStyle, hideOfflinePeaks)
-  }, [styleVersion, resolvedBaseStyle, hideOfflinePeaks])
-
-  // ── Water layer ──────────────────────────────────────────────────────────
-  useEffect(() => {
-    const map = mapRef.current
-    if (!map || styleVersion === 0) return
-    const martinBase = getTileBaseUrl()
-
-    if (overlayState.showWaters) {
-      if (!map.getSource('waters-source')) {
-        map.addSource('waters-source', {
-          type: 'vector',
-          tiles: [`${martinBase}/waters/{z}/{x}/{y}`],
-          minzoom: 0,
-          maxzoom: 14,
-        })
-      }
-      if (!map.getLayer('waters-layer')) {
-        map.addLayer({
-          id: 'waters-layer',
-          type: 'line',
-          source: 'waters-source',
-          'source-layer': 'waters',
-          minzoom: 8,
-          paint: {
-            'line-color': '#3b82f6',
-            'line-width': ['interpolate', ['linear'], ['zoom'], 8, 1, 14, 2] as maplibregl.ExpressionSpecification,
-            'line-opacity': 0.6,
-          },
-        })
-      }
-      // Wave 3, Fix 5: bring route layers back to the top.
-      enforceRouteLayersOnTop(map)
-    } else {
-      if (map.getLayer('waters-layer')) map.removeLayer('waters-layer')
-      if (map.getSource('waters-source')) map.removeSource('waters-source')
-    }
-  }, [overlayState.showWaters, styleVersion]) // eslint-disable-line react-hooks/exhaustive-deps
-
-  // ── Forest layer ─────────────────────────────────────────────────────────
-  useEffect(() => {
-    const map = mapRef.current
-    if (!map || styleVersion === 0) return
-    const martinBase = getTileBaseUrl()
-    const forestTileUrl = `${martinBase}/forests/{z}/{x}/{y}?user_id=${encodeURIComponent(currentUserId)}`
-
-    if (overlayState.showForests) {
-      // Per-user tiles: wait for the user id (see the summit layer).
-      if (!currentUserId) return
-      // Reload source when user_id changed.
-      if (map.getSource('forests-source') && lastForestsUserId.current !== currentUserId) {
-        if (map.getLayer('forests-layer')) map.removeLayer('forests-layer')
-        map.removeSource('forests-source')
-      }
-      if (!map.getSource('forests-source')) {
-        map.addSource('forests-source', {
-          type: 'vector',
-          tiles: [forestTileUrl],
-          minzoom: 0,
-          maxzoom: 14,
-        })
-        lastForestsUserId.current = currentUserId
-      }
-      if (!map.getLayer('forests-layer')) {
-        map.addLayer({
-          id: 'forests-layer',
-          type: 'line',
-          source: 'forests-source',
-          'source-layer': 'forests',
-          minzoom: 9,
-          paint: {
-            'line-color': ['case', ['get', 'visited'], '#22c55e', '#9ca3af'] as maplibregl.ExpressionSpecification,
-            'line-width': 1.5,
-            'line-opacity': 0.8,
-          },
-        })
-      }
-      // Wave 3, Fix 5: bring route layers back to the top.
-      enforceRouteLayersOnTop(map)
-    } else {
-      if (map.getLayer('forests-layer')) map.removeLayer('forests-layer')
-      if (map.getSource('forests-source')) map.removeSource('forests-source')
-    }
-  }, [overlayState.showForests, styleVersion, currentUserId]) // eslint-disable-line react-hooks/exhaustive-deps
-
-  // ── Visited refreshment stop layer ───────────────────────────────────────
-  useEffect(() => {
-    const map = mapRef.current
-    if (!map || styleVersion === 0) return
-
-    if (overlayState.showVisitedPois && visitedPoisGeoJSON) {
-      if (map.getSource('visited-pois-source')) {
-        ;(map.getSource('visited-pois-source') as maplibregl.GeoJSONSource).setData(visitedPoisGeoJSON)
-      } else {
-        map.addSource('visited-pois-source', { type: 'geojson', data: visitedPoisGeoJSON })
-      }
-      if (!map.getLayer('visited-pois-layer')) {
-        map.addLayer({
-          id: 'visited-pois-layer',
-          type: 'circle',
-          source: 'visited-pois-source',
-          paint: {
-            'circle-radius': 8,
-            'circle-color': '#f97316',
-            'circle-stroke-color': 'white',
-            'circle-stroke-width': 2,
-          },
-        })
-      }
-      // Wave 3, Fix 5: bring route layers back to the top.
-      enforceRouteLayersOnTop(map)
-    } else {
-      if (map.getLayer('visited-pois-layer')) map.removeLayer('visited-pois-layer')
-      if (map.getSource('visited-pois-source')) map.removeSource('visited-pois-source')
-    }
-  }, [overlayState.showVisitedPois, visitedPoisGeoJSON, styleVersion]) // eslint-disable-line react-hooks/exhaustive-deps
-
-  // ── POIs layer (Martin MVT) ──────────────────────────────────────────────
-  useEffect(() => {
-    const map = mapRef.current
-    if (!map || styleVersion === 0) return
-    const martinBase = getTileBaseUrl()
-
-    if (overlayState.showAmenities) {
-      const poisTileUrl = `${martinBase}/pois_mvt/{z}/{x}/{y}`
-
-      // Reload source when user_id changes
-      if (map.getSource('pois-source') && lastPoisUserId.current !== currentUserId) {
-        if (map.getLayer('pois-layer')) map.removeLayer('pois-layer')
-        map.removeSource('pois-source')
-      }
-      if (!map.getSource('pois-source')) {
-        map.addSource('pois-source', {
-          type: 'vector',
-          tiles: [poisTileUrl],
-          minzoom: 0,
-          maxzoom: 14,
-        })
-        lastPoisUserId.current = currentUserId
-      }
-      if (!map.getLayer('pois-layer')) {
-        map.addLayer({
-          id: 'pois-layer',
-          type: 'circle',
-          source: 'pois-source',
-          'source-layer': 'pois_mvt',
-          minzoom: 10,
-          paint: {
-            'circle-color': '#f97316',
-            'circle-radius': 6,
-            'circle-stroke-width': 1.5,
-            'circle-stroke-color': '#fff',
-          },
-        })
-      }
-      // Wave 3, Fix 5: bring route layers back to the top.
-      enforceRouteLayersOnTop(map)
-    } else {
-      if (map.getLayer('pois-layer')) map.removeLayer('pois-layer')
-      if (map.getSource('pois-source')) map.removeSource('pois-source')
-    }
-  }, [overlayState.showAmenities, styleVersion, currentUserId]) // eslint-disable-line react-hooks/exhaustive-deps
-
-  // Re-apply layer ordering after every style reload.
-  // rAF-defer ensures overlay-addition effects have run in the same tick.
-  useEffect(() => {
-    const map = mapRef.current
-    if (!map || styleVersion === 0) return
-    const id = requestAnimationFrame(() => {
-      reconcileMapLayerOrder(map, applyOrder)
-    })
-    return () => cancelAnimationFrame(id)
-  }, [styleVersion, layerEntries, applyOrder])
+  useGeographicOverlays({ mapRef, styleVersion, catalog, currentUserId, overlayState, registerIds })
+  useRestoreLayerOrder(mapRef, styleVersion, applyOrder)
 
   return (
     <div className="fixed inset-0 z-40 flex flex-col" style={{ top: '3.5rem' }}>
@@ -1727,188 +1165,14 @@ export default function MapPage() {
             />
 
             <ScaleLegend kind={route.scale} hasUnknownVf={route.hasUnknownVf} />
-            {/* Base style selector: full row when wide, dropdown when narrow */}
-            {/* max-w + overflow-x-auto: prevents clipping in the parent overflow-hidden map container */}
-            <div
-              ref={baseStylesFullRowRef}
-              aria-hidden={baseStylesCollapsed || undefined}
-              className={`absolute bottom-4 left-4 z-10 max-w-[calc(100%-2rem)] flex items-stretch shadow-md ${baseStylesCollapsed ? 'invisible pointer-events-none' : ''}`}
-            >
-              {/* Scrollable base-layer area — overflow-hidden kept here so LayerPanel can overflow upward */}
-              <div className="rounded-l-lg overflow-hidden border border-neutral-300 dark:border-neutral-600 bg-white/90 dark:bg-neutral-800/90 backdrop-blur-sm flex-shrink min-w-0">
-                <div className="flex overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-                  {/* Active (capability-passing) base layers — includes user-owned base layers */}
-                  {baseLayers.map(layer => {
-                    const layerLabel = displayMapLayerName(layer, t)
-                    return (
-                      <button
-                        key={layer.key}
-                        onClick={() => setBaseStyle(layer.key)}
-                        aria-label={layer.is_system ? layerLabel : t('map.ownMapAria', { name: layerLabel })}
-                        className={`flex-shrink-0 flex items-center gap-1 px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer ${
-                          (selectedBaseLayer?.key ?? baseStyle) === layer.key
-                            ? 'bg-accent-DEFAULT text-white'
-                            : 'text-neutral-600 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-700'
-                        }`}
-                      >
-                        {!layer.is_system && (
-                          /* User-layer indicator: small person silhouette (Lucide User outline) */
-                          <svg
-                            className="w-3 h-3 flex-shrink-0 opacity-70"
-                            viewBox="0 0 24 24"
-                            fill="none"
-                            stroke="currentColor"
-                            strokeWidth="2"
-                            strokeLinecap="round"
-                            strokeLinejoin="round"
-                            aria-hidden="true"
-                          >
-                            <circle cx="12" cy="8" r="4" />
-                            <path d="M4 20c0-4 3.6-7 8-7s8 3 8 7" />
-                          </svg>
-                        )}
-                        {layerLabel}
-                      </button>
-                    )
-                  })}
-                  {/* Capability-missing base layers: shown grayed-out so users know they exist */}
-                  {disabledLayers
-                    .filter(d => d.layer.role === 'base')
-                    .map(({ layer, missingCapability }) => (
-                      <button
-                        key={layer.key}
-                        disabled
-                        title={t('map.requiresCapability', { capability: missingCapability })}
-                        className="flex-shrink-0 px-2.5 py-1 text-xs font-medium opacity-40 cursor-not-allowed text-neutral-600 dark:text-neutral-300"
-                      >
-                        {displayMapLayerName(layer, t)}
-                      </button>
-                    ))}
-                </div>
-              </div>
-              {/* LayerPanel — sibling outside overflow-hidden so its dropdown can overflow upward */}
-              <div className="border border-l-0 border-neutral-300 dark:border-neutral-600 bg-white/90 dark:bg-neutral-800/90 backdrop-blur-sm rounded-r-lg flex-shrink-0">
-                <LayerPanel
-                  open={layerPanelOpen}
-                  onOpenChange={setLayerPanelOpen}
-                  overlayState={overlayState}
-                  onOverlayChange={updateOverlay}
-                  coverageState={coverageState}
-                  onCoverageUpdate={updateComposite}
-                  onCoverageToggleLayer={toggleCoverageLayer}
-                  systemOverlays={sysOverlaysForPicker}
-                  systemOverlayEnabled={sysOverlayEnabled}
-                  systemOverlayOpacity={sysOverlayOpacity}
-                  onToggleSystemOverlay={handleToggleSystemOverlay}
-                  onSetSystemOverlayOpacity={handleSetSystemOverlayOpacity}
-                  userOverlays={userOverlaysForPicker}
-                  onPatchUserLayer={handlePatchUserLayerFromPicker}
-                  onLiveOpacityPreview={handleLiveOpacityFromPicker}
-                  layerEntries={layerEntries}
-                  onMoveTo={moveLayerTo}
-                  onChangeZone={changeLayerZone}
-                />
-              </div>
-            </div>
-            {baseStylesCollapsed && (
-              <div className="absolute bottom-4 left-4 z-10 flex items-end gap-1">
-                {layerMenuOpen && <div className="fixed inset-0 z-[9]" onClick={() => setLayerMenuOpen(false)} />}
-                <div className="relative">
-                  <button
-                    onClick={() => setLayerMenuOpen(o => !o)}
-                    className="flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-lg border border-neutral-300 dark:border-neutral-600 bg-white/90 dark:bg-neutral-800/90 backdrop-blur-sm shadow-md text-neutral-600 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-700 cursor-pointer transition-colors"
-                  >
-                    {selectedBaseLayer ? displayMapLayerName(selectedBaseLayer, t) : baseStyle}
-                    <svg
-                      className={`w-3 h-3 transition-transform ${layerMenuOpen ? 'rotate-180' : ''}`}
-                      viewBox="0 0 20 20"
-                      fill="currentColor"
-                    >
-                      <path
-                        fillRule="evenodd"
-                        d="M5.23 7.21a.75.75 0 011.06.02L10 11.168l3.71-3.938a.75.75 0 111.08 1.04l-4.25 4.5a.75.75 0 01-1.08 0l-4.25-4.5a.75.75 0 01.02-1.06z"
-                        clipRule="evenodd"
-                      />
-                    </svg>
-                  </button>
-                  {layerMenuOpen && (
-                    <div className="absolute bottom-full mb-1 left-0 flex flex-col rounded-lg border border-neutral-300 dark:border-neutral-600 bg-white/95 dark:bg-neutral-800/95 backdrop-blur-sm shadow-lg overflow-hidden min-w-[6rem] z-10">
-                      {/* Active (capability-passing) base layers — includes user-owned base layers */}
-                      {baseLayers.map(layer => {
-                        const layerLabel = displayMapLayerName(layer, t)
-                        return (
-                          <button
-                            key={layer.key}
-                            onClick={() => {
-                              setBaseStyle(layer.key)
-                              setLayerMenuOpen(false)
-                            }}
-                            aria-label={layer.is_system ? layerLabel : t('map.ownMapAria', { name: layerLabel })}
-                            className={`flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-left transition-colors cursor-pointer ${
-                              (selectedBaseLayer?.key ?? baseStyle) === layer.key
-                                ? 'bg-accent-DEFAULT text-white'
-                                : 'text-neutral-600 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-700'
-                            }`}
-                          >
-                            {!layer.is_system && (
-                              <svg
-                                className="w-3 h-3 flex-shrink-0 opacity-70"
-                                viewBox="0 0 24 24"
-                                fill="none"
-                                stroke="currentColor"
-                                strokeWidth="2"
-                                strokeLinecap="round"
-                                strokeLinejoin="round"
-                                aria-hidden="true"
-                              >
-                                <circle cx="12" cy="8" r="4" />
-                                <path d="M4 20c0-4 3.6-7 8-7s8 3 8 7" />
-                              </svg>
-                            )}
-                            {layerLabel}
-                          </button>
-                        )
-                      })}
-                      {/* Capability-missing base layers: grayed-out with tooltip */}
-                      {disabledLayers
-                        .filter(d => d.layer.role === 'base')
-                        .map(({ layer, missingCapability }) => (
-                          <button
-                            key={layer.key}
-                            disabled
-                            title={t('map.requiresCapability', { capability: missingCapability })}
-                            className="px-3 py-1.5 text-xs font-medium text-left opacity-40 cursor-not-allowed text-neutral-600 dark:text-neutral-300"
-                          >
-                            {displayMapLayerName(layer, t)}
-                          </button>
-                        ))}
-                    </div>
-                  )}
-                </div>
-                <LayerPanel
-                  panelAlign="left"
-                  buttonRounded
-                  open={layerPanelOpen}
-                  onOpenChange={setLayerPanelOpen}
-                  overlayState={overlayState}
-                  onOverlayChange={updateOverlay}
-                  coverageState={coverageState}
-                  onCoverageUpdate={updateComposite}
-                  onCoverageToggleLayer={toggleCoverageLayer}
-                  systemOverlays={sysOverlaysForPicker}
-                  systemOverlayEnabled={sysOverlayEnabled}
-                  systemOverlayOpacity={sysOverlayOpacity}
-                  onToggleSystemOverlay={handleToggleSystemOverlay}
-                  onSetSystemOverlayOpacity={handleSetSystemOverlayOpacity}
-                  userOverlays={userOverlaysForPicker}
-                  onPatchUserLayer={handlePatchUserLayerFromPicker}
-                  onLiveOpacityPreview={handleLiveOpacityFromPicker}
-                  layerEntries={layerEntries}
-                  onMoveTo={moveLayerTo}
-                  onChangeZone={changeLayerZone}
-                />
-              </div>
-            )}
+            <MapLayerPicker
+              catalog={catalog}
+              baseStyle={baseStyle}
+              setBaseStyle={setBaseStyle}
+              panel={panel}
+              baseStylesCollapsed={baseStylesCollapsed}
+              baseStylesFullRowRef={baseStylesFullRowRef}
+            />
             <ViewModePicker
               viewModeGroupRef={viewModeGroupRef}
               viewMode={viewMode}
