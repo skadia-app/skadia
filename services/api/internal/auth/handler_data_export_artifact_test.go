@@ -44,9 +44,17 @@ func TestExecuteExportJobOnceWritesSingleZipToArtifactStore(t *testing.T) {
 	if err := h.executeExportJobOnce(ctx, jobID, userID); err != nil {
 		t.Fatalf("executeExportJobOnce: %v", err)
 	}
+	var status string
+	var finishedAt *time.Time
 	var metadata []byte
-	if err := pool.QueryRow(ctx, `SELECT metadata FROM background_jobs WHERE id=$1`, jobID).Scan(&metadata); err != nil {
+	if err := pool.QueryRow(ctx, `SELECT status, finished_at, metadata FROM background_jobs WHERE id=$1`, jobID).Scan(&status, &finishedAt, &metadata); err != nil {
 		t.Fatalf("metadata query: %v", err)
+	}
+	if status != "completed" {
+		t.Fatalf("single-zip job status = %q, want completed", status)
+	}
+	if finishedAt == nil {
+		t.Fatal("single-zip job finished_at is nil, want non-nil timestamp")
 	}
 	if json.Valid(metadata) == false {
 		t.Fatalf("invalid metadata: %s", metadata)
@@ -340,9 +348,17 @@ func executeMultipartExportForTest(t *testing.T, ctx context.Context, files []te
 	if err := h.executeExportJobOnce(ctx, jobID, userID); err != nil {
 		t.Fatalf("executeExportJobOnce: %v", err)
 	}
+	var status string
+	var finishedAt *time.Time
 	var metadata []byte
-	if err := pool.QueryRow(ctx, `SELECT metadata FROM background_jobs WHERE id=$1`, jobID).Scan(&metadata); err != nil {
+	if err := pool.QueryRow(ctx, `SELECT status, finished_at, metadata FROM background_jobs WHERE id=$1`, jobID).Scan(&status, &finishedAt, &metadata); err != nil {
 		t.Fatalf("metadata query: %v", err)
+	}
+	if status != "completed" {
+		t.Fatalf("multipart job status = %q, want completed", status)
+	}
+	if finishedAt == nil {
+		t.Fatal("multipart job finished_at is nil, want non-nil timestamp")
 	}
 	meta, err := gdprartifacts.DecodeJobMetadata(metadata)
 	if err != nil {

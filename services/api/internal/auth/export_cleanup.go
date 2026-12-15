@@ -96,37 +96,148 @@ func (h *Handler) cleanupExpiredExportArtifacts(ctx context.Context) error {
 	return nil
 }
 
+const pendingArtifactCleanupKey = "pending_artifact_cleanup"
+
+type pendingArtifactCleanup struct {
+	Kind     string    `json:"kind"`
+	UserID   string    `json:"user_id"`
+	JobID    string    `json:"job_id"`
+	FailedAt time.Time `json:"failed_at"`
+}
+
+func hasPendingArtifactCleanup(metadata []byte) bool {
+	if len(metadata) == 0 {
+		return false
+	}
+	var obj map[string]json.RawMessage
+	if err := json.Unmarshal(metadata, &obj); err != nil {
+		return false
+	}
+	_, ok := obj[pendingArtifactCleanupKey]
+	return ok
+}
+
+func decodePendingArtifactCleanup(metadata []byte) (pendingArtifactCleanup, bool) {
+	if len(metadata) == 0 {
+		return pendingArtifactCleanup{}, false
+	}
+	var obj map[string]json.RawMessage
+	if err := json.Unmarshal(metadata, &obj); err != nil {
+		return pendingArtifactCleanup{}, false
+	}
+	raw, ok := obj[pendingArtifactCleanupKey]
+	if !ok || len(raw) == 0 {
+		return pendingArtifactCleanup{}, false
+	}
+	var pending pendingArtifactCleanup
+	if err := json.Unmarshal(raw, &pending); err != nil {
+		return pendingArtifactCleanup{}, false
+	}
+	return pending, true
+}
+
+func pendingArtifactCleanupPrefix(metadata []byte, userID, jobID string) gdprartifacts.ArtifactPrefix {
+	fallback := gdprartifacts.ArtifactPrefix{Kind: "export", UserID: userID, JobID: jobID}
+	pending, ok := decodePendingArtifactCleanup(metadata)
+	if !ok {
+		return fallback
+	}
+	if pending.Kind == "export" && pending.UserID == userID && pending.JobID == jobID {
+		return gdprartifacts.ArtifactPrefix{
+			Kind:   pending.Kind,
+			UserID: pending.UserID,
+			JobID:  pending.JobID,
+		}
+	}
+	return fallback
+}
+
+func (h *Handler) markExportArtifactCleanupPending(ctx context.Context, jobID, userID string, prefix gdprartifacts.ArtifactPrefix) error {
+	if h == nil || h.DB == nil || h.DB.Pool == nil {
+		return nil
+	}
+	payload, err := json.Marshal(pendingArtifactCleanup{
+		Kind:     prefix.Kind,
+		UserID:   prefix.UserID,
+		JobID:    prefix.JobID,
+		FailedAt: time.Now().UTC(),
+	})
+	if err != nil {
+		return err
+	}
+	_, err = h.DB.Pool.Exec(ctx, `
+		UPDATE background_jobs
+		SET metadata = jsonb_set(COALESCE(metadata, '{}'::jsonb), '{pending_artifact_cleanup}', $3::jsonb, true),
+		    updated_at = updated_at
+		WHERE id = $1::uuid
+		  AND user_id = $2
+		  AND job_type = 'gdpr_export'
+		  AND NOT (COALESCE(metadata, '{}'::jsonb) ? 'artifact')`,
+		jobID, userID, string(payload))
+	return err
+}
+
+func (h *Handler) clearExportArtifactCleanupPending(ctx context.Context, jobID, userID string) error {
+	if h == nil || h.DB == nil || h.DB.Pool == nil {
+		return nil
+	}
+	_, err := h.DB.Pool.Exec(ctx, `
+		UPDATE background_jobs
+		SET metadata = COALESCE(metadata, '{}'::jsonb) - 'pending_artifact_cleanup',
+		    updated_at = updated_at
+		WHERE id = $1::uuid
+		  AND user_id = $2
+		  AND job_type = 'gdpr_export'
+		  AND COALESCE(metadata, '{}'::jsonb) ? 'pending_artifact_cleanup'`,
+		jobID, userID)
+	return err
+}
+
 func (h *Handler) cleanupFailedExportArtifactsWithoutMetadata(ctx context.Context) error {
 	rows, err := h.DB.Pool.Query(ctx, `
-		SELECT j.id::text, j.user_id::text
+		SELECT j.id::text, j.user_id::text, COALESCE(j.metadata, '{}'::jsonb)
 		FROM background_jobs j
 		WHERE j.job_type = 'gdpr_export'
-		  AND j.status = 'failed'
+		  AND j.status IN ('failed', 'cancelled')
 		  AND NOT (COALESCE(j.metadata, '{}'::jsonb) ? 'artifact')
-		  AND EXISTS (
-		    SELECT 1
-		    FROM gdpr_artifact_reservations r
-		    WHERE r.job_id = j.id::uuid
-		      AND r.user_id = j.user_id::uuid
-		      AND r.released_at IS NULL
+		  AND (
+		    COALESCE(j.metadata, '{}'::jsonb) ? 'pending_artifact_cleanup'
+		    OR EXISTS (
+		      SELECT 1
+		      FROM gdpr_artifact_reservations r
+		      WHERE r.job_id = j.id::uuid
+		        AND r.user_id = j.user_id::uuid
+		        AND r.released_at IS NULL
+		    )
 		  )`)
 	if err != nil {
 		return fmt.Errorf("gdpr artifact cleanup: query failed exports without metadata: %w", err)
 	}
-	type staleExport struct{ id, userID string }
+	type staleExport struct {
+		id       string
+		userID   string
+		metadata []byte
+	}
 	var jobs []staleExport
 	for rows.Next() {
 		var job staleExport
-		if err := rows.Scan(&job.id, &job.userID); err == nil {
+		if err := rows.Scan(&job.id, &job.userID, &job.metadata); err == nil {
 			jobs = append(jobs, job)
 		}
 	}
 	rows.Close()
 	for _, job := range jobs {
-		h.abortIncompleteArtifactUploads(ctx, "export", job.userID, job.id)
-		if err := h.ArtifactStore.DeletePrefix(ctx, gdprartifacts.ArtifactPrefix{Kind: "export", UserID: job.userID, JobID: job.id}); err != nil {
+		prefix := pendingArtifactCleanupPrefix(job.metadata, job.userID, job.id)
+		h.abortIncompleteArtifactUploads(ctx, prefix.Kind, prefix.UserID, prefix.JobID)
+		if err := h.ArtifactStore.DeletePrefix(ctx, prefix); err != nil {
 			slog.Warn("gdpr artifact cleanup: delete failed export prefix without metadata failed", "job_id", job.id, "error", err)
 			continue
+		}
+		if hasPendingArtifactCleanup(job.metadata) {
+			if err := h.clearExportArtifactCleanupPending(ctx, job.id, job.userID); err != nil {
+				slog.Warn("gdpr artifact cleanup: clear pending export cleanup metadata failed", "job_id", job.id, "error", err)
+				continue
+			}
 		}
 		if err := h.releaseGDPRArtifactCapacity(ctx, job.id, job.userID, 0); err != nil {
 			slog.Warn("gdpr artifact cleanup: release failed export reservation without metadata failed", "job_id", job.id, "error", err)
@@ -135,18 +246,26 @@ func (h *Handler) cleanupFailedExportArtifactsWithoutMetadata(ctx context.Contex
 	return nil
 }
 
-func (h *Handler) cleanupUnpublishedExportArtifacts(ctx context.Context, userID, jobID string) {
+// cleanupUnpublishedExportArtifacts removes the output of one attempt. The
+// reservation belongs to the job across retries. failExportJobAfterError
+// finalizes it once the job has stopped trying to publish.
+func (h *Handler) cleanupUnpublishedExportArtifacts(ctx context.Context, userID, jobID string) error {
 	if h == nil || h.ArtifactStore == nil {
-		return
+		return nil
 	}
-	h.abortIncompleteArtifactUploads(ctx, "export", userID, jobID)
-	if err := h.ArtifactStore.DeletePrefix(ctx, gdprartifacts.ArtifactPrefix{Kind: "export", UserID: userID, JobID: jobID}); err != nil {
+	prefix := gdprartifacts.ArtifactPrefix{Kind: "export", UserID: userID, JobID: jobID}
+	h.abortIncompleteArtifactUploads(ctx, prefix.Kind, prefix.UserID, prefix.JobID)
+	if err := h.ArtifactStore.DeletePrefix(ctx, prefix); err != nil {
 		slog.Warn("gdpr artifact cleanup: delete unpublished export prefix failed", "job_id", jobID, "error", err)
-		return
+		if markErr := h.markExportArtifactCleanupPending(ctx, jobID, userID, prefix); markErr != nil {
+			slog.Warn("gdpr artifact cleanup: persist pending export cleanup metadata failed", "job_id", jobID, "error", markErr)
+		}
+		return err
 	}
-	if err := h.releaseGDPRArtifactCapacity(ctx, jobID, userID, 0); err != nil {
-		slog.Warn("gdpr artifact cleanup: release unpublished export reservation failed", "job_id", jobID, "error", err)
+	if err := h.clearExportArtifactCleanupPending(ctx, jobID, userID); err != nil {
+		slog.Warn("gdpr artifact cleanup: clear pending export cleanup metadata failed", "job_id", jobID, "error", err)
 	}
+	return nil
 }
 
 func stripExpiredExportArtifactJSON(metadata []byte, artifact gdprartifacts.Artifact) ([]byte, error) {

@@ -229,20 +229,123 @@ func (h *Handler) DataExportLatest(w http.ResponseWriter, r *http.Request) {
 	httputil.WriteJSONNoCache(w, http.StatusOK, resp)
 }
 
-// runExportJob transitions the job to running, executes the export, and marks it failed on error.
+// partialExportError marks a failed export whose terminal failed status and
+// partial debug artifact metadata have already been persisted on background_jobs.
+type partialExportError struct {
+	msg string
+}
+
+func (e *partialExportError) Error() string {
+	return e.msg
+}
+
+// unpublishedExportCleanupError keeps the capacity reservation when deleting
+// the prefix failed or publication is still uncertain. Maintenance only removes
+// orphaned prefixes after the job has reached a terminal state.
+type unpublishedExportCleanupError struct {
+	err        error
+	cleanupErr error
+}
+
+func (e *unpublishedExportCleanupError) Error() string {
+	if e.err != nil {
+		return e.err.Error()
+	}
+	if e.cleanupErr != nil {
+		return e.cleanupErr.Error()
+	}
+	return "unpublished export artifact cleanup failed"
+}
+
+func (e *unpublishedExportCleanupError) Unwrap() error {
+	return e.err
+}
+
+func wrapUnpublishedExportCleanupError(err, cleanupErr error) error {
+	if cleanupErr == nil {
+		return err
+	}
+	return &unpublishedExportCleanupError{err: err, cleanupErr: cleanupErr}
+}
+
+// runExportJob exclusively claims a queued export job, executes the export,
+// and marks it failed on error.
 func (h *Handler) runExportJob(ctx context.Context, jobID, userID string) {
-	if _, err := h.DB.Pool.Exec(ctx, `UPDATE background_jobs SET status = 'running', updated_at = NOW() WHERE id = $1`, jobID); err != nil {
-		slog.Warn("gdpr export job: mark running failed", "job_id", jobID, "error", err)
+	claimed, err := h.DB.ClaimOwnedBackgroundJobForRun(ctx, jobID, userID, "gdpr_export")
+	if err != nil {
+		slog.Error("gdpr export job: claim queued job failed", "job_id", jobID, "user_id", userID, "error", err)
+		h.failQueuedExportJobAfterClaimError(ctx, jobID, userID, err)
+		return
+	}
+	if !claimed {
+		slog.Warn("gdpr export job: job not queued or already claimed, skipping run", "job_id", jobID, "user_id", userID)
+		return
 	}
 
 	if err := h.executeExportJob(ctx, jobID, userID); err != nil {
-		slog.Error("gdpr export job failed", "job_id", jobID, "error", err)
-		if _, execErr := h.DB.Pool.Exec(ctx, `UPDATE background_jobs SET status = 'failed', error = $2, updated_at = NOW() WHERE id = $1`, jobID, err.Error()); execErr != nil {
-			slog.Warn("gdpr export job: mark failed failed", "job_id", jobID, "error", execErr)
+		slog.Error("gdpr export job failed", "job_id", jobID, "user_id", userID, "error", err)
+		if _, isPartial := errors.AsType[*partialExportError](err); !isPartial {
+			h.failExportJobAfterError(ctx, jobID, userID, err)
+			return
 		}
-		if capacityErr := h.finalizeExportReservationAfterError(ctx, jobID, userID); capacityErr != nil {
-			slog.Warn("gdpr export job: finalize artifact reservation after error failed", "job_id", jobID, "error", capacityErr)
+		if capacityErr := h.finalizeExportReservationAfterError(ctx, jobID, userID, false); capacityErr != nil {
+			slog.Warn("gdpr export job: finalize artifact reservation after partial error failed", "job_id", jobID, "user_id", userID, "error", capacityErr)
 		}
+	}
+}
+
+func (h *Handler) failQueuedExportJobAfterClaimError(ctx context.Context, jobID, userID string, claimErr error) {
+	tag, failErr := h.DB.Pool.Exec(ctx,
+		`UPDATE background_jobs
+		 SET status = 'failed',
+		     error = $3,
+		     finished_at = COALESCE(finished_at, NOW()),
+		     updated_at = NOW()
+		 WHERE id = $1::uuid
+		   AND user_id = $2
+		   AND job_type = 'gdpr_export'
+		   AND status = 'queued'
+		   AND task_key IS NULL`,
+		jobID, userID, claimErr.Error())
+	if failErr != nil {
+		slog.Error("gdpr export job: mark queued job failed after claim error failed", "job_id", jobID, "user_id", userID, "error", failErr)
+		return
+	}
+	if tag.RowsAffected() == 0 {
+		return
+	}
+	if capacityErr := h.finalizeExportReservationAfterError(ctx, jobID, userID, false); capacityErr != nil {
+		slog.Warn("gdpr export job: finalize artifact reservation after claim error failed", "job_id", jobID, "user_id", userID, "error", capacityErr)
+	}
+}
+
+func (h *Handler) failExportJobAfterError(ctx context.Context, jobID, userID string, jobErr error) {
+	_, cleanupPending := errors.AsType[*unpublishedExportCleanupError](jobErr)
+	if cleanupPending {
+		prefix := gdprartifacts.ArtifactPrefix{Kind: "export", UserID: userID, JobID: jobID}
+		if markErr := h.markExportArtifactCleanupPending(context.Background(), jobID, userID, prefix); markErr != nil {
+			slog.Warn("gdpr export job: persist pending export cleanup metadata failed", "job_id", jobID, "user_id", userID, "error", markErr)
+		}
+	}
+	tag, failErr := h.DB.Pool.Exec(ctx,
+		`UPDATE background_jobs
+		 SET status = 'failed',
+		     error = $3,
+		     finished_at = COALESCE(finished_at, NOW()),
+		     updated_at = NOW()
+		 WHERE id = $1::uuid
+		   AND user_id = $2
+		   AND job_type = 'gdpr_export'
+		   AND status IN ('queued', 'running', 'pending')
+		   AND task_key IS NULL`,
+		jobID, userID, jobErr.Error())
+	if failErr != nil {
+		slog.Error("gdpr export job: mark failed update failed", "job_id", jobID, "user_id", userID, "error", failErr)
+	} else if tag.RowsAffected() == 0 {
+		slog.Warn("gdpr export job: mark failed affected 0 rows", "job_id", jobID, "user_id", userID)
+	}
+	if capacityErr := h.finalizeExportReservationAfterError(ctx, jobID, userID, cleanupPending); capacityErr != nil {
+		slog.Warn("gdpr export job: finalize artifact reservation after error failed", "job_id", jobID, "user_id", userID, "error", capacityErr)
 	}
 }
 
@@ -253,6 +356,9 @@ func (h *Handler) executeExportJob(ctx context.Context, jobID, userID string) er
 		err := h.executeExportJobOnce(ctx, jobID, userID)
 		if err == nil {
 			return nil
+		}
+		if _, cleanupPending := errors.AsType[*unpublishedExportCleanupError](err); cleanupPending {
+			return err
 		}
 		var pgErr *pgconn.PgError
 		if errors.As(err, &pgErr) && pgErr.Code == "40001" {
@@ -284,7 +390,7 @@ const skadiaExportVersion = "2026.04"
 //   - Per-table errors are collected; an export with any errors is marked as
 //     `failed` (not `completed`), the partial ZIP is kept on disk for debug
 //     download, and `background_jobs.metadata.export_errors` lists the failures.
-func (h *Handler) executeExportJobOnce(ctx context.Context, jobID, userID string) error {
+func (h *Handler) executeExportJobOnce(ctx context.Context, jobID, userID string) (retErr error) {
 	// 1. Build the static table list (no DB).
 	specs := gdprExportTables()
 	healthTables := database.AllHealthTables()
@@ -358,9 +464,20 @@ func (h *Handler) executeExportJobOnce(ctx context.Context, jobID, userID string
 		return fmt.Errorf("create artifact writer: %w", err)
 	}
 	artifactCommitted := false
+	keepArtifacts := false
+	storageWritten := false
+	defer func() {
+		if !keepArtifacts && storageWritten && h.ArtifactStore != nil {
+			if cleanupErr := h.cleanupUnpublishedExportArtifacts(context.Background(), userID, jobID); cleanupErr != nil {
+				retErr = wrapUnpublishedExportCleanupError(retErr, cleanupErr)
+			}
+		}
+	}()
 	defer func() {
 		if !artifactCommitted {
-			_ = artifactWriter.Abort(ctx)
+			if abortErr := artifactWriter.Abort(ctx); abortErr != nil {
+				storageWritten = true
+			}
 		}
 	}()
 
@@ -429,17 +546,12 @@ func (h *Handler) executeExportJobOnce(ctx context.Context, jobID, userID string
 	if err := zw.Close(); err != nil {
 		return fmt.Errorf("close zip: %w", err)
 	}
+	storageWritten = true
 	ref, err := artifactWriter.Commit(ctx)
 	if err != nil {
 		return fmt.Errorf("commit export artifact: %w", err)
 	}
 	artifactCommitted = true
-	artifactPublished := false
-	defer func() {
-		if artifactCommitted && !artifactPublished && h.ArtifactStore != nil {
-			h.cleanupUnpublishedExportArtifacts(context.Background(), userID, jobID)
-		}
-	}()
 	if err := h.commitGDPRArtifactCapacity(ctx, jobID, userID, ref.SizeBytes); err != nil {
 		return fmt.Errorf("commit artifact reservation: %w", err)
 	}
@@ -468,53 +580,81 @@ func (h *Handler) executeExportJobOnce(ctx context.Context, jobID, userID string
 		if metaErr != nil {
 			return fmt.Errorf("build partial-fail metadata: %w", metaErr)
 		}
-		if _, err := h.DB.Pool.Exec(ctx,
-			`UPDATE background_jobs SET
-				status = 'failed',
-				error = $3::text,
-				metadata = $2::jsonb,
-				updated_at = NOW()
-			 WHERE id = $1::uuid`,
-			jobID, string(metadata), topMsg); err != nil {
-			return fmt.Errorf("store partial-fail metadata: %w", err)
-		}
-		artifactPublished = true
-
-		// Return an error so runExportJob's error wrapper logs the failure
-		// (the metadata + status are already in place; the wrapper only
-		// re-sets status='failed' which is idempotent).
-		return fmt.Errorf("%s", topMsg)
+		keepArtifacts, err = h.publishExportArtifact(ctx, jobID, userID, metadata, topMsg)
+		return err
 	}
 
-	// 13b. Success path: store metadata, mark completed.
+	// 13b. Success path: atomically store metadata, mark completed, and notify.
 	metadata, err := buildSingleExportArtifactMetadata(ref, expiresAt, nil, nil)
 	if err != nil {
 		return fmt.Errorf("build metadata: %w", err)
 	}
-	if _, err := h.DB.Pool.Exec(ctx,
-		`UPDATE background_jobs SET
-			metadata = $2::jsonb,
-			updated_at = NOW()
-		 WHERE id = $1::uuid`,
-		jobID, string(metadata)); err != nil {
-		return fmt.Errorf("store metadata: %w", err)
-	}
-	artifactPublished = true
-
-	// Mark completed + create notification (single call, avoids double update).
-	if err := h.DB.CompleteBackgroundJob(ctx, jobID, false, ""); err != nil {
-		slog.Warn("gdpr export job: complete background job failed", "job_id", jobID, "error", err)
-	}
-
-	return nil
+	keepArtifacts, err = h.publishExportArtifact(ctx, jobID, userID, metadata, "")
+	return err
 }
 
-func (h *Handler) finalizeExportReservationAfterError(ctx context.Context, jobID, userID string) error {
+// publishExportArtifact returns whether the caller must preserve the prefix.
+// A partial export also publishes its archive, even though its status is failed.
+func (h *Handler) publishExportArtifact(ctx context.Context, jobID, userID string, metadata []byte, failure string) (keepArtifacts bool, err error) {
+	failed := failure != ""
+	err = h.DB.CompleteOwnedBackgroundJobWithMetadata(ctx, jobID, userID, "gdpr_export", failed, failure, metadata,
+		database.CompleteJobOptions{SuppressFailureNotification: true})
+	if err != nil {
+		// A serialization failure rolls back the update. Allow the normal retry.
+		if pgErr, ok := errors.AsType[*pgconn.PgError](err); ok && pgErr.Code == "40001" {
+			return false, fmt.Errorf("complete export job: %w", err)
+		}
+		keepArtifacts, err = h.resolveExportPublicationError(ctx, jobID, userID, metadata, failed, err)
+		if err != nil {
+			return keepArtifacts, fmt.Errorf("complete export job: %w", err)
+		}
+	}
+	if failed {
+		return true, &partialExportError{msg: failure}
+	}
+	return true, nil
+}
+
+// An UPDATE can commit before the connection loses the response. Check the
+// immutable artifact separately from download sessions added after publication.
+func (h *Handler) resolveExportPublicationError(ctx context.Context, jobID, userID string, metadata []byte, failed bool, publishErr error) (bool, error) {
+	checkCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	var status string
+	var hasArtifact, matches bool
+	checkErr := h.DB.Pool.QueryRow(checkCtx, `
+		SELECT status, COALESCE(metadata ? 'artifact', false),
+		       COALESCE((metadata->'artifact') = ($3::jsonb->'artifact'), false)
+		FROM background_jobs
+		WHERE id = $1::uuid AND user_id = $2 AND job_type = 'gdpr_export' AND task_key IS NULL
+		FOR UPDATE`, jobID, userID, string(metadata)).Scan(&status, &hasArtifact, &matches)
+	if checkErr == nil {
+		if matches && ((!failed && status == "completed") || (failed && status == "failed")) {
+			return true, nil
+		}
+		if !hasArtifact && (status == "cancelled" || status == "failed" || status == "completed") {
+			return false, publishErr
+		}
+		// A running job may still commit. A different artifact may share this
+		// prefix. Leave both storage and capacity for maintenance in either case.
+		checkErr = errors.New("export publication could not be confirmed")
+	}
+	slog.Warn("gdpr export: deferring artifact cleanup", "job_id", jobID, "error", checkErr)
+	return true, wrapUnpublishedExportCleanupError(publishErr, checkErr)
+}
+
+func (h *Handler) finalizeExportReservationAfterError(ctx context.Context, jobID, userID string, keepReservation bool) error {
+	if keepReservation {
+		return nil
+	}
 	var metadata []byte
 	if err := h.DB.Pool.QueryRow(ctx,
-		`SELECT COALESCE(metadata, '{}'::jsonb) FROM background_jobs WHERE id = $1 AND user_id = $2`,
+		`SELECT COALESCE(metadata, '{}'::jsonb) FROM background_jobs WHERE id = $1 AND user_id = $2 AND job_type = 'gdpr_export'`,
 		jobID, userID).Scan(&metadata); err != nil {
 		return err
+	}
+	if hasPendingArtifactCleanup(metadata) {
+		return nil
 	}
 	meta, err := gdprartifacts.DecodeJobMetadata(metadata)
 	if err != nil || meta.Artifact == nil {

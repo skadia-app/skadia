@@ -155,11 +155,15 @@ func (h *Handler) releaseGDPRArtifactCapacity(ctx context.Context, jobID, userID
 		committedBytes = 0
 	}
 	_, err := h.DB.Pool.Exec(ctx, `
-		UPDATE gdpr_artifact_reservations
+		UPDATE gdpr_artifact_reservations r
 		SET committed_bytes = $3,
-		    released_at = COALESCE(released_at, NOW()),
+		    released_at = COALESCE(r.released_at, NOW()),
 		    updated_at = NOW()
-		WHERE job_id = $1 AND user_id = $2`,
+		FROM background_jobs j
+		WHERE r.job_id = $1
+		  AND r.user_id = $2
+		  AND j.id = r.job_id
+		  AND NOT (COALESCE(j.metadata, '{}'::jsonb) ? 'pending_artifact_cleanup')`,
 		jobID, userID, committedBytes)
 	return err
 }

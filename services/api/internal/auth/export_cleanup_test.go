@@ -168,7 +168,9 @@ func TestUnpublishedExportCleanupKeepsReservationWhenPrefixDeleteFails(t *testin
 	}
 	h := &Handler{DB: &database.DB{Pool: pool}, ArtifactStore: deletePrefixFailStore{}}
 
-	h.cleanupUnpublishedExportArtifacts(ctx, userID, jobID)
+	if err := h.cleanupUnpublishedExportArtifacts(ctx, userID, jobID); err == nil {
+		t.Fatal("expected prefix deletion to fail")
+	}
 
 	var released bool
 	if err := pool.QueryRow(ctx, `SELECT released_at IS NOT NULL FROM gdpr_artifact_reservations WHERE job_id=$1`, jobID).Scan(&released); err != nil {

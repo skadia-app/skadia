@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"log/slog"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -43,7 +42,7 @@ func (h *Handler) executeMultipartExportJobOnce(
 	specs []gdprExportTableSpec,
 	healthTables []string,
 	introspectErrs []exportTableError,
-) error {
+) (retErr error) {
 	if h.ArtifactStore == nil {
 		return fmt.Errorf("artifact_store_unconfigured")
 	}
@@ -53,10 +52,13 @@ func (h *Handler) executeMultipartExportJobOnce(
 	}
 
 	expiresAt := time.Now().UTC().Add(dataExportDownloadTTL)
-	artifactPublished := false
+	keepArtifacts := false
+	storageWritten := false
 	defer func() {
-		if !artifactPublished && h.ArtifactStore != nil {
-			h.cleanupUnpublishedExportArtifacts(context.Background(), userID, jobID)
+		if !keepArtifacts && storageWritten && h.ArtifactStore != nil {
+			if cleanupErr := h.cleanupUnpublishedExportArtifacts(context.Background(), userID, jobID); cleanupErr != nil {
+				retErr = wrapUnpublishedExportCleanupError(retErr, cleanupErr)
+			}
 		}
 	}()
 	metadataWriter, err := h.ArtifactStore.CreateWriter(ctx, gdprartifacts.ObjectSpec{
@@ -74,7 +76,9 @@ func (h *Handler) executeMultipartExportJobOnce(
 	metadataCommitted := false
 	defer func() {
 		if !metadataCommitted {
-			_ = metadataWriter.Abort(ctx)
+			if abortErr := metadataWriter.Abort(ctx); abortErr != nil {
+				storageWritten = true
+			}
 		}
 	}()
 
@@ -87,6 +91,7 @@ func (h *Handler) executeMultipartExportJobOnce(
 	if err := zw.Close(); err != nil {
 		return fmt.Errorf("close metadata zip: %w", err)
 	}
+	storageWritten = true
 	metadataRef, err := metadataWriter.Commit(ctx)
 	if err != nil {
 		return fmt.Errorf("commit metadata artifact: %w", err)
@@ -157,34 +162,28 @@ func (h *Handler) executeMultipartExportJobOnce(
 	if err := h.commitGDPRArtifactCapacity(ctx, jobID, userID, totalObjectRefBytes(objects)); err != nil {
 		return fmt.Errorf("commit multipart artifact reservation: %w", err)
 	}
-	metadata, err := buildMultipartExportArtifactMetadata(artifact, manifestRef)
+	var errPayload, incompletePayload json.RawMessage
+	var topMsg string
+	failed := len(allErrs) > 0
+	if failed {
+		if b, mErr := json.Marshal(allErrs); mErr == nil {
+			errPayload = b
+		} else {
+			errPayload = []byte("[]")
+		}
+		if b, mErr := json.Marshal(incompleteTablesFromExportErrors(allErrs)); mErr == nil {
+			incompletePayload = b
+		} else {
+			incompletePayload = []byte("[]")
+		}
+		topMsg = fmt.Sprintf("export incomplete: %d table(s) errored, first failure on %q", len(allErrs), allErrs[0].Table)
+	}
+	metadata, err := buildMultipartExportArtifactMetadata(artifact, manifestRef, errPayload, incompletePayload)
 	if err != nil {
 		return fmt.Errorf("build multipart metadata: %w", err)
 	}
-	status := "completed"
-	var topMsg string
-	if len(allErrs) > 0 {
-		status = "failed"
-		topMsg = fmt.Sprintf("export incomplete: %d table(s) errored, first failure on %q", len(allErrs), allErrs[0].Table)
-	}
-	if _, err := h.DB.Pool.Exec(ctx,
-		`UPDATE background_jobs SET
-			status = $2,
-			error = NULLIF($3, ''),
-			metadata = $4::jsonb,
-			updated_at = NOW()
-		 WHERE id = $1::uuid`,
-		jobID, status, topMsg, string(metadata)); err != nil {
-		return fmt.Errorf("store multipart metadata: %w", err)
-	}
-	artifactPublished = true
-	if status == "failed" {
-		return fmt.Errorf("%s", topMsg)
-	}
-	if err := h.DB.CompleteBackgroundJob(ctx, jobID, false, ""); err != nil {
-		slog.Warn("gdpr export job: complete background job failed", "job_id", jobID, "error", err)
-	}
-	return nil
+	keepArtifacts, err = h.publishExportArtifact(ctx, jobID, userID, metadata, topMsg)
+	return err
 }
 
 func (h *Handler) multipartPartTargetBytes() int64 {
@@ -239,7 +238,7 @@ func (h *Handler) writeManifestArtifact(ctx context.Context, userID, jobID strin
 	return ref, nil
 }
 
-func buildMultipartExportArtifactMetadata(artifact gdprartifacts.Artifact, primary gdprartifacts.ObjectRef) ([]byte, error) {
+func buildMultipartExportArtifactMetadata(artifact gdprartifacts.Artifact, primary gdprartifacts.ObjectRef, exportErrors, incompleteTables json.RawMessage) ([]byte, error) {
 	raw, err := gdprartifacts.MergeArtifactJSON([]byte(`{}`), artifact)
 	if err != nil {
 		return nil, err
@@ -252,6 +251,12 @@ func buildMultipartExportArtifactMetadata(artifact gdprartifacts.Artifact, prima
 	size, _ := json.Marshal(primary.SizeBytes)
 	obj["sha256"] = sha
 	obj["size_bytes"] = size
+	if len(exportErrors) > 0 {
+		obj["export_errors"] = exportErrors
+	}
+	if len(incompleteTables) > 0 {
+		obj["incomplete_tables"] = incompleteTables
+	}
 	return json.Marshal(obj)
 }
 
