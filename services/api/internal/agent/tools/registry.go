@@ -15,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/santhosh-tekuri/jsonschema/v6"
+	"github.com/skadia-app/skadia/services/api/internal/activitysync"
 	"github.com/skadia-app/skadia/services/api/internal/agent"
 	"github.com/skadia-app/skadia/services/api/internal/agent/llmwire"
 	"github.com/skadia-app/skadia/services/api/internal/capabilities"
@@ -176,6 +177,7 @@ type PreviewExecutionDeps struct {
 type Deps struct {
 	DB                 *database.DB
 	Readonly           *pgxpool.Pool
+	ActivitySync       *activitysync.Reconciler
 	MLBaseURL          string
 	BRouterURL         string
 	BRouterSegmentsDir string

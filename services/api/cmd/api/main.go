@@ -187,6 +187,7 @@ func runServer() {
 		StartupMaintenanceReady: courseEligibilityProjectionReady,
 		Config:                  handlerCfg,
 	}
+	h.ActivitySync = h.NewActivityReconciler()
 	wireImporter(h, cfg, settingsStore)
 	wireAgent(h, cfg)
 

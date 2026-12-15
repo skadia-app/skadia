@@ -900,11 +900,15 @@ func (db *DB) LinkActivityOriginalFile(ctx context.Context, id, fileID, format, 
 }
 
 func (db *DB) GetActivity(ctx context.Context, id string) (*model.Activity, error) {
+	return getActivity(ctx, db.Pool, id)
+}
+
+func getActivity(ctx context.Context, q rowQuerier, id string) (*model.Activity, error) {
 	var a model.Activity
 	var sportConflictMeta []byte
 
 	activityTitleSQL := ActivityDisplayTitleSQL("a")
-	err := db.Pool.QueryRow(ctx, `
+	err := q.QueryRow(ctx, `
 		SELECT
 			a.id, a.user_id, a.file_hash, a.import_pending_hash, a.file_id, a.title, NULLIF(`+activityTitleSQL+`, ''), a.title_auto, a.description,
 			a.sport_type, a.sub_type, a.fit_sport_id, a.fit_sub_sport_id, a.is_electric,
@@ -1626,6 +1630,41 @@ func (db *DB) ListActivities(ctx context.Context, userID string, cursor string, 
 }
 
 func (db *DB) UpdateActivity(ctx context.Context, id, userID string, update *model.ActivityUpdate) (*model.Activity, error) {
+	_, after, err := db.UpdateActivityWithSnapshot(ctx, id, userID, update)
+	return after, err
+}
+
+// UpdateActivityWithSnapshot takes the before image under the same row lock
+// as the edit. A competing edit may have committed between request admission
+// and this write, even if the request restores the original values.
+func (db *DB) UpdateActivityWithSnapshot(ctx context.Context, id, userID string, update *model.ActivityUpdate) (*model.Activity, *model.Activity, error) {
+	tx, err := db.Pool.Begin(ctx)
+	if err != nil {
+		return nil, nil, fmt.Errorf("update activity: begin tx: %w", err)
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck
+	var parsedSportType, parsedSubType *string
+	err = tx.QueryRow(ctx, `SELECT parsed_sport_type, parsed_sub_type FROM activities
+		WHERE id = $1 AND user_id = $2 FOR NO KEY UPDATE`, id, userID).Scan(&parsedSportType, &parsedSubType)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, nil, fmt.Errorf("update activity: lock activity: %w", err)
+	}
+	before, err := getActivity(ctx, tx, id)
+	if err != nil {
+		return nil, nil, err
+	}
+	if before == nil {
+		return nil, nil, ErrNotFound
+	}
+	after, err := db.updateLockedActivity(ctx, tx, before, update, parsedSportType, parsedSubType)
+	return before, after, err
+}
+
+func (db *DB) updateLockedActivity(ctx context.Context, tx pgx.Tx, before *model.Activity, update *model.ActivityUpdate, parsedSportType, parsedSubType *string) (*model.Activity, error) {
+	id, userID := before.ID, before.UserID
 	b := newSetBuilder(3)
 	clearSportConflict := update.SportType != nil || update.SubType != nil ||
 		update.IsIndoor != nil || update.IsElectric != nil || update.IsVirtual != nil
@@ -1643,20 +1682,11 @@ func (db *DB) UpdateActivity(ctx context.Context, id, userID string, update *mod
 		b.Set("description", *update.Description)
 	}
 	if update.SportType != nil || update.SubType != nil {
-		// Load parsed values to compare — sport_type_is_manual should only be
-		// true when the manual value differs from the parser-detected value.
-		var currentSportType string
-		var currentSubType, parsedSportType, parsedSubType *string
-		_ = db.Pool.QueryRow(ctx,
-			`SELECT sport_type, sub_type, parsed_sport_type, parsed_sub_type FROM activities WHERE id = $1 AND user_id = $2`,
-			id, userID,
-		).Scan(&currentSportType, &currentSubType, &parsedSportType, &parsedSubType)
-
-		rawSportType := currentSportType
+		rawSportType := before.SportType
 		if update.SportType != nil {
 			rawSportType = *update.SportType
 		}
-		rawSubType := derefOr(currentSubType, "")
+		rawSubType := derefOr(before.SubType, "")
 		if update.SubType != nil {
 			rawSubType = *update.SubType
 		}
@@ -1760,11 +1790,9 @@ func (db *DB) UpdateActivity(ctx context.Context, id, userID string, update *mod
 			skipExplicitHeatmap = true
 		}
 		if !skipExplicitHeatmap && !*update.ExcludeFromHeatmap {
-			effectiveVirtual := false
+			effectiveVirtual := before.IsVirtual
 			if update.IsVirtual != nil {
 				effectiveVirtual = *update.IsVirtual
-			} else {
-				_ = db.Pool.QueryRow(ctx, "SELECT is_virtual FROM activities WHERE id = $1 AND user_id = $2", id, userID).Scan(&effectiveVirtual)
 			}
 			if effectiveVirtual {
 				return nil, ErrVirtualHeatmapRequired
@@ -1781,14 +1809,21 @@ func (db *DB) UpdateActivity(ctx context.Context, id, userID string, update *mod
 		b.Set("sport_conflict_pending", false)
 	}
 
+	var recheckUsers []string
 	if b.HasSets() {
-		if err := db.updateActivityColumns(ctx, id, userID, b); err != nil {
+		var err error
+		recheckUsers, err = updateActivityColumnsTx(ctx, tx, id, userID, b)
+		if err != nil {
 			return nil, err
 		}
-		if clearSportConflict {
-			if err := db.ResolveImportQueueByActivity(ctx, userID, id); err != nil {
-				slog.Warn("update activity: failed to resolve sport conflict queue", "activity_id", id, "user_id", userID, "error", err)
-			}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, fmt.Errorf("update activity: commit: %w", err)
+	}
+	db.StartQueuedRecompute(ctx, recheckUsers...)
+	if clearSportConflict {
+		if err := db.ResolveImportQueueByActivity(ctx, userID, id); err != nil {
+			slog.Warn("update activity: failed to resolve sport conflict queue", "activity_id", id, "user_id", userID, "error", err)
 		}
 	}
 
@@ -1838,25 +1873,6 @@ func (db *DB) UpdateActivity(ctx context.Context, id, userID string, update *mod
 	}
 
 	return db.GetActivity(ctx, id)
-}
-
-// updateActivityColumns writes the columns of b to the user's activity
-// (updateActivityColumnsTx) in its own transaction.
-func (db *DB) updateActivityColumns(ctx context.Context, id, userID string, b *setBuilder) error {
-	tx, err := db.Pool.Begin(ctx)
-	if err != nil {
-		return fmt.Errorf("update activity: begin tx: %w", err)
-	}
-	defer tx.Rollback(ctx) //nolint:errcheck
-	recheckUsers, err := updateActivityColumnsTx(ctx, tx, id, userID, b)
-	if err != nil {
-		return err
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return fmt.Errorf("update activity: commit: %w", err)
-	}
-	db.StartQueuedRecompute(ctx, recheckUsers...)
-	return nil
 }
 
 // updateActivityColumnsTx writes the columns of b to the user's activity in
@@ -2296,7 +2312,9 @@ func initialRuleSources(pending string) []string {
 	return ImportRuleSources()
 }
 
-// UpdateRunningForm persists computed running form metrics for an activity.
+// UpdateRunningForm publishes a computation only while the activity is still
+// running. A nil tier denotes cleanup after leaving running. Check both cases
+// in the UPDATE so an older worker cannot undo a newer sport change.
 func (db *DB) UpdateRunningForm(ctx context.Context, activityID string, dutyFactor, verticalRatio, gctAsymmetry, fatigueDuty, fatigueVR *float64, tier *int) error {
 	_, err := db.Pool.Exec(ctx, `
 		UPDATE activities SET
@@ -2306,8 +2324,8 @@ func (db *DB) UpdateRunningForm(ctx context.Context, activityID string, dutyFact
 			running_form_fatigue_duty = $5,
 			running_form_fatigue_vr = $6,
 			running_form_tier = $7
-		WHERE id = $1`,
-		activityID, dutyFactor, verticalRatio, gctAsymmetry, fatigueDuty, fatigueVR, tier)
+		WHERE id = $1 AND (sport_type = 'running') = $8`,
+		activityID, dutyFactor, verticalRatio, gctAsymmetry, fatigueDuty, fatigueVR, tier, tier != nil)
 	return err
 }
 

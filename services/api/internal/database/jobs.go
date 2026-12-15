@@ -152,7 +152,7 @@ func (db *DB) UpdateBackgroundJobPhase(ctx context.Context, jobID, phase string)
 
 // UpdateBackgroundJobProgress updates the progress counter for a job.
 func (db *DB) UpdateBackgroundJobProgress(ctx context.Context, jobID string, current int64) error {
-	_, err := db.Pool.Exec(ctx,
+	_, err := db.bestEffortExecutor(ctx).Exec(ctx,
 		`UPDATE background_jobs SET progress_current = $1 WHERE id = $2`,
 		current, jobID,
 	)
@@ -161,7 +161,7 @@ func (db *DB) UpdateBackgroundJobProgress(ctx context.Context, jobID string, cur
 
 // UpdateBackgroundJobTotal updates the progress_total for a running job.
 func (db *DB) UpdateBackgroundJobTotal(ctx context.Context, jobID string, total int64) error {
-	_, err := db.Pool.Exec(ctx,
+	_, err := db.bestEffortExecutor(ctx).Exec(ctx,
 		`UPDATE background_jobs SET progress_total = $1 WHERE id = $2`,
 		total, jobID,
 	)
@@ -169,7 +169,7 @@ func (db *DB) UpdateBackgroundJobTotal(ctx context.Context, jobID string, total 
 }
 
 func (db *DB) UpdateBackgroundJobMetadata(ctx context.Context, jobID string, metadata []byte) error {
-	_, err := db.Pool.Exec(ctx,
+	_, err := db.bestEffortExecutor(ctx).Exec(ctx,
 		`UPDATE background_jobs SET metadata = $1, updated_at = NOW() WHERE id = $2`,
 		metadata, jobID,
 	)

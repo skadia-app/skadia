@@ -16,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"golang.org/x/sync/errgroup"
 
+	"github.com/skadia-app/skadia/services/api/internal/activitysync"
 	"github.com/skadia-app/skadia/services/api/internal/automation"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/enrichment"
@@ -608,6 +609,18 @@ func (h *Handler) AssignActivitiesToTag(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
+	isModifier := !tagOwnsHandlerRemovalReconcile(tag)
+	var beforeByID map[string]*model.Activity
+	if isModifier {
+		var snapErr error
+		beforeByID, snapErr = h.snapshotActivities(r.Context(), userID, req.ActivityIDs)
+		if snapErr != nil {
+			slog.Error("assign activities: snapshot activities failed", "tag_id", tagID, "error", snapErr)
+			httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to load activities", r.URL.Path)
+			return
+		}
+	}
+
 	accepted, err := h.DB.AssignActivitiesToTag(r.Context(), tagID, userID, req.ActivityIDs)
 	if err != nil {
 		slog.Error("assign activities to tag failed", "tag_id", tagID, "error", err)
@@ -622,17 +635,25 @@ func (h *Handler) AssignActivitiesToTag(w http.ResponseWriter, r *http.Request) 
 	// For system modifier tags, activity_tag_removals reconcile is handled by
 	// skadia_resync_system_modifier_tags inside the helper tx; a second
 	// ClearTagRemoval call from the handler would be a redundant double-write.
-	if tagOwnsHandlerRemovalReconcile(tag) {
+	var postCommitErr error
+	if !isModifier {
 		for _, actID := range accepted {
 			if err := h.DB.ClearTagRemoval(r.Context(), actID, tagID); err != nil {
 				slog.Warn("clear tag removal", "err", err, "activity", actID, "tag", tagID)
 			}
 		}
-	}
-	if !deferActivityFileRefresh(r) {
-		for _, actID := range accepted {
-			h.refreshActivityFilePathBestEffort(r.Context(), userID, actID, "")
+		if !deferActivityFileRefresh(r) {
+			var refreshErrs []error
+			for _, actID := range accepted {
+				if err := h.refreshActivityFilePath(r.Context(), userID, actID, ""); err != nil {
+					slog.Warn("assign activities: refresh activity file path failed", "activity_id", actID, "error", err)
+					refreshErrs = append(refreshErrs, fmt.Errorf("refresh file path for activity %s: %w", actID, err))
+				}
+			}
+			postCommitErr = errors.Join(refreshErrs...)
 		}
+	} else {
+		postCommitErr = h.reconcileActivitySnapshots(r.Context(), userID, accepted, beforeByID, deferActivityFileRefresh(r))
 	}
 
 	// Location-Pin-Trigger: fetch weather/sun-times for indoor activities that
@@ -651,6 +672,12 @@ func (h *Handler) AssignActivitiesToTag(w http.ResponseWriter, r *http.Request) 
 				slog.Warn("location tag sun times backfill failed", "tag_id", tagID, "error", err)
 			}
 		}()
+	}
+
+	if postCommitErr != nil {
+		slog.Error("assign activities: reconcile side effects failed", "tag_id", tagID, "error", postCommitErr)
+		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "activities assigned, but side-effect reconciliation failed", r.URL.Path)
+		return
 	}
 
 	w.WriteHeader(http.StatusNoContent)
@@ -863,6 +890,18 @@ func (h *Handler) UnassignActivitiesFromTag(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
+	isModifier := !tagOwnsHandlerRemovalReconcile(tag)
+	var beforeByID map[string]*model.Activity
+	if isModifier {
+		var snapErr error
+		beforeByID, snapErr = h.snapshotActivities(r.Context(), userID, req.ActivityIDs)
+		if snapErr != nil {
+			slog.Error("unassign activities: snapshot activities failed", "tag_id", tagID, "error", snapErr)
+			httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to load activities", r.URL.Path)
+			return
+		}
+	}
+
 	accepted, err := h.DB.UnassignActivitiesFromTag(r.Context(), tagID, userID, req.ActivityIDs)
 	if err != nil {
 		slog.Error("unassign activities from tag failed", "tag_id", tagID, "error", err)
@@ -882,10 +921,23 @@ func (h *Handler) UnassignActivitiesFromTag(w http.ResponseWriter, r *http.Reque
 			}
 		}
 	}
-	if !deferActivityFileRefresh(r) {
+	var postCommitErr error
+	if isModifier {
+		postCommitErr = h.reconcileActivitySnapshots(r.Context(), userID, accepted, beforeByID, deferActivityFileRefresh(r))
+	} else if !deferActivityFileRefresh(r) {
+		var refreshErrs []error
 		for _, actID := range accepted {
-			h.refreshActivityFilePathBestEffort(r.Context(), userID, actID, "")
+			if err := h.refreshActivityFilePath(r.Context(), userID, actID, ""); err != nil {
+				slog.Warn("unassign activities: refresh activity file path failed", "activity_id", actID, "error", err)
+				refreshErrs = append(refreshErrs, fmt.Errorf("refresh file path for activity %s: %w", actID, err))
+			}
 		}
+		postCommitErr = errors.Join(refreshErrs...)
+	}
+	if postCommitErr != nil {
+		slog.Error("unassign activities: reconcile side effects failed", "tag_id", tagID, "error", postCommitErr)
+		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "activities unassigned, but side-effect reconciliation failed", r.URL.Path)
+		return
 	}
 
 	w.WriteHeader(http.StatusNoContent)
@@ -939,6 +991,39 @@ func (h *Handler) MergeTag(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	var (
+		beforeByID  map[string]*model.Activity
+		affectedIDs []string
+	)
+	targetTag, targetErr := h.DB.GetTagByID(r.Context(), targetTagID, userID)
+	if targetErr != nil {
+		slog.Error("merge tag: get target tag failed", "tag_id", targetTagID, "error", targetErr)
+		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to load target tag", r.URL.Path)
+		return
+	}
+	if targetTag != nil && !tagOwnsHandlerRemovalReconcile(targetTag) {
+		ids, listErr := h.DB.ListTagAffectedActivityIDs(r.Context(), userID, req.SourceTagID)
+		if listErr != nil {
+			slog.Error("merge tag: list affected activities failed", "source_tag_id", req.SourceTagID, "error", listErr)
+			httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to load affected activities", r.URL.Path)
+			return
+		}
+		if len(ids) > 0 {
+			var snapErr error
+			beforeByID, snapErr = h.snapshotActivities(r.Context(), userID, ids)
+			if snapErr != nil {
+				slog.Error("merge tag: snapshot affected activities failed", "source_tag_id", req.SourceTagID, "error", snapErr)
+				httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to load affected activities", r.URL.Path)
+				return
+			}
+			for _, id := range ids {
+				if beforeByID[id] != nil {
+					affectedIDs = append(affectedIDs, id)
+				}
+			}
+		}
+	}
+
 	tag, err := h.DB.MergeTag(r.Context(), targetTagID, req.SourceTagID, userID)
 	if err != nil {
 		errMsg := err.Error()
@@ -957,8 +1042,74 @@ func (h *Handler) MergeTag(w http.ResponseWriter, r *http.Request) {
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to merge tags", r.URL.Path)
 		return
 	}
+	if len(affectedIDs) > 0 {
+		if recErr := h.reconcileActivitySnapshots(r.Context(), userID, affectedIDs, beforeByID, deferActivityFileRefresh(r)); recErr != nil {
+			slog.Error("merge tag: reconcile affected activities failed", "tag_id", targetTagID, "error", recErr)
+			httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "tags merged, but side-effect reconciliation failed", r.URL.Path)
+			return
+		}
+	}
 
 	httputil.WriteJSON(w, http.StatusOK, tagResponseFromModel(*tag))
+}
+
+func (h *Handler) snapshotActivities(ctx context.Context, userID string, ids []string) (map[string]*model.Activity, error) {
+	snaps := make(map[string]*model.Activity, len(ids))
+	for _, id := range ids {
+		if _, seen := snaps[id]; seen {
+			continue
+		}
+		a, err := h.DB.GetActivity(ctx, id)
+		if err != nil {
+			return nil, fmt.Errorf("load activity %s before tag mutation: %w", id, err)
+		}
+		if a != nil && a.UserID == userID {
+			snaps[id] = a
+		}
+	}
+	return snaps, nil
+}
+
+func (h *Handler) reconcileActivitySnapshots(ctx context.Context, userID string, ids []string, beforeByID map[string]*model.Activity, skipFilePath bool) error {
+	if len(ids) == 0 {
+		return nil
+	}
+	syncBestEfforts := len(ids) > 1
+	reconciler := h.activitySync()
+	var errs []error
+	for _, id := range ids {
+		before := beforeByID[id]
+		if before == nil {
+			err := fmt.Errorf("missing before-snapshot for activity %s", id)
+			slog.Warn("tag mutation: missing before-snapshot for accepted activity", "activity_id", id)
+			errs = append(errs, err)
+			continue
+		}
+		after, err := h.DB.GetActivity(ctx, id)
+		if err != nil {
+			slog.Warn("tag mutation: reload activity after tag change failed", "activity_id", id, "error", err)
+			errs = append(errs, fmt.Errorf("reload activity %s after tag change: %w", id, err))
+			continue
+		}
+		if after == nil || after.UserID != userID {
+			slog.Warn("tag mutation: activity missing after tag change", "activity_id", id)
+			errs = append(errs, fmt.Errorf("reload activity %s after tag change: %w", id, database.ErrNotFound))
+			continue
+		}
+		if _, recErr := reconciler.ReconcileAfterChange(ctx, before, after, activitysync.ReconcileOptions{
+			// Until modifier writes return locked snapshots, the same state on
+			// both sides may conceal an intervening update by another writer.
+			ForceGroupingRefresh: true,
+			ForceSidecarRefresh:  true,
+			ForceFilePathRefresh: true,
+			SyncBestEfforts:      syncBestEfforts,
+			SkipFilePath:         skipFilePath,
+		}); recErr != nil {
+			slog.Warn("tag mutation: reconcile activity side effects failed", "activity_id", id, "error", recErr)
+			errs = append(errs, fmt.Errorf("reconcile activity %s: %w", id, recErr))
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // SyncTagLocation sets location_lat/location_lng on all activities linked to this tag,

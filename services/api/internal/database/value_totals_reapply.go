@@ -95,7 +95,7 @@ func enqueueValueRecheckTx(ctx context.Context, tx pgx.Tx, bulk bool, sel string
 // see ValueCheckKeyTx). Every write path that can change them (a manual
 // activity update, a rule action, a system modifier tag, a sport conflict
 // resolution) detects the change through watchValueCheckInputsTx or
-// watchValueCheckInputsOfTx, which read exactly these columns, so the paths
+// watchValueCheckInputsOfTx, which compare this projection, so the paths
 // cannot drift apart.
 var valueCheckInputColumns = []string{"sport_type", "sub_type", "is_indoor", "is_virtual"}
 
@@ -105,10 +105,18 @@ func ValueCheckInputColumns() []string {
 	return append([]string(nil), valueCheckInputColumns...)
 }
 
-// valueCheckInputsSQL reads the check inputs of the user's activities as
-// one row value each and locks the rows, in id order, for the write that
-// follows.
-var valueCheckInputsSQL = `SELECT id::text, ROW(` + strings.Join(valueCheckInputColumns, ", ") + `)::text
+// The same locked reads also reveal changes made by modifier triggers.
+// Only the totals projection determines whether to enqueue a value check.
+type activityWriteInputs struct {
+	totals, heatmap             string
+	electric, excluded, running bool
+}
+
+type activityWriteObserver func(before, after activityWriteInputs)
+
+var valueCheckInputsSQL = `SELECT id::text, ROW(` + strings.Join(valueCheckInputColumns, ", ") + `)::text,
+    ROW(sport_type, sub_type, is_virtual, exclude_from_heatmap)::text,
+    COALESCE(is_electric, false), COALESCE(exclude_from_stats, false), COALESCE(sport_type = 'running', false)
 	FROM activities WHERE id = ANY($1::uuid[]) AND user_id = $2
 	ORDER BY id FOR NO KEY UPDATE`
 
@@ -119,15 +127,15 @@ var valueCheckInputsSQL = `SELECT id::text, ROW(` + strings.Join(valueCheckInput
 // StartQueuedRecompute after the commit. When the user has no such
 // activity, write still runs (its own user scope makes it a no-op or an
 // error) and nothing is queued.
-func watchValueCheckInputsTx(ctx context.Context, tx pgx.Tx, id, userID string, write func() error) ([]string, error) {
-	return watchValueCheckInputsOfTx(ctx, tx, userID, []string{id}, false, write)
+func watchValueCheckInputsTx(ctx context.Context, tx pgx.Tx, id, userID string, write func() error, observers ...activityWriteObserver) ([]string, error) {
+	return watchValueCheckInputsOfTx(ctx, tx, userID, []string{id}, false, write, observers...)
 }
 
 // watchValueCheckInputsOfTx is watchValueCheckInputsTx for a set of the
 // user's activities: ids must hold every activity write can change (ids of
 // other users are ignored). The activities whose check inputs changed are
 // queued with bulk (true for a batch change).
-func watchValueCheckInputsOfTx(ctx context.Context, tx pgx.Tx, userID string, ids []string, bulk bool, write func() error) ([]string, error) {
+func watchValueCheckInputsOfTx(ctx context.Context, tx pgx.Tx, userID string, ids []string, bulk bool, write func() error, observers ...activityWriteObserver) ([]string, error) {
 	before, err := valueCheckInputsTx(ctx, tx, userID, ids)
 	if err != nil {
 		return nil, err
@@ -144,7 +152,14 @@ func watchValueCheckInputsOfTx(ctx context.Context, tx pgx.Tx, userID string, id
 	}
 	var changed []string
 	for id, b := range before {
-		if a, ok := after[id]; ok && a != b {
+		a, ok := after[id]
+		if !ok {
+			continue
+		}
+		for _, observe := range observers {
+			observe(b, a)
+		}
+		if a.totals != b.totals {
 			changed = append(changed, id)
 		}
 	}
@@ -154,7 +169,7 @@ func watchValueCheckInputsOfTx(ctx context.Context, tx pgx.Tx, userID string, id
 
 // valueCheckInputsTx reads valueCheckInputsSQL for the user's activities
 // among ids, keyed by id.
-func valueCheckInputsTx(ctx context.Context, tx pgx.Tx, userID string, ids []string) (map[string]string, error) {
+func valueCheckInputsTx(ctx context.Context, tx pgx.Tx, userID string, ids []string) (map[string]activityWriteInputs, error) {
 	if len(ids) == 0 {
 		return nil, nil
 	}
@@ -163,10 +178,11 @@ func valueCheckInputsTx(ctx context.Context, tx pgx.Tx, userID string, ids []str
 		return nil, fmt.Errorf("read value check inputs: %w", err)
 	}
 	defer rows.Close()
-	inputs := make(map[string]string, len(ids))
+	inputs := make(map[string]activityWriteInputs, len(ids))
 	for rows.Next() {
-		var id, v string
-		if err := rows.Scan(&id, &v); err != nil {
+		var id string
+		var v activityWriteInputs
+		if err := rows.Scan(&id, &v.totals, &v.heatmap, &v.electric, &v.excluded, &v.running); err != nil {
 			return nil, fmt.Errorf("read value check inputs: %w", err)
 		}
 		inputs[id] = v

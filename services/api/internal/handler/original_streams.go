@@ -6,7 +6,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log/slog"
 	"slices"
 	"time"
 
@@ -46,29 +45,6 @@ func (h *Handler) replaceStreamsAndTrackTx(ctx context.Context, tx pgx.Tx, activ
 		return fmt.Errorf("replace streams: %w", err)
 	}
 	return h.DB.ReplaceTrackTx(ctx, tx, activityID, userID, data)
-}
-
-// rebuildActivityHeatmap replaces the heatmap rows of an activity from its
-// parsed track, best effort: heatmap rows are derived data, failures are
-// logged and change nothing else.
-func (h *Handler) rebuildActivityHeatmap(ctx context.Context, userID, activityID, sport, subType string, data *model.ActivityData) {
-	if err := h.DB.DeleteHeatmapData(ctx, activityID); err != nil {
-		slog.Error("heatmap rebuild: delete heatmap data failed", "id", activityID, "error", err)
-	}
-	var excludeHeatmap bool
-	_ = h.DB.Pool.QueryRow(ctx, "SELECT exclude_from_heatmap FROM activities WHERE id = $1", activityID).Scan(&excludeHeatmap)
-	if excludeHeatmap || len(data.TrackPoints) < 2 {
-		return
-	}
-	var subTypePtr *string
-	if subType != "" {
-		subTypePtr = &subType
-	}
-	interval, _ := h.DB.GetUserHeatmapInterval(ctx, userID)
-	if err := h.DB.InsertHeatmapData(ctx, userID, activityID, sport, subTypePtr, data.StartedAt, interval); err != nil {
-		slog.Error("heatmap rebuild: insert heatmap data failed", "id", activityID, "error", err)
-	}
-	h.DB.InvalidateTerraIncognitaCache(ctx, userID)
 }
 
 // altitudeRestoreMaxUnmatchedPct is the share of the stored rows that carry

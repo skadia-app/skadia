@@ -62,11 +62,11 @@ func (svc *fakeAdminBestEffortsService) RecalcAll(_ context.Context, userID stri
 	return svc.RecalcAllFromCheckpoint(context.Background(), userID, "", progressFn)
 }
 
-func (svc *fakeAdminBestEffortsService) RecalcAllFromCheckpoint(_ context.Context, userID, afterActivityID string, progressFn bestefforts.RecalcProgressFunc) error {
+func (svc *fakeAdminBestEffortsService) RecalcAllFromCheckpoint(ctx context.Context, userID, afterActivityID string, progressFn bestefforts.RecalcProgressFunc) error {
 	svc.calls = append(svc.calls, userID)
 	svc.checkpointActivity = append(svc.checkpointActivity, afterActivityID)
 	if progressFn != nil {
-		progressFn(bestefforts.RecalcProgress{
+		progressFn(ctx, bestefforts.RecalcProgress{
 			Done:                    1,
 			Total:                   2,
 			LastProcessedActivityID: userID + "-activity",

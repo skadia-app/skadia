@@ -2,9 +2,11 @@ package sidecar
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/shadowfs"
@@ -38,11 +40,28 @@ func WriteMetaCompanion(
 	data *model.ActivityData,
 	activity *model.Activity,
 ) {
+	if err := WriteMetaCompanionErr(ctx, fs, db, userID, activityID, fileID, data, activity); err != nil {
+		slog.Warn("sidecar: write .meta companion failed",
+			"activity_id", activityID, "file_id", fileID, "error", err)
+	}
+}
+
+// WriteMetaCompanionErr generates a v3 MetaFile and writes it as a .meta
+// companion alongside the activity file in ShadowFS, returning any lookup,
+// marshaling, or storage error to the caller.
+func WriteMetaCompanionErr(
+	ctx context.Context,
+	fs shadowfs.ShadowFS,
+	db *database.DB,
+	userID, activityID, fileID string,
+	data *model.ActivityData,
+	activity *model.Activity,
+) error {
 	if fs == nil || fileID == "" {
-		return
+		return nil
 	}
 	meta := GenerateMetaFull(activityID, data, activity)
-	writeMetaToCompanion(ctx, fs, db, userID, activityID, fileID, meta)
+	return writeMetaToCompanionErr(ctx, fs, db, userID, activityID, fileID, meta)
 }
 
 // WriteMetaCompanionFor is the preferred entry point when the caller already
@@ -108,15 +127,21 @@ func WriteMetaCompanionFor(
 // decisions. The database read happens here, not in GenerateMetaFull, so the
 // generator stays free of queries. A failed read leaves the field as it is.
 func attachValueDecisions(ctx context.Context, db *database.DB, activityID string, meta *MetaFile) {
+	if err := attachValueDecisionsErr(ctx, db, activityID, meta); err != nil {
+		slog.Warn("sidecar: read value decisions failed", "activity_id", activityID, "error", err)
+	}
+}
+
+func attachValueDecisionsErr(ctx context.Context, db *database.DB, activityID string, meta *MetaFile) error {
 	if db == nil || db.Pool == nil || meta.ValueDecisions != nil {
-		return
+		return nil
 	}
 	rows, err := db.ListUserValueDecisions(ctx, activityID)
 	if err != nil {
-		slog.Warn("sidecar: read value decisions failed", "activity_id", activityID, "error", err)
-		return
+		return fmt.Errorf("read value decisions: %w", err)
 	}
 	meta.ValueDecisions = MetaValueDecisionsFrom(rows)
+	return nil
 }
 
 // MetaValueDecisionsFrom converts decision rows to their meta form; nil for
@@ -132,8 +157,8 @@ func MetaValueDecisionsFrom(rows []database.UserValueDecision) []MetaValueDecisi
 	return out
 }
 
-// writeMetaToCompanion is the shared write path for both WriteMetaCompanion and
-// WriteMetaCompanionFor. It enriches the GearName snapshot and calls PutCompanion.
+// writeMetaToCompanion is the shared best-effort write path for
+// WriteMetaCompanionFor.
 func writeMetaToCompanion(
 	ctx context.Context,
 	fs shadowfs.ShadowFS,
@@ -141,28 +166,48 @@ func writeMetaToCompanion(
 	userID, activityID, fileID string,
 	meta *MetaFile,
 ) {
-	// GearName snapshot — informativ für manuelle Inspektion, Restore nutzt GearID.
-	if meta.GearID != "" && db != nil {
+	if err := writeMetaToCompanionErr(ctx, fs, db, userID, activityID, fileID, meta); err != nil {
+		slog.Warn("sidecar: write .meta companion failed",
+			"activity_id", activityID, "file_id", fileID, "error", err)
+	}
+}
+
+// writeMetaToCompanionErr enriches the GearName and ValueDecisions snapshots,
+// marshals meta, and writes the .meta companion via PutCompanion.
+func writeMetaToCompanionErr(
+	ctx context.Context,
+	fs shadowfs.ShadowFS,
+	db *database.DB,
+	userID, activityID, fileID string,
+	meta *MetaFile,
+) error {
+	// GearName snapshot — informative for manual inspection; restore uses GearID.
+	if meta.GearID != "" && db != nil && db.Pool != nil {
 		var gearName string
 		if err := db.Pool.QueryRow(ctx,
 			`SELECT name FROM gear WHERE id = $1`, meta.GearID,
-		).Scan(&gearName); err == nil {
+		).Scan(&gearName); err != nil {
+			if !errors.Is(err, pgx.ErrNoRows) {
+				return fmt.Errorf("read gear name: %w", err)
+			}
+		} else {
 			meta.GearName = gearName
 		}
 	}
 
-	attachValueDecisions(ctx, db, activityID, meta)
+	if err := attachValueDecisionsErr(ctx, db, activityID, meta); err != nil {
+		return err
+	}
 
 	metaBytes, err := meta.Marshal()
 	if err != nil {
-		slog.Warn("sidecar: marshal .meta failed", "activity_id", activityID, "error", err)
-		return
+		return fmt.Errorf("marshal .meta: %w", err)
 	}
 	if metaBytes == nil {
-		return
+		return nil
 	}
 	if err := fs.PutCompanion(ctx, userID, fileID, ".meta", metaBytes); err != nil {
-		slog.Warn("sidecar: write .meta companion failed",
-			"activity_id", activityID, "file_id", fileID, "error", err)
+		return fmt.Errorf("put .meta companion: %w", err)
 	}
+	return nil
 }

@@ -3579,6 +3579,38 @@ func getSegmentEffortsForActivityQ(ctx context.Context, q dbQueryer, activityID 
 	return result, nil
 }
 
+// RuleChanges accumulates inputs affected by committed actions for one activity.
+// Per-action row locks can see writes that the surrounding snapshots miss.
+type RuleChanges struct {
+	Totals, Heatmap, BestEfforts, RunningForm, Sidecar, FilePath bool
+}
+
+func (c *RuleChanges) record(field string, before, after activityWriteInputs) {
+	if c == nil {
+		return
+	}
+	sport := before.totals != after.totals || before.electric != after.electric
+	c.Totals = c.Totals || sport
+	c.Heatmap = c.Heatmap || before.heatmap != after.heatmap
+	c.BestEfforts = c.BestEfforts || sport || before.excluded != after.excluded
+	c.RunningForm = c.RunningForm || before.running != after.running
+	c.Sidecar = c.Sidecar || c.Heatmap || c.BestEfforts
+	c.FilePath = c.FilePath || sport
+	switch field {
+	case "visibility":
+		c.Sidecar = true
+	case "add_tag", "remove_tag", "remove_tag_retract", "is_commute":
+		c.Sidecar, c.FilePath = true, true
+	case "set_name_template":
+		// Generated titles affect the path. Only manual titles are saved in metadata.
+		c.FilePath = true
+	}
+}
+
+type RuleChangeOptions struct {
+	Changes *RuleChanges
+}
+
 // ApplyRuleChange applies a single rule change to an activity owned by userID.
 // Every write is scoped to (activity id, user_id); tag and gear references are
 // resolved inside the activity owner's tenant only.
@@ -3591,130 +3623,174 @@ func getSegmentEffortsForActivityQ(ctx context.Context, q dbQueryer, activityID 
 // tuple, the indoor or virtual flag, directly or through a system tag)
 // queues a re-check of the activity in the same transaction, as a manual
 // activity update does (watchValueCheckInputsTx).
-func (db *DB) ApplyRuleChange(ctx context.Context, userID, activityID, field string, value any) error {
+//
+// Returns mutated=true only when committed database state actually changed.
+func (db *DB) ApplyRuleChange(ctx context.Context, userID, activityID, field string, value any) (bool, error) {
+	return db.ApplyRuleChangeWithOptions(ctx, userID, activityID, field, value, RuleChangeOptions{})
+}
+
+func (db *DB) ApplyRuleChangeWithOptions(ctx context.Context, userID, activityID, field string, value any, opts RuleChangeOptions) (bool, error) {
 	switch field {
 	case "gear_id":
 		gearID, ok := value.(string)
 		if !ok {
-			return fmt.Errorf("gear_id rule change: value must be a UUID string, got %T", value)
+			return false, fmt.Errorf("gear_id rule change: value must be a UUID string, got %T", value)
 		}
-		return db.applyRuleGearChange(ctx, userID, activityID, gearID, false)
+		changed, err := db.applyRuleGearChange(ctx, userID, activityID, gearID, false)
+		if changed && opts.Changes != nil {
+			opts.Changes.Sidecar = true
+		}
+		return changed, err
 	case "notify":
 		// Handled upstream in ApplyRulesToActivity (requires userID).
 		// ApplyRuleChange is intentionally not called for this field; this case
 		// exists only so the default branch never fires for "notify".
-		return nil
+		return false, nil
 	case "webhook":
 		// Handled upstream in ApplyRulesToActivity (requires HTTP call).
 		// ApplyRuleChange is intentionally not called for this field; this case
 		// exists only so the default branch never fires for "webhook".
-		return nil
+		return false, nil
 	}
 	tx, err := db.Pool.Begin(ctx)
 	if err != nil {
-		return fmt.Errorf("%s rule change: begin: %w", field, err)
+		return false, fmt.Errorf("%s rule change: begin: %w", field, err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+	var mutated bool
+	var before, after activityWriteInputs
 	recheckUsers, err := watchValueCheckInputsTx(ctx, tx, activityID, userID, func() error {
-		return applyRuleActivityChangeTx(ctx, tx, userID, activityID, field, value)
-	})
+		var applyErr error
+		mutated, applyErr = applyRuleActivityChangeTx(ctx, tx, userID, activityID, field, value)
+		return applyErr
+	}, func(b, a activityWriteInputs) { before, after = b, a })
 	if err != nil {
-		return err
+		return false, err
 	}
 	if err := tx.Commit(ctx); err != nil {
-		return fmt.Errorf("%s rule change: commit: %w", field, err)
+		return false, fmt.Errorf("%s rule change: commit: %w", field, err)
+	}
+	if mutated {
+		opts.Changes.record(field, before, after)
 	}
 	db.StartQueuedRecompute(ctx, recheckUsers...)
-	return nil
+	return mutated, nil
 }
 
 // applyRuleActivityChangeTx writes a rule change other than gear_id to the
-// user's activity in tx.
-func applyRuleActivityChangeTx(ctx context.Context, tx pgx.Tx, userID, activityID, field string, value any) error {
+// user's activity in tx and reports whether any row actually changed.
+func applyRuleActivityChangeTx(ctx context.Context, tx pgx.Tx, userID, activityID, field string, value any) (bool, error) {
 	switch field {
 	case "add_tag":
 		tagID, ok := value.(string)
 		if !ok {
-			return fmt.Errorf("add_tag value must be a tag_id string")
+			return false, fmt.Errorf("add_tag value must be a tag_id string")
 		}
 		return applyRuleAddTagTx(ctx, tx, userID, activityID, tagID)
 	case "remove_tag", "remove_tag_retract":
 		tagID, ok := value.(string)
 		if !ok {
-			return fmt.Errorf("%s value must be a tag_id string", field)
+			return false, fmt.Errorf("%s value must be a tag_id string", field)
 		}
 		return applyRuleRemoveTagTx(ctx, tx, userID, activityID, tagID, field == "remove_tag_retract")
 	case "visibility":
-		_, err := tx.Exec(ctx, `UPDATE activities SET visibility = $1 WHERE id = $2 AND user_id = $3`, value, activityID, userID)
-		return err
+		ct, err := tx.Exec(ctx,
+			`UPDATE activities SET visibility = $1 WHERE id = $2 AND user_id = $3 AND visibility IS DISTINCT FROM $1`,
+			value, activityID, userID)
+		return ct.RowsAffected() > 0, err
 	case "sport_type":
 		rawSportType, ok := value.(string)
 		if !ok {
-			return fmt.Errorf("sport_type value must be a string")
+			return false, fmt.Errorf("sport_type value must be a string")
 		}
 		tuple, _, err := sport.NormalizeSelectableSportTuple(rawSportType, "")
 		if err != nil {
-			return err
+			return false, err
 		}
 		// Guard: don't override manually set sport types
 		isManual, found, err := ruleSportTypeIsManual(ctx, tx, userID, activityID)
 		if err != nil || !found || isManual {
-			return err
+			return false, err
 		}
-		_, err = tx.Exec(ctx, `UPDATE activities SET sport_type = $1, sub_type = NULL WHERE id = $2 AND user_id = $3`, tuple.SportType, activityID, userID)
-		return err
+		ct, err := tx.Exec(ctx,
+			`UPDATE activities SET sport_type = $1, sub_type = NULL WHERE id = $2 AND user_id = $3 AND (sport_type IS DISTINCT FROM $1 OR sub_type IS NOT NULL)`,
+			tuple.SportType, activityID, userID)
+		return ct.RowsAffected() > 0, err
 	case "sub_type":
-		_, err := tx.Exec(ctx, `UPDATE activities SET sub_type = $1 WHERE id = $2 AND user_id = $3`, value, activityID, userID)
-		return err
+		ct, err := tx.Exec(ctx,
+			`UPDATE activities SET sub_type = $1 WHERE id = $2 AND user_id = $3 AND sub_type IS DISTINCT FROM $1`,
+			value, activityID, userID)
+		return ct.RowsAffected() > 0, err
 	case "sport_tuple":
 		tuple, ok := value.(rules.SportTupleChange)
 		if !ok {
-			return fmt.Errorf("sport_tuple value must be a SportTupleChange")
+			return false, fmt.Errorf("sport_tuple value must be a SportTupleChange")
 		}
 		isManual, found, err := ruleSportTypeIsManual(ctx, tx, userID, activityID)
 		if err != nil || !found || isManual {
-			return err
+			return false, err
 		}
 		normalized, _, err := sport.NormalizeSelectableSportTuple(tuple.SportType, tuple.SubType)
 		if err != nil {
-			return err
+			return false, err
 		}
-		_, err = tx.Exec(ctx,
-			`UPDATE activities SET sport_type = $1, sub_type = NULLIF($2, '') WHERE id = $3 AND user_id = $4`,
+		ct, err := tx.Exec(ctx,
+			`UPDATE activities SET sport_type = $1, sub_type = NULLIF($2, '') WHERE id = $3 AND user_id = $4 AND (sport_type IS DISTINCT FROM $1 OR sub_type IS DISTINCT FROM NULLIF($2, ''))`,
 			normalized.SportType, normalized.SubType, activityID, userID)
-		return err
+		return ct.RowsAffected() > 0, err
 	case "intensity":
-		_, err := tx.Exec(ctx, `UPDATE activities SET intensity = $1 WHERE id = $2 AND user_id = $3`, value, activityID, userID)
-		return err
+		ct, err := tx.Exec(ctx,
+			`UPDATE activities SET intensity = $1 WHERE id = $2 AND user_id = $3 AND intensity IS DISTINCT FROM $1`,
+			value, activityID, userID)
+		return ct.RowsAffected() > 0, err
 	case "is_indoor", "is_electric", "is_virtual", "is_commute", "is_round_trip",
 		"exclude_from_stats", "exclude_from_heatmap", "hide_map":
 		if _, allowed := rules.AllowedSetFieldBoolColumns[field]; !allowed {
-			return fmt.Errorf("%s rule change: column is not writable by rules", field)
+			return false, fmt.Errorf("%s rule change: column is not writable by rules", field)
 		}
 		b, ok := value.(bool)
 		if !ok {
-			return fmt.Errorf("%s rule change: value must be a bool, got %T", field, value)
+			return false, fmt.Errorf("%s rule change: value must be a bool, got %T", field, value)
 		}
-		_, err := tx.Exec(ctx,
-			`UPDATE activities SET `+pgx.Identifier{field}.Sanitize()+` = $1 WHERE id = $2 AND user_id = $3`,
+		if field == "is_virtual" && b {
+			ct, err := tx.Exec(ctx,
+				`UPDATE activities SET is_virtual = true, exclude_from_heatmap = true
+				 WHERE id = $1 AND user_id = $2
+				   AND (is_virtual IS DISTINCT FROM true OR exclude_from_heatmap IS DISTINCT FROM true)`,
+				activityID, userID)
+			return ct.RowsAffected() > 0, err
+		}
+		if field == "exclude_from_heatmap" && !b {
+			ct, err := tx.Exec(ctx,
+				`UPDATE activities SET exclude_from_heatmap = false
+				 WHERE id = $1 AND user_id = $2
+				   AND exclude_from_heatmap IS DISTINCT FROM false
+				   AND NOT COALESCE(is_virtual, false)`,
+				activityID, userID)
+			return ct.RowsAffected() > 0, err
+		}
+		col := pgx.Identifier{field}.Sanitize()
+		ct, err := tx.Exec(ctx,
+			`UPDATE activities SET `+col+` = $1 WHERE id = $2 AND user_id = $3 AND `+col+` IS DISTINCT FROM $1`,
 			b, activityID, userID)
-		return err
+		return ct.RowsAffected() > 0, err
 	case "set_name_template":
 		title, ok := value.(string)
 		if !ok {
-			return fmt.Errorf("set_name_template value must be a resolved string")
+			return false, fmt.Errorf("set_name_template value must be a resolved string")
 		}
 		// Manual titles always win; rule titles do not mark the title manual so
 		// later template changes still apply.
-		_, err := tx.Exec(ctx, `
+		ct, err := tx.Exec(ctx, `
 			UPDATE activities
 			SET title = $1
 			WHERE id = $2
 			  AND user_id = $3
+			  AND title IS DISTINCT FROM $1
 			  AND NOT COALESCE(title_is_manual, false)`, title, activityID, userID)
-		return err
+		return ct.RowsAffected() > 0, err
 	default:
-		return fmt.Errorf("unknown field: %s", field)
+		return false, fmt.Errorf("unknown field: %s", field)
 	}
 }
 
@@ -3743,8 +3819,9 @@ const ruleTagLookupSQL = `
 	JOIN activities a ON a.id = $2 AND a.user_id = t.user_id
 	WHERE t.id = $1 AND t.user_id = $3`
 
-// applyRuleAddTagTx links a tag to the user's activity in tx.
-func applyRuleAddTagTx(ctx context.Context, tx pgx.Tx, userID, activityID, tagID string) error {
+// applyRuleAddTagTx links a tag to the user's activity in tx and reports
+// whether either the junction table or the denormalized tags array changed.
+func applyRuleAddTagTx(ctx context.Context, tx pgx.Tx, userID, activityID, tagID string) (bool, error) {
 	// Note: adding system tags 'Indoor', 'E-Bike', or 'Pendeln' via this path
 	// triggers sync_system_flags_and_tags (migration 000268) which automatically
 	// sets is_indoor, is_electric, or is_commute on the activities row.
@@ -3754,9 +3831,9 @@ func applyRuleAddTagTx(ctx context.Context, tx pgx.Tx, userID, activityID, tagID
 	if err := tx.QueryRow(ctx, ruleTagLookupSQL, tagID, activityID, userID).Scan(&tagName, &isSystem); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			slog.Warn("add_tag: tag not found for activity owner, skipping", "tag_id", tagID, "activity_id", activityID)
-			return nil
+			return false, nil
 		}
-		return fmt.Errorf("add_tag: resolve tag: %w", err)
+		return false, fmt.Errorf("add_tag: resolve tag: %w", err)
 	}
 	// System tags: respect activity_tag_removals
 	if isSystem {
@@ -3765,43 +3842,45 @@ func applyRuleAddTagTx(ctx context.Context, tx pgx.Tx, userID, activityID, tagID
 			`SELECT EXISTS(SELECT 1 FROM activity_tag_removals WHERE activity_id = $1 AND tag_id = $2)`,
 			activityID, tagID,
 		).Scan(&removed); err != nil {
-			return fmt.Errorf("add_tag: check tag removals: %w", err)
+			return false, fmt.Errorf("add_tag: check tag removals: %w", err)
 		}
 		if removed {
-			return nil // User explicitly removed this tag — skip
+			return false, nil // User explicitly removed this tag — skip
 		}
 	}
-	if _, err := tx.Exec(ctx,
+	insCT, err := tx.Exec(ctx,
 		`INSERT INTO activity_tags (activity_id, tag_id, assigned_by)
 		 VALUES ($1, $2, 'rule') ON CONFLICT (activity_id, tag_id) DO NOTHING`,
-		activityID, tagID); err != nil {
-		return fmt.Errorf("add_tag: insert junction: %w", err)
+		activityID, tagID)
+	if err != nil {
+		return false, fmt.Errorf("add_tag: insert junction: %w", err)
 	}
-	if _, err := tx.Exec(ctx,
+	updCT, err := tx.Exec(ctx,
 		`UPDATE activities SET tags = array_append(tags, $1)
 		 WHERE id = $2 AND user_id = $3 AND NOT ($1 = ANY(COALESCE(tags, '{}')))`,
-		tagName, activityID, userID); err != nil {
-		return fmt.Errorf("add_tag: update tag cache: %w", err)
+		tagName, activityID, userID)
+	if err != nil {
+		return false, fmt.Errorf("add_tag: update tag cache: %w", err)
 	}
 	if _, err := tx.Exec(ctx,
 		`UPDATE tags SET activity_count = (SELECT COUNT(*) FROM activity_tags WHERE tag_id = $1) WHERE id = $1 AND user_id = $2`,
 		tagID, userID); err != nil {
-		return fmt.Errorf("add_tag: update activity_count: %w", err)
+		return false, fmt.Errorf("add_tag: update activity_count: %w", err)
 	}
-	return nil
+	return insCT.RowsAffected() > 0 || updCT.RowsAffected() > 0, nil
 }
 
 // applyRuleRemoveTagTx removes a tag from a user's activity in tx. With retract set
 // only rule/system/enrichment-provenance junctions are deleted, and the tag
 // cache and counter are only touched when a junction was actually removed.
-func applyRuleRemoveTagTx(ctx context.Context, tx pgx.Tx, userID, activityID, tagID string, retract bool) error {
+func applyRuleRemoveTagTx(ctx context.Context, tx pgx.Tx, userID, activityID, tagID string, retract bool) (bool, error) {
 	var tagName string
 	var isSystem bool
 	if err := tx.QueryRow(ctx, ruleTagLookupSQL, tagID, activityID, userID).Scan(&tagName, &isSystem); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			return nil
+			return false, nil
 		}
-		return fmt.Errorf("remove_tag: resolve tag: %w", err)
+		return false, fmt.Errorf("remove_tag: resolve tag: %w", err)
 	}
 	deleteSQL := `DELETE FROM activity_tags WHERE activity_id = $1 AND tag_id = $2`
 	if retract {
@@ -3809,22 +3888,24 @@ func applyRuleRemoveTagTx(ctx context.Context, tx pgx.Tx, userID, activityID, ta
 	}
 	ct, err := tx.Exec(ctx, deleteSQL, activityID, tagID)
 	if err != nil {
-		return fmt.Errorf("remove_tag: delete junction: %w", err)
+		return false, fmt.Errorf("remove_tag: delete junction: %w", err)
 	}
 	if retract && ct.RowsAffected() == 0 {
-		return nil
+		return false, nil
 	}
-	if _, err := tx.Exec(ctx,
-		`UPDATE activities SET tags = array_remove(tags, $1) WHERE id = $2 AND user_id = $3`,
-		tagName, activityID, userID); err != nil {
-		return fmt.Errorf("remove_tag: update tag cache: %w", err)
+	updCT, err := tx.Exec(ctx,
+		`UPDATE activities SET tags = array_remove(tags, $1)
+		 WHERE id = $2 AND user_id = $3 AND $1 = ANY(COALESCE(tags, '{}'))`,
+		tagName, activityID, userID)
+	if err != nil {
+		return false, fmt.Errorf("remove_tag: update tag cache: %w", err)
 	}
 	if _, err := tx.Exec(ctx,
 		`UPDATE tags SET activity_count = (SELECT COUNT(*) FROM activity_tags WHERE tag_id = $1) WHERE id = $1 AND user_id = $2`,
 		tagID, userID); err != nil {
-		return fmt.Errorf("remove_tag: update activity_count: %w", err)
+		return false, fmt.Errorf("remove_tag: update activity_count: %w", err)
 	}
-	return nil
+	return ct.RowsAffected() > 0 || updCT.RowsAffected() > 0, nil
 }
 
 // ActivityHasManualTag reports whether tagID is manually assigned to the
@@ -3848,20 +3929,20 @@ func (db *DB) ActivityHasManualTag(ctx context.Context, userID, activityID, tagI
 // applyRuleGearChange sets or clears the rule-driven primary gear. Manual
 // (source = 'user') assignments are never overwritten. Usage stats are
 // refreshed after commit so the pool sees the committed assignment.
-func (db *DB) ApplyImportGearChange(ctx context.Context, userID, activityID, gearID string) error {
+func (db *DB) ApplyImportGearChange(ctx context.Context, userID, activityID, gearID string) (bool, error) {
 	return db.applyRuleGearChange(ctx, userID, activityID, gearID, true)
 }
 
-func (db *DB) applyRuleGearChange(ctx context.Context, userID, activityID, gearID string, importing bool) error {
+func (db *DB) applyRuleGearChange(ctx context.Context, userID, activityID, gearID string, importing bool) (bool, error) {
 	tx, err := db.Pool.Begin(ctx)
 	if err != nil {
-		return fmt.Errorf("gear_id rule change: begin: %w", err)
+		return false, fmt.Errorf("gear_id rule change: begin: %w", err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
 	if importing {
 		if err := registerGear(ctx, tx, userID, activityID, []string{gearID}); err != nil {
-			return err
+			return false, err
 		}
 	}
 	var changed bool
@@ -3872,15 +3953,18 @@ func (db *DB) applyRuleGearChange(ctx context.Context, userID, activityID, gearI
 		changed, oldGearID, err = SetPrimaryGearForActivityRespectingUserTx(ctx, tx, activityID, userID, gearID, "rule")
 	}
 	if err != nil {
-		return err
+		return false, err
 	}
 	if err := tx.Commit(ctx); err != nil {
-		return fmt.Errorf("gear_id rule change: commit: %w", err)
+		return false, fmt.Errorf("gear_id rule change: commit: %w", err)
 	}
 	if !changed || importing {
-		return nil
+		return changed, nil
 	}
-	return db.refreshUsage(ctx, userID, "", []string{gearID, oldGearID}, false)
+	if err := db.refreshUsage(ctx, userID, "", []string{gearID, oldGearID}, false); err != nil {
+		return changed, err
+	}
+	return changed, nil
 }
 
 // --- Bike Setups ---

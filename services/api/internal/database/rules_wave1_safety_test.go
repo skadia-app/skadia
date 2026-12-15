@@ -462,7 +462,7 @@ func TestApplyRuleChangeAddTagIgnoresForeignTag(t *testing.T) {
 	}
 	attackerActivity := rulesSafetyActivity(t, pool, attacker)
 
-	if err := db.ApplyRuleChange(ctx, attacker, attackerActivity, "add_tag", victimTag); err != nil {
+	if _, err := db.ApplyRuleChange(ctx, attacker, attackerActivity, "add_tag", victimTag); err != nil {
 		t.Fatalf("ApplyRuleChange add_tag: %v", err)
 	}
 	var tags []string
@@ -484,10 +484,10 @@ func TestApplyRuleChangeAddTagIgnoresForeignTag(t *testing.T) {
 	}
 
 	// Writing to a foreign activity through any field is a no-op.
-	if err := db.ApplyRuleChange(ctx, attacker, victimActivity, "remove_tag", victimTag); err != nil {
+	if _, err := db.ApplyRuleChange(ctx, attacker, victimActivity, "remove_tag", victimTag); err != nil {
 		t.Fatalf("ApplyRuleChange remove_tag foreign: %v", err)
 	}
-	if err := db.ApplyRuleChange(ctx, attacker, victimActivity, "hide_map", true); err != nil {
+	if _, err := db.ApplyRuleChange(ctx, attacker, victimActivity, "hide_map", true); err != nil {
 		t.Fatalf("ApplyRuleChange hide_map foreign: %v", err)
 	}
 	var hideMap bool
@@ -507,7 +507,7 @@ func TestApplyRuleChangeAddAndRemoveOwnTag(t *testing.T) {
 	tag := rulesSafetyTag(t, pool, owner, "Gravel", false)
 	activity := rulesSafetyActivity(t, pool, owner)
 
-	if err := db.ApplyRuleChange(ctx, owner, activity, "add_tag", tag); err != nil {
+	if _, err := db.ApplyRuleChange(ctx, owner, activity, "add_tag", tag); err != nil {
 		t.Fatalf("add_tag: %v", err)
 	}
 	var tags []string
@@ -518,7 +518,7 @@ func TestApplyRuleChangeAddAndRemoveOwnTag(t *testing.T) {
 	if len(tags) != 1 || tags[0] != "Gravel" || count != 1 {
 		t.Fatalf("tags = %v, count = %d; want [Gravel] and 1", tags, count)
 	}
-	if err := db.ApplyRuleChange(ctx, owner, activity, "remove_tag", tag); err != nil {
+	if _, err := db.ApplyRuleChange(ctx, owner, activity, "remove_tag", tag); err != nil {
 		t.Fatalf("remove_tag: %v", err)
 	}
 	if err := pool.QueryRow(ctx, `SELECT COALESCE(a.tags, '{}'), t.activity_count FROM activities a, tags t WHERE a.id = $1 AND t.id = $2`, activity, tag).Scan(&tags, &count); err != nil {
@@ -545,7 +545,7 @@ func TestApplyRuleChangeRetractOnlyRemovesAutomaticProvenance(t *testing.T) {
 			if _, err := pool.Exec(ctx, `UPDATE activities SET tags = ARRAY['Rundtour'] WHERE id = $1`, activity); err != nil {
 				t.Fatalf("set tag cache: %v", err)
 			}
-			if err := db.ApplyRuleChange(ctx, owner, activity, "remove_tag_retract", tag); err != nil {
+			if _, err := db.ApplyRuleChange(ctx, owner, activity, "remove_tag_retract", tag); err != nil {
 				t.Fatalf("remove_tag_retract: %v", err)
 			}
 			var junctions int
@@ -570,11 +570,11 @@ func TestApplyRuleChangeBoolFieldsRequireStrictBool(t *testing.T) {
 	owner := rulesSafetyUser(t, pool)
 	activity := rulesSafetyActivity(t, pool, owner)
 	for _, value := range []any{"true", 1, nil} {
-		if err := db.ApplyRuleChange(ctx, owner, activity, "is_round_trip", value); err == nil {
+		if _, err := db.ApplyRuleChange(ctx, owner, activity, "is_round_trip", value); err == nil {
 			t.Fatalf("ApplyRuleChange is_round_trip %#v: want error", value)
 		}
 	}
-	if err := db.ApplyRuleChange(ctx, owner, activity, "is_round_trip", true); err != nil {
+	if _, err := db.ApplyRuleChange(ctx, owner, activity, "is_round_trip", true); err != nil {
 		t.Fatalf("ApplyRuleChange is_round_trip true: %v", err)
 	}
 	var roundTrip bool
@@ -645,7 +645,7 @@ func TestApplyRuleChangeSetGearRespectsManualAssignmentAndRefreshesStats(t *test
 	if got := totalActivities(oldGear); got != 1 {
 		t.Fatalf("old gear total_activities = %d before, want 1", got)
 	}
-	if err := db.ApplyRuleChange(ctx, owner, ruleActivity, "gear_id", newGear); err != nil {
+	if _, err := db.ApplyRuleChange(ctx, owner, ruleActivity, "gear_id", newGear); err != nil {
 		t.Fatalf("ApplyRuleChange gear_id: %v", err)
 	}
 	if gearID, source := primary(ruleActivity); gearID != newGear || source != "rule" {
@@ -663,13 +663,13 @@ func TestApplyRuleChangeSetGearRespectsManualAssignmentAndRefreshesStats(t *test
 	if err := SetPrimaryGearForActivityTx(ctx, pool, manualActivity, manualGear, "user"); err != nil {
 		t.Fatalf("seed manual assignment: %v", err)
 	}
-	if err := db.ApplyRuleChange(ctx, owner, manualActivity, "gear_id", newGear); err != nil {
+	if _, err := db.ApplyRuleChange(ctx, owner, manualActivity, "gear_id", newGear); err != nil {
 		t.Fatalf("ApplyRuleChange gear_id manual: %v", err)
 	}
 	if gearID, source := primary(manualActivity); gearID != manualGear || source != "user" {
 		t.Fatalf("manual primary = %s/%s, want %s/user", gearID, source, manualGear)
 	}
-	if err := db.ApplyRuleChange(ctx, owner, manualActivity, "gear_id", ""); err != nil {
+	if _, err := db.ApplyRuleChange(ctx, owner, manualActivity, "gear_id", ""); err != nil {
 		t.Fatalf("ApplyRuleChange clear manual: %v", err)
 	}
 	if gearID, _ := primary(manualActivity); gearID != manualGear {
@@ -688,7 +688,7 @@ func TestApplyRuleChangeNameTemplateRespectsManualTitle(t *testing.T) {
 		t.Fatalf("mark manual: %v", err)
 	}
 	for _, id := range []string{auto, manual} {
-		if err := db.ApplyRuleChange(ctx, owner, id, "set_name_template", "Rule Title"); err != nil {
+		if _, err := db.ApplyRuleChange(ctx, owner, id, "set_name_template", "Rule Title"); err != nil {
 			t.Fatalf("set_name_template: %v", err)
 		}
 	}

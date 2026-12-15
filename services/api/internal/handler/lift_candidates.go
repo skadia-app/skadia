@@ -20,58 +20,57 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 )
 
+// These follow-up writes happen after the candidate transaction commits.
+// Keep that distinction visible to clients when a repair is needed.
+func (h *Handler) finishLiftChange(w http.ResponseWriter, r *http.Request, activityID, userID string) {
+	if err := h.reapplyRulesAfterLiftChange(r.Context(), activityID, userID); err != nil {
+		slog.Error("lift correction follow-up failed", "activity_id", activityID, "error", err)
+		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "lift change saved, but activity reconciliation failed", r.URL.Path)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
 // A lift correction is a maintenance run. Only enrichment rules can
 // change data, and a failed totals recheck must not trigger retraction.
-func (h *Handler) reapplyRulesAfterLiftChange(r *http.Request, activityID, userID string) {
-	ctx := r.Context()
+func (h *Handler) reapplyRulesAfterLiftChange(ctx context.Context, activityID, userID string) error {
 	release, err := h.DB.AcquireActivityPostProcessLock(ctx, activityID)
 	if err != nil {
-		slog.Warn("lift correction lock failed", "activity_id", activityID, "error", err)
-		return
+		return fmt.Errorf("lock activity: %w", err)
 	}
 	defer release()
 	info, err := h.DB.GetActivityReprocessInfo(ctx, activityID)
-	if err != nil || info == nil || info.UserID != userID || info.ImportPending {
-		slog.Warn("lift correction inputs unavailable", "activity_id", activityID, "error", err)
-		return
+	if err != nil {
+		return fmt.Errorf("load activity: %w", err)
+	}
+	if info == nil || info.UserID != userID || info.ImportPending {
+		return errors.New("lift correction inputs unavailable")
 	}
 	if err := h.DB.SetRuleSourcesUnavailable(ctx, userID, activityID, true, "totals"); err != nil {
-		slog.Warn("lift correction mark totals failed", "activity_id", activityID, "error", err)
-		return
+		return fmt.Errorf("mark totals unavailable: %w", err)
 	}
 	change, err := h.DB.ApplyActivityTotals(ctx, activityID, database.TotalsOptions{})
 	if err != nil {
-		slog.Warn("lift correction recheck totals failed", "activity_id", activityID, "error", err)
-	} else {
-		if change.EffectiveChanged {
-			if err := h.DB.SetRuleSourcesUnavailable(ctx, userID, activityID, true, "load"); err != nil {
-				slog.Warn("lift correction mark load failed", "activity_id", activityID, "error", err)
-				return
-			}
-		}
-		if err := h.DB.SetRuleSourcesUnavailable(ctx, userID, activityID, false, "totals"); err != nil {
-			slog.Warn("lift correction publish totals failed", "activity_id", activityID, "error", err)
-			return
+		return fmt.Errorf("recheck totals: %w", err)
+	}
+	if change.EffectiveChanged {
+		if err := h.DB.SetRuleSourcesUnavailable(ctx, userID, activityID, true, "load"); err != nil {
+			return fmt.Errorf("mark load unavailable: %w", err)
 		}
 	}
-	allRules, listErr := h.DB.ListRules(r.Context(), userID)
-	if listErr != nil {
-		slog.Warn("lift confirm/reject: list rules failed",
-			"activity_id", activityID, "error", listErr)
-		return
+	if err := h.DB.SetRuleSourcesUnavailable(ctx, userID, activityID, false, "totals"); err != nil {
+		return fmt.Errorf("publish totals: %w", err)
 	}
-	if rulesErr := automation.ReapplyRulesToActivity(
-		r.Context(), h.DB, activityID, userID, allRules,
-		automation.Enriched,
-	); rulesErr != nil {
-		if errors.Is(rulesErr, automation.ErrRulesEnginePaused) {
-			slog.Warn("lift confirm/reject: rules skipped — engine paused",
-				"activity_id", activityID)
-		} else {
-			slog.Warn("lift confirm/reject: rules failed",
-				"activity_id", activityID, "error", rulesErr)
-		}
+	allRules, err := h.DB.ListRules(ctx, userID)
+	if err != nil {
+		return fmt.Errorf("list rules: %w", err)
 	}
+	err = h.ReapplyRulesToActivity(ctx, activityID, userID, allRules, automation.Enriched)
+	if errors.Is(err, automation.ErrRulesEnginePaused) {
+		slog.Warn("lift correction rules skipped while engine paused", "activity_id", activityID)
+		return nil
+	}
+	return err
 }
 
 // GetLiftCandidates returns unified lift ride candidates for an activity.
@@ -156,8 +155,7 @@ func (h *Handler) ConfirmLiftCandidate(w http.ResponseWriter, r *http.Request) {
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "", r.URL.Path)
 		return
 	}
-	h.reapplyRulesAfterLiftChange(r, activityID, userID)
-	w.WriteHeader(http.StatusNoContent)
+	h.finishLiftChange(w, r, activityID, userID)
 }
 
 // UnconfirmLiftCandidate reverts a candidate's confirmed flag to false.
@@ -232,8 +230,7 @@ func (h *Handler) UnconfirmLiftCandidate(w http.ResponseWriter, r *http.Request)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "", r.URL.Path)
 		return
 	}
-	h.reapplyRulesAfterLiftChange(r, activityID, userID)
-	w.WriteHeader(http.StatusNoContent)
+	h.finishLiftChange(w, r, activityID, userID)
 }
 
 // RejectLiftCandidate deletes a lift candidate and recomputes activity lift stats.
@@ -265,8 +262,7 @@ func (h *Handler) RejectLiftCandidate(w http.ResponseWriter, r *http.Request) {
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "", r.URL.Path)
 		return
 	}
-	h.reapplyRulesAfterLiftChange(r, activityID, userID)
-	w.WriteHeader(http.StatusNoContent)
+	h.finishLiftChange(w, r, activityID, userID)
 }
 
 // ConfirmAllLiftCandidates handles POST /api/v1/activities/{id}/lifts/confirm-all.
@@ -303,8 +299,7 @@ func (h *Handler) ConfirmAllLiftCandidates(w http.ResponseWriter, r *http.Reques
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "", r.URL.Path)
 		return
 	}
-	h.reapplyRulesAfterLiftChange(r, activityID, userID)
-	w.WriteHeader(http.StatusNoContent)
+	h.finishLiftChange(w, r, activityID, userID)
 }
 
 // RejectAllLiftCandidates handles POST /api/v1/activities/{id}/lifts/reject-all.
@@ -340,8 +335,7 @@ func (h *Handler) RejectAllLiftCandidates(w http.ResponseWriter, r *http.Request
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "", r.URL.Path)
 		return
 	}
-	h.reapplyRulesAfterLiftChange(r, activityID, userID)
-	w.WriteHeader(http.StatusNoContent)
+	h.finishLiftChange(w, r, activityID, userID)
 }
 
 // AcknowledgeLifts handles POST /api/v1/activities/{id}/lifts/acknowledge.
@@ -598,8 +592,7 @@ func (h *Handler) RestoreLiftCandidate(w http.ResponseWriter, r *http.Request) {
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "", r.URL.Path)
 		return
 	}
-	h.reapplyRulesAfterLiftChange(r, activityID, userID)
-	w.WriteHeader(http.StatusNoContent)
+	h.finishLiftChange(w, r, activityID, userID)
 }
 
 // liftJobInsertTimeout bounds the INSERT of a lift recompute job.

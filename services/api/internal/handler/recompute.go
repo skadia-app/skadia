@@ -22,6 +22,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"golang.org/x/sync/errgroup"
 
+	"github.com/skadia-app/skadia/services/api/internal/activitysync"
 	"github.com/skadia-app/skadia/services/api/internal/activityutil"
 	"github.com/skadia-app/skadia/services/api/internal/automation"
 	"github.com/skadia-app/skadia/services/api/internal/capabilities"
@@ -34,7 +35,6 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/importutil"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/routing"
-	"github.com/skadia-app/skadia/services/api/internal/runningform"
 	"github.com/skadia-app/skadia/services/api/internal/shutdown"
 	"github.com/skadia-app/skadia/services/api/internal/sidecar"
 	"github.com/skadia-app/skadia/services/api/internal/sport"
@@ -1559,34 +1559,79 @@ func (h *Handler) reprocessActivity(ctx context.Context, activityID, userID stri
 			slog.Warn("reprocess matching failed", "activity_id", activityID, "error", err)
 		}
 	}
+	var (
+		beforeTags    *model.Activity
+		changes       database.RuleChanges
+		reconcileErrs []error
+	)
 	if doTags {
-		if err := h.reprocessTags(ctx, activityID, userID); err != nil {
-			return fmt.Errorf("recompute rules: %w", err)
+		beforeTags = activity
+		tagsChanged, tagsErr := h.reprocessTags(ctx, activityID, userID, &changes)
+		if tagsErr != nil {
+			if !tagsChanged {
+				return fmt.Errorf("recompute rules: %w", tagsErr)
+			}
+			reconcileErrs = append(reconcileErrs, fmt.Errorf("recompute rules: %w", tagsErr))
 		}
 		activity, err = reload()
 		if err != nil {
-			return err
+			reconcileErrs = append(reconcileErrs, err)
+			return errors.Join(reconcileErrs...)
+		}
+		if changes.Totals || activitysync.ValueCheckInputChanged(beforeTags, activity) {
+			if _, reErr := h.DB.ApplyActivityTotals(ctx, activityID, database.TotalsOptions{}); reErr != nil {
+				slog.Warn("reprocess tags: apply activity totals failed", "activity_id", activityID, "error", reErr)
+				reconcileErrs = append(reconcileErrs, fmt.Errorf("apply activity totals: %w", reErr))
+			}
+			// Always reload after ApplyActivityTotals when a value-check input
+			// changed so downstream steps never observe stale totals.
+			if refreshed, rErr := reload(); rErr != nil {
+				reconcileErrs = append(reconcileErrs, fmt.Errorf("reload activity after totals: %w", rErr))
+			} else {
+				activity = refreshed
+			}
 		}
 	}
 	activitySport, activitySubType = segmentMatchSportTupleForReprocess(nil, activity)
 	finalData.SportType, finalData.SubType = activitySport, activitySubType
 	finalData.IsIndoor, finalData.IsElectric, finalData.IsVirtual, finalData.IsCommute = activity.IsIndoor, activity.IsElectric, activity.IsVirtual, activity.IsCommute
+	if activity.DistanceM != nil {
+		finalData.DistanceM = *activity.DistanceM
+	}
+	if activity.ElevationGainM != nil {
+		finalData.ElevationGainM = *activity.ElevationGainM
+	}
 	if doStreams || doTags || doSportType {
-		if err := h.DB.RebuildRuleActivityHeatmap(ctx, activity); err != nil {
-			return fmt.Errorf("rebuild activity heatmap: %w", err)
+		if err := h.DB.RebuildActivityHeatmapAtomic(ctx, userID, activityID); err != nil {
+			reconcileErrs = append(reconcileErrs, fmt.Errorf("rebuild activity heatmap: %w", err))
 		}
 	}
 	if h.ShadowFS != nil && activity.FileID != nil && *activity.FileID != "" {
-		sidecar.WriteMetaCompanion(ctx, h.ShadowFS, h.DB, userID, activityID, *activity.FileID, finalData, activity)
+		if err := sidecar.WriteMetaCompanionErr(ctx, h.ShadowFS, h.DB, userID, activityID, *activity.FileID, finalData, activity); err != nil {
+			slog.Warn("reprocess: write .meta sidecar failed", "activity_id", activityID, "file_id", *activity.FileID, "error", err)
+			reconcileErrs = append(reconcileErrs, fmt.Errorf("write .meta sidecar: %w", err))
+		}
 	}
 	// 8d+8e. Shared stream load for Best Efforts and Running Form.
-	// Both blocks need stream points — load once to avoid a redundant DB round-trip.
-	if (doBestEfforts && h.BestEfforts != nil) || doRunningForm {
-		_ = h.recomputeBestEffortsAndRunningForm(ctx, activityID, activitySport, doBestEfforts, doRunningForm)
+	// Also recompute when rules in doTags altered grouping inputs or toggled running sport.
+	ruleChangedGrouping := beforeTags != nil && activitysync.BestEffortInputChanged(beforeTags, activity)
+	ruleChangedRunning := beforeTags != nil && activitysync.RunningFormInputChanged(beforeTags, activity)
+	runBestEfforts := doBestEfforts || changes.BestEfforts || ruleChangedGrouping
+	runRunningForm := doRunningForm || changes.RunningForm || ruleChangedRunning
+	if (runBestEfforts && h.BestEfforts != nil) || runRunningForm {
+		if err := h.recomputeBestEffortsAndRunningForm(ctx, userID, activityID, activitySport, runBestEfforts, runRunningForm); err != nil {
+			reconcileErrs = append(reconcileErrs, err)
+		}
 	}
 
 	if doStage1 || doMetrics || doSportType || doDetails || doStreams || doSensors || doTags || doGeo {
-		h.refreshActivityFilePathBestEffort(ctx, userID, activityID, "")
+		if err := h.refreshActivityFilePath(ctx, userID, activityID, ""); err != nil {
+			slog.Warn("reprocess: refresh activity file path failed", "activity_id", activityID, "error", err)
+			reconcileErrs = append(reconcileErrs, fmt.Errorf("refresh activity file path: %w", err))
+		}
+	}
+	if err := errors.Join(reconcileErrs...); err != nil {
+		return err
 	}
 
 	// 9. Publish NATS event (triggers PMC recalculation).
@@ -1826,20 +1871,24 @@ func manualSidecarEnrichmentFields(mf *sidecar.ManualActivityFile, existing *mod
 	return enrichFields
 }
 
-// reprocessTags re-evaluates automation rules for an activity using the shared helper.
-func (h *Handler) reprocessTags(ctx context.Context, activityID, userID string) error {
+// reprocessTags re-evaluates automation rules for an activity directly because
+// reprocessActivity owns the bundled heatmap/sidecar/best-efforts end phase.
+// Returns changed=true whenever at least one rule action mutated the activity,
+// including when a later action fails.
+func (h *Handler) reprocessTags(ctx context.Context, activityID, userID string, changes *database.RuleChanges) (bool, error) {
 	allRules, err := h.DB.ListRules(ctx, userID)
 	if err != nil {
-		return fmt.Errorf("list rules: %w", err)
+		return false, fmt.Errorf("list rules: %w", err)
 	}
-	if err := h.ApplyRulesToActivity(ctx, activityID, userID, allRules, "recompute"); err != nil {
+	changed, err := automation.ApplyRulesToActivityWithOptions(ctx, h.DB, activityID, userID, allRules, automation.Recompute, automation.ApplyOptions{Changes: changes})
+	if err != nil {
 		if errors.Is(err, automation.ErrRulesEnginePaused) {
 			slog.Warn("reprocess tags skipped because rules engine is paused", "activity_id", activityID, "error", err)
-			return nil
+			return false, nil
 		}
-		return err
+		return changed, err
 	}
-	return nil
+	return changed, nil
 }
 
 // RecomputeAllTSS starts an async background job that recomputes TSS for all
@@ -1904,70 +1953,15 @@ func recomputeWorkerCount() int {
 	return 4
 }
 
-// recomputeBestEffortsAndRunningForm loads an activity's effective stream
-// once and recomputes Best Efforts and/or Running Form from it.
+// recomputeBestEffortsAndRunningForm delegates to the shared reconciler so
+// eligibility checks, lock-safe cleanup, best-effort replacement, and running
+// form transitions stay identical across recompute and mutation paths.
 func (h *Handler) recomputeBestEffortsAndRunningForm(
 	ctx context.Context,
-	activityID, sportType string,
+	userID, activityID, sportType string,
 	doBestEfforts, doRunningForm bool,
 ) error {
-	needBestEfforts := doBestEfforts && h.BestEfforts != nil
-	cat := sport.CategoryForSport(sportType)
-	needRunningForm := doRunningForm && cat.Key == "run" && sportType == "running"
-	if doRunningForm && !needRunningForm {
-		if err := h.DB.UpdateRunningForm(ctx, activityID, nil, nil, nil, nil, nil, nil); err != nil {
-			return err
-		}
-	}
-	if !needBestEfforts && !needRunningForm {
-		return nil
-	}
-
-	var errs []error
-	// Effective per-point distance (best efforts); running form reads no
-	// governed column and shares the load.
-	sharedStream, _, sharedStreamErr := h.DB.GetEffectiveStreamPoints(ctx, activityID)
-	if sharedStreamErr != nil {
-		slog.Error("reprocess: get stream points failed", "id", activityID, "error", sharedStreamErr)
-		errs = append(errs, fmt.Errorf("load streams: %w", sharedStreamErr))
-	}
-
-	if needBestEfforts {
-		info, beErr := h.DB.GetBestEffortActivityInfo(ctx, activityID)
-		if beErr != nil {
-			slog.Error("reprocess: get best effort activity info failed", "id", activityID, "error", beErr)
-			errs = append(errs, fmt.Errorf("best efforts info: %w", beErr))
-		} else if info != nil {
-			if sharedStreamErr != nil {
-				slog.Error("reprocess: get stream points for best efforts failed", "id", activityID, "error", sharedStreamErr)
-			} else {
-				if _, beComputeErr := h.BestEfforts.ComputeForActivity(ctx, *info, sharedStream); beComputeErr != nil {
-					slog.Error("reprocess: compute best efforts failed", "id", activityID, "error", beComputeErr)
-					errs = append(errs, fmt.Errorf("compute best efforts: %w", beComputeErr))
-				}
-			}
-		}
-	}
-
-	if needRunningForm {
-		if sharedStreamErr != nil {
-			slog.Error("reprocess: load streams for running form failed", "id", activityID, "error", sharedStreamErr)
-		} else {
-			rfResult := runningform.Compute(sharedStream)
-			if rfResult != nil {
-				tier := rfResult.Tier
-				fatigueDuty := nilIfNaN(rfResult.FatigueDuty)
-				fatigueVR := nilIfNaN(rfResult.FatigueVR)
-				if err := h.DB.UpdateRunningForm(ctx, activityID,
-					&rfResult.DutyFactor, &rfResult.VerticalRatio, &rfResult.GCTAsymmetry,
-					fatigueDuty, fatigueVR, &tier); err != nil {
-					slog.Error("reprocess: update running form failed", "id", activityID, "error", err)
-					errs = append(errs, fmt.Errorf("update running form: %w", err))
-				}
-			}
-		}
-	}
-	return errors.Join(errs...)
+	return h.activitySync().ReconcileBestEffortsAndRunningForm(ctx, userID, activityID, sportType, doBestEfforts, doRunningForm)
 }
 
 // recomputeDerivedFromStoredStreams recomputes only the derived consumers that
@@ -1999,7 +1993,7 @@ func (h *Handler) recomputeDerivedFromStoredStreams(ctx context.Context, activit
 		}
 	}
 
-	if err := h.recomputeBestEffortsAndRunningForm(ctx, activityID, sportType, true, true); err != nil {
+	if err := h.recomputeBestEffortsAndRunningForm(ctx, userID, activityID, sportType, true, true); err != nil {
 		errs = append(errs, err)
 	}
 	return errors.Join(errs...)

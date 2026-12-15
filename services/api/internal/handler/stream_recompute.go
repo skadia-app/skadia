@@ -453,7 +453,7 @@ func (h *Handler) recomputeStreamDerived(ctx context.Context, activityID, userID
 		}
 	}
 
-	if err := h.recomputeBestEffortsAndRunningForm(ctx, activityID, act.SportType, true, true); err != nil {
+	if err := h.recomputeBestEffortsAndRunningForm(ctx, userID, activityID, act.SportType, true, true); err != nil {
 		errs = append(errs, err)
 	}
 	if _, err := h.recomputeActivityTSS(ctx, userID, activityID); err != nil {

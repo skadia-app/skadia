@@ -29,8 +29,8 @@ func TestGetActivityHasGPSFromColumn(t *testing.T) {
 	}
 	content := string(src)
 
-	// Locate GetActivity function body: from signature to next top-level `^}` line.
-	const funcMarker = "func (db *DB) GetActivity(ctx context.Context, id string) (*model.Activity, error) {"
+	// Locate the shared activity projection: from signature to next top-level `^}` line.
+	const funcMarker = "func getActivity(ctx context.Context, q rowQuerier, id string) (*model.Activity, error) {"
 	funcStart := strings.Index(content, funcMarker)
 	if funcStart < 0 {
 		t.Fatal("GetActivity signature not found in activities_db.go — test marker drifted?")

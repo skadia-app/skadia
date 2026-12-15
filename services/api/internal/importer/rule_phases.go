@@ -37,7 +37,7 @@ func (s *Service) applyImportRules(ctx context.Context, a *model.Activity, fresh
 	if fresh {
 		apply = automation.ApplyRulesToActivity
 	}
-	if err = apply(ctx, s.DB, a.ID, a.UserID, rules, phase); errors.Is(err, automation.ErrRulesEnginePaused) {
+	if _, err = apply(ctx, s.DB, a.ID, a.UserID, rules, phase); errors.Is(err, automation.ErrRulesEnginePaused) {
 		slog.Info("import rules paused", "activity_id", a.ID, "phase", phase)
 		return nil
 	}

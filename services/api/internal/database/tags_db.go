@@ -168,6 +168,26 @@ func (db *DB) GetTagActivityIDs(ctx context.Context, tagID string) ([]string, er
 	return ids, nil
 }
 
+// ListTagAffectedActivityIDs returns all activity IDs owned by userID that
+// reference tagID either through activity_tags or through activities.tags.
+func (db *DB) ListTagAffectedActivityIDs(ctx context.Context, userID, tagID string) ([]string, error) {
+	rows, err := db.Pool.Query(ctx, `
+		SELECT a.id::text
+		FROM activities a
+		JOIN tags t ON t.id = $2 AND t.user_id = $1
+		WHERE a.user_id = $1
+		  AND (t.name = ANY(COALESCE(a.tags, '{}'))
+		       OR a.id IN (SELECT activity_id FROM activity_tags WHERE tag_id = $2))
+		ORDER BY a.id`,
+		userID, tagID,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("list tag affected activity ids: %w", err)
+	}
+	defer rows.Close()
+	return pgx.CollectRows(rows, pgx.RowTo[string])
+}
+
 // CreateTag creates a new tag for a user.
 func (db *DB) CreateTag(ctx context.Context, userID, name, color, textColor string, isAuto bool, conditions, conditionGroups []byte, conditionsLogic string, description *string, lat, lng *float64) (*model.Tag, error) {
 	return db.CreateTagTx(ctx, db.Pool, userID, name, color, textColor, isAuto, conditions, conditionGroups, conditionsLogic, description, lat, lng)

@@ -220,7 +220,7 @@ func (h *Handler) resumeBestEffortsRecalc(job database.BackgroundJob) {
 	}
 	checkpoint := bestEffortsCheckpointFromJob(job)
 	tasks.GoJob(job.ID, func(ctx context.Context) {
-		err := h.BestEfforts.RecalcAllFromCheckpoint(ctx, job.UserID, checkpoint.LastActivityID, func(progress bestefforts.RecalcProgress) {
+		err := h.BestEfforts.RecalcAllFromCheckpoint(ctx, job.UserID, checkpoint.LastActivityID, func(ctx context.Context, progress bestefforts.RecalcProgress) {
 			_ = h.DB.UpdateBackgroundJobProgress(ctx, job.ID, int64(progress.Done))
 			if progress.Total > 0 {
 				_ = h.DB.UpdateBackgroundJobTotal(ctx, job.ID, int64(progress.Total))

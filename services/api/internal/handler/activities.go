@@ -26,13 +26,12 @@ import (
 	"github.com/muktihari/fit/profile/typedef"
 	"github.com/muktihari/fit/proto"
 
-	"github.com/skadia-app/skadia/services/api/internal/bestefforts"
+	"github.com/skadia-app/skadia/services/api/internal/activitysync"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/enrichment"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/shutdown"
-	"github.com/skadia-app/skadia/services/api/internal/sidecar"
 	"github.com/skadia-app/skadia/services/api/internal/sport"
 )
 
@@ -372,24 +371,16 @@ func (h *Handler) UpdateActivity(w http.ResponseWriter, r *http.Request) {
 	}
 	id := chi.URLParam(r, "id")
 
-	// Verify ownership before mutating.
-	existing, err := h.DB.GetActivity(r.Context(), id)
-	if err != nil {
-		slog.Error("update activity: get activity failed", "id", id, "error", err)
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to load activity", r.URL.Path)
-		return
-	}
-	if existing == nil || existing.UserID != userID {
-		httputil.WriteError(w, http.StatusNotFound, "Not Found", "activity not found", r.URL.Path)
-		return
-	}
-
 	update, ok := httputil.DecodeJSON[model.ActivityUpdate](w, r)
 	if !ok {
 		return
 	}
 
-	activity, err := h.DB.UpdateActivity(r.Context(), id, userID, &update)
+	existing, activity, err := h.DB.UpdateActivityWithSnapshot(r.Context(), id, userID, &update)
+	if errors.Is(err, database.ErrNotFound) || (err == nil && activity == nil) {
+		httputil.WriteError(w, http.StatusNotFound, "Not Found", "activity not found", r.URL.Path)
+		return
+	}
 	if err != nil {
 		if errors.Is(err, database.ErrVirtualHeatmapRequired) {
 			httputil.WriteError(w, http.StatusBadRequest, "Bad Request", err.Error(), r.URL.Path)
@@ -403,22 +394,7 @@ func (h *Handler) UpdateActivity(w http.ResponseWriter, r *http.Request) {
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to update activity", r.URL.Path)
 		return
 	}
-	if activity == nil {
-		httputil.WriteError(w, http.StatusNotFound, "Not Found", "activity not found", r.URL.Path)
-		return
-	}
-	if valueCheckInputChanged(update, *existing) {
-		// The update queued a durable re-check in its transaction; this
-		// one only lets the response carry the re-checked totals.
-		ch, reErr := h.DB.ApplyActivityTotals(r.Context(), id, database.TotalsOptions{})
-		if reErr != nil {
-			slog.Warn("update activity: re-check totals failed", "id", id, "error", reErr)
-		} else if ch.EffectiveChanged {
-			if refreshed, getErr := h.DB.GetActivity(r.Context(), id); getErr == nil && refreshed != nil {
-				activity = refreshed
-			}
-		}
-	}
+	var postCommitErrs []error
 	locationChanged := update.LocationLat != nil || update.LocationLng != nil
 	if locationChanged {
 		if err := h.DB.UpdateActivityLocationCountryFields(r.Context(), id, "", ""); err != nil {
@@ -434,78 +410,35 @@ func (h *Handler) UpdateActivity(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 		}
-	}
-	if locationChanged {
 		if err := h.DB.RefreshActivityVisitedCountries(r.Context(), id); err != nil {
 			slog.Warn("update activity: refresh visited countries failed", "id", id, "error", err)
 		}
-		if refreshed, err := h.DB.GetActivity(r.Context(), id); err == nil && refreshed != nil {
+		refreshed, err := h.DB.GetActivity(r.Context(), id)
+		if err != nil {
+			slog.Warn("update activity: reload after location update failed", "id", id, "error", err)
+			postCommitErrs = append(postCommitErrs, fmt.Errorf("reload activity after location update: %w", err))
+		} else if refreshed == nil {
+			slog.Warn("update activity: activity missing after location update", "id", id)
+			postCommitErrs = append(postCommitErrs, fmt.Errorf("reload activity after location update: %w", database.ErrNotFound))
+		} else {
 			activity = refreshed
 		}
 	}
 
-	// Refresh .meta companion with updated user fields.
-	freshAct, _ := h.DB.GetActivity(r.Context(), id)
-	if h.ShadowFS != nil && freshAct != nil && freshAct.FileID != nil && *freshAct.FileID != "" {
-		sidecar.WriteMetaCompanion(r.Context(), h.ShadowFS, h.DB, userID, id, *freshAct.FileID, nil, freshAct)
+	reconciled, recErr := h.activitySync().ReconcileAfterChange(r.Context(), existing, activity, activitysync.ReconcileOptions{
+		ForceSidecarRefresh:  activityUpdateIsEmpty(&update),
+		ForceFilePathRefresh: activityUpdateAffectsFileSchema(&update),
+	})
+	if reconciled != nil {
+		activity = reconciled
 	}
-	if activityUpdateAffectsFileSchema(&update) {
-		h.refreshActivityFilePathBestEffort(r.Context(), userID, id, "")
+	if recErr != nil {
+		postCommitErrs = append(postCommitErrs, recErr)
 	}
-
-	// Side-effect: toggle heatmap data when the effective exclusion changes.
-	if existing.ExcludeFromHeatmap != activity.ExcludeFromHeatmap {
-		if activity.ExcludeFromHeatmap {
-			_ = h.DB.DeleteHeatmapData(r.Context(), id)
-		} else {
-			interval, _ := h.DB.GetUserHeatmapInterval(r.Context(), userID)
-			var subTypePtr *string
-			if activity.SubType != nil && *activity.SubType != "" {
-				subTypePtr = activity.SubType
-			}
-			_ = h.DB.InsertHeatmapData(r.Context(), userID, id, activity.SportType, subTypePtr, activity.StartedAt, interval)
-		}
-		h.DB.InvalidateTerraIncognitaCache(r.Context(), userID)
-	}
-
-	// Side-effect: recalc best efforts when Records grouping inputs change.
-	if bestEffortGroupingInputChanged(update, *existing) && h.BestEfforts != nil {
-		actID := id
-		svc := h.BestEfforts
-		// Cancel any in-flight job for this activity before re-dispatching.
-		shutdown.Cancel("best-efforts-sport-edit:" + actID)
-		shutdown.Go("best-efforts-sport-edit:"+actID, func(ctx context.Context) {
-			// Compute-then-replace: upsert new sport_group first, then remove stale entries.
-			// This avoids a window where no best efforts exist (crash-safe: upsert is idempotent).
-			info, err := h.DB.GetBestEffortActivityInfo(ctx, actID)
-			if err != nil {
-				slog.Warn("update activity: get best effort activity info failed", "id", actID, "error", err)
-				return
-			}
-			if info == nil {
-				if err := h.DB.DeleteBestEffortsForActivity(ctx, userID, actID); err != nil {
-					slog.Warn("update activity: delete ineligible best efforts failed", "id", actID, "error", err)
-				}
-				return
-			}
-			stream, _, err := h.DB.GetEffectiveStreamPoints(ctx, actID)
-			if err != nil {
-				slog.Warn("update activity: get stream points for best efforts failed", "id", actID, "error", err)
-				return
-			}
-			if _, err := svc.ComputeForActivity(ctx, *info, stream); err != nil {
-				slog.Warn("update activity: compute best efforts failed", "id", actID, "error", err)
-				return
-			}
-			// Delete stale entries from the old sport_group (different from the new one).
-			newGroup := bestefforts.DetermineSportGroup(info.SportType, info.SubType, info.IsIndoor, info.IsVirtual, info.IsElectric)
-			if _, err := h.DB.Pool.Exec(ctx,
-				`DELETE FROM best_efforts WHERE user_id = $1 AND activity_id = $2 AND sport_group != $3`,
-				userID, actID, newGroup,
-			); err != nil {
-				slog.Warn("update activity: delete stale sport_group best efforts failed", "id", actID, "error", err)
-			}
-		})
+	if err := errors.Join(postCommitErrs...); err != nil {
+		slog.Error("update activity: reconcile side effects failed", "id", id, "error", err)
+		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "activity updated, but side-effect reconciliation failed", r.URL.Path)
+		return
 	}
 
 	// Populate fusion membership fields.
@@ -531,55 +464,6 @@ func (h *Handler) reverseManualLocationCountry(ctx context.Context, userID strin
 		return h.Stage1Deps.Geocoder.Reverse(ctx, h.DB, userID, lat, lng)
 	}
 	return enrichment.ReverseGeocode(ctx, h.DB, userID, lat, lng)
-}
-
-// valueCheckInputChanged reports whether the update changes an input of the
-// value plausibility check (sport and indoor/virtual context).
-func valueCheckInputChanged(update model.ActivityUpdate, existing model.Activity) bool {
-	if update.SportType != nil && *update.SportType != existing.SportType {
-		return true
-	}
-	if update.SubType != nil {
-		existingSubType := ""
-		if existing.SubType != nil {
-			existingSubType = *existing.SubType
-		}
-		if *update.SubType != existingSubType {
-			return true
-		}
-	}
-	if update.IsIndoor != nil && *update.IsIndoor != existing.IsIndoor {
-		return true
-	}
-	return update.IsVirtual != nil && *update.IsVirtual != existing.IsVirtual
-}
-
-func bestEffortGroupingInputChanged(update model.ActivityUpdate, existing model.Activity) bool {
-	if update.SportType != nil && *update.SportType != existing.SportType {
-		return true
-	}
-	if update.SubType != nil {
-		existingSubType := ""
-		if existing.SubType != nil {
-			existingSubType = *existing.SubType
-		}
-		if *update.SubType != existingSubType {
-			return true
-		}
-	}
-	if update.IsIndoor != nil && *update.IsIndoor != existing.IsIndoor {
-		return true
-	}
-	if update.IsVirtual != nil && *update.IsVirtual != existing.IsVirtual {
-		return true
-	}
-	if update.IsElectric != nil && *update.IsElectric != existing.IsElectric {
-		return true
-	}
-	if update.ExcludeFromStats != nil && *update.ExcludeFromStats != existing.ExcludeFromStats {
-		return true
-	}
-	return false
 }
 
 func (h *Handler) DeleteActivity(w http.ResponseWriter, r *http.Request) {

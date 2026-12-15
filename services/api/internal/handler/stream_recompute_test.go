@@ -195,7 +195,7 @@ func (e *rvtEnv) srDirect(id string) {
 	if err := DetectAndStoreLaps(e.ctx, e.h.DB, id, e.userID); err != nil {
 		e.t.Fatal(err)
 	}
-	if err := e.h.recomputeBestEffortsAndRunningForm(e.ctx, id, "running", true, true); err != nil {
+	if err := e.h.recomputeBestEffortsAndRunningForm(e.ctx, e.userID, id, "running", true, true); err != nil {
 		e.t.Fatal(err)
 	}
 	if _, err := e.h.recomputeActivityTSS(e.ctx, e.userID, id); err != nil {
