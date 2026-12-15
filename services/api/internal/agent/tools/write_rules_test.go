@@ -473,3 +473,37 @@ func TestCreateAutomationRuleToolIgnoresUncodedModifierNamedTags(t *testing.T) {
 		t.Fatalf("coded Indoor tag err = %v, want action_conflicts_tag", err)
 	}
 }
+
+func TestRuleConfirmationPinsRevision(t *testing.T) {
+	pool := testdb.Open(t)
+	user := insertActivityToolUser(t, pool)
+	db := &database.DB{Pool: pool}
+	for _, tool := range []string{"update_automation_rule", "disable_automation_rule"} {
+		rule := insertAutomationRuleToolRule(t, db, user, tool)
+		e := ruleWriteEnvelope(t, pool, user, tool)
+		payload := map[string]any{"rule_id": rule.ID}
+		if tool == "update_automation_rule" {
+			payload["fields"] = map[string]string{"name": "Stale"}
+		}
+		args, err := json.Marshal(payload)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req := ToolExecutionRequest{UserID: user, SessionID: uuid.NewString(), ToolCallID: uuid.NewString(), ToolName: tool, Args: args}
+		if _, err := e.PrepareConfirmation(t.Context(), req); err != nil {
+			t.Fatal(err)
+		}
+		name := tool + " edited"
+		if _, err := db.UpdateRule(t.Context(), rule.ID, user, &model.AutomationRuleUpdate{Name: &name}); err != nil {
+			t.Fatal(err)
+		}
+		confirmEnvelopeTool(t, e, req.SessionID, req.ToolCallID)
+		if _, err := e.ExecuteConfirmed(t.Context(), req); !errors.Is(err, database.ErrRuleVersionMismatch) {
+			t.Fatalf("%s: %v", tool, err)
+		}
+		got, err := db.GetRule(t.Context(), rule.ID, user)
+		if err != nil || got.Name != name || !got.IsActive {
+			t.Fatalf("%s: %#v %v", tool, got, err)
+		}
+	}
+}
