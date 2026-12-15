@@ -461,11 +461,17 @@ LEFT JOIN checkpoint_course_projection cp ON cp.segment_id = s.id`
 		}
 		return fmt.Sprintf("$%d", isAdminPlaceholderIdx)
 	}
-	resolvedScopesExpr := "NULL::uuid[]"
-	if len(p.VisibleAccessScopeIDs) > 0 {
-		args = append(args, p.VisibleAccessScopeIDs)
-		resolvedScopesExpr = fmt.Sprintf("$%d::uuid[]", argIdx)
-		argIdx++
+	var resolvedScopesExpr string
+	resolvedScopes := func() string {
+		if len(p.VisibleAccessScopeIDs) == 0 {
+			return "NULL::uuid[]"
+		}
+		if resolvedScopesExpr == "" {
+			args = append(args, p.VisibleAccessScopeIDs)
+			resolvedScopesExpr = fmt.Sprintf("$%d::uuid[]", argIdx)
+			argIdx++
+		}
+		return resolvedScopesExpr
 	}
 
 	var visibilityClause string
@@ -478,7 +484,7 @@ LEFT JOIN checkpoint_course_projection cp ON cp.segment_id = s.id`
 			case "private":
 				parts = append(parts, fmt.Sprintf("(s.visibility = 'private' AND (s.created_by = $1 OR %s = true OR %s))", isAdminPlaceholder(), governanceTargetVisibleSQL("'course'", "s.id", "$1::uuid")))
 			case "shared":
-				parts = append(parts, "("+sharedSegmentAccessWithScopesSQL("s", "$1", isAdminPlaceholder(), resolvedScopesExpr)+" OR "+governanceTargetVisibleSQL("'course'", "s.id", "$1::uuid")+")")
+				parts = append(parts, "("+sharedSegmentAccessWithScopesSQL("s", "$1", isAdminPlaceholder(), resolvedScopes())+" OR "+governanceTargetVisibleSQL("'course'", "s.id", "$1::uuid")+")")
 			}
 		}
 		switch len(parts) {
@@ -490,7 +496,7 @@ LEFT JOIN checkpoint_course_projection cp ON cp.segment_id = s.id`
 			visibilityClause = "(" + strings.Join(parts, " OR ") + ")"
 		}
 	} else {
-		visibilityClause = "(" + visibleSegmentAccessWithScopesSQL("s", "$1", isAdminPlaceholder(), resolvedScopesExpr) + " OR " + governanceTargetVisibleSQL("'course'", "s.id", "$1::uuid") + ")"
+		visibilityClause = "(" + visibleSegmentAccessWithScopesSQL("s", "$1", isAdminPlaceholder(), resolvedScopes()) + " OR " + governanceTargetVisibleSQL("'course'", "s.id", "$1::uuid") + ")"
 	}
 	where := fmt.Sprintf(" WHERE %s", visibilityClause)
 

@@ -285,3 +285,37 @@ func latestSegmentVersionID(t *testing.T, db *DB, segmentID string) string {
 	}
 	return versionID
 }
+
+func TestListSegmentsVisibilityFiltersWithResolvedScopes(t *testing.T) {
+	db, userID := activitiesParentTestDB(t)
+	name := "visibility-" + userID
+	segment := createCompletedFilterSegment(t, db, userID, name)
+	t.Cleanup(func() {
+		_, _ = db.Pool.Exec(context.Background(), "DELETE FROM segments WHERE id = $1", segment.ID)
+	})
+
+	for _, tc := range []struct {
+		filter string
+		want   int
+	}{
+		{"public", 1},
+		{"private", 0},
+		{"public,private", 1},
+		{"shared", 0},
+		{"public,shared,private", 1},
+		{"unknown", 0},
+	} {
+		t.Run(tc.filter, func(t *testing.T) {
+			result, err := db.ListSegments(t.Context(), model.ListSegmentsParams{
+				UserID: userID, Name: name, VisibilityFilter: tc.filter,
+				VisibleAccessScopeIDs: []string{"00000000-0000-4000-8000-000000000099"},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(result.Segments) != tc.want || tc.want == 1 && result.Segments[0].ID != segment.ID {
+				t.Fatalf("got %v, want %d matching segments", result.Segments, tc.want)
+			}
+		})
+	}
+}
