@@ -13,6 +13,70 @@ import (
 // per-step limit. The model may call the tool again in the next step.
 const notExecutedToolResult = `{"status":"not_executed","reason":"per_step_limit"}`
 
+// runTools pairs calls with results in delivery order. A user question ends
+// the turn immediately, even when the response contains more calls.
+func (t *chatTurn) runTools(ctx context.Context, res collectedStreamResult, routing bool) (askedUser bool, err error) {
+	t.messages = append(t.messages, conversationMessage{
+		Role:             "assistant",
+		Content:          res.content,
+		ToolCalls:        res.toolCalls,
+		ReasoningContent: res.reasoningContent,
+		ReasoningDetails: res.reasoningDetails,
+	})
+	overLimit := registryCallsOverLimit(res.toolCalls, t.profile.MaxToolsPerTurn)
+	exposure := t.exposure
+	exposure.choosing = routing
+	executedRegistryTool := false
+	// Defer entity loads so they cannot evict tools needed later in this step.
+	type entityLoad struct{ args, result string }
+	var entityLoads []entityLoad
+	for idx, call := range res.toolCalls {
+		if content, isMeta, isErr := exposure.handleMetaCall(call); isMeta {
+			t.messages = append(t.messages, conversationMessage{
+				Role: "tool", Content: content, ToolCallID: call.ID, IsError: isErr, IsMeta: true,
+			})
+			continue
+		}
+		msg, raw, err := t.agent.executeToolCall(ctx, t.req, call, t.hops+1, t.sink, exposure, t.trust, &t.tools, overLimit[idx])
+		if err != nil {
+			return false, err
+		}
+		if msg.Role == "" {
+			exposure.choosing = false
+			return true, nil
+		}
+		if !overLimit[idx] {
+			executedRegistryTool = true
+			exposure.markCalled(call.Name)
+			if call.Name == "resolve_entity" && !msg.IsError {
+				entityLoads = append(entityLoads, entityLoad{call.Args, raw})
+			}
+		}
+		t.messages = append(t.messages, msg)
+	}
+	exposure.choosing = false
+	for _, load := range entityLoads {
+		exposure.loadForEntity(load.args, load.result)
+	}
+	// A choice step that already ran a tool was the required first call.
+	if routing && executedRegistryTool {
+		t.forcePending = false
+	}
+	if !executedRegistryTool && t.metaSteps < maxMetaStepsPerTurn {
+		t.metaSteps++
+		return false, nil
+	}
+	t.hops++
+	compressOldToolResults(t.messages)
+	return false, t.sink.Send(SSEEvent{
+		Type:   EventThinking,
+		ID:     t.req.MessageID,
+		Code:   CodeHop,
+		Params: map[string]any{ParamHopN: t.hops, ParamHopMax: t.maxHops},
+		Step:   fmt.Sprintf(ThinkingHopFmt, t.hops, t.maxHops),
+	})
+}
+
 // registryCallsOverLimit marks, in delivered order, the registry tool calls
 // of a step after the first maxCalls. Meta tool calls are never marked and do
 // not count towards the limit.

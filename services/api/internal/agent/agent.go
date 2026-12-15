@@ -146,21 +146,19 @@ func (a *Agent) Stream(ctx context.Context, req ChatRequest, sink SSESink) error
 	}
 
 	t := chatTurn{
-		req: req, sink: sink, cfg: cfg, stream: streamHop,
+		agent: a, req: req, sink: sink, cfg: cfg, stream: streamHop,
 		profile: profile, contextWindow: contextWindow, exposure: exposure,
-		messages: messages, forcePending: exposure.forceFirstTool,
+		trust: trust, tools: toolTurn{limit: resultLimit},
+		messages: messages, maxHops: maxHopsForProfile(profile),
+		forcePending: exposure.forceFirstTool,
 	}
 	hasStreamedContent := false
 	var preface bool
-	turn := toolTurn{limit: resultLimit}
-	maxHops := maxHopsForProfile(profile)
-	hops := 0
-	metaSteps := 0
 	routePending := exposure.routeFirst
 	stopReason := ""
-	for hops < maxHops {
+	for t.hops < t.maxHops {
 		// The last round offers no tools, so the model has to answer.
-		toolsAllowed := hops < maxHops-1
+		toolsAllowed := t.hops < t.maxHops-1
 		routing := routePending && toolsAllowed && !exposure.answerWithoutTools
 		routePending = false
 		params, err := t.stepRequest(toolsAllowed, routing)
@@ -171,8 +169,7 @@ func (a *Agent) Stream(ctx context.Context, req ChatRequest, sink SSESink) error
 		if err != nil {
 			return err
 		}
-		toolCalls := res.toolCalls
-		if len(toolCalls) == 0 {
+		if len(res.toolCalls) == 0 {
 			hasStreamedContent = hasStreamedContent || res.streamed
 			stopReason = StopReasonCompleted
 			// The tool-free last round is only reached when the step before
@@ -184,71 +181,9 @@ func (a *Agent) Stream(ctx context.Context, req ChatRequest, sink SSESink) error
 			break
 		}
 
-		// Every call keeps its place in the assistant message and gets a
-		// result, so call/result pairs stay complete. Calls run in the
-		// delivered order; registry calls over the per-step limit are
-		// answered with notExecutedToolResult instead of running.
 		preface = preface || res.streamed
-		overLimit := registryCallsOverLimit(toolCalls, profile.MaxToolsPerTurn)
-		t.messages = append(t.messages, conversationMessage{
-			Role:             "assistant",
-			Content:          res.content,
-			ToolCalls:        toolCalls,
-			ReasoningContent: res.reasoningContent,
-			ReasoningDetails: res.reasoningDetails,
-		})
-		executedRegistryTool := false
-		// Read tools for a resolved entity are loaded after the step, so
-		// loading them cannot evict a tool a later call of the step uses.
-		var entityLoads [][2]string
-		exposure.choosing = routing
-		for idx, call := range toolCalls {
-			if content, isMeta, isErr := exposure.handleMetaCall(call); isMeta {
-				t.messages = append(t.messages, conversationMessage{Role: "tool", Content: content, ToolCallID: call.ID, IsError: isErr, IsMeta: true})
-				continue
-			}
-			msg, raw, err := a.executeToolCall(ctx, req, call, hops+1, sink, exposure, trust, &turn, overLimit[idx])
-			if err != nil {
-				return err
-			}
-			if msg.Role == "" {
-				exposure.choosing = false
-				return nil
-			}
-			if !overLimit[idx] {
-				executedRegistryTool = true
-				exposure.markCalled(call.Name)
-				if call.Name == "resolve_entity" && !msg.IsError {
-					entityLoads = append(entityLoads, [2]string{call.Args, raw})
-				}
-			}
-			t.messages = append(t.messages, msg)
-		}
-
-		exposure.choosing = false
-		for _, load := range entityLoads {
-			exposure.loadForEntity(load[0], load[1])
-		}
-		// A choice step that already ran a tool was the required first call.
-		if routing && executedRegistryTool {
-			t.forcePending = false
-		}
-
-		// Steps with only load_tools or answer_without_tools do not count as a
-		// step; their number is bounded by the load_tools limit.
-		if !executedRegistryTool && metaSteps < maxMetaStepsPerTurn {
-			metaSteps++
-			continue
-		}
-		hops++
-		compressOldToolResults(t.messages)
-		if err := sink.Send(SSEEvent{
-			Type:   EventThinking,
-			ID:     req.MessageID,
-			Code:   CodeHop,
-			Params: map[string]any{ParamHopN: hops, ParamHopMax: maxHops},
-			Step:   fmt.Sprintf(ThinkingHopFmt, hops, maxHops),
-		}); err != nil {
+		askedUser, err := t.runTools(ctx, res, routing)
+		if err != nil || askedUser {
 			return err
 		}
 	}
@@ -258,7 +193,7 @@ func (a *Agent) Stream(ctx context.Context, req ChatRequest, sink SSESink) error
 		stopReason = StopReasonHopLimit
 	}
 
-	if !hasStreamedContent && hops > 0 && t.reads.status != "failed" {
+	if !hasStreamedContent && t.hops > 0 && t.reads.status != "failed" {
 		if err := t.summarize(ctx); err != nil {
 			return err
 		}
@@ -269,7 +204,7 @@ func (a *Agent) Stream(ctx context.Context, req ChatRequest, sink SSESink) error
 	done := SSEEvent{
 		Type: EventDone, ID: req.MessageID, Sources: []string{"llm"},
 		ReadStatus: t.reads.status, AuxiliaryRead: t.reads.auxiliary,
-		Hops: hops, StopReason: stopReason, ContextWindow: contextWindow,
+		Hops: t.hops, StopReason: stopReason, ContextWindow: contextWindow,
 	}
 	if t.reads.status == "failed" {
 		done.Code, done.CodeText = CodeReadFailed, "I could not check the data just now."

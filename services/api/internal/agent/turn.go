@@ -9,6 +9,7 @@ import (
 
 // chatTurn owns the state shared by successive requests for one user message.
 type chatTurn struct {
+	agent         *Agent
 	req           ChatRequest
 	sink          SSESink
 	cfg           LLMConfig
@@ -16,8 +17,13 @@ type chatTurn struct {
 	profile       *ModelProfile
 	contextWindow int
 	exposure      *exposureState
+	trust         *WriteTrustTurn
+	tools         toolTurn
 
 	messages     []conversationMessage
+	maxHops      int
+	hops         int
+	metaSteps    int
 	forcePending bool
 	lastOffer    string
 
