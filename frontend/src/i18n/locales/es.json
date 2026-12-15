@@ -3,6 +3,7 @@
     "settings": "Ajustes",
     "logout": "Cerrar sesión",
     "language": "Idioma",
+    "languageLoadFailed": "No se pudo cargar el idioma «{{language}}».",
     "openUserMenu": "Abrir menú de usuario",
     "loading": "Cargando...",
     "close": "Cerrar",

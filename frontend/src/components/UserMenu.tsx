@@ -49,7 +49,7 @@ export default function UserMenu() {
   }
 
   const handleLocaleChange = async (nextLocale: SupportedLanguage) => {
-    if (nextLocale === locale || savingLocale) return
+    if (savingLocale) return
     setSavingLocale(nextLocale)
     try {
       await setLocale(nextLocale)

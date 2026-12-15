@@ -3,6 +3,7 @@
     "settings": "Settings",
     "logout": "Log out",
     "language": "Language",
+    "languageLoadFailed": "Could not load {{language}}.",
     "openUserMenu": "Open user menu",
     "loading": "Loading...",
     "close": "Close",

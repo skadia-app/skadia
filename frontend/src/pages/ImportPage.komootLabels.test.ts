@@ -14,11 +14,12 @@ import {
 
 describe('Komoot import labels', () => {
   it('uses route wording for route-only imports', () => {
+    const t = i18n.t.bind(i18n)
     const selection = { importRecorded: false, importPlanned: true, importPhotos: false }
 
-    expect(komootProgressLabel(129, 129, selection)).toBe('Route 129 / 129')
-    expect(komootCompletionLog(129, selection)).toBe('Abgeschlossen — 129 Routen importiert')
-    expect(komootAvailabilityText(selection)).toBe('Die importierten Routen sind nun verfügbar.')
+    expect(komootProgressLabel(129, 129, selection, t)).toBe('Route 129 / 129')
+    expect(komootCompletionLog(129, selection, t)).toBe('Abgeschlossen — 129 Routen importiert')
+    expect(komootAvailabilityText(selection, t)).toBe('Die importierten Routen sind nun verfügbar.')
   })
 
   it('localizes route-only progress and phases in English', async () => {

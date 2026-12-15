@@ -3,6 +3,7 @@
     "settings": "Einstellungen",
     "logout": "Abmelden",
     "language": "Sprache",
+    "languageLoadFailed": "Die Sprache „{{language}}“ konnte nicht geladen werden.",
     "openUserMenu": "Benutzermenü öffnen",
     "loading": "Laden...",
     "close": "Schließen",

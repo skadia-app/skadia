@@ -2,7 +2,7 @@ import { createContext, useContext, useEffect } from 'react'
 import { Outlet } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { getMe, updateMe, type MeData } from '@/api/auth'
-import { setLanguagePreference } from '@/i18n/i18n'
+import { i18n, setLanguagePreference } from '@/i18n/i18n'
 import type { SupportedLanguage } from '@/i18n/languages'
 import type { UnitSystem } from '@/lib/units'
 import { FALLBACK_LANGUAGE } from '@/i18n/languages'
@@ -34,7 +34,6 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
     mutationFn: updateMe,
     onSuccess: updatedUser => {
       queryClient.setQueryData(['me'], updatedUser)
-      void setLanguagePreference(updatedUser.locale)
     },
   })
 
@@ -61,6 +60,11 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
         locale,
         units,
         setLocale: async nextLocale => {
+          // A profile save can succeed even when the catalog download fails.
+          if (nextLocale === user?.locale) {
+            if (i18n.language !== nextLocale) void setLanguagePreference(nextLocale)
+            return
+          }
           await preferenceMutation.mutateAsync({ locale: nextLocale })
         },
         setUnits: async nextUnits => {

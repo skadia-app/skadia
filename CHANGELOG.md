@@ -44,6 +44,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ### Changed
 
+- At startup, Skadia loads only your chosen language and the English fallback. If the download fails, you can keep using the current language and retry without reloading the page.
 - An equipment condition such as “is not Bike A” also matches activities without primary equipment. Add “is set” to limit it to other assigned equipment. An explicit tag removal can remove manually assigned tags.
 - Manual rule runs, recalculations and repeated imports update activity data without sending notifications, dispatching webhooks or starting scheduled tasks. New imports evaluate enrichment rules after processing the activity.
 

@@ -3,6 +3,8 @@ import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { i18n } from '@/i18n/i18n'
+import { resources } from '@/i18n/resources'
 import { LANGUAGE_STORAGE_KEY } from '@/i18n/languagePreference'
 import { clearToken, setToken } from '@/lib/auth'
 import { ToastProvider } from '@/lib/toast'
@@ -58,6 +60,8 @@ describe('public language selector', () => {
   afterEach(() => {
     clearToken()
     vi.unstubAllGlobals()
+    vi.restoreAllMocks()
+    if (!i18n.hasResourceBundle('it', 'translation')) i18n.addResourceBundle('it', 'translation', resources.it)
   })
 
   beforeEach(() => {
@@ -117,7 +121,14 @@ describe('public language selector', () => {
     expect(screen.getByRole('group', { name: 'Sprache' })).toBeInTheDocument()
   })
 
-  it('registers the new account with the language chosen before sign-in', async () => {
+  it.each(['ready', 'unavailable'])('registers in the chosen language when the catalog is %s', async state => {
+    if (state === 'unavailable') {
+      i18n.removeResourceBundle('it', 'translation')
+      stubRefreshEndpoint(false)
+      vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+        throw new Error('denied')
+      })
+    }
     const { container } = renderPublicRoutes('/register')
     await waitFor(() => expect(authMock.getAuthConfig).toHaveBeenCalled())
 
