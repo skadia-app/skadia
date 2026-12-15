@@ -287,7 +287,7 @@ describe('AutomationRulesPage rule summaries', () => {
 
     fireEvent.click(await screen.findByRole('button', { name: 'Preview' }))
 
-    expect(await screen.findByText(/Only the newest 500 of 1200 activities were checked\./)).toBeInTheDocument()
+    expect(await screen.findByText(/Only the newest 500 of 1,200 activities were checked\./)).toBeInTheDocument()
   })
 
   describe('rule warnings and the start-task action', () => {

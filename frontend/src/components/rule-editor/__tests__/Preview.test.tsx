@@ -265,6 +265,42 @@ describe('RulePreview', () => {
     await waitFor(() => expect(applyRules).toHaveBeenCalledWith({ override_tag_removals: true }))
   })
 
+  it.each(['all', 'rule-1'])('restarts pagination and applies the previewed range and sport for %s', async selected => {
+    const response = {
+      matches: [],
+      total_matches: 55,
+      truncated: true,
+      scanned_activities: 80,
+      total_activities: 80,
+      comparison: { added_count: 0, removed_count: 0, changed_count: 0, skipped_count: 0, truncated: false, items: [] },
+    }
+    vi.mocked(dryRunAllRules).mockResolvedValue(response)
+    vi.mocked(dryRunSingleRule).mockResolvedValue(response)
+    vi.mocked(applyRules).mockResolvedValue({ job_id: 'job' })
+    vi.mocked(applySingleRule).mockResolvedValue({ job_id: 'job' })
+    renderPreview(selected)
+    fireEvent.click(await screen.findByRole('button', { name: 'Next' }))
+    expect(await screen.findByRole('button', { name: 'Back' })).toBeInTheDocument()
+    fireEvent.change(screen.getByLabelText('From (UTC)'), { target: { value: '2026-03-08' } })
+    expect(screen.queryByRole('button', { name: 'Back' })).not.toBeInTheDocument()
+    fireEvent.change(screen.getByLabelText('To (UTC)'), { target: { value: '2026-03-07' } })
+    expect(screen.getByRole('alert')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Apply now' })).not.toBeInTheDocument()
+    fireEvent.change(screen.getByLabelText('To (UTC)'), { target: { value: '2026-03-08' } })
+    fireEvent.change(screen.getByRole('combobox', { name: 'Sport' }), { target: { value: 'cycling' } })
+    const options = { from: '2026-03-08', to: '2026-03-08', sport_type: 'cycling' }
+    expect(await screen.findByText('Checked 80 of 80 activities in the selection.')).toBeInTheDocument()
+    expect(screen.getByText('Cycling · 2026-03-08 – 2026-03-08 (UTC)')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Apply now' }))
+    if (selected === 'all') {
+      expect(dryRunAllRules).toHaveBeenLastCalledWith(0, options)
+      await waitFor(() => expect(applyRules).toHaveBeenLastCalledWith(options))
+    } else {
+      expect(dryRunSingleRule).toHaveBeenLastCalledWith(selected, true, 0, options)
+      await waitFor(() => expect(applySingleRule).toHaveBeenLastCalledWith(selected, options))
+    }
+  })
+
   it('hides override_tag_removals checkbox on gear rules', async () => {
     const gearRule = makeRule({
       id: 'gear-rule',
@@ -285,6 +321,8 @@ describe('RulePreview', () => {
 
     renderPreview('gear-rule', [gearRule])
     expect(await screen.findByText(/Service due/)).toBeInTheDocument()
+    expect(screen.queryByLabelText('From (UTC)')).not.toBeInTheDocument()
+    expect(screen.queryByRole('combobox')).not.toBeInTheDocument()
     expect(screen.queryByRole('checkbox', { name: /Override manual tag removals/ })).not.toBeInTheDocument()
   })
 
