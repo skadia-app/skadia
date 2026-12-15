@@ -3,6 +3,7 @@ package rules
 import (
 	"encoding/json"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -124,5 +125,24 @@ func TestTemplateProjectionKeepsLocalDate(t *testing.T) {
 	got := RenderTemplate("{weekday} {timezone} {started_at}", ctx, TemplateOptions{Locale: "en"})
 	if got != "Monday" {
 		t.Errorf("local weekday: got %q", got)
+	}
+}
+
+func TestTemplatePreviewScalarParity(t *testing.T) {
+	raw, err := os.ReadFile("../../../../frontend/src/components/rule-editor/templateScalars.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	if err := json.Unmarshal(raw, &names); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(names, templateScalarsV2) {
+		t.Fatal("templateScalars.json differs from the renderer allowlist")
+	}
+	for _, name := range names {
+		if templateSourcesV2[name] == "" {
+			t.Errorf("no template input source for %s", name)
+		}
 	}
 }
