@@ -433,7 +433,7 @@ func TestGearMaintenanceCountsBeforePaging(t *testing.T) {
 		INSERT INTO gear_service_intervals (component_id, name, metric_key, interval_type, interval_value)
 		VALUES ($1, 'Check', 'moving_time_s', 'moving_time_s', 21600),
 		       ($1, 'Replace', 'distance_m', 'distance_m', 800000)`, component)
-	dashboard, err := fx.db.GetMaintenanceAlerts(t.Context(), fx.userID)
+	dashboard, err := fx.db.GetMaintenanceAlerts(t.Context(), fx.userID, "")
 	if err != nil || len(dashboard) != 2 {
 		t.Fatalf("dashboard alerts = %v, err = %v", dashboard, err)
 	}
@@ -480,7 +480,7 @@ func TestGearMaintenanceIntervalPagesAndService(t *testing.T) {
 	fx.maintenanceExec(t, `
 		INSERT INTO gear_service_intervals (component_id, name, metric_key, interval_type, interval_value)
 		SELECT $1, 'Check', 'distance_m', 'distance_m', 100 FROM generate_series(1,23)`, component)
-	dashboard, err := fx.db.GetMaintenanceAlerts(t.Context(), fx.userID)
+	dashboard, err := fx.db.GetMaintenanceAlerts(t.Context(), fx.userID, "")
 	if err != nil || len(dashboard) != 20 {
 		t.Fatalf("dashboard alerts = %d, err = %v", len(dashboard), err)
 	}
@@ -633,9 +633,17 @@ func TestGearMaintenanceReadOnlyIsolation(t *testing.T) {
 	}{
 		{fx.userID, a, b, other.gearID}, {other.userID, b, a, fx.gearID},
 	} {
-		alerts, err := fx.db.GetMaintenanceAlerts(ctx, pair.user)
+		alerts, err := fx.db.GetMaintenanceAlerts(ctx, pair.user, "")
 		if err != nil || len(alerts) != 1 || alerts[0].ComponentID != pair.own {
 			t.Fatalf("dashboard: %v, err=%v", alerts, err)
+		}
+		bikeAlerts, err := fx.db.GetMaintenanceAlerts(ctx, pair.user, "bike")
+		if err != nil || len(bikeAlerts) != 1 || bikeAlerts[0].ComponentID != pair.own {
+			t.Fatalf("scoped bike alerts under readonly pool: %v, err=%v", bikeAlerts, err)
+		}
+		shoeAlerts, err := fx.db.GetMaintenanceAlerts(ctx, pair.user, "shoes")
+		if err != nil || len(shoeAlerts) != 0 {
+			t.Fatalf("scoped shoes alerts under readonly pool: %v, err=%v", shoeAlerts, err)
 		}
 		for _, deps := range []*Deps{{DB: fx.db}, {Readonly: fx.db.ReadonlyPool}} {
 			for _, tc := range []struct {
@@ -668,7 +676,7 @@ func TestGearMaintenanceReadOnlyIsolation(t *testing.T) {
 	if _, err := executeQueryGearMaintenance(ctx, &Deps{DB: fx.db}, fx.userID, json.RawMessage(`{}`)); err == nil {
 		t.Fatal("fell back to owner despite configured readonly pool")
 	}
-	if _, err := fx.db.GetMaintenanceAlerts(ctx, fx.userID); err == nil {
+	if _, err := fx.db.GetMaintenanceAlerts(ctx, fx.userID, ""); err == nil {
 		t.Fatal("dashboard fell back to owner despite configured readonly pool")
 	}
 }

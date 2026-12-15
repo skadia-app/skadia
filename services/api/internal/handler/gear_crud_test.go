@@ -1482,3 +1482,91 @@ func TestIdempotencyReplayDoesNotStoreTransient5xx(t *testing.T) {
 		t.Errorf("stored response_status_code = %d, want %d (5xx must not overwrite)", storedStatus, http.StatusCreated)
 	}
 }
+
+func TestGetMaintenanceAlertsValidatesAndFiltersByScope(t *testing.T) {
+	h, userID, pool := gearCRUDTestHandler(t)
+	ctx := context.Background()
+
+	bikeID := uuid.NewString()
+	shoeID := uuid.NewString()
+	bikeCompID := uuid.NewString()
+	shoeCompID := uuid.NewString()
+
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO gear (id, user_id, name, type, scope)
+		VALUES ($1, $3, 'Road Bike', 'bike.road', 'bike'),
+		       ($2, $3, 'Trail Shoe', 'shoes.running', 'shoes')`,
+		bikeID, shoeID, userID); err != nil {
+		t.Fatalf("insert gear: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO gear_components (id, gear_id, name, type, total_distance_m)
+		VALUES ($1, $2, 'Chain', 'drivetrain', 600000),
+		       ($3, $4, 'Outsole', 'other', 550000)`,
+		bikeCompID, bikeID, shoeCompID, shoeID); err != nil {
+		t.Fatalf("insert components: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO gear_service_intervals (component_id, name, metric_key, interval_type, interval_value)
+		VALUES ($1, 'Replace', 'distance_m', 'distance_m', 500000),
+		       ($2, 'Replace', 'distance_m', 'distance_m', 500000)`,
+		bikeCompID, shoeCompID); err != nil {
+		t.Fatalf("insert intervals: %v", err)
+	}
+
+	doAlerts := func(target string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodGet, target, nil)
+		req = req.WithContext(context.WithValue(req.Context(), middleware.UserIDKey, userID))
+		rr := httptest.NewRecorder()
+		h.GetMaintenanceAlerts(rr, req)
+		return rr
+	}
+
+	// Invalid scope → 400 gear.unknown_scope
+	badRR := doAlerts("/api/v1/gear/maintenance-alerts?scope=bogus")
+	if badRR.Code != http.StatusBadRequest {
+		t.Fatalf("invalid scope status = %d, want 400: %s", badRR.Code, badRR.Body.String())
+	}
+	var errBody map[string]any
+	if err := json.NewDecoder(badRR.Body).Decode(&errBody); err != nil {
+		t.Fatalf("decode error body: %v", err)
+	}
+	if errBody["error"] != "gear.unknown_scope" {
+		t.Fatalf("error = %v, want gear.unknown_scope", errBody["error"])
+	}
+
+	// Scoped to shoes → only shoe alert
+	shoeRR := doAlerts("/api/v1/gear/maintenance-alerts?scope=shoes")
+	if shoeRR.Code != http.StatusOK {
+		t.Fatalf("shoes scope status = %d, want 200: %s", shoeRR.Code, shoeRR.Body.String())
+	}
+	var shoeAlerts []map[string]any
+	if err := json.NewDecoder(shoeRR.Body).Decode(&shoeAlerts); err != nil {
+		t.Fatalf("decode shoe alerts: %v", err)
+	}
+	if len(shoeAlerts) != 1 || shoeAlerts[0]["gear_id"] != shoeID {
+		t.Fatalf("shoe alerts = %#v, want only gear_id=%s", shoeAlerts, shoeID)
+	}
+
+	// Empty matching scope → 200 with JSON array []
+	winterRR := doAlerts("/api/v1/gear/maintenance-alerts?scope=winter")
+	if winterRR.Code != http.StatusOK {
+		t.Fatalf("winter scope status = %d, want 200: %s", winterRR.Code, winterRR.Body.String())
+	}
+	if got := bytes.TrimSpace(winterRR.Body.Bytes()); string(got) != "[]" {
+		t.Fatalf("winter body = %q, want []", string(got))
+	}
+
+	// Unscoped → both bike and shoe alerts
+	allRR := doAlerts("/api/v1/gear/maintenance-alerts")
+	if allRR.Code != http.StatusOK {
+		t.Fatalf("unscoped status = %d, want 200: %s", allRR.Code, allRR.Body.String())
+	}
+	var allAlerts []map[string]any
+	if err := json.NewDecoder(allRR.Body).Decode(&allAlerts); err != nil {
+		t.Fatalf("decode all alerts: %v", err)
+	}
+	if len(allAlerts) != 2 {
+		t.Fatalf("all alerts len = %d, want 2: %#v", len(allAlerts), allAlerts)
+	}
+}

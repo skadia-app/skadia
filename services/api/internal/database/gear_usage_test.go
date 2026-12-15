@@ -636,7 +636,7 @@ func TestMaintenanceAlertsCanUseElevationLoss(t *testing.T) {
 	setComponentUsageForUsageTest(t, db, componentID, 51000)
 	insertServiceIntervalForUsageTest(t, db, componentID, "elevation_loss_m", 50000)
 
-	alerts, err := db.GetMaintenanceAlerts(ctx, userID)
+	alerts, err := db.GetMaintenanceAlerts(ctx, userID, "")
 	if err != nil {
 		t.Fatalf("GetMaintenanceAlerts: %v", err)
 	}
@@ -659,7 +659,7 @@ func TestMaintenanceAlertsFilterLowProgressAndSupportAllServiceMetrics(t *testin
 	insertServiceIntervalForUsageTest(t, db, componentID, "activity_count", 10)      // 90%, visible
 	insertServiceIntervalForUsageTest(t, db, componentID, "elevation_loss_m", 50000) // below 90%, hidden
 
-	alerts, err := db.GetMaintenanceAlerts(ctx, userID)
+	alerts, err := db.GetMaintenanceAlerts(ctx, userID, "")
 	if err != nil {
 		t.Fatalf("GetMaintenanceAlerts: %v", err)
 	}
@@ -687,6 +687,88 @@ func TestMaintenanceAlertsFilterLowProgressAndSupportAllServiceMetrics(t *testin
 	}
 	if _, ok := got["moving_time_s"]; ok {
 		t.Fatalf("moving_time_s below-threshold alert was returned: %#v", alerts)
+	}
+}
+
+func TestMaintenanceAlertsFiltersByScopeAndAvoidsGlobalLimitStarvation(t *testing.T) {
+	db := mapLayerTestDB(t)
+	ctx := context.Background()
+	userID := insertTestUser(t, db)
+
+	bikeID := insertGearForUsageTest(t, db, userID, "Trail Bike")
+	bikeComp := insertComponentForUsageTest(t, db, bikeID, "Drivetrain")
+	setComponentMetricUsageForUsageTest(t, db, bikeComp, 1_000_000, 0, 0, 0, 0, 0)
+	for range 21 {
+		insertServiceIntervalForUsageTest(t, db, bikeComp, "distance_m", 100_000) // ratio 10.0, overdue
+	}
+
+	activeShoeID := uuid.NewString()
+	storedShoeID := uuid.NewString()
+	retiredShoeID := uuid.NewString()
+	for _, item := range []struct {
+		id, name, status string
+	}{
+		{activeShoeID, "Daily Trainer", "active"},
+		{storedShoeID, "Stored Runner", "stored"},
+		{retiredShoeID, "Retired Runner", "retired"},
+	} {
+		if _, err := db.Pool.Exec(ctx, `
+			INSERT INTO gear (id, user_id, name, type, scope, status)
+			VALUES ($1, $2, $3, 'shoes.running', 'shoes', $4)`,
+			item.id, userID, item.name, item.status); err != nil {
+			t.Fatalf("insert shoe %s: %v", item.name, err)
+		}
+		id := item.id
+		t.Cleanup(func() {
+			_, _ = db.Pool.Exec(context.Background(), `DELETE FROM gear WHERE id = $1`, id)
+		})
+	}
+
+	activeShoeComp := insertComponentForUsageTest(t, db, activeShoeID, "Outsole")
+	setComponentMetricUsageForUsageTest(t, db, activeShoeComp, 460_000, 0, 0, 0, 0, 0)
+	insertServiceIntervalForUsageTest(t, db, activeShoeComp, "distance_m", 500_000) // 92% due_soon
+
+	storedShoeComp := insertComponentForUsageTest(t, db, storedShoeID, "Midsole")
+	setComponentMetricUsageForUsageTest(t, db, storedShoeComp, 550_000, 0, 0, 0, 0, 0)
+	insertServiceIntervalForUsageTest(t, db, storedShoeComp, "distance_m", 500_000) // ratio 1.1, overdue
+
+	retiredShoeComp := insertComponentForUsageTest(t, db, retiredShoeID, "Upper")
+	setComponentMetricUsageForUsageTest(t, db, retiredShoeComp, 900_000, 0, 0, 0, 0, 0)
+	insertServiceIntervalForUsageTest(t, db, retiredShoeComp, "distance_m", 500_000) // retired gear must be excluded
+
+	globalAlerts, err := db.GetMaintenanceAlerts(ctx, userID, "")
+	if err != nil {
+		t.Fatalf("GetMaintenanceAlerts global: %v", err)
+	}
+	if len(globalAlerts) != 20 {
+		t.Fatalf("global alerts len = %d, want 20", len(globalAlerts))
+	}
+	for _, a := range globalAlerts {
+		if a.GearID != bikeID {
+			t.Fatalf("expected global top-20 to be filled by high-ratio bike alerts, got gear %s", a.GearID)
+		}
+	}
+
+	shoeAlerts, err := db.GetMaintenanceAlerts(ctx, userID, "shoes")
+	if err != nil {
+		t.Fatalf("GetMaintenanceAlerts shoes: %v", err)
+	}
+	if len(shoeAlerts) != 2 {
+		t.Fatalf("shoe alerts len = %d, want 2 (active + stored): %#v", len(shoeAlerts), shoeAlerts)
+	}
+	if shoeAlerts[0].GearID != storedShoeID || !shoeAlerts[0].IsOverdue {
+		t.Fatalf("shoeAlerts[0] = %#v, want overdue stored shoe first", shoeAlerts[0])
+	}
+	if shoeAlerts[1].GearID != activeShoeID || shoeAlerts[1].IsOverdue {
+		t.Fatalf("shoeAlerts[1] = %#v, want due_soon active shoe second", shoeAlerts[1])
+	}
+
+	winterAlerts, err := db.GetMaintenanceAlerts(ctx, userID, "winter")
+	if err != nil {
+		t.Fatalf("GetMaintenanceAlerts winter: %v", err)
+	}
+	if winterAlerts == nil || len(winterAlerts) != 0 {
+		t.Fatalf("winter alerts = %#v, want empty non-nil slice", winterAlerts)
 	}
 }
 
@@ -993,7 +1075,7 @@ func TestMaintenanceIntervalProgress(t *testing.T) {
 	if p.Overdue != 2 || p.DueSoon != 4 || p.Unknown != 4 || p.OK != 2 || p.IntervalsTotal != len(want) || len(p.Components) != 1 {
 		t.Fatalf("unexpected page: %+v", p)
 	}
-	alerts, err := db.GetMaintenanceAlerts(ctx, user)
+	alerts, err := db.GetMaintenanceAlerts(ctx, user, "")
 	if err != nil || len(alerts) != 6 {
 		t.Fatalf("alerts = %v err = %v", alerts, err)
 	}

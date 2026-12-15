@@ -13,6 +13,7 @@ import (
 
 type GearMaintenanceFilter struct {
 	GearID         string
+	GearScope      string
 	GearPattern    string // escaped ILIKE pattern, empty to match any name
 	ComponentType  string
 	ComponentID    string
@@ -22,7 +23,8 @@ type GearMaintenanceFilter struct {
 
 func (f GearMaintenanceFilter) args(userID string) pgx.StrictNamedArgs {
 	return pgx.StrictNamedArgs{
-		"user_id": userID, "gear_id": nilIfEmpty(f.GearID), "gear_pattern": f.GearPattern,
+		"user_id": userID, "gear_id": nilIfEmpty(f.GearID), "gear_scope": f.GearScope,
+		"gear_pattern": f.GearPattern,
 		"component_id": nilIfEmpty(f.ComponentID), "component_type": f.ComponentType,
 		"status": f.Status, "include_retired": f.IncludeRetired,
 	}
@@ -38,6 +40,7 @@ WITH matched_gear AS (
 	FROM gear
 	WHERE user_id = @user_id
 	  AND (@gear_id::uuid IS NULL OR id = @gear_id)
+	  AND (@gear_scope::text = '' OR scope = @gear_scope)
 	  AND (@gear_pattern::text = '' OR name ILIKE @gear_pattern ESCAPE '\')
 	  AND (@include_retired OR status != 'retired')
 ), components AS (
@@ -91,7 +94,7 @@ func withMaintenanceReader(ctx context.Context, pool *pgxpool.Pool, userID strin
 	})
 }
 
-func (db *DB) GetMaintenanceAlerts(ctx context.Context, userID string) ([]model.MaintenanceAlert, error) {
+func (db *DB) GetMaintenanceAlerts(ctx context.Context, userID, scope string) ([]model.MaintenanceAlert, error) {
 	pool := db.ReadonlyPool
 	if pool == nil {
 		pool = db.Pool
@@ -104,7 +107,7 @@ func (db *DB) GetMaintenanceAlerts(ctx context.Context, userID string) ([]model.
 			FROM evaluated
 			WHERE due_status IN ('overdue', 'due_soon')
 			ORDER BY is_overdue DESC, ratio DESC, interval_id
-			LIMIT 20`, GearMaintenanceFilter{}.args(userID))
+			LIMIT 20`, GearMaintenanceFilter{GearScope: scope}.args(userID))
 		if err != nil {
 			return err
 		}
@@ -113,6 +116,9 @@ func (db *DB) GetMaintenanceAlerts(ctx context.Context, userID string) ([]model.
 	})
 	if err != nil {
 		return nil, fmt.Errorf("get maintenance alerts: %w", err)
+	}
+	if alerts == nil {
+		alerts = []model.MaintenanceAlert{}
 	}
 	return alerts, nil
 }
