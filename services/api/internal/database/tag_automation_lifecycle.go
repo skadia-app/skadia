@@ -416,9 +416,9 @@ func planMergeTagRulesTx(
 	query := `
 		SELECT ar.id::text, ar.user_id::text, ar.name, ar.is_active, ar.priority,
 		       ar.conditions, ar.conditions_logic, ar.condition_groups, ar.actions,
-		       ar.times_applied, ar.created_at, ar.is_system, ar.system_type,
+		       ar.times_applied, COALESCE(ar.created_at, ar.updated_at), ar.is_system, ar.system_type,
 		       ar.trigger_event, ar.stop_on_match, ar.apply_retroactively,
-		       ar.branches
+		       ar.branches, ar.version, ar.updated_at
 		FROM automation_rules ar
 		WHERE ` + tagAutomationRuleRefsWhereSQL + `
 		ORDER BY ar.id`
@@ -437,7 +437,7 @@ func planMergeTagRulesTx(
 			&r.Conditions, &r.ConditionsLogic, &r.ConditionGroups, &r.Actions,
 			&r.TimesApplied, &r.CreatedAt, &r.IsSystem, &r.SystemType,
 			&r.TriggerEvent, &r.StopOnMatch, &r.ApplyRetroactive,
-			&r.Branches,
+			&r.Branches, &r.Version, &r.UpdatedAt,
 		); err != nil {
 			rows.Close()
 			return nil, nil, nil, fmt.Errorf("scan rule referencing source tag: %w", err)

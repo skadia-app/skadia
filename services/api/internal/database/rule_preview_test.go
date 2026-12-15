@@ -90,7 +90,7 @@ func TestAutomationRuleAPIsWorkWithForcedRLS(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ListRules: %v", err)
 	}
-	if len(rules) != 1 || rules[0].ID != rule.ID {
+	if len(rules) != 1 || rules[0].ID != rule.ID || rule.Version != 1 || rules[0].Version != 1 || rule.UpdatedAt.IsZero() {
 		t.Fatalf("ListRules = %#v, want rule %s", rules, rule.ID)
 	}
 
@@ -99,7 +99,7 @@ func TestAutomationRuleAPIsWorkWithForcedRLS(t *testing.T) {
 	if err != nil {
 		t.Fatalf("UpdateRule: %v", err)
 	}
-	if updated == nil || updated.Name != name {
+	if updated == nil || updated.Name != name || updated.Version != 2 || !updated.UpdatedAt.After(rule.UpdatedAt) {
 		t.Fatalf("updated rule = %#v", updated)
 	}
 	if err := db.IncrementRuleApplied(ctx, rule.ID, userID); err != nil {
@@ -108,6 +108,10 @@ func TestAutomationRuleAPIsWorkWithForcedRLS(t *testing.T) {
 	count := 2
 	if err := db.SetRuleEvaluation(ctx, rule.ID, userID, &count); err != nil {
 		t.Fatalf("SetRuleEvaluation: %v", err)
+	}
+	current, err := db.GetRule(ctx, rule.ID, userID)
+	if err != nil || current.Version != updated.Version || !current.UpdatedAt.Equal(updated.UpdatedAt) {
+		t.Fatalf("evaluation changed revision: %#v, %v", current, err)
 	}
 	if err := db.DeleteRule(ctx, rule.ID, userID); err != nil {
 		t.Fatalf("DeleteRule: %v", err)
