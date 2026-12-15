@@ -3528,6 +3528,7 @@
     "form": {
       "name": "Name",
       "namePlaceholder": "Tag name",
+      "systemNameLockedHint": "System tag names are locked and cannot be changed. Color and description remain editable.",
       "description": "Description",
       "descriptionPlaceholder": "Optional description",
       "color": "Color",

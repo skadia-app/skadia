@@ -3528,6 +3528,7 @@
     "form": {
       "name": "Nom",
       "namePlaceholder": "Nom du tag",
+      "systemNameLockedHint": "Le nom des tags système est verrouillé et ne peut pas être modifié. La couleur et la description restent modifiables.",
       "description": "Description",
       "descriptionPlaceholder": "Description facultative",
       "color": "Couleur",

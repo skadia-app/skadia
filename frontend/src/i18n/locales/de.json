@@ -3528,6 +3528,7 @@
     "form": {
       "name": "Name",
       "namePlaceholder": "Tag-Name",
+      "systemNameLockedHint": "Der Name von System-Tags ist geschützt und kann nicht geändert werden. Farbe und Beschreibung bleiben bearbeitbar.",
       "description": "Beschreibung",
       "descriptionPlaceholder": "Optionale Beschreibung",
       "color": "Farbe",

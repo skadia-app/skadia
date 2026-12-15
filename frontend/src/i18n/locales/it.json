@@ -3528,6 +3528,7 @@
     "form": {
       "name": "Nome",
       "namePlaceholder": "Nome tag",
+      "systemNameLockedHint": "Il nome dei tag di sistema è bloccato e non può essere modificato. Colore e descrizione restano modificabili.",
       "description": "Descrizione",
       "descriptionPlaceholder": "Descrizione facoltativa",
       "color": "Colore",
