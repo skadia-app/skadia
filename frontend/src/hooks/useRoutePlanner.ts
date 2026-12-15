@@ -17,16 +17,12 @@ import { featureAvailable, featureReason } from '@/lib/deploymentCapabilities'
 import { storeETagForPath } from '@/api/client'
 import { useToast } from '@/lib/toast'
 import {
-  errorWithoutSegments,
-  involvesWaypoint,
-  isSegment,
   routingCalculationError,
   routingFailureOf,
   type RoutingEngine,
   type RoutingFailure,
 } from './routePlanner/routingErrors'
 import {
-  assignWaypointTypes,
   buildCombinedProfileFromSegments,
   buildSegmentFromFeature,
   combinedCoordinates as joinCoordinates,
@@ -46,6 +42,7 @@ import { useRouteElevation } from './routePlanner/useRouteElevation'
 import { useOffroadEditing, useOffroadElevation } from './routePlanner/useOffroadEditing'
 import { useProfileDefaults, writeStoredProfile } from './routePlanner/useProfileDefaults'
 import { useRouting } from './routePlanner/useRouting'
+import { useWaypointEditing } from './routePlanner/useWaypointEditing'
 
 export { buildCombinedProfileFromSegments } from './routePlanner/geometry'
 export {
@@ -105,102 +102,7 @@ export function useRoutePlanner() {
   const capabilitiesQuery = useCapabilities()
   const routing = useRouting(planner, capabilitiesQuery.data, scheduleFill)
 
-  // ── Waypoint management ─────────────────────────────────────────────────────
-
-  const addWaypoint = useCallback(
-    async (latlng: [number, number], poi?: { id: number; name: string; type: string }) => {
-      const newWp: RouteWaypoint = {
-        id: crypto.randomUUID(),
-        latlng,
-        type: 'end', // will be reassigned below
-        poi_id: poi?.id,
-        poi_name: poi?.name,
-        poi_type: poi?.type,
-      }
-
-      const s = getState()
-      const updated = assignWaypointTypes([...s.waypoints, newWp])
-      updateState(prev => ({ ...prev, waypoints: updated }))
-      if (updated.length >= 2 && s.profileConfig) {
-        void routing.calculateSegment(updated[updated.length - 2], newWp)
-      }
-    },
-    [routing.calculateSegment, getState, updateState],
-  )
-
-  const removeWaypoint = useCallback((wpId: string) => {
-    updateState(s => {
-      const newWaypoints = assignWaypointTypes(s.waypoints.filter(w => w.id !== wpId))
-      // Remove segments that involved this waypoint
-      const newSegments = s.segments.filter(seg => seg.from_waypoint !== wpId && seg.to_waypoint !== wpId)
-      // V6 retrofit source 4: invalidate cached stats after waypoint removal.
-      // Next recalculate() will repopulate via source 1.
-      return {
-        ...s,
-        waypoints: newWaypoints,
-        segments: newSegments,
-        routeStats: null,
-        statsCache: {},
-        // A failure of a segment that no longer exists is no longer shown.
-        calculationError: errorWithoutSegments(s.calculationError, involvesWaypoint(wpId)),
-      }
-    })
-    // Note: adjacent segment recalculation is triggered by the caller component
-    // when it calls recalculateSegmentsAfterRemoval() below.
-  }, [])
-
-  const moveWaypoint = useCallback(
-    async (wpId: string, newLatlng: [number, number]) => {
-      const s = getState()
-      const newWaypoints = s.waypoints.map(w => (w.id === wpId ? { ...w, latlng: newLatlng } : w))
-      updateState(prev => ({ ...prev, waypoints: newWaypoints }))
-      const idx = newWaypoints.findIndex(w => w.id === wpId)
-      if (idx === -1 || !s.profileConfig) return
-      const adjacent = newWaypoints.slice(Math.max(0, idx - 1), idx + 2)
-      void routing.routeWaypoints(adjacent, { endpointsMoved: true })
-    },
-    [routing.routeWaypoints, getState, updateState],
-  )
-
-  const reorderWaypoints = useCallback((newOrder: RouteWaypoint[]) => {
-    updateState(s => {
-      const retyped = assignWaypointTypes(newOrder)
-      // V6 retrofit source 4: segments and stats are invalid after reorder; full recalc needed.
-      // The segments change, so a routing failure of the old order is stale.
-      return {
-        ...s,
-        waypoints: retyped,
-        segments: [],
-        routeStats: null,
-        statsCache: {},
-        calculationError: s.calculationError?.kind === 'routing' ? null : s.calculationError,
-      }
-    })
-  }, [])
-
-  /** Insert a via waypoint after `afterId`, removing only the affected segment. */
-  const insertViaWaypoint = useCallback((afterId: string, newWp: RouteWaypoint) => {
-    updateState(s => {
-      const idx = s.waypoints.findIndex(w => w.id === afterId)
-      if (idx < 0 || idx >= s.waypoints.length - 1) return s
-      const nextWp = s.waypoints[idx + 1]
-      const newWaypoints = assignWaypointTypes([...s.waypoints.slice(0, idx + 1), newWp, ...s.waypoints.slice(idx + 1)])
-      // Remove only the segment between afterId and nextWp (it will be replaced by two new ones)
-      const newSegments = s.segments.filter(seg => !(seg.from_waypoint === afterId && seg.to_waypoint === nextWp.id))
-      // V6 retrofit source 4: evict stats cache. The affected segment is gone;
-      // two new segments will be calculated and will repopulate via source 1.
-      const newCache = { ...s.statsCache }
-      delete newCache[`${afterId}:${nextWp.id}`]
-      return {
-        ...s,
-        waypoints: newWaypoints,
-        segments: newSegments,
-        routeStats: null,
-        statsCache: newCache,
-        calculationError: errorWithoutSegments(s.calculationError, isSegment(afterId, nextWp.id)),
-      }
-    })
-  }, [])
+  const waypoints = useWaypointEditing(planner, routing)
 
   const recalculateAll = useCallback(async () => {
     resetScalePin()
@@ -919,13 +821,7 @@ export function useRoutePlanner() {
     canSave: state.waypoints.length >= 2 && !state.isCalculating && !saveRouteMutation.isPending,
     isDirty: state.waypoints.length > 0,
 
-    // ── Waypoint-Management (null-tolerant) ───────────────────────────────
-    addWaypoint,
-    removeWaypoint,
-    moveWaypoint,
-    reorderWaypoints,
-    insertViaWaypoint,
-
+    ...waypoints,
     calculateSegment: routing.calculateSegment,
     ...offroad,
     // ── Sport / Engine ────────────────────────────────────────────────────
