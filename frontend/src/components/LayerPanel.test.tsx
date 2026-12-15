@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { LayerPanel } from './LayerPanel'
 import type { UserMapLayer } from '@/api/mapLayers'
 import type { CoverageOverlayState } from '@/hooks/useCoverageOverlays'
-import type { MapOverlayState } from '@/pages/MapPage'
+import type { MapOverlayState } from '@/lib/mapFilterState'
 
 vi.mock('@/hooks/useSystemLayerVisibility', () => ({
   useSystemLayerVisibility: () => ({
