@@ -342,4 +342,30 @@ describe('ActivityQuickEditModal', () => {
     expect(assignActivitiesToTag).toHaveBeenCalledWith('tag-added', ['act-1'], { deferActivityFileRefresh: true })
     expect(updateActivity).toHaveBeenCalledWith('act-1', {})
   })
+
+  it('finds system tags by localized display name in tag search without offering duplicate creation', async () => {
+    await i18n.changeLanguage('en')
+    userPrefs.locale = 'en'
+    const user = userEvent.setup()
+    const initial = activity({ title: 'Localized tag search', tags: [] })
+    vi.mocked(fetchActivity).mockResolvedValue(initial)
+    vi.mocked(fetchTags).mockResolvedValue([
+      tag({ id: 'tag-manual', name: 'manuell', is_system: true, system_code: 'manual_entry', activity_count: 4 }),
+      tag({ id: 'tag-race', name: 'Wettkampf', is_system: true, system_code: 'race', activity_count: 8 }),
+    ])
+
+    renderModal(initial)
+
+    const searchInput = await screen.findByPlaceholderText('Search or create tag...')
+    await user.type(searchInput, 'Manual')
+
+    expect(screen.getByRole('button', { name: 'Manual' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Create' })).not.toBeInTheDocument()
+
+    await user.clear(searchInput)
+    await user.type(searchInput, 'Race')
+
+    expect(screen.getByRole('button', { name: 'Race' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Create' })).not.toBeInTheDocument()
+  })
 })

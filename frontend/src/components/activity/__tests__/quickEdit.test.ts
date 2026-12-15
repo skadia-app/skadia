@@ -341,4 +341,24 @@ describe('activity quick edit helpers', () => {
       remove: ['RealTag'],
     })
   })
+
+  it('matches localized system tag display names alongside stored tag names', () => {
+    const allTags: QuickEditTagCandidate[] = [
+      { id: 'tag-manual', name: 'manuell', is_system: true, system_code: 'manual_entry', activity_count: 5 },
+      { id: 'tag-race', name: 'Wettkampf', is_system: true, system_code: 'race', activity_count: 10 },
+      { id: 'tag-custom', name: 'Wettkampf', is_system: false, system_code: null, activity_count: 1 },
+    ]
+    const localized = (tag: QuickEditTagCandidate) => {
+      if (!tag.is_system) return tag.name
+      if (tag.system_code === 'manual_entry') return 'Manual'
+      if (tag.system_code === 'race') return 'Race'
+      return tag.name
+    }
+
+    expect(quickEditTagSuggestions(allTags, [], 'manual', localized).map(t => t.name)).toEqual(['manuell'])
+    expect(quickEditTagSuggestions(allTags, [], 'manuell', localized).map(t => t.name)).toEqual(['manuell'])
+    expect(quickEditTagSuggestions(allTags, [], 'race', localized)).toEqual([
+      { id: 'tag-race', name: 'Wettkampf', is_system: true, system_code: 'race', activity_count: 10 },
+    ])
+  })
 })
