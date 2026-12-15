@@ -305,35 +305,35 @@ func (h *Handler) reprocessActivity(ctx context.Context, activityID, userID stri
 	if original.sidecar != nil {
 		flags = flags.forSidecar()
 	}
-	info, data, mf := original.info, original.data, original.sidecar
-	devicesOnly := recomputeDevicesOnly(scope)
+	run := activityRecompute{
+		h: h, activityID: activityID, userID: userID, scope: flags, bulk: skipAnalyticsEvent,
+	}
 
-	// The importer may finish a replacement while the file is downloaded or
-	// parsed. Recheck both identities under the child writer lock before any
-	// rewrite, including the sidecar and metadata shared by selective scopes.
+	// Parsing can overlap an import. Recheck both the child and parent
+	// identities under the writer lock and keep it through reconciliation.
 	unlockPostProcess, lockErr := h.DB.AcquireActivityPostProcessLock(ctx, activityID)
 	if lockErr != nil {
 		return fmt.Errorf("acquire postprocess lock: %w", lockErr)
 	}
 	defer unlockPostProcess()
-	current, err := h.DB.GetActivityReprocessInfo(ctx, activityID)
-	if err != nil {
-		return fmt.Errorf("recheck original: %w", err)
+	if err := run.checkOriginal(ctx, original.info.ReprocessOriginal); err != nil {
+		return err
 	}
-	if current == nil || current.UserID != userID || current.ReprocessOriginal != info.ReprocessOriginal {
-		return errReprocessChanged
-	}
-	if current.ImportPending {
-		return errReprocessPending
-	}
-
 	if err := h.DB.SetRuleSourcesUnavailable(ctx, userID, activityID, true, flags.pendingRuleSources()...); err != nil {
 		return err
 	}
-	ready := func(sources ...string) error {
-		return h.DB.SetRuleSourcesUnavailable(ctx, userID, activityID, false, sources...)
+
+	devicesOnly := recomputeDevicesOnly(scope)
+	if flags.doDevices {
+		if err := run.assignRecorder(ctx, original.data, devicesOnly); err != nil {
+			return err
+		}
+	}
+	if devicesOnly {
+		return nil
 	}
 
+	info, data, mf := original.info, original.data, original.sidecar
 	allScope := flags.allScope
 	doStreams := flags.doStreams
 	doSensors := flags.doSensors
@@ -360,30 +360,6 @@ func (h *Handler) reprocessActivity(ctx context.Context, activityID, userID stri
 	doStage1 := flags.doStage1
 	doGeoData := flags.doGeoData
 	doTotals := flags.rechecksTotals()
-
-	// Do this before rewriting any other category. An explicit device-only
-	// run reports a protected association for review. A broader run keeps it
-	// in place and can still refresh the other data.
-	if d := data.RecordingDevice; flags.doDevices && d != nil {
-		// An unidentified exporter provides no evidence for a new assignment.
-		if !model.IsExportedRecorder(d.Type, d.ManufacturerID, d.ProductID) || data.SourceDevice != "" {
-			if err := h.DB.SetRuleSourcesUnavailable(ctx, userID, activityID, true, "recorder"); err != nil {
-				return err
-			}
-			d.UserID, d.SeenAt = userID, data.StartedAt
-			if err := h.DB.ReprocessRecordingDevice(ctx, activityID, *d, skipAnalyticsEvent); err != nil {
-				if devicesOnly || !errors.Is(err, database.ErrRecorderConfigured) {
-					return fmt.Errorf("reprocess recording device: %w", err)
-				}
-				slog.Warn("reprocess: kept configured recording device", "activity_id", activityID)
-			} else if err := ready("recorder"); err != nil {
-				return err
-			}
-		}
-	}
-	if devicesOnly {
-		return nil
-	}
 
 	fromSidecar := mf != nil
 	if fromSidecar {
@@ -531,7 +507,7 @@ func (h *Handler) reprocessActivity(ctx context.Context, activityID, userID stri
 			}
 		}
 		if sensorsOK {
-			if err := ready("sensors"); err != nil {
+			if err := run.markSourcesReady(ctx, "sensors"); err != nil {
 				return err
 			}
 		}
@@ -649,18 +625,8 @@ func (h *Handler) reprocessActivity(ctx context.Context, activityID, userID stri
 	// final sport, not the parsed reference tuple.
 	finalData := reprocessFinalActivityData(data, info, !skipSport, activitySport, activitySubType)
 
-	reload := func() (*model.Activity, error) {
-		a, err := h.DB.GetActivity(ctx, activityID)
-		if err != nil {
-			return nil, err
-		}
-		if a == nil || a.UserID != userID {
-			return nil, pgx.ErrNoRows
-		}
-		return a, nil
-	}
 	if fromSidecar {
-		activity, err := reload()
+		activity, err := run.reload(ctx)
 		if err != nil {
 			return err
 		}
@@ -762,7 +728,7 @@ func (h *Handler) reprocessActivity(ctx context.Context, activityID, userID stri
 	if doStage1 {
 		if err := enrichment.RunImportStage1(ctx, h.DB, userID, activityID, finalData, h.Stage1Deps); err != nil {
 			slog.Warn("reprocess scalar enrichment", "activity_id", activityID, "error", err)
-		} else if err := ready("stage1", "light"); err != nil {
+		} else if err := run.markSourcesReady(ctx, "stage1", "light"); err != nil {
 			return err
 		}
 	}
@@ -770,7 +736,7 @@ func (h *Handler) reprocessActivity(ctx context.Context, activityID, userID stri
 		if _, err := h.DB.ApplyActivityTotals(ctx, activityID, database.TotalsOptions{ExistingOnly: true, Bulk: skipAnalyticsEvent}); err != nil {
 			return err
 		}
-		if err := ready("totals"); err != nil {
+		if err := run.markSourcesReady(ctx, "totals"); err != nil {
 			return err
 		}
 	}
@@ -798,7 +764,7 @@ func (h *Handler) reprocessActivity(ctx context.Context, activityID, userID stri
 	if doGeoData {
 		if err := enrichment.RefreshImportLocations(ctx, h.DB, userID, activityID, finalData, h.Stage1Deps); err != nil {
 			slog.Warn("reprocess location failed", "activity_id", activityID, "error", err)
-		} else if err := ready("geo"); err != nil {
+		} else if err := run.markSourcesReady(ctx, "geo"); err != nil {
 			return err
 		}
 	}
@@ -853,7 +819,7 @@ func (h *Handler) reprocessActivity(ctx context.Context, activityID, userID stri
 			surfSettings.EnableDifficultyScales = true
 			if err := enrichment.EnrichTrackAnalysis(ctx, h.DB, activityID, surfSettings, gr, surfStream); err != nil {
 				slog.Warn("reprocess: surfaces enrichment failed (non-fatal)", "id", activityID, "error", err)
-			} else if err := ready("surfaces"); err != nil {
+			} else if err := run.markSourcesReady(ctx, "surfaces"); err != nil {
 				return err
 			}
 		}
@@ -879,14 +845,14 @@ func (h *Handler) reprocessActivity(ctx context.Context, activityID, userID stri
 	if allScope {
 		if err := enrichment.RefreshImportWeather(ctx, h.DB, userID, activityID, finalData, h.Stage1Deps); err != nil {
 			slog.Warn("reprocess weather failed", "activity_id", activityID, "error", err)
-		} else if err := ready("weather"); err != nil {
+		} else if err := run.markSourcesReady(ctx, "weather"); err != nil {
 			return err
 		}
 		if _, err := h.recomputeActivityTSS(ctx, userID, activityID); err != nil {
 			slog.Warn("reprocess training load failed", "activity_id", activityID, "error", err)
 		}
 	}
-	activity, err := reload()
+	activity, err := run.reload(ctx)
 	if err != nil {
 		return err
 	}
@@ -914,7 +880,7 @@ func (h *Handler) reprocessActivity(ctx context.Context, activityID, userID stri
 			}
 			reconcileErrs = append(reconcileErrs, fmt.Errorf("recompute rules: %w", tagsErr))
 		}
-		activity, err = reload()
+		activity, err = run.reload(ctx)
 		if err != nil {
 			reconcileErrs = append(reconcileErrs, err)
 			return errors.Join(reconcileErrs...)
@@ -926,7 +892,7 @@ func (h *Handler) reprocessActivity(ctx context.Context, activityID, userID stri
 			}
 			// Always reload after ApplyActivityTotals when a value-check input
 			// changed so downstream steps never observe stale totals.
-			if refreshed, rErr := reload(); rErr != nil {
+			if refreshed, rErr := run.reload(ctx); rErr != nil {
 				reconcileErrs = append(reconcileErrs, fmt.Errorf("reload activity after totals: %w", rErr))
 			} else {
 				activity = refreshed
