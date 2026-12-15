@@ -91,6 +91,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 ### Fixed
 
 - Pace comparisons now use the same distance as the main curve, including 500 m for rowing and 100 m for swimming.
+- Pinned climbs stay highlighted at the correct position when you switch between time and distance or the elevation chart redraws. Switching recordings clears the previous climb.
 - Exported routes, segments and routing profiles download under a valid file name even when their name contains quotes, slashes, line breaks or accented letters. Quotes, slashes, backslashes and line breaks become underscores; accented letters are kept.
 - Downloaded files keep names that contain apostrophes, semicolons, quotes or non-ASCII characters.
 - Chat checks every matching maintenance interval before limiting the details it shows. Two overdue intervals on the same component now count separately.

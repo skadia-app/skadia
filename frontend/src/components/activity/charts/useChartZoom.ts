@@ -28,6 +28,8 @@ export function useChartZoom(
   const [xMode, setXMode] = useState<XMode>(defaultXMode ?? 'distance')
 
   const chartInstancesRef = useRef<Map<string, echarts.ECharts>>(new Map())
+  // The altitude instance can be recreated while the pinned range stays unchanged.
+  const [altChart, setAltChart] = useState<echarts.ECharts | null>(null)
   const isSyncingRef = useRef(false)
   // Shared lock across all ChartPanel instances to prevent cascading brushEnd
   // events from echarts.connect propagation (see brushEnd handler comment).
@@ -35,20 +37,23 @@ export function useChartZoom(
 
   const registerChart = useCallback((id: string, chart: echarts.ECharts) => {
     chartInstancesRef.current.set(id, chart)
+    if (id === 'altitude') setAltChart(chart)
     chart.group = 'activity-charts'
     echarts.connect('activity-charts')
   }, [])
 
   const unregisterChart = useCallback((id: string) => {
     chartInstancesRef.current.delete(id)
+    if (id === 'altitude') setAltChart(null)
   }, [])
 
   // ── Climb highlight: markArea on altitude chart ─────────────────────────────
   // With showGradeColor there are two series: series[0] = colored area, series[1] = green line.
   // markArea goes on the last series (which carries markLine/markPoint decorations).
   useEffect(() => {
-    const altChart = chartInstancesRef.current.get('altitude')
-    if (!altChart) return
+    if (!altChart || altChart !== chartInstancesRef.current.get('altitude')) return
+    // Climbs are stored in kilometres. Use the same nearest-sample rule as the map zoom.
+    const axisValue = (km: number) => (xMode === 'distance' ? km : data.elapsedMin[findClosestIdx(data.distanceKm, km)])
     const opt = altChart.getOption() as { series?: unknown[] }
     const seriesCount = opt.series?.length ?? 1
     const markAreaSeries = Array.from({ length: seriesCount }, (_, i) =>
@@ -58,14 +63,14 @@ export function useChartZoom(
               ? {
                   silent: true,
                   itemStyle: { color: 'rgba(249, 115, 22, 0.3)' },
-                  data: [[{ xAxis: highlightRange.startKm }, { xAxis: highlightRange.endKm }]],
+                  data: [[{ xAxis: axisValue(highlightRange.startKm) }, { xAxis: axisValue(highlightRange.endKm) }]],
                 }
               : { data: [] },
           }
         : {},
     )
     altChart.setOption({ series: markAreaSeries })
-  }, [highlightRange])
+  }, [altChart, data, xMode, highlightRange])
 
   const { xData, xMax } = getChartAxis(data, xMode)
   // Brushes supply exact axis values. Wheel and pan events only supply percentages.
