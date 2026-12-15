@@ -10,6 +10,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/skadia-app/skadia/services/api/internal/model"
+	"github.com/skadia-app/skadia/services/api/internal/rules"
 	"github.com/skadia-app/skadia/services/api/internal/tags"
 )
 
@@ -64,6 +65,20 @@ type TagMergeConflictError struct {
 
 func (e *TagMergeConflictError) Error() string {
 	return e.Reason
+}
+
+// TagMergePreview summarizes the impact and potential conflicts of merging sourceTagID into targetTagID.
+type TagMergePreview struct {
+	ActivityAssignments       int                    `json:"activity_assignments"`
+	TransferableAssignments   int                    `json:"transferable_assignments"`
+	AlreadyPresentAssignments int                    `json:"already_present_assignments"`
+	DiscardedAssignments      int                    `json:"discarded_assignments"`
+	RouteLinks                int                    `json:"route_links"`
+	SourceHasZone             bool                   `json:"source_has_zone"`
+	TargetHasZone             bool                   `json:"target_has_zone"`
+	AffectedRules             []TagRuleRef           `json:"affected_rules"`
+	BlockedReason             *string                `json:"blocked_reason,omitempty"`
+	ConflictingRules          []TagMergeRuleConflict `json:"conflicting_rules,omitempty"`
 }
 
 // MergeTagResult captures the surviving target tag together with the complete
@@ -473,6 +488,350 @@ func rewriteTagNameInAutomationRulesTx(ctx context.Context, tx pgx.Tx, userID, o
 	return nil
 }
 
+type rewrittenMergeRule struct {
+	rule model.AutomationRule
+}
+
+// planMergeTagRulesTx loads all user rules referencing sourceTagID (or exact
+// sourceName in transitional has_tag/tags conditions), rewrites every reference
+// to targetTagID / targetName (preserving UUID vs exact-name representation and
+// deduplicating only newly converged target actions), validates each rewritten
+// rule through the full write contract, and verifies read-only and
+// post-normalization system-rule action immutability.
+func planMergeTagRulesTx(
+	ctx context.Context,
+	tx pgx.Tx,
+	userID, sourceTagID, sourceName, targetTagID, targetName string,
+	targetIsSystem bool,
+	targetCategory string,
+	forUpdate bool,
+) ([]TagRuleRef, []rewrittenMergeRule, []TagMergeRuleConflict, error) {
+	if _, err := tx.Exec(ctx, "SELECT set_config('app.current_user_id', $1, true)", userID); err != nil {
+		return nil, nil, nil, fmt.Errorf("plan merge rules: set RLS context: %w", err)
+	}
+	query := `
+		SELECT ar.id::text, ar.user_id::text, ar.name, ar.is_active, ar.priority,
+		       ar.conditions, ar.conditions_logic, ar.condition_groups, ar.actions,
+		       ar.times_applied, ar.created_at, ar.is_system, ar.system_type,
+		       ar.trigger_event, ar.stop_on_match, ar.apply_retroactively,
+		       ar.branches
+		FROM automation_rules ar
+		WHERE ` + tagAutomationRuleRefsWhereSQL + `
+		ORDER BY ar.id`
+	if forUpdate {
+		query += ` FOR UPDATE`
+	}
+	rows, err := tx.Query(ctx, query, userID, sourceTagID, sourceName)
+	if err != nil {
+		return nil, nil, nil, fmt.Errorf("load rules referencing source tag: %w", err)
+	}
+	var loaded []model.AutomationRule
+	for rows.Next() {
+		var r model.AutomationRule
+		if err := rows.Scan(
+			&r.ID, &r.UserID, &r.Name, &r.IsActive, &r.Priority,
+			&r.Conditions, &r.ConditionsLogic, &r.ConditionGroups, &r.Actions,
+			&r.TimesApplied, &r.CreatedAt, &r.IsSystem, &r.SystemType,
+			&r.TriggerEvent, &r.StopOnMatch, &r.ApplyRetroactive,
+			&r.Branches,
+		); err != nil {
+			rows.Close()
+			return nil, nil, nil, fmt.Errorf("scan rule referencing source tag: %w", err)
+		}
+		loaded = append(loaded, r)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, nil, nil, fmt.Errorf("iterate rules referencing source tag: %w", err)
+	}
+
+	refs := make([]TagRuleRef, 0, len(loaded))
+	rewritten := make([]rewrittenMergeRule, 0, len(loaded))
+	var conflicts []TagMergeRuleConflict
+	srcLower := strings.ToLower(strings.TrimSpace(sourceTagID))
+	tgtLower := strings.ToLower(strings.TrimSpace(targetTagID))
+
+	for _, orig := range loaded {
+		refs = append(refs, TagRuleRef{ID: orig.ID, Name: orig.Name})
+
+		// 1. Read-only system sync rules cannot be modified at all.
+		if isReadonlySyncRuleType(orig.SystemType) {
+			conflicts = append(conflicts, TagMergeRuleConflict{ID: orig.ID, Name: orig.Name, Reason: "system_rule_actions_immutable"})
+			continue
+		}
+
+		next := orig
+		var actionsMutated bool
+
+		newActions, actChanged, err := rewriteTagIDInActionsJSON(orig.Actions, srcLower, tgtLower)
+		if err != nil {
+			conflicts = append(conflicts, TagMergeRuleConflict{ID: orig.ID, Name: orig.Name, Reason: "invalid_actions"})
+			continue
+		}
+		if actChanged {
+			next.Actions = newActions
+			actionsMutated = true
+		}
+
+		newConds, _, condRefsTarget, err := rewriteTagRefInConditionsJSON(orig.Conditions, srcLower, tgtLower, sourceName, targetName)
+		if err != nil {
+			conflicts = append(conflicts, TagMergeRuleConflict{ID: orig.ID, Name: orig.Name, Reason: "invalid_conditions"})
+			continue
+		}
+		next.Conditions = newConds
+
+		newGroups, _, grpRefsTarget, err := rewriteTagRefInConditionGroupsJSON(orig.ConditionGroups, srcLower, tgtLower, sourceName, targetName)
+		if err != nil {
+			conflicts = append(conflicts, TagMergeRuleConflict{ID: orig.ID, Name: orig.Name, Reason: "invalid_condition_groups"})
+			continue
+		}
+		next.ConditionGroups = newGroups
+
+		newBranches, brActChanged, brCondRefsTarget, _, err := rewriteTagRefInBranchesJSON(orig.Branches, srcLower, tgtLower, sourceName, targetName)
+		if err != nil {
+			conflicts = append(conflicts, TagMergeRuleConflict{ID: orig.ID, Name: orig.Name, Reason: "invalid_branches"})
+			continue
+		}
+		if brActChanged {
+			actionsMutated = true
+		}
+		next.Branches = newBranches
+
+		// 2. Weather system tag cannot be referenced by has_tag/tags on an on_import rule.
+		if targetIsSystem && targetCategory == "weather" && orig.TriggerEvent == "on_import" && (condRefsTarget || grpRefsTarget || brCondRefsTarget) {
+			conflicts = append(conflicts, TagMergeRuleConflict{ID: orig.ID, Name: orig.Name, Reason: "field_trigger"})
+			continue
+		}
+
+		// 3. Reject contradictory add_tag + remove_tag for the target tag in the same action list or branch.
+		if ruleHasContradictoryTagActions(next.Actions, next.Branches, tgtLower) {
+			conflicts = append(conflicts, TagMergeRuleConflict{ID: orig.ID, Name: orig.Name, Reason: "conflicting_tag_actions"})
+			continue
+		}
+
+		// 4. Full write contract: sport taxonomy, normalization (emits action_conflicts_tag on
+		//    modifier vs tag conflicts), webhook cap, and reference ownership validation.
+		effectiveBeforeNorm := rules.SportTaxonomyRuleJSON{
+			Conditions:      next.Conditions,
+			ConditionGroups: next.ConditionGroups,
+			Actions:         next.Actions,
+			Branches:        next.Branches,
+		}
+		if err := validateSportTaxonomyRuleJSON(effectiveBeforeNorm); err != nil {
+			conflicts = append(conflicts, TagMergeRuleConflict{ID: orig.ID, Name: orig.Name, Reason: mergeRuleConflictReason(err)})
+			continue
+		}
+		if err := normalizeForWrite(ctx, tx, userID, &next); err != nil {
+			conflicts = append(conflicts, TagMergeRuleConflict{ID: orig.ID, Name: orig.Name, Reason: mergeRuleConflictReason(err)})
+			continue
+		}
+		if err := rules.ValidateWebhookActionCount(next.Actions, next.Branches); err != nil {
+			conflicts = append(conflicts, TagMergeRuleConflict{ID: orig.ID, Name: orig.Name, Reason: mergeRuleConflictReason(err)})
+			continue
+		}
+		_, _, storedScheduleIDs, storedErr := rules.ExtractReferencedActionIDs(orig.Actions, orig.Branches)
+		if storedErr != nil {
+			storedScheduleIDs = nil
+		}
+		if err := validateRuleReferences(ctx, tx, userID, next.Actions, next.Branches, storedScheduleIDs); err != nil {
+			conflicts = append(conflicts, TagMergeRuleConflict{ID: orig.ID, Name: orig.Name, Reason: mergeRuleConflictReason(err)})
+			continue
+		}
+
+		// 5. System rule action immutability checked AFTER normalization so normalization
+		//    cannot silently alter immutable system-rule actions either.
+		if orig.IsSystem {
+			actionsCopy := next.Actions
+			effectiveAfterNorm := rules.SportTaxonomyRuleJSON{
+				Conditions:      next.Conditions,
+				ConditionGroups: next.ConditionGroups,
+				Actions:         next.Actions,
+				Branches:        next.Branches,
+			}
+			guardUpdate := &model.AutomationRuleUpdate{
+				Actions:  &actionsCopy,
+				Branches: next.Branches,
+			}
+			if actionsMutated ||
+				!jsonActionsEqual(orig.Actions, next.Actions) ||
+				!jsonBranchActionsEqual(orig.Branches, next.Branches) ||
+				guardSystemRuleActions(ctx, tx, userID, orig.SystemType, guardUpdate, orig.Actions, orig.Branches, effectiveAfterNorm) != nil {
+				conflicts = append(conflicts, TagMergeRuleConflict{ID: orig.ID, Name: orig.Name, Reason: "system_rule_actions_immutable"})
+				continue
+			}
+		}
+
+		rewritten = append(rewritten, rewrittenMergeRule{rule: next})
+	}
+
+	return refs, rewritten, conflicts, nil
+}
+
+func mergeRuleConflictReason(err error) string {
+	if ve, ok := errors.AsType[*rules.ValidationError](err); ok {
+		return ve.Code
+	}
+	if errors.Is(err, rules.ErrActionConflictsTag) {
+		return "action_conflicts_tag"
+	}
+	if errors.Is(err, rules.ErrWebhookLimitExceeded) {
+		return "webhook_limit"
+	}
+	if errors.Is(err, ErrInvalidRuleReference) || errors.Is(err, ErrRuleReference) {
+		return "invalid_reference"
+	}
+	return err.Error()
+}
+
+// jsonBranchActionsEqual reports whether two branch arrays have semantically
+// identical action lists at every branch index.
+func jsonBranchActionsEqual(a, b json.RawMessage) bool {
+	leftEmpty := !model.HasNonEmptyBranches(a)
+	rightEmpty := !model.HasNonEmptyBranches(b)
+	if leftEmpty && rightEmpty {
+		return true
+	}
+	if leftEmpty != rightEmpty {
+		return false
+	}
+	var left, right []struct {
+		Actions json.RawMessage `json:"actions"`
+	}
+	if err := json.Unmarshal(a, &left); err != nil {
+		return false
+	}
+	if err := json.Unmarshal(b, &right); err != nil {
+		return false
+	}
+	if len(left) != len(right) {
+		return false
+	}
+	for i := range left {
+		if !jsonActionsEqual(left[i].Actions, right[i].Actions) {
+			return false
+		}
+	}
+	return true
+}
+
+// GetTagMergePreview returns the impact and rule-conflict preview for merging
+// sourceTagID into targetTagID without mutating any data.
+func (db *DB) GetTagMergePreview(ctx context.Context, userID, targetTagID, sourceTagID string) (*TagMergePreview, error) {
+	if targetTagID == sourceTagID {
+		return nil, fmt.Errorf("target and source tag must differ")
+	}
+	tx, err := db.Pool.Begin(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("merge preview: begin tx: %w", err)
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck
+
+	var targetName, targetCategory string
+	var targetIsSystem bool
+	var targetSystemCode *string
+	if err := tx.QueryRow(ctx,
+		`SELECT name, is_system, category, system_code FROM tags WHERE id = $1 AND user_id = $2`,
+		targetTagID, userID,
+	).Scan(&targetName, &targetIsSystem, &targetCategory, &targetSystemCode); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, ErrNotFound
+		}
+		return nil, fmt.Errorf("merge preview: load target tag: %w", err)
+	}
+	var sourceName string
+	var sourceIsSystem bool
+	if err := tx.QueryRow(ctx,
+		`SELECT name, is_system FROM tags WHERE id = $1 AND user_id = $2`,
+		sourceTagID, userID,
+	).Scan(&sourceName, &sourceIsSystem); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, ErrNotFound
+		}
+		return nil, fmt.Errorf("merge preview: load source tag: %w", err)
+	}
+
+	targetCode := ""
+	if targetIsSystem && targetSystemCode != nil {
+		targetCode = *targetSystemCode
+	}
+	onlySportType := ""
+	modifierCol := ""
+	if sync, isModifier := tags.SystemTagSyncByModifierKey(targetCode); isModifier {
+		onlySportType = sync.OnlySportType
+		if col, ok := ModifierKey(sync.ModifierKey).Column(); ok {
+			modifierCol = col
+		}
+	}
+
+	alreadyOnTargetExpr := `(
+		EXISTS (SELECT 1 FROM activity_tags t2 WHERE t2.activity_id = a.id AND t2.tag_id = $3)
+		OR $5 = ANY(COALESCE(a.tags, '{}'))
+	)`
+	if modifierCol != "" {
+		alreadyOnTargetExpr = fmt.Sprintf(`(
+			COALESCE(a.%s, false)
+			OR EXISTS (SELECT 1 FROM activity_tags t2 WHERE t2.activity_id = a.id AND t2.tag_id = $3)
+			OR $5 = ANY(COALESCE(a.tags, '{}'))
+		)`, modifierCol)
+	}
+
+	preview := &TagMergePreview{
+		AffectedRules: []TagRuleRef{},
+	}
+	countSQL := fmt.Sprintf(`
+		WITH source_acts AS (
+			SELECT a.id, a.sport_type, %s AS already_on_target
+			FROM activities a
+			WHERE a.user_id = $1
+			  AND (
+				  $4 = ANY(COALESCE(a.tags, '{}'))
+				  OR EXISTS (SELECT 1 FROM activity_tags atg WHERE atg.activity_id = a.id AND atg.tag_id = $2)
+			  )
+		)
+		SELECT
+			(SELECT COUNT(*) FROM source_acts),
+			(SELECT COUNT(*) FROM source_acts sa
+			 WHERE ($6 = '' OR sa.sport_type = $6) AND NOT sa.already_on_target),
+			(SELECT COUNT(*) FROM source_acts sa
+			 WHERE ($6 = '' OR sa.sport_type = $6) AND sa.already_on_target),
+			(SELECT COUNT(*) FROM source_acts sa
+			 WHERE $6 <> '' AND sa.sport_type <> $6),
+			(SELECT COUNT(*)
+			 FROM route_tags rt
+			 JOIN planned_routes pr ON pr.id = rt.route_id AND pr.user_id = $1
+			 WHERE rt.tag_id = $2),
+			EXISTS(SELECT 1 FROM tag_zones WHERE tag_id = $2),
+			EXISTS(SELECT 1 FROM tag_zones WHERE tag_id = $3)`, alreadyOnTargetExpr)
+
+	if err := tx.QueryRow(ctx, countSQL,
+		userID, sourceTagID, targetTagID, sourceName, targetName, onlySportType,
+	).Scan(
+		&preview.ActivityAssignments,
+		&preview.TransferableAssignments,
+		&preview.AlreadyPresentAssignments,
+		&preview.DiscardedAssignments,
+		&preview.RouteLinks,
+		&preview.SourceHasZone,
+		&preview.TargetHasZone,
+	); err != nil {
+		return nil, fmt.Errorf("merge preview: counts: %w", err)
+	}
+
+	refs, _, conflicts, err := planMergeTagRulesTx(ctx, tx, userID, sourceTagID, sourceName, targetTagID, targetName, targetIsSystem, targetCategory, false)
+	if err != nil {
+		return nil, err
+	}
+	preview.AffectedRules = refs
+	if sourceIsSystem {
+		r := "source_is_system"
+		preview.BlockedReason = &r
+	} else if len(conflicts) > 0 {
+		r := "rule_conflict"
+		preview.BlockedReason = &r
+		preview.ConflictingRules = conflicts
+	}
+	return preview, nil
+}
+
 // rewriteTagIDInActionsJSON rewrites add_tag/remove_tag references from
 // srcLower to tgtLower and deduplicates ONLY newly converged target tag
 // actions (without touching unrelated tags or collapsing distinct sequences).
@@ -755,4 +1114,67 @@ func rewriteTagRefInBranchesJSON(raw json.RawMessage, srcLower, tgtLower, srcNam
 		return raw, false, condRefsTarget, false, err
 	}
 	return b, actionsChanged, condRefsTarget, true, nil
+}
+
+func actionsHaveContradictoryTag(raw json.RawMessage, tgtLower string) bool {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return false
+	}
+	var actions []map[string]any
+	if err := json.Unmarshal(trimmed, &actions); err != nil {
+		return false
+	}
+	var hasAdd, hasRemove bool
+	for _, act := range actions {
+		name, _ := act["action"].(string)
+		if name != "add_tag" && name != "remove_tag" {
+			continue
+		}
+		params, _ := act["params"].(map[string]any)
+		if params == nil {
+			continue
+		}
+		rawID, _ := params["tag_id"].(string)
+		if strings.ToLower(strings.TrimSpace(rawID)) != tgtLower {
+			continue
+		}
+		if name == "add_tag" {
+			hasAdd = true
+		} else {
+			hasRemove = true
+		}
+		if hasAdd && hasRemove {
+			return true
+		}
+	}
+	return false
+}
+
+func ruleHasContradictoryTagActions(actions, branches json.RawMessage, tgtLower string) bool {
+	if actionsHaveContradictoryTag(actions, tgtLower) {
+		return true
+	}
+	trimmed := bytes.TrimSpace(branches)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return false
+	}
+	var parsed []map[string]any
+	if err := json.Unmarshal(trimmed, &parsed); err != nil {
+		return false
+	}
+	for _, br := range parsed {
+		rawActs, ok := br["actions"]
+		if !ok || rawActs == nil {
+			continue
+		}
+		actBytes, err := json.Marshal(rawActs)
+		if err != nil {
+			continue
+		}
+		if actionsHaveContradictoryTag(actBytes, tgtLower) {
+			return true
+		}
+	}
+	return false
 }

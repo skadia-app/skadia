@@ -1177,13 +1177,30 @@ func mergeTagTx(ctx context.Context, tx pgx.Tx, targetTagID, sourceTagID, userID
 		return nil, fmt.Errorf("merge tags: lock tags: %w", err)
 	}
 
-	// Prevent dangling references when removing the source tag.
-	refs, err := listTagAutomationRuleRefsWithNameTx(ctx, tx, userID, sourceTagID, sourceName)
+	// 3. Rewrite and validate referencing automation rules atomically.
+	_, rewrittenRules, conflicts, err := planMergeTagRulesTx(ctx, tx, userID, sourceTagID, sourceName, targetTagID, targetName, targetIsSystem, targetCategory, true)
 	if err != nil {
-		return nil, fmt.Errorf("merge tags: load rule references: %w", err)
+		return nil, fmt.Errorf("merge tags: plan rules: %w", err)
 	}
-	if len(refs) > 0 {
-		return nil, fmt.Errorf("source_has_rule")
+	if len(conflicts) > 0 {
+		return nil, &TagMergeConflictError{
+			Reason:           "rule_conflict",
+			ConflictingRules: conflicts,
+		}
+	}
+	for _, rw := range rewrittenRules {
+		r := rw.rule
+		if _, err := tx.Exec(ctx, `
+			UPDATE automation_rules
+			SET conditions = $1,
+			    condition_groups = $2,
+			    actions = $3,
+			    branches = $4
+			WHERE id = $5 AND user_id = $6`,
+			r.Conditions, r.ConditionGroups, r.Actions, r.Branches, r.ID, userID,
+		); err != nil {
+			return nil, fmt.Errorf("merge tags: rewrite rule %s: %w", r.ID, err)
+		}
 	}
 
 	targetCode := ""

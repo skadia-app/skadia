@@ -185,6 +185,278 @@ func TestUpdateTagSystemPresentationOnlyProtection(t *testing.T) {
 	}
 }
 
+func TestMergeTagPreviewCountsElectricAndRemovalsPrecedence(t *testing.T) {
+	db, userID := newTagLifecycleTestEnv(t)
+	ctx := context.Background()
+
+	ebikeID, _, err := EnsureSystemTagTx(ctx, db.Pool, userID, "is_electric", "E-Bike", "#16A34A", "#FFFFFF", "system", "")
+	if err != nil {
+		t.Fatalf("EnsureSystemTagTx is_electric: %v", err)
+	}
+	srcTag, err := db.CreateTag(ctx, userID, "EMTB", "#22C55E", "#FFFFFF", false, nil, nil, "", nil, nil, nil)
+	if err != nil {
+		t.Fatalf("CreateTag src: %v", err)
+	}
+
+	// 1 cycling activity not yet electric (transferable),
+	// 1 cycling activity already electric (already_present),
+	// 2 running activities (discarded on electric merge).
+	cycNew := insertTagLifecycleActivity(t, db, userID, "cycling")
+	cycExisting := insertTagLifecycleActivity(t, db, userID, "cycling")
+	run1 := insertTagLifecycleActivity(t, db, userID, "running")
+	run2 := insertTagLifecycleActivity(t, db, userID, "running")
+
+	if _, err := db.AssignActivitiesToTag(ctx, ebikeID, userID, []string{cycExisting}); err != nil {
+		t.Fatalf("assign existing ebike: %v", err)
+	}
+	if _, err := db.AssignActivitiesToTag(ctx, srcTag.ID, userID, []string{cycNew, cycExisting, run1, run2}); err != nil {
+		t.Fatalf("assign src tag: %v", err)
+	}
+
+	preview, err := db.GetTagMergePreview(ctx, userID, ebikeID, srcTag.ID)
+	if err != nil {
+		t.Fatalf("GetTagMergePreview: %v", err)
+	}
+	if preview.ActivityAssignments != 4 ||
+		preview.TransferableAssignments != 1 ||
+		preview.AlreadyPresentAssignments != 1 ||
+		preview.DiscardedAssignments != 2 {
+		t.Fatalf("electric merge preview counts = total:%d transferable:%d already:%d discarded:%d, want 4/1/1/2",
+			preview.ActivityAssignments, preview.TransferableAssignments, preview.AlreadyPresentAssignments, preview.DiscardedAssignments)
+	}
+
+	res, err := db.MergeTagWithResult(ctx, ebikeID, srcTag.ID, userID)
+	if err != nil {
+		t.Fatalf("MergeTagWithResult: %v", err)
+	}
+	if !res.TargetIsModifier || len(res.AffectedIDs) != 4 || len(res.BeforeSnapshots) != 4 {
+		t.Fatalf("MergeTagResult: targetIsModifier=%v affected=%d snaps=%d", res.TargetIsModifier, len(res.AffectedIDs), len(res.BeforeSnapshots))
+	}
+
+	// Cycling activities have is_electric=true; running activities do not.
+	for _, tc := range []struct {
+		id   string
+		want bool
+	}{
+		{cycNew, true},
+		{cycExisting, true},
+		{run1, false},
+		{run2, false},
+	} {
+		var isElec bool
+		if err := db.Pool.QueryRow(ctx, `SELECT COALESCE(is_electric, false) FROM activities WHERE id = $1`, tc.id).Scan(&isElec); err != nil {
+			t.Fatalf("check is_electric %s: %v", tc.id, err)
+		}
+		if isElec != tc.want {
+			t.Fatalf("activity %s is_electric = %v, want %v", tc.id, isElec, tc.want)
+		}
+	}
+}
+
+func TestMergeTagRemovalsPrecedenceBothDirectionsAndCanonicalDriftRepair(t *testing.T) {
+	db, userID := newTagLifecycleTestEnv(t)
+	ctx := context.Background()
+
+	src, err := db.CreateTag(ctx, userID, "LegacySrc", "#112233", "#FFFFFF", false, nil, nil, "", nil, nil, nil)
+	if err != nil {
+		t.Fatalf("CreateTag src: %v", err)
+	}
+	dst, err := db.CreateTag(ctx, userID, "CanonicalDst", "#334455", "#FFFFFF", false, nil, nil, "", nil, nil, nil)
+	if err != nil {
+		t.Fatalf("CreateTag dst: %v", err)
+	}
+
+	// Direction A: source removed + target assigned -> target remains assigned, NO target removal.
+	actSrcRemDstAssigned := insertTagLifecycleActivity(t, db, userID, "running")
+	if _, err := db.AssignActivitiesToTag(ctx, dst.ID, userID, []string{actSrcRemDstAssigned}); err != nil {
+		t.Fatalf("assign dst: %v", err)
+	}
+	if err := db.RecordTagRemoval(ctx, actSrcRemDstAssigned, src.ID); err != nil {
+		t.Fatalf("record src removal: %v", err)
+	}
+
+	// Direction B: source assigned + target removed -> target becomes assigned, target removal CLEARED.
+	actSrcAssignedDstRem := insertTagLifecycleActivity(t, db, userID, "running")
+	if _, err := db.AssignActivitiesToTag(ctx, src.ID, userID, []string{actSrcAssignedDstRem}); err != nil {
+		t.Fatalf("assign src: %v", err)
+	}
+	if err := db.RecordTagRemoval(ctx, actSrcAssignedDstRem, dst.ID); err != nil {
+		t.Fatalf("record dst removal: %v", err)
+	}
+
+	// Case C: source removed + target unassigned -> removal migrates to target.
+	actSrcRemOnly := insertTagLifecycleActivity(t, db, userID, "running")
+	if err := db.RecordTagRemoval(ctx, actSrcRemOnly, src.ID); err != nil {
+		t.Fatalf("record src-only removal: %v", err)
+	}
+
+	// Drift repair:
+	// 1. Array-only legacy association (activities.tags has LegacySrc, no activity_tags row).
+	actArrayOnly := insertTagLifecycleActivity(t, db, userID, "running")
+	if _, err := db.Pool.Exec(ctx, `UPDATE activities SET tags = ARRAY['LegacySrc'] WHERE id = $1`, actArrayOnly); err != nil {
+		t.Fatalf("seed array-only tag: %v", err)
+	}
+	// 2. Junction-only drift (activity_tags has src.ID, activities.tags is empty).
+	actJunctionOnly := insertTagLifecycleActivity(t, db, userID, "running")
+	if _, err := db.Pool.Exec(ctx, `INSERT INTO activity_tags (activity_id, tag_id, assigned_by) VALUES ($1, $2, 'manual')`, actJunctionOnly, src.ID); err != nil {
+		t.Fatalf("seed junction-only tag: %v", err)
+	}
+
+	// Preview must count all 3 source-tagged activities (normal + array-only + junction-only), 0 discarded.
+	preview, err := db.GetTagMergePreview(ctx, userID, dst.ID, src.ID)
+	if err != nil {
+		t.Fatalf("GetTagMergePreview: %v", err)
+	}
+	if preview.ActivityAssignments != 3 || preview.TransferableAssignments != 3 || preview.AlreadyPresentAssignments != 0 || preview.DiscardedAssignments != 0 {
+		t.Fatalf("ordinary merge preview = %+v, want 3/3/0/0", preview)
+	}
+
+	if _, err := db.MergeTag(ctx, dst.ID, src.ID, userID); err != nil {
+		t.Fatalf("MergeTag: %v", err)
+	}
+
+	checkState := func(label, actID string, wantAssigned, wantRemoved, wantInArray bool) {
+		t.Helper()
+		var assigned, removed, inArray bool
+		if err := db.Pool.QueryRow(ctx, `
+			SELECT
+				EXISTS(SELECT 1 FROM activity_tags WHERE activity_id = $1 AND tag_id = $2),
+				EXISTS(SELECT 1 FROM activity_tag_removals WHERE activity_id = $1 AND tag_id = $2),
+				$3 = ANY(COALESCE((SELECT tags FROM activities WHERE id = $1), '{}'))`,
+			actID, dst.ID, dst.Name,
+		).Scan(&assigned, &removed, &inArray); err != nil {
+			t.Fatalf("%s: query state: %v", label, err)
+		}
+		if assigned != wantAssigned || removed != wantRemoved || inArray != wantInArray {
+			t.Fatalf("%s: assigned=%v removed=%v inArray=%v, want %v/%v/%v",
+				label, assigned, removed, inArray, wantAssigned, wantRemoved, wantInArray)
+		}
+		if assigned && removed {
+			t.Fatalf("%s: simultaneous assigned+removed invariant violated", label)
+		}
+	}
+
+	checkState("Direction A (src-rem + dst-assigned)", actSrcRemDstAssigned, true, false, true)
+	checkState("Direction B (src-assigned + dst-rem)", actSrcAssignedDstRem, true, false, true)
+	checkState("Case C (src-rem only)", actSrcRemOnly, false, true, false)
+	checkState("Array-only drift repaired", actArrayOnly, true, false, true)
+	checkState("Junction-only drift repaired", actJunctionOnly, true, false, true)
+}
+
+func TestMergeTagRuleRewriteValidationDedupeAndConflictReasons(t *testing.T) {
+	db, userID := newTagLifecycleTestEnv(t)
+	ctx := context.Background()
+
+	indoorID, _, err := EnsureSystemTagTx(ctx, db.Pool, userID, "is_indoor", "Indoor", "#3B82F6", "#FFFFFF", "system", "")
+	if err != nil {
+		t.Fatalf("EnsureSystemTagTx is_indoor: %v", err)
+	}
+	ebikeID, _, err := EnsureSystemTagTx(ctx, db.Pool, userID, "is_electric", "E-Bike", "#16A34A", "#FFFFFF", "system", "")
+	if err != nil {
+		t.Fatalf("EnsureSystemTagTx is_electric: %v", err)
+	}
+	srcConflict, err := db.CreateTag(ctx, userID, "SrcConflict", "#111111", "#FFFFFF", false, nil, nil, "", nil, nil, nil)
+	if err != nil {
+		t.Fatalf("CreateTag srcConflict: %v", err)
+	}
+
+	// Rule without set_sport_type: set_electric=false + add_tag(srcConflict).
+	// Merging srcConflict -> E-Bike must be blocked with reason "action_conflicts_tag".
+	conflictRule, err := db.CreateRule(ctx, userID, &model.AutomationRuleCreate{
+		Name:            "No Electric Conflict",
+		TriggerEvent:    "on_import",
+		Conditions:      json.RawMessage(`[{"field":"sport_type","op":"eq","value":"cycling"}]`),
+		ConditionsLogic: "and",
+		Actions: json.RawMessage(`[
+			{"action":"set_electric","params":{"electric":false}},
+			{"action":"add_tag","params":{"tag_id":"` + srcConflict.ID + `"}}
+		]`),
+	})
+	if err != nil {
+		t.Fatalf("CreateRule conflictRule: %v", err)
+	}
+
+	preview, err := db.GetTagMergePreview(ctx, userID, ebikeID, srcConflict.ID)
+	if err != nil {
+		t.Fatalf("GetTagMergePreview conflict: %v", err)
+	}
+	if preview.BlockedReason == nil || *preview.BlockedReason != "rule_conflict" {
+		t.Fatalf("BlockedReason = %v, want rule_conflict", preview.BlockedReason)
+	}
+	if len(preview.ConflictingRules) != 1 || preview.ConflictingRules[0].ID != conflictRule.ID || preview.ConflictingRules[0].Reason != "action_conflicts_tag" {
+		t.Fatalf("ConflictingRules = %+v, want [{ID:%s Reason:action_conflicts_tag}]", preview.ConflictingRules, conflictRule.ID)
+	}
+
+	// Verify targeted deduplication: unrelated actions stay intact while
+	// newly converged source->target duplicates collapse cleanly.
+	srcOk, err := db.CreateTag(ctx, userID, "SrcOk", "#222222", "#FFFFFF", false, nil, nil, "", nil, nil, nil)
+	if err != nil {
+		t.Fatalf("CreateTag srcOk: %v", err)
+	}
+	dstOk, err := db.CreateTag(ctx, userID, "DstOk", "#333333", "#FFFFFF", false, nil, nil, "", nil, nil, nil)
+	if err != nil {
+		t.Fatalf("CreateTag dstOk: %v", err)
+	}
+	otherTag, err := db.CreateTag(ctx, userID, "Unrelated", "#444444", "#FFFFFF", false, nil, nil, "", nil, nil, nil)
+	if err != nil {
+		t.Fatalf("CreateTag otherTag: %v", err)
+	}
+	okRule, err := db.CreateRule(ctx, userID, &model.AutomationRuleCreate{
+		Name:            "Converge Rule",
+		TriggerEvent:    "on_import",
+		Conditions:      json.RawMessage(`[{"field":"has_gps","op":"eq","value":true}]`),
+		ConditionsLogic: "and",
+		Actions: json.RawMessage(`[
+			{"action":"add_tag","params":{"tag_id":"` + otherTag.ID + `"}},
+			{"action":"add_tag","params":{"tag_id":"` + otherTag.ID + `"}},
+			{"action":"add_tag","params":{"tag_id":"` + dstOk.ID + `"}},
+			{"action":"add_tag","params":{"tag_id":"` + srcOk.ID + `"}}
+		]`),
+	})
+	if err != nil {
+		t.Fatalf("CreateRule okRule: %v", err)
+	}
+	if _, err := db.MergeTag(ctx, dstOk.ID, srcOk.ID, userID); err != nil {
+		t.Fatalf("MergeTag dstOk <- srcOk: %v", err)
+	}
+	reloaded, err := db.GetRule(ctx, okRule.ID, userID)
+	if err != nil || reloaded == nil {
+		t.Fatalf("GetRule okRule: %v", err)
+	}
+	var actions []map[string]any
+	if err := json.Unmarshal(reloaded.Actions, &actions); err != nil {
+		t.Fatalf("unmarshal actions: %v", err)
+	}
+	// Expect 3 actions: the 2 unrelated actions preserved + 1 deduplicated dstOk action.
+	if len(actions) != 3 {
+		t.Fatalf("rewritten actions len = %d, want 3 (2 unrelated preserved + 1 converged target): %s", len(actions), reloaded.Actions)
+	}
+
+	// Verify system rule action immutability checked AFTER normalization:
+	// a system rule whose action is add_tag(indoor) and set_indoor=true cannot be silently altered.
+	var sysRuleID string
+	if err := db.WithUserTx(ctx, userID, func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `
+			INSERT INTO automation_rules (user_id, name, is_system, system_type, is_active, priority, conditions, conditions_logic, actions, trigger_event)
+			VALUES ($1, 'Indoor Sync', true, 'indoor_sync', true, -100, '[]'::jsonb, 'and', $2::jsonb, 'on_import')
+			RETURNING id::text`,
+			userID, `[{"action":"add_tag","params":{"tag_id":"`+dstOk.ID+`"}}]`,
+		).Scan(&sysRuleID)
+	}); err != nil {
+		t.Fatalf("insert readonly sync rule: %v", err)
+	}
+	roPreview, err := db.GetTagMergePreview(ctx, userID, indoorID, dstOk.ID)
+	if err != nil {
+		t.Fatalf("GetTagMergePreview readonly sync: %v", err)
+	}
+	if roPreview.BlockedReason == nil || *roPreview.BlockedReason != "rule_conflict" {
+		t.Fatalf("readonly sync rule must block merge, got %+v", roPreview)
+	}
+	if len(roPreview.ConflictingRules) != 1 || roPreview.ConflictingRules[0].Reason != "system_rule_actions_immutable" {
+		t.Fatalf("readonly sync conflict = %+v, want system_rule_actions_immutable", roPreview.ConflictingRules)
+	}
+}
+
 func TestListRulesReadonlySyncStatsUseSystemCodeWithDisambiguatedName(t *testing.T) {
 	db, userID := newTagLifecycleTestEnv(t)
 	ctx := context.Background()
@@ -747,6 +1019,120 @@ func TestConcurrentDeleteTagFromEmptySetAndMergeTagWithAssign(t *testing.T) {
 					r, linkedTarget, actTags, mergeRes.AffectedIDs)
 			}
 		}
+	}
+}
+
+// TestNameBasedTagConditionsLifecycleCreateRenameMergeDelete verifies
+// transitional exact-name + UUID compatibility across create, rename, merge
+// (including weather on_import conflict detection), and delete on rules with
+// has_tag / tags conditions.
+func TestNameBasedTagConditionsLifecycleCreateRenameMergeDelete(t *testing.T) {
+	db, userID := newTagLifecycleTestEnv(t)
+	ctx := context.Background()
+
+	tagA, err := db.CreateTag(ctx, userID, "Berglauf", "#2563EB", "#FFFFFF", false, nil, nil, "", nil, nil, nil)
+	if err != nil {
+		t.Fatalf("CreateTag Berglauf: %v", err)
+	}
+	tagB, err := db.CreateTag(ctx, userID, "Trail", "#10B981", "#FFFFFF", false, nil, nil, "", nil, nil, nil)
+	if err != nil {
+		t.Fatalf("CreateTag Trail: %v", err)
+	}
+	weatherID, _, err := EnsureSystemTagTx(ctx, db.Pool, userID, "weather_rain", "Regen", "#3B82F6", "#FFFFFF", "weather", "Weather rain")
+	if err != nil {
+		t.Fatalf("EnsureSystemTagTx weather_rain: %v", err)
+	}
+
+	// 1. Create rules referencing Berglauf by exact legacy name across flat conditions,
+	//    condition_groups, and branches (plus one UUID-based condition to ensure UUIDs stay UUIDs).
+	nameRule, err := db.CreateRule(ctx, userID, &model.AutomationRuleCreate{
+		Name:            "Name Cond Rule",
+		TriggerEvent:    "on_import",
+		Conditions:      json.RawMessage(`[{"field":"has_tag","op":"eq","value":"Berglauf"}]`),
+		ConditionsLogic: "and",
+		ConditionGroups: json.RawMessage(`[{"logic":"and","conditions":[{"field":"tags","op":"contains","value":"Berglauf"}]}]`),
+		Actions:         json.RawMessage(`[{"action":"set_field","params":{"field":"hide_map","value":true}}]`),
+		Branches: json.RawMessage(`[
+			{"type":"if","condition_groups":[{"logic":"and","conditions":[{"field":"has_tag","op":"eq","value":"Berglauf"},{"field":"tags","op":"contains","value":"` + tagA.ID + `"}]}],"actions":[{"action":"set_field","params":{"field":"hide_map","value":true}}]}
+		]`),
+	})
+	if err != nil {
+		t.Fatalf("CreateRule nameRule: %v", err)
+	}
+
+	// 2. Rename Berglauf -> Gipfellauf: exact name conditions MUST rewrite to "Gipfellauf"
+	//    while UUID condition stays tagA.ID.
+	if _, err := db.UpdateTag(ctx, tagA.ID, userID, "Gipfellauf", "", "", nil, nil, nil, nil, nil, nil, nil, false); err != nil {
+		t.Fatalf("UpdateTag rename: %v", err)
+	}
+	afterRename, err := db.GetRule(ctx, nameRule.ID, userID)
+	if err != nil || afterRename == nil {
+		t.Fatalf("GetRule after rename: %v", err)
+	}
+	if !strings.Contains(string(afterRename.Conditions), `"Gipfellauf"`) || strings.Contains(string(afterRename.Conditions), `"Berglauf"`) {
+		t.Fatalf("conditions after rename = %s, want Gipfellauf", afterRename.Conditions)
+	}
+	if !strings.Contains(string(afterRename.ConditionGroups), `"Gipfellauf"`) {
+		t.Fatalf("condition_groups after rename = %s, want Gipfellauf", afterRename.ConditionGroups)
+	}
+	if !strings.Contains(string(afterRename.Branches), `"Gipfellauf"`) || !strings.Contains(string(afterRename.Branches), tagA.ID) {
+		t.Fatalf("branches after rename = %s, want both Gipfellauf and preserved UUID %s", afterRename.Branches, tagA.ID)
+	}
+
+	// 3. Merge preview into weather system tag on an on_import rule MUST detect conflict!
+	weatherPreview, err := db.GetTagMergePreview(ctx, userID, weatherID, tagA.ID)
+	if err != nil {
+		t.Fatalf("GetTagMergePreview weather: %v", err)
+	}
+	if weatherPreview.BlockedReason == nil || *weatherPreview.BlockedReason != "rule_conflict" {
+		t.Fatalf("expected weather on_import conflict for name-based rule, got %+v", weatherPreview)
+	}
+	if len(weatherPreview.ConflictingRules) != 1 || weatherPreview.ConflictingRules[0].Reason != "field_trigger" {
+		t.Fatalf("weather ConflictingRules = %+v, want field_trigger", weatherPreview.ConflictingRules)
+	}
+
+	// 4. Merge Gipfellauf -> Trail: name conditions rewrite to "Trail", UUID condition rewrites to tagB.ID.
+	mergePreview, err := db.GetTagMergePreview(ctx, userID, tagB.ID, tagA.ID)
+	if err != nil {
+		t.Fatalf("GetTagMergePreview ordinary: %v", err)
+	}
+	if len(mergePreview.AffectedRules) != 1 || mergePreview.AffectedRules[0].ID != nameRule.ID {
+		t.Fatalf("mergePreview.AffectedRules = %+v, want [%s]", mergePreview.AffectedRules, nameRule.ID)
+	}
+	if _, err := db.MergeTag(ctx, tagB.ID, tagA.ID, userID); err != nil {
+		t.Fatalf("MergeTag Gipfellauf -> Trail: %v", err)
+	}
+	afterMerge, err := db.GetRule(ctx, nameRule.ID, userID)
+	if err != nil || afterMerge == nil {
+		t.Fatalf("GetRule after merge: %v", err)
+	}
+	if !strings.Contains(string(afterMerge.Conditions), `"Trail"`) || strings.Contains(string(afterMerge.Conditions), `"Gipfellauf"`) {
+		t.Fatalf("conditions after merge = %s, want Trail", afterMerge.Conditions)
+	}
+	if !strings.Contains(string(afterMerge.ConditionGroups), `"Trail"`) {
+		t.Fatalf("condition_groups after merge = %s, want Trail", afterMerge.ConditionGroups)
+	}
+	if !strings.Contains(string(afterMerge.Branches), `"Trail"`) || !strings.Contains(string(afterMerge.Branches), tagB.ID) {
+		t.Fatalf("branches after merge = %s, want Trail and UUID %s", afterMerge.Branches, tagB.ID)
+	}
+
+	// 5. Delete impact & DeleteTag on Trail: name-based rule MUST be counted and stamped invalid_reference.
+	impact, err := db.GetTagDeleteImpact(ctx, userID, tagB.ID)
+	if err != nil {
+		t.Fatalf("GetTagDeleteImpact Trail: %v", err)
+	}
+	if impact.AutomationRuleRefs != 1 {
+		t.Fatalf("GetTagDeleteImpact AutomationRuleRefs = %d, want 1", impact.AutomationRuleRefs)
+	}
+	if err := db.DeleteTag(ctx, tagB.ID, userID); err != nil {
+		t.Fatalf("DeleteTag Trail: %v", err)
+	}
+	afterDelete, err := db.GetRule(ctx, nameRule.ID, userID)
+	if err != nil || afterDelete == nil {
+		t.Fatalf("GetRule after delete: %v", err)
+	}
+	if afterDelete.LastWarningCode == nil || *afterDelete.LastWarningCode != "invalid_reference" {
+		t.Fatalf("rule last_warning_code after delete = %v, want invalid_reference", afterDelete.LastWarningCode)
 	}
 }
 
