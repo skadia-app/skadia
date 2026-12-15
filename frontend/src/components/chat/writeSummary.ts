@@ -32,5 +32,38 @@ export function renderWriteSummary(
   if (tool === 'record_gear_service_event' && resolved.description === '') {
     resolved.description = t('chatPage.confirm.summaryValues.description.empty')
   }
+  if (tool === 'delete_tag' && typeof resolved.rules === 'number' && resolved.rules > 0) {
+    const withRulesKey = 'chatPage.confirm.tools.delete_tag.summaryWithRules'
+    if (i18n.exists(withRulesKey)) {
+      return t(withRulesKey, { ...resolved, count: resolved.rules })
+    }
+  }
+  if (tool === 'merge_tags') {
+    const hasRules = typeof resolved.rules === 'number' && Number.isFinite(resolved.rules)
+    const hasDiscarded =
+      typeof resolved.discarded_assignments === 'number' &&
+      Number.isFinite(resolved.discarded_assignments) &&
+      resolved.discarded_assignments > 0
+    if (hasRules) {
+      resolved.rulesText =
+        resolved.rules === 0
+          ? t('chatPage.confirm.summaryValues.mergeRules_zero')
+          : t('chatPage.confirm.summaryValues.mergeRules', { count: resolved.rules as number })
+    }
+    if (hasDiscarded) {
+      resolved.discardedText = t('chatPage.confirm.summaryValues.mergeDiscarded', {
+        count: resolved.discarded_assignments as number,
+      })
+    }
+    if (hasRules && hasDiscarded && i18n.exists('chatPage.confirm.tools.merge_tags.summaryWithRulesAndDiscarded')) {
+      return t('chatPage.confirm.tools.merge_tags.summaryWithRulesAndDiscarded', resolved)
+    }
+    if (hasRules && i18n.exists('chatPage.confirm.tools.merge_tags.summaryWithRules')) {
+      return t('chatPage.confirm.tools.merge_tags.summaryWithRules', resolved)
+    }
+    if (hasDiscarded && i18n.exists('chatPage.confirm.tools.merge_tags.summaryWithDiscarded')) {
+      return t('chatPage.confirm.tools.merge_tags.summaryWithDiscarded', resolved)
+    }
+  }
   return t(key, resolved)
 }

@@ -7689,10 +7689,16 @@
           "summary": "Modifica il tag '{{tag}}': {{fields}}"
         },
         "delete_tag": {
-          "summary": "Elimina il tag '{{tag}}' - interessa {{assignments}} assegnazioni di attività, {{zone}}, {{routes}} collegamenti a percorsi e {{removals}} voci della cronologia di rimozione"
+          "summary": "Elimina il tag '{{tag}}' - interessa {{assignments}} assegnazioni di attività, {{zone}}, {{routes}} collegamenti a percorsi e {{removals}} voci della cronologia di rimozione",
+          "summaryWithRules": "Elimina il tag '{{tag}}' - interessa {{assignments}} assegnazioni di attività, {{zone}}, {{routes}} collegamenti a percorsi, {{removals}} voci della cronologia di rimozione e {{count}} regole di automazione",
+          "summaryWithRules_one": "Elimina il tag '{{tag}}' - interessa {{assignments}} assegnazioni di attività, {{zone}}, {{routes}} collegamenti a percorsi, {{removals}} voci della cronologia di rimozione e {{count}} regola di automazione",
+          "summaryWithRules_other": "Elimina il tag '{{tag}}' - interessa {{assignments}} assegnazioni di attività, {{zone}}, {{routes}} collegamenti a percorsi, {{removals}} voci della cronologia di rimozione e {{count}} regole di automazione"
         },
         "merge_tags": {
-          "summary": "Unisci il tag '{{source}}' in '{{target}}'"
+          "summary": "Unisci il tag '{{source}}' in '{{target}}'",
+          "summaryWithRules": "Unisci il tag '{{source}}' in '{{target}}' ({{rulesText}})",
+          "summaryWithDiscarded": "Unisci il tag '{{source}}' in '{{target}}' ({{discardedText}})",
+          "summaryWithRulesAndDiscarded": "Unisci il tag '{{source}}' in '{{target}}' ({{rulesText}}, {{discardedText}})"
         },
         "create_automation_rule": {
           "summary": "Crea nuova regola di automazione '{{rule}}' (trigger: {{trigger}})"
@@ -7788,7 +7794,12 @@
         },
         "description": {
           "empty": "Intervento di manutenzione"
-        }
+        },
+        "mergeRules_zero": "non aggiorna alcuna regola di automazione",
+        "mergeRules_one": "aggiorna {{count}} regola di automazione",
+        "mergeRules_other": "aggiorna {{count}} regole di automazione",
+        "mergeDiscarded_one": "scarta {{count}} associazione a un'attività non idonea",
+        "mergeDiscarded_other": "scarta {{count}} associazioni ad attività non idonee"
       },
       "autoConfirmed": {
         "label": "Confermato automaticamente",

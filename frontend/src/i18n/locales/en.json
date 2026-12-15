@@ -7689,10 +7689,16 @@
           "summary": "Update tag '{{tag}}': {{fields}}"
         },
         "delete_tag": {
-          "summary": "Delete tag '{{tag}}' - affects {{assignments}} activity assignments, {{zone}}, {{routes}} route links and {{removals}} removal history entries"
+          "summary": "Delete tag '{{tag}}' - affects {{assignments}} activity assignments, {{zone}}, {{routes}} route links and {{removals}} removal history entries",
+          "summaryWithRules": "Delete tag '{{tag}}' - affects {{assignments}} activity assignments, {{zone}}, {{routes}} route links, {{removals}} removal history entries and {{count}} automation rules",
+          "summaryWithRules_one": "Delete tag '{{tag}}' - affects {{assignments}} activity assignments, {{zone}}, {{routes}} route links, {{removals}} removal history entries and {{count}} automation rule",
+          "summaryWithRules_other": "Delete tag '{{tag}}' - affects {{assignments}} activity assignments, {{zone}}, {{routes}} route links, {{removals}} removal history entries and {{count}} automation rules"
         },
         "merge_tags": {
-          "summary": "Merge tag '{{source}}' into '{{target}}'"
+          "summary": "Merge tag '{{source}}' into '{{target}}'",
+          "summaryWithRules": "Merge tag '{{source}}' into '{{target}}' ({{rulesText}})",
+          "summaryWithDiscarded": "Merge tag '{{source}}' into '{{target}}' ({{discardedText}})",
+          "summaryWithRulesAndDiscarded": "Merge tag '{{source}}' into '{{target}}' ({{rulesText}}, {{discardedText}})"
         },
         "create_automation_rule": {
           "summary": "Create new automation rule '{{rule}}' (trigger: {{trigger}})"
@@ -7788,7 +7794,12 @@
         },
         "description": {
           "empty": "Service event"
-        }
+        },
+        "mergeRules_zero": "updates no automation rules",
+        "mergeRules_one": "updates {{count}} automation rule",
+        "mergeRules_other": "updates {{count}} automation rules",
+        "mergeDiscarded_one": "discards {{count}} ineligible activity assignment",
+        "mergeDiscarded_other": "discards {{count}} ineligible activity assignments"
       },
       "autoConfirmed": {
         "label": "Confirmed automatically",

@@ -14,6 +14,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/agent"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
+	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
 // TestAgentMergeTagsReconcilesMoreThanFiftyActivitiesIncludingArrayOnly verifies
@@ -124,6 +125,76 @@ func TestAgentMergeTagsReconcilesMoreThanFiftyActivitiesIncludingArrayOnly(t *te
 				virtualCount, totalActivities, remainingHeatmap)
 		}
 		time.Sleep(25 * time.Millisecond)
+	}
+}
+
+func TestAgentMergeTagsConfirmationIncludesRuleAndDiscardedImpactParams(t *testing.T) {
+	pool := testdb.Open(t)
+	ctx := context.Background()
+	db := &database.DB{Pool: pool}
+	userID := insertActivityToolUser(t, pool)
+
+	ebikeID, _, err := database.EnsureSystemTagTx(ctx, pool, userID, "is_electric", "E-Bike", "#F59E0B", "#FFFFFF", "system", "")
+	if err != nil {
+		t.Fatalf("EnsureSystemTagTx is_electric: %v", err)
+	}
+	srcTag, err := db.CreateTag(ctx, userID, "MergeImpactSrc", "#7C3AED", "#FFFFFF", false, nil, nil, "", nil, nil, nil)
+	if err != nil {
+		t.Fatalf("CreateTag src: %v", err)
+	}
+	runID := insertActivityToolActivity(t, pool, userID, "Ineligible Run")
+	if _, err := db.AssignActivitiesToTag(ctx, srcTag.ID, userID, []string{runID}); err != nil {
+		t.Fatalf("AssignActivitiesToTag: %v", err)
+	}
+	if _, err := db.CreateRule(ctx, userID, &model.AutomationRuleCreate{
+		Name:            "Merge Impact Rule",
+		TriggerEvent:    "on_import",
+		Conditions:      json.RawMessage(`[{"field":"has_gps","op":"eq","value":true}]`),
+		ConditionsLogic: "and",
+		Actions:         json.RawMessage(`[{"action":"add_tag","params":{"tag_id":"` + srcTag.ID + `"}}]`),
+	}); err != nil {
+		t.Fatalf("CreateRule: %v", err)
+	}
+
+	if _, err := db.UpsertChatPrefs(ctx, userID, database.ChatUserPreferences{
+		ChatWriteToolsEnabled: true,
+		ChatAllowedWriteTools: []string{"merge_tags"},
+	}); err != nil {
+		t.Fatalf("upsert chat prefs: %v", err)
+	}
+	reg := NewRegistry()
+	RegisterMiscWriteTools(reg)
+	envelope := NewExecutionEnvelope(reg, &Deps{
+		DB:           db,
+		Readonly:     pool,
+		ActivitySync: &activitysync.Reconciler{DB: db},
+		Audit:        agent.NewAuditWriter(db),
+		Confirm:      agent.NewConfirmationManager(5 * time.Minute),
+		Preferences: &agent.PreferenceLoader{LoadFunc: func(ctx context.Context, uid string) (*agent.ChatPreferences, error) {
+			prefs, err := db.GetChatPrefs(ctx, uid)
+			if err != nil {
+				return nil, err
+			}
+			return &agent.ChatPreferences{
+				ChatWriteToolsEnabled: prefs.ChatWriteToolsEnabled,
+				ChatAllowedWriteTools: prefs.ChatAllowedWriteTools,
+			}, nil
+		}},
+	})
+	sessionID := uuid.NewString()
+	args := json.RawMessage(fmt.Sprintf(`{"source_tag_id":"%s","target_tag_id":"%s"}`, srcTag.ID, ebikeID))
+
+	prepared, err := envelope.PrepareConfirmation(ctx, ToolExecutionRequest{
+		UserID: userID, SessionID: sessionID, ToolCallID: "call-merge-impact", ToolName: "merge_tags", Args: args,
+	})
+	if err != nil {
+		t.Fatalf("PrepareConfirmation: %v", err)
+	}
+	if prepared.SummaryParams["rules"] != 1 || prepared.SummaryParams["discarded_assignments"] != 1 {
+		t.Fatalf("SummaryParams = %#v, want rules=1 discarded_assignments=1", prepared.SummaryParams)
+	}
+	if !strings.Contains(prepared.Summary, "updates 1 automation rules") || !strings.Contains(prepared.Summary, "discards 1 ineligible activity assignments") {
+		t.Fatalf("Summary = %q, want rule and discarded counts", prepared.Summary)
 	}
 }
 

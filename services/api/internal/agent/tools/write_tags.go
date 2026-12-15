@@ -117,7 +117,7 @@ func DeleteTagTool() *Tool {
 		AuditMode:            AuditWrite,
 		IsUserOwned:          true,
 		SummaryForUser:       summarizeDeleteTag,
-		SummaryParams:        []string{"assignments", "removals", "routes", "tag", "zone"},
+		SummaryParams:        []string{"assignments", "removals", "routes", "rules", "tag", "zone"},
 		ExecuteWrite:         executeDeleteTag,
 	}
 }
@@ -253,14 +253,15 @@ func summarizeDeleteTag(ctx context.Context, deps *Deps, userID string, args jso
 		zoneText = "one zone"
 	}
 	return WriteSummary{
-		Text: fmt.Sprintf("Delete tag '%s' - removes %d activity assignments, %s, %d route links and %d removal history entries",
-			tag.Name, impact.ActivityAssignments, zoneText, impact.RouteLinks, impact.RemovalHistory),
+		Text: fmt.Sprintf("Delete tag '%s' - removes %d activity assignments, %s, %d route links, %d removal history entries and affects %d automation rules",
+			tag.Name, impact.ActivityAssignments, zoneText, impact.RouteLinks, impact.RemovalHistory, impact.AutomationRuleRefs),
 		Params: map[string]any{
 			"tag":         tag.Name,
 			"assignments": impact.ActivityAssignments,
 			"zone":        zone,
 			"routes":      impact.RouteLinks,
 			"removals":    impact.RemovalHistory,
+			"rules":       impact.AutomationRuleRefs,
 		},
 	}, nil
 }

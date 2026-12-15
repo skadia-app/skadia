@@ -2,6 +2,7 @@ package tools
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 	"testing"
 	"time"
@@ -11,6 +12,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/agent"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
+	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
 func TestWriteTagToolsMetadata(t *testing.T) {
@@ -166,6 +168,16 @@ func TestDeleteTagWriteToolSummarizesAndCascades(t *testing.T) {
 	if _, err := pool.Exec(context.Background(), `INSERT INTO route_tags (route_id, tag_id) VALUES ($1, $2)`, routeID, tagID); err != nil {
 		t.Fatalf("insert route tag: %v", err)
 	}
+	db := &database.DB{Pool: pool}
+	if _, err := db.CreateRule(context.Background(), userID, &model.AutomationRuleCreate{
+		Name:            "Delete Impact Rule",
+		TriggerEvent:    "on_import",
+		Conditions:      json.RawMessage(`[{"field":"has_gps","op":"eq","value":true}]`),
+		ConditionsLogic: "and",
+		Actions:         json.RawMessage(`[{"action":"add_tag","params":{"tag_id":"` + tagID + `"}}]`),
+	}); err != nil {
+		t.Fatalf("create referencing rule: %v", err)
+	}
 	envelope := tagWriteEnvelope(t, pool, userID, "delete_tag")
 	sessionID := uuid.NewString()
 	args := []byte(`{"tag_id":"` + tagID + `"}`)
@@ -176,13 +188,13 @@ func TestDeleteTagWriteToolSummarizesAndCascades(t *testing.T) {
 	if err != nil {
 		t.Fatalf("PrepareConfirmation: %v", err)
 	}
-	for _, want := range []string{"1 activity assignments", "one zone", "1 route links", "1 removal history entries"} {
+	for _, want := range []string{"1 activity assignments", "one zone", "1 route links", "1 removal history entries", "1 automation rules"} {
 		if !strings.Contains(prepared.Summary, want) {
 			t.Fatalf("summary %q missing %q", prepared.Summary, want)
 		}
 	}
-	if prepared.SummaryParams["zone"] != "one" || prepared.SummaryParams["assignments"] != 1 {
-		t.Fatalf("summary params = %#v, want zone=one assignments=1", prepared.SummaryParams)
+	if prepared.SummaryParams["zone"] != "one" || prepared.SummaryParams["assignments"] != 1 || prepared.SummaryParams["routes"] != 1 || prepared.SummaryParams["removals"] != 1 || prepared.SummaryParams["rules"] != 1 {
+		t.Fatalf("summary params = %#v, want zone=one assignments=1 routes=1 removals=1 rules=1", prepared.SummaryParams)
 	}
 	confirmEnvelopeTool(t, envelope, sessionID, "call-delete-tag")
 	if _, err := envelope.ExecuteConfirmed(context.Background(), ToolExecutionRequest{

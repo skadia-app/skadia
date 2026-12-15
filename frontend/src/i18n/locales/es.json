@@ -7689,10 +7689,16 @@
           "summary": "Modificar el tag '{{tag}}': {{fields}}"
         },
         "delete_tag": {
-          "summary": "Eliminar el tag '{{tag}}' - afecta a {{assignments}} asignaciones de actividades, {{zone}}, {{routes}} vínculos de rutas y {{removals}} entradas del historial de eliminación"
+          "summary": "Eliminar el tag '{{tag}}' - afecta a {{assignments}} asignaciones de actividades, {{zone}}, {{routes}} vínculos de rutas y {{removals}} entradas del historial de eliminación",
+          "summaryWithRules": "Eliminar el tag '{{tag}}' - afecta a {{assignments}} asignaciones de actividades, {{zone}}, {{routes}} vínculos de rutas, {{removals}} entradas del historial de eliminación y {{count}} reglas de automatización",
+          "summaryWithRules_one": "Eliminar el tag '{{tag}}' - afecta a {{assignments}} asignaciones de actividades, {{zone}}, {{routes}} vínculos de rutas, {{removals}} entradas del historial de eliminación y {{count}} regla de automatización",
+          "summaryWithRules_other": "Eliminar el tag '{{tag}}' - afecta a {{assignments}} asignaciones de actividades, {{zone}}, {{routes}} vínculos de rutas, {{removals}} entradas del historial de eliminación y {{count}} reglas de automatización"
         },
         "merge_tags": {
-          "summary": "Fusionar el tag '{{source}}' con '{{target}}'"
+          "summary": "Fusionar el tag '{{source}}' con '{{target}}'",
+          "summaryWithRules": "Fusionar el tag '{{source}}' con '{{target}}' ({{rulesText}})",
+          "summaryWithDiscarded": "Fusionar el tag '{{source}}' con '{{target}}' ({{discardedText}})",
+          "summaryWithRulesAndDiscarded": "Fusionar el tag '{{source}}' con '{{target}}' ({{rulesText}}, {{discardedText}})"
         },
         "create_automation_rule": {
           "summary": "Crear nueva regla de automatización '{{rule}}' (disparador: {{trigger}})"
@@ -7788,7 +7794,12 @@
         },
         "description": {
           "empty": "Evento de mantenimiento"
-        }
+        },
+        "mergeRules_zero": "no actualiza ninguna regla de automatización",
+        "mergeRules_one": "actualiza {{count}} regla de automatización",
+        "mergeRules_other": "actualiza {{count}} reglas de automatización",
+        "mergeDiscarded_one": "descarta {{count}} asignación a actividad no apta",
+        "mergeDiscarded_other": "descarta {{count}} asignaciones a actividades no aptas"
       },
       "autoConfirmed": {
         "label": "Confirmado automáticamente",

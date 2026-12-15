@@ -7689,10 +7689,16 @@
           "summary": "Tag '{{tag}}' ändern: {{fields}}"
         },
         "delete_tag": {
-          "summary": "Tag '{{tag}}' löschen - betrifft {{assignments}} Aktivitätszuordnungen, {{zone}}, {{routes}} Routenverknüpfungen und {{removals}} Einträge im Entfernungsverlauf"
+          "summary": "Tag '{{tag}}' löschen - betrifft {{assignments}} Aktivitätszuordnungen, {{zone}}, {{routes}} Routenverknüpfungen und {{removals}} Einträge im Entfernungsverlauf",
+          "summaryWithRules": "Tag '{{tag}}' löschen - betrifft {{assignments}} Aktivitätszuordnungen, {{zone}}, {{routes}} Routenverknüpfungen, {{removals}} Einträge im Entfernungsverlauf und {{count}} Automatisierungsregeln",
+          "summaryWithRules_one": "Tag '{{tag}}' löschen - betrifft {{assignments}} Aktivitätszuordnungen, {{zone}}, {{routes}} Routenverknüpfungen, {{removals}} Einträge im Entfernungsverlauf und {{count}} Automatisierungsregel",
+          "summaryWithRules_other": "Tag '{{tag}}' löschen - betrifft {{assignments}} Aktivitätszuordnungen, {{zone}}, {{routes}} Routenverknüpfungen, {{removals}} Einträge im Entfernungsverlauf und {{count}} Automatisierungsregeln"
         },
         "merge_tags": {
-          "summary": "Tag '{{source}}' mit '{{target}}' zusammenführen"
+          "summary": "Tag '{{source}}' mit '{{target}}' zusammenführen",
+          "summaryWithRules": "Tag '{{source}}' mit '{{target}}' zusammenführen ({{rulesText}})",
+          "summaryWithDiscarded": "Tag '{{source}}' mit '{{target}}' zusammenführen ({{discardedText}})",
+          "summaryWithRulesAndDiscarded": "Tag '{{source}}' mit '{{target}}' zusammenführen ({{rulesText}}, {{discardedText}})"
         },
         "create_automation_rule": {
           "summary": "Neue Automatisierungsregel '{{rule}}' anlegen (Auslöser: {{trigger}})"
@@ -7788,7 +7794,12 @@
         },
         "description": {
           "empty": "Service-Eintrag"
-        }
+        },
+        "mergeRules_zero": "aktualisiert keine Automatisierungsregeln",
+        "mergeRules_one": "aktualisiert {{count}} Automatisierungsregel",
+        "mergeRules_other": "aktualisiert {{count}} Automatisierungsregeln",
+        "mergeDiscarded_one": "verwirft {{count}} nicht zulässige Aktivitätszuordnung",
+        "mergeDiscarded_other": "verwirft {{count}} nicht zulässige Aktivitätszuordnungen"
       },
       "autoConfirmed": {
         "label": "Automatisch bestätigt",

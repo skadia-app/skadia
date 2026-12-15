@@ -83,7 +83,7 @@ func MergeTagsTool() *Tool {
 		AuditMode:            AuditWrite,
 		IsUserOwned:          true,
 		SummaryForUser:       summarizeMergeTags,
-		SummaryParams:        []string{"source", "target"},
+		SummaryParams:        []string{"discarded_assignments", "rules", "source", "target"},
 		ExecuteWrite:         executeMergeTags,
 	}
 }
@@ -151,9 +151,23 @@ func summarizeMergeTags(ctx context.Context, deps *Deps, userID string, raw json
 	if err != nil || target == nil {
 		return WriteSummary{}, fmt.Errorf("target tag not found")
 	}
+	preview, err := deps.DB.GetTagMergePreview(ctx, userID, args.TargetTagID, args.SourceTagID)
+	if err != nil {
+		return WriteSummary{}, err
+	}
+	ruleCount := len(preview.AffectedRules)
+	text := fmt.Sprintf("Merge tag '%s' into '%s' (updates %d automation rules)", source.Name, target.Name, ruleCount)
+	if preview.DiscardedAssignments > 0 {
+		text = fmt.Sprintf("Merge tag '%s' into '%s' (updates %d automation rules, discards %d ineligible activity assignments)", source.Name, target.Name, ruleCount, preview.DiscardedAssignments)
+	}
 	return WriteSummary{
-		Text:   fmt.Sprintf("Merge tag '%s' into '%s'", source.Name, target.Name),
-		Params: map[string]any{"source": source.Name, "target": target.Name},
+		Text: text,
+		Params: map[string]any{
+			"source":                source.Name,
+			"target":                target.Name,
+			"rules":                 ruleCount,
+			"discarded_assignments": preview.DiscardedAssignments,
+		},
 	}, nil
 }
 
