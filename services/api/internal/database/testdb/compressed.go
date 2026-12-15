@@ -24,6 +24,10 @@ type CompressedWindow struct {
 // Compressed-chunk windows per test package. Far in the past, so no other
 // fixture writes there.
 var (
+	CompressedWindowAutomation = CompressedWindow{
+		Start: time.Date(1985, 1, 1, 0, 0, 0, 0, time.UTC),
+		End:   time.Date(1987, 1, 1, 0, 0, 0, 0, time.UTC),
+	}
 	CompressedWindowDatabase = CompressedWindow{
 		Start: time.Date(1975, 1, 1, 0, 0, 0, 0, time.UTC),
 		End:   time.Date(1979, 12, 1, 0, 0, 0, 0, time.UTC),
@@ -78,7 +82,7 @@ type CompressedFixture struct {
 
 // NewCompressedFixture wipes window, stores the fixture data in it and
 // compresses its chunks. Cleanup deletes the users and wipes window again.
-func NewCompressedFixture(t *testing.T, ctx context.Context, window CompressedWindow, opts CompressedFixtureOptions) *CompressedFixture {
+func NewCompressedFixture(t testing.TB, ctx context.Context, window CompressedWindow, opts CompressedFixtureOptions) *CompressedFixture {
 	t.Helper()
 	pool := Open(t)
 	f := &CompressedFixture{
@@ -111,7 +115,7 @@ func NewCompressedFixture(t *testing.T, ctx context.Context, window CompressedWi
 	return f
 }
 
-func (f *CompressedFixture) wipe(t *testing.T, ctx context.Context) {
+func (f *CompressedFixture) wipe(t testing.TB, ctx context.Context) {
 	t.Helper()
 	for _, table := range []string{"activity_streams", "health_monitoring_samples"} {
 		if _, err := f.Pool.Exec(ctx,
@@ -133,7 +137,7 @@ func (f *CompressedFixture) wipe(t *testing.T, ctx context.Context) {
 	}
 }
 
-func (f *CompressedFixture) insertUser(t *testing.T, ctx context.Context, deleted bool) string {
+func (f *CompressedFixture) insertUser(t testing.TB, ctx context.Context, deleted bool) string {
 	t.Helper()
 	name := "compressed-dml-" + uuid.NewString()
 	var deletedAt any
@@ -170,7 +174,7 @@ func (f *CompressedFixture) insertUser(t *testing.T, ctx context.Context, delete
 
 // AddActivity stores an activity of userID with rows one-second stream
 // points from start. Call Compress afterwards.
-func (f *CompressedFixture) AddActivity(t *testing.T, ctx context.Context, userID string, start time.Time, rows int) string {
+func (f *CompressedFixture) AddActivity(t testing.TB, ctx context.Context, userID string, start time.Time, rows int) string {
 	t.Helper()
 	end := start.Add(time.Duration(rows) * time.Second)
 	if start.Before(f.window.Start.Add(14*24*time.Hour)) || end.After(f.window.End.Add(-14*24*time.Hour)) {
@@ -202,7 +206,7 @@ func (f *CompressedFixture) AddActivity(t *testing.T, ctx context.Context, userI
 	return id
 }
 
-func (f *CompressedFixture) addHealthSamples(t *testing.T, ctx context.Context, days int) {
+func (f *CompressedFixture) addHealthSamples(t testing.TB, ctx context.Context, days int) {
 	t.Helper()
 	const perDay = 480 // every 3 minutes
 	start := f.window.Start.Add(21 * 24 * time.Hour)
@@ -252,7 +256,7 @@ func (f *CompressedFixture) tables() []struct {
 // Compress compresses every fixture chunk, recompressing partially
 // compressed ones, and checks the fixture invariants. Tables without
 // fixture data are skipped.
-func (f *CompressedFixture) Compress(t *testing.T, ctx context.Context) {
+func (f *CompressedFixture) Compress(t testing.TB, ctx context.Context) {
 	t.Helper()
 	for _, tb := range f.tables() {
 		if _, err := f.Pool.Exec(ctx, `
@@ -323,7 +327,7 @@ func (f *CompressedFixture) bounds(table string) (time.Time, time.Time) {
 
 // ChunkStatus counts the fixture's chunks of table and those flagged
 // partially compressed.
-func (f *CompressedFixture) ChunkStatus(t *testing.T, ctx context.Context, q Querier, table string) (chunks, partial int) {
+func (f *CompressedFixture) ChunkStatus(t testing.TB, ctx context.Context, q Querier, table string) (chunks, partial int) {
 	t.Helper()
 	lo, hi := f.bounds(table)
 	if err := q.QueryRow(ctx, `
@@ -337,7 +341,7 @@ func (f *CompressedFixture) ChunkStatus(t *testing.T, ctx context.Context, q Que
 	return chunks, partial
 }
 
-func (f *CompressedFixture) compressedRows(t *testing.T, ctx context.Context, q Querier, table, segment string, ids []string) int64 {
+func (f *CompressedFixture) compressedRows(t testing.TB, ctx context.Context, q Querier, table, segment string, ids []string) int64 {
 	t.Helper()
 	lo, hi := f.bounds(table)
 	rows, err := q.Query(ctx, `
@@ -369,20 +373,20 @@ func (f *CompressedFixture) compressedRows(t *testing.T, ctx context.Context, q 
 
 // CompressedRows counts the stream rows of activity ids still stored in
 // compressed batches. A row decompressed by DML leaves its batch.
-func (f *CompressedFixture) CompressedRows(t *testing.T, ctx context.Context, q Querier, ids []string) int64 {
+func (f *CompressedFixture) CompressedRows(t testing.TB, ctx context.Context, q Querier, ids []string) int64 {
 	t.Helper()
 	return f.compressedRows(t, ctx, q, "activity_streams", "activity_id", ids)
 }
 
 // CompressedHealthRows counts the health samples of users still stored in
 // compressed batches.
-func (f *CompressedFixture) CompressedHealthRows(t *testing.T, ctx context.Context, q Querier, users []string) int64 {
+func (f *CompressedFixture) CompressedHealthRows(t testing.TB, ctx context.Context, q Querier, users []string) int64 {
 	t.Helper()
 	return f.compressedRows(t, ctx, q, "health_monitoring_samples", "user_id", users)
 }
 
 // StoredRows counts the stream rows of activity ids.
-func (f *CompressedFixture) StoredRows(t *testing.T, ctx context.Context, q Querier, ids []string) int64 {
+func (f *CompressedFixture) StoredRows(t testing.TB, ctx context.Context, q Querier, ids []string) int64 {
 	t.Helper()
 	var n int64
 	if err := q.QueryRow(ctx,
