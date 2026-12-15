@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { X } from 'lucide-react'
 import { useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from 'react-router-dom'
 import ColorPicker from '@/components/ColorPicker'
@@ -8,6 +9,8 @@ import { fmtDateCompact } from '@/lib/format'
 import { displayActivityTitle } from '@/lib/activityTitle'
 import { useAuthImage } from '@/hooks/useAuthImage'
 import AuthenticatedImage from '@/components/AuthenticatedImage'
+import AuthenticatedMedia from '@/components/AuthenticatedMedia'
+import { isVideoPhoto, listActivityPhotos, type ActivityPhoto } from '@/api/activityPhotos'
 import { updateTag, fetchTagActivities, clearTagCoverImage, type Tag, type TagActivity } from '@/api/tags'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
 import { DEFAULT_TAG_COLOR, safeCssColor } from '@/lib/cssColor'
@@ -49,10 +52,10 @@ export function LocationTagPopup({ selectedLocationTag, tagActivitiesVersion, on
   }, [selectedLocationTagId, tagActivitiesVersion])
 
   // Location tag popup: gallery state + photo loading
-  const [tagPhotos, setTagPhotos] = useState<import('@/api/activityPhotos').ActivityPhoto[]>([])
+  const [tagPhotos, setTagPhotos] = useState<ActivityPhoto[]>([])
   const [tagGalleryOpen, setTagGalleryOpen] = useState(false)
   const [tagGallerySelectMode, setTagGallerySelectMode] = useState(false)
-  const [tagLightboxPhoto, setTagLightboxPhoto] = useState<string | null>(null)
+  const [tagLightboxPhoto, setTagLightboxPhoto] = useState<ActivityPhoto | null>(null)
 
   useEffect(() => {
     if (!selectedLocationTagId || tagActivities.length === 0) {
@@ -60,9 +63,7 @@ export function LocationTagPopup({ selectedLocationTag, tagActivitiesVersion, on
       return
     }
     let cancelled = false
-    Promise.all(
-      tagActivities.map(act => import('@/api/activityPhotos').then(m => m.listActivityPhotos(act.id)).catch(() => [])),
-    ).then(results => {
+    Promise.all(tagActivities.map(act => listActivityPhotos(act.id).catch(() => []))).then(results => {
       if (!cancelled) setTagPhotos(results.flat())
     })
     return () => {
@@ -285,7 +286,7 @@ export function LocationTagPopup({ selectedLocationTag, tagActivitiesVersion, on
                             )
                             setTagGallerySelectMode(false)
                           } else {
-                            setTagLightboxPhoto(photo.full_url)
+                            setTagLightboxPhoto(photo)
                           }
                         }}
                       >
@@ -303,9 +304,27 @@ export function LocationTagPopup({ selectedLocationTag, tagActivitiesVersion, on
       {tagLightboxPhoto && (
         <div
           className="fixed inset-0 z-[60] flex items-center justify-center bg-black/80"
-          onClick={() => setTagLightboxPhoto(null)}
+          onClick={event => {
+            if (event.target === event.currentTarget || !isVideoPhoto(tagLightboxPhoto)) setTagLightboxPhoto(null)
+          }}
         >
-          <img src={tagLightboxPhoto} alt="" className="max-w-full max-h-full object-contain rounded shadow-2xl" />
+          <button
+            type="button"
+            aria-label={t('common.close')}
+            onClick={() => setTagLightboxPhoto(null)}
+            className="absolute top-4 right-4 z-10 flex h-9 w-9 items-center justify-center rounded-full bg-black/60 text-white hover:bg-black/80 cursor-pointer"
+          >
+            <X className="h-5 w-5" />
+          </button>
+          {isVideoPhoto(tagLightboxPhoto) ? (
+            <AuthenticatedMedia photo={tagLightboxPhoto} className="max-w-full max-h-full rounded shadow-2xl" />
+          ) : (
+            <AuthenticatedImage
+              src={tagLightboxPhoto.full_url}
+              alt={tagLightboxPhoto.original_filename}
+              className="max-w-full max-h-full object-contain rounded shadow-2xl"
+            />
+          )}
         </div>
       )}
     </>
