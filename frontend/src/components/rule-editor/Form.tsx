@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useCurrentUserId } from '@/providers/UserProvider'
 import type { AutomationRule, RuleBranch, RuleConditionGroup, RuleAction } from '@/api/types'
 import { useRuleTargetSchedules } from '@/lib/ruleSchedules'
@@ -64,6 +64,11 @@ export default function RuleEditor({
   const language = currentLanguage(i18n.language)
   const seed = rule ?? initialData
   const [copyStatus, setCopyStatus] = useState<'copied' | 'copyFailed' | null>(null)
+  const inactiveDraft = !rule && initialData?.is_active === false
+  const nameInput = useRef<HTMLInputElement>(null)
+  useEffect(() => {
+    if (inactiveDraft) nameInput.current?.focus()
+  }, [inactiveDraft])
   const [name, setName] = useState(seed?.name ?? '')
   const [priority, setPriority] = useState(seed?.priority ?? 0)
   const [triggerEvent, setTriggerEvent] = useState<
@@ -161,6 +166,7 @@ export default function RuleEditor({
       const content = serializeBranches(branches, triggerEvent, tags, t, language)
       onSave({
         ...content,
+        ...(inactiveDraft && { is_active: false }),
         name: name.trim(),
         priority,
         trigger_event: triggerEvent,
@@ -188,6 +194,7 @@ export default function RuleEditor({
           </label>
           <input
             type="text"
+            ref={nameInput}
             value={name}
             onChange={e => setName(e.target.value)}
             required

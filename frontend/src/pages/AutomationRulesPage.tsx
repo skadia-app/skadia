@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { Copy } from 'lucide-react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { Link, useSearchParams } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
@@ -50,7 +51,7 @@ function UserRules({ userId }: { userId: string }) {
 
   const { addToast } = useToast()
 
-  const [creating, setCreating] = useState(urlNew)
+  const [creating, setCreating] = useState<'new' | Partial<AutomationRule> | null>(urlNew ? 'new' : null)
   // The draft and its revision must survive list refreshes, including changes to search matches.
   const [editing, setEditing] = useState<AutomationRule | null>(null)
   const [applyResult, setApplyResult] = useState<ApplyResult | null>(null)
@@ -86,6 +87,22 @@ function UserRules({ userId }: { userId: string }) {
         }
       : undefined
 
+  function duplicateRule(rule: AutomationRule) {
+    setCreating({
+      name: t('automationRules.duplicateName', { name: rule.name }),
+      is_active: false,
+      priority: Math.max(0, rule.priority),
+      trigger_event: rule.trigger_event,
+      stop_on_match: rule.stop_on_match,
+      apply_retroactively: rule.apply_retroactively,
+      conditions: rule.conditions,
+      conditions_logic: rule.conditions_logic,
+      condition_groups: rule.condition_groups,
+      branches: rule.branches,
+      actions: rule.actions,
+    })
+  }
+
   function clearUrlParams() {
     if (urlNew || urlTagName || urlTagId) {
       setSearchParams({}, { replace: true })
@@ -105,7 +122,7 @@ function UserRules({ userId }: { userId: string }) {
     mutationFn: (data: Partial<AutomationRule>) => createRule(data),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['automation-rules'] })
-      setCreating(false)
+      setCreating(null)
       clearUrlParams()
     },
     onError: showSaveError,
@@ -204,6 +221,7 @@ function UserRules({ userId }: { userId: string }) {
         onToggle={active => toggleMutation.mutate({ rule, active })}
         onDelete={() => setDeleteConfirmId(rule.id)}
         onPreview={() => setPreview(rule.id)}
+        onDuplicate={creating ? undefined : () => duplicateRule(rule)}
       />
     )
   }
@@ -272,8 +290,9 @@ function UserRules({ userId }: { userId: string }) {
             {t('automationRules.actions.applyRules')}
           </button>
           <button
-            onClick={() => setCreating(true)}
-            className="px-4 py-2 rounded-lg text-sm font-medium text-white bg-accent-DEFAULT hover:bg-accent-600 cursor-pointer transition-colors"
+            disabled={!!creating}
+            onClick={() => setCreating('new')}
+            className="px-4 py-2 rounded-lg text-sm font-medium text-white bg-accent-DEFAULT hover:bg-accent-600 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer transition-colors"
           >
             {t('automationRules.actions.createRule')}
           </button>
@@ -305,13 +324,13 @@ function UserRules({ userId }: { userId: string }) {
       {creating && (
         <div className="border border-neutral-200 dark:border-neutral-800 rounded-xl p-6">
           <h2 className="text-lg font-medium text-neutral-900 dark:text-neutral-100 mb-4">
-            {t('automationRules.newRule')}
+            {t(creating === 'new' ? 'automationRules.newRule' : 'automationRules.inactiveCopy')}
           </h2>
           <RuleEditor
-            initialData={initialRuleData}
+            initialData={creating === 'new' ? initialRuleData : creating}
             onSave={data => createMutation.mutate(data)}
             onCancel={() => {
-              setCreating(false)
+              setCreating(null)
               clearUrlParams()
             }}
             isSaving={createMutation.isPending}
@@ -415,6 +434,7 @@ function RuleCard({
   onEdit,
   onToggle,
   onDelete,
+  onDuplicate,
   onPreview,
 }: {
   rule: AutomationRule
@@ -423,6 +443,7 @@ function RuleCard({
   schedules?: UserTaskSchedule[]
   onEdit: () => void
   onToggle: (active: boolean) => void
+  onDuplicate?: () => void
   onDelete: () => void
   onPreview: () => void
 }) {
@@ -523,6 +544,15 @@ function RuleCard({
                     ? 'automationRules.card.backfill'
                     : 'automationRules.comparison.simulate',
               )}
+            </button>
+            <button
+              onClick={onDuplicate}
+              disabled={!onDuplicate}
+              title={t('automationRules.duplicate', { name: ruleLabel })}
+              aria-label={t('automationRules.duplicate', { name: ruleLabel })}
+              className="text-neutral-500 hover:text-accent-DEFAULT cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              <Copy className="w-4 h-4" aria-hidden="true" />
             </button>
             {/* Delete button: disabled with tooltip for system rules, active for user rules */}
             <button
