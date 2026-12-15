@@ -29,7 +29,6 @@ import { getProfileDefaults, cacheServerDefaults } from '@/lib/routingProfiles'
 import { featureAvailable, featureReason, isFeatureUnavailableError } from '@/lib/deploymentCapabilities'
 import { storeETagForPath } from '@/api/client'
 import { useToast } from '@/lib/toast'
-import { catmullRom, polylineDistanceM } from '@/lib/catmull-rom'
 import { normalizeSportTuple } from '@/lib/sportTaxonomy'
 import {
   errorWithoutSegments,
@@ -42,7 +41,21 @@ import {
   type RoutingEngine,
   type RoutingFailure,
 } from './routePlanner/routingErrors'
+import {
+  assignWaypointTypes,
+  buildCombinedProfileFromSegments,
+  buildSegmentFromFeature,
+  combinedCoordinates as joinCoordinates,
+  densifyLineString,
+  extractElevationProfile,
+  haversineDistanceM,
+  profileFromOrderedSegments,
+  rebuildOffroadGeometry,
+  segmentsInWaypointOrder,
+  segmentTotals,
+} from './routePlanner/geometry'
 
+export { buildCombinedProfileFromSegments } from './routePlanner/geometry'
 export {
   routingFailureOf,
   type FailedRouteSegment,
@@ -248,86 +261,6 @@ function clearStoredProfile(): void {
   }
 }
 
-function assignWaypointTypes(waypoints: RouteWaypoint[]): RouteWaypoint[] {
-  if (waypoints.length === 0) return waypoints
-  return waypoints.map((w, i) => ({
-    ...w,
-    type: i === 0 ? 'start' : i === waypoints.length - 1 ? 'end' : 'via',
-  }))
-}
-
-function buildSegmentFromFeature(
-  from: RouteWaypoint,
-  to: RouteWaypoint,
-  feature: GeoJSON.Feature | undefined,
-  isFallback: boolean,
-): RouteSegment {
-  const props = feature?.properties ?? {}
-  // BadRouter uses distance_m/ascent_m/descent_m, BRouter uses track-length/filtered ascend/descend
-  const distance = Number(props['distance_m'] ?? props['track-length']) || 0
-  // total_distance_m is approach-inclusive (set by BadRouter addApproach); absent on BRouter/offroad.
-  const totalDistanceM = props['total_distance_m'] != null ? Number(props['total_distance_m']) : undefined
-  const gain = Number(props['ascent_m'] ?? props['filtered ascend']) || 0
-  const loss = Number(props['descent_m'] ?? props['filtered descend']) || 0
-
-  const geometry = feature?.geometry as GeoJSON.LineString | undefined
-  const approachFrom = props['approach_from'] as number[][] | undefined
-  const approachTo = props['approach_to'] as number[][] | undefined
-  const subSegments = (props['segments'] as RouteSubSegment[] | undefined) ?? []
-
-  // Backend (services/api/internal/routing/result.go:188-197) emits
-  // properties.elevation_profile as Array<{dist_m, ele_m}> per Feature.
-  // Without extracting it here, buildCombinedProfileFromSegments returns null
-  // and the BRouter-fallback fires even for BadRouter routes (Critic #2).
-  const rawProfile = props['elevation_profile']
-  let elevationProfile: RouteElevationPoint[] | undefined
-  if (Array.isArray(rawProfile) && rawProfile.length > 0) {
-    const filtered = rawProfile
-      .filter(
-        // ele_m may be null (DEM coverage gap — Spec §6 Class A). Pass null through
-        // so the chart can render an honest gap rather than interpolating fake heights.
-        (pt): pt is { dist_m: number; ele_m: number | null } =>
-          pt != null &&
-          typeof pt === 'object' &&
-          typeof (pt as { dist_m?: unknown }).dist_m === 'number' &&
-          ((pt as { ele_m?: unknown }).ele_m === null || typeof (pt as { ele_m?: unknown }).ele_m === 'number'),
-      )
-      .map(pt => ({ dist_m: pt.dist_m, ele_m: pt.ele_m }))
-    if (filtered.length > 0) elevationProfile = filtered
-  }
-
-  return {
-    from_waypoint: from.id,
-    to_waypoint: to.id,
-    mode: isFallback ? 'offroad' : 'routed',
-    geometry,
-    control_points: isFallback ? [from.latlng, to.latlng] : [],
-    smooth: true,
-    distance_m: distance,
-    total_distance_m: totalDistanceM,
-    elevation_gain: gain,
-    elevation_loss: loss,
-    approach_from: approachFrom,
-    approach_to: approachTo,
-    sub_segments: subSegments,
-    elevation_profile: elevationProfile,
-  }
-}
-
-/** Rebuild geometry for an offroad segment from its control points. */
-function rebuildOffroadGeometry(seg: RouteSegment): RouteSegment {
-  const cps = seg.control_points ?? []
-  const lineCoords = seg.smooth ? catmullRom(cps) : [...cps]
-  // Convert to GeoJSON [lng, lat] for geometry
-  const geoCoords = lineCoords.map(([lat, lng]) => [lng, lat] as [number, number])
-  return {
-    ...seg,
-    geometry: geoCoords.length >= 2 ? { type: 'LineString', coordinates: geoCoords } : undefined,
-    distance_m: polylineDistanceM(lineCoords),
-    elevation_estimated: true,
-  }
-}
-
 // ─── RouteStats types + helpers ───────────────────────────────────────────────
 
 // Central stats shape. It is filled from /routing/route-internal (source 1),
@@ -381,65 +314,6 @@ function extractRouteStatsFromFeature(feature: GeoJSON.Feature | undefined): Rou
     summits_passed: (props.summits_passed as RouteStats['summits_passed']) ?? null,
     coordinates: coords,
   }
-}
-
-/**
- * Build combined elevation profile from per-segment RouteElevationPoint[] arrays.
- *
- * Distance convention (Spec §10 Q1 + §6.2):
- * - segment.elevation_profile[i].dist_m is segment-local and starts at 0 per segment.
- * - The helper adds the profile's final dist_m, NOT seg.distance_m, because
- *   seg.distance_m would be approach-inclusive and drift from the approach-exclusive profile
- *   Spec §5.5).
- *
- * Axis mismatch (regression case): when a segment has no profile, seg.distance_m
- * is used as the fallback offset. For routed segments that is approach-inclusive;
- * for offroad it is approach-exclusive. The resulting drift is typically 10-100 m
- * depending on approach length, roughly one elevation-profile sample interval.
- * Accepted drift in Phase 1.
- *
- * Phase 4 follow-up (Plan §10 Q1, hover sync): fix this via a per-segment
- * profile_dist_m field that provides the actual routed distance excluding the approach.
- * Quantitative coverage belongs in TestBuildCombinedProfileFromSegments_NoProfile_DistanceDrift.
- *
- * Junction dedupe: skip the first profile sample of each following segment
- * because it duplicates the previous segment's last point.
- *
- * Exported for unit tests only.
- */
-// Perf (Wave 3, Fix 4): cost analysis: O(W) map build + O(S log S) sort +
-// O(N) double loop across segments x profile points. One push and one object per
-// profile point, with no allocations in the inner loop. Measured at about <2ms
-// for 100km / 10 segments / 5000 profile points, so no architecture change is useful.
-export function buildCombinedProfileFromSegments(
-  segments: RouteSegment[],
-  waypoints: RouteWaypoint[],
-): RouteElevationPoint[] | null {
-  // Defensive sort: segments may be temporarily out of waypoint order during
-  // recalculation (mirrors combinedCoordinates logic).
-  const wpOrder = new Map(waypoints.map((wp, i) => [wp.id, i]))
-  const sorted = [...segments].sort(
-    (a, b) => (wpOrder.get(a.from_waypoint) ?? Infinity) - (wpOrder.get(b.from_waypoint) ?? Infinity),
-  )
-  const out: RouteElevationPoint[] = []
-  let distAccum = 0
-  let hadAny = false
-  for (const seg of sorted) {
-    const p = seg.elevation_profile
-    if (!p || p.length === 0) {
-      // No profile: still advance distAccum by segment distance for axis continuity.
-      distAccum += seg.distance_m ?? 0
-      continue
-    }
-    const startIdx = hadAny ? 1 : 0
-    for (let i = startIdx; i < p.length; i++) {
-      out.push({ dist_m: distAccum + p[i].dist_m, ele_m: p[i].ele_m })
-    }
-    // Advance by the profile's last dist_m (approach-exclusive, Spec §5.5).
-    distAccum += p[p.length - 1].dist_m
-    hadAny = true
-  }
-  return out.length > 0 ? out : null
 }
 
 /** Exported for unit tests only — do not use in production code outside this file. */
@@ -600,28 +474,11 @@ export function deserializeRouteStats(enrichment: Record<string, unknown> | null
 }
 
 /** Distance and climb of a route, summed over its segments. */
-function segmentTotals(segments: RouteSegment[]): {
-  distance_m: number
-  elevation_gain: number
-  elevation_loss: number
-} {
-  return {
-    // Use approach-inclusive total_distance_m when available (BadRouter); fall back to
-    // network-only distance_m for BRouter and offroad segments (Spec §5.5 / regression case).
-    distance_m: segments.reduce((acc, seg) => acc + (seg.total_distance_m ?? seg.distance_m), 0),
-    elevation_gain: segments.reduce((acc, seg) => acc + seg.elevation_gain, 0),
-    elevation_loss: segments.reduce((acc, seg) => acc + seg.elevation_loss, 0),
-  }
-}
-
 function routeStatsForLoadedRoute(route: PlannedRoute): RouteStats | null {
   const baseStats = deserializeRouteStats(route.enrichment ?? null)
   if (!baseStats) return null
 
-  const wpOrder = new Map(route.waypoints.map((wp, i) => [wp.id, i]))
-  const sortedSegs = [...route.segments].sort(
-    (a, b) => (wpOrder.get(a.from_waypoint) ?? Infinity) - (wpOrder.get(b.from_waypoint) ?? Infinity),
-  )
+  const sortedSegs = segmentsInWaypointOrder(route.segments, route.waypoints)
   const coords: number[][] = []
   for (let i = 0; i < sortedSegs.length; i++) {
     const segCoords = (sortedSegs[i].geometry?.coordinates ?? []) as number[][]
@@ -738,43 +595,6 @@ function sampleViaPointsFromGeometry(line: GeoJSON.LineString, maxVia = 25): [nu
     out.push([coords[idx][1], coords[idx][0]])
   }
   return out
-}
-
-// ─── Offroad DEM fill helper ──────────────────────────────────────────────────
-
-/** Haversine distance in meters between two [lon, lat] points. */
-function haversineDistanceM(a: [number, number], b: [number, number]): number {
-  const R = 6371000
-  const dLat = ((b[1] - a[1]) * Math.PI) / 180
-  const dLon = ((b[0] - a[0]) * Math.PI) / 180
-  const sinDLat = Math.sin(dLat / 2)
-  const sinDLon = Math.sin(dLon / 2)
-  const h = sinDLat * sinDLat + Math.cos((a[1] * Math.PI) / 180) * Math.cos((b[1] * Math.PI) / 180) * sinDLon * sinDLon
-  return 2 * R * Math.asin(Math.sqrt(h))
-}
-
-/** Insert intermediate vertices along each polyline edge so the maximum gap
- *  between consecutive vertices is ≤ stepM. Endpoints are preserved exactly.
- *  No-op when the input has < 2 coordinates. */
-function densifyLineString(line: GeoJSON.LineString, stepM: number): GeoJSON.LineString {
-  const coords = line.coordinates as [number, number][]
-  if (coords.length < 2 || stepM <= 0) return line
-
-  const out: [number, number][] = [coords[0]]
-  for (let i = 1; i < coords.length; i++) {
-    const a = coords[i - 1]
-    const b = coords[i]
-    const segM = haversineDistanceM(a, b)
-    if (segM > stepM) {
-      const subdivisions = Math.ceil(segM / stepM)
-      for (let k = 1; k < subdivisions; k++) {
-        const t = k / subdivisions
-        out.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t])
-      }
-    }
-    out.push(b)
-  }
-  return { type: 'LineString', coordinates: out }
 }
 
 const OFFROAD_DENSIFY_STEP_M = 25
@@ -1050,9 +870,7 @@ export function useRoutePlanner() {
           return
         }
         const feature = result.features[0]
-        const isFallback = feature.properties?.fallback === true
-
-        const segment = buildSegmentFromFeature(from, to, feature, isFallback)
+        const segment = buildSegmentFromFeature(from, to, feature)
 
         // V6 retrofit source 1: extract stats from the response. extractRouteStatsFromFeature
         // has a hasAnyKey guard and returns null when the response contains no enrichment
@@ -1070,13 +888,7 @@ export function useRoutePlanner() {
           const rawSegments =
             idx >= 0 ? s.segments.map((seg, i) => (i === idx ? segment : seg)) : [...s.segments, segment]
 
-          // Sort by waypoint order to guard against concurrent fetch race conditions
-          // (addWaypoint fires multiple _calculateSegment calls in parallel; the
-          // fastest response wins the append race and can land out of order).
-          const wpOrder = new Map(s.waypoints.map((wp, i) => [wp.id, i]))
-          const newSegments = rawSegments
-            .slice()
-            .sort((a, b) => (wpOrder.get(a.from_waypoint) ?? Infinity) - (wpOrder.get(b.from_waypoint) ?? Infinity))
+          const newSegments = segmentsInWaypointOrder(rawSegments, s.waypoints)
 
           // Update _statsCache atomically with segments.
           const newCache = { ...s._statsCache }
@@ -1120,7 +932,7 @@ export function useRoutePlanner() {
 
         // Phase D.2 — Trigger 1: kick off DEM fill for fallback (offroad) segments.
         // The segment geometry was just stored in state; fill runs concurrently.
-        if (isFallback && segment.geometry) {
+        if (segment.mode === 'offroad' && segment.geometry) {
           void Promise.resolve().then(() => {
             _fillOffroadRef.current?.(segment)
           })
@@ -1683,9 +1495,7 @@ export function useRoutePlanner() {
               return
             }
             const feature = result.features[0]
-            const props = feature.properties ?? {}
-
-            const hydratedSegment = buildSegmentFromFeature(from, to, feature, props.fallback === true)
+            const hydratedSegment = buildSegmentFromFeature(from, to, feature)
             const hydratedStats = extractRouteStatsFromFeature(feature)
 
             updateState(s => {
@@ -1895,30 +1705,10 @@ export function useRoutePlanner() {
       type: 'end',
     }
 
-    // Critic #15 (MAJOR): extract per-segment elevation_profile from the
-    // feature's properties so that buildCombinedProfileFromSegments returns
-    // a non-null profile and the useEffect-sync does NOT trigger an unnecessary
-    // /elevation/profile fallback (the data is already in this response).
-    // Mirrors buildSegmentFromFeature parsing logic.
     const featureProps = (firstFeature?.properties ?? {}) as Record<string, unknown>
     const rawSubSegments = featureProps['segments']
     const subSegments = Array.isArray(rawSubSegments) ? (rawSubSegments as RouteSubSegment[]) : undefined
-    const rawSegProfile = featureProps['elevation_profile']
-    let segElevationProfile: RouteElevationPoint[] | undefined
-    if (Array.isArray(rawSegProfile) && rawSegProfile.length > 0) {
-      const filtered = rawSegProfile
-        .filter(
-          // ele_m may be null (DEM coverage gap — Spec §6 Class A). Pass null through
-          // so the chart can render an honest gap rather than interpolating fake heights.
-          (pt): pt is { dist_m: number; ele_m: number | null } =>
-            pt != null &&
-            typeof pt === 'object' &&
-            typeof (pt as { dist_m?: unknown }).dist_m === 'number' &&
-            ((pt as { ele_m?: unknown }).ele_m === null || typeof (pt as { ele_m?: unknown }).ele_m === 'number'),
-        )
-        .map(pt => ({ dist_m: pt.dist_m, ele_m: pt.ele_m }))
-      if (filtered.length > 0) segElevationProfile = filtered
-    }
+    const segElevationProfile = extractElevationProfile(featureProps.elevation_profile)
 
     const segment: RouteSegment = {
       from_waypoint: startWp.id,
@@ -2156,14 +1946,7 @@ export function useRoutePlanner() {
       // Build combined LineString geometry from all segments. Backend requires
       // geometry_geojson (non-empty GeoJSON) — without it, ST_GeomFromGeoJSON('')
       // fails with SQLSTATE XX000 "unexpected end of data".
-      // Sort by waypoint order as a safety net (segments are normally kept
-      // sorted by the _calculateSegment sort, but old/corrupted saved routes may
-      // load with a wrong order before recalculation completes).
-      const wpOrder = new Map(latest.waypoints.map((wp, i) => [wp.id, i]))
-      const sortedSegments = [...latest.segments].sort(
-        (a, b) => (wpOrder.get(a.from_waypoint) ?? Infinity) - (wpOrder.get(b.from_waypoint) ?? Infinity),
-      )
-      const combinedCoords = sortedSegments.flatMap(seg => seg.geometry?.coordinates ?? [])
+      const combinedCoords = joinCoordinates(segmentsInWaypointOrder(latest.segments, latest.waypoints))
       if (combinedCoords.length < 2) {
         addToast({
           type: 'error',
@@ -2336,13 +2119,10 @@ export function useRoutePlanner() {
   // and UI jitter. useMemo binds these derivations to their real inputs only
   // (segments + waypoints).
   const { combinedCoordinates, profileFromSegments, _totalDistMForProfile } = useMemo(() => {
-    const wpOrder = new Map(state.waypoints.map((wp, i) => [wp.id, i]))
-    const sorted = [...state.segments].sort(
-      (a, b) => (wpOrder.get(a.from_waypoint) ?? Infinity) - (wpOrder.get(b.from_waypoint) ?? Infinity),
-    )
-    const coords = sorted.flatMap(seg => seg.geometry?.coordinates ?? [])
+    const sorted = segmentsInWaypointOrder(state.segments, state.waypoints)
+    const coords = joinCoordinates(sorted)
     const totalDist = state.segments.reduce((acc, seg) => acc + seg.distance_m, 0)
-    const profile = buildCombinedProfileFromSegments(state.segments, state.waypoints)
+    const profile = profileFromOrderedSegments(sorted)
     return {
       combinedCoordinates: coords,
       profileFromSegments: profile,

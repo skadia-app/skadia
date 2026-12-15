@@ -3450,6 +3450,40 @@ describe('useRoutePlanner reads the current state in actions', () => {
     })
   })
 
+  it('orders geometry for saving and drops duplicate junctions only in the stats index', async () => {
+    const { updateRoute } = await import('@/api/routes')
+    vi.mocked(updateRoute).mockClear()
+    const first = makeProfileSeg('a', 'b', 100, [{ dist_m: 0, ele_m: 1 }])
+    const second = makeProfileSeg('b', 'c', 200, [{ dist_m: 0, ele_m: 2 }])
+    const [a, b, c] = [
+      [10, 40],
+      [11, 41],
+      [12, 42],
+    ]
+    first.geometry = { type: 'LineString', coordinates: [a, b] }
+    second.geometry = { type: 'LineString', coordinates: [b, c] }
+    first.total_distance_m = 120
+    const route = makeTestRoute({
+      route_schema_version: 1,
+      waypoints: makeWpList('a', 'b', 'c'),
+      segments: [second, first],
+      enrichment: { enrichment_version: 1, forest_pct: 0.5 },
+    })
+    const { result } = await renderReady()
+    await act(async () => {
+      result.current.loadRoute(route)
+      await readyProfile(result).saveRouteAsync({})
+    })
+
+    expect(result.current.routeStats?.coordinates).toEqual([a, b, c])
+    const payload = vi.mocked(updateRoute).mock.calls[0][1]
+    expect(JSON.parse(payload.geometry_geojson!)).toEqual({ type: 'LineString', coordinates: [a, b, b, c] })
+    expect(payload.total_distance_m).toBe(320)
+    expect(payload.enrichment).toMatchObject({ enrichment_version: 1, forest_pct: 0.5 })
+    expect(payload.enrichment).not.toHaveProperty('coordinates')
+    expect(route.segments).toEqual([second, first])
+  })
+
   it('saving in the same batch as loading a route saves the loaded route', async () => {
     const { updateRoute } = await import('@/api/routes')
     vi.mocked(updateRoute).mockClear()
