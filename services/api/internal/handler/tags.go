@@ -581,6 +581,59 @@ func (h *Handler) ServeTagCover(w http.ResponseWriter, r *http.Request) {
 	serveResolvedFile(w, r, resolved)
 }
 
+// GetTagDeleteImpact returns deletion impact counts (including automation rule
+// references) for a user-owned tag.
+// GET /api/v1/tags/{id}/delete-impact
+func (h *Handler) GetTagDeleteImpact(w http.ResponseWriter, r *http.Request) {
+	userID, ok := httputil.RequireUserID(w, r)
+	if !ok {
+		return
+	}
+	tagID := chi.URLParam(r, "id")
+	impact, err := h.DB.GetTagDeleteImpact(r.Context(), userID, tagID)
+	if err != nil {
+		if errors.Is(err, database.ErrNotFound) {
+			httputil.WriteError(w, http.StatusNotFound, "Not Found", "tag not found", r.URL.Path)
+			return
+		}
+		slog.Error("get tag delete impact failed", "tag_id", tagID, "error", err)
+		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to inspect tag impact", r.URL.Path)
+		return
+	}
+	httputil.WriteJSON(w, http.StatusOK, impact)
+}
+
+// GetTagMergePreview previews the impact and potential automation rule conflicts
+// of merging source_tag_id into {id}.
+// GET /api/v1/tags/{id}/merge-preview?source_tag_id=<uuid>
+func (h *Handler) GetTagMergePreview(w http.ResponseWriter, r *http.Request) {
+	userID, ok := httputil.RequireUserID(w, r)
+	if !ok {
+		return
+	}
+	targetTagID := chi.URLParam(r, "id")
+	sourceTagID := strings.TrimSpace(r.URL.Query().Get("source_tag_id"))
+	if sourceTagID == "" {
+		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "source_tag_id is required", r.URL.Path)
+		return
+	}
+	if sourceTagID == targetTagID {
+		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "source and target tag must differ", r.URL.Path)
+		return
+	}
+	preview, err := h.DB.GetTagMergePreview(r.Context(), userID, targetTagID, sourceTagID)
+	if err != nil {
+		if errors.Is(err, database.ErrNotFound) {
+			httputil.WriteError(w, http.StatusNotFound, "Not Found", "tag not found", r.URL.Path)
+			return
+		}
+		slog.Error("get tag merge preview failed", "target_tag_id", targetTagID, "source_tag_id", sourceTagID, "error", err)
+		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to preview tag merge", r.URL.Path)
+		return
+	}
+	httputil.WriteJSON(w, http.StatusOK, preview)
+}
+
 func isSystemModifierTag(tag *model.Tag) bool {
 	if tag == nil || !tag.IsSystem || tag.SystemCode == nil {
 		return false

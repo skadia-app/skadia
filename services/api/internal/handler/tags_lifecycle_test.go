@@ -12,9 +12,102 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/skadia-app/skadia/services/api/internal/activitysync"
+	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/shadowfs"
 )
+
+func TestTagDeleteImpactAndMergePreviewEndpoints(t *testing.T) {
+	h, db, userID, _ := systemSyncHandlerEnv(t)
+	ctx := context.Background()
+
+	src, err := db.CreateTag(ctx, userID, "HandlerSrc", "#112233", "#FFFFFF", false, nil, nil, "", nil, nil, nil)
+	if err != nil {
+		t.Fatalf("CreateTag src: %v", err)
+	}
+	dst, err := db.CreateTag(ctx, userID, "HandlerDst", "#334455", "#FFFFFF", false, nil, nil, "", nil, nil, nil)
+	if err != nil {
+		t.Fatalf("CreateTag dst: %v", err)
+	}
+	cycID := insertHandlerSyncActivity(t, db, userID, "cycling")
+	runID := insertHandlerSyncActivity(t, db, userID, "running")
+	if _, err := db.AssignActivitiesToTag(ctx, src.ID, userID, []string{cycID, runID}); err != nil {
+		t.Fatalf("AssignActivitiesToTag: %v", err)
+	}
+	if _, err := db.CreateRule(ctx, userID, &model.AutomationRuleCreate{
+		Name:            "Handler Rule",
+		TriggerEvent:    "on_import",
+		Conditions:      json.RawMessage(`[{"field":"has_gps","op":"eq","value":true}]`),
+		ConditionsLogic: "and",
+		Actions:         json.RawMessage(`[{"action":"add_tag","params":{"tag_id":"` + src.ID + `"}}]`),
+	}); err != nil {
+		t.Fatalf("CreateRule: %v", err)
+	}
+
+	// GET /api/v1/tags/{id}/delete-impact
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/tags/"+src.ID+"/delete-impact", nil)
+	req = req.WithContext(withUserAndAdmin(req.Context(), userID, false))
+	rctx := chi.NewRouteContext()
+	rctx.URLParams.Add("id", src.ID)
+	req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+	w := httptest.NewRecorder()
+	h.GetTagDeleteImpact(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("GetTagDeleteImpact status = %d, body = %s", w.Code, w.Body.String())
+	}
+	var impact database.TagDeleteImpact
+	if err := json.Unmarshal(w.Body.Bytes(), &impact); err != nil {
+		t.Fatalf("unmarshal impact: %v", err)
+	}
+	if impact.ActivityAssignments != 2 || impact.AutomationRuleRefs != 1 {
+		t.Fatalf("impact = %+v, want assignments=2 rules=1", impact)
+	}
+
+	// GET /api/v1/tags/{id}/merge-preview?source_tag_id=... (ordinary target)
+	req = httptest.NewRequest(http.MethodGet, "/api/v1/tags/"+dst.ID+"/merge-preview?source_tag_id="+src.ID, nil)
+	req = req.WithContext(withUserAndAdmin(req.Context(), userID, false))
+	rctx = chi.NewRouteContext()
+	rctx.URLParams.Add("id", dst.ID)
+	req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+	w = httptest.NewRecorder()
+	h.GetTagMergePreview(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("GetTagMergePreview status = %d, body = %s", w.Code, w.Body.String())
+	}
+	var preview database.TagMergePreview
+	if err := json.Unmarshal(w.Body.Bytes(), &preview); err != nil {
+		t.Fatalf("unmarshal preview: %v", err)
+	}
+	if preview.ActivityAssignments != 2 || preview.TransferableAssignments != 2 ||
+		preview.AlreadyPresentAssignments != 0 || preview.DiscardedAssignments != 0 ||
+		len(preview.AffectedRules) != 1 || preview.BlockedReason != nil {
+		t.Fatalf("ordinary preview = %+v, want 2/2/0/0 affected=1 unblocked", preview)
+	}
+
+	// GET /api/v1/tags/{ebike}/merge-preview?source_tag_id=... (electric target discloses discarded running activity)
+	ebikeID, err := db.GetSystemTagIDByCode(ctx, userID, "is_electric")
+	if err != nil {
+		t.Fatalf("GetSystemTagIDByCode is_electric: %v", err)
+	}
+	req = httptest.NewRequest(http.MethodGet, "/api/v1/tags/"+ebikeID+"/merge-preview?source_tag_id="+src.ID, nil)
+	req = req.WithContext(withUserAndAdmin(req.Context(), userID, false))
+	rctx = chi.NewRouteContext()
+	rctx.URLParams.Add("id", ebikeID)
+	req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+	w = httptest.NewRecorder()
+	h.GetTagMergePreview(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("GetTagMergePreview electric status = %d, body = %s", w.Code, w.Body.String())
+	}
+	var elecPreview database.TagMergePreview
+	if err := json.Unmarshal(w.Body.Bytes(), &elecPreview); err != nil {
+		t.Fatalf("unmarshal electric preview: %v", err)
+	}
+	if elecPreview.ActivityAssignments != 2 || elecPreview.TransferableAssignments != 1 ||
+		elecPreview.AlreadyPresentAssignments != 0 || elecPreview.DiscardedAssignments != 1 {
+		t.Fatalf("electric preview = %+v, want total=2 transferable=1 already=0 discarded=1", elecPreview)
+	}
+}
 
 func TestUpdateTagRejectsNonPresentationFieldsOnSystemTags(t *testing.T) {
 	h, db, userID, _ := systemSyncHandlerEnv(t)

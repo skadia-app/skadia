@@ -4,7 +4,17 @@ import '@testing-library/jest-dom'
 import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { deleteTagZone, fetchTags, updateTag, upsertTagZone, type Tag } from '@/api/tags'
+import {
+  deleteTag,
+  deleteTagZone,
+  fetchTags,
+  getTagDeleteImpact,
+  getTagMergePreview,
+  mergeTags,
+  updateTag,
+  upsertTagZone,
+  type Tag,
+} from '@/api/tags'
 import { i18n } from '@/i18n/i18n'
 import TagsPage from './TagsPage'
 
@@ -13,6 +23,8 @@ vi.mock('@/api/tags', async () => ({
   createTag: vi.fn(),
   updateTag: vi.fn(),
   deleteTag: vi.fn(),
+  getTagDeleteImpact: vi.fn(),
+  getTagMergePreview: vi.fn(),
   mergeTags: vi.fn(),
   fetchTagActivities: vi.fn(async () => []),
   unassignActivitiesFromTag: vi.fn(),
@@ -178,6 +190,207 @@ describe('TagsPage tag lifecycle flows', () => {
         name: 'Tag Beta',
         description: 'Beta desc',
       }),
+    )
+  })
+
+  it('blocks delete confirmation when impact fails, allows retry, and invalidates affected queries on delete', async () => {
+    const customTag = makeTag({ id: 'custom-1', name: 'Gravel', activity_count: 3 })
+    vi.mocked(fetchTags).mockResolvedValue([customTag])
+    vi.mocked(getTagDeleteImpact).mockRejectedValueOnce(new Error('network error')).mockResolvedValueOnce({
+      activity_assignments: 3,
+      has_zone: true,
+      route_links: 2,
+      removal_history: 4,
+      automation_rule_refs: 2,
+    })
+    vi.mocked(deleteTag).mockResolvedValue(undefined)
+
+    const { invalidateSpy } = renderTagsPage()
+
+    expect(await screen.findByText('Gravel')).toBeInTheDocument()
+    fireEvent.click(screen.getByTitle('Delete'))
+
+    const dialog = await screen.findByRole('dialog')
+    expect(await within(dialog).findByText('Could not load deletion impact.')).toBeInTheDocument()
+    expect(within(dialog).getByRole('button', { name: 'Delete' })).toBeDisabled()
+    expect(deleteTag).not.toHaveBeenCalled()
+
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Try again' }))
+
+    expect(await within(dialog).findByText('3 activity assignments will be removed.')).toBeInTheDocument()
+    expect(within(dialog).getByText('The linked location zone will be deleted.')).toBeInTheDocument()
+    expect(within(dialog).getByText('2 route links will be removed.')).toBeInTheDocument()
+    expect(within(dialog).getByText('4 removal history entries will be deleted.')).toBeInTheDocument()
+    expect(
+      within(dialog).getByText(
+        'Warning: 2 automation rules reference this tag and will be flagged with a warning after deletion.',
+      ),
+    ).toBeInTheDocument()
+
+    const confirmDeleteBtn = within(dialog).getByRole('button', { name: 'Delete' })
+    expect(confirmDeleteBtn).toBeEnabled()
+    fireEvent.click(confirmDeleteBtn)
+
+    await waitFor(() => expect(deleteTag).toHaveBeenCalledWith('custom-1', expect.anything()))
+    expect(invalidatedRoots(invalidateSpy)).toEqual(
+      expect.arrayContaining([
+        'tags',
+        'tag-activities',
+        'activities',
+        'activities-infinite',
+        'activity',
+        'routes',
+        'route',
+        'automation-rules',
+        'rule-preview',
+      ]),
+    )
+  })
+
+  it('displays surviving vs discarded assignment breakdown for modifier targets and keeps long rule lists scrollable', async () => {
+    const srcTag = makeTag({ id: 'src-1', name: 'Old Tag' })
+    const ebikeTag = makeTag({ id: 'tgt-ebike', name: 'E-Bike', is_system: true, system_code: 'is_electric' })
+    vi.mocked(fetchTags).mockResolvedValue([srcTag, ebikeTag])
+    vi.mocked(getTagMergePreview).mockResolvedValueOnce({
+      activity_assignments: 5,
+      transferable_assignments: 2,
+      already_present_assignments: 1,
+      discarded_assignments: 2,
+      route_links: 2,
+      source_has_zone: true,
+      target_has_zone: true,
+      affected_rules: Array.from({ length: 12 }, (_, idx) => ({ id: `r-${idx}`, name: `Affected Rule ${idx}` })),
+      blocked_reason: 'rule_conflict',
+      conflicting_rules: [{ id: 'r-conflict', name: 'Import Weather', reason: 'field_trigger' }],
+    })
+
+    renderTagsPage()
+
+    fireEvent.change(await screen.findByLabelText('Source tag (will be deleted)'), { target: { value: 'src-1' } })
+    fireEvent.change(screen.getByLabelText('Target tag (kept)'), { target: { value: 'tgt-ebike' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Merge' }))
+
+    const dialog = await screen.findByRole('dialog')
+    expect(getTagMergePreview).toHaveBeenCalledWith('tgt-ebike', 'src-1')
+    expect(await within(dialog).findByText('2 activity assignments will be transferred.')).toBeInTheDocument()
+    expect(within(dialog).getByText('1 activity already has the target tag.')).toBeInTheDocument()
+    expect(
+      within(dialog).getByText(
+        'Warning: 2 activity assignments are not eligible for the target tag (e.g. non-cycling activities for E-Bike) and will be discarded on merge.',
+      ),
+    ).toBeInTheDocument()
+    expect(within(dialog).getByText('2 route links will be transferred.')).toBeInTheDocument()
+    expect(within(dialog).getByText('Affected Rule 11')).toBeInTheDocument()
+    expect(within(dialog).getByText('Import Weather')).toBeInTheDocument()
+    expect(within(dialog).getByText(/Weather tags cannot be used in import rules/)).toBeInTheDocument()
+    expect(within(dialog).getByRole('button', { name: 'Confirm merge' })).toBeDisabled()
+    expect(within(dialog).getByRole('button', { name: 'Cancel' })).toBeInTheDocument()
+    expect(dialog.querySelector('.overflow-y-auto')).not.toBeNull()
+    expect(mergeTags).not.toHaveBeenCalled()
+  })
+
+  it('refetches merge preview on every open and after a merge conflict, and invalidates affected queries on merge', async () => {
+    const srcTag = makeTag({ id: 'src-1', name: 'Old Tag' })
+    const tgtTag = makeTag({ id: 'tgt-1', name: 'Target Tag' })
+    vi.mocked(fetchTags).mockResolvedValue([srcTag, tgtTag])
+    vi.mocked(getTagMergePreview)
+      .mockResolvedValueOnce({
+        activity_assignments: 2,
+        transferable_assignments: 2,
+        already_present_assignments: 0,
+        discarded_assignments: 0,
+        route_links: 0,
+        source_has_zone: false,
+        target_has_zone: false,
+        affected_rules: [],
+      })
+      .mockResolvedValueOnce({
+        activity_assignments: 3,
+        transferable_assignments: 3,
+        already_present_assignments: 0,
+        discarded_assignments: 0,
+        route_links: 0,
+        source_has_zone: false,
+        target_has_zone: false,
+        affected_rules: [{ id: 'r-1', name: 'Rewritable Rule' }],
+      })
+      .mockResolvedValueOnce({
+        activity_assignments: 3,
+        transferable_assignments: 3,
+        already_present_assignments: 0,
+        discarded_assignments: 0,
+        route_links: 0,
+        source_has_zone: false,
+        target_has_zone: false,
+        affected_rules: [{ id: 'r-1', name: 'Rewritable Rule' }],
+        blocked_reason: 'rule_conflict',
+        conflicting_rules: [{ id: 'r-1', name: 'Rewritable Rule', reason: 'conflicting_tag_actions' }],
+      })
+      .mockResolvedValueOnce({
+        activity_assignments: 3,
+        transferable_assignments: 3,
+        already_present_assignments: 0,
+        discarded_assignments: 0,
+        route_links: 0,
+        source_has_zone: false,
+        target_has_zone: false,
+        affected_rules: [],
+      })
+    vi.mocked(mergeTags)
+      .mockResolvedValueOnce({
+        status: 'conflict',
+        reason: 'rule_conflict',
+        conflicting_rules: [{ id: 'r-1', name: 'Rewritable Rule', reason: 'conflicting_tag_actions' }],
+      })
+      .mockResolvedValueOnce(tgtTag)
+
+    const { invalidateSpy } = renderTagsPage()
+
+    fireEvent.change(await screen.findByLabelText('Source tag (will be deleted)'), { target: { value: 'src-1' } })
+    fireEvent.change(screen.getByLabelText('Target tag (kept)'), { target: { value: 'tgt-1' } })
+
+    // First open -> preview #1
+    fireEvent.click(screen.getByRole('button', { name: 'Merge' }))
+    let dialog = await screen.findByRole('dialog')
+    expect(await within(dialog).findByText('2 activity assignments will be transferred.')).toBeInTheDocument()
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+
+    // Reopen same pair -> must refetch preview #2 (not reuse stale cache)
+    fireEvent.click(screen.getByRole('button', { name: 'Merge' }))
+    dialog = await screen.findByRole('dialog')
+    expect(await within(dialog).findByText('3 activity assignments will be transferred.')).toBeInTheDocument()
+    expect(getTagMergePreview).toHaveBeenCalledTimes(2)
+
+    const confirmBtn = within(dialog).getByRole('button', { name: 'Confirm merge' })
+    expect(confirmBtn).toBeEnabled()
+    fireEvent.click(confirmBtn)
+
+    await waitFor(() => expect(mergeTags).toHaveBeenCalledWith('tgt-1', 'src-1'))
+    expect(await within(dialog).findByText(/Contradictory tag actions in the same rule/)).toBeInTheDocument()
+    expect(within(dialog).getByRole('button', { name: 'Confirm merge' })).toBeDisabled()
+    await waitFor(() => expect(getTagMergePreview).toHaveBeenCalledTimes(3))
+
+    // Close and reopen -> preview #4 succeeds cleanly and merges
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Merge' }))
+    dialog = await screen.findByRole('dialog')
+    const confirmBtn2 = await within(dialog).findByRole('button', { name: 'Confirm merge' })
+    await waitFor(() => expect(confirmBtn2).toBeEnabled())
+    fireEvent.click(confirmBtn2)
+
+    await waitFor(() => expect(mergeTags).toHaveBeenCalledTimes(2))
+    expect(invalidatedRoots(invalidateSpy)).toEqual(
+      expect.arrayContaining([
+        'tags',
+        'tag-activities',
+        'activities',
+        'activities-infinite',
+        'activity',
+        'routes',
+        'route',
+        'automation-rules',
+        'rule-preview',
+      ]),
     )
   })
 })
