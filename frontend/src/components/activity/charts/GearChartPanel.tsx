@@ -1,4 +1,4 @@
-import { finiteMinMax } from './chartData'
+import { finiteMinMax, paddedAxisRange } from './chartData'
 import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useECharts } from '@/hooks/useECharts'
@@ -38,8 +38,7 @@ export function GearChartPanel(props: GearChartPanelProps) {
 
       // Y range from actual ratios
       const range = finiteMinMax(stepData.map(([, ratio]) => ratio))
-      const yMin = Math.max(0, Math.floor((range?.min ?? Infinity) * 10) / 10 - 0.1)
-      const yMax = Math.ceil((range?.max ?? -Infinity) * 10) / 10 + 0.1
+      if (!range) return {}
 
       return {
         ...timelineOptions(props, t, {
@@ -78,8 +77,7 @@ export function GearChartPanel(props: GearChartPanelProps) {
 
         yAxis: {
           type: 'value',
-          min: yMin,
-          max: yMax,
+          ...paddedAxisRange(range.min, range.max, 1),
           name: t('activityCharts.labels.gearAxis'),
           nameTextStyle: { fontSize: 10, color: '#666' },
           axisLabel: {

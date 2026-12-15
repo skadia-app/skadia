@@ -47,11 +47,23 @@ describe('Activity chart series', () => {
     expect(gear.tooltip.formatter([{ data: [0.5, 3] }])).toContain('36×12')
   })
 
+  it('keeps gear ratio ticks inside the padded axis for a steady 52/11 ratio', () => {
+    render(
+      <ActivityCharts
+        streams={streams}
+        onHover={vi.fn()}
+        sportType="cycling"
+        gearEvents={[{ timestamp: streams[0].time, event: 0, event_type: 0, front_gear: 52, rear_gear: 11 }]}
+      />,
+    )
+    expect(factories[0]().yAxis).toMatchObject({ min: 4.6, max: 4.9 })
+  })
+
   it.each([
-    ['running', 1000, '8:20'],
-    ['rowing', 500, '4:10'],
-    ['swimming', 100, '0:50'],
-  ] as const)('uses the %s pace distance and elapsed split positions', (sportType, distance, expected) => {
+    ['running', 1000, '8:20', 7.8],
+    ['rowing', 500, '4:10', 3.6],
+    ['swimming', 100, '0:50', 0.3],
+  ] as const)('uses the %s pace distance and elapsed split positions', (sportType, distance, expected, axisMin) => {
     render(
       <ActivityCharts
         streams={streams.map(s => ({
@@ -76,6 +88,7 @@ describe('Activity chart series', () => {
     }
     const tooltip = pace.tooltip.formatter([{ dataIndex: 1 }])
     expect(tooltip.match(new RegExp(expected, 'g'))).toHaveLength(pace.series.length)
+    expect(pace.yAxis.min).toBe(axisMin)
     expect(pace.yAxis.max).toBeLessThan(distance / 2 / 60 + 1)
     expect(pace.series[0].markLine.data[0].xAxis).toBe(1)
   })
