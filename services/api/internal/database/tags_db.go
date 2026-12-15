@@ -46,8 +46,10 @@ func scanTag(row interface{ Scan(...any) error }) (model.Tag, error) {
 	return t, err
 }
 
-// ListTags returns all tags for a user, ordered by activity_count DESC, name ASC.
-func (db *DB) ListTags(ctx context.Context, userID string) ([]model.Tag, error) {
+// ListSelectableTags returns only persisted tags from the tags table for userID
+// (ordered by activity_count DESC, name ASC, enriched with tag zones) and never
+// exposes synthetic empty-ID orphan rows.
+func (db *DB) ListSelectableTags(ctx context.Context, userID string) ([]model.Tag, error) {
 	rows, err := db.Pool.Query(ctx, `
 		SELECT `+tagSelectCols+`
 		FROM tags
@@ -65,6 +67,9 @@ func (db *DB) ListTags(ctx context.Context, userID string) ([]model.Tag, error) 
 		t, err := scanTag(rows)
 		if err != nil {
 			return nil, fmt.Errorf("scan tag: %w", err)
+		}
+		if t.ID == "" {
+			continue
 		}
 		tags = append(tags, t)
 	}
@@ -88,7 +93,19 @@ func (db *DB) ListTags(ctx context.Context, userID string) ([]model.Tag, error) 
 		}
 	}
 
-	// Append orphan tags: tag names in activities.tags TEXT[] with no tags table entry
+	return tags, nil
+}
+
+// ListTags returns all tags for a user, ordered by activity_count DESC, name ASC,
+// followed by synthetic orphan entries (category="orphan", id="") for unresolved
+// legacy tag names in activities.tags so the tags management view can clean them up.
+func (db *DB) ListTags(ctx context.Context, userID string) ([]model.Tag, error) {
+	tags, err := db.ListSelectableTags(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+
+	// Append orphan tags: tag names in activities.tags TEXT[] with no matching tags table entry.
 	orphanRows, orphanErr := db.Pool.Query(ctx, `
 		SELECT unnested.name, COUNT(DISTINCT a.id) AS activity_count
 		FROM activities a
@@ -97,7 +114,7 @@ func (db *DB) ListTags(ctx context.Context, userID string) ([]model.Tag, error) 
 		  AND unnested.name != ''
 		  AND NOT EXISTS (
 		      SELECT 1 FROM tags t
-		      WHERE t.user_id = $1 AND lower(t.name) = lower(unnested.name)
+		      WHERE t.user_id = $1 AND t.name = unnested.name
 		  )
 		GROUP BY unnested.name
 		ORDER BY activity_count DESC, unnested.name ASC`,

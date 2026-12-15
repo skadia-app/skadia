@@ -242,6 +242,65 @@ func TestListRulesReadonlySyncStatsUseSystemCodeWithDisambiguatedName(t *testing
 	}
 }
 
+func TestUpdateActivityCanonicalTagsAndRemovalHistory(t *testing.T) {
+	db, userID := newTagLifecycleTestEnv(t)
+	ctx := context.Background()
+
+	tag, err := db.CreateTag(ctx, userID, "MigratedTag", "#6366F1", "#FFFFFF", false, nil, nil, "", nil, nil, nil)
+	if err != nil {
+		t.Fatalf("CreateTag: %v", err)
+	}
+	actID := insertTagLifecycleActivity(t, db, userID, "running")
+
+	// Seed with assigned_by='migration' so removal must record activity_tag_removals.
+	if err := db.LinkActivityTag(ctx, actID, tag.ID, "migration"); err != nil {
+		t.Fatalf("LinkActivityTag migration: %v", err)
+	}
+	if _, err := db.Pool.Exec(ctx, `UPDATE activities SET tags = ARRAY[$2::text] WHERE id = $1`, actID, tag.Name); err != nil {
+		t.Fatalf("seed activity tags: %v", err)
+	}
+
+	// UpdateActivity with a brand-new unknown raw tag name MUST drop the unknown name
+	// AND record activity_tag_removals for the removed migration-assigned tag.
+	updated, err := db.UpdateActivity(ctx, actID, userID, &model.ActivityUpdate{Tags: []string{"NonExistentRawTag"}})
+	if err != nil {
+		t.Fatalf("UpdateActivity: %v", err)
+	}
+	if len(updated.Tags) != 0 {
+		t.Fatalf("unknown raw tag persisted in activities.tags: %v", updated.Tags)
+	}
+	var linked, removed bool
+	if err := db.Pool.QueryRow(ctx, `
+		SELECT EXISTS(SELECT 1 FROM activity_tags WHERE activity_id = $1 AND tag_id = $2),
+		       EXISTS(SELECT 1 FROM activity_tag_removals WHERE activity_id = $1 AND tag_id = $2)`,
+		actID, tag.ID,
+	).Scan(&linked, &removed); err != nil {
+		t.Fatalf("query post-removal state: %v", err)
+	}
+	if linked || !removed {
+		t.Fatalf("after removal of migration-assigned tag: linked=%v removed=%v, want false/true", linked, removed)
+	}
+
+	// Re-adding via UpdateActivity links activity_tags AND clears activity_tag_removals.
+	updated, err = db.UpdateActivity(ctx, actID, userID, &model.ActivityUpdate{Tags: []string{tag.Name, "StillUnknown"}})
+	if err != nil {
+		t.Fatalf("UpdateActivity re-add: %v", err)
+	}
+	if !slices.Equal(updated.Tags, []string{tag.Name}) {
+		t.Fatalf("activities.tags after re-add = %v, want [%s]", updated.Tags, tag.Name)
+	}
+	if err := db.Pool.QueryRow(ctx, `
+		SELECT EXISTS(SELECT 1 FROM activity_tags WHERE activity_id = $1 AND tag_id = $2),
+		       EXISTS(SELECT 1 FROM activity_tag_removals WHERE activity_id = $1 AND tag_id = $2)`,
+		actID, tag.ID,
+	).Scan(&linked, &removed); err != nil {
+		t.Fatalf("query post-readd state: %v", err)
+	}
+	if !linked || removed {
+		t.Fatalf("after re-add: linked=%v removed=%v, want true/false", linked, removed)
+	}
+}
+
 // TestConcurrentRuleMutationsAndTagLifecycleSerialization verifies that
 // competing rule creates/updates/deletes and tag renames/deletes on the same
 // user serialize cleanly without deadlocks, dangling un-warned rules, or stale
@@ -747,6 +806,73 @@ func TestUpdateTagRenameDoesNotBlockOtherUserActivityUpdate(t *testing.T) {
 	}
 	if !slices.Equal(tagsA, []string{"UserANew"}) {
 		t.Fatalf("actA tags = %v, want [UserANew]", tagsA)
+	}
+}
+
+// TestListSelectableTagsExcludesOrphansAndUpdateActivityPreservesLegacyOrphans
+// verifies that selectable tag queries never expose empty-ID orphan rows and
+// that UpdateActivity preserves pre-existing unresolved legacy tag names on save
+// until explicitly removed, while still dropping brand-new unknown raw tag names.
+func TestListSelectableTagsExcludesOrphansAndUpdateActivityPreservesLegacyOrphans(t *testing.T) {
+	db, userID := newTagLifecycleTestEnv(t)
+	ctx := context.Background()
+
+	ownedTag, err := db.CreateTag(ctx, userID, "OwnedTag", "#2563EB", "#FFFFFF", false, nil, nil, "", nil, nil, nil)
+	if err != nil {
+		t.Fatalf("CreateTag: %v", err)
+	}
+	actID := insertTagLifecycleActivity(t, db, userID, "running")
+	if _, err := db.Pool.Exec(ctx, `UPDATE activities SET tags = ARRAY['LegacyOrphan']::text[] WHERE id = $1`, actID); err != nil {
+		t.Fatalf("seed legacy orphan tag: %v", err)
+	}
+
+	selectable, err := db.ListSelectableTags(ctx, userID)
+	if err != nil {
+		t.Fatalf("ListSelectableTags: %v", err)
+	}
+	for _, tg := range selectable {
+		if tg.ID == "" || tg.Category == "orphan" {
+			t.Fatalf("ListSelectableTags exposed orphan/empty-ID row: %+v", tg)
+		}
+	}
+	if len(selectable) != 1 || selectable[0].ID != ownedTag.ID {
+		t.Fatalf("ListSelectableTags = %+v, want only OwnedTag", selectable)
+	}
+
+	allWithOrphans, err := db.ListTags(ctx, userID)
+	if err != nil {
+		t.Fatalf("ListTags: %v", err)
+	}
+	foundOrphan := false
+	for _, tg := range allWithOrphans {
+		if tg.Category == "orphan" && tg.Name == "LegacyOrphan" && tg.ID == "" {
+			foundOrphan = true
+		}
+	}
+	if !foundOrphan {
+		t.Fatalf("ListTags did not surface LegacyOrphan for management cleanup: %+v", allWithOrphans)
+	}
+
+	// Save activity keeping LegacyOrphan, adding OwnedTag, and attempting a brand-new unknown raw tag.
+	updated, err := db.UpdateActivity(ctx, actID, userID, &model.ActivityUpdate{
+		Tags: []string{"LegacyOrphan", "OwnedTag", "BrandNewUnknown"},
+	})
+	if err != nil {
+		t.Fatalf("UpdateActivity save with legacy orphan: %v", err)
+	}
+	if !slices.Contains(updated.Tags, "LegacyOrphan") || !slices.Contains(updated.Tags, "OwnedTag") || slices.Contains(updated.Tags, "BrandNewUnknown") {
+		t.Fatalf("UpdateActivity tags = %v, want [LegacyOrphan, OwnedTag] without BrandNewUnknown", updated.Tags)
+	}
+
+	// Explicitly removing LegacyOrphan clears it on save.
+	updated, err = db.UpdateActivity(ctx, actID, userID, &model.ActivityUpdate{
+		Tags: []string{"OwnedTag"},
+	})
+	if err != nil {
+		t.Fatalf("UpdateActivity remove legacy orphan: %v", err)
+	}
+	if !slices.Equal(updated.Tags, []string{"OwnedTag"}) {
+		t.Fatalf("UpdateActivity after explicit removal = %v, want [OwnedTag]", updated.Tags)
 	}
 }
 
