@@ -116,6 +116,8 @@ type ApplyOptions struct {
 }
 
 type applyContext struct {
+	lookup              StateLookup
+	outcomes            *[]CommittedChangeOutcome
 	totals              map[string]*ruleStats
 	targets             map[string]error
 	stats               *ruleStats
@@ -124,6 +126,12 @@ type applyContext struct {
 	trigger             string
 	reapply             bool
 	importing           bool
+}
+
+func (ac applyContext) record(mutated bool, field string, value any) {
+	if mutated && ac.outcomes != nil {
+		*ac.outcomes = append(*ac.outcomes, CommittedChangeOutcome{field, value})
+	}
 }
 
 func (ac applyContext) external() bool { return !ac.reapply && runTaskFires(ac.trigger) }
@@ -196,6 +204,16 @@ func applyRulesToActivity(ctx context.Context, db *database.DB, activityID, user
 }
 
 func applyLoadedRules(ctx context.Context, db *database.DB, activityID, userID string, allRules []model.AutomationRule, actMap map[string]any, ac applyContext) (bool, error) {
+	if len(allRules) > 1 && ac.lookup.tags == nil {
+		lookup, err := loadStateLookup(ctx, db.Pool, userID)
+		if err != nil {
+			return false, err
+		}
+		ac.lookup = lookup
+	}
+	state := RuleEvalState{values: actMap, assigned: map[string]string{}, overrideTagRemovals: ac.overrideTagRemovals}
+	var outcomes []CommittedChangeOutcome
+	ac.outcomes = &outcomes
 	created, _ := actMap["created_at"].(time.Time)
 	anyMutated := false
 	for _, rule := range allRules {
@@ -237,6 +255,7 @@ func applyLoadedRules(ctx context.Context, db *database.DB, activityID, userID s
 			continue
 		}
 		ac.stats.observe([]string{"invalid_reference"}, "", "")
+		outcomes = outcomes[:0]
 		if matched {
 			mutated, err := applyChanges(ctx, db, activityID, userID, rule, decision.Actions, actMap, ac)
 			anyMutated = anyMutated || mutated
@@ -247,7 +266,7 @@ func applyLoadedRules(ctx context.Context, db *database.DB, activityID, userID s
 				return anyMutated, fmt.Errorf("apply rule %s: %w", rule.ID, err)
 			}
 		} else if rule.IsSystem && !rule.HasBranches() {
-			mutated, err := retractSystemRule(ctx, db, activityID, userID, rule, ac.changes)
+			mutated, err := retractSystemRule(ctx, db, activityID, userID, rule, ac)
 			anyMutated = anyMutated || mutated
 			if err != nil {
 				return anyMutated, err
@@ -257,6 +276,11 @@ func applyLoadedRules(ctx context.Context, db *database.DB, activityID, userID s
 			if err := ac.stats.publish(ctx, db, rule, userID, true); err != nil {
 				return anyMutated, err
 			}
+		}
+		// Action templates read the rule's entry snapshot. Only the next
+		// rule may observe the successfully committed writes.
+		for _, outcome := range outcomes {
+			ApplyOutcomeToRuleState(&state, outcome, ac.lookup)
 		}
 		if matched && rule.StopOnMatch {
 			break
@@ -272,7 +296,7 @@ func applyLoadedRules(ctx context.Context, db *database.DB, activityID, userID s
 // rule/system/enrichment-provenance junctions; manual assignments stay, and
 // boolean fields are not reset while the canonical tag is manually assigned.
 // Unknown or on-demand system types are not retracted (fail closed).
-func retractSystemRule(ctx context.Context, db *database.DB, activityID, userID string, rule model.AutomationRule, changes *database.RuleChanges) (bool, error) {
+func retractSystemRule(ctx context.Context, db *database.DB, activityID, userID string, rule model.AutomationRule, ac applyContext) (bool, error) {
 	if rule.SystemType == nil {
 		return false, nil
 	}
@@ -289,7 +313,8 @@ func retractSystemRule(ctx context.Context, db *database.DB, activityID, userID 
 	}
 	mutated := false
 	if canonicalTagID != "" {
-		changed, err := db.ApplyRuleChangeWithOptions(ctx, userID, activityID, "remove_tag_retract", canonicalTagID, database.RuleChangeOptions{Changes: changes})
+		changed, err := db.ApplyRuleChangeWithOptions(ctx, userID, activityID, "remove_tag_retract", canonicalTagID, database.RuleChangeOptions{Changes: ac.changes})
+		ac.record(changed, "remove_tag_retract", canonicalTagID)
 		mutated = mutated || changed
 		if err != nil {
 			return mutated, fmt.Errorf("retract system tag: %w", err)
@@ -314,7 +339,8 @@ func retractSystemRule(ctx context.Context, db *database.DB, activityID, userID 
 				continue
 			}
 		}
-		changed, err := db.ApplyRuleChangeWithOptions(ctx, userID, activityID, field, defVal, database.RuleChangeOptions{Changes: changes})
+		changed, err := db.ApplyRuleChangeWithOptions(ctx, userID, activityID, field, defVal, database.RuleChangeOptions{Changes: ac.changes})
+		ac.record(changed, field, defVal)
 		mutated = mutated || changed
 		if err != nil {
 			return mutated, fmt.Errorf("retract field %s: %w", field, err)
@@ -442,6 +468,7 @@ func applyChanges(ctx context.Context, db *database.DB, activityID, userID strin
 			// Import changes remain pending until the postprocess owner finalizes them.
 			if ac.importing {
 				mutated, err := db.ApplyImportGearChange(ctx, userID, activityID, gearID)
+				ac.record(mutated, change.Field, val)
 				if mutated && ac.changes != nil {
 					ac.changes.Sidecar = true
 				}
@@ -457,6 +484,7 @@ func applyChanges(ctx context.Context, db *database.DB, activityID, userID strin
 			Changes:             ac.changes,
 			OverrideTagRemovals: ac.overrideTagRemovals,
 		})
+		ac.record(mutated, change.Field, val)
 		anyMutated = anyMutated || mutated
 		if err != nil {
 			return anyMutated, fmt.Errorf("apply %s: %w", change.Field, err)

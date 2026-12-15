@@ -100,6 +100,12 @@ func (job RuleApplication) run(ctx context.Context) (result error) {
 		}
 		InjectTrackGeofenceResultsBatch(ctx, db, ids, inputs, job.Rules)
 		ac := applyContext{trigger: string(Manual), overrideTagRemovals: job.Options.OverrideTagRemovals, totals: stats, targets: targets}
+		if len(job.Rules) > 1 {
+			ac.lookup, err = loadStateLookup(ctx, db.Pool, job.UserID)
+			if err != nil {
+				return err
+			}
+		}
 		for _, id := range ids {
 			if err := ctx.Err(); err != nil {
 				return err
