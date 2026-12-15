@@ -6,16 +6,17 @@ import { renderWriteSummary } from './writeSummary'
 import type { ToolConfirmRequest } from './ChatToolConfirm'
 
 // Localized summary and preview text of a confirmation card.
-export function useConfirmText(request: ToolConfirmRequest): { summary: string; previewText: string } {
+export function useConfirmText(request: ToolConfirmRequest) {
   const { t, i18n } = useTranslation()
   const { formatDistance } = useUnitFormatters()
   const locale = i18n.language || 'de'
   const summary = useMemo(() => formatConfirmSummary(request, t, i18n), [request, t, i18n])
+  const rulePreview = isRecord(request.preview) && request.preview.kind === 'automation_rule' ? request.preview : null
   const previewText = useMemo(
-    () => formatPreview(request.preview, t, formatDistance, locale),
-    [formatDistance, locale, request.preview, t],
+    () => (rulePreview ? '' : formatPreview(request.preview, t, formatDistance, locale)),
+    [formatDistance, locale, request.preview, rulePreview, t],
   )
-  return { summary, previewText }
+  return { summary, previewText, rulePreview }
 }
 
 function formatConfirmSummary(
@@ -141,11 +142,11 @@ function formatExternalReadPurpose(purpose: string, t: TFunction): string {
   return purpose
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
+export function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
 }
 
-function textValue(value: unknown): string {
+export function textValue(value: unknown): string {
   return typeof value === 'string' && value.trim() ? value : ''
 }
 

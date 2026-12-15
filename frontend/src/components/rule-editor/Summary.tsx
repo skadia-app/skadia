@@ -75,7 +75,7 @@ function formatTagReference(value: string, tags: SummaryTag[] | undefined, tagsL
   return UUID_PATTERN.test(trimmed) ? t('automationRules.summary.unknownTag') : value
 }
 
-function formatConditionValue(
+export function formatConditionValue(
   c: { field: string; op: string; value?: unknown },
   t: TFunction,
   language: SupportedLanguage,
@@ -160,7 +160,7 @@ function formatSportTupleConditionValue(value: unknown, t: TFunction, language: 
     .join(` ${t('ruleEditor.logic.or')} `)
 }
 
-function formatActionParams(
+export function formatActionParams(
   action: string,
   params: Record<string, unknown> | undefined,
   tags: SummaryTag[] | undefined,

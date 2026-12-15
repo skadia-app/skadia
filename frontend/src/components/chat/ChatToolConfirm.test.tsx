@@ -3,6 +3,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import ChatToolConfirm, { type ToolConfirmRequest } from './ChatToolConfirm'
 import { confirmChatToolCall } from '@/api/chat'
+import ChatToolAutoConfirmed from './ChatToolAutoConfirmed'
 
 vi.mock('@/api/chat', async importOriginal => ({
   ...(await importOriginal<typeof import('@/api/chat')>()),
@@ -398,5 +399,158 @@ describe('ChatToolConfirm', () => {
       )
       expect(screen.queryByText(/mehr als 25 Einträge/)).not.toBeInTheDocument()
     })
+  })
+})
+
+describe('automation rule confirmation', () => {
+  const rule = {
+    name: 'Evening run',
+    trigger_event: 'on_import',
+    is_active: true,
+    priority: 17,
+    stop_on_match: false,
+    apply_retroactively: true,
+    conditions_logic: 'or',
+    conditions: [
+      { field: 'has_gps', op: 'eq', value: true },
+      { field: 'has_tag', op: 'eq', value: 'tag-id' },
+    ],
+    actions: [{ action: 'add_tag', params: { tag_id: 'tag-id' } }],
+  }
+  const preview = {
+    kind: 'automation_rule',
+    rule,
+    target_names: { 'tag-id': 'Weekend', 'schedule-id': 'Weekly summary' },
+    sensitive_actions: [],
+  }
+  it('shows a nested rule and masked changes without offering a session grant', () => {
+    const url = 'https://owner:never-show@receiver.example/path?key=private-value#private-anchor'
+    const webhook = { action: 'webhook', params: { url } }
+    const branches = [
+      {
+        type: 'if',
+        condition_groups: [{ logic: 'or', conditions: rule.conditions }],
+        actions: [{ action: 'run_task', params: { schedule_id: 'schedule-id' } }],
+      },
+      { type: 'else', actions: [webhook] },
+    ]
+    const { container } = render(
+      <ChatToolConfirm
+        request={request({
+          tool: 'update_automation_rule',
+          autoConfirmReason: 'sensitive_action',
+          modelIdentityHash: HASH,
+          sessionAutoConfirmOffer: true,
+          preview: {
+            ...preview,
+            rule: { ...rule, branches },
+            sensitive_actions: [{ action: 'run_task' }, { action: 'webhook', url, redacted: true }],
+            changes: [
+              { field: 'actions', before: [webhook], after: rule.actions },
+              { field: 'name', before: 'Old name', after: rule.name },
+            ],
+          },
+        })}
+        onConfirmed={vi.fn()}
+        onDeclined={vi.fn()}
+        onSetSessionGrant={vi.fn()}
+      />,
+    )
+    expect(screen.getByRole('note')).toHaveTextContent('Sensible Aktionen')
+    expect(screen.getByRole('note')).toHaveTextContent('https://receiver.example/path')
+    expect(screen.getByRole('note')).toHaveTextContent('ausgeblendet')
+    expect(container).toHaveTextContent('Bestätige die Änderung von Hand')
+    expect(container).toHaveTextContent('Beim Import')
+    expect(container).toHaveTextContent(/WENN.*GPS.*ODER.*Weekend.*DANN.*Weekly summary.*SONST/)
+    expect(container).toHaveTextContent(/Vorher.*Old name.*Nachher.*Evening run/)
+    expect(container).not.toHaveTextContent(
+      /never-show|private-value|private-anchor|tag-id|schedule-id|automation_rule"/,
+    )
+    expect(screen.queryByRole('link')).not.toBeInTheDocument()
+    expect(screen.queryByRole('checkbox')).not.toBeInTheDocument()
+  })
+  function renderGeofenceChange(before: unknown, after: unknown) {
+    const conditions = (value: unknown) => [{ field: 'geofence', op: 'eq', value }]
+    return render(
+      <ChatToolConfirm
+        request={request({
+          tool: 'update_automation_rule',
+          preview: {
+            ...preview,
+            rule: { ...rule, conditions: conditions(after) },
+            changes: [{ field: 'conditions', before: conditions(before), after: conditions(after) }],
+          },
+        })}
+        onConfirmed={vi.fn()}
+        onDeclined={vi.fn()}
+      />,
+    ).container
+  }
+  it('shows a radius-only change with legacy circle defaults and precise coordinates', () => {
+    const center = { lat: '1.00000001', lon: -2 }
+    const card = renderGeofenceChange({ ...center, radius_m: '50' }, { ...center, radius_m: 51 })
+    expect(card).toHaveTextContent(/WENN.*Startpunkt.*innerhalb.*Kreis.*Breite: 1,00000001.*Länge: -2.*Radius: 51 m/)
+    expect(card).toHaveTextContent(/Vorher.*Radius: 50 m.*Nachher.*Radius: 51 m/)
+  })
+  it('distinguishes a moved hole in an otherwise identical polygon', () => {
+    const zone = (x: number) => ({
+      check: 'track',
+      mode: 'outside',
+      shape: 'polygon',
+      polygon: JSON.stringify({
+        type: 'Polygon',
+        coordinates: [
+          [
+            [0, 0],
+            [5, 0],
+            [5, 5],
+            [0, 5],
+            [0, 0],
+          ],
+          [
+            [1, 1],
+            [1, 2],
+            [x, 1],
+            [1, 1],
+          ],
+        ],
+      }),
+    })
+    const card = renderGeofenceChange(zone(2), zone(2.00000001))
+    expect(card).toHaveTextContent(/Track.*außerhalb.*Polygon.*5.*5.*Ausschnitt 1/)
+    expect(card).toHaveTextContent(/Vorher.*\(1; 2\).*Nachher.*\(1; 2,00000001\)/)
+  })
+  it('shows a zero minimum stay only for dwell checks', () => {
+    const circle = { lat: 1, lon: 2, radius_m: 10, min_dwell_s: 0 }
+    const card = renderGeofenceChange({ ...circle, check: 'end' }, { ...circle, check: 'dwell' })
+    expect(card).toHaveTextContent(/Vorher.*Endpunkt.*Nachher.*Aufenthalt.*Mindestaufenthalt \(s\) 0/)
+    expect(card.textContent?.match(/Mindestaufenthalt/g)).toHaveLength(2)
+  })
+  it('keeps zero matching activities and filters visible', () => {
+    const { container } = render(
+      <ChatToolConfirm
+        request={request({
+          tool: 'apply_automation_rule_retroactively',
+          preview: {
+            ...preview,
+            activity_count: 0,
+            filter: { from: '2026-01-01', to: '2026-01-31', sport_type: 'running' },
+          },
+        })}
+        onConfirmed={vi.fn()}
+        onDeclined={vi.fn()}
+      />,
+    )
+    expect(container).toHaveTextContent(/Betroffene Aktivitäten\s*0/)
+    expect(container).toHaveTextContent(/Von 2026-01-01.*Bis 2026-01-31.*Laufen/)
+    expect(screen.queryByRole('note')).not.toBeInTheDocument()
+  })
+  it('keeps the rule readable after an automatic confirmation', () => {
+    const { container } = render(
+      <ChatToolAutoConfirmed request={request({ tool: 'create_automation_rule', source: 'auto_all', preview })} />,
+    )
+    expect(container).not.toHaveTextContent('Weekend')
+    fireEvent.click(screen.getByRole('button', { name: 'Vorschau anzeigen' }))
+    expect(container).toHaveTextContent(/Evening run.*WENN.*ODER.*Weekend/)
   })
 })

@@ -7368,6 +7368,23 @@
         "tag": "Tag",
         "gear": "Équipement",
         "name": "Nom",
+        "rule": {
+          "warning": "Actions sensibles",
+          "hidden": "Éléments confidentiels de l’URL masqués",
+          "changes": "Modifications",
+          "before": "Avant",
+          "after": "Après",
+          "status": "État",
+          "from": "Du",
+          "to": "Au",
+          "actions": "Actions",
+          "branches": "Branches",
+          "logic": "Logique des conditions",
+          "groups": "Groupes de conditions",
+          "none": "Aucun",
+          "retroactive": "Inclure les imports antérieurs lors du retraitement",
+          "unknownTarget": "Cible inconnue"
+        },
         "externalRead": {
           "purpose": "Objet",
           "provider": "Fournisseur",
@@ -7435,7 +7452,7 @@
           "summary": "Désactiver la règle « {{rule}} »"
         },
         "apply_automation_rule_retroactively": {
-          "summary": "Appliquer rétroactivement la règle « {{rule}} » à toutes les activités"
+          "summary": "Appliquer rétroactivement la règle « {{rule}} »"
         },
         "start_recompute_activities": {
           "summary": "Recalculer {{count}} activités",
@@ -7538,6 +7555,7 @@
         "failed": "Le réglage n’a pas pu être enregistré."
       },
       "autoReasons": {
+        "sensitive_action": "Cette règle contient des actions sensibles. Confirme cette modification manuellement.",
         "model_not_trusted": "La confirmation automatique n’est pas activée pour ce modèle.",
         "instance_limit": "On te demande confirmation parce que cette instance n’autorise pas les modifications automatiques.",
         "foreign_content": "On te demande confirmation parce que l’assistant a lu, dans cette session, des textes de tiers (par exemple issus de documents, de photos ou de cartes). Il demande donc avant chaque modification jusqu’à la fin de la session.",

@@ -7368,6 +7368,23 @@
         "tag": "Tag",
         "gear": "Equipo",
         "name": "Nombre",
+        "rule": {
+          "warning": "Acciones sensibles",
+          "hidden": "Partes privadas de la URL ocultas",
+          "changes": "Cambios",
+          "before": "Antes",
+          "after": "Después",
+          "status": "Estado",
+          "from": "Desde",
+          "to": "Hasta",
+          "actions": "Acciones",
+          "branches": "Ramas",
+          "logic": "Lógica de las condiciones",
+          "groups": "Grupos de condiciones",
+          "none": "Ninguno",
+          "retroactive": "Incluir las cargas anteriores al reprocesar",
+          "unknownTarget": "Destino desconocido"
+        },
         "externalRead": {
           "purpose": "Propósito",
           "provider": "Proveedor",
@@ -7435,7 +7452,7 @@
           "summary": "Desactivar la regla '{{rule}}'"
         },
         "apply_automation_rule_retroactively": {
-          "summary": "Aplicar la regla '{{rule}}' retroactivamente a todas las actividades"
+          "summary": "Aplicar la regla '{{rule}}' retroactivamente"
         },
         "start_recompute_activities": {
           "summary": "Recalcular {{count}} actividades",
@@ -7538,6 +7555,7 @@
         "failed": "No se pudo guardar el ajuste."
       },
       "autoReasons": {
+        "sensitive_action": "Esta regla contiene acciones sensibles. Confirma el cambio manualmente.",
         "model_not_trusted": "La confirmación automática no está activada para este modelo.",
         "instance_limit": "Se te pregunta porque esta instancia no permite cambios automáticos.",
         "foreign_content": "Se te pregunta porque en esta sesión el asistente ha leído textos de terceros (por ejemplo de documentos, fotos o mapas). Por eso pregunta por cada cambio hasta el final de la sesión.",

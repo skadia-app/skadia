@@ -7368,6 +7368,23 @@
         "tag": "Tag",
         "gear": "Gear",
         "name": "Name",
+        "rule": {
+          "warning": "Sensible Aktionen",
+          "hidden": "Vertrauliche URL-Bestandteile ausgeblendet",
+          "changes": "Änderungen",
+          "before": "Vorher",
+          "after": "Nachher",
+          "status": "Status",
+          "from": "Von",
+          "to": "Bis",
+          "actions": "Aktionen",
+          "branches": "Verzweigungen",
+          "logic": "Verknüpfung der Bedingungen",
+          "groups": "Bedingungsgruppen",
+          "none": "Keine",
+          "retroactive": "Beim Neuverarbeiten frühere Uploads einbeziehen",
+          "unknownTarget": "Unbekanntes Ziel"
+        },
         "externalRead": {
           "purpose": "Zweck",
           "provider": "Anbieter",
@@ -7435,7 +7452,7 @@
           "summary": "Regel '{{rule}}' deaktivieren"
         },
         "apply_automation_rule_retroactively": {
-          "summary": "Regel '{{rule}}' nachträglich auf alle Aktivitäten anwenden"
+          "summary": "Regel '{{rule}}' nachträglich anwenden"
         },
         "start_recompute_activities": {
           "summary": "{{count}} Aktivitäten neu berechnen",
@@ -7538,6 +7555,7 @@
         "failed": "Die Einstellung konnte nicht gespeichert werden."
       },
       "autoReasons": {
+        "sensitive_action": "Diese Regel enthält sensible Aktionen. Bestätige die Änderung von Hand.",
         "model_not_trusted": "Automatische Bestätigung ist für dieses Modell nicht eingeschaltet.",
         "instance_limit": "Du wirst gefragt, weil diese Instanz keine automatischen Änderungen erlaubt.",
         "foreign_content": "Du wirst gefragt, weil der Assistent in dieser Sitzung Texte von Dritten gelesen hat (zum Beispiel aus Dokumenten, Fotos oder Karten). Bis zum Ende der Sitzung fragt er deshalb bei jeder Änderung nach.",

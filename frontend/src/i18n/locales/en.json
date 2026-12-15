@@ -7368,6 +7368,23 @@
         "tag": "Tag",
         "gear": "Gear",
         "name": "Name",
+        "rule": {
+          "warning": "Sensitive actions",
+          "hidden": "Private URL details hidden",
+          "changes": "Changes",
+          "before": "Before",
+          "after": "After",
+          "status": "Status",
+          "from": "From",
+          "to": "To",
+          "actions": "Actions",
+          "branches": "Branches",
+          "logic": "Condition logic",
+          "groups": "Condition groups",
+          "none": "None",
+          "retroactive": "Include earlier uploads when reprocessing",
+          "unknownTarget": "Unknown target"
+        },
         "externalRead": {
           "purpose": "Purpose",
           "provider": "Provider",
@@ -7435,7 +7452,7 @@
           "summary": "Disable rule '{{rule}}'"
         },
         "apply_automation_rule_retroactively": {
-          "summary": "Apply rule '{{rule}}' retroactively to all activities"
+          "summary": "Apply rule '{{rule}}' retroactively"
         },
         "start_recompute_activities": {
           "summary": "Recompute {{count}} activities",
@@ -7538,6 +7555,7 @@
         "failed": "The setting could not be saved."
       },
       "autoReasons": {
+        "sensitive_action": "This rule contains sensitive actions. Confirm this change manually.",
         "model_not_trusted": "Automatic confirmation is not turned on for this model.",
         "instance_limit": "You are asked because this instance does not allow automatic changes.",
         "foreign_content": "You are asked because the assistant read text from third parties in this session (for example from documents, photos or maps). So it asks about every change until the end of the session.",
