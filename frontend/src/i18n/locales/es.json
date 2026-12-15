@@ -2775,6 +2775,19 @@
     }
   },
   "ruleEditor": {
+    "text": {
+      "sampleTitle": "Salida matinal",
+      "example": "Ejemplo",
+      "empty": "Resultado vacío",
+      "unknown": "Marcadores desconocidos: {{tokens}}",
+      "limit": "Máximo de {{limit}} caracteres.",
+      "stable": "Usa texto fijo. Para valores variables o varios añadidos, usa «Definir título».",
+      "onlyEmpty": "Solo si la descripción está vacía",
+      "overwrite": "Cambiar también los títulos editados manualmente",
+      "replace": "Reemplazar la descripción actual",
+      "required": "Introduce una plantilla.",
+      "recursive": "Usa «Definir título» para incluir {title}."
+    },
     "conflict": {
       "message": "La regla cambió mientras la editabas. Tu borrador sigue aquí. Si cargas la última versión, se sustituirá el borrador.",
       "keep": "Conservar borrador",
@@ -3133,7 +3146,6 @@
       "yesWithLabel": "Sí ({{label}})",
       "noWithoutLabel": "No (sin {{label}})",
       "newTitle": "Nuevo título",
-      "templateHelp": "Marcadores: {city}, {distance_km}, {sport}",
       "chooseIntensity": "Elegir intensidad...",
       "yesExclude": "Sí (excluir)",
       "noInclude": "No (incluir)",
@@ -3283,6 +3295,9 @@
         "set_visibility": "Visibilidad",
         "set_sport_type": "Tipo de deporte",
         "set_electric": "E-drive",
+        "prepend_title": "Añadir al inicio del título",
+        "append_title": "Añadir al final del título",
+        "set_description": "Definir descripción",
         "set_name": "Título",
         "set_intensity": "Intensidad",
         "set_indoor": "Indoor",

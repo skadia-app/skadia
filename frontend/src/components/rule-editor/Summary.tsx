@@ -203,6 +203,17 @@ function formatActionParams(
     const value = modifierValue(params, action.slice(4))
     return value === undefined ? t('common.unknown') : yesNo(value, t)
   }
+  if (action === 'prepend_title' || action === 'append_title' || action === 'set_description') {
+    const guard =
+      action === 'set_description'
+        ? params.only_if_empty === false
+          ? t('ruleEditor.text.replace')
+          : t('ruleEditor.text.onlyEmpty')
+        : params.overwrite_manual === true
+          ? t('ruleEditor.text.overwrite')
+          : ''
+    return ['"' + String(params.template ?? '') + '"', guard].filter(Boolean).join(' · ')
+  }
   if (action === 'set_name') return `"${params.template || ''}"`
   if (action === 'set_visibility' || action === 'set_intensity') {
     const key = action.slice(4)
