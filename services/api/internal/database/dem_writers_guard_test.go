@@ -53,7 +53,7 @@ var demStreamWriters = map[string]demWriterClass{
 	"cmd/restore/main.go:restoreOne": {demWriterNew, "restore creates the activity; a dem decision is restored afterwards through ApplyDEMElevation or its fallback"},
 
 	// Stored altitude written back.
-	"internal/handler/fusion_merge.go:finalizeStreamsMerge": {demWriterStored,
+	"internal/handler/fusion_streams.go:finalizeStreamsMerge": {demWriterStored,
 		"fusion builds a new merged activity from the stored streams of its sources"},
 	"internal/handler/developer_field_reimport.go:reimportActivityDeveloperFields": {demWriterStored,
 		"RewriteStreams fills developer fields into the stored rows"},

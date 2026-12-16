@@ -23,7 +23,7 @@ var streamWriterBumps = map[string]bool{
 	"internal/handler/activity_edit_ops.go:mergeStreamFieldsTx": true,
 	"internal/handler/editor.go:applyGPSEditsToStreams":         true,
 	"internal/handler/editor.go:applyHREditsToStreams":          true,
-	"internal/handler/fusion_merge.go:finalizeStreamsMerge":     true,
+	"internal/handler/fusion_streams.go:finalizeStreamsMerge":   true,
 }
 
 // streamWritersBumpedByCaller lists low-level copy primitives whose callers
@@ -73,7 +73,7 @@ func TestEveryActivityStreamsWriterBumpsStreamsRev(t *testing.T) {
 	}
 	for _, want := range []string{
 		"internal/database/activity_streams.go:copyStreams",
-		"internal/handler/fusion_merge.go:finalizeStreamsMerge",
+		"internal/handler/fusion_streams.go:finalizeStreamsMerge",
 	} {
 		if _, ok := sites[want]; !ok {
 			t.Fatalf("scanner did not find the writer %s; update the scanner", want)

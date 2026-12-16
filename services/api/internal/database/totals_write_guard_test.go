@@ -53,7 +53,7 @@ var totalsWriterExceptions = []totalsWriterException{
 		"initial INSERT of a multisport child; the import runs ApplyActivityTotals for it like for insertActivityOnQuerier"},
 	{"internal/database/activities_parent.go", "AggregateParentMetrics",
 		"a multisport parent holds the sum of its children; the write path leaves parents unchanged (no check)"},
-	{"internal/handler/fusion_merge.go", "createMergedActivity",
+	{"internal/handler/fusion_merge_metadata.go", "createMergedActivity",
 		"initial INSERT of a merged activity as a copy of its metadata source; the merge stores its totals through ApplyActivityTotalsTx in the same transaction"},
 	{"internal/handler/activity_edit_ops.go", "splitActivityTx",
 		"initial INSERT of the second part of a split; both parts get ApplyActivityTotals right after"},
@@ -80,7 +80,7 @@ var totalsWriterExceptions = []totalsWriterException{
 		"column from the modifier registry (boolean modifier flags only) when merging into a system modifier tag"},
 	{"internal/database/activity_country_backfill.go", "backfillActivityCountries",
 		"dynamic SET list of geocoded place-name columns"},
-	{"internal/handler/fusion_merge.go", "applyFusionMetadataOverrides",
+	{"internal/handler/fusion_merge_metadata.go", "applyFusionMetadataOverrides",
 		"dynamic SET lists from fieldMapAggregates and sessionOnlyCOALESCECols; TestFusionOverrideColumnsExcludeGovernedTotals"},
 	{"internal/database/activity_sidecar_metrics.go", "buildSidecarMetricsUpdateSQL",
 		"dynamic SET list from sidecarMetricColumns; the sidecar totals go through ApplyActivityTotalsTx (applySidecarMetricsTx); TestSidecarMetricColumnsExcludeGovernedTotals"},
@@ -123,7 +123,7 @@ func TestTotalsWriteGuard(t *testing.T) {
 		"internal/database/value_totals.go:writeTotalsColumns",
 		"internal/database/activity_insert.go:insertActivityOnQuerier",
 		"internal/database/activities_parent.go:AggregateParentMetrics",
-		"internal/handler/fusion_merge.go:createMergedActivity",
+		"internal/handler/fusion_merge_metadata.go:createMergedActivity",
 	} {
 		if !seen[want] {
 			t.Fatalf("scanner did not report %s; found %d writes — update the scanner", want, len(findings))

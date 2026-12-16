@@ -626,7 +626,7 @@ var fileRefColumns = map[string][]string{
 // fusion had moved onto the merged activity look as if it was uploaded there
 // directly. Reverting that fusion then deletes the photo together with the
 // merged activity instead of moving it back (see the revert-fusion photo
-// restore in handler/fusion_merge.go). Without this rule the photo row would
+// restore in handler/fusion_revert.go). Without this rule the photo row would
 // not be imported at all.
 var optionalRefColumns = map[string]map[string]string{
 	"activities": {

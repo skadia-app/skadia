@@ -2749,21 +2749,6 @@ func TestRevertFusionWrongUser(t *testing.T) {
 	t.Logf("RevertFusion wrong-user: 404, merged intact, memberships=%d — OK", memberCount)
 }
 
-// ─── TODO: TestRevertFusionPhotoRestoreFatalOnError ───────────────────────────
-//
-// TODO: add a test that forces the photo-restore UPDATE inside flipTx to fail and
-// asserts that RevertFusion returns 500, memberships are still present (TX rolled
-// back), and the merged activity still exists (user can retry).
-//
-// Forcing a mid-TX failure without a mock Querier requires either:
-//   (a) A pgx mock/interceptor library — not currently a project dependency.
-//   (b) Intentionally breaking source_activity_id to trigger a FK violation — but
-//       the restore UPDATE does not touch FK-constrained columns.
-//   (c) Withdrawing the DB connection mid-TX using pgxpool test hooks — complex.
-//
-// For now TestRevertFusionRestoresPhotos covers the happy path; a targeted
-// atomicity test needs a DB fault-injection hook.
-
 // ─── TODO: TestFitLevelMergeSidecarFileID ─────────────────────────────────────
 //
 // TODO: add a test that performs a V1 fusion with fit_level=true and asserts that

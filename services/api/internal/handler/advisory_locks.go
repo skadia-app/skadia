@@ -22,7 +22,7 @@ package handler
 //	handler/shadowfs_settings.go                | derived: fnv64a(userID+":"+fileType)       | per-user/type rename; session-level on pinned conn
 //	handler/activity_edit_ops.go                | derived: int64(fnv32a(activityID))         | per-activity edit serialization
 //	handler/commute_rule.go                     | derived: dbutil.AdvisoryLockKey(userID+"_commute_rule") | per-user commute rule update
-//	handler/fusion_merge.go (×2)                | derived: dbutil.AdvisoryLockKey("fusion:"+userID)       | per-user fusion merge serialization
+//	handler/fusion_merge.go (tryFusionLockTx)   | derived: dbutil.AdvisoryLockKey("fusion:"+userID)       | per-user fusion merge and revert serialization
 //	handler/recording_groups.go                 | derived: dbutil.AdvisoryLockKey("fusion:"+userID)       | per-user recording-group update (same key range as fusion)
 //	handler/media_limits.go                      | derived: hashtextextended("activity_photo_limit:"+userID+":"+activityID, 0) | per-activity media-count limit
 //	handler/media_limits.go                      | derived: hashtextextended("route_photo_limit:"+userID+":"+routeID, 0)       | per-route media-count limit
