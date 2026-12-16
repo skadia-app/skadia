@@ -82,7 +82,7 @@ var streamTimeCarriers = map[string][]string{
 	"InitNewActivityStreamTimeRangeTx": {
 		"cmd/restore/main.go:restoreOne",
 		"internal/handler/activity_edit_ops.go:splitActivityTx",
-		"internal/handler/fusion_merge.go:createMergedActivity",
+		"internal/handler/fusion_merge_metadata.go:createMergedActivity",
 	},
 }
 
