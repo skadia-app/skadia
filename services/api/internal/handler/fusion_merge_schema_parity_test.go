@@ -2,7 +2,7 @@ package handler
 
 // fusion_merge_schema_parity_test.go — CI guard for relatedTableHasOwnUUIDPK switch.
 //
-// relatedTableHasOwnUUIDPK (in fusion_merge.go) hard-codes a set of related tables whose
+// relatedTableHasOwnUUIDPK hard-codes a set of related tables whose
 // own UUID "id" column must be re-rolled when a row is copied — to avoid duplicate-key
 // violations on the UNIQUE or PRIMARY-KEY constraint covering "id". Tables whose PK
 // is only the foreign-key activity_id (no own id column at all, or an "id" that
@@ -20,8 +20,50 @@ package handler
 
 import (
 	"context"
+	"slices"
 	"testing"
 )
+
+func TestFusionRelatedTablesRespectMetadataSource(t *testing.T) {
+	ctx := t.Context()
+	pool := fusionTestPool(t)
+	user := insertTestUser(t, pool)
+	h := newTestHandler(t, pool)
+	other := insertMinimalActivity(t, h.DB, user)
+	meta := insertMinimalActivity(t, h.DB, user)
+	merged := insertMinimalActivity(t, h.DB, user)
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck
+
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO activity_developer_apps (activity_id, application_id, app_name)
+		VALUES ($1, $3, 'other'), ($2, $3, 'primary'), ($1, $4, 'additional')`,
+		other, meta, []byte{1}, []byte{2}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO best_effort_exclusions (user_id, activity_id, category)
+		VALUES ($1, $2, 'other'), ($1, $3, 'primary')`, user, other, meta); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := copyRelatedTablesUnion(ctx, tx, merged, []string{other, meta}, meta, user); err != nil {
+		t.Fatal(err)
+	}
+	var apps, excluded []string
+	if err := tx.QueryRow(ctx, `
+		SELECT ARRAY(SELECT app_name FROM activity_developer_apps WHERE activity_id = $1 ORDER BY application_id),
+		       ARRAY(SELECT category FROM best_effort_exclusions WHERE activity_id = $1)`,
+		merged).Scan(&apps, &excluded); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(apps, []string{"primary", "additional"}) || !slices.Equal(excluded, []string{"primary"}) {
+		t.Fatalf("copied apps %v and exclusions %v", apps, excluded)
+	}
+}
 
 // TestHasOwnUUIDPK_MatchesRealSchema verifies that the relatedTableHasOwnUUIDPK switch
 // agrees with the live database schema for every Phase 4b related table.
@@ -68,7 +110,7 @@ func TestHasOwnUUIDPK_MatchesRealSchema(t *testing.T) {
 			if idNeedsReroll != expected {
 				t.Errorf(
 					"%s: relatedTableHasOwnUUIDPK=%v but schema says id-needs-reroll=%v "+
-						"(id participates in PK or UNIQUE) — switch out of sync; update relatedTableHasOwnUUIDPK in fusion_merge.go",
+						"(id participates in PK or UNIQUE) — switch out of sync; update relatedTableHasOwnUUIDPK",
 					table, expected, idNeedsReroll,
 				)
 			} else {
