@@ -1,6 +1,6 @@
 package	requirement	pinned_version	license_metadata	source
 fastapi	fastapi==0.165.2	0.165.2		not fetched
-uvicorn	uvicorn[standard]==0.55.0	0.55.0		not fetched
+uvicorn	uvicorn[standard]==0.56.0	0.56.0		not fetched
 asyncpg	asyncpg==0.32.0	0.32.0		not fetched
 nats-py	nats-py==2.17.0	2.17.0		not fetched
 scipy	scipy==1.18.1	1.18.1		not fetched
