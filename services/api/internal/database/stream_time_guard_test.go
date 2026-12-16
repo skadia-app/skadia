@@ -41,13 +41,13 @@ type streamTimeWriterClass struct {
 // streamTimeWriters classifies every function that writes activity_streams
 // (collectStreamWriteSites) by what it does to the stream time range.
 var streamTimeWriters = map[string]streamTimeWriterClass{
-	"internal/database/activities_db.go:copyStreams":            {kind: streamTimeWiden, via: "InsertStreamsTx"},
+	"internal/database/activity_streams.go:copyStreams":         {kind: streamTimeWiden, via: "InsertStreamsTx"},
 	"internal/handler/fusion_merge.go:finalizeStreamsMerge":     {kind: streamTimeWiden},
-	"internal/database/activities_db.go:UpdateStreamSpeeds":     {kind: streamTimeKeep},
+	"internal/database/activity_streams.go:UpdateStreamSpeeds":  {kind: streamTimeKeep},
 	"internal/handler/activity_edit_ops.go:mergeStreamFieldsTx": {kind: streamTimeKeep},
 	"internal/handler/editor.go:applyGPSEditsToStreams":         {kind: streamTimeKeep},
 	"internal/handler/editor.go:applyHREditsToStreams":          {kind: streamTimeKeep},
-	"internal/database/activities_db.go:deleteStreams":          {kind: streamTimeAllDeleted},
+	"internal/database/activity_streams.go:deleteStreams":       {kind: streamTimeAllDeleted},
 	"internal/database/gdpr.go:DeleteUserData":                  {kind: streamTimeExempt},
 }
 
@@ -56,14 +56,14 @@ var streamTimeWriters = map[string]streamTimeWriterClass{
 // rows the helper's rule does not cover.
 var streamTimeCarriers = map[string][]string{
 	"bumpStreamsRevWidenTx": {
-		"internal/database/activities_db.go:InsertStreamsTx",
+		"internal/database/activity_streams.go:InsertStreamsTx",
 		"internal/database/stream_time_range.go:BumpStreamsRevWidenTx",
 	},
 	"BumpStreamsRevWidenTx": {
 		"internal/handler/fusion_merge.go:finalizeStreamsMerge",
 	},
 	"bumpStreamsRevKeepTimesTx": {
-		"internal/database/activities_db.go:UpdateStreamSpeeds",
+		"internal/database/activity_streams.go:UpdateStreamSpeeds",
 		"internal/database/stream_time_range.go:BumpStreamsRevKeepTimesTx",
 	},
 	"BumpStreamsRevKeepTimesTx": {
@@ -72,10 +72,10 @@ var streamTimeCarriers = map[string][]string{
 		"internal/handler/editor.go:applyHREditsToStreams",
 	},
 	"bumpStreamsRevAllDeletedTx": {
-		"internal/database/activities_db.go:deleteStreams",
+		"internal/database/activity_streams.go:deleteStreams",
 	},
 	"markStreamTimeRangeEmptyTx": {
-		"internal/database/activities_db.go:deleteStreams",
+		"internal/database/activity_streams.go:deleteStreams",
 		"internal/database/stream_time_range.go:InitNewActivityStreamTimeRangeTx",
 	},
 	// Each caller creates the activity in the same transaction.

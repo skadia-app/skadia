@@ -18,8 +18,8 @@ import (
 // "<path relative to services/api>:<function>". The guard checks that each
 // listed function calls the bump helper.
 var streamWriterBumps = map[string]bool{
-	"internal/database/activities_db.go:UpdateStreamSpeeds":     true,
-	"internal/database/activities_db.go:deleteStreams":          true,
+	"internal/database/activity_streams.go:UpdateStreamSpeeds":  true,
+	"internal/database/activity_streams.go:deleteStreams":       true,
 	"internal/handler/activity_edit_ops.go:mergeStreamFieldsTx": true,
 	"internal/handler/editor.go:applyGPSEditsToStreams":         true,
 	"internal/handler/editor.go:applyHREditsToStreams":          true,
@@ -30,7 +30,7 @@ var streamWriterBumps = map[string]bool{
 // bump streams_rev (the primitive only has a COPY capability, no Exec).
 // Each entry names the function that performs the bump.
 var streamWritersBumpedByCaller = map[string]string{
-	"internal/database/activities_db.go:copyStreams": "InsertStreamsTx",
+	"internal/database/activity_streams.go:copyStreams": "InsertStreamsTx",
 }
 
 // streamWritersExempt lists writers that need no bump.
@@ -72,7 +72,7 @@ func TestEveryActivityStreamsWriterBumpsStreamsRev(t *testing.T) {
 		t.Fatal("scanner found no activity_streams writers; update the scanner")
 	}
 	for _, want := range []string{
-		"internal/database/activities_db.go:copyStreams",
+		"internal/database/activity_streams.go:copyStreams",
 		"internal/handler/fusion_merge.go:finalizeStreamsMerge",
 	} {
 		if _, ok := sites[want]; !ok {

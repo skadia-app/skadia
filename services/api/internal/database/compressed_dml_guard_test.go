@@ -32,7 +32,7 @@ var compressedDMLHelpers = map[string]bool{
 // or package-level name>") whose SQL matches compressedTableDMLRE without a
 // helper call in the same function, with the reason it is safe.
 var compressedDMLGuardAllowlist = map[string]string{
-	"internal/database/activities_db.go:deleteStreams": "statement helper; its callers DeleteStreamsLocked and " +
+	"internal/database/activity_streams.go:deleteStreams": "statement helper; its callers DeleteStreamsLocked and " +
 		"ReplaceStreamsTx call forceCustomPlanTx on the transaction first",
 	"internal/database/dev_user.go:reconcileDevUserDisabledSQL": "deletes the dev user only when no table " +
 		"references it, once per server start, so the cascade never reaches stream rows and never runs " +
