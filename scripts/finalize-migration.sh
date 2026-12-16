@@ -200,10 +200,12 @@ declare -A group_up=()
 declare -A group_down=()
 groups=()
 
-while IFS= read -r path; do
-  parsed="$(parse_migration_path "$path" || true)"
-  [[ -n "${parsed:-}" ]] || continue
+while IFS= read -r -d '' path; do
   if [[ -n "${historical_paths[$path]:-}" ]] || path_exists_at_ref "$merge_base" "$path"; then
+    continue
+  fi
+  if ! parsed="$(parse_migration_path "$path")"; then
+    errors+=("invalid migration filename: ${path##*/} (expected NNNNNN_description.up.sql or .down.sql)")
     continue
   fi
   IFS=$'\t' read -r num topic suffix <<<"$parsed"
@@ -217,7 +219,7 @@ while IFS= read -r path; do
     up) group_up[$key]="$path" ;;
     down) group_down[$key]="$path" ;;
   esac
-done < <(find "$MIG_DIR" -maxdepth 1 -type f -printf '%p\n' | sort)
+done < <(find "$MIG_DIR" -maxdepth 1 -type f \( -name '*.up.sql' -o -name '*.down.sql' \) -print0 | sort -z)
 
 if [[ ${#groups[@]} -eq 0 ]]; then
   if [[ ${#errors[@]} -gt 0 ]]; then
@@ -230,9 +232,14 @@ fi
 
 declare -A topic_seen=()
 declare -A num_count=()
+# Match whole labels. A sprint duration such as sprint_5s is a sports metric.
+work_label='(^|_)((phase|wave|task|plan)_?[0-9]+[a-z]?|sprint_?[0-9]+|plan_[a-z])(_|$)'
 for key in "${groups[@]}"; do
   num="${group_num[$key]}"
   topic="${group_topic[$key]}"
+  if [[ ${topic,,} =~ $work_label ]]; then
+    errors+=("work label in migration name: ${num}_${topic} (use a description of the database change)")
+  fi
   if [[ -z "${group_up[$key]:-}" ]]; then
     errors+=("missing .up.sql for branch migration ${num}_${topic}")
   fi
