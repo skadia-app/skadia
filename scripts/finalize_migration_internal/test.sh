@@ -3,16 +3,17 @@
 # Git repository so branch/base diff behavior is exercised with real git state.
 set -euo pipefail
 
+# Git can export repository paths to child processes during a rebase.
+# Fixture commands must always discover their own repository via git -C.
+repo_vars="$(git rev-parse --local-env-vars)"
+while IFS= read -r var; do
+  unset "$var"
+done <<< "$repo_vars"
+
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 SCRIPT_UNDER_TEST="${SCRIPT_UNDER_TEST:-$SCRIPT_DIR/../finalize-migration.sh}"
-TMP_DIRS=()
-
-cleanup() {
-  if [[ ${#TMP_DIRS[@]} -gt 0 ]]; then
-    rm -rf "${TMP_DIRS[@]}"
-  fi
-}
-trap cleanup EXIT
+TEST_ROOT="$(mktemp -d)"
+trap 'rm -rf -- "$TEST_ROOT"' EXIT
 
 run_test() {
   echo "=== $1 ==="
@@ -41,8 +42,7 @@ assert_contains() {
 
 new_repo() {
   local repo
-  repo="$(mktemp -d)"
-  TMP_DIRS+=("$repo")
+  repo="$(mktemp -d "$TEST_ROOT/repo.XXXXXXXX")"
   git -C "$repo" init -q -b main
   git -C "$repo" config user.email "test@example.invalid"
   git -C "$repo" config user.name "Test User"
@@ -261,6 +261,57 @@ test_rejects_other_same_number_renames() {
   [[ "$out" == *"existing migration SQL changed"* ]] || fail "missing unrelated rename error: $out"
 }
 
+test_rejects_work_labels_before_numbering() {
+  local repo topic out number=361
+  local topics=(phase6c_surfaces stream_phase4b taxonomy_plan_t rules_wave4_schema
+                data_SPRINT_3 sprint3_updates import_task12 task_2a_backfill)
+  repo="$(new_repo)"
+  for topic in "${topics[@]}"; do
+    add_migration "$repo" "$(printf '%06d' "$number")" "$topic"
+    ((number += 1))
+  done
+  if out="$(finalize "$repo" --check 2>&1)"; then
+    fail "accepted work labels on finalized migrations"
+  fi
+  for topic in "${topics[@]}"; do
+    [[ "$out" == *"_$topic (use a description"* ]] || fail "missing diagnostic for $topic: $out"
+  done
+
+  repo="$(new_repo)"
+  add_migration "$repo" "900001" "rules_wave4_schema"
+  if out="$(finalize "$repo" 2>&1)"; then
+    fail "renumbered a migration with a work label"
+  fi
+  [[ "$out" == *"work label in migration name"* ]] || fail "missing label error: $out"
+  assert_file "$repo/services/api/internal/migrate/migrations/900001_rules_wave4_schema.up.sql"
+}
+
+test_rejects_malformed_sql_names() {
+  local repo out name
+  repo="$(new_repo)"
+  add_migration "$repo" "000361" "phase6c_add-tags"
+  add_migration "$repo" "000362" "_phase6c_labels"
+  if out="$(finalize "$repo" --check 2>&1)"; then
+    fail "ignored malformed migration names"
+  fi
+  for name in 000361_phase6c_add-tags 000362__phase6c_labels; do
+    [[ "$out" == *"invalid migration filename: $name.up.sql"* ]] || fail "missing up error for $name: $out"
+    [[ "$out" == *"invalid migration filename: $name.down.sql"* ]] || fail "missing down error for $name: $out"
+  done
+}
+
+test_accepts_domain_terms_in_migration_names() {
+  local repo
+  repo="$(new_repo)"
+  add_migration "$repo" "000361" "osm_passes_and_job_phase"
+  add_migration "$repo" "000362" "reset_stage2_module_flags"
+  add_migration "$repo" "000363" "task_schedules"
+  add_migration "$repo" "000364" "training_plan_targets"
+  add_migration "$repo" "000365" "sprint_5s_power"
+  add_migration "$repo" "000366" "sprint_30s_best_efforts"
+  finalize "$repo" --check >/dev/null
+}
+
 test_same_number_without_order_prefix_fails() {
   local repo out code
   repo="$(new_repo)"
@@ -297,8 +348,7 @@ test_same_number_with_order_prefix_fails() {
 
 test_rejects_provisional_base_migration_number() {
   local repo out code
-  repo="$(mktemp -d)"
-  TMP_DIRS+=("$repo")
+  repo="$(mktemp -d "$TEST_ROOT/repo.XXXXXXXX")"
   git -C "$repo" init -q -b main
   git -C "$repo" config user.email "test@example.invalid"
   git -C "$repo" config user.name "Test User"
@@ -356,6 +406,9 @@ run_test test_refinalizes_colliding_branch_number_after_base_advances
 run_test test_check_rejects_renamed_base_migration
 run_test test_descriptive_rename_requires_an_unchanged_pair
 run_test test_rejects_other_same_number_renames
+run_test test_rejects_work_labels_before_numbering
+run_test test_rejects_malformed_sql_names
+run_test test_accepts_domain_terms_in_migration_names
 run_test test_same_number_without_order_prefix_fails
 run_test test_same_number_with_order_prefix_fails
 run_test test_rejects_provisional_base_migration_number
