@@ -222,3 +222,37 @@ func TestDeleteSegmentEffortsBySegmentForActivitiesPreservesOutsideActivities(t 
 		t.Fatalf("outside activity effort count = %d, want preserved", remaining)
 	}
 }
+
+func TestUpdateSegmentPreservesPredicateStatesAcrossVersions(t *testing.T) {
+	db, owner := segmentPRTestDB(t)
+	ctx := t.Context()
+	segment := createCompletedFilterSegment(t, db, owner, "predicate updates")
+	t.Cleanup(func() {
+		_, _ = db.Pool.Exec(context.Background(), "DELETE FROM segments WHERE id = $1", segment.ID)
+	})
+	update := func(change model.SegmentUpdate) *model.Segment {
+		t.Helper()
+		got, err := db.UpdateSegment(ctx, segment.ID, owner, false, &change)
+		if err != nil || got == nil {
+			t.Fatalf("update %+v: segment=%v err=%v", change, got, err)
+		}
+		return got
+	}
+	got := update(model.SegmentUpdate{NewVersion: true, AllowedPredicates: []byte("[]")})
+	if got.AllowedPredicates == nil || len(got.AllowedPredicates) != 0 {
+		t.Fatalf("empty predicates = %#v", got.AllowedPredicates)
+	}
+	got = update(model.SegmentUpdate{Name: new("renamed"), Description: new("description")})
+	if got.Name != "renamed" || got.Description == nil || *got.Description != "description" ||
+		got.AllowedPredicates == nil || len(got.AllowedPredicates) != 0 {
+		t.Fatalf("metadata update lost values: %+v", got)
+	}
+	got = update(model.SegmentUpdate{NewVersion: true, AllowedPredicates: []byte("null")})
+	if got.AllowedPredicates != nil {
+		t.Fatalf("cleared predicates = %#v", got.AllowedPredicates)
+	}
+	got = update(model.SegmentUpdate{NewVersion: true, SegmentType: new("wintersport"), Bidirectional: new(false)})
+	if got.SegmentType != "wintersport" || got.Bidirectional || len(got.AllowedPredicates) == 0 {
+		t.Fatalf("specialized type defaults: %+v", got)
+	}
+}

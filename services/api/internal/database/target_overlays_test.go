@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -609,12 +610,15 @@ func TestTargetOverlaySummaryRebuildDoesNotTouchSegmentSearch(t *testing.T) {
 }
 
 func TestTargetOverlayHotPathSQLDoesNotUseOverlayDetailTables(t *testing.T) {
-	for _, path := range []string{
-		"segments.go",
-		"../handler/segments.go",
-		"../handler/segment_matching.go",
-		"route_publications.go",
-	} {
+	paths, err := filepath.Glob("segments*.go")
+	if err != nil || len(paths) == 0 {
+		t.Fatalf("find segment queries: %v", err)
+	}
+	paths = append(paths, "../handler/segments.go", "../handler/segment_matching.go", "route_publications.go")
+	for _, path := range paths {
+		if strings.HasSuffix(path, "_test.go") {
+			continue
+		}
 		body, err := os.ReadFile(path)
 		if err != nil {
 			t.Fatalf("read %s: %v", path, err)

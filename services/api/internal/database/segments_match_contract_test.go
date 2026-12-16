@@ -2,6 +2,7 @@ package database
 
 import (
 	"context"
+	"slices"
 	"testing"
 	"time"
 
@@ -100,6 +101,75 @@ func TestPrepareCourseGPSV1EffortMetadataFreezesPartition(t *testing.T) {
 	}
 }
 
+func TestSegmentActivitySelectionByScope(t *testing.T) {
+	db, owner := segmentPRTestDB(t)
+	_, other := segmentPRTestDB(t)
+	ctx := t.Context()
+	stale, segment, version, start := insertMatchContractFixture(t, db, owner)
+	t.Cleanup(func() {
+		if _, err := db.Pool.Exec(context.Background(), "DELETE FROM segments WHERE id = $1", segment); err != nil {
+			t.Error(err)
+		}
+		if _, err := db.Pool.Exec(context.Background(), "DELETE FROM activities WHERE user_id = ANY($1::uuid[])", []string{owner, other}); err != nil {
+			t.Error(err)
+		}
+	})
+	withTrack := func(user string, at time.Time) string {
+		t.Helper()
+		id, _ := insertLeaderboardTestActivity(t, db, user, "cycling", "mountain", false, at)
+		if _, err := db.Pool.Exec(ctx, `
+			INSERT INTO activity_tracks (activity_id, track_full, track_simplified, bbox, point_count)
+			SELECT $1, track, track, ST_Envelope(track), 2 FROM segment_versions WHERE id = $2`, id, version); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	later := withTrack(owner, start.Add(time.Hour))
+	earlier := withTrack(owner, start.Add(-time.Hour))
+	foreign := withTrack(other, start)
+	foreignStale, _ := insertLeaderboardTestActivity(t, db, other, "cycling", "mountain", false, start.Add(time.Hour))
+	retired, _ := insertLeaderboardTestActivity(t, db, owner, "cycling", "mountain", false, start.Add(2*time.Hour))
+	for _, id := range []string{later, stale, foreignStale, retired} {
+		if _, err := db.Pool.Exec(ctx, `
+			INSERT INTO segment_efforts (segment_id, segment_version_id, activity_id, user_id,
+				started_at, elapsed_time_s, sport_type, sub_type, superseded_at, in_leaderboard)
+			SELECT $1, $2, id, user_id, started_at, 60, sport_type, sub_type,
+			       CASE WHEN id = $4 THEN NOW() END, false
+			FROM activities WHERE id = $3`, segment, version, id, retired); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Other tests can have nearby tracks. Check the all-user results for
+	// this fixture, preserving order and any duplicates.
+	fixtureIDs := []string{later, earlier, foreign, stale, foreignStale, retired}
+	ours := func(ids []string) []string {
+		return slices.DeleteFunc(ids, func(id string) bool { return !slices.Contains(fixtureIDs, id) })
+	}
+	check := func(label string, got []string, err error, ordered bool, want ...string) {
+		t.Helper()
+		if err != nil {
+			t.Fatalf("%s: %v", label, err)
+		}
+		if !ordered {
+			slices.Sort(got)
+			slices.Sort(want)
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("%s = %v, want %v", label, got, want)
+		}
+	}
+
+	ids, err := db.ListActivityIDsForSegmentBackfill(ctx, owner, segment)
+	check("backfill", ids, err, true, earlier, later)
+	ids, err = db.ListAllActivityIDsForSegmentBackfill(ctx, segment)
+	check("all backfill", ours(ids), err, true, earlier, foreign, later)
+	ids, err = db.ListActivityIDsForSegmentRecompute(ctx, owner, segment)
+	check("recompute", ids, err, false, earlier, later, stale)
+	ids, err = db.ListAllActivityIDsForSegmentRecompute(ctx, segment)
+	check("all recompute", ours(ids), err, false, earlier, foreign, later, stale, foreignStale)
+}
+
 func TestInsertSegmentEffortsBatchIsIdempotentByMatchIdentity(t *testing.T) {
 	db, userID := segmentPRTestDB(t)
 	ctx := context.Background()
@@ -132,6 +202,52 @@ func TestInsertSegmentEffortsBatchIsIdempotentByMatchIdentity(t *testing.T) {
 	}
 	if count != 1 {
 		t.Fatalf("effort count = %d, want 1", count)
+	}
+}
+
+func TestSegmentEffortBatchBindsDistinctRows(t *testing.T) {
+	db, userID := segmentPRTestDB(t)
+	ctx := t.Context()
+	activityID, segmentID, versionID, start := insertMatchContractFixture(t, db, userID)
+	t.Cleanup(func() {
+		_, _ = db.Pool.Exec(context.Background(), "DELETE FROM segments WHERE id = $1", segmentID)
+		_, _ = db.Pool.Exec(context.Background(), "DELETE FROM activities WHERE id = $1", activityID)
+	})
+	first := model.SegmentEffort{
+		SegmentID: segmentID, SegmentVersionID: versionID, ActivityID: activityID, UserID: userID,
+		StartedAt: start, ElapsedTimeS: 45, SportType: "cycling", SubType: "mountain",
+		InLeaderboard: true,
+	}
+	second := first
+	second.StartedAt = start.Add(time.Minute)
+	second.ElapsedTimeS = 55
+	second.IsReverse = true
+	second.ActivityTraitBucketKey = "test-batch"
+	second.EligibilityPolicyKey = courseEligibilityPolicyKey
+	second.EligibilityPolicyVersion = courseEligibilityPolicyVersion
+	second.EligibilitySourceHash = "batch-source"
+	PrepareCourseGPSV1EffortMetadata(&first, SegmentMatchActivityContext{})
+	PrepareCourseGPSV1EffortMetadata(&second, SegmentMatchActivityContext{})
+	if err := db.InsertSegmentEffortsBatch(ctx, []*model.SegmentEffort{&first, &second}); err != nil {
+		t.Fatal(err)
+	}
+	efforts, err := db.GetActivitySegmentEffortHistory(ctx, activityID, segmentID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(efforts) != 2 || efforts[0].ElapsedTimeS != 45 || efforts[0].IsReverse || efforts[0].InLeaderboard ||
+		efforts[1].ElapsedTimeS != 55 || !efforts[1].IsReverse || !efforts[1].InLeaderboard {
+		t.Fatalf("unexpected batch history: %+v", efforts)
+	}
+	if err := db.InsertSegmentEffort(ctx, &second); err != nil {
+		t.Fatal(err)
+	}
+	afterRetry, err := db.GetActivitySegmentEffortHistory(ctx, activityID, segmentID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(afterRetry) != 2 || afterRetry[0].ID != efforts[0].ID || afterRetry[1].ID != efforts[1].ID {
+		t.Fatalf("single insert changed batch history: %+v", afterRetry)
 	}
 }
 

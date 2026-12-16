@@ -50,6 +50,18 @@ func TestListSegmentsCompletedOnlyFiltersByUserEffort(t *testing.T) {
 		t.Fatalf("all segments count = %d, want 2", len(all.Segments))
 	}
 
+	wantCounts := map[string]int{completed.ID: 1, incomplete.ID: 0}
+	for _, segment := range all.Segments {
+		want, ok := wantCounts[segment.ID]
+		if !ok {
+			t.Fatalf("unexpected or duplicate segment %s", segment.ID)
+		}
+		if segment.RiddenCount != want {
+			t.Fatalf("batched ridden count for %s = %d, want %d", segment.ID, segment.RiddenCount, want)
+		}
+		delete(wantCounts, segment.ID)
+	}
+
 	onlyCompleted, err := db.ListSegments(ctx, model.ListSegmentsParams{
 		UserID:        userID,
 		Name:          prefix,
@@ -284,4 +296,127 @@ func latestSegmentVersionID(t *testing.T, db *DB, segmentID string) string {
 		t.Fatalf("latest segment version: %v", err)
 	}
 	return versionID
+}
+
+func TestListSegmentsVisibilityFiltersWithResolvedScopes(t *testing.T) {
+	db, userID := activitiesParentTestDB(t)
+	name := "visibility-" + userID
+	segment := createCompletedFilterSegment(t, db, userID, name)
+	t.Cleanup(func() {
+		_, _ = db.Pool.Exec(context.Background(), "DELETE FROM segments WHERE id = $1", segment.ID)
+	})
+
+	for _, tc := range []struct {
+		filter string
+		want   int
+	}{
+		{"public", 1},
+		{"private", 0},
+		{"public,private", 1},
+		{"shared", 0},
+		{"public,shared,private", 1},
+		{"unknown", 0},
+	} {
+		t.Run(tc.filter, func(t *testing.T) {
+			result, err := db.ListSegments(t.Context(), model.ListSegmentsParams{
+				UserID: userID, Name: name, VisibilityFilter: tc.filter,
+				VisibleAccessScopeIDs: []string{"00000000-0000-4000-8000-000000000099"},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(result.Segments) != tc.want || tc.want == 1 && result.Segments[0].ID != segment.ID {
+				t.Fatalf("got %v, want %d matching segments", result.Segments, tc.want)
+			}
+		})
+	}
+}
+
+func TestListSegmentsMixedCourseBoundsAndCursor(t *testing.T) {
+	db, userID := activitiesParentTestDB(t)
+	ctx := t.Context()
+	name := "bounds-" + userID
+	line := createCompletedFilterSegment(t, db, userID, name+"-line")
+	course, err := db.CreateCheckpointCourse(ctx, userID, &model.CheckpointCourseCreate{
+		Name: name + "-controls", SportGroup: "bike", Visibility: "public",
+		Controls: []model.CheckpointControl{
+			checkpointPoint(0, model.CheckpointControlStart, 11, 45, 30),
+			checkpointPoint(1, model.CheckpointControlFinish, 11.01, 45.01, 30),
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = db.Pool.Exec(context.Background(), "DELETE FROM segments WHERE id = ANY($1::uuid[])", []string{line.ID, course.ID})
+	})
+	if _, err := db.Pool.Exec(ctx, "UPDATE segments SET created_at = NOW() - INTERVAL '1 day' WHERE id = $1", line.ID); err != nil {
+		t.Fatal(err)
+	}
+	p := model.ListSegmentsParams{
+		UserID: userID, Name: name, CourseKinds: []string{"line", "checkpoint_sequence"},
+		SegmentTypes: "standard, lap", Limit: 1, BBox: "6,44,12,48",
+	}
+	page := func(wantID string, more bool) string {
+		t.Helper()
+		result, err := db.ListSegments(ctx, p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(result.Segments) != 1 || result.Segments[0].ID != wantID || result.HasMore != more || (result.NextCursor != "") != more {
+			t.Fatalf("page = %+v, want %s, more=%t", result, wantID, more)
+		}
+		if (result.Segments[0].TrackGeoJSON != nil) != p.IncludeGeoJSON {
+			t.Fatalf("unexpected geometry for IncludeGeoJSON=%t", p.IncludeGeoJSON)
+		}
+		return result.NextCursor
+	}
+	p.Cursor = page(course.ID, true)
+	page(line.ID, false)
+
+	p.Cursor = ""
+	p.BBox = "6,46,8,48"
+	page(line.ID, false)
+	p.IncludeGeoJSON = true
+	page(line.ID, false)
+	p.BBox = "10,44,12,46"
+	p.SegmentTypes = "lap"
+	page(course.ID, false)
+	p.CourseKinds = []string{"checkpoint_sequence"}
+	p.IncludeGeoJSON = false
+	page(course.ID, false)
+}
+
+func TestListSegmentsDifficultyAndSurface(t *testing.T) {
+	db, userID := activitiesParentTestDB(t)
+	ctx := t.Context()
+	name := "difficulty-" + userID
+	for _, row := range []struct {
+		suffix, meta string
+	}{
+		{"both", `{"sac_scale":"T2","mtb_scale":"S1","surface":"Sand"}`},
+		{"one", `{"mtb_scale":"S1","surface":"Sand"}`},
+		{"other", `{"sac_scale":"T2","surface":"Fels"}`},
+	} {
+		segment := createCompletedFilterSegment(t, db, userID, name+"-"+row.suffix)
+		t.Cleanup(func() {
+			_, _ = db.Pool.Exec(context.Background(), "DELETE FROM segments WHERE id = $1", segment.ID)
+		})
+		if _, err := db.Pool.Exec(ctx, "UPDATE segments SET segment_type_meta = $1 WHERE id = $2", row.meta, segment.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	params := model.ListSegmentsParams{
+		UserID: userID, Name: name, SacScale: "T1,T2", MtbScale: "S1", Surface: "Sand",
+	}
+	for mode, count := range map[string]int{"any": 2, "all": 1, "": 1} {
+		params.DifficultyMatch = mode
+		result, err := db.ListSegments(ctx, params)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(result.Segments) != count {
+			t.Errorf("mode %q returned %d rows, want %d", mode, len(result.Segments), count)
+		}
+	}
 }

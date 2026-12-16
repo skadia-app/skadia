@@ -2,13 +2,13 @@ package database
 
 import (
 	"context"
-	"os"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
+	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
 func TestGetSegmentPerformancesCollapsesRecordingGroupAndDuplicateEfforts(t *testing.T) {
@@ -238,18 +238,21 @@ func TestListActivityIDsForSegmentRecomputeIncludesExistingEfforts(t *testing.T)
 }
 
 func TestListSegmentsUsesSegmentScopedEffortDedupe(t *testing.T) {
-	src, err := os.ReadFile("segments.go")
-	if err != nil {
-		t.Fatalf("read segments.go: %v", err)
-	}
-	body := string(src)
-	if strings.Contains(body, "WITH user_efforts_ranked AS") {
-		t.Fatalf("ListSegments still uses a global user_efforts_ranked CTE")
-	}
-	if !strings.Contains(body, "useInlineRiddenCounts := p.CompletedOnly || p.LiftsOnlyRidden") {
-		t.Fatalf("ListSegments does not restrict inline viewer aggregation to filters that need it")
-	}
-	if !strings.Contains(body, "attachListSegmentRiddenCounts") {
-		t.Fatalf("ListSegments does not batch viewer ridden counts after page selection")
+	for _, tc := range []struct {
+		params model.ListSegmentsParams
+		inline bool
+	}{
+		{model.ListSegmentsParams{}, false},
+		{model.ListSegmentsParams{CompletedOnly: true}, true},
+		{model.ListSegmentsParams{LiftsOnlyRidden: true}, true},
+	} {
+		q := newSegmentListQuery(tc.params)
+		sql := q.build(tc.params)
+		if strings.Contains(sql, "FROM segment_efforts") != tc.inline {
+			t.Errorf("unexpected inline effort aggregation for %+v", tc.params)
+		}
+		if tc.inline && !strings.Contains(sql, "se.segment_id = s.id") {
+			t.Error("inline effort aggregation must be scoped to the current segment")
+		}
 	}
 }

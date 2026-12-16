@@ -413,8 +413,12 @@ func canonicalObjectAccessSelector(selector map[string]any) ([]byte, string, err
 }
 
 func (db *DB) ValidateObjectAccessScopeForShare(ctx context.Context, scopeID, ownerUserID string) error {
+	return validateObjectAccessScopeForShare(ctx, db.Pool, scopeID, ownerUserID)
+}
+
+func validateObjectAccessScopeForShare(ctx context.Context, q rowQuerier, scopeID, ownerUserID string) error {
 	var exists bool
-	if err := db.Pool.QueryRow(ctx, `
+	if err := q.QueryRow(ctx, `
 		SELECT EXISTS (
 			SELECT 1
 			FROM object_access_scopes s
@@ -573,7 +577,7 @@ func visibleSegmentExportSQL(alias, userExpr string) string {
 func validateSegmentAccessScopePair(visibility string, accessScopeID *string) error {
 	switch visibility {
 	case "", "public", "private":
-		if accessScopeID != nil && *accessScopeID != "" {
+		if accessScopeID != nil {
 			return fmt.Errorf("%w: access_scope_id is only valid for shared segments", ErrSegmentValidation)
 		}
 	case "shared":
@@ -587,11 +591,15 @@ func validateSegmentAccessScopePair(visibility string, accessScopeID *string) er
 }
 
 func (db *DB) validateSegmentAccessScopeForOwner(ctx context.Context, visibility string, accessScopeID *string, ownerUserID string) error {
+	return validateSegmentAccessScopeForOwner(ctx, db.Pool, visibility, accessScopeID, ownerUserID)
+}
+
+func validateSegmentAccessScopeForOwner(ctx context.Context, q rowQuerier, visibility string, accessScopeID *string, ownerUserID string) error {
 	if err := validateSegmentAccessScopePair(visibility, accessScopeID); err != nil {
 		return err
 	}
 	if visibility == "shared" {
-		if err := db.ValidateObjectAccessScopeForShare(ctx, *accessScopeID, ownerUserID); err != nil {
+		if err := validateObjectAccessScopeForShare(ctx, q, *accessScopeID, ownerUserID); err != nil {
 			return fmt.Errorf("%w: %v", ErrSegmentValidation, err)
 		}
 	}
