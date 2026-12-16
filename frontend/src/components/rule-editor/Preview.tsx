@@ -159,7 +159,7 @@ function ActivityMatches({
                   {tag && (matchedTag ? displayTagName(matchedTag, t) : tag)}{' '}
                   {match.suppressed && (
                     <span className="text-xs text-neutral-500 dark:text-neutral-400">
-                      {t('automationRules.comparison.suppressed')}
+                      {match.reason ? reasonLabel(match.reason, t) : t('automationRules.comparison.suppressed')}
                     </span>
                   )}
                 </p>

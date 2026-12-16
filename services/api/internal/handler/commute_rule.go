@@ -8,8 +8,11 @@ import (
 	"log/slog"
 	"net/http"
 	"slices"
+	"sync"
+	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/skadia-app/skadia/services/api/internal/activitysync"
 	"github.com/skadia-app/skadia/services/api/internal/automation"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/dbutil"
@@ -56,6 +59,9 @@ type commuteRuleRequest struct {
 type commuteRuleResponse struct {
 	RuleID  string `json:"rule_id"`
 	Created bool   `json:"created"`
+	Saved   bool   `json:"saved"`
+	Applied bool   `json:"applied"`
+	Reason  string `json:"reason,omitempty"`
 	Message string `json:"message"`
 }
 
@@ -150,13 +156,32 @@ func (h *Handler) CreateOrExtendCommuteRule(w http.ResponseWriter, r *http.Reque
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "pool acquire failed", r.URL.Path)
 		return
 	}
-	defer conn.Release()
+	discard := func() {
+		closeCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		_ = conn.Conn().Close(closeCtx)
+		conn.Release()
+	}
 	if _, err := conn.Exec(ctx, "SELECT pg_advisory_lock($1)", lockKey); err != nil {
+		discard()
 		slog.Error("commute rule: advisory lock failed", "error", err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "lock failed", r.URL.Path)
 		return
 	}
-	defer conn.Exec(context.WithoutCancel(ctx), "SELECT pg_advisory_unlock($1)", lockKey) //nolint:errcheck
+	unlock := sync.OnceValue(func() bool {
+		unlockCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		var released bool
+		err := conn.QueryRow(unlockCtx, "SELECT pg_advisory_unlock($1)", lockKey).Scan(&released)
+		if err != nil || !released {
+			slog.Warn("commute rule: release session lock failed", "error", err)
+			discard()
+			return false
+		}
+		conn.Release()
+		return true
+	})
+	defer unlock()
 
 	tagID, err := h.DB.GetSystemTagIDByCode(ctx, userID, commuteTagSystemCode)
 	if err != nil {
@@ -171,31 +196,60 @@ func (h *Handler) CreateOrExtendCommuteRule(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
+	status, message := http.StatusCreated, createdMessage
+	var saved *model.AutomationRule
 	if existingRule != nil {
 		branches := makeBranches("else_if", startLat, startLon, endLat, endLon, commuteRadiusM, tagID)
-		err := extendCommuteRuleRaw(ctx, h.DB, existingRule, branches)
+		saved, err = extendCommuteRuleRaw(ctx, h.DB, existingRule, branches)
 		switch {
 		case errors.Is(err, errCommuteDuplicate):
 			httputil.WriteJSON(w, http.StatusConflict, commuteRuleResponse{RuleID: existingRule.ID, Message: "Route already exists in commute rule"})
+			return
 		case errors.Is(err, errCommuteLimit):
 			httputil.WriteError(w, http.StatusUnprocessableEntity, "Limit Reached", "max 20 commute routes — delete old routes in /workshop/rules", r.URL.Path)
+			return
 		case err != nil:
 			slog.Error("commute rule: extend failed", "error", err)
 			httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to extend rule", r.URL.Path)
-		default:
-			httputil.WriteJSON(w, http.StatusOK, commuteRuleResponse{RuleID: existingRule.ID, Message: extendedMessage})
+			return
 		}
-		return
+		status, message = http.StatusOK, extendedMessage
+	} else {
+		branches := makeBranches("if", startLat, startLon, endLat, endLon, commuteRadiusM, tagID)
+		saved, err = createCommuteRuleRaw(ctx, h.DB, userID, branches)
+		if err != nil {
+			slog.Error("commute rule: create failed", "error", err)
+			httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to create rule", r.URL.Path)
+			return
+		}
 	}
 
-	branches := makeBranches("if", startLat, startLon, endLat, endLon, commuteRadiusM, tagID)
-	ruleID, err := createCommuteRuleRaw(ctx, h.DB, userID, branches)
-	if err != nil {
-		slog.Error("commute rule: create failed", "error", err)
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to create rule", r.URL.Path)
-		return
+	resp := commuteRuleResponse{RuleID: saved.ID, Created: existingRule == nil, Saved: true, Message: message}
+	// Release the session and its pinned connection before waiting for an
+	// activity lock. Only evaluate the revision returned by the save.
+	released := unlock()
+	switch {
+	case req.ActivityID == "":
+		resp.Reason = "no_activity"
+	case !released:
+		resp.Reason = "apply_failed"
+	case !saved.IsActive:
+		resp.Reason = "rule_inactive"
+	default:
+		release, err := h.DB.AcquireActivityPostProcessLock(ctx, req.ActivityID)
+		if err == nil {
+			defer release()
+			resp.Applied, err = h.applyRulesAndReconcile(ctx, req.ActivityID, userID, []model.AutomationRule{*saved},
+				automation.Manual, automation.ApplyOptions{}, activitysync.ReconcileOptions{})
+		}
+		if err != nil {
+			slog.Warn("commute rule: apply failed", "rule_id", saved.ID, "error", err)
+			resp.Reason = "apply_failed"
+		} else if !resp.Applied {
+			resp.Reason = "unchanged"
+		}
 	}
-	httputil.WriteJSON(w, http.StatusCreated, commuteRuleResponse{RuleID: ruleID, Created: true, Message: createdMessage})
+	httputil.WriteJSON(w, status, resp)
 }
 
 type commuteRoute struct {
@@ -310,7 +364,11 @@ func makeCommuteBranches(branchType string, startLat, startLon, endLat, endLon, 
 
 // createCommuteRule inserts a new commute_auto system rule and returns its ID.
 func createCommuteRule(ctx context.Context, db *database.DB, userID string, startLat, startLon, endLat, endLon, radiusM float64, tagID string) (string, error) {
-	return createCommuteRuleRaw(ctx, db, userID, makeCommuteBranches("if", startLat, startLon, endLat, endLon, radiusM, tagID))
+	saved, err := createCommuteRuleRaw(ctx, db, userID, makeCommuteBranches("if", startLat, startLon, endLat, endLon, radiusM, tagID))
+	if err != nil {
+		return "", err
+	}
+	return saved.ID, nil
 }
 
 var (
@@ -320,8 +378,9 @@ var (
 
 // Only use the initial lookup for identity. An editor may have changed the
 // branches before the lifecycle lock was acquired.
-func extendCommuteRuleRaw(ctx context.Context, db *database.DB, rule *model.AutomationRule, newBranches json.RawMessage) error {
-	return db.WithUserTx(ctx, rule.UserID, func(tx pgx.Tx) error {
+func extendCommuteRuleRaw(ctx context.Context, db *database.DB, rule *model.AutomationRule, newBranches json.RawMessage) (*model.AutomationRule, error) {
+	var saved *model.AutomationRule
+	err := db.WithUserTx(ctx, rule.UserID, func(tx pgx.Tx) error {
 		if err := database.LockUserTagAutomationLifecycleTx(ctx, tx, rule.UserID); err != nil {
 			return err
 		}
@@ -347,8 +406,13 @@ func extendCommuteRuleRaw(ctx context.Context, db *database.DB, rule *model.Auto
 		if result.RowsAffected() != 1 {
 			return fmt.Errorf("commute rule changed during extension")
 		}
-		return database.RefreshTagAutomationTx(ctx, tx, rule.UserID)
+		if err := database.RefreshTagAutomationTx(ctx, tx, rule.UserID); err != nil {
+			return err
+		}
+		saved, err = db.GetRuleTx(ctx, tx, rule.ID, rule.UserID)
+		return err
 	})
+	return saved, err
 }
 
 func insertCommuteBranches(branches, newBranches json.RawMessage) (json.RawMessage, error) {
@@ -397,13 +461,14 @@ func insertCommuteBranches(branches, newBranches json.RawMessage) (json.RawMessa
 }
 
 // createCommuteRuleRaw inserts a new commute_auto system rule with pre-built branches JSON.
-func createCommuteRuleRaw(ctx context.Context, db *database.DB, userID string, branches json.RawMessage) (string, error) {
+func createCommuteRuleRaw(ctx context.Context, db *database.DB, userID string, branches json.RawMessage) (*model.AutomationRule, error) {
 	if err := validateCommuteAutoSystemType(); err != nil {
-		return "", err
+		return nil, err
 	}
 	if err := validateCommuteRuleBranches(branches); err != nil {
-		return "", err
+		return nil, err
 	}
+	var saved *model.AutomationRule
 	var ruleID string
 	err := db.WithUserTx(ctx, userID, func(tx pgx.Tx) error {
 		if err := database.LockUserTagAutomationLifecycleTx(ctx, tx, userID); err != nil {
@@ -420,9 +485,14 @@ func createCommuteRuleRaw(ctx context.Context, db *database.DB, userID string, b
 		).Scan(&ruleID); err != nil {
 			return err
 		}
-		return database.RefreshTagAutomationTx(ctx, tx, userID)
+		if err := database.RefreshTagAutomationTx(ctx, tx, userID); err != nil {
+			return err
+		}
+		var err error
+		saved, err = db.GetRuleTx(ctx, tx, ruleID, userID)
+		return err
 	})
-	return ruleID, err
+	return saved, err
 }
 
 func validateCommuteRuleBranches(branches json.RawMessage) error {

@@ -2775,6 +2775,19 @@
     }
   },
   "ruleEditor": {
+    "text": {
+      "sampleTitle": "Morning ride",
+      "example": "Example",
+      "empty": "Empty result",
+      "unknown": "Unknown placeholders: {{tokens}}",
+      "limit": "Maximum {{limit}} characters.",
+      "stable": "Use stable text here. For changing values or multiple additions, use Set title.",
+      "onlyEmpty": "Only if the description is empty",
+      "overwrite": "Also change manually edited titles",
+      "replace": "Replace existing description",
+      "required": "Enter a template.",
+      "recursive": "Use Set title to include {title}."
+    },
     "conflict": {
       "message": "The rule changed while you were editing. Your draft is still here. Loading the latest version will replace it.",
       "keep": "Keep draft",
@@ -3133,7 +3146,6 @@
       "yesWithLabel": "Yes ({{label}})",
       "noWithoutLabel": "No (no {{label}})",
       "newTitle": "New title",
-      "templateHelp": "Placeholders: {city}, {distance_km}, {sport}",
       "chooseIntensity": "Choose intensity...",
       "yesExclude": "Yes (exclude)",
       "noInclude": "No (include)",
@@ -3283,6 +3295,9 @@
         "set_visibility": "Visibility",
         "set_sport_type": "Sport type",
         "set_electric": "E-drive",
+        "prepend_title": "Prepend to title",
+        "append_title": "Append to title",
+        "set_description": "Set description",
         "set_name": "Title",
         "set_intensity": "Intensity",
         "set_indoor": "Indoor",
@@ -3487,6 +3502,9 @@
       "invalid_reference": "A referenced item is unavailable.",
       "external_suppressed": "This action does not run when applying rules manually.",
       "source_unavailable": "Data unavailable",
+      "manual_title": "Manual title protected",
+      "empty_template": "Template produces no text",
+      "description_not_empty": "Description already filled in",
       "manual_assignment": "Manual assignment protected",
       "removed_by_user": "Manually removed",
       "ineligible_sport": "Not applicable for this sport type",
@@ -4262,6 +4280,8 @@
       "toasts": {
         "ruleCreated": "Commute rule created",
         "routeAdded": "Commute route added",
+        "applyFailed": "Commute rule saved. Processing the activity failed.",
+        "savedOnly": "Commute rule saved. The activity is unchanged.",
         "routeAlreadyExists": "Route already exists in commute rule",
         "createFailed": "Error creating rule"
       }

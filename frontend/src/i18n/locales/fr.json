@@ -2775,6 +2775,19 @@
     }
   },
   "ruleEditor": {
+    "text": {
+      "sampleTitle": "Sortie du matin",
+      "example": "Exemple",
+      "empty": "Résultat vide",
+      "unknown": "Variables inconnues : {{tokens}}",
+      "limit": "{{limit}} caractères maximum.",
+      "stable": "Utilisez un texte fixe. Pour les valeurs variables ou les ajouts multiples, utilisez « Définir le titre ».",
+      "onlyEmpty": "Seulement si la description est vide",
+      "overwrite": "Modifier aussi les titres saisis manuellement",
+      "replace": "Remplacer la description existante",
+      "required": "Saisissez un modèle.",
+      "recursive": "Utilisez « Définir le titre » pour inclure {title}."
+    },
     "conflict": {
       "message": "La règle a changé pendant la modification. Ton brouillon est toujours là. Charger la dernière version le remplacera.",
       "keep": "Garder le brouillon",
@@ -3133,7 +3146,6 @@
       "yesWithLabel": "Oui ({{label}})",
       "noWithoutLabel": "Non (pas {{label}})",
       "newTitle": "Nouveau titre",
-      "templateHelp": "Variables: {city}, {distance_km}, {sport}",
       "chooseIntensity": "Choisir l'intensité...",
       "yesExclude": "Oui (exclure)",
       "noInclude": "Non (inclure)",
@@ -3283,6 +3295,9 @@
         "set_visibility": "Visibilité",
         "set_sport_type": "Type de sport",
         "set_electric": "Assistance électrique",
+        "prepend_title": "Ajouter au début du titre",
+        "append_title": "Ajouter à la fin du titre",
+        "set_description": "Définir la description",
         "set_name": "Titre",
         "set_intensity": "Intensité",
         "set_indoor": "Indoor",
@@ -3487,6 +3502,9 @@
       "invalid_reference": "Un élément lié est indisponible.",
       "external_suppressed": "Cette action ne s’exécute pas lors de l’application manuelle.",
       "source_unavailable": "Données indisponibles",
+      "manual_title": "Titre manuel protégé",
+      "empty_template": "Le modèle ne produit aucun texte",
+      "description_not_empty": "Description déjà renseignée",
       "manual_assignment": "Attribution manuelle protégée",
       "removed_by_user": "Retiré à la main",
       "ineligible_sport": "Non applicable à ce type de sport",
@@ -4262,6 +4280,8 @@
       "toasts": {
         "ruleCreated": "Règle de trajet créée",
         "routeAdded": "Trajet ajouté",
+        "applyFailed": "Règle de trajet enregistrée. Le traitement de l’activité a échoué.",
+        "savedOnly": "Règle de trajet enregistrée. L’activité reste inchangée.",
         "routeAlreadyExists": "Le trajet existe déjà dans la règle de trajet",
         "createFailed": "Erreur lors de la création de la règle"
       }

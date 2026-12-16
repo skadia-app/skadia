@@ -201,7 +201,7 @@ func TestRunTaskFiresOnlyForImportAndEnrichment(t *testing.T) {
 	actions := []rules.Action{{Action: "run_task", Params: json.RawMessage(`{"schedule_id":"` + sched + `"}`)}}
 	act := env.activity()
 	for _, trigger := range []string{"", "on_manual_apply", "on_gear_usage_update"} {
-		if _, err := applyChanges(env.ctx, env.db, act, env.user, rule, actions, map[string]any{}, applyContext{trigger: trigger}); err != nil {
+		if _, err := applyChanges(env.ctx, env.db, act, env.user, rule, actions, map[string]any{}, applyContext{trigger: trigger, allowExternal: true}); err != nil {
 			t.Fatalf("applyChanges: %v", err)
 		}
 	}
@@ -217,7 +217,7 @@ func TestRunTaskFiresOnlyForImportAndEnrichment(t *testing.T) {
 	if got := env.starter.calls.Load(); got != 0 {
 		t.Fatalf("calls for apply rules = %d", got)
 	}
-	if _, err := applyChanges(env.ctx, env.db, act, env.user, rule, actions, map[string]any{}, applyContext{trigger: "on_enrichment_complete"}); err != nil {
+	if _, err := applyChanges(env.ctx, env.db, act, env.user, rule, actions, map[string]any{}, applyContext{trigger: "on_enrichment_complete", allowExternal: true}); err != nil {
 		t.Fatalf("applyChanges: %v", err)
 	}
 	if got := env.starter.requested.Load(); got != 1 {
@@ -227,7 +227,7 @@ func TestRunTaskFiresOnlyForImportAndEnrichment(t *testing.T) {
 	if _, err := env.db.Pool.Exec(env.ctx, `UPDATE task_schedules SET next_run_at = NULL, next_trigger = NULL WHERE id = $1::uuid`, sched); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := applyChanges(env.ctx, env.db, act, env.user, rule, actions, map[string]any{}, applyContext{trigger: "on_import"}); err != nil {
+	if _, err := applyChanges(env.ctx, env.db, act, env.user, rule, actions, map[string]any{}, applyContext{trigger: "on_import", allowExternal: true}); err != nil {
 		t.Fatalf("applyChanges: %v", err)
 	}
 	if got := env.starter.requested.Load(); got != 2 {
@@ -248,7 +248,7 @@ func TestRunTaskWarningsAndScoping(t *testing.T) {
 		if err := json.Unmarshal([]byte(actions), &list); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := applyChanges(env.ctx, env.db, act, env.user, rule, list, map[string]any{}, applyContext{trigger: "on_import"}); err != nil {
+		if _, err := applyChanges(env.ctx, env.db, act, env.user, rule, list, map[string]any{}, applyContext{trigger: "on_import", allowExternal: true}); err != nil {
 			t.Fatalf("applyChanges: %v", err)
 		}
 	}
@@ -398,7 +398,7 @@ func TestRunTaskWarningNotOverwrittenByGear(t *testing.T) {
 		if err := json.Unmarshal([]byte(actions), &list); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := applyChanges(env.ctx, env.db, act, env.user, r, list, map[string]any{}, applyContext{trigger: "on_import"}); err != nil {
+		if _, err := applyChanges(env.ctx, env.db, act, env.user, r, list, map[string]any{}, applyContext{trigger: "on_import", allowExternal: true}); err != nil {
 			t.Fatalf("applyChanges: %v", err)
 		}
 	}

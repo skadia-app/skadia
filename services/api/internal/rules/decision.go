@@ -451,34 +451,9 @@ func matchSegment(c Condition, data map[string]any) bool {
 	return c.Field == "has_segment_effort" && c.Op == "neq"
 }
 
-// TemplateInput shares the trigger and availability contract with the matcher.
-// Internal projection fields and derived data from a previous import are
-// never exposed to name templates or notification text.
+// TemplateInput keeps existing callers on the same projection as RenderTemplate.
 func TemplateInput(trigger string, input map[string]any) map[string]any {
-	out := map[string]any{}
-	blocked, valid := unavailableSources(input)
-	if !valid || blocked["base"] || (blocked["totals"] && input["is_multisport_parent"] == true) || input["rule_pending_import"] == true {
-		return out
-	}
-	for _, f := range Fields {
-		if !slices.Contains(f.Triggers, trigger) || blocked[f.Source] || (blocked["totals"] && dependsOnTotals(f.Field)) {
-			continue
-		}
-		v, ok := input[f.Field]
-		if !ok {
-			continue
-		}
-		if f.Field == "tss" && v == nil && trigger != importTrigger && !blocked["load"] && !blocked["totals"] {
-			v = input["computed_tss"]
-		}
-		switch v.(type) {
-		case []map[string]any, map[string]any, []any, []string:
-			continue
-		}
-		out[f.Field] = v
-	}
-	out["started_at"] = input["started_at"]
-	return out
+	return BuildTemplateContext(trigger, input)
 }
 
 func dependsOnTotals(field string) bool {

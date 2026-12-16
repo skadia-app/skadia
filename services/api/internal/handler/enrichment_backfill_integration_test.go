@@ -135,7 +135,7 @@ func TestLocationWeatherBackfillRechecksInputsAndRetries(t *testing.T) {
 	exec("INSERT INTO tags(user_id,name,is_system,category,system_code) VALUES($1,'Regen',true,'weather','weather_rain') ON CONFLICT (user_id,name) DO UPDATE SET category='weather',is_system=true,system_code='weather_rain'", user)
 	exec("INSERT INTO activity_tags(activity_id,tag_id) VALUES($1,$2)", id, tag)
 	run := func(force bool) error {
-		return h.backfillWeatherForLocationTag(ctx, user, tag, []string{id}, force)
+		return h.runLocationBackfill(ctx, user, tag, []string{id}, force, nil)
 	}
 	if err := run(false); err != nil || probe.calls != 1 || probe.lat != 20 {
 		t.Fatalf("first run %+v err=%v", probe, err)
@@ -165,7 +165,7 @@ func TestLocationWeatherBackfillRechecksInputsAndRetries(t *testing.T) {
 	}
 	check(false, false)
 	exec("DELETE FROM activity_tags WHERE activity_id=$1 AND tag_id=$2", id, tag)
-	if err := h.refreshLocationWeather(ctx, user, tag, id, true); err != nil || probe.calls != 3 {
+	if err := h.refreshLocationActivity(ctx, user, tag, id, true, false, nil); err != nil || probe.calls != 3 {
 		t.Fatalf("removed location: %+v err=%v", probe, err)
 	}
 }

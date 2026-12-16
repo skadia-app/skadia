@@ -67,6 +67,16 @@ func (db *DB) ApplyRuleChange(ctx context.Context, userID, activityID, field str
 
 func (db *DB) ApplyRuleChangeWithOptions(ctx context.Context, userID, activityID, field string, value any, opts RuleChangeOptions) (bool, error) {
 	switch field {
+	case "set_name_template", "prepend_title", "append_title", "set_description":
+		edit, ok := value.(rules.TextEdit)
+		if title, isTitle := value.(string); isTitle && field == "set_name_template" {
+			edit, ok = rules.TextEdit{Text: rules.CleanTitle(title)}, true
+		}
+		if !ok {
+			return false, fmt.Errorf("%s requires a resolved text edit", field)
+		}
+		_, changed, err := db.ApplyRuleText(ctx, userID, activityID, field, edit, opts.Changes)
+		return changed, err
 	case "gear_id":
 		gearID, ok := value.(string)
 		if !ok {
@@ -224,21 +234,6 @@ func applyRuleActivityChangeTx(ctx context.Context, tx pgx.Tx, userID, activityI
 		ct, err := tx.Exec(ctx,
 			`UPDATE activities SET `+col+` = $1 WHERE id = $2 AND user_id = $3 AND `+col+` IS DISTINCT FROM $1`,
 			b, activityID, userID)
-		return ct.RowsAffected() > 0, err
-	case "set_name_template":
-		title, ok := value.(string)
-		if !ok {
-			return false, fmt.Errorf("set_name_template value must be a resolved string")
-		}
-		// Manual titles always win; rule titles do not mark the title manual so
-		// later template changes still apply.
-		ct, err := tx.Exec(ctx, `
-			UPDATE activities
-			SET title = $1
-			WHERE id = $2
-			  AND user_id = $3
-			  AND title IS DISTINCT FROM $1
-			  AND NOT COALESCE(title_is_manual, false)`, title, activityID, userID)
 		return ct.RowsAffected() > 0, err
 	default:
 		return false, fmt.Errorf("unknown field: %s", field)

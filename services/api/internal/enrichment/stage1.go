@@ -124,16 +124,31 @@ const enableDEMEnrichment = false
 // responsible for calling it separately after streams have been written to the DB
 // (import path: activity_streams is empty until InsertStreams completes in Phase 1).
 func RunStage1(ctx context.Context, db *database.DB, userID, activityID string, data *model.ActivityData, asyncWeather bool, skipStreamEnrichment bool, graphReader routing.GraphReader, skipGeo bool, deps *Stage1Deps) {
-	_ = runStage1(ctx, db, userID, activityID, data, asyncWeather, skipStreamEnrichment, graphReader, skipGeo, deps, false)
+	_ = runStage1(ctx, db, userID, activityID, data, asyncWeather, skipStreamEnrichment, graphReader, skipGeo, deps, stage1Standalone)
 }
 
 // RunImportStage1 prepares only the scalar data. The caller coordinates
 // weather, streams and geo after the track and import rules have committed.
 func RunImportStage1(ctx context.Context, db *database.DB, userID, activityID string, data *model.ActivityData, deps *Stage1Deps) error {
-	return runStage1(ctx, db, userID, activityID, data, false, true, nil, true, deps, true)
+	return runStage1(ctx, db, userID, activityID, data, false, true, nil, true, deps, stage1Import)
 }
 
-func runStage1(ctx context.Context, db *database.DB, userID, activityID string, data *model.ActivityData, asyncWeather bool, skipStreamEnrichment bool, graphReader routing.GraphReader, skipGeo bool, deps *Stage1Deps, coordinated bool) error {
+// RunFusionStage1 processes the committed track and geo inputs. The caller
+// fetches weather synchronously before running enrichment rules.
+func RunFusionStage1(ctx context.Context, db *database.DB, userID, activityID string, data *model.ActivityData, gr routing.GraphReader, deps *Stage1Deps) error {
+	return runStage1(ctx, db, userID, activityID, data, false, false, gr, false, deps, stage1Fusion)
+}
+
+type stage1Mode uint8
+
+const (
+	stage1Standalone stage1Mode = iota
+	stage1Import
+	stage1Fusion
+)
+
+func runStage1(ctx context.Context, db *database.DB, userID, activityID string, data *model.ActivityData, asyncWeather bool, skipStreamEnrichment bool, graphReader routing.GraphReader, skipGeo bool, deps *Stage1Deps, mode stage1Mode) error {
+	coordinated := mode == stage1Import
 	weatherFetcher, geocoder := resolveStage1Deps(deps)
 	fields := make(map[string]any)
 	if coordinated {
@@ -361,7 +376,7 @@ func runStage1(ctx context.Context, db *database.DB, userID, activityID string, 
 	// Streams are not yet available here, so summit/midpoint GPS is unknown.
 	// Stream-Refinement (summit/midpoint GPS) runs in service.go after stream insert.
 	// Skip virtual activities — GPS is simulated, weather at virtual location is irrelevant.
-	if !coordinated && data.StartLat != 0 && data.StartLng != 0 && !data.StartedAt.IsZero() && !data.IsVirtual {
+	if mode == stage1Standalone && data.StartLat != 0 && data.StartLng != 0 && !data.StartedAt.IsZero() && !data.IsVirtual {
 		if asyncWeather {
 			// Import path: tracked by shutdown supervisor so graceful shutdown
 			// cancels in-flight weather fetches and waits for clean exit.

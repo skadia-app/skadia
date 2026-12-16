@@ -2775,6 +2775,19 @@
     }
   },
   "ruleEditor": {
+    "text": {
+      "sampleTitle": "Salida matinal",
+      "example": "Ejemplo",
+      "empty": "Resultado vacío",
+      "unknown": "Marcadores desconocidos: {{tokens}}",
+      "limit": "Máximo de {{limit}} caracteres.",
+      "stable": "Usa texto fijo. Para valores variables o varios añadidos, usa «Definir título».",
+      "onlyEmpty": "Solo si la descripción está vacía",
+      "overwrite": "Cambiar también los títulos editados manualmente",
+      "replace": "Reemplazar la descripción actual",
+      "required": "Introduce una plantilla.",
+      "recursive": "Usa «Definir título» para incluir {title}."
+    },
     "conflict": {
       "message": "La regla cambió mientras la editabas. Tu borrador sigue aquí. Si cargas la última versión, se sustituirá el borrador.",
       "keep": "Conservar borrador",
@@ -3133,7 +3146,6 @@
       "yesWithLabel": "Sí ({{label}})",
       "noWithoutLabel": "No (sin {{label}})",
       "newTitle": "Nuevo título",
-      "templateHelp": "Marcadores: {city}, {distance_km}, {sport}",
       "chooseIntensity": "Elegir intensidad...",
       "yesExclude": "Sí (excluir)",
       "noInclude": "No (incluir)",
@@ -3283,6 +3295,9 @@
         "set_visibility": "Visibilidad",
         "set_sport_type": "Tipo de deporte",
         "set_electric": "E-drive",
+        "prepend_title": "Añadir al inicio del título",
+        "append_title": "Añadir al final del título",
+        "set_description": "Definir descripción",
         "set_name": "Título",
         "set_intensity": "Intensidad",
         "set_indoor": "Indoor",
@@ -3487,6 +3502,9 @@
       "invalid_reference": "Un elemento vinculado no está disponible.",
       "external_suppressed": "Esta acción no se ejecuta al aplicar las reglas manualmente.",
       "source_unavailable": "Datos no disponibles",
+      "manual_title": "Título manual protegido",
+      "empty_template": "La plantilla no genera texto",
+      "description_not_empty": "Ya hay una descripción",
       "manual_assignment": "Asignación manual protegida",
       "removed_by_user": "Eliminado manualmente",
       "ineligible_sport": "No aplicable a este tipo de deporte",
@@ -4262,6 +4280,8 @@
       "toasts": {
         "ruleCreated": "Regla de trayecto creada",
         "routeAdded": "Trayecto recurrente añadido",
+        "applyFailed": "Regla de trayecto guardada. No se pudo procesar la actividad.",
+        "savedOnly": "Regla de trayecto guardada. La actividad no ha cambiado.",
         "routeAlreadyExists": "La ruta ya existe en la regla de trayecto",
         "createFailed": "Error al crear la regla"
       }

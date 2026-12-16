@@ -505,6 +505,19 @@ function validateRuleActionForSubmit(action: RuleAction, t: TFunction): string |
       return nonEmptyParam(action.params, 'visibility') ? null : t('ruleEditor.validation.chooseVisibility')
     case 'set_sport_type':
       return nonEmptyParam(action.params, 'sport_type') ? null : t('ruleEditor.validation.chooseSport')
+    case 'prepend_title':
+    case 'append_title':
+    case 'set_description': {
+      const description = action.action === 'set_description'
+      const key = description ? 'only_if_empty' : 'overwrite_manual'
+      const limit = description ? 2000 : 200
+      const template = action.params.template
+      if (typeof template !== 'string' || !template.trim()) return t('ruleEditor.text.required')
+      if (Array.from(template).length > limit) return t('ruleEditor.text.limit', { limit })
+      if (!description && /\{\s*title\s*(?:\|[^}]*)?\}/.test(template)) return t('ruleEditor.text.recursive')
+      if (key in action.params && typeof action.params[key] !== 'boolean') return t('ruleEditor.validation.chooseYesNo')
+      return null
+    }
     case 'set_name':
       return nonEmptyParam(action.params, 'template') ? null : t('ruleEditor.validation.enterTitleTemplate')
     case 'set_intensity':

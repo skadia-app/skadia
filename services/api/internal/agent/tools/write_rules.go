@@ -60,7 +60,7 @@ func automationRuleSchema(update bool) json.RawMessage {
 			params[key] = schema{"type": "string"}
 		}
 	}
-	for _, key := range []string{"indoor", "electric", "commute", "virtual", "value"} {
+	for _, key := range []string{"indoor", "electric", "commute", "virtual", "value", "overwrite_manual", "only_if_empty"} {
 		params[key] = boolean
 	}
 	params["schedule_id"] = schema{"type": "string", "description": "An owned manual, interval or calendar schedule UUID. If the ID is unavailable, ask the user for it."}

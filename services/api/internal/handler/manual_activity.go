@@ -2,6 +2,7 @@ package handler
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
@@ -9,7 +10,8 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/activitysync"
+	"github.com/skadia-app/skadia/services/api/internal/automation"
 	"github.com/skadia-app/skadia/services/api/internal/enrichment"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/model"
@@ -207,22 +209,6 @@ func (h *Handler) createManualActivityInner(w http.ResponseWriter, r *http.Reque
 		}
 	}
 
-	// Set gear with ownership check. Writes the primary aga row directly;
-	// the multi-user trigger enforces aga.user_id = activity.user_id = gear.user_id.
-	if req.GearID != "" {
-		var gearExists bool
-		_ = h.DB.Pool.QueryRow(r.Context(),
-			"SELECT EXISTS(SELECT 1 FROM gear WHERE id = $1 AND user_id = $2)",
-			req.GearID, userID).Scan(&gearExists)
-		if gearExists {
-			if err := database.SetPrimaryGearForActivityTx(r.Context(), h.DB.Pool, activity.ID, req.GearID, "user"); err != nil {
-				slog.Warn("manual activity: set gear failed", "id", activity.ID, "error", err)
-			} else if err := h.DB.RefreshDirectGearUsage(r.Context(), userID, []string{req.GearID}); err != nil {
-				slog.Warn("manual activity: refresh gear usage failed", "id", activity.ID, "error", err)
-			}
-		}
-	}
-
 	// Assign user-selected owned tags via AssignActivitiesToTag so both
 	// activity_tags and activities.tags stay canonically synced under lock
 	// without overwriting trigger-appended modifier tags.
@@ -254,6 +240,24 @@ func (h *Handler) createManualActivityInner(w http.ResponseWriter, r *http.Reque
 		slog.Warn("manual activity: auto title failed", "id", activity.ID, "error", err)
 	}
 
+	if req.GearID != "" {
+		err = h.DB.AssignManualActivityGear(r.Context(), userID, activity.ID, req.GearID)
+	} else {
+		err = h.DB.AssignGearByRulesForActivity(r.Context(), userID, activity.ID, req.SportType, req.SubType,
+			sport.ModifierValues{IsElectric: req.IsElectric, IsVirtual: req.IsVirtual, IsIndoor: req.IsIndoor})
+	}
+	if err != nil {
+		slog.Warn("manual activity: assign initial gear failed", "id", activity.ID, "error", err)
+	}
+	allRules, err := h.DB.ListRules(r.Context(), userID)
+	if err == nil {
+		_, err = h.applyRulesAndReconcile(r.Context(), activity.ID, userID, allRules, automation.Import,
+			automation.ApplyOptions{AllowExternal: true}, activitysync.ReconcileOptions{SkipSidecar: true, SkipFilePath: true})
+	}
+	if err != nil {
+		slog.Warn("manual activity: apply rules failed", "id", activity.ID, "error", err)
+	}
+
 	if h.AnalyticsInvalidator != nil {
 		if err := h.AnalyticsInvalidator.PublishAnalyticsInvalidate(userID); err != nil {
 			slog.Warn("manual activity analytics invalidate failed", "user_id", userID, "error", err)
@@ -262,9 +266,15 @@ func (h *Handler) createManualActivityInner(w http.ResponseWriter, r *http.Reque
 
 	// Write .meta companion for manual activity.
 	if h.ShadowFS != nil && manualFileID != "" {
-		freshAct, _ := h.DB.GetActivity(r.Context(), activity.ID)
-		sidecar.WriteMetaCompanion(r.Context(), h.ShadowFS, h.DB, userID, activity.ID, manualFileID, nil, freshAct)
-		h.refreshActivityFilePathBestEffort(r.Context(), userID, activity.ID, manualFileID)
+		publish, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), time.Minute)
+		defer cancel()
+		freshAct, err := h.DB.GetActivity(publish, activity.ID)
+		if err != nil || freshAct == nil || freshAct.UserID != userID {
+			slog.Warn("manual activity: reload for metadata failed", "id", activity.ID, "error", err)
+		} else {
+			sidecar.WriteMetaCompanion(publish, h.ShadowFS, h.DB, userID, activity.ID, manualFileID, nil, freshAct)
+			h.refreshActivityFilePathBestEffort(publish, userID, activity.ID, manualFileID)
+		}
 	}
 
 	httputil.WriteJSON(w, http.StatusCreated, map[string]string{

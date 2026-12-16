@@ -44,6 +44,7 @@ describe('RouteSaveDialog save payload', () => {
     })
 
     expect(payload).toMatchObject({
+      auto_tag: true,
       sport_type: 'cycling',
       sub_type: 'mountain',
       is_electric: true,

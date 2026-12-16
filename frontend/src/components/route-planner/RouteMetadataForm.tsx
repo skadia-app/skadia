@@ -172,7 +172,7 @@ export default function RouteMetadataForm({ initialValues, currentProfile, onCha
   const isCommute = initialValues?.is_commute ?? false
   const [difficulty, setDifficulty] = useState(initialValues?.difficulty ?? '')
   const [tagIds, setTagIds] = useState<string[]>(initialValues?.tag_ids ?? [])
-  const [autoTag, setAutoTag] = useState(initialValues?.auto_tag ?? true)
+  const autoTag = initialValues?.auto_tag ?? false
   const [profileOverride, setProfileOverride] = useState(initialValues?.profile_override ?? currentProfile)
 
   function notify(patch: Partial<RouteMetadataValues>) {
@@ -306,31 +306,6 @@ export default function RouteMetadataForm({ initialValues, currentProfile, onCha
           }}
         />
       </div>
-
-      {/* Auto-Tag toggle */}
-      <label className="flex items-center gap-3 cursor-pointer select-none">
-        <div className="relative flex-shrink-0">
-          <input
-            type="checkbox"
-            checked={autoTag}
-            onChange={e => {
-              setAutoTag(e.target.checked)
-              notify({ auto_tag: e.target.checked })
-            }}
-            className="sr-only peer"
-          />
-          <div className="w-9 h-5 rounded-full bg-neutral-300 dark:bg-neutral-700 peer-checked:bg-accent-DEFAULT transition-colors" />
-          <div className="absolute top-0.5 left-0.5 w-4 h-4 rounded-full bg-white shadow transition-transform peer-checked:translate-x-4" />
-        </div>
-        <div>
-          <span className="text-sm font-medium text-neutral-800 dark:text-neutral-200">
-            {t('routePlanner.metadata.autoTag')}
-          </span>
-          <p className="text-xs text-neutral-500 dark:text-neutral-400">
-            {t('routePlanner.metadata.autoTagDescription')}
-          </p>
-        </div>
-      </label>
 
       {/* Profile override */}
       <div>

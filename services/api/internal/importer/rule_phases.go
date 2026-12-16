@@ -33,11 +33,8 @@ func (s *Service) applyImportRules(ctx context.Context, a *model.Activity, fresh
 	if len(rules) == 0 {
 		return nil
 	}
-	apply := automation.ReprocessImport
-	if fresh {
-		apply = automation.ApplyRulesToActivity
-	}
-	if _, err = apply(ctx, s.DB, a.ID, a.UserID, rules, phase); errors.Is(err, automation.ErrRulesEnginePaused) {
+	opts := automation.ApplyOptions{DeferGearTotals: true, AllowExternal: fresh}
+	if _, err = automation.ApplyRulesToActivityWithOptions(ctx, s.DB, a.ID, a.UserID, rules, phase, opts); errors.Is(err, automation.ErrRulesEnginePaused) {
 		slog.Info("import rules paused", "activity_id", a.ID, "phase", phase)
 		return nil
 	}

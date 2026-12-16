@@ -184,6 +184,7 @@ type tagInfo struct {
 	systemCode string
 }
 type RuleEvalState struct {
+	templateOptions                      rules.TemplateOptions
 	lookup                               StateLookup
 	assigned                             map[string]string
 	removed                              []string

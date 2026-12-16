@@ -32,6 +32,22 @@ type previewEffect struct {
 	// Compare normalized operands internally. Never serialize action arguments.
 	value any
 }
+
+func (e previewEffect) hit(ruleName string, userTags map[string]tagInfo) map[string]any {
+	label := e.Action
+	if e.Target == "tag" {
+		id, _ := e.value.(string)
+		if name := userTags[id].name; name != "" {
+			label += ": " + name
+		}
+	}
+	hit := map[string]any{"rule_name": ruleName, "action": label, "suppressed": !e.Executable}
+	if e.Reason != "" {
+		hit["reason"] = e.Reason
+	}
+	return hit
+}
+
 type previewState struct {
 	Status  string          `json:"status"`
 	Branch  *int            `json:"branch_index"`
@@ -218,14 +234,11 @@ func (g *RuleEvalState) state(r model.AutomationRule, d rules.Decision, input ma
 			} else if g.values["gear_id"] == value {
 				reason = "unchanged"
 			}
-		case "set_name_template":
-			target = "title"
-			value = resolveNameTemplate(value.(string), input)
-			if g.titleManual {
-				reason = "manual_assignment"
-			} else if g.values["title"] == value {
-				reason = "unchanged"
-			}
+		case "set_name_template", "prepend_title", "append_title", "set_description":
+			field, edit := renderTextChange(change, input, g.templateOptions)
+			target = field
+			current, _ := g.values[target].(string)
+			value, reason = edit.Resolve(change.Field, current, g.titleManual)
 		case "sport_tuple":
 			sportType, _ := g.values["sport_type"].(string)
 			if database.RuleSportTypeProtected(g.sportManual, sportType, g.values["is_multisport_child"] == true) {
@@ -364,7 +377,11 @@ func SimulateSavedRules(ctx context.Context, db *database.DB, userID, ruleID str
 // explicit ApplyOptions (e.g. OverrideTagRemovals for manual re-run previews).
 func SimulateSavedRulesWithOptions(ctx context.Context, db *database.DB, userID, ruleID string, compare bool, offset, limit int, opts ApplyOptions) (map[string]any, error) {
 	result := map[string]any{}
-	err := db.RulePreviewTx(ctx, userID, func(tx pgx.Tx) error {
+	templateOptions, err := templatePreferences(ctx, db, userID)
+	if err != nil {
+		return nil, err
+	}
+	err = db.RulePreviewTx(ctx, userID, func(tx pgx.Tx) error {
 		candidates, err := db.PreviewRulesTx(ctx, tx, userID, ruleID)
 		if err != nil {
 			return err
@@ -492,6 +509,7 @@ func SimulateSavedRulesWithOptions(ctx context.Context, db *database.DB, userID,
 		for _, id := range ids {
 			input := inputs[id]
 			guards := guardsByActivity[id]
+			guards.templateOptions = templateOptions
 			guards.removed = removed[id]
 			var oldGuards *RuleEvalState
 			oldInput := input
@@ -504,6 +522,8 @@ func SimulateSavedRulesWithOptions(ctx context.Context, db *database.DB, userID,
 			}
 			newGuards := guards.fork(input)
 			var hits []map[string]any
+			visible := count >= offset && len(matches) < limit
+			matched := false
 			stopped, oldStopped := false, false
 			actHadSuppressedRemoval := false
 			for _, r := range active {
@@ -517,8 +537,14 @@ func SimulateSavedRulesWithOptions(ctx context.Context, db *database.DB, userID,
 				var newState previewState
 				if compare || d.Status == "matched" || (d.Status == "no_match" && r.IsSystem) {
 					var renderedInput map[string]any
-					if slices.ContainsFunc(d.Actions, func(a rules.Action) bool { return a.Action == "set_name" }) {
-						renderedInput = rules.TemplateInput(r.TriggerEvent, newGuards.values)
+					if slices.ContainsFunc(d.Actions, func(a rules.Action) bool {
+						switch a.Action {
+						case "set_name", "prepend_title", "append_title", "set_description":
+							return true
+						}
+						return false
+					}) {
+						renderedInput = rules.BuildTemplateContext(r.TriggerEvent, newGuards.values)
 					}
 					newState = newGuards.state(r, d, renderedInput)
 				}
@@ -536,34 +562,15 @@ func SimulateSavedRulesWithOptions(ctx context.Context, db *database.DB, userID,
 				if d.Status != "matched" {
 					continue
 				}
-				for i, a := range d.Actions {
-					label := a.Action
-					suppressed := d.Suppressed[i] != ""
-					if label == "add_tag" || label == "remove_tag" {
-						var p struct {
-							ID string `json:"tag_id"`
-						}
-						if json.Unmarshal(a.Params, &p) == nil {
-							tagID := strings.ToLower(strings.TrimSpace(p.ID))
-							if userTags[tagID].name != "" {
-								label += ": " + userTags[tagID].name
-							}
-						}
+				for _, effect := range newState.Effects {
+					matched = true
+					if effect.Reason == "removed_by_user" {
+						suppressedTagRemovalsTotal++
+						actHadSuppressedRemoval = true
 					}
-					if i < len(newState.Effects) {
-						effect := newState.Effects[i]
-						switch effect.Reason {
-						case "removed_by_user":
-							suppressed = true
-							suppressedTagRemovalsTotal++
-							actHadSuppressedRemoval = true
-						case "ineligible_sport", "protected_modifier", "missing_target":
-							suppressed = true
-						case "manual_assignment":
-							suppressed = true
-						}
+					if visible {
+						hits = append(hits, effect.hit(r.Name, userTags))
 					}
-					hits = append(hits, map[string]any{"rule_name": r.Name, "action": label, "suppressed": suppressed})
 				}
 				if r.StopOnMatch {
 					stopped = true
@@ -572,11 +579,11 @@ func SimulateSavedRulesWithOptions(ctx context.Context, db *database.DB, userID,
 			if actHadSuppressedRemoval {
 				suppressedTagRemovalActivitiesTotal++
 			}
-			if len(hits) == 0 {
+			if !matched {
 				continue
 			}
 			count++
-			if count <= offset || len(matches) >= limit {
+			if !visible {
 				continue
 			}
 			title, _ := input["title"].(string)

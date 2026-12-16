@@ -1,3 +1,4 @@
+import { TemplateEditor } from './TemplateEditor'
 import type { TFunction } from 'i18next'
 import type { UserTaskSchedule } from '@/api/tasks'
 import { sameId, scheduleName, scheduleSummary } from '@/lib/ruleSchedules'
@@ -136,6 +137,12 @@ export function ActionParams({
   t: TFunction
   language: SupportedLanguage
 }) {
+  if (
+    ['set_name', 'prepend_title', 'append_title', 'set_description'].includes(action) ||
+    (action === 'notify' && triggerEvent !== 'on_gear_usage_update')
+  ) {
+    return <TemplateEditor action={action} params={params} triggerEvent={triggerEvent} onChange={onChange} />
+  }
   if (action === 'notify' || action === 'webhook') {
     const key = action === 'notify' ? 'template' : 'url'
     const label = t(action === 'notify' ? 'ruleEditor.notification' : 'ruleEditor.webhookUrl')
@@ -388,20 +395,6 @@ export function ActionParams({
         <option value="true">{t('ruleEditor.actionParams.yesWithLabel', { label })}</option>
         <option value="false">{t('ruleEditor.actionParams.noWithoutLabel', { label })}</option>
       </select>
-    )
-  }
-  if (action === 'set_name') {
-    return (
-      <div className="flex flex-col gap-1 flex-1 min-w-0">
-        <input
-          type="text"
-          value={params.template ?? ''}
-          onChange={e => onChange({ template: e.target.value })}
-          placeholder={t('ruleEditor.actionParams.newTitle')}
-          className={inputClass + ' w-full'}
-        />
-        <span className="text-xs text-neutral-400">{t('ruleEditor.actionParams.templateHelp')}</span>
-      </div>
     )
   }
   if (action === 'set_intensity') {

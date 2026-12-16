@@ -88,6 +88,20 @@ describe('RuleEditor wave 1 safety', () => {
     await i18n.changeLanguage('de')
   })
 
+  it('rejects recursive prefixes and keeps the manual override when the text changes', async () => {
+    const onSave = renderEditor({ actions: [{ action: 'prepend_title', params: { template: '{ title |Default}' } }] })
+    submit()
+    expect(onSave).not.toHaveBeenCalled()
+    expect(await screen.findByText(/Für .*title.* brauchst du/)).toBeInTheDocument()
+    fireEvent.click(screen.getByLabelText('Auch manuell bearbeitete Titel ändern'))
+    fireEvent.change(screen.getByDisplayValue('{ title |Default}'), { target: { value: 'Tour' } })
+    submit()
+    await waitFor(() => expect(onSave).toHaveBeenCalled())
+    expect(onSave.mock.calls[0][0].actions).toEqual([
+      { action: 'prepend_title', params: { template: 'Tour', overwrite_manual: true } },
+    ])
+  })
+
   it('sends branches: null after the last branch is removed', async () => {
     const onSave = renderEditor({
       branches: withElseIf({ field: 'distance_m', op: 'gt', value: '1000' }),

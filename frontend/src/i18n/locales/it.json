@@ -2775,6 +2775,19 @@
     }
   },
   "ruleEditor": {
+    "text": {
+      "sampleTitle": "Giro mattutino",
+      "example": "Esempio",
+      "empty": "Risultato vuoto",
+      "unknown": "Segnaposti sconosciuti: {{tokens}}",
+      "limit": "Massimo {{limit}} caratteri.",
+      "stable": "Usa un testo fisso. Per valori variabili o più aggiunte, usa «Imposta titolo».",
+      "onlyEmpty": "Solo se la descrizione è vuota",
+      "overwrite": "Modifica anche i titoli inseriti manualmente",
+      "replace": "Sostituisci la descrizione esistente",
+      "required": "Inserisci un modello.",
+      "recursive": "Usa «Imposta titolo» per includere {title}."
+    },
     "conflict": {
       "message": "La regola è cambiata durante la modifica. La tua bozza è ancora qui. Se carichi la versione più recente, la bozza verrà sostituita.",
       "keep": "Mantieni la bozza",
@@ -3133,7 +3146,6 @@
       "yesWithLabel": "Sì ({{label}})",
       "noWithoutLabel": "No (senza {{label}})",
       "newTitle": "Nuovo titolo",
-      "templateHelp": "Segnaposto: {city}, {distance_km}, {sport}",
       "chooseIntensity": "Scegli intensità...",
       "yesExclude": "Sì (escludi)",
       "noInclude": "No (includi)",
@@ -3283,6 +3295,9 @@
         "set_visibility": "Visibilità",
         "set_sport_type": "Tipo di sport",
         "set_electric": "E-drive",
+        "prepend_title": "Aggiungi all’inizio del titolo",
+        "append_title": "Aggiungi alla fine del titolo",
+        "set_description": "Imposta descrizione",
         "set_name": "Titolo",
         "set_intensity": "Intensità",
         "set_indoor": "Indoor",
@@ -3487,6 +3502,9 @@
       "invalid_reference": "Un elemento collegato non è disponibile.",
       "external_suppressed": "Questa azione non viene eseguita durante l’applicazione manuale.",
       "source_unavailable": "Dati non disponibili",
+      "manual_title": "Titolo manuale protetto",
+      "empty_template": "Il modello non produce testo",
+      "description_not_empty": "Descrizione già presente",
       "manual_assignment": "Assegnazione manuale protetta",
       "removed_by_user": "Rimosso a mano",
       "ineligible_sport": "Non applicabile a questo tipo di sport",
@@ -4262,6 +4280,8 @@
       "toasts": {
         "ruleCreated": "Regola percorso creata",
         "routeAdded": "Percorso casa-lavoro aggiunto",
+        "applyFailed": "Regola percorso salvata. Elaborazione dell’attività non riuscita.",
+        "savedOnly": "Regola percorso salvata. L’attività è invariata.",
         "routeAlreadyExists": "Il percorso esiste già nella regola percorso",
         "createFailed": "Errore durante la creazione della regola"
       }

@@ -45,14 +45,14 @@ func runTaskFires(triggerEvent string) bool {
 // runTaskChange performs a run_task change (Value is the schedule id): it
 // requests a run of the rule owner's schedule through the engine. It does
 // nothing for a trigger runTaskFires refuses and for a re-evaluation of an
-// existing activity (ac.reapply). A request skipped by the hourly marker or
+// existing activity. A request skipped by the hourly marker or
 // refused by the run gap or a pending request is normal operation and
 // changes nothing; any other refusal sets a rule warning with its code; a
 // request that went through clears the run_task warnings, never a warning of
 // another action.
 func runTaskChange(ctx context.Context, db *database.DB, activityID, userID string, rule model.AutomationRule, change rules.ActivityChange, ac applyContext) (bool, error) {
-	if ac.reapply || !runTaskFires(ac.trigger) {
-		slog.Debug("run_task skipped for this trigger", "rule_id", rule.ID, "trigger_event", ac.trigger, "reapply", ac.reapply)
+	if !ac.external() {
+		slog.Debug("run_task skipped for this trigger", "rule_id", rule.ID, "trigger_event", ac.trigger)
 		return false, nil
 	}
 	scheduleID, _ := change.Value.(string)

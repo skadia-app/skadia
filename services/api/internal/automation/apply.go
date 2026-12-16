@@ -6,8 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"math"
-	"regexp"
+
 	"strings"
 	"time"
 
@@ -110,12 +109,17 @@ func shouldEvaluateRule(rule model.AutomationRule, triggerEvent string) bool {
 // ApplyOptions controls optional behavior during a single rule run.
 type ApplyOptions struct {
 	Filter database.ActivityRuleFilter
+	// Only the file importer can defer usage until FinishRuleGearImport.
+	DeferGearTotals bool
+	// External effects are opt-in and limited to fresh import phases.
+	AllowExternal bool
 	// OverrideTagRemovals is honored only for explicit manual runs.
 	OverrideTagRemovals bool
 	Changes             *database.RuleChanges
 }
 
 type applyContext struct {
+	templateOptions     rules.TemplateOptions
 	lookup              StateLookup
 	outcomes            *[]CommittedChangeOutcome
 	totals              map[string]*ruleStats
@@ -124,8 +128,8 @@ type applyContext struct {
 	overrideTagRemovals bool
 	changes             *database.RuleChanges
 	trigger             string
-	reapply             bool
-	importing           bool
+	allowExternal       bool
+	deferGearTotals     bool
 }
 
 func (ac applyContext) record(mutated bool, field string, value any) {
@@ -134,7 +138,7 @@ func (ac applyContext) record(mutated bool, field string, value any) {
 	}
 }
 
-func (ac applyContext) external() bool { return !ac.reapply && runTaskFires(ac.trigger) }
+func (ac applyContext) external() bool { return ac.allowExternal && runTaskFires(ac.trigger) }
 
 func (ac applyContext) eligible(rule model.AutomationRule, created time.Time) bool {
 	if !shouldEvaluateRule(rule, ac.trigger) {
@@ -150,27 +154,23 @@ func (ac applyContext) eligible(rule model.AutomationRule, created time.Time) bo
 // Returns changed=true whenever at least one committed rule action or
 // retraction mutated the activity, including when a later action fails.
 func ApplyRulesToActivity(ctx context.Context, db *database.DB, activityID, userID string, allRules []model.AutomationRule, occasion Occasion) (bool, error) {
-	return ApplyRulesToActivityWithOptions(ctx, db, activityID, userID, allRules, occasion, ApplyOptions{})
+	return ApplyRulesToActivityWithOptions(ctx, db, activityID, userID, allRules, occasion, ApplyOptions{AllowExternal: true})
 }
 
 // ApplyRulesToActivityWithOptions can collect committed changes for reconciliation.
 func ApplyRulesToActivityWithOptions(ctx context.Context, db *database.DB, activityID, userID string, allRules []model.AutomationRule, occasion Occasion, opts ApplyOptions) (bool, error) {
 	return applyRulesToActivity(ctx, db, activityID, userID, allRules, applyContext{
 		trigger:             string(occasion),
-		importing:           occasion == Import || occasion == Enriched,
+		deferGearTotals:     opts.DeferGearTotals,
+		allowExternal:       opts.AllowExternal,
 		changes:             opts.Changes,
 		overrideTagRemovals: occasion == Manual && opts.OverrideTagRemovals,
 	})
 }
 
-// ReprocessImport uses pending gear totals but suppresses external actions.
-func ReprocessImport(ctx context.Context, db *database.DB, activityID, userID string, allRules []model.AutomationRule, occasion Occasion) (bool, error) {
-	return applyRulesToActivity(ctx, db, activityID, userID, allRules, applyContext{trigger: string(occasion), reapply: true, importing: true})
-}
-
 // ReapplyRulesToActivity handles corrections, replacements and resumed imports without external effects.
 func ReapplyRulesToActivity(ctx context.Context, db *database.DB, activityID, userID string, allRules []model.AutomationRule, occasion Occasion) (bool, error) {
-	return applyRulesToActivity(ctx, db, activityID, userID, allRules, applyContext{trigger: string(occasion), reapply: true})
+	return ApplyRulesToActivityWithOptions(ctx, db, activityID, userID, allRules, occasion, ApplyOptions{})
 }
 
 func applyRulesToActivity(ctx context.Context, db *database.DB, activityID, userID string, allRules []model.AutomationRule, ac applyContext) (bool, error) {
@@ -194,12 +194,16 @@ func applyRulesToActivity(ctx context.Context, db *database.DB, activityID, user
 	if actMap == nil {
 		return false, database.ErrNotFound
 	}
-	if ac.importing {
+	if ac.deferGearTotals {
 		// The postprocess owner has already installed the new track. Other
 		// invocations cannot use partial inputs before import completion.
 		delete(actMap, "rule_pending_import")
 	}
 	if err := injectActivityTrackSpecs(ctx, db.Pool, activityID, actMap, collectTrackGeofences(allRules)); err != nil {
+		return false, err
+	}
+	ac.templateOptions, err = templatePreferences(ctx, db, userID)
+	if err != nil {
 		return false, err
 	}
 	return applyLoadedRules(ctx, db, activityID, userID, allRules, actMap, ac)
@@ -372,15 +376,6 @@ func EvaluateRule(rule model.AutomationRule, actMap map[string]any) bool {
 	return rules.Decide(rule, actMap, false).Status == "matched"
 }
 
-var reToken = regexp.MustCompile(`\{([^}]+)\}`)
-
-// resolveNameTemplate substitutes {token} and {token|fallback} placeholders in
-// tmpl with values from the activity map. Supported tokens:
-//
-//   - Legacy aliases: {city} → start_city, {sport} → sport_type
-//   - Computed:       {distance_km}, {weekday}, {elevation_gain}, {duration}
-//   - Direct fields:  {start_city}, {start_state}, {start_country}, …
-//
 // applyChanges applies a set of rule actions to an activity, handling
 // template resolution, notifications, webhooks, and DB changes.
 //
@@ -408,17 +403,28 @@ func applyChanges(ctx context.Context, db *database.DB, activityID, userID strin
 			continue
 		}
 		val := change.Value
-		if (change.Field == "notify" || change.Field == "set_name_template") && templateInput == nil {
-			templateInput = rules.TemplateInput(rule.TriggerEvent, actMap)
+		_, textEdit := val.(rules.TextEdit)
+		if (textEdit || change.Field == "notify" || change.Field == "set_name_template") && templateInput == nil {
+			templateInput = rules.BuildTemplateContext(rule.TriggerEvent, actMap)
 		}
-		if change.Field == "set_name_template" {
-			if tmpl, ok := val.(string); ok {
-				val = resolveNameTemplate(tmpl, templateInput)
+		if textEdit || change.Field == "set_name_template" {
+			target, edit := renderTextChange(change, templateInput, ac.templateOptions)
+			stored, mutated, err := db.ApplyRuleText(ctx, userID, activityID, change.Field, edit, ac.changes)
+			if err != nil {
+				return anyMutated, err
 			}
+			if mutated {
+				ac.record(true, target, stored)
+				anyMutated = true
+				applied++
+			} else {
+				skipped++
+			}
+			continue
 		}
 		if change.Field == "notify" {
-			if tmpl, ok := val.(string); ok && tmpl != "" {
-				body := resolveNameTemplate(tmpl, templateInput)
+			tmpl, _ := val.(string)
+			if body := rules.RenderTemplate(tmpl, templateInput, ac.templateOptions); body != "" {
 				if err := db.CreateNotificationKeyed(ctx, userID, "rule", rule.Name, body, "notifications.automation.ruleNotification", map[string]any{
 					"ruleName": rule.Name,
 					"message":  body,
@@ -468,7 +474,7 @@ func applyChanges(ctx context.Context, db *database.DB, activityID, userID strin
 			}
 			ac.stats.observe(database.GearRuleWarnings, "", "")
 			// Import changes remain pending until the postprocess owner finalizes them.
-			if ac.importing {
+			if ac.deferGearTotals {
 				mutated, err := db.ApplyImportGearChange(ctx, userID, activityID, gearID)
 				ac.record(mutated, change.Field, val)
 				if mutated && ac.changes != nil {
@@ -534,63 +540,4 @@ func injectTrackSpecs(ctx context.Context, q database.Querier, activityIDs []str
 		}
 	}
 	return nil
-}
-
-// If a field is missing or nil and no fallback is provided, the token is
-// replaced with an empty string.
-func resolveNameTemplate(tmpl string, actMap map[string]any) string {
-	// Token aliases for backwards compatibility
-	aliases := map[string]string{
-		"city":  "start_city",
-		"sport": "sport_type",
-	}
-
-	return reToken.ReplaceAllStringFunc(tmpl, func(match string) string {
-		inner := match[1 : len(match)-1] // strip { and }
-		field, fallback, hasFallback := strings.Cut(inner, "|")
-		field = strings.TrimSpace(field)
-
-		// Apply alias
-		if alias, ok := aliases[field]; ok {
-			field = alias
-		}
-
-		// Special computed tokens
-		switch field {
-		case "distance_km":
-			if d, ok := actMap["distance_m"]; ok && d != nil {
-				return fmt.Sprintf("%d km", int(math.Round(rules.ToFloat(d)/1000)))
-			}
-		case "weekday":
-			if t, ok := actMap["started_at"].(time.Time); ok {
-				days := []string{"Sonntag", "Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag"}
-				return days[t.Weekday()]
-			}
-		case "elevation_gain":
-			if v, ok := actMap["elevation_gain_m"]; ok && v != nil {
-				return fmt.Sprintf("%.0f", rules.ToFloat(v))
-			}
-		case "duration":
-			if v, ok := actMap["moving_time_s"]; ok && v != nil {
-				s := int(rules.ToFloat(v))
-				if s >= 3600 {
-					return fmt.Sprintf("%dh%02dm", s/3600, (s%3600)/60)
-				}
-				return fmt.Sprintf("%dm", s/60)
-			}
-		case "country":
-			field = "start_country"
-		}
-
-		// Direct field lookup
-		if val, ok := actMap[field]; ok && val != nil {
-			return fmt.Sprintf("%v", val)
-		}
-
-		// Fallback or empty string
-		if hasFallback {
-			return fallback
-		}
-		return ""
-	})
 }

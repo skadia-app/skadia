@@ -78,6 +78,9 @@ func buildActions() []ActionDefinition {
 	add("set_visibility", "visibility", "", false)
 	add("set_sport_type", "sport_type sub_type", "", false)
 	add("set_name", "template", "", false)
+	add("prepend_title", "template overwrite_manual", "", false)
+	add("append_title", "template overwrite_manual", "", false)
+	add("set_description", "template only_if_empty", "", false)
 	add("set_intensity", "intensity", "", false)
 	for _, m := range systemModifiers() {
 		add(m.Action, m.Param+" value", "", false)

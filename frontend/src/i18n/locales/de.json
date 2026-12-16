@@ -2775,6 +2775,19 @@
     }
   },
   "ruleEditor": {
+    "text": {
+      "sampleTitle": "Morgenrunde",
+      "example": "Beispiel",
+      "empty": "Leeres Ergebnis",
+      "unknown": "Unbekannte Platzhalter: {{tokens}}",
+      "limit": "Maximal {{limit}} Zeichen.",
+      "stable": "Für feste Zusätze gedacht. Nutze bei wechselnden Werten oder mehreren Zusätzen die Aktion „Titel setzen“.",
+      "onlyEmpty": "Nur bei leerer Beschreibung",
+      "overwrite": "Auch manuell bearbeitete Titel ändern",
+      "replace": "Vorhandene Beschreibung ersetzen",
+      "required": "Gib eine Vorlage ein.",
+      "recursive": "Für {title} brauchst du die Aktion „Titel setzen“."
+    },
     "conflict": {
       "message": "Die Regel wurde inzwischen geändert. Dein Entwurf ist noch hier. Wenn du den aktuellen Stand lädst, wird der Entwurf ersetzt.",
       "keep": "Entwurf behalten",
@@ -3133,7 +3146,6 @@
       "yesWithLabel": "Ja ({{label}})",
       "noWithoutLabel": "Nein (kein {{label}})",
       "newTitle": "Neuer Titel",
-      "templateHelp": "Platzhalter: {city}, {distance_km}, {sport}",
       "chooseIntensity": "Intensität wählen...",
       "yesExclude": "Ja (ausschließen)",
       "noInclude": "Nein (einschließen)",
@@ -3283,6 +3295,9 @@
         "set_visibility": "Sichtbarkeit",
         "set_sport_type": "Sportart",
         "set_electric": "E-Antrieb",
+        "prepend_title": "Vor den Titel setzen",
+        "append_title": "An den Titel anhängen",
+        "set_description": "Beschreibung festlegen",
         "set_name": "Titel",
         "set_intensity": "Intensität",
         "set_indoor": "Indoor",
@@ -3487,6 +3502,9 @@
       "invalid_reference": "Ein verknüpfter Eintrag ist nicht verfügbar.",
       "external_suppressed": "Diese Aktion läuft beim manuellen Anwenden nicht.",
       "source_unavailable": "Daten nicht verfügbar",
+      "manual_title": "Manueller Titel geschützt",
+      "empty_template": "Vorlage ergibt keinen Text",
+      "description_not_empty": "Beschreibung bereits vorhanden",
       "manual_assignment": "Manuelle Zuordnung geschützt",
       "removed_by_user": "Manuell entfernt",
       "ineligible_sport": "Für diese Sportart nicht zulässig",
@@ -4262,6 +4280,8 @@
       "toasts": {
         "ruleCreated": "Pendel-Regel erstellt",
         "routeAdded": "Pendel-Route hinzugefügt",
+        "applyFailed": "Pendel-Regel gespeichert. Die Verarbeitung der Aktivität ist fehlgeschlagen.",
+        "savedOnly": "Pendel-Regel gespeichert. Die Aktivität bleibt unverändert.",
         "routeAlreadyExists": "Strecke bereits in Pendel-Regel vorhanden",
         "createFailed": "Fehler beim Erstellen der Regel"
       }

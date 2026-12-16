@@ -1,0 +1,92 @@
+[
+  {
+    "name": "legacy aliases and half kilometre rounding",
+    "template": "{sport} {sport_type} {sub_type} {title} ({distance_km}) {elevation_gain} {duration}",
+    "input": {"sport_type":"running","sub_type":"trail","title":"Morning","distance_m":42500,"elevation_gain_m":802.5,"moving_time_s":3912},
+    "want": "running running trail Morning (43 km) 802 1h05m"
+  },
+  {
+    "name": "city and country aliases",
+    "template": "{city} {start_city} {end_city} {country} {start_country} {start_state} {highest_summit} {gear_name}",
+    "input": {"start_city":"Bay","end_city":"Lake","start_country":"Land","start_state":"South","highest_summit":"Peak","gear_name":"Pair"},
+    "want": "Bay Bay Lake Land Land South Peak Pair"
+  },
+  {
+    "name": "metric default with legacy short distance",
+    "template": "{distance_km} / {distance} / {duration} / {avg_temp} / {tss}",
+    "input": {"distance_m":425,"moving_time_s":2570,"weather_temp_c":0,"avg_temperature_c":4,"tss":0},
+    "want": "0.4 km / 0,4 km / 42m / 0,0 °C / 0"
+  },
+  {
+    "name": "imperial distance weather and fractional load",
+    "template": "{distance_km} / {distance} / {avg_temp} / {tss}",
+    "input": {"distance_m":16093.44,"weather_temp_c":10,"avg_temperature_c":-3,"tss":12.5},
+    "options":{"locale":"en-US","units":"imperial"},
+    "want": "16 km / 10.0 mi / 50.0 °F / 13"
+  },
+  {
+    "name": "fixed offset rollover and sensor fallback",
+    "template": "{weekday} {sport_label} {weather_condition} {distance} {avg_temp}",
+    "input":{"started_at":"2026-03-15T20:00:00Z","timezone":"UTC+05:45","sport_type":"running","weather_condition":"Regen","distance_m":1550,"avg_temperature_c":-2.25},
+    "options":{"locale":"de"},
+    "want":"Montag Laufen Regen 1,6 km -2,3 °C"
+  },
+  {
+    "name":"summer time in a named zone",
+    "template":"{weekday} {sport_label} {weather_condition}",
+    "input":{"started_at":"2026-07-12T22:30:00Z","timezone":"Europe/Paris","sport_type":"running","weather_condition":"Nebel"},
+    "options":{"locale":"fr-FR"},
+    "want":"lundi Course à pied Brouillard"
+  },
+  {
+    "name":"invalid zone falls back to UTC",
+    "template":"{weekday} {sport_label} {weather_condition}",
+    "input":{"started_at":"2026-07-12T22:30:00Z","timezone":"+14:01","sport_type":"running","weather_condition":"klar"},
+    "options":{"locale":"it"},
+    "want":"domenica Corsa Sereno"
+  },
+  {
+    "name":"negative offset and unknown sport",
+    "template":"{weekday} {sport_label} {weather_condition}",
+    "input":{"started_at":"2026-07-13T00:30:00Z","timezone":"-01:30","sport_type":"new_sport","weather_condition":"klar"},
+    "options":{"locale":"es"},
+    "want":"domingo new_sport Despejado"
+  },
+  {
+    "name":"safe scalar values",
+    "template":"{avg_heart_rate} bpm {avg_power_w} W {max_elevation_m} m {is_indoor}",
+    "input":{"avg_heart_rate":125,"avg_power_w":0,"max_elevation_m":435,"is_indoor":false},
+    "want":"125 bpm 0 W 435 m false"
+  },
+  {
+    "name":"unknown and structured fields",
+    "template":"{unknown|ok} {device_serial_number} {rule_pending_import} {segment_efforts} {__proto__} {constructor} {title|empty} {gear_name} {timezone} {started_at}",
+    "input":{"unknown":"hidden","device_serial_number":"hidden","rule_pending_import":true,"segment_efforts":[1],"title":["bad"],"gear_name":{"name":"bad"},"timezone":"UTC","started_at":"2026-07-12T22:30:00Z"},
+    "want":"ok empty"
+  },
+  {
+    "name":"control characters spacing and empty parentheses",
+    "template":"  { title }\r\n\t( {city} )  { x |two|words}   ( {empty} )",
+    "input":{"title":"Ride\u0000one\u0085two"},
+    "want":"Ride one two two|words"
+  },
+  {
+    "name":"non-recursive substitution",
+    "template":"{title} {city|nearby}",
+    "input":{"title":"{city}","start_city":""},
+    "want":"{city} nearby"
+  },
+  {
+    "name":"missing city inside a compound name and near-zero temperature",
+    "template":"A({city})B {avg_temp}",
+    "input":{"avg_temperature_c":-0.01},
+    "want":"AB 0,0 °C"
+  },
+  {
+    "name":"multiline cleanup",
+    "template":"  {title} \r\n  {city|South}  ({gear_name})\n\n  {sport}   ",
+    "input":{"title":"A\tB","sport_type":"hiking"},
+    "options":{"multiline":true},
+    "want":"A B\nSouth\n\nhiking"
+  }
+]

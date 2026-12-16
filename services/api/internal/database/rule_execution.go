@@ -304,10 +304,30 @@ func clearAbandonedGear(ctx context.Context, tx pgx.Tx, userID, except string, i
 }
 
 func (db *DB) refreshUsage(ctx context.Context, userID, activityID string, requested []string, deliver bool) error {
+	return db.changeAndRefreshUsage(ctx, userID, activityID, requested, deliver, nil)
+}
+
+// An immediate primary assignment and its usage totals must commit together.
+// Lock the activity before reading the old primary, then lock both gear rows
+// in the same order used by import completion before changing any references.
+func (db *DB) changeAndRefreshUsage(ctx context.Context, userID, activityID string, requested []string, deliver bool, assign func(pgx.Tx) (bool, error)) error {
 	var hooks []queuedGearHook
 	err := db.WithUserTx(ctx, userID, func(tx pgx.Tx) error {
 		ids := slices.DeleteFunc(slices.Clone(requested), func(id string) bool { return id == "" })
-		if activityID != "" {
+		if assign != nil {
+			var exists bool
+			if err := tx.QueryRow(ctx, `SELECT true FROM activities WHERE user_id=$1 AND id=$2 FOR UPDATE`, userID, activityID).Scan(&exists); err != nil {
+				return err
+			}
+			var current string
+			err := tx.QueryRow(ctx, `SELECT gear_id::text FROM activity_gear_assignments
+				WHERE user_id=$1 AND activity_id=$2 AND role_key='primary' FOR UPDATE`, userID, activityID).Scan(&current)
+			if err == nil {
+				ids = append(ids, current)
+			} else if !errors.Is(err, pgx.ErrNoRows) {
+				return err
+			}
+		} else if activityID != "" {
 			if err := tx.QueryRow(ctx, `SELECT (a.rule_pending_gear_ids || ARRAY(SELECT gear_id FROM activity_gear_assignments WHERE user_id=$1 AND activity_id=$2))::text[]
  FROM activities a WHERE a.id=$2 AND a.user_id=$1 FOR UPDATE`, userID, activityID).Scan(&ids); err != nil {
 				return err
@@ -324,7 +344,11 @@ func (db *DB) refreshUsage(ctx context.Context, userID, activityID string, reque
 		if err != nil {
 			return err
 		}
-		if activityID != "" {
+		if assign != nil {
+			if changed, err := assign(tx); err != nil || (!changed && len(abandoned) == 0) {
+				return err
+			}
+		} else if activityID != "" {
 			if _, err = tx.Exec(ctx, `UPDATE activities SET rule_pending_gear_ids='{}',rule_gear_handoff_until=NULL,rule_unavailable_sources=array_remove(rule_unavailable_sources,'processing') WHERE user_id=$1 AND id=$2`, userID, activityID); err != nil {
 				return err
 			}
