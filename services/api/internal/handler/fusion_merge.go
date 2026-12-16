@@ -49,29 +49,6 @@ type fusionMergeResponse struct {
 	Warnings []string `json:"warnings,omitempty"`
 }
 
-// validStreamFields mappt logische Feld-Namen auf activity_streams-Spaltennamen.
-var validStreamFields = map[string]string{
-	// Kern
-	"hr":          "heart_rate",
-	"power":       "power_w",
-	"cadence":     "cadence",
-	"temperature": "temperature_c",
-	"gps":         "gps",
-	"altitude":    "altitude_m",
-	"speed":       "speed_ms",
-	// Running Dynamics
-	"gct":                  "ground_contact_time_ms",
-	"vertical_oscillation": "vertical_oscillation_mm",
-	"stance_time":          "stance_time_percent",
-	"step_length":          "step_length_mm",
-	"left_right_balance":   "left_right_balance",
-	// Pedal Analytics
-	"torque_effectiveness_l": "left_torque_effectiveness_pct",
-	"torque_effectiveness_r": "right_torque_effectiveness_pct",
-	"pedal_smoothness_l":     "left_pedal_smoothness_pct",
-	"pedal_smoothness_r":     "right_pedal_smoothness_pct",
-}
-
 // deriveFusionMemberships builds the membership list from the merge request.
 // "fuse"-literal (GPS stitching) expands to one row per source in allSources.
 // Concrete source-ids produce exactly one row each.
@@ -1003,65 +980,6 @@ func (h *Handler) writeFusionMeta(cleanupCtx context.Context, freshMerged *model
 	sidecar.WriteMetaCompanionFor(cleanupCtx, h.ShadowFS, h.DB, freshMerged.UserID, freshMerged.ID, freshMerged.FileID, meta)
 }
 
-// fusionMergeStreamColumn kopiert eine einzelne Stream-Spalte von sourceID → tempName.
-// tempName ist die TEMP TABLE (kein Hypertable), UPDATE funktioniert zuverlässig.
-// s liest aus activity_streams (kann compressed sein) → nur JOIN/SELECT, kein UPDATE dort.
-func fusionMergeStreamColumn(ctx context.Context, q database.Querier, tempName, sourceID, column string) error {
-	query := fmt.Sprintf(`
-		UPDATE %s t
-		SET %s = s.%s
-		FROM (
-			SELECT DISTINCT ON (time) time, %s
-			FROM activity_streams
-			WHERE activity_id = $1
-			  AND %s IS NOT NULL
-			ORDER BY time, %s DESC
-		) s
-		WHERE t.time = s.time`,
-		tempName, column, column, column, column, column)
-	_, err := q.Exec(ctx, query, sourceID)
-	return err
-}
-
-// fusionMergeGPSFromSource kopiert lat/lng von sourceID → tempName (timestamp-matched).
-// tempName ist die TEMP TABLE (kein Hypertable), UPDATE funktioniert zuverlässig.
-// s liest aus activity_streams (kann compressed sein) → nur JOIN/SELECT, kein UPDATE dort.
-func fusionMergeGPSFromSource(ctx context.Context, q database.Querier, tempName, sourceID string) error {
-	// Copy the whole GPS package (position + derived metrics) in one UPDATE.
-	// Without distance_m/speed_ms/altitude_m the merged activity's stream chart has
-	// no x-axis (all points collapse at distance=0) and no speed/pace curve.
-	// altitude_m is included here even though it has its own FieldMap key — the
-	// separate "altitude" overlay runs afterwards and overwrites this value when
-	// the user picked a different source for altitude.
-	_, err := q.Exec(ctx, fmt.Sprintf(`
-		UPDATE %s t
-		SET lat            = s.lat,
-		    lng            = s.lng,
-		    altitude_m     = COALESCE(s.altitude_m,     t.altitude_m),
-		    distance_m     = COALESCE(s.distance_m,     t.distance_m),
-		    speed_ms       = COALESCE(s.speed_ms,       t.speed_ms),
-		    gps_accuracy_m = COALESCE(s.gps_accuracy_m, t.gps_accuracy_m),
-		    heading        = COALESCE(s.heading,        t.heading)
-		FROM (
-			SELECT DISTINCT ON (time)
-			       time, lat, lng, altitude_m, distance_m, speed_ms, gps_accuracy_m, heading
-			FROM activity_streams
-			WHERE activity_id = $1
-			  AND lat IS NOT NULL
-			  AND lng IS NOT NULL
-			ORDER BY time,
-			         altitude_m DESC NULLS LAST,
-			         distance_m DESC NULLS LAST,
-			         speed_ms DESC NULLS LAST,
-			         gps_accuracy_m ASC NULLS LAST,
-			         heading DESC NULLS LAST,
-			         lat, lng
-		) s
-		WHERE t.time = s.time`, tempName),
-		sourceID)
-	return err
-}
-
 // fusionMergeActivityTags copies all tag associations from sourceID to targetID
 // using the provided Querier (pool or transaction).
 // Returns (warnings, nil) on partial failure (inner-loop INSERT or TEXT[] sync errors).
@@ -1648,77 +1566,8 @@ func (h *Handler) FusionMerge(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Only the timeline and field overlays use physical legs. Keep the
-	// original recording IDs for group membership, audit and revert.
-	tracks := make(map[string][]string, len(req.Sources))
-	var streamIDs []string
-	for _, id := range req.Sources {
-		ids := []string{id}
-		if activities[id].SportType == "multisport" {
-			ids, err = database.FusionTrackIDsOn(ctx, tx, userID, id)
-			if err != nil || len(ids) == 0 {
-				httputil.WriteError(w, http.StatusInternalServerError, "Internal Server Error", "failed to resolve multisport sources", r.URL.Path)
-				return
-			}
-		}
-		tracks[id] = ids
-		streamIDs = append(streamIDs, ids...)
-	}
-
-	// 2b. TEMP TABLE erstellen + Unified Timeline hineinfügen.
-	// Alle Overlays werden auf der TEMP TABLE gemacht (kein Hypertable → kein Compression-Problem).
-	// finalizeStreamsMerge schreibt danach in activity_streams.
-	tempName, err := createTempMergedStreams(ctx, tx)
-	if err != nil {
-		slog.Error("fusion-merge: create temp table failed", "error", err)
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Server Error", "failed to create temp table", r.URL.Path)
-		return
-	}
-
-	if err := insertUnifiedTimelineInto(ctx, tx, tempName, merged.ID, streamIDs); err != nil {
-		slog.Error("fusion-merge: build unified timeline failed", "error", err)
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Server Error", "failed to build unified timeline", r.URL.Path)
-		return
-	}
-
-	// GPS includes altitude, so a separate altitude selection must always
-	// run after it, independently of map iteration order.
-	if gps := req.FieldMap["gps"]; gps != "" {
-		if gps == "fuse" || len(tracks[gps]) > 1 {
-			// Stitch each recording's legs before comparing recorders, so the
-			// primary selection applies across every leg of the same recording.
-			sources, config := req.Sources, req.GPSFusionConfig
-			if gps != "fuse" {
-				sources, config = []string{gps}, nil
-			}
-			if err = h.fuseGPSTracks(ctx, tx, tempName, merged.ID, sources, tracks, config); err != nil {
-				httputil.WriteError(w, http.StatusInternalServerError, "Internal Server Error", err.Error(), r.URL.Path)
-				return
-			}
-		} else if err := fusionMergeGPSFromSource(ctx, tx, tempName, tracks[gps][0]); err != nil {
-			slog.Error("fusion-merge: GPS merge failed", "error", err)
-			httputil.WriteError(w, http.StatusInternalServerError, "Internal Server Error", "GPS merge failed", r.URL.Path)
-			return
-		}
-	}
-	for field, sourceID := range req.FieldMap {
-		if field == "gps" {
-			continue
-		}
-		col := validStreamFields[field]
-		for _, id := range tracks[sourceID] {
-			if err := fusionMergeStreamColumn(ctx, tx, tempName, id, col); err != nil {
-				slog.Error("fusion-merge: stream column merge failed", "field", field, "col", col, "error", err)
-				httputil.WriteError(w, http.StatusInternalServerError, "Internal Server Error", fmt.Sprintf("merge field %s failed", field), r.URL.Path)
-				return
-			}
-		}
-	}
-
-	// 3b. TEMP TABLE → activity_streams finalisieren.
-	if err := finalizeStreamsMerge(ctx, tx, tempName, merged.ID); err != nil {
-		slog.Error("fusion-merge: finalize streams merge failed", "error", err)
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Server Error", "failed to finalize streams", r.URL.Path)
+	if err := h.mergeFusionStreamsTx(ctx, tx, input, merged.ID); err != nil {
+		httputil.WriteError(w, http.StatusInternalServerError, "Internal Server Error", err.Error(), r.URL.Path)
 		return
 	}
 
@@ -1927,105 +1776,6 @@ func (h *Handler) FusionMerge(w http.ResponseWriter, r *http.Request) {
 		ID:       merged.ID,
 		Warnings: mergeWarnings,
 	})
-}
-
-// createTempMergedStreams erstellt eine TEMP TABLE mit identischer Struktur zu
-// activity_streams plus einem UNIQUE INDEX auf (time). Da TEMP-Tables keine
-// Hypertable-Compression kennen, funktionieren UPDATE und ON CONFLICT darauf
-// zuverlässig — auch wenn die Quell-Daten in compressed TimescaleDB-Chunks liegen.
-// ON COMMIT DROP: Die Tabelle wird automatisch am Transaktions-Ende gelöscht.
-func createTempMergedStreams(ctx context.Context, q database.Querier) (string, error) {
-	tempName := fmt.Sprintf("merged_streams_tmp_%s", strings.ReplaceAll(uuid.New().String(), "-", ""))
-	// INCLUDING DEFAULTS INCLUDING CONSTRAINTS INCLUDING GENERATED: erbt DEFAULT-Werte,
-	// CHECK-Constraints und GENERATED-Spalten. FK-Constraints werden via LIKE nie vererbt
-	// (PostgreSQL-Semantik), daher ist das für TEMP-Tables safe. INCLUDING ALL würde
-	// zusätzlich Storage-Parameter und Statistiken vererben — nicht sinnvoll für TEMP.
-	if _, err := q.Exec(ctx, fmt.Sprintf(
-		`CREATE TEMP TABLE %s (LIKE activity_streams INCLUDING DEFAULTS INCLUDING CONSTRAINTS INCLUDING GENERATED) ON COMMIT DROP`, tempName,
-	)); err != nil {
-		return "", fmt.Errorf("create temp table: %w", err)
-	}
-	// (activity_id, time) statt nur (time): semantisch korrekt, da activity_id
-	// in der TEMP TABLE immer mergedID ist, aber verhindert stille Fehler wenn
-	// zwei Quellen denselben Timestamp haben.
-	if _, err := q.Exec(ctx, fmt.Sprintf(
-		`CREATE UNIQUE INDEX ON %s (activity_id, time)`, tempName,
-	)); err != nil {
-		return "", fmt.Errorf("create unique index on temp table: %w", err)
-	}
-	return tempName, nil
-}
-
-// insertUnifiedTimelineInto fügt UNION-Timestamps aller sourceIDs in die TEMP TABLE ein.
-// activity_id wird auf mergedID gesetzt, alle anderen Felder bleiben NULL.
-func insertUnifiedTimelineInto(ctx context.Context, q database.Querier, tempName, mergedID string, sourceIDs []string) error {
-	if len(sourceIDs) == 0 {
-		return nil
-	}
-
-	args := make([]any, 0, len(sourceIDs)+1)
-	args = append(args, mergedID)
-
-	var unions []string
-	for i, id := range sourceIDs {
-		paramIdx := i + 2
-		unions = append(unions, fmt.Sprintf(
-			`SELECT DISTINCT time FROM activity_streams WHERE activity_id = $%d`, paramIdx))
-		args = append(args, id)
-	}
-
-	query := fmt.Sprintf(`
-		INSERT INTO %s (activity_id, time)
-		SELECT $1, t.time FROM (
-			%s
-		) t
-		GROUP BY t.time
-		ORDER BY t.time ASC`,
-		tempName, strings.Join(unions, " UNION ALL "))
-
-	_, err := q.Exec(ctx, query, args...)
-	return err
-}
-
-// copyTargetStreamsInto kopiert alle Felder der Ziel-Aktivität in die TEMP TABLE.
-// Wird als initialer Copy verwendet, bevor Overlays angewendet werden.
-//
-// Implementiert als zwei Statements ohne Spaltenliste, damit zukünftige
-// activity_streams-Erweiterungen (ADD COLUMN) automatisch mitgehen — TEMP wurde
-// via `LIKE activity_streams` strukturidentisch erstellt, daher ist `SELECT *`
-// safe. Das anschließende UPDATE setzt activity_id auf mergedID um.
-func copyTargetStreamsInto(ctx context.Context, q database.Querier, tempName, mergedID, targetID string) error {
-	if _, err := q.Exec(ctx, fmt.Sprintf(
-		`INSERT INTO %s SELECT * FROM activity_streams WHERE activity_id = $1 ORDER BY time ASC`,
-		tempName,
-	), targetID); err != nil {
-		return fmt.Errorf("copy target streams: %w", err)
-	}
-	if _, err := q.Exec(ctx, fmt.Sprintf(
-		`UPDATE %s SET activity_id = $1`, tempName,
-	), mergedID); err != nil {
-		return fmt.Errorf("rewrite activity_id in temp: %w", err)
-	}
-	return nil
-}
-
-// finalizeStreamsMerge kopiert alle Rows aus der TEMP TABLE in activity_streams.
-// activity_id ist bereits korrekt gesetzt (mergedID), kein Override nötig.
-func finalizeStreamsMerge(ctx context.Context, q database.Querier, tempName, mergedID string) error {
-	// The time span of the rows written widens the merged activity's stream
-	// time range (min/max are NULL for an empty TEMP TABLE: nothing to widen).
-	var lo, hi *time.Time
-	if err := q.QueryRow(ctx, fmt.Sprintf(
-		`SELECT min(time), max(time) FROM %s`, tempName,
-	)).Scan(&lo, &hi); err != nil {
-		return fmt.Errorf("stream time span of the merge: %w", err)
-	}
-	if _, err := q.Exec(ctx, fmt.Sprintf(
-		`INSERT INTO activity_streams SELECT * FROM %s ORDER BY time ASC`, tempName,
-	)); err != nil {
-		return err
-	}
-	return database.BumpStreamsRevWidenTx(ctx, q, mergedID, lo, hi)
 }
 
 // computeElevationFromStreams berechnet kumulativen elevation_gain_m / _loss_m

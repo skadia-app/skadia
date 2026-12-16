@@ -42,7 +42,7 @@ type streamTimeWriterClass struct {
 // (collectStreamWriteSites) by what it does to the stream time range.
 var streamTimeWriters = map[string]streamTimeWriterClass{
 	"internal/database/activity_streams.go:copyStreams":         {kind: streamTimeWiden, via: "InsertStreamsTx"},
-	"internal/handler/fusion_merge.go:finalizeStreamsMerge":     {kind: streamTimeWiden},
+	"internal/handler/fusion_streams.go:finalizeStreamsMerge":   {kind: streamTimeWiden},
 	"internal/database/activity_streams.go:UpdateStreamSpeeds":  {kind: streamTimeKeep},
 	"internal/handler/activity_edit_ops.go:mergeStreamFieldsTx": {kind: streamTimeKeep},
 	"internal/handler/editor.go:applyGPSEditsToStreams":         {kind: streamTimeKeep},
@@ -60,7 +60,7 @@ var streamTimeCarriers = map[string][]string{
 		"internal/database/stream_time_range.go:BumpStreamsRevWidenTx",
 	},
 	"BumpStreamsRevWidenTx": {
-		"internal/handler/fusion_merge.go:finalizeStreamsMerge",
+		"internal/handler/fusion_streams.go:finalizeStreamsMerge",
 	},
 	"bumpStreamsRevKeepTimesTx": {
 		"internal/database/activity_streams.go:UpdateStreamSpeeds",
