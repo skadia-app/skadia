@@ -141,7 +141,7 @@ var streamConsumers = map[string]streamConsumer{
 	"internal/handler/editor.go:recalcActivityMetricsFromStreams:GetStreamPoints":                     {consumerRaw, "editor recalculation computes new file values"},
 	"internal/handler/export_zip.go:exportActivityBytes:GetEffectiveStreamPoints":                     {consumerEffective, "generated exports serialise effective values"},
 	"internal/handler/fusion_streams.go:updateFusionWindowTx:sql":                                     {consumerRaw, "builds the fused stream and its file values"},
-	"internal/handler/fusion_merge.go:RevertFusion:GetEffectiveStreamPoints":                          {consumerEffective, "best efforts after revert"},
+	"internal/handler/fusion_revert.go:restoreFusionEffort:GetEffectiveStreamPoints":                  {consumerEffective, "best efforts after revert"},
 	"internal/handler/fusion_merge_totals.go:computeFusionTotals:sql":                                 {consumerRaw, "builds the fused stream and its file values"},
 	"internal/handler/fusion_merge_totals.go:computeElevationFromStreams:sql":                         {consumerRaw, "fusion elevation from the stored rows"},
 	"internal/handler/fusion_streams.go:copyTargetStreamsInto:sql":                                    {consumerRaw, "builds the fused stream"},
