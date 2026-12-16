@@ -599,6 +599,7 @@ func mountAPIRoutes(
 
 			r.Get("/automation-rules", h.ListRules)
 			r.Post("/automation-rules", h.CreateRule)
+			r.Get("/automation-rules/{id}", h.GetRule)
 			r.Put("/automation-rules/{id}", h.UpdateRule)
 			r.Put("/automation-rules/{id}/gear-delivery", h.SetGearDelivery)
 			r.Delete("/automation-rules/{id}", h.DeleteRule)

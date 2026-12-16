@@ -29,7 +29,7 @@ var ExportDenyColumns = map[string][]string{
 		"fusion_invalidated_at",
 	},
 	"activities":           {"rule_pending_gear_ids", "rule_unavailable_sources", "rule_gear_handoff_until"},
-	"automation_rules":     {"gear_delivery_digest"},
+	"automation_rules":     {"gear_delivery_digest", "version"},
 	"agent_audit_log":      {"args", "result_detail"},
 	"agent_confirmations":  {"args", "metadata"},
 	"object_access_grants": {"link_token_hash"},

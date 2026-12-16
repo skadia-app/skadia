@@ -125,3 +125,49 @@ func TestExecuteStartRecomputeActivitiesRaceRunsWithoutJobRow(t *testing.T) {
 		t.Fatalf("rows = %d status = %s, want the untouched concurrent row only", n, status)
 	}
 }
+
+func TestRetroactiveRuleReservesBeforeCommit(t *testing.T) {
+	ctx := t.Context()
+	pool := testdb.Open(t)
+	db := &database.DB{Pool: pool}
+	owner := insertActivityToolUser(t, pool)
+	rule := insertAutomationRuleToolRule(t, db, owner, "Rule")
+	args, err := json.Marshal(map[string]string{"rule_id": rule.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var callbacks []func(context.Context)
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	deps := &WriteExecutionDeps{Deps: &Deps{DB: db}, Tx: tx, AfterCommit: &callbacks}
+	if _, err := executeApplyAutomationRuleRetroactively(ctx, deps, owner, args); err != nil {
+		t.Fatal(err)
+	}
+	id, err := database.GetRunningRuleApplyJobID(ctx, tx, owner)
+	if err != nil || id == "" || len(callbacks) != 1 {
+		t.Fatalf("reservation %q callbacks=%d: %v", id, len(callbacks), err)
+	}
+	if visible, err := database.GetRunningRuleApplyJobID(ctx, pool, owner); err != nil || visible != "" {
+		t.Fatalf("job visible before commit: %q %v", visible, err)
+	}
+	if err := tx.Rollback(ctx); err != nil {
+		t.Fatal(err)
+	}
+	existing, created, err := db.InsertRuleApplyJobGuarded(ctx, owner, "apply_rules", nil, nil, 0)
+	if err != nil || !created {
+		t.Fatalf("after rollback: %v", err)
+	}
+	tx, err = pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	deps.Tx = tx
+	callbacks = nil
+	if _, err := executeApplyAutomationRuleRetroactively(ctx, deps, owner, args); err == nil || !strings.Contains(err.Error(), existing) || len(callbacks) != 0 {
+		t.Fatalf("conflict: %v callbacks=%d", err, len(callbacks))
+	}
+}

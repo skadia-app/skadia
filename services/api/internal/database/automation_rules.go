@@ -13,7 +13,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/rules"
 )
 
-const ruleSelectCols = `id, user_id, name, is_active, priority, conditions, conditions_logic, condition_groups, actions, times_applied, created_at, is_system, system_type, trigger_event, stop_on_match, apply_retroactively, last_evaluated_at, last_matched_count, last_warning_at, last_warning_code, last_warning_message, branches, gear_delivery_digest`
+const ruleSelectCols = `id, user_id, name, is_active, priority, conditions, conditions_logic, condition_groups, actions, times_applied, COALESCE(created_at, updated_at), is_system, system_type, trigger_event, stop_on_match, apply_retroactively, last_evaluated_at, last_matched_count, last_warning_at, last_warning_code, last_warning_message, branches, gear_delivery_digest, version, updated_at`
 
 func scanRule(row pgx.Row) (*model.AutomationRule, error) {
 	return scanOptionalRow(row, scanRuleRow)
@@ -29,7 +29,7 @@ func scanRuleRow(r *model.AutomationRule, row pgx.Row) error {
 		&r.TriggerEvent, &r.StopOnMatch, &r.ApplyRetroactive,
 		&r.LastEvaluatedAt, &r.LastMatchedCount,
 		&r.LastWarningAt, &r.LastWarningCode, &r.LastWarningMsg,
-		&r.Branches, &digest,
+		&r.Branches, &digest, &r.Version, &r.UpdatedAt,
 	)
 	if err != nil {
 		return err
@@ -69,11 +69,11 @@ func (db *DB) listRulesOn(ctx context.Context, q Querier, userID string) ([]mode
 	query := fmt.Sprintf(`SELECT ar.id, ar.user_id, ar.name, ar.is_active, ar.priority,
 			        ar.conditions, ar.conditions_logic, ar.condition_groups, ar.actions,
 				        %s,
-				        ar.created_at, ar.is_system, ar.system_type,
+				        COALESCE(ar.created_at, ar.updated_at), ar.is_system, ar.system_type,
 				        ar.trigger_event, ar.stop_on_match, ar.apply_retroactively,
 				        ar.last_evaluated_at, ar.last_matched_count,
 				        ar.last_warning_at, ar.last_warning_code, ar.last_warning_message,
-				        ar.branches,ar.gear_delivery_digest
+				        ar.branches, ar.gear_delivery_digest, ar.version, ar.updated_at
 				 FROM automation_rules ar WHERE ar.user_id = $1 ORDER BY ar.priority, ar.name, ar.id`, timesAppliedExpr)
 	rows, err := q.Query(ctx, query, args...)
 	if err != nil {
@@ -158,6 +158,9 @@ func (db *DB) createRuleOn(ctx context.Context, tx pgx.Tx, userID string, create
 	return &r, nil
 }
 
+// ErrRuleVersionMismatch accompanies the locked revision that rejected a write.
+var ErrRuleVersionMismatch = errors.New("automation rule version mismatch")
+
 func (db *DB) UpdateRule(ctx context.Context, id string, userID string, update *model.AutomationRuleUpdate) (*model.AutomationRule, error) {
 	var rule *model.AutomationRule
 	err := db.WithUserTx(ctx, userID, func(tx pgx.Tx) error {
@@ -181,6 +184,9 @@ func (db *DB) updateRuleOn(ctx context.Context, tx pgx.Tx, id string, userID str
 	current, loadErr := scanRule(q.QueryRow(ctx, `SELECT `+ruleSelectCols+` FROM automation_rules WHERE id=$1 AND user_id=$2 FOR UPDATE`, id, userID))
 	if loadErr != nil || current == nil {
 		return nil, loadErr
+	}
+	if update.ExpectedVersion != nil && *update.ExpectedVersion != current.Version {
+		return current, ErrRuleVersionMismatch
 	}
 	currentIsActive, isSystem, sysType := current.IsActive, current.IsSystem, current.SystemType
 	currentConditions, currentConditionGroups, currentActions, currentBranches := current.Conditions, current.ConditionGroups, current.Actions, current.Branches
@@ -365,7 +371,7 @@ func (db *DB) updateRuleOn(ctx context.Context, tx pgx.Tx, id string, userID str
 
 	args := append(b.Args(), id, userID)
 	query := fmt.Sprintf(
-		`UPDATE automation_rules SET %s WHERE id = $%d AND user_id = $%d
+		`UPDATE automation_rules SET %s, version = version + 1, updated_at = NOW() WHERE id = $%d AND user_id = $%d
 		 RETURNING `+ruleSelectCols,
 		b.Clause(), b.NextIdx(), b.NextIdx()+1,
 	)

@@ -5,7 +5,7 @@ import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import AutomationRulesPage from '../AutomationRulesPage'
 import { ApiError } from '@/api/client'
-import { applyRules, dryRunSingleRule, setGearDelivery, dryRunAllRules, updateRule } from '@/api/rules'
+import { fetchRules, applyRules, dryRunSingleRule, setGearDelivery, dryRunAllRules, updateRule } from '@/api/rules'
 import type { AutomationRule } from '@/api/types'
 import { ToastProvider, useToast } from '@/lib/toast'
 import { i18n } from '@/i18n/i18n'
@@ -97,6 +97,8 @@ function rule(overrides: Partial<AutomationRule>): AutomationRule {
     times_applied: 0,
     is_system: false,
     system_type: null,
+    version: 3,
+    updated_at: '2026-06-01T00:00:00Z',
     created_at: '2026-05-03T00:00:00Z',
     ...overrides,
   }
@@ -125,6 +127,7 @@ function renderPage() {
       </ToastProvider>
     </QueryClientProvider>,
   )
+  return client
 }
 
 describe('AutomationRulesPage rule summaries', () => {
@@ -474,6 +477,55 @@ describe('Saved rule previews', () => {
     expect(screen.getByText(/Custom Lift Rule → Tag Lift/)).toBeInTheDocument()
   })
 
+  it.each([409, 412])('preserves the original revision on %i until the draft is explicitly replaced', async status => {
+    const original = rule({
+      name: 'Initial',
+      conditions: [{ field: 'sport_type', op: 'eq', value: 'cycling' }],
+      actions: [{ action: 'notify', params: { template: 'Ready' } }],
+    })
+    rules.push(original)
+    const latest = { ...original, name: 'Remote', priority: 12, version: 4 }
+    const conflict = new ApiError(
+      status,
+      'raw conflict',
+      status === 409 ? { code: 'version_conflict', rule: latest } : { ...latest },
+    )
+    vi.mocked(updateRule).mockRejectedValueOnce(conflict).mockRejectedValueOnce(conflict).mockResolvedValueOnce(latest)
+    const client = renderPage()
+    fireEvent.change(await screen.findByPlaceholderText('Search rules...'), { target: { value: 'Init' } })
+    fireEvent.click(await screen.findByText('Initial'))
+    fireEvent.change(screen.getByDisplayValue('Initial'), { target: { value: 'Draft' } })
+    client.setQueryData(['automation-rules', 'user-1'], [latest, rule({ id: 'extra', name: 'Initial extra' })])
+    await screen.findByText('Initial extra')
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Keep draft' }))
+    expect(updateRule).toHaveBeenLastCalledWith(original.id, { name: 'Draft', version: 3 })
+    expect(screen.getByDisplayValue('Draft')).toBeInTheDocument()
+    fireEvent.change(screen.getByDisplayValue('0'), { target: { value: '2' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    const reload = await screen.findByRole('button', { name: 'Load latest version' })
+    expect(updateRule).toHaveBeenLastCalledWith(
+      original.id,
+      expect.objectContaining({ priority: 2, name: 'Draft', version: 3, actions: original.actions }),
+    )
+    expect(screen.queryByText(/raw conflict/)).toBeNull()
+    vi.mocked(fetchRules).mockResolvedValueOnce([latest])
+    fireEvent.click(reload)
+    fireEvent.change(await screen.findByDisplayValue('Remote'), { target: { value: 'Final' } })
+    expect(screen.getByDisplayValue('12')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(updateRule).toHaveBeenLastCalledWith(original.id, { name: 'Final', version: 4 }))
+  })
+
+  it('guards a toggle with the displayed revision and refreshes on conflict', async () => {
+    vi.mocked(updateRule).mockRejectedValueOnce(new ApiError(412, 'raw conflict'))
+    renderPage()
+    fireEvent.click(await screen.findByRole('switch', { name: /MTB virtuell/ }))
+    expect(await screen.findByText(/Check its current state/)).toBeInTheDocument()
+    expect(updateRule).toHaveBeenCalledWith('tuple-rule', { is_active: false, version: 3 })
+    expect(fetchRules).toHaveBeenCalledTimes(2)
+  })
+
   it('keeps malformed rules visible and renameable without writing a replacement definition', async () => {
     const saved = rule({
       name: 'Damaged rule',
@@ -491,7 +543,7 @@ describe('Saved rule previews', () => {
     expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled()
     fireEvent.change(screen.getByDisplayValue('Damaged rule'), { target: { value: 'Check later' } })
     fireEvent.click(screen.getByRole('button', { name: 'Save' }))
-    await waitFor(() => expect(updateRule).toHaveBeenCalledWith(saved.id, { name: 'Check later' }))
+    await waitFor(() => expect(updateRule).toHaveBeenCalledWith(saved.id, { name: 'Check later', version: 3 }))
   })
 
   it('compares before any bulk change and marks uncertain earlier results', async () => {

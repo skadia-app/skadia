@@ -957,6 +957,8 @@ type RuleDiagnostic struct {
 }
 
 type AutomationRule struct {
+	Version            int              `json:"version"`
+	UpdatedAt          time.Time        `json:"updated_at"`
 	DeliveryEnabled    bool             `json:"delivery_enabled"`
 	ValidationWarnings []RuleDiagnostic `json:"validation_warnings,omitempty"`
 
@@ -1021,6 +1023,7 @@ type AutomationRuleCreate struct {
 
 // AutomationRuleUpdate is the request body for updating an automation rule.
 type AutomationRuleUpdate struct {
+	ExpectedVersion  *int             `json:"version,omitempty"`
 	Name             *string          `json:"name,omitempty"`
 	IsActive         *bool            `json:"is_active,omitempty"`
 	Priority         *int             `json:"priority,omitempty"`

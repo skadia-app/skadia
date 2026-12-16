@@ -277,7 +277,7 @@ func TestCommuteRulePathsRefreshHasAutomation(t *testing.T) {
 	if err != nil || rule == nil {
 		t.Fatalf("GetRule: %v", err)
 	}
-	extBranches := json.RawMessage(`[{"type":"else_if","condition_groups":[{"logic":"and","conditions":[{"field":"has_gps","op":"eq","value":true}]}],"actions":[{"action":"add_tag","params":{"tag_id":"` + commuteTagID + `"}}]}]`)
+	extBranches := makeCommuteBranches("else_if", 11, 12, 13, 14, commuteRadiusM, commuteTagID)
 	if err := extendCommuteRuleRaw(ctx, db, rule, extBranches); err != nil {
 		t.Fatalf("extendCommuteRuleRaw: %v", err)
 	}
@@ -295,7 +295,7 @@ func TestCommuteRulePathsRefreshHasAutomation(t *testing.T) {
 	if hasAuto() {
 		t.Fatal("has_automation = true after deleting commute rule")
 	}
-	freshBranches := json.RawMessage(`[{"type":"if","condition_groups":[{"logic":"and","conditions":[{"field":"has_gps","op":"eq","value":true}]}],"actions":[{"action":"add_tag","params":{"tag_id":"` + commuteTagID + `"}}]}]`)
+	freshBranches := makeCommuteBranches("if", 11, 12, 13, 14, commuteRadiusM, commuteTagID)
 	if _, err := createCommuteRuleRaw(ctx, db, userID, freshBranches); err != nil {
 		t.Fatalf("createCommuteRuleRaw: %v", err)
 	}

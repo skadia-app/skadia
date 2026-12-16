@@ -2090,7 +2090,7 @@ func TestAutomationRuleImportDoesNotLetSeededSystemRuleSwallowExportedState(t *t
 			"tags": {"id", "user_id", "name", "color", "text_color", "category", "is_system"},
 			"automation_rules": {
 				"id", "user_id", "name", "is_active", "priority", "conditions",
-				"actions", "is_system", "system_type", "trigger_event",
+				"actions", "is_system", "system_type", "trigger_event", "updated_at",
 			},
 		},
 		tags: []map[string]any{
@@ -2110,7 +2110,7 @@ func TestAutomationRuleImportDoesNotLetSeededSystemRuleSwallowExportedState(t *t
 						{"action": "add_tag", "params": map[string]any{"tag_id": srcLiftTagID}},
 					},
 					"is_system": true, "system_type": "lift_detected",
-					"trigger_event": "on_enrichment_complete",
+					"trigger_event": "on_enrichment_complete", "updated_at": "2023-02-01T10:00:00Z",
 				},
 			}),
 		},
@@ -2126,7 +2126,7 @@ func TestAutomationRuleImportDoesNotLetSeededSystemRuleSwallowExportedState(t *t
 	if err := pool.QueryRow(ctx, `
 		SELECT is_active, priority
 		FROM automation_rules
-		WHERE user_id = $1 AND is_system = true AND system_type = 'lift_detected'
+		WHERE user_id = $1 AND is_system = true AND system_type = 'lift_detected' AND version = 2 AND updated_at = '2023-02-01T10:00:00Z'
 	`, userID).Scan(&isActive, &priority); err != nil {
 		t.Fatalf("query system rule: %v", err)
 	}
@@ -2148,13 +2148,13 @@ func TestAutomationRuleImportAcceptsLegacyObjectConditions(t *testing.T) {
 		sourceUserID:    srcUser,
 		schemaMigration: currentSchemaMigration(t, pool),
 		columns: map[string][]string{
-			"automation_rules": {"id", "user_id", "name", "is_active", "priority", "conditions", "actions"},
+			"automation_rules": {"id", "user_id", "name", "is_active", "priority", "conditions", "actions", "created_at"},
 		},
 		extraFiles: map[string][]byte{
 			"data/automation_rules.json": mustMarshalJSON(t, []map[string]any{
 				{
 					"id": uuid.New().String(), "user_id": srcUser,
-					"name": "Legacy Conditions Object", "is_active": true, "priority": 7,
+					"name": "Legacy Conditions Object", "is_active": true, "priority": 7, "created_at": "2020-06-03T08:00:00Z",
 					"conditions": map[string]any{
 						"operator": "AND",
 						"rules": []map[string]any{
@@ -2176,7 +2176,7 @@ func TestAutomationRuleImportAcceptsLegacyObjectConditions(t *testing.T) {
 	if err := pool.QueryRow(ctx, `
 		SELECT conditions
 		FROM automation_rules
-		WHERE user_id = $1 AND name = 'Legacy Conditions Object'
+		WHERE user_id = $1 AND name = 'Legacy Conditions Object' AND version = 1 AND updated_at = created_at
 	`, userID).Scan(&conditions); err != nil {
 		t.Fatalf("query imported rule: %v", err)
 	}

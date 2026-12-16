@@ -702,3 +702,47 @@ func TestApplyRulesAndSingleRuleOverrideTagRemovalsAndAggregateCount(t *testing.
 		}
 	}
 }
+
+func TestRuleVersionPreconditions(t *testing.T) {
+	pool := fusionTestPool(t)
+	owner := insertTestUser(t, pool)
+	h := newTestHandler(t, pool)
+	const path = "/api/v1/automation-rules"
+	rr := httptest.NewRecorder()
+	h.CreateRule(rr, ruleSafetyRequest(http.MethodPost, path, owner, "", `{"name":"First","conditions":`+ruleSafetyConditions+`,"actions":[{"action":"notify","params":{"template":"ok"}}]}`))
+	var rule struct {
+		ID      string
+		Version int
+	}
+	if rr.Code != 201 || rr.Header().Get("ETag") != `"1"` || json.Unmarshal(rr.Body.Bytes(), &rule) != nil || rule.Version != 1 {
+		t.Fatalf("create: %d %v %s", rr.Code, rr.Header(), rr.Body)
+	}
+	for _, tc := range []struct {
+		headers        []string
+		body           string
+		status         int
+		etag, contains string
+	}{
+		{[]string{`"1"`, `"2"`}, `{"name":"lost"}`, 400, "", "invalid_version"},
+		{[]string{`"1"`}, `{"version":2,"name":"lost"}`, 400, "", "conflicting_version_constraint"},
+		{[]string{`W/"1"`}, `{"version":1,"name":"Second"}`, 200, `"2"`, `"name":"Second"`},
+		{[]string{`"1"`}, `{"is_active":false}`, 412, `"2"`, `"name":"Second"`},
+		{nil, `{"version":1,"name":"lost"}`, 409, `"2"`, `"code":"version_conflict"`},
+		{[]string{"*"}, `{"version":2,"is_active":false}`, 200, `"3"`, `"is_active":false`},
+	} {
+		req := ruleSafetyRequest(http.MethodPut, path+"/"+rule.ID, owner, rule.ID, tc.body)
+		for _, header := range tc.headers {
+			req.Header.Add("If-Match", header)
+		}
+		rr = httptest.NewRecorder()
+		h.UpdateRule(rr, req)
+		if rr.Code != tc.status || rr.Header().Get("ETag") != tc.etag || !bytes.Contains(rr.Body.Bytes(), []byte(tc.contains)) {
+			t.Fatalf("%+v: %d %v %s", tc, rr.Code, rr.Header(), rr.Body)
+		}
+	}
+	rr = httptest.NewRecorder()
+	h.GetRule(rr, ruleSafetyRequest(http.MethodGet, path+"/"+rule.ID, owner, rule.ID, ""))
+	if rr.Code != 200 || rr.Header().Get("ETag") != `"3"` || !bytes.Contains(rr.Body.Bytes(), []byte(`"name":"Second"`)) {
+		t.Fatalf("reload: %d %v %s", rr.Code, rr.Header(), rr.Body)
+	}
+}

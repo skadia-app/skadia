@@ -2774,6 +2774,16 @@
     }
   },
   "ruleEditor": {
+    "conflict": {
+      "message": "The rule changed while you were editing. Your draft is still here. Loading the latest version will replace it.",
+      "keep": "Keep draft",
+      "copy": "Copy draft",
+      "reload": "Load latest version",
+      "copied": "Draft copied.",
+      "copyFailed": "Could not copy the draft.",
+      "reloadFailed": "Could not load the latest version. Your draft is still here.",
+      "toggle": "The rule has changed. Check its current state before toggling it again."
+    },
     "nameRequiredLabel": "Name *",
     "namePlaceholder": "e.g. tag Mountainbike activities automatically",
     "priority": "Priority",

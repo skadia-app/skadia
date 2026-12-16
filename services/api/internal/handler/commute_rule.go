@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"slices"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/skadia-app/skadia/services/api/internal/automation"
@@ -71,6 +72,75 @@ func (h *Handler) CreateOrExtendCommuteRule(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
+	if (req.DestLat == nil) != (req.DestLon == nil) ||
+		(req.DestLat != nil && (req.DestZoneID != "" || !validLatLng(*req.DestLat, *req.DestLon))) {
+		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "provide a valid dest_lat/dest_lon pair or dest_zone_id", r.URL.Path)
+		return
+	}
+	if req.ActivityID != "" && (req.StartZoneID != "" || req.EndZoneID != "") {
+		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "activity_id and zone endpoints are mutually exclusive", r.URL.Path)
+		return
+	}
+
+	var startLat, startLon, endLat, endLon float64
+	if req.ActivityID != "" {
+		coords, err := h.DB.GetActivityStartEnd(ctx, req.ActivityID, userID)
+		if err != nil {
+			httputil.WriteError(w, http.StatusNotFound, "Not Found", "activity not found or has no GPS", r.URL.Path)
+			return
+		}
+		startLat, startLon, endLat, endLon = coords[0], coords[1], coords[2], coords[3]
+	} else if req.StartZoneID != "" && req.EndZoneID != "" {
+		centers, err := h.DB.GetPrivacyZoneCenters(ctx, []string{req.StartZoneID, req.EndZoneID}, userID)
+		start, hasStart := centers[req.StartZoneID]
+		end, hasEnd := centers[req.EndZoneID]
+		if err != nil || len(centers) != 2 || !hasStart || !hasEnd {
+			httputil.WriteError(w, http.StatusNotFound, "Not Found", "zones not found", r.URL.Path)
+			return
+		}
+		startLat, startLon = start[0], start[1]
+		endLat, endLon = end[0], end[1]
+	} else {
+		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "activity_id or start_zone_id+end_zone_id required", r.URL.Path)
+		return
+	}
+
+	if !validLatLng(startLat, startLon) || !validLatLng(endLat, endLon) {
+		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "invalid commute endpoints", r.URL.Path)
+		return
+	}
+
+	makeBranches := makeCommuteBranches
+	createdMessage, extendedMessage := "Commute rule created", "Route added to existing commute rule"
+	if geo.DistanceHaversine(startLat, startLon, endLat, endLon) <= commuteRadiusM {
+		// On round trips the intermediate destination identifies the route.
+		switch {
+		case req.DestZoneID != "":
+			centers, err := h.DB.GetPrivacyZoneCenters(ctx, []string{req.DestZoneID}, userID)
+			coords, ok := centers[req.DestZoneID]
+			if err != nil || !ok {
+				httputil.WriteError(w, http.StatusNotFound, "Not Found", "destination zone not found", r.URL.Path)
+				return
+			}
+			endLat, endLon = coords[0], coords[1]
+			if !validLatLng(endLat, endLon) {
+				httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "invalid destination zone coordinates", r.URL.Path)
+				return
+			}
+		case req.DestLat != nil:
+			endLat, endLon = *req.DestLat, *req.DestLon
+		default:
+			httputil.WriteError(w, http.StatusUnprocessableEntity, "Round Trip",
+				"round-trip activity requires dest_lat/dest_lon or dest_zone_id", r.URL.Path)
+			return
+		}
+		makeBranches = makeCommuteRoundtripBranches
+		createdMessage, extendedMessage = "Roundtrip commute rule created", "Roundtrip route added to existing commute rule"
+	} else if req.DestLat != nil || req.DestZoneID != "" {
+		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "intermediate destination requires a round trip", r.URL.Path)
+		return
+	}
+
 	// Advisory lock per user — session-level with pinned connection.
 	lockKey := dbutil.AdvisoryLockKey(userID + "_commute_rule")
 
@@ -86,105 +156,9 @@ func (h *Handler) CreateOrExtendCommuteRule(w http.ResponseWriter, r *http.Reque
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "lock failed", r.URL.Path)
 		return
 	}
-	defer conn.Exec(ctx, "SELECT pg_advisory_unlock($1)", lockKey) //nolint:errcheck
+	defer conn.Exec(context.WithoutCancel(ctx), "SELECT pg_advisory_unlock($1)", lockKey) //nolint:errcheck
 
-	var startLat, startLon, endLat, endLon float64
-	if req.ActivityID != "" {
-		coords, err := h.DB.GetActivityStartEnd(ctx, req.ActivityID, userID)
-		if err != nil {
-			httputil.WriteError(w, http.StatusNotFound, "Not Found", "activity not found or has no GPS", r.URL.Path)
-			return
-		}
-		startLat, startLon, endLat, endLon = coords[0], coords[1], coords[2], coords[3]
-	} else if req.StartZoneID != "" && req.EndZoneID != "" {
-		centers, err := h.DB.GetPrivacyZoneCenters(ctx, []string{req.StartZoneID, req.EndZoneID}, userID)
-		if err != nil || len(centers) != 2 {
-			httputil.WriteError(w, http.StatusNotFound, "Not Found", "zones not found", r.URL.Path)
-			return
-		}
-		startLat, startLon = centers[req.StartZoneID][0], centers[req.StartZoneID][1]
-		endLat, endLon = centers[req.EndZoneID][0], centers[req.EndZoneID][1]
-	} else {
-		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "activity_id or start_zone_id+end_zone_id required", r.URL.Path)
-		return
-	}
-
-	// Round-trip check: if start ≈ end, require destination info for dwell-based rule
-	isRoundTrip := geo.DistanceHaversine(startLat, startLon, endLat, endLon) <= commuteRadiusM
-	if isRoundTrip {
-		var destLat, destLon float64
-		if req.DestZoneID != "" {
-			centers, err := h.DB.GetPrivacyZoneCenters(ctx, []string{req.DestZoneID}, userID)
-			if err != nil || len(centers) == 0 {
-				httputil.WriteError(w, http.StatusNotFound, "Not Found", "destination zone not found", r.URL.Path)
-				return
-			}
-			coords := centers[req.DestZoneID]
-			destLat, destLon = coords[0], coords[1]
-		} else if req.DestLat != nil && req.DestLon != nil {
-			destLat, destLon = *req.DestLat, *req.DestLon
-		} else {
-			httputil.WriteError(w, http.StatusUnprocessableEntity, "Round Trip",
-				"round-trip activity requires dest_lat/dest_lon or dest_zone_id", r.URL.Path)
-			return
-		}
-
-		pendelTagID, err := h.DB.GetSystemTagIDByCode(ctx, userID, commuteTagSystemCode)
-		if err != nil {
-			httputil.WriteError(w, http.StatusNotFound, "Not Found", "Pendeln tag not found — check enrichment settings", r.URL.Path)
-			return
-		}
-
-		existingRule, err := h.DB.GetRuleBySystemType(ctx, userID, commuteAutoSystemType)
-		if err != nil {
-			slog.Error("commute rule: GetRuleBySystemType failed", "error", err)
-			httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to load rule", r.URL.Path)
-			return
-		}
-
-		if existingRule != nil {
-			if commuteRouteExists(existingRule, startLat, startLon, destLat, destLon, commuteRadiusM) {
-				httputil.WriteJSON(w, http.StatusConflict, commuteRuleResponse{
-					RuleID:  existingRule.ID,
-					Created: false,
-					Message: "Route already exists in commute rule",
-				})
-				return
-			}
-			newBranches := makeCommuteRoundtripBranches("else_if", startLat, startLon, destLat, destLon, commuteRadiusM, pendelTagID)
-			if err := extendCommuteRuleRaw(ctx, h.DB, existingRule, newBranches); err != nil {
-				if err.Error() == "max 20 commute routes reached" {
-					httputil.WriteError(w, http.StatusUnprocessableEntity, "Limit Reached", "max 20 commute routes — delete old routes in /workshop/rules", r.URL.Path)
-				} else {
-					slog.Error("commute rule: extendCommuteRuleRaw failed", "error", err)
-					httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to extend rule", r.URL.Path)
-				}
-				return
-			}
-			httputil.WriteJSON(w, http.StatusOK, commuteRuleResponse{
-				RuleID:  existingRule.ID,
-				Created: false,
-				Message: "Roundtrip route added to existing commute rule",
-			})
-			return
-		}
-
-		branches := makeCommuteRoundtripBranches("if", startLat, startLon, destLat, destLon, commuteRadiusM, pendelTagID)
-		ruleID, err := createCommuteRuleRaw(ctx, h.DB, userID, branches)
-		if err != nil {
-			slog.Error("commute rule: createCommuteRuleRaw failed", "error", err)
-			httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to create rule", r.URL.Path)
-			return
-		}
-		httputil.WriteJSON(w, http.StatusCreated, commuteRuleResponse{
-			RuleID:  ruleID,
-			Created: true,
-			Message: "Roundtrip commute rule created",
-		})
-		return
-	}
-
-	pendelTagID, err := h.DB.GetSystemTagIDByCode(ctx, userID, commuteTagSystemCode)
+	tagID, err := h.DB.GetSystemTagIDByCode(ctx, userID, commuteTagSystemCode)
 	if err != nil {
 		httputil.WriteError(w, http.StatusNotFound, "Not Found", "Pendeln tag not found — check enrichment settings", r.URL.Path)
 		return
@@ -198,115 +172,100 @@ func (h *Handler) CreateOrExtendCommuteRule(w http.ResponseWriter, r *http.Reque
 	}
 
 	if existingRule != nil {
-		if commuteRouteExists(existingRule, startLat, startLon, endLat, endLon, commuteRadiusM) {
-			httputil.WriteJSON(w, http.StatusConflict, commuteRuleResponse{
-				RuleID:  existingRule.ID,
-				Created: false,
-				Message: "Route already exists in commute rule",
-			})
-			return
+		branches := makeBranches("else_if", startLat, startLon, endLat, endLon, commuteRadiusM, tagID)
+		err := extendCommuteRuleRaw(ctx, h.DB, existingRule, branches)
+		switch {
+		case errors.Is(err, errCommuteDuplicate):
+			httputil.WriteJSON(w, http.StatusConflict, commuteRuleResponse{RuleID: existingRule.ID, Message: "Route already exists in commute rule"})
+		case errors.Is(err, errCommuteLimit):
+			httputil.WriteError(w, http.StatusUnprocessableEntity, "Limit Reached", "max 20 commute routes — delete old routes in /workshop/rules", r.URL.Path)
+		case err != nil:
+			slog.Error("commute rule: extend failed", "error", err)
+			httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to extend rule", r.URL.Path)
+		default:
+			httputil.WriteJSON(w, http.StatusOK, commuteRuleResponse{RuleID: existingRule.ID, Message: extendedMessage})
 		}
-		if err := extendCommuteRule(ctx, h.DB, existingRule, startLat, startLon, endLat, endLon, commuteRadiusM, pendelTagID); err != nil {
-			if err.Error() == "max 20 commute routes reached" {
-				httputil.WriteError(w, http.StatusUnprocessableEntity, "Limit Reached", "max 20 commute routes — delete old routes in /workshop/rules", r.URL.Path)
-			} else {
-				slog.Error("commute rule: extendCommuteRule failed", "error", err)
-				httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to extend rule", r.URL.Path)
-			}
-			return
-		}
-		httputil.WriteJSON(w, http.StatusOK, commuteRuleResponse{
-			RuleID:  existingRule.ID,
-			Created: false,
-			Message: "Route added to existing commute rule",
-		})
 		return
 	}
 
-	ruleID, err := createCommuteRule(ctx, h.DB, userID, startLat, startLon, endLat, endLon, commuteRadiusM, pendelTagID)
+	branches := makeBranches("if", startLat, startLon, endLat, endLon, commuteRadiusM, tagID)
+	ruleID, err := createCommuteRuleRaw(ctx, h.DB, userID, branches)
 	if err != nil {
-		slog.Error("commute rule: createCommuteRule failed", "error", err)
+		slog.Error("commute rule: create failed", "error", err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to create rule", r.URL.Path)
 		return
 	}
-	httputil.WriteJSON(w, http.StatusCreated, commuteRuleResponse{
-		RuleID:  ruleID,
-		Created: true,
-		Message: "Commute rule created",
-	})
+	httputil.WriteJSON(w, http.StatusCreated, commuteRuleResponse{RuleID: ruleID, Created: true, Message: createdMessage})
 }
 
-// commuteRouteExists returns true if a branch matching the given start/end coordinates
-// (within threshold meters, forward or reverse) already exists in the rule.
-func commuteRouteExists(rule *model.AutomationRule, startLat, startLon, endLat, endLon, threshold float64) bool {
-	if !rule.HasBranches() {
-		return false
-	}
+type commuteRoute struct {
+	startLat, startLon, destLat, destLon float64
+	roundTrip                            bool
+}
+
+// commuteRoutes never combines geofences from different condition groups.
+func commuteRoutes(raw json.RawMessage) []commuteRoute {
 	type condition struct {
-		Field string         `json:"field"`
-		Value map[string]any `json:"value"`
+		Field string          `json:"field"`
+		Value json.RawMessage `json:"value"`
 	}
-	type condGroup struct {
+	type group struct {
 		Conditions []condition `json:"conditions"`
 	}
-	type branch struct {
-		ConditionGroups []condGroup `json:"condition_groups"`
+	var branches []struct {
+		Groups []group `json:"condition_groups"`
 	}
-	var branches []branch
-	if err := json.Unmarshal(rule.Branches, &branches); err != nil {
-		return false
+	if json.Unmarshal(raw, &branches) != nil {
+		return nil
 	}
 
+	type geofence struct {
+		Check string   `json:"check"`
+		Lat   *float64 `json:"lat"`
+		Lon   *float64 `json:"lon"`
+	}
+	var routes []commuteRoute
 	for _, b := range branches {
-		if len(b.ConditionGroups) == 0 {
-			continue
-		}
-		var bStartLat, bStartLon, bEndLat, bEndLon float64
-		var bDwellLat, bDwellLon float64
-		var hasStart, hasEnd, hasDwell bool
-		for _, c := range b.ConditionGroups[0].Conditions {
-			if c.Field != "geofence" {
+		for _, g := range b.Groups {
+			var start, end, dwell *geofence
+			for _, c := range g.Conditions {
+				if c.Field != "geofence" {
+					continue
+				}
+				var fence geofence
+				if json.Unmarshal(c.Value, &fence) != nil || fence.Lat == nil || fence.Lon == nil ||
+					!validLatLng(*fence.Lat, *fence.Lon) {
+					continue
+				}
+				switch fence.Check {
+				case "start":
+					start = &fence
+				case "end":
+					end = &fence
+				case "dwell":
+					dwell = &fence
+				}
+			}
+			if start == nil || end == nil {
 				continue
 			}
-			check, _ := c.Value["check"].(string)
-			lat, _ := c.Value["lat"].(float64)
-			lon, _ := c.Value["lon"].(float64)
-			switch check {
-			case "start":
-				bStartLat, bStartLon = lat, lon
-				hasStart = true
-			case "end":
-				bEndLat, bEndLon = lat, lon
-				hasEnd = true
-			case "dwell":
-				bDwellLat, bDwellLon = lat, lon
-				hasDwell = true
+			if dwell != nil {
+				end = dwell
 			}
-		}
-		if !hasStart || !hasEnd {
-			continue
-		}
-		if hasDwell {
-			// Roundtrip branch: start≈end≈home, discriminator is the dwell (work) location.
-			// The caller passes endLat/endLon as the work/dest location for roundtrip checks.
-			if geo.DistanceHaversine(startLat, startLon, bStartLat, bStartLon) <= threshold &&
-				geo.DistanceHaversine(endLat, endLon, bDwellLat, bDwellLon) <= threshold {
-				return true
-			}
-			continue
-		}
-		// Forward match.
-		if geo.DistanceHaversine(startLat, startLon, bStartLat, bStartLon) <= threshold &&
-			geo.DistanceHaversine(endLat, endLon, bEndLat, bEndLon) <= threshold {
-			return true
-		}
-		// Reverse match.
-		if geo.DistanceHaversine(startLat, startLon, bEndLat, bEndLon) <= threshold &&
-			geo.DistanceHaversine(endLat, endLon, bStartLat, bStartLon) <= threshold {
-			return true
+			routes = append(routes, commuteRoute{
+				startLat: *start.Lat, startLon: *start.Lon, destLat: *end.Lat, destLon: *end.Lon, roundTrip: dwell != nil,
+			})
 		}
 	}
-	return false
+	return routes
+}
+
+func commuteRouteExists(routes []commuteRoute, candidate commuteRoute) bool {
+	return slices.ContainsFunc(routes, func(route commuteRoute) bool {
+		return route.roundTrip == candidate.roundTrip &&
+			geo.DistanceHaversine(candidate.startLat, candidate.startLon, route.startLat, route.startLon) <= commuteRadiusM &&
+			geo.DistanceHaversine(candidate.destLat, candidate.destLon, route.destLat, route.destLon) <= commuteRadiusM
+	})
 }
 
 // makeCommuteBranches builds a pair of branches (branchType + "else_if") for A→B and B→A.
@@ -351,70 +310,37 @@ func makeCommuteBranches(branchType string, startLat, startLon, endLat, endLon, 
 
 // createCommuteRule inserts a new commute_auto system rule and returns its ID.
 func createCommuteRule(ctx context.Context, db *database.DB, userID string, startLat, startLon, endLat, endLon, radiusM float64, tagID string) (string, error) {
-	if err := validateCommuteAutoSystemType(); err != nil {
-		return "", err
-	}
-	branches := makeCommuteBranches("if", startLat, startLon, endLat, endLon, radiusM, tagID)
-	if err := validateCommuteRuleBranches(branches); err != nil {
-		return "", err
-	}
-	var ruleID string
-	err := db.WithUserTx(ctx, userID, func(tx pgx.Tx) error {
-		if err := database.LockUserTagAutomationLifecycleTx(ctx, tx, userID); err != nil {
-			return err
-		}
-		if err := tx.QueryRow(ctx, `
-			INSERT INTO automation_rules
-				(user_id, name, is_system, system_type, is_active, priority,
-				 trigger_event, conditions, conditions_logic, actions, branches, condition_groups)
-			VALUES ($1, 'Pendeln', true, 'commute_auto', true, 0,
-				'on_enrichment_complete', '[]'::jsonb, 'and', '[]'::jsonb, $2::jsonb, '[]'::jsonb)
-			RETURNING id`,
-			userID, branches,
-		).Scan(&ruleID); err != nil {
-			return err
-		}
-		return database.RefreshTagAutomationTx(ctx, tx, userID)
-	})
-	return ruleID, err
+	return createCommuteRuleRaw(ctx, db, userID, makeCommuteBranches("if", startLat, startLon, endLat, endLon, radiusM, tagID))
 }
 
-// extendCommuteRule appends a new route pair to the branches of an existing commute_auto rule.
-func extendCommuteRule(ctx context.Context, db *database.DB, rule *model.AutomationRule, startLat, startLon, endLat, endLon, radiusM float64, tagID string) error {
-	newBranches := makeCommuteBranches("else_if", startLat, startLon, endLat, endLon, radiusM, tagID)
-	return extendCommuteRuleRaw(ctx, db, rule, newBranches)
-}
+var (
+	errCommuteDuplicate = errors.New("commute route already exists")
+	errCommuteLimit     = errors.New("max 20 commute routes reached")
+)
 
-// extendCommuteRuleRaw appends pre-built branch JSON to an existing commute_auto rule.
+// Only use the initial lookup for identity. An editor may have changed the
+// branches before the lifecycle lock was acquired.
 func extendCommuteRuleRaw(ctx context.Context, db *database.DB, rule *model.AutomationRule, newBranches json.RawMessage) error {
-	var existing []json.RawMessage
-	if err := json.Unmarshal(rule.Branches, &existing); err != nil {
-		return err
-	}
-	var newParsed []json.RawMessage
-	if err := json.Unmarshal(newBranches, &newParsed); err != nil {
-		return err
-	}
-	if len(existing)+len(newParsed) > 40 { // 20 routes × 2 branches (roundtrip uses 3)
-		return fmt.Errorf("max 20 commute routes reached")
-	}
-	all := append(existing, newParsed...)
-	allJSON, err := json.Marshal(all)
-	if err != nil {
-		return err
-	}
-	if err := validateCommuteRuleBranches(allJSON); err != nil {
-		return err
-	}
 	return db.WithUserTx(ctx, rule.UserID, func(tx pgx.Tx) error {
 		if err := database.LockUserTagAutomationLifecycleTx(ctx, tx, rule.UserID); err != nil {
 			return err
 		}
-		result, err := tx.Exec(ctx,
-			`UPDATE automation_rules SET branches = $1::jsonb
-    WHERE id = $2 AND user_id = $3 AND is_system AND system_type = 'commute_auto'
-      AND trigger_event = 'on_enrichment_complete' AND branches = $4::jsonb`,
-			allJSON, rule.ID, rule.UserID, rule.Branches)
+		var current model.AutomationRule
+		if err := tx.QueryRow(ctx, `
+			SELECT branches FROM automation_rules
+			WHERE id = $1 AND user_id = $2 AND is_system AND system_type = 'commute_auto'
+			  AND trigger_event = 'on_enrichment_complete'
+			FOR UPDATE`, rule.ID, rule.UserID).Scan(&current.Branches); err != nil {
+			return err
+		}
+
+		allJSON, err := insertCommuteBranches(current.Branches, newBranches)
+		if err != nil {
+			return err
+		}
+		result, err := tx.Exec(ctx, `
+			UPDATE automation_rules SET branches = $1::jsonb, version = version + 1, updated_at = NOW()
+			WHERE id = $2 AND user_id = $3`, allJSON, rule.ID, rule.UserID)
 		if err != nil {
 			return err
 		}
@@ -423,6 +349,51 @@ func extendCommuteRuleRaw(ctx context.Context, db *database.DB, rule *model.Auto
 		}
 		return database.RefreshTagAutomationTx(ctx, tx, rule.UserID)
 	})
+}
+
+func insertCommuteBranches(branches, newBranches json.RawMessage) (json.RawMessage, error) {
+	var existing, newParsed []json.RawMessage
+	if err := json.Unmarshal(branches, &existing); err != nil {
+		return nil, err
+	}
+	if err := json.Unmarshal(newBranches, &newParsed); err != nil {
+		return nil, err
+	}
+	// The builders emit one directed route per branch. A return trip with
+	// a stop remains distinct from both of the direct legs.
+	routes, requested := commuteRoutes(branches), commuteRoutes(newBranches)
+	if len(requested) != len(newParsed) {
+		return nil, errors.New("invalid commute route branches")
+	}
+	missing := newParsed[:0]
+	for i, route := range requested {
+		if !commuteRouteExists(routes, route) {
+			missing = append(missing, newParsed[i])
+		}
+	}
+	if len(missing) == 0 {
+		return nil, errCommuteDuplicate
+	}
+	if len(existing)+len(missing) > 40 {
+		return nil, errCommuteLimit
+	}
+	at := len(existing)
+	if at > 0 {
+		var last struct {
+			Type string `json:"type"`
+		}
+		if err := json.Unmarshal(existing[at-1], &last); err != nil {
+			return nil, err
+		}
+		if last.Type == "else" {
+			at--
+		}
+	}
+	all, err := json.Marshal(slices.Insert(existing, at, missing...))
+	if err != nil {
+		return nil, err
+	}
+	return all, validateCommuteRuleBranches(all)
 }
 
 // createCommuteRuleRaw inserts a new commute_auto system rule with pre-built branches JSON.

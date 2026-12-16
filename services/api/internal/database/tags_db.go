@@ -1196,7 +1196,7 @@ func mergeTagTx(ctx context.Context, tx pgx.Tx, targetTagID, sourceTagID, userID
 			SET conditions = $1,
 			    condition_groups = $2,
 			    actions = $3,
-			    branches = $4
+			    branches = $4, version = version + 1, updated_at = NOW()
 			WHERE id = $5 AND user_id = $6`,
 			r.Conditions, r.ConditionGroups, r.Actions, r.Branches, r.ID, userID,
 		); err != nil {
@@ -2259,7 +2259,7 @@ func (db *DB) RenameSystemRule(ctx context.Context, userID, oldName, newName str
 		}
 		tag, err := tx.Exec(ctx, `
 			UPDATE automation_rules
-			   SET name = $3
+			   SET name = $3, version = version + 1, updated_at = NOW()
 			 WHERE user_id = $1
 			   AND name = $2
 			   AND is_system = true`,

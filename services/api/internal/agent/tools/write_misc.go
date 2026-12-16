@@ -287,8 +287,14 @@ func executeApplyAutomationRuleRetroactively(ctx context.Context, deps *WriteExe
 	if err != nil {
 		return nil, err
 	}
-	jobName := fmt.Sprintf("Regel '%s' anwenden", rule.Name)
-	jobID := uuid.NewString()
+	jobName := fmt.Sprintf("Apply rule '%s'", rule.Name)
+	jobID, created, err := deps.DB.InsertRuleApplyJobGuardedTx(ctx, deps.Tx, userID, "rule_apply", &args.RuleID, &jobName, int64(len(activityIDs)))
+	if err != nil {
+		return nil, err
+	}
+	if !created {
+		return nil, fmt.Errorf("rule apply already running: %s", jobID)
+	}
 	ruleCopy := *rule
 	db := deps.DB
 	reconciler := deps.ActivitySync
@@ -296,10 +302,6 @@ func executeApplyAutomationRuleRetroactively(ctx context.Context, deps *WriteExe
 		reconciler = &activitysync.Reconciler{DB: db}
 	}
 	if err := appendAfterCommit(deps, func(jobCtx context.Context) {
-		if err := db.InsertBackgroundJobWithID(jobCtx, jobID, userID, "rule_apply", &args.RuleID, &jobName, int64(len(activityIDs))); err != nil {
-			slog.Warn("agent apply automation rule: insert job failed", "job_id", jobID, "error", err)
-			return
-		}
 		failed := false
 		errText := ""
 		for i, activityID := range activityIDs {
