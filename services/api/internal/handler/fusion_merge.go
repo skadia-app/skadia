@@ -19,6 +19,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+
 	"github.com/skadia-app/skadia/services/api/internal/activitysync"
 	"github.com/skadia-app/skadia/services/api/internal/automation"
 	"github.com/skadia-app/skadia/services/api/internal/database"
@@ -117,26 +118,6 @@ func deriveFusionMemberships(mergedID, userID string, fieldMap map[string]string
 		}
 	}
 	return out
-}
-
-// loadAndVerifyActivities loads all activities in ids, checks ownership against userID,
-// and returns a map of id → *model.Activity.
-// On any error it writes the appropriate HTTP response and returns (nil, false).
-func (h *Handler) loadAndVerifyActivities(w http.ResponseWriter, r *http.Request, userID string, ids []string) (map[string]*model.Activity, bool) {
-	activities := make(map[string]*model.Activity, len(ids))
-	for _, id := range ids {
-		act, err := h.DB.GetActivity(r.Context(), id)
-		if err != nil || act == nil {
-			httputil.WriteError(w, http.StatusNotFound, "Not Found", fmt.Sprintf("activity %s not found", id), r.URL.Path)
-			return nil, false
-		}
-		if act.UserID != userID {
-			httputil.WriteError(w, http.StatusForbidden, "Forbidden", "not your activity", r.URL.Path)
-			return nil, false
-		}
-		activities[id] = act
-	}
-	return activities, true
 }
 
 // fusionFinalizeParams holds all inputs needed by finalizeFusionActivity.
@@ -2113,6 +2094,15 @@ type FusionSportSelection struct {
 	IsVirtual  *bool  `json:"is_virtual,omitempty"`
 }
 
+// Merge and revert share a non-blocking, transaction-scoped lock. The
+// caller reports contention as a conflict and holds the lock through commit.
+func tryFusionLockTx(ctx context.Context, tx pgx.Tx, userID string) (bool, error) {
+	key := dbutil.AdvisoryLockKey("fusion:" + userID)
+	var acquired bool
+	err := tx.QueryRow(ctx, `SELECT pg_try_advisory_xact_lock($1)`, key).Scan(&acquired)
+	return acquired, err
+}
+
 // FusionMerge implements the unified-timeline merge without a target activity.
 // POST /api/v1/fusion-merge
 // 409 split_in_progress while a split in one step of a source is pending or
@@ -2123,98 +2113,13 @@ func (h *Handler) FusionMerge(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	req, ok := httputil.DecodeJSON[FusionMergeRequest](w, r)
+	input, ok := h.prepareFusionMerge(w, r, userID)
 	if !ok {
 		return
 	}
-
-	if len(req.Sources) < 2 {
-		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "at least 2 sources required", r.URL.Path)
-		return
-	}
-	if len(req.Sources) > 6 {
-		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "max 6 sources", r.URL.Path)
-		return
-	}
-	if len(req.FieldMap) == 0 {
-		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "field_map must not be empty", r.URL.Path)
-		return
-	}
-	if req.TagsMerge && req.TagsSource != nil {
-		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "tags_merge and tags_source are mutually exclusive", r.URL.Path)
-		return
-	}
-
-	// Load all activities + ownership check.
-	activities, ok := h.loadAndVerifyActivities(w, r, userID, req.Sources)
-	if !ok {
-		return
-	}
-
-	// Validate FieldMap.
-	for field, sourceID := range req.FieldMap {
-		if _, ok := validStreamFields[field]; !ok {
-			httputil.WriteError(w, http.StatusBadRequest, "Bad Request", fmt.Sprintf("unknown field: %s", field), r.URL.Path)
-			return
-		}
-		if sourceID != "fuse" && !slices.Contains(req.Sources, sourceID) {
-			httputil.WriteError(w, http.StatusBadRequest, "Bad Request", fmt.Sprintf("source %s not in sources list", sourceID), r.URL.Path)
-			return
-		}
-		if sourceID == "fuse" && field != "gps" {
-			httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "fuse only allowed for gps field", r.URL.Path)
-			return
-		}
-	}
-
-	// tagsSource / titleSource / gearSource must reference one of the authorized sources.
-	// Without this, an attacker could pass another user's activity UUID and leak data.
-	if req.TagsSource != nil && !slices.Contains(req.Sources, *req.TagsSource) {
-		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "tags_source not in sources list", r.URL.Path)
-		return
-	}
-	if req.TitleSource != nil && !slices.Contains(req.Sources, *req.TitleSource) {
-		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "title_source not in sources list", r.URL.Path)
-		return
-	}
-	if req.GearSource != nil && !slices.Contains(req.Sources, *req.GearSource) {
-		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "gear_source not in sources list", r.URL.Path)
-		return
-	}
-
-	// Validate group_id if provided.
-	if req.GroupID != nil && *req.GroupID != "" {
-		group, err := h.DB.GetRecordingGroup(r.Context(), *req.GroupID)
-		if err != nil || group == nil {
-			httputil.WriteError(w, http.StatusNotFound, "Not Found", "recording group not found", r.URL.Path)
-			return
-		}
-		if group.UserID != userID {
-			httputil.WriteError(w, http.StatusForbidden, "Forbidden", "not your recording group", r.URL.Path)
-			return
-		}
-	}
-
+	req, activities, metadataSource := input.req, input.activities, input.metadataSource
 	ctx := r.Context()
 
-	// A merged recording owns its streams directly. Inheriting the
-	// multisport container type would make clients look for nonexistent legs.
-	var singleSources []string
-	for _, id := range req.Sources {
-		if activities[id].SportType != "multisport" {
-			singleSources = append(singleSources, id)
-		}
-	}
-	if len(singleSources) == 0 {
-		if req.Sport == nil {
-			httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "choose a sport for the merged recording", r.URL.Path)
-			return
-		}
-		singleSources = req.Sources
-	}
-	metadataSource := pickRichestSource(activities, singleSources)
-
-	// Begin transaction.
 	tx, err := h.beginTx(ctx)
 	if err != nil {
 		slog.Error("fusion-merge: begin transaction failed", "error", err)
@@ -2223,13 +2128,8 @@ func (h *Handler) FusionMerge(w http.ResponseWriter, r *http.Request) {
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck
 
-	// Serialise concurrent Merge/Revert for the same user via an advisory lock
-	// that is scoped to the transaction (released automatically on Commit/Rollback).
-	// pg_try_advisory_xact_lock returns immediately: true = lock acquired, false = contention.
-	// On contention we return 409 immediately instead of blocking the connection indefinitely.
-	lockKey := dbutil.AdvisoryLockKey("fusion:" + userID)
-	var lockAcquired bool
-	if err := tx.QueryRow(ctx, `SELECT pg_try_advisory_xact_lock($1)`, lockKey).Scan(&lockAcquired); err != nil {
+	lockAcquired, err := tryFusionLockTx(ctx, tx, userID)
+	if err != nil {
 		slog.Error("fusion-merge: advisory lock query failed", "error", err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Server Error", "fusion advisory lock: "+err.Error(), r.URL.Path)
 		return
@@ -2240,65 +2140,8 @@ func (h *Handler) FusionMerge(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Preflight: after holding the lock, re-check that no source is already fused.
-	// This closes the race window between two parallel FusionMerge calls for the same
-	// user: the first commits its memberships, the second (after lock-release wait)
-	// sees them and returns 409 Conflict.
-	var alreadyFused, hasChild bool
-	if err := tx.QueryRow(ctx,
-		`SELECT EXISTS(SELECT 1 FROM activity_fusion_memberships WHERE source_id = ANY($1)),
-		        EXISTS(SELECT 1 FROM activities WHERE id = ANY($1) AND user_id = $2 AND parent_id IS NOT NULL)`,
-		req.Sources, userID,
-	).Scan(&alreadyFused, &hasChild); err != nil {
-		slog.Error("fusion-merge: preflight query failed", "error", err)
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Server Error", "preflight failed", r.URL.Path)
+	if !input.checkSourcesTx(w, r, tx) {
 		return
-	}
-	if alreadyFused {
-		httputil.WriteError(w, http.StatusConflict, "Conflict", ErrAlreadyFused.Error(), r.URL.Path)
-		return
-	}
-	// Legacy fusion also uses parent_id, so check memberships first to keep
-	// returning a conflict for a source already hidden by an earlier merge.
-	if hasChild {
-		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "select the whole recording instead of an individual leg", r.URL.Path)
-		return
-	}
-	// A source that is being split in one step changes its window and
-	// altitude meanwhile: merge it once the split is done.
-	for _, id := range req.Sources {
-		ps, err := database.PendingSplitTransition(ctx, tx, id)
-		if err != nil {
-			slog.Error("fusion-merge: pending split check failed", "error", err)
-			httputil.WriteError(w, http.StatusInternalServerError, "Internal Server Error", "preflight failed", r.URL.Path)
-			return
-		}
-		if ps != nil {
-			writeSplitInProgress(w, r, *ps)
-			return
-		}
-	}
-
-	// Group mode: every source must be a member of the given group. The group
-	// primary moves to the merged activity, and the post-commit group refresh
-	// relies on the sources belonging to that group.
-	if req.GroupID != nil && *req.GroupID != "" {
-		var allMembers bool
-		if err := tx.QueryRow(ctx,
-			`SELECT bool_and(rgm.activity_id IS NOT NULL)
-			   FROM unnest($2::uuid[]) AS src(id)
-			   LEFT JOIN recording_group_members rgm
-			     ON rgm.group_id = $1 AND rgm.activity_id = src.id`,
-			*req.GroupID, req.Sources,
-		).Scan(&allMembers); err != nil {
-			slog.Error("fusion-merge: group membership check failed", "error", err)
-			httputil.WriteError(w, http.StatusInternalServerError, "Internal Server Error", "group membership check failed", r.URL.Path)
-			return
-		}
-		if !allMembers {
-			httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "all sources must be members of the recording group", r.URL.Path)
-			return
-		}
 	}
 
 	// 1. Create new activity from the richest source's metadata.
@@ -2457,7 +2300,7 @@ func (h *Handler) FusionMerge(w http.ResponseWriter, r *http.Request) {
 
 	// 8. In legacy mode, hide sources via parent_id — single atomic UPDATE.
 	// Membership rows (step 9b) are the sole source-of-truth for fusion state.
-	legacyMode := req.GroupID == nil || *req.GroupID == ""
+	legacyMode := !req.hasGroup()
 	if legacyMode {
 		sourcesToHide := make([]string, 0, len(req.Sources))
 		for _, id := range req.Sources {
@@ -2496,7 +2339,7 @@ func (h *Handler) FusionMerge(w http.ResponseWriter, r *http.Request) {
 	// causing the deferred trg_group_members_sync to dissolve 2-member groups
 	// at commit time — leaving the post-commit AddRecordingGroupMemberFused with
 	// a FK violation (R3-2).
-	if req.GroupID != nil && *req.GroupID != "" {
+	if req.hasGroup() {
 		if _, err := tx.Exec(ctx, `SET LOCAL skadia.skip_rgm_cleanup = 'true'`); err != nil {
 			slog.Error("fusion-merge: set group-mode skip flag failed", "error", err)
 			httputil.WriteError(w, http.StatusInternalServerError, "Internal Server Error", "set group-mode flag: "+err.Error(), r.URL.Path)
@@ -2508,7 +2351,7 @@ func (h *Handler) FusionMerge(w http.ResponseWriter, r *http.Request) {
 	// demotes the old primary; ad-hoc mode removes sources from their groups and
 	// may dissolve them), so the gear and heatmap refresh runs post-commit.
 	var snapshotGroupIDs []string
-	if req.GroupID != nil && *req.GroupID != "" {
+	if req.hasGroup() {
 		snapshotGroupIDs = []string{*req.GroupID}
 	}
 	groupFlagsBefore, err := database.SnapshotRecordingGroupFlags(ctx, tx, userID, snapshotGroupIDs, req.Sources)
@@ -2523,7 +2366,7 @@ func (h *Handler) FusionMerge(w http.ResponseWriter, r *http.Request) {
 	// of those groups. Queue their re-check while the memberships still
 	// show the groups.
 	adHocRecheck := false
-	if req.GroupID == nil || *req.GroupID == "" {
+	if !req.hasGroup() {
 		users, err := database.EnqueueGroupPeersValueRecheckTx(ctx, tx, req.Sources)
 		if err != nil {
 			slog.Error("fusion-merge: queue re-check of group members failed", "error", err)
@@ -2543,7 +2386,7 @@ func (h *Handler) FusionMerge(w http.ResponseWriter, r *http.Request) {
 	// rolls back the entire merge rather than leaving a partially-committed
 	// state (sources in group with skip-flag, merged activity absent, stale
 	// primary_activity_id). R4-5.
-	if req.GroupID != nil && *req.GroupID != "" {
+	if req.hasGroup() {
 		if err := h.DB.AddRecordingGroupMemberFusedTx(ctx, tx, *req.GroupID, merged.ID); err != nil {
 			slog.Error("fusion-merge: add fused member to group (in tx) failed", "group", *req.GroupID, "error", err)
 			httputil.WriteError(w, http.StatusInternalServerError, "Internal Server Error", "add fused group member: "+err.Error(), r.URL.Path)
@@ -2584,7 +2427,7 @@ func (h *Handler) FusionMerge(w http.ResponseWriter, r *http.Request) {
 	// group's sport tuple was synced inside the transaction; the Tx group
 	// helpers queued a re-check of the members there. In ad-hoc mode the
 	// members of the sources' groups were queued. Start the job now.
-	if (req.GroupID != nil && *req.GroupID != "") || adHocRecheck {
+	if req.hasGroup() || adHocRecheck {
 		h.DB.StartQueuedRecompute(ctx, userID)
 	}
 
@@ -2915,9 +2758,8 @@ func (h *Handler) RevertFusion(w http.ResponseWriter, r *http.Request) {
 
 	// pg_try_advisory_xact_lock returns immediately: true = lock acquired, false = contention.
 	// On contention we return 409 immediately instead of blocking the connection indefinitely.
-	lockKey := dbutil.AdvisoryLockKey("fusion:" + userID)
-	var revertLockAcquired bool
-	if err := flipTx.QueryRow(ctx, `SELECT pg_try_advisory_xact_lock($1)`, lockKey).Scan(&revertLockAcquired); err != nil {
+	revertLockAcquired, err := tryFusionLockTx(ctx, flipTx, userID)
+	if err != nil {
 		slog.Error("revert-fusion: advisory lock query failed", "error", err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "lock failed", r.URL.Path)
 		return
