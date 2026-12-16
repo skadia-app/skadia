@@ -276,14 +276,14 @@ func executeApplyAutomationRuleRetroactively(ctx context.Context, deps *WriteExe
 	if err := json.Unmarshal(raw, &args); err != nil {
 		return nil, err
 	}
-	rule, err := deps.DB.GetRule(ctx, args.RuleID, userID)
+	rule, err := deps.DB.GetRuleTx(ctx, deps.Tx, args.RuleID, userID)
 	if err != nil || rule == nil {
 		return nil, fmt.Errorf("automation rule not found")
 	}
 	if !automation.CanApplyManually(*rule) {
 		return nil, fmt.Errorf("automation rule cannot be applied to activities")
 	}
-	activityIDs, err := deps.DB.ListActivityIDsForUser(ctx, userID)
+	activityIDs, _, err := database.ListActivityIDsForUserFiltered(ctx, deps.Tx, userID, database.ActivityRuleFilter{}, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -295,53 +295,12 @@ func executeApplyAutomationRuleRetroactively(ctx context.Context, deps *WriteExe
 	if !created {
 		return nil, fmt.Errorf("rule apply already running: %s", jobID)
 	}
-	ruleCopy := *rule
-	db := deps.DB
 	reconciler := deps.ActivitySync
 	if reconciler == nil {
-		reconciler = &activitysync.Reconciler{DB: db}
+		reconciler = &activitysync.Reconciler{DB: deps.DB}
 	}
-	if err := appendAfterCommit(deps, func(jobCtx context.Context) {
-		failed := false
-		errText := ""
-		for i, activityID := range activityIDs {
-			var err error
-			before, beforeErr := db.GetActivity(jobCtx, activityID)
-			if beforeErr != nil {
-				err = fmt.Errorf("load activity before rules: %w", beforeErr)
-			} else if before == nil || before.UserID != userID {
-				err = database.ErrNotFound
-			} else {
-				var changed bool
-				var changes database.RuleChanges
-				changed, err = automation.ApplyRulesToActivityWithOptions(jobCtx, db, activityID, userID, []model.AutomationRule{ruleCopy}, automation.Manual, automation.ApplyOptions{Changes: &changes})
-				if changed {
-					after, getErr := db.GetActivity(jobCtx, activityID)
-					if getErr != nil {
-						err = errors.Join(err, fmt.Errorf("reload activity after rule change: %w", getErr))
-					} else if after == nil || after.UserID != userID {
-						err = errors.Join(err, fmt.Errorf("reload activity after rule change: %w", database.ErrNotFound))
-					} else if _, recErr := reconciler.ReconcileAfterChange(jobCtx, before, after, activitysync.ReconcileOptions{
-						RuleChanges:     changes,
-						SyncBestEfforts: true,
-					}); recErr != nil {
-						err = errors.Join(err, fmt.Errorf("reconcile activity side effects: %w", recErr))
-					}
-				}
-			}
-			if err != nil {
-				failed = true
-				if errText == "" {
-					errText = err.Error()
-				}
-				slog.Warn("agent apply automation rule failed", "rule_id", ruleCopy.ID, "activity_id", activityID, "error", err)
-			}
-			if i%50 == 0 || i == len(activityIDs)-1 {
-				_ = db.UpdateBackgroundJobProgress(jobCtx, jobID, int64(i+1))
-			}
-		}
-		_ = db.CompleteBackgroundJob(jobCtx, jobID, failed, errText)
-	}); err != nil {
+	job := automation.RuleApplication{JobID: jobID, UserID: userID, IDs: activityIDs, Rules: []model.AutomationRule{*rule}, Reconciler: reconciler}
+	if err := appendAfterCommit(deps, func(context.Context) { job.Start() }); err != nil {
 		return nil, err
 	}
 	return map[string]any{"status": "started", "job_id": jobID, "activity_count": len(activityIDs)}, nil

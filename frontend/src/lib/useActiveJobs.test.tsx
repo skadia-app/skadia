@@ -322,7 +322,7 @@ describe('useActiveJobs job transitions', () => {
     const wrapper = ({ children }: { children: ReactNode }) => (
       <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
     )
-    renderHook(() => useActiveJobs(), { wrapper })
+    const { result } = renderHook(() => useActiveJobs(), { wrapper })
     await act(async () => {
       await new Promise(resolve => setTimeout(resolve, 0))
     })
@@ -332,7 +332,7 @@ describe('useActiveJobs job transitions', () => {
         queryClient.setQueryData<ActiveJobsResponse>(['active-jobs'], { jobs, pending_enrichments: 0 })
         await new Promise(resolve => setTimeout(resolve, 0))
       })
-    return { invalidateSpy, push }
+    return { invalidateSpy, push, result }
   }
 
   it.each(['completed', 'failed'] as const)('refreshes device choices after a %s bulk run', async status => {
@@ -343,6 +343,71 @@ describe('useActiveJobs job transitions', () => {
     for (const key of ['devices', 'device', 'device-activities', 'devices-recorders', 'devices-all']) {
       expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: [key] })
     }
+  })
+
+  it('refreshes activities and gear after a partially failed enrichment backfill', async () => {
+    const job = makeJob({ job_type: 'enrichment_backfill', status: 'running' })
+    const { invalidateSpy, push } = await setupHook([job])
+    invalidateSpy.mockClear()
+    await push([{ ...job, status: 'failed' }])
+    for (const key of ['activities', 'activity', 'gear', 'lift-candidates', 'summit-tile-version']) {
+      expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: [key] })
+    }
+  })
+
+  it.each(['cancelled', 'shutdown'])('does not notify for an enrichment backfill stopped by %s', async error => {
+    const job = makeJob({ job_type: 'enrichment_backfill', status: 'running' })
+    const { invalidateSpy, push } = await setupHook([job])
+    invalidateSpy.mockClear()
+    await push([{ ...job, status: 'failed', error }])
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['activities'] })
+    expect(notification).not.toHaveBeenCalled()
+  })
+
+  describe.each(['rule_apply', 'apply_rules'])('%s', jobType => {
+    it.each([
+      ['completed', undefined, 'completed'],
+      ['failed', 'activity failed', 'failed'],
+      ['failed', 'cancelled', 'cancelled'],
+      ['failed', 'shutdown', 'cancelled'],
+      ['cancelled', undefined, 'cancelled'],
+    ] as const)('refreshes changed data after %s (%s)', async (status, error, displayStatus) => {
+      const job = makeJob({ job_type: jobType, entity_id: 'rule-1', status: 'running' })
+      const { invalidateSpy, push, result } = await setupHook([job])
+      await push([{ ...job, status, error }])
+      expect(result.current.jobs[0].status).toBe(displayStatus)
+      expect(notification).toHaveBeenCalledTimes(displayStatus === 'cancelled' ? 0 : 1)
+      for (const key of [
+        'automation-rules',
+        'rule-preview',
+        'activities',
+        'activities-infinite',
+        'activity',
+        'tags',
+        'tag-activities',
+        'gear',
+        'gear-list',
+        'gear-detail',
+      ]) {
+        expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: [key] })
+      }
+    })
+
+    it.each(['completed', 'failed', 'cancelled'] as const)(
+      'silently refreshes once when first seen %s between snapshots',
+      async status => {
+        const historical = makeJob({ job_type: jobType, status, id: 'old' })
+        const { invalidateSpy, push } = await setupHook([historical])
+        expect(invalidateSpy).not.toHaveBeenCalled()
+        const recent = makeJob({ job_type: jobType, status })
+        await push([historical, recent])
+        expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['automation-rules'] })
+        invalidateSpy.mockClear()
+        await push([recent])
+        expect(invalidateSpy).not.toHaveBeenCalled()
+        expect(notification).not.toHaveBeenCalled()
+      },
+    )
   })
 
   it('running → cancelled refreshes account-wide without a desktop notification', async () => {

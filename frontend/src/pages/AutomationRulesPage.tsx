@@ -572,6 +572,7 @@ const RULE_WARNING_CODES = [
   'task_disabled',
   'task_not_startable',
   'invalid_reference',
+  'webhook_not_queued',
 ] as const
 
 /** Localized text of a rule warning by its code; unknown codes get a generic text. */

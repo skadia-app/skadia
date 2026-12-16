@@ -53,6 +53,7 @@ var knownJobTypes = []string{
 	"brouter_segment_build",
 	"brouter_segment_download",
 	"coverage_build",
+	"enrichment_backfill",
 	"weather_backfill",
 	"geocoding_backfill",
 	"heatmap_rebuild",

@@ -1,14 +1,18 @@
 import '@testing-library/jest-dom/vitest'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import SettingsPage from './SettingsPage'
+import { ApiError } from '@/api/client'
+import { backfillEnrichment } from '@/api/enrichment'
+import { fetchActiveJobs, type ActiveJob } from '@/api/jobs'
 import { i18n } from '@/i18n/i18n'
 
 const mocks = vi.hoisted(() => ({
   userPrefs: { locale: 'en', units: 'imperial' as 'metric' | 'imperial', isAdmin: false },
   enrichmentMutate: vi.fn(),
+  addToast: vi.fn(),
   updateHotfolderSettings: vi.fn(),
   updateHeatmapSettings: vi.fn(),
   updateImportSettings: vi.fn(),
@@ -109,7 +113,7 @@ vi.mock('@/api/stats', () => ({
 }))
 
 vi.mock('@/lib/toast', () => ({
-  useToast: () => ({ addToast: vi.fn() }),
+  useToast: () => ({ addToast: mocks.addToast }),
 }))
 
 vi.mock('@/components/FileSchemaSettings', () => ({ default: () => null }))
@@ -123,8 +127,10 @@ vi.mock('./LLMSettingsPage', () => ({ default: () => null }))
 vi.mock('@/components/ChatProfileSettings', () => ({ default: () => null }))
 vi.mock('@/components/ChatWriteToolSettings', () => ({ default: () => null }))
 
-function renderSettings(initialEntry: string) {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+function renderSettings(
+  initialEntry: string,
+  client = new QueryClient({ defaultOptions: { queries: { retry: false } } }),
+) {
   return render(
     <MemoryRouter initialEntries={[initialEntry]}>
       <QueryClientProvider client={client}>
@@ -195,5 +201,49 @@ describe('SettingsPage unit preferences', () => {
     await waitFor(() => {
       expect(mocks.enrichmentMutate).toHaveBeenCalledWith({ climb_min_elevation_m: 200 })
     })
+  })
+})
+
+describe('SettingsPage enrichment backfill', () => {
+  it.each([202, 409])('tracks the job returned by a %i response through completion', async status => {
+    await i18n.changeLanguage('en')
+    mocks.userPrefs.isAdmin = true
+    mocks.addToast.mockClear()
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const job: ActiveJob = {
+      id: 'target',
+      job_type: 'enrichment_backfill',
+      status: 'running',
+      progress_current: 2,
+      progress_total: 5,
+      started_at: '2026-01-01T00:00:00Z',
+    }
+    const start = vi.mocked(backfillEnrichment)
+    if (status === 202) start.mockResolvedValueOnce({ job_id: job.id, status: 'enrichment backfill started' })
+    else start.mockRejectedValueOnce(new ApiError(409, 'Conflict', { job_id: job.id }))
+    vi.mocked(fetchActiveJobs)
+      .mockResolvedValueOnce({ jobs: [], pending_enrichments: 0 })
+      .mockResolvedValueOnce({ jobs: [job], pending_enrichments: 0 })
+    renderSettings('/settings?tab=analysen', client)
+    await waitFor(() => expect(client.getQueryData(['active-jobs'])).toBeDefined())
+    const button = screen.getByRole('button', { name: 'Recompute Enrichment' })
+    fireEvent.click(button)
+    expect(await screen.findByText('Activities processed: 2 / 5')).toBeInTheDocument()
+    expect(button).toBeDisabled()
+    expect(mocks.addToast).toHaveBeenCalledWith({
+      type: 'info',
+      title: status === 202 ? 'Enrichment started' : 'Enrichment is already running',
+    })
+    act(() => {
+      client.setQueryData(['active-jobs'], {
+        jobs: [
+          { ...job, id: 'older', status: 'failed' },
+          { ...job, status: 'completed', progress_current: 5 },
+        ],
+        pending_enrichments: 0,
+      })
+    })
+    expect(await screen.findByText('Completed')).toBeInTheDocument()
+    expect(button).toBeEnabled()
   })
 })

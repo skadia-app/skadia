@@ -5,8 +5,12 @@ import { GEODATA_AREAS_KEY, GEODATA_AVAILABLE_AREAS_KEY, GEODATA_CATALOG_KEY, GE
 import { fetchActiveJobs } from '@/api/jobs'
 import { CAPABILITIES_QUERY_KEY } from '@/hooks/useCapabilities'
 import type { ActiveJob } from '@/api/jobs'
-import { getJobNotificationTitle } from '@/lib/jobLabels'
-import { invalidateForFinishedValueJob, invalidateValueCheck } from '@/lib/valueCheckInvalidation'
+import { getJobNotificationTitle, isRuleApplyJob, selectDisplayJobs } from '@/lib/jobLabels'
+import {
+  ACTIVITY_LIST_QUERY_KEYS,
+  invalidateForFinishedValueJob,
+  invalidateValueCheck,
+} from '@/lib/valueCheckInvalidation'
 import { VALUE_CHECK_ROOT, VALUE_CHECK_STATUS_ROOT } from '@/lib/valueCheckQueryKeys'
 
 export type { ActiveJob }
@@ -78,6 +82,30 @@ export function invalidateQueriesForCompletedJob(
     return
   }
 
+  if (isRuleApplyJob(job)) {
+    // The entity ID identifies a rule. Its run can change many activities.
+    for (const key of [
+      'automation-rules',
+      'rule-preview',
+      ...ACTIVITY_LIST_QUERY_KEYS,
+      'activities-search',
+      'activities-for-reprocess',
+      'activity',
+      'activity-children',
+      'tags',
+      'tag-delete-impact',
+      'tag-merge-preview',
+      'gear',
+      'gear-list',
+      'gear-detail',
+      'gear-costs',
+      'maintenance-alerts',
+    ]) {
+      queryClient.invalidateQueries({ queryKey: [key] })
+    }
+    return
+  }
+
   if ((job.job_type === 'segment_recompute' || job.job_type === 'segment_recalculation') && job.entity_id) {
     queryClient.invalidateQueries({ queryKey: ['segment', job.entity_id] })
     queryClient.invalidateQueries({ queryKey: ['segment-performances', job.entity_id] })
@@ -136,6 +164,7 @@ export function invalidateQueriesForCompletedJob(
   if (
     job.job_type === 'activity_recompute_all' ||
     job.job_type === 'activity_derived_refresh' ||
+    job.job_type === 'enrichment_backfill' ||
     job.job_type === 'backfill_activity_enrichments' ||
     job.job_type === 'data_import_enrichment'
   ) {
@@ -144,6 +173,10 @@ export function invalidateQueriesForCompletedJob(
     // Bulk reprocessing reruns lift detection on all activities — broadcast-invalidate.
     queryClient.invalidateQueries({ queryKey: ['lift-candidates'] })
     queryClient.invalidateQueries({ queryKey: ['summit-tile-version'] })
+    if (job.job_type === 'enrichment_backfill') {
+      queryClient.invalidateQueries({ queryKey: ['activity'] })
+      queryClient.invalidateQueries({ queryKey: ['gear'] })
+    }
     if (job.job_type === 'activity_derived_refresh') {
       // Gear assignments are among the derived data this refresh rewrites.
       queryClient.invalidateQueries({ queryKey: ['gear'] })
@@ -225,6 +258,7 @@ export function useActiveJobs() {
   const { data } = useQuery({
     queryKey: ['active-jobs'],
     queryFn: fetchActiveJobs,
+    select: selectDisplayJobs,
     // SSE delivers data every 5s via setQueryData. This 120s poll is a safety net
     // for edge cases (suspended tabs, SSE failure, leader crash).
     refetchInterval: 120_000,
@@ -259,7 +293,18 @@ export function useActiveJobs() {
       }
       // A user-cancelled job notifies nobody (the user asked for it) but may
       // have changed data up to the point it stopped.
-      if ((wasRunning && (job.status === 'completed' || job.status === 'cancelled')) || newlyCompletedSilentRefresh) {
+      // Backfills and rule runs can commit activities before a failure, or
+      // finish between snapshots without ever appearing as running.
+      const bulkRunEnded =
+        (job.job_type === 'enrichment_backfill' || isRuleApplyJob(job)) &&
+        initializedRef.current &&
+        (wasRunning || !prevJob) &&
+        job.status !== 'running'
+      if (
+        (wasRunning && (job.status === 'completed' || job.status === 'cancelled')) ||
+        newlyCompletedSilentRefresh ||
+        bulkRunEnded
+      ) {
         invalidateQueriesForCompletedJob(queryClient, job, current)
       } else if (isGeodataAreaJob(job) && initializedRef.current) {
         // A geodata run changes area states when it starts and also when it

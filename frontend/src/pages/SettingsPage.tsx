@@ -23,6 +23,7 @@ import { fetchSportTypeStats } from '@/api/stats'
 import { backfillEnrichment, fetchGeocodingGap, startGeocodingBackfill } from '@/api/enrichment'
 import { ApiError } from '@/api/client'
 import { fetchActiveJobs } from '@/api/jobs'
+import { getJobStatusLabel, selectDisplayJobs } from '@/lib/jobLabels'
 import type { EnrichmentSettings } from '@/api/types'
 import {
   recomputePhotoPreviews,
@@ -131,12 +132,6 @@ export function AutomatischeAnalysenSection() {
   })
 
   const [localThresholds, setLocalThresholds] = useState<Partial<Record<string, number>>>({})
-  const [backfillResult, setBackfillResult] = useState<{
-    processed: number
-    errors: number
-    error_details?: string
-  } | null>(null)
-  const [backfillRunning, setBackfillRunning] = useState(false)
   const geoPOIAvailable = featureAvailable(capabilities, 'geo_poi_enrichment')
   const thresholdDefinitions: Array<{
     key: 'climb_min_gradient_pct' | 'climb_min_elevation_m' | 'round_trip_threshold_m'
@@ -182,23 +177,46 @@ export function AutomatischeAnalysenSection() {
     return Number.isFinite(numeric) ? numeric : null
   }
 
-  async function handleBackfillEnrichment() {
-    setBackfillRunning(true)
-    setBackfillResult(null)
-    try {
-      const result = await backfillEnrichment()
-      setBackfillResult(result)
+  const jobs = useQuery({
+    queryKey: ['active-jobs'],
+    queryFn: fetchActiveJobs,
+    select: selectDisplayJobs,
+    enabled: isAdmin,
+    refetchInterval: query =>
+      query.state.data?.jobs.some(job => job.job_type === 'enrichment_backfill' && job.status === 'running')
+        ? 2000
+        : false,
+  })
+  const startBackfill = useMutation({
+    mutationFn: async () => {
+      try {
+        const { job_id } = await backfillEnrichment()
+        return { id: job_id, existing: false }
+      } catch (err) {
+        const id = err instanceof ApiError && err.status === 409 ? err.json?.job_id : null
+        if (typeof id !== 'string' || !id) throw err
+        return { id, existing: true }
+      }
+    },
+    onSuccess: async ({ existing }) => {
       addToast({
-        type: 'success',
-        title: t('settingsPage.analysis.backfillComplete'),
-        message: t('settingsPage.analysis.backfillResult', { processed: result.processed, errors: result.errors }),
+        type: 'info',
+        title: existing
+          ? t('settingsPage.analysis.backfillAlreadyRunning')
+          : t('settingsPage.analysis.backfillStarted'),
       })
-    } catch {
+      await jobs.refetch()
+    },
+    onError: () => {
       addToast({ type: 'error', title: t('settingsPage.analysis.backfillStartFailed'), duration: 0 })
-    } finally {
-      setBackfillRunning(false)
-    }
-  }
+    },
+  })
+  // Recover a running job on reload. Only show a terminal result for the
+  // specific job the user started or adopted on conflict.
+  const backfill =
+    jobs.data?.jobs.find(job => job.job_type === 'enrichment_backfill' && job.status === 'running') ??
+    jobs.data?.jobs.find(job => job.id === startBackfill.data?.id)
+  const backfillRunning = startBackfill.isPending || backfill?.status === 'running'
 
   return (
     <SettingsSection
@@ -397,22 +415,21 @@ export function AutomatischeAnalysenSection() {
           </h3>
           <div className="flex flex-wrap gap-3">
             <button
-              onClick={handleBackfillEnrichment}
+              onClick={() => startBackfill.mutate()}
               disabled={backfillRunning}
               className="px-4 py-2 rounded-lg text-sm font-medium text-white bg-accent-DEFAULT hover:bg-accent-600 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
             >
               {backfillRunning ? t('settingsPage.analysis.running') : t('settingsPage.analysis.recomputeEnrichment')}
             </button>
           </div>
-          {backfillResult && (
-            <p className="text-xs text-neutral-500 dark:text-neutral-400">
-              {t('settingsPage.analysis.result', {
-                processed: backfillResult.processed,
-                errors: backfillResult.errors,
-              })}
-              {backfillResult.error_details && (
-                <span className="block text-red-500 dark:text-red-400 mt-0.5">{backfillResult.error_details}</span>
-              )}
+          {backfill && (
+            <p role="status" className="text-xs tabular-nums text-neutral-500 dark:text-neutral-400">
+              {backfill.status === 'running'
+                ? t('settingsPage.analysis.backfillProgress', {
+                    current: backfill.progress_current,
+                    total: backfill.progress_total,
+                  })
+                : getJobStatusLabel(backfill.status)}
             </p>
           )}
         </div>

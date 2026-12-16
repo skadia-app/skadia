@@ -19,6 +19,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/routing"
+	"github.com/skadia-app/skadia/services/api/internal/tasks"
 )
 
 // GetGeoTags returns geo tags for an activity.
@@ -123,29 +124,78 @@ func (h *Handler) BackfillEnrichment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Fetch rules once for all activities in this backfill.
-	allRules, err := h.DB.ListRules(r.Context(), userID)
+	jobID, started, err := h.reserveEnrichmentBackfill(r.Context(), userID, int64(len(activities)))
 	if err != nil {
-		httputil.WriteError(w, 500, "Internal Error", "failed to load rules", r.URL.Path)
+		slog.Error("reserve enrichment backfill failed", "error", err)
+		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to start enrichment backfill", r.URL.Path)
 		return
 	}
-	var processed, failed int
-	for _, id := range activities {
-		if err := h.backfillActivity(r.Context(), userID, id, allRules); err != nil {
-			failed++
-			slog.Warn("enrichment backfill failed", "activity_id", id, "error", err)
-			if r.Context().Err() != nil {
-				break
-			}
-			continue
-		}
-		processed++
+	if !started {
+		httputil.WriteJSON(w, http.StatusConflict, map[string]string{"error": "enrichment backfill already running", "job_id": jobID})
+		return
 	}
 
-	httputil.WriteJSON(w, http.StatusOK, map[string]any{
-		"processed": processed,
-		"errors":    failed,
+	tasks.GoJob(jobID, func(ctx context.Context) {
+		h.runEnrichmentBackfill(ctx, userID, jobID, activities)
 	})
+	httputil.WriteJSON(w, http.StatusAccepted, map[string]string{"status": "enrichment backfill started", "job_id": jobID})
+}
+
+// A conflicting job can finish between the insert and lookup. Retry once
+// so a conflict always identifies a job the caller can follow.
+func (h *Handler) reserveEnrichmentBackfill(ctx context.Context, userID string, total int64) (string, bool, error) {
+	const jobType = "enrichment_backfill"
+	for range 2 {
+		id, started, err := h.DB.InsertBackgroundJobGuarded(ctx, userID, jobType, nil, nil, total)
+		if err != nil || started {
+			return id, started, err
+		}
+		id, err = h.DB.GetRunningBackgroundJobID(ctx, userID, jobType)
+		if err != nil || id != "" {
+			return id, false, err
+		}
+	}
+	return "", false, errors.New("enrichment backfill neither started nor running")
+}
+
+func (h *Handler) runEnrichmentBackfill(ctx context.Context, userID, jobID string, activities []string) {
+	err := h.backfillActivities(ctx, userID, jobID, activities)
+	if err != nil && ctx.Err() == nil {
+		slog.Warn("enrichment backfill failed", "job_id", jobID, "error", err)
+	}
+	finishCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	message := legacyJobErrorText(ctx, err)
+	if err := h.DB.CompleteBackgroundJob(finishCtx, jobID, message != "", message); err != nil {
+		slog.Error("finish enrichment backfill failed", "job_id", jobID, "error", err)
+	}
+}
+
+func (h *Handler) backfillActivities(ctx context.Context, userID, jobID string, activities []string) error {
+	allRules, err := h.DB.ListRules(ctx, userID)
+	if err != nil {
+		return fmt.Errorf("load rules for enrichment backfill: %w", err)
+	}
+	var failed int
+	for i, id := range activities {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if err := h.backfillActivity(ctx, userID, id, allRules); err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			failed++
+			slog.Warn("enrichment backfill failed", "activity_id", id, "error", err)
+		}
+		if err := h.DB.UpdateBackgroundJobProgress(ctx, jobID, int64(i+1)); err != nil {
+			return fmt.Errorf("update enrichment backfill progress: %w", err)
+		}
+	}
+	if failed > 0 {
+		return fmt.Errorf("enrichment backfill failed for %d of %d activities", failed, len(activities))
+	}
+	return nil
 }
 
 // Reload the stored inputs under the same lock as replacements. There is

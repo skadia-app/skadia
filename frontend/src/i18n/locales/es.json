@@ -1224,6 +1224,7 @@
       "brouterSegmentBuild": "Crear segmentos BRouter",
       "brouterSegmentDownload": "Descargar segmentos BRouter",
       "coverageBuild": "Crear cuadrículas de datos del entorno",
+      "enrichmentBackfill": "Recalcular el enriquecimiento de actividades",
       "weatherBackfill": "Completar datos meteorológicos",
       "geocodingBackfill": "Añadir nombres de lugares",
       "heatmapRebuild": "Actualizar heatmap",
@@ -3429,6 +3430,7 @@
       "task_not_found": "La tarea programada de esta regla ya no existe o no pertenece a tu cuenta. Elige otra.",
       "task_disabled": "La tarea programada de esta regla está desactivada. Actívala en el Taller; de lo contrario la regla no inicia nada.",
       "task_not_startable": "La tarea de esta regla no se puede iniciar (por eventos, retirada o desactivada en el servidor). Elige otra programación.",
+      "webhook_not_queued": "No se pudo poner el webhook en la cola de envío.",
       "invalid_reference": "Un tag o elemento vinculado a esta regla se ha eliminado o ya no está disponible. Revisa la regla.",
       "unknown": "La regla notificó un aviso en su última ejecución."
     },
@@ -5457,10 +5459,10 @@
       "recompute": "Recálculo",
       "running": "En curso…",
       "recomputeEnrichment": "Recalcular Enrichment",
-      "backfillComplete": "Enrichment completado",
-      "backfillResult": "{{processed}} procesadas, {{errors}} errores",
+      "backfillStarted": "Enrichment iniciado",
+      "backfillAlreadyRunning": "Enrichment ya está en curso",
       "backfillStartFailed": "No se pudo iniciar Enrichment",
-      "result": "Resultado: {{processed}} procesadas, {{errors}} errores",
+      "backfillProgress": "Actividades procesadas: {{current}} / {{total}}",
       "applyNote": "Los cambios se aplican a nuevas actividades y al recalcular manualmente.",
       "modules": {
         "auto_naming": {

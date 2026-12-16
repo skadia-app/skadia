@@ -39,8 +39,23 @@ func TestApplyChangesSkipsWebhooksForBulkAndManualApply(t *testing.T) {
 		t.Fatalf("webhooks sent for bulk/manual apply = %d, want 0", got)
 	}
 
-	if _, err := applyChanges(context.Background(), nil, uuid.NewString(), "user-a", rule, actions, nil, applyContext{trigger: "on_import"}); err != nil {
+	stats := &ruleStats{}
+	ac := applyContext{trigger: "on_import", stats: stats}
+	defaultWebhookDispatcher = &WebhookDispatcher{isClosed: func() bool { return true }}
+	if _, err := applyChanges(context.Background(), nil, uuid.NewString(), "user-a", rule, actions, nil, ac); err != nil {
+		t.Fatal(err)
+	}
+	if stats.applied != 0 || stats.warning != "webhook_not_queued" {
+		t.Fatalf("rejected webhook: %+v", stats)
+	}
+	defaultWebhookDispatcher = d
+	ac.stats = &ruleStats{}
+	stats = ac.stats
+	if _, err := applyChanges(context.Background(), nil, uuid.NewString(), "user-a", rule, actions, nil, ac); err != nil {
 		t.Fatalf("applyChanges: %v", err)
+	}
+	if stats.applied != 1 || stats.warning != "" || !stats.checked["webhook_not_queued"] {
+		t.Fatal("queued webhook did not count as an applied action")
 	}
 	waitFor(t, "webhook delivery on import", func() bool { return sent.Load() == 1 })
 

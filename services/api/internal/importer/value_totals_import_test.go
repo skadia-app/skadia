@@ -648,7 +648,11 @@ func TestImportAggregateParentAndLegProvenance(t *testing.T) {
 	e.exec(`INSERT INTO automation_rules (user_id,name,trigger_event,is_active,conditions,actions)
  VALUES ($1,'Recording','on_import',true,'[{"field":"elapsed_time_s","op":"gt","value":0}]',
  '[{"action":"notify","params":{"template":"session"}}]')`, e.user)
-	for i, strategy := range []ConflictStrategy{StrategySkip, StrategyReplaceAll, StrategySkip} {
+	for _, strategy := range []ConflictStrategy{StrategySkip, StrategyReplaceAll, StrategySkip} {
+		// Replacement must evaluate the rule again without repeating delivery.
+		if strategy == StrategyReplaceAll {
+			e.exec(`UPDATE automation_rules SET last_matched_count=0 WHERE user_id=$1 AND name='Recording'`, e.user)
+		}
 		legs := []*model.ActivityData{
 			{FileFormat: "fit", SportType: "cycling", StartedAt: ivStart, EndedAt: ivStart.Add(time.Minute), ElapsedTimeS: 60},
 			{FileFormat: "fit", SportType: "running", StartedAt: ivStart.Add(time.Minute), EndedAt: ivStart.Add(2 * time.Minute), ElapsedTimeS: 60},
@@ -656,13 +660,13 @@ func TestImportAggregateParentAndLegProvenance(t *testing.T) {
 		if _, err := e.svc.ProcessMultisport(e.ctx, e.user, legs, nil, "multisport-phases", "", "fit", "phases.fit", ImportMetadata{ConflictStrategy: strategy}); err != nil {
 			t.Fatal(err)
 		}
-		var delivered, applied int
-		if err := e.db.Pool.QueryRow(e.ctx, `SELECT times_applied,(SELECT count(*) FROM notifications WHERE user_id=$1 AND category='rule')
-    FROM automation_rules WHERE user_id=$1 AND name='Recording'`, e.user).Scan(&applied, &delivered); err != nil {
+		var delivered, applied, matched int
+		if err := e.db.Pool.QueryRow(e.ctx, `SELECT times_applied,last_matched_count,(SELECT count(*) FROM notifications WHERE user_id=$1 AND category='rule')
+    FROM automation_rules WHERE user_id=$1 AND name='Recording'`, e.user).Scan(&applied, &matched, &delivered); err != nil {
 			t.Fatal(err)
 		}
-		if applied != min(2, i+1)*3 || delivered != 3 {
-			t.Fatalf("%s applied=%d delivered=%d", strategy, applied, delivered)
+		if matched != 1 || applied != 3 || delivered != 3 {
+			t.Fatalf("%s matched=%d applied=%d delivered=%d", strategy, matched, applied, delivered)
 		}
 	}
 }

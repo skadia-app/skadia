@@ -1,5 +1,5 @@
 import { i18n } from '@/i18n/i18n'
-import type { ActiveJob } from '@/api/jobs'
+import type { ActiveJob, ActiveJobsResponse } from '@/api/jobs'
 import { prepareMessageParams } from '@/lib/messageParams'
 
 export const JOB_TYPE_LABEL_KEYS: Record<string, string> = {
@@ -45,6 +45,7 @@ export const JOB_TYPE_LABEL_KEYS: Record<string, string> = {
   brouter_segment_build: 'brouterSegmentBuild',
   brouter_segment_download: 'brouterSegmentDownload',
   coverage_build: 'coverageBuild',
+  enrichment_backfill: 'enrichmentBackfill',
   weather_backfill: 'weatherBackfill',
   geocoding_backfill: 'geocodingBackfill',
   heatmap_rebuild: 'heatmapRebuild',
@@ -113,6 +114,26 @@ export function getJobTypeLabel(jobType: string): string {
     return i18n.t('jobs.type.unknownCode')
   }
   return i18n.t(`jobs.type.${labelKey}`)
+}
+
+export function isRuleApplyJob(job: Pick<ActiveJob, 'job_type'>): boolean {
+  return job.job_type === 'rule_apply' || job.job_type === 'apply_rules'
+}
+
+// Backfills and rule runs store a cancellation or orderly shutdown as a failed
+// row with a stop code. Keep the job indicator and settings consistent for
+// both polling and streamed snapshots, including desktop notifications.
+export function selectDisplayJobs(data: ActiveJobsResponse): ActiveJobsResponse {
+  return {
+    ...data,
+    jobs: data.jobs.map(job =>
+      (job.job_type === 'enrichment_backfill' || isRuleApplyJob(job)) &&
+      job.status === 'failed' &&
+      (job.error === 'cancelled' || job.error === 'shutdown')
+        ? { ...job, status: 'cancelled' }
+        : job,
+    ),
+  }
 }
 
 export function getJobStatusLabel(status: string): string {

@@ -203,16 +203,16 @@ func TestActiveWebhookRuleCapOnCreateAndActivate(t *testing.T) {
 
 	// A webhook in a branch counts too: an inactive branch-webhook rule
 	// cannot be activated while the cap is reached.
-	var inactiveID string
+	inactive := false
 	branches := `[{"type":"if","condition_groups":[{"logic":"and","conditions":` + rulesSafetyConditions + `}],"actions":` + string(webhook) + `}]`
-	if err := pool.QueryRow(ctx, `
-		INSERT INTO automation_rules (user_id, name, is_active, conditions, conditions_logic, actions, branches)
-		VALUES ($1, 'hook-inactive', false, '[]'::jsonb, 'and', '[]'::jsonb, $2::jsonb)
-		RETURNING id::text`, owner, branches).Scan(&inactiveID); err != nil {
-		t.Fatalf("insert inactive webhook rule: %v", err)
+	created, err := db.CreateRule(ctx, owner, &model.AutomationRuleCreate{
+		Name: "hook-inactive", IsActive: &inactive, Conditions: json.RawMessage("[]"), Actions: json.RawMessage("[]"), Branches: json.RawMessage(branches),
+	})
+	if err != nil || created.IsActive {
+		t.Fatalf("create inactive webhook rule: %+v, %v", created, err)
 	}
 	active := true
-	if _, err := db.UpdateRule(ctx, inactiveID, owner, &model.AutomationRuleUpdate{IsActive: &active}); !errors.Is(err, rules.ErrWebhookLimitExceeded) {
+	if _, err := db.UpdateRule(ctx, created.ID, owner, &model.AutomationRuleUpdate{IsActive: &active}); !errors.Is(err, rules.ErrWebhookLimitExceeded) {
 		t.Fatalf("UpdateRule activate error = %v, want ErrWebhookLimitExceeded", err)
 	}
 

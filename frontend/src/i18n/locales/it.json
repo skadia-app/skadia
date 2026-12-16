@@ -1224,6 +1224,7 @@
       "brouterSegmentBuild": "Crea segmenti BRouter",
       "brouterSegmentDownload": "Scarica segmenti BRouter",
       "coverageBuild": "Crea griglie di dati ambientali",
+      "enrichmentBackfill": "Ricalcola l’arricchimento delle attività",
       "weatherBackfill": "Completa dati meteo",
       "geocodingBackfill": "Aggiungi nomi dei luoghi",
       "heatmapRebuild": "Aggiorna heatmap",
@@ -3429,6 +3430,7 @@
       "task_not_found": "L'operazione pianificata di questa regola non esiste più o non appartiene al tuo account. Scegline un'altra.",
       "task_disabled": "L'operazione pianificata di questa regola è disattivata. Attivala nel Workshop, altrimenti la regola non avvia nulla.",
       "task_not_startable": "L'operazione di questa regola non può essere avviata (guidata da eventi, ritirata o disattivata sul server). Scegli un'altra pianificazione.",
+      "webhook_not_queued": "Non è stato possibile mettere in coda il webhook.",
       "invalid_reference": "Un tag o elemento collegato a questa regola è stato eliminato o non è più disponibile. Controlla la regola.",
       "unknown": "La regola ha segnalato un avviso nell'ultima esecuzione."
     },
@@ -5457,10 +5459,10 @@
       "recompute": "Ricalcolo",
       "running": "In corso…",
       "recomputeEnrichment": "Ricalcola Enrichment",
-      "backfillComplete": "Enrichment completato",
-      "backfillResult": "{{processed}} elaborati, {{errors}} errori",
+      "backfillStarted": "Enrichment avviato",
+      "backfillAlreadyRunning": "Enrichment già in corso",
       "backfillStartFailed": "Impossibile avviare Enrichment",
-      "result": "Risultato: {{processed}} elaborati, {{errors}} errori",
+      "backfillProgress": "Attività elaborate: {{current}} / {{total}}",
       "applyNote": "Le modifiche valgono per nuove attività e con ricalcolo manuale.",
       "modules": {
         "auto_naming": {

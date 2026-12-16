@@ -131,9 +131,11 @@ func (db *DB) createRuleOn(ctx context.Context, tx pgx.Tx, userID string, create
 	if err := validateRuleReferences(ctx, q, userID, create.Actions, create.Branches, nil); err != nil {
 		return nil, err
 	}
-	// New rules are always active.
-	if err := enforceActiveWebhookRuleCap(ctx, q, userID, "", create.Actions, create.Branches); err != nil {
-		return nil, err
+	active := create.IsActive == nil || *create.IsActive
+	if active {
+		if err := enforceActiveWebhookRuleCap(ctx, q, userID, "", create.Actions, create.Branches); err != nil {
+			return nil, err
+		}
 	}
 	// Absent, null or empty branches are stored as SQL NULL, never as a JSONB
 	// 'null' scalar.
@@ -143,11 +145,11 @@ func (db *DB) createRuleOn(ctx context.Context, tx pgx.Tx, userID string, create
 	}
 	var r model.AutomationRule
 	err := scanRuleRow(&r, q.QueryRow(ctx,
-		`INSERT INTO automation_rules (user_id, name, priority, conditions, conditions_logic, condition_groups, actions, trigger_event, stop_on_match, apply_retroactively, branches)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+		`INSERT INTO automation_rules (user_id, name, priority, conditions, conditions_logic, condition_groups, actions, trigger_event, stop_on_match, apply_retroactively, branches, is_active)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
 		 RETURNING `+ruleSelectCols,
 		userID, create.Name, create.Priority, create.Conditions, condLogic, create.ConditionGroups, create.Actions,
-		triggerEvent, create.StopOnMatch, create.ApplyRetroactive, branchesArg,
+		triggerEvent, create.StopOnMatch, create.ApplyRetroactive, branchesArg, active,
 	))
 	if err != nil {
 		return nil, fmt.Errorf("create rule: %w", err)
@@ -399,11 +401,16 @@ func (db *DB) DeleteRuleTx(ctx context.Context, tx pgx.Tx, id string, userID str
 	return db.deleteRuleOn(ctx, tx, id, userID)
 }
 
+// GetRuleTx reads the owner's saved rule without leaving a caller's transaction.
+func (db *DB) GetRuleTx(ctx context.Context, tx pgx.Tx, id, userID string) (*model.AutomationRule, error) {
+	return scanRule(tx.QueryRow(ctx, `SELECT `+ruleSelectCols+` FROM automation_rules WHERE id = $1 AND user_id = $2`, id, userID))
+}
+
 func (db *DB) GetRule(ctx context.Context, id string, userID string) (*model.AutomationRule, error) {
 	var rule *model.AutomationRule
 	err := db.WithUserTx(ctx, userID, func(tx pgx.Tx) error {
 		var err error
-		rule, err = scanRule(tx.QueryRow(ctx, `SELECT `+ruleSelectCols+` FROM automation_rules WHERE id = $1 AND user_id = $2`, id, userID))
+		rule, err = db.GetRuleTx(ctx, tx, id, userID)
 		return err
 	})
 	if err != nil {
@@ -446,10 +453,7 @@ func (db *DB) deleteRuleOn(ctx context.Context, tx pgx.Tx, id string, userID str
 }
 
 func (db *DB) IncrementRuleApplied(ctx context.Context, id string, userID string) error {
-	err := db.WithUserTx(ctx, userID, func(tx pgx.Tx) error {
-		_, err := tx.Exec(ctx, `UPDATE automation_rules SET times_applied = times_applied + 1 WHERE id = $1 AND user_id = $2`, id, userID)
-		return err
-	})
+	err := db.IncrementRuleAppliedBy(ctx, id, userID, 1)
 	if err != nil {
 		return fmt.Errorf("increment rule applied: %w", err)
 	}
