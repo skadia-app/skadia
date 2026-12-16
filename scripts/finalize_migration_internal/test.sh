@@ -48,6 +48,9 @@ new_repo() {
   git -C "$repo" config user.name "Test User"
   mkdir -p "$repo/services/api/internal/migrate/migrations"
   add_migration "$repo" "000360" "base"
+  if [[ $# -eq 2 ]]; then
+    add_migration "$repo" "$1" "$2"
+  fi
   git -C "$repo" add .
   git -C "$repo" commit -q -m "base migrations"
   git -C "$repo" switch -q -c feature
@@ -204,6 +207,60 @@ test_check_rejects_renamed_base_migration() {
   [[ "$out" == *"existing migration SQL changed in branch"* ]] || fail "missing base-rename error: $out"
 }
 
+test_descriptive_rename_requires_an_unchanged_pair() {
+  local repo dir old new out
+  repo="$(new_repo 000265 fix_e0e0e0e0_ccr)"
+  dir="$repo/services/api/internal/migrate/migrations"
+  old="$dir/000265_fix_e0e0e0e0_ccr"
+  new="$dir/000265_correct_ccr_dive_subtype"
+  git -C "$repo" mv "$old.up.sql" "$new.up.sql"
+  if out="$(finalize "$repo" --check 2>&1)"; then
+    fail "accepted an incomplete rename"
+  fi
+  [[ "$out" == *"existing migration SQL changed"* ]] || fail "missing incomplete rename error: $out"
+  git -C "$repo" mv "$old.down.sql" "$new.down.sql"
+  finalize "$repo" --check >/dev/null
+  printf '\n' >> "$new.down.sql"
+  git -C "$repo" add "$new.down.sql"
+  git -C "$repo" show "main:services/api/internal/migrate/migrations/000265_fix_e0e0e0e0_ccr.down.sql" > "$new.down.sql"
+  if out="$(finalize "$repo" --check 2>&1)"; then
+    fail "accepted a staged SQL edit hidden by the worktree"
+  fi
+  [[ "$out" == *"existing migration SQL changed"* ]] || fail "missing staged edit error: $out"
+  git -C "$repo" commit -q -m "change the staged SQL"
+  git -C "$repo" add "$new.down.sql"
+  if out="$(finalize "$repo" --check 2>&1)"; then
+    fail "accepted a committed SQL edit hidden by the index"
+  fi
+  [[ "$out" == *"existing migration SQL changed"* ]] || fail "missing committed edit error: $out"
+  git -C "$repo" commit -q -m "describe the dive subtype correction"
+  finalize "$repo" --check >/dev/null
+
+  REPO_ROOT="$repo" BASE_REF="$(git -C "$repo" rev-parse main)" "$SCRIPT_UNDER_TEST" --check >/dev/null
+  printf '\n' >> "$new.down.sql"
+  if out="$(finalize "$repo" --check 2>&1)"; then
+    fail "accepted a SQL edit during a rename"
+  fi
+  [[ "$out" == *"existing migration SQL changed"* ]] || fail "missing SQL change error: $out"
+  if out="$(REPO_ROOT="$repo" BASE_REF=HEAD "$SCRIPT_UNDER_TEST" --check 2>&1)"; then
+    fail "accepted an edit after the renamed pair reached the base"
+  fi
+  [[ "$out" == *"existing migration SQL changed"* ]] || fail "missing base edit error: $out"
+}
+
+test_rejects_other_same_number_renames() {
+  local repo dir suffix out
+  repo="$(new_repo 000265 fix_e0e0e0e0_ccr)"
+  dir="$repo/services/api/internal/migrate/migrations"
+  for suffix in up down; do
+    git -C "$repo" mv "$dir/000265_fix_e0e0e0e0_ccr.$suffix.sql" "$dir/000265_other.$suffix.sql"
+  done
+  if out="$(finalize "$repo" --check 2>&1)"; then
+    fail "accepted an unrelated rename with unchanged SQL"
+  fi
+  [[ "$out" == *"existing migration SQL changed"* ]] || fail "missing unrelated rename error: $out"
+}
+
 test_same_number_without_order_prefix_fails() {
   local repo out code
   repo="$(new_repo)"
@@ -297,6 +354,8 @@ run_test test_finalize_patches_staged_branch_references
 run_test test_finalize_concrete_branch_numbers_and_references
 run_test test_refinalizes_colliding_branch_number_after_base_advances
 run_test test_check_rejects_renamed_base_migration
+run_test test_descriptive_rename_requires_an_unchanged_pair
+run_test test_rejects_other_same_number_renames
 run_test test_same_number_without_order_prefix_fails
 run_test test_same_number_with_order_prefix_fails
 run_test test_rejects_provisional_base_migration_number

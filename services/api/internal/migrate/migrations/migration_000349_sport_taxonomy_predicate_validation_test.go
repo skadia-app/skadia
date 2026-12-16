@@ -83,7 +83,7 @@ func TestMigration000349PredicateValidatorMatchesGeneratedSQL(t *testing.T) {
 	}
 }
 
-func TestMigration000349DownRestoresPostPlanTValidator(t *testing.T) {
+func TestMigration000349DownRestoresSportNormalizationValidator(t *testing.T) {
 	_, downSQL := readMigration000349PredicateValidationSQL(t)
 	for _, required := range []string{
 		"('wheelchair_push','walk_speed')",
@@ -161,7 +161,7 @@ func TestMigration000349PredicateValidationDeclaresRequiredContracts(t *testing.
 
 func TestMigration000349FullUpDownOnRealTables(t *testing.T) {
 	upSQL, downSQL := readMigration000349PredicateValidationSQL(t)
-	planTUpSQL, _ := readMigration000348PlanTSQL(t)
+	normalizationSQL, _ := readMigration000348SportNormalizationSQL(t)
 	pool := migrationTestPool(t)
 	ctx := context.Background()
 
@@ -175,7 +175,7 @@ func TestMigration000349FullUpDownOnRealTables(t *testing.T) {
 		}
 	})
 
-	if _, err := tx.Exec(ctx, planTUpSQL); err != nil {
+	if _, err := tx.Exec(ctx, normalizationSQL); err != nil {
 		t.Fatalf("apply prerequisite 000348 up.sql: %v", err)
 	}
 
@@ -252,7 +252,7 @@ func TestMigration000349FullUpDownOnRealTables(t *testing.T) {
 
 func TestMigration000349DownNormalizesPostUpTuplesBeforeRestoringOldValidator(t *testing.T) {
 	upSQL, downSQL := readMigration000349PredicateValidationSQL(t)
-	planTUpSQL, _ := readMigration000348PlanTSQL(t)
+	normalizationSQL, _ := readMigration000348SportNormalizationSQL(t)
 	pool := migrationTestPool(t)
 	ctx := context.Background()
 
@@ -266,7 +266,7 @@ func TestMigration000349DownNormalizesPostUpTuplesBeforeRestoringOldValidator(t 
 		}
 	})
 
-	if _, err := tx.Exec(ctx, planTUpSQL); err != nil {
+	if _, err := tx.Exec(ctx, normalizationSQL); err != nil {
 		t.Fatalf("apply prerequisite 000348 up.sql: %v", err)
 	}
 	if _, err := tx.Exec(ctx, upSQL); err != nil {

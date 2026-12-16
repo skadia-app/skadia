@@ -120,11 +120,46 @@ if (( latest_base >= 900000 )); then
   exit 1
 fi
 
+# These path transitions expire once the base contains the new names.
+# Require both directions and compare raw bytes, independent of Git rename detection.
+declare -A historical_paths=()
+recognize_historical_pair() {
+  local old="$MIG_DIR/$1" new="$MIG_DIR/$2" suffix blob ref old_blob new_blob
+  for suffix in up.sql down.sql; do
+    [[ ! -e "$old.$suffix" && ! -L "$old.$suffix" ]] || return 0
+    [[ -f "$new.$suffix" && ! -L "$new.$suffix" ]] || return 0
+    if path_exists_at_ref "$merge_base" "$new.$suffix"; then
+      return 0
+    fi
+    blob="$(git rev-parse --verify --quiet "$merge_base:$old.$suffix")" || return 0
+    [[ "$(git hash-object --no-filters "$new.$suffix")" == "$blob" ]] || return 0
+
+    # An unstaged edit must not mask different SQL in HEAD or the index.
+    for ref in HEAD ''; do
+      old_blob="$(git rev-parse --verify --quiet "$ref:$old.$suffix" || true)"
+      new_blob="$(git rev-parse --verify --quiet "$ref:$new.$suffix" || true)"
+      [[ ( "$old_blob" == "$blob" && -z "$new_blob" ) ||
+         ( -z "$old_blob" && "$new_blob" == "$blob" ) ]] || return 0
+    done
+  done
+  for suffix in up.sql down.sql; do
+    historical_paths[$old.$suffix]=1
+    historical_paths[$new.$suffix]=1
+  done
+}
+
+recognize_historical_pair 000044_phase6c_surfaces_review 000044_activity_surfaces_and_gear_review
+recognize_historical_pair 000265_fix_e0e0e0e0_ccr 000265_correct_ccr_dive_subtype
+recognize_historical_pair 000291_phase4b_stream_columns 000291_activity_metrics_and_stream_columns
+recognize_historical_pair 000348_sport_taxonomy_plan_t 000348_sport_taxonomy_normalization
+recognize_historical_pair 000414_automation_rules_wave1_safety 000414_activity_tag_ownership_and_flag_constraints
+
 errors=()
 check_existing_migration_change() {
   local status="$1"
   local path="$2"
   local parsed
+  [[ -z "${historical_paths[$path]:-}" ]] || return 0
   parsed="$(parse_migration_path "$path" || true)"
   [[ -n "${parsed:-}" ]] || return 0
   if path_exists_at_ref "$merge_base" "$path" && [[ "$status" != A* && "$status" != '??' ]]; then
@@ -168,7 +203,7 @@ groups=()
 while IFS= read -r path; do
   parsed="$(parse_migration_path "$path" || true)"
   [[ -n "${parsed:-}" ]] || continue
-  if path_exists_at_ref "$merge_base" "$path"; then
+  if [[ -n "${historical_paths[$path]:-}" ]] || path_exists_at_ref "$merge_base" "$path"; then
     continue
   fi
   IFS=$'\t' read -r num topic suffix <<<"$parsed"

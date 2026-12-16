@@ -9,21 +9,21 @@ import (
 	"github.com/google/uuid"
 )
 
-func readMigration000348PlanTSQL(t *testing.T) (upSQL, downSQL string) {
+func readMigration000348SportNormalizationSQL(t *testing.T) (upSQL, downSQL string) {
 	t.Helper()
-	upBytes, err := os.ReadFile("000348_sport_taxonomy_plan_t.up.sql")
+	upBytes, err := os.ReadFile("000348_sport_taxonomy_normalization.up.sql")
 	if err != nil {
 		t.Fatalf("read 000348 up.sql: %v", err)
 	}
-	downBytes, err := os.ReadFile("000348_sport_taxonomy_plan_t.down.sql")
+	downBytes, err := os.ReadFile("000348_sport_taxonomy_normalization.down.sql")
 	if err != nil {
 		t.Fatalf("read 000348 down.sql: %v", err)
 	}
 	return string(upBytes), string(downBytes)
 }
 
-func TestMigration000348PlanTDeclaresRequiredContracts(t *testing.T) {
-	upSQL, downSQL := readMigration000348PlanTSQL(t)
+func TestMigration000348SportNormalizationDeclaresRequiredContracts(t *testing.T) {
+	upSQL, downSQL := readMigration000348SportNormalizationSQL(t)
 
 	for _, needle := range []string{
 		"SELECT pg_advisory_xact_lock(330348, 1)",
@@ -69,11 +69,11 @@ func TestMigration000348PlanTDeclaresRequiredContracts(t *testing.T) {
 		"('training','pilates')",
 	} {
 		if strings.Contains(downSQL, forbidden) {
-			t.Fatalf("down migration still allows Plan T tuple %q", forbidden)
+			t.Fatalf("down migration still allows normalized tuple %q", forbidden)
 		}
 	}
 	if strings.Contains(upSQL, "CREATE INDEX CONCURRENTLY") {
-		t.Fatal("Plan T migration must not use CREATE INDEX CONCURRENTLY")
+		t.Fatal("sport normalization migration must not use CREATE INDEX CONCURRENTLY")
 	}
 	for _, needle := range []string{
 		"SELECT se.id, se.started_at, n.sport_type",
@@ -86,8 +86,8 @@ func TestMigration000348PlanTDeclaresRequiredContracts(t *testing.T) {
 	}
 }
 
-func TestMigration000348PlanTAppliesAndRewritesRemovedValues(t *testing.T) {
-	upSQL, downSQL := readMigration000348PlanTSQL(t)
+func TestMigration000348SportNormalizationAppliesAndRewritesRemovedValues(t *testing.T) {
+	upSQL, downSQL := readMigration000348SportNormalizationSQL(t)
 	pool := migrationTestPool(t)
 	ctx := context.Background()
 	skipIfMigrationAlreadyApplied(t, ctx, pool, 348, "000348 rewrites legacy sport values that latest constraints now reject")
