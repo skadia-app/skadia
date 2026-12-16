@@ -46,52 +46,6 @@ type fusionMergeResponse struct {
 	Warnings []string `json:"warnings,omitempty"`
 }
 
-// deriveFusionMemberships builds the membership list from the merge request.
-// "fuse"-literal (GPS stitching) expands to one row per source in allSources.
-// Concrete source-ids produce exactly one row each.
-// userID is the owner — same for merged + all sources (fusion across users is rejected upstream).
-//
-// Every source in allSources is guaranteed to appear in the output at least once.
-// Sources that contribute no specific field receive a sentinel row with field_key="_".
-// This ensures the AFTER INSERT trigger on activity_fusion_memberships fires for every
-// source, which is required for recording_group_members cleanup (trigger 000313/000314).
-func deriveFusionMemberships(mergedID, userID string, fieldMap map[string]string, allSources []string) []database.FusionMembership {
-	out := make([]database.FusionMembership, 0, len(fieldMap)+len(allSources))
-	covered := make(map[string]bool, len(allSources))
-	for fieldKey, srcID := range fieldMap {
-		if srcID == "fuse" {
-			for _, s := range allSources {
-				out = append(out, database.FusionMembership{
-					MergedID: mergedID,
-					SourceID: s,
-					FieldKey: fieldKey,
-					UserID:   userID,
-				})
-				covered[s] = true
-			}
-			continue
-		}
-		out = append(out, database.FusionMembership{
-			MergedID: mergedID,
-			SourceID: srcID,
-			FieldKey: fieldKey,
-			UserID:   userID,
-		})
-		covered[srcID] = true
-	}
-	for _, s := range allSources {
-		if !covered[s] {
-			out = append(out, database.FusionMembership{
-				MergedID: mergedID,
-				SourceID: s,
-				FieldKey: "_",
-				UserID:   userID,
-			})
-		}
-	}
-	return out
-}
-
 // postCommitFusionCleanup runs the shared post-commit steps for a newly merged
 // activity: track/heatmap rebuild, FIT-level merge (if requested), sidecar
 // .meta write, recording-group flag refresh, fusion candidate cache cleanup,
@@ -653,7 +607,7 @@ func (h *Handler) FusionMerge(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	req, activities, metadataSource := input.req, input.activities, input.metadataSource
+	req := input.req
 	ctx := r.Context()
 
 	tx, err := h.beginTx(ctx)
@@ -680,14 +634,14 @@ func (h *Handler) FusionMerge(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	merged, err := createMergedActivity(ctx, tx, metadataSource)
+	merged, err := createMergedActivity(ctx, tx, input.metadataSource)
 	if err != nil {
 		slog.Error("fusion-merge: create merged activity failed", "error", err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Server Error", "failed to create merged activity", r.URL.Path)
 		return
 	}
 
-	earlyWarnings, err := applyFusionMetadataOverrides(ctx, tx, merged.ID, metadataSource.ID, req.FieldMap, activities)
+	earlyWarnings, err := applyFusionMetadataOverrides(ctx, tx, merged.ID, input.metadataSource.ID, req.FieldMap, input.activities)
 	if err != nil {
 		slog.Error("fusion-merge: metadata overrides failed", "error", err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Server Error", "failed to apply metadata overrides", r.URL.Path)
@@ -710,114 +664,23 @@ func (h *Handler) FusionMerge(w http.ResponseWriter, r *http.Request) {
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Server Error", "merge finalization failed: "+err.Error(), r.URL.Path)
 		return
 	}
-	// Prepend any warnings from the metadata-override step (runs before applyFusionTxExtras).
 	mergeWarnings = append(earlyWarnings, mergeWarnings...)
 
-	// 8. In legacy mode, hide sources via parent_id — single atomic UPDATE.
-	// Membership rows (step 9b) are the sole source-of-truth for fusion state.
-	legacyMode := !req.hasGroup()
-	if legacyMode {
-		sourcesToHide := make([]string, 0, len(req.Sources))
-		for _, id := range req.Sources {
-			if id != merged.ID {
-				sourcesToHide = append(sourcesToHide, id)
-			}
-		}
-		if len(sourcesToHide) > 0 {
-			if _, err := tx.Exec(ctx,
-				`UPDATE activities SET parent_id = $1 WHERE id = ANY($2) AND user_id = $3`,
-				merged.ID, sourcesToHide, userID,
-			); err != nil {
-				slog.Error("fusion-merge: hide sources failed", "error", err)
-				httputil.WriteError(w, http.StatusInternalServerError, "Internal Server Error", "hide sources failed: "+err.Error(), r.URL.Path)
-				return
-			}
-		}
+	if err := input.hideFusionSourcesTx(ctx, tx, merged.ID); err != nil {
+		slog.Error("fusion-merge: hide sources failed", "error", err)
+		httputil.WriteError(w, http.StatusInternalServerError, "Internal Server Error", "hide sources failed: "+err.Error(), r.URL.Path)
+		return
 	}
-
-	// 9. Update started_at/ended_at from the unified timeline.
-	if _, err := tx.Exec(ctx, `
-		UPDATE activities SET
-			started_at = COALESCE((SELECT MIN(time) FROM activity_streams WHERE activity_id = $1), started_at),
-			ended_at   = COALESCE((SELECT MAX(time) FROM activity_streams WHERE activity_id = $1), ended_at)
-		WHERE id = $1`, merged.ID); err != nil {
-		slog.Warn("fusion-merge: update time bounds failed", "error", err)
-	}
-
-	// 9b. Insert into activity_fusion_memberships — the sole source-of-truth for fusion state
-	// since Phase 3. parent_id (step 8) is a UI-visibility hint only; memberships own the data.
-	//
-	// Group-Mode: set the session flag BEFORE the INSERTs so that the
-	// AFTER INSERT trigger fn_fusion_source_removes_group_member (000313/000314)
-	// skips its DELETE from recording_group_members.  Without this gate, the
-	// trigger would remove all source-activities from the group during the TX,
-	// causing the deferred trg_group_members_sync to dissolve 2-member groups
-	// at commit time — leaving the post-commit AddRecordingGroupMemberFused with
-	// a FK violation (R3-2).
-	if req.hasGroup() {
-		if _, err := tx.Exec(ctx, `SET LOCAL skadia.skip_rgm_cleanup = 'true'`); err != nil {
-			slog.Error("fusion-merge: set group-mode skip flag failed", "error", err)
-			httputil.WriteError(w, http.StatusInternalServerError, "Internal Server Error", "set group-mode flag: "+err.Error(), r.URL.Path)
-			return
-		}
-	}
-	// Snapshot group flags before the memberships and the group primary change.
-	// The deferred membership trigger settles them only at commit (group mode
-	// demotes the old primary; ad-hoc mode removes sources from their groups and
-	// may dissolve them), so the gear and heatmap refresh runs post-commit.
-	var snapshotGroupIDs []string
-	if req.hasGroup() {
-		snapshotGroupIDs = []string{*req.GroupID}
-	}
-	groupFlagsBefore, err := database.SnapshotRecordingGroupFlags(ctx, tx, userID, snapshotGroupIDs, req.Sources)
+	updateFusionWindowTx(ctx, tx, merged.ID)
+	groups, err := h.recordFusionMembershipsTx(ctx, tx, input, merged.ID)
 	if err != nil {
-		slog.Error("fusion-merge: snapshot group flags failed", "error", err)
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Server Error", "snapshot group flags: "+err.Error(), r.URL.Path)
+		httputil.WriteError(w, http.StatusInternalServerError, "Internal Server Error", err.Error(), r.URL.Path)
 		return
 	}
-	fp.groupFlagsBefore = groupFlagsBefore
-	// Ad-hoc mode: the membership trigger takes the sources out of their
-	// recording groups, which changes the group candidates of every member
-	// of those groups. Queue their re-check while the memberships still
-	// show the groups.
-	adHocRecheck := false
-	if !req.hasGroup() {
-		users, err := database.EnqueueGroupPeersValueRecheckTx(ctx, tx, req.Sources)
-		if err != nil {
-			slog.Error("fusion-merge: queue re-check of group members failed", "error", err)
-			httputil.WriteError(w, http.StatusInternalServerError, "Internal Server Error", "queue group re-check: "+err.Error(), r.URL.Path)
-			return
-		}
-		adHocRecheck = len(users) > 0
-	}
-	memberships := deriveFusionMemberships(merged.ID, userID, req.FieldMap, req.Sources)
-	if err := database.InsertFusionMemberships(ctx, tx, memberships); err != nil {
-		slog.Error("fusion-merge: insert memberships failed", "error", err)
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Server Error", "insert memberships: "+err.Error(), r.URL.Path)
-		return
-	}
+	fp.groupFlagsBefore = groups.before
 
-	// Group integration — must run inside the merge TX so that a DB failure
-	// rolls back the entire merge rather than leaving a partially-committed
-	// state (sources in group with skip-flag, merged activity absent, stale
-	// primary_activity_id). R4-5.
-	if req.hasGroup() {
-		if err := h.DB.AddRecordingGroupMemberFusedTx(ctx, tx, *req.GroupID, merged.ID); err != nil {
-			slog.Error("fusion-merge: add fused member to group (in tx) failed", "group", *req.GroupID, "error", err)
-			httputil.WriteError(w, http.StatusInternalServerError, "Internal Server Error", "add fused group member: "+err.Error(), r.URL.Path)
-			return
-		}
-		// Merged activity als Primary der Gruppe setzen; der Trigger
-		// trg_group_primary_sync setzt is_group_secondary für die anderen Members.
-		if err := h.DB.SetRecordingGroupPrimaryTx(ctx, tx, *req.GroupID, merged.ID); err != nil {
-			slog.Error("fusion-merge: set group primary (in tx) failed", "group", *req.GroupID, "error", err)
-			httputil.WriteError(w, http.StatusInternalServerError, "Internal Server Error", "set group primary: "+err.Error(), r.URL.Path)
-			return
-		}
-	}
-
-	// 10. Totals through the totals write path, with the GPS source's
-	// distance decision carried over (fused GPS has no single source).
+	// Evaluate the final window and memberships. Only a single GPS source
+	// can supply a distance decision.
 	gpsSourceID := req.FieldMap["gps"]
 	if gpsSourceID == "fuse" {
 		gpsSourceID = ""
@@ -829,7 +692,6 @@ func (h *Handler) FusionMerge(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Commit transaction.
 	if err := tx.Commit(ctx); err != nil {
 		slog.Error("fusion-merge: commit transaction failed", "error", err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Server Error", "failed to commit transaction", r.URL.Path)
@@ -838,11 +700,7 @@ func (h *Handler) FusionMerge(w http.ResponseWriter, r *http.Request) {
 	if err := h.DB.AfterTotalsChange(ctx, totalsChange); err != nil {
 		slog.Warn("fusion-merge: refresh after totals change failed", "merged_id", merged.ID, "error", err)
 	}
-	// In group mode the merged activity joined the recording group and the
-	// group's sport tuple was synced inside the transaction; the Tx group
-	// helpers queued a re-check of the members there. In ad-hoc mode the
-	// members of the sources' groups were queued. Start the job now.
-	if req.hasGroup() || adHocRecheck {
+	if groups.startRecompute {
 		h.DB.StartQueuedRecompute(ctx, userID)
 	}
 

@@ -249,3 +249,14 @@ func fusionMergeGPSFromSource(ctx context.Context, q database.Querier, tempName,
 		sourceID)
 	return err
 }
+
+// Empty streams keep the time bounds copied from the metadata source.
+func updateFusionWindowTx(ctx context.Context, tx pgx.Tx, mergedID string) {
+	if _, err := tx.Exec(ctx, `
+		UPDATE activities SET
+			started_at = COALESCE((SELECT MIN(time) FROM activity_streams WHERE activity_id = $1), started_at),
+			ended_at   = COALESCE((SELECT MAX(time) FROM activity_streams WHERE activity_id = $1), ended_at)
+		WHERE id = $1`, mergedID); err != nil {
+		slog.Warn("fusion-merge: update time bounds failed", "error", err)
+	}
+}
