@@ -43,7 +43,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"hash/fnv"
 	"io"
 	"log/slog"
 	"net/http"
@@ -1313,29 +1312,24 @@ func (h *Handler) appendSidecarEdits(ctx context.Context, userID, activityID str
 		return
 	}
 
-	// Advisory lock to serialize concurrent read-modify-write on the same activity's sidecar.
-	conn, acqErr := h.DB.Pool.Acquire(ctx)
-	if acqErr != nil {
-		slog.Warn("edit-ops: acquire conn for advisory lock failed", "activity_id", activityID, "error", acqErr)
+	// Serialize concurrent sidecar read-modify-write and discard operations on
+	// the same activity using the shared per-activity postprocess lock.
+	unlock, lockErr := h.DB.AcquireActivityPostProcessLock(ctx, activityID)
+	if lockErr != nil {
+		slog.Warn("edit-ops: acquire activity lock failed", "activity_id", activityID, "error", lockErr)
 		return
 	}
-	defer conn.Release()
-	lockKey := int64(fnv32a(activityID))
-	if _, lockErr := conn.Exec(ctx, `SELECT pg_advisory_lock($1)`, lockKey); lockErr != nil {
-		slog.Warn("edit-ops: advisory lock failed", "activity_id", activityID, "error", lockErr)
-		return
-	}
-	defer conn.Exec(ctx, `SELECT pg_advisory_unlock($1)`, lockKey) //nolint:errcheck
+	defer unlock()
 
 	// ── Load existing sidecar ──────────────────────────────────────────────
 	var rawData []byte
 
-	// Try ShadowFS first (via sidecar_file_id on the activity).
-	var sidecarFileID string
-	_ = h.DB.Pool.QueryRow(ctx,
-		`SELECT COALESCE(sidecar_file_id::text, '') FROM activities WHERE id = $1 AND user_id = $2`,
-		activityID, userID,
-	).Scan(&sidecarFileID)
+	// Try ShadowFS first (via owned sidecar_file_id on the activity).
+	sidecarFileID, resolveErr := ownedEditSidecarFileID(ctx, h.DB.Pool, userID, activityID)
+	if resolveErr != nil {
+		slog.Warn("edit-ops: resolve edit sidecar failed", "activity_id", activityID, "error", resolveErr)
+		return
+	}
 
 	if sidecarFileID != "" {
 		rc, getErr := h.ShadowFS.Get(ctx, userID, sidecarFileID)
@@ -1394,11 +1388,4 @@ func (h *Handler) appendSidecarEdits(ctx context.Context, userID, activityID str
 	); dbErr != nil {
 		slog.Warn("edit-ops: failed to set sidecar_file_id", "activity_id", activityID, "error", dbErr)
 	}
-}
-
-// fnv32a returns a stable FNV-1a hash for use as advisory lock key.
-func fnv32a(s string) uint32 {
-	h := fnv.New32a()
-	h.Write([]byte(s)) //nolint:errcheck
-	return h.Sum32()
 }
