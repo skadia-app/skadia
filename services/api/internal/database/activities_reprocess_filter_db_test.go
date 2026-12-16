@@ -143,5 +143,12 @@ func TestListActivityIDsFiltered_BBox(t *testing.T) {
 	if got := list(&ReprocessFilter{}); len(got) != 6 {
 		t.Fatalf("no filter: got %d ids, want 6", len(got))
 	}
-	_ = foreign
+	// Explicit IDs bypass sport, format and time restrictions, but never
+	// ownership or the bounding box.
+	if got := list(&ReprocessFilter{
+		IDs: []string{inA, inB, foreign}, BBox: [][4]float64{boxA},
+		SportTypes: []string{"running"}, Format: "fit", Before: &after,
+	}); !slices.Equal(got, []string{inA}) {
+		t.Fatalf("explicit ids with conflicting filters: got %v, want %s", got, inA)
+	}
 }

@@ -47,7 +47,7 @@ type totalsWriterException struct {
 // values together with the exported decision rows, so both stay consistent.
 var totalsWriterExceptions = []totalsWriterException{
 	{"internal/database/value_totals.go", "", "the totals write path itself"},
-	{"internal/database/activities_db.go", "insertActivityOnQuerier",
+	{"internal/database/activity_insert.go", "insertActivityOnQuerier",
 		"initial INSERT of a new activity; every caller runs ApplyActivityTotals for it before the import completes"},
 	{"internal/database/activities_parent.go", "InsertActivityWithParent",
 		"initial INSERT of a multisport child; the import runs ApplyActivityTotals for it like for insertActivityOnQuerier"},
@@ -66,12 +66,12 @@ var totalsWriterExceptions = []totalsWriterException{
 		"dynamic SET list from validEnrichmentCols; TestValidEnrichmentColsExcludeGovernedTotals"},
 	{"internal/database/enrichment_db.go", "UpdateEnrichmentFieldsSafe",
 		"dynamic SET list from validEnrichmentCols; TestValidEnrichmentColsExcludeGovernedTotals"},
-	{"internal/database/activities_db.go", "updateActivityColumnsTx",
+	{"internal/database/activity_update.go", "updateActivityColumnsTx",
 		"dynamic SET list of user-editable fields built by UpdateActivityMetadataTx; its literal Set/SetExpr columns are scanned"},
-	{"internal/database/activities_db.go", "updateActivityColumnsWithTags",
+	{"internal/database/activity_update.go", "updateActivityColumnsWithTags",
 		"dynamic SET list of user-editable fields built by UpdateActivity; its literal Set/SetExpr columns are scanned"},
-	{"internal/database/activities_db.go", "buildActivityMetricsUpdateSQL",
-		"dynamic SET list of parser metrics; its literal \"col = …\" fragments are scanned"},
+	{"internal/database/activity_parser_metrics.go", "buildActivityMetricsUpdateSQL",
+		"dynamic SET list of parser metrics; its literal Set/SetExpr columns are scanned"},
 	{"internal/database/rule_changes.go", "applyRuleActivityChangeTx",
 		"column from rules.AllowedSetFieldBoolColumns (boolean activity flags only); TestRuleBoolColumnsExcludeGovernedTotals"},
 	{"internal/database/tags_db.go", "applyModifierFlagToActivities",
@@ -121,7 +121,7 @@ func TestTotalsWriteGuard(t *testing.T) {
 	}
 	for _, want := range []string{
 		"internal/database/value_totals.go:writeTotalsColumns",
-		"internal/database/activities_db.go:insertActivityOnQuerier",
+		"internal/database/activity_insert.go:insertActivityOnQuerier",
 		"internal/database/activities_parent.go:AggregateParentMetrics",
 		"internal/handler/fusion_merge.go:createMergedActivity",
 	} {
