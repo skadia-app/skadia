@@ -20,7 +20,7 @@ import type { RouteSegment, PlannedRoute, RouteWaypoint, ElevationPoint } from '
 import { makeFakeRouteStats, makeFakeSuggestion } from '@/test-utils/routeFixtures'
 import { clearMigrationCache } from '../migrateRoute'
 
-// Shared mock for getElevationAtVerticesChunked — used in D.2 token tests
+// Shared mock for pending elevation requests.
 const getElevationAtVerticesChunkedMock = vi.hoisted(() => vi.fn())
 
 // addToastMock must be hoisted so vi.mock factory can reference it
@@ -56,6 +56,7 @@ vi.mock('@/api/routes', async () => {
       uphill_cost: 7,
     }),
     computeInternalRoute: computeInternalRouteMock,
+    createRoute: vi.fn(),
     // DEM endpoint — default: empty profile (no DEM available). Tests that need
     // a resolved profile override this via vi.mocked(getElevationProfile).mockResolvedValue(...)
     getElevationProfile: vi.fn().mockResolvedValue({ profile: [] }),
@@ -1199,15 +1200,7 @@ describe('useRoutePlanner lazy-fill (DEM-only, Spec Rev 2.3 §7.5)', () => {
   })
 })
 
-// ── Critic finding #7 (MAJOR): Token-counter path in loadRoute ────────────────
-//
-// Spec §7.5: "loadRoute(R2) while R1 in-flight" — the reference-identity branch
-// (s.segments !== segmentsSnapshot) was already covered. This test covers the
-// TOKEN-COUNTER branch: a second loadRoute() increments lazyFillToken so that
-// the in-flight R1 lazy-fill setState callback sees s.lazyFillToken !== expectedToken
-// and discards R1's result.
-
-describe('useRoutePlanner lazy-fill token-counter (Spec §7.5, Critic #7)', () => {
+describe('useRoutePlanner elevation fallback during route changes', () => {
   let qc: QueryClient
 
   beforeEach(async () => {
@@ -1236,87 +1229,40 @@ describe('useRoutePlanner lazy-fill token-counter (Spec §7.5, Critic #7)', () =
     </ToastProvider>
   )
 
-  it('TestLoadRoute_LazyFillToken_DiscardedOnNewerLoad', async () => {
-    // Token-counter stale-check: loadRoute(R2) while R1's getElevationProfile is
-    // in-flight increments lazyFillToken. When R1's promise resolves, the token
-    // check (s.lazyFillToken !== expectedToken) discards R1's result, so the
-    // stale 999-elevation value is never written to effectiveProfile.
-    //
-    // R1: getElevationProfile hangs until we manually resolve it with ele=999.
-    // R2: getElevationProfile resolves immediately with [] (no DEM → null profile).
-    // After both settle: elevationProfile must be null (R2's outcome), not 999.
-
-    let resolveR1!: (v: { profile: ElevationPoint[] }) => void
-    let callCount = 0
-
+  it('ignores a late elevation query for a previously loaded route', async () => {
     const { getElevationProfile } = await import('@/api/routes')
-    vi.mocked(getElevationProfile).mockImplementation(() => {
-      callCount += 1
-      if (callCount === 1) {
-        // R1's call: hang until resolved manually
-        return new Promise(resolve => {
-          resolveR1 = resolve
-        })
-      }
-      // R2's call: resolve immediately with no DEM data → null elevationProfile
-      return Promise.resolve({ profile: [] })
+    const query = vi.mocked(getElevationProfile)
+    query.mockClear()
+    let finishFirst!: () => void
+    const first = new Promise<{ profile: ElevationPoint[] }>(resolve => {
+      finishFirst = () => resolve({ profile: [{ fraction: 0, elevation: 999 }] })
     })
-
-    const routeR1 = makeTestRoute({ id: 'r1', elevation_profile: null })
-    const routeR2 = makeTestRoute({ id: 'r2', elevation_profile: null })
-
+    query.mockReturnValueOnce(first).mockResolvedValueOnce({
+      profile: [
+        { fraction: 0, elevation: 100 },
+        { fraction: 1, elevation: 120 },
+      ],
+    })
+    const route = (id: string) => makeTestRoute({ id, segments: [makeProfileSeg('wp1', 'wp2', 200)] })
     const { result } = renderHook(() => useRoutePlanner(), { wrapper })
 
-    // Load R1 — triggers lazy-fill (in-flight, token=1)
-    act(() => {
-      result.current.loadRoute(routeR1)
-    })
+    act(() => result.current.loadRoute(route('r1')))
+    await waitFor(() => expect(query).toHaveBeenCalledTimes(1))
+    act(() => result.current.loadRoute(route('r2')))
+    await waitFor(() => expect(query).toHaveBeenCalledTimes(2))
+    const expected = [
+      { dist_m: 0, ele_m: 100 },
+      { dist_m: 200, ele_m: 120 },
+    ]
+    await waitFor(() => expect(result.current.elevationProfile).toEqual(expected))
 
-    // R1's lazy-fill is now in-flight
-    await waitFor(() => {
-      expect(result.current.lazyFillInProgress).toBe(true)
+    await act(async () => {
+      finishFirst()
+      await first
     })
-
-    // Load R2 while R1 is in-flight — increments token to 2, editingRouteId → r2
-    act(() => {
-      result.current.loadRoute(routeR2)
-    })
-
+    await waitFor(() => expect(qc.isFetching()).toBe(0))
     expect(result.current.editingRouteId).toBe('r2')
-
-    // Wait for R2's lazy-fill to settle (no DEM → false immediately)
-    await waitFor(() => {
-      expect(result.current.lazyFillInProgress).toBe(false)
-    })
-
-    // Now resolve R1's in-flight getElevationProfile with stale ele=999
-    act(() => {
-      resolveR1({
-        profile: [
-          { fraction: 0, elevation: 999 },
-          { fraction: 1, elevation: 999 },
-        ],
-      })
-    })
-
-    // Allow the setState callback to run
-    await waitFor(() => {
-      // editingRouteId must still be r2 (R1 did not overwrite it)
-      expect(result.current.editingRouteId).toBe('r2')
-    })
-
-    // R1's stale 999-elevation must have been discarded by the token check.
-    // R2 had no DEM data → elevationProfile is null.
-    const finalProfile = result.current.elevationProfile
-    if (finalProfile != null && finalProfile.length > 0) {
-      expect(finalProfile[0].ele_m).not.toBe(999)
-      expect(finalProfile[finalProfile.length - 1].ele_m).not.toBe(999)
-    } else {
-      // null or empty — correct: R2 resolved with empty profile, R1 was discarded
-      expect(finalProfile).toBeNull()
-    }
-
-    // lazyFillPendingSave must NOT be true (R1 discarded, R2 had no DEM)
+    expect(result.current.elevationProfile).toEqual(expected)
     expect(result.current.lazyFillPendingSave).toBe(false)
   })
 })
@@ -1464,15 +1410,7 @@ describe('useRoutePlanner lazy-fill distance-axis (Critic #10, §10 Q1 Phase-1)'
   })
 })
 
-// ── Phase D.2: fillOffroadProfile + per-segment fill tokens ──────────────────
-//
-// Tests cover:
-// 1. Happy path: fillOffroadProfile result applies when token is current.
-// 2. Parallel edits to different segments all apply (key differentiator vs global token).
-// 3. Re-edit same segment: earlier in-flight result is invalidated.
-// 4. Segment replaced (identity check): stale result is discarded.
-
-describe('fillOffroadProfile + per-segment fill tokens (Phase D.2)', () => {
+describe('offroad elevation after segment edits', () => {
   let qc: QueryClient
 
   // Minimal offroad segment factory
@@ -1499,7 +1437,7 @@ describe('fillOffroadProfile + per-segment fill tokens (Phase D.2)', () => {
       elevation_gain: 50,
       elevation_loss: 10,
       // Pre-populate elevation_profile so needsMigration() returns false for these
-      // test routes — tests here target fillOffroadAndApply, not lazy-fill migration.
+      // test routes, keeping background migration out of the segment tests.
       elevation_profile: [
         { dist_m: 0, ele_m: 500 },
         { dist_m: 5000, ele_m: 510 },
@@ -1561,9 +1499,7 @@ describe('fillOffroadProfile + per-segment fill tokens (Phase D.2)', () => {
     </ToastProvider>
   )
 
-  it('fillOffroadProfile applies result when token is current (happy path)', async () => {
-    // Wire: updateControlPoint triggers fillOffroadAndApply → getElevationAtVerticesChunked.
-    // After completion, the segment's elevation_profile must be set.
+  it('applies the profile to the edited segment', async () => {
     const { result } = renderHook(() => useRoutePlanner(), { wrapper })
     await waitFor(() => expect(result.current.profile.status).toBe('ready'))
 
@@ -1590,16 +1526,83 @@ describe('fillOffroadProfile + per-segment fill tokens (Phase D.2)', () => {
     expect(getElevationAtVerticesChunkedMock).toHaveBeenCalled()
   })
 
-  it('fillOffroadProfile per-segment-token: fills for different segments apply independently', async () => {
-    // Per-segment tokens ensure fills for DIFFERENT segments do not invalidate each other.
-    // A global token would: filling segment A increments the global counter, so the token
-    // that segment B's in-flight call captured is now stale → B's result discarded.
-    // With per-segment map: fillTokens.get('w1:w2') and fillTokens.get('w2:w3') are
-    // independent counters, so both results land correctly.
-    //
-    // Test: two-segment offroad route loaded, fill A triggered (hanging), fill B triggered
-    // (hanging — A still in-flight). Both resolved → both apply independently.
+  it('keeps the latest control point while its elevation request is pending', async () => {
+    const { result } = renderHook(() => useRoutePlanner(), { wrapper })
+    await waitFor(() => expect(result.current.profile.status).toBe('ready'))
+    const key = { from: 'wp1', to: 'wp2' }
+    let finishFirst!: () => void
+    let finishSecond!: () => void
+    getElevationAtVerticesChunkedMock
+      .mockReturnValueOnce(
+        new Promise(resolve => {
+          finishFirst = () => resolve([{ dist_m: 0, ele_m: 999 }])
+        }),
+      )
+      .mockReturnValueOnce(
+        new Promise(resolve => {
+          finishSecond = () => resolve([{ dist_m: 0, ele_m: 300 }])
+        }),
+      )
+    await act(async () => {
+      result.current.loadRoute(makeOffroadRoute(key.from, key.to))
+      result.current.updateControlPoint(key, 1, [47.03, 11.03])
+    })
+    await act(async () => {
+      finishFirst()
+      result.current.updateControlPoint(key, 1, [47.04, 11.04])
+    })
+    expect(getElevationAtVerticesChunkedMock).toHaveBeenCalledTimes(2)
+    expect(result.current.segments[0].control_points[1]).toEqual([47.04, 11.04])
+    expect(result.current.segments[0].elevation_profile?.[0].ele_m).not.toBe(999)
 
+    await act(async () => finishSecond())
+    expect(result.current.segments[0].elevation_profile?.[0].ele_m).toBe(300)
+  })
+
+  it('discards samples after reloading the same waypoint pair', async () => {
+    const { result } = renderHook(() => useRoutePlanner(), { wrapper })
+    await waitFor(() => expect(result.current.profile.status).toBe('ready'))
+    const route = makeOffroadRoute('wp1', 'wp2')
+    let finish!: () => void
+    getElevationAtVerticesChunkedMock.mockReturnValueOnce(
+      new Promise(resolve => {
+        finish = () => resolve([{ dist_m: 0, ele_m: 999 }])
+      }),
+    )
+    await act(async () => {
+      result.current.loadRoute(route)
+      result.current.updateControlPoint({ from: 'wp1', to: 'wp2' }, 1, [47.02, 11.02])
+    })
+    act(() => result.current.loadRoute(route))
+    await act(async () => finish())
+    expect(result.current.segments[0]).toBe(route.segments[0])
+  })
+
+  it('applies consecutive control point edits to the latest line and ignores invalid removals', async () => {
+    const { result } = renderHook(() => useRoutePlanner(), { wrapper })
+    await waitFor(() => expect(result.current.profile.status).toBe('ready'))
+    const route = makeOffroadRoute('a', 'b')
+    const key = { from: 'a', to: 'b' }
+    const original = route.segments[0].control_points
+
+    await act(async () => {
+      result.current.loadRoute(route)
+      result.current.insertControlPoint(key, 0, [47.01, 11.01])
+      result.current.updateControlPoint(key, 1, [47.02, 11.04])
+      result.current.removeControlPoint(key, 2)
+      result.current.removeControlPoint(key, -1)
+    })
+
+    expect(result.current.segments[0].control_points).toEqual([original[0], [47.02, 11.04], original[2]])
+    expect(result.current.segments[0].geometry?.coordinates).toContainEqual([
+      expect.closeTo(11.04, 8),
+      expect.closeTo(47.02, 8),
+    ])
+    expect(original[1]).toEqual([47.05, 11.05])
+    expect(getElevationAtVerticesChunkedMock).toHaveBeenCalledTimes(3)
+  })
+
+  it('applies elevation results for different segments independently', async () => {
     let resolveA!: (v: Array<{ dist_m: number; ele_m: number }>) => void
     let resolveB!: (v: Array<{ dist_m: number; ele_m: number }>) => void
     let callCount = 0
@@ -1670,8 +1673,6 @@ describe('fillOffroadProfile + per-segment fill tokens (Phase D.2)', () => {
     })
 
     // Resolve both fills: A → ele_m=100, B → ele_m=200.
-    // With per-segment tokens: both should apply because their token counters are
-    // independent (fillTokens.get('w1:w2')=1 and fillTokens.get('w2:w3')=1 are separate).
     await act(async () => {
       resolveA([
         { dist_m: 0, ele_m: 100 },
@@ -1683,7 +1684,6 @@ describe('fillOffroadProfile + per-segment fill tokens (Phase D.2)', () => {
       ])
     })
 
-    // Both fills must have applied independently (per-segment tokens)
     await waitFor(() => {
       const segA = result.current.segments.find(s => s.from_waypoint === 'w1' && s.to_waypoint === 'w2')
       const segB = result.current.segments.find(s => s.from_waypoint === 'w2' && s.to_waypoint === 'w3')
@@ -1692,11 +1692,7 @@ describe('fillOffroadProfile + per-segment fill tokens (Phase D.2)', () => {
     })
   })
 
-  it('fillOffroadProfile per-segment-token: re-edit same segment invalidates earlier in-flight', async () => {
-    // Edit seg A → in-flight call 1 (ele=999 stale).
-    // Edit seg A again → in-flight call 2 (ele=777 fresh).
-    // When call 1 resolves AFTER call 2: must be discarded (token mismatch).
-
+  it('discards an earlier result when the same segment is edited again', async () => {
     let resolveCall1!: (v: Array<{ dist_m: number; ele_m: number }>) => void
     let callCount = 0
     getElevationAtVerticesChunkedMock.mockImplementation(() => {
@@ -1749,7 +1745,6 @@ describe('fillOffroadProfile + per-segment fill tokens (Phase D.2)', () => {
       await Promise.resolve()
     })
 
-    // The stale 999 result must have been discarded (token counter mismatch).
     const seg = result.current.segments.find(s => s.from_waypoint === 'wp1' && s.to_waypoint === 'wp2')
     expect(seg?.elevation_profile![0].ele_m).toBe(777)
     expect(seg?.elevation_profile![0].ele_m).not.toBe(999)
@@ -3291,6 +3286,47 @@ describe('useRoutePlanner reads the current state in actions', () => {
     return profile
   }
 
+  it.each(['recalculate', 'profile', 'engine'])(
+    'keeps a new segment pending after %s with just one waypoint',
+    async mode => {
+      const { result } = await renderReady()
+      if (mode === 'engine') {
+        await act(async () => {
+          await result.current.setRoutingEngine('brouter')
+        })
+      }
+      await act(async () => {
+        await result.current.addWaypoint([40, 10])
+      })
+      let finish!: () => void
+      computeInternalRouteMock.mockReturnValueOnce(
+        new Promise(resolve => {
+          finish = () =>
+            resolve(
+              okRoute([
+                [10, 40],
+                [11, 41],
+              ]),
+            )
+        }),
+      )
+      await act(async () => {
+        const current = readyProfile(result)
+        if (mode === 'recalculate') void current.recalculate()
+        if (mode === 'profile') void current.setAndRecalculate({ profile: 'hiking' })
+        if (mode === 'engine') void result.current.setRoutingEngine('badrouter')
+        await result.current.addWaypoint([41, 11])
+      })
+      expect(computeInternalRouteMock).toHaveBeenCalledTimes(1)
+      expect(result.current.isCalculating).toBe(true)
+      expect(result.current.canSave).toBe(false)
+      await act(async () => {
+        finish()
+      })
+      expect(result.current.isCalculating).toBe(false)
+    },
+  )
+
   it('recalculate recomputes every segment of a loaded route', async () => {
     const route = makeTestRoute()
     const { result } = await renderReady()
@@ -3448,6 +3484,306 @@ describe('useRoutePlanner reads the current state in actions', () => {
       expect(result.current.segments).toHaveLength(1)
       expect(result.current.isCalculating).toBe(false)
     })
+  })
+
+  it.each(['clear', 'new draft'])('ignores a late create response after %s', async action => {
+    const { result } = await renderReady()
+    const { createRoute } = await import('@/api/routes')
+    const draft = makeTestRoute()
+    let finish!: () => void
+    vi.mocked(createRoute).mockImplementationOnce(
+      () =>
+        new Promise(resolve => {
+          finish = () => resolve({ ...draft, id: 'created', version: 1 })
+        }),
+    )
+    let saving!: Promise<PlannedRoute>
+    await act(async () => {
+      result.current.loadRouteDraft(draft)
+      saving = readyProfile(result).saveRouteAsync({})
+    })
+    act(() => {
+      if (action === 'clear') result.current.clear()
+      else result.current.loadRouteDraft(makeTestRoute({ id: 'next' }))
+    })
+    await act(async () => {
+      finish()
+      await saving
+    })
+    expect(result.current.editingRouteId).toBeNull()
+    expect(result.current.editingRouteVersion).toBeNull()
+  })
+
+  it('abandons a forced migration when the same object is loaded again', async () => {
+    const { result } = await renderReady()
+    const { updateRoute } = await import('@/api/routes')
+    vi.mocked(updateRoute).mockClear()
+    const route = makeTestRoute({ segments: [makeProfileSeg('wp1', 'wp2', 200)] })
+    const finish: (() => void)[] = []
+    const sample = () =>
+      new Promise(resolve => {
+        finish.push(() =>
+          resolve([
+            { dist_m: 0, ele_m: 42 },
+            { dist_m: 200, ele_m: 55 },
+          ]),
+        )
+      })
+    getElevationAtVerticesChunkedMock
+      .mockImplementationOnce(sample)
+      .mockImplementationOnce(sample)
+      .mockImplementationOnce(sample)
+    let forced!: Promise<PlannedRoute | null>
+    act(() => {
+      result.current.loadRoute(route)
+      forced = result.current.forceMigrateAndSave()
+      result.current.loadRoute(route)
+    })
+    expect(finish).toHaveLength(3)
+    await act(async () => {
+      finish[0]()
+      finish[1]()
+      expect(await forced).toBeNull()
+    })
+    expect(updateRoute).not.toHaveBeenCalled()
+    expect(result.current.lazyFillInProgress).toBe(true)
+    await act(async () => finish[2]())
+    expect(result.current.lazyFillInProgress).toBe(false)
+    expect(result.current.segments[0].elevation_profile?.[1].ele_m).toBe(55)
+  })
+
+  it('keeps the save hint when a line is rebuilt while the original is being saved', async () => {
+    const { result } = await renderReady()
+    const { updateRoute } = await import('@/api/routes')
+    const route = makeTestRoute()
+    let finishSave!: () => void
+    let finishLine!: () => void
+    vi.mocked(updateRoute).mockImplementationOnce(
+      () =>
+        new Promise(resolve => {
+          finishSave = () => resolve(route)
+        }),
+    )
+    computeInternalRouteMock.mockReturnValueOnce(
+      new Promise(resolve => {
+        finishLine = () =>
+          resolve(
+            okRoute([
+              [10, 40],
+              [11, 41],
+            ]),
+          )
+      }),
+    )
+    let saving!: Promise<PlannedRoute>
+    await act(async () => {
+      result.current.loadRoute({ ...route, segments: [], geometry_geojson: JSON.stringify(route.segments[0].geometry) })
+      saving = readyProfile(result).saveRouteAsync({})
+    })
+    await act(async () => finishLine())
+    expect(result.current.lazyFillPendingSave).toBe(true)
+    await act(async () => {
+      finishSave()
+      await saving
+    })
+    expect(result.current.lazyFillPendingSave).toBe(true)
+    await act(async () => {
+      await readyProfile(result).saveRouteAsync({})
+    })
+    expect(result.current.lazyFillPendingSave).toBe(false)
+  })
+
+  it('keeps a reloaded line pending when an earlier save of the same route finishes', async () => {
+    const { result } = await renderReady()
+    const { updateRoute } = await import('@/api/routes')
+    const route = makeTestRoute()
+    let finishSave!: () => void
+    let finishLine!: () => void
+    vi.mocked(updateRoute).mockImplementationOnce(
+      () =>
+        new Promise(resolve => {
+          finishSave = () => resolve(route)
+        }),
+    )
+    const coords = [
+      [10, 40],
+      [11, 41],
+    ]
+    computeInternalRouteMock.mockReturnValueOnce(
+      new Promise(resolve => {
+        finishLine = () => resolve(okRoute(coords))
+      }),
+    )
+
+    let saving!: Promise<PlannedRoute>
+    await act(async () => {
+      result.current.loadRoute(route)
+      saving = readyProfile(result).saveRouteAsync({})
+    })
+    act(() => {
+      result.current.loadRoute({ ...route, segments: [], geometry_geojson: JSON.stringify(route.segments[0].geometry) })
+    })
+    await act(async () => {
+      finishSave()
+      await saving
+    })
+    expect(result.current.lazyFillInProgress).toBe(true)
+    await act(async () => finishLine())
+    expect(result.current.lazyFillInProgress).toBe(false)
+    expect(result.current.segments[0].geometry?.coordinates).toEqual(coords)
+    expect(result.current.lazyFillPendingSave).toBe(true)
+  })
+
+  it.each(['migration', 'saved line'])('keeps the newer load pending after a late %s result', async source => {
+    const { result } = await renderReady()
+    const first = makeTestRoute({ id: 'first', segments: [makeProfileSeg('wp1', 'wp2', 100)] })
+    const second = makeTestRoute({ id: 'second', segments: [makeProfileSeg('wp1', 'wp2', 200)] })
+    let finishFirst!: () => void
+    let finishSecond!: () => void
+    if (source === 'saved line') {
+      first.geometry_geojson = JSON.stringify(first.segments[0].geometry)
+      first.segments = []
+      computeInternalRouteMock.mockReturnValueOnce(
+        new Promise(resolve => {
+          finishFirst = () =>
+            resolve(
+              okRoute([
+                [10, 40],
+                [11, 41],
+              ]),
+            )
+        }),
+      )
+    } else {
+      getElevationAtVerticesChunkedMock.mockReturnValueOnce(
+        new Promise(resolve => {
+          finishFirst = () => resolve([])
+        }),
+      )
+    }
+    const profile = [
+      { dist_m: 0, ele_m: 42 },
+      { dist_m: 200, ele_m: 55 },
+    ]
+    getElevationAtVerticesChunkedMock.mockReturnValueOnce(
+      new Promise(resolve => {
+        finishSecond = () => resolve(profile)
+      }),
+    )
+
+    act(() => {
+      result.current.loadRoute(first)
+      result.current.loadRoute(second)
+    })
+    expect(result.current.lazyFillInProgress).toBe(true)
+    await act(async () => finishFirst())
+    expect(result.current.editingRouteId).toBe(second.id)
+    expect(result.current.segments).toBe(second.segments)
+    expect(result.current.lazyFillInProgress).toBe(true)
+
+    await act(async () => finishSecond())
+    expect(result.current.lazyFillInProgress).toBe(false)
+    expect(result.current.segments[0].elevation_profile).toEqual(profile)
+  })
+
+  it('discards late profile defaults when the same draft object is reloaded with new segments', async () => {
+    const { result } = await renderReady()
+    const { getProfileDefaults: fetchDefaults } = await import('@/api/routes')
+    const { getProfileDefaults, cacheServerDefaults } = await import('@/lib/routingProfiles')
+    const response = { ...(await fetchDefaults('mtb')), profile: 'mtb' }
+    let finish!: () => void
+    vi.mocked(fetchDefaults).mockReturnValueOnce(
+      new Promise(resolve => {
+        finish = () => resolve(response)
+      }),
+    )
+    vi.mocked(getProfileDefaults)
+      .mockReturnValueOnce(null)
+      .mockImplementation(profile => ({ profile }))
+    const draft = makeTestRoute({ profile: 'mtb' })
+    const newSegments = makeTestRoute().segments
+
+    await act(async () => {
+      result.current.loadRouteDraft(draft)
+      draft.profile = 'road'
+      draft.segments = newSegments
+      result.current.loadRouteDraft(draft)
+      finish()
+    })
+
+    expect(cacheServerDefaults).toHaveBeenCalledWith('mtb', response)
+    expect(readyProfile(result).name).toBe('road')
+    expect(result.current.segments).toBe(newSegments)
+    expect(result.current.editingRouteId).toBeNull()
+    expect(result.current.routeSchemaVersion).toBeNull()
+    expect(computeInternalRouteMock).not.toHaveBeenCalled()
+  })
+
+  it('keeps saved geometry on engine switches until the target profile changes', async () => {
+    const routes = await import('@/api/routes')
+    const route = makeTestRoute({ route_schema_version: 1, routing_engine: 'badrouter' })
+    route.segments[0].elevation_profile = [{ dist_m: 0, ele_m: 100 }]
+    const { result } = await renderReady()
+    const compute = vi.spyOn(routes, 'computeRoute').mockResolvedValue({
+      type: 'FeatureCollection',
+      features: [{ type: 'Feature', geometry: route.segments[0].geometry!, properties: { 'track-length': 450 } }],
+    })
+    try {
+      await act(async () => {
+        result.current.loadRoute(route)
+        await result.current.setRoutingEngine('brouter')
+        await result.current.setRoutingEngine('badrouter')
+        await result.current.setBrouterProfile('cycling')
+      })
+      expect(result.current.segments).toBe(route.segments)
+      expect(compute).not.toHaveBeenCalled()
+      expect(computeInternalRouteMock).not.toHaveBeenCalled()
+
+      await act(async () => {
+        await result.current.setRoutingEngine('brouter')
+      })
+      expect(compute).toHaveBeenCalledExactlyOnceWith(
+        route.waypoints.map(w => w.latlng),
+        'cycling',
+      )
+      expect(result.current.totals.distance_m).toBe(450)
+    } finally {
+      compute.mockRestore()
+    }
+  })
+
+  it('orders geometry for saving and drops duplicate junctions only in the stats index', async () => {
+    const { updateRoute } = await import('@/api/routes')
+    vi.mocked(updateRoute).mockClear()
+    const first = makeProfileSeg('a', 'b', 100, [{ dist_m: 0, ele_m: 1 }])
+    const second = makeProfileSeg('b', 'c', 200, [{ dist_m: 0, ele_m: 2 }])
+    const [a, b, c] = [
+      [10, 40],
+      [11, 41],
+      [12, 42],
+    ]
+    first.geometry = { type: 'LineString', coordinates: [a, b] }
+    second.geometry = { type: 'LineString', coordinates: [b, c] }
+    first.total_distance_m = 120
+    const route = makeTestRoute({
+      route_schema_version: 1,
+      waypoints: makeWpList('a', 'b', 'c'),
+      segments: [second, first],
+      enrichment: { enrichment_version: 1, forest_pct: 0.5 },
+    })
+    const { result } = await renderReady()
+    await act(async () => {
+      result.current.loadRoute(route)
+      await readyProfile(result).saveRouteAsync({})
+    })
+
+    expect(result.current.routeStats?.coordinates).toEqual([a, b, c])
+    const payload = vi.mocked(updateRoute).mock.calls[0][1]
+    expect(JSON.parse(payload.geometry_geojson!)).toEqual({ type: 'LineString', coordinates: [a, b, b, c] })
+    expect(payload.total_distance_m).toBe(320)
+    expect(payload.enrichment).toMatchObject({ enrichment_version: 1, forest_pct: 0.5 })
+    expect(payload.enrichment).not.toHaveProperty('coordinates')
+    expect(route.segments).toEqual([second, first])
   })
 
   it('saving in the same batch as loading a route saves the loaded route', async () => {

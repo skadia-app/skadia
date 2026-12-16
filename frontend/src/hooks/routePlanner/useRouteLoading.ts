@@ -1,0 +1,236 @@
+import { useCallback } from 'react'
+import { useTranslation } from 'react-i18next'
+import {
+  computeInternalRoute,
+  type PlannedRoute,
+  type RouteSegment,
+  type RouteSubSegment,
+  type RouteSuggestion,
+  type RouteWaypoint,
+} from '@/api/routes'
+import type { ProfileConfig } from '@/lib/routingProfiles'
+import { useToast } from '@/lib/toast'
+import { migrateRouteCached, needsMigration } from '../migrateRoute'
+import { buildCombinedProfileFromSegments, buildSegmentFromFeature, extractElevationProfile } from './geometry'
+import { routeWithGeometryFallback, sampleViaPointsFromGeometry } from './legacyGeometry'
+import { routingCalculationError, routingFailureOf, type RoutingFailure } from './routingErrors'
+import type { PlannerActions, RoutePlannerState } from './state'
+import { extractRouteStatsFromFeature, routeStatsForLoadedRoute, segmentKey, statsFromSuggestion } from './stats'
+import type { useProfileDefaults } from './useProfileDefaults'
+
+function withLoadedRoute(
+  state: RoutePlannerState,
+  route: PlannedRoute,
+  saved: boolean,
+  profileConfig: ProfileConfig | null,
+): RoutePlannerState {
+  return {
+    ...state,
+    editSession: Symbol(),
+    loadedRoute: saved ? route : null,
+    editingRouteId: saved ? route.id : null,
+    editingRouteVersion: saved ? (route.version ?? null) : null,
+    routeSchemaVersion: saved ? (route.route_schema_version ?? 0) : null,
+    waypoints: route.waypoints,
+    segments: route.segments,
+    profileConfig,
+    sportType: route.sport_type,
+    subType: route.sub_type ?? null,
+    isElectric: route.is_electric ?? false,
+    isIndoor: route.is_indoor ?? false,
+    isVirtual: route.is_virtual ?? false,
+    isCommute: route.is_commute ?? false,
+    isCalculating: false,
+    calculationError: null,
+    effectiveProfile: route.elevation_profile ?? null,
+    profileSource: route.elevation_profile?.length ? 'segments' : state.profileSource,
+    routeStats: routeStatsForLoadedRoute(route),
+    statsCache: {},
+    pendingFill: null,
+    lazyFillPendingSave: false,
+    routingEngine: route.routing_engine ?? state.routingEngine,
+    dirtyEngines: { badrouter: false, brouter: false },
+  }
+}
+
+// Legacy routes may have only a saved line. Sample it as vias while retaining
+// the original line until the built-in router returns usable geometry.
+async function hydrateSavedLine(
+  route: PlannedRoute,
+  line: GeoJSON.LineString,
+  config: ProfileConfig,
+): Promise<Partial<RoutePlannerState>> {
+  const from = route.waypoints[0]
+  const to = route.waypoints[route.waypoints.length - 1]
+  const via = sampleViaPointsFromGeometry(line)
+  const points = [from.latlng, ...via, to.latlng]
+  const fail = (failure: RoutingFailure): Partial<RoutePlannerState> => ({
+    calculationError: routingCalculationError(failure, 'badrouter', 'saved_route', from, to, points),
+  })
+
+  try {
+    const result = await computeInternalRoute(from.latlng, to.latlng, config, via)
+    const failure = routingFailureOf(result)
+    if (failure) return fail(failure)
+    const feature = result.features[0]
+    const segment = buildSegmentFromFeature(from, to, feature)
+    const effectiveProfile = buildCombinedProfileFromSegments([segment], route.waypoints)
+    return {
+      segments: [segment],
+      routeStats: extractRouteStatsFromFeature(feature),
+      ...(effectiveProfile && { effectiveProfile }),
+      routeSchemaVersion: 1,
+      lazyFillPendingSave: true,
+    }
+  } catch {
+    return fail({ status: 'error', pointIndices: [] })
+  }
+}
+
+export function useRouteLoading(
+  { getState, updateState }: PlannerActions,
+  resolveProfile: ReturnType<typeof useProfileDefaults>,
+  resetScalePin: () => void,
+) {
+  const { t } = useTranslation()
+  const { addToast } = useToast()
+
+  const load = useCallback(
+    (incoming: PlannedRoute, mode: 'saved' | 'draft') => {
+      resetScalePin()
+      const route = routeWithGeometryFallback(incoming)
+      const saved = mode === 'saved'
+      const { profile, cached, skipFetch } = resolveProfile(route, saved ? route.id : null)
+      updateState(s => withLoadedRoute(s, route, saved, cached ?? (skipFetch ? { profile } : s.profileConfig)))
+      if (!saved) return
+
+      const savedLine = incoming.segments.length === 0 && !skipFetch ? route.segments[0]?.geometry : undefined
+      if (!savedLine && !needsMigration(route)) return
+
+      // Only the owning request can finish the pending load. Editing the
+      // segments invalidates its result but still lets it finish its own work.
+      const token = Symbol()
+      const segmentsSnapshot = route.segments
+      updateState(s => ({ ...s, pendingFill: token }))
+      const finish = (changes: Partial<RoutePlannerState>) => {
+        updateState(s => {
+          if (s.pendingFill !== token) return s
+          if (s.segments !== segmentsSnapshot) return { ...s, pendingFill: null }
+          return { ...s, ...changes, pendingFill: null }
+        })
+      }
+
+      // Migration fills missing profiles in memory. Only a newly routed
+      // saved line sets the pending-save hint.
+      if (savedLine) {
+        void hydrateSavedLine(route, savedLine, cached ?? { profile }).then(finish)
+      } else {
+        void migrateRouteCached(route).then(
+          segments => finish({ segments }),
+          () => {
+            if (getState().pendingFill !== token) return
+            finish({})
+            addToast({
+              type: 'error',
+              title: t('routePlanner.hook.elevationMigrationFailed'),
+              message: t('routePlanner.hook.elevationMigrationIncomplete'),
+              duration: 0,
+            })
+          },
+        )
+      }
+    },
+    [getState, updateState, resolveProfile, resetScalePin, addToast, t],
+  )
+
+  const loadRoute = useCallback((route: PlannedRoute) => load(route, 'saved'), [load])
+  const loadRouteDraft = useCallback((route: PlannedRoute) => load(route, 'draft'), [load])
+
+  const loadWaypoints = useCallback(
+    (waypoints: RouteWaypoint[]) => {
+      updateState(s => ({
+        ...s,
+        editSession: Symbol(),
+        loadedRoute: null,
+        pendingFill: null,
+        lazyFillPendingSave: false,
+        waypoints,
+        segments: [],
+        isCalculating: false,
+        calculationError: null,
+        editingRouteId: null,
+        editingRouteVersion: null,
+        routeStats: null,
+        statsCache: {},
+        routeSchemaVersion: null,
+      }))
+    },
+    [updateState],
+  )
+
+  // Keep the suggestion's exact line and metrics. Re-routing just its
+  // endpoints can produce a completely different route.
+  const loadSuggestion = useCallback(
+    (s: RouteSuggestion) => {
+      resetScalePin()
+      const firstFeature = s.geojson?.features?.[0]
+      const coords = firstFeature?.geometry?.coordinates as number[][] | undefined
+      if (!coords || coords.length < 2) {
+        updateState(st => ({
+          ...st,
+          calculationError: { kind: 'message', message: t('routePlanner.hook.invalidSuggestionGeometry') },
+        }))
+        return
+      }
+
+      const startWp: RouteWaypoint = {
+        id: crypto.randomUUID(),
+        latlng: [coords[0][1], coords[0][0]],
+        type: 'start',
+      }
+      const endWp: RouteWaypoint = {
+        id: crypto.randomUUID(),
+        latlng: [coords[coords.length - 1][1], coords[coords.length - 1][0]],
+        type: 'end',
+      }
+      const properties = firstFeature?.properties ?? {}
+      const segment: RouteSegment = {
+        from_waypoint: startWp.id,
+        to_waypoint: endWp.id,
+        mode: 'routed',
+        geometry: { type: 'LineString', coordinates: coords },
+        control_points: [],
+        smooth: false,
+        distance_m: s.distance_m,
+        elevation_gain: s.ascent_m,
+        elevation_loss: s.descent_m,
+        sub_segments: Array.isArray(properties.segments) ? (properties.segments as RouteSubSegment[]) : undefined,
+        elevation_profile: extractElevationProfile(properties.elevation_profile),
+      }
+      const stats = statsFromSuggestion(s, coords)
+      updateState(st => ({
+        ...st,
+        editSession: Symbol(),
+        loadedRoute: null,
+        pendingFill: null,
+        lazyFillPendingSave: false,
+        waypoints: [startWp, endWp],
+        segments: [segment],
+        statsCache: { [segmentKey(segment)]: stats },
+        routeStats: stats,
+        editingRouteId: null,
+        editingRouteVersion: null,
+        routeSchemaVersion: null,
+        calculationError: null,
+        isCalculating: false,
+        routingEngine: 'badrouter',
+        dirtyEngines: { ...st.dirtyEngines, badrouter: false },
+        effectiveProfile: s.elevation_profile ?? null,
+        profileSource: s.elevation_profile?.length ? 'segments' : st.profileSource,
+      }))
+    },
+    [updateState, resetScalePin, t],
+  )
+
+  return { loadRoute, loadRouteDraft, loadWaypoints, loadSuggestion }
+}
