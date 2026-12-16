@@ -2888,17 +2888,18 @@
       "mtb": "MTB",
       "ebike": "E-Bike",
       "multisport": "Multisport",
-      "training": "Training-Metriken"
+      "training": "Training-Metriken",
+      "recording": "Aufzeichnung"
     },
     "optionLabels": {
       "sources": {
         "manual": "Manuell"
       },
       "seasons": {
-        "spring": "Frühling (Mär-Mai)",
-        "summer": "Sommer (Jun-Aug)",
-        "autumn": "Herbst (Sep-Nov)",
-        "winter": "Winter (Dez-Feb)"
+        "spring": "Frühling",
+        "summer": "Sommer",
+        "autumn": "Herbst",
+        "winter": "Winter"
       },
       "weekdays": {
         "0": "So",
@@ -3420,7 +3421,18 @@
         "is_virtual": "Virtuell",
         "is_commute": "Pendeln",
         "exclude_from_heatmap": "Aus Heatmap ausschließen",
-        "exclude_from_stats": "Aus Statistiken ausschließen"
+        "exclude_from_stats": "Aus Statistiken ausschließen",
+        "local_start_hour": "Startstunde vor Ort (0–23)",
+        "is_weekend": "Start am Wochenende",
+        "is_group_primary": "Derzeit Hauptaufzeichnung der Gruppe",
+        "is_group_secondary": "Derzeit weitere Aufzeichnung der Gruppe",
+        "is_fused": "Ergebnis einer Zusammenführung",
+        "file_format": "Dateiformat",
+        "has_heart_rate": "Herzfrequenz aufgezeichnet",
+        "has_power": "Leistung aufgezeichnet",
+        "elevation_gain_per_km": "Höhenmeter pro Streckeneinheit",
+        "moving_ratio": "Anteil der Bewegungszeit",
+        "effective_min_temp_c": "Tiefsttemperatur aus Wetterdaten oder Sensor"
       },
       "unknownSchedule": "Zeitplan nicht gefunden",
       "unknownTag": "Tag nicht gefunden"
@@ -9968,7 +9980,7 @@
       },
       "frost": {
         "label": "Frost",
-        "description": "Aktivität bei Frost."
+        "description": "Die Tiefsttemperatur liegt bei höchstens 0 °C. Fehlt der Wetterwert, zählt der Messwert des Geräts."
       },
       "weather_cloudy": {
         "label": "bewölkt",
@@ -9996,7 +10008,7 @@
       },
       "nacht": {
         "label": "Nacht",
-        "description": "Aktivität bei Nacht."
+        "description": "Ein Teil der Aktivität liegt in der Dunkelheit (Sonnenstand ≤ −6°). Maßgeblich sind Starttag und Startort."
       },
       "lift": {
         "label": "Lift",
@@ -10064,11 +10076,11 @@
       },
       "frost": {
         "label": "Frost",
-        "description": "Automatisch gesetzt, wenn die Mindesttemperatur bei oder unter 0 °C liegt."
+        "description": "Die Tiefsttemperatur liegt bei höchstens 0 °C. Fehlt der Wetterwert, zählt der Messwert des Geräts."
       },
       "nacht": {
         "label": "Nacht",
-        "description": "Automatisch gesetzt, wenn die Aktivität vorwiegend nachts stattfindet."
+        "description": "Ein Teil der Aktivität liegt in der Dunkelheit (Sonnenstand ≤ −6°). Maßgeblich sind Starttag und Startort."
       },
       "lift_detected": {
         "label": "Lift",

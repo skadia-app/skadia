@@ -591,7 +591,7 @@ func TestGeofenceTrackSpecMatchesEngineKeys(t *testing.T) {
 		t.Fatalf("dwell spec = %+v ok=%v", dspec, ok)
 	}
 
-	polygon := map[string]any{"check": "track", "shape": "polygon", "polygon": `{"type":"Polygon"}`}
+	polygon := map[string]any{"check": "track", "shape": "polygon", "polygon": `{"type":"Polygon","coordinates":[[[0,0],[1,1],[1,0],[0,0]]]}`}
 	pspec, ok := rules.ParseGeofenceTrackSpec(polygon)
 	if !ok || pspec.Polygon == "" || pspec.Key != rules.GeofenceTrackKey(polygon) {
 		t.Fatalf("polygon spec = %+v ok=%v", pspec, ok)
@@ -608,5 +608,31 @@ func TestGeofenceTrackSpecMatchesEngineKeys(t *testing.T) {
 		if _, ok := rules.ParseGeofenceTrackSpec(params); ok {
 			t.Errorf("%s: ParseGeofenceTrackSpec must reject %v", name, params)
 		}
+	}
+}
+
+func TestDwellGeometryKeysAndDuration(t *testing.T) {
+	zone := map[string]any{"check": "dwell", "shape": "polygon", "polygon": `{"type":"Polygon","coordinates":[[[0,0],[1,1],[1,0],[0,0]]]}`, "min_dwell_s": 0}
+	first, ok := rules.ParseGeofenceTrackSpec(zone)
+	if !ok || first.Polygon == "" || !first.Dwell {
+		t.Fatal(first)
+	}
+	zone["polygon"] = `{ "coordinates": [[[0.0,0],[1,1],[1,0],[0,0]]], "type":"Polygon"}`
+	if first.Key != rules.GeofenceDwellKey(zone) {
+		t.Fatal("equivalent polygons do not share a key")
+	}
+	zone["min_dwell_s"] = 1
+	if first.Key == rules.GeofenceDwellKey(zone) {
+		t.Fatal("duration lost")
+	}
+	for _, seconds := range []any{nil, 0.5, -1, "1.7"} {
+		zone["min_dwell_s"] = seconds
+		if _, ok := rules.ParseGeofenceTrackSpec(zone); ok {
+			t.Fatalf("accepted %v", seconds)
+		}
+	}
+	delete(zone, "min_dwell_s")
+	if _, ok := rules.ParseGeofenceTrackSpec(zone); ok {
+		t.Fatal("missing duration accepted")
 	}
 }

@@ -123,6 +123,14 @@ function ConditionValueEditor({
     return options
   }
   const resolvedFieldDef: ConditionField = (() => {
+    if (tagSelection && kind === 'list') {
+      return {
+        ...fieldDef,
+        options: tagSelection.validTags
+          .filter(tag => !unavailableTag(tag, trigger) || tagSelection.values.some(id => sameId(tag.id, id)))
+          .map(tag => ({ value: canonicalUuid(tag.id), label: displayTagName(tag, t) })),
+      }
+    }
     if (fieldDef.field === 'gear_id') {
       return { ...fieldDef, options: gearOptions() }
     }
@@ -165,12 +173,18 @@ function ConditionValueEditor({
     )
   }
 
-  if (inputType === 'enum' || (cond.field === 'weather_condition' && ['eq', 'neq'].includes(cond.op))) {
-    const selected: string[] = Array.isArray(cond.value)
-      ? cond.value.map(String)
-      : cond.value != null && cond.value !== ''
-        ? [String(cond.value)]
-        : []
+  if (
+    (inputType === 'tag' && kind === 'list') ||
+    inputType === 'enum' ||
+    (cond.field === 'weather_condition' && ['eq', 'neq'].includes(cond.op))
+  ) {
+    const selected: string[] = tagSelection
+      ? tagSelection.values.map(canonicalUuid)
+      : Array.isArray(cond.value)
+        ? cond.value.map(String)
+        : cond.value != null && cond.value !== ''
+          ? [String(cond.value)]
+          : []
     const unknown = selected.filter(v => !effectiveOptions.some(option => option.value === v))
     if (kind === 'list') {
       function toggle(v: string) {
@@ -189,7 +203,7 @@ function ConditionValueEditor({
           {unknown.map(value => (
             <button
               type="button"
-              className="text-sm text-amber-700 dark:text-amber-300 underline"
+              className="break-all text-sm text-amber-700 dark:text-amber-300 underline"
               key={value}
               onClick={() => toggle(value)}
             >
@@ -517,9 +531,9 @@ function ConditionRow({
       {current?.inputType === 'geofence' && (
         <UnifiedGeofenceEditor value={cond.value} onChange={value => onUpdate({ value })} />
       )}
-      {tagSelection?.matchedTag && unavailableTag(tagSelection.matchedTag, trigger) && (
-        <p className="text-xs text-amber-700 dark:text-amber-300">{t('ruleEditor.weatherTagUnavailable')}</p>
-      )}
+      {tagSelection?.validTags.some(
+        tag => unavailableTag(tag, trigger) && tagSelection.values.some(id => sameId(tag.id, id)),
+      ) && <p className="text-xs text-amber-700 dark:text-amber-300">{t('ruleEditor.weatherTagUnavailable')}</p>}
       {tagSelection?.missing && (
         <p role="alert" className="text-xs text-amber-700 dark:text-amber-300">
           {t('ruleEditor.conditionControls.tagMissingWarning')}

@@ -50,7 +50,7 @@ func TestRuleApplicationRefreshesStaleInputs(t *testing.T) {
 	}
 	job := RuleApplication{UserID: owner, Rules: []model.AutomationRule{*rule}, IDs: []string{id}, Reconciler: &activitysync.Reconciler{DB: db}}
 	stats := &ruleStats{}
-	if err := job.apply(ctx, id, snapshot[id], applyContext{trigger: string(Manual), totals: map[string]*ruleStats{rule.ID: stats}}); err != nil {
+	if err := job.apply(ctx, id, snapshot[id], nil, applyContext{trigger: string(Manual), totals: map[string]*ruleStats{rule.ID: stats}}); err != nil {
 		t.Fatal(err)
 	}
 	if stats.matched != 1 || stats.applied != 1 {
@@ -103,5 +103,28 @@ func TestRuleApplicationSkipsInvalidStoredRule(t *testing.T) {
 		if err != nil || int(got.LastMatchedCount) != want {
 			t.Fatalf("expected %d matches, got %+v: %v", want, got, err)
 		}
+	}
+}
+
+func TestPreviewRuleMatchesKeepsOwnedIDsInRequestOrder(t *testing.T) {
+	db, ctx := openAutomationTestDB(t)
+	owner, other := insertAutomationTestUser(t, db, ctx), insertAutomationTestUser(t, db, ctx)
+	first := insertTagConditionActivity(t, db, ctx, owner, "cycling")
+	second := insertTagConditionActivity(t, db, ctx, owner, "cycling")
+	foreign := insertTagConditionActivity(t, db, ctx, other, "cycling")
+	rule := model.AutomationRule{UserID: owner, TriggerEvent: "on_import", IsActive: true,
+		Conditions: json.RawMessage(`[{"field":"sport_type","op":"eq","value":"cycling"}]`),
+		Actions:    json.RawMessage(`[{"action":"set_visibility","params":{"visibility":"private"}}]`)}
+	ids := make([]string, 501)
+	for i := range ids {
+		ids[i] = foreign
+	}
+	ids[0], ids[ruleBatchSize], ids[499], ids[500] = second, first, second, first
+	got, err := PreviewRuleMatches(ctx, db, owner, rule, ids)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 3 || got[0].ActivityID != second || got[1].ActivityID != first || got[2].ActivityID != second {
+		t.Fatalf("unexpected preview matches: %v", got)
 	}
 }

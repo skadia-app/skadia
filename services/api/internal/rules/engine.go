@@ -1,9 +1,10 @@
 package rules
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
-	"hash/fnv"
+	"maps"
 	"math"
 	"slices"
 	"strconv"
@@ -213,7 +214,10 @@ func evalGeofence(c Condition, activity map[string]any) bool {
 		if !exists {
 			return false
 		}
-		inside, _ := val.(bool)
+		inside, ok := val.(bool)
+		if !ok {
+			return false
+		}
 		if mode == "outside" {
 			return !inside
 		}
@@ -257,7 +261,7 @@ func evalGeofence(c Condition, activity map[string]any) bool {
 type GeofenceTrackSpec struct {
 	// Key is the activity-map key the precomputed result is stored under.
 	Key string
-	// Dwell is true for check "dwell"; dwell checks always use the circle.
+	// Dwell is true for check "dwell".
 	Dwell bool
 	// Polygon is the GeoJSON polygon for track checks with shape "polygon";
 	// empty for circle checks.
@@ -282,37 +286,41 @@ func ParseGeofenceTrackSpec(value any) (GeofenceTrackSpec, bool) {
 
 func parseGeofenceTrackSpec(params map[string]any) (GeofenceTrackSpec, bool) {
 	check, _ := params["check"].(string)
-	switch check {
-	case "track":
-		shape, _ := params["shape"].(string)
-		if shape == "polygon" {
-			polygon, _ := params["polygon"].(string)
-			if strings.TrimSpace(polygon) == "" {
-				return GeofenceTrackSpec{}, false
-			}
-			return GeofenceTrackSpec{Key: geofenceTrackKey(params), Polygon: polygon}, true
-		}
-		lat, lon, radiusM, ok := parseGeofenceCircle(params)
+	if check != "track" && check != "dwell" {
+		return GeofenceTrackSpec{}, false
+	}
+	spec := GeofenceTrackSpec{Dwell: check == "dwell"}
+	if spec.Dwell {
+		seconds, ok := parseGeofenceMinDwell(params)
 		if !ok {
 			return GeofenceTrackSpec{}, false
 		}
-		return GeofenceTrackSpec{Key: geofenceTrackKey(params), Lat: lat, Lon: lon, RadiusM: radiusM}, true
-	case "dwell":
-		lat, lon, radiusM, ok := parseGeofenceCircle(params)
+		spec.MinDwellS = seconds
+	}
+	var geometry any
+	switch params["shape"] {
+	case "polygon":
+		raw, _ := params["polygon"].(string)
+		rings, ok := parsePolygon(raw)
 		if !ok {
 			return GeofenceTrackSpec{}, false
 		}
-		minDwell, ok := parseGeofenceMinDwell(params)
+		spec.Polygon = raw
+		geometry = rings
+	case "circle", "", nil:
+		lat, lon, radius, ok := parseGeofenceCircle(params)
 		if !ok {
 			return GeofenceTrackSpec{}, false
 		}
-		return GeofenceTrackSpec{
-			Key: geofenceDwellKey(params), Dwell: true,
-			Lat: lat, Lon: lon, RadiusM: radiusM, MinDwellS: minDwell,
-		}, true
+		spec.Lat, spec.Lon, spec.RadiusM = lat, lon, radius
+		geometry = []float64{lat, lon, radius}
 	default:
 		return GeofenceTrackSpec{}, false
 	}
+	payload, _ := json.Marshal([]any{geometry, spec.MinDwellS})
+	hash := sha256.Sum256(payload)
+	spec.Key = fmt.Sprintf("_geofence_%s_%x", check, hash[:8])
+	return spec, true
 }
 
 // parseGeofenceCircle reads the circle geometry of a geofence condition. It
@@ -331,54 +339,29 @@ func parseGeofenceCircle(params map[string]any) (lat, lon, radiusM float64, ok b
 	return lat, lon, radiusM, true
 }
 
-// parseGeofenceMinDwell reads min_dwell_s of a dwell geofence. An absent or
-// null value means no minimum (0); a present value must be a finite number
-// in [0, MaxInt32].
+// Keep legacy numeric strings readable, but never truncate a fractional duration.
 func parseGeofenceMinDwell(params map[string]any) (int, bool) {
-	raw, present := params["min_dwell_s"]
-	if !present || raw == nil {
-		return 0, true
-	}
-	f, ok := toFloatOK(raw)
-	if !ok || f < 0 || f > math.MaxInt32 {
+	f, ok := toFloatOK(params["min_dwell_s"])
+	if !ok || f < 0 || f > math.MaxInt32 || f != math.Trunc(f) {
 		return 0, false
 	}
 	return int(f), true
 }
 
-// GeofenceTrackKey returns the activity-map key for a precomputed track intersection result.
 func GeofenceTrackKey(params map[string]any) string {
-	return geofenceTrackKey(params)
+	return geofenceKey("track", params)
 }
 
-func geofenceTrackKey(params map[string]any) string {
-	shape, _ := params["shape"].(string)
-	if shape == "" {
-		shape = "circle"
-	}
-	if shape == "polygon" {
-		polyStr, _ := params["polygon"].(string)
-		h := fnv.New32a()
-		h.Write([]byte(polyStr))
-		return fmt.Sprintf("_geofence_track_polygon_%x", h.Sum32())
-	}
-	lat := toFloat(params["lat"])
-	lon := toFloat(params["lon"])
-	radiusM := toFloat(params["radius_m"])
-	return fmt.Sprintf("_geofence_track_circle_%.6f_%.6f_%d", lat, lon, int(radiusM))
-}
-
-func geofenceDwellKey(params map[string]any) string {
-	lat := toFloat(params["lat"])
-	lon := toFloat(params["lon"])
-	radiusM := toFloat(params["radius_m"])
-	minDwell := int(toFloat(params["min_dwell_s"]))
-	return fmt.Sprintf("_geofence_dwell_%.6f_%.6f_%d_%d", lat, lon, int(radiusM), minDwell)
-}
-
-// GeofenceDwellKey returns the activity-map key for a precomputed dwell result.
 func GeofenceDwellKey(params map[string]any) string {
-	return geofenceDwellKey(params)
+	return geofenceKey("dwell", params)
+}
+
+func geofenceKey(check string, params map[string]any) string {
+	p := make(map[string]any, len(params)+1)
+	maps.Copy(p, params)
+	p["check"] = check
+	spec, _ := parseGeofenceTrackSpec(p)
+	return spec.Key
 }
 
 // pointInGeoJSONPolygon checks whether (lat, lon) lies inside a GeoJSON

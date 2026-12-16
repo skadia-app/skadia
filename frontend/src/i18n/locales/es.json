@@ -2888,17 +2888,18 @@
       "mtb": "MTB",
       "ebike": "E-Bike",
       "multisport": "Multisport",
-      "training": "Métricas de entrenamiento"
+      "training": "Métricas de entrenamiento",
+      "recording": "Grabación"
     },
     "optionLabels": {
       "sources": {
         "manual": "Manual"
       },
       "seasons": {
-        "spring": "Primavera (mar-may)",
-        "summer": "Verano (jun-ago)",
-        "autumn": "Otoño (sep-nov)",
-        "winter": "Invierno (dic-feb)"
+        "spring": "Primavera",
+        "summer": "Verano",
+        "autumn": "Otoño",
+        "winter": "Invierno"
       },
       "weekdays": {
         "0": "Dom",
@@ -3420,7 +3421,18 @@
         "is_virtual": "Virtual",
         "is_commute": "Desplazamiento",
         "exclude_from_heatmap": "Excluir de Heatmap",
-        "exclude_from_stats": "Excluir de estadísticas"
+        "exclude_from_stats": "Excluir de estadísticas",
+        "local_start_hour": "Hora local de inicio (0–23)",
+        "is_weekend": "Inicio en fin de semana",
+        "is_group_primary": "Grabación principal actual del grupo",
+        "is_group_secondary": "Grabación secundaria actual del grupo",
+        "is_fused": "Resultado de fusionar grabaciones",
+        "file_format": "Formato de archivo",
+        "has_heart_rate": "Frecuencia cardíaca registrada",
+        "has_power": "Potencia registrada",
+        "elevation_gain_per_km": "Desnivel positivo por unidad de distancia",
+        "moving_ratio": "Porcentaje de tiempo en movimiento",
+        "effective_min_temp_c": "Temperatura mínima meteorológica o del sensor"
       },
       "unknownSchedule": "programación no encontrada",
       "unknownTag": "tag no encontrado"
@@ -9968,7 +9980,7 @@
       },
       "frost": {
         "label": "Helada",
-        "description": "Actividad con condiciones de helada."
+        "description": "La temperatura mínima es de 0 °C o menos. Si falta el dato meteorológico, se usa la medición del dispositivo."
       },
       "weather_cloudy": {
         "label": "nublado",
@@ -9996,7 +10008,7 @@
       },
       "nacht": {
         "label": "Noche",
-        "description": "Actividad nocturna."
+        "description": "Parte de la actividad transcurre en la oscuridad (altura del sol ≤ −6°), calculada para la fecha y el lugar de inicio."
       },
       "lift": {
         "label": "Remonte",
@@ -10064,11 +10076,11 @@
       },
       "frost": {
         "label": "Helada",
-        "description": "Se aplica automáticamente cuando la temperatura mínima es de 0 °C o inferior."
+        "description": "La temperatura mínima es de 0 °C o menos. Si falta el dato meteorológico, se usa la medición del dispositivo."
       },
       "nacht": {
         "label": "Noche",
-        "description": "Se aplica automáticamente cuando la actividad ocurre principalmente de noche."
+        "description": "Parte de la actividad transcurre en la oscuridad (altura del sol ≤ −6°), calculada para la fecha y el lugar de inicio."
       },
       "lift_detected": {
         "label": "Remonte",

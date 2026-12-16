@@ -96,6 +96,7 @@ func TestRuleInputBatch(t *testing.T) {
 		"has_sensor_type": []string{}, "sensor_types": []string{}, "sensor_device_ids": []string{},
 		"segment_efforts": []map[string]any{}, "climb_count": 0, "has_hc_climb": false,
 		"climb_category_max": nil, "weather_temp_c": nil, "surface_row_count": 0,
+		"surface_paved_pct": nil, "surface_gravel_pct": nil, "surface_trail_pct": nil, "surface_unknown_pct": nil,
 	})
 	for _, key := range []string{id, empty} {
 		single, err := db.GetActivityAsMapTx(ctx, tx, key, user)

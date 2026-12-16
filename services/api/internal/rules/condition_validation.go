@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"strings"
+	"math"
 )
 
 // ErrInvalidConditionValue marks a numeric condition with a missing or
@@ -113,11 +113,42 @@ func validateConditionValue(c Condition) error {
 	return nil
 }
 
-// validateGeofenceValue checks the geometry of a geofence condition value.
-// Polygon shapes (except for dwell checks, which always use the circle) need a
-// non-empty polygon; every other combination needs a valid circle as defined
-// by parseGeofenceCircle. Dwell checks additionally need a valid min_dwell_s
-// when present.
+// parsePolygon checks the two-dimensional GeoJSON payload before handing
+// topology checks (including holes and self-intersections) to the database.
+func parsePolygon(raw string) ([][][]float64, bool) {
+	var p struct {
+		Type        string
+		Coordinates [][][]any
+	}
+	if len(raw) > 1<<20 || json.Unmarshal([]byte(raw), &p) != nil || p.Type != "Polygon" || len(p.Coordinates) == 0 || len(p.Coordinates) > 32 {
+		return nil, false
+	}
+	remaining := 4096
+	rings := make([][][]float64, len(p.Coordinates))
+	for i, r := range p.Coordinates {
+		if len(r) < 4 || len(r) > remaining {
+			return nil, false
+		}
+		remaining -= len(r)
+		for _, pt := range r {
+			if len(pt) != 2 {
+				return nil, false
+			}
+			x, okX := pt[0].(float64)
+			y, okY := pt[1].(float64)
+			if !okX || !okY || math.Abs(x) > 180 || math.Abs(y) > 90 {
+				return nil, false
+			}
+			rings[i] = append(rings[i], []float64{x, y})
+		}
+		a, b := rings[i][0], rings[i][len(r)-1]
+		if a[0] != b[0] || a[1] != b[1] {
+			return nil, false
+		}
+	}
+	return rings, true
+}
+
 func validateGeofenceValue(value any) error {
 	params, ok := value.(map[string]any)
 	if !ok {
@@ -125,19 +156,17 @@ func validateGeofenceValue(value any) error {
 	}
 	check, _ := params["check"].(string)
 	shape, _ := params["shape"].(string)
-	if shape == "polygon" && check != "dwell" {
+	if shape == "polygon" {
 		polygon, _ := params["polygon"].(string)
-		if strings.TrimSpace(polygon) == "" {
-			return fmt.Errorf("%w: polygon geofence requires a polygon", ErrInvalidConditionValue)
+		if _, ok := parsePolygon(polygon); !ok {
+			return fmt.Errorf("%w: polygon geofence requires a valid polygon", ErrInvalidConditionValue)
 		}
-		return nil
-	}
-	if _, _, _, ok := parseGeofenceCircle(params); !ok {
+	} else if _, _, _, ok := parseGeofenceCircle(params); !ok {
 		return fmt.Errorf("%w: circle geofence requires lat in [-90, 90], lon in [-180, 180] and radius_m > 0", ErrInvalidConditionValue)
 	}
 	if check == "dwell" {
 		if _, ok := parseGeofenceMinDwell(params); !ok {
-			return fmt.Errorf("%w: dwell geofence min_dwell_s must be a number >= 0", ErrInvalidConditionValue)
+			return fmt.Errorf("%w: dwell geofence min_dwell_s must be an integer >= 0", ErrInvalidConditionValue)
 		}
 	}
 	return nil

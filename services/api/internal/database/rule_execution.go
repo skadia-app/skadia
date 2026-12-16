@@ -45,6 +45,15 @@ func ValidateRuleTargets(ctx context.Context, q Querier, userID string, r model.
 	for _, ref := range refs {
 		var query string
 		switch ref.Kind {
+		case "polygon":
+			valid, err := IsValidGeofencePolygon(ctx, q, ref.ID)
+			if err != nil {
+				return fmt.Errorf("validate rule polygon: %w", err)
+			}
+			if !valid {
+				return fmt.Errorf("%w: %w", ErrRuleReference, &rules.ValidationError{Path: ref.Path, Code: "invalid_value"})
+			}
+			continue
 		case "gear":
 			query = "SELECT EXISTS(SELECT FROM gear WHERE id=$1 AND user_id=$2"
 			if r.TriggerEvent == "on_gear_usage_update" {

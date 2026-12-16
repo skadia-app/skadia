@@ -77,11 +77,11 @@ func activitySubTypeValue(activity map[string]any) string {
 func sportTupleModifiersMatch(modifiers map[string]bool, activity map[string]any) bool {
 	for key, want := range modifiers {
 		raw, ok := activity[key]
-		if !ok {
-			return !want
-		}
-		if raw == nil {
-			return !want
+		if !ok || raw == nil {
+			if want {
+				return false
+			}
+			continue
 		}
 		got, ok := raw.(bool)
 		if !ok || got != want {

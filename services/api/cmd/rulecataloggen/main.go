@@ -25,6 +25,7 @@ export interface RuleField {
     | 'seconds'
     | 'distance'
     | 'length'
+    | 'length_per_distance'
     | 'speed'
     | 'pace'
     | 'temperature'

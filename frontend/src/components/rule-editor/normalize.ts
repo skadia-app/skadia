@@ -134,9 +134,10 @@ export function resolveTagSelection(tags: RuleTag[], value: unknown, tagsLoaded?
   const validTags = tags.filter(isValidTagRecord)
   const rawValue = typeof value === 'string' ? value.trim() : ''
   const matchedTag = rawValue ? validTags.find(tag => sameId(tag.id, rawValue)) : undefined
-  const missing = Boolean(tagsLoaded && !matchedTag && value != null && value !== '')
+  const values = Array.isArray(value) ? value.map(String) : rawValue ? [rawValue] : []
+  const missing = Boolean(tagsLoaded && values.some(id => !validTags.some(tag => sameId(tag.id, id))))
   const selectValue = canonicalUuid(matchedTag?.id ?? rawValue)
-  return { validTags, rawValue, matchedTag, missing, selectValue }
+  return { validTags, rawValue, matchedTag, missing, selectValue, values }
 }
 
 function normalizeReferenceString(value: string, field: string, reference: string): string {
@@ -153,7 +154,12 @@ export function changeOperator(condition: RuleCondition, op: string): RuleCondit
   if (to === 'none') return { field, op }
   if (from === to && from) return { field, op, value }
   if (to === 'list' && from === 'string' && value) return { field, op, value: [value] }
-  if (from === 'list' && to === 'string' && Array.isArray(value) && value.length === 1)
+  if (
+    from === 'list' &&
+    to === 'string' &&
+    Array.isArray(value) &&
+    (value.length === 1 || (findFieldDef(field)?.inputType === 'tag' && value.length > 0))
+  )
     return { field, op, value: value[0] }
   return { field, op, value: to === 'list' ? [] : '' }
 }
@@ -194,8 +200,38 @@ export function validGeofence(value: RuleCondition['value']) {
     !['inside', 'outside'].includes(value.mode)
   )
     return false
-  if (value.shape === 'polygon')
-    return value.check !== 'dwell' && typeof value.polygon === 'string' && value.polygon.trim() !== ''
+  if (
+    value.check === 'dwell' &&
+    (!Number.isSafeInteger(value.min_dwell_s) || value.min_dwell_s < 0 || value.min_dwell_s > 2147483647)
+  )
+    return false
+  if (value.shape === 'polygon') {
+    if (typeof value.polygon !== 'string') return false
+    try {
+      const polygon = JSON.parse(value.polygon)
+      const rings = polygon?.coordinates
+      if (polygon?.type !== 'Polygon' || !Array.isArray(rings) || !rings.length || rings.length > 32) return false
+      let remaining = 4096
+      for (const ring of rings) {
+        if (!Array.isArray(ring) || ring.length < 4 || ring.length > remaining) return false
+        remaining -= ring.length
+        for (const point of ring) {
+          if (
+            !Array.isArray(point) ||
+            point.length !== 2 ||
+            !point.every(Number.isFinite) ||
+            Math.abs(point[0]) > 180 ||
+            Math.abs(point[1]) > 90
+          )
+            return false
+        }
+        if (ring[0][0] !== ring.at(-1)[0] || ring[0][1] !== ring.at(-1)[1]) return false
+      }
+      return true
+    } catch {
+      return false
+    }
+  }
   return (
     value.shape === 'circle' &&
     Number.isFinite(value.lat) &&
@@ -203,8 +239,7 @@ export function validGeofence(value: RuleCondition['value']) {
     Math.abs(value.lat) <= 90 &&
     Math.abs(value.lon) <= 180 &&
     Number.isFinite(value.radius_m) &&
-    value.radius_m > 0 &&
-    (value.check !== 'dwell' || (Number.isSafeInteger(value.min_dwell_s) && value.min_dwell_s > 0))
+    value.radius_m > 0
   )
 }
 function isFiniteRuleNumber(v: unknown): boolean {
@@ -214,12 +249,19 @@ function isFiniteRuleNumber(v: unknown): boolean {
 }
 
 function hasValidNumericConditionValue(condition: RuleCondition): boolean {
+  function valid(value: unknown) {
+    if (!isFiniteRuleNumber(value)) return false
+    const n = Number(value)
+    if (condition.field === 'local_start_hour') return Number.isInteger(n) && n >= 0 && n <= 23
+    if (condition.field === 'moving_ratio') return n >= 0 && n <= 100
+    return true
+  }
   if (condition.op === 'between') {
     if (typeof condition.value !== 'string') return false
     const parts = condition.value.split(',')
-    return parts.length === 2 && parts.every(isFiniteRuleNumber) && Number(parts[0]) <= Number(parts[1])
+    return parts.length === 2 && parts.every(valid) && Number(parts[0]) <= Number(parts[1])
   }
-  return isFiniteRuleNumber(condition.value)
+  return valid(condition.value)
 }
 
 function validateConditionGroupsForSubmit(
@@ -241,9 +283,11 @@ function validateConditionGroupsForSubmit(
       if (type === 'none') continue
       if (
         def.inputType === 'tag' &&
-        typeof value === 'string' &&
-        value.trim() !== '' &&
-        tags.some(tag => isValidTagRecord(tag) && sameId(tag.id, value.trim()) && unavailableTag(tag, trigger))
+        (Array.isArray(value) ? value : [value]).some(
+          id =>
+            typeof id === 'string' &&
+            tags.some(tag => isValidTagRecord(tag) && sameId(tag.id, id.trim()) && unavailableTag(tag, trigger)),
+        )
       )
         throw new Error(t('ruleEditor.weatherTagUnavailable'))
       if ((type === 'number' || type === 'range') && !hasValidNumericConditionValue(condition)) {

@@ -164,3 +164,17 @@ func TestRuleTupleConditionUsesGeneratedModifierKeys(t *testing.T) {
 		}
 	}
 }
+
+func TestMissingFalseModifierStillChecksOtherRequirements(t *testing.T) {
+	modifiers := map[string]bool{"is_indoor": false, "is_electric": true}
+	for range 64 {
+		for _, input := range []map[string]any{{}, {"is_indoor": nil, "is_electric": false}} {
+			if sportTupleModifiersMatch(modifiers, input) {
+				t.Fatalf("missing required modifier matched: %v", input)
+			}
+		}
+	}
+	if !sportTupleModifiersMatch(modifiers, map[string]any{"is_electric": true}) {
+		t.Fatal("absent indoor flag should match false")
+	}
+}

@@ -130,6 +130,9 @@ func buildFields() []FieldDefinition {
 				f.Operators = []string{"in", "not_in"}
 			case "source":
 				f.Options = strings.Fields("garmin wahoo strava komoot endomondo osmtracker manual")
+			case "file_format":
+				f.Options = strings.Fields("fit gpx tcx manual")
+				f.Nullable = true
 			case "intensity":
 				f.Options = strings.Fields("locker moderat aerob schwellenbereich hochintensiv")
 				f.Nullable = true
@@ -139,7 +142,7 @@ func buildFields() []FieldDefinition {
 				f.Options = strings.Fields("1 2 3 4 5 6 7 8 9 10 11 12")
 			case "season":
 				f.Options = strings.Fields("spring summer autumn winter")
-				f.Inputs = []string{"month"}
+				f.Inputs = []string{"month", "start_lat"}
 			case "time_of_day":
 				f.Options = strings.Fields("nacht astronomische-daemmerung nautische-daemmerung buergerliche-daemmerung goldene-stunde tag")
 				f.Operators = append(f.Operators, "contains", "not_contains")
@@ -151,6 +154,8 @@ func buildFields() []FieldDefinition {
 				f.Inputs = []string{"max_speed_ms"}
 			case "tss":
 				f.Inputs = []string{"tss", "computed_tss"}
+			case "effective_min_temp_c":
+				f.Inputs = []string{"weather_temp_min_c", "min_temperature_c"}
 			case "weather_condition":
 				f.Options = []string{"klar", "überwiegend klar", "teilweise bewölkt", "bedeckt", "unbekannt", "Nebel", "Nieselregen", "gefrierender Nieselregen", "Regen", "gefrierender Regen", "Schneefall", "Schneegriesel", "Regenschauer", "Schneeschauer", "Gewitter", "Gewitter mit leichtem Hagel", "Gewitter mit starkem Hagel"}
 			case "geofence":
@@ -162,12 +167,13 @@ func buildFields() []FieldDefinition {
 				f.Triggers = Triggers
 				f.Nullable = true
 			case "has_tag":
+				f.Operators = []string{"eq", "neq", "in", "not_in"}
 				f.Inputs = []string{"tag_ids"}
 				f.Reference = "tag"
 				f.Resolver = "tags"
 			case "tags":
 				f.Inputs = []string{"tag_ids"}
-				f.Operators = []string{"contains", "not_contains"}
+				f.Operators = []string{"contains", "not_contains", "contains_all"}
 				f.Reference = "tag"
 				f.Resolver = "tags"
 			case "visibility":
@@ -246,7 +252,10 @@ func buildFields() []FieldDefinition {
 	add("activity", "number", "", "laps", "detected_lap_count")
 	add("time", "number", "seconds", "base", "elapsed_time_s")
 	add("time", "number", "seconds", "totals", "moving_time_s")
+	add("time", "number", "percent", "totals", "moving_ratio")
 	add("time", "enum", "", "base", "weekday month season")
+	add("time", "number", "", "base", "local_start_hour")
+	add("time", "bool", "", "base", "is_weekend")
 	add("time", "enum", "", "light", "time_of_day")
 	add("time", "number", "degrees", "light", "sun_elevation")
 	add("distance", "number", "distance", "totals", "distance_m")
@@ -254,15 +263,19 @@ func buildFields() []FieldDefinition {
 	add("speed", "number", "speed", "totals", "avg_speed_ms max_speed_ms min_speed_ms")
 	add("pace", "number", "pace", "totals", "avg_pace_min_km min_pace_min_km max_pace_min_km")
 	add("elevation", "number", "length", "totals", "elevation_gain_m elevation_loss_m")
+	add("elevation", "number", "length_per_distance", "totals", "elevation_gain_per_km")
 	add("elevation", "number", "length", "base", "max_elevation_m min_elevation_m")
 	add("elevation", "number", "", "ascents", "climb_count climb_category_max")
 	add("heartrate", "number", "bpm", "base", "avg_heart_rate max_heart_rate min_heart_rate")
+	add("heartrate", "bool", "", "base", "has_heart_rate")
 	add("cadence", "number", "rpm", "base", "avg_cadence max_cadence")
 	add("power", "number", "watts", "base", "avg_power_w max_power_w min_power_w normalized_power_w")
+	add("power", "bool", "", "base", "has_power")
 	add("power", "number", "", "base", "tss")
 	add("power", "number", "", "load", "trimp")
 	add("sensor_temp", "number", "temperature", "base", "avg_temperature_c min_temperature_c max_temperature_c")
 	add("weather", "number", "temperature", "weather", "weather_temp_c weather_temp_min_c weather_temp_max_c")
+	add("weather", "number", "temperature", "weather", "effective_min_temp_c")
 	add("weather", "text", "", "weather", "weather_condition")
 	add("weather", "number", "percent", "weather", "weather_humidity")
 	add("weather", "number", "speed", "weather", "weather_wind_speed_ms weather_wind_gusts_ms")
@@ -289,6 +302,8 @@ func buildFields() []FieldDefinition {
 	add("device", "enum", "", "recorder", "recording_device_id")
 	add("device", "text", "", "recorder", "recording_device_product_name recording_device_manufacturer")
 	add("device", "enum", "", "sensors", "has_sensor_type sensor_device_ids")
+	add("device", "enum", "", "base", "file_format")
+	add("recording", "bool", "", "base", "is_group_primary is_group_secondary is_fused")
 	add("enrichment", "bool", "", "summits", "has_summit")
 	add("enrichment", "number", "", "summits", "summit_count")
 	add("enrichment", "bool", "", "summits", "has_pass")
@@ -340,7 +355,7 @@ func operandType(f FieldDefinition, op string) string {
 	case "geofence":
 		return "geofence"
 	}
-	if op == "in" || op == "not_in" {
+	if op == "in" || op == "not_in" || op == "contains_all" {
 		return "list"
 	}
 	if f.InputType == "number" || f.InputType == "bool" {

@@ -288,9 +288,7 @@ export function UnifiedGeofenceEditor({
           >
             <option value="start">{t('ruleEditor.geofence.start')}</option>
             <option value="end">{t('ruleEditor.geofence.end')}</option>
-            <option value="dwell" disabled={value.shape !== 'circle'}>
-              {t('ruleEditor.geofence.dwell')}
-            </option>
+            <option value="dwell">{t('ruleEditor.geofence.dwell')}</option>
             <option value="track">{t('ruleEditor.geofence.track')}</option>
           </select>
         </label>
@@ -325,9 +323,7 @@ export function UnifiedGeofenceEditor({
             className={selectClass}
           >
             <option value="circle">{t('ruleEditor.geofence.circle')}</option>
-            <option value="polygon" disabled={value.check === 'dwell'}>
-              {t('ruleEditor.geofence.polygon')}
-            </option>
+            <option value="polygon">{t('ruleEditor.geofence.polygon')}</option>
           </select>
         </label>
       </div>
@@ -336,7 +332,9 @@ export function UnifiedGeofenceEditor({
           {t('ruleEditor.geofence.duration')}{' '}
           <input
             type="number"
-            min={1}
+            min={0}
+            max={2147483647}
+            step={1}
             required
             className={inputClass}
             value={value.min_dwell_s ?? ''}

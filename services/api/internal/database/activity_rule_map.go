@@ -4,12 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"math"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
-	"github.com/sixdouglas/suncalc"
 
 	"github.com/skadia-app/skadia/services/api/internal/rules"
 )
@@ -65,8 +64,6 @@ const activityRuleMapSQL = `
 			a.sport_type, a.sub_type, a.source, a.intensity, a.title, a.description,
 			COALESCE(a.is_indoor, false), a.is_electric, a.is_virtual, a.has_gps, a.visibility, COALESCE(a.hide_map, false), COALESCE(a.is_round_trip, false),
 			a.elapsed_time_s, a.moving_time_s,
-			EXTRACT(DOW FROM a.started_at AT TIME ZONE 'UTC')::int AS weekday,
-			EXTRACT(MONTH FROM a.started_at AT TIME ZONE 'UTC')::int AS month,
 			a.time_of_day,
 			a.distance_m,
 			a.avg_speed_ms, a.max_speed_ms, a.min_speed_ms,
@@ -208,7 +205,6 @@ func scanActivityRuleMap(row pgx.Row) (activityRuleInput, error) {
 		isIndoor, isElectric, isVirtual, hasGPS, hideMap, isRoundTrip         bool
 		visibility                                                            *string
 		elapsedTimeS, movingTimeS                                             *int
-		weekday, month                                                        *int
 		timeOfDay                                                             []string
 		distanceM, avgSpeedMS, maxSpeedMS, minSpeedMS                         *float64
 		elevGainM, elevLossM, maxElevM, minElevM                              *float64
@@ -263,7 +259,7 @@ func scanActivityRuleMap(row pgx.Row) (activityRuleInput, error) {
 		&input.id, &input.userID,
 		&sportType, &subType, &source, &intensity, &title, &description,
 		&isIndoor, &isElectric, &isVirtual, &hasGPS, &visibility, &hideMap, &isRoundTrip,
-		&elapsedTimeS, &movingTimeS, &weekday, &month, &timeOfDay,
+		&elapsedTimeS, &movingTimeS, &timeOfDay,
 		&distanceM,
 		&avgSpeedMS, &maxSpeedMS, &minSpeedMS,
 		&elevGainM, &elevLossM, &maxElevM, &minElevM,
@@ -340,8 +336,22 @@ func scanActivityRuleMap(row pgx.Row) (activityRuleInput, error) {
 	m["visibility"] = ruleValue(visibility)
 	m["elapsed_time_s"] = ruleValue(elapsedTimeS)
 	m["moving_time_s"] = ruleValue(movingTimeS)
-	m["weekday"] = ruleValue(weekday)
-	m["month"] = ruleValue(month)
+	if local := rules.LocalActivityTime(startedAt, timezone); !local.IsZero() {
+		m["weekday"] = int(local.Weekday())
+		m["month"] = int(local.Month())
+		m["local_start_hour"] = local.Hour()
+		m["is_weekend"] = local.Weekday() == time.Saturday || local.Weekday() == time.Sunday
+	} else {
+		m["weekday"], m["month"], m["local_start_hour"], m["is_weekend"] = nil, nil, nil, nil
+	}
+	m["moving_ratio"] = nil
+	if movingTimeS != nil && elapsedTimeS != nil && *elapsedTimeS > 0 {
+		m["moving_ratio"] = min(100.0, max(0.0, float64(*movingTimeS)/float64(*elapsedTimeS)*100))
+	}
+	m["elevation_gain_per_km"] = nil
+	if distanceM != nil && *distanceM >= 100 && elevGainM != nil {
+		m["elevation_gain_per_km"] = *elevGainM / (*distanceM / 1000)
+	}
 	m["distance_m"] = ruleValue(distanceM)
 	m["avg_speed_ms"] = ruleValue(avgSpeedMS)
 	m["max_speed_ms"] = ruleValue(maxSpeedMS)
@@ -350,6 +360,9 @@ func scanActivityRuleMap(row pgx.Row) (activityRuleInput, error) {
 	m["elevation_loss_m"] = ruleValue(elevLossM)
 	m["max_elevation_m"] = ruleValue(maxElevM)
 	m["min_elevation_m"] = ruleValue(minElevM)
+	positive := func(n *float64) bool { return n != nil && *n > 0 }
+	m["has_heart_rate"] = positive(avgHR) || positive(maxHR)
+	m["has_power"] = positive(avgPowerW) || positive(maxPowerW) || positive(normPowerW)
 	m["avg_heart_rate"] = ruleValue(avgHR)
 	m["max_heart_rate"] = ruleValue(maxHR)
 	m["min_heart_rate"] = ruleValue(minHR)
@@ -377,6 +390,12 @@ func scanActivityRuleMap(row pgx.Row) (activityRuleInput, error) {
 	m["recording_device_manufacturer"] = ruleValue(manufacturer)
 	m["timezone"] = ruleValue(timezone)
 	m["original_file_format"] = ruleValue(fileFormat)
+	m["file_format"] = nil
+	if isManualEntry {
+		m["file_format"] = "manual"
+	} else if fileFormat != nil && *fileFormat != "" {
+		m["file_format"] = strings.ToLower(*fileFormat)
+	}
 	m["updated_at"] = updatedAt.Time
 	m["is_manual_entry"] = isManualEntry
 	m["sport_type_is_manual"] = manualSport
@@ -419,9 +438,8 @@ func scanActivityRuleMap(row pgx.Row) (activityRuleInput, error) {
 	m["tag_ids"] = tagIDs
 
 	// Dynamic computed fields for rules engine
-	if !isVirtual && startLat != nil && startLon != nil && !startedAt.IsZero() {
-		pos := suncalc.GetPosition(startedAt, *startLat, *startLon)
-		m["sun_elevation"] = pos.Altitude * 180 / math.Pi
+	if !isVirtual {
+		m["sun_elevation"] = rules.SunElevation(m)
 	}
 	if startLat != nil && startLon != nil && endLat != nil && endLon != nil {
 		m["start_end_distance_m"] = rules.HaversineM(*startLat, *startLon, *endLat, *endLon)
@@ -438,10 +456,15 @@ func scanActivityRuleMap(row pgx.Row) (activityRuleInput, error) {
 	m["interval_count"] = intervalCount
 	m["has_hc_climb"] = hasHCClimb
 	m["has_lift"] = liftCount != nil && *liftCount > 0
-	m["surface_paved_pct"] = surfacePavedPct
-	m["surface_gravel_pct"] = surfaceGravelPct
-	m["surface_trail_pct"] = surfaceTrailPct
-	m["surface_unknown_pct"] = surfaceUnknownPct
+	if surfaceRowCount == 0 {
+		m["surface_paved_pct"], m["surface_gravel_pct"] = nil, nil
+		m["surface_trail_pct"], m["surface_unknown_pct"] = nil, nil
+	} else {
+		m["surface_paved_pct"] = surfacePavedPct
+		m["surface_gravel_pct"] = surfaceGravelPct
+		m["surface_trail_pct"] = surfaceTrailPct
+		m["surface_unknown_pct"] = surfaceUnknownPct
+	}
 	m["commute_detected"] = isCommute
 
 	// Sport-specific fields

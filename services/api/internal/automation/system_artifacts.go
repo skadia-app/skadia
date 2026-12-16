@@ -81,10 +81,10 @@ var SystemTags = []SystemTagSpec{
 		Description: "Automatisch bei virtuellen Aktivitäten (Sync mit is_virtual)",
 		DisplayKey:  "tags.system.is_virtual.label", DescriptionKey: "tags.system.is_virtual.description"},
 	{Name: "Frost", Code: "frost", Color: "#38BDF8", TextColor: "#0C4A6E",
-		Description: "Automatisch bei Temperaturen unter 0 Grad C",
+		Description: "Automatisch ab einer Tiefsttemperatur von 0 °C oder weniger laut Wetterdaten oder ersatzweise Gerätesensor",
 		DisplayKey:  "tags.system.frost.label", DescriptionKey: "tags.system.frost.description"},
 	{Name: "Nacht", Code: "nacht", Color: "#1E293B", TextColor: "#E2E8F0",
-		Description: "Automatisch bei Aktivitaeten die in die astronomische Nacht fallen",
+		Description: "Automatisch, wenn die Aktivität eine Lichtphase mit einem Sonnenstand von −6° oder tiefer berührt. Maßgeblich sind Starttag und Startort.",
 		DisplayKey:  "tags.system.nacht.label", DescriptionKey: "tags.system.nacht.description"},
 	// Phase 4b.B.1 — Lift tag for activities with detected lift rides
 	// (Method A: OSM-matched, auto-confirmed; Method B: heuristic, gated
@@ -160,11 +160,8 @@ func SystemTagDisplayKeysByCode(code string) (displayKey, descriptionKey string,
 // it. Trade-off accepted because it's the only way to preserve user
 // customisations without dirty-bit tracking.
 //
-// TriggerEvent values reproduce the existing tags_db.go behaviour: today the
-// 7 system rules omit the trigger_event column on INSERT and inherit the
-// DEFAULT 'on_import' from migration 000267 — so we set "on_import" explicitly
-// here. The Lift rule in 4b.B uses "on_enrichment_complete" because lift_count
-// is populated during enrichment, not at import time.
+// Frost and lift detection depend on values available after enrichment.
+// Other system rules use the import trigger.
 var SystemRules = []SystemRuleSpec{
 	{TagName: "Rundtour", TagCode: "round_trip", SystemType: "round_trip", LabelKey: "automation.system_rules.round_trip.label", DescriptionKey: "automation.system_rules.round_trip.description", Priority: -99,
 		Conditions: `[{"field":"start_end_distance_m","op":"lte","value":200}]`,
@@ -180,13 +177,13 @@ var SystemRules = []SystemRuleSpec{
 	{TagName: "virtuell", TagCode: "is_virtual", SystemType: "virtual_sync", LabelKey: "automation.system_rules.virtual_sync.label", DescriptionKey: "automation.system_rules.virtual_sync.description", Priority: -100,
 		Conditions: `[]`, Actions: []map[string]any{}, TriggerEvent: "on_import"},
 	{TagName: "Frost", TagCode: "frost", SystemType: "frost", LabelKey: "automation.system_rules.frost.label", DescriptionKey: "automation.system_rules.frost.description", Priority: -98,
-		Conditions: `[{"field":"min_temperature_c","op":"lte","value":0}]`,
+		Conditions: `[{"field":"effective_min_temp_c","op":"lte","value":0}]`,
 		Actions: []map[string]any{
 			{"action": "add_tag", "params": map[string]any{"tag_id": "{{TAG_ID}}"}},
 		},
-		TriggerEvent: "on_import"},
+		TriggerEvent: "on_enrichment_complete"},
 	{TagName: "Nacht", TagCode: "nacht", SystemType: "nacht", LabelKey: "automation.system_rules.nacht.label", DescriptionKey: "automation.system_rules.nacht.description", Priority: -97,
-		Conditions: `[{"field":"sun_elevation","op":"lte","value":-6}]`,
+		Conditions: `[{"field":"time_of_day","op":"contains","value":["nacht","astronomische-daemmerung","nautische-daemmerung"]}]`,
 		Actions: []map[string]any{
 			{"action": "add_tag", "params": map[string]any{"tag_id": "{{TAG_ID}}"}},
 		},
@@ -220,7 +217,8 @@ var SystemRules = []SystemRuleSpec{
 // commit that changes the spec list.
 //   - Version 3 = adds "Wettkampf" (race) and "manuell" (manual_entry) SystemTags
 //     and moves system tag seeding onto stable system_code identity.
-const SystemArtifactsVersion = 3
+//   - Version 4 = uses the effective minimum temperature and light periods.
+const SystemArtifactsVersion = 4
 
 // sweepAdvisoryLockKey serialises EnsureSystemArtifactsForAllUsers across
 // multiple API instances via pg_try_advisory_lock. Today the deployment is

@@ -132,6 +132,8 @@ export function optionLabel(
     return localizeString(option.labels, language) || option.label
   }
   if (field === 'source') return option.value === 'manual' ? t('ruleEditor.optionLabels.sources.manual') : option.label
+  if (field === 'file_format')
+    return option.value === 'manual' ? t('ruleEditor.optionLabels.sources.manual') : option.value.toUpperCase()
   if (field === 'season') return t(`ruleEditor.optionLabels.seasons.${option.value}`)
   if (field === 'weekday') return t(`ruleEditor.optionLabels.weekdays.${option.value}`)
   if (field === 'month') return t(`ruleEditor.optionLabels.months.${option.value}`)

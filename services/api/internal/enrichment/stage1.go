@@ -580,7 +580,7 @@ func runStage1(ctx context.Context, db *database.DB, userID, activityID string, 
 
 func addLightFields(fields map[string]any, data *model.ActivityData) {
 	// Time of day (requires GPS + start/end time; skip virtual — GPS is simulated)
-	if usableLocation(data) && data.EndedAt.After(data.StartedAt) {
+	if usableLocation(data) && !data.EndedAt.Before(data.StartedAt) {
 		if periods := TimeOfDayPeriods(data.StartLat, data.StartLng, data.StartedAt, data.EndedAt); len(periods) > 0 {
 			fields["time_of_day"] = periods
 		}
@@ -961,8 +961,18 @@ func TimeOfDayPeriods(lat, lng float64, start, end time.Time) []string {
 	nauticalDusk := times[suncalc.NauticalDusk].Value
 	night := times[suncalc.Night].Value // astro night
 
-	// sentinel far-future time for the last period's end
-	farFuture := start.Add(48 * time.Hour)
+	// The first altitude crossed on a summer morning determines the
+	// twilight that lasts across midnight. Extend just that period on
+	// either side of the start day's solar events.
+	early, late := start.Add(-24*time.Hour), start.Add(48*time.Hour)
+	switch {
+	case nightEnd.IsZero() && !nauticalDawn.IsZero():
+		nightEnd, night = early, late
+	case nauticalDawn.IsZero() && !dawn.IsZero():
+		nauticalDawn, nauticalDusk = early, late
+	case dawn.IsZero() && !sunrise.IsZero():
+		dawn, dusk = early, late
+	}
 
 	// Build the period list; skip periods where boundaries are zero (polar)
 	var periods []dayPeriod
@@ -978,11 +988,7 @@ func TimeOfDayPeriods(lat, lng float64, start, end time.Time) []string {
 	}
 
 	// Morning half
-	morningNightEnd := nightEnd
-	if morningNightEnd.IsZero() {
-		morningNightEnd = start.Truncate(24 * time.Hour) // midnight
-	}
-	addPeriod("nacht", start.Add(-24*time.Hour), morningNightEnd)
+	addPeriod("nacht", early, nightEnd)
 	addPeriod("astronomische-daemmerung", nightEnd, nauticalDawn)
 	addPeriod("nautische-daemmerung", nauticalDawn, dawn)
 	addPeriod("buergerliche-daemmerung", dawn, sunrise)
@@ -996,18 +1002,20 @@ func TimeOfDayPeriods(lat, lng float64, start, end time.Time) []string {
 	addPeriod("buergerliche-daemmerung", sunset, dusk)
 	addPeriod("nautische-daemmerung", dusk, nauticalDusk)
 	addPeriod("astronomische-daemmerung", nauticalDusk, night)
-	addPeriod("nacht", night, farFuture)
+	addPeriod("nacht", night, late)
 
-	// Find which periods the activity [start, end] overlaps
+	// Intervals are half-open. An instantaneous activity belongs to the
+	// period beginning at that timestamp, never the one ending there.
 	seen := make(map[string]bool)
 	var result []string
 	for _, p := range periods {
-		// overlap: activity [start, end] ∩ period [p.start, p.end)
-		if start.Before(p.end) && end.After(p.start) {
-			if !seen[p.name] {
-				seen[p.name] = true
-				result = append(result, p.name)
-			}
+		overlaps := start.Before(p.end) && end.After(p.start)
+		if start.Equal(end) {
+			overlaps = !start.Before(p.start) && start.Before(p.end)
+		}
+		if overlaps && !seen[p.name] {
+			seen[p.name] = true
+			result = append(result, p.name)
 		}
 	}
 

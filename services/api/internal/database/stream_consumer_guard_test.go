@@ -106,7 +106,7 @@ var streamConsumers = map[string]streamConsumer{
 	"internal/database/stream_rewrite.go:ReplaceStreamsTx:sql":                                        {consumerRaw, "stream rewrite primitive; stored rows"},
 	"internal/database/stream_rewrite.go:RewriteStreams:GetStreamPointsTx":                            {consumerRaw, "stream rewrite primitive; stored rows"},
 	"internal/database/stream_rewrite.go:hasStreamPoints:sql":                                         {consumerNA, "counts rows"},
-	"internal/database/tracks.go:batchDwellInCircleQ:sql":                                             {consumerRaw, "geofence dwell gate (speed_ms < 3.0) accepted on stored values next to a sample-count, duration and radius test"},
+	"internal/database/tracks_geofence.go:geofenceStreamSQL:sql":                                      {consumerRaw, "geofence presence and dwell use original GPS observations, speed and sensor distance"},
 	"internal/database/tracks.go:ensureActivityTrackOn:sql":                                           {consumerNA, "track geometry"},
 	"internal/database/tracks.go:rebuildActivityTrackTx:sql":                                          {consumerNA, "track geometry"},
 	"internal/database/value_check_input.go:LoadValueCheckInputTx:loadValueCheckStream":               {consumerRaw, "input of the plausibility check; must not depend on decisions"},

@@ -157,6 +157,9 @@ func conditionExamples(f FieldDefinition, op string) (any, map[string]any, map[s
 	case "neq", "not_in", "not_contains":
 		yes, no = no, yes
 	}
+	if f.Field == "effective_min_temp_c" {
+		return operand, map[string]any{key: yes, "min_temperature_c": nil}, map[string]any{key: no, "min_temperature_c": nil}
+	}
 	return operand, map[string]any{key: yes}, map[string]any{key: no}
 }
 

@@ -116,6 +116,8 @@ type ApplyOptions struct {
 }
 
 type applyContext struct {
+	lookup              StateLookup
+	outcomes            *[]CommittedChangeOutcome
 	totals              map[string]*ruleStats
 	targets             map[string]error
 	stats               *ruleStats
@@ -124,6 +126,12 @@ type applyContext struct {
 	trigger             string
 	reapply             bool
 	importing           bool
+}
+
+func (ac applyContext) record(mutated bool, field string, value any) {
+	if mutated && ac.outcomes != nil {
+		*ac.outcomes = append(*ac.outcomes, CommittedChangeOutcome{field, value})
+	}
 }
 
 func (ac applyContext) external() bool { return !ac.reapply && runTaskFires(ac.trigger) }
@@ -191,11 +199,23 @@ func applyRulesToActivity(ctx context.Context, db *database.DB, activityID, user
 		// invocations cannot use partial inputs before import completion.
 		delete(actMap, "rule_pending_import")
 	}
-	injectTrackGeofenceResults(ctx, db, activityID, actMap, allRules)
+	if err := injectActivityTrackSpecs(ctx, db.Pool, activityID, actMap, collectTrackGeofences(allRules)); err != nil {
+		return false, err
+	}
 	return applyLoadedRules(ctx, db, activityID, userID, allRules, actMap, ac)
 }
 
 func applyLoadedRules(ctx context.Context, db *database.DB, activityID, userID string, allRules []model.AutomationRule, actMap map[string]any, ac applyContext) (bool, error) {
+	if len(allRules) > 1 && ac.lookup.tags == nil {
+		lookup, err := loadStateLookup(ctx, db.Pool, userID)
+		if err != nil {
+			return false, err
+		}
+		ac.lookup = lookup
+	}
+	state := RuleEvalState{lookup: ac.lookup, values: actMap, assigned: map[string]string{}, overrideTagRemovals: ac.overrideTagRemovals}
+	var outcomes []CommittedChangeOutcome
+	ac.outcomes = &outcomes
 	created, _ := actMap["created_at"].(time.Time)
 	anyMutated := false
 	for _, rule := range allRules {
@@ -237,6 +257,7 @@ func applyLoadedRules(ctx context.Context, db *database.DB, activityID, userID s
 			continue
 		}
 		ac.stats.observe([]string{"invalid_reference"}, "", "")
+		outcomes = outcomes[:0]
 		if matched {
 			mutated, err := applyChanges(ctx, db, activityID, userID, rule, decision.Actions, actMap, ac)
 			anyMutated = anyMutated || mutated
@@ -247,7 +268,7 @@ func applyLoadedRules(ctx context.Context, db *database.DB, activityID, userID s
 				return anyMutated, fmt.Errorf("apply rule %s: %w", rule.ID, err)
 			}
 		} else if rule.IsSystem && !rule.HasBranches() {
-			mutated, err := retractSystemRule(ctx, db, activityID, userID, rule, ac.changes)
+			mutated, err := retractSystemRule(ctx, db, activityID, userID, rule, ac)
 			anyMutated = anyMutated || mutated
 			if err != nil {
 				return anyMutated, err
@@ -257,6 +278,11 @@ func applyLoadedRules(ctx context.Context, db *database.DB, activityID, userID s
 			if err := ac.stats.publish(ctx, db, rule, userID, true); err != nil {
 				return anyMutated, err
 			}
+		}
+		// Action templates read the rule's entry snapshot. Only the next
+		// rule may observe the successfully committed writes.
+		for _, outcome := range outcomes {
+			ApplyOutcomeToRuleState(&state, outcome)
 		}
 		if matched && rule.StopOnMatch {
 			break
@@ -272,7 +298,7 @@ func applyLoadedRules(ctx context.Context, db *database.DB, activityID, userID s
 // rule/system/enrichment-provenance junctions; manual assignments stay, and
 // boolean fields are not reset while the canonical tag is manually assigned.
 // Unknown or on-demand system types are not retracted (fail closed).
-func retractSystemRule(ctx context.Context, db *database.DB, activityID, userID string, rule model.AutomationRule, changes *database.RuleChanges) (bool, error) {
+func retractSystemRule(ctx context.Context, db *database.DB, activityID, userID string, rule model.AutomationRule, ac applyContext) (bool, error) {
 	if rule.SystemType == nil {
 		return false, nil
 	}
@@ -289,7 +315,8 @@ func retractSystemRule(ctx context.Context, db *database.DB, activityID, userID 
 	}
 	mutated := false
 	if canonicalTagID != "" {
-		changed, err := db.ApplyRuleChangeWithOptions(ctx, userID, activityID, "remove_tag_retract", canonicalTagID, database.RuleChangeOptions{Changes: changes})
+		changed, err := db.ApplyRuleChangeWithOptions(ctx, userID, activityID, "remove_tag_retract", canonicalTagID, database.RuleChangeOptions{Changes: ac.changes})
+		ac.record(changed, "remove_tag_retract", canonicalTagID)
 		mutated = mutated || changed
 		if err != nil {
 			return mutated, fmt.Errorf("retract system tag: %w", err)
@@ -314,7 +341,8 @@ func retractSystemRule(ctx context.Context, db *database.DB, activityID, userID 
 				continue
 			}
 		}
-		changed, err := db.ApplyRuleChangeWithOptions(ctx, userID, activityID, field, defVal, database.RuleChangeOptions{Changes: changes})
+		changed, err := db.ApplyRuleChangeWithOptions(ctx, userID, activityID, field, defVal, database.RuleChangeOptions{Changes: ac.changes})
+		ac.record(changed, field, defVal)
 		mutated = mutated || changed
 		if err != nil {
 			return mutated, fmt.Errorf("retract field %s: %w", field, err)
@@ -442,6 +470,7 @@ func applyChanges(ctx context.Context, db *database.DB, activityID, userID strin
 			// Import changes remain pending until the postprocess owner finalizes them.
 			if ac.importing {
 				mutated, err := db.ApplyImportGearChange(ctx, userID, activityID, gearID)
+				ac.record(mutated, change.Field, val)
 				if mutated && ac.changes != nil {
 					ac.changes.Sidecar = true
 				}
@@ -457,6 +486,7 @@ func applyChanges(ctx context.Context, db *database.DB, activityID, userID strin
 			Changes:             ac.changes,
 			OverrideTagRemovals: ac.overrideTagRemovals,
 		})
+		ac.record(mutated, change.Field, val)
 		anyMutated = anyMutated || mutated
 		if err != nil {
 			return anyMutated, fmt.Errorf("apply %s: %w", change.Field, err)
@@ -466,21 +496,8 @@ func applyChanges(ctx context.Context, db *database.DB, activityID, userID strin
 	return anyMutated, nil
 }
 
-// InjectTrackGeofenceResults pre-computes track intersection results for geofence
-// conditions with check:"track" and injects them into the activity map.
-func InjectTrackGeofenceResults(ctx context.Context, db *database.DB, activityID string, actMap map[string]any, allRules []model.AutomationRule) {
-	injectTrackGeofenceResults(ctx, db, activityID, actMap, allRules)
-}
-
-// InjectTrackGeofenceResultsBatch pre-computes track intersection results for all
-// activities at once, issuing one DB query per geofence instead of one per activity.
-// actMaps maps activityID → activity map; results are injected in-place.
-func InjectTrackGeofenceResultsBatch(ctx context.Context, db *database.DB, activityIDs []string, actMaps map[string]map[string]any, allRules []model.AutomationRule) {
-	injectTrackGeofenceResultsBatch(ctx, db, nil, activityIDs, actMaps, allRules)
-}
-
-func InjectTrackGeofenceResultsBatchTx(ctx context.Context, db *database.DB, tx pgx.Tx, activityIDs []string, actMaps map[string]map[string]any, allRules []model.AutomationRule) {
-	injectTrackGeofenceResultsBatch(ctx, db, tx, activityIDs, actMaps, allRules)
+func injectActivityTrackSpecs(ctx context.Context, q database.Querier, id string, input map[string]any, specs []rules.GeofenceTrackSpec) error {
+	return injectTrackSpecs(ctx, q, []string{id}, map[string]map[string]any{id: input}, specs)
 }
 
 // Collect only the effective representation, including inactive simulations.
@@ -501,80 +518,22 @@ func collectTrackGeofences(allRules []model.AutomationRule) []rules.GeofenceTrac
 	return geofences
 }
 
-func injectTrackGeofenceResultsBatch(ctx context.Context, db *database.DB, tx pgx.Tx, activityIDs []string, actMaps map[string]map[string]any, allRules []model.AutomationRule) {
-	injectTrackSpecs(ctx, db, tx, activityIDs, actMaps, collectTrackGeofences(allRules))
-}
-
-func injectTrackSpecs(ctx context.Context, db *database.DB, tx pgx.Tx, activityIDs []string, actMaps map[string]map[string]any, geofences []rules.GeofenceTrackSpec) {
+func injectTrackSpecs(ctx context.Context, q database.Querier, activityIDs []string, actMaps map[string]map[string]any, geofences []rules.GeofenceTrackSpec) error {
 	for _, gf := range geofences {
-		var results map[string]bool
-		var err error
-		if tx != nil {
-			sp, spErr := tx.Begin(ctx)
-			if spErr != nil {
-				slog.Warn("batch track geofence savepoint failed", "key", gf.Key, "error", spErr)
-				continue
-			}
-			if gf.Dwell {
-				results, err = db.BatchDwellInCircleTx(ctx, sp, activityIDs, gf.Lat, gf.Lon, gf.RadiusM, gf.MinDwellS)
-			} else if gf.Polygon != "" {
-				results, err = db.BatchTrackIntersectsPolygonTx(ctx, sp, activityIDs, gf.Polygon)
-			} else {
-				results, err = db.BatchTrackIntersectsCircleTx(ctx, sp, activityIDs, gf.Lat, gf.Lon, gf.RadiusM)
-			}
-			if err != nil {
-				_ = sp.Rollback(ctx)
-				slog.Warn("batch track geofence query failed", "key", gf.Key, "error", err)
-				continue
-			}
-			_ = sp.Commit(ctx)
-		} else {
-			if gf.Dwell {
-				results, err = db.BatchDwellInCircle(ctx, activityIDs, gf.Lat, gf.Lon, gf.RadiusM, gf.MinDwellS)
-			} else if gf.Polygon != "" {
-				results, err = db.BatchTrackIntersectsPolygon(ctx, activityIDs, gf.Polygon)
-			} else {
-				results, err = db.BatchTrackIntersectsCircle(ctx, activityIDs, gf.Lat, gf.Lon, gf.RadiusM)
-			}
-			if err != nil {
-				slog.Warn("batch track geofence query failed", "key", gf.Key, "error", err)
-				continue
-			}
+		for _, id := range activityIDs {
+			delete(actMaps[id], gf.Key)
 		}
-		for _, actID := range activityIDs {
-			hit := results[actID]
-			if actMap, ok := actMaps[actID]; ok {
-				actMap[gf.Key] = hit
-			}
-		}
-	}
-}
-
-// injectTrackGeofenceResults pre-computes track intersection results for geofence
-// conditions with check:"track" or check:"dwell" and injects them into the activity map.
-func injectTrackGeofenceResults(ctx context.Context, db *database.DB, activityID string, actMap map[string]any, allRules []model.AutomationRule) {
-	geofences := collectTrackGeofences(allRules)
-	if len(geofences) == 0 {
-		return
-	}
-
-	ids := []string{activityID}
-	for _, gf := range geofences {
-		var result map[string]bool
-		var err error
-		if gf.Dwell {
-			result, err = db.BatchDwellInCircle(ctx, ids, gf.Lat, gf.Lon, gf.RadiusM, gf.MinDwellS)
-		} else if gf.Polygon != "" {
-			result, err = db.BatchTrackIntersectsPolygon(ctx, ids, gf.Polygon)
-		} else {
-			result, err = db.BatchTrackIntersectsCircle(ctx, ids, gf.Lat, gf.Lon, gf.RadiusM)
-		}
+		results, err := database.TrackGeofenceMatches(ctx, q, activityIDs, gf)
 		if err != nil {
-			slog.Warn("track geofence query failed", "key", gf.Key, "error", err)
-			continue
+			return fmt.Errorf("query track geofence: %w", err)
 		}
-		actMap[gf.Key] = result[activityID]
+		for id, hit := range results {
+			if input := actMaps[id]; input != nil {
+				input[gf.Key] = hit
+			}
+		}
 	}
+	return nil
 }
 
 // If a field is missing or nil and no fallback is provided, the token is

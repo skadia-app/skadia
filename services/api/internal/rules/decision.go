@@ -93,6 +93,11 @@ func Decide(r model.AutomationRule, input map[string]any, allowExternal bool) De
 
 func unavailableSources(data map[string]any) (map[string]bool, bool) {
 	blocked := map[string]bool{}
+	// Virtual activities can still have recorded locations and light periods.
+	// Mask them for decisions and templates without changing stored failures.
+	if data["is_virtual"] == true {
+		blocked["light"], blocked["geo"], blocked["track"] = true, true, true
+	}
 	raw, ok := data["rule_unavailable_sources"]
 	if !ok {
 		return blocked, true
@@ -112,8 +117,30 @@ func unavailableSources(data map[string]any) (map[string]bool, bool) {
 	return blocked, true
 }
 
+// A blocked weather source can still contain stale readings. Use the device
+// instead, but never turn an unavailable minimum into a known NULL.
+func effectiveMinimum(data map[string]any, weatherBlocked bool) (any, bool) {
+	weather, weatherLoaded := data["weather_temp_min_c"]
+	sensor, sensorLoaded := data["min_temperature_c"]
+	if !weatherBlocked && weather != nil {
+		return weather, true
+	}
+	if sensor != nil {
+		return sensor, true
+	}
+	return nil, !weatherBlocked && weatherLoaded && sensorLoaded
+}
+
 func conditionAvailable(c Condition, data map[string]any, blocked map[string]bool, trigger string) bool {
 	f := fieldIndex[c.Field]
+	if c.Field == "effective_min_temp_c" {
+		raw, loaded := effectiveMinimum(data, blocked["weather"])
+		if raw == nil {
+			return loaded
+		}
+		_, ok := toFloatOK(raw)
+		return ok
+	}
 	if blocked[f.Source] || (blocked["totals"] && dependsOnTotals(f.Field)) {
 		return false
 	}
@@ -122,9 +149,16 @@ func conditionAvailable(c Condition, data map[string]any, blocked map[string]boo
 			return false
 		}
 		weatherIDs, _ := data["rule_weather_tag_ids"].([]string)
-		val := strings.ToLower(toStringValue(c.Value))
-		if slices.ContainsFunc(weatherIDs, func(id string) bool { return strings.ToLower(id) == val }) {
+		values, err := sportConditionListValues(c.Value)
+		if id, ok := c.Value.(string); ok {
+			values = []string{id}
+		} else if err != nil {
 			return false
+		}
+		for _, value := range values {
+			if slices.ContainsFunc(weatherIDs, func(id string) bool { return strings.EqualFold(id, value) }) {
+				return false
+			}
 		}
 	}
 	switch c.Field {
@@ -176,7 +210,7 @@ func conditionAvailable(c Condition, data map[string]any, blocked map[string]boo
 		}
 		return validLightPeriods(values)
 	case "season":
-		_, ok := seasonOf(data["month"])
+		_, ok := seasonOf(data["month"], data["start_lat"])
 		return ok
 	}
 	raw, loaded := data[f.Inputs[0]]
@@ -233,6 +267,13 @@ func evalCondition(c Condition, activity map[string]any) bool {
 		return matchList(c, activity[f.Inputs[0]])
 	}
 	value, ok := activity[f.Inputs[0]]
+	if c.Field == "effective_min_temp_c" {
+		blocked, valid := unavailableSources(activity)
+		if !valid || blocked["base"] {
+			return false
+		}
+		value, ok = effectiveMinimum(activity, blocked["weather"])
+	}
 	if !ok {
 		return false
 	}
@@ -244,7 +285,7 @@ func evalCondition(c Condition, activity map[string]any) bool {
 	}
 	switch {
 	case c.Field == "season":
-		value, ok = seasonOf(value)
+		value, ok = seasonOf(value, activity["start_lat"])
 		if !ok {
 			return false
 		}
@@ -278,12 +319,16 @@ func evalCondition(c Condition, activity map[string]any) bool {
 	return compareScalar(c, value)
 }
 
-func seasonOf(value any) (string, bool) {
+func seasonOf(value, startLat any) (string, bool) {
 	month, ok := toFloatOK(value)
 	if !ok || month < 1 || month > 12 || math.Trunc(month) != month {
 		return "", false
 	}
-	return []string{"winter", "spring", "summer", "autumn"}[(int(month)%12)/3], true
+	idx := (int(month) % 12) / 3
+	if lat, ok := toFloatOK(startLat); ok && lat < 0 {
+		idx = (idx + 2) % 4
+	}
+	return []string{"winter", "spring", "summer", "autumn"}[idx], true
 }
 
 func validLightPeriods(values []string) bool {

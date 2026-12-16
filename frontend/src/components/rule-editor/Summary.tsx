@@ -8,6 +8,7 @@ import { displayTagName } from '@/lib/i18nDisplay'
 import { effectiveBranches, isValidTagRecord, modifierValue, UUID_PATTERN } from './normalize'
 import { conditionFieldLabel, currentLanguage, findFieldDef, operatorLabel, optionLabel } from './catalog'
 import { sportDetailLabel, sportLabel } from '@/lib/sportTaxonomy'
+import { displayNumberValue, unitLabel } from './units'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
 import {
   formatDistanceCompact as formatUnitDistanceCompact,
@@ -42,7 +43,13 @@ function numericConditionValue(value: unknown): number | null {
 function formatNumericConditionValue(field: string, value: unknown, unitOptions: UnitFormatOptions): string | null {
   const numeric = numericConditionValue(value)
   if (numeric == null) return null
-  const unit = findFieldDef(field)?.unit
+  const def = findFieldDef(field)
+  const unit = def?.unit
+  if (def && unit === 'length_per_distance') {
+    const display = Number(displayNumberValue(def, numeric, unitOptions))
+    return `${display.toLocaleString(unitOptions.locale)} ${unitLabel(unit, unitOptions)}`
+  }
+  if (field === 'moving_ratio') return `${numeric.toLocaleString(unitOptions.locale)}%`
   if (unit === 'length') return formatUnitElevation(numeric, unitOptions)
   if (unit === 'distance') return formatUnitDistanceCompact(numeric, unitOptions)
   if (unit === 'speed') return formatUnitSpeed(numeric, unitOptions)

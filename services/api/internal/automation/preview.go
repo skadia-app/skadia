@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
@@ -30,47 +31,47 @@ func PreviewRuleMatches(ctx context.Context, db *database.DB, userID string, rul
 		if err := database.ValidateRuleTargets(ctx, tx, userID, rule); err != nil {
 			return err
 		}
-		if len(activityIDs) > 500 {
-			activityIDs = activityIDs[:500]
+		if len(activityIDs) > PreviewLimit {
+			activityIDs = activityIDs[:PreviewLimit]
 		}
-		inputs := make(map[string]map[string]any, len(activityIDs))
-		var ids []string
-		for _, id := range activityIDs {
-			owned, err := db.ActivityOwnedByTx(ctx, tx, id, userID)
+		specs := collectTrackGeofences([]model.AutomationRule{rule})
+		for chunk := range slices.Chunk(activityIDs, ruleBatchSize) {
+			inputs, err := db.GetActivitiesAsMapBatchTx(ctx, tx, userID, chunk)
 			if err != nil {
 				return err
 			}
-			if !owned {
-				continue
+			// Keep the requested order and duplicates, but only query tracks for owned rows.
+			ids := make([]string, 0, len(chunk))
+			for _, id := range chunk {
+				if inputs[id] != nil {
+					ids = append(ids, id)
+				}
 			}
-			input, err := db.GetActivityAsMapTx(ctx, tx, id, userID)
-			if err != nil {
+			if err := injectTrackSpecs(ctx, tx, ids, inputs, specs); err != nil {
 				return err
 			}
-			if input != nil {
-				inputs[id] = input
-				ids = append(ids, id)
+			for _, id := range ids {
+				d := rules.Decide(rule, inputs[id], false)
+				if d.Status != "matched" {
+					continue
+				}
+				actions := make([]map[string]any, 0, len(d.Actions))
+				for i, a := range d.Actions {
+					actions = append(actions, map[string]any{"action": a.Action, "suppressed": d.Suppressed[i] != ""})
+				}
+				data, err := json.Marshal(actions)
+				if err != nil {
+					return err
+				}
+				matches = append(matches, RulePreviewMatch{ActivityID: id, BranchIndex: branchIndex(d), Actions: data})
 			}
-		}
-		InjectTrackGeofenceResultsBatchTx(ctx, db, tx, ids, inputs, []model.AutomationRule{rule})
-		for _, id := range ids {
-			d := rules.Decide(rule, inputs[id], false)
-			if d.Status != "matched" {
-				continue
-			}
-			actions := make([]map[string]any, 0, len(d.Actions))
-			for i, a := range d.Actions {
-				actions = append(actions, map[string]any{"action": a.Action, "suppressed": d.Suppressed[i] != ""})
-			}
-			data, err := json.Marshal(actions)
-			if err != nil {
-				return err
-			}
-			matches = append(matches, RulePreviewMatch{ActivityID: id, BranchIndex: branchIndex(d), Actions: data})
 		}
 		return nil
 	})
-	return matches, err
+	if err != nil {
+		return nil, err
+	}
+	return matches, nil
 }
 
 func branchIndex(d rules.Decision) *int {
