@@ -14,21 +14,19 @@ import (
 // and the post-commit refresh. The group snapshot is taken immediately
 // before inserting memberships.
 type fusionFinalizeParams struct {
-	userID            string
-	merged            *model.Activity
-	allSourceIDs      []string
-	activities        map[string]*model.Activity
-	fieldMap          map[string]string
-	metadataSourceID  string
-	titleSource       *string
-	tagsSource        *string
-	gearSource        *string
-	tagsMerge         bool
-	auditData         []byte
-	fitLevel          bool
-	fitLevelTargetID  string
-	fitLevelSourceIDs []string
-	groupFlagsBefore  database.RecordingGroupFlagSnapshot
+	userID           string
+	merged           *model.Activity
+	allSourceIDs     []string
+	activities       map[string]*model.Activity
+	fieldMap         map[string]string
+	metadataSourceID string
+	titleSource      *string
+	tagsSource       *string
+	gearSource       *string
+	tagsMerge        bool
+	auditData        []byte
+	fitLevel         bool
+	groupFlagsBefore database.RecordingGroupFlagSnapshot
 }
 
 func (m *fusionMergeInput) finalizeParams(merged *model.Activity) fusionFinalizeParams {
@@ -47,7 +45,7 @@ func (m *fusionMergeInput) finalizeParams(merged *model.Activity) fusionFinalize
 		}
 		return id
 	}
-	p := fusionFinalizeParams{
+	return fusionFinalizeParams{
 		userID:           m.userID,
 		merged:           merged,
 		allSourceIDs:     req.Sources,
@@ -61,11 +59,6 @@ func (m *fusionMergeInput) finalizeParams(merged *model.Activity) fusionFinalize
 		auditData:        auditData,
 		fitLevel:         req.FitLevel,
 	}
-	if req.FitLevel && len(req.Sources) >= 2 {
-		p.fitLevelTargetID = req.Sources[0]
-		p.fitLevelSourceIDs = req.Sources[1:]
-	}
-	return p
 }
 
 // applyFusionTxExtras returns warnings in response order and the totals
