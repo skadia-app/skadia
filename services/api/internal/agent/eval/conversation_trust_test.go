@@ -279,3 +279,38 @@ func TestAutomaticWritesPerMessageAreLimited(t *testing.T) {
 		t.Fatalf("next message rename = %+v, want auto_single", outcome.Turns[1].Calls)
 	}
 }
+
+func TestSensitiveActionRequiresConfirmationAtEveryTrustLevel(t *testing.T) {
+	ctx := context.Background()
+	cfg, err := harnessResolver(trustConnection(t, "small", trustModelName)).Resolve(ctx, harnessUserID, model.LLMRoleToolAgent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	identity, err := agent.ModelIdentityFor(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, level := range []agent.TrustLevel{agent.TrustAsk, agent.TrustAutoSingle, agent.TrustAutoAll} {
+		for _, grant := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/session=%v", level, grant), func(t *testing.T) {
+				store := trustStoreFor(t, "small", trustSetup{level: level, cap: "auto_all"})
+				if grant {
+					if err := store.SetSessionAutoConfirm(ctx, harnessUserID, harnessSessionID, identity.Hash); err != nil {
+						t.Fatal(err)
+					}
+				}
+				turn := agent.NewWriteTrustTurn(store, harnessUserID, harnessSessionID, cfg)
+				impact := agent.WriteImpact{Objects: 1, ObjectsKnown: true, RequireManualConfirm: true}
+				got := turn.Decide(ctx, false, impact)
+				if got.Auto || got.SessionGrantOffer || got.Reason != agent.AutoConfirmSensitiveAction {
+					t.Fatalf("sensitive decision = %+v", got)
+				}
+				impact.RequireManualConfirm = false
+				ordinary := turn.Decide(ctx, false, impact)
+				if !ordinary.Auto && !ordinary.SessionGrantOffer {
+					t.Fatalf("ordinary decision = %+v", ordinary)
+				}
+			})
+		}
+	}
+}

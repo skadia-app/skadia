@@ -5,7 +5,15 @@ import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import AutomationRulesPage from '../AutomationRulesPage'
 import { ApiError } from '@/api/client'
-import { fetchRules, applyRules, dryRunSingleRule, setGearDelivery, dryRunAllRules, updateRule } from '@/api/rules'
+import {
+  createRule,
+  fetchRules,
+  applyRules,
+  dryRunSingleRule,
+  setGearDelivery,
+  dryRunAllRules,
+  updateRule,
+} from '@/api/rules'
 import type { AutomationRule } from '@/api/types'
 import { ToastProvider, useToast } from '@/lib/toast'
 import { i18n } from '@/i18n/i18n'
@@ -155,6 +163,31 @@ describe('AutomationRulesPage rule summaries', () => {
     expect(screen.getByText(/Sportart und Sub-Sportart/)).toBeInTheDocument()
   })
 
+  it('creates an inactive editable copy without system identity or revision metadata', async () => {
+    renderPage()
+    fireEvent.click(await screen.findByLabelText('Sync-Regeln anzeigen'))
+    expect(screen.getAllByRole('button', { name: /duplizieren/ })).toHaveLength(2)
+    fireEvent.click(screen.getByRole('button', { name: /Rundtour.*duplizieren/ }))
+    expect(screen.getByDisplayValue('Kopie von Rundtour')).toHaveFocus()
+    fireEvent.click(screen.getByRole('button', { name: 'Speichern' }))
+    await waitFor(() => expect(createRule).toHaveBeenCalledTimes(1))
+    const [copy] = vi.mocked(createRule).mock.calls[0]
+    expect(copy).toEqual({
+      name: 'Kopie von Rundtour',
+      priority: 0,
+      is_active: false,
+      trigger_event: 'on_import',
+      stop_on_match: false,
+      apply_retroactively: false,
+      branches: null,
+      actions: rules[3].actions,
+      conditions: rules[3].conditions,
+      conditions_logic: 'and',
+      condition_groups: [{ logic: 'and', conditions: rules[3].conditions }],
+    })
+    expect(updateRule).not.toHaveBeenCalled()
+  })
+
   it('formats sport tuple conditions without object string leakage', async () => {
     renderPage()
 
@@ -254,7 +287,7 @@ describe('AutomationRulesPage rule summaries', () => {
 
     fireEvent.click(await screen.findByRole('button', { name: 'Preview' }))
 
-    expect(await screen.findByText(/Only the newest 500 of 1200 activities were checked\./)).toBeInTheDocument()
+    expect(await screen.findByText(/Only the newest 500 of 1,200 activities were checked\./)).toBeInTheDocument()
   })
 
   describe('rule warnings and the start-task action', () => {

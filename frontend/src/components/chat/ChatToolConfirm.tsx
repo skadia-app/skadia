@@ -11,6 +11,7 @@ import {
 } from '@/api/chat'
 import { cn } from '@/lib/utils'
 import { useConfirmText } from './confirmFormat'
+import RuleConfirmationPreview from './RuleConfirmationPreview'
 import type { SessionGrantChange } from './useSessionWriteTrust'
 import type { WriteSummaryParams } from './writeSummary'
 
@@ -63,6 +64,7 @@ const AUTO_REASONS = [
   'not_single_object',
   'object_limit',
   'message_limit',
+  'sensitive_action',
   'unavailable',
 ] as const
 type AutoReason = (typeof AUTO_REASONS)[number]
@@ -92,7 +94,7 @@ export default function ChatToolConfirm({ request, onConfirmed, onDeclined, onSe
   const remainingSeconds = Math.ceil(remainingMs / 1000)
   const expired = effectiveStatus === 'expired' || (!isReadOnly && Number.isFinite(expiresAt) && remainingMs <= 0)
   const disabled = isReadOnly || busy || expired || effectiveStatus === 'confirmed' || effectiveStatus === 'declined'
-  const { summary: displaySummary, previewText } = useConfirmText(request)
+  const { summary: displaySummary, previewText, rulePreview } = useConfirmText(request)
   // A grant is only offered for the model that asked.
   const sessionGrantHash = request.modelIdentityHash
 
@@ -175,6 +177,7 @@ export default function ChatToolConfirm({ request, onConfirmed, onDeclined, onSe
         {displaySummary}
       </div>
       <div className="mt-1 font-mono text-[11px] text-neutral-500">{request.tool}</div>
+      {rulePreview && <RuleConfirmationPreview preview={rulePreview} />}
       {previewText && (
         <pre className="mt-2 max-h-48 overflow-auto rounded-md border border-amber-200 bg-white/80 p-2 text-[11px] leading-4 text-neutral-700 dark:border-amber-900/70 dark:bg-neutral-950/60 dark:text-neutral-200">
           {previewText}
@@ -211,21 +214,26 @@ export default function ChatToolConfirm({ request, onConfirmed, onDeclined, onSe
       {isReadOnly && effectiveStatus === 'expired' && (
         <div className="mt-2 text-xs text-neutral-500">{t('chatPage.confirm.expired')}</div>
       )}
-      {!isReadOnly && request.sessionAutoConfirmOffer && sessionGrantHash && onSetSessionGrant && !disabled && (
-        <label className="mt-3 flex cursor-pointer items-start gap-2 text-xs text-neutral-700 dark:text-neutral-300">
-          <input
-            type="checkbox"
-            className="mt-0.5 h-3.5 w-3.5 shrink-0 accent-accent-DEFAULT"
-            checked={sessionGrant}
-            disabled={sessionGrantBusy}
-            onChange={e => void changeSessionGrant(e.target.checked, sessionGrantHash)}
-          />
-          <span>
-            {t('chatPage.confirm.sessionGrant.label')}
-            <span className="block text-neutral-500">{t('chatPage.confirm.sessionGrant.hint')}</span>
-          </span>
-        </label>
-      )}
+      {!isReadOnly &&
+        request.autoConfirmReason !== 'sensitive_action' &&
+        request.sessionAutoConfirmOffer &&
+        sessionGrantHash &&
+        onSetSessionGrant &&
+        !disabled && (
+          <label className="mt-3 flex cursor-pointer items-start gap-2 text-xs text-neutral-700 dark:text-neutral-300">
+            <input
+              type="checkbox"
+              className="mt-0.5 h-3.5 w-3.5 shrink-0 accent-accent-DEFAULT"
+              checked={sessionGrant}
+              disabled={sessionGrantBusy}
+              onChange={e => void changeSessionGrant(e.target.checked, sessionGrantHash)}
+            />
+            <span>
+              {t('chatPage.confirm.sessionGrant.label')}
+              <span className="block text-neutral-500">{t('chatPage.confirm.sessionGrant.hint')}</span>
+            </span>
+          </label>
+        )}
       {!isReadOnly && (
         <>
           <div className="mt-3 flex items-center gap-2">

@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/rules"
 )
@@ -77,13 +78,12 @@ func automationRuleSchema(update bool) json.RawMessage {
 		"branch":          object(schema{"type": enum([]string{"if", "else_if", "else"}), "condition_groups": array("condition_group", true), "actions": array("action", false)}, "type", "actions"),
 	}
 	props := schema{
-		"name": text, "priority": schema{"type": "integer"}, "trigger_event": enum(rules.Triggers),
+		"name": text, "is_active": boolean, "priority": schema{"type": "integer"}, "trigger_event": enum(rules.Triggers),
 		"conditions": array("condition", false), "condition_groups": array("condition_group", true), "conditions_logic": text, "actions": array("action", false),
 		"stop_on_match": boolean, "apply_retroactively": boolean, "branches": array("branch", true),
 	}
 	root := object(props, "name")
 	if update {
-		props["is_active"] = boolean
 		patch := object(props)
 		patch["minProperties"] = 1
 		root = object(schema{"rule_id": text, "fields": patch, "expected_version": schema{"type": "integer", "minimum": 1}}, "rule_id", "fields")
@@ -131,13 +131,15 @@ func CreateAutomationRuleTool() *Tool {
 		RequiresConfirmation: true,
 		AuditMode:            AuditWrite,
 		IsUserOwned:          true,
-		SummaryForUser:       summarizeCreateAutomationRule,
+		SummaryForUser:       ruleSummary(prepareRuleCreate),
+		PrepareWrite:         prepareRuleCreate,
 		SummaryParams:        []string{"rule", "trigger"},
 		ExecuteWrite:         executeCreateAutomationRule,
 	}
 }
 
 func UpdateAutomationRuleTool() *Tool {
+	prepare := prepareRuleEdit(nil)
 	return &Tool{
 		Name:                 "update_automation_rule",
 		Description:          "Update an automation rule after user confirmation.",
@@ -146,8 +148,8 @@ func UpdateAutomationRuleTool() *Tool {
 		RequiresConfirmation: true,
 		AuditMode:            AuditWrite,
 		IsUserOwned:          true,
-		SummaryForUser:       summarizeUpdateAutomationRule,
-		PrepareWrite:         prepareRuleEdit(nil),
+		SummaryForUser:       ruleSummary(prepare),
+		PrepareWrite:         prepare,
 		SummaryParams:        []string{"fields", "rule"},
 		ExecuteWrite:         executeUpdateAutomationRule,
 	}
@@ -162,7 +164,8 @@ func DeleteAutomationRuleTool() *Tool {
 		RequiresConfirmation: true,
 		AuditMode:            AuditWrite,
 		IsUserOwned:          true,
-		SummaryForUser:       summarizeDeleteAutomationRule,
+		SummaryForUser:       ruleSummary(prepareRuleDelete),
+		PrepareWrite:         prepareRuleDelete,
 		SummaryParams:        []string{"rule"},
 		ExecuteWrite:         executeDeleteAutomationRule,
 	}
@@ -177,6 +180,7 @@ func DisableAutomationRuleTool() *Tool {
 }
 
 func toggleAutomationRuleTool(name, description string, active bool) *Tool {
+	prepare := prepareRuleEdit(&active)
 	return &Tool{
 		Name:                 name,
 		Description:          description,
@@ -186,10 +190,8 @@ func toggleAutomationRuleTool(name, description string, active bool) *Tool {
 		AuditMode:            AuditWrite,
 		IsUserOwned:          true,
 		SummaryParams:        []string{"rule"},
-		PrepareWrite:         prepareRuleEdit(&active),
-		SummaryForUser: func(ctx context.Context, deps *Deps, userID string, args json.RawMessage) (WriteSummary, error) {
-			return summarizeToggleAutomationRule(ctx, deps, userID, args, active)
-		},
+		PrepareWrite:         prepare,
+		SummaryForUser:       ruleSummary(prepare),
 		ExecuteWrite: func(ctx context.Context, deps *WriteExecutionDeps, userID string, args json.RawMessage) (any, error) {
 			return executeToggleAutomationRule(ctx, deps, userID, args, active)
 		},
@@ -208,11 +210,11 @@ type automationRuleIDArgs struct {
 }
 
 func executeCreateAutomationRule(ctx context.Context, deps *WriteExecutionDeps, userID string, args json.RawMessage) (any, error) {
-	create, err := decodeCreateAutomationRuleArgs(ctx, deps.Deps, userID, args)
-	if err != nil {
+	var create model.AutomationRuleCreate
+	if err := json.Unmarshal(args, &create); err != nil {
 		return nil, err
 	}
-	rule, err := deps.DB.CreateRuleTx(ctx, deps.Tx, userID, create)
+	rule, err := deps.DB.CreateRuleTx(ctx, deps.Tx, userID, &create)
 	if err != nil {
 		return nil, err
 	}
@@ -220,24 +222,19 @@ func executeCreateAutomationRule(ctx context.Context, deps *WriteExecutionDeps, 
 }
 
 func executeUpdateAutomationRule(ctx context.Context, deps *WriteExecutionDeps, userID string, args json.RawMessage) (any, error) {
-	in, update, err := decodeUpdateAutomationRuleArgs(ctx, deps.Deps, userID, args)
+	in, err := decodeUpdateAutomationRuleArgs(args)
 	if err != nil {
 		return nil, err
 	}
-	update.ExpectedVersion = in.ExpectedVersion
-	rule, err := deps.DB.UpdateRuleTx(ctx, deps.Tx, in.RuleID, userID, update)
-	if err != nil {
-		return nil, err
-	}
-	if rule == nil {
-		return nil, fmt.Errorf("FORBIDDEN")
-	}
-	return map[string]any{"affected_id": rule.ID, "rule_id": rule.ID, "status": "ok"}, nil
+	return applyRuleEdit(ctx, deps, userID, in)
 }
 
 func executeDeleteAutomationRule(ctx context.Context, deps *WriteExecutionDeps, userID string, args json.RawMessage) (any, error) {
 	in, err := decodeAutomationRuleIDArgs(args)
 	if err != nil {
+		return nil, err
+	}
+	if _, err := lockConfirmedRule(ctx, deps, userID, in); err != nil {
 		return nil, err
 	}
 	if err := deps.DB.DeleteRuleTx(ctx, deps.Tx, in.RuleID, userID); err != nil {
@@ -251,7 +248,17 @@ func executeToggleAutomationRule(ctx context.Context, deps *WriteExecutionDeps, 
 	if err != nil {
 		return nil, err
 	}
-	rule, err := deps.DB.UpdateRuleTx(ctx, deps.Tx, in.RuleID, userID, &model.AutomationRuleUpdate{IsActive: &active, ExpectedVersion: in.ExpectedVersion})
+	return applyRuleEdit(ctx, deps, userID, updateAutomationRuleArgs{
+		RuleID: in.RuleID, ExpectedVersion: in.ExpectedVersion, Fields: model.AutomationRuleUpdate{IsActive: &active},
+	})
+}
+
+func applyRuleEdit(ctx context.Context, deps *WriteExecutionDeps, userID string, in updateAutomationRuleArgs) (any, error) {
+	if in.ExpectedVersion == nil {
+		return nil, database.ErrRuleVersionMismatch
+	}
+	in.Fields.ExpectedVersion = in.ExpectedVersion
+	rule, err := deps.DB.UpdateRuleTx(ctx, deps.Tx, in.RuleID, userID, &in.Fields)
 	if err != nil {
 		return nil, err
 	}
@@ -261,22 +268,53 @@ func executeToggleAutomationRule(ctx context.Context, deps *WriteExecutionDeps, 
 	return map[string]any{"affected_id": rule.ID, "rule_id": rule.ID, "status": "ok"}, nil
 }
 
-func summarizeCreateAutomationRule(ctx context.Context, deps *Deps, userID string, args json.RawMessage) (WriteSummary, error) {
+type rulePreparation func(context.Context, *Deps, string, json.RawMessage) (*PreparedWrite, error)
+
+func ruleSummary(prepare rulePreparation) func(context.Context, *Deps, string, json.RawMessage) (WriteSummary, error) {
+	return func(ctx context.Context, deps *Deps, userID string, args json.RawMessage) (WriteSummary, error) {
+		prepared, err := prepare(ctx, deps, userID, args)
+		if err != nil {
+			return WriteSummary{}, err
+		}
+		return WriteSummary{Text: prepared.Summary, Params: prepared.SummaryParams}, nil
+	}
+}
+
+func prepareRuleCreate(ctx context.Context, deps *Deps, userID string, args json.RawMessage) (*PreparedWrite, error) {
 	create, err := decodeCreateAutomationRuleArgs(ctx, deps, userID, args)
 	if err != nil {
-		return WriteSummary{}, err
+		return nil, err
 	}
-	return WriteSummary{
-		Text:   fmt.Sprintf("Create new automation rule '%s' (trigger: %s)", create.Name, create.TriggerEvent),
-		Params: map[string]any{"rule": create.Name, "trigger": create.TriggerEvent},
+	pinned, err := json.Marshal(create)
+	if err != nil {
+		return nil, err
+	}
+	candidate := ruleFromCreate(create)
+	preview, err := previewRule(ctx, deps, userID, candidate, nil)
+	if err != nil {
+		return nil, err
+	}
+	return &PreparedWrite{
+		Summary:       fmt.Sprintf("Create new automation rule '%s' (trigger: %s)", create.Name, create.TriggerEvent),
+		SummaryParams: map[string]any{"rule": create.Name, "trigger": create.TriggerEvent},
+		Preview:       preview, Args: pinned, RequireManualConfirm: len(preview.SensitiveActions) > 0,
 	}, nil
 }
 
-// Keep the original patch (including explicit nulls) and bind execution to
-// the exact revision used for the confirmation summary.
-func prepareRuleEdit(active *bool) func(context.Context, *Deps, string, json.RawMessage) (*PreparedWrite, error) {
+func ruleFromCreate(create *model.AutomationRuleCreate) model.AutomationRule {
+	return model.AutomationRule{
+		Name: create.Name, IsActive: create.IsActive == nil || *create.IsActive, Priority: create.Priority,
+		Conditions: create.Conditions, ConditionsLogic: create.ConditionsLogic, ConditionGroups: create.ConditionGroups,
+		Actions: create.Actions, TriggerEvent: create.TriggerEvent, StopOnMatch: create.StopOnMatch,
+		ApplyRetroactive: create.ApplyRetroactive, Branches: create.Branches,
+	}
+}
+
+// Bind the normalized patch, including explicit clears, to the revision
+// used for the confirmation. Never send untouched fields as an update.
+func prepareRuleEdit(active *bool) rulePreparation {
 	return func(ctx context.Context, deps *Deps, userID string, args json.RawMessage) (*PreparedWrite, error) {
-		in, _, err := decodeUpdateAutomationRuleArgs(ctx, deps, userID, args)
+		in, err := decodeUpdateAutomationRuleArgs(args)
 		if err != nil {
 			return nil, err
 		}
@@ -287,22 +325,46 @@ func prepareRuleEdit(active *bool) func(context.Context, *Deps, string, json.Raw
 		if active != nil {
 			in.Fields.IsActive = active
 		}
-		if err := validateRuleSummary(*current, in.Fields); err != nil {
-			return nil, err
-		}
-		var payload map[string]json.RawMessage
-		if err := json.Unmarshal(args, &payload); err != nil {
-			return nil, err
-		}
-		payload["expected_version"], err = json.Marshal(current.Version)
+		tags, err := automationRuleTagCodes(ctx, deps, userID)
 		if err != nil {
 			return nil, err
+		}
+		candidate, err := prepareCandidateRule(*current, in.Fields, tags)
+		if err != nil {
+			return nil, err
+		}
+		var before *model.AutomationRule
+		var payload any = automationRuleIDArgs{RuleID: current.ID, ExpectedVersion: &current.Version}
+		if active == nil {
+			before = current
+			in.ExpectedVersion = &current.Version
+			u := &in.Fields
+			if u.Conditions != nil {
+				u.Conditions = &candidate.Conditions
+			}
+			if u.ConditionGroups != nil {
+				u.ConditionGroups = &candidate.ConditionGroups
+			}
+			if u.ConditionsLogic != nil {
+				u.ConditionsLogic = &candidate.ConditionsLogic
+			}
+			if u.Actions != nil {
+				u.Actions = &candidate.Actions
+			}
+			if u.Branches != nil {
+				u.Branches = candidate.Branches
+			}
+			payload = in
 		}
 		pinned, err := json.Marshal(payload)
 		if err != nil {
 			return nil, err
 		}
-		out := &PreparedWrite{Args: pinned, SummaryParams: map[string]any{"rule": current.Name}}
+		preview, err := previewRule(ctx, deps, userID, candidate, before)
+		if err != nil {
+			return nil, err
+		}
+		out := &PreparedWrite{Args: pinned, SummaryParams: map[string]any{"rule": current.Name}, Preview: preview, RequireManualConfirm: (active == nil || *active) && len(preview.SensitiveActions) > 0}
 		if active == nil {
 			fields := strings.Join(updateAutomationRuleFieldNames(in), ", ")
 			out.Summary = fmt.Sprintf("Update rule '%s': %s", current.Name, fields)
@@ -316,35 +378,25 @@ func prepareRuleEdit(active *bool) func(context.Context, *Deps, string, json.Raw
 	}
 }
 
-func summarizeUpdateAutomationRule(ctx context.Context, deps *Deps, userID string, args json.RawMessage) (WriteSummary, error) {
-	return ruleEditSummary(ctx, deps, userID, args, nil)
-}
-
-func ruleEditSummary(ctx context.Context, deps *Deps, userID string, args json.RawMessage, active *bool) (WriteSummary, error) {
-	prepared, err := prepareRuleEdit(active)(ctx, deps, userID, args)
-	if err != nil {
-		return WriteSummary{}, err
-	}
-	return WriteSummary{Text: prepared.Summary, Params: prepared.SummaryParams}, nil
-}
-
-func summarizeDeleteAutomationRule(ctx context.Context, deps *Deps, userID string, args json.RawMessage) (WriteSummary, error) {
+func prepareRuleDelete(ctx context.Context, deps *Deps, userID string, args json.RawMessage) (*PreparedWrite, error) {
 	in, err := decodeAutomationRuleIDArgs(args)
 	if err != nil {
-		return WriteSummary{}, err
+		return nil, err
 	}
 	rule, err := ownedAutomationRule(ctx, deps, userID, in.RuleID)
 	if err != nil {
-		return WriteSummary{}, err
+		return nil, err
 	}
-	return WriteSummary{
-		Text:   fmt.Sprintf("Delete rule '%s'", rule.Name),
-		Params: map[string]any{"rule": rule.Name},
-	}, nil
-}
-
-func summarizeToggleAutomationRule(ctx context.Context, deps *Deps, userID string, args json.RawMessage, active bool) (WriteSummary, error) {
-	return ruleEditSummary(ctx, deps, userID, args, &active)
+	in.ExpectedVersion = &rule.Version
+	pinned, err := json.Marshal(in)
+	if err != nil {
+		return nil, err
+	}
+	preview, err := previewRule(ctx, deps, userID, *rule, nil)
+	if err != nil {
+		return nil, err
+	}
+	return &PreparedWrite{Summary: fmt.Sprintf("Delete rule '%s'", rule.Name), SummaryParams: map[string]any{"rule": rule.Name}, Preview: preview, Args: pinned}, nil
 }
 
 func decodeCreateAutomationRuleArgs(ctx context.Context, deps *Deps, userID string, args json.RawMessage) (*model.AutomationRuleCreate, error) {
@@ -368,27 +420,27 @@ func decodeCreateAutomationRuleArgs(ctx context.Context, deps *Deps, userID stri
 	return &create, nil
 }
 
-func decodeUpdateAutomationRuleArgs(ctx context.Context, deps *Deps, userID string, args json.RawMessage) (updateAutomationRuleArgs, *model.AutomationRuleUpdate, error) {
+func decodeUpdateAutomationRuleArgs(args json.RawMessage) (updateAutomationRuleArgs, error) {
 	var in updateAutomationRuleArgs
 	if err := json.Unmarshal(args, &in); err != nil {
-		return in, nil, err
+		return in, err
 	}
 	if strings.TrimSpace(in.RuleID) == "" {
-		return in, nil, fmt.Errorf("INVALID_ARGUMENT")
+		return in, fmt.Errorf("INVALID_ARGUMENT")
 	}
 	if in.Fields.Name != nil {
 		name := strings.TrimSpace(*in.Fields.Name)
 		if name == "" {
-			return in, nil, fmt.Errorf("INVALID_ARGUMENT")
+			return in, fmt.Errorf("INVALID_ARGUMENT")
 		}
 		in.Fields.Name = &name
 	}
 	if in.Fields.TriggerEvent != nil {
 		if err := validateAutomationTriggerEvent(*in.Fields.TriggerEvent); err != nil {
-			return in, nil, err
+			return in, err
 		}
 	}
-	return in, &in.Fields, nil
+	return in, nil
 }
 
 func decodeAutomationRuleIDArgs(args json.RawMessage) (automationRuleIDArgs, error) {
@@ -428,12 +480,27 @@ func normalizeAutomationRuleCreate(ctx context.Context, deps *Deps, userID strin
 
 // Validate the complete candidate during confirmation. UpdateRuleTx must
 // repeat this after acquiring the owner-scoped row lock at execution.
-func validateRuleSummary(current model.AutomationRule, u model.AutomationRuleUpdate) error {
-	if u.TriggerEvent == nil && u.Conditions == nil && u.ConditionsLogic == nil && u.ConditionGroups == nil && u.Actions == nil && u.Branches == nil && u.Priority == nil && u.StopOnMatch == nil && u.ApplyRetroactive == nil && (u.IsActive == nil || !*u.IsActive) {
-		return nil
+func prepareCandidateRule(current model.AutomationRule, u model.AutomationRuleUpdate, tagCodes map[string]string) (model.AutomationRule, error) {
+	if u.Name != nil {
+		current.Name = *u.Name
+	}
+	if u.IsActive != nil {
+		current.IsActive = *u.IsActive
+	}
+	if u.Priority != nil {
+		current.Priority = *u.Priority
+	}
+	if u.StopOnMatch != nil {
+		current.StopOnMatch = *u.StopOnMatch
+	}
+	if u.ApplyRetroactive != nil {
+		current.ApplyRetroactive = *u.ApplyRetroactive
+	}
+	if !u.RequiresValidation() {
+		return current, nil
 	}
 	if err := rules.RewriteSportTaxonomyUpdate(&u, current.ConditionsLogic); err != nil {
-		return err
+		return current, err
 	}
 	if u.TriggerEvent != nil {
 		current.TriggerEvent = *u.TriggerEvent
@@ -450,13 +517,14 @@ func validateRuleSummary(current model.AutomationRule, u model.AutomationRuleUpd
 	if u.Branches != nil {
 		current.Branches = u.Branches
 	}
+	if err := rules.ValidateConditionGroupUpdate(&u, current.ConditionGroups, current.Branches); err != nil {
+		return current, err
+	}
 	if u.ConditionGroups != nil {
-		if !model.HasNonEmptyBranches(*u.ConditionGroups) && model.HasNonEmptyBranches(current.ConditionGroups) && u.Conditions == nil && !current.HasBranches() {
-			return &rules.ValidationError{Path: "condition_groups", Code: "missing_conditions"}
-		}
 		current.ConditionGroups = *u.ConditionGroups
 	}
-	return rules.NormalizeRule(&current, nil)
+	err := rules.NormalizeRule(&current, tagCodes)
+	return current, err
 }
 
 func validateAutomationTriggerEvent(event string) error {

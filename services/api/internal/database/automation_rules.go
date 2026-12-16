@@ -230,12 +230,12 @@ func (db *DB) updateRuleOn(ctx context.Context, tx pgx.Tx, id string, userID str
 			return nil, err
 		}
 	}
-	if ruleCheckRequired(update) {
+	if update.RequiresValidation() {
 		if err := validateSportTaxonomyRuleJSON(effective); err != nil {
 			return nil, fmt.Errorf("validate rule: %w", err)
 		}
-		if update.ConditionGroups != nil && !model.HasNonEmptyBranches(*update.ConditionGroups) && model.HasNonEmptyBranches(currentConditionGroups) && update.Conditions == nil && !model.HasNonEmptyBranches(effective.Branches) {
-			return nil, &rules.ValidationError{Path: "condition_groups", Code: "missing_conditions"}
+		if err := rules.ValidateConditionGroupUpdate(update, currentConditionGroups, effective.Branches); err != nil {
+			return nil, err
 		}
 		candidate := *current
 		candidate.Conditions, candidate.ConditionGroups, candidate.Actions, candidate.Branches = effective.Conditions, effective.ConditionGroups, effective.Actions, effective.Branches
@@ -317,7 +317,7 @@ func (db *DB) updateRuleOn(ctx context.Context, tx pgx.Tx, id string, userID str
 	if storedErr != nil {
 		storedGearIDs, storedScheduleIDs = nil, nil
 	}
-	if ruleCheckRequired(update) {
+	if update.RequiresValidation() {
 		if err := validateRuleReferences(ctx, q, userID, effective.Actions, effective.Branches, storedScheduleIDs); err != nil {
 			return nil, err
 		}

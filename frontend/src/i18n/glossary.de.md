@@ -16,3 +16,4 @@
 - Modellevaluierung (LLM) — reasoning effort = Denkaufwand, test case = Testfall, requests per minute = Anfragen pro Minute, interrupted = unterbrochen.
 - Im Chat bezeichnet „Bestätigt“ die Entscheidung und „Ausgeführt“ den erfolgreichen Abschluss. „Vollständige Zählung“ gilt für die abgefragte Auswahl, auch bei „Details gekürzt“.
 - Automatisierungsregeln — light phase = Lichtphase, enable delivery = Versand freigeben, preview only = Nur Vorschau, simulate = Simulieren, weather tag = Wetter-Tag.
+- Automatisierungsregeln — dwell = Aufenthalt, inactive copy = inaktive Kopie, prepend to title = Vor den Titel setzen, append to title = An den Titel anhängen, set description = Beschreibung festlegen.

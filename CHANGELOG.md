@@ -8,6 +8,10 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ### Added
 
+- Automation rules can be copied as inactive drafts. Filter a preview or a manual run by sport and UTC dates. The preview shows how many of the selected activities were checked, up to the latest 500.
+- Title and description templates support localized distances, weather, equipment and summit names. The editor previews sample values. Add a fixed prefix or suffix to a title, or fill an empty description without replacing existing notes.
+- Rule edits detect newer versions and preserve unsaved changes for review. Chat confirmations show the affected rule and highlight actions that need explicit approval.
+
 - Administrators can evaluate one or more saved model roles in sequence, follow each check and cancel the remaining work. Each role supports an optional reasoning effort. Evaluation settings limit the number of provider requests and their rate.
 - Automation rules can compare previous and current results on your latest 500 activities before you apply them. The editor highlights conditions that need attention and supports multiple sensors, daylight phases and segment efforts.
 - Equipment usage rules can send notifications and webhooks after you confirm the saved rule. Editing the definition or restoring it from a backup requires a new confirmation.

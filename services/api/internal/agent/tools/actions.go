@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/skadia-app/skadia/services/api/internal/agent"
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/rules"
 )
 
 type ActionStatus string
@@ -96,9 +97,12 @@ func (e *ExecutionEnvelope) PrepareAction(ctx context.Context, req ConfirmableAc
 	if err != nil {
 		return nil, err
 	}
+	impact := tool.WriteImpactFor(preparedPayload.Args)
+	impact.RequireManualConfirm = impact.RequireManualConfirm || preparedPayload.RequireManualConfirm
 	actionReq := req
 	actionReq.Args = preparedPayload.Args
-	claimed, existing, err := e.audit().ClaimPending(ctx, auditRowFromAction(actionReq, tool.Name))
+	auditRow := auditRowFromAction(actionReq, tool.Name)
+	claimed, existing, err := e.audit().ClaimPending(ctx, auditRow)
 	if err != nil {
 		return nil, err
 	}
@@ -107,7 +111,13 @@ func (e *ExecutionEnvelope) PrepareAction(ctx context.Context, req ConfirmableAc
 	}
 	actionID := formatActionID(existing.ID)
 	if !claimed {
-		if existing.ToolName != tool.Name || !jsonEqualRaw(existing.Args, preparedPayload.Args) {
+		// Only a live pending action retains the full arguments. Compare
+		// its audit representation here, then require an exact match below.
+		comparable := preparedPayload.Args
+		if existing.ResultStatus == string(ActionStatusPending) {
+			comparable = auditRow.Args
+		}
+		if existing.ToolName != tool.Name || !jsonEqualRaw(existing.Args, comparable) {
 			return nil, fmt.Errorf("audit slot already exists with different arguments (different tool or arguments)")
 		}
 		if existing.ResultStatus == string(ActionStatusPending) {
@@ -135,7 +145,7 @@ func (e *ExecutionEnvelope) PrepareAction(ctx context.Context, req ConfirmableAc
 				Status:        ActionStatusPending,
 				Caller:        callerFromDetail(pending.Metadata),
 				Response:      response,
-				Impact:        tool.WriteImpactFor(preparedPayload.Args),
+				Impact:        impact,
 			}, nil
 		}
 		return &PreparedAction{
@@ -178,7 +188,7 @@ func (e *ExecutionEnvelope) PrepareAction(ctx context.Context, req ConfirmableAc
 		Status:        ActionStatusPending,
 		Caller:        req.Caller,
 		Response:      response,
-		Impact:        tool.WriteImpactFor(preparedPayload.Args),
+		Impact:        impact,
 	}, nil
 }
 
@@ -475,6 +485,7 @@ func (e *ExecutionEnvelope) prepareWritePayload(ctx context.Context, tool *Tool,
 			out.Summary = prepared.Summary
 			out.SummaryParams = prepared.SummaryParams
 			out.Preview = prepared.Preview
+			out.RequireManualConfirm = prepared.RequireManualConfirm
 		}
 	}
 	if len(out.Args) == 0 {
@@ -560,6 +571,15 @@ func sanitizeAuditValue(value any) any {
 			if sensitivePreviewKey(key) {
 				out[key] = "[redacted]"
 				continue
+			}
+			if key == "params" && v["action"] == "webhook" {
+				if params, ok := child.(map[string]any); ok {
+					masked := sanitizeAuditValue(params).(map[string]any)
+					raw, _ := params["url"].(string)
+					masked["url"], _ = rules.PreviewWebhookURL(raw)
+					out[key] = masked
+					continue
+				}
 			}
 			out[key] = sanitizeAuditValue(child)
 		}

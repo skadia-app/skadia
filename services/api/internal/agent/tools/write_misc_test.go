@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"strings"
 	"testing"
@@ -132,7 +133,12 @@ func TestRetroactiveRuleReservesBeforeCommit(t *testing.T) {
 	db := &database.DB{Pool: pool}
 	owner := insertActivityToolUser(t, pool)
 	rule := insertAutomationRuleToolRule(t, db, owner, "Rule")
-	args, err := json.Marshal(map[string]string{"rule_id": rule.ID})
+	insertActivityToolActivity(t, pool, owner, "Run")
+	other := insertActivityToolActivity(t, pool, owner, "Ride")
+	if _, err := pool.Exec(ctx, `UPDATE activities SET sport_type='cycling' WHERE user_id=$1 AND id=$2`, owner, other); err != nil {
+		t.Fatal(err)
+	}
+	prepared, err := prepareApplyAutomationRuleRetroactively(ctx, &Deps{DB: db}, owner, json.RawMessage(`{"rule_id":"`+rule.ID+`","sport_type":"running"}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -143,8 +149,16 @@ func TestRetroactiveRuleReservesBeforeCommit(t *testing.T) {
 	}
 	defer tx.Rollback(ctx)
 	deps := &WriteExecutionDeps{Deps: &Deps{DB: db}, Tx: tx, AfterCommit: &callbacks}
-	if _, err := executeApplyAutomationRuleRetroactively(ctx, deps, owner, args); err != nil {
+	if _, err := executeApplyAutomationRuleRetroactively(ctx, deps, owner, json.RawMessage(`{"rule_id":"`+rule.ID+`"}`)); !errors.Is(err, database.ErrRuleVersionMismatch) {
+		t.Fatalf("missing revision: %v", err)
+	}
+	args := prepared.Args
+	result, err := executeApplyAutomationRuleRetroactively(ctx, deps, owner, args)
+	if err != nil {
 		t.Fatal(err)
+	}
+	if result.(map[string]any)["activity_count"] != 1 || *prepared.Preview.(*ruleConfirmationPreview).ActivityCount != 1 {
+		t.Fatalf("unexpected filtered job: %v", result)
 	}
 	id, err := database.GetRunningRuleApplyJobID(ctx, tx, owner)
 	if err != nil || id == "" || len(callbacks) != 1 {

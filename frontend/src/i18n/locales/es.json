@@ -3212,6 +3212,9 @@
     "backToTags": "Tags",
     "showSyncRules": "Mostrar reglas de sincronización",
     "searchPlaceholder": "Buscar reglas...",
+    "duplicate": "Duplicar «{{name}}»",
+    "duplicateName": "Copia de {{name}}",
+    "inactiveCopy": "Guardar la nueva regla como copia inactiva",
     "newRule": "Nueva regla",
     "editRule": "Editar regla",
     "systemRules": "Reglas del sistema",
@@ -3241,6 +3244,15 @@
       "noMatchesActive": "Ninguna actividad se vería afectada por las reglas activas.",
       "oneMatch": "1 actividad se vería afectada.",
       "matchCount": "{{count}} actividades se verían afectadas.",
+      "from": "Desde (UTC)",
+      "to": "Hasta (UTC)",
+      "sport": "Deporte",
+      "allSports": "Todos los deportes",
+      "noStart": "Inicio",
+      "noEnd": "Sin fecha final",
+      "scope": "{{sport}} · {{from}} – {{to}} (UTC)",
+      "invalidRange": "La fecha inicial no puede ser posterior a la final.",
+      "checked": "Se han revisado {{scanned}} de {{total}} actividades de la selección.",
       "scanCapped": "Solo se comprobaron las {{scanned}} actividades más recientes de {{total}}.",
       "overrideTagRemovals": "Anular eliminaciones manuales de tags",
       "overrideTagRemovalsHint": "Vuelve a aplicar los tags gestionados por reglas aunque los hayas quitado manualmente de una actividad.",
@@ -7368,6 +7380,23 @@
         "tag": "Tag",
         "gear": "Equipo",
         "name": "Nombre",
+        "rule": {
+          "warning": "Acciones sensibles",
+          "hidden": "Partes privadas de la URL ocultas",
+          "changes": "Cambios",
+          "before": "Antes",
+          "after": "Después",
+          "status": "Estado",
+          "from": "Desde",
+          "to": "Hasta",
+          "actions": "Acciones",
+          "branches": "Ramas",
+          "logic": "Lógica de las condiciones",
+          "groups": "Grupos de condiciones",
+          "none": "Ninguno",
+          "retroactive": "Incluir las cargas anteriores al reprocesar",
+          "unknownTarget": "Destino desconocido"
+        },
         "externalRead": {
           "purpose": "Propósito",
           "provider": "Proveedor",
@@ -7435,7 +7464,7 @@
           "summary": "Desactivar la regla '{{rule}}'"
         },
         "apply_automation_rule_retroactively": {
-          "summary": "Aplicar la regla '{{rule}}' retroactivamente a todas las actividades"
+          "summary": "Aplicar la regla '{{rule}}' retroactivamente"
         },
         "start_recompute_activities": {
           "summary": "Recalcular {{count}} actividades",
@@ -7538,6 +7567,7 @@
         "failed": "No se pudo guardar el ajuste."
       },
       "autoReasons": {
+        "sensitive_action": "Esta regla contiene acciones sensibles. Confirma el cambio manualmente.",
         "model_not_trusted": "La confirmación automática no está activada para este modelo.",
         "instance_limit": "Se te pregunta porque esta instancia no permite cambios automáticos.",
         "foreign_content": "Se te pregunta porque en esta sesión el asistente ha leído textos de terceros (por ejemplo de documentos, fotos o mapas). Por eso pregunta por cada cambio hasta el final de la sesión.",

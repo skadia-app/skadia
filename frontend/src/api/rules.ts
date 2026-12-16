@@ -35,11 +35,14 @@ export type ApplyResult = {
 }
 
 export interface ApplyRuleOptions {
+  from?: string
+  to?: string
+  sport_type?: string
   override_tag_removals?: boolean
 }
 
 export async function applyRules(options?: ApplyRuleOptions): Promise<ApplyResult> {
-  const query = options?.override_tag_removals ? '?override_tag_removals=true' : ''
+  const query = applyQuery(options)
   return apiClient(`/automation-rules/apply${query}`, { method: 'POST' })
 }
 
@@ -137,17 +140,25 @@ export interface DryRunSingleResult {
   suppressed_tag_removal_activities_total?: number
 }
 
-function previewQuery(compare: boolean, offset: number, overrideTagRemovals = false) {
-  const params = new URLSearchParams({ dry_run: 'true', limit: '50', offset: String(offset) })
-  if (compare) params.set('compare', 'true')
-  if (overrideTagRemovals) params.set('override_tag_removals', 'true')
-  return params
+function applyQuery(options?: ApplyRuleOptions, preview?: { compare: boolean; offset: number }) {
+  const params = new URLSearchParams()
+  if (preview) {
+    params.set('dry_run', 'true')
+    params.set('limit', '50')
+    params.set('offset', String(preview.offset))
+    if (preview.compare) params.set('compare', 'true')
+  }
+  if (options?.override_tag_removals) params.set('override_tag_removals', 'true')
+  if (options?.from) params.set('from', options.from)
+  if (options?.to) params.set('to', options.to)
+  if (options?.sport_type) params.set('sport_type', options.sport_type)
+  return params.size ? `?${params}` : ''
 }
+
 export async function dryRunAllRules(offset = 0, options?: ApplyRuleOptions): Promise<DryRunAllResult> {
-  return apiClient<DryRunAllResult>(
-    `/automation-rules/apply?${previewQuery(true, offset, options?.override_tag_removals)}`,
-    { method: 'POST' },
-  )
+  return apiClient<DryRunAllResult>(`/automation-rules/apply${applyQuery(options, { compare: true, offset })}`, {
+    method: 'POST',
+  })
 }
 
 export async function dryRunSingleRule(
@@ -156,10 +167,9 @@ export async function dryRunSingleRule(
   offset = 0,
   options?: ApplyRuleOptions,
 ): Promise<DryRunSingleResult> {
-  return apiClient<DryRunSingleResult>(
-    `/automation-rules/${ruleId}/apply?${previewQuery(compare, offset, options?.override_tag_removals)}`,
-    { method: 'POST' },
-  )
+  return apiClient<DryRunSingleResult>(`/automation-rules/${ruleId}/apply${applyQuery(options, { compare, offset })}`, {
+    method: 'POST',
+  })
 }
 
 export async function setGearDelivery(
@@ -170,7 +180,7 @@ export async function setGearDelivery(
 }
 
 export async function applySingleRule(ruleId: string, options?: ApplyRuleOptions): Promise<{ job_id: string }> {
-  const query = options?.override_tag_removals ? '?override_tag_removals=true' : ''
+  const query = applyQuery(options)
   return apiClient<{ job_id: string }>(`/automation-rules/${ruleId}/apply${query}`, { method: 'POST' })
 }
 

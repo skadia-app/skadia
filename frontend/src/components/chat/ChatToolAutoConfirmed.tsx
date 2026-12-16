@@ -2,6 +2,7 @@ import { useId, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { ChevronDown, ChevronRight, Zap } from 'lucide-react'
 import { useConfirmText } from './confirmFormat'
+import RuleConfirmationPreview from './RuleConfirmationPreview'
 import type { ToolConfirmRequest } from './ChatToolConfirm'
 
 interface ChatToolAutoConfirmedProps {
@@ -14,7 +15,7 @@ export default function ChatToolAutoConfirmed({ request }: ChatToolAutoConfirmed
   const { t } = useTranslation()
   const [expanded, setExpanded] = useState(false)
   const previewId = useId()
-  const { summary, previewText } = useConfirmText(request)
+  const { summary, previewText, rulePreview } = useConfirmText(request)
 
   return (
     <div className="my-2 rounded-lg border border-neutral-200 bg-neutral-50 p-3 text-sm text-neutral-900 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100">
@@ -34,7 +35,7 @@ export default function ChatToolAutoConfirmed({ request }: ChatToolAutoConfirmed
           <div className="mt-1 font-mono text-[11px] text-neutral-500">{request.tool}</div>
         </div>
       </div>
-      {previewText && (
+      {(previewText || rulePreview) && (
         <div className="mt-2">
           <button
             type="button"
@@ -48,7 +49,12 @@ export default function ChatToolAutoConfirmed({ request }: ChatToolAutoConfirmed
               ? t('chatPage.confirm.autoConfirmed.hidePreview')
               : t('chatPage.confirm.autoConfirmed.showPreview')}
           </button>
-          {expanded && (
+          {expanded && rulePreview && (
+            <div id={previewId}>
+              <RuleConfirmationPreview preview={rulePreview} />
+            </div>
+          )}
+          {expanded && previewText && (
             <pre
               id={previewId}
               className="mt-2 max-h-48 overflow-auto rounded-md border border-neutral-200 bg-white/80 p-2 text-[11px] leading-4 text-neutral-700 dark:border-neutral-700 dark:bg-neutral-950/60 dark:text-neutral-200"

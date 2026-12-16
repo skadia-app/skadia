@@ -16,3 +16,4 @@
 - Model evaluation (LLM) — reasoning effort = reasoning effort, test case = test case, requests per minute = requests per minute, interrupted = interrupted.
 - In chat, “Confirmed” records a decision and “Executed” means the operation succeeded. A count can cover the entire selection even when the card says “Details shortened”.
 - Automation rules — light phase = Light phase, enable delivery = Enable delivery, preview only = Preview only, simulate = Simulate, weather tag = weather tag.
+- Automation rules — dwell = Stay in area, inactive copy = inactive copy, prepend to title = Prepend to title, append to title = Append to title, set description = Set description.

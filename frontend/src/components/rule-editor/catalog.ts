@@ -111,7 +111,13 @@ export function conditionCategoryLabel(category: ConditionCategory, t: TFunction
   return t(`ruleEditor.conditionCategories.${category.key}`)
 }
 
-export function conditionFieldLabel(field: ConditionField, t: TFunction, language: SupportedLanguage): string {
+export function conditionFieldLabel(
+  field: ConditionField,
+  t: TFunction,
+  language: SupportedLanguage,
+  trigger?: string,
+): string {
+  if (field.field === 'tss' && trigger === 'on_import') return t('ruleEditor.deviceTSS')
   if ((RulesApplicableModifierKeys as readonly string[]).includes(field.field)) {
     return modifierLabel(field.field as SportModifierKey, language)
   }

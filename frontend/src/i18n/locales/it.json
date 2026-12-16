@@ -3212,6 +3212,9 @@
     "backToTags": "Tag",
     "showSyncRules": "Mostra regole di sincronizzazione",
     "searchPlaceholder": "Cerca regole...",
+    "duplicate": "Duplica «{{name}}»",
+    "duplicateName": "Copia di {{name}}",
+    "inactiveCopy": "Salva la nuova regola come copia inattiva",
     "newRule": "Nuova regola",
     "editRule": "Modifica regola",
     "systemRules": "Regole di sistema",
@@ -3241,6 +3244,15 @@
       "noMatchesActive": "Nessuna attività sarebbe interessata dalle regole attive.",
       "oneMatch": "1 attività sarebbe interessata.",
       "matchCount": "{{count}} attività sarebbero interessate.",
+      "from": "Dal (UTC)",
+      "to": "Al (UTC)",
+      "sport": "Sport",
+      "allSports": "Tutti gli sport",
+      "noStart": "Inizio",
+      "noEnd": "Nessuna data finale",
+      "scope": "{{sport}} · {{from}} – {{to}} (UTC)",
+      "invalidRange": "La data di inizio non può essere successiva alla data di fine.",
+      "checked": "Attività verificate nella selezione: {{scanned}} su {{total}}.",
       "scanCapped": "Sono state controllate solo le {{scanned}} attività più recenti su {{total}}.",
       "overrideTagRemovals": "Sovrascrivi le rimozioni manuali dei tag",
       "overrideTagRemovalsHint": "Riapplica i tag gestiti dalle regole anche se li hai rimossi manualmente da un'attività.",
@@ -7368,6 +7380,23 @@
         "tag": "Tag",
         "gear": "Gear",
         "name": "Nome",
+        "rule": {
+          "warning": "Azioni sensibili",
+          "hidden": "Parti riservate dell’URL nascoste",
+          "changes": "Modifiche",
+          "before": "Prima",
+          "after": "Dopo",
+          "status": "Stato",
+          "from": "Dal",
+          "to": "Al",
+          "actions": "Azioni",
+          "branches": "Rami",
+          "logic": "Logica delle condizioni",
+          "groups": "Gruppi di condizioni",
+          "none": "Nessuno",
+          "retroactive": "Includi gli upload precedenti nella rielaborazione",
+          "unknownTarget": "Destinazione sconosciuta"
+        },
         "externalRead": {
           "purpose": "Scopo",
           "provider": "Fornitore",
@@ -7435,7 +7464,7 @@
           "summary": "Disattiva la regola '{{rule}}'"
         },
         "apply_automation_rule_retroactively": {
-          "summary": "Applica retroattivamente la regola '{{rule}}' a tutte le attività"
+          "summary": "Applica retroattivamente la regola '{{rule}}'"
         },
         "start_recompute_activities": {
           "summary": "Ricalcola {{count}} attività",
@@ -7538,6 +7567,7 @@
         "failed": "Impossibile salvare l’impostazione."
       },
       "autoReasons": {
+        "sensitive_action": "Questa regola contiene azioni sensibili. Conferma la modifica manualmente.",
         "model_not_trusted": "La conferma automatica non è attivata per questo modello.",
         "instance_limit": "Ti viene chiesto perché questa istanza non consente modifiche automatiche.",
         "foreign_content": "Ti viene chiesto perché in questa sessione l’assistente ha letto testi di terzi (per esempio da documenti, foto o mappe). Per questo chiede per ogni modifica fino alla fine della sessione.",

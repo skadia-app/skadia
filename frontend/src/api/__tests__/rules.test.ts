@@ -44,6 +44,19 @@ describe('rules API override_tag_removals option', () => {
     )
   })
 
+  it('uses the same activity selection on live and preview endpoints', async () => {
+    const options = { from: '2026-01-01', to: '2026-12-31', sport_type: 'cycling', override_tag_removals: true }
+    await applyRules(options)
+    await applySingleRule('rule-1', options)
+    await dryRunAllRules(50, options)
+    await dryRunSingleRule('rule-1', true, 50, options)
+    expect(apiClientMock).toHaveBeenCalledTimes(4)
+    for (const [path] of apiClientMock.mock.calls) {
+      const params = new URL(path, 'https://example.test').searchParams
+      expect(Object.fromEntries(params)).toMatchObject({ ...options, override_tag_removals: 'true' })
+    }
+  })
+
   it('appends override_tag_removals=true on preview and apply endpoints when enabled', async () => {
     await applyRules({ override_tag_removals: true })
     await applySingleRule('rule-1', { override_tag_removals: true })

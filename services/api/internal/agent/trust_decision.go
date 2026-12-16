@@ -51,6 +51,8 @@ const (
 	// AutoConfirmObjectLimit: the object count is unknown or above
 	// MaxAutoConfirmObjects.
 	AutoConfirmObjectLimit = "object_limit"
+	// AutoConfirmSensitiveAction requires an explicit confirmation for this write.
+	AutoConfirmSensitiveAction = "sensitive_action"
 	// AutoConfirmUnavailable: the trust state could not be read.
 	AutoConfirmUnavailable = "unavailable"
 )
@@ -153,6 +155,9 @@ func (t *WriteTrustTurn) Decide(ctx context.Context, choiceStep bool, impact Wri
 	}
 	ask := func(reason string) AutoConfirmDecision {
 		return AutoConfirmDecision{Reason: reason, ModelIdentityHash: t.identity.Hash}
+	}
+	if impact.RequireManualConfirm {
+		return ask(AutoConfirmSensitiveAction)
 	}
 	session, err := t.store.SessionState(ctx, t.userID, t.sessionID)
 	if err != nil {

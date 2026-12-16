@@ -1038,6 +1038,14 @@ type AutomationRuleUpdate struct {
 	Branches         json.RawMessage  `json:"branches,omitempty"`
 }
 
+// RequiresValidation allows a rename or deactivation even when the
+// existing rule no longer satisfies the current definition checks.
+func (u *AutomationRuleUpdate) RequiresValidation() bool {
+	return u.Conditions != nil || u.ConditionGroups != nil || u.ConditionsLogic != nil ||
+		u.Actions != nil || u.Branches != nil || u.TriggerEvent != nil || u.Priority != nil ||
+		u.StopOnMatch != nil || u.ApplyRetroactive != nil || (u.IsActive != nil && *u.IsActive)
+}
+
 // A JSON null explicitly clears groups. A missing key preserves them.
 func (u *AutomationRuleUpdate) UnmarshalJSON(data []byte) error {
 	type patch AutomationRuleUpdate

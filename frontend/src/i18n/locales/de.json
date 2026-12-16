@@ -3212,6 +3212,9 @@
     "backToTags": "Tags",
     "showSyncRules": "Sync-Regeln anzeigen",
     "searchPlaceholder": "Regeln durchsuchen...",
+    "duplicate": "„{{name}}“ duplizieren",
+    "duplicateName": "Kopie von {{name}}",
+    "inactiveCopy": "Neue Regel als inaktive Kopie speichern",
     "newRule": "Neue Regel",
     "editRule": "Regel bearbeiten",
     "systemRules": "System-Regeln",
@@ -3241,6 +3244,15 @@
       "noMatchesActive": "Keine Aktivitäten würden von aktiven Regeln betroffen.",
       "oneMatch": "1 Aktivität würde betroffen sein.",
       "matchCount": "{{count}} Aktivitäten würden betroffen sein.",
+      "from": "Von (UTC)",
+      "to": "Bis (UTC)",
+      "sport": "Sportart",
+      "allSports": "Alle Sportarten",
+      "noStart": "Anfang",
+      "noEnd": "Kein Enddatum",
+      "scope": "{{sport}} · {{from}} – {{to}} (UTC)",
+      "invalidRange": "Das Anfangsdatum darf nicht nach dem Enddatum liegen.",
+      "checked": "{{scanned}} von {{total}} Aktivitäten in der Auswahl geprüft.",
       "scanCapped": "Nur die neuesten {{scanned}} von {{total}} Aktivitäten wurden geprüft.",
       "overrideTagRemovals": "Manuelle Tag-Entfernungen überschreiben",
       "overrideTagRemovalsHint": "Weist regelbasierte Tags erneut zu, auch wenn du sie zuvor manuell von einer Aktivität entfernt hast.",
@@ -7368,6 +7380,23 @@
         "tag": "Tag",
         "gear": "Gear",
         "name": "Name",
+        "rule": {
+          "warning": "Sensible Aktionen",
+          "hidden": "Vertrauliche URL-Bestandteile ausgeblendet",
+          "changes": "Änderungen",
+          "before": "Vorher",
+          "after": "Nachher",
+          "status": "Status",
+          "from": "Von",
+          "to": "Bis",
+          "actions": "Aktionen",
+          "branches": "Verzweigungen",
+          "logic": "Verknüpfung der Bedingungen",
+          "groups": "Bedingungsgruppen",
+          "none": "Keine",
+          "retroactive": "Beim Neuverarbeiten frühere Uploads einbeziehen",
+          "unknownTarget": "Unbekanntes Ziel"
+        },
         "externalRead": {
           "purpose": "Zweck",
           "provider": "Anbieter",
@@ -7435,7 +7464,7 @@
           "summary": "Regel '{{rule}}' deaktivieren"
         },
         "apply_automation_rule_retroactively": {
-          "summary": "Regel '{{rule}}' nachträglich auf alle Aktivitäten anwenden"
+          "summary": "Regel '{{rule}}' nachträglich anwenden"
         },
         "start_recompute_activities": {
           "summary": "{{count}} Aktivitäten neu berechnen",
@@ -7538,6 +7567,7 @@
         "failed": "Die Einstellung konnte nicht gespeichert werden."
       },
       "autoReasons": {
+        "sensitive_action": "Diese Regel enthält sensible Aktionen. Bestätige die Änderung von Hand.",
         "model_not_trusted": "Automatische Bestätigung ist für dieses Modell nicht eingeschaltet.",
         "instance_limit": "Du wirst gefragt, weil diese Instanz keine automatischen Änderungen erlaubt.",
         "foreign_content": "Du wirst gefragt, weil der Assistent in dieser Sitzung Texte von Dritten gelesen hat (zum Beispiel aus Dokumenten, Fotos oder Karten). Bis zum Ende der Sitzung fragt er deshalb bei jeder Änderung nach.",

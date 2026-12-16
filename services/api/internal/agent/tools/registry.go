@@ -157,10 +157,11 @@ type WriteSummary struct {
 }
 
 type PreparedWrite struct {
-	Summary       string
-	SummaryParams map[string]any
-	Preview       any
-	Args          json.RawMessage
+	RequireManualConfirm bool
+	Summary              string
+	SummaryParams        map[string]any
+	Preview              any
+	Args                 json.RawMessage
 }
 
 type WriteExecutionDeps struct {

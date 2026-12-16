@@ -75,7 +75,7 @@ function formatTagReference(value: string, tags: SummaryTag[] | undefined, tagsL
   return UUID_PATTERN.test(trimmed) ? t('automationRules.summary.unknownTag') : value
 }
 
-function formatConditionValue(
+export function formatConditionValue(
   c: { field: string; op: string; value?: unknown },
   t: TFunction,
   language: SupportedLanguage,
@@ -160,7 +160,7 @@ function formatSportTupleConditionValue(value: unknown, t: TFunction, language: 
     .join(` ${t('ruleEditor.logic.or')} `)
 }
 
-function formatActionParams(
+export function formatActionParams(
   action: string,
   params: Record<string, unknown> | undefined,
   tags: SummaryTag[] | undefined,
@@ -255,12 +255,9 @@ export function RuleSummary({
             const text = (group.conditions ?? [])
               .map(c => {
                 const field = findFieldDef(c.field)
-                const label =
-                  c.field === 'tss' && rule.trigger_event === 'on_import'
-                    ? t('ruleEditor.deviceTSS')
-                    : field
-                      ? conditionFieldLabel(field, t, language)
-                      : fieldLabel(c.field, t)
+                const label = field
+                  ? conditionFieldLabel(field, t, language, rule.trigger_event)
+                  : fieldLabel(c.field, t)
                 return [
                   label,
                   operatorLabel(c.op, t, c.field),

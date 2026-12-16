@@ -152,23 +152,9 @@ func loadDryRunRule(ctx context.Context, db *database.DB, userID string, in dryR
 	if err != nil {
 		return nil, err
 	}
-	now := time.Now().UTC()
-	return &model.AutomationRule{
-		ID:               "adhoc",
-		UserID:           userID,
-		Name:             normalized.Name,
-		IsActive:         true,
-		Priority:         normalized.Priority,
-		Conditions:       normalized.Conditions,
-		ConditionsLogic:  normalized.ConditionsLogic,
-		ConditionGroups:  normalized.ConditionGroups,
-		Actions:          normalized.Actions,
-		TriggerEvent:     normalized.TriggerEvent,
-		StopOnMatch:      normalized.StopOnMatch,
-		ApplyRetroactive: normalized.ApplyRetroactive,
-		Branches:         normalized.Branches,
-		CreatedAt:        now,
-	}, nil
+	rule := ruleFromCreate(normalized)
+	rule.ID, rule.UserID, rule.IsActive, rule.CreatedAt = "adhoc", userID, true, time.Now().UTC()
+	return &rule, nil
 }
 
 func listDryRunActivityIDs(ctx context.Context, pool *pgxpool.Pool, userID string, in dryRunRuleArgs) ([]string, error) {

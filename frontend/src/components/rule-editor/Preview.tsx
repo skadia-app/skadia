@@ -18,10 +18,10 @@ import {
 import { fetchTags, type Tag } from '@/api/tags'
 import { ModalShell } from '@/components/ui/ModalShell'
 import { displayAutomationRuleName, displayTagName } from '@/lib/i18nDisplay'
-import { sportLabel } from '@/lib/sportTaxonomy'
+import { canonicalSportOptions, sportLabel } from '@/lib/sportTaxonomy'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
 import { useCurrentUserId } from '@/providers/UserProvider'
-import { TRIGGER_LABEL_KEYS, currentLanguage } from './catalog'
+import { TRIGGER_LABEL_KEYS, currentLanguage, inputClass } from './catalog'
 import { RuleSummary, actionLabel } from './Summary'
 import { effectiveBranches } from './normalize'
 
@@ -221,7 +221,7 @@ export function RulePreview({
   onClose: () => void
   onApplied: (result: ApplyResult) => void
 }) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const queryClient = useQueryClient()
   const userId = useCurrentUserId()
   const session = useId()
@@ -234,9 +234,25 @@ export function RulePreview({
     queryKey: ['tags', userId],
     queryFn: fetchTags,
   })
-  const applyOptions = overrideTagRemovals ? { override_tag_removals: true } : undefined
+  const [filters, setFilters] = useState({ from: '', to: '', sport_type: '' })
+  const { from, to, sport_type } = filters
+  const sports = canonicalSportOptions(currentLanguage(i18n.language))
+  const invalidRange = !gear && !!from && !!to && from > to
+  function changeFilter(key: keyof typeof filters, value: string) {
+    setFilters(current => ({ ...current, [key]: value }))
+    setOffset(0)
+  }
+  const applyOptions =
+    !gear && (overrideTagRemovals || from || to || sport_type)
+      ? {
+          ...(from && { from }),
+          ...(to && { to }),
+          ...(sport_type && { sport_type }),
+          ...(overrideTagRemovals && { override_tag_removals: true }),
+        }
+      : undefined
   const query = useQuery<DryRunSingleResult>({
-    queryKey: ['rule-preview', userId, session, selected, gear, offset, overrideTagRemovals],
+    queryKey: ['rule-preview', userId, session, selected, gear, offset, applyOptions],
     queryFn: () =>
       all
         ? applyOptions
@@ -245,13 +261,13 @@ export function RulePreview({
         : applyOptions
           ? dryRunSingleRule(selected, !gear, offset, applyOptions)
           : dryRunSingleRule(selected, !gear, offset),
-    enabled: all || !!rule,
+    enabled: !invalidRange && (all || !!rule),
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,
     retry: false,
     gcTime: 0,
   })
-  const result = query.isSuccess ? query.data : undefined
+  const result = !invalidRange && query.isSuccess ? query.data : undefined
   const definition = result?.definition
   const approved = definition?.delivery_enabled ?? rule?.delivery_enabled
   const digest = result?.definition_digest
@@ -313,6 +329,38 @@ export function RulePreview({
     >
       <h3 className="text-lg font-semibold">{title}</h3>
       <div className="overflow-y-auto space-y-3 text-sm break-words">
+        {!gear && (
+          <fieldset disabled={pending} className="grid gap-2 sm:grid-cols-3">
+            {(['from', 'to'] as const).map(key => (
+              <label key={key} className="grid gap-1">
+                {t(`automationRules.preview.${key}`)}
+                <input
+                  type="date"
+                  className={inputClass + ' min-w-0'}
+                  value={filters[key]}
+                  onChange={event => changeFilter(key, event.target.value)}
+                  aria-invalid={invalidRange}
+                />
+              </label>
+            ))}
+            <label className="grid gap-1">
+              {t('automationRules.preview.sport')}
+              <select
+                className={inputClass + ' min-w-0'}
+                value={sport_type}
+                onChange={event => changeFilter('sport_type', event.target.value)}
+              >
+                <option value="">{t('automationRules.preview.allSports')}</option>
+                {sports.map(sport => (
+                  <option key={sport.value} value={sport.value}>
+                    {sport.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </fieldset>
+        )}
+        {invalidRange && <p role="alert">{t('automationRules.preview.invalidRange')}</p>}
         {query.isLoading && <p>{t('automationRules.actions.checking')}</p>}
         {query.isError && <p role="alert">{t('automationRules.toasts.previewFailed')}</p>}
         {result &&
@@ -328,14 +376,24 @@ export function RulePreview({
                   <RuleSummary rule={rule} tags={tags} />
                 </>
               )}
-              {result.scan_capped && (
-                <p>
-                  {t('automationRules.preview.scanCapped', {
-                    scanned: result.scanned_activities,
-                    total: result.total_activities,
+              <div aria-live="polite">
+                <p className="font-medium">
+                  {t('automationRules.preview.scope', {
+                    sport:
+                      sports.find(sport => sport.value === sport_type)?.label ?? t('automationRules.preview.allSports'),
+                    from: from || t('automationRules.preview.noStart'),
+                    to: to || t('automationRules.preview.noEnd'),
                   })}
                 </p>
-              )}
+                {result.scanned_activities != null && result.total_activities != null && (
+                  <p>
+                    {t(result.scan_capped ? 'automationRules.preview.scanCapped' : 'automationRules.preview.checked', {
+                      scanned: result.scanned_activities.toLocaleString(i18n.language),
+                      total: result.total_activities.toLocaleString(i18n.language),
+                    })}
+                  </p>
+                )}
+              </div>
               {result.comparison && <Comparison diff={result.comparison} rules={rules} />}
               <ActivityMatches result={result} rules={rules} tags={tags} />
             </>

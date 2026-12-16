@@ -3212,6 +3212,9 @@
     "backToTags": "Tags",
     "showSyncRules": "Show sync rules",
     "searchPlaceholder": "Search rules...",
+    "duplicate": "Duplicate “{{name}}”",
+    "duplicateName": "Copy of {{name}}",
+    "inactiveCopy": "Save new rule as an inactive copy",
     "newRule": "New rule",
     "editRule": "Edit rule",
     "systemRules": "System rules",
@@ -3241,6 +3244,15 @@
       "noMatchesActive": "No activities would be affected by active rules.",
       "oneMatch": "1 activity would be affected.",
       "matchCount": "{{count}} activities would be affected.",
+      "from": "From (UTC)",
+      "to": "To (UTC)",
+      "sport": "Sport",
+      "allSports": "All sports",
+      "noStart": "Beginning",
+      "noEnd": "No end date",
+      "scope": "{{sport}} · {{from}} – {{to}} (UTC)",
+      "invalidRange": "The start date must be on or before the end date.",
+      "checked": "Checked {{scanned}} of {{total}} activities in the selection.",
       "scanCapped": "Only the newest {{scanned}} of {{total}} activities were checked.",
       "overrideTagRemovals": "Override manual tag removals",
       "overrideTagRemovalsHint": "Re-applies rule-managed tags even if you previously removed them manually from an activity.",
@@ -7368,6 +7380,23 @@
         "tag": "Tag",
         "gear": "Gear",
         "name": "Name",
+        "rule": {
+          "warning": "Sensitive actions",
+          "hidden": "Private URL details hidden",
+          "changes": "Changes",
+          "before": "Before",
+          "after": "After",
+          "status": "Status",
+          "from": "From",
+          "to": "To",
+          "actions": "Actions",
+          "branches": "Branches",
+          "logic": "Condition logic",
+          "groups": "Condition groups",
+          "none": "None",
+          "retroactive": "Include earlier uploads when reprocessing",
+          "unknownTarget": "Unknown target"
+        },
         "externalRead": {
           "purpose": "Purpose",
           "provider": "Provider",
@@ -7435,7 +7464,7 @@
           "summary": "Disable rule '{{rule}}'"
         },
         "apply_automation_rule_retroactively": {
-          "summary": "Apply rule '{{rule}}' retroactively to all activities"
+          "summary": "Apply rule '{{rule}}' retroactively"
         },
         "start_recompute_activities": {
           "summary": "Recompute {{count}} activities",
@@ -7538,6 +7567,7 @@
         "failed": "The setting could not be saved."
       },
       "autoReasons": {
+        "sensitive_action": "This rule contains sensitive actions. Confirm this change manually.",
         "model_not_trusted": "Automatic confirmation is not turned on for this model.",
         "instance_limit": "You are asked because this instance does not allow automatic changes.",
         "foreign_content": "You are asked because the assistant read text from third parties in this session (for example from documents, photos or maps). So it asks about every change until the end of the session.",

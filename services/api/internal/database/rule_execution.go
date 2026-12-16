@@ -500,7 +500,3 @@ func normalizeForWrite(ctx context.Context, q Querier, userID string, r *model.A
 	}
 	return ValidateRuleTargets(ctx, q, userID, *r)
 }
-
-func ruleCheckRequired(u *model.AutomationRuleUpdate) bool {
-	return u.Conditions != nil || u.ConditionGroups != nil || u.ConditionsLogic != nil || u.Actions != nil || u.Branches != nil || u.TriggerEvent != nil || u.Priority != nil || u.StopOnMatch != nil || u.ApplyRetroactive != nil || u.IsActive != nil && *u.IsActive
-}
