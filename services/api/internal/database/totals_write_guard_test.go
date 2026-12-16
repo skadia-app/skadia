@@ -70,7 +70,7 @@ var totalsWriterExceptions = []totalsWriterException{
 		"dynamic SET list of user-editable fields built by UpdateActivityMetadataTx; its literal Set/SetExpr columns are scanned"},
 	{"internal/database/activities_db.go", "updateActivityColumnsWithTags",
 		"dynamic SET list of user-editable fields built by UpdateActivity; its literal Set/SetExpr columns are scanned"},
-	{"internal/database/activities_db.go", "buildActivityMetricsUpdateSQL",
+	{"internal/database/activity_parser_metrics.go", "buildActivityMetricsUpdateSQL",
 		"dynamic SET list of parser metrics; its literal \"col = …\" fragments are scanned"},
 	{"internal/database/rule_changes.go", "applyRuleActivityChangeTx",
 		"column from rules.AllowedSetFieldBoolColumns (boolean activity flags only); TestRuleBoolColumnsExcludeGovernedTotals"},
