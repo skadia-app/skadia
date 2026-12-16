@@ -13,8 +13,10 @@ package handler
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"sync/atomic"
+	"testing"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -32,6 +34,18 @@ type mockTx struct {
 	shouldFail  func(sql string) bool // returns true when this Exec should fail
 	tripped     atomic.Bool           // true after the first failure has been injected
 	injectedErr error                 // error to inject when shouldFail fires
+}
+
+// A pool query cannot distinguish a rollback from an open transaction.
+// Roll back a leaked transaction before reporting it so cleanup can proceed.
+func (m *mockTx) requireClosed(t *testing.T) {
+	t.Helper()
+	if m.Tx == nil {
+		t.Fatal("handler did not start a transaction")
+	}
+	if err := m.Rollback(t.Context()); !errors.Is(err, pgx.ErrTxClosed) {
+		t.Fatalf("expected transaction to be closed on handler return, rollback returned %v", err)
+	}
 }
 
 // Exec overrides pgx.Tx.Exec to inject errors on matching SQL.
