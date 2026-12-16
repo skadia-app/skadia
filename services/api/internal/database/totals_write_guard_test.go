@@ -47,7 +47,7 @@ type totalsWriterException struct {
 // values together with the exported decision rows, so both stay consistent.
 var totalsWriterExceptions = []totalsWriterException{
 	{"internal/database/value_totals.go", "", "the totals write path itself"},
-	{"internal/database/activities_db.go", "insertActivityOnQuerier",
+	{"internal/database/activity_insert.go", "insertActivityOnQuerier",
 		"initial INSERT of a new activity; every caller runs ApplyActivityTotals for it before the import completes"},
 	{"internal/database/activities_parent.go", "InsertActivityWithParent",
 		"initial INSERT of a multisport child; the import runs ApplyActivityTotals for it like for insertActivityOnQuerier"},
@@ -121,7 +121,7 @@ func TestTotalsWriteGuard(t *testing.T) {
 	}
 	for _, want := range []string{
 		"internal/database/value_totals.go:writeTotalsColumns",
-		"internal/database/activities_db.go:insertActivityOnQuerier",
+		"internal/database/activity_insert.go:insertActivityOnQuerier",
 		"internal/database/activities_parent.go:AggregateParentMetrics",
 		"internal/handler/fusion_merge.go:createMergedActivity",
 	} {
