@@ -22,12 +22,7 @@ import { fetchSportTypeStats } from '@/api/stats'
 import { fetchGeocodingGap, startGeocodingBackfill } from '@/api/enrichment'
 import { ApiError } from '@/api/client'
 import { fetchActiveJobs } from '@/api/jobs'
-import {
-  recomputePhotoPreviews,
-  recomputePhotoThumbnails,
-  recomputePhotoEmbeddings,
-  backfillPhash,
-} from '@/api/activityPhotos'
+import { backfillPhash } from '@/api/activityPhotos'
 import { useToast } from '@/lib/toast'
 import FileSchemaSettings from '@/components/FileSchemaSettings'
 import LLMSettingsPage from './LLMSettingsPage'
@@ -48,11 +43,14 @@ import { useMapLayers } from '@/hooks/useMapLayers'
 import { loadDefaultBaseStyle, saveDefaultBaseStyle } from '@/lib/mapDefaults'
 import Toggle from '@/components/Toggle'
 import { SettingsSection } from '@/components/ui/SettingsSection'
-import { featureAvailable, featureConfigured } from '@/lib/deploymentCapabilities'
+import { featureConfigured } from '@/lib/deploymentCapabilities'
 import { useCapabilities } from '@/hooks/useCapabilities'
 import { localizeString } from '@/i18n/localizedString'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
 import { AutomatischeAnalysenSection } from '@/pages/settings/AnalysisSettingsSection'
+import { PhotoPreviewSection } from '@/pages/settings/PhotoPreviewSection'
+
+export { PhotoPreviewSection }
 
 export { AutomatischeAnalysenSection }
 
@@ -62,180 +60,6 @@ function settingsConflictStrategyOptions(t: TFunction): Array<{ value: ConflictS
     { value: 'replace_all', label: t('settingsPage.import.conflict.replaceAlways') },
     { value: 'skip', label: t('settingsPage.import.conflict.skipAlways') },
   ]
-}
-
-// -----------------------------------------------------------------------
-// Photo Preview Size Section
-// -----------------------------------------------------------------------
-
-const PREVIEW_SIZE_OPTIONS = [
-  { value: 'wqhd', labelKey: 'settingsPage.photo.previewSizes.wqhd' },
-  { value: '4k', labelKey: 'settingsPage.photo.previewSizes.4k' },
-  { value: 'original', labelKey: 'settingsPage.photo.previewSizes.original' },
-] as const
-
-export function PhotoPreviewSection() {
-  const { t } = useTranslation()
-  const { addToast } = useToast()
-  const { isAdmin } = useUser()
-  const { data: capabilities } = useCapabilities()
-
-  const { settings, isLoading, mutation } = useEnrichmentSettings()
-
-  const [framesLocal, setFramesLocal] = useState<number | null>(null)
-  const framesInputRef = useRef<HTMLInputElement | null>(null)
-  const photoEmbeddingsAvailable = featureAvailable(capabilities, 'photo_embeddings')
-
-  function mutateFrames(n: number) {
-    mutation.mutate({ video_clip_frames: n }, { onSuccess: () => setFramesLocal(null) })
-  }
-
-  async function handleRecompute() {
-    const [previewResult, thumbResult] = await Promise.allSettled([
-      recomputePhotoPreviews(),
-      recomputePhotoThumbnails(),
-    ])
-    const anyFailed = previewResult.status === 'rejected' || thumbResult.status === 'rejected'
-    const anyStarted = previewResult.status === 'fulfilled' || thumbResult.status === 'fulfilled'
-    if (anyStarted) {
-      addToast({
-        type: 'info',
-        title: t('settingsPage.photo.previewGenerationStarted'),
-        message: t('settingsPage.import.progressInHeader'),
-      })
-    }
-    if (anyFailed) {
-      addToast({ type: 'error', title: t('settingsPage.photo.previewGenerationPartialFailure'), duration: 0 })
-    }
-  }
-
-  async function handleRecomputeEmbeddings() {
-    try {
-      const result = await recomputePhotoEmbeddings()
-      addToast({
-        type: 'info',
-        title: t('settingsPage.photo.embeddingIndexStarted'),
-        message: t('settingsPage.import.phashBackfillQueued', { count: result.queued }),
-      })
-    } catch {
-      addToast({ type: 'error', title: t('settingsPage.photo.embeddingIndexFailed'), duration: 0 })
-    }
-  }
-
-  const currentSize = settings?.photo_preview_size ?? 'wqhd'
-  const savedFrames = settings?.video_clip_frames ?? 4
-  const currentFrames = framesLocal ?? savedFrames
-
-  return (
-    <SettingsSection title={t('settingsPage.photo.title')} description={t('settingsPage.photo.description')}>
-      <div className="inline-flex rounded-lg border border-neutral-200 dark:border-neutral-700 overflow-hidden">
-        {PREVIEW_SIZE_OPTIONS.map(({ value, labelKey }, idx) => (
-          <button
-            key={value}
-            onClick={() =>
-              mutation.mutate(
-                { photo_preview_size: value },
-                { onSuccess: () => addToast({ type: 'success', title: t('settingsPage.photo.settingSaved') }) },
-              )
-            }
-            disabled={isLoading || mutation.isPending}
-            className={`px-4 py-1.5 text-sm font-medium whitespace-nowrap cursor-pointer transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${
-              idx > 0 ? 'border-l border-neutral-200 dark:border-neutral-700' : ''
-            } ${
-              currentSize === value
-                ? 'bg-accent-DEFAULT text-white'
-                : 'bg-white dark:bg-neutral-900 text-neutral-600 dark:text-neutral-400 hover:bg-neutral-50 dark:hover:bg-neutral-800'
-            }`}
-          >
-            {t(labelKey)}
-          </button>
-        ))}
-      </div>
-
-      {photoEmbeddingsAvailable && (
-        <div className="pt-2 border-t border-neutral-100 dark:border-neutral-800/60 space-y-3">
-          <div>
-            <h3 className="text-sm font-medium text-neutral-900 dark:text-neutral-100 mb-1">
-              {t('settingsPage.photo.videoFramesTitle')}
-            </h3>
-            <p className="text-xs text-neutral-500 dark:text-neutral-400 mb-3">
-              {t('settingsPage.photo.videoFramesDescription')}
-            </p>
-
-            {/* Timeline-Visualisierung */}
-            <div className="relative h-6 flex items-center mb-1">
-              <div className="absolute inset-x-0 top-1/2 -translate-y-1/2 h-px bg-neutral-300 dark:bg-neutral-600" />
-              {Array.from({ length: currentFrames }, (_, i) => {
-                const pct = currentFrames >= 4 ? (i / (currentFrames - 1)) * 100 : ((i + 1) / (currentFrames + 1)) * 100
-                return (
-                  <div
-                    key={i}
-                    className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-3 h-3 rounded-full bg-accent-DEFAULT shadow-sm"
-                    style={{ left: `${pct}%` }}
-                  />
-                )
-              })}
-            </div>
-            <div className="flex justify-between text-xs text-neutral-400 dark:text-neutral-500 mb-3">
-              <span>{t('settingsPage.photo.timelineStart')}</span>
-              <span>{t('settingsPage.photo.timelineEnd')}</span>
-            </div>
-
-            <div className="flex items-center gap-4">
-              <input
-                ref={framesInputRef}
-                type="range"
-                min={1}
-                max={10}
-                step={1}
-                value={currentFrames}
-                disabled={isLoading}
-                onChange={() => setFramesLocal(Number(framesInputRef.current?.value ?? currentFrames))}
-                onMouseUp={() => mutateFrames(Number(framesInputRef.current?.value ?? currentFrames))}
-                onTouchEnd={() => mutateFrames(Number(framesInputRef.current?.value ?? currentFrames))}
-                className="flex-1 accent-accent-DEFAULT cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
-              />
-              <span className="text-sm font-medium text-neutral-900 dark:text-neutral-100 w-8 text-center tabular-nums">
-                {currentFrames}
-              </span>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {isAdmin && (
-        <div className="pt-2 border-t border-neutral-100 dark:border-neutral-800/60 space-y-3">
-          {[
-            {
-              label: t('settingsPage.photo.recomputePreviews'),
-              onClick: handleRecompute,
-              desc: t('settingsPage.photo.recomputePreviewsDescription'),
-            },
-            ...(photoEmbeddingsAvailable
-              ? [
-                  {
-                    label: t('settingsPage.photo.recomputeEmbeddings'),
-                    onClick: handleRecomputeEmbeddings,
-                    desc: t('settingsPage.photo.recomputeEmbeddingsDescription'),
-                  },
-                ]
-              : []),
-          ].map(({ label, onClick, desc }) => (
-            <div key={label} className="flex items-center gap-3">
-              <button
-                onClick={onClick}
-                disabled={isLoading}
-                className="cursor-pointer whitespace-nowrap px-4 py-1.5 rounded-lg text-sm font-medium text-white bg-accent-DEFAULT hover:bg-accent-600 disabled:opacity-50 disabled:cursor-not-allowed transition-colors min-w-[200px]"
-              >
-                {label}
-              </button>
-              <p className="text-xs text-neutral-400 dark:text-neutral-500">{desc}</p>
-            </div>
-          ))}
-        </div>
-      )}
-    </SettingsSection>
-  )
 }
 
 // -----------------------------------------------------------------------
