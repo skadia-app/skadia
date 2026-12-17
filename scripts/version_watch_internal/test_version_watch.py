@@ -257,6 +257,33 @@ class ParsingTests(RepoCase):
     def rules(self, text):
         return watch.parse_ignores(self.repo({watch.DEPENDABOT_FILE: text}))
 
+    def test_updates_need_not_be_the_last_section(self):
+        entry = "updates:\n  - package-ecosystem: npm\n    directory: /frontend\n"
+        rule = '    ignore:\n      - dependency-name: example-package\n        versions: [">=2"]\n'
+        expected = [
+            {
+                "ecosystem": "npm",
+                "directory": "/frontend",
+                "name": "example-package",
+                "versions": [">=2"],
+            }
+        ]
+        for other in ("version: 2\n", "registries: {}\n", "version: 2\nregistries: {}\n"):
+            for ignore, want in (("", []), (rule, expected)):
+                for text in (other + entry + ignore, entry + ignore + other):
+                    with self.subTest(text=text):
+                        self.assertEqual(self.rules(text), want)
+
+    def test_other_sections_do_not_hide_missing_or_invalid_updates(self):
+        for text, error in (
+            ("version: 2\nregistries: {}\n", "no `updates` list"),
+            ("updates: invalid\nversion: 2\n", "no `updates` list"),
+            ("updates:\n  package-ecosystem: npm\nversion: 2\n", "unsupported structure"),
+            ("updates:\n  - package-ecosystem: npm\nversion: 2\n", "needs"),
+        ):
+            with self.subTest(text=text), self.assertRaisesRegex(watch.WatchError, error):
+                self.rules(text)
+
     def test_directories_are_normalised(self):
         for directory in ("/services/ml/", "services/ml", '"/services/ml"', "/services/ml"):
             text = DEPENDABOT.replace("directory: /services/ml", f"directory: {directory}")

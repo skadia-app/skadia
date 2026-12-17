@@ -244,6 +244,7 @@ def parse_ignores(repo):
     the rules could not be assigned to one place.
     """
     rules, entry, updates = [], None, False
+    seen_updates = False
     entry_depth = ignore_depth = None
 
     def finish():
@@ -272,6 +273,7 @@ def parse_ignores(repo):
             finish()
             entry, entry_depth, ignore_depth = None, None, None
             updates = line == "updates:"
+            seen_updates = seen_updates or updates
             continue
         if not updates:
             continue
@@ -321,7 +323,7 @@ def parse_ignores(repo):
                 raise WatchError(f"{where}: duplicate `{key[1]}` in one update entry")
             entry[field] = key[2] if field == "ecosystem" else normal_directory(key[2])
     finish()
-    if not updates:
+    if not seen_updates:
         raise WatchError(f"{DEPENDABOT_FILE}: no `updates` list")
     return rules
 
