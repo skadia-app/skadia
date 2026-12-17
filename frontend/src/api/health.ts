@@ -115,15 +115,6 @@ export interface HealthOverview {
   readiness?: HealthReadinessScore
 }
 
-export interface WeightEntryInput {
-  weight_g: number
-  measured_at_utc?: string
-  bmi?: number | null
-  body_fat_pct?: number | null
-  muscle_mass_g?: number | null
-  bone_mass_g?: number | null
-}
-
 // ── API Functions ─────────────────────────────────────────────────────────────
 
 export async function fetchHealthOverview(): Promise<HealthOverview> {
@@ -180,8 +171,4 @@ export async function fetchHealthTrainingLoad(from: string, to: string): Promise
   } catch {
     return []
   }
-}
-
-export async function createWeightEntry(data: WeightEntryInput): Promise<HealthWeightEntry> {
-  return apiClient<HealthWeightEntry>('/health/weight', { method: 'POST', body: data })
 }
