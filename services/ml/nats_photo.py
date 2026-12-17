@@ -213,6 +213,23 @@ async def _process_photo_embed(
                     await msg.nak()
 
 
+# Catch-up statistics, completion and dispatch must describe the same work.
+# This service-level scan intentionally spans users; storage joins retain owner
+# identity, and each dispatched event carries the photo's user and file IDs.
+_PHOTO_CATCHUP_SOURCE = """
+    FROM activity_photos ap
+    JOIN user_files uf ON uf.id = ap.file_id AND uf.user_id = ap.user_id
+    JOIN user_enrichment_settings ues ON ues.user_id = ap.user_id
+    WHERE uf.status = 'active' AND ues.enable_photo_clip_embedding = true
+"""
+_PHOTO_CATCHUP_PENDING = """
+    ap.clip_embedding IS NULL AND NOT EXISTS (
+        SELECT 1 FROM enrichment_errors ee
+        WHERE ee.activity_id = ap.activity_id AND ee.module = 'clip_embedding'
+    )
+"""
+
+
 async def _catchup_missing_embeddings(
     pool: Any,
     js: Any,
@@ -240,19 +257,12 @@ async def _catchup_missing_embeddings(
             async with pool.acquire() as conn:
                 # --- per-user stats (total + missing) ---
                 stats = await conn.fetch(
-                    "SELECT ap.user_id::text AS user_id, "
-                    "COUNT(*) AS total, "
-                    "COUNT(*) FILTER ("
-                    "  WHERE ap.clip_embedding IS NULL "
-                    "  AND NOT EXISTS ("
-                    "    SELECT 1 FROM enrichment_errors ee "
-                    "    WHERE ee.activity_id = ap.activity_id AND ee.module = 'clip_embedding'"
-                    "  )"
-                    ") AS missing "
-                    "FROM activity_photos ap "
-                    "JOIN user_enrichment_settings ues ON ues.user_id = ap.user_id "
-                    "WHERE ues.enable_photo_clip_embedding = true "
-                    "GROUP BY ap.user_id"
+                    "SELECT ap.user_id::text AS user_id, COUNT(*) AS total, "
+                    "COUNT(*) FILTER (WHERE "
+                    + _PHOTO_CATCHUP_PENDING
+                    + ") AS missing "
+                    + _PHOTO_CATCHUP_SOURCE
+                    + " GROUP BY ap.user_id"
                 )
 
                 users_with_missing = {
@@ -283,33 +293,25 @@ async def _catchup_missing_embeddings(
                             total,
                         )
 
-                # --- complete jobs for users whose queue is now empty ---
+                # --- complete jobs for users whose eligible queue is empty ---
                 await conn.execute(
                     "UPDATE background_jobs "
                     "SET status = 'completed', finished_at = NOW() "
                     "WHERE job_type = 'photo_clip_embed' AND status = 'running' "
-                    "AND user_id NOT IN (SELECT DISTINCT user_id::text FROM activity_photos "
-                    "WHERE clip_embedding IS NULL)"
+                    "AND user_id NOT IN (SELECT DISTINCT ap.user_id::text "
+                    + _PHOTO_CATCHUP_SOURCE
+                    + " AND "
+                    + _PHOTO_CATCHUP_PENDING
+                    + ")"
                 )
 
                 # --- publish next batch (LIMIT 50) ---
-                # Exclude permanently failed photos (enrichment_errors module='clip_embedding').
-                # All other formats (image/*, video/*, HEIC, JXL) are now supported.
                 rows = await conn.fetch(
-                    "SELECT ap.id, ap.user_id, ap.file_id, ap.content_type, "
-                    "ues.video_clip_frames "
-                    "FROM activity_photos ap "
-                    "JOIN user_files uf ON uf.id = ap.file_id AND uf.user_id = ap.user_id "
-                    "JOIN user_enrichment_settings ues ON ues.user_id = ap.user_id "
-                    "WHERE ap.clip_embedding IS NULL "
-                    "AND uf.status = 'active' "
-                    "AND ues.enable_photo_clip_embedding = true "
-                    "AND NOT EXISTS ("
-                    "  SELECT 1 FROM enrichment_errors ee "
-                    "  WHERE ee.activity_id = ap.activity_id "
-                    "  AND ee.module = 'clip_embedding'"
-                    ") "
-                    "LIMIT 50"
+                    "SELECT ap.id, ap.user_id, ap.file_id, ap.content_type, ues.video_clip_frames "
+                    + _PHOTO_CATCHUP_SOURCE
+                    + " AND "
+                    + _PHOTO_CATCHUP_PENDING
+                    + " LIMIT 50"
                 )
 
             if rows:
