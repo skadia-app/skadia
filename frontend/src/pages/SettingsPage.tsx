@@ -1,4 +1,4 @@
-import { useRef, useCallback } from 'react'
+import { useCallback } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { useUser } from '@/providers/UserProvider'
@@ -17,7 +17,7 @@ import ChatWriteTrustSettings from '@/components/ChatWriteTrustSettings'
 import { WeatherSettings } from '@/components/WeatherSettings'
 import AccountSettingsTab from '@/pages/settings/AccountSettingsTab'
 import AdminSettingsTab from '@/pages/settings/AdminSettingsTab'
-import { ADMIN_SUB_TABS, type AdminSubTab, resolveAdminSubTab } from '@/pages/settings/adminSubTabs'
+import { type AdminSubTab, resolveAdminSubTab } from '@/pages/settings/adminSubTabs'
 import { MLServiceSection } from '@/pages/settings/MLServiceSection'
 import { NotificationSettingsSection } from '@/pages/settings/NotificationSettingsSection'
 import { ValuePlausibilitySettingsSection } from '@/pages/settings/ValuePlausibilitySettingsSection'
@@ -33,6 +33,7 @@ import { GeocodingFallbackSection, GeosearchOnlineSection } from '@/pages/settin
 import { SportSettingsSection } from '@/pages/settings/SportSettingsSection'
 import { HeatmapSettingsSection } from '@/pages/settings/HeatmapSettingsSection'
 import { ImportSettingsSection } from '@/pages/settings/ImportSettingsSection'
+import { SettingsMobileNavigation, SettingsSidebar, type SettingsTab } from '@/pages/settings/SettingsNavigation'
 
 export { GeosearchOnlineSection }
 
@@ -40,7 +41,6 @@ export { PhotoPreviewSection }
 
 export { AutomatischeAnalysenSection }
 
-type SettingsTab = 'general' | 'import' | 'karte' | 'analysen' | 'ai' | 'konto' | 'admin'
 const VALID_TABS = new Set<SettingsTab>(['general', 'import', 'karte', 'analysen', 'ai', 'konto', 'admin'])
 
 export default function SettingsPage() {
@@ -103,169 +103,26 @@ export default function SettingsPage() {
     },
   })
 
-  const tabListRef = useRef<HTMLDivElement>(null)
-
-  const handleTabKeyDown = useCallback((e: React.KeyboardEvent<HTMLDivElement>) => {
-    if (!tabListRef.current) return
-    const tabs = Array.from(tabListRef.current.querySelectorAll<HTMLButtonElement>('[role="tab"]'))
-    const currentIndex = tabs.findIndex(t => t === document.activeElement)
-    let nextIndex: number
-
-    if (e.key === 'ArrowDown' || e.key === 'ArrowRight') {
-      e.preventDefault()
-      nextIndex = currentIndex < tabs.length - 1 ? currentIndex + 1 : 0
-    } else if (e.key === 'ArrowUp' || e.key === 'ArrowLeft') {
-      e.preventDefault()
-      nextIndex = currentIndex > 0 ? currentIndex - 1 : tabs.length - 1
-    } else if (e.key === 'Home') {
-      e.preventDefault()
-      nextIndex = 0
-    } else if (e.key === 'End') {
-      e.preventDefault()
-      nextIndex = tabs.length - 1
-    } else {
-      return
-    }
-
-    tabs[nextIndex].focus()
-    tabs[nextIndex].click()
-  }, [])
-
-  const personalTabs = [
-    { id: 'general' as const, label: t('settingsPage.tabs.general') },
-    { id: 'konto' as const, label: t('settingsPage.tabs.account') },
-    { id: 'import' as const, label: t('settingsPage.tabs.import') },
-    { id: 'karte' as const, label: t('settingsPage.tabs.map') },
-    { id: 'analysen' as const, label: t('settingsPage.tabs.analysis') },
-    { id: 'ai' as const, label: t('settingsPage.tabs.ai') },
-  ]
-
-  const mobileSelectValue = activeTab === 'admin' && isAdmin ? `admin:${activeAdminSection}` : activeTab
-
-  const handleMobileSelectChange = (value: string) => {
-    if (value.startsWith('admin:')) {
-      setAdminSection(value.slice('admin:'.length) as AdminSubTab)
-    } else {
-      setActiveTab(value as SettingsTab)
-    }
-  }
-
   return (
     <div className="space-y-6">
       <h1 className="text-2xl font-semibold text-neutral-900 dark:text-neutral-100">{t('settingsPage.title')}</h1>
 
-      {/* Mobile navigation selector */}
-      <div className="md:hidden">
-        <select
-          aria-label={t('settingsPage.tabs.ariaLabel')}
-          value={mobileSelectValue}
-          onChange={e => handleMobileSelectChange(e.target.value)}
-          className="w-full rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 px-3 py-2 text-sm text-neutral-900 dark:text-neutral-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-DEFAULT"
-        >
-          <optgroup label={t('settingsPage.title')}>
-            {personalTabs.map(tab => (
-              <option key={tab.id} value={tab.id}>
-                {tab.label}
-              </option>
-            ))}
-          </optgroup>
-          {isAdmin && (
-            <optgroup label={t('settingsPage.tabs.admin')}>
-              {ADMIN_SUB_TABS.map(section => (
-                <option key={section.id} value={`admin:${section.id}`}>
-                  {t(section.labelKey)}
-                </option>
-              ))}
-            </optgroup>
-          )}
-        </select>
-      </div>
+      <SettingsMobileNavigation
+        activeTab={activeTab}
+        activeAdminSection={activeAdminSection}
+        isAdmin={isAdmin}
+        setActiveTab={setActiveTab}
+        setAdminSection={setAdminSection}
+      />
 
       <div className="flex flex-col md:flex-row gap-8 items-start">
-        {/* Desktop vertical sidebar */}
-        <aside className="hidden md:block w-56 shrink-0 sticky top-20 max-h-[calc(100vh-6rem)] overflow-y-auto pr-1">
-          <div ref={tabListRef} onKeyDown={handleTabKeyDown} className="space-y-6">
-            <div className="space-y-1">
-              <p
-                id="settings-sidebar-personal-heading"
-                className="px-3 pb-1 text-xs font-semibold uppercase tracking-wider text-neutral-400 dark:text-neutral-500"
-              >
-                {t('settingsPage.title')}
-              </p>
-              <div
-                role="tablist"
-                aria-orientation="vertical"
-                aria-labelledby="settings-sidebar-personal-heading"
-                className="space-y-1"
-              >
-                {personalTabs.map((tab, idx) => {
-                  const selected = activeTab === tab.id
-                  const tabbable = activeTab === 'admin' ? idx === 0 : selected
-                  return (
-                    <button
-                      key={tab.id}
-                      type="button"
-                      role="tab"
-                      aria-selected={selected}
-                      aria-controls={`settings-panel-${tab.id}`}
-                      id={`settings-tab-${tab.id}`}
-                      tabIndex={tabbable ? 0 : -1}
-                      onClick={() => setActiveTab(tab.id)}
-                      className={`w-full text-left px-3 py-2 rounded-lg text-sm font-medium cursor-pointer transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-DEFAULT ${
-                        selected
-                          ? 'bg-accent-DEFAULT/10 dark:bg-accent-DEFAULT/15 text-accent-DEFAULT'
-                          : 'text-neutral-600 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-neutral-100 hover:bg-neutral-100 dark:hover:bg-neutral-800/70'
-                      }`}
-                    >
-                      {tab.label}
-                    </button>
-                  )
-                })}
-              </div>
-            </div>
-
-            {isAdmin && (
-              <div className="space-y-1 pt-4 border-t border-neutral-200 dark:border-neutral-800">
-                <p
-                  id="settings-sidebar-admin-heading"
-                  className="px-3 pb-1 text-xs font-semibold uppercase tracking-wider text-neutral-400 dark:text-neutral-500"
-                >
-                  {t('settingsPage.tabs.admin')}
-                </p>
-                <div
-                  role="tablist"
-                  aria-orientation="vertical"
-                  aria-labelledby="settings-sidebar-admin-heading"
-                  className="space-y-1"
-                >
-                  {ADMIN_SUB_TABS.map((section, idx) => {
-                    const selected = activeTab === 'admin' && activeAdminSection === section.id
-                    const tabbable = activeTab === 'admin' ? selected : idx === 0
-                    return (
-                      <button
-                        key={section.id}
-                        type="button"
-                        role="tab"
-                        aria-selected={selected}
-                        aria-controls="settings-panel-admin"
-                        id={`settings-tab-admin-${section.id}`}
-                        tabIndex={tabbable ? 0 : -1}
-                        onClick={() => setAdminSection(section.id)}
-                        className={`w-full text-left px-3 py-2 rounded-lg text-sm font-medium cursor-pointer transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-DEFAULT ${
-                          selected
-                            ? 'bg-accent-DEFAULT/10 dark:bg-accent-DEFAULT/15 text-accent-DEFAULT'
-                            : 'text-neutral-600 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-neutral-100 hover:bg-neutral-100 dark:hover:bg-neutral-800/70'
-                        }`}
-                      >
-                        {t(section.labelKey)}
-                      </button>
-                    )
-                  })}
-                </div>
-              </div>
-            )}
-          </div>
-        </aside>
+        <SettingsSidebar
+          activeTab={activeTab}
+          activeAdminSection={activeAdminSection}
+          isAdmin={isAdmin}
+          setActiveTab={setActiveTab}
+          setAdminSection={setAdminSection}
+        />
 
         <div className="min-w-0 flex-1 w-full">
           {activeTab === 'konto' && (
