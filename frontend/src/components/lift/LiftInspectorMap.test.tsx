@@ -1,26 +1,14 @@
 /**
- * Tests for LiftInspectorMap — Critic findings F10, F11, F16 + Phase 11.7 + UX fix-pass.
+ * Tests for LiftInspectorMap rendering, controls, and track geometry.
  *
- * F10: candidates prop change triggers layer re-render without full unmount.
- * F11: empty stream shows fallback overlay; coords<2 skipped with console.warn.
- * F16: legend overlay present with German text labels for all candidate types.
- * Phase 11.7:
- *   A: layer-picker option count matches base.length.
- *   B: pickDefaultBase returns key==='dark' in dark mode; skips satellite in light.
- *   C: candidateCoords useMemo (tested indirectly via addSource call counts).
- *   D.1: splitTrackAtGaps — segments == 2 when one gap > threshold; 1 segment when none.
- *   F: heatmap toggle button renders; addHeatmapLayers called when activated.
- * UX fix-pass (2026-05-09):
- *   Fix 5a: activity track source is LineString (continuous), not MultiLineString.
- *   Fix 5b: gap-bridges source has MultiLineString with N segments = number of gaps.
- *   Fix 5c: direction-arrow markers count is in expected range for coords length.
- *   Fix 6a: legend rows have title attributes from CONFIDENCE_DESCRIPTIONS.
- * Phase 11.9:
- *   getConfidenceKey returns correct key for each fixture variant.
- *   Legend renders all 5 entries with new signal-based label texts.
- *   Legend has a HelpCircle button with matching aria-label.
+ * Candidate changes refresh layers without unmounting the map. Empty streams
+ * show a fallback; candidates with fewer than two coordinates are skipped.
+ * The layer picker reflects available basemaps and honors stored preferences.
+ * Heatmap controls toggle their layers, while track sources retain continuous
+ * lines, bridge gaps, and display direction arrows at bounded intervals.
+ * The legend covers candidate types, confidence signals, tooltips, and help.
  */
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, act, fireEvent } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
@@ -67,6 +55,7 @@ const maplibreMock = vi.hoisted(() => {
   const paintProps: Record<string, Record<string, unknown>> = {}
   const instances: MapMock[] = []
   const popupHtml: string[] = []
+  const lifecycle = { autoLoad: true }
 
   class GeoJSONSourceMock {
     id: string
@@ -85,13 +74,19 @@ const maplibreMock = vi.hoisted(() => {
     on = vi.fn((event: string, arg2: unknown, arg3?: unknown) => {
       // Immediately invoke 'load' and 'style.load' callbacks so layers get added in tests.
       if ((event === 'load' || event === 'style.load') && typeof arg2 === 'function') {
-        setTimeout(arg2, 0)
+        this.handlers[event] = arg2 as () => void
+        if (lifecycle.autoLoad)
+          setTimeout(() => {
+            if (this.handlers[event] === arg2) arg2()
+          }, 0)
       }
       if (typeof arg2 === 'string' && typeof arg3 === 'function') {
         this.handlers[`${event}:${arg2}`] = arg3 as (...args: unknown[]) => void
       }
     })
-    off = vi.fn()
+    off = vi.fn((event: string, callback: unknown) => {
+      if (this.handlers[event] === callback) delete this.handlers[event]
+    })
     remove = vi.fn()
     resize = vi.fn()
     isStyleLoaded = vi.fn(() => true)
@@ -118,7 +113,11 @@ const maplibreMock = vi.hoisted(() => {
       paintProps[layerId] = { ...(paintProps[layerId] ?? {}), [prop]: val }
     })
     moveLayer = vi.fn()
-    setStyle = vi.fn()
+    setStyle = vi.fn(() => {
+      this._sources = {}
+      for (const id of Object.keys(sourcesMap)) delete sourcesMap[id]
+      for (const id of Object.keys(layersMap)) delete layersMap[id]
+    })
     constructor() {
       instances.push(this)
     }
@@ -138,7 +137,7 @@ const maplibreMock = vi.hoisted(() => {
     remove() {}
   }
 
-  return { MapMock, PopupMock, sourcesMap, layersMap, paintProps, instances, popupHtml }
+  return { MapMock, PopupMock, sourcesMap, layersMap, paintProps, instances, popupHtml, lifecycle }
 })
 
 const markerMock = vi.hoisted(() => {
@@ -406,7 +405,7 @@ describe('LiftInspectorMap — map-layer initialization', () => {
   })
 })
 
-describe('LiftInspectorMap — F11: empty stream fallback', () => {
+describe('LiftInspectorMap — empty stream fallback', () => {
   beforeEach(() => {
     vi.clearAllMocks()
   })
@@ -450,12 +449,12 @@ describe('LiftInspectorMap — F11: empty stream fallback', () => {
   })
 })
 
-describe('LiftInspectorMap — F10: candidates prop change re-renders layers', () => {
+describe('LiftInspectorMap — candidates prop change re-renders layers', () => {
   beforeEach(() => {
     vi.clearAllMocks()
   })
 
-  it('F10: re-rendering with changed candidates does not unmount the map wrapper', async () => {
+  it('re-rendering with changed candidates does not unmount the map wrapper', async () => {
     const { default: LiftInspectorMap } = await import('./LiftInspectorMap')
     const candidate = makeCandidate({ id: 'c-0' })
 
@@ -589,18 +588,18 @@ describe('LiftInspectorMap — stream updates', () => {
   })
 })
 
-describe('LiftInspectorMap — F16: legend overlay', () => {
+describe('LiftInspectorMap — legend overlay', () => {
   beforeEach(() => {
     vi.clearAllMocks()
   })
 
-  it('renders all five legend labels with signal-based naming (Phase 11.9)', async () => {
+  it('renders all five legend labels with signal-based naming', async () => {
     const { default: LiftInspectorMap } = await import('./LiftInspectorMap')
     render(
       <LiftInspectorMap candidates={[]} streams={[]} highlightedCandidateId={null} onCandidateClick={() => {}} />,
       { wrapper },
     )
-    // Phase 11.10 labels — signal-based, bidirektional restored
+    // Signal-based labels include bidirectional candidates.
     expect(screen.getByText('OSM-Treffer')).toBeTruthy()
     expect(screen.getByText('Heuristik (Speed + Steigung)')).toBeTruthy()
     expect(screen.getByText('Heuristik (Höhenrate)')).toBeTruthy()
@@ -685,7 +684,7 @@ describe('LiftInspectorMap stored default base layer', () => {
   })
 })
 
-// ── Phase 11.7: D.1 — splitTrackAtGaps unit tests ──────────────────────────
+// ── splitTrackAtGaps unit tests ───────────────────────────────────────────
 
 describe('splitTrackAtGaps', () => {
   function pt(time: string, lat: number, lng: number): StreamPoint {
@@ -743,9 +742,9 @@ describe('splitTrackAtGaps', () => {
   })
 })
 
-// ── Phase 11.7: A — layer picker option count ───────────────────────────────
+// ── Layer picker option count ─────────────────────────────────────────────
 
-describe('LiftInspectorMap — A: layer picker', () => {
+describe('LiftInspectorMap — layer picker', () => {
   beforeEach(() => {
     vi.clearAllMocks()
   })
@@ -829,9 +828,9 @@ describe('LiftInspectorMap — A: layer picker', () => {
   })
 })
 
-// ── Phase 11.7: F — heatmap toggle ─────────────────────────────────────────
+// ── Heatmap toggle ───────────────────────────────────────────────────────
 
-describe('LiftInspectorMap — F: heatmap toggle', () => {
+describe('LiftInspectorMap — heatmap toggle', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     maplibreMock.instances.length = 0
@@ -892,14 +891,14 @@ describe('LiftInspectorMap — F: heatmap toggle', () => {
   })
 })
 
-// ── UX fix-pass (2026-05-09): Fix 5 — track design (unit tests) ─────────────
+// ── Track geometry unit tests ────────────────────────────────────────────
 //
 // MapLibre sources are never added in jsdom because the map container has
 // clientWidth/clientHeight = 0 (initMap guards against zero-size containers).
 // We therefore test the track-shape logic directly via the exported helpers and
 // pure computations, without going through the MapLibre mock.
 
-describe('LiftInspectorMap — Fix 5a: continuous track uses LineString (unit)', () => {
+describe('LiftInspectorMap — continuous track uses LineString (unit)', () => {
   it('GPS stream is mapped to a flat [lng, lat] array (no segment splits)', async () => {
     // The continuousTrackCoords memo in the component maps gpsStreams → [lng, lat].
     // We verify the same logic here directly.
@@ -917,7 +916,7 @@ describe('LiftInspectorMap — Fix 5a: continuous track uses LineString (unit)',
   })
 })
 
-describe('LiftInspectorMap — Fix 5b: gap-bridge computation (unit)', () => {
+describe('LiftInspectorMap — gap-bridge computation (unit)', () => {
   it('computes 1 bridge for a stream with 1 gap > threshold', async () => {
     const { splitTrackAtGaps } = await import('./LiftInspectorMap')
     const streamsWithGap: StreamPoint[] = [
@@ -962,11 +961,11 @@ describe('LiftInspectorMap — Fix 5b: gap-bridge computation (unit)', () => {
   })
 })
 
-describe('LiftInspectorMap — Fix 5c: direction-arrow count formula (unit)', () => {
+describe('LiftInspectorMap — direction-arrow count formula (unit)', () => {
   it('interval formula produces between 1 and ~15 arrows for a given point count', () => {
     // Verify the arrow interval logic independent of MapLibre.
     // The cap is "~15" (approximately 15); due to integer arithmetic it may
-    // reach 16 for some inputs — that is acceptable per the spec comment.
+    // reach 16 for some inputs.
     for (const n of [2, 30, 100, 300, 1000]) {
       const interval = Math.max(20, Math.floor(n / 15))
       let count = 0
@@ -978,9 +977,9 @@ describe('LiftInspectorMap — Fix 5c: direction-arrow count formula (unit)', ()
   })
 })
 
-// ── UX fix-pass (2026-05-09): Fix 6a — legend tooltips ──────────────────────
+// ── Legend tooltips ──────────────────────────────────────────────────────
 
-describe('LiftInspectorMap — Fix 6a: legend row title attributes', () => {
+describe('LiftInspectorMap — legend row title attributes', () => {
   beforeEach(() => {
     vi.clearAllMocks()
   })
@@ -1002,9 +1001,9 @@ describe('LiftInspectorMap — Fix 6a: legend row title attributes', () => {
   })
 })
 
-// ── Phase 11.9: getConfidenceKey + HelpCircle ────────────────────────────────
+// ── getConfidenceKey and legend help ──────────────────────────────────────
 
-describe('getConfidenceKey — Phase 11.9', () => {
+describe('getConfidenceKey', () => {
   it('returns "rejected" for a rejected candidate regardless of source', async () => {
     const { getConfidenceKey } = await import('./LiftInspectorMap')
     expect(getConfidenceKey(makeCandidate({ rejected_by_user: true, source: 'heuristic', confidence: 'high' }))).toBe(
@@ -1042,7 +1041,7 @@ describe('getConfidenceKey — Phase 11.9', () => {
   })
 })
 
-describe('LiftInspectorMap — Phase 11.9: HelpCircle in legend', () => {
+describe('LiftInspectorMap — HelpCircle in legend', () => {
   beforeEach(() => {
     vi.clearAllMocks()
   })
@@ -1094,5 +1093,172 @@ describe('LiftInspectorMap — Phase 11.9: HelpCircle in legend', () => {
     expect(legend).not.toBeNull()
     const helpBtn = legend!.querySelector('button[aria-label*="Hilfe"]')
     expect(helpBtn).toBeNull()
+  })
+})
+
+describe('LiftInspectorMap track lifecycle', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    maplibreMock.instances.length = 0
+    maplibreMock.lifecycle.autoLoad = false
+    for (const id of Object.keys(maplibreMock.sourcesMap)) delete maplibreMock.sourcesMap[id]
+    for (const id of Object.keys(maplibreMock.layersMap)) delete maplibreMock.layersMap[id]
+  })
+
+  afterEach(() => {
+    maplibreMock.lifecycle.autoLoad = true
+    Object.defineProperty(HTMLElement.prototype, 'clientWidth', { configurable: true, value: 640 })
+    vi.unstubAllGlobals()
+  })
+
+  it.each([
+    ['style.load', 'load'],
+    ['load', 'style.load'],
+  ])('submits initial track data and fits once with %s before %s', async (first, second) => {
+    const { default: LiftInspectorMap } = await import('./LiftInspectorMap')
+    render(
+      <LiftInspectorMap
+        candidates={[]}
+        streams={twoStreams}
+        highlightedCandidateId={null}
+        onCandidateClick={() => {}}
+      />,
+      { wrapper },
+    )
+    const map = maplibreMock.instances.at(-1)!
+    await act(async () => {
+      map.handlers[first]()
+    })
+    await act(async () => {
+      map.handlers[second]()
+    })
+    expect(map.fitBounds).toHaveBeenCalledTimes(1)
+    expect(map._sources['inspector-track'].setData).not.toHaveBeenCalled()
+    expect(map._sources['inspector-track-bridges'].setData).not.toHaveBeenCalled()
+    expect(maplibreMock.sourcesMap['inspector-track'].data).toMatchObject({
+      geometry: {
+        type: 'LineString',
+        coordinates: [
+          [11.1, 47.1],
+          [11.2, 47.2],
+        ],
+      },
+    })
+    expect(maplibreMock.sourcesMap['inspector-track-bridges'].data).toMatchObject({
+      geometry: {
+        type: 'MultiLineString',
+        coordinates: [
+          [
+            [11.1, 47.1],
+            [11.2, 47.2],
+          ],
+        ],
+      },
+    })
+  })
+
+  it('updates late data once and does not refit identical track coordinates', async () => {
+    const { default: LiftInspectorMap } = await import('./LiftInspectorMap')
+    const view = (streams: StreamPoint[]) => (
+      <LiftInspectorMap candidates={[]} streams={streams} highlightedCandidateId={null} onCandidateClick={() => {}} />
+    )
+    const { rerender } = render(view([]), { wrapper })
+    const map = maplibreMock.instances.at(-1)!
+    await act(async () => {
+      map.handlers.load()
+    })
+    expect(map.fitBounds).not.toHaveBeenCalled()
+    rerender(view(twoStreams))
+    expect(map._sources['inspector-track'].setData).toHaveBeenCalledTimes(1)
+    expect(map._sources['inspector-track-bridges'].setData).toHaveBeenCalledTimes(1)
+    expect(maplibreMock.sourcesMap['inspector-track'].data).toMatchObject({
+      geometry: {
+        coordinates: [
+          [11.1, 47.1],
+          [11.2, 47.2],
+        ],
+      },
+    })
+    expect(map.fitBounds).toHaveBeenCalledTimes(1)
+    rerender(view([...twoStreams]))
+    expect(map.fitBounds).toHaveBeenCalledTimes(1)
+  })
+
+  it('restores current data after style reload without re-uploading or refitting unchanged tracks', async () => {
+    const { default: LiftInspectorMap } = await import('./LiftInspectorMap')
+    const view = (streams: StreamPoint[]) => (
+      <LiftInspectorMap candidates={[]} streams={streams} highlightedCandidateId={null} onCandidateClick={() => {}} />
+    )
+    const { rerender } = render(view(twoStreams), { wrapper })
+    const map = maplibreMock.instances.at(-1)!
+    await act(async () => {
+      map.handlers.load()
+    })
+    map.fitBounds.mockClear()
+    map.setStyle()
+    await act(async () => {
+      map.handlers['style.load']()
+    })
+    expect(map.fitBounds).not.toHaveBeenCalled()
+    expect(map._sources['inspector-track'].setData).not.toHaveBeenCalled()
+    map.setStyle()
+    rerender(view([makeStream('2024-01-01T10:00:00Z', 30, 12), makeStream('2024-01-01T10:00:30Z', 30.1, 12.1)]))
+    expect(map.fitBounds).not.toHaveBeenCalled()
+    await act(async () => {
+      map.handlers['style.load']()
+    })
+    expect(map.fitBounds).toHaveBeenCalledTimes(1)
+    expect(map._sources['inspector-track'].setData).not.toHaveBeenCalled()
+    expect(map._sources['inspector-track-bridges'].setData).not.toHaveBeenCalled()
+    expect(maplibreMock.sourcesMap['inspector-track'].data).toMatchObject({
+      geometry: {
+        coordinates: [
+          [12, 30],
+          [12.1, 30.1],
+        ],
+      },
+    })
+    expect(maplibreMock.sourcesMap['inspector-track-bridges'].data).toMatchObject({ geometry: { coordinates: [] } })
+  })
+
+  it('uses the latest track once when initialization waits for a measured container', async () => {
+    const { default: LiftInspectorMap } = await import('./LiftInspectorMap')
+    let resized: () => void = () => {}
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        constructor(callback: () => void) {
+          resized = callback
+        }
+        observe() {}
+        disconnect() {}
+      },
+    )
+    Object.defineProperty(HTMLElement.prototype, 'clientWidth', { configurable: true, value: 0 })
+    const view = (streams: StreamPoint[]) => (
+      <LiftInspectorMap candidates={[]} streams={streams} highlightedCandidateId={null} onCandidateClick={() => {}} />
+    )
+    const { rerender } = render(view([]), { wrapper })
+    rerender(view(twoStreams))
+    expect(maplibreMock.instances).toHaveLength(0)
+    Object.defineProperty(HTMLElement.prototype, 'clientWidth', { configurable: true, value: 640 })
+    await act(async () => {
+      resized()
+    })
+    const map = maplibreMock.instances.at(-1)!
+    await act(async () => {
+      map.handlers['style.load']()
+      map.handlers.load()
+    })
+    expect(map.fitBounds).toHaveBeenCalledTimes(1)
+    expect(map._sources['inspector-track'].setData).not.toHaveBeenCalled()
+    expect(maplibreMock.sourcesMap['inspector-track'].data).toMatchObject({
+      geometry: {
+        coordinates: [
+          [11.1, 47.1],
+          [11.2, 47.2],
+        ],
+      },
+    })
   })
 })
