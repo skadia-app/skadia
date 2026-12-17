@@ -12,6 +12,88 @@ from enrichment import document_vlm  # noqa: E402
 
 
 @pytest.mark.asyncio
+async def test_standalone_pdf_extraction_without_cache_renders_each_time(monkeypatch):
+    renders: list[bytes] = []
+
+    async def render(data: bytes) -> list[bytes]:
+        renders.append(data)
+        return [b"synthetic-jpeg"]
+
+    async def broker(*args, **kwargs):
+        return '{"vendor":"Synthetic vendor"}'
+
+    monkeypatch.setattr(document_vlm, "render_pdf_pages", render)
+    monkeypatch.setattr(document_vlm, "_chat_via_broker", broker)
+
+    for _ in range(2):
+        result = await document_vlm.extract_from_file_bytes(b"%PDF-1.7 synthetic", "invoice", "application/pdf")
+        assert result == {"products": [], "vendor": "Synthetic vendor"}
+    assert renders == [b"%PDF-1.7 synthetic", b"%PDF-1.7 synthetic"]
+
+
+@pytest.mark.parametrize("first_pages", [[], [b""], [b"oversized"], [b"a", b"b", b"c"]])
+@pytest.mark.asyncio
+async def test_pdf_page_cache_does_not_retain_empty_or_unbounded_results(monkeypatch, first_pages):
+    attempts = 0
+
+    async def render(data: bytes) -> list[bytes]:
+        nonlocal attempts
+        attempts += 1
+        return first_pages if attempts == 1 else [b"jpeg"]
+
+    monkeypatch.setattr(document_vlm, "MAX_SCANNED_PDF_PAGES", 2)
+    monkeypatch.setattr(document_vlm, "MAX_VISION_IMAGE_BYTES", 4)
+    monkeypatch.setattr(document_vlm, "render_pdf_pages", render)
+    cache = document_vlm._PDFPageCache()
+
+    assert await cache.render(b"%PDF-1.7 synthetic") == first_pages
+    assert await cache.render(b"%PDF-1.7 synthetic") == [b"jpeg"]
+    assert await cache.render(b"%PDF-1.7 synthetic") == [b"jpeg"]
+    assert attempts == 2
+
+
+@pytest.mark.asyncio
+async def test_pdf_page_cache_retries_after_render_exception(monkeypatch):
+    attempts = 0
+
+    async def render(data: bytes) -> list[bytes]:
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            raise RuntimeError("synthetic renderer failure")
+        return [b"jpeg"]
+
+    monkeypatch.setattr(document_vlm, "render_pdf_pages", render)
+    cache = document_vlm._PDFPageCache()
+
+    with pytest.raises(RuntimeError, match="synthetic renderer failure"):
+        await cache.render(b"%PDF-1.7 synthetic")
+    assert await cache.render(b"%PDF-1.7 synthetic") == [b"jpeg"]
+    assert await cache.render(b"%PDF-1.7 synthetic") == [b"jpeg"]
+    assert attempts == 2
+
+
+@pytest.mark.asyncio
+async def test_pdf_page_cache_does_not_change_raw_image_extraction(monkeypatch):
+    async def render(data: bytes) -> list[bytes]:
+        raise AssertionError("raw image must not be rendered or cached")
+
+    async def broker(role, task, messages, **kwargs):
+        assert role == document_vlm.ML_VISION_ROLE
+        assert task == "document_vision"
+        assert messages[0]["content"][1]["image_url"]["url"] == "data:image/png;base64,cG5n"
+        return '{"vendor":"Synthetic vendor"}'
+
+    monkeypatch.setattr(document_vlm, "render_pdf_pages", render)
+    monkeypatch.setattr(document_vlm, "_chat_via_broker", broker)
+
+    result = await document_vlm.extract_from_file_bytes(
+        b"png", "invoice", "image/png", pdf_page_cache=document_vlm._PDFPageCache()
+    )
+    assert result == {"vendor": "Synthetic vendor"}
+
+
+@pytest.mark.asyncio
 async def test_extract_from_text_returns_structured_not_configured(monkeypatch):
     async def fake_broker(*args, **kwargs):
         raise document_vlm.LLMRoleNotConfigured("document_extract")

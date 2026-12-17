@@ -7,6 +7,7 @@ Ablauf:
 
 import asyncio
 import base64
+import hashlib
 import json
 import logging
 import os
@@ -253,6 +254,30 @@ async def render_pdf_pages(pdf_bytes: bytes) -> list[bytes]:
     return await asyncio.to_thread(_render_pdf_pages_sync, pdf_bytes)
 
 
+class _PDFPageCache:
+    """One delivery's bounded JPEG pages, reusable only after a fresh byte read."""
+
+    def __init__(self) -> None:
+        self._digest: bytes | None = None
+        self._pages: list[bytes] = []
+
+    async def render(self, pdf_bytes: bytes) -> list[bytes]:
+        digest = hashlib.sha256(pdf_bytes).digest()
+        if digest == self._digest:
+            return self._pages
+        self._digest = None
+        self._pages = []
+        pages = await render_pdf_pages(pdf_bytes)
+        if (
+            pages
+            and len(pages) <= MAX_SCANNED_PDF_PAGES
+            and all(0 < len(page) <= MAX_VISION_IMAGE_BYTES for page in pages)
+        ):
+            self._digest = digest
+            self._pages = pages
+        return pages
+
+
 async def extract_from_image(
     image_bytes: bytes,
     prompt: str = EXTRACTION_PROMPT,
@@ -327,11 +352,13 @@ async def extract_from_file_bytes(
     file_bytes: bytes,
     prompt: str,
     content_type: str,
+    *,
+    pdf_page_cache: _PDFPageCache | None = None,
 ) -> dict | None:
     """Extract structured document data from original image/PDF bytes."""
     if content_type == "application/pdf" or _is_pdf_bytes(file_bytes):
         page_results: list[dict] = []
-        pages = await render_pdf_pages(file_bytes)
+        pages = await (pdf_page_cache.render(file_bytes) if pdf_page_cache else render_pdf_pages(file_bytes))
         for index, page_bytes in enumerate(pages, start=1):
             logger.info("extracting structured data from rendered document page %d/%d", index, len(pages))
             page_result = await extract_from_image(page_bytes, prompt=prompt, content_type="image/jpeg")
@@ -359,6 +386,8 @@ async def process_document(
     file_type: str,
     content_type: str,
     size_bytes: int | None = None,
+    *,
+    pdf_page_cache: _PDFPageCache | None = None,
 ) -> bool:
     """Verarbeite ein hochgeladenes Dokument und erstelle Gear-Vorschlaege.
 
@@ -377,7 +406,9 @@ async def process_document(
             logger.info("text extraction yielded no structured content for %s; trying rendered document", doc_id)
             file_bytes = await download_user_file(storage_backend, storage_path, file_type, size_bytes=size_bytes)
             if file_bytes:
-                image_result = await extract_from_file_bytes(file_bytes, prompt, content_type)
+                image_result = await extract_from_file_bytes(
+                    file_bytes, prompt, content_type, pdf_page_cache=pdf_page_cache
+                )
                 if image_result and (_has_extraction_content(image_result) or result is None):
                     result = image_result
     else:
@@ -385,7 +416,7 @@ async def process_document(
             logger.info("extracted text for %s looks like PDF drawing operators; rendering pages", doc_id)
         file_bytes = await download_user_file(storage_backend, storage_path, file_type, size_bytes=size_bytes)
         if file_bytes:
-            result = await extract_from_file_bytes(file_bytes, prompt, content_type)
+            result = await extract_from_file_bytes(file_bytes, prompt, content_type, pdf_page_cache=pdf_page_cache)
 
         # Fallback: Falls Bild-Extraktion fehlschlaegt aber extracted_text vorhanden
         if (not result or _is_not_configured_payload(result)) and extracted_text and not text_is_pdf_operator_stream:
@@ -571,6 +602,8 @@ async def convert_document_to_markdown(
     file_type: str,
     content_type: str,
     size_bytes: int | None = None,
+    *,
+    pdf_page_cache: _PDFPageCache | None = None,
 ) -> str | None:
     """Produce bounded canonical Markdown from text, rendered PDF pages, or images."""
     text = extracted_text or ""
@@ -584,5 +617,6 @@ async def convert_document_to_markdown(
     if not file_bytes:
         return None
     if content_type == "application/pdf" or _is_pdf_bytes(file_bytes):
-        return await convert_rendered_pages_to_markdown(await render_pdf_pages(file_bytes))
+        pages = await (pdf_page_cache.render(file_bytes) if pdf_page_cache else render_pdf_pages(file_bytes))
+        return await convert_rendered_pages_to_markdown(pages)
     return await convert_image_to_markdown(file_bytes, content_type=content_type or "image/jpeg")
