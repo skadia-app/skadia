@@ -10,8 +10,12 @@ const ThemeContext = createContext<{ theme: Theme; toggle: () => void; setTheme:
 
 export function ThemeProvider({ children }: { children: React.ReactNode }) {
   const [theme, setTheme] = useState<Theme>(() => {
-    const stored = localStorage.getItem('theme')
-    return stored === 'dark' ? 'dark' : 'light'
+    try {
+      const stored = localStorage.getItem('theme')
+      return stored === 'dark' ? 'dark' : 'light'
+    } catch {
+      return 'light'
+    }
   })
 
   useEffect(() => {
@@ -21,7 +25,11 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
     } else {
       root.classList.remove('dark')
     }
-    localStorage.setItem('theme', theme)
+    try {
+      localStorage.setItem('theme', theme)
+    } catch {
+      // Ignore storage quota / privacy-mode errors
+    }
   }, [theme])
 
   function toggle() {

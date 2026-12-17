@@ -7,6 +7,7 @@ import { i18n } from '@/i18n/i18n'
 import { resources } from '@/i18n/resources'
 import { LANGUAGE_STORAGE_KEY } from '@/i18n/languagePreference'
 import { clearToken, setToken } from '@/lib/auth'
+import { ThemeProvider } from '@/lib/theme'
 import { ToastProvider } from '@/lib/toast'
 
 const authMock = vi.hoisted(() => ({
@@ -31,17 +32,19 @@ function renderPublicRoutes(initialPath: string) {
   const queryClient = new QueryClient()
   return render(
     <QueryClientProvider client={queryClient}>
-      <ToastProvider>
-        <MemoryRouter initialEntries={[initialPath]}>
-          <Routes>
-            <Route element={<PublicLayout />}>
-              <Route path="/login" element={<LoginPage />} />
-              <Route path="/register" element={<RegisterPage />} />
-              <Route path="/forgot-password" element={<ForgotPasswordPage />} />
-            </Route>
-          </Routes>
-        </MemoryRouter>
-      </ToastProvider>
+      <ThemeProvider>
+        <ToastProvider>
+          <MemoryRouter initialEntries={[initialPath]}>
+            <Routes>
+              <Route element={<PublicLayout />}>
+                <Route path="/login" element={<LoginPage />} />
+                <Route path="/register" element={<RegisterPage />} />
+                <Route path="/forgot-password" element={<ForgotPasswordPage />} />
+              </Route>
+            </Routes>
+          </MemoryRouter>
+        </ToastProvider>
+      </ThemeProvider>
     </QueryClientProvider>,
   )
 }
@@ -59,6 +62,8 @@ function stubRefreshEndpoint(ok: boolean) {
 describe('public language selector', () => {
   afterEach(() => {
     clearToken()
+    localStorage.removeItem('theme')
+    document.documentElement.classList.remove('dark')
     vi.unstubAllGlobals()
     vi.restoreAllMocks()
     if (!i18n.hasResourceBundle('it', 'translation')) i18n.addResourceBundle('it', 'translation', resources.it)
@@ -211,5 +216,18 @@ describe('public language selector', () => {
 
     await waitFor(() => expect(authMock.updateMe).toHaveBeenCalledTimes(2))
     expect(authMock.updateMe.mock.calls.map(call => call[0])).toEqual([{ locale: 'fr' }, { locale: 'es' }])
+  })
+
+  it('toggles the color scheme on public auth pages', async () => {
+    renderPublicRoutes('/login')
+
+    const toggle = screen.getByRole('button', { name: 'Farbschema umschalten' })
+    expect(document.documentElement.classList.contains('dark')).toBe(false)
+
+    await userEvent.click(toggle)
+    expect(document.documentElement.classList.contains('dark')).toBe(true)
+
+    await userEvent.click(toggle)
+    expect(document.documentElement.classList.contains('dark')).toBe(false)
   })
 })
