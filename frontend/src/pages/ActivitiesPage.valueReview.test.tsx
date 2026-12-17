@@ -2,7 +2,7 @@ import '@testing-library/jest-dom/vitest'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { I18nextProvider } from 'react-i18next'
-import { MemoryRouter } from 'react-router-dom'
+import { MemoryRouter, useLocation } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { Activity } from '@/api/types'
@@ -86,6 +86,10 @@ function route(path: string): Promise<unknown> {
   return Promise.resolve([])
 }
 
+function LocationProbe() {
+  return <div data-testid="activity-list-location">{useLocation().pathname}</div>
+}
+
 function renderPage(search: string) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   render(
@@ -93,6 +97,7 @@ function renderPage(search: string) {
       <I18nextProvider i18n={i18n}>
         <MemoryRouter initialEntries={[`/activities${search}`]}>
           <ActivitiesPage />
+          <LocationProbe />
         </MemoryRouter>
       </I18nextProvider>
     </QueryClientProvider>,
@@ -159,5 +164,63 @@ describe('ActivitiesPage value review bulk bar', () => {
     )
     expect(mocks.addToast).toHaveBeenCalledTimes(1)
     expect(mocks.apiClient.mock.calls.filter(([p]) => p === '/activities/value-decisions/bulk')).toHaveLength(1)
+  })
+})
+
+describe('ActivitiesPage table interactions', () => {
+  it('expands disciplines and recording sources independently without reopening the parent activity', async () => {
+    const multisport = { ...activity('act-multi', 'Synthetic multisport'), sport_type: 'multisport' }
+    const grouped = { ...activity('act-grouped', 'Synthetic grouped ride'), recording_group_id: 'group-one' }
+    mocks.apiClient.mockImplementation((path: string) => {
+      if (path.startsWith('/activities?')) {
+        return Promise.resolve({ activities: [multisport, grouped], next_cursor: null, total: 2 })
+      }
+      if (path === '/recording-groups/group-one') {
+        return Promise.resolve({
+          primary_activity_id: 'group-member',
+          members: [
+            {
+              activity_id: 'group-member',
+              recording_device_name: 'Synthetic recorder',
+              distance_m: 2000,
+            },
+          ],
+        })
+      }
+      return route(path)
+    })
+    mocks.apiFetch.mockImplementation((path: string) => {
+      if (path === '/api/v1/activities/act-multi/children') {
+        return Promise.resolve(Response.json({ children: [activity('act-child', 'Synthetic discipline')] }))
+      }
+      return Promise.resolve(Response.json([]))
+    })
+    renderPage('')
+    await screen.findByText('Synthetic multisport')
+    const location = screen.getByTestId('activity-list-location')
+    expect(location.textContent).toBe('/activities')
+
+    const expandDisciplines = screen.getByTitle(i18n.t('activities.row.showDisciplines'))
+    fireEvent.click(expandDisciplines)
+    await screen.findByText('Synthetic discipline')
+    expect(location.textContent).toBe('/activities')
+    expect(screen.queryByText('Synthetic recorder')).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByTitle(i18n.t('activities.row.showRecordingGroup')))
+    await screen.findByText('Synthetic recorder')
+    expect(location.textContent).toBe('/activities')
+    expect(screen.getByRole('link', { name: i18n.t('activities.recordingGroup.openGroupView') })).toHaveAttribute(
+      'href',
+      '/activities/group/group-one',
+    )
+
+    fireEvent.click(expandDisciplines)
+    expect(screen.queryByText('Synthetic discipline')).not.toBeInTheDocument()
+    expect(screen.getByText('Synthetic recorder')).toBeInTheDocument()
+    fireEvent.click(expandDisciplines)
+    expect(screen.getByText('Synthetic discipline')).toBeInTheDocument()
+    expect(mocks.apiFetch.mock.calls.filter(([path]) => path === '/api/v1/activities/act-multi/children')).toHaveLength(
+      1,
+    )
   })
 })
