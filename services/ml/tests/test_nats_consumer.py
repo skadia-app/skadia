@@ -189,21 +189,23 @@ class _NCNoop:
 
 
 def test_s3_bucket_for_file_type_defaults_to_shadowfs_rules(monkeypatch):
+    import nats_photo
+
     monkeypatch.delenv("S3_BUCKET", raising=False)
     monkeypatch.delenv("S3_BUCKET_MEDIA", raising=False)
     monkeypatch.delenv("S3_BUCKET_ACTIVITY", raising=False)
 
-    assert nats_consumer._s3_bucket_for_file_type("media") == "skadia-originals"
-    assert nats_consumer._s3_bucket_for_file_type("activity") == "skadia-originals"
+    assert nats_photo._s3_bucket_for_file_type("media") == "skadia-originals"
+    assert nats_photo._s3_bucket_for_file_type("activity") == "skadia-originals"
 
     monkeypatch.setenv("S3_BUCKET", "default-bucket")
     monkeypatch.setenv("S3_BUCKET_MEDIA", "media-bucket")
     monkeypatch.setenv("S3_BUCKET_ACTIVITY", "activity-bucket")
 
-    assert nats_consumer._s3_bucket_for_file_type("media") == "media-bucket"
-    assert nats_consumer._s3_bucket_for_file_type("document") == "media-bucket"
-    assert nats_consumer._s3_bucket_for_file_type("activity") == "activity-bucket"
-    assert nats_consumer._s3_bucket_for_file_type("other") == "default-bucket"
+    assert nats_photo._s3_bucket_for_file_type("media") == "media-bucket"
+    assert nats_photo._s3_bucket_for_file_type("document") == "media-bucket"
+    assert nats_photo._s3_bucket_for_file_type("activity") == "activity-bucket"
+    assert nats_photo._s3_bucket_for_file_type("other") == "default-bucket"
 
 
 def test_document_timeout_envelopes_cover_bounded_page_work():
@@ -249,6 +251,8 @@ async def test_load_document_file_metadata_uses_file_id_user_and_doc_scope():
 
 @pytest.mark.asyncio
 async def test_load_photo_file_metadata_uses_photo_file_and_user_scope():
+    import nats_photo
+
     class _Conn:
         def __init__(self):
             self.calls: list[tuple] = []
@@ -264,7 +268,7 @@ async def test_load_photo_file_metadata_uses_photo_file_and_user_scope():
             }
 
     conn = _Conn()
-    metadata = await nats_consumer._load_photo_file_metadata(_FakePool(conn), FILE_ID, USER_ID, PHOTO_ID)
+    metadata = await nats_photo._load_photo_file_metadata(_FakePool(conn), FILE_ID, USER_ID, PHOTO_ID)
 
     assert metadata == {
         "storage_backend": "local",
@@ -1412,3 +1416,100 @@ async def test_document_heartbeat_wrapper_supports_messages_without_heartbeat():
         return "synthetic result"
 
     assert await nats_consumer._run_with_in_progress_heartbeat(object(), work(), 1.0) == "synthetic result"
+
+
+@pytest.mark.parametrize("delivery", [1, nats_consumer.MAX_RETRIES])
+@pytest.mark.asyncio
+async def test_photo_dispatch_retries_and_records_terminal_failure(monkeypatch, delivery):
+    writes = []
+
+    class _Conn:
+        async def fetchrow(self, query, *args):
+            if "enable_photo_clip_embedding" in query:
+                return {"enable_photo_clip_embedding": True}
+            if query.startswith("SELECT activity_id"):
+                return {"activity_id": DOC_ID}
+            return {
+                "storage_backend": "local",
+                "storage_path": "user/media/synthetic-photo.jpg",
+                "file_type": "media",
+                "content_type": "image/jpeg",
+                "size_bytes": 1234,
+            }
+
+        async def fetchval(self, query, *args):
+            return 0
+
+        async def execute(self, query, *args):
+            writes.append((query, args))
+
+    async def unavailable_download(*args, **kwargs):
+        raise RuntimeError("synthetic storage failure")
+
+    clip = types.ModuleType("models.clip")
+    clip.embed_image = clip.embed_video_bytes = clip.is_video = None
+    monkeypatch.setitem(sys.modules, "models.clip", clip)
+    monkeypatch.setattr(nats_consumer, "download_user_file", unavailable_download)
+    msg = _FakeMsg({"photo_id": PHOTO_ID, "user_id": USER_ID, "file_id": FILE_ID})
+    msg.metadata.num_delivered = delivery
+    before = nats_runtime.get_metrics()
+
+    await nats_consumer._process_photo_embed(msg, _FakePool(_Conn()), nc=None)
+
+    terminal = delivery == nats_consumer.MAX_RETRIES
+    assert msg.acked == int(terminal)
+    assert msg.naked == int(not terminal)
+    assert len(writes) == int(terminal)
+    if terminal:
+        assert "INSERT INTO enrichment_errors" in writes[0][0]
+        assert writes[0][1] == (DOC_ID, f"Photo {PHOTO_ID}: synthetic storage failure")
+    after = nats_runtime.get_metrics()
+    assert after["active_tasks"] == before["active_tasks"]
+    assert after["errors_total"] == before["errors_total"] + 1
+    assert after["processed_total"] == before["processed_total"]
+
+
+@pytest.mark.asyncio
+async def test_photo_catchup_updates_progress_and_publishes_file_reference(monkeypatch):
+    writes = []
+    published = []
+
+    class _Conn:
+        async def fetch(self, query):
+            if "GROUP BY ap.user_id" in query:
+                return [{"user_id": USER_ID, "total": 3, "missing": 1}]
+            return [{"id": PHOTO_ID, "user_id": USER_ID, "file_id": FILE_ID, "content_type": "image/jpeg"}]
+
+        async def execute(self, query, *args):
+            writes.append((query, args))
+            return "UPDATE 0"
+
+    class _JS:
+        async def publish(self, subject, payload):
+            published.append((subject, json.loads(payload)))
+
+    async def stop_after_iteration(seconds):
+        assert seconds == 60
+        raise asyncio.CancelledError()
+
+    monkeypatch.setattr(nats_consumer.asyncio, "sleep", stop_after_iteration)
+
+    with pytest.raises(asyncio.CancelledError):
+        await nats_consumer._catchup_missing_embeddings(_FakePool(_Conn()), _JS())
+
+    assert writes[0][1] == (USER_ID, 2, 3)
+    assert "INSERT INTO background_jobs" in writes[1][0]
+    assert writes[1][1] == (USER_ID, 2, 3)
+    assert "SET status = 'completed'" in writes[2][0]
+    assert published == [
+        (
+            "skadia.photo.embed",
+            {
+                "photo_id": PHOTO_ID,
+                "user_id": USER_ID,
+                "file_id": FILE_ID,
+                "content_type": "image/jpeg",
+                "video_clip_frames": 4,
+            },
+        )
+    ]
