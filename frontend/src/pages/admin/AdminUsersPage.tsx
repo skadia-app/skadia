@@ -1,23 +1,17 @@
-import { useState, useCallback } from 'react'
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
+import { useState } from 'react'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import {
-  getAdminUsers,
   adminActivateUser,
   adminDeactivateUser,
   adminRevokeUserSessions,
   adminRevokeAllUserAPIKeys,
   adminSetUserAdmin,
   adminSetUserHotfolder,
-  getMe,
   type AdminUser,
 } from '@/api/auth'
-import { getAdminSettings } from '@/api/adminSettings'
-import { useDebounce } from '@/lib/useDebounce'
-import { ADMIN_SETTINGS_KEY } from '@/lib/queryKeys'
 import { useToast } from '@/lib/toast'
 import ConfirmModal from '@/components/ConfirmModal'
-import { Search, Plus } from 'lucide-react'
 
 import { CreateUserDialog } from './users/CreateUserDialog'
 import { ResetPasswordDialog } from './users/ResetPasswordDialog'
@@ -32,7 +26,8 @@ import { UserLibraryDirDialog } from './users/UserLibraryDirDialog'
 import { AdminUsersTable } from './users/AdminUsersTable'
 import type { AdminUserAction } from './users/UserActionsMenu'
 
-const PAGE_SIZE = 50
+import { AdminUsersFilters, AdminUsersPagination } from './users/AdminUsersListControls'
+import { useAdminUserList } from './users/useAdminUserList'
 
 // ── Main Page ───────────────────────────────────────────────────────────────
 
@@ -58,10 +53,7 @@ function useConfirmMutation(fn: (id: string) => Promise<unknown>, successTitle: 
 
 export default function AdminUsersPage() {
   const { t } = useTranslation()
-  const [searchInput, setSearchInput] = useState('')
-  const debouncedSearch = useDebounce(searchInput, 300)
-  const [statusFilter, setStatusFilter] = useState('active')
-  const [offset, setOffset] = useState(0)
+  const { users, isLoading, isError, currentUserId, hotfolderGlobalMode, filters, pagination } = useAdminUserList()
 
   // Dialogs
   const [showCreateDialog, setShowCreateDialog] = useState(false)
@@ -77,50 +69,6 @@ export default function AdminUsersPage() {
 
   const queryClient = useQueryClient()
   const { addToast } = useToast()
-
-  const { data, isLoading, isError } = useQuery({
-    queryKey: ['admin-users', debouncedSearch, statusFilter, offset],
-    queryFn: () =>
-      getAdminUsers({
-        search: debouncedSearch || undefined,
-        status: statusFilter,
-        limit: PAGE_SIZE,
-        offset,
-      }),
-  })
-
-  // Current user (to detect self)
-  const { data: me } = useQuery({
-    queryKey: ['me'],
-    queryFn: getMe,
-    staleTime: 60_000,
-  })
-  const currentUserId = me?.user_id ?? ''
-
-  // Global hotfolder mode (to conditionally show hotfolder toggle)
-  const { data: adminSettings } = useQuery({
-    queryKey: ADMIN_SETTINGS_KEY,
-    queryFn: getAdminSettings,
-    staleTime: 60_000,
-  })
-  const hotfolderGlobalMode =
-    (adminSettings?.hotfolder as Record<string, { value: string }> | undefined)?.mode?.value ?? 'disabled'
-
-  const users: AdminUser[] = data?.users ?? []
-  const total: number = data?.total ?? 0
-  const currentPage = Math.floor(offset / PAGE_SIZE) + 1
-  const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE))
-
-  // Reset offset when filters change
-  const handleSearchChange = useCallback((value: string) => {
-    setSearchInput(value)
-    setOffset(0)
-  }, [])
-
-  const handleStatusChange = useCallback((value: string) => {
-    setStatusFilter(value)
-    setOffset(0)
-  }, [])
 
   // ── Mutations ──
 
@@ -301,50 +249,7 @@ export default function AdminUsersPage() {
 
   return (
     <div className="space-y-4">
-      {/* Filter bar */}
-      <div className="flex flex-wrap items-end gap-3 rounded-lg border border-neutral-200 bg-neutral-50 p-4 dark:border-neutral-700 dark:bg-neutral-900">
-        {/* Create button */}
-        <div className="flex flex-col gap-1">
-          <label className="text-xs font-medium text-neutral-500">&nbsp;</label>
-          <button
-            onClick={() => setShowCreateDialog(true)}
-            className="flex cursor-pointer items-center gap-2 h-9 rounded-lg bg-accent-DEFAULT px-4 text-sm font-medium text-white hover:bg-accent-600 transition-colors"
-          >
-            <Plus className="h-4 w-4" />
-            {t('adminUsers.create.submit')}
-          </button>
-        </div>
-        {/* Search */}
-        <div className="flex flex-col gap-1 flex-1 min-w-[200px]">
-          <label className="text-xs font-medium text-neutral-500">{t('adminUsers.filters.search')}</label>
-          <div className="relative">
-            <Search className="absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-neutral-400" />
-            <input
-              type="text"
-              value={searchInput}
-              onChange={e => handleSearchChange(e.target.value)}
-              placeholder={t('adminUsers.filters.searchPlaceholder')}
-              className="h-9 w-full rounded border border-neutral-300 bg-white pl-9 pr-3 text-sm dark:border-neutral-600 dark:bg-neutral-800"
-            />
-          </div>
-        </div>
-
-        {/* Status filter */}
-        <div className="flex flex-col gap-1">
-          <label className="text-xs font-medium text-neutral-500">{t('adminUsers.table.status')}</label>
-          <select
-            value={statusFilter}
-            onChange={e => handleStatusChange(e.target.value)}
-            className="h-9 rounded border border-neutral-300 bg-white px-2 text-sm dark:border-neutral-600 dark:bg-neutral-800"
-          >
-            <option value="active">{t('adminUsers.status.active')}</option>
-            <option value="inactive">{t('adminUsers.status.inactive')}</option>
-            <option value="pending">{t('adminUsers.status.pending')}</option>
-            <option value="deleted">{t('adminUsers.status.deleted')}</option>
-            <option value="all">{t('adminUsers.status.all')}</option>
-          </select>
-        </div>
-      </div>
+      <AdminUsersFilters {...filters} onCreate={() => setShowCreateDialog(true)} />
 
       <AdminUsersTable
         users={users}
@@ -355,31 +260,7 @@ export default function AdminUsersPage() {
         onAction={handleUserAction}
       />
 
-      {/* Pagination */}
-      <div className="flex items-center justify-between text-sm text-neutral-600 dark:text-neutral-400">
-        <span>
-          {total > 0
-            ? t('adminUsers.pagination.range', { start: offset + 1, end: Math.min(offset + PAGE_SIZE, total), total })
-            : t('adminUsers.pagination.none')}
-        </span>
-        <div className="flex items-center gap-2">
-          <button
-            onClick={() => setOffset(Math.max(0, offset - PAGE_SIZE))}
-            disabled={offset === 0}
-            className="cursor-pointer rounded-lg border border-neutral-300 px-3 py-1 hover:bg-neutral-100 disabled:cursor-not-allowed disabled:opacity-40 dark:border-neutral-600 dark:hover:bg-neutral-800"
-          >
-            {t('common.back')}
-          </button>
-          <span>{t('adminUsers.pagination.page', { current: currentPage, total: totalPages })}</span>
-          <button
-            onClick={() => setOffset(offset + PAGE_SIZE)}
-            disabled={offset + PAGE_SIZE >= total}
-            className="cursor-pointer rounded-lg border border-neutral-300 px-3 py-1 hover:bg-neutral-100 disabled:cursor-not-allowed disabled:opacity-40 dark:border-neutral-600 dark:hover:bg-neutral-800"
-          >
-            {t('common.next')}
-          </button>
-        </div>
-      </div>
+      <AdminUsersPagination {...pagination} />
 
       {/* ── Dialogs ── */}
 
