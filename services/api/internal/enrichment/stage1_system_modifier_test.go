@@ -27,6 +27,7 @@ package enrichment
 import (
 	"context"
 	"errors"
+	"math"
 	"slices"
 	"testing"
 	"time"
@@ -560,5 +561,60 @@ func TestStage1RespectsTagRemovalsIncludingMigrationProvenance(t *testing.T) {
 	}
 	if blockedLinks != 0 || slices.Contains(blockedTags, "Wettkampf") || slices.Contains(blockedTags, "manuell") {
 		t.Fatalf("removed race/manual_entry tags re-attached: links=%d tags=%v", blockedLinks, blockedTags)
+	}
+}
+
+func TestRunImportStage1IntensityPrecedenceAndThresholds(t *testing.T) {
+	pool := stmtbPool(t)
+	user := stmtbUser(t, pool)
+	db := &database.DB{Pool: pool}
+	for _, tc := range []struct {
+		name       string
+		np         float64
+		ftp        *int
+		tss, trimp float64
+		seconds    int
+		want       string
+	}{
+		{"empty", 0, nil, 0, 0, 3600, ""},
+		{"zero duration", 0, nil, 100, 100, 0, ""},
+		{"negative duration", 0, nil, 100, 100, -1, ""},
+		{"tss below 60", 0, nil, math.Nextafter(60, 0), 200, 3600, "locker"},
+		{"tss at 60", 0, nil, 60, 200, 3600, "moderat"},
+		{"tss below 100", 0, nil, math.Nextafter(100, 0), 200, 3600, "moderat"},
+		{"tss at 100", 0, nil, 100, 20, 3600, "hochintensiv"},
+		{"tss scaled", 0, nil, 30, 200, 1800, "moderat"},
+		{"trimp below 60", 0, nil, 0, math.Nextafter(60, 0), 3600, "locker"},
+		{"trimp at 60", 0, nil, -1, 60, 3600, "moderat"},
+		{"trimp below 100", 0, nil, 0, math.Nextafter(100, 0), 3600, "moderat"},
+		{"trimp at 100", 0, nil, 0, 100, 3600, "hochintensiv"},
+		{"nan tss uses trimp", 0, nil, math.NaN(), 60, 3600, "moderat"},
+		{"nan trimp ignored", 0, nil, 0, math.NaN(), 3600, ""},
+		{"nan np uses tss", math.NaN(), new(200), 60, 100, 3600, "moderat"},
+		{"np below .65", 129, new(200), 100, 100, 0, "locker"},
+		{"np at .65", 130, new(200), 100, 100, 0, "aerob"},
+		{"np at .80", 160, new(200), 100, 100, 0, "schwellenbereich"},
+		{"np at .95", 190, new(200), 10, 10, 0, "hochintensiv"},
+		{"missing ftp falls back", 160, nil, 30, 100, 3600, "locker"},
+		{"zero ftp falls back", 160, new(0), 30, 100, 3600, "locker"},
+		{"negative load ignored", 0, nil, -1, -1, 3600, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := pool.Exec(t.Context(), `UPDATE users SET ftp_w=$2 WHERE id=$1`, user, tc.ftp); err != nil {
+				t.Fatal(err)
+			}
+			id := stmtbActivity(t, pool, user)
+			data := &model.ActivityData{SportType: "cycling", NormalizedPowerW: tc.np, TSS: tc.tss, TRIMP: tc.trimp, MovingTimeS: tc.seconds}
+			if err := RunImportStage1(t.Context(), db, user, id, data, nil); err != nil {
+				t.Fatal(err)
+			}
+			var intensity string
+			if err := pool.QueryRow(t.Context(), `SELECT COALESCE(intensity,'') FROM activities WHERE id=$1`, id).Scan(&intensity); err != nil {
+				t.Fatal(err)
+			}
+			if intensity != tc.want {
+				t.Fatalf("intensity=%q want %q", intensity, tc.want)
+			}
+		})
 	}
 }

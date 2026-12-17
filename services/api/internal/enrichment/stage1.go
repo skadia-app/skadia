@@ -306,27 +306,24 @@ func runStage1(ctx context.Context, db *database.DB, userID, activityID string, 
 			intensityTag = "hochintensiv"
 		}
 		// intensity_factor (numeric IF) is derivable from NP/FTP in the frontend — not stored separately
-	} else if data.TSS > 0 && data.MovingTimeS > 0 {
-		tssPerHour := data.TSS / (float64(data.MovingTimeS) / 3600.0)
-		switch {
-		case tssPerHour < 60:
-			intensityTag = "locker"
-		case tssPerHour < 100:
-			intensityTag = "moderat"
-		default:
-			intensityTag = "hochintensiv"
-		}
-	} else if data.TRIMP > 0 && data.MovingTimeS > 0 {
-		trimpPerHour := data.TRIMP / (float64(data.MovingTimeS) / 3600.0)
-		switch {
-		case trimpPerHour < 60:
-			intensityTag = "locker"
-		case trimpPerHour < 100:
-			intensityTag = "moderat"
-		default:
-			intensityTag = "hochintensiv"
+	} else if data.MovingTimeS > 0 {
+		// Prefer a positive TSS, otherwise use a positive TRIMP.
+		for _, load := range [...]float64{data.TSS, data.TRIMP} {
+			if load > 0 {
+				loadPerHour := load / (float64(data.MovingTimeS) / 3600.0)
+				switch {
+				case loadPerHour < 60:
+					intensityTag = "locker"
+				case loadPerHour < 100:
+					intensityTag = "moderat"
+				default:
+					intensityTag = "hochintensiv"
+				}
+				break
+			}
 		}
 	}
+
 	if intensityTag != "" {
 		fields["intensity"] = intensityTag
 	}
