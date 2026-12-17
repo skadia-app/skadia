@@ -1,0 +1,262 @@
+package auth
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"log/slog"
+	"os"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/skadia-app/skadia/services/api/internal/dataimport"
+	"github.com/skadia-app/skadia/services/api/internal/gdprartifacts"
+)
+
+func (h *Handler) insertSingleImportUploadJob(ctx context.Context, jobID, userID string, reservedBytes int64, expiresAt time.Time) error {
+	tx, err := h.DB.Pool.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	if err := lockGDPRTransferAdmission(ctx, tx); err != nil {
+		return err
+	}
+	if err := tx.QueryRow(ctx, `
+		INSERT INTO background_jobs (id, job_type, user_id, status, started_at, updated_at, metadata)
+		SELECT $1, 'data_import', $2, 'uploading', NOW(), NOW(), '{}'::jsonb
+		WHERE NOT EXISTS (
+			SELECT 1 FROM background_jobs
+			WHERE user_id = $2
+			  AND job_type IN ('gdpr_export', 'data_import')
+			  AND status IN ('uploading', 'queued', 'running')
+		)
+		AND (SELECT COUNT(*) FROM background_jobs
+		     WHERE job_type = 'data_import'
+		     AND status IN ('uploading', 'queued', 'running')) < 2
+		RETURNING true`, jobID, userID).Scan(new(bool)); err != nil {
+		return err
+	}
+	if err := h.reserveGDPRArtifactCapacityTx(ctx, tx, gdprArtifactCapacityRequest{
+		JobID:         jobID,
+		UserID:        userID,
+		Backend:       h.gdprArtifactBackendName(),
+		Kind:          "import",
+		ReservedBytes: reservedBytes,
+		ExpiresAt:     expiresAt,
+	}); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
+func (h *Handler) markImportJobFailed(ctx context.Context, jobID, code string) error {
+	_, err := h.DB.Pool.Exec(ctx, `
+		UPDATE background_jobs
+		SET status = 'failed', error = $2, finished_at = NOW(), updated_at = NOW()
+		WHERE id = $1`, jobID, code)
+	return err
+}
+
+// runImportJob transitions the job to running, executes the import, and updates status on completion.
+func (h *Handler) runImportJob(jobID, userID, zipPath string) {
+	ctx := h.shutdownCtx
+
+	// Transition to running.
+	if _, err := h.DB.Pool.Exec(ctx,
+		`UPDATE background_jobs SET status = 'running', updated_at = NOW() WHERE id = $1`, jobID); err != nil {
+		// Log but don't abort — import is more important than status tracking.
+		slog.Warn("data import job: failed to set status=running", "job_id", jobID, "error", err)
+	}
+
+	// Build engine config from handler config.
+	engineCfg := dataimport.EngineConfig{
+		StorageBackend:  h.Config.StorageBackend,
+		LibraryBasePath: h.Config.LibraryBasePath,
+		MaxStorageBytes: h.Config.MaxUserStorageBytes,
+	}
+	engine := &dataimport.Engine{
+		DB:            h.DB.Pool,
+		SettingsStore: h.Settings,
+		Config:        engineCfg,
+	}
+	if h.ShadowFS != nil {
+		engine.ShadowFS = h.ShadowFS
+	}
+
+	src, artifact, legacyPath, err := h.openImportJobSource(ctx, jobID, zipPath)
+	if err != nil {
+		slog.Error("data import job: open source failed", "job_id", jobID, "error", err)
+		if _, dbErr := h.DB.Pool.Exec(ctx,
+			`UPDATE background_jobs SET status = 'failed', error = $2, updated_at = NOW(), finished_at = NOW() WHERE id = $1`,
+			jobID, fmt.Sprintf("open source: %s", err.Error())); dbErr != nil {
+			// Log but don't abort — import is more important than status tracking.
+			slog.Warn("data import job: failed to set status=failed", "job_id", jobID, "error", dbErr)
+		}
+		return
+	}
+	defer src.Close()
+	if artifact != nil && h.ArtifactStore != nil {
+		defer func() {
+			if err := h.ArtifactStore.DeletePrefix(context.Background(), gdprartifacts.ArtifactPrefix{Kind: "import", UserID: userID, JobID: jobID}); err != nil {
+				slog.Warn("data import job: delete staged artifact failed", "job_id", jobID, "error", err)
+				return
+			}
+			_ = h.releaseGDPRArtifactCapacity(context.Background(), jobID, userID, 0)
+		}()
+	} else if legacyPath != "" {
+		defer os.Remove(legacyPath)
+	}
+
+	// Throttle for progress updates: max 1 DB write per second.
+	var lastProgress time.Time
+	var phasesTotal int
+	onProgress := func(ev dataimport.ProgressEvent) {
+		now := time.Now()
+		if now.Sub(lastProgress) < time.Second {
+			return
+		}
+		lastProgress = now
+		if ev.PhasesTotal > 0 {
+			phasesTotal = ev.PhasesTotal
+		}
+		metaJSON, _ := json.Marshal(map[string]any{
+			"phase":             ev.Phase,
+			"phase_name":        ev.PhaseName,
+			"phases_total":      phasesTotal,
+			"table":             ev.Table,
+			"entities_imported": ev.EntitiesImported,
+			"entities_skipped":  ev.EntitiesSkipped,
+			"entities_failed":   ev.EntitiesFailed,
+			"files_total":       ev.FilesTotal,
+			"files_imported":    ev.FilesImported,
+			"bytes_imported":    ev.BytesImported,
+			"message":           ev.Message,
+		})
+		phaseName := dataImportJobPhaseName(ev)
+		if _, err := h.DB.Pool.Exec(ctx,
+			`UPDATE background_jobs
+			 SET progress_current = $2, progress_total = $3,
+			     phase = $4,
+			     metadata = jsonb_set(COALESCE(metadata, '{}'::jsonb), '{import_progress}', $5::jsonb, true),
+			     updated_at = NOW()
+			 WHERE id = $1`,
+			jobID, ev.Phase, phasesTotal, phaseName, metaJSON); err != nil {
+			slog.Warn("data import: update progress failed", "job_id", jobID, "error", err)
+		}
+	}
+
+	result, err := engine.RunImport(ctx, dataimport.ImportInput{
+		Source:       src,
+		TargetUserID: userID,
+		OnProgress:   onProgress,
+	})
+	if err != nil {
+		slog.Error("data import job failed", "job_id", jobID, "error", err)
+		if _, dbErr := h.DB.Pool.Exec(ctx,
+			`UPDATE background_jobs SET status = 'failed', error = $2, updated_at = NOW(), finished_at = NOW() WHERE id = $1`,
+			jobID, err.Error()); dbErr != nil {
+			// Log but don't abort — import is more important than status tracking.
+			slog.Warn("data import job: failed to set status=failed", "job_id", jobID, "error", dbErr)
+		}
+		return
+	}
+
+	// Store result summary in metadata.
+	resultMeta, _ := json.Marshal(map[string]any{
+		"phases_completed":  result.PhasesCompleted,
+		"entities_imported": result.EntitiesImported,
+		"entities_skipped":  result.EntitiesSkipped,
+		"entities_failed":   result.EntitiesFailed,
+		"warnings":          result.Warnings,
+	})
+	if _, err := h.DB.Pool.Exec(ctx,
+		`UPDATE background_jobs
+		 SET status = 'completed', finished_at = NOW(), updated_at = NOW(),
+		     metadata = jsonb_set(COALESCE(metadata, '{}'::jsonb), '{import_result}', $2::jsonb, true)
+		 WHERE id = $1`,
+		jobID, resultMeta); err != nil {
+		// Log but don't abort — import is more important than status tracking.
+		slog.Warn("data import job: failed to set status=completed", "job_id", jobID, "error", err)
+	}
+
+	slog.Info("data import job completed",
+		"job_id", jobID,
+		"user_id", userID,
+		"entities_imported", result.EntitiesImported,
+		"entities_skipped", result.EntitiesSkipped,
+		"entities_failed", result.EntitiesFailed,
+	)
+}
+
+func dataImportJobPhaseName(ev dataimport.ProgressEvent) *string {
+	var key string
+	switch ev.PhaseName {
+	case "files":
+		key = "data_import_files"
+	case "profile":
+		key = "data_import_profile"
+	case "activities":
+		key = "data_import_activities"
+	default:
+		switch ev.Phase {
+		case 0:
+			key = "data_import_files"
+		case 1:
+			key = "data_import_profile"
+		case 5:
+			key = "data_import_activities"
+		case 7:
+			key = "data_import_health"
+		default:
+			key = fmt.Sprintf("data_import_phase_%d", ev.Phase)
+		}
+	}
+	return &key
+}
+
+func (h *Handler) openImportJobSource(ctx context.Context, jobID, fallbackPath string) (dataimport.Source, *gdprartifacts.Artifact, string, error) {
+	var metadata []byte
+	if err := h.DB.Pool.QueryRow(ctx, `SELECT metadata FROM background_jobs WHERE id = $1`, jobID).Scan(&metadata); err != nil {
+		return nil, nil, "", fmt.Errorf("load job metadata: %w", err)
+	}
+	meta, err := gdprartifacts.DecodeJobMetadata(metadata)
+	if err != nil {
+		return nil, nil, "", fmt.Errorf("decode job metadata: %w", err)
+	}
+	if meta.Artifact != nil {
+		if h.ArtifactStore == nil {
+			return nil, nil, "", fmt.Errorf("artifact store not configured")
+		}
+		if meta.Artifact.Format == gdprartifacts.ArtifactFormatMultipart {
+			src, err := dataimport.NewArtifactMultiPartSource(ctx, h.ArtifactStore, *meta.Artifact)
+			if err != nil {
+				return nil, nil, "", err
+			}
+			return src, meta.Artifact, "", nil
+		}
+		if meta.Artifact.Format != gdprartifacts.ArtifactFormatSingleZIP {
+			return nil, nil, "", fmt.Errorf("unsupported import artifact format %q", meta.Artifact.Format)
+		}
+		if len(meta.Artifact.Objects) != 1 {
+			return nil, nil, "", fmt.Errorf("single import artifact has %d objects", len(meta.Artifact.Objects))
+		}
+		src, err := dataimport.NewArtifactZipSource(ctx, h.ArtifactStore, meta.Artifact.Objects[0])
+		if err != nil {
+			return nil, nil, "", err
+		}
+		return src, meta.Artifact, "", nil
+	}
+	path := meta.LegacyFilePath
+	if path == "" {
+		path = fallbackPath
+	}
+	if path == "" {
+		return nil, nil, "", fmt.Errorf("import source missing")
+	}
+	src, err := dataimport.OpenSource(path)
+	if err != nil {
+		return nil, nil, "", err
+	}
+	return src, nil, path, nil
+}
