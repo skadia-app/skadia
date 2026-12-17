@@ -120,6 +120,12 @@ export function useFullscreenChart({
     [data, xMode, enabledStreams, availableStreams, unitOptions.units, formatDistance, formatElevation], // eslint-disable-line react-hooks/exhaustive-deps
     chart => {
       chartInstanceRef.current = chart
+      // A replacement chart starts at its full extent; the persistent map must agree.
+      if (isZoomed) {
+        setIsZoomed(false)
+        setZoomRange(null)
+        clearMapHighlight()
+      }
 
       const xData = xMode === 'distance' ? data.distanceKm : data.elapsedMin
       const xMax = xMode === 'distance' ? data.maxDist : data.maxElapsed
@@ -293,6 +299,7 @@ export function useFullscreenChart({
         chartInstanceRef.current = null
         zr.off('mousemove', zrMarkerMove)
         zr.off('mouseout', zrMarkerOut)
+        if (lastMarkerIdx !== null) moveMarker(null)
       }
     },
   )
