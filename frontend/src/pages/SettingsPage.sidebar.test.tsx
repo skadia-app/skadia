@@ -1,0 +1,144 @@
+import '@testing-library/jest-dom/vitest'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { render, screen, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { MemoryRouter, useLocation } from 'react-router-dom'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { ToastProvider } from '@/lib/toast'
+
+const userState = vi.hoisted(() => ({ isAdmin: false }))
+
+vi.mock('@/providers/UserProvider', () => ({
+  useUser: () => ({
+    user: { id: 1, username: 'demo', email: 'demo@example.com', role: userState.isAdmin ? 'admin' : 'user' },
+    isAdmin: userState.isAdmin,
+  }),
+}))
+
+vi.mock('@/hooks/useCapabilities', () => ({
+  useCapabilities: () => ({ data: undefined }),
+}))
+
+vi.mock('@/lib/globalSportSettings', () => ({
+  useGlobalSportSettings: () => ({
+    getSportColor: () => '#F97316',
+    setSportColor: vi.fn(),
+    resetSportColor: vi.fn(),
+    customColors: {},
+    resetAllColors: vi.fn(),
+    hideUnused: false,
+    setHideUnused: vi.fn(),
+  }),
+}))
+
+vi.mock('@/lib/useEnrichmentSettings', () => ({
+  useEnrichmentSettings: () => ({
+    data: null,
+    isLoading: false,
+    mutation: { isPending: false, mutate: vi.fn() },
+  }),
+}))
+
+vi.mock('@/hooks/useMapLayers', () => ({
+  useMapLayers: () => ({ layers: [], isLoading: false }),
+}))
+
+vi.mock('@/api/settings', () => ({
+  getHotfolderSettings: vi.fn(async () => ({ enabled: false })),
+  updateHotfolderSettings: vi.fn(async () => ({ enabled: false })),
+  getHeatmapSettings: vi.fn(async () => ({})),
+  updateHeatmapSettings: vi.fn(async () => ({})),
+}))
+
+vi.mock('@/api/stats', () => ({
+  fetchSportTypeStats: vi.fn(async () => []),
+}))
+
+vi.mock('@/pages/settings/AdminSettingsTab', () => ({
+  default: ({ hideSubTabBar }: { hideSubTabBar?: boolean }) => (
+    <div data-testid="admin-tab" data-hide-sub-tab-bar={String(Boolean(hideSubTabBar))}>
+      admin panel
+    </div>
+  ),
+}))
+
+vi.mock('@/pages/settings/AccountSettingsTab', () => ({
+  default: () => <div>account panel</div>,
+}))
+
+vi.mock('@/components/WeatherSettings', () => ({
+  WeatherSettings: () => <div>weather settings</div>,
+}))
+
+vi.mock('@/components/AutoTitleDisplayPolicySelect', () => ({
+  AutoTitleDisplayPolicySelect: () => <div>auto title policy</div>,
+}))
+
+vi.mock('@/pages/settings/ValuePlausibilitySettingsSection', () => ({
+  ValuePlausibilitySettingsSection: () => <div>value plausibility</div>,
+}))
+
+import SettingsPage from './SettingsPage'
+
+function LocationProbe() {
+  return <div data-testid="location">{useLocation().search}</div>
+}
+
+function renderSettings(initialEntry: string) {
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  return render(
+    <QueryClientProvider client={queryClient}>
+      <ToastProvider>
+        <MemoryRouter initialEntries={[initialEntry]}>
+          <SettingsPage />
+          <LocationProbe />
+        </MemoryRouter>
+      </ToastProvider>
+    </QueryClientProvider>,
+  )
+}
+
+describe('SettingsPage sidebar and admin gating', () => {
+  beforeEach(() => {
+    userState.isAdmin = false
+  })
+
+  it('falls back to general settings for non-admins opening ?tab=admin', () => {
+    renderSettings('/settings?tab=admin')
+
+    const generalTab = screen.getByRole('tab', { name: 'Allgemein' })
+    expect(generalTab).toHaveAttribute('aria-selected', 'true')
+    expect(generalTab).toHaveAttribute('tabindex', '0')
+    expect(screen.queryByTestId('admin-tab')).not.toBeInTheDocument()
+    expect(screen.getByRole('tabpanel')).toHaveAttribute('id', 'settings-panel-general')
+
+    const mobileSelect = screen.getByRole('combobox') as HTMLSelectElement
+    expect(mobileSelect.value).toBe('general')
+  })
+
+  it('renders separate ARIA-clean tablists for admins and switches admin sections via sidebar and mobile select', async () => {
+    const user = userEvent.setup()
+    userState.isAdmin = true
+
+    renderSettings('/settings?tab=admin&section=data')
+
+    const tablists = screen.getAllByRole('tablist')
+    expect(tablists).toHaveLength(2)
+    for (const tablist of tablists) {
+      for (const child of Array.from(tablist.children)) {
+        expect(child).toHaveAttribute('role', 'tab')
+      }
+    }
+
+    expect(screen.getByTestId('admin-tab')).toHaveAttribute('data-hide-sub-tab-bar', 'true')
+    const adminTablist = tablists[1]
+    expect(within(adminTablist).getByRole('tab', { name: 'Geodaten' })).toHaveAttribute('aria-selected', 'true')
+
+    await user.click(within(adminTablist).getByRole('tab', { name: 'Aufgaben' }))
+    expect(screen.getByTestId('location')).toHaveTextContent('?tab=admin&section=tasks')
+
+    await user.selectOptions(screen.getByRole('combobox'), 'konto')
+    expect(screen.getByTestId('location')).toHaveTextContent('?tab=konto')
+    expect(screen.getByText('account panel')).toBeInTheDocument()
+  })
+})

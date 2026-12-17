@@ -1,9 +1,10 @@
-import { Gauge } from 'lucide-react'
+import { Gauge, Shield, SlidersHorizontal } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import type { ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useCapabilities } from '@/hooks/useCapabilities'
 import { useOpenValueReviewCount } from '@/hooks/useOpenValueReviewCount'
+import { useUser } from '@/providers/UserProvider'
 import { VALUE_CHECK_SCOPE } from '@/lib/reprocessScopes'
 import { featureAvailable, featureConfigured, type CapabilityKey } from '@/lib/deploymentCapabilities'
 
@@ -74,6 +75,19 @@ const sections = [
     descriptionKey: 'reviewDescription',
     icon: PhotoIcon,
   },
+  {
+    to: '/settings',
+    titleKey: 'settingsTitle',
+    descriptionKey: 'settingsDescription',
+    icon: SettingsIcon,
+  },
+  {
+    to: '/settings?tab=admin',
+    titleKey: 'adminTitle',
+    descriptionKey: 'adminDescription',
+    icon: AdminIcon,
+    adminOnly: true,
+  },
 ] satisfies Array<{
   to: string
   titleKey: string
@@ -84,14 +98,19 @@ const sections = [
   showWhenUnconfigured?: boolean
   /** Adds the number of activities with an open value review entry. */
   showsOpenValueReviews?: boolean
+  adminOnly?: boolean
 }>
 
 export default function WorkshopPage() {
   const { t } = useTranslation()
+  const { isAdmin } = useUser()
   const { data: capabilities } = useCapabilities()
   const { count: openValueReviews } = useOpenValueReviewCount()
   const visibleSections = sections
     .map(section => {
+      if (section.adminOnly && !isAdmin) {
+        return null
+      }
       if (!section.requiredCapability) {
         return { ...section, disabled: false }
       }
@@ -171,6 +190,14 @@ export default function WorkshopPage() {
 
 function ValuesIcon() {
   return <Gauge className="w-5 h-5" aria-hidden="true" />
+}
+
+function SettingsIcon() {
+  return <SlidersHorizontal className="w-5 h-5" aria-hidden="true" />
+}
+
+function AdminIcon() {
+  return <Shield className="w-5 h-5" aria-hidden="true" />
 }
 
 function ProfileIcon() {
