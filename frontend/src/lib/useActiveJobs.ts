@@ -288,7 +288,7 @@ export function useActiveJobs() {
           Notification.permission === 'granted'
         ) {
           const title = getJobNotificationTitle(job)
-          new Notification(title, { icon: '/favicon.ico' })
+          new Notification(title, { icon: '/icon-192.png' })
         }
       }
       // A user-cancelled job notifies nobody (the user asked for it) but may

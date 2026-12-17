@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { useSearchParams, Link } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { API_BASE } from '@/api/client'
+import { SkadiaAuthHeader } from '@/components/SkadiaLogo'
 import { getAuthErrorMessage } from './errorMessages'
 
 export default function ConfirmEmailChangePage() {
@@ -39,10 +40,7 @@ export default function ConfirmEmailChangePage() {
   return (
     <div className="min-h-screen flex items-center justify-center bg-white dark:bg-neutral-950">
       <div className="w-full max-w-sm space-y-6 px-4 text-center">
-        <div className="space-y-2">
-          <h1 className="text-3xl font-bold text-accent-DEFAULT tracking-tight">skadia</h1>
-          <p className="text-sm text-neutral-500 dark:text-neutral-400">{t('auth.confirmEmail.title')}</p>
-        </div>
+        <SkadiaAuthHeader subtitle={t('auth.confirmEmail.title')} />
 
         {status === 'loading' && (
           <p className="text-sm text-neutral-500 dark:text-neutral-400">{t('auth.confirmEmail.loading')}</p>

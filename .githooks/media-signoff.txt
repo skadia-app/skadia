@@ -19,3 +19,9 @@
 f7c4df9672f056832b2050de8a1db66b488faab8 services/api/internal/garmin/testdata/sample_type49_sleep.fit
 445d77b6fad2bcecc7b63388e6c74c513fc48de2 services/api/internal/garmin/testdata/sample_type58_spo2.fit
 d121f19dd27f025402cd374c7b1d49af8389972c services/api/internal/garmin/testdata/sample_type68_monitor_main.fit
+
+# Brand icons and web manifest assets
+b136778469e9fbec0b0592a9e4a5bb45ee2d5776 frontend/public/favicon.svg
+cd502963cca6579937fca794a502b5662504521e frontend/public/apple-touch-icon.png
+3bdb21afc901088ff938578e4bda462286ec0790 frontend/public/icon-192.png
+39920d216b3862a1904e512be8eab534c3bd46b6 frontend/public/icon-512.png
