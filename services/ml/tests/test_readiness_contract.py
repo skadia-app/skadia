@@ -202,3 +202,49 @@ def test_refused_envelope_resolves_worker_clock(monkeypatch):
     assert result["missing_factors"] == [
         {"key": key, "reason": "no_data", "last_seen_at": None} for key in readiness.CRITICAL_FACTORS
     ]
+
+
+@pytest.mark.parametrize(
+    "data,expected",
+    [
+        (None, None),
+        ("not-json", None),
+        ({"date": "2026-01-03"}, None),
+        ([], None),
+        ([None, {}], None),
+        ([{"date": "invalid-date"}], None),
+        ([{"date": "2026-01-03"}], "rhr_changepoint_recent"),
+        ('[{"changepoint_date":"2026-01-03T08:00:00+00:00"}]', "rhr_changepoint_recent"),
+        ([{"date": "2025-12-27"}], None),
+    ],
+)
+def test_changepoint_interpretation_resolves_worker_clock(monkeypatch, data, expected):
+    from datetime import UTC, datetime
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime(2026, 1, 3, 12, 0, tzinfo=UTC).astimezone(tz)
+
+    monkeypatch.setattr(readiness, "datetime", Clock)
+    assert readiness._interpret_rhr_changepoint(data, "UTC") == expected
+
+
+@pytest.mark.asyncio
+async def test_combined_changepoint_loader_resolves_worker_steps(monkeypatch):
+    calls = []
+    connection = object()
+
+    async def ensure(conn, user_id):
+        assert conn is connection
+        calls.append(("ensure", user_id))
+
+    async def read(conn, user_id, user_tz):
+        assert conn is connection
+        calls.append(("read", user_id, user_tz))
+        return "rhr_changepoint_recent"
+
+    monkeypatch.setattr(readiness, "_ensure_rhr_changepoint_fresh", ensure)
+    monkeypatch.setattr(readiness, "_read_rhr_changepoint_signal", read)
+    assert await readiness._load_rhr_changepoint_signal(connection, "synthetic-user", "UTC") == "rhr_changepoint_recent"
+    assert calls == [("ensure", "synthetic-user"), ("read", "synthetic-user", "UTC")]
