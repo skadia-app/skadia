@@ -1407,7 +1407,7 @@ class CheckTests(RepoCase):
             net = FakeNet({"https://nodejs.org/dist/index.json": list(entries)})
             return watch.check_node(repo, net)
 
-        entry = watch.json.loads
+        entry = json.loads
         old = entry('{"version": "v24.9.0", "lts": "Krypton"}')
         new = entry('{"version": "v25.1.0", "lts": false}')
         self.assertEqual(check("24\n", old), [])
