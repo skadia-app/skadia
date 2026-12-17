@@ -12,10 +12,10 @@ import {
   type KomootScanResult,
   type KomootJob,
 } from '@/api/komoot'
-import { isImportJobTerminal, useImportJobPolling } from '@/hooks/useImportJobPolling'
+import { useImportJobPolling } from '@/hooks/useImportJobPolling'
 import { FALLBACK_LANGUAGE } from '@/i18n/languages'
 import type { LogEntry } from './ExportImportProgress'
-import { removeSavedImportJob, saveImportJob } from './importJobStorage'
+import { saveImportJob } from './importJobStorage'
 import {
   formatTimestamp,
   importConflictStrategyOptions,
@@ -27,6 +27,8 @@ import {
   komootSelectionUnit,
   type KomootImportSelection,
 } from './importLabels'
+
+import { useImportJobCompletion, useImportJobReconnect } from './useImportJobLifecycle'
 
 // Max log entries to keep
 const MAX_LOG_ENTRIES = 200
@@ -139,59 +141,32 @@ export function KomootImportPanel() {
     }
   }, [])
 
-  // Reconnect: stored running job
-  useEffect(() => {
-    const saved = localStorage.getItem(STORAGE_KEY)
-    if (!saved) return
-    const lifetime = new AbortController()
-    const stillRestoring = () =>
-      !lifetime.signal.aborted && !hasAcknowledgedJobRef.current && localStorage.getItem(STORAGE_KEY) === saved
-    ;(async () => {
-      try {
-        const { jobId: savedId, selection } = JSON.parse(saved) as { jobId: string; selection?: KomootImportSelection }
-        if (!savedId) {
-          localStorage.removeItem(STORAGE_KEY)
-          return
-        }
-        const j = await getKomootImportJob(savedId, lifetime.signal)
-        if (!stillRestoring()) return
-        if (isImportJobTerminal(j.status)) {
-          localStorage.removeItem(STORAGE_KEY)
-          return
-        }
-        if (selection) {
-          selectionRef.current = selection
-          setImportRecorded(selection.importRecorded)
-          setImportPlanned(selection.importPlanned)
-          setImportPhotos(selection.importPhotos)
-        }
-        setJobId(savedId)
-        setPhase('import')
-        setImporting(true)
-        setImportError(null)
-        lastPhaseRef.current = null
-        lastProgressRef.current = -1
-        appendLog(t('importsPage.log.reconnecting'))
-      } catch {
-        if (stillRestoring()) localStorage.removeItem(STORAGE_KEY)
-      }
-    })()
-    return () => {
-      lifetime.abort()
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
+  useImportJobReconnect({
+    storageKey: STORAGE_KEY,
+    hasAcknowledgedJobRef,
+    fetchJob: getKomootImportJob,
+    onStoredSelection: (selection: KomootImportSelection) => {
+      selectionRef.current = selection
+      setImportRecorded(selection.importRecorded)
+      setImportPlanned(selection.importPlanned)
+      setImportPhotos(selection.importPhotos)
+    },
+    onReconnect: savedId => {
+      setJobId(savedId)
+      setPhase('import')
+      setImporting(true)
+      setImportError(null)
+      lastPhaseRef.current = null
+      lastProgressRef.current = -1
+      appendLog(t('importsPage.log.reconnecting'))
+    },
+  })
 
   useEffect(() => {
     logEndRef.current?.scrollIntoView({ behavior: 'smooth' })
   }, [log])
 
-  useEffect(() => {
-    if (job && isImportJobTerminal(job.status)) {
-      setImporting(false)
-      removeSavedImportJob(STORAGE_KEY, job.id)
-    }
-  }, [job])
+  useImportJobCompletion(job, STORAGE_KEY, setImporting)
 
   async function handleLogin() {
     if (!email.trim() || !password) return

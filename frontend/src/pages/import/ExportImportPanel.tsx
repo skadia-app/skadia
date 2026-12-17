@@ -8,11 +8,13 @@ import {
   type ScanResult,
   type ImportOptions,
 } from '@/api/importWizard'
-import { isImportJobTerminal, useImportJobPolling } from '@/hooks/useImportJobPolling'
+import { useImportJobPolling } from '@/hooks/useImportJobPolling'
 import { ConfigPhase, ScanResultsView, StepIndicator, type WizardPhase } from './ExportImportPhases'
 import { ImportPhase, type ImportJob, type LogEntry } from './ExportImportProgress'
-import { removeSavedImportJob, saveImportJob } from './importJobStorage'
+import { saveImportJob } from './importJobStorage'
 import { importCurrentModuleLabel } from './importLabels'
+
+import { useImportJobCompletion, useImportJobReconnect } from './useImportJobLifecycle'
 
 // Max log entries to keep
 const MAX_LOG_ENTRIES = 200
@@ -89,66 +91,31 @@ export function ExportImportPanel({
     }
   })
 
-  // Reconnect: restore a running job from localStorage
-  // Check job status first; reconnect only when it is still running.
-  useEffect(() => {
-    const saved = localStorage.getItem(STORAGE_KEY)
-    if (!saved) return
-    const lifetime = new AbortController()
-    const stillRestoring = () =>
-      !lifetime.signal.aborted && !hasAcknowledgedJobRef.current && localStorage.getItem(STORAGE_KEY) === saved
-    ;(async () => {
-      try {
-        const { jobId: savedId } = JSON.parse(saved) as { jobId: string }
-        if (!savedId) {
-          localStorage.removeItem(STORAGE_KEY)
-          return
-        }
-
-        const j = await pollFn(savedId, lifetime.signal)
-        if (!stillRestoring()) return
-        if (isImportJobTerminal(j.status)) {
-          // Job already finished; clean up localStorage and keep the UI in scan phase.
-          localStorage.removeItem(STORAGE_KEY)
-          return
-        }
-        // Job is still running; reconnect.
-        setJobId(savedId)
-        setPhase('import')
-        setImporting(true)
-        setImportError(null)
-        lastModuleRef.current = null
-        appendLog(t('importsPage.log.reconnecting'))
-      } catch {
-        // Job is no longer in the DB or the network failed; clear localStorage without reconnecting.
-        if (stillRestoring()) localStorage.removeItem(STORAGE_KEY)
-      }
-    })()
-    return () => {
-      lifetime.abort()
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
+  useImportJobReconnect({
+    storageKey: STORAGE_KEY,
+    hasAcknowledgedJobRef,
+    fetchJob: pollFn,
+    onReconnect: savedId => {
+      setJobId(savedId)
+      setPhase('import')
+      setImporting(true)
+      setImportError(null)
+      lastModuleRef.current = null
+      appendLog(t('importsPage.log.reconnecting'))
+    },
+  })
 
   // Auto-scroll log to bottom
   useEffect(() => {
     logEndRef.current?.scrollIntoView({ behavior: 'smooth' })
   }, [log])
 
-  // Check fusion candidates when the job completes.
-  useEffect(() => {
-    if (job && isImportJobTerminal(job.status)) {
-      setImporting(false)
-      removeSavedImportJob(STORAGE_KEY, job.id)
-
-      if (job.status === 'completed') {
-        getFusionQueue(5)
-          .then(resp => setFusionCount(resp.items.length))
-          .catch(() => setFusionCount(null))
-      }
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [job])
+  // Check fusion candidates when an export import completes successfully.
+  useImportJobCompletion(job, STORAGE_KEY, setImporting, () => {
+    getFusionQueue(5)
+      .then(resp => setFusionCount(resp.items.length))
+      .catch(() => setFusionCount(null))
+  })
 
   function appendLog(message: string, kind: LogEntry['kind'] = 'info') {
     setLog(prev => {
