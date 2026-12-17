@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"io"
 	"log/slog"
 	"net/http"
 	"slices"
@@ -13,9 +12,7 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
-	"github.com/google/uuid"
 
-	"github.com/skadia-app/skadia/services/api/internal/capabilities"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/middleware"
@@ -23,27 +20,6 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/shutdown"
 	"github.com/skadia-app/skadia/services/api/internal/tasks"
 )
-
-type segmentPublishRequest struct {
-	OperationID                    string `json:"operation_id"`
-	SourceActivityPublishConfirmed bool   `json:"source_activity_publish_confirmed,omitempty"`
-}
-
-func decodeSegmentPublishRequest(r *http.Request) (segmentPublishRequest, error) {
-	var req segmentPublishRequest
-	if r.Body != nil {
-		err := json.NewDecoder(r.Body).Decode(&req)
-		if err != nil && !errors.Is(err, io.EOF) {
-			return req, err
-		}
-	}
-	if strings.TrimSpace(req.OperationID) == "" {
-		req.OperationID = "publish:" + uuid.NewString()
-	} else {
-		req.OperationID = strings.TrimSpace(req.OperationID)
-	}
-	return req, nil
-}
 
 func (h *Handler) ListSegments(w http.ResponseWriter, r *http.Request) {
 	userID := middleware.GetUserID(r.Context())
@@ -672,72 +648,4 @@ func (h *Handler) DeleteSegment(w http.ResponseWriter, r *http.Request) {
 	}
 
 	w.WriteHeader(http.StatusNoContent)
-}
-
-// PublishSegment transitions a non-public segment to public and queues durable
-// recalculation activities so all users' matching activities are processed.
-func (h *Handler) PublishSegment(w http.ResponseWriter, r *http.Request) {
-	userID, ok := httputil.RequireUserID(w, r)
-	if !ok {
-		return
-	}
-	id := chi.URLParam(r, "id")
-	isAdmin, _ := r.Context().Value(middleware.IsAdminKey).(bool)
-	if !h.requireFeatureAvailable(w, r, capabilities.KeySegmentPublish) {
-		return
-	}
-	publishReq, err := decodeSegmentPublishRequest(r)
-	if err != nil {
-		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "invalid request body", r.URL.Path)
-		return
-	}
-
-	// Get segment to verify ownership and retrieve name for job display.
-	// Admins may publish any non-public segment they can read.
-	seg, err := h.DB.GetSegment(r.Context(), id, userID, isAdmin, false)
-
-	if err != nil {
-		slog.Error("publish segment: get segment failed", "segment_id", id, "error", err)
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to get segment", r.URL.Path)
-		return
-	}
-	if seg == nil || (seg.CreatedBy != userID && !isAdmin) {
-		httputil.WriteError(w, http.StatusNotFound, "Not Found", "segment not found or not owned", r.URL.Path)
-		return
-	}
-	if seg.Visibility == "public" {
-		httputil.WriteJSON(w, http.StatusOK, map[string]any{"status": "already_public"})
-		return
-	}
-
-	published, runID, total, err := h.DB.PublishSegmentAndSeedRecalculationRun(r.Context(), id, userID, isAdmin, publishReq.OperationID, publishReq.SourceActivityPublishConfirmed, map[string]any{
-		"source":      "segment_publish",
-		"visibility":  "user_visible",
-		"entity_name": seg.Name,
-	})
-	if err != nil {
-		if errors.Is(err, database.ErrSegmentPublishPrivacyConfirmationRequired) {
-			httputil.WriteError(w, http.StatusConflict, "Privacy Confirmation Required", "source activity intersects an active privacy zone; confirm publishing the current segment/course geometry", r.URL.Path)
-			return
-		}
-		if errors.Is(err, database.ErrRoutePublicationValidation) {
-			httputil.WriteError(w, http.StatusUnprocessableEntity, "Validation Error", err.Error(), r.URL.Path)
-			return
-		}
-		slog.Error("publish segment failed", "segment_id", id, "error", err)
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to publish segment", r.URL.Path)
-		return
-	}
-	if !published {
-		// Race: another request already published it between our check and this call.
-		httputil.WriteJSON(w, http.StatusOK, map[string]any{"status": "already_public"})
-		return
-	}
-	h.startSegmentRecalculationRuns("segment-publish")
-
-	httputil.WriteJSON(w, http.StatusAccepted, map[string]any{
-		"status":           "publish queued",
-		"run_id":           runID,
-		"total_activities": total,
-	})
 }
