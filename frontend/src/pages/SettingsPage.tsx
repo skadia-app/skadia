@@ -2,9 +2,6 @@ import { useCallback } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { useUser } from '@/providers/UserProvider'
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { getHotfolderSettings, updateHotfolderSettings } from '@/api/settings'
-import { useToast } from '@/lib/toast'
 import FileSchemaSettings from '@/components/FileSchemaSettings'
 import LLMSettingsPage from './LLMSettingsPage'
 import ChatProfileSettings from '@/components/ChatProfileSettings'
@@ -19,7 +16,6 @@ import { NotificationSettingsSection } from '@/pages/settings/NotificationSettin
 import { ValuePlausibilitySettingsSection } from '@/pages/settings/ValuePlausibilitySettingsSection'
 import { UserCustomLayersSection } from '@/components/UserCustomLayersSection'
 import AvailableRegions, { GeodataAdminHint } from '@/components/geodata/AvailableRegions'
-import Toggle from '@/components/Toggle'
 import { featureConfigured } from '@/lib/deploymentCapabilities'
 import { useCapabilities } from '@/hooks/useCapabilities'
 import { AutomatischeAnalysenSection } from '@/pages/settings/AnalysisSettingsSection'
@@ -29,6 +25,7 @@ import { HeatmapSettingsSection } from '@/pages/settings/HeatmapSettingsSection'
 import { ImportSettingsSection } from '@/pages/settings/ImportSettingsSection'
 import { SettingsMobileNavigation, SettingsSidebar, type SettingsTab } from '@/pages/settings/SettingsNavigation'
 import { GeneralSettingsContent } from '@/pages/settings/GeneralSettingsContent'
+import { HotfolderSettingsSection, useHotfolderSettings } from '@/pages/settings/HotfolderSettingsSection'
 
 export { GeosearchOnlineSection }
 
@@ -39,9 +36,7 @@ export { AutomatischeAnalysenSection }
 const VALID_TABS = new Set<SettingsTab>(['general', 'import', 'karte', 'analysen', 'ai', 'konto', 'admin'])
 
 export default function SettingsPage() {
-  const { addToast } = useToast()
   const { t } = useTranslation()
-  const queryClient = useQueryClient()
   const { isAdmin } = useUser()
   const { data: capabilities } = useCapabilities()
   const [searchParams, setSearchParams] = useSearchParams()
@@ -82,20 +77,7 @@ export default function SettingsPage() {
     [setSearchParams],
   )
 
-  const { data: settings, isLoading } = useQuery({
-    queryKey: ['hotfolder-settings'],
-    queryFn: getHotfolderSettings,
-    enabled: activeTab === 'import',
-  })
-
-  const toggleMutation = useMutation({
-    mutationFn: updateHotfolderSettings,
-    onSuccess: data => queryClient.setQueryData(['hotfolder-settings'], data),
-    onError: () => {
-      addToast({ type: 'error', title: t('settingsPage.import.hotfolderSaveFailed'), duration: 0 })
-      queryClient.invalidateQueries({ queryKey: ['hotfolder-settings'] })
-    },
-  })
+  const hotfolder = useHotfolderSettings(activeTab === 'import')
 
   return (
     <div className="space-y-6">
@@ -168,70 +150,7 @@ export default function SettingsPage() {
           {activeTab === 'import' && (
             <div role="tabpanel" id="settings-panel-import" aria-labelledby="settings-tab-import" className="space-y-8">
               {/* Hotfolder */}
-              <section className="border border-neutral-200 dark:border-neutral-800 rounded-xl p-6 space-y-4">
-                <div className="flex items-start justify-between">
-                  <div>
-                    <h2 className="text-lg font-medium text-neutral-900 dark:text-neutral-100">
-                      {t('settingsPage.import.hotfolderTitle')}
-                    </h2>
-                    <p className="text-sm text-neutral-500 dark:text-neutral-400 mt-1">
-                      {t('settingsPage.import.hotfolderDescription')}
-                    </p>
-                    {settings && !settings.can_edit && (
-                      <p className="mt-1 text-sm text-neutral-500 dark:text-neutral-400">
-                        {t('settingsPage.import.hotfolderManaged')}
-                      </p>
-                    )}
-                  </div>
-
-                  <Toggle
-                    checked={!!settings?.hotfolder_enabled}
-                    onChange={enabled => toggleMutation.mutate(enabled)}
-                    disabled={!settings?.can_edit || toggleMutation.isPending}
-                    aria-label={t('settingsPage.import.hotfolderToggle')}
-                  />
-                </div>
-
-                {isLoading ? (
-                  <p className="text-sm text-neutral-400">{t('settingsPage.loading')}</p>
-                ) : !settings ? (
-                  <p className="text-sm text-red-600 dark:text-red-400">
-                    {t('settingsPage.import.hotfolderLoadFailed')}
-                  </p>
-                ) : (
-                  <>
-                    <div className="flex items-center gap-2 text-sm">
-                      <span className="text-neutral-500 dark:text-neutral-400">
-                        {t('settingsPage.import.pathLabel')}
-                      </span>
-                      <span className="font-mono text-neutral-800 dark:text-neutral-200 bg-neutral-50 dark:bg-neutral-800 px-2 py-1 rounded">
-                        {settings?.hotfolder_path || t('settingsPage.import.notConfigured')}
-                      </span>
-                    </div>
-
-                    <div className="flex items-center gap-2 text-sm">
-                      <span className="text-neutral-500 dark:text-neutral-400">
-                        {t('settingsPage.import.statusLabel')}
-                      </span>
-                      {settings?.hotfolder_active ? (
-                        <span className="inline-flex items-center gap-1.5">
-                          <span className="w-2 h-2 rounded-full bg-emerald-500" />
-                          <span className="text-emerald-600 dark:text-emerald-400">
-                            {t('settingsPage.import.active')}
-                          </span>
-                        </span>
-                      ) : (
-                        <span className="inline-flex items-center gap-1.5">
-                          <span className="w-2 h-2 rounded-full bg-neutral-400" />
-                          <span className="text-neutral-500 dark:text-neutral-400">
-                            {t('settingsPage.import.inactive')}
-                          </span>
-                        </span>
-                      )}
-                    </div>
-                  </>
-                )}
-              </section>
+              <HotfolderSettingsSection {...hotfolder} />
 
               {/* File storage */}
               <FileSchemaSettings />
