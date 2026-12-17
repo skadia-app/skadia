@@ -9,10 +9,7 @@ import {
   makeTestRoute,
 } from './useRoutePlanner.test-support'
 
-// ── P6 null-initial-state + profile lifecycle tests ───────────────────────────
-// Migrated from the flat hooks/useRoutePlanner.test.tsx (P6 block).
-
-describe('useRoutePlanner (P6 null-initial-state)', () => {
+describe('useRoutePlanner profile lifecycle without an initial profile', () => {
   let qc: QueryClient
 
   beforeEach(async () => {
