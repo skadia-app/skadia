@@ -20,97 +20,36 @@ import {
   startMultipartDataImport,
   cancelMultipartDataImport,
   type DataExportStatus,
-  type DataImportStatus,
 } from '@/api/auth'
 import { triggerNativeDownload } from '@/api/client'
 import { FALLBACK_LANGUAGE } from '@/i18n/languages'
 import { SettingsSection as Section } from '@/components/ui/SettingsSection'
 import ApiKeysSection from './ApiKeysSection'
 import { getAccountErrorMessage } from './account/accountErrorMessage'
+import { abortableSleep } from './account/abortableSleep'
+import {
+  formatBytes,
+  formatDataImportProgressMessage,
+  parseImportResult,
+  webImportPartLimitBytes,
+  type ImportResult,
+  type MultipartManifest,
+  type MultipartManifestPart,
+} from './account/backupImport'
 import EmailSection from './account/EmailSection'
 import PasswordSection from './account/PasswordSection'
 import PreferencesSection from './account/PreferencesSection'
 import ProfileSection from './account/ProfileSection'
 import SessionsSection from './account/SessionsSection'
 
+export { formatDataImportProgressMessage } from './account/backupImport'
+
 // ── Data Import Section ─────────────────────────────────────────────────────
 
 type ImportPhase = 'upload' | 'progress' | 'result'
 type ImportMode = 'single' | 'multipart'
 
-interface ImportResult {
-  imported: number
-  skipped: number
-  errors: string[]
-}
-
-interface MultipartManifestPart {
-  name: string
-  role?: string
-  sha256?: string
-  size_bytes?: number
-}
-
-interface MultipartManifest {
-  format_version?: number
-  multipart?: boolean
-  parts?: MultipartManifestPart[]
-  [key: string]: unknown
-}
-
-const webImportPartLimitBytes = 4 * 1024 * 1024 * 1024
 const accountDeletionConfirmation = 'ACCOUNT LÖSCHEN'
-interface TranslationFn {
-  (key: string): string
-  (key: string, options: Record<string, unknown>): string
-}
-
-export function formatDataImportProgressMessage(status: DataImportStatus, t: TranslationFn): string | null {
-  const phaseName = status.phase_name ?? status.metadata?.phase_name
-  const phase = status.phase ?? status.metadata?.phase
-
-  switch (phaseName) {
-    case 'files':
-      return t('account.dataImport.progress.files')
-    case 'profile':
-      return t('account.dataImport.progress.profile')
-    case 'activities':
-      return t('account.dataImport.progress.activities')
-    case 'health':
-      return t('account.dataImport.progress.health')
-    default:
-      break
-  }
-
-  if (typeof phase === 'number') {
-    switch (phase) {
-      case 5:
-        return t('account.dataImport.progress.activities')
-      case 6:
-        return t('account.dataImport.progress.activityData')
-      case 7:
-        return t('account.dataImport.progress.health')
-      case 8:
-        return t('account.dataImport.progress.references')
-      case 9:
-        return t('account.dataImport.progress.jsonReferences')
-      case 10:
-        return t('account.dataImport.progress.enrichment')
-      default:
-        return t('account.dataImport.progress.phase', { phase })
-    }
-  }
-
-  if (
-    typeof status.entities_imported === 'number' ||
-    typeof status.entities_skipped === 'number' ||
-    typeof status.entities_failed === 'number'
-  ) {
-    return t('account.dataImport.progress.data')
-  }
-
-  return null
-}
 
 function isValidMultipartPartName(name: string): boolean {
   return name === 'metadata.zip' || /^files-\d{4}\.zip$/.test(name)
@@ -122,39 +61,6 @@ function multipartExpectedParts(manifest: MultipartManifest): MultipartManifestP
     return [{ name: 'metadata.zip', role: 'metadata' }, ...parts]
   }
   return parts
-}
-
-function formatBytes(bytes: number): string {
-  if (bytes >= 1024 * 1024 * 1024) return `${(bytes / 1024 / 1024 / 1024).toFixed(1)} GB`
-  if (bytes >= 1024 * 1024) return `${(bytes / 1024 / 1024).toFixed(1)} MB`
-  return `${Math.max(1, Math.round(bytes / 1024))} KB`
-}
-
-function parseImportResult(status: DataImportStatus): ImportResult {
-  // The backend encodes final counts in metadata.message as JSON or
-  // falls back to a plain message. We attempt a best-effort parse.
-  if (
-    typeof status.entities_imported === 'number' ||
-    typeof status.entities_skipped === 'number' ||
-    typeof status.entities_failed === 'number'
-  ) {
-    return {
-      imported: status.entities_imported ?? 0,
-      skipped: status.entities_skipped ?? 0,
-      errors: status.error ? [status.error] : [],
-    }
-  }
-  const msg = status.metadata?.message ?? status.message ?? ''
-  try {
-    const parsed = JSON.parse(msg) as Partial<ImportResult>
-    return {
-      imported: parsed.imported ?? 0,
-      skipped: parsed.skipped ?? 0,
-      errors: Array.isArray(parsed.errors) ? parsed.errors : [],
-    }
-  } catch {
-    return { imported: 0, skipped: 0, errors: status.error ? [status.error] : [] }
-  }
 }
 
 function DataImportSection() {
@@ -639,28 +545,6 @@ function DataImportSection() {
 }
 
 // ── Danger Zone Section ─────────────────────────────────────────────────────
-
-// abortableSleep resolves after `ms` milliseconds, or rejects with an
-// AbortError immediately when the signal is aborted. This avoids letting a
-// pending setTimeout race past a component unmount.
-function abortableSleep(ms: number, signal: AbortSignal): Promise<void> {
-  return new Promise((resolve, reject) => {
-    if (signal.aborted) {
-      reject(new DOMException('Aborted', 'AbortError'))
-      return
-    }
-    const timer = setTimeout(() => {
-      signal.removeEventListener('abort', onAbort)
-      resolve()
-    }, ms)
-    const onAbort = () => {
-      clearTimeout(timer)
-      signal.removeEventListener('abort', onAbort)
-      reject(new DOMException('Aborted', 'AbortError'))
-    }
-    signal.addEventListener('abort', onAbort)
-  })
-}
 
 function formatExportExpiry(iso: string | undefined, locale: string): string | null {
   if (!iso) return null
