@@ -1,4 +1,7 @@
 import { useEffect, type RefObject } from 'react'
+import { ApiError } from '@/api/client'
+import { fetchImportJob } from '@/hooks/fetchImportJob'
+import { readSavedImportJob } from './importJobStorage'
 import { isImportJobTerminal } from '@/hooks/useImportJobPolling'
 
 interface ReconnectOptions<Selection> {
@@ -18,34 +21,40 @@ export function useImportJobReconnect<Selection = unknown>({
 }: ReconnectOptions<Selection>) {
   // Restore once for each mounted provider panel, not after later renders or translation updates.
   useEffect(() => {
-    const saved = localStorage.getItem(storageKey)
+    const saved = readSavedImportJob(storageKey)
     if (!saved) return
+    let snapshot: { jobId?: unknown; selection?: Selection } | null
+    try {
+      snapshot = JSON.parse(saved)
+    } catch {
+      return
+    }
+    if (typeof snapshot?.jobId !== 'string' || !snapshot.jobId.trim()) return
+    const { jobId, selection } = snapshot
     const lifetime = new AbortController()
+    let retryTimer: ReturnType<typeof setTimeout> | undefined
     const stillRestoring = () =>
-      !lifetime.signal.aborted && !hasAcknowledgedJobRef.current && localStorage.getItem(storageKey) === saved
+      !lifetime.signal.aborted && !hasAcknowledgedJobRef.current && readSavedImportJob(storageKey) === saved
 
-    async function reconnect(snapshot: string) {
+    async function reconnect() {
+      if (!stillRestoring()) return
       try {
-        const { jobId, selection } = JSON.parse(snapshot) as { jobId: string; selection?: Selection }
-        if (!jobId) {
-          return
-        }
-
-        const job = await fetchJob(jobId, lifetime.signal)
-        if (!stillRestoring()) return
-        if (isImportJobTerminal(job.status)) {
-          return
-        }
+        const job = await fetchImportJob(signal => fetchJob(jobId, signal), lifetime.signal)
+        if (!stillRestoring() || isImportJobTerminal(job.status)) return
         if (selection) onStoredSelection?.(selection)
-
         onReconnect(jobId)
-      } catch {
-        // Keep the last-known pointer: reads and deletes are not atomic across tabs.
+      } catch (error) {
+        // Missing/forbidden jobs cannot be restored; keep the shared pointer intact.
+        if (error instanceof ApiError && [401, 403, 404].includes(error.status)) return
+        if (stillRestoring()) retryTimer = setTimeout(() => void reconnect(), 2000)
       }
     }
 
-    void reconnect(saved)
-    return () => lifetime.abort()
+    void reconnect()
+    return () => {
+      lifetime.abort()
+      clearTimeout(retryTimer)
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 }

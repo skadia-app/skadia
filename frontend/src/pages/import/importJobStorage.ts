@@ -9,3 +9,11 @@ export function saveImportJob(storageKey: string, jobId: string, selection?: Kom
     // Reconnect storage is optional; the current panel can still follow the accepted job.
   }
 }
+
+export function readSavedImportJob(storageKey: string): string | null {
+  try {
+    return localStorage.getItem(storageKey)
+  } catch {
+    return null
+  }
+}

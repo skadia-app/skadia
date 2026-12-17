@@ -37,7 +37,8 @@ const { readJob, startJob } = vi.hoisted(() => ({
   startJob: vi.fn<(path: string) => Promise<StartResult>>(),
 }))
 
-vi.mock('@/api/client', () => ({
+vi.mock('@/api/client', async importOriginal => ({
+  ...(await importOriginal<typeof import('@/api/client')>()),
   apiClient: (path: string, options?: { signal?: AbortSignal }) => {
     if (path === '/import/komoot/credentials') return Promise.resolve({ has_credentials: true, email: '' })
     if (path === '/import/komoot/scan') {
