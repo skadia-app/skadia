@@ -120,10 +120,14 @@
     "assistant": "Asistente",
     "routes": "Rutas",
     "segments": "Segmentos",
-    "imports": "Imports",
+    "imports": "Importaciones",
+    "training": "Entrenamiento",
+    "gear": "Equipo",
     "workshop": "Taller",
+    "workshopOverview": "Vista general del taller",
     "settings": "Ajustes",
     "more": "Más",
+    "openMenu": "Abrir menú",
     "toggleColorScheme": "Cambiar tema"
   },
   "importHub": {
@@ -1408,7 +1412,7 @@
       },
       "requestCreated": {
         "title": "Nueva solicitud de zona",
-        "body": "Solicitado: «{{name}}» con {{features}}. Encontrarás la solicitud en Admin › Datos."
+        "body": "Solicitado: «{{name}}» con {{features}}. Encontrarás la solicitud en Admin › Geodatos."
       },
       "requestDeclined": {
         "title": "Solicitud de zona rechazada",
@@ -1579,7 +1583,7 @@
       "status": "Estado",
       "storage": "Almacenamiento",
       "system": "Sistema",
-      "data": "Datos",
+      "data": "Geodatos",
       "tasks": "Tareas",
       "layers": "Capas del mapa"
     },
@@ -2385,9 +2389,9 @@
         "savedRouteKept": "El trazado guardado se muestra sin cambios.",
         "noDataTitle": "No hay datos de enrutamiento para {{router}} en esta zona",
         "noDataDescription": "La administración de este servidor puede añadir datos de enrutamiento para la zona.",
-        "noDataAdminDescription": "Añade la zona con la función «{{feature}}» en <a>Admin › Datos</a>. El enlace abre una pestaña nueva y tu planificación se queda aquí. Después se podrá recalcular la ruta aquí.",
+        "noDataAdminDescription": "Añade la zona con la función «{{feature}}» en <a>Admin › Geodatos</a>. El enlace abre una pestaña nueva y tu planificación se queda aquí. Después se podrá recalcular la ruta aquí.",
         "unavailableSwitchDescription": "Inténtalo más tarde o elige el otro router.",
-        "noDataAdminGeneralDescription": "Crea en <a>Admin › Datos</a> una zona con la función «{{feature}}» que contenga tus waypoints. El enlace abre una pestaña nueva y tu planificación se queda aquí."
+        "noDataAdminGeneralDescription": "Crea en <a>Admin › Geodatos</a> una zona con la función «{{feature}}» que contenga tus waypoints. El enlace abre una pestaña nueva y tu planificación se queda aquí."
       },
       "waypointNoRoutingData": "Sin datos de enrutamiento"
     },
@@ -5369,7 +5373,7 @@
       "ariaLabel": "Categorías de ajustes",
       "general": "General",
       "import": "Importación",
-      "map": "Mapa y geodatos",
+      "map": "Mapa",
       "account": "Cuenta",
       "analysis": "Análisis",
       "ai": "AI & ML",
@@ -8691,7 +8695,11 @@
         "valuesOpen_other": "{{count}} avisos abiertos",
         "valuesNone": "Ningún aviso abierto",
         "tasksTitle": "Tareas programadas",
-        "tasksDescription": "Ver, cambiar y ejecutar al momento tus reprocesamientos programados y periódicos"
+        "tasksDescription": "Ver, cambiar y ejecutar al momento tus reprocesamientos programados y periódicos",
+        "settingsTitle": "Ajustes",
+        "settingsDescription": "Personalizar apariencia, cuenta, importaciones, mapa, análisis y opciones de IA",
+        "adminTitle": "Administración",
+        "adminDescription": "Gestionar usuarios, estado del sistema, almacenamiento, geodatos, tareas y capas del mapa"
       }
     },
     "reprocess": {
@@ -11645,7 +11653,7 @@
       "unavailable": "no disponible",
       "empty": "Todavía no hay zonas configuradas en este servidor.",
       "loadError": "No se pudieron cargar las zonas.",
-      "adminHint": "Gestiona las zonas y los geodatos de este servidor en <a>Admin › Datos</a>."
+      "adminHint": "Gestiona las zonas y los geodatos de este servidor en <a>Admin › Geodatos</a>."
     },
     "source_remove": {
       "file_kept": "No se pudo eliminar el archivo cartográfico {{source}} y se conservó en el servidor. La zona se eliminó de todos modos. Elimina el archivo manualmente para liberar espacio."

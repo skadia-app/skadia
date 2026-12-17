@@ -135,7 +135,7 @@ describe('RouteFailureNotice', () => {
     it('links admins to the Daten tab with the rectangle around the points', () => {
       mockUser.isAdmin = true
       renderNotice(noData())
-      const link = screen.getByRole('link', { name: 'Admin › Daten' })
+      const link = screen.getByRole('link', { name: 'Admin › Geodaten' })
       expect(link).toHaveAttribute(
         'href',
         `${GEODATA_ADMIN_PATH}&add=bbox&bbox=10.9,46.9,11.3,47.3&features=routing_badrouter`,
@@ -150,7 +150,7 @@ describe('RouteFailureNotice', () => {
       renderNotice(noData({ engine: 'brouter' }))
       expect(screen.getByRole('alert')).toHaveTextContent('Für dieses Gebiet fehlen die Routing-Daten für BRouter')
       expect(screen.getByRole('alert')).toHaveTextContent('mit der Funktion „Routenplanung (BRouter)“')
-      expect(screen.getByRole('link', { name: 'Admin › Daten' }).getAttribute('href')).toMatch(
+      expect(screen.getByRole('link', { name: 'Admin › Geodaten' }).getAttribute('href')).toMatch(
         /&features=routing_brouter$/,
       )
     })
@@ -167,7 +167,7 @@ describe('RouteFailureNotice', () => {
         }),
       )
       await waitFor(() =>
-        expect(screen.getByRole('link', { name: 'Admin › Daten' })).toHaveAttribute(
+        expect(screen.getByRole('link', { name: 'Admin › Geodaten' })).toHaveAttribute(
           'href',
           `${GEODATA_ADMIN_PATH}&add=bbox&bbox=10.9,46.9,12,47.7&features=routing_badrouter`,
         ),
@@ -188,7 +188,7 @@ describe('RouteFailureNotice', () => {
       )
       await waitFor(() => expect(mockSettings.getAdminSettings).toHaveBeenCalled())
       await waitFor(() =>
-        expect(screen.getByRole('link', { name: 'Admin › Daten' })).toHaveAttribute(
+        expect(screen.getByRole('link', { name: 'Admin › Geodaten' })).toHaveAttribute(
           'href',
           `${GEODATA_ADMIN_PATH}&add=bbox&bbox=10.9,46.9,11.3,47.3&features=routing_badrouter`,
         ),
@@ -209,7 +209,7 @@ describe('RouteFailureNotice', () => {
     it('opens the Daten tab in a new tab, so the planning stays', () => {
       mockUser.isAdmin = true
       renderNotice(noData())
-      const link = screen.getByRole('link', { name: 'Admin › Daten' })
+      const link = screen.getByRole('link', { name: 'Admin › Geodaten' })
       expect(link).toHaveAttribute('target', '_blank')
       expect(link).toHaveAttribute('rel', 'noopener noreferrer')
       expect(screen.getByRole('alert')).toHaveTextContent(
@@ -220,13 +220,13 @@ describe('RouteFailureNotice', () => {
     it('links admins to the Daten tab itself when no point is named, without the text for other users', () => {
       mockUser.isAdmin = true
       renderNotice(noData({ noDataWaypointIds: [], noDataPoints: [] }))
-      const link = screen.getByRole('link', { name: 'Admin › Daten' })
+      const link = screen.getByRole('link', { name: 'Admin › Geodaten' })
       expect(link).toHaveAttribute('href', GEODATA_ADMIN_PATH)
       expect(link).toHaveAttribute('target', '_blank')
       const alert = screen.getByRole('alert')
       expect(alert).toHaveTextContent('Für dieses Gebiet fehlen die Routing-Daten für BadRouter')
       expect(alert).toHaveTextContent(
-        'Lege unter Admin › Daten ein Gebiet mit der Funktion „Routenplanung mit Vorschlägen (BadRouter)“ an, das deine Wegpunkte enthält.',
+        'Lege unter Admin › Geodaten ein Gebiet mit der Funktion „Routenplanung mit Vorschlägen (BadRouter)“ an, das deine Wegpunkte enthält.',
       )
       expect(alert).not.toHaveTextContent('Die Verwaltung dieses Servers')
     })

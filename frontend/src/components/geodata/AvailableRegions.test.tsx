@@ -151,7 +151,7 @@ describe('GeodataAdminHint', () => {
     mocks.isAdmin = true
     render(<GeodataAdminHint />, { wrapper })
     expect(screen.getByText(/Gebiete und Geodaten dieses Servers verwaltest du unter/)).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: 'Admin › Daten' })).toHaveAttribute('href', GEODATA_ADMIN_PATH)
+    expect(screen.getByRole('link', { name: 'Admin › Geodaten' })).toHaveAttribute('href', GEODATA_ADMIN_PATH)
     expect(GEODATA_ADMIN_PATH).toContain('section=data')
   })
 

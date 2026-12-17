@@ -43,7 +43,7 @@ describe('areaRequestNotification', () => {
     const n = areaRequestNotification(AREA_REQUEST_NOTIFICATIONS.created, BBOX_PARAMS)
     expect(n).toEqual({
       title: 'Neue Gebietsanfrage',
-      body: 'Angefragt: „Ausschnitt“ mit Kartendaten und Höhendaten. Du findest die Anfrage unter Admin › Daten.',
+      body: 'Angefragt: „Ausschnitt“ mit Kartendaten und Höhendaten. Du findest die Anfrage unter Admin › Geodaten.',
     })
   })
 
