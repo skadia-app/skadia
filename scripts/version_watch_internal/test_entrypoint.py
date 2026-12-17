@@ -66,3 +66,64 @@ class EntrypointTests(TestCase):
             self.assertEqual(watch.main([]), 0)
         repo.assert_called_once_with(REPO_ROOT)
         checks.assert_called_once_with(repo.return_value, mock.ANY)
+
+
+class ModuleBoundaryTests(TestCase):
+    def setUp(self):
+        sys.path.insert(0, str(SCRIPT.parent))
+        self.addCleanup(sys.path.pop, 0)
+
+    def test_check_order_is_shared_with_reporting(self):
+        import version_watch as watch
+        from version_watch_internal import checks, report
+
+        self.assertIs(watch.CHECKS, checks.CHECKS)
+        self.assertIs(report.CHECKS, checks.CHECKS)
+        self.assertIs(watch.run_checks.__defaults__[0], checks.CHECKS)
+        self.assertEqual(
+            [name for name, _ in checks.CHECKS],
+            [
+                "ML Python version",
+                "torch image pin",
+                "ignored Python packages",
+                "granite-tsfm",
+                "Dependabot ignore rules",
+                "data service majors",
+                "COPY --from images",
+                "CI images",
+                "image variants",
+                "Debian release",
+                "workflow tools",
+                "CI Python version",
+                "CI runner",
+                "Node.js",
+                "Go build version",
+                "Go builder image",
+                "Go module majors",
+                "copied Go sources",
+                "visualizer assets",
+                "basemap assets",
+            ],
+        )
+        for _, check in checks.CHECKS:
+            self.assertIs(check, getattr(watch, check.__name__))
+
+    def test_checks_share_row_and_error_types(self):
+        import version_watch as watch
+        from version_watch_internal import (
+            checks,
+            image_checks,
+            ml_checks,
+            policy,
+            report,
+            repository,
+            tool_checks,
+            upstream,
+        )
+
+        self.assertIs(watch.Item, policy.Item)
+        self.assertIs(watch.WatchError, policy.WatchError)
+        for module in (checks, image_checks, ml_checks, tool_checks):
+            self.assertIs(module.Item, policy.Item)
+        for module in (checks, image_checks, ml_checks, report, repository, tool_checks, upstream):
+            self.assertIs(module.WatchError, policy.WatchError)
