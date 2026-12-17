@@ -3,8 +3,8 @@ name: Images
 # Builds the container images without pushing them, so a broken Dockerfile,
 # an unresolvable base image or a dependency that fails inside the image is
 # caught before someone runs the setup or compose scripts. Every pull
-# request and every push builds all three images (a push to main may reuse
-# its pull request run instead, see below):
+# request and every push builds all three images, as does the weekly run (a
+# push to main may reuse its pull request run instead, see below):
 #
 #   - api:      the image also contains the frontend build, so it covers the
 #               frontend sources as well.
@@ -12,9 +12,9 @@ name: Images
 #   - ml:       the Python service with its CPU-only torch build (about two
 #               minutes without a layer cache).
 #
-# The weekly run rebuilds only the ml image: several of its requirements are
-# version ranges, so a new upstream release can break the build without a
-# change in this repository.
+# The weekly run catches what changes without a commit in this repository:
+# the package sources and releases the builds fetch (several ml requirements
+# are version ranges, so a new upstream release can break the build).
 #
 # A manual run is for main only: on another branch it would replace the
 # required checks of the pull request run, which builds the merge with the
@@ -80,7 +80,7 @@ jobs:
   api-image:
     name: Images / api
     needs: [reuse]
-    if: ${{ !cancelled() && needs.reuse.outputs.reuse != 'true' && github.event_name != 'schedule' }}
+    if: ${{ !cancelled() && needs.reuse.outputs.reuse != 'true' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 30
     steps:
@@ -139,7 +139,7 @@ jobs:
   frontend-image:
     name: Images / frontend
     needs: [reuse]
-    if: ${{ !cancelled() && needs.reuse.outputs.reuse != 'true' && github.event_name != 'schedule' }}
+    if: ${{ !cancelled() && needs.reuse.outputs.reuse != 'true' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 20
     steps:
