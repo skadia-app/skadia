@@ -8,76 +8,75 @@
   </picture>
 </h1>
 
+**Self-Hosted Outdoor & Training Analytics Platform**
+
+[![License: AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0-F97316?style=flat-square)](LICENSE)
+![Docker & Podman](https://img.shields.io/badge/containers-Docker%20%7C%20Podman-0969DA?style=flat-square)
+![Formats](https://img.shields.io/badge/formats-FIT%20%C2%B7%20GPX%20%C2%B7%20TCX-F97316?style=flat-square)
+
+[![Tests](https://img.shields.io/github/actions/workflow/status/skadia-app/skadia/tests.yml?branch=main&style=flat-square&label=tests)](https://github.com/skadia-app/skadia/actions/workflows/tests.yml)
+[![CodeQL](https://img.shields.io/github/actions/workflow/status/skadia-app/skadia/codeql.yml?branch=main&style=flat-square&label=CodeQL)](https://github.com/skadia-app/skadia/actions/workflows/codeql.yml)
+
+<br>
+
+[Features](#features) · [Quick Start](#quick-start) · [Profiles & Resources](#deployment-profiles--resource-usage) · [Local Geodata](#local-geodata-maps-routing--elevation) · [Privacy](#network-access--privacy)
+
 </div>
 
-Skadia is a self-hosted fitness and outdoor activity platform for cycling, running, hiking, mountaineering, skiing, swimming, and more. It imports recordings from your watches, bike computers, and existing archives, bringing together GPS mapping, local route planning, segment leaderboards, tagging and rule-based automation, equipment maintenance, and training and health analytics on your own server, with multi-user access control and a web interface in five languages (`de`, `en`, `fr`, `it`, `es`).
+---
+
+Skadia is a self-hosted platform for sports activities, training analytics, maps, local outdoor routing, and equipment maintenance. It imports FIT, GPX, and TCX recordings from watches, bike computers, smart trainers, and exported archives (including Garmin and Strava), covering both outdoor GPS sessions and indoor or sensor-only workouts.
+
+Alongside activity and health analytics, Skadia automatically groups simultaneous multi-device recordings and lets you fuse their best sensor streams reversibly, automates tagging and gear assignment through a rules engine with dry-run previews, and detects and subtracts mechanical lifts. Locally on your server, it runs offline maps, outdoor route planning, and OpenStreetMap enrichment that detects passed summits and passes and breaks down tracks by surface, way type, forest coverage, and trail difficulty (SAC, MTB, via ferrata). An optional AI assistant (local or via an external LLM endpoint) can query and analyze your data, preview routes, and apply tool-assisted changes with confirmation. Skadia supports single- and multi-user setups with a web interface in five languages (`de`, `en`, `fr`, `it`, `es`).
 
 > **Status:** Active pre-release development. Prebuilt container images are not yet published, and public long-form documentation is still being prepared. Review `.env.example` and backup settings before storing production data.
-
-[Features](#features) | [Quick Start](#quick-start) | [Profiles & Resources](#deployment-profiles--resource-usage) | [Local Geodata](#local-geodata-maps-routing--elevation) | [Privacy](#network-access--privacy) | [Scope](#scope--non-goals) | [Tech Stack](#tech-stack)
 
 ---
 
 ## Features
 
-### Activity Import, Editing & Export
+### Activity Import, Multi-Device Fusion & Editing
 
 - **Formats, Multisport & Export:** Native parsing for FIT (including FIT Developer Data Fields), GPX, and TCX files, manual and indoor/virtual entries, multisport grouping, single-activity export (Original, GPX, TCX, FIT), and bulk ZIP downloads.
-- **Archive Imports, Connectors & Hot Folder:** Guided archive importers (with duplicate handling and date filters) for Garmin exports (activities, gear, profile, courses, steps, sleep, weight, and wearable monitoring data) and Strava exports (activities, gear, profile, privacy zones, routes, and media), an online Komoot connector (recorded tours, routes, and tour photos), and an optional hot-folder watcher (`disabled`, `admin-only`, or `self-service`).
-- **Non-Destructive Stream Editor:** Interpolate or remove GPS outliers using sport-specific speed limits, trim start or end sections, and split one recording into two activities. Edits are stored as sidecars so original streams remain restorable.
+- **Archive Imports, Connectors & Hot Folder:** Guided archive importers (with duplicate handling and date filters) for Garmin and Strava exports, an online Komoot connector (recorded tours, routes, and tour photos), and an optional hot-folder watcher (`disabled`, `admin-only`, or `self-service`).
+- **Co-Recording Groups & Reversible Stream Fusion:** Rejects exact SHA-256 and GPS-identical duplicates, links simultaneous multi-device recordings (for example a watch and a bike computer) into one group without double-counting, and compares them on an overlaid map and shared-time-axis charts. Merge 2 to 6 co-recorded files stream by stream (GPS, altitude, heart rate, power, running dynamics, pedal analytics) while keeping original sources preserved.
+- **Non-Destructive Stream Editor & Device Value Checks:** Remove or interpolate GPS outliers, trim start/end sections, and split recordings using restorable sidecar edits. Automated device value checks flag and correct implausible distance, elevation gain, and moving time values.
 
-### Multi-Device Recordings, Comparison & Fusion
+### Maps, Offline Geodata & Terrain Enrichment
 
-- **Co-Recording Groups & Device Comparison:** Rejects exact SHA-256 and GPS-identical duplicates, links simultaneous multi-device recordings (for example a GPS watch and a cycling computer) into one group, and marks the sensor-richest file as primary so secondary recordings never double-count in stats, training load, records, or heatmaps. Compare all devices on an overlaid multi-track map, shared-time-axis stream charts (heart rate, power, pace/speed, elevation, cadence), and a metric summary table.
-- **Stream-by-Stream Fusion Editor:** Merge 2 to 6 co-recorded files into one activity by selecting each stream from its best source (GPS, altitude, heart rate, power, running dynamics, pedal analytics). Source recordings stay preserved and fusions remain reversible.
+- **Map Modes, Inspector & Custom Maps:** Explore your history in **Tracks**, **Heatmap**, or **Terra Incognita** (explored-area fog-of-war) mode with sport, modifier, date, tag, gear, and device filters, plus personal annotation maps. Clicking a track in Tracks mode highlights its full course and lists overlapping activities. *(Main-map Tracks and Heatmap vector tiles require the `full` profile; single-activity maps and Terra Incognita work in `core`.)*
+- **Managed Offline Maps & Custom Layers:** Built-in online map styles, a managed offline basemap per region (served directly by the API), self-hosted vector tiles (Martin), and admin- or user-defined HTTPS tile URLs. Users can request new geodata regions directly from the UI.
+- **Surfaces, Summits & Privacy Zones:** Local OpenStreetMap enrichment breaks down tracks by surface, way type, forest and protected-area coverage, SAC/MTB/via-ferrata difficulty, and passed summits, passes, waters, and settlements, with map/chart hover sync and track coloring by metric (HR, power, speed/pace, elevation, cadence, temperature). Includes automatic summit and pass collection and server-side privacy-zone coordinate masking.
+- **Mechanical Lift Detection:** Hybrid OpenStreetMap aerialway snapping and GPS heuristics identify chairlifts, T-bars, gondolas, and cable cars across four configurable modes. Review detected rides on an interactive map and subtract confirmed lift distance, ascent, and descent from activity stats and gear wear.
 
-### Maps, Heatmaps & Terrain Enrichment
+### Route Planning & Segments
 
-- **Map Modes, Inspector & Custom Maps:** Explore your history in **Tracks**, **Heatmap**, or **Terra Incognita** (explored-area fog-of-war) mode with sport, modifier, date, tag, gear, and device filters, plus personal custom annotation maps with markers. Clicking a track in Tracks mode highlights its full course and lists overlapping activities at that point. *(Main-map Tracks and Heatmap vector tiles require the `full` profile; single-activity maps and Terra Incognita work in `core`.)*
-- **Surfaces, Way Types & Stream Coloring:** OpenStreetMap enrichment breaks down tracks by surface (asphalt, gravel, natural path, rock, snow, and more), way type, and passed summits, waters, and settlements, with synchronized hover markers between charts and map. Color activity tracks by heart rate, power, speed/pace, elevation, cadence, or temperature.
-- **Map Layers, Summits & Privacy Zones:** Built-in online map styles, self-hosted vector tiles (Martin), admin- and user-defined tile URLs, automatic summit collection, server-side privacy-zone coordinate masking on activity API responses, and privacy-zone intersection confirmation before publishing segments.
-
-### Mechanical Lift Detection
-
-- **Hybrid Detection:** Identifies chairlifts, surface lifts (T-bars), gondolas, and aerial tramways (including downhill cable-car rides) using OpenStreetMap aerialway snapping and GPS stream heuristics across four modes (both on, OSM-snap only, heuristic only, or off), configurable per user and per activity.
-- **Review & Subtraction:** Inspect detected rides with endpoint markers and OSM lift overlays on an interactive map, confirm or reject individual rides, and automatically subtract confirmed lift distance, ascent, and descent from activity statistics and gear wear totals (overridable per activity).
-
-### Route Planning & Local Routing
-
-- **Dual-Engine Outdoor Planner:** Design outdoor routes with waypoints, per-leg off-road toggles, and target-distance route suggestions. Supports BRouter (`core` and `full`) and an integrated local outdoor routing engine (`full`) with customizable profiles and JSON import/export.
-- **Terrain & Difficulty Preview:** Preview DEM elevation profiles, surface and trail-type shares, forest and protected-area coverage, water and low-traffic-noise descriptors, passed summits, trail-visibility penalties, and hiking (SAC T1 to T6), mountain-bike (S0 to S5), and via ferrata (K1 to K6, plus unscaled `K?` warnings) badges with interactive map highlighting (`full` profile; BRouter also displays trail, surface, and SAC/MTB metadata when present in routing segments).
-
-### Segments, Courses & Leaderboards
-
-- **Segments & Checkpoint Courses:** Automatic GPS matching for standard, trail, lap, winter sports, water sports, and OSM-imported lift segments, free-path checkpoint courses defined by ordered controls, and rankable courses published from saved routes.
-- **Editor, Filtering & Privacy-Aware Rankings:** Create segments from activity tracks or drawn map paths, filter by sport, SAC/MTB difficulty, surface, visibility, and map viewport, and track personal effort history and bidirectional leaderboards where other users' heart rate, power, and speed stay private.
+- **Dual-Engine Local Outdoor Planner:** Plan routes with waypoints, per-leg off-road toggles, and target-distance suggestions using BRouter (`core` and `full`) or the integrated local outdoor routing engine (`full`) with customizable profiles and JSON import/export.
+- **Terrain & Difficulty Preview:** Preview DEM elevation profiles, surface and trail-type shares, forest and protected-area coverage, passed summits, and hiking (SAC T1 to T6), mountain-bike (S0 to S5), and via ferrata (K1 to K6) difficulty badges with interactive map highlighting (`full` profile).
+- **Segments, Courses & Leaderboards:** Automatic GPS matching for standard, trail, lap, winter sports, water sports, and lift segments, free-path checkpoint courses, and courses published from saved routes. Create segments from tracks or drawn paths with personal effort history and privacy-aware leaderboards (other users' HR, power, and speed stay private).
 
 ### Training Load, Workouts & Health
 
-- **Training Load, Records & Comparison:** Multi-sport Performance Management Chart (CTL/ATL/TSB), customizable heart-rate, power, and pace zones, automatic Best Efforts, personal records and PR timeline, multi-year progression overlays, 6-slot activity comparison across separate workouts, running form metrics, dive analytics, calendar, and dashboard.
+- **Training Load, Records & Comparison:** Multi-sport Performance Management Chart (CTL/ATL/TSB), customizable HR, power, and pace zones, automatic Best Efforts, personal records and PR timeline, multi-year progression overlays, 6-slot activity comparison, running form metrics, dive analytics, calendar, and dashboard.
 - **Structured FIT Workouts:** Automatically extracts structured workout definitions (steps, target durations, distances, and intensity zones) from imported FIT files and links completed activities to them.
-- **Health Tracking:** Track daily steps, sleep, HRV, resting heart rate, SpO2, weight, and blood pressure alongside physiological profile thresholds (FTP, LTHR); blood glucose is extracted from activity FIT developer-data streams when present.
+- **Health Tracking:** Track daily steps, sleep, HRV, resting heart rate, SpO2, weight, and blood pressure alongside physiological thresholds (FTP, LTHR); blood glucose is extracted from FIT developer-data streams when present.
 
-### Tags & Automation Rules Engine
+### Tags, Automation Rules & Gear
 
-- **Four Tag Categories:** Organize activities with custom color tags (including tag merging), built-in **system tags** (Loop, E-Bike, Commute, Indoor, Virtual, Frost, Night, Lift), automatic **weather tags**, and map-based **location tags** (pin, radius, or polygon) that link GPS-less indoor sessions to a gym or pool and backfill local weather and sun times.
-- **Rules Engine with Dry Run:** Run priority-ordered rules on import, after enrichment, or retroactively across your library, with **Dry Run** previews before writing changes. Combine nested AND/OR groups and if/else-if/else branches across sport/sub-type, sensors and device IDs, circular or polygon geofences (start, end, pass-through, dwell time), time/season, distance/elevation, surface shares, and cumulative gear usage.
-- **Everyday Automations & Auto-Naming:** Assign a bike automatically from its power-meter pedal ID, detect bidirectional home-to-work commutes via dual geofences, tag distance milestones, format titles with `{city}`, `{sport}`, or `{distance_km}` templates, exclude e-bike or test rides from statistics and heatmaps, send notifications or HTTP webhooks, and enable separate route-aware automatic activity naming.
-
-### Gear, Component Wear & Device Registry
-
-- **Equipment & Component Maintenance:** Track bikes, shoes, winter/water/diving/climbing gear, and individual component slots (`active`, `stored`, `retired`) with distance, time, activity, age, or elevation service intervals, near-due wear alerts, bike chain rotation, descent-meter totals, bike-setup snapshots, and component transfer compatibility checks.
-- **Hardware & Sensor Registry:** Automatically catalogs recording devices, ANT+ and Bluetooth LE sensors, and FIT developer apps (such as running power pods, smart swim goggles, body-temperature sensors, and bike radar) with activity counts and first/last seen dates, device renaming, and device merging when firmware updates split one physical unit into two entries. See [SUPPORTED_DEVICES.md](SUPPORTED_DEVICES.md).
+- **Four Tag Categories:** Custom color tags (with tag merging), built-in **system tags** (Loop, E-Bike, Commute, Indoor, Virtual, Frost, Night, Lift), automatic **weather tags**, and map-based **location tags** (pin, radius, or polygon) that link GPS-less indoor sessions and backfill local weather and sun times.
+- **Rules Engine with Dry Run:** Run priority-ordered rules on import, after enrichment, or retroactively across your library with **Dry Run** previews. Combine nested AND/OR groups and if/else-if/else branches across sport/sub-type, sensors and device IDs, geofences (start, end, pass-through, dwell time), time/season, distance/elevation, surface shares, and gear usage (for example auto-assigning a bike from its power-meter ID, tagging commutes via dual geofences, formatting titles with `{city}` or `{distance_km}`, sending notifications or webhooks, or triggering scheduled tasks). Also supports separate route-aware automatic activity naming.
+- **Equipment & Component Maintenance:** Track bikes, shoes, and winter, water, diving, or climbing gear with individual component slots (`active`, `stored`, `retired`), service intervals (distance, time, activities, age, elevation), wear alerts, bike chain rotation, descent-meter totals, setup snapshots, compatibility checks, and attached PDF/image document preview and printing.
+- **Hardware & Sensor Registry:** Automatically catalogs recording devices, ANT+ and Bluetooth LE sensors, and FIT developer apps with activity counts, first/last seen dates, renaming, and device merging. See [SUPPORTED_DEVICES.md](SUPPORTED_DEVICES.md).
 
 ### Photos, Weather & Optional AI / ML
 
-- **Photo Gallery, Geo-Positioning & Weather:** Activity- and day-grouped photo/video gallery with EXIF coordinate extraction, timestamp track snapping, and drag-and-drop placement along a GPS track, plus per-activity historical weather enrichment (enabled by default; toggleable per user).
-- **Optional ML & LLM Workflows:** The `ml` profile adds daily 0 to 100 Readiness scoring, activity clustering, and semantic text-to-image photo search locally. With an LLM provider configured, `ml` also extracts draft gear entries (brand, model, price, weight) from uploaded PDF receipts or invoices into a review queue without external OCR services, and the `llm` profile (or an external compatible LLM endpoint) enables an experimental role-based chat assistant with route previews and write confirmations.
+- **Photo Gallery & Weather:** Activity- and day-grouped photo/video gallery with EXIF coordinate extraction, timestamp track snapping, and drag-and-drop placement along GPS tracks, plus per-activity historical weather enrichment (enabled by default; toggleable per user).
+- **Optional ML & AI Assistant:** The `ml` profile adds local 0 to 100 Readiness scoring, activity clustering, and semantic text-to-image photo search. With an LLM provider configured, `ml` also extracts draft gear entries from uploaded PDF receipts or invoices into a review queue, and the `llm` profile (or an external compatible endpoint) enables an experimental tool-using AI assistant that can read, analyze, and update your activities, gear, rules, and routes (with route previews and configurable write confirmations).
 
-### Multi-User, Notifications & Portability
+### Multi-User, API & Portability
 
-- **Access, Notifications & Localization:** Invite-only, approval-based, or open registration, real-time server-sent event (SSE) notification center, admin panel with audit log and per-user storage quotas, five UI languages, metric and imperial units, and customizable local library folder schemas.
-- **Storage & GDPR Transfers:** Local filesystem storage by default or S3-compatible object storage (including bundled Garage), plus full single-ZIP and multi-part GDPR account export with browser and multipart HTTP API import.
+- **Access, Scheduling & Customization:** Invite-only, approval-based, or open registration, real-time SSE notifications, admin panel with audit log and per-user storage quotas, scheduled background tasks with maintenance windows, five UI languages, metric/imperial units, light/dark themes with customizable accent colors, and configurable library folder schemas.
+- **API Keys, Storage & GDPR Transfers:** Scoped personal API keys (`ska_...`) with upload idempotency keys, local filesystem or S3-compatible object storage (including bundled Garage), and full single-ZIP or multi-part GDPR account export and import.
 
 ---
 
@@ -88,7 +87,7 @@ Skadia is a self-hosted fitness and outdoor activity platform for cycling, runni
 Skadia runs as a set of containers. You need a container runtime with Compose, Git, and a Bash shell. Pick your platform:
 
 <details>
-<summary><strong>Linux (primary tested path)</strong></summary>
+<summary><strong>Linux (recommended)</strong></summary>
 
 - Docker with the Compose plugin, or Podman with Podman Compose (rootless Podman is the primary tested runtime).
 - Git, OpenSSL, and standard POSIX shell tools.
@@ -98,7 +97,7 @@ Open a terminal in the folder where Skadia should live and continue with [Instal
 </details>
 
 <details>
-<summary><strong>Windows 11 — WSL2 (recommended)</strong></summary>
+<summary><strong>Windows 11: WSL2 (preferred on Windows)</strong></summary>
 
 1. Install WSL2 with a Linux distribution: run `wsl --install` in a PowerShell window opened as administrator, restart Windows, and create the Linux user when the distribution starts for the first time.
 2. Install **Docker Desktop** from <https://www.docker.com/products/docker-desktop/> and keep the default **WSL2** backend enabled.
@@ -110,7 +109,7 @@ Open a terminal in the folder where Skadia should live and continue with [Instal
 </details>
 
 <details>
-<summary><strong>Windows 11 — Git Bash</strong></summary>
+<summary><strong>Windows 11: Git Bash</strong></summary>
 
 1. Install **Docker Desktop** from <https://www.docker.com/products/docker-desktop/> and start it once.
 2. Install **Git for Windows** from <https://git-scm.com/download/win>. It includes **Git Bash** and `openssl`.
@@ -140,6 +139,7 @@ Open the URL shown at the end of `./scripts/setup.sh` (by default `http://localh
 - **First build:** Prebuilt container images are not yet published, so the first `--build` compiles the web app and API locally (plus geospatial tools, and PyTorch if the ML service is enabled). Expect several minutes and multiple GB of downloaded base images and packages.
 - **Access from other machines:** By default Skadia only listens on `127.0.0.1`. For LAN or internet access, choose the server mode in `./scripts/setup.sh`: a public domain with HTTPS via Let's Encrypt, plain HTTP on port 80 for a trusted local network, or your own reverse proxy in front of Skadia.
 - **Ports and memory:** If port `8080` is taken, the wizard offers a free port and updates the URLs. It also picks PostgreSQL memory defaults from the detected RAM; see [Resource Usage](#resource-usage).
+- **First geodata region (optional):** Open **Settings -> Admin -> Geodata** to add a region for local maps, routing, elevation, and OSM enrichment. Start with a small region first, as larger areas are resource-intensive and can take hours to import. Activities imported before adding a region can be enriched afterwards via **Workshop -> Reprocess**.
 - `./scripts/compose.sh` runs Compose with the runtime and settings chosen during setup; use it for all later Compose commands.
 
 <details>
@@ -202,7 +202,7 @@ CPU, memory, and disk requirements depend heavily on which profiles and geodata 
 
 ## Local Geodata (Maps, Routing & Elevation)
 
-**Recommended path (Admin UI):** Open **Settings -> Admin -> Geodata** as an administrator and add a region. Per region you choose which data the server provides: BRouter routing segments (works in both `core` and `full`), OpenStreetMap map data, Copernicus DEM elevation data and the routing and landscape data derived from them (`full` profile). A preview shows download size, disk space and duration before anything starts. All required geospatial tools run inside the API container, so no host geo packages are needed.
+**Recommended path (Admin UI):** Open **Settings -> Admin -> Geodata** as an administrator and add a catalogue region or draw a custom rectangle. Per region you choose which data the server provides: BRouter routing segments (works in both `core` and `full`), managed offline basemap tiles, OpenStreetMap map data, Copernicus DEM elevation data, and the routing and landscape data derived from them (`full` profile). A preview shows download size, disk space, and duration before anything starts. All required geospatial tools run inside the API container, so no host geo packages are needed.
 
 OpenStreetMap regions are always imported by the API itself (**Settings -> Admin -> Geodata**, administrators only); there is no host-side import script.
 
@@ -230,8 +230,7 @@ Core activity files, GPS streams, photos, gear, health entries, and imported geo
   - **Historical weather enrichment** queries Open-Meteo with activity start coordinates and timestamps on import (disable per user in Settings).
   - **Built-in online map styles** (OSM, OpenTopoMap, CyclOSM, Esri, CARTO) load map tiles directly in your browser unless you switch to local Martin vector tiles.
   - **Password breach check** sends a k-anonymity SHA-1 prefix to Have I Been Pwned during account registration and admin user creation.
-- **Place search** uses local data by default. Once a user enables online search, they can request online results for individual searches. The server sends the search text, result limit, supported language (if available) and optional reference coordinates rounded to one decimal place to `https://photon.komoot.io/api`. Operators can set `SKADIA_GEOSEARCH_ONLINE_URL` to a custom search endpoint or `off` to disable online place search for everyone. An invalid URL disables online search. This setting is independent of reverse geocoding on import.
-- **Opt-in only (disabled until configured):** External reverse-geocoding fallback on import (Nominatim/Photon), Open-Meteo elevation fallback, Komoot connector, Strava/Google social login, external LLM endpoints, HuggingFace model downloads (`ml`), and on-demand geodata downloads (GeoFabrik, BRouter, AWS Open Data).
+- **Opt-in only (disabled until configured):** Online map place search (queries `https://photon.komoot.io/api` or a custom `SKADIA_GEOSEARCH_ONLINE_URL` only when enabled per user, with optional reference coordinates rounded to one decimal place; set to `off` to disable instance-wide), external reverse-geocoding fallback on import (Nominatim/Photon), Open-Meteo elevation fallback, Komoot connector, Strava/Google social login, external LLM endpoints, HuggingFace model downloads (`ml`), and on-demand geodata downloads (GeoFabrik, BRouter, AWS Open Data).
 
 ---
 
@@ -240,7 +239,7 @@ Core activity files, GPS streams, photos, gear, health entries, and imported geo
 - **No automatic cloud sync with Garmin Connect or Strava:** Garmin and Strava imports use exported archives; Strava OAuth is used for social login only. Komoot is currently the only online pull connector.
 - **Web application only:** There is no native iOS or Android app.
 - **No social network:** Skadia supports multi-user instances and shared segment leaderboards, not a public social feed or follower graph.
-- **CLI geodata presets are Europe-focused:** Built-in shell presets cover European regions (`bavaria`, `dach`, `alps`, `europe`); other regions can be imported via the Admin UI or custom GeoFabrik/BRouter/DEM extracts.
+- **CLI geodata presets are Europe-focused:** Built-in shell presets cover European regions (`alps`, `dach`, `europe`); other regions can be imported via the Admin UI or custom GeoFabrik/BRouter/DEM extracts.
 
 ---
 
@@ -267,16 +266,7 @@ Back up your data before upgrades:
 - **PostgreSQL:** Do not copy `${SKADIA_DATA_ROOT}/postgres` while PostgreSQL is running (this can produce a corrupted backup). Stop the stack first (`./scripts/compose.sh stop`) before a filesystem backup, or take a logical dump while running (`./scripts/compose.sh exec -T postgres pg_dump -U skadia skadia > backup.sql`).
 - **Files & config:** Back up `${SKADIA_DATA_ROOT}/library`, `${SKADIA_DATA_ROOT}/exports` and `${SKADIA_DATA_ROOT}/imports` (unless backed by S3), and `.env` / secret files.
 - **Migrations:** Schema up-migrations run automatically when the API container starts. Down-migration SQL files are manual recovery documentation only.
-
-**Before restarting with hot folders enabled**, review the saved settings for each account and move files you want to keep out of watched directories. The first scan includes existing files. This also applies in admin-only mode, where administrators control the saved choices. A successful import removes the input file. To pause imports during the upgrade, disable hot folders on every instance first.
-
-On installations with several API instances, use shared storage for watched directories and a common database with session-level advisory locks. Give each incoming file a distinct name within its account. The active indicator reflects the responding instance. Other instances normally pick up settings changes within a minute.
-
-Migration 436 records unfinished imports. Complete interrupted imports before rolling back. A rollback removes the markers needed to resume them.
-
-Allow time for database locks during map index changes, particularly if rebuilding indexes during a rollback. Existing map data remains in place. If repeated updates have left significant unused space, check available disk space and rewrite large tables during a separate maintenance window. A new map import replaces old land-use rows.
-
-The retired processing queue no longer receives new messages. Its old messages expire automatically on standard streams without consumers. Review retained consumers or custom stream settings separately before removing old messages.
+- **Hot folders:** When enabling watched directories, keep files you do not want imported out of them because the initial scan processes existing files and removes successfully imported inputs. Multi-instance deployments require shared storage for watched directories.
 
 To update an existing installation (after backing up):
 
