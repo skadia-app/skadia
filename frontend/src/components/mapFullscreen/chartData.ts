@@ -62,7 +62,7 @@ export function buildAllStreams(
   ]
 }
 
-export function buildChartData(streams: StreamPoint[]): ChartData {
+export function buildChartData(streams: StreamPoint[], xMode: XMode = 'distance'): ChartData {
   const sourceIndices: number[] = []
   const distanceKm: number[] = []
   const elapsedMin: number[] = []
@@ -75,12 +75,12 @@ export function buildChartData(streams: StreamPoint[]): ChartData {
 
   const t0 = streams.length > 0 ? new Date(streams[0].time).getTime() : 0
 
-  // Dedup: consecutive samples with identical distance_m collapse. Last-non-NaN
+  // Distance mode collapses identical distance_m samples; time mode retains pauses. Last-non-NaN
   // wins per metric; all-NaN stays NaN so connectNulls:false keeps gaps.
   let lastDist: number | null = null
   for (const [sourceIndex, s] of streams.entries()) {
     const dist: number = s.distance_m != null ? s.distance_m / 1000 : (lastDist ?? 0)
-    if (lastDist !== null && dist === lastDist) {
+    if (xMode === 'distance' && lastDist !== null && dist === lastDist) {
       const idx = distanceKm.length - 1
       // Also advance elapsedMin so maxElapsed reflects the full recording duration
       // even for stationary recordings where all distance_m=0.
@@ -106,9 +106,11 @@ export function buildChartData(streams: StreamPoint[]): ChartData {
     lastDist = dist
   }
 
-  const validDist = distanceKm.filter(v => !isNaN(v) && isFinite(v))
-  const rawMax = validDist.length > 0 ? Math.max(...validDist) : 1
-  const maxDist = Math.ceil(rawMax * 10) / 10
+  let rawMax: number | null = null
+  for (const distance of distanceKm) {
+    if (Number.isFinite(distance)) rawMax = rawMax === null ? distance : Math.max(rawMax, distance)
+  }
+  const maxDist = Math.ceil((rawMax ?? 1) * 10) / 10
   const maxElapsed = elapsedMin.length > 0 ? Math.ceil(elapsedMin[elapsedMin.length - 1]) : 0
 
   return {

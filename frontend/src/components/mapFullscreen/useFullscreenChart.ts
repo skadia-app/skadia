@@ -70,11 +70,10 @@ export function useFullscreenChart({
     return new Set<MetricFieldKey>(['altitude', 'heartRate', 'power', 'cadence', 'speed', 'temperature'])
   })
 
-  const data = useMemo(() => buildChartData(streams), [streams])
+  const data = useMemo(() => buildChartData(streams, xMode), [streams, xMode])
 
   // Auto-switch to time axis for stationary recordings (all distance_m=0):
-  // buildChartData dedup collapses all zero-distance samples into a single bucket,
-  // leaving distanceKm=[0] and maxDist=0 — a distance axis would show only 1 point.
+  // maxDist=0 means a distance axis would show only one position.
   useEffect(() => {
     if (data.maxDist === 0) {
       setXMode('time')

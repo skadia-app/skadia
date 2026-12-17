@@ -95,3 +95,68 @@ describe('fullscreen chart source sample mapping', () => {
     expect(screen.getByText('distance:true')).toBeInTheDocument()
   })
 })
+
+describe('fullscreen chart time samples', () => {
+  it('retains every stationary sample after automatic time-axis selection', () => {
+    render(<Harness points={streams.map(point => ({ ...point, distance_m: 0 }))} />)
+    expect(screen.getByText('time:false')).toBeInTheDocument()
+    expect(currentChart().setOption).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        series: [
+          expect.objectContaining({
+            data: [
+              [0, 100],
+              [1, 110],
+              [2, 120],
+              [3, 130],
+              [4, 140],
+              [5, 150],
+            ],
+          }),
+        ],
+      }),
+    )
+    act(() => currentChart().zrHandlers.get('mousemove')?.({ offsetX: 3, offsetY: 1 }))
+    expect(callbacks.moveMarker).toHaveBeenLastCalledWith(3)
+  })
+
+  it('preserves pauses in time mode without changing distance deduplication', () => {
+    render(<Harness />)
+    expect(currentChart().setOption).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        series: [
+          expect.objectContaining({
+            data: [
+              [0, 110],
+              [0.1, 120],
+              [0.2, 140],
+              [0.3, 150],
+            ],
+          }),
+        ],
+      }),
+    )
+    act(() => screen.getByText('Time').click())
+    expect(currentChart().setOption).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        series: [
+          expect.objectContaining({
+            data: [
+              [0, 100],
+              [1, 110],
+              [2, 120],
+              [3, 130],
+              [4, 140],
+              [5, 150],
+            ],
+          }),
+        ],
+      }),
+    )
+    act(() => currentChart().handlers.get('dataZoom')?.({ start: 20, end: 80 }))
+    expect(callbacks.highlightMapSegment).toHaveBeenLastCalledWith(1, 4)
+    expect(callbacks.setZoomRange).toHaveBeenLastCalledWith(
+      expect.objectContaining({ startKm: 0, endKm: 0.2, startIdx: 1, endIdx: 4 }),
+    )
+  })
+})
