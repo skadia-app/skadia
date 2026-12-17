@@ -313,3 +313,38 @@ func validateForwardCandidate(rows []StreamPoint, start, finalEnd int, kind stri
 	}
 	return start, finalEnd, final, true
 }
+
+func hasMinimumLiftMass(final stats, kind string) bool {
+	// Post-extension lift-mass floor: every real lift in the corpus
+	// covers ≥66 m of vertical (slow-cable bikepark case T-bar A asc 66 m / 309 s
+	// is the calibrated minimum). After backward-extension has had a
+	// chance to capture the cable lift-off, anything still below 60 m
+	// is a hike segment that incidentally cleared the speed/sin gates
+	// (high-end cycling computer hike at asc 47 m, GPS-corrupt sample case stationary
+	// jitter at asc 42 m). The 6 m headroom over the Wb T-bar floor
+	// shields against ±5 m barometer noise on a real ride end.
+	// validateRide's initial 40 m floor stays loose so multi-section
+	// gondolas (multi-section case multi-C: forward window asc 56 m → after
+	// backward-ext asc 224 m) survive the first gate.
+	//
+	// Bidir exception: a saddle-shaped cable (SyntheticCableTraverse return-trip
+	// seg3: 32 m peak rise + 33 m descent = 65 m total) splits its
+	// vertical mass roughly in half. Using max(altPos, altNeg) here
+	// rejects these (33 < 60) even though the *combined* lift-mass is
+	// well above the unidirectional floor. The bidir branch already
+	// gated upstream on sin ≤ 1.05 and speedCV ≤ 0.04 — anything
+	// reaching this point is cable-class. Use altPos+altNeg as the
+	// post-floor for bidir.
+	finalAbsAlt := math.Max(final.altPosDelta, final.altNegDelta)
+	floorMetric := finalAbsAlt
+	if kind == "bidir" {
+		floorMetric = final.altPosDelta + final.altNegDelta
+	}
+	if floorMetric < 60 {
+		dprintf("REJECT-POST absAlt=%.1f sum=%.1f kind=%s mean=%.2f rate=%.2f sin=%.3f dur=%.0f\n",
+			finalAbsAlt, final.altPosDelta+final.altNegDelta, kind,
+			final.meanSpeed, final.altRateMs, final.sinuosity, final.durationS)
+		return false
+	}
+	return true
+}
