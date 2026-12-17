@@ -61,6 +61,7 @@ REUSE_JOB_OVERHEAD_SECONDS = 60
 # (workflow file, skippable job) that must exist.
 EXPECTED_SKIPPABLE = [
     ("tests.yml", "reuse"),
+    ("images.yml", "reuse"),
 ]
 
 # (workflow file, job): reason why the job may require the skippable job's success.
