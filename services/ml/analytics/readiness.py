@@ -21,66 +21,86 @@ from __future__ import annotations
 
 import json
 import logging
-from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from . import readiness_scoring as _scoring
 from .changepoints import detect_changepoints
+from .readiness_scoring import (
+    _apply_bonus_modifiers as _apply_bonus_modifiers,
+)
+from .readiness_scoring import (
+    _check_refusal as _check_refusal,
+)
+from .readiness_scoring import (
+    _eigen_is_complete as _eigen_is_complete,
+)
+from .readiness_scoring import (
+    _mfr_to_factors as _mfr_to_factors,
+)
+from .readiness_scoring import (
+    _mix_sources as _mix_sources,
+)
+from .readiness_scoring import (
+    _score_to_level as _score_to_level,
+)
+from .readiness_types import (
+    ACWR_HISTORY_MIN_DAYS as ACWR_HISTORY_MIN_DAYS,
+)
+from .readiness_types import (
+    CACHE_TTL_HOURS as CACHE_TTL_HOURS,
+)
+from .readiness_types import (
+    CRITICAL_FACTORS as CRITICAL_FACTORS,
+)
+from .readiness_types import (
+    DFA_BONUS_HIGH as DFA_BONUS_HIGH,
+)
+from .readiness_types import (
+    DFA_BONUS_LOW as DFA_BONUS_LOW,
+)
+from .readiness_types import (
+    HRV_BASELINE_MIN_DAYS as HRV_BASELINE_MIN_DAYS,
+)
+from .readiness_types import (
+    HRV_TODAY_MAX_AGE_H as HRV_TODAY_MAX_AGE_H,
+)
+from .readiness_types import (
+    MFR_FACTOR_COL as MFR_FACTOR_COL,
+)
+from .readiness_types import (
+    MISSING_REASONS as MISSING_REASONS,
+)
+from .readiness_types import (
+    RHR_CHANGEPOINT_PENALTY as RHR_CHANGEPOINT_PENALTY,
+)
+from .readiness_types import (
+    SAMPEN_BONUS as SAMPEN_BONUS,
+)
+from .readiness_types import (
+    SLEEP_MAX_AGE_H as SLEEP_MAX_AGE_H,
+)
+from .readiness_types import (
+    SLEEP_MIN_RECORDED_SECONDS as SLEEP_MIN_RECORDED_SECONDS,
+)
+from .readiness_types import (
+    STRESS_BONUS as STRESS_BONUS,
+)
+from .readiness_types import (
+    WEIGHT_HRV as WEIGHT_HRV,
+)
+from .readiness_types import (
+    WEIGHT_LOAD as WEIGHT_LOAD,
+)
+from .readiness_types import (
+    WEIGHT_SLEEP as WEIGHT_SLEEP,
+)
+from .readiness_types import (
+    FactorInput as FactorInput,
+)
 
 logger = logging.getLogger(__name__)
-
-# --- Constants ---------------------------------------------------------------
-
-CACHE_TTL_HOURS = 6
-WEIGHT_SLEEP, WEIGHT_HRV, WEIGHT_LOAD = 0.40, 0.30, 0.30
-HRV_TODAY_MAX_AGE_H = 48
-SLEEP_MAX_AGE_H = 36
-DFA_BONUS_HIGH, DFA_BONUS_LOW = +3, -3  # >0.75 / <0.5
-SAMPEN_BONUS = -2
-RHR_CHANGEPOINT_PENALTY = -5
-STRESS_BONUS = -3
-
-CRITICAL_FACTORS = ("hrv_status", "sleep", "training_load")
-MFR_FACTOR_COL = {
-    "hrv_status": "hrv_factor_pct",
-    "sleep": "sleep_history_factor_pct",
-    "training_load": "acwr_pct",
-}
-
-# Sleep minimum recorded duration (deep+light+rem ≥ 4h)
-SLEEP_MIN_RECORDED_SECONDS = 4 * 3600
-
-# Canonical set of reason strings used in missing_factors entries.
-# "no_data"      — factor was never available (no historical data at all)
-# "stale"        — factor data exists but is older than the allowed max age
-# "no_baseline"  — raw measurement exists but baseline (60d HRV / 28d ACWR) is insufficient
-# "no_data_today"— factor data from prior days exists, but nothing recorded today
-MISSING_REASONS = ("no_data", "stale", "no_baseline", "no_data_today")
-
-# Baseline / history window thresholds for confidence
-HRV_BASELINE_MIN_DAYS = 60
-ACWR_HISTORY_MIN_DAYS = 28
-
-
-# --- Data class --------------------------------------------------------------
-
-
-@dataclass(frozen=True)
-class FactorInput:
-    key: str
-    value: float | None  # 0..100 sub-score, None if missing
-    raw_value: float | None = None  # Original measurement (for UI detail)
-    raw_unit: str | None = None
-    source: str | None = None  # 'skadia', 'garmin', 'manual_override', ...
-    stale_hours: float | None = None
-    missing: bool = False
-    missing_reason: str | None = None  # one of MISSING_REASONS when missing=True
-    available_sources: tuple[str, ...] = ()
-
-    def _replace(self, **kw):  # mimic NamedTuple._replace
-        return replace(self, **kw)
-
 
 # --- Loaders -----------------------------------------------------------------
 
@@ -557,202 +577,8 @@ async def _load_rhr_changepoint_signal(conn, user_id: str, user_tz: str) -> str 
     return await _read_rhr_changepoint_signal(conn, user_id, user_tz)
 
 
-# --- Refusal -----------------------------------------------------------------
-
-
-def _check_refusal(eigen: dict[str, FactorInput], mfr: dict | None) -> tuple[bool, str | None]:
-    def has_via_any(key: str) -> bool:
-        f = eigen.get(key)
-        if f is not None and not f.missing and f.value is not None:
-            return True
-        if mfr is None:
-            return False
-        return mfr.get(MFR_FACTOR_COL[key]) is not None
-
-    n = sum(1 for k in CRITICAL_FACTORS if has_via_any(k))
-    has_path_a = n >= 2
-    has_path_b = mfr is not None and mfr.get("score") is not None
-    if has_path_a or has_path_b:
-        return False, None
-    if all(eigen[k].missing for k in CRITICAL_FACTORS) and mfr is None:
-        return True, "no_data"
-    return True, "insufficient_factors"
-
-
-# --- Path-selection helper ---------------------------------------------------
-
-
-def _eigen_is_complete(eigen: dict[str, FactorInput]) -> bool:
-    """All critical eigen-factors present (per spec §6.1).
-
-    Used by the auto-best path selector when the user has expressed no
-    preference: only when every critical eigen-factor is available do we
-    trust Skadia's own composite over the manufacturer's score.
-    """
-    for k in CRITICAL_FACTORS:
-        f = eigen.get(k)
-        if f is None or f.missing or f.value is None:
-            return False
-    return True
-
-
-# --- Composite ---------------------------------------------------------------
-
-
-def _score_to_level(score: int) -> str:
-    if score < 20:
-        return "critical"
-    if score < 40:
-        return "low"
-    if score < 60:
-        return "moderate"
-    if score < 80:
-        return "good"
-    return "optimal"
-
-
 def _compute_composite(factors: dict[str, FactorInput]) -> tuple[int, dict, str]:
-    weights = {"hrv_status": WEIGHT_HRV, "sleep": WEIGHT_SLEEP, "training_load": WEIGHT_LOAD}
-    weighted_sum = 0.0
-    weight_sum = 0.0
-    used: dict[str, float] = {}
-    for k, w in weights.items():
-        f = factors.get(k)
-        if f is None or f.missing or f.value is None:
-            continue
-        weighted_sum += w * float(f.value)
-        weight_sum += w
-        used[k] = w
-    assert weight_sum >= 0.60, "_check_refusal sollte das verhindern"
-    score = max(0, min(100, round(weighted_sum / weight_sum)))
-    return score, used, _score_to_level(score)
-
-
-# --- Bonus modifiers ---------------------------------------------------------
-
-
-def _apply_bonus_modifiers(
-    *,
-    composite_score: int,
-    dfa_alpha1: float | None,
-    sampen: float | None,
-    sampen_median: float | None,
-    rhr_changepoint: str | None,
-    stress_unusually_high: bool = False,
-    path_kind: str,
-    manufacturer_in_critical: bool,
-) -> tuple[int, str | None]:
-    score, sig = composite_score, None
-    if path_kind == "A":
-        if dfa_alpha1 is not None:
-            if dfa_alpha1 > 0.75:
-                score += DFA_BONUS_HIGH
-            elif dfa_alpha1 < 0.5:
-                score += DFA_BONUS_LOW
-        if sampen is not None and sampen_median is not None and sampen < sampen_median:
-            score += SAMPEN_BONUS
-        if stress_unusually_high and not manufacturer_in_critical:
-            score += STRESS_BONUS
-    if rhr_changepoint == "rhr_changepoint_recent":
-        score += RHR_CHANGEPOINT_PENALTY
-        sig = "rhr_changepoint_recent"
-    return max(0, min(100, score)), sig
-
-
-# --- Mix ---------------------------------------------------------------------
-
-
-def _mix_sources(
-    eigen: dict[str, FactorInput],
-    mfr: dict | None,
-    pref: str | None,
-) -> dict[str, FactorInput]:
-    mfr_map = MFR_FACTOR_COL
-    src = (mfr.get("source_type") if mfr else None) or "garmin"
-    out: dict[str, FactorInput] = dict(eigen)
-
-    for key, col in mfr_map.items():
-        eigen_avail = key in eigen and not eigen[key].missing and eigen[key].value is not None
-        mfr_avail = (mfr is not None) and (mfr.get(col) is not None)
-
-        avail: list[str] = []
-        if eigen_avail:
-            avail.append("skadia")
-        if mfr_avail:
-            avail.append(src)
-
-        if not eigen_avail and not mfr_avail:
-            continue
-
-        # Picking rule (spec §6.4 — auto-best, R1-#5 user decision):
-        # - mfr_only                → use mfr
-        # - eigen_only              → use eigen
-        # - both, pref=manufacturer → mfr
-        # - both, pref=skadia      → eigen
-        # - both, pref=None         → eigen (Skadia-first when both complete;
-        #   path selector already routes to manufacturer-score Path B when
-        #   eigen is incomplete, so reaching the mix with pref=None means we
-        #   trust our own per-factor numbers).
-        use_mfr = mfr_avail and (not eigen_avail or pref == "manufacturer")
-        if use_mfr:
-            v = float(mfr[col])
-            out[key] = FactorInput(
-                key=key,
-                value=v,
-                raw_value=v,
-                source=src,
-                available_sources=tuple(avail),
-                raw_unit=None,
-                stale_hours=None,
-                missing=False,
-            )
-        elif eigen_avail:
-            out[key] = eigen[key]._replace(available_sources=tuple(avail))
-
-    return out
-
-
-def _mfr_to_factors(mfr: dict, eigen: dict[str, FactorInput] | None = None) -> list[dict]:
-    """Path-B factor envelope: surface manufacturer sub-factors directly.
-
-    When eigen factors are provided, available_sources is populated per-factor
-    so the frontend toggle (f.available_sources?.length >= 2) is visible even
-    when the user's preference routes through Path B. Without this, a user with
-    full eigen factors + manufacturer score + pref='manufacturer' would see no
-    toggle and could never switch back.
-    """
-    src = mfr.get("source_type") or "garmin"
-    factors: list[dict] = []
-    weights = {
-        "hrv_status": ("hrv_factor_pct", WEIGHT_HRV),
-        "sleep": ("sleep_history_factor_pct", WEIGHT_SLEEP),
-        "training_load": ("acwr_pct", WEIGHT_LOAD),
-    }
-    for key, (col, w) in weights.items():
-        v = mfr.get(col)
-        # Compute available_sources: include 'skadia' when a non-missing eigen
-        # factor for this key is present; include the mfr source when mfr provides it.
-        avail: list[str] = []
-        if eigen is not None:
-            ef = eigen.get(key)
-            if ef is not None and not ef.missing and ef.value is not None:
-                avail.append("skadia")
-        if v is not None:
-            avail.append(src)
-        factors.append(
-            {
-                "key": key,
-                "value": float(v) if v is not None else None,
-                "raw_value": float(v) if v is not None else None,
-                "raw_unit": "pct",
-                "weight": w,
-                "source": src,
-                "stale_hours": None,
-                "missing": v is None,
-                "available_sources": avail,
-            }
-        )
-    return factors
+    return _scoring._compute_composite(factors, score_to_level=_score_to_level)
 
 
 # --- Confidence + recommendation --------------------------------------------
@@ -941,7 +767,7 @@ async def _compute_readiness_locked(conn, user_id: str, *, rhr_signal: str | Non
     # 0. User timezone — anchor all date queries to local calendar day.
     user_tz = await _load_user_timezone(conn, user_id)
     # Single Python-side timestamp used for both the JSON envelope and the
-    # cache-row's `computed_at` column (R1-#20). Avoids JSON/DB time drift.
+    # cache-row's `computed_at` column. Avoids JSON/DB time drift.
     now_utc = datetime.now(UTC)
     today_iso = now_utc.astimezone(ZoneInfo(user_tz)).date().isoformat()
 
@@ -970,12 +796,9 @@ async def _compute_readiness_locked(conn, user_id: str, *, rhr_signal: str | Non
             now_utc=now_utc,
         )
 
-    # 5. Path determination — see spec §6.4 (Path A / Path B definitions) and
-    # the user-decision recorded for R1-#5 (Option B "auto-best"): when the
-    # user has no explicit preference (`pref is None`), we pick Path B
-    # (Skadia / eigen-mix flow) only if all critical eigen-factors are
-    # complete; otherwise we fall back to the manufacturer side (Path A here
-    # uses the manufacturer's score directly when path_a is false).
+    # 5. When both paths are available, honor the user's source preference.
+    # Without a preference, use the composite (Path A) only when all critical
+    # eigen-factors are complete; otherwise use the manufacturer score (Path B).
     n_eigen = sum(1 for f in eigen.values() if not f.missing and f.value is not None)
     path_a = n_eigen >= 2
     path_b_available = mfr is not None and mfr.get("score") is not None
@@ -984,7 +807,7 @@ async def _compute_readiness_locked(conn, user_id: str, *, rhr_signal: str | Non
             path_kind = "A"
         elif pref == "manufacturer":
             path_kind = "B"
-        else:  # pref is None — auto-best per R1-#5
+        else:  # pref is None — choose the most complete source
             path_kind = "A" if _eigen_is_complete(eigen) else "B"
     elif path_a:
         path_kind = "A"
@@ -992,7 +815,7 @@ async def _compute_readiness_locked(conn, user_id: str, *, rhr_signal: str | Non
         path_kind = "B"
 
     # Bonus inputs — RHR changepoint cache was refreshed before the tx
-    # opened (R1-#17). If the caller did not pass a pre-computed signal,
+    # opened. If the caller did not pass a pre-computed signal,
     # do a read-only lookup here (cache-only, no recompute).
     if rhr_signal is None:
         rhr_signal = await _read_rhr_changepoint_signal(conn, user_id, user_tz)
@@ -1147,7 +970,7 @@ async def compute_readiness(conn, user_id: str) -> dict:
       forever. The original exception is logged and then suppressed (message ack).
     """
     try:
-        # R1-#17: Refresh the RHR-changepoint cache BEFORE opening the
+        # Refresh the RHR-changepoint cache BEFORE opening the
         # readiness transaction so detect_changepoints (which can run for
         # seconds on long series) does not extend the advisory-lock window
         # or block parallel readiness writers. Then read the signal from the
@@ -1194,7 +1017,7 @@ async def compute_readiness(conn, user_id: str) -> dict:
             if result.get("refusal_reason") == "stale_compute_pref_changed":
                 return {**result, "written": False, "republish": True}
 
-            # R1-#20: write the same UTC timestamp into the cache row that the
+            # Write the same UTC timestamp into the cache row that the
             # JSON envelope already carries — single source of truth.
             computed_at_db = datetime.fromisoformat(result["computed_at"].replace("Z", "+00:00"))
             await conn.execute(
