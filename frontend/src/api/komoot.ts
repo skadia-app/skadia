@@ -87,6 +87,6 @@ export async function komootStartImport(req: KomootStartRequest): Promise<string
   return res.job_id
 }
 
-export async function getKomootImportJob(jobId: string): Promise<KomootJob> {
-  return apiClient<KomootJob>(`/import/komoot/jobs/${jobId}`)
+export async function getKomootImportJob(jobId: string, signal?: AbortSignal): Promise<KomootJob> {
+  return apiClient<KomootJob>(`/import/komoot/jobs/${jobId}`, { signal })
 }

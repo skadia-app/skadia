@@ -24,6 +24,7 @@ import {
   type KomootScanResult,
   type KomootJob,
 } from '@/api/komoot'
+import { isImportJobTerminal, useImportJobPolling } from '@/hooks/useImportJobPolling'
 import { FALLBACK_LANGUAGE } from '@/i18n/languages'
 
 const ImportQueueTab = lazy(() => import('@/components/ImportQueueTab'))
@@ -134,8 +135,8 @@ async function startGarminImportJob(sourcePath: string, modules: string[], optio
   return res.job_id
 }
 
-async function getGarminImportJob(jobId: string): Promise<ImportJob> {
-  return apiClient<ImportJob>(`/import/garmin/jobs/${jobId}`)
+async function getGarminImportJob(jobId: string, signal: AbortSignal): Promise<ImportJob> {
+  return apiClient<ImportJob>(`/import/garmin/jobs/${jobId}`, { signal })
 }
 
 async function uploadGarminZIPScan(
@@ -159,8 +160,8 @@ async function startStravaImportJob(sourcePath: string, modules: string[], optio
   return res.job_id
 }
 
-async function getStravaImportJob(jobId: string): Promise<ImportJob> {
-  return apiClient<ImportJob>(`/import/strava/jobs/${jobId}`)
+async function getStravaImportJob(jobId: string, signal: AbortSignal): Promise<ImportJob> {
+  return apiClient<ImportJob>(`/import/strava/jobs/${jobId}`, { signal })
 }
 
 async function uploadStravaZIPScan(
@@ -669,7 +670,7 @@ interface ImportPanelProps {
   dirHint: string
   dirPlaceholder: string
   startFn: (path: string, modules: string[], options: ImportOptions) => Promise<string>
-  pollFn: (jobId: string) => Promise<ImportJob>
+  pollFn: (jobId: string, signal: AbortSignal) => Promise<ImportJob>
   scanZipFn: (file: File, onUploaded?: () => void) => Promise<{ source_path: string; scan_result: ScanResult }>
   pathImportEnabled: boolean
   capsLoading: boolean
@@ -713,45 +714,32 @@ function ImportPanel({
 
   const [fusionCount, setFusionCount] = useState<number | null>(null)
 
-  const pollingRef = useRef<ReturnType<typeof setInterval> | null>(null)
   const logEndRef = useRef<HTMLDivElement | null>(null)
   const lastModuleRef = useRef<string | null>(null)
 
-  // Reusable polling logic for reconnecting after navigation
-  function startPolling(id: string) {
-    if (pollingRef.current) clearInterval(pollingRef.current)
-    pollingRef.current = setInterval(async () => {
-      try {
-        const j = await pollFn(id)
-        setJob(j)
+  useImportJobPolling(jobId, pollFn, j => {
+    setJob(j)
 
-        if (j.current_module && j.current_module !== lastModuleRef.current) {
-          lastModuleRef.current = j.current_module
-          appendLog(importCurrentModuleLabel(j.current_module, t))
-        }
+    if (j.current_module && j.current_module !== lastModuleRef.current) {
+      lastModuleRef.current = j.current_module
+      appendLog(importCurrentModuleLabel(j.current_module, t))
+    }
 
-        if (j.status === 'completed' && lastModuleRef.current !== '__completed__') {
-          lastModuleRef.current = '__completed__'
-          appendLog(t('importsPage.log.completedModules', { count: j.completed_modules }), 'completed')
-        }
-        if (j.status === 'failed' && lastModuleRef.current !== '__failed__') {
-          lastModuleRef.current = '__failed__'
-          appendLog(t('importsPage.log.importFailed'), 'error')
-          if (j.errors && j.errors.length > 0) {
-            j.errors.forEach(err => appendLog(t('importsPage.log.errorWithMessage', { message: err }), 'error'))
-          }
-        }
-      } catch {
-        // Ignore transient polling errors.
-      }
-    }, 2000)
-  }
+    if (j.status === 'completed') {
+      appendLog(t('importsPage.log.completedModules', { count: j.completed_modules }), 'completed')
+    }
+    if (j.status === 'failed') {
+      appendLog(t('importsPage.log.importFailed'), 'error')
+      j.errors?.forEach(err => appendLog(t('importsPage.log.errorWithMessage', { message: err }), 'error'))
+    }
+  })
 
   // Reconnect: restore a running job from localStorage
   // Check job status first; reconnect only when it is still running.
   useEffect(() => {
     const saved = localStorage.getItem(STORAGE_KEY)
     if (!saved) return
+    const lifetime = new AbortController()
     ;(async () => {
       try {
         const { jobId: savedId } = JSON.parse(saved) as { jobId: string }
@@ -760,8 +748,9 @@ function ImportPanel({
           return
         }
 
-        const j = await pollFn(savedId)
-        if (j.status === 'completed' || j.status === 'failed') {
+        const j = await pollFn(savedId, lifetime.signal)
+        if (lifetime.signal.aborted) return
+        if (isImportJobTerminal(j.status)) {
           // Job already finished; clean up localStorage and keep the UI in scan phase.
           localStorage.removeItem(STORAGE_KEY)
           return
@@ -772,12 +761,14 @@ function ImportPanel({
         setImporting(true)
         lastModuleRef.current = null
         appendLog(t('importsPage.log.reconnecting'))
-        startPolling(savedId)
       } catch {
         // Job is no longer in the DB or the network failed; clear localStorage without reconnecting.
-        localStorage.removeItem(STORAGE_KEY)
+        if (!lifetime.signal.aborted) localStorage.removeItem(STORAGE_KEY)
       }
     })()
+    return () => {
+      lifetime.abort()
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
@@ -786,13 +777,9 @@ function ImportPanel({
     logEndRef.current?.scrollIntoView({ behavior: 'smooth' })
   }, [log])
 
-  // Stop polling when job is done + check fusion candidates on completion
+  // Check fusion candidates when the job completes.
   useEffect(() => {
-    if (job && (job.status === 'completed' || job.status === 'failed')) {
-      if (pollingRef.current) {
-        clearInterval(pollingRef.current)
-        pollingRef.current = null
-      }
+    if (job && isImportJobTerminal(job.status)) {
       setImporting(false)
       localStorage.removeItem(STORAGE_KEY)
 
@@ -804,13 +791,6 @@ function ImportPanel({
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [job])
-
-  // Cleanup on unmount
-  useEffect(() => {
-    return () => {
-      if (pollingRef.current) clearInterval(pollingRef.current)
-    }
-  }, [])
 
   function appendLog(message: string, kind: LogEntry['kind'] = 'info') {
     setLog(prev => {
@@ -891,8 +871,6 @@ function ImportPanel({
 
       // Refresh the active-job indicator immediately.
       queryClient.invalidateQueries({ queryKey: ['active-jobs'] })
-
-      startPolling(id)
     } catch (e) {
       setImportError(e instanceof Error ? e.message : String(e))
       setImporting(false)
@@ -1147,7 +1125,6 @@ function KomootImportPanel() {
   const [importError, setImportError] = useState<string | null>(null)
   const [log, setLog] = useState<LogEntry[]>([])
 
-  const pollingRef = useRef<ReturnType<typeof setInterval> | null>(null)
   const logEndRef = useRef<HTMLDivElement | null>(null)
   const lastPhaseRef = useRef<string | null>(null)
   const lastProgressRef = useRef<number>(-1)
@@ -1160,38 +1137,28 @@ function KomootImportPanel() {
     })
   }
 
-  function startPolling(id: string) {
-    if (pollingRef.current) clearInterval(pollingRef.current)
-    pollingRef.current = setInterval(async () => {
-      try {
-        const j = await getKomootImportJob(id)
-        setJob(j)
+  useImportJobPolling(jobId, getKomootImportJob, j => {
+    setJob(j)
 
-        if (j.phase && j.phase !== lastPhaseRef.current) {
-          lastPhaseRef.current = j.phase
-          appendLog(t('importsPage.komoot.log.phase', { phase: komootPhaseLabel(j.phase, t) }))
-        }
+    if (j.phase && j.phase !== lastPhaseRef.current) {
+      lastPhaseRef.current = j.phase
+      appendLog(t('importsPage.komoot.log.phase', { phase: komootPhaseLabel(j.phase, t) }))
+    }
 
-        const cur = j.progress_current ?? 0
-        const total = j.progress_total ?? 0
-        if (j.phase === 'import' && total > 0 && cur !== lastProgressRef.current) {
-          lastProgressRef.current = cur
-          appendLog(komootProgressLabel(cur, total, selectionRef.current, t))
-        }
+    const cur = j.progress_current ?? 0
+    const total = j.progress_total ?? 0
+    if (j.phase === 'import' && total > 0 && cur !== lastProgressRef.current) {
+      lastProgressRef.current = cur
+      appendLog(komootProgressLabel(cur, total, selectionRef.current, t))
+    }
 
-        if (j.status === 'completed' && lastPhaseRef.current !== '__completed__') {
-          lastPhaseRef.current = '__completed__'
-          appendLog(komootCompletionLog(lastProgressRef.current, selectionRef.current, t), 'completed')
-        }
-        if (j.status === 'failed' && lastPhaseRef.current !== '__failed__') {
-          lastPhaseRef.current = '__failed__'
-          appendLog(t('importsPage.log.importFailed'), 'error')
-        }
-      } catch {
-        // Ignore transient polling errors.
-      }
-    }, 2000)
-  }
+    if (j.status === 'completed') {
+      appendLog(komootCompletionLog(lastProgressRef.current, selectionRef.current, t), 'completed')
+    }
+    if (j.status === 'failed') {
+      appendLog(t('importsPage.log.importFailed'), 'error')
+    }
+  })
 
   // Keep refs in sync for cleanup effect
   useEffect(() => {
@@ -1224,6 +1191,7 @@ function KomootImportPanel() {
   useEffect(() => {
     const saved = localStorage.getItem(STORAGE_KEY)
     if (!saved) return
+    const lifetime = new AbortController()
     ;(async () => {
       try {
         const { jobId: savedId, selection } = JSON.parse(saved) as { jobId: string; selection?: KomootImportSelection }
@@ -1237,8 +1205,9 @@ function KomootImportPanel() {
           setImportPlanned(selection.importPlanned)
           setImportPhotos(selection.importPhotos)
         }
-        const j = await getKomootImportJob(savedId)
-        if (j.status === 'completed' || j.status === 'failed') {
+        const j = await getKomootImportJob(savedId, lifetime.signal)
+        if (lifetime.signal.aborted) return
+        if (isImportJobTerminal(j.status)) {
           localStorage.removeItem(STORAGE_KEY)
           return
         }
@@ -1248,11 +1217,13 @@ function KomootImportPanel() {
         lastPhaseRef.current = null
         lastProgressRef.current = -1
         appendLog(t('importsPage.log.reconnecting'))
-        startPolling(savedId)
       } catch {
-        localStorage.removeItem(STORAGE_KEY)
+        if (!lifetime.signal.aborted) localStorage.removeItem(STORAGE_KEY)
       }
     })()
+    return () => {
+      lifetime.abort()
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
@@ -1261,21 +1232,11 @@ function KomootImportPanel() {
   }, [log])
 
   useEffect(() => {
-    if (job && (job.status === 'completed' || job.status === 'failed')) {
-      if (pollingRef.current) {
-        clearInterval(pollingRef.current)
-        pollingRef.current = null
-      }
+    if (job && isImportJobTerminal(job.status)) {
       setImporting(false)
       localStorage.removeItem(STORAGE_KEY)
     }
   }, [job])
-
-  useEffect(() => {
-    return () => {
-      if (pollingRef.current) clearInterval(pollingRef.current)
-    }
-  }, [])
 
   async function handleLogin() {
     if (!email.trim() || !password) return
@@ -1357,7 +1318,6 @@ function KomootImportPanel() {
       localStorage.setItem(STORAGE_KEY, JSON.stringify({ jobId: id, selection: selectionRef.current }))
       appendLog(t('importsPage.log.jobStarted', { id: id.slice(0, 8) }))
       queryClient.invalidateQueries({ queryKey: ['active-jobs'] })
-      startPolling(id)
     } catch (e) {
       setImportError(e instanceof Error ? e.message : String(e))
       setImporting(false)
