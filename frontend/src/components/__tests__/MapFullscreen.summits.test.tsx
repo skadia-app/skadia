@@ -17,6 +17,7 @@ const mocks = vi.hoisted(() => {
   const user = { locale: 'en', units: 'metric' as 'metric' | 'imperial' }
   const baseStyleState = {
     styleKey: 'osm',
+    baseLayers: [] as { key: string; name: string }[],
     style: { version: 8, sources: {}, layers: [] } as Record<string, unknown> | null,
   }
   type Handler = (event: unknown) => void
@@ -139,7 +140,7 @@ vi.mock('@/hooks/useBaseMapStyle', () => ({
     layer: null,
     isLoading: false,
     isFallbackActive: false,
-    baseLayers: [],
+    baseLayers: mocks.baseStyleState.baseLayers,
     disabledLayers: [],
     flavor: 'light',
   }),
@@ -168,14 +169,14 @@ const SUMMITS_LAYER = 'fullscreen-summits-layer'
 
 describe('MapFullscreen summit markers', () => {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  const view = (geoTags: GeoTag[]) => (
+  const view = (geoTags: GeoTag[], onClose = vi.fn()) => (
     <QueryClientProvider client={client}>
       <MapFullscreen
         streams={streams}
         sportColor="#f97316"
         sportType="running"
         hasGps
-        onClose={vi.fn()}
+        onClose={onClose}
         activityId="a1"
         geoTags={geoTags}
       />
@@ -191,6 +192,7 @@ describe('MapFullscreen summit markers', () => {
     mocks.popups.length = 0
     mocks.user.units = 'metric'
     mocks.baseStyleState.styleKey = 'osm'
+    mocks.baseStyleState.baseLayers = []
     mocks.baseStyleState.style = { version: 8, sources: {}, layers: [] }
     mocks.observers.length = 0
     vi.stubGlobal(
@@ -299,6 +301,23 @@ describe('MapFullscreen summit markers', () => {
     unmount()
     expect(mocks.markers[1].remove).toHaveBeenCalledTimes(1)
     expect(revokeURL).toHaveBeenCalledTimes(2)
+  })
+
+  it('keeps base-style and close actions connected through the control surface', () => {
+    mocks.baseStyleState.baseLayers = [
+      { key: 'osm', name: 'Streets' },
+      { key: 'terrain', name: 'Terrain' },
+    ]
+    const onClose = vi.fn()
+    render(view([], onClose))
+    const terrain = screen.getByRole('button', { name: 'Terrain' })
+    fireEvent.click(terrain)
+    expect(terrain).toHaveClass('bg-accent-DEFAULT')
+    expect(screen.getByRole('button', { name: 'Streets' })).not.toHaveClass('bg-accent-DEFAULT')
+    fireEvent.click(screen.getByTitle(i18n.t('components.mapFullscreen.closeEsc')))
+    expect(onClose).toHaveBeenCalledTimes(1)
+    expect(screen.queryByTitle('Hide photos')).not.toBeInTheDocument()
+    expect(screen.queryByTitle('Hide summits')).not.toBeInTheDocument()
   })
 
   it('registers summit handlers once and reads the current geo tags and units', async () => {
