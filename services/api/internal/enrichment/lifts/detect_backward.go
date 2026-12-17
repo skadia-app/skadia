@@ -415,3 +415,84 @@ func backwardStallMeanSpeed(rows []StreamPoint, lo, hi int, cfg DetectorConfig) 
 	}
 	return sum / float64(n)
 }
+
+// extendValidatedCandidateBackward keeps the earlier start only if it still passes validation.
+func extendValidatedCandidateBackward(rows []StreamPoint, preTrimStart, start, finalEnd, prevFinalEnd int, kind string, final stats, cfg DetectorConfig) (int, stats) {
+	// Backward-extension: buildInitialWindow only finds a stable lift
+	// window once the ride is mid-flight (boarding-phase speed-CV spikes
+	// or sinuosity folds at the lower station push classify out of band
+	// for the first 30–120 s). Walk start backward sample-by-sample with
+	// the same stop set extendCandidate uses going forward, then keep the
+	// extension iff computeStats+validateRide still pass — that guards
+	// against pulling in pre-boarding bike-track samples.
+	//
+	// Lower-bound clamp: when trimLeadingLowGradient moved start
+	// forward, the trimmed region falls into one of two shapes —
+	//
+	//   (a) boarding-shuffle: the rider walks at 0.5–1.3 m/s through
+	//       the lift queue, alt-flat. Walk-back through this region
+	//       silently re-absorbs the queue and spoils the boundary
+	//       (boarding-plateau case ride[1] would drift 13 m → 83 m
+	//       without a guard).
+	//   (b) slow-cable Anfang: the cable runs at 1.8–2.5 m/s with
+	//       low altitude rate (cabin still close to the lower
+	//       station). Walk-back across this region is *desirable*
+	//       because the actual ride boundary — the boarding-plateau
+	//       end — sits before preTrimStart and is unreachable
+	//       otherwise.
+	//
+	// Mean haversine speed across [preTrimStart, start) cleanly
+	// separates the two — shuffle stays well under 1.5 m/s, slow-
+	// cable stays at 2.0 m/s+. Clamp lowerBound to start only when
+	// the trimmed region was shuffle (mean speed < 1.5 m/s).
+	lowerBound := max(prevFinalEnd+1, 0)
+	if start > preTrimStart && lowerBound < start {
+		const trimCableMeanMs = 1.5
+		if trimRegionMeanSpeed(rows, preTrimStart, start) < trimCableMeanMs {
+			lowerBound = start
+		}
+	}
+	if newStart := extendCandidateBackward(rows, start, finalEnd, kind, final, cfg, lowerBound); newStart < start {
+		extFinal := computeStats(rows, newStart, finalEnd, cfg)
+		// Relaxed CV cap for backward-extension: the boarding phase (queue
+		// shuffle 0.1–1.5 m/s ramping into lift band 3–8 m/s over the
+		// first 60–180 s) legitimately raises window CV from <0.04 to
+		// 0.05–0.08, even after SpeedCVTrimSeconds removes the leading
+		// 30 s. Sinuosity (≤MaxSinuosity 1.08) and mean speed (in lift
+		// band) remain the hard discriminators against bike-trail
+		// false positives — those have sinuosity ≥1.20.
+		//
+		// Three-tier cap on backward-extension:
+		//   sin ≤ 1.02 AND altRate ≥ 0.50 m/s — cable-perfect geometry
+		//     plus fast-lift class. Tolerate CV up to 0.40. Multi-section
+		//     gondolas with sector-boundary speed changes (multi-section case
+		//     Multi-C pass1: 48 s @ 4.85 m/s, 100 s @ 1.97 m/s, 17 s
+		//     @ 4.12 m/s — sin 1.000, altRate 0.77, CV 0.37) sit here.
+		//     Bike trails cannot reproduce sin ≤ 1.02 over 200+ samples
+		//     while also climbing > 0.50 m/s.
+		//   sin ≤ 1.05 — aerial tramway ride[02] (sin 1.009,
+		//     CV 0.119) and ride[04] (sin 1.018, CV 0.118): aerial
+		//     tramways / gondolas where the cabin briefly accelerates
+		//     from boarding speed to lift speed. CV up to 0.15.
+		//   else — generic relaxation. CV up to 0.10.
+		relaxed := cfg
+		switch {
+		case extFinal.sinuosity <= 1.02 && math.Abs(extFinal.altRateMs) >= 0.50:
+			relaxed.MaxSpeedCV = 0.40
+		case extFinal.sinuosity <= 1.05:
+			relaxed.MaxSpeedCV = 0.15
+		default:
+			relaxed.MaxSpeedCV = 0.10
+		}
+		ok := validateRide(extFinal, kind, relaxed)
+		dprintf("BACK-EXT old=%d new=%d t=%s..%s dur=%.0f mean=%.2f cv=%.3f sin=%.3f rate=%.2f -> validate=%v\n",
+			start, newStart,
+			rows[newStart].Time.Format("15:04:05"), rows[finalEnd].Time.Format("15:04:05"),
+			extFinal.durationS, extFinal.meanSpeed, extFinal.speedCV, extFinal.sinuosity, extFinal.altRateMs, ok)
+		if ok {
+			start = newStart
+			final = extFinal
+		}
+	}
+	return start, final
+}
