@@ -54,6 +54,16 @@ export async function getAdminSettings(): Promise<SettingsResponse> {
   return res.json() as Promise<SettingsResponse>
 }
 
+export class AdminSettingsSaveError extends Error {
+  constructor(
+    public readonly status: number,
+    message: string,
+  ) {
+    super(message)
+    this.name = 'AdminSettingsSaveError'
+  }
+}
+
 export async function putAdminSettings(
   updates: Record<string, string | null>,
 ): Promise<{ status: string; changed: string[] }> {
@@ -64,7 +74,7 @@ export async function putAdminSettings(
   })
   if (!res.ok) {
     const data = (await res.json().catch(() => ({}))) as { error?: string }
-    throw new Error(data.error ?? 'Failed to update admin settings')
+    throw new AdminSettingsSaveError(res.status, data.error ?? 'Failed to update admin settings')
   }
   return res.json() as Promise<{ status: string; changed: string[] }>
 }

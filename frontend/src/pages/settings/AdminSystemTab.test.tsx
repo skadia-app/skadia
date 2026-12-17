@@ -1,12 +1,14 @@
 import '@testing-library/jest-dom/vitest'
 import type { ReactNode } from 'react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { ADMIN_SETTINGS_KEY } from '@/lib/queryKeys'
 import AdminSystemTab from './AdminSystemTab'
 
 const mocks = vi.hoisted(() => ({
+  addToast: vi.fn(),
   getAdminSettings: vi.fn(),
   putAdminSettings: vi.fn(),
   getEmailTemplates: vi.fn(),
@@ -16,7 +18,8 @@ const mocks = vi.hoisted(() => ({
   sendTestEmail: vi.fn(),
 }))
 
-vi.mock('@/api/adminSettings', () => ({
+vi.mock('@/api/adminSettings', async importOriginal => ({
+  ...(await importOriginal<typeof import('@/api/adminSettings')>()),
   getAdminSettings: mocks.getAdminSettings,
   getEmailTemplates: mocks.getEmailTemplates,
   previewEmailTemplate: vi.fn(),
@@ -42,7 +45,7 @@ function emailTemplate(locale: string, overrides: Record<string, unknown> = {}) 
 }
 
 vi.mock('@/lib/toast', () => ({
-  useToast: () => ({ addToast: vi.fn() }),
+  useToast: () => ({ addToast: mocks.addToast }),
 }))
 
 function wrapper({ children }: { children: ReactNode }) {
@@ -73,7 +76,10 @@ describe('AdminSystemTab', () => {
         api_keys_enabled: { value: 'true', source: 'default' },
       },
     })
-    mocks.putAdminSettings.mockResolvedValue({})
+    mocks.putAdminSettings.mockImplementation(async (updates: Record<string, string | null>) => ({
+      status: 'settings_updated',
+      changed: Object.keys(updates),
+    }))
     mocks.getEmailTemplates.mockImplementation(async (locale: string) => [emailTemplate(locale)])
     mocks.saveEmailTemplate.mockResolvedValue(undefined)
     mocks.resetEmailTemplate.mockResolvedValue(undefined)
@@ -530,7 +536,7 @@ describe('AdminSystemTab', () => {
     expect(screen.getByPlaceholderText('Client Secret')).toBeDisabled()
   })
 
-  it('keeps S3 library sync unavailable and confirms disabling compression before saving', async () => {
+  it.each(['toggle', 'reset'] as const)('confirms disabling compression through %s before saving', async action => {
     mocks.getAdminSettings.mockResolvedValue({
       _meta: { storage_backend: 's3' },
       timescale: { compression: { value: 'true', source: 'db' } },
@@ -543,16 +549,488 @@ describe('AdminSystemTab', () => {
     expect(screen.getByRole('switch', { name: 'Library Sync Auto-Import aktivieren' })).toBeDisabled()
     const form = within(compression.closest('section')!)
 
-    await userEvent.click(compression)
+    const requestDisable = () =>
+      userEvent.click(
+        action === 'toggle' ? compression : form.getByRole('button', { name: 'Auf Standard zurücksetzen' }),
+      )
+
+    await requestDisable()
     expect(form.getByText(/Dekomprimierung kann bei großen Datenmengen sehr lange dauern/)).toBeInTheDocument()
     await userEvent.click(form.getByRole('button', { name: 'Abbrechen' }))
     expect(compression).toHaveAttribute('aria-checked', 'true')
 
-    await userEvent.click(compression)
+    await requestDisable()
     await userEvent.click(form.getByRole('button', { name: 'Ja, deaktivieren' }))
     expect(compression).toHaveAttribute('aria-checked', 'false')
     expect(mocks.putAdminSettings).not.toHaveBeenCalled()
+    await userEvent.click(form.getByRole('button', { name: 'Auf Standard zurücksetzen' }))
+    expect(form.queryByText(/Dekomprimierung kann bei großen Datenmengen sehr lange dauern/)).not.toBeInTheDocument()
     await userEvent.click(form.getByRole('button', { name: 'Speichern' }))
+    expect(mocks.putAdminSettings).toHaveBeenCalledTimes(1)
     expect(mocks.putAdminSettings).toHaveBeenCalledWith(expect.objectContaining({ 'timescale.compression': 'false' }))
+  })
+
+  it('cannot disable compression by saving while reset confirmation is unresolved or cancelled', async () => {
+    mocks.getAdminSettings.mockResolvedValue({ timescale: { compression: { value: 'true', source: 'db' } } })
+    render(<AdminSystemTab />, { wrapper })
+
+    const compression = await screen.findByRole('switch', { name: 'TimescaleDB-Kompression aktivieren' })
+    const form = within(compression.closest('section')!)
+    await userEvent.click(form.getByRole('button', { name: 'Auf Standard zurücksetzen' }))
+    expect(compression).toHaveAttribute('aria-checked', 'true')
+    await userEvent.click(form.getByRole('button', { name: 'Speichern' }))
+    expect(mocks.putAdminSettings.mock.lastCall?.[0]).not.toHaveProperty(['timescale.compression'])
+
+    await userEvent.click(form.getByRole('button', { name: 'Abbrechen' }))
+    await userEvent.click(form.getByRole('button', { name: 'Speichern' }))
+    expect(mocks.putAdminSettings).toHaveBeenCalledTimes(2)
+    expect(mocks.putAdminSettings.mock.lastCall?.[0]).not.toHaveProperty(['timescale.compression'])
+  })
+
+  it.each(['toggle', 'reset'] as const)(
+    'confirms %s after submitting compression enablement before settings refetch completes',
+    async action => {
+      let finishRefetch!: () => void
+      const refetch = new Promise<void>(resolve => {
+        finishRefetch = resolve
+      })
+      const disabled = { timescale: { compression: { value: 'false', source: 'db' } } }
+      mocks.getAdminSettings.mockResolvedValueOnce(disabled).mockReturnValue(refetch.then(() => disabled))
+      render(<AdminSystemTab />, { wrapper })
+
+      const compression = await screen.findByRole('switch', { name: 'TimescaleDB-Kompression aktivieren' })
+      const form = within(compression.closest('section')!)
+      await userEvent.click(compression)
+      await userEvent.click(form.getByRole('button', { name: 'Speichern' }))
+      await waitFor(() => expect(mocks.getAdminSettings).toHaveBeenCalledTimes(2))
+      expect(mocks.putAdminSettings).toHaveBeenCalledWith(expect.objectContaining({ 'timescale.compression': 'true' }))
+      await userEvent.click(
+        action === 'toggle' ? compression : form.getByRole('button', { name: 'Auf Standard zurücksetzen' }),
+      )
+      expect(form.getByText(/Dekomprimierung kann bei großen Datenmengen sehr lange dauern/)).toBeInTheDocument()
+      expect(compression).toHaveAttribute('aria-checked', 'true')
+      await userEvent.click(form.getByRole('button', { name: 'Abbrechen' }))
+      expect(compression).toHaveAttribute('aria-checked', 'true')
+      await act(async () => finishRefetch())
+    },
+  )
+
+  it.each(['toggle', 'reset'] as const)('renews %s consent after a later server activation', async action => {
+    const enabled = { timescale: { compression: { value: 'true', source: 'db' } } }
+    const disabled = { timescale: { compression: { value: 'false', source: 'db' } } }
+    mocks.getAdminSettings.mockResolvedValueOnce(enabled).mockResolvedValue(disabled)
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(<AdminSystemTab />, {
+      wrapper: ({ children }) => <QueryClientProvider client={qc}>{children}</QueryClientProvider>,
+    })
+
+    const compression = await screen.findByRole('switch', { name: 'TimescaleDB-Kompression aktivieren' })
+    const form = within(compression.closest('section')!)
+    await userEvent.click(compression)
+    await userEvent.click(form.getByRole('button', { name: 'Ja, deaktivieren' }))
+    await userEvent.click(form.getByRole('button', { name: 'Speichern' }))
+    await waitFor(() => expect(qc.getQueryData(ADMIN_SETTINGS_KEY)).toEqual(disabled))
+    expect(compression).toHaveAttribute('aria-checked', 'false')
+
+    // Another session starts a new activation after the previous disablement.
+    mocks.getAdminSettings.mockResolvedValue(enabled)
+    await act(async () => qc.invalidateQueries({ queryKey: ADMIN_SETTINGS_KEY }))
+    await waitFor(() => expect(compression).toHaveAttribute('aria-checked', 'true'))
+    await userEvent.click(
+      action === 'toggle' ? compression : form.getByRole('button', { name: 'Auf Standard zurücksetzen' }),
+    )
+    expect(form.getByText(/Dekomprimierung kann bei großen Datenmengen sehr lange dauern/)).toBeInTheDocument()
+    expect(compression).toHaveAttribute('aria-checked', 'true')
+    await userEvent.click(form.getByRole('button', { name: 'Ja, deaktivieren' }))
+    await userEvent.click(form.getByRole('button', { name: 'Speichern' }))
+    expect(mocks.putAdminSettings).toHaveBeenLastCalledWith(
+      expect.objectContaining({ 'timescale.compression': 'false' }),
+    )
+  })
+
+  it('does not resubmit a pending disablement for a repeated reset', async () => {
+    const enabled = { timescale: { compression: { value: 'true', source: 'db' } } }
+    mocks.getAdminSettings.mockResolvedValue(enabled)
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(<AdminSystemTab />, {
+      wrapper: ({ children }) => <QueryClientProvider client={qc}>{children}</QueryClientProvider>,
+    })
+
+    const compression = await screen.findByRole('switch', { name: 'TimescaleDB-Kompression aktivieren' })
+    const form = within(compression.closest('section')!)
+    await userEvent.click(compression)
+    await userEvent.click(form.getByRole('button', { name: 'Ja, deaktivieren' }))
+    await userEvent.click(form.getByRole('button', { name: 'Speichern' }))
+    await waitFor(() => expect(mocks.getAdminSettings).toHaveBeenCalledTimes(2))
+    mocks.getAdminSettings.mockResolvedValue({ ...enabled, _meta: { storage_backend: 'local' } })
+    await act(async () => qc.invalidateQueries({ queryKey: ADMIN_SETTINGS_KEY }))
+    await waitFor(() => expect(compression).toHaveAttribute('aria-checked', 'false'))
+    await userEvent.click(form.getByRole('button', { name: 'Auf Standard zurücksetzen' }))
+    expect(form.queryByText(/Dekomprimierung kann bei großen Datenmengen sehr lange dauern/)).not.toBeInTheDocument()
+    expect(compression).toHaveAttribute('aria-checked', 'false')
+    await userEvent.click(form.getByRole('button', { name: 'Speichern' }))
+    expect(mocks.putAdminSettings).toHaveBeenCalledTimes(2)
+    expect(mocks.putAdminSettings.mock.lastCall?.[0]).not.toHaveProperty(['timescale.compression'])
+  })
+
+  it.each([false, true])('can reverse an accepted compression change while the stored value is %s', async initial => {
+    const stored = { timescale: { compression: { value: String(initial), source: 'db' } } }
+    const changed = { timescale: { compression: { value: String(!initial), source: 'db' } } }
+    mocks.getAdminSettings.mockResolvedValue(stored)
+    mocks.putAdminSettings.mockResolvedValue({ status: 'settings_updated', changed: ['timescale.compression'] })
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(<AdminSystemTab />, {
+      wrapper: ({ children }) => <QueryClientProvider client={qc}>{children}</QueryClientProvider>,
+    })
+
+    const compression = await screen.findByRole('switch', { name: 'TimescaleDB-Kompression aktivieren' })
+    const form = within(compression.closest('section')!)
+    await userEvent.click(compression)
+    if (initial) await userEvent.click(form.getByRole('button', { name: 'Ja, deaktivieren' }))
+    await userEvent.click(form.getByRole('button', { name: 'Speichern' }))
+    await waitFor(() => expect(mocks.getAdminSettings).toHaveBeenCalledTimes(2))
+    expect(await form.findByRole('button', { name: 'Speichern' })).toBeEnabled()
+    expect(qc.getQueryData(ADMIN_SETTINGS_KEY)).toEqual(stored)
+    expect(mocks.putAdminSettings).toHaveBeenCalledTimes(1)
+    expect(mocks.putAdminSettings).toHaveBeenLastCalledWith(
+      expect.objectContaining({ 'timescale.compression': String(!initial) }),
+    )
+    expect(compression).toHaveAttribute('aria-checked', String(!initial))
+
+    await userEvent.click(compression)
+    if (!initial) await userEvent.click(form.getByRole('button', { name: 'Ja, deaktivieren' }))
+    expect(compression).toHaveAttribute('aria-checked', String(initial))
+    await userEvent.click(form.getByRole('button', { name: 'Speichern' }))
+    expect(mocks.putAdminSettings).toHaveBeenCalledTimes(1)
+
+    mocks.getAdminSettings.mockResolvedValue(changed)
+    await act(async () => qc.invalidateQueries({ queryKey: ADMIN_SETTINGS_KEY }))
+    expect(compression).toHaveAttribute('aria-checked', String(initial))
+    await userEvent.click(form.getByRole('button', { name: 'Speichern' }))
+    expect(mocks.putAdminSettings).toHaveBeenCalledTimes(2)
+    expect(mocks.putAdminSettings).toHaveBeenLastCalledWith(
+      expect.objectContaining({ 'timescale.compression': String(initial) }),
+    )
+  })
+
+  it('retains a confirmed disable draft when a successful response omits compression', async () => {
+    const disabled = { timescale: { compression: { value: 'false', source: 'db' } } }
+    const enabled = { timescale: { compression: { value: 'true', source: 'db' } } }
+    mocks.getAdminSettings.mockResolvedValueOnce(disabled).mockResolvedValue(enabled)
+    mocks.putAdminSettings.mockResolvedValueOnce({ status: 'settings_updated', changed: ['timescale.compression'] })
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(<AdminSystemTab />, {
+      wrapper: ({ children }) => <QueryClientProvider client={qc}>{children}</QueryClientProvider>,
+    })
+
+    const compression = await screen.findByRole('switch', { name: 'TimescaleDB-Kompression aktivieren' })
+    const form = within(compression.closest('section')!)
+    await userEvent.click(compression)
+    await userEvent.click(form.getByRole('button', { name: 'Speichern' }))
+    await waitFor(() => expect(qc.getQueryData(ADMIN_SETTINGS_KEY)).toEqual(enabled))
+    await waitFor(() => expect(form.getByRole('button', { name: 'Speichern' })).toBeEnabled())
+    expect(mocks.putAdminSettings).toHaveBeenLastCalledWith(
+      expect.objectContaining({ 'timescale.compression': 'true' }),
+    )
+
+    mocks.addToast.mockClear()
+    mocks.putAdminSettings.mockResolvedValueOnce({ status: 'settings_updated', changed: [] })
+    await userEvent.click(compression)
+    await userEvent.click(form.getByRole('button', { name: 'Ja, deaktivieren' }))
+    expect(compression).toHaveAttribute('aria-checked', 'false')
+    await userEvent.click(form.getByRole('button', { name: 'Speichern' }))
+    await waitFor(() => expect(mocks.getAdminSettings).toHaveBeenCalledTimes(3))
+    await waitFor(() => expect(form.getByRole('button', { name: 'Speichern' })).toBeEnabled())
+    expect(qc.getQueryData(ADMIN_SETTINGS_KEY)).toEqual(enabled)
+    expect(mocks.putAdminSettings).toHaveBeenCalledTimes(2)
+    expect(mocks.putAdminSettings).toHaveBeenLastCalledWith(
+      expect.objectContaining({ 'timescale.compression': 'false' }),
+    )
+    expect.soft(compression).toHaveAttribute('aria-checked', 'false')
+    expect.soft(mocks.addToast).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'success' }))
+  })
+
+  it('clears a no-op compression draft once refreshed settings show its target', async () => {
+    const enabled = { timescale: { compression: { value: 'true', source: 'db' } } }
+    const disabled = { timescale: { compression: { value: 'false', source: 'db' } } }
+    mocks.getAdminSettings.mockResolvedValueOnce(enabled).mockResolvedValue(disabled)
+    mocks.putAdminSettings.mockResolvedValue({ status: 'settings_updated', changed: [] })
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(<AdminSystemTab />, {
+      wrapper: ({ children }) => <QueryClientProvider client={qc}>{children}</QueryClientProvider>,
+    })
+
+    const compression = await screen.findByRole('switch', { name: 'TimescaleDB-Kompression aktivieren' })
+    const form = within(compression.closest('section')!)
+    await userEvent.click(compression)
+    await userEvent.click(form.getByRole('button', { name: 'Ja, deaktivieren' }))
+    await userEvent.click(form.getByRole('button', { name: 'Speichern' }))
+    await waitFor(() => expect(qc.getQueryData(ADMIN_SETTINGS_KEY)).toEqual(disabled))
+    await waitFor(() => expect(form.getByRole('button', { name: 'Speichern' })).toBeEnabled())
+    expect(compression).toHaveAttribute('aria-checked', 'false')
+    expect(form.queryByRole('status')).not.toBeInTheDocument()
+
+    await userEvent.click(form.getByRole('button', { name: 'Speichern' }))
+    expect(mocks.putAdminSettings).toHaveBeenLastCalledWith({
+      'hotfolder.mode': 'disabled',
+      'library.sync_enabled': 'false',
+      'library.sync_auto_import': 'false',
+    })
+  })
+
+  it('keeps an explicit reversal pending without blocking a hotfolder change', async () => {
+    const disabled = { timescale: { compression: { value: 'false', source: 'db' } } }
+    const enabled = { timescale: { compression: { value: 'true', source: 'db' } } }
+    mocks.getAdminSettings.mockResolvedValue(disabled)
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(<AdminSystemTab />, {
+      wrapper: ({ children }) => <QueryClientProvider client={qc}>{children}</QueryClientProvider>,
+    })
+
+    const compression = await screen.findByRole('switch', { name: 'TimescaleDB-Kompression aktivieren' })
+    const form = within(compression.closest('section')!)
+    await userEvent.click(compression)
+    await userEvent.click(form.getByRole('button', { name: 'Speichern' }))
+    await waitFor(() => expect(mocks.getAdminSettings).toHaveBeenCalledTimes(2))
+    expect(await form.findByRole('button', { name: 'Speichern' })).toBeEnabled()
+    expect(compression).toHaveAttribute('aria-checked', 'true')
+    expect(mocks.putAdminSettings).toHaveBeenCalledTimes(1)
+
+    await userEvent.click(form.getByRole('button', { name: 'Auf Standard zurücksetzen' }))
+    await userEvent.click(form.getByRole('button', { name: 'Ja, deaktivieren' }))
+    expect(form.getByRole('status')).toHaveTextContent('Wartet')
+    await userEvent.click(form.getByRole('button', { name: 'Speichern' }))
+    expect(mocks.putAdminSettings).toHaveBeenCalledTimes(1)
+
+    await userEvent.selectOptions(form.getByRole('combobox'), 'admin-only')
+    await userEvent.click(form.getByRole('button', { name: 'Speichern' }))
+    expect(mocks.putAdminSettings).toHaveBeenCalledTimes(2)
+    expect(mocks.putAdminSettings).toHaveBeenLastCalledWith({
+      'hotfolder.mode': 'admin-only',
+      'library.sync_enabled': 'false',
+      'library.sync_auto_import': 'false',
+    })
+    expect(form.getByRole('status')).toHaveTextContent('Wartet')
+
+    mocks.getAdminSettings.mockResolvedValue(enabled)
+    await act(async () => qc.invalidateQueries({ queryKey: ADMIN_SETTINGS_KEY }))
+    await waitFor(() => expect(form.queryByRole('status')).not.toBeInTheDocument())
+    expect(compression).toHaveAttribute('aria-checked', 'false')
+    await userEvent.click(form.getByRole('button', { name: 'Speichern' }))
+    expect(mocks.putAdminSettings).toHaveBeenCalledTimes(3)
+    expect(mocks.putAdminSettings).toHaveBeenLastCalledWith(
+      expect.objectContaining({ 'timescale.compression': 'false' }),
+    )
+  })
+
+  it('keeps an enablement retryable after a rejected response but still confirms a reversal', async () => {
+    mocks.getAdminSettings.mockResolvedValue({ timescale: { compression: { value: 'false', source: 'db' } } })
+    mocks.putAdminSettings.mockRejectedValueOnce(new Error('Connection interrupted'))
+    render(<AdminSystemTab />, { wrapper })
+
+    const compression = await screen.findByRole('switch', { name: 'TimescaleDB-Kompression aktivieren' })
+    const form = within(compression.closest('section')!)
+    await userEvent.click(compression)
+    await userEvent.click(form.getByRole('button', { name: 'Speichern' }))
+    expect(compression).toHaveAttribute('aria-checked', 'true')
+    await userEvent.click(compression)
+    expect(form.getByText(/Dekomprimierung kann bei großen Datenmengen sehr lange dauern/)).toBeInTheDocument()
+    await userEvent.click(form.getByRole('button', { name: 'Abbrechen' }))
+    await userEvent.click(await form.findByRole('button', { name: 'Speichern' }))
+    expect(mocks.putAdminSettings).toHaveBeenCalledTimes(2)
+    expect(mocks.putAdminSettings).toHaveBeenLastCalledWith(
+      expect.objectContaining({ 'timescale.compression': 'true' }),
+    )
+  })
+
+  it.each([false, true])(
+    'handles a definitive validation rejection with a prior uncertain enablement: %s',
+    async alreadyUncertain => {
+      const { putAdminSettings } = await vi.importActual<typeof import('@/api/adminSettings')>('@/api/adminSettings')
+      const request = vi
+        .spyOn(globalThis, 'fetch')
+        .mockResolvedValueOnce(Response.json({ error: 'invalid_request' }, { status: 400 }))
+      try {
+        mocks.getAdminSettings.mockResolvedValue({ timescale: { compression: { value: 'false', source: 'db' } } })
+        if (alreadyUncertain) mocks.putAdminSettings.mockRejectedValueOnce(new Error('Connection interrupted'))
+        mocks.putAdminSettings.mockImplementationOnce(putAdminSettings)
+        render(<AdminSystemTab />, { wrapper })
+
+        const compression = await screen.findByRole('switch', { name: 'TimescaleDB-Kompression aktivieren' })
+        const form = within(compression.closest('section')!)
+        await userEvent.click(compression)
+        if (alreadyUncertain) await userEvent.click(form.getByRole('button', { name: 'Speichern' }))
+        await userEvent.click(await form.findByRole('button', { name: 'Speichern' }))
+        expect(request).toHaveBeenCalledTimes(1)
+        expect(await form.findByRole('button', { name: 'Speichern' })).toBeEnabled()
+        expect(compression).toHaveAttribute('aria-checked', 'true')
+
+        await userEvent.click(compression)
+        if (alreadyUncertain) {
+          expect(form.getByRole('button', { name: 'Ja, deaktivieren' })).toBeInTheDocument()
+          expect(compression).toHaveAttribute('aria-checked', 'true')
+        } else {
+          expect(form.queryByRole('button', { name: 'Ja, deaktivieren' })).not.toBeInTheDocument()
+          expect(compression).toHaveAttribute('aria-checked', 'false')
+        }
+      } finally {
+        request.mockRestore()
+      }
+    },
+  )
+
+  it('requires consent to reverse enablement while its save is still in flight', async () => {
+    let finishSave!: () => void
+    mocks.putAdminSettings.mockReturnValue(
+      new Promise<{ status: string; changed: string[] }>(resolve => {
+        finishSave = () => resolve({ status: 'settings_updated', changed: ['timescale.compression'] })
+      }),
+    )
+    mocks.getAdminSettings.mockResolvedValue({ timescale: { compression: { value: 'false', source: 'db' } } })
+    render(<AdminSystemTab />, { wrapper })
+
+    const compression = await screen.findByRole('switch', { name: 'TimescaleDB-Kompression aktivieren' })
+    const form = within(compression.closest('section')!)
+    await userEvent.click(compression)
+    await userEvent.click(form.getByRole('button', { name: 'Speichern' }))
+    await userEvent.click(compression)
+    expect(form.getByText(/Dekomprimierung kann bei großen Datenmengen sehr lange dauern/)).toBeInTheDocument()
+    expect(compression).toHaveAttribute('aria-checked', 'true')
+    await act(async () => finishSave())
+  })
+
+  it.each(['default', 'db'] as const)(
+    'resets already disabled compression from %s without confirmation',
+    async source => {
+      mocks.getAdminSettings.mockResolvedValue({ timescale: { compression: { value: 'false', source } } })
+      render(<AdminSystemTab />, { wrapper })
+
+      const compression = await screen.findByRole('switch', { name: 'TimescaleDB-Kompression aktivieren' })
+      const form = within(compression.closest('section')!)
+      await userEvent.click(form.getByRole('button', { name: 'Auf Standard zurücksetzen' }))
+      expect(compression).toHaveAttribute('aria-checked', 'false')
+      expect(form.queryByText(/Dekomprimierung kann bei großen Datenmengen sehr lange dauern/)).not.toBeInTheDocument()
+      await userEvent.click(form.getByRole('button', { name: 'Speichern' }))
+      expect(mocks.putAdminSettings.mock.lastCall?.[0]).not.toHaveProperty(['timescale.compression'])
+    },
+  )
+
+  it.each(['toggle', 'reset'] as const)(
+    'discards unsaved compression enablement through %s without confirmation',
+    async action => {
+      mocks.getAdminSettings.mockResolvedValue({ timescale: { compression: { value: 'false', source: 'db' } } })
+      render(<AdminSystemTab />, { wrapper })
+
+      const compression = await screen.findByRole('switch', { name: 'TimescaleDB-Kompression aktivieren' })
+      const form = within(compression.closest('section')!)
+      await userEvent.click(compression)
+      expect(compression).toHaveAttribute('aria-checked', 'true')
+      await userEvent.click(
+        action === 'toggle' ? compression : form.getByRole('button', { name: 'Auf Standard zurücksetzen' }),
+      )
+      expect(compression).toHaveAttribute('aria-checked', 'false')
+      expect(form.queryByText(/Dekomprimierung kann bei großen Datenmengen sehr lange dauern/)).not.toBeInTheDocument()
+      await userEvent.click(form.getByRole('button', { name: 'Speichern' }))
+      expect(mocks.putAdminSettings.mock.lastCall?.[0]).not.toHaveProperty(['timescale.compression'])
+    },
+  )
+
+  it('omits compression from an unrelated save after remounting with a cached pending snapshot', async () => {
+    const disabled = { timescale: { compression: { value: 'false', source: 'db' } } }
+    mocks.getAdminSettings.mockResolvedValue(disabled)
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const view = render(<AdminSystemTab />, {
+      wrapper: ({ children }) => <QueryClientProvider client={qc}>{children}</QueryClientProvider>,
+    })
+
+    const compression = await screen.findByRole('switch', { name: 'TimescaleDB-Kompression aktivieren' })
+    await userEvent.click(compression)
+    await userEvent.click(within(compression.closest('section')!).getByRole('button', { name: 'Speichern' }))
+    await waitFor(() => expect(mocks.getAdminSettings).toHaveBeenCalledTimes(2))
+    await waitFor(() => expect(qc.isFetching()).toBe(0))
+    expect(mocks.putAdminSettings).toHaveBeenLastCalledWith(
+      expect.objectContaining({ 'timescale.compression': 'true' }),
+    )
+
+    // Leaving and returning to the tab keeps the fresh query cache, not the section's local state.
+    view.rerender(<></>)
+    mocks.getAdminSettings.mockResolvedValue({ timescale: { compression: { value: 'true', source: 'db' } } })
+    view.rerender(<AdminSystemTab />)
+    const remounted = await screen.findByRole('switch', { name: 'TimescaleDB-Kompression aktivieren' })
+    expect(remounted).toHaveAttribute('aria-checked', 'false')
+    expect(mocks.getAdminSettings).toHaveBeenCalledTimes(2)
+    const form = within(remounted.closest('section')!)
+    await userEvent.selectOptions(form.getByRole('combobox'), 'admin-only')
+    await userEvent.click(form.getByRole('button', { name: 'Speichern' }))
+    expect(mocks.putAdminSettings).toHaveBeenCalledTimes(2)
+    expect(mocks.putAdminSettings).toHaveBeenLastCalledWith({
+      'hotfolder.mode': 'admin-only',
+      'library.sync_enabled': 'false',
+      'library.sync_auto_import': 'false',
+    })
+  })
+
+  it('preserves confirmed unsaved disablement when an in-flight enable publishes its snapshot', async () => {
+    let finishSave!: () => void
+    mocks.putAdminSettings.mockReturnValueOnce(
+      new Promise<{ status: string; changed: string[] }>(resolve => {
+        finishSave = () => resolve({ status: 'settings_updated', changed: ['timescale.compression'] })
+      }),
+    )
+    const disabled = { timescale: { compression: { value: 'false', source: 'db' } } }
+    const enabled = { timescale: { compression: { value: 'true', source: 'db' } } }
+    mocks.getAdminSettings.mockResolvedValueOnce(disabled).mockResolvedValue(enabled)
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(<AdminSystemTab />, {
+      wrapper: ({ children }) => <QueryClientProvider client={qc}>{children}</QueryClientProvider>,
+    })
+
+    const compression = await screen.findByRole('switch', { name: 'TimescaleDB-Kompression aktivieren' })
+    const form = within(compression.closest('section')!)
+    await userEvent.click(compression)
+    await userEvent.click(form.getByRole('button', { name: 'Speichern' }))
+    await userEvent.click(compression)
+    await userEvent.click(form.getByRole('button', { name: 'Ja, deaktivieren' }))
+    expect(compression).toHaveAttribute('aria-checked', 'false')
+    await act(async () => finishSave())
+    await waitFor(() => expect(qc.getQueryData(ADMIN_SETTINGS_KEY)).toEqual(enabled))
+    await waitFor(() => expect(qc.isFetching()).toBe(0))
+    expect(compression).toHaveAttribute('aria-checked', 'false')
+    expect(form.queryByText(/Dekomprimierung kann bei großen Datenmengen sehr lange dauern/)).not.toBeInTheDocument()
+    await userEvent.click(form.getByRole('button', { name: 'Speichern' }))
+    expect(mocks.putAdminSettings).toHaveBeenCalledTimes(2)
+    expect(mocks.putAdminSettings).toHaveBeenLastCalledWith(
+      expect.objectContaining({ 'timescale.compression': 'false' }),
+    )
+  })
+
+  it('discards a new unsaved enablement without confirmation after a completed enable-disable cycle', async () => {
+    const disabled = { timescale: { compression: { value: 'false', source: 'db' } } }
+    const enabled = { timescale: { compression: { value: 'true', source: 'db' } } }
+    mocks.getAdminSettings.mockResolvedValueOnce(disabled).mockResolvedValueOnce(enabled).mockResolvedValue(disabled)
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(<AdminSystemTab />, {
+      wrapper: ({ children }) => <QueryClientProvider client={qc}>{children}</QueryClientProvider>,
+    })
+
+    const compression = await screen.findByRole('switch', { name: 'TimescaleDB-Kompression aktivieren' })
+    const form = within(compression.closest('section')!)
+    await userEvent.click(compression)
+    await userEvent.click(form.getByRole('button', { name: 'Speichern' }))
+    await waitFor(() => expect(qc.getQueryData(ADMIN_SETTINGS_KEY)).toEqual(enabled))
+    await waitFor(() => expect(qc.isFetching()).toBe(0))
+    await userEvent.click(compression)
+    await userEvent.click(form.getByRole('button', { name: 'Ja, deaktivieren' }))
+    await userEvent.click(form.getByRole('button', { name: 'Speichern' }))
+    await waitFor(() => expect(qc.getQueryData(ADMIN_SETTINGS_KEY)).toEqual(disabled))
+    await waitFor(() => expect(qc.isFetching()).toBe(0))
+    expect(compression).toHaveAttribute('aria-checked', 'false')
+
+    await userEvent.click(compression)
+    expect(compression).toHaveAttribute('aria-checked', 'true')
+    await userEvent.click(compression)
+    expect(compression).toHaveAttribute('aria-checked', 'false')
+    expect(form.queryByText(/Dekomprimierung kann bei großen Datenmengen sehr lange dauern/)).not.toBeInTheDocument()
+    expect(mocks.putAdminSettings).toHaveBeenCalledTimes(2)
   })
 })
