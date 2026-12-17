@@ -17,238 +17,22 @@ import { useDebounce } from '@/lib/useDebounce'
 import { ADMIN_SETTINGS_KEY } from '@/lib/queryKeys'
 import { useToast } from '@/lib/toast'
 import ConfirmModal from '@/components/ConfirmModal'
-import {
-  DropdownMenu,
-  DropdownMenuTrigger,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-} from '@/components/ui/dropdown-menu'
-import {
-  Search,
-  Plus,
-  MoreHorizontal,
-  Shield,
-  ShieldOff,
-  ShieldCheck,
-  ShieldX,
-  KeyRound,
-  Monitor,
-  Ban,
-  Loader2,
-  FolderOpen,
-  FolderX,
-  FolderEdit,
-  Trash2,
-} from 'lucide-react'
+import { Search, Plus } from 'lucide-react'
 
 import { CreateUserDialog } from './users/CreateUserDialog'
 import { ResetPasswordDialog } from './users/ResetPasswordDialog'
 
-import { fmtTs, getAdminErrorMessage } from './users/adminUserPresentation'
+import { getAdminErrorMessage } from './users/adminUserPresentation'
 import { SessionsDialog } from './users/SessionsDialog'
 import { UserApiKeysDialog } from './users/UserApiKeysDialog'
 
 import { DeleteUserDialog } from './users/DeleteUserDialog'
 import { UserLibraryDirDialog } from './users/UserLibraryDirDialog'
 
+import { AdminUsersTable } from './users/AdminUsersTable'
+import type { AdminUserAction } from './users/UserActionsMenu'
+
 const PAGE_SIZE = 50
-
-// ── Helpers ─────────────────────────────────────────────────────────────────
-
-const REGISTRATION_SOURCE_KEYS = new Set(['admin', 'registration', 'invite', 'oauth_google', 'oauth_github'])
-
-function StatusBadge({ user }: { user: AdminUser }) {
-  const { t } = useTranslation()
-  if (user.deleted_at) {
-    return (
-      <span className="inline-flex items-center rounded px-2 py-0.5 text-xs font-medium bg-red-500/10 text-red-600 dark:text-red-400">
-        {t('adminUsers.status.deleted')}
-      </span>
-    )
-  }
-  if (!user.is_active && user.pending_approval) {
-    return (
-      <span className="inline-flex items-center rounded px-2 py-0.5 text-xs font-medium bg-blue-500/10 text-blue-600 dark:text-blue-400">
-        {t('adminUsers.status.pending')}
-      </span>
-    )
-  }
-  if (!user.is_active) {
-    return (
-      <span className="inline-flex items-center rounded px-2 py-0.5 text-xs font-medium bg-amber-500/10 text-amber-600 dark:text-amber-400">
-        {t('adminUsers.status.inactive')}
-      </span>
-    )
-  }
-  return (
-    <span className="inline-flex items-center rounded px-2 py-0.5 text-xs font-medium bg-green-500/10 text-green-600 dark:text-green-400">
-      {t('adminUsers.status.active')}
-    </span>
-  )
-}
-
-function SourceBadge({ source }: { source: string }) {
-  const { t } = useTranslation()
-  const label = REGISTRATION_SOURCE_KEYS.has(source)
-    ? t(`adminUsers.registrationSources.${source}`)
-    : t('adminUsers.registrationSources.unknown')
-  return (
-    <span className="inline-flex items-center rounded px-2 py-0.5 text-xs font-medium bg-blue-500/10 text-blue-600 dark:text-blue-400">
-      {label}
-    </span>
-  )
-}
-
-// ── User Actions Menu ───────────────────────────────────────────────────────
-
-function UserActionsMenu({
-  user,
-  currentUserId,
-  hotfolderGlobalMode,
-  onAction,
-}: {
-  user: AdminUser
-  currentUserId: string
-  hotfolderGlobalMode: string
-  onAction: (
-    action:
-      | 'activate'
-      | 'deactivate'
-      | 'reset-password'
-      | 'sessions'
-      | 'revoke-sessions'
-      | 'api-keys'
-      | 'revoke-api-keys'
-      | 'set-admin'
-      | 'delete'
-      | 'toggle-hotfolder'
-      | 'library-dir',
-  ) => void
-}) {
-  const { t } = useTranslation()
-  const isDeleted = user.deleted_at != null
-  const isSelf = user.id === currentUserId
-  const hotfolderAvailable = hotfolderGlobalMode !== 'disabled'
-
-  return (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <button
-          className="cursor-pointer rounded p-1.5 text-neutral-500 hover:bg-neutral-100 hover:text-neutral-700 dark:hover:bg-neutral-800 dark:hover:text-neutral-300"
-          title={t('adminUsers.table.actions')}
-        >
-          <MoreHorizontal className="h-4 w-4" />
-        </button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-56">
-        {!isDeleted && (
-          <>
-            {user.is_active ? (
-              <DropdownMenuItem onClick={() => onAction('deactivate')} className="gap-2">
-                <ShieldOff className="h-4 w-4 text-amber-500" />
-                {t('adminUsers.actions.deactivate')}
-              </DropdownMenuItem>
-            ) : (
-              <DropdownMenuItem onClick={() => onAction('activate')} className="gap-2">
-                <Shield className="h-4 w-4 text-green-500" />
-                {t('adminUsers.actions.activate')}
-              </DropdownMenuItem>
-            )}
-
-            {/* Promote / Demote admin */}
-            {user.is_admin ? (
-              <DropdownMenuItem
-                onClick={() => !isSelf && onAction('set-admin')}
-                disabled={isSelf}
-                className="gap-2"
-                title={isSelf ? t('adminUsers.errors.cannot_demote_self') : undefined}
-              >
-                <ShieldX className="h-4 w-4 text-violet-500" />
-                <span className={isSelf ? 'opacity-50' : ''}>{t('adminUsers.actions.demoteFromAdmin')}</span>
-              </DropdownMenuItem>
-            ) : (
-              <DropdownMenuItem onClick={() => onAction('set-admin')} className="gap-2">
-                <ShieldCheck className="h-4 w-4 text-violet-500" />
-                {t('adminUsers.actions.promoteToAdmin')}
-              </DropdownMenuItem>
-            )}
-
-            {/* Hotfolder toggle — only if global hotfolder mode is not disabled */}
-            {hotfolderAvailable && (
-              <DropdownMenuItem onClick={() => onAction('toggle-hotfolder')} className="gap-2">
-                {user.hotfolder_enabled ? (
-                  <>
-                    <FolderX className="h-4 w-4 text-orange-500" />
-                    {t('adminUsers.actions.disableHotfolder')}
-                  </>
-                ) : (
-                  <>
-                    <FolderOpen className="h-4 w-4 text-orange-500" />
-                    {t('adminUsers.actions.enableHotfolder')}
-                  </>
-                )}
-              </DropdownMenuItem>
-            )}
-
-            <DropdownMenuItem onClick={() => onAction('reset-password')} className="gap-2">
-              <KeyRound className="h-4 w-4 text-amber-500" />
-              {t('adminUsers.actions.resetPassword')}
-            </DropdownMenuItem>
-
-            <DropdownMenuItem onClick={() => onAction('library-dir')} className="gap-2">
-              <FolderEdit className="h-4 w-4 text-blue-500" />
-              {t('libraryLabels.labels.editLibraryDirMenuItem')}
-            </DropdownMenuItem>
-          </>
-        )}
-
-        <DropdownMenuItem onClick={() => onAction('sessions')} className="gap-2">
-          <Monitor className="h-4 w-4 text-blue-500" />
-          {t('adminUsers.actions.showSessions')}
-        </DropdownMenuItem>
-
-        {!isDeleted && (
-          <DropdownMenuItem
-            onClick={() => onAction('revoke-sessions')}
-            className="gap-2 text-red-600 focus:text-red-600 dark:text-red-400 dark:focus:text-red-400"
-          >
-            <Ban className="h-4 w-4" />
-            {t('adminUsers.actions.revokeSessions')}
-          </DropdownMenuItem>
-        )}
-
-        <DropdownMenuItem onClick={() => onAction('api-keys')} className="gap-2">
-          <KeyRound className="h-4 w-4 text-blue-500" />
-          {t('admin.users.apiKeys.menuShow')}
-        </DropdownMenuItem>
-
-        {!isDeleted && (
-          <DropdownMenuItem
-            onClick={() => onAction('revoke-api-keys')}
-            className="gap-2 text-red-600 focus:text-red-600 dark:text-red-400 dark:focus:text-red-400"
-          >
-            <Ban className="h-4 w-4" />
-            {t('admin.users.apiKeys.menuRevokeAll')}
-          </DropdownMenuItem>
-        )}
-
-        {!isDeleted && !isSelf && (
-          <>
-            <DropdownMenuSeparator />
-            <DropdownMenuItem
-              onClick={() => onAction('delete')}
-              className="gap-2 text-red-600 focus:text-red-600 dark:text-red-400 dark:focus:text-red-400"
-            >
-              <Trash2 className="h-4 w-4" />
-              {t('adminUsers.actions.delete')}
-            </DropdownMenuItem>
-          </>
-        )}
-      </DropdownMenuContent>
-    </DropdownMenu>
-  )
-}
 
 // ── Main Page ───────────────────────────────────────────────────────────────
 
@@ -396,21 +180,7 @@ export default function AdminUsersPage() {
     },
   })
 
-  function handleUserAction(
-    user: AdminUser,
-    action:
-      | 'activate'
-      | 'deactivate'
-      | 'reset-password'
-      | 'sessions'
-      | 'revoke-sessions'
-      | 'api-keys'
-      | 'revoke-api-keys'
-      | 'set-admin'
-      | 'delete'
-      | 'toggle-hotfolder'
-      | 'library-dir',
-  ) {
+  function handleUserAction(user: AdminUser, action: AdminUserAction) {
     switch (action) {
       case 'activate':
         setConfirmAction({ type: 'activate', user })
@@ -576,134 +346,14 @@ export default function AdminUsersPage() {
         </div>
       </div>
 
-      {/* Table */}
-      <div className="overflow-x-auto rounded-lg border border-neutral-200 dark:border-neutral-700">
-        <table className="w-full text-sm">
-          <thead className="bg-neutral-50 dark:bg-neutral-900">
-            <tr>
-              <th className="px-4 py-3 text-left font-medium text-neutral-500">{t('adminUsers.table.user')}</th>
-              <th className="px-4 py-3 text-left font-medium text-neutral-500">{t('adminUsers.table.email')}</th>
-              <th className="px-4 py-3 text-left font-medium text-neutral-500">{t('adminUsers.table.status')}</th>
-              <th className="px-4 py-3 text-left font-medium text-neutral-500">{t('adminUsers.table.source')}</th>
-              <th className="px-4 py-3 text-left font-medium text-neutral-500">{t('adminUsers.table.lastLogin')}</th>
-              <th className="px-4 py-3 text-left font-medium text-neutral-500">{t('adminUsers.table.created')}</th>
-              <th className="px-4 py-3 text-right font-medium text-neutral-500">{t('adminUsers.table.actions')}</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-neutral-100 dark:divide-neutral-800">
-            {isLoading && (
-              <tr>
-                <td colSpan={7} className="px-4 py-8 text-center text-neutral-500">
-                  <div className="flex items-center justify-center gap-2">
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                    {t('adminUsers.table.loading')}
-                  </div>
-                </td>
-              </tr>
-            )}
-            {isError && (
-              <tr>
-                <td colSpan={7} className="px-4 py-8 text-center text-red-500">
-                  {t('adminUsers.table.loadError')}
-                </td>
-              </tr>
-            )}
-            {!isLoading && !isError && users.length === 0 && (
-              <tr>
-                <td colSpan={7} className="px-4 py-8 text-center text-neutral-500">
-                  {t('adminUsers.table.empty')}
-                </td>
-              </tr>
-            )}
-            {users.map(user => {
-              const isDeleted = user.deleted_at != null
-              return (
-                <tr
-                  key={user.id}
-                  className={`hover:bg-neutral-50 dark:hover:bg-neutral-800/50 ${isDeleted ? 'opacity-60' : ''}`}
-                >
-                  {/* Username + Admin badge */}
-                  <td className="px-4 py-3">
-                    <div className="flex items-center gap-2">
-                      <span
-                        className={`font-medium text-neutral-800 dark:text-neutral-200 ${isDeleted ? 'line-through' : ''}`}
-                      >
-                        {user.username}
-                      </span>
-                      {user.is_admin && (
-                        <span className="inline-flex items-center rounded px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide bg-violet-500/10 text-violet-600 dark:text-violet-400">
-                          {t('adminUsers.badges.admin')}
-                        </span>
-                      )}
-                      {!user.email_verified && !isDeleted && (
-                        <span
-                          className="inline-flex items-center rounded px-1.5 py-0.5 text-[10px] font-medium bg-amber-500/10 text-amber-600 dark:text-amber-400"
-                          title={t('adminUsers.badges.emailUnverified')}
-                        >
-                          {t('adminUsers.badges.unverified')}
-                        </span>
-                      )}
-                      {user.hotfolder_enabled && !isDeleted && (
-                        <span
-                          className="inline-flex items-center rounded px-1.5 py-0.5 text-[10px] font-medium bg-orange-500/10 text-orange-600 dark:text-orange-400"
-                          title={t('adminUsers.badges.hotfolderActive')}
-                        >
-                          {t('adminUsers.badges.hotfolder')}
-                        </span>
-                      )}
-                    </div>
-                    {user.display_name && user.display_name !== user.username && (
-                      <div className={`text-xs text-neutral-500 ${isDeleted ? 'line-through' : ''}`}>
-                        {user.display_name}
-                      </div>
-                    )}
-                  </td>
-
-                  {/* Email */}
-                  <td className={`px-4 py-3 text-neutral-600 dark:text-neutral-400 ${isDeleted ? 'line-through' : ''}`}>
-                    {user.email}
-                  </td>
-
-                  {/* Status */}
-                  <td className="px-4 py-3">
-                    <StatusBadge user={user} />
-                  </td>
-
-                  {/* Registration source */}
-                  <td className="px-4 py-3">
-                    <SourceBadge source={user.registration_source} />
-                  </td>
-
-                  {/* Last login */}
-                  <td className="whitespace-nowrap px-4 py-3 text-xs text-neutral-600 dark:text-neutral-400">
-                    {fmtTs(user.last_login_at)}
-                  </td>
-
-                  {/* Created + deleted info */}
-                  <td className="whitespace-nowrap px-4 py-3 text-xs text-neutral-600 dark:text-neutral-400">
-                    {fmtTs(user.created_at)}
-                    {isDeleted && (
-                      <div className="text-red-500 mt-0.5">
-                        {t('adminUsers.table.deletedAt', { date: fmtTs(user.deleted_at) })}
-                      </div>
-                    )}
-                  </td>
-
-                  {/* Actions */}
-                  <td className="px-4 py-3 text-right">
-                    <UserActionsMenu
-                      user={user}
-                      currentUserId={currentUserId}
-                      hotfolderGlobalMode={hotfolderGlobalMode}
-                      onAction={action => handleUserAction(user, action)}
-                    />
-                  </td>
-                </tr>
-              )
-            })}
-          </tbody>
-        </table>
-      </div>
+      <AdminUsersTable
+        users={users}
+        isLoading={isLoading}
+        isError={isError}
+        currentUserId={currentUserId}
+        hotfolderGlobalMode={hotfolderGlobalMode}
+        onAction={handleUserAction}
+      />
 
       {/* Pagination */}
       <div className="flex items-center justify-between text-sm text-neutral-600 dark:text-neutral-400">
