@@ -72,3 +72,133 @@ def test_manufacturer_envelope_preserves_missing_and_available_sources():
         "missing": False,
         "available_sources": ["skadia", "manual_override"],
     }
+
+
+@pytest.mark.parametrize(
+    "count,stale_hours,path_kind,baseline_ok,history_ok,expected,queries",
+    [
+        (0, None, "A", True, True, "low", []),
+        (1, 0.0, "A", True, True, "low", []),
+        (2, 24.0, "A", True, True, "medium", []),
+        (2, 24.1, "A", True, True, "low", []),
+        (3, 24.1, "A", True, True, "low", []),
+        (3, 24.0, "A", True, True, "high", [60, 28]),
+        (3, None, "A", False, True, "medium", [60, 28]),
+        (3, None, "A", True, False, "medium", [60, 28]),
+        (3, None, "B", True, True, "medium", []),
+    ],
+)
+@pytest.mark.asyncio
+async def test_confidence_resolves_history_seams_in_order(
+    monkeypatch, count, stale_hours, path_kind, baseline_ok, history_ok, expected, queries
+):
+    connection = object()
+    seen = []
+
+    async def hrv_history(conn, user_id, days, user_tz):
+        assert (conn, user_id, user_tz) == (connection, "synthetic-user", "UTC")
+        seen.append(days)
+        return baseline_ok
+
+    async def acwr_history(conn, user_id, days, user_tz):
+        assert (conn, user_id, user_tz) == (connection, "synthetic-user", "UTC")
+        seen.append(days)
+        return history_ok
+
+    monkeypatch.setattr(readiness, "_hrv_baseline_days_geq", hrv_history)
+    monkeypatch.setattr(readiness, "_acwr_history_days_geq", acwr_history)
+    factors = {k: readiness.FactorInput(k, 75.0, stale_hours=stale_hours) for k in readiness.CRITICAL_FACTORS[:count]}
+    assert (
+        await readiness._derive_confidence(
+            connection, "synthetic-user", factors=factors, path_kind=path_kind, user_tz="UTC"
+        )
+        == expected
+    )
+    assert seen == queries
+
+
+@pytest.mark.parametrize(
+    "count,preference,mfr,expected_score,bonus_queries",
+    [
+        (3, None, True, 75, True),
+        (2, None, True, 60, False),
+        (2, "skadia", True, 75, True),
+        (3, "manufacturer", True, 60, False),
+        (2, None, False, 75, True),
+    ],
+)
+@pytest.mark.asyncio
+async def test_locked_worker_keeps_source_choice_and_call_order(
+    monkeypatch, count, preference, mfr, expected_score, bonus_queries
+):
+    calls = []
+    factors = {
+        key: readiness.FactorInput(key, 75.0 if i < count else None, missing=i >= count, source="skadia")
+        for i, key in enumerate(readiness.CRITICAL_FACTORS)
+    }
+    results = {
+        "_load_user_timezone": "UTC",
+        "_read_pref": (preference, "version-1"),
+        "_load_hrv_status": factors["hrv_status"],
+        "_load_sleep_factor": factors["sleep"],
+        "_load_training_load_factor": factors["training_load"],
+        "_load_manufacturer_factors": {"score": 60} if mfr else None,
+        "_read_rhr_changepoint_signal": None,
+        "_load_dfa_alpha1": None,
+        "_load_sample_entropy": (None, None),
+        "_derive_confidence": "medium",
+    }
+
+    def callback(name, result):
+        async def run(*args, **kwargs):
+            calls.append(name)
+            return result
+
+        return run
+
+    for name, result in results.items():
+        monkeypatch.setattr(readiness, name, callback(name, result))
+    envelope = await readiness._compute_readiness_locked(object(), "synthetic-user")
+    assert envelope["score"] == expected_score
+    assert envelope["refused"] is False
+    assert envelope["level"] == "good"
+    assert envelope["preferences_version"] == "version-1"
+    assert envelope["recommendation_code"] == "good_medium_normal"
+    assert [factor["key"] for factor in envelope["factors"]] == list(readiness.CRITICAL_FACTORS)
+    expected = [
+        "_load_user_timezone",
+        "_read_pref",
+        "_load_hrv_status",
+        "_load_sleep_factor",
+        "_load_training_load_factor",
+        "_load_manufacturer_factors",
+        "_read_rhr_changepoint_signal",
+    ]
+    if bonus_queries:
+        expected += ["_load_dfa_alpha1", "_load_sample_entropy"]
+    expected += ["_derive_confidence", "_read_pref"]
+    assert calls == expected
+
+
+def test_refused_envelope_resolves_worker_clock(monkeypatch):
+    from datetime import UTC, datetime
+
+    now = datetime(2026, 1, 3, 12, 0, tzinfo=UTC)
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return now
+
+    monkeypatch.setattr(readiness, "datetime", Clock)
+    result = readiness._refused_envelope(
+        refusal_reason="no_data",
+        data_window_end="2026-01-03",
+        preferences_version=None,
+        factors_eigen={},
+        mfr=None,
+    )
+    assert result["computed_at"] == "2026-01-03T12:00:00Z"
+    assert result["missing_factors"] == [
+        {"key": key, "reason": "no_data", "last_seen_at": None} for key in readiness.CRITICAL_FACTORS
+    ]
