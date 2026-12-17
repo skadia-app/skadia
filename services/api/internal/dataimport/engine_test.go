@@ -450,7 +450,7 @@ func TestProfileAllowList(t *testing.T) {
 
 	zipPath := buildExportZip(t, zipBuildOpts{
 		profile: map[string]any{
-			"email":        "hacker@evil.com",
+			"email":        "synthetic-ignored@example.com",
 			"username":     "hacked",
 			"timezone":     "Europe/Berlin",
 			"display_name": "Imported Name",
