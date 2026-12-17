@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 244 64" width="244" height="64" role="img" aria-label="Skadia">
+  <g fill="#F97316">
+    <path opacity=".70" d="M3 11 22 5V29L19 26 3 42ZM3 51 19 35 22 38V53L3 59Z"/>
+    <path d="M22 5 42 11V18.2L28 35 22 29ZM22 38 28 44 42 27.2V59L22 53Z"/>
+    <path opacity=".82" d="M42 11 61 5V35L43 17 42 18.2ZM42 27.2 43 26 61 44V53L42 59Z"/>
+  </g>
+  <text x="76" y="47" fill="#191D25" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="44" font-weight="800" letter-spacing="-1.6">skadia</text>
+</svg>
