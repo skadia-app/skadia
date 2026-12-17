@@ -62,8 +62,12 @@ func (db *DB) ListActivitiesForBackfill(ctx context.Context, userID string) ([]B
 // GetEnrichmentModuleStatus returns per-module enrichment status for an activity.
 // It checks enrichment_errors for failures and various data tables for presence.
 func (db *DB) GetEnrichmentModuleStatus(ctx context.Context, activityID string) ([]model.EnrichmentModuleStatus, error) {
+	return getEnrichmentModuleStatus(ctx, db.Pool, activityID)
+}
+
+func getEnrichmentModuleStatus(ctx context.Context, q dbQueryer, activityID string) ([]model.EnrichmentModuleStatus, error) {
 	// 1) Fetch errors from enrichment_errors
-	errorRows, err := db.Pool.Query(ctx,
+	errorRows, err := q.Query(ctx,
 		`SELECT module, error_message FROM enrichment_errors WHERE activity_id = $1`,
 		activityID)
 	if err != nil {
@@ -79,12 +83,15 @@ func (db *DB) GetEnrichmentModuleStatus(ctx context.Context, activityID string) 
 		}
 		errs[module] = msg
 	}
+	if err := errorRows.Err(); err != nil {
+		return nil, fmt.Errorf("get enrichment errors: %w", err)
+	}
 
 	// 2) Check data presence in one query
 	var summitCount, settlementCount, waterCount, forestCount, borderCount int
 	var stopCount, surfaceCount, climbCount, liftCount, intervalCount int
 	var hasGastronomy bool
-	err = db.Pool.QueryRow(ctx, `
+	err = q.QueryRow(ctx, `
 		SELECT
 			(SELECT count(*) FROM activity_geo_tags WHERE activity_id = $1 AND category IN ('summit', 'pass')),
 			(SELECT count(*) FROM activity_geo_tags WHERE activity_id = $1 AND category = 'settlement'),
