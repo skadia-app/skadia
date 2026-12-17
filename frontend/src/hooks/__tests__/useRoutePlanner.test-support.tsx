@@ -1,4 +1,5 @@
 import { vi } from 'vitest'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { RouteSegment, PlannedRoute, RouteWaypoint } from '@/api/routes'
 import type { RouteStats } from '../useRoutePlanner'
 import { makeFakeRouteStats } from '@/test-utils/routeFixtures'
@@ -198,4 +199,27 @@ export function makeTestRoute(overrides: Partial<PlannedRoute> = {}): PlannedRou
     enrichment: null,
     ...overrides,
   }
+}
+
+export function createNullProfileFixture() {
+  let qc: QueryClient
+
+  async function reset() {
+    qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    addToastMock.mockClear()
+    localStorage.removeItem('skadia-routing-profile')
+
+    const { getProfileDefaults, cacheServerDefaults } = await import('@/lib/routingProfiles')
+    vi.mocked(getProfileDefaults).mockReturnValue(null)
+    vi.mocked(cacheServerDefaults).mockReset()
+    return qc
+  }
+
+  const wrapper = ({ children }: { children: React.ReactNode }) => (
+    <ToastProvider>
+      <QueryClientProvider client={qc}>{children}</QueryClientProvider>
+    </ToastProvider>
+  )
+
+  return { reset, wrapper }
 }
