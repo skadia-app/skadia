@@ -3,6 +3,7 @@ package osm
 import (
 	"context"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"time"
@@ -210,20 +211,7 @@ func (p *Pipeline) RunPerRegion(ctx context.Context, reg Region, config Pipeline
 		return false
 	}
 	defer os.Remove(luaTmp.Name())
-	if _, err := luaTmp.Write(LuaScript); err != nil {
-		slog.Error("osm import: failed to write lua content", "error", err)
-		reportPipelineFailure(reporter, "osm.import.lua_write_failed", map[string]any{
-			"region_id": regionID,
-			"error":     err.Error(),
-		}, "Lua-Script konnte nicht geschrieben werden: "+err.Error())
-		return false
-	}
-	if err := luaTmp.Close(); err != nil {
-		slog.Error("osm import: failed to close lua tmp", "error", err)
-		reportPipelineFailure(reporter, "osm.import.lua_write_failed", map[string]any{
-			"region_id": regionID,
-			"error":     err.Error(),
-		}, "Lua-Script konnte nicht geschrieben werden: "+err.Error())
+	if !writePipelineLuaScript(luaTmp, regionID, reporter) {
 		return false
 	}
 
@@ -304,5 +292,28 @@ func (p *Pipeline) RunPerRegion(ctx context.Context, reg Region, config Pipeline
 	// because multiple regions share one reporter in sequential mode.
 	slog.Info("osm import: per-region import completed", "region", regionID,
 		"duration_s", durationS)
+	return true
+}
+
+// writePipelineLuaScript writes and closes the script before the import starts.
+func writePipelineLuaScript(luaTmp io.WriteCloser, regionID string, reporter ProgressReporter) bool {
+	_, writeErr := luaTmp.Write(LuaScript)
+	closeErr := luaTmp.Close()
+	if err := writeErr; err != nil {
+		slog.Error("osm import: failed to write lua content", "error", err)
+		reportPipelineFailure(reporter, "osm.import.lua_write_failed", map[string]any{
+			"region_id": regionID,
+			"error":     err.Error(),
+		}, "Lua-Script konnte nicht geschrieben werden: "+err.Error())
+		return false
+	}
+	if err := closeErr; err != nil {
+		slog.Error("osm import: failed to close lua tmp", "error", err)
+		reportPipelineFailure(reporter, "osm.import.lua_write_failed", map[string]any{
+			"region_id": regionID,
+			"error":     err.Error(),
+		}, "Lua-Script konnte nicht geschrieben werden: "+err.Error())
+		return false
+	}
 	return true
 }
