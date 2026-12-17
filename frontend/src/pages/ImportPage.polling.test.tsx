@@ -2,7 +2,41 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import type { FusionQueueResponse, FusionQueueEntry } from '@/api/importWizard'
 import { ImportSourcePanel, type ImportSource, type KomootImportSelection } from './ImportPage'
+
+const fusionCandidate: FusionQueueEntry = {
+  activity_id_a: 'synthetic-a',
+  activity_id_b: 'synthetic-b',
+  title_a: 'Morning ride',
+  title_b: 'Second recording',
+  started_at_a: '2026-01-01T10:00:00Z',
+  started_at_b: '2026-01-01T10:01:00Z',
+  sport_type_a: 'cycling',
+  sport_type_b: 'cycling',
+  sub_type_a: 'road',
+  sub_type_b: 'road',
+  is_electric_a: false,
+  is_electric_b: false,
+  is_indoor_a: false,
+  is_indoor_b: false,
+  is_virtual_a: false,
+  is_virtual_b: false,
+  distance_m_a: 1000,
+  distance_m_b: 1000,
+  overlap_percent: 95,
+  field_richness_a: 2,
+  field_richness_b: 3,
+  time_diff_sec: 60,
+  source_device_a: 'Device A',
+  source_a: 'fit',
+  original_file_format_a: 'fit',
+  source_device_b: 'Device B',
+  source_b: 'fit',
+  original_file_format_b: 'fit',
+  group_id_a: null,
+  group_id_b: null,
+}
 
 type Status = 'running' | 'completed' | 'failed'
 
@@ -32,9 +66,10 @@ function deferred<T>() {
 type ImportJob = ReturnType<typeof importJob>
 type StartResult = { status?: string; job_id?: string }
 
-const { readJob, startJob } = vi.hoisted(() => ({
+const { readJob, startJob, readFusion } = vi.hoisted(() => ({
   readJob: vi.fn<(path: string, signal?: AbortSignal) => Promise<ImportJob>>(),
   startJob: vi.fn<(path: string) => Promise<StartResult>>(),
+  readFusion: vi.fn<(limit: number, signal?: AbortSignal) => Promise<FusionQueueResponse>>(),
 }))
 
 vi.mock('@/api/client', async importOriginal => ({
@@ -64,7 +99,7 @@ vi.mock('@/api/routes', () => ({
 }))
 
 vi.mock('@/api/importWizard', () => ({
-  getFusionQueue: async () => ({ items: [] }),
+  getFusionQueue: readFusion,
 }))
 
 function mountImportSource(
@@ -108,6 +143,7 @@ describe.each(['garmin', 'strava', 'komoot'] as const)('%s job polling', source 
     vi.useFakeTimers()
     readJob.mockReset()
     startJob.mockReset()
+    readFusion.mockReset().mockResolvedValue({ items: [], computing: false })
     Element.prototype.scrollIntoView = vi.fn()
   })
 
@@ -333,6 +369,74 @@ describe.each(['garmin', 'strava', 'komoot'] as const)('%s job polling', source 
       expect(readJob).toHaveBeenCalledTimes(2)
       expect(readJob.mock.calls[1][0]).toBe('/import/komoot/jobs/test-job')
       expect(screen.queryByText('Import fehlgeschlagen')).not.toBeInTheDocument()
+    })
+  }
+
+  if (source !== 'komoot') {
+    it.each(['success', 'failure'] as const)(
+      'ignores an old fusion lookup %s after the next job completes',
+      async outcome => {
+        const oldFusion = deferred<FusionQueueResponse>()
+        readFusion
+          .mockReturnValueOnce(oldFusion.promise)
+          .mockResolvedValue({ items: [fusionCandidate], computing: false })
+        readJob.mockResolvedValueOnce(importJob('running')).mockResolvedValueOnce(importJob('completed'))
+        const panel = mountImportSource(source)
+        await advance(2000)
+        expect(screen.getByText('Abgeschlossen')).toBeInTheDocument()
+
+        fireEvent.click(screen.getByRole('button', { name: /Neuen Import starten/ }))
+        startJob.mockResolvedValue({ job_id: 'new-job' })
+        readJob.mockResolvedValue({ ...importJob('completed'), id: 'new-job' })
+        await startFromWizard(source, panel.container)
+        await advance(2000)
+        expect(screen.getByText('1 Fusionskandidaten gefunden')).toBeInTheDocument()
+
+        await act(async () => {
+          if (outcome === 'failure') oldFusion.reject(new Error('offline'))
+          else oldFusion.resolve({ items: [fusionCandidate, fusionCandidate], computing: false })
+        })
+        expect(screen.getByText('1 Fusionskandidaten gefunden')).toBeInTheDocument()
+        expect(screen.queryByText('2 Fusionskandidaten gefunden')).not.toBeInTheDocument()
+      },
+    )
+
+    it.each([0, 1])('does not reuse a restored summary while the next %i-candidate summary is pending', async count => {
+      const reconnect = deferred<ImportJob>()
+      const start = deferred<StartResult>()
+      const nextFusion = deferred<FusionQueueResponse>()
+      readJob.mockReturnValueOnce(reconnect.promise).mockResolvedValueOnce(importJob('completed'))
+      readFusion
+        .mockResolvedValueOnce({ items: [fusionCandidate, fusionCandidate], computing: false })
+        .mockReturnValueOnce(nextFusion.promise)
+      startJob.mockReturnValueOnce(start.promise)
+      const panel = mountImportSource(source)
+
+      await startFromWizard(source, panel.container)
+      await act(async () => reconnect.resolve(importJob('running')))
+      await advance(2000)
+      expect(screen.getByText('2 Fusionskandidaten gefunden')).toBeInTheDocument()
+
+      readJob.mockResolvedValue({ ...importJob('completed'), id: 'new-job' })
+      await act(async () => start.resolve({ job_id: 'new-job' }))
+      await advance(2000)
+      expect(screen.getByText('Abgeschlossen')).toBeInTheDocument()
+      expect(readFusion).toHaveBeenCalledTimes(2)
+      expect(screen.queryByText(/Fusionskandidaten gefunden/)).not.toBeInTheDocument()
+
+      await act(async () => nextFusion.resolve({ items: count ? [fusionCandidate] : [], computing: false }))
+      if (count) expect(screen.getByText('1 Fusionskandidaten gefunden')).toBeInTheDocument()
+      else expect(screen.queryByText(/Fusionskandidaten gefunden/)).not.toBeInTheDocument()
+    })
+
+    it('aborts the fusion lookup when its completed job leaves the panel', async () => {
+      readFusion.mockReturnValue(new Promise(() => {}))
+      readJob.mockResolvedValueOnce(importJob('running')).mockResolvedValue(importJob('completed'))
+      const panel = mountImportSource(source)
+      await advance(2000)
+      const signal = readFusion.mock.calls[0][1]
+      panel.unmount()
+      expect(signal?.aborted).toBe(true)
     })
   }
 

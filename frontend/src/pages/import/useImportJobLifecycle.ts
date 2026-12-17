@@ -62,14 +62,12 @@ export function useImportJobReconnect<Selection = unknown>({
 export function useImportJobCompletion(
   job: { id: string; status: string } | null,
   setImporting: (importing: boolean) => void,
-  onCompleted?: () => void,
 ) {
   useEffect(() => {
     if (job && isImportJobTerminal(job.status)) {
       setImporting(false)
-      if (job.status === 'completed') onCompleted?.()
     }
-    // Completion is triggered by a terminal response, not a change to the callback.
+    // Completion is triggered by a terminal response.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [job])
 }

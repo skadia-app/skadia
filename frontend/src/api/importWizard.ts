@@ -128,8 +128,8 @@ export interface FusionQueueResponse {
   computing: boolean
 }
 
-export async function getFusionQueue(limit = 20): Promise<FusionQueueResponse> {
-  return apiClient<FusionQueueResponse>(`/fusion-queue?limit=${limit}`)
+export async function getFusionQueue(limit = 20, signal?: AbortSignal): Promise<FusionQueueResponse> {
+  return apiClient<FusionQueueResponse>(`/fusion-queue?limit=${limit}`, { signal })
 }
 
 export async function dismissFusionCandidate(activityIdA: string, activityIdB: string): Promise<void> {
