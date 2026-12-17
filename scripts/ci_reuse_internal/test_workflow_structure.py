@@ -59,10 +59,14 @@ FALSE_ON_PULL_REQUEST = re.compile(
 REUSE_JOB_OVERHEAD_SECONDS = 60
 
 # (workflow file, skippable job) that must exist.
-EXPECTED_SKIPPABLE = []
+EXPECTED_SKIPPABLE = [
+    ("tests.yml", "reuse"),
+]
 
 # (workflow file, job): reason why the job may require the skippable job's success.
-REQUIRE_SKIPPABLE_SUCCESS = {}
+REQUIRE_SKIPPABLE_SUCCESS = {
+    ("tests.yml", "coverage-reuse"): "reports the coverage of the reused run, so only with reuse",
+}
 
 KEY = re.compile(r"(?P<key>[A-Za-z0-9_][A-Za-z0-9_-]*)\s*:(?P<rest>.*)$")
 NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_-]*")
