@@ -122,6 +122,10 @@ export function formatElapsed(minutes: number, maxMinutes: number): string {
   return `${h}h${m.toString().padStart(2, '0')}`
 }
 
+/**
+ * Binary-search the nearest index in a sorted numeric array.
+ * Used to map chart coordRange values back to stream indices for useMetricColoring.
+ */
 export function findNearestIdx(arr: number[], value: number): number {
   let lo = 0,
     hi = arr.length - 1

@@ -1,12 +1,4 @@
-import { buildFullscreenChartOptions } from './mapFullscreen/chartOptions'
-import {
-  buildAllStreams,
-  buildChartData,
-  hasValidData,
-  findNearestIdx,
-  type XMode,
-  type MetricFieldKey,
-} from './mapFullscreen/chartData'
+import { useFullscreenChart } from './mapFullscreen/useFullscreenChart'
 export { buildAllStreams, buildChartData } from './mapFullscreen/chartData'
 import { useRef, useEffect, useMemo, useCallback, useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -22,19 +14,6 @@ import { useQuery } from '@tanstack/react-query'
 import { listActivityPhotos, type ActivityPhoto } from '@/api/activityPhotos'
 import { fetchActivityTrack } from '@/api/activities'
 import { apiDownload } from '@/api/client'
-import * as echarts from 'echarts/core'
-import { useECharts } from '@/hooks/useECharts'
-import { LineChart } from 'echarts/charts'
-import {
-  GridComponent,
-  TooltipComponent,
-  DataZoomComponent,
-  AxisPointerComponent,
-  BrushComponent,
-  ToolboxComponent,
-  LegendComponent,
-} from 'echarts/components'
-import { CanvasRenderer } from 'echarts/renderers'
 import type { LngLatLike } from 'maplibre-gl'
 import type { StreamPoint, GeoTag } from '@/api/types'
 import { Mountain } from 'lucide-react'
@@ -49,10 +28,8 @@ import {
   loadHeatmapColor,
   saveHeatmapColor,
 } from '@/lib/mapHeatmap'
-import { findClosestIdx } from '@/lib/utils'
 import type { ZoomRange } from '@/components/ActivityCharts'
-import { motionProfileForSport } from '@/lib/colorScaleRanges'
-import { distanceInputUnit, elevationInputUnit, speedDisplayUnit, temperatureDisplayUnit } from '@/lib/units'
+import { distanceInputUnit } from '@/lib/units'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
 import {
   normaliseSummitProperties,
@@ -68,18 +45,6 @@ import {
   summitTextField,
 } from '@/lib/summitLabels'
 import { escapeHtml } from '@/lib/html'
-
-echarts.use([
-  LineChart,
-  GridComponent,
-  TooltipComponent,
-  DataZoomComponent,
-  AxisPointerComponent,
-  BrushComponent,
-  ToolboxComponent,
-  LegendComponent,
-  CanvasRenderer,
-])
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -97,14 +62,10 @@ interface Props {
   geoTags?: GeoTag[]
 }
 
-// ── Stream definitions ────────────────────────────────────────────────────────
-
 const FULLSCREEN_SUMMITS_SOURCE = 'fullscreen-summits'
 const FULLSCREEN_SUMMITS_LAYER = 'fullscreen-summits-layer'
 // On-screen size of the fullscreen summit markers (images are 24 CSS px).
 const FULLSCREEN_SUMMIT_ICON_PX = 22
-
-// ── Data processing (mirrors ActivityCharts) ──────────────────────────────────
 
 // ── GPS gap filter for base-layer track ──────────────────────────────────────
 
@@ -134,10 +95,6 @@ function splitTrackAtGaps(
   return segments
 }
 
-/**
- * Binary-search the nearest index in a sorted numeric array.
- * Used to map chart coordRange values back to stream indices for useMetricColoring.
- */
 // ── Component ─────────────────────────────────────────────────────────────────
 
 export default function MapFullscreen({
@@ -153,21 +110,14 @@ export default function MapFullscreen({
   geoTags,
 }: Props) {
   const { t } = useTranslation()
-  const { options: unitOptions, formatDistance, formatElevation } = useUnitFormatters()
+  const { options: unitOptions, formatElevation } = useUnitFormatters()
   const mapContainerRef = useRef<HTMLDivElement>(null)
   const mapRef = useRef<maplibregl.Map | null>(null)
   const markerRef = useRef<maplibregl.Marker | null>(null)
-  const chartInstanceRef = useRef<echarts.ECharts | null>(null)
   const photoMarkersRef = useRef<maplibregl.Marker[]>([])
   const photoBlobUrlsRef = useRef<string[]>([])
 
-  const [xMode, setXMode] = useState<XMode>('distance')
-  const [isZoomed, setIsZoomed] = useState(false)
   const [zoomRange, setZoomRange] = useState<ZoomRange | null>(null)
-  const [enabledStreams, setEnabledStreams] = useState<Set<MetricFieldKey>>(() => {
-    // Preselect every MetricFieldKey; ECharts automatically hides series without data.
-    return new Set<MetricFieldKey>(['altitude', 'heartRate', 'power', 'cadence', 'speed', 'temperature'])
-  })
 
   const [showPhotos, setShowPhotos] = useState(true)
   const [showSummits, setShowSummits] = useState(true)
@@ -247,41 +197,6 @@ export default function MapFullscreen({
     () => allPhotos.filter((p): p is ActivityPhoto & { lat: number; lng: number } => p.lat != null && p.lng != null),
     [allPhotos],
   )
-
-  const data = useMemo(() => buildChartData(streams), [streams])
-
-  // Auto-switch to time axis for stationary recordings (all distance_m=0):
-  // buildChartData dedup collapses all zero-distance samples into a single bucket,
-  // leaving distanceKm=[0] and maxDist=0 — a distance axis would show only 1 point.
-  useEffect(() => {
-    if (data.maxDist === 0) {
-      setXMode('time')
-    }
-  }, [data.maxDist])
-
-  // Filter to only streams with actual data
-  const availableStreams = useMemo(() => {
-    const motionProfile = motionProfileForSport(sportType, subType)
-    const all = buildAllStreams(
-      motionProfile,
-      {
-        cadenceFoot: t('components.mapFullscreen.metrics.cadenceFoot'),
-        cadencePaddle: t('components.mapFullscreen.metrics.cadencePaddle'),
-        cadenceDefault: t('components.mapFullscreen.metrics.cadenceDefault'),
-        altitude: t('components.mapFullscreen.metrics.altitude'),
-        heartRate: t('components.mapFullscreen.metrics.heartRate'),
-        power: t('components.mapFullscreen.metrics.power'),
-        speed: t('components.mapFullscreen.metrics.speed'),
-        temperature: t('components.mapFullscreen.metrics.temperature'),
-      },
-      {
-        elevation: elevationInputUnit(unitOptions.units),
-        speed: speedDisplayUnit(unitOptions.units),
-        temperature: temperatureDisplayUnit(unitOptions.units),
-      },
-    )
-    return all.filter(s => hasValidData(data[s.key]))
-  }, [data, sportType, subType, t, unitOptions.units])
 
   // Build coordinates for map
   const coordinates = useMemo(
@@ -703,222 +618,15 @@ export default function MapFullscreen({
     else map.once('load', apply)
   }, [coordinates])
 
-  // ── Initialize + update ECharts ───────────────────────────────────────────
-  const chartContainerRef = useECharts(
-    () => {
-      return buildFullscreenChartOptions({
-        data,
-        xMode,
-        enabledStreams,
-        availableStreams,
-        units: unitOptions.units,
-        formatDistance,
-        t,
-      })
-    },
-    [data, xMode, enabledStreams, availableStreams, unitOptions.units, formatDistance, formatElevation], // eslint-disable-line react-hooks/exhaustive-deps
-    chart => {
-      chartInstanceRef.current = chart
-
-      const xData = xMode === 'distance' ? data.distanceKm : data.elapsedMin
-      const xMax = xMode === 'distance' ? data.maxDist : data.maxElapsed
-
-      // Activate brush cursor
-      chart.dispatchAction({
-        type: 'takeGlobalCursor',
-        key: 'brush',
-        brushOption: { brushType: 'lineX', brushMode: 'single' },
-      })
-
-      // Use ZRender for reliable hover-to-map-marker sync
-      // (type:'value' xAxis showTip does not include dataIndex for real hover)
-      const zr = chart.getZr()
-      const chartXData = xMode === 'distance' ? data.distanceKm : data.elapsedMin
-      let lastMarkerIdx: number | null = null
-
-      const zrMarkerMove = (e: unknown) => {
-        const event = e as { offsetX?: number; offsetY?: number }
-        if (event.offsetX == null || event.offsetY == null) return
-        if (!chart.containPixel({ gridIndex: 0 }, [event.offsetX, event.offsetY])) {
-          if (lastMarkerIdx !== null) {
-            lastMarkerIdx = null
-            moveMarker(null)
-          }
-          return
-        }
-        const xVal = chart.convertFromPixel({ xAxisIndex: 0 }, event.offsetX) as number | null
-        if (xVal == null) {
-          if (lastMarkerIdx !== null) {
-            lastMarkerIdx = null
-            moveMarker(null)
-          }
-          return
-        }
-        const idx = findClosestIdx(chartXData, xVal)
-        if (idx !== lastMarkerIdx) {
-          lastMarkerIdx = idx
-          moveMarker(idx)
-        }
-      }
-      const zrMarkerOut = () => {
-        if (lastMarkerIdx !== null) {
-          lastMarkerIdx = null
-          moveMarker(null)
-        }
-      }
-      zr.on('mousemove', zrMarkerMove)
-      zr.on('mouseout', zrMarkerOut)
-
-      // Legend toggle -> update enabledStreams
-      chart.on('legendselectchanged', (params: unknown) => {
-        const typed = params as { selected: Record<string, boolean> }
-        const next = new Set<MetricFieldKey>()
-        availableStreams.forEach(s => {
-          if (typed.selected[s.label]) next.add(s.key)
-        })
-        setEnabledStreams(next)
-      })
-
-      // Brush handling (same pattern as ActivityCharts)
-      type BrushArea = { range?: [number, number]; coordRange?: [number, number] }
-      let brushZoomLock = false
-
-      chart.on('brushEnd', (params: unknown) => {
-        if (brushZoomLock) return
-        brushZoomLock = true
-
-        const p = params as {
-          areas?: BrushArea[]
-          batch?: Array<{ areas?: BrushArea[] }>
-        }
-        const areas = p.areas ?? p.batch?.[0]?.areas
-        if (!areas || areas.length === 0) {
-          brushZoomLock = false
-          return
-        }
-
-        const area = areas[0]
-        let startData: number
-        let endData: number
-
-        if (area.coordRange) {
-          ;[startData, endData] = area.coordRange
-        } else if (area.range) {
-          const s = chart.convertFromPixel({ xAxisIndex: 0 }, area.range[0])
-          const e = chart.convertFromPixel({ xAxisIndex: 0 }, area.range[1])
-          if (s == null || e == null) {
-            brushZoomLock = false
-            return
-          }
-          startData = s as number
-          endData = e as number
-        } else {
-          brushZoomLock = false
-          return
-        }
-
-        if (endData <= startData) {
-          brushZoomLock = false
-          return
-        }
-
-        const sv = Math.max(0, startData)
-        const ev = Math.min(xMax, endData)
-
-        const startPct = Math.max(0, (sv / xMax) * 100)
-        const endPct = Math.min(100, (ev / xMax) * 100)
-        if (endPct - startPct < 0.5) {
-          brushZoomLock = false
-          return
-        }
-
-        chart.dispatchAction({ type: 'dataZoom', dataZoomIndex: 0, start: startPct, end: endPct })
-        chart.dispatchAction({ type: 'brush', command: 'clear', areas: [] })
-        chart.dispatchAction({
-          type: 'takeGlobalCursor',
-          key: 'brush',
-          brushOption: { brushType: false },
-        })
-
-        setIsZoomed(true)
-
-        const xArr = xMode === 'distance' ? data.distanceKm : data.elapsedMin
-        const startIdx = findNearestIdx(xArr, sv)
-        const endIdx = findNearestIdx(xArr, ev)
-        highlightMapSegment(startIdx, endIdx)
-
-        const startKm = xMode === 'distance' ? sv : (data.distanceKm[startIdx] ?? 0)
-        const endKm = xMode === 'distance' ? ev : (data.distanceKm[endIdx] ?? data.maxDist)
-        setZoomRange({ startKm, endKm, startPct, endPct, startIdx, endIdx })
-
-        requestAnimationFrame(() => {
-          brushZoomLock = false
-        })
-      })
-
-      // Mouse-wheel / pan zoom
-      chart.on('dataZoom', (params: unknown) => {
-        const p = params as {
-          batch?: Array<{ start: number; end: number }>
-          start?: number
-          end?: number
-        }
-        const z = p.batch?.[0] ?? (p.start != null && p.end != null ? (p as { start: number; end: number }) : null)
-        if (z == null) return
-
-        const zoomed = z.start > 0.5 || z.end < 99.5
-        setIsZoomed(zoomed)
-
-        if (zoomed) {
-          const startVal = (z.start / 100) * xMax
-          const endVal = (z.end / 100) * xMax
-          const startIdx = findNearestIdx(xData, startVal)
-          const endIdx = findNearestIdx(xData, endVal)
-          highlightMapSegment(startIdx, endIdx)
-          const startKm = xMode === 'distance' ? startVal : (data.distanceKm[startIdx] ?? 0)
-          const endKm = xMode === 'distance' ? endVal : (data.distanceKm[endIdx] ?? data.maxDist)
-          setZoomRange({ startKm, endKm, startPct: z.start, endPct: z.end, startIdx, endIdx })
-        } else {
-          clearMapHighlight()
-          setZoomRange(null)
-        }
-      })
-
-      return () => {
-        chartInstanceRef.current = null
-        zr.off('mousemove', zrMarkerMove)
-        zr.off('mouseout', zrMarkerOut)
-      }
-    },
-  )
-
-  // ── Reset zoom handler ──────────────────────────────────────────────────
-  const handleResetZoom = useCallback(() => {
-    const chart = chartInstanceRef.current
-    if (!chart) return
-
-    chart.dispatchAction({ type: 'dataZoom', dataZoomIndex: 0, start: 0, end: 100 })
-    chart.dispatchAction({
-      type: 'takeGlobalCursor',
-      key: 'brush',
-      brushOption: { brushType: 'lineX', brushMode: 'single' },
-    })
-
-    setIsZoomed(false)
-    setZoomRange(null)
-    clearMapHighlight()
-  }, [clearMapHighlight])
-
-  // ── Switch x-mode ─────────────────────────────────────────────────────────
-  const switchXMode = useCallback(
-    (mode: XMode) => {
-      if (isZoomed) {
-        handleResetZoom()
-      }
-      setXMode(mode)
-    },
-    [isZoomed, handleResetZoom],
-  )
+  const { chartContainerRef, xMode, isZoomed, handleResetZoom, switchXMode } = useFullscreenChart({
+    streams,
+    sportType,
+    subType,
+    setZoomRange,
+    moveMarker,
+    highlightMapSegment,
+    clearMapHighlight,
+  })
 
   return (
     <div className="fixed inset-0 z-50 flex flex-col bg-black overflow-hidden">
