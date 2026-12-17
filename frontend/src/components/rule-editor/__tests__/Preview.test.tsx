@@ -93,6 +93,34 @@ describe('RulePreview', () => {
     ])
   })
 
+  it('names the field reset by a system rule even without a comparison difference', async () => {
+    vi.mocked(dryRunAllRules).mockResolvedValueOnce({
+      matches: [
+        {
+          activity_id: 'act-1',
+          activity_title: 'Morning Run',
+          rules: [
+            { rule_name: 'Loop detector', action: 'set_field', retracted_field: 'is_round_trip', suppressed: false },
+          ],
+        },
+      ],
+      total_matches: 1,
+      truncated: false,
+      comparison: {
+        added_count: 0,
+        removed_count: 0,
+        changed_count: 0,
+        skipped_count: 0,
+        truncated: false,
+        items: [],
+      },
+    })
+
+    renderPreview('all')
+
+    expect(await screen.findByText('Loop detector → Undo: Round trip')).toBeInTheDocument()
+  })
+
   it('displays authoritative suppressed tag removal totals even when comparison items are empty or paginated', async () => {
     vi.mocked(dryRunAllRules).mockResolvedValueOnce({
       matches: [],

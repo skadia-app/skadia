@@ -51,6 +51,7 @@ export interface DryRunRuleMatch {
   action: string
   suppressed: boolean
   reason?: ComparisonEffectReason
+  retracted_field?: string
 }
 
 export interface DryRunAllMatch {

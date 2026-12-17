@@ -149,13 +149,21 @@ function ActivityMatches({
               const [action, ...parts] = match.action.split(': ')
               const tag = (action === 'add_tag' || action === 'remove_tag') && parts.join(': ')
               const matchedRule = rules.find(r => r.name === match.rule_name)
+              const effect = match.retracted_field
+                ? `${t('automationRules.comparison.retraction')}: ${t(
+                    `automationRules.summary.fields.${match.retracted_field}`,
+                    {
+                      defaultValue: t('automationRules.summary.unknownField'),
+                    },
+                  )}`
+                : actionLabel(action, t)
               const matchedTag = tag
                 ? (tags?.find(item => item.name === tag) ??
                   tags?.find(item => item.name.toLowerCase() === tag.toLowerCase()))
                 : undefined
               return (
                 <p key={index}>
-                  {matchedRule ? displayAutomationRuleName(matchedRule, t) : match.rule_name} → {actionLabel(action, t)}{' '}
+                  {matchedRule ? displayAutomationRuleName(matchedRule, t) : match.rule_name} → {effect}{' '}
                   {tag && (matchedTag ? displayTagName(matchedTag, t) : tag)}{' '}
                   {match.suppressed && (
                     <span className="text-xs text-neutral-500 dark:text-neutral-400">
