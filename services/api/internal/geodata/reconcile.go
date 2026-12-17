@@ -1,9 +1,7 @@
 package geodata
 
 import (
-	"cmp"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -12,8 +10,6 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
-
-	"github.com/skadia-app/skadia/services/api/internal/capabilities"
 	"github.com/skadia-app/skadia/services/api/internal/tasks"
 )
 
@@ -36,89 +32,6 @@ const recordTimeout = 10 * time.Second
 // worker died: ReleaseStaleAreas releases such an area without marking it
 // interrupted, as no step of it was running.
 const workingWaiting = "waiting"
-
-// decisionCodes are the last_error codes that wait for an admin action
-// instead of an automatic retry; NeedsDecision and the run's queries read
-// them from here.
-var decisionCodes = []string{CodeSourceTooOld, CodeDiskLow, CodeInterrupted, CodeTimeout, CodeCategoriesUnknown,
-	CodeSourcesInvalid, CodeSourceGone}
-
-// DiskPlanner estimates the work an area has to do (the work preview
-// restricted to the area as it stands): the run checks the need of the whole
-// area (AreaPlan.DiskNeed) before its first step and the need of each
-// previewed step (PlanStep.DiskNeed) before it starts.
-type DiskPlanner interface {
-	DiskPlan(ctx context.Context, a Area) (AreaPlan, error)
-}
-
-// TimeLimiter returns the time limit of one area from its estimate
-// (tasks.NoLimit = none). The estimate is the area's AreaPlan, or an empty
-// one when no DiskPlanner is wired or planning failed.
-type TimeLimiter interface {
-	TimeLimit(p AreaPlan) time.Duration
-}
-
-// InventoryScanner updates the geo_artifacts rows of the given kinds inside
-// the area's bbox from the files on disk (finalize).
-type InventoryScanner interface {
-	ScanArea(ctx context.Context, a Area, kinds []CellKind) error
-}
-
-// ReconcileConfig wires a Reconciler. DB and Steps are required.
-type ReconcileConfig struct {
-	DB    DB
-	Steps StepRunner
-	// DiskPlanner provides the estimate of an area, computed once when the
-	// area starts; nil skips the checks before the area and its steps (the
-	// disk guard still applies).
-	DiskPlanner DiskPlanner
-	// TimeLimiter provides the time limit per area from its estimate; nil
-	// uses the task's MaxRuntime.
-	TimeLimiter TimeLimiter
-	// Inventory is the finalize scan; nil skips it.
-	Inventory InventoryScanner
-	// CheckDisk defaults to tasks.CheckDisk.
-	CheckDisk func(ctx context.Context, need tasks.DiskNeed) tasks.DiskCheck
-	// WindowOpen defaults to tasks.WindowOpen.
-	WindowOpen func() bool
-	// RequestRun requests a further run of geodata.reconcile; defaults to
-	// tasks.RequestRun of the built-in schedule.
-	RequestRun func(ctx context.Context, mode tasks.RequestMode) error
-	// VersionChanged is called after a run bumped geodata.version; defaults
-	// to capabilities.InvalidateCache.
-	VersionChanged func(ctx context.Context, version int64)
-	// RefreshSourceURLs brings the stored download and update URLs of the
-	// sources in line with the catalogue at every run start, before any
-	// step reads them; it returns the rows changed. nil: none. A failure is
-	// logged and the run goes on with the stored URLs.
-	RefreshSourceURLs func(ctx context.Context, q Querier) (int, error)
-	// Phases run after the areas, in order, also when no area was eligible;
-	// a phase made with LastPhase (the landmark phase) runs after all the
-	// others, wherever it stands. A stopped run skips them.
-	Phases []RunPhase
-	// Policy returns the derived data policy; the run reads it once at its
-	// start, decides the has-work rules on it and hands it to every step
-	// (StepInput.Policy). nil: manual, download.
-	Policy func() Policy
-	// Versions is the environment of the input versions the run compares
-	// the stored cells with (its Mode follows the run's policy).
-	Versions VersionEnv
-	// InventoryPass records every data directory at the start of each run,
-	// before the areas, so that the run and the storage view see the files
-	// as they are; nil skips it. A failure is logged.
-	InventoryPass *InventoryPass
-	// EmitEvent emits a scheduler event (tasks.EmitEvent). After the grid
-	// pass (and before the run phases), the run emits EventChanged once with
-	// the bboxes of the areas whose OSM rows changed (osmChanges.areaEnded),
-	// also when it failed or was stopped in order; nil emits nothing. A
-	// failure is logged and does not fail the run.
-	EmitEvent func(ctx context.Context, key string, payload json.RawMessage) error
-	// FirstRunChecks are the checks of features other tasks serve that
-	// NotifyRequestedAreasReady applies at the end of every run, so that a
-	// requester learns that the approved area finished its first run only
-	// when all of its features settled. nil: reconcile work only.
-	FirstRunChecks []FirstRunCheck
-}
 
 // RunPhase is work of a reconcile run after the areas: it reads what the
 // run changed and may change more. wrote holds the grid kinds the steps of
@@ -181,206 +94,10 @@ func LastPhase(ph RunPhase) RunPhase {
 	}
 }
 
-// NewReconcileConfig returns the configuration of the apply run with the
-// three estimate and inventory hooks over the work preview: NewDiskPlanner(env),
-// NewTimeLimiter(settings) and NewInventoryScanner(db, env.Volumes.Dirs). The
-// disk check is env.CheckDisk, the policy and the version environment are
-// those of the preview (env.Policy, env.Versions), and the source URLs follow
-// the catalogue at every run start (RefreshSourceURLs); the other hooks keep
-// their defaults. env.DB defaults to db.
-func NewReconcileConfig(db DB, steps StepRunner, env PlanEnv, settings tasks.SettingsSource) ReconcileConfig {
-	if env.DB == nil {
-		env.DB = db
-	}
-	return ReconcileConfig{
-		DB: db, Steps: steps,
-		DiskPlanner: NewDiskPlanner(env), TimeLimiter: NewTimeLimiter(settings),
-		Inventory:         NewInventoryScanner(db, env.Volumes.Dirs),
-		CheckDisk:         env.CheckDisk,
-		RefreshSourceURLs: RefreshSourceURLs,
-		Policy:            env.policy,
-		Versions:          env.versionEnv(Policy{}),
-	}
-}
-
-var (
-	_ DiskPlanner      = PreviewPlanner{}
-	_ TimeLimiter      = SettingsTimeLimiter{}
-	_ InventoryScanner = AreaInventory{}
-)
-
 // Reconciler applies areas: the run of geodata.reconcile.
 type Reconciler struct {
 	cfg ReconcileConfig
 }
-
-// NewReconciler returns a reconciler; missing hooks get their defaults.
-func NewReconciler(cfg ReconcileConfig) *Reconciler {
-	if cfg.CheckDisk == nil {
-		cfg.CheckDisk = tasks.CheckDisk
-	}
-	if cfg.WindowOpen == nil {
-		cfg.WindowOpen = tasks.WindowOpen
-	}
-	if cfg.RequestRun == nil {
-		cfg.RequestRun = requestReconcile
-	}
-	if cfg.VersionChanged == nil {
-		cfg.VersionChanged = func(context.Context, int64) { capabilities.InvalidateCache() }
-	}
-	if cfg.Policy == nil {
-		cfg.Policy = func() Policy { return Policy{DerivedRebuild: DerivedRebuildManual, BRouterMode: BRouterModeDownload} }
-	}
-	return &Reconciler{cfg: cfg}
-}
-
-// requestReconcile requests a run of geodata.reconcile through its built-in
-// schedule (tasks.RequestRun): the default RequestRun hook.
-func requestReconcile(ctx context.Context, mode tasks.RequestMode) error {
-	_, err := tasks.RequestRun(ctx, ReconcileKey, mode)
-	return err
-}
-
-// ---------------------------------------------------------------------------
-// Eligibility and order
-// ---------------------------------------------------------------------------
-
-// Eligible reports whether the area is applied by a run at now: work is
-// pending and an admin asked for it (one attempt, whatever happened before)
-// or it is neither waiting for its next attempt nor for a decision.
-func Eligible(a Area, now time.Time) bool {
-	if !a.Pending() {
-		return false
-	}
-	if a.ManualRequestedAt != nil {
-		return true
-	}
-	if a.NextAttemptAt != nil && a.NextAttemptAt.After(now) {
-		return false
-	}
-	return a.LastError == nil || !NeedsDecision(a.LastError.Code)
-}
-
-// removing reports whether the area waits for a removal.
-func (a Area) removing() bool { return a.HasOp(OpDelete) || a.HasOp(OpRemoveOSM) }
-
-// orderAreas sorts areas in the order a run applies them: removals first
-// (space is freed before it is needed), then areas an admin asked for in
-// the order of the requests, then the others by id.
-func orderAreas(as []Area) {
-	rank := func(a Area) int {
-		switch {
-		case a.removing():
-			return 0
-		case a.ManualRequestedAt != nil:
-			return 1
-		}
-		return 2
-	}
-	slices.SortStableFunc(as, func(x, y Area) int {
-		if c := cmp.Compare(rank(x), rank(y)); c != 0 {
-			return c
-		}
-		if rank(x) == 1 {
-			if c := x.ManualRequestedAt.Compare(*y.ManualRequestedAt); c != 0 {
-				return c
-			}
-		}
-		return cmp.Compare(x.ID, y.ID)
-	})
-}
-
-func reconcileNow(ctx context.Context, q Querier) (time.Time, error) {
-	var now time.Time
-	err := q.QueryRow(ctx, `SELECT now()`).Scan(&now)
-	return now, err
-}
-
-// ---------------------------------------------------------------------------
-// Run start and the run-now hook
-// ---------------------------------------------------------------------------
-
-// ReleaseStaleAreas handles areas whose working_job_id names a job that is
-// no longer running. A job that ended as an orderly shutdown only loses the
-// mark, and so does an area that waited for the grid pass (workingWaiting):
-// no step of it was running. Any other area was left interrupted: such an
-// area is not applied automatically again until an admin acts on it. The
-// manual marker of an interrupted area is cleared when it predates the job
-// (that job's attempt used it), so the area cannot run into the same end
-// again by itself.
-func ReleaseStaleAreas(ctx context.Context, q Querier) (int64, error) {
-	tag, err := q.Exec(ctx, `
-		WITH stale AS (
-			SELECT a.id, a.working_step,
-			       j.error IS NOT DISTINCT FROM 'shutdown' OR a.working_step IS NOT DISTINCT FROM $2 AS released,
-			       j.started_at
-			  FROM geo_areas a
-			  LEFT JOIN background_jobs j ON j.id = a.working_job_id
-			 WHERE a.working_job_id IS NOT NULL
-			   AND j.status IS DISTINCT FROM 'running'
-			   FOR UPDATE OF a
-		)
-		UPDATE geo_areas a
-		   SET last_error = CASE WHEN s.released THEN a.last_error
-		                         ELSE jsonb_strip_nulls(jsonb_build_object('code', $1::text, 'step', s.working_step, 'at', now())) END,
-		       next_attempt_at = CASE WHEN s.released THEN a.next_attempt_at ELSE NULL END,
-		       manual_requested_at = CASE WHEN NOT s.released AND (s.started_at IS NULL OR a.manual_requested_at <= s.started_at)
-		                                  THEN NULL ELSE a.manual_requested_at END,
-		       manual_ignore_disk = CASE WHEN NOT s.released AND (s.started_at IS NULL OR a.manual_requested_at <= s.started_at)
-		                                 THEN false ELSE a.manual_ignore_disk END,
-		       working_job_id = NULL, working_step = NULL, updated_at = now()
-		  FROM stale s
-		 WHERE a.id = s.id`, CodeInterrupted, workingWaiting)
-	if err != nil {
-		return 0, fmt.Errorf("release stale areas: %w", err)
-	}
-	return tag.RowsAffected(), nil
-}
-
-// MarkPendingManual is the run-now hook of geodata.reconcile: it sets the
-// manual marker on every area that has work pending, is not blocked by a
-// code that needs a decision, is not being applied and has no marker yet,
-// so that "run now" applies all waiting areas, also outside the maintenance
-// window. An existing marker and its disk override are kept; the hook never
-// sets the override.
-func MarkPendingManual(ctx context.Context, q Querier) (int64, error) {
-	tag, err := q.Exec(ctx, `
-		UPDATE geo_areas a
-		   SET manual_requested_at = now(), updated_at = now()
-		 WHERE a.manual_requested_at IS NULL
-		   AND (a.desired_rev > a.applied_rev OR a.refresh_requested_at IS NOT NULL)
-		   AND COALESCE(a.last_error->>'code', '') <> ALL($1::text[])
-		   AND NOT EXISTS (SELECT 1 FROM background_jobs j WHERE j.id = a.working_job_id AND j.status = 'running')`,
-		decisionCodes)
-	if err != nil {
-		return 0, fmt.Errorf("mark pending areas: %w", err)
-	}
-	return tag.RowsAffected(), nil
-}
-
-// AreaVolumes returns the volumes the features of all existing areas write
-// to (the VolumesFn of geodata.reconcile).
-func AreaVolumes(ctx context.Context, q Querier) ([]string, error) {
-	rows, err := q.Query(ctx, `SELECT DISTINCT f FROM geo_areas, unnest(features) AS f`)
-	if err != nil {
-		return nil, fmt.Errorf("area volumes: %w", err)
-	}
-	keys, err := pgx.CollectRows(rows, pgx.RowTo[string])
-	if err != nil {
-		return nil, fmt.Errorf("area volumes: %w", err)
-	}
-	var fs []Feature
-	for _, k := range keys {
-		if f := Feature(k); f.Valid() {
-			fs = append(fs, f)
-		}
-	}
-	return VolumesFor(fs), nil
-}
-
-// ---------------------------------------------------------------------------
-// Run
-// ---------------------------------------------------------------------------
 
 // areaOutcome is how the work on one area ended.
 type areaOutcome int
@@ -755,10 +472,6 @@ func (r *Reconciler) requestForLeftovers(ctx context.Context, attempted map[stri
 func sameWork(a, b Work) bool {
 	return a.Rev == b.Rev && equalTimePtr(a.RefreshAt, b.RefreshAt) && slices.Equal(SortOps(a.Ops), SortOps(b.Ops))
 }
-
-// ---------------------------------------------------------------------------
-// One area
-// ---------------------------------------------------------------------------
 
 // areaRun is the state of the work on one area within a run.
 type areaRun struct {
@@ -1735,9 +1448,14 @@ func sortedCellKinds(ks []CellKind) []CellKind {
 // reconcileNopReporter is used when a run context carries no reporter (tests, tools).
 type reconcileNopReporter struct{}
 
-func (reconcileNopReporter) SetPhase(string)                   {}
-func (reconcileNopReporter) SetTotal(int64)                    {}
-func (reconcileNopReporter) SetProgress(int64)                 {}
+func (reconcileNopReporter) SetPhase(string) {}
+
+func (reconcileNopReporter) SetTotal(int64) {}
+
+func (reconcileNopReporter) SetProgress(int64) {}
+
 func (reconcileNopReporter) SetMessage(string, map[string]any) {}
-func (reconcileNopReporter) BeginUnit(string, time.Duration)   {}
-func (reconcileNopReporter) PauseDiskGuard(bool)               {}
+
+func (reconcileNopReporter) BeginUnit(string, time.Duration) {}
+
+func (reconcileNopReporter) PauseDiskGuard(bool) {}
