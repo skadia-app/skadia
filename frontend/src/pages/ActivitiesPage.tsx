@@ -2,7 +2,6 @@ import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from 'react-router-dom'
-import { fetchRecordingGroup } from '@/api/recordingGroups'
 import type { Activity } from '@/api/types'
 import { apiFetch } from '@/lib/auth'
 import RecomputeModal from '@/components/RecomputeModal'
@@ -14,7 +13,9 @@ import { ActivitySelectionBar } from './activities/ActivitySelectionBar'
 import { useActivityDownloads } from './activities/useActivityDownloads'
 import { ActivityContextMenu, type ContextMenuState } from './activities/ActivityContextMenu'
 import { ActivityListHeader, ActivityListPagination, ActivityListSentinel } from './activities/ActivityListControls'
-import { ActivityTable, type RecordingGroupRows } from './activities/ActivityTable'
+import { ActivityTable } from './activities/ActivityTable'
+import { useActivityExpansions } from './activities/useActivityExpansions'
+import { useActivitySelection } from './activities/useActivitySelection'
 import { useActivitiesListing } from './activities/useActivitiesListing'
 import { GroupModal } from './activities/GroupModal'
 import { OpenTabsDialog, type OpenTabsItem } from './activities/OpenTabsDialog'
@@ -26,9 +27,8 @@ export default function ActivitiesPage() {
   // Context menu state.
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null)
 
-  // Multi-select state.
-  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set())
-  const [lastSelectedIdx, setLastSelectedIdx] = useState<number | null>(null)
+  const selection = useActivitySelection()
+  const { selectedIds, clearSelection } = selection
 
   const listing = useActivitiesListing(clearSelection)
   const {
@@ -44,57 +44,9 @@ export default function ActivitiesPage() {
     visitActivity,
   } = listing
 
-  // Multisport-Expand-State
-  const [expandedIds, setExpandedIds] = useState<Set<string>>(new Set())
-  const [childrenMap, setChildrenMap] = useState<Record<string, Activity[]>>({})
+  const expansions = useActivityExpansions()
 
-  const toggleExpand = async (id: string) => {
-    setExpandedIds(prev => {
-      const next = new Set(prev)
-      if (next.has(id)) {
-        next.delete(id)
-      } else {
-        next.add(id)
-      }
-      return next
-    })
-    if (!childrenMap[id]) {
-      const resp = await apiFetch(`/api/v1/activities/${id}/children`)
-      if (resp.ok) {
-        const json = (await resp.json()) as { children: Activity[] }
-        setChildrenMap(prev => ({ ...prev, [id]: json.children ?? [] }))
-      }
-    }
-  }
-
-  // Recording-Group-Expand-State
-  const [expandedGroupIds, setExpandedGroupIds] = useState<Set<string>>(new Set())
-  const [groupMembersMap, setGroupMembersMap] = useState<Record<string, RecordingGroupRows>>({})
-
-  const toggleGroupExpand = async (activityId: string, groupId: string) => {
-    setExpandedGroupIds(prev => {
-      const next = new Set(prev)
-      if (next.has(activityId)) {
-        next.delete(activityId)
-      } else {
-        next.add(activityId)
-      }
-      return next
-    })
-    if (!groupMembersMap[activityId]) {
-      try {
-        const group = await fetchRecordingGroup(groupId)
-        setGroupMembersMap(prev => ({
-          ...prev,
-          [activityId]: { members: group.members ?? [], primaryActivityId: group.primary_activity_id ?? null },
-        }))
-      } catch {
-        setGroupMembersMap(prev => ({ ...prev, [activityId]: { members: [], primaryActivityId: null, error: true } }))
-      }
-    }
-  }
-
-  // Modal-States
+  // Activity action dialogs.
   const [conflictActivity, setConflictActivity] = useState<Activity | null>(null)
   const [quickEditActivity, setQuickEditActivity] = useState<Activity | null>(null)
   const [recentlySavedId, setRecentlySavedId] = useState<string | null>(null)
@@ -103,34 +55,6 @@ export default function ActivitiesPage() {
   const [deleteTitle, setDeleteTitle] = useState<string | null>(null)
   const [openTabsItems, setOpenTabsItems] = useState<OpenTabsItem[] | null>(null)
   const [groupModalIds, setGroupModalIds] = useState<string[] | null>(null)
-
-  // ── Multi-Select-Hilfsfunktionen ─────────────────────────────────────────
-  function toggleSelect(id: string, idx: number, shiftKey: boolean) {
-    setSelectedIds(prev => {
-      const next = new Set(prev)
-      if (shiftKey && lastSelectedIdx !== null && activities) {
-        const from = Math.min(lastSelectedIdx, idx)
-        const to = Math.max(lastSelectedIdx, idx)
-        const rangeIds = activities.slice(from, to + 1).map(a => a.id)
-        rangeIds.forEach(aid => next.add(aid))
-      } else {
-        if (next.has(id)) next.delete(id)
-        else next.add(id)
-      }
-      return next
-    })
-    setLastSelectedIdx(idx)
-  }
-
-  function selectAll() {
-    if (!activities) return
-    setSelectedIds(new Set(activities.map(a => a.id)))
-  }
-
-  function clearSelection() {
-    setSelectedIds(new Set())
-    setLastSelectedIdx(null)
-  }
 
   const { zipLoading, handleZipDownload } = useActivityDownloads(activities)
 
@@ -236,19 +160,11 @@ export default function ActivitiesPage() {
         sortBy={sortBy}
         sortIndicator={sortIndicator}
         toggleSort={toggleSort}
-        selectedIds={selectedIds}
-        selectAll={selectAll}
-        clearSelection={clearSelection}
-        toggleSelect={toggleSelect}
+        selection={selection}
         jumpDate={jumpDate}
         recentlySavedId={recentlySavedId}
         lastActivityId={lastActivityId}
-        expandedIds={expandedIds}
-        childrenMap={childrenMap}
-        toggleExpand={toggleExpand}
-        expandedGroupIds={expandedGroupIds}
-        groupMembersMap={groupMembersMap}
-        toggleGroupExpand={toggleGroupExpand}
+        expansions={expansions}
         onVisitActivity={visitActivity}
         onOpenMenu={setContextMenu}
         onQuickEdit={setQuickEditActivity}

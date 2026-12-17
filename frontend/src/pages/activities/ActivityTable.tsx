@@ -1,7 +1,7 @@
 import { Fragment } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Link, useNavigate } from 'react-router-dom'
-import type { Activity, RecordingGroupMember } from '@/api/types'
+import type { Activity } from '@/api/types'
 import { SportIcon } from '@/components/SportIcon'
 import { displayActivityTitle } from '@/lib/activityTitle'
 import { getSourceColor } from '@/lib/comparisonColors'
@@ -13,31 +13,19 @@ import type { ContextMenuState } from './ActivityContextMenu'
 import { ActivityRow } from './ActivityRow'
 
 import type { SortColumn } from './useActivitiesListing'
-
-export interface RecordingGroupRows {
-  members: RecordingGroupMember[]
-  primaryActivityId: string | null
-  error?: boolean
-}
+import type { useActivityExpansions } from './useActivityExpansions'
+import type { useActivitySelection } from './useActivitySelection'
 
 interface ActivityTableProps {
   activities: Activity[]
   sortBy: SortColumn | null
   sortIndicator: (column: SortColumn) => string
   toggleSort: (column: SortColumn) => void
-  selectedIds: Set<string>
-  selectAll: () => void
-  clearSelection: () => void
-  toggleSelect: (id: string, idx: number, shiftKey: boolean) => void
+  selection: ReturnType<typeof useActivitySelection>
   jumpDate: string
   recentlySavedId: string | null
   lastActivityId: string | null
-  expandedIds: Set<string>
-  childrenMap: Record<string, Activity[]>
-  toggleExpand: (id: string) => void
-  expandedGroupIds: Set<string>
-  groupMembersMap: Record<string, RecordingGroupRows>
-  toggleGroupExpand: (activityId: string, groupId: string) => void
+  expansions: ReturnType<typeof useActivityExpansions>
   onVisitActivity: (id: string) => void
   onOpenMenu: (state: ContextMenuState) => void
   onQuickEdit: (activity: Activity) => void
@@ -49,19 +37,11 @@ export function ActivityTable({
   sortBy,
   sortIndicator,
   toggleSort,
-  selectedIds,
-  selectAll,
-  clearSelection,
-  toggleSelect,
+  selection,
   jumpDate,
   recentlySavedId,
   lastActivityId,
-  expandedIds,
-  childrenMap,
-  toggleExpand,
-  expandedGroupIds,
-  groupMembersMap,
-  toggleGroupExpand,
+  expansions,
   onVisitActivity,
   onOpenMenu,
   onQuickEdit,
@@ -70,6 +50,9 @@ export function ActivityTable({
   const { t } = useTranslation()
   const navigate = useNavigate()
   const { formatDistance, formatElevationGain, formatElevationLoss } = useUnitFormatters()
+
+  const { selectedIds, selectAll, clearSelection, toggleSelect } = selection
+  const { expandedIds, childrenMap, toggleExpand, expandedGroupIds, groupMembersMap, toggleGroupExpand } = expansions
 
   // Sortable column headers.
   const sortableHeaderClass = (column: SortColumn) => {
@@ -97,7 +80,7 @@ export function ActivityTable({
                 ref={el => {
                   if (el) el.indeterminate = someSelected
                 }}
-                onChange={() => (allOnPageSelected ? clearSelection() : selectAll())}
+                onChange={() => (allOnPageSelected ? clearSelection() : selectAll(activities))}
                 className="w-4 h-4 rounded accent-accent-DEFAULT cursor-pointer"
                 aria-label={t('activities.table.selectAll')}
               />
@@ -156,7 +139,7 @@ export function ActivityTable({
                   const y = Math.min(e.clientY, window.innerHeight - 80)
                   onOpenMenu({ x, y, activityId: id, activityTitle: title, sportType })
                 }}
-                onToggleSelect={toggleSelect}
+                onToggleSelect={(id, idx, shiftKey) => toggleSelect(activities, id, idx, shiftKey)}
                 onQuickEdit={onQuickEdit}
                 onThreeDotClick={(e, id, title, sportType) => {
                   e.stopPropagation()
