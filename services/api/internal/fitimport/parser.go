@@ -407,151 +407,12 @@ type gpsHeadingPoint struct {
 }
 
 func buildActivityData(fit *proto.FIT, filename string) (*model.ActivityData, error) {
-	var fileId *mesgdef.FileId
-	var sessions []*mesgdef.Session
-	var records []*mesgdef.Record
-	var deviceInfos []*mesgdef.DeviceInfo
-	var userProfile *mesgdef.UserProfile
-	var zonesTarget *mesgdef.ZonesTarget
-	var timeInZones []*mesgdef.TimeInZone
-	var laps []*mesgdef.Lap
-	var splits []*mesgdef.Split
-	var splitSummaries []*mesgdef.SplitSummary
-	var lengths []*mesgdef.Length
-	var climbPros []*mesgdef.ClimbPro
-	var rrIntervals []uint16
-	var events []*mesgdef.Event
-	var sets []*mesgdef.Set
-	var jumps []*mesgdef.Jump
-	var hrs []*mesgdef.Hr
-	var segmentLaps []*mesgdef.SegmentLap
-	var workout *mesgdef.Workout
-	var workoutSteps []*mesgdef.WorkoutStep
-	var devDataIds []*mesgdef.DeveloperDataId
-	var fieldDescs []*mesgdef.FieldDescription
-	var diveSummary *mesgdef.DiveSummary
-	var diveSettingsMsg *mesgdef.DiveSettings
-	var diveGasMsgs []*mesgdef.DiveGas
-	var maxMetData *mesgdef.MaxMetData
-	var fileCreatorSWVersion int
-	var deviceSettingsMsg *mesgdef.DeviceSettings
-
-	// GPS heading points from gps_metadata messages (timestamp → heading in degrees)
-	var gpsHeadings []gpsHeadingPoint
-
-	// Sport message (MesgNum 12) fallback for files with no sport in session (Polar, WHOOP)
-	var sportFallbackSport typedef.Sport
-	var sportFallbackSubSport typedef.SubSport
-	var sportFallbackName string
-	// Activity message: NumSessions for multi-sport and two clocks for timezone fallback.
-	var activityNumSessions int
-	var activityLocalTimestamp, activityTimestamp time.Time
-
-	for i := range fit.Messages {
-		switch fit.Messages[i].Num {
-		case typedef.MesgNumFileId:
-			fileId = mesgdef.NewFileId(&fit.Messages[i])
-		case typedef.MesgNumSession:
-			sessions = append(sessions, mesgdef.NewSession(&fit.Messages[i]))
-		case typedef.MesgNumRecord:
-			records = append(records, mesgdef.NewRecord(&fit.Messages[i]))
-		case typedef.MesgNumDeviceInfo:
-			deviceInfos = append(deviceInfos, mesgdef.NewDeviceInfo(&fit.Messages[i]))
-		case typedef.MesgNumUserProfile:
-			userProfile = mesgdef.NewUserProfile(&fit.Messages[i])
-		case typedef.MesgNumZonesTarget:
-			zonesTarget = mesgdef.NewZonesTarget(&fit.Messages[i])
-		case typedef.MesgNumTimeInZone:
-			timeInZones = append(timeInZones, mesgdef.NewTimeInZone(&fit.Messages[i]))
-		case typedef.MesgNumLap:
-			laps = append(laps, mesgdef.NewLap(&fit.Messages[i]))
-		case typedef.MesgNumSplit:
-			splits = append(splits, mesgdef.NewSplit(&fit.Messages[i]))
-		case typedef.MesgNumSplitSummary:
-			splitSummaries = append(splitSummaries, mesgdef.NewSplitSummary(&fit.Messages[i]))
-		case typedef.MesgNumLength:
-			lengths = append(lengths, mesgdef.NewLength(&fit.Messages[i]))
-		case typedef.MesgNumClimbPro:
-			climbPros = append(climbPros, mesgdef.NewClimbPro(&fit.Messages[i]))
-		case typedef.MesgNumHrv:
-			hrv := mesgdef.NewHrv(&fit.Messages[i])
-			for _, rrMs := range hrv.Time {
-				// HRV Time: Scale 1000, Units s → raw uint16 value = ms
-				// Valid range: 1–4999 ms (20–1200 bpm). 0 and 0xFFFF are invalid.
-				if rrMs > 0 && rrMs != 0xFFFF && rrMs < 5000 {
-					rrIntervals = append(rrIntervals, rrMs)
-				}
-			}
-		case typedef.MesgNumEvent:
-			events = append(events, mesgdef.NewEvent(&fit.Messages[i]))
-		case typedef.MesgNumSet:
-			sets = append(sets, mesgdef.NewSet(&fit.Messages[i]))
-		case typedef.MesgNumJump:
-			jumps = append(jumps, mesgdef.NewJump(&fit.Messages[i]))
-		case typedef.MesgNumHr:
-			hrs = append(hrs, mesgdef.NewHr(&fit.Messages[i]))
-		case typedef.MesgNumSegmentLap:
-			segmentLaps = append(segmentLaps, mesgdef.NewSegmentLap(&fit.Messages[i]))
-		case typedef.MesgNumWorkout:
-			workout = mesgdef.NewWorkout(&fit.Messages[i])
-		case typedef.MesgNumWorkoutStep:
-			workoutSteps = append(workoutSteps, mesgdef.NewWorkoutStep(&fit.Messages[i]))
-		case typedef.MesgNumDeveloperDataId:
-			devDataIds = append(devDataIds, mesgdef.NewDeveloperDataId(&fit.Messages[i]))
-		case typedef.MesgNumFieldDescription:
-			fieldDescs = append(fieldDescs, mesgdef.NewFieldDescription(&fit.Messages[i]))
-		case typedef.MesgNumDiveSummary:
-			diveSummary = mesgdef.NewDiveSummary(&fit.Messages[i])
-		case typedef.MesgNumDiveSettings:
-			diveSettingsMsg = mesgdef.NewDiveSettings(&fit.Messages[i])
-		case typedef.MesgNumDiveGas:
-			diveGasMsgs = append(diveGasMsgs, mesgdef.NewDiveGas(&fit.Messages[i]))
-		case typedef.MesgNumMaxMetData:
-			maxMetData = mesgdef.NewMaxMetData(&fit.Messages[i])
-		case typedef.MesgNumGpsMetadata:
-			gm := mesgdef.NewGpsMetadata(&fit.Messages[i])
-			if gm.Heading != basetype.Uint16Invalid {
-				// Scale: 100, Units: degrees (uint16 / 100.0 = degrees)
-				gpsHeadings = append(gpsHeadings, gpsHeadingPoint{
-					Time:    gm.Timestamp,
-					Heading: float64(gm.Heading) / 100.0,
-				})
-			}
-		case typedef.MesgNumSport:
-			sportMsg := mesgdef.NewSport(&fit.Messages[i])
-			if sportMsg.Sport != typedef.SportInvalid {
-				sportFallbackSport = sportMsg.Sport
-				sportFallbackSubSport = sportMsg.SubSport
-			}
-			if sportMsg.Name != basetype.StringInvalid && sportMsg.Name != "" {
-				sportFallbackName = sportMsg.Name
-			}
-		case typedef.MesgNumActivity:
-			actMsg := mesgdef.NewActivity(&fit.Messages[i])
-			if actMsg.NumSessions != basetype.Uint16Invalid && actMsg.NumSessions > 0 {
-				activityNumSessions = int(actMsg.NumSessions)
-			}
-			// Relative device times or unpaired clocks cannot determine a UTC offset.
-			timestamp, localTimestamp := actMsg.TimestampUint32(), actMsg.LocalTimestampUint32()
-			if timestamp >= typedef.DateTimeMin.Uint32() && timestamp != typedef.DateTimeInvalid.Uint32() &&
-				localTimestamp >= typedef.LocalDateTimeMin.Uint32() && localTimestamp != typedef.LocalDateTimeInvalid.Uint32() {
-				activityLocalTimestamp, activityTimestamp = actMsg.LocalTimestamp, actMsg.Timestamp
-			}
-		case typedef.MesgNumFileCreator:
-			fc := mesgdef.NewFileCreator(&fit.Messages[i])
-			if fc.SoftwareVersion != basetype.Uint16Invalid {
-				fileCreatorSWVersion = int(fc.SoftwareVersion)
-			}
-		case typedef.MesgNumDeviceSettings:
-			deviceSettingsMsg = mesgdef.NewDeviceSettings(&fit.Messages[i])
-		}
-	}
-
-	if len(sessions) == 0 {
+	messages := collectFITActivityMessages(fit.Messages)
+	if len(messages.sessions) == 0 {
 		return nil, fmt.Errorf("no session message found in FIT file")
 	}
 
-	session := sessions[0]
+	session := messages.sessions[0]
 	sportType, subType, fitSportID, fitSubSportID := ParseSportFromSession(session)
 
 	// E-Bike normalization: map e_biking sport and e_bike_* sub-sports to
@@ -585,8 +446,8 @@ func buildActivityData(fit *proto.FIT, filename string) (*model.ActivityData, er
 	}
 
 	// Path 2: Known virtual platform manufacturers and products
-	if fileId != nil {
-		switch fileId.Manufacturer {
+	if messages.fileId != nil {
+		switch messages.fileId.Manufacturer {
 		case typedef.ManufacturerZwift, typedef.ManufacturerZwiftByte,
 			typedef.ManufacturerBkool, typedef.ManufacturerMywhoosh,
 			typedef.ManufacturerVirtualtraining, typedef.ManufacturerIctrainer,
@@ -594,7 +455,7 @@ func buildActivityData(fit *proto.FIT, filename string) (*model.ActivityData, er
 			typedef.ManufacturerRgtCycling:
 			isVirtual = true
 		case typedef.ManufacturerGarmin:
-			if isVirtualGarminProduct(fileId) {
+			if isVirtualGarminProduct(messages.fileId) {
 				isVirtual = true
 			}
 		}
@@ -614,27 +475,27 @@ func buildActivityData(fit *proto.FIT, filename string) (*model.ActivityData, er
 	}
 
 	// Apply Activity message fallbacks.
-	if activityNumSessions > 0 {
-		data.NumSessions = activityNumSessions
+	if messages.activityNumSessions > 0 {
+		data.NumSessions = messages.activityNumSessions
 	}
-	data.LocalTimestamp, data.LocalTimestampUTC = activityLocalTimestamp, activityTimestamp
+	data.LocalTimestamp, data.LocalTimestampUTC = messages.activityLocalTimestamp, messages.activityTimestamp
 
 	// Apply Sport message fallback for files where session has no sport (Polar, WHOOP)
-	if (data.SportType == "unknown" || data.SportType == "") && sportFallbackSport != typedef.SportInvalid {
-		mapped := SportToString(sportFallbackSport)
+	if (data.SportType == "unknown" || data.SportType == "") && messages.sportFallbackSport != typedef.SportInvalid {
+		mapped := SportToString(messages.sportFallbackSport)
 		if mapped != "" && mapped != "unknown" {
 			data.SportType = mapped
-			data.SubType = SubSportToString(sportFallbackSubSport)
-			data.FitSportID = int16(sportFallbackSport)
-			data.FitSubSportID = int16(sportFallbackSubSport)
+			data.SubType = SubSportToString(messages.sportFallbackSubSport)
+			data.FitSportID = int16(messages.sportFallbackSport)
+			data.FitSubSportID = int16(messages.sportFallbackSubSport)
 		}
 	}
-	if data.SportName == "" && sportFallbackName != "" {
-		data.SportName = sportFallbackName
+	if data.SportName == "" && messages.sportFallbackName != "" {
+		data.SportName = messages.sportFallbackName
 	}
 
 	// Source / Device from FileId and DeviceInfo[0]
-	data.Source, data.SourceDevice, data.RecordingDevice = extractFITSource(fileId, deviceInfos)
+	data.Source, data.SourceDevice, data.RecordingDevice = extractFITSource(messages.fileId, messages.deviceInfos)
 
 	applySessionTotals(data, session)
 
@@ -656,7 +517,7 @@ func buildActivityData(fit *proto.FIT, filename string) (*model.ActivityData, er
 
 	applySessionHemoglobin(data, session)
 
-	applySessionDiveSummary(data, session, diveSummary)
+	applySessionDiveSummary(data, session, messages.diveSummary)
 
 	applySessionExtendedVitals(data, session)
 
@@ -680,44 +541,24 @@ func buildActivityData(fit *proto.FIT, filename string) (*model.ActivityData, er
 		data.SwcLng = &v
 	}
 
-	applyUserProfileAndZones(data, userProfile, zonesTarget)
+	applyUserProfileAndZones(data, messages.userProfile, messages.zonesTarget)
 
-	// Extract streams, track, sensors
-	data.Streams = ExtractStreams(records, fieldDescs)
-	data.RRIntervals = rrIntervals
-	if len(data.Streams) > 0 {
-		data.TrackPoints, data.HasHighRateTrack = ExtractHighRateTrackPointsWithFlag(data.Streams, fit.Messages)
-	} else {
-		data.TrackPoints = ExtractTrackPoints(records)
+	applyActivityStreams(data, messages, fit.Messages)
+
+	applySuuntoSessionMetrics(data, session, messages.fieldDescs)
+
+	applyActivityCollections(data, messages)
+
+	applyTimeInZones(data, session, messages.timeInZones)
+
+	if messages.workout != nil {
+		data.Workout = ExtractWorkout(messages.workout)
+		data.WorkoutSteps = ExtractWorkoutSteps(messages.workoutSteps)
 	}
-	data.Sensors = ExtractSensors(deviceInfos)
+	data.DeveloperFieldDefs = ExtractDeveloperFieldDefs(messages.devDataIds, messages.fieldDescs)
+	data.DeveloperApps = ExtractDeveloperApps(messages.devDataIds)
 
-	applySuuntoSessionMetrics(data, session, fieldDescs)
-
-	// Extract laps, splits, lengths, climb pro events
-	data.Laps = ExtractLaps(laps)
-	data.Splits = ExtractSplits(splits)
-	data.SplitSummaries = ExtractSplitSummaries(splitSummaries)
-	data.Lengths = ExtractLengths(lengths)
-	data.ClimbProEvents = ExtractClimbProEvents(climbPros)
-
-	// New FIT SDK record collections
-	data.Events = ExtractEvents(events)
-	data.Sets = ExtractSets(sets)
-	data.Jumps = ExtractJumps(jumps)
-	data.HrData = ExtractHrData(hrs)
-	data.SegmentLaps = ExtractSegmentLaps(segmentLaps)
-
-	applyTimeInZones(data, session, timeInZones)
-
-	if workout != nil {
-		data.Workout = ExtractWorkout(workout)
-		data.WorkoutSteps = ExtractWorkoutSteps(workoutSteps)
-	}
-	data.DeveloperFieldDefs = ExtractDeveloperFieldDefs(devDataIds, fieldDescs)
-	data.DeveloperApps = ExtractDeveloperApps(devDataIds)
-
-	resolveActivityWindow(data, session, len(sessions) == 1, timerStoppedAt(data.Events))
+	resolveActivityWindow(data, session, len(messages.sessions) == 1, timerStoppedAt(data.Events))
 
 	// For merged files (multi-source GPX exports and FIT-stitching tools) the session's TotalElapsedTime can be
 	// the span from first to last timestamp (e.g. 17h) rather than actual recording
@@ -801,33 +642,33 @@ func buildActivityData(fit *proto.FIT, filename string) (*model.ActivityData, er
 		data.IsIndoor = isIndoorFITSubSport(data.FitSubSportID)
 	}
 
-	applyFITVO2Max(data, maxMetData)
+	applyFITVO2Max(data, messages.maxMetData)
 
-	applyDiveEquipment(data, diveSettingsMsg, diveGasMsgs)
+	applyDiveEquipment(data, messages.diveSettingsMsg, messages.diveGasMsgs)
 
 	if err := applyDiveGasDerivedSport(data); err != nil {
 		return nil, err
 	}
 
 	// === FIT SDK — GPS Metadata: assign headings to stream points ===
-	if len(gpsHeadings) > 0 && len(data.Streams) > 0 {
-		assignHeadingToStreams(data.Streams, gpsHeadings)
+	if len(messages.gpsHeadings) > 0 && len(data.Streams) > 0 {
+		assignHeadingToStreams(data.Streams, messages.gpsHeadings)
 	}
 
 	// === FIT SDK — FileCreator software version (transient, debug only) ===
-	if fileCreatorSWVersion > 0 {
-		data.FileCreatorSWVersion = fileCreatorSWVersion
+	if messages.fileCreatorSWVersion > 0 {
+		data.FileCreatorSWVersion = messages.fileCreatorSWVersion
 	}
 
 	// === FIT SDK — DeviceSettings timezone offset (transient, indoor TZ fallback) ===
-	if deviceSettingsMsg != nil {
-		if deviceSettingsMsg.UtcOffset != basetype.Uint32Invalid {
-			data.DeviceUtcOffset = int32(deviceSettingsMsg.UtcOffset)
+	if messages.deviceSettingsMsg != nil {
+		if messages.deviceSettingsMsg.UtcOffset != basetype.Uint32Invalid {
+			data.DeviceUtcOffset = int32(messages.deviceSettingsMsg.UtcOffset)
 		}
-		if len(deviceSettingsMsg.TimeZoneOffset) > 0 {
-			atz := deviceSettingsMsg.ActiveTimeZone
-			if atz != basetype.Uint8Invalid && int(atz) < len(deviceSettingsMsg.TimeZoneOffset) {
-				tzOff := deviceSettingsMsg.TimeZoneOffset[atz]
+		if len(messages.deviceSettingsMsg.TimeZoneOffset) > 0 {
+			atz := messages.deviceSettingsMsg.ActiveTimeZone
+			if atz != basetype.Uint8Invalid && int(atz) < len(messages.deviceSettingsMsg.TimeZoneOffset) {
+				tzOff := messages.deviceSettingsMsg.TimeZoneOffset[atz]
 				if tzOff != basetype.Sint8Invalid {
 					data.DeviceTzOffsetQuarters = int8(tzOff)
 				}
