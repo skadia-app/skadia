@@ -1,0 +1,236 @@
+package handler
+
+import (
+	"errors"
+	"log/slog"
+	"net/http"
+
+	"github.com/go-chi/chi/v5"
+
+	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/httputil"
+	"github.com/skadia-app/skadia/services/api/internal/middleware"
+	"github.com/skadia-app/skadia/services/api/internal/model"
+)
+
+func (h *Handler) GetSegmentLeaderboard(w http.ResponseWriter, r *http.Request) {
+	id := chi.URLParam(r, "id")
+	userID := middleware.GetUserID(r.Context())
+	isAdmin, _ := r.Context().Value(middleware.IsAdminKey).(bool)
+	scopes := h.resolveVisibleAccessScopesForRequest(w, r, userID)
+	if scopes == nil {
+		return
+	}
+
+	// Verify segment is visible to the requesting user (prevents private segment data leak via UUID).
+	seg, err := h.DB.GetSegmentWithOptions(r.Context(), id, userID, isAdmin, database.GetSegmentOptions{VisibleAccessScopeIDs: scopes})
+	if err != nil {
+		slog.Error("get segment leaderboard: get segment failed", "error", err)
+		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to get segment", r.URL.Path)
+		return
+	}
+	if seg == nil {
+		httputil.WriteError(w, http.StatusNotFound, "Not Found", "segment not found", r.URL.Path)
+		return
+	}
+
+	sportType := r.URL.Query().Get("sport_type")
+	gearID := r.URL.Query().Get("gear_id")
+	scope := r.URL.Query().Get("scope")
+	electricMode := r.URL.Query().Get("electric_mode")
+	versionID := r.URL.Query().Get("version_id")
+	leaderboardEquivalenceGroupID := r.URL.Query().Get("leaderboard_equivalence_group_id")
+
+	var isReverse *bool
+	if v := r.URL.Query().Get("is_reverse"); v != "" {
+		b := v == "true"
+		isReverse = &b
+	}
+	if seg.CourseKind == string(model.CourseKindCheckpointSequence) && isReverse != nil && *isReverse {
+		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "checkpoint course leaderboards do not support reverse direction", r.URL.Path)
+		return
+	}
+
+	// "only_mine=true" shows the current user's own efforts, including from private activities.
+	var onlyUserID string
+	if r.URL.Query().Get("only_mine") == "true" {
+		onlyUserID = userID
+	}
+
+	efforts, err := h.DB.GetSegmentLeaderboardWithQuery(r.Context(), model.SegmentLeaderboardQuery{
+		SegmentID:                     id,
+		SportType:                     sportType,
+		IsReverse:                     isReverse,
+		GearID:                        gearID,
+		OnlyUserID:                    onlyUserID,
+		Scope:                         scope,
+		ElectricMode:                  electricMode,
+		VersionID:                     versionID,
+		LeaderboardEquivalenceGroupID: leaderboardEquivalenceGroupID,
+	})
+	if err != nil {
+		if errors.Is(err, database.ErrSegmentValidation) {
+			httputil.WriteError(w, http.StatusUnprocessableEntity, "Unprocessable Entity", err.Error(), r.URL.Path)
+			return
+		}
+		if errors.Is(err, database.ErrSegmentNotFound) {
+			httputil.WriteError(w, http.StatusNotFound, "Not Found", "leaderboard group not found", r.URL.Path)
+			return
+		}
+		slog.Error("get segment leaderboard failed", "error", err)
+		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to get leaderboard", r.URL.Path)
+		return
+	}
+
+	// Strip health-sensitive fields from other users' entries (DSGVO Art. 9:
+	// avg_heart_rate and avg_power_w are personal health data).
+	for i := range efforts {
+		if efforts[i].UserID != userID {
+			efforts[i].AvgPowerW = nil
+			efforts[i].AvgHeartRate = nil
+			efforts[i].AvgSpeedMs = nil
+		}
+	}
+
+	httputil.WriteJSON(w, http.StatusOK, efforts)
+}
+
+func (h *Handler) GetActivitySegmentEfforts(w http.ResponseWriter, r *http.Request) {
+	userID, ok := httputil.RequireUserID(w, r)
+	if !ok {
+		return
+	}
+	id := chi.URLParam(r, "id")
+
+	activity, err := h.DB.GetActivity(r.Context(), id)
+	if err != nil {
+		slog.Error("get activity segment efforts: get activity failed", "id", id, "error", err)
+		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to load activity", r.URL.Path)
+		return
+	}
+	if activity == nil || activity.UserID != userID {
+		httputil.WriteError(w, http.StatusNotFound, "Not Found", "activity not found", r.URL.Path)
+		return
+	}
+
+	efforts, err := h.DB.GetActivitySegmentEfforts(r.Context(), id)
+	if err != nil {
+		slog.Error("get activity segment efforts failed", "error", err)
+		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to get segment efforts", r.URL.Path)
+		return
+	}
+
+	httputil.WriteJSON(w, http.StatusOK, efforts)
+}
+
+func (h *Handler) GetActivityDetectedLaps(w http.ResponseWriter, r *http.Request) {
+	userID, ok := httputil.RequireUserID(w, r)
+	if !ok {
+		return
+	}
+	id := chi.URLParam(r, "id")
+
+	activity, err := h.DB.GetActivity(r.Context(), id)
+	if err != nil {
+		slog.Error("get detected laps: get activity failed", "id", id, "error", err)
+		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to load activity", r.URL.Path)
+		return
+	}
+	if activity == nil || activity.UserID != userID {
+		httputil.WriteError(w, http.StatusNotFound, "Not Found", "activity not found", r.URL.Path)
+		return
+	}
+
+	laps, err := h.DB.GetDetectedLaps(r.Context(), id)
+	if err != nil {
+		slog.Error("get detected laps failed", "error", err)
+		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to get detected laps", r.URL.Path)
+		return
+	}
+
+	httputil.WriteJSON(w, http.StatusOK, laps)
+}
+
+// GetSegmentPerformances retrieves all efforts on a segment from the user's activities.
+func (h *Handler) GetSegmentPerformances(w http.ResponseWriter, r *http.Request) {
+	userID, ok := httputil.RequireUserID(w, r)
+	if !ok {
+		return
+	}
+	segmentID := chi.URLParam(r, "id")
+	isAdmin, _ := r.Context().Value(middleware.IsAdminKey).(bool)
+	scopes := h.resolveVisibleAccessScopesForRequest(w, r, userID)
+	if scopes == nil {
+		return
+	}
+
+	seg, err := h.DB.GetSegmentWithOptions(r.Context(), segmentID, userID, isAdmin, database.GetSegmentOptions{VisibleAccessScopeIDs: scopes})
+	if err != nil {
+		slog.Error("segment access check failed", "handler", "GetSegmentPerformances", "error", err)
+		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to get segment", r.URL.Path)
+		return
+	}
+	if seg == nil {
+		httputil.WriteError(w, http.StatusNotFound, "Not Found", "segment not found", r.URL.Path)
+		return
+	}
+
+	var isReverse *bool
+	if v := r.URL.Query().Get("is_reverse"); v != "" {
+		b := v == "true"
+		isReverse = &b
+	}
+
+	performances, err := h.DB.GetSegmentPerformances(r.Context(), segmentID, userID, isReverse)
+	if err != nil {
+		slog.Error("get segment performances failed", "error", err)
+		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to fetch performances", r.URL.Path)
+		return
+	}
+
+	httputil.WriteJSON(w, http.StatusOK, map[string]any{
+		"performances": performances,
+		"count":        len(performances),
+	})
+}
+
+// GetSegmentPRs returns all segment efforts where the authenticated user achieved personal rank 1–3.
+func (h *Handler) GetSegmentPRs(w http.ResponseWriter, r *http.Request) {
+	userID, ok := httputil.RequireUserID(w, r)
+	if !ok {
+		return
+	}
+
+	efforts, err := h.DB.GetUserSegmentPRs(r.Context(), userID)
+	if err != nil {
+		slog.Error("get segment prs failed", "error", err)
+		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to get segment PRs", r.URL.Path)
+		return
+	}
+
+	httputil.WriteJSON(w, http.StatusOK, map[string]any{
+		"efforts": efforts,
+		"count":   len(efforts),
+	})
+}
+
+// GetGlobalTopSegmentEfforts returns all segment efforts where the authenticated user
+// is ranked in the global top 10 (rank_overall <= 10).
+func (h *Handler) GetGlobalTopSegmentEfforts(w http.ResponseWriter, r *http.Request) {
+	userID, ok := httputil.RequireUserID(w, r)
+	if !ok {
+		return
+	}
+
+	efforts, err := h.DB.GetUserGlobalTopSegmentEfforts(r.Context(), userID)
+	if err != nil {
+		slog.Error("get global top segment efforts failed", "error", err)
+		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to get global top segment efforts", r.URL.Path)
+		return
+	}
+
+	httputil.WriteJSON(w, http.StatusOK, map[string]any{
+		"efforts": efforts,
+		"count":   len(efforts),
+	})
+}
