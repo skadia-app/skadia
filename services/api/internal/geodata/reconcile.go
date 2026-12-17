@@ -33,104 +33,9 @@ const recordTimeout = 10 * time.Second
 // interrupted, as no step of it was running.
 const workingWaiting = "waiting"
 
-// RunPhase is work of a reconcile run after the areas: it reads what the
-// run changed and may change more. wrote holds the grid kinds the steps of
-// this run wrote, also those of a step that failed after it wrote cells;
-// a phase may add the kinds it writes for the phases after it. A phase
-// that works starts its own unit (rep.BeginUnit), so it does not run on the
-// clock of the last area. wroteAny reports that the phase changed files or
-// rows other instances read: the run bumps geodata.version once after the
-// phases. An error fails the run; the following phases still run.
-type RunPhase func(ctx context.Context, rep tasks.Reporter, wrote map[CellKind]bool) (wroteAny bool, err error)
-
-// phaseRun is what the reconcile run tells its phases: runPhases puts it in
-// the context the phases get (phaseRunOf). Outside a run (a phase called
-// directly) there is none; the methods of a nil *phaseRun answer for an
-// automatic run inside the maintenance window without a forced rebuild.
-type phaseRun struct {
-	// automatic: the schedule or the engine started the run, not an admin
-	// (tasks.RunContext.AdminRequested). Admin actions on areas request
-	// admin runs too, at any time of day.
-	automatic bool
-	// windowOpen: the maintenance window was open when the phases started.
-	windowOpen bool
-	// forcedTiles: an area of the run carried the admin's forced rebuild
-	// (op rebuild) and the run wrote routing tiles.
-	forcedTiles bool
-
-	final bool       // runPhases runs the phases LastPhase put off
-	last  []RunPhase // the phases LastPhase put off
-}
-
-// maintenance reports whether the run is an automatic one inside the
-// maintenance window: the time for heavy work nobody asked for right now.
-func (p *phaseRun) maintenance() bool { return p == nil || (p.automatic && p.windowOpen) }
-
-// forced reports whether the run carried an admin's forced rebuild of
-// routing tiles.
-func (p *phaseRun) forced() bool { return p != nil && p.forcedTiles }
-
-type phaseRunKey struct{}
-
-// phaseRunOf returns the run of the phase called with ctx; nil outside a
-// reconcile run.
-func phaseRunOf(ctx context.Context) *phaseRun {
-	pr, _ := ctx.Value(phaseRunKey{}).(*phaseRun)
-	return pr
-}
-
-// LastPhase returns ph as a phase that runs after every other phase of the
-// reconcile run, whatever its place in ReconcileConfig.Phases: it sees in
-// wrote what all the others wrote (the landmark phase must see the routing
-// tiles the cleanup phase deleted). Several such phases keep their order.
-// Called outside a run it runs ph at once.
-func LastPhase(ph RunPhase) RunPhase {
-	return func(ctx context.Context, rep tasks.Reporter, wrote map[CellKind]bool) (bool, error) {
-		if pr := phaseRunOf(ctx); pr != nil && !pr.final {
-			pr.last = append(pr.last, ph)
-			return false, nil
-		}
-		return ph(ctx, rep, wrote)
-	}
-}
-
 // Reconciler applies areas: the run of geodata.reconcile.
 type Reconciler struct {
 	cfg ReconcileConfig
-}
-
-// areaOutcome is how the work on one area ended.
-type areaOutcome int
-
-const (
-	outcomeSkipped    areaOutcome = iota // not started (no longer eligible, window closed)
-	outcomeApplied                       // finalize succeeded (or the area was deleted)
-	outcomeFailed                        // a step failed; counts against the run
-	outcomeNoRoom                        // insufficient_disk again: recorded, not counted
-	outcomeStopped                       // the run context ended
-	outcomeWindowWait                    // left for the maintenance window
-	outcomeWaiting                       // map-data steps done; the grid pass finishes it
-)
-
-// Message codes of a failed run (tasks.Reporter.SetMessage). The run sets
-// one just before it ends with an ordinary error, replacing an
-// informational message an earlier phase set (geodata.cleanup.*); the error
-// text stays as the detail.
-const (
-	// MessageAreasFailed: areas of the run failed. Params: failed, total
-	// (the areas the run applied or failed), and landmarks_failed (true)
-	// when the landmark preprocessing failed as well.
-	MessageAreasFailed = "geodata.errors.areas_failed"
-	// MessageLandmarksFailed: the landmark preprocessing failed. Params:
-	// failures (the failures on the same tiles, which the backoff counts).
-	MessageLandmarksFailed = "geodata.errors.landmarks_failed"
-)
-
-// areasFailedError is the error of a run in which areas failed.
-type areasFailedError struct{ failed, total int }
-
-func (e *areasFailedError) Error() string {
-	return fmt.Sprintf("geodata: %d of %d areas failed", e.failed, e.total)
 }
 
 // Run applies all eligible areas (geodata.reconcile) in two passes: first
@@ -153,50 +58,6 @@ func (r *Reconciler) Run(ctx context.Context, rc tasks.RunContext) error {
 		}
 	}
 	return err
-}
-
-// failureMessage returns the message of a run that failed with err:
-// MessageAreasFailed when areas failed, MessageLandmarksFailed when only the
-// landmark preprocessing failed, else no code (the error text alone).
-func failureMessage(err error) (string, map[string]any) {
-	lm := findStepError(err, CodeLandmarksFailed)
-	if af, ok := errors.AsType[*areasFailedError](err); ok {
-		params := map[string]any{"failed": af.failed, "total": af.total}
-		if lm != nil {
-			params["landmarks_failed"] = true
-		}
-		return MessageAreasFailed, params
-	}
-	if lm != nil {
-		failures := 0
-		if n, ok := lm.Params["failures"].(int); ok {
-			failures = n
-		}
-		return MessageLandmarksFailed, map[string]any{"failures": failures}
-	}
-	return "", nil
-}
-
-// findStepError returns the first StepError with code in err's tree
-// (errors.As stops at the first StepError of any code).
-func findStepError(err error, code string) *StepError {
-	if err == nil {
-		return nil
-	}
-	if se, ok := err.(*StepError); ok && se.Code == code {
-		return se
-	}
-	switch u := err.(type) {
-	case interface{ Unwrap() []error }:
-		for _, e := range u.Unwrap() {
-			if se := findStepError(e, code); se != nil {
-				return se
-			}
-		}
-	case interface{ Unwrap() error }:
-		return findStepError(u.Unwrap(), code)
-	}
-	return nil
 }
 
 func (r *Reconciler) run(ctx context.Context, rc tasks.RunContext, rep tasks.Reporter) error {
@@ -384,47 +245,6 @@ func (r *Reconciler) notifyRequestedAreas(ctx context.Context) {
 	if n > 0 {
 		slog.Info("geodata: requesters told that their areas finished the first run", "requests", n)
 	}
-}
-
-// forcedTileRebuild reports whether an area of queue with routing tiles was
-// attempted with the admin's forced rebuild (op rebuild).
-func forcedTileRebuild(queue []Area, attempted map[string]Work) bool {
-	for _, a := range queue {
-		if w, ok := attempted[a.ID]; ok && w.HasOp(OpRebuild) && a.HasFeature(FeatureRoutingBadRouter) {
-			return true
-		}
-	}
-	return false
-}
-
-// runPhases runs the run phases in order, those of LastPhase after the
-// others, and bumps geodata.version once when one of them changed anything.
-// The phases find pr in their context (phaseRunOf). It returns their errors
-// joined.
-func (r *Reconciler) runPhases(ctx context.Context, rep tasks.Reporter, wrote map[CellKind]bool, pr *phaseRun) error {
-	ctx = context.WithValue(ctx, phaseRunKey{}, pr)
-	var (
-		errs     []error
-		wroteAny bool
-	)
-	run := func(phases []RunPhase) {
-		for _, ph := range phases {
-			if ctx.Err() != nil {
-				return
-			}
-			w, err := ph(ctx, rep, wrote)
-			wroteAny = wroteAny || w
-			if err != nil {
-				slog.Warn("geodata: run phase failed", "error", err)
-				errs = append(errs, err)
-			}
-		}
-	}
-	run(r.cfg.Phases)
-	pr.final = true
-	run(pr.last)
-	r.bumpVersion(ctx, wroteAny)
-	return errors.Join(errs...)
 }
 
 // requestForLeftovers requests a run when eligible areas remain that this
@@ -1444,18 +1264,3 @@ func sortedCellKinds(ks []CellKind) []CellKind {
 	}
 	return out
 }
-
-// reconcileNopReporter is used when a run context carries no reporter (tests, tools).
-type reconcileNopReporter struct{}
-
-func (reconcileNopReporter) SetPhase(string) {}
-
-func (reconcileNopReporter) SetTotal(int64) {}
-
-func (reconcileNopReporter) SetProgress(int64) {}
-
-func (reconcileNopReporter) SetMessage(string, map[string]any) {}
-
-func (reconcileNopReporter) BeginUnit(string, time.Duration) {}
-
-func (reconcileNopReporter) PauseDiskGuard(bool) {}
