@@ -261,19 +261,20 @@ func detectStreamLifts(
 	//    cable-hold signal evaluation.
 	//    When heuristic is disabled, rides stays nil; Stage 1 and Stage 2 are
 	//    nil-safe (they range over the slice) and produce no output.
-	streamPts := make([]lifts.StreamPoint, 0, len(stream))
-	for _, sp := range stream {
-		streamPts = append(streamPts, lifts.StreamPoint{
-			Time:      sp.Time,
-			Lat:       sp.Lat,
-			Lng:       sp.Lng,
-			AltitudeM: sp.AltitudeM,
-			SpeedMs:   sp.SpeedMs,
-			DistanceM: sp.DistanceM,
-		})
-	}
+	var streamPts []lifts.StreamPoint
 	var rides []lifts.RideWithIndices
 	if opts.Heuristic {
+		streamPts = make([]lifts.StreamPoint, 0, len(stream))
+		for _, sp := range stream {
+			streamPts = append(streamPts, lifts.StreamPoint{
+				Time:      sp.Time,
+				Lat:       sp.Lat,
+				Lng:       sp.Lng,
+				AltitudeM: sp.AltitudeM,
+				SpeedMs:   sp.SpeedMs,
+				DistanceM: sp.DistanceM,
+			})
+		}
 		rides = lifts.DetectHeuristicWithIndices(streamPts, lifts.DefaultDetectorConfig(act.SportType))
 	}
 
