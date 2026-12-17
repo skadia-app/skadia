@@ -129,6 +129,17 @@ jobs:
           go-version-file: services/api/go.mod
           cache: false
 
+      - name: Check Go formatting
+        # Needs only the toolchain, so it runs before the cache restore and
+        # a formatting error fails the job without waiting for it.
+        run: |
+          unformatted="$(gofmt -l services/api)"
+          if [ -n "$unformatted" ]; then
+            echo "::error::Run gofmt -w on these files:"
+            echo "$unformatted"
+            exit 1
+          fi
+
       - name: Restore Go caches
         # actions/cache v6.1.0 - pinned by SHA. Only this job saves the Go
         # caches, and only on pushes to main; every run restores the newest.
@@ -141,15 +152,6 @@ jobs:
           restore-keys: |
             go-${{ runner.os }}-${{ hashFiles('services/api/go.mod', 'services/api/go.sum') }}-
             go-${{ runner.os }}-
-
-      - name: Check Go formatting
-        run: |
-          unformatted="$(gofmt -l services/api)"
-          if [ -n "$unformatted" ]; then
-            echo "::error::Run gofmt -w on these files:"
-            echo "$unformatted"
-            exit 1
-          fi
 
       - name: Run go vet
         run: |
