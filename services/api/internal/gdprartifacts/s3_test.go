@@ -24,6 +24,7 @@ type fakeS3Client struct {
 
 	failUploadPart bool
 	failComplete   bool
+	failAbort      error
 	failHead       error
 	failPutBuckets map[string]bool
 	failDeleteKeys map[string]bool
@@ -103,8 +104,11 @@ func (f *fakeS3Client) UploadPart(ctx context.Context, in *s3.UploadPartInput, _
 	return &s3.UploadPartOutput{ETag: aws.String("etag")}, nil
 }
 
-func (f *fakeS3Client) CompleteMultipartUpload(_ context.Context, in *s3.CompleteMultipartUploadInput, _ ...func(*s3.Options)) (*s3.CompleteMultipartUploadOutput, error) {
+func (f *fakeS3Client) CompleteMultipartUpload(ctx context.Context, in *s3.CompleteMultipartUploadInput, _ ...func(*s3.Options)) (*s3.CompleteMultipartUploadOutput, error) {
 	f.completeCalls++
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	if f.failComplete {
 		return nil, errors.New("complete failed")
 	}
@@ -118,8 +122,17 @@ func (f *fakeS3Client) CompleteMultipartUpload(_ context.Context, in *s3.Complet
 	return &s3.CompleteMultipartUploadOutput{}, nil
 }
 
-func (f *fakeS3Client) AbortMultipartUpload(_ context.Context, in *s3.AbortMultipartUploadInput, _ ...func(*s3.Options)) (*s3.AbortMultipartUploadOutput, error) {
+func (f *fakeS3Client) AbortMultipartUpload(ctx context.Context, in *s3.AbortMultipartUploadInput, _ ...func(*s3.Options)) (*s3.AbortMultipartUploadOutput, error) {
 	f.abortCalls++
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if f.failAbort != nil {
+		return nil, f.failAbort
+	}
+	if _, ok := f.multipart[aws.ToString(in.UploadId)]; !ok {
+		return nil, &s3types.NoSuchUpload{}
+	}
 	delete(f.multipart, aws.ToString(in.UploadId))
 	return &s3.AbortMultipartUploadOutput{}, nil
 }
@@ -523,5 +536,109 @@ func TestS3StoreCountIncompleteUploadsAllowsDedicatedBucketWithoutPrefix(t *test
 	}
 	if fake.abortCalls != 0 {
 		t.Fatalf("abort calls = %d, want 0", fake.abortCalls)
+	}
+}
+
+func TestS3StoreAbortRetriesCleanupAfterCanceledCommit(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		tail string
+	}{
+		{name: "complete"},
+		{name: "final_part", tail: "tail"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fake := newFakeS3Client()
+			writer := newMultipartAbortTestWriter(t, fake)
+			if _, err := writer.Write([]byte(tc.tail)); err != nil {
+				t.Fatalf("Write tail: %v", err)
+			}
+			ctx, cancel := context.WithCancel(context.Background())
+			cancel()
+			if _, err := writer.Commit(ctx); !errors.Is(err, context.Canceled) {
+				t.Fatalf("Commit error = %v, want context.Canceled", err)
+			}
+			if len(fake.multipart) != 1 || fake.abortCalls != 1 {
+				t.Fatalf("canceled cleanup: uploads=%d attempts=%d, want 1/1", len(fake.multipart), fake.abortCalls)
+			}
+			assertS3AbortedWriterClosed(t, writer)
+			if err := writer.Abort(context.Background()); err != nil {
+				t.Fatalf("Abort retry: %v", err)
+			}
+			if len(fake.multipart) != 0 {
+				t.Fatal("Abort retry left multipart upload behind")
+			}
+			if err := writer.Abort(context.Background()); err != nil || fake.abortCalls != 2 {
+				t.Fatalf("completed cleanup repeated: err=%v attempts=%d, want nil/2", err, fake.abortCalls)
+			}
+			assertS3AbortedWriterClosed(t, writer)
+		})
+	}
+}
+
+func TestS3StoreAbortRetriesCleanupAfterRemoteFailure(t *testing.T) {
+	fake := newFakeS3Client()
+	writer := newMultipartAbortTestWriter(t, fake)
+	failure := errors.New("temporary cleanup failure")
+	fake.failAbort = failure
+	for range 2 {
+		if err := writer.Abort(context.Background()); !errors.Is(err, failure) {
+			t.Fatalf("Abort error = %v, want temporary cleanup failure", err)
+		}
+		assertS3AbortedWriterClosed(t, writer)
+	}
+	fake.failAbort = nil
+	if err := writer.Abort(context.Background()); err != nil {
+		t.Fatalf("Abort retry: %v", err)
+	}
+	if len(fake.multipart) != 0 {
+		t.Fatal("Abort retry left multipart upload behind")
+	}
+	if err := writer.Abort(context.Background()); err != nil || fake.abortCalls != 3 {
+		t.Fatalf("completed cleanup repeated: err=%v attempts=%d, want nil/3", err, fake.abortCalls)
+	}
+}
+
+func TestS3StoreAbortAcceptsAlreadyRemovedUpload(t *testing.T) {
+	fake := newFakeS3Client()
+	writer := newMultipartAbortTestWriter(t, fake)
+	clear(fake.multipart)
+	if err := writer.Abort(context.Background()); err != nil {
+		t.Fatalf("Abort already-removed upload: %v", err)
+	}
+	if err := writer.Abort(context.Background()); err != nil || fake.abortCalls != 1 {
+		t.Fatalf("completed cleanup repeated: err=%v attempts=%d, want nil/1", err, fake.abortCalls)
+	}
+	assertS3AbortedWriterClosed(t, writer)
+}
+
+func newMultipartAbortTestWriter(t *testing.T, fake *fakeS3Client) ObjectWriter {
+	t.Helper()
+	store := newS3StoreForTest(fake, S3Config{
+		ImportBucket: "synthetic-imports", ImportPrefix: "imports", PartSizeBytes: minS3MultipartPartSize,
+	})
+	writer, err := store.CreateWriter(context.Background(), ObjectSpec{
+		Kind: "import", UserID: "11111111-1111-1111-1111-111111111111", JobID: "22222222-2222-2222-2222-222222222222",
+		Role: RoleSingleZIP, Name: "import.zip", ContentType: "application/zip",
+	})
+	if err != nil {
+		t.Fatalf("CreateWriter: %v", err)
+	}
+	if _, err := writer.Write(bytes.Repeat([]byte("x"), minS3MultipartPartSize)); err != nil {
+		t.Fatalf("Write: %v", err)
+	}
+	if len(fake.multipart) != 1 {
+		t.Fatalf("open multipart uploads = %d, want 1", len(fake.multipart))
+	}
+	return writer
+}
+
+func assertS3AbortedWriterClosed(t *testing.T, writer ObjectWriter) {
+	t.Helper()
+	if _, err := writer.Write([]byte("ignored")); err == nil {
+		t.Fatal("Write accepted data after abort started")
+	}
+	if _, err := writer.Commit(context.Background()); err == nil {
+		t.Fatal("Commit accepted after abort started")
 	}
 }
