@@ -121,9 +121,13 @@
     "routes": "Routes",
     "segments": "Segments",
     "imports": "Imports",
+    "training": "Training",
+    "gear": "Gear",
     "workshop": "Workshop",
+    "workshopOverview": "Workshop overview",
     "settings": "Settings",
     "more": "More",
+    "openMenu": "Open menu",
     "toggleColorScheme": "Toggle color scheme"
   },
   "importHub": {
@@ -1408,7 +1412,7 @@
       },
       "requestCreated": {
         "title": "New area request",
-        "body": "Requested: \"{{name}}\" with {{features}}. You can find the request under Admin › Data."
+        "body": "Requested: \"{{name}}\" with {{features}}. You can find the request under Admin › Geodata."
       },
       "requestDeclined": {
         "title": "Area request declined",
@@ -1579,7 +1583,7 @@
       "status": "Status",
       "storage": "Storage",
       "system": "System",
-      "data": "Data",
+      "data": "Geodata",
       "tasks": "Tasks",
       "layers": "Map layers"
     },
@@ -2385,9 +2389,9 @@
         "savedRouteKept": "The saved line is shown unchanged.",
         "noDataTitle": "No routing data for {{router}} in this area",
         "noDataDescription": "The administrators of this server can add routing data for the area.",
-        "noDataAdminDescription": "Add the area with the function “{{feature}}” under <a>Admin › Data</a>. The link opens a new tab, so your planning stays here. Then the route can be recalculated here.",
+        "noDataAdminDescription": "Add the area with the function “{{feature}}” under <a>Admin › Geodata</a>. The link opens a new tab, so your planning stays here. Then the route can be recalculated here.",
         "unavailableSwitchDescription": "Try again later or choose the other router.",
-        "noDataAdminGeneralDescription": "Under <a>Admin › Data</a>, create an area with the function “{{feature}}” that contains your waypoints. The link opens a new tab, so your planning stays here."
+        "noDataAdminGeneralDescription": "Under <a>Admin › Geodata</a>, create an area with the function “{{feature}}” that contains your waypoints. The link opens a new tab, so your planning stays here."
       },
       "waypointNoRoutingData": "No routing data"
     },
@@ -5369,7 +5373,7 @@
       "ariaLabel": "Settings categories",
       "general": "General",
       "import": "Import",
-      "map": "Map & geodata",
+      "map": "Map",
       "account": "Account",
       "analysis": "Analysis",
       "ai": "AI & ML",
@@ -8691,7 +8695,11 @@
         "valuesOpen_other": "{{count}} open hints",
         "valuesNone": "No open hints",
         "tasksTitle": "Scheduled tasks",
-        "tasksDescription": "View, change and run your planned and regular reprocessing right away"
+        "tasksDescription": "View, change and run your planned and regular reprocessing right away",
+        "settingsTitle": "Settings",
+        "settingsDescription": "Customize appearance, account, imports, map, analysis, and AI options",
+        "adminTitle": "Administration",
+        "adminDescription": "Manage users, system status, storage, geodata, tasks, and map layers"
       }
     },
     "reprocess": {
@@ -11645,7 +11653,7 @@
       "unavailable": "not available",
       "empty": "No areas are set up on this server yet.",
       "loadError": "The areas could not be loaded.",
-      "adminHint": "Manage the areas and geodata of this server under <a>Admin › Data</a>."
+      "adminHint": "Manage the areas and geodata of this server under <a>Admin › Geodata</a>."
     },
     "source_remove": {
       "file_kept": "The map file {{source}} could not be deleted and was kept on the server. The area was removed anyway. Delete the file manually to free the space."

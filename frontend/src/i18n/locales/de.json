@@ -120,10 +120,14 @@
     "assistant": "Assistent",
     "routes": "Routen",
     "segments": "Segmente",
-    "imports": "Imports",
+    "imports": "Importe",
+    "training": "Training",
+    "gear": "Ausrüstung",
     "workshop": "Werkstatt",
+    "workshopOverview": "Werkstatt-Übersicht",
     "settings": "Einstellungen",
     "more": "Mehr",
+    "openMenu": "Menü öffnen",
     "toggleColorScheme": "Farbschema umschalten"
   },
   "importHub": {
@@ -1408,7 +1412,7 @@
       },
       "requestCreated": {
         "title": "Neue Gebietsanfrage",
-        "body": "Angefragt: „{{name}}“ mit {{features}}. Du findest die Anfrage unter Admin › Daten."
+        "body": "Angefragt: „{{name}}“ mit {{features}}. Du findest die Anfrage unter Admin › Geodaten."
       },
       "requestDeclined": {
         "title": "Gebietsanfrage abgelehnt",
@@ -1579,7 +1583,7 @@
       "status": "Status",
       "storage": "Speicher",
       "system": "System",
-      "data": "Daten",
+      "data": "Geodaten",
       "tasks": "Aufgaben",
       "layers": "Karten-Layer"
     },
@@ -2385,9 +2389,9 @@
         "savedRouteKept": "Die gespeicherte Strecke wird unverändert angezeigt.",
         "noDataTitle": "Für dieses Gebiet fehlen die Routing-Daten für {{router}}",
         "noDataDescription": "Die Verwaltung dieses Servers kann Routing-Daten für das Gebiet hinzufügen.",
-        "noDataAdminDescription": "Füge das Gebiet unter <a>Admin › Daten</a> mit der Funktion „{{feature}}“ hinzu. Der Link öffnet einen neuen Tab, deine Planung bleibt hier erhalten. Danach lässt sich die Route hier neu berechnen.",
+        "noDataAdminDescription": "Füge das Gebiet unter <a>Admin › Geodaten</a> mit der Funktion „{{feature}}“ hinzu. Der Link öffnet einen neuen Tab, deine Planung bleibt hier erhalten. Danach lässt sich die Route hier neu berechnen.",
         "unavailableSwitchDescription": "Versuche es später noch einmal oder wähle den anderen Router.",
-        "noDataAdminGeneralDescription": "Lege unter <a>Admin › Daten</a> ein Gebiet mit der Funktion „{{feature}}“ an, das deine Wegpunkte enthält. Der Link öffnet einen neuen Tab, deine Planung bleibt hier erhalten."
+        "noDataAdminGeneralDescription": "Lege unter <a>Admin › Geodaten</a> ein Gebiet mit der Funktion „{{feature}}“ an, das deine Wegpunkte enthält. Der Link öffnet einen neuen Tab, deine Planung bleibt hier erhalten."
       },
       "waypointNoRoutingData": "Keine Routing-Daten"
     },
@@ -5369,7 +5373,7 @@
       "ariaLabel": "Einstellungen-Kategorien",
       "general": "Allgemein",
       "import": "Import",
-      "map": "Karte & Geodaten",
+      "map": "Karte",
       "account": "Konto",
       "analysis": "Analysen",
       "ai": "KI & ML",
@@ -8691,7 +8695,11 @@
         "valuesOpen_other": "{{count}} offene Hinweise",
         "valuesNone": "Keine offenen Hinweise",
         "tasksTitle": "Geplante Aufgaben",
-        "tasksDescription": "Geplante und regelmäßige Neuverarbeitungen ansehen, ändern und sofort ausführen"
+        "tasksDescription": "Geplante und regelmäßige Neuverarbeitungen ansehen, ändern und sofort ausführen",
+        "settingsTitle": "Einstellungen",
+        "settingsDescription": "Erscheinungsbild, Konto, Import, Karte, Analysen und KI-Optionen anpassen",
+        "adminTitle": "Administration",
+        "adminDescription": "Benutzer, Systemstatus, Speicher, Geodaten, Aufgaben und Karten-Layer verwalten"
       }
     },
     "reprocess": {
@@ -11645,7 +11653,7 @@
       "unavailable": "nicht verfügbar",
       "empty": "Auf diesem Server sind noch keine Gebiete eingerichtet.",
       "loadError": "Die Gebiete konnten nicht geladen werden.",
-      "adminHint": "Gebiete und Geodaten dieses Servers verwaltest du unter <a>Admin › Daten</a>."
+      "adminHint": "Gebiete und Geodaten dieses Servers verwaltest du unter <a>Admin › Geodaten</a>."
     },
     "source_remove": {
       "file_kept": "Die Kartendatei {{source}} konnte nicht gelöscht werden und blieb auf dem Server erhalten. Das Gebiet wurde trotzdem entfernt. Lösche die Datei von Hand, um den Speicherplatz freizugeben."

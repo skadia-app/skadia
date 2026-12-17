@@ -121,9 +121,13 @@
     "routes": "Itinéraires",
     "segments": "Segments",
     "imports": "Importations",
+    "training": "Entraînement",
+    "gear": "Équipement",
     "workshop": "Atelier",
+    "workshopOverview": "Vue d'ensemble de l'atelier",
     "settings": "Paramètres",
     "more": "Plus",
+    "openMenu": "Ouvrir le menu",
     "toggleColorScheme": "Changer le thème"
   },
   "importHub": {
@@ -1408,7 +1412,7 @@
       },
       "requestCreated": {
         "title": "Nouvelle demande de zone",
-        "body": "Demandé : « {{name}} » avec {{features}}. Tu trouveras la demande sous Admin › Données."
+        "body": "Demandé : « {{name}} » avec {{features}}. Tu trouveras la demande sous Admin › Géodonnées."
       },
       "requestDeclined": {
         "title": "Demande de zone refusée",
@@ -1579,7 +1583,7 @@
       "status": "Statut",
       "storage": "Stockage",
       "system": "Système",
-      "data": "Données",
+      "data": "Géodonnées",
       "tasks": "Tâches",
       "layers": "Couches de carte"
     },
@@ -2385,9 +2389,9 @@
         "savedRouteKept": "Le tracé enregistré reste affiché tel quel.",
         "noDataTitle": "Aucune donnée de routage pour {{router}} dans cette zone",
         "noDataDescription": "L'administration de ce serveur peut ajouter des données de routage pour cette zone.",
-        "noDataAdminDescription": "Ajoute la zone avec la fonction « {{feature}} » sous <a>Admin › Données</a>. Le lien ouvre un nouvel onglet, ta planification reste ici. Ensuite, l'itinéraire pourra être recalculé ici.",
+        "noDataAdminDescription": "Ajoute la zone avec la fonction « {{feature}} » sous <a>Admin › Géodonnées</a>. Le lien ouvre un nouvel onglet, ta planification reste ici. Ensuite, l'itinéraire pourra être recalculé ici.",
         "unavailableSwitchDescription": "Réessaie plus tard ou choisis l'autre routeur.",
-        "noDataAdminGeneralDescription": "Crée sous <a>Admin › Données</a> une zone avec la fonction « {{feature}} » qui contient tes points de passage. Le lien ouvre un nouvel onglet, ta planification reste ici."
+        "noDataAdminGeneralDescription": "Crée sous <a>Admin › Géodonnées</a> une zone avec la fonction « {{feature}} » qui contient tes points de passage. Le lien ouvre un nouvel onglet, ta planification reste ici."
       },
       "waypointNoRoutingData": "Aucune donnée de routage"
     },
@@ -5369,7 +5373,7 @@
       "ariaLabel": "Catégories de paramètres",
       "general": "Général",
       "import": "Import",
-      "map": "Carte et géodonnées",
+      "map": "Carte",
       "account": "Compte",
       "analysis": "Analyses",
       "ai": "IA & ML",
@@ -8691,7 +8695,11 @@
         "valuesOpen_other": "{{count}} remarques ouvertes",
         "valuesNone": "Aucune remarque ouverte",
         "tasksTitle": "Tâches planifiées",
-        "tasksDescription": "Voir, modifier et lancer tout de suite tes reprocessings planifiés et réguliers"
+        "tasksDescription": "Voir, modifier et lancer tout de suite tes reprocessings planifiés et réguliers",
+        "settingsTitle": "Paramètres",
+        "settingsDescription": "Personnaliser l'apparence, le compte, les importations, la carte, les analyses et l'IA",
+        "adminTitle": "Administration",
+        "adminDescription": "Gérer les utilisateurs, l'état du système, le stockage, les géodonnées, les tâches et les couches de carte"
       }
     },
     "reprocess": {
@@ -11645,7 +11653,7 @@
       "unavailable": "non disponible",
       "empty": "Aucune zone n'est encore configurée sur ce serveur.",
       "loadError": "Les zones n'ont pas pu être chargées.",
-      "adminHint": "Gère les zones et les géodonnées de ce serveur sous <a>Admin › Données</a>."
+      "adminHint": "Gère les zones et les géodonnées de ce serveur sous <a>Admin › Géodonnées</a>."
     },
     "source_remove": {
       "file_kept": "Le fichier de carte {{source}} n’a pas pu être supprimé et reste sur le serveur. La zone a tout de même été retirée. Supprime le fichier manuellement pour libérer l’espace."

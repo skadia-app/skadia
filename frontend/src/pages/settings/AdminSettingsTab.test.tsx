@@ -17,19 +17,19 @@ function LocationProbe() {
   return <div data-testid="location">{useLocation().search}</div>
 }
 
-function renderAt(search: string) {
+function renderAt(search: string, hideSubTabBar = false) {
   render(
     <MemoryRouter initialEntries={[`/settings${search}`]}>
-      <AdminSettingsTab />
+      <AdminSettingsTab hideSubTabBar={hideSubTabBar} />
       <LocationProbe />
     </MemoryRouter>,
   )
 }
 
 describe('AdminSettingsTab', () => {
-  it('lists Daten, Aufgaben and Karten-Layer as sub-tabs', () => {
+  it('lists Geodaten, Aufgaben and Karten-Layer as sub-tabs', () => {
     renderAt('?section=data')
-    expect(screen.getByRole('button', { name: 'Daten' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Geodaten' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Aufgaben' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Karten-Layer' })).toBeInTheDocument()
     expect(screen.getByText('data sub tab')).toBeInTheDocument()
@@ -44,5 +44,11 @@ describe('AdminSettingsTab', () => {
   it('shows the map layers sub-tab', () => {
     renderAt('?section=layers')
     expect(screen.getByText('layers sub tab')).toBeInTheDocument()
+  })
+
+  it('hides the horizontal sub-tab bar when hideSubTabBar is true', () => {
+    renderAt('?section=data', true)
+    expect(screen.queryByRole('button', { name: 'Geodaten' })).not.toBeInTheDocument()
+    expect(screen.getByText('data sub tab')).toBeInTheDocument()
   })
 })

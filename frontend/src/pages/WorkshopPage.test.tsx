@@ -7,12 +7,17 @@ import { fetchActivities } from '@/api/activities'
 import WorkshopPage from './WorkshopPage'
 
 const mocks = vi.hoisted(() => ({
+  isAdmin: false,
   capabilities: {
     features: {
       document_ml: { configured: false, available: false, reason: 'core_profile' },
       geo_poi_enrichment: { configured: false, available: false, reason: 'core_profile' },
     },
   } as Record<string, unknown>,
+}))
+
+vi.mock('@/providers/UserProvider', () => ({
+  useUser: () => ({ isAdmin: mocks.isAdmin }),
 }))
 
 vi.mock('@/hooks/useCapabilities', () => ({
@@ -39,6 +44,7 @@ const openValueReviews = (total: number) =>
 
 describe('WorkshopPage deployment capabilities', () => {
   beforeEach(() => {
+    mocks.isAdmin = false
     openValueReviews(0)
     mocks.capabilities = {
       features: {
@@ -93,6 +99,15 @@ describe('WorkshopPage deployment capabilities', () => {
 
     expect(screen.getByRole('link', { name: /Neu verarbeiten/ })).toHaveAttribute('href', '/workshop/reprocess')
     expect(screen.getByRole('link', { name: /Geplante Aufgaben/ })).toHaveAttribute('href', '/workshop/tasks')
+    expect(screen.getByRole('link', { name: /Einstellungen/ })).toHaveAttribute('href', '/settings')
+    expect(screen.queryByRole('link', { name: /Administration/ })).not.toBeInTheDocument()
+  })
+
+  it('shows the administration card only for admins', () => {
+    mocks.isAdmin = true
+    renderWorkshop()
+
+    expect(screen.getByRole('link', { name: /Administration/ })).toHaveAttribute('href', '/settings?tab=admin')
   })
 
   it('links the device values card to the reprocess page with the value check selected', async () => {
