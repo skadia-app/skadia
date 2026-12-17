@@ -8,13 +8,14 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 
+	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/middleware"
 )
 
 // AdminRestoreUser handles POST /admin/users/{id}/restore.
 // Re-activates a soft-deleted user (admin only). Can be used during the 30-day
-// grace period or even after (as long as PurgeDeletedUsers hasn't run yet).
+// grace period or even after, until the irreversible purge has been claimed.
 func (h *Handler) AdminRestoreUser(w http.ResponseWriter, r *http.Request) {
 	targetID := chi.URLParam(r, "id")
 	if _, err := uuid.Parse(targetID); err != nil {
@@ -35,11 +36,20 @@ func (h *Handler) AdminRestoreUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	_, err = h.DB.Pool.Exec(r.Context(),
+	tag, err := h.DB.Pool.Exec(r.Context(),
 		`UPDATE users SET deleted_at = NULL, is_active = true, pending_approval = false WHERE id = $1`, targetID)
+	if database.IsUserPurgeStarted(err) {
+		httputil.WriteJSONNoCache(w, http.StatusConflict, map[string]string{"error": "account_deletion_started"})
+		return
+	}
 	if err != nil {
 		slog.Error("admin restore user failed", "error", err, "target_user_id", targetID)
 		httputil.WriteJSONNoCache(w, http.StatusInternalServerError, map[string]string{"error": "internal_error"})
+		return
+	}
+
+	if tag.RowsAffected() != 1 {
+		httputil.WriteJSONNoCache(w, http.StatusNotFound, map[string]string{"error": "user_not_found"})
 		return
 	}
 

@@ -159,8 +159,15 @@ func TestDeleteUserDataRecordsSkippedJobStatus(t *testing.T) {
 		_, _ = db.Pool.Exec(context.Background(), `DELETE FROM background_jobs WHERE user_id = $1`, userID)
 	})
 
-	if err := db.DeleteUserData(ctx, userID, nil); !errors.Is(err, ErrPurgeSkipped) {
+	storageCalled := false
+	if err := db.DeleteUserData(ctx, userID, func(context.Context, string) error {
+		storageCalled = true
+		return nil
+	}); !errors.Is(err, ErrPurgeSkipped) {
 		t.Fatalf("DeleteUserData = %v, want ErrPurgeSkipped", err)
+	}
+	if storageCalled {
+		t.Fatal("ineligible purge reached external storage cleanup")
 	}
 	if status, errText := gdprPurgeJobStatus(t, ctx, db, userID); status != "completed" {
 		t.Fatalf("purge job status = %q (%q), want completed", status, errText)

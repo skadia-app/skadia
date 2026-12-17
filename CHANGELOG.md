@@ -4,6 +4,14 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ---
 
+## 2026-12-18
+
+### Security
+
+- Account deletion and restoration now preserve a consistent state when cleanup is interrupted.
+
+---
+
 ## 2026-12-17
 
 ### Added

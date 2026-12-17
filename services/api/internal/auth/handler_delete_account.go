@@ -9,6 +9,7 @@ import (
 	"github.com/alexedwards/argon2id"
 	"github.com/google/uuid"
 
+	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/middleware"
 )
@@ -163,10 +164,20 @@ func (h *Handler) CancelDeletion(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if _, err := h.DB.Pool.Exec(r.Context(),
-		`UPDATE users SET deleted_at = NULL, is_active = true, pending_approval = false WHERE id = $1`, userID); err != nil {
+	tag, err := h.DB.Pool.Exec(r.Context(),
+		`UPDATE users SET deleted_at = NULL, is_active = true, pending_approval = false WHERE id = $1`, userID)
+	if database.IsUserPurgeStarted(err) {
+		httputil.WriteJSONNoCache(w, http.StatusConflict, map[string]string{"error": "account_deletion_started"})
+		return
+	}
+	if err != nil {
 		slog.Error("cancel deletion: restore user failed", "error", err, "user_id", userID)
 		httputil.WriteJSONNoCache(w, http.StatusInternalServerError, map[string]string{"error": "internal_error"})
+		return
+	}
+
+	if tag.RowsAffected() != 1 {
+		httputil.WriteJSONNoCache(w, http.StatusBadRequest, map[string]string{"error": "invalid_or_expired_token"})
 		return
 	}
 

@@ -1129,6 +1129,7 @@
       "invalid_state": "Sessione non valida. Riprova.",
       "email_required": "Indirizzo e-mail obbligatorio.",
       "token_and_password_required": "Token e nuova password obbligatori.",
+      "account_deletion_started": "L'eliminazione definitiva è già iniziata. Questo account non può più essere ripristinato.",
       "invalid_or_expired_token": "Link non valido o scaduto.",
       "wrong_password": "La password attuale non è corretta.",
       "no_password_set": "Nessuna password impostata. Usa Social Login.",
