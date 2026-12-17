@@ -1778,3 +1778,62 @@ func (s *photoRetirementObserver) Archive(ctx context.Context, userID, fileID, r
 	s.beforeArchive()
 	return s.ShadowFS.Archive(ctx, userID, fileID, replacementID)
 }
+
+func TestProcessPhotoExactDuplicateReattachIsAtomicWithMetadata(t *testing.T) {
+	ctx := context.Background()
+	svc, pool, userID, activityID := newPhotoServiceStorageFixture(t)
+	body := jpegPhotoTestBytes(t, 24, 24, color.RGBA{R: 80, G: 70, B: 150, A: 255}, 90)
+	meta := PhotoMetadata{OriginalFilename: "atomic-photo.jpg", ContentType: "image/jpeg"}
+	created, err := svc.ProcessPhoto(ctx, userID, activityID, body, meta)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE activity_photos SET activity_id = NULL WHERE id = $1`, created.PhotoID); err != nil {
+		t.Fatal(err)
+	}
+	triggerName := "fail_photo_metadata_" + strings.ReplaceAll(uuid.NewString(), "-", "_")
+	if _, err := pool.Exec(ctx, `CREATE FUNCTION `+triggerName+`() RETURNS trigger LANGUAGE plpgsql AS $$
+		BEGIN
+			IF NEW.id = '`+created.PhotoID+`'::uuid AND NEW.taken_at IS DISTINCT FROM OLD.taken_at THEN
+				RAISE EXCEPTION 'forced photo metadata failure';
+			END IF;
+			RETURN NEW;
+		END; $$;
+		CREATE TRIGGER `+triggerName+` BEFORE UPDATE ON activity_photos
+		FOR EACH ROW EXECUTE FUNCTION `+triggerName+`()`); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = pool.Exec(ctx, `DROP TRIGGER IF EXISTS `+triggerName+` ON activity_photos`)
+		_, _ = pool.Exec(ctx, `DROP FUNCTION IF EXISTS `+triggerName+`() `)
+	})
+	takenAt := time.Date(2026, 1, 2, 12, 0, 0, 0, time.UTC)
+	meta.TakenAt = &takenAt
+	if _, err := svc.ProcessPhoto(ctx, userID, activityID, body, meta); err == nil {
+		t.Fatal("expected metadata persistence failure")
+	}
+	var gotActivityID *string
+	var gotTakenAt *time.Time
+	if err := pool.QueryRow(ctx, `SELECT activity_id::text, taken_at FROM activity_photos WHERE id = $1`, created.PhotoID).Scan(&gotActivityID, &gotTakenAt); err != nil {
+		t.Fatal(err)
+	}
+	if gotActivityID != nil || gotTakenAt != nil {
+		t.Fatalf("failed metadata write must preserve detached photo: activity=%v, taken_at=%v", gotActivityID, gotTakenAt)
+	}
+	if _, err := pool.Exec(ctx, `DROP TRIGGER `+triggerName+` ON activity_photos`); err != nil {
+		t.Fatal(err)
+	}
+	result, err := svc.ProcessPhoto(ctx, userID, activityID, body, meta)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.ActivityID != activityID || result.Status != "duplicate_exact" {
+		t.Fatalf("successful retry = %#v", result)
+	}
+	if err := pool.QueryRow(ctx, `SELECT activity_id::text, taken_at FROM activity_photos WHERE id = $1`, created.PhotoID).Scan(&gotActivityID, &gotTakenAt); err != nil {
+		t.Fatal(err)
+	}
+	if gotActivityID == nil || *gotActivityID != activityID || gotTakenAt == nil || !gotTakenAt.Equal(takenAt) {
+		t.Fatalf("retry must persist attachment and metadata: activity=%v, taken_at=%v", gotActivityID, gotTakenAt)
+	}
+}
