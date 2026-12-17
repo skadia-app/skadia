@@ -218,8 +218,7 @@ func (h *Handler) GetGarminImportJob(w http.ResponseWriter, r *http.Request) {
 	}
 
 	job, err := h.DB.GetGarminImportJob(r.Context(), userID, jobID)
-	if err != nil {
-		httputil.WriteError(w, http.StatusNotFound, "Not Found", "import job not found", r.URL.Path)
+	if httputil.HandleDBErr(w, r, err, "import job not found") {
 		return
 	}
 
