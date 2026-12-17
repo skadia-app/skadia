@@ -117,42 +117,6 @@ func (s *Service) finalizeExactActivityPhotoDuplicate(ctx context.Context, exist
 	return &PhotoResult{PhotoID: existing.ID, ActivityID: activityID, Status: "duplicate_exact"}, nil
 }
 
-func sanitizePhotoLocationSource(locSrc string) string {
-	switch locSrc {
-	case "exif", "activity_track", "manual":
-		return locSrc
-	default:
-		return ""
-	}
-}
-
-func (s *Service) enrichActivityPhotoMetadata(ctx context.Context, photoID, userID string, meta PhotoMetadata, locSrc string) error {
-	if meta.TakenAt == nil && meta.Lat == nil && meta.Lng == nil && locSrc == "" {
-		return nil
-	}
-	if _, err := s.DB.Pool.Exec(ctx,
-		`UPDATE activity_photos
-		 SET taken_at        = COALESCE(taken_at, $1::timestamptz),
-		     lat             = COALESCE(lat, $2::double precision),
-		     lng             = COALESCE(lng, $3::double precision),
-		     location_source = COALESCE(location_source, NULLIF($4, ''))
-		 WHERE id = $5 AND user_id = $6`,
-		meta.TakenAt, meta.Lat, meta.Lng, locSrc,
-		photoID, userID,
-	); err != nil {
-		slog.Error("importer: enrich photo metadata failed", "photo", photoID, "err", err)
-		return fmt.Errorf("enrich photo metadata in DB: %w", err)
-	}
-	return nil
-}
-
-func canEnrichActivityPhotoMetadata(existing database.PhotoHashRow, meta PhotoMetadata, locSrc string) bool {
-	return (meta.TakenAt != nil && existing.TakenAt == nil) ||
-		(meta.Lat != nil && existing.Lat == nil) ||
-		(meta.Lng != nil && existing.Lng == nil) ||
-		(locSrc != "" && existing.LocationSource == nil)
-}
-
 func (s *Service) lockUserPhotoDedup(ctx context.Context, userID string) (func(), error) {
 	conn, err := s.DB.Pool.Acquire(ctx)
 	if err != nil {
