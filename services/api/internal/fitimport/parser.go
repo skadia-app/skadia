@@ -444,9 +444,9 @@ func buildActivityData(fit *proto.FIT, filename string) (*model.ActivityData, er
 	var sportFallbackSport typedef.Sport
 	var sportFallbackSubSport typedef.SubSport
 	var sportFallbackName string
-	// Activity message (MesgNum 34): NumSessions for multi-sport, LocalTimestamp for TZ fallback
+	// Activity message: NumSessions for multi-sport and two clocks for timezone fallback.
 	var activityNumSessions int
-	var activityLocalTimestamp time.Time
+	var activityLocalTimestamp, activityTimestamp time.Time
 
 	for i := range fit.Messages {
 		switch fit.Messages[i].Num {
@@ -532,8 +532,11 @@ func buildActivityData(fit *proto.FIT, filename string) (*model.ActivityData, er
 			if actMsg.NumSessions != basetype.Uint16Invalid && actMsg.NumSessions > 0 {
 				activityNumSessions = int(actMsg.NumSessions)
 			}
-			if !actMsg.LocalTimestamp.IsZero() {
-				activityLocalTimestamp = actMsg.LocalTimestamp
+			// Relative device times or unpaired clocks cannot determine a UTC offset.
+			timestamp, localTimestamp := actMsg.TimestampUint32(), actMsg.LocalTimestampUint32()
+			if timestamp >= typedef.DateTimeMin.Uint32() && timestamp != typedef.DateTimeInvalid.Uint32() &&
+				localTimestamp >= typedef.LocalDateTimeMin.Uint32() && localTimestamp != typedef.LocalDateTimeInvalid.Uint32() {
+				activityLocalTimestamp, activityTimestamp = actMsg.LocalTimestamp, actMsg.Timestamp
 			}
 		case typedef.MesgNumFileCreator:
 			fc := mesgdef.NewFileCreator(&fit.Messages[i])
@@ -611,13 +614,11 @@ func buildActivityData(fit *proto.FIT, filename string) (*model.ActivityData, er
 		EndedAt:       session.Timestamp,
 	}
 
-	// Apply Activity message fallbacks (NumSessions, LocalTimestamp)
+	// Apply Activity message fallbacks.
 	if activityNumSessions > 0 {
 		data.NumSessions = activityNumSessions
 	}
-	if !activityLocalTimestamp.IsZero() {
-		data.LocalTimestamp = activityLocalTimestamp
-	}
+	data.LocalTimestamp, data.LocalTimestampUTC = activityLocalTimestamp, activityTimestamp
 
 	// Apply Sport message fallback for files where session has no sport (Polar, WHOOP)
 	if (data.SportType == "unknown" || data.SportType == "") && sportFallbackSport != typedef.SportInvalid {

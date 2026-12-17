@@ -184,9 +184,10 @@ type ActivityData struct {
 	// Values > 1 indicate a multi-sport activity.
 	NumSessions int
 
-	// LocalTimestamp is from the FIT Activity message for timezone offset fallback.
-	// Transient — not persisted directly.
-	LocalTimestamp time.Time `json:"-"`
+	// LocalTimestamp and LocalTimestampUTC are the two clocks from the same
+	// FIT Activity message. Both are transient and only used for offset fallback.
+	LocalTimestamp    time.Time `json:"-"`
+	LocalTimestampUTC time.Time `json:"-"`
 
 	// FileCreatorSWVersion is the software version from the FIT FileCreator message.
 	// Transient — not persisted, used for debug/logging only.

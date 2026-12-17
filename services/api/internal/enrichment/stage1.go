@@ -50,9 +50,10 @@ func DetermineTimezone(lat, lng float64) string {
 }
 
 func stage1FallbackTimezone(data *model.ActivityData) string {
-	// The legacy fallback compares the local clock reading to the activity start.
-	if !data.LocalTimestamp.IsZero() && !data.StartedAt.IsZero() {
-		offset := data.LocalTimestamp.Sub(data.StartedAt)
+	// The two FIT Activity clocks describe the same instant, yielding
+	// a fixed offset rather than a timezone with daylight saving rules.
+	if !data.LocalTimestamp.IsZero() && !data.LocalTimestampUTC.IsZero() {
+		offset := data.LocalTimestamp.Sub(data.LocalTimestampUTC)
 		if offset >= -14*time.Hour && offset <= 14*time.Hour {
 			return formatStage1TimezoneOffset(int(offset.Minutes()))
 		}
