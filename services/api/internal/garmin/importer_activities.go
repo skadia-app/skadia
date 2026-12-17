@@ -117,11 +117,11 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 	activityIDMap, idsOK := loadActivityIDMap(params.Source)
 	gearAssignments, gearOK := loadGearActivityAssignments(params.Source)
 
-	// Cache open ZIP readers to avoid re-opening per file.
-	zipReaders := make(map[string]*zip.ReadCloser)
+	// Cache open ZIP readers and their exact-name indexes per archive.
+	zipReaders := make(map[string]activityZIP)
 	defer func() {
 		for _, r := range zipReaders {
-			r.Close()
+			r.reader.Close()
 		}
 	}()
 
@@ -530,38 +530,48 @@ func extractActivityID(filename string) int64 {
 	return id
 }
 
+type activityZIP struct {
+	reader  *zip.ReadCloser
+	entries map[string]*zip.File
+}
+
 // readFileFromZipCached extracts a single named file using a cached ZIP reader.
-// The reader is opened on first access and reused for subsequent files from the same ZIP.
-func readFileFromZipCached(cache map[string]*zip.ReadCloser, zipPath, fileName string) ([]byte, error) {
-	zr, ok := cache[zipPath]
+// The reader and index are created on first access, without opening any entries.
+func readFileFromZipCached(cache map[string]activityZIP, zipPath, fileName string) ([]byte, error) {
+	archive, ok := cache[zipPath]
 	if !ok {
-		var err error
-		zr, err = zip.OpenReader(zipPath)
+		reader, err := zip.OpenReader(zipPath)
 		if err != nil {
 			return nil, fmt.Errorf("open zip %s: %w", zipPath, err)
 		}
-		cache[zipPath] = zr
+		archive = activityZIP{reader: reader, entries: make(map[string]*zip.File, len(reader.File))}
+		for _, f := range reader.File {
+			// Match the first entry, as the original ordered directory scan did.
+			if _, exists := archive.entries[f.Name]; !exists {
+				archive.entries[f.Name] = f
+			}
+		}
+		cache[zipPath] = archive
 	}
+
+	f, ok := archive.entries[fileName]
+	if !ok {
+		return nil, fmt.Errorf("file %s not found in zip %s", fileName, zipPath)
+	}
+	rc, err := f.Open()
+	if err != nil {
+		return nil, fmt.Errorf("open file %s in zip: %w", fileName, err)
+	}
+	defer rc.Close()
 
 	// M27: Cap per-entry reads to 500 MB to prevent zip-bomb OOM.
 	const maxZipEntryBytes = 500 << 20
-
-	for _, f := range zr.File {
-		if f.Name == fileName {
-			rc, err := f.Open()
-			if err != nil {
-				return nil, fmt.Errorf("open file %s in zip: %w", fileName, err)
-			}
-			defer rc.Close()
-			data, err := io.ReadAll(io.LimitReader(rc, maxZipEntryBytes+1))
-			if err != nil {
-				return nil, fmt.Errorf("read file %s in zip: %w", fileName, err)
-			}
-			if len(data) > maxZipEntryBytes {
-				return nil, fmt.Errorf("file %s in zip exceeds %d byte limit", fileName, maxZipEntryBytes)
-			}
-			return data, nil
-		}
+	data, err := io.ReadAll(io.LimitReader(rc, maxZipEntryBytes+1))
+	if err != nil {
+		return nil, fmt.Errorf("read file %s in zip: %w", fileName, err)
 	}
-	return nil, fmt.Errorf("file %s not found in zip %s", fileName, zipPath)
+	if len(data) > maxZipEntryBytes {
+		return nil, fmt.Errorf("file %s in zip exceeds %d byte limit", fileName, maxZipEntryBytes)
+	}
+	return data, nil
 }
