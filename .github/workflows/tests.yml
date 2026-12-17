@@ -625,27 +625,6 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Set up Go
-        # actions/setup-go v7.1.0 - pinned by SHA. Needed by
-        # generatedGearSchema.test.ts which invokes `go run ./cmd/geargen --check`.
-        # Cache: see go-checks.
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
-        with:
-          go-version-file: services/api/go.mod
-          cache: false
-
-      - name: Restore Go caches
-        # actions/cache v6.1.0 - pinned by SHA. Saved by go-checks on main.
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
-        with:
-          path: |
-            ~/.cache/go-build
-            ~/go/pkg/mod
-          key: go-${{ runner.os }}-${{ hashFiles('services/api/go.mod', 'services/api/go.sum') }}-${{ github.sha }}
-          restore-keys: |
-            go-${{ runner.os }}-${{ hashFiles('services/api/go.mod', 'services/api/go.sum') }}-
-            go-${{ runner.os }}-
-
       - name: Set up Node
         # actions/setup-node v7.1.0 - pinned by SHA.
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
@@ -663,6 +642,9 @@ jobs:
         working-directory: frontend
         env:
           SHARD: ${{ matrix.shard }}
+          # The generator drift test needs Go; Tests / Sport taxonomy
+          # generator runs the same check (scripts/generate-gear-schema.sh).
+          SKADIA_SKIP_GO_GENERATOR_TEST: '1'
         # Coverage settings: vite.config.ts.
         run: npm test -- --shard="$SHARD/3" --coverage
 
