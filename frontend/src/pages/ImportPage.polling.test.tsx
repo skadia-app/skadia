@@ -354,6 +354,118 @@ describe.each(['garmin', 'strava', 'komoot'] as const)('%s job polling', source 
       expect(screen.getByText('Eintrag 1 / 2')).toBeInTheDocument()
     })
 
+    it('keeps following a restored job when already_running arrives afterwards', async () => {
+      const reconnect = deferred<ImportJob>()
+      const start = deferred<StartResult>()
+      readJob.mockReturnValueOnce(reconnect.promise).mockResolvedValue(importJob('running'))
+      startJob.mockReturnValue(start.promise)
+      const panel = mountImportSource(source)
+      await startFromWizard(source, panel.container)
+      await act(async () => reconnect.resolve(importJob('running')))
+      await advance(2000)
+      await act(async () => start.resolve({ status: 'already_running' }))
+
+      expect(screen.queryByText('Import fehlgeschlagen')).not.toBeInTheDocument()
+      expect(screen.getByText('Eintrag 1 / 2')).toBeInTheDocument()
+      expect(localStorage.getItem('skadia-import-job-komoot')).toBe(JSON.stringify({ jobId: 'test-job' }))
+      await advance(2000)
+      expect(readJob.mock.calls.at(-1)?.[0]).toBe('/import/komoot/jobs/test-job')
+    })
+
+    it.each(['completed', 'failed'] as const)(
+      'keeps a restored %s result when already_running arrives afterwards',
+      async status => {
+        const reconnect = deferred<ImportJob>()
+        const start = deferred<StartResult>()
+        readJob.mockReturnValueOnce(reconnect.promise).mockResolvedValue(importJob(status))
+        startJob.mockReturnValue(start.promise)
+        const panel = mountImportSource(source)
+        await startFromWizard(source, panel.container)
+        await act(async () => reconnect.resolve(importJob('running')))
+        await advance(2000)
+        const statusLabel = status === 'completed' ? 'Abgeschlossen' : 'Fehlgeschlagen'
+        expect(screen.getByText(statusLabel)).toBeInTheDocument()
+
+        await act(async () => start.resolve({ status: 'already_running' }))
+
+        expect(screen.getByText(statusLabel)).toBeInTheDocument()
+        expect(screen.queryByRole('status')).not.toBeInTheDocument()
+        expect(screen.queryByText('Starte Job...')).not.toBeInTheDocument()
+
+        fireEvent.click(screen.getByRole('button', { name: /Neuen Import starten/ }))
+        startJob.mockResolvedValue({ status: 'already_running' })
+        await startFromWizard(source, panel.container)
+        expect(screen.getByRole('status')).toHaveTextContent('Ein Import läuft bereits.')
+        expect(screen.queryByText(statusLabel)).not.toBeInTheDocument()
+      },
+    )
+
+    it.each(['already_running', 'accepted', 'failed'] as const)(
+      'ignores an older start that finishes %s after the next start is accepted',
+      async outcome => {
+        const reconnect = deferred<ImportJob>()
+        const oldStart = deferred<StartResult>()
+        const newStart = deferred<StartResult>()
+        readJob.mockReturnValueOnce(reconnect.promise).mockResolvedValueOnce(importJob('completed'))
+        startJob.mockReturnValueOnce(oldStart.promise).mockReturnValueOnce(newStart.promise)
+        const panel = mountImportSource(source)
+
+        await startFromWizard(source, panel.container)
+        await act(async () => reconnect.resolve(importJob('running')))
+        await advance(2000)
+        expect(screen.getByText('Abgeschlossen')).toBeInTheDocument()
+        fireEvent.click(screen.getByRole('button', { name: /Neuen Import starten/ }))
+        await startFromWizard(source, panel.container)
+        readJob.mockResolvedValue({ ...importJob('running'), id: 'new-job' })
+        await act(async () => newStart.resolve({ job_id: 'new-job' }))
+        await advance(2000)
+        const saved = localStorage.getItem('skadia-import-job-komoot')
+        expect(JSON.parse(saved ?? '{}')).toMatchObject({ jobId: 'new-job' })
+
+        await act(async () => {
+          if (outcome === 'failed') oldStart.reject(new Error('Old start failed'))
+          else oldStart.resolve(outcome === 'accepted' ? { job_id: 'old-job' } : { status: 'already_running' })
+        })
+        expect(screen.queryByRole('status')).not.toBeInTheDocument()
+        expect(screen.queryByText('Old start failed')).not.toBeInTheDocument()
+        expect(localStorage.getItem('skadia-import-job-komoot')).toBe(saved)
+        await advance(2000)
+        expect(readJob.mock.calls.at(-1)?.[0]).toBe('/import/komoot/jobs/new-job')
+        expect(screen.getByText('Eintrag 1 / 2')).toBeInTheDocument()
+      },
+    )
+
+    it('explains an already-running import when no saved job can be restored', async () => {
+      startJob.mockResolvedValue({ status: 'already_running' })
+      const panel = mountImportSource(source, { jobId: '' })
+      await startFromWizard(source, panel.container)
+      expect(screen.queryByText('Import fehlgeschlagen')).not.toBeInTheDocument()
+      expect(screen.getByRole('status')).toHaveTextContent('Ein Import läuft bereits.')
+      expect(readJob).not.toHaveBeenCalled()
+
+      startJob.mockResolvedValue({ job_id: 'new-job' })
+      readJob.mockResolvedValue({ ...importJob('running'), id: 'new-job' })
+      fireEvent.click(screen.getByRole('button', { name: /Import starten/ }))
+      await advance(0)
+      await advance(2000)
+      expect(screen.queryByRole('status')).not.toBeInTheDocument()
+      expect(readJob.mock.calls.at(-1)?.[0]).toBe('/import/komoot/jobs/new-job')
+      expect(screen.getByText('Eintrag 1 / 2')).toBeInTheDocument()
+    })
+
+    it('clears the already-running notice when returning to login', async () => {
+      startJob.mockResolvedValue({ status: 'already_running' })
+      const panel = mountImportSource(source, { jobId: '' })
+      await startFromWizard(source, panel.container)
+      expect(screen.getByRole('status')).toHaveTextContent('Ein Import läuft bereits.')
+
+      fireEvent.click(screen.getByRole('button', { name: /Neu anmelden/ }))
+
+      expect(panel.container.querySelector('input[type="email"]')).toBeInTheDocument()
+      expect(screen.queryByRole('status')).not.toBeInTheDocument()
+      expect(readJob).not.toHaveBeenCalled()
+    })
+
     it('keeps reattaching when a manual start returns already_running without a new ID', async () => {
       const reconnect = deferred<ImportJob>()
       readJob.mockReturnValueOnce(reconnect.promise).mockResolvedValue(importJob('running'))

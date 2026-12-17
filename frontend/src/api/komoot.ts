@@ -79,12 +79,13 @@ export async function komootScan(): Promise<KomootScanResult> {
   })
 }
 
-export async function komootStartImport(req: KomootStartRequest): Promise<string> {
-  const res = await apiClient<{ job_id: string }>('/import/komoot/start', {
+export type KomootStartResponse = { job_id: string; status?: never } | { status: 'already_running'; job_id?: never }
+
+export async function komootStartImport(req: KomootStartRequest): Promise<KomootStartResponse> {
+  return apiClient<KomootStartResponse>('/import/komoot/start', {
     method: 'POST',
     body: req,
   })
-  return res.job_id
 }
 
 export async function getKomootImportJob(jobId: string, signal?: AbortSignal): Promise<KomootJob> {

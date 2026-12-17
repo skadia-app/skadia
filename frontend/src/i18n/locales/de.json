@@ -4131,6 +4131,7 @@
       "conflictKomootDesc": "Leere Werte aus Komoot auffüllen",
       "loginAgain": "← Neu anmelden",
       "progress": " · {{current}}/{{total}} {{unit}} ({{progress}} %)",
+      "alreadyRunning": "Ein Import läuft bereits. Den Fortschritt findest du bei den laufenden Jobs.",
       "importCompleted": "Komoot-Import abgeschlossen.",
       "credentialsDeleted": "Deine Komoot-Zugangsdaten wurden nach dem Import sicher gelöscht."
     },
