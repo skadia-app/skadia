@@ -116,12 +116,16 @@ updates:
         update-types: [minor, patch]
     labels: [dependencies, frontend]
 
-  # GitHub Actions versions across all workflow files.
-  # Keeps the SHA pins in `.github/workflows/*.yml` current — without this
-  # the repo accumulates stale pinned actions and security patches stop
-  # arriving silently.
+  # GitHub Actions versions across all workflow files and local actions.
+  # Keeps the SHA pins in `.github/workflows/*.yml` and
+  # `.github/actions/*/action.yml` current — without this the repo
+  # accumulates stale pinned actions and security patches stop arriving
+  # silently. An action pinned both in a workflow and in a local action may
+  # get one update pull request per directory; keep their pins in step.
   - package-ecosystem: github-actions
-    directory: /
+    directories:
+      - /
+      - /.github/actions/*
     schedule:
       interval: monthly
     cooldown:

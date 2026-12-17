@@ -725,41 +725,15 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-      # The uploads do not fail the job: the view is in preview, and the
-      # summary above holds the figures either way. Pull requests from forks
-      # and from Dependabot get no write token, so they skip them. On a pull
-      # request the tests ran on the merge commit while the view shows the
-      # head commit: line numbers of files that also changed on main since
-      # the branch point can be off there.
-      - name: Upload Go coverage
+      # Pull requests from forks and from Dependabot get no write token, so
+      # they skip the upload. On a pull request the tests ran on the merge
+      # commit while the view shows the head commit: line numbers of files
+      # that also changed on main since the branch point can be off there.
+      - name: Upload the coverage reports
         if: ${{ github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]') }}
-        # actions/upload-code-coverage v1.4.4 - pinned by SHA.
-        uses: actions/upload-code-coverage@2b21a77928be8d5168c2b9581a67f2adbebacc52
+        uses: ./.github/actions/upload-coverage
         with:
-          file: ${{ runner.temp }}/coverage/go.xml
-          language: Go
-          label: code-coverage/go
-          fail-on-error: false
-
-      - name: Upload frontend coverage
-        if: ${{ github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]') }}
-        # actions/upload-code-coverage v1.4.4 - pinned by SHA.
-        uses: actions/upload-code-coverage@2b21a77928be8d5168c2b9581a67f2adbebacc52
-        with:
-          file: ${{ runner.temp }}/coverage/typescript.xml
-          language: TypeScript
-          label: code-coverage/vitest
-          fail-on-error: false
-
-      - name: Upload ML coverage
-        if: ${{ github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]') }}
-        # actions/upload-code-coverage v1.4.4 - pinned by SHA.
-        uses: actions/upload-code-coverage@2b21a77928be8d5168c2b9581a67f2adbebacc52
-        with:
-          file: ${{ runner.temp }}/coverage/python.xml
-          language: Python
-          label: code-coverage/pytest
-          fail-on-error: false
+          directory: ${{ runner.temp }}/coverage
 
   report:
     name: Report a failed scheduled run
