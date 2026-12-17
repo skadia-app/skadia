@@ -9,15 +9,26 @@ import type { Activity } from '@/api/types'
 import type { ValueJob } from '@/api/valueCheck'
 import { i18n } from '@/i18n/i18n'
 
-const mocks = vi.hoisted(() => ({ apiClient: vi.fn(), apiFetch: vi.fn(), addToast: vi.fn() }))
+const mocks = vi.hoisted(() => ({
+  apiClient: vi.fn(),
+  apiDownload: vi.fn(),
+  apiFetch: vi.fn(),
+  addToast: vi.fn(),
+  triggerBlobDownload: vi.fn(),
+}))
 
 vi.mock('@/api/client', async importOriginal => ({
   ...(await importOriginal<typeof import('@/api/client')>()),
   apiClient: mocks.apiClient,
+  apiDownload: mocks.apiDownload,
 }))
 vi.mock('@/lib/auth', async importOriginal => ({
   ...(await importOriginal<typeof import('@/lib/auth')>()),
   apiFetch: mocks.apiFetch,
+}))
+vi.mock('@/lib/utils', async importOriginal => ({
+  ...(await importOriginal<typeof import('@/lib/utils')>()),
+  triggerBlobDownload: mocks.triggerBlobDownload,
 }))
 vi.mock('@/lib/toast', () => ({
   useToast: () => ({ addToast: mocks.addToast, removeToast: vi.fn(), clearGroup: vi.fn() }),
@@ -272,5 +283,40 @@ describe('ActivitiesPage list session', () => {
     expect(activityRequests().at(-1)?.get('cursor')).toBe('next-cursor')
     expect(screen.queryByText(i18n.t('activities.selectionBar.selected', { count: 1 }))).not.toBeInTheDocument()
     expect(screen.getByRole('spinbutton')).toHaveValue(2)
+  })
+})
+
+describe('ActivitiesPage selection downloads', () => {
+  it('exports one selected activity in the requested format and several as one original ZIP', async () => {
+    const blob = new Blob(['synthetic export'])
+    mocks.apiDownload.mockResolvedValue({
+      blob,
+      filename: null,
+      headers: new Headers({ 'X-Export-Skipped-Count': '1' }),
+    })
+    renderPage('')
+    await screen.findByText('Synthetic ride one')
+    selectRow('Synthetic ride one')
+
+    fireEvent.click(screen.getByRole('button', { name: i18n.t('activities.export.download') }))
+    fireEvent.click(
+      screen.getByRole('button', { name: i18n.t('activityActions.export.exportAsCorrected', { format: 'GPX' }) }),
+    )
+    await waitFor(() => expect(mocks.triggerBlobDownload).toHaveBeenCalledWith(blob, 'activity.gpx'))
+    expect(mocks.apiDownload).toHaveBeenLastCalledWith('/activities/act-1/export?format=gpx')
+    expect(mocks.addToast).not.toHaveBeenCalled()
+
+    selectRow('Synthetic ride two')
+    fireEvent.click(screen.getByRole('button', { name: i18n.t('activities.export.download') }))
+    await waitFor(() => expect(mocks.triggerBlobDownload).toHaveBeenCalledWith(blob, 'skadia-export.zip'))
+    expect(mocks.apiDownload).toHaveBeenLastCalledWith('/activities/export-zip', {
+      method: 'POST',
+      body: { ids: ['act-1', 'act-2'], format: 'original' },
+    })
+    expect(mocks.addToast).toHaveBeenCalledWith({
+      type: 'warning',
+      title: i18n.t('activities.export.skippedWarning', { count: 1 }),
+      duration: 0,
+    })
   })
 })
