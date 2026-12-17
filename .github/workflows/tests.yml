@@ -417,6 +417,11 @@ jobs:
           bash -n scripts/version_watch_internal/test.sh
           scripts/version_watch_internal/test.sh
 
+      - name: Test the reuse check of the workflows
+        run: |
+          bash -n scripts/ci_reuse_internal/test.sh
+          scripts/ci_reuse_internal/test.sh
+
   migrations:
     name: Tests / Migrations
     needs: [migration-database, migration-scripts]
