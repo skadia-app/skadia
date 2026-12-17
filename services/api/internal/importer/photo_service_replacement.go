@@ -24,6 +24,7 @@ type replaceActivityPhotoOriginalRequest struct {
 	previousFile string
 	videoMeta    *imageutil.VideoMeta
 	settings     *model.EnrichmentSettings
+	opts         PhotoProcessOptions
 }
 
 func (s *Service) replaceActivityPhotoOriginal(ctx context.Context, req replaceActivityPhotoOriginalRequest) (*PhotoResult, error) {
@@ -139,19 +140,26 @@ func (s *Service) replaceActivityPhotoOriginal(ctx context.Context, req replaceA
 	}
 	cleanupNew = false
 
-	if oldFileID != "" && oldFileID != newFileID && s.ShadowFS != nil {
-		if err := s.finalizeReplacedPhotoOriginal(ctx, req.userID, oldFileID, newFileID); err != nil {
-			slog.Warn("importer: archive replaced photo original failed",
-				"photo_id", req.photoID, "old_file_id", oldFileID, "new_file_id", newFileID, "err", err)
+	// Originals and existing derivatives remain rollback material until queue
+	// resolution succeeds, even when the storage retention policy is zero.
+	req.opts.afterPhotoResolution(func() {
+		cleanupCtx := context.WithoutCancel(ctx)
+
+		if oldFileID != "" && oldFileID != newFileID && s.ShadowFS != nil {
+			if err := s.finalizeReplacedPhotoOriginal(cleanupCtx, req.userID, oldFileID, newFileID); err != nil {
+				slog.Warn("importer: archive replaced photo original failed",
+					"photo_id", req.photoID, "old_file_id", oldFileID, "new_file_id", newFileID, "err", err)
+			}
 		}
-	}
 
-	thumbData, previewData := buildActivityPhotoDerivatives(req.photoBytes, req.contentType, fileExtFromContentType(req.contentType, req.meta.OriginalFilename), videoMeta, req.settings)
-	thumbID, previewID := s.storeActivityPhotoDerivatives(context.WithoutCancel(ctx), req.userID, req.photoID, req.fileHash, thumbData, previewData)
-	s.archivePreviousPhotoDerivatives(context.WithoutCancel(ctx), req.userID, req.photoID, "thumb", thumbID)
-	s.archivePreviousPhotoDerivatives(context.WithoutCancel(ctx), req.userID, req.photoID, "preview", previewID)
+		thumbData, previewData := buildActivityPhotoDerivatives(req.photoBytes, req.contentType, fileExtFromContentType(req.contentType, req.meta.OriginalFilename), videoMeta, req.settings)
+		thumbID, previewID := s.storeActivityPhotoDerivatives(cleanupCtx, req.userID, req.photoID, req.fileHash, thumbData, previewData)
+		s.archivePreviousPhotoDerivatives(cleanupCtx, req.userID, req.photoID, "thumb", thumbID)
+		s.archivePreviousPhotoDerivatives(cleanupCtx, req.userID, req.photoID, "preview", previewID)
 
-	s.publishPhotoEmbed(req.userID, req.photoID, newFileID, req.contentType, req.settings)
+		s.publishPhotoEmbed(req.userID, req.photoID, newFileID, req.contentType, req.settings)
+
+	})
 
 	return &PhotoResult{PhotoID: req.photoID, ActivityID: req.activityID, Status: "replaced", PHash: req.pHash}, nil
 }

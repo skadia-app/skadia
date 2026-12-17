@@ -70,6 +70,8 @@ func (s *Service) ResolveQueuedPhotoWithOptions(ctx context.Context, userID, que
 	if err != nil {
 		return nil, err
 	}
+	var afterResolution []func()
+	opts.pendingResolutionEffects = &afterResolution
 	result, err := s.processPhotoWithOptionsLocked(ctx, userID, targetActivityID, photoBytes, meta, opts)
 	if err != nil {
 		return nil, fmt.Errorf("process queued photo: %w", err)
@@ -85,6 +87,10 @@ func (s *Service) ResolveQueuedPhotoWithOptions(ctx context.Context, userID, que
 			return nil, fmt.Errorf("resolve import queue item: %w; cleanup assigned photo: %v", resolveErr, cleanupErr)
 		}
 		return nil, fmt.Errorf("resolve import queue item: %w", resolveErr)
+	}
+
+	for _, effect := range afterResolution {
+		effect()
 	}
 
 	if hasShadowFSID && shadowFSID != "" && s.ShadowFS != nil {

@@ -61,6 +61,7 @@ func (s *Service) findActivityPhotoNearDuplicate(ctx context.Context, req activi
 						previousFile: matchedPhoto.FileID,
 						videoMeta:    media.videoMeta,
 						settings:     enrichSettings,
+						opts:         req.opts,
 					})
 				}
 				// EXIF enrichment: new photo has timestamp or GPS that the existing photo lacks.

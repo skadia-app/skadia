@@ -49,6 +49,9 @@ var ErrActivityPhotoLimitExceeded = errors.New("activity photo limit exceeded")
 type PhotoProcessOptions struct {
 	EnforceActivityPhotoLimit bool
 	NetStorageFileID          string
+
+	// Only queued resolution defers irreversible effects until its queue commit.
+	pendingResolutionEffects *[]func()
 }
 
 type ActivityPhotoLimitError struct {
