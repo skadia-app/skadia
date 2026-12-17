@@ -366,7 +366,7 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 // upload file ID is NOT the Garmin Connect activity ID shown in connect.garmin.com URLs.
 // The real activity IDs are in summarizedActivities.json, keyed by start time.
 //
-// Timestamps that appear more than once map to 0 (ambiguous; caller falls back to filename ID).
+// Timestamps that appear more than once map to 0 (ambiguous; caller skips the ID write).
 func loadActivityIDMap(src ExportSource) (map[int64]int64, bool) {
 	files, err := src.FindFiles("DI_CONNECT/DI-Connect-Fitness/*_summarizedActivities.json")
 	if err != nil || len(files) == 0 {
@@ -380,7 +380,6 @@ func loadActivityIDMap(src ExportSource) (map[int64]int64, bool) {
 		Activities []entry `json:"summarizedActivitiesExport"`
 	}
 	m := make(map[int64]int64)
-	seen := make(map[int64]bool)
 	complete := true
 	for _, f := range files {
 		var root fileRoot
@@ -395,11 +394,10 @@ func loadActivityIDMap(src ExportSource) (map[int64]int64, bool) {
 					continue
 				}
 				ts := int64(a.StartTimeGmt / 1000)
-				if seen[ts] {
+				if _, exists := m[ts]; exists {
 					m[ts] = 0 // ambiguous — two activities with same start second
 					continue
 				}
-				seen[ts] = true
 				m[ts] = a.ActivityID
 			}
 		}
