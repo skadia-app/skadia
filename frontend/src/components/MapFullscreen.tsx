@@ -1,49 +1,25 @@
+import { useFullscreenMapInteractions } from './mapFullscreen/useFullscreenMapInteractions'
+import { useFullscreenOverlays } from './mapFullscreen/useFullscreenOverlays'
 import { useFullscreenMapState, useFullscreenMapLifecycle } from './mapFullscreen/useFullscreenMap'
-import {
-  FULLSCREEN_SUMMITS_SOURCE,
-  FULLSCREEN_SUMMITS_LAYER,
-  FULLSCREEN_SUMMIT_ICON_PX,
-} from './mapFullscreen/summitConstants'
 import { useFullscreenChart } from './mapFullscreen/useFullscreenChart'
 export { buildAllStreams, buildChartData } from './mapFullscreen/chartData'
-import { useRef, useEffect, useMemo, useCallback, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useMetricColoring } from './activity/useMetricColoring'
 import MapColorDropdown from './activity/MapColorDropdown'
 import MapColorLegend from './activity/MapColorLegend'
-import { buildTrackMapFitTarget } from './activity/trackMapZoom'
 import { useEscapeKey } from '@/hooks/useEscapeKey'
-import * as maplibregl from '@/lib/maplibre'
 import 'maplibre-gl/dist/maplibre-gl.css'
 import { useQuery } from '@tanstack/react-query'
-import { listActivityPhotos, type ActivityPhoto } from '@/api/activityPhotos'
 import { fetchActivityTrack } from '@/api/activities'
-import { apiDownload } from '@/api/client'
 import type { StreamPoint, GeoTag } from '@/api/types'
 import { Mountain } from 'lucide-react'
 import ColorPicker from '@/components/ColorPicker'
 import { loadDefaultBaseStyle } from '@/lib/mapDefaults'
 import { useBaseMapStyle } from '@/hooks/useBaseMapStyle'
-import { apiClient } from '@/api/client'
-import {
-  addHeatmapLayers,
-  removeHeatmapLayers,
-  buildHeatmapTileUrl,
-  loadHeatmapColor,
-  saveHeatmapColor,
-} from '@/lib/mapHeatmap'
 import type { ZoomRange } from '@/components/ActivityCharts'
 import { distanceInputUnit } from '@/lib/units'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
-import { normaliseSummitProperties, TRACK_SUMMIT_ICON_IMAGE_EXPRESSION } from '@/lib/summitMarkers'
-import {
-  applySummitLabelStyle,
-  summitLabelColors,
-  summitLabelLayout,
-  summitLabelMode,
-  summitLabelOffset,
-  summitTextField,
-} from '@/lib/summitLabels'
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -77,12 +53,8 @@ export default function MapFullscreen({
 }: Props) {
   const { t } = useTranslation()
   const { options: unitOptions, formatElevation } = useUnitFormatters()
-  const markerRef = useRef<maplibregl.Marker | null>(null)
 
   const [zoomRange, setZoomRange] = useState<ZoomRange | null>(null)
-
-  const [showPhotos, setShowPhotos] = useState(true)
-  const [showSummits, setShowSummits] = useState(true)
 
   const [baseStyle, setBaseStyle] = useState<string>(loadDefaultBaseStyle)
   const {
@@ -93,16 +65,6 @@ export default function MapFullscreen({
     layer: resolvedBaseLayer,
     flavor: baseFlavor,
   } = useBaseMapStyle({ selectedKey: baseStyle })
-  // Activity summits are a subset: they never hide the offline map's peaks.
-  const summitLabelField = useMemo(
-    () => summitTextField(summitLabelMode(resolvedBaseLayer, false), unitOptions),
-    [resolvedBaseLayer, unitOptions],
-  )
-  const summitLabelPaint = useMemo(
-    () => summitLabelColors(resolvedBaseLayer, baseFlavor),
-    [resolvedBaseLayer, baseFlavor],
-  )
-
   // Sync baseStyle to DB reality once loaded: if the persisted key is no longer
   // in base (admin disabled it), fall back to base[0].
   useEffect(() => {
@@ -110,27 +72,6 @@ export default function MapFullscreen({
       setBaseStyle(base[0].key)
     }
   }, [baseStyleLoading, base, baseStyle])
-
-  const [showHeatmap, setShowHeatmap] = useState(false)
-  const [heatmapColor, setHeatmapColor] = useState<string>(loadHeatmapColor)
-
-  const { data: meData } = useQuery({
-    queryKey: ['me'],
-    queryFn: () => apiClient<{ user_id: string }>('/me'),
-    staleTime: Infinity,
-  })
-  const userId = meData?.user_id ?? ''
-
-  const { data: allPhotos = [] } = useQuery({
-    queryKey: ['activity-photos', activityId],
-    queryFn: () => listActivityPhotos(activityId!),
-    enabled: !!activityId,
-    staleTime: 1000 * 60 * 5,
-  })
-  const positionedPhotos = useMemo(
-    () => allPhotos.filter((p): p is ActivityPhoto & { lat: number; lng: number } => p.lat != null && p.lng != null),
-    [allPhotos],
-  )
 
   // Build coordinates for map
   const coordinates = useMemo(
@@ -151,7 +92,7 @@ export default function MapFullscreen({
   })
 
   const mapState = useFullscreenMapState()
-  const { mapContainerRef, mapRef, mapLoaded, mapInstance, styleVersion, photoMarkersRef, photoBlobUrlsRef } = mapState
+  const { mapContainerRef, mapRef, mapInstance, styleVersion } = mapState
 
   const metricColoring = useMetricColoring({
     streams,
@@ -184,212 +125,23 @@ export default function MapFullscreen({
     formatElevation,
   })
 
-  // ── Heatmap effect ────────────────────────────────────────────────────────
-  useEffect(() => {
-    const map = mapRef.current
-    if (!map || styleVersion === 0) return
-    removeHeatmapLayers(map)
-    if (showHeatmap && userId) {
-      addHeatmapLayers(map, buildHeatmapTileUrl(userId), heatmapColor, 'track-line')
-    }
-  }, [showHeatmap, heatmapColor, styleVersion, userId])
+  const {
+    positionedPhotos,
+    showPhotos,
+    setShowPhotos,
+    showSummits,
+    setShowSummits,
+    showHeatmap,
+    setShowHeatmap,
+    heatmapColor,
+    handleHeatmapColorChange,
+  } = useFullscreenOverlays({ mapState, activityId, geoTags, resolvedBaseLayer, baseFlavor, unitOptions })
 
-  // ── Heatmap color save handler ────────────────────────────────────────────
-  const handleHeatmapColorChange = (hex: string) => {
-    setHeatmapColor(hex)
-    saveHeatmapColor(hex)
-  }
-
-  // ── Photo thumbnail markers ───────────────────────────────────────────────
-  useEffect(() => {
-    const map = mapRef.current
-    if (!map || !mapLoaded) return
-
-    // Remove existing photo markers + blob URLs
-    photoMarkersRef.current.forEach(m => m.remove())
-    photoMarkersRef.current = []
-    photoBlobUrlsRef.current.forEach(u => URL.revokeObjectURL(u))
-    photoBlobUrlsRef.current = []
-
-    if (!showPhotos) return
-
-    for (const photo of positionedPhotos) {
-      // NOTE: Do NOT set position:relative on el — that would override
-      // .maplibregl-marker's position:absolute and break zoom-stable positioning.
-      const el = document.createElement('div')
-      el.style.cssText = 'cursor:pointer;'
-
-      const imgBox = document.createElement('div')
-      imgBox.style.cssText =
-        'width:40px;height:30px;border-radius:3px;border:2px solid white;overflow:hidden;background:#444;box-shadow:0 1px 4px rgba(0,0,0,0.4);'
-
-      const tri = document.createElement('div')
-      tri.style.cssText =
-        'width:0;height:0;border-left:5px solid transparent;border-right:5px solid transparent;border-top:6px solid white;margin:0 auto;'
-
-      el.appendChild(imgBox)
-      el.appendChild(tri)
-
-      const marker = new maplibregl.Marker({ element: el, anchor: 'bottom' })
-        .setLngLat([photo.lng, photo.lat])
-        .addTo(map)
-      photoMarkersRef.current.push(marker)
-
-      // Load thumbnail async
-      const thumbUrl = photo.thumb_url
-      if (thumbUrl) {
-        apiDownload(thumbUrl)
-          .then(({ blob }) => {
-            const blobUrl = URL.createObjectURL(blob)
-            photoBlobUrlsRef.current.push(blobUrl)
-            const img = document.createElement('img')
-            img.src = blobUrl
-            img.style.cssText = 'width:100%;height:100%;object-fit:cover;display:block;'
-            imgBox.innerHTML = ''
-            imgBox.appendChild(img)
-          })
-          .catch(() => {
-            /* ignore */
-          })
-      }
-    }
-  }, [positionedPhotos, mapLoaded, showPhotos])
-
-  // Summit/pass markers from the current geo tags. Every marker belongs to
-  // this activity and uses the full slate look. Runs after each style load
-  // (styleVersion) so the layer comes back after a base-map switch.
-  const summitFeatures = useMemo<GeoJSON.FeatureCollection>(
-    () => ({
-      type: 'FeatureCollection',
-      features: (geoTags ?? [])
-        .filter(tag => (tag.category === 'summit' || tag.category === 'pass') && tag.lat != null && tag.lng != null)
-        .map(tag => ({
-          type: 'Feature' as const,
-          geometry: { type: 'Point' as const, coordinates: [tag.lng!, tag.lat!] },
-          properties: {
-            ...normaliseSummitProperties({ name: tag.name, ele_m: tag.ele_m, ele: tag.ele, category: tag.category }),
-            ele_m: tag.ele_m ?? tag.ele ?? null,
-            category: tag.category,
-          },
-        })),
-    }),
-    [geoTags],
+  const { moveMarker, highlightMapSegment, clearMapHighlight } = useFullscreenMapInteractions(
+    mapRef,
+    streams,
+    coordinates,
   )
-
-  useEffect(() => {
-    const map = mapRef.current
-    if (!map || styleVersion === 0) return
-    const source = map.getSource(FULLSCREEN_SUMMITS_SOURCE) as maplibregl.GeoJSONSource | undefined
-    if (source) {
-      source.setData(summitFeatures)
-    } else {
-      map.addSource(FULLSCREEN_SUMMITS_SOURCE, { type: 'geojson', data: summitFeatures })
-    }
-    if (!map.getLayer(FULLSCREEN_SUMMITS_LAYER)) {
-      map.addLayer({
-        id: FULLSCREEN_SUMMITS_LAYER,
-        type: 'symbol',
-        source: FULLSCREEN_SUMMITS_SOURCE,
-        layout: {
-          'icon-image': TRACK_SUMMIT_ICON_IMAGE_EXPRESSION,
-          // Larger than TrackMap's default — fullscreen has more room.
-          'icon-size': FULLSCREEN_SUMMIT_ICON_PX / 24,
-          'icon-allow-overlap': true,
-          'icon-ignore-placement': true,
-          ...summitLabelLayout(summitLabelField, summitLabelOffset(FULLSCREEN_SUMMIT_ICON_PX)),
-        },
-        paint: {
-          'icon-opacity': 0.9,
-          'text-opacity': 0.9,
-          ...summitLabelPaint,
-          'text-halo-width': 1,
-        },
-      })
-    }
-    applySummitLabelStyle(map, FULLSCREEN_SUMMITS_LAYER, summitLabelField, summitLabelPaint)
-  }, [styleVersion, summitFeatures, summitLabelField, summitLabelPaint])
-
-  // Summit-layer visibility — toggleable via toolbar button. styleVersion:
-  // setStyle drops and re-adds the layer, which must keep the toggle state.
-  useEffect(() => {
-    const map = mapRef.current
-    if (!map || styleVersion === 0) return
-    if (map.getLayer(FULLSCREEN_SUMMITS_LAYER)) {
-      map.setLayoutProperty(FULLSCREEN_SUMMITS_LAYER, 'visibility', showSummits ? 'visible' : 'none')
-    }
-  }, [showSummits, styleVersion, summitFeatures])
-
-  // ── Move hover marker on map ──────────────────────────────────────────────
-  const moveMarker = useCallback(
-    (index: number | null) => {
-      const map = mapRef.current
-      if (!map || coordinates.length < 2) return
-
-      const point = index != null ? streams[index] : null
-      const hasPos = point?.lat != null && point?.lng != null
-
-      if (hasPos) {
-        const lngLat: [number, number] = [point.lng!, point.lat!]
-        if (!markerRef.current) {
-          const el = document.createElement('div')
-          el.style.cssText =
-            'width:12px;height:12px;border-radius:50%;background:#fff;border:2px solid #f97316;box-shadow:0 0 4px rgba(0,0,0,0.3);'
-          markerRef.current = new maplibregl.Marker({ element: el }).setLngLat(lngLat).addTo(map)
-        } else {
-          markerRef.current.setLngLat(lngLat)
-        }
-      } else if (markerRef.current) {
-        markerRef.current.remove()
-        markerRef.current = null
-      }
-    },
-    [coordinates, streams],
-  )
-
-  // ── Highlight map segment on zoom ─────────────────────────────────────────
-  // Note: line-color/opacity overrides removed — useMetricColoring is authoritative for track-line
-  // paint properties. Brush only does fitBounds zoom to the selected segment.
-  const highlightMapSegment = useCallback(
-    (startIdx: number, endIdx: number) => {
-      const map = mapRef.current
-      if (!map) return
-
-      const applyHighlight = () => {
-        const segCoords = streams
-          .slice(startIdx, endIdx + 1)
-          .filter((s): s is StreamPoint & { lat: number; lng: number } => s.lat != null && s.lng != null)
-          .map(s => [s.lng, s.lat] as [number, number])
-
-        if (segCoords.length >= 2) {
-          const bounds = new maplibregl.LngLatBounds()
-          for (const c of segCoords) bounds.extend(c)
-          map.fitBounds(bounds, { padding: 50, maxZoom: 18, duration: 600 })
-        }
-      }
-
-      if (map.isStyleLoaded()) applyHighlight()
-      else map.once('load', applyHighlight)
-    },
-    [streams, metricColoring],
-  )
-
-  const clearMapHighlight = useCallback(() => {
-    const map = mapRef.current
-    if (!map) return
-
-    // Note: line-color/opacity overrides removed — useMetricColoring is authoritative.
-    const apply = () => {
-      const target = buildTrackMapFitTarget(streams, coordinates, null)
-      if (!target) return
-
-      const bounds = new maplibregl.LngLatBounds()
-      for (const c of target.coordinates) bounds.extend(c)
-      map.fitBounds(bounds, { padding: 60, maxZoom: target.maxZoom, duration: 600 })
-    }
-
-    if (map.isStyleLoaded()) apply()
-    else map.once('load', apply)
-  }, [coordinates])
 
   const { chartContainerRef, xMode, isZoomed, handleResetZoom, switchXMode } = useFullscreenChart({
     streams,

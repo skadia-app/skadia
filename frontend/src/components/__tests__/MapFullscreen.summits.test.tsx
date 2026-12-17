@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import MapFullscreen from '../MapFullscreen'
+import { apiDownload } from '@/api/client'
 import type { GeoTag, StreamPoint } from '@/api/types'
 import { i18n } from '@/i18n/i18n'
 import { expectMarkupNameAsText, MARKUP_NAME } from '@/test/markupText'
@@ -10,6 +11,7 @@ const mocks = vi.hoisted(() => {
   const instances: FakeMap[] = []
   const teardownOrder: string[] = []
   const observers: Array<{ callback: () => void; disconnect: ReturnType<typeof vi.fn> }> = []
+  const markers: Array<{ remove: ReturnType<typeof vi.fn> }> = []
   const popupHtml: string[] = []
   const popups: Array<{ remove: ReturnType<typeof vi.fn> }> = []
   const user = { locale: 'en', units: 'metric' as 'metric' | 'imperial' }
@@ -69,7 +71,7 @@ const mocks = vi.hoisted(() => {
       return this.handlers.filter(h => h.event === event && h.layer === layer).length
     }
   }
-  return { instances, teardownOrder, observers, popupHtml, popups, user, baseStyleState, FakeMap }
+  return { instances, teardownOrder, observers, markers, popupHtml, popups, user, baseStyleState, FakeMap }
 })
 
 vi.mock('maplibre-gl', () => {
@@ -81,6 +83,9 @@ vi.mock('maplibre-gl', () => {
       }
     },
     Marker: class {
+      constructor() {
+        mocks.markers.push(this)
+      }
       setLngLat = vi.fn(() => this)
       addTo = vi.fn(() => this)
       remove = vi.fn()
@@ -181,6 +186,7 @@ describe('MapFullscreen summit markers', () => {
     await i18n.changeLanguage('en')
     mocks.instances.length = 0
     mocks.teardownOrder.length = 0
+    mocks.markers.length = 0
     mocks.popupHtml.length = 0
     mocks.popups.length = 0
     mocks.user.units = 'metric'
@@ -202,6 +208,7 @@ describe('MapFullscreen summit markers', () => {
   })
 
   afterEach(() => {
+    client.clear()
     vi.unstubAllGlobals()
     vi.restoreAllMocks()
   })
@@ -258,6 +265,40 @@ describe('MapFullscreen summit markers', () => {
     act(() => observer.callback())
     expect(mocks.instances).toHaveLength(0)
     document.body.style.overflow = ''
+  })
+
+  it('removes completed photo markers and blob URLs when hidden or unmounted', async () => {
+    const createURL = vi.fn(() => 'blob:synthetic-thumbnail')
+    const revokeURL = vi.fn()
+    vi.stubGlobal(
+      'URL',
+      class extends URL {
+        static createObjectURL = createURL
+        static revokeObjectURL = revokeURL
+      },
+    )
+    vi.mocked(apiDownload).mockResolvedValue({
+      blob: new Blob(['image']),
+      filename: 'synthetic.jpg',
+      headers: new Headers(),
+    })
+    client.setQueryData(['activity-photos', 'a1'], [{ id: 'photo-1', lat: 20, lng: 30, thumb_url: '/synthetic-thumb' }])
+    const { unmount } = render(view([]))
+    const map = mocks.instances[0]
+    await act(async () => {
+      map.trigger('style.load')
+      map.trigger('load')
+    })
+    expect(mocks.markers).toHaveLength(1)
+    expect(createURL).toHaveBeenCalledTimes(1)
+    fireEvent.click(screen.getByTitle('Hide photos'))
+    expect(mocks.markers[0].remove).toHaveBeenCalledTimes(1)
+    expect(revokeURL).toHaveBeenCalledWith('blob:synthetic-thumbnail')
+    await act(async () => fireEvent.click(screen.getByTitle('Show photos')))
+    expect(mocks.markers).toHaveLength(2)
+    unmount()
+    expect(mocks.markers[1].remove).toHaveBeenCalledTimes(1)
+    expect(revokeURL).toHaveBeenCalledTimes(2)
   })
 
   it('registers summit handlers once and reads the current geo tags and units', async () => {
