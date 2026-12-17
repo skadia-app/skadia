@@ -12,7 +12,7 @@ import (
 )
 
 // SegmentEnrichmentResponse is the single source of truth for the HTTP response
-// shape. The handler in services/api/internal/handler/segments.go imports this
+// shape. The handler in services/api/internal/handler/segments_enrichment.go imports this
 // type and JSON-encodes it directly — do NOT re-declare it in the handler
 // package (Regression fix: ensure no duplicate struct declarations).
 type SegmentEnrichmentResponse struct {
@@ -305,8 +305,8 @@ func aggregateEdgesToSegmentEnrichment(edges []edgeSample, coverage float64) *Se
 //
 // Go map iteration is intentionally randomized. If we picked `dominant` by a
 // single-pass "largest seen so far" check, two identical input maps could yield
-// different `dominant` strings on different runs. Spec §4.7 says: at a true tie
-// (no single majority), `dominant` MUST be empty rather than arbitrary. We
+// different `dominant` strings on different runs. At a true tie
+// (multiple candidates share the highest value), `dominant` must be empty. We
 // collect all candidates sharing the top value, and return `dominant = ""` iff
 // more than one candidate shares it.
 func buildSurfaceSuggestion(totals map[string]float64, total float64) *SurfaceSuggestion {
@@ -331,7 +331,7 @@ func buildSurfaceSuggestion(totals map[string]float64, total float64) *SurfaceSu
 	if len(best) == 1 {
 		dominant = best[0]
 	}
-	// At a true tie (len(best) >= 2) we leave dominant empty per spec §4.7.
+	// At a true tie (len(best) >= 2) we leave dominant empty.
 	return &SurfaceSuggestion{
 		Dominant:     dominant,
 		Distribution: dist,
