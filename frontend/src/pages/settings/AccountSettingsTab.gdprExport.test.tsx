@@ -114,7 +114,7 @@ describe('AccountSettingsTab GDPR export downloads', () => {
     await userEvent.click(button)
 
     await waitFor(() => {
-      expect(apiMock.createDataExportDownloadSession).toHaveBeenCalledWith('job-1', { single: true })
+      expect(apiMock.createDataExportDownloadSession).toHaveBeenCalledWith('job-1', { single: true }, undefined)
       expect(apiMock.triggerNativeDownload).toHaveBeenCalled()
     })
   })
@@ -146,7 +146,7 @@ describe('AccountSettingsTab GDPR export downloads', () => {
     await userEvent.click(button)
 
     await waitFor(() => {
-      expect(apiMock.createDataExportDownloadSession).toHaveBeenCalledWith('job-2', { all: true })
+      expect(apiMock.createDataExportDownloadSession).toHaveBeenCalledWith('job-2', { all: true }, undefined)
       expect(apiMock.triggerNativeDownload).toHaveBeenCalledTimes(3)
       expect(apiMock.triggerNativeDownload).toHaveBeenNthCalledWith(
         2,

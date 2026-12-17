@@ -70,7 +70,8 @@ export default function DataImportSection({
     for (let i = 0; i < 900; i++) {
       if (abort.signal.aborted) return
       await abortableSleep(2000, abort.signal)
-      const status = await getDataImportStatus(jobID)
+      const status = await getDataImportStatus(jobID, abort.signal)
+      if (abort.signal.aborted) return
 
       if (status.import_upload?.parts?.length) {
         const received = status.import_upload.parts.filter(part => part.received).length
@@ -126,25 +127,27 @@ export default function DataImportSection({
       return
     }
     if (!selectedFile) return
+    importAbortRef.current?.abort()
     const abort = new AbortController()
     importAbortRef.current = abort
     setUploading(true)
     try {
       const { job_id } = await startDataImport(selectedFile)
+      if (abort.signal.aborted) return
       addToast({ type: 'info', title: t('account.dataImport.startedTitle') })
       setUploading(false)
       setPhase('progress')
       setLogLines([])
       await pollImportJob(job_id, abort)
     } catch (e) {
-      if (e instanceof DOMException && e.name === 'AbortError') return
-      if (!abort.signal.aborted) {
-        addToast({ type: 'error', title: t('account.dataImport.failedTitle'), duration: 0 })
-      }
+      if (abort.signal.aborted || (e instanceof DOMException && e.name === 'AbortError')) return
+      addToast({ type: 'error', title: t('account.dataImport.failedTitle'), duration: 0 })
       setPhase('upload')
     } finally {
-      setUploading(false)
-      importAbortRef.current = null
+      if (importAbortRef.current === abort) {
+        if (!abort.signal.aborted) setUploading(false)
+        importAbortRef.current = null
+      }
     }
   }
 
@@ -189,6 +192,7 @@ export default function DataImportSection({
 
   async function handleMultipartImport() {
     if (!multipartManifest || multipartMissingNames.length > 0 || multipartOversizedFiles.length > 0) return
+    importAbortRef.current?.abort()
     const abort = new AbortController()
     importAbortRef.current = abort
     setUploading(true)
@@ -197,30 +201,33 @@ export default function DataImportSection({
     setProgressTotal(multipartParts.length)
     try {
       const session = await createMultipartDataImport(multipartManifest)
+      if (abort.signal.aborted) return
       setActiveUploadJobID(session.job_id)
       for (const part of multipartParts) {
         if (abort.signal.aborted) return
         const file = multipartFileByName.get(part.name)
         if (!file) throw new Error(`missing part ${part.name}`)
         await uploadMultipartDataImportPart(session.job_id, file)
+        if (abort.signal.aborted) return
         setProgressCurrent(current => current + 1)
         setLogLines(prev => [...prev, t('account.dataImport.partUploaded', { name: part.name })])
       }
       await startMultipartDataImport(session.job_id)
+      if (abort.signal.aborted) return
       setActiveUploadJobID(null)
       addToast({ type: 'info', title: t('account.dataImport.startedTitle') })
       setUploading(false)
       setPhase('progress')
       await pollImportJob(session.job_id, abort)
     } catch (e) {
-      if (e instanceof DOMException && e.name === 'AbortError') return
-      if (!abort.signal.aborted) {
-        addToast({ type: 'error', title: t('account.dataImport.failedTitle'), duration: 0 })
-      }
+      if (abort.signal.aborted || (e instanceof DOMException && e.name === 'AbortError')) return
+      addToast({ type: 'error', title: t('account.dataImport.failedTitle'), duration: 0 })
       setPhase('upload')
     } finally {
-      setUploading(false)
-      importAbortRef.current = null
+      if (importAbortRef.current === abort) {
+        if (!abort.signal.aborted) setUploading(false)
+        importAbortRef.current = null
+      }
     }
   }
 

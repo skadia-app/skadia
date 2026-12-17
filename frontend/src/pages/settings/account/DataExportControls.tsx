@@ -43,7 +43,8 @@ export default function DataExportControls() {
     staleTime: 30_000,
   })
 
-  async function downloadDataExport(status: DataExportStatus) {
+  async function downloadDataExport(status: DataExportStatus, signal?: AbortSignal) {
+    if (signal?.aborted) return
     if (status.unavailable_reason === 'artifact_missing') {
       addToast({
         type: 'error',
@@ -70,7 +71,8 @@ export default function DataExportControls() {
     try {
       const today = new Date().toISOString().slice(0, 10) // YYYY-MM-DD
       if (status.artifact_format === 'multipart' && status.parts && status.parts.length > 0) {
-        const session = await createDataExportDownloadSession(status.job_id, { all: true })
+        const session = await createDataExportDownloadSession(status.job_id, { all: true }, signal)
+        if (signal?.aborted) return
         if (session.objects && session.objects.length > 0) {
           for (const object of session.objects) {
             triggerNativeDownload(object.url, object.name)
@@ -79,7 +81,8 @@ export default function DataExportControls() {
           triggerNativeDownload(session.url, `skadia-export-${today}-manifest.json`)
         }
       } else {
-        const session = await createDataExportDownloadSession(status.job_id, { single: true })
+        const session = await createDataExportDownloadSession(status.job_id, { single: true }, signal)
+        if (signal?.aborted) return
         triggerNativeDownload(session.url, `skadia-export-${today}.zip`)
       }
 
@@ -95,40 +98,46 @@ export default function DataExportControls() {
         duration: 0,
       })
     } catch {
+      if (signal?.aborted) return
       addToast({ type: 'error', title: t('account.dataExport.downloadFailedTitle'), duration: 0 })
       queryClient.invalidateQueries({ queryKey: ['data-export-latest'] })
     }
   }
 
   async function handleExport() {
+    exportAbortRef.current?.abort()
     const abort = new AbortController()
     exportAbortRef.current = abort
     setExporting(true)
     try {
       const { job_id } = await startDataExport()
       queryClient.invalidateQueries({ queryKey: ['data-export-latest'] })
+      if (abort.signal.aborted) return
       addToast({ type: 'info', title: t('account.dataExport.startedTitle') })
 
       // Poll for completion (max 10 min = 120 × 5s)
       for (let i = 0; i < 120; i++) {
         if (abort.signal.aborted) return
         await abortableSleep(5000, abort.signal)
-        const status = await getDataExportStatus(job_id)
-        if (
-          status.status === 'completed' &&
-          (status.download_session_url || (status.parts && status.parts.length > 0))
-        ) {
-          await downloadDataExport(status)
-          queryClient.invalidateQueries({ queryKey: ['data-export-latest'] })
+        const status = await getDataExportStatus(job_id, abort.signal)
+        const downloadable = Boolean(status.download_session_url || (status.parts && status.parts.length > 0))
+        if (downloadable && (status.status === 'completed' || (status.status === 'failed' && status.partial))) {
+          const queryKey = ['data-export-latest']
+          const latest = queryClient.getQueryState(queryKey)
+          // Invalidation alone reuses a pending first fetch, which may have read before completion.
+          if (latest?.fetchStatus === 'fetching' && latest.data === undefined) {
+            await queryClient.cancelQueries({ queryKey, exact: true })
+          }
+          queryClient.invalidateQueries({ queryKey })
+        }
+        if (abort.signal.aborted) return
+        if (status.status === 'completed' && downloadable) {
+          await downloadDataExport(status, abort.signal)
           return
         }
-        if (
-          status.status === 'failed' &&
-          status.partial &&
-          (status.download_session_url || (status.parts && status.parts.length > 0))
-        ) {
-          await downloadDataExport(status)
-          queryClient.invalidateQueries({ queryKey: ['data-export-latest'] })
+        if (status.status === 'failed' && status.partial && downloadable) {
+          await downloadDataExport(status, abort.signal)
+          if (abort.signal.aborted) return
           addToast({
             type: 'warning',
             title: t('account.dataExport.failedTitle'),
@@ -168,8 +177,10 @@ export default function DataExportControls() {
         addToast({ type: 'error', title: t('account.dataExport.failedTitle'), duration: 0 })
       }
     } finally {
-      setExporting(false)
-      exportAbortRef.current = null
+      if (exportAbortRef.current === abort) {
+        if (!abort.signal.aborted) setExporting(false)
+        exportAbortRef.current = null
+      }
     }
   }
 
