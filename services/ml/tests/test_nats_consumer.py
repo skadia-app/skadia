@@ -1504,7 +1504,8 @@ def test_bounded_semaphore_map_ttl_eviction():
     assert sem_a_second is not sem_a_first, "Expected a new Semaphore after TTL eviction, got the same object"
 
 
-def test_bounded_semaphore_map_acquired_never_evicted():
+@pytest.mark.asyncio
+async def test_bounded_semaphore_map_acquired_never_evicted():
     """An acquired (held) semaphore must not be evicted even when over cap.
 
     Safety requirement: evicting an acquired semaphore would leave waiting
@@ -1513,11 +1514,8 @@ def test_bounded_semaphore_map_acquired_never_evicted():
     cap = 5
     sm = nats_runtime._BoundedSemaphoreMap(initial_value=1, cap=cap, ttl=3600)
 
-    # Acquire user-protected's semaphore synchronously (no await needed for
-    # Semaphore._value manipulation in a unit test — we set _value directly to
-    # simulate an active acquire without running the event loop).
     protected_sem = sm["user-protected"]
-    protected_sem._value = 0  # simulate acquired (makes locked() return True)
+    await protected_sem.acquire()
 
     # Now flood with cap+1 additional idle users to trigger eviction.
     for i in range(cap + 1):
@@ -1529,7 +1527,8 @@ def test_bounded_semaphore_map_acquired_never_evicted():
     assert retrieved is protected_sem, "acquired semaphore was replaced — safety violation"
 
 
-def test_bounded_semaphore_map_logs_warning_above_double_cap(caplog):
+@pytest.mark.asyncio
+async def test_bounded_semaphore_map_logs_warning_above_double_cap(caplog):
     """When the map exceeds 2x cap, a warning is emitted.
 
     This acts as a watchdog for leaked (stuck-acquired) semaphores: normal
@@ -1539,17 +1538,10 @@ def test_bounded_semaphore_map_logs_warning_above_double_cap(caplog):
     import logging
 
     cap = 3
-    sm = nats_runtime._BoundedSemaphoreMap(initial_value=1, cap=cap, ttl=3600)
-
-    # Directly inject 2*cap+1 locked (stuck) semaphores into the internal store
-    # without going through __getitem__ so that eviction is not triggered
-    # piecemeal during setup.  This simulates the stuck-worker scenario where
-    # semaphores are acquired but never released.
-    now = time.monotonic()
+    sm = nats_runtime._BoundedSemaphoreMap(initial_value=1, cap=3 * cap, ttl=3600)
     for i in range(2 * cap + 1):
-        sem = asyncio.Semaphore(1)
-        sem._value = 0  # simulate permanently acquired (locked() == True)
-        sm._store[f"user-stuck-{i}"] = (sem, now)
+        await sm[f"user-stuck-{i}"].acquire()
+    sm._cap = cap
 
     # Now trigger one normal __getitem__ access; _maybe_evict will see
     # len(store) == 2*cap+1 > 2*cap and must emit the watchdog warning.
