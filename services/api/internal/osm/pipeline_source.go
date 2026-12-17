@@ -2,6 +2,8 @@ package osm
 
 import (
 	"context"
+	"crypto/rand"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -29,11 +31,21 @@ func downloadWithProgress(ctx context.Context, url, destPath string, progress fu
 	}
 
 	total := resp.ContentLength
-	f, err := os.Create(destPath)
+	// Exclusive creation retains normal file permissions and the process umask.
+	tmpPath := filepath.Join(filepath.Dir(destPath), "."+filepath.Base(destPath)+"-"+rand.Text()+".part")
+	f, err := os.OpenFile(tmpPath, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o666)
 	if err != nil {
 		return err
 	}
+	defer os.Remove(f.Name())
 	defer f.Close()
+	if info, err := os.Stat(destPath); err == nil {
+		if err := f.Chmod(info.Mode().Perm()); err != nil {
+			return err
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
 
 	var downloaded int64
 	var lastProgressAt time.Time
@@ -59,6 +71,9 @@ func downloadWithProgress(ctx context.Context, url, destPath string, progress fu
 	}
 	if err := f.Close(); err != nil {
 		return fmt.Errorf("close %s: %w", destPath, err)
+	}
+	if err := os.Rename(f.Name(), destPath); err != nil {
+		return fmt.Errorf("replace %s: %w", destPath, err)
 	}
 	progress(downloaded, total) // Final update
 	return nil
