@@ -1373,3 +1373,32 @@ async def test_analytics_dispatch_retries_pool_failure_until_terminal_delivery(m
     assert msg.naked == int(delivery < nats_consumer.MAX_RETRIES)
     assert nats_consumer.get_metrics()["active_tasks"] == before["active_tasks"]
     assert nats_consumer.get_metrics()["errors_total"] == before["errors_total"] + 1
+
+
+@pytest.mark.asyncio
+async def test_document_heartbeat_timeout_cancels_work_and_stops_heartbeats(monkeypatch):
+    monkeypatch.setattr(nats_consumer, "DOCUMENT_IN_PROGRESS_INTERVAL_SECONDS", 0.001)
+    cancelled = asyncio.Event()
+    msg = _FakeMsg({})
+
+    async def work():
+        try:
+            await asyncio.Event().wait()
+        finally:
+            cancelled.set()
+
+    with pytest.raises(TimeoutError):
+        await nats_consumer._run_with_in_progress_heartbeat(msg, work(), 0.02)
+
+    assert cancelled.is_set()
+    heartbeat_count = msg.in_progress_calls
+    await asyncio.sleep(0.01)
+    assert msg.in_progress_calls == heartbeat_count
+
+
+@pytest.mark.asyncio
+async def test_document_heartbeat_wrapper_supports_messages_without_heartbeat():
+    async def work():
+        return "synthetic result"
+
+    assert await nats_consumer._run_with_in_progress_heartbeat(object(), work(), 1.0) == "synthetic result"
