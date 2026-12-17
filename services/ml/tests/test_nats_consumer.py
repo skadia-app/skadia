@@ -36,13 +36,15 @@ try:
     importlib.import_module("nats.js.api")
     importlib.import_module("nats.js.errors")
 except ImportError:
-    for _name in ("nats", "nats.js", "nats.js.api", "nats.js.errors"):
+    for _name in ("nats", "nats.errors", "nats.js", "nats.js.api", "nats.js.errors"):
         sys.modules[_name] = types.ModuleType(_name)
     _api = sys.modules["nats.js.api"]
     for _attr in ("ConsumerConfig", "DeliverPolicy", "AckPolicy"):
         setattr(_api, _attr, type(_attr, (), {}))
     sys.modules["nats.js.errors"].NotFoundError = type("NotFoundError", (Exception,), {})
     sys.modules["nats"].NATS = type("NATS", (), {})
+    sys.modules["nats"].errors = sys.modules["nats.errors"]
+    sys.modules["nats.errors"].TimeoutError = type("TimeoutError", (Exception,), {})
     sys.modules["nats"].js = sys.modules["nats.js"]
     sys.modules["nats.js"].errors = sys.modules["nats.js.errors"]
     sys.modules["nats.js"].api = sys.modules["nats.js.api"]
@@ -186,6 +188,117 @@ class _FakePub:
 class _NCNoop:
     async def publish(self, *args):
         return None
+
+
+@pytest.mark.parametrize("release_before_cancel", [False, True])
+@pytest.mark.asyncio
+async def test_pull_loop_cancellation_does_not_release_an_unacquired_permit(
+    monkeypatch: pytest.MonkeyPatch, release_before_cancel: bool
+) -> None:
+    waiting = asyncio.Event()
+
+    class ObservedSemaphore(asyncio.Semaphore):
+        async def acquire(self) -> bool:
+            waiting.set()
+            return await super().acquire()
+
+    semaphore = ObservedSemaphore(1)
+    await semaphore.acquire()
+    waiting.clear()
+    monkeypatch.setattr(nats_consumer, "_global_semaphore", semaphore)
+
+    async def fetch(**kwargs: object) -> list[object]:
+        return [object()]
+
+    async def handler(msg: object) -> None:
+        pytest.fail("A cancelled acquisition must not dispatch the message")
+
+    loop = asyncio.create_task(nats_consumer._pull_loop(types.SimpleNamespace(fetch=fetch), handler, "test"))
+    try:
+        await asyncio.wait_for(waiting.wait(), timeout=1)
+        if release_before_cancel:
+            # Wake the waiter, but cancel before it can consume the permit.
+            semaphore.release()
+        loop.cancel()
+        await asyncio.wait_for(loop, timeout=1)
+        if not release_before_cancel:
+            assert semaphore.locked(), "Cancellation released another task's permit"
+            semaphore.release()
+        await asyncio.wait_for(semaphore.acquire(), timeout=1)
+        assert semaphore.locked(), "Cancellation increased the semaphore capacity"
+        semaphore.release()
+    finally:
+        loop.cancel()
+        await loop
+
+
+@pytest.mark.asyncio
+async def test_pull_loop_releases_permit_when_dispatch_is_cancelled(monkeypatch: pytest.MonkeyPatch) -> None:
+    semaphore = asyncio.Semaphore(1)
+    monkeypatch.setattr(nats_consumer, "_global_semaphore", semaphore)
+
+    async def fetch(**kwargs: object) -> list[object]:
+        return [object()]
+
+    def handler(msg: object) -> None:
+        raise asyncio.CancelledError()
+
+    await asyncio.wait_for(nats_consumer._pull_loop(types.SimpleNamespace(fetch=fetch), handler, "test"), timeout=1)
+
+    await asyncio.wait_for(semaphore.acquire(), timeout=1)
+    assert semaphore.locked(), "Failed handoff must release exactly the acquired permit"
+    semaphore.release()
+
+
+@pytest.mark.parametrize("cancel_handler", [False, True])
+@pytest.mark.asyncio
+async def test_pull_loop_transfers_permit_release_to_handler(
+    monkeypatch: pytest.MonkeyPatch, cancel_handler: bool
+) -> None:
+    semaphore = asyncio.Semaphore(1)
+    monkeypatch.setattr(nats_consumer, "_global_semaphore", semaphore)
+    started = asyncio.Event()
+    finish = asyncio.Event()
+    handler_task: asyncio.Task[None] | None = None
+    fetched = False
+
+    async def fetch(**kwargs: object) -> list[object]:
+        nonlocal fetched
+        if fetched:
+            await asyncio.Future()
+        fetched = True
+        return [object()]
+
+    async def handler(msg: object) -> None:
+        nonlocal handler_task
+        handler_task = asyncio.current_task()
+        started.set()
+        await finish.wait()
+
+    loop = asyncio.create_task(nats_consumer._pull_loop(types.SimpleNamespace(fetch=fetch), handler, "test"))
+    try:
+        await asyncio.wait_for(started.wait(), timeout=1)
+        loop.cancel()
+        await asyncio.wait_for(loop, timeout=1)
+        assert semaphore.locked(), "The running handler still owns the permit"
+        assert handler_task is not None
+        if cancel_handler:
+            handler_task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await handler_task
+        else:
+            finish.set()
+            await asyncio.wait_for(handler_task, timeout=1)
+        await asyncio.wait_for(semaphore.acquire(), timeout=1)
+        assert semaphore.locked(), "The handler must release exactly one permit"
+        semaphore.release()
+    finally:
+        loop.cancel()
+        await loop
+        if handler_task is not None:
+            handler_task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await handler_task
 
 
 def test_s3_bucket_for_file_type_defaults_to_shadowfs_rules(monkeypatch):
