@@ -94,7 +94,7 @@ func TestSegmentRecomputePathsAvoidPreDelete(t *testing.T) {
 }
 
 func TestCreateBackfillRefreshesSegmentRanks(t *testing.T) {
-	body := functionBodyString(t, "segments.go", "backfillSegmentEfforts")
+	body := functionBodyString(t, "segments_create.go", "backfillSegmentEfforts")
 	if !strings.Contains(body, "UpdateSegmentEffortRanks(ctx, segmentID)") {
 		t.Fatalf("backfillSegmentEfforts does not refresh ranks/counts after backfill")
 	}
