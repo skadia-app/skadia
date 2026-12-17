@@ -28,36 +28,6 @@ import (
 
 var multipartFilesPartNameRE = regexp.MustCompile(`^files-[0-9]{4}\.zip$`)
 
-var (
-	errImportUploadExpired      = errors.New("upload_expired")
-	errImportPartAlreadyHandled = errors.New("part_already_received")
-	errImportPartInProgress     = errors.New("part_upload_in_progress")
-)
-
-const importPartReceivingLeaseTTL = 30 * time.Minute
-
-type importUploadPartMetadata struct {
-	Name                  string                   `json:"name"`
-	Role                  string                   `json:"role"`
-	SHA256                string                   `json:"sha256,omitempty"`
-	SizeBytes             int64                    `json:"size_bytes"`
-	Received              bool                     `json:"received"`
-	Receiving             bool                     `json:"receiving,omitempty"`
-	ReceivingStartedAt    *time.Time               `json:"receiving_started_at,omitempty"`
-	LegacyChecksumMissing bool                     `json:"legacy_checksum_missing,omitempty"`
-	Artifact              *gdprartifacts.ObjectRef `json:"artifact,omitempty"`
-}
-
-type importUploadMetadata struct {
-	State              string                     `json:"state"`
-	ExpiresAt          time.Time                  `json:"expires_at"`
-	ExpectedBytes      int64                      `json:"expected_bytes"`
-	ReceivedBytes      int64                      `json:"received_bytes"`
-	Manifest           *gdprartifacts.ObjectRef   `json:"manifest,omitempty"`
-	Parts              []importUploadPartMetadata `json:"parts"`
-	LastPartReceivedAt *time.Time                 `json:"last_part_received_at,omitempty"`
-}
-
 // isValidImportPath validates that a file path from DB metadata points to
 // a legitimate import temp file. Defense-in-depth against DB manipulation.
 func isValidImportPath(path string) bool {
@@ -480,24 +450,6 @@ func (h *Handler) markImportJobFailed(ctx context.Context, jobID, code string) e
 	return err
 }
 
-func buildImportUploadMetadata(artifact gdprartifacts.Artifact, ref gdprartifacts.ObjectRef) ([]byte, error) {
-	raw, err := gdprartifacts.MergeArtifactJSON(nil, artifact)
-	if err != nil {
-		return nil, err
-	}
-	var obj map[string]any
-	if err := json.Unmarshal(raw, &obj); err != nil {
-		return nil, err
-	}
-	obj["import_upload"] = map[string]any{
-		"state":       "committed",
-		"size_bytes":  ref.SizeBytes,
-		"sha256":      ref.SHA256,
-		"received_at": time.Now().UTC(),
-	}
-	return json.Marshal(obj)
-}
-
 func (h *Handler) DataImportMultipartCreate(w http.ResponseWriter, r *http.Request) {
 	userID := middleware.GetUserID(r.Context())
 	ctx := r.Context()
@@ -624,13 +576,6 @@ func (h *Handler) DataImportMultipartCreate(w http.ResponseWriter, r *http.Reque
 	}
 	_ = h.DB.LogAuthEventStrict(ctx, userID, "data_import_multipart_session_created", middleware.ClientIP(r), r.UserAgent(), map[string]string{"job_id": jobID})
 	httputil.WriteJSONNoCache(w, http.StatusAccepted, map[string]any{"job_id": jobID, "status": "uploading", "expires_at": expiresAt})
-}
-
-func (h *Handler) gdprImportStagingQuotaBytes() int64 {
-	if h == nil || h.Config == nil {
-		return 0
-	}
-	return h.Config.GDPRImportStagingQuotaBytes
 }
 
 func validateMultipartImportManifest(manifest *dataimport.Manifest, cfg *config.Config) ([]importUploadPartMetadata, int64, error) {
@@ -1323,61 +1268,6 @@ func (h *Handler) markImportUploadPartReceived(ctx context.Context, jobID, userI
 		return err
 	}
 	return tx.Commit(ctx)
-}
-
-func isImportPartReceivingLeaseStale(part importUploadPartMetadata, now time.Time) bool {
-	if !part.Receiving {
-		return false
-	}
-	if part.ReceivingStartedAt == nil {
-		return true
-	}
-	return now.Sub(part.ReceivingStartedAt.UTC()) > importPartReceivingLeaseTTL
-}
-
-func mergeImportUploadMetadata(existing []byte, upload importUploadMetadata, artifact *gdprartifacts.Artifact) ([]byte, error) {
-	obj := make(map[string]json.RawMessage)
-	if len(existing) > 0 {
-		if err := json.Unmarshal(existing, &obj); err != nil {
-			return nil, err
-		}
-	}
-	uploadRaw, err := json.Marshal(upload)
-	if err != nil {
-		return nil, err
-	}
-	obj["import_upload"] = uploadRaw
-	if artifact != nil {
-		artifactRaw, err := json.Marshal(artifact)
-		if err != nil {
-			return nil, err
-		}
-		obj["artifact"] = artifactRaw
-	}
-	updated, err := json.Marshal(obj)
-	if err != nil {
-		return nil, err
-	}
-	return updated, nil
-}
-
-func artifactFromImportUpload(upload importUploadMetadata) gdprartifacts.Artifact {
-	objects := make([]gdprartifacts.ObjectRef, 0, len(upload.Parts))
-	if upload.Manifest != nil {
-		objects = append(objects, *upload.Manifest)
-	}
-	for _, part := range upload.Parts {
-		if part.Artifact != nil {
-			objects = append(objects, *part.Artifact)
-		}
-	}
-	return gdprartifacts.Artifact{
-		Version:   1,
-		Format:    gdprartifacts.ArtifactFormatMultipart,
-		ExpiresAt: upload.ExpiresAt,
-		Objects:   objects,
-		Multipart: &gdprartifacts.MultipartSummary{PartCount: len(objects), TotalSizeBytes: upload.ReceivedBytes},
-	}
 }
 
 // DataImportStatus handles GET /auth/data-import/{jobID} — returns import job status.
