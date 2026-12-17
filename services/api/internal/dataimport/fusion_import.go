@@ -1,6 +1,6 @@
 package dataimport
 
-// fusion_import.go — Task 36 backwards-compat helpers for fusion membership import.
+// Backwards-compatibility helpers for fusion membership import.
 //
 // Three export shapes are handled:
 //   v_new         — export has data/activity_fusion_memberships.json (format ≥ 302)
@@ -180,12 +180,11 @@ func DeriveFromLegacyFusionSources(
 // a pre-302 export that are needed for v_old_fusion derivation.
 type legacyActivityRecord struct {
 	OldID         string
-	OldParentID   string
 	FusionSources map[string]string // nil if absent
 }
 
-// RunLegacyFusionMembershipsIfNeeded implements the v_old_fusion backwards-compat
-// path described in Spec §7.2.
+// RunLegacyFusionMembershipsIfNeeded imports fusion memberships from
+// pre-302 exports that store fusion_sources on activities.
 //
 // It is a no-op when the export already contains data/activity_fusion_memberships.json
 // (v_new path — memberships are imported by the generic phase 6 table handler).
@@ -292,7 +291,6 @@ func RunLegacyFusionMembershipsIfNeeded(
 
 		records = append(records, legacyActivityRecord{
 			OldID:         oldID,
-			OldParentID:   oldParentID,
 			FusionSources: fusionSources,
 		})
 	}
@@ -305,19 +303,6 @@ func RunLegacyFusionMembershipsIfNeeded(
 	// importedActivityIDs must cover all imported activities (not just the fused ones)
 	// so that concrete source UUIDs in fusion_sources can be validated.
 	importedActivityIDs := idMap.NewIDSet()
-
-	// parentToChildren maps old merged ID → []new child IDs, built from the
-	// parentToChildrenOld map (old parent → []old child) by remapping via idMap.
-	parentToChildren := make(map[string][]string, len(parentToChildrenOld))
-	for oldParent, oldChildren := range parentToChildrenOld {
-		for _, oldChild := range oldChildren {
-			newChildID, ok := idMap.GetIfExists(oldChild)
-			if !ok {
-				continue
-			}
-			parentToChildren[oldParent] = append(parentToChildren[oldParent], newChildID)
-		}
-	}
 
 	// Derive memberships.
 	var allMemberships []database.FusionMembership
@@ -346,10 +331,7 @@ func RunLegacyFusionMembershipsIfNeeded(
 		}
 
 		// parent_id children for "fuse" expansion: look up children of the old merged ID.
-		var parentChildren []string
-		if kids, ok := parentToChildren[r.OldID]; ok {
-			parentChildren = kids
-		}
+		parentChildren := remapLegacyFusionChildren(remapped, parentToChildrenOld[r.OldID], idMap)
 
 		derived := DeriveFromLegacyFusionSources(
 			remapped, newMergedID, parentChildren, importUserID, importedActivityIDs,
@@ -381,6 +363,22 @@ func RunLegacyFusionMembershipsIfNeeded(
 
 	slog.Info("dataimport: RunLegacyFusionMemberships: derived and inserted legacy memberships",
 		"count", len(allMemberships))
+	return nil
+}
+
+func remapLegacyFusionChildren(sources map[string]string, oldChildIDs []string, idMap *IDMap) []string {
+	for _, source := range sources {
+		if source != "fuse" {
+			continue
+		}
+		var children []string
+		for _, oldChildID := range oldChildIDs {
+			if newChildID, ok := idMap.GetIfExists(oldChildID); ok {
+				children = append(children, newChildID)
+			}
+		}
+		return children
+	}
 	return nil
 }
 
