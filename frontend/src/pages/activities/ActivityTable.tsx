@@ -12,7 +12,7 @@ import { formatDuration } from '@/lib/utils'
 import type { ContextMenuState } from './ActivityContextMenu'
 import { ActivityRow } from './ActivityRow'
 
-export type SortColumn = 'started_at' | 'distance_m' | 'elevation_gain_m' | 'elapsed_time_s'
+import type { SortColumn } from './useActivitiesListing'
 
 export interface RecordingGroupRows {
   members: RecordingGroupMember[]

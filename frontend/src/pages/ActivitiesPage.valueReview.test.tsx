@@ -111,6 +111,8 @@ beforeEach(async () => {
   await i18n.changeLanguage('de')
   vi.clearAllMocks()
   jobDone = false
+  sessionStorage.removeItem('skadia-activities-cursors')
+  sessionStorage.removeItem('skadia-last-activity-id')
   mocks.apiClient.mockImplementation(route)
   mocks.apiFetch.mockImplementation(() => Promise.resolve(new Response('[]', { status: 200 })))
 })
@@ -222,5 +224,53 @@ describe('ActivitiesPage table interactions', () => {
     expect(mocks.apiFetch.mock.calls.filter(([path]) => path === '/api/v1/activities/act-multi/children')).toHaveLength(
       1,
     )
+  })
+})
+
+describe('ActivitiesPage list session', () => {
+  function activityRequests() {
+    return mocks.apiClient.mock.calls.flatMap(([path]) =>
+      typeof path === 'string' && path.startsWith('/activities?')
+        ? [new URLSearchParams(path.slice('/activities?'.length))]
+        : [],
+    )
+  }
+
+  it('uses the stored cursor and URL filter on the first fetch and debounces search changes', async () => {
+    sessionStorage.setItem('skadia-activities-cursors', JSON.stringify([null, 'remembered-cursor']))
+    renderPage('?page=2&q=synthetic')
+    await screen.findByText('Synthetic ride one')
+    expect(activityRequests()[0]?.get('cursor')).toBe('remembered-cursor')
+    expect(activityRequests()[0]?.get('search')).toBe('synthetic')
+
+    const search = screen.getByPlaceholderText(i18n.t('activities.search.placeholder'))
+    fireEvent.change(search, { target: { value: 'r' } })
+    fireEvent.change(search, { target: { value: 'ride' } })
+    await waitFor(() => expect(activityRequests().at(-1)?.get('search')).toBe('ride'))
+    expect(activityRequests().some(request => request.get('search') === 'r')).toBe(false)
+  })
+
+  it('uses the next-page cursor and clears the previous selection', async () => {
+    mocks.apiClient.mockImplementation((path: string) => {
+      if (path.startsWith('/activities?')) {
+        const cursor = new URLSearchParams(path.slice('/activities?'.length)).get('cursor')
+        return Promise.resolve(
+          cursor === 'next-cursor'
+            ? { activities: [activity('act-3', 'Synthetic ride three')], next_cursor: null, total: 3 }
+            : { activities: ACTIVITIES, next_cursor: 'next-cursor', total: 3 },
+        )
+      }
+      return route(path)
+    })
+    renderPage('')
+    await screen.findByText('Synthetic ride one')
+    selectRow('Synthetic ride one')
+    expect(screen.getByText(i18n.t('activities.selectionBar.selected', { count: 1 }))).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: new RegExp(i18n.t('activities.pagination.next')) }))
+    await screen.findByText('Synthetic ride three')
+    expect(activityRequests().at(-1)?.get('cursor')).toBe('next-cursor')
+    expect(screen.queryByText(i18n.t('activities.selectionBar.selected', { count: 1 }))).not.toBeInTheDocument()
+    expect(screen.getByRole('spinbutton')).toHaveValue(2)
   })
 })
