@@ -640,7 +640,7 @@ func csvRowToMap(row []string, hdr map[string]int) map[string]string {
 type stravaCSVSourceFile struct {
 	entry shadowfs.FileEntry
 	data  []byte
-	hash  string
+	hash  string // Stable activity import identity, independent of stored JSON bytes.
 }
 
 func buildStravaCSVSourceFile(userID string, stravaID int64, data *model.ActivityData, activityName string, row []string, hdr map[string]int) (*stravaCSVSourceFile, error) {
@@ -679,6 +679,7 @@ func buildStravaCSVSourceFile(userID string, stravaID int64, data *model.Activit
 	if err != nil {
 		return nil, err
 	}
+	contentHash := sha256.Sum256(jsonBytes)
 	return &stravaCSVSourceFile{
 		data: jsonBytes,
 		hash: hashStr,
@@ -688,7 +689,7 @@ func buildStravaCSVSourceFile(userID string, stravaID int64, data *model.Activit
 			ContentType: "application/json",
 			FileName:    fmt.Sprintf("strava_%d.json", stravaID),
 			SizeBytes:   int64(len(jsonBytes)),
-			FileHash:    hashStr,
+			FileHash:    hex.EncodeToString(contentHash[:]),
 			Tags: shadowfs.ActivitySchemaTags(func() shadowfs.ActivitySchemaTagsInput {
 				input := importer.ActivitySchemaTagsInputFromData("strava_csv", "strava", data)
 				input.Title = activityName
