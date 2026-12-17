@@ -265,6 +265,32 @@ func resolveLegacyTagConditionNames(
 // Apply the historical JSONB remapper exactly once, only to the incoming
 // values. Rewriting the whole target table after import could also change
 // existing local rules and would bypass validation of the final references.
+func remapImportedRuleReferences(
+	ctx context.Context,
+	tx pgx.Tx,
+	userID string,
+	row map[string]any,
+	ids *IDMap,
+	restoredTags *restoredTagIndex,
+	put func(string, any),
+) error {
+	for _, key := range jsonbRemapFields["automation_rules"] {
+		raw, present, err := rawMessageFromRowValue(row[key])
+		if err != nil {
+			return err
+		}
+		if !present {
+			continue
+		}
+		var v any
+		if err = json.Unmarshal(raw, &v); err != nil {
+			return err
+		}
+		put(key, walkAndRemap(v, ids))
+	}
+	return resolveLegacyTagConditionNames(ctx, tx, userID, row, restoredTags, put)
+}
+
 func prepareImportedRule(
 	ctx context.Context,
 	tx pgx.Tx,
@@ -281,21 +307,7 @@ func prepareImportedRule(
 			cols = append(cols, key)
 		}
 	}
-	for _, key := range jsonbRemapFields["automation_rules"] {
-		raw, present, err := rawMessageFromRowValue(row[key])
-		if err != nil {
-			return cols, failed, err
-		}
-		if !present {
-			continue
-		}
-		var v any
-		if err = json.Unmarshal(raw, &v); err != nil {
-			return cols, failed, err
-		}
-		put(key, walkAndRemap(v, ids))
-	}
-	if err := resolveLegacyTagConditionNames(ctx, tx, userID, row, restoredTags, put); err != nil {
+	if err := remapImportedRuleReferences(ctx, tx, userID, row, ids, restoredTags, put); err != nil {
 		return cols, failed, err
 	}
 	// Use only the typed importable fields. A sparse backup can legitimately
@@ -563,21 +575,7 @@ func prepareRecommendedRuleReplacement(
 	put := func(key string, value any) {
 		row[key] = value
 	}
-	for _, key := range jsonbRemapFields["automation_rules"] {
-		raw, present, err := rawMessageFromRowValue(row[key])
-		if err != nil {
-			return nil, failed, err
-		}
-		if !present {
-			continue
-		}
-		var v any
-		if err = json.Unmarshal(raw, &v); err != nil {
-			return nil, failed, err
-		}
-		put(key, walkAndRemap(v, ids))
-	}
-	if err := resolveLegacyTagConditionNames(ctx, tx, userID, row, restoredTags, put); err != nil {
+	if err := remapImportedRuleReferences(ctx, tx, userID, row, ids, restoredTags, put); err != nil {
 		return nil, failed, err
 	}
 
