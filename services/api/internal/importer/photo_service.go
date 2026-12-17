@@ -132,62 +132,8 @@ func (s *Service) createActivityPhoto(ctx context.Context, req activityPhotoImpo
 		s3KeyPreview = fmt.Sprintf("activity-photos/%s/%s_preview.jpg", userID, fileHash)
 	}
 
-	// Build DB model
-	var actIDPtr *string
-	if activityID != "" {
-		actIDPtr = &activityID
-	}
-	hashCopy := fileHash
-	photo := model.ActivityPhoto{
-		UserID:           userID,
-		ActivityID:       actIDPtr,
-		S3Bucket:         mediaBucket,
-		S3Key:            s3Key,
-		S3KeyThumb:       s3KeyThumb,
-		S3KeyPreview:     s3KeyPreview,
-		OriginalFilename: meta.OriginalFilename,
-		ContentType:      media.contentType,
-		FileSizeBytes:    int64(len(photoBytes)),
-		FileHash:         &hashCopy,
-		TakenAt:          meta.TakenAt,
-		IsVideo:          media.isVideo,
-	}
-	if shadowFileID != "" {
-		photo.FileID = &shadowFileID
-	}
-
-	// Location fields from metadata
-	if meta.Lat != nil {
-		photo.Lat = meta.Lat
-		photo.Lng = meta.Lng
-		if meta.LocationSource != "" {
-			ls := meta.LocationSource
-			photo.LocationSource = &ls
-		}
-	}
-
-	// pHash
-	if media.pHashOK {
-		photo.PHash = &media.pHash
-	}
-
-	// Image dimensions
-	if imgWidth > 0 {
-		photo.Width = &imgWidth
-		photo.Height = &imgHeight
-	}
-
-	// Video metadata
-	if media.videoMeta != nil {
-		photo.DurationS = &media.videoMeta.DurationS
-		photo.VideoWidth = &media.videoMeta.Width
-		photo.VideoHeight = &media.videoMeta.Height
-	} else if meta.DurationS != nil {
-		// Use caller-supplied video metadata as fallback
-		photo.DurationS = meta.DurationS
-		photo.VideoWidth = meta.VideoWidth
-		photo.VideoHeight = meta.VideoHeight
-	}
+	photo := newActivityPhotoRecord(req, shadowFileID, imgWidth, imgHeight)
+	photo.S3Key, photo.S3KeyThumb, photo.S3KeyPreview = s3Key, s3KeyThumb, s3KeyPreview
 
 	saved, err := s.DB.InsertActivityPhoto(ctx, photo)
 	if err != nil {
