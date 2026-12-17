@@ -43,6 +43,11 @@
 #  14. shellcheck                                  (shell-script lint, only
 #                                                   when a *.sh / .githooks/*
 #                                                   is staged; optional)
+#  15. gofmt                                       (Go formatting of the
+#                                                   staged version of added
+#                                                   or changed *.go files
+#                                                   under services/api/;
+#                                                   optional, own message)
 #
 # Activation (per clone, once):
 #     git config core.hooksPath .githooks
@@ -528,10 +533,67 @@ if [ -n "$STAGED_SHELL" ] && command -v shellcheck >/dev/null 2>&1; then
     fi
 fi
 
+# ---- Check 15: gofmt on the staged Go files of the backend -----------------
+# Unlike checks 11-14 it reads the staged blob, not the work tree file: for a
+# partially staged file what gets committed counts. Added, changed and
+# type-changed regular *.go files under services/api/ (the tree the CI step
+# `gofmt -l services/api` checks; a rename counts as an added file); nothing
+# is written. Optional: without gofmt a notice and the commit proceeds. The
+# CI step stays the binding check, since rebase and cherry-pick skip this
+# hook and it sees only staged files. Formatting findings get their own
+# message below, not the privacy block.
+GOFMT_UNFORMATTED=()
+GOFMT_FAILED=()
+GOFMT_LIST=$(mktemp) || exit 2
+if ! git diff --cached --raw -z --no-abbrev --no-renames --diff-filter=AMT > "$GOFMT_LIST"; then
+    rm -f "$GOFMT_LIST"
+    fail_closed "'git diff --cached --raw' for the Go format check failed"
+fi
+GOFMT_OIDS=()
+GOFMT_PATHS=()
+while IFS= read -r -d '' gofmt_meta && IFS= read -r -d '' gofmt_path; do
+    # gofmt_meta: ":<old mode> <new mode> <old oid> <new oid> <status>"
+    read -r _ gofmt_mode _ gofmt_oid _ <<< "$gofmt_meta"
+    case "$gofmt_mode" in 100644|100755) ;; *) continue ;; esac
+    # Same selection as `gofmt -l <dir>`: *.go names not starting with a dot.
+    [[ "$gofmt_path" == services/api/*.go ]] || continue
+    case "${gofmt_path##*/}" in .*) continue ;; esac
+    GOFMT_OIDS+=("$gofmt_oid")
+    GOFMT_PATHS+=("$gofmt_path")
+done < "$GOFMT_LIST"
+rm -f "$GOFMT_LIST"
+if [ ${#GOFMT_PATHS[@]} -gt 0 ]; then
+    if ! command -v gofmt >/dev/null 2>&1; then
+        echo "pre-commit: gofmt not found in PATH, skipping the Go format check of ${#GOFMT_PATHS[@]} staged file(s) (CI runs 'gofmt -l services/api')." >&2
+    else
+        for i in "${!GOFMT_PATHS[@]}"; do
+            # gofmt reads the blob from standard input; the last line holds
+            # the exit status of both sides of the pipe.
+            gofmt_res=$(git cat-file blob "${GOFMT_OIDS[$i]}" | gofmt -l 2>&1
+                printf '\n%s %s' "${PIPESTATUS[0]}" "${PIPESTATUS[1]}")
+            read -r gofmt_git_st gofmt_st <<< "${gofmt_res##*$'\n'}"
+            gofmt_out=${gofmt_res%$'\n'*}
+            gofmt_out=${gofmt_out%$'\n'}
+            # A failed read first: gofmt would see truncated source.
+            if [ "$gofmt_git_st" != 0 ]; then
+                fail_closed "cannot read the staged ${GOFMT_PATHS[$i]}"
+            elif [ "$gofmt_st" != 0 ]; then
+                # Parse errors name "<standard input>"; show the path instead.
+                gofmt_out=$(printf '%s\n' "$gofmt_out" | head -n 5)
+                GOFMT_FAILED+=("${GOFMT_PATHS[$i]}")
+                GOFMT_FAILED+=("${gofmt_out//"<standard input>"/"${GOFMT_PATHS[$i]}"}")
+            elif [ -n "$gofmt_out" ]; then
+                GOFMT_UNFORMATTED+=("${GOFMT_PATHS[$i]}")
+            fi
+        done
+    fi
+fi
+
 # ----------------------------------------------------------------------------
 # Output
 # ----------------------------------------------------------------------------
-if [ ${#WARNINGS[@]} -eq 0 ]; then
+if [ ${#WARNINGS[@]} -eq 0 ] && [ ${#GOFMT_UNFORMATTED[@]} -eq 0 ] \
+    && [ ${#GOFMT_FAILED[@]} -eq 0 ]; then
     exit 0
 fi
 
@@ -539,6 +601,38 @@ if [ -t 2 ]; then
     RED='\033[0;31m'; YELLOW='\033[0;33m'; BOLD='\033[1m'; NC='\033[0m'
 else
     RED=''; YELLOW=''; BOLD=''; NC=''
+fi
+
+# Paths and gofmt messages are printed with %s, never through echo -e.
+if [ ${#GOFMT_UNFORMATTED[@]} -gt 0 ] || [ ${#GOFMT_FAILED[@]} -gt 0 ]; then
+    {
+        echo
+        echo -e "${RED}${BOLD}✖ pre-commit: staged Go code fails the gofmt check${NC}"
+        echo
+        # Index loops: an empty "${a[@]}" trips set -u before Bash 4.4.
+        for ((i = 0; i < ${#GOFMT_UNFORMATTED[@]}; i++)); do
+            printf "  ${YELLOW}•${NC} not formatted: %s\n" "${GOFMT_UNFORMATTED[$i]}"
+        done
+        for ((i = 0; i < ${#GOFMT_FAILED[@]}; i += 2)); do
+            printf "  ${YELLOW}•${NC} gofmt reports an error in %s:\n" "${GOFMT_FAILED[$i]}"
+            printf '%s\n' "${GOFMT_FAILED[$((i + 1))]}" | sed 's/^/      /'
+        done
+        echo
+        echo -e "${BOLD}How to resolve${NC} (from the repository root):"
+        if [ ${#GOFMT_UNFORMATTED[@]} -gt 0 ]; then
+            printf '  gofmt -w'; printf ' %q' "${GOFMT_UNFORMATTED[@]}"; echo
+            printf '  git add'; printf ' %q' "${GOFMT_UNFORMATTED[@]}"; echo
+            echo "  For a partially staged file, stage only the intended parts (git add -p)."
+        fi
+        if [ ${#GOFMT_FAILED[@]} -gt 0 ]; then
+            echo "  Fix the errors gofmt reports above, then stage the files again."
+        fi
+        echo
+    } >&2
+fi
+
+if [ ${#WARNINGS[@]} -eq 0 ]; then
+    exit 1
 fi
 
 {

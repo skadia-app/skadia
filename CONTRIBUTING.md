@@ -26,7 +26,8 @@ and to AI coding agents working on their behalf.
      files, email addresses), secrets and key files, `.env` files, large
      binaries, and new TypeScript errors beyond `frontend/.tsc-baseline`.
      Optional tools are used when installed: `gitleaks`, `actionlint`,
-     `zizmor`, `hadolint`.
+     `zizmor`, `hadolint`, `shellcheck`, and `gofmt` for staged Go files
+     under `services/api/`.
    - `commit-msg` checks the commit message (see
      [Commit messages](#commit-messages)).
    - `pre-push` checks what a push would publish before anything is
