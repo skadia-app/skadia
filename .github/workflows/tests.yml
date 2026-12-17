@@ -338,23 +338,14 @@ jobs:
           persist-credentials: false
 
       - name: Set up Go
-        # actions/setup-go v7.1.0 - pinned by SHA. Cache: see go-checks.
+        # actions/setup-go v7.1.0 - pinned by SHA. No Go cache here: the
+        # generators build little, and restoring the caches takes longer
+        # than the build they would save. Modules come from the Go proxy on
+        # every run (measured faster than restoring a cache).
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
         with:
           go-version-file: services/api/go.mod
           cache: false
-
-      - name: Restore Go caches
-        # actions/cache v6.1.0 - pinned by SHA. Saved by go-checks on main.
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
-        with:
-          path: |
-            ~/.cache/go-build
-            ~/go/pkg/mod
-          key: go-${{ runner.os }}-${{ hashFiles('services/api/go.mod', 'services/api/go.sum') }}-${{ github.sha }}
-          restore-keys: |
-            go-${{ runner.os }}-${{ hashFiles('services/api/go.mod', 'services/api/go.sum') }}-
-            go-${{ runner.os }}-
 
       - name: Check generated sport taxonomy artifacts
         run: scripts/generate-sport-taxonomy.sh --check
