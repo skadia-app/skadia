@@ -3,7 +3,6 @@ package osm
 import (
 	"bufio"
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -57,6 +56,16 @@ var categoryEnvVars = map[string][]string{
 // The caller owns the staging schema and source/Lua file lifetimes.
 func (p *Pipeline) runStagingImport(ctx context.Context, regionID string, config PipelineConfig,
 	stagingSchema, importPBF, luaPath string, reporter ProgressReporter) (time.Time, bool) {
+	var pbfBytes int64
+	if info, err := os.Stat(importPBF); err == nil {
+		pbfBytes = info.Size()
+	}
+	return p.runStagingImportWithCache(ctx, regionID, config, stagingSchema, importPBF, luaPath, computeCacheMB(pbfBytes), reporter)
+}
+
+// runStagingImportWithCache executes an import with its chosen memory budget.
+func (p *Pipeline) runStagingImportWithCache(ctx context.Context, regionID string, config PipelineConfig,
+	stagingSchema, importPBF, luaPath string, cacheMB int, reporter ProgressReporter) (time.Time, bool) {
 	// Environment variables for the Lua script.
 	envVars := os.Environ()
 	for _, cat := range config.Categories {
@@ -81,18 +90,30 @@ func (p *Pipeline) runStagingImport(ctx context.Context, regionID string, config
 			"max_parallel_maintenance_workers", maxParallelMaintWorkers)
 	}
 
-	// Dynamic cache
-	var pbfBytes int64
-	if info, err := os.Stat(importPBF); err == nil {
-		pbfBytes = info.Size()
-	}
-	cacheMB := computeCacheMB(pbfBytes)
-
-	// A flat-nodes file left by a killed import is removed whichever cache
-	// mode this import uses; the file is as large as the node id range.
-	flatNodesPath := filepath.Join(p.DataDir, "flat-nodes.bin")
-	if err := os.Remove(flatNodesPath); err != nil && !errors.Is(err, os.ErrNotExist) {
-		slog.Warn("osm import: removing a stale flat-nodes file failed", "path", flatNodesPath, "error", err)
+	importStart := time.Now()
+	var flatNodesPath string
+	if cacheMB <= 0 {
+		// Each invocation owns its scratch, even when regions share DataDir.
+		// Clean it after Wait on all normal returns, including failed imports.
+		// A hard-killed API may leave its directory behind; other jobs must not
+		// guess whether it is stale and delete files they do not own.
+		flatDir, err := os.MkdirTemp(p.DataDir, ".osm-import-*")
+		if err != nil {
+			slog.Error("osm import: creating flat-node workspace failed", "error", err)
+			reportPipelineFailure(reporter, "osm.import.osm2pgsql_start_failed", map[string]any{
+				"region_id": regionID,
+				"error":     err.Error(),
+			}, "osm2pgsql konnte nicht gestartet werden: "+err.Error())
+			return importStart, false
+		}
+		defer func() {
+			// After a pipe deadline a surviving descendant can still hold an
+			// unlinked file open; its disk space is released when it closes it.
+			if err := os.RemoveAll(flatDir); err != nil {
+				slog.Warn("osm import: removing flat-node workspace failed", "path", flatDir, "error", err)
+			}
+		}()
+		flatNodesPath = filepath.Join(flatDir, "flat-nodes.bin")
 	}
 	args := osm2pgsqlArgs(p.DBURL, luaPath, stagingSchema, importPBF, flatNodesPath, cacheMB)
 
@@ -106,7 +127,6 @@ func (p *Pipeline) runStagingImport(ctx context.Context, regionID string, config
 	defer stderr.Close()
 	defer stderrWriter.Close()
 	cmd.Stderr = stderrWriter
-	importStart := time.Now()
 	if err := cmd.Start(); err != nil {
 		slog.Error("osm import: osm2pgsql start failed", "error", err)
 		reportPipelineFailure(reporter, "osm.import.osm2pgsql_start_failed", map[string]any{
@@ -193,9 +213,6 @@ func (p *Pipeline) runStagingImport(ctx context.Context, regionID string, config
 	}
 	slog.Info("osm import: osm2pgsql completed", "region", regionID,
 		"duration", time.Since(importStart).Round(time.Second))
-
-	// Remove flat nodes after a successful import.
-	os.Remove(flatNodesPath)
 
 	return importStart, true
 }
