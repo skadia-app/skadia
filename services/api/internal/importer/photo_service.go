@@ -28,6 +28,17 @@ func (s *Service) ProcessPhoto(ctx context.Context, userID, activityID string, p
 }
 
 func (s *Service) ProcessPhotoWithOptions(ctx context.Context, userID, activityID string, photoBytes []byte, meta PhotoMetadata, opts PhotoProcessOptions) (*PhotoResult, error) {
+	unlockDedup, err := s.lockUserPhotoDedup(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer unlockDedup()
+	return s.processPhotoWithOptionsLocked(ctx, userID, activityID, photoBytes, meta, opts)
+}
+
+// processPhotoWithOptionsLocked requires the user's photo dedup lock. Queue
+// resolution keeps that lock until its mutation is either accepted or undone.
+func (s *Service) processPhotoWithOptionsLocked(ctx context.Context, userID, activityID string, photoBytes []byte, meta PhotoMetadata, opts PhotoProcessOptions) (*PhotoResult, error) {
 	// Load enrichment settings once — used for pHash threshold, preview size, and clip frames.
 	enrichSettings, err := s.DB.GetEnrichmentSettings(ctx, userID)
 	if err != nil {
@@ -40,9 +51,7 @@ func (s *Service) ProcessPhotoWithOptions(ctx context.Context, userID, activityI
 
 	locSrc := sanitizePhotoLocationSource(meta.LocationSource)
 	if existing, err := s.DB.GetActivityPhotoByHash(ctx, userID, fileHash); err == nil && existing != nil {
-		if existing.ActivityID != "" || activityID == "" {
-			return s.finalizeExactActivityPhotoDuplicate(ctx, existing, userID, activityID, meta, locSrc, opts)
-		}
+		return s.finalizeExactActivityPhotoDuplicate(ctx, existing, userID, activityID, meta, locSrc, opts)
 	} else if err != nil {
 		return nil, fmt.Errorf("lookup exact activity photo duplicate: %w", err)
 	}
@@ -52,18 +61,6 @@ func (s *Service) ProcessPhotoWithOptions(ctx context.Context, userID, activityI
 		userID: userID, activityID: activityID, photoBytes: photoBytes,
 		meta: meta, opts: opts, fileHash: fileHash, locationSource: locSrc,
 		media: media, settings: enrichSettings,
-	}
-
-	unlockDedup, err := s.lockUserPhotoDedup(ctx, userID)
-	if err != nil {
-		return nil, err
-	}
-	defer unlockDedup()
-
-	if existing, err := s.DB.GetActivityPhotoByHash(ctx, userID, fileHash); err == nil && existing != nil {
-		return s.finalizeExactActivityPhotoDuplicate(ctx, existing, userID, activityID, meta, locSrc, opts)
-	} else if err != nil {
-		return nil, fmt.Errorf("recheck exact activity photo duplicate: %w", err)
 	}
 
 	if result, err := s.findActivityPhotoNearDuplicate(ctx, req); result != nil || err != nil {

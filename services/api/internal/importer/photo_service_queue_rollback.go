@@ -97,6 +97,12 @@ func (s *Service) compensateFailedQueuedPhotoResolve(ctx context.Context, userID
 		return nil
 	}
 
+	// Snapshot absence is not evidence that this attempt created a photo.
+	// Require the insertion result before deleting an unsnapshotted row.
+	if _, existed := snap.photos[result.PhotoID]; !existed && result.Status != "created" {
+		return fmt.Errorf("cannot compensate photo without mutation ownership")
+	}
+
 	cleanupCtx := context.WithoutCancel(ctx)
 	fileIDs, err := s.currentPhotoFileIDs(cleanupCtx, userID, result.PhotoID)
 	if err != nil {

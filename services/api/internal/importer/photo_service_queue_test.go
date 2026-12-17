@@ -1,6 +1,7 @@
 package importer
 
 import (
+	"context"
 	"reflect"
 	"testing"
 	"time"
@@ -61,5 +62,23 @@ func TestPhotoQueueNumericMetadata(t *testing.T) {
 		if got, ok := queueFloat64(input); ok || got != 0 {
 			t.Errorf("queueFloat64(%T) = %v, %v, want 0, false", input, got, ok)
 		}
+	}
+}
+
+func TestQueuedPhotoCompensationRequiresCreationOwnership(t *testing.T) {
+	for _, status := range []string{"duplicate_exact", "duplicate_phash", "replaced", ""} {
+		t.Run(status, func(t *testing.T) {
+			defer func() {
+				if recover() != nil {
+					t.Error("compensation accessed storage before establishing creation ownership")
+				}
+			}()
+			// An incomplete journal must fail closed before accessing the database.
+			svc := &Service{DB: &database.DB{}}
+			result := &PhotoResult{PhotoID: "photo-a", Status: status}
+			if err := svc.compensateFailedQueuedPhotoResolve(context.Background(), "user-a", result, &queuedPhotoMutationSnapshot{}); err == nil {
+				t.Fatal("compensation accepted a photo not created by this resolution")
+			}
+		})
 	}
 }

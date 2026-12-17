@@ -18,6 +18,14 @@ func (s *Service) ResolveQueuedPhoto(ctx context.Context, userID, queueEntryID, 
 }
 
 func (s *Service) ResolveQueuedPhotoWithOptions(ctx context.Context, userID, queueEntryID, targetActivityID string, opts PhotoProcessOptions) (*PhotoResult, error) {
+	// Use the same cross-process lock as direct imports, including exact
+	// duplicates. The snapshot and compensation belong to this locked attempt.
+	unlockDedup, err := s.lockUserPhotoDedup(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer unlockDedup()
+
 	// 1. Load and validate queue item
 	item, err := s.DB.GetImportQueueItem(ctx, queueEntryID, userID)
 	if err != nil || item == nil {
@@ -62,7 +70,7 @@ func (s *Service) ResolveQueuedPhotoWithOptions(ctx context.Context, userID, que
 	if err != nil {
 		return nil, err
 	}
-	result, err := s.ProcessPhotoWithOptions(ctx, userID, targetActivityID, photoBytes, meta, opts)
+	result, err := s.processPhotoWithOptionsLocked(ctx, userID, targetActivityID, photoBytes, meta, opts)
 	if err != nil {
 		return nil, fmt.Errorf("process queued photo: %w", err)
 	}

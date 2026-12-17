@@ -1570,3 +1570,78 @@ func (p *recordingPhotoEmbedPublisher) PublishPhotoEmbed(ev event.PhotoEmbedEven
 	p.events = append(p.events, ev)
 	return nil
 }
+
+func TestProcessPhotoExactDuplicateWaitsForMutationLock(t *testing.T) {
+	ctx := context.Background()
+	svc, _, userID, activityID := newPhotoServiceStorageFixture(t)
+	body := jpegPhotoTestBytes(t, 24, 24, color.RGBA{R: 80, G: 120, B: 160, A: 255}, 90)
+	meta := PhotoMetadata{OriginalFilename: "locked-photo.jpg", ContentType: "image/jpeg"}
+	if _, err := svc.ProcessPhoto(ctx, userID, activityID, body, meta); err != nil {
+		t.Fatal(err)
+	}
+	unlock, err := svc.lockUserPhotoDedup(ctx, userID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unlock()
+
+	deadlineCtx, cancel := context.WithTimeout(ctx, 200*time.Millisecond)
+	defer cancel()
+	if _, err := svc.ProcessPhoto(deadlineCtx, userID, activityID, body, meta); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("exact duplicate must wait for mutation lock, got %v", err)
+	}
+}
+
+func TestResolveQueuedPhotoHoldsMutationLockThroughCleanup(t *testing.T) {
+	for _, failResolve := range []bool{false, true} {
+		t.Run(strconv.FormatBool(failResolve), func(t *testing.T) {
+			ctx := context.Background()
+			svc, pool, userID, activityID := newPhotoServiceStorageFixture(t)
+			body := jpegPhotoTestBytes(t, 24, 24, color.RGBA{R: 40, G: 90, B: 170, A: 255}, 90)
+			queued, err := svc.ProcessOrphanPhoto(ctx, userID, body, PhotoMetadata{
+				OriginalFilename: "queued-lock.jpg", ContentType: "image/jpeg",
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if failResolve {
+				installFailingImportQueueResolveTrigger(t, pool, queued.QueueEntryID)
+			}
+			checked := false
+			svc.ShadowFS = &photoCleanupLockObserver{ShadowFS: svc.ShadowFS, beforeDelete: func() {
+				checked = true
+				conn, err := pool.Acquire(ctx)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer conn.Release()
+				var available bool
+				key := "activity_photo_dedup:" + userID
+				if err := conn.QueryRow(ctx, `SELECT pg_try_advisory_lock(hashtextextended($1, 0))`, key).Scan(&available); err != nil {
+					t.Fatal(err)
+				}
+				if available {
+					_, _ = conn.Exec(ctx, `SELECT pg_advisory_unlock(hashtextextended($1, 0))`, key)
+					t.Error("queue cleanup must retain the photo mutation lock")
+				}
+			}}
+			_, err = svc.ResolveQueuedPhoto(ctx, userID, queued.QueueEntryID, activityID)
+			if (err != nil) != failResolve {
+				t.Fatalf("resolve error = %v, want failure %v", err, failResolve)
+			}
+			if !checked {
+				t.Fatal("expected storage cleanup")
+			}
+		})
+	}
+}
+
+type photoCleanupLockObserver struct {
+	shadowfs.ShadowFS
+	beforeDelete func()
+}
+
+func (s *photoCleanupLockObserver) Delete(ctx context.Context, userID, fileID string) error {
+	s.beforeDelete()
+	return s.ShadowFS.Delete(ctx, userID, fileID)
+}
