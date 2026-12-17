@@ -16,474 +16,101 @@ import functools
 import hashlib
 import itertools
 import json
-import operator
 import os
 import re
-import subprocess
 import sys
 import time
 import tomllib
 import urllib.error
 import urllib.parse
 import urllib.request
-from dataclasses import dataclass
 from pathlib import Path
 from typing import NamedTuple
 
-ISSUE_TITLE = "Version watch: pins that need a manual update"
-ISSUE_LABELS = ["dependencies", "chore", "ci"]
-ISSUE_AUTHOR = "github-actions[bot]"
-MARKER = "<!-- version-watch -->"
-STATE_RE = re.compile(r"<!-- version-watch-state: (\{.*\}) -->")
+# Keep direct execution and import-by-path working from any current directory.
+if str(Path(__file__).resolve().parent) not in sys.path:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-API_DOCKERFILE = "services/api/Dockerfile"
-GO_INVENTORY = "legal/dependency-inventory/go-api-modules.tsv"
-VISUALIZER = "services/api/cmd/lift_detect_viz/main.go"
-API_GO_MOD = "services/api/go.mod"
-ML_DOCKERFILE = "services/ml/Dockerfile"
-ML_REQUIREMENTS = "services/ml/requirements.txt"
-COMPOSE_FILE = "docker-compose.yml"
-ENV_EXAMPLE = ".env.example"
-DEPENDABOT_FILE = ".github/dependabot.yml"
-NVMRC = "frontend/.nvmrc"
-BASEMAP_MANIFEST = "frontend/basemap-assets.manifest.json"
-WORKFLOWS = r"^\.github/workflows/[^/]+\.ya?ml$"
-DOCKERFILES = r"(^|/)Dockerfile[^/]*$"
-GO_MODS = r"(^|/)go\.mod$"
-# Share of the job's 20 minutes that lookups may use; the issue sync needs the rest.
-LOOKUP_BUDGET_SECONDS = 12 * 60
-REQUEST_TIMEOUT_SECONDS = 30
-# A server that asks to wait longer than this for a retry is not waited for.
-RETRY_AFTER_CAP_SECONDS = 60
-# GitHub rejects issue bodies and comments above this many characters.
-BODY_LIMIT = 65536
-COMMENT_ROWS = 50
-RUNNER_IMAGES_README = "https://raw.githubusercontent.com/actions/runner-images/main/README.md"
-
-# Pin formats read from the tracked files; the tests require at least one find
-# for each, so a changed format fails there instead of dropping a pin silently.
-SPACE = r"(?:\s|\\\r?\n)+"  # whitespace or a line continuation
-FROM_PREFIX = rf"^(?i:from){SPACE}(?:--\S+{SPACE})*"
-# A reference that holds a variable is captured too, so that it can be refused.
-COPY_FROM_RE = rf"^(?i:copy){SPACE}(?:--\S+{SPACE})*?--from=(\S*[:/$]\S*)"
-CI_IMAGE_RE = r"^\s+image:\s*[\"']?([^\s\"'#]+)"
-GO_VERSION_FILE_RE = r"^\s+go-version-file:\s*[\"']?([^\s\"'#]+)"
-PYTHON_VERSION_RE = r"^\s+python-version:\s*[\"']?(\d+\.\d+)"
-# The label ends after the version: ubuntu-24.04-arm is another image family, which the
-# README table lookup in ga_ubuntu_runners does not cover either.
-RUNNER_RE = (
-    r"^\s+runs-on:\s*(?:\[\s*(?:[\"']?[\w.-]+[\"']?\s*,\s*)*?)?"
-    r"[\"']?ubuntu-(\d+\.\d+)(?![\w.-])"
+from version_watch_internal import (
+    policy as _policy,
+    repository as _repository,
 )
-DEBIAN_RE = rf"{FROM_PREFIX}(?:docker\.io/)?(?:library/)?debian:([a-z]+)"
 
-# Compose services whose major upgrades touch stored data, although no ignore
-# rule hides them.
-MANUAL_MAJOR_SERVICES = ["garage"]
-
-# Image tags such as v2.6.0, pg18 or 2.15-alpine.
-TAG_RE = re.compile(r"(pg|v)?(\d+(?:\.\d+)*)((?:-[a-z][a-z0-9]*)*)")
-SAFE_VERSION_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._+-]{0,80}$")
-SAFE_SPEC_RE = re.compile(r"^[0-9A-Za-z<>=!~.,* ]{0,120}$")
-MAJOR_UPDATE = "version-update:semver-major"
-UPDATE_TYPES = {
-    MAJOR_UPDATE: 0,
-    "version-update:semver-minor": 1,
-    "version-update:semver-patch": 2,
-}
-OPERATORS = {
-    ">=": operator.ge,
-    "<=": operator.le,
-    "==": operator.eq,
-    "!=": operator.ne,
-    ">": operator.gt,
-    "<": operator.lt,
-}
-
-
-class WatchError(Exception):
-    """A pin could not be read or a lookup did not give a usable answer."""
-
-
-# --- versions ----------------------------------------------------------------
-
-
-def release(version):
-    """Parse a final release such as 1.2.3 or v1.2; None for anything else."""
-    match = re.fullmatch(r"v?(\d+(?:\.\d+)*)", version)
-    return tuple(int(p) for p in match[1].split(".")) if match else None
-
-
-def require_release(version, what):
-    parsed = release(version)
-    if parsed is None:
-        raise WatchError(f"{what}: {version!r} is not a release version")
-    return parsed
-
-
-def newest(versions, what):
-    found = [v for v in versions if release(v) is not None]
-    if not found:
-        raise WatchError(f"{what}: no release version found")
-    return max(found, key=lambda v: (release(v), len(v)))
-
-
-def satisfies(version, spec):
-    """Evaluate a comma separated version specifier for a final release."""
-    have = require_release(version, "version")
-    for clause in filter(None, (c.strip() for c in spec.split(","))):
-        match = re.fullmatch(r"(>=|<=|==|!=|>|<)\s*(\d+(?:\.\d+)*)", clause)
-        if not match:
-            raise WatchError(f"unsupported version clause {clause!r}")
-        want = release(match[2])
-        width = max(len(have), len(want))
-        padded = (v + (0,) * (width - len(v)) for v in (have, want))
-        if not OPERATORS[match[1]](*padded):
-            return False
-    return True
-
-
-def safe(value, pattern=SAFE_VERSION_RE):
-    """Refuse upstream strings that could inject markup into the issue."""
-    if not isinstance(value, str) or not pattern.fullmatch(value):
-        raise WatchError(f"unexpected characters in upstream value {value!r:.100}")
-    return value
-
-
-# --- repository --------------------------------------------------------------
-
-
-class Repo:
-    def __init__(self, root, files=None):
-        self.root = Path(root)
-        if files is None:
-            command = ["git", "-C", str(root), "ls-files", "-z"]
-            listing = subprocess.run(command, check=True, capture_output=True, text=True)
-            files = filter(None, listing.stdout.split("\0"))
-        self.files = sorted(files)
-
-    def read(self, path):
-        try:
-            return (self.root / path).read_text(encoding="utf-8")
-        except OSError as err:
-            raise WatchError(f"cannot read {path}: {err}") from err
-
-    def matching(self, pattern):
-        return [f for f in self.files if re.search(pattern, f)]
-
-    def occurrences(self, files, pattern):
-        """{match of pattern: [files]} over the files whose path matches `files`."""
-        found = {}
-        for path in self.matching(files):
-            for value in re.findall(pattern, self.read(path), re.M):
-                found.setdefault(value, set()).add(path)
-        return {value: sorted(paths) for value, paths in found.items()}
-
-
-def find(pattern, text, what):
-    match = re.search(pattern, text, re.M)
-    if not match:
-        raise WatchError(f"pin not found: {what}")
-    return match
-
-
-def split_image(ref):
-    """Split an image reference into registry, repository, tag and digest."""
-    ref, _, digest = ref.partition("@")
-    tag = None
-    if ":" in ref.rsplit("/", 1)[-1]:
-        ref, tag = ref.rsplit(":", 1)
-    first, _, rest = ref.partition("/")
-    if rest and ("." in first or ":" in first or first == "localhost"):
-        registry, name = first, rest
-    else:
-        registry, name = "docker.io", ref
-    if registry == "docker.io" and "/" not in name:
-        name = "library/" + name
-    return registry, name, tag, digest or None
-
-
-def compose_images(repo):
-    """Map each compose service to its split image reference."""
-    images, service = {}, None
-    for line in repo.read(COMPOSE_FILE).splitlines():
-        if header := re.match(r"  ([\w-]+):\s*$", line):
-            service = header[1]
-        elif image := re.match(r"    image:\s*[\"']?([^\s\"'#]+)", line):
-            images[service] = split_image(image[1])
-    if not images:
-        raise WatchError(f"pin not found: no service images in {COMPOSE_FILE}")
-    return images
-
-
-LIST_ITEM_RE = re.compile(r"""\s*(?:"([^"]*)"|'([^']*)'|([^\s,"'][^,"']*?))\s*(?:,|$)""")
-
-
-def inline_list(text, where):
-    """Parse the inside of an inline YAML list; a quoted item may contain commas."""
-    text, values, pos = text.strip(), [], 0
-    while pos < len(text):
-        match = LIST_ITEM_RE.match(text, pos)
-        if not match:
-            raise WatchError(f"{where}: cannot read the list [{text}]")
-        values.append(next(g for g in match.groups() if g is not None))
-        pos = match.end()
-    return values
-
-
-def normal_directory(directory):
-    return "/" + directory.strip("/")
-
-
-def parse_ignores(repo):
-    """Read the ignore rules of dependabot.yml (inline lists only).
-
-    Every update entry needs a package-ecosystem and a directory; the directory is
-    normalised, so `services/ml`, `/services/ml/` and `/services/ml` are one place.
-    An entry with `directories` is fine as long as it has no ignore rules, because
-    the rules could not be assigned to one place.
-    """
-    rules, entry, updates = [], None, False
-    seen_updates = False
-    entry_depth = ignore_depth = None
-
-    def finish():
-        if entry is None:
-            return
-        if not (entry["ecosystem"] and (entry["directory"] or entry["directories"])):
-            raise WatchError(
-                f"{DEPENDABOT_FILE}:{entry['line']}: an update entry needs "
-                "`package-ecosystem` and `directory`"
-            )
-        if entry["rules"] and entry["directories"]:
-            raise WatchError(
-                f"{DEPENDABOT_FILE}:{entry['directories']}: ignore rules together with "
-                "`directories` are not supported"
-            )
-        for rule in entry["rules"]:
-            rules.append({"ecosystem": entry["ecosystem"], "directory": entry["directory"]} | rule)
-
-    for number, raw in enumerate(repo.read(DEPENDABOT_FILE).splitlines(), 1):
-        line = raw.strip()
-        if not line or line.startswith("#"):
-            continue
-        where = f"{DEPENDABOT_FILE}:{number}"
-        depth = len(raw) - len(raw.lstrip())
-        if depth == 0 and not (updates and line.startswith("-")):
-            finish()
-            entry, entry_depth, ignore_depth = None, None, None
-            updates = line == "updates:"
-            seen_updates = seen_updates or updates
-            continue
-        if not updates:
-            continue
-        if line.startswith("-") and entry_depth in (None, depth):
-            finish()
-            entry = {
-                "ecosystem": None,
-                "directory": None,
-                "directories": None,
-                "rules": [],
-                "line": number,
-            }
-            entry_depth, ignore_depth = depth, None
-            line = line[1:].strip()
-            if not line:
-                continue
-        if entry is None:
-            raise WatchError(f"{where}: unsupported structure under `updates`")
-        in_ignore = ignore_depth is not None and (
-            depth > ignore_depth or (depth == ignore_depth and line.startswith("-"))
-        )
-        if in_ignore:
-            name = re.fullmatch(r"-\s*dependency-name:\s*[\"']?([^\"'\s#]+)[\"']?", line)
-            listed = re.fullmatch(r"(versions|update-types):\s*\[(.*)\]\s*(?:#.*)?", line)
-            if name:
-                entry["rules"].append({"name": name[1]})
-            elif listed and entry["rules"]:
-                values = inline_list(listed[2], where)
-                if listed[1] == "update-types" and not set(values) <= set(UPDATE_TYPES):
-                    raise WatchError(f"{where}: unsupported update type in {values}")
-                entry["rules"][-1][listed[1]] = values
-            else:
-                raise WatchError(f"{where}: unsupported ignore rule")
-            continue
-        ignore_depth = None
-        key = re.fullmatch(r"(package-ecosystem|directory):\s*[\"']?([^\"'\s#]+)[\"']?", line)
-        if re.fullmatch(r"ignore:\s*(?:#.*)?", line):
-            ignore_depth = depth
-        elif re.match(r"[\"']?ignore[\"']?\s*:", line):
-            # Skipping such a line would drop every rule of the entry without a word.
-            raise WatchError(f"{where}: write `ignore:` as a plain block list")
-        elif line.startswith("directories:"):
-            entry["directories"] = number
-        elif key:
-            field = "ecosystem" if key[1] == "package-ecosystem" else "directory"
-            if entry[field]:
-                raise WatchError(f"{where}: duplicate `{key[1]}` in one update entry")
-            entry[field] = key[2] if field == "ecosystem" else normal_directory(key[2])
-    finish()
-    if not seen_updates:
-        raise WatchError(f"{DEPENDABOT_FILE}: no `updates` list")
-    return rules
-
-
-def ignores(repo, ecosystem, directory):
-    """The ignore rules of one ecosystem entry; rules elsewhere do not apply."""
-    return [
-        r for r in parse_ignores(repo) if (r["ecosystem"], r["directory"]) == (ecosystem, directory)
-    ]
-
-
-def update_level(current, candidate):
-    """0, 1 or 2 when the candidate is a major, minor or patch update of current."""
-    old, new = (release(v) + (0, 0, 0) for v in (current, candidate))
-    return 0 if new[0] != old[0] else 1 if new[1] != old[1] else 2
-
-
-def pinned_version(spec):
-    """The version Dependabot reads from a pip requirement; only `==`/`===` pins have one."""
-    match = re.fullmatch(r"===?\s*([0-9][0-9.]*)", spec)
-    return match[1] if match else None
-
-
-def suppressed(rule, current, candidate):
-    """Would the Dependabot ignore rule hide the candidate version?
-
-    As in Dependabot, `versions` and `update-types` add up: a candidate that
-    either one matches is ignored, and a rule with neither ignores everything.
-    `current` is the version Dependabot knows for the dependency, None for a
-    range requirement: update types are then measured against nothing and match
-    no candidate.
-    """
-    specs, types = rule.get("versions"), rule.get("update-types")
-    if not specs and not types:
-        return True
-    if any(satisfies(candidate, spec) for spec in specs or ()):
-        return True
-    if current is None:
-        return False
-    return update_level(current, candidate) in {UPDATE_TYPES[t] for t in types or ()}
-
-
-def rule_text(rule):
-    """The ranges and update types of a rule, as shown in the issue."""
-    found = [
-        *rule.get("versions", []),
-        *(t.rpartition("-")[2] for t in rule.get("update-types", [])),
-    ]
-    return ", ".join(found) or "all versions"
-
-
-def requirement(text, name):
-    """Return (specifier, pinned or lower-bound version) of a requirement."""
-    spec = find(
-        rf"^{re.escape(name)}(?:\[[^\]\n]*\])?[ \t]*([<>=!~][^;#\n]*)",
-        text,
-        f"{name} in {ML_REQUIREMENTS}",
-    )[1].strip()
-    return spec, find(r"(?:==|>=|~=)\s*([0-9][0-9.]*)", spec, f"{name} lower bound")[1]
-
-
-def granite_pin(text):
-    match = find(
-        r"^granite-tsfm\s*@\s*git\+https://github\.com/([\w.-]+/[\w.-]+?)(?:\.git)?"
-        r"@([0-9a-f]{40})\s*$",
-        text,
-        f"granite-tsfm commit in {ML_REQUIREMENTS}",
-    )
-    return match[1], match[2]
-
-
-def ml_python(dockerfile):
-    return find(rf"{FROM_PREFIX}python:(\d+\.\d+)", dockerfile, "ML python base image")[1]
-
-
-def torch_pin(dockerfile):
-    """Return (torch version, wheel index URL) of the ML image."""
-    version = find(
-        r"^ARG TORCH_PACKAGE=[\"']?torch==([0-9.]+(?:\+[\w.]+)?)", dockerfile, "ARG TORCH_PACKAGE"
-    )
-    index = find(
-        r"^ARG TORCH_INDEX_URL=[\"']?(https://[^\s\"']+)", dockerfile, "ARG TORCH_INDEX_URL"
-    )
-    return version[1], index[1]
-
-
-def torch_pins(repo):
-    """Return (base version, build suffix, wheel index URL, files) after cross-checking every pin."""
-    version, index = torch_pin(repo.read(ML_DOCKERFILE))
-    found = {ML_DOCKERFILE: version}
-    patterns = {
-        COMPOSE_FILE: r"^\s+TORCH_PACKAGE:\s*\$\{ML_TORCH_PACKAGE:-torch==([0-9.]+(?:\+[\w.]+)?)",
-        ENV_EXAMPLE: r"^ML_TORCH_PACKAGE=torch==([0-9.]+(?:\+[\w.]+)?)",
-    }
-    for path, pattern in patterns.items():
-        found[path] = find(pattern, repo.read(path), f"torch version in {path}")[1]
-    if set(found.values()) != {version}:
-        raise WatchError(f"torch pins disagree: {found}")
-    spec = requirement(repo.read(ML_REQUIREMENTS), "torch")[0]
-    base, suffix, build = version.partition("+")
-    if not satisfies(base, spec):
-        raise WatchError(f"torch {version} does not satisfy `{spec}` in {ML_REQUIREMENTS}")
-    return base, suffix + build, index, list(found)
-
-
-def go_version(repo, path):
-    """The Go a module is built with: its toolchain line, else its go line."""
-    text = repo.read(path)
-    match = re.search(r"^toolchain go(\S+)", text, re.M) or find(
-        r"^go (\d+(?:\.\d+)+)\s*$", text, f"go directive in {path}"
-    )
-    require_release(match[1], path)
-    return match[1]
-
-
-def go_mod_directives(text):
-    """Yield (verb, arguments) per directive; lines of a block get the block's verb."""
-    block = None
-    for line in map(str.strip, text.splitlines()):
-        if block:
-            block = None if re.fullmatch(r"\)\s*(//.*)?", line) else block
-            if block and line and not line.startswith("//"):
-                yield block, line
-        elif opening := re.fullmatch(r"(\w+)\s*\(\s*(//.*)?", line):
-            block = opening[1]
-        elif line and not line.startswith("//"):
-            verb, _, rest = line.partition(" ")
-            yield verb, rest.strip()
-
-
-def go_direct_requirements(text):
-    """Direct requirements of a go.mod, without those replaced by a local path.
-
-    A module replaced by another module still counts: the replacement does not
-    change which major versions of the original exist.
-    """
-    replaced, found = set(), {}
-    for verb, rest in go_mod_directives(text.replace("\t", " ")):
-        if verb == "replace":
-            old, _, new = rest.partition("=>")
-            if new.split()[:1] and new.split()[0].startswith((".", "/")):
-                replaced.add(old.split()[0])
-        elif verb == "require":
-            match = re.fullmatch(r"(\S+)\s+(v\S+)\s*(//.*)?", rest)
-            if match and "indirect" not in (match[3] or ""):
-                found[match[1]] = match[2]
-    return {module: version for module, version in found.items() if module not in replaced}
-
-
-def next_major_path(module, version, step=1):
-    if gopkg := re.fullmatch(r"(gopkg\.in/.+)\.v(\d+)", module):
-        return f"{gopkg[1]}.v{int(gopkg[2]) + step}"
-    if suffix := re.fullmatch(r"(.+)/v(\d+)", module):
-        return f"{suffix[1]}/v{int(suffix[2]) + step}"
-    # Version 0 and 1 share the unsuffixed path; +incompatible can be higher.
-    major = max(int(version[1:].split(".")[0]), 1)
-    return f"{module}/v{major + step}"
-
-
-# --- upstream ----------------------------------------------------------------
+# Keep these helpers available through the command module.
+API_DOCKERFILE = _policy.API_DOCKERFILE
+API_GO_MOD = _policy.API_GO_MOD
+BASEMAP_MANIFEST = _policy.BASEMAP_MANIFEST
+BODY_LIMIT = _policy.BODY_LIMIT
+CI_IMAGE_RE = _policy.CI_IMAGE_RE
+COMMENT_ROWS = _policy.COMMENT_ROWS
+COMPOSE_FILE = _policy.COMPOSE_FILE
+COPY_FROM_RE = _policy.COPY_FROM_RE
+DEBIAN_RE = _policy.DEBIAN_RE
+DEPENDABOT_FILE = _policy.DEPENDABOT_FILE
+DOCKERFILES = _policy.DOCKERFILES
+ENV_EXAMPLE = _policy.ENV_EXAMPLE
+FROM_PREFIX = _policy.FROM_PREFIX
+GO_INVENTORY = _policy.GO_INVENTORY
+GO_MODS = _policy.GO_MODS
+GO_VERSION_FILE_RE = _policy.GO_VERSION_FILE_RE
+ISSUE_AUTHOR = _policy.ISSUE_AUTHOR
+ISSUE_LABELS = _policy.ISSUE_LABELS
+ISSUE_TITLE = _policy.ISSUE_TITLE
+Item = _policy.Item
+LOOKUP_BUDGET_SECONDS = _policy.LOOKUP_BUDGET_SECONDS
+MAJOR_UPDATE = _policy.MAJOR_UPDATE
+MANUAL_MAJOR_SERVICES = _policy.MANUAL_MAJOR_SERVICES
+MARKER = _policy.MARKER
+ML_DOCKERFILE = _policy.ML_DOCKERFILE
+ML_REQUIREMENTS = _policy.ML_REQUIREMENTS
+NVMRC = _policy.NVMRC
+OPERATORS = _policy.OPERATORS
+PYTHON_VERSION_RE = _policy.PYTHON_VERSION_RE
+REQUEST_TIMEOUT_SECONDS = _policy.REQUEST_TIMEOUT_SECONDS
+RETRY_AFTER_CAP_SECONDS = _policy.RETRY_AFTER_CAP_SECONDS
+RUNNER_IMAGES_README = _policy.RUNNER_IMAGES_README
+RUNNER_RE = _policy.RUNNER_RE
+SAFE_SPEC_RE = _policy.SAFE_SPEC_RE
+SAFE_VERSION_RE = _policy.SAFE_VERSION_RE
+SPACE = _policy.SPACE
+STATE_RE = _policy.STATE_RE
+TAG_RE = _policy.TAG_RE
+UPDATE_TYPES = _policy.UPDATE_TYPES
+VISUALIZER = _policy.VISUALIZER
+WORKFLOWS = _policy.WORKFLOWS
+WatchError = _policy.WatchError
+newest = _policy.newest
+older = _policy.older
+pinned_version = _policy.pinned_version
+release = _policy.release
+require_release = _policy.require_release
+rule_text = _policy.rule_text
+safe = _policy.safe
+satisfies = _policy.satisfies
+suppressed = _policy.suppressed
+update_level = _policy.update_level
+
+LIST_ITEM_RE = _repository.LIST_ITEM_RE
+Repo = _repository.Repo
+compose_ignores = _repository.compose_ignores
+compose_images = _repository.compose_images
+find = _repository.find
+go_direct_requirements = _repository.go_direct_requirements
+go_mod_directives = _repository.go_mod_directives
+go_version = _repository.go_version
+granite_pin = _repository.granite_pin
+ignores = _repository.ignores
+inline_list = _repository.inline_list
+ml_ignores = _repository.ml_ignores
+ml_python = _repository.ml_python
+next_major_path = _repository.next_major_path
+normal_directory = _repository.normal_directory
+parse_ignores = _repository.parse_ignores
+pyproject_limits = _repository.pyproject_limits
+requirement = _repository.requirement
+split_image = _repository.split_image
+torch_pin = _repository.torch_pin
+torch_pins = _repository.torch_pins
 
 
 def retry_after(headers):
@@ -727,22 +354,6 @@ def torch_wheels(net, index, suffix):
     return wheels
 
 
-def pyproject_limits(text):
-    """Return requires-python and the dependency specifiers the watch relies on."""
-    project = tomllib.loads(text)["project"]
-    requires_python = safe(project.get("requires-python", ""), SAFE_SPEC_RE)
-    dependencies = {}
-    for entry in project.get("dependencies", []):
-        match = re.fullmatch(r"([\w.-]+)(?:\[[^\]]*\])?\s*([^;]*)(;.*)?", entry.strip())
-        name = match and re.sub(r"[-_.]+", "-", match[1]).lower()
-        if name not in ("torch", "scikit-learn", "transformers"):
-            continue
-        if match[3]:
-            raise WatchError(f"environment marker on {name} is not supported")
-        dependencies[name] = safe(match[2].strip(" ()"), SAFE_SPEC_RE)
-    return requires_python, dependencies
-
-
 class Granite(NamedTuple):
     name: str
     sha: str
@@ -786,61 +397,6 @@ def granite_releases(repo, net):
     return pinned, pinned if behind in ("identical", "ahead") else granite(
         latest_tag, latest_sha, False
     )
-
-
-# --- checks ------------------------------------------------------------------
-
-
-@dataclass
-class Item:
-    key: str
-    component: str
-    current: str
-    available: str
-    where: list
-    why: str
-    # The tracking issue gets a comment when an item newly becomes outdated, not
-    # for every upstream release (some tools release weekly). A signal asks for
-    # another comment when it changes: set it where each step matters, namely
-    # every Go release (security fixes), a new major of a Go module or data
-    # service, a new version line of a copied or CI image, a new Node.js major or
-    # a change of its LTS status, a new Python minor or a change in which minors
-    # the ML image could use, and a different usable torch version. The table
-    # always shows the current available version.
-    signal: str = ""
-
-    def entry(self):
-        row = [self.component, self.current, self.available, self.where, self.why]
-        return [self.signal, *row]
-
-
-def older(found, latest, key, component, why, label="{}"):
-    """One row for each version in {version: files} that is behind latest."""
-    return [
-        Item(
-            f"{key}-{version}",
-            component,
-            label.format(version),
-            label.format(latest),
-            where,
-            why,
-        )
-        for version, where in sorted(found.items())
-        if release(version) < release(latest)
-    ]
-
-
-def ml_ignores(repo):
-    return ignores(repo, "pip", "/" + str(Path(ML_REQUIREMENTS).parent))
-
-
-def compose_ignores(repo):
-    """The ignore rules of the compose entry; only a major ignore by name is supported."""
-    rules = ignores(repo, "docker-compose", "/")
-    for rule in rules:
-        if rule.get("update-types") != [MAJOR_UPDATE] or "versions" in rule:
-            raise WatchError(f"unsupported ignore rule for {rule['name']}")
-    return rules
 
 
 def sklearn_blocker(releases, minor, spec):
@@ -1588,9 +1144,6 @@ CHECKS = [
     ("visualizer assets", check_visualizer),
     ("basemap assets", check_basemap_assets),
 ]
-
-
-# --- report and tracking issue -----------------------------------------------
 
 
 def run_checks(repo, net, checks=CHECKS):
