@@ -13,8 +13,10 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -955,4 +957,196 @@ func writeTempZipForLegacySignature(t *testing.T, content []byte) string {
 		t.Fatalf("write legacy zip: %v", err)
 	}
 	return path
+}
+
+func TestWriteImportArtifactObjectCleansUpFailedWrites(t *testing.T) {
+	commitErr := errors.New("commit failed")
+	for _, tc := range []struct {
+		name       string
+		copyError  bool
+		cancel     bool
+		commitErr  error
+		wantErr    error
+		wantAborts int
+	}{
+		{name: "success"},
+		{name: "copy failure", copyError: true, wantErr: io.ErrUnexpectedEOF, wantAborts: 1},
+		{name: "commit failure", commitErr: commitErr, wantErr: commitErr, wantAborts: 1},
+		{name: "canceled commit", cancel: true, wantErr: context.Canceled, wantAborts: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store, importsDir := newImportCleanupStore(t)
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			store.commitErr = tc.commitErr
+			if tc.cancel {
+				store.beforeCommit = cancel
+			}
+			var data io.Reader = strings.NewReader("artifact contents")
+			if tc.copyError {
+				data = io.MultiReader(data, iotest.ErrReader(io.ErrUnexpectedEOF))
+			}
+			h := &Handler{ArtifactStore: store}
+			ref, err := h.writeImportArtifactObject(ctx, uuid.NewString(), uuid.NewString(),
+				gdprartifacts.RoleFilesZIP, "files-0001.zip", "application/zip", time.Now().Add(time.Hour), data)
+			if !errors.Is(err, tc.wantErr) {
+				t.Fatalf("writeImportArtifactObject error = %v, want %v", err, tc.wantErr)
+			}
+			wantFiles := 0
+			if tc.wantErr == nil {
+				wantFiles = 1
+				r, err := store.Open(context.Background(), ref, nil)
+				if err != nil {
+					t.Fatalf("open committed artifact: %v", err)
+				}
+				defer r.Close()
+				body, err := io.ReadAll(r)
+				if err != nil || string(body) != "artifact contents" {
+					t.Fatalf("committed contents = %q, error = %v", body, err)
+				}
+			}
+			assertImportCleanup(t, store, importsDir, tc.wantAborts, 0, wantFiles)
+		})
+	}
+}
+
+func TestMultipartImportPartWriterCleanup(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		cancelBefore bool
+		cancelAfter  bool
+		wrongData    bool
+		wantStatus   int
+		wantAborts   int
+		wantDeletes  int
+		wantFiles    int
+	}{
+		{name: "success", wantStatus: http.StatusAccepted, wantFiles: 1},
+		{name: "canceled commit", cancelBefore: true, wantStatus: http.StatusInternalServerError, wantAborts: 1},
+		{name: "canceled metadata update", cancelAfter: true, wantStatus: http.StatusInternalServerError, wantDeletes: 1},
+		{name: "checksum mismatch", wrongData: true, wantStatus: http.StatusBadRequest, wantDeletes: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h, userID, _ := newMultipartImportHandlerForTest(t)
+			data := []byte("part contents")
+			jobID := createMultipartImportSessionForTest(t, h, userID, []multipartExpectedPart{
+				{name: "files-0001.zip", role: "files", data: data},
+			})
+			store, importsDir := newImportCleanupStore(t)
+			h.ArtifactStore = store
+			if tc.wrongData {
+				data = []byte("wrong")
+			}
+			req := newPartUploadRequest(t, userID, jobID, "files-0001.zip", data)
+			ctx, cancel := context.WithCancel(req.Context())
+			defer cancel()
+			if tc.cancelBefore {
+				store.beforeCommit = cancel
+			}
+			if tc.cancelAfter {
+				store.afterCommit = cancel
+			}
+			w := httptest.NewRecorder()
+			h.DataImportMultipartPart(w, req.WithContext(ctx))
+			if w.Code != tc.wantStatus {
+				t.Fatalf("upload status = %d, want %d: %s", w.Code, tc.wantStatus, w.Body.String())
+			}
+			assertImportCleanup(t, store, importsDir, tc.wantAborts, tc.wantDeletes, tc.wantFiles)
+			_, upload, err := h.loadImportUpload(context.Background(), jobID, userID)
+			if err != nil {
+				t.Fatalf("load upload state: %v", err)
+			}
+			for _, part := range upload.Parts {
+				if part.Name == "files-0001.zip" && (part.Receiving || part.Received != (tc.wantStatus == http.StatusAccepted)) {
+					t.Fatalf("unexpected part state: receiving=%v received=%v", part.Receiving, part.Received)
+				}
+			}
+		})
+	}
+}
+
+type importCleanupStore struct {
+	*gdprartifacts.LocalStore
+	writer       *importCleanupWriter
+	beforeCommit func()
+	afterCommit  func()
+	commitErr    error
+	deleteCalls  int
+}
+
+type importCleanupWriter struct {
+	gdprartifacts.ObjectWriter
+	store       *importCleanupStore
+	abortCalls  int
+	abortCtxErr error
+}
+
+func newImportCleanupStore(t *testing.T) (*importCleanupStore, string) {
+	t.Helper()
+	importsDir := t.TempDir()
+	local, err := gdprartifacts.NewLocalStore(t.TempDir(), importsDir)
+	if err != nil {
+		t.Fatalf("NewLocalStore: %v", err)
+	}
+	return &importCleanupStore{LocalStore: local}, importsDir
+}
+
+func (s *importCleanupStore) CreateWriter(ctx context.Context, spec gdprartifacts.ObjectSpec) (gdprartifacts.ObjectWriter, error) {
+	writer, err := s.LocalStore.CreateWriter(ctx, spec)
+	if err != nil {
+		return nil, err
+	}
+	s.writer = &importCleanupWriter{ObjectWriter: writer, store: s}
+	return s.writer, nil
+}
+
+func (s *importCleanupStore) Delete(ctx context.Context, ref gdprartifacts.ObjectRef) error {
+	s.deleteCalls++
+	return s.LocalStore.Delete(ctx, ref)
+}
+
+func (w *importCleanupWriter) Commit(ctx context.Context) (gdprartifacts.ObjectRef, error) {
+	if w.store.beforeCommit != nil {
+		w.store.beforeCommit()
+	}
+	if w.store.commitErr != nil {
+		return gdprartifacts.ObjectRef{}, w.store.commitErr
+	}
+	ref, err := w.ObjectWriter.Commit(ctx)
+	if err == nil && w.store.afterCommit != nil {
+		w.store.afterCommit()
+	}
+	return ref, err
+}
+
+func (w *importCleanupWriter) Abort(ctx context.Context) error {
+	w.abortCalls++
+	w.abortCtxErr = ctx.Err()
+	return w.ObjectWriter.Abort(ctx)
+}
+
+func assertImportCleanup(t *testing.T, store *importCleanupStore, importsDir string, wantAborts, wantDeletes, wantFiles int) {
+	t.Helper()
+	if store.writer == nil {
+		t.Fatal("no artifact writer created")
+	}
+	if store.writer.abortCalls != wantAborts || store.writer.abortCtxErr != nil || store.deleteCalls != wantDeletes {
+		t.Errorf("cleanup: aborts=%d abort context error=%v deletes=%d; want aborts=%d live context deletes=%d",
+			store.writer.abortCalls, store.writer.abortCtxErr, store.deleteCalls, wantAborts, wantDeletes)
+	}
+	if _, err := store.writer.Write(nil); err == nil {
+		t.Error("artifact writer remains open after request")
+	}
+	files := 0
+	if err := filepath.WalkDir(importsDir, func(_ string, entry os.DirEntry, err error) error {
+		if err == nil && !entry.IsDir() {
+			files++
+		}
+		return err
+	}); err != nil {
+		t.Fatalf("inspect artifact files: %v", err)
+	}
+	if files != wantFiles {
+		t.Errorf("artifact files = %d, want %d", files, wantFiles)
+	}
 }

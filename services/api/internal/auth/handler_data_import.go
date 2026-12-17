@@ -714,7 +714,11 @@ func (h *Handler) writeImportArtifactObject(ctx context.Context, userID, jobID s
 		_ = writer.Abort(context.Background())
 		return gdprartifacts.ObjectRef{}, err
 	}
-	return writer.Commit(ctx)
+	ref, err := writer.Commit(ctx)
+	if err != nil {
+		_ = writer.Abort(context.Background())
+	}
+	return ref, err
 }
 
 func (h *Handler) DataImportMultipartPart(w http.ResponseWriter, r *http.Request) {
@@ -775,6 +779,7 @@ func (h *Handler) DataImportMultipartPart(w http.ResponseWriter, r *http.Request
 	}
 	ref, err := writer.Commit(ctx)
 	if err != nil {
+		_ = writer.Abort(context.Background())
 		httputil.WriteJSONNoCache(w, http.StatusInternalServerError, map[string]string{"error": "internal"})
 		return
 	}
