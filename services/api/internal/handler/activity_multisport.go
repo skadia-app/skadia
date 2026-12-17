@@ -3,12 +3,14 @@ package handler
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
 	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/model"
@@ -173,14 +175,6 @@ func (h *Handler) GroupActivities(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Use the earliest started_at as the parent timestamp.
-	earliest := activities[0].StartedAt
-	for _, a := range activities[1:] {
-		if a.StartedAt.Before(earliest) {
-			earliest = a.StartedAt
-		}
-	}
-
 	title := req.Title
 	if title == "" {
 		title = "Multisport"
@@ -191,22 +185,15 @@ func (h *Handler) GroupActivities(w http.ResponseWriter, r *http.Request) {
 		UserID:    userID,
 		SportType: "multisport",
 		Title:     &title,
-		StartedAt: earliest,
 	}
-	if err := h.DB.InsertMultisportParent(ctx, parent); err != nil {
-		slog.Error("group activities: insert parent failed", "error", err)
+	if err := h.DB.CreateMultisportGroup(ctx, parent, req.ActivityIDs); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "one or more activities not found", r.URL.Path)
+			return
+		}
+		slog.Error("group activities: create group failed", "error", err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to create multisport group", r.URL.Path)
 		return
-	}
-
-	if err := h.DB.SetActivitiesParent(ctx, userID, req.ActivityIDs, parent.ID); err != nil {
-		slog.Error("group activities: set parent failed", "error", err)
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to link activities to group", r.URL.Path)
-		return
-	}
-
-	if err := h.DB.AggregateParentMetrics(ctx, parent.ID); err != nil {
-		slog.Warn("GroupActivities: aggregate metrics failed", "parent_id", parent.ID, "error", err)
 	}
 
 	httputil.WriteJSON(w, http.StatusCreated, parent)

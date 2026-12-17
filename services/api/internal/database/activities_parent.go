@@ -3,6 +3,7 @@ package database
 import (
 	"context"
 	"fmt"
+	"math/rand/v2"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -15,7 +16,11 @@ import (
 // AggregateParentMetrics after all children are inserted.
 // file_hash is stored so re-imports of the same file can detect the existing parent.
 func (db *DB) InsertMultisportParent(ctx context.Context, act *model.Activity) error {
-	_, err := db.Pool.Exec(ctx, `
+	return insertMultisportParent(ctx, db.Pool, act)
+}
+
+func insertMultisportParent(ctx context.Context, q rowQuerier, act *model.Activity) error {
+	_, err := q.Exec(ctx, `
 		INSERT INTO activities (
 			id, user_id, sport_type, sub_type, title, started_at, file_hash,
 			is_indoor, is_electric, is_virtual, exclude_from_heatmap, has_gps,
@@ -484,18 +489,100 @@ func (db *DB) GetActivitiesByIDs(ctx context.Context, userID string, ids []strin
 	return result, rows.Err()
 }
 
-// SetActivitiesParent sets parent_id on multiple activities (with ownership check).
-func (db *DB) SetActivitiesParent(ctx context.Context, userID string, activityIDs []string, parentID string) error {
-	_, err := db.Pool.Exec(ctx,
-		`UPDATE activities SET parent_id = $1
-		 WHERE id = ANY($2::uuid[]) AND user_id = $3`,
-		parentID, activityIDs, userID)
-	return err
+// beginMultisportGroupTx takes the importer's per-user decision lock before
+// any row locks. Contention rolls back the transaction and releases the pool
+// slot before retrying, so even a one-connection pool can make progress.
+func (db *DB) beginMultisportGroupTx(ctx context.Context, userID string) (pgx.Tx, error) {
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+	backoff := 10 * time.Millisecond
+	for {
+		tx, err := db.Pool.Begin(ctx)
+		if err != nil {
+			return nil, err
+		}
+		var acquired bool
+		err = tx.QueryRow(ctx, `SELECT pg_try_advisory_xact_lock(
+			hashtextextended('activity_postprocess:!multisport:' || $1, 0))`, userID).Scan(&acquired)
+		if err == nil && acquired {
+			return tx, nil
+		}
+		rollbackCtx, rollbackCancel := context.WithTimeout(context.Background(), 5*time.Second)
+		rollbackErr := tx.Rollback(rollbackCtx)
+		rollbackCancel()
+		if err != nil {
+			return nil, err
+		}
+		if rollbackErr != nil {
+			return nil, rollbackErr
+		}
+		timer := time.NewTimer(backoff + time.Duration(rand.Int64N(int64(backoff/2))))
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return nil, ctx.Err()
+		case <-timer.C:
+		}
+		backoff = min(backoff*2, 100*time.Millisecond)
+	}
+}
+
+// CreateMultisportGroup commits the parent, owned child links and aggregated
+// metrics together. The locked selection must still contain every requested ID.
+func (db *DB) CreateMultisportGroup(ctx context.Context, parent *model.Activity, activityIDs []string) error {
+	tx, err := db.beginMultisportGroupTx(ctx, parent.UserID)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		rollbackCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = tx.Rollback(rollbackCtx)
+	}()
+	// Lock children in a stable order before inserting the new parent.
+	// No stream or decision locks are acquired after these row locks.
+	rows, err := tx.Query(ctx, `SELECT started_at FROM activities
+		WHERE id = ANY($1::uuid[]) AND user_id = $2 ORDER BY id FOR UPDATE`, activityIDs, parent.UserID)
+	if err != nil {
+		return err
+	}
+	starts, err := pgx.CollectRows(rows, pgx.RowTo[time.Time])
+	if err != nil {
+		return err
+	}
+	if len(starts) < 2 || len(starts) != len(activityIDs) {
+		return pgx.ErrNoRows
+	}
+	parent.StartedAt = starts[0]
+	for _, start := range starts[1:] {
+		if start.Before(parent.StartedAt) {
+			parent.StartedAt = start
+		}
+	}
+	if err := insertMultisportParent(ctx, tx, parent); err != nil {
+		return err
+	}
+	tag, err := tx.Exec(ctx, `UPDATE activities SET parent_id = $1
+		WHERE id = ANY($2::uuid[]) AND user_id = $3`, parent.ID, activityIDs, parent.UserID)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() != int64(len(activityIDs)) {
+		return pgx.ErrNoRows
+	}
+	if err := aggregateParentMetrics(ctx, tx, parent.ID); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
 }
 
 // AggregateParentMetrics updates a parent activity's metrics by summing its children's values.
 func (db *DB) AggregateParentMetrics(ctx context.Context, parentID string) error {
-	tag, err := db.Pool.Exec(ctx, `
+	return aggregateParentMetrics(ctx, db.Pool, parentID)
+}
+
+func aggregateParentMetrics(ctx context.Context, q rowQuerier, parentID string) error {
+	tag, err := q.Exec(ctx, `
 		UPDATE activities parent SET
 				elapsed_time_s  = (SELECT SUM(elapsed_time_s)   FROM activities WHERE parent_id = $1 AND user_id = parent.user_id),
 				moving_time_s   = (SELECT SUM(moving_time_s)    FROM activities WHERE parent_id = $1 AND user_id = parent.user_id),
