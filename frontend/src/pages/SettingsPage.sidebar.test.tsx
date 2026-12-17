@@ -1,10 +1,11 @@
 import '@testing-library/jest-dom/vitest'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, within } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, useLocation, useNavigate } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ToastProvider } from '@/lib/toast'
+import { getHotfolderSettings, updateHotfolderSettings } from '@/api/settings'
 
 const userState = vi.hoisted(() => ({ isAdmin: false }))
 
@@ -44,8 +45,18 @@ vi.mock('@/hooks/useMapLayers', () => ({
 }))
 
 vi.mock('@/api/settings', () => ({
-  getHotfolderSettings: vi.fn(async () => ({ enabled: false })),
-  updateHotfolderSettings: vi.fn(async () => ({ enabled: false })),
+  getHotfolderSettings: vi.fn(async () => ({
+    can_edit: true,
+    hotfolder_active: false,
+    hotfolder_path: '',
+    hotfolder_enabled: false,
+  })),
+  updateHotfolderSettings: vi.fn(async (enabled: boolean) => ({
+    can_edit: true,
+    hotfolder_active: enabled,
+    hotfolder_path: '',
+    hotfolder_enabled: enabled,
+  })),
   getHeatmapSettings: vi.fn(async () => ({})),
   updateHeatmapSettings: vi.fn(async () => ({})),
 }))
@@ -183,5 +194,26 @@ describe('SettingsPage sidebar and admin gating', () => {
     await user.click(screen.getByRole('button', { name: 'Back probe' }))
     expect(screen.getByTestId('location')).toHaveAttribute('data-pathname', '/before')
     expect(screen.getByTestId('location')).toHaveTextContent('?scope=original')
+  })
+
+  it('only loads hotfolder settings on Import and keeps the saved state in the settings cache', async () => {
+    const user = userEvent.setup()
+    const getSettings = vi.mocked(getHotfolderSettings)
+    const updateSettings = vi.mocked(updateHotfolderSettings)
+    getSettings.mockClear()
+    updateSettings.mockClear()
+
+    renderSettings('/settings')
+    expect(getSettings).not.toHaveBeenCalled()
+
+    await user.click(screen.getByRole('tab', { name: 'Import' }))
+    const hotfolder = screen.getByRole('switch', { name: 'Hotfolder aktivieren' })
+    await waitFor(() => expect(hotfolder).toBeEnabled())
+    expect(getSettings).toHaveBeenCalledTimes(1)
+    expect(hotfolder).toHaveAttribute('aria-checked', 'false')
+
+    await user.click(hotfolder)
+    expect(updateSettings).toHaveBeenCalledWith(true, expect.anything())
+    await waitFor(() => expect(hotfolder).toHaveAttribute('aria-checked', 'true'))
   })
 })
