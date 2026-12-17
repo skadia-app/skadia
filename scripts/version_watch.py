@@ -12,28 +12,40 @@ of the scheduled workflow.
 """
 
 import argparse
-import functools
-import hashlib
-import itertools
-import json
-import operator
+import json as json
 import os
-import re
-import subprocess
 import sys
 import time
-import tomllib
-import urllib.error
-import urllib.parse
-import urllib.request
-from dataclasses import dataclass
+import urllib as urllib
 from pathlib import Path
-from typing import NamedTuple
 
 # Keep direct execution and import-by-path working from any current directory.
 _script_directory = str(Path(__file__).resolve().parent)
 if _script_directory not in sys.path:
     sys.path.insert(0, _script_directory)
+
+# Retain the script's public helpers for callers and offline tests.
+from version_watch_internal.checks import (  # noqa: E402
+    CHECKS as CHECKS,
+    check_ignore_rules as check_ignore_rules,
+    run_checks as run_checks,
+)
+
+from version_watch_internal.image_checks import (  # noqa: E402
+    check_compose_majors as check_compose_majors,
+    check_copied_images as check_copied_images,
+    check_debian as check_debian,
+    check_tag_variants as check_tag_variants,
+    check_workflow_images as check_workflow_images,
+)
+
+from version_watch_internal.ml_checks import (  # noqa: E402
+    check_granite as check_granite,
+    check_ml_python as check_ml_python,
+    check_python_ignores as check_python_ignores,
+    check_torch_pin as check_torch_pin,
+    sklearn_blocker as sklearn_blocker,
+)
 
 from version_watch_internal.policy import (  # noqa: E402
     API_DOCKERFILE as API_DOCKERFILE,
@@ -55,7 +67,6 @@ from version_watch_internal.policy import (  # noqa: E402
     ISSUE_AUTHOR as ISSUE_AUTHOR,
     ISSUE_LABELS as ISSUE_LABELS,
     ISSUE_TITLE as ISSUE_TITLE,
-    Item as Item,
     LOOKUP_BUDGET_SECONDS as LOOKUP_BUDGET_SECONDS,
     MAJOR_UPDATE as MAJOR_UPDATE,
     MANUAL_MAJOR_SERVICES as MANUAL_MAJOR_SERVICES,
@@ -77,6 +88,7 @@ from version_watch_internal.policy import (  # noqa: E402
     UPDATE_TYPES as UPDATE_TYPES,
     VISUALIZER as VISUALIZER,
     WORKFLOWS as WORKFLOWS,
+    Item as Item,
     WatchError as WatchError,
     newest as newest,
     older as older,
@@ -88,6 +100,14 @@ from version_watch_internal.policy import (  # noqa: E402
     satisfies as satisfies,
     suppressed as suppressed,
     update_level as update_level,
+)
+
+from version_watch_internal.report import (  # noqa: E402
+    merged_state as merged_state,
+    previous_state as previous_state,
+    render as render,
+    sync as sync,
+    tracking_issue as tracking_issue,
 )
 
 from version_watch_internal.repository import (  # noqa: E402
@@ -114,33 +134,6 @@ from version_watch_internal.repository import (  # noqa: E402
     torch_pins as torch_pins,
 )
 
-from version_watch_internal.upstream import (  # noqa: E402
-    Granite as Granite,
-    Net as Net,
-    granite_releases as granite_releases,
-    newest_tag as newest_tag,
-    python_minors as python_minors,
-    retry_after as retry_after,
-    tag_family as tag_family,
-    torch_wheels as torch_wheels,
-)
-
-from version_watch_internal.ml_checks import (  # noqa: E402
-    check_granite as check_granite,
-    check_ml_python as check_ml_python,
-    check_python_ignores as check_python_ignores,
-    check_torch_pin as check_torch_pin,
-    sklearn_blocker as sklearn_blocker,
-)
-
-from version_watch_internal.image_checks import (  # noqa: E402
-    check_compose_majors as check_compose_majors,
-    check_copied_images as check_copied_images,
-    check_debian as check_debian,
-    check_tag_variants as check_tag_variants,
-    check_workflow_images as check_workflow_images,
-)
-
 from version_watch_internal.tool_checks import (  # noqa: E402
     check_basemap_assets as check_basemap_assets,
     check_copied_go as check_copied_go,
@@ -160,209 +153,16 @@ from version_watch_internal.tool_checks import (  # noqa: E402
     workflow_tool_pins as workflow_tool_pins,
 )
 
-
-def check_ignore_rules(repo, net):
-    """Each ignore rule that no other check evaluates, as a row without lookup.
-
-    Rules for the ML requirements and the compose file are evaluated against the
-    upstream versions by their own checks, which list them only when they hide a
-    newer version; a rule there that those checks cannot handle is a failure. A
-    rule anywhere else holds an update back silently, so it is listed.
-    """
-    ml = ("pip", normal_directory(str(Path(ML_REQUIREMENTS).parent)))
-    compose = ("docker-compose", "/")
-    compose_ignores(repo)
-    listed = {}
-    for rule in parse_ignores(repo):
-        scope = (rule["ecosystem"], rule["directory"])
-        if scope not in (ml, compose):
-            listed.setdefault((*scope, rule["name"]), []).append(rule_text(rule))
-    return [
-        Item(
-            f"ignore-{ecosystem}-{directory}-{name}",
-            name,
-            "—",
-            "not checked",
-            [f"{DEPENDABOT_FILE} ({ecosystem} {directory})"],
-            f"held by a Dependabot ignore rule `{'; '.join(texts)}`; "
-            "not checked by the version watch",
-        )
-        for (ecosystem, directory, name), texts in listed.items()
-    ]
-
-
-CHECKS = [
-    ("ML Python version", check_ml_python),
-    ("torch image pin", check_torch_pin),
-    ("ignored Python packages", check_python_ignores),
-    ("granite-tsfm", check_granite),
-    ("Dependabot ignore rules", check_ignore_rules),
-    ("data service majors", check_compose_majors),
-    ("COPY --from images", check_copied_images),
-    ("CI images", check_workflow_images),
-    ("image variants", check_tag_variants),
-    ("Debian release", check_debian),
-    ("workflow tools", check_workflow_tools),
-    ("CI Python version", check_workflow_python),
-    ("CI runner", check_runner),
-    ("Node.js", check_node),
-    ("Go build version", check_go_toolchain),
-    ("Go builder image", check_go_builder),
-    ("Go module majors", check_go_majors),
-    ("copied Go sources", check_copied_go),
-    ("visualizer assets", check_visualizer),
-    ("basemap assets", check_basemap_assets),
-]
-
-
-def run_checks(repo, net, checks=CHECKS):
-    """Return (items by check, failures by check)."""
-    results, failures = {}, {}
-    for name, check in checks:
-        try:
-            items = check(repo, net)
-            keys = [i.key for i in items]
-            if duplicate := next((k for k in keys if keys.count(k) > 1), None):
-                raise WatchError(f"two rows share the key {duplicate!r}")
-            results[name] = items
-        # Any failure, including an unexpected answer shape, has to be visible.
-        except Exception as err:
-            failures[name] = f"{type(err).__name__}: {err}"
-    return results, failures
-
-
-def merged_state(results, failures, previous):
-    """{check: {key: item entry}} in the order of CHECKS.
-
-    A failed check keeps its rows of the last successful run of that check.
-    """
-    state = {name: {item.key: item.entry() for item in items} for name, items in results.items()}
-    state |= {name: previous.get(name, {}) for name in failures}
-    order = [name for name, _ in CHECKS]
-    names = sorted(state, key=lambda n: order.index(n) if n in order else len(order))
-    return {name: state[name] for name in names if state[name]}
-
-
-def render(state, failures, limit=BODY_LIMIT):
-    """The issue body; rows that would exceed the size limit are left out.
-
-    The stored state is never cut, so the next run still knows every row.
-    """
-    dump = json.dumps(state, sort_keys=True).replace("<", "\\u003c").replace(">", "\\u003e")
-    introduction = (
-        "This report tracks manual updates and compatibility checks. It does not open pull requests. Written by "
-        "`scripts/version_watch.py`; manual edits are overwritten."
-    )
-    lines = [
-        MARKER,
-        f"<!-- version-watch-state: {dump} -->",
-        introduction,
-        "",
-    ]
-    if failures:
-        failed = ", ".join(sorted(failures))
-        lines += [f"> **Incomplete:** these checks failed, see the workflow log: {failed}", ""]
-    rows = []
-    for name, entries in state.items():
-        for _, component, current, available, where, why in entries.values():
-            if name in failures:
-                why += "<br>_from the last successful run of this check_"
-            row = (component, current, available, "<br>".join(where), why)
-            rows.append("| " + " | ".join(v.replace("|", "\\|") for v in row) + " |")
-    if rows:
-        lines += [
-            "| Component | Current | Available | Pinned in | Why it is not updated |",
-            "|---|---|---|---|---|",
-        ]
-    elif not failures:
-        lines.append("Nothing is outdated.")
-    used = sum(len(line) + 1 for line in lines)
-    if used + sum(len(row) + 1 for row in rows) <= limit:
-        lines += rows
-    else:
-        room = limit - used - 120  # for the note below
-        shown = 0
-        while shown < len(rows) and len(rows[shown]) + 1 <= room:
-            room -= len(rows[shown]) + 1
-            shown += 1
-        lines += [*rows[:shown], "", f"{len(rows) - shown} more rows do not fit into an issue."]
-    body = "\n".join(lines) + "\n"
-    if len(body) > limit:
-        raise WatchError(f"the stored state alone exceeds {limit} characters")
-    return body
-
-
-def tracking_issue(net, url):
-    query = f"{url}?state=all&creator={urllib.parse.quote(ISSUE_AUTHOR)}"
-    for issue in net.pages(query):
-        if "pull_request" not in issue and MARKER in (issue.get("body") or ""):
-            return issue
-    return None
-
-
-def previous_state(issue):
-    match = STATE_RE.search((issue or {}).get("body") or "")
-    try:
-        state = json.loads(match[1]) if match else {}
-    except json.JSONDecodeError:
-        return {}
-    well_formed = isinstance(state, dict) and all(
-        isinstance(entries, dict)
-        and all(isinstance(e, list) and len(e) == 6 for e in entries.values())
-        for entries in state.values()
-    )
-    return state if well_formed else {}
-
-
-def sync(net, repository, results, failures):
-    """Bring the single tracking issue up to date and return what was done."""
-    url = f"https://api.github.com/repos/{repository}/issues"
-    issue = tracking_issue(net, url)
-    previous = previous_state(issue)
-    state = merged_state(results, failures, previous)
-    body = render(state, failures)
-
-    if issue is None:
-        if not state:
-            return (
-                "nothing outdated" if not failures else "nothing known yet, the run is incomplete"
-            )
-        new = {"title": ISSUE_TITLE, "body": body, "labels": ISSUE_LABELS}
-        return f"created issue #{net.send('POST', url, new)['number']}"
-
-    number = issue["number"]
-    fresh = [
-        item
-        for name, items in results.items()
-        for item in items
-        if previous.get(name, {}).get(item.key, [None])[0] != item.signal
-    ]
-    fields = {}
-    if body != (issue.get("body") or "").replace("\r\n", "\n"):
-        fields["body"] = body
-    if not state and not failures:
-        # An incomplete run never closes the issue.
-        if issue["state"] == "open":
-            fields |= {"body": body, "state": "closed", "state_reason": "completed"}
-    elif fresh and issue["state"] == "closed":
-        fields["state"] = "open"
-    # The state is stored before the comment, so a write that keeps failing cannot
-    # repeat the comment every week. Editing a body notifies nobody. The price: when
-    # the comment fails after the state was stored, the next run sees these items as
-    # known and never announces them; the error therefore names them.
-    if fields:
-        net.send("PATCH", f"{url}/{number}", fields)
-    if fresh:
-        rows = [f"- {i.component}: {i.current} → {i.available}" for i in fresh]
-        if len(rows) > COMMENT_ROWS:
-            rows = [*rows[:COMMENT_ROWS], f"- and {len(rows) - COMMENT_ROWS} more, see the table"]
-        comment = "New since the last run:\n\n" + "\n".join(rows)
-        try:
-            net.send("POST", f"{url}/{number}/comments", {"body": comment})
-        except WatchError as err:
-            keys = ", ".join(i.key for i in fresh)
-            raise WatchError(f"{err}; not announced by a comment: {keys}") from err
-    return f"issue #{number}: {', '.join(fields) or 'unchanged'} ({len(fresh)} new)"
+from version_watch_internal.upstream import (  # noqa: E402
+    Granite as Granite,
+    Net as Net,
+    granite_releases as granite_releases,
+    newest_tag as newest_tag,
+    python_minors as python_minors,
+    retry_after as retry_after,
+    tag_family as tag_family,
+    torch_wheels as torch_wheels,
+)
 
 
 def main(argv=None):
