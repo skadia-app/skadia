@@ -157,7 +157,7 @@ func TestExportDenyColumnsExist(t *testing.T) {
 
 // TestExportedTablesMatchRegistry verifies that every table with category Export
 // or External in GDPRRegistry is covered by ExportedTables
-// (the exportTable() calls in handler_data_export.go).
+// (the exportTable() calls in export_tables.go).
 func TestExportedTablesMatchRegistry(t *testing.T) {
 	exported := make(map[string]bool)
 	for _, table := range ExportedTables {
@@ -193,7 +193,7 @@ func TestExportedTablesMatchRegistry(t *testing.T) {
 
 // TestGdprExportTablesMatchExportedTables verifies that the static table
 // list returned by gdprExportTables() (the actual call sites in
-// handler_data_export.go that drive the export) matches the ExportedTables
+// export_tables.go that drive the export) matches the ExportedTables
 // slice in gdpr_registry.go (which the registry-coverage tests rely on).
 //
 // Without this test the two lists could drift: a new table added to one but
