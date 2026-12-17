@@ -148,7 +148,7 @@ export function KomootImportPanel() {
     },
   })
 
-  useImportJobCompletion(job, STORAGE_KEY, setImporting)
+  useImportJobCompletion(job, setImporting)
 
   async function handleLogin() {
     if (!email.trim() || !password) return

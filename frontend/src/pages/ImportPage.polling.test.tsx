@@ -130,10 +130,40 @@ describe.each(['garmin', 'strava', 'komoot'] as const)('%s job polling', source 
 
     await act(async () => slowPoll.resolve(importJob('completed')))
     expect(screen.getByText('Abgeschlossen')).toBeInTheDocument()
-    expect(localStorage.getItem(`skadia-import-job-${source}`)).toBeNull()
+    expect(localStorage.getItem(`skadia-import-job-${source}`)).toBe(JSON.stringify({ jobId: 'test-job' }))
 
     await advance(6000)
     expect(readJob).toHaveBeenCalledTimes(2)
+  })
+
+  it('retains the last-known job after completion instead of deleting a shared pointer', async () => {
+    readJob.mockResolvedValueOnce(importJob('running')).mockResolvedValue(importJob('completed'))
+    const saved = JSON.stringify({ jobId: 'test-job' })
+    mountImportSource(source)
+    await advance(2000)
+
+    expect(screen.getByText('Abgeschlossen')).toBeInTheDocument()
+    expect(localStorage.getItem(`skadia-import-job-${source}`)).toBe(saved)
+  })
+
+  it('does not delete a replacement written between reading and retiring an old job', async () => {
+    readJob.mockResolvedValue(importJob('completed'))
+    const storageKey = `skadia-import-job-${source}`
+    const originalGetItem = Storage.prototype.getItem
+    const savedReplacement = JSON.stringify({ jobId: 'replacement-job' })
+    let reads = 0
+    const getItem = vi.spyOn(Storage.prototype, 'getItem').mockImplementation(function (this: Storage, key) {
+      const value = originalGetItem.call(this, key)
+      if (key === storageKey && ++reads === 2) this.setItem(storageKey, savedReplacement)
+      return value
+    })
+    try {
+      mountImportSource(source)
+      await advance(0)
+      expect(localStorage.getItem(storageKey)).toBe(savedReplacement)
+    } finally {
+      getItem.mockRestore()
+    }
   })
 
   it('does not begin polling after a pending reconnect unmounts', async () => {
@@ -225,11 +255,19 @@ describe.each(['garmin', 'strava', 'komoot'] as const)('%s job polling', source 
       'keeps current options when a delayed reconnect reports %s',
       async status => {
         const reconnect = deferred<ImportJob>()
-        readJob.mockReturnValueOnce(reconnect.promise)
-        mountImportSource(source, {
+        const saved = {
           jobId: 'test-job',
           selection: { importRecorded: false, importPlanned: true, importPhotos: false },
-        })
+        }
+        const readStatus = vi.fn(() => status)
+        const terminalJob = {
+          ...importJob(status),
+          get status() {
+            return readStatus()
+          },
+        }
+        readJob.mockReturnValueOnce(reconnect.promise)
+        mountImportSource(source, saved)
 
         await advance(0)
         fireEvent.click(screen.getByRole('button', { name: 'Gespeicherte Zugangsdaten nutzen' }))
@@ -241,13 +279,18 @@ describe.each(['garmin', 'strava', 'komoot'] as const)('%s job polling', source 
         expect(recorded).toBeChecked()
         expect(planned).not.toBeChecked()
         expect(photos).toBeChecked()
+        expect(readStatus).not.toHaveBeenCalled()
 
-        await act(async () => reconnect.resolve(importJob(status)))
-        expect(localStorage.getItem('skadia-import-job-komoot')).toBeNull()
+        await act(async () => reconnect.resolve(terminalJob))
+        expect(readStatus).toHaveBeenCalledOnce()
+        expect(localStorage.getItem('skadia-import-job-komoot')).toBe(JSON.stringify(saved))
         expect(screen.getByRole('button', { name: /Import starten/ })).toBeEnabled()
         expect(recorded).toBeChecked()
         expect(planned).not.toBeChecked()
         expect(photos).toBeChecked()
+
+        await advance(6000)
+        expect(readJob).toHaveBeenCalledTimes(1)
       },
     )
 
@@ -346,7 +389,7 @@ describe.each(['garmin', 'strava', 'komoot'] as const)('%s job polling', source 
 
     await advance(2000)
     expect(readJob).toHaveBeenCalledTimes(3)
-    expect(localStorage.getItem(`skadia-import-job-${source}`)).toBeNull()
+    expect(localStorage.getItem(`skadia-import-job-${source}`)).toBe(JSON.stringify({ jobId: 'test-job' }))
 
     await advance(6000)
     expect(readJob).toHaveBeenCalledTimes(3)

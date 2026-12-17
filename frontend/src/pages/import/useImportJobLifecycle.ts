@@ -1,6 +1,5 @@
 import { useEffect, type RefObject } from 'react'
 import { isImportJobTerminal } from '@/hooks/useImportJobPolling'
-import { removeSavedImportJob } from './importJobStorage'
 
 interface ReconnectOptions<Selection> {
   storageKey: string
@@ -29,21 +28,19 @@ export function useImportJobReconnect<Selection = unknown>({
       try {
         const { jobId, selection } = JSON.parse(snapshot) as { jobId: string; selection?: Selection }
         if (!jobId) {
-          localStorage.removeItem(storageKey)
           return
         }
 
         const job = await fetchJob(jobId, lifetime.signal)
         if (!stillRestoring()) return
         if (isImportJobTerminal(job.status)) {
-          localStorage.removeItem(storageKey)
           return
         }
         if (selection) onStoredSelection?.(selection)
 
         onReconnect(jobId)
       } catch {
-        if (stillRestoring()) localStorage.removeItem(storageKey)
+        // Keep the last-known pointer: reads and deletes are not atomic across tabs.
       }
     }
 
@@ -55,14 +52,12 @@ export function useImportJobReconnect<Selection = unknown>({
 
 export function useImportJobCompletion(
   job: { id: string; status: string } | null,
-  storageKey: string,
   setImporting: (importing: boolean) => void,
   onCompleted?: () => void,
 ) {
   useEffect(() => {
     if (job && isImportJobTerminal(job.status)) {
       setImporting(false)
-      removeSavedImportJob(storageKey, job.id)
       if (job.status === 'completed') onCompleted?.()
     }
     // Completion is triggered by a terminal response, not a change to the callback.

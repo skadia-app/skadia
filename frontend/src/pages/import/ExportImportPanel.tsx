@@ -95,7 +95,7 @@ export function ExportImportPanel({ platform, pathImportEnabled, capsLoading }: 
   })
 
   // Check fusion candidates when an export import completes successfully.
-  useImportJobCompletion(job, STORAGE_KEY, setImporting, () => {
+  useImportJobCompletion(job, setImporting, () => {
     getFusionQueue(5)
       .then(resp => setFusionCount(resp.items.length))
       .catch(() => setFusionCount(null))
