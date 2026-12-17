@@ -3400,9 +3400,11 @@ efn_ok=(
     "sample_export.$E_FIT.gz holds the layout"
     "Bump $efn_package"
     "Bump ${efn_package/@zz\/}."
+    "PWA icons: /apple-touch-icon.$(printf 'pn%s' g) and /icon-192.$(printf 'pn%s' g)"
 )
 efn_block=(
     "$efn_real"
+    "photo-192.$(printf 'pn%s' g)"
     "$efn_fixture,$efn_real"
     "$efn_release $efn_real"
     "ride-$efn_fixture"
