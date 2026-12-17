@@ -13,13 +13,9 @@ import {
   type KomootJob,
 } from '@/api/komoot'
 import { useImportJobPolling } from '@/hooks/useImportJobPolling'
-import { FALLBACK_LANGUAGE } from '@/i18n/languages'
-import type { LogEntry } from './ExportImportProgress'
 import { saveImportJob } from './importJobStorage'
 import {
-  formatTimestamp,
   importConflictStrategyOptions,
-  importJobStatusLabel,
   komootAvailabilityText,
   komootCompletionLog,
   komootPhaseLabel,
@@ -28,15 +24,14 @@ import {
   type KomootImportSelection,
 } from './importLabels'
 
+import { ImportJobLog, useImportJobLog } from './ImportJobLog'
+import { ImportJobProgress } from './ImportJobProgress'
 import { useImportJobCompletion, useImportJobReconnect } from './useImportJobLifecycle'
-
-// Max log entries to keep
-const MAX_LOG_ENTRIES = 200
 
 type KomootPhase = 'login' | 'scan' | 'config' | 'import'
 
 export function KomootImportPanel() {
-  const { t, i18n } = useTranslation()
+  const { t } = useTranslation()
   const queryClient = useQueryClient()
   const STORAGE_KEY = 'skadia-import-job-komoot'
 
@@ -77,19 +72,10 @@ export function KomootImportPanel() {
   const [job, setJob] = useState<KomootJob | null>(null)
   const [importing, setImporting] = useState(false)
   const [importError, setImportError] = useState<string | null>(null)
-  const [log, setLog] = useState<LogEntry[]>([])
+  const { log, appendLog, clearLog } = useImportJobLog()
 
-  const logEndRef = useRef<HTMLDivElement | null>(null)
   const lastPhaseRef = useRef<string | null>(null)
   const lastProgressRef = useRef<number>(-1)
-
-  function appendLog(message: string, kind: LogEntry['kind'] = 'info') {
-    setLog(prev => {
-      const next = [...prev, { timestamp: new Date(), message, kind }]
-      if (next.length > MAX_LOG_ENTRIES) return next.slice(next.length - MAX_LOG_ENTRIES)
-      return next
-    })
-  }
 
   useImportJobPolling(jobId, getKomootImportJob, j => {
     setJob(j)
@@ -162,10 +148,6 @@ export function KomootImportPanel() {
     },
   })
 
-  useEffect(() => {
-    logEndRef.current?.scrollIntoView({ behavior: 'smooth' })
-  }, [log])
-
   useImportJobCompletion(job, STORAGE_KEY, setImporting)
 
   async function handleLogin() {
@@ -233,7 +215,7 @@ export function KomootImportPanel() {
     setImportError(null)
     setJob(null)
     setJobId(null)
-    setLog([])
+    clearLog()
     lastPhaseRef.current = null
     importStartedRef.current = true
 
@@ -258,7 +240,7 @@ export function KomootImportPanel() {
       setJob(null)
       setJobId(id)
       setImporting(true)
-      setLog([])
+      clearLog()
       appendLog(t('importsPage.log.jobStarted', { id: id.slice(0, 8) }))
       queryClient.invalidateQueries({ queryKey: ['active-jobs'] })
     } catch (e) {
@@ -537,135 +519,70 @@ export function KomootImportPanel() {
 
         {/* Phase: Import */}
         {phase === 'import' && (
-          <div className="space-y-4">
-            {importing && !jobId && (
-              <p className="text-sm text-neutral-500 dark:text-neutral-400">{t('importsPage.startingJob')}</p>
-            )}
-            {importError && <p className="text-sm text-red-600 dark:text-red-400">{importError}</p>}
-            {jobId && (
-              <div className="space-y-4">
-                <div className="flex items-center justify-between text-sm">
-                  <span
-                    className={`font-medium ${
-                      job?.status === 'completed'
-                        ? 'text-green-600 dark:text-green-400'
-                        : job?.status === 'failed'
-                          ? 'text-red-600 dark:text-red-400'
-                          : 'text-neutral-700 dark:text-neutral-300'
-                    }`}
-                  >
-                    {importJobStatusLabel(job?.status, t)}
-                  </span>
-                  <span className="text-xs text-neutral-500 tabular-nums font-mono">
-                    {t('importsPage.jobShort', { id: jobId.slice(0, 8) })}
-                    {job?.progress_total &&
-                      job.progress_total > 0 &&
-                      t('importsPage.komoot.progress', {
-                        current: job.progress_current ?? 0,
-                        total: job.progress_total,
-                        unit: komootUnit.plural,
-                        progress,
-                      })}
-                  </span>
-                </div>
+          <ImportJobProgress
+            jobId={jobId}
+            status={job?.status}
+            importing={importing}
+            importError={importError}
+            progress={progress}
+            indeterminate={job?.status === 'running' && (!job.progress_total || job.progress_total === 0)}
+            progressLabel={
+              job?.progress_total &&
+              job.progress_total > 0 &&
+              t('importsPage.komoot.progress', {
+                current: job.progress_current ?? 0,
+                total: job.progress_total,
+                unit: komootUnit.plural,
+                progress,
+              })
+            }
+            currentStep={
+              job?.status === 'running' && job.phase
+                ? t('importsPage.komoot.log.phase', { phase: komootPhaseLabel(job.phase, t) })
+                : null
+            }
+            footer={
+              job &&
+              (job.status === 'completed' || job.status === 'failed') && (
+                <button
+                  onClick={() => {
+                    setPhase('login')
+                    setScanResult(null)
+                    setJob(null)
+                    setJobId(null)
+                    clearLog()
+                  }}
+                  className="cursor-pointer text-xs text-neutral-400 hover:text-neutral-600 dark:hover:text-neutral-300 transition-colors"
+                >
+                  {t('importsPage.startNewImport')}
+                </button>
+              )
+            }
+          >
+            <ImportJobLog log={log} compact />
 
-                <div className="w-full h-2 bg-neutral-200 dark:bg-neutral-700 rounded-full overflow-hidden">
-                  <div
-                    className={`h-full rounded-full transition-all duration-500 ${
-                      job?.status === 'completed'
-                        ? 'bg-green-500'
-                        : job?.status === 'failed'
-                          ? 'bg-red-500'
-                          : 'bg-accent-DEFAULT'
-                    }`}
-                    style={{
-                      width:
-                        job?.status === 'completed'
-                          ? '100%'
-                          : job?.status === 'running' && (!job.progress_total || job.progress_total === 0)
-                            ? '10%'
-                            : `${progress}%`,
-                    }}
-                  />
-                </div>
-
-                {job?.status === 'running' && job.phase && (
-                  <p className="text-xs text-neutral-500 dark:text-neutral-400 font-mono truncate">
-                    {t('importsPage.komoot.log.phase', { phase: komootPhaseLabel(job.phase, t) })}
+            {job?.status === 'completed' && (
+              <div className="rounded-lg bg-green-50 dark:bg-green-900/20 border border-green-200 dark:border-green-800 p-3">
+                <p className="text-sm font-medium text-green-800 dark:text-green-300">
+                  {t('importsPage.komoot.importCompleted')}
+                </p>
+                <p className="text-xs text-green-700 dark:text-green-400 mt-1">
+                  {komootAvailabilityText(currentKomootSelection, t)}
+                </p>
+                {!saveCredentials && (
+                  <p className="text-xs text-green-700 dark:text-green-400 mt-1">
+                    {t('importsPage.komoot.credentialsDeleted')}
                   </p>
-                )}
-
-                {log.length > 0 && (
-                  <div
-                    className="rounded-lg bg-neutral-900 border border-neutral-800 p-3 h-40 overflow-y-auto font-mono text-xs leading-relaxed"
-                    aria-label={t('importsPage.log.label')}
-                  >
-                    {log.map((entry, i) => (
-                      <div key={i} className="flex gap-3">
-                        <span className="shrink-0 text-neutral-500 select-none">
-                          {formatTimestamp(
-                            entry.timestamp,
-                            i18n.resolvedLanguage ?? i18n.language ?? FALLBACK_LANGUAGE,
-                          )}
-                        </span>
-                        <span
-                          className={
-                            entry.kind === 'error'
-                              ? 'text-red-400'
-                              : entry.kind === 'completed'
-                                ? 'text-green-400'
-                                : 'text-neutral-200'
-                          }
-                        >
-                          {entry.message}
-                        </span>
-                      </div>
-                    ))}
-                    <div ref={logEndRef} />
-                  </div>
-                )}
-
-                {job?.status === 'completed' && (
-                  <div className="rounded-lg bg-green-50 dark:bg-green-900/20 border border-green-200 dark:border-green-800 p-3">
-                    <p className="text-sm font-medium text-green-800 dark:text-green-300">
-                      {t('importsPage.komoot.importCompleted')}
-                    </p>
-                    <p className="text-xs text-green-700 dark:text-green-400 mt-1">
-                      {komootAvailabilityText(currentKomootSelection, t)}
-                    </p>
-                    {!saveCredentials && (
-                      <p className="text-xs text-green-700 dark:text-green-400 mt-1">
-                        {t('importsPage.komoot.credentialsDeleted')}
-                      </p>
-                    )}
-                  </div>
-                )}
-
-                {job?.status === 'failed' && (
-                  <div className="rounded-lg bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 p-3">
-                    <p className="text-sm font-medium text-red-800 dark:text-red-300">
-                      {t('importsPage.summary.failed')}
-                    </p>
-                  </div>
                 )}
               </div>
             )}
 
-            {job && (job.status === 'completed' || job.status === 'failed') && (
-              <button
-                onClick={() => {
-                  setPhase('login')
-                  setScanResult(null)
-                  setJob(null)
-                  setJobId(null)
-                  setLog([])
-                }}
-                className="cursor-pointer text-xs text-neutral-400 hover:text-neutral-600 dark:hover:text-neutral-300 transition-colors"
-              >
-                {t('importsPage.startNewImport')}
-              </button>
+            {job?.status === 'failed' && (
+              <div className="rounded-lg bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 p-3">
+                <p className="text-sm font-medium text-red-800 dark:text-red-300">{t('importsPage.summary.failed')}</p>
+              </div>
             )}
-          </div>
+          </ImportJobProgress>
         )}
       </section>
     </div>

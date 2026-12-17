@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from 'react'
+import { useState, useRef } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import {
@@ -10,14 +10,12 @@ import {
 } from '@/api/importWizard'
 import { useImportJobPolling } from '@/hooks/useImportJobPolling'
 import { ConfigPhase, ScanResultsView, StepIndicator, type WizardPhase } from './ExportImportPhases'
-import { ImportPhase, type ImportJob, type LogEntry } from './ExportImportProgress'
+import { ImportPhase, type ImportJob } from './ExportImportProgress'
 import { saveImportJob } from './importJobStorage'
 import { importCurrentModuleLabel } from './importLabels'
 
+import { useImportJobLog } from './ImportJobLog'
 import { useImportJobCompletion, useImportJobReconnect } from './useImportJobLifecycle'
-
-// Max log entries to keep
-const MAX_LOG_ENTRIES = 200
 
 interface ExportImportPanelProps {
   platform: 'garmin' | 'strava'
@@ -67,11 +65,10 @@ export function ExportImportPanel({
   const [job, setJob] = useState<ImportJob | null>(null)
   const [importing, setImporting] = useState(false)
   const [importError, setImportError] = useState<string | null>(null)
-  const [log, setLog] = useState<LogEntry[]>([])
+  const { log, appendLog, clearLog } = useImportJobLog()
 
   const [fusionCount, setFusionCount] = useState<number | null>(null)
 
-  const logEndRef = useRef<HTMLDivElement | null>(null)
   const lastModuleRef = useRef<string | null>(null)
 
   useImportJobPolling(jobId, pollFn, j => {
@@ -105,25 +102,12 @@ export function ExportImportPanel({
     },
   })
 
-  // Auto-scroll log to bottom
-  useEffect(() => {
-    logEndRef.current?.scrollIntoView({ behavior: 'smooth' })
-  }, [log])
-
   // Check fusion candidates when an export import completes successfully.
   useImportJobCompletion(job, STORAGE_KEY, setImporting, () => {
     getFusionQueue(5)
       .then(resp => setFusionCount(resp.items.length))
       .catch(() => setFusionCount(null))
   })
-
-  function appendLog(message: string, kind: LogEntry['kind'] = 'info') {
-    setLog(prev => {
-      const next = [...prev, { timestamp: new Date(), message, kind }]
-      if (next.length > MAX_LOG_ENTRIES) return next.slice(next.length - MAX_LOG_ENTRIES)
-      return next
-    })
-  }
 
   async function handleAnalyse() {
     const path = sourcePath.trim()
@@ -147,7 +131,7 @@ export function ExportImportPanel({
     setUploadStatus('uploading')
     setScanError(null)
     setScanResult(null)
-    setLog([])
+    clearLog()
 
     try {
       const { source_path, scan_result } = await scanZipFn(file, () => setUploadStatus('scanning'))
@@ -173,7 +157,7 @@ export function ExportImportPanel({
     setImportError(null)
     setJob(null)
     setJobId(null)
-    setLog([])
+    clearLog()
     setFusionCount(null)
     lastModuleRef.current = null
 
@@ -198,7 +182,7 @@ export function ExportImportPanel({
       setJob(null)
       setJobId(id)
       setImporting(true)
-      setLog([])
+      clearLog()
       appendLog(t('importsPage.log.jobStarted', { id: id.slice(0, 8) }))
 
       // Refresh the active-job indicator immediately.
@@ -365,7 +349,6 @@ export function ExportImportPanel({
             importing={importing}
             importError={importError}
             log={log}
-            logEndRef={logEndRef}
             progress={progress}
             fusionCount={fusionCount}
           />
@@ -394,7 +377,7 @@ export function ExportImportPanel({
               setScanError(null)
               setJob(null)
               setJobId(null)
-              setLog([])
+              clearLog()
               setImportOptions({ conflict_strategy: 'enrich_missing' })
             }}
             className="cursor-pointer mt-4 text-xs text-neutral-400 hover:text-neutral-600 dark:hover:text-neutral-300 transition-colors"
