@@ -11,7 +11,7 @@ import (
 	"strconv"
 
 	"github.com/go-chi/chi/v5"
-	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/skadia-app/skadia/services/api/internal/activityutil"
 	"github.com/skadia-app/skadia/services/api/internal/database"
@@ -75,12 +75,10 @@ func (h *Handler) RecomputeActivity(w http.ResponseWriter, r *http.Request) {
 	if activityName == nil {
 		activityName = &activity.SportType
 	}
-	jobID, jobErr := h.DB.InsertBackgroundJob(r.Context(), userID, "activity_recompute", &id, activityName, 1)
-	if jobErr != nil {
-		slog.Warn("reprocess: failed to insert background job", "id", id, "error", jobErr)
-		// Use a random ID so the client always gets a non-empty job_id to reference,
-		// even if the background_jobs row could not be created (e.g. DB connectivity issue).
-		jobID = uuid.New().String()
+	jobID, err := h.DB.InsertBackgroundJob(r.Context(), userID, "activity_recompute", &id, activityName, 1)
+	if err != nil {
+		writeRecomputeJobInsertError(w, r, err)
+		return
 	}
 
 	// A client disconnect must not cancel the job.
@@ -88,27 +86,33 @@ func (h *Handler) RecomputeActivity(w http.ResponseWriter, r *http.Request) {
 		ctx := context.Background()
 		if err := h.reprocessActivity(ctx, id, userID, scope, smoothWindow, false, nil); err != nil {
 			slog.Error("reprocess: failed", "id", id, "error", err)
-			if jobErr == nil {
-				if errors.Is(err, database.ErrRecorderConfigured) {
-					h.setBackgroundJobI18nMetadata(ctx, jobID, adminJobI18n{
-						MessageCode: "jobs.recorderConfigured", StatusCode: "failed",
-					})
-				}
-				_ = h.DB.CompleteBackgroundJob(ctx, jobID, true, "recompute failed")
+			if errors.Is(err, database.ErrRecorderConfigured) {
+				h.setBackgroundJobI18nMetadata(ctx, jobID, adminJobI18n{
+					MessageCode: "jobs.recorderConfigured", StatusCode: "failed",
+				})
 			}
+			_ = h.DB.CompleteBackgroundJob(ctx, jobID, true, "recompute failed")
 			return
 		}
 		slog.Info("reprocess: activity updated", "id", id)
-		if jobErr == nil {
-			_ = h.DB.UpdateBackgroundJobProgress(ctx, jobID, 1)
-			_ = h.DB.CompleteBackgroundJob(ctx, jobID, false, "")
-		}
+		_ = h.DB.UpdateBackgroundJobProgress(ctx, jobID, 1)
+		_ = h.DB.CompleteBackgroundJob(ctx, jobID, false, "")
 	}()
 
 	httputil.WriteJSON(w, http.StatusAccepted, map[string]any{
 		"status": "running",
 		"job_id": jobID,
 	})
+}
+
+func writeRecomputeJobInsertError(w http.ResponseWriter, r *http.Request, err error) {
+	if pgErr, ok := errors.AsType[*pgconn.PgError](err); ok && pgErr != nil &&
+		pgErr.Code == "23505" && pgErr.ConstraintName == "idx_bg_jobs_one_running" {
+		httputil.WriteError(w, http.StatusConflict, "Conflict", "activity recompute already running", r.URL.Path)
+		return
+	}
+	slog.Error("reprocess: failed to insert background job", "id", chi.URLParam(r, "id"), "error", err)
+	httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to create background job", r.URL.Path)
 }
 
 func (h *Handler) startMultisportRecompute(w http.ResponseWriter, r *http.Request, id, userID string, parentName *string, scope map[string]bool) {
