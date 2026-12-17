@@ -2,6 +2,7 @@ package osm
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"os"
@@ -106,5 +107,170 @@ func TestPrepareRegionSource(t *testing.T) {
 				t.Fatalf("path=%q, contents=%q, err=%v", got, contents, err)
 			}
 		})
+	}
+}
+
+// A partial body must never become the reusable source, including on a retry.
+func TestPrepareRegionSourceFailedDownloadKeepsCache(t *testing.T) {
+	for _, cached := range []bool{false, true} {
+		t.Run(map[bool]string{false: "missing cache", true: "stale cache"}[cached], func(t *testing.T) {
+			dir := t.TempDir()
+			path := filepath.Join(dir, "area-latest.osm.pbf")
+			old := time.Now().Add(-8 * 24 * time.Hour).Truncate(time.Second)
+			if cached {
+				if err := os.WriteFile(path, []byte("valid cached source"), 0o640); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Chtimes(path, old, old); err != nil {
+					t.Fatal(err)
+				}
+			}
+			originalClient := http.DefaultClient
+			t.Cleanup(func() { http.DefaultClient = originalClient })
+			fetches := 0
+			http.DefaultClient = &http.Client{Transport: sourceRoundTripper(func(*http.Request) (*http.Response, error) {
+				fetches++
+				var body io.Reader = &partialSourceReader{}
+				if fetches == 2 {
+					body = strings.NewReader("complete source")
+				}
+				return &http.Response{StatusCode: http.StatusOK, ContentLength: 15, Body: io.NopCloser(body)}, nil
+			})}
+			p := &Pipeline{DataDir: dir}
+			reg := Region{ID: "area", URL: "https://example.invalid/area.pbf"}
+			config := PipelineConfig{SkipDiskCheck: true}
+			r := &capturingReporter{PhaseReporter: &sourcePhaseRecorder{}}
+			if _, ok := p.prepareRegionSource(context.Background(), reg, config, r); ok || r.code != "osm.import.download_failed" {
+				t.Fatalf("failed download accepted: ok=%v reporter=%+v", ok, r)
+			}
+			if cached {
+				data, err := os.ReadFile(path)
+				if err != nil || string(data) != "valid cached source" {
+					t.Fatalf("cache changed: %q, %v", data, err)
+				}
+				info, err := os.Stat(path)
+				if err != nil || !info.ModTime().Equal(old) {
+					t.Fatalf("cache age changed: %v, %v", info, err)
+				}
+			} else if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("failed download left reusable source: %v", err)
+			}
+			entries, err := os.ReadDir(dir)
+			wantEntries := 0
+			if cached {
+				wantEntries = 1
+			}
+			if err != nil || len(entries) != wantEntries {
+				t.Fatalf("temporary source left behind: %v, %v", entries, err)
+			}
+			r = &capturingReporter{PhaseReporter: &sourcePhaseRecorder{}}
+			if _, ok := p.prepareRegionSource(context.Background(), reg, config, r); !ok {
+				t.Fatalf("retry failed: %+v", r)
+			}
+			data, err := os.ReadFile(path)
+			if fetches != 2 || err != nil || string(data) != "complete source" {
+				t.Fatalf("retry did not replace source: fetches=%d data=%q err=%v", fetches, data, err)
+			}
+		})
+	}
+}
+
+type partialSourceReader struct{}
+
+func (*partialSourceReader) Read(p []byte) (int, error) {
+	return copy(p, "partial"), io.ErrUnexpectedEOF
+}
+
+func TestDownloadWithProgressPublishesCompletedSource(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "source.pbf")
+	if err := os.WriteFile(path, []byte("cached"), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	originalClient := http.DefaultClient
+	t.Cleanup(func() { http.DefaultClient = originalClient })
+	http.DefaultClient = &http.Client{Transport: sourceRoundTripper(func(*http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: http.StatusOK, ContentLength: 10, Body: io.NopCloser(strings.NewReader("downloaded"))}, nil
+	})}
+	updates := 0
+	err := downloadWithProgress(context.Background(), "https://example.invalid/source.pbf", path, func(downloaded, total int64) {
+		updates++
+		data, err := os.ReadFile(path)
+		want := "cached"
+		if updates == 2 {
+			want = "downloaded"
+		}
+		if err != nil || string(data) != want {
+			t.Errorf("progress %d: visible source=%q, want %q, err=%v", updates, data, want, err)
+		}
+		if downloaded != 10 || total != 10 {
+			t.Errorf("progress=%d/%d", downloaded, total)
+		}
+	})
+	if err != nil || updates != 2 {
+		t.Fatalf("download err=%v, updates=%d", err, updates)
+	}
+	info, err := os.Stat(path)
+	if err != nil || info.Mode().Perm() != 0o640 {
+		t.Fatalf("source permissions changed: %v, %v", info, err)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("temporary source left behind: %v, %v", entries, err)
+	}
+}
+
+func TestDownloadWithProgressRenameFailureRemovesTemporarySource(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "source.pbf")
+	if err := os.Mkdir(path, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	originalClient := http.DefaultClient
+	t.Cleanup(func() { http.DefaultClient = originalClient })
+	http.DefaultClient = &http.Client{Transport: sourceRoundTripper(func(*http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: http.StatusOK, ContentLength: 10, Body: io.NopCloser(strings.NewReader("downloaded"))}, nil
+	})}
+	updates := 0
+	err := downloadWithProgress(context.Background(), "https://example.invalid/source.pbf", path, func(int64, int64) { updates++ })
+	if err == nil || updates != 1 {
+		t.Fatalf("rename failure err=%v, updates=%d", err, updates)
+	}
+	info, err := os.Stat(path)
+	if err != nil || !info.IsDir() {
+		t.Fatalf("destination changed: %v, %v", info, err)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("temporary source left behind: %v, %v", entries, err)
+	}
+}
+
+func TestDownloadWithProgressKeepsNewFilePermissions(t *testing.T) {
+	dir := t.TempDir()
+	control, err := os.Create(filepath.Join(dir, "control"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer control.Close()
+	want, err := control.Stat()
+	if err != nil {
+		t.Fatal(err)
+	}
+	originalClient := http.DefaultClient
+	t.Cleanup(func() { http.DefaultClient = originalClient })
+	http.DefaultClient = &http.Client{Transport: sourceRoundTripper(func(*http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: http.StatusOK, ContentLength: 10, Body: io.NopCloser(strings.NewReader("downloaded"))}, nil
+	})}
+	path := filepath.Join(dir, "source.pbf")
+	if err := downloadWithProgress(context.Background(), "https://example.invalid/source.pbf", path, func(int64, int64) {}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Mode().Perm() != want.Mode().Perm() {
+		t.Fatalf("new source permissions=%v, want normal file permissions %v", got.Mode().Perm(), want.Mode().Perm())
 	}
 }
