@@ -22,7 +22,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/rules"
 )
 
-// Phase 4b.A.2.1b — invariant gate against the commute_auto system_type.
+// Validate the commute_auto system type before inserting a rule.
 // If a future refactor accidentally removes "commute_auto" from
 // automation.OnDemandSystemTypes, the gate must abort BEFORE any INSERT
 // is attempted. Otherwise we'd produce a row with system_type='commute_auto'
@@ -322,43 +322,45 @@ func commuteRouteExists(routes []commuteRoute, candidate commuteRoute) bool {
 	})
 }
 
+func commuteGeofence(check string, lat, lon, radiusM float64) map[string]any {
+	return map[string]any{
+		"field": "geofence",
+		"op":    "eq",
+		"value": map[string]any{
+			"check": check, "mode": "inside", "shape": "circle",
+			"lat": lat, "lon": lon, "radius_m": radiusM,
+		},
+	}
+}
+
+func commuteBranch(branchType, tagID string, conditions ...map[string]any) map[string]any {
+	return map[string]any{
+		"type": branchType,
+		"condition_groups": []map[string]any{{
+			"logic":      "and",
+			"conditions": conditions,
+		}},
+		"actions": []map[string]any{{
+			"action": "add_tag",
+			"params": map[string]any{"tag_id": tagID},
+		}},
+	}
+}
+
+func commuteBranchPair(branchType string, startLat, startLon, endLat, endLon, radiusM float64, tagID string) []map[string]any {
+	return []map[string]any{
+		commuteBranch(branchType, tagID,
+			commuteGeofence("start", startLat, startLon, radiusM),
+			commuteGeofence("end", endLat, endLon, radiusM)),
+		commuteBranch("else_if", tagID,
+			commuteGeofence("start", endLat, endLon, radiusM),
+			commuteGeofence("end", startLat, startLon, radiusM)),
+	}
+}
+
 // makeCommuteBranches builds a pair of branches (branchType + "else_if") for A→B and B→A.
 func makeCommuteBranches(branchType string, startLat, startLon, endLat, endLon, radiusM float64, tagID string) json.RawMessage {
-	makeBranch := func(t string, sLat, sLon, eLat, eLon float64) map[string]any {
-		return map[string]any{
-			"type": t,
-			"condition_groups": []map[string]any{{
-				"logic": "and",
-				"conditions": []map[string]any{
-					{
-						"field": "geofence",
-						"op":    "eq",
-						"value": map[string]any{
-							"check": "start", "mode": "inside", "shape": "circle",
-							"lat": sLat, "lon": sLon, "radius_m": radiusM,
-						},
-					},
-					{
-						"field": "geofence",
-						"op":    "eq",
-						"value": map[string]any{
-							"check": "end", "mode": "inside", "shape": "circle",
-							"lat": eLat, "lon": eLon, "radius_m": radiusM,
-						},
-					},
-				},
-			}},
-			"actions": []map[string]any{{
-				"action": "add_tag",
-				"params": map[string]any{"tag_id": tagID},
-			}},
-		}
-	}
-	branches := []map[string]any{
-		makeBranch(branchType, startLat, startLon, endLat, endLon),
-		makeBranch("else_if", endLat, endLon, startLat, startLon),
-	}
-	data, _ := json.Marshal(branches)
+	data, _ := json.Marshal(commuteBranchPair(branchType, startLat, startLon, endLat, endLon, radiusM, tagID))
 	return data
 }
 
@@ -513,31 +515,6 @@ func validateCommuteRuleBranches(branches json.RawMessage) error {
 // makeCommuteRoundtripBranches builds 3 branches for a roundtrip commute:
 // home→work, work→home, and home→(dwell at work)→home.
 func makeCommuteRoundtripBranches(branchType string, homeLat, homeLon, workLat, workLon, radiusM float64, tagID string) json.RawMessage {
-	makeBranch := func(t string, conditions []map[string]any) map[string]any {
-		return map[string]any{
-			"type": t,
-			"condition_groups": []map[string]any{{
-				"logic":      "and",
-				"conditions": conditions,
-			}},
-			"actions": []map[string]any{{
-				"action": "add_tag",
-				"params": map[string]any{"tag_id": tagID},
-			}},
-		}
-	}
-
-	gf := func(check string, lat, lon, r float64) map[string]any {
-		return map[string]any{
-			"field": "geofence",
-			"op":    "eq",
-			"value": map[string]any{
-				"check": check, "mode": "inside", "shape": "circle",
-				"lat": lat, "lon": lon, "radius_m": r,
-			},
-		}
-	}
-
 	dwellCond := map[string]any{
 		"field": "geofence",
 		"op":    "eq",
@@ -548,21 +525,11 @@ func makeCommuteRoundtripBranches(branchType string, homeLat, homeLon, workLat, 
 		},
 	}
 
-	branches := []map[string]any{
-		makeBranch(branchType, []map[string]any{
-			gf("start", homeLat, homeLon, radiusM),
-			gf("end", workLat, workLon, radiusM),
-		}),
-		makeBranch("else_if", []map[string]any{
-			gf("start", workLat, workLon, radiusM),
-			gf("end", homeLat, homeLon, radiusM),
-		}),
-		makeBranch("else_if", []map[string]any{
-			gf("start", homeLat, homeLon, radiusM),
-			gf("end", homeLat, homeLon, radiusM),
-			dwellCond,
-		}),
-	}
+	branches := commuteBranchPair(branchType, homeLat, homeLon, workLat, workLon, radiusM, tagID)
+	branches = append(branches, commuteBranch("else_if", tagID,
+		commuteGeofence("start", homeLat, homeLon, radiusM),
+		commuteGeofence("end", homeLat, homeLon, radiusM),
+		dwellCond))
 	data, _ := json.Marshal(branches)
 	return data
 }
