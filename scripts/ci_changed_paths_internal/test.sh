@@ -25,7 +25,8 @@ git config --global init.defaultBranch main
 git config --global protocol.file.allow always
 git config --global advice.detachedHead false
 
-# The race detector's path list; the workflow must use the same list.
+# The race detector's path list; test_race_workflow_uses_the_list checks
+# that go-race.yml passes the same list to the action.
 RACE_PATHS='services/api/**
 scripts/go-test-shard.sh
 scripts/test_db.sh
@@ -425,6 +426,41 @@ test_require_merge_head() {
   expect false "single-parent head, no requirement"
 }
 
+# workflow_paths prints the block scalar after the changed-paths step's
+# "paths: |" in a workflow, up to the first line that is not indented deeper
+# than the key.
+workflow_paths() {
+  awk '
+    /uses: \.\/\.github\/actions\/changed-paths$/ { in_step = 1 }
+    in_step && /^ *paths: \|$/ { match($0, /^ */); key = RLENGTH; in_block = 1; next }
+    in_block {
+      match($0, /^ */)
+      if ($0 !~ /^ *$/ && RLENGTH <= key) exit
+      sub(/^ +/, ""); if ($0 != "") print
+    }
+  ' "$1"
+}
+
+# go-race.yml must pass exactly RACE_PATHS, so the cases above cover the
+# list the workflow uses.
+test_race_workflow_uses_the_list() {
+  local workflow="$SCRIPT_DIR/../../.github/workflows/go-race.yml" list
+  list="$(workflow_paths "$workflow")"
+  [[ -n "$list" ]] || fail "no paths block found in $workflow"
+  if [[ "$list" != "$RACE_PATHS" ]]; then
+    fail "go-race.yml paths differ from RACE_PATHS: $list"
+  fi
+  # Counter-check: a changed entry in the workflow is noticed.
+  local changed_workflow="$TEST_ROOT/go-race.yml"
+  sed 's|^\( *\)scripts/test_db\.sh$|\1scripts/test_db2.sh|' "$workflow" > "$changed_workflow"
+  if cmp -s "$workflow" "$changed_workflow"; then
+    fail "counter-check: sed did not change the workflow"
+  fi
+  [[ "$(workflow_paths "$changed_workflow")" != "$RACE_PATHS" ]] \
+    || fail "counter-check: the changed list still compares equal"
+}
+
+run_test test_race_workflow_uses_the_list
 run_test test_every_listed_path_counts
 run_test test_renames_count_on_both_sides
 run_test test_force_push_runs
