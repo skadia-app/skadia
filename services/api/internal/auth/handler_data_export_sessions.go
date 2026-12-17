@@ -11,6 +11,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -56,21 +57,13 @@ func (h *Handler) DataExportDownloadSession(w http.ResponseWriter, r *http.Reque
 		httputil.WriteJSONNoCache(w, http.StatusNotFound, map[string]string{"error": "not_found"})
 		return
 	}
-	if status != "completed" && status != "failed" {
-		httputil.WriteJSONNoCache(w, http.StatusConflict, map[string]string{"error": "not_completed"})
-		return
-	}
-	meta, err := gdprartifacts.DecodeJobMetadata(metadata)
-	if err != nil || meta.Artifact == nil {
-		httputil.WriteJSONNoCache(w, http.StatusNotFound, map[string]string{"error": "not_found"})
-		return
-	}
-	if !time.Now().Before(meta.Artifact.ExpiresAt) {
-		httputil.WriteJSONNoCache(w, http.StatusGone, map[string]string{"error": "file_expired"})
+	artifact, responseStatus, errorCode := downloadSessionArtifact(status, metadata)
+	if responseStatus != http.StatusOK {
+		httputil.WriteJSONNoCache(w, responseStatus, map[string]string{"error": errorCode})
 		return
 	}
 
-	allowedRefs, err := selectDownloadSessionObjects(*meta.Artifact, req.Single, req.Part, req.All)
+	allowedRefs, err := selectDownloadSessionObjects(*artifact, req.Single, req.Part, req.All)
 	if err != nil {
 		httputil.WriteJSONNoCache(w, http.StatusBadRequest, map[string]string{"error": "invalid_part"})
 		return
@@ -81,6 +74,33 @@ func (h *Handler) DataExportDownloadSession(w http.ResponseWriter, r *http.Reque
 			httputil.WriteJSONNoCache(w, http.StatusGone, map[string]string{"error": "artifact_unavailable"})
 			return
 		}
+	}
+
+	// Keep object-store I/O outside the row lock. Merge into the latest owned
+	// job metadata only after checking that the selected objects still match.
+	tx, err := h.DB.Pool.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		httputil.WriteJSONNoCache(w, http.StatusInternalServerError, map[string]string{"error": "session_failed"})
+		return
+	}
+	defer tx.Rollback(ctx)
+	if err := tx.QueryRow(ctx,
+		`SELECT status, COALESCE(metadata, '{}'::jsonb)
+		 FROM background_jobs
+		 WHERE id = $1 AND user_id = $2 AND job_type = 'gdpr_export'
+		 FOR UPDATE`, jobID, userID).Scan(&status, &metadata); err != nil {
+		httputil.WriteJSONNoCache(w, http.StatusNotFound, map[string]string{"error": "not_found"})
+		return
+	}
+	artifact, responseStatus, errorCode = downloadSessionArtifact(status, metadata)
+	if responseStatus != http.StatusOK {
+		httputil.WriteJSONNoCache(w, responseStatus, map[string]string{"error": errorCode})
+		return
+	}
+	currentRefs, err := selectDownloadSessionObjects(*artifact, req.Single, req.Part, req.All)
+	if err != nil || !slices.Equal(allowedRefs, currentRefs) {
+		httputil.WriteJSONNoCache(w, http.StatusGone, map[string]string{"error": "artifact_unavailable"})
+		return
 	}
 
 	sessionID := uuid.NewString()
@@ -109,7 +129,11 @@ func (h *Handler) DataExportDownloadSession(w http.ResponseWriter, r *http.Reque
 		httputil.WriteJSONNoCache(w, http.StatusInternalServerError, map[string]string{"error": "session_failed"})
 		return
 	}
-	if _, err := h.DB.Pool.Exec(ctx, `UPDATE background_jobs SET metadata=$2::jsonb, updated_at=updated_at WHERE id=$1`, jobID, string(updated)); err != nil {
+	if _, err := tx.Exec(ctx, `UPDATE background_jobs SET metadata=$3::jsonb, updated_at=updated_at WHERE id=$1 AND user_id=$2 AND job_type='gdpr_export'`, jobID, userID, string(updated)); err != nil {
+		httputil.WriteJSONNoCache(w, http.StatusInternalServerError, map[string]string{"error": "session_failed"})
+		return
+	}
+	if err := tx.Commit(ctx); err != nil {
 		httputil.WriteJSONNoCache(w, http.StatusInternalServerError, map[string]string{"error": "session_failed"})
 		return
 	}
@@ -146,6 +170,20 @@ func (h *Handler) DataExportDownloadSession(w http.ResponseWriter, r *http.Reque
 		"expires_at": expiresAt.Format(time.RFC3339),
 		"objects":    objects,
 	})
+}
+
+func downloadSessionArtifact(status string, metadata []byte) (*gdprartifacts.Artifact, int, string) {
+	if status != "completed" && status != "failed" {
+		return nil, http.StatusConflict, "not_completed"
+	}
+	meta, err := gdprartifacts.DecodeJobMetadata(metadata)
+	if err != nil || meta.Artifact == nil {
+		return nil, http.StatusNotFound, "not_found"
+	}
+	if !time.Now().Before(meta.Artifact.ExpiresAt) {
+		return nil, http.StatusGone, "file_expired"
+	}
+	return meta.Artifact, http.StatusOK, ""
 }
 
 func (h *Handler) consumeDataExportDownloadSession(ctx context.Context, jobID, sessionID, rawSecret, objectName string) (gdprartifacts.ObjectRef, bool, int, string) {
