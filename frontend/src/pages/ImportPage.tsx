@@ -177,6 +177,28 @@ async function uploadStravaZIPScan(
 // Helpers
 // ---------------------------------------------------------------------------
 
+function saveImportJob(storageKey: string, jobId: string, selection?: KomootImportSelection) {
+  try {
+    localStorage.setItem(storageKey, JSON.stringify({ jobId, selection }))
+  } catch {
+    // Reconnect storage is optional; the current panel can still follow the accepted job.
+  }
+}
+
+function removeSavedImportJob(storageKey: string, jobId: string) {
+  const saved = localStorage.getItem(storageKey)
+  if (!saved) return
+  let storedId: string | undefined
+  try {
+    storedId = (JSON.parse(saved) as { jobId?: string } | null)?.jobId
+  } catch {
+    // Leave malformed records to reconnect cleanup.
+    return
+  }
+  // Ignore a terminal update when another job already owns the stored pointer.
+  if (storedId === jobId) localStorage.removeItem(storageKey)
+}
+
 function formatTimestamp(d: Date, language = 'de'): string {
   return d.toLocaleTimeString(language, { hour: '2-digit', minute: '2-digit', second: '2-digit' })
 }
@@ -706,6 +728,7 @@ function ImportPanel({
   })
 
   // Import job state
+  const hasAcknowledgedJobRef = useRef(false)
   const [jobId, setJobId] = useState<string | null>(null)
   const [job, setJob] = useState<ImportJob | null>(null)
   const [importing, setImporting] = useState(false)
@@ -740,6 +763,8 @@ function ImportPanel({
     const saved = localStorage.getItem(STORAGE_KEY)
     if (!saved) return
     const lifetime = new AbortController()
+    const stillRestoring = () =>
+      !lifetime.signal.aborted && !hasAcknowledgedJobRef.current && localStorage.getItem(STORAGE_KEY) === saved
     ;(async () => {
       try {
         const { jobId: savedId } = JSON.parse(saved) as { jobId: string }
@@ -749,7 +774,7 @@ function ImportPanel({
         }
 
         const j = await pollFn(savedId, lifetime.signal)
-        if (lifetime.signal.aborted) return
+        if (!stillRestoring()) return
         if (isImportJobTerminal(j.status)) {
           // Job already finished; clean up localStorage and keep the UI in scan phase.
           localStorage.removeItem(STORAGE_KEY)
@@ -759,11 +784,12 @@ function ImportPanel({
         setJobId(savedId)
         setPhase('import')
         setImporting(true)
+        setImportError(null)
         lastModuleRef.current = null
         appendLog(t('importsPage.log.reconnecting'))
       } catch {
         // Job is no longer in the DB or the network failed; clear localStorage without reconnecting.
-        if (!lifetime.signal.aborted) localStorage.removeItem(STORAGE_KEY)
+        if (stillRestoring()) localStorage.removeItem(STORAGE_KEY)
       }
     })()
     return () => {
@@ -781,7 +807,7 @@ function ImportPanel({
   useEffect(() => {
     if (job && isImportJobTerminal(job.status)) {
       setImporting(false)
-      localStorage.removeItem(STORAGE_KEY)
+      removeSavedImportJob(STORAGE_KEY, job.id)
 
       if (job.status === 'completed') {
         getFusionQueue(5)
@@ -865,8 +891,15 @@ function ImportPanel({
         : categoriesToImport
 
       const id = await startFn(sourcePath.trim(), modulesToRun, importOptions)
+      if (typeof id !== 'string' || id.trim().length === 0) throw new Error(t('importsPage.log.importFailed'))
+
+      hasAcknowledgedJobRef.current = true
+      saveImportJob(STORAGE_KEY, id)
+      lastModuleRef.current = null
+      setJob(null)
       setJobId(id)
-      localStorage.setItem(STORAGE_KEY, JSON.stringify({ jobId: id }))
+      setImporting(true)
+      setLog([])
       appendLog(t('importsPage.log.jobStarted', { id: id.slice(0, 8) }))
 
       // Refresh the active-job indicator immediately.
@@ -1057,7 +1090,6 @@ function ImportPanel({
         {phase === 'import' && job && (job.status === 'completed' || job.status === 'failed') && (
           <button
             onClick={() => {
-              localStorage.removeItem(STORAGE_KEY)
               setPhase('scan')
               setScanResult(null)
               setScanError(null)
@@ -1119,6 +1151,7 @@ function KomootImportPanel() {
   const selectionRef = useRef<KomootImportSelection>({ importRecorded: true, importPlanned: true, importPhotos: true })
 
   // Import state
+  const hasAcknowledgedJobRef = useRef(false)
   const [jobId, setJobId] = useState<string | null>(null)
   const [job, setJob] = useState<KomootJob | null>(null)
   const [importing, setImporting] = useState(false)
@@ -1192,10 +1225,18 @@ function KomootImportPanel() {
     const saved = localStorage.getItem(STORAGE_KEY)
     if (!saved) return
     const lifetime = new AbortController()
+    const stillRestoring = () =>
+      !lifetime.signal.aborted && !hasAcknowledgedJobRef.current && localStorage.getItem(STORAGE_KEY) === saved
     ;(async () => {
       try {
         const { jobId: savedId, selection } = JSON.parse(saved) as { jobId: string; selection?: KomootImportSelection }
         if (!savedId) {
+          localStorage.removeItem(STORAGE_KEY)
+          return
+        }
+        const j = await getKomootImportJob(savedId, lifetime.signal)
+        if (!stillRestoring()) return
+        if (isImportJobTerminal(j.status)) {
           localStorage.removeItem(STORAGE_KEY)
           return
         }
@@ -1205,20 +1246,15 @@ function KomootImportPanel() {
           setImportPlanned(selection.importPlanned)
           setImportPhotos(selection.importPhotos)
         }
-        const j = await getKomootImportJob(savedId, lifetime.signal)
-        if (lifetime.signal.aborted) return
-        if (isImportJobTerminal(j.status)) {
-          localStorage.removeItem(STORAGE_KEY)
-          return
-        }
         setJobId(savedId)
         setPhase('import')
         setImporting(true)
+        setImportError(null)
         lastPhaseRef.current = null
         lastProgressRef.current = -1
         appendLog(t('importsPage.log.reconnecting'))
       } catch {
-        if (!lifetime.signal.aborted) localStorage.removeItem(STORAGE_KEY)
+        if (stillRestoring()) localStorage.removeItem(STORAGE_KEY)
       }
     })()
     return () => {
@@ -1234,7 +1270,7 @@ function KomootImportPanel() {
   useEffect(() => {
     if (job && isImportJobTerminal(job.status)) {
       setImporting(false)
-      localStorage.removeItem(STORAGE_KEY)
+      removeSavedImportJob(STORAGE_KEY, job.id)
     }
   }, [job])
 
@@ -1297,6 +1333,7 @@ function KomootImportPanel() {
   }
 
   async function handleStartImport() {
+    const selection = { importRecorded, importPlanned, importPhotos }
     setPhase('import')
     setImporting(true)
     setImportError(null)
@@ -1314,8 +1351,20 @@ function KomootImportPanel() {
         options: { conflict_strategy: conflictStrategy },
         delete_credentials_after: !saveCredentials,
       })
+      if (typeof id !== 'string' || id.trim().length === 0) throw new Error(t('importsPage.log.importFailed'))
+
+      hasAcknowledgedJobRef.current = true
+      saveImportJob(STORAGE_KEY, id, selection)
+      // A reconnect may have restored older options while the new job was starting.
+      selectionRef.current = selection
+      setImportRecorded(selection.importRecorded)
+      setImportPlanned(selection.importPlanned)
+      setImportPhotos(selection.importPhotos)
+      lastPhaseRef.current = null
+      setJob(null)
       setJobId(id)
-      localStorage.setItem(STORAGE_KEY, JSON.stringify({ jobId: id, selection: selectionRef.current }))
+      setImporting(true)
+      setLog([])
       appendLog(t('importsPage.log.jobStarted', { id: id.slice(0, 8) }))
       queryClient.invalidateQueries({ queryKey: ['active-jobs'] })
     } catch (e) {
@@ -1711,7 +1760,6 @@ function KomootImportPanel() {
             {job && (job.status === 'completed' || job.status === 'failed') && (
               <button
                 onClick={() => {
-                  localStorage.removeItem(STORAGE_KEY)
                   setPhase('login')
                   setScanResult(null)
                   setJob(null)

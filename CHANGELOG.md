@@ -6,6 +6,10 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ## 2026-12-18
 
+### Fixed
+
+- Import progress stays attached to the current job when status replies are delayed. Finished Komoot imports no longer overwrite the settings for the next import.
+
 ### Security
 
 - Account deletion and restoration now preserve a consistent state when cleanup is interrupted.
