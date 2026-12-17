@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"math"
 	"os"
-	"time"
 )
 
 // debugTrace dumps every break/branch decision when LIFT_DEBUG_TRACE is set.
@@ -72,86 +71,9 @@ func DetectHeuristicWithIndices(rows []StreamPoint, cfg DetectorConfig) []RideWi
 			continue
 		}
 		finalEnd := extendCandidate(rows, start, end, kind, ws, cfg)
-		// Leading-low-gradient trim: when the initial classify window happens
-		// to align by chance over a boarding-plateau (gate-shuffle into the
-		// gondola, T-bar wait-line foot approach), the ride latches onto
-		// 30–120 s of foot-pace movement before the actual cable lift-off.
-		// Mirror of the trailing-trim chain — see trimLeadingLowGradient.
-		// boarding-plateau case.gpx ride[1]: 83 m → 13 m start drift.
 		preTrimStart := start
-		trailAnchor := findTrailApproachStopAnchor(rows, start, finalEnd, kind, cfg)
-		start = trimLeadingLowGradient(rows, start, finalEnd, kind)
-		final := computeStats(rows, start, finalEnd, cfg)
-		applyTrailAnchor := func() bool {
-			if trailAnchor <= start {
-				return true
-			}
-			anchorFinal := computeStats(rows, trailAnchor, finalEnd, cfg)
-			if !validateRide(anchorFinal, kind, cfg) {
-				return false
-			}
-			dprintf("TRAIL-ANCHOR start %d->%d t=%s\n", start, trailAnchor, rows[trailAnchor].Time.Format("15:04:05"))
-			start = trailAnchor
-			final = anchorFinal
-			return true
-		}
-		if !validateRide(final, kind, cfg) {
-			// Sinuosity-fail tail-peel retry. ONLY runs when the full-window
-			// failure is sinuosity above MaxSinuosity by a small margin —
-			// the "stitched-pair" signature where extendCandidate captured
-			// two adjacent lift segments connected by a top↔base walk
-			// (alpine bikepark L02-Berg → L01-Tal at a shared mid-station: 88 m walk on
-			// alt-flat 1745–1750, the merged path turns ~120° at the
-			// transit and pushes sin from L02-only 1.00 to merged 1.083).
-			//
-			// Restricting to sin failure (and a tight upper band 1.30) keeps
-			// the retry from accepting a shorter version of an intrinsically
-			// invalid ride: alt-mass / hike-band / monotonicity / CV
-			// failures are not stitched-window artifacts and peeling would
-			// fabricate spurious shorter rides.
-			peeled := false
-			sinStitched := final.sinuosity > cfg.MaxSinuosity && final.sinuosity <= 1.30
-			if sinStitched && (kind == "high" || kind == "medium") {
-				// peelStepS / peelMaxS: walk back 30 s at a time up to 900 s (15 min). 30 s matches
-				// the segment granularity of the stitched-pair case (L02→L01 walk ≈ 30–120 s);
-				// 900 s is the longest observed single-lift ride in the corpus.
-				const peelStepS = 30.0
-				const peelMaxS = 900.0
-				for stepS := peelStepS; stepS <= peelMaxS; stepS += peelStepS {
-					cutoffT := rows[finalEnd].Time.Add(-time.Duration(stepS) * time.Second)
-					if !cutoffT.After(rows[start].Time.Add(60 * time.Second)) {
-						break
-					}
-					retryEnd := -1
-					for k := finalEnd - 1; k > start; k-- {
-						if !rows[k].Time.After(cutoffT) {
-							retryEnd = k
-							break
-						}
-					}
-					if retryEnd < 0 || retryEnd-start < cfg.MinSamples {
-						break
-					}
-					retryStats := computeStats(rows, start, retryEnd, cfg)
-					if validateRide(retryStats, kind, cfg) {
-						dprintf("PEEL-OK step=%.0fs new finalEnd=%d t=%s sin=%.3f cv=%.3f rate=%.2f\n",
-							stepS, retryEnd, rows[retryEnd].Time.Format("15:04:05"),
-							retryStats.sinuosity, retryStats.speedCV, retryStats.altRateMs)
-						finalEnd = retryEnd
-						final = retryStats
-						peeled = true
-						break
-					}
-				}
-			}
-			if !peeled {
-				if trailAnchor <= start || !applyTrailAnchor() {
-					i++
-					continue
-				}
-			}
-		}
-		if !applyTrailAnchor() {
+		start, finalEnd, final, ok := validateForwardCandidate(rows, start, finalEnd, kind, cfg)
+		if !ok {
 			i++
 			continue
 		}
