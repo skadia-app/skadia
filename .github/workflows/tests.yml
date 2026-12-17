@@ -4,12 +4,19 @@ on:
   push:
     branches: [main]
   pull_request:
+  # Daily full run. GitHub starts scheduled runs late, often by many hours,
+  # so the time is a target, not a guarantee.
+  schedule:
+    - cron: "17 17 * * *"
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: tests-${{ github.workflow }}-${{ github.ref }}
+  # The event name keeps a push to main from cancelling a waiting
+  # scheduled run, and the other way round.
+  group: tests-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 # The long suites run as several parallel jobs. One summary job per area
@@ -17,6 +24,15 @@ concurrency:
 # Tests / Frontend, Tests / Migrations) and fails unless every job of its
 # area succeeded. The test jobs measure line coverage; Tests / Coverage
 # merges it into the run summary (script: scripts/coverage-report.py).
+#
+# The scheduled and manually started runs are full runs: the Go test
+# shards run three times there (matrix dimension round) to catch unstable
+# tests, at most four Go test jobs at a time (one round; the other jobs
+# start as in a push run), and only round 1 keeps its coverage data. A
+# failed or cancelled job in a scheduled run opens or updates an issue. A
+# manual run is for main only: on another branch it would replace the
+# required checks of the pull request run, which tests the merge with the
+# base branch, so the jobs behind those checks fail there.
 
 jobs:
   go-checks:
@@ -24,6 +40,10 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: 15
     steps:
+      - name: Refuse a manual run outside main
+        if: ${{ github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main' }}
+        run: echo "::error::Start the manual full run on main only." && exit 1
+
       - name: Check out repository
         # actions/checkout v7.0.1 - pinned by SHA against tag-move attacks.
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -84,14 +104,22 @@ jobs:
           key: go-${{ runner.os }}-${{ hashFiles('services/api/go.mod', 'services/api/go.sum') }}-${{ github.sha }}
 
   go-tests:
-    name: Tests / Go (${{ matrix.shard }})
+    # The round is named only in the full runs, so pull requests keep
+    # their job names.
+    name: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && format('Tests / Go ({0}, round {1})', matrix.shard, matrix.round) || format('Tests / Go ({0})', matrix.shard) }}
     runs-on: ubuntu-26.04
     timeout-minutes: 20
     strategy:
       fail-fast: false
+      # Four shards: no limit for a single round; in a full run at most
+      # four Go test jobs at a time (one round), so it leaves room for
+      # other runs.
+      max-parallel: 4
       matrix:
         # Package selection: scripts/go-test-shard.sh.
         shard: [handler, database, rest-1, rest-2]
+        # Three rounds in the full runs, one otherwise.
+        round: ${{ fromJSON((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '[1, 2, 3]' || '[1]') }}
     services:
       postgres:
         image: timescale/timescaledb-ha@sha256:a1fb8d618c2c835f7c90ac2731c0ab219129dc673304c3551d8dcdba2272c837
@@ -170,6 +198,8 @@ jobs:
           EOF
 
       - name: Keep the coverage data
+        # Round 1 only: the later rounds of a full run repeat its tests.
+        if: ${{ matrix.round == 1 }}
         # actions/upload-artifact v7.0.2 - pinned by SHA.
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
@@ -204,6 +234,10 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     steps:
+      - name: Refuse a manual run outside main
+        if: ${{ github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main' }}
+        run: echo "::error::Start the manual full run on main only." && exit 1
+
       - name: Check out repository
         # actions/checkout v7.0.1 - pinned by SHA against tag-move attacks.
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -357,6 +391,10 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: 15
     steps:
+      - name: Refuse a manual run outside main
+        if: ${{ github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main' }}
+        run: echo "::error::Start the manual full run on main only." && exit 1
+
       - name: Check out repository
         # actions/checkout v7.0.1 - pinned by SHA against tag-move attacks.
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -405,6 +443,10 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: 15
     steps:
+      - name: Refuse a manual run outside main
+        if: ${{ github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main' }}
+        run: echo "::error::Start the manual full run on main only." && exit 1
+
       - name: Check out repository
         # actions/checkout v7.0.1 - pinned by SHA against tag-move attacks.
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -541,6 +583,10 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: 15
     steps:
+      - name: Refuse a manual run outside main
+        if: ${{ github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main' }}
+        run: echo "::error::Start the manual full run on main only." && exit 1
+
       - name: Check out repository
         # actions/checkout v7.0.1 - pinned by SHA against tag-move attacks.
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -714,3 +760,23 @@ jobs:
           language: Python
           label: code-coverage/pytest
           fail-on-error: false
+
+  report:
+    name: Report a failed scheduled run
+    needs: [go, sport-taxonomy-generator, migrations, frontend, ml-tests, coverage]
+    # failure() misses a job that ended cancelled (e.g. at its timeout).
+    if: ${{ github.event_name == 'schedule' && (failure() || contains(needs.*.result, 'cancelled')) }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - name: Check out repository
+        # actions/checkout v7.0.1 - pinned by SHA against tag-move attacks.
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - name: Report the failure
+        uses: ./.github/actions/report-scheduled-failure
