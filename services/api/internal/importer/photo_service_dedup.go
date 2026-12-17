@@ -101,15 +101,22 @@ func (s *Service) finalizeExactActivityPhotoDuplicate(ctx context.Context, exist
 				defer releaseCreateGuard()
 			}
 		}
-		if _, err := s.DB.Pool.Exec(ctx,
+		// Persist the attachment and metadata together, so failed enrichment
+		// cannot leave a legacy photo attached after the import returns an error.
+		if err := s.DB.Pool.QueryRow(ctx,
 			`UPDATE activity_photos
-			 SET activity_id = $1
-			 WHERE id = $2 AND user_id = $3 AND activity_id IS NULL`,
-			targetActivityID, existing.ID, userID,
-		); err != nil {
+			 SET activity_id = $1,
+			     taken_at = COALESCE(taken_at, $4::timestamptz),
+			     lat = COALESCE(lat, $5::double precision),
+			     lng = COALESCE(lng, $6::double precision),
+			     location_source = COALESCE(location_source, NULLIF($7, ''))
+			 WHERE id = $2 AND user_id = $3 AND activity_id IS NULL
+			 RETURNING activity_id::text`,
+			targetActivityID, existing.ID, userID, meta.TakenAt, meta.Lat, meta.Lng, locSrc,
+		).Scan(&activityID); err != nil {
 			return nil, fmt.Errorf("reattach legacy exact photo duplicate: %w", err)
 		}
-		activityID = targetActivityID
+		return &PhotoResult{PhotoID: existing.ID, ActivityID: activityID, Status: "duplicate_exact"}, nil
 	}
 	if err := s.enrichActivityPhotoMetadata(ctx, existing.ID, userID, meta, locSrc); err != nil {
 		return nil, err
