@@ -156,10 +156,14 @@ jobs:
           (cd services/api && go vet ./...)
 
       - name: Compile all test binaries
-        # Compiles every test binary without running it (-exec /bin/true),
-        # so no database is needed; on main it fills the cache that later
-        # runs restore. Same coverage flags as the test shards, whose
-        # instrumented builds share no cache entries with plain ones.
+        # Only on pushes to main, where it fills the cache that later runs
+        # restore. On pull requests the four test shards and the migration
+        # job compile every package of services/api anyway (package
+        # selection: scripts/go-test-shard.sh). Compiles every test binary
+        # without running it (-exec /bin/true), so no database is needed.
+        # Same coverage flags as the test shards, whose instrumented builds
+        # share no cache entries with plain ones.
+        if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
         run: |
           (cd services/api && go test -exec /bin/true -cover -coverpkg=./... ./...)
 
