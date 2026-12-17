@@ -260,3 +260,94 @@ func TestGroupActivitiesWaitsForMultisportLock(t *testing.T) {
 		})
 	}
 }
+
+func TestGroupActivitiesRejectsAlreadyGroupedChildren(t *testing.T) {
+	for _, mixed := range []bool{false, true} {
+		t.Run(fmt.Sprintf("mixed=%t", mixed), func(t *testing.T) {
+			h, userID, ids := multisportGroupTestHandler(t)
+			first := requestMultisportGroup(t, h, userID, ids)
+			if first.Code != http.StatusCreated {
+				t.Fatalf("initial group: status=%d body=%s", first.Code, first.Body)
+			}
+			var original model.Activity
+			if err := json.Unmarshal(first.Body.Bytes(), &original); err != nil {
+				t.Fatal(err)
+			}
+			selection := append([]string(nil), ids...)
+			wantCount := 3
+			if mixed {
+				selection[1] = uuid.NewString()
+				if _, err := h.DB.Pool.Exec(context.Background(), `INSERT INTO activities
+					(id, user_id, sport_type, started_at) VALUES ($1, $2, 'running', $3)`,
+					selection[1], userID, time.Date(2026, 1, 3, 0, 0, 0, 0, time.UTC)); err != nil {
+					t.Fatal(err)
+				}
+				wantCount++
+			}
+			w := requestMultisportGroup(t, h, userID, selection)
+			if w.Code != http.StatusConflict {
+				t.Errorf("regroup: status=%d want=409 body=%s", w.Code, w.Body)
+			}
+			// Validate in the row-locked transaction as well, not merely in
+			// an HTTP precheck that can become stale before the write.
+			attempt := &model.Activity{ID: uuid.NewString(), UserID: userID, SportType: "multisport"}
+			if err := h.DB.CreateMultisportGroup(context.Background(), attempt, selection); err == nil {
+				t.Error("transaction accepted already-grouped children")
+			}
+			var remaining, originalLinks int
+			if err := h.DB.Pool.QueryRow(context.Background(), `SELECT count(*),
+				count(*) FILTER (WHERE parent_id = $2) FROM activities WHERE user_id = $1`,
+				userID, original.ID).Scan(&remaining, &originalLinks); err != nil {
+				t.Fatal(err)
+			}
+			if remaining != wantCount || originalLinks != 2 {
+				t.Errorf("activities=%d original children=%d; want=%d/2", remaining, originalLinks, wantCount)
+			}
+			parent, err := h.DB.GetActivity(context.Background(), original.ID)
+			if err != nil || parent == nil || parent.DistanceM == nil || *parent.DistanceM != 200 {
+				t.Errorf("original parent changed: parent=%+v err=%v", parent, err)
+			}
+		})
+	}
+}
+
+func TestGroupActivitiesConcurrentSelectionConflicts(t *testing.T) {
+	h, userID, ids := multisportGroupTestHandler(t)
+	// Prepare both requests from the same user-visible selection, then race
+	// them. Exactly one group may claim the children.
+	body, err := json.Marshal(map[string]any{"activity_ids": ids})
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := make(chan struct{})
+	results := make(chan int, 2)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	for range 2 {
+		r := httptest.NewRequest(http.MethodPost, "/api/v1/activities/group", bytes.NewReader(body))
+		r = r.WithContext(context.WithValue(ctx, middleware.UserIDKey, userID))
+		go func() {
+			<-start
+			w := httptest.NewRecorder()
+			h.GroupActivities(w, r)
+			results <- w.Code
+		}()
+	}
+	close(start)
+	statuses := map[int]int{}
+	for range 2 {
+		statuses[<-results]++
+	}
+	if statuses[http.StatusCreated] != 1 || statuses[http.StatusConflict] != 1 {
+		t.Errorf("concurrent statuses=%v, want one 201 and one 409", statuses)
+	}
+	var parents, linked int
+	if err := h.DB.Pool.QueryRow(context.Background(), `SELECT
+		count(*) FILTER (WHERE sport_type = 'multisport'), count(parent_id)
+		FROM activities WHERE user_id = $1`, userID).Scan(&parents, &linked); err != nil {
+		t.Fatal(err)
+	}
+	if parents != 1 || linked != 2 {
+		t.Errorf("parents=%d linked children=%d; want 1/2", parents, linked)
+	}
+}

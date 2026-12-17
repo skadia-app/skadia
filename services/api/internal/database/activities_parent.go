@@ -2,6 +2,7 @@ package database
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math/rand/v2"
 	"time"
@@ -527,6 +528,9 @@ func (db *DB) beginMultisportGroupTx(ctx context.Context, userID string) (pgx.Tx
 	}
 }
 
+// ErrActivityAlreadyGrouped means a selected activity already has a parent.
+var ErrActivityAlreadyGrouped = errors.New("one or more activities already belong to a group")
+
 // CreateMultisportGroup commits the parent, owned child links and aggregated
 // metrics together. The locked selection must still contain every requested ID.
 func (db *DB) CreateMultisportGroup(ctx context.Context, parent *model.Activity, activityIDs []string) error {
@@ -541,22 +545,29 @@ func (db *DB) CreateMultisportGroup(ctx context.Context, parent *model.Activity,
 	}()
 	// Lock children in a stable order before inserting the new parent.
 	// No stream or decision locks are acquired after these row locks.
-	rows, err := tx.Query(ctx, `SELECT started_at FROM activities
+	rows, err := tx.Query(ctx, `SELECT started_at, parent_id FROM activities
 		WHERE id = ANY($1::uuid[]) AND user_id = $2 ORDER BY id FOR UPDATE`, activityIDs, parent.UserID)
 	if err != nil {
 		return err
 	}
-	starts, err := pgx.CollectRows(rows, pgx.RowTo[time.Time])
+	type groupChild struct {
+		StartedAt time.Time
+		ParentID  *string
+	}
+	children, err := pgx.CollectRows(rows, pgx.RowToStructByPos[groupChild])
 	if err != nil {
 		return err
 	}
-	if len(starts) < 2 || len(starts) != len(activityIDs) {
+	if len(children) < 2 || len(children) != len(activityIDs) {
 		return pgx.ErrNoRows
 	}
-	parent.StartedAt = starts[0]
-	for _, start := range starts[1:] {
-		if start.Before(parent.StartedAt) {
-			parent.StartedAt = start
+	parent.StartedAt = children[0].StartedAt
+	for _, child := range children {
+		if child.ParentID != nil {
+			return ErrActivityAlreadyGrouped
+		}
+		if child.StartedAt.Before(parent.StartedAt) {
+			parent.StartedAt = child.StartedAt
 		}
 	}
 	if err := insertMultisportParent(ctx, tx, parent); err != nil {

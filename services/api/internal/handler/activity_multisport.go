@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/shutdown"
@@ -187,6 +188,10 @@ func (h *Handler) GroupActivities(w http.ResponseWriter, r *http.Request) {
 		Title:     &title,
 	}
 	if err := h.DB.CreateMultisportGroup(ctx, parent, req.ActivityIDs); err != nil {
+		if errors.Is(err, database.ErrActivityAlreadyGrouped) {
+			httputil.WriteError(w, http.StatusConflict, "Conflict", database.ErrActivityAlreadyGrouped.Error(), r.URL.Path)
+			return
+		}
 		if errors.Is(err, pgx.ErrNoRows) {
 			httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "one or more activities not found", r.URL.Path)
 			return
