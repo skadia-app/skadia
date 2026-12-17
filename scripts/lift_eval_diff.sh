@@ -2,8 +2,8 @@
 # Pre/Post HEAD corpus drift check for the lift-detection heuristic.
 #
 # Builds two copies of `lift_detect_eval` — one from the working tree, one
-# from a baseline git ref (default HEAD) with `services/api/internal/enrich-
-# ment/lifts/detect.go` patched in via `git show`. Runs both against the
+# using the heuristic sources (detect.go and non-test detect_*.go) from a
+# baseline git ref (default HEAD). Runs both against the
 # user-supplied corpus, emits JSON eval reports, and diffs them through
 # `lift_detect_eval -diff`. Exit code 0 when no tolerance-band flips or
 # per-lift count changes appear; 1 otherwise.
@@ -24,7 +24,7 @@
 #                         worktrees)
 #
 # Optional:
-#   --head <ref>          git ref for the baseline detect.go (default: HEAD)
+#   --head <ref>          git ref for the baseline heuristic (default: HEAD)
 #   --gt <file>           station-marker YAML relative to the corpus root;
 #                         enables per-case boundaries diff (default:
 #                         _gt_lifts.yaml if present, else skipped)
@@ -137,12 +137,38 @@ cleanup() {
 trap cleanup EXIT
 
 orig_tree="$workdir/orig/api"
-detect_path="services/api/internal/enrichment/lifts/detect.go"
+detector_dir="services/api/internal/enrichment/lifts"
+orig_detector="$orig_tree/internal/enrichment/lifts"
 
-mkdir -p "$workdir/orig"
-cp -R --reflink=auto "$repo_root/services/api" "$workdir/orig/api"
-git -C "$repo_root" show "$head_ref:$detect_path" \
-  > "$orig_tree/internal/enrichment/lifts/detect.go"
+baseline_commit="$(git -C "$repo_root" rev-parse --verify --end-of-options "${head_ref}^{commit}")" || exit 2
+git -C "$repo_root" cat-file -e "$baseline_commit:$detector_dir/detect.go" || exit 2
+# Require a complete listing before constructing or modifying the scratch baseline.
+baseline_sources="$workdir/baseline_detector_sources"
+git -C "$repo_root" ls-tree -z --name-only "$baseline_commit:$detector_dir" > "$baseline_sources" || exit 2
+mkdir -p "$workdir/orig" || exit 2
+cp -R --reflink=auto "$repo_root/services/api" "$orig_tree" || exit 2
+
+is_heuristic_source() {
+  case "$1" in
+    *_test.go) return 1 ;;
+    detect.go|detect_*.go) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+# Change only the heuristic in the scratch copy; leave the eval harness and
+# the rest of the package the same as the current tree. Remove current-only
+# files and restore the whole baseline set, including files no longer present.
+for path in "$orig_detector"/detect.go "$orig_detector"/detect_*.go; do
+  if [[ -f "$path" ]] && is_heuristic_source "${path##*/}"; then
+    rm -- "$path" || exit 2
+  fi
+done
+while IFS= read -r -d '' name; do
+  if is_heuristic_source "$name"; then
+    git -C "$repo_root" show "$baseline_commit:$detector_dir/$name" > "$orig_detector/$name" || exit 2
+  fi
+done < "$baseline_sources"
 
 current_bin="$workdir/lift_detect_eval"
 orig_bin="$workdir/lift_detect_eval_orig"
@@ -152,12 +178,10 @@ echo "lift_eval_diff: building current binary…" >&2
 echo "lift_eval_diff: building $head_ref baseline binary…" >&2
 ( cd "$orig_tree" && go build -o "$orig_bin" ./cmd/lift_detect_eval/ ) || exit 2
 
-# Sanity: hashes must differ when detect.go changed; equal hash means the
-# reflink copy was re-patched but produced an identical binary (possible
-# if the only change was outside detect.go). We don't fail here — diff
-# tooling still runs; result is 0-drift.
+# The builds can still be byte-identical after a source-only edit. Report
+# that diagnostically and continue into the corpus comparison.
 if [[ "$(md5sum "$current_bin" | awk '{print $1}')" == "$(md5sum "$orig_bin" | awk '{print $1}')" ]]; then
-  echo "lift_eval_diff: current and $head_ref binaries are byte-identical (no detect.go diff?)" >&2
+  echo "lift_eval_diff: current and $head_ref binaries are byte-identical (no heuristic binary diff)" >&2
 fi
 
 global_exit=0
