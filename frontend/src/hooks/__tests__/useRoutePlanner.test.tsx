@@ -30,6 +30,8 @@ describe('useRoutePlanner (P6 null-initial-state)', () => {
     vi.mocked(cacheServerDefaults).mockReset()
 
     const { getProfileDefaults: fetchProfileDefaults } = await import('@/api/routes')
+    // Loading a route can leave a one-shot mount response unconsumed.
+    vi.mocked(fetchProfileDefaults).mockReset()
     vi.mocked(fetchProfileDefaults).mockResolvedValue({
       profile: 'hiking',
       uphill_cost: 7,
