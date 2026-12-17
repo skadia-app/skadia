@@ -62,6 +62,7 @@ REUSE_JOB_OVERHEAD_SECONDS = 60
 EXPECTED_SKIPPABLE = [
     ("tests.yml", "reuse"),
     ("images.yml", "reuse"),
+    ("go-analysis.yml", "reuse"),
 ]
 
 # (workflow file, job): reason why the job may require the skippable job's success.
