@@ -85,6 +85,8 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 	}
 
 	hdr := CSVHeader(rows[0])
+	distance2Idx := findNthColMulti(rows[0], 2, "Distanz", "Distance")
+	maxHR2Idx := findNthColMulti(rows[0], 2, "Max. Herzfrequenz", "Max Heart Rate")
 	total := len(rows) - 1
 
 	// Detect locale for logging (aliases make both languages work transparently).
@@ -168,8 +170,8 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 		// Distances: column 17 is metres
 		distanceM, _ := parseGermanFloat(colVal(row, hdr["Distanz"]))
 		// But multiple "Distanz"/"Distance" columns exist — use the 2nd explicitly for metres.
-		if idx := findNthColMulti(rows[0], 2, "Distanz", "Distance"); idx >= 0 {
-			if v, ok := parseNumber(colVal(row, idx)); ok {
+		if distance2Idx >= 0 {
+			if v, ok := parseNumber(colVal(row, distance2Idx)); ok {
 				distanceM = v
 			}
 		}
@@ -190,7 +192,7 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 		avgHR, _ := parseNumber(colVal(row, hdr["Durchschnittliche Herzfrequenz"]))
 		maxHR, _ := parseInt(colVal(row, hdr["Max. Herzfrequenz"]))
 		// Prefer the second Max. HR occurrence (col 30) if col 7 is the same
-		if maxHR2Idx := findNthColMulti(rows[0], 2, "Max. Herzfrequenz", "Max Heart Rate"); maxHR2Idx >= 0 {
+		if maxHR2Idx >= 0 {
 			if v, ok := parseInt(colVal(row, maxHR2Idx)); ok && v > 0 {
 				maxHR = v
 			}
