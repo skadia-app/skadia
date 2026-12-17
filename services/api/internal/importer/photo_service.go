@@ -7,10 +7,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"image"
-	_ "image/gif"
-	_ "image/jpeg"
-	_ "image/png"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -22,8 +18,6 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/phash"
 	"github.com/skadia-app/skadia/services/api/internal/shadowfs"
-	_ "golang.org/x/image/tiff"
-	_ "golang.org/x/image/webp"
 )
 
 const mediaBucket = "skadia-media"
@@ -56,61 +50,7 @@ func (s *Service) ProcessPhotoWithOptions(ctx context.Context, userID, activityI
 		return nil, fmt.Errorf("lookup exact activity photo duplicate: %w", err)
 	}
 
-	// 2. Determine content type: trust meta.ContentType if provided; otherwise sniff bytes.
-	ct := meta.ContentType
-	if ct == "" {
-		sniff := photoBytes
-		if len(sniff) > 512 {
-			sniff = sniff[:512]
-		}
-		ct = http.DetectContentType(sniff)
-		// Fallback for HEIC/JXL/AVIF/video that returns application/octet-stream.
-		if ct == "application/octet-stream" || ct == "application/zip" {
-			ct = contentTypeFromFilename(meta.OriginalFilename)
-		}
-	}
-	ext := fileExtFromContentType(ct, meta.OriginalFilename)
-
-	isVideo := strings.HasPrefix(ct, "video/")
-
-	var videoMeta *imageutil.VideoMeta
-	if isVideo {
-		if vm, err := imageutil.ProbeVideo(photoBytes, ext); err == nil {
-			videoMeta = &vm
-		} else {
-			slog.Warn("importer: ffprobe failed", "filename", meta.OriginalFilename, "error", err)
-		}
-	}
-
-	// 3. Compute pHash
-	var pHashVal int64
-	var pHashOk bool
-	if isVideo {
-		durationS := 30.0
-		if videoMeta != nil && videoMeta.DurationS > 0 {
-			durationS = videoMeta.DurationS
-		} else if meta.DurationS != nil {
-			durationS = *meta.DurationS
-		}
-		if h, err := phash.ComputeVideoHash(photoBytes, durationS); err == nil {
-			pHashVal = int64(h)
-			pHashOk = true
-		} else {
-			slog.Warn("importer: video phash failed", "err", err)
-		}
-	} else {
-		if h, err := phash.ComputeFromBytes(photoBytes); err == nil {
-			pHashVal = int64(h)
-			pHashOk = true
-		} else {
-			if h2, err2 := phash.ComputeViaFFmpegWithExt(photoBytes, ext); err2 == nil {
-				pHashVal = int64(h2)
-				pHashOk = true
-			} else {
-				slog.Warn("importer: phash computation failed, importing with phash=NULL", "err", err)
-			}
-		}
-	}
+	media := inspectActivityPhoto(photoBytes, meta)
 
 	unlockDedup, err := s.lockUserPhotoDedup(ctx, userID)
 	if err != nil {
@@ -125,7 +65,7 @@ func (s *Service) ProcessPhotoWithOptions(ctx context.Context, userID, activityI
 	}
 
 	// 4. pHash duplicate check against existing photos for this user.
-	if pHashOk {
+	if media.pHashOK {
 		existing, err := s.DB.GetUserActivityPhotoHashes(ctx, userID)
 		if err == nil && len(existing) > 0 {
 			pHashThreshold := 3
@@ -138,13 +78,13 @@ func (s *Service) ProcessPhotoWithOptions(ctx context.Context, userID, activityI
 					hashes[i] = uint64(*e.PHash)
 				}
 			}
-			bestIdx, _ := phash.FindBestMatch(uint64(pHashVal), hashes, pHashThreshold)
+			bestIdx, _ := phash.FindBestMatch(uint64(media.pHash), hashes, pHashThreshold)
 			if bestIdx >= 0 {
 				matchedPhoto := existing[bestIdx]
 				// Resolution check: replace if new image is strictly larger
-				newW, newH := decodePhotoDimensions(photoBytes, ext)
-				if isVideo && videoMeta != nil && videoMeta.Width > 0 && videoMeta.Height > 0 {
-					newW, newH = videoMeta.Width, videoMeta.Height
+				newW, newH := decodePhotoDimensions(photoBytes, media.ext)
+				if media.isVideo && media.videoMeta != nil && media.videoMeta.Width > 0 && media.videoMeta.Height > 0 {
+					newW, newH = media.videoMeta.Width, media.videoMeta.Height
 				}
 				existingPixels := 0
 				if matchedPhoto.Width != nil && matchedPhoto.Height != nil {
@@ -162,14 +102,14 @@ func (s *Service) ProcessPhotoWithOptions(ctx context.Context, userID, activityI
 						photoID:      matchedPhoto.ID,
 						photoBytes:   photoBytes,
 						meta:         meta,
-						contentType:  ct,
+						contentType:  media.contentType,
 						fileHash:     fileHash,
-						pHash:        pHashVal,
+						pHash:        media.pHash,
 						width:        newW,
 						height:       newH,
 						locationSrc:  locSrc,
 						previousFile: matchedPhoto.FileID,
-						videoMeta:    videoMeta,
+						videoMeta:    media.videoMeta,
 						settings:     enrichSettings,
 					})
 				}
@@ -180,9 +120,9 @@ func (s *Service) ProcessPhotoWithOptions(ctx context.Context, userID, activityI
 					if err := s.enrichActivityPhotoMetadata(ctx, matchedPhoto.ID, userID, meta, locSrc); err != nil {
 						return nil, err
 					}
-					return &PhotoResult{PhotoID: matchedPhoto.ID, ActivityID: matchedPhoto.ActivityID, Status: "duplicate_phash", PHash: pHashVal}, nil
+					return &PhotoResult{PhotoID: matchedPhoto.ID, ActivityID: matchedPhoto.ActivityID, Status: "duplicate_phash", PHash: media.pHash}, nil
 				}
-				return &PhotoResult{PhotoID: matchedPhoto.ID, ActivityID: matchedPhoto.ActivityID, Status: "duplicate_phash", PHash: pHashVal}, nil
+				return &PhotoResult{PhotoID: matchedPhoto.ID, ActivityID: matchedPhoto.ActivityID, Status: "duplicate_phash", PHash: media.pHash}, nil
 			}
 		}
 	}
@@ -200,67 +140,23 @@ func (s *Service) ProcessPhotoWithOptions(ctx context.Context, userID, activityI
 		}
 	}
 
-	// Thumbnail (200px) — first frame for video or ffmpeg-only images, otherwise imageutil.Resize
-	var thumbData []byte
-	switch {
-	case isVideo:
-		if td, err := imageutil.GenerateThumbnailFFmpeg(photoBytes, ext, 200, 0); err == nil {
-			thumbData = td
-		} else {
-			slog.Warn("importer: ffmpeg video thumbnail failed", "filename", meta.OriginalFilename, "error", err)
-		}
-	case usesFFmpegStillPipeline(ct):
-		if td, err := imageutil.GenerateThumbnailFFmpeg(photoBytes, ext, 200, 0); err == nil {
-			thumbData = td
-		} else {
-			slog.Warn("importer: ffmpeg image thumbnail failed", "ct", ct, "error", err)
-		}
-	default:
-		thumbData, _ = imageutil.Resize(photoBytes, 200, 200, 80)
-	}
-
-	// Preview thumbnail (2048px for images; mid-frame for video)
-	var previewData []byte
-	s3KeyPreview := ""
-	if isVideo {
-		var midOffset float64
-		if videoMeta != nil && videoMeta.DurationS > 2 {
-			midOffset = videoMeta.DurationS / 2
-		}
-		if pd, err := imageutil.GenerateThumbnailFFmpeg(photoBytes, ext, 2560, midOffset); err == nil {
-			previewData = pd
-		} else {
-			slog.Warn("importer: ffmpeg video preview failed", "filename", meta.OriginalFilename, "error", err)
-		}
-	} else {
-		// Load user preview size setting; default to 2048px on error.
-		maxW, maxH := 2048, 2048
-		if enrichSettings != nil {
-			if w, h := imageutil.PreviewSizePixels(enrichSettings.PhotoPreviewSize); w > 0 {
-				maxW, maxH = w, h
-			}
-		}
-		if usesFFmpegStillPipeline(ct) {
-			previewData, _ = imageutil.GenerateThumbnailFFmpeg(photoBytes, ext, maxW, 0)
-		} else {
-			previewData, _ = imageutil.Resize(photoBytes, maxW, maxH, 85)
-		}
-	}
+	thumbData, previewData := buildNewActivityPhotoDerivatives(photoBytes, meta, media, enrichSettings)
 
 	// Decode image dimensions for width/height columns
 	var imgWidth, imgHeight int
-	if !isVideo {
-		imgWidth, imgHeight = decodePhotoDimensions(photoBytes, ext)
-	} else if videoMeta != nil {
-		imgWidth = videoMeta.Width
-		imgHeight = videoMeta.Height
+	if !media.isVideo {
+		imgWidth, imgHeight = decodePhotoDimensions(photoBytes, media.ext)
+	} else if media.videoMeta != nil {
+		imgWidth = media.videoMeta.Width
+		imgHeight = media.videoMeta.Height
 	}
 
 	// S3 paths
-	s3Key := fmt.Sprintf("activity-photos/%s/%s%s", userID, fileHash, ext)
+	s3KeyPreview := ""
+	s3Key := fmt.Sprintf("activity-photos/%s/%s%s", userID, fileHash, media.ext)
 	s3KeyThumb := fmt.Sprintf("activity-photos/%s/%s_thumb.jpg", userID, fileHash)
 
-	shadowFileID, storeErr := s.storeActivityPhotoOriginal(ctx, userID, activityID, photoBytes, meta, ct, fileHash, opts.NetStorageFileID)
+	shadowFileID, storeErr := s.storeActivityPhotoOriginal(ctx, userID, activityID, photoBytes, meta, media.contentType, fileHash, opts.NetStorageFileID)
 	if storeErr != nil {
 		slog.Warn("importer: ShadowFS.Put photo failed", "err", storeErr)
 		return nil, fmt.Errorf("store activity photo original: %w", storeErr)
@@ -290,11 +186,11 @@ func (s *Service) ProcessPhotoWithOptions(ctx context.Context, userID, activityI
 		S3KeyThumb:       s3KeyThumb,
 		S3KeyPreview:     s3KeyPreview,
 		OriginalFilename: meta.OriginalFilename,
-		ContentType:      ct,
+		ContentType:      media.contentType,
 		FileSizeBytes:    int64(len(photoBytes)),
 		FileHash:         &hashCopy,
 		TakenAt:          meta.TakenAt,
-		IsVideo:          isVideo,
+		IsVideo:          media.isVideo,
 	}
 	if shadowFileID != "" {
 		photo.FileID = &shadowFileID
@@ -311,8 +207,8 @@ func (s *Service) ProcessPhotoWithOptions(ctx context.Context, userID, activityI
 	}
 
 	// pHash
-	if pHashOk {
-		photo.PHash = &pHashVal
+	if media.pHashOK {
+		photo.PHash = &media.pHash
 	}
 
 	// Image dimensions
@@ -322,10 +218,10 @@ func (s *Service) ProcessPhotoWithOptions(ctx context.Context, userID, activityI
 	}
 
 	// Video metadata
-	if videoMeta != nil {
-		photo.DurationS = &videoMeta.DurationS
-		photo.VideoWidth = &videoMeta.Width
-		photo.VideoHeight = &videoMeta.Height
+	if media.videoMeta != nil {
+		photo.DurationS = &media.videoMeta.DurationS
+		photo.VideoWidth = &media.videoMeta.Width
+		photo.VideoHeight = &media.videoMeta.Height
 	} else if meta.DurationS != nil {
 		// Use caller-supplied video metadata as fallback
 		photo.DurationS = meta.DurationS
@@ -367,7 +263,7 @@ func (s *Service) ProcessPhotoWithOptions(ctx context.Context, userID, activityI
 			PhotoID:         saved.ID,
 			UserID:          userID,
 			FileID:          photoFileID,
-			ContentType:     ct,
+			ContentType:     media.contentType,
 			VideoClipFrames: clipFrames,
 		}
 		if err := s.PhotoEmbedPublisher.PublishPhotoEmbed(ev); err != nil {
@@ -380,8 +276,8 @@ func (s *Service) ProcessPhotoWithOptions(ctx context.Context, userID, activityI
 		ActivityID: activityID,
 		Status:     "created",
 	}
-	if pHashOk {
-		result.PHash = pHashVal
+	if media.pHashOK {
+		result.PHash = media.pHash
 	}
 	return result, nil
 }
@@ -477,69 +373,11 @@ func (s *Service) lockUserPhotoDedup(ctx context.Context, userID string) (func()
 	}, nil
 }
 
-func usesFFmpegStillPipeline(ct string) bool {
-	switch ct {
-	case "image/heic", "image/heif", "image/jxl", "image/avif":
-		return true
-	default:
-		return false
-	}
-}
-
-func decodePhotoDimensions(data []byte, ext string) (int, int) {
-	if img, _, err := image.Decode(bytes.NewReader(data)); err == nil {
-		return img.Bounds().Dx(), img.Bounds().Dy()
-	}
-	if meta, err := imageutil.ProbeMedia(data, ext); err == nil && meta.Width > 0 && meta.Height > 0 {
-		return meta.Width, meta.Height
-	}
-	return 0, 0
-}
-
 func isActivityPhotoUniqueHashViolation(err error) bool {
 	var pgErr *pgconn.PgError
 	return errors.As(err, &pgErr) &&
 		pgErr.Code == "23505" &&
 		pgErr.ConstraintName == "activity_photos_user_hash_unique"
-}
-
-func buildActivityPhotoDerivatives(photoBytes []byte, ct, ext string, videoMeta *imageutil.VideoMeta, settings *model.EnrichmentSettings) ([]byte, []byte) {
-	isVideo := strings.HasPrefix(ct, "video/")
-	var thumbData []byte
-	switch {
-	case isVideo:
-		if td, err := imageutil.GenerateThumbnailFFmpeg(photoBytes, ext, 200, 0); err == nil {
-			thumbData = td
-		}
-	case usesFFmpegStillPipeline(ct):
-		if td, err := imageutil.GenerateThumbnailFFmpeg(photoBytes, ext, 200, 0); err == nil {
-			thumbData = td
-		}
-	default:
-		thumbData, _ = imageutil.Resize(photoBytes, 200, 200, 80)
-	}
-
-	var previewData []byte
-	if isVideo {
-		var midOffset float64
-		if videoMeta != nil && videoMeta.DurationS > 2 {
-			midOffset = videoMeta.DurationS / 2
-		}
-		previewData, _ = imageutil.GenerateThumbnailFFmpeg(photoBytes, ext, 2560, midOffset)
-	} else {
-		maxW, maxH := 2048, 2048
-		if settings != nil {
-			if w, h := imageutil.PreviewSizePixels(settings.PhotoPreviewSize); w > 0 {
-				maxW, maxH = w, h
-			}
-		}
-		if usesFFmpegStillPipeline(ct) {
-			previewData, _ = imageutil.GenerateThumbnailFFmpeg(photoBytes, ext, maxW, 0)
-		} else {
-			previewData, _ = imageutil.Resize(photoBytes, maxW, maxH, 85)
-		}
-	}
-	return thumbData, previewData
 }
 
 func (s *Service) storeActivityPhotoDerivatives(ctx context.Context, userID, photoID, fileHash string, thumbData, previewData []byte) (string, string) {
@@ -710,73 +548,4 @@ func (s *Service) ProcessOrphanPhoto(ctx context.Context, userID string, photoBy
 	}
 
 	return &OrphanResult{Status: "queued", QueueEntryID: entryID}, nil
-}
-
-// contentTypeFromFilename derives a MIME type from a filename's extension.
-// Used as fallback when http.DetectContentType returns application/octet-stream.
-func contentTypeFromFilename(filename string) string {
-	dot := strings.LastIndex(filename, ".")
-	if dot < 0 {
-		return "application/octet-stream"
-	}
-	switch strings.ToLower(filename[dot:]) {
-	case ".heic", ".heif":
-		return "image/heic"
-	case ".jxl":
-		return "image/jxl"
-	case ".avif":
-		return "image/avif"
-	case ".mp4", ".m4v":
-		return "video/mp4"
-	case ".mov":
-		return "video/quicktime"
-	case ".avi":
-		return "video/x-msvideo"
-	case ".mkv":
-		return "video/x-matroska"
-	case ".webm":
-		return "video/webm"
-	default:
-		return "application/octet-stream"
-	}
-}
-
-// fileExtFromContentType returns the canonical file extension (with dot) for a content type.
-// Prefers the extension from the original filename when available.
-func fileExtFromContentType(ct, originalFilename string) string {
-	if dot := strings.LastIndex(originalFilename, "."); dot >= 0 {
-		origExt := strings.ToLower(originalFilename[dot:])
-		switch origExt {
-		case ".jpg", ".jpeg", ".png", ".gif", ".webp", ".tiff", ".tif",
-			".heic", ".heif", ".avif", ".jxl",
-			".mp4", ".m4v", ".mov", ".avi", ".mkv", ".webm":
-			return origExt
-		}
-	}
-	switch {
-	case strings.Contains(ct, "png"):
-		return ".png"
-	case strings.Contains(ct, "gif"):
-		return ".gif"
-	case strings.Contains(ct, "webp"):
-		return ".webp"
-	case strings.Contains(ct, "heic") || strings.Contains(ct, "heif"):
-		return ".heic"
-	case strings.Contains(ct, "avif"):
-		return ".avif"
-	case strings.Contains(ct, "jxl"):
-		return ".jxl"
-	case strings.Contains(ct, "video/mp4"):
-		return ".mp4"
-	case strings.Contains(ct, "quicktime"):
-		return ".mov"
-	case strings.Contains(ct, "x-msvideo"):
-		return ".avi"
-	case strings.Contains(ct, "x-matroska"):
-		return ".mkv"
-	case strings.Contains(ct, "webm"):
-		return ".webm"
-	default:
-		return ".jpg"
-	}
 }
