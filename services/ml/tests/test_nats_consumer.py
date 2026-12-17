@@ -216,6 +216,8 @@ def test_document_timeout_envelopes_cover_bounded_page_work():
 
 @pytest.mark.asyncio
 async def test_load_document_file_metadata_uses_file_id_user_and_doc_scope():
+    import nats_document
+
     class _Conn:
         def __init__(self):
             self.calls: list[tuple] = []
@@ -231,7 +233,7 @@ async def test_load_document_file_metadata_uses_file_id_user_and_doc_scope():
             }
 
     conn = _Conn()
-    metadata = await nats_consumer._load_document_file_metadata(_FakePool(conn), FILE_ID, USER_ID, DOC_ID)
+    metadata = await nats_document._load_document_file_metadata(_FakePool(conn), FILE_ID, USER_ID, DOC_ID)
 
     assert metadata == {
         "storage_backend": "s3",
@@ -864,6 +866,8 @@ async def test_process_document_message_reuses_existing_markdown_on_retry(monkey
 
 @pytest.mark.asyncio
 async def test_process_document_message_naks_retryable_document_errors_without_marking_failed(monkeypatch):
+    from enrichment.document_vlm import RetryableDocumentError
+
     executed: list[tuple] = []
 
     class _Conn:
@@ -884,7 +888,7 @@ async def test_process_document_message_naks_retryable_document_errors_without_m
         return _FakePool(_Conn())
 
     async def fake_process_document(**kwargs):
-        raise nats_consumer.RetryableDocumentError("broker unavailable")
+        raise RetryableDocumentError("broker unavailable")
 
     async def fake_markdown(**kwargs):
         return "# Invoice\n\nBrake Pads"
@@ -903,6 +907,8 @@ async def test_process_document_message_naks_retryable_document_errors_without_m
 
 @pytest.mark.asyncio
 async def test_process_document_message_marks_failed_before_final_ack(monkeypatch):
+    from enrichment.document_vlm import RetryableDocumentError
+
     executed: list[tuple] = []
 
     class _Conn:
@@ -923,7 +929,7 @@ async def test_process_document_message_marks_failed_before_final_ack(monkeypatc
         return _FakePool(_Conn())
 
     async def fake_process_document(**kwargs):
-        raise nats_consumer.RetryableDocumentError("broker unavailable")
+        raise RetryableDocumentError("broker unavailable")
 
     async def fake_markdown(**kwargs):
         return "# Invoice\n\nBrake Pads"
@@ -1377,3 +1383,32 @@ async def test_analytics_dispatch_retries_pool_failure_until_terminal_delivery(m
     assert msg.naked == int(delivery < nats_consumer.MAX_RETRIES)
     assert nats_runtime.get_metrics()["active_tasks"] == before["active_tasks"]
     assert nats_runtime.get_metrics()["errors_total"] == before["errors_total"] + 1
+
+
+@pytest.mark.asyncio
+async def test_document_heartbeat_timeout_cancels_work_and_stops_heartbeats(monkeypatch):
+    monkeypatch.setattr(nats_consumer, "DOCUMENT_IN_PROGRESS_INTERVAL_SECONDS", 0.001)
+    cancelled = asyncio.Event()
+    msg = _FakeMsg({})
+
+    async def work():
+        try:
+            await asyncio.Event().wait()
+        finally:
+            cancelled.set()
+
+    with pytest.raises(TimeoutError):
+        await nats_consumer._run_with_in_progress_heartbeat(msg, work(), 0.02)
+
+    assert cancelled.is_set()
+    heartbeat_count = msg.in_progress_calls
+    await asyncio.sleep(0.01)
+    assert msg.in_progress_calls == heartbeat_count
+
+
+@pytest.mark.asyncio
+async def test_document_heartbeat_wrapper_supports_messages_without_heartbeat():
+    async def work():
+        return "synthetic result"
+
+    assert await nats_consumer._run_with_in_progress_heartbeat(object(), work(), 1.0) == "synthetic result"
