@@ -311,6 +311,24 @@ describe('AccountSettingsTab account deletion confirmation', () => {
     apiMock.deleteAccount.mockResolvedValue({ status: 'deletion_scheduled' })
   })
 
+  it('requires and submits the current password for password-backed deletion', async () => {
+    apiMock.hasPassword = true
+    renderSettings()
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Account löschen' }))
+    const password = screen.getByRole('dialog').querySelector('input[type="password"]') as HTMLInputElement
+    const submit = screen.getByRole('button', { name: 'Unwiderruflich löschen' })
+    expect(password).toBeRequired()
+    await userEvent.click(submit)
+    expect(apiMock.deleteAccount).not.toHaveBeenCalled()
+
+    await userEvent.type(password, 'synthetic-current-password')
+    await userEvent.click(submit)
+    await waitFor(() => {
+      expect(apiMock.deleteAccount.mock.calls[0]?.[0]).toEqual({ password: 'synthetic-current-password' })
+    })
+  })
+
   it('accepts the localized confirmation phrase but sends the backend confirmation token', async () => {
     const originalPhrase = i18n.t('account.delete.confirmationPhrase')
     const originalPlaceholder = i18n.t('account.delete.confirmationPlaceholder')
