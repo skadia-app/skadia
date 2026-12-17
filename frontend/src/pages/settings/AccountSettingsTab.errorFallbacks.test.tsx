@@ -1,12 +1,15 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, waitFor } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-const { addToastMock, updateMeMock } = vi.hoisted(() => ({
+const { addToastMock, updateMeMock, changeEmailMock, changePasswordMock, account } = vi.hoisted(() => ({
   addToastMock: vi.fn(),
   updateMeMock: vi.fn(),
+  changeEmailMock: vi.fn(),
+  changePasswordMock: vi.fn(),
+  account: { hasPassword: true, mustChangePassword: false },
 }))
 
 vi.mock('@/providers/UserProvider', () => ({
@@ -15,10 +18,9 @@ vi.mock('@/providers/UserProvider', () => ({
       username: 'test',
       display_name: 'Test User',
       email: 'test@example.com',
-      has_password: true,
+      has_password: account.hasPassword,
     },
-    hasPassword: true,
-    mustChangePassword: false,
+    ...account,
   }),
 }))
 
@@ -31,6 +33,8 @@ vi.mock('@/api/auth', async () => {
   return {
     ...actual,
     updateMe: updateMeMock,
+    changeEmail: changeEmailMock,
+    changePassword: changePasswordMock,
     getSessions: vi.fn().mockResolvedValue({ sessions: [] }),
     getMyAPIKeys: vi.fn().mockResolvedValue({
       api_keys_enabled: true,
@@ -61,6 +65,8 @@ function renderAccountSettings() {
 describe('AccountSettingsTab error fallbacks', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    account.hasPassword = true
+    account.mustChangePassword = false
   })
 
   it('maps an unmapped profile save error to the generic auth message', async () => {
@@ -79,6 +85,72 @@ describe('AccountSettingsTab error fallbacks', () => {
         title: 'Ein interner Fehler ist aufgetreten.',
         duration: 0,
       })
+    })
+  })
+})
+
+describe('AccountSettingsTab credential guards', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    account.hasPassword = true
+    account.mustChangePassword = false
+    changeEmailMock.mockResolvedValue({ status: 'verification_email_sent' })
+  })
+
+  it('only asks for and submits the current password for password-backed email changes', async () => {
+    renderAccountSettings()
+
+    await userEvent.click(screen.getByRole('button', { name: 'E-Mail ändern' }))
+    const dialog = screen.getByRole('dialog')
+    await userEvent.type(dialog.querySelector('input[type="email"]') as HTMLInputElement, 'new@example.com')
+    const password = dialog.querySelector('input[type="password"]') as HTMLInputElement
+    expect(password).toBeRequired()
+    await userEvent.type(password, 'current-password')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Ändern' }))
+
+    await waitFor(() => {
+      expect(changeEmailMock).toHaveBeenCalledWith(
+        { new_email: 'new@example.com', password: 'current-password' },
+        expect.anything(),
+      )
+    })
+  })
+
+  it('allows OAuth-only users to change email without sending a password', async () => {
+    account.hasPassword = false
+    renderAccountSettings()
+
+    expect(screen.getByText(/Kein Passwort gesetzt/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Passwort ändern' })).not.toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'E-Mail ändern' }))
+    const dialog = screen.getByRole('dialog')
+    expect(dialog.querySelector('input[type="password"]')).toBeNull()
+    await userEvent.type(dialog.querySelector('input[type="email"]') as HTMLInputElement, 'new@example.com')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Ändern' }))
+
+    await waitFor(() => {
+      expect(changeEmailMock).toHaveBeenCalledWith({ new_email: 'new@example.com' }, expect.anything())
+    })
+  })
+
+  it('does not submit a forced first password if the confirmation differs', async () => {
+    account.hasPassword = false
+    account.mustChangePassword = true
+    renderAccountSettings()
+
+    const section = screen.getByRole('heading', { name: 'Passwort' }).closest('section') as HTMLElement
+    expect(within(section).getByText('Bitte setze ein Passwort für dein Konto.')).toBeInTheDocument()
+    expect(section.querySelector('input[autocomplete="current-password"]')).toBeNull()
+    const inputs = section.querySelectorAll('input[type="password"]')
+    await userEvent.type(inputs[0], 'synthetic-password')
+    await userEvent.type(inputs[1], 'different-password')
+    await userEvent.click(within(section).getByRole('button', { name: 'Passwort ändern' }))
+
+    expect(changePasswordMock).not.toHaveBeenCalled()
+    expect(addToastMock).toHaveBeenCalledWith({
+      type: 'error',
+      title: 'Passwörter stimmen nicht überein',
+      duration: 0,
     })
   })
 })
