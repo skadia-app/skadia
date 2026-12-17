@@ -250,7 +250,7 @@ func (e *Engine) importTable(
 		if keepLegacyRecorder {
 			rowSpec.Conflict = cmInsert
 		}
-		res, insertErr := e.insertRowWithState(ctx, tx, rowSpec, prepared, rowIDMap, oldID, userID, insertCols, geometryCols, targetCols, result.restoredTags, false, nil, nil)
+		res, insertErr := e.insertRowWithState(ctx, tx, rowSpec, prepared, rowIDMap, oldID, userID, insertCols, geometryCols, targetCols, result.restoredTags)
 		if keepLegacyRecorder {
 			// Roll back the phase on a serial collision. Continuing would
 			// leave the imported rules without their original device.
@@ -386,7 +386,7 @@ func (e *Engine) insertRow(
 	geometryCols map[string]bool,
 	targetCols []targetColumn,
 ) (insertResult, error) {
-	return e.insertRowWithState(ctx, tx, spec, row, idMap, oldID, userID, insertCols, geometryCols, targetCols, nil, false, nil, nil)
+	return e.insertRowWithState(ctx, tx, spec, row, idMap, oldID, userID, insertCols, geometryCols, targetCols, nil)
 }
 
 func (e *Engine) insertRowWithState(
@@ -401,9 +401,6 @@ func (e *Engine) insertRowWithState(
 	geometryCols map[string]bool,
 	targetCols []targetColumn,
 	restoredTags *restoredTagIndex,
-	hasExplicitSystemCode bool,
-	reservedTagNames map[string]bool,
-	restoredTagOut *restoredTagRecord,
 ) (insertResult, error) {
 	// Backup content is never proof of delivery consent or an in-flight import.
 	switch spec.Name {
@@ -424,9 +421,6 @@ func (e *Engine) insertRowWithState(
 	}
 	if missingRequiredRef(spec.Name, row) {
 		return skippedWithWarning, nil
-	}
-	if spec.Name == "tags" {
-		return e.insertTagRow(ctx, tx, spec, row, idMap, oldID, userID, insertCols, geometryCols, targetCols, hasExplicitSystemCode, reservedTagNames, restoredTagOut)
 	}
 	if spec.Name == "automation_rules" {
 		return e.insertAutomationRule(ctx, tx, spec, row, idMap, oldID, userID, insertCols, geometryCols, restoredTags)
