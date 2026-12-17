@@ -1,12 +1,10 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { renderHook, waitFor, act } from '@testing-library/react'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import {
-  ToastProvider,
   useRoutePlanner,
-  clearMigrationCache,
-  getElevationAtVerticesChunkedMock,
-  addToastMock,
+  createCurrentStateFixture,
+  okRoute,
+  readyProfile,
   computeInternalRouteMock,
   makeTestRoute,
 } from './useRoutePlanner.test-support'
@@ -19,60 +17,9 @@ import {
 // update, the updater runs during the next render and the action sees nothing.
 
 describe('useRoutePlanner reads the current state in actions', () => {
-  let qc: QueryClient
+  const { reset, renderReady, wrapper } = createCurrentStateFixture()
 
-  const okRoute = (coords: number[][]) => ({
-    type: 'FeatureCollection',
-    features: [
-      {
-        type: 'Feature',
-        geometry: { type: 'LineString', coordinates: coords },
-        properties: { distance_m: 1000, ascent_m: 10, descent_m: 5 },
-      },
-    ],
-  })
-
-  beforeEach(async () => {
-    qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-    addToastMock.mockClear()
-    localStorage.removeItem('skadia-routing-profile')
-    clearMigrationCache()
-    getElevationAtVerticesChunkedMock.mockResolvedValue([])
-    computeInternalRouteMock.mockReset()
-    computeInternalRouteMock.mockResolvedValue(
-      okRoute([
-        [11.0, 47.0],
-        [11.1, 47.1],
-      ]),
-    )
-
-    const { getProfileDefaults, cacheServerDefaults } = await import('@/lib/routingProfiles')
-    vi.mocked(getProfileDefaults).mockReturnValue({ profile: 'hiking', uphill_cost: 7 } as any)
-    vi.mocked(cacheServerDefaults).mockReset()
-
-    const { getProfileDefaults: fetchProfileDefaults } = await import('@/api/routes')
-    vi.mocked(fetchProfileDefaults).mockResolvedValue({ profile: 'hiking', uphill_cost: 7 } as any)
-  })
-
-  const wrapper = ({ children }: { children: React.ReactNode }) => (
-    <ToastProvider>
-      <QueryClientProvider client={qc}>{children}</QueryClientProvider>
-    </ToastProvider>
-  )
-
-  async function renderReady() {
-    const hook = renderHook(() => useRoutePlanner(), { wrapper })
-    await waitFor(() => {
-      expect(hook.result.current.profile.status).toBe('ready')
-    })
-    return hook
-  }
-
-  function readyProfile(result: { current: ReturnType<typeof useRoutePlanner> }) {
-    const profile = result.current.profile
-    if (profile.status !== 'ready') throw new Error('profile not ready')
-    return profile
-  }
+  beforeEach(reset)
 
   it.each(['recalculate', 'profile', 'engine'])(
     'keeps a new segment pending after %s with just one waypoint',
