@@ -4,13 +4,16 @@ import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-const { addToastMock, updateMeMock, changeEmailMock, changePasswordMock, account } = vi.hoisted(() => ({
-  addToastMock: vi.fn(),
-  updateMeMock: vi.fn(),
-  changeEmailMock: vi.fn(),
-  changePasswordMock: vi.fn(),
-  account: { hasPassword: true, mustChangePassword: false },
-}))
+const { addToastMock, updateMeMock, changeEmailMock, changePasswordMock, getSessionsMock, revokeSessionMock, account } =
+  vi.hoisted(() => ({
+    addToastMock: vi.fn(),
+    updateMeMock: vi.fn(),
+    changeEmailMock: vi.fn(),
+    changePasswordMock: vi.fn(),
+    getSessionsMock: vi.fn().mockResolvedValue({ sessions: [] }),
+    revokeSessionMock: vi.fn(),
+    account: { hasPassword: true, mustChangePassword: false },
+  }))
 
 vi.mock('@/providers/UserProvider', () => ({
   useUser: () => ({
@@ -35,7 +38,8 @@ vi.mock('@/api/auth', async () => {
     updateMe: updateMeMock,
     changeEmail: changeEmailMock,
     changePassword: changePasswordMock,
-    getSessions: vi.fn().mockResolvedValue({ sessions: [] }),
+    getSessions: getSessionsMock,
+    revokeSession: revokeSessionMock,
     getMyAPIKeys: vi.fn().mockResolvedValue({
       api_keys_enabled: true,
       api_keys: [],
@@ -151,6 +155,59 @@ describe('AccountSettingsTab credential guards', () => {
       type: 'error',
       title: 'Passwörter stimmen nicht überein',
       duration: 0,
+    })
+  })
+})
+
+describe('AccountSettingsTab session guards', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    account.hasPassword = true
+    account.mustChangePassword = false
+    getSessionsMock.mockResolvedValue({
+      sessions: [
+        { family_id: 'current', ip_address: '192.0.2.1', is_current: true },
+        { family_id: 'other-1', ip_address: '192.0.2.2', is_current: false },
+        { family_id: 'other-2', ip_address: '192.0.2.3', is_current: false },
+      ].map(session => ({
+        ...session,
+        user_agent: '',
+        created_at: '2026-01-01T00:00:00Z',
+        expires_at: '2026-02-01T00:00:00Z',
+      })),
+    })
+    revokeSessionMock.mockResolvedValue({ status: 'revoked' })
+  })
+
+  it('only revokes the chosen session after confirmation', async () => {
+    renderAccountSettings()
+
+    const currentRow = (await screen.findByText('192.0.2.1')).closest('tr') as HTMLElement
+    const otherRow = screen.getByText('192.0.2.2').closest('tr') as HTMLElement
+    expect(within(currentRow).queryByRole('button', { name: 'Beenden' })).not.toBeInTheDocument()
+    await userEvent.click(within(otherRow).getByRole('button', { name: 'Beenden' }))
+    const dialog = screen.getByRole('dialog')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Session beenden' }))
+
+    await waitFor(() => {
+      expect(revokeSessionMock.mock.calls).toEqual([['other-1']])
+    })
+  })
+
+  it('excludes the current session from bulk revocation and reports a partial failure', async () => {
+    revokeSessionMock.mockRejectedValueOnce(new Error('synthetic test failure'))
+    renderAccountSettings()
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Alle anderen Sessions beenden' }))
+    await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Alle beenden' }))
+
+    await waitFor(() => {
+      expect(revokeSessionMock.mock.calls).toEqual([['other-1'], ['other-2']])
+      expect(addToastMock).toHaveBeenCalledWith({
+        type: 'warning',
+        title: '1 von 2 Sessions beendet',
+        duration: 0,
+      })
     })
   })
 })
