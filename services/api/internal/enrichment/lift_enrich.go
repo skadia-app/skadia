@@ -1121,21 +1121,11 @@ func insertStage3SegmentEffortsBatched(
 	}
 
 	// Step 3: batch INSERT audit candidates.
-	auStartedAts := make([]time.Time, n)
 	auEndedAts := make([]time.Time, n)
-	auDurationSs := make([]int, n)
-	auAscentMs := make([]float64, n)
-	auDistanceMs := make([]float64, n)
 	auConfidences := make([]string, n)
-	auEffortIDs := make([]string, n)
 	for i, r := range rows {
-		auStartedAts[i] = r.startedAt
 		auEndedAts[i] = r.endedAt
-		auDurationSs[i] = r.durationS
-		auAscentMs[i] = r.ascentM
-		auDistanceMs[i] = r.osm.LengthM
 		auConfidences[i] = "high"
-		auEffortIDs[i] = r.effortID
 	}
 	_, err = tx.Exec(ctx, `
 		INSERT INTO activity_lift_candidates
@@ -1153,8 +1143,8 @@ func insertStage3SegmentEffortsBatched(
 		    segment_effort_id = EXCLUDED.segment_effort_id,
 		    confirmed = EXCLUDED.confirmed
 	`, activityID,
-		auStartedAts, auEndedAts, auDurationSs,
-		auAscentMs, auDistanceMs, auConfidences, auEffortIDs,
+		startedAts, auEndedAts, durationSs,
+		ascentMs, distanceMs, auConfidences, ids,
 		userID)
 	if err != nil {
 		return 0, fmt.Errorf("stage3 batch audit candidate insert: %w", err)
