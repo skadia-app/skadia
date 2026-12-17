@@ -260,8 +260,7 @@ type HealthMetric struct {
 
 // GetHealthMetrics returns aggregated health metric grid values for the given period.
 // Included metrics: RHR, HRV, sleep duration, sleep score, weight, steps, stress, body battery.
-// 6 sub-queries run in parallel via errgroup (capped at 3 concurrent via SetLimit);
-// steps/stress/body-battery share one query against health_daily_summary.
+// Four source-table queries run via errgroup, capped at three concurrent queries.
 func (db *DB) GetHealthMetrics(ctx context.Context, userID string, from, to time.Time) ([]HealthMetric, error) {
 	g, gctx := errgroup.WithContext(ctx)
 	g.SetLimit(3) // cap parallel DB queries to avoid pgxpool starvation under burst load
@@ -279,22 +278,12 @@ func (db *DB) GetHealthMetrics(ctx context.Context, userID string, from, to time
 
 	g.Go(func() error {
 		var err error
-		rhrMetric, err = db.healthMetricFromDailyRHR(gctx, userID, from, to)
-		return err
-	})
-	g.Go(func() error {
-		var err error
 		hrvMetric, err = db.healthMetricFromHRV(gctx, userID, from, to)
 		return err
 	})
 	g.Go(func() error {
 		var err error
-		sleepDurMetric, err = db.healthMetricFromSleepDuration(gctx, userID, from, to)
-		return err
-	})
-	g.Go(func() error {
-		var err error
-		sleepScoreMetric, err = db.healthMetricFromSleepScore(gctx, userID, from, to)
+		sleepDurMetric, sleepScoreMetric, err = db.healthMetricsFromSleep(gctx, userID, from, to)
 		return err
 	})
 	g.Go(func() error {
@@ -302,11 +291,9 @@ func (db *DB) GetHealthMetrics(ctx context.Context, userID string, from, to time
 		weightMetric, err = db.healthMetricFromWeight(gctx, userID, from, to)
 		return err
 	})
-	// Steps, stress, and body battery all read health_daily_summary with the same
-	// WHERE clause; collapse into one round-trip.
 	g.Go(func() error {
 		var err error
-		stepsMetric, stressMetric, bbMetric, err = db.healthMetricFromDailySummaryTriple(gctx, userID, from, to)
+		rhrMetric, stepsMetric, stressMetric, bbMetric, err = db.healthMetricsFromDailySummary(gctx, userID, from, to)
 		return err
 	})
 
@@ -322,34 +309,6 @@ func (db *DB) GetHealthMetrics(ctx context.Context, userID string, from, to time
 		}
 	}
 	return metrics, nil
-}
-
-// healthMetricFromDailyRHR builds an RHR HealthMetric from health_daily_summary.
-func (db *DB) healthMetricFromDailyRHR(ctx context.Context, userID string, from, to time.Time) (*HealthMetric, error) {
-	rows, err := db.Pool.Query(ctx, `
-		SELECT calendar_date::text, resting_heart_rate::float
-		FROM health_daily_summary
-		WHERE user_id = $1
-		  AND resting_heart_rate IS NOT NULL
-		  AND calendar_date BETWEEN $2::date AND $3::date
-		ORDER BY calendar_date
-	`, userID, from.Format("2006-01-02"), to.Format("2006-01-02"))
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var points []HealthMetricPoint
-	for rows.Next() {
-		var p HealthMetricPoint
-		if err := rows.Scan(&p.Date, &p.Value); err != nil {
-			return nil, fmt.Errorf("scan metric rhr: %w", err)
-		}
-		points = append(points, p)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return buildMetricFromPoints(points, "rhr", "bpm"), nil
 }
 
 // healthMetricFromHRV builds an HRV-mean HealthMetric from health_readiness_scores.
@@ -381,62 +340,45 @@ func (db *DB) healthMetricFromHRV(ctx context.Context, userID string, from, to t
 	return buildMetricFromPoints(points, "hrv_rmssd", "ms"), nil
 }
 
-// healthMetricFromSleepDuration builds a sleep-duration HealthMetric from health_sleep.
-func (db *DB) healthMetricFromSleepDuration(ctx context.Context, userID string, from, to time.Time) (*HealthMetric, error) {
+// healthMetricsFromSleep reads duration and score together, retaining each metric's
+// own sparse series. A score-only row must not become a zero-duration point.
+func (db *DB) healthMetricsFromSleep(ctx context.Context, userID string, from, to time.Time) (duration, score *HealthMetric, err error) {
 	rows, err := db.Pool.Query(ctx, `
 		SELECT
 			calendar_date::text,
-			((COALESCE(deep_seconds,0) + COALESCE(light_seconds,0) + COALESCE(rem_seconds,0)) / 60.0)::float
+			CASE WHEN deep_seconds IS NOT NULL OR light_seconds IS NOT NULL OR rem_seconds IS NOT NULL
+				THEN ((COALESCE(deep_seconds,0) + COALESCE(light_seconds,0) + COALESCE(rem_seconds,0)) / 60.0)::float
+			END,
+			score_overall::float
 		FROM health_sleep
 		WHERE user_id = $1
 		  AND calendar_date BETWEEN $2::date AND $3::date
-		  AND (deep_seconds IS NOT NULL OR light_seconds IS NOT NULL OR rem_seconds IS NOT NULL)
+		  AND (deep_seconds IS NOT NULL OR light_seconds IS NOT NULL OR rem_seconds IS NOT NULL OR score_overall IS NOT NULL)
 		ORDER BY calendar_date
 	`, userID, from.Format("2006-01-02"), to.Format("2006-01-02"))
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer rows.Close()
-	var points []HealthMetricPoint
+	var durationPoints, scorePoints []HealthMetricPoint
 	for rows.Next() {
-		var p HealthMetricPoint
-		if err := rows.Scan(&p.Date, &p.Value); err != nil {
-			return nil, fmt.Errorf("scan metric sleep_duration: %w", err)
+		var date string
+		var durationMin, scoreOverall *float64
+		if err := rows.Scan(&date, &durationMin, &scoreOverall); err != nil {
+			return nil, nil, fmt.Errorf("scan sleep metrics: %w", err)
 		}
-		points = append(points, p)
+		if durationMin != nil {
+			durationPoints = append(durationPoints, HealthMetricPoint{Date: date, Value: *durationMin})
+		}
+		if scoreOverall != nil {
+			scorePoints = append(scorePoints, HealthMetricPoint{Date: date, Value: *scoreOverall})
+		}
 	}
 	if err := rows.Err(); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return buildMetricFromPoints(points, "sleep_duration", "min"), nil
-}
-
-// healthMetricFromSleepScore builds a sleep-score HealthMetric from health_sleep.
-func (db *DB) healthMetricFromSleepScore(ctx context.Context, userID string, from, to time.Time) (*HealthMetric, error) {
-	rows, err := db.Pool.Query(ctx, `
-		SELECT calendar_date::text, score_overall::float
-		FROM health_sleep
-		WHERE user_id = $1
-		  AND score_overall IS NOT NULL
-		  AND calendar_date BETWEEN $2::date AND $3::date
-		ORDER BY calendar_date
-	`, userID, from.Format("2006-01-02"), to.Format("2006-01-02"))
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var points []HealthMetricPoint
-	for rows.Next() {
-		var p HealthMetricPoint
-		if err := rows.Scan(&p.Date, &p.Value); err != nil {
-			return nil, fmt.Errorf("scan metric sleep_score: %w", err)
-		}
-		points = append(points, p)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return buildMetricFromPoints(points, "sleep_score", "pts"), nil
+	return buildMetricFromPoints(durationPoints, "sleep_duration", "min"),
+		buildMetricFromPoints(scorePoints, "sleep_score", "pts"), nil
 }
 
 // healthMetricFromWeight builds a weight HealthMetric from health_weight_entries.
@@ -466,33 +408,36 @@ func (db *DB) healthMetricFromWeight(ctx context.Context, userID string, from, t
 	return buildMetricFromPoints(points, "weight", "kg"), nil
 }
 
-// healthMetricFromDailySummaryTriple fetches steps, stress, and body battery in a single
-// query against health_daily_summary (all share the same table and WHERE clause).
+// healthMetricsFromDailySummary reads RHR, steps, stress, and body battery together.
 // Rows where a column is NULL are excluded from the respective metric's point series.
-func (db *DB) healthMetricFromDailySummaryTriple(ctx context.Context, userID string, from, to time.Time) (steps, stress, bb *HealthMetric, err error) {
+func (db *DB) healthMetricsFromDailySummary(ctx context.Context, userID string, from, to time.Time) (rhr, steps, stress, bb *HealthMetric, err error) {
 	rows, err := db.Pool.Query(ctx, `
 		SELECT
 			calendar_date::text,
+			resting_heart_rate::float,
 			total_steps::float,
 			stress_avg::float,
 			body_battery_max::float
 		FROM health_daily_summary
 		WHERE user_id = $1
-		  AND (total_steps IS NOT NULL OR stress_avg IS NOT NULL OR body_battery_max IS NOT NULL)
+		  AND (resting_heart_rate IS NOT NULL OR total_steps IS NOT NULL OR stress_avg IS NOT NULL OR body_battery_max IS NOT NULL)
 		  AND calendar_date BETWEEN $2::date AND $3::date
 		ORDER BY calendar_date
 	`, userID, from.Format("2006-01-02"), to.Format("2006-01-02"))
 	if err != nil {
-		return nil, nil, nil, err
+		return nil, nil, nil, nil, err
 	}
 	defer rows.Close()
 
-	var stepsPoints, stressPoints, bbPoints []HealthMetricPoint
+	var rhrPoints, stepsPoints, stressPoints, bbPoints []HealthMetricPoint
 	for rows.Next() {
 		var date string
-		var totalSteps, stressAvg, bodyBatteryMax *float64
-		if err := rows.Scan(&date, &totalSteps, &stressAvg, &bodyBatteryMax); err != nil {
-			return nil, nil, nil, fmt.Errorf("scan daily summary triple: %w", err)
+		var restingHeartRate, totalSteps, stressAvg, bodyBatteryMax *float64
+		if err := rows.Scan(&date, &restingHeartRate, &totalSteps, &stressAvg, &bodyBatteryMax); err != nil {
+			return nil, nil, nil, nil, fmt.Errorf("scan daily summary metrics: %w", err)
+		}
+		if restingHeartRate != nil {
+			rhrPoints = append(rhrPoints, HealthMetricPoint{Date: date, Value: *restingHeartRate})
 		}
 		if totalSteps != nil {
 			stepsPoints = append(stepsPoints, HealthMetricPoint{Date: date, Value: *totalSteps})
@@ -505,13 +450,14 @@ func (db *DB) healthMetricFromDailySummaryTriple(ctx context.Context, userID str
 		}
 	}
 	if err := rows.Err(); err != nil {
-		return nil, nil, nil, err
+		return nil, nil, nil, nil, err
 	}
 
+	rhr = buildMetricFromPoints(rhrPoints, "rhr", "bpm")
 	steps = buildMetricFromPoints(stepsPoints, "steps", "steps")
 	stress = buildMetricFromPoints(stressPoints, "stress", "pts")
 	bb = buildMetricFromPoints(bbPoints, "body_battery", "pts")
-	return steps, stress, bb, nil
+	return rhr, steps, stress, bb, nil
 }
 
 // buildMetricFromPoints assembles a HealthMetric from a pre-scanned point slice.
