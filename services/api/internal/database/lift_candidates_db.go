@@ -1,0 +1,296 @@
+package database
+
+import (
+	"context"
+	"fmt"
+	"time"
+)
+
+// DeleteActivityLiftCandidates removes all lift candidates for an activity (Stage 2 data).
+func (db *DB) DeleteActivityLiftCandidates(ctx context.Context, activityID string) error {
+	_, err := db.Pool.Exec(ctx, `DELETE FROM activity_lift_candidates WHERE activity_id = $1`, activityID)
+	return err
+}
+
+// LiftCandidate represents an unconfirmed lift ride detected by ML.
+//
+// OsmName / OsmAerialway are populated only when source='osm' and the row
+// chains through segment_efforts → segments → osm_lifts. They are nil for
+// heuristic candidates and for OSM rows whose segment_effort_id has been
+// detached. Frontend filters on a whitelist of known aerialway values; raw
+// values are forwarded as-is so the whitelist can evolve without a backend
+// release.
+type LiftCandidate struct {
+	ID              string    `json:"id"`
+	ActivityID      string    `json:"activity_id"`
+	StartedAt       time.Time `json:"started_at"`
+	EndedAt         time.Time `json:"ended_at"`
+	DurationS       int       `json:"duration_s"`
+	AscentM         float64   `json:"ascent_m"`
+	DescentM        *float64  `json:"descent_m,omitempty"`
+	DistanceM       *float64  `json:"distance_m,omitempty"`
+	Confidence      string    `json:"confidence"`
+	Confirmed       bool      `json:"confirmed"`
+	RejectedByUser  bool      `json:"rejected_by_user"`
+	Source          string    `json:"source"`
+	SegmentEffortID *string   `json:"segment_effort_id"`
+	OsmName         *string   `json:"osm_name,omitempty"`
+	OsmAerialway    *string   `json:"osm_aerialway,omitempty"`
+}
+
+type LiftCandidateFilter struct {
+	Source          string
+	IncludeRejected bool
+}
+
+func (db *DB) GetLiftCandidates(ctx context.Context, activityID, userID string, filter LiftCandidateFilter) ([]LiftCandidate, error) {
+	// LEFT JOINs so heuristic candidates (segment_effort_id IS NULL) and OSM
+	// rows whose segments / osm_lifts row was meanwhile dropped still come
+	// back with NULL osm_name / osm_aerialway rather than being filtered out.
+	query := `
+		SELECT
+			alc.id::text,
+			alc.activity_id::text,
+			alc.started_at,
+			alc.ended_at,
+			alc.duration_s,
+			alc.ascent_m,
+			alc.descent_m,
+			alc.distance_m,
+			alc.confidence,
+			alc.confirmed,
+			alc.rejected_by_user,
+			alc.source,
+			alc.segment_effort_id::text,
+			ol.name,
+			ol.aerialway
+		FROM activity_lift_candidates alc
+		JOIN activities a ON a.id = alc.activity_id
+		LEFT JOIN segment_efforts se ON se.id = alc.segment_effort_id
+		LEFT JOIN segments s ON s.id = se.segment_id
+		LEFT JOIN LATERAL (
+			SELECT name, aerialway
+			FROM osm_lifts
+			WHERE osm_id = s.osm_lift_id
+			ORDER BY (name IS NULL), (aerialway IS NULL), ST_Length(geom) DESC, COALESCE(source_region, '')
+			LIMIT 1
+		) ol ON true
+		WHERE alc.activity_id = $1 AND a.user_id = $2
+	`
+	args := []any{activityID, userID}
+	if filter.Source != "" {
+		args = append(args, filter.Source)
+		query += fmt.Sprintf(" AND alc.source = $%d", len(args))
+	}
+	if !filter.IncludeRejected {
+		query += " AND NOT alc.rejected_by_user"
+	}
+	query += " ORDER BY alc.started_at"
+
+	rows, err := db.Pool.Query(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	result := make([]LiftCandidate, 0)
+	for rows.Next() {
+		var c LiftCandidate
+		if err := rows.Scan(&c.ID, &c.ActivityID, &c.StartedAt, &c.EndedAt,
+			&c.DurationS, &c.AscentM, &c.DescentM, &c.DistanceM, &c.Confidence,
+			&c.Confirmed, &c.RejectedByUser, &c.Source, &c.SegmentEffortID,
+			&c.OsmName, &c.OsmAerialway); err != nil {
+			return nil, err
+		}
+		result = append(result, c)
+	}
+	return result, rows.Err()
+}
+
+// ConfirmLiftCandidate flips a candidate's confirmed flag and recomputes the
+// owning activity's lift_* aggregates atomically.
+//
+// The candidate UPDATE
+// and the recompute now share a single transaction. Previously the UPDATE
+// committed via auto-commit and recomputeLiftStats opened its own Tx; if
+// recompute failed (DB hiccup, gear-stats failure, etc.) the candidate
+// stayed flipped while activities.lift_* and gear stats remained stale and
+// the user could only recover via a global /lifts/recalculate-all.
+func (db *DB) ConfirmLiftCandidate(ctx context.Context, userID, candidateID, activityID string) error {
+	tx, err := db.Pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("confirm lift candidate: begin tx: %w", err)
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck // Rollback after Commit is a no-op
+
+	var returnedActivityID string
+	if err := tx.QueryRow(ctx,
+		`UPDATE activity_lift_candidates alc
+		 SET confirmed = true
+		 FROM activities a
+		 WHERE alc.id = $1 AND alc.activity_id = $2
+		   AND a.id = alc.activity_id AND a.user_id = $3
+		 RETURNING alc.activity_id`,
+		candidateID, activityID, userID,
+	).Scan(&returnedActivityID); err != nil {
+		return err
+	}
+	gearIDs, err := db.recomputeLiftStatsTx(ctx, tx, userID, returnedActivityID)
+	if err != nil {
+		return err
+	}
+	// Lifts are check inputs of the governed totals.
+	if _, err := enqueueValueRecheckIDsTx(ctx, tx, []string{returnedActivityID}, false); err != nil {
+		return err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("confirm lift candidate: commit: %w", err)
+	}
+	db.afterLiftStatsCommit(ctx, userID, returnedActivityID, gearIDs)
+	db.StartQueuedRecompute(ctx, userID)
+	return nil
+}
+
+// RejectLiftCandidate soft-rejects a lift candidate and recomputes activity
+// lift stats. The row is marked rejected_by_user=true rather than deleted so
+// that it survives subsequent re-enrichment passes (soft-reject: the idempotent
+// DELETE in enrichStreamLifts now skips rows with rejected_by_user=true).
+//
+// The candidate UPDATE
+// and the recompute share a single transaction so that a recompute failure
+// rolls back the soft-reject too — see ConfirmLiftCandidate for the full
+// rationale.
+func (db *DB) RejectLiftCandidate(ctx context.Context, userID, candidateID, activityID string) error {
+	tx, err := db.Pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("reject lift candidate: begin tx: %w", err)
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck // Rollback after Commit is a no-op
+
+	var returnedActivityID string
+	if err := tx.QueryRow(ctx,
+		`UPDATE activity_lift_candidates alc
+		 SET rejected_by_user = true
+		 FROM activities a
+		 WHERE alc.id = $1 AND alc.activity_id = $2
+		   AND a.id = alc.activity_id AND a.user_id = $3
+		 RETURNING alc.activity_id`,
+		candidateID, activityID, userID,
+	).Scan(&returnedActivityID); err != nil {
+		return err
+	}
+	gearIDs, err := db.recomputeLiftStatsTx(ctx, tx, userID, returnedActivityID)
+	if err != nil {
+		return err
+	}
+	// Lifts are check inputs of the governed totals.
+	if _, err := enqueueValueRecheckIDsTx(ctx, tx, []string{returnedActivityID}, false); err != nil {
+		return err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("reject lift candidate: commit: %w", err)
+	}
+	db.afterLiftStatsCommit(ctx, userID, returnedActivityID, gearIDs)
+	db.StartQueuedRecompute(ctx, userID)
+	return nil
+}
+
+// UnconfirmLiftCandidate flips a previously-confirmed lift candidate's
+// confirmed flag back to false and recomputes the activity's lift_*
+// aggregates. Mirrors ConfirmLiftCandidate's atomicity contract: the
+// candidate UPDATE and the recompute share a single transaction.
+//
+// Restrictions:
+//   - rejected_by_user = false (a soft-rejected row already implies the
+//     user wants it OUT of aggregates; unconfirming it would be confusing).
+//
+// The clause is enforced in the WHERE, so a 0-row UPDATE propagates
+// pgx.ErrNoRows, which the handler maps to 404.
+func (db *DB) UnconfirmLiftCandidate(ctx context.Context, userID, candidateID, activityID string) error {
+	tx, err := db.Pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("unconfirm lift candidate: begin tx: %w", err)
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck // Rollback after Commit is a no-op
+
+	var returnedActivityID string
+	if err := tx.QueryRow(ctx,
+		`UPDATE activity_lift_candidates alc
+		 SET confirmed = false
+		 FROM activities a
+		 WHERE alc.id = $1 AND alc.activity_id = $2
+		   AND a.id = alc.activity_id AND a.user_id = $3
+		   AND NOT alc.rejected_by_user
+		 RETURNING alc.activity_id`,
+		candidateID, activityID, userID,
+	).Scan(&returnedActivityID); err != nil {
+		return err
+	}
+	gearIDs, err := db.recomputeLiftStatsTx(ctx, tx, userID, returnedActivityID)
+	if err != nil {
+		return err
+	}
+	// Lifts are check inputs of the governed totals.
+	if _, err := enqueueValueRecheckIDsTx(ctx, tx, []string{returnedActivityID}, false); err != nil {
+		return err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("unconfirm lift candidate: commit: %w", err)
+	}
+	db.afterLiftStatsCommit(ctx, userID, returnedActivityID, gearIDs)
+	db.StartQueuedRecompute(ctx, userID)
+	return nil
+}
+
+// RestoreLiftCandidate clears the soft-reject flag on a single candidate
+// owned (transitively via activities.user_id) by userID. The candidate's
+// restored candidates are returned to the review queue with confirmed=false.
+//
+// The owner check uses a JOIN to activities so a wrong-owner candidateID
+// produces a 0-row UPDATE → pgx.ErrNoRows → 404. The same WHERE clause
+// also enforces "must currently be rejected" (rejected_by_user = true) —
+// restoring a non-rejected row is a no-op that returns 404 so the
+// frontend can surface a stale-state error.
+//
+// Returns the activity_id of the restored candidate so the handler can
+// recompute aggregates and re-fire rules.
+//
+// lift review workflow
+func (db *DB) RestoreLiftCandidate(ctx context.Context, userID, candidateID string) (string, error) {
+	tx, err := db.Pool.Begin(ctx)
+	if err != nil {
+		return "", fmt.Errorf("restore lift candidate: begin tx: %w", err)
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck
+
+	// The WHERE clause enforces owner + must-be-rejected; either failure
+	// surfaces as ErrNoRows.
+	var activityID string
+	if err := tx.QueryRow(ctx, `
+		UPDATE activity_lift_candidates alc
+		SET    rejected_by_user = false,
+		       confirmed = false
+		FROM   activities a
+		WHERE  alc.id = $1
+		  AND  a.id = alc.activity_id
+		  AND  a.user_id = $2
+		  AND  alc.rejected_by_user = true
+		RETURNING alc.activity_id
+	`, candidateID, userID).Scan(&activityID); err != nil {
+		return "", err
+	}
+
+	gearIDs, err := db.recomputeLiftStatsTx(ctx, tx, userID, activityID)
+	if err != nil {
+		return "", err
+	}
+	// Lifts are check inputs of the governed totals.
+	if _, err := enqueueValueRecheckIDsTx(ctx, tx, []string{activityID}, false); err != nil {
+		return "", err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return "", fmt.Errorf("restore lift candidate: commit: %w", err)
+	}
+	db.afterLiftStatsCommit(ctx, userID, activityID, gearIDs)
+	db.StartQueuedRecompute(ctx, userID)
+	return activityID, nil
+}
