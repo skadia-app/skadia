@@ -7,7 +7,6 @@ import (
 	"io"
 	"log/slog"
 	"math"
-	"slices"
 	"strings"
 	"time"
 
@@ -681,51 +680,7 @@ func buildActivityData(fit *proto.FIT, filename string) (*model.ActivityData, er
 		data.SwcLng = &v
 	}
 
-	// TimeInZone messages are processed after lap/segment-lap extraction (below)
-	// so we can map ReferenceIndex → lap UUID.
-
-	// UserProfile + ZonesTarget import
-	if userProfile != nil || zonesTarget != nil {
-		imp := &model.UserProfileImport{}
-		if userProfile != nil {
-			if userProfile.Gender != typedef.GenderInvalid {
-				switch userProfile.Gender {
-				case typedef.GenderMale:
-					imp.Gender = "M"
-				case typedef.GenderFemale:
-					imp.Gender = "F"
-				}
-			}
-			if userProfile.Age != basetype.Uint8Invalid {
-				imp.AgeYears = int(userProfile.Age)
-			}
-			if userProfile.Height != basetype.Uint8Invalid {
-				// Height is in meters * 100, so raw value IS cm
-				imp.HeightCm = int(userProfile.Height)
-			}
-			if userProfile.Weight != basetype.Uint16Invalid {
-				imp.WeightKg = float32(userProfile.Weight) / 10.0
-			}
-			if userProfile.RestingHeartRate != basetype.Uint8Invalid {
-				imp.RestingHR = int(userProfile.RestingHeartRate)
-			}
-			if userProfile.DefaultMaxHeartRate != basetype.Uint8Invalid {
-				imp.MaxHRDetected = int(userProfile.DefaultMaxHeartRate)
-			}
-		}
-		if zonesTarget != nil {
-			if zonesTarget.ThresholdHeartRate != basetype.Uint8Invalid {
-				imp.LTHR = int(zonesTarget.ThresholdHeartRate)
-			}
-			if zonesTarget.FunctionalThresholdPower != basetype.Uint16Invalid {
-				imp.FTP = int(zonesTarget.FunctionalThresholdPower)
-			}
-			if zonesTarget.MaxHeartRate != basetype.Uint8Invalid {
-				imp.MaxHR = int(zonesTarget.MaxHeartRate)
-			}
-		}
-		data.UserProfileImport = imp
-	}
+	applyUserProfileAndZones(data, userProfile, zonesTarget)
 
 	// Extract streams, track, sensors
 	data.Streams = ExtractStreams(records, fieldDescs)
@@ -737,38 +692,7 @@ func buildActivityData(fit *proto.FIT, filename string) (*model.ActivityData, er
 	}
 	data.Sensors = ExtractSensors(deviceInfos)
 
-	// Extract Suunto session-level developer fields from the Session message
-	// (where Suunto firmware writes estimated_vo2_max, peak_epoc, recovery_time),
-	// falling back to a reverse scan over stream points if any value is still missing.
-	data.SuuntoVO2max, data.SuuntoPeakEPOC, data.SuuntoRecoveryTimeH = extractSuuntoSessionDevFields(session, fieldDescs)
-	if len(data.Streams) > 0 && (data.SuuntoVO2max == nil || data.SuuntoPeakEPOC == nil || data.SuuntoRecoveryTimeH == nil) {
-		recoveryUnit := findDevFieldUnits(fieldDescs, "recovery_time")
-		for _, v := range slices.Backward(data.Streams) {
-			df := v.DeveloperFields
-			if df == nil {
-				continue
-			}
-			if v, ok := df["estimated_vo2_max"]; ok && data.SuuntoVO2max == nil {
-				if f, ok := devValueToFloat64(v); ok {
-					data.SuuntoVO2max = &f
-				}
-			}
-			if v, ok := df["peak_epoc"]; ok && data.SuuntoPeakEPOC == nil {
-				if f, ok := devValueToFloat64(v); ok {
-					data.SuuntoPeakEPOC = &f
-				}
-			}
-			if v, ok := df["recovery_time"]; ok && data.SuuntoRecoveryTimeH == nil {
-				if f, ok := devValueToFloat64(v); ok {
-					f = normalizeRecoveryTimeHours(f, recoveryUnit)
-					data.SuuntoRecoveryTimeH = &f
-				}
-			}
-			if data.SuuntoVO2max != nil && data.SuuntoPeakEPOC != nil && data.SuuntoRecoveryTimeH != nil {
-				break
-			}
-		}
-	}
+	applySuuntoSessionMetrics(data, session, fieldDescs)
 
 	// Extract laps, splits, lengths, climb pro events
 	data.Laps = ExtractLaps(laps)
@@ -784,103 +708,7 @@ func buildActivityData(fit *proto.FIT, filename string) (*model.ActivityData, er
 	data.HrData = ExtractHrData(hrs)
 	data.SegmentLaps = ExtractSegmentLaps(segmentLaps)
 
-	// TimeInZone messages — dispatch by ReferenceMesg to session / lap / segment-lap.
-	// Build messageIndex → UUID lookups from already-extracted laps/segment-laps.
-	lapUUIDByMsgIdx := make(map[int]string, len(data.Laps))
-	for _, l := range data.Laps {
-		lapUUIDByMsgIdx[l.MessageIndex] = l.ID
-	}
-	segLapUUIDByMsgIdx := make(map[int16]string, len(data.SegmentLaps))
-	for _, sl := range data.SegmentLaps {
-		segLapUUIDByMsgIdx[sl.MessageIndex] = sl.ID
-	}
-
-	for _, tiz := range timeInZones {
-		zones := extractTimeInZoneEntries(tiz)
-		if len(zones) == 0 {
-			continue
-		}
-
-		switch tiz.ReferenceMesg {
-		case typedef.MesgNumLap:
-			idx := int(tiz.ReferenceIndex)
-			if lapID, ok := lapUUIDByMsgIdx[idx]; ok {
-				if data.LapTimeInZones == nil {
-					data.LapTimeInZones = make(map[string][]model.TimeInZoneData)
-				}
-				data.LapTimeInZones[lapID] = append(data.LapTimeInZones[lapID], zones...)
-			}
-		case typedef.MesgNumSegmentLap:
-			idx := int16(tiz.ReferenceIndex)
-			if slID, ok := segLapUUIDByMsgIdx[idx]; ok {
-				if data.SegmentLapTimeInZones == nil {
-					data.SegmentLapTimeInZones = make(map[string][]model.TimeInZoneData)
-				}
-				data.SegmentLapTimeInZones[slID] = append(data.SegmentLapTimeInZones[slID], zones...)
-			}
-		default:
-			// Session-level (MesgNumSession, MesgNumInvalid, or unset)
-			data.TimeInZoneData = append(data.TimeInZoneData, zones...)
-		}
-	}
-
-	// Fallback: session-level TimeInHrZone if no dedicated TimeInZone messages
-	if len(data.TimeInZoneData) == 0 && len(session.TimeInHrZone) > 0 {
-		for i, raw := range session.TimeInHrZone {
-			if raw != basetype.Uint32Invalid {
-				data.TimeInZoneData = append(data.TimeInZoneData, model.TimeInZoneData{
-					ZoneType:  "hr",
-					ZoneIndex: i,
-					Seconds:   int(raw / 1000),
-				})
-			}
-		}
-	}
-	if len(data.TimeInZoneData) > 0 {
-		hasPowerZones := false
-		for _, z := range data.TimeInZoneData {
-			if z.ZoneType == "power" {
-				hasPowerZones = true
-				break
-			}
-		}
-		if !hasPowerZones && len(session.TimeInPowerZone) > 0 {
-			for i, raw := range session.TimeInPowerZone {
-				if raw != basetype.Uint32Invalid {
-					data.TimeInZoneData = append(data.TimeInZoneData, model.TimeInZoneData{
-						ZoneType:  "power",
-						ZoneIndex: i,
-						Seconds:   int(raw / 1000),
-					})
-				}
-			}
-		}
-	}
-
-	// Speed zones from session array
-	if len(session.TimeInSpeedZone) > 0 {
-		for i, v := range session.TimeInSpeedZone {
-			if v != basetype.Uint32Invalid && v > 0 {
-				data.TimeInZoneData = append(data.TimeInZoneData, model.TimeInZoneData{
-					ZoneType:  "speed",
-					ZoneIndex: i,
-					Seconds:   int(v / 1000),
-				})
-			}
-		}
-	}
-	// Cadence zones from session array
-	if len(session.TimeInCadenceZone) > 0 {
-		for i, v := range session.TimeInCadenceZone {
-			if v != basetype.Uint32Invalid && v > 0 {
-				data.TimeInZoneData = append(data.TimeInZoneData, model.TimeInZoneData{
-					ZoneType:  "cadence",
-					ZoneIndex: i,
-					Seconds:   int(v / 1000),
-				})
-			}
-		}
-	}
+	applyTimeInZones(data, session, timeInZones)
 
 	if workout != nil {
 		data.Workout = ExtractWorkout(workout)
@@ -973,27 +801,7 @@ func buildActivityData(fit *proto.FIT, filename string) (*model.ActivityData, er
 		data.IsIndoor = isIndoorFITSubSport(data.FitSubSportID)
 	}
 
-	// === FIT SDK — VO2max (max_met_data message) ===
-	if maxMetData != nil {
-		if maxMetData.Vo2Max != basetype.Uint16Invalid && maxMetData.Vo2Max > 0 {
-			v := maxMetData.Vo2MaxScaled()
-			data.Vo2MaxMlKgMin = &v
-		}
-		// CalibratedData: typedef.Bool, 1=true, 0=false, 2+=invalid.
-		// Only set when explicitly calibrated — NULL means "no MaxMetData".
-		if maxMetData.CalibratedData == 1 {
-			t := true
-			data.Vo2MaxCalibrated = &t
-		}
-		if maxMetData.HrSource != typedef.MaxMetHeartRateSourceInvalid {
-			s := maxMetData.HrSource.String()
-			data.Vo2MaxHrSource = &s
-		}
-		if maxMetData.SpeedSource != typedef.MaxMetSpeedSourceInvalid {
-			s := maxMetData.SpeedSource.String()
-			data.Vo2MaxSpeedSource = &s
-		}
-	}
+	applyFITVO2Max(data, maxMetData)
 
 	applyDiveEquipment(data, diveSettingsMsg, diveGasMsgs)
 
@@ -1478,38 +1286,6 @@ func mergeSessionTotals(ad *model.ActivityData, sessionMsgs []proto.Message) {
 	// Note: AvgHeartRate, AvgPower, AvgCadence, AvgTemperature are left from
 	// sessions[0]. Computing accurate weighted averages requires timer-time weights
 	// which adds complexity for marginal gain.
-}
-
-// extractTimeInZoneEntries converts a single FIT TimeInZone message into HR and power zone entries.
-func extractTimeInZoneEntries(tiz *mesgdef.TimeInZone) []model.TimeInZoneData {
-	var zones []model.TimeInZoneData
-	for i, raw := range tiz.TimeInHrZone {
-		if raw != basetype.Uint32Invalid {
-			zd := model.TimeInZoneData{
-				ZoneType:  "hr",
-				ZoneIndex: i,
-				Seconds:   int(raw / 1000),
-			}
-			if i < len(tiz.HrZoneHighBoundary) && tiz.HrZoneHighBoundary[i] != basetype.Uint8Invalid {
-				zd.ZoneHigh = float64(tiz.HrZoneHighBoundary[i])
-			}
-			zones = append(zones, zd)
-		}
-	}
-	for i, raw := range tiz.TimeInPowerZone {
-		if raw != basetype.Uint32Invalid {
-			zd := model.TimeInZoneData{
-				ZoneType:  "power",
-				ZoneIndex: i,
-				Seconds:   int(raw / 1000),
-			}
-			if i < len(tiz.PowerZoneHighBoundary) && tiz.PowerZoneHighBoundary[i] != basetype.Uint16Invalid {
-				zd.ZoneHigh = float64(tiz.PowerZoneHighBoundary[i])
-			}
-			zones = append(zones, zd)
-		}
-	}
-	return zones
 }
 
 // isIndoorFITSubSport returns true for FIT SubSport IDs that explicitly

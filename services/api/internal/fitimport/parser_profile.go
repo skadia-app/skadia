@@ -1,0 +1,115 @@
+package fitimport
+
+import (
+	"slices"
+
+	"github.com/muktihari/fit/profile/basetype"
+	"github.com/muktihari/fit/profile/mesgdef"
+	"github.com/muktihari/fit/profile/typedef"
+
+	"github.com/skadia-app/skadia/services/api/internal/model"
+)
+
+func applyUserProfileAndZones(data *model.ActivityData, userProfile *mesgdef.UserProfile, zonesTarget *mesgdef.ZonesTarget) {
+	// UserProfile + ZonesTarget import
+	if userProfile != nil || zonesTarget != nil {
+		imp := &model.UserProfileImport{}
+		if userProfile != nil {
+			if userProfile.Gender != typedef.GenderInvalid {
+				switch userProfile.Gender {
+				case typedef.GenderMale:
+					imp.Gender = "M"
+				case typedef.GenderFemale:
+					imp.Gender = "F"
+				}
+			}
+			if userProfile.Age != basetype.Uint8Invalid {
+				imp.AgeYears = int(userProfile.Age)
+			}
+			if userProfile.Height != basetype.Uint8Invalid {
+				// Height is in meters * 100, so raw value IS cm
+				imp.HeightCm = int(userProfile.Height)
+			}
+			if userProfile.Weight != basetype.Uint16Invalid {
+				imp.WeightKg = float32(userProfile.Weight) / 10.0
+			}
+			if userProfile.RestingHeartRate != basetype.Uint8Invalid {
+				imp.RestingHR = int(userProfile.RestingHeartRate)
+			}
+			if userProfile.DefaultMaxHeartRate != basetype.Uint8Invalid {
+				imp.MaxHRDetected = int(userProfile.DefaultMaxHeartRate)
+			}
+		}
+		if zonesTarget != nil {
+			if zonesTarget.ThresholdHeartRate != basetype.Uint8Invalid {
+				imp.LTHR = int(zonesTarget.ThresholdHeartRate)
+			}
+			if zonesTarget.FunctionalThresholdPower != basetype.Uint16Invalid {
+				imp.FTP = int(zonesTarget.FunctionalThresholdPower)
+			}
+			if zonesTarget.MaxHeartRate != basetype.Uint8Invalid {
+				imp.MaxHR = int(zonesTarget.MaxHeartRate)
+			}
+		}
+		data.UserProfileImport = imp
+	}
+}
+
+func applyFITVO2Max(data *model.ActivityData, maxMetData *mesgdef.MaxMetData) {
+	// === FIT SDK — VO2max (max_met_data message) ===
+	if maxMetData != nil {
+		if maxMetData.Vo2Max != basetype.Uint16Invalid && maxMetData.Vo2Max > 0 {
+			v := maxMetData.Vo2MaxScaled()
+			data.Vo2MaxMlKgMin = &v
+		}
+		// CalibratedData: typedef.Bool, 1=true, 0=false, 2+=invalid.
+		// Only set when explicitly calibrated — NULL means "no MaxMetData".
+		if maxMetData.CalibratedData == 1 {
+			t := true
+			data.Vo2MaxCalibrated = &t
+		}
+		if maxMetData.HrSource != typedef.MaxMetHeartRateSourceInvalid {
+			s := maxMetData.HrSource.String()
+			data.Vo2MaxHrSource = &s
+		}
+		if maxMetData.SpeedSource != typedef.MaxMetSpeedSourceInvalid {
+			s := maxMetData.SpeedSource.String()
+			data.Vo2MaxSpeedSource = &s
+		}
+	}
+}
+
+func applySuuntoSessionMetrics(data *model.ActivityData, session *mesgdef.Session, fieldDescs []*mesgdef.FieldDescription) {
+	// Extract Suunto session-level developer fields from the Session message
+	// (where Suunto firmware writes estimated_vo2_max, peak_epoc, recovery_time),
+	// falling back to a reverse scan over stream points if any value is still missing.
+	data.SuuntoVO2max, data.SuuntoPeakEPOC, data.SuuntoRecoveryTimeH = extractSuuntoSessionDevFields(session, fieldDescs)
+	if len(data.Streams) > 0 && (data.SuuntoVO2max == nil || data.SuuntoPeakEPOC == nil || data.SuuntoRecoveryTimeH == nil) {
+		recoveryUnit := findDevFieldUnits(fieldDescs, "recovery_time")
+		for _, v := range slices.Backward(data.Streams) {
+			df := v.DeveloperFields
+			if df == nil {
+				continue
+			}
+			if v, ok := df["estimated_vo2_max"]; ok && data.SuuntoVO2max == nil {
+				if f, ok := devValueToFloat64(v); ok {
+					data.SuuntoVO2max = &f
+				}
+			}
+			if v, ok := df["peak_epoc"]; ok && data.SuuntoPeakEPOC == nil {
+				if f, ok := devValueToFloat64(v); ok {
+					data.SuuntoPeakEPOC = &f
+				}
+			}
+			if v, ok := df["recovery_time"]; ok && data.SuuntoRecoveryTimeH == nil {
+				if f, ok := devValueToFloat64(v); ok {
+					f = normalizeRecoveryTimeHours(f, recoveryUnit)
+					data.SuuntoRecoveryTimeH = &f
+				}
+			}
+			if data.SuuntoVO2max != nil && data.SuuntoPeakEPOC != nil && data.SuuntoRecoveryTimeH != nil {
+				break
+			}
+		}
+	}
+}
