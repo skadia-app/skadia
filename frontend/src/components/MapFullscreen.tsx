@@ -1,3 +1,13 @@
+import { buildFullscreenChartOptions } from './mapFullscreen/chartOptions'
+import {
+  buildAllStreams,
+  buildChartData,
+  hasValidData,
+  findNearestIdx,
+  type XMode,
+  type MetricFieldKey,
+} from './mapFullscreen/chartData'
+export { buildAllStreams, buildChartData } from './mapFullscreen/chartData'
 import { useRef, useEffect, useMemo, useCallback, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useMetricColoring } from './activity/useMetricColoring'
@@ -41,16 +51,8 @@ import {
 } from '@/lib/mapHeatmap'
 import { findClosestIdx } from '@/lib/utils'
 import type { ZoomRange } from '@/components/ActivityCharts'
-import { motionProfileForSport, type MotionProfile } from '@/lib/colorScaleRanges'
-import {
-  distanceInputUnit,
-  elevationInputUnit,
-  elevationToDisplayValue,
-  speedDisplayUnit,
-  speedToDisplayValue,
-  temperatureDisplayUnit,
-  temperatureToDisplayValue,
-} from '@/lib/units'
+import { motionProfileForSport } from '@/lib/colorScaleRanges'
+import { distanceInputUnit, elevationInputUnit, speedDisplayUnit, temperatureDisplayUnit } from '@/lib/units'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
 import {
   normaliseSummitProperties,
@@ -81,29 +83,6 @@ echarts.use([
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
-type XMode = 'distance' | 'time'
-
-type MetricFieldKey = 'altitude' | 'heartRate' | 'power' | 'cadence' | 'speed' | 'temperature'
-
-type ChartMetrics = Record<MetricFieldKey, number[]>
-
-interface ChartXAxis {
-  distanceKm: number[]
-  elapsedMin: number[]
-  maxDist: number
-  maxElapsed: number
-}
-
-type ChartData = ChartMetrics & ChartXAxis
-
-interface StreamDef {
-  key: MetricFieldKey
-  label: string
-  unit: string
-  color: string
-  yAxisIndex: number
-}
-
 interface Props {
   streams: StreamPoint[]
   sportColor: string
@@ -120,110 +99,12 @@ interface Props {
 
 // ── Stream definitions ────────────────────────────────────────────────────────
 
-interface StreamLabels {
-  cadenceFoot: string
-  cadencePaddle: string
-  cadenceDefault: string
-  altitude: string
-  heartRate: string
-  power: string
-  speed: string
-  temperature: string
-}
-
-export function buildAllStreams(
-  motionProfile: MotionProfile,
-  labels: StreamLabels,
-  units: { elevation: string; speed: string; temperature: string },
-): StreamDef[] {
-  const cadenceLabel = motionProfile.cadence.startsWith('foot_')
-    ? labels.cadenceFoot
-    : motionProfile.cadence === 'paddle'
-      ? labels.cadencePaddle
-      : labels.cadenceDefault
-  const cadenceUnit = motionProfile.cadence.startsWith('foot_')
-    ? 'spm'
-    : motionProfile.cadence === 'paddle'
-      ? 'spm'
-      : 'rpm'
-
-  return [
-    { key: 'altitude', label: labels.altitude, unit: units.elevation, color: '#22c55e', yAxisIndex: 0 },
-    { key: 'heartRate', label: labels.heartRate, unit: 'bpm', color: '#ef4444', yAxisIndex: 1 },
-    { key: 'power', label: labels.power, unit: 'W', color: '#a855f7', yAxisIndex: 2 },
-    { key: 'cadence', label: cadenceLabel, unit: cadenceUnit, color: '#f97316', yAxisIndex: 3 },
-    { key: 'speed', label: labels.speed, unit: units.speed, color: '#3b82f6', yAxisIndex: 4 },
-    { key: 'temperature', label: labels.temperature, unit: units.temperature, color: '#06b6d4', yAxisIndex: 5 },
-  ]
-}
-
 const FULLSCREEN_SUMMITS_SOURCE = 'fullscreen-summits'
 const FULLSCREEN_SUMMITS_LAYER = 'fullscreen-summits-layer'
 // On-screen size of the fullscreen summit markers (images are 24 CSS px).
 const FULLSCREEN_SUMMIT_ICON_PX = 22
 
 // ── Data processing (mirrors ActivityCharts) ──────────────────────────────────
-
-export function buildChartData(streams: StreamPoint[]): ChartData {
-  const distanceKm: number[] = []
-  const elapsedMin: number[] = []
-  const altitude: number[] = []
-  const heartRate: number[] = []
-  const power: number[] = []
-  const cadence: number[] = []
-  const speed: number[] = []
-  const temperature: number[] = []
-
-  const t0 = streams.length > 0 ? new Date(streams[0].time).getTime() : 0
-
-  // Dedup: consecutive samples with identical distance_m collapse. Last-non-NaN
-  // wins per metric; all-NaN stays NaN so connectNulls:false keeps gaps.
-  let lastDist: number | null = null
-  for (const s of streams) {
-    const dist: number = s.distance_m != null ? s.distance_m / 1000 : (lastDist ?? 0)
-    if (lastDist !== null && dist === lastDist) {
-      const idx = distanceKm.length - 1
-      // Also advance elapsedMin so maxElapsed reflects the full recording duration
-      // even for stationary recordings where all distance_m=0.
-      elapsedMin[idx] = (new Date(s.time).getTime() - t0) / 60000
-      if (s.altitude_m != null) altitude[idx] = s.altitude_m
-      if (s.heart_rate != null) heartRate[idx] = s.heart_rate
-      if (s.power_w != null) power[idx] = s.power_w
-      if (s.cadence != null) cadence[idx] = s.cadence
-      if (s.speed_ms != null) speed[idx] = s.speed_ms * 3.6
-      if (s.temperature_c != null) temperature[idx] = s.temperature_c
-      continue
-    }
-    distanceKm.push(dist)
-    elapsedMin.push((new Date(s.time).getTime() - t0) / 60000)
-    altitude.push(s.altitude_m ?? NaN)
-    heartRate.push(s.heart_rate ?? NaN)
-    power.push(s.power_w ?? NaN)
-    cadence.push(s.cadence ?? NaN)
-    speed.push(s.speed_ms != null ? s.speed_ms * 3.6 : NaN)
-    temperature.push(s.temperature_c ?? NaN)
-    lastDist = dist
-  }
-
-  const validDist = distanceKm.filter(v => !isNaN(v) && isFinite(v))
-  const rawMax = validDist.length > 0 ? Math.max(...validDist) : 1
-  const maxDist = Math.ceil(rawMax * 10) / 10
-  const maxElapsed = elapsedMin.length > 0 ? Math.ceil(elapsedMin[elapsedMin.length - 1]) : 0
-
-  return { distanceKm, elapsedMin, altitude, heartRate, power, cadence, speed, temperature, maxDist, maxElapsed }
-}
-
-function hasValidData(arr: number[]): boolean {
-  return arr.some(v => !isNaN(v))
-}
-
-function formatElapsed(minutes: number, maxMinutes: number): string {
-  if (maxMinutes < 60) return `${Math.round(minutes)}\u202fmin`
-  const h = Math.floor(minutes / 60)
-  const m = Math.round(minutes % 60)
-  if (h === 0) return `${m}\u202fmin`
-  return `${h}h${m.toString().padStart(2, '0')}`
-}
 
 // ── GPS gap filter for base-layer track ──────────────────────────────────────
 
@@ -257,17 +138,6 @@ function splitTrackAtGaps(
  * Binary-search the nearest index in a sorted numeric array.
  * Used to map chart coordRange values back to stream indices for useMetricColoring.
  */
-function findNearestIdx(arr: number[], value: number): number {
-  let lo = 0,
-    hi = arr.length - 1
-  while (lo < hi) {
-    const mid = (lo + hi) >>> 1
-    if (arr[mid] < value) lo = mid + 1
-    else hi = mid
-  }
-  return lo
-}
-
 // ── Component ─────────────────────────────────────────────────────────────────
 
 export default function MapFullscreen({
@@ -836,171 +706,15 @@ export default function MapFullscreen({
   // ── Initialize + update ECharts ───────────────────────────────────────────
   const chartContainerRef = useECharts(
     () => {
-      const xData = xMode === 'distance' ? data.distanceKm : data.elapsedMin
-      const xMax = xMode === 'distance' ? data.maxDist : data.maxElapsed
-
-      const yAxes: echarts.EChartsCoreOption[] = []
-      const series: echarts.EChartsCoreOption[] = []
-      const legendData: { name: string; itemStyle: { color: string } }[] = []
-
-      const enabledList = availableStreams.filter(s => enabledStreams.has(s.key))
-      const displayMetricValue = (key: MetricFieldKey, value: number) => {
-        if (isNaN(value)) return value
-        if (key === 'altitude') return elevationToDisplayValue(value, unitOptions.units)
-        if (key === 'speed') return speedToDisplayValue(value / 3.6, unitOptions.units)
-        if (key === 'temperature') return temperatureToDisplayValue(value, unitOptions.units)
-        return value
-      }
-
-      availableStreams.forEach((stream, idx) => {
-        const isEnabled = enabledStreams.has(stream.key)
-        const enabledIdx = enabledList.indexOf(stream)
-
-        legendData.push({ name: stream.label, itemStyle: { color: stream.color } })
-
-        const showAxis = isEnabled && enabledIdx >= 0
-        const isRight = enabledIdx > 0
-
-        yAxes.push({
-          type: 'value',
-          show: showAxis,
-          position: isRight ? 'right' : 'left',
-          offset: isRight ? Math.max(0, (enabledIdx - 1) * 55) : 0,
-          axisLabel: {
-            fontSize: 10,
-            color: stream.color,
-            formatter: (v: number) => `${Math.round(v)}`,
-          },
-          splitLine: { show: !isRight, lineStyle: { color: 'rgba(200,200,200,0.3)', type: 'dashed' } },
-          axisLine: { show: showAxis, lineStyle: { color: stream.color } },
-          axisTick: { show: false },
-        })
-
-        series.push({
-          name: stream.label,
-          type: 'line',
-          yAxisIndex: idx,
-          data: xData.map((x, i) => [x, displayMetricValue(stream.key, data[stream.key][i])]),
-          showSymbol: false,
-          lineStyle: { width: 1.5, color: stream.color },
-          itemStyle: { color: stream.color },
-          areaStyle: stream.key === 'altitude' && isEnabled ? { color: `${stream.color}18` } : undefined,
-          connectNulls: false,
-        })
+      return buildFullscreenChartOptions({
+        data,
+        xMode,
+        enabledStreams,
+        availableStreams,
+        units: unitOptions.units,
+        formatDistance,
+        t,
       })
-
-      const legendSelected: Record<string, boolean> = {}
-      availableStreams.forEach(s => {
-        legendSelected[s.label] = enabledStreams.has(s.key)
-      })
-
-      const rightAxes = Math.max(0, enabledList.length - 1)
-      const rightMargin = 12 + rightAxes * 55
-
-      return {
-        animation: false,
-
-        legend: {
-          show: true,
-          top: 4,
-          left: 'center',
-          itemWidth: 26,
-          itemHeight: 16,
-          itemGap: 20,
-          textStyle: { fontSize: 13, color: '#888' },
-          data: legendData,
-          selected: legendSelected,
-        },
-
-        grid: { left: 50, right: rightMargin, top: 30, bottom: 8 },
-
-        brush: {
-          toolbox: [],
-          brushType: 'lineX',
-          brushStyle: {
-            borderWidth: 1,
-            color: 'rgba(249,115,22,0.12)',
-            borderColor: '#f97316',
-          },
-          throttleType: 'debounce',
-          throttleDelay: 100,
-        },
-
-        toolbox: {
-          feature: {
-            brush: { show: false },
-            saveAsImage: { title: t('components.mapFullscreen.saveAsPng'), pixelRatio: 2 },
-          },
-        },
-
-        tooltip: {
-          trigger: 'axis',
-          transitionDuration: 0,
-          confine: true,
-          backgroundColor: 'rgba(255,255,255,0.96)',
-          borderColor: '#e5e5e5',
-          borderWidth: 1,
-          padding: [6, 10],
-          textStyle: { fontSize: 11, color: '#333' },
-          axisPointer: {
-            type: 'line',
-            lineStyle: { color: '#f97316', width: 1, type: 'dashed' },
-            animation: false,
-          },
-          formatter: (params: unknown) => {
-            const arr = Array.isArray(params) ? params : [params]
-            if (arr.length === 0) return ''
-            const first = arr[0] as { dataIndex?: number }
-            if (first?.dataIndex == null) return ''
-            const idx = first.dataIndex
-
-            const distanceStr = formatDistance((data.distanceKm[idx] ?? 0) * 1000)
-            const elapsed = data.elapsedMin[idx] ?? 0
-            const timeStr = formatElapsed(elapsed, data.maxElapsed)
-            const posLine = xMode === 'distance' ? distanceStr : `${timeStr}\u2009\u00b7\u2009${distanceStr}`
-
-            let html = `<div style="line-height:1.6;min-width:110px">`
-            html += `<div style="color:#888;font-size:10px;margin-bottom:1px">${posLine}</div>`
-
-            for (const item of arr as Array<{ seriesName?: string; value?: [number, number]; color?: string }>) {
-              if (!item.value || isNaN(item.value[1])) continue
-              const stream = availableStreams.find(s => s.label === item.seriesName)
-              if (!stream) continue
-              const decimals = ['altitude', 'temperature', 'heartRate', 'power', 'cadence'].includes(stream.key) ? 0 : 1
-              html += `<div style="font-size:12px">`
-              html += `<span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${stream.color};margin-right:4px;vertical-align:middle"></span>`
-              html += `<strong>${item.value[1].toFixed(decimals)}</strong>\u2009${escapeHtml(stream.unit)}`
-              html += `</div>`
-            }
-
-            return html + '</div>'
-          },
-        },
-
-        xAxis: {
-          type: 'value',
-          min: 0,
-          max: xMax,
-          axisLabel: { show: false },
-          splitLine: { show: false },
-          axisLine: { show: false },
-          axisTick: { show: false },
-        },
-
-        yAxis: yAxes,
-        series,
-
-        dataZoom: [
-          {
-            type: 'inside',
-            xAxisIndex: 0,
-            filterMode: 'none',
-            zoomOnMouseWheel: true,
-            moveOnMouseMove: true,
-            moveOnMouseWheel: false,
-          },
-        ],
-      } as echarts.EChartsCoreOption
     },
     [data, xMode, enabledStreams, availableStreams, unitOptions.units, formatDistance, formatElevation], // eslint-disable-line react-hooks/exhaustive-deps
     chart => {
