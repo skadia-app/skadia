@@ -1332,6 +1332,7 @@ if [ "$MODE" = "staged" ] || [ "$MODE" = "range" ]; then
     ALLOWED_BINARY_PATHS=(
         "frontend/public/"
         "frontend/src/assets/"
+        "docs/assets/"
         "docs/documentation/assets/"
         "docs/documentation/static/"
     )
@@ -1508,7 +1509,7 @@ COORDINATE_CANDIDATE_RE='[0-9][.][0-9][0-9][0-9][0-9]|lat'
 SENSITIVE_EXT_ALT='fit|gpx|tcx|kml|kmz|zip|tar|tgz|7z|xlsx|xls|docx|pdf|png|jpe?g|heic|avif'
 SENSITIVE_FILENAME_PREFILTER_RE="\\.(${SENSITIVE_EXT_ALT})([^[:alnum:]_-]|\$)"
 SENSITIVE_FILENAME_TOKEN_RE="(^|[^[:alnum:]_.-])([[:alnum:]_.${HB}-]+\\.(${SENSITIVE_EXT_ALT}))([^[:alnum:]_-]|\$)"
-SYNTHETIC_FILENAME_RE="(synthetic|example|sample)[_-][[:alnum:]_.${HB}-]+\\.(${SENSITIVE_EXT_ALT})"
+SYNTHETIC_FILENAME_RE="((synthetic|example|sample)[_-][[:alnum:]_.${HB}-]+\\.(${SENSITIVE_EXT_ALT})|(apple-touch-icon|icon-[0-9]+|favicon(-[0-9]+x[0-9]+)?)\\.png)"
 SYNTHETIC_FILENAME_TOKEN_RE="^${SYNTHETIC_FILENAME_RE}\$"
 INTERNAL_PUBLIC_PATH_RE='(^|[^[:alnum:]_.-])(\.?docs/(plans|research|_internal|archive|superpowers|reviews)(/[^[:space:]]*)?|[.]private(/[^[:space:]]*)?|\.superpowers(/[^[:space:]]*)?|\.claude(/[^[:space:]]*)?|memory/[^[:space:]]*|ideas/[^[:space:]]*)($|[^[:alnum:]_.-])'
 # Product vocabulary alone is ordinary prose. Look for numbered work,
