@@ -518,6 +518,8 @@
       "deleteAll": "Tout supprimer",
       "deleteAllHint": "Le résultat ET toutes les activités sources seront définitivement supprimés",
       "deleteSourcesWarning": "Les activités sources fusionnées seront également définitivement supprimées.",
+      "cleanupPendingTitle": "Suppression des fichiers incomplète",
+      "cleanupPendingMessage": "Les activités ont été supprimées. Certains fichiers associés n’ont pas pu être supprimés. Contacte l’administration.",
       "error": "Échec de la suppression. Réessaie.",
       "deleting": "Suppression...",
       "deleteLabel": "Supprimer {{label}}"

@@ -2,7 +2,6 @@ package handler
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -169,73 +168,6 @@ func (h *Handler) acquireActivityPostProcessLocksSorted(ctx context.Context, ids
 	return func() {
 		once.Do(releaseAll)
 	}, nil
-}
-
-// DeleteActivities bulk-deletes multiple activities owned by the authenticated user.
-//
-// DELETE /api/v1/activities
-// Body: {"ids": ["uuid1", "uuid2", ...]}
-func (h *Handler) DeleteActivities(w http.ResponseWriter, r *http.Request) {
-	userID, ok := httputil.RequireUserID(w, r)
-	if !ok {
-		return
-	}
-
-	var body struct {
-		IDs []string `json:"ids"`
-	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "invalid JSON body", r.URL.Path)
-		return
-	}
-	if len(body.IDs) == 0 {
-		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "ids array required", r.URL.Path)
-		return
-	}
-	if len(body.IDs) > 500 {
-		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "max 500 ids per request", r.URL.Path)
-		return
-	}
-
-	// Query child activity IDs of multisport parents so their files are cleaned up too.
-	childRows, _ := h.DB.Pool.Query(r.Context(),
-		`SELECT id FROM activities WHERE parent_id = ANY($1::uuid[]) AND user_id = $2`,
-		body.IDs, userID,
-	)
-	var childIDs []string
-	if childRows != nil {
-		for childRows.Next() {
-			var cid string
-			if err := childRows.Scan(&cid); err == nil {
-				childIDs = append(childIDs, cid)
-			}
-		}
-		childRows.Close()
-	}
-
-	allDeleteIDs := body.IDs
-	if len(childIDs) > 0 {
-		allDeleteIDs = append(allDeleteIDs, childIDs...)
-	}
-	for _, actID := range allDeleteIDs {
-		shutdown.Cancel("post-commit-fusion-cleanup:" + actID)
-	}
-
-	// Clean up ShadowFS files for each activity (including children) before bulk-deleting the DB rows.
-	for _, actID := range allDeleteIDs {
-		h.cleanupActivityFiles(r.Context(), userID, actID)
-	}
-	deleted, err := h.DB.DeleteActivities(r.Context(), userID, allDeleteIDs)
-	if err != nil {
-		slog.Error("bulk delete activities failed", "error", err)
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to delete activities", r.URL.Path)
-		return
-	}
-
-	// DeleteActivities queued the re-check of activities whose value
-	// decisions used a deleted one as group source.
-	h.DB.InvalidateTerraIncognitaCache(r.Context(), userID)
-	httputil.WriteJSON(w, http.StatusOK, map[string]any{"deleted": deleted})
 }
 
 // cleanupActivityFiles deletes all ShadowFS and legacy S3 files associated with an activity:

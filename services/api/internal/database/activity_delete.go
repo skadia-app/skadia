@@ -3,8 +3,9 @@ package database
 import (
 	"context"
 	"fmt"
-	"log/slog"
 	"strings"
+
+	"github.com/jackc/pgx/v5"
 )
 
 func (db *DB) DeleteActivity(ctx context.Context, userID, id string) error {
@@ -83,6 +84,10 @@ func (db *DB) refreshGroupsAfterActivityDelete(userID string, deletedIDs []strin
 // DeleteActivities deletes multiple activities by ID that belong to the given user.
 // Returns the number of rows deleted. Activities not owned by userID are silently ignored.
 func (db *DB) DeleteActivities(ctx context.Context, userID string, ids []string) (int64, error) {
+	return db.deleteActivities(ctx, userID, ids, nil)
+}
+
+func (db *DB) deleteActivities(ctx context.Context, userID string, ids, selectedIDs []string) (int64, error) {
 	if len(ids) == 0 {
 		return 0, nil
 	}
@@ -107,15 +112,22 @@ func (db *DB) DeleteActivities(ctx context.Context, userID string, ids []string)
 		 WHERE user_id = $1 AND queue_type = 'sport_conflict' AND status = 'pending'
 		 AND (%s)`,
 		strings.Join(cleanPlaceholders, " OR "))
-	if _, cleanErr := db.Pool.Exec(ctx, cleanQuery, cleanArgs...); cleanErr != nil {
-		slog.Warn("delete activities: failed to clean sport conflict queue", "error", cleanErr)
-	}
-
 	tx, err := db.Pool.Begin(ctx)
 	if err != nil {
 		return 0, fmt.Errorf("delete activities: begin tx: %w", err)
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck
+	if selectedIDs != nil {
+		if err := lockActivityDeleteSelection(ctx, tx, userID, selectedIDs, ids); err != nil {
+			return 0, err
+		}
+	}
+	// Resolving the conflict queue belongs to the same transaction as the
+	// deletion. A failed delete must leave the pending work intact.
+	if _, err := tx.Exec(ctx, cleanQuery, cleanArgs...); err != nil {
+		return 0, fmt.Errorf("delete activities: resolve conflict queue: %w", err)
+	}
+
 	if err := forceCustomPlanTx(ctx, tx); err != nil {
 		return 0, fmt.Errorf("delete activities: %w", err)
 	}
@@ -127,16 +139,42 @@ func (db *DB) DeleteActivities(ctx context.Context, userID string, ids []string)
 		return 0, fmt.Errorf("delete activities: %w", err)
 	}
 
-	query := fmt.Sprintf(`DELETE FROM activities WHERE user_id = $1 AND id IN (%s)`,
+	// Photo rows cascade with their activity. Snapshot only this selection's
+	// owned photos so bookmark cleanup never becomes an orphan sweep.
+	rows, err := tx.Query(ctx, `SELECT p.id::text FROM activity_photos p
+		JOIN activities a ON a.id = p.activity_id
+		WHERE p.user_id = $1 AND a.user_id = $1 AND a.id = ANY($2::uuid[])`, userID, ids)
+	if err != nil {
+		return 0, fmt.Errorf("delete activities: collect photo attachments: %w", err)
+	}
+	photoIDs, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return 0, fmt.Errorf("delete activities: collect photo attachments: %w", err)
+	}
+
+	query := fmt.Sprintf(`DELETE FROM activities WHERE user_id = $1 AND id IN (%s) RETURNING id::text`,
 		strings.Join(placeholders, ", "))
-	result, err := tx.Exec(ctx, query, args...)
+	rows, err = tx.Query(ctx, query, args...)
 	if err != nil {
 		return 0, fmt.Errorf("delete activities: %w", err)
+	}
+	deletedIDs, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return 0, fmt.Errorf("delete activities: %w", err)
+	}
+	// Attachments are polymorphic bookmarks without entity FKs. Remove only
+	// links to deleted entities, before storage checks for surviving links.
+	// A photo moved out of the selection remains live and keeps its bookmarks.
+	if _, err := tx.Exec(ctx, `DELETE FROM file_attachments a WHERE a.user_id = $1 AND (
+		(a.entity_type = 'activities' AND a.entity_id = ANY($2::uuid[])) OR
+		(a.entity_type = 'activity_photos' AND a.entity_id = ANY($3::uuid[]) AND
+			NOT EXISTS (SELECT 1 FROM activity_photos p WHERE p.id = a.entity_id)))`, userID, deletedIDs, photoIDs); err != nil {
+		return 0, fmt.Errorf("delete activities: remove attachments: %w", err)
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return 0, fmt.Errorf("delete activities: commit: %w", err)
 	}
 	db.refreshGroupsAfterActivityDelete(userID, ids, groupFlags)
 	db.StartQueuedRecompute(ctx, recheckUsers...)
-	return result.RowsAffected(), nil
+	return int64(len(deletedIDs)), nil
 }

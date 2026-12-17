@@ -518,6 +518,8 @@
       "deleteAll": "Elimina tutto",
       "deleteAllHint": "Il risultato E tutte le attività sorgente saranno eliminati definitivamente",
       "deleteSourcesWarning": "Anche le attività sorgente fuse saranno eliminate definitivamente.",
+      "cleanupPendingTitle": "Rimozione dei file incompleta",
+      "cleanupPendingMessage": "Le attività sono state eliminate. Alcuni file associati non sono stati rimossi. Contatta l’amministrazione.",
       "error": "Eliminazione non riuscita. Riprova.",
       "deleting": "Eliminazione...",
       "deleteLabel": "Elimina {{label}}"

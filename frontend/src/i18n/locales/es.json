@@ -518,6 +518,8 @@
       "deleteAll": "Eliminar todo",
       "deleteAllHint": "El resultado Y todas las actividades de origen se eliminarán permanentemente",
       "deleteSourcesWarning": "Las actividades de origen fusionadas también se eliminarán permanentemente.",
+      "cleanupPendingTitle": "Eliminación de archivos incompleta",
+      "cleanupPendingMessage": "Las actividades se han eliminado. No se han podido eliminar algunos archivos asociados. Contacta con la administración.",
       "error": "No se pudo eliminar. Inténtalo de nuevo.",
       "deleting": "Eliminando...",
       "deleteLabel": "Eliminar {{label}}"
