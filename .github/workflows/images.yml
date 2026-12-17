@@ -14,7 +14,8 @@ name: Images
 #
 # The weekly run catches what changes without a commit in this repository:
 # the package sources and releases the builds fetch (several ml requirements
-# are version ranges, so a new upstream release can break the build).
+# are version ranges, so a new upstream release can break the build). A
+# failed weekly run opens or updates an issue (job report).
 #
 # A manual run is for main only: on another branch it would replace the
 # required checks of the pull request run, which builds the merge with the
@@ -89,6 +90,7 @@ jobs:
           # Jobs skipped on pull requests by design; all others must pass.
           skippable-jobs: |
             Images / reuse the pull request run
+            Report a failed scheduled run
 
   api-image:
     name: Images / api
@@ -271,3 +273,22 @@ jobs:
       - name: Build ml image
         if: ${{ steps.inputs.outputs.changed != 'false' }}
         run: docker build --file services/ml/Dockerfile --tag skadia-ml:ci services/ml
+
+  report:
+    name: Report a failed scheduled run
+    needs: [api-image, frontend-image, ml-image]
+    if: ${{ github.event_name == 'schedule' && (failure() || contains(needs.*.result, 'cancelled')) }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write  # Open or comment on the failure issue.
+    steps:
+      - name: Check out repository
+        # actions/checkout v7.0.1 - pinned by SHA against tag-move attacks.
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - name: Report the failure
+        uses: ./.github/actions/report-scheduled-failure
