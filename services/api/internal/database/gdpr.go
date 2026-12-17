@@ -126,7 +126,7 @@ func (db *DB) DeleteUserData(ctx context.Context, userID string, storageCleanup 
 	//     pods have already done all of Phase 1's heavy lifting)
 	//
 	// The lock is held on a dedicated connection checked out from the pool for
-	// the entire purge, then released on conn.Release() at the end. We use a
+	// the entire purge, then explicitly unlocked before pool release. We use a
 	// session-level lock (pg_try_advisory_lock) rather than transaction-level
 	// because Phase 1 runs OUTSIDE any TX, so the lock has to outlive multiple
 	// statements.
@@ -139,6 +139,8 @@ func (db *DB) DeleteUserData(ctx context.Context, userID string, storageCleanup 
 	var locked bool
 	if err := conn.QueryRow(ctx,
 		`SELECT pg_try_advisory_lock(hashtextextended('gdpr_purge:' || $1, 0))`, userID).Scan(&locked); err != nil {
+		// The server may have acquired the lock before cancellation was observed.
+		destroyPooledConn(conn)
 		return fmt.Errorf("GDPR: acquire advisory lock: %w", err)
 	}
 	if !locked {
@@ -146,9 +148,9 @@ func (db *DB) DeleteUserData(ctx context.Context, userID string, storageCleanup 
 		return ErrPurgeSkipped
 	}
 	defer func() {
-		if _, err := conn.Exec(ctx,
-			`SELECT pg_advisory_unlock(hashtextextended('gdpr_purge:' || $1, 0))`, userID); err != nil {
-			slog.Warn("GDPR: release advisory lock failed", "user_id", userID, "error", err)
+		if err := unlockUserPurgeSession(conn, userID); err != nil {
+			slog.Warn("GDPR: release advisory lock failed; closing backend session", "user_id", userID, "error", err)
+			destroyPooledConn(conn)
 		}
 	}()
 
