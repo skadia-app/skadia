@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // HealthHypertables lists health tables backed by TimescaleDB hypertables.
@@ -75,27 +74,6 @@ func (db *DB) PurgeDeletedUsers(ctx context.Context, storageCleanup func(ctx con
 // lock). Callers (notably PurgeDeletedUsers) should treat this as a non-error
 // and continue with the next user.
 var ErrPurgeSkipped = errors.New("GDPR: purge skipped: user not marked for deletion or already in progress")
-
-// isTransientPgError reports whether a postgres error is the kind that may
-// succeed on a retry: serialization failures, deadlocks, lock-not-available
-// races. These are typically caused by concurrent activity on the same rows
-// and resolve on their own.
-//
-// Permanent errors (constraint violations, missing columns, syntax errors,
-// permission denied, etc.) return false and are not retried.
-func isTransientPgError(err error) bool {
-	var pgErr *pgconn.PgError
-	if !errors.As(err, &pgErr) {
-		return false
-	}
-	switch pgErr.Code {
-	case "40001", // serialization_failure
-		"40P01", // deadlock_detected
-		"55P03": // lock_not_available
-		return true
-	}
-	return false
-}
 
 // DeleteUserData performs a multi-phase GDPR data deletion for a single user.
 //
@@ -260,104 +238,7 @@ func (db *DB) DeleteUserData(ctx context.Context, userID string, storageCleanup 
 		}
 	}
 
-	// ---- Phase 1: Hypertables + non-cascading dependents (with retry) ----
-	//
-	// Phase-1 errors are aggregated. Per-table transient errors (serialization
-	// failures, deadlocks, lock-not-available) are retried up to 3× with linear
-	// backoff. Permanent errors (constraint violations, missing columns) are
-	// not retried — they will not succeed on a retry and would just delay the
-	// failure report.
-	//
-	// If ANY delete still fails after retries, the purge aborts BEFORE Phase 1.5
-	// and Phase 2 — the user row stays intact and a future cron-run can pick up
-	// where this attempt left off (Phase 1 deletes are idempotent: DELETE WHERE
-	// on an already-empty table is a no-op).
-	var phase1Errors []string
-
-	// Each delete runs in its own transaction configured by
-	// configureAccountPurgeTx: the statements are prepared on this pooled
-	// connection, and a generic plan would make TimescaleDB decompress nearly
-	// every compressed chunk of activity_streams or health_monitoring_samples
-	// instead of deleting this user's batches (see forceCustomPlanTx).
-	execDelete := func(sql string, args ...any) error {
-		tx, err := conn.Begin(ctx)
-		if err != nil {
-			return err
-		}
-		defer tx.Rollback(ctx) //nolint:errcheck
-		if err := configureAccountPurgeTx(ctx, tx); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(ctx, sql, args...); err != nil {
-			return err
-		}
-		return tx.Commit(ctx)
-	}
-
-	retryDelete := func(name, sql string, args ...any) {
-		const maxAttempts = 3
-		var lastErr error
-		for attempt := 1; attempt <= maxAttempts; attempt++ {
-			if err := execDelete(sql, args...); err != nil {
-				lastErr = err
-				if !isTransientPgError(err) || attempt == maxAttempts {
-					break
-				}
-				backoff := time.Duration(attempt) * 250 * time.Millisecond
-				slog.Warn("GDPR: phase1 delete transient error, retrying",
-					"table", name, "attempt", attempt, "backoff_ms", backoff.Milliseconds(), "error", err)
-				time.Sleep(backoff)
-				continue
-			}
-			return // success
-		}
-		slog.Error("GDPR: delete phase1 table failed permanently",
-			"table", name, "error", lastErr)
-		phase1Errors = append(phase1Errors, fmt.Sprintf("%s: %s", name, lastErr))
-	}
-
-	actIDs := db.getUserActivityIDs(ctx, userID)
-	if len(actIDs) > 0 {
-		retryDelete("activity_streams",
-			`DELETE FROM activity_streams WHERE activity_id = ANY($1)`, actIDs)
-	}
-
-	segIDs := db.getUserSegmentIDs(ctx, userID)
-	if len(segIDs) > 0 {
-		var hasCourseEligibilityProjection bool
-		if err := conn.QueryRow(ctx,
-			`SELECT to_regclass('public.target_course_eligibility_projection') IS NOT NULL`).Scan(&hasCourseEligibilityProjection); err != nil {
-			slog.Error("GDPR: detect target_course_eligibility_projection failed", "error", err)
-			phase1Errors = append(phase1Errors, fmt.Sprintf("target_course_eligibility_projection: %s", err))
-		} else if hasCourseEligibilityProjection {
-			retryDelete("target_course_eligibility_projection",
-				`DELETE FROM target_course_eligibility_projection WHERE target_id = ANY($1)`, segIDs)
-		}
-		retryDelete("segment_efforts(by_segment)",
-			`DELETE FROM segment_efforts WHERE segment_id = ANY($1)`, segIDs)
-		var hasLegacySubtypeHints bool
-		if err := conn.QueryRow(ctx,
-			`SELECT to_regclass('public.segments_legacy_sub_type_hints') IS NOT NULL`).Scan(&hasLegacySubtypeHints); err != nil {
-			slog.Error("GDPR: detect segments_legacy_sub_type_hints failed", "error", err)
-			phase1Errors = append(phase1Errors, fmt.Sprintf("segments_legacy_sub_type_hints: %s", err))
-		} else if hasLegacySubtypeHints {
-			retryDelete("segments_legacy_sub_type_hints",
-				`DELETE FROM segments_legacy_sub_type_hints WHERE segment_id = ANY($1)`, segIDs)
-		}
-	}
-	if len(actIDs) > 0 {
-		retryDelete("segment_efforts(by_activity)",
-			`DELETE FROM segment_efforts WHERE activity_id = ANY($1)`, actIDs)
-	}
-
-	for _, table := range HealthHypertables {
-		retryDelete(table,
-			fmt.Sprintf(`DELETE FROM %s WHERE user_id = $1`, pgx.Identifier{table}.Sanitize()), userID)
-	}
-	for _, table := range HealthRegularTables {
-		retryDelete(table,
-			fmt.Sprintf(`DELETE FROM %s WHERE user_id = $1`, pgx.Identifier{table}.Sanitize()), userID)
-	}
+	actIDs, segIDs, phase1Errors := db.deleteUserDataPhase1(ctx, conn, userID)
 
 	if len(phase1Errors) > 0 {
 		joined := strings.Join(phase1Errors, "; ")

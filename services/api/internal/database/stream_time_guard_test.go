@@ -48,7 +48,7 @@ var streamTimeWriters = map[string]streamTimeWriterClass{
 	"internal/handler/editor.go:applyGPSEditsToStreams":         {kind: streamTimeKeep},
 	"internal/handler/editor.go:applyHREditsToStreams":          {kind: streamTimeKeep},
 	"internal/database/activity_streams.go:deleteStreams":       {kind: streamTimeAllDeleted},
-	"internal/database/gdpr.go:DeleteUserData":                  {kind: streamTimeExempt},
+	"internal/database/gdpr_phase1.go:deleteUserDataPhase1":     {kind: streamTimeExempt},
 }
 
 // streamTimeCarriers are the helpers that keep a range valid across a write,
