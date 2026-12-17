@@ -1,4 +1,14 @@
-# Skadia
+<div align="center">
+
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/skadia-wordmark-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="docs/assets/skadia-wordmark-light.svg">
+    <img alt="Skadia" src="docs/assets/skadia-wordmark-light.svg" height="56">
+  </picture>
+</h1>
+
+</div>
 
 Skadia is a self-hosted fitness and outdoor activity platform for cycling, running, hiking, mountaineering, skiing, swimming, and more. It imports recordings from your watches, bike computers, and existing archives, bringing together GPS mapping, local route planning, segment leaderboards, tagging and rule-based automation, equipment maintenance, and training and health analytics on your own server, with multi-user access control and a web interface in five languages (`de`, `en`, `fr`, `it`, `es`).
 

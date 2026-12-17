@@ -1,4 +1,5 @@
 import { createContext, useContext, useEffect, useState } from 'react'
+import { buildSkadiaFaviconDataUrl } from '@/components/SkadiaLogo'
 import { i18n } from '@/i18n/i18n'
 
 export interface AccentEntry {
@@ -217,6 +218,16 @@ export function applyAccentColor(entry: AccentEntry) {
     `.dark [class~="bg-accent-DEFAULT"], .dark [class~="bg-orange-500"] { color: ${darkFg} !important; }`,
     `.dark [role="switch"][aria-checked="true"] span { background-color: ${darkFg} !important; }`,
   ].join('\n')
+
+  const favicon = document.querySelector<HTMLLinkElement>('link[rel="icon"]')
+  if (favicon) {
+    favicon.href = buildSkadiaFaviconDataUrl(lightDefault, entry.shade400)
+  }
+
+  const themeColorMeta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]')
+  if (themeColorMeta) {
+    themeColorMeta.content = lightDefault
+  }
 }
 
 interface AccentColorContextValue {

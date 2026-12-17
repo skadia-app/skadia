@@ -44,11 +44,13 @@ func mountFrontendStatic(r chi.Router, dir string) bool {
 // staticContentTypes pins the types of frontend files that neither Go's
 // built-in table nor every container's mime tables know, so the response
 // does not depend on the host or on content sniffing. The document viewer
-// fetches its character maps (.bcmap) and standard fonts (.pfb, .ttf).
+// fetches its character maps (.bcmap) and standard fonts (.pfb, .ttf), and
+// browsers fetch the PWA manifest (.webmanifest).
 var staticContentTypes = map[string]string{
-	".bcmap": "application/octet-stream",
-	".pfb":   "application/x-font-type1",
-	".ttf":   "font/ttf",
+	".bcmap":       "application/octet-stream",
+	".pfb":         "application/x-font-type1",
+	".ttf":         "font/ttf",
+	".webmanifest": "application/manifest+json",
 }
 
 func frontendStaticHandler(root *os.Root) http.HandlerFunc {

@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { resetPassword } from '@/api/auth'
+import { SkadiaAuthHeader } from '@/components/SkadiaLogo'
 import { AUTH_INPUT_CLASS } from '@/pages/auth/styles'
 import { getAuthErrorMessage } from '@/pages/auth/errorMessages'
 
@@ -49,9 +50,7 @@ export default function ResetPasswordPage() {
     return (
       <div className="min-h-screen flex items-center justify-center bg-white dark:bg-neutral-950">
         <div className="w-full max-w-sm space-y-6 px-4">
-          <div className="text-center space-y-2">
-            <h1 className="text-3xl font-bold text-accent-DEFAULT tracking-tight">skadia</h1>
-          </div>
+          <SkadiaAuthHeader />
           <div className="p-4 rounded-lg bg-green-50 dark:bg-green-950/30 border border-green-200 dark:border-green-800">
             <p className="text-sm text-green-700 dark:text-green-400 font-medium">{t('auth.reset.successTitle')}</p>
             <p className="text-sm text-green-600 dark:text-green-500 mt-1">{t('auth.reset.successDescription')}</p>
@@ -69,10 +68,7 @@ export default function ResetPasswordPage() {
   return (
     <div className="min-h-screen flex items-center justify-center bg-white dark:bg-neutral-950">
       <div className="w-full max-w-sm space-y-6 px-4">
-        <div className="text-center space-y-2">
-          <h1 className="text-3xl font-bold text-accent-DEFAULT tracking-tight">skadia</h1>
-          <p className="text-sm text-neutral-500 dark:text-neutral-400">{t('auth.reset.title')}</p>
-        </div>
+        <SkadiaAuthHeader subtitle={t('auth.reset.title')} />
 
         {!token && (
           <div className="p-3 rounded-lg bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-800">

@@ -8,6 +8,7 @@ import { AUTH_INPUT_CLASS } from '@/pages/auth/styles'
 import { getAuthErrorMessage } from '@/pages/auth/errorMessages'
 import { useToast } from '@/lib/toast'
 import { API_BASE } from '@/api/client'
+import { SkadiaAuthHeader } from '@/components/SkadiaLogo'
 import { getRequestedLanguage } from '@/i18n/i18n'
 
 /** Social sign-in carries the UI language so a newly created account starts in it. */
@@ -116,10 +117,7 @@ export default function LoginPage() {
   return (
     <div className="min-h-screen flex items-center justify-center bg-white dark:bg-neutral-950">
       <div className="w-full max-w-sm space-y-6 px-4">
-        <div className="text-center space-y-2">
-          <h1 className="text-3xl font-bold text-accent-DEFAULT tracking-tight">skadia</h1>
-          <p className="text-sm text-neutral-500 dark:text-neutral-400">{t('auth.login.subtitle')}</p>
-        </div>
+        <SkadiaAuthHeader subtitle={t('auth.login.subtitle')} />
 
         {error && (
           <div className="p-3 rounded-lg bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-800">

@@ -19,3 +19,17 @@
 f7c4df9672f056832b2050de8a1db66b488faab8 services/api/internal/garmin/testdata/sample_type49_sleep.fit
 445d77b6fad2bcecc7b63388e6c74c513fc48de2 services/api/internal/garmin/testdata/sample_type58_spo2.fit
 d121f19dd27f025402cd374c7b1d49af8389972c services/api/internal/garmin/testdata/sample_type68_monitor_main.fit
+
+# Brand icons and web manifest assets
+b136778469e9fbec0b0592a9e4a5bb45ee2d5776 frontend/public/favicon.svg
+cd502963cca6579937fca794a502b5662504521e frontend/public/apple-touch-icon.png
+3bdb21afc901088ff938578e4bda462286ec0790 frontend/public/icon-192.png
+39920d216b3862a1904e512be8eab534c3bd46b6 frontend/public/icon-512.png
+1f2ad6832194e4aef9fcfe57e434b502df6536eb docs/assets/skadia-app-icon-folded-map.svg
+87d35a51e8082f79af4a729f84a48e564d2ecaae docs/assets/skadia-app-icon.svg
+5b9e459eb00783fbaed391288f2fdca5c2d15e2d docs/assets/skadia-logo-folded-map.svg
+b136778469e9fbec0b0592a9e4a5bb45ee2d5776 docs/assets/skadia-logo.svg
+65b28d25fede54178380de9519ff7c6eb8049e70 docs/assets/skadia-wordmark-dark.svg
+c57a8bfa425df75754a74b79df0938b78396d8a6 docs/assets/skadia-wordmark-folded-map-dark.svg
+fb628514bac2b43c5a2e2a6607b0d258c0c0ffca docs/assets/skadia-wordmark-folded-map-light.svg
+5acb46d123d3c9557359147d6c3e9b4b90078044 docs/assets/skadia-wordmark-light.svg

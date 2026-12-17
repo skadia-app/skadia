@@ -1,13 +1,14 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import { ChevronDown, Menu } from 'lucide-react'
 import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem } from '@/components/ui/dropdown-menu'
-import { NavLink, Outlet, useLocation, matchPath } from 'react-router-dom'
+import { Link, NavLink, Outlet, useLocation, matchPath } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { cn } from '@/lib/utils'
 import { useTheme } from '@/lib/theme'
 import ImportHub from '@/components/ImportHub'
 import ActiveJobsIndicator from '@/components/ActiveJobsIndicator'
 import NotificationCenter from '@/components/NotificationCenter'
+import { SkadiaLogo } from '@/components/SkadiaLogo'
 import { EmailVerifiedBanner } from '@/components/EmailVerifiedBanner'
 import UserMenu from '@/components/UserMenu'
 
@@ -125,7 +126,14 @@ export default function Layout() {
     <div className="min-h-screen bg-white dark:bg-neutral-950 text-neutral-900 dark:text-neutral-100 flex flex-col">
       <header className="border-b border-neutral-200 dark:border-neutral-800 bg-white/90 dark:bg-neutral-900/80 backdrop-blur-sm sticky top-0 z-50">
         <div className="max-w-[96rem] mx-auto px-1 sm:px-4 h-14 flex items-center gap-1 sm:gap-2 xl:gap-3">
-          <span className="font-bold text-lg text-accent-DEFAULT tracking-tight max-[360px]:hidden">skadia</span>
+          <Link
+            to="/dashboard"
+            aria-label="skadia"
+            className="flex shrink-0 items-center gap-2 rounded-md text-accent-DEFAULT hover:opacity-90 transition-opacity focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-DEFAULT"
+          >
+            <SkadiaLogo className="size-6 shrink-0" />
+            <span className="font-bold text-lg tracking-tight max-[360px]:hidden">skadia</span>
+          </Link>
           <MainNavigation />
 
           <ImportHub />

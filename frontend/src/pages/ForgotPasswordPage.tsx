@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { forgotPassword } from '@/api/auth'
+import { SkadiaAuthHeader } from '@/components/SkadiaLogo'
 import { AUTH_INPUT_CLASS } from '@/pages/auth/styles'
 
 export default function ForgotPasswordPage() {
@@ -26,10 +27,7 @@ export default function ForgotPasswordPage() {
   return (
     <div className="min-h-screen flex items-center justify-center bg-white dark:bg-neutral-950">
       <div className="w-full max-w-sm space-y-6 px-4">
-        <div className="text-center space-y-2">
-          <h1 className="text-3xl font-bold text-accent-DEFAULT tracking-tight">skadia</h1>
-          <p className="text-sm text-neutral-500 dark:text-neutral-400">{t('auth.forgot.title')}</p>
-        </div>
+        <SkadiaAuthHeader subtitle={t('auth.forgot.title')} />
 
         {submitted ? (
           <>

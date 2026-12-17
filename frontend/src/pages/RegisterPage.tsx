@@ -6,6 +6,7 @@ import { isAuthenticated } from '@/lib/auth'
 import { getRequestedLanguage } from '@/i18n/i18n'
 import { AUTH_INPUT_CLASS } from '@/pages/auth/styles'
 import { getAuthErrorMessage } from '@/pages/auth/errorMessages'
+import { SkadiaAuthHeader } from '@/components/SkadiaLogo'
 
 export default function RegisterPage() {
   const { t } = useTranslation()
@@ -67,9 +68,7 @@ export default function RegisterPage() {
     return (
       <div className="min-h-screen flex items-center justify-center bg-white dark:bg-neutral-950">
         <div className="w-full max-w-sm space-y-6 px-4">
-          <div className="text-center space-y-2">
-            <h1 className="text-3xl font-bold text-accent-DEFAULT tracking-tight">skadia</h1>
-          </div>
+          <SkadiaAuthHeader />
           <div className="p-4 rounded-lg bg-green-50 dark:bg-green-950/30 border border-green-200 dark:border-green-800">
             <p className="text-sm text-green-700 dark:text-green-400 font-medium">
               {t(isBootstrapAdmin ? 'auth.register.bootstrapSuccessTitle' : 'auth.register.successTitle')}
@@ -91,10 +90,7 @@ export default function RegisterPage() {
   return (
     <div className="min-h-screen flex items-center justify-center bg-white dark:bg-neutral-950">
       <div className="w-full max-w-sm space-y-6 px-4">
-        <div className="text-center space-y-2">
-          <h1 className="text-3xl font-bold text-accent-DEFAULT tracking-tight">skadia</h1>
-          <p className="text-sm text-neutral-500 dark:text-neutral-400">{t('auth.register.title')}</p>
-        </div>
+        <SkadiaAuthHeader subtitle={t('auth.register.title')} />
 
         {config?.bootstrap_mode === true && (
           <div className="rounded-md border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900 dark:border-amber-700 dark:bg-amber-950 dark:text-amber-100">
