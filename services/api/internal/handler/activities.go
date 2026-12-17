@@ -65,9 +65,8 @@ type gpxPowerExt struct {
 	Power *int16 `xml:"power,omitempty"`
 }
 
-// GPX carries no per-point distance or speed; the effective layer changes it
-// only through the window for derived activities.
-func exportGPX(w http.ResponseWriter, activity *model.Activity, streams []model.StreamPoint) {
+// encodeActivityGPX writes the shared payload; callers handle the XML declaration.
+func encodeActivityGPX(w io.Writer, activity *model.Activity, streams []model.StreamPoint) error {
 	name := "Activity"
 	if activity.Title != nil && *activity.Title != "" {
 		name = *activity.Title
@@ -85,7 +84,8 @@ func exportGPX(w http.ResponseWriter, activity *model.Activity, streams []model.
 	}
 
 	var points []gpxPoint
-	for _, s := range streams {
+	for i := range streams {
+		s := &streams[i]
 		if s.Lat == nil || s.Lng == nil {
 			continue
 		}
@@ -113,14 +113,20 @@ func exportGPX(w http.ResponseWriter, activity *model.Activity, streams []model.
 	}
 	gpx.Trk.Seg.Points = points
 
+	enc := xml.NewEncoder(w)
+	enc.Indent("", "  ")
+	return enc.Encode(gpx)
+}
+
+// GPX carries no per-point distance or speed; the effective layer changes it
+// only through the window for derived activities.
+func exportGPX(w http.ResponseWriter, activity *model.Activity, streams []model.StreamPoint) {
 	filename := fmt.Sprintf("activity-%s.gpx", activity.StartedAt.Format("2006-01-02"))
 	w.Header().Set("Content-Type", "application/gpx+xml")
 	w.Header().Set("Content-Disposition", attachmentDisposition(filename))
 
 	writeResponseBody(w, []byte(`<?xml version="1.0" encoding="UTF-8"?>`))
-	enc := xml.NewEncoder(w)
-	enc.Indent("", "  ")
-	if err := enc.Encode(gpx); err != nil {
+	if err := encodeActivityGPX(w, activity, streams); err != nil {
 		slog.Debug("gpx export: response write failed", "error", err)
 	}
 }
