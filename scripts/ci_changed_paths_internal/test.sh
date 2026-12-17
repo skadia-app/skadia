@@ -34,6 +34,20 @@ scripts/test_db_internal/**
 .github/workflows/go-race.yml
 .github/actions/changed-paths/**'
 
+# The image inputs per job of images.yml; test_images_workflow_uses_the_lists
+# checks that each job passes its list to the action.
+IMAGES_API_PATHS='frontend/**
+services/api/**
+.dockerignore
+.github/workflows/images.yml
+.github/actions/changed-paths/**'
+IMAGES_FRONTEND_PATHS='frontend/**
+.github/workflows/images.yml
+.github/actions/changed-paths/**'
+IMAGES_ML_PATHS='services/ml/**
+.github/workflows/images.yml
+.github/actions/changed-paths/**'
+
 # gh stub: logs its arguments, fails on request, else prints the response.
 FAKE_BIN="$TEST_ROOT/bin"
 mkdir -p "$FAKE_BIN"
@@ -460,6 +474,95 @@ test_race_workflow_uses_the_list() {
     || fail "counter-check: the changed list still compares equal"
 }
 
+# job_section prints the lines of one job of a workflow, from "  <job>:" up
+# to the next job.
+job_section() {
+  awk -v job="$2" '
+    $0 == "  " job ":" { in_job = 1; print; next }
+    in_job && /^  [^ #][^ ]*:$/ { exit }
+    in_job { print }
+  ' "$1"
+}
+
+# Each image job of images.yml must pass exactly its list, so the case
+# below covers the lists the workflow uses.
+test_images_workflow_uses_the_lists() {
+  local workflow="$SCRIPT_DIR/../../.github/workflows/images.yml" job want list
+  for job in api-image frontend-image ml-image; do
+    case "$job" in
+      api-image) want="$IMAGES_API_PATHS" ;;
+      frontend-image) want="$IMAGES_FRONTEND_PATHS" ;;
+      ml-image) want="$IMAGES_ML_PATHS" ;;
+    esac
+    list="$(workflow_paths <(job_section "$workflow" "$job"))"
+    [[ -n "$list" ]] || fail "no paths block found for $job in $workflow"
+    if [[ "$list" != "$want" ]]; then
+      fail "images.yml $job paths differ from the test list: $list"
+    fi
+  done
+  # Counter-check: a changed entry in one job is noticed in that job only.
+  local changed_workflow="$TEST_ROOT/images.yml"
+  sed 's|^\( *\)services/ml/\*\*$|\1services/mlx/**|' "$workflow" > "$changed_workflow"
+  if cmp -s "$workflow" "$changed_workflow"; then
+    fail "counter-check: sed did not change the workflow"
+  fi
+  [[ "$(workflow_paths <(job_section "$changed_workflow" ml-image))" != "$IMAGES_ML_PATHS" ]] \
+    || fail "counter-check: the changed ml list still compares equal"
+  [[ "$(workflow_paths <(job_section "$changed_workflow" api-image))" == "$IMAGES_API_PATHS" ]] \
+    || fail "counter-check: the api list changed with the ml list"
+}
+
+# images_case merges a pull request that changes one file into main and
+# checks the decision of each image job against HEAD^1, as on a pull
+# request. Arguments: path, then the expected api, frontend and ml result.
+images_case() {
+  local src="$1" path="$2" want_api="$3" want_frontend="$4" want_ml="$5"
+  git -C "$src" switch -q -c "pr-$RANDOM$RANDOM" main
+  commit_change "$src" "$path" > /dev/null
+  git -C "$src" switch -q main
+  # Main moves on in the image inputs, which must not count for the PR.
+  commit_change "$src" services/ml/main-side.py > /dev/null
+  commit_change "$src" frontend/main-side.ts > /dev/null
+  git -C "$src" merge -q --no-ff -m "merge $path" "@{-1}"
+  run_cp "$src" INPUT_BASE="HEAD^1" INPUT_REQUIRE_MERGE_HEAD="true" INPUT_PATHS="$IMAGES_API_PATHS"
+  expect "$want_api" "api image, $path"
+  run_cp "$src" INPUT_BASE="HEAD^1" INPUT_REQUIRE_MERGE_HEAD="true" INPUT_PATHS="$IMAGES_FRONTEND_PATHS"
+  expect "$want_frontend" "frontend image, $path"
+  run_cp "$src" INPUT_BASE="HEAD^1" INPUT_REQUIRE_MERGE_HEAD="true" INPUT_PATHS="$IMAGES_ML_PATHS"
+  expect "$want_ml" "ml image, $path"
+}
+
+test_images_build_only_on_their_inputs() {
+  local src
+  src="$(new_origin)"
+  write_file "$src" .dockerignore "ignore"
+  write_file "$src" frontend/src/app.ts "app"
+  write_file "$src" services/ml/app.py "ml"
+  write_file "$src" .github/workflows/images.yml "images"
+  write_file "$src" .github/actions/changed-paths/action.yml "action"
+  git -C "$src" add -A
+  git -C "$src" commit -q -m "add image inputs"
+  #           path                                        api   front ml
+  images_case "$src" frontend/src/app.ts                  true  true  false
+  images_case "$src" frontend/Dockerfile                  true  true  false
+  images_case "$src" frontend/.dockerignore               true  true  false
+  images_case "$src" services/api/main.go                 true  false false
+  images_case "$src" services/api/Dockerfile              true  false false
+  images_case "$src" .dockerignore                        true  false false
+  images_case "$src" services/ml/app.py                   false false true
+  images_case "$src" services/ml/requirements.txt         false false true
+  images_case "$src" .github/workflows/images.yml         true  true  true
+  images_case "$src" .github/actions/changed-paths/action.yml true true true
+  # Counter-checks: neighbours of the inputs build nothing.
+  images_case "$src" docs/guide.md                        false false false
+  images_case "$src" frontend-old/app.ts                  false false false
+  images_case "$src" services/mlx/app.py                  false false false
+  images_case "$src" services/ml.md                       false false false
+  images_case "$src" .dockerignore.bak                    false false false
+  images_case "$src" .github/workflows/tests.yml          false false false
+  images_case "$src" scripts/other.sh                     false false false
+}
+
 run_test test_race_workflow_uses_the_list
 run_test test_every_listed_path_counts
 run_test test_renames_count_on_both_sides
@@ -470,4 +573,6 @@ run_test test_api_failure_runs
 run_test test_displaced_run_uses_last_success
 run_test test_invalid_input_runs
 run_test test_require_merge_head
+run_test test_images_workflow_uses_the_lists
+run_test test_images_build_only_on_their_inputs
 echo "All changed-paths tests passed."
