@@ -2,16 +2,11 @@ package osm
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
 	"os"
-	"regexp"
-	"strconv"
-	"strings"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -137,77 +132,6 @@ func reportPipelineFailure(reporter ProgressReporter, code string, params map[st
 	reporter.Fail(legacyMessage)
 }
 
-// RunEnrichmentAndSplitting führt Spatial Enrichment + Intersection Splitting aus.
-// Kann als separater Background-Job nach dem Import laufen.
-func (p *Pipeline) RunEnrichmentAndSplitting(ctx context.Context,
-	regionFilter string, reporter ProgressReporter) {
-	if err := p.RunEnrichmentAndSplittingErr(ctx, regionFilter, EnrichmentOptions{}, reporter); err != nil {
-		if pe, ok := errors.AsType[*PipelineError](err); ok {
-			reportPipelineFailure(reporter, pe.Code, pe.Params, pe.Message)
-		} else {
-			reporter.Fail(err.Error())
-		}
-		return
-	}
-	reporter.Complete()
-}
-
-// EnrichmentOptions tunes RunEnrichmentAndSplittingErr.
-type EnrichmentOptions struct {
-	// NoGlobalFallback: a region filter that selects no ways is an error
-	// (code "osm.enrichment.empty_extent"), never an enrichment of all ways.
-	NoGlobalFallback bool
-	// Extent, when set, replaces the expanded extent of the region's ways
-	// (SpatialEnrichmentOptions.Extent).
-	Extent *ExtractBBox
-}
-
-// RunEnrichmentAndSplittingErr runs the spatial enrichment for regionFilter
-// and returns its outcome (*PipelineError on failure) instead of calling
-// reporter.Complete or Fail.
-func (p *Pipeline) RunEnrichmentAndSplittingErr(ctx context.Context, regionFilter string,
-	opts EnrichmentOptions, reporter PhaseReporter) error {
-	reporter.SetPhase("enrichment")
-	reporter.SetProgress(0)
-	slog.Info("osm enrichment: starting spatial enrichment")
-
-	// Coverage Layer: subdivided polygon tables no longer needed — Go in-memory rasterization
-	// replaces SQL-based polygon joins (forest, landuse, water, protected, urbanization, river, noise).
-
-	if err := RunSpatialEnrichmentOpts(ctx, p.Pool, regionFilter,
-		SpatialEnrichmentOptions(opts), func(current, total int64) {
-			if current == 0 && total > 0 {
-				reporter.SetTotal(total)
-			}
-			reporter.SetProgress(current)
-		}); err != nil {
-		slog.Error("osm enrichment: spatial enrichment failed", "error", err)
-		code := "osm.enrichment.spatial_failed"
-		if errors.Is(err, ErrEmptyEnrichmentExtent) {
-			code = "osm.enrichment.empty_extent"
-		}
-		return &PipelineError{
-			Code:    code,
-			Params:  map[string]any{"error": err.Error()},
-			Message: "Spatial Enrichment fehlgeschlagen: " + err.Error(),
-			Err:     err,
-		}
-	}
-
-	// SplitAtIntersections removed: osm_ways_noded is no longer consumed.
-	// The Go-side topology builder (routing/graph/topology.go: BuildTopology)
-	// reads osm_ways directly and creates per-vertex-pair edges with
-	// coordinate-hashing for intersection detection. pgr_createTopology
-	// was already non-fatal (removed in pgRouting 4.0+).
-
-	slog.Info("osm enrichment: completed")
-	return nil
-}
-
-// RunTopologyOnly was removed: pgr_createTopology was removed in pgRouting 4.0.1,
-// and BadRouter's CSR graph builder (routing/graph/topology.go) computes topology
-// directly from osm_ways coordinates. No SQL-based topology needed.
-
 // RunPerRegion imports a single region via staging schema. This is the preferred
 // import method — it supports per-region add/remove/update without affecting other regions.
 //
@@ -217,15 +141,11 @@ func (p *Pipeline) RunEnrichmentAndSplittingErr(ctx context.Context, regionFilte
 // should serialize region imports (the geodata job slot does).
 //
 // Flow:
-//  1. Download PBF (with cache)
-//  2. osmium tags-filter
-//  3. Mark region as 'importing'
-//  4. Clear old region data
-//  5. Create staging schema + osm2pgsql --create --schema=staging
-//  6. Import staging -> public
-//  7. Drop staging schema
-//  8. ANALYZE affected tables
-//  9. Update osm_import_regions with replication info
+//  1. Download or reuse the source PBF, then preprocess it.
+//  2. Mark the region as importing and import into a staging schema.
+//  3. Atomically replace region data and import metadata, retrying after repair.
+//  4. Analyze tables, validate geometries and refresh the boundary index.
+//  5. Release staging, temporary files and the advisory lock on return.
 func (p *Pipeline) RunPerRegion(ctx context.Context, reg Region, config PipelineConfig,
 	reporter ProgressReporter) bool {
 
@@ -279,7 +199,7 @@ func (p *Pipeline) RunPerRegion(ctx context.Context, reg Region, config Pipeline
 		return false
 	}
 
-	// Lua-Script in Temp-Datei schreiben
+	// Write the Lua script to a temporary file.
 	luaTmp, err := os.CreateTemp("", "skadia-osm-*.lua")
 	if err != nil {
 		slog.Error("osm import: failed to write lua tmp", "error", err)
@@ -336,7 +256,7 @@ func (p *Pipeline) RunPerRegion(ctx context.Context, reg Region, config Pipeline
 		reg.ID, reg.Label, reg.Continent, config.Categories)
 
 	// === Phase 2: Create staging schema + osm2pgsql import ===
-	// NOTE: ClearRegionData is deferred to Phase 4 (atomic clear+merge in a single transaction)
+	// NOTE: ClearRegionData is deferred to the atomic clear+merge transaction
 	// to prevent data loss if the process crashes between clear and merge.
 	// [C3] Unique schema name per region prevents race conditions
 	stagingSchema, schemaErr := StagingSchema(regionID)
@@ -369,250 +289,20 @@ func (p *Pipeline) RunPerRegion(ctx context.Context, reg Region, config Pipeline
 		return false
 	}
 
-	// [I1] Schema-Restore auf Staging ENTFÄLLT:
-	// Enrichment-Spalten existieren bereits in public.osm_ways (Migration).
-	// ImportRegionFromStaging kopiert nur Lua-definierte Spalten.
+	// Enrichment columns already exist in public.osm_ways.
+	// ImportRegionFromStaging copies only columns defined by the Lua script.
 
-	// === Phase 3: Atomic Clear + Merge — with auto-repair on corruption ===
-	reporter.SetPhase("merge")
-	reporter.SetProgress(0)
-
-	// The source file's size and replication fields are read once, before the
-	// merge transaction opens: the header is the file's first block, so this
-	// is cheap, and nothing slow runs while the transaction holds its locks.
-	var pbfSize int64
-	if pbfInfo, err := os.Stat(pbfPath); err == nil {
-		pbfSize = pbfInfo.Size()
-	}
-	var replURLArg *string
-	var replSeqArg *int
-	var dataDate *time.Time
-	if hdr, err := ReadPBFHeader(pbfPath); err != nil {
-		slog.Warn("osm import: source header unreadable, replication fields not updated",
-			"region", regionID, "error", err)
-	} else {
-		if hdr.ReplicationURL != "" {
-			replURLArg = &hdr.ReplicationURL
-		}
-		if hdr.Sequence != 0 {
-			replSeqArg = &hdr.Sequence
-		}
-		if !hdr.Timestamp.IsZero() {
-			dataDate = &hdr.Timestamp
-		}
-	}
-
-	// attemptMerge runs clearRegionData + importRegionFromStaging in one TX.
-	attemptMerge := func() error {
-		tx, err := p.Pool.Begin(ctx)
-		if err != nil {
-			return fmt.Errorf("begin transaction: %w", err)
-		}
-		defer tx.Rollback(context.Background())
-
-		if err := clearRegionData(ctx, tx, regionID); err != nil {
-			return err
-		}
-		if err := importRegionFromStaging(ctx, tx, stagingSchema, regionID); err != nil {
-			return err
-		}
-
-		// Update osm_import_regions INSIDE the transaction
-		durationS := int(time.Since(importStart).Seconds())
-		if _, err := tx.Exec(ctx, `
-			UPDATE osm_import_regions SET
-				status = 'imported', imported_at = now(),
-				pbf_size_bytes = $2, pbf_path = $3,
-				categories = $4, import_duration_s = $5,
-				replication_url = COALESCE($6, replication_url),
-				last_sequence_number = COALESCE($7, last_sequence_number),
-				data_date = COALESCE($8, now())
-			WHERE region_id = $1`,
-			regionID, pbfSize, pbfPath, config.Categories, durationS,
-			replURLArg, replSeqArg, dataDate); err != nil {
-			return fmt.Errorf("status update: %w", err)
-		}
-
-		return tx.Commit(ctx)
-	}
-
-	const maxMergeAttempts = 2
-	var mergeErr error
-	for attempt := range maxMergeAttempts {
-		mergeErr = attemptMerge()
-		if mergeErr == nil {
-			break
-		}
-
-		if !isCorruptionError(mergeErr) {
-			break
-		}
-
-		if attempt == maxMergeAttempts-1 {
-			break
-		}
-
-		schema, table := identifyCorruptedRelation(ctx, p.Pool, mergeErr)
-		if table == "" {
-			slog.Error("osm import: corruption detected but cannot identify the table, not repaired",
-				"region", regionID, "error", mergeErr)
-			break
-		}
-		// Only public tables are repaired. A corrupted staging table (or
-		// any other schema) is never mistaken for the public table of the
-		// same name; the staging schema is rebuilt by the next import.
-		if schema != "public" {
-			slog.Error("osm import: corrupted table outside the public schema, not repaired",
-				"schema", schema, "table", table, "region", regionID)
-			break
-		}
-
-		slog.Warn("osm import: corruption detected, attempting auto-repair",
-			"table", table, "region", regionID, "attempt", attempt+1)
-		before, after, repairErr := repairCorruptedTable(ctx, p.Pool, table)
-		if repairErr != nil {
-			slog.Error("osm import: auto-repair failed",
-				"table", table, "error", repairErr)
-			break
-		}
-		slog.Warn("osm import: table repaired, retrying merge",
-			"table", table, "rows_before", before, "rows_after", after,
-			"rows_lost", before-after, "region", regionID)
-	}
-
-	if mergeErr != nil {
-		msg := "Merge fehlgeschlagen: " + mergeErr.Error()
-		if isCorruptionError(mergeErr) {
-			schema, table := identifyCorruptedRelation(ctx, p.Pool, mergeErr)
-			if table == "" {
-				table = "(unbekannt)"
-			} else {
-				table = schema + "." + table
-			}
-			msg = fmt.Sprintf(
-				"Datenbank-Korruption in Tabelle %s (Region: %s). "+
-					"Auto-Repair fehlgeschlagen oder Retry gescheitert. "+
-					"Manuelle Reparatur nötig. Detail: %s",
-				table, regionID, mergeErr.Error())
-		}
-		slog.Error("osm import: merge failed", "region", regionID, "error", mergeErr)
-		reportPipelineFailure(reporter, "osm.import.merge_failed", map[string]any{
-			"region_id": regionID,
-			"error":     mergeErr.Error(),
-		}, msg)
+	if !p.mergeStagingRegion(ctx, regionID, stagingSchema, pbfPath, config.Categories, importStart, reporter) {
 		return false
 	}
 
 	durationS := int(time.Since(importStart).Seconds())
 
-	// === Phase 5: ANALYZE affected tables ===
-	// [I4] Without ANALYZE the query planner uses stale statistics -> bad query plans
-	reporter.SetPhase("analyze")
-	reporter.SetProgress(0)
-	analyzeTables := []string{
-		"osm_ways", "osm_pois", "osm_forests", "osm_boundaries", "osm_landuse",
-		"osm_railways", "osm_waterways", "osm_waters", "osm_glaciers",
-		"osm_wetlands", "osm_pistes", "osm_piste_areas", "osm_lifts",
-		"osm_routes", "osm_way_regions", "osm_route_regions", "osm_route_way_members",
-	}
-	for i, table := range analyzeTables {
-		if _, err := p.Pool.Exec(ctx, "ANALYZE "+table); err != nil {
-			slog.Warn("osm import: analyze failed", "table", table, "error", err)
-		}
-		reporter.SetProgress(int64(i + 1))
-	}
-
-	// === Phase 5.5: Validate polygon geometries (einmalig, statt bei jedem Enrichment-Join) ===
-	slog.Info("osm import: validating polygon geometries")
-	for _, table := range []string{"osm_forests", "osm_boundaries", "osm_landuse", "osm_waters", "osm_wetlands", "osm_glaciers", "osm_piste_areas"} {
-		_, err := p.Pool.Exec(ctx, fmt.Sprintf(
-			"UPDATE %s SET geom = ST_MakeValid(geom) WHERE NOT ST_IsValid(geom) AND source_region = $1", table), regionID)
-		if err != nil {
-			slog.Warn("osm import: ST_MakeValid failed (non-fatal)", "table", table, "error", err)
-		}
-	}
-
-	// The merge and the geometry validation rewrote osm_boundaries rows of
-	// this region; index them (only rows without a current index row).
-	p.refreshCountryBoundaryIndex(ctx, regionID)
+	p.finalizeRegionImport(ctx, regionID, reporter)
 
 	// NOTE: reporter.Complete() is NOT called here — the caller manages job completion
 	// because multiple regions share one reporter in sequential mode.
 	slog.Info("osm import: per-region import completed", "region", regionID,
 		"duration_s", durationS)
 	return true
-}
-
-// isCorruptionError returns true if the error indicates PostgreSQL data corruption
-// (SQLSTATE class XX — Internal Error, e.g. XX001 "data_corrupted").
-func isCorruptionError(err error) bool {
-	if err == nil {
-		return false
-	}
-	if pgErr, ok := errors.AsType[*pgconn.PgError](err); ok {
-		return strings.HasPrefix(pgErr.Code, "XX")
-	}
-	return false
-}
-
-// corruptedRelationFileRe matches the data file a PostgreSQL corruption
-// error names ("invalid page in block 7 of relation base/16384/24576").
-var corruptedRelationFileRe = regexp.MustCompile(`relation (?:base/\d+|pg_tblspc/(\d+)/[^/\s]+/\d+)/(\d+)`)
-
-// relationFile is a data file named by a corruption error: the filenode in
-// a tablespace (0 is the database's default tablespace).
-type relationFile struct{ tablespace, filenode uint32 }
-
-// extractCorruptedRelation reads from a corruption error what it can about
-// the corrupted table without asking the database: the schema and table of
-// the error fields, else the filenode of the named data file, else the
-// table of a clearRegionData step ("clear <table>: ..."), which only touches
-// public tables. Steps of importRegionFromStaging ("import <table>: ...")
-// read the staging table and write the public one, so they do not identify
-// the corrupted table.
-func extractCorruptedRelation(err error) (schema, table string, file relationFile) {
-	if err == nil {
-		return "", "", file
-	}
-	if pgErr, ok := errors.AsType[*pgconn.PgError](err); ok && pgErr.TableName != "" && pgErr.SchemaName != "" {
-		return pgErr.SchemaName, pgErr.TableName, file
-	}
-	msg := err.Error()
-	if m := corruptedRelationFileRe.FindStringSubmatch(msg); m != nil {
-		n, convErr := strconv.ParseUint(m[2], 10, 32)
-		var tbs uint64
-		if m[1] != "" && convErr == nil {
-			tbs, convErr = strconv.ParseUint(m[1], 10, 32)
-		}
-		if convErr == nil {
-			return "", "", relationFile{tablespace: uint32(tbs), filenode: uint32(n)}
-		}
-	}
-	if rest, ok := strings.CutPrefix(msg, "clear "); ok {
-		if idx := strings.Index(rest, ":"); idx > 0 && validSchemaRe.MatchString(rest[:idx]) {
-			return "public", rest[:idx], file
-		}
-	}
-	return "", "", file
-}
-
-// identifyCorruptedRelation returns the schema and table a corruption error
-// is about, or empty strings when it cannot tell. A data file is resolved
-// through the catalog; a corrupted index stands for its table.
-func identifyCorruptedRelation(ctx context.Context, pool *pgxpool.Pool, err error) (schema, table string) {
-	schema, table, file := extractCorruptedRelation(err)
-	if file.filenode == 0 {
-		return schema, table
-	}
-	if qErr := pool.QueryRow(ctx, `
-		SELECT n.nspname, t.relname
-		FROM pg_class c
-		LEFT JOIN pg_index i ON i.indexrelid = c.oid
-		JOIN pg_class t ON t.oid = COALESCE(i.indrelid, c.oid)
-		JOIN pg_namespace n ON n.oid = t.relnamespace
-		WHERE c.oid = pg_filenode_relation($1::oid, $2::oid)`, file.tablespace, file.filenode).Scan(&schema, &table); qErr != nil {
-		slog.Warn("osm import: corrupted data file not resolved", "tablespace", file.tablespace, "filenode", file.filenode, "error", qErr)
-		return "", ""
-	}
-	return schema, table
 }
