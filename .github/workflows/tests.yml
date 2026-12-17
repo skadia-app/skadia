@@ -492,6 +492,11 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Test changed-paths action
+        run: |
+          bash -n .github/actions/changed-paths/changed-paths.sh scripts/ci_changed_paths_internal/test.sh
+          scripts/ci_changed_paths_internal/test.sh
+
       - name: Test migration finalizer
         run: |
           bash -n scripts/finalize-migration.sh scripts/finalize_migration_internal/test.sh

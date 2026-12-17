@@ -1,0 +1,71 @@
+name: Changed paths
+description: >-
+  Decides whether the diff between a base commit and the checked-out commit
+  touches any of the given paths. It fails open: a force push, a missing
+  base, a failed fetch, an invalid pattern or any other error yields
+  changed=true. Callers should therefore test changed != 'false', so that
+  an empty output after a crashed step also counts as changed.
+  The base is one of: an explicit revision (base), or the head commit of the
+  last successful push run of a workflow on the current branch
+  (last-success-of), excluding the current run. A full commit SHA that is
+  not present locally is fetched on its own, without file contents. The
+  calling job needs actions: read when last-success-of is set.
+inputs:
+  paths:
+    description: >-
+      Path patterns, one per line. A pattern is either an exact file path
+      or a directory followed by /** (every file below it). Other wildcards
+      are rejected. Renames count on both sides.
+    required: true
+  base:
+    description: >-
+      Revision to compare with, for example a commit SHA or HEAD^1. Empty
+      when last-success-of is used. Setting both is an error.
+    required: false
+    default: ""
+  last-success-of:
+    description: >-
+      Workflow file name, for example go-race.yml. The base becomes the head
+      commit of the newest successful push run of that workflow on the
+      current branch, other than the current run.
+    required: false
+    default: ""
+  forced:
+    description: The push was forced (github.event.forced); yields changed=true.
+    required: false
+    default: "false"
+  require-merge-head:
+    description: >-
+      When true, the head commit must have exactly two parents (a pull
+      request merge commit); otherwise changed=true.
+    required: false
+    default: "false"
+  head:
+    description: Revision to compare; defaults to the checked-out commit.
+    required: false
+    default: HEAD
+outputs:
+  changed:
+    description: "'true' if a pattern matched or the decision failed, 'false' otherwise."
+    value: ${{ steps.decide.outputs.changed }}
+  reason:
+    description: One line explaining the decision.
+    value: ${{ steps.decide.outputs.reason }}
+  base:
+    description: The resolved base commit, empty if there was none.
+    value: ${{ steps.decide.outputs.base }}
+runs:
+  using: composite
+  steps:
+    - name: Compare the changed paths
+      id: decide
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        INPUT_PATHS: ${{ inputs.paths }}
+        INPUT_BASE: ${{ inputs.base }}
+        INPUT_LAST_SUCCESS_OF: ${{ inputs.last-success-of }}
+        INPUT_FORCED: ${{ inputs.forced }}
+        INPUT_REQUIRE_MERGE_HEAD: ${{ inputs.require-merge-head }}
+        INPUT_HEAD: ${{ inputs.head }}
+      run: '"$GITHUB_ACTION_PATH/changed-paths.sh"'
