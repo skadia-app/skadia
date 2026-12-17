@@ -3260,8 +3260,8 @@
     "preview": {
       "title": "Anteprima - applica regole",
       "noMatchesActive": "Nessuna attività sarebbe interessata dalle regole attive.",
-      "oneMatch": "1 attività sarebbe interessata.",
-      "matchCount": "{{count}} attività sarebbero interessate.",
+      "oneMatch": "1 attività nell’anteprima.",
+      "matchCount": "{{count}} attività nell’anteprima.",
       "from": "Dal (UTC)",
       "to": "Al (UTC)",
       "sport": "Sport",

@@ -3260,8 +3260,8 @@
     "preview": {
       "title": "Aperçu - appliquer les règles",
       "noMatchesActive": "Aucune activité ne serait affectée par les règles actives.",
-      "oneMatch": "1 activité serait affectée.",
-      "matchCount": "{{count}} activités seraient affectées.",
+      "oneMatch": "1 activité dans l’aperçu.",
+      "matchCount": "{{count}} activités dans l’aperçu.",
       "from": "Du (UTC)",
       "to": "Au (UTC)",
       "sport": "Sport",

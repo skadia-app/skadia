@@ -93,6 +93,73 @@ describe('RulePreview', () => {
     ])
   })
 
+  it.each([
+    [1, '1 activity in the preview.'],
+    [2, '2 activities in the preview.'],
+  ] as const)('counts %i diagnostic-only activities without promising changes', async (count, summary) => {
+    vi.mocked(dryRunAllRules).mockResolvedValueOnce({
+      matches: Array.from({ length: count }, (_, index) => ({
+        activity_id: `act-${index}`,
+        activity_title: `Morning Run ${index + 1}`,
+        rules: [
+          {
+            rule_name: 'Race tagger',
+            action: 'add_tag: Race',
+            suppressed: true,
+            reason: 'removed_by_user' as const,
+          },
+        ],
+      })),
+      total_matches: count,
+      truncated: false,
+      suppressed_tag_removals_total: count,
+      suppressed_tag_removal_activities_total: count,
+      comparison: {
+        added_count: 0,
+        removed_count: 0,
+        changed_count: 0,
+        skipped_count: 0,
+        truncated: false,
+        items: [],
+      },
+    })
+
+    renderPreview('all')
+
+    expect(await screen.findAllByRole('link', { name: /^Morning Run / })).toHaveLength(count)
+    expect(screen.getAllByText('Manually removed')).toHaveLength(count)
+    expect(screen.queryByText(/activit(?:y|ies) would be affected/)).not.toBeInTheDocument()
+    expect(screen.getByText(summary)).toBeInTheDocument()
+  })
+
+  it('names the field reset by a system rule even without a comparison difference', async () => {
+    vi.mocked(dryRunAllRules).mockResolvedValueOnce({
+      matches: [
+        {
+          activity_id: 'act-1',
+          activity_title: 'Morning Run',
+          rules: [
+            { rule_name: 'Loop detector', action: 'set_field', retracted_field: 'is_round_trip', suppressed: false },
+          ],
+        },
+      ],
+      total_matches: 1,
+      truncated: false,
+      comparison: {
+        added_count: 0,
+        removed_count: 0,
+        changed_count: 0,
+        skipped_count: 0,
+        truncated: false,
+        items: [],
+      },
+    })
+
+    renderPreview('all')
+
+    expect(await screen.findByText('Loop detector → Undo: Round trip')).toBeInTheDocument()
+  })
+
   it('displays authoritative suppressed tag removal totals even when comparison items are empty or paginated', async () => {
     vi.mocked(dryRunAllRules).mockResolvedValueOnce({
       matches: [],

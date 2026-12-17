@@ -89,6 +89,15 @@ func retractionTestPool(t *testing.T) *pgxpool.Pool {
 }
 
 func TestSystemRuleRetractionUsesCanonicalTagAndKeepsManualAssignments(t *testing.T) {
+	for _, occasion := range []Occasion{Import, Manual} {
+		t.Run(string(occasion), func(t *testing.T) {
+			testSystemRuleRetraction(t, occasion)
+		})
+	}
+}
+
+func testSystemRuleRetraction(t *testing.T, occasion Occasion) {
+	t.Helper()
 	pool := retractionTestPool(t)
 	db := &database.DB{Pool: pool}
 	ctx := context.Background()
@@ -156,8 +165,33 @@ func TestSystemRuleRetractionUsesCanonicalTagAndKeepsManualAssignments(t *testin
 	if err != nil {
 		t.Fatalf("ListRules: %v", err)
 	}
+	if occasion == Manual {
+		for _, compare := range []bool{false, true} {
+			preview, err := SimulateSavedRules(ctx, db, userID, "", compare, 0, 10)
+			if err != nil {
+				t.Fatalf("preview system retraction: %v", err)
+			}
+			matches := preview["matches"].([]map[string]any)
+			if preview["total_matches"] != 1 || len(matches) != 1 || matches[0]["activity_id"] != ruleActivity {
+				t.Fatalf("compare=%v: preview = %v, want only the activity with rule assignments", compare, matches)
+			}
+			actions := map[string]bool{}
+			for _, hit := range matches[0]["rules"].([]map[string]any) {
+				if hit["suppressed"] == false {
+					action := hit["action"].(string)
+					if action == "set_field" && hit["retracted_field"] != "is_round_trip" {
+						t.Fatalf("compare=%v: incorrect flag reset summary: %v", compare, hit)
+					}
+					actions[action] = true
+				}
+			}
+			if !actions["remove_tag: Rundtour"] || !actions["remove_tag: Frost"] || !actions["set_field"] || len(actions) != 3 {
+				t.Fatalf("compare=%v: expected both canonical tag removals and flag reset, got %v", compare, actions)
+			}
+		}
+	}
 	for _, id := range []string{ruleActivity, manualActivity} {
-		if _, err := ApplyRulesToActivity(ctx, db, id, userID, allRules, "on_import"); err != nil {
+		if _, err := ApplyRulesToActivity(ctx, db, id, userID, allRules, occasion); err != nil {
 			t.Fatalf("ApplyRulesToActivity: %v", err)
 		}
 	}

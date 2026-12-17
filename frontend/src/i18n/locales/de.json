@@ -3260,8 +3260,8 @@
     "preview": {
       "title": "Vorschau - Regeln anwenden",
       "noMatchesActive": "Keine Aktivitäten würden von aktiven Regeln betroffen.",
-      "oneMatch": "1 Aktivität würde betroffen sein.",
-      "matchCount": "{{count}} Aktivitäten würden betroffen sein.",
+      "oneMatch": "1 Aktivität in der Vorschau.",
+      "matchCount": "{{count}} Aktivitäten in der Vorschau.",
       "from": "Von (UTC)",
       "to": "Bis (UTC)",
       "sport": "Sportart",
