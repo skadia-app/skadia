@@ -2,7 +2,7 @@ import '@testing-library/jest-dom/vitest'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { MemoryRouter, useLocation } from 'react-router-dom'
+import { MemoryRouter, useLocation, useNavigate } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ToastProvider } from '@/lib/toast'
 
@@ -81,17 +81,33 @@ vi.mock('@/pages/settings/ValuePlausibilitySettingsSection', () => ({
 import SettingsPage from './SettingsPage'
 
 function LocationProbe() {
-  return <div data-testid="location">{useLocation().search}</div>
+  const location = useLocation()
+  return (
+    <div data-testid="location" data-pathname={location.pathname}>
+      {location.search}
+    </div>
+  )
 }
 
-function renderSettings(initialEntry: string) {
+function BackProbe() {
+  const navigate = useNavigate()
+  return (
+    <button type="button" onClick={() => navigate(-1)}>
+      Back probe
+    </button>
+  )
+}
+
+function renderSettings(initialEntry: string, previousEntry?: string) {
+  const entries = previousEntry ? [previousEntry, initialEntry] : [initialEntry]
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   return render(
     <QueryClientProvider client={queryClient}>
       <ToastProvider>
-        <MemoryRouter initialEntries={[initialEntry]}>
+        <MemoryRouter initialEntries={entries}>
           <SettingsPage />
           <LocationProbe />
+          <BackProbe />
         </MemoryRouter>
       </ToastProvider>
     </QueryClientProvider>,
@@ -140,5 +156,32 @@ describe('SettingsPage sidebar and admin gating', () => {
     await user.selectOptions(screen.getByRole('combobox'), 'konto')
     expect(screen.getByTestId('location')).toHaveTextContent('?tab=konto')
     expect(screen.getByText('account panel')).toBeInTheDocument()
+  })
+
+  it('moves focus across sidebar groups and replaces history without losing unrelated parameters', async () => {
+    const user = userEvent.setup()
+    userState.isAdmin = true
+
+    renderSettings('/settings?tab=admin&section=maps&scope=keep', '/before?scope=original')
+    const generalTab = screen.getByRole('tab', { name: 'Allgemein' })
+    const dataTab = screen.getByRole('tab', { name: 'Geodaten' })
+    const layersTab = screen.getByRole('tab', { name: 'Karten-Layer' })
+    expect(dataTab).toHaveAttribute('aria-selected', 'true')
+
+    dataTab.focus()
+    await user.keyboard('{Home}')
+    expect(generalTab).toHaveFocus()
+    expect(generalTab).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByTestId('location')).toHaveTextContent('?scope=keep')
+    expect(screen.getByRole('link', { name: 'Werkstatt' })).toHaveAttribute('href', '/workshop')
+
+    await user.keyboard('{End}')
+    expect(layersTab).toHaveFocus()
+    expect(layersTab).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByTestId('location')).toHaveTextContent('?scope=keep&tab=admin&section=layers')
+
+    await user.click(screen.getByRole('button', { name: 'Back probe' }))
+    expect(screen.getByTestId('location')).toHaveAttribute('data-pathname', '/before')
+    expect(screen.getByTestId('location')).toHaveTextContent('?scope=original')
   })
 })
