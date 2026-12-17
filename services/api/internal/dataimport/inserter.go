@@ -431,16 +431,6 @@ func (e *Engine) insertRowWithState(
 	if spec.Name == "automation_rules" {
 		return e.insertAutomationRule(ctx, tx, spec, row, idMap, oldID, userID, insertCols, geometryCols, restoredTags)
 	}
-	if isTargetOverlayImportTable(spec.Name) {
-		importable, err := targetOverlayRowImportable(ctx, tx, row)
-		if err != nil {
-			return failed, err
-		}
-		if !importable {
-			return skippedWithWarning, nil
-		}
-		return e.doInsert(ctx, tx, spec, row, insertCols, geometryCols, targetCols)
-	}
 
 	switch spec.Conflict {
 	case cmMergeID:
