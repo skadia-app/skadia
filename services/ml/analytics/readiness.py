@@ -90,6 +90,8 @@ from .readiness_types import (
 
 logger = logging.getLogger(__name__)
 
+_TRY_READINESS_LOCK_SQL = "SELECT pg_try_advisory_xact_lock(hashtextextended('readiness:' || $1, 0))"
+
 # --- Loaders -----------------------------------------------------------------
 
 
@@ -330,9 +332,11 @@ async def compute_readiness(conn, user_id: str) -> dict:
     - no_data / insufficient_factors: schreiben (Refused-Envelope).
     - uncaught exception in _compute_readiness_locked: the original transaction
       is rolled back automatically; a fresh transaction writes a
-      service_unavailable refused envelope so the cache does not stay stale
-      forever. The original exception is logged and then suppressed (message ack).
+      service_unavailable refused envelope only if no intervening worker has
+      changed the cache. The original exception is logged and suppressed (message ack).
     """
+    cache_observed = False
+    cache_version: str | None = None
     try:
         # Refresh the RHR-changepoint cache BEFORE opening the
         # readiness transaction so detect_changepoints (which can run for
@@ -354,10 +358,7 @@ async def compute_readiness(conn, user_id: str) -> dict:
             rhr_signal = None
 
         async with conn.transaction():
-            got_lock = await conn.fetchval(
-                "SELECT pg_try_advisory_xact_lock(hashtextextended('readiness:' || $1, 0))",
-                user_id,
-            )
+            got_lock = await conn.fetchval(_TRY_READINESS_LOCK_SQL, user_id)
             if not got_lock:
                 # Return a schema-complete refused envelope so any caller sees a
                 # consistent shape regardless of the refusal path taken.
@@ -376,6 +377,14 @@ async def compute_readiness(conn, user_id: str) -> dict:
                 )
                 return {**_ar_envelope, "written": False}
 
+            # The transaction lock is released on failure. Remember the row's
+            # version so a later fallback cannot replace work committed in that
+            # gap, even if its computed_at timestamp stayed the same.
+            cache_version = await conn.fetchval(
+                "SELECT xmin::text FROM analytics_cache WHERE user_id = $1::uuid AND cache_key = 'readiness'",
+                user_id,
+            )
+            cache_observed = True
             result = await _compute_readiness_locked(conn, user_id, rhr_signal=rhr_signal)
 
             if result.get("refusal_reason") == "stale_compute_pref_changed":
@@ -402,10 +411,10 @@ async def compute_readiness(conn, user_id: str) -> dict:
             return {**result, "written": True}
 
     except Exception as exc:
-        # Original transaction has been rolled back. Write a refused envelope in a
-        # fresh transaction so the cache does not remain stale forever.
+        # Original transaction has been rolled back. Return a refused envelope
+        # and cache it only if the failed attempt has not been superseded.
         logger.error(
-            "compute_readiness: unhandled exception for %s — writing service_unavailable",
+            "compute_readiness: unhandled exception for %s — using service_unavailable",
             user_id,
             exc_info=exc,
         )
@@ -424,22 +433,42 @@ async def compute_readiness(conn, user_id: str) -> dict:
             now_utc=exc_now_utc,
         )
         try:
-            async with conn.transaction():
-                await conn.execute(
-                    """
-                    INSERT INTO analytics_cache (user_id, cache_key, data, computed_at, expires_at)
-                    VALUES ($1::uuid, 'readiness', $2::jsonb, $4::timestamptz,
-                            $4::timestamptz + make_interval(secs => $3))
-                    ON CONFLICT (user_id, cache_key) DO UPDATE
-                    SET data        = EXCLUDED.data,
-                        computed_at = EXCLUDED.computed_at,
-                        expires_at  = EXCLUDED.expires_at
-                    """,
-                    user_id,
-                    json.dumps(refused),
-                    int(CACHE_TTL_HOURS * 3600),
-                    exc_now_utc,
-                )
+            if cache_observed:
+                async with conn.transaction():
+                    got_lock = await conn.fetchval(_TRY_READINESS_LOCK_SQL, user_id)
+                    if got_lock:
+                        if cache_version is None:
+                            # Never replace a row inserted after our failed attempt.
+                            await conn.execute(
+                                """
+                                INSERT INTO analytics_cache (user_id, cache_key, data, computed_at, expires_at)
+                                VALUES ($1::uuid, 'readiness', $2::jsonb, $4::timestamptz,
+                                        $4::timestamptz + make_interval(secs => $3))
+                                ON CONFLICT (user_id, cache_key) DO NOTHING
+                                """,
+                                user_id,
+                                json.dumps(refused),
+                                int(CACHE_TTL_HOURS * 3600),
+                                exc_now_utc,
+                            )
+                        else:
+                            # Compare-and-set also preserves updates/deletions by
+                            # cache writers that do not take the readiness lock.
+                            await conn.execute(
+                                """
+                                UPDATE analytics_cache
+                                SET data = $2::jsonb,
+                                    computed_at = $4::timestamptz,
+                                    expires_at = $4::timestamptz + make_interval(secs => $3)
+                                WHERE user_id = $1::uuid AND cache_key = 'readiness'
+                                  AND xmin::text = $5
+                                """,
+                                user_id,
+                                json.dumps(refused),
+                                int(CACHE_TTL_HOURS * 3600),
+                                exc_now_utc,
+                                cache_version,
+                            )
         except Exception as write_exc:
             logger.error(
                 "compute_readiness: fallback cache write also failed for %s: %s",
