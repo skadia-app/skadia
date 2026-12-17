@@ -49,16 +49,14 @@ interface FullscreenMapInput {
 export function useFullscreenMapState() {
   const mapContainerRef = useRef<HTMLDivElement>(null)
   const mapRef = useRef<maplibregl.Map | null>(null)
-  const photoMarkersRef = useRef<maplibregl.Marker[]>([])
-  const photoBlobUrlsRef = useRef<string[]>([])
+  const photoCleanupRef = useRef<(() => void) | null>(null)
   const [mapLoaded, setMapLoaded] = useState(false)
   const [mapInstance, setMapInstance] = useState<maplibregl.Map | null>(null)
   const [styleVersion, setStyleVersion] = useState(0)
   return {
     mapContainerRef,
     mapRef,
-    photoMarkersRef,
-    photoBlobUrlsRef,
+    photoCleanupRef,
     mapLoaded,
     setMapLoaded,
     mapInstance,
@@ -73,8 +71,7 @@ export function useFullscreenMapLifecycle(
   state: ReturnType<typeof useFullscreenMapState>,
   { streams, coordinates, sportColor, resolvedStyle, resolvedStyleKey, t, formatElevation }: FullscreenMapInput,
 ) {
-  const { mapContainerRef, mapRef, photoMarkersRef, photoBlobUrlsRef, setMapLoaded, setMapInstance, setStyleVersion } =
-    state
+  const { mapContainerRef, mapRef, photoCleanupRef, setMapLoaded, setMapInstance, setStyleVersion } = state
   const pendingCameraRestoreRef = useRef<{ center: LngLatLike; zoom: number } | null>(null)
   const initialFitDoneRef = useRef(false)
   // Map event handlers are registered once per map instance; they read the
@@ -240,10 +237,7 @@ export function useFullscreenMapLifecycle(
       disposed = true
       ro.disconnect()
       initMapRef.current = null
-      photoMarkersRef.current.forEach(m => m.remove())
-      photoMarkersRef.current = []
-      photoBlobUrlsRef.current.forEach(u => URL.revokeObjectURL(u))
-      photoBlobUrlsRef.current = []
+      photoCleanupRef.current?.()
       unregisterSummitImages?.()
       summitPopup?.remove()
       summitPopup = null

@@ -11,7 +11,7 @@ const mocks = vi.hoisted(() => {
   const instances: FakeMap[] = []
   const teardownOrder: string[] = []
   const observers: Array<{ callback: () => void; disconnect: ReturnType<typeof vi.fn> }> = []
-  const markers: Array<{ remove: ReturnType<typeof vi.fn> }> = []
+  const markers: Array<{ element: HTMLElement; remove: ReturnType<typeof vi.fn> }> = []
   const popupHtml: string[] = []
   const popups: Array<{ remove: ReturnType<typeof vi.fn> }> = []
   const user = { locale: 'en', units: 'metric' as 'metric' | 'imperial' }
@@ -84,8 +84,11 @@ vi.mock('maplibre-gl', () => {
       }
     },
     Marker: class {
-      constructor() {
+      constructor(public elementOptions: { element: HTMLElement }) {
         mocks.markers.push(this)
+      }
+      get element() {
+        return this.elementOptions.element
       }
       setLngLat = vi.fn(() => this)
       addTo = vi.fn(() => this)
@@ -185,6 +188,7 @@ describe('MapFullscreen summit markers', () => {
 
   beforeEach(async () => {
     await i18n.changeLanguage('en')
+    vi.mocked(apiDownload).mockReset()
     mocks.instances.length = 0
     mocks.teardownOrder.length = 0
     mocks.markers.length = 0
@@ -301,6 +305,99 @@ describe('MapFullscreen summit markers', () => {
     unmount()
     expect(mocks.markers[1].remove).toHaveBeenCalledTimes(1)
     expect(revokeURL).toHaveBeenCalledTimes(2)
+  })
+
+  describe('photo thumbnail lifetimes', () => {
+    function pendingDownload() {
+      let complete!: (value: Awaited<ReturnType<typeof apiDownload>>) => void
+      const promise = new Promise<Awaited<ReturnType<typeof apiDownload>>>(resolve => {
+        complete = resolve
+      })
+      return {
+        promise,
+        resolve: () => complete({ blob: new Blob(['image']), filename: 'synthetic.jpg', headers: new Headers() }),
+      }
+    }
+
+    function seedPhoto(thumbUrl = '/synthetic-thumb') {
+      client.setQueryData(['activity-photos', 'a1'], [{ id: 'photo-1', lat: 20, lng: 30, thumb_url: thumbUrl }])
+    }
+
+    function stubObjectUrls() {
+      const createURL = vi.fn(() => 'blob:synthetic-thumbnail')
+      const revokeURL = vi.fn()
+      vi.stubGlobal(
+        'URL',
+        class extends URL {
+          static createObjectURL = createURL
+          static revokeObjectURL = revokeURL
+        },
+      )
+      return { createURL, revokeURL }
+    }
+
+    it.each(['hide', 'unmount'] as const)('ignores a thumbnail completed after %s', async action => {
+      const { createURL, revokeURL } = stubObjectUrls()
+      const pending = pendingDownload()
+      vi.mocked(apiDownload).mockReturnValueOnce(pending.promise)
+      seedPhoto()
+      const { unmount } = render(view([]))
+      await act(async () => {
+        mocks.instances[0].trigger('style.load')
+        mocks.instances[0].trigger('load')
+      })
+      expect(apiDownload).toHaveBeenCalledExactlyOnceWith('/synthetic-thumb')
+      expect(mocks.markers).toHaveLength(1)
+      if (action === 'hide') fireEvent.click(screen.getByTitle('Hide photos'))
+      else unmount()
+      expect(mocks.markers[0].remove).toHaveBeenCalledTimes(1)
+
+      await act(async () => pending.resolve())
+      expect(createURL).not.toHaveBeenCalled()
+      expect(revokeURL).not.toHaveBeenCalled()
+      expect(mocks.markers[0].element.querySelector('img')).toBeNull()
+      if (action === 'hide') unmount()
+    })
+
+    it.each(['toggle', 'relist'] as const)('keeps late thumbnails out of the next %s generation', async action => {
+      const { createURL, revokeURL } = stubObjectUrls()
+      const previous = pendingDownload()
+      const current = pendingDownload()
+      vi.mocked(apiDownload).mockReturnValueOnce(previous.promise).mockReturnValueOnce(current.promise)
+      seedPhoto()
+      const { rerender, unmount } = render(view([]))
+      await act(async () => {
+        mocks.instances[0].trigger('style.load')
+        mocks.instances[0].trigger('load')
+      })
+      if (action === 'toggle') {
+        fireEvent.click(screen.getByTitle('Hide photos'))
+        fireEvent.click(screen.getByTitle('Show photos'))
+      } else {
+        await act(async () => {
+          seedPhoto('/synthetic-thumb-new')
+          rerender(view([]))
+        })
+      }
+      expect(apiDownload).toHaveBeenCalledTimes(2)
+      expect(mocks.markers).toHaveLength(2)
+      expect(mocks.markers[0].remove).toHaveBeenCalledTimes(1)
+
+      await act(async () => current.resolve())
+      expect(createURL).toHaveBeenCalledTimes(1)
+      expect(mocks.markers[1].element.querySelector('img')).toHaveAttribute('src', 'blob:synthetic-thumbnail')
+      await act(async () => previous.resolve())
+      expect(createURL).toHaveBeenCalledTimes(1)
+      expect(mocks.markers[0].element.querySelector('img')).toBeNull()
+      expect(revokeURL).not.toHaveBeenCalled()
+
+      unmount()
+      expect(mocks.markers[1].remove).toHaveBeenCalledTimes(1)
+      expect(revokeURL).toHaveBeenCalledExactlyOnceWith('blob:synthetic-thumbnail')
+      expect(mocks.markers[1].remove.mock.invocationCallOrder[0]).toBeLessThan(
+        mocks.instances[0].remove.mock.invocationCallOrder[0],
+      )
+    })
   })
 
   it('keeps base-style and close actions connected through the control surface', () => {

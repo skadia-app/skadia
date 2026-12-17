@@ -42,7 +42,7 @@ export function useFullscreenOverlays({
   baseFlavor,
   unitOptions,
 }: FullscreenOverlaysInput) {
-  const { mapRef, mapLoaded, styleVersion, photoMarkersRef, photoBlobUrlsRef } = mapState
+  const { mapRef, mapLoaded, styleVersion, photoCleanupRef } = mapState
   const [showPhotos, setShowPhotos] = useState(true)
   const [showSummits, setShowSummits] = useState(true)
   const [showHeatmap, setShowHeatmap] = useState(false)
@@ -95,15 +95,20 @@ export function useFullscreenOverlays({
   // ── Photo thumbnail markers ───────────────────────────────────────────────
   useEffect(() => {
     const map = mapRef.current
-    if (!map || !mapLoaded) return
+    if (!map || !mapLoaded || !showPhotos) return
 
-    // Remove existing photo markers + blob URLs
-    photoMarkersRef.current.forEach(m => m.remove())
-    photoMarkersRef.current = []
-    photoBlobUrlsRef.current.forEach(u => URL.revokeObjectURL(u))
-    photoBlobUrlsRef.current = []
-
-    if (!showPhotos) return
+    let active = true
+    const markers: maplibregl.Marker[] = []
+    const blobUrls: string[] = []
+    const disposePhotos = () => {
+      if (!active) return
+      active = false
+      markers.forEach(marker => marker.remove())
+      blobUrls.forEach(url => URL.revokeObjectURL(url))
+      if (photoCleanupRef.current === disposePhotos) photoCleanupRef.current = null
+    }
+    // The map lifecycle also uses this disposer before removing the map.
+    photoCleanupRef.current = disposePhotos
 
     for (const photo of positionedPhotos) {
       // NOTE: Do NOT set position:relative on el — that would override
@@ -125,15 +130,16 @@ export function useFullscreenOverlays({
       const marker = new maplibregl.Marker({ element: el, anchor: 'bottom' })
         .setLngLat([photo.lng, photo.lat])
         .addTo(map)
-      photoMarkersRef.current.push(marker)
+      markers.push(marker)
 
       // Load thumbnail async
       const thumbUrl = photo.thumb_url
       if (thumbUrl) {
         apiDownload(thumbUrl)
           .then(({ blob }) => {
+            if (!active) return
             const blobUrl = URL.createObjectURL(blob)
-            photoBlobUrlsRef.current.push(blobUrl)
+            blobUrls.push(blobUrl)
             const img = document.createElement('img')
             img.src = blobUrl
             img.style.cssText = 'width:100%;height:100%;object-fit:cover;display:block;'
@@ -145,6 +151,7 @@ export function useFullscreenOverlays({
           })
       }
     }
+    return disposePhotos
   }, [positionedPhotos, mapLoaded, showPhotos])
 
   // Summit/pass markers from the current geo tags. Every marker belongs to
