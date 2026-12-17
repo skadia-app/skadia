@@ -1,145 +1,25 @@
-/**
- * V6-Retrofit Tests für useRoutePlanner routeStats + mergeSegmentStatsForState.
- *
- * Testet:
- * 1. mergeSegmentStatsForState-Helper (Koordinaten-Offset-Shift, Dedup, BRouter-null)
- * 2. loadSuggestion setzt routeStats aus Suggestion-Feldern (Quelle 2)
- */
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { renderHook, waitFor, act } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { ToastProvider } from '@/lib/toast'
 import {
+  ToastProvider,
   useRoutePlanner,
   mergeSegmentStatsForState,
   buildCombinedProfileFromSegments,
   routingFailureOf,
-} from '../useRoutePlanner'
-import type { RouteCalculationError, RouteStats } from '../useRoutePlanner'
+  clearMigrationCache,
+  getElevationAtVerticesChunkedMock,
+  addToastMock,
+  computeInternalRouteMock,
+  makeProfileSeg,
+  makeWpList,
+  makeSegment,
+  makeStats,
+  makeTestRoute,
+} from './useRoutePlanner.test-support'
+import type { RouteCalculationError } from '../useRoutePlanner'
 import type { RouteSegment, PlannedRoute, RouteWaypoint, ElevationPoint } from '@/api/routes'
-import { makeFakeRouteStats, makeFakeSuggestion } from '@/test-utils/routeFixtures'
-import { clearMigrationCache } from '../migrateRoute'
-
-// Shared mock for pending elevation requests.
-const getElevationAtVerticesChunkedMock = vi.hoisted(() => vi.fn())
-
-// addToastMock must be hoisted so vi.mock factory can reference it
-const addToastMock = vi.hoisted(() => vi.fn())
-
-// Shared mock for computeInternalRoute — used in Quelle-1 integration test
-const computeInternalRouteMock = vi.hoisted(() => vi.fn())
-
-vi.mock('@/api/routes', async () => {
-  const actual = await vi.importActual<typeof import('@/api/routes')>('@/api/routes')
-  return {
-    ...actual,
-    getCapabilities: vi.fn().mockResolvedValue({
-      routing: true,
-      brouter: true,
-      badrouter: true,
-      offline_map: false,
-      surface_enrichment: false,
-      dem_correction: false,
-      isochrone: false,
-      route_suggestion: true,
-      ml_service: false,
-      import_path_enabled: false,
-      features: {
-        routing: { configured: true, available: true },
-        brouter: { configured: true, available: true },
-        badrouter: { configured: true, available: true },
-        route_suggestion: { configured: true, available: true },
-      },
-    }),
-    getProfileDefaults: vi.fn().mockResolvedValue({
-      profile: 'hiking',
-      uphill_cost: 7,
-    }),
-    computeInternalRoute: computeInternalRouteMock,
-    createRoute: vi.fn(),
-    // DEM endpoint — default: empty profile (no DEM available). Tests that need
-    // a resolved profile override this via vi.mocked(getElevationProfile).mockResolvedValue(...)
-    getElevationProfile: vi.fn().mockResolvedValue({ profile: [] }),
-    // updateRoute — needed by forceMigrateAndSave tests; default returns a minimal PlannedRoute.
-    updateRoute: vi.fn(async (id: string, payload: Partial<PlannedRoute>) => ({
-      id,
-      name: 'Gespeicherte Route',
-      profile: payload.profile ?? 'hiking',
-      sport_type: payload.sport_type ?? 'hiking',
-      waypoints: payload.waypoints ?? [],
-      segments: payload.segments ?? [],
-      elevation_profile: payload.elevation_profile ?? null,
-      time_override: false,
-      auto_tag: false,
-      route_schema_version: payload.route_schema_version ?? 1,
-      photos: [],
-      tags: [],
-      created_at: '2026-04-27T00:00:00Z',
-      updated_at: '2026-04-27T00:00:00Z',
-    })),
-  }
-})
-
-vi.mock('@/lib/routingProfiles', async () => {
-  const actual = await vi.importActual<typeof import('@/lib/routingProfiles')>('@/lib/routingProfiles')
-  return {
-    ...actual,
-    getProfileDefaults: vi.fn().mockReturnValue(null),
-    cacheServerDefaults: vi.fn(),
-  }
-})
-
-vi.mock('@/lib/toast', async () => {
-  const actual = await vi.importActual<typeof import('@/lib/toast')>('@/lib/toast')
-  return {
-    ...actual,
-    useToast: vi.fn().mockReturnValue({ addToast: addToastMock }),
-  }
-})
-
-vi.mock('@/api/elevation-chunked', () => ({
-  getElevationAtVerticesChunked: getElevationAtVerticesChunkedMock,
-}))
-
-// ── buildCombinedProfileFromSegments unit tests (Phase D.1) ──────────────────
-
-/**
- * Minimal segment helper for buildCombinedProfileFromSegments tests.
- * Uses from/to waypoint IDs that match the waypoints array in each test.
- */
-function makeProfileSeg(
-  fromId: string,
-  toId: string,
-  distM: number,
-  profile?: Array<{ dist_m: number; ele_m: number | null }>,
-): RouteSegment {
-  return {
-    from_waypoint: fromId,
-    to_waypoint: toId,
-    mode: 'routed',
-    geometry: {
-      type: 'LineString',
-      coordinates: [
-        [11, 47],
-        [11.1, 47.1],
-      ],
-    },
-    control_points: [],
-    smooth: true,
-    distance_m: distM,
-    elevation_gain: 0,
-    elevation_loss: 0,
-    elevation_profile: profile,
-  }
-}
-
-function makeWpList(...ids: string[]): RouteWaypoint[] {
-  return ids.map((id, i) => ({
-    id,
-    latlng: [47 + i * 0.1, 11 + i * 0.1] as [number, number],
-    type: (i === 0 ? 'start' : i === ids.length - 1 ? 'end' : 'via') as RouteWaypoint['type'],
-  }))
-}
+import { makeFakeSuggestion } from '@/test-utils/routeFixtures'
 
 describe('buildCombinedProfileFromSegments (Phase D.1)', () => {
   it('concatenates with junction-dedup', () => {
@@ -225,36 +105,6 @@ describe('buildCombinedProfileFromSegments (Phase D.1)', () => {
 })
 
 // ── mergeSegmentStatsForState unit tests ──────────────────────────────────────
-
-/** Helper: build a minimal RouteSegment with geometry */
-function makeSegment(fromId: string, toId: string, distanceM: number, coords: number[][]): RouteSegment {
-  return {
-    from_waypoint: fromId,
-    to_waypoint: toId,
-    mode: 'routed',
-    geometry: { type: 'LineString', coordinates: coords },
-    control_points: [],
-    smooth: true,
-    distance_m: distanceM,
-    elevation_gain: 0,
-    elevation_loss: 0,
-  }
-}
-
-/**
- * Helper: build minimal RouteStats — Wrapper um makeFakeRouteStats-Factory.
- * Hook-Tests brauchen `coordinates: []` als Default (nicht das 3-Punkt-Array der
- * Chart-Tests), weil mergeSegmentStatsForState den coordinates-Array selbst
- * zusammenstellt und die Fixture nur Input-Stats liefert.
- *
- * forest_pct / protected_pct default null — kommt aus Factory (F4-Runde-3).
- */
-function makeStats(overrides: Partial<RouteStats> = {}): RouteStats {
-  return makeFakeRouteStats({
-    coordinates: [],
-    ...overrides,
-  })
-}
 
 describe('mergeSegmentStatsForState', () => {
   it('single segment: merge liefert Stats unverändert', () => {
@@ -747,47 +597,6 @@ describe('useRoutePlanner routeStats Quelle 1 — addWaypoint via computeInterna
 // Note on API function names: the plan references `calculateSegment` which does
 // not exist in @/api/routes. The real equivalent that _calculateSegment uses
 // internally is `computeInternalRoute` (verified via grep). Spies target that.
-
-/** Build a minimal PlannedRoute with required fields, merging overrides. */
-function makeTestRoute(overrides: Partial<PlannedRoute> = {}): PlannedRoute {
-  const wp1: RouteWaypoint = { id: 'wp1', latlng: [47.0, 11.0], type: 'start' }
-  const wp2: RouteWaypoint = { id: 'wp2', latlng: [47.1, 11.1], type: 'end' }
-  const defaultSegment: RouteSegment = {
-    from_waypoint: 'wp1',
-    to_waypoint: 'wp2',
-    mode: 'routed',
-    geometry: {
-      type: 'LineString',
-      coordinates: [
-        [11.0, 47.0, 500],
-        [11.05, 47.05, 510],
-        [11.1, 47.1, 520],
-      ],
-    },
-    control_points: [],
-    smooth: true,
-    distance_m: 12000,
-    elevation_gain: 200,
-    elevation_loss: 50,
-  }
-  return {
-    id: 'test-route-1',
-    name: 'Test Route',
-    sport_type: 'hiking',
-    profile: 'hiking',
-    waypoints: [wp1, wp2],
-    segments: [defaultSegment],
-    time_override: false,
-    auto_tag: false,
-    photos: [],
-    tags: [],
-    created_at: '2026-01-01T00:00:00Z',
-    updated_at: '2026-01-01T00:00:00Z',
-    elevation_profile: null,
-    enrichment: null,
-    ...overrides,
-  }
-}
 
 describe('useRoutePlanner lazy-fill (DEM-only, Spec Rev 2.3 §7.5)', () => {
   let qc: QueryClient
