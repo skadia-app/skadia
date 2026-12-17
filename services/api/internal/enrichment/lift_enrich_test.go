@@ -14,6 +14,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 	"github.com/skadia-app/skadia/services/api/internal/enrichment/lifts"
+	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
 // liftTestPool opens a pgxpool from the per-worktree test DB via testdb.RequireSafeDSN; skips if unset.
@@ -999,4 +1000,206 @@ func TestLiftRuleSourceRequiresCompletedDetection(t *testing.T) {
 	run(true) // both detectors off
 	exec("UPDATE activities SET lift_detection_heuristic_override=true WHERE id=$1", id)
 	run(false) // completed with zero lifts
+}
+
+// liftBatchFixture supplies distinct synthetic windows so array ordering and
+// paired effort/audit values can be checked after a real transaction commits.
+func liftBatchFixture(t *testing.T, pool *pgxpool.Pool) (string, string, []lifts.OSMLiftCandidate, time.Time) {
+	t.Helper()
+	ctx := t.Context()
+	user := liftTestUser(t, pool)
+	activity := liftTestActivity(t, pool, user)
+	base := time.Now().UTC().Truncate(time.Second)
+	var candidates []lifts.OSMLiftCandidate
+	var track []string
+	for i := range 3 {
+		osmID := int64(9_000_000_002_901 + i)
+		seg, ver := uuid.NewString(), uuid.NewString()
+		lat := 30.0 + float64(i)*0.02
+		wkt := fmt.Sprintf("LINESTRING(6 %.7f, 6.004 %.7f)", lat, lat)
+		if _, err := pool.Exec(ctx, `INSERT INTO osm_lifts (osm_id, name, geom) VALUES ($1, 'synthetic batch lift', ST_GeomFromText($2,4326))`, osmID, wkt); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			bg := context.Background()
+			_, _ = pool.Exec(bg, "DELETE FROM activity_lift_candidates WHERE activity_id=$1", activity)
+			_, _ = pool.Exec(bg, "DELETE FROM segment_efforts WHERE activity_id=$1", activity)
+			_, _ = pool.Exec(bg, "DELETE FROM segments WHERE id=$1", seg)
+			_, _ = pool.Exec(bg, "DELETE FROM osm_lifts WHERE osm_id=$1", osmID)
+		})
+		if _, err := pool.Exec(ctx, `INSERT INTO segments (id, created_by, name, sport_group, segment_type, visibility, elevation_kind, osm_lift_id) VALUES ($1,$2,'synthetic batch lift','generic','lift','private','hilly',$3)`, seg, user, osmID); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := pool.Exec(ctx, `INSERT INTO segment_versions (id, segment_id, version_number, track, valid_from, created_by) VALUES ($1,$2,1,ST_GeomFromText($3,4326),CURRENT_DATE,$4)`, ver, seg, wkt, user); err != nil {
+			t.Fatal(err)
+		}
+		// Match the segment-import path, which builds eligibility projections
+		// before lift detection is allowed to create effort provenance.
+		if err := (&database.DB{Pool: pool}).RebuildSegmentCourseEligibilityProjection(ctx, seg); err != nil {
+			t.Fatal(err)
+		}
+		var length float64
+		if err := pool.QueryRow(ctx, "SELECT ST_Length(geom::geography) FROM osm_lifts WHERE osm_id=$1", osmID).Scan(&length); err != nil {
+			t.Fatal(err)
+		}
+		candidates = append(candidates, lifts.OSMLiftCandidate{OSMID: osmID, SegmentID: seg, SegmentVersionID: ver, LengthM: length, BearingDeg: 90})
+		for j := range 3 {
+			lng := 6.0 + float64(j)*0.002
+			at := base.Add(time.Duration(i*600+j*(30+i*15)) * time.Second)
+			alt := 100.0 + float64(j*(25+i*10))
+			if _, err := pool.Exec(ctx, `INSERT INTO activity_streams (activity_id,time,lat,lng,altitude_m) VALUES ($1,$2,$3,$4,$5)`, activity, at, lat, lng, alt); err != nil {
+				t.Fatal(err)
+			}
+			track = append(track, fmt.Sprintf("%.7f %.7f", lng, lat))
+		}
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO activity_tracks(activity_id,track_full,point_count) VALUES ($1,ST_GeomFromText($2,4326),9)`, activity, "LINESTRING("+strings.Join(track, ",")+")"); err != nil {
+		t.Fatal(err)
+	}
+	return user, activity, candidates, base
+}
+
+func TestLiftCleanupPreservesRejectedAuditAndNonLiftEfforts(t *testing.T) {
+	for _, heuristic := range []bool{false, true} {
+		t.Run(fmt.Sprintf("heuristic=%t", heuristic), func(t *testing.T) {
+			pool := liftTestPool(t)
+			user, activity, candidates, base := liftBatchFixture(t, pool)
+			ctx := t.Context()
+			db := &database.DB{Pool: pool}
+			tx, err := pool.Begin(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer tx.Rollback(ctx)
+			if n, err := insertStage3SegmentEffortsBatched(ctx, db, tx, user, activity, candidates, lifts.MethodACoverageGapForAllOSM(candidates)); err != nil || n != 3 {
+				t.Fatalf("seed batch = %d, %v", n, err)
+			}
+			if err := tx.Commit(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := pool.Exec(ctx, `UPDATE activity_lift_candidates SET rejected_by_user=true WHERE activity_id=$1 AND started_at=$2`, activity, base); err != nil {
+				t.Fatal(err)
+			}
+			// A non-lift effort on the same activity is not a detection artifact.
+			if _, err := pool.Exec(ctx, `UPDATE segments SET segment_type='standard' WHERE id=$1`, candidates[2].SegmentID); err != nil {
+				t.Fatal(err)
+			}
+			settings := &model.EnrichmentSettings{EnableLiftDetection: true, EnableLiftDetectionHeuristic: heuristic}
+			detected, err := detectStreamLifts(ctx, db, user, activity, nil, true, false, settings)
+			if err != nil || detected != heuristic {
+				t.Fatalf("detect = %t, %v", detected, err)
+			}
+			var count int
+			var unlinked bool
+			if err := pool.QueryRow(ctx, `SELECT count(*),bool_and(rejected_by_user AND segment_effort_id IS NULL) FROM activity_lift_candidates WHERE activity_id=$1`, activity).Scan(&count, &unlinked); err != nil {
+				t.Fatal(err)
+			}
+			if count != 1 || !unlinked {
+				t.Fatalf("audit count=%d unlinked=%t", count, unlinked)
+			}
+			var segment string
+			if err := pool.QueryRow(ctx, `SELECT count(*),min(segment_id::text) FROM segment_efforts WHERE activity_id=$1`, activity).Scan(&count, &segment); err != nil {
+				t.Fatal(err)
+			}
+			if count != 1 || segment != candidates[2].SegmentID {
+				t.Fatalf("remaining efforts=%d segment=%s", count, segment)
+			}
+		})
+	}
+}
+
+func TestStage3BatchPersistsMatchingEffortAuditValues(t *testing.T) {
+	pool := liftTestPool(t)
+	user, activity, candidates, base := liftBatchFixture(t, pool)
+	ctx := t.Context()
+	// Reject one window and repeat a different plan entry to pin suppression
+	// and started-at deduplication before the two batched writes.
+	if _, err := pool.Exec(ctx, `INSERT INTO activity_lift_candidates(activity_id,started_at,ended_at,duration_s,ascent_m,descent_m,distance_m,confidence,confirmed,source,rejected_by_user) VALUES($1,$2,$3,120,90,0,400,'high',false,'heuristic',true)`, activity, base.Add(20*time.Minute), base.Add(22*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	plans := lifts.MethodACoverageGapForAllOSM(candidates)
+	plans = append(plans, plans[0])
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	n, err := insertStage3SegmentEffortsBatched(ctx, &database.DB{Pool: pool}, tx, user, activity, candidates, plans)
+	if err != nil || n != 2 {
+		t.Fatalf("batch = %d, %v", n, err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	assertLiftBatchPairs(t, pool, activity, candidates[:2], base)
+	var rejected int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM activity_lift_candidates WHERE activity_id=$1 AND rejected_by_user`, activity).Scan(&rejected); err != nil {
+		t.Fatal(err)
+	}
+	if rejected != 1 {
+		t.Fatalf("rejected rows=%d", rejected)
+	}
+}
+
+func TestPureOSMLiftsUsePersistedStreamWithNonemptyInput(t *testing.T) {
+	pool := liftTestPool(t)
+	user, activity, candidates, base := liftBatchFixture(t, pool)
+	db := &database.DB{Pool: pool}
+	settings := &model.EnrichmentSettings{EnableLiftDetection: true, EnableLiftDetectionOSM: true}
+	// Deliberately unrelated in-memory samples must not replace the raw DB
+	// windows used by Stage 3 while heuristic detection is off.
+	stream := []EnrichmentStreamPoint{{Time: base, Lat: new(10.0), Lng: new(20.0), AltitudeM: new(9000.0)}, {Time: base.Add(time.Minute), Lat: new(10.001), Lng: new(20.001), AltitudeM: new(10000.0)}}
+	detected, err := detectStreamLifts(t.Context(), db, user, activity, stream, true, false, settings)
+	if err != nil || !detected {
+		t.Fatalf("detect = %t, %v", detected, err)
+	}
+	assertLiftBatchPairs(t, pool, activity, candidates, base)
+}
+
+func assertLiftBatchPairs(t *testing.T, pool *pgxpool.Pool, activity string, candidates []lifts.OSMLiftCandidate, base time.Time) {
+	t.Helper()
+	rows, err := pool.Query(t.Context(), `
+ SELECT se.segment_id::text,se.segment_version_id::text,se.started_at,se.elapsed_time_s,se.distance_m,se.elevation_gain_m,
+        alc.started_at,alc.ended_at,alc.duration_s,alc.distance_m,alc.ascent_m,
+        alc.confidence,alc.source,alc.confirmed,alc.rejected_by_user,se.is_method_a_only,se.is_lift_segment_match
+ FROM segment_efforts se JOIN activity_lift_candidates alc ON alc.segment_effort_id=se.id AND alc.activity_id=se.activity_id
+ WHERE se.activity_id=$1 ORDER BY se.started_at`, activity)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	i := 0
+	for rows.Next() {
+		var seg, ver, confidence, source string
+		var start, auditStart, end time.Time
+		var duration, auditDuration int
+		var distance, ascent, auditDistance, auditAscent float64
+		var confirmed, rejected, methodA, lift bool
+		if err := rows.Scan(&seg, &ver, &start, &duration, &distance, &ascent, &auditStart, &end, &auditDuration, &auditDistance, &auditAscent, &confidence, &source, &confirmed, &rejected, &methodA, &lift); err != nil {
+			t.Fatal(err)
+		}
+		if i >= len(candidates) {
+			t.Fatal("unexpected extra persisted pair")
+		}
+		wantStart := base.Add(time.Duration(i*600) * time.Second)
+		wantDuration := 60 + i*30
+		wantAscent := float64(50 + i*20)
+		if seg != candidates[i].SegmentID || ver != candidates[i].SegmentVersionID || !start.Equal(wantStart) || !auditStart.Equal(start) || !end.Equal(start.Add(time.Duration(wantDuration)*time.Second)) || duration != wantDuration || auditDuration != duration || distance != candidates[i].LengthM || auditDistance != distance || ascent != wantAscent || auditAscent != ascent || confidence != "high" || source != "osm" || confirmed || rejected || !methodA || !lift {
+			t.Fatalf("pair %d mismatch: segment=%s version=%s starts=%v/%v end=%v duration=%d/%d distance=%v/%v ascent=%v/%v flags=%s/%s/%t/%t/%t/%t", i, seg, ver, start, auditStart, end, duration, auditDuration, distance, auditDistance, ascent, auditAscent, confidence, source, confirmed, rejected, methodA, lift)
+		}
+		i++
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	if i != len(candidates) {
+		t.Fatalf("paired rows=%d want %d", i, len(candidates))
+	}
+	var count int
+	if err := pool.QueryRow(t.Context(), `SELECT count(*) FROM segment_efforts WHERE activity_id=$1`, activity).Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	if count != i {
+		t.Fatalf("efforts=%d pairs=%d", count, i)
+	}
 }

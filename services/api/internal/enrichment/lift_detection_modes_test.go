@@ -1,12 +1,12 @@
 package enrichment
 
-// Tests for Critic findings F7 and F20.
+// Coverage for disabled and OSM-only lift detection.
 //
-// F7: both-toggles-off cleanup — enrichStreamLiftsOpts with both heuristic
+// With detection disabled, enrichStreamLiftsOpts with both heuristic
 // and OSM-snap disabled must DELETE existing non-rejected candidates
 // (and their segment_efforts) before returning.
 //
-// F20: nil-rides safety — enrichStreamLiftsOpts with heuristic=false and
+// For OSM-only detection, enrichStreamLiftsOpts with heuristic=false and
 // OSM-snap=true must not panic when rides is nil; it routes through the
 // pure-OSM path (MethodACoverageGapForAllOSM).
 
@@ -21,7 +21,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
-// TestEnrichStreamLifts_BothOff_CleansUpStaleCandidates (F7) seeds two
+// TestEnrichStreamLifts_BothOff_CleansUpStaleCandidates seeds two
 // non-rejected activity_lift_candidates for a ski activity, then calls
 // enrichStreamLiftsOpts with both heuristic and OSM-snap forced off via
 // per-activity overrides. Both candidates must be deleted; the one soft-
@@ -110,7 +110,7 @@ func TestEnrichStreamLifts_BothOff_CleansUpStaleCandidates(t *testing.T) {
 	}
 }
 
-// TestEnrichStreamLifts_HeuristicOff_OSMOn_NilRidesSafe (F20) verifies that
+// TestEnrichStreamLifts_HeuristicOff_OSMOn_NilRidesSafe verifies that
 // enrichStreamLiftsOpts does not panic when heuristic=false and OSM-snap=true.
 // In this mode rides is nil; the pipeline routes through MethodACoverageGapForAllOSM
 // without dereferencing the rides slice. With no OSM data in the test DB the
