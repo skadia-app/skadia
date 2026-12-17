@@ -16,6 +16,7 @@ import importlib
 import json
 import sys
 import time
+import traceback
 import types
 
 import asyncpg
@@ -278,8 +279,6 @@ async def test_pull_loop_transfers_permit_release_to_handler(
     loop = asyncio.create_task(nats_consumer._pull_loop(types.SimpleNamespace(fetch=fetch), handler, "test"))
     try:
         await asyncio.wait_for(started.wait(), timeout=1)
-        loop.cancel()
-        await asyncio.wait_for(loop, timeout=1)
         assert semaphore.locked(), "The running handler still owns the permit"
         assert handler_task is not None
         if cancel_handler:
@@ -299,6 +298,158 @@ async def test_pull_loop_transfers_permit_release_to_handler(
             handler_task.cancel()
             with contextlib.suppress(asyncio.CancelledError):
                 await handler_task
+
+
+@pytest.mark.asyncio
+async def test_pull_loop_preserves_failed_handler_tracebacks_and_permits(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    semaphore = asyncio.Semaphore(1)
+    monkeypatch.setattr(nats_consumer, "_global_semaphore", semaphore)
+    failures = [RuntimeError("synthetic first delivery"), ValueError("synthetic second delivery")]
+    messages = iter(range(3))
+    handled: list[int] = []
+    handlers: list[asyncio.Task[None]] = []
+    healthy_started = asyncio.Event()
+    finish_healthy = asyncio.Event()
+
+    async def fetch(**kwargs: object) -> list[int]:
+        message = next(messages, None)
+        if message is None:
+            await asyncio.Future()
+        return [message]
+
+    async def handler(message: int) -> None:
+        task = asyncio.current_task()
+        assert task is not None
+        handlers.append(task)
+        handled.append(message)
+        if message < len(failures):
+            raise failures[message]
+        healthy_started.set()
+        await finish_healthy.wait()
+
+    with caplog.at_level("ERROR", logger="nats_consumer"):
+        loop = asyncio.create_task(nats_consumer._pull_loop(types.SimpleNamespace(fetch=fetch), handler, "test"))
+        try:
+            await asyncio.wait_for(healthy_started.wait(), timeout=1)
+            assert handled == [0, 1, 2]
+            assert semaphore.locked(), "The healthy handler must retain the only permit"
+            finish_healthy.set()
+            await asyncio.wait_for(handlers[-1], timeout=1)
+            loop.cancel()
+            await asyncio.wait_for(loop, timeout=1)
+            assert all(task.done() for task in handlers)
+            assert await asyncio.gather(*handlers, return_exceptions=True) == [*failures, None]
+            await asyncio.wait_for(semaphore.acquire(), timeout=1)
+            try:
+                assert semaphore.locked(), "Failed handlers must not inflate the permit count"
+            finally:
+                semaphore.release()
+
+            records = [record for record in caplog.records if record.name == "nats_consumer"]
+            assert len(records) == len(failures)
+            for record, failure in zip(records, failures, strict=True):
+                assert record.levelname == "ERROR"
+                assert record.exc_info is not None
+                assert record.exc_info[:2] == (type(failure), failure)
+                assert record.exc_info[2] is failure.__traceback__
+                assert traceback.extract_tb(record.exc_info[2])[-1].name == "handler"
+        finally:
+            finish_healthy.set()
+            loop.cancel()
+            await loop
+            for task in handlers:
+                task.cancel()
+            await asyncio.gather(*handlers, return_exceptions=True)
+
+
+@pytest.mark.asyncio
+async def test_pull_loop_shutdown_waits_for_handler_cleanup(monkeypatch):
+    semaphore = asyncio.Semaphore(2)
+    monkeypatch.setattr(nats_consumer, "_global_semaphore", semaphore)
+    started = asyncio.Event()
+    cancelled = asyncio.Event()
+    cleanup = asyncio.Event()
+    handler_task = None
+    fetched = False
+
+    async def fetch(**kwargs):
+        nonlocal fetched
+        if fetched:
+            await asyncio.Future()
+        fetched = True
+        return [object()]
+
+    async def handler(msg):
+        nonlocal handler_task
+        handler_task = asyncio.current_task()
+        started.set()
+        try:
+            await asyncio.Future()
+        finally:
+            cancelled.set()
+            await cleanup.wait()
+
+    loop = asyncio.create_task(nats_consumer._pull_loop(types.SimpleNamespace(fetch=fetch), handler, "test"))
+    try:
+        await asyncio.wait_for(started.wait(), timeout=1)
+        loop.cancel()
+        await asyncio.wait_for(cancelled.wait(), timeout=1)
+        assert not loop.done(), "Shutdown returned before handler cleanup completed"
+        cleanup.set()
+        await asyncio.wait_for(loop, timeout=1)
+        assert handler_task.done()
+        assert handler_task.cancelled()
+        for _ in range(2):
+            await asyncio.wait_for(semaphore.acquire(), timeout=1)
+        assert semaphore.locked(), "Shutdown must release exactly the owned permit"
+    finally:
+        cleanup.set()
+        loop.cancel()
+        await loop
+        if handler_task is not None:
+            handler_task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await handler_task
+
+
+@pytest.mark.asyncio
+async def test_consumer_startup_failure_leaves_no_background_loops(monkeypatch):
+    spawned = []
+    gate = asyncio.Event()
+
+    async def loop(*args):
+        spawned.append(asyncio.current_task())
+        await gate.wait()
+
+    async def ensure_stream(*args):
+        return None
+
+    async def pull_subscribe(*args, **kwargs):
+        return object()
+
+    async def fail_pool():
+        # Let any prematurely spawned consumers run before startup fails.
+        await asyncio.sleep(0)
+        raise RuntimeError("synthetic startup failure")
+
+    monkeypatch.setattr(nats_consumer, "_pull_loop", loop)
+    monkeypatch.setattr(nats_consumer, "_ensure_stream", ensure_stream)
+    monkeypatch.setattr(nats_consumer, "get_pool", fail_pool)
+    monkeypatch.setattr(nats_consumer, "ConsumerConfig", types.SimpleNamespace)
+    monkeypatch.setattr(nats_consumer, "DeliverPolicy", types.SimpleNamespace(ALL="all"))
+    monkeypatch.setattr(nats_consumer, "AckPolicy", types.SimpleNamespace(EXPLICIT="explicit"))
+    nc = types.SimpleNamespace(jetstream=lambda: types.SimpleNamespace(pull_subscribe=pull_subscribe))
+    try:
+        with pytest.raises(RuntimeError, match="synthetic startup failure"):
+            await nats_consumer.start_consumers(nc)
+        assert all(task.done() for task in spawned), "Startup failure orphaned consumer loops"
+    finally:
+        gate.set()
+        for task in spawned:
+            task.cancel()
+        await asyncio.gather(*spawned, return_exceptions=True)
 
 
 def test_s3_bucket_for_file_type_defaults_to_shadowfs_rules(monkeypatch):

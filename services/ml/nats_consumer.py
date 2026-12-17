@@ -164,26 +164,36 @@ async def _pull_loop(sub, handler, name: str) -> None:
     Pull consumers don't bind exclusively to a subscription, so they survive
     service restarts without "consumer is already bound" errors.
 
-    On cancellation (shutdown), the done_callback on each handler task ensures
-    the global semaphore is released even if the task is cancelled mid-flight.
+    Shutdown cancels and joins owned handlers before the caller closes NATS
+    and the database pool. Each completed handler releases its own permit.
     """
     logger.info("Pull consumer %s started", name)
+    handlers: set[asyncio.Task] = set()
+    semaphore = _global_semaphore
+
+    def handler_finished(task: asyncio.Task) -> None:
+        handlers.discard(task)
+        semaphore.release()
+        if not task.cancelled() and (error := task.exception()) is not None:
+            logger.error("Pull consumer %s handler failed: %s", name, error, exc_info=error)
+
     try:
         while True:
             try:
                 msgs = await sub.fetch(batch=1, timeout=5)
                 for msg in msgs:
                     # A cancelled acquire owns no permit to release.
-                    await _global_semaphore.acquire()
+                    await semaphore.acquire()
                     transferred = False
                     try:
                         task = asyncio.create_task(handler(msg))
-                        task.add_done_callback(lambda _: _global_semaphore.release())
+                        handlers.add(task)
+                        task.add_done_callback(handler_finished)
                         transferred = True
                     finally:
                         # After handoff, only the handler's callback releases it.
                         if not transferred:
-                            _global_semaphore.release()
+                            semaphore.release()
             except nats.errors.TimeoutError:
                 pass  # No messages available — poll again
             except asyncio.CancelledError:
@@ -193,6 +203,12 @@ async def _pull_loop(sub, handler, name: str) -> None:
                 await asyncio.sleep(1)
     except asyncio.CancelledError:
         logger.info("Pull consumer %s shutting down", name)
+    finally:
+        pending = tuple(handlers)
+        for task in pending:
+            task.cancel()
+        if pending:
+            await asyncio.gather(*pending, return_exceptions=True)
 
 
 async def start_consumers(nc: nats.NATS) -> list[asyncio.Task]:
@@ -203,7 +219,6 @@ async def start_consumers(nc: nats.NATS) -> list[asyncio.Task]:
     to avoid "consumer is already bound" errors on restart.
     """
     js = nc.jetstream()
-    tasks: list[asyncio.Task] = []
 
     # --- Document processing ---
     await _ensure_stream(js, "document", ["skadia.document.>"])
@@ -218,7 +233,6 @@ async def start_consumers(nc: nats.NATS) -> list[asyncio.Task]:
             ack_wait=DOCUMENT_ACK_WAIT_SECONDS,
         ),
     )
-    tasks.append(asyncio.create_task(_pull_loop(sub_doc, lambda msg: _process_document_message(msg, nc), "document")))
 
     # --- Analytics invalidation ---
     await _ensure_stream(js, "analytics", ["skadia.analytics.>"])
@@ -232,9 +246,6 @@ async def start_consumers(nc: nats.NATS) -> list[asyncio.Task]:
             max_deliver=MAX_RETRIES,
             ack_wait=300,
         ),
-    )
-    tasks.append(
-        asyncio.create_task(_pull_loop(sub_analytics, lambda msg: _process_analytics_message(msg, nc), "analytics"))
     )
 
     # --- Photo CLIP embedding ---
@@ -266,18 +277,14 @@ async def start_consumers(nc: nats.NATS) -> list[asyncio.Task]:
             ack_wait=120,
         ),
     )
-    tasks.append(
-        asyncio.create_task(
-            _pull_loop(
-                sub_photo,
-                lambda msg: _process_photo_embed(msg, pool, nc),
-                "photo-embed",
-            )
-        )
-    )
-
-    # Periodic catch-up: re-queue photos whose embedding is still missing
-    tasks.append(asyncio.create_task(_catchup_missing_embeddings(pool, js)))
+    # Do not detach tasks until all awaited startup steps have succeeded.
+    # The caller only receives (and can shut down) this list on success.
+    tasks = [
+        asyncio.create_task(_pull_loop(sub_doc, lambda msg: _process_document_message(msg, nc), "document")),
+        asyncio.create_task(_pull_loop(sub_analytics, lambda msg: _process_analytics_message(msg, nc), "analytics")),
+        asyncio.create_task(_pull_loop(sub_photo, lambda msg: _process_photo_embed(msg, pool, nc), "photo-embed")),
+        asyncio.create_task(_catchup_missing_embeddings(pool, js)),
+    ]
 
     logger.info("All NATS pull consumers started (%d tasks)", len(tasks))
     return tasks
