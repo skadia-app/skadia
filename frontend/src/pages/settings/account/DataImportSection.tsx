@@ -40,7 +40,8 @@ export default function DataImportSection({
   const [multipartManifest, setMultipartManifest] = useState<MultipartManifest | null>(null)
   const [multipartParts, setMultipartParts] = useState<MultipartManifestPart[]>([])
   const [multipartError, setMultipartError] = useState<string | null>(null)
-  const [activeUploadJobID, setActiveUploadJobID] = useState<string | null>(null)
+  const [activeUploadJobID, setActiveUploadJobIDState] = useState<string | null>(null)
+  const [cancellingJobID, setCancellingJobID] = useState<string | null>(null)
   const [uploading, setUploading] = useState(false)
   const [logLines, setLogLines] = useState<string[]>([])
   const [progressCurrent, setProgressCurrent] = useState(0)
@@ -48,6 +49,8 @@ export default function DataImportSection({
   const [result, setResult] = useState<ImportResult | null>(null)
   const [errorsExpanded, setErrorsExpanded] = useState(false)
   const importAbortRef = useRef<AbortController | null>(null)
+  const activeUploadRef = useRef<{ id: string; abort: AbortController | null } | null>(null)
+  const pendingCancelRef = useRef<object | null>(null)
   const logEndRef = useRef<HTMLDivElement | null>(null)
   const fileInputRef = useRef<HTMLInputElement | null>(null)
   const multipartInputRef = useRef<HTMLInputElement | null>(null)
@@ -55,8 +58,14 @@ export default function DataImportSection({
   useEffect(() => {
     return () => {
       importAbortRef.current?.abort()
+      activeUploadRef.current = null
     }
   }, [])
+
+  function setActiveUploadJobID(id: string | null) {
+    activeUploadRef.current = id ? { id, abort: importAbortRef.current } : null
+    setActiveUploadJobIDState(id)
+  }
 
   // Auto-scroll log to bottom whenever new lines arrive
   useEffect(() => {
@@ -134,6 +143,7 @@ export default function DataImportSection({
     try {
       const { job_id } = await startDataImport(selectedFile)
       if (abort.signal.aborted) return
+      setActiveUploadJobID(null)
       addToast({ type: 'info', title: t('account.dataImport.startedTitle') })
       setUploading(false)
       setPhase('progress')
@@ -232,12 +242,32 @@ export default function DataImportSection({
   }
 
   async function handleCancelMultipartUpload() {
-    if (!activeUploadJobID) return
-    await cancelMultipartDataImport(activeUploadJobID).catch(() => undefined)
-    importAbortRef.current?.abort()
-    setActiveUploadJobID(null)
-    setUploading(false)
-    setPhase('upload')
+    const upload = activeUploadRef.current
+    if (!upload || pendingCancelRef.current === upload) return
+    pendingCancelRef.current = upload
+    setCancellingJobID(upload.id)
+    const isCurrent = () => activeUploadRef.current === upload && !upload.abort?.signal.aborted
+    try {
+      await cancelMultipartDataImport(upload.id)
+      if (!isCurrent()) return
+      upload.abort?.abort()
+      setCancellingJobID(null)
+      setActiveUploadJobID(null)
+      // A replacement may still be waiting for its own job to be accepted.
+      if (!importAbortRef.current || importAbortRef.current === upload.abort) {
+        setUploading(false)
+        setPhase('upload')
+      }
+    } catch {
+      if (isCurrent()) {
+        addToast({ type: 'error', title: t('common.error'), duration: 0 })
+      }
+    } finally {
+      if (pendingCancelRef.current === upload) {
+        pendingCancelRef.current = null
+        if (isCurrent()) setCancellingJobID(null)
+      }
+    }
   }
 
   function handleReset() {
@@ -330,7 +360,8 @@ export default function DataImportSection({
                 onClick={() => {
                   void handleCancelMultipartUpload()
                 }}
-                className="px-3 py-2 rounded-lg border border-neutral-200 dark:border-neutral-700 text-sm text-neutral-700 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-neutral-800 transition-colors cursor-pointer"
+                disabled={cancellingJobID === activeUploadJobID}
+                className="px-3 py-2 rounded-lg border border-neutral-200 dark:border-neutral-700 text-sm text-neutral-700 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-neutral-800 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 {t('account.actions.cancel')}
               </button>
