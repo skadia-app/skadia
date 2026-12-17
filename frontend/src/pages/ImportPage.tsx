@@ -2,12 +2,10 @@ import { useState, useEffect, Suspense, lazy } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
-import { apiClient, apiUploadWithProgress } from '@/api/client'
-import type { ScanResult, ImportOptions } from '@/api/importWizard'
 import { fetchImportQueueCount } from '@/api/importQueue'
 import { getCapabilities } from '@/api/routes'
 import { ExportImportPanel } from './import/ExportImportPanel'
-import type { ImportJob } from './import/ExportImportProgress'
+import type { ExportImportSource } from './import/exportImportApi'
 import { KomootImportPanel } from './import/KomootImportPanel'
 
 export {
@@ -25,72 +23,10 @@ export {
 
 const ImportQueueTab = lazy(() => import('@/components/ImportQueueTab'))
 
-// ---------------------------------------------------------------------------
-// API helpers — Garmin
-// ---------------------------------------------------------------------------
-
-async function startGarminImportJob(sourcePath: string, modules: string[], options: ImportOptions): Promise<string> {
-  const res = await apiClient<{ job_id: string }>('/import/garmin/start', {
-    method: 'POST',
-    body: { source_path: sourcePath, modules, options },
-  })
-  return res.job_id
-}
-
-async function getGarminImportJob(jobId: string, signal: AbortSignal): Promise<ImportJob> {
-  return apiClient<ImportJob>(`/import/garmin/jobs/${jobId}`, { signal })
-}
-
-async function uploadGarminZIPScan(
-  file: File,
-  onUploaded?: () => void,
-): Promise<{ source_path: string; scan_result: ScanResult }> {
-  const fd = new FormData()
-  fd.append('file', file)
-  return apiUploadWithProgress('/import/garmin/upload-zip-scan', fd, onUploaded)
-}
-
-// ---------------------------------------------------------------------------
-// API helpers — Strava
-// ---------------------------------------------------------------------------
-
-async function startStravaImportJob(sourcePath: string, modules: string[], options: ImportOptions): Promise<string> {
-  const res = await apiClient<{ job_id: string }>('/import/strava/start', {
-    method: 'POST',
-    body: { source_path: sourcePath, modules, options },
-  })
-  return res.job_id
-}
-
-async function getStravaImportJob(jobId: string, signal: AbortSignal): Promise<ImportJob> {
-  return apiClient<ImportJob>(`/import/strava/jobs/${jobId}`, { signal })
-}
-
-async function uploadStravaZIPScan(
-  file: File,
-  onUploaded?: () => void,
-): Promise<{ source_path: string; scan_result: ScanResult }> {
-  const fd = new FormData()
-  fd.append('file', file)
-  return apiUploadWithProgress('/import/strava/upload-zip-scan', fd, onUploaded)
-}
-
-// ---------------------------------------------------------------------------
-// Default prefill paths
-// ---------------------------------------------------------------------------
-
-const DEFAULT_GARMIN_PATH = ''
-const DEFAULT_STRAVA_PATH = ''
-
-// ---------------------------------------------------------------------------
-// Main page with tabs
-// ---------------------------------------------------------------------------
-
-export type ImportSource = 'garmin' | 'strava' | 'komoot'
+export type ImportSource = ExportImportSource | 'komoot'
 type TabId = ImportSource | 'queue'
 
 export function ImportSourcePanel({ source }: { source: ImportSource }) {
-  const { t } = useTranslation()
   const { data: capabilities, isPending: capsLoading } = useQuery({
     queryKey: ['capabilities'],
     queryFn: getCapabilities,
@@ -98,41 +34,9 @@ export function ImportSourcePanel({ source }: { source: ImportSource }) {
   })
   const pathImportEnabled = capabilities?.import_path_enabled ?? false
 
-  if (source === 'garmin') {
-    return (
-      <ExportImportPanel
-        platform="garmin"
-        defaultPath={DEFAULT_GARMIN_PATH}
-        dirLabel={t('importsPage.sources.garmin.dirLabel')}
-        dirHint={t('importsPage.sources.garmin.dirHint')}
-        dirPlaceholder={t('importsPage.sources.garmin.dirPlaceholder')}
-        startFn={startGarminImportJob}
-        pollFn={getGarminImportJob}
-        scanZipFn={uploadGarminZIPScan}
-        pathImportEnabled={pathImportEnabled}
-        capsLoading={capsLoading}
-      />
-    )
-  }
+  if (source === 'komoot') return <KomootImportPanel />
 
-  if (source === 'strava') {
-    return (
-      <ExportImportPanel
-        platform="strava"
-        defaultPath={DEFAULT_STRAVA_PATH}
-        dirLabel={t('importsPage.sources.strava.dirLabel')}
-        dirHint={t('importsPage.sources.strava.dirHint')}
-        dirPlaceholder={t('importsPage.sources.strava.dirPlaceholder')}
-        startFn={startStravaImportJob}
-        pollFn={getStravaImportJob}
-        scanZipFn={uploadStravaZIPScan}
-        pathImportEnabled={pathImportEnabled}
-        capsLoading={capsLoading}
-      />
-    )
-  }
-
-  return <KomootImportPanel />
+  return <ExportImportPanel platform={source} pathImportEnabled={pathImportEnabled} capsLoading={capsLoading} />
 }
 
 export default function ImportPage() {

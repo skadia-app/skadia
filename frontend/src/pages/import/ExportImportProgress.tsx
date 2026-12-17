@@ -1,33 +1,21 @@
 import { useTranslation } from 'react-i18next'
+import type { ExportImportJob } from './exportImportApi'
 import { ImportJobLog, type ImportLogEntry } from './ImportJobLog'
 import { ImportJobProgress } from './ImportJobProgress'
 import { importCurrentModuleLabel } from './importLabels'
 
-export interface ImportJob {
-  id: string
-  status: string
-  source_path: string
-  total_modules: number
-  completed_modules: number
-  current_module: string | null
-  started_at: string | null
-  completed_at: string | null
-  created_at: string
-  errors?: string[] | null
-}
-
 interface ImportPhaseProps {
   jobId: string | null
-  job: ImportJob | null
+  job: ExportImportJob | null
   importing: boolean
   importError: string | null
   log: ImportLogEntry[]
-  progress: number
   fusionCount: number | null
 }
 
-export function ImportPhase({ jobId, job, importing, importError, log, progress, fusionCount }: ImportPhaseProps) {
+export function ExportImportProgress({ jobId, job, importing, importError, log, fusionCount }: ImportPhaseProps) {
   const { t } = useTranslation()
+  const progress = job && job.total_modules > 0 ? Math.round((job.completed_modules / job.total_modules) * 100) : 0
   return (
     <ImportJobProgress
       jobId={jobId}

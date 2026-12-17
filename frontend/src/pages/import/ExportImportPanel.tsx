@@ -1,52 +1,44 @@
 import { useState, useRef } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
-import {
-  scanGarminExport,
-  scanStravaExport,
-  getFusionQueue,
-  type ScanResult,
-  type ImportOptions,
-} from '@/api/importWizard'
+import { getFusionQueue, type ScanResult, type ImportOptions } from '@/api/importWizard'
 import { useImportJobPolling } from '@/hooks/useImportJobPolling'
 import { ConfigPhase, ScanResultsView, StepIndicator, type WizardPhase } from './ExportImportPhases'
-import { ImportPhase, type ImportJob } from './ExportImportProgress'
+import { ExportImportProgress } from './ExportImportProgress'
+import { exportImportApi, type ExportImportJob, type ExportImportSource } from './exportImportApi'
 import { saveImportJob } from './importJobStorage'
 import { importCurrentModuleLabel } from './importLabels'
 
 import { useImportJobLog } from './ImportJobLog'
 import { useImportJobCompletion, useImportJobReconnect } from './useImportJobLifecycle'
 
+const SOURCE_LABELS = {
+  garmin: {
+    title: 'importsPage.sources.garmin.dirLabel',
+    hint: 'importsPage.sources.garmin.dirHint',
+    placeholder: 'importsPage.sources.garmin.dirPlaceholder',
+  },
+  strava: {
+    title: 'importsPage.sources.strava.dirLabel',
+    hint: 'importsPage.sources.strava.dirHint',
+    placeholder: 'importsPage.sources.strava.dirPlaceholder',
+  },
+} as const
+
 interface ExportImportPanelProps {
-  platform: 'garmin' | 'strava'
-  defaultPath: string
-  dirLabel: string
-  dirHint: string
-  dirPlaceholder: string
-  startFn: (path: string, modules: string[], options: ImportOptions) => Promise<string>
-  pollFn: (jobId: string, signal: AbortSignal) => Promise<ImportJob>
-  scanZipFn: (file: File, onUploaded?: () => void) => Promise<{ source_path: string; scan_result: ScanResult }>
+  platform: ExportImportSource
   pathImportEnabled: boolean
   capsLoading: boolean
 }
 
-export function ExportImportPanel({
-  platform,
-  defaultPath,
-  dirLabel,
-  dirHint,
-  dirPlaceholder,
-  startFn,
-  pollFn,
-  scanZipFn,
-  pathImportEnabled,
-  capsLoading,
-}: ExportImportPanelProps) {
+export function ExportImportPanel({ platform, pathImportEnabled, capsLoading }: ExportImportPanelProps) {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
   const STORAGE_KEY = `skadia-import-job-${platform}`
+  const source = exportImportApi[platform]
+  const labels = SOURCE_LABELS[platform]
 
-  const [sourcePath, setSourcePath] = useState(defaultPath)
+  const [sourcePath, setSourcePath] = useState('')
   const [uploadStatus, setUploadStatus] = useState<'idle' | 'uploading' | 'scanning'>('idle')
   const [scanning, setScanning] = useState(false)
   const [scanError, setScanError] = useState<string | null>(null)
@@ -62,7 +54,7 @@ export function ExportImportPanel({
   // Import job state
   const hasAcknowledgedJobRef = useRef(false)
   const [jobId, setJobId] = useState<string | null>(null)
-  const [job, setJob] = useState<ImportJob | null>(null)
+  const [job, setJob] = useState<ExportImportJob | null>(null)
   const [importing, setImporting] = useState(false)
   const [importError, setImportError] = useState<string | null>(null)
   const { log, appendLog, clearLog } = useImportJobLog()
@@ -71,7 +63,7 @@ export function ExportImportPanel({
 
   const lastModuleRef = useRef<string | null>(null)
 
-  useImportJobPolling(jobId, pollFn, j => {
+  useImportJobPolling(jobId, source.fetchJob, j => {
     setJob(j)
 
     if (j.current_module && j.current_module !== lastModuleRef.current) {
@@ -91,7 +83,7 @@ export function ExportImportPanel({
   useImportJobReconnect({
     storageKey: STORAGE_KEY,
     hasAcknowledgedJobRef,
-    fetchJob: pollFn,
+    fetchJob: source.fetchJob,
     onReconnect: savedId => {
       setJobId(savedId)
       setPhase('import')
@@ -116,8 +108,7 @@ export function ExportImportPanel({
     setScanError(null)
     setScanResult(null)
     try {
-      const fn = platform === 'garmin' ? scanGarminExport : scanStravaExport
-      const result = await fn(path)
+      const result = await source.scan(path)
       setScanResult(result)
       // Phase stays "scan"; the user reviews results and continues explicitly.
     } catch (e) {
@@ -134,7 +125,7 @@ export function ExportImportPanel({
     clearLog()
 
     try {
-      const { source_path, scan_result } = await scanZipFn(file, () => setUploadStatus('scanning'))
+      const { source_path, scan_result } = await source.uploadZip(file, () => setUploadStatus('scanning'))
       setSourcePath(source_path)
       setScanResult(scan_result)
       const cats = Object.entries(scan_result)
@@ -173,7 +164,7 @@ export function ExportImportPanel({
             .map(([cat]) => cat)
         : categoriesToImport
 
-      const id = await startFn(sourcePath.trim(), modulesToRun, importOptions)
+      const id = await source.start(sourcePath.trim(), modulesToRun, importOptions)
       if (typeof id !== 'string' || id.trim().length === 0) throw new Error(t('importsPage.log.importFailed'))
 
       hasAcknowledgedJobRef.current = true
@@ -193,8 +184,6 @@ export function ExportImportPanel({
       // Stay on import phase so the error is visible — do NOT go back to config silently
     }
   }
-
-  const progress = job && job.total_modules > 0 ? Math.round((job.completed_modules / job.total_modules) * 100) : 0
 
   return (
     <div className="space-y-6">
@@ -225,10 +214,10 @@ export function ExportImportPanel({
         <section className="border border-neutral-200 dark:border-neutral-800 rounded-xl p-6 space-y-4">
           <div>
             <h2 className="text-lg font-medium text-neutral-900 dark:text-neutral-100">
-              {pathImportEnabled ? dirLabel : t('importsPage.uploadExport')}
+              {pathImportEnabled ? t(labels.title) : t('importsPage.uploadExport')}
             </h2>
             <p className="text-sm text-neutral-500 dark:text-neutral-400 mt-1">
-              {pathImportEnabled ? dirHint : t('importsPage.uploadExportHint')}
+              {pathImportEnabled ? t(labels.hint) : t('importsPage.uploadExportHint')}
             </p>
           </div>
 
@@ -245,7 +234,7 @@ export function ExportImportPanel({
                   setScanError(null)
                 }
               }}
-              placeholder={dirPlaceholder}
+              placeholder={t(labels.placeholder)}
               disabled={(phase === 'import' && importing) || uploadStatus !== 'idle'}
               className="w-full rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 px-3 py-2 text-sm text-neutral-900 dark:text-neutral-100 placeholder-neutral-400 focus:outline-none focus:ring-2 focus:ring-accent-DEFAULT disabled:opacity-50 disabled:cursor-not-allowed"
             />
@@ -343,13 +332,12 @@ export function ExportImportPanel({
         )}
 
         {phase === 'import' && (
-          <ImportPhase
+          <ExportImportProgress
             jobId={jobId}
             job={job}
             importing={importing}
             importError={importError}
             log={log}
-            progress={progress}
             fusionCount={fusionCount}
           />
         )}
