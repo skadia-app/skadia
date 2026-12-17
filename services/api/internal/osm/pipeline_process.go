@@ -12,7 +12,6 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/skadia-app/skadia/services/api/internal/extproc"
@@ -100,7 +99,13 @@ func (p *Pipeline) runStagingImport(ctx context.Context, regionID string, config
 	cmd := extproc.Command(ctx, "osm2pgsql", args...)
 	cmd.Env = envVars
 
-	stderr, _ := cmd.StderrPipe()
+	// Let exec own the child-side pipe so Wait drains stderr and still applies
+	// WaitDelay when a descendant keeps the descriptor open. The scanner owns
+	// this in-process pipe until the writer closes after Wait.
+	stderr, stderrWriter := io.Pipe()
+	defer stderr.Close()
+	defer stderrWriter.Close()
+	cmd.Stderr = stderrWriter
 	importStart := time.Now()
 	if err := cmd.Start(); err != nil {
 		slog.Error("osm import: osm2pgsql start failed", "error", err)
@@ -111,31 +116,55 @@ func (p *Pipeline) runStagingImport(ctx context.Context, regionID string, config
 		return importStart, false
 	}
 
+	// Progress persistence can exceed WaitDelay. Keep it off the stderr drain
+	// path, coalescing pending updates instead of blocking the child or exec's
+	// pipe copier. A single worker preserves order and delivers the final value.
+	progress := make(chan int64, 1)
+	progressDone := make(chan struct{})
+	go func() {
+		defer close(progressDone)
+		for current := range progress {
+			reporter.SetProgress(current)
+		}
+	}()
+	reportProgress := func(current int64) {
+		select {
+		case progress <- current:
+		default:
+			select {
+			case <-progress:
+			default: // The worker already took the pending value.
+			}
+			// The scanner is the only sender, so this slot stays available.
+			progress <- current
+		}
+	}
+
 	var lastLines []string
-	var lastLinesMu sync.Mutex
+	stderrDone := make(chan struct{})
 
 	go func() {
+		defer close(stderrDone)
+		defer close(progress)
 		scanner := bufio.NewScanner(stderr)
 		scanner.Buffer(make([]byte, 0, 1024*1024), 1024*1024)
 		for scanner.Scan() {
 			line := scanner.Text()
 			slog.Info("osm2pgsql", "line", line)
 
-			lastLinesMu.Lock()
 			lastLines = append(lastLines, line)
 			if len(lastLines) > 5 {
 				lastLines = lastLines[len(lastLines)-5:]
 			}
-			lastLinesMu.Unlock()
 
 			if m := osmProgressNodeRe.FindStringSubmatch(line); len(m) > 1 {
 				if n, err := strconv.Atoi(m[1]); err == nil {
-					reporter.SetProgress(int64(n) * 1000)
+					reportProgress(int64(n) * 1000)
 				}
 			}
 			if m := osmProgressWayRe.FindStringSubmatch(line); len(m) > 1 {
 				if n, err := strconv.Atoi(m[1]); err == nil {
-					reporter.SetProgress(int64(n) * 1000)
+					reportProgress(int64(n) * 1000)
 				}
 			}
 		}
@@ -147,10 +176,12 @@ func (p *Pipeline) runStagingImport(ctx context.Context, regionID string, config
 		}
 	}()
 
-	if err := cmd.Wait(); err != nil {
-		lastLinesMu.Lock()
+	err := cmd.Wait()
+	stderrWriter.Close()
+	<-stderrDone   // Includes the last partial line and diagnostic tail.
+	<-progressDone // No callback can overwrite a later phase or failure.
+	if err != nil {
 		errDetail := strings.Join(lastLines, "\n")
-		lastLinesMu.Unlock()
 		slog.Error("osm import: osm2pgsql failed", "error", err, "last_output", errDetail)
 		reportPipelineFailure(reporter, "osm.import.osm2pgsql_failed", map[string]any{
 			"region_id":      regionID,
