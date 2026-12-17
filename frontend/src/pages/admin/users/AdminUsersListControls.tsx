@@ -99,7 +99,7 @@ export function AdminUsersPagination({
         >
           {t('common.back')}
         </button>
-        <span>{t('adminUsers.pagination.page', { current: currentPage, total: totalPages })}</span>
+        <span>{t('adminUsers.pagination.page', { page: currentPage, total: totalPages })}</span>
         <button
           onClick={nextPage}
           disabled={!hasNext}

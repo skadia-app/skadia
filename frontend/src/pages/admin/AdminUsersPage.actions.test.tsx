@@ -117,6 +117,43 @@ describe('AdminUsersPage actions', () => {
     mocks.adminRenameUser.mockResolvedValue({ status: 'ok' })
   })
 
+  it.each([
+    ['de', 'Seite 1', 'Seite 2'],
+    ['en', 'Page 1', 'Page 2'],
+    ['fr', 'Page 1', 'Page 2'],
+    ['it', 'Pagina 1', 'Pagina 2'],
+    ['es', 'Página 1', 'Página 2'],
+  ])('interpolates the current page in %s while navigating', async (language, firstPage, lastPage) => {
+    await i18n.changeLanguage(language)
+    mocks.getAdminUsers.mockImplementation(async ({ offset }: { offset: number }) => ({
+      users: [otherUser],
+      total: 55,
+      limit: 50,
+      offset,
+    }))
+    renderPage()
+    await screen.findByRole('row', { name: /^mock-user / })
+    expect(screen.getByText(firstPage)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: i18n.t('common.back') })).toBeDisabled()
+
+    await userEvent.click(screen.getByRole('button', { name: i18n.t('common.next') }))
+    await waitFor(() => expect(mocks.getAdminUsers).toHaveBeenLastCalledWith(expect.objectContaining({ offset: 50 })))
+    expect(await screen.findByText(lastPage)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: i18n.t('common.next') })).toBeDisabled()
+
+    await userEvent.click(screen.getByRole('button', { name: i18n.t('common.back') }))
+    expect(await screen.findByText(firstPage)).toBeInTheDocument()
+  })
+
+  it('shows a numeric first page when no users match', async () => {
+    mocks.getAdminUsers.mockResolvedValue({ users: [], total: 0, limit: 50, offset: 0 })
+    renderPage()
+    await screen.findByText('No users found.')
+    expect(screen.getByText('Page 1')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Back' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Next' })).toBeDisabled()
+  })
+
   it('creates a user by invitation without a password', async () => {
     renderPage()
     await userEvent.click(screen.getByRole('button', { name: 'Create user' }))

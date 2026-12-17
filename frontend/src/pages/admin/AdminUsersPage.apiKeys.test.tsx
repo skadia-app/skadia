@@ -1,6 +1,6 @@
 import '@testing-library/jest-dom/vitest'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, waitFor } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { I18nProvider } from '@/i18n/I18nProvider'
@@ -152,6 +152,7 @@ describe('AdminUsersPage API keys management', () => {
 
     expect(await screen.findByText('API Keys — alice')).toBeInTheDocument()
     expect(await screen.findByText('Watch Uploader')).toBeInTheDocument()
+    expect(within(screen.getByRole('dialog')).getByText('Page 1')).toBeInTheDocument()
     expect(screen.getByText('198.51.100.5')).toBeInTheDocument()
 
     // Revoke single key requires confirmation first.
@@ -167,6 +168,7 @@ describe('AdminUsersPage API keys management', () => {
     const nextButtons = screen.getAllByRole('button', { name: 'Next' })
     await userEvent.click(nextButtons[nextButtons.length - 1])
     expect(await screen.findByText('Legacy Sync')).toBeInTheDocument()
+    expect(within(screen.getByRole('dialog')).getByText('Page 2')).toBeInTheDocument()
 
     // Revoke all keys button inside dialog requires confirmation first.
     await userEvent.click(screen.getByRole('button', { name: 'Revoke all API keys' }))

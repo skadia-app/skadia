@@ -207,7 +207,7 @@ export function UserApiKeysDialog({ user, onClose }: { user: AdminUser; onClose:
               >
                 {t('common.back')}
               </button>
-              <span>{t('adminUsers.pagination.page', { current: currentPage, total: totalPages })}</span>
+              <span>{t('adminUsers.pagination.page', { page: currentPage, total: totalPages })}</span>
               <button
                 type="button"
                 onClick={() => setOffset(offset + KEYS_PAGE_SIZE)}
