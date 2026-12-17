@@ -27,8 +27,9 @@ import { SettingsSection as Section } from '@/components/ui/SettingsSection'
 import ApiKeysSection from './ApiKeysSection'
 import { getAccountErrorMessage } from './account/accountErrorMessage'
 import { abortableSleep } from './account/abortableSleep'
+import { MultipartFilesPicker, SingleZipPicker } from './account/BackupImportFilePicker'
+import { BackupImportProgress, BackupImportResult } from './account/BackupImportStatus'
 import {
-  formatBytes,
   formatDataImportProgressMessage,
   parseImportResult,
   webImportPartLimitBytes,
@@ -182,6 +183,16 @@ function DataImportSection() {
     }
   }
 
+  function handleSingleFileSelection(file: File | null) {
+    if (file && !file.name.toLowerCase().endsWith('.zip')) {
+      setSelectedFile(null)
+      setSingleFileError(t('account.dataImport.zipRequired'))
+      return
+    }
+    setSingleFileError(null)
+    setSelectedFile(file)
+  }
+
   async function handleMultipartFileSelection(files: FileList | null) {
     const selected = Array.from(files ?? [])
     setMultipartFiles(selected)
@@ -290,8 +301,6 @@ function DataImportSection() {
             !multipartError,
         )
 
-  const progressPct = progressTotal > 0 ? Math.round((progressCurrent / progressTotal) * 100) : 0
-
   return (
     <Section title={t('account.dataImport.title')} description={t('account.dataImport.description')}>
       {phase === 'upload' && (
@@ -314,110 +323,24 @@ function DataImportSection() {
           </div>
 
           {importMode === 'single' ? (
-            <>
-              <div className="flex items-center gap-3">
-                <input
-                  ref={fileInputRef}
-                  type="file"
-                  accept=".zip,application/zip,application/x-zip-compressed"
-                  className="hidden"
-                  onChange={e => {
-                    const file = e.target.files?.[0] ?? null
-                    e.target.value = ''
-                    if (file && !file.name.toLowerCase().endsWith('.zip')) {
-                      setSelectedFile(null)
-                      setSingleFileError(t('account.dataImport.zipRequired'))
-                      return
-                    }
-                    setSingleFileError(null)
-                    setSelectedFile(file)
-                  }}
-                />
-                <button
-                  type="button"
-                  onClick={() => fileInputRef.current?.click()}
-                  className="px-3 py-1.5 rounded-lg border border-neutral-200 dark:border-neutral-700 text-sm text-neutral-700 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-neutral-800 transition-colors cursor-pointer"
-                >
-                  {t('account.dataImport.selectFile')}
-                </button>
-                <span className="text-sm text-neutral-500 dark:text-neutral-400 truncate max-w-xs">
-                  {selectedFile ? selectedFile.name : t('account.dataImport.noFileSelected')}
-                </span>
-              </div>
-              {singleFileError && <p className="text-xs text-red-600 dark:text-red-400">{singleFileError}</p>}
-              <p className="text-xs text-neutral-400 dark:text-neutral-500">{t('account.dataImport.uploadHint')}</p>
-            </>
+            <SingleZipPicker
+              inputRef={fileInputRef}
+              selectedFile={selectedFile}
+              singleFileError={singleFileError}
+              onSelect={handleSingleFileSelection}
+            />
           ) : (
-            <div className="space-y-3">
-              <div className="flex items-center gap-3">
-                <input
-                  ref={multipartInputRef}
-                  aria-label={t('account.dataImport.multipartFilesAria')}
-                  type="file"
-                  accept=".json,.zip,application/json,application/zip,application/x-zip-compressed"
-                  multiple
-                  className="hidden"
-                  onChange={e => {
-                    const files = e.target.files
-                    void handleMultipartFileSelection(files)
-                    e.target.value = ''
-                  }}
-                />
-                <button
-                  type="button"
-                  onClick={() => multipartInputRef.current?.click()}
-                  className="px-3 py-1.5 rounded-lg border border-neutral-200 dark:border-neutral-700 text-sm text-neutral-700 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-neutral-800 transition-colors cursor-pointer"
-                >
-                  {t('account.dataImport.selectMultipartFiles')}
-                </button>
-                <span className="text-sm text-neutral-500 dark:text-neutral-400">
-                  {multipartFiles.length > 0
-                    ? t('account.dataImport.fileCountSelected', { count: multipartFiles.length })
-                    : t('account.dataImport.noFileSelected')}
-                </span>
-              </div>
-              {multipartError && <p className="text-xs text-red-600 dark:text-red-400">{multipartError}</p>}
-              {multipartManifest && (
-                <div className="rounded-lg border border-neutral-200 dark:border-neutral-700 divide-y divide-neutral-200 dark:divide-neutral-800">
-                  {multipartParts.map(part => {
-                    const file = multipartFileByName.get(part.name)
-                    const tooLarge = Boolean(file && file.size > webImportPartLimitBytes)
-                    return (
-                      <div key={part.name} className="flex items-center justify-between gap-3 px-3 py-2 text-xs">
-                        <div className="min-w-0">
-                          <p className="truncate font-medium text-neutral-700 dark:text-neutral-300">{part.name}</p>
-                          <p
-                            className={
-                              tooLarge ? 'text-red-600 dark:text-red-400' : 'text-neutral-500 dark:text-neutral-500'
-                            }
-                          >
-                            {file ? formatBytes(file.size) : t('account.dataImport.missing')}
-                            {tooLarge ? t('account.dataImport.webUploadLimitExceededSuffix') : ''}
-                          </p>
-                        </div>
-                        <span
-                          className={
-                            file && !tooLarge
-                              ? 'text-green-600 dark:text-green-400'
-                              : 'text-neutral-400 dark:text-neutral-500'
-                          }
-                        >
-                          {file && !tooLarge ? t('account.dataImport.ready') : t('account.dataImport.open')}
-                        </span>
-                      </div>
-                    )
-                  })}
-                </div>
-              )}
-              {multipartMissingNames.length > 0 && (
-                <p className="text-xs text-red-600 dark:text-red-400">
-                  {t('account.dataImport.missingParts', { parts: multipartMissingNames.join(', ') })}
-                </p>
-              )}
-              {multipartOversizedFiles.length > 0 && (
-                <p className="text-xs text-red-600 dark:text-red-400">{t('account.dataImport.oversizedPartsHint')}</p>
-              )}
-            </div>
+            <MultipartFilesPicker
+              inputRef={multipartInputRef}
+              selectedCount={multipartFiles.length}
+              hasManifest={Boolean(multipartManifest)}
+              parts={multipartParts}
+              fileByName={multipartFileByName}
+              error={multipartError}
+              missingNames={multipartMissingNames}
+              hasOversizedParts={multipartOversizedFiles.length > 0}
+              onSelect={handleMultipartFileSelection}
+            />
           )}
 
           <div className="flex items-center gap-3">
@@ -445,100 +368,21 @@ function DataImportSection() {
       )}
 
       {phase === 'progress' && (
-        <div className="space-y-4">
-          {/* Progress bar */}
-          <div className="space-y-1">
-            <div className="flex justify-between text-xs text-neutral-500 dark:text-neutral-400">
-              <span>
-                {progressTotal > 0 ? `${progressCurrent} / ${progressTotal}` : t('account.dataImport.processing')}
-              </span>
-              {progressTotal > 0 && <span>{progressPct} %</span>}
-            </div>
-            <div className="h-2 rounded-full bg-neutral-200 dark:bg-neutral-700 overflow-hidden">
-              <div
-                className="h-full bg-accent-DEFAULT rounded-full transition-all duration-500"
-                style={{ width: progressTotal > 0 ? `${progressPct}%` : '100%' }}
-              />
-            </div>
-          </div>
-
-          {/* Scrolling log */}
-          <div className="h-48 overflow-y-auto rounded-lg bg-neutral-50 dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-700 p-3 font-mono text-xs text-neutral-700 dark:text-neutral-300 space-y-0.5">
-            {logLines.length === 0 && (
-              <p className="text-neutral-400 dark:text-neutral-500">{t('account.dataImport.waitingForStatus')}</p>
-            )}
-            {logLines.map((line, idx) => (
-              <p
-                key={idx}
-                className={line.startsWith('●') ? 'text-accent-DEFAULT' : 'text-green-600 dark:text-green-400'}
-              >
-                {line}
-              </p>
-            ))}
-            <div ref={logEndRef} />
-          </div>
-        </div>
+        <BackupImportProgress
+          progressCurrent={progressCurrent}
+          progressTotal={progressTotal}
+          logLines={logLines}
+          logEndRef={logEndRef}
+        />
       )}
 
       {phase === 'result' && result && (
-        <div className="space-y-4">
-          {/* Summary row */}
-          <div className="flex flex-wrap gap-4 text-sm">
-            <span className="text-green-600 dark:text-green-400 font-medium">
-              {t('account.dataImport.resultImported', { count: result.imported })}
-            </span>
-            {result.skipped > 0 && (
-              <span className="text-neutral-500 dark:text-neutral-400">
-                {t('account.dataImport.resultSkipped', { count: result.skipped })}
-              </span>
-            )}
-            {result.errors.length > 0 && (
-              <span className="text-red-600 dark:text-red-400">
-                {t('account.dataImport.resultErrors', { count: result.errors.length })}
-              </span>
-            )}
-          </div>
-
-          {/* Collapsible error list */}
-          {result.errors.length > 0 && (
-            <div className="rounded-lg border border-red-200 dark:border-red-800 overflow-hidden">
-              <button
-                type="button"
-                onClick={() => setErrorsExpanded(v => !v)}
-                className="w-full flex items-center justify-between px-3 py-2 text-sm font-medium text-red-700 dark:text-red-400 bg-red-50 dark:bg-red-950/30 hover:bg-red-100 dark:hover:bg-red-950/50 transition-colors cursor-pointer"
-              >
-                {t('account.dataImport.errorsHeading')}
-                <span className="text-xs">{errorsExpanded ? '▲' : '▼'}</span>
-              </button>
-              {errorsExpanded && (
-                <ul className="px-3 py-2 space-y-1 font-mono text-xs text-neutral-700 dark:text-neutral-300 max-h-40 overflow-y-auto">
-                  {result.errors.map((err, idx) => (
-                    <li key={idx} className="text-red-600 dark:text-red-400">
-                      {err}
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </div>
-          )}
-
-          {/* Hint: enrichment */}
-          <p className="text-xs text-neutral-500 dark:text-neutral-400">
-            {t('account.dataImport.resultEnrichmentHint')}
-          </p>
-
-          {/* Hint: OAuth */}
-          <p className="text-xs text-neutral-500 dark:text-neutral-400">{t('account.dataImport.resultOAuthHint')}</p>
-
-          {/* New import button */}
-          <button
-            type="button"
-            onClick={handleReset}
-            className="px-4 py-2 rounded-lg border border-neutral-200 dark:border-neutral-700 text-sm text-neutral-700 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-neutral-800 transition-colors cursor-pointer"
-          >
-            {t('account.dataImport.newImport')}
-          </button>
-        </div>
+        <BackupImportResult
+          result={result}
+          errorsExpanded={errorsExpanded}
+          onToggleErrors={() => setErrorsExpanded(v => !v)}
+          onReset={handleReset}
+        />
       )}
     </Section>
   )

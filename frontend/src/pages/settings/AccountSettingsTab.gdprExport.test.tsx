@@ -14,6 +14,8 @@ const apiMock = vi.hoisted(() => ({
   createMultipartDataImport: vi.fn(),
   uploadMultipartDataImportPart: vi.fn(),
   startMultipartDataImport: vi.fn(),
+  startDataImport: vi.fn(),
+  getDataImportStatus: vi.fn().mockResolvedValue({ job_id: 'import-1', status: 'running' }),
   setUnits: vi.fn(),
   setLocale: vi.fn(),
   hasPassword: true,
@@ -53,7 +55,8 @@ vi.mock('@/api/auth', async () => {
       active_count: 0,
       available_scopes: [],
     }),
-    getDataImportStatus: vi.fn().mockResolvedValue({ job_id: 'import-1', status: 'running' }),
+    getDataImportStatus: apiMock.getDataImportStatus,
+    startDataImport: apiMock.startDataImport,
     getLatestDataExport: apiMock.getLatestDataExport,
     createDataExportDownloadSession: apiMock.createDataExportDownloadSession,
     createMultipartDataImport: apiMock.createMultipartDataImport,
@@ -245,6 +248,33 @@ describe('AccountSettingsTab multipart GDPR import', () => {
       expect(apiMock.uploadMultipartDataImportPart).toHaveBeenNthCalledWith(2, 'import-1', files)
       expect(apiMock.startMultipartDataImport).toHaveBeenCalledWith('import-1')
     })
+  })
+
+  it('shows progress, then opens result details and resets for another import', async () => {
+    apiMock.startDataImport.mockResolvedValue({ job_id: 'import-result', status: 'running' })
+    apiMock.getDataImportStatus.mockResolvedValueOnce({
+      job_id: 'import-result',
+      status: 'completed',
+      entities_imported: 2,
+      entities_skipped: 1,
+      entities_failed: 1,
+      error: 'Synthetic test detail',
+    })
+    const { container } = renderSettings()
+    const file = new File(['synthetic contents'], 'example.zip', { type: 'application/zip' })
+    await userEvent.upload(container.querySelector('input[type="file"]') as HTMLInputElement, file)
+    await userEvent.click(screen.getByRole('button', { name: 'Import starten' }))
+
+    expect(await screen.findByText('Warte auf Status-Updates...')).toBeInTheDocument()
+    expect(apiMock.startDataImport).toHaveBeenCalledWith(file)
+    expect(await screen.findByText('2 importiert', {}, { timeout: 4000 })).toBeInTheDocument()
+    expect(screen.getByText('1 übersprungen')).toBeInTheDocument()
+    expect(screen.queryByText('Synthetic test detail')).not.toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: /Fehlerdetails/ }))
+    expect(screen.getByText('Synthetic test detail')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Neuer Import' }))
+    expect(screen.getByRole('button', { name: 'Import starten' })).toBeDisabled()
+    expect(screen.queryByText('Synthetic test detail')).not.toBeInTheDocument()
   })
 
   it('localizes import progress without exposing backend message text', () => {
