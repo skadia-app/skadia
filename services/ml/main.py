@@ -20,7 +20,8 @@ from config import (
     storage_readiness_degraded,
 )
 from db import close_pool, get_pool
-from nats_consumer import get_metrics, start_consumers
+from nats_consumer import start_consumers
+from nats_runtime import get_metrics
 
 log_level = os.getenv("LOG_LEVEL", "INFO").upper()
 

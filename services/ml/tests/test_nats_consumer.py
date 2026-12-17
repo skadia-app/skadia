@@ -21,6 +21,8 @@ import types
 import asyncpg
 import pytest
 
+import nats_runtime
+
 # nats_consumer pulls aioboto3 + nats + sklearn (via analytics) at import-time;
 # the dev venv may be minimal (asyncpg + pytest only). Try importing real
 # packages first and only inject stubs on ImportError so collection order can
@@ -1106,7 +1108,7 @@ async def test_module_failure_isolation(conn, patch_pool, monkeypatch):
     async def _boom(_conn, _uid):
         raise RuntimeError("clusters exploded")
 
-    before = nats_consumer.get_metrics()
+    before = nats_runtime.get_metrics()
     await nats_consumer._upsert_analytics_cache(conn, uid, "clusters", [{"id": 42}])
     monkeypatch.setattr(nats_consumer, "cluster_activities", _boom)
 
@@ -1119,7 +1121,7 @@ async def test_module_failure_isolation(conn, patch_pool, monkeypatch):
         "SELECT data FROM analytics_cache WHERE user_id=$1::uuid AND cache_key='clusters'", uid
     )
     assert json.loads(cached) == [{"id": 42}]
-    after = nats_consumer.get_metrics()
+    after = nats_runtime.get_metrics()
     assert after["errors_total"] == before["errors_total"] + 1
     assert after["clustering_errors_total"] == before["clustering_errors_total"] + 1
     assert after["processed_total"] == before["processed_total"]
@@ -1176,7 +1178,7 @@ def test_bounded_semaphore_map_cap():
     10 001 distinct keys (all idle), the map must not exceed 10 000.
     """
     cap = 10_000
-    sm = nats_consumer._BoundedSemaphoreMap(initial_value=2, cap=cap, ttl=3600)
+    sm = nats_runtime._BoundedSemaphoreMap(initial_value=2, cap=cap, ttl=3600)
     for i in range(cap + 1):
         _ = sm[f"user-{i}"]
 
@@ -1190,7 +1192,7 @@ def test_bounded_semaphore_map_ttl_eviction():
     monkeypatch time.monotonic to simulate passage of time.
     """
     ttl = 10  # 10 s TTL for the test
-    sm = nats_consumer._BoundedSemaphoreMap(initial_value=2, cap=10_000, ttl=ttl)
+    sm = nats_runtime._BoundedSemaphoreMap(initial_value=2, cap=10_000, ttl=ttl)
 
     real_mono = time.monotonic
 
@@ -1201,8 +1203,8 @@ def test_bounded_semaphore_map_ttl_eviction():
     def fake_mono():
         return mono_calls[0]
 
-    original = nats_consumer.time.monotonic
-    nats_consumer.time.monotonic = fake_mono
+    original = nats_runtime.time.monotonic
+    nats_runtime.time.monotonic = fake_mono
     try:
         sem_a_first = sm["user-A"]
         assert sem_a_first._value == 2
@@ -1218,7 +1220,7 @@ def test_bounded_semaphore_map_ttl_eviction():
         # Accessing user-A again must create a brand-new semaphore.
         sem_a_second = sm["user-A"]
     finally:
-        nats_consumer.time.monotonic = original
+        nats_runtime.time.monotonic = original
 
     # A fresh Semaphore has _value == initial_value (2).
     assert sem_a_second._value == 2
@@ -1233,7 +1235,7 @@ def test_bounded_semaphore_map_acquired_never_evicted():
     coroutines permanently blocked on a semaphore that no-one will release.
     """
     cap = 5
-    sm = nats_consumer._BoundedSemaphoreMap(initial_value=1, cap=cap, ttl=3600)
+    sm = nats_runtime._BoundedSemaphoreMap(initial_value=1, cap=cap, ttl=3600)
 
     # Acquire user-protected's semaphore synchronously (no await needed for
     # Semaphore._value manipulation in a unit test — we set _value directly to
@@ -1261,7 +1263,7 @@ def test_bounded_semaphore_map_logs_warning_above_double_cap(caplog):
     import logging
 
     cap = 3
-    sm = nats_consumer._BoundedSemaphoreMap(initial_value=1, cap=cap, ttl=3600)
+    sm = nats_runtime._BoundedSemaphoreMap(initial_value=1, cap=cap, ttl=3600)
 
     # Directly inject 2*cap+1 locked (stuck) semaphores into the internal store
     # without going through __getitem__ so that eviction is not triggered
