@@ -1,9 +1,8 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { renderHook, waitFor, act } from '@testing-library/react'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import {
-  ToastProvider,
   useRoutePlanner,
+  createNullProfileFixture,
   addToastMock,
   computeInternalRouteMock,
   makeTestRoute,
@@ -11,16 +10,10 @@ import {
 import { makeFakeSuggestion } from '@/test-utils/routeFixtures'
 
 describe('useRoutePlanner loading without an initial profile', () => {
-  let qc: QueryClient
+  const { reset, wrapper } = createNullProfileFixture()
 
   beforeEach(async () => {
-    qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-    addToastMock.mockClear()
-    localStorage.removeItem('skadia-routing-profile')
-
-    const { getProfileDefaults, cacheServerDefaults } = await import('@/lib/routingProfiles')
-    vi.mocked(getProfileDefaults).mockReturnValue(null)
-    vi.mocked(cacheServerDefaults).mockReset()
+    await reset()
 
     const { getProfileDefaults: fetchProfileDefaults } = await import('@/api/routes')
     vi.mocked(fetchProfileDefaults).mockResolvedValue({
@@ -28,12 +21,6 @@ describe('useRoutePlanner loading without an initial profile', () => {
       uphill_cost: 7,
     } as any)
   })
-
-  const wrapper = ({ children }: { children: React.ReactNode }) => (
-    <ToastProvider>
-      <QueryClientProvider client={qc}>{children}</QueryClientProvider>
-    </ToastProvider>
-  )
 
   it('loadSuggestion setzt 2 Waypoints + 1 Segment mit voller Geometrie', async () => {
     const { getProfileDefaults } = await import('@/lib/routingProfiles')

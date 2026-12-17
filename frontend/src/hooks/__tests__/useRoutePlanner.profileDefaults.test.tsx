@@ -1,9 +1,9 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { renderHook, waitFor, act } from '@testing-library/react'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import type { QueryClient } from '@tanstack/react-query'
 import {
-  ToastProvider,
   useRoutePlanner,
+  createNullProfileFixture,
   addToastMock,
   computeInternalRouteMock,
   makeTestRoute,
@@ -11,15 +11,10 @@ import {
 
 describe('useRoutePlanner profile lifecycle without an initial profile', () => {
   let qc: QueryClient
+  const { reset, wrapper } = createNullProfileFixture()
 
   beforeEach(async () => {
-    qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-    addToastMock.mockClear()
-    localStorage.removeItem('skadia-routing-profile')
-
-    const { getProfileDefaults, cacheServerDefaults } = await import('@/lib/routingProfiles')
-    vi.mocked(getProfileDefaults).mockReturnValue(null)
-    vi.mocked(cacheServerDefaults).mockReset()
+    qc = await reset()
 
     const { getProfileDefaults: fetchProfileDefaults } = await import('@/api/routes')
     // Loading a route can leave a one-shot mount response unconsumed.
@@ -29,12 +24,6 @@ describe('useRoutePlanner profile lifecycle without an initial profile', () => {
       uphill_cost: 7,
     } as any)
   })
-
-  const wrapper = ({ children }: { children: React.ReactNode }) => (
-    <ToastProvider>
-      <QueryClientProvider client={qc}>{children}</QueryClientProvider>
-    </ToastProvider>
-  )
 
   it('starts with profile.status === loading before server fetch', () => {
     const { result } = renderHook(() => useRoutePlanner(), { wrapper })
