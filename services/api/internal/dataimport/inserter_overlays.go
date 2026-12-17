@@ -107,3 +107,35 @@ func uuidExists(ctx context.Context, tx pgx.Tx, table, column, id string) (bool,
 	}
 	return exists, nil
 }
+
+// prepareTargetImportRow remaps target ownership and visibility before
+// any target record or overlay can be written into the restoring account.
+func prepareTargetImportRow(table string, out map[string]any, idMap *IDMap, userID string) {
+	switch table {
+	case "target_places", "target_regions", "target_collections":
+		out["lifecycle_owner_kind"] = "user"
+		out["lifecycle_owner_ref"] = nil
+		out["created_by"] = userID
+		out["visibility"] = "private"
+		out["access_scope_id"] = nil
+	case "target_collection_members":
+		out["added_by"] = userID
+	case "target_activity_observations":
+		out["visibility"] = "private"
+		out["access_scope_id"] = nil
+		out["visibility_snapshot"] = "private"
+		out["authorization_mode"] = "owner"
+		out["source_match_id"] = nil
+		out["source_effort_id"] = nil
+		if oldVersionID, ok := stringVal(out["source_effort_segment_version_id"]); ok && oldVersionID != "" {
+			if newVersionID, exists := idMap.GetIfExists(oldVersionID); exists {
+				out["source_effort_segment_version_id"] = newVersionID
+			} else {
+				out["source_effort_segment_version_id"] = nil
+			}
+		}
+	case "target_reports", "target_user_content":
+		out["visibility"] = "private"
+		out["access_scope_id"] = nil
+	}
+}
