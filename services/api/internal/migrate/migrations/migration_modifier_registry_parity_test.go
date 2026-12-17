@@ -64,13 +64,11 @@ var systemModifierTagSyncSQLCoverage = map[string]systemModifierTagSyncSQLCovera
 	},
 }
 
-// systemModifierTagSyncSQLExclusions is the escape valve: a future modifier
-// with a `tag_sync:` block that intentionally has NO SQL trigger/resync
-// handling must list itself here together with the reason and the followup
-// plan that will eventually add coverage. The map is empty in the initial
-// implementation; populate sparingly and review in the next plan.
+// systemModifierTagSyncSQLExclusions lists modifiers whose `tag_sync:` blocks
+// intentionally have no SQL trigger/resync handling. Each exclusion must
+// explain why SQL handling is absent and how coverage will be added.
 var systemModifierTagSyncSQLExclusions = map[string]string{
-	// "future_modifier": "reason and tracking plan",
+	// "future_modifier": "reason and requirements for SQL coverage",
 }
 
 func TestMigrationSQLModifierContractsMatchGeneratedRegistry(t *testing.T) {
@@ -238,9 +236,8 @@ func assertSameStringSet(t *testing.T, got, want []string) {
 	}
 }
 
-// TestSystemModifierTagSyncSQLCoverageMatchesGeneratedRegistry is the parity
-// guard the plan calls out as Task 2. Every registry-backed `tag_sync`
-// modifier in the generated registry must either appear in
+// TestSystemModifierTagSyncSQLCoverageMatchesGeneratedRegistry checks SQL parity.
+// Every registry-backed `tag_sync` modifier must either appear in
 // systemModifierTagSyncSQLCoverage with current SQL handling or appear in
 // systemModifierTagSyncSQLExclusions with a tracking reason. A future fifth
 // modifier that adds a tag_sync block but no SQL trigger/resync coverage
@@ -272,7 +269,7 @@ func TestSystemModifierTagSyncSQLCoverageMatchesGeneratedRegistry(t *testing.T) 
 		sort.Strings(missingCoverage)
 		t.Fatalf("modifier keys have tag_sync in the generated registry but no SQL coverage: %v; "+
 			"add each to systemModifierTagSyncSQLCoverage or list in "+
-			"systemModifierTagSyncSQLExclusions with a tracking plan", missingCoverage)
+			"systemModifierTagSyncSQLExclusions with a reason for missing SQL coverage", missingCoverage)
 	}
 	// Coverage entries must point at modifier keys that still exist.
 	for key := range systemModifierTagSyncSQLCoverage {
@@ -502,7 +499,7 @@ func readHardeningSQLOrFatalf(t *testing.T) string {
 
 // TestSystemModifierReservedNameLiteralsMatchRegistry asserts that the exact
 // string literals for reserved system-tag names in the 000353 hardening SQL
-// match the registry (Critic Round-2 #11).
+// match the registry.
 //
 // The trigger and resync SQL hard-code reserved names as single-quoted SQL
 // string literals (e.g. 'Indoor', 'E-Bike'). The Go registry stores the same
@@ -537,7 +534,7 @@ func TestSystemModifierReservedNameLiteralsMatchRegistry(t *testing.T) {
 	for tagName, key := range registryTags {
 		literal := "'" + tagName + "'"
 		if !strings.Contains(upSQL, literal) {
-			t.Errorf("hardening SQL missing exact literal %s for modifier %s (Critic #11: case-sensitive name contract)",
+			t.Errorf("hardening SQL missing exact literal %s for modifier %s (case-sensitive name contract)",
 				literal, key)
 		}
 	}
@@ -577,13 +574,13 @@ func TestSystemModifierReservedNameLiteralsMatchRegistry(t *testing.T) {
 
 // TestSystemModifierOnlySportTypeHasSQLCoverage asserts that every registry
 // modifier with a non-empty OnlySportType has corresponding sport-type guard
-// expressions in the 000353 hardening SQL (Critic Round-2 #12).
+// expressions in the 000353 hardening SQL.
 //
-// The Go-side filterActivitiesForModifierAssign in tags_db.go loops the
+// The Go-side filterActivitiesForModifierAssign in tags_modifiers.go loops the
 // registry and applies OnlySportType filtering automatically. The SQL resync
 // function hard-codes the sport-type guard for each modifier. This test bridges
 // the gap: if a future modifier adds OnlySportType in the registry but nobody
-// updates the SQL, this test fails at review time rather than silently producing
+// updates the SQL, this test fails rather than silently producing
 // incorrect tag assignments.
 //
 // A future second OnlySportType modifier must:
@@ -608,7 +605,7 @@ func TestSystemModifierOnlySportTypeHasSQLCoverage(t *testing.T) {
 			}
 			t.Errorf("modifier %q has OnlySportType=%q in registry but is absent from "+
 				"systemModifierTagSyncSQLCoverage and systemModifierTagSyncSQLExclusions; "+
-				"add it to one of these maps (Critic #12)",
+				"add it to one of these maps",
 				key, sync.OnlySportType)
 			continue
 		}
@@ -625,12 +622,12 @@ func TestSystemModifierOnlySportTypeHasSQLCoverage(t *testing.T) {
 		sportGuard := "sport_type = '" + sync.OnlySportType + "'"
 
 		if !strings.Contains(upSQL, tagLiteral) {
-			t.Errorf("modifier %q: system tag literal %s not found in hardening SQL (Critic #12)",
+			t.Errorf("modifier %q: system tag literal %s not found in hardening SQL",
 				key, tagLiteral)
 		}
 		if !strings.Contains(upSQL, sportGuard) {
 			t.Errorf("modifier %q: sport-type guard %q not found in hardening SQL; "+
-				"the SQL resync function must filter by OnlySportType=%q for modifier %q (Critic #12)",
+				"the SQL resync function must filter by OnlySportType=%q for modifier %q",
 				key, sportGuard, sync.OnlySportType, key)
 		}
 	}
