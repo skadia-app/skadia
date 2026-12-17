@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"bytes"
 	"encoding/xml"
 	"net/http/httptest"
 	"strings"
@@ -77,5 +78,79 @@ func TestActivityTCXExportPreservesTotalsAndPositionlessPoints(t *testing.T) {
 	}
 	if points[0].Position.LatitudeDegrees != lat || points[0].DistanceMeters == nil || *points[0].DistanceMeters != distance || points[0].HeartRateBpm == nil || points[0].HeartRateBpm.Value != hr {
 		t.Fatalf("TCX first point = %+v", points[0])
+	}
+}
+
+// Keep the expected wire representation independent of the GPX model and encoder.
+func TestActivityGPXExportWireFormat(t *testing.T) {
+	at := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	title, emptyTitle := "Synthetic <track> & points", ""
+	lat, lng, zeroAltitude := 1.23456789, -2.34567891, 0.0
+	zeroSensor := int16(0)
+	streams := []model.StreamPoint{
+		{Time: at, Lat: &lat, Lng: &lng, AltitudeM: &zeroAltitude, HeartRate: &zeroSensor, Cadence: &zeroSensor, TemperatureC: &zeroSensor, PowerW: &zeroSensor},
+		{Time: at.Add(time.Second), Lat: &lat},
+		{Time: at.Add(2 * time.Second), Lng: &lng},
+		{Time: at.Add(3 * time.Second), Lat: &lat, Lng: &lng},
+	}
+	const populated = `<?xml version="1.0" encoding="UTF-8"?><gpx version="1.1" creator="Skadia" xmlns="http://www.topografix.com/GPX/1/1" xmlns:gpxtpx="http://www.garmin.com/xmlschemas/TrackPointExtension/v1">
+  <metadata>
+    <time>2026-01-02T03:04:05Z</time>
+  </metadata>
+  <trk>
+    <name>Synthetic &lt;track&gt; &amp; points</name>
+    <trkseg>
+      <trkpt lat="1.2345679" lon="-2.3456789">
+        <ele>0.0</ele>
+        <time>2026-01-02T03:04:05Z</time>
+        <extensions>
+          <gpxtpx:TrackPointExtension>
+            <gpxtpx:hr>0</gpxtpx:hr>
+            <gpxtpx:cad>0</gpxtpx:cad>
+            <gpxtpx:atemp>0</gpxtpx:atemp>
+            <gpxtpx:Extensions>
+              <power>0</power>
+            </gpxtpx:Extensions>
+          </gpxtpx:TrackPointExtension>
+        </extensions>
+      </trkpt>
+      <trkpt lat="1.2345679" lon="-2.3456789">
+        <time>2026-01-02T03:04:08Z</time>
+      </trkpt>
+    </trkseg>
+  </trk>
+</gpx>`
+	const empty = `<?xml version="1.0" encoding="UTF-8"?><gpx version="1.1" creator="Skadia" xmlns="http://www.topografix.com/GPX/1/1" xmlns:gpxtpx="http://www.garmin.com/xmlschemas/TrackPointExtension/v1">
+  <metadata>
+    <time>2026-01-02T03:04:05Z</time>
+  </metadata>
+  <trk>
+    <name>Activity</name>
+    <trkseg></trkseg>
+  </trk>
+</gpx>`
+	for _, tc := range []struct {
+		name    string
+		title   *string
+		streams []model.StreamPoint
+		want    string
+	}{
+		{"populated", &title, streams, populated},
+		{"nil title and no streams", nil, nil, empty},
+		{"empty title and no coordinates", &emptyTitle, streams[1:3], empty},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			activity := &model.Activity{StartedAt: at, Title: tc.title}
+			rec := httptest.NewRecorder()
+			exportGPX(rec, activity, tc.streams)
+			if got := rec.Body.String(); got != tc.want {
+				t.Errorf("HTTP GPX bytes differ: got\n%s\nwant\n%s", got, tc.want)
+			}
+			var zipped bytes.Buffer
+			writeGPXBytes(&zipped, activity, tc.streams)
+			if got := zipped.String(); got != tc.want {
+				t.Errorf("ZIP GPX bytes differ: got\n%s\nwant\n%s", got, tc.want)
+			}
+		})
 	}
 }
