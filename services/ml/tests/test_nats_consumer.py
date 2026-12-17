@@ -1103,13 +1103,15 @@ async def test_clustering_preserves_outer_user_context(conn: asyncpg.Connection)
 
 async def test_module_failure_isolation(conn, patch_pool, monkeypatch):
     """If cluster_activities raises, readiness still gets written."""
+    import nats_analytics
+
     uid = await seed_user(conn)
 
     async def _boom(_conn, _uid):
         raise RuntimeError("clusters exploded")
 
     before = nats_runtime.get_metrics()
-    await nats_consumer._upsert_analytics_cache(conn, uid, "clusters", [{"id": 42}])
+    await nats_analytics._upsert_analytics_cache(conn, uid, "clusters", [{"id": 42}])
     monkeypatch.setattr(nats_consumer, "cluster_activities", _boom)
 
     msg = _FakeMsg({"user_id": uid})
@@ -1307,3 +1309,71 @@ async def test_publish_progress_sanitizes_subject_for_strict_nats_validation():
         "skadia.enrichment.progress",
         "skadia.enrichment.progress",
     ]
+
+
+@pytest.mark.parametrize("cluster_fails", [False, True])
+@pytest.mark.parametrize("readiness_running", [False, True])
+@pytest.mark.asyncio
+async def test_analytics_dispatch_keeps_module_isolation_and_delivery_policy(
+    monkeypatch, cluster_fails, readiness_running
+):
+    calls = []
+    publisher = _FakePub()
+
+    class _Conn:
+        async def execute(self, query, *args):
+            calls.append(("cache", args))
+
+    async def get_pool():
+        return _FakePool(_Conn())
+
+    async def clusters(conn, user_id):
+        calls.append(("clusters", user_id))
+        if cluster_fails:
+            raise RuntimeError("synthetic clustering failure")
+        return [{"id": 42}]
+
+    async def readiness(conn, user_id, received_publisher):
+        assert received_publisher is publisher
+        calls.append(("readiness", user_id))
+        return {"refusal_reason": "already_running"} if readiness_running else {}
+
+    monkeypatch.setattr(nats_consumer, "get_pool", get_pool)
+    monkeypatch.setattr(nats_consumer, "cluster_activities", clusters)
+    monkeypatch.setattr(nats_consumer, "handle_readiness_message", readiness)
+    msg = _FakeMsg({"user_id": USER_ID})
+    before = nats_runtime.get_metrics()
+
+    await nats_consumer._process_analytics_message(msg, nc=None, publisher=publisher)
+
+    assert ("clusters", USER_ID) in calls
+    assert ("readiness", USER_ID) in calls
+    assert [args for name, args in calls if name == "cache"] == (
+        [] if cluster_fails else [(USER_ID, "clusters", '[{"id": 42}]')]
+    )
+    assert msg.acked == int(not readiness_running)
+    assert msg.naked == int(readiness_running)
+    after = nats_runtime.get_metrics()
+    assert after["active_tasks"] == before["active_tasks"]
+    assert after["errors_total"] - before["errors_total"] == int(cluster_fails)
+    assert after["clustering_errors_total"] - before["clustering_errors_total"] == int(cluster_fails)
+    assert after["processed_total"] - before["processed_total"] == int(not cluster_fails and not readiness_running)
+
+
+@pytest.mark.parametrize("delivery", [1, nats_consumer.MAX_RETRIES])
+@pytest.mark.asyncio
+async def test_analytics_dispatch_retries_pool_failure_until_terminal_delivery(monkeypatch, delivery):
+    async def get_pool():
+        raise RuntimeError("synthetic unavailable pool")
+
+    monkeypatch.setattr(nats_consumer, "get_pool", get_pool)
+    msg = _FakeMsg({"user_id": USER_ID})
+    msg.metadata.num_delivered = delivery
+    before = nats_runtime.get_metrics()
+
+    await nats_consumer._process_analytics_message(msg, nc=None, publisher=_FakePub())
+
+    assert msg.acked == int(delivery == nats_consumer.MAX_RETRIES)
+    assert msg.naked == int(delivery < nats_consumer.MAX_RETRIES)
+    assert nats_runtime.get_metrics()["active_tasks"] == before["active_tasks"]
+    assert nats_runtime.get_metrics()["errors_total"] == before["errors_total"] + 1
