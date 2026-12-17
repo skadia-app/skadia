@@ -2,10 +2,7 @@ import { useCallback } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { useUser } from '@/providers/UserProvider'
-import { useAccentColor, ACCENT_PALETTE, DEFAULT_ACCENT_COLOR, deriveAccentEntry } from '@/lib/accentColor'
-import ColorPicker from '@/components/ColorPicker'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { Link } from 'react-router-dom'
 import { getHotfolderSettings, updateHotfolderSettings } from '@/api/settings'
 import { useToast } from '@/lib/toast'
 import FileSchemaSettings from '@/components/FileSchemaSettings'
@@ -14,7 +11,6 @@ import ChatProfileSettings from '@/components/ChatProfileSettings'
 import UserLLMModelSettings from '@/components/UserLLMModelSettings'
 import ChatWriteToolSettings from '@/components/ChatWriteToolSettings'
 import ChatWriteTrustSettings from '@/components/ChatWriteTrustSettings'
-import { WeatherSettings } from '@/components/WeatherSettings'
 import AccountSettingsTab from '@/pages/settings/AccountSettingsTab'
 import AdminSettingsTab from '@/pages/settings/AdminSettingsTab'
 import { type AdminSubTab, resolveAdminSubTab } from '@/pages/settings/adminSubTabs'
@@ -24,16 +20,15 @@ import { ValuePlausibilitySettingsSection } from '@/pages/settings/ValuePlausibi
 import { UserCustomLayersSection } from '@/components/UserCustomLayersSection'
 import AvailableRegions, { GeodataAdminHint } from '@/components/geodata/AvailableRegions'
 import Toggle from '@/components/Toggle'
-import { SettingsSection } from '@/components/ui/SettingsSection'
 import { featureConfigured } from '@/lib/deploymentCapabilities'
 import { useCapabilities } from '@/hooks/useCapabilities'
 import { AutomatischeAnalysenSection } from '@/pages/settings/AnalysisSettingsSection'
 import { PhotoPreviewSection } from '@/pages/settings/PhotoPreviewSection'
 import { GeocodingFallbackSection, GeosearchOnlineSection } from '@/pages/settings/GeocodingSettingsSections'
-import { SportSettingsSection } from '@/pages/settings/SportSettingsSection'
 import { HeatmapSettingsSection } from '@/pages/settings/HeatmapSettingsSection'
 import { ImportSettingsSection } from '@/pages/settings/ImportSettingsSection'
 import { SettingsMobileNavigation, SettingsSidebar, type SettingsTab } from '@/pages/settings/SettingsNavigation'
+import { GeneralSettingsContent } from '@/pages/settings/GeneralSettingsContent'
 
 export { GeosearchOnlineSection }
 
@@ -47,7 +42,6 @@ export default function SettingsPage() {
   const { addToast } = useToast()
   const { t } = useTranslation()
   const queryClient = useQueryClient()
-  const { accent, setAccent } = useAccentColor()
   const { isAdmin } = useUser()
   const { data: capabilities } = useCapabilities()
   const [searchParams, setSearchParams] = useSearchParams()
@@ -167,65 +161,7 @@ export default function SettingsPage() {
               aria-labelledby="settings-tab-general"
               className="space-y-8"
             >
-              <div className="rounded-lg bg-neutral-50 dark:bg-neutral-800/50 border border-neutral-200 dark:border-neutral-700 px-4 py-3 text-sm text-neutral-600 dark:text-neutral-400">
-                {t('settingsPage.general.workshopHintPrefix')}{' '}
-                <Link to="/workshop" className="text-accent-DEFAULT hover:text-accent-600 font-medium">
-                  {t('settingsPage.general.workshopLink')}
-                </Link>
-                .
-              </div>
-
-              {/* Erscheinungsbild */}
-              <SettingsSection
-                title={t('settingsPage.general.appearanceTitle')}
-                description={t('settingsPage.general.appearanceDescription')}
-              >
-                <div className="flex flex-wrap items-center gap-3">
-                  <ColorPicker value={accent.shade500} onChange={hex => setAccent(deriveAccentEntry(hex))} />
-                  {accent.shade500.toLowerCase() !== DEFAULT_ACCENT_COLOR.toLowerCase() && (
-                    <button
-                      onClick={() => setAccent(ACCENT_PALETTE[0])}
-                      className="rounded-lg border border-neutral-200 dark:border-neutral-700 px-3 py-1.5 text-sm text-neutral-600 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-neutral-800 cursor-pointer transition-colors"
-                    >
-                      {t('settingsPage.general.resetAccent')}
-                    </button>
-                  )}
-                </div>
-              </SettingsSection>
-
-              <PhotoPreviewSection />
-
-              {/* Wetterdaten */}
-              <WeatherSettings />
-
-              {/* Sportarten */}
-              <SportSettingsSection />
-
-              {/* Automation */}
-              <SettingsSection
-                title={t('settingsPage.general.automationTitle')}
-                description={t('settingsPage.general.automationDescription')}
-              >
-                <Link
-                  to="/settings/rules"
-                  className="inline-block px-4 py-2 rounded-lg text-sm font-medium text-white bg-accent-DEFAULT hover:bg-accent-600 transition-colors"
-                >
-                  {t('settingsPage.general.automationRules')}
-                </Link>
-              </SettingsSection>
-
-              {/* Privacy */}
-              <SettingsSection
-                title={t('settingsPage.general.privacyTitle')}
-                description={t('settingsPage.general.privacyDescription')}
-              >
-                <Link
-                  to="/settings/privacy"
-                  className="inline-block px-4 py-2 rounded-lg text-sm font-medium text-white bg-accent-DEFAULT hover:bg-accent-600 transition-colors"
-                >
-                  {t('settingsPage.general.managePrivateZones')}
-                </Link>
-              </SettingsSection>
+              <GeneralSettingsContent />
             </div>
           )}
 
