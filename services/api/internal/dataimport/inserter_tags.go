@@ -111,15 +111,8 @@ func (e *Engine) importTagsTable(
 			rowInsertCols, rowGeomCols, targetCols,
 			result.restoredTags, item.hasExplicitSystemCode, reservedNames, &localRestoredTag,
 		)
-		if res == failed {
-			if _, err := tx.Exec(ctx, "ROLLBACK TO SAVEPOINT import_row"); err != nil {
-				return fmt.Errorf("importTable %s row %d: rollback savepoint after %v: %w", spec.Name, rowIndex, insertErr, err)
-			}
-			if _, err := tx.Exec(ctx, "RELEASE SAVEPOINT import_row"); err != nil {
-				return fmt.Errorf("importTable %s row %d: release failed savepoint: %w", spec.Name, rowIndex, err)
-			}
-		} else if _, err := tx.Exec(ctx, "RELEASE SAVEPOINT import_row"); err != nil {
-			return fmt.Errorf("importTable %s row %d: release savepoint: %w", spec.Name, rowIndex, err)
+		if err := finishImportRowSavepoint(ctx, tx, spec.Name, rowIndex, res, insertErr); err != nil {
+			return err
 		}
 
 		if shouldCommitRowState(spec, res) {

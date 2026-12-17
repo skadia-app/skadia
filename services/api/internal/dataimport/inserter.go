@@ -260,15 +260,8 @@ func (e *Engine) importTable(
 			result.Warnings = append(result.Warnings, "A configured legacy recording device was kept separate. Review its name and rules before reassigning activities.")
 		}
 
-		if res == failed {
-			if _, err := tx.Exec(ctx, "ROLLBACK TO SAVEPOINT import_row"); err != nil {
-				return fmt.Errorf("importTable %s row %d: rollback savepoint after %v: %w", spec.Name, rowIndex, insertErr, err)
-			}
-			if _, err := tx.Exec(ctx, "RELEASE SAVEPOINT import_row"); err != nil {
-				return fmt.Errorf("importTable %s row %d: release failed savepoint: %w", spec.Name, rowIndex, err)
-			}
-		} else if _, err := tx.Exec(ctx, "RELEASE SAVEPOINT import_row"); err != nil {
-			return fmt.Errorf("importTable %s row %d: release savepoint: %w", spec.Name, rowIndex, err)
+		if err := finishImportRowSavepoint(ctx, tx, spec.Name, rowIndex, res, insertErr); err != nil {
+			return err
 		}
 
 		if shouldCommitRowState(spec, res) {
@@ -334,6 +327,23 @@ func (e *Engine) importTable(
 		})
 	}
 
+	return nil
+}
+
+// finishImportRowSavepoint rolls back failed inserts before releasing the
+// savepoint. Only then may the caller publish staged state for an eligible result.
+func finishImportRowSavepoint(ctx context.Context, tx pgx.Tx, table string, rowIndex int, result insertResult, insertErr error) error {
+	if result == failed {
+		if _, err := tx.Exec(ctx, "ROLLBACK TO SAVEPOINT import_row"); err != nil {
+			return fmt.Errorf("importTable %s row %d: rollback savepoint after %v: %w", table, rowIndex, insertErr, err)
+		}
+	}
+	if _, err := tx.Exec(ctx, "RELEASE SAVEPOINT import_row"); err != nil {
+		if result == failed {
+			return fmt.Errorf("importTable %s row %d: release failed savepoint: %w", table, rowIndex, err)
+		}
+		return fmt.Errorf("importTable %s row %d: release savepoint: %w", table, rowIndex, err)
+	}
 	return nil
 }
 
