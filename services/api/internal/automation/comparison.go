@@ -188,12 +188,7 @@ func (g *RuleEvalState) state(r model.AutomationRule, d rules.Decision, input ma
 		}
 		add("retraction", "remove_tag", "tag", reason, id)
 		for _, a := range spec.Actions {
-			if a["action"] != "set_field" {
-				continue
-			}
-			params, _ := a["params"].(map[string]any)
-			field, _ := params["field"].(string)
-			if v, ok := systemRuleRetractionDefault(field); ok {
+			if field, v, ok := systemRuleRetractionField(a); ok {
 				why := g.fieldReason(field, v)
 				if g.assigned[id] == "manual" {
 					why = "manual_assignment"
