@@ -1,5 +1,5 @@
 import '@testing-library/jest-dom/vitest'
-import { render, screen } from '@testing-library/react'
+import { fireEvent, render, screen } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import ZoneEditor from './ZoneEditor'
 import * as maplibregl from '@/lib/maplibre'
@@ -47,12 +47,13 @@ vi.mock('react-i18next', () => ({
 vi.mock('maplibre-gl', () => {
   const api = {
     Map: vi.fn(function () {
+      const canvas = document.createElement('canvas')
       return {
         addControl: vi.fn(),
         addLayer: vi.fn(),
         addSource: vi.fn(),
         fitBounds: vi.fn(),
-        getCanvas: () => document.createElement('canvas'),
+        getCanvas: () => canvas,
         getLayer: vi.fn(),
         getSource: vi.fn(),
         isStyleLoaded: () => false,
@@ -131,6 +132,53 @@ describe('ZoneEditor map styles', () => {
     expect(maplibregl.Map).toHaveBeenCalledTimes(2)
     const reopened = vi.mocked(maplibregl.Map).mock.results[1].value as maplibregl.Map
     expect(reopened.setStyle).not.toHaveBeenCalled()
+  })
+
+  it('keeps hole drawing, grabbing and disposal cursor policy local to the zone editor', () => {
+    const onChange = vi.fn()
+    const view = render(
+      <ZoneEditor
+        value={{
+          mode: 'polygon',
+          polygon: {
+            type: 'Polygon',
+            coordinates: [
+              [
+                [20, 10],
+                [22, 10],
+                [22, 12],
+                [20, 10],
+              ],
+            ],
+          },
+        }}
+        onChange={onChange}
+        enableHoles
+      />,
+    )
+    const map = vi.mocked(maplibregl.Map).mock.results[0].value as maplibregl.Map
+    const container = vi.mocked(maplibregl.Map).mock.calls[0][0].container as HTMLElement
+    const canvas = map.getCanvas()
+    onChange.mockClear()
+    fireEvent.mouseMove(canvas)
+    expect(container).not.toHaveClass('ze-cursor-crosshair')
+    fireEvent.click(screen.getByRole('button', { name: 'zoneEditor.addHole' }))
+    expect(container).toHaveClass('ze-cursor-crosshair')
+    fireEvent.mouseDown(canvas)
+    fireEvent.mouseMove(canvas)
+    expect(container).toHaveClass('ze-cursor-grabbing')
+    expect(container).not.toHaveClass('ze-cursor-crosshair')
+    fireEvent.mouseUp(canvas)
+    expect(container).toHaveClass('ze-cursor-crosshair')
+    fireEvent.click(screen.getByRole('button', { name: 'common.cancel' }))
+    fireEvent.mouseMove(canvas)
+    expect(container).not.toHaveClass('ze-cursor-crosshair')
+    expect(container).not.toHaveClass('ze-cursor-grabbing')
+    expect(onChange).not.toHaveBeenCalled()
+    view.unmount()
+    fireEvent.mouseDown(canvas)
+    expect(container).not.toHaveClass('ze-cursor-grabbing')
+    expect(map.remove).toHaveBeenCalledOnce()
   })
 
   it('keeps an explicit mapStyle independent from resolved style changes', () => {
