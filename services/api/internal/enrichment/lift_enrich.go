@@ -123,7 +123,7 @@ func detectStreamLifts(
 	ctx context.Context, db *database.DB, userID, activityID string, stream []EnrichmentStreamPoint,
 	skipGearRefresh, forceDisableOSMSnap bool, settings *model.EnrichmentSettings,
 ) (bool, error) {
-	// Critic F18 — serialize concurrent re-enrichments of the same activity.
+	// Serialize concurrent re-enrichments of the same activity.
 	//
 	// Without this lock, two callers (e.g. cron retry + manual retry, or two
 	// stream-enrichment pipeline runs) can race on the DELETE → INSERT
@@ -208,9 +208,8 @@ func detectStreamLifts(
 	// user-authored audit traces and must not be erased by a settings change.
 	// The corresponding segment_efforts for previously-inserted OSM snaps are
 	// also removed; a future re-enable will re-derive them from the stream.
-	// (Critic F7 fix: the earlier "early-return before cleanup Tx" silently
-	// left stale candidates that would reappear once detection was re-enabled,
-	// contradicting the both-off semantic.)
+	// Cleanup must run before returning, so stale candidates cannot reappear
+	// when detection is enabled again.
 	if !opts.Heuristic && !opts.OSMSnap {
 		slog.Debug("enrichStreamLifts: both heuristic and OSM-snap disabled, cleaning up stale candidates",
 			"activity_id", activityID)
@@ -451,7 +450,7 @@ func detectStreamLifts(
 
 	// 5. Persist Stage-1 + Stage-2 results inside the Tx.
 	//
-	// soft-reject review — reject persistence. Before each
+	// Preserve soft-rejections. Before each
 	// SnapAction-Snap insert (canonical or suppressed-merge) we ask the DB
 	// whether a soft-rejected audit-row (any source) already covers the
 	// same window (boundary deltas ≤ 5 s). When yes, the entire insert is
@@ -825,7 +824,7 @@ func insertSegmentEffortTx(
 // explicitly reviewed before recomputeLiftStats counts the coupled effort.
 //
 // Symmetric soft-reject pre-check (paired with InsertHeuristicCandidateIfNotRejected
-// and the comment block above it in enrichment_db.go): before writing the
+// and the comment block above it in lift_detection_db.go): before writing the
 // audit-row we query for ANY soft-rejected row (regardless of source) within
 // ±5 s of the new boundaries. If one exists we return nil silently — the
 // rejected row stays as-is, no audit-row is upserted, and the user's reject
@@ -897,10 +896,8 @@ func insertAuditCandidateTx(
 // canonical helper changes (boundary tolerance, reject-filter shape) this
 // duplicate must be updated to match. The duplication is the cost of
 // keeping the destructive cleanup atomic without a Tx variant of the
-// canonical helper in the database package (parallel cluster N4+N7+N8
-// owns enrichment_db.go in this branch; once a Tx variant of
-// InsertHeuristicCandidateIfNotRejected becomes available post-merge,
-// this inline SQL should be replaced with that call).
+// canonical helper in the database package. If a transaction-aware variant
+// of InsertHeuristicCandidateIfNotRejected becomes available, use it here.
 //
 // Symmetric reject-filter (paired with insertAuditCandidateTx and the
 // comment block above database.InsertHeuristicCandidateIfNotRejected): the
@@ -1041,7 +1038,7 @@ func insertStage3SegmentEffortsBatched(
 	// startedAt values. The batched INSERT uses ON CONFLICT DO UPDATE, so
 	// the second row would silently overwrite the first lift's
 	// segment_effort_id on the audit row — leaving the first segment_effort
-	// orphaned and bypassing recomputeLiftStats deduplication (F14 fix).
+	// orphaned and bypassing recomputeLiftStats deduplication.
 	// We keep the first occurrence per startedAt (OSM candidate order is
 	// stable, so this is deterministic across re-enrichment runs).
 	{

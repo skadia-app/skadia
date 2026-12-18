@@ -127,14 +127,14 @@ var checkInputWriterExceptions = map[string]string{
 // pass only while nothing references them; a new caller is checked like
 // any other.
 var checkInputUncalledWriters = map[string]string{
-	"internal/database/gdpr.go:DeleteUserData":                                 "explicit single-user purge retained for tests; scheduled production purges use the grace-period-aware deleteUserData path",
-	"internal/database/enrichment_db.go:InsertHeuristicCandidateIfNotRejected": "lift candidate insert kept for tests",
-	"internal/database/enrichment_db.go:DeleteActivityLiftCandidates":          "lift candidate delete without a caller",
-	"internal/database/stream_rewrite.go:ReplaceStreams":                       "pool variant of ReplaceStreamsTx kept for tests",
-	"internal/handler/activity_edit_ops.go:mergeStreamFieldsTx":                "stream field merge without a production caller; the tests drive it directly",
-	"internal/database/activity_streams.go:DeleteStreams":                      "pool variant of DeleteStreamsTx kept for tests",
-	"internal/enrichment/lift_enrich.go:enrichStreamLifts":                     "lift detection entry kept for tests; the production paths call enrichStreamLiftsOpts",
-	"internal/database/recording_groups.go:RemoveRecordingGroupMember":         "member removal without a caller; it reads the members to re-check without lockRecordingGroupForUpdate and has no user scope, so a new caller must add both",
+	"internal/database/gdpr.go:DeleteUserData":                                     "explicit single-user purge retained for tests; scheduled production purges use the grace-period-aware deleteUserData path",
+	"internal/database/lift_detection_db.go:InsertHeuristicCandidateIfNotRejected": "lift candidate insert kept for tests",
+	"internal/database/lift_candidates_db.go:DeleteActivityLiftCandidates":         "lift candidate delete without a caller",
+	"internal/database/stream_rewrite.go:ReplaceStreams":                           "pool variant of ReplaceStreamsTx kept for tests",
+	"internal/handler/activity_edit_ops.go:mergeStreamFieldsTx":                    "stream field merge without a production caller; the tests drive it directly",
+	"internal/database/activity_streams.go:DeleteStreams":                          "pool variant of DeleteStreamsTx kept for tests",
+	"internal/enrichment/lift_enrich.go:enrichStreamLifts":                         "lift detection entry kept for tests; the production paths call enrichStreamLiftsOpts",
+	"internal/database/recording_groups.go:RemoveRecordingGroupMember":             "member removal without a caller; it reads the members to re-check without lockRecordingGroupForUpdate and has no user scope, so a new caller must add both",
 }
 
 var (
@@ -908,7 +908,7 @@ func TestEveryValueCheckInputWriterRechecks(t *testing.T) {
 	// queue one themselves.
 	for want, self := range map[string]bool{
 		"internal/database/sport_conflict.go:ResolveSportConflict":      true,
-		"internal/database/enrichment_db.go:ConfirmLiftCandidate":       true,
+		"internal/database/lift_candidates_db.go:ConfirmLiftCandidate":  true,
 		"internal/database/recording_groups.go:addMemberTx":             true,
 		"internal/database/device_value_rules.go:DeleteDeviceValueRule": true,
 		"internal/handler/activity_edit_ops.go:applyWindowColumns":      false,
