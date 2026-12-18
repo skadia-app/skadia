@@ -56,7 +56,7 @@ func (db *DB) GetGarminImportJob(ctx context.Context, userID, jobID string) (map
 		&currentModule, &errBytes, &startedAt, &completedAt, &createdAt,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, fmt.Errorf("job not found")
+		return nil, pgx.ErrNoRows
 	}
 	if err != nil {
 		return nil, fmt.Errorf("get garmin import job: %w", err)
