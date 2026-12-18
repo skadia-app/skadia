@@ -123,7 +123,7 @@ var GDPRRegistry = map[string]TableCategory{
 	"activity_jumps":            Derived,
 	"activity_laps":             Derived,
 	"activity_lengths":          Derived,
-	// activity_lift_candidates: upgraded from Derived to Export in Phase 4d
+	// Export activity_lift_candidates
 	// because rejected_by_user is user-authored data that is not regenerable
 	// on re-import (unlike the detection results, which are derived).
 	"activity_lift_candidates":                       Export,
@@ -186,7 +186,7 @@ var GDPRRegistry = map[string]TableCategory{
 	"garmin_import_jobs":         System,
 	"garmin_import_mappings":     System,
 	"gear_idempotency_keys":      System, // transient dedup state; 24 h TTL enforced by the hourly scheduled job maintenance.idempotency_keys
-	// System: state is fully reproducible from automation_rules + gear; no historical signal lost (Plan 2026-05-08 §11).
+	// System: state is fully reproducible from automation_rules + gear; no historical signal lost.
 	"gear_rule_action_state": System,
 	// hotfolder_imports removed — table never existed in DB (stale aspirational entry, Mig cleanup)
 	"import_queue":                         System, // transiente Import-Queue
@@ -249,7 +249,7 @@ var GDPRRegistry = map[string]TableCategory{
 	"geo_offline_garbage": Global,
 }
 
-// ExportedTables lists all tables exported via exportTable() in handler_data_export.go.
+// ExportedTables lists all tables exported via exportTable() in export_tables.go.
 // Used by compile-time tests to verify that every Export/External table is actually
 // included in the data export.
 // Keep in sync with the tables slice in exportUserDataInTx().
@@ -320,7 +320,7 @@ var ExportedTables = []string{
 	"activity_gear_assignments",
 	"gear_component_swap_events",
 	"gear_schema_definitions",
-	// Phase 4d: rejected_by_user is user-authored; activity_lift_candidates
+	// rejected_by_user is user-authored; activity_lift_candidates
 	// must be exported so that soft-reject decisions survive a GDPR
 	// import/export round-trip.
 	"activity_lift_candidates",
