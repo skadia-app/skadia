@@ -107,12 +107,12 @@ var checkInputWriterExceptions = map[string]string{
 	// The totals write path and multisport parents.
 	"internal/database/value_totals.go:writeTotalsColumns":          "the totals write path itself; its dynamic SET list holds the governed columns only (TestTotalsWriteGuard)",
 	"internal/database/activities_parent.go:AggregateParentMetrics": "writes a multisport parent, which holds the sum of its children and is not checked",
-	"internal/handler/activities.go:GroupActivities":                "creates a multisport parent (not checked) and links the children to it; parent_id is no check input of a child",
-	"internal/handler/activities.go:UngroupActivities":              "deletes a multisport parent (not checked, no stream, so never a group source) and unlinks its children; parent_id is no check input of a child",
+	"internal/handler/activity_multisport.go:GroupActivities":       "creates a multisport parent (not checked) and links the children to it; parent_id is no check input of a child",
+	"internal/handler/activity_multisport.go:UngroupActivities":     "deletes a multisport parent (not checked, no stream, so never a group source) and unlinks its children; parent_id is no check input of a child",
 
 	// Parents and fusion results that go away.
-	"internal/handler/activities.go:DeleteActivity":  "unlinks the children of a deleted parent (sources=restore); parent_id is no check input of a child, and the database delete queues the activities whose group decision used the deleted one",
-	"internal/handler/fusion_revert.go:RevertFusion": "unlinks the sources (parent_id, memberships) and deletes the fusion result's streams and row; neither is a check input of a source (they decide the multisport flag of the fusion result only), and the database delete queues the activities whose group decision used the fusion result",
+	"internal/handler/activity_delete.go:DeleteActivity": "unlinks the children of a deleted parent (sources=restore); parent_id is no check input of a child, and the database delete queues the activities whose group decision used the deleted one",
+	"internal/handler/fusion_revert.go:RevertFusion":     "unlinks the sources (parent_id, memberships) and deletes the fusion result's streams and row; neither is a check input of a source (they decide the multisport flag of the fusion result only), and the database delete queues the activities whose group decision used the fusion result",
 
 	// Not a check input after all.
 	"internal/database/activity_country_backfill.go:backfillActivityCountries": "dynamic SET list of geocoded place-name columns only",
