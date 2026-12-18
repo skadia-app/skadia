@@ -99,8 +99,16 @@ function LockedHint({ fieldKey }: LockedHintProps) {
   const { t } = useTranslation()
   const settings = useContext(AdminSettingsContext)
   const dot = fieldKey.indexOf('.')
-  const reported = getField(settings, fieldKey.slice(0, dot), fieldKey.slice(dot + 1)).env_var
+  const field = getField(settings, fieldKey.slice(0, dot), fieldKey.slice(dot + 1))
+  const reported = field.env_var
   const varName = reported || ENV_VAR_NAMES[fieldKey] || fieldKey.toUpperCase().replace(/\./g, '_')
+  if (field.invalid) {
+    return (
+      <p role="alert" className="text-xs text-red-600 dark:text-red-400 mt-1">
+        {t('settings.adminSystem.lockedHint.invalid', { envVar: varName })}
+      </p>
+    )
+  }
   return (
     <p className="text-xs text-neutral-400 dark:text-neutral-500 mt-1">
       {t('settings.adminSystem.lockedHint.before')} <code className="font-mono">{varName}</code>{' '}

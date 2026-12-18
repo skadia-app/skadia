@@ -1797,7 +1797,8 @@
       },
       "lockedHint": {
         "before": "Set by environment variable - remove",
-        "after": "from .env to configure it here"
+        "after": "from .env to configure it here",
+        "invalid": "{{envVar}} is invalid. The fallback value is shown. Correct or remove this environment override and restart the API before editing the field here."
       },
       "actions": {
         "reset": "Reset to default"

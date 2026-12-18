@@ -1797,7 +1797,8 @@
       },
       "lockedHint": {
         "before": "Definido por variable de entorno - elimina",
-        "after": "de .env para configurarlo aquí"
+        "after": "de .env para configurarlo aquí",
+        "invalid": "{{envVar}} no es válida. Se muestra el valor de respaldo. Corrige o elimina esta variable de entorno y reinicia la API antes de editar el campo aquí."
       },
       "actions": {
         "reset": "Restablecer valor predeterminado"

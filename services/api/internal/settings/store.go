@@ -32,6 +32,7 @@ type CachedSetting struct {
 	Source    string `json:"source"`            // "env", "db", "default"
 	Locked    bool   `json:"locked,omitempty"`  // true when overridden by env var
 	EnvVar    string `json:"env_var,omitempty"` // the env var that locks it, when Locked
+	Invalid   bool   `json:"invalid,omitempty"` // configured override failed validation
 	HasValue  bool   `json:"has_value,omitempty"`
 	Encrypted bool   `json:"-"`
 }
@@ -126,17 +127,17 @@ func NewSettingsStore(db *database.DB, encryptionKey, storageBackend string) *Se
 // readEnvSecret reads a secret from KEY_FILE first, falling back to KEY.
 // Unlike config.getSecret it does NOT call os.Exit on file errors; it warns
 // and falls back to the direct env var instead.
-func readEnvSecret(key string) string {
+func readEnvSecret(key string) (name, value string) {
 	if filePath := os.Getenv(key + "_FILE"); filePath != "" {
 		data, err := os.ReadFile(filepath.Clean(filePath))
 		if err != nil {
 			slog.Warn("settings: secret file unreadable, falling back to env var",
 				"key", key+"_FILE", "error", err)
 		} else if v := strings.TrimSpace(string(data)); v != "" {
-			return v
+			return key + "_FILE", v
 		}
 	}
-	return os.Getenv(key)
+	return key, os.Getenv(key)
 }
 
 // envOverride returns the environment variable that overrides kd, with its
@@ -145,11 +146,8 @@ func readEnvSecret(key string) string {
 // empty name means that no environment variable overrides the setting.
 func envOverride(kd KeyDef) (name, value string) {
 	if kd.EnvVar != "" {
-		if v := readEnvSecret(kd.EnvVar); v != "" {
-			if v != os.Getenv(kd.EnvVar) {
-				return kd.EnvVar + "_FILE", v
-			}
-			return kd.EnvVar, v
+		if name, v := readEnvSecret(kd.EnvVar); v != "" {
+			return name, v
 		}
 	}
 	for _, n := range kd.LegacyEnvVars {
@@ -263,10 +261,12 @@ func (s *SettingsStore) resolveRows(dbRows map[string]struct {
 		if buildErr != nil {
 			slog.Warn("settings: could not resolve setting, using default",
 				"key", kd.Key, "error", buildErr)
-			cs = CachedSetting{
-				Value:     kd.Default,
-				Source:    "default",
-				Encrypted: kd.Encrypted,
+			if !cs.Locked {
+				cs = CachedSetting{
+					Value:     kd.Default,
+					Source:    "default",
+					Encrypted: kd.Encrypted,
+				}
 			}
 		}
 		fresh[kd.Key] = cs
@@ -280,7 +280,7 @@ func (s *SettingsStore) resolveUnavailable() map[string]CachedSetting {
 	fresh := s.resolveRows(nil)
 	for _, kd := range AllKeys {
 		cs := fresh[kd.Key]
-		if kd.UnavailableDefault != "" && cs.Source != "env" {
+		if kd.UnavailableDefault != "" && (cs.Source != "env" || cs.Invalid) {
 			cs.Value = kd.UnavailableDefault
 			fresh[kd.Key] = cs
 		}
@@ -297,7 +297,13 @@ func (s *SettingsStore) buildCachedSetting(kd KeyDef, dbRows map[string]struct {
 	if name, v := envOverride(kd); v != "" {
 		if kd.Validate != nil {
 			if err := kd.Validate(v); err != nil {
-				return CachedSetting{}, fmt.Errorf("validate env %q: %w", kd.Key, err)
+				// Invalid configuration remains operator-owned. Do not expose the
+				// raw value (which may be secret) or imply an API write can fix it.
+				value := kd.Default
+				if kd.UnavailableDefault != "" {
+					value = kd.UnavailableDefault
+				}
+				return CachedSetting{Value: value, Source: "env", Locked: true, EnvVar: name, Invalid: true, Encrypted: kd.Encrypted}, fmt.Errorf("validate env %q: %w", kd.Key, err)
 			}
 		}
 		return CachedSetting{

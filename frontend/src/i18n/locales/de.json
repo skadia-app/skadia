@@ -1797,7 +1797,8 @@
       },
       "lockedHint": {
         "before": "Gesetzt per Umgebungsvariable - entferne",
-        "after": "aus .env, um hier zu konfigurieren"
+        "after": "aus .env, um hier zu konfigurieren",
+        "invalid": "{{envVar}} ist ungültig. Angezeigt wird der Ersatzwert. Korrigiere oder entferne diese Umgebungsvariable und starte die API neu, bevor du das Feld hier bearbeitest."
       },
       "actions": {
         "reset": "Auf Standard zurücksetzen"

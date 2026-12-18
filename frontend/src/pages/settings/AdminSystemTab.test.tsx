@@ -220,6 +220,24 @@ describe('AdminSystemTab', () => {
     expect(screen.getByDisplayValue('https://app.example.test')).toBeDisabled()
   })
 
+  it('explains an invalid environment URL without enabling edits', async () => {
+    const loaded = await mocks.getAdminSettings()
+    mocks.getAdminSettings.mockResolvedValue({
+      ...loaded,
+      app: {
+        ...loaded.app,
+        url: { value: 'http://localhost:5173', source: 'env', locked: true, invalid: true, env_var: 'APP_URL_FILE' },
+      },
+    })
+    render(<AdminSystemTab />, { wrapper })
+    expect(await screen.findByRole('alert')).toHaveTextContent('APP_URL_FILE ist ungültig')
+    expect(screen.getByDisplayValue('http://localhost:5173')).toBeDisabled()
+    const section = screen.getByDisplayValue('Skadia').closest('section')
+    await userEvent.click(within(section!).getByRole('button', { name: 'Speichern' }))
+    await waitFor(() => expect(mocks.putAdminSettings).toHaveBeenCalledTimes(1))
+    expect(mocks.putAdminSettings.mock.calls[0][0]).not.toHaveProperty('app.url')
+  })
+
   describe('switching the app URL to https', () => {
     const jsdomEnv = (globalThis as unknown as { jsdom: { reconfigure: (o: { url: string }) => void } }).jsdom
     const originalUrl = window.location.href

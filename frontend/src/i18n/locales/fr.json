@@ -1797,7 +1797,8 @@
       },
       "lockedHint": {
         "before": "Défini par une variable d’environnement - retire",
-        "after": "de .env pour le configurer ici"
+        "after": "de .env pour le configurer ici",
+        "invalid": "{{envVar}} est invalide. La valeur de remplacement est affichée. Corrige ou supprime cette variable d’environnement et redémarre l’API avant de modifier ce champ ici."
       },
       "actions": {
         "reset": "Rétablir la valeur par défaut"

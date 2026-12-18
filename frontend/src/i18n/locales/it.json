@@ -1797,7 +1797,8 @@
       },
       "lockedHint": {
         "before": "Impostato tramite variabile d’ambiente - rimuovi",
-        "after": "da .env per configurarlo qui"
+        "after": "da .env per configurarlo qui",
+        "invalid": "{{envVar}} non è valida. Viene mostrato il valore di ripiego. Correggi o rimuovi questa variabile d’ambiente e riavvia l’API prima di modificare il campo qui."
       },
       "actions": {
         "reset": "Ripristina predefinito"
