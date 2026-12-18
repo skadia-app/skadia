@@ -75,15 +75,16 @@ for the full configuration.
 
 The maintainer chooses the merge method:
 
-- **Squash:** the default for small and medium PRs.
-- **Merge commit:** for large features with many commits; the commits stay as
-  they are and the merge commit groups them.
-- **Rebase:** for a few self-contained commits.
+- **Squash:** the default for PRs that make one change and for any PR whose
+  commits mean nothing individually.
+- **Merge commit:** whenever two or more self-contained commits should be
+  kept, from small PRs with a few independent steps to large features; the
+  commits stay as they are and the merge commit groups them.
 
-For a merge commit or rebase every commit must build and pass its tests on
-its own. Fold corrections into the commit they fix (`git commit --fixup` and
-`git rebase -i --autosquash`) before asking for review. State the method you
-intend in the PR description.
+Rebase-merge is not used. For a merge commit every commit must build and pass
+its tests on its own. Fold corrections into the commit they fix
+(`git commit --fixup` and `git rebase -i --autosquash`) before asking for
+review. State the method you intend in the PR description.
 
 ## Commit messages
 

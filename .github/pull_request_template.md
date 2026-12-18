@@ -35,4 +35,4 @@ If you used an AI agent, confirm what YOU verified personally:
 - [ ] CHANGELOG entry added (if user-facing)
 - [ ] Docs updated for changed setup steps, settings, or behaviour (README, `.env.example`)
 - [ ] CODEOWNERS for sensitive paths approved (if applicable)
-- [ ] Intended merge method stated (squash, merge commit, or rebase — see CONTRIBUTING.md)
+- [ ] Intended merge method stated (squash or merge commit — see CONTRIBUTING.md)
