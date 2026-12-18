@@ -100,7 +100,7 @@ func TestBuildElevationProfile_EmptyDEM_ContinuesDistance(t *testing.T) {
 func TestBuildElevationProfile_NilSegDistsWithElevsGreater1_DistanceContinues(t *testing.T) {
 	// Guard 3 (regression case): segDists==nil but elevs>1 → unexpected
 	// tile state. Helper logs Warn, emits no profile append, but
-	// edgeEndDistM advances via EdgeDistanceCm (axis continuity §P5).
+	// edgeEndDistM advances via EdgeDistanceCm (axis continuity).
 	reader := &fakeElevReader{
 		edges: map[uint64]fakeElevEdge{
 			100: {elevs: []int32{5930, 6100}, segDistsCm: nil, distCm: 5000},
@@ -174,7 +174,7 @@ func TestApplyProfileToCoords_OverwritesEleInPlace(t *testing.T) {
 
 // TestApplyProfileToCoords_NilEleM_ZerosCoordEle verifies that when a profile
 // sample has EleM == nil (NoData / DEM gap), the affected coords get
-// Ele = 0.0 (Spec §3.2 sentinel) and EleValid = false — not a linear-interpolated
+// Ele = 0.0 (missing-elevation sentinel) and EleValid = false — not a linear-interpolated
 // carry-over from a prior geometry-extraction pass.
 func TestApplyProfileToCoords_NilEleM_ZerosCoordEle(t *testing.T) {
 	// Profile: valid at dist=0 (EleM=100m), nil at dist=222.64m (DEM gap).
@@ -196,12 +196,12 @@ func TestApplyProfileToCoords_NilEleM_ZerosCoordEle(t *testing.T) {
 	}
 	assertInDelta(t, 100.0, coords[0].Ele, 0.5, "coords[0].Ele")
 
-	// coords[1]: between EleM=100 and nil → nearestProfileSampleValid=false → zeroed.
+	// coords[1]: between EleM=100 and nil, so interpolation returns zero.
 	if coords[1].EleValid {
 		t.Errorf("coords[1].EleValid: want false (nil EleM bracket), got true")
 	}
 	if coords[1].Ele != 0.0 {
-		t.Errorf("coords[1].Ele: want 0.0 (Spec §3.2 sentinel), got %.4f", coords[1].Ele)
+		t.Errorf("coords[1].Ele: want 0.0 (missing-elevation sentinel), got %.4f", coords[1].Ele)
 	}
 
 	// coords[2]: exactly at nil sample → clamped to profile[last].EleM=nil → zeroed.
@@ -209,14 +209,14 @@ func TestApplyProfileToCoords_NilEleM_ZerosCoordEle(t *testing.T) {
 		t.Errorf("coords[2].EleValid: want false (nil EleM at clamp-end), got true")
 	}
 	if coords[2].Ele != 0.0 {
-		t.Errorf("coords[2].Ele: want 0.0 (Spec §3.2 sentinel), got %.4f", coords[2].Ele)
+		t.Errorf("coords[2].Ele: want 0.0 (missing-elevation sentinel), got %.4f", coords[2].Ele)
 	}
 }
 
 func TestApplyProfileToCoords_NoOpsOnEmpty(t *testing.T) {
 	// nil profile → early return (no DEM data at all for the route leg).
 	// The coord is not touched: Ele keeps its prior value, EleValid stays false.
-	// This is correct: the sentinel-zeroing (Spec §3.2) applies only when the
+	// This is correct: the sentinel-zeroing applies only when the
 	// profile IS non-empty but a specific sample has EleM == nil (DEM gap).
 	coords := []LatLonEle{{Lat: 0, Lon: 0, Ele: 42}}
 	applyProfileToCoords(coords, nil)
