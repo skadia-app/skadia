@@ -84,10 +84,10 @@ func (db *DB) refreshGroupsAfterActivityDelete(userID string, deletedIDs []strin
 // DeleteActivities deletes multiple activities by ID that belong to the given user.
 // Returns the number of rows deleted. Activities not owned by userID are silently ignored.
 func (db *DB) DeleteActivities(ctx context.Context, userID string, ids []string) (int64, error) {
-	return db.deleteActivities(ctx, userID, ids, nil)
+	return db.deleteActivities(ctx, userID, ids, nil, nil)
 }
 
-func (db *DB) deleteActivities(ctx context.Context, userID string, ids, selectedIDs []string) (int64, error) {
+func (db *DB) deleteActivities(ctx context.Context, userID string, ids, selectedIDs, expectedIDs []string) (int64, error) {
 	if len(ids) == 0 {
 		return 0, nil
 	}
@@ -118,7 +118,7 @@ func (db *DB) deleteActivities(ctx context.Context, userID string, ids, selected
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck
 	if selectedIDs != nil {
-		if err := lockActivityDeleteSelection(ctx, tx, userID, selectedIDs, ids); err != nil {
+		if err := lockActivityDeleteSelection(ctx, tx, userID, selectedIDs, expectedIDs); err != nil {
 			return 0, err
 		}
 	}

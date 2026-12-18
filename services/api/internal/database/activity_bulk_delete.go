@@ -31,7 +31,19 @@ func activityDeleteIDs(ctx context.Context, q Querier, userID string, selectedID
 // still matches under row locks. Callers hold postprocess locks and snapshot
 // files first; no storage cleanup is safe until this transaction commits.
 func (db *DB) DeleteSelectedActivities(ctx context.Context, userID string, selectedIDs, expectedIDs []string) (int64, error) {
-	return db.deleteActivities(ctx, userID, expectedIDs, selectedIDs)
+	return db.deleteActivities(ctx, userID, expectedIDs, selectedIDs, expectedIDs)
+}
+
+// DeleteActivitySelection deletes the parent and optionally its sources after
+// revalidating all previously locked IDs. Retained sources are detached by the
+// parent foreign key inside the deletion transaction, never before it commits.
+func (db *DB) DeleteActivitySelection(ctx context.Context, userID, id string, expectedIDs []string, deleteSources bool) error {
+	ids := []string{id}
+	if deleteSources {
+		ids = expectedIDs
+	}
+	_, err := db.deleteActivities(ctx, userID, ids, []string{id}, expectedIDs)
+	return err
 }
 
 func lockActivityDeleteSelection(ctx context.Context, tx pgx.Tx, userID string, selectedIDs, expectedIDs []string) error {
