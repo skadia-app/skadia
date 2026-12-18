@@ -55,14 +55,13 @@ type SettingsStore struct {
 }
 
 // NewSettingsStore creates a store and eagerly loads the cache from the DB.
-// ctx is used only for the initial DB query; the store can be used after ctx
-// is cancelled.
+// If that load fails, the store starts from env values and defaults.
 // storageBackend must be "local" or "s3" (mirrors config.StorageBackend).
 func NewSettingsStore(db *database.DB, encryptionKey, storageBackend string) *SettingsStore {
 	// ttl is configurable via LIBRARY_SETTINGS_TTL_SECONDS env var (integer seconds).
-	// Default 30. Zero or negative values are ignored (keep default). Setting "0"
-	// explicitly via env → interpreted as "disable TTL refresh" (cache never rebuilds).
-	// MED #24: Allow TTL tuning without recompile. Default 30s is appropriate
+	// Default 30. Zero, negative and non-numeric values are ignored (keep
+	// default), so the refresh cannot be disabled this way.
+	// Allows TTL tuning without recompile. Default 30s is appropriate
 	// for production; tests or high-churn envs can lower it.
 	// The SettingsStore must not read itself (bootstrap cycle), so we use os.Getenv
 	// directly rather than going through the store's own Get method.
@@ -84,6 +83,14 @@ func NewSettingsStore(db *database.DB, encryptionKey, storageBackend string) *Se
 	// loadCache is best-effort at startup; log but don't panic on DB error.
 	if err := s.loadCache(context.Background()); err != nil {
 		slog.Error("settings: initial cache load failed — using defaults/env", "error", err)
+		// Resolve from env and defaults alone, so that values set by the
+		// environment (such as APP_URL) apply until a load succeeds.
+		// lastLoad stays zero: the cache is stale, and the next Get starts a
+		// rebuild.
+		fallback := s.resolveRows(nil)
+		s.mu.Lock()
+		s.cache = fallback
+		s.mu.Unlock()
 	}
 	return s
 }
@@ -140,9 +147,7 @@ func (s *SettingsStore) loadCache(ctx context.Context) error {
 }
 
 // resolveStored reads every server_settings row through q in one round-trip
-// and resolves each registered key (env > DB > default). A value that
-// cannot be resolved (it fails validation or decryption) falls back to the
-// default with a warning rather than poisoning the whole result.
+// and resolves each registered key (resolveRows).
 func (s *SettingsStore) resolveStored(ctx context.Context, q Querier) (map[string]CachedSetting, error) {
 	rows, err := q.Query(ctx, `SELECT key, value, encrypted FROM server_settings`)
 	if err != nil {
@@ -168,7 +173,16 @@ func (s *SettingsStore) resolveStored(ctx context.Context, q Querier) (map[strin
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("settings: iterate rows: %w", err)
 	}
+	return s.resolveRows(dbRows), nil
+}
 
+// resolveRows resolves each registered key from env > dbRows > default. A
+// value that cannot be resolved (it fails validation or decryption) falls
+// back to the default with a warning rather than poisoning the whole result.
+func (s *SettingsStore) resolveRows(dbRows map[string]struct {
+	raw       string
+	encrypted bool
+}) map[string]CachedSetting {
 	fresh := make(map[string]CachedSetting, len(AllKeys))
 	for _, kd := range AllKeys {
 		cs, buildErr := s.buildCachedSetting(kd, dbRows)
@@ -183,7 +197,7 @@ func (s *SettingsStore) resolveStored(ctx context.Context, q Querier) (map[strin
 		}
 		fresh[kd.Key] = cs
 	}
-	return fresh, nil
+	return fresh
 }
 
 // buildCachedSetting resolves a single key's value from env > db > default.

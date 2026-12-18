@@ -9,6 +9,10 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/skadia-app/skadia/services/api/internal/database"
 )
 
 // newTestStore creates a SettingsStore without a DB connection by building the
@@ -478,5 +482,67 @@ func TestCachedSettingNamesLockingEnvVar(t *testing.T) {
 				t.Errorf("JSON %s has env_var for an unlocked setting", raw)
 			}
 		})
+	}
+}
+
+// TestSettingsStoreFallbackGivesWayToStoredValues checks that a store that
+// started from env values and defaults (startup load failed) takes the
+// stored value once a later load succeeds.
+func TestSettingsStoreFallbackGivesWayToStoredValues(t *testing.T) {
+	t.Setenv("SMTP_HOST", "")
+	t.Setenv("SMTP_HOST_FILE", "")
+	pool := settingsTestPool(t)
+	store := newTestSettingsStore(t, pool)
+	setSetting(t, pool, "smtp.host", "mail.example.test")
+
+	// The state NewSettingsStore leaves after a failed startup load.
+	fallback := store.resolveRows(nil)
+	store.mu.Lock()
+	store.cache = fallback
+	store.lastLoad = time.Time{}
+	store.mu.Unlock()
+	if got := store.Get("smtp.host"); got.Source != "default" {
+		t.Fatalf("before the load: smtp.host = %+v, want the default", got)
+	}
+
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		got := store.Get("smtp.host")
+		if got.Value == "mail.example.test" && got.Source == "db" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("smtp.host = %+v, want the stored value", got)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// TestNewSettingsStoreFallsBackToEnvWhenLoadFails checks that a failed
+// startup load still applies environment values and defaults, and leaves
+// lastLoad zero, so that the cache counts as stale.
+func TestNewSettingsStoreFallsBackToEnvWhenLoadFails(t *testing.T) {
+	t.Setenv("APP_URL", "https://env.example.test")
+	t.Setenv("APP_URL_FILE", "")
+	// Nothing listens on port 1: every query fails.
+	pool, err := pgxpool.New(context.Background(), "postgres://unused:unused@127.0.0.1:1/unused?connect_timeout=1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+
+	store := NewSettingsStore(&database.DB{Pool: pool}, "", "local")
+	store.mu.RLock()
+	appURL, smtpPort, lastLoad := store.cache["app.url"], store.cache["smtp.port"], store.lastLoad
+	store.mu.RUnlock()
+
+	if appURL.Value != "https://env.example.test" || appURL.Source != "env" || !appURL.Locked {
+		t.Errorf("app.url = %+v, want the APP_URL value, locked", appURL)
+	}
+	if smtpPort.Value != "587" || smtpPort.Source != "default" {
+		t.Errorf("smtp.port = %+v, want the default", smtpPort)
+	}
+	if !lastLoad.IsZero() {
+		t.Errorf("lastLoad = %v, want zero so that the cache counts as stale", lastLoad)
 	}
 }
