@@ -23,9 +23,21 @@ or error means a full run:
      is the tree of the pushed commit, and every further required artifact,
      and every job of its latest attempt succeeded, except jobs listed as
      skipped by design on pull requests, which may also be skipped.
-  6. Optional: the newest completed scheduled run of this workflow on the
-     branch succeeded on its first attempt and is not older than the given
-     number of hours.
+  6. Optional: the newest completed full run of this workflow on the
+     branch, scheduled or started by hand, succeeded on its first attempt
+     and is not older than the given number of hours. Both events run the
+     full suite; a manual run bridges the time until the next scheduled
+     run starts. Runs are ordered by creation time; on a tie a run that
+     did not succeed decides. No completed full run of the same commit
+     ended otherwise and no full run of it needed another attempt, so
+     neither a re-run nor a new run of that commit lifts a failure or
+     cancellation: reuse returns with the first green full run of a newer
+     commit. A full run created after that newest completed one that is
+     being re-run hides its earlier result and blocks reuse as well. Every
+     answer about a full run must be complete and consistent (event,
+     branch, commit, attempt, status and conclusion, and the chosen run
+     listed the same way among the runs of its commit); anything else
+     means a full run.
 
 The script only reads (`gh api --method GET`). Each call may take
 GH_TIMEOUT_SECONDS, all calls together DEADLINE_SECONDS; beyond that the
@@ -61,7 +73,7 @@ TITLES = {
     3: "merged pull request of this repository",
     4: "successful first-attempt pull request run, none failed",
     5: "run holds the required artifacts, every job passed",
-    6: "recent successful scheduled full run",
+    6: "recent successful full run (scheduled or manual)",
 }
 
 
@@ -84,7 +96,7 @@ def read_config(env):
         "skippable_jobs": {
             line.strip() for line in env.get("SKIPPABLE_JOBS", "").splitlines() if line.strip()
         },
-        "max_age": env.get("SCHEDULED_MAX_AGE_HOURS", "").strip(),
+        "max_age": env.get("FULL_RUN_MAX_AGE_HOURS", "").strip(),
         "server_url": env.get("SERVER_URL", "") or "https://github.com",
     }
 
@@ -323,7 +335,7 @@ def parse_time(value):
 
 
 def parse_max_age(value):
-    """Hours from SCHEDULED_MAX_AGE_HOURS: a finite number above zero."""
+    """Hours from FULL_RUN_MAX_AGE_HOURS: a finite number above zero."""
     try:
         hours = float(value)
     except ValueError as err:
@@ -333,32 +345,150 @@ def parse_max_age(value):
     return hours
 
 
-def check_scheduled_run(github, cfg, workflow, max_age_hours, now):
-    """Condition 6: the newest completed scheduled run passed and is recent."""
-    answer = github.get(
-        f"repos/{cfg['repo']}/actions/workflows/{workflow}/runs"
-        f"?event=schedule&branch={cfg['branch']}&status=completed&per_page=1"
-    )
-    batch = entries(answer, "workflow_runs", "the scheduled runs")
-    if not batch:
-        return False, "no completed scheduled run"
-    run = batch[0]
+# Events whose runs are full runs of the suite. A workflow that passes
+# full-run-max-age-hours must run its full suite on both (tests.yml does).
+FULL_RUN_EVENTS = ("schedule", "workflow_dispatch")
+# Runs per event looked at to find the newest completed one past runs that
+# have only just started.
+FULL_RUN_SCAN = 10
+
+
+# Statuses of a run that has not finished; any other value than these and
+# "completed" is not understood and means a full run.
+PENDING_STATUSES = frozenset({"queued", "in_progress", "waiting", "requested", "pending"})
+
+
+def run_created(run, what):
     try:
-        created = parse_time(run["created_at"])
+        return parse_time(run["created_at"])
     except (KeyError, TypeError, ValueError) as err:
-        raise ReuseError("scheduled run without a readable start time") from err
+        raise ReuseError(f"{what} without a readable creation time") from err
+
+
+def full_run_state(run, cfg, event=None, head_sha=None):
+    """ "green", "pending" or "doubtful" for one full run of the listing.
+
+    Every answer about a full run must be complete and consistent; anything
+    else is a ReuseError, so the jobs run in full. Green means completed and
+    successful on the first attempt; pending means not finished on the first
+    attempt; doubtful means it ended otherwise or needed another attempt
+    (also while that attempt runs, as it hides the earlier result)."""
+    if not isinstance(run, dict):
+        raise ReuseError("unexpected entry among the full runs")
+    label = f"run {run.get('id')}"
+    if not isinstance(run.get("id"), int) or isinstance(run.get("id"), bool):
+        raise ReuseError("full run without an id")
+    if run.get("event") not in FULL_RUN_EVENTS or (event and run.get("event") != event):
+        raise ReuseError(f"{label}: unexpected event {run.get('event')!r}")
+    if run.get("head_branch") != cfg["branch"]:
+        raise ReuseError(f"{label}: unexpected branch {run.get('head_branch')!r}")
+    sha = run.get("head_sha")
+    if not isinstance(sha, str) or not FULL_SHA.fullmatch(sha):
+        raise ReuseError(f"{label}: without a commit")
+    if head_sha and sha != head_sha:
+        raise ReuseError(f"{label}: unexpected commit {sha[:12]}")
+    attempt = run.get("run_attempt")
+    if not isinstance(attempt, int) or isinstance(attempt, bool) or attempt < 1:
+        raise ReuseError(f"{label}: unreadable attempt {attempt!r}")
+    status, conclusion = run.get("status"), run.get("conclusion")
+    if status == "completed":
+        if not isinstance(conclusion, str) or not conclusion:
+            raise ReuseError(f"{label}: completed without a conclusion")
+        return "green" if conclusion == "success" and attempt == 1 else "doubtful"
+    if status in PENDING_STATUSES:
+        if conclusion is not None:
+            raise ReuseError(f"{label}: {status} with conclusion {conclusion!r}")
+        return "pending" if attempt == 1 else "doubtful"
+    raise ReuseError(f"{label}: unexpected status {status!r}")
+
+
+def newest_full_run(github, cfg, workflow):
+    """The newest completed full run on the branch over all full-run events,
+    or None. A run that is being re-run hides its earlier result, so it is
+    an error, as is an inconsistent run, a run without a readable creation
+    time or a full page of runs without a completed one. On equal creation
+    times a run that did not succeed wins."""
+    found = []
+    for event in FULL_RUN_EVENTS:
+        answer = github.get(
+            f"repos/{cfg['repo']}/actions/workflows/{workflow}/runs"
+            f"?event={event}&branch={cfg['branch']}&per_page={FULL_RUN_SCAN}"
+        )
+        batch = entries(answer, "workflow_runs", f"the {event} runs")
+        for run in batch:
+            state = full_run_state(run, cfg, event=event)
+            if run["status"] == "completed":
+                found.append((run_created(run, f"{event} run"), state, run))
+                break
+            if state == "doubtful":
+                raise ReuseError(f"{event} run {run.get('html_url', run['id'])} is being re-run")
+        else:
+            if len(batch) >= FULL_RUN_SCAN:
+                raise ReuseError(f"no completed {event} run among the newest {FULL_RUN_SCAN}")
+    if not found:
+        return None
+    created, state, run = max(found, key=lambda item: (item[0], item[1] != "green"))
+    return run, state, created
+
+
+def doubtful_full_runs(github, cfg, workflow, chosen):
+    """Full runs for the commit of the chosen run that ended otherwise or
+    needed another attempt. A new manual run is no way around a failed full
+    run of the same commit, as a re-run is not either. The listing must
+    hold the chosen run exactly as it was reported before."""
+    head_sha = chosen["head_sha"]
+    listing = paged(
+        github,
+        f"repos/{cfg['repo']}/actions/workflows/{workflow}/runs"
+        f"?branch={cfg['branch']}&head_sha={head_sha}",
+        "workflow_runs",
+        "the full runs of the commit",
+        "runs",
+    )
+    doubtful, seen_chosen = [], False
+    for run in listing:
+        if not isinstance(run, dict):
+            raise ReuseError("unexpected entry among the runs of the commit")
+        if run.get("event") not in FULL_RUN_EVENTS:
+            continue
+        state = full_run_state(run, cfg, head_sha=head_sha)
+        if run["id"] == chosen["id"]:
+            fields = ("event", "status", "conclusion", "run_attempt")
+            if any(run.get(f) != chosen.get(f) for f in fields):
+                raise ReuseError(f"run {run['id']} reported differently for its commit")
+            seen_chosen = True
+        if state == "doubtful":
+            doubtful.append(run)
+    if not seen_chosen:
+        raise ReuseError(f"run {chosen['id']} missing among the runs of its commit")
+    return doubtful
+
+
+def check_full_run(github, cfg, workflow, max_age_hours, now):
+    """Condition 6: the newest completed full run passed, is recent, and no
+    other full run of its commit failed or needed another attempt."""
+    found = newest_full_run(github, cfg, workflow)
+    if found is None:
+        return False, "no completed scheduled or manual run"
+    run, state, created = found
     age = now - created
     hours = age.total_seconds() / 3600
     detail = (
-        f"run {run.get('html_url', run.get('id'))}: {run.get('conclusion')}, "
-        f"attempt {run.get('run_attempt')}, {hours:.1f} h old"
+        f"{run['event']} run {run.get('html_url', run['id'])}: "
+        f"{run['conclusion']}, attempt {run['run_attempt']}, {hours:.1f} h old"
     )
-    if run.get("conclusion") != "success":
+    if state != "green":
+        if run["conclusion"] == "success":
+            return False, f"{detail}, green only after a re-run"
         return False, detail
-    if run.get("run_attempt") != 1:
-        return False, f"{detail}, green only after a re-run"
     if age > timedelta(hours=max_age_hours):
         return False, f"{detail}, older than {max_age_hours:g} h"
+    doubtful = doubtful_full_runs(github, cfg, workflow, run)
+    if doubtful:
+        return False, f"{detail}; voided by " + ", ".join(
+            f"run {r['id']} ({r['event']}, {r['conclusion']}, attempt {r['run_attempt']})"
+            for r in doubtful
+        )
     return True, detail
 
 
@@ -434,12 +564,12 @@ class Evaluation:
             return True, ", ".join(names)
         return False, "; ".join(f"run {i} {why}" for i, why in missing.items())
 
-    def scheduled_run(self):
+    def full_run(self):
         max_age = parse_max_age(self.cfg["max_age"])
         workflow = workflow_file(self.cfg["workflow_ref"])
         if not self.cfg["branch"]:
             raise ReuseError("no branch")
-        return check_scheduled_run(self.github, self.cfg, workflow, max_age, self.now)
+        return check_full_run(self.github, self.cfg, workflow, max_age, self.now)
 
     def evaluate(self):
         try:
@@ -452,7 +582,7 @@ class Evaluation:
         self.report(4, self.pull_request_run)
         self.report(5, self.artifacts_and_jobs)
         if self.cfg["max_age"]:
-            self.report(6, self.scheduled_run)
+            self.report(6, self.full_run)
         return all(met for _, _, met, _ in self.rows)
 
 

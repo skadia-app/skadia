@@ -32,23 +32,25 @@ concurrency:
 # failed or cancelled job in a scheduled run opens or updates an issue. A
 # manual run is for main only: on another branch it would replace the
 # required checks of the pull request run, which tests the merge with the
-# base branch, so the jobs behind those checks fail there.
+# base branch, so the jobs behind those checks fail there. A failed manual
+# run opens no issue; it is watched by whoever started it.
 #
 # On a push to main the test jobs skip when a pull request run of this
 # workflow already tested exactly the pushed tree on its first attempt and
-# the last scheduled full run passed within 48 hours (job reuse, action
-# .github/actions/ci-reuse, switched on by the repository variable
-# SKADIA_CI_REUSE). go-checks records the tree in pull requests and always
-# runs on main, as it fills the Go cache; Tests / Coverage (from the pull
-# request run) then reports that run's coverage for the commit on main.
+# the last full run, scheduled or manual, passed within 48 hours (job
+# reuse, action .github/actions/ci-reuse, switched on by the repository
+# variable SKADIA_CI_REUSE). go-checks records the tree in pull requests
+# and always runs on main, as it fills the Go cache; Tests / Coverage (from
+# the pull request run) then reports that run's coverage for the commit on
+# main.
 # Every job that needs reuse carries its own if: a job without one would be
 # skipped along with it (checked by scripts/ci_reuse_internal).
 
 jobs:
   reuse:
     name: Tests / reuse the pull request run
-    # Skipped without a runner on pull requests and scheduled runs; if it
-    # fails, the jobs run in full.
+    # Skipped without a runner on pull requests, scheduled and manual runs;
+    # if it fails, the jobs run in full.
     if: ${{ github.event_name == 'push' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 5
@@ -76,7 +78,7 @@ jobs:
         with:
           switch: ${{ vars.SKADIA_CI_REUSE }}
           artifacts: coverage-reports
-          scheduled-max-age-hours: "48"
+          full-run-max-age-hours: "48"
           # Jobs skipped on pull requests by design; all others must pass.
           skippable-jobs: |
             Tests / reuse the pull request run
