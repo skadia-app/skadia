@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -407,6 +408,10 @@ var AllKeys = []KeyDef{
 			}
 			if !strings.HasPrefix(v, "http://") && !strings.HasPrefix(v, "https://") {
 				return fmt.Errorf("app.url must start with http:// or https://")
+			}
+			parsed, err := url.Parse(v)
+			if err != nil || parsed.Hostname() == "" {
+				return fmt.Errorf("app.url must be an absolute http:// or https:// URL with a hostname")
 			}
 			return nil
 		},
