@@ -98,19 +98,7 @@ func findReachable(ctx context.Context, reader GraphReader, src uint64,
 				hr.ElevCost *= penalty
 			}
 
-			cfUp := ecf.Up
-			cfDown := ecf.Down
-			if cfUp == 0 {
-				cfUp = ecf.Flat
-			}
-			if cfDown == 0 {
-				cfDown = ecf.Flat
-			}
-			flatW := float32(1.0) - hr.UpWeight - hr.DownWeight
-			if flatW < 0 {
-				flatW = 0
-			}
-			cf := cfUp*hr.UpWeight + ecf.Flat*flatW + cfDown*hr.DownWeight
+			cf := ecf.slopeWeighted(hr.UpWeight, hr.DownWeight)
 			distCost := float32(ev.Dist) / 100.0 * cf
 
 			turnCost, newDX, newDY := computeTurnCost(
