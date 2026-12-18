@@ -33,6 +33,24 @@ type EdgeCostFactors struct {
 	WayClass uint8   // 0=normal, 1=ferry, 2=mainroad — for initialcost tracking
 }
 
+// slopeWeighted blends the terrain factors without changing the caller's
+// elevation, distance, or way-transition costs. Zero slope factors use Flat.
+func (ecf EdgeCostFactors) slopeWeighted(upWeight, downWeight float32) float32 {
+	up := ecf.Up
+	down := ecf.Down
+	if up == 0 {
+		up = ecf.Flat
+	}
+	if down == 0 {
+		down = ecf.Flat
+	}
+	flatWeight := float32(1.0) - upWeight - downWeight
+	if flatWeight < 0 {
+		flatWeight = 0
+	}
+	return up*upWeight + ecf.Flat*flatWeight + down*downWeight
+}
+
 // CostMin returns the minimum of Flat, Up, Down — the most optimistic
 // cost factor for backward search. Zero Up/Down are treated as Flat.
 // Defined on routing.EdgeCostFactors (returned by cfg.EdgeCost()),
@@ -50,7 +68,7 @@ func (ecf EdgeCostFactors) CostMin() float32 {
 }
 
 // CostConfig holds the routing cost configuration.
-// EdgeCost is a closure — Phase 4 creates it from SportProfile.
+// EdgeCost is a closure created from the sport profile.
 type CostConfig struct {
 	// Elevation Hysteresis
 	UphillCost        float32
@@ -80,7 +98,7 @@ type CostConfig struct {
 	SnapThresholdM float32
 
 	// Edge cost function — receives packed tag words directly, no Graph pointer needed.
-	// Enables GraphReader abstraction where only tags are available (Phase 2+).
+	// Supports graph readers that expose packed tags without a Graph pointer.
 	EdgeCost func(tags1, tags2 uint64) EdgeCostFactors
 
 	// WayPenalties maps OSM way ID to a cost multiplier (must be >= 1.0).

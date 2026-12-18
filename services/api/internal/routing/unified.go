@@ -1,7 +1,6 @@
 // unified.go — Unified A* routing with GraphReader interface.
 // Replaces: pass0, pass1, pass0Sparse, pass1Sparse, retrack, retrackSparse.
 // One findRouteUnified handles both pass0 (inadmissible A*, c>1) and pass1 (Dijkstra, c=0).
-// Spec: §9.1-9.5
 package routing
 
 import (
@@ -21,24 +20,24 @@ import (
 const noParent = ^uint64(0)
 
 // nodeState holds per-node routing state in the sparse map.
-// Value-type (not pointer) to reduce GC pressure (C19).
+// Value-type (not pointer) to reduce GC pressure.
 // ~64 bytes padded — small enough for value-type map semantics.
 type nodeState struct {
 	BestCost      float32   // g(n) — raw accumulated cost
-	EffectiveCost float32   // g(n) + elevationCorrection — for closed-set comparison (C01)
+	EffectiveCost float32   // g(n) + elevationCorrection — for closed-set comparison
 	FrontierCost  float32   // f(n) = EffectiveCost + passCoeff*h — used for stale-entry detection
 	Parent        uint64    // global node ID of predecessor
 	EdgeHandle    uint64    // for retrack: which edge led to this node
-	EdgeTags1     uint64    // A09: Tags1 of incoming edge — avoids O(degree) ForEachEdge in retrack
-	PathState     PathState // K14: hysteresis buffers (ehbu, ehbd int32)
-	LastEdgeDX    float32   // R01: NORMALIZED direction vector from computeTurnCost
-	LastEdgeDY    float32   // R01: unit length for dot-product cosine in next expansion
+	EdgeTags1     uint64    // Tags1 of incoming edge — avoids O(degree) ForEachEdge in retrack
+	PathState     PathState // hysteresis buffers (ehbu, ehbd int32)
+	LastEdgeDX    float32   // NORMALIZED direction vector from computeTurnCost
+	LastEdgeDY    float32   // unit length for dot-product cosine in next expansion
 	LastWayClass  uint8     // WayClass of last edge (for initialcost tracking)
 	Expanded      bool      // Closed-set flag: prevents re-relaxation after expansion
 }
 
 // SparseRouterState uses a value-type map for unknown node counts.
-// C19: map[uint64]nodeState (value-type, not pointer) — eliminates per-entry
+// map[uint64]nodeState (value-type, not pointer) — eliminates per-entry
 // heap allocation and GC pressure.
 type SparseRouterState struct {
 	nodes    map[uint64]nodeState
@@ -64,7 +63,7 @@ const (
 	unifiedCheckCancel   = 4096
 )
 
-// outdoorTags2Mask isolates F26-relevant Tags2 bits:
+// outdoorTags2Mask isolates outdoor difficulty fields in Tags2:
 //
 //	30-32 mtb:scale:uphill, 33-35 via_ferrata_scale, 36-38 trail_visibility.
 const outdoorTags2Mask uint64 = (0x7 << 30) | (0x7 << 33) | (0x7 << 36)
@@ -72,7 +71,7 @@ const outdoorTags2Mask uint64 = (0x7 << 30) | (0x7 << 33) | (0x7 << 36)
 // findRouteUnified — unified A* for pass0 and pass1.
 //
 // passCoeff > 1.0 for pass0 (inadmissible A*), 0 for pass1 (Dijkstra).
-// trackIndex: nil for pass0, map from pass0 path for pass1 cost-cutting (R06).
+// trackIndex: nil for pass0, map from pass0 path for pass1 cost-cutting.
 // maxCost: 0 for pass0 (unlimited), pass0 totalCost for pass1.
 // landmarkH: optional ALT heuristic (nil = euclidean only).
 //
@@ -118,7 +117,7 @@ func findRouteUnified(ctx context.Context, reader GraphReader,
 	euclidKm := equirectDistKm(srcLat, srcLon, dstLat, dstLon)
 	stateHint := max(8192, int(euclidKm*30_000))
 	state := newSparseRouterState(stateHint)
-	frontier := Frontier{entries: make([]FrontierEntry, 0, 8192)} // K17: capacity hint
+	frontier := Frontier{entries: make([]FrontierEntry, 0, 8192)} // capacity hint
 
 	// Seed source
 	if srcVE != nil {
@@ -165,7 +164,7 @@ func findRouteUnified(ctx context.Context, reader GraphReader,
 		}
 
 		// Stale-entry check: skip if a better path was already found.
-		// A04/A*: entry.Cost is f(n) = g(n) + passCoeff*h(n); compare against
+		// A*: entry.Cost is f(n) = g(n) + passCoeff*h(n); compare against
 		// the last pushed FrontierCost so the heuristic does not cause false staleness.
 		if entry.Cost > ns.FrontierCost+0.001 {
 			continue
@@ -244,7 +243,7 @@ func findRouteUnified(ctx context.Context, reader GraphReader,
 		}
 
 		// Cost-cutting via trackIndex (pass1 only).
-		// R06: remaining scaled by Pass0Coefficient for safety margin.
+		// remaining scaled by Pass0Coefficient for safety margin.
 		// Pass0 is inadmissible (c>1) so its track costs are distorted —
 		// remaining can underestimate actual remaining cost by 15-20%.
 		cutoff := maxCost
@@ -274,7 +273,7 @@ func findRouteUnified(ctx context.Context, reader GraphReader,
 				return // impassable
 			}
 
-			// Way penalty: bias repeated edges (round-trip quality gate, phase 1b.5).
+			// Way penalty: bias repeated edges in round-trip routes.
 			// Fast path: returns 1.0 immediately when WayPenalties is nil/empty.
 			penalty := lookupWayPenalty(ev.ElevHandle, reader, cfg.WayPenalties)
 			applyPenaltyToECF(&ecf, penalty)
@@ -317,24 +316,12 @@ func findRouteUnified(ctx context.Context, reader GraphReader,
 			}
 
 			// Slope-weighted costfactor interpolation (BRouter-exact)
-			cfUp := ecf.Up
-			cfDown := ecf.Down
-			if cfUp == 0 {
-				cfUp = ecf.Flat
-			}
-			if cfDown == 0 {
-				cfDown = ecf.Flat
-			}
-			flatW := float32(1.0) - upWeight - downWeight
-			if flatW < 0 {
-				flatW = 0
-			}
-			cf := cfUp*upWeight + ecf.Flat*flatW + cfDown*downWeight
+			cf := ecf.slopeWeighted(upWeight, downWeight)
 			distCost := float32(ev.Dist) / 100.0 * cf // cm -> m
 
-			// K03: Initialcost (WayClass transition penalty)
+			// Initial cost for a way-class transition.
 			// Approximation: cfg.TurnCost * 2 for any way class change.
-			// Full InitialcostForWayClass per Spec §6.5 deferred to Stufe 3b.
+			// Ferry transitions use a separate fixed cost.
 			var initialCost float32
 			if ns.LastWayClass != ecf.WayClass && ns.LastWayClass > 0 {
 				// Ferry transition gets heavier penalty (BRouter: 10km equivalent)
@@ -345,7 +332,7 @@ func findRouteUnified(ctx context.Context, reader GraphReader,
 				}
 			}
 
-			// R01: TurnCost — computeTurnCost returns NORMALIZED newDX/newDY
+			// TurnCost — computeTurnCost returns NORMALIZED newDX/newDY
 			// (unit vectors via invLen). We store these normalized values in
 			// nodeState.LastEdgeDX/DY so the dot product cosAngle gives [-1,1].
 			turnCost, newDX, newDY := computeTurnCost(
@@ -402,10 +389,10 @@ func findRouteUnified(ctx context.Context, reader GraphReader,
 					FrontierCost:  fCost, // stale-entry guard: f(n) = g(n) + passCoeff*h(n)
 					Parent:        entry.NodeID,
 					EdgeHandle:    ev.ElevHandle,
-					EdgeTags1:     ev.Tags1,     // A09: store Tags1 for O(1) retrack lookup
-					PathState:     newPathState, // K14: consistent naming
-					LastEdgeDX:    newDX,        // R01: normalized from computeTurnCost
-					LastEdgeDY:    newDY,        // R01: normalized from computeTurnCost
+					EdgeTags1:     ev.Tags1, // store Tags1 for O(1) retrack lookup
+					PathState:     newPathState,
+					LastEdgeDX:    newDX, // normalized from computeTurnCost
+					LastEdgeDY:    newDY, // normalized from computeTurnCost
 					LastWayClass:  ecf.WayClass,
 				}
 				frontier.Push(FrontierEntry{NodeID: ev.Target, Cost: fCost})
@@ -418,7 +405,7 @@ func findRouteUnified(ctx context.Context, reader GraphReader,
 
 // buildTrackIndexUnified creates a mapping from pass0 path nodes to remaining cost.
 // remainingCost = totalCost - costAtNode (clamped to >= 0).
-// Used by pass1 for dynamic bound-tightening (C02).
+// Used by pass1 for dynamic bound-tightening.
 func buildTrackIndexUnified(state *SparseRouterState, dst uint64, stopAt uint64) map[uint64]float32 {
 	// Walk parent chain from dst -> source seed (or stopAt)
 	path := []uint64{dst}
@@ -463,7 +450,7 @@ func buildTrackIndexUnified(state *SparseRouterState, dst uint64, stopAt uint64)
 // distance, ascent/descent, and RouteSegments for the frontend.
 //
 // Geometry: Node coordinates have real elevation; DP-simplified intermediate
-// points use Ele=-9999 sentinel (K08) because DP survivors lose their original
+// points use Ele=-9999 sentinel because DP survivors lose their original
 // elevation. The frontend uses a separate elevation profile for height charts.
 //
 // Segments: Contiguous edges with the same OSM way ID are grouped into
@@ -517,7 +504,7 @@ func retrackUnified(reader GraphReader, state *SparseRouterState,
 	var coords []LatLonEle
 	var totalAscent, totalDescent float64
 
-	// Accumulators for RouteResult quality-gate metrics (phase 1b.6).
+	// Accumulators for RouteResult quality metrics.
 	var distSum, qualitySum, ascentSum, descentSum float32
 
 	// edgeCoordStart[i] = coordinate index where edge i starts (the network node)
@@ -543,7 +530,7 @@ func retrackUnified(reader GraphReader, state *SparseRouterState,
 		})
 
 		// DP-simplified intermediate geometry for route display
-		// A04: EdgeGeometry returns ONLY intermediate points (start/end excluded by reader)
+		// EdgeGeometry returns ONLY intermediate points (start/end excluded by reader)
 		// Carry forward the network node's elevation for DP points (no per-point DEM available)
 		lats, lons := reader.EdgeGeometry(edgeHandle)
 		carriedEle := float64(nodeEle) / 10.0 // use this edge's start node elevation
@@ -566,11 +553,11 @@ func retrackUnified(reader GraphReader, state *SparseRouterState,
 			}
 		}
 
-		// A09: Tags1 for segment metadata — stored in nodeState during A*, O(1) lookup.
+		// Tags1 for segment metadata — stored in nodeState during A*, O(1) lookup.
 		edgeTags1[i] = state.nodes[chain[i+1].nodeID].EdgeTags1
 		edgeTags2[i] = reader.EdgeTags2(edgeHandle) // NEW — local var, not slice lookup
 
-		// Phase 1b.6: populate DistSum/QualitySum/AscentSum/DescentSum accumulators.
+		// Populate distance, quality, ascent, and descent accumulators.
 		// Use EdgeCostRaw (unpenalized) so QualitySum reflects true path quality.
 		// Tags2 is not stored in nodeState, so we look it up via ForEachEdge by handle.
 		if cfg != nil && cfg.EdgeCostRaw != nil {
@@ -602,7 +589,7 @@ func retrackUnified(reader GraphReader, state *SparseRouterState,
 		Ele: float64(dstEle) / 10.0,
 	})
 
-	// Build full-resolution elevation profile from edge handles (Spec Rev 2.3 §6.5, T1.3).
+	// Build the full-resolution elevation profile from edge handles.
 	// edgeStartDistM[i]/edgeEndDistM[i] feed buildSegmentsUnified for FromDistM/ToDistM.
 	profile, edgeStartDistM, edgeEndDistM := buildElevationProfile(reader, edgeHandles)
 
@@ -615,7 +602,7 @@ func retrackUnified(reader GraphReader, state *SparseRouterState,
 	// first network node — visually cutting across roads/bridges/water.
 	//
 	// srcVeLen tracks how many coords were prepended. applyProfileToCoords below
-	// must skip these (Critic #5): the profile is approach-exclusive (Spec §5.5) and
+	// must skip these: the profile excludes the approach and
 	// starts at the first network node, not the VE projection point. Applying the
 	// profile across the whole slice would clamp srcVE coords to profile[0].EleM,
 	// overwriting the DEM-interpolated elevations from extractPartialEdgeGeometry.
@@ -639,13 +626,13 @@ func retrackUnified(reader GraphReader, state *SparseRouterState,
 	// Record the coordinate length after the last real network edge (destination
 	// node + any intermediate edge geometry), BEFORE appending the dst-VE air-line
 	// tail. computeAllRanges in the handler uses this as lastCoordIdx to prevent
-	// range-highlights from bleeding into the straight-line projection segment (F2).
+	// range-highlights from bleeding into the straight-line projection segment.
 	lastRealEdgeCoordEnd := len(coords)
 
 	// Destination-side: insert partial edge geometry from last node to projection point.
 	//
 	// dstVeLen tracks how many coords were appended. applyProfileToCoords below
-	// must skip these (Critic #5): the profile ends at bestDstNode. Applying the
+	// must skip these: the profile ends at bestDstNode. Applying the
 	// profile across dstVE coords would clamp them to profile[last].EleM, overwriting
 	// the DEM-interpolated elevations from extractPartialEdgeGeometry.
 	var dstVeLen int
@@ -655,14 +642,14 @@ func retrackUnified(reader GraphReader, state *SparseRouterState,
 		coords = append(coords, partialCoords...)
 	}
 
-	// K09: Calculate total distance from coordinates using geo.DistanceHaversine
+	// Calculate total distance from coordinates using geo.DistanceHaversine
 	// (after VE prepend/append so projected endpoints are included)
 	var totalDist float64
 	for i := 1; i < len(coords); i++ {
 		totalDist += geo.DistanceHaversine(coords[i-1].Lat, coords[i-1].Lon, coords[i].Lat, coords[i].Lon)
 	}
 
-	// Phase C.2: build VE-tail profiles from the high-resolution EdgeElevProf
+	// Build VE-tail profiles from the high-resolution EdgeElevProf
 	// via SliceEdgeElevProf and prepend/append them to the network profile.
 	// This replaces the previous behaviour where applyProfileToCoords ran only
 	// on the network slice and the VE-tail coords kept their (linearly
@@ -679,7 +666,7 @@ func retrackUnified(reader GraphReader, state *SparseRouterState,
 
 	combined := concatProfilesWithJunctionDedup(srcTailProfile, profile, dstTailProfile)
 
-	// Spec Rev 2.3 §6.5: nil vs empty — degenerate-only routes (all edges DEM-less)
+	// Nil versus empty: routes whose edges have no DEM data
 	// produce an empty profile slice. Store nil so JSON output is `null` and
 	// mergeLegs/frontend code can distinguish "not computed" from "computed+empty".
 	var elevProfile *[]ElevationPoint
@@ -687,12 +674,12 @@ func retrackUnified(reader GraphReader, state *SparseRouterState,
 		elevProfile = &combined
 	}
 
-	// Spec Rev 2.3 §6.5 / F1: overwrite coord[2] (Ele) from the profile so that
+	// Overwrite coord[2] (Ele) from the profile so that
 	// DP-intermediate points no longer carry the stale carriedEle value.
 	// MUST run after all coord mutations (srcVE prepend, dstVE append) to avoid
 	// subsequent writes re-introducing the spike.
 	//
-	// Phase C.2: profile now spans the full route (srcVE-tail + network + dstVE-tail),
+	// The profile spans the full route (srcVE-tail + network + dstVE-tail),
 	// so applyProfileToCoords runs across the entire coord slice — VE-tail coords
 	// get DEM-accurate elevations from EdgeElevProf instead of the linear
 	// NodeA↔NodeB interpolation done in extractPartialEdgeGeometry.
@@ -715,8 +702,8 @@ func retrackUnified(reader GraphReader, state *SparseRouterState,
 		EdgeCoordStart:   edgeCoordStart,
 		EdgeTags1:        edgeTags1,
 		EdgeTags2:        edgeTags2,
-		LastEdgeCoordEnd: lastRealEdgeCoordEnd, // excludes dst-VE air-line tail (F2)
-		ElevationProfile: elevProfile,          // Spec Rev 2.3 §6.5, T1.3
+		LastEdgeCoordEnd: lastRealEdgeCoordEnd, // excludes the dst-VE air-line tail
+		ElevationProfile: elevProfile,
 	}
 }
 
@@ -727,11 +714,11 @@ func retrackUnified(reader GraphReader, state *SparseRouterState,
 //
 // edgeStartDistM[i] and edgeEndDistM[i] are the cumulative-distance anchors
 // produced by buildElevationProfile for edge i. They populate FromDistM/ToDistM
-// on each resulting RouteSegment (Spec Rev 2.3 §6.5). Pass nil for both to keep
-// the fields at zero (used by callers that have not yet been migrated to T1.3/T1.4).
+// on each resulting RouteSegment. Pass nil for both to keep
+// the fields at zero when distance anchors are unavailable.
 func buildSegmentsUnified(nEdges int,
 	edgeCoordStart []int, edgeTags1, edgeTags2 []uint64,
-	edgeStartDistM, edgeEndDistM []float64, // NEW: per-edge distance anchors; nil = not available
+	edgeStartDistM, edgeEndDistM []float64, // per-edge distance anchors; nil = not available
 	lastCoordIdx int) []RouteSegment {
 
 	if nEdges == 0 {
@@ -748,7 +735,7 @@ func buildSegmentsUnified(nEdges int,
 		if edgeTags1[i] != curTags1 ||
 			(edgeTags2[i]&outdoorTags2Mask) != (curTags2&outdoorTags2Mask) {
 			seg := makeSegmentFromTags(segFromCoord, edgeCoordStart[i], curTags1, curTags2)
-			// Populate distance anchors when available (Spec Rev 2.3 §6.5).
+			// Populate distance anchors when available.
 			if edgeStartDistM != nil && edgeEndDistM != nil {
 				seg.FromDistM = edgeStartDistM[segFirstEdgeIdx]
 				seg.ToDistM = edgeEndDistM[i-1]

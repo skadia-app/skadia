@@ -37,7 +37,7 @@ type UnifiedRouter struct {
 	reader GraphReader
 	sem    chan struct{}
 	isoSem chan struct{} // separate semaphore for isochrone (2 concurrent)
-	demSvc dem.Servicer  // injected at boot for off-graph DEM lookups (Spec §3.2)
+	demSvc dem.Servicer  // injected at boot for off-graph DEM lookups
 }
 
 // NewUnifiedRouter creates a router backed by any GraphReader.
@@ -151,7 +151,7 @@ func normalizeDir(dx, dy float32) (float32, float32) {
 // routeSameEdge handles the special case where source and destination project
 // to the same edge. The direct path on the edge is always optimal (triangle inequality).
 //
-// T0 Phase C.4 (Spec §5.8): Coords AND ElevationProfile are sliced parallel
+// Coordinates and the elevation profile are sliced together
 // from the full-resolution edge data via sliceEdgeCoordsAndProfile. The unified
 // vertex set guarantees len(Coordinates) == len(ElevationProfile). Ascent/
 // descent are integrated over the sliced profile so non-monotonic edges
@@ -234,7 +234,7 @@ func (r *UnifiedRouter) routeSameEdge(srcVE, dstVE *VirtualEndpoint, cfg *CostCo
 	}
 
 	// Integrate ascent/descent over the full sliced profile. Skip segments
-	// touching nil EleM samples (NoData) — gap-fill phase D will resolve.
+	// touching nil EleM samples (NoData).
 	var ascent, descent float64
 	for i := 1; i < len(slicedProfile); i++ {
 		if slicedProfile[i].EleM == nil || slicedProfile[i-1].EleM == nil {
@@ -249,8 +249,7 @@ func (r *UnifiedRouter) routeSameEdge(srcVE, dstVE *VirtualEndpoint, cfg *CostCo
 	}
 
 	// Compute cost using slope-weighted edge cost factors and hysteresis.
-	// Per-segment hysteresis integration is a follow-up (out of T0 scope);
-	// for now use the existing single-segment shape but driven by the sliced
+	// Hysteresis uses a single segment driven by the sliced
 	// directDist + endpoint-elevation delta in dm. The endpoint elevations
 	// come from the sliced profile (master truth) when available, falling
 	// back to ProjEleDm (DEM-rounded but consistent with the snap helper).
@@ -269,19 +268,7 @@ func (r *UnifiedRouter) routeSameEdge(srcVE, dstVE *VirtualEndpoint, cfg *CostCo
 	hyst := propagateHysteresis(PathState{}, deltaEleDm*100, int32(distCm)*10, cfg)
 
 	// Slope-weighted cost factor interpolation.
-	cfUp := ecf.Up
-	cfDown := ecf.Down
-	if cfUp == 0 {
-		cfUp = ecf.Flat
-	}
-	if cfDown == 0 {
-		cfDown = ecf.Flat
-	}
-	flatW := float32(1.0) - hyst.UpWeight - hyst.DownWeight
-	if flatW < 0 {
-		flatW = 0
-	}
-	cf := cfUp*hyst.UpWeight + ecf.Flat*flatW + cfDown*hyst.DownWeight
+	cf := ecf.slopeWeighted(hyst.UpWeight, hyst.DownWeight)
 	cost := float64(float32(distCm)/100.0*cf + hyst.ElevCost)
 
 	return &RouteResult{
@@ -291,7 +278,7 @@ func (r *UnifiedRouter) routeSameEdge(srcVE, dstVE *VirtualEndpoint, cfg *CostCo
 		AscentM:          ascent,
 		DescentM:         descent,
 		Cost:             cost,
-		ElevationProfile: &slicedProfile, // Spec §5.8, T1.3 — full-resolution profile (T0 C.4)
+		ElevationProfile: &slicedProfile, // full-resolution sliced profile
 	}
 }
 
@@ -852,7 +839,7 @@ func (r *UnifiedRouter) buildDenseApproach(
 // dem.Servicer.ElevationBatch (4-point batch: clickSrc, projSrc, projDst, clickDst).
 // This fixes the previous bug where both the click and projection coordinates
 // received the projection-point elevation (ProjEleDm) — causing an incorrect
-// elevation at the user-clicked map position (Spec §6 Class A correction).
+// elevation at the user-clicked map position.
 //
 // The approach polyline + profile are densified to ≤approachDensifyStepM
 // spacing via buildDenseApproach so the elevation chart shows real terrain
