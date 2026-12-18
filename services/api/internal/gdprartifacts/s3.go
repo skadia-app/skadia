@@ -492,9 +492,11 @@ func (w *s3ObjectWriter) Commit(ctx context.Context) (ObjectRef, error) {
 }
 
 func (w *s3ObjectWriter) Abort(ctx context.Context) error {
-	if w.aborted || w.committed {
+	if w.committed {
 		return nil
 	}
+	// Closing the writer and completing remote cleanup are separate states.
+	// Retain the upload ID after a failed abort so callers can retry cleanup.
 	w.aborted = true
 	w.buffer.Reset()
 	if w.uploadID == "" {
@@ -505,7 +507,11 @@ func (w *s3ObjectWriter) Abort(ctx context.Context) error {
 		Key:      aws.String(w.key),
 		UploadId: aws.String(w.uploadID),
 	})
-	return err
+	if _, gone := errors.AsType[*s3types.NoSuchUpload](err); err != nil && !gone {
+		return err
+	}
+	w.uploadID = ""
+	return nil
 }
 
 func (w *s3ObjectWriter) ensureMultipartAndUpload(ctx context.Context, final bool) error {
