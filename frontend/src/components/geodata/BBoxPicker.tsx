@@ -9,6 +9,7 @@ import * as maplibregl from '@/lib/maplibre'
 import 'maplibre-gl/dist/maplibre-gl.css'
 import { mapRequestTransform } from '@/lib/mapRequestTransform'
 import { useBaseMapStyle } from '@/hooks/useBaseMapStyle'
+import { applyMapStyle } from '@/lib/applyMapStyle'
 import { supportedLanguageFrom } from '@/i18n/localizedString'
 import { localeForLanguage } from '@/i18n/languages'
 
@@ -618,11 +619,7 @@ export default function BBoxPicker({ value, onChange, areas, maxSqDeg, disabled 
 
   // Theme or base layer switch: setStyle wipes the overlays, style.load re-adds them.
   useEffect(() => {
-    const map = mapRef.current
-    if (!map || !resolvedStyle || !resolvedStyleKey || appliedStyleKeyRef.current === resolvedStyleKey) return
-    appliedStyleKeyRef.current = resolvedStyleKey
-    cancelDragRef.current?.()
-    map.setStyle(resolvedStyle)
+    applyMapStyle(mapRef.current, resolvedStyle, resolvedStyleKey, appliedStyleKeyRef, () => cancelDragRef.current?.())
   }, [resolvedStyle, resolvedStyleKey])
 
   useEffect(() => {

@@ -10,12 +10,15 @@ type Handler = (e: unknown) => void
 
 const mockState = vi.hoisted(() => ({
   style: { version: 8, sources: {}, layers: [] } as unknown,
+  styleKey: 'offline:light:de',
   instances: [] as Array<{
     handlers: Record<string, Handler[]>
     data: Record<string, unknown>
     dragPan: { enable: ReturnType<typeof vi.fn>; disable: ReturnType<typeof vi.fn> }
     fitBounds: ReturnType<typeof vi.fn>
     resize: ReturnType<typeof vi.fn>
+    setStyle: ReturnType<typeof vi.fn<() => void>>
+    getSource: (id: string) => unknown
     emit: (key: string, e?: unknown) => void
   }>,
 }))
@@ -25,7 +28,7 @@ vi.mock('@/hooks/useBaseMapStyle', () => ({
     isLoading: false,
     layer: { key: 'offline' },
     style: mockState.style,
-    styleKey: mockState.style ? 'offline:light:de' : null,
+    styleKey: mockState.style ? mockState.styleKey : null,
     baseLayers: [],
     disabledLayers: [],
     isFallbackActive: false,
@@ -44,9 +47,17 @@ vi.mock('@/lib/maplibre', () => {
     remove = vi.fn()
     resize = vi.fn()
     once(event: string, cb: Handler) {
-      this.on(event, cb)
+      const once: Handler = args => {
+        this.handlers[event] = this.handlers[event].filter(handler => handler !== once)
+        cb(args)
+      }
+      this.on(event, once)
     }
-    setStyle = vi.fn()
+    setStyle = vi.fn(() => {
+      this.sources.clear()
+      this.layers.clear()
+      this.data = {}
+    })
     constructor() {
       mockState.instances.push(this)
     }
@@ -59,7 +70,7 @@ vi.mock('@/lib/maplibre', () => {
       this.handlers[key].push(cb)
     }
     emit(key: string, e: unknown = {}) {
-      for (const cb of this.handlers[key] ?? []) cb(e)
+      for (const cb of [...(this.handlers[key] ?? [])]) cb(e)
     }
     getCanvas() {
       return this.canvas
@@ -224,6 +235,7 @@ describe('coordinate text', () => {
 describe('BBoxPicker', () => {
   beforeEach(() => {
     mockState.instances = []
+    mockState.styleKey = 'offline:light:de'
     mockState.style = { version: 8, sources: {}, layers: [] }
   })
 
@@ -451,6 +463,48 @@ describe('BBoxPicker', () => {
       render(<Controlled />)
       expect(screen.queryByRole('button', { name: 'Karte im Vollbild anzeigen' })).not.toBeInTheDocument()
     })
+  })
+
+  it('cancels a selection drag before replacing its style, then restores overlays without saving', () => {
+    const onChange = vi.fn()
+    const view = render(<Controlled initial={DOLO} onChange={onChange} />)
+    const map = lastMap()
+    act(() => map.emit('load'))
+    const originalSelection = map.data['bbox-picker-selection']
+    act(() => {
+      map.emit('mousedown:bbox-picker-selection-fill', {
+        lngLat: { lng: 12, lat: 46.5 },
+        preventDefault: vi.fn(),
+      })
+      map.emit('mousemove', { lngLat: { lng: 13, lat: 47 } })
+    })
+    expect(west()).toHaveValue('12,3')
+    // Equal keys leave the active drag alone even with a new style object.
+    mockState.style = { version: 8, sources: {}, layers: [] }
+    view.rerender(<Controlled initial={DOLO} onChange={onChange} />)
+    expect(map.setStyle).not.toHaveBeenCalled()
+    expect(west()).toHaveValue('12,3')
+    map.dragPan.enable.mockClear()
+    const replaceStyle = map.setStyle.getMockImplementation()!
+    map.setStyle.mockImplementation(() => {
+      // Cancelling must restore panning and the old source before it is wiped.
+      expect(map.dragPan.enable).toHaveBeenCalledOnce()
+      expect(map.data['bbox-picker-selection']).toEqual(originalSelection)
+      replaceStyle()
+    })
+    mockState.styleKey = 'offline:dark:de'
+    view.rerender(<Controlled initial={DOLO} onChange={onChange} />)
+    expect(map.setStyle).toHaveBeenCalledOnce()
+    expect(map.getSource('bbox-picker-selection')).toBeUndefined()
+    expect(west()).toHaveValue('11,3')
+    act(() => {
+      map.emit('style.load')
+      map.emit('mouseup')
+      window.dispatchEvent(new MouseEvent('mouseup'))
+    })
+    expect(map.data['bbox-picker-selection']).toEqual(originalSelection)
+    expect(mockState.instances).toHaveLength(1)
+    expect(onChange).not.toHaveBeenCalled()
   })
 
   it('draw toggle switches dragPan off and on again', async () => {

@@ -1,7 +1,10 @@
 import '@testing-library/jest-dom/vitest'
 import { render, screen } from '@testing-library/react'
-import { describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import ZoneEditor from './ZoneEditor'
+import * as maplibregl from '@/lib/maplibre'
+
+const mockStyle = vi.hoisted(() => ({ key: 'osm' }))
 
 const mockUserPrefs = vi.hoisted((): { locale: string; units: 'metric' | 'imperial' } => ({
   locale: 'en',
@@ -15,7 +18,7 @@ vi.mock('@/providers/UserProvider', () => ({
 vi.mock('@/hooks/useBaseMapStyle', () => ({
   useBaseMapStyle: () => ({
     style: { version: 8, sources: {}, layers: [] },
-    styleKey: 'osm',
+    styleKey: mockStyle.key,
     layerKey: 'osm',
     layer: null,
     isLoading: false,
@@ -58,6 +61,7 @@ vi.mock('maplibre-gl', () => {
         project: vi.fn(),
         remove: vi.fn(),
         setLayoutProperty: vi.fn(),
+        setStyle: vi.fn(),
       }
     }),
     Marker: vi.fn(function () {
@@ -99,5 +103,51 @@ describe('ZoneEditor unit preferences', () => {
     expect(screen.getByText('328 ft')).toBeInTheDocument()
     expect(screen.getByText('1.0 mi')).toBeInTheDocument()
     expect(screen.queryByText('m')).not.toBeInTheDocument()
+  })
+})
+
+describe('ZoneEditor map styles', () => {
+  beforeEach(() => {
+    mockStyle.key = 'osm'
+    vi.mocked(maplibregl.Map).mockClear()
+  })
+
+  it('updates only changed resolved keys without recreating the map or emitting geometry', () => {
+    const onChange = vi.fn()
+    const value = { mode: 'circle' as const, center: [20, 10] as [number, number], radiusM: 300 }
+    const view = render(<ZoneEditor value={value} onChange={onChange} />)
+    const map = vi.mocked(maplibregl.Map).mock.results[0].value as maplibregl.Map
+    onChange.mockClear()
+    view.rerender(<ZoneEditor value={value} onChange={onChange} />)
+    expect(map.setStyle).not.toHaveBeenCalled()
+    mockStyle.key = 'osm:dark'
+    view.rerender(<ZoneEditor value={value} onChange={onChange} />)
+    expect(map.setStyle).toHaveBeenCalledOnce()
+    expect(maplibregl.Map).toHaveBeenCalledOnce()
+    expect(onChange).not.toHaveBeenCalled()
+    view.unmount()
+    expect(map.remove).toHaveBeenCalledOnce()
+    render(<ZoneEditor value={value} onChange={onChange} />)
+    expect(maplibregl.Map).toHaveBeenCalledTimes(2)
+    const reopened = vi.mocked(maplibregl.Map).mock.results[1].value as maplibregl.Map
+    expect(reopened.setStyle).not.toHaveBeenCalled()
+  })
+
+  it('keeps an explicit mapStyle independent from resolved style changes', () => {
+    const onChange = vi.fn()
+    const value = { mode: 'circle' as const, center: [20, 10] as [number, number], radiusM: 300 }
+    const view = render(<ZoneEditor value={value} onChange={onChange} mapStyle="/example-style.json" />)
+    const map = vi.mocked(maplibregl.Map).mock.results[0].value as maplibregl.Map
+    onChange.mockClear()
+    mockStyle.key = 'osm:dark'
+    view.rerender(<ZoneEditor value={value} onChange={onChange} mapStyle="/example-style.json" />)
+    expect(map.setStyle).not.toHaveBeenCalled()
+    // The existing explicit-style key stays fixed even for another override URL.
+    view.rerender(<ZoneEditor value={value} onChange={onChange} mapStyle="/other-example-style.json" />)
+    expect(map.setStyle).not.toHaveBeenCalled()
+    view.rerender(<ZoneEditor value={value} onChange={onChange} />)
+    expect(map.setStyle).toHaveBeenCalledOnce()
+    expect(maplibregl.Map).toHaveBeenCalledOnce()
+    expect(onChange).not.toHaveBeenCalled()
   })
 })
