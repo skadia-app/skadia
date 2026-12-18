@@ -1875,9 +1875,10 @@
         "appName": "Nome app",
         "appUrl": "URL app",
         "oauthRedirectHint": "Aggiorna gli OAuth Redirect URI in Strava/Google",
+        "httpsRollbackHint": "Il passaggio a http non cancella una regola che impone HTTPS (HSTS) già memorizzata dal browser. Il browser potrebbe continuare a richiedere https fino alla sua scadenza. Mantieni raggiungibile l’indirizzo https durante la transizione.",
         "httpsSwitch": {
           "title": "Passare all’indirizzo https?",
-          "message": "Stai usando Skadia tramite un indirizzo http. Dopo il salvataggio l’accesso da questo indirizzo non funzionerà più e dovrai aprire Skadia all’indirizzo {{url}}.",
+          "message": "Stai usando Skadia tramite un indirizzo http. Quando i server aggiornano le impostazioni, il rinnovo della sessione e l’accesso tramite provider esterni potrebbero non funzionare qui. Dopo il salvataggio, apri Skadia all’indirizzo {{url}}.",
           "confirm": "Salva comunque"
         }
       },

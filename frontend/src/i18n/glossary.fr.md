@@ -18,3 +18,4 @@
 - Règles d'automatisation — light phase = Phase de luminosité, enable delivery = Autoriser l’envoi, preview only = Aperçu uniquement, simulate = Simuler, weather tag = tag météo.
 - Règles d'automatisation — dwell = Séjour dans la zone, inactive copy = copie inactive, prepend to title = Ajouter au début du titre, append to title = Ajouter à la fin du titre, set description = Définir la description.
 - URL de l’app (paramètres d’administration) : app URL = URL de l’app (l’adresse à laquelle Skadia est accessible), http address / https address = adresse http / adresse https, sign in = se connecter (connexion).
+- App URL: session renewal = renouvellement de session ; HTTPS-only rule = règle imposant HTTPS (HSTS).

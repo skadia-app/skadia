@@ -355,6 +355,18 @@ describe('AdminSystemTab', () => {
       expect(screen.queryByText('Zur https-Adresse wechseln?')).not.toBeInTheDocument()
     })
 
+    it('warns that a browser may retain HSTS when returning to http', async () => {
+      storeAppUrl('https://app.example.test')
+      openPage('https://app.example.test/settings', true)
+      const input = await screen.findByDisplayValue('https://app.example.test')
+      await userEvent.clear(input)
+      await userEvent.type(input, 'http://app.example.test')
+      expect(screen.getByText(/HTTPS-Pflicht \(HSTS\)/)).toBeInTheDocument()
+      await saveSection(input)
+      await waitFor(() => expect(mocks.putAdminSettings).toHaveBeenCalledTimes(1))
+      expect(mocks.putAdminSettings.mock.calls[0][0]).toMatchObject({ 'app.url': 'http://app.example.test' })
+    })
+
     it('saves a change from one https app URL to another directly', async () => {
       storeAppUrl('https://app.example.test')
       openPage('http://192.0.2.10:8080/settings', false)

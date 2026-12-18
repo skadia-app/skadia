@@ -713,10 +713,9 @@ function RegistrationSection({ settings, smtpConfigured, onSaved }: Registration
 
   const appUrlChanged = appUrl !== originalAppUrl
 
-  // Sign-in cookies follow the app URL. Switching it from http to https while
-  // this page is not a secure context makes the browser drop them at this
-  // address, so the admin confirms first. Browsers treat http://localhost as
-  // secure and keep such cookies there; only the browser knows its context.
+  // Session renewal and provider sign-in depend on cookies. An http page
+  // may reject the Secure cookies after the URL change reaches this server.
+  // The confirmation does not imply immediate logout on every server.
   function handleSave() {
     if (
       appUrlChanged &&
@@ -864,6 +863,9 @@ function RegistrationSection({ settings, smtpConfigured, onSaved }: Registration
               <span className="text-amber-500 flex-shrink-0">⚠</span>
               <p className="text-xs text-amber-700 dark:text-amber-400">
                 {t('settings.adminSystem.registration.oauthRedirectHint')}
+                {originalAppUrl.startsWith('https://') && (appUrl.startsWith('http://') || appUrl === '') && (
+                  <span className="block mt-1">{t('settings.adminSystem.registration.httpsRollbackHint')}</span>
+                )}
               </p>
             </div>
           )}
