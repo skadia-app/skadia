@@ -45,20 +45,20 @@ func (c authCookie) httpCookie(secure bool) *http.Cookie {
 }
 
 // setAppURLCookie writes c with the Secure attribute set exactly when the
-// configured app URL (Config.AppURL, read at startup) is HTTPS.
+// effective app.url setting (cached, see AppURLIsHTTPS) is HTTPS.
 func (h *Handler) setAppURLCookie(w http.ResponseWriter, c authCookie) {
-	http.SetCookie(w, c.httpCookie(h.isHTTPS))
+	http.SetCookie(w, c.httpCookie(h.Settings.AppURLIsHTTPS()))
 }
 
-// setRequestSchemeCookie writes c with the Secure attribute set when
-// Config.AppURL is HTTPS or the request itself arrived over HTTPS. On an
+// setRequestSchemeCookie writes c with the Secure attribute set when the
+// app.url setting is HTTPS or the request itself arrived over HTTPS. On an
 // instance served over plain HTTP the cookie stays without Secure, because
 // browsers drop Secure cookies there. Code scanning flags this call because
 // Secure can be false; any cookie written here shares that one reviewed
 // finding, so use it only for cookies read back on the origin of the request
 // that set them.
 func (h *Handler) setRequestSchemeCookie(w http.ResponseWriter, r *http.Request, c authCookie) {
-	http.SetCookie(w, c.httpCookie(h.isHTTPS || isRequestHTTPS(r)))
+	http.SetCookie(w, c.httpCookie(h.Settings.AppURLIsHTTPS() || isRequestHTTPS(r)))
 }
 
 // isRequestHTTPS reports whether r arrived over TLS, directly or through a

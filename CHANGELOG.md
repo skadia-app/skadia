@@ -13,6 +13,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ### Changed
 
+- The application URL in the administration settings now also decides, without a restart, whether sign-in cookies are sent over HTTPS only and whether the HSTS header is sent.
 - When `APP_URL` is empty, `FRONTEND_URL` now also sets the application URL in the administration settings and locks it there, as `APP_URL` does.
 
 ---

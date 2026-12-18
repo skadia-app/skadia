@@ -8,7 +8,13 @@ import (
 	"time"
 
 	"github.com/skadia-app/skadia/services/api/internal/middleware"
+	"github.com/skadia-app/skadia/services/api/internal/settings"
 )
+
+// handlerWithAppURL returns a handler whose effective app.url is appURL.
+func handlerWithAppURL(appURL string) *Handler {
+	return &Handler{Settings: settings.NewStoreForTest(map[string]string{"app.url": appURL})}
+}
 
 // written runs set against a recorder and parses the Set-Cookie header back.
 func written(t *testing.T, set func(http.ResponseWriter)) *http.Cookie {
@@ -25,7 +31,7 @@ func written(t *testing.T, set func(http.ResponseWriter)) *http.Cookie {
 // TestAuthCookieAttributes pins the attributes each auth cookie is emitted
 // with, using the same expressions as the handlers.
 func TestAuthCookieAttributes(t *testing.T) {
-	h := &Handler{}
+	h := handlerWithAppURL("http://app.example.test")
 	plainReq := httptest.NewRequest(http.MethodGet, "http://example.test/", nil)
 	expires := time.Date(2030, 1, 2, 3, 4, 5, 0, time.UTC)
 	cases := []struct {
@@ -93,8 +99,8 @@ func TestAuthCookieSecure(t *testing.T) {
 	spoofedReq := httptest.NewRequest(http.MethodGet, "http://example.test/", nil)
 	spoofedReq.Header.Set("X-Forwarded-Proto", "https")
 
-	httpsApp := &Handler{isHTTPS: true}
-	httpApp := &Handler{}
+	httpsApp := handlerWithAppURL("https://app.example.test")
+	httpApp := handlerWithAppURL("http://app.example.test")
 	download := dataExportDownloadCookie("s", time.Time{})
 
 	cases := []struct {
@@ -103,7 +109,7 @@ func TestAuthCookieSecure(t *testing.T) {
 		want bool
 	}{
 		// The app-URL setter takes no request on purpose: the refresh and
-		// OAuth cookies keep following APP_URL only.
+		// OAuth cookies follow the app.url setting only.
 		{"app URL setter, HTTPS app URL", func(w http.ResponseWriter) { httpsApp.setAppURLCookie(w, refreshCookie("t")) }, true},
 		{"app URL setter, HTTP app URL", func(w http.ResponseWriter) { httpApp.setAppURLCookie(w, oauthStateCookie("s")) }, false},
 		{"request setter, HTTPS app URL", func(w http.ResponseWriter) { httpsApp.setRequestSchemeCookie(w, plainReq, download) }, true},

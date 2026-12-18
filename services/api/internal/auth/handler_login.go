@@ -40,7 +40,6 @@ type Handler struct {
 	ShadowFS       shadowfs.ShadowFS   // unified storage (nil = legacy ShadowFS only)
 	ArtifactStore  gdprartifacts.Store // GDPR short-lived export/import artifacts
 	secret         []byte              // decoded JWT secret
-	isHTTPS        bool                // derived from Config.AppURL at init
 	shutdownCtx    context.Context     // server lifecycle context for background goroutines
 }
 
@@ -55,7 +54,6 @@ func NewHandler(db *database.DB, cfg *config.Config, st *settings.SettingsStore,
 		Mailer:      mailer,
 		RL:          rl,
 		secret:      cfg.JWTSecretBytes,
-		isHTTPS:     strings.HasPrefix(cfg.AppURL, "https://"),
 		shutdownCtx: shutdownCtx,
 	}
 }

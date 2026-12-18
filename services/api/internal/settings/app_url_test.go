@@ -160,3 +160,23 @@ func TestAppURLLockedByFrontendURL(t *testing.T) {
 		t.Errorf("error %q does not name FRONTEND_URL", err)
 	}
 }
+
+func TestAppURLIsHTTPS(t *testing.T) {
+	cases := []struct {
+		name  string
+		store *SettingsStore
+		want  bool
+	}{
+		{"https", NewStoreForTest(map[string]string{"app.url": "https://app.example.test"}), true},
+		{"http", NewStoreForTest(map[string]string{"app.url": "http://app.example.test"}), false},
+		{"https only in the host part", NewStoreForTest(map[string]string{"app.url": "http://https.example.test"}), false},
+		{"no store", nil, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := tc.store.AppURLIsHTTPS(); got != tc.want {
+				t.Errorf("AppURLIsHTTPS = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}

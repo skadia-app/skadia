@@ -4,7 +4,6 @@ import (
 	"context"
 	"log/slog"
 	"net/http"
-	"strings"
 
 	"github.com/go-chi/chi/v5"
 	chimiddleware "github.com/go-chi/chi/v5/middleware"
@@ -48,7 +47,7 @@ func mountAPIRoutes(
 	shutdownCtx context.Context,
 ) {
 	r.Use(middleware.TrustedProxyRealIP(cfg.TrustedProxyCIDRs))
-	r.Use(middleware.SecurityHeaders(strings.HasPrefix(cfg.AppURL, "https://")))
+	r.Use(middleware.SecurityHeaders(settingsStore.AppURLIsHTTPS))
 
 	// CSRF protection via Fetch Metadata (Go 1.26 net/http)
 	csrf := http.NewCrossOriginProtection()

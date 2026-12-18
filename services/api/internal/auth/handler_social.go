@@ -268,8 +268,9 @@ const oauthFlowCookieMaxAge = 300 // 5 minutes
 
 // socialFlowCookie describes a cookie read back on the provider callback.
 // SameSite=Lax lets it travel with the provider's top-level redirect. These
-// cookies go through setAppURLCookie, so Secure follows Config.AppURL as for
-// the refresh cookie and not the scheme of the request that started the flow.
+// cookies go through setAppURLCookie, so Secure follows the effective app.url
+// setting (which also yields the provider callback URL), as for the refresh
+// cookie, and not the scheme of the request that started the flow.
 func socialFlowCookie(name, value string) authCookie {
 	return authCookie{
 		name:     name,

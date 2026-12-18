@@ -128,7 +128,7 @@ type Config struct {
 	GoogleClientID     string
 	GoogleClientSecret string
 	AppName            string // e.g. "Skadia"
-	AppURL             string // e.g. "https://fit.example.com" (used in emails, redirects)
+	AppURL             string // APP_URL or FRONTEND_URL at startup; runtime consumers read the app.url setting
 	TrustedProxyCIDRs  string // comma-separated CIDRs or bare IPs
 	MobileRedirectURI  string // e.g. "skadia://auth"
 

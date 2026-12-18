@@ -152,7 +152,7 @@ func TestLiveRouterSendsSecurityHeadersForFrontendFiles(t *testing.T) {
 	}
 
 	ref := httptest.NewRecorder()
-	middleware.SecurityHeaders(true)(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {})).
+	middleware.SecurityHeaders(func() bool { return true })(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {})).
 		ServeHTTP(ref, httptest.NewRequest(http.MethodGet, "/", nil))
 	wantCSP := ref.Header().Get("Content-Security-Policy")
 	if !strings.Contains(wantCSP, "script-src 'self'") {
