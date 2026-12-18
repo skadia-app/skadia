@@ -1,0 +1,66 @@
+name: Reuse a pull request run
+description: >-
+  Decides on a push to main whether a successful pull request run of the
+  calling workflow already tested exactly the pushed tree, so the
+  expensive jobs may skip. Any doubt or error gives reuse=false. The
+  calling job needs the permissions contents: read, actions: read and
+  pull-requests: read, and a checkout of the pushed commit (a sparse
+  checkout of this action is enough). Conditions: ci_reuse.py.
+inputs:
+  switch:
+    description: >-
+      Value of the repository variable SKADIA_CI_REUSE. Reuse needs
+      exactly "on"; any other value or none switches it off.
+    required: false
+    default: ""
+  artifacts:
+    description: >-
+      Further artifacts, separated by spaces, that the pull request run
+      must hold besides its tested-tree marker.
+    required: false
+    default: ""
+  skippable-jobs:
+    description: >-
+      Names of the jobs, one per line, that are skipped on pull requests by
+      design (at least the calling reuse job). Every other job of the pull
+      request run must have succeeded.
+    required: false
+    default: ""
+  scheduled-max-age-hours:
+    description: >-
+      If set, the newest completed scheduled run of the workflow on the
+      branch must have succeeded on its first attempt and be at most this
+      many hours old.
+    required: false
+    default: ""
+outputs:
+  reuse:
+    description: '"true" if the jobs may reuse the pull request run, else "false".'
+    value: ${{ steps.decide.outputs.reuse }}
+  run-id:
+    description: ID of the pull request run that tested the tree (only with reuse).
+    value: ${{ steps.decide.outputs.run-id }}
+  pr:
+    description: Number of the merged pull request (only with reuse).
+    value: ${{ steps.decide.outputs.pr }}
+runs:
+  using: composite
+  steps:
+    - name: Decide
+      id: decide
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        REPO: ${{ github.repository }}
+        SHA: ${{ github.sha }}
+        EVENT: ${{ github.event_name }}
+        FORCED: ${{ github.event.forced }}
+        RUN_ATTEMPT: ${{ github.run_attempt }}
+        WORKFLOW_REF: ${{ github.workflow_ref }}
+        BRANCH: ${{ github.ref_name }}
+        SERVER_URL: ${{ github.server_url }}
+        SWITCH: ${{ inputs.switch }}
+        ARTIFACTS: ${{ inputs.artifacts }}
+        SKIPPABLE_JOBS: ${{ inputs.skippable-jobs }}
+        SCHEDULED_MAX_AGE_HOURS: ${{ inputs.scheduled-max-age-hours }}
+      run: python3 "$GITHUB_ACTION_PATH/ci_reuse.py"

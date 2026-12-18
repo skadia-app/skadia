@@ -6,6 +6,12 @@ name: Go analysis
 # (known vulnerabilities reachable from the code) and a check that go.mod
 # and go.sum match the code. The nightly run catches vulnerabilities that
 # are published without any change in the repository.
+#
+# On a push to main the jobs skip when a pull request run of this workflow
+# already analysed exactly the pushed tree (job reuse, action
+# .github/actions/ci-reuse); lint records the tree in pull requests. A
+# vulnerability published since that pull request run then shows up in
+# the nightly run.
 
 on:
   pull_request:
@@ -23,10 +29,47 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  reuse:
+    name: Go analysis / reuse the pull request run
+    # On a push to main: did a pull request run of this workflow already
+    # analyse exactly this tree? The jobs below then skip. Skipped without a
+    # runner on pull requests and scheduled runs; if it fails, the jobs run.
+    if: ${{ github.event_name == 'push' }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      # List the pull request runs of this workflow and their artifacts.
+      actions: read
+      # Find the merged pull request of the pushed commit.
+      pull-requests: read
+    outputs:
+      reuse: ${{ steps.check.outputs.reuse }}
+      run-id: ${{ steps.check.outputs.run-id }}
+    steps:
+      - name: Check out the reuse action
+        # actions/checkout v7.0.1 - pinned by SHA against tag-move attacks.
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/actions/ci-reuse
+          sparse-checkout-cone-mode: false
+
+      - name: Check for a pull request run of this tree
+        id: check
+        uses: ./.github/actions/ci-reuse
+        with:
+          switch: ${{ vars.SKADIA_CI_REUSE }}
+          # Jobs skipped on pull requests by design; all others must pass.
+          skippable-jobs: |
+            Go analysis / reuse the pull request run
+            Report a failed scheduled run
+
   lint:
     name: Go analysis / golangci-lint
+    needs: [reuse]
     # Pinned tools on unchanged code: nothing new to find in the nightly run.
-    if: ${{ github.event_name != 'schedule' }}
+    if: ${{ !cancelled() && needs.reuse.outputs.reuse != 'true' && github.event_name != 'schedule' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 15
     steps:
@@ -35,6 +78,28 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+
+      - name: Record the tested tree
+        # Marker for a later push to main: this tree was tested in a pull
+        # request run (see the reuse job). HEAD is the merge commit.
+        if: ${{ github.event_name == 'pull_request' }}
+        id: tested-tree
+        run: |
+          mkdir -p "$RUNNER_TEMP/tested-tree"
+          tree="$(git rev-parse 'HEAD^{tree}')"
+          echo "$tree" > "$RUNNER_TEMP/tested-tree/tree.txt"
+          echo "tree=$tree" >> "$GITHUB_OUTPUT"
+
+      - name: Keep the tested-tree marker
+        if: ${{ github.event_name == 'pull_request' }}
+        # actions/upload-artifact v7.0.2 - pinned by SHA.
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: tested-tree-${{ steps.tested-tree.outputs.tree }}
+          path: ${{ runner.temp }}/tested-tree/tree.txt
+          if-no-files-found: error
+          retention-days: 14
+          overwrite: true
 
       - name: Set up Go
         # actions/setup-go v7.1.0 - pinned by SHA. Cache: see tests.yml go-checks.
@@ -73,6 +138,8 @@ jobs:
 
   govulncheck:
     name: Go analysis / govulncheck
+    needs: [reuse]
+    if: ${{ !cancelled() && needs.reuse.outputs.reuse != 'true' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 15
     steps:
@@ -115,7 +182,8 @@ jobs:
 
   modules:
     name: Go analysis / go.mod and go.sum
-    if: ${{ github.event_name != 'schedule' }}
+    needs: [reuse]
+    if: ${{ !cancelled() && needs.reuse.outputs.reuse != 'true' && github.event_name != 'schedule' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     steps:
@@ -157,7 +225,8 @@ jobs:
 
   build-tags:
     name: Go analysis / build tags
-    if: ${{ github.event_name != 'schedule' }}
+    needs: [reuse]
+    if: ${{ !cancelled() && needs.reuse.outputs.reuse != 'true' && github.event_name != 'schedule' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     steps:

@@ -4,12 +4,19 @@ on:
   push:
     branches: [main]
   pull_request:
+  # Daily full run. GitHub starts scheduled runs late, often by many hours,
+  # so the time is a target, not a guarantee.
+  schedule:
+    - cron: "17 17 * * *"
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: tests-${{ github.workflow }}-${{ github.ref }}
+  # The event name keeps a push to main from cancelling a waiting
+  # scheduled run, and the other way round.
+  group: tests-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 # The long suites run as several parallel jobs. One summary job per area
@@ -17,18 +24,101 @@ concurrency:
 # Tests / Frontend, Tests / Migrations) and fails unless every job of its
 # area succeeded. The test jobs measure line coverage; Tests / Coverage
 # merges it into the run summary (script: scripts/coverage-report.py).
+#
+# The scheduled and manually started runs are full runs: the Go test
+# shards run three times there (matrix dimension round) to catch unstable
+# tests, at most four Go test jobs at a time (one round; the other jobs
+# start as in a push run), and only round 1 keeps its coverage data. A
+# failed or cancelled job in a scheduled run opens or updates an issue. A
+# manual run is for main only: on another branch it would replace the
+# required checks of the pull request run, which tests the merge with the
+# base branch, so the jobs behind those checks fail there.
+#
+# On a push to main the test jobs skip when a pull request run of this
+# workflow already tested exactly the pushed tree on its first attempt and
+# the last scheduled full run passed within 48 hours (job reuse, action
+# .github/actions/ci-reuse, switched on by the repository variable
+# SKADIA_CI_REUSE). go-checks records the tree in pull requests and always
+# runs on main, as it fills the Go cache; Tests / Coverage (from the pull
+# request run) then reports that run's coverage for the commit on main.
+# Every job that needs reuse carries its own if: a job without one would be
+# skipped along with it (checked by scripts/ci_reuse_internal).
 
 jobs:
+  reuse:
+    name: Tests / reuse the pull request run
+    # Skipped without a runner on pull requests and scheduled runs; if it
+    # fails, the jobs run in full.
+    if: ${{ github.event_name == 'push' }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      # List the pull request runs of this workflow and their artifacts.
+      actions: read
+      # Find the merged pull request of the pushed commit.
+      pull-requests: read
+    outputs:
+      reuse: ${{ steps.check.outputs.reuse }}
+      run-id: ${{ steps.check.outputs.run-id }}
+    steps:
+      - name: Check out the reuse action
+        # actions/checkout v7.0.1 - pinned by SHA against tag-move attacks.
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/actions/ci-reuse
+          sparse-checkout-cone-mode: false
+
+      - name: Check for a pull request run of this tree
+        id: check
+        uses: ./.github/actions/ci-reuse
+        with:
+          switch: ${{ vars.SKADIA_CI_REUSE }}
+          artifacts: coverage-reports
+          scheduled-max-age-hours: "48"
+          # Jobs skipped on pull requests by design; all others must pass.
+          skippable-jobs: |
+            Tests / reuse the pull request run
+            Tests / Coverage (from the pull request run)
+            Report a failed scheduled run
+
   go-checks:
     name: Tests / Go (format, vet, compile)
     runs-on: ubuntu-26.04
     timeout-minutes: 15
     steps:
+      - name: Refuse a manual run outside main
+        if: ${{ github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main' }}
+        run: echo "::error::Start the manual full run on main only." && exit 1
+
       - name: Check out repository
         # actions/checkout v7.0.1 - pinned by SHA against tag-move attacks.
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+
+      - name: Record the tested tree
+        # Marker for a later push to main: this tree was tested in a pull
+        # request run (see the reuse job). HEAD is the merge commit.
+        if: ${{ github.event_name == 'pull_request' }}
+        id: tested-tree
+        run: |
+          mkdir -p "$RUNNER_TEMP/tested-tree"
+          tree="$(git rev-parse 'HEAD^{tree}')"
+          echo "$tree" > "$RUNNER_TEMP/tested-tree/tree.txt"
+          echo "tree=$tree" >> "$GITHUB_OUTPUT"
+
+      - name: Keep the tested-tree marker
+        if: ${{ github.event_name == 'pull_request' }}
+        # actions/upload-artifact v7.0.2 - pinned by SHA.
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: tested-tree-${{ steps.tested-tree.outputs.tree }}
+          path: ${{ runner.temp }}/tested-tree/tree.txt
+          if-no-files-found: error
+          retention-days: 14
+          overwrite: true
 
       - name: Set up Go
         # actions/setup-go v7.1.0 - pinned by SHA. Its own cache is off: it
@@ -84,14 +174,24 @@ jobs:
           key: go-${{ runner.os }}-${{ hashFiles('services/api/go.mod', 'services/api/go.sum') }}-${{ github.sha }}
 
   go-tests:
-    name: Tests / Go (${{ matrix.shard }})
+    # The round is named only in the full runs, so pull requests keep
+    # their job names.
+    name: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && format('Tests / Go ({0}, round {1})', matrix.shard, matrix.round) || format('Tests / Go ({0})', matrix.shard) }}
+    needs: [reuse]
+    if: ${{ !cancelled() && needs.reuse.outputs.reuse != 'true' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 20
     strategy:
       fail-fast: false
+      # Four shards: no limit for a single round; in a full run at most
+      # four Go test jobs at a time (one round), so it leaves room for
+      # other runs.
+      max-parallel: 4
       matrix:
         # Package selection: scripts/go-test-shard.sh.
         shard: [handler, database, rest-1, rest-2]
+        # Three rounds in the full runs, one otherwise.
+        round: ${{ fromJSON((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '[1, 2, 3]' || '[1]') }}
     services:
       postgres:
         image: timescale/timescaledb-ha@sha256:a1fb8d618c2c835f7c90ac2731c0ab219129dc673304c3551d8dcdba2272c837
@@ -170,6 +270,8 @@ jobs:
           EOF
 
       - name: Keep the coverage data
+        # Round 1 only: the later rounds of a full run repeat its tests.
+        if: ${{ matrix.round == 1 }}
         # actions/upload-artifact v7.0.2 - pinned by SHA.
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
@@ -180,7 +282,7 @@ jobs:
 
   go:
     name: Tests / Go
-    needs: [go-checks, go-tests]
+    needs: [reuse, go-checks, go-tests]
     # always(): a skipped required check counts as passed, so the summary
     # also runs when the run is cancelled and then fails.
     if: ${{ always() }}
@@ -188,22 +290,41 @@ jobs:
     timeout-minutes: 5
     steps:
       - name: Require every Go job to pass
+        # reuse is only read, not judged: it is skipped on pull requests,
+        # and when it fails the jobs run in full. With reuse=true a skipped
+        # job counts as passed; otherwise every job must succeed.
         env:
-          RESULTS: ${{ join(needs.*.result, ' ') }}
+          NEEDS: ${{ toJSON(needs) }}
+          REUSE: ${{ needs.reuse.outputs.reuse }}
         run: |
-          echo "Results: $RESULTS"
-          for result in $RESULTS; do
-            if [ "$result" != success ]; then
-              echo "::error::A Go job ended with: $result"
-              exit 1
+          results="$(jq -r 'to_entries[] | select(.key != "reuse") | "\(.key) \(.value.result)"' <<<"$NEEDS")"
+          if [ -z "$results" ]; then
+            echo "::error::No job results to check."
+            exit 1
+          fi
+          echo "reuse=${REUSE:-none}"
+          status=0
+          while read -r job result; do
+            echo "$job: $result"
+            if [ "$result" = success ] || { [ "$REUSE" = true ] && [ "$result" = skipped ]; }; then
+              continue
             fi
-          done
+            echo "::error::The Go job $job ended with: $result"
+            status=1
+          done <<<"$results"
+          exit "$status"
 
   sport-taxonomy-generator:
     name: Tests / Sport taxonomy generator
+    needs: [reuse]
+    if: ${{ !cancelled() && needs.reuse.outputs.reuse != 'true' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     steps:
+      - name: Refuse a manual run outside main
+        if: ${{ github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main' }}
+        run: echo "::error::Start the manual full run on main only." && exit 1
+
       - name: Check out repository
         # actions/checkout v7.0.1 - pinned by SHA against tag-move attacks.
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -243,6 +364,8 @@ jobs:
 
   migration-database:
     name: Tests / Migrations (database)
+    needs: [reuse]
+    if: ${{ !cancelled() && needs.reuse.outputs.reuse != 'true' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 20
     services:
@@ -354,9 +477,15 @@ jobs:
 
   migration-scripts:
     name: Tests / Migrations (scripts)
+    needs: [reuse]
+    if: ${{ !cancelled() && needs.reuse.outputs.reuse != 'true' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 15
     steps:
+      - name: Refuse a manual run outside main
+        if: ${{ github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main' }}
+        run: echo "::error::Start the manual full run on main only." && exit 1
+
       - name: Check out repository
         # actions/checkout v7.0.1 - pinned by SHA against tag-move attacks.
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -379,9 +508,14 @@ jobs:
           bash -n scripts/version_watch_internal/test.sh
           scripts/version_watch_internal/test.sh
 
+      - name: Test the reuse check of the workflows
+        run: |
+          bash -n scripts/ci_reuse_internal/test.sh
+          scripts/ci_reuse_internal/test.sh
+
   migrations:
     name: Tests / Migrations
-    needs: [migration-database, migration-scripts]
+    needs: [reuse, migration-database, migration-scripts]
     # always(): a skipped required check counts as passed, so the summary
     # also runs when the run is cancelled and then fails.
     if: ${{ always() }}
@@ -389,22 +523,41 @@ jobs:
     timeout-minutes: 5
     steps:
       - name: Require every migration job to pass
+        # reuse is only read, not judged: it is skipped on pull requests,
+        # and when it fails the jobs run in full. With reuse=true a skipped
+        # job counts as passed; otherwise every job must succeed.
         env:
-          RESULTS: ${{ join(needs.*.result, ' ') }}
+          NEEDS: ${{ toJSON(needs) }}
+          REUSE: ${{ needs.reuse.outputs.reuse }}
         run: |
-          echo "Results: $RESULTS"
-          for result in $RESULTS; do
-            if [ "$result" != success ]; then
-              echo "::error::A migration job ended with: $result"
-              exit 1
+          results="$(jq -r 'to_entries[] | select(.key != "reuse") | "\(.key) \(.value.result)"' <<<"$NEEDS")"
+          if [ -z "$results" ]; then
+            echo "::error::No job results to check."
+            exit 1
+          fi
+          echo "reuse=${REUSE:-none}"
+          status=0
+          while read -r job result; do
+            echo "$job: $result"
+            if [ "$result" = success ] || { [ "$REUSE" = true ] && [ "$result" = skipped ]; }; then
+              continue
             fi
-          done
+            echo "::error::The migration job $job ended with: $result"
+            status=1
+          done <<<"$results"
+          exit "$status"
 
   frontend-checks:
     name: Tests / Frontend (lint, format, build)
+    needs: [reuse]
+    if: ${{ !cancelled() && needs.reuse.outputs.reuse != 'true' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 15
     steps:
+      - name: Refuse a manual run outside main
+        if: ${{ github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main' }}
+        run: echo "::error::Start the manual full run on main only." && exit 1
+
       - name: Check out repository
         # actions/checkout v7.0.1 - pinned by SHA against tag-move attacks.
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -452,6 +605,8 @@ jobs:
 
   frontend-tests:
     name: Tests / Frontend (tests ${{ matrix.shard }}/3)
+    needs: [reuse]
+    if: ${{ !cancelled() && needs.reuse.outputs.reuse != 'true' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 15
     strategy:
@@ -517,7 +672,7 @@ jobs:
 
   frontend:
     name: Tests / Frontend
-    needs: [frontend-checks, frontend-tests]
+    needs: [reuse, frontend-checks, frontend-tests]
     # always(): a skipped required check counts as passed, so the summary
     # also runs when the run is cancelled and then fails.
     if: ${{ always() }}
@@ -525,22 +680,41 @@ jobs:
     timeout-minutes: 5
     steps:
       - name: Require every frontend job to pass
+        # reuse is only read, not judged: it is skipped on pull requests,
+        # and when it fails the jobs run in full. With reuse=true a skipped
+        # job counts as passed; otherwise every job must succeed.
         env:
-          RESULTS: ${{ join(needs.*.result, ' ') }}
+          NEEDS: ${{ toJSON(needs) }}
+          REUSE: ${{ needs.reuse.outputs.reuse }}
         run: |
-          echo "Results: $RESULTS"
-          for result in $RESULTS; do
-            if [ "$result" != success ]; then
-              echo "::error::A frontend job ended with: $result"
-              exit 1
+          results="$(jq -r 'to_entries[] | select(.key != "reuse") | "\(.key) \(.value.result)"' <<<"$NEEDS")"
+          if [ -z "$results" ]; then
+            echo "::error::No job results to check."
+            exit 1
+          fi
+          echo "reuse=${REUSE:-none}"
+          status=0
+          while read -r job result; do
+            echo "$job: $result"
+            if [ "$result" = success ] || { [ "$REUSE" = true ] && [ "$result" = skipped ]; }; then
+              continue
             fi
-          done
+            echo "::error::The frontend job $job ended with: $result"
+            status=1
+          done <<<"$results"
+          exit "$status"
 
   ml-tests:
     name: Tests / ML
+    needs: [reuse]
+    if: ${{ !cancelled() && needs.reuse.outputs.reuse != 'true' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 15
     steps:
+      - name: Refuse a manual run outside main
+        if: ${{ github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main' }}
+        run: echo "::error::Start the manual full run on main only." && exit 1
+
       - name: Check out repository
         # actions/checkout v7.0.1 - pinned by SHA against tag-move attacks.
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -612,8 +786,15 @@ jobs:
   coverage:
     name: Tests / Coverage
     # A report, not a gate: it runs when every test job passed and is not a
-    # required check.
-    needs: [go-tests, migration-database, frontend-tests, ml-tests]
+    # required check. Its own if: without one it would be skipped with
+    # reuse on every pull request.
+    needs: [reuse, go-tests, migration-database, frontend-tests, ml-tests]
+    if: >-
+      ${{ !cancelled() && needs.reuse.outputs.reuse != 'true'
+      && needs.go-tests.result == 'success'
+      && needs.migration-database.result == 'success'
+      && needs.frontend-tests.result == 'success'
+      && needs.ml-tests.result == 'success' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 15
     permissions:
@@ -679,38 +860,77 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-      # The uploads do not fail the job: the view is in preview, and the
-      # summary above holds the figures either way. Pull requests from forks
-      # and from Dependabot get no write token, so they skip them. On a pull
-      # request the tests ran on the merge commit while the view shows the
-      # head commit: line numbers of files that also changed on main since
-      # the branch point can be off there.
-      - name: Upload Go coverage
+      # Pull requests from forks and from Dependabot get no write token, so
+      # they skip the upload. On a pull request the tests ran on the merge
+      # commit while the view shows the head commit: line numbers of files
+      # that also changed on main since the branch point can be off there.
+      - name: Upload the coverage reports
         if: ${{ github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]') }}
-        # actions/upload-code-coverage v1.4.4 - pinned by SHA.
-        uses: actions/upload-code-coverage@2b21a77928be8d5168c2b9581a67f2adbebacc52
+        uses: ./.github/actions/upload-coverage
         with:
-          file: ${{ runner.temp }}/coverage/go.xml
-          language: Go
-          label: code-coverage/go
-          fail-on-error: false
+          directory: ${{ runner.temp }}/coverage
 
-      - name: Upload frontend coverage
-        if: ${{ github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]') }}
-        # actions/upload-code-coverage v1.4.4 - pinned by SHA.
-        uses: actions/upload-code-coverage@2b21a77928be8d5168c2b9581a67f2adbebacc52
+  coverage-reuse:
+    name: Tests / Coverage (from the pull request run)
+    # With reuse=true, reports the coverage of the pull request run that
+    # tested the same tree for the commit on main. A report only: its
+    # failure does not fail the run.
+    needs: [reuse]
+    if: ${{ needs.reuse.outputs.reuse == 'true' }}
+    continue-on-error: true
+    runs-on: ubuntu-26.04
+    # The upload action waits up to 160 s per report for processing.
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      # Download the artifact of the pull request run.
+      actions: read
+      # Upload to the repository's code coverage view.
+      code-quality: write
+    steps:
+      - name: Check out the upload action
+        # actions/checkout v7.0.1 - pinned by SHA against tag-move attacks.
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          file: ${{ runner.temp }}/coverage/typescript.xml
-          language: TypeScript
-          label: code-coverage/vitest
-          fail-on-error: false
+          persist-credentials: false
+          sparse-checkout: .github/actions/upload-coverage
+          sparse-checkout-cone-mode: false
 
-      - name: Upload ML coverage
-        if: ${{ github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]') }}
-        # actions/upload-code-coverage v1.4.4 - pinned by SHA.
-        uses: actions/upload-code-coverage@2b21a77928be8d5168c2b9581a67f2adbebacc52
+      - name: Download the coverage reports of the pull request run
+        # actions/download-artifact v8.0.2 - pinned by SHA.
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
-          file: ${{ runner.temp }}/coverage/python.xml
-          language: Python
-          label: code-coverage/pytest
-          fail-on-error: false
+          name: coverage-reports
+          path: ${{ runner.temp }}/coverage
+          run-id: ${{ needs.reuse.outputs.run-id }}
+          github-token: ${{ github.token }}
+
+      - name: Name the source of the reports
+        env:
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ needs.reuse.outputs.run-id }}
+        run: echo "Coverage reports from the pull request run $RUN_URL, which tested the same tree." >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the coverage reports
+        uses: ./.github/actions/upload-coverage
+        with:
+          directory: ${{ runner.temp }}/coverage
+
+  report:
+    name: Report a failed scheduled run
+    needs: [go, sport-taxonomy-generator, migrations, frontend, ml-tests, coverage]
+    # failure() misses a job that ended cancelled (e.g. at its timeout).
+    if: ${{ github.event_name == 'schedule' && (failure() || contains(needs.*.result, 'cancelled')) }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - name: Check out repository
+        # actions/checkout v7.0.1 - pinned by SHA against tag-move attacks.
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - name: Report the failure
+        uses: ./.github/actions/report-scheduled-failure

@@ -1,0 +1,40 @@
+name: Upload coverage reports
+description: >-
+  Uploads the merged coverage reports (go.xml, typescript.xml, python.xml
+  in one directory) to the repository's code coverage view for the commit
+  of the run. The calling job needs the permission code-quality: write.
+  The uploads do not fail the job: the view is in preview, and the run
+  summary holds the figures either way.
+inputs:
+  directory:
+    description: Directory holding go.xml, typescript.xml and python.xml.
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Upload Go coverage
+      # actions/upload-code-coverage v1.4.4 - pinned by SHA.
+      uses: actions/upload-code-coverage@2b21a77928be8d5168c2b9581a67f2adbebacc52
+      with:
+        file: ${{ inputs.directory }}/go.xml
+        language: Go
+        label: code-coverage/go
+        fail-on-error: false
+
+    - name: Upload frontend coverage
+      # actions/upload-code-coverage v1.4.4 - pinned by SHA.
+      uses: actions/upload-code-coverage@2b21a77928be8d5168c2b9581a67f2adbebacc52
+      with:
+        file: ${{ inputs.directory }}/typescript.xml
+        language: TypeScript
+        label: code-coverage/vitest
+        fail-on-error: false
+
+    - name: Upload ML coverage
+      # actions/upload-code-coverage v1.4.4 - pinned by SHA.
+      uses: actions/upload-code-coverage@2b21a77928be8d5168c2b9581a67f2adbebacc52
+      with:
+        file: ${{ inputs.directory }}/python.xml
+        language: Python
+        label: code-coverage/pytest
+        fail-on-error: false

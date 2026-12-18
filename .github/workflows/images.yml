@@ -2,8 +2,9 @@ name: Images
 
 # Builds the container images without pushing them, so a broken Dockerfile,
 # an unresolvable base image or a dependency that fails inside the image is
-# caught before someone runs the setup or compose scripts. Every push and
-# pull request builds all three images:
+# caught before someone runs the setup or compose scripts. Every pull
+# request and every push builds all three images (a push to main may reuse
+# its pull request run instead, see below):
 #
 #   - api:      the image also contains the frontend build, so it covers the
 #               frontend sources as well.
@@ -14,6 +15,16 @@ name: Images
 # The weekly run rebuilds only the ml image: several of its requirements are
 # version ranges, so a new upstream release can break the build without a
 # change in this repository.
+#
+# A manual run is for main only: on another branch it would replace the
+# required checks of the pull request run, which builds the merge with the
+# base branch, so api-image and ml-image fail there.
+#
+# On a push to main the builds skip when a pull request run of this
+# workflow already built exactly the pushed tree (job reuse, action
+# .github/actions/ci-reuse); api-image records the tree in pull requests.
+# Changes outside the repository since that run (base images, package
+# sources) then surface in the next pull request or weekly run.
 
 on:
   push:
@@ -31,17 +42,79 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  reuse:
+    name: Images / reuse the pull request run
+    # On a push to main: did a pull request run of this workflow already
+    # build exactly this tree? The jobs below then skip. Skipped without a
+    # runner on pull requests and scheduled runs; if it fails, the jobs run.
+    if: ${{ github.event_name == 'push' }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      # List the pull request runs of this workflow and their artifacts.
+      actions: read
+      # Find the merged pull request of the pushed commit.
+      pull-requests: read
+    outputs:
+      reuse: ${{ steps.check.outputs.reuse }}
+      run-id: ${{ steps.check.outputs.run-id }}
+    steps:
+      - name: Check out the reuse action
+        # actions/checkout v7.0.1 - pinned by SHA against tag-move attacks.
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/actions/ci-reuse
+          sparse-checkout-cone-mode: false
+
+      - name: Check for a pull request run of this tree
+        id: check
+        uses: ./.github/actions/ci-reuse
+        with:
+          switch: ${{ vars.SKADIA_CI_REUSE }}
+          # Jobs skipped on pull requests by design; all others must pass.
+          skippable-jobs: |
+            Images / reuse the pull request run
+
   api-image:
     name: Images / api
-    if: github.event_name != 'schedule'
+    needs: [reuse]
+    if: ${{ !cancelled() && needs.reuse.outputs.reuse != 'true' && github.event_name != 'schedule' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 30
     steps:
+      - name: Refuse a manual run outside main
+        if: ${{ github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main' }}
+        run: echo "::error::Start a manual run on main only." && exit 1
+
       - name: Check out repository
         # actions/checkout v7.0.1 - pinned by SHA against tag-move attacks.
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+
+      - name: Record the tested tree
+        # Marker for a later push to main: this tree was tested in a pull
+        # request run (see the reuse job). HEAD is the merge commit.
+        if: ${{ github.event_name == 'pull_request' }}
+        id: tested-tree
+        run: |
+          mkdir -p "$RUNNER_TEMP/tested-tree"
+          tree="$(git rev-parse 'HEAD^{tree}')"
+          echo "$tree" > "$RUNNER_TEMP/tested-tree/tree.txt"
+          echo "tree=$tree" >> "$GITHUB_OUTPUT"
+
+      - name: Keep the tested-tree marker
+        if: ${{ github.event_name == 'pull_request' }}
+        # actions/upload-artifact v7.0.2 - pinned by SHA.
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: tested-tree-${{ steps.tested-tree.outputs.tree }}
+          path: ${{ runner.temp }}/tested-tree/tree.txt
+          if-no-files-found: error
+          retention-days: 14
+          overwrite: true
 
       - name: Set up Node for basemap assets
         # actions/setup-node v7.1.0 — pinned by SHA.
@@ -65,7 +138,8 @@ jobs:
 
   frontend-image:
     name: Images / frontend
-    if: github.event_name != 'schedule'
+    needs: [reuse]
+    if: ${{ !cancelled() && needs.reuse.outputs.reuse != 'true' && github.event_name != 'schedule' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 20
     steps:
@@ -100,9 +174,15 @@ jobs:
 
   ml-image:
     name: Images / ml
+    needs: [reuse]
+    if: ${{ !cancelled() && needs.reuse.outputs.reuse != 'true' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 60
     steps:
+      - name: Refuse a manual run outside main
+        if: ${{ github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main' }}
+        run: echo "::error::Start a manual run on main only." && exit 1
+
       - name: Check out repository
         # actions/checkout v7.0.1 - pinned by SHA against tag-move attacks.
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
