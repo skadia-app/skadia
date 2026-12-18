@@ -254,13 +254,10 @@ issue artifact download
 issue artifact edit
 issue artifact list
 issue artifact view
-issue close
 issue delete
 issue develop
-issue edit
 issue lock
 issue pin
-issue reopen
 issue transfer
 issue unlock
 issue unpin
@@ -330,7 +327,6 @@ variable delete
 variable set
 workflow disable
 workflow enable
-workflow run
 "
 
 # Only these commands have a write path. Each option is short:long
@@ -347,8 +343,12 @@ declare -A GH_FLAGS=(
     [pr update-branch]="R:repo=v -:rebase"
     [issue create]="R:repo=v a:assignee=v b:body=v F:body-file=f l:label=v m:milestone=v p:project=v -:recover=v T:template=v t:title=v w:web -:attach=v -:blocked-by=v -:blocking=v -:parent=v -:type=v e:editor"
     [issue comment]="R:repo=v b:body=v F:body-file=f -:edit-last e:editor w:web -:attach=v -:create-if-none -:delete-last -:yes"
+    [issue close]="c:comment=v -:duplicate-of=v r:reason=v R:repo=v"
+    [issue reopen]="c:comment=v R:repo=v"
+    [issue edit]="R:repo=v -:add-assignee=v -:add-blocked-by=v -:add-blocking=v -:add-label=v -:add-project=v -:add-sub-issue=v -:attach=v b:body=v F:body-file=f m:milestone=v -:parent=v -:remove-assignee=v -:remove-blocked-by=v -:remove-blocking=v -:remove-label=v -:remove-milestone -:remove-parent -:remove-project=v -:remove-sub-issue=v -:remove-type t:title=v -:type=v"
     [release create]="R:repo=v -:discussion-category=v d:draft -:generate-notes -:latest n:notes=v F:notes-file=f -:notes-from-tag -:notes-start-tag=v p:prerelease -:target=v t:title=v -:verify-tag -:fail-on-no-commits"
     [run rerun]="d:debug -:failed j:job=v R:repo=v"
+    [workflow run]="F:field=v -:json f:raw-field=v r:ref=v R:repo=v"
 )
 
 # The line that marks a registry emptied by install-guard.sh --uninstall.
@@ -900,7 +900,7 @@ if [ "$CMD" != api ]; then
            /$target/ != */./* && /$target/ != */../* ]] || refuse_target
     fi
     case "$CMD" in
-        "issue comment"|"pr comment"|"pr edit"|"pr ready"|"pr close"|"pr merge"|"pr update-branch")
+        "issue comment"|"issue close"|"issue reopen"|"issue edit"|"pr comment"|"pr edit"|"pr ready"|"pr close"|"pr merge"|"pr update-branch")
             for arg in "${POS[@]}"; do
                 [[ $arg = *://* ]] || continue
                 [[ ${#REPOS[@]} = 0 && $arg =~ ^https?://[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+/(issues|pull)/[1-9][0-9]*$ &&
@@ -913,7 +913,7 @@ has_switch editor && refuse_channel editor
 has_opt recover && refuse_channel recover
 has_opt attach && refuse_channel attach
 case "$CMD" in
-    "pr edit")
+    "pr edit"|"issue edit")
         n_edit=0
         for o in "${OPT_NAME[@]+"${OPT_NAME[@]}"}"; do
             case "$o" in repo|help) ;; *) n_edit=$((n_edit + 1)) ;; esac
@@ -925,6 +925,20 @@ case "$CMD" in
             && refuse "--fill takes the text from commits without showing it to the gate" "pass --title and --body (or --body-file)"
         { has_opt title && has_opt body body-file; } \
             || refuse "without --title and --body the client prompts or opens an editor for the text" "pass --title and --body (or --body-file)" ;;
+    "issue close")
+        # The client accepts only these reasons. A duplicate is named by
+        # number or by a literal https issue URL, never by free text.
+        for ((m = 0; m < ${#OPT_NAME[@]}; m++)); do
+            case "${OPT_NAME[m]}" in
+                reason)
+                    [[ ${OPT_VAL[m]} =~ ^(completed|not\ planned|duplicate)$ ]] \
+                        || refuse "--reason takes only completed, not planned or duplicate" "pass one of these reasons" ;;
+                duplicate-of)
+                    [[ ${OPT_VAL[m]} =~ ^[1-9][0-9]*$ ||
+                       ${OPT_VAL[m]} =~ ^https://[a-zA-Z0-9-]+(\.[a-zA-Z0-9-]+)*/[a-zA-Z0-9_-]+/[a-zA-Z0-9_.-]*[a-zA-Z0-9_-][a-zA-Z0-9_.-]*/issues/[1-9][0-9]*$ ]] \
+                        || refuse "--duplicate-of takes an issue number or a literal issue URL" "name the duplicate issue by number or URL" ;;
+            esac
+        done ;;
     "issue create")
         { has_opt title && has_opt body body-file; } \
             || refuse "without --title and --body the client prompts or opens an editor for the text" "pass --title and --body (or --body-file)" ;;
@@ -936,6 +950,19 @@ case "$CMD" in
     "pr merge")
         has_switch merge squash rebase disable-auto \
             || refuse "without --merge, --squash or --rebase the client prompts and may open an editor" "name the merge method" ;;
+    "workflow run")
+        # Inputs reach the workflow and its logs, which the gate cannot
+        # follow. Without a workflow the client prompts for one.
+        has_opt field raw-field json \
+            && refuse "workflow inputs are not supported" "start the workflow without inputs"
+        [ "${#POS[@]}" -eq 1 ] || refuse "without exactly one workflow the client prompts" "name one workflow file or ID"
+        [[ ${POS[0]} =~ ^[1-9][0-9]*$ || ${POS[0]} =~ ^[A-Za-z0-9_.-]+\.ya?ml$ ]] \
+            || refuse "the workflow must be named by its file name or ID" "name the workflow file (for example ci.yml) or its ID"
+        for ((m = 0; m < ${#OPT_NAME[@]}; m++)); do
+            [ "${OPT_NAME[m]}" = ref ] || continue
+            { [[ ${OPT_VAL[m]} != -* ]] && git check-ref-format --allow-onelevel "${OPT_VAL[m]}"; } \
+                || refuse "--ref takes a branch or tag name" "name an existing branch or tag"
+        done ;;
     "release create")
         [ "${#POS[@]}" -le 1 ] || refuse "files after the tag are uploaded as release assets" "create the release without files; upload assets by hand"
         [ "${#POS[@]}" -eq 1 ] || refuse "without a tag the client prompts" "name the tag"
