@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next'
 import * as maplibregl from '@/lib/maplibre'
 import { mapRequestTransform } from '@/lib/mapRequestTransform'
 import { useBaseMapStyle } from '@/hooks/useBaseMapStyle'
+import { applyMapStyle } from '@/lib/applyMapStyle'
 import 'maplibre-gl/dist/maplibre-gl.css'
 import { createPrivacyZone, updatePrivacyZone, type PrivacyZone } from '@/api/privacy'
 import ColorPicker from '@/components/ColorPicker'
@@ -662,10 +663,7 @@ export default function PrivacyZoneEditor({ zone, onClose }: Props) {
   }, [hasStyle])
 
   useEffect(() => {
-    const map = mapRef.current
-    if (!map || !resolvedStyle || !resolvedStyleKey || appliedStyleKeyRef.current === resolvedStyleKey) return
-    appliedStyleKeyRef.current = resolvedStyleKey
-    map.setStyle(resolvedStyle)
+    applyMapStyle(mapRef.current, resolvedStyle, resolvedStyleKey, appliedStyleKeyRef)
   }, [resolvedStyle, resolvedStyleKey])
 
   // Sync zoneMode ref and layer visibility

@@ -17,6 +17,7 @@ import { useTranslation } from 'react-i18next'
 import * as maplibregl from '@/lib/maplibre'
 import { mapRequestTransform } from '@/lib/mapRequestTransform'
 import { useBaseMapStyle } from '@/hooks/useBaseMapStyle'
+import { applyMapStyle } from '@/lib/applyMapStyle'
 import 'maplibre-gl/dist/maplibre-gl.css'
 import { circlePolygon, clampToCircle, pointInPolygon, centroid } from '@/lib/geoUtils'
 import { elevationFromDisplayValue, elevationInputUnit, elevationToDisplayValue } from '@/lib/units'
@@ -718,10 +719,7 @@ export default function ZoneEditor({
   }, [hasStyle])
 
   useEffect(() => {
-    const map = mapRef.current
-    if (!map || !effectiveStyle || !effectiveStyleKey || appliedStyleKeyRef.current === effectiveStyleKey) return
-    appliedStyleKeyRef.current = effectiveStyleKey
-    map.setStyle(effectiveStyle)
+    applyMapStyle(mapRef.current, effectiveStyle, effectiveStyleKey, appliedStyleKeyRef)
   }, [effectiveStyle, effectiveStyleKey])
 
   // ── Mode switch effect ─────────────────────────────────────────────────────
