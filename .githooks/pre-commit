@@ -48,6 +48,10 @@
 #                                                   or changed *.go files
 #                                                   under services/api/;
 #                                                   optional, own message)
+#      Check 0 and checks 11-14 choose their files from the staged added,
+#      modified and type-changed regular files; a renamed file counts as an
+#      addition under its new name (renames, copies, links and submodule
+#      entries are not followed).
 #
 # Activation (per clone, once):
 #     git config core.hooksPath .githooks
@@ -160,14 +164,36 @@ fail_closed() {
     echo "pre-commit: $1 — refusing to skip checks." >&2
     exit 2
 }
-# staged_matching <git diff filter> <extended regex>: the staged names that
-# match, one per line; a failed git query or search stops the commit.
+# One query for the staged files that the language checks lint: added,
+# modified and type-changed regular files (modes 100644 and 100755) under
+# their new names. Rename detection is off, so a renamed file counts as an
+# addition and a file that is renamed and edited in one commit is not skipped
+# as a rename. Deleted files, links and submodule entries are left out. The
+# result is one name per line in STAGED_REGULAR. A failed query or an
+# unreadable result stops the commit.
+STAGED_RAW=$(mktemp) || fail_closed "cannot create a temporary file"
+if ! git diff --cached --raw -z --no-abbrev --no-renames --diff-filter=AMT > "$STAGED_RAW"; then
+    rm -f -- "$STAGED_RAW"
+    fail_closed "'git diff --cached --raw --diff-filter=AMT' failed"
+fi
+exec 9< "$STAGED_RAW" || fail_closed "cannot read the staged file list"
+rm -f -- "$STAGED_RAW"
+STAGED_REGULAR=""
+staged_meta=""
+while IFS= read -r -d '' staged_meta <&9; do
+    IFS= read -r -d '' staged_path <&9 || fail_closed "cannot read the staged file list"
+    read -r _ staged_mode _ <<<"$staged_meta"
+    case "$staged_mode" in
+        100644|100755) STAGED_REGULAR+="$staged_path"$'\n' ;;
+    esac
+done
+[ -z "$staged_meta" ] || fail_closed "cannot read the staged file list"
+exec 9<&-
+# staged_matching <extended regex>: the names in STAGED_REGULAR that match,
+# one per line; a failed search stops the commit.
 staged_matching() {
-    local names
-    names=$(git diff --cached --name-only --diff-filter="$1") \
-        || fail_closed "'git diff --cached --name-only --diff-filter=$1' failed"
-    [ -n "$names" ] || return 0
-    grep -E -e "$2" <<<"$names"
+    [ -n "$STAGED_REGULAR" ] || return 0
+    grep -E -e "$1" <<<"$STAGED_REGULAR"
     case "$?" in
         0|1) ;;
         *) fail_closed "cannot filter the staged names" ;;
@@ -192,7 +218,7 @@ write_baseline() (
     printf '%s\n' "$TSC_ERRORS" > "$tmp" && chmod --reference=.tsc-baseline "$tmp" \
         && mv -fT -- "$tmp" .tsc-baseline
 )
-STAGED_NAMES_FOR_TSC=$(staged_matching ACMR '^frontend/.*\.(ts|tsx)$') || exit 2
+STAGED_NAMES_FOR_TSC=$(staged_matching '^frontend/.*\.(ts|tsx)$') || exit 2
 if [ -n "$STAGED_NAMES_FOR_TSC" ]; then
     REPO_ROOT_FOR_TSC=$(git rev-parse --show-toplevel) || fail_closed "cannot find the work tree"
     BASELINE_FILE="$REPO_ROOT_FOR_TSC/frontend/.tsc-baseline"
@@ -460,7 +486,7 @@ fi
 # workstation via `cargo install zizmor` / `pipx install zizmor` and the
 # distro's actionlint package (or `go install
 # github.com/rhysd/actionlint/cmd/actionlint@latest`).
-STAGED_WORKFLOWS=$(staged_matching AM '^\.github/workflows/.*\.ya?ml$') || exit 2
+STAGED_WORKFLOWS=$(staged_matching '^\.github/workflows/.*\.ya?ml$') || exit 2
 if [ -n "$STAGED_WORKFLOWS" ]; then
     # ---- Check 11: actionlint ----
     if command -v actionlint >/dev/null 2>&1; then
@@ -502,7 +528,7 @@ fi
 # hadolint job so contributors see the same Dockerfile lint findings
 # locally before push. Install via `brew install hadolint` or a binary
 # release from github.com/hadolint/hadolint.
-STAGED_DOCKERFILES=$(staged_matching AM '(^|/)Dockerfile([.-][^/]*)?$') || exit 2
+STAGED_DOCKERFILES=$(staged_matching '(^|/)Dockerfile([.-][^/]*)?$') || exit 2
 if [ -n "$STAGED_DOCKERFILES" ] && command -v hadolint >/dev/null 2>&1; then
     HD_OUT=$(printf '%s\n' "$STAGED_DOCKERFILES" \
         | xargs -r hadolint --no-color --ignore DL3008 --ignore DL3009 2>&1)
@@ -519,7 +545,7 @@ fi
 # ---- Check 14: shellcheck on staged shell scripts --------------------------
 # Optional, command-v guarded. Lints .sh files plus the hook itself if
 # staged. Install via `brew install shellcheck` or distro package.
-STAGED_SHELL=$(staged_matching AM '\.sh$|^\.githooks/(pre-commit|commit-msg|pre-push|gh-guard|public-content-guard|guard-scan|post-checkout|[^/]+\.sh)$') || exit 2
+STAGED_SHELL=$(staged_matching '\.sh$|^\.githooks/(pre-commit|commit-msg|pre-push|gh-guard|public-content-guard|guard-scan|post-checkout|[^/]+\.sh)$') || exit 2
 if [ -n "$STAGED_SHELL" ] && command -v shellcheck >/dev/null 2>&1; then
     SC_OUT=$(printf '%s\n' "$STAGED_SHELL" \
         | xargs -r shellcheck --color=never --severity=warning 2>&1)

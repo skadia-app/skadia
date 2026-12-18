@@ -572,14 +572,15 @@ for link in file dangling directory; do
     esac
 done
 
-# a failed query of the staged names must not skip the compiler gate
+# a failed query of the staged files (one query serves the compiler gate and
+# the linters) must not skip them
 rm -f "$TMP/pw.hit"
-OUT="$(cd "$PC" && TSC_STUB_ERRORS=9 TSC_STUB_EXIT=2 PW_TOOL=git PW_PAT="diff --cached --name-only --diff-filter=ACMR" \
+OUT="$(cd "$PC" && TSC_STUB_ERRORS=9 TSC_STUB_EXIT=2 PW_TOOL=git PW_PAT="diff --cached --raw -z --no-abbrev --no-renames --diff-filter=AMT" \
     PW_EXIT=128 PW_HIT="$TMP/pw.hit" PATH="$PW_DIR:$PATH" "$KIT/pre-commit" 2>&1)"
 ST=$?
-expect_status 2 "pre-commit: failed query of the staged names stops the commit"
-pw_hit "pre-commit: failed query of the staged names"
-# a failed query of the staged workflow files must not skip the linters
+expect_status 2 "pre-commit: failed query of the staged files stops the commit"
+pw_hit "pre-commit: failed query of the staged files"
+# a staged workflow file that the linter objects to blocks the commit
 pc_workflow() {
     pc_fixture
     mkdir -p "$PC/.github/workflows" "$TMP/stubs-al55" || exit 2
@@ -591,13 +592,6 @@ printf '#!/bin/sh\necho "%s:1:1: synthetic issue"\nexit 1\n' ".github/workflows/
 chmod +x "$TMP/stubs-al55/actionlint"
 pc_run 5 2 "$TMP/stubs-al55"
 expect_status 1 "pre-commit: workflow linter issue blocks (control)"
-pc_workflow
-rm -f "$TMP/pw.hit"
-OUT="$(cd "$PC" && TSC_STUB_ERRORS=5 TSC_STUB_EXIT=2 PW_TOOL=git PW_PAT="diff --cached --name-only --diff-filter=AM" \
-    PW_EXIT=128 PW_HIT="$TMP/pw.hit" PATH="$PW_DIR:$TMP/stubs-al55:$PATH" "$KIT/pre-commit" 2>&1)"
-ST=$?
-expect_status 2 "pre-commit: failed query of the staged workflow files stops the commit"
-pw_hit "pre-commit: failed query of the staged workflow files"
 
 # A staged submodule entry on its own is a staged change, also when the
 # local diff settings hide submodules: the hook must reach the scan and
