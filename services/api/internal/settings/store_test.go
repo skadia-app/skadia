@@ -433,3 +433,17 @@ func TestStoreGetInt(t *testing.T) {
 		t.Error("GetInt with unknown key: expected error, got nil")
 	}
 }
+
+// TestNewStoreForTestNeverRefreshes pins that an in-memory test store never
+// starts a background rebuild: it has no DB, so a rebuild would panic.
+func TestNewStoreForTestNeverRefreshes(t *testing.T) {
+	s := NewStoreForTest(map[string]string{"app.name": "Test"})
+	s.setLastLoadForTest(time.Now().Add(-time.Hour))
+	if got := s.Get("app.name").Value; got != "Test" {
+		t.Fatalf("Get = %q, want Test", got)
+	}
+	time.Sleep(50 * time.Millisecond)
+	if n := s.rebuildCountForTest(); n != 0 {
+		t.Errorf("rebuilds = %d, want 0", n)
+	}
+}
