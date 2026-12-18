@@ -1,0 +1,10 @@
+/* Scoped classes override MapLibre's inline cursor without changing other maps. */
+.pze-cursor-crosshair .maplibregl-canvas-container,
+.ze-cursor-crosshair .maplibregl-canvas-container {
+  cursor: crosshair !important;
+}
+
+.pze-cursor-grabbing .maplibregl-canvas-container,
+.ze-cursor-grabbing .maplibregl-canvas-container {
+  cursor: grabbing !important;
+}

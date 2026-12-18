@@ -227,6 +227,28 @@ describe('PrivacyZoneEditor map styles', () => {
     expect(mocks.apiClient).not.toHaveBeenCalled()
   })
 
+  it('keeps drawing and grabbing cursor policy local to the privacy editor', () => {
+    editor()
+    load()
+    const instance = map()
+    fireEvent.mouseMove(instance.canvas)
+    expect(instance.container).not.toHaveClass('pze-cursor-crosshair')
+    fireEvent.click(screen.getByRole('button', { name: 'privacyZones.editor.polygon' }))
+    fireEvent.mouseMove(instance.canvas)
+    expect(instance.container).toHaveClass('pze-cursor-crosshair')
+    fireEvent.mouseDown(instance.canvas)
+    fireEvent.mouseMove(instance.canvas)
+    expect(instance.container).toHaveClass('pze-cursor-grabbing')
+    expect(instance.container).not.toHaveClass('pze-cursor-crosshair')
+    fireEvent.mouseUp(instance.canvas)
+    expect(instance.container).toHaveClass('pze-cursor-crosshair')
+    fireEvent.click(screen.getByRole('button', { name: 'privacyZones.editor.circle' }))
+    fireEvent.mouseMove(instance.canvas)
+    expect(instance.container).not.toHaveClass('pze-cursor-crosshair')
+    expect(instance.container).not.toHaveClass('pze-cursor-grabbing')
+    expect(mocks.apiClient).not.toHaveBeenCalled()
+  })
+
   it('cancels without saving after a style change', () => {
     const view = editor()
     load()
