@@ -413,6 +413,17 @@ var AllKeys = []KeyDef{
 			if err != nil || parsed.Hostname() == "" {
 				return fmt.Errorf("app.url must be an absolute http:// or https:// URL with a hostname")
 			}
+			if strings.ContainsAny(v, "?#") {
+				return fmt.Errorf("app.url must not contain a query or fragment")
+			}
+			if port := parsed.Port(); port != "" {
+				n, err := strconv.Atoi(port)
+				if err != nil || n < 1 || n > 65535 {
+					return fmt.Errorf("app.url port must be between 1 and 65535")
+				}
+			} else if strings.HasSuffix(parsed.Host, ":") {
+				return fmt.Errorf("app.url must not contain an empty port")
+			}
 			return nil
 		},
 	},
