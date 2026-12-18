@@ -46,6 +46,32 @@ jobs:
         with:
           version: v1.7.12
 
+      - name: Check that actionlint still rejects the self-repository syntax
+        # .github/zizmor.yml disables the zizmor self-repository audit because
+        # actionlint rejects `uses: $/...`. This step fails once the pinned
+        # actionlint accepts that syntax: then switch the local `uses: ./...`
+        # references to `$/...`, re-enable the audit and remove this step.
+        # The action above put actionlint on PATH.
+        run: |
+          set +e
+          out=$(printf '%s\n' 'on: push' 'jobs:' '  canary:' \
+            '    runs-on: ubuntu-latest' '    steps:' \
+            '      - uses: $/.github/actions/canary' \
+            | actionlint -no-color -stdin-filename self-repository-canary.yml - 2>&1)
+          status=$?
+          set -e
+          expected='specifying action "$/.github/actions/canary" in invalid format'
+          if [ "$status" -eq 0 ]; then
+            echo "::error::actionlint now accepts the self-repository syntax. Switch the local uses: references to \$/..., re-enable the self-repository audit in .github/zizmor.yml and remove this step."
+            exit 1
+          fi
+          if [ "$status" -ne 1 ] || ! grep -qF "$expected" <<<"$out"; then
+            echo "::error::Unexpected actionlint result (exit $status); check the self-repository syntax by hand."
+            printf '%s\n' "$out"
+            exit 1
+          fi
+          echo "actionlint still rejects uses: \$/...; the zizmor self-repository audit stays disabled."
+
   zizmor:
     name: zizmor (GHA security audit)
     runs-on: ubuntu-26.04
