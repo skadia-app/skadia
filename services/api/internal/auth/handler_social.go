@@ -27,7 +27,7 @@ import (
 
 // --- OAuth2 Config Builders ---
 
-func (h *Handler) stravaOAuthConfig() *oauth2.Config {
+func (h *Handler) stravaOAuthConfig(frontendURL string) *oauth2.Config {
 	return &oauth2.Config{
 		ClientID:     h.Settings.Get("social.strava_client_id").Value,
 		ClientSecret: h.Settings.Get("social.strava_client_secret").Value,
@@ -35,17 +35,17 @@ func (h *Handler) stravaOAuthConfig() *oauth2.Config {
 			AuthURL:  "https://www.strava.com/oauth/authorize",
 			TokenURL: "https://www.strava.com/oauth/token",
 		},
-		RedirectURL: h.Settings.Get("app.url").Value + "/api/v1/auth/social/strava/callback",
+		RedirectURL: frontendURL + "/api/v1/auth/social/strava/callback",
 		Scopes:      []string{"read"},
 	}
 }
 
-func (h *Handler) googleOAuthConfig() *oauth2.Config {
+func (h *Handler) googleOAuthConfig(frontendURL string) *oauth2.Config {
 	return &oauth2.Config{
 		ClientID:     h.Settings.Get("social.google_client_id").Value,
 		ClientSecret: h.Settings.Get("social.google_client_secret").Value,
 		Endpoint:     google.Endpoint,
-		RedirectURL:  h.Settings.Get("app.url").Value + "/api/v1/auth/social/google/callback",
+		RedirectURL:  frontendURL + "/api/v1/auth/social/google/callback",
 		Scopes:       []string{"openid", "email", "profile"},
 	}
 }
@@ -71,6 +71,13 @@ func (h *Handler) socialProviderConfigured(provider string) bool {
 // SocialLogin handles GET /auth/social/{provider}.
 // Redirects the browser to the provider's OAuth consent page.
 func (h *Handler) SocialLogin(w http.ResponseWriter, r *http.Request) {
+	frontendURL, urlErr := h.Settings.AppURL()
+	if urlErr != nil {
+		w.Header().Set("Retry-After", "5")
+		httputil.WriteJSONNoCache(w, http.StatusServiceUnavailable, map[string]string{"error": "configuration_unavailable"})
+		return
+	}
+
 	provider := chi.URLParam(r, "provider")
 
 	var oauthCfg *oauth2.Config
@@ -80,13 +87,13 @@ func (h *Handler) SocialLogin(w http.ResponseWriter, r *http.Request) {
 			httputil.WriteJSONNoCache(w, http.StatusNotFound, map[string]string{"error": "provider not configured"})
 			return
 		}
-		oauthCfg = h.stravaOAuthConfig()
+		oauthCfg = h.stravaOAuthConfig(frontendURL)
 	case "google":
 		if !h.socialProviderConfigured("google") {
 			httputil.WriteJSONNoCache(w, http.StatusNotFound, map[string]string{"error": "provider not configured"})
 			return
 		}
-		oauthCfg = h.googleOAuthConfig()
+		oauthCfg = h.googleOAuthConfig(frontendURL)
 	default:
 		httputil.WriteJSONNoCache(w, http.StatusNotFound, map[string]string{"error": "unknown provider"})
 		return
@@ -120,6 +127,13 @@ func (h *Handler) SocialLogin(w http.ResponseWriter, r *http.Request) {
 // Exchanges the OAuth code for tokens, gets/creates the user, and redirects
 // to the frontend with a short-lived auth code.
 func (h *Handler) SocialCallback(w http.ResponseWriter, r *http.Request) {
+	frontendURL, urlErr := h.Settings.AppURL()
+	if urlErr != nil {
+		w.Header().Set("Retry-After", "5")
+		httputil.WriteJSONNoCache(w, http.StatusServiceUnavailable, map[string]string{"error": "configuration_unavailable"})
+		return
+	}
+
 	// Clear state cookie immediately — r.Cookie() reads from the request (unaffected
 	// by Set-Cookie on the response), so clearing first is safe and ensures cleanup
 	// on all code paths including errors.
@@ -136,24 +150,24 @@ func (h *Handler) SocialCallback(w http.ResponseWriter, r *http.Request) {
 	// Validate CSRF state.
 	stateCookie, err := r.Cookie("oauth_state")
 	if err != nil || stateCookie.Value == "" {
-		h.socialError(w, r, "invalid_state")
+		h.socialError(w, r, frontendURL, "invalid_state")
 		return
 	}
 	if subtle.ConstantTimeCompare([]byte(r.URL.Query().Get("state")), []byte(stateCookie.Value)) != 1 {
-		h.socialError(w, r, "invalid_state")
+		h.socialError(w, r, frontendURL, "invalid_state")
 		return
 	}
 
 	// Check for error from provider (e.g. user denied consent).
 	if errParam := r.URL.Query().Get("error"); errParam != "" {
 		slog.Warn("OAuth error from provider", "provider", provider, "error", errParam)
-		h.socialError(w, r, "provider_error")
+		h.socialError(w, r, frontendURL, "provider_error")
 		return
 	}
 
 	code := r.URL.Query().Get("code")
 	if code == "" {
-		h.socialError(w, r, "missing_code")
+		h.socialError(w, r, frontendURL, "missing_code")
 		return
 	}
 
@@ -162,18 +176,18 @@ func (h *Handler) SocialCallback(w http.ResponseWriter, r *http.Request) {
 	switch provider {
 	case "strava":
 		if !h.socialProviderConfigured("strava") {
-			h.socialError(w, r, "unknown_provider")
+			h.socialError(w, r, frontendURL, "unknown_provider")
 			return
 		}
-		oauthCfg = h.stravaOAuthConfig()
+		oauthCfg = h.stravaOAuthConfig(frontendURL)
 	case "google":
 		if !h.socialProviderConfigured("google") {
-			h.socialError(w, r, "unknown_provider")
+			h.socialError(w, r, frontendURL, "unknown_provider")
 			return
 		}
-		oauthCfg = h.googleOAuthConfig()
+		oauthCfg = h.googleOAuthConfig(frontendURL)
 	default:
-		h.socialError(w, r, "unknown_provider")
+		h.socialError(w, r, frontendURL, "unknown_provider")
 		return
 	}
 
@@ -181,7 +195,7 @@ func (h *Handler) SocialCallback(w http.ResponseWriter, r *http.Request) {
 	token, err := oauthCfg.Exchange(r.Context(), code)
 	if err != nil {
 		slog.Error("OAuth token exchange failed", "provider", provider, "error", err)
-		h.socialError(w, r, "exchange_failed")
+		h.socialError(w, r, frontendURL, "exchange_failed")
 		return
 	}
 
@@ -189,7 +203,7 @@ func (h *Handler) SocialCallback(w http.ResponseWriter, r *http.Request) {
 	providerID, providerEmail, providerEmailVerified, username, err := h.fetchProviderProfile(r.Context(), provider, token)
 	if err != nil {
 		slog.Error("fetch provider profile failed", "provider", provider, "error", err)
-		h.socialError(w, r, "profile_failed")
+		h.socialError(w, r, frontendURL, "profile_failed")
 		return
 	}
 
@@ -204,11 +218,11 @@ func (h *Handler) SocialCallback(w http.ResponseWriter, r *http.Request) {
 		if errors.Is(err, database.ErrEmailCollision) {
 			// Account linking is not implemented yet; users with an existing
 			// email address must sign in through their original method.
-			h.socialError(w, r, "email_exists")
+			h.socialError(w, r, frontendURL, "email_exists")
 			return
 		}
 		slog.Error("get or create user by OAuth failed", "error", err)
-		h.socialError(w, r, "internal_error")
+		h.socialError(w, r, frontendURL, "internal_error")
 		return
 	}
 
@@ -217,9 +231,9 @@ func (h *Handler) SocialCallback(w http.ResponseWriter, r *http.Request) {
 		// New users in approval-mode: reveal pending state — they know they just registered.
 		// Existing inactive users: generic code to avoid leaking status via URL/logs.
 		if isNewUser && user.PendingApproval {
-			h.socialError(w, r, "account_pending_approval")
+			h.socialError(w, r, frontendURL, "account_pending_approval")
 		} else {
-			h.socialError(w, r, "account_inactive")
+			h.socialError(w, r, frontendURL, "account_inactive")
 		}
 		return
 	}
@@ -233,7 +247,7 @@ func (h *Handler) SocialCallback(w http.ResponseWriter, r *http.Request) {
 	authCode, err := GenerateToken()
 	if err != nil {
 		slog.Error("generate auth code failed", "error", err)
-		h.socialError(w, r, "internal_error")
+		h.socialError(w, r, frontendURL, "internal_error")
 		return
 	}
 
@@ -241,12 +255,12 @@ func (h *Handler) SocialCallback(w http.ResponseWriter, r *http.Request) {
 	if err := h.DB.CreateAuthCode(r.Context(), uuid.MustParse(user.ID), codeHash, "", "",
 		time.Now().Add(30*time.Second)); err != nil {
 		slog.Error("create auth code failed", "error", err)
-		h.socialError(w, r, "internal_error")
+		h.socialError(w, r, frontendURL, "internal_error")
 		return
 	}
 
 	// Redirect to frontend callback page with the auth code (URL-encoded for defense-in-depth).
-	http.Redirect(w, r, h.Settings.Get("app.url").Value+"/callback?code="+url.QueryEscape(authCode), http.StatusTemporaryRedirect)
+	http.Redirect(w, r, frontendURL+"/callback?code="+url.QueryEscape(authCode), http.StatusTemporaryRedirect)
 }
 
 const socialLocaleCookieName = "oauth_locale"
@@ -282,8 +296,8 @@ func socialFlowCookie(name, value string) authCookie {
 }
 
 // socialError redirects to the frontend login page with an error code.
-func (h *Handler) socialError(w http.ResponseWriter, r *http.Request, errCode string) {
-	http.Redirect(w, r, h.Settings.Get("app.url").Value+"/login?error="+errCode, http.StatusTemporaryRedirect)
+func (h *Handler) socialError(w http.ResponseWriter, r *http.Request, frontendURL, errCode string) {
+	http.Redirect(w, r, frontendURL+"/login?error="+errCode, http.StatusTemporaryRedirect)
 }
 
 // --- Provider Profile Fetching ---

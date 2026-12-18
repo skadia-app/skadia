@@ -119,13 +119,25 @@ func (m *Mailer) PreviewEmailTemplateOverride(key EmailTemplateKey, input EmailT
 }
 
 func (m *Mailer) SamplePayload(key EmailTemplateKey) map[string]string {
-	return EmailTemplateSamplePayload(key, m.settings.Get("app.name").Value, m.settings.Get("app.url").Value)
+	payload, _ := m.samplePayload(key)
+	return payload
+}
+
+func (m *Mailer) samplePayload(key EmailTemplateKey) (map[string]string, error) {
+	frontendURL, err := m.settings.AppURL()
+	if err != nil {
+		return nil, err
+	}
+	return EmailTemplateSamplePayload(key, m.settings.Get("app.name").Value, frontendURL), nil
 }
 
 // SendTemplateTestEmail sends the effective template for locale with sample
 // data to the requesting admin.
 func (m *Mailer) SendTemplateTestEmail(ctx context.Context, key EmailTemplateKey, locale EmailLocale, to, username string) error {
-	payload := m.SamplePayload(key)
+	payload, err := m.samplePayload(key)
+	if err != nil {
+		return err
+	}
 	payload["Username"] = username
 	rendered, err := m.templates.Render(ctx, key, locale, payload)
 	if err != nil {
@@ -136,7 +148,11 @@ func (m *Mailer) SendTemplateTestEmail(ctx context.Context, key EmailTemplateKey
 
 // SendVerificationEmail sends an email verification link asynchronously.
 func (m *Mailer) SendVerificationEmail(userID, to string, locale EmailLocale, username, token string) {
-	frontendURL := m.settings.Get("app.url").Value
+	frontendURL, err := m.settings.AppURL()
+	if err != nil {
+		slog.Warn("email not queued: application URL unavailable")
+		return
+	}
 	m.sendOrEnqueue(userID, to, locale, EmailTemplateVerification, time.Now().Add(emailVerificationTTL), map[string]string{
 		"AppName":   m.settings.Get("app.name").Value,
 		"AppURL":    frontendURL,
@@ -147,7 +163,11 @@ func (m *Mailer) SendVerificationEmail(userID, to string, locale EmailLocale, us
 
 // SendResetEmail sends a password reset link asynchronously.
 func (m *Mailer) SendResetEmail(userID, to string, locale EmailLocale, username, token string) {
-	frontendURL := m.settings.Get("app.url").Value
+	frontendURL, err := m.settings.AppURL()
+	if err != nil {
+		slog.Warn("email not queued: application URL unavailable")
+		return
+	}
 	m.sendOrEnqueue(userID, to, locale, EmailTemplatePasswordReset, time.Now().Add(passwordResetEmailTTL), map[string]string{
 		"AppName":   m.settings.Get("app.name").Value,
 		"AppURL":    frontendURL,
@@ -159,7 +179,11 @@ func (m *Mailer) SendResetEmail(userID, to string, locale EmailLocale, username,
 // SendInviteEmail sends an invite email with a reset-password link so the
 // invited user can set their initial password. Called asynchronously.
 func (m *Mailer) SendInviteEmail(userID, to string, locale EmailLocale, username, token string) {
-	frontendURL := m.settings.Get("app.url").Value
+	frontendURL, err := m.settings.AppURL()
+	if err != nil {
+		slog.Warn("email not queued: application URL unavailable")
+		return
+	}
 	m.sendOrEnqueue(userID, to, locale, EmailTemplateInviteUser, time.Now().Add(inviteEmailTTL), map[string]string{
 		"AppName":   m.settings.Get("app.name").Value,
 		"AppURL":    frontendURL,
@@ -172,7 +196,11 @@ func (m *Mailer) SendInviteEmail(userID, to string, locale EmailLocale, username
 // The link is sent to the NEW email address (not the old one).
 // Called synchronously — the caller wraps in a goroutine.
 func (m *Mailer) SendChangeEmailVerification(userID, to string, locale EmailLocale, username, token string) {
-	frontendURL := m.settings.Get("app.url").Value
+	frontendURL, err := m.settings.AppURL()
+	if err != nil {
+		slog.Warn("email not queued: application URL unavailable")
+		return
+	}
 	m.sendOrEnqueue(userID, to, locale, EmailTemplateChangeEmail, time.Now().Add(emailChangeEmailTTL), map[string]string{
 		"AppName":   m.settings.Get("app.name").Value,
 		"AppURL":    frontendURL,
@@ -184,7 +212,11 @@ func (m *Mailer) SendChangeEmailVerification(userID, to string, locale EmailLoca
 // SendDeletionEmail sends an account deletion confirmation with a cancel link.
 // Called asynchronously via goroutine by the caller.
 func (m *Mailer) SendDeletionEmail(userID, to string, locale EmailLocale, username, cancelToken string) {
-	frontendURL := m.settings.Get("app.url").Value
+	frontendURL, err := m.settings.AppURL()
+	if err != nil {
+		slog.Warn("email not queued: application URL unavailable")
+		return
+	}
 	m.sendOrEnqueue(userID, to, locale, EmailTemplateAccountDeletion, time.Now().Add(accountDeletionEmailTTL), map[string]string{
 		"AppName":   m.settings.Get("app.name").Value,
 		"AppURL":    frontendURL,
@@ -196,7 +228,11 @@ func (m *Mailer) SendDeletionEmail(userID, to string, locale EmailLocale, userna
 // SendAdminApprovalNeeded notifies an admin that a new registration is pending
 // approval. to and locale belong to the admin; userID is the pending user.
 func (m *Mailer) SendAdminApprovalNeeded(userID, to string, locale EmailLocale, newUsername, newEmail string) {
-	frontendURL := m.settings.Get("app.url").Value
+	frontendURL, err := m.settings.AppURL()
+	if err != nil {
+		slog.Warn("email not queued: application URL unavailable")
+		return
+	}
 	m.sendOrEnqueue(userID, to, locale, EmailTemplateAdminApprovalNeeded, time.Now().Add(adminApprovalEmailTTL), map[string]string{
 		"AppName":  m.settings.Get("app.name").Value,
 		"AppURL":   frontendURL,
@@ -250,7 +286,10 @@ func (m *Mailer) SendTestEmail(to string, locale EmailLocale, username string) e
 		return fmt.Errorf("SMTP not configured")
 	}
 	appName := m.settings.Get("app.name").Value
-	frontendURL := m.settings.Get("app.url").Value
+	frontendURL, err := m.settings.AppURL()
+	if err != nil {
+		return err
+	}
 	rendered, err := m.templates.Render(context.Background(), EmailTemplateTest, locale, map[string]string{
 		"AppName":  appName,
 		"AppURL":   frontendURL,

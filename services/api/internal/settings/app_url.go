@@ -1,6 +1,9 @@
 package settings
 
-import "strings"
+import (
+	"errors"
+	"strings"
+)
 
 // AppURLIsHTTPS reports whether the effective app.url setting (env > DB >
 // default) is an HTTPS URL. It reads the settings cache on every call, so a
@@ -23,4 +26,15 @@ func (s *SettingsStore) AppURLIsHTTPS() bool {
 func (s *SettingsStore) AppURLRequiresSecureCookies() bool {
 	cs := s.Get("app.url")
 	return cs.Unavailable || cs.Invalid || !strings.HasPrefix(cs.Value, "http://")
+}
+
+// AppURL returns one validated destination snapshot. Display fallbacks must not
+// become destinations for authentication codes or mail links. Keep the returned
+// value for the whole operation rather than reading the setting again.
+func (s *SettingsStore) AppURL() (string, error) {
+	cs := s.Get("app.url")
+	if cs.Invalid || cs.Unavailable || cs.Source == "" || KeysByKey["app.url"].Validate(cs.Value) != nil {
+		return "", errors.New("application URL unavailable")
+	}
+	return cs.Value, nil
 }
