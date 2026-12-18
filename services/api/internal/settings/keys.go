@@ -27,6 +27,9 @@ type KeyDef struct {
 	// value set through one of them overrides and locks the setting like
 	// EnvVar does, and an invalid one is treated like an invalid EnvVar.
 	LegacyEnvVars []string
+	// UnavailableDefault is used only when no database snapshot is available.
+	// Permission grants must not be inferred from an unreadable settings table.
+	UnavailableDefault string
 }
 
 // piiBlacklistForSchemas is a copy of shadowfs.piiBlacklistVariables kept here
@@ -371,7 +374,8 @@ var AllKeys = []KeyDef{
 		},
 	},
 	{
-		Key: "auth.api_keys_enabled", EnvVar: "AUTH_API_KEYS_ENABLED", Default: "true", Encrypted: false, Group: "auth",
+		UnavailableDefault: "false",
+		Key:                "auth.api_keys_enabled", EnvVar: "AUTH_API_KEYS_ENABLED", Default: "true", Encrypted: false, Group: "auth",
 		Validate: func(v string) error {
 			if v != "true" && v != "false" {
 				return fmt.Errorf("auth.api_keys_enabled must be 'true' or 'false', got %q", v)
@@ -478,7 +482,8 @@ var AllKeys = []KeyDef{
 		},
 	},
 	{
-		Key: "library.user_can_edit_schemas", EnvVar: "LIBRARY_USER_CAN_EDIT_SCHEMAS",
+		UnavailableDefault: "false",
+		Key:                "library.user_can_edit_schemas", EnvVar: "LIBRARY_USER_CAN_EDIT_SCHEMAS",
 		Default: "true", Encrypted: false, Group: "library",
 		Validate: func(v string) error {
 			if v != "true" && v != "false" {

@@ -78,7 +78,7 @@ const defaultLoadTimeout = 10 * time.Second
 const failedLoadBackoff = 5 * time.Second
 
 // NewSettingsStore creates a store and eagerly loads the cache from the DB.
-// If that load fails, the store starts from env values and defaults.
+// If that load fails, the store starts from env values and conservative unavailable-state defaults.
 // storageBackend must be "local" or "s3" (mirrors config.StorageBackend).
 func NewSettingsStore(db *database.DB, encryptionKey, storageBackend string) *SettingsStore {
 	// ttl is configurable via LIBRARY_SETTINGS_TTL_SECONDS env var (integer seconds).
@@ -108,12 +108,12 @@ func NewSettingsStore(db *database.DB, encryptionKey, storageBackend string) *Se
 	ctx, cancel := context.WithTimeout(context.Background(), s.loadTimeout)
 	defer cancel()
 	if err := s.loadCache(ctx); err != nil {
-		slog.Error("settings: initial cache load failed — using defaults/env", "error", err)
+		slog.Error("settings: initial cache load failed — using unavailable-state defaults/env", "error", err)
 		// Resolve from env and defaults alone, so that values set by the
 		// environment (such as APP_URL) apply until a load succeeds.
 		// lastLoad stays zero: the cache is stale, and the first Get after
 		// failedLoadBackoff starts a rebuild.
-		fallback := s.resolveRows(nil)
+		fallback := s.resolveUnavailable()
 		s.mu.Lock()
 		s.cache = fallback
 		s.mu.Unlock()
@@ -238,6 +238,20 @@ func (s *SettingsStore) resolveRows(dbRows map[string]struct {
 			}
 		}
 		fresh[kd.Key] = cs
+	}
+	return fresh
+}
+
+// resolveUnavailable preserves valid explicit environment values but does not
+// grant permissions from normal installation defaults without a DB snapshot.
+func (s *SettingsStore) resolveUnavailable() map[string]CachedSetting {
+	fresh := s.resolveRows(nil)
+	for _, kd := range AllKeys {
+		cs := fresh[kd.Key]
+		if kd.UnavailableDefault != "" && cs.Source != "env" {
+			cs.Value = kd.UnavailableDefault
+			fresh[kd.Key] = cs
+		}
 	}
 	return fresh
 }
