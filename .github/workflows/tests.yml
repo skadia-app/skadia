@@ -144,7 +144,14 @@ jobs:
 
       - name: Restore Go caches
         # actions/cache v6.1.0 - pinned by SHA. Only this job saves the Go
-        # caches, and only on pushes to main; every run restores the newest.
+        # caches, and only on pushes to main. Pull requests and the full
+        # runs restore the newest one here. The push to main builds from
+        # scratch instead, with the modules from the Go proxy: a restored
+        # cache would be saved again with everything it held, and Go drops
+        # build output only after five days without use, so the cache would
+        # hold the output of several days of commits and take longer to
+        # restore in every job.
+        if: ${{ !(github.event_name == 'push' && github.ref == 'refs/heads/main') }}
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: |
