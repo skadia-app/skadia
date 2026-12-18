@@ -739,7 +739,7 @@ function RegistrationSection({ settings, smtpConfigured, onSaved }: Registration
     if (!isLocked(settings, 'app', 'name')) {
       payload['app.name'] = appName || null
     }
-    if (!isLocked(settings, 'app', 'url')) {
+    if (appUrlChanged && !isLocked(settings, 'app', 'url')) {
       payload['app.url'] = appUrl || null
     }
     if (!isLocked(settings, 'auth', 'api_keys_enabled')) {

@@ -238,6 +238,34 @@ describe('AdminSystemTab', () => {
     expect(mocks.putAdminSettings.mock.calls[0][0]).not.toHaveProperty('app.url')
   })
 
+  it('omits an untouched app URL from an unrelated form save', async () => {
+    render(<AdminSystemTab />, { wrapper })
+    const name = await screen.findByDisplayValue('Skadia')
+    await userEvent.clear(name)
+    await userEvent.type(name, 'Example Club')
+    const section = name.closest('section')
+    await userEvent.click(within(section!).getByRole('button', { name: 'Speichern' }))
+    await waitFor(() => expect(mocks.putAdminSettings).toHaveBeenCalledTimes(1))
+    expect(mocks.putAdminSettings.mock.calls[0][0]).toMatchObject({ 'app.name': 'Example Club' })
+    expect(mocks.putAdminSettings.mock.calls[0][0]).not.toHaveProperty('app.url')
+  })
+
+  it('omits a URL edit reverted to the loaded value but sends an explicit reset', async () => {
+    render(<AdminSystemTab />, { wrapper })
+    const url = await screen.findByDisplayValue('http://localhost:5173')
+    await userEvent.type(url, '/edited')
+    await userEvent.clear(url)
+    await userEvent.type(url, 'http://localhost:5173')
+    const section = url.closest('section')!
+    await userEvent.click(within(section).getByRole('button', { name: 'Speichern' }))
+    await waitFor(() => expect(mocks.putAdminSettings).toHaveBeenCalledTimes(1))
+    expect(mocks.putAdminSettings.mock.calls[0][0]).not.toHaveProperty('app.url')
+    await userEvent.clear(url)
+    await userEvent.click(within(section).getByRole('button', { name: 'Speichern' }))
+    await waitFor(() => expect(mocks.putAdminSettings).toHaveBeenCalledTimes(2))
+    expect(mocks.putAdminSettings.mock.calls[1][0]).toMatchObject({ 'app.url': null })
+  })
+
   describe('switching the app URL to https', () => {
     const jsdomEnv = (globalThis as unknown as { jsdom: { reconfigure: (o: { url: string }) => void } }).jsdom
     const originalUrl = window.location.href
@@ -317,12 +345,13 @@ describe('AdminSystemTab', () => {
       expect(screen.queryByText('Zur https-Adresse wechseln?')).not.toBeInTheDocument()
     })
 
-    it('saves an unchanged https app URL directly', async () => {
+    it('omits an unchanged https app URL without asking for confirmation', async () => {
       storeAppUrl('https://app.example.test')
       openPage('http://192.0.2.10:8080/settings', false)
       await saveSection(await screen.findByDisplayValue('https://app.example.test'))
 
       await waitFor(() => expect(mocks.putAdminSettings).toHaveBeenCalledTimes(1))
+      expect(mocks.putAdminSettings.mock.calls[0][0]).not.toHaveProperty('app.url')
       expect(screen.queryByText('Zur https-Adresse wechseln?')).not.toBeInTheDocument()
     })
 
