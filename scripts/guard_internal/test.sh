@@ -76,6 +76,9 @@ for tool in shellcheck actionlint zizmor hadolint; do
     printf '#!/bin/sh\nexit 0\n' > "$TMP/stubs/$tool"
     chmod +x "$TMP/stubs/$tool"
 done
+# gofmt reads the staged file from standard input and finds nothing.
+printf '#!/bin/sh\ncat > /dev/null\n' > "$TMP/stubs/gofmt"
+chmod +x "$TMP/stubs/gofmt"
 export PATH="$TMP/stubs:$PATH"
 
 # The kit under test is a copy in another directory: ignored local files
@@ -889,6 +892,222 @@ run_in "$RPC" env PATH="$TMP/stubs-sclog:$PATH" "$KIT/pre-commit"
 OUT="$(cat "$TMP/sc.log")"
 expect_out ".githooks/pre-push" "pre-commit: shellcheck covers pre-push"
 expect_out ".githooks/gh-guard" "pre-commit: shellcheck covers gh-guard"
+
+# Check 15: gofmt on the staged version of added or changed Go files under
+# services/api/. A stand-in reads the source from standard input and logs
+# every call: "zzunformatted" marks unformatted source, "zzsyntax" a parse
+# error.
+mkdir -p "$TMP/gf-bin"
+cat > "$TMP/gf-bin/gofmt" <<'EOF'
+#!/bin/sh
+[ "$#" -eq 1 ] && [ "$1" = -l ] || { echo "gofmt stand-in: unexpected arguments: $*" >&2; exit 9; }
+src=$(cat; echo .) || exit 9
+printf 'gofmt call\n%s\n' "${src%.}" >> "$GF_LOG"
+case "$src" in
+    *zzsyntax*) echo "<standard input>:2:1: expected declaration, found zzsyntax" >&2; exit 2 ;;
+    *zzunformatted*) echo "<standard input>" ;;
+esac
+exit 0
+EOF
+chmod +x "$TMP/gf-bin/gofmt"
+GF_N=0
+# gf_repo: a new repository in GF with one committed formatted Go file.
+gf_repo() {
+    GF_N=$((GF_N + 1))
+    GF="$TMP/gf$GF_N"
+    new_repo "$GF"
+    mkdir -p "$GF/services/api"
+    printf 'package api\n' > "$GF/services/api/keep.go"
+    git -C "$GF" add services/api/keep.go
+    git -C "$GF" commit -q --no-verify -m keep
+}
+# gf_put <path> <content>: writes and stages a file in GF.
+gf_put() {
+    mkdir -p "$GF/$(dirname -- "$1")"
+    printf '%s\n' "$2" > "$GF/$1"
+    git -C "$GF" add -- "$1"
+}
+# gf_run: pre-commit in GF with the stand-in first.
+gf_run() {
+    : > "$TMP/gf.log"
+    run_in "$GF" env GF_LOG="$TMP/gf.log" PATH="$TMP/gf-bin:$PATH" "$KIT/pre-commit"
+}
+gf_calls() { # gf_calls <n> <description>
+    local n
+    n=$(command grep -c '^gofmt call$' "$TMP/gf.log")
+    if [ "$n" -eq "$1" ]; then ok; else bad "$2: $n gofmt calls, expected $1"; fi
+}
+
+gf_repo
+gf_put services/api/internal/x/a.go 'package x // zzunformatted'
+gf_run
+expect_status 1 "gofmt: an unformatted file blocks the commit"
+expect_out "not formatted: services/api/internal/x/a.go" "gofmt: the file is named"
+expect_out "gofmt -w services/api/internal/x/a.go" "gofmt: the fix command is named"
+expect_out "git add services/api/internal/x/a.go" "gofmt: the staging command is named"
+expect_no_out "potentially sensitive" "gofmt: not reported as a privacy finding"
+gf_calls 1 "gofmt: one call for one file"
+
+gf_repo
+gf_put services/api/b.go 'package api // formatted'
+gf_put services/api/b_test.go 'package api // formatted test'
+gf_run
+expect_status 0 "gofmt: formatted files pass"
+expect_no_out "gofmt" "gofmt: no message for formatted files"
+gf_calls 2 "gofmt: each staged file is checked"
+
+gf_repo
+gf_put tools/c.go 'package tools // zzunformatted'
+gf_put services/apiextra/c.go 'package apiextra // zzunformatted'
+gf_put services/web/c.go 'package web // zzunformatted'
+gf_put services/api/c.txt 'zzunformatted'
+gf_put services/api/c.gotmpl 'zzunformatted'
+gf_run
+expect_status 0 "gofmt: files outside services/api/ and other suffixes pass"
+gf_calls 0 "gofmt: files outside services/api/ are not checked"
+
+gf_repo
+gf_put services/api/d.go 'package api // zzunformatted'
+git -C "$GF" commit -q --no-verify -m unformatted
+git -C "$GF" rm -q services/api/d.go
+gf_run
+expect_status 0 "gofmt: a deleted file passes"
+gf_calls 0 "gofmt: a deleted file is not checked"
+
+gf_repo
+git -C "$GF" mv services/api/keep.go services/api/moved.go
+printf 'package api // zzunformatted\n' > "$GF/services/api/moved.go"
+git -C "$GF" add services/api/moved.go
+gf_run
+expect_status 1 "gofmt: a renamed and changed file is checked"
+expect_out "not formatted: services/api/moved.go" "gofmt: the new name is named"
+expect_no_out "keep.go" "gofmt: the old name is not named"
+gf_calls 1 "gofmt: only the new name is checked"
+
+# A rename without a change counts as an added file.
+gf_repo
+gf_put services/api/old.go 'package api // zzunformatted'
+git -C "$GF" commit -q --no-verify -m unformatted
+git -C "$GF" mv services/api/old.go services/api/new.go
+gf_run
+expect_status 1 "gofmt: a renamed file is checked as added"
+expect_out "not formatted: services/api/new.go" "gofmt: the renamed file is named"
+
+# Partially staged: the staged version counts, not the work tree.
+gf_repo
+printf 'package api\n\n// staged\n' > "$GF/services/api/keep.go"
+git -C "$GF" add services/api/keep.go
+printf 'package api\n\n// staged\n// zzunformatted\n' > "$GF/services/api/keep.go"
+gf_run
+expect_status 0 "gofmt: an error only in the unstaged part passes"
+gf_calls 1 "gofmt: the partially staged file is checked"
+OUT="$(cat "$TMP/gf.log")"
+expect_out "// staged" "gofmt: the stand-in got the staged version"
+expect_no_out "zzunformatted" "gofmt: the stand-in did not get the work tree version"
+printf 'package api\n\n// zzunformatted\n' > "$GF/services/api/keep.go"
+git -C "$GF" add services/api/keep.go
+printf 'package api\n\n// fixed in the work tree only\n' > "$GF/services/api/keep.go"
+gf_run
+expect_status 1 "gofmt: an error only in the staged part blocks"
+expect_out "stage only the intended parts" "gofmt: hint for partially staged files"
+
+gf_repo
+gf_put services/api/h.go 'package api zzsyntax'
+gf_run
+expect_status 1 "gofmt: a parse error blocks the commit"
+expect_out "gofmt reports an error in services/api/h.go:" "gofmt: the failing file is named"
+expect_out "services/api/h.go:2:1: expected declaration" "gofmt: gofmt's message names the path"
+expect_no_out "<standard input>" "gofmt: no placeholder name"
+expect_no_out "gofmt -w" "gofmt: no format command for a parse error"
+
+gf_repo
+gf_put "services/api/sub dir/q.go" 'package sub // zzunformatted'
+gf_run
+expect_status 1 "gofmt: a path with a space"
+expect_out 'gofmt -w services/api/sub\ dir/q.go' "gofmt: the fix command quotes the path"
+
+# Only regular files: a link and a dot file are skipped, as by gofmt -l <dir>.
+gf_repo
+ln -s zzunformatted.txt "$GF/services/api/l.go"
+git -C "$GF" add services/api/l.go
+gf_put services/api/.hidden.go 'package api // zzunformatted'
+gf_run
+expect_status 0 "gofmt: a link and a dot file pass"
+gf_calls 0 "gofmt: a link and a dot file are not checked"
+
+# A file that becomes a regular file is checked.
+gf_repo
+ln -s keep.go "$GF/services/api/t.go"
+git -C "$GF" add services/api/t.go
+git -C "$GF" commit -q --no-verify -m link
+rm "$GF/services/api/t.go"
+gf_put services/api/t.go 'package api // zzunformatted'
+gf_run
+expect_status 1 "gofmt: a link replaced by a file is checked"
+expect_out "not formatted: services/api/t.go" "gofmt: the type-changed file is named"
+
+# Privacy and format findings are reported in their own blocks.
+gf_repo
+gf_put services/api/p.go "package api // zzunformatted $HOME_PATH"
+gf_run
+expect_status 1 "gofmt: privacy and format findings together"
+expect_out "fails the gofmt check" "gofmt: own block beside a privacy finding"
+expect_out "potentially sensitive" "gofmt: the privacy block stays"
+
+# Without gofmt: a notice and the commit proceeds, in strict mode as well.
+NOGF_PATH=""
+NOGF_I=0
+IFS=: read -r -a nogf_dirs <<< "$PATH"
+for d in "${nogf_dirs[@]}"; do
+    [ -n "$d" ] || continue
+    if [ -e "$d/gofmt" ]; then
+        NOGF_I=$((NOGF_I + 1))
+        mkdir -p "$TMP/nogf/$NOGF_I"
+        for f in "$d"/*; do
+            [ "${f##*/}" = gofmt ] || ln -s "$f" "$TMP/nogf/$NOGF_I/"
+        done
+        d="$TMP/nogf/$NOGF_I"
+    fi
+    NOGF_PATH="${NOGF_PATH:+$NOGF_PATH:}$d"
+done
+if PATH="$NOGF_PATH" command -v gofmt >/dev/null 2>&1; then
+    bad "gofmt: test set-up still finds gofmt"
+fi
+gf_repo
+gf_put services/api/m.go 'package api // zzunformatted'
+run_in "$GF" env PATH="$NOGF_PATH" "$KIT/pre-commit"
+expect_status 0 "gofmt: missing gofmt lets the commit pass"
+expect_out "gofmt not found in PATH" "gofmt: missing gofmt gives a notice"
+gf_repo
+strict_setup "$GF"
+gf_put services/api/m.go 'package api // zzunformatted'
+run_in "$GF" env PATH="$NOGF_PATH" "$KIT/pre-commit"
+expect_status 0 "gofmt: missing gofmt in strict mode lets the commit pass"
+expect_out "gofmt not found in PATH" "gofmt: missing gofmt in strict mode gives a notice"
+gf_put services/api/m.go 'package api // still zzunformatted'
+gf_run
+expect_status 1 "gofmt: strict mode with gofmt still checks"
+
+# git errors are hook errors.
+mkdir -p "$TMP/git-gfraw" "$TMP/git-gfblob"
+printf '#!/bin/sh\ncase "$*" in "diff --cached --raw -z"*) exit 128 ;; esac\nexec "%s" "$@"\n' "$REAL_GIT" > "$TMP/git-gfraw/git"
+printf '#!/bin/sh\ncase "$*" in "cat-file blob "*) exit 128 ;; esac\nexec "%s" "$@"\n' "$REAL_GIT" > "$TMP/git-gfblob/git"
+# A read that breaks off after part of the file: gofmt sees cut-off source.
+mkdir -p "$TMP/git-gfcut"
+printf '#!/bin/sh\ncase "$*" in "cat-file blob "*) echo "package api zzsyntax"; exit 128 ;; esac\nexec "%s" "$@"\n' "$REAL_GIT" > "$TMP/git-gfcut/git"
+chmod +x "$TMP/git-gfraw/git" "$TMP/git-gfblob/git" "$TMP/git-gfcut/git"
+gf_repo
+gf_put services/api/g.go 'package api // formatted'
+run_in "$GF" env GF_LOG="$TMP/gf.log" PATH="$TMP/git-gfraw:$TMP/gf-bin:$PATH" "$KIT/pre-commit"
+expect_status 2 "gofmt: a failing staged-files query is a hook error"
+run_in "$GF" env GF_LOG="$TMP/gf.log" PATH="$TMP/git-gfblob:$TMP/gf-bin:$PATH" "$KIT/pre-commit"
+expect_status 2 "gofmt: an unreadable staged file is a hook error"
+expect_out "cannot read the staged services/api/g.go" "gofmt: the unreadable file is named"
+run_in "$GF" env GF_LOG="$TMP/gf.log" PATH="$TMP/git-gfcut:$TMP/gf-bin:$PATH" "$KIT/pre-commit"
+expect_status 2 "gofmt: a read that breaks off is a hook error, not a syntax error"
+expect_out "cannot read the staged services/api/g.go" "gofmt: the cut-off file is named"
+gf_run
+expect_status 0 "gofmt: control run passes"
 # gitleaks in pre-commit: configuration and ignore file come from the index,
 # never from the work tree or the current directory; without a staged
 # configuration the default rules, without a staged ignore file none. A
