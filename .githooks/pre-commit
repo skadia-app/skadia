@@ -503,15 +503,19 @@ if [ -n "$STAGED_WORKFLOWS" ]; then
     fi
 
     # ---- Check 12: zizmor ----
-    # Exit codes: 0 = clean, 13 = findings, 14 = analysis error.
+    # Exit codes (zizmor >= 1.14 with plain output): 0 = no findings,
+    # 11-14 = findings (the highest severity is informational, low, medium
+    # or high), anything else = the audit failed (1 = error, 2 = bad
+    # arguments, 3 = no inputs). The names go to zizmor as arguments: xargs
+    # would turn every exit status from 1 to 125 into 123.
     # `-q` suppresses the cosmetic INFO banner.
     if command -v zizmor >/dev/null 2>&1; then
-        ZZ_OUT=$(printf '%s\n' "$STAGED_WORKFLOWS" \
-            | xargs -r zizmor -q --no-progress --format plain 2>&1)
+        mapfile -t ZZ_FILES <<<"$STAGED_WORKFLOWS"
+        ZZ_OUT=$(zizmor -q --no-progress --format plain -- "${ZZ_FILES[@]}" 2>&1)
         ZZ_STATUS=$?
         case "$ZZ_STATUS" in
             0) ;;
-            13)
+            11|12|13|14)
                 echo "" >&2
                 printf '%s\n' "$ZZ_OUT" >&2
                 WARNINGS+=("ZIZMOR: GHA security findings above in staged workflow files. Triage each — false positives go in zizmor.yml allowlist, real issues fix in the workflow.")

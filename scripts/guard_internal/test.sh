@@ -1333,6 +1333,51 @@ else
     echo "SKIP: negative control of the renamed-file linters (previous ref no longer carries the old hook)"
 fi
 SHOW_EXTRA=""
+# Check 12 reads zizmor's exit status: 11-14 are findings, every other
+# non-zero status is a failed scan. The stand-in prints a marker and exits
+# with ZZ_EXIT.
+mkdir -p "$TMP/zz-bin"
+printf '#!/bin/sh\necho "zizmor stand-in output"\nexit "$ZZ_EXIT"\n' > "$TMP/zz-bin/zizmor"
+chmod +x "$TMP/zz-bin/zizmor"
+# zz_run <exit status> [pre-commit path]: the hook in a new repository with
+# one changed workflow staged.
+zz_run() {
+    lr_repo
+    printf 'name: old\non: push\njobs: {}\n# edit\n' > "$LR/.github/workflows/old.yml"
+    git -C "$LR" add .github
+    run_in "$LR" env ZZ_EXIT="$1" LR_LOG="$TMP/lr.log" PATH="$TMP/zz-bin:$TMP/lr-bin:$PATH" "${2:-$KIT/pre-commit}"
+}
+zz_run 0
+expect_status 0 "zizmor: no findings pass"
+expect_no_out "ZIZMOR" "zizmor: no findings, no message"
+for zz_code in 11 12 13 14; do
+    zz_run "$zz_code"
+    expect_status 1 "zizmor: exit $zz_code blocks"
+    expect_out "ZIZMOR: GHA security findings above" "zizmor: exit $zz_code is reported as findings"
+    expect_out "zizmor stand-in output" "zizmor: exit $zz_code shows the tool output"
+    expect_no_out "scan inconclusive" "zizmor: exit $zz_code is not a failed scan"
+done
+for zz_code in 1 2 3 10; do
+    zz_run "$zz_code"
+    expect_status 1 "zizmor: exit $zz_code blocks"
+    expect_out "ZIZMOR: tool exited with status $zz_code — scan inconclusive" "zizmor: exit $zz_code is a failed scan"
+    expect_no_out "GHA security findings" "zizmor: exit $zz_code is not reported as findings"
+done
+# Negative control: the previous hook passed the names through xargs, which
+# turns exit 12 into 123, so findings were reported as a failed scan.
+if git -C "$REPO_ROOT" show "$OLD_REF:.githooks/pre-commit" 2>/dev/null > "$TMP/zz-old-pre-commit" \
+    && command grep -q 'xargs -r zizmor' "$TMP/zz-old-pre-commit"; then
+    ZZ_OLD="$TMP/zz-oldkit"
+    mkdir -p "$ZZ_OLD"
+    cp -p "$KIT"/* "$ZZ_OLD/"
+    cp "$TMP/zz-old-pre-commit" "$ZZ_OLD/pre-commit"
+    chmod +x "$ZZ_OLD/pre-commit"
+    zz_run 12 "$ZZ_OLD/pre-commit"
+    expect_out "ZIZMOR: tool exited with status 123 — scan inconclusive" "negative control: the xargs path reports zizmor findings as exit 123"
+    expect_no_out "GHA security findings" "negative control: the xargs path misses the findings message"
+else
+    echo "SKIP: negative control of the zizmor exit codes (previous ref no longer passes the names through xargs)"
+fi
 # gitleaks in pre-commit: configuration and ignore file come from the index,
 # never from the work tree or the current directory; without a staged
 # configuration the default rules, without a staged ignore file none. A
