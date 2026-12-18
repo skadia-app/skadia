@@ -230,6 +230,20 @@ describe('AdminSystemTab', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('Die gespeicherte App-URL ist nicht verfügbar')
   })
 
+  it('offers correction rather than waiting for an invalid stored URL', async () => {
+    const loaded = await mocks.getAdminSettings()
+    mocks.getAdminSettings.mockResolvedValue({
+      ...loaded,
+      app: {
+        ...loaded.app,
+        url: { value: 'http://localhost:5173', source: 'default', invalid: true, unavailable: true },
+      },
+    })
+    render(<AdminSystemTab />, { wrapper })
+    expect(await screen.findByRole('alert')).toHaveTextContent('Korrigiere die URL hier oder setze sie zurück')
+    expect(screen.getByDisplayValue('http://localhost:5173')).not.toBeDisabled()
+  })
+
   it('explains an invalid environment URL without enabling edits', async () => {
     const loaded = await mocks.getAdminSettings()
     mocks.getAdminSettings.mockResolvedValue({
@@ -244,8 +258,7 @@ describe('AdminSystemTab', () => {
     expect(screen.getByDisplayValue('http://localhost:5173')).toBeDisabled()
     const section = screen.getByDisplayValue('Skadia').closest('section')
     await userEvent.click(within(section!).getByRole('button', { name: 'Speichern' }))
-    await waitFor(() => expect(mocks.putAdminSettings).toHaveBeenCalledTimes(1))
-    expect(mocks.putAdminSettings.mock.calls[0][0]).not.toHaveProperty('app.url')
+    expect(mocks.putAdminSettings).not.toHaveBeenCalled()
   })
 
   it('omits an untouched app URL from an unrelated form save', async () => {
@@ -256,7 +269,7 @@ describe('AdminSystemTab', () => {
     const section = name.closest('section')
     await userEvent.click(within(section!).getByRole('button', { name: 'Speichern' }))
     await waitFor(() => expect(mocks.putAdminSettings).toHaveBeenCalledTimes(1))
-    expect(mocks.putAdminSettings.mock.calls[0][0]).toMatchObject({ 'app.name': 'Example Club' })
+    expect(mocks.putAdminSettings.mock.calls[0][0]).toEqual({ 'app.name': 'Example Club' })
     expect(mocks.putAdminSettings.mock.calls[0][0]).not.toHaveProperty('app.url')
   })
 
@@ -268,12 +281,94 @@ describe('AdminSystemTab', () => {
     await userEvent.type(url, 'http://localhost:5173')
     const section = url.closest('section')!
     await userEvent.click(within(section).getByRole('button', { name: 'Speichern' }))
-    await waitFor(() => expect(mocks.putAdminSettings).toHaveBeenCalledTimes(1))
-    expect(mocks.putAdminSettings.mock.calls[0][0]).not.toHaveProperty('app.url')
+    expect(mocks.putAdminSettings).not.toHaveBeenCalled()
     await userEvent.clear(url)
     await userEvent.click(within(section).getByRole('button', { name: 'Speichern' }))
+    await waitFor(() => expect(mocks.putAdminSettings).toHaveBeenCalledTimes(1))
+    expect(mocks.putAdminSettings.mock.calls[0][0]).toEqual({ 'app.url': null })
+  })
+
+  it('sends only an edited URL, leaving unavailable sibling fallbacks untouched', async () => {
+    const loaded = await mocks.getAdminSettings()
+    mocks.getAdminSettings.mockResolvedValue({
+      ...loaded,
+      registration: { mode: { value: 'invite', source: 'default', unavailable: true } },
+      auth: { api_keys_enabled: { value: 'false', source: 'default', unavailable: true } },
+    })
+    render(<AdminSystemTab />, { wrapper })
+    const url = await screen.findByDisplayValue('http://localhost:5173')
+    await userEvent.clear(url)
+    await userEvent.type(url, 'http://localhost:8080')
+    await userEvent.click(within(url.closest('section')!).getByRole('button', { name: 'Speichern' }))
+    await waitFor(() =>
+      expect(mocks.putAdminSettings).toHaveBeenCalledExactlyOnceWith({ 'app.url': 'http://localhost:8080' }),
+    )
+  })
+
+  it.each(['registration.mode', 'auth.api_keys_enabled'])('saves only the changed %s value', async key => {
+    render(<AdminSystemTab />, { wrapper })
+    const name = await screen.findByDisplayValue('Skadia')
+    const section = within(name.closest('section')!)
+    if (key === 'registration.mode') {
+      await userEvent.click(section.getAllByRole('radio').find(input => input.getAttribute('value') === 'approval')!)
+    } else {
+      await userEvent.click(section.getByRole('switch', { name: 'Persönliche API-Schlüssel erlauben' }))
+    }
+    await userEvent.click(section.getByRole('button', { name: 'Speichern' }))
+    await waitFor(() =>
+      expect(mocks.putAdminSettings).toHaveBeenCalledExactlyOnceWith({
+        [key]: key === 'registration.mode' ? 'approval' : 'false',
+      }),
+    )
+  })
+
+  it('resets supported editable values explicitly', async () => {
+    const loaded = await mocks.getAdminSettings()
+    mocks.getAdminSettings.mockResolvedValue({
+      ...loaded,
+      registration: { mode: { value: 'approval', source: 'db' } },
+      auth: { api_keys_enabled: { value: 'false', source: 'db' } },
+      app: { name: { value: 'Example Club', source: 'db' }, url: { value: 'http://localhost:8080', source: 'db' } },
+    })
+    render(<AdminSystemTab />, { wrapper })
+    const name = await screen.findByDisplayValue('Example Club')
+    const section = within(name.closest('section')!)
+    await userEvent.click(section.getByRole('button', { name: 'Auf Standard zurücksetzen' }))
+    await userEvent.click(section.getByRole('button', { name: 'Speichern' }))
+    await waitFor(() =>
+      expect(mocks.putAdminSettings).toHaveBeenCalledExactlyOnceWith({
+        'registration.mode': 'invite',
+        'auth.api_keys_enabled': 'true',
+        'app.name': null,
+        'app.url': null,
+      }),
+    )
+  })
+
+  it('never sends unsupported settings, even after reset', async () => {
+    mocks.getAdminSettings.mockResolvedValue({ app: { name: { value: 'Example Club', source: 'db' } } })
+    render(<AdminSystemTab />, { wrapper })
+    const name = await screen.findByDisplayValue('Example Club')
+    const section = within(name.closest('section')!)
+    await userEvent.click(section.getByRole('button', { name: 'Auf Standard zurücksetzen' }))
+    await userEvent.click(section.getByRole('button', { name: 'Speichern' }))
+    await waitFor(() => expect(mocks.putAdminSettings).toHaveBeenCalledExactlyOnceWith({ 'app.name': null }))
+  })
+
+  it('keeps edited values dirty after a failed save and omits reverted edits', async () => {
+    mocks.putAdminSettings.mockRejectedValueOnce(new Error('Save unavailable'))
+    render(<AdminSystemTab />, { wrapper })
+    const name = await screen.findByDisplayValue('Skadia')
+    const section = within(name.closest('section')!)
+    await userEvent.type(name, ' Club')
+    const toggle = section.getByRole('switch', { name: 'Persönliche API-Schlüssel erlauben' })
+    await userEvent.click(toggle)
+    await userEvent.click(toggle)
+    await userEvent.click(section.getByRole('button', { name: 'Speichern' }))
+    await waitFor(() => expect(mocks.putAdminSettings).toHaveBeenCalledTimes(1))
+    await userEvent.click(section.getByRole('button', { name: 'Speichern' }))
     await waitFor(() => expect(mocks.putAdminSettings).toHaveBeenCalledTimes(2))
-    expect(mocks.putAdminSettings.mock.calls[1][0]).toMatchObject({ 'app.url': null })
+    for (const [payload] of mocks.putAdminSettings.mock.calls) expect(payload).toEqual({ 'app.name': 'Skadia Club' })
   })
 
   describe('switching the app URL to https', () => {
@@ -360,8 +455,7 @@ describe('AdminSystemTab', () => {
       openPage('http://192.0.2.10:8080/settings', false)
       await saveSection(await screen.findByDisplayValue('https://app.example.test'))
 
-      await waitFor(() => expect(mocks.putAdminSettings).toHaveBeenCalledTimes(1))
-      expect(mocks.putAdminSettings.mock.calls[0][0]).not.toHaveProperty('app.url')
+      expect(mocks.putAdminSettings).not.toHaveBeenCalled()
       expect(screen.queryByText('Zur https-Adresse wechseln?')).not.toBeInTheDocument()
     })
 

@@ -1875,6 +1875,7 @@
         "appName": "App-Name",
         "appUrl": "App-URL",
         "oauthRedirectHint": "OAuth-Redirect-URIs bei Strava/Google aktualisieren",
+        "appUrlInvalid": "Die gespeicherte App-URL ist ungültig. Angezeigt wird ein Ersatzwert. Korrigiere die URL hier oder setze sie zurück. Bis dahin erfordern Anmelde-Cookies https.",
         "appUrlUnavailable": "Die gespeicherte App-URL ist nicht verfügbar. Angezeigt wird ein Ersatzwert. Anmelde-Cookies erfordern https, bis die Einstellungen geladen werden können.",
         "httpsRollbackHint": "Der Wechsel zu http löscht keine bereits im Browser gespeicherte HTTPS-Pflicht (HSTS). Der Browser kann bis zu deren Ablauf weiterhin https verlangen. Halte die https-Adresse während der Umstellung erreichbar.",
         "httpsSwitch": {

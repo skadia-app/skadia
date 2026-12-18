@@ -1875,6 +1875,7 @@
         "appName": "App name",
         "appUrl": "App URL",
         "oauthRedirectHint": "Update OAuth redirect URIs in Strava/Google",
+        "appUrlInvalid": "The stored app URL is invalid. The displayed value is a fallback. Correct or reset the URL here. Sign-in cookies require https until then.",
         "appUrlUnavailable": "The stored app URL is unavailable. The displayed value is a fallback; sign-in cookies require https until the settings can be loaded.",
         "httpsRollbackHint": "Switching to http does not clear an HTTPS-only rule (HSTS) already stored by the browser. The browser may keep requiring https until that rule expires; keep the https endpoint available during the transition.",
         "httpsSwitch": {

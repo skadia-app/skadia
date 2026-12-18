@@ -15,7 +15,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 - The application URL in the administration settings now also decides, without a restart, whether sign-in cookies are sent over HTTPS only and whether the HSTS header is sent.
 - When `APP_URL` is empty, `FRONTEND_URL` now also sets the application URL in the administration settings and locks it there, as `APP_URL` does.
-- Saving an https address as the application URL from a page opened over plain http now asks for confirmation first, because signing in at the http address stops working after the change.
+- Saving an https application URL from a page outside a secure browser context now asks for confirmation first, because session renewal and provider sign-in may stop working at the http address.
 
 ---
 
