@@ -22,6 +22,11 @@ type KeyDef struct {
 	Encrypted bool               // true = AES-256-GCM at rest
 	Group     string             // e.g. "smtp" — used for API grouping
 	Validate  func(string) error // nil = no validation
+	// LegacyEnvVars are older names of EnvVar, read in this order when
+	// EnvVar is unset. They are plain variables without a _FILE variant. A
+	// value set through one of them overrides and locks the setting like
+	// EnvVar does, and an invalid one is treated like an invalid EnvVar.
+	LegacyEnvVars []string
 }
 
 // piiBlacklistForSchemas is a copy of shadowfs.piiBlacklistVariables kept here
@@ -387,7 +392,8 @@ var AllKeys = []KeyDef{
 		},
 	},
 	{
-		Key: "app.url", EnvVar: "APP_URL", Default: "http://localhost:5173", Encrypted: false, Group: "app",
+		Key: "app.url", EnvVar: "APP_URL", LegacyEnvVars: []string{"FRONTEND_URL"},
+		Default: "http://localhost:5173", Encrypted: false, Group: "app",
 		Validate: func(v string) error {
 			if v == "" {
 				return fmt.Errorf("app.url must not be empty")

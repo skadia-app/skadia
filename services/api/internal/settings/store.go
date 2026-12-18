@@ -103,6 +103,27 @@ func readEnvSecret(key string) string {
 	return os.Getenv(key)
 }
 
+// envOverride returns the environment variable that overrides kd, with its
+// value: kd.EnvVar, or kd.EnvVar+"_FILE" when the value came from that file,
+// else the first set name of kd.LegacyEnvVars (plain variables only). An
+// empty name means that no environment variable overrides the setting.
+func envOverride(kd KeyDef) (name, value string) {
+	if kd.EnvVar != "" {
+		if v := readEnvSecret(kd.EnvVar); v != "" {
+			if v != os.Getenv(kd.EnvVar) {
+				return kd.EnvVar + "_FILE", v
+			}
+			return kd.EnvVar, v
+		}
+	}
+	for _, n := range kd.LegacyEnvVars {
+		if v := os.Getenv(n); v != "" {
+			return n, v
+		}
+	}
+	return "", ""
+}
+
 // loadCache rebuilds the in-memory cache from DB + env vars.
 // The caller must NOT hold mu when calling loadCache.
 func (s *SettingsStore) loadCache(ctx context.Context) error {
@@ -169,21 +190,19 @@ func (s *SettingsStore) buildCachedSetting(kd KeyDef, dbRows map[string]struct {
 	raw       string
 	encrypted bool
 }) (CachedSetting, error) {
-	// 1. Env var takes precedence and locks the field.
-	if kd.EnvVar != "" {
-		if v := readEnvSecret(kd.EnvVar); v != "" {
-			if kd.Validate != nil {
-				if err := kd.Validate(v); err != nil {
-					return CachedSetting{}, fmt.Errorf("validate env %q: %w", kd.Key, err)
-				}
+	// 1. Env var (or a legacy name of it) takes precedence and locks the field.
+	if _, v := envOverride(kd); v != "" {
+		if kd.Validate != nil {
+			if err := kd.Validate(v); err != nil {
+				return CachedSetting{}, fmt.Errorf("validate env %q: %w", kd.Key, err)
 			}
-			return CachedSetting{
-				Value:     v,
-				Source:    "env",
-				Locked:    true,
-				Encrypted: kd.Encrypted,
-			}, nil
 		}
+		return CachedSetting{
+			Value:     v,
+			Source:    "env",
+			Locked:    true,
+			Encrypted: kd.Encrypted,
+		}, nil
 	}
 
 	// 2. DB row.
@@ -451,7 +470,11 @@ func validateKeys(updates map[string]*string, locked func(key string) bool, encr
 		}
 		// Locked (env-overridden) fields cannot be changed via the API.
 		if locked(key) {
-			return fmt.Errorf("setting %q is locked by environment variable %q and cannot be changed via the API: %w", key, kd.EnvVar, ErrValidation)
+			envVar := kd.EnvVar
+			if name, _ := envOverride(kd); name != "" {
+				envVar = name
+			}
+			return fmt.Errorf("setting %q is locked by environment variable %q and cannot be changed via the API: %w", key, envVar, ErrValidation)
 		}
 		if valPtr == nil {
 			continue // delete → revert to default

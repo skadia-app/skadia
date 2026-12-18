@@ -11,6 +11,10 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - Account deletion and restoration now preserve a consistent state when cleanup is interrupted.
 - Data export downloads keep their session state consistent across simultaneous requests.
 
+### Changed
+
+- When `APP_URL` is empty, `FRONTEND_URL` now also sets the application URL in the administration settings and locks it there, as `APP_URL` does.
+
 ---
 
 ## 2026-12-17

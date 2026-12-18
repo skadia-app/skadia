@@ -336,6 +336,9 @@ func Load() (*Config, error) {
 	}
 
 	// FRONTEND_URL → APP_URL unification: FRONTEND_URL is the legacy alias.
+	// The app.url setting reads the same variables in the same order
+	// (settings.KeyDef.LegacyEnvVars); only the setting also honours
+	// APP_URL_FILE.
 	if os.Getenv("APP_URL") == "" && os.Getenv("FRONTEND_URL") != "" {
 		cfg.AppURL = cfg.FrontendURL
 	}
