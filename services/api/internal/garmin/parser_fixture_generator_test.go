@@ -62,10 +62,20 @@ func syntheticGarminHealthFixtures() []syntheticFixture {
 	}
 }
 
+// syntheticFixtureProfileVersion pins the FIT profile version in the file
+// header. Left at zero, the encoder writes the profile version of the FIT SDK,
+// so every SDK update would change the committed fixtures without changing
+// their records.
+const syntheticFixtureProfileVersion = 21221
+
 func encodeSyntheticFIT(messages []proto.Message) ([]byte, error) {
 	buf := new(bytes.Buffer)
 	enc := encoder.New(buf)
-	if err := enc.Encode(&proto.FIT{Messages: messages}); err != nil {
+	fit := proto.FIT{
+		FileHeader: proto.FileHeader{ProfileVersion: syntheticFixtureProfileVersion},
+		Messages:   messages,
+	}
+	if err := enc.Encode(&fit); err != nil {
 		return nil, err
 	}
 	return buf.Bytes(), nil

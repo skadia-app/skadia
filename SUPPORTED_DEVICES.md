@@ -445,7 +445,9 @@ Some sensor-like devices and apps, including Stryd, use FIT Developer Fields ins
 | Garmin | Gen 3 BCM | Cadence | SDK |
 | Garmin | Gen 3 BSM | Speed | SDK |
 | Garmin | HRM 200 | Heart Rate | SDK |
-| Garmin | HRM 600 | Heart Rate | Map |
+| Garmin | HRM 200 Single Byte Product ID | Heart Rate | SDK |
+| Garmin | HRM 600 | Heart Rate | SDK |
+| Garmin | HRM 600 Single Byte Product ID | Heart Rate | SDK |
 | Garmin | HRM Dual | Heart Rate | SDK |
 | Garmin | HRM Fit | Heart Rate | SDK |
 | Garmin | HRM Pro | Heart Rate | SDK |
