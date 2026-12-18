@@ -16,7 +16,6 @@ import (
 
 	"github.com/skadia-app/skadia/services/api/internal/crypto"
 	"github.com/skadia-app/skadia/services/api/internal/database"
-	"golang.org/x/sync/singleflight"
 )
 
 // sentinelMasked is the API-visible placeholder that the frontend sends back
@@ -50,9 +49,28 @@ type SettingsStore struct {
 	// (single-write-source). Reading uses RLock.
 	lastLoad     time.Time
 	ttl          time.Duration
-	sfGroup      singleflight.Group
-	rebuildCount atomic.Uint64 // atomic, for tests
+	loadTimeout  time.Duration // bounds the startup load and background rebuilds; tests may change it
+	rebuilding   atomic.Bool   // a background rebuild is running; set by Get, cleared by triggerRebuild
+	rebuildCount atomic.Uint64 // background rebuilds started; for tests
+	lastFailure  atomic.Int64  // UnixNano of the last failed load; 0 after a successful one
 }
+
+// defaultLoadTimeout bounds the startup load and each background rebuild. A
+// load is a single query of a small table, which a healthy database answers
+// in milliseconds; 10 s leaves room for waiting on a pool connection under
+// load, while a hung connection cannot keep the one rebuild slot (see Get)
+// busy until the network timeout. A load that fails keeps the previous
+// cache, and a stale Get retries after failedLoadBackoff.
+const defaultLoadTimeout = 10 * time.Second
+
+// failedLoadBackoff is the shortest time between a failed load and the next
+// background rebuild, or the TTL if that is shorter. Settings are read on
+// every request, so without it a database that refuses connections would
+// get a new load attempt, and the log a new warning, at request rate from
+// every API process. With it, each process tries at most every 5 s, and a
+// database that is back is picked up within 5 s. A store never waits longer
+// after a failure than it does after a success.
+const failedLoadBackoff = 5 * time.Second
 
 // NewSettingsStore creates a store and eagerly loads the cache from the DB.
 // If that load fails, the store starts from env values and defaults.
@@ -78,15 +96,18 @@ func NewSettingsStore(db *database.DB, encryptionKey, storageBackend string) *Se
 		storageBackend: storageBackend,
 		cache:          make(map[string]CachedSetting, len(AllKeys)),
 		ttl:            ttl,
+		loadTimeout:    defaultLoadTimeout,
 	}
 	// lastLoad is set by loadCache (single-write-source, v2-Korrektur).
 	// loadCache is best-effort at startup; log but don't panic on DB error.
-	if err := s.loadCache(context.Background()); err != nil {
+	ctx, cancel := context.WithTimeout(context.Background(), s.loadTimeout)
+	defer cancel()
+	if err := s.loadCache(ctx); err != nil {
 		slog.Error("settings: initial cache load failed — using defaults/env", "error", err)
 		// Resolve from env and defaults alone, so that values set by the
 		// environment (such as APP_URL) apply until a load succeeds.
-		// lastLoad stays zero: the cache is stale, and the next Get starts a
-		// rebuild.
+		// lastLoad stays zero: the cache is stale, and the first Get after
+		// failedLoadBackoff starts a rebuild.
 		fallback := s.resolveRows(nil)
 		s.mu.Lock()
 		s.cache = fallback
@@ -137,8 +158,10 @@ func envOverride(kd KeyDef) (name, value string) {
 func (s *SettingsStore) loadCache(ctx context.Context) error {
 	fresh, err := s.resolveStored(ctx, s.db.Pool)
 	if err != nil {
+		s.lastFailure.Store(time.Now().UnixNano())
 		return err
 	}
+	s.lastFailure.Store(0)
 	s.mu.Lock()
 	s.cache = fresh
 	s.lastLoad = time.Now()
@@ -267,34 +290,43 @@ func (s *SettingsStore) Get(key string) CachedSetting {
 		return CachedSetting{}
 	}
 
-	// TTL check — if stale, trigger single-flight rebuild.
-	// Readers keep seeing cached value during rebuild (no blocking).
+	// TTL check — if stale, start a background rebuild unless one is
+	// already running or the last load failed less than failedLoadBackoff
+	// ago. Readers keep seeing the cached value during the rebuild (no
+	// blocking), and a burst of stale reads starts one goroutine.
 	s.mu.RLock()
 	// NOTE: IsZero-Guard removed deliberately — if the initial loadCache in
 	// NewSettingsStore failed (DB down at startup), lastLoad stays zero and an
 	// IsZero check would block ALL future rebuild attempts. time.Since(zero) is
-	// huge → stale = true → singleflight + goroutine safely coalesce rebuilds.
+	// huge → stale = true → a Get after the backoff starts a rebuild.
 	stale := s.ttl > 0 && time.Since(s.lastLoad) > s.ttl
 	cs := s.cache[key]
 	s.mu.RUnlock()
 
-	if stale {
+	if stale && !s.inFailureBackoff() && s.rebuilding.CompareAndSwap(false, true) {
 		go s.triggerRebuild()
 	}
 	return cs
 }
 
-// triggerRebuild coalesces concurrent expiry triggers into a single loadCache
-// call via singleflight. Fire-and-forget — callers get the stale value, not
-// the refreshed one.
+// inFailureBackoff reports whether the last load failed less than
+// min(ttl, failedLoadBackoff) ago.
+func (s *SettingsStore) inFailureBackoff() bool {
+	failed := s.lastFailure.Load()
+	return failed != 0 && time.Since(time.Unix(0, failed)) < min(s.ttl, failedLoadBackoff)
+}
+
+// triggerRebuild reloads the cache, bounded by s.loadTimeout, and then frees
+// the rebuild slot that Get claimed for it. Fire-and-forget — callers get
+// the stale value, not the refreshed one.
 func (s *SettingsStore) triggerRebuild() {
-	_, _, _ = s.sfGroup.Do("cache", func() (any, error) {
-		s.rebuildCount.Add(1)
-		if err := s.loadCache(context.Background()); err != nil {
-			slog.Warn("settings: TTL rebuild failed", "error", err)
-		}
-		return nil, nil
-	})
+	defer s.rebuilding.Store(false)
+	s.rebuildCount.Add(1)
+	ctx, cancel := context.WithTimeout(context.Background(), s.loadTimeout)
+	defer cancel()
+	if err := s.loadCache(ctx); err != nil {
+		slog.Warn("settings: TTL rebuild failed", "error", err)
+	}
 }
 
 // GetAll returns all settings organised by group.
@@ -571,7 +603,7 @@ func (s *SettingsStore) GetInt(key string) (int, error) {
 	return n, nil
 }
 
-// waitForRebuildAfterForTest blocks until at least one rebuild has completed
+// waitForRebuildAfterForTest blocks until at least one rebuild has started
 // after the provided baseline counter, or timeout fires. Tests must capture the
 // baseline before the Get call that triggers the fire-and-forget rebuild.
 func (s *SettingsStore) waitForRebuildAfterForTest(start uint64, timeout time.Duration) error {
@@ -583,4 +615,17 @@ func (s *SettingsStore) waitForRebuildAfterForTest(start uint64, timeout time.Du
 		time.Sleep(10 * time.Millisecond)
 	}
 	return fmt.Errorf("timeout waiting for rebuild")
+}
+
+// waitForRebuildDoneAfterForTest is waitForRebuildAfterForTest that also
+// waits until no rebuild is running, so the started one has finished.
+func (s *SettingsStore) waitForRebuildDoneAfterForTest(start uint64, timeout time.Duration) error {
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		if s.rebuildCount.Load() > start && !s.rebuilding.Load() {
+			return nil
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	return fmt.Errorf("timeout waiting for rebuild to finish")
 }

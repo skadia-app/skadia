@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -339,7 +340,7 @@ func TestSettingsStoreTTLRefresh(t *testing.T) {
 	// Next Get triggers rebuild (fire-and-forget). Wait for it to complete.
 	baseline := store.rebuildCountForTest()
 	_ = store.Get("library.user_can_edit_schemas")
-	if err := store.waitForRebuildAfterForTest(baseline, 2*time.Second); err != nil {
+	if err := store.waitForRebuildDoneAfterForTest(baseline, 2*time.Second); err != nil {
 		t.Fatalf("wait for rebuild: %v", err)
 	}
 	if got := store.Get("library.user_can_edit_schemas").Value; got != "false" {
@@ -392,7 +393,7 @@ func TestSettingsStoreSingleFlightConcurrentGet(t *testing.T) {
 	}
 	wg.Wait()
 
-	// Wait for the triggered rebuild to complete (singleflight is fire-and-forget).
+	// Wait for the triggered rebuild to complete (it is fire-and-forget).
 	// The baseline was captured before firing Gets, so this remains deterministic
 	// even if the rebuild finishes before all goroutines join.
 	if err := store.waitForRebuildAfterForTest(baseline, 2*time.Second); err != nil {
@@ -400,12 +401,12 @@ func TestSettingsStoreSingleFlightConcurrentGet(t *testing.T) {
 	}
 
 	got := store.rebuildCountForTest()
-	// Allow 1-2: single-flight coalesces concurrent calls. If the Goroutine
+	// Allow 1-2: concurrent stale reads share one rebuild. If the Goroutine
 	// scheduler had one straggler that arrived after rebuild 1 finished,
 	// a second rebuild can legitimately fire. Upper bound is what matters —
 	// not 100.
 	if got < 1 || got > 2 {
-		t.Errorf("expected 1-2 rebuilds (single-flight coalescing), got %d", got)
+		t.Errorf("expected 1-2 rebuilds (coalesced), got %d", got)
 	}
 }
 
@@ -544,5 +545,121 @@ func TestNewSettingsStoreFallsBackToEnvWhenLoadFails(t *testing.T) {
 	}
 	if !lastLoad.IsZero() {
 		t.Errorf("lastLoad = %v, want zero so that the cache counts as stale", lastLoad)
+	}
+}
+
+// TestSettingsStoreStaleGetsStartOneRebuild checks that stale reads while a
+// rebuild is in flight neither start another rebuild nor leave goroutines
+// waiting for the running one. The rebuild is held in flight by a lock on
+// server_settings.
+func TestSettingsStoreStaleGetsStartOneRebuild(t *testing.T) {
+	pool := settingsTestPool(t)
+	ctx := context.Background()
+	store := newTestSettingsStore(t, pool)
+	// The rebuild has to outlast the whole test, however slow the runner.
+	store.loadTimeout = time.Hour
+
+	locker, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	released := false
+	release := func() {
+		if !released {
+			released = true
+			_ = locker.Rollback(ctx)
+		}
+	}
+	t.Cleanup(release)
+	if _, err := locker.Exec(ctx, `LOCK TABLE server_settings IN ACCESS EXCLUSIVE MODE`); err != nil {
+		t.Fatal(err)
+	}
+
+	store.setLastLoadForTest(time.Now().Add(-time.Hour))
+	baseline := store.rebuildCountForTest()
+	_ = store.Get("smtp.host")
+	if err := store.waitForRebuildAfterForTest(baseline, 2*time.Second); err != nil {
+		t.Fatalf("rebuild did not start: %v", err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		var waiting bool
+		if err := pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_locks
+			WHERE relation = 'server_settings'::regclass AND NOT granted)`).Scan(&waiting); err != nil {
+			t.Fatal(err)
+		}
+		if waiting {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the rebuild never waited for the table lock")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	before := runtime.NumGoroutine()
+	var wg sync.WaitGroup
+	for range 200 {
+		wg.Go(func() { _ = store.Get("smtp.host") })
+	}
+	wg.Wait()
+	if grown := runtime.NumGoroutine() - before; grown > 20 {
+		t.Errorf("%d goroutines left behind by 200 stale reads during a rebuild", grown)
+	}
+
+	release()
+	deadline = time.Now().Add(5 * time.Second)
+	for {
+		store.mu.RLock()
+		fresh := time.Since(store.lastLoad) < time.Minute
+		store.mu.RUnlock()
+		if fresh {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the rebuild did not finish after the lock was released")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if n := store.rebuildCountForTest() - baseline; n != 1 {
+		t.Errorf("rebuilds = %d, want 1", n)
+	}
+}
+
+// TestSettingsStoreWaitsAfterFailedLoad checks that stale reads start no
+// load within failedLoadBackoff after a failed one, and one load after it.
+func TestSettingsStoreWaitsAfterFailedLoad(t *testing.T) {
+	t.Setenv("LIBRARY_SETTINGS_TTL_SECONDS", "")
+	// Nothing listens on port 1: every load fails at once.
+	pool, err := pgxpool.New(context.Background(), "postgres://unused:unused@127.0.0.1:1/unused?connect_timeout=1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	store := NewSettingsStore(&database.DB{Pool: pool}, "", "local")
+
+	readFor := func(d time.Duration) {
+		for end := time.Now().Add(d); time.Now().Before(end); {
+			_ = store.Get("smtp.host")
+			time.Sleep(time.Millisecond)
+		}
+	}
+
+	// The failed startup load opened the backoff window.
+	readFor(300 * time.Millisecond)
+	if n := store.rebuildCountForTest(); n != 0 {
+		t.Fatalf("%d rebuilds started within the backoff after the startup load failed, want 0", n)
+	}
+
+	// Once the window has passed, a stale read starts one load. It fails
+	// too, and opens the next window.
+	store.lastFailure.Store(time.Now().Add(-time.Minute).UnixNano())
+	_ = store.Get("smtp.host")
+	if err := store.waitForRebuildDoneAfterForTest(0, 5*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	readFor(300 * time.Millisecond)
+	if n := store.rebuildCountForTest(); n != 1 {
+		t.Errorf("rebuilds = %d, want 1", n)
 	}
 }
