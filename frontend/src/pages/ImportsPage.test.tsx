@@ -165,6 +165,30 @@ describe('ImportsPage', () => {
     expect(await screen.findByText(visibleText)).toBeVisible()
   })
 
+  it('keeps provider wizard input independent while switching sources', async () => {
+    const user = userEvent.setup()
+    mocks.getCapabilities.mockResolvedValue({ import_path_enabled: true })
+    renderImportsPage('/imports?source=garmin')
+
+    const garmin = await screen.findByPlaceholderText(i18n.t('importsPage.sources.garmin.dirPlaceholder'))
+    await user.type(garmin, 'garmin-export')
+
+    await user.click(screen.getByRole('button', { name: /^Strava/i }))
+    const strava = await screen.findByPlaceholderText(i18n.t('importsPage.sources.strava.dirPlaceholder'))
+    expect(strava).toHaveValue('')
+    await user.type(strava, 'strava-export')
+
+    await user.click(screen.getByRole('button', { name: /^Komoot/i }))
+    expect(screen.getByTestId('location')).toHaveTextContent('source=komoot')
+    expect(screen.getByRole('button', { name: 'Anmelden & Scannen' })).toBeVisible()
+
+    await user.click(screen.getByRole('button', { name: /^Garmin/i }))
+    expect(screen.getByTestId('location')).toHaveTextContent('source=garmin')
+    expect(screen.getByPlaceholderText(i18n.t('importsPage.sources.garmin.dirPlaceholder'))).toBe(garmin)
+    expect(garmin).toHaveValue('garmin-export')
+    expect(strava).toHaveValue('strava-export')
+  })
+
   it('updates the URL when source cards and view tabs are clicked', async () => {
     const user = userEvent.setup()
 
