@@ -36,7 +36,7 @@ var streamWritersBumpedByCaller = map[string]string{
 // streamWritersExempt lists writers that need no bump.
 var streamWritersExempt = map[string]string{
 	// Rows disappear together with the activity; there is no revision to count.
-	"internal/database/gdpr.go:DeleteUserData": "user deletion",
+	"internal/database/gdpr_phase1.go:deleteUserDataPhase1": "user deletion",
 }
 
 var streamWriteMarkers = []string{
