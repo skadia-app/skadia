@@ -70,12 +70,16 @@ func (h *Handler) Register(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Registration mode check — before validation to avoid external calls (HIBP) on rejection.
-	if !isBootstrap {
-		if h.Settings.Get("registration.mode").Value == "invite" {
-			httputil.WriteJSONNoCache(w, http.StatusForbidden, map[string]string{"error": "registration_disabled"})
-			return
-		}
+	// Capture one trusted policy before validation or any external work.
+	mode, isActive, policyErr := passwordRegistrationPolicy(h.Settings.Get("registration.mode"), isBootstrap)
+	if policyErr != nil {
+		w.Header().Set("Retry-After", "5")
+		httputil.WriteJSONNoCache(w, http.StatusServiceUnavailable, map[string]string{"error": "configuration_unavailable"})
+		return
+	}
+	if mode == "invite" {
+		httputil.WriteJSONNoCache(w, http.StatusForbidden, map[string]string{"error": "registration_disabled"})
+		return
 	}
 
 	// Normalize email (I3).
@@ -114,7 +118,7 @@ func (h *Handler) Register(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if !isBootstrap && h.Settings.Get("registration.mode").Value == "open" && !h.Mailer.IsConfigured() {
+	if mode == "open" && !h.Mailer.IsConfigured() {
 		httputil.WriteJSONNoCache(w, http.StatusBadRequest, map[string]string{"error": "smtp_not_configured"})
 		return
 	}
@@ -174,7 +178,6 @@ func (h *Handler) Register(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	} else {
-		isActive := h.Settings.Get("registration.mode").Value != "approval"
 		user, err = h.DB.CreateUserWithPasswordAndEmailTokenSeeded(r.Context(), req.Email, req.Username, hash, "email", ip, isActive, !isActive,
 			verificationTokenHash, "verification", time.Now().Add(24*time.Hour), h.seedSystemArtifactsTx,
 			database.WithInitialLocale(req.Locale))
@@ -185,16 +188,12 @@ func (h *Handler) Register(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	mode := h.Settings.Get("registration.mode").Value
-	if isBootstrap {
-		mode = "bootstrap"
-	}
 	slog.Info("auth.register", "user_id", user.ID, "mode", mode)
 	go h.DB.LogAuthEvent(h.shutdownCtx, user.ID, "register", middleware.ClientIP(r), r.UserAgent(), map[string]string{"mode": mode})
 
 	if !isBootstrap {
 		// In approval mode, notify admins about the pending registration.
-		if h.Settings.Get("registration.mode").Value == "approval" {
+		if mode == "approval" {
 			if h.Mailer.IsConfigured() {
 				go h.notifyAdminsNewRegistration(user)
 			}

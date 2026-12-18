@@ -2,7 +2,6 @@ package auth
 
 import (
 	"context"
-	"errors"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/skadia-app/skadia/services/api/internal/database"
@@ -14,16 +13,11 @@ import (
 // creation transaction: rejecting it rolls back all new-account writes without
 // interrupting sign-in for an existing linked account.
 func socialUserCreationPolicy(registration settings.CachedSetting, seed database.UserCreateSeeder) (bool, database.UserCreateSeeder) {
-	known := !registration.Invalid && !registration.Unavailable && registration.Source != ""
-	switch registration.Value {
-	case "invite", "open", "approval":
-	default:
-		known = false
-	}
-	if !known {
+	mode, err := trustedRegistrationMode(registration)
+	if err != nil {
 		return false, func(context.Context, pgx.Tx, string) error {
-			return errors.New("registration settings unavailable")
+			return err
 		}
 	}
-	return registration.Value != "approval", seed
+	return mode != "approval", seed
 }
