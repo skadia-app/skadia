@@ -280,7 +280,7 @@ func (e *Engine) RunImport(ctx context.Context, input ImportInput) (*ImportResul
 
 	// Phase 6b: v_old_fusion backwards-compat — derive fusion memberships from
 	// legacy fusion_sources JSONB when no activity_fusion_memberships.json was
-	// present in the export (Spec §7.2).
+	// present in the export.
 	// This is a no-op for v_new (memberships file present) and v_regular exports.
 	if err := RunLegacyFusionMembershipsIfNeeded(ctx, e.DB, input.Source, idMap, input.TargetUserID, manifest.SchemaMigration); err != nil {
 		// Non-fatal: log + warn, do not abort the whole import.

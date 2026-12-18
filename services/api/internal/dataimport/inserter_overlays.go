@@ -8,15 +8,6 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-func isTargetOverlayImportTable(name string) bool {
-	switch name {
-	case "target_activity_observations", "target_reports", "target_user_content":
-		return true
-	default:
-		return false
-	}
-}
-
 func targetOverlayRowImportable(ctx context.Context, tx pgx.Tx, row map[string]any) (bool, error) {
 	subjectKind, _ := stringVal(row["overlay_subject_kind"])
 	subjectID, ok := stringVal(row["subject_id"])

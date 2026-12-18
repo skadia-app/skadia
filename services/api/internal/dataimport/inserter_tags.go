@@ -106,10 +106,10 @@ func (e *Engine) importTagsTable(
 			return fmt.Errorf("importTable %s row %d: savepoint: %w", spec.Name, rowIndex, err)
 		}
 		var localRestoredTag restoredTagRecord
-		res, insertErr := e.insertRowWithState(
+		res, insertErr := e.insertTagRow(
 			ctx, tx, spec, prepared, rowIDMap, oldID, userID,
 			rowInsertCols, rowGeomCols, targetCols,
-			result.restoredTags, item.hasExplicitSystemCode, reservedNames, &localRestoredTag,
+			item.hasExplicitSystemCode, reservedNames, &localRestoredTag,
 		)
 		if err := finishImportRowSavepoint(ctx, tx, spec.Name, rowIndex, res, insertErr); err != nil {
 			return err
@@ -214,6 +214,9 @@ func (e *Engine) insertTagRow(
 	reservedNames map[string]bool,
 	restoredTagOut *restoredTagRecord,
 ) (insertResult, error) {
+	if missingRequiredRef(spec.Name, row) {
+		return skippedWithWarning, nil
+	}
 	backupName, _ := stringVal(row["name"])
 	isSystem := boolValue(row["is_system"])
 	isAuto := boolValue(row["is_auto"])
