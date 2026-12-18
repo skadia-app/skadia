@@ -36,8 +36,7 @@ var noneToolSourceReviews = map[string]map[string]string{
 		"osm_ways_vertices_pgr": "vertex ids and coordinates only, no names",
 	},
 	"resolve_entity": {
-		"segments":        "read only for entity_type segment, which ForeignTextFor classifies external",
-		"segment_efforts": "read only for entity_type segment, which ForeignTextFor classifies external",
+		"segments": "read only for entity_type segment, which ForeignTextFor classifies external",
 	},
 }
 

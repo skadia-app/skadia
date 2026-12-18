@@ -12,6 +12,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ### Security
 
+- Chat segment lookup now uses the shared visibility rules for the signed-in account.
 - Account deletion and restoration now preserve a consistent state when cleanup is interrupted.
 - Data export downloads keep their session state consistent across simultaneous requests.
 
