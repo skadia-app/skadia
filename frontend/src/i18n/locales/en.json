@@ -518,6 +518,8 @@
       "deleteAll": "Delete all",
       "deleteAllHint": "The result AND all source activities will be permanently deleted",
       "deleteSourcesWarning": "The merged source activities will also be permanently deleted.",
+      "cleanupPendingTitle": "File cleanup incomplete",
+      "cleanupPendingMessage": "The activities were deleted. Some associated files could not be removed. Please contact the administrator.",
       "error": "Deletion failed. Please try again.",
       "deleting": "Deleting...",
       "deleteLabel": "Delete {{label}}"

@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { deleteActivity, deleteActivities } from '@/api/activities'
 import { ModalShell } from '@/components/ui/ModalShell'
+import { useToast } from '@/lib/toast'
 
 interface Props {
   /** Single ID or array for bulk delete. */
@@ -17,6 +18,7 @@ interface Props {
 
 export default function DeleteConfirmModal({ activityIds, activityTitle, onClose, onDeleted, hasChildren }: Props) {
   const { t } = useTranslation()
+  const { addToast } = useToast()
   const [state, setState] = useState<'idle' | 'loading' | 'error'>('idle')
   const [sourcesMode, setSourcesMode] = useState<'restore' | 'delete' | null>(null)
   const queryClient = useQueryClient()
@@ -24,12 +26,18 @@ export default function DeleteConfirmModal({ activityIds, activityTitle, onClose
   const isSingle = activityIds.length === 1
 
   const mutation = useMutation({
-    mutationFn: () =>
-      isSingle
-        ? deleteActivity(activityIds[0], sourcesMode ?? undefined)
-        : deleteActivities(activityIds).then(() => undefined),
+    mutationFn: async () =>
+      isSingle ? deleteActivity(activityIds[0], sourcesMode ?? undefined) : deleteActivities(activityIds),
     onMutate: () => setState('loading'),
-    onSuccess: () => {
+    onSuccess: result => {
+      if (result?.cleanup_pending) {
+        addToast({
+          type: 'warning',
+          title: t('activities.deleteConfirm.cleanupPendingTitle'),
+          message: t('activities.deleteConfirm.cleanupPendingMessage'),
+          duration: 0,
+        })
+      }
       queryClient.invalidateQueries({ queryKey: ['activities'] })
       activityIds.forEach(id => queryClient.removeQueries({ queryKey: ['activity', id] }))
       onDeleted()

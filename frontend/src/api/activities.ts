@@ -359,9 +359,14 @@ export async function deleteActivity(id: string, sources?: 'restore' | 'delete')
   await apiClient<void>(url, { method: 'DELETE' })
 }
 
-/** Bulk-delete multiple activities. Returns the number deleted. */
-export async function deleteActivities(ids: string[]): Promise<{ deleted: number }> {
-  return apiClient<{ deleted: number }>('/activities', {
+export interface BulkDeleteResult {
+  deleted: number
+  cleanup_pending?: boolean
+}
+
+/** Bulk-delete multiple activities, reporting any incomplete file cleanup. */
+export async function deleteActivities(ids: string[]): Promise<BulkDeleteResult> {
+  return apiClient<BulkDeleteResult>('/activities', {
     method: 'DELETE',
     body: { ids },
   })

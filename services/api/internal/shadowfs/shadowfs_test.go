@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -163,5 +164,92 @@ func TestUnifiedShadowFSThumbPreviewStillBypassQuota(t *testing.T) {
 	}
 	if _, err := fs.Put(ctx, testQuotaEntry(userID, "preview", "preview.jpg", "quota-preview-1", 7), bytes.NewReader([]byte("preview"))); err != nil {
 		t.Fatalf("preview Put should bypass quota: %v", err)
+	}
+}
+
+type deleteOutcomeBackend struct {
+	*LocalBackend
+	failPrimary, failCompanion bool
+}
+
+func (b *deleteOutcomeBackend) Delete(ctx context.Context, path string, opts *BackendOpts) error {
+	if (strings.HasSuffix(path, ".meta") && b.failCompanion) || (!strings.HasSuffix(path, ".meta") && b.failPrimary) {
+		return errors.New("synthetic physical delete failure")
+	}
+	return b.LocalBackend.Delete(ctx, path, opts)
+}
+
+func TestUnifiedShadowFSDeleteCleanupOutcome(t *testing.T) {
+	for _, reportCleanup := range []bool{false, true} {
+		mode := "legacy"
+		if reportCleanup {
+			mode = "report cleanup"
+		}
+		t.Run(mode, func(t *testing.T) {
+			for _, tc := range []struct {
+				name                            string
+				primary, companion, unavailable bool
+			}{
+				{name: "complete"},
+				{name: "primary failure", primary: true},
+				{name: "companion failure", companion: true},
+				{name: "both failures", primary: true, companion: true},
+				{name: "backend unavailable", unavailable: true},
+			} {
+				t.Run(tc.name, func(t *testing.T) {
+					ctx := context.Background()
+					pool := testdb.Open(t)
+					fs, dir := testUnifiedStore(t, pool)
+					user := createShadowFSTestUser(t, pool)
+					rec, err := fs.Put(ctx, testQuotaEntry(user, "activity", "synthetic.fit", "", 5), bytes.NewBufferString("hello"))
+					if err != nil {
+						t.Fatal(err)
+					}
+					if err := fs.PutCompanion(ctx, user, rec.ID, ".meta", []byte("{}")); err != nil {
+						t.Fatal(err)
+					}
+					backend := &deleteOutcomeBackend{NewLocalBackend(dir), tc.primary, tc.companion}
+					fs.local = backend
+					if tc.unavailable {
+						fs.local = nil
+					}
+					deleteFile := func(userID, fileID string) (bool, error) { return false, fs.Delete(ctx, userID, fileID) }
+					if reportCleanup {
+						withCleanup, ok := any(fs).(interface {
+							DeleteWithCleanup(context.Context, string, string) (bool, error)
+						})
+						if !ok {
+							t.Fatal("UnifiedShadowFS cannot report physical cleanup outcome")
+						}
+						deleteFile = func(userID, fileID string) (bool, error) { return withCleanup.DeleteWithCleanup(ctx, userID, fileID) }
+					}
+					if pending, err := deleteFile(uuid.NewString(), rec.ID); err == nil || pending {
+						t.Fatalf("unmatched owner pending=%v err=%v", pending, err)
+					}
+					pending, err := deleteFile(user, rec.ID)
+					wantPending := reportCleanup && (tc.primary || tc.companion || tc.unavailable)
+					if err != nil || pending != wantPending {
+						t.Fatalf("pending=%v err=%v wantPending=%v", pending, err, wantPending)
+					}
+					var exists bool
+					if err := pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM user_files WHERE id = $1)`, rec.ID).Scan(&exists); err != nil || exists {
+						t.Fatalf("record remains=%v err=%v", exists, err)
+					}
+					for _, check := range []struct {
+						path    string
+						remains bool
+					}{
+						{rec.StoragePath, tc.primary || tc.unavailable}, {rec.StoragePath + ".meta", tc.companion || tc.unavailable},
+					} {
+						if exists, err := backend.Exists(ctx, check.path, nil); err != nil || exists != check.remains {
+							t.Errorf("path=%s exists=%v err=%v, want=%v", check.path, exists, err, check.remains)
+						}
+					}
+					if pending, err := deleteFile(user, rec.ID); err == nil || pending {
+						t.Errorf("missing record changed semantics: pending=%v err=%v", pending, err)
+					}
+				})
+			}
+		})
 	}
 }

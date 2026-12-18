@@ -569,39 +569,51 @@ func (u *UnifiedShadowFS) Get(ctx context.Context, userID, fileID string) (io.Re
 }
 
 // Delete removes a file record and its physical storage.
-// DB record is deleted first — orphaned physical files are safe (reconciler cleans them).
+// Physical cleanup failures are logged but do not fail the record deletion.
 func (u *UnifiedShadowFS) Delete(ctx context.Context, userID, fileID string) error {
+	_, err := u.DeleteWithCleanup(ctx, userID, fileID)
+	return err
+}
+
+// DeleteWithCleanup removes the record first, then its physical storage.
+// cleanupPending reports failed physical cleanup after the record was removed;
+// it does not imply an automatic retry. Errors retain Delete's record semantics.
+func (u *UnifiedShadowFS) DeleteWithCleanup(ctx context.Context, userID, fileID string) (cleanupPending bool, err error) {
 	if err := u.ensureWritableStorage(ctx); err != nil {
-		return err
+		return false, err
 	}
 
 	var storagePath, fileType, backend string
 	var hasSidecar bool
-	err := u.pool.QueryRow(ctx,
+	err = u.pool.QueryRow(ctx,
 		`SELECT storage_path, file_type, storage_backend, has_sidecar FROM user_files WHERE id = $1 AND user_id = $2`,
 		fileID, userID).Scan(&storagePath, &fileType, &backend, &hasSidecar)
 	if err != nil {
-		return fmt.Errorf("shadowfs: file not found: %w", err)
+		return false, fmt.Errorf("shadowfs: file not found: %w", err)
 	}
 
 	// Delete DB record FIRST.
 	_, err = u.pool.Exec(ctx, `DELETE FROM user_files WHERE id = $1 AND user_id = $2`, fileID, userID)
 	if err != nil {
-		return fmt.Errorf("shadowfs: delete record: %w", err)
+		return false, fmt.Errorf("shadowfs: delete record: %w", err)
 	}
 
 	be, err := u.backendFor(backend)
 	if err != nil {
 		slog.Warn("shadowfs: backend not available for cleanup", "backend", backend, "err", err)
-		return nil // DB record deleted, physical cleanup skipped
+		return true, nil // DB record deleted, physical cleanup skipped
 	}
 
 	if delErr := be.Delete(ctx, storagePath, u.bucketOpts(fileType)); delErr != nil {
-		slog.Warn("shadowfs: physical delete failed (reconciler will clean)", "path", storagePath, "err", delErr)
+		slog.Warn("shadowfs: physical delete failed; manual cleanup may be required", "path", storagePath, "err", delErr)
+		cleanupPending = true
 	}
 
 	if hasSidecar {
-		deleteInlineCompanions(ctx, be, storagePath, fileType, u.bucketOpts(fileType))
+		if err := deleteInlineCompanions(ctx, be, storagePath, fileType, u.bucketOpts(fileType)); err != nil {
+			slog.Warn("shadowfs: companion delete failed; manual cleanup may be required", "path", storagePath+".meta", "err", err)
+			cleanupPending = true
+		}
 	}
 
 	// Clean empty local directories.
@@ -612,16 +624,16 @@ func (u *UnifiedShadowFS) Delete(ctx context.Context, userID, fileID string) err
 		}
 	}
 
-	return nil
+	return cleanupPending, nil
 }
 
 // deleteInlineCompanions removes companion sidecars for the given file.
 // NOTE: If PutCompanion runs concurrently with Delete on the same file,
-// the companion may become orphaned. This is acceptable — the reconciler
-// handles orphaned files. The window is extremely small in practice.
-func deleteInlineCompanions(ctx context.Context, be StorageBackend, storagePath, fileType string, opts *BackendOpts) {
+// the companion may become orphaned. The reconciler only reports orphaned
+// files; removing them requires separate cleanup.
+func deleteInlineCompanions(ctx context.Context, be StorageBackend, storagePath, fileType string, opts *BackendOpts) error {
 	// All file types use unified .meta suffix.
-	_ = be.Delete(ctx, storagePath+".meta", opts)
+	return be.Delete(ctx, storagePath+".meta", opts)
 }
 
 // Resolve returns metadata for serving a file (local path or S3 presigned URL).
@@ -747,7 +759,7 @@ func (u *UnifiedShadowFS) Archive(ctx context.Context, userID, fileID, replacedB
 		// Delete companion sidecar (best-effort): archived activities are re-processed on
 		// restore, so the companion will be regenerated. Avoids stale .meta at the old path.
 		if hasSidecar {
-			deleteInlineCompanions(ctx, be, storagePath, fileType, u.bucketOpts(fileType))
+			_ = deleteInlineCompanions(ctx, be, storagePath, fileType, u.bucketOpts(fileType))
 		}
 
 		// Clean empty source directories.
@@ -765,7 +777,7 @@ func (u *UnifiedShadowFS) Archive(ctx context.Context, userID, fileID, replacedB
 	case "s3":
 		// S3: metadata-only archive (no CopyObject). Delete companion sidecar first.
 		if hasSidecar {
-			deleteInlineCompanions(ctx, be, storagePath, fileType, u.bucketOpts(fileType))
+			_ = deleteInlineCompanions(ctx, be, storagePath, fileType, u.bucketOpts(fileType))
 		}
 
 		result, err := u.pool.Exec(ctx,
@@ -981,7 +993,7 @@ func (u *UnifiedShadowFS) DeleteAllForUser(ctx context.Context, userID string) e
 			slog.Warn("shadowfs: delete failed during purge", "path", path, "err", delErr)
 		}
 		if hasSidecar {
-			deleteInlineCompanions(ctx, be, path, fileType, u.bucketOpts(fileType))
+			_ = deleteInlineCompanions(ctx, be, path, fileType, u.bucketOpts(fileType))
 		}
 	}
 	if err := rows.Err(); err != nil {
@@ -1125,7 +1137,7 @@ func (u *UnifiedShadowFS) DeleteCompanions(ctx context.Context, userID, fileID s
 	if err != nil {
 		return nil
 	}
-	deleteInlineCompanions(ctx, be, storagePath, fileType, u.bucketOpts(fileType))
+	_ = deleteInlineCompanions(ctx, be, storagePath, fileType, u.bucketOpts(fileType))
 	_, _ = u.pool.Exec(ctx,
 		`UPDATE user_files SET has_sidecar = false, updated_at = NOW() WHERE id = $1 AND user_id = $2`,
 		fileID, userID)

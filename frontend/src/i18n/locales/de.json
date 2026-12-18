@@ -518,6 +518,8 @@
       "deleteAll": "Alle löschen",
       "deleteAllHint": "Das Ergebnis UND alle Quell-Aktivitäten werden dauerhaft gelöscht",
       "deleteSourcesWarning": "Die zusammengeführten Quellaktivitäten werden ebenfalls dauerhaft gelöscht.",
+      "cleanupPendingTitle": "Dateibereinigung unvollständig",
+      "cleanupPendingMessage": "Die Aktivitäten wurden gelöscht. Einige zugehörige Dateien konnten nicht entfernt werden. Bitte wende dich an die Administration.",
       "error": "Fehler beim Löschen. Bitte erneut versuchen.",
       "deleting": "Löschen...",
       "deleteLabel": "{{label}} löschen"
