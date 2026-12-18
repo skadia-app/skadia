@@ -44,17 +44,19 @@ type SettingsStore struct {
 	storageBackend string // "local" or "s3"; set from config at startup
 	mu             sync.RWMutex
 	cache          map[string]CachedSetting
+	cacheRevision  uint64 // incremented by committed writes; protected by mu
 
-	// TTL-based refresh (spec §4.4). lastLoad is written ONLY by loadCache
-	// (single-write-source). Reading uses RLock.
+	// TTL-based refresh. Successful loads set lastLoad; invalidations and
+	// failed loads clear it. Reading uses RLock.
 	lastLoad     time.Time
 	ttl          time.Duration
-	loadTimeout  time.Duration // bounds the startup load and background rebuilds; tests may change it
+	loadTimeout  time.Duration // bounds every cache load, including its wait; tests may change it
 	rebuilding   atomic.Bool   // a background rebuild is running; set by Get, cleared by triggerRebuild
 	rebuildCount atomic.Uint64 // background rebuilds started; for tests
 	lastFailure  atomic.Int64  // UnixNano of the last failed load; 0 after a successful one
 
-	loadMu sync.Mutex // serialises loadCache, see there
+	loadOnce sync.Once
+	loadGate chan struct{} // context-aware serialization of cache loads
 	// afterLoadReadForTest, when set, runs in loadCache between reading the
 	// table and storing the result. Tests only.
 	afterLoadReadForTest func()
@@ -103,7 +105,7 @@ func NewSettingsStore(db *database.DB, encryptionKey, storageBackend string) *Se
 		ttl:            ttl,
 		loadTimeout:    defaultLoadTimeout,
 	}
-	// lastLoad is set by loadCache (single-write-source, v2-Korrektur).
+	// A successful load sets lastLoad; a failed startup remains stale.
 	// loadCache is best-effort at startup; log but don't panic on DB error.
 	ctx, cancel := context.WithTimeout(context.Background(), s.loadTimeout)
 	defer cancel()
@@ -161,30 +163,60 @@ func envOverride(kd KeyDef) (name, value string) {
 // loadCache rebuilds the in-memory cache from DB + env vars.
 // The caller must NOT hold mu when calling loadCache.
 //
-// Loads run one at a time (loadMu). Each load stores what it read, so
-// without the lock a background rebuild that read the table before a Put
-// committed could store its older rows after the reload Put starts once
-// its commit is done, and the saving process would serve the old values
-// until the TTL expires again. Serialised, a load started after a commit
-// always stores last. A lock is simpler to reason about than comparing load
-// generations; its cost is that a Put may wait for a running rebuild,
-// which normally takes milliseconds and at most loadTimeout.
+// Loads run one at a time so an earlier read cannot overwrite a later reload.
+// One deadline covers both waiting for the running load and reading the DB.
 func (s *SettingsStore) loadCache(ctx context.Context) error {
-	s.loadMu.Lock()
-	defer s.loadMu.Unlock()
-	fresh, err := s.resolveStored(ctx, s.db.Pool)
+	return s.loadCacheFrom(ctx, s.db.Pool)
+}
+
+func (s *SettingsStore) loadCacheFrom(ctx context.Context, q Querier) (err error) {
+	timeout := s.loadTimeout
+	if timeout <= 0 {
+		timeout = defaultLoadTimeout
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	defer func() {
+		if err != nil {
+			s.lastFailure.Store(time.Now().UnixNano())
+			// Preserve the last snapshot but make a failed post-commit refresh
+			// retryable, even if the previous snapshot was still within its TTL.
+			s.mu.Lock()
+			s.lastLoad = time.Time{}
+			s.mu.Unlock()
+		}
+	}()
+	s.loadOnce.Do(func() { s.loadGate = make(chan struct{}, 1) })
+	select {
+	case s.loadGate <- struct{}{}:
+		defer func() { <-s.loadGate }()
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	s.mu.RLock()
+	revision := s.cacheRevision
+	s.mu.RUnlock()
+	fresh, err := s.resolveStored(ctx, q)
 	if err != nil {
-		s.lastFailure.Store(time.Now().UnixNano())
 		return err
 	}
 	if s.afterLoadReadForTest != nil {
 		s.afterLoadReadForTest()
 	}
-	s.lastFailure.Store(0)
 	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if revision != s.cacheRevision {
+		return errors.New("settings: cache snapshot superseded by a committed update")
+	}
 	s.cache = fresh
 	s.lastLoad = time.Now()
-	s.mu.Unlock()
+	s.lastFailure.Store(0)
 	return nil
 }
 
@@ -531,13 +563,22 @@ func (s *SettingsStore) Update(ctx context.Context, adminID string,
 		return nil, fmt.Errorf("settings: commit: %w", err)
 	}
 
-	// Invalidate the cache.
+	// Invalidate before waiting for a reload, so a pre-commit load cannot
+	// publish as fresh if this request is canceled while it waits.
+	s.invalidateCache()
 	if reloadErr := s.loadCache(ctx); reloadErr != nil {
 		slog.Error("settings: cache reload after Put failed", "error", reloadErr)
 		// Don't return the reload error — the DB write succeeded.
 	}
 
 	return changed, nil
+}
+
+func (s *SettingsStore) invalidateCache() {
+	s.mu.Lock()
+	s.cacheRevision++
+	s.lastLoad = time.Time{}
+	s.mu.Unlock()
 }
 
 // validateKeys checks each update on its own: a registered key, not locked
