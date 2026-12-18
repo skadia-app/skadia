@@ -95,41 +95,41 @@ jobs:
       - name: Install zizmor
         run: pip install --require-hashes -r .github/zizmor-requirements.txt
 
-      - name: Run zizmor (single invocation, SARIF output, exit captured)
-        # zizmor exit codes: 0 = clean, 13 = findings, 14 = analysis error.
-        # `--persona regular` is the default; bump to `--persona pedantic`
-        # locally to surface lower-severity issues during refactors.
-        # `-q` suppresses the cosmetic INFO banner; audit results unaffected.
-        id: zizmor
-        run: |
-          set +e
-          zizmor -q --no-progress --format sarif . > zizmor.sarif
-          echo "exit_code=$?" >> "$GITHUB_OUTPUT"
+      - name: Run zizmor (SARIF report for code scanning)
+        # With --format sarif zizmor reports findings only inside the SARIF
+        # document and exits 0 for them; a non-zero exit is a tool error. The
+        # gate below decides pass or fail. `--persona regular` is the default;
+        # bump to `--persona pedantic` locally to surface lower-severity issues
+        # during refactors. `-q` suppresses the cosmetic INFO banner; audit
+        # results unaffected.
+        run: zizmor -q --no-progress --format sarif . > zizmor.sarif
 
       - name: Upload SARIF
-        # github/codeql-action v4.39.5 — pinned by SHA. Runs unconditionally so
-        # findings reach the security tab even when zizmor exit was non-zero.
-        if: always()
+        # github/codeql-action v4.39.5 — pinned by SHA. The gate runs after the
+        # upload, so findings reach the security tab before the job fails.
         uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3
         with:
           sarif_file: zizmor.sarif
           category: zizmor
 
-      - name: Propagate zizmor exit code
-        # SARIF was uploaded above; now fail the job if zizmor reported
-        # anything. Single source of truth for the analysis (no double-run
-        # disagreement window).
-        if: always() && steps.zizmor.outputs.exit_code != '0'
-        env:
-          ZIZMOR_EXIT: ${{ steps.zizmor.outputs.exit_code }}
+      - name: Fail on zizmor findings
+        # Same audit with plain output, which reports findings in the exit
+        # code: 0 = no findings, 11-14 = findings (the highest severity is
+        # informational, low, medium or high), anything else (1 = audit
+        # error, 2 = bad arguments, 3 = no inputs) = the analysis failed.
         run: |
-          case "$ZIZMOR_EXIT" in
-            13)
-              echo "::error::zizmor found security issues — see GHA Security tab"
+          set +e
+          zizmor -q --no-progress --format plain .
+          status=$?
+          set -e
+          case "$status" in
+            0) ;;
+            11|12|13|14)
+              echo "::error::zizmor reported findings (exit $status); see the output above and the code scanning alerts."
               exit 1
               ;;
             *)
-              echo "::error::zizmor analysis failed (exit $ZIZMOR_EXIT)"
+              echo "::error::zizmor analysis failed (exit $status); see the output above."
               exit 1
               ;;
           esac
