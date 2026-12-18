@@ -49,6 +49,33 @@ func DetermineTimezone(lat, lng float64) string {
 	return finder.GetTimezoneName(lng, lat)
 }
 
+func stage1FallbackTimezone(data *model.ActivityData) string {
+	// The two FIT Activity clocks describe the same instant, yielding
+	// a fixed offset rather than a timezone with daylight saving rules.
+	if !data.LocalTimestamp.IsZero() && !data.LocalTimestampUTC.IsZero() {
+		offset := data.LocalTimestamp.Sub(data.LocalTimestampUTC)
+		if offset >= -14*time.Hour && offset <= 14*time.Hour {
+			return formatStage1TimezoneOffset(int(offset.Minutes()))
+		}
+	}
+
+	// DeviceSettings supplies a fallback in quarter-hour increments.
+	if data.DeviceTzOffsetQuarters != 0 {
+		return formatStage1TimezoneOffset(int(data.DeviceTzOffsetQuarters) * 15)
+	}
+	return ""
+}
+
+// formatStage1TimezoneOffset returns the stored offset as signed HH:MM.
+func formatStage1TimezoneOffset(minutes int) string {
+	sign := "+"
+	if minutes < 0 {
+		sign = "-"
+		minutes = -minutes
+	}
+	return fmt.Sprintf("%s%02d:%02d", sign, minutes/60, minutes%60)
+}
+
 // RunImportGeo runs geo-enrichment (summits, settlements, forests, water,
 // borders, surfaces).
 // It must be called AFTER activity_tracks has been written (Phase 1 InsertTrack),
@@ -177,48 +204,10 @@ func runStage1(ctx context.Context, db *database.DB, userID, activityID string, 
 		}
 	}
 
-	// Timezone fallback stage 3: UTC offset from Activity.LocalTimestamp
-	// FIT SDK: LocalTimestamp is "local time stored as if UTC" — i.e., the clock time
-	// with no timezone applied. If an activity starts at 14:00 local (UTC+2), the FIT
-	// file stores StartTime as 12:00 UTC and LocalTimestamp as 14:00 (stored as UTC).
-	// The difference (LocalTimestamp - StartTime) gives the UTC offset.
-	// Limitation: This is a fixed offset, not an IANA timezone. No DST awareness.
-	// It's a best-effort fallback for indoor activities without GPS.
-	// Stored as a fixed-offset string like "UTC+02:00" for display purposes.
-	if _, hasTz := fields["timezone"]; !hasTz && !data.LocalTimestamp.IsZero() && !data.StartedAt.IsZero() {
-		offset := data.LocalTimestamp.Sub(data.StartedAt)
-		// Sanity check: offset should be between -14h and +14h
-		if offset >= -14*time.Hour && offset <= 14*time.Hour {
-			totalMinutes := int(offset.Minutes())
-			hours := totalMinutes / 60
-			minutes := totalMinutes % 60
-			if minutes < 0 {
-				minutes = -minutes
-			}
-			sign := "+"
-			if hours < 0 {
-				sign = "-"
-				hours = -hours
-			}
-			fields["timezone"] = fmt.Sprintf("%s%02d:%02d", sign, hours, minutes)
+	if _, hasTz := fields["timezone"]; !hasTz {
+		if tz := stage1FallbackTimezone(data); tz != "" {
+			fields["timezone"] = tz
 		}
-	}
-
-	// Timezone fallback: DeviceSettings UTC offset (stage 4)
-	// Quarter-hour increments (e.g., 20 = +5:00, -6 = -1:30)
-	if _, hasTz := fields["timezone"]; !hasTz && data.DeviceTzOffsetQuarters != 0 {
-		totalMinutes := int(data.DeviceTzOffsetQuarters) * 15
-		hours := totalMinutes / 60
-		minutes := totalMinutes % 60
-		if minutes < 0 {
-			minutes = -minutes
-		}
-		sign := "+"
-		if totalMinutes < 0 {
-			sign = "-"
-			hours = -hours
-		}
-		fields["timezone"] = fmt.Sprintf("%s%02d:%02d", sign, hours, minutes)
 	}
 
 	// TRIMP calculation (requires HR stream)
