@@ -1873,7 +1873,12 @@
         "openNeedsSmtp": "Open registration requires email verification - configure SMTP first",
         "appName": "App name",
         "appUrl": "App URL",
-        "oauthRedirectHint": "Update OAuth redirect URIs in Strava/Google"
+        "oauthRedirectHint": "Update OAuth redirect URIs in Strava/Google",
+        "httpsSwitch": {
+          "title": "Switch to the https address?",
+          "message": "You are using Skadia at an http address. After saving, signing in at this address stops working, and you need to open Skadia at {{url}}.",
+          "confirm": "Save anyway"
+        }
       },
       "social": {
         "title": "Social Login",

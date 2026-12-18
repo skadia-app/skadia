@@ -691,6 +691,7 @@ function RegistrationSection({ settings, smtpConfigured, onSaved }: Registration
   const [originalAppUrl, setOriginalAppUrl] = useState('')
   const [apiKeysEnabled, setApiKeysEnabled] = useState(true)
   const [saving, setSaving] = useState(false)
+  const [confirmHttpsSwitch, setConfirmHttpsSwitch] = useState(false)
 
   useEffect(() => {
     if (!settings) return
@@ -704,7 +705,25 @@ function RegistrationSection({ settings, smtpConfigured, onSaved }: Registration
 
   const appUrlChanged = appUrl !== originalAppUrl
 
-  async function handleSave() {
+  // Sign-in cookies follow the app URL. Switching it from http to https while
+  // this page is not a secure context makes the browser drop them at this
+  // address, so the admin confirms first. Browsers treat http://localhost as
+  // secure and keep such cookies there; only the browser knows its context.
+  function handleSave() {
+    if (
+      appUrlChanged &&
+      !isLocked(settings, 'app', 'url') &&
+      appUrl.startsWith('https://') &&
+      !originalAppUrl.startsWith('https://') &&
+      !window.isSecureContext
+    ) {
+      setConfirmHttpsSwitch(true)
+      return
+    }
+    void save()
+  }
+
+  async function save() {
     const payload: Record<string, string | null> = {}
     if (!isLocked(settings, 'registration', 'mode')) {
       payload['registration.mode'] = registrationMode || null
@@ -864,6 +883,19 @@ function RegistrationSection({ settings, smtpConfigured, onSaved }: Registration
       </div>
 
       <SectionActions onSave={handleSave} onReset={handleReset} saving={saving} />
+      {confirmHttpsSwitch && (
+        <ConfirmModal
+          title={t('settings.adminSystem.registration.httpsSwitch.title')}
+          message={t('settings.adminSystem.registration.httpsSwitch.message', { url: appUrl })}
+          confirmLabel={t('settings.adminSystem.registration.httpsSwitch.confirm')}
+          confirmClass="bg-accent-DEFAULT hover:bg-accent-600"
+          onConfirm={() => {
+            setConfirmHttpsSwitch(false)
+            void save()
+          }}
+          onClose={() => setConfirmHttpsSwitch(false)}
+        />
+      )}
     </SettingsSection>
   )
 }

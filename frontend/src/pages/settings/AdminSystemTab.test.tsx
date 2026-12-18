@@ -3,7 +3,7 @@ import type { ReactNode } from 'react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import AdminSystemTab from './AdminSystemTab'
 
 const mocks = vi.hoisted(() => ({
@@ -218,5 +218,106 @@ describe('AdminSystemTab', () => {
     expect(await screen.findByText('FRONTEND_URL')).toBeInTheDocument()
     expect(screen.queryByText('APP_URL')).not.toBeInTheDocument()
     expect(screen.getByDisplayValue('https://app.example.test')).toBeDisabled()
+  })
+
+  describe('switching the app URL to https', () => {
+    const jsdomEnv = (globalThis as unknown as { jsdom: { reconfigure: (o: { url: string }) => void } }).jsdom
+    const originalUrl = window.location.href
+    afterEach(() => {
+      jsdomEnv.reconfigure({ url: originalUrl })
+      Reflect.deleteProperty(window, 'isSecureContext')
+    })
+
+    // jsdom does not compute isSecureContext, so each page states it.
+    function openPage(pageUrl: string, secureContext: boolean) {
+      jsdomEnv.reconfigure({ url: pageUrl })
+      Object.defineProperty(window, 'isSecureContext', { value: secureContext, configurable: true })
+      render(<AdminSystemTab />, { wrapper })
+    }
+
+    async function saveSection(input: HTMLElement) {
+      const section = input.closest('section')
+      expect(section).not.toBeNull()
+      await userEvent.click(within(section!).getByRole('button', { name: 'Speichern' }))
+    }
+
+    async function enterAppUrlAndSave(pageUrl: string, secureContext: boolean, appUrl: string) {
+      openPage(pageUrl, secureContext)
+      const input = await screen.findByDisplayValue('http://localhost:5173')
+      await userEvent.clear(input)
+      await userEvent.type(input, appUrl)
+      await saveSection(input)
+    }
+
+    function storeAppUrl(url: string) {
+      mocks.getAdminSettings.mockResolvedValue({
+        registration: { mode: { value: 'invite', source: 'default' } },
+        app: {
+          name: { value: 'Skadia', source: 'default' },
+          url: { value: url, source: 'db' },
+        },
+        auth: { api_keys_enabled: { value: 'true', source: 'default' } },
+      })
+    }
+
+    it('asks first on a page that is not a secure context and saves only after confirming', async () => {
+      await enterAppUrlAndSave('http://192.0.2.10:8080/settings', false, 'https://app.example.test')
+
+      expect(await screen.findByText('Zur https-Adresse wechseln?')).toBeInTheDocument()
+      expect(screen.getByText(/https:\/\/app\.example\.test öffnen/)).toBeInTheDocument()
+      expect(mocks.putAdminSettings).not.toHaveBeenCalled()
+
+      await userEvent.click(screen.getByRole('button', { name: 'Abbrechen' }))
+      expect(screen.queryByText('Zur https-Adresse wechseln?')).not.toBeInTheDocument()
+      expect(mocks.putAdminSettings).not.toHaveBeenCalled()
+
+      const section = screen.getByDisplayValue('https://app.example.test').closest('section')
+      await userEvent.click(within(section!).getByRole('button', { name: 'Speichern' }))
+      await userEvent.click(await screen.findByRole('button', { name: 'Trotzdem speichern' }))
+      await waitFor(() => expect(mocks.putAdminSettings).toHaveBeenCalledTimes(1))
+      expect(mocks.putAdminSettings.mock.calls[0][0]).toMatchObject({ 'app.url': 'https://app.example.test' })
+    })
+
+    it('saves directly on a page served over https', async () => {
+      await enterAppUrlAndSave('https://app.example.test/settings', true, 'https://app.example.test')
+
+      await waitFor(() => expect(mocks.putAdminSettings).toHaveBeenCalledTimes(1))
+      expect(screen.queryByText('Zur https-Adresse wechseln?')).not.toBeInTheDocument()
+    })
+
+    it('saves directly on http://localhost, which browsers treat as secure', async () => {
+      await enterAppUrlAndSave('http://localhost:5173/settings', true, 'https://app.example.test')
+
+      await waitFor(() => expect(mocks.putAdminSettings).toHaveBeenCalledTimes(1))
+      expect(screen.queryByText('Zur https-Adresse wechseln?')).not.toBeInTheDocument()
+    })
+
+    it('saves an http app URL directly', async () => {
+      await enterAppUrlAndSave('http://192.0.2.10:8080/settings', false, 'http://192.0.2.10:8080')
+
+      await waitFor(() => expect(mocks.putAdminSettings).toHaveBeenCalledTimes(1))
+      expect(screen.queryByText('Zur https-Adresse wechseln?')).not.toBeInTheDocument()
+    })
+
+    it('saves an unchanged https app URL directly', async () => {
+      storeAppUrl('https://app.example.test')
+      openPage('http://192.0.2.10:8080/settings', false)
+      await saveSection(await screen.findByDisplayValue('https://app.example.test'))
+
+      await waitFor(() => expect(mocks.putAdminSettings).toHaveBeenCalledTimes(1))
+      expect(screen.queryByText('Zur https-Adresse wechseln?')).not.toBeInTheDocument()
+    })
+
+    it('saves a change from one https app URL to another directly', async () => {
+      storeAppUrl('https://app.example.test')
+      openPage('http://192.0.2.10:8080/settings', false)
+      const input = await screen.findByDisplayValue('https://app.example.test')
+      await userEvent.clear(input)
+      await userEvent.type(input, 'https://other.example.test')
+      await saveSection(input)
+
+      await waitFor(() => expect(mocks.putAdminSettings).toHaveBeenCalledTimes(1))
+      expect(screen.queryByText('Zur https-Adresse wechseln?')).not.toBeInTheDocument()
+    })
   })
 })
