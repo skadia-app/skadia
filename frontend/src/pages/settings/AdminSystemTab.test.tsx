@@ -220,6 +220,16 @@ describe('AdminSystemTab', () => {
     expect(screen.getByDisplayValue('https://app.example.test')).toBeDisabled()
   })
 
+  it('identifies an unavailable stored URL rather than presenting a verified http setting', async () => {
+    const loaded = await mocks.getAdminSettings()
+    mocks.getAdminSettings.mockResolvedValue({
+      ...loaded,
+      app: { ...loaded.app, url: { value: 'http://localhost:5173', source: 'default', unavailable: true } },
+    })
+    render(<AdminSystemTab />, { wrapper })
+    expect(await screen.findByRole('alert')).toHaveTextContent('Die gespeicherte App-URL ist nicht verfügbar')
+  })
+
   it('explains an invalid environment URL without enabling edits', async () => {
     const loaded = await mocks.getAdminSettings()
     mocks.getAdminSettings.mockResolvedValue({

@@ -858,6 +858,11 @@ function RegistrationSection({ settings, smtpConfigured, onSaved }: Registration
             className={`${AUTH_INPUT_CLASS} ${isLocked(settings, 'app', 'url') ? 'opacity-50 cursor-not-allowed' : ''}`}
           />
           {isLocked(settings, 'app', 'url') && <LockedHint fieldKey="app.url" />}
+          {getField(settings, 'app', 'url').unavailable && (
+            <p role="alert" className="text-xs text-red-600 dark:text-red-400 mt-1">
+              {t('settings.adminSystem.registration.appUrlUnavailable')}
+            </p>
+          )}
           {appUrlChanged && !isLocked(settings, 'app', 'url') && (
             <div className="flex items-start gap-2 p-2 rounded-lg bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-700 mt-1">
               <span className="text-amber-500 flex-shrink-0">⚠</span>

@@ -1875,6 +1875,7 @@
         "appName": "Nombre de la app",
         "appUrl": "URL de la app",
         "oauthRedirectHint": "Actualiza los OAuth Redirect URIs en Strava/Google",
+        "appUrlUnavailable": "La URL guardada de la app no está disponible. Se muestra un valor de respaldo. Los cookies de inicio de sesión requieren https hasta que se puedan cargar los ajustes.",
         "httpsRollbackHint": "Cambiar a http no elimina una regla que exige HTTPS (HSTS) ya guardada por el navegador. El navegador puede seguir exigiendo https hasta que caduque. Mantén disponible la dirección https durante la transición.",
         "httpsSwitch": {
           "title": "¿Cambiar a la dirección https?",

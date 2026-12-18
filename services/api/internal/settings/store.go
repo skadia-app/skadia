@@ -28,13 +28,14 @@ var ErrValidation = errors.New("settings validation error")
 
 // CachedSetting holds the resolved value and metadata for a single key.
 type CachedSetting struct {
-	Value     string `json:"value"`
-	Source    string `json:"source"`            // "env", "db", "default"
-	Locked    bool   `json:"locked,omitempty"`  // true when overridden by env var
-	EnvVar    string `json:"env_var,omitempty"` // the env var that locks it, when Locked
-	Invalid   bool   `json:"invalid,omitempty"` // configured override failed validation
-	HasValue  bool   `json:"has_value,omitempty"`
-	Encrypted bool   `json:"-"`
+	Value       string `json:"value"`
+	Source      string `json:"source"`                // "env", "db", "default"
+	Locked      bool   `json:"locked,omitempty"`      // true when overridden by env var
+	EnvVar      string `json:"env_var,omitempty"`     // the env var that locks it, when Locked
+	Unavailable bool   `json:"unavailable,omitempty"` // no usable stored or explicit env value
+	Invalid     bool   `json:"invalid,omitempty"`     // configured value could not be resolved
+	HasValue    bool   `json:"has_value,omitempty"`
+	Encrypted   bool   `json:"-"`
 }
 
 // SettingsStore is a write-through cache over the server_settings table.
@@ -249,8 +250,8 @@ func (s *SettingsStore) resolveStored(ctx context.Context, q Querier) (map[strin
 }
 
 // resolveRows resolves each registered key from env > dbRows > default. A
-// value that cannot be resolved (it fails validation or decryption) falls
-// back to the default with a warning rather than poisoning the whole result.
+// value that cannot be resolved (validation or decryption fails) uses a
+// marked, conservative fallback rather than poisoning the whole result.
 func (s *SettingsStore) resolveRows(dbRows map[string]struct {
 	raw       string
 	encrypted bool
@@ -259,13 +260,19 @@ func (s *SettingsStore) resolveRows(dbRows map[string]struct {
 	for _, kd := range AllKeys {
 		cs, buildErr := s.buildCachedSetting(kd, dbRows)
 		if buildErr != nil {
-			slog.Warn("settings: could not resolve setting, using default",
+			slog.Warn("settings: could not resolve setting, using fallback",
 				"key", kd.Key, "error", buildErr)
 			if !cs.Locked {
+				value := kd.Default
+				if kd.UnavailableDefault != "" {
+					value = kd.UnavailableDefault
+				}
 				cs = CachedSetting{
-					Value:     kd.Default,
-					Source:    "default",
-					Encrypted: kd.Encrypted,
+					Value:       value,
+					Source:      "default",
+					Encrypted:   kd.Encrypted,
+					Invalid:     true,
+					Unavailable: kd.Key == "app.url",
 				}
 			}
 		}
@@ -280,6 +287,10 @@ func (s *SettingsStore) resolveUnavailable() map[string]CachedSetting {
 	fresh := s.resolveRows(nil)
 	for _, kd := range AllKeys {
 		cs := fresh[kd.Key]
+		if kd.Key == "app.url" && (cs.Source != "env" || cs.Invalid) {
+			cs.Unavailable = true
+			fresh[kd.Key] = cs
+		}
 		if kd.UnavailableDefault != "" && (cs.Source != "env" || cs.Invalid) {
 			cs.Value = kd.UnavailableDefault
 			fresh[kd.Key] = cs

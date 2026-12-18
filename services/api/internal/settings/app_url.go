@@ -12,3 +12,14 @@ import "strings"
 func (s *SettingsStore) AppURLIsHTTPS() bool {
 	return strings.HasPrefix(s.Get("app.url").Value, "https://")
 }
+
+// AppURLRequiresSecureCookies permits non-Secure cookies only for a known HTTP
+// configuration. A missing first DB snapshot is not the same as a healthy
+// empty settings table: its stored URL might require HTTPS. Invalid overrides
+// also cannot authorize an HTTP downgrade. Valid explicit HTTP environment
+// values and successfully loaded HTTP/default values remain supported.
+// This does not infer a public URL or establish a browser HSTS policy.
+func (s *SettingsStore) AppURLRequiresSecureCookies() bool {
+	cs := s.Get("app.url")
+	return cs.Unavailable || cs.Invalid || !strings.HasPrefix(cs.Value, "http://")
+}

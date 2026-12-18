@@ -9,6 +9,8 @@ export interface SettingField {
   env_var?: string
   /** The active environment override is invalid; the field remains locked. */
   invalid?: boolean
+  /** No stored snapshot or valid explicit environment value is available. */
+  unavailable?: boolean
   has_value?: boolean
 }
 
