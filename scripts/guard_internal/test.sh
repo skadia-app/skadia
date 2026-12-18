@@ -1378,6 +1378,194 @@ if git -C "$REPO_ROOT" show "$OLD_REF:.githooks/pre-commit" 2>/dev/null > "$TMP/
 else
     echo "SKIP: negative control of the zizmor exit codes (previous ref no longer passes the names through xargs)"
 fi
+# Checks 11-14 lint the staged blobs in a temporary copy that mirrors the
+# repository paths, not the work tree files. One stand-in for all four
+# linters logs "<tool>:<name>" for every file argument it can read in its
+# directory, logs the configuration files named in SL_CFG as
+# "cfg:<name>:<content>", reports "<its directory>/<name>:1:1: BAD line" for
+# a file that contains BAD and fails then (zizmor with 12). It records its
+# directory in SL_PWD.
+mkdir -p "$TMP/sl-bin"
+cat > "$TMP/sl-bin/actionlint" <<'SLEOF'
+#!/bin/sh
+tool=${0##*/}
+bad=0
+printf '%s\n' "$PWD" > "$SL_PWD"
+[ -d .git ] && printf 'marker:%s\n' "$tool" >> "$LR_LOG"
+for c in $SL_CFG; do
+    [ -f "$c" ] && printf 'cfg:%s:%s\n' "$c" "$(cat "$c")" >> "$LR_LOG"
+done
+for a in "$@"; do
+    [ -f "$a" ] || continue
+    printf '%s:%s\n' "$tool" "$a" >> "$LR_LOG"
+    if grep -q BAD "./$a"; then
+        printf '%s/%s:1:1: BAD line\n' "$PWD" "$a"
+        bad=1
+    fi
+done
+[ "$bad" = 0 ] && exit 0
+[ "$tool" = zizmor ] && exit 12
+exit 1
+SLEOF
+chmod +x "$TMP/sl-bin/actionlint"
+for tool in zizmor hadolint shellcheck; do cp -p "$TMP/sl-bin/actionlint" "$TMP/sl-bin/$tool"; done
+# sl_run [pre-commit path]: the hook in LR with the stand-ins; OUT holds the
+# hook's output, then the stand-ins' log after a "--- log ---" line.
+sl_run() {
+    : > "$TMP/lr.log"
+    : > "$TMP/sl.pwd"
+    run_in "$LR" env LR_LOG="$TMP/lr.log" SL_PWD="$TMP/sl.pwd" SL_CFG="${SL_CFG:-}" \
+        PATH="$TMP/sl-bin:$PATH" "${1:-$KIT/pre-commit}"
+    OUT="$OUT"$'\n'"--- log ---"$'\n'"$(cat "$TMP/lr.log")"
+}
+# sl_write <content>: the committed workflow, Dockerfile and script with new
+# content in the work tree.
+sl_write() {
+    printf 'name: old\non: push\njobs: {}\n# %s\n' "$1" > "$LR/.github/workflows/old.yml"
+    printf 'FROM scratch\n# %s\n' "$1" > "$LR/docker/Dockerfile.old"
+    printf '#!/bin/sh\n# %s\nexit 0\n' "$1" > "$LR/scripts/old.sh"
+}
+sl_expect_flagged() { # sl_expect_flagged <description prefix> <workflow> <Dockerfile> <script>
+    expect_status 1 "$1: the commit is blocked"
+    expect_out "$2:1:1: BAD line" "$1: actionlint and zizmor name the staged workflow"
+    expect_out "$3:1:1: BAD line" "$1: hadolint names the staged Dockerfile"
+    expect_out "$4:1:1: BAD line" "$1: shellcheck names the staged script"
+    expect_out "ACTIONLINT: 1 issue(s)" "$1: actionlint reports"
+    expect_out "ZIZMOR: GHA security findings" "$1: zizmor reports"
+    expect_out "HADOLINT:" "$1: hadolint reports"
+    expect_out "SHELLCHECK:" "$1: shellcheck reports"
+}
+
+# Partially staged: the staged version is bad, the work tree file clean.
+lr_repo
+sl_write BAD
+git -C "$LR" add .github docker scripts
+sl_write clean
+sl_run
+sl_expect_flagged "staged bad, work tree clean" .github/workflows/old.yml docker/Dockerfile.old scripts/old.sh
+expect_out "marker:actionlint" "staged content: the copy carries the project marker"
+# The output names the repository paths, never the copy, and the copy is gone.
+SL_COPY=$(cat "$TMP/sl.pwd")
+if [ -n "$SL_COPY" ]; then
+    expect_no_out "$SL_COPY" "staged content: the output does not name the copy"
+    if [ -e "$SL_COPY" ]; then bad "staged content: the copy $SL_COPY is left behind"; else ok; fi
+else
+    bad "staged content: the stand-ins did not run"
+fi
+# The reverse: the staged version is clean, the work tree file bad.
+lr_repo
+sl_write clean
+git -C "$LR" add .github docker scripts
+sl_write BAD
+sl_run
+expect_status 0 "staged clean, work tree bad: the commit passes"
+expect_no_out "BAD line" "staged clean, work tree bad: nothing is reported"
+expect_out "shellcheck:scripts/old.sh" "staged clean, work tree bad: the script is linted"
+
+# Names with blanks, a quote and non-ASCII characters reach the linters
+# unchanged, and the messages name them.
+SL_WF=".github/workflows/my $(printf 'w\303\274rk')flow.yml"
+SL_DF="docker/Dockerfile.$(printf '\303\251t\303\251') x"
+SL_SH="scripts/it's $(printf 'scr\303\257pt').sh"
+lr_repo
+printf 'on: push\n# BAD\n' > "$LR/$SL_WF"
+printf 'FROM scratch\n# BAD\n' > "$LR/$SL_DF"
+printf '#!/bin/sh\n# BAD\n' > "$LR/$SL_SH"
+git -C "$LR" add .github docker scripts
+sl_run
+sl_expect_flagged "special names" "$SL_WF" "$SL_DF" "$SL_SH"
+expect_out "actionlint:$SL_WF" "special names: the workflow goes to actionlint"
+expect_out "zizmor:$SL_WF" "special names: the workflow goes to zizmor"
+expect_out "hadolint:$SL_DF" "special names: the Dockerfile goes to hadolint"
+expect_out "shellcheck:$SL_SH" "special names: the script goes to shellcheck"
+
+# Renamed, then edited in the work tree without staging: the staged
+# (clean) version under the new name counts.
+lr_repo
+lr_pure_rename
+sl_write_new() {
+    printf 'name: new\non: push\njobs: {}\n# %s\n' "$1" > "$LR/.github/workflows/new.yml"
+    printf 'FROM scratch\n# %s\n' "$1" > "$LR/docker/Dockerfile.new"
+    printf '#!/bin/sh\n# %s\nexit 0\n' "$1" > "$LR/scripts/new.sh"
+}
+sl_write_new BAD
+sl_run
+expect_status 0 "renamed, edited unstaged: the commit passes"
+expect_no_out "BAD line" "renamed, edited unstaged: nothing is reported"
+expect_out "actionlint:.github/workflows/new.yml" "renamed, edited unstaged: the workflow is linted under its new name"
+expect_out "shellcheck:scripts/new.sh" "renamed, edited unstaged: the script is linted under its new name"
+# Renamed and edited in the index, then cleaned in the work tree.
+lr_repo
+lr_pure_rename
+sl_write_new BAD
+git -C "$LR" add .github docker scripts
+sl_write_new clean
+sl_run
+sl_expect_flagged "renamed, bad staged, clean work tree" .github/workflows/new.yml docker/Dockerfile.new scripts/new.sh
+
+# Linter configuration comes from the index: the staged version, not the
+# work tree one; a configuration that is not staged is absent.
+lr_repo
+printf 'staged-config\n' > "$LR/.github/zizmor.yml"
+printf 'staged-config\n' > "$LR/.hadolint.yaml"
+mkdir -p "$LR/scripts/sub"
+printf 'staged-config\n' > "$LR/scripts/sub/.shellcheckrc"
+git -C "$LR" add .github/zizmor.yml .hadolint.yaml scripts/sub/.shellcheckrc
+git -C "$LR" commit -q --no-verify -m config
+printf 'worktree-config\n' > "$LR/.github/zizmor.yml"
+printf 'worktree-config\n' > "$LR/.github/actionlint.yaml"
+sl_write clean
+git -C "$LR" add docker scripts .github/workflows
+SL_CFG=".github/zizmor.yml .github/actionlint.yaml .hadolint.yaml scripts/sub/.shellcheckrc" sl_run
+expect_status 0 "configuration: the commit passes"
+expect_out "cfg:.github/zizmor.yml:staged-config" "configuration: zizmor.yml is the staged version"
+expect_out "cfg:.hadolint.yaml:staged-config" "configuration: .hadolint.yaml is the staged version"
+expect_out "cfg:scripts/sub/.shellcheckrc:staged-config" "configuration: a nested .shellcheckrc is the staged version"
+expect_no_out "worktree-config" "configuration: no work tree version and no unstaged file"
+
+# A failing query for the configuration is a hook error.
+mkdir -p "$TMP/git-slquery"
+printf '#!/bin/sh\ncase "$*" in "ls-files --stage -z"*) exit 128 ;; esac\nexec "%s" "$@"\n' "$REAL_GIT" > "$TMP/git-slquery/git"
+chmod +x "$TMP/git-slquery/git"
+lr_repo
+sl_write clean
+git -C "$LR" add .github docker scripts
+: > "$TMP/lr.log"
+run_in "$LR" env LR_LOG="$TMP/lr.log" SL_PWD="$TMP/sl.pwd" PATH="$TMP/git-slquery:$TMP/sl-bin:$PATH" "$KIT/pre-commit"
+expect_status 2 "staged content: a failing configuration query is a hook error"
+expect_out "refusing to skip checks" "staged content: the failing query is reported"
+
+# Negative controls: the previous hook linted the work tree files and split
+# names through xargs. Only meaningful while the previous ref still does.
+if git -C "$REPO_ROOT" show "$OLD_REF:.githooks/pre-commit" 2>/dev/null > "$TMP/sl-old-pre-commit" \
+    && command grep -q 'xargs -r actionlint' "$TMP/sl-old-pre-commit"; then
+    SL_OLD="$TMP/sl-oldkit"
+    mkdir -p "$SL_OLD"
+    cp -p "$KIT"/* "$SL_OLD/"
+    cp "$TMP/sl-old-pre-commit" "$SL_OLD/pre-commit"
+    chmod +x "$SL_OLD/pre-commit"
+    lr_repo
+    sl_write BAD
+    git -C "$LR" add .github docker scripts
+    sl_write clean
+    sl_run "$SL_OLD/pre-commit"
+    expect_no_out "BAD line" "negative control: a bad staged version with a clean work tree passes"
+    lr_repo
+    sl_write clean
+    git -C "$LR" add .github docker scripts
+    sl_write BAD
+    sl_run "$SL_OLD/pre-commit"
+    expect_out "BAD line" "negative control: a bad work tree file is reported although the staged one is clean"
+    lr_repo
+    printf 'on: push\n' > "$LR/$SL_WF"
+    printf '#!/bin/sh\n' > "$LR/$SL_SH"
+    git -C "$LR" add .github scripts
+    sl_run "$SL_OLD/pre-commit"
+    expect_no_out "actionlint:$SL_WF" "negative control: a workflow name with a blank is split"
+    expect_no_out "shellcheck:$SL_SH" "negative control: a script name with a blank and a quote is split"
+else
+    echo "SKIP: negative control of the staged-content linters (previous ref no longer lints the work tree)"
+fi
 # gitleaks in pre-commit: configuration and ignore file come from the index,
 # never from the work tree or the current directory; without a staged
 # configuration the default rules, without a staged ignore file none. A
