@@ -100,24 +100,16 @@ func (h *Handler) SocialLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	http.SetCookie(w, &http.Cookie{
-		Name:     "oauth_state",
-		Value:    state,
-		Path:     "/api/v1/auth/social",
-		HttpOnly: true,
-		Secure:   h.isHTTPS,
-		SameSite: http.SameSiteLaxMode, // Lax required for OAuth redirects
-		MaxAge:   300,                  // 5 minutes
-	})
+	h.setAppURLCookie(w, oauthStateCookie(state))
 
 	// Remember the interface language chosen before sign-in so a newly created
 	// account starts in it. Unsupported values are ignored: the redirect flow
 	// has no way to show an API error. A leftover cookie from an earlier attempt
 	// is cleared so it cannot leak into this one.
 	if locale := r.URL.Query().Get("locale"); model.IsSupportedUserLocale(locale) {
-		http.SetCookie(w, h.socialLocaleCookie(locale, 300))
+		h.setAppURLCookie(w, socialLocaleCookie(locale))
 	} else {
-		http.SetCookie(w, h.socialLocaleCookie("", -1))
+		h.setAppURLCookie(w, socialLocaleCookie("").cleared())
 	}
 
 	url := oauthCfg.AuthCodeURL(state)
@@ -131,21 +123,13 @@ func (h *Handler) SocialCallback(w http.ResponseWriter, r *http.Request) {
 	// Clear state cookie immediately — r.Cookie() reads from the request (unaffected
 	// by Set-Cookie on the response), so clearing first is safe and ensures cleanup
 	// on all code paths including errors.
-	http.SetCookie(w, &http.Cookie{
-		Name:     "oauth_state",
-		Value:    "",
-		Path:     "/api/v1/auth/social",
-		HttpOnly: true,
-		Secure:   h.isHTTPS,
-		SameSite: http.SameSiteLaxMode,
-		MaxAge:   -1,
-	})
+	h.setAppURLCookie(w, oauthStateCookie("").cleared())
 
 	var initialLocale string
 	if c, err := r.Cookie(socialLocaleCookieName); err == nil && model.IsSupportedUserLocale(c.Value) {
 		initialLocale = c.Value
 	}
-	http.SetCookie(w, h.socialLocaleCookie("", -1))
+	h.setAppURLCookie(w, socialLocaleCookie("").cleared())
 
 	provider := chi.URLParam(r, "provider")
 
@@ -267,17 +251,32 @@ func (h *Handler) SocialCallback(w http.ResponseWriter, r *http.Request) {
 
 const socialLocaleCookieName = "oauth_locale"
 
-// socialLocaleCookie builds the short-lived cookie that carries the pre-login
-// interface language through the provider round trip. maxAge < 0 clears it.
-func (h *Handler) socialLocaleCookie(locale string, maxAge int) *http.Cookie {
-	return &http.Cookie{
-		Name:     socialLocaleCookieName,
-		Value:    locale,
-		Path:     "/api/v1/auth/social",
-		HttpOnly: true,
-		Secure:   h.isHTTPS,
-		SameSite: http.SameSiteLaxMode,
-		MaxAge:   maxAge,
+// socialLocaleCookie describes the cookie that carries the pre-login
+// interface language through the provider round trip.
+func socialLocaleCookie(locale string) authCookie {
+	return socialFlowCookie(socialLocaleCookieName, locale)
+}
+
+// oauthStateCookie describes the CSRF state cookie of the provider round
+// trip.
+func oauthStateCookie(state string) authCookie {
+	return socialFlowCookie("oauth_state", state)
+}
+
+// oauthFlowCookieMaxAge bounds the cookies of one provider round trip.
+const oauthFlowCookieMaxAge = 300 // 5 minutes
+
+// socialFlowCookie describes a cookie read back on the provider callback.
+// SameSite=Lax lets it travel with the provider's top-level redirect. These
+// cookies go through setAppURLCookie, so Secure follows Config.AppURL as for
+// the refresh cookie and not the scheme of the request that started the flow.
+func socialFlowCookie(name, value string) authCookie {
+	return authCookie{
+		name:     name,
+		value:    value,
+		path:     "/api/v1/auth/social",
+		sameSite: http.SameSiteLaxMode,
+		maxAge:   oauthFlowCookieMaxAge,
 	}
 }
 

@@ -99,15 +99,7 @@ func (h *Handler) Refresh(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Set new refresh cookie.
-	http.SetCookie(w, &http.Cookie{
-		Name:     RefreshCookieName,
-		Value:    newToken,
-		Path:     "/api/v1/auth",
-		HttpOnly: true,
-		Secure:   h.isHTTPS,
-		SameSite: http.SameSiteStrictMode,
-		MaxAge:   RefreshCookieMaxAge,
-	})
+	h.setAppURLCookie(w, refreshCookie(newToken))
 
 	httputil.WriteJSONNoCache(w, http.StatusOK, map[string]string{"token": jwt})
 }
@@ -145,13 +137,17 @@ func (h *Handler) handleRefreshReuse(ctx context.Context, tokenHash string) {
 
 // clearRefreshCookie sends a Set-Cookie that deletes the refresh cookie.
 func (h *Handler) clearRefreshCookie(w http.ResponseWriter) {
-	http.SetCookie(w, &http.Cookie{
-		Name:     RefreshCookieName,
-		Value:    "",
-		Path:     "/api/v1/auth",
-		HttpOnly: true,
-		Secure:   h.isHTTPS,
-		SameSite: http.SameSiteStrictMode,
-		MaxAge:   -1,
-	})
+	h.setAppURLCookie(w, refreshCookie("").cleared())
+}
+
+// refreshCookie describes the refresh-token cookie. It keeps the Secure rule
+// it has always had, set through setAppURLCookie.
+func refreshCookie(token string) authCookie {
+	return authCookie{
+		name:     RefreshCookieName,
+		value:    token,
+		path:     "/api/v1/auth",
+		sameSite: http.SameSiteStrictMode,
+		maxAge:   RefreshCookieMaxAge,
+	}
 }

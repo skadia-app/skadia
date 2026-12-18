@@ -12,7 +12,6 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -138,16 +137,7 @@ func (h *Handler) DataExportDownloadSession(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
-	http.SetCookie(w, &http.Cookie{
-		Name:     dataExportDownloadSessionCookie,
-		Value:    rawSecret,
-		Path:     "/api/v1/downloads/gdpr/data-export/",
-		Expires:  expiresAt,
-		MaxAge:   int(dataExportDownloadSessionTTL.Seconds()),
-		HttpOnly: true,
-		SameSite: http.SameSiteLaxMode,
-		Secure:   h.isHTTPS || isRequestHTTPS(r),
-	})
+	h.setRequestSchemeCookie(w, r, dataExportDownloadCookie(rawSecret, expiresAt))
 	first := allowedRefs[0]
 	downloadURL := dataExportDownloadURL(jobID, first.Name, sessionID)
 	type downloadSessionObjectResponse struct {
@@ -300,16 +290,23 @@ func dataExportDownloadURL(jobID, objectName, sessionID string) string {
 		url.PathEscape(jobID), url.PathEscape(objectName), url.QueryEscape(sessionID))
 }
 
-func isRequestHTTPS(r *http.Request) bool {
-	if r.TLS != nil {
-		return true
+// dataExportDownloadCookie describes the download-session cookie. It is only
+// read back on the origin of the request that set it, so it goes through
+// setRequestSchemeCookie.
+func dataExportDownloadCookie(secret string, expires time.Time) authCookie {
+	return authCookie{
+		name:     dataExportDownloadSessionCookie,
+		value:    secret,
+		path:     "/api/v1/downloads/gdpr/data-export/",
+		sameSite: http.SameSiteLaxMode,
+		maxAge:   int(dataExportDownloadSessionTTL.Seconds()),
+		expires:  expires,
 	}
-	if !middleware.IsFromTrustedProxy(r.Context()) {
-		return false
-	}
-	xfp := strings.TrimSpace(r.Header.Get("X-Forwarded-Proto"))
-	if idx := strings.LastIndexByte(xfp, ','); idx >= 0 {
-		xfp = strings.TrimSpace(xfp[idx+1:])
-	}
-	return strings.EqualFold(xfp, "https")
+}
+
+// clearedDataExportDownloadCookie describes the deletion of the
+// download-session cookie: empty value, Max-Age=0 and the Unix epoch as its
+// Expires date.
+func clearedDataExportDownloadCookie() authCookie {
+	return dataExportDownloadCookie("", time.Unix(0, 0)).cleared()
 }

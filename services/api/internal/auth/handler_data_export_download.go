@@ -107,16 +107,7 @@ func (h *Handler) streamDataExportArtifact(w http.ResponseWriter, r *http.Reques
 		w.Header().Set("Content-Range", contentRange)
 	}
 	if clearCookie {
-		http.SetCookie(w, &http.Cookie{
-			Name:     dataExportDownloadSessionCookie,
-			Value:    "",
-			Path:     "/api/v1/downloads/gdpr/data-export/",
-			Expires:  time.Unix(0, 0),
-			MaxAge:   -1,
-			HttpOnly: true,
-			SameSite: http.SameSiteLaxMode,
-			Secure:   h.isHTTPS || isRequestHTTPS(r),
-		})
+		h.setRequestSchemeCookie(w, r, clearedDataExportDownloadCookie())
 	}
 	if reader.Size() >= 0 {
 		w.Header().Set("Content-Length", strconv.FormatInt(reader.Size(), 10))

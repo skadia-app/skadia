@@ -224,15 +224,7 @@ func (h *Handler) issueTokensAndRespond(w http.ResponseWriter, r *http.Request, 
 	}
 
 	// Set refresh token as HttpOnly cookie.
-	http.SetCookie(w, &http.Cookie{
-		Name:     RefreshCookieName,
-		Value:    token,
-		Path:     "/api/v1/auth",
-		HttpOnly: true,
-		Secure:   h.isHTTPS,
-		SameSite: http.SameSiteStrictMode,
-		MaxAge:   RefreshCookieMaxAge,
-	})
+	h.setAppURLCookie(w, refreshCookie(token))
 
 	resp := map[string]any{"token": jwtToken}
 	if user.MustChangePassword {
