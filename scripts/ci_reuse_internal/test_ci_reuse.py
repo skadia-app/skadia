@@ -221,7 +221,7 @@ class ReuseTest(TestCase):
 
     def green_jobs(self):
         return [
-            {"name": "Tests / Go (handler)", "status": "completed", "conclusion": "success"},
+            {"name": "Tests / Go tests (handler, 1)", "status": "completed", "conclusion": "success"},
             {"name": "Tests / Go", "status": "completed", "conclusion": "success"},
             {"name": REUSE_JOB, "status": "completed", "conclusion": "skipped"},
             {"name": REPORT_JOB, "status": "completed", "conclusion": "skipped"},
@@ -592,7 +592,7 @@ class Condition5Jobs(ReuseTest):
         jobs[0]["conclusion"] = "failure"
         self.set_jobs(RUN_ID, jobs)
         self.assert_full_run(5)
-        self.assertIn("Tests / Go (handler): failure", self.summary)
+        self.assertIn("Tests / Go tests (handler, 1): failure", self.summary)
 
     def test_a_job_cancelled(self):
         jobs = self.green_jobs()

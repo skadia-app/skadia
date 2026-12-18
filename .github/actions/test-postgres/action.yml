@@ -1,0 +1,32 @@
+name: Test PostgreSQL
+description: >-
+  Runs the PostgreSQL container of a test job from a step instead of as a
+  service container, so the image download overlaps with the steps between
+  the first two calls. mode=start downloads the image and starts the
+  container in the background and returns at once. mode=wait blocks until
+  the server accepts TCP connections and fails as soon as the start has
+  failed or the container has stopped. mode=logs prints the end of the
+  container log, for a last step that runs when the job has failed or was
+  cancelled, which includes a job that ran into its time limit. The server
+  listens
+  on port 5432 of the runner, with the user, password and database that
+  scripts/test_db.sh expects, and with the usage report of the image
+  switched off. The container is not removed: the action is meant for
+  runners that are discarded after the job.
+inputs:
+  mode:
+    description: start, wait or logs.
+    required: true
+  image:
+    description: Image reference for mode=start, pinned by digest.
+    required: false
+    default: ""
+runs:
+  using: composite
+  steps:
+    - name: Run the test database step
+      shell: bash
+      env:
+        INPUT_MODE: ${{ inputs.mode }}
+        INPUT_IMAGE: ${{ inputs.image }}
+      run: '"$GITHUB_ACTION_PATH/test-postgres.sh"'
