@@ -327,12 +327,7 @@ func retractSystemRule(ctx context.Context, db *database.DB, activityID, userID 
 		}
 	}
 	for _, action := range spec.Actions {
-		if action["action"] != "set_field" {
-			continue
-		}
-		params, _ := action["params"].(map[string]any)
-		field, _ := params["field"].(string)
-		defVal, ok := systemRuleRetractionDefault(field)
+		field, defVal, ok := systemRuleRetractionField(action)
 		if !ok {
 			continue
 		}
@@ -353,6 +348,16 @@ func retractSystemRule(ctx context.Context, db *database.DB, activityID, userID 
 		}
 	}
 	return mutated, nil
+}
+
+func systemRuleRetractionField(action map[string]any) (string, any, bool) {
+	if action["action"] != "set_field" {
+		return "", nil, false
+	}
+	params, _ := action["params"].(map[string]any)
+	field, _ := params["field"].(string)
+	value, ok := systemRuleRetractionDefault(field)
+	return field, value, ok
 }
 
 func systemRuleRetractionDefault(field string) (any, bool) {
