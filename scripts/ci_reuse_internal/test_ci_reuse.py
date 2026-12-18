@@ -17,6 +17,7 @@ from datetime import datetime, timezone
 from io import StringIO
 from pathlib import Path
 from unittest import TestCase, main, mock
+from urllib.parse import urlencode
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 HERE = Path(__file__).resolve().parent
@@ -128,10 +129,9 @@ class ReuseTest(TestCase):
         ]
         self.set_artifacts(RUN_ID, ["tested-tree-" + self.tree, "coverage-reports"])
         self.set_jobs(RUN_ID, self.green_jobs())
-        self.routes[self.scheduled_endpoint()] = [
-            ok({"total_count": 1, "workflow_runs": [self.scheduled_run()]})
-        ]
-        self.routes[self.manual_endpoint()] = [ok({"total_count": 0, "workflow_runs": []})]
+        self.fresh_scheduled = [self.scheduled_run()]
+        self.fresh_manual = []
+        self.set_fresh_runs()
         self.routes[self.commit_runs_endpoint()] = [
             ok({"total_count": 1, "workflow_runs": [self.scheduled_run()]})
         ]
@@ -189,21 +189,18 @@ class ReuseTest(TestCase):
             f"?event=pull_request&head_sha={head}&per_page=100&page={page}"
         )
 
-    def scheduled_endpoint(self, workflow="tests.yml"):
-        return (
-            f"repos/{REPO}/actions/workflows/{workflow}/runs?event=schedule&branch=main&per_page=10"
-        )
+    def fresh_endpoint(self, workflow="tests.yml"):
+        query = urlencode({"branch": "main", "created": ">=2030-01-08T12:00:00Z"})
+        return f"repos/{REPO}/actions/workflows/{workflow}/runs?{query}&per_page=100&page=1"
 
     def manual_run(self, **changes):
         run = self.scheduled_run(id=8, event="workflow_dispatch", html_url=f"{RUNS_URL}/8")
         run.update(changes)
         return run
 
-    def manual_endpoint(self, workflow="tests.yml"):
-        return (
-            f"repos/{REPO}/actions/workflows/{workflow}/runs"
-            "?event=workflow_dispatch&branch=main&per_page=10"
-        )
+    def set_fresh_runs(self):
+        runs = self.fresh_scheduled + self.fresh_manual
+        self.routes[self.fresh_endpoint()] = [ok({"total_count": len(runs), "workflow_runs": runs})]
 
     def commit_runs_endpoint(self, sha=None, workflow="tests.yml"):
         return (
@@ -714,9 +711,8 @@ class Condition5Artifacts(ReuseTest):
 
 class Condition6FullRun(ReuseTest):
     def set_scheduled(self, *runs):
-        self.routes[self.scheduled_endpoint()] = [
-            ok({"total_count": len(runs), "workflow_runs": list(runs)})
-        ]
+        self.fresh_scheduled = list(runs)
+        self.set_fresh_runs()
 
     def test_no_scheduled_run(self):
         self.set_scheduled()
@@ -735,7 +731,9 @@ class Condition6FullRun(ReuseTest):
         self.assert_full_run(6)
 
     def test_scheduled_run_exactly_48_hours_old(self):
-        self.set_scheduled(self.scheduled_run(created_at="2030-01-08T12:00:00Z"))
+        boundary = self.scheduled_run(created_at="2030-01-08T12:00:00Z")
+        self.set_scheduled(boundary)
+        self.set_commit_runs(boundary)
         self.assert_reuse()
 
     def test_scheduled_run_green_only_after_a_re_run(self):
@@ -748,7 +746,7 @@ class Condition6FullRun(ReuseTest):
         self.assert_full_run(6)
 
     def test_api_error(self):
-        self.routes[self.scheduled_endpoint()] = [failing()]
+        self.routes[self.fresh_endpoint()] = [failing()]
         self.assert_full_run(6)
 
     def test_invalid_age_limit(self):
@@ -764,16 +762,14 @@ class Condition6FullRun(ReuseTest):
         self.set_scheduled()
         self.assert_reuse(conditions=5)
         self.assertNotIn("| 6.", self.summary)
-        self.assertEqual(self.endpoint_calls(self.scheduled_endpoint()), 0)
-        self.assertEqual(self.endpoint_calls(self.manual_endpoint()), 0)
+        self.assertEqual(self.endpoint_calls(self.fresh_endpoint()), 0)
 
     # Manual full runs (workflow_dispatch) count like scheduled ones; the
     # newest completed run of either event decides.
 
     def set_manual(self, *runs):
-        self.routes[self.manual_endpoint()] = [
-            ok({"total_count": len(runs), "workflow_runs": list(runs)})
-        ]
+        self.fresh_manual = list(runs)
+        self.set_fresh_runs()
 
     def test_only_a_manual_run(self):
         self.set_scheduled()
@@ -801,9 +797,9 @@ class Condition6FullRun(ReuseTest):
         self.assert_reuse()
 
     def test_running_manual_run_of_same_commit_does_not_void(self):
-        self.set_commit_runs(
-            self.scheduled_run(), self.manual_run(status="in_progress", conclusion=None)
-        )
+        pending = self.manual_run(status="in_progress", conclusion=None)
+        self.set_manual(pending)
+        self.set_commit_runs(self.scheduled_run(), pending)
         self.assert_reuse()
 
     def test_failed_push_run_of_same_commit_does_not_void(self):
@@ -818,7 +814,7 @@ class Condition6FullRun(ReuseTest):
         ]
         self.set_scheduled(*started)
         self.assert_full_run(6)
-        self.assertIn("no completed schedule run among the newest 10", self.summary)
+        self.assertIn("no completed scheduled or manual run", self.summary)
 
     def test_manual_run_green_only_after_a_re_run(self):
         self.set_scheduled()
@@ -830,19 +826,25 @@ class Condition6FullRun(ReuseTest):
         self.set_scheduled()
         self.set_manual(self.manual_run(created_at="2030-01-08T11:59:59Z"))
         self.assert_full_run(6)
-        self.assertIn("workflow_dispatch run", self.summary)
-        self.assertIn("older than 48 h", self.summary)
+        self.assertIn("outside the requested freshness window", self.summary)
 
     def test_newer_green_manual_run_outweighs_older_failed_scheduled_run(self):
         self.set_scheduled(self.scheduled_run(conclusion="failure"))
         self.set_manual(self.manual_run(created_at="2030-01-10T08:00:00Z", head_sha=OTHER_SHA))
-        self.set_commit_runs(self.manual_run(head_sha=OTHER_SHA), sha=OTHER_SHA)
+        self.set_commit_runs(
+            self.manual_run(created_at="2030-01-10T08:00:00Z", head_sha=OTHER_SHA),
+            sha=OTHER_SHA,
+        )
         self.assert_reuse()
 
     def test_fresh_manual_run_bridges_a_too_old_scheduled_run(self):
-        self.set_scheduled(self.scheduled_run(created_at="2030-01-07T12:00:00Z"))
+        # No scheduled run falls inside the queried freshness window.
+        self.set_scheduled()
         self.set_manual(self.manual_run(created_at="2030-01-10T08:00:00Z", head_sha=OTHER_SHA))
-        self.set_commit_runs(self.manual_run(head_sha=OTHER_SHA), sha=OTHER_SHA)
+        self.set_commit_runs(
+            self.manual_run(created_at="2030-01-10T08:00:00Z", head_sha=OTHER_SHA),
+            sha=OTHER_SHA,
+        )
         self.assert_reuse()
 
     def test_equal_start_times_the_failed_run_decides(self):
@@ -863,7 +865,10 @@ class Condition6FullRun(ReuseTest):
         self.assertIn("voided by run 7", self.summary)
 
     def test_green_re_run_of_same_commit_voids(self):
-        self.set_commit_runs(self.scheduled_run(), self.manual_run(run_attempt=2))
+        self.set_commit_runs(
+            self.scheduled_run(),
+            self.manual_run(run_attempt=2, created_at="2030-01-07T12:00:00Z"),
+        )
         self.assert_full_run(6)
         self.assertIn("voided by run 8", self.summary)
 
@@ -876,10 +881,9 @@ class Condition6FullRun(ReuseTest):
         self.assertIn("is being re-run", self.summary)
 
     def test_run_just_started_is_passed_over(self):
-        self.set_scheduled(
-            self.scheduled_run(id=9, status="in_progress", conclusion=None),
-            self.scheduled_run(),
-        )
+        pending = self.scheduled_run(id=9, status="in_progress", conclusion=None)
+        self.set_scheduled(pending, self.scheduled_run())
+        self.set_commit_runs(pending, self.scheduled_run())
         self.assert_reuse()
 
     def test_commit_runs_api_error(self):
@@ -961,10 +965,6 @@ class Condition6FullRun(ReuseTest):
 
     def test_manual_run_unreadable_start_time(self):
         self.set_manual(self.manual_run(created_at="yesterday"))
-        self.assert_full_run(6)
-
-    def test_manual_api_error(self):
-        self.routes[self.manual_endpoint()] = [failing()]
         self.assert_full_run(6)
 
 
