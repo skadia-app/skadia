@@ -1,10 +1,21 @@
 name: Go race detector
 
 # Runs the Go tests with the race detector, in the same four shards as the
-# test workflow. Too slow for every pull request; it runs on main, nightly,
-# on demand and on pull requests that change this workflow or the shard
-# script. The migrations package is not part of it: its tests apply SQL
-# and hold no Go concurrency.
+# test workflow. Too slow for every pull request; it runs nightly, on
+# demand, on pull requests that change this workflow or the shard script,
+# and on pushes to main that change the backend or its test tooling. The
+# migrations package is not part of it: its tests apply SQL and hold no Go
+# concurrency.
+#
+# On a push, the job scope compares the pushed commit with the commit of the
+# last successful push run of this workflow on main, not with the parent of
+# the push: a newer push cancels a waiting run, and the changes of the
+# cancelled push must still count. A successful run covers everything up to
+# its commit, also when its race jobs were skipped. A force push, a missing
+# base, a failed fetch or any other error runs the race jobs. Every job that
+# depends on scope carries its own if, as a skipped scope would otherwise
+# skip it on schedule, on demand and on pull requests. To force the race jobs
+# on main, start the workflow manually.
 
 on:
   push:
@@ -25,8 +36,44 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  scope:
+    name: Scope
+    if: ${{ github.event_name == 'push' }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read  # List the successful push runs of this workflow.
+    outputs:
+      run: ${{ steps.changes.outputs.changed }}
+    steps:
+      - name: Check out the action
+        # actions/checkout v7.0.1 - pinned by SHA against tag-move attacks.
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/actions/changed-paths
+
+      - name: Compare with the last successful run
+        id: changes
+        uses: ./.github/actions/changed-paths
+        with:
+          last-success-of: go-race.yml
+          forced: ${{ github.event.forced }}
+          # Keep in sync with scripts/ci_changed_paths_internal/test.sh.
+          paths: |
+            services/api/**
+            scripts/go-test-shard.sh
+            scripts/test_db.sh
+            scripts/test_db_internal/**
+            .github/workflows/go-race.yml
+            .github/actions/changed-paths/**
+
   race:
     name: Go race detector (${{ matrix.shard }})
+    needs: [scope]
+    # scope runs on push only; an empty output (scope failed) also runs.
+    if: ${{ !cancelled() && (github.event_name != 'push' || needs.scope.outputs.run != 'false') }}
     runs-on: ubuntu-26.04
     timeout-minutes: 60
     strategy:

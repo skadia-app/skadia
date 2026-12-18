@@ -2,9 +2,9 @@ name: Images
 
 # Builds the container images without pushing them, so a broken Dockerfile,
 # an unresolvable base image or a dependency that fails inside the image is
-# caught before someone runs the setup or compose scripts. Every pull
-# request and every push builds all three images (a push to main may reuse
-# its pull request run instead, see below):
+# caught before someone runs the setup or compose scripts. Every push, the
+# weekly run and a manual run build all three images (a push to main may
+# reuse its pull request run instead, see below):
 #
 #   - api:      the image also contains the frontend build, so it covers the
 #               frontend sources as well.
@@ -12,19 +12,32 @@ name: Images
 #   - ml:       the Python service with its CPU-only torch build (about two
 #               minutes without a layer cache).
 #
-# The weekly run rebuilds only the ml image: several of its requirements are
-# version ranges, so a new upstream release can break the build without a
-# change in this repository.
+# The weekly run catches what changes without a commit in this repository:
+# the package sources and releases the builds fetch (several ml requirements
+# are version ranges, so a new upstream release can break the build). A
+# failed weekly run opens or updates an issue (job report).
 #
 # A manual run is for main only: on another branch it would replace the
 # required checks of the pull request run, which builds the merge with the
 # base branch, so api-image and ml-image fail there.
 #
 # On a push to main the builds skip when a pull request run of this
-# workflow already built exactly the pushed tree (job reuse, action
+# workflow already succeeded for exactly the pushed tree (job reuse, action
 # .github/actions/ci-reuse); api-image records the tree in pull requests.
-# Changes outside the repository since that run (base images, package
-# sources) then surface in the next pull request or weekly run.
+# That run built every image whose inputs the pull request changed (see
+# below). Changes outside the repository since then (package sources and
+# releases) surface in the weekly run.
+#
+# On a pull request, a job builds only when the pull request changes the
+# image's inputs: it compares the merge commit with its first parent, the
+# base branch. Every job still starts and reports, as the job names are
+# required checks; only the steps after the comparison are skipped. A head
+# that is not a merge commit or any error in the comparison builds. An image
+# depends only on its inputs, so an unchanged one equals the last one built;
+# what changes outside the repository is the weekly run's job. The trade-off:
+# an image that is broken on main (e.g. after a direct push) is not caught by
+# pull requests that skip it; the weekly run and the next pull request that
+# changes its inputs catch it.
 
 on:
   push:
@@ -45,8 +58,9 @@ jobs:
   reuse:
     name: Images / reuse the pull request run
     # On a push to main: did a pull request run of this workflow already
-    # build exactly this tree? The jobs below then skip. Skipped without a
-    # runner on pull requests and scheduled runs; if it fails, the jobs run.
+    # succeed for exactly this tree? The jobs below then skip. Skipped
+    # without a runner on pull requests and scheduled runs; if it fails, the
+    # jobs run.
     if: ${{ github.event_name == 'push' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 5
@@ -76,11 +90,12 @@ jobs:
           # Jobs skipped on pull requests by design; all others must pass.
           skippable-jobs: |
             Images / reuse the pull request run
+            Report a failed scheduled run
 
   api-image:
     name: Images / api
     needs: [reuse]
-    if: ${{ !cancelled() && needs.reuse.outputs.reuse != 'true' && github.event_name != 'schedule' }}
+    if: ${{ !cancelled() && needs.reuse.outputs.reuse != 'true' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 30
     steps:
@@ -93,10 +108,14 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+          # Depth 2: on a pull request HEAD is the merge commit and HEAD^1
+          # the base branch.
+          fetch-depth: 2
 
       - name: Record the tested tree
-        # Marker for a later push to main: this tree was tested in a pull
-        # request run (see the reuse job). HEAD is the merge commit.
+        # Marker for a later push to main: a pull request run of this
+        # workflow succeeded for this tree (it built only the images whose
+        # inputs changed; see the reuse job). HEAD is the merge commit.
         if: ${{ github.event_name == 'pull_request' }}
         id: tested-tree
         run: |
@@ -116,13 +135,32 @@ jobs:
           retention-days: 14
           overwrite: true
 
+      - name: Compare the image inputs with the base branch
+        id: inputs
+        if: ${{ github.event_name == 'pull_request' }}
+        # A crashed comparison leaves the output empty and builds.
+        continue-on-error: true
+        uses: ./.github/actions/changed-paths
+        with:
+          base: HEAD^1
+          require-merge-head: 'true'
+          # Keep in sync with scripts/ci_changed_paths_internal/test.sh.
+          paths: |
+            frontend/**
+            services/api/**
+            .dockerignore
+            .github/workflows/images.yml
+            .github/actions/changed-paths/**
+
       - name: Set up Node for basemap assets
+        if: ${{ steps.inputs.outputs.changed != 'false' }}
         # actions/setup-node v7.1.0 — pinned by SHA.
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version-file: frontend/.nvmrc
 
       - name: Cache basemap assets
+        if: ${{ steps.inputs.outputs.changed != 'false' }}
         # actions/cache v6.1.0 — pinned by SHA.
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
@@ -130,16 +168,18 @@ jobs:
           key: basemap-assets-${{ hashFiles('frontend/basemap-assets.manifest.json') }}
 
       - name: Fetch and verify basemap assets
+        if: ${{ steps.inputs.outputs.changed != 'false' }}
         working-directory: frontend
         run: npm run assets:basemap
 
       - name: Build api image
+        if: ${{ steps.inputs.outputs.changed != 'false' }}
         run: docker build --build-context basemap-cache=frontend/public/basemap-assets --file services/api/Dockerfile --tag skadia-api:ci .
 
   frontend-image:
     name: Images / frontend
     needs: [reuse]
-    if: ${{ !cancelled() && needs.reuse.outputs.reuse != 'true' && github.event_name != 'schedule' }}
+    if: ${{ !cancelled() && needs.reuse.outputs.reuse != 'true' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 20
     steps:
@@ -148,14 +188,34 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+          # Depth 2: on a pull request HEAD is the merge commit and HEAD^1
+          # the base branch.
+          fetch-depth: 2
+
+      - name: Compare the image inputs with the base branch
+        id: inputs
+        if: ${{ github.event_name == 'pull_request' }}
+        # A crashed comparison leaves the output empty and builds.
+        continue-on-error: true
+        uses: ./.github/actions/changed-paths
+        with:
+          base: HEAD^1
+          require-merge-head: 'true'
+          # Keep in sync with scripts/ci_changed_paths_internal/test.sh.
+          paths: |
+            frontend/**
+            .github/workflows/images.yml
+            .github/actions/changed-paths/**
 
       - name: Set up Node for basemap assets
+        if: ${{ steps.inputs.outputs.changed != 'false' }}
         # actions/setup-node v7.1.0 — pinned by SHA.
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version-file: frontend/.nvmrc
 
       - name: Cache basemap assets
+        if: ${{ steps.inputs.outputs.changed != 'false' }}
         # actions/cache v6.1.0 — pinned by SHA.
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
@@ -163,13 +223,16 @@ jobs:
           key: basemap-assets-${{ hashFiles('frontend/basemap-assets.manifest.json') }}
 
       - name: Fetch and verify basemap assets
+        if: ${{ steps.inputs.outputs.changed != 'false' }}
         working-directory: frontend
         run: npm run assets:basemap
 
       - name: Build frontend image
+        if: ${{ steps.inputs.outputs.changed != 'false' }}
         run: docker build --build-context basemap-cache=frontend/public/basemap-assets --file frontend/Dockerfile --tag skadia-frontend:ci frontend
 
       - name: Check the nginx configuration
+        if: ${{ steps.inputs.outputs.changed != 'false' }}
         run: docker run --rm skadia-frontend:ci nginx -t
 
   ml-image:
@@ -188,6 +251,44 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+          # Depth 2: on a pull request HEAD is the merge commit and HEAD^1
+          # the base branch.
+          fetch-depth: 2
+
+      - name: Compare the image inputs with the base branch
+        id: inputs
+        if: ${{ github.event_name == 'pull_request' }}
+        # A crashed comparison leaves the output empty and builds.
+        continue-on-error: true
+        uses: ./.github/actions/changed-paths
+        with:
+          base: HEAD^1
+          require-merge-head: 'true'
+          # Keep in sync with scripts/ci_changed_paths_internal/test.sh.
+          paths: |
+            services/ml/**
+            .github/workflows/images.yml
+            .github/actions/changed-paths/**
 
       - name: Build ml image
+        if: ${{ steps.inputs.outputs.changed != 'false' }}
         run: docker build --file services/ml/Dockerfile --tag skadia-ml:ci services/ml
+
+  report:
+    name: Report a failed scheduled run
+    needs: [api-image, frontend-image, ml-image]
+    if: ${{ github.event_name == 'schedule' && (failure() || contains(needs.*.result, 'cancelled')) }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write  # Open or comment on the failure issue.
+    steps:
+      - name: Check out repository
+        # actions/checkout v7.0.1 - pinned by SHA against tag-move attacks.
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - name: Report the failure
+        uses: ./.github/actions/report-scheduled-failure

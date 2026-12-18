@@ -63,6 +63,7 @@ EXPECTED_SKIPPABLE = [
     ("tests.yml", "reuse"),
     ("images.yml", "reuse"),
     ("go-analysis.yml", "reuse"),
+    ("go-race.yml", "scope"),
 ]
 
 # (workflow file, job): reason why the job may require the skippable job's success.
