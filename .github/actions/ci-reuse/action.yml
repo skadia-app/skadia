@@ -26,11 +26,13 @@ inputs:
       request run must have succeeded.
     required: false
     default: ""
-  scheduled-max-age-hours:
+  full-run-max-age-hours:
     description: >-
-      If set, the newest completed scheduled run of the workflow on the
-      branch must have succeeded on its first attempt and be at most this
-      many hours old.
+      If set, the newest completed full run of the workflow on the branch,
+      scheduled or started by hand (workflow_dispatch), must have succeeded
+      on its first attempt and be at most this many hours old, and no other
+      full run of its commit may have failed. Set it only for a workflow
+      that runs its full suite on both events.
     required: false
     default: ""
 outputs:
@@ -62,5 +64,5 @@ runs:
         SWITCH: ${{ inputs.switch }}
         ARTIFACTS: ${{ inputs.artifacts }}
         SKIPPABLE_JOBS: ${{ inputs.skippable-jobs }}
-        SCHEDULED_MAX_AGE_HOURS: ${{ inputs.scheduled-max-age-hours }}
+        FULL_RUN_MAX_AGE_HOURS: ${{ inputs.full-run-max-age-hours }}
       run: python3 "$GITHUB_ACTION_PATH/ci_reuse.py"
