@@ -102,7 +102,9 @@ bad() {
     echo "FAIL: $*" >&2
     FAILS=$((FAILS + 1))
 }
-show() { printf '%s\n' "$OUT" | head -25 | sed 's/^/    | /' >&2; }
+show() { printf '%s\n' "$OUT" | head -25 | sed 's/^/    | /' >&2;
+    [ -z "${SHOW_EXTRA:-}" ] || head -25 "$SHOW_EXTRA" | sed 's/^/    ! /' >&2
+}
 
 # run_in <dir> <command...>: stdout+stderr in OUT, status in ST.
 run_in() {
@@ -1108,6 +1110,229 @@ expect_status 2 "gofmt: a read that breaks off is a hook error, not a syntax err
 expect_out "cannot read the staged services/api/g.go" "gofmt: the cut-off file is named"
 gf_run
 expect_status 0 "gofmt: control run passes"
+# Checks 11-14 and the tsc gate select their files from one staged-files
+# query: added, modified and type-changed regular files, rename detection
+# off, so a file renamed and edited in one commit is linted under its new
+# name. Stand-ins log "<tool>:<argument>" for every argument.
+mkdir -p "$TMP/lr-bin"
+for tool in actionlint zizmor hadolint shellcheck; do
+    cat > "$TMP/lr-bin/$tool" <<'LREOF'
+#!/bin/sh
+for a in "$@"; do printf '%s:%s\n' "${0##*/}" "$a" >> "$LR_LOG"; done
+exit 0
+LREOF
+    chmod +x "$TMP/lr-bin/$tool"
+done
+LR_N=0
+# lr_repo: a new repository in LR with one committed workflow, Dockerfile,
+# shell script and TypeScript file; the compiler stand-in logs "tsc".
+lr_repo() {
+    LR_N=$((LR_N + 1))
+    LR="$TMP/lr$LR_N"
+    new_repo "$LR"
+    mkdir -p "$LR/.github/workflows" "$LR/docker" "$LR/scripts" "$LR/frontend/src" "$LR/frontend/node_modules/.bin"
+    printf 'name: old\non: push\njobs: {}\n' > "$LR/.github/workflows/old.yml"
+    printf 'FROM scratch\n' > "$LR/docker/Dockerfile.old"
+    printf '#!/bin/sh\nexit 0\n' > "$LR/scripts/old.sh"
+    printf 'export const a = 1;\n' > "$LR/frontend/src/old.ts"
+    printf '#!/bin/sh\necho tsc >> "$LR_LOG"\nexit 0\n' > "$LR/frontend/node_modules/.bin/tsc"
+    chmod +x "$LR/frontend/node_modules/.bin/tsc"
+    printf 'node_modules/\n' >> "$LR/.git/info/exclude"
+    git -C "$LR" add .github docker scripts frontend
+    git -C "$LR" commit -q --no-verify -m linters
+}
+# lr_run [pre-commit path]: the hook in LR with the stand-ins first. OUT is
+# the stand-ins' log; the hook's own output goes to $TMP/lr.hook and is
+# shown with a failing case.
+lr_run() {
+    : > "$TMP/lr.log"
+    run_in "$LR" env LR_LOG="$TMP/lr.log" PATH="$TMP/lr-bin:$PATH" "${1:-$KIT/pre-commit}"
+    printf '%s\n' "$OUT" > "$TMP/lr.hook"
+    SHOW_EXTRA="$TMP/lr.hook"
+    local status="$ST"
+    OUT="$(cat "$TMP/lr.log")"
+    ST="$status"
+}
+# lr_rename_edit: the four files renamed and changed in the index.
+lr_rename_edit() {
+    git -C "$LR" mv .github/workflows/old.yml .github/workflows/new.yml
+    git -C "$LR" mv docker/Dockerfile.old docker/Dockerfile.new
+    git -C "$LR" mv scripts/old.sh scripts/new.sh
+    git -C "$LR" mv frontend/src/old.ts frontend/src/new.ts
+    printf 'name: new\non: push\njobs: {}\n' > "$LR/.github/workflows/new.yml"
+    printf 'FROM scratch\nCMD ["true"]\n' > "$LR/docker/Dockerfile.new"
+    printf '#!/bin/sh\nexit 1\n' > "$LR/scripts/new.sh"
+    printf 'export const a = 2;\n' > "$LR/frontend/src/new.ts"
+    git -C "$LR" add .github docker scripts frontend
+}
+lr_expect_new_linted() { # lr_expect_new_linted <description prefix>
+    expect_status 0 "$1: the commit passes"
+    expect_out "actionlint:.github/workflows/new.yml" "$1: the workflow goes to actionlint"
+    expect_out "zizmor:.github/workflows/new.yml" "$1: the workflow goes to zizmor"
+    expect_out "hadolint:docker/Dockerfile.new" "$1: the Dockerfile goes to hadolint"
+    expect_out "shellcheck:scripts/new.sh" "$1: the shell script goes to shellcheck"
+    expect_out "tsc" "$1: the TypeScript file runs the tsc gate"
+    expect_no_out "old.yml" "$1: the old workflow name is not linted"
+    expect_no_out "Dockerfile.old" "$1: the old Dockerfile name is not linted"
+    expect_no_out "old.sh" "$1: the old script name is not linted"
+}
+# lr_pure_rename: the four files renamed without a change.
+lr_pure_rename() {
+    git -C "$LR" mv .github/workflows/old.yml .github/workflows/new.yml
+    git -C "$LR" mv docker/Dockerfile.old docker/Dockerfile.new
+    git -C "$LR" mv scripts/old.sh scripts/new.sh
+    git -C "$LR" mv frontend/src/old.ts frontend/src/new.ts
+}
+# lr_links <name>: link entries (mode 120000) named <name>, staged.
+lr_links() {
+    ln -s old.yml "$LR/.github/workflows/$1.yml"
+    ln -s Dockerfile.old "$LR/docker/Dockerfile.$1"
+    ln -s old.sh "$LR/scripts/$1.sh"
+    ln -s old.ts "$LR/frontend/src/$1.ts"
+    git -C "$LR" add .github docker scripts frontend
+}
+# lr_unlink <name>: the link entries replaced by regular files, staged.
+lr_unlink() {
+    local f
+    for f in ".github/workflows/$1.yml" "docker/Dockerfile.$1" "scripts/$1.sh" "frontend/src/$1.ts"; do
+        rm -f -- "${LR:?}/$f"
+        printf '%s\n' "# $f" > "$LR/$f"
+    done
+    git -C "$LR" add .github docker scripts frontend
+}
+
+lr_repo
+lr_rename_edit
+lr_run
+lr_expect_new_linted "renamed and edited files"
+
+# A rename without a change counts as an addition.
+lr_repo
+lr_pure_rename
+lr_run
+lr_expect_new_linted "renamed files"
+
+# A copy: with diff.renames=copies git reports the new file as a copy of a
+# changed file; it is linted under its name, and so is the changed original.
+lr_repo
+git -C "$LR" config diff.renames copies
+cp "$LR/.github/workflows/old.yml" "$LR/.github/workflows/new.yml"
+cp "$LR/docker/Dockerfile.old" "$LR/docker/Dockerfile.new"
+cp "$LR/scripts/old.sh" "$LR/scripts/new.sh"
+cp "$LR/frontend/src/old.ts" "$LR/frontend/src/new.ts"
+printf '# edit\n' >> "$LR/.github/workflows/old.yml"
+printf '# edit\n' >> "$LR/docker/Dockerfile.old"
+printf '# edit\n' >> "$LR/scripts/old.sh"
+printf '// edit\n' >> "$LR/frontend/src/old.ts"
+git -C "$LR" add .github docker scripts frontend
+if git -C "$LR" diff --cached --name-status | command grep -q '^C'; then ok; else bad "copies: the set-up shows no copy"; fi
+lr_run
+expect_status 0 "copies: the commit passes"
+expect_out "actionlint:.github/workflows/new.yml" "copies: the copied workflow is linted"
+expect_out "hadolint:docker/Dockerfile.new" "copies: the copied Dockerfile is linted"
+expect_out "shellcheck:scripts/new.sh" "copies: the copied script is linted"
+expect_out "shellcheck:scripts/old.sh" "copies: the changed original is linted"
+
+# A file changed in place is linted as before.
+lr_repo
+printf 'name: old\non: push\njobs: {}\n# edit\n' > "$LR/.github/workflows/old.yml"
+printf 'FROM scratch\n# edit\n' > "$LR/docker/Dockerfile.old"
+printf '#!/bin/sh\n# edit\nexit 0\n' > "$LR/scripts/old.sh"
+printf 'export const a = 3;\n' > "$LR/frontend/src/old.ts"
+git -C "$LR" add .github docker scripts frontend
+lr_run
+expect_status 0 "linters: files changed in place pass"
+expect_out "actionlint:.github/workflows/old.yml" "linters: a changed workflow is linted"
+expect_out "hadolint:docker/Dockerfile.old" "linters: a changed Dockerfile is linted"
+expect_out "shellcheck:scripts/old.sh" "linters: a changed script is linted"
+expect_out "tsc" "linters: a changed TypeScript file runs the tsc gate"
+
+# Deleted files are not linted.
+lr_repo
+git -C "$LR" rm -q .github/workflows/old.yml docker/Dockerfile.old scripts/old.sh frontend/src/old.ts
+lr_run
+expect_status 0 "linters: deleted files pass"
+expect_count 0 "." "linters: nothing is linted for deleted files"
+
+# Type change: a link replaced by a regular file is linted, for every kind.
+lr_repo
+lr_links lnk
+git -C "$LR" commit -q --no-verify -m links
+lr_unlink lnk
+lr_run
+expect_status 0 "type change: links replaced by files pass"
+expect_out "actionlint:.github/workflows/lnk.yml" "type change: a workflow is linted"
+expect_out "zizmor:.github/workflows/lnk.yml" "type change: a workflow goes to zizmor"
+expect_out "hadolint:docker/Dockerfile.lnk" "type change: a Dockerfile is linted"
+expect_out "shellcheck:scripts/lnk.sh" "type change: a script is linted"
+expect_out "tsc" "type change: a TypeScript file runs the tsc gate"
+
+# Links are not linted: new links, and files replaced by links.
+lr_repo
+lr_links new
+rm -f -- "${LR:?}/.github/workflows/old.yml" "${LR:?}/scripts/old.sh"
+ln -s ../../README.md "$LR/.github/workflows/old.yml"
+ln -s ../README.md "$LR/scripts/old.sh"
+git -C "$LR" add .github scripts
+lr_run
+expect_status 0 "links: link entries pass"
+expect_count 0 "." "links: nothing is linted for link entries"
+
+# Submodule entries are not linted either (the hook refuses them on its own).
+lr_repo
+LR_HEAD=$(git -C "$LR" rev-parse HEAD)
+for f in .github/workflows/sub.yml docker/Dockerfile.sub scripts/sub.sh frontend/src/sub.ts; do
+    git -C "$LR" update-index --add --cacheinfo "160000,$LR_HEAD,$f"
+done
+lr_run
+expect_count 0 "." "submodules: nothing is linted for submodule entries"
+
+# A failing staged-files query is a hook error, not a skipped check.
+mkdir -p "$TMP/git-lrquery"
+printf '#!/bin/sh\ncase "$*" in "diff --cached --raw -z"*) exit 128 ;; esac\nexec "%s" "$@"\n' "$REAL_GIT" > "$TMP/git-lrquery/git"
+chmod +x "$TMP/git-lrquery/git"
+lr_repo
+lr_rename_edit
+: > "$TMP/lr.log"
+run_in "$LR" env LR_LOG="$TMP/lr.log" PATH="$TMP/git-lrquery:$TMP/lr-bin:$PATH" "$KIT/pre-commit"
+expect_status 2 "linters: a failing staged-files query is a hook error"
+expect_out "refusing to skip checks" "linters: the failing query is reported"
+lr_run
+expect_status 0 "linters: control run passes"
+
+# Negative control: the previous hook (rename detection on, filters AM and
+# ACMR) skips renamed and type-changed files. Only meaningful while the
+# previous ref still carries that hook.
+if git -C "$REPO_ROOT" show "$OLD_REF:.githooks/pre-commit" 2>/dev/null > "$TMP/lr-old-pre-commit" \
+    && command grep -q 'staged_matching AM ' "$TMP/lr-old-pre-commit"; then
+    LR_OLD="$TMP/lr-oldkit"
+    mkdir -p "$LR_OLD"
+    cp -p "$KIT"/* "$LR_OLD/"
+    cp "$TMP/lr-old-pre-commit" "$LR_OLD/pre-commit"
+    chmod +x "$LR_OLD/pre-commit"
+    lr_repo
+    lr_rename_edit
+    lr_run "$LR_OLD/pre-commit"
+    expect_no_out "actionlint:.github/workflows/new.yml" "negative control: a renamed and edited workflow is skipped"
+    expect_no_out "zizmor:.github/workflows/new.yml" "negative control: a renamed and edited workflow skips zizmor"
+    expect_no_out "hadolint:docker/Dockerfile.new" "negative control: a renamed and edited Dockerfile is skipped"
+    expect_no_out "shellcheck:scripts/new.sh" "negative control: a renamed and edited script is skipped"
+    lr_repo
+    lr_pure_rename
+    lr_run "$LR_OLD/pre-commit"
+    expect_no_out "actionlint:.github/workflows/new.yml" "negative control: a renamed workflow is skipped"
+    expect_no_out "shellcheck:scripts/new.sh" "negative control: a renamed script is skipped"
+    lr_repo
+    lr_links lnk
+    git -C "$LR" commit -q --no-verify -m links
+    lr_unlink lnk
+    lr_run "$LR_OLD/pre-commit"
+    expect_no_out "actionlint:.github/workflows/lnk.yml" "negative control: a type-changed workflow is skipped"
+    expect_no_out "shellcheck:scripts/lnk.sh" "negative control: a type-changed script is skipped"
+else
+    echo "SKIP: negative control of the renamed-file linters (previous ref no longer carries the old hook)"
+fi
+SHOW_EXTRA=""
 # gitleaks in pre-commit: configuration and ignore file come from the index,
 # never from the work tree or the current directory; without a staged
 # configuration the default rules, without a staged ignore file none. A
