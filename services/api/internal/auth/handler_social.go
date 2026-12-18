@@ -194,11 +194,11 @@ func (h *Handler) SocialCallback(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Get or create user (handles email collision internally).
-	isActive := h.Settings.Get("registration.mode").Value != "approval"
+	isActive, seeder := socialUserCreationPolicy(h.Settings.Get("registration.mode"), h.seedSystemArtifactsTx)
 	user, isNewUser, err := h.DB.GetOrCreateUserByOAuthSeeded(r.Context(),
 		provider, providerID, providerEmail, providerEmailVerified, username,
 		[]byte(token.AccessToken), []byte(token.RefreshToken),
-		&token.Expiry, h.Config.OAuthEncryptionKey, isActive, !isActive, h.seedSystemArtifactsTx,
+		&token.Expiry, h.Config.OAuthEncryptionKey, isActive, !isActive, seeder,
 		database.WithInitialLocale(initialLocale))
 	if err != nil {
 		if errors.Is(err, database.ErrEmailCollision) {
