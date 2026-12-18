@@ -128,6 +128,7 @@ var checkInputWriterExceptions = map[string]string{
 // pass only while nothing references them; a new caller is checked like
 // any other.
 var checkInputUncalledWriters = map[string]string{
+	"internal/database/gdpr.go:DeleteUserData":                                 "explicit single-user purge retained for tests; scheduled production purges use the grace-period-aware deleteUserData path",
 	"internal/database/enrichment_db.go:InsertHeuristicCandidateIfNotRejected": "lift candidate insert kept for tests",
 	"internal/database/enrichment_db.go:DeleteActivityLiftCandidates":          "lift candidate delete without a caller",
 	"internal/database/stream_rewrite.go:ReplaceStreams":                       "pool variant of ReplaceStreamsTx kept for tests",

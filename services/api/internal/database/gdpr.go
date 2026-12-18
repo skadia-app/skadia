@@ -31,13 +31,15 @@ func AllHealthTables() []string {
 	return append(append([]string{}, HealthHypertables...), HealthRegularTables...)
 }
 
-// PurgeDeletedUsers finds users whose deleted_at is >30 days ago and purges them.
+// PurgeDeletedUsers purges accounts after the 30-day grace period and resumes
+// already-claimed purges, including explicit attempts started before expiry.
 // Intended to be called by a daily cleanup job.
 // storageCleanup is an optional callback that deletes all stored files for a user;
 // pass nil to skip external storage cleanup.
 func (db *DB) PurgeDeletedUsers(ctx context.Context, storageCleanup func(ctx context.Context, userID string) error) error {
 	rows, err := db.Pool.Query(ctx,
-		`SELECT id FROM users WHERE deleted_at IS NOT NULL AND deleted_at < NOW() - INTERVAL '30 days'`)
+		`SELECT id FROM users WHERE deleted_at IS NOT NULL
+		  AND (purge_started_at IS NOT NULL OR deleted_at < NOW() - INTERVAL '30 days')`)
 	if err != nil {
 		return fmt.Errorf("query expired deleted users: %w", err)
 	}
@@ -57,9 +59,9 @@ func (db *DB) PurgeDeletedUsers(ctx context.Context, storageCleanup func(ctx con
 	}
 
 	for _, uid := range userIDs {
-		if err := db.DeleteUserData(ctx, uid, storageCleanup); err != nil {
+		if err := db.deleteUserData(ctx, uid, storageCleanup, true); err != nil {
 			if errors.Is(err, ErrPurgeSkipped) {
-				slog.Info("GDPR purge skipped (user revoked deletion)", "user_id", uid)
+				slog.Info("GDPR purge skipped (user no longer eligible)", "user_id", uid)
 			} else {
 				slog.Error("GDPR purge failed for user", "user_id", uid, "error", err)
 			}
@@ -70,7 +72,7 @@ func (db *DB) PurgeDeletedUsers(ctx context.Context, storageCleanup func(ctx con
 }
 
 // ErrPurgeSkipped is returned when a purge is requested but the user is no
-// longer marked for deletion (or another worker holds the per-user advisory
+// longer eligible for deletion (or another worker holds the per-user advisory
 // lock). Callers (notably PurgeDeletedUsers) should treat this as a non-error
 // and continue with the next user.
 var ErrPurgeSkipped = errors.New("GDPR: purge skipped: user not marked for deletion or already in progress")
@@ -109,8 +111,16 @@ var ErrPurgeSkipped = errors.New("GDPR: purge skipped: user not marked for delet
 //	  cascades to ~45 dependent tables via ON DELETE CASCADE.
 //
 // storageCleanup is an optional callback that deletes all stored files for
-// a user; pass nil to skip external storage cleanup.
+// a user; pass nil to skip external storage cleanup. Once the purge is claimed,
+// the account cannot be restored, even if a later phase fails; retry the purge.
 func (db *DB) DeleteUserData(ctx context.Context, userID string, storageCleanup func(ctx context.Context, userID string) error) error {
+	return db.deleteUserData(ctx, userID, storageCleanup, false)
+}
+
+// onlyExpired keeps scheduled purges inside the grace-period policy even if
+// the candidate list became stale. Explicit single-user purges retain their
+// existing behavior of accepting any account marked for deletion.
+func (db *DB) deleteUserData(ctx context.Context, userID string, storageCleanup func(ctx context.Context, userID string) error, onlyExpired bool) error {
 	startedAt := time.Now()
 	slog.Info("GDPR purge starting", "user_id", userID)
 
@@ -126,7 +136,7 @@ func (db *DB) DeleteUserData(ctx context.Context, userID string, storageCleanup 
 	//     pods have already done all of Phase 1's heavy lifting)
 	//
 	// The lock is held on a dedicated connection checked out from the pool for
-	// the entire purge, then released on conn.Release() at the end. We use a
+	// the entire purge, then explicitly unlocked before pool release. We use a
 	// session-level lock (pg_try_advisory_lock) rather than transaction-level
 	// because Phase 1 runs OUTSIDE any TX, so the lock has to outlive multiple
 	// statements.
@@ -139,6 +149,8 @@ func (db *DB) DeleteUserData(ctx context.Context, userID string, storageCleanup 
 	var locked bool
 	if err := conn.QueryRow(ctx,
 		`SELECT pg_try_advisory_lock(hashtextextended('gdpr_purge:' || $1, 0))`, userID).Scan(&locked); err != nil {
+		// The server may have acquired the lock before cancellation was observed.
+		destroyPooledConn(conn)
 		return fmt.Errorf("GDPR: acquire advisory lock: %w", err)
 	}
 	if !locked {
@@ -146,9 +158,9 @@ func (db *DB) DeleteUserData(ctx context.Context, userID string, storageCleanup 
 		return ErrPurgeSkipped
 	}
 	defer func() {
-		if _, err := conn.Exec(ctx,
-			`SELECT pg_advisory_unlock(hashtextextended('gdpr_purge:' || $1, 0))`, userID); err != nil {
-			slog.Warn("GDPR: release advisory lock failed", "user_id", userID, "error", err)
+		if err := unlockUserPurgeSession(conn, userID); err != nil {
+			slog.Warn("GDPR: release advisory lock failed; closing backend session", "user_id", userID, "error", err)
+			destroyPooledConn(conn)
 		}
 	}()
 
@@ -201,6 +213,18 @@ func (db *DB) DeleteUserData(ctx context.Context, userID string, storageCleanup 
 		}
 	}
 
+	// Claim eligibility before any non-transactional deletion or file cleanup.
+	// The durable claim and database guard also prevent a later restore after
+	// a partial failure; another purge attempt can safely resume instead.
+	if err := claimUserPurge(ctx, conn, userID, onlyExpired); err != nil {
+		if errors.Is(err, ErrPurgeSkipped) {
+			db.skipUserPurge(ctx, conn, userID, purgeJobID)
+			return ErrPurgeSkipped
+		}
+		recordPurgeFailure("claim", err.Error())
+		return fmt.Errorf("GDPR: %w", err)
+	}
+
 	actIDs, segIDs, phase1Errors := db.deleteUserDataPhase1(ctx, conn, userID)
 
 	if len(phase1Errors) > 0 {
@@ -249,22 +273,8 @@ func (db *DB) DeleteUserData(ctx context.Context, userID string, storageCleanup 
 		return fmt.Errorf("GDPR: user %s not found: %w", userID, err)
 	}
 	if deletedAt == nil {
-		// Skipped is NOT a failure — the user revoked their deletion. The
-		// user still exists at this point, so we can keep the FK on user_id
-		// intact for the audit event.
 		rollbackPhase2Tx()
-		if _, err := conn.Exec(ctx,
-			`UPDATE background_jobs SET status = 'completed', error = 'skipped: user not marked for deletion', finished_at = NOW()
-			 WHERE id = $1`, purgeJobID); err != nil {
-			slog.Warn("GDPR: mark skipped purge failed", "user_id", userID, "error", err)
-		}
-		if err := db.LogAuthEventStrict(ctx, userID, "gdpr_purge_skipped", "", "system", map[string]string{
-			"user_id": userID,
-			"reason":  "user no longer marked for deletion",
-		}); err != nil {
-			slog.Error("GDPR_AUDIT_LOST: gdpr_purge_skipped event could not be written",
-				"user_id", userID, "error", err)
-		}
+		db.skipUserPurge(ctx, conn, userID, purgeJobID)
 		return ErrPurgeSkipped
 	}
 

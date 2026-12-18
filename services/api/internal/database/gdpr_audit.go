@@ -91,3 +91,22 @@ func anonymizeUserAgentAuditTx(ctx context.Context, tx pgx.Tx, userID string, re
 
 	return nil
 }
+
+// skipUserPurge records a non-destructive refusal outside the purge transaction.
+func (db *DB) skipUserPurge(ctx context.Context, conn *pgxpool.Conn, userID, purgeJobID string) {
+	// Skipped is NOT a failure — the user is no longer eligible. The
+	// user still exists at this point, so we can keep the FK on user_id
+	// intact for the audit event.
+	if _, err := conn.Exec(ctx,
+		`UPDATE background_jobs SET status = 'completed', error = 'skipped: user not eligible for purge', finished_at = NOW()
+		 WHERE id = $1`, purgeJobID); err != nil {
+		slog.Warn("GDPR: mark skipped purge failed", "user_id", userID, "error", err)
+	}
+	if err := db.LogAuthEventStrict(ctx, userID, "gdpr_purge_skipped", "", "system", map[string]string{
+		"user_id": userID,
+		"reason":  "user no longer eligible for purge",
+	}); err != nil {
+		slog.Error("GDPR_AUDIT_LOST: gdpr_purge_skipped event could not be written",
+			"user_id", userID, "error", err)
+	}
+}

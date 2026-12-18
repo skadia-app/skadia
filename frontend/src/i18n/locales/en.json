@@ -1129,6 +1129,7 @@
       "invalid_state": "Invalid session. Please try again.",
       "email_required": "Email address is required.",
       "token_and_password_required": "Token and new password are required.",
+      "account_deletion_started": "Permanent deletion has already started. This account can no longer be restored.",
       "invalid_or_expired_token": "Invalid or expired link.",
       "wrong_password": "Current password is incorrect.",
       "no_password_set": "No password set. Use Social Login.",

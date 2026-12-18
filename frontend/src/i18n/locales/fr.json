@@ -1129,6 +1129,7 @@
       "invalid_state": "Session invalide. Réessaie.",
       "email_required": "Adresse e-mail requise.",
       "token_and_password_required": "Token et nouveau mot de passe requis.",
+      "account_deletion_started": "La suppression définitive a déjà commencé. Ce compte ne peut plus être restauré.",
       "invalid_or_expired_token": "Lien invalide ou expiré.",
       "wrong_password": "Le mot de passe actuel est incorrect.",
       "no_password_set": "Aucun mot de passe défini. Utilise le Social Login.",

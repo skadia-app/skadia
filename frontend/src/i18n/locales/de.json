@@ -1129,6 +1129,7 @@
       "invalid_state": "Ungültige Sitzung. Bitte versuche es erneut.",
       "email_required": "E-Mail-Adresse ist erforderlich.",
       "token_and_password_required": "Token und neues Passwort sind erforderlich.",
+      "account_deletion_started": "Die endgültige Löschung hat bereits begonnen. Dieses Konto kann nicht mehr wiederhergestellt werden.",
       "invalid_or_expired_token": "Ungültiger oder abgelaufener Link.",
       "wrong_password": "Aktuelles Passwort ist falsch.",
       "no_password_set": "Kein Passwort gesetzt. Verwende Social Login.",

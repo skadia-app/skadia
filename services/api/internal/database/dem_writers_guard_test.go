@@ -67,7 +67,7 @@ var demStreamWriters = map[string]demWriterClass{
 		"merges fields of stored streams (no production caller)"},
 	"internal/handler/activity_edit_ops.go:splitActivityTx": {demWriterStored,
 		"part 2 copies stored rows; never over model altitude: a plain split is refused then, the split in one step restores the recorded altitude first"},
-	"internal/database/gdpr_phase1.go:deleteUserDataPhase1": {demWriterStored, "user deletion"},
+	"internal/database/gdpr_purge_table_cleanup.go:deleteUserDataPhase1": {demWriterStored, "user deletion"},
 
 	// The elevation model transition.
 	"internal/database/dem.go:ApplyDEMElevation": {demWriterTransition, "applies the elevation model to the stored stream"},
