@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -69,6 +70,110 @@ func TestDataExportDownloadSessionStoresHashNotRawCookieSecret(t *testing.T) {
 	if strings.Contains(w.Body.String(), rawSecret) {
 		t.Fatalf("response body contains raw cookie secret: %s", w.Body.String())
 	}
+}
+
+// The store callback schedules a second legitimate write while the first
+// request is checking its object, without relying on goroutine timing.
+func TestDataExportDownloadSessionPreservesInterleavedMetadata(t *testing.T) {
+	h, ownerID, jobID := newDataExportSessionFixture(t, "export body")
+	otherHandler := *h
+	otherResponse := httptest.NewRecorder()
+	h.ArtifactStore = sessionMetadataStatStore{Store: h.ArtifactStore, afterStat: func(ctx context.Context) {
+		if _, err := h.DB.Pool.Exec(ctx, `UPDATE background_jobs SET metadata = metadata || '{"result":{"complete":true}}'::jsonb WHERE id=$1`, jobID); err != nil {
+			t.Fatalf("update metadata: %v", err)
+		}
+		otherHandler.DataExportDownloadSession(otherResponse, dataExportSessionRequest(t, ownerID, jobID, `{"single":true}`))
+		if otherResponse.Code != http.StatusOK {
+			t.Fatalf("second session status = %d body=%s", otherResponse.Code, otherResponse.Body.String())
+		}
+	}}
+
+	w := httptest.NewRecorder()
+	h.DataExportDownloadSession(w, dataExportSessionRequest(t, ownerID, jobID, `{"single":true}`))
+	if w.Code != http.StatusOK {
+		t.Fatalf("session status = %d body=%s", w.Code, w.Body.String())
+	}
+	var metadata []byte
+	if err := h.DB.Pool.QueryRow(context.Background(), `SELECT metadata FROM background_jobs WHERE id=$1`, jobID).Scan(&metadata); err != nil {
+		t.Fatalf("metadata query: %v", err)
+	}
+	var stored struct {
+		Result struct {
+			Complete bool `json:"complete"`
+		} `json:"result"`
+		Sessions map[string]gdprartifacts.DownloadSessionRecord `json:"download_sessions"`
+	}
+	if err := json.Unmarshal(metadata, &stored); err != nil {
+		t.Fatalf("decode metadata: %v", err)
+	}
+	if !stored.Result.Complete || len(stored.Sessions) != 2 {
+		t.Fatalf("interleaved writes not preserved: complete=%v sessions=%d", stored.Result.Complete, len(stored.Sessions))
+	}
+	for _, response := range []*httptest.ResponseRecorder{w, otherResponse} {
+		var body struct {
+			URL string `json:"url"`
+		}
+		if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil {
+			t.Fatalf("decode response: %v", err)
+		}
+		u, err := url.Parse(body.URL)
+		if err != nil {
+			t.Fatalf("parse download URL: %v", err)
+		}
+		if _, ok := stored.Sessions[u.Query().Get("session_id")]; !ok {
+			t.Fatal("issued session missing from stored metadata")
+		}
+	}
+}
+
+func TestDataExportDownloadSessionRechecksMetadataAfterStat(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		update string
+		status int
+	}{
+		{"job restarted", `UPDATE background_jobs SET status='running' WHERE id=$1`, http.StatusConflict},
+		{"artifact removed", `UPDATE background_jobs SET metadata=metadata-'artifact' WHERE id=$1`, http.StatusNotFound},
+		{"artifact expired", `UPDATE background_jobs SET metadata=jsonb_set(metadata, '{artifact,expires_at}', '"2000-01-01T00:00:00Z"'::jsonb) WHERE id=$1`, http.StatusGone},
+		{"object replaced", `UPDATE background_jobs SET metadata=jsonb_set(metadata, '{artifact,objects,0,size_bytes}', '100'::jsonb) WHERE id=$1`, http.StatusGone},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h, ownerID, jobID := newDataExportSessionFixture(t, "export body")
+			h.ArtifactStore = sessionMetadataStatStore{Store: h.ArtifactStore, afterStat: func(ctx context.Context) {
+				if _, err := h.DB.Pool.Exec(ctx, tc.update, jobID); err != nil {
+					t.Fatalf("update metadata: %v", err)
+				}
+			}}
+			w := httptest.NewRecorder()
+			h.DataExportDownloadSession(w, dataExportSessionRequest(t, ownerID, jobID, `{"single":true}`))
+			if w.Code != tc.status {
+				t.Fatalf("status = %d, want %d body=%s", w.Code, tc.status, w.Body.String())
+			}
+			if len(w.Result().Cookies()) != 0 {
+				t.Fatal("rejected request set a session cookie")
+			}
+			var hasSessions bool
+			if err := h.DB.Pool.QueryRow(context.Background(), `SELECT metadata ? 'download_sessions' FROM background_jobs WHERE id=$1`, jobID).Scan(&hasSessions); err != nil {
+				t.Fatalf("metadata query: %v", err)
+			}
+			if hasSessions {
+				t.Fatal("rejected request stored a session")
+			}
+		})
+	}
+}
+
+type sessionMetadataStatStore struct {
+	gdprartifacts.Store
+	afterStat func(context.Context)
+}
+
+func (s sessionMetadataStatStore) Stat(ctx context.Context, ref gdprartifacts.ObjectRef) (gdprartifacts.ObjectStat, error) {
+	stat, err := s.Store.Stat(ctx, ref)
+	if err == nil {
+		s.afterStat(ctx)
+	}
+	return stat, err
 }
 
 func TestDataExportSessionDownloadStreamsOutsideJWTRouteGroup(t *testing.T) {

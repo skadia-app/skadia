@@ -9,6 +9,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 ### Security
 
 - Account deletion and restoration now preserve a consistent state when cleanup is interrupted.
+- Data export downloads keep their session state consistent across simultaneous requests.
 
 ---
 
