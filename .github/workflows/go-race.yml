@@ -2,10 +2,10 @@ name: Go race detector
 
 # Runs the Go tests with the race detector, in the same four shards as the
 # test workflow. Too slow for every pull request; it runs nightly, on
-# demand, on pull requests that change this workflow or the shard script,
-# and on pushes to main that change the backend or its test tooling. The
-# migrations package is not part of it: its tests apply SQL and hold no Go
-# concurrency.
+# demand, on pull requests that change this workflow, the shard script or
+# the test database action, and on pushes to main that change the backend
+# or its test tooling. The migrations package is not part of it: its tests
+# apply SQL and hold no Go concurrency.
 #
 # On a push, the job scope compares the pushed commit with the commit of the
 # last successful push run of this workflow on main, not with the parent of
@@ -26,6 +26,7 @@ on:
   pull_request:
     paths:
       - .github/workflows/go-race.yml
+      - .github/actions/test-postgres/**
       - scripts/go-test-shard.sh
 
 permissions:
@@ -68,6 +69,7 @@ jobs:
             scripts/test_db_internal/**
             .github/workflows/go-race.yml
             .github/actions/changed-paths/**
+            .github/actions/test-postgres/**
 
   race:
     name: Go race detector (${{ matrix.shard }})
@@ -80,20 +82,6 @@ jobs:
       fail-fast: false
       matrix:
         shard: [handler, database, rest-1, rest-2]
-    services:
-      postgres:
-        image: timescale/timescaledb-ha@sha256:a1fb8d618c2c835f7c90ac2731c0ab219129dc673304c3551d8dcdba2272c837
-        env:
-          POSTGRES_USER: skadia
-          POSTGRES_PASSWORD: skadia_dev_password
-          POSTGRES_DB: skadia
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U skadia -d postgres"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 12
     steps:
       - name: Check out repository
         # actions/checkout v7.0.1 - pinned by SHA against tag-move attacks.
@@ -101,16 +89,14 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Switch off database telemetry
-        # The image enables the TimescaleDB usage report; a test database
-        # sends none. The setting applies without a restart.
-        env:
-          PG_CONTAINER: ${{ job.services.postgres.id }}
-        run: |
-          docker exec -e PGPASSWORD=skadia_dev_password "$PG_CONTAINER" \
-            psql -h 127.0.0.1 -U skadia -d postgres -v ON_ERROR_STOP=1 \
-            -c "ALTER SYSTEM SET timescaledb.telemetry_level = 'off'" \
-            -c "SELECT pg_reload_conf()"
+      - name: Start the test database
+        # Not a service container, which the runner would start before the
+        # first step: the image download runs alongside the steps up to
+        # "Wait for the test database".
+        uses: ./.github/actions/test-postgres
+        with:
+          mode: start
+          image: timescale/timescaledb-ha@sha256:a1fb8d618c2c835f7c90ac2731c0ab219129dc673304c3551d8dcdba2272c837
 
       - name: Set up Go
         # actions/setup-go v7.1.0 - pinned by SHA. Cache: see tests.yml go-checks.
@@ -138,6 +124,23 @@ jobs:
             sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -o Acquire::Retries=3 --no-install-recommends postgresql-client
           fi
 
+      - name: Compile the test binaries
+        # In parallel and without running them (-exec /bin/true), so it
+        # needs no database and overlaps with the image download; the test
+        # step then runs the packages one after the other.
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: |
+          list="$(scripts/go-test-shard.sh "$SHARD")"
+          mapfile -t pkgs <<<"$list"
+          cd services/api
+          go test -race -exec /bin/true "${pkgs[@]}"
+
+      - name: Wait for the test database
+        uses: ./.github/actions/test-postgres
+        with:
+          mode: wait
+
       - name: Run Go tests with the race detector
         env:
           SHARD: ${{ matrix.shard }}
@@ -147,10 +150,15 @@ jobs:
           mapfile -t pkgs <<<"$list"
           cd services/api
           echo "Shard $SHARD: ${#pkgs[@]} packages"
-          # Pre-compile the race-instrumented test binaries in parallel.
-          go test -race -run '^$' "${pkgs[@]}"
           go test -race -timeout 50m -p 1 -count=1 "${pkgs[@]}"
           EOF
+
+      - name: Show the test database log
+        # Also when the job is cancelled, which includes its time limit.
+        if: ${{ failure() || cancelled() }}
+        uses: ./.github/actions/test-postgres
+        with:
+          mode: logs
 
   report:
     name: Report a failed scheduled run

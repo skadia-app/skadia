@@ -1170,7 +1170,7 @@ def check_copied_images(repo, net):
 
 
 def check_workflow_images(repo, net):
-    """Service container images in workflows, which no updater reads."""
+    """Container images named in workflows, which no updater reads."""
     compose = {(registry, name): tag for registry, name, tag, _ in compose_images(repo).values()}
     found = repo.occurrences(WORKFLOWS, CI_IMAGE_RE)
     labels = {

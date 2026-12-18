@@ -207,20 +207,6 @@ jobs:
         shard: [handler, database, rest-1, rest-2]
         # Three rounds in the full runs, one otherwise.
         round: ${{ fromJSON((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '[1, 2, 3]' || '[1]') }}
-    services:
-      postgres:
-        image: timescale/timescaledb-ha@sha256:a1fb8d618c2c835f7c90ac2731c0ab219129dc673304c3551d8dcdba2272c837
-        env:
-          POSTGRES_USER: skadia
-          POSTGRES_PASSWORD: skadia_dev_password
-          POSTGRES_DB: skadia
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U skadia -d postgres"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 12
     steps:
       - name: Check out repository
         # actions/checkout v7.0.1 - pinned by SHA against tag-move attacks.
@@ -228,16 +214,14 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Switch off database telemetry
-        # The image enables the TimescaleDB usage report; a test database
-        # sends none. The setting applies without a restart.
-        env:
-          PG_CONTAINER: ${{ job.services.postgres.id }}
-        run: |
-          docker exec -e PGPASSWORD=skadia_dev_password "$PG_CONTAINER" \
-            psql -h 127.0.0.1 -U skadia -d postgres -v ON_ERROR_STOP=1 \
-            -c "ALTER SYSTEM SET timescaledb.telemetry_level = 'off'" \
-            -c "SELECT pg_reload_conf()"
+      - name: Start the test database
+        # Not a service container, which the runner would start before the
+        # first step: the image download runs alongside the steps up to
+        # "Wait for the test database".
+        uses: ./.github/actions/test-postgres
+        with:
+          mode: start
+          image: timescale/timescaledb-ha@sha256:a1fb8d618c2c835f7c90ac2731c0ab219129dc673304c3551d8dcdba2272c837
 
       - name: Set up Go
         # actions/setup-go v7.1.0 - pinned by SHA. Cache: see go-checks.
@@ -265,6 +249,25 @@ jobs:
             sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -o Acquire::Retries=3 --no-install-recommends postgresql-client
           fi
 
+      - name: Compile the test binaries
+        # In parallel and without running them (-exec /bin/true), so it
+        # needs no database and overlaps with the image download; the test
+        # step then runs the packages one after the other. Same coverage
+        # flags as the test step, whose instrumented builds share no cache
+        # entries with plain ones.
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: |
+          list="$(scripts/go-test-shard.sh "$SHARD")"
+          mapfile -t pkgs <<<"$list"
+          cd services/api
+          go test -exec /bin/true -cover -coverpkg=./... "${pkgs[@]}"
+
+      - name: Wait for the test database
+        uses: ./.github/actions/test-postgres
+        with:
+          mode: wait
+
       - name: Run Go tests
         env:
           SHARD: ${{ matrix.shard }}
@@ -279,8 +282,6 @@ jobs:
           # coverage job merges the raw data of all shards.
           cover=(-cover -coverpkg=./...)
           mkdir -p "$RUNNER_TEMP/go-coverage"
-          # Pre-compile the shard's test binaries in parallel before running packages serially.
-          go test -run '^$' "${cover[@]}" "${pkgs[@]}"
           go test -p 1 -count=1 "${cover[@]}" "${pkgs[@]}" -args -test.gocoverdir="$RUNNER_TEMP/go-coverage"
           EOF
 
@@ -294,6 +295,13 @@ jobs:
           path: ${{ runner.temp }}/go-coverage
           if-no-files-found: error
           retention-days: 3
+
+      - name: Show the test database log
+        # Also when the job is cancelled, which includes its time limit.
+        if: ${{ failure() || cancelled() }}
+        uses: ./.github/actions/test-postgres
+        with:
+          mode: logs
 
   go:
     name: Tests / Go
@@ -374,20 +382,6 @@ jobs:
     if: ${{ !cancelled() && needs.reuse.outputs.reuse != 'true' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 20
-    services:
-      postgres:
-        image: timescale/timescaledb-ha@sha256:a1fb8d618c2c835f7c90ac2731c0ab219129dc673304c3551d8dcdba2272c837
-        env:
-          POSTGRES_USER: skadia
-          POSTGRES_PASSWORD: skadia_dev_password
-          POSTGRES_DB: skadia
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U skadia -d postgres"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 12
     steps:
       - name: Check out repository
         # actions/checkout v7.0.1 - pinned by SHA against tag-move attacks.
@@ -396,16 +390,14 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
 
-      - name: Switch off database telemetry
-        # The image enables the TimescaleDB usage report; a test database
-        # sends none. The setting applies without a restart.
-        env:
-          PG_CONTAINER: ${{ job.services.postgres.id }}
-        run: |
-          docker exec -e PGPASSWORD=skadia_dev_password "$PG_CONTAINER" \
-            psql -h 127.0.0.1 -U skadia -d postgres -v ON_ERROR_STOP=1 \
-            -c "ALTER SYSTEM SET timescaledb.telemetry_level = 'off'" \
-            -c "SELECT pg_reload_conf()"
+      - name: Start the test database
+        # Not a service container, which the runner would start before the
+        # first step: the image download runs alongside the steps up to
+        # "Wait for the test database".
+        uses: ./.github/actions/test-postgres
+        with:
+          mode: start
+          image: timescale/timescaledb-ha@sha256:a1fb8d618c2c835f7c90ac2731c0ab219129dc673304c3551d8dcdba2272c837
 
       - name: Set up Go
         # actions/setup-go v7.1.0 - pinned by SHA. Cache: see go-checks.
@@ -446,6 +438,19 @@ jobs:
             echo "Skipping migration numbering check for this event."
           fi
 
+      - name: Compile the migration tests
+        # Without running them (-exec /bin/true), so it needs no database
+        # and overlaps with the image download. Same flags as "Run
+        # migration tests".
+        run: |
+          cd services/api
+          go test -exec /bin/true -cover -coverpkg=./... ./internal/migrate/migrations
+
+      - name: Wait for the test database
+        uses: ./.github/actions/test-postgres
+        with:
+          mode: wait
+
       - name: Apply all migrations in isolated test DB
         run: ./scripts/test_db.sh ensure
 
@@ -481,6 +486,13 @@ jobs:
           bash -n scripts/test_db.sh scripts/test_db_internal/test.sh
           scripts/test_db_internal/test.sh
 
+      - name: Show the test database log
+        # Also when the job is cancelled, which includes its time limit.
+        if: ${{ failure() || cancelled() }}
+        uses: ./.github/actions/test-postgres
+        with:
+          mode: logs
+
   migration-scripts:
     name: Tests / Migrations (scripts)
     needs: [reuse]
@@ -502,6 +514,11 @@ jobs:
         run: |
           bash -n .github/actions/changed-paths/changed-paths.sh scripts/ci_changed_paths_internal/test.sh
           scripts/ci_changed_paths_internal/test.sh
+
+      - name: Test the test database action
+        run: |
+          bash -n .github/actions/test-postgres/test-postgres.sh scripts/ci_test_postgres_internal/test.sh
+          scripts/ci_test_postgres_internal/test.sh
 
       - name: Test migration finalizer
         run: |

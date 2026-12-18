@@ -32,7 +32,8 @@ scripts/go-test-shard.sh
 scripts/test_db.sh
 scripts/test_db_internal/**
 .github/workflows/go-race.yml
-.github/actions/changed-paths/**'
+.github/actions/changed-paths/**
+.github/actions/test-postgres/**'
 
 # The image inputs per job of images.yml; test_images_workflow_uses_the_lists
 # checks that each job passes its list to the action.
@@ -181,6 +182,7 @@ test_every_listed_path_counts() {
   write_file "$src" scripts/test_db_internal/lib.sh "lib"
   write_file "$src" .github/workflows/go-race.yml "race"
   write_file "$src" .github/actions/changed-paths/changed-paths.sh "cp"
+  write_file "$src" .github/actions/test-postgres/test-postgres.sh "db"
   git -C "$src" add -A
   git -C "$src" commit -q -m "add watched files"
   # Each commit changes exactly one file; compare it with its parent.
@@ -193,7 +195,9 @@ test_every_listed_path_counts() {
       scripts/test_db_internal/new.sh \
       .github/workflows/go-race.yml \
       .github/actions/changed-paths/changed-paths.sh \
-      .github/actions/changed-paths/action.yml; do
+      .github/actions/changed-paths/action.yml \
+      .github/actions/test-postgres/test-postgres.sh \
+      .github/actions/test-postgres/action.yml; do
     sha="$(commit_change "$src" "$path")"
     run_cp "$src" INPUT_BASE="$sha^" INPUT_HEAD="$sha"
     expect true "$path"
