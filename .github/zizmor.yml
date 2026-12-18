@@ -4,7 +4,7 @@ rules:
   # The audit asks for the `uses: $/...` self-repository syntax instead of
   # `uses: ./...`. actionlint does not support that syntax yet and rejects it
   # as an action without a ref (https://github.com/rhysd/actionlint/issues/711).
-  # The actionlint job in repo-hygiene.yml fails once the pinned actionlint
+  # The actionlint check in repo-hygiene.yml fails once the pinned actionlint
   # accepts `$/`; then switch the local `uses:` references and re-enable the
   # audit.
   self-repository:
