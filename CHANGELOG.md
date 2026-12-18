@@ -11,6 +11,12 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - Account deletion and restoration now preserve a consistent state when cleanup is interrupted.
 - Data export downloads keep their session state consistent across simultaneous requests.
 
+### Changed
+
+- The application URL in the administration settings now also decides, without a restart, whether sign-in cookies are sent over HTTPS only and whether the HSTS header is sent.
+- When `APP_URL` is empty, `FRONTEND_URL` now also sets the application URL in the administration settings and locks it there, as `APP_URL` does.
+- Saving an https application URL from a page outside a secure browser context now asks for confirmation first, because session renewal and provider sign-in may stop working at the http address.
+
 ---
 
 ## 2026-12-17

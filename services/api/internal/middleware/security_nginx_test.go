@@ -51,7 +51,7 @@ func nginxDirectives(src string) []string {
 
 func TestNginxSecurityHeadersMatchAPI(t *testing.T) {
 	rec := httptest.NewRecorder()
-	SecurityHeaders(false)(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {})).
+	SecurityHeaders(appServedOverHTTPS(false))(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {})).
 		ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
 	want := map[string]string{}
 	for name := range rec.Header() {

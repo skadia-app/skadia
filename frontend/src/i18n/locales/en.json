@@ -1797,7 +1797,8 @@
       },
       "lockedHint": {
         "before": "Set by environment variable - remove",
-        "after": "from .env to configure it here"
+        "after": "from .env to configure it here",
+        "invalid": "{{envVar}} is invalid. The fallback value is shown. Correct or remove this environment override and restart the API before editing the field here."
       },
       "actions": {
         "reset": "Reset to default"
@@ -1873,7 +1874,15 @@
         "openNeedsSmtp": "Open registration requires email verification - configure SMTP first",
         "appName": "App name",
         "appUrl": "App URL",
-        "oauthRedirectHint": "Update OAuth redirect URIs in Strava/Google"
+        "oauthRedirectHint": "Update OAuth redirect URIs in Strava/Google",
+        "appUrlInvalid": "The stored app URL is invalid. The displayed value is a fallback. Correct or reset the URL here. Sign-in cookies require https until then.",
+        "appUrlUnavailable": "The stored app URL is unavailable. The displayed value is a fallback; sign-in cookies require https until the settings can be loaded.",
+        "httpsRollbackHint": "Switching to http does not clear an HTTPS-only rule (HSTS) already stored by the browser. The browser may keep requiring https until that rule expires; keep the https endpoint available during the transition.",
+        "httpsSwitch": {
+          "title": "Switch to the https address?",
+          "message": "You are using Skadia at an http address. As the servers refresh their settings, session renewal and sign-in through external providers may stop working here. Open Skadia at {{url}} after saving.",
+          "confirm": "Save anyway"
+        }
       },
       "social": {
         "title": "Social Login",

@@ -17,3 +17,5 @@
 - Nella chat, «Confermato» indica la decisione e «Eseguito» il completamento con successo. Il conteggio può riguardare l’intera selezione anche quando la scheda indica «Dettagli ridotti».
 - Regole di automazione — light phase = Fase di luce, enable delivery = Autorizza invio, preview only = Solo anteprima, simulate = Simula, weather tag = tag meteo.
 - Regole di automazione — dwell = Permanenza nella zona, inactive copy = copia inattiva, prepend to title = Aggiungi all’inizio del titolo, append to title = Aggiungi alla fine del titolo, set description = Imposta descrizione.
+- URL app (impostazioni di amministrazione): app URL = URL app (l’indirizzo a cui Skadia è raggiungibile), http address / https address = indirizzo http / indirizzo https, sign in = accedere (accesso).
+- App URL: session renewal = rinnovo della sessione; HTTPS-only rule = regola che impone HTTPS (HSTS).

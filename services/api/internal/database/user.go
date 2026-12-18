@@ -430,7 +430,7 @@ func (db *DB) GetOrCreateUserByOAuth(ctx context.Context, provider, providerID, 
 // GetOrCreateUserByOAuthSeeded creates seed data in the same transaction as a new OAuth user.
 func (db *DB) GetOrCreateUserByOAuthSeeded(ctx context.Context, provider, providerID, providerEmail string, providerEmailVerified bool, username string, accessToken, refreshToken []byte, tokenExpiry *time.Time, oauthEncKey string, isActive bool, pendingApproval bool, seeder UserCreateSeeder, opts ...UserCreateOption) (*model.User, bool, error) {
 	// 1. Check oauth_connections for existing link.
-	var userID string
+	var userID, staleUserID string
 	err := db.Pool.QueryRow(ctx,
 		`SELECT user_id FROM oauth_connections WHERE provider = $1 AND provider_id = $2`,
 		provider, providerID,
@@ -441,11 +441,9 @@ func (db *DB) GetOrCreateUserByOAuthSeeded(ctx context.Context, provider, provid
 			`SELECT `+allUserColumns+` FROM users WHERE id = $1 AND deleted_at IS NULL`, userID))
 		if err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
-				// User was soft-deleted — remove stale oauth_connection so we
-				// can create a fresh user below.
-				_, _ = db.Pool.Exec(ctx,
-					`DELETE FROM oauth_connections WHERE provider = $1 AND provider_id = $2`,
-					provider, providerID)
+				// Cleanup belongs to the new-account transaction below. A
+				// denied creation must leave the existing link untouched.
+				staleUserID = userID
 			} else {
 				return nil, false, fmt.Errorf("get user by oauth: %w", err)
 			}
@@ -463,6 +461,15 @@ func (db *DB) GetOrCreateUserByOAuthSeeded(ctx context.Context, provider, provid
 		return nil, false, fmt.Errorf("get or create user by oauth: begin tx: %w", err)
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck
+
+	if staleUserID != "" {
+		if _, err := tx.Exec(ctx,
+			`DELETE FROM oauth_connections WHERE provider = $1 AND provider_id = $2 AND user_id = $3
+			 AND EXISTS (SELECT 1 FROM users WHERE id = $3 AND deleted_at IS NOT NULL)`,
+			provider, providerID, staleUserID); err != nil {
+			return nil, false, fmt.Errorf("remove stale oauth connection: %w", err)
+		}
+	}
 
 	// Only provider-verified email addresses become local account emails.
 	var emailPtr *string

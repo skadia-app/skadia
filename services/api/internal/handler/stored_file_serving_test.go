@@ -387,7 +387,7 @@ func TestDownloadGearDocumentThroughSecurityMiddlewareSendsOneSandboxPolicy(t *t
 	docID := insertStoredGearDocument(t, pool, fs, userID, gearID, "text/html", "page.html", []byte("<!DOCTYPE html><html></html>"))
 
 	for _, https := range []bool{false, true} {
-		handler := middleware.SecurityHeaders(https)(http.HandlerFunc(h.DownloadGearDocument))
+		handler := middleware.SecurityHeaders(func() bool { return https })(http.HandlerFunc(h.DownloadGearDocument))
 		rr := httptest.NewRecorder()
 		handler.ServeHTTP(rr, newGearDocumentDownloadRequest(userID, docID))
 		if rr.Code != http.StatusOK {

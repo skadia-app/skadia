@@ -2,12 +2,19 @@ package settings
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/skadia-app/skadia/services/api/internal/database"
 )
 
 // newTestStore creates a SettingsStore without a DB connection by building the
@@ -334,7 +341,7 @@ func TestSettingsStoreTTLRefresh(t *testing.T) {
 	// Next Get triggers rebuild (fire-and-forget). Wait for it to complete.
 	baseline := store.rebuildCountForTest()
 	_ = store.Get("library.user_can_edit_schemas")
-	if err := store.waitForRebuildAfterForTest(baseline, 2*time.Second); err != nil {
+	if err := store.waitForRebuildDoneAfterForTest(baseline, 2*time.Second); err != nil {
 		t.Fatalf("wait for rebuild: %v", err)
 	}
 	if got := store.Get("library.user_can_edit_schemas").Value; got != "false" {
@@ -387,7 +394,7 @@ func TestSettingsStoreSingleFlightConcurrentGet(t *testing.T) {
 	}
 	wg.Wait()
 
-	// Wait for the triggered rebuild to complete (singleflight is fire-and-forget).
+	// Wait for the triggered rebuild to complete (it is fire-and-forget).
 	// The baseline was captured before firing Gets, so this remains deterministic
 	// even if the rebuild finishes before all goroutines join.
 	if err := store.waitForRebuildAfterForTest(baseline, 2*time.Second); err != nil {
@@ -395,12 +402,12 @@ func TestSettingsStoreSingleFlightConcurrentGet(t *testing.T) {
 	}
 
 	got := store.rebuildCountForTest()
-	// Allow 1-2: single-flight coalesces concurrent calls. If the Goroutine
+	// Allow 1-2: concurrent stale reads share one rebuild. If the Goroutine
 	// scheduler had one straggler that arrived after rebuild 1 finished,
 	// a second rebuild can legitimately fire. Upper bound is what matters —
 	// not 100.
 	if got < 1 || got > 2 {
-		t.Errorf("expected 1-2 rebuilds (single-flight coalescing), got %d", got)
+		t.Errorf("expected 1-2 rebuilds (coalesced), got %d", got)
 	}
 }
 
@@ -431,5 +438,301 @@ func TestStoreGetInt(t *testing.T) {
 	_, err = s.GetInt("nonexistent.key")
 	if err == nil {
 		t.Error("GetInt with unknown key: expected error, got nil")
+	}
+}
+
+// TestNewStoreForTestNeverRefreshes pins that an in-memory test store never
+// starts a background rebuild: it has no DB, so a rebuild would panic.
+func TestNewStoreForTestNeverRefreshes(t *testing.T) {
+	s := NewStoreForTest(map[string]string{"app.name": "Test"})
+	s.setLastLoadForTest(time.Now().Add(-time.Hour))
+	if got := s.Get("app.name").Value; got != "Test" {
+		t.Fatalf("Get = %q, want Test", got)
+	}
+	time.Sleep(50 * time.Millisecond)
+	if n := s.rebuildCountForTest(); n != 0 {
+		t.Errorf("rebuilds = %d, want 0", n)
+	}
+}
+
+// TestCachedSettingNamesLockingEnvVar checks that a locked setting carries
+// the name of the variable that locks it, also for a legacy name, and that
+// the admin settings JSON exposes it as env_var.
+func TestCachedSettingNamesLockingEnvVar(t *testing.T) {
+	for _, tc := range []struct{ name, appURL, frontendURL, want string }{
+		{"APP_URL", "https://env.example.test", "", "APP_URL"},
+		{"FRONTEND_URL", "", "https://legacy.example.test", "FRONTEND_URL"},
+		{"both", "https://env.example.test", "https://legacy.example.test", "APP_URL"},
+		{"none", "", "", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("APP_URL", tc.appURL)
+			t.Setenv("APP_URL_FILE", "")
+			t.Setenv("FRONTEND_URL", tc.frontendURL)
+			cs := newTestStore(t).Get("app.url")
+			if cs.EnvVar != tc.want {
+				t.Errorf("EnvVar = %q, want %q", cs.EnvVar, tc.want)
+			}
+			raw, err := json.Marshal(cs)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.want != "" && !strings.Contains(string(raw), `"env_var":"`+tc.want+`"`) {
+				t.Errorf("JSON %s, want env_var %q", raw, tc.want)
+			}
+			if tc.want == "" && strings.Contains(string(raw), "env_var") {
+				t.Errorf("JSON %s has env_var for an unlocked setting", raw)
+			}
+		})
+	}
+}
+
+// TestSettingsStoreFallbackGivesWayToStoredValues checks that a store that
+// started from env values and defaults (startup load failed) takes the
+// stored value once a later load succeeds.
+func TestSettingsStoreFallbackGivesWayToStoredValues(t *testing.T) {
+	t.Setenv("SMTP_HOST", "")
+	t.Setenv("SMTP_HOST_FILE", "")
+	pool := settingsTestPool(t)
+	store := newTestSettingsStore(t, pool)
+	setSetting(t, pool, "smtp.host", "mail.example.test")
+
+	// The state NewSettingsStore leaves after a failed startup load.
+	fallback := store.resolveRows(nil)
+	store.mu.Lock()
+	store.cache = fallback
+	store.lastLoad = time.Time{}
+	store.mu.Unlock()
+	if got := store.Get("smtp.host"); got.Source != "default" {
+		t.Fatalf("before the load: smtp.host = %+v, want the default", got)
+	}
+
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		got := store.Get("smtp.host")
+		if got.Value == "mail.example.test" && got.Source == "db" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("smtp.host = %+v, want the stored value", got)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// TestNewSettingsStoreFallsBackToEnvWhenLoadFails checks that a failed
+// startup load still applies environment values and defaults, and leaves
+// lastLoad zero, so that the cache counts as stale.
+func TestNewSettingsStoreFallsBackToEnvWhenLoadFails(t *testing.T) {
+	t.Setenv("APP_URL", "https://env.example.test")
+	t.Setenv("APP_URL_FILE", "")
+	// Nothing listens on port 1: every query fails.
+	pool, err := pgxpool.New(context.Background(), "postgres://unused:unused@127.0.0.1:1/unused?connect_timeout=1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+
+	store := NewSettingsStore(&database.DB{Pool: pool}, "", "local")
+	store.mu.RLock()
+	appURL, smtpPort, lastLoad := store.cache["app.url"], store.cache["smtp.port"], store.lastLoad
+	store.mu.RUnlock()
+
+	if appURL.Value != "https://env.example.test" || appURL.Source != "env" || !appURL.Locked {
+		t.Errorf("app.url = %+v, want the APP_URL value, locked", appURL)
+	}
+	if smtpPort.Value != "587" || smtpPort.Source != "default" {
+		t.Errorf("smtp.port = %+v, want the default", smtpPort)
+	}
+	if !lastLoad.IsZero() {
+		t.Errorf("lastLoad = %v, want zero so that the cache counts as stale", lastLoad)
+	}
+}
+
+// TestSettingsStoreStaleGetsStartOneRebuild checks that stale reads while a
+// rebuild is in flight neither start another rebuild nor leave goroutines
+// waiting for the running one. The rebuild is held in flight by a lock on
+// server_settings.
+func TestSettingsStoreStaleGetsStartOneRebuild(t *testing.T) {
+	pool := settingsTestPool(t)
+	ctx := context.Background()
+	store := newTestSettingsStore(t, pool)
+	// The rebuild has to outlast the whole test, however slow the runner.
+	store.loadTimeout = time.Hour
+
+	locker, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	released := false
+	release := func() {
+		if !released {
+			released = true
+			_ = locker.Rollback(ctx)
+		}
+	}
+	t.Cleanup(release)
+	if _, err := locker.Exec(ctx, `LOCK TABLE server_settings IN ACCESS EXCLUSIVE MODE`); err != nil {
+		t.Fatal(err)
+	}
+
+	store.setLastLoadForTest(time.Now().Add(-time.Hour))
+	baseline := store.rebuildCountForTest()
+	_ = store.Get("smtp.host")
+	if err := store.waitForRebuildAfterForTest(baseline, 2*time.Second); err != nil {
+		t.Fatalf("rebuild did not start: %v", err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		var waiting bool
+		if err := pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_locks
+			WHERE relation = 'server_settings'::regclass AND NOT granted)`).Scan(&waiting); err != nil {
+			t.Fatal(err)
+		}
+		if waiting {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the rebuild never waited for the table lock")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	before := runtime.NumGoroutine()
+	var wg sync.WaitGroup
+	for range 200 {
+		wg.Go(func() { _ = store.Get("smtp.host") })
+	}
+	wg.Wait()
+	if grown := runtime.NumGoroutine() - before; grown > 20 {
+		t.Errorf("%d goroutines left behind by 200 stale reads during a rebuild", grown)
+	}
+
+	release()
+	deadline = time.Now().Add(5 * time.Second)
+	for {
+		store.mu.RLock()
+		fresh := time.Since(store.lastLoad) < time.Minute
+		store.mu.RUnlock()
+		if fresh {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the rebuild did not finish after the lock was released")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if n := store.rebuildCountForTest() - baseline; n != 1 {
+		t.Errorf("rebuilds = %d, want 1", n)
+	}
+}
+
+// TestSettingsStoreWaitsAfterFailedLoad checks that stale reads start no
+// load within failedLoadBackoff after a failed one, and one load after it.
+func TestSettingsStoreWaitsAfterFailedLoad(t *testing.T) {
+	t.Setenv("LIBRARY_SETTINGS_TTL_SECONDS", "")
+	// Nothing listens on port 1: every load fails at once.
+	pool, err := pgxpool.New(context.Background(), "postgres://unused:unused@127.0.0.1:1/unused?connect_timeout=1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	store := NewSettingsStore(&database.DB{Pool: pool}, "", "local")
+
+	readFor := func(d time.Duration) {
+		for end := time.Now().Add(d); time.Now().Before(end); {
+			_ = store.Get("smtp.host")
+			time.Sleep(time.Millisecond)
+		}
+	}
+
+	// The failed startup load opened the backoff window.
+	readFor(300 * time.Millisecond)
+	if n := store.rebuildCountForTest(); n != 0 {
+		t.Fatalf("%d rebuilds started within the backoff after the startup load failed, want 0", n)
+	}
+
+	// Once the window has passed, a stale read starts one load. It fails
+	// too, and opens the next window.
+	store.lastFailure.Store(time.Now().Add(-time.Minute).UnixNano())
+	_ = store.Get("smtp.host")
+	if err := store.waitForRebuildDoneAfterForTest(0, 5*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	readFor(300 * time.Millisecond)
+	if n := store.rebuildCountForTest(); n != 1 {
+		t.Errorf("rebuilds = %d, want 1", n)
+	}
+}
+
+// TestSettingsStoreRebuildDoesNotOverwriteNewerReload checks that a
+// background rebuild that read the table before a Put committed cannot
+// store its older rows over the reload that the Put started afterwards.
+func TestSettingsStoreRebuildDoesNotOverwriteNewerReload(t *testing.T) {
+	t.Setenv("SMTP_HOST", "")
+	t.Setenv("SMTP_HOST_FILE", "")
+	pool := settingsTestPool(t)
+	ctx := context.Background()
+	setSetting(t, pool, "smtp.host", "old.example.test")
+	store := newTestSettingsStore(t, pool)
+
+	// Hold the first load (the rebuild) after it has read the table.
+	readDone, proceed := make(chan struct{}), make(chan struct{})
+	var loads atomic.Int32
+	store.afterLoadReadForTest = func() {
+		if loads.Add(1) == 1 {
+			close(readDone)
+			<-proceed
+		}
+	}
+	released := false
+	release := func() {
+		if !released {
+			released = true
+			close(proceed)
+		}
+	}
+	t.Cleanup(release)
+
+	store.setLastLoadForTest(time.Now().Add(-time.Hour))
+	baseline := store.rebuildCountForTest()
+	_ = store.Get("smtp.host")
+	select {
+	case <-readDone:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the rebuild did not read the table")
+	}
+
+	putDone := make(chan error, 1)
+	go func() {
+		v := "new.example.test"
+		_, err := store.Put(ctx, map[string]*string{"smtp.host": &v}, "")
+		putDone <- err
+	}()
+	// Without serialised loads the Put finishes here, reload included.
+	var putErr error
+	finished := false
+	select {
+	case putErr = <-putDone:
+		finished = true
+	case <-time.After(500 * time.Millisecond):
+	}
+	release()
+	if !finished {
+		select {
+		case putErr = <-putDone:
+		case <-time.After(5 * time.Second):
+			t.Fatal("Put did not finish after the rebuild was released")
+		}
+	}
+	if putErr != nil {
+		t.Fatal(putErr)
+	}
+	if err := store.waitForRebuildDoneAfterForTest(baseline, 5*time.Second); err != nil {
+		t.Fatal(err)
+	}
+
+	if got := store.Get("smtp.host").Value; got != "new.example.test" {
+		t.Errorf("smtp.host = %q after Put, want new.example.test", got)
 	}
 }

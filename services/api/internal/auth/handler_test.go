@@ -49,9 +49,10 @@ func testHandler(t *testing.T, cfg *config.Config) *Handler {
 		smtpTLS = "starttls"
 	}
 	// Populate a test-only SettingsStore from cfg so handlers that read
-	// from Settings (registration.mode, social.*, smtp.*) see the same
-	// values the test set on cfg.
+	// from Settings (app.url, registration.mode, social.*, smtp.*) see the
+	// same values the test set on cfg.
 	testSettings := settings.NewStoreForTest(map[string]string{
+		"app.url":                     cfg.AppURL,
 		"registration.mode":           cfg.RegistrationMode,
 		"social.strava_client_id":     cfg.StravaClientID,
 		"social.strava_client_secret": cfg.StravaClientSecret,
@@ -329,6 +330,7 @@ func TestResendVerificationByEmailQueuesTokenWithoutSession(t *testing.T) {
 	}
 
 	h := testHandler(t, &config.Config{
+		AppURL:   "https://app.example.test",
 		SMTPHost: "smtp.example.test",
 		SMTPFrom: "noreply@example.test",
 	})

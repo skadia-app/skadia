@@ -13,10 +13,6 @@
 //	handler/admin_routing_coverage_test.go, handler/admin_library_settings_test.go.
 package settings
 
-import (
-	"time"
-)
-
 // NewStoreForTest builds a SettingsStore with a pre-populated cache and no DB
 // connection. Values are stored as source="test" so callers that inspect the
 // Source field can differentiate from env/db-loaded values.
@@ -26,14 +22,13 @@ import (
 // booting a real SettingsStore against a live DB. Writing via Set() is not
 // supported in test stores — the db pointer is nil.
 //
-// ttl and lastLoad are initialised so that isStale() returns false and the
-// store does not attempt a background DB refresh during tests (MED #21).
+// ttl is 0, so the cache never goes stale and the store never starts a
+// background refresh, which would need the missing DB, however long a test
+// holds it.
 // For tests only; production code builds its store from the database.
 func NewStoreForTest(values map[string]string) *SettingsStore {
 	s := &SettingsStore{
-		cache:    make(map[string]CachedSetting, len(values)),
-		ttl:      30 * time.Second,
-		lastLoad: time.Now(),
+		cache: make(map[string]CachedSetting, len(values)),
 		// db stays nil — callers that need Set() must wire a real DB.
 	}
 	for k, v := range values {

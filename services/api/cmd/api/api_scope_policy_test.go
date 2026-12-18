@@ -33,6 +33,7 @@ func buildLiveTestRouter(t *testing.T, db *database.DB) chi.Router {
 	}
 	st := settings.NewStoreForTest(map[string]string{
 		"auth.api_keys_enabled": "true",
+		"app.url":               cfg.AppURL,
 	})
 	authRL := middleware.NewRateLimiter(context.Background())
 	authH := auth.NewHandler(db, cfg, st, &auth.Mailer{}, authRL, context.Background())

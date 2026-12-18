@@ -16,7 +16,6 @@ import (
 
 	"github.com/skadia-app/skadia/services/api/internal/crypto"
 	"github.com/skadia-app/skadia/services/api/internal/database"
-	"golang.org/x/sync/singleflight"
 )
 
 // sentinelMasked is the API-visible placeholder that the frontend sends back
@@ -29,11 +28,14 @@ var ErrValidation = errors.New("settings validation error")
 
 // CachedSetting holds the resolved value and metadata for a single key.
 type CachedSetting struct {
-	Value     string `json:"value"`
-	Source    string `json:"source"`           // "env", "db", "default"
-	Locked    bool   `json:"locked,omitempty"` // true when overridden by env var
-	HasValue  bool   `json:"has_value,omitempty"`
-	Encrypted bool   `json:"-"`
+	Value       string `json:"value"`
+	Source      string `json:"source"`                // "env", "db", "default"
+	Locked      bool   `json:"locked,omitempty"`      // true when overridden by env var
+	EnvVar      string `json:"env_var,omitempty"`     // the env var that locks it, when Locked
+	Unavailable bool   `json:"unavailable,omitempty"` // no usable stored or explicit env value
+	Invalid     bool   `json:"invalid,omitempty"`     // configured value could not be resolved
+	HasValue    bool   `json:"has_value,omitempty"`
+	Encrypted   bool   `json:"-"`
 }
 
 // SettingsStore is a write-through cache over the server_settings table.
@@ -44,24 +46,50 @@ type SettingsStore struct {
 	storageBackend string // "local" or "s3"; set from config at startup
 	mu             sync.RWMutex
 	cache          map[string]CachedSetting
+	cacheRevision  uint64 // incremented by committed writes; protected by mu
+	loadGeneration uint64 // incremented on publication or invalidation; protected by mu
 
-	// TTL-based refresh (spec §4.4). lastLoad is written ONLY by loadCache
-	// (single-write-source). Reading uses RLock.
+	// TTL-based refresh. Successful loads set lastLoad; invalidations and
+	// failed loads clear it. Reading uses RLock.
 	lastLoad     time.Time
 	ttl          time.Duration
-	sfGroup      singleflight.Group
-	rebuildCount atomic.Uint64 // atomic, for tests
+	loadTimeout  time.Duration // bounds every cache load, including its wait; tests may change it
+	rebuilding   atomic.Bool   // a background rebuild is running; set by Get, cleared by triggerRebuild
+	rebuildCount atomic.Uint64 // background rebuilds started; for tests
+	lastFailure  atomic.Int64  // UnixNano of the last failed load; 0 after a successful one
+
+	loadOnce sync.Once
+	loadGate chan struct{} // context-aware serialization of cache loads
+	// afterLoadReadForTest, when set, runs in loadCache between reading the
+	// table and storing the result. Tests only.
+	afterLoadReadForTest func()
 }
 
+// defaultLoadTimeout bounds the startup load and each background rebuild. A
+// load is a single query of a small table, which a healthy database answers
+// in milliseconds; 10 s leaves room for waiting on a pool connection under
+// load, while a hung connection cannot keep the one rebuild slot (see Get)
+// busy until the network timeout. A load that fails keeps the previous
+// cache, and a stale Get retries after failedLoadBackoff.
+const defaultLoadTimeout = 10 * time.Second
+
+// failedLoadBackoff is the shortest time between a failed load and the next
+// background rebuild, or the TTL if that is shorter. Settings are read on
+// every request, so without it a database that refuses connections would
+// get a new load attempt, and the log a new warning, at request rate from
+// every API process. With it, each process tries at most every 5 s, and a
+// database that is back is picked up within 5 s. A store never waits longer
+// after a failure than it does after a success.
+const failedLoadBackoff = 5 * time.Second
+
 // NewSettingsStore creates a store and eagerly loads the cache from the DB.
-// ctx is used only for the initial DB query; the store can be used after ctx
-// is cancelled.
+// If that load fails, the store starts from env values and conservative unavailable-state defaults.
 // storageBackend must be "local" or "s3" (mirrors config.StorageBackend).
 func NewSettingsStore(db *database.DB, encryptionKey, storageBackend string) *SettingsStore {
 	// ttl is configurable via LIBRARY_SETTINGS_TTL_SECONDS env var (integer seconds).
-	// Default 30. Zero or negative values are ignored (keep default). Setting "0"
-	// explicitly via env → interpreted as "disable TTL refresh" (cache never rebuilds).
-	// MED #24: Allow TTL tuning without recompile. Default 30s is appropriate
+	// Default 30. Zero, negative and non-numeric values are ignored (keep
+	// default), so the refresh cannot be disabled this way.
+	// Allows TTL tuning without recompile. Default 30s is appropriate
 	// for production; tests or high-churn envs can lower it.
 	// The SettingsStore must not read itself (bootstrap cycle), so we use os.Getenv
 	// directly rather than going through the store's own Get method.
@@ -78,11 +106,22 @@ func NewSettingsStore(db *database.DB, encryptionKey, storageBackend string) *Se
 		storageBackend: storageBackend,
 		cache:          make(map[string]CachedSetting, len(AllKeys)),
 		ttl:            ttl,
+		loadTimeout:    defaultLoadTimeout,
 	}
-	// lastLoad is set by loadCache (single-write-source, v2-Korrektur).
+	// A successful load sets lastLoad; a failed startup remains stale.
 	// loadCache is best-effort at startup; log but don't panic on DB error.
-	if err := s.loadCache(context.Background()); err != nil {
-		slog.Error("settings: initial cache load failed — using defaults/env", "error", err)
+	ctx, cancel := context.WithTimeout(context.Background(), s.loadTimeout)
+	defer cancel()
+	if err := s.loadCache(ctx); err != nil {
+		slog.Error("settings: initial cache load failed — using unavailable-state defaults/env", "error", err)
+		// Resolve from env and defaults alone, so that values set by the
+		// environment (such as APP_URL) apply until a load succeeds.
+		// lastLoad stays zero: the cache is stale, and the first Get after
+		// failedLoadBackoff starts a rebuild.
+		fallback := s.resolveUnavailable()
+		s.mu.Lock()
+		s.cache = fallback
+		s.mu.Unlock()
 	}
 	return s
 }
@@ -90,37 +129,114 @@ func NewSettingsStore(db *database.DB, encryptionKey, storageBackend string) *Se
 // readEnvSecret reads a secret from KEY_FILE first, falling back to KEY.
 // Unlike config.getSecret it does NOT call os.Exit on file errors; it warns
 // and falls back to the direct env var instead.
-func readEnvSecret(key string) string {
+func readEnvSecret(key string) (name, value string) {
 	if filePath := os.Getenv(key + "_FILE"); filePath != "" {
 		data, err := os.ReadFile(filepath.Clean(filePath))
 		if err != nil {
 			slog.Warn("settings: secret file unreadable, falling back to env var",
 				"key", key+"_FILE", "error", err)
 		} else if v := strings.TrimSpace(string(data)); v != "" {
-			return v
+			return key + "_FILE", v
+		}
+		if v := os.Getenv(key); v != "" {
+			return key, v
+		}
+		// A configured but unresolved file is not an absent override.
+		return key + "_FILE", ""
+	}
+	if v := os.Getenv(key); v != "" {
+		return key, v
+	}
+	return "", ""
+}
+
+// envOverride returns the environment variable that overrides kd, with its
+// value: kd.EnvVar, or kd.EnvVar+"_FILE" when the value came from that file,
+// else the first set name of kd.LegacyEnvVars (plain variables only). An
+// empty name means that no environment variable overrides the setting.
+func envOverride(kd KeyDef) (name, value string) {
+	if kd.EnvVar != "" {
+		if name, v := readEnvSecret(kd.EnvVar); name != "" {
+			return name, v
 		}
 	}
-	return os.Getenv(key)
+	for _, n := range kd.LegacyEnvVars {
+		if v := os.Getenv(n); v != "" {
+			return n, v
+		}
+	}
+	return "", ""
 }
 
 // loadCache rebuilds the in-memory cache from DB + env vars.
 // The caller must NOT hold mu when calling loadCache.
+//
+// Loads run one at a time so an earlier read cannot overwrite a later reload.
+// One deadline covers both waiting for the running load and reading the DB.
 func (s *SettingsStore) loadCache(ctx context.Context) error {
-	fresh, err := s.resolveStored(ctx, s.db.Pool)
+	return s.loadCacheFrom(ctx, s.db.Pool)
+}
+
+func (s *SettingsStore) loadCacheFrom(ctx context.Context, q Querier) (err error) {
+	timeout := s.loadTimeout
+	if timeout <= 0 {
+		timeout = defaultLoadTimeout
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	s.mu.RLock()
+	generation := s.loadGeneration
+	s.mu.RUnlock()
+	defer func() {
+		if err != nil {
+			// Preserve the last snapshot but make a failed post-commit refresh
+			// retryable, even if the previous snapshot was still within its TTL.
+			s.mu.Lock()
+			if generation == s.loadGeneration {
+				s.lastFailure.Store(time.Now().UnixNano())
+				s.lastLoad = time.Time{}
+			}
+			s.mu.Unlock()
+		}
+	}()
+	s.loadOnce.Do(func() { s.loadGate = make(chan struct{}, 1) })
+	select {
+	case s.loadGate <- struct{}{}:
+		defer func() { <-s.loadGate }()
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	s.mu.RLock()
+	revision := s.cacheRevision
+	generation = s.loadGeneration
+	s.mu.RUnlock()
+	fresh, err := s.resolveStored(ctx, q)
 	if err != nil {
 		return err
 	}
+	if s.afterLoadReadForTest != nil {
+		s.afterLoadReadForTest()
+	}
 	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if revision != s.cacheRevision {
+		return errors.New("settings: cache snapshot superseded by a committed update")
+	}
 	s.cache = fresh
+	s.loadGeneration++
 	s.lastLoad = time.Now()
-	s.mu.Unlock()
+	s.lastFailure.Store(0)
 	return nil
 }
 
 // resolveStored reads every server_settings row through q in one round-trip
-// and resolves each registered key (env > DB > default). A value that
-// cannot be resolved (it fails validation or decryption) falls back to the
-// default with a warning rather than poisoning the whole result.
+// and resolves each registered key (resolveRows).
 func (s *SettingsStore) resolveStored(ctx context.Context, q Querier) (map[string]CachedSetting, error) {
 	rows, err := q.Query(ctx, `SELECT key, value, encrypted FROM server_settings`)
 	if err != nil {
@@ -146,22 +262,57 @@ func (s *SettingsStore) resolveStored(ctx context.Context, q Querier) (map[strin
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("settings: iterate rows: %w", err)
 	}
+	return s.resolveRows(dbRows), nil
+}
 
+// resolveRows resolves each registered key from env > dbRows > default. A
+// value that cannot be resolved (validation or decryption fails) uses a
+// marked, conservative fallback rather than poisoning the whole result.
+func (s *SettingsStore) resolveRows(dbRows map[string]struct {
+	raw       string
+	encrypted bool
+}) map[string]CachedSetting {
 	fresh := make(map[string]CachedSetting, len(AllKeys))
 	for _, kd := range AllKeys {
 		cs, buildErr := s.buildCachedSetting(kd, dbRows)
 		if buildErr != nil {
-			slog.Warn("settings: could not resolve setting, using default",
+			slog.Warn("settings: could not resolve setting, using fallback",
 				"key", kd.Key, "error", buildErr)
-			cs = CachedSetting{
-				Value:     kd.Default,
-				Source:    "default",
-				Encrypted: kd.Encrypted,
+			if !cs.Locked {
+				value := kd.Default
+				if kd.UnavailableDefault != "" {
+					value = kd.UnavailableDefault
+				}
+				cs = CachedSetting{
+					Value:       value,
+					Source:      "default",
+					Encrypted:   kd.Encrypted,
+					Invalid:     true,
+					Unavailable: kd.Key == "app.url",
+				}
 			}
 		}
 		fresh[kd.Key] = cs
 	}
-	return fresh, nil
+	return fresh
+}
+
+// resolveUnavailable preserves valid explicit environment values but does not
+// grant permissions from normal installation defaults without a DB snapshot.
+func (s *SettingsStore) resolveUnavailable() map[string]CachedSetting {
+	fresh := s.resolveRows(nil)
+	for _, kd := range AllKeys {
+		cs := fresh[kd.Key]
+		if (kd.Key == "app.url" || kd.Key == "registration.mode" || kd.UnavailableDefault != "") && (cs.Source != "env" || cs.Invalid) {
+			cs.Unavailable = true
+			fresh[kd.Key] = cs
+		}
+		if kd.UnavailableDefault != "" && (cs.Source != "env" || cs.Invalid) {
+			cs.Value = kd.UnavailableDefault
+			fresh[kd.Key] = cs
+		}
+	}
+	return fresh
 }
 
 // buildCachedSetting resolves a single key's value from env > db > default.
@@ -169,21 +320,30 @@ func (s *SettingsStore) buildCachedSetting(kd KeyDef, dbRows map[string]struct {
 	raw       string
 	encrypted bool
 }) (CachedSetting, error) {
-	// 1. Env var takes precedence and locks the field.
-	if kd.EnvVar != "" {
-		if v := readEnvSecret(kd.EnvVar); v != "" {
-			if kd.Validate != nil {
-				if err := kd.Validate(v); err != nil {
-					return CachedSetting{}, fmt.Errorf("validate env %q: %w", kd.Key, err)
-				}
-			}
-			return CachedSetting{
-				Value:     v,
-				Source:    "env",
-				Locked:    true,
-				Encrypted: kd.Encrypted,
-			}, nil
+	// 1. Env var (or a legacy name of it) takes precedence and locks the field.
+	if name, v := envOverride(kd); name != "" {
+		var validationErr error
+		if v == "" {
+			validationErr = errors.New("configured environment file has no usable value")
+		} else if kd.Validate != nil {
+			validationErr = kd.Validate(v)
 		}
+		if validationErr != nil {
+			// Invalid configuration remains operator-owned. Do not expose the
+			// raw value (which may be secret) or imply an API write can fix it.
+			value := kd.Default
+			if kd.UnavailableDefault != "" {
+				value = kd.UnavailableDefault
+			}
+			return CachedSetting{Value: value, Source: "env", Locked: true, EnvVar: name, Invalid: true, Encrypted: kd.Encrypted}, fmt.Errorf("validate env %q: %w", kd.Key, validationErr)
+		}
+		return CachedSetting{
+			Value:     v,
+			Source:    "env",
+			Locked:    true,
+			EnvVar:    name,
+			Encrypted: kd.Encrypted,
+		}, nil
 	}
 
 	// 2. DB row.
@@ -232,34 +392,43 @@ func (s *SettingsStore) Get(key string) CachedSetting {
 		return CachedSetting{}
 	}
 
-	// TTL check — if stale, trigger single-flight rebuild.
-	// Readers keep seeing cached value during rebuild (no blocking).
+	// TTL check — if stale, start a background rebuild unless one is
+	// already running or the last load failed less than failedLoadBackoff
+	// ago. Readers keep seeing the cached value during the rebuild (no
+	// blocking), and a burst of stale reads starts one goroutine.
 	s.mu.RLock()
 	// NOTE: IsZero-Guard removed deliberately — if the initial loadCache in
 	// NewSettingsStore failed (DB down at startup), lastLoad stays zero and an
 	// IsZero check would block ALL future rebuild attempts. time.Since(zero) is
-	// huge → stale = true → singleflight + goroutine safely coalesce rebuilds.
+	// huge → stale = true → a Get after the backoff starts a rebuild.
 	stale := s.ttl > 0 && time.Since(s.lastLoad) > s.ttl
 	cs := s.cache[key]
 	s.mu.RUnlock()
 
-	if stale {
+	if stale && !s.inFailureBackoff() && s.rebuilding.CompareAndSwap(false, true) {
 		go s.triggerRebuild()
 	}
 	return cs
 }
 
-// triggerRebuild coalesces concurrent expiry triggers into a single loadCache
-// call via singleflight. Fire-and-forget — callers get the stale value, not
-// the refreshed one.
+// inFailureBackoff reports whether the last load failed less than
+// min(ttl, failedLoadBackoff) ago.
+func (s *SettingsStore) inFailureBackoff() bool {
+	failed := s.lastFailure.Load()
+	return failed != 0 && time.Since(time.Unix(0, failed)) < min(s.ttl, failedLoadBackoff)
+}
+
+// triggerRebuild reloads the cache, bounded by s.loadTimeout, and then frees
+// the rebuild slot that Get claimed for it. Fire-and-forget — callers get
+// the stale value, not the refreshed one.
 func (s *SettingsStore) triggerRebuild() {
-	_, _, _ = s.sfGroup.Do("cache", func() (any, error) {
-		s.rebuildCount.Add(1)
-		if err := s.loadCache(context.Background()); err != nil {
-			slog.Warn("settings: TTL rebuild failed", "error", err)
-		}
-		return nil, nil
-	})
+	defer s.rebuilding.Store(false)
+	s.rebuildCount.Add(1)
+	ctx, cancel := context.WithTimeout(context.Background(), s.loadTimeout)
+	defer cancel()
+	if err := s.loadCache(ctx); err != nil {
+		slog.Warn("settings: TTL rebuild failed", "error", err)
+	}
 }
 
 // GetAll returns all settings organised by group.
@@ -304,8 +473,7 @@ func (s *SettingsStore) Put(ctx context.Context, updates map[string]*string, adm
 	// The per-key rules do not depend on stored values: an invalid input
 	// fails before the write takes the lock.
 	s.mu.RLock()
-	locked := func(key string) bool { return s.cache[key].Locked }
-	err = validateKeys(updates, locked, s.encryptionKey)
+	err = validateKeys(updates, s.cache, s.encryptionKey)
 	s.mu.RUnlock()
 	if err != nil {
 		return nil, err
@@ -343,7 +511,7 @@ func (s *SettingsStore) Update(ctx context.Context, adminID string,
 	if len(updates) == 0 {
 		return nil, nil
 	}
-	if err := validateKeys(updates, func(key string) bool { return stored[key].Locked }, s.encryptionKey); err != nil {
+	if err := validateKeys(updates, stored, s.encryptionKey); err != nil {
 		return nil, err
 	}
 	w := Write{
@@ -431,7 +599,9 @@ func (s *SettingsStore) Update(ctx context.Context, adminID string,
 		return nil, fmt.Errorf("settings: commit: %w", err)
 	}
 
-	// Invalidate the cache.
+	// Invalidate before waiting for a reload, so a pre-commit load cannot
+	// publish as fresh if this request is canceled while it waits.
+	s.invalidateCache(changed)
 	if reloadErr := s.loadCache(ctx); reloadErr != nil {
 		slog.Error("settings: cache reload after Put failed", "error", reloadErr)
 		// Don't return the reload error — the DB write succeeded.
@@ -440,18 +610,52 @@ func (s *SettingsStore) Update(ctx context.Context, adminID string,
 	return changed, nil
 }
 
+// invalidateCache withdraws trust only for locally written security settings.
+// A committed value is not installed directly: another writer may already have
+// committed a newer value before this goroutine resumes. Only a revision-checked
+// reload can restore trust. Unrelated values retain ordinary TTL semantics.
+func (s *SettingsStore) invalidateCache(changed map[string]string) {
+	s.mu.Lock()
+	s.cacheRevision++
+	s.loadGeneration++
+	for key := range changed {
+		kd := KeysByKey[key]
+		if key == "app.url" || key == "registration.mode" || kd.UnavailableDefault != "" {
+			cs := s.cache[key]
+			if cs.Source == "env" && !cs.Invalid {
+				continue // Keep the already resolved, explicit operator policy.
+			}
+			if !cs.Locked {
+				cs = CachedSetting{Source: "default", Encrypted: kd.Encrypted}
+			}
+			cs.Value = kd.Default
+			if kd.UnavailableDefault != "" {
+				cs.Value = kd.UnavailableDefault
+			}
+			cs.Unavailable = true
+			s.cache[key] = cs
+		}
+	}
+	s.lastLoad = time.Time{}
+	s.mu.Unlock()
+}
+
 // validateKeys checks each update on its own: a registered key, not locked
 // by an environment variable, a valid value, and an encryption key for an
 // encrypted value.
-func validateKeys(updates map[string]*string, locked func(key string) bool, encryptionKey string) error {
+func validateKeys(updates map[string]*string, current map[string]CachedSetting, encryptionKey string) error {
 	for key, valPtr := range updates {
 		kd, ok := KeysByKey[key]
 		if !ok {
 			return fmt.Errorf("unknown settings key %q: %w", key, ErrValidation)
 		}
 		// Locked (env-overridden) fields cannot be changed via the API.
-		if locked(key) {
-			return fmt.Errorf("setting %q is locked by environment variable %q and cannot be changed via the API: %w", key, kd.EnvVar, ErrValidation)
+		if cs := current[key]; cs.Locked {
+			envVar := cs.EnvVar
+			if envVar == "" {
+				envVar = kd.EnvVar
+			}
+			return fmt.Errorf("setting %q is locked by environment variable %q and cannot be changed via the API: %w", key, envVar, ErrValidation)
 		}
 		if valPtr == nil {
 			continue // delete → revert to default
@@ -532,7 +736,7 @@ func (s *SettingsStore) GetInt(key string) (int, error) {
 	return n, nil
 }
 
-// waitForRebuildAfterForTest blocks until at least one rebuild has completed
+// waitForRebuildAfterForTest blocks until at least one rebuild has started
 // after the provided baseline counter, or timeout fires. Tests must capture the
 // baseline before the Get call that triggers the fire-and-forget rebuild.
 func (s *SettingsStore) waitForRebuildAfterForTest(start uint64, timeout time.Duration) error {
@@ -544,4 +748,17 @@ func (s *SettingsStore) waitForRebuildAfterForTest(start uint64, timeout time.Du
 		time.Sleep(10 * time.Millisecond)
 	}
 	return fmt.Errorf("timeout waiting for rebuild")
+}
+
+// waitForRebuildDoneAfterForTest is waitForRebuildAfterForTest that also
+// waits until no rebuild is running, so the started one has finished.
+func (s *SettingsStore) waitForRebuildDoneAfterForTest(start uint64, timeout time.Duration) error {
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		if s.rebuildCount.Load() > start && !s.rebuilding.Load() {
+			return nil
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	return fmt.Errorf("timeout waiting for rebuild to finish")
 }

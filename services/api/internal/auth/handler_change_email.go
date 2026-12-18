@@ -62,6 +62,17 @@ func (h *Handler) ChangeEmail(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if !h.Mailer.IsConfigured() {
+		httputil.WriteJSONNoCache(w, http.StatusBadRequest, map[string]string{"error": "smtp_not_configured"})
+		return
+	}
+	linkMail, err := h.Mailer.prepareLinkEmail()
+	if err != nil {
+		w.Header().Set("Retry-After", "5")
+		httputil.WriteJSONNoCache(w, http.StatusServiceUnavailable, map[string]string{"error": "configuration_unavailable"})
+		return
+	}
+
 	// Timing-equalization: do DB ops in BOTH paths to prevent enumeration.
 	exists, _ := h.DB.CheckEmailCollision(r.Context(), req.NewEmail)
 
@@ -89,7 +100,7 @@ func (h *Handler) ChangeEmail(w http.ResponseWriter, r *http.Request) {
 
 	if !exists {
 		// Send verification to the NEW email address.
-		go h.Mailer.SendChangeEmailVerification(userID, req.NewEmail, ResolveEmailLocale(user.Locale), user.Username, token)
+		go linkMail.SendChangeEmailVerification(userID, req.NewEmail, ResolveEmailLocale(user.Locale), user.Username, token)
 	}
 	// Silent drop if email collision — timing equalized, token expires in 24h.
 

@@ -6,8 +6,10 @@ import (
 )
 
 // SecurityHeaders returns middleware that sets CSP, HSTS, and other security headers.
-// isHTTPS should be true when the app is served over HTTPS (enables HSTS).
-func SecurityHeaders(isHTTPS bool) func(http.Handler) http.Handler {
+// appIsHTTPS reports whether the app is served over HTTPS, which enables HSTS.
+// It is called for every response, so it may follow a setting that changes at
+// runtime.
+func SecurityHeaders(appIsHTTPS func() bool) func(http.Handler) http.Handler {
 	// Build CSP once at init
 	csp := strings.Join([]string{
 		"default-src 'self'",
@@ -43,7 +45,7 @@ func SecurityHeaders(isHTTPS bool) func(http.Handler) http.Handler {
 			w.Header().Set("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=(), usb=()")
 			w.Header().Set("X-XSS-Protection", "0")
 
-			if isHTTPS {
+			if appIsHTTPS() {
 				w.Header().Set("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
 			}
 

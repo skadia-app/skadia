@@ -5,6 +5,12 @@ export interface SettingField {
   value: string
   source: 'env' | 'db' | 'default'
   locked?: boolean
+  /** Environment variable that locks the field, when locked. */
+  env_var?: string
+  /** The stored value or environment override is invalid. Only environment overrides remain locked. */
+  invalid?: boolean
+  /** No stored snapshot or valid explicit environment value is available. */
+  unavailable?: boolean
   has_value?: boolean
 }
 

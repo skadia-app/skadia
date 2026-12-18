@@ -1797,7 +1797,8 @@
       },
       "lockedHint": {
         "before": "Gesetzt per Umgebungsvariable - entferne",
-        "after": "aus .env, um hier zu konfigurieren"
+        "after": "aus .env, um hier zu konfigurieren",
+        "invalid": "{{envVar}} ist ungültig. Angezeigt wird der Ersatzwert. Korrigiere oder entferne diese Umgebungsvariable und starte die API neu, bevor du das Feld hier bearbeitest."
       },
       "actions": {
         "reset": "Auf Standard zurücksetzen"
@@ -1873,7 +1874,15 @@
         "openNeedsSmtp": "Offene Registrierung erfordert E-Mail-Verifizierung - SMTP zuerst konfigurieren",
         "appName": "App-Name",
         "appUrl": "App-URL",
-        "oauthRedirectHint": "OAuth-Redirect-URIs bei Strava/Google aktualisieren"
+        "oauthRedirectHint": "OAuth-Redirect-URIs bei Strava/Google aktualisieren",
+        "appUrlInvalid": "Die gespeicherte App-URL ist ungültig. Angezeigt wird ein Ersatzwert. Korrigiere die URL hier oder setze sie zurück. Bis dahin erfordern Anmelde-Cookies https.",
+        "appUrlUnavailable": "Die gespeicherte App-URL ist nicht verfügbar. Angezeigt wird ein Ersatzwert. Anmelde-Cookies erfordern https, bis die Einstellungen geladen werden können.",
+        "httpsRollbackHint": "Der Wechsel zu http löscht keine bereits im Browser gespeicherte HTTPS-Pflicht (HSTS). Der Browser kann bis zu deren Ablauf weiterhin https verlangen. Halte die https-Adresse während der Umstellung erreichbar.",
+        "httpsSwitch": {
+          "title": "Zur https-Adresse wechseln?",
+          "message": "Du nutzt Skadia über eine http-Adresse. Sobald die Server ihre Einstellungen aktualisieren, können die Sitzungserneuerung und die Anmeldung über externe Anbieter hier scheitern. Nach dem Speichern bitte Skadia unter {{url}} öffnen.",
+          "confirm": "Trotzdem speichern"
+        }
       },
       "social": {
         "title": "Social Login",

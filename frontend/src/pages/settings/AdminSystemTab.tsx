@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+import { createContext, useContext, useState, useEffect } from 'react'
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { SettingsSection } from '@/components/ui/SettingsSection'
@@ -85,6 +85,10 @@ const ENV_VAR_NAMES: Record<string, string> = {
   'timescale.compression': 'TIMESCALEDB_COMPRESSION',
 }
 
+// The loaded settings, so that a locked hint can name the variable the server
+// reports as locking the field.
+const AdminSettingsContext = createContext<SettingsResponse | null>(null)
+
 // ── Sub-components ────────────────────────────────────────────────────────────
 
 interface LockedHintProps {
@@ -93,7 +97,18 @@ interface LockedHintProps {
 
 function LockedHint({ fieldKey }: LockedHintProps) {
   const { t } = useTranslation()
-  const varName = ENV_VAR_NAMES[fieldKey] ?? fieldKey.toUpperCase().replace(/\./g, '_')
+  const settings = useContext(AdminSettingsContext)
+  const dot = fieldKey.indexOf('.')
+  const field = getField(settings, fieldKey.slice(0, dot), fieldKey.slice(dot + 1))
+  const reported = field.env_var
+  const varName = reported || ENV_VAR_NAMES[fieldKey] || fieldKey.toUpperCase().replace(/\./g, '_')
+  if (field.invalid) {
+    return (
+      <p role="alert" className="text-xs text-red-600 dark:text-red-400 mt-1">
+        {t('settings.adminSystem.lockedHint.invalid', { envVar: varName })}
+      </p>
+    )
+  }
   return (
     <p className="text-xs text-neutral-400 dark:text-neutral-500 mt-1">
       {t('settings.adminSystem.lockedHint.before')} <code className="font-mono">{varName}</code>{' '}
@@ -679,36 +694,67 @@ function RegistrationSection({ settings, smtpConfigured, onSaved }: Registration
   const { t } = useTranslation()
   const { addToast } = useToast()
   const [registrationMode, setRegistrationMode] = useState('invite')
+  const [originalRegistrationMode, setOriginalRegistrationMode] = useState('invite')
   const [appName, setAppName] = useState('')
+  const [originalAppName, setOriginalAppName] = useState('')
   const [appUrl, setAppUrl] = useState('')
   const [originalAppUrl, setOriginalAppUrl] = useState('')
   const [apiKeysEnabled, setApiKeysEnabled] = useState(true)
+  const [originalApiKeysEnabled, setOriginalApiKeysEnabled] = useState(true)
   const [saving, setSaving] = useState(false)
+  const [confirmHttpsSwitch, setConfirmHttpsSwitch] = useState(false)
 
   useEffect(() => {
     if (!settings) return
-    setRegistrationMode(getValue(settings, 'registration', 'mode') || 'invite')
-    setAppName(getValue(settings, 'app', 'name'))
+    const mode = getValue(settings, 'registration', 'mode') || 'invite'
+    setRegistrationMode(mode)
+    setOriginalRegistrationMode(mode)
+    const name = getValue(settings, 'app', 'name')
+    setAppName(name)
+    setOriginalAppName(name)
     const url = getValue(settings, 'app', 'url')
     setAppUrl(url)
     setOriginalAppUrl(url)
-    setApiKeysEnabled(getValue(settings, 'auth', 'api_keys_enabled') !== 'false')
+    const apiKeys = getValue(settings, 'auth', 'api_keys_enabled') !== 'false'
+    setApiKeysEnabled(apiKeys)
+    setOriginalApiKeysEnabled(apiKeys)
   }, [settings])
 
   const appUrlChanged = appUrl !== originalAppUrl
 
-  async function handleSave() {
+  // Session renewal and provider sign-in depend on cookies. An http page
+  // may reject the Secure cookies after the URL change reaches this server.
+  // The confirmation does not imply immediate logout on every server.
+  function handleSave() {
+    if (
+      appUrlChanged &&
+      !isLocked(settings, 'app', 'url') &&
+      appUrl.startsWith('https://') &&
+      !originalAppUrl.startsWith('https://') &&
+      !window.isSecureContext
+    ) {
+      setConfirmHttpsSwitch(true)
+      return
+    }
+    void save()
+  }
+
+  function canSave(section: string, key: string) {
+    return settings?.[section]?.[key] !== undefined && !isLocked(settings, section, key)
+  }
+
+  async function save() {
     const payload: Record<string, string | null> = {}
-    if (!isLocked(settings, 'registration', 'mode')) {
+    if (registrationMode !== originalRegistrationMode && canSave('registration', 'mode')) {
       payload['registration.mode'] = registrationMode || null
     }
-    if (!isLocked(settings, 'app', 'name')) {
+    if (appName !== originalAppName && canSave('app', 'name')) {
       payload['app.name'] = appName || null
     }
-    if (!isLocked(settings, 'app', 'url')) {
+    if (appUrlChanged && canSave('app', 'url')) {
       payload['app.url'] = appUrl || null
     }
-    if (!isLocked(settings, 'auth', 'api_keys_enabled')) {
+    if (apiKeysEnabled !== originalApiKeysEnabled && canSave('auth', 'api_keys_enabled')) {
       payload['auth.api_keys_enabled'] = apiKeysEnabled ? 'true' : 'false'
     }
     if (Object.keys(payload).length === 0) return
@@ -717,7 +763,10 @@ function RegistrationSection({ settings, smtpConfigured, onSaved }: Registration
     try {
       await putAdminSettings(payload)
       addToast({ type: 'success', title: t('settings.adminSystem.toasts.saved') })
-      setOriginalAppUrl(appUrl)
+      if ('registration.mode' in payload) setOriginalRegistrationMode(registrationMode)
+      if ('app.name' in payload) setOriginalAppName(appName)
+      if ('app.url' in payload) setOriginalAppUrl(appUrl)
+      if ('auth.api_keys_enabled' in payload) setOriginalApiKeysEnabled(apiKeysEnabled)
       onSaved()
     } catch (err) {
       addToast({
@@ -825,11 +874,24 @@ function RegistrationSection({ settings, smtpConfigured, onSaved }: Registration
             className={`${AUTH_INPUT_CLASS} ${isLocked(settings, 'app', 'url') ? 'opacity-50 cursor-not-allowed' : ''}`}
           />
           {isLocked(settings, 'app', 'url') && <LockedHint fieldKey="app.url" />}
+          {!isLocked(settings, 'app', 'url') &&
+            (getField(settings, 'app', 'url').unavailable || getField(settings, 'app', 'url').invalid) && (
+              <p role="alert" className="text-xs text-red-600 dark:text-red-400 mt-1">
+                {t(
+                  getField(settings, 'app', 'url').invalid
+                    ? 'settings.adminSystem.registration.appUrlInvalid'
+                    : 'settings.adminSystem.registration.appUrlUnavailable',
+                )}
+              </p>
+            )}
           {appUrlChanged && !isLocked(settings, 'app', 'url') && (
             <div className="flex items-start gap-2 p-2 rounded-lg bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-700 mt-1">
               <span className="text-amber-500 flex-shrink-0">⚠</span>
               <p className="text-xs text-amber-700 dark:text-amber-400">
                 {t('settings.adminSystem.registration.oauthRedirectHint')}
+                {originalAppUrl.startsWith('https://') && (appUrl.startsWith('http://') || appUrl === '') && (
+                  <span className="block mt-1">{t('settings.adminSystem.registration.httpsRollbackHint')}</span>
+                )}
               </p>
             </div>
           )}
@@ -857,6 +919,19 @@ function RegistrationSection({ settings, smtpConfigured, onSaved }: Registration
       </div>
 
       <SectionActions onSave={handleSave} onReset={handleReset} saving={saving} />
+      {confirmHttpsSwitch && (
+        <ConfirmModal
+          title={t('settings.adminSystem.registration.httpsSwitch.title')}
+          message={t('settings.adminSystem.registration.httpsSwitch.message', { url: appUrl })}
+          confirmLabel={t('settings.adminSystem.registration.httpsSwitch.confirm')}
+          confirmClass="bg-accent-DEFAULT hover:bg-accent-600"
+          onConfirm={() => {
+            setConfirmHttpsSwitch(false)
+            void save()
+          }}
+          onClose={() => setConfirmHttpsSwitch(false)}
+        />
+      )}
     </SettingsSection>
   )
 }
@@ -1278,12 +1353,14 @@ export default function AdminSystemTab() {
   }
 
   return (
-    <div className="space-y-6">
-      <SmtpSection settings={settings ?? null} onSaved={handleSaved} />
-      <EmailTemplatesSection smtpConfigured={smtpConfigured} />
-      <RegistrationSection settings={settings ?? null} smtpConfigured={smtpConfigured} onSaved={handleSaved} />
-      <SocialLoginSection settings={settings ?? null} onSaved={handleSaved} />
-      <FilesystemSection settings={settings ?? null} onSaved={handleSaved} />
-    </div>
+    <AdminSettingsContext.Provider value={settings ?? null}>
+      <div className="space-y-6">
+        <SmtpSection settings={settings ?? null} onSaved={handleSaved} />
+        <EmailTemplatesSection smtpConfigured={smtpConfigured} />
+        <RegistrationSection settings={settings ?? null} smtpConfigured={smtpConfigured} onSaved={handleSaved} />
+        <SocialLoginSection settings={settings ?? null} onSaved={handleSaved} />
+        <FilesystemSection settings={settings ?? null} onSaved={handleSaved} />
+      </div>
+    </AdminSettingsContext.Provider>
   )
 }

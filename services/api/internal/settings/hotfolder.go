@@ -22,7 +22,7 @@ func (s *SettingsStore) HotfolderMode(ctx context.Context) (string, error) {
 // user preference pass the transaction holding LockStoredShared.
 func StoredHotfolderMode(ctx context.Context, q Querier) (string, error) {
 	kd := KeysByKey["hotfolder.mode"]
-	if mode := readEnvSecret(kd.EnvVar); mode != "" {
+	if name, mode := envOverride(kd); name != "" {
 		return validHotfolderMode(mode)
 	}
 	var mode string

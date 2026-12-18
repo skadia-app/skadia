@@ -70,12 +70,16 @@ func (h *Handler) Register(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Registration mode check — before validation to avoid external calls (HIBP) on rejection.
-	if !isBootstrap {
-		if h.Settings.Get("registration.mode").Value == "invite" {
-			httputil.WriteJSONNoCache(w, http.StatusForbidden, map[string]string{"error": "registration_disabled"})
-			return
-		}
+	// Capture one trusted policy before validation or any external work.
+	mode, isActive, policyErr := passwordRegistrationPolicy(h.Settings.Get("registration.mode"), isBootstrap)
+	if policyErr != nil {
+		w.Header().Set("Retry-After", "5")
+		httputil.WriteJSONNoCache(w, http.StatusServiceUnavailable, map[string]string{"error": "configuration_unavailable"})
+		return
+	}
+	if mode == "invite" {
+		httputil.WriteJSONNoCache(w, http.StatusForbidden, map[string]string{"error": "registration_disabled"})
+		return
 	}
 
 	// Normalize email (I3).
@@ -114,9 +118,22 @@ func (h *Handler) Register(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if !isBootstrap && h.Settings.Get("registration.mode").Value == "open" && !h.Mailer.IsConfigured() {
+	// Keep admission and mail preflight tied to one SMTP observation.
+	smtpConfigured := h.Mailer.IsConfigured()
+	if mode == "open" && !smtpConfigured {
 		httputil.WriteJSONNoCache(w, http.StatusBadRequest, map[string]string{"error": "smtp_not_configured"})
 		return
+	}
+
+	var linkMail *linkMailer
+	if !isBootstrap && smtpConfigured {
+		var err error
+		linkMail, err = h.Mailer.prepareLinkEmail()
+		if err != nil {
+			w.Header().Set("Retry-After", "5")
+			httputil.WriteJSONNoCache(w, http.StatusServiceUnavailable, map[string]string{"error": "configuration_unavailable"})
+			return
+		}
 	}
 
 	// HIBP check — always, not just open mode (M12).
@@ -174,7 +191,6 @@ func (h *Handler) Register(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	} else {
-		isActive := h.Settings.Get("registration.mode").Value != "approval"
 		user, err = h.DB.CreateUserWithPasswordAndEmailTokenSeeded(r.Context(), req.Email, req.Username, hash, "email", ip, isActive, !isActive,
 			verificationTokenHash, "verification", time.Now().Add(24*time.Hour), h.seedSystemArtifactsTx,
 			database.WithInitialLocale(req.Locale))
@@ -185,24 +201,20 @@ func (h *Handler) Register(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	mode := h.Settings.Get("registration.mode").Value
-	if isBootstrap {
-		mode = "bootstrap"
-	}
 	slog.Info("auth.register", "user_id", user.ID, "mode", mode)
 	go h.DB.LogAuthEvent(h.shutdownCtx, user.ID, "register", middleware.ClientIP(r), r.UserAgent(), map[string]string{"mode": mode})
 
 	if !isBootstrap {
 		// In approval mode, notify admins about the pending registration.
-		if h.Settings.Get("registration.mode").Value == "approval" {
-			if h.Mailer.IsConfigured() {
+		if mode == "approval" {
+			if smtpConfigured {
 				go h.notifyAdminsNewRegistration(user)
 			}
 		}
 
 		// Send verification email (async) — send the RAW token, not the hash.
-		if h.Mailer.IsConfigured() {
-			h.Mailer.SendVerificationEmail(user.ID, req.Email, ResolveEmailLocale(user.Locale), req.Username, verificationToken)
+		if linkMail != nil {
+			linkMail.SendVerificationEmail(user.ID, req.Email, ResolveEmailLocale(user.Locale), req.Username, verificationToken)
 			httputil.WriteJSONNoCache(w, http.StatusCreated, map[string]string{"status": "verification_email_sent"})
 		} else {
 			httputil.WriteJSONNoCache(w, http.StatusCreated, map[string]string{"status": "created"})
@@ -230,6 +242,17 @@ func (h *Handler) ResendVerification(w http.ResponseWriter, r *http.Request) {
 		httputil.WriteJSONNoCache(w, http.StatusBadRequest, map[string]string{"error": "smtp_not_configured"})
 		return
 	}
+	if user.Email == nil {
+		httputil.WriteJSONNoCache(w, http.StatusBadRequest, map[string]string{"error": "no_email_configured"})
+		return
+	}
+	linkMail, err := h.Mailer.prepareLinkEmail()
+	if err != nil {
+		w.Header().Set("Retry-After", "5")
+		httputil.WriteJSONNoCache(w, http.StatusServiceUnavailable, map[string]string{"error": "configuration_unavailable"})
+		return
+	}
+
 	token, err := GenerateToken()
 	if err != nil {
 		httputil.WriteJSONNoCache(w, http.StatusInternalServerError, map[string]string{"error": "internal_error"})
@@ -241,11 +264,7 @@ func (h *Handler) ResendVerification(w http.ResponseWriter, r *http.Request) {
 		httputil.WriteJSONNoCache(w, http.StatusInternalServerError, map[string]string{"error": "internal_error"})
 		return
 	}
-	if user.Email == nil {
-		httputil.WriteJSONNoCache(w, http.StatusBadRequest, map[string]string{"error": "no_email_configured"})
-		return
-	}
-	go h.Mailer.SendVerificationEmail(userID, *user.Email, ResolveEmailLocale(user.Locale), user.Username, token)
+	go linkMail.SendVerificationEmail(userID, *user.Email, ResolveEmailLocale(user.Locale), user.Username, token)
 	httputil.WriteJSONNoCache(w, http.StatusOK, map[string]string{"status": "verification_email_sent"})
 }
 
@@ -290,6 +309,11 @@ func (h *Handler) ResendVerificationByEmail(w http.ResponseWriter, r *http.Reque
 			slog.Warn("resend-verification-email: SMTP not configured")
 			return
 		}
+		linkMail, err := h.Mailer.prepareLinkEmail()
+		if err != nil {
+			slog.Warn("email not queued: application URL unavailable")
+			return
+		}
 		token, err := GenerateToken()
 		if err != nil {
 			slog.Error("resend-verification-email: generate token failed", "error", err)
@@ -300,7 +324,7 @@ func (h *Handler) ResendVerificationByEmail(w http.ResponseWriter, r *http.Reque
 			slog.Error("resend-verification-email: create email token failed", "error", err)
 			return
 		}
-		h.Mailer.SendVerificationEmail(user.ID, *user.Email, ResolveEmailLocale(user.Locale), user.Username, token)
+		linkMail.SendVerificationEmail(user.ID, *user.Email, ResolveEmailLocale(user.Locale), user.Username, token)
 	}()
 }
 

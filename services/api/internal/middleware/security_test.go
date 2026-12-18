@@ -9,6 +9,11 @@ import (
 	"testing"
 )
 
+// appServedOverHTTPS returns a fixed answer for SecurityHeaders.
+func appServedOverHTTPS(https bool) func() bool {
+	return func() bool { return https }
+}
+
 func parseCSPDirectives(csp string) map[string][]string {
 	out := make(map[string][]string)
 	for raw := range strings.SplitSeq(csp, ";") {
@@ -80,12 +85,12 @@ func cspSourceListMatchesURL(sources []string, rawURL string) bool {
 func TestSecurityHeaders_PlainHTTPAndSelfHostedAssets(t *testing.T) {
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/map", nil)
-	SecurityHeaders(false)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	SecurityHeaders(appServedOverHTTPS(false))(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 	})).ServeHTTP(rec, req)
 
 	if got := rec.Header().Get("Strict-Transport-Security"); got != "" {
-		t.Errorf("HSTS should be empty when isHTTPS=false, got %q", got)
+		t.Errorf("HSTS should be empty for an HTTP app, got %q", got)
 	}
 	directives := parseCSPDirectives(rec.Header().Get("Content-Security-Policy"))
 	for _, directive := range []string{"font-src", "script-src"} {
@@ -99,7 +104,7 @@ func securityHeadersCSP(t *testing.T) map[string][]string {
 	t.Helper()
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
-	SecurityHeaders(false)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	SecurityHeaders(appServedOverHTTPS(false))(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 	})).ServeHTTP(rec, req)
 	csp := rec.Header().Get("Content-Security-Policy")
@@ -201,12 +206,12 @@ func TestSecurityHeaders_HSTSEnabledOnHTTPS(t *testing.T) {
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/map", nil)
 
-	SecurityHeaders(true)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	SecurityHeaders(appServedOverHTTPS(true))(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 	})).ServeHTTP(rec, req)
 
 	if got := rec.Header().Get("Strict-Transport-Security"); !strings.Contains(got, "max-age=") {
-		t.Errorf("expected HSTS header when isHTTPS=true, got %q", got)
+		t.Errorf("expected HSTS header for an HTTPS app, got %q", got)
 	}
 }
 
@@ -217,7 +222,7 @@ func TestSecurityHeaders_ReferrerPolicySendsOriginOnlyCrossOrigin(t *testing.T) 
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/map", nil)
 
-	SecurityHeaders(false)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	SecurityHeaders(appServedOverHTTPS(false))(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 	})).ServeHTTP(rec, req)
 

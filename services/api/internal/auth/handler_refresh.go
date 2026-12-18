@@ -140,8 +140,8 @@ func (h *Handler) clearRefreshCookie(w http.ResponseWriter) {
 	h.setAppURLCookie(w, refreshCookie("").cleared())
 }
 
-// refreshCookie describes the refresh-token cookie. It keeps the Secure rule
-// it has always had, set through setAppURLCookie.
+// refreshCookie describes the refresh-token cookie. It is set through
+// setAppURLCookie, so Secure follows the effective app.url setting.
 func refreshCookie(token string) authCookie {
 	return authCookie{
 		name:     RefreshCookieName,

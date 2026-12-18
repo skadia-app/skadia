@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -22,6 +23,14 @@ type KeyDef struct {
 	Encrypted bool               // true = AES-256-GCM at rest
 	Group     string             // e.g. "smtp" — used for API grouping
 	Validate  func(string) error // nil = no validation
+	// LegacyEnvVars are older names of EnvVar, read in this order when
+	// EnvVar is unset. They are plain variables without a _FILE variant. A
+	// value set through one of them overrides and locks the setting like
+	// EnvVar does, and an invalid one is treated like an invalid EnvVar.
+	LegacyEnvVars []string
+	// UnavailableDefault is used only when no database snapshot is available.
+	// Permission grants must not be inferred from an unreadable settings table.
+	UnavailableDefault string
 }
 
 // piiBlacklistForSchemas is a copy of shadowfs.piiBlacklistVariables kept here
@@ -366,7 +375,8 @@ var AllKeys = []KeyDef{
 		},
 	},
 	{
-		Key: "auth.api_keys_enabled", EnvVar: "AUTH_API_KEYS_ENABLED", Default: "true", Encrypted: false, Group: "auth",
+		UnavailableDefault: "false",
+		Key:                "auth.api_keys_enabled", EnvVar: "AUTH_API_KEYS_ENABLED", Default: "true", Encrypted: false, Group: "auth",
 		Validate: func(v string) error {
 			if v != "true" && v != "false" {
 				return fmt.Errorf("auth.api_keys_enabled must be 'true' or 'false', got %q", v)
@@ -387,7 +397,8 @@ var AllKeys = []KeyDef{
 		},
 	},
 	{
-		Key: "app.url", EnvVar: "APP_URL", Default: "http://localhost:5173", Encrypted: false, Group: "app",
+		Key: "app.url", EnvVar: "APP_URL", LegacyEnvVars: []string{"FRONTEND_URL"},
+		Default: "http://localhost:5173", Encrypted: false, Group: "app",
 		Validate: func(v string) error {
 			if v == "" {
 				return fmt.Errorf("app.url must not be empty")
@@ -397,6 +408,21 @@ var AllKeys = []KeyDef{
 			}
 			if !strings.HasPrefix(v, "http://") && !strings.HasPrefix(v, "https://") {
 				return fmt.Errorf("app.url must start with http:// or https://")
+			}
+			parsed, err := url.Parse(v)
+			if err != nil || parsed.Hostname() == "" {
+				return fmt.Errorf("app.url must be an absolute http:// or https:// URL with a hostname")
+			}
+			if strings.ContainsAny(v, "?#") {
+				return fmt.Errorf("app.url must not contain a query or fragment")
+			}
+			if port := parsed.Port(); port != "" {
+				n, err := strconv.Atoi(port)
+				if err != nil || n < 1 || n > 65535 {
+					return fmt.Errorf("app.url port must be between 1 and 65535")
+				}
+			} else if strings.HasSuffix(parsed.Host, ":") {
+				return fmt.Errorf("app.url must not contain an empty port")
 			}
 			return nil
 		},
@@ -472,7 +498,8 @@ var AllKeys = []KeyDef{
 		},
 	},
 	{
-		Key: "library.user_can_edit_schemas", EnvVar: "LIBRARY_USER_CAN_EDIT_SCHEMAS",
+		UnavailableDefault: "false",
+		Key:                "library.user_can_edit_schemas", EnvVar: "LIBRARY_USER_CAN_EDIT_SCHEMAS",
 		Default: "true", Encrypted: false, Group: "library",
 		Validate: func(v string) error {
 			if v != "true" && v != "false" {

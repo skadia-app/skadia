@@ -128,7 +128,7 @@ type Config struct {
 	GoogleClientID     string
 	GoogleClientSecret string
 	AppName            string // e.g. "Skadia"
-	AppURL             string // e.g. "https://fit.example.com" (used in emails, redirects)
+	AppURL             string // APP_URL or FRONTEND_URL at startup; runtime consumers read the app.url setting
 	TrustedProxyCIDRs  string // comma-separated CIDRs or bare IPs
 	MobileRedirectURI  string // e.g. "skadia://auth"
 
@@ -336,6 +336,9 @@ func Load() (*Config, error) {
 	}
 
 	// FRONTEND_URL → APP_URL unification: FRONTEND_URL is the legacy alias.
+	// The app.url setting reads the same variables in the same order
+	// (settings.KeyDef.LegacyEnvVars); only the setting also honours
+	// APP_URL_FILE.
 	if os.Getenv("APP_URL") == "" && os.Getenv("FRONTEND_URL") != "" {
 		cfg.AppURL = cfg.FrontendURL
 	}

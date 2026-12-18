@@ -437,6 +437,7 @@ func TestAPIKeys_LifecycleRevocationsAndIPScrubbing(t *testing.T) {
 
 	// 4b. AdminResetPassword (send_email: true) also revokes all keys immediately.
 	smtpSettings := settings.NewStoreForTest(map[string]string{
+		"app.url":   "https://skadia.test",
 		"smtp.host": "smtp.example.test",
 		"smtp.port": "587",
 		"smtp.from": "noreply@example.test",

@@ -3,7 +3,7 @@ import type { ReactNode } from 'react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import AdminSystemTab from './AdminSystemTab'
 
 const mocks = vi.hoisted(() => ({
@@ -201,5 +201,286 @@ describe('AdminSystemTab', () => {
     const payload = mocks.putAdminSettings.mock.calls[0][0] as Record<string, unknown>
     expect(payload['app.name']).toBe('Skadia Club')
     expect(payload).not.toHaveProperty('auth.api_keys_enabled')
+  })
+
+  it('names the variable the server reports as locking a field', async () => {
+    const loaded = await mocks.getAdminSettings()
+    mocks.getAdminSettings.mockResolvedValue({
+      ...loaded,
+      app: {
+        name: { value: 'Skadia', source: 'default' },
+        url: { value: 'https://app.example.test', source: 'env', locked: true, env_var: 'FRONTEND_URL' },
+      },
+    })
+
+    render(<AdminSystemTab />, { wrapper })
+
+    expect(await screen.findByText('FRONTEND_URL')).toBeInTheDocument()
+    expect(screen.queryByText('APP_URL')).not.toBeInTheDocument()
+    expect(screen.getByDisplayValue('https://app.example.test')).toBeDisabled()
+  })
+
+  it('identifies an unavailable stored URL rather than presenting a verified http setting', async () => {
+    const loaded = await mocks.getAdminSettings()
+    mocks.getAdminSettings.mockResolvedValue({
+      ...loaded,
+      app: { ...loaded.app, url: { value: 'http://localhost:5173', source: 'default', unavailable: true } },
+    })
+    render(<AdminSystemTab />, { wrapper })
+    expect(await screen.findByRole('alert')).toHaveTextContent('Die gespeicherte App-URL ist nicht verfügbar')
+  })
+
+  it('offers correction rather than waiting for an invalid stored URL', async () => {
+    const loaded = await mocks.getAdminSettings()
+    mocks.getAdminSettings.mockResolvedValue({
+      ...loaded,
+      app: {
+        ...loaded.app,
+        url: { value: 'http://localhost:5173', source: 'default', invalid: true, unavailable: true },
+      },
+    })
+    render(<AdminSystemTab />, { wrapper })
+    expect(await screen.findByRole('alert')).toHaveTextContent('Korrigiere die URL hier oder setze sie zurück')
+    expect(screen.getByDisplayValue('http://localhost:5173')).not.toBeDisabled()
+  })
+
+  it('explains an invalid environment URL without enabling edits', async () => {
+    const loaded = await mocks.getAdminSettings()
+    mocks.getAdminSettings.mockResolvedValue({
+      ...loaded,
+      app: {
+        ...loaded.app,
+        url: { value: 'http://localhost:5173', source: 'env', locked: true, invalid: true, env_var: 'APP_URL_FILE' },
+      },
+    })
+    render(<AdminSystemTab />, { wrapper })
+    expect(await screen.findByRole('alert')).toHaveTextContent('APP_URL_FILE ist ungültig')
+    expect(screen.getByDisplayValue('http://localhost:5173')).toBeDisabled()
+    const section = screen.getByDisplayValue('Skadia').closest('section')
+    await userEvent.click(within(section!).getByRole('button', { name: 'Speichern' }))
+    expect(mocks.putAdminSettings).not.toHaveBeenCalled()
+  })
+
+  it('omits an untouched app URL from an unrelated form save', async () => {
+    render(<AdminSystemTab />, { wrapper })
+    const name = await screen.findByDisplayValue('Skadia')
+    await userEvent.clear(name)
+    await userEvent.type(name, 'Example Club')
+    const section = name.closest('section')
+    await userEvent.click(within(section!).getByRole('button', { name: 'Speichern' }))
+    await waitFor(() => expect(mocks.putAdminSettings).toHaveBeenCalledTimes(1))
+    expect(mocks.putAdminSettings.mock.calls[0][0]).toEqual({ 'app.name': 'Example Club' })
+    expect(mocks.putAdminSettings.mock.calls[0][0]).not.toHaveProperty('app.url')
+  })
+
+  it('omits a URL edit reverted to the loaded value but sends an explicit reset', async () => {
+    render(<AdminSystemTab />, { wrapper })
+    const url = await screen.findByDisplayValue('http://localhost:5173')
+    await userEvent.type(url, '/edited')
+    await userEvent.clear(url)
+    await userEvent.type(url, 'http://localhost:5173')
+    const section = url.closest('section')!
+    await userEvent.click(within(section).getByRole('button', { name: 'Speichern' }))
+    expect(mocks.putAdminSettings).not.toHaveBeenCalled()
+    await userEvent.clear(url)
+    await userEvent.click(within(section).getByRole('button', { name: 'Speichern' }))
+    await waitFor(() => expect(mocks.putAdminSettings).toHaveBeenCalledTimes(1))
+    expect(mocks.putAdminSettings.mock.calls[0][0]).toEqual({ 'app.url': null })
+  })
+
+  it('sends only an edited URL, leaving unavailable sibling fallbacks untouched', async () => {
+    const loaded = await mocks.getAdminSettings()
+    mocks.getAdminSettings.mockResolvedValue({
+      ...loaded,
+      registration: { mode: { value: 'invite', source: 'default', unavailable: true } },
+      auth: { api_keys_enabled: { value: 'false', source: 'default', unavailable: true } },
+    })
+    render(<AdminSystemTab />, { wrapper })
+    const url = await screen.findByDisplayValue('http://localhost:5173')
+    await userEvent.clear(url)
+    await userEvent.type(url, 'http://localhost:8080')
+    await userEvent.click(within(url.closest('section')!).getByRole('button', { name: 'Speichern' }))
+    await waitFor(() =>
+      expect(mocks.putAdminSettings).toHaveBeenCalledExactlyOnceWith({ 'app.url': 'http://localhost:8080' }),
+    )
+  })
+
+  it.each(['registration.mode', 'auth.api_keys_enabled'])('saves only the changed %s value', async key => {
+    render(<AdminSystemTab />, { wrapper })
+    const name = await screen.findByDisplayValue('Skadia')
+    const section = within(name.closest('section')!)
+    if (key === 'registration.mode') {
+      await userEvent.click(section.getAllByRole('radio').find(input => input.getAttribute('value') === 'approval')!)
+    } else {
+      await userEvent.click(section.getByRole('switch', { name: 'Persönliche API-Schlüssel erlauben' }))
+    }
+    await userEvent.click(section.getByRole('button', { name: 'Speichern' }))
+    await waitFor(() =>
+      expect(mocks.putAdminSettings).toHaveBeenCalledExactlyOnceWith({
+        [key]: key === 'registration.mode' ? 'approval' : 'false',
+      }),
+    )
+  })
+
+  it('resets supported editable values explicitly', async () => {
+    const loaded = await mocks.getAdminSettings()
+    mocks.getAdminSettings.mockResolvedValue({
+      ...loaded,
+      registration: { mode: { value: 'approval', source: 'db' } },
+      auth: { api_keys_enabled: { value: 'false', source: 'db' } },
+      app: { name: { value: 'Example Club', source: 'db' }, url: { value: 'http://localhost:8080', source: 'db' } },
+    })
+    render(<AdminSystemTab />, { wrapper })
+    const name = await screen.findByDisplayValue('Example Club')
+    const section = within(name.closest('section')!)
+    await userEvent.click(section.getByRole('button', { name: 'Auf Standard zurücksetzen' }))
+    await userEvent.click(section.getByRole('button', { name: 'Speichern' }))
+    await waitFor(() =>
+      expect(mocks.putAdminSettings).toHaveBeenCalledExactlyOnceWith({
+        'registration.mode': 'invite',
+        'auth.api_keys_enabled': 'true',
+        'app.name': null,
+        'app.url': null,
+      }),
+    )
+  })
+
+  it('never sends unsupported settings, even after reset', async () => {
+    mocks.getAdminSettings.mockResolvedValue({ app: { name: { value: 'Example Club', source: 'db' } } })
+    render(<AdminSystemTab />, { wrapper })
+    const name = await screen.findByDisplayValue('Example Club')
+    const section = within(name.closest('section')!)
+    await userEvent.click(section.getByRole('button', { name: 'Auf Standard zurücksetzen' }))
+    await userEvent.click(section.getByRole('button', { name: 'Speichern' }))
+    await waitFor(() => expect(mocks.putAdminSettings).toHaveBeenCalledExactlyOnceWith({ 'app.name': null }))
+  })
+
+  it('keeps edited values dirty after a failed save and omits reverted edits', async () => {
+    mocks.putAdminSettings.mockRejectedValueOnce(new Error('Save unavailable'))
+    render(<AdminSystemTab />, { wrapper })
+    const name = await screen.findByDisplayValue('Skadia')
+    const section = within(name.closest('section')!)
+    await userEvent.type(name, ' Club')
+    const toggle = section.getByRole('switch', { name: 'Persönliche API-Schlüssel erlauben' })
+    await userEvent.click(toggle)
+    await userEvent.click(toggle)
+    await userEvent.click(section.getByRole('button', { name: 'Speichern' }))
+    await waitFor(() => expect(mocks.putAdminSettings).toHaveBeenCalledTimes(1))
+    await userEvent.click(section.getByRole('button', { name: 'Speichern' }))
+    await waitFor(() => expect(mocks.putAdminSettings).toHaveBeenCalledTimes(2))
+    for (const [payload] of mocks.putAdminSettings.mock.calls) expect(payload).toEqual({ 'app.name': 'Skadia Club' })
+  })
+
+  describe('switching the app URL to https', () => {
+    const jsdomEnv = (globalThis as unknown as { jsdom: { reconfigure: (o: { url: string }) => void } }).jsdom
+    const originalUrl = window.location.href
+    afterEach(() => {
+      jsdomEnv.reconfigure({ url: originalUrl })
+      Reflect.deleteProperty(window, 'isSecureContext')
+    })
+
+    // jsdom does not compute isSecureContext, so each page states it.
+    function openPage(pageUrl: string, secureContext: boolean) {
+      jsdomEnv.reconfigure({ url: pageUrl })
+      Object.defineProperty(window, 'isSecureContext', { value: secureContext, configurable: true })
+      render(<AdminSystemTab />, { wrapper })
+    }
+
+    async function saveSection(input: HTMLElement) {
+      const section = input.closest('section')
+      expect(section).not.toBeNull()
+      await userEvent.click(within(section!).getByRole('button', { name: 'Speichern' }))
+    }
+
+    async function enterAppUrlAndSave(pageUrl: string, secureContext: boolean, appUrl: string) {
+      openPage(pageUrl, secureContext)
+      const input = await screen.findByDisplayValue('http://localhost:5173')
+      await userEvent.clear(input)
+      await userEvent.type(input, appUrl)
+      await saveSection(input)
+    }
+
+    function storeAppUrl(url: string) {
+      mocks.getAdminSettings.mockResolvedValue({
+        registration: { mode: { value: 'invite', source: 'default' } },
+        app: {
+          name: { value: 'Skadia', source: 'default' },
+          url: { value: url, source: 'db' },
+        },
+        auth: { api_keys_enabled: { value: 'true', source: 'default' } },
+      })
+    }
+
+    it('asks first on a page that is not a secure context and saves only after confirming', async () => {
+      await enterAppUrlAndSave('http://192.0.2.10:8080/settings', false, 'https://app.example.test')
+
+      expect(await screen.findByText('Zur https-Adresse wechseln?')).toBeInTheDocument()
+      expect(screen.getByText(/https:\/\/app\.example\.test öffnen/)).toBeInTheDocument()
+      expect(mocks.putAdminSettings).not.toHaveBeenCalled()
+
+      await userEvent.click(screen.getByRole('button', { name: 'Abbrechen' }))
+      expect(screen.queryByText('Zur https-Adresse wechseln?')).not.toBeInTheDocument()
+      expect(mocks.putAdminSettings).not.toHaveBeenCalled()
+
+      const section = screen.getByDisplayValue('https://app.example.test').closest('section')
+      await userEvent.click(within(section!).getByRole('button', { name: 'Speichern' }))
+      await userEvent.click(await screen.findByRole('button', { name: 'Trotzdem speichern' }))
+      await waitFor(() => expect(mocks.putAdminSettings).toHaveBeenCalledTimes(1))
+      expect(mocks.putAdminSettings.mock.calls[0][0]).toMatchObject({ 'app.url': 'https://app.example.test' })
+    })
+
+    it('saves directly on a page served over https', async () => {
+      await enterAppUrlAndSave('https://app.example.test/settings', true, 'https://app.example.test')
+
+      await waitFor(() => expect(mocks.putAdminSettings).toHaveBeenCalledTimes(1))
+      expect(screen.queryByText('Zur https-Adresse wechseln?')).not.toBeInTheDocument()
+    })
+
+    it('saves directly on http://localhost, which browsers treat as secure', async () => {
+      await enterAppUrlAndSave('http://localhost:5173/settings', true, 'https://app.example.test')
+
+      await waitFor(() => expect(mocks.putAdminSettings).toHaveBeenCalledTimes(1))
+      expect(screen.queryByText('Zur https-Adresse wechseln?')).not.toBeInTheDocument()
+    })
+
+    it('saves an http app URL directly', async () => {
+      await enterAppUrlAndSave('http://192.0.2.10:8080/settings', false, 'http://192.0.2.10:8080')
+
+      await waitFor(() => expect(mocks.putAdminSettings).toHaveBeenCalledTimes(1))
+      expect(screen.queryByText('Zur https-Adresse wechseln?')).not.toBeInTheDocument()
+    })
+
+    it('omits an unchanged https app URL without asking for confirmation', async () => {
+      storeAppUrl('https://app.example.test')
+      openPage('http://192.0.2.10:8080/settings', false)
+      await saveSection(await screen.findByDisplayValue('https://app.example.test'))
+
+      expect(mocks.putAdminSettings).not.toHaveBeenCalled()
+      expect(screen.queryByText('Zur https-Adresse wechseln?')).not.toBeInTheDocument()
+    })
+
+    it('warns that a browser may retain HSTS when returning to http', async () => {
+      storeAppUrl('https://app.example.test')
+      openPage('https://app.example.test/settings', true)
+      const input = await screen.findByDisplayValue('https://app.example.test')
+      await userEvent.clear(input)
+      await userEvent.type(input, 'http://app.example.test')
+      expect(screen.getByText(/HTTPS-Pflicht \(HSTS\)/)).toBeInTheDocument()
+      await saveSection(input)
+      await waitFor(() => expect(mocks.putAdminSettings).toHaveBeenCalledTimes(1))
+      expect(mocks.putAdminSettings.mock.calls[0][0]).toMatchObject({ 'app.url': 'http://app.example.test' })
+    })
+
+    it('saves a change from one https app URL to another directly', async () => {
+      storeAppUrl('https://app.example.test')
+      openPage('http://192.0.2.10:8080/settings', false)
+      const input = await screen.findByDisplayValue('https://app.example.test')
+      await userEvent.clear(input)
+      await userEvent.type(input, 'https://other.example.test')
+      await saveSection(input)
+
+      await waitFor(() => expect(mocks.putAdminSettings).toHaveBeenCalledTimes(1))
+      expect(screen.queryByText('Zur https-Adresse wechseln?')).not.toBeInTheDocument()
+    })
   })
 })
