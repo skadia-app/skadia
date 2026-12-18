@@ -80,7 +80,25 @@ GH_REPO=zz-other/demo gate_deny "'repo edit' is not supported" repo edit -d "$PT
 GH_REPO=zz-other/demo gate_deny "'repo create' is not supported" repo create zz-new --public --source=. --push
 gate_deny "option -q of 'issue close'" issue close 1 -qXF../body-term.md
 gate_deny "'pr review' is not supported" pr review 1 -a
-gate_deny "'workflow run' is not supported" workflow run zz.yml -f zz=plain
+gate_deny "workflow inputs are not supported" workflow run zz.yml -f zz=plain
+gate_deny "workflow inputs are not supported" workflow run zz.yml -F zz=plain
+gate_deny "workflow inputs are not supported" workflow run zz.yml --raw-field=zz=plain
+gate_deny "workflow inputs are not supported" workflow run zz.yml --field=zz=plain
+gate_deny "workflow inputs are not supported" workflow run zz.yml -rmain -fzz=plain
+gate_deny "workflow inputs are not supported" workflow run zz.yml -Fzz=plain
+gate_deny "workflow inputs are not supported" workflow run zz.yml --json=false
+gate_deny "without exactly one workflow" workflow run
+gate_deny "without exactly one workflow" workflow run -r main
+gate_deny "without exactly one workflow" workflow run zz.yml zz-other.yml
+gate_deny "by its file name or ID" workflow run "Zz Checks"
+gate_deny "by its file name or ID" workflow run ../zz.yml
+gate_deny "by its file name or ID" workflow run 012
+gate_deny "--ref takes a branch or tag name" workflow run zz.yml --ref "zz..topic"
+gate_deny "--ref takes a branch or tag name" workflow run zz.yml -r=-zz
+gate_deny "option --zz of 'workflow run'" workflow run zz.yml --zz
+gate_deny "literal repository" workflow run zz.yml -R "zz-owner/%7Az-gated"
+gate_deny "'workflow enable' is not supported" workflow enable zz.yml
+gate_deny "'workflow disable' is not supported" workflow disable zz.yml
 gate_deny "'extension exec' is not supported" extension exec zz-test
 gate_deny "'alias set' is not supported" alias set zz 'issue create'
 gate_deny "'label create' is not supported" label create zz-label -d"$PW_A"
@@ -136,7 +154,7 @@ gate_deny "option --input" api -XPATCH "$pull" --input ../gate-escaped
 gate_deny "option --input" api -X PATCH "$pull" --input ../gate-input
 gate_deny "option --input" api -X PATCH "$pull" --input=-
 gate_deny "option --input" api -X GET "$pull" --input -
-gate_deny "'workflow run' is not supported" workflow run zz.yml --json
+gate_deny "workflow inputs are not supported" workflow run zz.yml --json
 printf '{"\\u006catitude":%s}' "$ZLAT" > "$DENY_INPUT"
 gate_deny "option --input" api -X PATCH "$pull" --input -
 printf '{"body":"bad\tcontrol\0"}' > "$DENY_INPUT"
@@ -361,6 +379,13 @@ for o in milestone add-assignee remove-assignee add-label remove-label add-proje
 done
 gg "$GR" "$TMP/in.none" issue close 1 --duplicate-of "https://example.invalid/zz-owner/$PW_A/issues/3"
 blocks "gate: private repository in a duplicate URL" private-word "argument 5"
+
+# --- workflow run without inputs ---------------------------------------------
+gate_write workflow run zz-ci.yml
+gate_write workflow run zz-ci.yaml --ref main
+gate_write workflow run 12345 -R "$GH_SLUG" -r zz/topic
+gg "$GR" "$TMP/in.none" workflow run zz-ci.yml --ref "$PW_A"
+blocks "gate: private ref of a workflow run" private-word "argument 5"
 GH_REPO="$GH_SLUG" gg "$GR" "$TMP/in.none" pr comment 1 -R "" -b "$PT_A"
 blocks "gate: empty selector cannot admit a listed term"
 GH_REPO="$GH_SLUG" gg "$GR" "$TMP/in.none" pr comment 1 --repo= -b "$PT_A"

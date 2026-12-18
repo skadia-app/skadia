@@ -327,7 +327,6 @@ variable delete
 variable set
 workflow disable
 workflow enable
-workflow run
 "
 
 # Only these commands have a write path. Each option is short:long
@@ -349,6 +348,7 @@ declare -A GH_FLAGS=(
     [issue edit]="R:repo=v -:add-assignee=v -:add-blocked-by=v -:add-blocking=v -:add-label=v -:add-project=v -:add-sub-issue=v -:attach=v b:body=v F:body-file=f m:milestone=v -:parent=v -:remove-assignee=v -:remove-blocked-by=v -:remove-blocking=v -:remove-label=v -:remove-milestone -:remove-parent -:remove-project=v -:remove-sub-issue=v -:remove-type t:title=v -:type=v"
     [release create]="R:repo=v -:discussion-category=v d:draft -:generate-notes -:latest n:notes=v F:notes-file=f -:notes-from-tag -:notes-start-tag=v p:prerelease -:target=v t:title=v -:verify-tag -:fail-on-no-commits"
     [run rerun]="d:debug -:failed j:job=v R:repo=v"
+    [workflow run]="F:field=v -:json f:raw-field=v r:ref=v R:repo=v"
 )
 
 # The line that marks a registry emptied by install-guard.sh --uninstall.
@@ -950,6 +950,19 @@ case "$CMD" in
     "pr merge")
         has_switch merge squash rebase disable-auto \
             || refuse "without --merge, --squash or --rebase the client prompts and may open an editor" "name the merge method" ;;
+    "workflow run")
+        # Inputs reach the workflow and its logs, which the gate cannot
+        # follow. Without a workflow the client prompts for one.
+        has_opt field raw-field json \
+            && refuse "workflow inputs are not supported" "start the workflow without inputs"
+        [ "${#POS[@]}" -eq 1 ] || refuse "without exactly one workflow the client prompts" "name one workflow file or ID"
+        [[ ${POS[0]} =~ ^[1-9][0-9]*$ || ${POS[0]} =~ ^[A-Za-z0-9_.-]+\.ya?ml$ ]] \
+            || refuse "the workflow must be named by its file name or ID" "name the workflow file (for example ci.yml) or its ID"
+        for ((m = 0; m < ${#OPT_NAME[@]}; m++)); do
+            [ "${OPT_NAME[m]}" = ref ] || continue
+            { [[ ${OPT_VAL[m]} != -* ]] && git check-ref-format --allow-onelevel "${OPT_VAL[m]}"; } \
+                || refuse "--ref takes a branch or tag name" "name an existing branch or tag"
+        done ;;
     "release create")
         [ "${#POS[@]}" -le 1 ] || refuse "files after the tag are uploaded as release assets" "create the release without files; upload assets by hand"
         [ "${#POS[@]}" -eq 1 ] || refuse "without a tag the client prompts" "name the tag"
