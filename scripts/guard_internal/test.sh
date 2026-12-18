@@ -5077,7 +5077,7 @@ blocks "gate: grouped file option with its value in the next argument"
 gg "$GR" "$TMP/body-term.md" pr review 5 -cF-
 refuses "gate: review with grouped stdin option"
 gg "$GR" "$TMP/in.none" issue close 1 -cF../body-term.md
-refuses "gate: issue close with attached text"
+passes "gate: issue close with attached text is literal text"
 gg "$GR" "$TMP/in.none" issue close 1 -qXF../body-term.md
 refuses "gate: issue close with unknown switch"
 if command -v script >/dev/null 2>&1; then
@@ -5143,7 +5143,7 @@ for v in "$HOME_PATH" "$COORD" "$MAIL" "$PRIV/notes"; do
     blocks "gate: privacy rule in a body ($v)" "$rule" "argument 5"
 done
 gg "$GR" "$TMP/in.none" issue close 1 --comment "about $PT_A"
-refuses "gate: issue close with private comment"
+blocks "gate: issue close with private comment" private-term "argument 5"
 gg "$GR" "$TMP/in.none" label create "$PT_A"
 refuses "gate: unlisted write command"
 gg "$GR" "$TMP/in.none" pr merge 1 --squash -A "$MAIL"

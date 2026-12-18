@@ -78,15 +78,37 @@ gate_deny "'repo create' is not supported" repo create zz --public
 GH_REPO=zz-other/demo gate_deny "'repo edit' is not supported" repo edit --visibility public
 GH_REPO=zz-other/demo gate_deny "'repo edit' is not supported" repo edit -d "$PT_A"
 GH_REPO=zz-other/demo gate_deny "'repo create' is not supported" repo create zz-new --public --source=. --push
-gate_deny "'issue close' is not supported" issue close 1 -qXF../body-term.md
+gate_deny "option -q of 'issue close'" issue close 1 -qXF../body-term.md
 gate_deny "'pr review' is not supported" pr review 1 -a
 gate_deny "'workflow run' is not supported" workflow run zz.yml -f zz=plain
 gate_deny "'extension exec' is not supported" extension exec zz-test
 gate_deny "'alias set' is not supported" alias set zz 'issue create'
 gate_deny "'label create' is not supported" label create zz-label -d"$PW_A"
 gate_deny "'project item-create' is not supported" project item-create 1 --owner zz-owner --title x --body="$PW_A"
-gate_deny "'issue reopen' is not supported" issue reopen 1 --comment="$PW_A"
-gate_deny "'issue close' is not supported" issue close 1 -c"$PW_A"
+gate_deny "--reason takes only" issue close 1 --reason "$PW_A"
+gate_deny "--reason takes only" issue close 1 -r wontfix -c plain
+gate_deny "--reason takes only" issue close 1 -r completed --reason=
+gate_deny "--duplicate-of takes" issue close 1 --duplicate-of "$PT_A"
+gate_deny "--duplicate-of takes" issue close 1 --duplicate-of=0
+gate_deny "--duplicate-of takes" issue close 1 --duplicate-of "https://example.invalid/zz-owner/zz-repo/pull/3"
+gate_deny "--duplicate-of takes" issue close 1 --duplicate-of "https://example.invalid/zz-owner/../issues/3"
+for url in "http://example.invalid/$GH_SLUG/issues/3" "https://example.invalid./$GH_SLUG/issues/3" \
+    "https://example.invalid/.../zz-gated/issues/3" "https://example.invalid/zz-owner/./issues/3" \
+    "https://example.invalid/zz-owner/.../issues/3" "https://example.invalid/$GH_SLUG/issues/3/"; do
+    gate_deny "--duplicate-of takes" issue close 1 --duplicate-of="$url"
+done
+gate_deny "--web hands" issue close 1 --web -c plain
+gate_deny "--editor writes" issue reopen 1 --editor
+gate_deny "option --title of 'issue reopen'" issue reopen 1 --title plain
+gate_deny "without an option to change" issue edit 1 2 -R "$GH_SLUG"
+gate_deny "--editor writes" issue edit 1 --editor
+gate_deny "--web hands" issue edit 1 --web
+gate_deny "--attach uploads" issue edit 1 -t plain --attach zz-attachment
+gate_deny "literal repository" issue edit "https://example.invalid/$GH_SLUG/issues/3" -R "$GH_SLUG" -t plain
+gate_deny "literal repository" issue close "https://example.invalid/zz-owner/%7Az-gated/issues/3"
+gate_deny "'issue delete' is not supported" issue delete 1 --yes
+gate_deny "'event listen' is not supported" event listen
+gate_deny "'event subscription create' is not supported" event subscription create --resource "https://example.invalid/$GH_SLUG/pull/3"
 gate_deny "'issue transfer' is not supported" issue transfer 1 zz-owner/zz-other
 printf 'plain words\n' > "$TMP/gate-key"
 printf 'about %s\n' "$PT_A" > "$TMP/gate-key-term"
@@ -307,6 +329,38 @@ gg "$GR" "$TMP/body-term.md" pr create -t "feat: x" -dF-
 blocks "gate: grouped file option reading standard input" private-term "standard input"
 gg "$GR" "$TMP/in.none" pr close 1 -cF../body-term.md
 passes "gate: attached closing comment is literal text"
+
+# --- issue close, reopen and edit ---------------------------------------------
+gate_write issue close 1 -c plain
+gate_write issue close 1 --reason "not planned" --comment "plain words"
+gate_write issue close 1 -r duplicate --duplicate-of 4
+gate_write issue close "https://example.invalid/$GH_SLUG/issues/3" --duplicate-of "https://example.invalid/$GH_SLUG/issues/4"
+gate_write issue reopen 1
+gate_write issue reopen 1 --comment plain
+gate_write issue edit 1 2 --add-label bug --remove-label zz-old --add-assignee @me
+gate_write issue edit 1 -t "Improve search results" -b plain --milestone zz-v1
+gate_write issue edit 1 --remove-milestone --type Bug --parent 4
+gg "$GR" "$TMP/in.none" issue close 1 -c"$PW_A"
+blocks "gate: private closing comment" private-word "argument 4"
+gg "$GR" "$TMP/in.none" issue reopen 1 --comment="$PW_A"
+blocks "gate: private reopening comment" private-word "argument 4"
+gg "$GR" "$TMP/in.none" issue edit 1 --body "about $PT_A"
+blocks "gate: private body of an edited issue" private-term "argument 5"
+gg "$GR" "$TMP/in.none" issue edit 1 2 --add-label "$PW_A"
+blocks "gate: private label of edited issues" private-word "argument 6"
+gg "$GR" "$TMP/in.none" issue edit 1 -F ../gate-key-term
+blocks "gate: private body file of an edited issue" private-term "file named by argument 5"
+pp_tmp_empty "$GR" "gate: private body file of an edited issue"
+gg "$GR" "$TMP/gate-key-term" issue edit 1 -F -
+blocks "gate: private body of an edited issue on standard input" private-term "standard input"
+# Every value option of issue edit is scanned, whatever it names.
+for o in milestone add-assignee remove-assignee add-label remove-label add-project remove-project \
+    type parent add-sub-issue remove-sub-issue add-blocked-by remove-blocked-by add-blocking remove-blocking; do
+    gg "$GR" "$TMP/in.none" issue edit 1 --"$o" "$PW_A"
+    blocks "gate: private value of issue edit --$o" private-word "argument 5"
+done
+gg "$GR" "$TMP/in.none" issue close 1 --duplicate-of "https://example.invalid/zz-owner/$PW_A/issues/3"
+blocks "gate: private repository in a duplicate URL" private-word "argument 5"
 GH_REPO="$GH_SLUG" gg "$GR" "$TMP/in.none" pr comment 1 -R "" -b "$PT_A"
 blocks "gate: empty selector cannot admit a listed term"
 GH_REPO="$GH_SLUG" gg "$GR" "$TMP/in.none" pr comment 1 --repo= -b "$PT_A"
@@ -330,6 +384,7 @@ gate_titles() {
 gate_titles '' pr create --body plain --title
 gate_titles '' pr edit 1 --title
 gate_titles '' issue create --body plain --title
+gate_titles '' issue edit 1 --title
 gate_titles '' release create v1 --notes plain --title
 gate_titles 'title=' api -XPATCH "$pull" -f
 
