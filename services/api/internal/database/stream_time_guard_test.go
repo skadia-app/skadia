@@ -41,14 +41,14 @@ type streamTimeWriterClass struct {
 // streamTimeWriters classifies every function that writes activity_streams
 // (collectStreamWriteSites) by what it does to the stream time range.
 var streamTimeWriters = map[string]streamTimeWriterClass{
-	"internal/database/activity_streams.go:copyStreams":         {kind: streamTimeWiden, via: "InsertStreamsTx"},
-	"internal/handler/fusion_streams.go:finalizeStreamsMerge":   {kind: streamTimeWiden},
-	"internal/database/activity_streams.go:UpdateStreamSpeeds":  {kind: streamTimeKeep},
-	"internal/handler/activity_edit_ops.go:mergeStreamFieldsTx": {kind: streamTimeKeep},
-	"internal/handler/editor.go:applyGPSEditsToStreams":         {kind: streamTimeKeep},
-	"internal/handler/editor.go:applyHREditsToStreams":          {kind: streamTimeKeep},
-	"internal/database/activity_streams.go:deleteStreams":       {kind: streamTimeAllDeleted},
-	"internal/database/gdpr_phase1.go:deleteUserDataPhase1":     {kind: streamTimeExempt},
+	"internal/database/activity_streams.go:copyStreams":                  {kind: streamTimeWiden, via: "InsertStreamsTx"},
+	"internal/handler/fusion_streams.go:finalizeStreamsMerge":            {kind: streamTimeWiden},
+	"internal/database/activity_streams.go:UpdateStreamSpeeds":           {kind: streamTimeKeep},
+	"internal/handler/activity_edit_ops.go:mergeStreamFieldsTx":          {kind: streamTimeKeep},
+	"internal/handler/editor.go:applyGPSEditsToStreams":                  {kind: streamTimeKeep},
+	"internal/handler/editor.go:applyHREditsToStreams":                   {kind: streamTimeKeep},
+	"internal/database/activity_streams.go:deleteStreams":                {kind: streamTimeAllDeleted},
+	"internal/database/gdpr_purge_table_cleanup.go:deleteUserDataPhase1": {kind: streamTimeExempt},
 }
 
 // streamTimeCarriers are the helpers that keep a range valid across a write,
