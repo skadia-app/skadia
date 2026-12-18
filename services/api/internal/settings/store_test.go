@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -661,5 +662,77 @@ func TestSettingsStoreWaitsAfterFailedLoad(t *testing.T) {
 	readFor(300 * time.Millisecond)
 	if n := store.rebuildCountForTest(); n != 1 {
 		t.Errorf("rebuilds = %d, want 1", n)
+	}
+}
+
+// TestSettingsStoreRebuildDoesNotOverwriteNewerReload checks that a
+// background rebuild that read the table before a Put committed cannot
+// store its older rows over the reload that the Put started afterwards.
+func TestSettingsStoreRebuildDoesNotOverwriteNewerReload(t *testing.T) {
+	t.Setenv("SMTP_HOST", "")
+	t.Setenv("SMTP_HOST_FILE", "")
+	pool := settingsTestPool(t)
+	ctx := context.Background()
+	setSetting(t, pool, "smtp.host", "old.example.test")
+	store := newTestSettingsStore(t, pool)
+
+	// Hold the first load (the rebuild) after it has read the table.
+	readDone, proceed := make(chan struct{}), make(chan struct{})
+	var loads atomic.Int32
+	store.afterLoadReadForTest = func() {
+		if loads.Add(1) == 1 {
+			close(readDone)
+			<-proceed
+		}
+	}
+	released := false
+	release := func() {
+		if !released {
+			released = true
+			close(proceed)
+		}
+	}
+	t.Cleanup(release)
+
+	store.setLastLoadForTest(time.Now().Add(-time.Hour))
+	baseline := store.rebuildCountForTest()
+	_ = store.Get("smtp.host")
+	select {
+	case <-readDone:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the rebuild did not read the table")
+	}
+
+	putDone := make(chan error, 1)
+	go func() {
+		v := "new.example.test"
+		_, err := store.Put(ctx, map[string]*string{"smtp.host": &v}, "")
+		putDone <- err
+	}()
+	// Without serialised loads the Put finishes here, reload included.
+	var putErr error
+	finished := false
+	select {
+	case putErr = <-putDone:
+		finished = true
+	case <-time.After(500 * time.Millisecond):
+	}
+	release()
+	if !finished {
+		select {
+		case putErr = <-putDone:
+		case <-time.After(5 * time.Second):
+			t.Fatal("Put did not finish after the rebuild was released")
+		}
+	}
+	if putErr != nil {
+		t.Fatal(putErr)
+	}
+	if err := store.waitForRebuildDoneAfterForTest(baseline, 5*time.Second); err != nil {
+		t.Fatal(err)
+	}
+
+	if got := store.Get("smtp.host").Value; got != "new.example.test" {
+		t.Errorf("smtp.host = %q after Put, want new.example.test", got)
 	}
 }

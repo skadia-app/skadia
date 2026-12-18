@@ -53,6 +53,11 @@ type SettingsStore struct {
 	rebuilding   atomic.Bool   // a background rebuild is running; set by Get, cleared by triggerRebuild
 	rebuildCount atomic.Uint64 // background rebuilds started; for tests
 	lastFailure  atomic.Int64  // UnixNano of the last failed load; 0 after a successful one
+
+	loadMu sync.Mutex // serialises loadCache, see there
+	// afterLoadReadForTest, when set, runs in loadCache between reading the
+	// table and storing the result. Tests only.
+	afterLoadReadForTest func()
 }
 
 // defaultLoadTimeout bounds the startup load and each background rebuild. A
@@ -155,11 +160,25 @@ func envOverride(kd KeyDef) (name, value string) {
 
 // loadCache rebuilds the in-memory cache from DB + env vars.
 // The caller must NOT hold mu when calling loadCache.
+//
+// Loads run one at a time (loadMu). Each load stores what it read, so
+// without the lock a background rebuild that read the table before a Put
+// committed could store its older rows after the reload Put starts once
+// its commit is done, and the saving process would serve the old values
+// until the TTL expires again. Serialised, a load started after a commit
+// always stores last. A lock is simpler to reason about than comparing load
+// generations; its cost is that a Put may wait for a running rebuild,
+// which normally takes milliseconds and at most loadTimeout.
 func (s *SettingsStore) loadCache(ctx context.Context) error {
+	s.loadMu.Lock()
+	defer s.loadMu.Unlock()
 	fresh, err := s.resolveStored(ctx, s.db.Pool)
 	if err != nil {
 		s.lastFailure.Store(time.Now().UnixNano())
 		return err
+	}
+	if s.afterLoadReadForTest != nil {
+		s.afterLoadReadForTest()
 	}
 	s.lastFailure.Store(0)
 	s.mu.Lock()
