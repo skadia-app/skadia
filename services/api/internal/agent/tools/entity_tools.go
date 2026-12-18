@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+
+	"github.com/skadia-app/skadia/services/api/internal/database"
 )
 
 type resolveEntityArgs struct {
@@ -41,7 +43,7 @@ func RegisterEntityTools(reg *Registry) {
 func ResolveEntityTool() *Tool {
 	return &Tool{
 		Name:        "resolve_entity",
-		Description: "Resolve a user-owned activity, gear item, tag, planned route, or segment by partial name before using an ID-based tool.",
+		Description: "Resolve a user-owned activity, gear item, tag, or planned route, or a visible segment, by partial name before using an ID-based tool.",
 		InputSchema: json.RawMessage(`{"type":"object","required":["entity_type","query"],"properties":{"entity_type":{"type":"string","enum":["activity","gear","tag","route","segment"]},"query":{"type":"string","minLength":1},"limit":{"type":"integer","minimum":1,"maximum":20}},"additionalProperties":false}`),
 		Permission:  PermissionRead,
 		IsUserOwned: true,
@@ -115,15 +117,8 @@ func executeResolveEntity(ctx context.Context, deps *Deps, userID string, raw js
 			LIMIT $3`
 		params = []any{userID, query, limit}
 	case "segment":
-		sql = `
-			SELECT DISTINCT s.id::text, s.name, 'segment' AS entity_type, s.sport_group, s.distance_m, s.effort_count
-			FROM segments s
-			LEFT JOIN segment_efforts se ON se.segment_id = s.id AND se.user_id = $1
-			WHERE s.name ILIKE $2
-			  AND (s.created_by = $1 OR s.visibility = 'public' OR se.id IS NOT NULL)
-			ORDER BY effort_count DESC NULLS LAST, name ASC
-			LIMIT $3`
-		params = []any{userID, query, limit}
+		sql = resolveSegmentEntitySQL()
+		params = []any{query, limit}
 	default:
 		return nil, fmt.Errorf("unsupported entity_type: %s", args.EntityType)
 	}
@@ -132,6 +127,16 @@ func executeResolveEntity(ctx context.Context, deps *Deps, userID string, raw js
 		return nil, err
 	}
 	return map[string]any{"entity_type": args.EntityType, "query": strings.TrimSpace(args.Query), "matches": rows, "count": len(rows)}, nil
+}
+
+func resolveSegmentEntitySQL() string {
+	return `
+		SELECT s.id::text, s.name, 'segment' AS entity_type, s.sport_group, s.distance_m, s.effort_count
+		FROM segments s
+		WHERE s.name ILIKE $1
+		  AND ` + database.VisibleSegmentAccessForCurrentUserSQL("s") + `
+		ORDER BY effort_count DESC NULLS LAST, name ASC
+		LIMIT $2`
 }
 
 func executeFindGear(ctx context.Context, deps *Deps, userID string, raw json.RawMessage) (any, error) {

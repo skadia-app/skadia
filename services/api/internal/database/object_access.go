@@ -499,32 +499,48 @@ func visibleSegmentAccessSQL(alias, userExpr, adminExpr string) string {
 }
 
 func visibleSegmentAccessWithScopesSQL(alias, userExpr, adminExpr, resolvedScopesExpr string) string {
-	scopeClause := ""
+	grantExpr := fmt.Sprintf(`EXISTS (
+		SELECT 1
+		FROM object_access_scopes oas
+		JOIN object_access_grants oag ON oag.access_scope_id = oas.id
+		WHERE oas.id = %s.access_scope_id
+		  AND oas.revoked_at IS NULL
+		  AND oag.revoked_at IS NULL
+		  AND oag.permission = 'view'
+		  AND oag.principal_kind = 'user'
+		  AND oag.principal_user_id = %s
+	)`, alias, userExpr)
 	if strings.TrimSpace(resolvedScopesExpr) != "" {
-		scopeClause = fmt.Sprintf(" OR %s.access_scope_id = ANY(%s)", alias, resolvedScopesExpr)
+		grantExpr += fmt.Sprintf(" OR %s.access_scope_id = ANY(%s)", alias, resolvedScopesExpr)
 	}
+	return visibleSegmentAccessWithGrantSQL(alias, userExpr, adminExpr, grantExpr)
+}
+
+// VisibleSegmentAccessForCurrentUserSQL applies segment visibility for a
+// transaction-bound account without an administrative override or link scopes.
+// The caller must set app.current_user_id transaction-locally before querying.
+// The existing bounded grant helper works with the restricted reader as well as
+// the application pool, without direct reads of the access-control tables.
+// alias must be a trusted SQL identifier, never user input.
+func VisibleSegmentAccessForCurrentUserSQL(alias string) string {
+	return visibleSegmentAccessWithGrantSQL(
+		alias,
+		"NULLIF(current_setting('app.current_user_id', true), '')::uuid",
+		"false",
+		fmt.Sprintf("public.skadia_current_user_can_view_access_scope(%s.access_scope_id)", alias),
+	)
+}
+
+func visibleSegmentAccessWithGrantSQL(alias, userExpr, adminExpr, grantExpr string) string {
 	return fmt.Sprintf(`(
 		%s.visibility = 'public'
 		OR %s.created_by = %s
 		OR %s = true
 		OR (
 			%s.visibility = 'shared'
-			AND (
-				EXISTS (
-					SELECT 1
-					FROM object_access_scopes oas
-					JOIN object_access_grants oag ON oag.access_scope_id = oas.id
-					WHERE oas.id = %s.access_scope_id
-					  AND oas.revoked_at IS NULL
-					  AND oag.revoked_at IS NULL
-					  AND oag.permission = 'view'
-					  AND oag.principal_kind = 'user'
-					  AND oag.principal_user_id = %s
-				)
-				%s
-			)
+			AND (%s)
 		)
-	)`, alias, alias, userExpr, adminExpr, alias, alias, userExpr, scopeClause)
+	)`, alias, alias, userExpr, adminExpr, alias, grantExpr)
 }
 
 func sharedSegmentAccessWithScopesSQL(alias, userExpr, adminExpr, resolvedScopesExpr string) string {
