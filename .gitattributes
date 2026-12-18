@@ -27,3 +27,47 @@
 *.pdf binary
 *.zip binary
 *.gz binary
+
+# Generated files whose agreement with their source is enforced by a required
+# CI check (see .github/workflows/tests.yml). Hosted diffs collapse them by
+# default. Generated files without such a check (e.g. generatedBasemapAssets.ts)
+# and lock files stay visible.
+# Sport taxonomy generator (scripts/generate-sport-taxonomy.sh --check).
+services/api/internal/sport/taxonomy_generated.go linguist-generated=true
+services/api/internal/sport/modifiers_generated.go linguist-generated=true
+services/api/internal/sport/projections_generated.go linguist-generated=true
+services/api/internal/sport/aliases_generated.go linguist-generated=true
+services/api/internal/sport/predicate_validation_generated.sql linguist-generated=true
+services/api/internal/bestefforts/records_projection_generated.go linguist-generated=true
+frontend/src/lib/generatedSportTaxonomy.ts linguist-generated=true
+frontend/src/lib/generatedSportModifiers.ts linguist-generated=true
+frontend/src/lib/generatedSportFilterProjections.ts linguist-generated=true
+frontend/src/lib/generatedSegmentProjections.ts linguist-generated=true
+frontend/src/lib/generatedRuleProjections.ts linguist-generated=true
+frontend/src/lib/generatedRecordProjections.ts linguist-generated=true
+frontend/src/lib/generatedSportAliases.ts linguist-generated=true
+frontend/src/lib/generatedGearDefaultProjections.ts linguist-generated=true
+# Applicable modifier generator (scripts/generate-applicable-modifiers.sh --check).
+services/api/internal/bestefforts/applicable_modifiers_generated.go linguist-generated=true
+services/api/internal/dataimport/applicable_modifiers_generated.go linguist-generated=true
+services/api/internal/gear/applicable_modifiers_generated.go linguist-generated=true
+services/api/internal/heatmap/applicable_modifiers_generated.go linguist-generated=true
+services/api/internal/routefilter/applicable_modifiers_generated.go linguist-generated=true
+services/api/internal/rules/applicable_modifiers_generated.go linguist-generated=true
+services/api/internal/shadowfs/applicable_modifiers_generated.go linguist-generated=true
+services/api/internal/sporttaxgen/subsystems_generated.go linguist-generated=true
+services/api/internal/applicablemodifiers/subsystem_registry_schema.json linguist-generated=true
+config/sport-taxonomy/schema/_subsystems_enum.schema.json linguist-generated=true
+frontend/src/lib/generatedGearApplicableModifiers.ts linguist-generated=true
+frontend/src/lib/generatedHeatmapApplicableModifiers.ts linguist-generated=true
+frontend/src/lib/generatedQuickEditApplicableModifiers.ts linguist-generated=true
+frontend/src/lib/generatedRoutingApplicableModifiers.ts linguist-generated=true
+frontend/src/lib/generatedRulesApplicableModifiers.ts linguist-generated=true
+# System tag generator (scripts/generate-tags.sh --check).
+services/api/internal/tags/system_tags_generated.go linguist-generated=true
+frontend/src/lib/generatedSystemTags.ts linguist-generated=true
+# Gear schema generator (scripts/generate-gear-schema.sh --check).
+services/api/internal/gear/schema_generated.go linguist-generated=true
+frontend/src/lib/generatedGearSchema.ts linguist-generated=true
+# Rule catalog generator, verified by TestCheckedInCatalog in the Go tests.
+frontend/src/lib/ruleCatalog.generated.ts linguist-generated=true

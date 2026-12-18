@@ -6,26 +6,34 @@ import { resolve } from 'node:path'
 // Resolve repo root relative to the frontend working directory used by vitest.
 const repoRoot = resolve('..') // frontend/ is one level below repo root
 
+// CI sets SKADIA_SKIP_GO_GENERATOR_TEST=1 on the frontend jobs, which have no Go
+// toolchain; the job "Tests / Sport taxonomy generator" runs the same check.
+const skipGoGenerator = process.env.SKADIA_SKIP_GO_GENERATOR_TEST === '1'
+
 describe('generatedGearSchema drift guard', () => {
-  it('generatedGearSchema.ts is in sync with config/gear-schema.yaml', () => {
-    // Call geargen --check via go run; it exits non-zero and prints a message
-    // if either generated file differs from what the YAML would produce.
-    try {
-      execFileSync('go', ['run', './cmd/geargen', '--repo-root', repoRoot, '--check'], {
-        cwd: resolve(repoRoot, 'services', 'api'),
-        encoding: 'utf8',
-        stdio: ['ignore', 'pipe', 'pipe'],
-      })
-    } catch (err: unknown) {
-      const msg =
-        (err as { stderr?: string; stdout?: string }).stderr ?? (err as { message?: string }).message ?? String(err)
-      throw new Error(
-        `frontend/src/lib/generatedGearSchema.ts is out of sync with config/gear-schema.yaml.\n` +
-          `Run ./scripts/generate-gear-schema.sh and commit the result.\n\n` +
-          msg,
-      )
-    }
-  }, 30_000)
+  it.skipIf(skipGoGenerator)(
+    'generatedGearSchema.ts is in sync with config/gear-schema.yaml',
+    () => {
+      // Call geargen --check via go run; it exits non-zero and prints a message
+      // if either generated file differs from what the YAML would produce.
+      try {
+        execFileSync('go', ['run', './cmd/geargen', '--repo-root', repoRoot, '--check'], {
+          cwd: resolve(repoRoot, 'services', 'api'),
+          encoding: 'utf8',
+          stdio: ['ignore', 'pipe', 'pipe'],
+        })
+      } catch (err: unknown) {
+        const msg =
+          (err as { stderr?: string; stdout?: string }).stderr ?? (err as { message?: string }).message ?? String(err)
+        throw new Error(
+          `frontend/src/lib/generatedGearSchema.ts is out of sync with config/gear-schema.yaml.\n` +
+            `Run ./scripts/generate-gear-schema.sh and commit the result.\n\n` +
+            msg,
+        )
+      }
+    },
+    30_000,
+  )
 
   it('generatedGearSchema.ts starts with the canonical codegen header', () => {
     const content = readFileSync('src/lib/generatedGearSchema.ts', 'utf8')

@@ -129,6 +129,17 @@ jobs:
           go-version-file: services/api/go.mod
           cache: false
 
+      - name: Check Go formatting
+        # Needs only the toolchain, so it runs before the cache restore and
+        # a formatting error fails the job without waiting for it.
+        run: |
+          unformatted="$(gofmt -l services/api)"
+          if [ -n "$unformatted" ]; then
+            echo "::error::Run gofmt -w on these files:"
+            echo "$unformatted"
+            exit 1
+          fi
+
       - name: Restore Go caches
         # actions/cache v6.1.0 - pinned by SHA. Only this job saves the Go
         # caches, and only on pushes to main; every run restores the newest.
@@ -142,24 +153,19 @@ jobs:
             go-${{ runner.os }}-${{ hashFiles('services/api/go.mod', 'services/api/go.sum') }}-
             go-${{ runner.os }}-
 
-      - name: Check Go formatting
-        run: |
-          unformatted="$(gofmt -l services/api)"
-          if [ -n "$unformatted" ]; then
-            echo "::error::Run gofmt -w on these files:"
-            echo "$unformatted"
-            exit 1
-          fi
-
       - name: Run go vet
         run: |
           (cd services/api && go vet ./...)
 
       - name: Compile all test binaries
-        # Compiles every test binary without running it (-exec /bin/true),
-        # so no database is needed; on main it fills the cache that later
-        # runs restore. Same coverage flags as the test shards, whose
-        # instrumented builds share no cache entries with plain ones.
+        # Only on pushes to main, where it fills the cache that later runs
+        # restore. On pull requests the four test shards and the migration
+        # job compile every package of services/api anyway (package
+        # selection: scripts/go-test-shard.sh). Compiles every test binary
+        # without running it (-exec /bin/true), so no database is needed.
+        # Same coverage flags as the test shards, whose instrumented builds
+        # share no cache entries with plain ones.
+        if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
         run: |
           (cd services/api && go test -exec /bin/true -cover -coverpkg=./... ./...)
 
@@ -247,7 +253,7 @@ jobs:
         run: |
           if ! command -v psql >/dev/null 2>&1; then
             sudo apt-get update -o Acquire::Retries=3
-            sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends postgresql-client
+            sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -o Acquire::Retries=3 --no-install-recommends postgresql-client
           fi
 
       - name: Run Go tests
@@ -332,23 +338,14 @@ jobs:
           persist-credentials: false
 
       - name: Set up Go
-        # actions/setup-go v7.1.0 - pinned by SHA. Cache: see go-checks.
+        # actions/setup-go v7.1.0 - pinned by SHA. No Go cache here: the
+        # generators build little, and restoring the caches takes longer
+        # than the build they would save. Modules come from the Go proxy on
+        # every run (measured faster than restoring a cache).
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
         with:
           go-version-file: services/api/go.mod
           cache: false
-
-      - name: Restore Go caches
-        # actions/cache v6.1.0 - pinned by SHA. Saved by go-checks on main.
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
-        with:
-          path: |
-            ~/.cache/go-build
-            ~/go/pkg/mod
-          key: go-${{ runner.os }}-${{ hashFiles('services/api/go.mod', 'services/api/go.sum') }}-${{ github.sha }}
-          restore-keys: |
-            go-${{ runner.os }}-${{ hashFiles('services/api/go.mod', 'services/api/go.sum') }}-
-            go-${{ runner.os }}-
 
       - name: Check generated sport taxonomy artifacts
         run: scripts/generate-sport-taxonomy.sh --check
@@ -422,8 +419,8 @@ jobs:
 
       - name: Install PostgreSQL client
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends postgresql-client
+          sudo apt-get update -o Acquire::Retries=3
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -o Acquire::Retries=3 --no-install-recommends postgresql-client
 
       - name: Check migration numbering finalized
         env:
@@ -625,27 +622,6 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Set up Go
-        # actions/setup-go v7.1.0 - pinned by SHA. Needed by
-        # generatedGearSchema.test.ts which invokes `go run ./cmd/geargen --check`.
-        # Cache: see go-checks.
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
-        with:
-          go-version-file: services/api/go.mod
-          cache: false
-
-      - name: Restore Go caches
-        # actions/cache v6.1.0 - pinned by SHA. Saved by go-checks on main.
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
-        with:
-          path: |
-            ~/.cache/go-build
-            ~/go/pkg/mod
-          key: go-${{ runner.os }}-${{ hashFiles('services/api/go.mod', 'services/api/go.sum') }}-${{ github.sha }}
-          restore-keys: |
-            go-${{ runner.os }}-${{ hashFiles('services/api/go.mod', 'services/api/go.sum') }}-
-            go-${{ runner.os }}-
-
       - name: Set up Node
         # actions/setup-node v7.1.0 - pinned by SHA.
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
@@ -663,6 +639,9 @@ jobs:
         working-directory: frontend
         env:
           SHARD: ${{ matrix.shard }}
+          # The generator drift test needs Go; Tests / Sport taxonomy
+          # generator runs the same check (scripts/generate-gear-schema.sh).
+          SKADIA_SKIP_GO_GENERATOR_TEST: '1'
         # Coverage settings: vite.config.ts.
         run: npm test -- --shard="$SHARD/3" --coverage
 
