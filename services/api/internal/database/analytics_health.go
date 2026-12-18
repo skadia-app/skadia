@@ -56,11 +56,8 @@ type HRVCorrelationPoint struct {
 	DailyTSS float64 `json:"daily_tss"`
 }
 
-// GetHRVCorrelation loads paired HRV/TSS data for Pearson-correlation analysis.
-// TSS is summed from activities on the day *before* the HRV measurement.
-// HRV source: health_readiness_scores.hrv_weekly_avg_ms (rolling 7-day average from Garmin).
-func (db *DB) GetHRVCorrelation(ctx context.Context, userID string, from, to time.Time) ([]HRVCorrelationPoint, error) {
-	rows, err := db.Pool.Query(ctx, `
+func hrvCorrelationQuery() string {
+	return `
 		SELECT
 			h.calendar_date        AS date,
 			h.hrv_weekly_avg_ms::float AS rmssd,
@@ -68,13 +65,20 @@ func (db *DB) GetHRVCorrelation(ctx context.Context, userID string, from, to tim
 		FROM health_readiness_scores h
 		LEFT JOIN activities a
 			ON  a.user_id      = h.user_id
-			AND (a.started_at AT TIME ZONE COALESCE(a.timezone, 'UTC'))::date = h.calendar_date - INTERVAL '1 day'
+			AND ` + activityLocalDateSQL("a") + ` = h.calendar_date - INTERVAL '1 day'
 		WHERE h.user_id = $1
 		  AND h.hrv_weekly_avg_ms IS NOT NULL
 		  AND h.calendar_date BETWEEN $2::date AND $3::date
 		GROUP BY h.calendar_date, h.hrv_weekly_avg_ms
 		ORDER BY date
-	`, userID, from.Format("2006-01-02"), to.Format("2006-01-02"))
+	`
+}
+
+// GetHRVCorrelation loads paired HRV/TSS data for Pearson-correlation analysis.
+// TSS is summed from activities on the day *before* the HRV measurement.
+// HRV source: health_readiness_scores.hrv_weekly_avg_ms (rolling 7-day average from Garmin).
+func (db *DB) GetHRVCorrelation(ctx context.Context, userID string, from, to time.Time) ([]HRVCorrelationPoint, error) {
+	rows, err := db.Pool.Query(ctx, hrvCorrelationQuery(), userID, from.Format("2006-01-02"), to.Format("2006-01-02"))
 	if err != nil {
 		return nil, fmt.Errorf("get hrv correlation: %w", err)
 	}

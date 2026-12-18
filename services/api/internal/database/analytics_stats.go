@@ -47,7 +47,7 @@ func (db *DB) GetLifetimeStats(ctx context.Context, userID string, whereClause s
 			COALESCE(SUM(moving_time_s), 0)                            AS total_moving_time_s,
 			COALESCE(SUM(elapsed_time_s), 0)                           AS total_elapsed_time_s,
 			COALESCE(SUM(total_calories), 0)                           AS total_calories,
-			COUNT(DISTINCT (a.started_at AT TIME ZONE COALESCE(a.timezone, 'UTC'))::date) AS active_days,
+			COUNT(DISTINCT ` + activityLocalDateSQL("a") + `) AS active_days,
 			0::bigint                                                  AS countries,
 			COALESCE(SUM(COALESCE(lift_count, 0)), 0)                  AS lift_ride_count,
 			COALESCE(SUM(COALESCE(lift_ascent_m, 0)), 0)               AS lift_ascent_m,
@@ -128,7 +128,7 @@ func (db *DB) GetEddingtonData(ctx context.Context, userID string, metric string
 		FROM activities a
 		WHERE a.user_id = $1
 		  AND NOT a.is_group_secondary` + whereClause + `
-		GROUP BY (a.started_at AT TIME ZONE COALESCE(a.timezone, 'UTC'))::date
+		GROUP BY ` + activityLocalDateSQL("a") + `
 		ORDER BY value DESC`
 
 	allArgs := append([]any{userID}, args...)
@@ -326,7 +326,7 @@ func (db *DB) GetYearlyOverview(ctx context.Context, userID string) ([]YearlyOve
 // Used for streak calculation.
 func (db *DB) GetActiveDays(ctx context.Context, userID string) ([]time.Time, error) {
 	query := `
-		SELECT DISTINCT (started_at AT TIME ZONE COALESCE(timezone, 'UTC'))::date AS day
+		SELECT DISTINCT ` + activityLocalDateSQL("") + ` AS day
 		FROM activities
 		WHERE user_id = $1
 		  AND NOT is_group_secondary
