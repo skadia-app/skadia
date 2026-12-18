@@ -145,4 +145,25 @@ describe('AdminStorageLimitsSection', () => {
       })
     })
   })
+
+  it('names the variable the server reports as locking a field', async () => {
+    vi.mocked(getAdminSettings).mockResolvedValue({
+      limits: {
+        max_upload_bytes: { value: '52428800', source: 'env', locked: true, env_var: 'EXAMPLE_UPLOAD_VAR' },
+        max_user_storage_bytes: { value: '0', source: 'env', locked: true },
+        max_activity_photos_per_activity: { value: '100', source: 'default' },
+        max_route_photos_per_route: { value: '0', source: 'db' },
+      },
+      library: {
+        keep_versions: { value: '1', source: 'default' },
+      },
+    })
+
+    renderSection()
+
+    // The reported name wins; without one the static name is shown.
+    expect(await screen.findByText('Per EXAMPLE_UPLOAD_VAR gesperrt')).toBeTruthy()
+    expect(screen.getByText('Per MAX_USER_STORAGE_BYTES gesperrt')).toBeTruthy()
+    expect(screen.queryByText('Per MAX_UPLOAD_SIZE gesperrt')).toBeNull()
+  })
 })

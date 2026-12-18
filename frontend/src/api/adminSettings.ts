@@ -5,6 +5,8 @@ export interface SettingField {
   value: string
   source: 'env' | 'db' | 'default'
   locked?: boolean
+  /** Environment variable that locks the field, when locked. */
+  env_var?: string
   has_value?: boolean
 }
 

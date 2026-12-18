@@ -202,4 +202,21 @@ describe('AdminSystemTab', () => {
     expect(payload['app.name']).toBe('Skadia Club')
     expect(payload).not.toHaveProperty('auth.api_keys_enabled')
   })
+
+  it('names the variable the server reports as locking a field', async () => {
+    const loaded = await mocks.getAdminSettings()
+    mocks.getAdminSettings.mockResolvedValue({
+      ...loaded,
+      app: {
+        name: { value: 'Skadia', source: 'default' },
+        url: { value: 'https://app.example.test', source: 'env', locked: true, env_var: 'FRONTEND_URL' },
+      },
+    })
+
+    render(<AdminSystemTab />, { wrapper })
+
+    expect(await screen.findByText('FRONTEND_URL')).toBeInTheDocument()
+    expect(screen.queryByText('APP_URL')).not.toBeInTheDocument()
+    expect(screen.getByDisplayValue('https://app.example.test')).toBeDisabled()
+  })
 })

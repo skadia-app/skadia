@@ -31,9 +31,11 @@ function fieldOf(
 
 // ── Sub-component: locked hint ────────────────────────────────────────────────
 
-function LockedHint({ settingsKey }: { settingsKey: string }) {
+// The server names the variable that locks the field (env_var); the static
+// map covers servers that do not report it.
+function LockedHint({ settingsKey, field }: { settingsKey: string; field: SettingField | undefined }) {
   const { t } = useTranslation()
-  const envVar = ENV_VARS[settingsKey] ?? settingsKey
+  const envVar = field?.env_var || ENV_VARS[settingsKey] || settingsKey
   return (
     <p className="mt-1 text-xs text-amber-600 dark:text-amber-400">
       {t('settings.adminStorageLimits.lockedHint', { envVar })}
@@ -51,6 +53,7 @@ interface NumberFieldProps {
   placeholder?: string
   locked: boolean
   settingsKey: string
+  field: SettingField | undefined
   min?: number
   onChange: (v: string) => void
 }
@@ -63,6 +66,7 @@ function NumberField({
   placeholder,
   locked,
   settingsKey,
+  field,
   min = 1,
   onChange,
 }: NumberFieldProps) {
@@ -83,7 +87,7 @@ function NumberField({
         />
         <span className="text-sm text-neutral-500 dark:text-neutral-400">{unit}</span>
       </div>
-      {locked && <LockedHint settingsKey={settingsKey} />}
+      {locked && <LockedHint settingsKey={settingsKey} field={field} />}
     </div>
   )
 }
@@ -317,6 +321,7 @@ export function AdminStorageLimitsSection() {
           placeholder={placeholderFromDefault(uploadField, MB, t('settings.adminStorageLimits.standard'))}
           locked={uploadLocked}
           settingsKey="limits.max_upload_bytes"
+          field={uploadField}
           onChange={setMaxUploadMB}
         />
 
@@ -328,6 +333,7 @@ export function AdminStorageLimitsSection() {
           placeholder={placeholderFromDefault(storageField, GB, t('settings.adminStorageLimits.standard'))}
           locked={storageLocked}
           settingsKey="limits.max_user_storage_bytes"
+          field={storageField}
           min={0}
           onChange={setMaxUserStorageGB}
         />
@@ -340,6 +346,7 @@ export function AdminStorageLimitsSection() {
           placeholder={placeholderFromDefault(activityPhotosField, 1, t('settings.adminStorageLimits.standard'))}
           locked={activityPhotosLocked}
           settingsKey="limits.max_activity_photos_per_activity"
+          field={activityPhotosField}
           min={0}
           onChange={setMaxActivityPhotos}
         />
@@ -352,6 +359,7 @@ export function AdminStorageLimitsSection() {
           placeholder={placeholderFromDefault(routePhotosField, 1, t('settings.adminStorageLimits.standard'))}
           locked={routePhotosLocked}
           settingsKey="limits.max_route_photos_per_route"
+          field={routePhotosField}
           min={0}
           onChange={setMaxRoutePhotos}
         />
@@ -374,7 +382,7 @@ export function AdminStorageLimitsSection() {
             <option value="1">{t('settings.adminStorageLimits.keepVersions.options.1')}</option>
             <option value="-1">{t('settings.adminStorageLimits.keepVersions.options.-1')}</option>
           </select>
-          {keepLocked && <LockedHint settingsKey="library.keep_versions" />}
+          {keepLocked && <LockedHint settingsKey="library.keep_versions" field={keepField} />}
         </div>
       </div>
 

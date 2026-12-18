@@ -30,8 +30,9 @@ var ErrValidation = errors.New("settings validation error")
 // CachedSetting holds the resolved value and metadata for a single key.
 type CachedSetting struct {
 	Value     string `json:"value"`
-	Source    string `json:"source"`           // "env", "db", "default"
-	Locked    bool   `json:"locked,omitempty"` // true when overridden by env var
+	Source    string `json:"source"`            // "env", "db", "default"
+	Locked    bool   `json:"locked,omitempty"`  // true when overridden by env var
+	EnvVar    string `json:"env_var,omitempty"` // the env var that locks it, when Locked
 	HasValue  bool   `json:"has_value,omitempty"`
 	Encrypted bool   `json:"-"`
 }
@@ -191,7 +192,7 @@ func (s *SettingsStore) buildCachedSetting(kd KeyDef, dbRows map[string]struct {
 	encrypted bool
 }) (CachedSetting, error) {
 	// 1. Env var (or a legacy name of it) takes precedence and locks the field.
-	if _, v := envOverride(kd); v != "" {
+	if name, v := envOverride(kd); v != "" {
 		if kd.Validate != nil {
 			if err := kd.Validate(v); err != nil {
 				return CachedSetting{}, fmt.Errorf("validate env %q: %w", kd.Key, err)
@@ -201,6 +202,7 @@ func (s *SettingsStore) buildCachedSetting(kd KeyDef, dbRows map[string]struct {
 			Value:     v,
 			Source:    "env",
 			Locked:    true,
+			EnvVar:    name,
 			Encrypted: kd.Encrypted,
 		}, nil
 	}

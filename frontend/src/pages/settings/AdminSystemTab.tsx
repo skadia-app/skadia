@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+import { createContext, useContext, useState, useEffect } from 'react'
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { SettingsSection } from '@/components/ui/SettingsSection'
@@ -85,6 +85,10 @@ const ENV_VAR_NAMES: Record<string, string> = {
   'timescale.compression': 'TIMESCALEDB_COMPRESSION',
 }
 
+// The loaded settings, so that a locked hint can name the variable the server
+// reports as locking the field.
+const AdminSettingsContext = createContext<SettingsResponse | null>(null)
+
 // ── Sub-components ────────────────────────────────────────────────────────────
 
 interface LockedHintProps {
@@ -93,7 +97,10 @@ interface LockedHintProps {
 
 function LockedHint({ fieldKey }: LockedHintProps) {
   const { t } = useTranslation()
-  const varName = ENV_VAR_NAMES[fieldKey] ?? fieldKey.toUpperCase().replace(/\./g, '_')
+  const settings = useContext(AdminSettingsContext)
+  const dot = fieldKey.indexOf('.')
+  const reported = getField(settings, fieldKey.slice(0, dot), fieldKey.slice(dot + 1)).env_var
+  const varName = reported || ENV_VAR_NAMES[fieldKey] || fieldKey.toUpperCase().replace(/\./g, '_')
   return (
     <p className="text-xs text-neutral-400 dark:text-neutral-500 mt-1">
       {t('settings.adminSystem.lockedHint.before')} <code className="font-mono">{varName}</code>{' '}
@@ -1278,12 +1285,14 @@ export default function AdminSystemTab() {
   }
 
   return (
-    <div className="space-y-6">
-      <SmtpSection settings={settings ?? null} onSaved={handleSaved} />
-      <EmailTemplatesSection smtpConfigured={smtpConfigured} />
-      <RegistrationSection settings={settings ?? null} smtpConfigured={smtpConfigured} onSaved={handleSaved} />
-      <SocialLoginSection settings={settings ?? null} onSaved={handleSaved} />
-      <FilesystemSection settings={settings ?? null} onSaved={handleSaved} />
-    </div>
+    <AdminSettingsContext.Provider value={settings ?? null}>
+      <div className="space-y-6">
+        <SmtpSection settings={settings ?? null} onSaved={handleSaved} />
+        <EmailTemplatesSection smtpConfigured={smtpConfigured} />
+        <RegistrationSection settings={settings ?? null} smtpConfigured={smtpConfigured} onSaved={handleSaved} />
+        <SocialLoginSection settings={settings ?? null} onSaved={handleSaved} />
+        <FilesystemSection settings={settings ?? null} onSaved={handleSaved} />
+      </div>
+    </AdminSettingsContext.Provider>
   )
 }

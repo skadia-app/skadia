@@ -2,6 +2,7 @@ package settings
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"slices"
 	"strings"
@@ -445,5 +446,37 @@ func TestNewStoreForTestNeverRefreshes(t *testing.T) {
 	time.Sleep(50 * time.Millisecond)
 	if n := s.rebuildCountForTest(); n != 0 {
 		t.Errorf("rebuilds = %d, want 0", n)
+	}
+}
+
+// TestCachedSettingNamesLockingEnvVar checks that a locked setting carries
+// the name of the variable that locks it, also for a legacy name, and that
+// the admin settings JSON exposes it as env_var.
+func TestCachedSettingNamesLockingEnvVar(t *testing.T) {
+	for _, tc := range []struct{ name, appURL, frontendURL, want string }{
+		{"APP_URL", "https://env.example.test", "", "APP_URL"},
+		{"FRONTEND_URL", "", "https://legacy.example.test", "FRONTEND_URL"},
+		{"both", "https://env.example.test", "https://legacy.example.test", "APP_URL"},
+		{"none", "", "", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("APP_URL", tc.appURL)
+			t.Setenv("APP_URL_FILE", "")
+			t.Setenv("FRONTEND_URL", tc.frontendURL)
+			cs := newTestStore(t).Get("app.url")
+			if cs.EnvVar != tc.want {
+				t.Errorf("EnvVar = %q, want %q", cs.EnvVar, tc.want)
+			}
+			raw, err := json.Marshal(cs)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.want != "" && !strings.Contains(string(raw), `"env_var":"`+tc.want+`"`) {
+				t.Errorf("JSON %s, want env_var %q", raw, tc.want)
+			}
+			if tc.want == "" && strings.Contains(string(raw), "env_var") {
+				t.Errorf("JSON %s has env_var for an unlocked setting", raw)
+			}
+		})
 	}
 }
