@@ -53,6 +53,16 @@ func (h *Handler) DeleteAccount(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	var linkMail *linkMailer
+	if h.Mailer.IsConfigured() && user.Email != nil {
+		linkMail, err = h.Mailer.prepareLinkEmail()
+		if err != nil {
+			w.Header().Set("Retry-After", "5")
+			httputil.WriteJSONNoCache(w, http.StatusServiceUnavailable, map[string]string{"error": "configuration_unavailable"})
+			return
+		}
+	}
+
 	tx, err := h.DB.Pool.Begin(r.Context())
 	if err != nil {
 		slog.Error("delete account: begin tx failed", "error", err)
@@ -120,7 +130,7 @@ func (h *Handler) DeleteAccount(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Send cancellation email with a 30-day cancel link.
-	if h.Mailer.IsConfigured() && user.Email != nil {
+	if linkMail != nil {
 		cancelToken, err := GenerateToken()
 		if err == nil {
 			if err := h.DB.CreateEmailToken(r.Context(), uuid.MustParse(userID),
@@ -128,7 +138,7 @@ func (h *Handler) DeleteAccount(w http.ResponseWriter, r *http.Request) {
 				time.Now().Add(30*24*time.Hour)); err != nil {
 				slog.Error("delete account: create cancel token failed", "error", err)
 			} else {
-				go h.Mailer.SendDeletionEmail(userID, *user.Email, ResolveEmailLocale(user.Locale), user.Username, cancelToken)
+				go linkMail.SendDeletionEmail(userID, *user.Email, ResolveEmailLocale(user.Locale), user.Username, cancelToken)
 			}
 		}
 	}

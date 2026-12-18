@@ -146,83 +146,57 @@ func (m *Mailer) SendTemplateTestEmail(ctx context.Context, key EmailTemplateKey
 	return m.sendRaw(to, rendered.Subject, string(key), rendered.HTMLBody, rendered.TextBody)
 }
 
-// SendVerificationEmail sends an email verification link asynchronously.
-func (m *Mailer) SendVerificationEmail(userID, to string, locale EmailLocale, username, token string) {
-	frontendURL, err := m.settings.AppURL()
-	if err != nil {
-		slog.Warn("email not queued: application URL unavailable")
-		return
-	}
-	m.sendOrEnqueue(userID, to, locale, EmailTemplateVerification, time.Now().Add(emailVerificationTTL), map[string]string{
-		"AppName":   m.settings.Get("app.name").Value,
-		"AppURL":    frontendURL,
-		"Username":  username,
-		"ActionURL": fmt.Sprintf("%s/verify-email?token=%s", frontendURL, token),
-	})
+// linkMailer carries the validated destination through account mutation and
+// queueing. It must not re-read app.url after the caller has changed account state.
+type linkMailer struct {
+	mailer  *Mailer
+	appURL  string
+	appName string
 }
 
-// SendResetEmail sends a password reset link asynchronously.
-func (m *Mailer) SendResetEmail(userID, to string, locale EmailLocale, username, token string) {
+func (m *Mailer) prepareLinkEmail() (*linkMailer, error) {
+	if m == nil {
+		return nil, fmt.Errorf("mailer unavailable")
+	}
 	frontendURL, err := m.settings.AppURL()
 	if err != nil {
-		slog.Warn("email not queued: application URL unavailable")
-		return
+		return nil, err
 	}
-	m.sendOrEnqueue(userID, to, locale, EmailTemplatePasswordReset, time.Now().Add(passwordResetEmailTTL), map[string]string{
-		"AppName":   m.settings.Get("app.name").Value,
-		"AppURL":    frontendURL,
-		"Username":  username,
-		"ActionURL": fmt.Sprintf("%s/reset-password?token=%s", frontendURL, token),
-	})
+	return &linkMailer{mailer: m, appURL: frontendURL, appName: m.settings.Get("app.name").Value}, nil
 }
 
-// SendInviteEmail sends an invite email with a reset-password link so the
-// invited user can set their initial password. Called asynchronously.
-func (m *Mailer) SendInviteEmail(userID, to string, locale EmailLocale, username, token string) {
-	frontendURL, err := m.settings.AppURL()
-	if err != nil {
-		slog.Warn("email not queued: application URL unavailable")
-		return
-	}
-	m.sendOrEnqueue(userID, to, locale, EmailTemplateInviteUser, time.Now().Add(inviteEmailTTL), map[string]string{
-		"AppName":   m.settings.Get("app.name").Value,
-		"AppURL":    frontendURL,
+func (m *linkMailer) payload(username, token, path string) map[string]string {
+	return map[string]string{
+		"AppName":   m.appName,
+		"AppURL":    m.appURL,
 		"Username":  username,
-		"ActionURL": fmt.Sprintf("%s/reset-password?token=%s", frontendURL, token),
-	})
+		"ActionURL": fmt.Sprintf("%s%s?token=%s", m.appURL, path, token),
+	}
 }
 
-// SendChangeEmailVerification sends a verification link for an email change request.
-// The link is sent to the NEW email address (not the old one).
-// Called synchronously — the caller wraps in a goroutine.
-func (m *Mailer) SendChangeEmailVerification(userID, to string, locale EmailLocale, username, token string) {
-	frontendURL, err := m.settings.AppURL()
-	if err != nil {
-		slog.Warn("email not queued: application URL unavailable")
-		return
-	}
-	m.sendOrEnqueue(userID, to, locale, EmailTemplateChangeEmail, time.Now().Add(emailChangeEmailTTL), map[string]string{
-		"AppName":   m.settings.Get("app.name").Value,
-		"AppURL":    frontendURL,
-		"Username":  username,
-		"ActionURL": fmt.Sprintf("%s/confirm-email-change?token=%s", frontendURL, token),
-	})
+// SendVerificationEmail queues an email verification link.
+func (m *linkMailer) SendVerificationEmail(userID, to string, locale EmailLocale, username, token string) {
+	m.mailer.sendOrEnqueue(userID, to, locale, EmailTemplateVerification, time.Now().Add(emailVerificationTTL), m.payload(username, token, "/verify-email"))
 }
 
-// SendDeletionEmail sends an account deletion confirmation with a cancel link.
-// Called asynchronously via goroutine by the caller.
-func (m *Mailer) SendDeletionEmail(userID, to string, locale EmailLocale, username, cancelToken string) {
-	frontendURL, err := m.settings.AppURL()
-	if err != nil {
-		slog.Warn("email not queued: application URL unavailable")
-		return
-	}
-	m.sendOrEnqueue(userID, to, locale, EmailTemplateAccountDeletion, time.Now().Add(accountDeletionEmailTTL), map[string]string{
-		"AppName":   m.settings.Get("app.name").Value,
-		"AppURL":    frontendURL,
-		"Username":  username,
-		"ActionURL": fmt.Sprintf("%s/cancel-deletion?token=%s", frontendURL, cancelToken),
-	})
+// SendResetEmail queues a password reset link.
+func (m *linkMailer) SendResetEmail(userID, to string, locale EmailLocale, username, token string) {
+	m.mailer.sendOrEnqueue(userID, to, locale, EmailTemplatePasswordReset, time.Now().Add(passwordResetEmailTTL), m.payload(username, token, "/reset-password"))
+}
+
+// SendInviteEmail queues an invitation to choose an initial password.
+func (m *linkMailer) SendInviteEmail(userID, to string, locale EmailLocale, username, token string) {
+	m.mailer.sendOrEnqueue(userID, to, locale, EmailTemplateInviteUser, time.Now().Add(inviteEmailTTL), m.payload(username, token, "/reset-password"))
+}
+
+// SendChangeEmailVerification queues a verification link to the new address.
+func (m *linkMailer) SendChangeEmailVerification(userID, to string, locale EmailLocale, username, token string) {
+	m.mailer.sendOrEnqueue(userID, to, locale, EmailTemplateChangeEmail, time.Now().Add(emailChangeEmailTTL), m.payload(username, token, "/confirm-email-change"))
+}
+
+// SendDeletionEmail queues an account deletion confirmation with a cancel link.
+func (m *linkMailer) SendDeletionEmail(userID, to string, locale EmailLocale, username, cancelToken string) {
+	m.mailer.sendOrEnqueue(userID, to, locale, EmailTemplateAccountDeletion, time.Now().Add(accountDeletionEmailTTL), m.payload(username, cancelToken, "/cancel-deletion"))
 }
 
 // SendAdminApprovalNeeded notifies an admin that a new registration is pending

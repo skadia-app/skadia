@@ -290,9 +290,13 @@ func TestEmailWorkerRendersJobInQueuedLocale(t *testing.T) {
 		return nil
 	}
 
-	mailer.SendResetEmail("", "fr@example.test", ResolveEmailLocale("fr"), "ada", "raw")
-	mailer.SendResetEmail("", "pt@example.test", ResolveEmailLocale("pt"), "ada", "raw")
-	mailer.SendResetEmail("", "empty@example.test", ResolveEmailLocale(""), "ada", "raw")
+	linkMail, err := mailer.prepareLinkEmail()
+	if err != nil {
+		t.Fatal(err)
+	}
+	linkMail.SendResetEmail("", "fr@example.test", ResolveEmailLocale("fr"), "ada", "raw")
+	linkMail.SendResetEmail("", "pt@example.test", ResolveEmailLocale("pt"), "ada", "raw")
+	linkMail.SendResetEmail("", "empty@example.test", ResolveEmailLocale(""), "ada", "raw")
 
 	if err := NewEmailWorker("worker-locale", mailer, 10).ProcessOnce(ctx); err != nil {
 		t.Fatalf("ProcessOnce: %v", err)
@@ -317,7 +321,11 @@ func TestMailerWithoutOutboxRendersInRequestedLocale(t *testing.T) {
 		done <- subject
 		return nil
 	}
-	mailer.SendDeletionEmail("", "it@example.test", ResolveEmailLocale("it"), "ada", "raw")
+	linkMail, err := mailer.prepareLinkEmail()
+	if err != nil {
+		t.Fatal(err)
+	}
+	linkMail.SendDeletionEmail("", "it@example.test", ResolveEmailLocale("it"), "ada", "raw")
 	select {
 	case subject := <-done:
 		want := strings.ReplaceAll(emailTemplateRegistry[EmailTemplateAccountDeletion].DefaultSubjects["it"], "{{.AppName}}", "Skadia")

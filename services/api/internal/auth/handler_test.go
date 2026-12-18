@@ -330,6 +330,7 @@ func TestResendVerificationByEmailQueuesTokenWithoutSession(t *testing.T) {
 	}
 
 	h := testHandler(t, &config.Config{
+		AppURL:   "https://app.example.test",
 		SMTPHost: "smtp.example.test",
 		SMTPFrom: "noreply@example.test",
 	})

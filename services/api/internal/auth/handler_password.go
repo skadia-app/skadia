@@ -67,6 +67,11 @@ func (h *Handler) ForgotPassword(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
+		linkMail, err := h.Mailer.prepareLinkEmail()
+		if err != nil {
+			slog.Warn("email not queued: application URL unavailable")
+			return
+		}
 		token, err := GenerateToken()
 		if err != nil {
 			slog.Error("forgot-password: generate token failed", "error", err)
@@ -81,7 +86,7 @@ func (h *Handler) ForgotPassword(w http.ResponseWriter, r *http.Request) {
 		}
 
 		if user.Email != nil {
-			h.Mailer.SendResetEmail(user.ID, *user.Email, ResolveEmailLocale(user.Locale), user.Username, token) // raw token, not hash
+			linkMail.SendResetEmail(user.ID, *user.Email, ResolveEmailLocale(user.Locale), user.Username, token) // raw token, not hash
 		}
 	}()
 }

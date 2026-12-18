@@ -335,6 +335,12 @@ func (h *Handler) AdminResetPassword(w http.ResponseWriter, r *http.Request) {
 			httputil.WriteJSONNoCache(w, http.StatusBadRequest, map[string]string{"error": "user_has_no_email"})
 			return
 		}
+		linkMail, err := h.Mailer.prepareLinkEmail()
+		if err != nil {
+			w.Header().Set("Retry-After", "5")
+			httputil.WriteJSONNoCache(w, http.StatusServiceUnavailable, map[string]string{"error": "configuration_unavailable"})
+			return
+		}
 		token, err := GenerateToken()
 		if err != nil {
 			httputil.WriteJSONNoCache(w, http.StatusInternalServerError, map[string]string{"error": "internal_error"})
@@ -357,7 +363,7 @@ func (h *Handler) AdminResetPassword(w http.ResponseWriter, r *http.Request) {
 			httputil.WriteJSONNoCache(w, http.StatusInternalServerError, map[string]string{"error": "internal_error"})
 			return
 		}
-		go h.Mailer.SendResetEmail(targetID, *targetUser.Email, ResolveEmailLocale(targetUser.Locale), targetUser.Username, token)
+		go linkMail.SendResetEmail(targetID, *targetUser.Email, ResolveEmailLocale(targetUser.Locale), targetUser.Username, token)
 		go h.DB.LogAuthEvent(h.shutdownCtx, adminID, "admin_reset_password", ip, r.UserAgent(),
 			map[string]string{"target_user_id": targetID, "method": "email"})
 		slog.Info("admin reset password (email)", "target_user_id", targetID, "admin_id", adminID)
