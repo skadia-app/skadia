@@ -355,10 +355,10 @@ func buildEdgeCostClosure(p ProfileConfig) func(tags1, tags2 uint64) EdgeCostFac
 		// --- Vehicle-oneway check for reverse edges ---
 		// Reverse edges on vehicle-oneway streets exist so foot profiles can
 		// traverse against traffic. Bike profiles respect oneway_bicycle.
-		if tags1&(1<<61) != 0 { // reverse edge
-			if tags1&(1<<36) != 0 { // oneway=yes on this way
+		if graph.DecodeIsReverse(tags1) { // reverse edge
+			if graph.DecodeBool(tags1, 36) { // oneway=yes on this way
 				if bike {
-					if tags1&(1<<37) != 0 { // oneway_bicycle=true
+					if graph.DecodeBool(tags1, 37) { // oneway_bicycle=true
 						return EdgeCostFactors{Flat: costBlocked}
 					}
 				}
@@ -409,18 +409,18 @@ func buildEdgeCostClosure(p ProfileConfig) func(tags1, tags2 uint64) EdgeCostFac
 		}
 
 		// --- SAC scale check ---
-		sacScale := uint8(graph.DecodeField(tags1, 14, 3)) // bits 14-16
+		sacScale := graph.DecodeSacScale(tags1) // bits 14-16
 		if maxSac > 0 && sacScale > 0 && int(sacScale) > maxSac {
 			return EdgeCostFactors{Flat: costBlocked}
 		}
 
 		// --- MTB scale check ---
-		mtbScale := uint8(graph.DecodeField(tags1, 17, 3))          // bits 17-19
+		mtbScale := graph.DecodeMtbScale(tags1)                     // bits 17-19
 		if maxMtb > 0 && mtbScale > 0 && int(mtbScale) > maxMtb+1 { // enum is 1-based (0=1, 1=2, ...)
 			return EdgeCostFactors{Flat: costBlocked}
 		}
 
-		// --- Trail-Visibility (spec §3.2) — single decode, Fast-Path when both disabled ---
+		// Trail visibility: decode once, only when a limit or penalty applies.
 		var tv uint8
 		if maxTv > 0 || tvPenalty > 0 {
 			tv = graph.DecodeTrailVisibility(tags2)

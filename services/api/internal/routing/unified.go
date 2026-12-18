@@ -878,14 +878,14 @@ func makeSegmentFromTags(fromIdx, toIdx int, tags1, tags2 uint64) RouteSegment {
 		Tracktype: graph.TrackTypeName(uint8(graph.DecodeField(tags1, 11, 3))),
 		OsmWayID:  0,
 	}
-	// Existing SacScale/MtbScale: switch raw→display-short (rev5 — no FE consumer of raw).
-	if sac := uint8(graph.DecodeField(tags1, 14, 3)); sac > 0 {
+	// Render known difficulty scales as short display labels.
+	if sac := graph.DecodeSacScale(tags1); sac > 0 {
 		seg.SacScale = graph.SacScaleShort(sac)
 	}
-	if mtb := uint8(graph.DecodeField(tags1, 17, 3)); mtb > 0 {
+	if mtb := graph.DecodeMtbScale(tags1); mtb > 0 {
 		seg.MtbScale = graph.MtbScaleShort(mtb)
 	}
-	// New F26 fields
+	// Additional outdoor difficulty fields.
 	if mtbUp := graph.DecodeMtbScaleUphill(tags2); mtbUp > 0 {
 		seg.MtbScaleUphill = graph.MtbScaleShort(mtbUp)
 	}
@@ -893,7 +893,7 @@ func makeSegmentFromTags(fromIdx, toIdx int, tags1, tags2 uint64) RouteSegment {
 		seg.ViaFerrataScale = graph.ViaFerrataScaleShort(vfs)
 	}
 	if tv := graph.DecodeTrailVisibility(tags2); tv > 0 {
-		seg.TrailVisibility = graph.TrailVisibilityName(tv) // raw OSM (rev5)
+		seg.TrailVisibility = graph.TrailVisibilityName(tv) // raw OSM value
 	}
 	return seg
 }
