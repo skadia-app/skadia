@@ -51,7 +51,8 @@
 #      Check 0 and checks 11-14 choose their files from the staged added,
 #      modified and type-changed regular files; a renamed file counts as an
 #      addition under its new name (renames, copies, links and submodule
-#      entries are not followed).
+#      entries are not followed). Checks 11-14 lint the staged version of
+#      each file, not the work tree file.
 #
 # Activation (per clone, once):
 #     git config core.hooksPath .githooks
@@ -169,7 +170,9 @@ fail_closed() {
 # their new names. Rename detection is off, so a renamed file counts as an
 # addition and a file that is renamed and edited in one commit is not skipped
 # as a rename. Deleted files, links and submodule entries are left out. The
-# result is one name per line in STAGED_REGULAR. A failed query or an
+# names stay NUL-separated from git to the array STAGED_REGULAR, so blanks,
+# quotes, line breaks and non-ASCII characters in names pass unchanged;
+# STAGED_OID maps each name to its staged blob. A failed query or an
 # unreadable result stops the commit.
 STAGED_RAW=$(mktemp) || fail_closed "cannot create a temporary file"
 if ! git diff --cached --raw -z --no-abbrev --no-renames --diff-filter=AMT > "$STAGED_RAW"; then
@@ -178,26 +181,39 @@ if ! git diff --cached --raw -z --no-abbrev --no-renames --diff-filter=AMT > "$S
 fi
 exec 9< "$STAGED_RAW" || fail_closed "cannot read the staged file list"
 rm -f -- "$STAGED_RAW"
-STAGED_REGULAR=""
+STAGED_REGULAR=()
+declare -A STAGED_OID=()
 staged_meta=""
 while IFS= read -r -d '' staged_meta <&9; do
     IFS= read -r -d '' staged_path <&9 || fail_closed "cannot read the staged file list"
-    read -r _ staged_mode _ <<<"$staged_meta"
+    # staged_meta: ":<old mode> <new mode> <old oid> <new oid> <status>"
+    read -r _ staged_mode _ staged_oid _ <<<"$staged_meta"
     case "$staged_mode" in
-        100644|100755) STAGED_REGULAR+="$staged_path"$'\n' ;;
+        100644|100755)
+            STAGED_REGULAR+=("$staged_path")
+            STAGED_OID["$staged_path"]=$staged_oid
+            ;;
     esac
 done
 [ -z "$staged_meta" ] || fail_closed "cannot read the staged file list"
 exec 9<&-
-# staged_matching <extended regex>: the names in STAGED_REGULAR that match,
-# one per line; a failed search stops the commit.
+# staged_matching <array name> <extended regex>: fill the named array with
+# the names in STAGED_REGULAR that match; an invalid pattern stops the
+# commit.
 staged_matching() {
-    [ -n "$STAGED_REGULAR" ] || return 0
-    grep -E -e "$1" <<<"$STAGED_REGULAR"
-    case "$?" in
-        0|1) ;;
-        *) fail_closed "cannot filter the staged names" ;;
-    esac
+    local -n staged_out="$1"
+    local name rc i
+    staged_out=()
+    for ((i = 0; i < ${#STAGED_REGULAR[@]}; i++)); do
+        name=${STAGED_REGULAR[$i]}
+        [[ "$name" =~ $2 ]]
+        rc=$?
+        case "$rc" in
+            0) staged_out+=("$name") ;;
+            1) ;;
+            *) fail_closed "cannot filter the staged names" ;;
+        esac
+    done
 }
 # Refuse links before invoking anything in frontend and check again after
 # the compiler runs. A dangling link is unsafe even when -e is false.
@@ -218,8 +234,8 @@ write_baseline() (
     printf '%s\n' "$TSC_ERRORS" > "$tmp" && chmod --reference=.tsc-baseline "$tmp" \
         && mv -fT -- "$tmp" .tsc-baseline
 )
-STAGED_NAMES_FOR_TSC=$(staged_matching '^frontend/.*\.(ts|tsx)$') || exit 2
-if [ -n "$STAGED_NAMES_FOR_TSC" ]; then
+staged_matching STAGED_NAMES_FOR_TSC '^frontend/.*\.(ts|tsx)$'
+if [ ${#STAGED_NAMES_FOR_TSC[@]} -gt 0 ]; then
     REPO_ROOT_FOR_TSC=$(git rev-parse --show-toplevel) || fail_closed "cannot find the work tree"
     BASELINE_FILE="$REPO_ROOT_FOR_TSC/frontend/.tsc-baseline"
     TSC_BIN="$REPO_ROOT_FOR_TSC/frontend/node_modules/.bin/tsc"
@@ -480,44 +496,110 @@ GIT
     esac
 fi
 
+# ---- Staged content for checks 11-14 ----------------------------------------
+# Checks 11-14 lint the staged version of each file, like check 15: for a
+# partially staged file what gets committed counts. lint_tree writes staged
+# blobs into a temporary directory that mirrors their repository paths: the
+# files the linters check, the staged .github/ tree (linter configuration,
+# local actions, reusable workflows), .hadolint.yaml, .hadolint.yml and every
+# .shellcheckrc. Context entries that are links, submodules or conflicted
+# are not written. An empty .git directory marks the copy as the project
+# root; actionlint needs one to load .github/actionlint.yaml and to read
+# local actions. The linters run inside the copy with the repository-relative
+# names as arguments (no xargs, so no splitting of names), so their messages
+# name the repository paths; lint_run removes any mention of the temporary
+# directory from their output.
+LINT_DIR=""
+lint_cleanup() { [ -z "$LINT_DIR" ] || rm -rf -- "$LINT_DIR"; }
+trap lint_cleanup EXIT
+# lint_blob <path> <oid>: write a staged blob below LINT_DIR.
+lint_blob() {
+    local dir=.
+    case "$1" in */*) dir=${1%/*} ;; esac
+    mkdir -p -- "$LINT_DIR/$dir" && git cat-file blob "$2" > "$LINT_DIR/$1" \
+        || fail_closed "cannot copy the staged $1 for the linters"
+}
+# lint_tree <path>...: create the copy on first use, then add the staged
+# version of each named file from STAGED_REGULAR.
+lint_tree() {
+    local list entry meta mode oid stage path
+    if [ -z "$LINT_DIR" ]; then
+        LINT_DIR=$(mktemp -d) || fail_closed "cannot create a directory for the linters"
+        mkdir -- "$LINT_DIR/.git" || fail_closed "cannot prepare the directory for the linters"
+        list=$(mktemp) || fail_closed "cannot create a temporary file"
+        # Pathspec magic must apply whatever the caller's environment says.
+        if ! env -u GIT_LITERAL_PATHSPECS -u GIT_GLOB_PATHSPECS -u GIT_NOGLOB_PATHSPECS \
+            -u GIT_ICASE_PATHSPECS git ls-files --stage -z -- \
+            .github .hadolint.yaml .hadolint.yml ':(glob)**/.shellcheckrc' > "$list"; then
+            rm -f -- "$list"
+            fail_closed "'git ls-files --stage' for the linter configuration failed"
+        fi
+        entry=""
+        while IFS= read -r -d '' entry; do
+            # entry: "<mode> <oid> <stage>\t<path>"
+            meta=${entry%%$'\t'*}
+            path=${entry#*$'\t'}
+            read -r mode oid stage <<<"$meta"
+            case "$mode" in 100644|100755) ;; *) continue ;; esac
+            [ "$stage" = 0 ] || continue
+            lint_blob "$path" "$oid"
+        done < "$list"
+        rm -f -- "$list"
+    fi
+    for path in "$@"; do
+        lint_blob "$path" "${STAGED_OID[$path]}"
+    done
+}
+# lint_run <tool> <argument>...: run a linter inside the copy. LINT_OUT holds
+# its output without the copy's location, LINT_STATUS its exit status.
+lint_run() {
+    LINT_OUT=$(cd "$LINT_DIR" && "$@" 2>&1)
+    LINT_STATUS=$?
+    LINT_OUT=${LINT_OUT//"$LINT_DIR/"/}
+    LINT_OUT=${LINT_OUT//"$LINT_DIR"/.}
+}
+
 # ---- Check 11 + 12: GitHub Actions YAML lint + security audit ---------------
 # Run only when .github/workflows/*.yml files are staged. Both tools are
 # optional and skipped silently if not installed locally — install on the
 # workstation via `cargo install zizmor` / `pipx install zizmor` and the
 # distro's actionlint package (or `go install
 # github.com/rhysd/actionlint/cmd/actionlint@latest`).
-STAGED_WORKFLOWS=$(staged_matching '^\.github/workflows/.*\.ya?ml$') || exit 2
-if [ -n "$STAGED_WORKFLOWS" ]; then
+staged_matching STAGED_WORKFLOWS '^\.github/workflows/.*\.ya?ml$'
+if [ ${#STAGED_WORKFLOWS[@]} -gt 0 ]; then
     # ---- Check 11: actionlint ----
     if command -v actionlint >/dev/null 2>&1; then
-        ACT_OUT=$(printf '%s\n' "$STAGED_WORKFLOWS" \
-            | xargs -r actionlint -no-color 2>&1)
-        ACT_STATUS=$?
-        if [ "$ACT_STATUS" -ne 0 ]; then
+        lint_tree "${STAGED_WORKFLOWS[@]}"
+        lint_run actionlint -no-color -- "${STAGED_WORKFLOWS[@]}"
+        if [ "$LINT_STATUS" -ne 0 ]; then
             echo "" >&2
-            printf '%s\n' "$ACT_OUT" >&2
-            count=$(printf '%s\n' "$ACT_OUT" | grep -cE '^[^:]+:[0-9]+:' || true)
+            printf '%s\n' "$LINT_OUT" >&2
+            count=$(printf '%s\n' "$LINT_OUT" | grep -cE '^[^:]+:[0-9]+:' || true)
             [ "$count" = "0" ] && count="?"
             WARNINGS+=("ACTIONLINT: $count issue(s) above in staged GitHub Actions workflow files.")
         fi
     fi
 
     # ---- Check 12: zizmor ----
-    # Exit codes: 0 = clean, 13 = findings, 14 = analysis error.
+    # Exit codes (zizmor >= 1.14 with plain output): 0 = no findings,
+    # 11-14 = findings (the highest severity is informational, low, medium
+    # or high), anything else = the audit failed (1 = error, 2 = bad
+    # arguments, 3 = no inputs). The names go to zizmor as arguments: xargs
+    # would turn every exit status from 1 to 125 into 123. zizmor finds
+    # .github/zizmor.yml in the copy on its own.
     # `-q` suppresses the cosmetic INFO banner.
     if command -v zizmor >/dev/null 2>&1; then
-        ZZ_OUT=$(printf '%s\n' "$STAGED_WORKFLOWS" \
-            | xargs -r zizmor -q --no-progress --format plain 2>&1)
-        ZZ_STATUS=$?
-        case "$ZZ_STATUS" in
+        lint_tree "${STAGED_WORKFLOWS[@]}"
+        lint_run zizmor -q --no-progress --format plain -- "${STAGED_WORKFLOWS[@]}"
+        case "$LINT_STATUS" in
             0) ;;
-            13)
+            11|12|13|14)
                 echo "" >&2
-                printf '%s\n' "$ZZ_OUT" >&2
+                printf '%s\n' "$LINT_OUT" >&2
                 WARNINGS+=("ZIZMOR: GHA security findings above in staged workflow files. Triage each — false positives go in zizmor.yml allowlist, real issues fix in the workflow.")
                 ;;
             *)
-                WARNINGS+=("ZIZMOR: tool exited with status $ZZ_STATUS — scan inconclusive (output: $(printf '%s' "$ZZ_OUT" | head -c 200))")
+                WARNINGS+=("ZIZMOR: tool exited with status $LINT_STATUS — scan inconclusive (output: $(printf '%s' "$LINT_OUT" | head -c 200))")
                 ;;
         esac
     fi
@@ -528,15 +610,14 @@ fi
 # hadolint job so contributors see the same Dockerfile lint findings
 # locally before push. Install via `brew install hadolint` or a binary
 # release from github.com/hadolint/hadolint.
-STAGED_DOCKERFILES=$(staged_matching '(^|/)Dockerfile([.-][^/]*)?$') || exit 2
-if [ -n "$STAGED_DOCKERFILES" ] && command -v hadolint >/dev/null 2>&1; then
-    HD_OUT=$(printf '%s\n' "$STAGED_DOCKERFILES" \
-        | xargs -r hadolint --no-color --ignore DL3008 --ignore DL3009 2>&1)
-    HD_STATUS=$?
-    if [ "$HD_STATUS" -ne 0 ]; then
+staged_matching STAGED_DOCKERFILES '(^|/)Dockerfile([.-][^/]*)?$'
+if [ ${#STAGED_DOCKERFILES[@]} -gt 0 ] && command -v hadolint >/dev/null 2>&1; then
+    lint_tree "${STAGED_DOCKERFILES[@]}"
+    lint_run hadolint --no-color --ignore DL3008 --ignore DL3009 -- "${STAGED_DOCKERFILES[@]}"
+    if [ "$LINT_STATUS" -ne 0 ]; then
         echo "" >&2
-        printf '%s\n' "$HD_OUT" >&2
-        count=$(printf '%s\n' "$HD_OUT" | grep -cE 'DL[0-9]+|SC[0-9]+' || true)
+        printf '%s\n' "$LINT_OUT" >&2
+        count=$(printf '%s\n' "$LINT_OUT" | grep -cE 'DL[0-9]+|SC[0-9]+' || true)
         [ "$count" = "0" ] && count="?"
         WARNINGS+=("HADOLINT: $count Dockerfile finding(s) above. Triage each — false positives can be ignored via the pre-commit + CI ignore lists.")
     fi
@@ -545,22 +626,23 @@ fi
 # ---- Check 14: shellcheck on staged shell scripts --------------------------
 # Optional, command-v guarded. Lints .sh files plus the hook itself if
 # staged. Install via `brew install shellcheck` or distro package.
-STAGED_SHELL=$(staged_matching '\.sh$|^\.githooks/(pre-commit|commit-msg|pre-push|gh-guard|public-content-guard|guard-scan|post-checkout|[^/]+\.sh)$') || exit 2
-if [ -n "$STAGED_SHELL" ] && command -v shellcheck >/dev/null 2>&1; then
-    SC_OUT=$(printf '%s\n' "$STAGED_SHELL" \
-        | xargs -r shellcheck --color=never --severity=warning 2>&1)
-    SC_STATUS=$?
-    if [ "$SC_STATUS" -ne 0 ]; then
+staged_matching STAGED_SHELL '\.sh$|^\.githooks/(pre-commit|commit-msg|pre-push|gh-guard|public-content-guard|guard-scan|post-checkout|[^/]+\.sh)$'
+if [ ${#STAGED_SHELL[@]} -gt 0 ] && command -v shellcheck >/dev/null 2>&1; then
+    lint_tree "${STAGED_SHELL[@]}"
+    lint_run shellcheck --color=never --severity=warning -- "${STAGED_SHELL[@]}"
+    if [ "$LINT_STATUS" -ne 0 ]; then
         echo "" >&2
-        printf '%s\n' "$SC_OUT" >&2
-        count=$(printf '%s\n' "$SC_OUT" | grep -cE '^In .* line ' || true)
+        printf '%s\n' "$LINT_OUT" >&2
+        count=$(printf '%s\n' "$LINT_OUT" | grep -cE '^In .* line ' || true)
         [ "$count" = "0" ] && count="?"
         WARNINGS+=("SHELLCHECK: $count shell-script finding(s) above. Fix or annotate with '# shellcheck disable=SCxxxx' + reason.")
     fi
 fi
+lint_cleanup
+LINT_DIR=""
 
 # ---- Check 15: gofmt on the staged Go files of the backend -----------------
-# Unlike checks 11-14 it reads the staged blob, not the work tree file: for a
+# Like checks 11-14 it reads the staged blob, not the work tree file: for a
 # partially staged file what gets committed counts. Added, changed and
 # type-changed regular *.go files under services/api/ (the tree the CI step
 # `gofmt -l services/api` checks; a rename counts as an added file); nothing
