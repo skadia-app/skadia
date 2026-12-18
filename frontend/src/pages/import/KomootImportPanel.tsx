@@ -68,6 +68,9 @@ export function KomootImportPanel() {
 
   // Import state
   const hasAcknowledgedJobRef = useRef(false)
+  const restoredJobIdRef = useRef<string | null>(null)
+  const startAttemptRef = useRef(0)
+  const [alreadyRunning, setAlreadyRunning] = useState(false)
   const [jobId, setJobId] = useState<string | null>(null)
   const [job, setJob] = useState<KomootJob | null>(null)
   const [importing, setImporting] = useState(false)
@@ -138,6 +141,8 @@ export function KomootImportPanel() {
       setImportPhotos(selection.importPhotos)
     },
     onReconnect: savedId => {
+      restoredJobIdRef.current = savedId
+      setAlreadyRunning(false)
       setJobId(savedId)
       setPhase('import')
       setImporting(true)
@@ -148,7 +153,7 @@ export function KomootImportPanel() {
     },
   })
 
-  useImportJobCompletion(job, STORAGE_KEY, setImporting)
+  useImportJobCompletion(job, setImporting)
 
   async function handleLogin() {
     if (!email.trim() || !password) return
@@ -209,7 +214,10 @@ export function KomootImportPanel() {
   }
 
   async function handleStartImport() {
+    const attempt = ++startAttemptRef.current
     const selection = { importRecorded, importPlanned, importPhotos }
+    restoredJobIdRef.current = null
+    setAlreadyRunning(false)
     setPhase('import')
     setImporting(true)
     setImportError(null)
@@ -220,16 +228,29 @@ export function KomootImportPanel() {
     importStartedRef.current = true
 
     try {
-      const id = await komootStartImport({
+      const response = await komootStartImport({
         import_recorded: importRecorded,
         import_planned: importPlanned,
         import_photos: importPhotos,
         options: { conflict_strategy: conflictStrategy },
         delete_credentials_after: !saveCredentials,
       })
+      if (attempt !== startAttemptRef.current) return
+      if (response.status === 'already_running') {
+        // A restore may already have followed the job through completion while this start was pending.
+        setAlreadyRunning(!restoredJobIdRef.current)
+        if (!restoredJobIdRef.current) {
+          setImporting(false)
+          setPhase('config')
+        }
+        queryClient.invalidateQueries({ queryKey: ['active-jobs'] })
+        return
+      }
+      const id = response.job_id
       if (typeof id !== 'string' || id.trim().length === 0) throw new Error(t('importsPage.log.importFailed'))
 
       hasAcknowledgedJobRef.current = true
+      restoredJobIdRef.current = null
       saveImportJob(STORAGE_KEY, id, selection)
       // A reconnect may have restored older options while the new job was starting.
       selectionRef.current = selection
@@ -244,6 +265,7 @@ export function KomootImportPanel() {
       appendLog(t('importsPage.log.jobStarted', { id: id.slice(0, 8) }))
       queryClient.invalidateQueries({ queryKey: ['active-jobs'] })
     } catch (e) {
+      if (attempt !== startAttemptRef.current) return
       setImportError(e instanceof Error ? e.message : String(e))
       setImporting(false)
     }
@@ -509,12 +531,19 @@ export function KomootImportPanel() {
                 setScanResult(null)
                 setLoginError(null)
                 setScanError(null)
+                setAlreadyRunning(false)
               }}
               className="cursor-pointer block mt-2 text-xs text-neutral-400 hover:text-neutral-600 dark:hover:text-neutral-300 transition-colors"
             >
               {t('importsPage.komoot.loginAgain')}
             </button>
           </div>
+        )}
+
+        {alreadyRunning && (
+          <p role="status" className="text-sm text-neutral-500 dark:text-neutral-400">
+            {t('importsPage.komoot.alreadyRunning')}
+          </p>
         )}
 
         {/* Phase: Import */}

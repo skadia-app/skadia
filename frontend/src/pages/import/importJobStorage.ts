@@ -1,6 +1,8 @@
 import type { KomootImportSelection } from './importLabels'
 
 export function saveImportJob(storageKey: string, jobId: string, selection?: KomootImportSelection) {
+  // Keep one last-known pointer. Async completion must never delete it: a separate
+  // tab can replace it between a read and a delete. Terminal jobs are ignored on restore.
   try {
     localStorage.setItem(storageKey, JSON.stringify({ jobId, selection }))
   } catch {
@@ -8,16 +10,10 @@ export function saveImportJob(storageKey: string, jobId: string, selection?: Kom
   }
 }
 
-export function removeSavedImportJob(storageKey: string, jobId: string) {
-  const saved = localStorage.getItem(storageKey)
-  if (!saved) return
-  let storedId: string | undefined
+export function readSavedImportJob(storageKey: string): string | null {
   try {
-    storedId = (JSON.parse(saved) as { jobId?: string } | null)?.jobId
+    return localStorage.getItem(storageKey)
   } catch {
-    // Leave malformed records to reconnect cleanup.
-    return
+    return null
   }
-  // Ignore a terminal update when another job already owns the stored pointer.
-  if (storedId === jobId) localStorage.removeItem(storageKey)
 }
