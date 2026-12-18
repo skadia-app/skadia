@@ -7,7 +7,8 @@ import "strings"
 // change applies without a restart after a successful reload. The saving
 // process attempts a reload after commit; other processes refresh on reads
 // after their TTL expires (LIBRARY_SETTINGS_TTL_SECONDS, default 30 s).
-// Failed reloads retain the previous snapshot and retry after a backoff. A nil store has no app.url
+// Failed reloads retain the previous snapshot except for locally changed security
+// settings, which remain untrusted until reloaded. A nil store has no app.url
 // and reports that it is not HTTPS.
 func (s *SettingsStore) AppURLIsHTTPS() bool {
 	return strings.HasPrefix(s.Get("app.url").Value, "https://")

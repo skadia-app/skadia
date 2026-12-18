@@ -43,6 +43,8 @@ func fixedLoad(value string) loadQuery {
 }
 
 func TestLoadContextBoundsWaitingAndQuery(t *testing.T) {
+	t.Setenv("SMTP_HOST", "")
+	t.Setenv("SMTP_HOST_FILE", "")
 	for _, waiting := range []bool{false, true} {
 		t.Run(map[bool]string{false: "query", true: "waiting"}[waiting], func(t *testing.T) {
 			store := &SettingsStore{loadTimeout: 30 * time.Millisecond, cache: map[string]CachedSetting{"smtp.host": {Value: "previous"}}, lastLoad: time.Now()}
@@ -72,6 +74,8 @@ func TestLoadContextBoundsWaitingAndQuery(t *testing.T) {
 }
 
 func TestLoadCanceledSnapshotIsNotPublished(t *testing.T) {
+	t.Setenv("SMTP_HOST", "")
+	t.Setenv("SMTP_HOST_FILE", "")
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	store := &SettingsStore{cache: map[string]CachedSetting{"smtp.host": {Value: "previous"}}, afterLoadReadForTest: cancel}
@@ -119,8 +123,10 @@ func TestLoadSerializationPublishesLatestSnapshot(t *testing.T) {
 }
 
 func TestLoadDoesNotPublishAcrossInvalidation(t *testing.T) {
+	t.Setenv("SMTP_HOST", "")
+	t.Setenv("SMTP_HOST_FILE", "")
 	store := &SettingsStore{cache: map[string]CachedSetting{"smtp.host": {Value: "previous"}}}
-	store.afterLoadReadForTest = store.invalidateCache
+	store.afterLoadReadForTest = func() { store.invalidateCache(nil) }
 	if err := store.loadCacheFrom(t.Context(), fixedLoad("old")); err == nil {
 		t.Fatal("superseded load succeeded")
 	}

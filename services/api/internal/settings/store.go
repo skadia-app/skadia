@@ -47,6 +47,7 @@ type SettingsStore struct {
 	mu             sync.RWMutex
 	cache          map[string]CachedSetting
 	cacheRevision  uint64 // incremented by committed writes; protected by mu
+	loadGeneration uint64 // incremented on publication or invalidation; protected by mu
 
 	// TTL-based refresh. Successful loads set lastLoad; invalidations and
 	// failed loads clear it. Reading uses RLock.
@@ -137,8 +138,16 @@ func readEnvSecret(key string) (name, value string) {
 		} else if v := strings.TrimSpace(string(data)); v != "" {
 			return key + "_FILE", v
 		}
+		if v := os.Getenv(key); v != "" {
+			return key, v
+		}
+		// A configured but unresolved file is not an absent override.
+		return key + "_FILE", ""
 	}
-	return key, os.Getenv(key)
+	if v := os.Getenv(key); v != "" {
+		return key, v
+	}
+	return "", ""
 }
 
 // envOverride returns the environment variable that overrides kd, with its
@@ -147,7 +156,7 @@ func readEnvSecret(key string) (name, value string) {
 // empty name means that no environment variable overrides the setting.
 func envOverride(kd KeyDef) (name, value string) {
 	if kd.EnvVar != "" {
-		if name, v := readEnvSecret(kd.EnvVar); v != "" {
+		if name, v := readEnvSecret(kd.EnvVar); name != "" {
 			return name, v
 		}
 	}
@@ -175,13 +184,18 @@ func (s *SettingsStore) loadCacheFrom(ctx context.Context, q Querier) (err error
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
+	s.mu.RLock()
+	generation := s.loadGeneration
+	s.mu.RUnlock()
 	defer func() {
 		if err != nil {
-			s.lastFailure.Store(time.Now().UnixNano())
 			// Preserve the last snapshot but make a failed post-commit refresh
 			// retryable, even if the previous snapshot was still within its TTL.
 			s.mu.Lock()
-			s.lastLoad = time.Time{}
+			if generation == s.loadGeneration {
+				s.lastFailure.Store(time.Now().UnixNano())
+				s.lastLoad = time.Time{}
+			}
 			s.mu.Unlock()
 		}
 	}()
@@ -197,6 +211,7 @@ func (s *SettingsStore) loadCacheFrom(ctx context.Context, q Querier) (err error
 	}
 	s.mu.RLock()
 	revision := s.cacheRevision
+	generation = s.loadGeneration
 	s.mu.RUnlock()
 	fresh, err := s.resolveStored(ctx, q)
 	if err != nil {
@@ -214,6 +229,7 @@ func (s *SettingsStore) loadCacheFrom(ctx context.Context, q Querier) (err error
 		return errors.New("settings: cache snapshot superseded by a committed update")
 	}
 	s.cache = fresh
+	s.loadGeneration++
 	s.lastLoad = time.Now()
 	s.lastFailure.Store(0)
 	return nil
@@ -287,7 +303,7 @@ func (s *SettingsStore) resolveUnavailable() map[string]CachedSetting {
 	fresh := s.resolveRows(nil)
 	for _, kd := range AllKeys {
 		cs := fresh[kd.Key]
-		if kd.Key == "app.url" && (cs.Source != "env" || cs.Invalid) {
+		if (kd.Key == "app.url" || kd.Key == "registration.mode" || kd.UnavailableDefault != "") && (cs.Source != "env" || cs.Invalid) {
 			cs.Unavailable = true
 			fresh[kd.Key] = cs
 		}
@@ -305,17 +321,21 @@ func (s *SettingsStore) buildCachedSetting(kd KeyDef, dbRows map[string]struct {
 	encrypted bool
 }) (CachedSetting, error) {
 	// 1. Env var (or a legacy name of it) takes precedence and locks the field.
-	if name, v := envOverride(kd); v != "" {
-		if kd.Validate != nil {
-			if err := kd.Validate(v); err != nil {
-				// Invalid configuration remains operator-owned. Do not expose the
-				// raw value (which may be secret) or imply an API write can fix it.
-				value := kd.Default
-				if kd.UnavailableDefault != "" {
-					value = kd.UnavailableDefault
-				}
-				return CachedSetting{Value: value, Source: "env", Locked: true, EnvVar: name, Invalid: true, Encrypted: kd.Encrypted}, fmt.Errorf("validate env %q: %w", kd.Key, err)
+	if name, v := envOverride(kd); name != "" {
+		var validationErr error
+		if v == "" {
+			validationErr = errors.New("configured environment file has no usable value")
+		} else if kd.Validate != nil {
+			validationErr = kd.Validate(v)
+		}
+		if validationErr != nil {
+			// Invalid configuration remains operator-owned. Do not expose the
+			// raw value (which may be secret) or imply an API write can fix it.
+			value := kd.Default
+			if kd.UnavailableDefault != "" {
+				value = kd.UnavailableDefault
 			}
+			return CachedSetting{Value: value, Source: "env", Locked: true, EnvVar: name, Invalid: true, Encrypted: kd.Encrypted}, fmt.Errorf("validate env %q: %w", kd.Key, validationErr)
 		}
 		return CachedSetting{
 			Value:     v,
@@ -453,8 +473,7 @@ func (s *SettingsStore) Put(ctx context.Context, updates map[string]*string, adm
 	// The per-key rules do not depend on stored values: an invalid input
 	// fails before the write takes the lock.
 	s.mu.RLock()
-	locked := func(key string) bool { return s.cache[key].Locked }
-	err = validateKeys(updates, locked, s.encryptionKey)
+	err = validateKeys(updates, s.cache, s.encryptionKey)
 	s.mu.RUnlock()
 	if err != nil {
 		return nil, err
@@ -492,7 +511,7 @@ func (s *SettingsStore) Update(ctx context.Context, adminID string,
 	if len(updates) == 0 {
 		return nil, nil
 	}
-	if err := validateKeys(updates, func(key string) bool { return stored[key].Locked }, s.encryptionKey); err != nil {
+	if err := validateKeys(updates, stored, s.encryptionKey); err != nil {
 		return nil, err
 	}
 	w := Write{
@@ -582,7 +601,7 @@ func (s *SettingsStore) Update(ctx context.Context, adminID string,
 
 	// Invalidate before waiting for a reload, so a pre-commit load cannot
 	// publish as fresh if this request is canceled while it waits.
-	s.invalidateCache()
+	s.invalidateCache(changed)
 	if reloadErr := s.loadCache(ctx); reloadErr != nil {
 		slog.Error("settings: cache reload after Put failed", "error", reloadErr)
 		// Don't return the reload error — the DB write succeeded.
@@ -591,9 +610,32 @@ func (s *SettingsStore) Update(ctx context.Context, adminID string,
 	return changed, nil
 }
 
-func (s *SettingsStore) invalidateCache() {
+// invalidateCache withdraws trust only for locally written security settings.
+// A committed value is not installed directly: another writer may already have
+// committed a newer value before this goroutine resumes. Only a revision-checked
+// reload can restore trust. Unrelated values retain ordinary TTL semantics.
+func (s *SettingsStore) invalidateCache(changed map[string]string) {
 	s.mu.Lock()
 	s.cacheRevision++
+	s.loadGeneration++
+	for key := range changed {
+		kd := KeysByKey[key]
+		if key == "app.url" || key == "registration.mode" || kd.UnavailableDefault != "" {
+			cs := s.cache[key]
+			if cs.Source == "env" && !cs.Invalid {
+				continue // Keep the already resolved, explicit operator policy.
+			}
+			if !cs.Locked {
+				cs = CachedSetting{Source: "default", Encrypted: kd.Encrypted}
+			}
+			cs.Value = kd.Default
+			if kd.UnavailableDefault != "" {
+				cs.Value = kd.UnavailableDefault
+			}
+			cs.Unavailable = true
+			s.cache[key] = cs
+		}
+	}
 	s.lastLoad = time.Time{}
 	s.mu.Unlock()
 }
@@ -601,17 +643,17 @@ func (s *SettingsStore) invalidateCache() {
 // validateKeys checks each update on its own: a registered key, not locked
 // by an environment variable, a valid value, and an encryption key for an
 // encrypted value.
-func validateKeys(updates map[string]*string, locked func(key string) bool, encryptionKey string) error {
+func validateKeys(updates map[string]*string, current map[string]CachedSetting, encryptionKey string) error {
 	for key, valPtr := range updates {
 		kd, ok := KeysByKey[key]
 		if !ok {
 			return fmt.Errorf("unknown settings key %q: %w", key, ErrValidation)
 		}
 		// Locked (env-overridden) fields cannot be changed via the API.
-		if locked(key) {
-			envVar := kd.EnvVar
-			if name, _ := envOverride(kd); name != "" {
-				envVar = name
+		if cs := current[key]; cs.Locked {
+			envVar := cs.EnvVar
+			if envVar == "" {
+				envVar = kd.EnvVar
 			}
 			return fmt.Errorf("setting %q is locked by environment variable %q and cannot be changed via the API: %w", key, envVar, ErrValidation)
 		}
