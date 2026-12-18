@@ -1,7 +1,8 @@
 name: Go race detector
 
-# Runs the Go tests with the race detector, in the same four shards as the
-# test workflow. Too slow for every pull request; it runs nightly, on
+# Runs the Go tests with the race detector, in four shards (the test
+# workflow runs the two largest packages in two parts each, this one runs
+# them whole). Too slow for every pull request; it runs nightly, on
 # demand, on pull requests that change this workflow, the shard script or
 # the test database action, and on pushes to main that change the backend
 # or its test tooling. The migrations package is not part of it: its tests
