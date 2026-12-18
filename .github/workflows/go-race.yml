@@ -72,7 +72,10 @@ jobs:
             .github/actions/test-postgres/**
 
   race:
-    name: Go race detector (${{ matrix.shard }})
+    # No matrix value in the name: a job that is skipped as a whole is
+    # listed with its name as written here, expression included. GitHub
+    # appends the shard itself.
+    name: Go race detector
     needs: [scope]
     # scope runs on push only; an empty output (scope failed) also runs.
     if: ${{ !cancelled() && (github.event_name != 'push' || needs.scope.outputs.run != 'false') }}

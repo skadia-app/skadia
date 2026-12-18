@@ -189,9 +189,11 @@ jobs:
           key: go-${{ runner.os }}-${{ hashFiles('services/api/go.mod', 'services/api/go.sum') }}-${{ github.sha }}
 
   go-tests:
-    # The round is named only in the full runs, so pull requests keep
-    # their job names.
-    name: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && format('Tests / Go ({0}, round {1})', matrix.shard, matrix.round) || format('Tests / Go ({0})', matrix.shard) }}
+    # No matrix value in the name: a job that is skipped as a whole is
+    # listed with its name as written here, expression included. GitHub
+    # appends the values itself, as "(shard, round)"; outside the full
+    # runs the round is always 1.
+    name: Tests / Go tests
     needs: [reuse]
     if: ${{ !cancelled() && needs.reuse.outputs.reuse != 'true' }}
     runs-on: ubuntu-26.04
@@ -632,7 +634,8 @@ jobs:
         run: npm run build
 
   frontend-tests:
-    name: Tests / Frontend (tests ${{ matrix.shard }}/3)
+    # No matrix value in the name, see go-tests; GitHub appends the shard.
+    name: Tests / Frontend tests
     needs: [reuse]
     if: ${{ !cancelled() && needs.reuse.outputs.reuse != 'true' }}
     runs-on: ubuntu-26.04
