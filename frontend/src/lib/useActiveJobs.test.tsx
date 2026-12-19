@@ -86,6 +86,29 @@ describe('invalidateQueriesForCompletedJob', () => {
     },
   )
 
+  it.each(['activity_recompute', 'activity_recompute_all'])(
+    'refreshes each activity-scoped reader once after %s',
+    jobType => {
+      const queryClient = new QueryClient()
+      const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries')
+      invalidateQueriesForCompletedJob(queryClient, makeJob({ job_type: jobType, entity_id: 'activity-1' }))
+      const scopedKeys = invalidateSpy.mock.calls
+        .map(([filters]) => filters?.queryKey)
+        .filter(key => key?.[1] === 'activity-1')
+      expect(scopedKeys).toEqual([
+        ['activity', 'activity-1'],
+        ['activity-streams', 'activity-1'],
+        ['activity-track', 'activity-1'],
+        ['activity-sensors', 'activity-1'],
+        ['activity-track-summary', 'activity-1'],
+        ['lift-candidates', 'activity-1'],
+        ['lift-candidates-inspector', 'activity-1'],
+        ['activity-value-check', 'activity-1'],
+        ['activity-value-check-status', 'activity-1'],
+      ])
+    },
+  )
+
   it('invalidates activity and lift candidate lookups after lift recomputes', async () => {
     const queryClient = new QueryClient()
     const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries')

@@ -51,6 +51,21 @@ function invalidateDeviceQueries(queryClient: QueryClient) {
   }
 }
 
+function invalidateActivityRecomputeQueries(queryClient: QueryClient, activityId: string) {
+  // Reprocessing can also change the lift candidates shown in the review UI.
+  for (const key of [
+    'activity',
+    'activity-streams',
+    'activity-track',
+    'activity-sensors',
+    'activity-track-summary',
+    'lift-candidates',
+    'lift-candidates-inspector',
+  ]) {
+    queryClient.invalidateQueries({ queryKey: [key, activityId] })
+  }
+}
+
 /** Whether the job is a run of the recompute that users start or schedule. */
 export function isUserRecomputeJob(job: Pick<ActiveJob, 'job_type' | 'task_key'>): boolean {
   return job.job_type === 'activity_recompute_all' || job.task_key === 'activities.recompute'
@@ -119,15 +134,7 @@ export function invalidateQueriesForCompletedJob(
   }
 
   if (job.job_type === 'activity_recompute' && job.entity_id) {
-    queryClient.invalidateQueries({ queryKey: ['activity', job.entity_id] })
-    queryClient.invalidateQueries({ queryKey: ['activity-streams', job.entity_id] })
-    queryClient.invalidateQueries({ queryKey: ['activity-track', job.entity_id] })
-    queryClient.invalidateQueries({ queryKey: ['activity-sensors', job.entity_id] })
-    queryClient.invalidateQueries({ queryKey: ['activity-track-summary', job.entity_id] })
-    // Lift candidates may change when reprocess includes the lift module — refresh
-    // so the activity-detail review modal/banner reacts to newly detected rides.
-    queryClient.invalidateQueries({ queryKey: ['lift-candidates', job.entity_id] })
-    queryClient.invalidateQueries({ queryKey: ['lift-candidates-inspector', job.entity_id] })
+    invalidateActivityRecomputeQueries(queryClient, job.entity_id)
     // Re-enrichment recreates the activity's summit and pass visits.
     queryClient.invalidateQueries({ queryKey: ['summit-tile-version'] })
     // The reprocess re-checks the totals even when no effective value changed
@@ -183,13 +190,7 @@ export function invalidateQueriesForCompletedJob(
       queryClient.invalidateQueries({ queryKey: ['gear'] })
     }
     if (job.entity_id) {
-      queryClient.invalidateQueries({ queryKey: ['activity', job.entity_id] })
-      queryClient.invalidateQueries({ queryKey: ['activity-streams', job.entity_id] })
-      queryClient.invalidateQueries({ queryKey: ['activity-track', job.entity_id] })
-      queryClient.invalidateQueries({ queryKey: ['activity-sensors', job.entity_id] })
-      queryClient.invalidateQueries({ queryKey: ['activity-track-summary', job.entity_id] })
-      queryClient.invalidateQueries({ queryKey: ['lift-candidates', job.entity_id] })
-      queryClient.invalidateQueries({ queryKey: ['lift-candidates-inspector', job.entity_id] })
+      invalidateActivityRecomputeQueries(queryClient, job.entity_id)
       // A single-activity reprocess re-checks the totals even when no
       // effective value changed (so no derived recompute follows).
       invalidateValueCheck(queryClient, job.entity_id)
