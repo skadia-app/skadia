@@ -16,7 +16,6 @@ import { CheckpointEditorPanel } from './segment-editor/CheckpointEditorPanel'
 import { BIDIRECTIONAL_DEFAULT, deriveTrailDifficultyColor, type SegType } from './segment-editor/constants'
 import GeoSearch from '@/components/map/GeoSearch'
 import { cn } from '@/lib/utils'
-import { haversineM } from '@/lib/geoUtils'
 import { useCapabilities } from '@/hooks/useCapabilities'
 import { featureAvailable } from '@/lib/deploymentCapabilities'
 import { createCheckpointCourse, createSegment, suggestSegmentEnrichment } from '@/api/segments'
@@ -24,7 +23,9 @@ import { useToast } from '@/lib/toast'
 import { SPORT_DEFS, sportLabel } from '@/lib/sportTaxonomy'
 import { supportedLanguageFrom } from '@/i18n/localizedString'
 import { buildNewSegmentSportPatch } from './segment-editor/segmentSave'
-import { useSegmentEditorMap, type SegmentDrawControl } from './segment-editor/useSegmentEditorMap'
+import { useSegmentEditorMap } from './segment-editor/useSegmentEditorMap'
+import { useSegmentDrawing } from './segment-editor/useSegmentDrawing'
+import { useSegmentEditorInfo } from './segment-editor/useSegmentEditorInfo'
 import { useSegmentTrackMap, useSegmentTrackState } from './segment-editor/trackEditing'
 import { useSegmentCourseMap, useSegmentCourseState } from './segment-editor/courseEditing'
 
@@ -102,9 +103,7 @@ export default function SegmentEditorModal(props: SegmentEditorModalProps) {
 
   const { data: caps } = useCapabilities()
   const segmentEnrichmentSuggestUnavailable = !!caps && !featureAvailable(caps, 'segment_enrichment_suggest')
-  // ── Draw-mode state ───────────────────────────────────────────────────────
-  const drawRef = useRef<SegmentDrawControl | null>(null)
-  const [drawnCoords, setDrawnCoords] = useState<Array<[number, number]>>([])
+  const { drawRef, drawnCoords, setDrawnCoords, drawUndoLast, drawReverse, drawClear } = useSegmentDrawing()
 
   const track = useSegmentTrackState(trackPoints)
   const { editedTrackPoints, range, initialRange, handleRangeReset } = track
@@ -330,79 +329,7 @@ export default function SegmentEditorModal(props: SegmentEditorModalProps) {
     })
   }, [handleRangeReset, clearCheckpoints, mode, sourceActivityId])
 
-  // ── Live-Info for sub-range ───────────────────────────────────────────────
-  const info = useMemo(() => {
-    if (mode === 'track') {
-      const subset = editedTrackPoints.slice(range[0], range[1] + 1)
-      let dist = 0,
-        gain = 0,
-        loss = 0
-      for (let i = 1; i < subset.length; i++) {
-        const a = subset[i - 1]
-        const b = subset[i]
-        dist += haversineM(a.lat, a.lng, b.lat, b.lng) / 1000
-        if (a.elevation != null && b.elevation != null) {
-          const dh = b.elevation - a.elevation
-          if (dh > 0) gain += dh
-          else loss += -dh
-        }
-      }
-      return { distanceKm: dist, gainM: gain, lossM: loss }
-    }
-    if (mode === 'draw' && drawnCoords.length >= 2) {
-      let dist = 0
-      for (let i = 1; i < drawnCoords.length; i++) {
-        const [lng1, lat1] = drawnCoords[i - 1]
-        const [lng2, lat2] = drawnCoords[i]
-        dist += haversineM(lat1, lng1, lat2, lng2) / 1000
-      }
-      return { distanceKm: dist, gainM: 0, lossM: 0 }
-    }
-    return null
-  }, [mode, editedTrackPoints, range, drawnCoords])
-
-  // ── Draw-mode actions ─────────────────────────────────────────────────────
-  const drawUndoLast = useCallback(() => {
-    const draw = drawRef.current
-    if (!draw) return
-    const all = draw.getAll()
-    const feat = all.features.find((f: GeoJSON.Feature) => f.geometry.type === 'LineString')
-    if (!feat || feat.geometry.type !== 'LineString') return
-    const coords = feat.geometry.coordinates.slice(0, -1)
-    if (coords.length < 2) {
-      draw.deleteAll()
-      setDrawnCoords([])
-      return
-    }
-    feat.geometry.coordinates = coords
-    draw.set({ type: 'FeatureCollection', features: [feat] })
-    setDrawnCoords(coords as Array<[number, number]>)
-  }, [])
-
-  const drawReverse = useCallback(() => {
-    setDrawnCoords(c => {
-      const rev = [...c].reverse()
-      const draw = drawRef.current
-      if (draw) {
-        draw.set({
-          type: 'FeatureCollection',
-          features: [
-            {
-              type: 'Feature',
-              properties: {},
-              geometry: { type: 'LineString', coordinates: rev },
-            },
-          ],
-        })
-      }
-      return rev
-    })
-  }, [])
-
-  const drawClear = useCallback(() => {
-    drawRef.current?.deleteAll()
-    setDrawnCoords([])
-  }, [])
+  const info = useSegmentEditorInfo(mode, editedTrackPoints, range, drawnCoords)
 
   // ── Save with frontend validation ────────────────────────────────────────
   // Provides immediate user feedback for missing required fields instead of
