@@ -158,9 +158,7 @@ func applyProfileToCoords(coords []LatLonEle, profile []ElevationPoint) {
 		}
 		ele, valid := sampleProfileAt(profile, distAccum)
 		coords[i].Ele = ele
-		if valid {
-			coords[i].EleValid = true
-		}
+		coords[i].EleValid = valid
 	}
 }
 
