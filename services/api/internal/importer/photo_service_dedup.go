@@ -32,7 +32,10 @@ func (s *Service) findActivityPhotoNearDuplicate(ctx context.Context, req activi
 			if bestIdx >= 0 {
 				matchedPhoto := existing[bestIdx]
 				// Resolution check: replace if new image is strictly larger
-				newW, newH := decodePhotoDimensions(photoBytes, media.ext)
+				newW, newH := decodePhotoDimensions(ctx, photoBytes, media.ext)
+				if err := ctx.Err(); err != nil {
+					return nil, fmt.Errorf("inspect duplicate dimensions: %w", err)
+				}
 				if media.isVideo && media.videoMeta != nil && media.videoMeta.Width > 0 && media.videoMeta.Height > 0 {
 					newW, newH = media.videoMeta.Width, media.videoMeta.Height
 				}
@@ -122,24 +125,6 @@ func (s *Service) finalizeExactActivityPhotoDuplicate(ctx context.Context, exist
 		return nil, err
 	}
 	return &PhotoResult{PhotoID: existing.ID, ActivityID: activityID, Status: "duplicate_exact"}, nil
-}
-
-func (s *Service) lockUserPhotoDedup(ctx context.Context, userID string) (func(), error) {
-	conn, err := s.DB.Pool.Acquire(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("photo dedup lock acquire connection: %w", err)
-	}
-	key := "activity_photo_dedup:" + userID
-	if _, err := conn.Exec(ctx, `SELECT pg_advisory_lock(hashtextextended($1, 0))`, key); err != nil {
-		conn.Release()
-		return nil, fmt.Errorf("photo dedup advisory lock: %w", err)
-	}
-	return func() {
-		if _, err := conn.Exec(context.WithoutCancel(ctx), `SELECT pg_advisory_unlock(hashtextextended($1, 0))`, key); err != nil {
-			slog.Warn("photo dedup advisory unlock failed", "user_id", userID, "error", err)
-		}
-		conn.Release()
-	}, nil
 }
 
 func isActivityPhotoUniqueHashViolation(err error) bool {

@@ -17,9 +17,17 @@ func (s *Service) ResolveQueuedPhoto(ctx context.Context, userID, queueEntryID, 
 	return s.ResolveQueuedPhotoWithOptions(ctx, userID, queueEntryID, targetActivityID, PhotoProcessOptions{})
 }
 
-func (s *Service) ResolveQueuedPhotoWithOptions(ctx context.Context, userID, queueEntryID, targetActivityID string, opts PhotoProcessOptions) (*PhotoResult, error) {
+func (s *Service) ResolveQueuedPhotoWithOptions(callerCtx context.Context, userID, queueEntryID, targetActivityID string, opts PhotoProcessOptions) (*PhotoResult, error) {
+	// Use the same cross-process lock as direct imports, including exact
+	// duplicates. The snapshot and compensation belong to this locked attempt.
+	processingCtx, finish, err := startPhotoProcessing(callerCtx, userID, s.lockUserPhotoDedup)
+	if err != nil {
+		return nil, err
+	}
+	defer finish()
+
 	// 1. Load and validate queue item
-	item, err := s.DB.GetImportQueueItem(ctx, queueEntryID, userID)
+	item, err := s.DB.GetImportQueueItem(processingCtx, queueEntryID, userID)
 	if err != nil || item == nil {
 		return nil, fmt.Errorf("queue item not found: %w", err)
 	}
@@ -34,7 +42,7 @@ func (s *Service) ResolveQueuedPhotoWithOptions(ctx context.Context, userID, que
 
 	shadowFSID, hasShadowFSID := item.Metadata["file_store_id"].(string)
 	if hasShadowFSID && shadowFSID != "" && s.ShadowFS != nil {
-		rc, getErr := s.ShadowFS.Get(ctx, userID, shadowFSID)
+		rc, getErr := s.ShadowFS.Get(processingCtx, userID, shadowFSID)
 		if getErr != nil {
 			return nil, fmt.Errorf("shadowfs get queued photo: %w", getErr)
 		}
@@ -58,39 +66,52 @@ func (s *Service) ResolveQueuedPhotoWithOptions(ctx context.Context, userID, que
 	if opts.NetStorageFileID == "" {
 		opts.NetStorageFileID = shadowFSID
 	}
-	mutationSnapshot, err := s.snapshotQueuedPhotoMutationState(ctx, userID)
+	mutationSnapshot, err := s.snapshotQueuedPhotoMutationState(processingCtx, userID)
 	if err != nil {
 		return nil, err
 	}
-	result, err := s.ProcessPhotoWithOptions(ctx, userID, targetActivityID, photoBytes, meta, opts)
+	return processAndResolveQueuedPhoto(callerCtx, processingCtx,
+		func(ctx context.Context) (*PhotoResult, error) {
+			return s.processPhotoWithOptionsLocked(ctx, userID, targetActivityID, photoBytes, meta, opts)
+		},
+		func(ctx context.Context, result *PhotoResult) error {
+			// 4. Cleanup: mark resolved + delete temp files
+			if resolveErr := s.DB.ResolveImportQueueItem(ctx, queueEntryID, userID, targetActivityID); resolveErr != nil {
+				if cleanupErr := s.compensateFailedQueuedPhotoResolve(processingCtx, userID, result, mutationSnapshot); cleanupErr != nil {
+					return fmt.Errorf("resolve import queue item: %w; cleanup assigned photo: %v", resolveErr, cleanupErr)
+				}
+				return fmt.Errorf("resolve import queue item: %w", resolveErr)
+			}
+
+			if hasShadowFSID && shadowFSID != "" && s.ShadowFS != nil {
+				thumbFileID, _ := item.Metadata["file_store_id_thumb"].(string)
+				if cleanupErr := s.cleanupResolvedQueuedPhoto(processingCtx, userID, shadowFSID, thumbFileID); cleanupErr != nil {
+					// The assignment is committed. Preserve success rather than invite
+					// another assignment, but make incomplete staging cleanup explicit.
+					slog.Warn("importer: resolved photo staging cleanup incomplete", "queue_id", queueEntryID, "err", cleanupErr)
+				}
+			}
+			return nil
+		})
+}
+
+// The caller holds the photo mutation lock through processing and resolution.
+func processAndResolveQueuedPhoto(callerCtx, processingCtx context.Context,
+	process func(context.Context) (*PhotoResult, error),
+	resolve func(context.Context, *PhotoResult) error,
+) (*PhotoResult, error) {
+	result, err := process(processingCtx)
 	if err != nil {
 		return nil, fmt.Errorf("process queued photo: %w", err)
 	}
-
 	if result.Status == "error" {
 		return result, nil
 	}
-
-	// 4. Cleanup: mark resolved + delete temp files
-	if resolveErr := s.DB.ResolveImportQueueItem(ctx, queueEntryID, userID, targetActivityID); resolveErr != nil {
-		if cleanupErr := s.compensateFailedQueuedPhotoResolve(ctx, userID, result, mutationSnapshot); cleanupErr != nil {
-			return nil, fmt.Errorf("resolve import queue item: %w; cleanup assigned photo: %v", resolveErr, cleanupErr)
-		}
-		return nil, fmt.Errorf("resolve import queue item: %w", resolveErr)
+	// Successful processing may finish storage cleanup after its media timer
+	// expires. Acknowledgement still follows the original caller lifetime.
+	if err := resolve(callerCtx, result); err != nil {
+		return nil, err
 	}
-
-	if hasShadowFSID && shadowFSID != "" && s.ShadowFS != nil {
-		cleanupCtx := context.WithoutCancel(ctx)
-		if delErr := s.ShadowFS.Delete(cleanupCtx, userID, shadowFSID); delErr != nil {
-			slog.Warn("importer: ShadowFS.Delete orphan photo failed", "id", shadowFSID, "err", delErr)
-		}
-		if thumbFileID, ok := item.Metadata["file_store_id_thumb"].(string); ok && thumbFileID != "" {
-			if delErr := s.ShadowFS.Delete(cleanupCtx, userID, thumbFileID); delErr != nil {
-				slog.Warn("importer: ShadowFS.Delete orphan thumb failed", "id", thumbFileID, "err", delErr)
-			}
-		}
-	}
-
 	return result, nil
 }
 

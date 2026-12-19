@@ -28,6 +28,17 @@ func (s *Service) ProcessPhoto(ctx context.Context, userID, activityID string, p
 }
 
 func (s *Service) ProcessPhotoWithOptions(ctx context.Context, userID, activityID string, photoBytes []byte, meta PhotoMetadata, opts PhotoProcessOptions) (*PhotoResult, error) {
+	ctx, finish, err := startPhotoProcessing(ctx, userID, s.lockUserPhotoDedup)
+	if err != nil {
+		return nil, err
+	}
+	defer finish()
+	return s.processPhotoWithOptionsLocked(ctx, userID, activityID, photoBytes, meta, opts)
+}
+
+// processPhotoWithOptionsLocked requires the user's photo dedup lock. Queue
+// resolution keeps that lock until its mutation is either accepted or undone.
+func (s *Service) processPhotoWithOptionsLocked(ctx context.Context, userID, activityID string, photoBytes []byte, meta PhotoMetadata, opts PhotoProcessOptions) (*PhotoResult, error) {
 	// Load enrichment settings once — used for pHash threshold, preview size, and clip frames.
 	enrichSettings, err := s.DB.GetEnrichmentSettings(ctx, userID)
 	if err != nil {
@@ -40,30 +51,19 @@ func (s *Service) ProcessPhotoWithOptions(ctx context.Context, userID, activityI
 
 	locSrc := sanitizePhotoLocationSource(meta.LocationSource)
 	if existing, err := s.DB.GetActivityPhotoByHash(ctx, userID, fileHash); err == nil && existing != nil {
-		if existing.ActivityID != "" || activityID == "" {
-			return s.finalizeExactActivityPhotoDuplicate(ctx, existing, userID, activityID, meta, locSrc, opts)
-		}
+		return s.finalizeExactActivityPhotoDuplicate(ctx, existing, userID, activityID, meta, locSrc, opts)
 	} else if err != nil {
 		return nil, fmt.Errorf("lookup exact activity photo duplicate: %w", err)
 	}
 
-	media := inspectActivityPhoto(photoBytes, meta)
+	media := inspectActivityPhoto(ctx, photoBytes, meta)
+	if err := ctx.Err(); err != nil {
+		return nil, fmt.Errorf("inspect activity photo: %w", err)
+	}
 	req := activityPhotoImport{
 		userID: userID, activityID: activityID, photoBytes: photoBytes,
 		meta: meta, opts: opts, fileHash: fileHash, locationSource: locSrc,
 		media: media, settings: enrichSettings,
-	}
-
-	unlockDedup, err := s.lockUserPhotoDedup(ctx, userID)
-	if err != nil {
-		return nil, err
-	}
-	defer unlockDedup()
-
-	if existing, err := s.DB.GetActivityPhotoByHash(ctx, userID, fileHash); err == nil && existing != nil {
-		return s.finalizeExactActivityPhotoDuplicate(ctx, existing, userID, activityID, meta, locSrc, opts)
-	} else if err != nil {
-		return nil, fmt.Errorf("recheck exact activity photo duplicate: %w", err)
 	}
 
 	if result, err := s.findActivityPhotoNearDuplicate(ctx, req); result != nil || err != nil {
@@ -100,15 +100,19 @@ func (s *Service) createActivityPhoto(ctx context.Context, req activityPhotoImpo
 		}
 	}
 
-	thumbData, previewData := buildNewActivityPhotoDerivatives(photoBytes, meta, media, enrichSettings)
+	thumbData, previewData := buildNewActivityPhotoDerivatives(ctx, photoBytes, meta, media, enrichSettings)
 
 	// Decode image dimensions for width/height columns
 	var imgWidth, imgHeight int
 	if !media.isVideo {
-		imgWidth, imgHeight = decodePhotoDimensions(photoBytes, media.ext)
+		imgWidth, imgHeight = decodePhotoDimensions(ctx, photoBytes, media.ext)
 	} else if media.videoMeta != nil {
 		imgWidth = media.videoMeta.Width
 		imgHeight = media.videoMeta.Height
+	}
+
+	if err := ctx.Err(); err != nil {
+		return nil, fmt.Errorf("prepare activity photo: %w", err)
 	}
 
 	// S3 paths
