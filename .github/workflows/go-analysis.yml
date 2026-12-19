@@ -7,6 +7,10 @@ name: Go analysis
 # and go.sum match the code. The nightly run catches vulnerabilities that
 # are published without any change in the repository.
 #
+# Two jobs: govulncheck, the only check of the nightly run, and one job for
+# all other checks, which share its checkout, toolchain and cache. Each of
+# them runs even when an earlier one failed, so one run shows all findings.
+#
 # On a push to main the jobs skip when a pull request run of this workflow
 # already analysed exactly the pushed tree (job reuse, action
 # .github/actions/ci-reuse); lint records the tree in pull requests. A
@@ -66,12 +70,12 @@ jobs:
             Report a failed scheduled run
 
   lint:
-    name: Go analysis / golangci-lint
+    name: Go analysis / lint, modules and build tags
     needs: [reuse]
     # Pinned tools on unchanged code: nothing new to find in the nightly run.
     if: ${{ !cancelled() && needs.reuse.outputs.reuse != 'true' && github.event_name != 'schedule' }}
     runs-on: ubuntu-26.04
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - name: Check out repository
         # actions/checkout v7.0.1 - pinned by SHA against tag-move attacks.
@@ -128,13 +132,33 @@ jobs:
 
       - name: Check that go fix has nothing to change
         # The fixers of the Go toolchain in services/api/go.mod, with every
-        # build tag of the service (keep the list in step with the build-tags
-        # job and services/api/.golangci.yml). Prints the changes and fails
-        # if there are any; run the command without -diff to apply them.
-        # Runs after a lint failure too, so one run shows both.
+        # build tag of the service (keep the list in step with the go vet
+        # step below and services/api/.golangci.yml). Prints the changes
+        # and fails if there are any; run the command without -diff to
+        # apply them. Runs after a lint failure too, so one run shows both.
         if: ${{ !cancelled() }}
         working-directory: services/api
         run: go fix -diff -tags integration,poc,largeinput,gate ./...
+
+      - name: Run go vet with all build tags
+        if: ${{ !cancelled() }}
+        # The test workflow builds and vets without tags, so files behind
+        # them (integration tests and others) are checked here. Keep the
+        # list in step with run.build-tags in services/api/.golangci.yml.
+        working-directory: services/api
+        run: go vet -tags=integration,poc,largeinput,gate ./...
+
+      - name: Check that go.mod and go.sum match the code
+        if: ${{ !cancelled() }}
+        # -diff prints the change go mod tidy would make and fails if there
+        # is one; verify checks the downloaded modules against go.sum.
+        run: |
+          status=0
+          for dir in services/api .github/tools; do
+            echo "== $dir"
+            (cd "$dir" && go mod tidy -diff && go mod verify) || status=1
+          done
+          exit "$status"
 
   govulncheck:
     name: Go analysis / govulncheck
@@ -180,91 +204,9 @@ jobs:
           go version
           go tool -modfile="$GITHUB_WORKSPACE/.github/tools/go.mod" govulncheck ./...
 
-  modules:
-    name: Go analysis / go.mod and go.sum
-    needs: [reuse]
-    if: ${{ !cancelled() && needs.reuse.outputs.reuse != 'true' && github.event_name != 'schedule' }}
-    runs-on: ubuntu-26.04
-    timeout-minutes: 10
-    steps:
-      - name: Check out repository
-        # actions/checkout v7.0.1 - pinned by SHA against tag-move attacks.
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-
-      - name: Set up Go
-        # actions/setup-go v7.1.0 - pinned by SHA. Cache: see tests.yml go-checks.
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
-        with:
-          go-version-file: services/api/go.mod
-          cache: false
-
-      - name: Restore Go caches
-        # actions/cache v6.1.0 - pinned by SHA. Saved by tests.yml go-checks on main.
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
-        with:
-          path: |
-            ~/.cache/go-build
-            ~/go/pkg/mod
-          key: go-${{ runner.os }}-${{ hashFiles('services/api/go.mod', 'services/api/go.sum') }}-${{ github.sha }}
-          restore-keys: |
-            go-${{ runner.os }}-${{ hashFiles('services/api/go.mod', 'services/api/go.sum') }}-
-            go-${{ runner.os }}-
-
-      - name: Check that go.mod and go.sum match the code
-        # -diff prints the change go mod tidy would make and fails if there
-        # is one; verify checks the downloaded modules against go.sum.
-        run: |
-          status=0
-          for dir in services/api .github/tools; do
-            echo "== $dir"
-            (cd "$dir" && go mod tidy -diff && go mod verify) || status=1
-          done
-          exit "$status"
-
-  build-tags:
-    name: Go analysis / build tags
-    needs: [reuse]
-    if: ${{ !cancelled() && needs.reuse.outputs.reuse != 'true' && github.event_name != 'schedule' }}
-    runs-on: ubuntu-26.04
-    timeout-minutes: 10
-    steps:
-      - name: Check out repository
-        # actions/checkout v7.0.1 - pinned by SHA against tag-move attacks.
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-
-      - name: Set up Go
-        # actions/setup-go v7.1.0 - pinned by SHA. Cache: see tests.yml go-checks.
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
-        with:
-          go-version-file: services/api/go.mod
-          cache: false
-
-      - name: Restore Go caches
-        # actions/cache v6.1.0 - pinned by SHA. Saved by tests.yml go-checks on main.
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
-        with:
-          path: |
-            ~/.cache/go-build
-            ~/go/pkg/mod
-          key: go-${{ runner.os }}-${{ hashFiles('services/api/go.mod', 'services/api/go.sum') }}-${{ github.sha }}
-          restore-keys: |
-            go-${{ runner.os }}-${{ hashFiles('services/api/go.mod', 'services/api/go.sum') }}-
-            go-${{ runner.os }}-
-
-      - name: Run go vet with all build tags
-        # The test workflow builds and vets without tags, so files behind
-        # them (integration tests and others) are checked here. Keep the
-        # list in step with run.build-tags in services/api/.golangci.yml.
-        working-directory: services/api
-        run: go vet -tags=integration,poc,largeinput,gate ./...
-
   report:
     name: Report a failed scheduled run
-    needs: [lint, govulncheck, modules, build-tags]
+    needs: [lint, govulncheck]
     if: ${{ failure() && github.event_name == 'schedule' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 5

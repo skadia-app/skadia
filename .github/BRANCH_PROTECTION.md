@@ -16,12 +16,8 @@ search box:
 
 - `pre-commit guard / guard`
 - `pre-commit guard / gitleaks`
-- `Repo Hygiene / actionlint (GHA YAML lint)`
+- `Repo Hygiene / Lint and guards`
 - `Repo Hygiene / zizmor (GHA security audit)`
-- `Repo Hygiene / hadolint (Dockerfile lint)`
-- `Repo Hygiene / shellcheck (shell-script lint)`
-- `Repo Hygiene / Block files > 500 KB outside whitelist`
-- `Repo Hygiene / test-db safety guard`
 - `Tests / Go`
 - `Tests / Frontend`
 - `Tests / ML`
@@ -31,6 +27,12 @@ search box:
 - `Images / ml`
 - `CodeQL / Analyze (go)`
 - `CodeQL / Analyze (javascript-typescript)`
+
+`Repo Hygiene / Lint and guards` is one job that runs actionlint, hadolint,
+shellcheck, the Compose image guard, the size limit for new files and the
+test database guard one after the other. It fails if any of them fails; the
+failed step names the check. In the branch protection API its context is the
+job name alone, `Lint and guards`, bound to GitHub Actions as its source.
 
 `CodeQL / Analyze (python)` runs as part of the matrix but is intentionally
 **not** required: services/ml/ is small relative to the Go/TS surface and

@@ -12,6 +12,13 @@ name: Repo Hygiene
 #   - hadolint     — Dockerfile linting (best-practice + safety rules:
 #                    pinned base images, USER directives, layer hygiene)
 #   - shellcheck   — shell-script linting on scripts/ and .githooks/
+#   - test-db      — guard test against direct DATABASE_URL use in Go tests
+#   - compose      — image tag guard for docker-compose.yml
+#
+# zizmor runs in a job of its own, because it alone needs to write code
+# scanning results. All other checks share the job "Lint and guards", one
+# after the other: each takes seconds, and one job instead of six leaves
+# runners to the test jobs of the same pull request.
 
 on:
   push:
@@ -27,238 +34,34 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  actionlint:
-    name: actionlint (GHA YAML lint)
+  checks:
+    # A required status check, matched by this name alone: no other job of
+    # the repository may use it.
+    name: Lint and guards
     runs-on: ubuntu-26.04
-    timeout-minutes: 5
+    timeout-minutes: 10
+    permissions:
+      contents: read
     steps:
       - name: Check out repository
+        id: checkout
         # actions/checkout v7.0.1 — pinned by SHA against tag-move attacks.
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-
-      - name: Run actionlint
-        # raven-actions/actionlint v2.2.0 — pinned by SHA.
-        # `version` parameter is the actionlint binary version this action
-        # downloads, separate from the action's own SHA pin.
-        uses: raven-actions/actionlint@b2c081142d48083ced1b35912160cab58b91b816
-        with:
-          version: v1.7.12
-
-      - name: Check that actionlint still rejects the self-repository syntax
-        # .github/zizmor.yml disables the zizmor self-repository audit because
-        # actionlint rejects `uses: $/...`. This step fails once the pinned
-        # actionlint accepts that syntax: then switch the local `uses: ./...`
-        # references to `$/...`, re-enable the audit and remove this step.
-        # The action above put actionlint on PATH.
-        run: |
-          set +e
-          out=$(printf '%s\n' 'on: push' 'jobs:' '  canary:' \
-            '    runs-on: ubuntu-latest' '    steps:' \
-            '      - uses: $/.github/actions/canary' \
-            | actionlint -no-color -stdin-filename self-repository-canary.yml - 2>&1)
-          status=$?
-          set -e
-          expected='specifying action "$/.github/actions/canary" in invalid format'
-          if [ "$status" -eq 0 ]; then
-            echo "::error::actionlint now accepts the self-repository syntax. Switch the local uses: references to \$/..., re-enable the self-repository audit in .github/zizmor.yml and remove this step."
-            exit 1
-          fi
-          if [ "$status" -ne 1 ] || ! grep -qF "$expected" <<<"$out"; then
-            echo "::error::Unexpected actionlint result (exit $status); check the self-repository syntax by hand."
-            printf '%s\n' "$out"
-            exit 1
-          fi
-          echo "actionlint still rejects uses: \$/...; the zizmor self-repository audit stays disabled."
-
-  zizmor:
-    name: zizmor (GHA security audit)
-    runs-on: ubuntu-26.04
-    timeout-minutes: 5
-    permissions:
-      security-events: write
-      contents: read
-    steps:
-      - name: Check out repository
-        # actions/checkout v7.0.1 — pinned by SHA against tag-move attacks.
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-
-      - name: Set up Python
-        # actions/setup-python v7.1.0 — pinned by SHA.
-        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
-        with:
-          python-version: "3.15"
-
-      - name: Install zizmor
-        run: pip install --require-hashes -r .github/zizmor-requirements.txt
-
-      - name: Run zizmor (SARIF report for code scanning)
-        # With --format sarif zizmor reports findings only inside the SARIF
-        # document and exits 0 for them; a non-zero exit is a tool error. The
-        # gate below decides pass or fail. `--persona regular` is the default;
-        # bump to `--persona pedantic` locally to surface lower-severity issues
-        # during refactors. `-q` suppresses the cosmetic INFO banner; audit
-        # results unaffected.
-        run: zizmor -q --no-progress --format sarif . > zizmor.sarif
-
-      - name: Upload SARIF
-        # github/codeql-action v4.39.5 — pinned by SHA. The gate runs after the
-        # upload, so findings reach the security tab before the job fails.
-        uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3
-        with:
-          sarif_file: zizmor.sarif
-          category: zizmor
-
-      - name: Fail on zizmor findings
-        # Same audit with plain output, which reports findings in the exit
-        # code: 0 = no findings, 11-14 = findings (the highest severity is
-        # informational, low, medium or high), anything else (1 = audit
-        # error, 2 = bad arguments, 3 = no inputs) = the analysis failed.
-        run: |
-          set +e
-          zizmor -q --no-progress --format plain .
-          status=$?
-          set -e
-          case "$status" in
-            0) ;;
-            11|12|13|14)
-              echo "::error::zizmor reported findings (exit $status); see the output above and the code scanning alerts."
-              exit 1
-              ;;
-            *)
-              echo "::error::zizmor analysis failed (exit $status); see the output above."
-              exit 1
-              ;;
-          esac
-
-  hadolint:
-    name: hadolint (Dockerfile lint)
-    runs-on: ubuntu-26.04
-    timeout-minutes: 5
-    permissions:
-      contents: read
-    steps:
-      - name: Check out repository
-        # actions/checkout v7.0.1 — pinned by SHA.
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-
-      - name: Run hadolint on all Dockerfiles
-        # hadolint/hadolint-action v3.5.0 — pinned by SHA.
-        # `recursive: true` finds Dockerfiles anywhere in the tree (excluding
-        # the worktree-sibling-cleanup directory).
-        uses: hadolint/hadolint-action@06be81baf89a55ffd0e24b8f04a4185738dd3387
-        with:
-          recursive: true
-          ignore: DL3008,DL3009  # apt without version pin (we accept the trade-off, like Dependabot's docker-tag stance)
-          # Recursive walk skips dot-dirs such as .worktrees by default.
-
-  shellcheck:
-    name: shellcheck (shell-script lint)
-    runs-on: ubuntu-26.04
-    timeout-minutes: 5
-    permissions:
-      contents: read
-    steps:
-      - name: Check out repository
-        # actions/checkout v7.0.1 — pinned by SHA.
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-
-      - name: Run shellcheck
-        # ludeeus/action-shellcheck v2.0.0 — pinned by SHA.
-        uses: ludeeus/action-shellcheck@00cae500b08a931fb5698e11e79bfbd38e612a38
-        with:
-          # Skip node_modules + worktree directories. The .githooks tree is in
-          # scope so the pre-commit hook itself gets linted by CI.
-          ignore_paths: "frontend/node_modules .worktrees"
-          # SC1091: "shell file not found" — fires on `source` of files
-          # the linter cannot resolve at lint time (our hook sources
-          # config.local.sh which may not exist). Acceptable noise.
-          severity: warning
-
-  test-db-safety:
-    name: test-db safety guard
-    runs-on: ubuntu-26.04
-    timeout-minutes: 5
-    permissions:
-      contents: read
-    steps:
-      - name: Check out repository
-        # actions/checkout v7.0.1 — pinned by SHA.
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-
-      - name: Set up Go
-        # actions/setup-go v7.1.0 — pinned by SHA.
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
-        with:
-          go-version-file: services/api/go.mod
-          cache-dependency-path: services/api/go.sum
-
-      - name: Run DATABASE_URL test guard
-        run: |
-          cd services/api
-          go test ./internal/migrate/migrations -run TestForbidsDirectDatabaseURLInTests -count=1
-
-  compose-guards:
-    name: Compose image guards
-    runs-on: ubuntu-26.04
-    timeout-minutes: 5
-    permissions:
-      contents: read
-    steps:
-      - name: Check out repository
-        # actions/checkout v7.0.1 — pinned by SHA against tag-move attacks.
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-
-      - name: Verify Martin uses a -legacycpu image tag
-        run: |
-          set -euo pipefail
-          martin_image="$(
-            awk '
-              /^  martin:/ { in_martin=1; next }
-              in_martin && /^  [a-zA-Z0-9_-]+:/ { exit }
-              in_martin && /^[[:space:]]+image:[[:space:]]*/ {
-                sub(/^[[:space:]]+image:[[:space:]]*/, "")
-                print
-                exit
-              }
-            ' docker-compose.yml
-          )"
-          if [ -z "$martin_image" ]; then
-            echo "::error file=docker-compose.yml::Could not find martin service image."
-            exit 1
-          fi
-          ref_without_digest="${martin_image%@*}"
-          tag="${ref_without_digest##*:}"
-          if [[ "$ref_without_digest" != *:* ]] || [[ "$tag" != *-legacycpu ]]; then
-            echo "::error file=docker-compose.yml::Martin image '$martin_image' must use a -legacycpu tag for hosts without AVX2."
-            exit 1
-          fi
-          echo "Verified Martin image tag: $martin_image"
-
-  large-files:
-    name: Block files > 500 KB outside whitelist
-    runs-on: ubuntu-26.04
-    timeout-minutes: 5
-    steps:
-      - name: Check out repository
-        # actions/checkout v7.0.1 — pinned by SHA against tag-move attacks.
+        # Full history: the size check compares commits and reads its
+        # allowlist from origin/main.
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Determine diff range
+      # Every check below runs even when an earlier one failed, so one run
+      # shows all findings; the job fails if any of them failed. Order: the
+      # checks that are plain scripts of this file first, then the linters,
+      # whose actions download their tool when they run, and last the one
+      # that executes code of the checked commit. shellcheck stays ahead of
+      # actionlint, whose problem matcher would repeat its findings.
+
+      - name: Determine the diff range of the size check
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
         id: range
         # SHA values from event payload pass through env vars (not template
         # interpolation in run scripts) — eliminates the template-injection
@@ -287,7 +90,8 @@ jobs:
           echo "base=$base" >> "$GITHUB_OUTPUT"
           echo "head=$head" >> "$GITHUB_OUTPUT"
 
-      - name: Check sizes
+      - name: Block files > 500 KB outside whitelist
+        if: ${{ !cancelled() && steps.range.outcome == 'success' }}
         # Reads two pure-DATA allowlist files (paths + basename-regex) from
         # ORIGIN/MAIN, not from the PR worktree. This prevents a malicious
         # PR from widening the size-gate by editing the allowlist alongside
@@ -357,3 +161,172 @@ jobs:
             echo "::error::$violations file(s) over threshold."
             exit 1
           fi
+
+      - name: Verify Martin uses a -legacycpu image tag
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          martin_image="$(
+            awk '
+              /^  martin:/ { in_martin=1; next }
+              in_martin && /^  [a-zA-Z0-9_-]+:/ { exit }
+              in_martin && /^[[:space:]]+image:[[:space:]]*/ {
+                sub(/^[[:space:]]+image:[[:space:]]*/, "")
+                print
+                exit
+              }
+            ' docker-compose.yml
+          )"
+          if [ -z "$martin_image" ]; then
+            echo "::error file=docker-compose.yml::Could not find martin service image."
+            exit 1
+          fi
+          ref_without_digest="${martin_image%@*}"
+          tag="${ref_without_digest##*:}"
+          if [[ "$ref_without_digest" != *:* ]] || [[ "$tag" != *-legacycpu ]]; then
+            echo "::error file=docker-compose.yml::Martin image '$martin_image' must use a -legacycpu tag for hosts without AVX2."
+            exit 1
+          fi
+          echo "Verified Martin image tag: $martin_image"
+
+      - name: Run shellcheck
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+        # ludeeus/action-shellcheck v2.0.0 — pinned by SHA.
+        uses: ludeeus/action-shellcheck@00cae500b08a931fb5698e11e79bfbd38e612a38
+        with:
+          # Skip node_modules + worktree directories. The .githooks tree is in
+          # scope so the pre-commit hook itself gets linted by CI.
+          ignore_paths: "frontend/node_modules .worktrees"
+          # SC1091: "shell file not found" — fires on `source` of files
+          # the linter cannot resolve at lint time (our hook sources
+          # config.local.sh which may not exist). Acceptable noise.
+          severity: warning
+
+      - name: Run hadolint on all Dockerfiles
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+        # hadolint/hadolint-action v3.5.0 — pinned by SHA.
+        # `recursive: true` finds Dockerfiles anywhere in the tree (excluding
+        # the worktree-sibling-cleanup directory).
+        uses: hadolint/hadolint-action@06be81baf89a55ffd0e24b8f04a4185738dd3387
+        with:
+          recursive: true
+          ignore: DL3008,DL3009  # apt without version pin (we accept the trade-off, like Dependabot's docker-tag stance)
+          # Recursive walk skips dot-dirs such as .worktrees by default.
+
+      - name: Run actionlint
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+        # raven-actions/actionlint v2.2.0 — pinned by SHA.
+        # `version` parameter is the actionlint binary version this action
+        # downloads, separate from the action's own SHA pin.
+        uses: raven-actions/actionlint@b2c081142d48083ced1b35912160cab58b91b816
+        with:
+          version: v1.7.12
+
+      - name: Check that actionlint still rejects the self-repository syntax
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+        # .github/zizmor.yml disables the zizmor self-repository audit because
+        # actionlint rejects `uses: $/...`. This step fails once the pinned
+        # actionlint accepts that syntax: then switch the local `uses: ./...`
+        # references to `$/...`, re-enable the audit and remove this step.
+        # The action above puts actionlint on PATH. This step also runs when
+        # that action failed, and then names the missing tool.
+        run: |
+          if ! command -v actionlint >/dev/null; then
+            echo "::error::actionlint is not installed; see the step before this one."
+            exit 1
+          fi
+          set +e
+          out=$(printf '%s\n' 'on: push' 'jobs:' '  canary:' \
+            '    runs-on: ubuntu-latest' '    steps:' \
+            '      - uses: $/.github/actions/canary' \
+            | actionlint -no-color -stdin-filename self-repository-canary.yml - 2>&1)
+          status=$?
+          set -e
+          expected='specifying action "$/.github/actions/canary" in invalid format'
+          if [ "$status" -eq 0 ]; then
+            echo "::error::actionlint now accepts the self-repository syntax. Switch the local uses: references to \$/..., re-enable the self-repository audit in .github/zizmor.yml and remove this step."
+            exit 1
+          fi
+          if [ "$status" -ne 1 ] || ! grep -qF "$expected" <<<"$out"; then
+            echo "::error::Unexpected actionlint result (exit $status); check the self-repository syntax by hand."
+            printf '%s\n' "$out"
+            exit 1
+          fi
+          echo "actionlint still rejects uses: \$/...; the zizmor self-repository audit stays disabled."
+
+      - name: Set up Go for the test database guard
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+        id: setup-go
+        # actions/setup-go v7.1.0 — pinned by SHA.
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version-file: services/api/go.mod
+          cache-dependency-path: services/api/go.sum
+
+      - name: Run the DATABASE_URL test guard (test-db safety guard)
+        if: ${{ !cancelled() && steps.setup-go.outcome == 'success' }}
+        run: |
+          cd services/api
+          go test ./internal/migrate/migrations -run TestForbidsDirectDatabaseURLInTests -count=1
+
+  zizmor:
+    name: zizmor (GHA security audit)
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      security-events: write
+      contents: read
+    steps:
+      - name: Check out repository
+        # actions/checkout v7.0.1 — pinned by SHA against tag-move attacks.
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        # actions/setup-python v7.1.0 — pinned by SHA.
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: "3.15"
+
+      - name: Install zizmor
+        run: pip install --require-hashes -r .github/zizmor-requirements.txt
+
+      - name: Run zizmor (SARIF report for code scanning)
+        # With --format sarif zizmor reports findings only inside the SARIF
+        # document and exits 0 for them; a non-zero exit is a tool error. The
+        # gate below decides pass or fail. `--persona regular` is the default;
+        # bump to `--persona pedantic` locally to surface lower-severity issues
+        # during refactors. `-q` suppresses the cosmetic INFO banner; audit
+        # results unaffected.
+        run: zizmor -q --no-progress --format sarif . > zizmor.sarif
+
+      - name: Upload SARIF
+        # github/codeql-action v4.39.5 — pinned by SHA. The gate runs after the
+        # upload, so findings reach the security tab before the job fails.
+        uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3
+        with:
+          sarif_file: zizmor.sarif
+          category: zizmor
+
+      - name: Fail on zizmor findings
+        # Same audit with plain output, which reports findings in the exit
+        # code: 0 = no findings, 11-14 = findings (the highest severity is
+        # informational, low, medium or high), anything else (1 = audit
+        # error, 2 = bad arguments, 3 = no inputs) = the analysis failed.
+        run: |
+          set +e
+          zizmor -q --no-progress --format plain .
+          status=$?
+          set -e
+          case "$status" in
+            0) ;;
+            11|12|13|14)
+              echo "::error::zizmor reported findings (exit $status); see the output above and the code scanning alerts."
+              exit 1
+              ;;
+            *)
+              echo "::error::zizmor analysis failed (exit $status); see the output above."
+              exit 1
+              ;;
+          esac

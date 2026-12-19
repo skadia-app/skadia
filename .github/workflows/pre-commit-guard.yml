@@ -3,7 +3,7 @@ name: pre-commit guard
 # Server-side enforcement of the content and message checks of the hook kit
 # in .githooks (the scan engine checks every commit of the range), plus a
 # dedicated secret scan via gitleaks. The linters the pre-commit hook runs
-# when they are installed have their own jobs in repo-hygiene.yml; gofmt is
+# when they are installed run in repo-hygiene.yml; gofmt is
 # checked by the go-checks job in tests.yml.
 #
 # Runs on every PR and push to main as a central backstop, regardless of
