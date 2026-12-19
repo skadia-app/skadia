@@ -20,6 +20,10 @@ func activityGearRoleLabel(roleKey string) string {
 	return roleKey
 }
 
+// ErrUnknownGearRole reports an activity gear role key that the gear schema
+// does not define.
+var ErrUnknownGearRole = errors.New("unknown activity gear role")
+
 func validActivityGearRole(roleKey string) bool {
 	for _, role := range gear.Schema.AssignmentRoles {
 		if role.Key == roleKey {
@@ -93,7 +97,7 @@ func (db *DB) AddActivityGearAssignment(ctx context.Context, userID, activityID,
 		roleKey = defaultActivityGearRole(gearType)
 	}
 	if !validActivityGearRole(roleKey) {
-		return nil, fmt.Errorf("unknown activity gear role %q", roleKey)
+		return nil, fmt.Errorf("%w %q", ErrUnknownGearRole, roleKey)
 	}
 
 	var assignmentID string

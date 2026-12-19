@@ -43,6 +43,10 @@ func (h *Handler) AddActivityGearAssignment(w http.ResponseWriter, r *http.Reque
 			httputil.WriteError(w, http.StatusNotFound, "Not Found", "gear or activity not found", r.URL.Path)
 			return
 		}
+		if errors.Is(err, database.ErrUnknownGearRole) {
+			httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "unknown role_key", r.URL.Path)
+			return
+		}
 		slog.Error("add activity gear failed", "activity_id", activityID, "gear_id", req.GearID, "error", err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to add activity gear", r.URL.Path)
 		return
