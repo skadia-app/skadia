@@ -2,8 +2,8 @@ import '@testing-library/jest-dom/vitest'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { I18nextProvider } from 'react-i18next'
-import { MemoryRouter, useLocation } from 'react-router-dom'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { MemoryRouter, useLocation, useNavigate } from 'react-router-dom'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { filtersToApiParams, paramsToFilters } from '@/components/ActivityFilters'
 import type { ActivitiesResponse, Activity } from '@/api/types'
@@ -104,10 +104,16 @@ function route(path: string): Promise<unknown> {
 
 function LocationProbe() {
   const location = useLocation()
+  const navigate = useNavigate()
   return (
     <>
       <div data-testid="activity-list-location">{location.pathname}</div>
       <output data-testid="location">{location.pathname + location.search}</output>
+      <button onClick={() => navigate('/activities?q=other&page=3&include_tags=new-tag&note=new&note=again')}>
+        Synthetic navigation
+      </button>
+      <button onClick={() => navigate(-1)}>Synthetic back</button>
+      <button onClick={() => navigate(1)}>Synthetic forward</button>
     </>
   )
 }
@@ -140,6 +146,8 @@ beforeEach(async () => {
   mocks.apiClient.mockImplementation(route)
   mocks.apiFetch.mockImplementation(() => Promise.resolve(new Response('[]', { status: 200 })))
 })
+
+afterEach(() => vi.unstubAllGlobals())
 
 describe('ActivitiesPage value review bulk bar', () => {
   it('shows no bulk bar without the open-review filter', async () => {
@@ -668,34 +676,37 @@ describe('ActivitiesPage list session', () => {
     expect(sessionStorage.getItem(LAST_ACTIVITY_KEY)).toBe('act-3')
   })
 
-  it('resets the restored page and selection only when the debounced search changes', async () => {
-    saveCursorSession()
-    sessionStorage.setItem(LAST_ACTIVITY_KEY, 'act-1')
-    renderPage('?page=2&q=synthetic&gps=true')
-    await screen.findByText('Synthetic ride one')
-    selectRow('Synthetic ride one')
+  it.each([false, true])(
+    'resets the restored page and selection only when the debounced search changes (strict=%s)',
+    async strict => {
+      saveCursorSession()
+      sessionStorage.setItem(LAST_ACTIVITY_KEY, 'act-1')
+      renderPage('?page=2&q=synthetic&gps=true', strict)
+      await screen.findByText('Synthetic ride one')
+      selectRow('Synthetic ride one')
 
-    const search = screen.getByPlaceholderText(i18n.t('activities.search.placeholder'))
-    fireEvent.change(search, { target: { value: 'r' } })
-    fireEvent.change(search, { target: { value: 'ride' } })
-    expect(screen.getByRole('spinbutton')).toHaveValue(2)
-    expect(currentParams().get('page')).toBe('2')
-    expect(currentParams().get('q')).toBe('synthetic')
-    expect(screen.getByText(i18n.t('activities.selectionBar.selected', { count: 1 }))).toBeInTheDocument()
+      const search = screen.getByPlaceholderText(i18n.t('activities.search.placeholder'))
+      fireEvent.change(search, { target: { value: 'r' } })
+      fireEvent.change(search, { target: { value: 'ride' } })
+      expect(screen.getByRole('spinbutton')).toHaveValue(2)
+      expect(currentParams().get('page')).toBe('2')
+      expect(currentParams().get('q')).toBe('synthetic')
+      expect(screen.getByText(i18n.t('activities.selectionBar.selected', { count: 1 }))).toBeInTheDocument()
 
-    await waitFor(() => {
-      expect(activityRequests().at(-1)?.get('search')).toBe('ride')
-      expect(activityRequests().at(-1)?.get('cursor')).toBeNull()
-    })
-    expect(activityRequests().some(request => request.get('search') === 'r')).toBe(false)
-    expect(screen.getByRole('spinbutton')).toHaveValue(1)
-    expect(currentParams().get('page')).toBeNull()
-    expect(currentParams().get('q')).toBe('ride')
-    expect(currentParams().get('gps')).toBe('true')
-    expect(screen.queryByText(i18n.t('activities.selectionBar.selected', { count: 1 }))).not.toBeInTheDocument()
-    expect(JSON.parse(sessionStorage.getItem(CURSOR_KEY)!).cursors).toEqual([null])
-    expect(sessionStorage.getItem(LAST_ACTIVITY_KEY)).toBeNull()
-  })
+      await waitFor(() => {
+        expect(activityRequests().at(-1)?.get('search')).toBe('ride')
+        expect(activityRequests().at(-1)?.get('cursor')).toBeNull()
+      })
+      expect(activityRequests().some(request => request.get('search') === 'r')).toBe(false)
+      expect(screen.getByRole('spinbutton')).toHaveValue(1)
+      await waitFor(() => expect(currentParams().get('page')).toBeNull())
+      expect(currentParams().get('q')).toBe('ride')
+      expect(currentParams().get('gps')).toBe('true')
+      expect(screen.queryByText(i18n.t('activities.selectionBar.selected', { count: 1 }))).not.toBeInTheDocument()
+      expect(JSON.parse(sessionStorage.getItem(CURSOR_KEY)!).cursors).toEqual([null])
+      expect(sessionStorage.getItem(LAST_ACTIVITY_KEY)).toBeNull()
+    },
+  )
 
   it('resets the restored page and selection when a non-search filter is removed', async () => {
     saveCursorSession()
@@ -720,6 +731,161 @@ describe('ActivitiesPage list session', () => {
     expect(currentParams().get('q')).toBe('synthetic')
     expect(screen.queryByText(i18n.t('activities.selectionBar.selected', { count: 1 }))).not.toBeInTheDocument()
     expect(JSON.parse(sessionStorage.getItem(CURSOR_KEY)!).cursors).toEqual([null])
+  })
+
+  function enableInfiniteMode() {
+    vi.stubGlobal(
+      'IntersectionObserver',
+      class {
+        observe() {}
+        disconnect() {}
+      },
+    )
+    fireEvent.click(screen.getByTitle(i18n.t('activities.pageSize.infinite')))
+  }
+
+  const firstPageModes = [
+    { mode: 'page one', strict: false, infinite: false },
+    { mode: 'infinite StrictMode', strict: true, infinite: true },
+  ]
+
+  it.each(firstPageModes)(
+    'publishes a removed filter without a page transition ($mode)',
+    async ({ strict, infinite }) => {
+      renderPage('?q=synthetic&gps=true', strict)
+      await screen.findByText('Synthetic ride one')
+      if (infinite) enableInfiniteMode()
+      await waitFor(() => expect(activityRequests().at(-1)?.get('has_gps')).toBe('true'))
+      fireEvent.click(
+        screen.getByRole('button', {
+          name: i18n.t('activityOperations.filters.removeFilter', {
+            label: i18n.t('activityOperations.filters.withGps'),
+          }),
+        }),
+      )
+      await waitFor(() => {
+        expect(activityRequests().at(-1)?.get('has_gps')).toBeNull()
+        expect(currentParams().get('gps')).toBeNull()
+      })
+      expect(currentParams().get('q')).toBe('synthetic')
+      expect(currentParams().get('page')).toBeNull()
+    },
+  )
+
+  it.each(firstPageModes)(
+    'publishes debounced search without a page transition ($mode)',
+    async ({ strict, infinite }) => {
+      renderPage('?q=synthetic&gps=true', strict)
+      await screen.findByText('Synthetic ride one')
+      if (infinite) enableInfiniteMode()
+      fireEvent.change(screen.getByPlaceholderText(i18n.t('activities.search.placeholder')), {
+        target: { value: 'ride' },
+      })
+      expect(currentParams().get('q')).toBe('synthetic')
+      await waitFor(() => {
+        expect(activityRequests().at(-1)?.get('search')).toBe('ride')
+        expect(currentParams().get('q')).toBe('ride')
+      })
+      expect(currentParams().get('gps')).toBe('true')
+      expect(currentParams().get('page')).toBeNull()
+    },
+  )
+
+  const rawFilters =
+    'include_tags=tag-one&exclude_tags=tag-two&include_gear=gear-one&exclude_gear=gear-two&' +
+    'include_devices=device-one&exclude_devices=device-two&note=first&note=second'
+
+  function expectRawFilters() {
+    const params = currentParams()
+    for (const [key, value] of new URLSearchParams(rawFilters)) {
+      expect(params.getAll(key)).toContain(value)
+    }
+    expect(params.getAll('note')).toEqual(['first', 'second'])
+  }
+
+  it.each([false, true])('preserves URL-only IDs and repeated parameters when paging (strict=%s)', async strict => {
+    mockCursorPages()
+    renderPage(`?q=synthetic&gps=true&${rawFilters}`, strict)
+    await screen.findByText('Synthetic ride one')
+    expectRawFilters()
+    expect(activityRequests()[0]?.get('search')).toBe('synthetic')
+    expect(activityRequests()[0]?.get('has_gps')).toBe('true')
+
+    fireEvent.click(screen.getByRole('button', { name: new RegExp(i18n.t('activities.pagination.next')) }))
+    await screen.findByText('Synthetic ride three')
+    expect(currentParams().get('page')).toBe('2')
+    expectRawFilters()
+    expect(activityRequests().at(-1)?.get('cursor')).toBe('remembered-cursor')
+  })
+
+  it.each([false, true])(
+    'preserves URL-only values while restoring a shared page without cursors (strict=%s)',
+    async strict => {
+      mockCursorPages()
+      renderPage(`?page=2&q=synthetic&${rawFilters}`, strict)
+      await screen.findByText('Synthetic ride three')
+      await waitFor(() => expect(currentParams().get('page')).toBe('2'))
+      expectRawFilters()
+      expect(screen.getByRole('spinbutton')).toHaveValue(2)
+      expect(activityRequests()[0]?.get('cursor')).toBeNull()
+      expect(activityRequests().at(-1)?.get('cursor')).toBe('remembered-cursor')
+    },
+  )
+
+  it.each([false, true])('updates only the page after newer incoming navigation (strict=%s)', async strict => {
+    mockCursorPages()
+    renderPage('?q=synthetic', strict)
+    await screen.findByText('Synthetic ride one')
+    const requestCount = activityRequests().length
+    fireEvent.click(screen.getByRole('button', { name: 'Synthetic navigation' }))
+    await waitFor(() => expect(currentParams().get('q')).toBe('other'))
+    expect(currentParams().get('page')).toBe('3')
+    expect(currentParams().get('include_tags')).toBe('new-tag')
+    expect(currentParams().getAll('note')).toEqual(['new', 'again'])
+    expect(activityRequests()).toHaveLength(requestCount)
+    fireEvent.click(screen.getByRole('button', { name: 'Synthetic back' }))
+    await waitFor(() => expect(currentParams().get('q')).toBe('synthetic'))
+    expect(currentParams().get('page')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Synthetic forward' }))
+    await waitFor(() => expect(currentParams().get('q')).toBe('other'))
+    expect(currentParams().get('page')).toBe('3')
+    expect(activityRequests()).toHaveLength(requestCount)
+
+    fireEvent.click(screen.getByRole('button', { name: new RegExp(i18n.t('activities.pagination.next')) }))
+    await screen.findByText('Synthetic ride three')
+    expect(currentParams().get('page')).toBe('2')
+    expect(currentParams().get('q')).toBe('other')
+    expect(currentParams().get('include_tags')).toBe('new-tag')
+    expect(currentParams().getAll('note')).toEqual(['new', 'again'])
+    expect(activityRequests().at(-1)?.get('cursor')).toBe('remembered-cursor')
+  })
+
+  it.each([false, true])('keeps removed filters out of the URL after a later page (strict=%s)', async strict => {
+    mockCursorPages()
+    renderPage('?q=synthetic&gps=true', strict)
+    await screen.findByText('Synthetic ride one')
+    fireEvent.click(screen.getByRole('button', { name: new RegExp(i18n.t('activities.pagination.next')) }))
+    await screen.findByText('Synthetic ride three')
+    expect(currentParams().get('page')).toBe('2')
+    fireEvent.click(
+      screen.getByRole('button', {
+        name: i18n.t('activityOperations.filters.removeFilter', {
+          label: i18n.t('activityOperations.filters.withGps'),
+        }),
+      }),
+    )
+    await screen.findByText('Synthetic ride one')
+    await waitFor(() => expect(currentParams().get('gps')).toBeNull())
+    expect(currentParams().get('q')).toBe('synthetic')
+    expect(currentParams().get('page')).toBeNull()
+    expect(activityRequests().at(-1)?.get('has_gps')).toBeNull()
+    expect(activityRequests().at(-1)?.get('cursor')).toBeNull()
+    expect(screen.getByRole('spinbutton')).toHaveValue(1)
+    fireEvent.click(screen.getByRole('button', { name: new RegExp(i18n.t('activities.pagination.next')) }))
+    await screen.findByText('Synthetic ride three')
+    expect(currentParams().get('gps')).toBeNull()
+    expect(currentParams().get('page')).toBe('2')
+    expect(activityRequests().at(-1)?.get('has_gps')).toBeNull()
   })
 
   it('walks to the URL page when the saved cursor chain is missing', async () => {

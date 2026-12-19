@@ -173,47 +173,41 @@ export function useActivitiesListing(clearSelection: () => void, userId: string 
     saveCursors(cursorStorageKey, cursors, context)
   }, [cursorStorageKey, cursors, context, filterKey])
 
-  // Write page number into the URL.
+  const previousUrlStateRef = useRef<{ filters: string; pageIndex: number } | undefined>(undefined)
+  // Wait for a filter change to reset a later page before writing the URL.
+  // Page one (including infinite mode) has no page transition to wait for.
   useEffect(() => {
-    setSearchParams(
-      prev => {
-        const next = new URLSearchParams(prev)
-        if (pageIndex === 0) {
-          next.delete('page')
-        } else {
-          next.set('page', String(pageIndex + 1))
-        }
-        return next
-      },
-      { replace: true },
-    )
-  }, [pageIndex]) // eslint-disable-line react-hooks/exhaustive-deps
+    if (previousFilterKeyRef.current !== filterKey && pageIndex !== 0) return
+    const serializedFilters = filtersToParams(filters).toString()
+    const previous = previousUrlStateRef.current
+    // Incoming navigation alone must not publish the older list state again.
+    if (previous?.filters === serializedFilters && previous.pageIndex === pageIndex) return
+    previousUrlStateRef.current = { filters: serializedFilters, pageIndex }
 
-  // Update URL when filters change
-  const setFilters = useCallback(
-    (next: ActivityFilterState) => {
-      setFiltersRaw(next)
-      const p = filtersToParams(next)
-      setSearchParams(p, { replace: true })
-    },
-    [setSearchParams],
-  )
+    // Only an explicit filter change replaces filter parameters. Paging keeps
+    // the current URL, including values that do not round-trip through filters.
+    const filtersChanged = previous !== undefined && previous.filters !== serializedFilters
+    const next = new URLSearchParams(filtersChanged ? serializedFilters : searchParams)
+    if (pageIndex > 0) {
+      next.set('page', String(pageIndex + 1))
+    } else {
+      next.delete('page')
+    }
+    if (next.toString() !== searchParams.toString()) {
+      setSearchParams(next, { replace: true })
+    }
+  }, [filters, filterKey, pageIndex, searchParams, setSearchParams])
+
+  const setFilters = setFiltersRaw
 
   // Debounced search
-  const handleSearchChange = useCallback(
-    (value: string) => {
-      setSearchInput(value)
-      if (searchTimerRef.current) clearTimeout(searchTimerRef.current)
-      searchTimerRef.current = setTimeout(() => {
-        setFiltersRaw(prev => {
-          const next = { ...prev, search: value }
-          setSearchParams(filtersToParams(next), { replace: true })
-          return next
-        })
-      }, 300)
-    },
-    [setSearchParams],
-  )
+  const handleSearchChange = useCallback((value: string) => {
+    setSearchInput(value)
+    if (searchTimerRef.current) clearTimeout(searchTimerRef.current)
+    searchTimerRef.current = setTimeout(() => {
+      setFiltersRaw(prev => ({ ...prev, search: value }))
+    }, 300)
+  }, [])
 
   // Reset only for changed filters, not when mounting a restored list.
   useEffect(() => {
