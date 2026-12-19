@@ -8,6 +8,8 @@ import {
   deleteTag,
   deleteTagZone,
   fetchTags,
+  fetchTagActivities,
+  unassignActivitiesFromTag,
   getTagDeleteImpact,
   getTagMergePreview,
   mergeTags,
@@ -392,5 +394,64 @@ describe('TagsPage tag lifecycle flows', () => {
         'rule-preview',
       ]),
     )
+  })
+
+  it('keeps deletion confirmation open and disabled until the request finishes', async () => {
+    const tag = makeTag({ id: 'pending-tag', name: 'Pending tag' })
+    vi.mocked(fetchTags).mockResolvedValue([tag])
+    vi.mocked(getTagDeleteImpact).mockResolvedValue({
+      activity_assignments: 0,
+      has_zone: false,
+      route_links: 0,
+      removal_history: 0,
+      automation_rule_refs: 0,
+    })
+    let finishDelete!: () => void
+    vi.mocked(deleteTag).mockReturnValueOnce(
+      new Promise<void>(resolve => {
+        finishDelete = resolve
+      }),
+    )
+    renderTagsPage()
+    fireEvent.click(await screen.findByTitle('Delete'))
+    const dialog = await screen.findByRole('dialog')
+    const confirm = within(dialog).getByRole('button', { name: 'Delete' })
+    await waitFor(() => expect(confirm).toBeEnabled())
+    fireEvent.click(confirm)
+    await waitFor(() => expect(within(dialog).getByRole('button', { name: 'Deleting...' })).toBeDisabled())
+    expect(within(dialog).getByRole('button', { name: 'Cancel' })).toBeDisabled()
+    fireEvent.keyDown(dialog, { key: 'Escape' })
+    expect(dialog).toBeInTheDocument()
+    finishDelete()
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  })
+
+  it('loads assignments on expansion and invalidates their views after unassigning', async () => {
+    const tag = makeTag({ id: 'assigned-tag', name: 'Assigned tag', activity_count: 1 })
+    vi.mocked(fetchTags).mockResolvedValue([tag])
+    vi.mocked(fetchTagActivities).mockResolvedValue([
+      { id: 'activity-alpha', title: 'Morning ride', sport_type: 'cycling', started_at: '' },
+    ])
+    vi.mocked(unassignActivitiesFromTag).mockResolvedValue(undefined)
+    const { invalidateSpy } = renderTagsPage()
+    fireEvent.click(await screen.findByTitle('Show / manage activities'))
+    expect(await screen.findByRole('link', { name: 'Morning ride' })).toHaveAttribute(
+      'href',
+      '/activities/activity-alpha',
+    )
+    expect(fetchTagActivities).toHaveBeenCalledWith(tag.id)
+    await waitFor(() => expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['tags'] }))
+    invalidateSpy.mockClear()
+    fireEvent.click(screen.getByTitle('Remove from tag'))
+    await waitFor(() => expect(unassignActivitiesFromTag).toHaveBeenCalledWith(tag.id, ['activity-alpha']))
+    await waitFor(() => {
+      expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['tag-activities', tag.id] })
+      expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['tags'] })
+      expect(invalidatedRoots(invalidateSpy)).toEqual(
+        expect.arrayContaining(['activities', 'activities-infinite', 'activity']),
+      )
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }))
+    expect(screen.queryByRole('link', { name: 'Morning ride' })).toBeNull()
   })
 })
