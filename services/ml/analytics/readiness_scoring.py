@@ -155,9 +155,9 @@ def _mix_sources(
         # - both, pref=manufacturer → mfr
         # - both, pref=skadia      → eigen
         # - both, pref=None         → eigen (Skadia-first when both complete;
-        #   path selector already routes to manufacturer-score Path B when
-        #   eigen is incomplete, so reaching the mix with pref=None means we
-        #   trust our own per-factor numbers).
+        #   path selector routes incomplete own factors to manufacturer-score
+        #   Path B when an overall manufacturer score is available, so reaching
+        #   the mix with pref=None means we trust our own per-factor numbers).
         use_mfr = mfr_avail and (not eigen_avail or pref == "manufacturer")
         if use_mfr:
             v = float(mfr[col])

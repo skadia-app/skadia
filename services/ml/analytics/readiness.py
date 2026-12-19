@@ -212,7 +212,9 @@ async def _compute_readiness_locked(conn, user_id: str, *, rhr_signal: str | Non
             path_kind = "B"
         else:  # pref is None — choose the most complete source
             path_kind = "A" if _eigen_is_complete(eigen) else "B"
-    elif path_a:
+    elif path_a or not path_b_available:
+        # The refusal gate already established enough distinct factors across
+        # both sources. A missing overall score must use that composite path.
         path_kind = "A"
     else:
         path_kind = "B"
