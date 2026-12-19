@@ -25,6 +25,7 @@ export function useTagForm(tag: Tag | undefined, onSave: () => void) {
   // The picker only produces hex colors; a stored value that is not one starts as the default.
   const [color, setColor] = useState(() => (tag ? safeCssColor(tag.color, DEFAULT_TAG_COLOR) : colorPalette[0].color))
   const [description, setDescription] = useState(tag?.description ?? '')
+  const [createdTagId, setCreatedTagId] = useState<string | null>(null)
 
   const location = useTagLocation(tag)
   const { isLocationTag, locationLat, locationLng, locationType, zoneData } = location
@@ -33,14 +34,25 @@ export function useTagForm(tag: Tag | undefined, onSave: () => void) {
     mutationFn: async () => {
       const lat = isLocationTag && locationLat ? parseFloat(locationLat) : undefined
       const lng = isLocationTag && locationLng ? parseFloat(locationLng) : undefined
-      const newTag = await createTag({
+      const payload = {
         name: name.trim(),
         color,
         text_color: getTagTextColor(color),
         description: description.trim() || undefined,
         lat: isLocationTag ? (lat ?? null) : undefined,
         lng: isLocationTag ? (lng ?? null) : undefined,
-      })
+      }
+      const newTag = createdTagId
+        ? await updateTag(createdTagId, {
+            ...payload,
+            description: description.trim(),
+            lat: isLocationTag ? (lat ?? null) : null,
+            lng: isLocationTag ? (lng ?? null) : null,
+          })
+        : await createTag(payload)
+      // Remember the persisted tag before the separate zone request can fail.
+      setCreatedTagId(newTag.id)
+      queryClient.invalidateQueries({ queryKey: ['tags'] })
       // Save zone if applicable
       if (isLocationTag && locationType !== 'pin' && zoneData) {
         await upsertTagZone(newTag.id, {
@@ -49,11 +61,18 @@ export function useTagForm(tag: Tag | undefined, onSave: () => void) {
           radius_m: zoneData.mode === 'circle' ? zoneData.radiusM : undefined,
           polygon: zoneData.mode === 'polygon' && zoneData.polygon ? JSON.stringify(zoneData.polygon) : undefined,
         })
+      } else if (createdTagId) {
+        // A failed zone response may still have persisted its zone.
+        try {
+          await deleteTagZone(createdTagId)
+        } catch (error) {
+          if (!(error instanceof ApiError) || error.status !== 404) throw error
+        }
       }
       return newTag
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['tags'] })
+      invalidateTagLifecycleQueries(queryClient)
       onSave()
     },
   })
@@ -111,6 +130,7 @@ export function useTagForm(tag: Tag | undefined, onSave: () => void) {
 
   return {
     isSystemTag,
+    isCreating: !tag && !createdTagId,
     name,
     setName,
     color,
