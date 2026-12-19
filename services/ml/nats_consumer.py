@@ -173,15 +173,17 @@ async def _pull_loop(sub, handler, name: str) -> None:
             try:
                 msgs = await sub.fetch(batch=1, timeout=5)
                 for msg in msgs:
-                    # Guard: if cancelled between acquire and create_task,
-                    # the finally below won't help — so wrap tightly.
+                    # A cancelled acquire owns no permit to release.
+                    await _global_semaphore.acquire()
+                    transferred = False
                     try:
-                        await _global_semaphore.acquire()
                         task = asyncio.create_task(handler(msg))
                         task.add_done_callback(lambda _: _global_semaphore.release())
-                    except asyncio.CancelledError:
-                        _global_semaphore.release()
-                        raise
+                        transferred = True
+                    finally:
+                        # After handoff, only the handler's callback releases it.
+                        if not transferred:
+                            _global_semaphore.release()
             except nats.errors.TimeoutError:
                 pass  # No messages available — poll again
             except asyncio.CancelledError:
