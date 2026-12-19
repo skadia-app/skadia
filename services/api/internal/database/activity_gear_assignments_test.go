@@ -2,6 +2,7 @@ package database
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync"
 	"testing"
@@ -551,4 +552,276 @@ func TestAddActivityGearAssignmentAcceptsGearForOtherSports(t *testing.T) {
 	if assignment.GearID != skis.ID {
 		t.Fatalf("assignment = %#v, want the skis", assignment)
 	}
+}
+
+func TestRemovePrimaryActivityGearPromotesSoleAdditionalBike(t *testing.T) {
+	db, userID := gearTestDB(t)
+	ctx := context.Background()
+
+	firstBike, err := db.CreateGear(ctx, userID, &model.GearCreate{Name: "Lima Bike", Type: "bike"})
+	if err != nil {
+		t.Fatalf("CreateGear first bike: %v", err)
+	}
+	secondBike, err := db.CreateGear(ctx, userID, &model.GearCreate{Name: "Mike Bike", Type: "bike.gravel"})
+	if err != nil {
+		t.Fatalf("CreateGear second bike: %v", err)
+	}
+	helmet, err := db.CreateGear(ctx, userID, &model.GearCreate{Name: "November Helmet", Type: "helmet"})
+	if err != nil {
+		t.Fatalf("CreateGear helmet: %v", err)
+	}
+	activityID := insertGearAssignmentTestActivity(t, db, userID, "promote-sole")
+
+	primary, err := db.AddActivityGearAssignment(ctx, userID, activityID, firstBike.ID, "")
+	if err != nil {
+		t.Fatalf("add first bike: %v", err)
+	}
+	for _, g := range []*model.Gear{secondBike, helmet} {
+		if _, err := db.AddActivityGearAssignment(ctx, userID, activityID, g.ID, ""); err != nil {
+			t.Fatalf("add %s: %v", g.Name, err)
+		}
+	}
+	assertGearRoles(t, db, userID, activityID, map[string]string{firstBike.ID: "primary", secondBike.ID: "additional", helmet.ID: "worn"})
+
+	if err := db.RemoveActivityGearAssignment(ctx, userID, activityID, primary.ID); err != nil {
+		t.Fatalf("remove primary: %v", err)
+	}
+	assertGearRoles(t, db, userID, activityID, map[string]string{secondBike.ID: "primary", helmet.ID: "worn"})
+	assertGearActivities(t, db, map[string]int{firstBike.ID: 0, secondBike.ID: 1, helmet.ID: 1})
+}
+
+func TestRemovePrimaryActivityGearKeepsChoiceWithTwoCandidates(t *testing.T) {
+	db, userID := gearTestDB(t)
+	ctx := context.Background()
+
+	bikes := make([]*model.Gear, 3)
+	for i, name := range []string{"Oscar Bike", "Papa Bike", "Quebec Bike"} {
+		g, err := db.CreateGear(ctx, userID, &model.GearCreate{Name: name, Type: "bike"})
+		if err != nil {
+			t.Fatalf("CreateGear %s: %v", name, err)
+		}
+		bikes[i] = g
+	}
+	activityID := insertGearAssignmentTestActivity(t, db, userID, "promote-two")
+
+	primary, err := db.AddActivityGearAssignment(ctx, userID, activityID, bikes[0].ID, "")
+	if err != nil {
+		t.Fatalf("add first bike: %v", err)
+	}
+	for _, g := range bikes[1:] {
+		if _, err := db.AddActivityGearAssignment(ctx, userID, activityID, g.ID, ""); err != nil {
+			t.Fatalf("add %s: %v", g.Name, err)
+		}
+	}
+
+	if err := db.RemoveActivityGearAssignment(ctx, userID, activityID, primary.ID); err != nil {
+		t.Fatalf("remove primary: %v", err)
+	}
+	assertGearRoles(t, db, userID, activityID, map[string]string{bikes[1].ID: "additional", bikes[2].ID: "additional"})
+}
+
+func TestRemovePrimaryActivityGearPromotionCountsGearOnce(t *testing.T) {
+	db, userID := gearTestDB(t)
+	ctx := context.Background()
+
+	firstBike, err := db.CreateGear(ctx, userID, &model.GearCreate{Name: "Uniform Bike", Type: "bike"})
+	if err != nil {
+		t.Fatalf("CreateGear first bike: %v", err)
+	}
+	secondBike, err := db.CreateGear(ctx, userID, &model.GearCreate{Name: "Victor Bike", Type: "bike"})
+	if err != nil {
+		t.Fatalf("CreateGear second bike: %v", err)
+	}
+	activityID := insertGearAssignmentTestActivity(t, db, userID, "promote-once")
+
+	primary, err := db.AddActivityGearAssignment(ctx, userID, activityID, firstBike.ID, "")
+	if err != nil {
+		t.Fatalf("add first bike: %v", err)
+	}
+	// An imported "additional" row plus a "carried" row of the same bike.
+	if _, err := db.Pool.Exec(ctx, `
+		INSERT INTO activity_gear_assignments (user_id, activity_id, gear_id, role_key, source)
+		VALUES ($1, $2, $3, 'additional', 'import'), ($1, $2, $3, 'carried', 'user')`,
+		userID, activityID, secondBike.ID); err != nil {
+		t.Fatalf("insert second bike rows: %v", err)
+	}
+
+	if err := db.RemoveActivityGearAssignment(ctx, userID, activityID, primary.ID); err != nil {
+		t.Fatalf("remove primary: %v", err)
+	}
+	// One gear with two rows is one candidate: promoted, merged into one row.
+	assertGearRoles(t, db, userID, activityID, map[string]string{secondBike.ID: "primary"})
+	assertGearActivities(t, db, map[string]int{firstBike.ID: 0, secondBike.ID: 1})
+
+	var source string
+	if err := db.Pool.QueryRow(ctx, `
+		SELECT source FROM activity_gear_assignments WHERE activity_id = $1 AND role_key = 'primary'`, activityID).Scan(&source); err != nil {
+		t.Fatalf("load promoted source: %v", err)
+	}
+	if source != "user" {
+		t.Fatalf("promoted source = %q, want user so rules do not replace it", source)
+	}
+}
+
+func TestRemovePrimaryActivityGearDoesNotPromoteRetiredGear(t *testing.T) {
+	db, userID := gearTestDB(t)
+	ctx := context.Background()
+
+	newGear := func(name string) *model.Gear {
+		t.Helper()
+		g, err := db.CreateGear(ctx, userID, &model.GearCreate{Name: name, Type: "bike"})
+		if err != nil {
+			t.Fatalf("CreateGear %s: %v", name, err)
+		}
+		return g
+	}
+	firstBike, retiredBike, activeBike := newGear("Whiskey Bike"), newGear("Xray Bike"), newGear("Yankee Bike")
+	if err := db.UpdateGearStatus(ctx, retiredBike.ID, userID, "retired"); err != nil {
+		t.Fatalf("retire bike: %v", err)
+	}
+
+	// The retired bike alone is not promoted.
+	soleActivity := insertGearAssignmentTestActivity(t, db, userID, "promote-retired")
+	primary, err := db.AddActivityGearAssignment(ctx, userID, soleActivity, firstBike.ID, "")
+	if err != nil {
+		t.Fatalf("add first bike: %v", err)
+	}
+	if _, err := db.AddActivityGearAssignment(ctx, userID, soleActivity, retiredBike.ID, ""); err != nil {
+		t.Fatalf("add retired bike: %v", err)
+	}
+	if err := db.RemoveActivityGearAssignment(ctx, userID, soleActivity, primary.ID); err != nil {
+		t.Fatalf("remove primary: %v", err)
+	}
+	assertGearRoles(t, db, userID, soleActivity, map[string]string{retiredBike.ID: "additional"})
+
+	// Next to an active bike, the retired one still counts: the choice stays
+	// with the user.
+	pairActivity := insertGearAssignmentTestActivity(t, db, userID, "promote-retired-pair")
+	primary, err = db.AddActivityGearAssignment(ctx, userID, pairActivity, firstBike.ID, "")
+	if err != nil {
+		t.Fatalf("add first bike: %v", err)
+	}
+	for _, g := range []*model.Gear{retiredBike, activeBike} {
+		if _, err := db.AddActivityGearAssignment(ctx, userID, pairActivity, g.ID, ""); err != nil {
+			t.Fatalf("add %s: %v", g.Name, err)
+		}
+	}
+	if err := db.RemoveActivityGearAssignment(ctx, userID, pairActivity, primary.ID); err != nil {
+		t.Fatalf("remove primary: %v", err)
+	}
+	assertGearRoles(t, db, userID, pairActivity, map[string]string{retiredBike.ID: "additional", activeBike.ID: "additional"})
+}
+
+func TestRemovePrimaryActivityGearRetiredFlags(t *testing.T) {
+	db, userID := gearTestDB(t)
+	ctx := context.Background()
+
+	newGear := func(name string) *model.Gear {
+		t.Helper()
+		g, err := db.CreateGear(ctx, userID, &model.GearCreate{Name: name, Type: "bike"})
+		if err != nil {
+			t.Fatalf("CreateGear %s: %v", name, err)
+		}
+		return g
+	}
+	removePrimary := func(activityID, primaryGearID, otherGearID string) {
+		t.Helper()
+		primary, err := db.AddActivityGearAssignment(ctx, userID, activityID, primaryGearID, "")
+		if err != nil {
+			t.Fatalf("add primary: %v", err)
+		}
+		if _, err := db.AddActivityGearAssignment(ctx, userID, activityID, otherGearID, ""); err != nil {
+			t.Fatalf("add other bike: %v", err)
+		}
+		if err := db.RemoveActivityGearAssignment(ctx, userID, activityID, primary.ID); err != nil {
+			t.Fatalf("remove primary: %v", err)
+		}
+	}
+	firstBike := newGear("Zulu Bike")
+
+	// A gear row with a NULL is_retired flag is a candidate that counts as
+	// active; the candidate query must not fail on it.
+	nullFlagBike := newGear("Alfa Two Bike")
+	nullActivity := insertGearAssignmentTestActivity(t, db, userID, "promote-null-retired")
+	nullPrimary, err := db.AddActivityGearAssignment(ctx, userID, nullActivity, firstBike.ID, "")
+	if err != nil {
+		t.Fatalf("add primary: %v", err)
+	}
+	if _, err := db.AddActivityGearAssignment(ctx, userID, nullActivity, nullFlagBike.ID, ""); err != nil {
+		t.Fatalf("add other bike: %v", err)
+	}
+	if _, err := db.Pool.Exec(ctx, `UPDATE gear SET is_retired = NULL WHERE id = $1`, nullFlagBike.ID); err != nil {
+		t.Fatalf("clear is_retired: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = db.Pool.Exec(context.Background(), `UPDATE gear SET is_retired = false WHERE id = $1`, nullFlagBike.ID)
+	})
+	candidate, err := solePrimaryCandidate(ctx, db.Pool, userID, nullActivity, nullPrimary.ID)
+	if err != nil {
+		t.Fatalf("solePrimaryCandidate with NULL is_retired: %v", err)
+	}
+	if candidate == nil || candidate.gearID != nullFlagBike.ID || candidate.retired {
+		t.Fatalf("candidate = %#v, want the active bike %s", candidate, nullFlagBike.ID)
+	}
+
+	// status=retired alone marks the gear as retired.
+	statusBike := newGear("Bravo Two Bike")
+	if _, err := db.Pool.Exec(ctx, `UPDATE gear SET status = 'retired', is_retired = false WHERE id = $1`, statusBike.ID); err != nil {
+		t.Fatalf("set status retired: %v", err)
+	}
+	statusActivity := insertGearAssignmentTestActivity(t, db, userID, "promote-status-retired")
+	removePrimary(statusActivity, firstBike.ID, statusBike.ID)
+	assertGearRoles(t, db, userID, statusActivity, map[string]string{statusBike.ID: "additional"})
+}
+
+func TestRemovePrimaryActivityGearIgnoresUnknownGearTypes(t *testing.T) {
+	db, userID := gearTestDB(t)
+	ctx := context.Background()
+
+	bike, err := db.CreateGear(ctx, userID, &model.GearCreate{Name: "Charlie Two Bike", Type: "bike"})
+	if err != nil {
+		t.Fatalf("CreateGear bike: %v", err)
+	}
+	legacy, err := db.CreateGear(ctx, userID, &model.GearCreate{Name: "Delta Two Item", Type: "other"})
+	if err != nil {
+		t.Fatalf("CreateGear legacy item: %v", err)
+	}
+	// Gear stored with a type the schema no longer knows.
+	if _, err := db.Pool.Exec(ctx, `UPDATE gear SET type = 'racket' WHERE id = $1`, legacy.ID); err != nil {
+		t.Fatalf("set legacy type: %v", err)
+	}
+	activityID := insertGearAssignmentTestActivity(t, db, userID, "promote-unknown-type")
+
+	primary, err := db.AddActivityGearAssignment(ctx, userID, activityID, bike.ID, "")
+	if err != nil {
+		t.Fatalf("add bike: %v", err)
+	}
+	if _, err := db.AddActivityGearAssignment(ctx, userID, activityID, legacy.ID, "additional"); err != nil {
+		t.Fatalf("add legacy item: %v", err)
+	}
+	if err := db.RemoveActivityGearAssignment(ctx, userID, activityID, primary.ID); err != nil {
+		t.Fatalf("remove primary: %v", err)
+	}
+	assertGearRoles(t, db, userID, activityID, map[string]string{legacy.ID: "additional"})
+}
+
+func TestRemoveActivityGearAssignmentUnknownIsNotFound(t *testing.T) {
+	db, userID := gearTestDB(t)
+	ctx := context.Background()
+
+	bike, err := db.CreateGear(ctx, userID, &model.GearCreate{Name: "Romeo Bike", Type: "bike"})
+	if err != nil {
+		t.Fatalf("CreateGear: %v", err)
+	}
+	activityID := insertGearAssignmentTestActivity(t, db, userID, "remove-unknown")
+	if err := db.RemoveActivityGearAssignment(ctx, userID, activityID, uuid.NewString()); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("remove on empty activity = %v, want ErrNotFound", err)
+	}
+	if _, err := db.AddActivityGearAssignment(ctx, userID, activityID, bike.ID, ""); err != nil {
+		t.Fatalf("add bike: %v", err)
+	}
+	if err := db.RemoveActivityGearAssignment(ctx, userID, activityID, uuid.NewString()); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("remove unknown assignment = %v, want ErrNotFound", err)
+	}
+	assertGearRoles(t, db, userID, activityID, map[string]string{bike.ID: "primary"})
 }

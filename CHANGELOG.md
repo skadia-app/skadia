@@ -24,6 +24,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 ### Added
 
 - Bikes, skis and other gear that is usually an activity's main gear can be set as the activity's primary gear with one click once they are on it, whatever role they hold there. The previous primary gear stays on the activity, as additional gear or in its usual role, such as worn for shoes.
+- Removing the primary gear from an activity makes the remaining main gear, such as a second bike or pair of skis, its primary gear when exactly one such item is left and it is listed as additional gear. With two or more, or when the remaining item is retired, the choice stays with you.
 
 ---
 

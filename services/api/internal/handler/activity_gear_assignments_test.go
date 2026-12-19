@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 	"github.com/skadia-app/skadia/services/api/internal/middleware"
 	"github.com/skadia-app/skadia/services/api/internal/model"
@@ -112,5 +113,62 @@ func TestAddActivityGearAssignmentExplicitPrimaryKeepsPreviousGear(t *testing.T)
 	}
 	if len(assignments) != 2 || roles[newBike.ID] != "primary" || roles[oldBike.ID] != "additional" {
 		t.Fatalf("assignments = %#v, want new bike primary and old bike additional", assignments)
+	}
+}
+
+func TestRemovePrimaryActivityGearPromotesRemainingBike(t *testing.T) {
+	h, userID, pool := gearCRUDTestHandler(t)
+	ctx := context.Background()
+
+	firstBike, err := h.DB.CreateGear(ctx, userID, &model.GearCreate{Name: "Sierra Bike", Type: "bike"})
+	if err != nil {
+		t.Fatalf("CreateGear first bike: %v", err)
+	}
+	secondBike, err := h.DB.CreateGear(ctx, userID, &model.GearCreate{Name: "Tango Bike", Type: "bike"})
+	if err != nil {
+		t.Fatalf("CreateGear second bike: %v", err)
+	}
+	activityID := uuid.NewString()
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO activities
+			(id, user_id, sport_type, title, started_at, file_hash, visibility, enrichment_status, moving_time_s)
+		VALUES
+			($1, $2, 'cycling', 'remove-test', $3, $4, 'private', 'complete', 600)`,
+		activityID, userID, time.Now().UTC(), "hash-rem-"+activityID[:8],
+	); err != nil {
+		t.Fatalf("insert activity: %v", err)
+	}
+	primary, err := h.DB.AddActivityGearAssignment(ctx, userID, activityID, firstBike.ID, "")
+	if err != nil {
+		t.Fatalf("add first bike: %v", err)
+	}
+	if _, err := h.DB.AddActivityGearAssignment(ctx, userID, activityID, secondBike.ID, ""); err != nil {
+		t.Fatalf("add second bike: %v", err)
+	}
+
+	remove := func(assignmentID string) int {
+		req := httptest.NewRequest(http.MethodDelete, "/api/v1/activities/"+activityID+"/gear-assignments/"+assignmentID, nil)
+		rctx := chi.NewRouteContext()
+		rctx.URLParams.Add("id", activityID)
+		rctx.URLParams.Add("assignmentID", assignmentID)
+		req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+		req = req.WithContext(context.WithValue(req.Context(), middleware.UserIDKey, userID))
+		rr := httptest.NewRecorder()
+		h.RemoveActivityGearAssignment(rr, req)
+		return rr.Code
+	}
+
+	if code := remove(primary.ID); code != http.StatusNoContent {
+		t.Fatalf("remove primary: status %d, want 204", code)
+	}
+	assignments, err := h.DB.ListActivityGearAssignments(ctx, userID, activityID)
+	if err != nil {
+		t.Fatalf("ListActivityGearAssignments: %v", err)
+	}
+	if len(assignments) != 1 || assignments[0].GearID != secondBike.ID || assignments[0].RoleKey != "primary" {
+		t.Fatalf("assignments = %#v, want the remaining bike promoted to primary", assignments)
+	}
+	if code := remove(uuid.NewString()); code != http.StatusNotFound {
+		t.Fatalf("remove unknown assignment: status %d, want 404", code)
 	}
 }

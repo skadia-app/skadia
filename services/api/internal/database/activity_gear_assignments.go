@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
@@ -393,26 +394,145 @@ func (db *DB) GetActivityGearAssignment(ctx context.Context, userID, activityID,
 }
 
 func (db *DB) RemoveActivityGearAssignment(ctx context.Context, userID, activityID, assignmentID string) error {
-	var gearID string
+	// Usage totals do not depend on the role, so only the removed gear and,
+	// when the primary goes, the gear that may be promoted can change (its
+	// other rows are merged into the primary one). Lock and refresh just
+	// those; changeAndRefreshUsage adds the current primary gear.
+	var removedGearID, removedRole string
 	if err := db.Pool.QueryRow(ctx, `
-		DELETE FROM activity_gear_assignments aga
-		 USING activities a
-		 WHERE aga.id = $1
-		   AND aga.activity_id = $2
-		   AND aga.user_id = $3
-		   AND a.id = aga.activity_id
-		   AND a.user_id = aga.user_id
-		RETURNING aga.gear_id::text`, assignmentID, activityID, userID).Scan(&gearID); err != nil {
-		if err == pgx.ErrNoRows {
+		SELECT gear_id::text, role_key
+		  FROM activity_gear_assignments
+		 WHERE id = $1
+		   AND activity_id = $2
+		   AND user_id = $3`, assignmentID, activityID, userID).Scan(&removedGearID, &removedRole); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrNotFound
 		}
-		return fmt.Errorf("remove activity gear assignment: %w", err)
+		return fmt.Errorf("load activity gear assignment: %w", err)
 	}
-	if err := db.RefreshDirectGearUsage(ctx, userID, []string{gearID}); err != nil {
-		return fmt.Errorf("refresh removed gear usage: %w", err)
+	gearIDs := []string{removedGearID}
+	if removedRole == "primary" {
+		candidate, err := solePrimaryCandidate(ctx, db.Pool, userID, activityID, assignmentID)
+		if err != nil {
+			return err
+		}
+		if candidate != nil {
+			gearIDs = append(gearIDs, candidate.gearID)
+		}
 	}
-	if _, err := db.RefreshGearUsageForActivityMetricChange(ctx, activityID, userID); err != nil {
-		return fmt.Errorf("refresh remaining activity gear usage: %w", err)
+	err := db.changeAndRefreshUsage(ctx, userID, activityID, gearIDs, true, func(tx pgx.Tx) (bool, error) {
+		var role string
+		if err := tx.QueryRow(ctx, `
+			DELETE FROM activity_gear_assignments
+			 WHERE id = $1
+			   AND activity_id = $2
+			   AND user_id = $3
+			RETURNING role_key`, assignmentID, activityID, userID).Scan(&role); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return false, ErrNotFound
+			}
+			return false, fmt.Errorf("remove activity gear assignment: %w", err)
+		}
+		if role == "primary" {
+			if err := promoteSolePrimaryCandidateTx(ctx, tx, userID, activityID, gearIDs); err != nil {
+				return false, err
+			}
+		}
+		return true, nil
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrNotFound
 	}
-	return nil
+	return err
+}
+
+// primaryCandidate is the only remaining gear on an activity whose type
+// defaults to the primary role.
+type primaryCandidate struct {
+	gearID       string
+	additionalID string // its oldest "additional" assignment, "" if none
+	retired      bool
+}
+
+// solePrimaryCandidate returns the activity's only non-primary gear whose
+// schema gear type defaults to the primary role (a second bike, for
+// example), ignoring the assignment excludeID. Gear types missing from the
+// schema never count, as the interface offers no "set as primary" for them
+// either. It returns nil when there is none or more than one such gear; gear
+// is counted once however many rows it has. Retired gear (either flag)
+// counts as a candidate, so it keeps the choice with the user.
+func solePrimaryCandidate(ctx context.Context, q Querier, userID, activityID, excludeID string) (*primaryCandidate, error) {
+	rows, err := q.Query(ctx, `
+		SELECT aga.gear_id::text, g.type,
+		       COALESCE(g.is_retired, false) OR g.status = 'retired',
+		       COALESCE((array_agg(aga.id::text ORDER BY aga.created_at, aga.id)
+		                 FILTER (WHERE aga.role_key = 'additional'))[1], '')
+		  FROM activity_gear_assignments aga
+		  JOIN gear g ON g.id = aga.gear_id AND g.user_id = aga.user_id
+		 WHERE aga.activity_id = $1
+		   AND aga.user_id = $2
+		   AND aga.role_key <> 'primary'
+		   AND aga.id::text <> $3
+		 GROUP BY aga.gear_id, g.type, g.is_retired, g.status`, activityID, userID, excludeID)
+	if err != nil {
+		return nil, fmt.Errorf("load primary candidates: %w", err)
+	}
+	defer rows.Close()
+	var found *primaryCandidate
+	candidates := 0
+	for rows.Next() {
+		var c primaryCandidate
+		var gearType string
+		if err := rows.Scan(&c.gearID, &gearType, &c.retired, &c.additionalID); err != nil {
+			return nil, fmt.Errorf("scan primary candidate: %w", err)
+		}
+		if gt, ok := gear.LookupGearType(gearType); !ok || gt.DefaultAssignmentRoleKey != "primary" {
+			continue
+		}
+		candidates++
+		found = &c
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("load primary candidates: %w", err)
+	}
+	if candidates != 1 {
+		return nil, nil
+	}
+	return found, nil
+}
+
+// promoteSolePrimaryCandidateTx runs after the primary assignment of an
+// activity was removed, with the activity and the gear rows in locked held
+// by changeAndRefreshUsage. When exactly one remaining gear is of a type that
+// defaults to the primary role and it holds the "additional" role, that row
+// becomes the primary gear as the user's choice (source=user), and the
+// gear's other rows are dropped so its usage counts the activity once. With
+// two or more such gears the choice is left to the user. Retired gear is not
+// promoted, and neither is any gear outside locked, as its gear row is not
+// locked. The caller reads the removed role and the candidate before taking
+// the locks, so a concurrent change in between can leave the activity
+// without a primary gear: a candidate added after that read, or a
+// concurrent "set as primary" that made the removed row the primary one and
+// demoted the previous primary gear, which is then not in locked. This race
+// is accepted: nothing is counted twice and no other gear leaves the
+// activity; the user can set the primary gear again.
+func promoteSolePrimaryCandidateTx(ctx context.Context, tx pgx.Tx, userID, activityID string, locked []string) error {
+	c, err := solePrimaryCandidate(ctx, tx, userID, activityID, "")
+	if err != nil {
+		return err
+	}
+	if c == nil || c.retired || c.additionalID == "" || !slices.Contains(locked, c.gearID) {
+		return nil
+	}
+	tag, err := tx.Exec(ctx, `
+		UPDATE activity_gear_assignments
+		   SET role_key = 'primary', source = 'user', updated_at = now()
+		 WHERE id = $1`, c.additionalID)
+	if err != nil {
+		return fmt.Errorf("promote primary candidate: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return nil
+	}
+	return dropOtherGearAssignmentsTx(ctx, tx, userID, activityID, c.gearID, c.additionalID)
 }
