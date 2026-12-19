@@ -28,8 +28,8 @@ export function useTagLocation(tag?: Tag) {
       const poly = typeof tag.zone.polygon === 'string' ? JSON.parse(tag.zone.polygon) : tag.zone.polygon
       return { mode: 'polygon', polygon: poly }
     }
-    const lat = tag?.lat ? parseFloat(String(tag.lat)) : 51.16
-    const lng = tag?.lng ? parseFloat(String(tag.lng)) : 10.45
+    const lat = tag?.lat != null ? parseFloat(String(tag.lat)) : 51.16
+    const lng = tag?.lng != null ? parseFloat(String(tag.lng)) : 10.45
     return { mode: locationType === 'polygon' ? 'polygon' : 'circle', center: [lng, lat], radiusM: 500 }
   })
 
