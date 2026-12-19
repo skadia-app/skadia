@@ -13,6 +13,7 @@ const mocks = vi.hoisted(() => ({
   saveEmailTemplate: vi.fn(),
   resetEmailTemplate: vi.fn(),
   sendEmailTemplateTest: vi.fn(),
+  sendTestEmail: vi.fn(),
 }))
 
 vi.mock('@/api/adminSettings', () => ({
@@ -23,7 +24,7 @@ vi.mock('@/api/adminSettings', () => ({
   resetEmailTemplate: mocks.resetEmailTemplate,
   saveEmailTemplate: mocks.saveEmailTemplate,
   sendEmailTemplateTest: mocks.sendEmailTemplateTest,
-  sendTestEmail: vi.fn(),
+  sendTestEmail: mocks.sendTestEmail,
 }))
 
 function emailTemplate(locale: string, overrides: Record<string, unknown> = {}) {
@@ -76,6 +77,7 @@ describe('AdminSystemTab', () => {
     mocks.getEmailTemplates.mockImplementation(async (locale: string) => [emailTemplate(locale)])
     mocks.saveEmailTemplate.mockResolvedValue(undefined)
     mocks.resetEmailTemplate.mockResolvedValue(undefined)
+    mocks.sendTestEmail.mockResolvedValue(undefined)
   })
 
   it('edits email templates per language and shows which languages are customized', async () => {
@@ -482,5 +484,75 @@ describe('AdminSystemTab', () => {
       await waitFor(() => expect(mocks.putAdminSettings).toHaveBeenCalledTimes(1))
       expect(screen.queryByText('Zur https-Adresse wechseln?')).not.toBeInTheDocument()
     })
+  })
+
+  it('tests configured SMTP and preserves a stored password when saving', async () => {
+    mocks.getAdminSettings.mockResolvedValue({
+      smtp: {
+        host: { value: 'smtp.example.com', source: 'db' },
+        port: { value: '587', source: 'db' },
+        username: { value: 'test@example.com', source: 'db' },
+        password: { value: '', source: 'db', has_value: true },
+        from: { value: 'sender@example.com', source: 'db' },
+        tls: { value: 'starttls', source: 'db' },
+      },
+    })
+    render(<AdminSystemTab />, { wrapper })
+
+    const host = await screen.findByDisplayValue('smtp.example.com')
+    const form = within(host.closest('section')!)
+    expect(form.getByDisplayValue('***')).toHaveAttribute('type', 'password')
+    expect(screen.getByRole('button', { name: 'Test senden' })).toBeEnabled()
+    await userEvent.click(form.getByRole('button', { name: 'Test-E-Mail senden' }))
+    expect(mocks.sendTestEmail).toHaveBeenCalledTimes(1)
+
+    await userEvent.click(form.getByRole('button', { name: 'Speichern' }))
+    expect(mocks.putAdminSettings).toHaveBeenCalledWith(
+      expect.objectContaining({ 'smtp.password': '***', 'smtp.host': 'smtp.example.com' }),
+    )
+  })
+
+  it('displays the missing OAuth encryption warning and keeps locked fields disabled', async () => {
+    mocks.getAdminSettings.mockResolvedValue({
+      _meta: { oauth_encryption_configured: 'false' },
+      social: {
+        strava_client_id: { value: 'example-client', source: 'env', locked: true },
+        strava_client_secret: { value: '', source: 'env', locked: true, has_value: true },
+      },
+    })
+    render(<AdminSystemTab />, { wrapper })
+
+    expect(await screen.findByText(/OAUTH_ENCRYPTION_KEY fehlt/)).toBeInTheDocument()
+    expect(screen.queryByPlaceholderText('Client ID')).not.toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: /^Strava/ }))
+    expect(screen.getByDisplayValue('example-client')).toBeDisabled()
+    expect(screen.getByPlaceholderText('Client Secret')).toHaveValue('***')
+    expect(screen.getByPlaceholderText('Client Secret')).toBeDisabled()
+  })
+
+  it('keeps S3 library sync unavailable and confirms disabling compression before saving', async () => {
+    mocks.getAdminSettings.mockResolvedValue({
+      _meta: { storage_backend: 's3' },
+      timescale: { compression: { value: 'true', source: 'db' } },
+    })
+    render(<AdminSystemTab />, { wrapper })
+
+    const compression = await screen.findByRole('switch', { name: 'TimescaleDB-Kompression aktivieren' })
+    expect(compression).toHaveAttribute('aria-checked', 'true')
+    expect(screen.getByRole('switch', { name: 'Library Sync aktivieren' })).toBeDisabled()
+    expect(screen.getByRole('switch', { name: 'Library Sync Auto-Import aktivieren' })).toBeDisabled()
+    const form = within(compression.closest('section')!)
+
+    await userEvent.click(compression)
+    expect(form.getByText(/Dekomprimierung kann bei großen Datenmengen sehr lange dauern/)).toBeInTheDocument()
+    await userEvent.click(form.getByRole('button', { name: 'Abbrechen' }))
+    expect(compression).toHaveAttribute('aria-checked', 'true')
+
+    await userEvent.click(compression)
+    await userEvent.click(form.getByRole('button', { name: 'Ja, deaktivieren' }))
+    expect(compression).toHaveAttribute('aria-checked', 'false')
+    expect(mocks.putAdminSettings).not.toHaveBeenCalled()
+    await userEvent.click(form.getByRole('button', { name: 'Speichern' }))
+    expect(mocks.putAdminSettings).toHaveBeenCalledWith(expect.objectContaining({ 'timescale.compression': 'false' }))
   })
 })
