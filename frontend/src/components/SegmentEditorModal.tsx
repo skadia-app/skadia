@@ -27,6 +27,7 @@ import { SPORT_DEFS, sportLabel } from '@/lib/sportTaxonomy'
 import { supportedLanguageFrom } from '@/i18n/localizedString'
 import { buildNewSegmentSportPatch } from './segment-editor/segmentSave'
 import { useSegmentEditorMap, type SegmentDrawControl } from './segment-editor/useSegmentEditorMap'
+import { useSegmentTrackMap, useSegmentTrackState } from './segment-editor/trackEditing'
 import {
   buildCheckpointControlPreviewData,
   createCheckpointControlAtCoordinate,
@@ -111,27 +112,8 @@ export default function SegmentEditorModal(props: SegmentEditorModalProps) {
   const drawRef = useRef<SegmentDrawControl | null>(null)
   const [drawnCoords, setDrawnCoords] = useState<Array<[number, number]>>([])
 
-  // ── Track-mode state ──────────────────────────────────────────────────────
-  const [editedTrackPoints, setEditedTrackPoints] = useState(trackPoints)
-  useEffect(() => {
-    setEditedTrackPoints(trackPoints)
-  }, [trackPoints])
-
-  // ── Hover-index: driven by TrackModeBottomBar chart hover ────────────────
-  // Null = no hover; a number = index into editedTrackPoints.
-  // The MapLibre hover-point layer reads this to place the orange circle marker.
-  const [hoverIndex, setHoverIndex] = useState<number | null>(null)
-
-  const initialRange = useMemo<[number, number]>(
-    () => [0, Math.max(0, trackPoints.length - 1)],
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [trackPoints.length],
-  )
-  const [range, setRange] = useState<[number, number]>(initialRange)
-  // hasUserSelection: false = no orange sub-segment layer rendered (e.g. after Reset).
-  // Becomes true on first map click-to-place or drag/brush interaction.
-  const [hasUserSelection, setHasUserSelection] = useState(false)
-  // The save button persists directly without an intermediate preview state.
+  const track = useSegmentTrackState(trackPoints)
+  const { editedTrackPoints, range, initialRange, handleRangeReset } = track
 
   // ── Discard-confirmation dialog ──────────────────────────────────────────
   const [discardDialogOpen, setDiscardDialogOpen] = useState(false)
@@ -334,10 +316,10 @@ export default function SegmentEditorModal(props: SegmentEditorModalProps) {
     },
   })
 
+  const editorMap = useSegmentEditorMap({ mode, trackPoints, drawRef, setDrawnCoords })
   const {
     mapContainerRef,
     mapRef,
-    trackPointsRef,
     hasStyle,
     styleVersion,
     mapStyle,
@@ -345,93 +327,9 @@ export default function SegmentEditorModal(props: SegmentEditorModalProps) {
     supportedBase,
     heatmapOn,
     setHeatmapOn,
-  } = useSegmentEditorMap({ mode, trackPoints, drawRef, setDrawnCoords })
+  } = editorMap
 
-  // ── Track-mode: segment preview layer ────────────────────────────────────
-  useEffect(() => {
-    const map = mapRef.current
-    if (!map || mode !== 'track') return
-    if (styleVersion === 0) return
-    // No orange sub-segment when hasUserSelection is false (e.g. after Reset).
-    if (!hasUserSelection) {
-      const src = map.getSource('segment-preview') as maplibregl.GeoJSONSource | undefined
-      if (src) {
-        src.setData({ type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: [] } })
-      }
-      return
-    }
-    const subset = editedTrackPoints.slice(range[0], range[1] + 1)
-    if (subset.length < 2) return
-    const coords = subset.map(p => [p.lng, p.lat])
-    const geom: GeoJSON.Feature = {
-      type: 'Feature',
-      properties: {},
-      geometry: { type: 'LineString', coordinates: coords },
-    }
-    const src = map.getSource('segment-preview') as maplibregl.GeoJSONSource | undefined
-    if (src) {
-      src.setData(geom)
-    } else {
-      map.addSource('segment-preview', { type: 'geojson', data: geom })
-      map.addLayer({
-        id: 'segment-preview-line',
-        type: 'line',
-        source: 'segment-preview',
-        layout: { 'line-join': 'round', 'line-cap': 'round' },
-        // Highlight the sub-segment in opaque orange with line width 4.
-        paint: { 'line-color': '#F97316', 'line-width': 4, 'line-opacity': 1.0 },
-      })
-    }
-  }, [mode, range, editedTrackPoints, hasUserSelection, styleVersion])
-
-  // ── Track-mode: hover-point marker ───────────────────────────────────────
-  // Syncs a MapLibre circle marker with the chart's hover position.
-  // Source id: 'hover-point'  Layer id: 'hover-point-marker'
-  // Only active when mode === 'track'; hidden when hoverIndex is null.
-  useEffect(() => {
-    const map = mapRef.current
-    if (!map || mode !== 'track') return
-    if (styleVersion === 0) return
-
-    const emptyGeoJSON: GeoJSON.Feature = {
-      type: 'Feature',
-      properties: {},
-      geometry: { type: 'Point', coordinates: [] },
-    }
-
-    const src = map.getSource('hover-point') as maplibregl.GeoJSONSource | undefined
-    if (hoverIndex !== null && hoverIndex >= 0 && hoverIndex < editedTrackPoints.length) {
-      const pt = editedTrackPoints[hoverIndex]
-      const pointFeature: GeoJSON.Feature = {
-        type: 'Feature',
-        properties: {},
-        geometry: { type: 'Point', coordinates: [pt.lng, pt.lat] },
-      }
-      if (src) {
-        src.setData(pointFeature)
-      } else {
-        map.addSource('hover-point', { type: 'geojson', data: pointFeature })
-        map.addLayer({
-          id: 'hover-point-marker',
-          type: 'circle',
-          source: 'hover-point',
-          paint: {
-            'circle-radius': 8,
-            'circle-color': '#F97316',
-            'circle-stroke-color': '#ffffff',
-            'circle-stroke-width': 2,
-            'circle-opacity': 0.95,
-          },
-        })
-      }
-    } else {
-      // No hover: hide the marker by emptying the source data (keeps layer registered)
-      if (src) {
-        src.setData(emptyGeoJSON)
-      }
-      // Source does not exist yet — nothing to do; it will be created on first hover
-    }
-  }, [mode, hoverIndex, editedTrackPoints, styleVersion])
+  const { commitRangeToMap, handleTrackReverse } = useSegmentTrackMap(mode, editorMap, track)
 
   // ── Lap-mode: visualize detected crossings ────────────────────────────────
   useEffect(() => {
@@ -479,46 +377,6 @@ export default function SegmentEditorModal(props: SegmentEditorModalProps) {
     // Record how many sources were added so cleanup is exact on the next render.
     prevLapSegCountRef.current = lapCrossings.length - 1
   }, [mode, lapCrossings, trackPoints, styleVersion])
-
-  // Click effects rerun when a delayed basemap allows map creation above.
-  // ── Click-to-place: lat-corrected nearest-point (track) ──────────────────
-  useEffect(() => {
-    if (!hasStyle || mode !== 'track') return
-    const map = mapRef.current
-    if (!map) return
-    const handler = (e: maplibregl.MapMouseEvent) => {
-      const { lng, lat } = e.lngLat
-      const coslat = Math.cos((lat * Math.PI) / 180) ** 2
-      let bestIdx = 0
-      let bestDist = Infinity
-      for (let i = 0; i < editedTrackPoints.length; i++) {
-        const dLat = editedTrackPoints[i].lat - lat
-        const dLng = editedTrackPoints[i].lng - lng
-        const d = dLat * dLat + coslat * dLng * dLng
-        if (d < bestDist) {
-          bestDist = d
-          bestIdx = i
-        }
-      }
-      // Guard: don't hijack clicks that are far from the track (e.g. map panning).
-      // Compute true metric distance to the best candidate point.
-      const MAX_CLICK_DISTANCE_M = 200
-      const bestPointDistM = haversineM(editedTrackPoints[bestIdx].lat, editedTrackPoints[bestIdx].lng, lat, lng)
-      if (bestPointDistM > MAX_CLICK_DISTANCE_M) return
-      setHasUserSelection(true)
-      setRange(prev => {
-        const distStart = Math.abs(bestIdx - prev[0])
-        const distEnd = Math.abs(bestIdx - prev[1])
-        // Tie-breaker: move the start endpoint when both endpoints are equally close.
-        if (distStart <= distEnd) return [Math.min(bestIdx, prev[1] - 1), prev[1]]
-        return [prev[0], Math.max(bestIdx, prev[0] + 1)]
-      })
-    }
-    map.on('click', handler)
-    return () => {
-      map.off('click', handler)
-    }
-  }, [hasStyle, mode, editedTrackPoints])
 
   // ── Lap-mode: click to place finish line ─────────────────────────────────
   useEffect(() => {
@@ -575,20 +433,6 @@ export default function SegmentEditorModal(props: SegmentEditorModalProps) {
       map.off('click', handler)
     }
   }, [hasStyle, mode, checkpointInsertRadiusM, checkpointInsertShape])
-
-  // ── Track-mode: commit range → fitBounds ─────────────────────────────────
-  const commitRangeToMap = useCallback(
-    (r: [number, number]) => {
-      const map = mapRef.current
-      if (!map || mode !== 'track') return
-      if (editedTrackPoints.length === 0) return
-      const subset = editedTrackPoints.slice(r[0], r[1] + 1)
-      const bounds = new maplibregl.LngLatBounds()
-      subset.forEach(p => bounds.extend([p.lng, p.lat]))
-      map.fitBounds(bounds, { padding: 40, duration: 300 })
-    },
-    [mode, editedTrackPoints],
-  )
 
   useEffect(() => {
     if (mode !== 'checkpoint') return
@@ -656,16 +500,10 @@ export default function SegmentEditorModal(props: SegmentEditorModalProps) {
     }
   }, [mode, checkpointControls, styleVersion, t])
 
-  const handleRangeReset = useCallback(() => {
-    setRange(initialRange)
-    setHasUserSelection(false)
-  }, [initialRange])
-
   // handleFullReset: resets both geometry selection and all form fields.
   // The initial meta shape mirrors the useState initializer at mount.
   const handleFullReset = useCallback(() => {
-    setRange(initialRange)
-    setHasUserSelection(false)
+    handleRangeReset()
     setCheckpointControls([])
     sourceActivityPublishConfirmedRef.current = false
     setSourceActivityPublishConfirmed(false)
@@ -683,35 +521,7 @@ export default function SegmentEditorModal(props: SegmentEditorModalProps) {
       visibility: mode === 'checkpoint' && !!sourceActivityId ? 'private' : 'public',
       accessScopeId: null,
     })
-  }, [initialRange, mode, sourceActivityId])
-
-  const handleTrackReverse = useCallback(() => {
-    setEditedTrackPoints(prev => {
-      const N = prev.length
-      if (N === 0) return prev
-      const reversed = [...prev].reverse()
-      // Sync ref immediately so detectLapCrossings (and any other consumer of
-      // trackPointsRef.current) sees the updated order before the next render.
-      trackPointsRef.current = reversed
-      setRange(r => [N - 1 - r[1], N - 1 - r[0]])
-      // Push reversed coords to the activity-track MapLibre source so the
-      // direction chevrons (symbol-placement: line, icon-rotation-alignment:
-      // auto) re-orient. Without this the line-geometry stays in original
-      // order and arrows keep pointing the wrong way.
-      const map = mapRef.current
-      if (map) {
-        const src = map.getSource('activity-track') as maplibregl.GeoJSONSource | undefined
-        if (src) {
-          src.setData({
-            type: 'Feature',
-            geometry: { type: 'LineString', coordinates: reversed.map(p => [p.lng, p.lat]) },
-            properties: {},
-          })
-        }
-      }
-      return reversed
-    })
-  }, [])
+  }, [handleRangeReset, mode, sourceActivityId])
 
   // ── Live-Info for sub-range ───────────────────────────────────────────────
   const info = useMemo(() => {
@@ -1094,16 +904,13 @@ export default function SegmentEditorModal(props: SegmentEditorModalProps) {
             <TrackModeBottomBar
               trackPoints={editedTrackPoints}
               range={range}
-              onRangeChange={r => {
-                setHasUserSelection(true)
-                setRange(r)
-              }}
+              onRangeChange={track.selectRange}
               onCommitRange={commitRangeToMap}
               onReverse={handleTrackReverse}
               onReset={handleRangeReset}
               onResetAll={handleFullReset}
               onPreviewOrSave={handleSave}
-              onHover={setHoverIndex}
+              onHover={track.setHoverIndex}
             />
           )}
           {mode === 'draw' && (
