@@ -8,12 +8,17 @@ import type { ActivityGearAssignment } from '@/api/types'
 import { addActivityGearAssignment, fetchActivity, removeActivityGearAssignment } from '@/api/activities'
 import { fetchGear } from '@/api/gear'
 import { getActiveSchema } from '@/lib/gearSchema'
+import { partitionGearBySport, sportGroupsGear } from '@/lib/gearSportFit'
+import { normalizeSportTuple, PROMOTE_SUB_TYPE, sportLabel } from '@/lib/sportTaxonomy'
 import { gearTypeLabel as schemaGearTypeLabel } from '@/lib/gearSchemaHelpers'
 import { isSupportedLanguage, localeForLanguage, type SupportedLanguage, FALLBACK_LANGUAGE } from '@/i18n/languages'
 
 interface ActivityGearSectionProps {
   activityId: string
   assignments?: ActivityGearAssignment[]
+  /** Activity sport; the picker lists gear meant for it first, then all other gear. */
+  sportType?: string | null
+  subType?: string | null
 }
 
 function currentLanguage(language: string): SupportedLanguage {
@@ -25,7 +30,12 @@ function gearTypeLabel(type: string, language: SupportedLanguage): string {
   return schemaGearTypeLabel(getActiveSchema(), type, language)
 }
 
-export default function ActivityGearSection({ activityId, assignments = [] }: ActivityGearSectionProps) {
+export default function ActivityGearSection({
+  activityId,
+  assignments = [],
+  sportType,
+  subType,
+}: ActivityGearSectionProps) {
   const queryClient = useQueryClient()
   const { t, i18n } = useTranslation()
   const language = currentLanguage(i18n.language)
@@ -39,11 +49,28 @@ export default function ActivityGearSection({ activityId, assignments = [] }: Ac
     staleTime: 60_000,
   })
 
+  function activitySportLabel(): string {
+    const tuple = normalizeSportTuple(sportType ?? '', subType ?? null)
+    return sportLabel(tuple.sportType, PROMOTE_SUB_TYPE.has(tuple.sportType) ? tuple.subType : null, { language })
+  }
+
   const assignedGearIds = new Set(assignments.map(a => a.gear_id))
-  const selectableGear = (gearList ?? [])
+  const availableGear = (gearList ?? [])
     .filter(g => !g.is_retired)
     .filter(g => !assignedGearIds.has(g.id))
     .sort((a, b) => a.name.localeCompare(b.name, locale))
+  const groupedGear = partitionGearBySport(availableGear, sportType, subType)
+  const gearGroups = sportGroupsGear(sportType, subType)
+    ? [
+        {
+          key: 'matching',
+          label: t('activityGear.matchingSport', { sport: activitySportLabel() }),
+          gear: groupedGear.matching,
+        },
+        { key: 'unrestricted', label: t('activityGear.unrestrictedGear'), gear: groupedGear.unrestricted },
+        { key: 'other', label: t('activityGear.otherGear'), gear: groupedGear.other },
+      ].filter(group => group.gear.length > 0)
+    : []
 
   const refreshActivity = async () => {
     const updated = await fetchActivity(activityId)
@@ -81,6 +108,12 @@ export default function ActivityGearSection({ activityId, assignments = [] }: Ac
   })
 
   const busy = addMut.isPending || removeMut.isPending
+
+  const gearOption = (gear: (typeof availableGear)[number]) => (
+    <option key={gear.id} value={gear.id}>
+      {gear.name} ({gearTypeLabel(gear.type, language)})
+    </option>
+  )
 
   return (
     <div className="space-y-2">
@@ -145,13 +178,15 @@ export default function ActivityGearSection({ activityId, assignments = [] }: Ac
               className="w-full rounded-md border border-neutral-200 bg-white px-2 py-1.5 text-sm text-neutral-900 outline-none focus:border-orange-400 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100"
             >
               <option value="">
-                {selectableGear.length ? t('activityGear.choose') : t('activityGear.noActiveGear')}
+                {availableGear.length ? t('activityGear.choose') : t('activityGear.noActiveGear')}
               </option>
-              {selectableGear.map(gear => (
-                <option key={gear.id} value={gear.id}>
-                  {gear.name} ({gearTypeLabel(gear.type, language)})
-                </option>
-              ))}
+              {gearGroups.length > 1
+                ? gearGroups.map(group => (
+                    <optgroup key={group.key} label={group.label}>
+                      {group.gear.map(gearOption)}
+                    </optgroup>
+                  ))
+                : availableGear.map(gearOption)}
             </select>
           )}
 

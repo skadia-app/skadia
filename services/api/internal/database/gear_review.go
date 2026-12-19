@@ -4,27 +4,32 @@ import (
 	"context"
 	"fmt"
 
+	gearpkg "github.com/skadia-app/skadia/services/api/internal/gear"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
 // UpdateGearReviewStatus updates the review_status of a gear item.
 func (db *DB) UpdateGearReviewStatus(ctx context.Context, gearID, userID, status string) (*model.Gear, error) {
 	var g model.Gear
+	var preds []gearpkg.GearDefaultPredicate
+	var modifiers map[string]any
 	err := db.Pool.QueryRow(ctx,
 		`UPDATE gear SET review_status = $1 WHERE id = $2 AND user_id = $3
-		 RETURNING id, name, type, review_status, created_at`,
+		 RETURNING id, name, type, review_status, created_at, applicable_sport_predicates, modifiers`,
 		status, gearID, userID,
-	).Scan(&g.ID, &g.Name, &g.Type, &g.ReviewStatus, &g.CreatedAt)
+	).Scan(&g.ID, &g.Name, &g.Type, &g.ReviewStatus, &g.CreatedAt, &preds, &modifiers)
 	if err != nil {
 		return nil, fmt.Errorf("update gear review status: %w", err)
 	}
+	g.EffectiveSportPredicates = gearpkg.EffectiveSportPredicates(preds, g.Type, modifiers)
 	return &g, nil
 }
 
 // ListPendingReviewGear returns gear items pending user review.
 func (db *DB) ListPendingReviewGear(ctx context.Context, userID string) ([]model.Gear, error) {
 	rows, err := db.Pool.Query(ctx,
-		`SELECT id, name, type, review_status, source_document_id, created_at
+		`SELECT id, name, type, review_status, source_document_id, created_at,
+		        applicable_sport_predicates, modifiers
 		 FROM gear WHERE user_id = $1 AND review_status = 'pending_review'
 		 ORDER BY created_at DESC`,
 		userID,
@@ -36,9 +41,15 @@ func (db *DB) ListPendingReviewGear(ctx context.Context, userID string) ([]model
 	var items []model.Gear
 	for rows.Next() {
 		var g model.Gear
-		if err := rows.Scan(&g.ID, &g.Name, &g.Type, &g.ReviewStatus, &g.SourceDocumentID, &g.CreatedAt); err != nil {
+		var preds []gearpkg.GearDefaultPredicate
+		var modifiers map[string]any
+		if err := rows.Scan(&g.ID, &g.Name, &g.Type, &g.ReviewStatus, &g.SourceDocumentID, &g.CreatedAt,
+			&preds, &modifiers); err != nil {
 			return nil, fmt.Errorf("scan pending review gear: %w", err)
 		}
+		// Only a few columns are selected here; the derived sports are still
+		// filled so effective_sport_predicates is never null.
+		g.EffectiveSportPredicates = gearpkg.EffectiveSportPredicates(preds, g.Type, modifiers)
 		items = append(items, g)
 	}
 	if items == nil {

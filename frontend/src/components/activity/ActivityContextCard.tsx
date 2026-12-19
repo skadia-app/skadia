@@ -241,7 +241,12 @@ export default function ActivityContextCard({
 
         <div className="border-t border-neutral-200 pt-3 dark:border-neutral-800">
           {sectionTitle(t('activityContext.gear'))}
-          <ActivityGearSection activityId={activity.id} assignments={activity.gear_assignments} />
+          <ActivityGearSection
+            activityId={activity.id}
+            assignments={activity.gear_assignments}
+            sportType={activity.sport_type}
+            subType={activity.sub_type}
+          />
         </div>
 
         {hasPlatforms && (

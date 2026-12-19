@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/skadia-app/skadia/services/api/internal/gear"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
@@ -396,5 +397,42 @@ func TestAddActivityGearAssignmentConcurrentAddsKeepOnePrimary(t *testing.T) {
 		if len(assignments) != 2 || len(roles) != 2 || primaries != 1 {
 			t.Fatalf("two bikes added concurrently = %#v, want both bikes with exactly one primary", assignments)
 		}
+	}
+}
+
+func TestAddActivityGearAssignmentAcceptsGearForOtherSports(t *testing.T) {
+	db, userID := gearTestDB(t)
+	ctx := context.Background()
+
+	skiPredicates := []gear.GearDefaultPredicate{{SportType: "alpine_skiing"}}
+	skis, err := db.CreateGear(ctx, userID, &model.GearCreate{Name: "Spare Skis", Type: "ski", ApplicableSportPredicates: &skiPredicates})
+	if err != nil {
+		t.Fatalf("CreateGear skis: %v", err)
+	}
+	if len(skis.ApplicableSportPredicates) != 1 || skis.ApplicableSportPredicates[0].SportType != "alpine_skiing" {
+		t.Fatalf("stored ski predicates = %#v, want alpine_skiing only", skis.ApplicableSportPredicates)
+	}
+
+	activityID := uuid.NewString()
+	if _, err := db.Pool.Exec(ctx, `
+		INSERT INTO activities
+			(id, user_id, sport_type, title, started_at, file_hash, visibility, enrichment_status, moving_time_s)
+		VALUES
+			($1, $2, 'cycling', 'gear-other-sport-act', $3, $4, 'private', 'complete', 600)`,
+		activityID, userID, time.Now().UTC(), "hash-os-"+activityID[:8],
+	); err != nil {
+		t.Fatalf("insert activity: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = db.Pool.Exec(context.Background(), `DELETE FROM activities WHERE id = $1`, activityID)
+	})
+
+	// The sport fit only orders the picker; assigning is never refused.
+	assignment, err := db.AddActivityGearAssignment(ctx, userID, activityID, skis.ID, "")
+	if err != nil {
+		t.Fatalf("add skis to a ride: %v", err)
+	}
+	if assignment.GearID != skis.ID {
+		t.Fatalf("assignment = %#v, want the skis", assignment)
 	}
 }

@@ -684,6 +684,7 @@ type Gear struct {
 	Status                    string                      `json:"status"`
 	DefaultSportPredicates    []gear.GearDefaultPredicate `json:"default_sport_predicates"`
 	ApplicableSportPredicates []gear.GearDefaultPredicate `json:"applicable_sport_predicates"`
+	EffectiveSportPredicates  []gear.GearDefaultPredicate `json:"effective_sport_predicates"` // read-only, derived on read; see gear.EffectiveSportPredicates
 	Attributes                map[string]any              `json:"attributes,omitempty"`
 	Modifiers                 map[string]any              `json:"modifiers,omitempty"`
 	Notes                     *string                     `json:"notes,omitempty"`

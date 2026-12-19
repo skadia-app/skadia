@@ -3740,6 +3740,9 @@
     "none": "No gear",
     "choose": "Choose gear",
     "noActiveGear": "No active gear available",
+    "matchingSport": "For {{sport}}",
+    "unrestrictedGear": "No sport set",
+    "otherGear": "Other gear",
     "updating": "Updating gear...",
     "remove": "Remove {{name}}",
     "errors": {

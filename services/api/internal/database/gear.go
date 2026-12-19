@@ -71,6 +71,7 @@ func scanGearRow(g *model.Gear, row pgx.Row) error {
 	if g.Modifiers == nil {
 		g.Modifiers = map[string]any{}
 	}
+	g.EffectiveSportPredicates = gearpkg.EffectiveSportPredicates(g.ApplicableSportPredicates, g.Type, g.Modifiers)
 	return nil
 }
 

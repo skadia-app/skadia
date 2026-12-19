@@ -3740,6 +3740,9 @@
     "none": "Aucun équipement",
     "choose": "Choisir un équipement",
     "noActiveGear": "Aucun équipement actif disponible",
+    "matchingSport": "Pour {{sport}}",
+    "unrestrictedGear": "Sans sport",
+    "otherGear": "Autre équipement",
     "updating": "Mise à jour de l'équipement...",
     "remove": "Retirer {{name}}",
     "errors": {

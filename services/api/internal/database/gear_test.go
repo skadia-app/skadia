@@ -551,3 +551,79 @@ func TestGearCreateBothNilPredicatesStoresEmpty(t *testing.T) {
 	// the field is non-nil (scanGear always returns at least []).
 	_ = g.ApplicableSportPredicates
 }
+
+func TestGearReadDerivesEffectiveSportPredicates(t *testing.T) {
+	db, userID := gearTestDB(t)
+	ctx := context.Background()
+
+	empty := []gearpkg.GearDefaultPredicate{}
+	skis, err := db.CreateGear(ctx, userID, &model.GearCreate{Name: "Stored Empty Skis", Type: "ski", ApplicableSportPredicates: &empty})
+	if err != nil {
+		t.Fatalf("CreateGear skis: %v", err)
+	}
+	if len(skis.ApplicableSportPredicates) != 0 {
+		t.Fatalf("stored predicates = %#v, want none", skis.ApplicableSportPredicates)
+	}
+	if len(skis.EffectiveSportPredicates) == 0 || skis.EffectiveSportPredicates[0].SportType != "alpine_skiing" {
+		t.Fatalf("effective predicates = %#v, want the ski type defaults", skis.EffectiveSportPredicates)
+	}
+
+	list, err := db.ListGear(ctx, userID, "")
+	if err != nil {
+		t.Fatalf("ListGear: %v", err)
+	}
+	for _, g := range list {
+		if g.ID == skis.ID && len(g.EffectiveSportPredicates) == 0 {
+			t.Fatalf("listed skis have no effective predicates: %#v", g)
+		}
+	}
+}
+
+func TestPendingReviewGearHasEffectiveSportPredicates(t *testing.T) {
+	db, userID := gearTestDB(t)
+	ctx := context.Background()
+
+	empty := []gearpkg.GearDefaultPredicate{}
+	shoes, err := db.CreateGear(ctx, userID, &model.GearCreate{Name: "Review Shoes", Type: "shoes.running", ApplicableSportPredicates: &empty})
+	if err != nil {
+		t.Fatalf("CreateGear shoes: %v", err)
+	}
+	other, err := db.CreateGear(ctx, userID, &model.GearCreate{Name: "Review Other", Type: "other", ApplicableSportPredicates: &empty})
+	if err != nil {
+		t.Fatalf("CreateGear other: %v", err)
+	}
+	if _, err := db.Pool.Exec(ctx, `UPDATE gear SET review_status = 'pending_review' WHERE id = ANY($1::uuid[])`, []string{shoes.ID, other.ID}); err != nil {
+		t.Fatalf("mark pending review: %v", err)
+	}
+
+	pending, err := db.ListPendingReviewGear(ctx, userID)
+	if err != nil {
+		t.Fatalf("ListPendingReviewGear: %v", err)
+	}
+	seen := 0
+	for _, g := range pending {
+		switch g.ID {
+		case shoes.ID:
+			seen++
+			if len(g.EffectiveSportPredicates) != 1 || g.EffectiveSportPredicates[0].SportType != "running" {
+				t.Fatalf("pending shoes effective predicates = %#v, want running", g.EffectiveSportPredicates)
+			}
+		case other.ID:
+			seen++
+			if g.EffectiveSportPredicates == nil {
+				t.Fatal("pending other gear has null effective predicates, want []")
+			}
+		}
+	}
+	if seen != 2 {
+		t.Fatalf("pending review list = %#v, want both items", pending)
+	}
+
+	reviewed, err := db.UpdateGearReviewStatus(ctx, shoes.ID, userID, "confirmed")
+	if err != nil {
+		t.Fatalf("UpdateGearReviewStatus: %v", err)
+	}
+	if len(reviewed.EffectiveSportPredicates) != 1 || reviewed.EffectiveSportPredicates[0].SportType != "running" {
+		t.Fatalf("reviewed shoes effective predicates = %#v, want running", reviewed.EffectiveSportPredicates)
+	}
+}

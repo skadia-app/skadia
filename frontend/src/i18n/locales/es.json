@@ -3740,6 +3740,9 @@
     "none": "Sin equipo",
     "choose": "Elegir equipo",
     "noActiveGear": "No hay equipo activo disponible",
+    "matchingSport": "Para {{sport}}",
+    "unrestrictedGear": "Sin deporte",
+    "otherGear": "Otro equipo",
     "updating": "Actualizando equipo...",
     "remove": "Quitar {{name}}",
     "errors": {

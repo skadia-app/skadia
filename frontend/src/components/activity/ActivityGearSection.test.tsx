@@ -1,6 +1,6 @@
 import '@testing-library/jest-dom/vitest'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, waitFor } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { ReactNode } from 'react'
 import { MemoryRouter } from 'react-router-dom'
@@ -111,4 +111,105 @@ describe('ActivityGearSection', () => {
       'Prototyp Trail 2020',
     )
   })
+
+  it('lists gear for the activity sport first, then gear without a sport, then other gear', async () => {
+    fetchGear.mockResolvedValue(mixedGear)
+    const user = userEvent.setup()
+    renderForRide()
+
+    await user.click(screen.getByRole('button', { name: 'Ausrüstung hinzufügen' }))
+    const picker = await screen.findByRole('combobox', { name: 'Ausrüstung wählen' })
+    const matching = await within(picker).findByRole('group', { name: 'Für Radfahren' })
+    const unrestricted = within(picker).getByRole('group', { name: 'Ohne Sportart' })
+    const other = within(picker).getByRole('group', { name: 'Weitere Ausrüstung' })
+    const values = (group: HTMLElement) =>
+      within(group)
+        .getAllByRole('option')
+        .map(option => (option as HTMLOptionElement).value)
+    expect(values(matching)).toEqual(['bike', 'gravel-shoes'])
+    expect(values(unrestricted)).toEqual(['bottle'])
+    expect(values(other)).toEqual(['running-shoes', 'skis'])
+    expect(
+      within(picker)
+        .getAllByRole('group')
+        .map(group => group.getAttribute('label')),
+    ).toEqual(['Für Radfahren', 'Ohne Sportart', 'Weitere Ausrüstung'])
+  })
+
+  it('adds gear from the other group without an extra step', async () => {
+    fetchGear.mockResolvedValue(mixedGear)
+    addActivityGearAssignment.mockResolvedValue({ id: 'assignment-1', gear_id: 'running-shoes' })
+    const user = userEvent.setup()
+    renderForRide()
+
+    await user.click(screen.getByRole('button', { name: 'Ausrüstung hinzufügen' }))
+    const picker = await screen.findByRole('combobox', { name: 'Ausrüstung wählen' })
+    await within(picker).findByRole('group', { name: 'Weitere Ausrüstung' })
+    await user.selectOptions(picker, 'running-shoes')
+
+    expect(addActivityGearAssignment).toHaveBeenCalledWith('activity-1', 'running-shoes')
+  })
+
+  it('shows one flat list when every item suits the sport', async () => {
+    fetchGear.mockResolvedValue(mixedGear.filter(gear => gear.id === 'bike' || gear.id === 'gravel-shoes'))
+    const user = userEvent.setup()
+    renderForRide()
+
+    await user.click(screen.getByRole('button', { name: 'Ausrüstung hinzufügen' }))
+    const picker = await screen.findByRole('combobox', { name: 'Ausrüstung wählen' })
+    await waitFor(() => expect(within(picker).getAllByRole('option')).toHaveLength(3))
+    expect(within(picker).queryByRole('group')).not.toBeInTheDocument()
+  })
 })
+
+// Running shoes and skis are stored without predicates, as forms and imports
+// do; the API derives their type defaults as effective predicates.
+const mixedGear = [
+  {
+    id: 'bike',
+    name: 'Alpha Bike',
+    type: 'bike.road',
+    is_retired: false,
+    applicable_sport_predicates: [{ sport_type: 'cycling', sub_type: 'road' }],
+    effective_sport_predicates: [{ sport_type: 'cycling', sub_type: 'road' }],
+  },
+  {
+    id: 'gravel-shoes',
+    name: 'Bravo Clip Shoes',
+    type: 'shoes.cycling.gravel',
+    is_retired: false,
+    applicable_sport_predicates: [{ sport_type: 'cycling', sub_type: 'gravel_cycling' }],
+    effective_sport_predicates: [{ sport_type: 'cycling', sub_type: 'gravel_cycling' }],
+  },
+  {
+    id: 'running-shoes',
+    name: 'Charlie Runners',
+    type: 'shoes.running',
+    is_retired: false,
+    applicable_sport_predicates: [],
+    effective_sport_predicates: [{ sport_type: 'running' }],
+  },
+  {
+    id: 'skis',
+    name: 'Delta Skis',
+    type: 'ski',
+    is_retired: false,
+    applicable_sport_predicates: [],
+    effective_sport_predicates: [{ sport_type: 'alpine_skiing' }],
+  },
+  {
+    id: 'bottle',
+    name: 'Echo Bottle',
+    type: 'other',
+    is_retired: false,
+    applicable_sport_predicates: [],
+    effective_sport_predicates: [],
+  },
+]
+
+function renderForRide() {
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
+  return render(<ActivityGearSection activityId="activity-1" assignments={[]} sportType="cycling" />, {
+    wrapper: wrapper(queryClient),
+  })
+}

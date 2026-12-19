@@ -693,6 +693,8 @@ export interface Gear {
   is_retired: boolean
   status: GearStatus
   applicable_sport_predicates: GearDefaultSportPredicate[]
+  /** Read-only: stored predicates, or the gear type's defaults when none are stored. */
+  effective_sport_predicates?: GearDefaultSportPredicate[]
   notes?: string | null
   attributes?: Record<string, unknown> | null
   weight_g?: number | null

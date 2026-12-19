@@ -72,3 +72,24 @@ func ComputeApplicableSportPredicates(typeKey string, modifiers map[string]any) 
 	}
 	return out, nil
 }
+
+// EffectiveSportPredicates returns the sports gear is meant for: the stored
+// predicates, or the gear type's taxonomy defaults (with modifiers applied)
+// when none are stored. Gear stored without predicates still counts as made
+// for its type's sports; an empty result means the type has no defaults
+// either. Never returns nil.
+//
+// Limit: the column is NOT NULL and stores "[]" both when the user cleared
+// the sports on purpose and when none were ever set (imports without export
+// defaults, for example), so the two cases cannot be told apart here. Both
+// fall back to the type's defaults.
+func EffectiveSportPredicates(stored []GearDefaultPredicate, typeKey string, modifiers map[string]any) []GearDefaultPredicate {
+	if len(stored) > 0 {
+		return stored
+	}
+	computed, err := ComputeApplicableSportPredicates(typeKey, modifiers)
+	if err != nil || computed == nil {
+		return []GearDefaultPredicate{}
+	}
+	return computed
+}
