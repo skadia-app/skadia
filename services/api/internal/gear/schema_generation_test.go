@@ -310,7 +310,7 @@ func TestGeneratedSchemaIncludesRepresentativeLocalizedLabels(t *testing.T) {
 		"en": "Primary gear",
 		"fr": "Équipement principal",
 		"it": "Attrezzatura principale",
-		"es": "Equipamiento principal",
+		"es": "Equipo principal",
 	})
 
 	yesNo, ok := gearpkg.LookupOptionSet("yes_no")
