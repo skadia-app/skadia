@@ -143,6 +143,27 @@ describe('TagsPage editor persistence', () => {
     expect(upsertTagZone).not.toHaveBeenCalled()
   })
 
+  it.each([
+    { lat: 0, lng: 4, center: [4, 0] },
+    { lat: 5, lng: 0, center: [0, 5] },
+    { lat: 0, lng: 0, center: [0, 0] },
+  ])('preserves zero coordinates when changing a pin to a radius zone ($lat, $lng)', async ({ lat, lng, center }) => {
+    const tag = makeTag({ id: 'pin-tag', lat, lng })
+    vi.mocked(fetchTags).mockResolvedValue([tag])
+    vi.mocked(updateTag).mockResolvedValue(tag)
+    renderTagsPage('/workshop/tags?edit=pin-tag')
+    fireEvent.click(await screen.findByRole('button', { name: 'Radius' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() =>
+      expect(upsertTagZone).toHaveBeenCalledWith(tag.id, {
+        zone_type: 'circle',
+        center,
+        radius_m: 500,
+        polygon: undefined,
+      }),
+    )
+  })
+
   it('updates coordinates before persisting a radius zone', async () => {
     const tag = locatedTag()
     vi.mocked(fetchTags).mockResolvedValue([tag])
