@@ -12,6 +12,14 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ---
 
+## 2026-12-19
+
+### Fixed
+
+- Adding gear to an activity no longer replaces its primary gear. A second bike, for example, is added alongside the existing one; to swap the primary gear, remove the old item first.
+
+---
+
 ## 2026-12-18
 
 ### Fixed
