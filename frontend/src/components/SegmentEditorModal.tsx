@@ -2,7 +2,6 @@
 import { createPortal } from 'react-dom'
 import { useCallback, useEffect, useMemo, useRef, useState, useId } from 'react'
 import { useMutation } from '@tanstack/react-query'
-import { useNavigate } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import 'maplibre-gl/dist/maplibre-gl.css'
 import 'maplibre-gl-draw/dist/mapbox-gl-draw.css'
@@ -18,11 +17,11 @@ import GeoSearch from '@/components/map/GeoSearch'
 import { cn } from '@/lib/utils'
 import { useCapabilities } from '@/hooks/useCapabilities'
 import { featureAvailable } from '@/lib/deploymentCapabilities'
-import { createCheckpointCourse, createSegment, suggestSegmentEnrichment } from '@/api/segments'
+import { suggestSegmentEnrichment } from '@/api/segments'
 import { useToast } from '@/lib/toast'
 import { SPORT_DEFS, sportLabel } from '@/lib/sportTaxonomy'
 import { supportedLanguageFrom } from '@/i18n/localizedString'
-import { buildNewSegmentSportPatch } from './segment-editor/segmentSave'
+import { useSegmentPublication } from './segment-editor/useSegmentPublication'
 import { useSegmentEditorMap } from './segment-editor/useSegmentEditorMap'
 import { useSegmentDrawing } from './segment-editor/useSegmentDrawing'
 import { useSegmentEditorInfo } from './segment-editor/useSegmentEditorInfo'
@@ -48,7 +47,6 @@ const EMPTY_TRACK_POINTS: TrackPoint[] = []
 
 export default function SegmentEditorModal(props: SegmentEditorModalProps) {
   const { mode, trackPoints = EMPTY_TRACK_POINTS, sourceActivityId, onSuccess, onClose } = props
-  const navigate = useNavigate()
   const { t, i18n } = useTranslation()
   const language = supportedLanguageFrom(i18n.language)
   const { addToast } = useToast()
@@ -111,10 +109,7 @@ export default function SegmentEditorModal(props: SegmentEditorModalProps) {
   // ── Discard-confirmation dialog ──────────────────────────────────────────
   const [discardDialogOpen, setDiscardDialogOpen] = useState(false)
   const discardDialogId = useId()
-  const [privacyConfirmOpen, setPrivacyConfirmOpen] = useState(false)
   const privacyConfirmDialogId = useId()
-  const [sourceActivityPublishConfirmed, setSourceActivityPublishConfirmed] = useState(false)
-  const sourceActivityPublishConfirmedRef = useRef(false)
 
   const course = useSegmentCourseState()
   const { lapCrossings, detectedLaps, checkpointControls, clearLaps, clearCheckpoints } = course
@@ -128,14 +123,6 @@ export default function SegmentEditorModal(props: SegmentEditorModalProps) {
   useEffect(() => {
     setEnrichmentSources({})
   }, [range])
-  useEffect(() => {
-    sourceActivityPublishConfirmedRef.current = sourceActivityPublishConfirmed
-  }, [sourceActivityPublishConfirmed])
-  useEffect(() => {
-    sourceActivityPublishConfirmedRef.current = false
-    setSourceActivityPublishConfirmed(false)
-  }, [checkpointControls])
-
   // ── Enrichment mutation ───────────────────────────────────────────────────
   const enrichmentMutation = useMutation({
     mutationFn: suggestSegmentEnrichment,
@@ -214,90 +201,14 @@ export default function SegmentEditorModal(props: SegmentEditorModalProps) {
       : t('segmentEditor.enrichment.status.loaded', { pct })
   }, [enrichmentMutation.isPending, enrichmentMutation.isError, enrichmentMutation.data, t])
 
-  // ── Save mutation ─────────────────────────────────────────────────────────
-  const saveMutation = useMutation({
-    mutationFn: async () => {
-      if (mode === 'checkpoint') {
-        const { userEditedBidirectional, ...savePayload } = meta
-        void userEditedBidirectional
-        if (savePayload.visibility === 'shared' && !savePayload.accessScopeId) {
-          throw new Error('shared checkpoint courses require a sharing scope')
-        }
-        const sportPatch = buildNewSegmentSportPatch('standard', savePayload.sportTypes)
-        return createCheckpointCourse({
-          name: savePayload.name,
-          sport_group: sportPatch.sport_group,
-          allowed_predicates: sportPatch.allowed_predicates,
-          visibility: savePayload.visibility,
-          access_scope_id: savePayload.visibility === 'shared' ? (savePayload.accessScopeId ?? null) : undefined,
-          controls: checkpointControls,
-          source_activity_id: sourceActivityId,
-          source_activity_publish_confirmed: sourceActivityPublishConfirmedRef.current,
-        })
-      }
-      // Build coordinates array (note: editedTrackPoints includes reverse)
-      const coords =
-        mode === 'track'
-          ? editedTrackPoints.slice(range[0], range[1] + 1).map(p => [p.lng, p.lat])
-          : mode === 'draw'
-            ? drawnCoords
-            : // Lap-mode: only the single lap between the first two crossings.
-              // lapCrossings[0..1] are point-indices into trackPoints; save is
-              // disabled (LapModeBottomBar) when lapCrossings.length < 2.
-              mode === 'lap' && lapCrossings.length >= 2
-              ? trackPoints.slice(lapCrossings[0], lapCrossings[1] + 1).map(p => [p.lng, p.lat])
-              : trackPoints.map(p => [p.lng, p.lat]) // fallback: full track (should not reach)
-
-      const geojson_track = JSON.stringify({
-        type: 'LineString',
-        coordinates: coords,
-      })
-
-      // Strip pure-UI flag before send
-      const { userEditedBidirectional, ...savePayload } = meta
-      void userEditedBidirectional
-      if (savePayload.visibility === 'shared' && !savePayload.accessScopeId) {
-        throw new Error('shared segments require a sharing scope')
-      }
-      const sportPatch = buildNewSegmentSportPatch(savePayload.segType, savePayload.sportTypes)
-
-      return createSegment({
-        name: savePayload.name,
-        sport_group: sportPatch.sport_group,
-        segment_type: savePayload.segType,
-        allowed_predicates: sportPatch.allowed_predicates,
-        bidirectional: savePayload.bidirectional,
-        segment_type_meta: {
-          surface: savePayload.surface,
-          sac_scale: savePayload.sacScale,
-          mtb_scale: savePayload.mtbScale,
-          difficulty_color: savePayload.difficultyColor,
-        },
-        visibility: savePayload.visibility,
-        access_scope_id: savePayload.visibility === 'shared' ? (savePayload.accessScopeId ?? null) : undefined,
-        climb_type: savePayload.climbType ?? 'standard',
-        geojson_track,
-        source_activity_id: sourceActivityId,
-        source_activity_publish_confirmed: sourceActivityPublishConfirmedRef.current,
-      })
-    },
-    onSuccess: created => {
-      addToast({
-        type: 'success',
-        title: t('segmentEditor.toasts.saved'),
-        message: created.name,
-        duration: 8000,
-        action: {
-          label: t('segmentEditor.toasts.view'),
-          onClick: () => navigate(`/segments/${created.id}`),
-        },
-      })
-      onSuccess(created.id)
-    },
-    onError: err => {
-      addToast({ type: 'error', title: t('segmentEditor.toasts.saveFailed'), message: String(err) })
-    },
-  })
+  const { handleSave, privacyConfirmOpen, cancelPublication, confirmPublication, resetPublicationConsent } =
+    useSegmentPublication({
+      mode,
+      meta,
+      sourceActivityId,
+      onSuccess,
+      geometry: { trackPoints, editedTrackPoints, range, drawnCoords, lapCrossings, checkpointControls },
+    })
 
   const editorMap = useSegmentEditorMap({ mode, trackPoints, drawRef, setDrawnCoords })
   const { mapContainerRef, mapRef, mapStyle, setMapStyle, supportedBase, heatmapOn, setHeatmapOn } = editorMap
@@ -311,8 +222,7 @@ export default function SegmentEditorModal(props: SegmentEditorModalProps) {
   const handleFullReset = useCallback(() => {
     handleRangeReset()
     clearCheckpoints()
-    sourceActivityPublishConfirmedRef.current = false
-    setSourceActivityPublishConfirmed(false)
+    resetPublicationConsent()
     setMeta({
       name: '',
       segType: (mode === 'lap' ? 'lap' : 'standard') as SegType,
@@ -327,76 +237,9 @@ export default function SegmentEditorModal(props: SegmentEditorModalProps) {
       visibility: mode === 'checkpoint' && !!sourceActivityId ? 'private' : 'public',
       accessScopeId: null,
     })
-  }, [handleRangeReset, clearCheckpoints, mode, sourceActivityId])
+  }, [handleRangeReset, clearCheckpoints, resetPublicationConsent, mode, sourceActivityId])
 
   const info = useSegmentEditorInfo(mode, editedTrackPoints, range, drawnCoords)
-
-  // ── Save with frontend validation ────────────────────────────────────────
-  // Provides immediate user feedback for missing required fields instead of
-  // silently dispatching a request that the backend would reject with 4xx.
-  const handleSave = useCallback(() => {
-    if (!meta.name.trim()) {
-      addToast({
-        type: 'warning',
-        title: t('segmentEditor.validation.nameRequiredTitle'),
-        message: t('segmentEditor.validation.nameRequiredMessage'),
-      })
-      return
-    }
-    if (mode === 'track') {
-      const count = range[1] - range[0] + 1
-      if (count < 2) {
-        addToast({
-          type: 'warning',
-          title: t('segmentEditor.validation.selectionTooShortTitle'),
-          message: t('segmentEditor.validation.selectionTooShortMessage'),
-        })
-        return
-      }
-    }
-    if (mode === 'draw' && drawnCoords.length < 2) {
-      addToast({
-        type: 'warning',
-        title: t('segmentEditor.validation.segmentTooShortTitle'),
-        message: t('segmentEditor.validation.segmentTooShortMessage'),
-      })
-      return
-    }
-    if (mode === 'checkpoint' && checkpointControls.length < 2) {
-      addToast({
-        type: 'warning',
-        title: t('segmentEditor.validation.checkpointsRequiredTitle'),
-        message: t('segmentEditor.validation.checkpointsRequiredMessage'),
-      })
-      return
-    }
-    if (meta.visibility === 'shared' && !meta.accessScopeId) {
-      addToast({
-        type: 'warning',
-        title: t('segmentEditor.validation.scopeRequiredTitle'),
-        message: t('segmentEditor.validation.scopeRequiredMessage'),
-      })
-      return
-    }
-    if (sourceActivityId && meta.visibility !== 'private' && !sourceActivityPublishConfirmed) {
-      setPrivacyConfirmOpen(true)
-      return
-    }
-    saveMutation.mutate()
-  }, [
-    meta.name,
-    meta.visibility,
-    meta.accessScopeId,
-    mode,
-    range,
-    drawnCoords.length,
-    checkpointControls.length,
-    sourceActivityId,
-    sourceActivityPublishConfirmed,
-    saveMutation,
-    addToast,
-    t,
-  ])
 
   // ── Dirty state + close logic ─────────────────────────────────────────────
   // Checks all meta fields (name, sacScale, mtbScale, surface, difficultyColor,
@@ -658,7 +501,7 @@ export default function SegmentEditorModal(props: SegmentEditorModalProps) {
           role="dialog"
           aria-labelledby={privacyConfirmDialogId}
           onClick={e => {
-            if (e.target === e.currentTarget) setPrivacyConfirmOpen(false)
+            if (e.target === e.currentTarget) cancelPublication()
           }}
         >
           <div className="mx-4 w-full max-w-sm rounded-xl border border-neutral-200 bg-white p-6 shadow-2xl dark:border-neutral-700 dark:bg-neutral-900">
@@ -669,19 +512,14 @@ export default function SegmentEditorModal(props: SegmentEditorModalProps) {
             <div className="mt-5 flex justify-end gap-2">
               <button
                 type="button"
-                onClick={() => setPrivacyConfirmOpen(false)}
+                onClick={cancelPublication}
                 className="rounded-md border border-neutral-200 bg-neutral-100 px-3 py-1.5 text-sm text-neutral-700 transition-colors hover:bg-neutral-200 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-300 dark:hover:bg-neutral-700"
               >
                 {t('common.cancel')}
               </button>
               <button
                 type="button"
-                onClick={() => {
-                  sourceActivityPublishConfirmedRef.current = true
-                  setSourceActivityPublishConfirmed(true)
-                  setPrivacyConfirmOpen(false)
-                  saveMutation.mutate()
-                }}
+                onClick={confirmPublication}
                 className="rounded-md bg-accent-DEFAULT px-3 py-1.5 text-sm font-medium text-white transition-colors hover:bg-accent-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-DEFAULT focus-visible:ring-offset-1"
               >
                 {t('segmentDetail.actions.publish')}

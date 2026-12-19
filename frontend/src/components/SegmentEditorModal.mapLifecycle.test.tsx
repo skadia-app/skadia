@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { act, fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import type { LayerSpecification, StyleSpecification } from 'maplibre-gl'
 import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -11,6 +11,7 @@ type Listener = (event: MapEvent) => void
 
 const baseMap = vi.hoisted(() => ({ style: null as StyleSpecification | null }))
 const style: StyleSpecification = { version: 8, sources: {}, layers: [] }
+const createCheckpointCourse = vi.hoisted(() => vi.fn(async () => ({ id: 'course-test', name: 'Test course' })))
 
 const maps: TestMap[] = []
 
@@ -116,6 +117,10 @@ vi.mock('@/hooks/useBaseMapStyle', () => ({
     isLoading: !baseMap.style,
   }),
 }))
+vi.mock('@/api/segments', async importOriginal => ({
+  ...(await importOriginal<typeof import('@/api/segments')>()),
+  createCheckpointCourse,
+}))
 vi.mock('@/hooks/useCapabilities', () => ({ useCapabilities: () => ({}) }))
 vi.mock('@/providers/UserProvider', () => ({ useUser: () => ({ locale: 'de', units: 'metric' }) }))
 // The track chart requires a canvas renderer; this test asserts the actual map preview instead.
@@ -127,7 +132,11 @@ const points = [
   { lng: 12, lat: 47 },
 ]
 
-function openWithDeferredStyle(mode: SegmentEditorModalProps['mode']) {
+function openWithDeferredStyle(
+  mode: SegmentEditorModalProps['mode'],
+  options: Pick<SegmentEditorModalProps, 'sourceActivityId'> &
+    Partial<Pick<SegmentEditorModalProps, 'onSuccess' | 'onClose'>> = {},
+) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   queryClient.setQueryData(['me'], { user_id: 'test-user' })
   const editor = () => (
@@ -137,8 +146,9 @@ function openWithDeferredStyle(mode: SegmentEditorModalProps['mode']) {
           <SegmentEditorModal
             mode={mode}
             trackPoints={mode === 'checkpoint' ? undefined : points}
-            onSuccess={vi.fn()}
-            onClose={vi.fn()}
+            sourceActivityId={options.sourceActivityId}
+            onSuccess={options.onSuccess ?? vi.fn()}
+            onClose={options.onClose ?? vi.fn()}
           />
         </ToastProvider>
       </QueryClientProvider>
@@ -169,6 +179,7 @@ function openWithDeferredStyle(mode: SegmentEditorModalProps['mode']) {
 describe('SegmentEditorModal with a deferred basemap', () => {
   beforeEach(() => {
     maps.length = 0
+    createCheckpointCourse.mockClear()
     baseMap.style = null
   })
 
@@ -350,5 +361,39 @@ describe('SegmentEditorModal with a deferred basemap', () => {
     expect(map.draw).toBe(draw)
     expect(map.draw?.getAll()).toEqual(features)
     expect(screen.getByRole('button', { name: 'Speichern' })).toBeEnabled()
+  })
+
+  it('submits activity-derived checkpoints publicly only after confirmation', async () => {
+    const onSuccess = vi.fn()
+    const { map } = openWithDeferredStyle('checkpoint', { sourceActivityId: 'activity-test', onSuccess })
+    act(() => {
+      map.emit('click', 12, 47)
+      map.emit('click', 12.01, 47)
+    })
+    fireEvent.change(screen.getByPlaceholderText('Segmentname'), { target: { value: 'Test course' } })
+    const visibility = screen.getAllByRole('combobox').find(element => {
+      return (element as HTMLSelectElement).querySelector('option[value="public"]') !== null
+    })
+    expect(visibility).toBeDefined()
+    if (!visibility) throw new Error('Expected the visibility control')
+    fireEvent.change(visibility, { target: { value: 'public' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Speichern' }))
+
+    const confirmation = screen.getByRole('dialog', { name: 'Exakte Geometrie veröffentlichen?' })
+    expect(createCheckpointCourse).not.toHaveBeenCalled()
+    fireEvent.click(within(confirmation).getByRole('button', { name: 'Veröffentlichen' }))
+    await waitFor(() => expect(onSuccess).toHaveBeenCalledWith('course-test'))
+    expect(createCheckpointCourse).toHaveBeenCalledWith(
+      expect.objectContaining({
+        name: 'Test course',
+        visibility: 'public',
+        source_activity_id: 'activity-test',
+        source_activity_publish_confirmed: true,
+        controls: [
+          expect.objectContaining({ sequence_index: 0, role: 'start' }),
+          expect.objectContaining({ sequence_index: 1, role: 'finish' }),
+        ],
+      }),
+    )
   })
 })
