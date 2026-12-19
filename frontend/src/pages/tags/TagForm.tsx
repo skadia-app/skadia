@@ -10,6 +10,7 @@ export function TagForm({ tag, onSave, onCancel }: { tag?: Tag; onSave: () => vo
   const { t } = useTranslation()
   const {
     isSystemTag,
+    isCreating,
     name,
     setName,
     color,
@@ -94,7 +95,7 @@ export function TagForm({ tag, onSave, onCancel }: { tag?: Tag; onSave: () => vo
           disabled={isPending || (!isSystemTag && !name.trim())}
           className="px-3 py-1.5 rounded-lg text-sm font-medium text-white bg-accent-DEFAULT hover:bg-accent-600 disabled:opacity-50 disabled:cursor-not-allowed transition-colors cursor-pointer"
         >
-          {tag ? t('tagsPage.form.save') : t('tagsPage.form.create')}
+          {isCreating ? t('tagsPage.form.create') : t('tagsPage.form.save')}
         </button>
         <button
           type="button"
