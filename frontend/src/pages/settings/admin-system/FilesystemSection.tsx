@@ -3,13 +3,18 @@ import { useTranslation } from 'react-i18next'
 import { SettingsSection } from '@/components/ui/SettingsSection'
 import Toggle from '@/components/Toggle'
 import { useToast } from '@/lib/toast'
-import { putAdminSettings, type SettingsResponse } from '@/api/adminSettings'
+import { AdminSettingsSaveError, putAdminSettings, type SettingsResponse } from '@/api/adminSettings'
 import { getValue, isLocked } from './settingsValues'
 import { LockedHint, LabeledSelect, SectionActions } from './controls'
 
 interface FilesystemSectionProps {
   settings: SettingsResponse | null
-  onSaved: () => void
+  onSaved: () => Promise<void>
+}
+
+interface CompressionSubmission {
+  enabled: boolean
+  accepted: boolean
 }
 
 export function FilesystemSection({ settings, onSaved }: FilesystemSectionProps) {
@@ -18,7 +23,8 @@ export function FilesystemSection({ settings, onSaved }: FilesystemSectionProps)
   const [hotfolderMode, setHotfolderMode] = useState('disabled')
   const [librarySync, setLibrarySync] = useState(false)
   const [librarySyncAutoImport, setLibrarySyncAutoImport] = useState(false)
-  const [timescaleCompression, setTimescaleCompression] = useState(false)
+  const [compressionDraft, setCompressionDraft] = useState<{ enabled: boolean } | null>(null)
+  const [compressionSubmission, setCompressionSubmission] = useState<CompressionSubmission | null>(null)
   const [showDecompressConfirm, setShowDecompressConfirm] = useState(false)
   const [saving, setSaving] = useState(false)
 
@@ -27,29 +33,95 @@ export function FilesystemSection({ settings, onSaved }: FilesystemSectionProps)
     setHotfolderMode(getValue(settings, 'hotfolder', 'mode') || 'disabled')
     setLibrarySync(getValue(settings, 'library', 'sync_enabled') === 'true')
     setLibrarySyncAutoImport(getValue(settings, 'library', 'sync_auto_import') === 'true')
-    setTimescaleCompression(getValue(settings, 'timescale', 'compression') === 'true')
   }, [settings])
 
-  function handleTimescaleToggle(newVal: boolean) {
-    if (!newVal && timescaleCompression) {
-      setShowDecompressConfirm(true)
-    } else {
-      setTimescaleCompression(newVal)
+  const compressionEnabled = getValue(settings, 'timescale', 'compression') === 'true'
+  const compressionLocked = isLocked(settings, 'timescale', 'compression')
+  const pendingSubmission = compressionSubmission?.enabled === compressionEnabled ? null : compressionSubmission
+  const pendingCompression = pendingSubmission?.enabled ?? null
+  const timescaleCompression =
+    compressionDraft?.enabled ?? (pendingSubmission?.accepted ? pendingSubmission.enabled : compressionEnabled)
+  const compressionWaiting =
+    !compressionLocked &&
+    pendingCompression !== null &&
+    compressionDraft?.enabled === compressionEnabled &&
+    compressionDraft.enabled !== pendingCompression
+
+  useEffect(() => {
+    // Once observed, this request no longer affects consent for future changes.
+    if (compressionSubmission?.enabled === compressionEnabled) setCompressionSubmission(null)
+    if (pendingCompression === null && compressionDraft?.enabled === compressionEnabled) {
+      setCompressionDraft(null)
     }
+  }, [compressionDraft, compressionEnabled, compressionSubmission, pendingCompression])
+
+  function stageCompression(enabled: boolean) {
+    setCompressionDraft(enabled === (pendingCompression ?? compressionEnabled) ? null : { enabled })
+  }
+
+  function handleTimescaleToggle(enabled: boolean) {
+    if (compressionLocked) return
+    if (
+      !enabled &&
+      compressionDraft?.enabled !== false &&
+      pendingCompression !== false &&
+      (compressionEnabled || pendingCompression === true)
+    ) {
+      setShowDecompressConfirm(true)
+      return
+    }
+    stageCompression(enabled)
   }
 
   async function handleSave() {
+    const compressionChange =
+      !compressionLocked && compressionDraft?.enabled !== compressionEnabled ? compressionDraft : null
+    if (
+      compressionWaiting &&
+      hotfolderMode === (getValue(settings, 'hotfolder', 'mode') || 'disabled') &&
+      librarySync === (getValue(settings, 'library', 'sync_enabled') === 'true') &&
+      librarySyncAutoImport === (getValue(settings, 'library', 'sync_auto_import') === 'true')
+    ) {
+      // The server would ignore the reversal until the first change is visible.
+      void onSaved()
+      return
+    }
+    const updates: Record<string, string | null> = {
+      'hotfolder.mode': hotfolderMode || null,
+      'library.sync_enabled': String(librarySync),
+      'library.sync_auto_import': String(librarySyncAutoImport),
+    }
+    const submission = compressionChange && { enabled: compressionChange.enabled, accepted: false }
+    if (submission) {
+      setCompressionSubmission(submission)
+      updates['timescale.compression'] = String(submission.enabled)
+    }
     setSaving(true)
     try {
-      await putAdminSettings({
-        'hotfolder.mode': hotfolderMode || null,
-        'library.sync_enabled': String(librarySync),
-        'library.sync_auto_import': String(librarySyncAutoImport),
-        'timescale.compression': String(timescaleCompression),
-      })
-      addToast({ type: 'success', title: t('settings.adminSystem.toasts.saved') })
-      onSaved()
+      const result = await putAdminSettings(updates)
+      const compressionQueued = result.changed.includes('timescale.compression')
+      if (submission) {
+        // Only a queued job appears in changed; a no-op cannot replace an earlier unresolved request.
+        const next = compressionQueued ? { ...submission, accepted: true } : pendingSubmission
+        setCompressionSubmission(current => (current === submission ? next : current))
+      }
+      if (!submission || compressionQueued) {
+        addToast({ type: 'success', title: t('settings.adminSystem.toasts.saved') })
+      }
+      const refreshed = onSaved()
+      if (compressionChange) {
+        await refreshed
+        // A no-op keeps the draft until settings actually show its target.
+        // Drop only an accepted draft, not an edit made during the request.
+        if (compressionQueued) {
+          setCompressionDraft(current => (current === compressionChange ? null : current))
+        }
+      }
     } catch (err) {
+      if (submission && err instanceof AdminSettingsSaveError && err.status === 400) {
+        // Validation precedes enqueue. A transport error, by contrast, leaves the result unknown.
+        setCompressionSubmission(current => (current === submission ? pendingSubmission : current))
+      }
       addToast({
         type: 'error',
         title: t('settings.adminSystem.toasts.saveFailed'),
@@ -65,7 +137,7 @@ export function FilesystemSection({ settings, onSaved }: FilesystemSectionProps)
     setHotfolderMode('disabled')
     setLibrarySync(false)
     setLibrarySyncAutoImport(false)
-    setTimescaleCompression(false)
+    handleTimescaleToggle(false)
   }
 
   return (
@@ -82,7 +154,7 @@ export function FilesystemSection({ settings, onSaved }: FilesystemSectionProps)
             <button
               type="button"
               onClick={() => {
-                setTimescaleCompression(false)
+                if (!compressionLocked) stageCompression(false)
                 setShowDecompressConfirm(false)
               }}
               className="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-sm font-medium cursor-pointer transition-colors"
@@ -179,12 +251,17 @@ export function FilesystemSection({ settings, onSaved }: FilesystemSectionProps)
             <p className="text-xs text-neutral-500 dark:text-neutral-400">
               {t('settings.adminSystem.filesystem.timescaleDescription')}
             </p>
-            {isLocked(settings, 'timescale', 'compression') && <LockedHint fieldKey="timescale.compression" />}
+            {compressionLocked && <LockedHint fieldKey="timescale.compression" />}
+            {!compressionLocked && (pendingSubmission?.accepted || compressionWaiting) && (
+              <p role="status" className="text-xs text-neutral-500 dark:text-neutral-400">
+                {t('tasks.status.pending')}
+              </p>
+            )}
           </div>
           <Toggle
             checked={timescaleCompression}
             onChange={handleTimescaleToggle}
-            disabled={isLocked(settings, 'timescale', 'compression')}
+            disabled={compressionLocked}
             aria-label={t('settings.adminSystem.filesystem.enableTimescaleCompression')}
           />
         </div>

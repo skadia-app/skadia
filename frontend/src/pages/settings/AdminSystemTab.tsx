@@ -26,7 +26,7 @@ export default function AdminSystemTab() {
   })
 
   function handleSaved() {
-    queryClient.invalidateQueries({ queryKey: ADMIN_SETTINGS_KEY })
+    return queryClient.invalidateQueries({ queryKey: ADMIN_SETTINGS_KEY })
   }
 
   const smtpConfigured = isSmtpDeliveryConfigured(
