@@ -8,7 +8,7 @@ import (
 
 // buildElevationProfile iterates edge handles and returns the full-resolution
 // elevation profile plus per-edge distance anchors. Both retrackUnified and
-// BuildRouteResultFromEdges call this. Algorithm per design spec §6.5.
+// BuildRouteResultFromEdges call this.
 //
 // Returns:
 //   - profile: cumulative-distance-anchored elevation points, RAW resolution
@@ -22,9 +22,6 @@ func buildElevationProfile(
 	reader graphReaderForElev,
 	edgeHandles []uint64,
 ) (profile []ElevationPoint, edgeStartDistM, edgeEndDistM []float64) {
-	// NOTE: reader types are VERIFIED against graphreader.go:191/258 —
-	//   EdgeElevProfile returns ([]int32, []uint16)  — elevs in decimeters, segDists in cm
-	//   EdgeDistanceCm   returns uint32              — edge length in cm
 	nEdges := len(edgeHandles)
 	edgeStartDistM = make([]float64, nEdges)
 	edgeEndDistM = make([]float64, nEdges)
@@ -35,15 +32,18 @@ func buildElevationProfile(
 		edgeStartDistM[i] = distAccum
 
 		elevs, segDists := reader.EdgeElevProfile(edgeHandle)
-		edgeDistM := float64(reader.EdgeDistanceCm(edgeHandle)) / 100.0
+		var edgeDistM float64
+		if len(elevs) < 2 || len(segDists) < len(elevs)-1 {
+			edgeDistM = float64(reader.EdgeDistanceCm(edgeHandle)) / 100.0
+		}
 
-		// Guard 1: no DEM data → still advance distance for §P5 axis continuity
+		// No DEM data: still advance the distance axis.
 		if len(elevs) == 0 {
 			distAccum += edgeDistM
 			edgeEndDistM[i] = distAccum
 			continue
 		}
-		// Guard 2: single-point profile
+		// A single-point profile has no segment distances.
 		if len(elevs) == 1 {
 			if i == 0 {
 				profile = append(profile, ElevationPoint{
@@ -55,7 +55,7 @@ func buildElevationProfile(
 			edgeEndDistM[i] = distAccum
 			continue
 		}
-		// Guard 3: segDists missing despite >1 elev points
+		// Multiple elevations require a distance for each segment.
 		if segDists == nil || len(segDists) < len(elevs)-1 {
 			slog.Warn("buildElevationProfile: nil/short segDists with elevs>1",
 				"edgeHandle", edgeHandle, "nElevs", len(elevs))
@@ -88,36 +88,33 @@ func buildElevationProfile(
 	return profile, edgeStartDistM, edgeEndDistM
 }
 
-// InterpolateProfileEleAt returns the elevation at a given cumulative distance
-// along the route, linearly interpolating between the two nearest profile points.
-//
-// EXPORTED so callers in other packages (e.g. handler/route_export.go for the
-// GPX-Export defensive path, T2.1) can reuse this lookup without duplicating
-// the algorithm.
-//
-// Behavior (Spec Rev 2.3 §5.2):
-//   - len(profile)==0  → returns 0 (callers should null-check the profile first)
-//   - distM <= profile[0].DistM           → profile[0].EleM (clamp-start)
-//   - distM >= profile[last].DistM        → profile[last].EleM (clamp-end)
-//   - otherwise: O(log n) binary-search + linear interpolation between the two surrounding samples.
+// InterpolateProfileEleAt returns the linearly interpolated elevation at a
+// cumulative route distance. Queries outside the profile clamp to a boundary.
+// Empty profiles and interpolation brackets containing missing elevations
+// return zero.
 func InterpolateProfileEleAt(profile []ElevationPoint, distM float64) float64 {
+	ele, _ := sampleProfileAt(profile, distM)
+	return ele
+}
+
+// sampleProfileAt returns both elevation and availability from the same
+// interpolation bracket. A genuine zero elevation remains valid.
+func sampleProfileAt(profile []ElevationPoint, distM float64) (float64, bool) {
 	if len(profile) == 0 {
-		return 0
+		return 0, false
 	}
 	if distM <= profile[0].DistM {
-		// TODO(phase-D): handle nil EleM via gap-fill interpolation.
 		if profile[0].EleM == nil {
-			return 0
+			return 0, false
 		}
-		return *profile[0].EleM
+		return *profile[0].EleM, true
 	}
 	last := len(profile) - 1
 	if distM >= profile[last].DistM {
-		// TODO(phase-D): handle nil EleM via gap-fill interpolation.
 		if profile[last].EleM == nil {
-			return 0
+			return 0, false
 		}
-		return *profile[last].EleM
+		return *profile[last].EleM, true
 	}
 	// Binary search: find largest lo with profile[lo].DistM <= distM
 	lo, hi := 0, last
@@ -129,9 +126,8 @@ func InterpolateProfileEleAt(profile []ElevationPoint, distM float64) float64 {
 			hi = mid
 		}
 	}
-	// TODO(phase-D): handle nil EleM via gap-fill interpolation.
 	if profile[lo].EleM == nil || profile[lo+1].EleM == nil {
-		return 0
+		return 0, false
 	}
 	d0, e0 := profile[lo].DistM, *profile[lo].EleM
 	d1, e1 := profile[lo+1].DistM, *profile[lo+1].EleM
@@ -139,29 +135,15 @@ func InterpolateProfileEleAt(profile []ElevationPoint, distM float64) float64 {
 	if span <= 0 {
 		// Defensive: equal/non-monotonic adjacent samples → no interpolation,
 		// pick the lower-anchor's elevation (consistent with clamp semantics).
-		return e0
+		return e0, true
 	}
 	t := (distM - d0) / span
-	return e0*(1-t) + e1*t
+	return e0*(1-t) + e1*t, true
 }
 
-// applyProfileToCoords overwrites coord[i].Ele in-place using
-// InterpolateProfileEleAt against cumulative-Haversine distance along coords.
-// Distance helper: `geo.DistanceHaversine(lat, lon, lat, lon)` from
-// `services/api/internal/geo/distance.go:17` — the only accepted distance
-// helper in the plan (regression case).
-//
-// This is THE single source of truth for inline `coord[2]` after Phase 1
-// (Spec Rev 2.3 §5.2, §6.5): both retrackUnified and BuildRouteResultFromEdges
-// MUST call this after the profile is built and BEFORE returning the result.
-//
-// Distance-axis drift caveat (Spec §5.1): coord-side uses Haversine of
-// DP-simplified coords, profile-side uses EdgeElevSegDist cumulative sum
-// (equirectangular of RAW coords). Drift is typically <1-10m horizontally
-// (= <50cm vertically at 5% gradient) — orders of magnitude better than
-// the carriedEle bug.
-//
-// No-op when len(coords)==0 OR len(profile)==0 (callers can pass nil safely).
+// applyProfileToCoords updates inline elevations against cumulative Haversine
+// distance. Geometry simplification can make this axis differ slightly from
+// the raw edge-distance axis of the profile. Empty inputs are left unchanged.
 func applyProfileToCoords(coords []LatLonEle, profile []ElevationPoint) {
 	if len(profile) == 0 || len(coords) == 0 {
 		return
@@ -169,62 +151,20 @@ func applyProfileToCoords(coords []LatLonEle, profile []ElevationPoint) {
 	var distAccum float64
 	for i := range coords {
 		if i > 0 {
-			// Argument order: (lat1, lon1, lat2, lon2). Verified in
-			// services/api/internal/geo/distance.go:17.
 			distAccum += geo.DistanceHaversine(
 				coords[i-1].Lat, coords[i-1].Lon,
 				coords[i].Lat, coords[i].Lon,
 			)
 		}
-		// Determine whether the nearest profile sample has a valid elevation.
-		// TODO(phase-D): full gap-fill will resolve nil samples; for now mark
-		// coords as invalid when the interpolation would return 0 due to nil.
-		eleValid := nearestProfileSampleValid(profile, distAccum)
-		if eleValid {
-			coords[i].Ele = InterpolateProfileEleAt(profile, distAccum)
-			coords[i].EleValid = true
-		} else {
-			// Spec §3.2: Coord.Ele = 0.0 is the sentinel for missing/NoData elevation.
-			// Zero explicitly to prevent a linear-interpolated carry-over from
-			// extractPartialEdgeGeometry leaking through with EleValid=false.
-			coords[i].Ele = 0.0
-		}
+		ele, valid := sampleProfileAt(profile, distAccum)
+		coords[i].Ele = ele
+		coords[i].EleValid = valid
 	}
-}
-
-// nearestProfileSampleValid returns true when the two surrounding profile
-// samples (used by InterpolateProfileEleAt) are both non-nil.
-// For the clamp cases (before first / after last sample) it checks only the
-// boundary sample. This keeps applyProfileToCoords and InterpolateProfileEleAt
-// consistent without duplicating the binary-search.
-func nearestProfileSampleValid(profile []ElevationPoint, distM float64) bool {
-	if len(profile) == 0 {
-		return false
-	}
-	if distM <= profile[0].DistM {
-		return profile[0].EleM != nil
-	}
-	last := len(profile) - 1
-	if distM >= profile[last].DistM {
-		return profile[last].EleM != nil
-	}
-	lo, hi := 0, last
-	for lo < hi-1 {
-		mid := (lo + hi) / 2
-		if profile[mid].DistM <= distM {
-			lo = mid
-		} else {
-			hi = mid
-		}
-	}
-	return profile[lo].EleM != nil && profile[lo+1].EleM != nil
 }
 
 // graphReaderForElev is the minimal subset of graph-reader methods needed
 // here. Defined locally so tests can supply a small fake without satisfying
 // the full GraphReader interface.
-//
-// Signatures VERIFIED against graphreader.go:191/258 on 2026-04-23.
 type graphReaderForElev interface {
 	EdgeElevProfile(handle uint64) ([]int32, []uint16) // decimeters, cm
 	EdgeDistanceCm(handle uint64) uint32               // cm

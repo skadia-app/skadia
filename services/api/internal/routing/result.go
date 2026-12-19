@@ -9,7 +9,7 @@ import (
 
 // ElevationPoint is a single point in the full-resolution elevation profile,
 // anchored to cumulative route distance before approach-distance stitching.
-// EleM is a pointer so that gap-fill phase D can emit null for points without
+// EleM is a pointer so that JSON can retain null for points without
 // valid DEM data; null MUST be preserved in JSON (no omitempty).
 type ElevationPoint struct {
 	DistM float64  `json:"dist_m"`
@@ -156,36 +156,11 @@ type LatLon struct {
 // Consumers that care about elevation MUST check the ele_valid field; 0 is NOT
 // guaranteed to mean sea level.
 func (r *RouteResult) ToGeoJSON() json.RawMessage {
-	coords := make([][]float64, len(r.Coordinates))
-	for i, c := range r.Coordinates {
-		coords[i] = []float64{c.Lon, c.Lat, c.Ele} // GeoJSON: [lon, lat, ele]; ele=0 when EleValid=false
-	}
-
-	feature := map[string]any{
-		"type": "FeatureCollection",
-		"features": []map[string]any{{
-			"type": "Feature",
-			"geometry": map[string]any{
-				"type":        "LineString",
-				"coordinates": coords,
-			},
-			"properties": r.buildProperties(),
-		}},
-	}
-
-	b, err := json.Marshal(feature)
-	if err != nil {
-		// Fallback: return minimal valid GeoJSON
-		return json.RawMessage(`{"type":"FeatureCollection","features":[]}`)
-	}
-	return b
+	return r.ToGeoJSONWithExtras(nil)
 }
 
-// ToGeoJSONWithExtras ist identisch zu ToGeoJSON, merged aber zusaetzlich
-// das extras-Map in die Properties. Wird von RouteCalculate verwendet,
-// um forest_pct / sac_ranges / vf_ranges / summits_passed anzureichern,
-// ohne ToGeoJSON-Consumer (SuggestRoutes via result.go-mergeLegs-Flow) zu
-// brechen. buildProperties bleibt Single-Source-of-Truth fuer Kern-Properties.
+// ToGeoJSONWithExtras adds or replaces feature properties without modifying
+// the route or the extras map.
 func (r *RouteResult) ToGeoJSONWithExtras(extras map[string]any) json.RawMessage {
 	coords := make([][]float64, len(r.Coordinates))
 	for i, c := range r.Coordinates {
@@ -289,10 +264,8 @@ func mergeLegs(legs []*RouteResult) *RouteResult {
 		result.AscentSum += leg.AscentSum
 		result.DescentSum += leg.DescentSum
 
-		// ElevationProfile junction-dedup + distance-shift (Spec §5.4).
-		// Dedup-Bedingung: len(mergedProfile) > 0 (NICHT i > 0) — wenn vorige
-		// Legs kein Profil hatten, ist der erste Punkt des aktuellen Legs der
-		// echte Start und muss emittiert werden.
+		// Deduplicate profile junctions only after a prior profile contributed
+		// points. Earlier legs without profiles must not hide this first point.
 		if leg.ElevationProfile != nil && len(*leg.ElevationProfile) > 0 {
 			legProfile := *leg.ElevationProfile
 			startIdx := 0
@@ -351,7 +324,7 @@ func mergeLegs(legs []*RouteResult) *RouteResult {
 		}
 		// Empty follow-leg (len(Coordinates)==0): EdgeCoordStart/Tags1/Tags2 skipped above.
 
-		// Propagate LastEdgeCoordEnd only from the last leg (F3 fix 2026-04-21).
+		// Propagate LastEdgeCoordEnd only from the last leg.
 		// Intermediate legs are internally cut — their LastEdgeCoordEnd is a
 		// mid-route boundary that is irrelevant for the merged route's dst-VE
 		// cutoff. If every leg with LastEdgeCoordEnd > 0 overwrote the result, a
