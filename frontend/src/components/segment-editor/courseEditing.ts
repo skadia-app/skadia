@@ -15,6 +15,12 @@ import type { useSegmentEditorMap } from './useSegmentEditorMap'
 
 export type CheckpointInsertShape = 'point' | 'circle' | 'polygon'
 type CourseMap = Pick<ReturnType<typeof useSegmentEditorMap>, 'mapRef' | 'hasStyle' | 'styleVersion'>
+type LapOverlay = {
+  layerId: string
+  sourceId: string
+  layer: NonNullable<ReturnType<maplibregl.Map['getLayer']>>
+  source: NonNullable<ReturnType<maplibregl.Map['getSource']>>
+}
 
 export function useSegmentCourseState() {
   // ── Lap-mode state ────────────────────────────────────────────────────────
@@ -57,25 +63,37 @@ export function useSegmentCourseMap(
     checkpointInsertShape,
     checkpointInsertRadiusM,
   } = course
-  // Track the number of sources from the previous render so cleanup is exact.
-  const prevLapSegCountRef = useRef(0)
+  const lapOverlaysRef = useRef<{
+    map: maplibregl.Map
+    styleVersion: number
+    overlays: LapOverlay[]
+  } | null>(null)
 
   // ── Lap-mode: visualize detected crossings ────────────────────────────────
   useEffect(() => {
     const map = mapRef.current
-    if (!map || mode !== 'lap' || lapCrossings.length < 2) return
-    if (styleVersion === 0) return
+    if (!map) return
+    const previous = lapOverlaysRef.current
+    const overlays: LapOverlay[] = []
+    lapOverlaysRef.current = { map, styleVersion, overlays }
 
-    // Remove old lap layers (only up to the count added in the previous render).
-    const existingLayers = map.getStyle()?.layers ?? []
-    existingLayers.forEach(l => {
-      if (l.id.startsWith('lap-segment-')) map.removeLayer(l.id)
-    })
-    // prevLapSegCountRef tracks how many lap-seg-{i} sources were registered
-    // previously (indices 1..prevCount), avoiding an arbitrary upper-bound magic number.
-    for (let i = 1; i <= prevLapSegCountRef.current; i++) {
-      if (map.getSource(`lap-seg-${i}`)) map.removeSource(`lap-seg-${i}`)
+    // A replacement style may reuse our old IDs for its own layers or sources.
+    if (previous?.map === map && previous.styleVersion === styleVersion) {
+      for (const { layerId, layer } of previous.overlays) {
+        if (map.getLayer(layerId) === layer) map.removeLayer(layerId)
+      }
+      if (previous.overlays.length > 0) {
+        const referencedSources = new Set(
+          map.getStyle()?.layers.flatMap(layer => ('source' in layer ? [layer.source] : [])),
+        )
+        for (const { sourceId, source } of previous.overlays) {
+          if (map.getSource(sourceId) === source && !referencedSources.has(sourceId)) {
+            map.removeSource(sourceId)
+          }
+        }
+      }
     }
+    if (mode !== 'lap' || styleVersion === 0) return
 
     // Add colored lap segments
     const colors = ['#f97316', '#f59e0b']
@@ -83,8 +101,13 @@ export function useSegmentCourseMap(
       const start = lapCrossings[i - 1]
       const end = lapCrossings[i]
       const coords = trackPoints.slice(start, end + 1).map(p => [p.lng, p.lat])
-      const srcId = `lap-seg-${i}`
-      map.addSource(srcId, {
+      let sourceId = `lap-seg-${i}`
+      let layerId = `lap-segment-${i}`
+      for (let suffix = 1; map.getSource(sourceId) || map.getLayer(layerId); suffix++) {
+        sourceId = `lap-seg-${i}-${suffix}`
+        layerId = `lap-segment-${i}-${suffix}`
+      }
+      map.addSource(sourceId, {
         type: 'geojson',
         data: {
           type: 'Feature',
@@ -92,19 +115,29 @@ export function useSegmentCourseMap(
           geometry: { type: 'LineString', coordinates: coords },
         } as GeoJSON.Feature,
       })
-      map.addLayer({
-        id: `lap-segment-${i}`,
-        type: 'line',
-        source: srcId,
-        paint: {
-          'line-color': colors[(i - 1) % colors.length],
-          'line-width': 4,
-          'line-opacity': 0.9,
-        },
-      })
+      const source = map.getSource(sourceId)
+      if (!source) continue
+      let installed = false
+      try {
+        map.addLayer({
+          id: layerId,
+          type: 'line',
+          source: sourceId,
+          paint: {
+            'line-color': colors[(i - 1) % colors.length],
+            'line-width': 4,
+            'line-opacity': 0.9,
+          },
+        })
+        const layer = map.getLayer(layerId)
+        if (layer && 'source' in layer && layer.source === sourceId) {
+          overlays.push({ layerId, sourceId, layer, source })
+          installed = true
+        }
+      } finally {
+        if (!installed && map.getSource(sourceId) === source) map.removeSource(sourceId)
+      }
     }
-    // Record how many sources were added so cleanup is exact on the next render.
-    prevLapSegCountRef.current = lapCrossings.length - 1
   }, [mapRef, mode, lapCrossings, trackPoints, styleVersion])
 
   // ── Lap-mode: click to place finish line ─────────────────────────────────

@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import type { LayerSpecification, StyleSpecification } from 'maplibre-gl'
+import type { LayerSpecification, SourceSpecification, StyleSpecification } from 'maplibre-gl'
 import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ToastProvider } from '@/lib/toast'
@@ -31,10 +31,11 @@ class TestMap {
   draw: TestDraw | undefined
   private canvas = document.createElement('canvas')
   private listeners = new Map<string, Set<Listener>>()
-  private sources = new Map<string, { data: GeoJSON.GeoJSON; setData(data: GeoJSON.GeoJSON): void }>()
+  private sources = new Map<string, { data: GeoJSON.GeoJSON | undefined; setData(data: GeoJSON.GeoJSON): void }>()
   private layers = new Map<string, LayerSpecification>()
 
-  constructor() {
+  constructor({ style }: { style: StyleSpecification }) {
+    this.loadStyle(style)
     maps.push(this)
   }
 
@@ -61,9 +62,14 @@ class TestMap {
   getCenter = () => ({ lng: 12, lat: 47 })
   getZoom = () => 12
   jumpTo = vi.fn()
-  setStyle = vi.fn(() => {
+  private loadStyle(style: StyleSpecification) {
+    for (const [id, source] of Object.entries(style.sources)) this.addSource(id, source)
+    for (const layer of style.layers) this.addLayer(layer)
+  }
+  setStyle = vi.fn((style: StyleSpecification) => {
     this.sources.clear()
     this.layers.clear()
+    this.loadStyle(style)
   })
   addControl(draw: TestDraw) {
     this.draw = draw
@@ -82,13 +88,19 @@ class TestMap {
   }
   remove = () => this.listeners.clear()
   removeLayer = (id: string) => this.layers.delete(id)
-  removeSource = (id: string) => this.sources.delete(id)
+  removeSource = (id: string) => {
+    if ([...this.layers.values()].some(layer => 'source' in layer && layer.source === id)) {
+      throw new Error(`Source "${id}" is still used by a layer.`)
+    }
+    this.sources.delete(id)
+  }
   addLayer(layer: LayerSpecification) {
     if (this.layers.has(layer.id)) throw new Error(`Layer "${layer.id}" already exists.`)
     this.layers.set(layer.id, layer)
   }
 
-  addSource(id: string, { data }: { data: GeoJSON.GeoJSON }) {
+  addSource(id: string, source: SourceSpecification | { data: GeoJSON.GeoJSON }) {
+    const data = 'data' in source && typeof source.data !== 'string' ? source.data : undefined
     if (this.sources.has(id)) throw new Error(`Source "${id}" already exists.`)
     this.sources.set(id, {
       data,
@@ -105,8 +117,8 @@ vi.mock('maplibre-gl-draw', () => ({
   },
 }))
 vi.mock('@/lib/maplibre', () => ({
-  Map: function () {
-    return new TestMap()
+  Map: function (options: { style: StyleSpecification }) {
+    return new TestMap(options)
   },
 }))
 vi.mock('@/hooks/useBaseMapStyle', () => ({
@@ -136,6 +148,7 @@ function openWithDeferredStyle(
   mode: SegmentEditorModalProps['mode'],
   options: Pick<SegmentEditorModalProps, 'sourceActivityId'> &
     Partial<Pick<SegmentEditorModalProps, 'onSuccess' | 'onClose' | 'trackPoints'>> = {},
+  mapStyle: StyleSpecification = style,
 ) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   queryClient.setQueryData(['me'], { user_id: 'test-user' })
@@ -157,7 +170,7 @@ function openWithDeferredStyle(
   const { rerender } = render(editor())
   expect(maps).toHaveLength(0)
 
-  baseMap.style = style
+  baseMap.style = mapStyle
   rerender(editor())
   expect(maps).toHaveLength(1)
   const map = maps[0]
@@ -166,8 +179,8 @@ function openWithDeferredStyle(
   act(() => map.emit('load'))
   return {
     map,
-    changeStyle() {
-      baseMap.style = { ...style, name: 'replacement' }
+    changeStyle(nextStyle: StyleSpecification = mapStyle) {
+      baseMap.style = { ...nextStyle, name: 'replacement' }
       rerender(editor())
       expect(map.getSource('activity-track')).toBeUndefined()
       expect(map.getSource('mapbox-gl-draw-cold')).toBeUndefined()
@@ -340,6 +353,166 @@ describe('SegmentEditorModal with a deferred basemap', () => {
 
     expect(screen.getByText('1 Runde erkannt')).toBeVisible()
     expect(screen.getByRole('button', { name: 'Speichern' })).toBeEnabled()
+  })
+
+  it('removes all lap overlays on reset and can detect laps again after a style change', () => {
+    const { map, changeStyle } = openWithDeferredStyle('lap', {
+      trackPoints: [...points, points[1], points[0]],
+    })
+    act(() => map.emit('click', 12, 47))
+    expect(screen.getByText('2 Runden erkannt')).toBeVisible()
+    for (const index of [1, 2]) {
+      expect(map.getLayer(`lap-segment-${index}`)).toBeDefined()
+      expect(map.getSource(`lap-seg-${index}`)?.data).toMatchObject({
+        geometry: {
+          type: 'LineString',
+          coordinates: [
+            [12, 47],
+            [12.01, 47],
+            [12, 47],
+          ],
+        },
+      })
+    }
+
+    fireEvent.click(screen.getByRole('button', { name: 'Zurück' }))
+    expect(screen.getByRole('button', { name: 'Speichern' })).toBeDisabled()
+    for (const index of [1, 2]) {
+      expect(map.getLayer(`lap-segment-${index}`)).toBeUndefined()
+      expect(map.getSource(`lap-seg-${index}`)).toBeUndefined()
+    }
+
+    changeStyle()
+    expect(map.getLayer('lap-segment-1')).toBeUndefined()
+    expect(map.getSource('lap-seg-1')).toBeUndefined()
+    act(() => map.emit('click', 12, 47))
+    expect(screen.getByText('2 Runden erkannt')).toBeVisible()
+    expect(map.getSource('lap-seg-2')).toBeDefined()
+    expect(screen.getByRole('button', { name: 'Speichern' })).toBeEnabled()
+  })
+
+  it('snapshots remaining source references once when clearing multiple laps', () => {
+    const { map } = openWithDeferredStyle('lap', {
+      trackPoints: [...points, points[1], points[0]],
+    })
+    act(() => map.emit('click'))
+    expect(screen.getByText('2 Runden erkannt')).toBeVisible()
+    const retainedSource = map.getSource('lap-seg-1')
+    map.addLayer({ id: 'external-lap-reference', type: 'line', source: 'lap-seg-1' })
+    const getStyle = vi.spyOn(map, 'getStyle')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Zurück' }))
+
+    expect(getStyle).toHaveBeenCalledTimes(1)
+    expect(map.getLayer('lap-segment-1')).toBeUndefined()
+    expect(map.getLayer('lap-segment-2')).toBeUndefined()
+    expect(map.getSource('lap-seg-2')).toBeUndefined()
+    expect(map.getSource('lap-seg-1')).toBe(retainedSource)
+    expect(map.getLayer('external-lap-reference')).toMatchObject({ source: 'lap-seg-1' })
+    getStyle.mockRestore()
+  })
+
+  it('preserves similarly named basemap layers while selecting and clearing laps', () => {
+    const baseLayer: LayerSpecification = { id: 'lap-segment-labels', type: 'background' }
+    const { map, changeStyle } = openWithDeferredStyle('lap', {}, { ...style, layers: [baseLayer] })
+    expect(map.getLayer('lap-segment-labels')).toEqual(baseLayer)
+
+    act(() => map.emit('click'))
+    expect(map.getLayer('lap-segment-1')).toBeDefined()
+    expect(map.getLayer('lap-segment-labels')).toEqual(baseLayer)
+
+    changeStyle()
+    expect(map.getLayer('lap-segment-1')).toBeDefined()
+    expect(map.getLayer('lap-segment-labels')).toEqual(baseLayer)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Zurück' }))
+    expect(map.getLayer('lap-segment-1')).toBeUndefined()
+    expect(map.getSource('lap-seg-1')).toBeUndefined()
+    expect(map.getLayer('lap-segment-labels')).toEqual(baseLayer)
+
+    act(() => map.emit('click'))
+    expect(map.getSource('lap-seg-1')).toBeDefined()
+    expect(map.getLayer('lap-segment-labels')).toEqual(baseLayer)
+  })
+
+  it.each(['lap-segment-1', 'lap-seg-1'])(
+    'keeps the custom raster %s and visible laps through selection, style replacement and reset',
+    baseId => {
+      const rasterStyle = (id: string): StyleSpecification => ({
+        version: 8,
+        sources: { [id]: { type: 'raster', tiles: ['/tiles/{z}/{x}/{y}.png'] } },
+        layers: [{ id, type: 'raster', source: id }],
+      })
+      const { map, changeStyle } = openWithDeferredStyle('lap', {}, rasterStyle(baseId))
+      const addLayer = map.addLayer.bind(map)
+      const layerErrors: string[] = []
+      vi.spyOn(map, 'addLayer').mockImplementation(layer => {
+        if (map.getLayer(layer.id)) {
+          layerErrors.push(layer.id)
+          return
+        }
+        addLayer(layer)
+      })
+      const baseLayer = map.getLayer(baseId)
+      const baseSource = map.getSource(baseId)
+      const lapLayers = () => map.getStyle().layers.filter(layer => layer.type === 'line')
+
+      act(() => map.emit('click'))
+      expect(layerErrors).toEqual([])
+      expect(map.getLayer(baseId)).toBe(baseLayer)
+      expect(map.getSource(baseId)).toBe(baseSource)
+      expect(lapLayers()).toHaveLength(1)
+      const oldLap = lapLayers()[0]
+      expect(oldLap).toMatchObject({ type: 'line' })
+      expect('source' in oldLap && map.getSource(oldLap.source as string)?.data).toMatchObject({
+        geometry: {
+          type: 'LineString',
+          coordinates: [
+            [12, 47],
+            [12.01, 47],
+            [12, 47],
+          ],
+        },
+      })
+
+      // The next base style can reuse a previously editor-owned ID.
+      const replacementId = baseId === 'lap-seg-1' && 'source' in oldLap ? (oldLap.source as string) : oldLap.id
+      changeStyle(rasterStyle(replacementId))
+      const replacementBase = map.getLayer(replacementId)
+      const replacementSource = map.getSource(replacementId)
+      expect(layerErrors).toEqual([])
+      expect(replacementBase).toMatchObject({ type: 'raster', source: replacementId })
+      expect(replacementSource).toBeDefined()
+      expect(lapLayers()).toHaveLength(1)
+      const replacementLap = lapLayers()[0]
+      expect(replacementLap.id).not.toBe(replacementId)
+
+      fireEvent.click(screen.getByRole('button', { name: 'Zurück' }))
+      expect(lapLayers()).toHaveLength(0)
+      expect(map.getLayer(replacementId)).toBe(replacementBase)
+      expect(map.getSource(replacementId)).toBe(replacementSource)
+      expect('source' in replacementLap && map.getSource(replacementLap.source as string)).toBeUndefined()
+
+      act(() => map.emit('click'))
+      expect(lapLayers()).toHaveLength(1)
+      expect(map.getLayer(replacementId)).toBe(replacementBase)
+      expect(map.getSource(replacementId)).toBe(replacementSource)
+    },
+  )
+
+  it('removes its unused lap source when the layer cannot be added', () => {
+    const { map } = openWithDeferredStyle('lap')
+    const addLayer = vi.spyOn(map, 'addLayer').mockImplementationOnce(() => {})
+
+    act(() => map.emit('click'))
+    expect(map.getLayer('lap-segment-1')).toBeUndefined()
+    expect(map.getSource('lap-seg-1')).toBeUndefined()
+
+    addLayer.mockRestore()
+    fireEvent.click(screen.getByRole('button', { name: 'Zurück' }))
+    act(() => map.emit('click'))
+    expect(map.getLayer('lap-segment-1')).toBeDefined()
+    expect(map.getSource('lap-seg-1')).toBeDefined()
   })
 
   it('restores camera and drawn features on the same map after switching styles', () => {
