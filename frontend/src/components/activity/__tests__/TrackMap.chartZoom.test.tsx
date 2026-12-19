@@ -26,6 +26,7 @@ const mapMocks = vi.hoisted(() => {
     // Style parse state: false while a style set with setStyle is loading.
     style = { _loaded: true }
     sources = new Set<string>()
+    sourceData = new Map<string, { data: unknown; setData: ReturnType<typeof vi.fn> }>()
     layers = new Set<string>()
     loadHandlers: Array<() => void> = []
     styleLoadHandlers: Array<() => void> = []
@@ -40,6 +41,7 @@ const mapMocks = vi.hoisted(() => {
     setStyle = vi.fn(() => {
       this.style = { _loaded: false }
       this.sources.clear()
+      this.sourceData.clear()
       this.layers.clear()
     })
     setLayoutProperty = vi.fn()
@@ -67,14 +69,18 @@ const mapMocks = vi.hoisted(() => {
       return this
     })
     off = vi.fn()
-    addSource = vi.fn((id: string) => {
+    addSource = vi.fn((id: string, spec: { data: unknown }) => {
       if (!this.style._loaded) throw new Error('Style is not done loading.')
       this.sources.add(id)
+      const source = {
+        data: spec.data,
+        setData: vi.fn((data: unknown) => {
+          source.data = data
+        }),
+      }
+      this.sourceData.set(id, source)
     })
-    getSource = vi.fn((id: string) => {
-      if (!this.sources.has(id)) return undefined
-      return { setData: vi.fn() }
-    })
+    getSource = vi.fn((id: string) => (this.sources.has(id) ? this.sourceData.get(id) : undefined))
     addLayer = vi.fn((layer: { id: string }) => {
       this.layers.add(layer.id)
     })
@@ -241,6 +247,47 @@ describe('TrackMap chart zoom coupling', () => {
 
     expect(map.fitBounds).toHaveBeenCalledTimes(1)
     expect(map.setLayoutProperty).toHaveBeenCalledWith('highlight-line', 'visibility', 'visible')
+  })
+
+  it.each(['source', 'layer'] as const)('restores a missing chart highlight %s independently', async missing => {
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null)
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const view = (zoomRange: ZoomRange | null) => (
+      <QueryClientProvider client={client}>
+        <TrackMap
+          streams={streams}
+          hoverIndex={null}
+          sportColor="#f97316"
+          sportType="running"
+          hasGps
+          zoomRange={zoomRange}
+          onMaximize={vi.fn()}
+        />
+      </QueryClientProvider>
+    )
+    const { rerender } = render(view(null))
+    const map = mapMocks.instances.at(-1)!
+    await act(async () => {
+      map.trigger('load')
+    })
+    map.addSource.mockClear()
+    map.addLayer.mockClear()
+    if (missing === 'source') map.sources.delete('highlight')
+    else map.layers.delete('highlight-line')
+    rerender(view({ startIdx: 1, endIdx: 2, startKm: 1, endKm: 2, startPct: 25, endPct: 50 }))
+    expect(map.addSource.mock.calls.filter(([id]) => id === 'highlight')).toHaveLength(missing === 'source' ? 1 : 0)
+    expect(map.addLayer.mock.calls.filter(([layer]) => layer.id === 'highlight-line')).toHaveLength(
+      missing === 'layer' ? 1 : 0,
+    )
+    expect(map.sourceData.get('highlight')?.data).toMatchObject({
+      geometry: {
+        coordinates: [
+          [11.1, 47.1],
+          [11.2, 47.2],
+        ],
+      },
+    })
+    expect(map.setLayoutProperty).toHaveBeenLastCalledWith('highlight-line', 'visibility', 'visible')
   })
 
   it('localizes no-GPS fallback messages in English', async () => {
@@ -691,5 +738,64 @@ describe('TrackMap photo download lifetime', () => {
     expect(revokeObjectURL).not.toHaveBeenCalled()
     unmount()
     expect(revokeObjectURL).toHaveBeenCalledExactlyOnceWith('blob:track-photo')
+  })
+})
+
+describe('TrackMap range resampling', () => {
+  it.each([undefined, null, 25])('keeps API range indices aligned at spacing %s', async spacing => {
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null)
+    mapMocks.baseStyleState.styleKey = 'osm'
+    mapMocks.baseStyleState.style = { version: 8, sources: {}, layers: [] }
+    const coords: [number, number][] = [
+      [12, 30],
+      [12, 30],
+      [12, 30.0002],
+      [12, 30.0004],
+    ]
+    const track: StreamPoint[] = coords.map(([lng, lat], index) => ({
+      time: `2026-01-01T00:00:0${index}Z`,
+      lng,
+      lat,
+    }))
+    track.splice(2, 0, { time: '2026-01-01T00:00:02Z', lat: null, lng: null })
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <TrackMap
+          streams={track}
+          hoverIndex={null}
+          sportColor="#f97316"
+          sportType="running"
+          hasGps
+          zoomRange={null}
+          onMaximize={vi.fn()}
+          resampleSpacingM={spacing}
+          surfaceHighlight={{ kind: 'highway', key: 'path' }}
+          highwayRanges={{ path: [{ from: 0, to: 999 }] }}
+        />
+      </QueryClientProvider>,
+    )
+    const map = mapMocks.instances.at(-1)!
+    await act(async () => {
+      map.trigger('load')
+    })
+    const expectedLatitudes = spacing === 25 ? [30, 30.0004] : [30, 30.0001, 30.0002, 30.0003, 30.0004]
+    const data = map.sourceData.get('activity-track-summary-surface-highlight-source')
+      ?.data as GeoJSON.FeatureCollection<GeoJSON.LineString>
+    expect(data).toMatchObject({
+      type: 'FeatureCollection',
+      features: [
+        {
+          type: 'Feature',
+          properties: { kind: 'highway', key: 'path' },
+          geometry: { type: 'LineString' },
+        },
+      ],
+    })
+    const sampled = data.features[0].geometry.coordinates
+    expect(sampled).toHaveLength(expectedLatitudes.length)
+    sampled.forEach(([lng, lat], index) => {
+      expect(lng).toBe(12)
+      expect(lat).toBeCloseTo(expectedLatitudes[index], 8)
+    })
   })
 })

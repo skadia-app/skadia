@@ -2,9 +2,8 @@
  * Resampling helper that mirrors the backend's resampleStreamPoints in
  * services/api/internal/enrichment/surfaces_graph.go.
  *
- * Exported as a standalone pure function so that it can be tested in
- * isolation and eventually imported by TrackMap.tsx when the R1-B API
- * wave ships resample_spacing_m in the response.
+ * Shared by track overlays so range indices follow the same spacing and
+ * interpolation as the backend.
  */
 
 /** Approximate metres per degree of latitude (≈ geo.MetersPerDegreeLat). */

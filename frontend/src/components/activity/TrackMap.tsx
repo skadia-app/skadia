@@ -13,6 +13,7 @@ import type { CoordRange } from '@/api/routes'
 import type { ZoomRange } from '@/components/ActivityCharts'
 import { surfaceGroupKey } from '@/lib/surfaceConstants'
 import { RESAMPLE_SPACING_M } from '@/lib/trackSummaryConstants'
+import { resampleStreamCoords } from '@/lib/resampleTrackCoords'
 import { SAC_COLORS, MTB_COLORS, VF_COLORS, VF_UNKNOWN_COLOR } from '@/lib/scaleColors'
 import { Mountain } from 'lucide-react'
 import { useMetricColoring } from './useMetricColoring'
@@ -101,6 +102,24 @@ const SCALE_LEVEL_COLORS: Record<'sac' | 'mtb' | 'vf', Record<string, string>> =
   vf: VF_COLORS as Record<string, string>,
 }
 
+function ensureChartHighlight(map: maplibregl.Map, sportColor: string) {
+  if (!map.getSource('highlight')) {
+    map.addSource('highlight', {
+      type: 'geojson',
+      data: { type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: [] } },
+    })
+  }
+  if (!map.getLayer('highlight-line')) {
+    map.addLayer({
+      id: 'highlight-line',
+      type: 'line',
+      source: 'highlight',
+      layout: { 'line-join': 'round', 'line-cap': 'round', visibility: 'none' },
+      paint: { 'line-color': sportColor, 'line-width': 4, 'line-opacity': 1 },
+    })
+  }
+}
+
 function highlightedPoiKind(category: HighlightedPoiCategory): HighlightedPoiHoverKind {
   if (category === 'summit' || category === 'pass') return 'summit'
   if (category === 'still_water' || category === 'flowing_water') return 'water'
@@ -185,47 +204,10 @@ export default function TrackMap({
   // `resampleStreamPoints` (services/api/internal/enrichment/surfaces_graph.go).
   // CoordRange.from / .to from `surface_ranges` / `highway_ranges` index into
   // this array, so we can slice it directly to build highlight LineStrings.
-  const resampledCoords = useMemo<[number, number][]>(() => {
-    if (coordinates.length < 2) return []
-    // Use interval from API response; fall back to local constant for older backends
-    // that don't yet include resample_spacing_m in the track-summary response.
-    const SPACING_M = resampleSpacingM ?? RESAMPLE_SPACING_M
-    // Cumulative distance via equirectangular approximation.
-    // Uses per-segment cos(lat) at the *start* of each segment, identical to
-    // the backend equirectDistMeters(lat1,lng1,lat2,lng2) in surfaces_graph.go.
-    // Using a single cos(lat0) for the whole track drifts by cos(lat1)/cos(lat0)
-    // on long N–S routes; per-segment evaluation eliminates that bias.
-    const M_PER_DEG_LAT = 111320 // ≈ geo.MetersPerDegreeLat
-    const cum = new Array<number>(coordinates.length)
-    cum[0] = 0
-    for (let i = 1; i < coordinates.length; i++) {
-      const lat1Rad = (coordinates[i - 1][1] * Math.PI) / 180
-      const cosLat = Math.cos(lat1Rad) // cos of segment start lat — matches backend
-      const dLat = (coordinates[i][1] - coordinates[i - 1][1]) * M_PER_DEG_LAT
-      const dLng = (coordinates[i][0] - coordinates[i - 1][0]) * cosLat * M_PER_DEG_LAT
-      cum[i] = cum[i - 1] + Math.sqrt(dLat * dLat + dLng * dLng)
-    }
-    const total = cum[cum.length - 1]
-    if (total < 1e-6) return []
-    const numPts = Math.max(2, Math.floor(total / SPACING_M) + 1)
-    const out: [number, number][] = new Array(numPts)
-    let j = 0
-    for (let i = 0; i < numPts; i++) {
-      const target = (i * total) / (numPts - 1)
-      if (target >= total) {
-        out[i] = coordinates[coordinates.length - 1]
-        continue
-      }
-      while (j < coordinates.length - 2 && cum[j + 1] < target) j++
-      const segLen = cum[j + 1] - cum[j]
-      const t = segLen > 1e-10 ? (target - cum[j]) / segLen : 0
-      out[i] = [
-        coordinates[j][0] + t * (coordinates[j + 1][0] - coordinates[j][0]),
-        coordinates[j][1] + t * (coordinates[j + 1][1] - coordinates[j][1]),
-      ]
-    }
-    return out
-  }, [coordinates, resampleSpacingM])
+  const resampledCoords = useMemo(
+    () => resampleStreamCoords(coordinates, resampleSpacingM ?? RESAMPLE_SPACING_M),
+    [coordinates, resampleSpacingM],
+  )
 
   const [styleVersion, setStyleVersion] = useState(0)
   const {
@@ -341,21 +323,7 @@ export default function TrackMap({
         })
       }
 
-      if (!map.getSource('highlight')) {
-        map.addSource('highlight', {
-          type: 'geojson',
-          data: { type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: [] } },
-        })
-      }
-      if (!map.getLayer('highlight-line')) {
-        map.addLayer({
-          id: 'highlight-line',
-          type: 'line',
-          source: 'highlight',
-          layout: { 'line-join': 'round', 'line-cap': 'round', visibility: 'none' },
-          paint: { 'line-color': sportColor, 'line-width': 4, 'line-opacity': 1 },
-        })
-      }
+      ensureChartHighlight(map, sportColor)
 
       // Heading arrows: sample every ~50 points with valid heading
       const headingFeatures: GeoJSON.Feature[] = []
@@ -986,21 +954,7 @@ export default function TrackMap({
         map.once('idle', apply)
         return
       }
-      if (!map.getSource('highlight')) {
-        map.addSource('highlight', {
-          type: 'geojson',
-          data: { type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: [] } },
-        })
-      }
-      if (!map.getLayer('highlight-line')) {
-        map.addLayer({
-          id: 'highlight-line',
-          type: 'line',
-          source: 'highlight',
-          layout: { 'line-join': 'round', 'line-cap': 'round', visibility: 'none' },
-          paint: { 'line-color': sportColor, 'line-width': 4, 'line-opacity': 1 },
-        })
-      }
+      ensureChartHighlight(map, sportColor)
 
       const target = buildTrackMapFitTarget(streams, coordinates, zoomRange)
 
