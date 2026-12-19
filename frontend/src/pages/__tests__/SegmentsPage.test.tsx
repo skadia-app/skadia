@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import '@testing-library/jest-dom'
+import { Profiler, type ProfilerOnRenderCallback } from 'react'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { describe, expect, it, vi, beforeEach } from 'vitest'
 import SegmentsPage, { shouldFetchNextSegmentPage } from '../SegmentsPage'
@@ -50,6 +51,10 @@ vi.mock('@/hooks/useCapabilities', () => ({
   useCapabilities: () => ({ data: mocks.capabilities }),
 }))
 
+vi.mock('@/hooks/useBaseMapStyle', () => ({
+  useBaseMapStyle: () => ({ baseLayers: [], style: null, styleKey: null, isLoading: true }),
+}))
+
 vi.mock('@/lib/modal', () => ({
   useModal: () => ({ openModal: vi.fn() }),
 }))
@@ -67,7 +72,7 @@ function LocationProbe() {
   return <div data-testid="location-search">{location.search}</div>
 }
 
-function renderSegmentsPage(initialEntry: string) {
+function renderSegmentsPage(initialEntry: string, onRender?: ProfilerOnRenderCallback) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   })
@@ -79,7 +84,13 @@ function renderSegmentsPage(initialEntry: string) {
             path="/segments"
             element={
               <>
-                <SegmentsPage />
+                {onRender ? (
+                  <Profiler id="SegmentsPage" onRender={onRender}>
+                    <SegmentsPage />
+                  </Profiler>
+                ) : (
+                  <SegmentsPage />
+                )}
                 <LocationProbe />
               </>
             }
@@ -102,6 +113,20 @@ describe('SegmentsPage filters', () => {
     }
     mockUserPrefs.locale = 'de'
     mockUserPrefs.units = 'metric'
+  })
+
+  it.each(['Segment zeichnen', 'Checkpoints'])('opens and closes %s without supplied track points', async title => {
+    let commits = 0
+    renderSegmentsPage('/segments', () => {
+      // Fail quickly if opening the editor never settles instead of hanging in act().
+      if (++commits > 20) throw new Error('The segment editor did not settle')
+    })
+
+    fireEvent.click(await screen.findByRole('button', { name: title }))
+    expect(screen.getByRole('heading', { name: title })).toBeVisible()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Schließen' }))
+    expect(screen.queryByRole('heading', { name: title })).not.toBeInTheDocument()
   })
 
   it('preserves explicit empty segment type selection after unchecking the last type', async () => {
