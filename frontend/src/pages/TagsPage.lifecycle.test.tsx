@@ -457,6 +457,29 @@ describe('TagsPage tag lifecycle flows', () => {
     expect(screen.queryByRole('link', { name: 'Morning ride' })).toBeNull()
   })
 
+  it.each([false, true])('closes and reopens assignments independently of an editor (URL: %s)', async viaURL => {
+    const tag = makeTag({ id: 'synthetic-assigned', name: 'Synthetic assigned tag', activity_count: 1 })
+    vi.mocked(fetchTags).mockResolvedValue([tag])
+    vi.mocked(fetchTagActivities).mockResolvedValue([
+      { id: 'synthetic-activity', title: 'Synthetic activity', sport_type: 'cycling', started_at: '' },
+    ])
+    renderTagsPage(viaURL ? `/workshop/tags?edit=${tag.id}` : '/workshop/tags')
+    if (!viaURL) fireEvent.click(await screen.findByTitle('Edit'))
+    expect(await screen.findByRole('link', { name: 'Synthetic activity' })).toBeInTheDocument()
+    fireEvent.change(screen.getByPlaceholderText('Tag name'), { target: { value: 'Synthetic unsaved draft' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }))
+    expect(screen.queryByRole('link', { name: 'Synthetic activity' })).toBeNull()
+    expect(screen.getByPlaceholderText('Tag name')).toHaveValue('Synthetic unsaved draft')
+    expect(screen.getByRole('button', { name: 'Save' })).toBeInTheDocument()
+    fireEvent.click(screen.getByTitle('Show / manage activities'))
+    expect(await screen.findByRole('link', { name: 'Synthetic activity' })).toBeInTheDocument()
+    fireEvent.click(screen.getByTitle('Show / manage activities'))
+    expect(screen.queryByRole('link', { name: 'Synthetic activity' })).toBeNull()
+    fireEvent.click(screen.getByTitle('Edit'))
+    expect(await screen.findByRole('link', { name: 'Synthetic activity' })).toBeInTheDocument()
+    expect(screen.getByPlaceholderText('Tag name')).toHaveValue('Synthetic unsaved draft')
+  })
+
   it('keeps orphan removal separate from editable tags and blocks duplicate removals while pending', async () => {
     const normal = makeTag({ id: 'custom-normal', name: 'Editable tag' })
     const orphan = makeTag({ id: '', name: 'Orphan label', category: 'orphan', activity_count: 2 })

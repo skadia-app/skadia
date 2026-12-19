@@ -18,6 +18,7 @@ export default function TagsPage() {
   const location = useLocation()
   const [showForm, setShowForm] = useState(false)
   const [editingId, setEditingId] = useState<string | null>(null)
+  const [editingActivitiesClosed, setEditingActivitiesClosed] = useState(false)
   const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null)
   // Track whether the current editingId came from a URL ?edit= param (needs auto-scroll)
   const [urlEditId, setUrlEditId] = useState<string | null>(null)
@@ -29,6 +30,7 @@ export default function TagsPage() {
     const editId = params.get('edit')
     if (editId) {
       setEditingId(editId)
+      setEditingActivitiesClosed(false)
       setUrlEditId(editId)
       setShowForm(false)
     }
@@ -66,6 +68,11 @@ export default function TagsPage() {
         /* ignore */
       })
   }, []) // eslint-disable-line react-hooks/exhaustive-deps
+
+  function closeActivities(id: string) {
+    setExpandedActivitiesId(current => (current === id ? null : current))
+    if (editingId === id) setEditingActivitiesClosed(true)
+  }
 
   const allTags = tags ?? []
   const merge = useTagMerge(allTags)
@@ -129,14 +136,22 @@ export default function TagsPage() {
       <TagsTable
         tags={allTags}
         editingId={editingId}
+        editingActivitiesClosed={editingActivitiesClosed}
         expandedActivitiesId={expandedActivitiesId}
         onEdit={id => {
           setShowForm(false)
           setEditingId(id)
+          setEditingActivitiesClosed(false)
         }}
         onDelete={setDeleteConfirmId}
-        onToggleActivities={id => setExpandedActivitiesId(expandedActivitiesId === id ? null : id)}
-        onCloseActivities={() => setExpandedActivitiesId(null)}
+        onToggleActivities={id => {
+          if (expandedActivitiesId === id || (editingId === id && !editingActivitiesClosed)) {
+            closeActivities(id)
+          } else {
+            setExpandedActivitiesId(id)
+          }
+        }}
+        onCloseActivities={closeActivities}
       />
 
       {/* A single keyed editor prevents draft state leaking between tags. */}
