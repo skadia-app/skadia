@@ -160,3 +160,30 @@ describe('fullscreen chart time samples', () => {
     )
   })
 })
+
+describe('fullscreen chart redraw alignment', () => {
+  it.each(['legend', 'streams'])('clears stale map zoom and marker when %s recreates the chart', change => {
+    const view = render(<Harness />)
+    const old = currentChart()
+    act(() => old.zrHandlers.get('mousemove')?.({ offsetX: 0.1, offsetY: 1 }))
+    act(() => old.handlers.get('dataZoom')?.({ start: 20, end: 80 }))
+    expect(screen.getByText('distance:true')).toBeInTheDocument()
+    if (change === 'legend') {
+      act(() => old.handlers.get('legendselectchanged')?.({ selected: {} }))
+    } else {
+      view.rerender(<Harness points={streams.map(point => ({ ...point, heart_rate: 90 }))} />)
+    }
+    expect(old.dispose).toHaveBeenCalledOnce()
+    expect(currentChart()).not.toBe(old)
+    expect(screen.getByText('distance:false')).toBeInTheDocument()
+    expect(callbacks.setZoomRange).toHaveBeenLastCalledWith(null)
+    expect(callbacks.clearMapHighlight).toHaveBeenCalledOnce()
+    expect(callbacks.moveMarker).toHaveBeenLastCalledWith(null)
+  })
+
+  it('does not refit a manually positioned map for a redraw without chart zoom', () => {
+    render(<Harness />)
+    act(() => currentChart().handlers.get('legendselectchanged')?.({ selected: {} }))
+    expect(callbacks.clearMapHighlight).not.toHaveBeenCalled()
+  })
+})
