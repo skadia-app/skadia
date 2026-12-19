@@ -2,22 +2,33 @@ import '@testing-library/jest-dom/vitest'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { I18nextProvider } from 'react-i18next'
-import { MemoryRouter } from 'react-router-dom'
+import { MemoryRouter, useLocation } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { Activity } from '@/api/types'
 import type { ValueJob } from '@/api/valueCheck'
 import { i18n } from '@/i18n/i18n'
 
-const mocks = vi.hoisted(() => ({ apiClient: vi.fn(), apiFetch: vi.fn(), addToast: vi.fn() }))
+const mocks = vi.hoisted(() => ({
+  apiClient: vi.fn(),
+  apiDownload: vi.fn(),
+  apiFetch: vi.fn(),
+  addToast: vi.fn(),
+  triggerBlobDownload: vi.fn(),
+}))
 
 vi.mock('@/api/client', async importOriginal => ({
   ...(await importOriginal<typeof import('@/api/client')>()),
   apiClient: mocks.apiClient,
+  apiDownload: mocks.apiDownload,
 }))
 vi.mock('@/lib/auth', async importOriginal => ({
   ...(await importOriginal<typeof import('@/lib/auth')>()),
   apiFetch: mocks.apiFetch,
+}))
+vi.mock('@/lib/utils', async importOriginal => ({
+  ...(await importOriginal<typeof import('@/lib/utils')>()),
+  triggerBlobDownload: mocks.triggerBlobDownload,
 }))
 vi.mock('@/lib/toast', () => ({
   useToast: () => ({ addToast: mocks.addToast, removeToast: vi.fn(), clearGroup: vi.fn() }),
@@ -86,6 +97,10 @@ function route(path: string): Promise<unknown> {
   return Promise.resolve([])
 }
 
+function LocationProbe() {
+  return <div data-testid="activity-list-location">{useLocation().pathname}</div>
+}
+
 function renderPage(search: string) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   render(
@@ -93,6 +108,7 @@ function renderPage(search: string) {
       <I18nextProvider i18n={i18n}>
         <MemoryRouter initialEntries={[`/activities${search}`]}>
           <ActivitiesPage />
+          <LocationProbe />
         </MemoryRouter>
       </I18nextProvider>
     </QueryClientProvider>,
@@ -106,6 +122,8 @@ beforeEach(async () => {
   await i18n.changeLanguage('de')
   vi.clearAllMocks()
   jobDone = false
+  sessionStorage.removeItem('skadia-activities-cursors')
+  sessionStorage.removeItem('skadia-last-activity-id')
   mocks.apiClient.mockImplementation(route)
   mocks.apiFetch.mockImplementation(() => Promise.resolve(new Response('[]', { status: 200 })))
 })
@@ -159,5 +177,146 @@ describe('ActivitiesPage value review bulk bar', () => {
     )
     expect(mocks.addToast).toHaveBeenCalledTimes(1)
     expect(mocks.apiClient.mock.calls.filter(([p]) => p === '/activities/value-decisions/bulk')).toHaveLength(1)
+  })
+})
+
+describe('ActivitiesPage table interactions', () => {
+  it('expands disciplines and recording sources independently without reopening the parent activity', async () => {
+    const multisport = { ...activity('act-multi', 'Synthetic multisport'), sport_type: 'multisport' }
+    const grouped = { ...activity('act-grouped', 'Synthetic grouped ride'), recording_group_id: 'group-one' }
+    mocks.apiClient.mockImplementation((path: string) => {
+      if (path.startsWith('/activities?')) {
+        return Promise.resolve({ activities: [multisport, grouped], next_cursor: null, total: 2 })
+      }
+      if (path === '/recording-groups/group-one') {
+        return Promise.resolve({
+          primary_activity_id: 'group-member',
+          members: [
+            {
+              activity_id: 'group-member',
+              recording_device_name: 'Synthetic recorder',
+              distance_m: 2000,
+            },
+          ],
+        })
+      }
+      return route(path)
+    })
+    mocks.apiFetch.mockImplementation((path: string) => {
+      if (path === '/api/v1/activities/act-multi/children') {
+        return Promise.resolve(Response.json({ children: [activity('act-child', 'Synthetic discipline')] }))
+      }
+      return Promise.resolve(Response.json([]))
+    })
+    renderPage('')
+    await screen.findByText('Synthetic multisport')
+    const location = screen.getByTestId('activity-list-location')
+    expect(location.textContent).toBe('/activities')
+
+    const expandDisciplines = screen.getByTitle(i18n.t('activities.row.showDisciplines'))
+    fireEvent.click(expandDisciplines)
+    await screen.findByText('Synthetic discipline')
+    expect(location.textContent).toBe('/activities')
+    expect(screen.queryByText('Synthetic recorder')).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByTitle(i18n.t('activities.row.showRecordingGroup')))
+    await screen.findByText('Synthetic recorder')
+    expect(location.textContent).toBe('/activities')
+    expect(screen.getByRole('link', { name: i18n.t('activities.recordingGroup.openGroupView') })).toHaveAttribute(
+      'href',
+      '/activities/group/group-one',
+    )
+
+    fireEvent.click(expandDisciplines)
+    expect(screen.queryByText('Synthetic discipline')).not.toBeInTheDocument()
+    expect(screen.getByText('Synthetic recorder')).toBeInTheDocument()
+    fireEvent.click(expandDisciplines)
+    expect(screen.getByText('Synthetic discipline')).toBeInTheDocument()
+    expect(mocks.apiFetch.mock.calls.filter(([path]) => path === '/api/v1/activities/act-multi/children')).toHaveLength(
+      1,
+    )
+  })
+})
+
+describe('ActivitiesPage list session', () => {
+  function activityRequests() {
+    return mocks.apiClient.mock.calls.flatMap(([path]) =>
+      typeof path === 'string' && path.startsWith('/activities?')
+        ? [new URLSearchParams(path.slice('/activities?'.length))]
+        : [],
+    )
+  }
+
+  it('uses the stored cursor and URL filter on the first fetch and debounces search changes', async () => {
+    sessionStorage.setItem('skadia-activities-cursors', JSON.stringify([null, 'remembered-cursor']))
+    renderPage('?page=2&q=synthetic')
+    await screen.findByText('Synthetic ride one')
+    expect(activityRequests()[0]?.get('cursor')).toBe('remembered-cursor')
+    expect(activityRequests()[0]?.get('search')).toBe('synthetic')
+
+    const search = screen.getByPlaceholderText(i18n.t('activities.search.placeholder'))
+    fireEvent.change(search, { target: { value: 'r' } })
+    fireEvent.change(search, { target: { value: 'ride' } })
+    await waitFor(() => expect(activityRequests().at(-1)?.get('search')).toBe('ride'))
+    expect(activityRequests().some(request => request.get('search') === 'r')).toBe(false)
+  })
+
+  it('uses the next-page cursor and clears the previous selection', async () => {
+    mocks.apiClient.mockImplementation((path: string) => {
+      if (path.startsWith('/activities?')) {
+        const cursor = new URLSearchParams(path.slice('/activities?'.length)).get('cursor')
+        return Promise.resolve(
+          cursor === 'next-cursor'
+            ? { activities: [activity('act-3', 'Synthetic ride three')], next_cursor: null, total: 3 }
+            : { activities: ACTIVITIES, next_cursor: 'next-cursor', total: 3 },
+        )
+      }
+      return route(path)
+    })
+    renderPage('')
+    await screen.findByText('Synthetic ride one')
+    selectRow('Synthetic ride one')
+    expect(screen.getByText(i18n.t('activities.selectionBar.selected', { count: 1 }))).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: new RegExp(i18n.t('activities.pagination.next')) }))
+    await screen.findByText('Synthetic ride three')
+    expect(activityRequests().at(-1)?.get('cursor')).toBe('next-cursor')
+    expect(screen.queryByText(i18n.t('activities.selectionBar.selected', { count: 1 }))).not.toBeInTheDocument()
+    expect(screen.getByRole('spinbutton')).toHaveValue(2)
+  })
+})
+
+describe('ActivitiesPage selection downloads', () => {
+  it('exports one selected activity in the requested format and several as one original ZIP', async () => {
+    const blob = new Blob(['synthetic export'])
+    mocks.apiDownload.mockResolvedValue({
+      blob,
+      filename: null,
+      headers: new Headers({ 'X-Export-Skipped-Count': '1' }),
+    })
+    renderPage('')
+    await screen.findByText('Synthetic ride one')
+    selectRow('Synthetic ride one')
+
+    fireEvent.click(screen.getByRole('button', { name: i18n.t('activities.export.download') }))
+    fireEvent.click(
+      screen.getByRole('button', { name: i18n.t('activityActions.export.exportAsCorrected', { format: 'GPX' }) }),
+    )
+    await waitFor(() => expect(mocks.triggerBlobDownload).toHaveBeenCalledWith(blob, 'activity.gpx'))
+    expect(mocks.apiDownload).toHaveBeenLastCalledWith('/activities/act-1/export?format=gpx')
+    expect(mocks.addToast).not.toHaveBeenCalled()
+
+    selectRow('Synthetic ride two')
+    fireEvent.click(screen.getByRole('button', { name: i18n.t('activities.export.download') }))
+    await waitFor(() => expect(mocks.triggerBlobDownload).toHaveBeenCalledWith(blob, 'skadia-export.zip'))
+    expect(mocks.apiDownload).toHaveBeenLastCalledWith('/activities/export-zip', {
+      method: 'POST',
+      body: { ids: ['act-1', 'act-2'], format: 'original' },
+    })
+    expect(mocks.addToast).toHaveBeenCalledWith({
+      type: 'warning',
+      title: i18n.t('activities.export.skippedWarning', { count: 1 }),
+      duration: 0,
+    })
   })
 })
