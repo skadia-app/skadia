@@ -229,8 +229,11 @@ function normalizeCheckpointControlOrder(controls: CheckpointControl[]): Checkpo
   }))
 }
 
+// Draw and checkpoint callers omit track points. Keep the effect dependency stable.
+const EMPTY_TRACK_POINTS: TrackPoint[] = []
+
 export default function SegmentEditorModal(props: SegmentEditorModalProps) {
-  const { mode, trackPoints = [], sourceActivityId, onSuccess, onClose } = props
+  const { mode, trackPoints = EMPTY_TRACK_POINTS, sourceActivityId, onSuccess, onClose } = props
   const navigate = useNavigate()
   const { t, i18n } = useTranslation()
   const language = supportedLanguageFrom(i18n.language)
