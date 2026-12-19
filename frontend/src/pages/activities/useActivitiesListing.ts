@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { keepPreviousData, useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useSearchParams } from 'react-router-dom'
 import { fetchActivities } from '@/api/activities'
@@ -16,47 +16,66 @@ export type PageSize = 20 | 50 | 100 | 0
 export type SortColumn = 'started_at' | 'distance_m' | 'elevation_gain_m' | 'elapsed_time_s'
 type SortDir = 'asc' | 'desc'
 
-// sessionStorage keys for pagination persistence.
+// sessionStorage key prefixes for signed-in list preferences.
 const SS_CURSORS = 'skadia-activities-cursors'
 const SS_LAST_ACTIVITY = 'skadia-last-activity-id'
 
-function saveCursors(cursors: (string | undefined)[]) {
+function cursorContext(filterKey: string, pageSize: PageSize, sortBy: SortColumn, sortDir: SortDir, jumpDate: string) {
+  return JSON.stringify([filterKey, pageSize, sortBy, sortDir, jumpDate])
+}
+
+function saveCursors(key: string | undefined, cursors: (string | undefined)[], context: string) {
+  if (!key) return
   try {
-    sessionStorage.setItem(SS_CURSORS, JSON.stringify(cursors))
+    sessionStorage.setItem(key, JSON.stringify({ version: 1, context, cursors }))
   } catch (_) {
     /* ignore */
   }
 }
 
-function loadCursors(): (string | undefined)[] | null {
+function loadCursors(key: string | undefined, context: string): (string | undefined)[] | null {
+  if (!key) return null
   try {
-    const raw = sessionStorage.getItem(SS_CURSORS)
+    const raw = sessionStorage.getItem(key)
     if (!raw) return null
-    return JSON.parse(raw) as (string | undefined)[]
+    const stored = JSON.parse(raw)
+    if (
+      stored?.version !== 1 ||
+      stored.context !== context ||
+      !Array.isArray(stored.cursors) ||
+      !stored.cursors.length ||
+      !stored.cursors.every((cursor: unknown) => cursor === null || typeof cursor === 'string')
+    ) {
+      return null
+    }
+    return stored.cursors.map((cursor: string | null) => cursor ?? undefined)
   } catch (_) {
     return null
   }
 }
 
-function saveLastActivity(id: string) {
+function saveLastActivity(key: string | undefined, id: string) {
+  if (!key) return
   try {
-    sessionStorage.setItem(SS_LAST_ACTIVITY, id)
+    sessionStorage.setItem(key, id)
   } catch (_) {
     /* ignore */
   }
 }
 
-function loadLastActivity(): string | null {
+function loadLastActivity(key: string | undefined): string | null {
+  if (!key) return null
   try {
-    return sessionStorage.getItem(SS_LAST_ACTIVITY)
+    return sessionStorage.getItem(key)
   } catch (_) {
     return null
   }
 }
 
-function clearLastActivity() {
+function clearLastActivity(key: string | undefined) {
+  if (!key) return
   try {
-    sessionStorage.removeItem(SS_LAST_ACTIVITY)
+    sessionStorage.removeItem(key)
   } catch (_) {
     /* ignore */
   }
@@ -79,32 +98,34 @@ function buildCursorForDate(dateStr: string, direction: SortDir): string {
   return btoa(raw).replace(/\+/g, '-').replace(/\//g, '_')
 }
 
-export function useActivitiesListing(clearSelection: () => void) {
+export function useActivitiesListing(clearSelection: () => void, userId: string | undefined) {
+  const cursorStorageKey = userId ? `${SS_CURSORS}:${userId}` : undefined
+  const lastActivityStorageKey = userId ? `${SS_LAST_ACTIVITY}:${userId}` : undefined
   const queryClient = useQueryClient()
   const [searchParams, setSearchParams] = useSearchParams()
 
   // Restore page position from URL and sessionStorage cursors.
   const initialPageFromUrl = Math.max(0, (parseInt(searchParams.get('page') ?? '1', 10) || 1) - 1)
 
+  const [initialCursors] = useState(() => {
+    const initialFilterKey = JSON.stringify(filtersToApiParams(paramsToFilters(searchParams)) ?? {})
+    return loadCursors(cursorStorageKey, cursorContext(initialFilterKey, 20, 'started_at', 'desc', ''))
+  })
   const [pageSize, setPageSize] = useState<PageSize>(20)
   const [cursors, setCursors] = useState<(string | undefined)[]>(() => {
-    const stored = loadCursors()
+    const stored = initialCursors
     if (stored && stored.length > initialPageFromUrl) return stored
     return [undefined]
   })
   const [pageIndex, setPageIndex] = useState(() => {
-    const stored = loadCursors()
+    const stored = initialCursors
     if (stored && stored.length > initialPageFromUrl) return initialPageFromUrl
     return 0
   })
   // If ?page=X is present but sessionStorage has no cursors, jump after the
   // first render because cursors only become known after fetching.
   const needsMountJumpRef = useRef(
-    initialPageFromUrl > 0 &&
-      (() => {
-        const s = loadCursors()
-        return !s || s.length <= initialPageFromUrl
-      })(),
+    initialPageFromUrl > 0 && (!initialCursors || initialCursors.length <= initialPageFromUrl),
   )
   const [pageInput, setPageInput] = useState(() => String(pageIndex + 1))
   const [total, setTotal] = useState<number | null>(null)
@@ -114,7 +135,7 @@ export function useActivitiesListing(clearSelection: () => void) {
   const [infiniteKey, setInfiniteKey] = useState(0)
   const [infiniteInitialCursor, setInfiniteInitialCursor] = useState<string | undefined>(undefined)
 
-  const [lastActivityId, setLastActivityId] = useState<string | null>(() => loadLastActivity())
+  const [lastActivityId, setLastActivityId] = useState<string | null>(() => loadLastActivity(lastActivityStorageKey))
 
   // Filter state (persisted in URL)
   const [filters, setFiltersRaw] = useState<ActivityFilterState>(() => paramsToFilters(searchParams))
@@ -135,62 +156,69 @@ export function useActivitiesListing(clearSelection: () => void) {
 
   const apiFilters = useMemo(() => filtersToApiParams(filters), [filters])
   const filterKey = useMemo(() => JSON.stringify(apiFilters ?? {}), [apiFilters])
+  const previousFilterKeyRef = useRef(filterKey)
 
-  // Persist the cursor chain in session storage.
+  // A cursor is only reusable for the exact list that produced it. Old
+  // unversioned chains cannot establish that context and are rebuilt on mount.
+  const context = cursorContext(filterKey, pageSize, effectiveSortBy, effectiveSortDir, jumpDate)
+  const jumpContextRef = useRef({ context })
+  const cursorRevisionRef = useRef(0)
+  useLayoutEffect(() => {
+    if (jumpContextRef.current.context !== context) jumpContextRef.current = { context }
+  }, [context])
   useEffect(() => {
-    saveCursors(cursors)
-  }, [cursors])
+    // The filter reset below has not run yet in this render. Never associate
+    // the previous chain with the new filters while waiting for that reset.
+    if (previousFilterKeyRef.current !== filterKey) return
+    saveCursors(cursorStorageKey, cursors, context)
+  }, [cursorStorageKey, cursors, context, filterKey])
 
-  // Write page number into the URL.
+  const previousUrlStateRef = useRef<{ filters: string; pageIndex: number } | undefined>(undefined)
+  // Wait for a filter change to reset a later page before writing the URL.
+  // Page one (including infinite mode) has no page transition to wait for.
   useEffect(() => {
-    setSearchParams(
-      prev => {
-        const next = new URLSearchParams(prev)
-        if (pageIndex === 0) {
-          next.delete('page')
-        } else {
-          next.set('page', String(pageIndex + 1))
-        }
-        return next
-      },
-      { replace: true },
-    )
-  }, [pageIndex]) // eslint-disable-line react-hooks/exhaustive-deps
+    if (previousFilterKeyRef.current !== filterKey && pageIndex !== 0) return
+    const serializedFilters = filtersToParams(filters).toString()
+    const previous = previousUrlStateRef.current
+    // Incoming navigation alone must not publish the older list state again.
+    if (previous?.filters === serializedFilters && previous.pageIndex === pageIndex) return
+    previousUrlStateRef.current = { filters: serializedFilters, pageIndex }
 
-  // Update URL when filters change
-  const setFilters = useCallback(
-    (next: ActivityFilterState) => {
-      setFiltersRaw(next)
-      const p = filtersToParams(next)
-      setSearchParams(p, { replace: true })
-    },
-    [setSearchParams],
-  )
+    // Only an explicit filter change replaces filter parameters. Paging keeps
+    // the current URL, including values that do not round-trip through filters.
+    const filtersChanged = previous !== undefined && previous.filters !== serializedFilters
+    const next = new URLSearchParams(filtersChanged ? serializedFilters : searchParams)
+    if (pageIndex > 0) {
+      next.set('page', String(pageIndex + 1))
+    } else {
+      next.delete('page')
+    }
+    if (next.toString() !== searchParams.toString()) {
+      setSearchParams(next, { replace: true })
+    }
+  }, [filters, filterKey, pageIndex, searchParams, setSearchParams])
+
+  const setFilters = setFiltersRaw
 
   // Debounced search
-  const handleSearchChange = useCallback(
-    (value: string) => {
-      setSearchInput(value)
-      if (searchTimerRef.current) clearTimeout(searchTimerRef.current)
-      searchTimerRef.current = setTimeout(() => {
-        setFiltersRaw(prev => {
-          const next = { ...prev, search: value }
-          setSearchParams(filtersToParams(next), { replace: true })
-          return next
-        })
-      }, 300)
-    },
-    [setSearchParams],
-  )
+  const handleSearchChange = useCallback((value: string) => {
+    setSearchInput(value)
+    if (searchTimerRef.current) clearTimeout(searchTimerRef.current)
+    searchTimerRef.current = setTimeout(() => {
+      setFiltersRaw(prev => ({ ...prev, search: value }))
+    }, 300)
+  }, [])
 
-  // Reset pagination when filters change
+  // Reset only for changed filters, not when mounting a restored list.
   useEffect(() => {
+    if (previousFilterKeyRef.current === filterKey) return
+    previousFilterKeyRef.current = filterKey
     setCursors([undefined])
     setPageIndex(0)
     setPageInput('1')
     setTotal(null)
     setLastActivityId(null)
-    clearLastActivity()
+    clearLastActivity(lastActivityStorageKey)
     clearSelection()
     if (isInfinite) {
       setInfiniteInitialCursor(undefined)
@@ -223,7 +251,7 @@ export function useActivitiesListing(clearSelection: () => void) {
     setPageIndex(0)
     setPageInput('1')
     setLastActivityId(null)
-    clearLastActivity()
+    clearLastActivity(lastActivityStorageKey)
     clearSelection()
     if (isInfinite) {
       setInfiniteInitialCursor(undefined)
@@ -258,17 +286,26 @@ export function useActivitiesListing(clearSelection: () => void) {
     placeholderData: keepPreviousData,
   })
 
-  useEffect(() => {
-    if (!pageData || isPlaceholderData) return
+  useLayoutEffect(() => {
+    if (isInfinite || !pageData || isPlaceholderData) return
     setTotal(pageData.total)
-    if (pageData.next_cursor != null && cursors[pageIndex + 1] == null) {
-      setCursors(prev => {
-        const next = [...prev]
-        next[pageIndex + 1] = pageData.next_cursor!
-        return next
-      })
+    const nextCursor = pageData.next_cursor ?? undefined
+    // Invalidate walks before an asynchronous response can republish a replaced prefix.
+    if (pageIndex + 1 < cursors.length && (nextCursor === undefined || cursors[pageIndex + 1] !== nextCursor)) {
+      cursorRevisionRef.current += 1
     }
-  }, [pageData, pageIndex, isPlaceholderData]) // eslint-disable-line react-hooks/exhaustive-deps
+    setCursors(prev => {
+      // A filter reset may already have replaced this render's cursor chain.
+      if (pageIndex >= prev.length || prev[pageIndex] !== cursor) return prev
+      if (prev[pageIndex + 1] === nextCursor && (nextCursor !== undefined || prev.length === pageIndex + 1)) {
+        return prev
+      }
+      // Only a matching successor proves that the stored suffix is still valid.
+      const next = prev.slice(0, pageIndex + 1)
+      if (nextCursor !== undefined) next.push(nextCursor)
+      return next
+    })
+  }, [pageData, pageIndex, cursor, cursors, isInfinite, isPlaceholderData])
 
   // Infinite list.
   const {
@@ -366,6 +403,8 @@ export function useActivitiesListing(clearSelection: () => void) {
     if (isJumpingRef.current) return
     isJumpingRef.current = true
     setIsJumping(true)
+    const jumpContext = jumpContextRef.current
+    const cursorRevision = cursorRevisionRef.current
     let localCursors = [...cursors]
     try {
       while (localCursors.length <= targetIdx) {
@@ -374,6 +413,12 @@ export function useActivitiesListing(clearSelection: () => void) {
           queryKey: ['activities', cur, pageSize, effectiveSortBy, effectiveSortDir, filterKey],
           queryFn: () => fetchActivities(cur, pageSize as number, effectiveSortBy, effectiveSortDir, apiFilters),
         })
+        // A cursor walk belongs to the list that started it, not to later filters.
+        if (jumpContextRef.current !== jumpContext) return
+        if (cursorRevisionRef.current !== cursorRevision) {
+          setPageInput(String(pageIndex + 1))
+          return
+        }
         if (!data.next_cursor) {
           targetIdx = localCursors.length - 1
           break
@@ -411,6 +456,10 @@ export function useActivitiesListing(clearSelection: () => void) {
   const isDateJumpEnabled = sortBy === null || sortBy === 'started_at'
 
   function handleJumpDateChange(dateStr: string) {
+    if (!dateStr) {
+      resetDateJump()
+      return
+    }
     setJumpDate(dateStr)
     if (dateStr.length === 10) {
       const year = parseInt(dateStr.substring(0, 4), 10)
@@ -454,7 +503,7 @@ export function useActivitiesListing(clearSelection: () => void) {
   const maxNavigablePage = cursors.length
 
   function visitActivity(id: string) {
-    saveLastActivity(id)
+    saveLastActivity(lastActivityStorageKey, id)
     setLastActivityId(id)
   }
 

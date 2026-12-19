@@ -8,6 +8,7 @@ import RecomputeModal from '@/components/RecomputeModal'
 import DeleteConfirmModal from '@/components/DeleteConfirmModal'
 import SportConflictModal from '@/components/SportConflictModal'
 import ActivityQuickEditModal from '@/components/activity/ActivityQuickEditModal'
+import { useCurrentUserId } from '@/providers/UserProvider'
 
 import { ActivitySelectionBar } from './activities/ActivitySelectionBar'
 import { useActivityDownloads } from './activities/useActivityDownloads'
@@ -21,6 +22,12 @@ import { GroupModal } from './activities/GroupModal'
 import { OpenTabsDialog, type OpenTabsItem } from './activities/OpenTabsDialog'
 
 export default function ActivitiesPage() {
+  const currentUserId = useCurrentUserId()
+  const userId = currentUserId && currentUserId !== 'anon' ? currentUserId : undefined
+  return <ActivitiesList key={userId} userId={userId} />
+}
+
+function ActivitiesList({ userId }: { userId: string | undefined }) {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
   const navigate = useNavigate()
@@ -30,7 +37,7 @@ export default function ActivitiesPage() {
   const selection = useActivitySelection()
   const { selectedIds, clearSelection } = selection
 
-  const listing = useActivitiesListing(clearSelection)
+  const listing = useActivitiesListing(clearSelection, userId)
   const {
     activities,
     filters,
