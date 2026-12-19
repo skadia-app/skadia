@@ -16,6 +16,8 @@ export function LocationPinMiniMap({
   const mapContainerRef = useRef<HTMLDivElement>(null)
   const mapRef = useRef<maplibregl.Map | null>(null)
   const markerRef = useRef<maplibregl.Marker | null>(null)
+  const coordinatesRef = useRef({ lat, lng })
+  coordinatesRef.current = { lat, lng }
   const { style: resolvedStyle, styleKey: resolvedStyleKey } = useBaseMapStyle()
   const resolvedStyleRef = useRef(resolvedStyle)
   const resolvedStyleKeyRef = useRef(resolvedStyleKey)
@@ -41,17 +43,24 @@ export function LocationPinMiniMap({
     mapRef.current = map
 
     map.on('load', () => {
+      if (mapRef.current !== map) return
+      const { lat: currentLat, lng: currentLng } = coordinatesRef.current
       const marker = new maplibregl.Marker({ color: '#f97316', draggable: true })
-        .setLngLat([lng ?? 10.0, lat ?? 51.0])
+        .setLngLat([currentLng ?? 10.0, currentLat ?? 51.0])
         .addTo(map)
       markerRef.current = marker
+      if (currentLat != null && currentLng != null && !map.getBounds().contains([currentLng, currentLat])) {
+        map.flyTo({ center: [currentLng, currentLat], zoom: 11 })
+      }
 
       marker.on('dragend', () => {
+        if (mapRef.current !== map) return
         const { lat: newLat, lng: newLng } = marker.getLngLat()
         onCoordinatesChange(newLat, newLng)
       })
 
       map.on('click', e => {
+        if (mapRef.current !== map) return
         const { lat: newLat, lng: newLng } = e.lngLat
         marker.setLngLat([newLng, newLat])
         onCoordinatesChange(newLat, newLng)
@@ -59,9 +68,9 @@ export function LocationPinMiniMap({
     })
 
     return () => {
-      map.remove()
       mapRef.current = null
       markerRef.current = null
+      map.remove()
     }
   }, [hasStyle]) // eslint-disable-line react-hooks/exhaustive-deps
 
