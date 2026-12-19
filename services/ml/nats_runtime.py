@@ -12,12 +12,35 @@ logger = logging.getLogger("nats_consumer")
 
 MAX_RETRIES = 3
 
-# Cap and TTL for per-user semaphore maps.
-# At 100k+ users, unbounded defaultdicts would accumulate hundreds of thousands
-# of Semaphore objects. These constants bound memory: max 10 000 entries, idle
-# entries (unused for >1 h) are evicted lazily at access time.
+# Soft cap and idle TTL for per-user semaphore maps.
+# On insertion, prune idle entries while retaining active holders and waiters.
+# Busy entries may keep the map above the soft cap.
 _SEM_MAP_CAP = 10_000
 _SEM_MAP_TTL = 3_600  # seconds
+
+
+class _UsageTrackedSemaphore(asyncio.BoundedSemaphore):
+    """Count both holders and waiters without relying on asyncio internals."""
+
+    def __init__(self, value: int) -> None:
+        super().__init__(value)
+        self._users = 0
+
+    @property
+    def idle(self) -> bool:
+        return self._users == 0
+
+    async def acquire(self) -> bool:
+        self._users += 1
+        try:
+            return await super().acquire()
+        except BaseException:
+            self._users -= 1
+            raise
+
+    def release(self) -> None:
+        super().release()
+        self._users -= 1
 
 
 class _BoundedSemaphoreMap:
@@ -26,18 +49,16 @@ class _BoundedSemaphoreMap:
     Eviction strategy (C — lazy TTL + LRU-Cap):
     - Every __getitem__ moves the key to the end (LRU touch) and records the
       current time as the last-access timestamp.
-    - After the touch, if the map exceeds *cap* entries, the oldest 50 % of
-      entries that are *not* currently acquired are evicted.  Acquired
-      semaphores (Semaphore.locked() == True, i.e. value==0) are never evicted —
-      evicting an acquired semaphore would leave awaiting coroutines
-      permanently blocked.
-    - TTL is checked opportunistically during eviction: entries whose last
-      access is older than *ttl* seconds are preferred candidates even when the
-      map is below *cap*.
+    - Inserting a new key triggers eviction. Above *cap*, remove the oldest
+      idle entries toward *cap* // 2 total retained entries, where possible.
+      Holders, waiters and the newly returned entry are retained, so the cap
+      is not a hard limit. Partial acquisition remains active until release.
+    - At or below *cap*, insertion removes idle entries whose last access is
+      older than *ttl* seconds.
 
     Thread-safety: single asyncio event-loop required; do not access from
-    multiple loops.  No asyncio.Lock needed because mutation only happens in
-    the single event loop's coroutines.
+    multiple loops. Callers must acquire the returned semaphore without an
+    intervening await, so eviction cannot run between lookup and acquisition.
     """
 
     def __init__(self, initial_value: int, cap: int = _SEM_MAP_CAP, ttl: float = _SEM_MAP_TTL) -> None:
@@ -45,7 +66,7 @@ class _BoundedSemaphoreMap:
         self._cap = cap
         self._ttl = ttl
         # Maps user_id → (semaphore, last_access_ts)
-        self._store: OrderedDict[str, tuple[asyncio.Semaphore, float]] = OrderedDict()
+        self._store: OrderedDict[str, tuple[_UsageTrackedSemaphore, float]] = OrderedDict()
 
     def __getitem__(self, key: str) -> asyncio.Semaphore:
         now = time.monotonic()
@@ -54,20 +75,14 @@ class _BoundedSemaphoreMap:
             self._store.move_to_end(key)
             self._store[key] = (sem, now)
         else:
-            sem = asyncio.Semaphore(self._initial)
+            sem = _UsageTrackedSemaphore(self._initial)
             self._store[key] = (sem, now)
             self._store.move_to_end(key)
-            self._maybe_evict(now)
+            self._maybe_evict(now, protected_key=key)
         return sem
 
-    def _maybe_evict(self, now: float) -> None:
-        """Evict stale / over-cap entries that are not currently acquired.
-
-        Uses the public asyncio.Semaphore.locked() API (stable since Python 3.10)
-        rather than the private _value attribute to determine whether a semaphore
-        is safe to evict.  A semaphore is evictable when it is not locked
-        (i.e. at least one permit is free and no waiter is blocked on it).
-        """
+    def _maybe_evict(self, now: float, protected_key: str | None = None) -> None:
+        """Evict only unused entries, preserving pending and partial acquisitions."""
         if len(self._store) > 2 * self._cap:
             logger.warning(
                 "BoundedSemaphoreMap above 2x cap (%d entries, cap=%d) — possibly leaked semaphores from stuck workers",
@@ -78,19 +93,21 @@ class _BoundedSemaphoreMap:
         if len(self._store) <= self._cap:
             # Even below cap, evict TTL-expired idle entries to free memory
             # progressively rather than waiting for a burst.
-            stale = [k for k, (s, ts) in self._store.items() if (now - ts) > self._ttl and not s.locked()]
+            stale = [
+                k for k, (s, ts) in self._store.items() if k != protected_key and (now - ts) > self._ttl and s.idle
+            ]
             for k in stale:
                 del self._store[k]
             return
 
-        # Over cap: evict oldest 50 % of evictable entries.
+        # Over cap: aim for cap // 2 total retained entries, skipping busy entries.
         target = len(self._store) - self._cap // 2
         evicted = 0
         to_delete = []
         for k, (s, _) in self._store.items():
             if evicted >= target:
                 break
-            if not s.locked():  # not currently acquired (public API, no _value)
+            if k != protected_key and s.idle:
                 to_delete.append(k)
                 evicted += 1
         for k in to_delete:
