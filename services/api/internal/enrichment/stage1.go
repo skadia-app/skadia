@@ -197,7 +197,7 @@ func runStage1(ctx context.Context, db *database.DB, userID, activityID string, 
 	addLightFields(fields, data)
 
 	// Timezone from GPS coordinates (skip virtual — GPS is simulated)
-	if data.StartLat != 0 && !data.IsVirtual {
+	if hasStartPosition(data) && !data.IsVirtual {
 		tz := DetermineTimezone(data.StartLat, data.StartLng)
 		if tz != "" {
 			fields["timezone"] = tz
@@ -365,7 +365,7 @@ func runStage1(ctx context.Context, db *database.DB, userID, activityID string, 
 	// Streams are not yet available here, so summit/midpoint GPS is unknown.
 	// Stream-Refinement (summit/midpoint GPS) runs in service.go after stream insert.
 	// Skip virtual activities — GPS is simulated, weather at virtual location is irrelevant.
-	if mode == stage1Standalone && data.StartLat != 0 && data.StartLng != 0 && !data.StartedAt.IsZero() && !data.IsVirtual {
+	if mode == stage1Standalone && hasStartPosition(data) && !data.StartedAt.IsZero() && !data.IsVirtual {
 		if asyncWeather {
 			// Import path: tracked by shutdown supervisor so graceful shutdown
 			// cancels in-flight weather fetches and waits for clean exit.
@@ -616,7 +616,7 @@ func addLocationFields(ctx context.Context, db *database.DB, userID string, data
 	// Reverse geocoding (PostGIS primary; optional external fallback via user
 	// settings — Nominatim or Photon when osm_boundaries has no match).
 	// Skip virtual activities: GPS is simulated.
-	if data.StartLat != 0 && data.StartLng != 0 && !data.IsVirtual {
+	if hasStartPosition(data) && !data.IsVirtual {
 		geo, err := geocoder.Reverse(ctx, db, userID, data.StartLat, data.StartLng)
 		result = errors.Join(result, err)
 		if geo != nil && err == nil {
@@ -634,7 +634,7 @@ func addLocationFields(ctx context.Context, db *database.DB, userID string, data
 			}
 		}
 	}
-	if data.EndLat != 0 && data.EndLng != 0 && !data.IsVirtual {
+	if (data.EndLat != 0 || data.EndLng != 0) && !data.IsVirtual {
 		geo, err := geocoder.Reverse(ctx, db, userID, data.EndLat, data.EndLng)
 		result = errors.Join(result, err)
 		if geo != nil && err == nil {
@@ -666,8 +666,15 @@ func RefreshImportLocations(ctx context.Context, db *database.DB, userID, activi
 	return db.UpdateEnrichmentFields(ctx, activityID, fields)
 }
 
+// hasStartPosition reports whether the activity has a start position. Only
+// (0, 0) means missing; a point on the equator or the prime meridian has one
+// zero coordinate and is valid.
+func hasStartPosition(d *model.ActivityData) bool {
+	return d.StartLat != 0 || d.StartLng != 0
+}
+
 func usableLocation(d *model.ActivityData) bool {
-	return !d.IsVirtual && !d.StartedAt.IsZero() && (d.StartLat != 0 || d.StartLng != 0) && math.Abs(d.StartLat) <= 90 && math.Abs(d.StartLng) <= 180
+	return !d.IsVirtual && !d.StartedAt.IsZero() && hasStartPosition(d) && math.Abs(d.StartLat) <= 90 && math.Abs(d.StartLng) <= 180
 }
 
 func shouldSyncEBikeSystemTag(data *model.ActivityData) bool {
@@ -1101,7 +1108,7 @@ func CalculateSunTimes(
 			}
 		} else if !prelimSunset.Before(endedAt) {
 			// Sunset after activity — use end point (or start if no end GPS)
-			if endLat != 0 {
+			if endLat != 0 || endLng != 0 {
 				t := suncalc.GetTimes(startedAt, endLat, endLng)[suncalc.Sunset].Value
 				if !t.IsZero() {
 					result.SunsetAt = &t
