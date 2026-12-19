@@ -23,6 +23,8 @@ frontend/GEMINI.MD
 **/opencode.json
 **/opencode.jsonc
 **/.opencode-copy-*.tmp
+.t3/
+t3.json
 .superpowers/
 
 .env
