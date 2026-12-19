@@ -22,10 +22,12 @@ class TestDraw {
     this.features = features
     this.render(features)
   }
+  deleteAll = () => this.set({ type: 'FeatureCollection', features: [] })
 }
 
 class TestMap {
   controls = new Set<TestDraw>()
+  draw: TestDraw | undefined
   private canvas = document.createElement('canvas')
   private listeners = new Map<string, Set<Listener>>()
   private sources = new Map<string, { data: GeoJSON.GeoJSON; setData(data: GeoJSON.GeoJSON): void }>()
@@ -57,12 +59,13 @@ class TestMap {
   fitBounds = () => {}
   getCenter = () => ({ lng: 12, lat: 47 })
   getZoom = () => 12
-  jumpTo = () => {}
-  setStyle = () => {
+  jumpTo = vi.fn()
+  setStyle = vi.fn(() => {
     this.sources.clear()
     this.layers.clear()
-  }
+  })
   addControl(draw: TestDraw) {
+    this.draw = draw
     this.controls.add(draw)
     // Reattaching the drawing control creates a new, empty feature store.
     draw.set({ type: 'FeatureCollection', features: [] })
@@ -72,6 +75,8 @@ class TestMap {
   removeControl(draw: TestDraw) {
     this.controls.delete(draw)
     draw.render = () => {}
+    this.draw = undefined
+    draw.deleteAll()
     this.sources.delete('mapbox-gl-draw-cold')
   }
   remove = () => this.listeners.clear()
@@ -308,6 +313,42 @@ describe('SegmentEditorModal with a deferred basemap', () => {
     act(() => map.emit('click'))
 
     expect(screen.getByText('1 Runde erkannt')).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Speichern' })).toBeEnabled()
+  })
+
+  it('restores camera and drawn features on the same map after switching styles', () => {
+    const { map, changeStyle } = openWithDeferredStyle('draw')
+    const draw = map.draw
+    expect(draw).toBeDefined()
+    const features: GeoJSON.FeatureCollection = {
+      type: 'FeatureCollection',
+      features: [
+        {
+          type: 'Feature',
+          geometry: {
+            type: 'LineString',
+            coordinates: [
+              [11, 48],
+              [11.01, 48],
+            ],
+          },
+          properties: {},
+        },
+      ],
+    }
+    draw?.set(features)
+    act(() => map.emit('draw.create'))
+
+    vi.spyOn(map, 'getCenter').mockReturnValue({ lng: 11, lat: 48 })
+    vi.spyOn(map, 'getZoom').mockReturnValue(10)
+
+    changeStyle()
+
+    expect(maps).toHaveLength(1)
+    expect(map.setStyle).toHaveBeenCalledWith({ ...style, name: 'replacement' })
+    expect(map.jumpTo).toHaveBeenCalledWith({ center: { lng: 11, lat: 48 }, zoom: 10 })
+    expect(map.draw).toBe(draw)
+    expect(map.draw?.getAll()).toEqual(features)
     expect(screen.getByRole('button', { name: 'Speichern' })).toBeEnabled()
   })
 })
