@@ -2,10 +2,12 @@ package imageutil
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"os"
 	"os/exec"
 	"strconv"
+	"time"
 )
 
 // GenerateThumbnailFFmpeg extrahiert einen Frame aus einem Video oder dekodiert ein
@@ -18,6 +20,14 @@ import (
 // offsetS gibt den Zeitpunkt in Sekunden an, ab dem der Frame entnommen wird.
 // 0 = erster Frame (Standard für Thumbnails), >0 = z.B. Mitte des Videos für Preview.
 func GenerateThumbnailFFmpeg(inputBytes []byte, ext string, maxSize int, offsetS float64) ([]byte, error) {
+	return GenerateThumbnailFFmpegContext(context.Background(), inputBytes, ext, maxSize, offsetS)
+}
+
+// GenerateThumbnailFFmpegContext extracts a thumbnail while observing cancellation.
+func GenerateThumbnailFFmpegContext(ctx context.Context, inputBytes []byte, ext string, maxSize int, offsetS float64) ([]byte, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	// Temporäre Eingabedatei anlegen
 	tmp, err := os.CreateTemp("", "ffmpeg-in-*"+ext)
 	if err != nil {
@@ -52,13 +62,17 @@ func GenerateThumbnailFFmpeg(inputBytes []byte, ext string, maxSize int, offsetS
 		"-vcodec", "mjpeg",
 		"pipe:1",
 	)
-	cmd := exec.Command("ffmpeg", args...)
+	cmd := exec.CommandContext(ctx, "ffmpeg", args...)
+	cmd.WaitDelay = 5 * time.Second
 
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 
 	if err := cmd.Run(); err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
 		return nil, fmt.Errorf("ffmpeg exec: %w (stderr: %s)", err, stderr.String())
 	}
 
