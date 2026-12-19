@@ -6,6 +6,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import {
   deleteTag,
+  deleteOrphanTag,
   deleteTagZone,
   fetchTags,
   fetchTagActivities,
@@ -420,7 +421,7 @@ describe('TagsPage tag lifecycle flows', () => {
     fireEvent.click(confirm)
     await waitFor(() => expect(within(dialog).getByRole('button', { name: 'Deleting...' })).toBeDisabled())
     expect(within(dialog).getByRole('button', { name: 'Cancel' })).toBeDisabled()
-    fireEvent.keyDown(dialog, { key: 'Escape' })
+    fireEvent.keyDown(dialog.querySelector('[tabindex]')!, { key: 'Escape' })
     expect(dialog).toBeInTheDocument()
     finishDelete()
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
@@ -453,5 +454,58 @@ describe('TagsPage tag lifecycle flows', () => {
     })
     fireEvent.click(screen.getByRole('button', { name: 'Close' }))
     expect(screen.queryByRole('link', { name: 'Morning ride' })).toBeNull()
+  })
+
+  it('keeps orphan removal separate from editable tags and blocks duplicate removals while pending', async () => {
+    const normal = makeTag({ id: 'custom-normal', name: 'Editable tag' })
+    const orphan = makeTag({ id: '', name: 'Orphan label', category: 'orphan', activity_count: 2 })
+    vi.mocked(fetchTags).mockResolvedValue([normal, orphan])
+    let finishRemoval!: (result: { affected: number }) => void
+    vi.mocked(deleteOrphanTag).mockReturnValueOnce(
+      new Promise<{ affected: number }>(resolve => {
+        finishRemoval = resolve
+      }),
+    )
+    const { invalidateSpy } = renderTagsPage()
+    await screen.findByText('Orphan label')
+    const [regularTable, orphanTable] = screen.getAllByRole('table')
+    expect(within(regularTable).getByText('Editable tag')).toBeInTheDocument()
+    expect(within(regularTable).queryByText('Orphan label')).toBeNull()
+    expect(within(orphanTable).queryByTitle('Edit')).toBeNull()
+    expect(within(orphanTable).queryByTitle('Delete')).toBeNull()
+    const remove = within(orphanTable).getByRole('button', { name: 'Remove' })
+    await waitFor(() => expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['tags'] }))
+    invalidateSpy.mockClear()
+    fireEvent.click(remove)
+    await waitFor(() => expect(remove).toBeDisabled())
+    expect(deleteOrphanTag).toHaveBeenCalledWith('Orphan label')
+    finishRemoval({ affected: 2 })
+    await waitFor(() => expect(remove).toBeEnabled())
+    await waitFor(() => {
+      expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['tags'] })
+      expect(invalidatedRoots(invalidateSpy)).toEqual(
+        expect.arrayContaining(['activities', 'activities-infinite', 'activity']),
+      )
+    })
+  })
+
+  it('excludes orphan and system tags from merge sources while allowing system targets', async () => {
+    const custom = makeTag({ id: 'custom-source', name: 'Custom source' })
+    const system = makeTag({ id: 'system-target', name: 'System target', is_system: true })
+    const orphan = makeTag({ id: '', name: 'Orphan label', category: 'orphan' })
+    vi.mocked(fetchTags).mockResolvedValue([custom, system, orphan])
+    renderTagsPage()
+    const source = await screen.findByLabelText('Source tag (will be deleted)')
+    const target = screen.getByLabelText('Target tag (kept)')
+    expect(within(source).getByRole('option', { name: 'Custom source' })).toBeInTheDocument()
+    expect(within(source).queryByRole('option', { name: 'System target' })).toBeNull()
+    expect(within(source).queryByRole('option', { name: 'Orphan label' })).toBeNull()
+    expect(within(target).getByRole('option', { name: 'System target' })).toBeInTheDocument()
+    expect(within(target).queryByRole('option', { name: 'Orphan label' })).toBeNull()
+    fireEvent.change(source, { target: { value: custom.id } })
+    expect(within(target).queryByRole('option', { name: 'Custom source' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Merge' })).toBeDisabled()
+    fireEvent.change(target, { target: { value: system.id } })
+    expect(screen.getByRole('button', { name: 'Merge' })).toBeEnabled()
   })
 })
