@@ -6,8 +6,11 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import {
   deleteTag,
+  deleteOrphanTag,
   deleteTagZone,
   fetchTags,
+  fetchTagActivities,
+  unassignActivitiesFromTag,
   getTagDeleteImpact,
   getTagMergePreview,
   mergeTags,
@@ -41,7 +44,8 @@ vi.mock('maplibre-gl', () => {
 
 vi.mock('@/components/ZoneEditor', () => ({ default: () => null }))
 
-vi.mock('@/lib/modal', () => ({ useModal: () => ({ openModal: vi.fn() }) }))
+const { openModal } = vi.hoisted(() => ({ openModal: vi.fn() }))
+vi.mock('@/lib/modal', () => ({ useModal: () => ({ openModal }) }))
 
 function makeTag(overrides: Partial<Tag>): Tag {
   return {
@@ -392,5 +396,212 @@ describe('TagsPage tag lifecycle flows', () => {
         'rule-preview',
       ]),
     )
+  })
+
+  it('keeps deletion confirmation open and disabled until the request finishes', async () => {
+    const tag = makeTag({ id: 'pending-tag', name: 'Pending tag' })
+    vi.mocked(fetchTags).mockResolvedValue([tag])
+    vi.mocked(getTagDeleteImpact).mockResolvedValue({
+      activity_assignments: 0,
+      has_zone: false,
+      route_links: 0,
+      removal_history: 0,
+      automation_rule_refs: 0,
+    })
+    let finishDelete!: () => void
+    vi.mocked(deleteTag).mockReturnValueOnce(
+      new Promise<void>(resolve => {
+        finishDelete = resolve
+      }),
+    )
+    renderTagsPage()
+    fireEvent.click(await screen.findByTitle('Delete'))
+    const dialog = await screen.findByRole('dialog')
+    const confirm = within(dialog).getByRole('button', { name: 'Delete' })
+    await waitFor(() => expect(confirm).toBeEnabled())
+    fireEvent.click(confirm)
+    await waitFor(() => expect(within(dialog).getByRole('button', { name: 'Deleting...' })).toBeDisabled())
+    expect(within(dialog).getByRole('button', { name: 'Cancel' })).toBeDisabled()
+    fireEvent.keyDown(dialog.querySelector('[tabindex]')!, { key: 'Escape' })
+    expect(dialog).toBeInTheDocument()
+    finishDelete()
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  })
+
+  it('loads assignments on expansion and invalidates their views after unassigning', async () => {
+    const tag = makeTag({ id: 'assigned-tag', name: 'Assigned tag', activity_count: 1 })
+    vi.mocked(fetchTags).mockResolvedValue([tag])
+    vi.mocked(fetchTagActivities).mockResolvedValue([
+      { id: 'activity-alpha', title: 'Morning ride', sport_type: 'cycling', started_at: '' },
+    ])
+    vi.mocked(unassignActivitiesFromTag).mockResolvedValue(undefined)
+    const { invalidateSpy } = renderTagsPage()
+    fireEvent.click(await screen.findByTitle('Show / manage activities'))
+    expect(await screen.findByRole('link', { name: 'Morning ride' })).toHaveAttribute(
+      'href',
+      '/activities/activity-alpha',
+    )
+    expect(fetchTagActivities).toHaveBeenCalledWith(tag.id)
+    await waitFor(() => expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['tags'] }))
+    invalidateSpy.mockClear()
+    fireEvent.click(screen.getByTitle('Remove from tag'))
+    await waitFor(() => expect(unassignActivitiesFromTag).toHaveBeenCalledWith(tag.id, ['activity-alpha']))
+    await waitFor(() => {
+      expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['tag-activities', tag.id] })
+      expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['tags'] })
+      expect(invalidatedRoots(invalidateSpy)).toEqual(
+        expect.arrayContaining(['activities', 'activities-infinite', 'activity']),
+      )
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }))
+    expect(screen.queryByRole('link', { name: 'Morning ride' })).toBeNull()
+  })
+
+  it('keeps orphan removal separate from editable tags and blocks duplicate removals while pending', async () => {
+    const normal = makeTag({ id: 'custom-normal', name: 'Editable tag' })
+    const orphan = makeTag({ id: '', name: 'Orphan label', category: 'orphan', activity_count: 2 })
+    vi.mocked(fetchTags).mockResolvedValue([normal, orphan])
+    let finishRemoval!: (result: { affected: number }) => void
+    vi.mocked(deleteOrphanTag).mockReturnValueOnce(
+      new Promise<{ affected: number }>(resolve => {
+        finishRemoval = resolve
+      }),
+    )
+    const { invalidateSpy } = renderTagsPage()
+    await screen.findByText('Orphan label')
+    const [regularTable, orphanTable] = screen.getAllByRole('table')
+    expect(within(regularTable).getByText('Editable tag')).toBeInTheDocument()
+    expect(within(regularTable).queryByText('Orphan label')).toBeNull()
+    expect(within(orphanTable).queryByTitle('Edit')).toBeNull()
+    expect(within(orphanTable).queryByTitle('Delete')).toBeNull()
+    const remove = within(orphanTable).getByRole('button', { name: 'Remove' })
+    await waitFor(() => expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['tags'] }))
+    invalidateSpy.mockClear()
+    fireEvent.click(remove)
+    await waitFor(() => expect(remove).toBeDisabled())
+    expect(deleteOrphanTag).toHaveBeenCalledWith('Orphan label')
+    finishRemoval({ affected: 2 })
+    await waitFor(() => expect(remove).toBeEnabled())
+    await waitFor(() => {
+      expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['tags'] })
+      expect(invalidatedRoots(invalidateSpy)).toEqual(
+        expect.arrayContaining(['activities', 'activities-infinite', 'activity']),
+      )
+    })
+  })
+
+  it('excludes orphan and system tags from merge sources while allowing system targets', async () => {
+    const custom = makeTag({ id: 'custom-source', name: 'Custom source' })
+    const system = makeTag({ id: 'system-target', name: 'System target', is_system: true })
+    const orphan = makeTag({ id: '', name: 'Orphan label', category: 'orphan' })
+    vi.mocked(fetchTags).mockResolvedValue([custom, system, orphan])
+    renderTagsPage()
+    const source = await screen.findByLabelText('Source tag (will be deleted)')
+    const target = screen.getByLabelText('Target tag (kept)')
+    expect(within(source).getByRole('option', { name: 'Custom source' })).toBeInTheDocument()
+    expect(within(source).queryByRole('option', { name: 'System target' })).toBeNull()
+    expect(within(source).queryByRole('option', { name: 'Orphan label' })).toBeNull()
+    expect(within(target).getByRole('option', { name: 'System target' })).toBeInTheDocument()
+    expect(within(target).queryByRole('option', { name: 'Orphan label' })).toBeNull()
+    fireEvent.change(source, { target: { value: custom.id } })
+    expect(within(target).queryByRole('option', { name: 'Custom source' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Merge' })).toBeDisabled()
+    fireEvent.change(target, { target: { value: system.id } })
+    expect(screen.getByRole('button', { name: 'Merge' })).toBeEnabled()
+  })
+
+  it('opens a URL-selected editor after loading and scrolls only once', async () => {
+    const tag = makeTag({ id: 'url-tag', name: 'URL tag' })
+    let loadTags!: (tags: Tag[]) => void
+    vi.mocked(fetchTags).mockReturnValue(
+      new Promise<Tag[]>(resolve => {
+        loadTags = resolve
+      }),
+    )
+    renderTagsPage('/workshop/tags?edit=url-tag')
+    expect(screen.queryByRole('button', { name: 'Save' })).toBeNull()
+    loadTags([tag])
+    expect(await screen.findByDisplayValue('URL tag')).toBeInTheDocument()
+    await waitFor(() => expect(Element.prototype.scrollIntoView).toHaveBeenCalledTimes(1))
+    fireEvent.change(screen.getByPlaceholderText('Optional description'), { target: { value: 'Unsaved description' } })
+    expect(Element.prototype.scrollIntoView).toHaveBeenCalledTimes(1)
+    fireEvent.click(screen.getByRole('button', { name: 'Create tag' }))
+    expect(screen.queryByDisplayValue('URL tag')).toBeNull()
+    expect(screen.getByPlaceholderText('Tag name')).toHaveValue('')
+    expect(screen.getByPlaceholderText('Optional description')).toHaveValue('')
+  })
+
+  it('keeps merge pending until completion and clears both selectors on success', async () => {
+    const source = makeTag({ id: 'pending-source', name: 'Pending source' })
+    const target = makeTag({ id: 'pending-target', name: 'Pending target' })
+    vi.mocked(fetchTags).mockResolvedValue([source, target])
+    vi.mocked(getTagMergePreview).mockResolvedValue({
+      activity_assignments: 0,
+      transferable_assignments: 0,
+      already_present_assignments: 0,
+      discarded_assignments: 0,
+      route_links: 0,
+      source_has_zone: false,
+      target_has_zone: false,
+      affected_rules: [],
+    })
+    let finishMerge!: (tag: Tag) => void
+    vi.mocked(mergeTags).mockReturnValueOnce(
+      new Promise<Tag>(resolve => {
+        finishMerge = resolve
+      }),
+    )
+    renderTagsPage()
+    fireEvent.change(await screen.findByLabelText('Source tag (will be deleted)'), { target: { value: source.id } })
+    fireEvent.change(screen.getByLabelText('Target tag (kept)'), { target: { value: target.id } })
+    fireEvent.click(screen.getByRole('button', { name: 'Merge' }))
+    const dialog = await screen.findByRole('dialog')
+    const confirm = within(dialog).getByRole('button', { name: 'Confirm merge' })
+    await waitFor(() => expect(confirm).toBeEnabled())
+    fireEvent.click(confirm)
+    await waitFor(() => expect(within(dialog).getByRole('button', { name: 'Cancel' })).toBeDisabled())
+    fireEvent.keyDown(dialog.querySelector('[tabindex]')!, { key: 'Escape' })
+    expect(dialog).toBeInTheDocument()
+    finishMerge(target)
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(screen.getByLabelText('Source tag (will be deleted)')).toHaveValue('')
+    expect(screen.getByLabelText('Target tag (kept)')).toHaveValue('')
+    expect(screen.getByText(i18n.t('tagsPage.merge.success', { tag: target.name }))).toBeInTheDocument()
+  })
+
+  it('closes merge preview and reports an unexpected merge failure', async () => {
+    const source = makeTag({ id: 'error-source', name: 'Error source' })
+    const target = makeTag({ id: 'error-target', name: 'Error target' })
+    vi.mocked(fetchTags).mockResolvedValue([source, target])
+    vi.mocked(getTagMergePreview).mockResolvedValue({
+      activity_assignments: 0,
+      transferable_assignments: 0,
+      already_present_assignments: 0,
+      discarded_assignments: 0,
+      route_links: 0,
+      source_has_zone: false,
+      target_has_zone: false,
+      affected_rules: [],
+    })
+    vi.mocked(mergeTags).mockRejectedValueOnce(new Error('Merge unavailable'))
+    renderTagsPage()
+    fireEvent.change(await screen.findByLabelText('Source tag (will be deleted)'), { target: { value: source.id } })
+    fireEvent.change(screen.getByLabelText('Target tag (kept)'), { target: { value: target.id } })
+    fireEvent.click(screen.getByRole('button', { name: 'Merge' }))
+    const dialog = await screen.findByRole('dialog')
+    const confirm = within(dialog).getByRole('button', { name: 'Confirm merge' })
+    await waitFor(() => expect(confirm).toBeEnabled())
+    fireEvent.click(confirm)
+    await waitFor(() =>
+      expect(openModal).toHaveBeenCalledWith(
+        expect.objectContaining({
+          title: i18n.t('tagsPage.merge.failedTitle'),
+          message: 'Error: Merge unavailable',
+        }),
+      ),
+    )
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(screen.getByLabelText('Source tag (will be deleted)')).toHaveValue(source.id)
+    expect(screen.getByLabelText('Target tag (kept)')).toHaveValue(target.id)
   })
 })
