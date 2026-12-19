@@ -8,8 +8,8 @@ package dataimport
 //                   memberships file (pre-302 exports)
 //   v_regular     — no fusion at all (standard activities)
 //
-// The per-activity ingest loop in engine.go uses the generic importTable path
-// for the memberships file (Phase 6, table "activity_fusion_memberships").
+// Phase 6 imports the memberships file through the generic importTable path
+// for the activity_fusion_memberships table.
 // These helpers are additional utilities used by the import engine and tests.
 //
 // v_old_fusion wiring:
