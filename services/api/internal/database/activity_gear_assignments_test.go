@@ -246,6 +246,42 @@ func TestAddActivityGearAssignmentExplicitPrimaryReplaces(t *testing.T) {
 	}
 }
 
+func assertGearRoles(t *testing.T, db *DB, userID, activityID string, want map[string]string) {
+	t.Helper()
+	assignments, err := db.ListActivityGearAssignments(context.Background(), userID, activityID)
+	if err != nil {
+		t.Fatalf("ListActivityGearAssignments: %v", err)
+	}
+	got := map[string]string{}
+	for _, a := range assignments {
+		if _, dup := got[a.GearID]; dup {
+			t.Fatalf("gear %s has more than one assignment: %#v", a.GearID, assignments)
+		}
+		got[a.GearID] = a.RoleKey
+	}
+	if len(got) != len(want) {
+		t.Fatalf("assignments = %#v, want roles %v", assignments, want)
+	}
+	for gearID, role := range want {
+		if got[gearID] != role {
+			t.Fatalf("assignments = %#v, want roles %v", assignments, want)
+		}
+	}
+}
+
+func assertGearActivities(t *testing.T, db *DB, want map[string]int) {
+	t.Helper()
+	for gearID, count := range want {
+		var got int
+		if err := db.Pool.QueryRow(context.Background(), `SELECT total_activities FROM gear WHERE id = $1`, gearID).Scan(&got); err != nil {
+			t.Fatalf("load gear usage: %v", err)
+		}
+		if got != count {
+			t.Fatalf("gear %s total_activities = %d, want %d", gearID, got, count)
+		}
+	}
+}
+
 func insertGearAssignmentTestActivity(t *testing.T, db *DB, userID, title string) string {
 	t.Helper()
 	activityID := uuid.NewString()

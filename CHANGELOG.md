@@ -16,7 +16,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ### Fixed
 
-- Adding gear to an activity no longer replaces its primary gear. A second bike, for example, is added alongside the existing one; to swap the primary gear, remove the old item first.
+- Adding gear to an activity no longer replaces its primary gear. A second bike, for example, is added alongside the existing one; to swap the primary gear, remove the old item first. Setting an activity's gear through the assistant or `PATCH /api/v1/activities/{id}` no longer counts the activity twice for gear that was already on it.
 
 ---
 
