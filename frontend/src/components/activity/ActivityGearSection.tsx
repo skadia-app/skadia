@@ -10,7 +10,7 @@ import { fetchGear } from '@/api/gear'
 import { getActiveSchema } from '@/lib/gearSchema'
 import { partitionGearBySport, sportGroupsGear } from '@/lib/gearSportFit'
 import { normalizeSportTuple, PROMOTE_SUB_TYPE, sportLabel } from '@/lib/sportTaxonomy'
-import { gearTypeLabel as schemaGearTypeLabel } from '@/lib/gearSchemaHelpers'
+import { assignmentRoleLabel, gearTypeLabel as schemaGearTypeLabel } from '@/lib/gearSchemaHelpers'
 import { isSupportedLanguage, localeForLanguage, type SupportedLanguage, FALLBACK_LANGUAGE } from '@/i18n/languages'
 
 interface ActivityGearSectionProps {
@@ -150,7 +150,9 @@ export default function ActivityGearSection({
               </Link>
               <div className="flex items-center justify-between gap-1">
                 <span className="wrap-anywhere text-xs text-neutral-500 dark:text-neutral-400">
-                  {assignment.role_label || gearTypeLabel(assignment.gear_type, language)}
+                  {assignmentRoleLabel(getActiveSchema(), assignment.role_key, language) ||
+                    assignment.role_label ||
+                    gearTypeLabel(assignment.gear_type, language)}
                 </span>
                 <button
                   type="button"

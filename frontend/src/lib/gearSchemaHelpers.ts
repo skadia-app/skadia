@@ -27,6 +27,16 @@ export function gearSchemaLabelCandidates(item: GearSchemaLabelSource): string[]
   return [...labels]
 }
 
+/** Localized label of an activity gear assignment role, or undefined for an unknown key. */
+export function assignmentRoleLabel(
+  schema: GearSchema,
+  roleKey: string,
+  language?: SupportedLanguage,
+): string | undefined {
+  const role = schema.assignmentRoles.find(item => item.key === roleKey)
+  return role ? gearSchemaLabel(role, language) : undefined
+}
+
 // ── Path label helpers ────────────────────────────────────────────────────────
 
 function gearTypeAncestors(schema: GearSchema, typeKey: string): GearType[] {

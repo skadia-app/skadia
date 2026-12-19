@@ -1216,7 +1216,7 @@ type ActivityGearAssignment struct {
 	GearName  string  `json:"gear_name"`
 	GearType  string  `json:"gear_type"`
 	RoleKey   string  `json:"role_key"`
-	RoleLabel string  `json:"role_label"`
+	RoleLabel string  `json:"role_label"` // German schema label; clients localize from RoleKey
 	Quantity  float64 `json:"quantity"`
 }
 

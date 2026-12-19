@@ -6,7 +6,7 @@ import type { ReactNode } from 'react'
 import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError } from '@/api/client'
-import type { Activity } from '@/api/types'
+import type { Activity, ActivityGearAssignment } from '@/api/types'
 import { i18n } from '@/i18n/i18n'
 import ActivityGearSection from './ActivityGearSection'
 
@@ -110,6 +110,30 @@ describe('ActivityGearSection', () => {
     expect(queryClient.getQueryData<Activity>(['activity', 'activity-1'])?.gear_assignments?.[0]?.gear_name).toBe(
       'Prototyp Trail 2020',
     )
+  })
+
+  it('shows the assignment role in the interface language', async () => {
+    await i18n.changeLanguage('en')
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
+    render(
+      <ActivityGearSection
+        activityId="activity-1"
+        assignments={[
+          {
+            id: 'assignment-1',
+            gear_id: 'gear-2',
+            gear_name: 'Foxtrot Helmet',
+            gear_type: 'helmet',
+            role_key: 'worn',
+            role_label: 'Getragen',
+          } as ActivityGearAssignment,
+        ]}
+      />,
+      { wrapper: wrapper(queryClient) },
+    )
+
+    expect(screen.getByText('Worn')).toBeInTheDocument()
+    expect(screen.queryByText('Getragen')).not.toBeInTheDocument()
   })
 
   it('lists gear for the activity sport first, then gear without a sport, then other gear', async () => {
