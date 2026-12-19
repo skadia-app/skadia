@@ -4,6 +4,8 @@ import { useTranslation } from 'react-i18next'
 import * as maplibregl from '@/lib/maplibre'
 import { mapRequestTransform } from '@/lib/mapRequestTransform'
 import { useBaseMapStyle } from '@/hooks/useBaseMapStyle'
+import { applyMapStyle } from '@/lib/applyMapStyle'
+import { setMapEditorCursor } from '@/lib/mapEditorCursor'
 import 'maplibre-gl/dist/maplibre-gl.css'
 import { createPrivacyZone, updatePrivacyZone, type PrivacyZone } from '@/api/privacy'
 import ColorPicker from '@/components/ColorPicker'
@@ -33,22 +35,6 @@ function circleToPolygonPoints(center: [number, number], radiusM: number, steps 
     pts.push([lng + dlng, lat + dlat])
   }
   return pts
-}
-
-// ── Cursor helpers (CSS classes override MapLibre's inline cursor) ─────────────
-function injectPZECursorStyles() {
-  if (document.getElementById('pze-cursor-styles')) return
-  const style = document.createElement('style')
-  style.id = 'pze-cursor-styles'
-  style.textContent = [
-    '.pze-cursor-crosshair .maplibregl-canvas-container { cursor: crosshair !important; }',
-    '.pze-cursor-grabbing  .maplibregl-canvas-container { cursor: grabbing  !important; }',
-  ].join('\n')
-  document.head.appendChild(style)
-}
-function setPZECursorClass(el: HTMLElement, cursor: 'crosshair' | 'grabbing' | '') {
-  el.classList.remove('pze-cursor-crosshair', 'pze-cursor-grabbing')
-  if (cursor) el.classList.add(`pze-cursor-${cursor}`)
 }
 
 export default function PrivacyZoneEditor({ zone, onClose }: Props) {
@@ -625,19 +611,18 @@ export default function PrivacyZoneEditor({ zone, onClose }: Props) {
     mapRef.current = map
 
     // Cursor management via CSS classes (MapLibre overrides canvas.style.cursor internally).
-    injectPZECursorStyles()
     const container = mapContainerRef.current!
     let isMouseDown = false
     const applyCursor = () => {
       const drawing = zoneModeRef.current === 'polygon' && !polygonClosedRef.current
-      setPZECursorClass(container, drawing ? 'crosshair' : '')
+      setMapEditorCursor(container, 'pze', drawing ? 'crosshair' : '')
     }
     const onMousemove = () => {
       if (!isMouseDown) applyCursor()
     }
     const onMousedown = () => {
       isMouseDown = true
-      setPZECursorClass(container, 'grabbing')
+      setMapEditorCursor(container, 'pze', 'grabbing')
     }
     const onMouseup = () => {
       isMouseDown = false
@@ -652,7 +637,7 @@ export default function PrivacyZoneEditor({ zone, onClose }: Props) {
       canvas.removeEventListener('mousemove', onMousemove)
       canvas.removeEventListener('mousedown', onMousedown)
       canvas.removeEventListener('mouseup', onMouseup)
-      setPZECursorClass(container, '')
+      setMapEditorCursor(container, 'pze', '')
       map.remove()
       mapRef.current = null
       pinMarkerRef.current = null
@@ -662,10 +647,7 @@ export default function PrivacyZoneEditor({ zone, onClose }: Props) {
   }, [hasStyle])
 
   useEffect(() => {
-    const map = mapRef.current
-    if (!map || !resolvedStyle || !resolvedStyleKey || appliedStyleKeyRef.current === resolvedStyleKey) return
-    appliedStyleKeyRef.current = resolvedStyleKey
-    map.setStyle(resolvedStyle)
+    applyMapStyle(mapRef.current, resolvedStyle, resolvedStyleKey, appliedStyleKeyRef)
   }, [resolvedStyle, resolvedStyleKey])
 
   // Sync zoneMode ref and layer visibility
@@ -674,7 +656,7 @@ export default function PrivacyZoneEditor({ zone, onClose }: Props) {
     const map = mapRef.current
     if (!map || !map.isStyleLoaded()) return
 
-    setPZECursorClass(mapContainerRef.current!, 'crosshair')
+    setMapEditorCursor(mapContainerRef.current!, 'pze', 'crosshair')
 
     const apply = () => {
       const circleVis = zoneMode === 'circle' ? 'visible' : 'none'

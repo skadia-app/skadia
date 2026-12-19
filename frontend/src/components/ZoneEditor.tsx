@@ -17,6 +17,8 @@ import { useTranslation } from 'react-i18next'
 import * as maplibregl from '@/lib/maplibre'
 import { mapRequestTransform } from '@/lib/mapRequestTransform'
 import { useBaseMapStyle } from '@/hooks/useBaseMapStyle'
+import { applyMapStyle } from '@/lib/applyMapStyle'
+import { setMapEditorCursor } from '@/lib/mapEditorCursor'
 import 'maplibre-gl/dist/maplibre-gl.css'
 import { circlePolygon, clampToCircle, pointInPolygon, centroid } from '@/lib/geoUtils'
 import { elevationFromDisplayValue, elevationInputUnit, elevationToDisplayValue } from '@/lib/units'
@@ -50,27 +52,6 @@ export interface ZoneEditorProps {
   className?: string
   /** MapLibre style URL or style object; defaults to OSM raster */
   mapStyle?: string
-}
-
-// ── Cursor helpers ─────────────────────────────────────────────────────────────
-// MapLibre sets canvas.style.cursor to 'grab' internally on every mousemove.
-// Inline styles cannot be overridden reliably, so container CSS classes use
-// !important.
-
-function injectCursorStyles() {
-  if (document.getElementById('ze-cursor-styles')) return
-  const style = document.createElement('style')
-  style.id = 'ze-cursor-styles'
-  style.textContent = [
-    '.ze-cursor-crosshair .maplibregl-canvas-container { cursor: crosshair !important; }',
-    '.ze-cursor-grabbing  .maplibregl-canvas-container { cursor: grabbing  !important; }',
-  ].join('\n')
-  document.head.appendChild(style)
-}
-
-function setCursorClass(el: HTMLElement, cursor: 'crosshair' | 'grabbing' | '') {
-  el.classList.remove('ze-cursor-crosshair', 'ze-cursor-grabbing')
-  if (cursor) el.classList.add(`ze-cursor-${cursor}`)
 }
 
 // ── Component ─────────────────────────────────────────────────────────────────
@@ -652,7 +633,7 @@ export default function ZoneEditor({
           updatePolygonLayer(map, polygonPointsRef.current, polygonClosedRef.current, newHoles)
           updateAllHoleMarkers(map, newHoles)
         }
-        setCursorClass(mapContainerRef.current!, '')
+        setMapEditorCursor(mapContainerRef.current!, 'ze', '')
         return
       }
 
@@ -679,21 +660,20 @@ export default function ZoneEditor({
 
     // Cursor management uses CSS classes on the container to override
     // MapLibre's inline cursor updates reliably.
-    injectCursorStyles()
     const container = mapContainerRef.current!
     let isMouseDown = false
     const applyCursor = () => {
       if (isMouseDown) return
       if (modeRef.current === 'polygon' && (drawingModeRef.current === 'hole' || !polygonClosedRef.current)) {
-        setCursorClass(container, 'crosshair')
+        setMapEditorCursor(container, 'ze', 'crosshair')
       } else {
-        setCursorClass(container, '')
+        setMapEditorCursor(container, 'ze', '')
       }
     }
     const onMousemove = () => applyCursor()
     const onMousedown = () => {
       isMouseDown = true
-      setCursorClass(container, 'grabbing')
+      setMapEditorCursor(container, 'ze', 'grabbing')
     }
     const onMouseup = () => {
       isMouseDown = false
@@ -708,7 +688,7 @@ export default function ZoneEditor({
       canvas.removeEventListener('mousemove', onMousemove)
       canvas.removeEventListener('mousedown', onMousedown)
       canvas.removeEventListener('mouseup', onMouseup)
-      setCursorClass(container, '')
+      setMapEditorCursor(container, 'ze', '')
       map.remove()
       mapRef.current = null
       centerMarkerRef.current = null
@@ -720,10 +700,7 @@ export default function ZoneEditor({
   }, [hasStyle])
 
   useEffect(() => {
-    const map = mapRef.current
-    if (!map || !effectiveStyle || !effectiveStyleKey || appliedStyleKeyRef.current === effectiveStyleKey) return
-    appliedStyleKeyRef.current = effectiveStyleKey
-    map.setStyle(effectiveStyle)
+    applyMapStyle(mapRef.current, effectiveStyle, effectiveStyleKey, appliedStyleKeyRef)
   }, [effectiveStyle, effectiveStyleKey])
 
   // ── Mode switch effect ─────────────────────────────────────────────────────
@@ -755,9 +732,9 @@ export default function ZoneEditor({
 
       // Resume the cursor for either an unfinished outer ring or cutout.
       if (mode === 'polygon' && (!polygonClosedRef.current || drawingModeRef.current === 'hole')) {
-        setCursorClass(mapContainerRef.current!, 'crosshair')
+        setMapEditorCursor(mapContainerRef.current!, 'ze', 'crosshair')
       } else {
-        setCursorClass(mapContainerRef.current!, '')
+        setMapEditorCursor(mapContainerRef.current!, 'ze', '')
       }
     }
 
@@ -807,7 +784,7 @@ export default function ZoneEditor({
     const el = mapContainerRef.current
     if (!el) return
     const drawing = mode === 'polygon' && (drawingMode === 'hole' || !polygonClosed)
-    setCursorClass(el, drawing ? 'crosshair' : '')
+    setMapEditorCursor(el, 'ze', drawing ? 'crosshair' : '')
   }, [mode, polygonClosed, drawingMode])
 
   // ── UI action handlers ─────────────────────────────────────────────────────
@@ -827,7 +804,7 @@ export default function ZoneEditor({
       pinPosRef.current = c
       if (map?.isStyleLoaded()) syncPinMarker(map, c)
     }
-    setCursorClass(mapContainerRef.current!, '')
+    setMapEditorCursor(mapContainerRef.current!, 'ze', '')
   }
 
   function handleResetPolygon() {
@@ -851,7 +828,7 @@ export default function ZoneEditor({
       holeMarkersRef.current = []
     }
     if (map) {
-      setCursorClass(mapContainerRef.current!, 'crosshair')
+      setMapEditorCursor(mapContainerRef.current!, 'ze', 'crosshair')
     }
   }
 
@@ -861,7 +838,7 @@ export default function ZoneEditor({
     setCurrentHolePoints([])
     currentHolePointsRef.current = []
     const map = mapRef.current
-    if (map) setCursorClass(mapContainerRef.current!, 'crosshair')
+    if (map) setMapEditorCursor(mapContainerRef.current!, 'ze', 'crosshair')
   }
 
   function handleCloseHole() {
@@ -879,7 +856,7 @@ export default function ZoneEditor({
       updatePolygonLayer(map, polygonPoints, polygonClosed, newHoles)
       updateAllHoleMarkers(map, newHoles)
     }
-    if (map) setCursorClass(mapContainerRef.current!, '')
+    if (map) setMapEditorCursor(mapContainerRef.current!, 'ze', '')
   }
 
   function handleCancelHole() {
@@ -889,7 +866,7 @@ export default function ZoneEditor({
     currentHolePointsRef.current = []
     const map = mapRef.current
     if (map?.isStyleLoaded()) updateHolePreviewLayer(map, [], false)
-    if (map) setCursorClass(mapContainerRef.current!, '')
+    if (map) setMapEditorCursor(mapContainerRef.current!, 'ze', '')
   }
 
   function handleRemoveHole(holeIdx: number) {
