@@ -70,11 +70,10 @@ export function useFullscreenChart({
     return new Set<MetricFieldKey>(['altitude', 'heartRate', 'power', 'cadence', 'speed', 'temperature'])
   })
 
-  const data = useMemo(() => buildChartData(streams), [streams])
+  const data = useMemo(() => buildChartData(streams, xMode), [streams, xMode])
 
   // Auto-switch to time axis for stationary recordings (all distance_m=0):
-  // buildChartData dedup collapses all zero-distance samples into a single bucket,
-  // leaving distanceKm=[0] and maxDist=0 — a distance axis would show only 1 point.
+  // maxDist=0 means a distance axis would show only one position.
   useEffect(() => {
     if (data.maxDist === 0) {
       setXMode('time')
@@ -159,7 +158,7 @@ export function useFullscreenChart({
         const idx = findClosestIdx(chartXData, xVal)
         if (idx !== lastMarkerIdx) {
           lastMarkerIdx = idx
-          moveMarker(idx)
+          moveMarker(data.sourceIndices[idx] ?? null)
         }
       }
       const zrMarkerOut = () => {
@@ -245,12 +244,14 @@ export function useFullscreenChart({
         setIsZoomed(true)
 
         const xArr = xMode === 'distance' ? data.distanceKm : data.elapsedMin
-        const startIdx = findNearestIdx(xArr, sv)
-        const endIdx = findNearestIdx(xArr, ev)
+        const startChartIdx = findNearestIdx(xArr, sv)
+        const endChartIdx = findNearestIdx(xArr, ev)
+        const startIdx = data.sourceIndices[startChartIdx]
+        const endIdx = data.sourceIndices[endChartIdx]
         highlightMapSegment(startIdx, endIdx)
 
-        const startKm = xMode === 'distance' ? sv : (data.distanceKm[startIdx] ?? 0)
-        const endKm = xMode === 'distance' ? ev : (data.distanceKm[endIdx] ?? data.maxDist)
+        const startKm = xMode === 'distance' ? sv : (data.distanceKm[startChartIdx] ?? 0)
+        const endKm = xMode === 'distance' ? ev : (data.distanceKm[endChartIdx] ?? data.maxDist)
         setZoomRange({ startKm, endKm, startPct, endPct, startIdx, endIdx })
 
         requestAnimationFrame(() => {
@@ -274,11 +275,13 @@ export function useFullscreenChart({
         if (zoomed) {
           const startVal = (z.start / 100) * xMax
           const endVal = (z.end / 100) * xMax
-          const startIdx = findNearestIdx(xData, startVal)
-          const endIdx = findNearestIdx(xData, endVal)
+          const startChartIdx = findNearestIdx(xData, startVal)
+          const endChartIdx = findNearestIdx(xData, endVal)
+          const startIdx = data.sourceIndices[startChartIdx]
+          const endIdx = data.sourceIndices[endChartIdx]
           highlightMapSegment(startIdx, endIdx)
-          const startKm = xMode === 'distance' ? startVal : (data.distanceKm[startIdx] ?? 0)
-          const endKm = xMode === 'distance' ? endVal : (data.distanceKm[endIdx] ?? data.maxDist)
+          const startKm = xMode === 'distance' ? startVal : (data.distanceKm[startChartIdx] ?? 0)
+          const endKm = xMode === 'distance' ? endVal : (data.distanceKm[endChartIdx] ?? data.maxDist)
           setZoomRange({ startKm, endKm, startPct: z.start, endPct: z.end, startIdx, endIdx })
         } else {
           clearMapHighlight()

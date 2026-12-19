@@ -8,6 +8,7 @@ export type MetricFieldKey = 'altitude' | 'heartRate' | 'power' | 'cadence' | 's
 type ChartMetrics = Record<MetricFieldKey, number[]>
 
 interface ChartXAxis {
+  sourceIndices: number[]
   distanceKm: number[]
   elapsedMin: number[]
   maxDist: number
@@ -61,7 +62,8 @@ export function buildAllStreams(
   ]
 }
 
-export function buildChartData(streams: StreamPoint[]): ChartData {
+export function buildChartData(streams: StreamPoint[], xMode: XMode = 'distance'): ChartData {
+  const sourceIndices: number[] = []
   const distanceKm: number[] = []
   const elapsedMin: number[] = []
   const altitude: number[] = []
@@ -73,15 +75,16 @@ export function buildChartData(streams: StreamPoint[]): ChartData {
 
   const t0 = streams.length > 0 ? new Date(streams[0].time).getTime() : 0
 
-  // Dedup: consecutive samples with identical distance_m collapse. Last-non-NaN
+  // Distance mode collapses identical distance_m samples; time mode retains pauses. Last-non-NaN
   // wins per metric; all-NaN stays NaN so connectNulls:false keeps gaps.
   let lastDist: number | null = null
-  for (const s of streams) {
+  for (const [sourceIndex, s] of streams.entries()) {
     const dist: number = s.distance_m != null ? s.distance_m / 1000 : (lastDist ?? 0)
-    if (lastDist !== null && dist === lastDist) {
+    if (xMode === 'distance' && lastDist !== null && dist === lastDist) {
       const idx = distanceKm.length - 1
       // Also advance elapsedMin so maxElapsed reflects the full recording duration
       // even for stationary recordings where all distance_m=0.
+      sourceIndices[idx] = sourceIndex
       elapsedMin[idx] = (new Date(s.time).getTime() - t0) / 60000
       if (s.altitude_m != null) altitude[idx] = s.altitude_m
       if (s.heart_rate != null) heartRate[idx] = s.heart_rate
@@ -91,6 +94,7 @@ export function buildChartData(streams: StreamPoint[]): ChartData {
       if (s.temperature_c != null) temperature[idx] = s.temperature_c
       continue
     }
+    sourceIndices.push(sourceIndex)
     distanceKm.push(dist)
     elapsedMin.push((new Date(s.time).getTime() - t0) / 60000)
     altitude.push(s.altitude_m ?? NaN)
@@ -102,12 +106,26 @@ export function buildChartData(streams: StreamPoint[]): ChartData {
     lastDist = dist
   }
 
-  const validDist = distanceKm.filter(v => !isNaN(v) && isFinite(v))
-  const rawMax = validDist.length > 0 ? Math.max(...validDist) : 1
-  const maxDist = Math.ceil(rawMax * 10) / 10
+  let rawMax: number | null = null
+  for (const distance of distanceKm) {
+    if (Number.isFinite(distance)) rawMax = rawMax === null ? distance : Math.max(rawMax, distance)
+  }
+  const maxDist = Math.ceil((rawMax ?? 1) * 10) / 10
   const maxElapsed = elapsedMin.length > 0 ? Math.ceil(elapsedMin[elapsedMin.length - 1]) : 0
 
-  return { distanceKm, elapsedMin, altitude, heartRate, power, cadence, speed, temperature, maxDist, maxElapsed }
+  return {
+    sourceIndices,
+    distanceKm,
+    elapsedMin,
+    altitude,
+    heartRate,
+    power,
+    cadence,
+    speed,
+    temperature,
+    maxDist,
+    maxElapsed,
+  }
 }
 
 export function hasValidData(arr: number[]): boolean {
