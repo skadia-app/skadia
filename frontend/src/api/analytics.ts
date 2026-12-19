@@ -111,15 +111,6 @@ export interface SleepAnalysis {
   trend: string
 }
 
-export interface SleepEntry {
-  date: string
-  duration_min: number
-  quality: string | null
-  deep_min: number | null
-  rem_min: number | null
-  light_min: number | null
-}
-
 export interface WeightPoint {
   date: string
   weight_kg: number
@@ -130,12 +121,6 @@ export interface WeightAnalysis {
   points: WeightPoint[]
   current_kg: number
   change_30d: number
-}
-
-export interface WeightEntry {
-  date: string
-  weight_kg: number
-  fat_pct: number | null
 }
 
 export interface HealthMetric {
@@ -245,7 +230,7 @@ export interface YearlyOverviewRow {
   avg_tss?: number | null
 }
 
-// === Readiness (consolidated) Types — Spec §5.3 ===
+// === Readiness Types ===
 
 export type ReadinessLevel = 'critical' | 'low' | 'moderate' | 'good' | 'optimal'
 export type ReadinessConfidence = 'high' | 'medium' | 'low'
@@ -285,7 +270,7 @@ export interface ReadinessResponse {
   level: ReadinessLevel | null
   factors: ReadinessFactor[]
   // Each element is an object {key, reason, last_seen_at} — not a plain string.
-  // Spec §5.3. Consumers must use `.key` for the factor identifier.
+  // Consumers must use `.key` for the factor identifier.
   missing_factors: Array<{ key: string; reason: string; last_seen_at: string | null }>
   computed_at: string
   data_window_end: string | null
@@ -438,14 +423,6 @@ export async function fetchHRVAnalysis(params: string): Promise<HRVAnalysis> {
   return apiClient(`/analytics/hrv?${params}`)
 }
 
-export async function fetchSleep(params: string): Promise<SleepEntry[]> {
-  return apiClient(`/analytics/sleep?${params}`)
-}
-
-export async function fetchWeight(params: string): Promise<WeightEntry[]> {
-  return apiClient(`/analytics/weight?${params}`)
-}
-
 export async function fetchHealthMetrics(params: string): Promise<HealthMetric[]> {
   const result = await apiClient<{ metrics: HealthMetric[] } | HealthMetric[]>(`/analytics/health-metrics?${params}`)
   return Array.isArray(result) ? result : ((result as { metrics: HealthMetric[] })?.metrics ?? [])
@@ -519,7 +496,7 @@ export async function fetchSleepAnalysis(params: string): Promise<SleepAnalysis>
   return apiClient(`/analytics/sleep?${params}`)
 }
 
-export async function fetchWeightAnalysis(params: string): Promise<WeightAnalysis> {
+export async function fetchWeightAnalysis(params: string): Promise<WeightAnalysis | null> {
   return apiClient(`/analytics/weight?${params}`)
 }
 
