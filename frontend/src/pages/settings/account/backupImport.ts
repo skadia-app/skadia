@@ -1,0 +1,107 @@
+import type { DataImportStatus } from '@/api/auth'
+
+export interface ImportResult {
+  imported: number
+  skipped: number
+  errors: string[]
+}
+
+export interface MultipartManifestPart {
+  name: string
+  role?: string
+  sha256?: string
+  size_bytes?: number
+}
+
+export interface MultipartManifest {
+  format_version?: number
+  multipart?: boolean
+  parts?: MultipartManifestPart[]
+  [key: string]: unknown
+}
+
+export const webImportPartLimitBytes = 4 * 1024 * 1024 * 1024
+interface TranslationFn {
+  (key: string): string
+  (key: string, options: Record<string, unknown>): string
+}
+
+export function formatDataImportProgressMessage(status: DataImportStatus, t: TranslationFn): string | null {
+  const phaseName = status.phase_name ?? status.metadata?.phase_name
+  const phase = status.phase ?? status.metadata?.phase
+
+  switch (phaseName) {
+    case 'files':
+      return t('account.dataImport.progress.files')
+    case 'profile':
+      return t('account.dataImport.progress.profile')
+    case 'activities':
+      return t('account.dataImport.progress.activities')
+    case 'health':
+      return t('account.dataImport.progress.health')
+    default:
+      break
+  }
+
+  if (typeof phase === 'number') {
+    switch (phase) {
+      case 5:
+        return t('account.dataImport.progress.activities')
+      case 6:
+        return t('account.dataImport.progress.activityData')
+      case 7:
+        return t('account.dataImport.progress.health')
+      case 8:
+        return t('account.dataImport.progress.references')
+      case 9:
+        return t('account.dataImport.progress.jsonReferences')
+      case 10:
+        return t('account.dataImport.progress.enrichment')
+      default:
+        return t('account.dataImport.progress.phase', { phase })
+    }
+  }
+
+  if (
+    typeof status.entities_imported === 'number' ||
+    typeof status.entities_skipped === 'number' ||
+    typeof status.entities_failed === 'number'
+  ) {
+    return t('account.dataImport.progress.data')
+  }
+
+  return null
+}
+
+export function formatBytes(bytes: number): string {
+  if (bytes >= 1024 * 1024 * 1024) return `${(bytes / 1024 / 1024 / 1024).toFixed(1)} GB`
+  if (bytes >= 1024 * 1024) return `${(bytes / 1024 / 1024).toFixed(1)} MB`
+  return `${Math.max(1, Math.round(bytes / 1024))} KB`
+}
+
+export function parseImportResult(status: DataImportStatus): ImportResult {
+  // The backend encodes final counts in metadata.message as JSON or
+  // falls back to a plain message. We attempt a best-effort parse.
+  if (
+    typeof status.entities_imported === 'number' ||
+    typeof status.entities_skipped === 'number' ||
+    typeof status.entities_failed === 'number'
+  ) {
+    return {
+      imported: status.entities_imported ?? 0,
+      skipped: status.entities_skipped ?? 0,
+      errors: status.error ? [status.error] : [],
+    }
+  }
+  const msg = status.metadata?.message ?? status.message ?? ''
+  try {
+    const parsed = JSON.parse(msg) as Partial<ImportResult>
+    return {
+      imported: parsed.imported ?? 0,
+      skipped: parsed.skipped ?? 0,
+      errors: Array.isArray(parsed.errors) ? parsed.errors : [],
+    }
+  } catch {
+    return { imported: 0, skipped: 0, errors: status.error ? [status.error] : [] }
+  }
+}
