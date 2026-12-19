@@ -249,6 +249,47 @@ describe('TrackMap chart zoom coupling', () => {
     expect(map.setLayoutProperty).toHaveBeenCalledWith('highlight-line', 'visibility', 'visible')
   })
 
+  it.each(['source', 'layer'] as const)('restores a missing chart highlight %s independently', async missing => {
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null)
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const view = (zoomRange: ZoomRange | null) => (
+      <QueryClientProvider client={client}>
+        <TrackMap
+          streams={streams}
+          hoverIndex={null}
+          sportColor="#f97316"
+          sportType="running"
+          hasGps
+          zoomRange={zoomRange}
+          onMaximize={vi.fn()}
+        />
+      </QueryClientProvider>
+    )
+    const { rerender } = render(view(null))
+    const map = mapMocks.instances.at(-1)!
+    await act(async () => {
+      map.trigger('load')
+    })
+    map.addSource.mockClear()
+    map.addLayer.mockClear()
+    if (missing === 'source') map.sources.delete('highlight')
+    else map.layers.delete('highlight-line')
+    rerender(view({ startIdx: 1, endIdx: 2, startKm: 1, endKm: 2, startPct: 25, endPct: 50 }))
+    expect(map.addSource.mock.calls.filter(([id]) => id === 'highlight')).toHaveLength(missing === 'source' ? 1 : 0)
+    expect(map.addLayer.mock.calls.filter(([layer]) => layer.id === 'highlight-line')).toHaveLength(
+      missing === 'layer' ? 1 : 0,
+    )
+    expect(map.sourceData.get('highlight')?.data).toMatchObject({
+      geometry: {
+        coordinates: [
+          [11.1, 47.1],
+          [11.2, 47.2],
+        ],
+      },
+    })
+    expect(map.setLayoutProperty).toHaveBeenLastCalledWith('highlight-line', 'visibility', 'visible')
+  })
+
   it('localizes no-GPS fallback messages in English', async () => {
     await i18n.changeLanguage('en')
 

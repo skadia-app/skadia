@@ -102,6 +102,24 @@ const SCALE_LEVEL_COLORS: Record<'sac' | 'mtb' | 'vf', Record<string, string>> =
   vf: VF_COLORS as Record<string, string>,
 }
 
+function ensureChartHighlight(map: maplibregl.Map, sportColor: string) {
+  if (!map.getSource('highlight')) {
+    map.addSource('highlight', {
+      type: 'geojson',
+      data: { type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: [] } },
+    })
+  }
+  if (!map.getLayer('highlight-line')) {
+    map.addLayer({
+      id: 'highlight-line',
+      type: 'line',
+      source: 'highlight',
+      layout: { 'line-join': 'round', 'line-cap': 'round', visibility: 'none' },
+      paint: { 'line-color': sportColor, 'line-width': 4, 'line-opacity': 1 },
+    })
+  }
+}
+
 function highlightedPoiKind(category: HighlightedPoiCategory): HighlightedPoiHoverKind {
   if (category === 'summit' || category === 'pass') return 'summit'
   if (category === 'still_water' || category === 'flowing_water') return 'water'
@@ -305,21 +323,7 @@ export default function TrackMap({
         })
       }
 
-      if (!map.getSource('highlight')) {
-        map.addSource('highlight', {
-          type: 'geojson',
-          data: { type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: [] } },
-        })
-      }
-      if (!map.getLayer('highlight-line')) {
-        map.addLayer({
-          id: 'highlight-line',
-          type: 'line',
-          source: 'highlight',
-          layout: { 'line-join': 'round', 'line-cap': 'round', visibility: 'none' },
-          paint: { 'line-color': sportColor, 'line-width': 4, 'line-opacity': 1 },
-        })
-      }
+      ensureChartHighlight(map, sportColor)
 
       // Heading arrows: sample every ~50 points with valid heading
       const headingFeatures: GeoJSON.Feature[] = []
@@ -950,21 +954,7 @@ export default function TrackMap({
         map.once('idle', apply)
         return
       }
-      if (!map.getSource('highlight')) {
-        map.addSource('highlight', {
-          type: 'geojson',
-          data: { type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: [] } },
-        })
-      }
-      if (!map.getLayer('highlight-line')) {
-        map.addLayer({
-          id: 'highlight-line',
-          type: 'line',
-          source: 'highlight',
-          layout: { 'line-join': 'round', 'line-cap': 'round', visibility: 'none' },
-          paint: { 'line-color': sportColor, 'line-width': 4, 'line-opacity': 1 },
-        })
-      }
+      ensureChartHighlight(map, sportColor)
 
       const target = buildTrackMapFitTarget(streams, coordinates, zoomRange)
 
