@@ -10,7 +10,7 @@ export interface FusionInvalidationScope {
 // missing one — e.g. the recording-group tab bar silently showing pre-fusion
 // members until a window-focus refetch.
 //
-// Call sites: FusionPage.handleExecute (merge), ActivityHeader.revertFusion.
+// Call sites: FusionPage.handleExecute (merge), ActivityActionBar.revertFusionMutation.
 // Add future fusion-touching mutations here rather than inline.
 export function invalidateAfterFusion(qc: QueryClient, scope: FusionInvalidationScope): void {
   qc.invalidateQueries({ queryKey: ['activities'] })

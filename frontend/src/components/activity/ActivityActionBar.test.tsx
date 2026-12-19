@@ -2,14 +2,22 @@ import '@testing-library/jest-dom/vitest'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import type { ReactNode } from 'react'
-import { MemoryRouter } from 'react-router-dom'
+import { MemoryRouter, useLocation } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Activity } from '@/api/types'
+import { getRouteDraftFromActivity, type PlannedRoute } from '@/api/routes'
 import { reprocessActivity } from '@/api/activities'
 import { i18n } from '@/i18n/i18n'
 import ActivityActionBar from './ActivityActionBar'
 
 const mockReprocessActivity = reprocessActivity as ReturnType<typeof vi.fn>
+const mockGetRouteDraftFromActivity = vi.mocked(getRouteDraftFromActivity)
+const capabilities = vi.hoisted(() => ({
+  features: {
+    routing: { configured: true, available: true },
+    offline_map: { configured: true, available: false, reason: 'missing_artifacts' },
+  },
+}))
 
 vi.mock('@/api/activities', () => ({
   reprocessActivity: vi.fn().mockResolvedValue({ job_id: 'job-1' }),
@@ -37,7 +45,7 @@ vi.mock('@/api/routes', () => ({
 }))
 
 vi.mock('@/hooks/useCapabilities', () => ({
-  useCapabilities: () => ({ data: { features: { routing: { configured: true, available: true } } } }),
+  useCapabilities: () => ({ data: capabilities }),
 }))
 
 vi.mock('@/lib/toast', () => ({
@@ -79,6 +87,9 @@ function activity(): Activity {
 describe('ActivityActionBar', () => {
   beforeEach(async () => {
     await i18n.changeLanguage('de')
+    capabilities.features.routing.available = true
+    mockReprocessActivity.mockReset().mockResolvedValue({ job_id: 'job-1' })
+    mockGetRouteDraftFromActivity.mockReset()
   })
 
   it('keeps smoothing and restore actions in the overflow menu', async () => {
@@ -123,6 +134,124 @@ describe('ActivityActionBar', () => {
     expect(screen.getByRole('button', { name: 'Smooth speed' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Recompute selected areas...' })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Geschwindigkeit glätten' })).not.toBeInTheDocument()
+  })
+
+  it('opens the full route draft when routing is available without offline maps', async () => {
+    const routeDraft = {
+      id: '',
+      name: 'Route: Action test',
+      sport_type: 'cycling',
+      profile: 'trekking',
+      waypoints: [
+        { id: 'start', latlng: [49, 12], type: 'start' },
+        { id: 'end', latlng: [49, 12], type: 'end' },
+      ],
+      segments: [
+        {
+          from_waypoint: 'start',
+          to_waypoint: 'end',
+          mode: 'routed',
+          geometry: {
+            type: 'LineString',
+            coordinates: [
+              [12, 49],
+              [12.01, 49.01],
+              [12, 49],
+            ],
+          },
+          control_points: [],
+          smooth: false,
+          distance_m: 1234,
+          elevation_gain: 56,
+          elevation_loss: 34,
+        },
+      ],
+      time_override: false,
+      auto_tag: false,
+      photos: [],
+      tags: [],
+      created_at: '2026-05-17T00:00:00Z',
+      updated_at: '2026-05-17T00:00:00Z',
+    } satisfies PlannedRoute
+    mockGetRouteDraftFromActivity.mockResolvedValue(routeDraft)
+    function LocationProbe() {
+      const location = useLocation()
+      return (
+        <output aria-label="planner location">
+          {JSON.stringify({ pathname: location.pathname, state: location.state })}
+        </output>
+      )
+    }
+
+    render(
+      <>
+        <ActivityActionBar activity={activity()} />
+        <LocationProbe />
+      </>,
+      { wrapper },
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Routenplaner' }))
+
+    await waitFor(() => expect(mockGetRouteDraftFromActivity).toHaveBeenCalledWith('activity-1'))
+    await waitFor(() =>
+      expect(JSON.parse(screen.getByLabelText('planner location').textContent ?? '')).toEqual({
+        pathname: '/map',
+        state: { plannerRouteDraft: routeDraft },
+      }),
+    )
+  })
+
+  it.each([
+    { hasGPS: false, sport: 'cycling', routing: true },
+    { hasGPS: true, sport: 'multisport', routing: true },
+    { hasGPS: true, sport: 'cycling', routing: false },
+  ])('hides the route planner for $sport with GPS=$hasGPS and routing=$routing', ({ hasGPS, sport, routing }) => {
+    capabilities.features.routing.available = routing
+    render(<ActivityActionBar activity={{ ...activity(), has_gps: hasGPS, sport_type: sport }} />, { wrapper })
+    expect(screen.queryByRole('button', { name: 'Routenplaner' })).not.toBeInTheDocument()
+  })
+
+  it('submits only core-safe scopes when full-only capabilities are unavailable', async () => {
+    render(<ActivityActionBar activity={activity()} />, { wrapper })
+    fireEvent.click(screen.getByRole('button', { name: 'Weitere Aktionen' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Alles neu berechnen' }))
+
+    await waitFor(() =>
+      expect(mockReprocessActivity).toHaveBeenCalledWith('activity-1', [
+        'streams',
+        'devices',
+        'sensors',
+        'metrics',
+        'details',
+        'segments',
+        'sport_type',
+        'tags',
+        'best_efforts',
+        'running_form',
+        'auto_title',
+        'ascents',
+        'intervals',
+        'lifts',
+      ]),
+    )
+  })
+
+  it('leaves value-check invalidation to job completion after scoped reprocess acceptance', async () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const invalidate = vi.spyOn(qc, 'invalidateQueries')
+    const withClient = ({ children }: { children: ReactNode }) => (
+      <MemoryRouter>
+        <QueryClientProvider client={qc}>{children}</QueryClientProvider>
+      </MemoryRouter>
+    )
+    render(<ActivityActionBar activity={activity()} />, { wrapper: withClient })
+    fireEvent.click(screen.getByRole('button', { name: 'Weitere Aktionen' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Bereiche neu berechnen...' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Scope modal' }))
+
+    await waitFor(() => expect(qc.getMutationCache().getAll()[0]?.state.status).toBe('success'))
+    expect(mockReprocessActivity).toHaveBeenCalledWith('activity-1', ['streams'])
+    expect(invalidate).not.toHaveBeenCalled()
   })
 
   it('keeps fusion revert and multisport ungroup actions in the overflow menu', () => {
