@@ -1,10 +1,9 @@
 // frontend/src/components/SegmentEditorModal.tsx
 import { createPortal } from 'react-dom'
-import { useCallback, useEffect, useRef, useState, useId } from 'react'
+import { useCallback, useId } from 'react'
 import { useTranslation } from 'react-i18next'
 import 'maplibre-gl/dist/maplibre-gl.css'
 import 'maplibre-gl-draw/dist/mapbox-gl-draw.css'
-import { X } from 'lucide-react'
 import { SegmentSidebar } from './segment-editor/SegmentSidebar'
 import { TrackModeBottomBar, type TrackPoint } from './segment-editor/TrackModeBottomBar'
 import { DrawModeBottomBar } from './segment-editor/DrawModeBottomBar'
@@ -12,10 +11,12 @@ import { LapModeBottomBar } from './segment-editor/LapModeBottomBar'
 import { CheckpointModeBottomBar } from './segment-editor/CheckpointModeBottomBar'
 import { CheckpointEditorPanel } from './segment-editor/CheckpointEditorPanel'
 import GeoSearch from '@/components/map/GeoSearch'
-import { cn } from '@/lib/utils'
 import { useSegmentPublication } from './segment-editor/useSegmentPublication'
 import { useSegmentEnrichment } from './segment-editor/useSegmentEnrichment'
 import { useSegmentMetadata } from './segment-editor/useSegmentMetadata'
+import { useSegmentDismissal } from './segment-editor/useSegmentDismissal'
+import { SegmentEditorToolbar } from './segment-editor/SegmentEditorToolbar'
+import { SegmentEditorConfirmationDialog } from './segment-editor/SegmentEditorConfirmationDialog'
 import { useSegmentEditorMap } from './segment-editor/useSegmentEditorMap'
 import { useSegmentDrawing } from './segment-editor/useSegmentDrawing'
 import { useSegmentEditorInfo } from './segment-editor/useSegmentEditorInfo'
@@ -50,8 +51,6 @@ export default function SegmentEditorModal(props: SegmentEditorModalProps) {
   const track = useSegmentTrackState(trackPoints)
   const { editedTrackPoints, range, initialRange, handleRangeReset } = track
 
-  // ── Discard-confirmation dialog ──────────────────────────────────────────
-  const [discardDialogOpen, setDiscardDialogOpen] = useState(false)
   const discardDialogId = useId()
   const privacyConfirmDialogId = useId()
 
@@ -97,67 +96,10 @@ export default function SegmentEditorModal(props: SegmentEditorModalProps) {
     (mode === 'draw' && drawnCoords.length > 0) ||
     (mode === 'checkpoint' && checkpointControls.length > 0)
 
-  const handleClose = useCallback(() => {
-    if (isDirty) {
-      // Show the custom discard dialog instead of native window.confirm.
-      setDiscardDialogOpen(true)
-      return
-    }
-    onClose()
-  }, [isDirty, onClose])
-
-  useEffect(() => {
-    const h = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') handleClose()
-    }
-    window.addEventListener('keydown', h)
-    return () => window.removeEventListener('keydown', h)
-  }, [handleClose])
-
-  useEffect(() => {
-    if (!isDirty) return
-    const onBeforeUnload = (e: BeforeUnloadEvent) => {
-      e.preventDefault()
-      e.returnValue = ''
-    }
-    window.addEventListener('beforeunload', onBeforeUnload)
-    return () => window.removeEventListener('beforeunload', onBeforeUnload)
-  }, [isDirty])
-
-  // ── Body-scroll-lock (B2) ────────────────────────────────────────────────
-  useEffect(() => {
-    const prev = document.body.style.overflow
-    document.body.style.overflow = 'hidden'
-    return () => {
-      document.body.style.overflow = prev
-    }
-  }, [])
-
-  // Focus-Trap
-  const modalRootRef = useRef<HTMLDivElement | null>(null)
-  useEffect(() => {
-    const trap = (e: KeyboardEvent) => {
-      if (e.key !== 'Tab') return
-      const root = modalRootRef.current
-      if (!root) return
-      const focusable = root.querySelectorAll<HTMLElement>(
-        'a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])',
-      )
-      if (focusable.length === 0) return
-      const first = focusable[0]
-      const last = focusable[focusable.length - 1]
-      const active = document.activeElement as HTMLElement | null
-      if (e.shiftKey && active === first) {
-        e.preventDefault()
-        last.focus()
-      } else if (!e.shiftKey && active === last) {
-        e.preventDefault()
-        first.focus()
-      }
-    }
-    window.addEventListener('keydown', trap)
-    return () => window.removeEventListener('keydown', trap)
-  }, [])
+  const { modalRootRef, handleClose, discardDialogOpen, cancelDiscard, confirmDiscard } = useSegmentDismissal(
+    isDirty,
+    onClose,
+  )
 
   // ── Render ────────────────────────────────────────────────────────────────
   const content = (
@@ -165,57 +107,15 @@ export default function SegmentEditorModal(props: SegmentEditorModalProps) {
       ref={modalRootRef}
       className="fixed inset-0 z-[200] flex flex-col bg-white dark:bg-neutral-950 text-neutral-900 dark:text-neutral-100"
     >
-      {/* Top-Bar (B1-B4) */}
-      <div className="flex items-center gap-2 border-b border-neutral-200 dark:border-neutral-800 bg-neutral-50 dark:bg-neutral-900 px-4 py-2.5 text-sm">
-        <h2 className="font-semibold text-neutral-900 dark:text-neutral-100">{t(`segmentEditor.titles.${mode}`)}</h2>
-        <div className="flex-1" />
-
-        {/* B1 — Map-Style toggles: genuine segmented control */}
-        <div className="flex items-center gap-0.5 rounded-lg bg-neutral-100 dark:bg-neutral-800 p-1">
-          {supportedBase.map(l => (
-            <button
-              key={l.key}
-              type="button"
-              onClick={() => setMapStyle(l.key)}
-              className={cn(
-                'rounded-md px-2.5 py-1 text-xs font-medium transition-colors',
-                mapStyle === l.key
-                  ? 'bg-white dark:bg-neutral-700 shadow-sm text-neutral-900 dark:text-neutral-100'
-                  : 'text-neutral-600 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-neutral-100',
-              )}
-            >
-              {l.name}
-            </button>
-          ))}
-        </div>
-
-        {/* B3 — Heatmap toggle: visually separated from basemap group */}
-        <div className="ml-3 border-l border-neutral-200 dark:border-neutral-700 pl-3">
-          <button
-            type="button"
-            onClick={() => setHeatmapOn(v => !v)}
-            aria-pressed={heatmapOn}
-            className={cn(
-              'rounded-md px-2.5 py-1 text-xs font-medium transition-colors',
-              heatmapOn
-                ? 'bg-accent-DEFAULT/10 text-accent-DEFAULT dark:text-accent-400 ring-1 ring-accent-DEFAULT/30'
-                : 'text-neutral-600 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-neutral-100 hover:bg-neutral-100 dark:hover:bg-neutral-800',
-            )}
-          >
-            {t('segmentEditor.map.heatmap')}
-          </button>
-        </div>
-
-        {/* B2 — Close-X: plain icon-button, separated from toggles */}
-        <button
-          type="button"
-          onClick={handleClose}
-          aria-label={t('common.close')}
-          className="ml-2 flex items-center justify-center rounded-md p-1.5 text-neutral-500 dark:text-neutral-400 hover:bg-neutral-100 dark:hover:bg-neutral-800 hover:text-neutral-900 dark:hover:text-white transition-colors"
-        >
-          <X className="h-4 w-4" aria-hidden="true" />
-        </button>
-      </div>
+      <SegmentEditorToolbar
+        mode={mode}
+        supportedBase={supportedBase}
+        mapStyle={mapStyle}
+        onSelectStyle={setMapStyle}
+        heatmapOn={heatmapOn}
+        onToggleHeatmap={() => setHeatmapOn(value => !value)}
+        onClose={handleClose}
+      />
 
       {/* Middle — Sidebar (full-height) + right column (Map + BottomBar) */}
       <div className="flex min-h-0 flex-1">
@@ -296,77 +196,25 @@ export default function SegmentEditorModal(props: SegmentEditorModalProps) {
         </div>
       </div>
 
-      {/* Custom discard-confirmation dialog */}
       {discardDialogOpen && (
-        <div
-          className="fixed inset-0 z-[300] flex items-center justify-center bg-black/50"
-          aria-modal="true"
-          role="dialog"
-          aria-labelledby={discardDialogId}
-          onClick={e => {
-            if (e.target === e.currentTarget) setDiscardDialogOpen(false)
-          }}
-        >
-          <div className="mx-4 w-full max-w-sm rounded-xl border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 p-6 shadow-2xl">
-            <h3 id={discardDialogId} className="text-base font-semibold text-neutral-900 dark:text-neutral-100">
-              {t('segmentEditor.discard.title')}
-            </h3>
-            <p className="mt-2 text-sm text-neutral-600 dark:text-neutral-400">{t('segmentEditor.discard.message')}</p>
-            <div className="mt-5 flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setDiscardDialogOpen(false)}
-                className="rounded-md border border-neutral-200 dark:border-neutral-700 bg-neutral-100 dark:bg-neutral-800 px-3 py-1.5 text-sm text-neutral-700 dark:text-neutral-300 transition-colors hover:bg-neutral-200 dark:hover:bg-neutral-700"
-              >
-                {t('common.cancel')}
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setDiscardDialogOpen(false)
-                  onClose()
-                }}
-                className="rounded-md bg-accent-DEFAULT px-3 py-1.5 text-sm font-medium text-white transition-colors hover:bg-accent-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-DEFAULT focus-visible:ring-offset-1"
-              >
-                {t('segmentEditor.discard.confirm')}
-              </button>
-            </div>
-          </div>
-        </div>
+        <SegmentEditorConfirmationDialog
+          id={discardDialogId}
+          title={t('segmentEditor.discard.title')}
+          message={t('segmentEditor.discard.message')}
+          confirmLabel={t('segmentEditor.discard.confirm')}
+          onCancel={cancelDiscard}
+          onConfirm={confirmDiscard}
+        />
       )}
       {privacyConfirmOpen && (
-        <div
-          className="fixed inset-0 z-[300] flex items-center justify-center bg-black/50"
-          aria-modal="true"
-          role="dialog"
-          aria-labelledby={privacyConfirmDialogId}
-          onClick={e => {
-            if (e.target === e.currentTarget) cancelPublication()
-          }}
-        >
-          <div className="mx-4 w-full max-w-sm rounded-xl border border-neutral-200 bg-white p-6 shadow-2xl dark:border-neutral-700 dark:bg-neutral-900">
-            <h3 id={privacyConfirmDialogId} className="text-base font-semibold text-neutral-900 dark:text-neutral-100">
-              {t('segmentEditor.privacy.title')}
-            </h3>
-            <p className="mt-2 text-sm text-neutral-600 dark:text-neutral-400">{t('segmentEditor.privacy.message')}</p>
-            <div className="mt-5 flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={cancelPublication}
-                className="rounded-md border border-neutral-200 bg-neutral-100 px-3 py-1.5 text-sm text-neutral-700 transition-colors hover:bg-neutral-200 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-300 dark:hover:bg-neutral-700"
-              >
-                {t('common.cancel')}
-              </button>
-              <button
-                type="button"
-                onClick={confirmPublication}
-                className="rounded-md bg-accent-DEFAULT px-3 py-1.5 text-sm font-medium text-white transition-colors hover:bg-accent-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-DEFAULT focus-visible:ring-offset-1"
-              >
-                {t('segmentDetail.actions.publish')}
-              </button>
-            </div>
-          </div>
-        </div>
+        <SegmentEditorConfirmationDialog
+          id={privacyConfirmDialogId}
+          title={t('segmentEditor.privacy.title')}
+          message={t('segmentEditor.privacy.message')}
+          confirmLabel={t('segmentDetail.actions.publish')}
+          onCancel={cancelPublication}
+          onConfirm={confirmPublication}
+        />
       )}
     </div>
   )

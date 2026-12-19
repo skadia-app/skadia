@@ -396,4 +396,21 @@ describe('SegmentEditorModal with a deferred basemap', () => {
       }),
     )
   })
+
+  it('requires discard confirmation before Escape closes an edited course', () => {
+    const onClose = vi.fn()
+    const { map } = openWithDeferredStyle('checkpoint', { onClose })
+    act(() => map.emit('click'))
+
+    fireEvent.keyDown(window, { key: 'Escape' })
+    const confirmation = screen.getByRole('dialog', { name: 'Änderungen verwerfen?' })
+    expect(onClose).not.toHaveBeenCalled()
+
+    fireEvent.click(within(confirmation).getByRole('button', { name: 'Abbrechen' }))
+    expect(screen.queryByRole('dialog', { name: 'Änderungen verwerfen?' })).toBeNull()
+
+    fireEvent.keyDown(window, { key: 'Escape' })
+    fireEvent.click(screen.getByRole('button', { name: 'Änderungen verwerfen' }))
+    expect(onClose).toHaveBeenCalledTimes(1)
+  })
 })
