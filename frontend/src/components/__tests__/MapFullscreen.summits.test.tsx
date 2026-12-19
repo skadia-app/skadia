@@ -2,23 +2,31 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import MapFullscreen from '../MapFullscreen'
+import { apiDownload } from '@/api/client'
 import type { GeoTag, StreamPoint } from '@/api/types'
 import { i18n } from '@/i18n/i18n'
 import { expectMarkupNameAsText, MARKUP_NAME } from '@/test/markupText'
 
 const mocks = vi.hoisted(() => {
   const instances: FakeMap[] = []
+  const teardownOrder: string[] = []
+  const observers: Array<{ callback: () => void; disconnect: ReturnType<typeof vi.fn> }> = []
+  const markers: Array<{ remove: ReturnType<typeof vi.fn> }> = []
   const popupHtml: string[] = []
   const popups: Array<{ remove: ReturnType<typeof vi.fn> }> = []
   const user = { locale: 'en', units: 'metric' as 'metric' | 'imperial' }
-  const baseStyleState = { styleKey: 'osm', style: { version: 8, sources: {}, layers: [] } as Record<string, unknown> }
+  const baseStyleState = {
+    styleKey: 'osm',
+    baseLayers: [] as { key: string; name: string }[],
+    style: { version: 8, sources: {}, layers: [] } as Record<string, unknown> | null,
+  }
   type Handler = (event: unknown) => void
   class FakeMap {
     sources = new Map<string, { setData: ReturnType<typeof vi.fn> }>()
     layers = new Set<string>()
     handlers: Array<{ event: string; layer?: string; cb: Handler }> = []
     addControl = vi.fn()
-    remove = vi.fn()
+    remove = vi.fn(() => teardownOrder.push('map'))
     resize = vi.fn()
     fitBounds = vi.fn()
     jumpTo = vi.fn()
@@ -64,7 +72,7 @@ const mocks = vi.hoisted(() => {
       return this.handlers.filter(h => h.event === event && h.layer === layer).length
     }
   }
-  return { instances, popupHtml, popups, user, baseStyleState, FakeMap }
+  return { instances, teardownOrder, observers, markers, popupHtml, popups, user, baseStyleState, FakeMap }
 })
 
 vi.mock('maplibre-gl', () => {
@@ -76,6 +84,9 @@ vi.mock('maplibre-gl', () => {
       }
     },
     Marker: class {
+      constructor() {
+        mocks.markers.push(this)
+      }
       setLngLat = vi.fn(() => this)
       addTo = vi.fn(() => this)
       remove = vi.fn()
@@ -103,9 +114,20 @@ vi.mock('maplibre-gl', () => {
 vi.mock('@/providers/UserProvider', () => ({ useUser: () => mocks.user }))
 vi.mock('@/hooks/useEscapeKey', () => ({ useEscapeKey: vi.fn() }))
 vi.mock('@/hooks/useECharts', () => ({ useECharts: () => ({ current: null }) }))
-vi.mock('@/components/activity/useMetricColoring', () => ({
-  useMetricColoring: () => ({ metric: 'sport', scale: null, modeByMetric: {}, effectiveMode: null }),
-}))
+vi.mock('@/components/activity/useMetricColoring', async () => {
+  const { useEffect } = await import('react')
+  return {
+    useMetricColoring: ({ map }: { map: unknown }) => {
+      useEffect(() => {
+        if (map)
+          return () => {
+            mocks.teardownOrder.push('metric')
+          }
+      }, [map])
+      return { metric: 'sport', scale: null, modeByMetric: {}, effectiveMode: null }
+    },
+  }
+})
 vi.mock('@/components/activity/MapColorDropdown', () => ({ default: () => null }))
 vi.mock('@/components/activity/MapColorLegend', () => ({ default: () => null }))
 vi.mock('@/api/activityPhotos', () => ({ listActivityPhotos: vi.fn(async () => []) }))
@@ -118,7 +140,7 @@ vi.mock('@/hooks/useBaseMapStyle', () => ({
     layer: null,
     isLoading: false,
     isFallbackActive: false,
-    baseLayers: [],
+    baseLayers: mocks.baseStyleState.baseLayers,
     disabledLayers: [],
     flavor: 'light',
   }),
@@ -147,14 +169,14 @@ const SUMMITS_LAYER = 'fullscreen-summits-layer'
 
 describe('MapFullscreen summit markers', () => {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  const view = (geoTags: GeoTag[]) => (
+  const view = (geoTags: GeoTag[], onClose = vi.fn()) => (
     <QueryClientProvider client={client}>
       <MapFullscreen
         streams={streams}
         sportColor="#f97316"
         sportType="running"
         hasGps
-        onClose={vi.fn()}
+        onClose={onClose}
         activityId="a1"
         geoTags={geoTags}
       />
@@ -164,13 +186,21 @@ describe('MapFullscreen summit markers', () => {
   beforeEach(async () => {
     await i18n.changeLanguage('en')
     mocks.instances.length = 0
+    mocks.teardownOrder.length = 0
+    mocks.markers.length = 0
     mocks.popupHtml.length = 0
     mocks.popups.length = 0
     mocks.user.units = 'metric'
     mocks.baseStyleState.styleKey = 'osm'
+    mocks.baseStyleState.baseLayers = []
+    mocks.baseStyleState.style = { version: 8, sources: {}, layers: [] }
+    mocks.observers.length = 0
     vi.stubGlobal(
       'ResizeObserver',
       class {
+        constructor(public callback: () => void) {
+          mocks.observers.push(this)
+        }
         observe = vi.fn()
         disconnect = vi.fn()
       },
@@ -180,8 +210,114 @@ describe('MapFullscreen summit markers', () => {
   })
 
   afterEach(() => {
+    client.clear()
     vi.unstubAllGlobals()
     vi.restoreAllMocks()
+  })
+
+  it('retries deferred initialization on style arrival and then on nonzero container size', () => {
+    mocks.baseStyleState.style = null
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(0)
+    const { rerender } = render(view([]))
+    expect(mocks.instances).toHaveLength(0)
+    mocks.baseStyleState.style = { version: 8, sources: {}, layers: [] }
+    mocks.baseStyleState.styleKey = 'offline:light:en'
+    rerender(view([]))
+    expect(mocks.instances).toHaveLength(0)
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(800)
+    act(() => mocks.observers[0].callback())
+    expect(mocks.instances).toHaveLength(1)
+    act(() => mocks.observers[0].callback())
+    expect(mocks.instances).toHaveLength(1)
+    expect(mocks.instances[0].resize).toHaveBeenCalledTimes(1)
+  })
+
+  it('initializes on late style arrival without a resize and restores camera without refitting', () => {
+    mocks.baseStyleState.style = null
+    const { rerender } = render(view([]))
+    expect(mocks.instances).toHaveLength(0)
+    mocks.baseStyleState.style = { version: 8, sources: {}, layers: [] }
+    mocks.baseStyleState.styleKey = 'offline:light:en'
+    rerender(view([]))
+    const map = mocks.instances[0]
+    act(() => {
+      map.trigger('style.load')
+      map.trigger('load')
+    })
+    expect(map.fitBounds).toHaveBeenCalledTimes(1)
+    mocks.baseStyleState.styleKey = 'offline:dark:en'
+    rerender(view([]))
+    expect(map.setStyle).toHaveBeenCalledTimes(1)
+    act(() => map.trigger('style.load'))
+    expect(map.jumpTo).toHaveBeenCalledExactlyOnceWith({ center: { lng: 11, lat: 47 }, zoom: 10 })
+    expect(map.fitBounds).toHaveBeenCalledTimes(1)
+    expect(map.sources.has('track')).toBe(true)
+  })
+
+  it('disconnects deferred initialization on unmount and restores body scrolling', () => {
+    mocks.baseStyleState.style = null
+    document.body.style.overflow = 'auto'
+    const { unmount } = render(view([]))
+    const observer = mocks.observers[0]
+    expect(document.body.style.overflow).toBe('hidden')
+    unmount()
+    expect(observer.disconnect).toHaveBeenCalledTimes(1)
+    expect(document.body.style.overflow).toBe('auto')
+    mocks.baseStyleState.style = { version: 8, sources: {}, layers: [] }
+    act(() => observer.callback())
+    expect(mocks.instances).toHaveLength(0)
+    document.body.style.overflow = ''
+  })
+
+  it('removes completed photo markers and blob URLs when hidden or unmounted', async () => {
+    const createURL = vi.fn(() => 'blob:synthetic-thumbnail')
+    const revokeURL = vi.fn()
+    vi.stubGlobal(
+      'URL',
+      class extends URL {
+        static createObjectURL = createURL
+        static revokeObjectURL = revokeURL
+      },
+    )
+    vi.mocked(apiDownload).mockResolvedValue({
+      blob: new Blob(['image']),
+      filename: 'synthetic.jpg',
+      headers: new Headers(),
+    })
+    client.setQueryData(['activity-photos', 'a1'], [{ id: 'photo-1', lat: 20, lng: 30, thumb_url: '/synthetic-thumb' }])
+    const { unmount } = render(view([]))
+    const map = mocks.instances[0]
+    await act(async () => {
+      map.trigger('style.load')
+      map.trigger('load')
+    })
+    expect(mocks.markers).toHaveLength(1)
+    expect(createURL).toHaveBeenCalledTimes(1)
+    fireEvent.click(screen.getByTitle('Hide photos'))
+    expect(mocks.markers[0].remove).toHaveBeenCalledTimes(1)
+    expect(revokeURL).toHaveBeenCalledWith('blob:synthetic-thumbnail')
+    await act(async () => fireEvent.click(screen.getByTitle('Show photos')))
+    expect(mocks.markers).toHaveLength(2)
+    unmount()
+    expect(mocks.markers[1].remove).toHaveBeenCalledTimes(1)
+    expect(revokeURL).toHaveBeenCalledTimes(2)
+  })
+
+  it('keeps base-style and close actions connected through the control surface', () => {
+    mocks.baseStyleState.baseLayers = [
+      { key: 'osm', name: 'Streets' },
+      { key: 'terrain', name: 'Terrain' },
+    ]
+    const onClose = vi.fn()
+    render(view([], onClose))
+    const terrain = screen.getByRole('button', { name: 'Terrain' })
+    fireEvent.click(terrain)
+    expect(terrain).toHaveClass('bg-accent-DEFAULT')
+    expect(screen.getByRole('button', { name: 'Streets' })).not.toHaveClass('bg-accent-DEFAULT')
+    fireEvent.click(screen.getByTitle(i18n.t('components.mapFullscreen.closeEsc')))
+    expect(onClose).toHaveBeenCalledTimes(1)
+    expect(screen.queryByTitle('Hide photos')).not.toBeInTheDocument()
+    expect(screen.queryByTitle('Hide summits')).not.toBeInTheDocument()
   })
 
   it('registers summit handlers once and reads the current geo tags and units', async () => {
@@ -274,5 +410,6 @@ describe('MapFullscreen summit markers', () => {
     unmount()
     expect(mocks.popups[0].remove).toHaveBeenCalled()
     expect(map.remove).toHaveBeenCalled()
+    expect(mocks.teardownOrder).toEqual(['metric', 'map'])
   })
 })
