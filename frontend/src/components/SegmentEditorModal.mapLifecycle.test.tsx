@@ -135,7 +135,7 @@ const points = [
 function openWithDeferredStyle(
   mode: SegmentEditorModalProps['mode'],
   options: Pick<SegmentEditorModalProps, 'sourceActivityId'> &
-    Partial<Pick<SegmentEditorModalProps, 'onSuccess' | 'onClose'>> = {},
+    Partial<Pick<SegmentEditorModalProps, 'onSuccess' | 'onClose' | 'trackPoints'>> = {},
 ) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   queryClient.setQueryData(['me'], { user_id: 'test-user' })
@@ -145,7 +145,7 @@ function openWithDeferredStyle(
         <ToastProvider>
           <SegmentEditorModal
             mode={mode}
-            trackPoints={mode === 'checkpoint' ? undefined : points}
+            trackPoints={options.trackPoints ?? (mode === 'checkpoint' ? undefined : points)}
             sourceActivityId={options.sourceActivityId}
             onSuccess={options.onSuccess ?? vi.fn()}
             onClose={options.onClose ?? vi.fn()}
@@ -316,6 +316,21 @@ describe('SegmentEditorModal with a deferred basemap', () => {
     })
     expect(screen.getByText('0 Punkte')).toBeVisible()
   })
+
+  it.each([{ trackPoints: [] }, { trackPoints: [points[0]] }])(
+    'ignores track clicks with fewer than two points ($trackPoints.length)',
+    ({ trackPoints }) => {
+      const onClose = vi.fn()
+      const { map } = openWithDeferredStyle('track', { trackPoints, onClose })
+
+      expect(() => act(() => map.emit('click', 12, 47))).not.toThrow()
+      expect(map.getSource('segment-preview')).toBeUndefined()
+
+      fireEvent.keyDown(window, { key: 'Escape' })
+      expect(onClose).toHaveBeenCalledTimes(1)
+      expect(screen.queryByRole('dialog', { name: 'Änderungen verwerfen?' })).toBeNull()
+    },
+  )
 
   it('lets a map click pick a lap finish after the basemap loads', () => {
     const { map } = openWithDeferredStyle('lap')
