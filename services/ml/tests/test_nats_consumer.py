@@ -21,6 +21,8 @@ import types
 import asyncpg
 import pytest
 
+import nats_runtime
+
 # nats_consumer pulls aioboto3 + nats + sklearn (via analytics) at import-time;
 # the dev venv may be minimal (asyncpg + pytest only). Try importing real
 # packages first and only inject stubs on ImportError so collection order can
@@ -187,21 +189,23 @@ class _NCNoop:
 
 
 def test_s3_bucket_for_file_type_defaults_to_shadowfs_rules(monkeypatch):
+    import nats_photo
+
     monkeypatch.delenv("S3_BUCKET", raising=False)
     monkeypatch.delenv("S3_BUCKET_MEDIA", raising=False)
     monkeypatch.delenv("S3_BUCKET_ACTIVITY", raising=False)
 
-    assert nats_consumer._s3_bucket_for_file_type("media") == "skadia-originals"
-    assert nats_consumer._s3_bucket_for_file_type("activity") == "skadia-originals"
+    assert nats_photo._s3_bucket_for_file_type("media") == "skadia-originals"
+    assert nats_photo._s3_bucket_for_file_type("activity") == "skadia-originals"
 
     monkeypatch.setenv("S3_BUCKET", "default-bucket")
     monkeypatch.setenv("S3_BUCKET_MEDIA", "media-bucket")
     monkeypatch.setenv("S3_BUCKET_ACTIVITY", "activity-bucket")
 
-    assert nats_consumer._s3_bucket_for_file_type("media") == "media-bucket"
-    assert nats_consumer._s3_bucket_for_file_type("document") == "media-bucket"
-    assert nats_consumer._s3_bucket_for_file_type("activity") == "activity-bucket"
-    assert nats_consumer._s3_bucket_for_file_type("other") == "default-bucket"
+    assert nats_photo._s3_bucket_for_file_type("media") == "media-bucket"
+    assert nats_photo._s3_bucket_for_file_type("document") == "media-bucket"
+    assert nats_photo._s3_bucket_for_file_type("activity") == "activity-bucket"
+    assert nats_photo._s3_bucket_for_file_type("other") == "default-bucket"
 
 
 def test_document_timeout_envelopes_cover_bounded_page_work():
@@ -214,6 +218,8 @@ def test_document_timeout_envelopes_cover_bounded_page_work():
 
 @pytest.mark.asyncio
 async def test_load_document_file_metadata_uses_file_id_user_and_doc_scope():
+    import nats_document
+
     class _Conn:
         def __init__(self):
             self.calls: list[tuple] = []
@@ -229,7 +235,7 @@ async def test_load_document_file_metadata_uses_file_id_user_and_doc_scope():
             }
 
     conn = _Conn()
-    metadata = await nats_consumer._load_document_file_metadata(_FakePool(conn), FILE_ID, USER_ID, DOC_ID)
+    metadata = await nats_document._load_document_file_metadata(_FakePool(conn), FILE_ID, USER_ID, DOC_ID)
 
     assert metadata == {
         "storage_backend": "s3",
@@ -245,6 +251,8 @@ async def test_load_document_file_metadata_uses_file_id_user_and_doc_scope():
 
 @pytest.mark.asyncio
 async def test_load_photo_file_metadata_uses_photo_file_and_user_scope():
+    import nats_photo
+
     class _Conn:
         def __init__(self):
             self.calls: list[tuple] = []
@@ -260,7 +268,7 @@ async def test_load_photo_file_metadata_uses_photo_file_and_user_scope():
             }
 
     conn = _Conn()
-    metadata = await nats_consumer._load_photo_file_metadata(_FakePool(conn), FILE_ID, USER_ID, PHOTO_ID)
+    metadata = await nats_photo._load_photo_file_metadata(_FakePool(conn), FILE_ID, USER_ID, PHOTO_ID)
 
     assert metadata == {
         "storage_backend": "local",
@@ -862,6 +870,8 @@ async def test_process_document_message_reuses_existing_markdown_on_retry(monkey
 
 @pytest.mark.asyncio
 async def test_process_document_message_naks_retryable_document_errors_without_marking_failed(monkeypatch):
+    from enrichment.document_vlm import RetryableDocumentError
+
     executed: list[tuple] = []
 
     class _Conn:
@@ -882,7 +892,7 @@ async def test_process_document_message_naks_retryable_document_errors_without_m
         return _FakePool(_Conn())
 
     async def fake_process_document(**kwargs):
-        raise nats_consumer.RetryableDocumentError("broker unavailable")
+        raise RetryableDocumentError("broker unavailable")
 
     async def fake_markdown(**kwargs):
         return "# Invoice\n\nBrake Pads"
@@ -901,6 +911,8 @@ async def test_process_document_message_naks_retryable_document_errors_without_m
 
 @pytest.mark.asyncio
 async def test_process_document_message_marks_failed_before_final_ack(monkeypatch):
+    from enrichment.document_vlm import RetryableDocumentError
+
     executed: list[tuple] = []
 
     class _Conn:
@@ -921,7 +933,7 @@ async def test_process_document_message_marks_failed_before_final_ack(monkeypatc
         return _FakePool(_Conn())
 
     async def fake_process_document(**kwargs):
-        raise nats_consumer.RetryableDocumentError("broker unavailable")
+        raise RetryableDocumentError("broker unavailable")
 
     async def fake_markdown(**kwargs):
         return "# Invoice\n\nBrake Pads"
@@ -1101,13 +1113,15 @@ async def test_clustering_preserves_outer_user_context(conn: asyncpg.Connection)
 
 async def test_module_failure_isolation(conn, patch_pool, monkeypatch):
     """If cluster_activities raises, readiness still gets written."""
+    import nats_analytics
+
     uid = await seed_user(conn)
 
     async def _boom(_conn, _uid):
         raise RuntimeError("clusters exploded")
 
-    before = nats_consumer.get_metrics()
-    await nats_consumer._upsert_analytics_cache(conn, uid, "clusters", [{"id": 42}])
+    before = nats_runtime.get_metrics()
+    await nats_analytics._upsert_analytics_cache(conn, uid, "clusters", [{"id": 42}])
     monkeypatch.setattr(nats_consumer, "cluster_activities", _boom)
 
     msg = _FakeMsg({"user_id": uid})
@@ -1119,7 +1133,7 @@ async def test_module_failure_isolation(conn, patch_pool, monkeypatch):
         "SELECT data FROM analytics_cache WHERE user_id=$1::uuid AND cache_key='clusters'", uid
     )
     assert json.loads(cached) == [{"id": 42}]
-    after = nats_consumer.get_metrics()
+    after = nats_runtime.get_metrics()
     assert after["errors_total"] == before["errors_total"] + 1
     assert after["clustering_errors_total"] == before["clustering_errors_total"] + 1
     assert after["processed_total"] == before["processed_total"]
@@ -1176,7 +1190,7 @@ def test_bounded_semaphore_map_cap():
     10 001 distinct keys (all idle), the map must not exceed 10 000.
     """
     cap = 10_000
-    sm = nats_consumer._BoundedSemaphoreMap(initial_value=2, cap=cap, ttl=3600)
+    sm = nats_runtime._BoundedSemaphoreMap(initial_value=2, cap=cap, ttl=3600)
     for i in range(cap + 1):
         _ = sm[f"user-{i}"]
 
@@ -1190,7 +1204,7 @@ def test_bounded_semaphore_map_ttl_eviction():
     monkeypatch time.monotonic to simulate passage of time.
     """
     ttl = 10  # 10 s TTL for the test
-    sm = nats_consumer._BoundedSemaphoreMap(initial_value=2, cap=10_000, ttl=ttl)
+    sm = nats_runtime._BoundedSemaphoreMap(initial_value=2, cap=10_000, ttl=ttl)
 
     real_mono = time.monotonic
 
@@ -1201,8 +1215,8 @@ def test_bounded_semaphore_map_ttl_eviction():
     def fake_mono():
         return mono_calls[0]
 
-    original = nats_consumer.time.monotonic
-    nats_consumer.time.monotonic = fake_mono
+    original = nats_runtime.time.monotonic
+    nats_runtime.time.monotonic = fake_mono
     try:
         sem_a_first = sm["user-A"]
         assert sem_a_first._value == 2
@@ -1218,7 +1232,7 @@ def test_bounded_semaphore_map_ttl_eviction():
         # Accessing user-A again must create a brand-new semaphore.
         sem_a_second = sm["user-A"]
     finally:
-        nats_consumer.time.monotonic = original
+        nats_runtime.time.monotonic = original
 
     # A fresh Semaphore has _value == initial_value (2).
     assert sem_a_second._value == 2
@@ -1233,7 +1247,7 @@ def test_bounded_semaphore_map_acquired_never_evicted():
     coroutines permanently blocked on a semaphore that no-one will release.
     """
     cap = 5
-    sm = nats_consumer._BoundedSemaphoreMap(initial_value=1, cap=cap, ttl=3600)
+    sm = nats_runtime._BoundedSemaphoreMap(initial_value=1, cap=cap, ttl=3600)
 
     # Acquire user-protected's semaphore synchronously (no await needed for
     # Semaphore._value manipulation in a unit test — we set _value directly to
@@ -1261,7 +1275,7 @@ def test_bounded_semaphore_map_logs_warning_above_double_cap(caplog):
     import logging
 
     cap = 3
-    sm = nats_consumer._BoundedSemaphoreMap(initial_value=1, cap=cap, ttl=3600)
+    sm = nats_runtime._BoundedSemaphoreMap(initial_value=1, cap=cap, ttl=3600)
 
     # Directly inject 2*cap+1 locked (stuck) semaphores into the internal store
     # without going through __getitem__ so that eviction is not triggered
@@ -1304,4 +1318,198 @@ async def test_publish_progress_sanitizes_subject_for_strict_nats_validation():
         f"skadia.enrichment.progress.{USER_ID}",
         "skadia.enrichment.progress",
         "skadia.enrichment.progress",
+    ]
+
+
+@pytest.mark.parametrize("cluster_fails", [False, True])
+@pytest.mark.parametrize("readiness_running", [False, True])
+@pytest.mark.asyncio
+async def test_analytics_dispatch_keeps_module_isolation_and_delivery_policy(
+    monkeypatch, cluster_fails, readiness_running
+):
+    calls = []
+    publisher = _FakePub()
+
+    class _Conn:
+        async def execute(self, query, *args):
+            calls.append(("cache", args))
+
+    async def get_pool():
+        return _FakePool(_Conn())
+
+    async def clusters(conn, user_id):
+        calls.append(("clusters", user_id))
+        if cluster_fails:
+            raise RuntimeError("synthetic clustering failure")
+        return [{"id": 42}]
+
+    async def readiness(conn, user_id, received_publisher):
+        assert received_publisher is publisher
+        calls.append(("readiness", user_id))
+        return {"refusal_reason": "already_running"} if readiness_running else {}
+
+    monkeypatch.setattr(nats_consumer, "get_pool", get_pool)
+    monkeypatch.setattr(nats_consumer, "cluster_activities", clusters)
+    monkeypatch.setattr(nats_consumer, "handle_readiness_message", readiness)
+    msg = _FakeMsg({"user_id": USER_ID})
+    before = nats_runtime.get_metrics()
+
+    await nats_consumer._process_analytics_message(msg, nc=None, publisher=publisher)
+
+    assert ("clusters", USER_ID) in calls
+    assert ("readiness", USER_ID) in calls
+    assert [args for name, args in calls if name == "cache"] == (
+        [] if cluster_fails else [(USER_ID, "clusters", '[{"id": 42}]')]
+    )
+    assert msg.acked == int(not readiness_running)
+    assert msg.naked == int(readiness_running)
+    after = nats_runtime.get_metrics()
+    assert after["active_tasks"] == before["active_tasks"]
+    assert after["errors_total"] - before["errors_total"] == int(cluster_fails)
+    assert after["clustering_errors_total"] - before["clustering_errors_total"] == int(cluster_fails)
+    assert after["processed_total"] - before["processed_total"] == int(not cluster_fails and not readiness_running)
+
+
+@pytest.mark.parametrize("delivery", [1, nats_consumer.MAX_RETRIES])
+@pytest.mark.asyncio
+async def test_analytics_dispatch_retries_pool_failure_until_terminal_delivery(monkeypatch, delivery):
+    async def get_pool():
+        raise RuntimeError("synthetic unavailable pool")
+
+    monkeypatch.setattr(nats_consumer, "get_pool", get_pool)
+    msg = _FakeMsg({"user_id": USER_ID})
+    msg.metadata.num_delivered = delivery
+    before = nats_runtime.get_metrics()
+
+    await nats_consumer._process_analytics_message(msg, nc=None, publisher=_FakePub())
+
+    assert msg.acked == int(delivery == nats_consumer.MAX_RETRIES)
+    assert msg.naked == int(delivery < nats_consumer.MAX_RETRIES)
+    assert nats_runtime.get_metrics()["active_tasks"] == before["active_tasks"]
+    assert nats_runtime.get_metrics()["errors_total"] == before["errors_total"] + 1
+
+
+@pytest.mark.asyncio
+async def test_document_heartbeat_timeout_cancels_work_and_stops_heartbeats(monkeypatch):
+    monkeypatch.setattr(nats_consumer, "DOCUMENT_IN_PROGRESS_INTERVAL_SECONDS", 0.001)
+    cancelled = asyncio.Event()
+    msg = _FakeMsg({})
+
+    async def work():
+        try:
+            await asyncio.Event().wait()
+        finally:
+            cancelled.set()
+
+    with pytest.raises(TimeoutError):
+        await nats_consumer._run_with_in_progress_heartbeat(msg, work(), 0.02)
+
+    assert cancelled.is_set()
+    heartbeat_count = msg.in_progress_calls
+    await asyncio.sleep(0.01)
+    assert msg.in_progress_calls == heartbeat_count
+
+
+@pytest.mark.asyncio
+async def test_document_heartbeat_wrapper_supports_messages_without_heartbeat():
+    async def work():
+        return "synthetic result"
+
+    assert await nats_consumer._run_with_in_progress_heartbeat(object(), work(), 1.0) == "synthetic result"
+
+
+@pytest.mark.parametrize("delivery", [1, nats_consumer.MAX_RETRIES])
+@pytest.mark.asyncio
+async def test_photo_dispatch_retries_and_records_terminal_failure(monkeypatch, delivery):
+    writes = []
+
+    class _Conn:
+        async def fetchrow(self, query, *args):
+            if "enable_photo_clip_embedding" in query:
+                return {"enable_photo_clip_embedding": True}
+            if query.startswith("SELECT activity_id"):
+                return {"activity_id": DOC_ID}
+            return {
+                "storage_backend": "local",
+                "storage_path": "user/media/synthetic-photo.jpg",
+                "file_type": "media",
+                "content_type": "image/jpeg",
+                "size_bytes": 1234,
+            }
+
+        async def fetchval(self, query, *args):
+            return 0
+
+        async def execute(self, query, *args):
+            writes.append((query, args))
+
+    async def unavailable_download(*args, **kwargs):
+        raise RuntimeError("synthetic storage failure")
+
+    clip = types.ModuleType("models.clip")
+    clip.embed_image = clip.embed_video_bytes = clip.is_video = None
+    monkeypatch.setitem(sys.modules, "models.clip", clip)
+    monkeypatch.setattr(nats_consumer, "download_user_file", unavailable_download)
+    msg = _FakeMsg({"photo_id": PHOTO_ID, "user_id": USER_ID, "file_id": FILE_ID})
+    msg.metadata.num_delivered = delivery
+    before = nats_runtime.get_metrics()
+
+    await nats_consumer._process_photo_embed(msg, _FakePool(_Conn()), nc=None)
+
+    terminal = delivery == nats_consumer.MAX_RETRIES
+    assert msg.acked == int(terminal)
+    assert msg.naked == int(not terminal)
+    assert len(writes) == int(terminal)
+    if terminal:
+        assert "INSERT INTO enrichment_errors" in writes[0][0]
+        assert writes[0][1] == (DOC_ID, f"Photo {PHOTO_ID}: synthetic storage failure")
+    after = nats_runtime.get_metrics()
+    assert after["active_tasks"] == before["active_tasks"]
+    assert after["errors_total"] == before["errors_total"] + 1
+    assert after["processed_total"] == before["processed_total"]
+
+
+@pytest.mark.asyncio
+async def test_photo_catchup_updates_progress_and_publishes_file_reference(monkeypatch):
+    writes = []
+    published = []
+
+    class _Conn:
+        async def fetch(self, query):
+            if "GROUP BY ap.user_id" in query:
+                return [{"user_id": USER_ID, "total": 3, "missing": 1}]
+            return [{"id": PHOTO_ID, "user_id": USER_ID, "file_id": FILE_ID, "content_type": "image/jpeg"}]
+
+        async def execute(self, query, *args):
+            writes.append((query, args))
+            return "UPDATE 0"
+
+    class _JS:
+        async def publish(self, subject, payload):
+            published.append((subject, json.loads(payload)))
+
+    async def stop_after_iteration(seconds):
+        assert seconds == 60
+        raise asyncio.CancelledError()
+
+    monkeypatch.setattr(nats_consumer.asyncio, "sleep", stop_after_iteration)
+
+    with pytest.raises(asyncio.CancelledError):
+        await nats_consumer._catchup_missing_embeddings(_FakePool(_Conn()), _JS())
+
+    assert writes[0][1] == (USER_ID, 2, 3)
+    assert "INSERT INTO background_jobs" in writes[1][0]
+    assert writes[1][1] == (USER_ID, 2, 3)
+    assert "SET status = 'completed'" in writes[2][0]
+    assert published == [
+        (
+            "skadia.photo.embed",
+            {
+                "photo_id": PHOTO_ID,
+                "user_id": USER_ID,
+                "file_id": FILE_ID,
+                "content_type": "image/jpeg",
+                "video_clip_frames": 4,
+            },
+        )
     ]
