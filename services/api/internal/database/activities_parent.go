@@ -267,8 +267,8 @@ func (db *DB) InsertActivityWithParent(ctx context.Context, userID string, data 
 			-- Virtual / stats flags ($30-$32)
 			$30, $31, $32,
 			-- Start/End Location ($33-$36)
-			CASE WHEN $33::float8 != 0 THEN ST_SetSRID(ST_MakePoint($34::float8, $33::float8), 4326) ELSE NULL END,
-			CASE WHEN $35::float8 != 0 THEN ST_SetSRID(ST_MakePoint($36::float8, $35::float8), 4326) ELSE NULL END,
+			CASE WHEN ($33::float8 != 0 OR $34::float8 != 0) THEN ST_SetSRID(ST_MakePoint($34::float8, $33::float8), 4326) ELSE NULL END,
+			CASE WHEN ($35::float8 != 0 OR $36::float8 != 0) THEN ST_SetSRID(ST_MakePoint($36::float8, $35::float8), 4326) ELSE NULL END,
 			-- File / Source ($37-$40)
 			$37, $38,
 			$39, $40,

@@ -176,14 +176,15 @@ func setParserSessionMetrics(b *setBuilder, data *model.ActivityData, includeSpo
 }
 
 // SetExpr leaves placeholder numbering to the caller. Each point binds a
-// latitude and a longitude, reusing the latitude for the missing-point check.
+// latitude and a longitude. A point is missing only when both are zero, so
+// positions on the equator or the prime meridian are kept.
 func setParserLocations(b *setBuilder, data *model.ActivityData) {
 	i := b.NextIdx()
 	b.SetExpr(fmt.Sprintf(
-		"start_location = CASE WHEN $%[1]d::float8 != 0 THEN ST_SetSRID(ST_MakePoint($%[2]d::float8, $%[1]d::float8), 4326) ELSE NULL END",
+		"start_location = CASE WHEN ($%[1]d::float8 != 0 OR $%[2]d::float8 != 0) THEN ST_SetSRID(ST_MakePoint($%[2]d::float8, $%[1]d::float8), 4326) ELSE NULL END",
 		i, i+1), data.StartLat, data.StartLng)
 	b.SetExpr(fmt.Sprintf(
-		"end_location = CASE WHEN $%[1]d::float8 != 0 THEN ST_SetSRID(ST_MakePoint($%[2]d::float8, $%[1]d::float8), 4326) ELSE NULL END",
+		"end_location = CASE WHEN ($%[1]d::float8 != 0 OR $%[2]d::float8 != 0) THEN ST_SetSRID(ST_MakePoint($%[2]d::float8, $%[1]d::float8), 4326) ELSE NULL END",
 		i+2, i+3), data.EndLat, data.EndLng)
 	b.idx += 4
 }
