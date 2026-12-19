@@ -189,8 +189,8 @@ class ReuseTest(TestCase):
             f"?event=pull_request&head_sha={head}&per_page=100&page={page}"
         )
 
-    def fresh_endpoint(self, workflow="tests.yml"):
-        query = urlencode({"branch": "main", "created": ">=2030-01-08T12:00:00Z"})
+    def fresh_endpoint(self, event="schedule", workflow="tests.yml"):
+        query = urlencode({"branch": "main", "created": ">=2030-01-08T12:00:00Z", "event": event})
         return f"repos/{REPO}/actions/workflows/{workflow}/runs?{query}&per_page=100&page=1"
 
     def manual_run(self, **changes):
@@ -199,8 +199,13 @@ class ReuseTest(TestCase):
         return run
 
     def set_fresh_runs(self):
-        runs = self.fresh_scheduled + self.fresh_manual
-        self.routes[self.fresh_endpoint()] = [ok({"total_count": len(runs), "workflow_runs": runs})]
+        for event, runs in (
+            ("schedule", self.fresh_scheduled),
+            ("workflow_dispatch", self.fresh_manual),
+        ):
+            self.routes[self.fresh_endpoint(event)] = [
+                ok({"total_count": len(runs), "workflow_runs": runs})
+            ]
 
     def commit_runs_endpoint(self, sha=None, workflow="tests.yml"):
         return (
@@ -255,6 +260,7 @@ class ReuseTest(TestCase):
         self.calls = [json.loads(line) for line in self.log.read_text().splitlines()]
         for call in self.calls:
             self.assertEqual(call[:3], ["api", "--method", "GET"], "the check only reads")
+            self.assertNotIn("--cache", call, "a repeated request must reach the service")
         return outputs
 
     def met(self, number):
@@ -746,8 +752,13 @@ class Condition6FullRun(ReuseTest):
         self.assert_full_run(6)
 
     def test_api_error(self):
-        self.routes[self.fresh_endpoint()] = [failing()]
-        self.assert_full_run(6)
+        for event in ("schedule", "workflow_dispatch"):
+            with self.subTest(event=event):
+                self.set_fresh_runs()
+                self.routes[self.fresh_endpoint(event)] = [failing()]
+                self.output.write_text("")
+                self.summary_file.write_text("")
+                self.assert_full_run(6)
 
     def test_invalid_age_limit(self):
         for value in ("two days", "nan", "inf", "0", "-5"):
@@ -762,7 +773,67 @@ class Condition6FullRun(ReuseTest):
         self.set_scheduled()
         self.assert_reuse(conditions=5)
         self.assertNotIn("| 6.", self.summary)
-        self.assertEqual(self.endpoint_calls(self.fresh_endpoint()), 0)
+        for event in ("schedule", "workflow_dispatch"):
+            self.assertEqual(self.endpoint_calls(self.fresh_endpoint(event)), 0)
+
+    # The freshness window is read per event, as one snapshot.
+
+    def test_freshness_window_is_read_per_event(self):
+        # Only these listings are routed: any other request for the window,
+        # such as one for the runs of all events, would fail the check.
+        self.assert_reuse()
+        window = [call[-1] for call in self.calls if "created=" in call[-1]]
+        self.assertEqual(
+            window,
+            [
+                self.fresh_endpoint("schedule"),
+                self.fresh_endpoint("workflow_dispatch"),
+                self.fresh_endpoint("schedule"),
+            ],
+        )
+
+    def scheduled_runs_change_while_read(self, *later):
+        # The stand-in answers the second request for the listing with the
+        # later state.
+        pending = self.scheduled_run(id=9, status="in_progress", conclusion=None)
+        self.set_commit_runs(self.scheduled_run(), pending)
+        self.routes[self.fresh_endpoint()] = [
+            ok({"total_count": 2, "workflow_runs": [self.scheduled_run(), pending]}),
+            ok({"total_count": len(later), "workflow_runs": list(later)}),
+        ]
+        self.assert_full_run(6)
+        self.assertIn("changed while the full runs were read", self.summary)
+
+    def test_scheduled_run_completing_while_the_window_is_read(self):
+        self.scheduled_runs_change_while_read(
+            self.scheduled_run(), self.scheduled_run(id=9, conclusion="failure")
+        )
+
+    def test_scheduled_run_vanishing_while_the_window_is_read(self):
+        self.scheduled_runs_change_while_read(self.scheduled_run())
+
+    def test_scheduled_run_appearing_while_the_window_is_read(self):
+        pending = self.scheduled_run(id=9, status="in_progress", conclusion=None)
+        self.scheduled_runs_change_while_read(
+            self.scheduled_run(),
+            pending,
+            self.scheduled_run(id=10, status="queued", conclusion=None),
+        )
+
+    def test_api_error_on_the_second_reading(self):
+        self.routes[self.fresh_endpoint()].append(failing())
+        self.assert_full_run(6)
+        self.assertEqual(self.endpoint_calls(self.fresh_endpoint()), 2)
+        self.assertEqual(self.endpoint_calls(self.commit_runs_endpoint()), 0)
+
+    def test_run_of_another_event_in_an_event_listing(self):
+        for event in ("push", "workflow_dispatch"):
+            with self.subTest(event=event):
+                self.set_scheduled(self.scheduled_run(), self.scheduled_run(id=9, event=event))
+                self.output.write_text("")
+                self.summary_file.write_text("")
+                self.assert_full_run(6)
+                self.assertIn("not a schedule run as requested", self.summary)
 
     # Manual full runs (workflow_dispatch) count like scheduled ones; the
     # newest completed run of either event decides.

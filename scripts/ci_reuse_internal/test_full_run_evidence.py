@@ -30,28 +30,38 @@ def run(**changes):
     return value | changes
 
 
+FRESH = ("schedule", "workflow_dispatch")
+
+
+def answer(runs):
+    return {"total_count": len(runs), "workflow_runs": runs}
+
+
 class EvidenceAPI:
-    """Never uses a process or network; returns independent response copies."""
+    """Never uses a process or network; returns independent response copies.
+
+    Answers the freshness window per requested event, and the runs of a
+    commit. An entry in later replaces the answer from the second request
+    for its listing on.
+    """
 
     def __init__(self, scheduled=None, manual=None, commit=None):
-        scheduled = [run()] if scheduled is None else scheduled
-        commit = [run()] if commit is None else commit
         self.answers = {
-            "fresh": {
-                "total_count": len(scheduled) + len(manual or []),
-                "workflow_runs": scheduled + (manual or []),
-            },
-            "commit": {
-                "total_count": len(commit),
-                "workflow_runs": commit,
-            },
+            "schedule": answer([run()] if scheduled is None else scheduled),
+            "workflow_dispatch": answer(manual or []),
+            "commit": answer([run()] if commit is None else commit),
         }
+        self.later = {}
         self.calls = []
+        self.keys = []
 
     def get(self, endpoint):
         self.calls.append(endpoint)
         query = parse_qs(urlsplit(endpoint).query)
-        key = "fresh" if "created" in query else "commit"
+        key = query.get("event", ["all events"])[0] if "created" in query else "commit"
+        self.keys.append(key)
+        if key in self.later and self.keys.count(key) > 1:
+            return deepcopy(self.later[key])
         return deepcopy(self.answers[key])
 
 
@@ -134,7 +144,7 @@ class FullRunEvidence(TestCase):
         self.assertFalse(self.check(EvidenceAPI([future], commit=[future])))
 
     def test_complete_metadata_is_required_on_every_evidence_listing(self):
-        for key in ("fresh", "commit"):
+        for key in (*FRESH, "commit"):
             for count in (None, True, "1", -1, 2, 1000, 1001):
                 api = EvidenceAPI()
                 api.answers[key]["total_count"] = count
@@ -146,20 +156,22 @@ class FullRunEvidence(TestCase):
                 self.assertFalse(self.check(api))
 
     def test_duplicate_ids_cannot_prove_complete_coverage(self):
-        for key in ("fresh", "commit"):
+        for key in (*FRESH, "commit"):
             api = EvidenceAPI()
-            api.answers[key] = {"total_count": 2, "workflow_runs": [run(), run()]}
+            twice = run(event=key) if key in FRESH else run()
+            api.answers[key] = {"total_count": 2, "workflow_runs": [twice, twice]}
             with self.subTest(key=key):
                 self.assertFalse(self.check(api))
 
     def test_mutable_multiple_pages_fall_back_without_further_requests(self):
-        for key in ("fresh", "commit"):
+        for key, calls in (("schedule", 1), ("workflow_dispatch", 2), ("commit", 4)):
             api = EvidenceAPI()
-            batch = [run(id=i + 1) for i in range(100)]
+            event = key if key in FRESH else "schedule"
+            batch = [run(id=i + 1, event=event) for i in range(100)]
             api.answers[key] = {"total_count": 101, "workflow_runs": batch}
             with self.subTest(key=key):
                 self.assertFalse(self.check(api))
-                self.assertLessEqual(len(api.calls), 2)
+                self.assertEqual(len(api.calls), calls)
                 self.assertTrue(all("page=2" not in call for call in api.calls))
 
     def test_complete_single_page_boundary_is_accepted(self):
@@ -169,9 +181,10 @@ class FullRunEvidence(TestCase):
     def test_freshness_queries_have_inclusive_lower_bound_and_no_status_filter(self):
         api = EvidenceAPI()
         self.assertTrue(self.check(api))
-        self.assertEqual(len(api.calls), 2)
-        for endpoint in api.calls[:1]:
+        self.assertEqual(len(api.calls), 4)
+        for endpoint in api.calls[:3]:
             query = parse_qs(urlsplit(endpoint).query)
+            self.assertEqual(query.get("branch"), ["main"])
             self.assertEqual(query.get("created"), [">=2030-01-08T12:00:00Z"])
             self.assertNotIn("status", query)
             self.assertEqual(query["per_page"], ["100"])
@@ -258,14 +271,40 @@ class FullRunEvidence(TestCase):
             )
         )
 
-    def test_fresh_events_share_one_bounded_response(self):
+    def test_fresh_window_is_read_per_event_as_one_snapshot(self):
         api = EvidenceAPI()
         self.assertTrue(self.check(api))
-        queries = [parse_qs(urlsplit(endpoint).query) for endpoint in api.calls]
-        fresh = [query for query in queries if "created" in query]
-        self.assertEqual(len(fresh), 1)
-        self.assertNotIn("event", fresh[0])
-        self.assertEqual(len(queries), 2)
+        self.assertEqual(api.keys, ["schedule", "workflow_dispatch", "schedule", "commit"])
+
+    def test_scheduled_runs_changing_while_the_window_is_read_block(self):
+        pending = run(id=2, status="in_progress", conclusion=None)
+        for later in (
+            [run(), pending | {"status": "completed", "conclusion": "failure"}],
+            [run(), pending | {"run_attempt": 2}],
+            [run(), pending | {"head_sha": OTHER_SHA}],
+            [run(), pending, run(id=3, status="queued", conclusion=None)],
+            [run()],
+            [pending],
+            [],
+        ):
+            with self.subTest(later=later):
+                api = EvidenceAPI(scheduled=[run(), pending], commit=[run(), pending])
+                api.later["schedule"] = answer(later)
+                with self.assertRaisesRegex(ci_reuse.ReuseError, "changed while"):
+                    ci_reuse.check_full_run(api, CFG, "tests.yml", 48, NOW)
+                self.assertEqual(api.keys, ["schedule", "workflow_dispatch", "schedule"])
+
+    def test_same_evidence_in_another_order_or_with_other_fields_is_unchanged(self):
+        pending = run(id=2, status="in_progress", conclusion=None)
+        api = EvidenceAPI(scheduled=[run(), pending], commit=[run(), pending])
+        api.later["schedule"] = answer([pending | {"updated_at": "2030-01-10T11:59:59Z"}, run()])
+        self.assertTrue(self.check(api))
+
+    def test_second_reading_must_be_complete_too(self):
+        api = EvidenceAPI()
+        api.later["schedule"] = {"total_count": 101, "workflow_runs": [run()]}
+        self.assertFalse(self.check(api))
+        self.assertEqual(api.keys, ["schedule", "workflow_dispatch", "schedule"])
 
     def test_non_full_commit_rows_must_match_branch_and_commit_filters(self):
         for changes in (
@@ -278,36 +317,54 @@ class FullRunEvidence(TestCase):
                 other = run(id=2, event="push") | changes
                 self.assertFalse(self.check(EvidenceAPI(commit=[run(), other])))
 
-    def test_unknown_fresh_event_cannot_disappear_during_classification(self):
-        for event in (None, "new_event", 42):
+    def test_event_listing_must_hold_only_the_requested_event(self):
+        for event in (None, "", "new_event", 42, "push", "workflow_dispatch"):
             with self.subTest(event=event):
-                self.assertFalse(self.check(EvidenceAPI(scheduled=[run(), run(id=2, event=event)])))
+                api = EvidenceAPI(scheduled=[run(), run(id=2, event=event)])
+                with self.assertRaisesRegex(ci_reuse.ReuseError, "not a schedule run"):
+                    ci_reuse.check_full_run(api, CFG, "tests.yml", 48, NOW)
+                self.assertEqual(api.keys, ["schedule"])
+        incomplete = run(id=2)
+        del incomplete["event"]
+        self.assertFalse(self.check(EvidenceAPI(scheduled=[run(), incomplete])))
+        api = EvidenceAPI(manual=[run(id=2)])
+        with self.assertRaisesRegex(ci_reuse.ReuseError, "not a workflow_dispatch run"):
+            ci_reuse.check_full_run(api, CFG, "tests.yml", 48, NOW)
 
-    def test_known_other_fresh_events_do_not_count_as_full_runs(self):
-        other = run(id=2, event="push", conclusion="failure", created_at="2030-01-10T08:00:00Z")
-        self.assertTrue(self.check(EvidenceAPI(scheduled=[other, run()])))
+    def test_run_listed_under_both_events_blocks(self):
+        api = EvidenceAPI(manual=[run(event="workflow_dispatch")])
+        with self.assertRaisesRegex(ci_reuse.ReuseError, "more than one full-run event"):
+            ci_reuse.check_full_run(api, CFG, "tests.yml", 48, NOW)
+        self.assertEqual(api.keys, ["schedule", "workflow_dispatch", "schedule"])
 
-    def test_non_full_fresh_rows_must_match_branch_and_time_filters(self):
-        for changes in (
-            {"head_branch": "topic"},
-            {"head_sha": None},
-            {"created_at": "2029-01-01T12:00:00Z"},
-            {"created_at": None},
+    def test_fresh_rows_must_match_branch_and_time_filters(self):
+        for changes, message in (
+            ({"head_branch": "topic"}, "unexpected branch"),
+            ({"head_sha": None}, "without a commit"),
+            ({"created_at": "2029-01-01T12:00:00Z"}, "outside the requested freshness window"),
+            ({"created_at": None}, "without a readable creation time"),
         ):
-            with self.subTest(changes=changes):
-                other = run(id=2, event="push") | changes
-                self.assertFalse(self.check(EvidenceAPI(scheduled=[run(), other])))
+            for event in FRESH:
+                with self.subTest(changes=changes, event=event):
+                    other = run(id=2, event=event, status="queued", conclusion=None) | changes
+                    api = EvidenceAPI(**{"manual" if event != "schedule" else "scheduled": [other]})
+                    with self.assertRaisesRegex(ci_reuse.ReuseError, message):
+                        ci_reuse.check_full_run(api, CFG, "tests.yml", 48, NOW)
 
-    def test_other_event_volume_requires_full_ci_without_extra_queries(self):
-        api = EvidenceAPI(scheduled=[run()] + [run(id=i + 2, event="push") for i in range(100)])
+    def test_runs_of_other_events_are_not_requested(self):
+        # The window is asked per full-run event only, so the pushes to a
+        # busy branch are never listed and cannot exhaust the page bound.
+        api = EvidenceAPI()
+        api.answers["all events"] = answer([run(id=i + 2, event="push") for i in range(101)])
+        self.assertTrue(self.check(api))
+        self.assertNotIn("all events", api.keys)
+
+    def test_full_run_volume_beyond_one_page_requires_full_ci(self):
+        batch = [run(id=i + 1) for i in range(101)]
+        api = EvidenceAPI(scheduled=batch, commit=batch)
+        api.answers["schedule"]["workflow_runs"] = batch[:100]
         self.assertFalse(self.check(api))
-        self.assertEqual(len(api.calls), 1)
-
-    def test_known_non_full_observation_cannot_change_identity(self):
-        other = run(id=2, event="push")
-        self.assertFalse(
-            self.check(EvidenceAPI([run(), other], commit=[run(), other | {"event": "release"}]))
-        )
+        self.assertEqual(api.keys, ["schedule"])
 
     def test_empty_commit_listing_requires_full_ci(self):
         self.assertFalse(self.check(EvidenceAPI(commit=[])))
