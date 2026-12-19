@@ -128,51 +128,68 @@ const PARAM_MAP: Record<string, string> = {
   isVirtual: 'is_virtual',
 }
 
+function readFilters(params: URLSearchParams): AnalyticsFilterState {
+  const get = (key: keyof AnalyticsFilterState) => params.get(PARAM_MAP[key])
+  const text = (key: keyof AnalyticsFilterState) => get(key) || ''
+  const list = (key: keyof AnalyticsFilterState) => get(key)?.split(',').filter(Boolean) || []
+  const triState = (key: keyof AnalyticsFilterState) => {
+    const value = get(key)
+    return value === null ? null : value === 'true'
+  }
+
+  // This order also defines API query strings used as cache keys.
+  return {
+    from: text('from'),
+    to: text('to'),
+    sportTypes: list('sportTypes'),
+    tags: list('tags'),
+    weather: text('weather'),
+    tempMin: text('tempMin'),
+    tempMax: text('tempMax'),
+    timeOfDay: list('timeOfDay'),
+    intensity: list('intensity'),
+    distMin: text('distMin'),
+    distMax: text('distMax'),
+    elevMin: text('elevMin'),
+    elevMax: text('elevMax'),
+    gearId: text('gearId'),
+    isCommute: text('isCommute'),
+    isRace: text('isRace'),
+    paceMin: text('paceMin'),
+    paceMax: text('paceMax'),
+    countries: list('countries'),
+    seasons: list('seasons'),
+    weekdays:
+      get('weekdays')
+        ?.split(',')
+        .map(Number)
+        .filter(n => !isNaN(n)) || [],
+    hrMin: text('hrMin'),
+    hrMax: text('hrMax'),
+    powerMin: text('powerMin'),
+    powerMax: text('powerMax'),
+    includeTags: list('includeTags'),
+    excludeTags: list('excludeTags'),
+    includeGear: list('includeGear'),
+    excludeGear: list('excludeGear'),
+    isElectric: triState('isElectric'),
+    isIndoor: triState('isIndoor'),
+    isVirtual: triState('isVirtual'),
+  }
+}
+
+function encodeFilterValue(key: string, value: unknown): string | null {
+  if (Array.isArray(value)) return value.length > 0 ? value.join(',') : null
+  if (key === 'isElectric' || key === 'isIndoor' || key === 'isVirtual') {
+    return value === null || value === undefined ? null : String(value)
+  }
+  // Saved presets are not validated: retain their existing truthy scalar conversion.
+  return value ? String(value) : null
+}
+
 export function useAnalyticsFilters() {
   const [searchParams, setSearchParams] = useSearchParams()
-
-  const filters = useMemo<AnalyticsFilterState>(
-    () => ({
-      from: searchParams.get('from') || '',
-      to: searchParams.get('to') || '',
-      sportTypes: searchParams.get('sport_type')?.split(',').filter(Boolean) || [],
-      tags: searchParams.get('tags')?.split(',').filter(Boolean) || [],
-      weather: searchParams.get('weather') || '',
-      tempMin: searchParams.get('temp_min') || '',
-      tempMax: searchParams.get('temp_max') || '',
-      timeOfDay: searchParams.get('time_of_day')?.split(',').filter(Boolean) || [],
-      intensity: searchParams.get('intensity')?.split(',').filter(Boolean) || [],
-      distMin: searchParams.get('dist_min') || '',
-      distMax: searchParams.get('dist_max') || '',
-      elevMin: searchParams.get('elev_min') || '',
-      elevMax: searchParams.get('elev_max') || '',
-      gearId: searchParams.get('gear_id') || '',
-      isCommute: searchParams.get('is_commute') || '',
-      isRace: searchParams.get('is_race') || '',
-      paceMin: searchParams.get('pace_min') || '',
-      paceMax: searchParams.get('pace_max') || '',
-      countries: searchParams.get('country')?.split(',').filter(Boolean) || [],
-      seasons: searchParams.get('season')?.split(',').filter(Boolean) || [],
-      weekdays:
-        searchParams
-          .get('weekday')
-          ?.split(',')
-          .map(Number)
-          .filter(n => !isNaN(n)) || [],
-      hrMin: searchParams.get('hr_min') || '',
-      hrMax: searchParams.get('hr_max') || '',
-      powerMin: searchParams.get('power_min') || '',
-      powerMax: searchParams.get('power_max') || '',
-      includeTags: searchParams.get('include_tags')?.split(',').filter(Boolean) || [],
-      excludeTags: searchParams.get('exclude_tags')?.split(',').filter(Boolean) || [],
-      includeGear: searchParams.get('include_gear')?.split(',').filter(Boolean) || [],
-      excludeGear: searchParams.get('exclude_gear')?.split(',').filter(Boolean) || [],
-      isElectric: searchParams.has('is_electric') ? searchParams.get('is_electric') === 'true' : null,
-      isIndoor: searchParams.has('is_indoor') ? searchParams.get('is_indoor') === 'true' : null,
-      isVirtual: searchParams.has('is_virtual') ? searchParams.get('is_virtual') === 'true' : null,
-    }),
-    [searchParams],
-  )
+  const filters = useMemo(() => readFilters(searchParams), [searchParams])
 
   const setFilters = useCallback(
     (updates: Partial<AnalyticsFilterState>) => {
@@ -181,17 +198,9 @@ export function useAnalyticsFilters() {
           const next = new URLSearchParams(prev)
           for (const [key, value] of Object.entries(updates)) {
             const paramKey = PARAM_MAP[key] || key
-            if (Array.isArray(value)) {
-              if (value.length > 0) next.set(paramKey, value.join(','))
-              else next.delete(paramKey)
-            } else if (key === 'isElectric' || key === 'isIndoor' || key === 'isVirtual') {
-              if (value === null || value === undefined) next.delete(paramKey)
-              else next.set(paramKey, String(value))
-            } else if (value) {
-              next.set(paramKey, String(value))
-            } else {
-              next.delete(paramKey)
-            }
+            const encoded = encodeFilterValue(key, value)
+            if (encoded === null) next.delete(paramKey)
+            else next.set(paramKey, encoded)
           }
           return next
         },
@@ -205,13 +214,8 @@ export function useAnalyticsFilters() {
     const params = new URLSearchParams()
     for (const [key, value] of Object.entries(filters)) {
       const paramKey = PARAM_MAP[key] || key
-      if (Array.isArray(value) && value.length > 0) {
-        params.set(paramKey, value.join(','))
-      } else if (key === 'isElectric' || key === 'isIndoor' || key === 'isVirtual') {
-        if (value !== null && value !== undefined) params.set(paramKey, String(value))
-      } else if (typeof value === 'string' && value) {
-        params.set(paramKey, value)
-      }
+      const encoded = encodeFilterValue(key, value)
+      if (encoded !== null) params.set(paramKey, encoded)
     }
     return params.toString()
   }, [filters])
