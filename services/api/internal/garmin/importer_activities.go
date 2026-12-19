@@ -53,7 +53,7 @@ func (a *ActivitiesImporter) Detect(src ExportSource) (bool, int, error) {
 	// we read the first 256 bytes to check the file_id type (activity = 4).
 	count := 0
 	for _, z := range zips {
-		zr, err := zip.OpenReader(filepath.Join(src.BaseDir(), z))
+		zr, err := openActivityZIP(filepath.Join(src.BaseDir(), z))
 		if err != nil {
 			continue
 		}
@@ -95,7 +95,7 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 	var allFiles []fileRef
 
 	for _, z := range zips {
-		zr, err := zip.OpenReader(filepath.Join(params.Source.BaseDir(), z))
+		zr, err := openActivityZIP(filepath.Join(params.Source.BaseDir(), z))
 		if err != nil {
 			slog.Warn("garmin activities: cannot open zip", "zip", z, "error", err)
 			continue
@@ -530,6 +530,21 @@ func extractActivityID(filename string) int64 {
 	return id
 }
 
+// openActivityZIP transfers ownership only when opening succeeds.
+func openActivityZIP(path string) (*zip.ReadCloser, error) {
+	return finishActivityZIPOpen(zip.OpenReader(path))
+}
+
+func finishActivityZIPOpen(reader *zip.ReadCloser, err error) (*zip.ReadCloser, error) {
+	if err != nil {
+		if reader != nil {
+			_ = reader.Close()
+		}
+		return nil, err
+	}
+	return reader, nil
+}
+
 type activityZIP struct {
 	reader  *zip.ReadCloser
 	entries map[string]*zip.File
@@ -540,7 +555,7 @@ type activityZIP struct {
 func readFileFromZipCached(cache map[string]activityZIP, zipPath, fileName string) ([]byte, error) {
 	archive, ok := cache[zipPath]
 	if !ok {
-		reader, err := zip.OpenReader(zipPath)
+		reader, err := openActivityZIP(zipPath)
 		if err != nil {
 			return nil, fmt.Errorf("open zip %s: %w", zipPath, err)
 		}
