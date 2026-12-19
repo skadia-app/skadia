@@ -156,7 +156,7 @@ export function useSegmentTrackMap(
   // Click effects rerun when a delayed basemap allows map creation above.
   // ── Click-to-place: lat-corrected nearest-point (track) ──────────────────
   useEffect(() => {
-    if (!hasStyle || mode !== 'track') return
+    if (!hasStyle || mode !== 'track' || editedTrackPoints.length < 2) return
     const map = mapRef.current
     if (!map) return
     const handler = (e: maplibregl.MapMouseEvent) => {
