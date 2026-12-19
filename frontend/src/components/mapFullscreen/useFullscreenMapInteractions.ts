@@ -1,4 +1,4 @@
-import { useRef, useCallback, type RefObject } from 'react'
+import { useRef, useCallback, useEffect, type RefObject } from 'react'
 import * as maplibregl from '@/lib/maplibre'
 import type { StreamPoint } from '@/api/types'
 import { buildTrackMapFitTarget } from '../activity/trackMapZoom'
@@ -7,8 +7,52 @@ export function useFullscreenMapInteractions(
   mapRef: RefObject<maplibregl.Map | null>,
   streams: StreamPoint[],
   coordinates: [number, number][],
+  applyCameraFit: (map: maplibregl.Map, runFit: (duration: number) => void) => void,
 ) {
   const markerRef = useRef<maplibregl.Marker | null>(null)
+  const pendingFitRef = useRef<{ map: maplibregl.Map; cancel: () => void } | null>(null)
+  const cancelPendingFit = useCallback(() => pendingFitRef.current?.cancel(), [])
+  useEffect(() => cancelPendingFit, [cancelPendingFit])
+  useEffect(() => {
+    if (pendingFitRef.current?.map !== mapRef.current) cancelPendingFit()
+  })
+
+  const fitWhenReady = useCallback(
+    (map: maplibregl.Map, applyFit: () => void) => {
+      cancelPendingFit()
+      if (map.isStyleLoaded()) {
+        applyFit()
+        return
+      }
+      let canceled = false
+      const cancel = () => {
+        canceled = true
+        map.off('style.load', apply)
+        map.off('load', apply)
+        map.off('render', apply)
+        map.off('remove', cancel)
+        if (pendingFitRef.current?.cancel === cancel) pendingFitRef.current = null
+      }
+      const apply = () => {
+        if (canceled) return
+        if (mapRef.current !== map) {
+          cancel()
+          return
+        }
+        if (!map.isStyleLoaded()) return
+        cancel()
+        applyFit()
+      }
+      pendingFitRef.current = { map, cancel }
+      // Sources can finish after style.load, including during later tile loads.
+      // Observe rendering only while an explicit camera request is pending.
+      map.on('style.load', apply)
+      map.on('load', apply)
+      map.on('render', apply)
+      map.on('remove', cancel)
+    },
+    [mapRef, cancelPendingFit],
+  )
   // ── Move hover marker on map ──────────────────────────────────────────────
   const moveMarker = useCallback(
     (index: number | null) => {
@@ -36,6 +80,28 @@ export function useFullscreenMapInteractions(
     [coordinates, streams],
   )
 
+  const fitCamera = useCallback(
+    (map: maplibregl.Map, bounds: maplibregl.LngLatBounds, options: { padding: number; maxZoom: number }) => {
+      const { clientWidth, clientHeight } = map.getCanvas()
+      const { top = 0, bottom = 0, left = 0, right = 0 } = map.getPadding()
+      if (clientWidth <= left + right + 2 * options.padding || clientHeight <= top + bottom + 2 * options.padding)
+        return
+
+      try {
+        const camera = map.cameraForBounds(bounds, options)
+        if (!camera || !Number.isFinite(camera.zoom)) return
+      } catch (error) {
+        // The native camera viewport can lag the CSS size. At zero available space
+        // the fit can produce a NaN center instead of returning undefined.
+        if (error instanceof Error && error.message === 'Invalid LngLat object: (NaN, NaN)') return
+        throw error
+      }
+
+      applyCameraFit(map, duration => map.fitBounds(bounds, { ...options, duration }))
+    },
+    [applyCameraFit],
+  )
+
   // ── Highlight map segment on zoom ─────────────────────────────────────────
   // Note: line-color/opacity overrides removed — useMetricColoring is authoritative for track-line
   // paint properties. Brush only does fitBounds zoom to the selected segment.
@@ -53,14 +119,13 @@ export function useFullscreenMapInteractions(
         if (segCoords.length >= 2) {
           const bounds = new maplibregl.LngLatBounds()
           for (const c of segCoords) bounds.extend(c)
-          map.fitBounds(bounds, { padding: 50, maxZoom: 18, duration: 600 })
+          fitCamera(map, bounds, { padding: 50, maxZoom: 18 })
         }
       }
 
-      if (map.isStyleLoaded()) applyHighlight()
-      else map.once('load', applyHighlight)
+      fitWhenReady(map, applyHighlight)
     },
-    [streams],
+    [streams, fitWhenReady, fitCamera],
   )
 
   const clearMapHighlight = useCallback(() => {
@@ -74,12 +139,11 @@ export function useFullscreenMapInteractions(
 
       const bounds = new maplibregl.LngLatBounds()
       for (const c of target.coordinates) bounds.extend(c)
-      map.fitBounds(bounds, { padding: 60, maxZoom: target.maxZoom, duration: 600 })
+      fitCamera(map, bounds, { padding: 60, maxZoom: target.maxZoom })
     }
 
-    if (map.isStyleLoaded()) apply()
-    else map.once('load', apply)
-  }, [coordinates])
+    fitWhenReady(map, apply)
+  }, [coordinates, streams, fitWhenReady, fitCamera])
 
   return { moveMarker, highlightMapSegment, clearMapHighlight }
 }
