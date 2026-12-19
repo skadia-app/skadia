@@ -1,0 +1,217 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import '@testing-library/jest-dom'
+import { MemoryRouter } from 'react-router-dom'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { createTag, deleteTagZone, fetchTags, updateTag, upsertTagZone, type Tag } from '@/api/tags'
+import { i18n } from '@/i18n/i18n'
+import TagsPage from './TagsPage'
+
+vi.mock('@/api/tags', async () => ({
+  fetchTags: vi.fn(async () => []),
+  createTag: vi.fn(),
+  updateTag: vi.fn(),
+  deleteTag: vi.fn(),
+  getTagDeleteImpact: vi.fn(),
+  getTagMergePreview: vi.fn(),
+  mergeTags: vi.fn(),
+  fetchTagActivities: vi.fn(async () => []),
+  unassignActivitiesFromTag: vi.fn(),
+  upsertTagZone: vi.fn(),
+  deleteTagZone: vi.fn(),
+  deleteOrphanTag: vi.fn(),
+  seedDefaultTags: vi.fn(async () => ({ created: 0 })),
+}))
+
+vi.mock('maplibre-gl', () => {
+  const api = { Map: vi.fn(), Marker: vi.fn() }
+  return { ...api, default: api }
+})
+
+vi.mock('@/components/ZoneEditor', () => ({
+  default: ({ onChange, value }: { onChange: (value: unknown) => void; value: { mode: string } }) => (
+    <button
+      type="button"
+      onClick={() =>
+        onChange(
+          value.mode === 'circle'
+            ? { mode: 'circle', center: [8, 9], radiusM: 250 }
+            : {
+                mode: 'polygon',
+                polygon: {
+                  type: 'Polygon',
+                  coordinates: [
+                    [
+                      [4, 5],
+                      [6, 5],
+                      [4, 7],
+                      [4, 5],
+                    ],
+                  ],
+                },
+              },
+        )
+      }
+    >
+      Set zone
+    </button>
+  ),
+}))
+vi.mock('@/hooks/useBaseMapStyle', () => ({ useBaseMapStyle: () => ({ style: null, styleKey: null }) }))
+
+vi.mock('@/lib/modal', () => ({ useModal: () => ({ openModal: vi.fn() }) }))
+
+function makeTag(overrides: Partial<Tag>): Tag {
+  return {
+    id: 'tag-1',
+    name: 'Tag',
+    category: 'custom',
+    color: '#6366f1',
+    text_color: '#ffffff',
+    description: '',
+    is_system: false,
+    system_code: null,
+    is_auto: false,
+    conditions: null,
+    conditions_logic: 'and',
+    condition_groups: null,
+    activity_count: 0,
+    created_at: '2026-01-01T00:00:00Z',
+    ...overrides,
+  }
+}
+
+function renderTagsPage(initialEntry = '/workshop/tags') {
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false, staleTime: 60_000 }, mutations: { retry: false } },
+  })
+  const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries')
+  const rendered = render(
+    <QueryClientProvider client={queryClient}>
+      <MemoryRouter initialEntries={[initialEntry]}>
+        <TagsPage />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  )
+  return { ...rendered, queryClient, invalidateSpy }
+}
+
+describe('TagsPage editor persistence', () => {
+  beforeEach(async () => {
+    await i18n.changeLanguage('en')
+    Element.prototype.scrollIntoView = vi.fn()
+    vi.clearAllMocks()
+  })
+
+  const locatedTag = () =>
+    makeTag({
+      id: 'zone-tag',
+      name: 'Zone tag',
+      lat: 5,
+      lng: 4,
+      zone: {
+        id: 'zone-1',
+        tag_id: 'zone-tag',
+        zone_type: 'circle',
+        center: [4, 5],
+        radius_m: 100,
+        created_at: '2026-01-01T00:00:00Z',
+        updated_at: '2026-01-01T00:00:00Z',
+      },
+    })
+
+  it('creates a trimmed tag without location and closes the form on success', async () => {
+    vi.mocked(fetchTags).mockResolvedValue([])
+    vi.mocked(createTag).mockResolvedValue(makeTag({ name: 'New tag' }))
+    renderTagsPage()
+    fireEvent.click(await screen.findByRole('button', { name: 'Create tag' }))
+    fireEvent.change(screen.getByPlaceholderText('Tag name'), { target: { value: '  New tag  ' } })
+    fireEvent.change(screen.getByPlaceholderText('Optional description'), { target: { value: '  Description  ' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Create' }))
+    await waitFor(() =>
+      expect(createTag).toHaveBeenCalledWith({
+        name: 'New tag',
+        color: '#f97316',
+        text_color: '#000000',
+        description: 'Description',
+        lat: undefined,
+        lng: undefined,
+      }),
+    )
+    await waitFor(() => expect(screen.queryByPlaceholderText('Tag name')).toBeNull())
+    expect(upsertTagZone).not.toHaveBeenCalled()
+  })
+
+  it('updates coordinates before persisting a radius zone', async () => {
+    const tag = locatedTag()
+    vi.mocked(fetchTags).mockResolvedValue([tag])
+    vi.mocked(updateTag).mockResolvedValue(tag)
+    renderTagsPage('/workshop/tags?edit=zone-tag')
+    fireEvent.click(await screen.findByRole('button', { name: 'Set zone' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() =>
+      expect(upsertTagZone).toHaveBeenCalledWith(tag.id, {
+        zone_type: 'circle',
+        center: [8, 9],
+        radius_m: 250,
+        polygon: undefined,
+      }),
+    )
+    expect(updateTag).toHaveBeenCalledWith(tag.id, expect.objectContaining({ lat: 9, lng: 8 }))
+    expect(vi.mocked(updateTag).mock.invocationCallOrder[0]).toBeLessThan(
+      vi.mocked(upsertTagZone).mock.invocationCallOrder[0],
+    )
+    expect(deleteTagZone).not.toHaveBeenCalled()
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Save' })).toBeNull())
+  })
+
+  it.each(['Point', 'Location'])('deletes an existing zone when choosing %s', async mode => {
+    const tag = locatedTag()
+    vi.mocked(fetchTags).mockResolvedValue([tag])
+    vi.mocked(updateTag).mockResolvedValue(tag)
+    vi.mocked(deleteTagZone).mockResolvedValue(undefined)
+    renderTagsPage('/workshop/tags?edit=zone-tag')
+    fireEvent.click(await screen.findByRole('button', { name: mode === 'Location' ? /Location/ : mode }))
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(deleteTagZone).toHaveBeenCalledWith(tag.id))
+    expect(updateTag).toHaveBeenCalledWith(
+      tag.id,
+      expect.objectContaining({
+        lat: mode === 'Point' ? 5 : null,
+        lng: mode === 'Point' ? 4 : null,
+      }),
+    )
+    expect(upsertTagZone).not.toHaveBeenCalled()
+  })
+
+  it('serializes a polygon and keeps the editor open when zone persistence fails', async () => {
+    const tag = locatedTag()
+    vi.mocked(fetchTags).mockResolvedValue([tag])
+    vi.mocked(updateTag).mockResolvedValue(tag)
+    vi.mocked(upsertTagZone).mockRejectedValueOnce(new Error('Zone unavailable'))
+    renderTagsPage('/workshop/tags?edit=zone-tag')
+    fireEvent.click(await screen.findByRole('button', { name: 'Polygon' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Set zone' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    expect(await screen.findByText('Error: Zone unavailable')).toBeInTheDocument()
+    expect(upsertTagZone).toHaveBeenCalledWith(tag.id, {
+      zone_type: 'polygon',
+      center: undefined,
+      radius_m: undefined,
+      polygon: JSON.stringify({
+        type: 'Polygon',
+        coordinates: [
+          [
+            [4, 5],
+            [6, 5],
+            [4, 7],
+            [4, 5],
+          ],
+        ],
+      }),
+    })
+    expect(updateTag).toHaveBeenCalledWith(tag.id, expect.objectContaining({ lat: 5.5, lng: 4.5 }))
+    expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled()
+  })
+})
