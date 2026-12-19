@@ -1,6 +1,5 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import type { TFunction } from 'i18next'
-import type { LngLatLike } from 'maplibre-gl'
 import * as maplibregl from '@/lib/maplibre'
 import type { StreamPoint } from '@/api/types'
 import type { UseBaseMapStyleResult } from '@/hooks/useBaseMapStyle'
@@ -11,6 +10,32 @@ import { escapeHtml } from '@/lib/html'
 import { FULLSCREEN_SUMMITS_LAYER } from './summitConstants'
 
 const BASE_LAYER_GAP_THRESHOLD_M = 100
+
+function readCamera(map: maplibregl.Map) {
+  return {
+    center: map.getCenter(),
+    zoom: map.getZoom(),
+    bearing: map.getBearing(),
+    pitch: map.getPitch(),
+    roll: map.getRoll(),
+  }
+}
+
+type FullscreenCamera = ReturnType<typeof readCamera>
+type PendingCameraRestore =
+  | { kind: 'style'; camera: Pick<FullscreenCamera, 'center' | 'zoom'> }
+  | { kind: 'fit'; camera: FullscreenCamera }
+
+function sameCamera(a: FullscreenCamera, b: FullscreenCamera) {
+  return (
+    a.center.lng === b.center.lng &&
+    a.center.lat === b.center.lat &&
+    a.zoom === b.zoom &&
+    a.bearing === b.bearing &&
+    a.pitch === b.pitch &&
+    a.roll === b.roll
+  )
+}
 
 /**
  * Split a sequence of [lng, lat] points into segments at GPS teleport gaps.
@@ -72,7 +97,22 @@ export function useFullscreenMapLifecycle(
   { streams, coordinates, sportColor, resolvedStyle, resolvedStyleKey, t, formatElevation }: FullscreenMapInput,
 ) {
   const { mapContainerRef, mapRef, photoCleanupRef, setMapLoaded, setMapInstance, setStyleVersion } = state
-  const pendingCameraRestoreRef = useRef<{ center: LngLatLike; zoom: number } | null>(null)
+  const pendingCameraRestoreRef = useRef<PendingCameraRestore | null>(null)
+  const applyCameraFit = useCallback((map: maplibregl.Map, runFit: (duration: number) => void) => {
+    const pendingRestore = pendingCameraRestoreRef.current
+    if (!pendingRestore) {
+      runFit(600)
+      return
+    }
+
+    const before = readCamera(map)
+    // Move before a later style.load can apply its defaults and interrupt the first frame.
+    runFit(0)
+    if (pendingCameraRestoreRef.current !== pendingRestore) return
+    const camera = readCamera(map)
+    // An unchanged camera may still receive style defaults. Keep its explicit target to restore.
+    pendingCameraRestoreRef.current = sameCamera(before, camera) ? { kind: 'fit', camera } : null
+  }, [])
   const initialFitDoneRef = useRef(false)
   // Map event handlers are registered once per map instance; they read the
   // current translation and unit formatter through these refs.
@@ -204,9 +244,22 @@ export function useFullscreenMapLifecycle(
         setMapLoaded(true)
       })
 
+      map.on('move', event => {
+        const restore = pendingCameraRestoreRef.current
+        // A later user gesture supersedes the fallback; style defaults do not.
+        if (
+          mapRef.current === m &&
+          event.originalEvent &&
+          restore?.kind === 'fit' &&
+          !sameCamera(readCamera(m), restore.camera)
+        ) {
+          pendingCameraRestoreRef.current = null
+        }
+      })
+
       map.on('style.load', () => {
         if (pendingCameraRestoreRef.current) {
-          map!.jumpTo(pendingCameraRestoreRef.current)
+          map!.jumpTo(pendingCameraRestoreRef.current.camera)
           pendingCameraRestoreRef.current = null
         }
         addTrackLayers(map!)
@@ -235,6 +288,7 @@ export function useFullscreenMapLifecycle(
 
     return () => {
       disposed = true
+      pendingCameraRestoreRef.current = null
       ro.disconnect()
       initMapRef.current = null
       photoCleanupRef.current?.()
@@ -262,9 +316,11 @@ export function useFullscreenMapLifecycle(
     if (!map || !resolvedStyle || !resolvedStyleKey || appliedStyleKeyRef.current === resolvedStyleKey) return
     appliedStyleKeyRef.current = resolvedStyleKey
     pendingCameraRestoreRef.current = {
-      center: map.getCenter() as LngLatLike,
-      zoom: map.getZoom(),
+      kind: 'style',
+      camera: { center: map.getCenter(), zoom: map.getZoom() },
     }
     map.setStyle(resolvedStyle)
   }, [resolvedStyle, resolvedStyleKey])
+
+  return applyCameraFit
 }

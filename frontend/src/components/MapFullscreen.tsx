@@ -112,7 +112,7 @@ export default function MapFullscreen({
     }
   }, [])
 
-  useFullscreenMapLifecycle(mapState, {
+  const applyCameraFit = useFullscreenMapLifecycle(mapState, {
     streams,
     coordinates,
     sportColor,
@@ -128,6 +128,7 @@ export default function MapFullscreen({
     mapRef,
     streams,
     coordinates,
+    applyCameraFit,
   )
 
   const chart = useFullscreenChart({
