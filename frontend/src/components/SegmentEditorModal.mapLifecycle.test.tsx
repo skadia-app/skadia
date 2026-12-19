@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { act, fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import type { LayerSpecification, StyleSpecification } from 'maplibre-gl'
 import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -11,6 +11,7 @@ type Listener = (event: MapEvent) => void
 
 const baseMap = vi.hoisted(() => ({ style: null as StyleSpecification | null }))
 const style: StyleSpecification = { version: 8, sources: {}, layers: [] }
+const createCheckpointCourse = vi.hoisted(() => vi.fn(async () => ({ id: 'course-test', name: 'Test course' })))
 
 const maps: TestMap[] = []
 
@@ -22,10 +23,12 @@ class TestDraw {
     this.features = features
     this.render(features)
   }
+  deleteAll = () => this.set({ type: 'FeatureCollection', features: [] })
 }
 
 class TestMap {
   controls = new Set<TestDraw>()
+  draw: TestDraw | undefined
   private canvas = document.createElement('canvas')
   private listeners = new Map<string, Set<Listener>>()
   private sources = new Map<string, { data: GeoJSON.GeoJSON; setData(data: GeoJSON.GeoJSON): void }>()
@@ -57,12 +60,13 @@ class TestMap {
   fitBounds = () => {}
   getCenter = () => ({ lng: 12, lat: 47 })
   getZoom = () => 12
-  jumpTo = () => {}
-  setStyle = () => {
+  jumpTo = vi.fn()
+  setStyle = vi.fn(() => {
     this.sources.clear()
     this.layers.clear()
-  }
+  })
   addControl(draw: TestDraw) {
+    this.draw = draw
     this.controls.add(draw)
     // Reattaching the drawing control creates a new, empty feature store.
     draw.set({ type: 'FeatureCollection', features: [] })
@@ -72,6 +76,8 @@ class TestMap {
   removeControl(draw: TestDraw) {
     this.controls.delete(draw)
     draw.render = () => {}
+    this.draw = undefined
+    draw.deleteAll()
     this.sources.delete('mapbox-gl-draw-cold')
   }
   remove = () => this.listeners.clear()
@@ -111,6 +117,10 @@ vi.mock('@/hooks/useBaseMapStyle', () => ({
     isLoading: !baseMap.style,
   }),
 }))
+vi.mock('@/api/segments', async importOriginal => ({
+  ...(await importOriginal<typeof import('@/api/segments')>()),
+  createCheckpointCourse,
+}))
 vi.mock('@/hooks/useCapabilities', () => ({ useCapabilities: () => ({}) }))
 vi.mock('@/providers/UserProvider', () => ({ useUser: () => ({ locale: 'de', units: 'metric' }) }))
 // The track chart requires a canvas renderer; this test asserts the actual map preview instead.
@@ -122,7 +132,11 @@ const points = [
   { lng: 12, lat: 47 },
 ]
 
-function openWithDeferredStyle(mode: SegmentEditorModalProps['mode']) {
+function openWithDeferredStyle(
+  mode: SegmentEditorModalProps['mode'],
+  options: Pick<SegmentEditorModalProps, 'sourceActivityId'> &
+    Partial<Pick<SegmentEditorModalProps, 'onSuccess' | 'onClose'>> = {},
+) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   queryClient.setQueryData(['me'], { user_id: 'test-user' })
   const editor = () => (
@@ -132,8 +146,9 @@ function openWithDeferredStyle(mode: SegmentEditorModalProps['mode']) {
           <SegmentEditorModal
             mode={mode}
             trackPoints={mode === 'checkpoint' ? undefined : points}
-            onSuccess={vi.fn()}
-            onClose={vi.fn()}
+            sourceActivityId={options.sourceActivityId}
+            onSuccess={options.onSuccess ?? vi.fn()}
+            onClose={options.onClose ?? vi.fn()}
           />
         </ToastProvider>
       </QueryClientProvider>
@@ -164,6 +179,7 @@ function openWithDeferredStyle(mode: SegmentEditorModalProps['mode']) {
 describe('SegmentEditorModal with a deferred basemap', () => {
   beforeEach(() => {
     maps.length = 0
+    createCheckpointCourse.mockClear()
     baseMap.style = null
   })
 
@@ -309,5 +325,92 @@ describe('SegmentEditorModal with a deferred basemap', () => {
 
     expect(screen.getByText('1 Runde erkannt')).toBeVisible()
     expect(screen.getByRole('button', { name: 'Speichern' })).toBeEnabled()
+  })
+
+  it('restores camera and drawn features on the same map after switching styles', () => {
+    const { map, changeStyle } = openWithDeferredStyle('draw')
+    const draw = map.draw
+    expect(draw).toBeDefined()
+    const features: GeoJSON.FeatureCollection = {
+      type: 'FeatureCollection',
+      features: [
+        {
+          type: 'Feature',
+          geometry: {
+            type: 'LineString',
+            coordinates: [
+              [11, 48],
+              [11.01, 48],
+            ],
+          },
+          properties: {},
+        },
+      ],
+    }
+    draw?.set(features)
+    act(() => map.emit('draw.create'))
+
+    vi.spyOn(map, 'getCenter').mockReturnValue({ lng: 11, lat: 48 })
+    vi.spyOn(map, 'getZoom').mockReturnValue(10)
+
+    changeStyle()
+
+    expect(maps).toHaveLength(1)
+    expect(map.setStyle).toHaveBeenCalledWith({ ...style, name: 'replacement' })
+    expect(map.jumpTo).toHaveBeenCalledWith({ center: { lng: 11, lat: 48 }, zoom: 10 })
+    expect(map.draw).toBe(draw)
+    expect(map.draw?.getAll()).toEqual(features)
+    expect(screen.getByRole('button', { name: 'Speichern' })).toBeEnabled()
+  })
+
+  it('submits activity-derived checkpoints publicly only after confirmation', async () => {
+    const onSuccess = vi.fn()
+    const { map } = openWithDeferredStyle('checkpoint', { sourceActivityId: 'activity-test', onSuccess })
+    act(() => {
+      map.emit('click', 12, 47)
+      map.emit('click', 12.01, 47)
+    })
+    fireEvent.change(screen.getByPlaceholderText('Segmentname'), { target: { value: 'Test course' } })
+    const visibility = screen.getAllByRole('combobox').find(element => {
+      return (element as HTMLSelectElement).querySelector('option[value="public"]') !== null
+    })
+    expect(visibility).toBeDefined()
+    if (!visibility) throw new Error('Expected the visibility control')
+    fireEvent.change(visibility, { target: { value: 'public' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Speichern' }))
+
+    const confirmation = screen.getByRole('dialog', { name: 'Exakte Geometrie veröffentlichen?' })
+    expect(createCheckpointCourse).not.toHaveBeenCalled()
+    fireEvent.click(within(confirmation).getByRole('button', { name: 'Veröffentlichen' }))
+    await waitFor(() => expect(onSuccess).toHaveBeenCalledWith('course-test'))
+    expect(createCheckpointCourse).toHaveBeenCalledWith(
+      expect.objectContaining({
+        name: 'Test course',
+        visibility: 'public',
+        source_activity_id: 'activity-test',
+        source_activity_publish_confirmed: true,
+        controls: [
+          expect.objectContaining({ sequence_index: 0, role: 'start' }),
+          expect.objectContaining({ sequence_index: 1, role: 'finish' }),
+        ],
+      }),
+    )
+  })
+
+  it('requires discard confirmation before Escape closes an edited course', () => {
+    const onClose = vi.fn()
+    const { map } = openWithDeferredStyle('checkpoint', { onClose })
+    act(() => map.emit('click'))
+
+    fireEvent.keyDown(window, { key: 'Escape' })
+    const confirmation = screen.getByRole('dialog', { name: 'Änderungen verwerfen?' })
+    expect(onClose).not.toHaveBeenCalled()
+
+    fireEvent.click(within(confirmation).getByRole('button', { name: 'Abbrechen' }))
+    expect(screen.queryByRole('dialog', { name: 'Änderungen verwerfen?' })).toBeNull()
+
+    fireEvent.keyDown(window, { key: 'Escape' })
+    fireEvent.click(screen.getByRole('button', { name: 'Änderungen verwerfen' }))
+    expect(onClose).toHaveBeenCalledTimes(1)
   })
 })

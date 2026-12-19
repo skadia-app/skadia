@@ -1,0 +1,79 @@
+import { useTranslation } from 'react-i18next'
+import { X } from 'lucide-react'
+import type { MapLayer } from '@/api/mapLayers'
+import { cn } from '@/lib/utils'
+import type { SegmentEditorModalProps } from '../SegmentEditorModal'
+
+interface SegmentEditorToolbarProps {
+  mode: SegmentEditorModalProps['mode']
+  supportedBase: Pick<MapLayer, 'key' | 'name'>[]
+  mapStyle: string
+  onSelectStyle: (key: string) => void
+  heatmapOn: boolean
+  onToggleHeatmap: () => void
+  onClose: () => void
+}
+
+export function SegmentEditorToolbar({
+  mode,
+  supportedBase,
+  mapStyle,
+  onSelectStyle,
+  heatmapOn,
+  onToggleHeatmap,
+  onClose,
+}: SegmentEditorToolbarProps) {
+  const { t } = useTranslation()
+  return (
+    <div className="flex items-center gap-2 border-b border-neutral-200 dark:border-neutral-800 bg-neutral-50 dark:bg-neutral-900 px-4 py-2.5 text-sm">
+      <h2 className="font-semibold text-neutral-900 dark:text-neutral-100">{t(`segmentEditor.titles.${mode}`)}</h2>
+      <div className="flex-1" />
+
+      {/* B1 — Map-Style toggles: genuine segmented control */}
+      <div className="flex items-center gap-0.5 rounded-lg bg-neutral-100 dark:bg-neutral-800 p-1">
+        {supportedBase.map(l => (
+          <button
+            key={l.key}
+            type="button"
+            onClick={() => onSelectStyle(l.key)}
+            className={cn(
+              'rounded-md px-2.5 py-1 text-xs font-medium transition-colors',
+              mapStyle === l.key
+                ? 'bg-white dark:bg-neutral-700 shadow-sm text-neutral-900 dark:text-neutral-100'
+                : 'text-neutral-600 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-neutral-100',
+            )}
+          >
+            {l.name}
+          </button>
+        ))}
+      </div>
+
+      {/* B3 — Heatmap toggle: visually separated from basemap group */}
+      <div className="ml-3 border-l border-neutral-200 dark:border-neutral-700 pl-3">
+        <button
+          type="button"
+          onClick={onToggleHeatmap}
+          aria-pressed={heatmapOn}
+          className={cn(
+            'rounded-md px-2.5 py-1 text-xs font-medium transition-colors',
+            heatmapOn
+              ? 'bg-accent-DEFAULT/10 text-accent-DEFAULT dark:text-accent-400 ring-1 ring-accent-DEFAULT/30'
+              : 'text-neutral-600 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-neutral-100 hover:bg-neutral-100 dark:hover:bg-neutral-800',
+          )}
+        >
+          {t('segmentEditor.map.heatmap')}
+        </button>
+      </div>
+
+      {/* B2 — Close-X: plain icon-button, separated from toggles */}
+      <button
+        type="button"
+        onClick={onClose}
+        aria-label={t('common.close')}
+        className="ml-2 flex items-center justify-center rounded-md p-1.5 text-neutral-500 dark:text-neutral-400 hover:bg-neutral-100 dark:hover:bg-neutral-800 hover:text-neutral-900 dark:hover:text-white transition-colors"
+      >
+        <X className="h-4 w-4" aria-hidden="true" />
+      </button>
+    </div>
+  )
+}
