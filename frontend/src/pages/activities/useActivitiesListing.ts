@@ -456,6 +456,10 @@ export function useActivitiesListing(clearSelection: () => void, userId: string 
   const isDateJumpEnabled = sortBy === null || sortBy === 'started_at'
 
   function handleJumpDateChange(dateStr: string) {
+    if (!dateStr) {
+      resetDateJump()
+      return
+    }
     setJumpDate(dateStr)
     if (dateStr.length === 10) {
       const year = parseInt(dateStr.substring(0, 4), 10)

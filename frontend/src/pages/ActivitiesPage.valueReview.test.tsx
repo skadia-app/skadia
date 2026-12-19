@@ -898,6 +898,72 @@ describe('ActivitiesPage list session', () => {
     expect(activityRequests().at(-1)?.get('cursor')).toBe('remembered-cursor')
   })
 
+  it.each([false, true])(
+    'clearing a date jump restores the unbounded list and remount (infinite=%s)',
+    async infinite => {
+      mocks.apiClient.mockImplementation((path: string) => {
+        if (path.startsWith('/activities?')) {
+          const cursor = new URLSearchParams(path.slice('/activities?'.length)).get('cursor')
+          return Promise.resolve({
+            activities: cursor ? [activity('act-dated', 'Synthetic dated ride')] : ACTIVITIES,
+            next_cursor: null,
+            total: cursor ? 1 : 2,
+          })
+        }
+        return route(path)
+      })
+      const view = renderPage('')
+      await screen.findByText('Synthetic ride one')
+      if (infinite) enableInfiniteMode()
+      const dateInput = screen.getByLabelText(i18n.t('activities.dateJump.label'))
+      fireEvent.change(dateInput, { target: { value: '2025-01-02' } })
+      await screen.findByText('Synthetic dated ride')
+      selectRow('Synthetic dated ride')
+      expect(screen.getByTitle(i18n.t('activities.dateJump.reset'))).toBeInTheDocument()
+
+      fireEvent.change(dateInput, { target: { value: '' } })
+      await screen.findByText('Synthetic ride one')
+      expect(screen.queryByText('Synthetic dated ride')).not.toBeInTheDocument()
+      expect(screen.queryByTitle(i18n.t('activities.dateJump.reset'))).not.toBeInTheDocument()
+      expect(screen.queryByText(i18n.t('activities.selectionBar.selected', { count: 1 }))).not.toBeInTheDocument()
+      if (!infinite) expect(screen.getByRole('spinbutton')).toHaveValue(1)
+      view.unmount()
+      mocks.apiClient.mockClear()
+      renderPage('')
+      await screen.findByText('Synthetic ride one')
+      expect(activityRequests()[0]?.get('cursor')).toBeNull()
+      expect(screen.getByLabelText(i18n.t('activities.dateJump.label'))).toHaveValue('')
+    },
+  )
+
+  it.each([false, true])('ignores a pending date result after clearing the jump (infinite=%s)', async infinite => {
+    let resolveDate!: (value: unknown) => void
+    const dateResult = new Promise(resolve => {
+      resolveDate = resolve
+    })
+    mocks.apiClient.mockImplementation((path: string) => {
+      if (path.startsWith('/activities?') && new URLSearchParams(path.slice('/activities?'.length)).has('cursor')) {
+        return dateResult
+      }
+      return route(path)
+    })
+    renderPage('')
+    await screen.findByText('Synthetic ride one')
+    if (infinite) enableInfiniteMode()
+    const dateInput = screen.getByLabelText(i18n.t('activities.dateJump.label'))
+    fireEvent.change(dateInput, { target: { value: '2025-01-02' } })
+    await waitFor(() => expect(activityRequests().at(-1)?.get('cursor')).toBeTruthy())
+    fireEvent.change(dateInput, { target: { value: '' } })
+    await waitFor(() => expect(activityRequests().at(-1)?.get('cursor')).toBeNull())
+    await act(async () => {
+      resolveDate({ activities: [activity('act-dated', 'Synthetic dated ride')], next_cursor: null, total: 1 })
+      await dateResult
+    })
+    await waitFor(() => expect(screen.queryByText('Synthetic dated ride')).not.toBeInTheDocument())
+    expect(screen.getByText('Synthetic ride one')).toBeInTheDocument()
+    expect(dateInput).toHaveValue('')
+  })
+
   it('uses the next-page cursor and clears the previous selection', async () => {
     mocks.apiClient.mockImplementation((path: string) => {
       if (path.startsWith('/activities?')) {
