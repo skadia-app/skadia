@@ -150,6 +150,59 @@ func ewmaProjection(days []model.PMCDay, horizon int) []model.PMCDay {
 	return projection
 }
 
+type pmcSummary struct {
+	ACWR       float64
+	ACWRStatus string
+	ACWRTrend  float64
+	RampRate   float64
+	Monotony   float64
+	Strain     float64
+	Projection []model.PMCDay
+}
+
+// summarizePMC derives the dashboard metrics from the combined daily series.
+func summarizePMC(days []model.PMCDay) pmcSummary {
+	if len(days) == 0 {
+		return pmcSummary{}
+	}
+	lastDay := days[len(days)-1]
+	var previousCTL float64
+	if len(days) >= 8 {
+		previousCTL = days[len(days)-8].CTL
+	}
+
+	// Monotony and strain use the last seven rows, including zero-load days.
+	var tss [7]float64
+	last7TSS := tss[:min(7, len(days))]
+	var weekTSS float64
+	for i, day := range days[len(days)-len(last7TSS):] {
+		last7TSS[i] = day.TSS
+		weekTSS += day.TSS
+	}
+	monotony := calcMonotony(last7TSS)
+
+	// The rolling-average ratio uses calendar days, not row offsets.
+	dailyTSS := make(map[string]float64)
+	for _, day := range days {
+		dailyTSS[day.Date] = day.TSS
+	}
+	lastDate, _ := time.Parse("2006-01-02", lastDay.Date)
+	summary := pmcSummary{
+		ACWR:       pmc.CalcACWR_RA(dailyTSS, lastDate),
+		RampRate:   math.Round((lastDay.CTL-previousCTL)*100) / 100,
+		Monotony:   math.Round(monotony*1000) / 1000,
+		Strain:     math.Round(weekTSS*monotony*10) / 10,
+		Projection: ewmaProjection(days, 28),
+	}
+	if summary.ACWR > 0 {
+		summary.ACWRStatus = getAcwrStatus(summary.ACWR)
+	}
+	if lastDay.CTL > 0 {
+		summary.ACWRTrend = math.Round(lastDay.ATL/lastDay.CTL*100) / 100
+	}
+	return summary
+}
+
 func (h *Handler) GetPMC(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	userID, ok := httputil.RequireUserID(w, r)
@@ -176,58 +229,7 @@ func (h *Handler) GetPMC(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Build response metrics from the loaded days.
-	var currentCTL float64
-	var ctl7DaysAgo float64
-
-	// Collect last 7 TSS values for monotony / strain.
-	var last7TSS []float64
-
-	for i, d := range days {
-		if i == len(days)-1 {
-			currentCTL = d.CTL
-		}
-		if i == len(days)-8 {
-			ctl7DaysAgo = d.CTL
-		}
-		if i >= len(days)-7 {
-			last7TSS = append(last7TSS, d.TSS)
-		}
-	}
-
-	// RampRate: change in CTL per week (CTL_now - CTL_7daysAgo).
-	rampRate := currentCTL - ctl7DaysAgo
-
-	// Monotony and Strain.
-	monotony := calcMonotony(last7TSS)
-	var weekTSS float64
-	for _, v := range last7TSS {
-		weekTSS += v
-	}
-	strain := weekTSS * monotony
-
-	// ACWR_RA: Rolling Average 7:28 uncoupled.
-	dailyTSSMap := make(map[string]float64)
-	for _, d := range days {
-		dailyTSSMap[d.Date] = d.TSS
-	}
-	lastDate, _ := time.Parse("2006-01-02", days[len(days)-1].Date)
-	acwrRA := pmc.CalcACWR_RA(dailyTSSMap, lastDate)
-
-	acwrStatusStr := ""
-	if acwrRA > 0 {
-		acwrStatusStr = getAcwrStatus(acwrRA)
-	}
-
-	// ACWR Trend: ATL/CTL of last day (EWMA ratio).
-	var acwrTrend float64
-	lastDay := days[len(days)-1]
-	if lastDay.CTL > 0 {
-		acwrTrend = math.Round(lastDay.ATL/lastDay.CTL*100) / 100
-	}
-
-	// Projection over next 28 days using EWMA model.
-	projection := ewmaProjection(days, 28)
+	summary := summarizePMC(days)
 
 	// Check if user has heuristic threshold defaults.
 	// Use sport=0, subSport=0 to check profile-level defaults (skips sport-specific zones).
@@ -241,13 +243,13 @@ func (h *Handler) GetPMC(w http.ResponseWriter, r *http.Request) {
 
 	resp := PMCResponse{
 		Days:                   days,
-		ACWR:                   acwrRA,
-		ACWRStatus:             acwrStatusStr,
-		ACWRTrend:              acwrTrend,
-		RampRate:               math.Round(rampRate*100) / 100,
-		Monotony:               math.Round(monotony*1000) / 1000,
-		Strain:                 math.Round(strain*10) / 10,
-		Projection:             projection,
+		ACWR:                   summary.ACWR,
+		ACWRStatus:             summary.ACWRStatus,
+		ACWRTrend:              summary.ACWRTrend,
+		RampRate:               summary.RampRate,
+		Monotony:               summary.Monotony,
+		Strain:                 summary.Strain,
+		Projection:             summary.Projection,
 		UsingDefaultThresholds: usingDefaults,
 		DefaultThresholdFields: defaultFields,
 	}
@@ -285,52 +287,8 @@ func (h *Handler) getPMCSplit(w http.ResponseWriter, r *http.Request, userID str
 		series[sg] = append(series[sg], d)
 	}
 
-	// Ensure "__combined__" is always present (may be absent if the range predates
-	// the multi-sport migration for this user). Derive summary metrics from it.
-	combined := series["__combined__"]
-
-	var currentCTL, ctl7DaysAgo float64
-	var last7TSS []float64
-	for i, d := range combined {
-		if i == len(combined)-1 {
-			currentCTL = d.CTL
-		}
-		if i == len(combined)-8 {
-			ctl7DaysAgo = d.CTL
-		}
-		if i >= len(combined)-7 {
-			last7TSS = append(last7TSS, d.TSS)
-		}
-	}
-
-	rampRate := currentCTL - ctl7DaysAgo
-	monotony := calcMonotony(last7TSS)
-	var weekTSS float64
-	for _, v := range last7TSS {
-		weekTSS += v
-	}
-	strain := weekTSS * monotony
-
-	dailyTSSMap := make(map[string]float64)
-	for _, d := range combined {
-		dailyTSSMap[d.Date] = d.TSS
-	}
-	var acwrRA float64
-	var acwrStatusStr string
-	var acwrTrend float64
-	var projection []model.PMCDay
-	if len(combined) > 0 {
-		lastDate, _ := time.Parse("2006-01-02", combined[len(combined)-1].Date)
-		acwrRA = pmc.CalcACWR_RA(dailyTSSMap, lastDate)
-		if acwrRA > 0 {
-			acwrStatusStr = getAcwrStatus(acwrRA)
-		}
-		lastDay := combined[len(combined)-1]
-		if lastDay.CTL > 0 {
-			acwrTrend = math.Round(lastDay.ATL/lastDay.CTL*100) / 100
-		}
-		projection = ewmaProjection(combined, 28)
-	}
+	// A sport-only range has no combined summary. Preserve its existing series.
+	summary := summarizePMC(series["__combined__"])
 
 	th, thErr := pmc.EffectiveThresholds(ctx, h.DB, userID, 0, 0, time.Now())
 	var usingDefaults bool
@@ -342,13 +300,13 @@ func (h *Handler) getPMCSplit(w http.ResponseWriter, r *http.Request, userID str
 
 	resp := PMCSplitResponse{
 		Series:                 series,
-		ACWR:                   acwrRA,
-		ACWRStatus:             acwrStatusStr,
-		ACWRTrend:              acwrTrend,
-		RampRate:               math.Round(rampRate*100) / 100,
-		Monotony:               math.Round(monotony*1000) / 1000,
-		Strain:                 math.Round(strain*10) / 10,
-		Projection:             projection,
+		ACWR:                   summary.ACWR,
+		ACWRStatus:             summary.ACWRStatus,
+		ACWRTrend:              summary.ACWRTrend,
+		RampRate:               summary.RampRate,
+		Monotony:               summary.Monotony,
+		Strain:                 summary.Strain,
+		Projection:             summary.Projection,
 		UsingDefaultThresholds: usingDefaults,
 		DefaultThresholdFields: defaultFields,
 	}
