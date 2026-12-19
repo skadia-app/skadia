@@ -4,6 +4,7 @@ import '@testing-library/jest-dom'
 import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { ApiError } from '@/api/client'
 import { createTag, deleteTagZone, fetchTags, updateTag, upsertTagZone, type Tag } from '@/api/tags'
 import { i18n } from '@/i18n/i18n'
 import TagsPage from './TagsPage'
@@ -204,6 +205,51 @@ describe('TagsPage editor persistence', () => {
       }),
     )
     expect(upsertTagZone).not.toHaveBeenCalled()
+  })
+
+  it.each(['Point', 'Location'])('accepts a missing zone when choosing %s', async mode => {
+    const tag = locatedTag()
+    vi.mocked(fetchTags).mockResolvedValue([tag])
+    vi.mocked(updateTag).mockResolvedValue(tag)
+    vi.mocked(deleteTagZone).mockRejectedValueOnce(new ApiError(404, 'tag zone not found'))
+    const { invalidateSpy } = renderTagsPage('/workshop/tags?edit=zone-tag')
+    await waitFor(() => expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['tags'] }))
+    invalidateSpy.mockClear()
+    fireEvent.click(await screen.findByRole('button', { name: mode === 'Location' ? /Location/ : mode }))
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Save' })).toBeNull())
+    expect(deleteTagZone).toHaveBeenCalledWith(tag.id)
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['tags'] })
+  })
+
+  describe.each(['Point', 'Location'])('zone deletion when choosing %s', mode => {
+    it.each([
+      new ApiError(500, 'failed to delete tag zone'),
+      new ApiError(403, 'Forbidden'),
+      new TypeError('Failed to fetch'),
+      new Error('Failure 404 is not a verified HTTP status'),
+    ])('retains the editor and supports retry after $message', async error => {
+      const tag = locatedTag()
+      vi.mocked(fetchTags).mockResolvedValue([tag])
+      vi.mocked(updateTag).mockResolvedValue(tag)
+      vi.mocked(deleteTagZone).mockRejectedValueOnce(error).mockResolvedValue(undefined)
+      const { invalidateSpy } = renderTagsPage('/workshop/tags?edit=zone-tag')
+      await waitFor(() => expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['tags'] }))
+      invalidateSpy.mockClear()
+      fireEvent.click(await screen.findByRole('button', { name: mode === 'Location' ? /Location/ : mode }))
+      fireEvent.change(screen.getByPlaceholderText('Tag name'), { target: { value: 'Edited zone' } })
+      fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+      expect(await screen.findByText(`Error: ${error.message}`)).toBeInTheDocument()
+      expect(screen.getByPlaceholderText('Tag name')).toHaveValue('Edited zone')
+      expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled()
+      expect(invalidateSpy).not.toHaveBeenCalled()
+
+      fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+      await waitFor(() => expect(screen.queryByRole('button', { name: 'Save' })).toBeNull())
+      expect(deleteTagZone).toHaveBeenCalledTimes(2)
+      expect(deleteTagZone).toHaveBeenLastCalledWith(tag.id)
+      expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['tags'] })
+    })
   })
 
   it('serializes a polygon and keeps the editor open when zone persistence fails', async () => {

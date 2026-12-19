@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { ApiError } from '@/api/client'
 import { createTag, updateTag, upsertTagZone, deleteTagZone, type Tag } from '@/api/tags'
 import { getTagTextColor } from '@/lib/tagUtils'
 import { DEFAULT_TAG_COLOR, safeCssColor } from '@/lib/cssColor'
@@ -85,8 +86,8 @@ export function useTagForm(tag: Tag | undefined, onSave: () => void) {
           // User switched to pin or removed location — delete any existing zone
           try {
             await deleteTagZone(tag!.id)
-          } catch {
-            /* ignore if no zone */
+          } catch (error) {
+            if (!(error instanceof ApiError) || error.status !== 404) throw error
           }
         }
       }
