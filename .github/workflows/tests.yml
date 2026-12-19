@@ -27,8 +27,8 @@ concurrency:
 #
 # The scheduled and manually started runs are full runs: the Go test
 # shards run three times there (matrix dimension round) to catch unstable
-# tests, at most four Go test jobs at a time (one round; the other jobs
-# start as in a push run), and only round 1 keeps its coverage data. A
+# tests, at most four Go test jobs at a time (the other jobs start as in a
+# push run), and only round 1 keeps its coverage data. A
 # failed or cancelled job in a scheduled run opens or updates an issue. A
 # manual run is for main only: on another branch it would replace the
 # required checks of the pull request run, which tests the merge with the
@@ -168,7 +168,7 @@ jobs:
 
       - name: Compile all test binaries
         # Only on pushes to main, where it fills the cache that later runs
-        # restore. On pull requests the four test shards and the migration
+        # restore. On pull requests the Go test shards and the migration
         # job compile every package of services/api anyway (package
         # selection: scripts/go-test-shard.sh). Compiles every test binary
         # without running it (-exec /bin/true), so no database is needed.
@@ -188,6 +188,14 @@ jobs:
             ~/go/pkg/mod
           key: go-${{ runner.os }}-${{ hashFiles('services/api/go.mod', 'services/api/go.sum') }}-${{ github.sha }}
 
+      - name: Check the test selection of the split packages
+        # With the Go toolchain of the service and a throwaway package: the
+        # two parts of a split package run every test exactly once between
+        # them (flags: scripts/go-test-shard.sh --test-flags). Last in the
+        # job, so that a failure here does not keep a push to main from
+        # saving the caches.
+        run: scripts/go_test_shard_internal/selection.sh
+
   go-tests:
     # No matrix value in the name: a job that is skipped as a whole is
     # listed with its name as written here, expression included. GitHub
@@ -200,13 +208,13 @@ jobs:
     timeout-minutes: 20
     strategy:
       fail-fast: false
-      # Four shards: no limit for a single round; in a full run at most
-      # four Go test jobs at a time (one round), so it leaves room for
-      # other runs.
-      max-parallel: 4
+      # Six shards: no limit for a single round; in a full run at most
+      # four Go test jobs at a time, so it leaves room for other runs.
+      max-parallel: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && 4 || 6 }}
       matrix:
-        # Package selection: scripts/go-test-shard.sh.
-        shard: [handler, database, rest-1, rest-2]
+        # Package and test selection: scripts/go-test-shard.sh. The two
+        # largest packages run in two parts each.
+        shard: [handler-1, handler-2, database-1, database-2, rest-1, rest-2]
         # Three rounds in the full runs, one otherwise.
         round: ${{ fromJSON((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '[1, 2, 3]' || '[1]') }}
     steps:
@@ -256,7 +264,8 @@ jobs:
         # needs no database and overlaps with the image download; the test
         # step then runs the packages one after the other. Same coverage
         # flags as the test step, whose instrumented builds share no cache
-        # entries with plain ones.
+        # entries with plain ones. Both parts of a split package compile
+        # the whole package: the part is chosen when the tests run.
         env:
           SHARD: ${{ matrix.shard }}
         run: |
@@ -277,14 +286,20 @@ jobs:
           ./scripts/test_db.sh run -- bash -euo pipefail <<'EOF'
           list="$(scripts/go-test-shard.sh "$SHARD")"
           mapfile -t pkgs <<<"$list"
+          # The part of a split package: -run or -skip with its expression.
+          flags="$(scripts/go-test-shard.sh --test-flags "$SHARD")"
+          select=()
+          if [ -n "$flags" ]; then
+            mapfile -t select <<<"$flags"
+          fi
           cd services/api
-          echo "Shard $SHARD: ${#pkgs[@]} packages"
+          echo "Shard $SHARD: ${#pkgs[@]} packages ${select[*]}"
           # Coverage counts every package of the module that a test binary
           # links, also when the tests of another package run its code; the
           # coverage job merges the raw data of all shards.
           cover=(-cover -coverpkg=./...)
           mkdir -p "$RUNNER_TEMP/go-coverage"
-          go test -p 1 -count=1 "${cover[@]}" "${pkgs[@]}" -args -test.gocoverdir="$RUNNER_TEMP/go-coverage"
+          go test -p 1 -count=1 "${cover[@]}" "${select[@]}" "${pkgs[@]}" -args -test.gocoverdir="$RUNNER_TEMP/go-coverage"
           EOF
 
       - name: Keep the coverage data
@@ -521,6 +536,11 @@ jobs:
         run: |
           bash -n .github/actions/test-postgres/test-postgres.sh scripts/ci_test_postgres_internal/test.sh
           scripts/ci_test_postgres_internal/test.sh
+
+      - name: Test the Go test shard selection
+        run: |
+          bash -n scripts/go-test-shard.sh scripts/go_test_shard_internal/test.sh scripts/go_test_shard_internal/selection.sh
+          scripts/go_test_shard_internal/test.sh
 
       - name: Test migration finalizer
         run: |
