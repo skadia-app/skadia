@@ -140,8 +140,7 @@ export default function TrackMap({
   const markerRef = useRef<maplibregl.Marker | null>(null)
   const locationPinMapContainerRef = useRef<HTMLDivElement>(null)
   const locationPinMapRef = useRef<maplibregl.Map | null>(null)
-  const photoMarkersRef = useRef<maplibregl.Marker[]>([])
-  const photoBlobUrlsRef = useRef<string[]>([])
+  const photoCleanupRef = useRef<(() => void) | null>(null)
 
   const [showPhotos, setShowPhotos] = useState(true)
   const [showSummits, setShowSummits] = useState(true)
@@ -507,10 +506,7 @@ export default function TrackMap({
     mapRef.current = map
     setMapInstance(map)
     return () => {
-      photoMarkersRef.current.forEach(m => m.remove())
-      photoMarkersRef.current = []
-      photoBlobUrlsRef.current.forEach(u => URL.revokeObjectURL(u))
-      photoBlobUrlsRef.current = []
+      photoCleanupRef.current?.()
       if (map.getLayer('heading-arrows')) map.removeLayer('heading-arrows')
       if (map.getSource('heading-arrows')) map.removeSource('heading-arrows')
       setMapInstance(null)
@@ -910,18 +906,23 @@ export default function TrackMap({
     }
   }, [hoverIndex, streams, hasTrack])
 
-  // Photo thumbnail markers — sync with positionedPhotos + showPhotos toggle
+  // Photo thumbnail markers — each overlay owns its markers and thumbnail URLs.
   useEffect(() => {
-    const map = mapRef.current
-    if (!map || !mapLoaded) return
+    const map = mapInstance
+    if (!map || map !== mapRef.current || !mapLoaded || !showPhotos || positionedPhotos.length === 0) return
 
-    // Remove all existing photo markers + revoke blob URLs
-    photoMarkersRef.current.forEach(m => m.remove())
-    photoMarkersRef.current = []
-    photoBlobUrlsRef.current.forEach(u => URL.revokeObjectURL(u))
-    photoBlobUrlsRef.current = []
-
-    if (!showPhotos || positionedPhotos.length === 0) return
+    let active = true
+    const markers: maplibregl.Marker[] = []
+    const blobUrls: string[] = []
+    const disposePhotos = () => {
+      if (!active) return
+      active = false
+      markers.forEach(marker => marker.remove())
+      blobUrls.forEach(url => URL.revokeObjectURL(url))
+      if (photoCleanupRef.current === disposePhotos) photoCleanupRef.current = null
+    }
+    // Also dispose before the map is removed, not only on effect cleanup.
+    photoCleanupRef.current = disposePhotos
 
     for (const photo of positionedPhotos) {
       const el = document.createElement('div')
@@ -942,13 +943,14 @@ export default function TrackMap({
         .setLngLat([photo.lng, photo.lat])
         .addTo(map)
 
-      photoMarkersRef.current.push(marker)
+      markers.push(marker)
 
       // Load thumbnail with auth
       apiDownload(photo.thumb_url)
         .then(({ blob }) => {
+          if (!active) return
           const blobUrl = URL.createObjectURL(blob)
-          photoBlobUrlsRef.current.push(blobUrl)
+          blobUrls.push(blobUrl)
           const img = document.createElement('img')
           img.src = blobUrl
           img.style.cssText = 'width:100%;height:100%;object-fit:cover;'
@@ -957,7 +959,8 @@ export default function TrackMap({
         })
         .catch(() => {})
     }
-  }, [positionedPhotos, mapLoaded, showPhotos]) // eslint-disable-line react-hooks/exhaustive-deps
+    return disposePhotos
+  }, [positionedPhotos, mapInstance, mapLoaded, showPhotos])
 
   // Summit layer visibility — toggleable via toolbar button. styleVersion:
   // setStyle drops and re-adds the layer, which must keep the toggle state.

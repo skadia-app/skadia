@@ -1,8 +1,10 @@
 import '@testing-library/jest-dom/vitest'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { act, fireEvent, render, screen } from '@testing-library/react'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import TrackMap from '../TrackMap'
+import { apiDownload } from '@/api/client'
+import type { ActivityPhoto } from '@/api/activityPhotos'
 import type { StreamPoint } from '@/api/types'
 import type { ZoomRange } from '@/components/ActivityCharts'
 import { i18n } from '@/i18n/i18n'
@@ -12,9 +14,10 @@ const mapMocks = vi.hoisted(() => {
   const instances: FakeMap[] = []
   const popupSetHtml = vi.fn()
   const markerElements: HTMLElement[] = []
+  const removedMapMarkerAdds = vi.fn()
   const baseStyleState = {
     styleKey: 'osm',
-    style: { version: 8, sources: {}, layers: [] } as Record<string, unknown>,
+    style: { version: 8, sources: {}, layers: [] } as Record<string, unknown> | null,
   }
   class FakeBounds {
     extend = vi.fn(() => this)
@@ -98,7 +101,7 @@ const mapMocks = vi.hoisted(() => {
       }
     }
   }
-  return { instances, popupSetHtml, markerElements, baseStyleState, FakeMap, FakeBounds }
+  return { instances, popupSetHtml, markerElements, removedMapMarkerAdds, baseStyleState, FakeMap, FakeBounds }
 })
 
 vi.mock('maplibre-gl', () => {
@@ -115,7 +118,10 @@ vi.mock('maplibre-gl', () => {
       }
       setLngLat = vi.fn(() => this)
       setPopup = vi.fn(() => this)
-      addTo = vi.fn(() => this)
+      addTo = vi.fn((map: InstanceType<typeof mapMocks.FakeMap>) => {
+        if (map.remove.mock.calls.length > 0) mapMocks.removedMapMarkerAdds(map)
+        return this
+      })
       remove = vi.fn()
     },
     Popup: class {
@@ -544,5 +550,146 @@ describe('TrackMap popup text', () => {
     expect(pin.getAttribute('style')).not.toContain('example.invalid')
     expect(pin.style.backgroundImage).toBe('')
     expect(pin.style.backgroundColor).toBe('rgb(99, 102, 241)')
+  })
+})
+
+describe('TrackMap photo download lifetime', () => {
+  const OriginalURL = URL
+  const createObjectURL = vi.fn(() => 'blob:track-photo')
+  const revokeObjectURL = vi.fn()
+  const photo: ActivityPhoto = {
+    id: 'photo-test',
+    user_id: 'user-test',
+    activity_id: 'activity-test',
+    original_filename: 'synthetic.jpg',
+    content_type: 'image/jpeg',
+    file_size_bytes: 1,
+    created_at: '2026-01-01T00:00:00Z',
+    lat: 30,
+    lng: 12,
+    thumb_url: '/photos/test/thumb',
+    preview_url: '/photos/test/preview',
+    full_url: '/photos/test/full',
+  }
+  beforeEach(async () => {
+    await i18n.changeLanguage('en')
+    mapMocks.baseStyleState.styleKey = 'osm'
+    mapMocks.baseStyleState.style = { version: 8, sources: {}, layers: [] }
+    mapMocks.markerElements.length = 0
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null)
+    vi.mocked(apiDownload).mockReset()
+    mapMocks.removedMapMarkerAdds.mockClear()
+    createObjectURL.mockClear()
+    revokeObjectURL.mockClear()
+    vi.stubGlobal(
+      'URL',
+      class extends OriginalURL {
+        static createObjectURL = createObjectURL
+        static revokeObjectURL = revokeObjectURL
+      },
+    )
+  })
+  afterEach(() => {
+    cleanup()
+    vi.unstubAllGlobals()
+  })
+
+  function photoView() {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    client.setQueryData(['activity-photos', 'activity-test'], [photo])
+    client.setQueryData(
+      ['activity-photos', 'activity-next'],
+      [{ ...photo, id: 'photo-next', activity_id: 'activity-next' }],
+    )
+    return (hasTrack = true, activityId = 'activity-test') => (
+      <QueryClientProvider client={client}>
+        <TrackMap
+          activityId={activityId}
+          streams={hasTrack ? streams : []}
+          hoverIndex={null}
+          sportColor="#f97316"
+          sportType="running"
+          hasGps={hasTrack}
+          zoomRange={null}
+          onMaximize={vi.fn()}
+        />
+      </QueryClientProvider>
+    )
+  }
+
+  it.each(['unmount', 'hide', 'track removal'])('discards a thumbnail finishing after %s', async action => {
+    let finish!: (value: Awaited<ReturnType<typeof apiDownload>>) => void
+    vi.mocked(apiDownload).mockReturnValueOnce(
+      new Promise(resolve => {
+        finish = resolve
+      }),
+    )
+    const view = photoView()
+    const { unmount, rerender } = render(view())
+    const map = mapMocks.instances.at(-1)!
+    await act(async () => {
+      map.trigger('load')
+    })
+    expect(apiDownload).toHaveBeenCalledWith(photo.thumb_url)
+    const element = mapMocks.markerElements.at(-1)!
+    if (action === 'unmount') unmount()
+    else if (action === 'hide') fireEvent.click(screen.getByTitle('Hide photos'))
+    else rerender(view(false))
+    await act(async () => {
+      finish({ blob: new Blob(['image']), headers: new Headers() })
+    })
+    expect(createObjectURL).not.toHaveBeenCalled()
+    expect(element.querySelector('img')).toBeNull()
+  })
+
+  it.each(['track removal', 'style removal'])(
+    'does not mount new photos after the map is removed by %s',
+    async action => {
+      vi.mocked(apiDownload).mockResolvedValue({ blob: new Blob(['image']), headers: new Headers() })
+      const view = photoView()
+      const { rerender } = render(view())
+      const map = mapMocks.instances.at(-1)!
+      await act(async () => {
+        map.trigger('load')
+      })
+      expect(apiDownload).toHaveBeenCalledTimes(1)
+
+      if (action === 'style removal') mapMocks.baseStyleState.style = null
+      rerender(view(action !== 'track removal', 'activity-next'))
+
+      expect(map.remove).toHaveBeenCalledTimes(1)
+      expect(mapMocks.removedMapMarkerAdds).not.toHaveBeenCalled()
+      expect(apiDownload).toHaveBeenCalledTimes(1)
+    },
+  )
+
+  it('keeps new thumbnails alive when a superseded request finishes and revokes each active URL once', async () => {
+    let finishOld!: (value: Awaited<ReturnType<typeof apiDownload>>) => void
+    vi.mocked(apiDownload)
+      .mockReturnValueOnce(
+        new Promise(resolve => {
+          finishOld = resolve
+        }),
+      )
+      .mockResolvedValueOnce({ blob: new Blob(['new image']), headers: new Headers() })
+    const { unmount } = render(photoView()())
+    const map = mapMocks.instances.at(-1)!
+    await act(async () => {
+      map.trigger('load')
+    })
+    fireEvent.click(screen.getByTitle('Hide photos'))
+    await act(async () => {
+      fireEvent.click(screen.getByTitle('Show photos'))
+    })
+    expect(createObjectURL).toHaveBeenCalledTimes(1)
+    const activeElement = mapMocks.markerElements.at(-1)!
+    expect(activeElement.querySelector('img')).toHaveAttribute('src', 'blob:track-photo')
+    await act(async () => {
+      finishOld({ blob: new Blob(['old image']), headers: new Headers() })
+    })
+    expect(createObjectURL).toHaveBeenCalledTimes(1)
+    expect(revokeObjectURL).not.toHaveBeenCalled()
+    unmount()
+    expect(revokeObjectURL).toHaveBeenCalledExactlyOnceWith('blob:track-photo')
   })
 })
