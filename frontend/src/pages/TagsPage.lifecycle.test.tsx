@@ -44,7 +44,8 @@ vi.mock('maplibre-gl', () => {
 
 vi.mock('@/components/ZoneEditor', () => ({ default: () => null }))
 
-vi.mock('@/lib/modal', () => ({ useModal: () => ({ openModal: vi.fn() }) }))
+const { openModal } = vi.hoisted(() => ({ openModal: vi.fn() }))
+vi.mock('@/lib/modal', () => ({ useModal: () => ({ openModal }) }))
 
 function makeTag(overrides: Partial<Tag>): Tag {
   return {
@@ -507,5 +508,100 @@ describe('TagsPage tag lifecycle flows', () => {
     expect(screen.getByRole('button', { name: 'Merge' })).toBeDisabled()
     fireEvent.change(target, { target: { value: system.id } })
     expect(screen.getByRole('button', { name: 'Merge' })).toBeEnabled()
+  })
+
+  it('opens a URL-selected editor after loading and scrolls only once', async () => {
+    const tag = makeTag({ id: 'url-tag', name: 'URL tag' })
+    let loadTags!: (tags: Tag[]) => void
+    vi.mocked(fetchTags).mockReturnValue(
+      new Promise<Tag[]>(resolve => {
+        loadTags = resolve
+      }),
+    )
+    renderTagsPage('/workshop/tags?edit=url-tag')
+    expect(screen.queryByRole('button', { name: 'Save' })).toBeNull()
+    loadTags([tag])
+    expect(await screen.findByDisplayValue('URL tag')).toBeInTheDocument()
+    await waitFor(() => expect(Element.prototype.scrollIntoView).toHaveBeenCalledTimes(1))
+    fireEvent.change(screen.getByPlaceholderText('Optional description'), { target: { value: 'Unsaved description' } })
+    expect(Element.prototype.scrollIntoView).toHaveBeenCalledTimes(1)
+    fireEvent.click(screen.getByRole('button', { name: 'Create tag' }))
+    expect(screen.queryByDisplayValue('URL tag')).toBeNull()
+    expect(screen.getByPlaceholderText('Tag name')).toHaveValue('')
+    expect(screen.getByPlaceholderText('Optional description')).toHaveValue('')
+  })
+
+  it('keeps merge pending until completion and clears both selectors on success', async () => {
+    const source = makeTag({ id: 'pending-source', name: 'Pending source' })
+    const target = makeTag({ id: 'pending-target', name: 'Pending target' })
+    vi.mocked(fetchTags).mockResolvedValue([source, target])
+    vi.mocked(getTagMergePreview).mockResolvedValue({
+      activity_assignments: 0,
+      transferable_assignments: 0,
+      already_present_assignments: 0,
+      discarded_assignments: 0,
+      route_links: 0,
+      source_has_zone: false,
+      target_has_zone: false,
+      affected_rules: [],
+    })
+    let finishMerge!: (tag: Tag) => void
+    vi.mocked(mergeTags).mockReturnValueOnce(
+      new Promise<Tag>(resolve => {
+        finishMerge = resolve
+      }),
+    )
+    renderTagsPage()
+    fireEvent.change(await screen.findByLabelText('Source tag (will be deleted)'), { target: { value: source.id } })
+    fireEvent.change(screen.getByLabelText('Target tag (kept)'), { target: { value: target.id } })
+    fireEvent.click(screen.getByRole('button', { name: 'Merge' }))
+    const dialog = await screen.findByRole('dialog')
+    const confirm = within(dialog).getByRole('button', { name: 'Confirm merge' })
+    await waitFor(() => expect(confirm).toBeEnabled())
+    fireEvent.click(confirm)
+    await waitFor(() => expect(within(dialog).getByRole('button', { name: 'Cancel' })).toBeDisabled())
+    fireEvent.keyDown(dialog.querySelector('[tabindex]')!, { key: 'Escape' })
+    expect(dialog).toBeInTheDocument()
+    finishMerge(target)
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(screen.getByLabelText('Source tag (will be deleted)')).toHaveValue('')
+    expect(screen.getByLabelText('Target tag (kept)')).toHaveValue('')
+    expect(screen.getByText(i18n.t('tagsPage.merge.success', { tag: target.name }))).toBeInTheDocument()
+  })
+
+  it('closes merge preview and reports an unexpected merge failure', async () => {
+    const source = makeTag({ id: 'error-source', name: 'Error source' })
+    const target = makeTag({ id: 'error-target', name: 'Error target' })
+    vi.mocked(fetchTags).mockResolvedValue([source, target])
+    vi.mocked(getTagMergePreview).mockResolvedValue({
+      activity_assignments: 0,
+      transferable_assignments: 0,
+      already_present_assignments: 0,
+      discarded_assignments: 0,
+      route_links: 0,
+      source_has_zone: false,
+      target_has_zone: false,
+      affected_rules: [],
+    })
+    vi.mocked(mergeTags).mockRejectedValueOnce(new Error('Merge unavailable'))
+    renderTagsPage()
+    fireEvent.change(await screen.findByLabelText('Source tag (will be deleted)'), { target: { value: source.id } })
+    fireEvent.change(screen.getByLabelText('Target tag (kept)'), { target: { value: target.id } })
+    fireEvent.click(screen.getByRole('button', { name: 'Merge' }))
+    const dialog = await screen.findByRole('dialog')
+    const confirm = within(dialog).getByRole('button', { name: 'Confirm merge' })
+    await waitFor(() => expect(confirm).toBeEnabled())
+    fireEvent.click(confirm)
+    await waitFor(() =>
+      expect(openModal).toHaveBeenCalledWith(
+        expect.objectContaining({
+          title: i18n.t('tagsPage.merge.failedTitle'),
+          message: 'Error: Merge unavailable',
+        }),
+      ),
+    )
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(screen.getByLabelText('Source tag (will be deleted)')).toHaveValue(source.id)
+    expect(screen.getByLabelText('Target tag (kept)')).toHaveValue(target.id)
   })
 })
