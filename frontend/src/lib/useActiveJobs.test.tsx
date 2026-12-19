@@ -1,8 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { act, renderHook, waitFor } from '@testing-library/react'
+import { act, render, renderHook, waitFor } from '@testing-library/react'
 import type { ReactNode } from 'react'
+import ActiveJobsIndicator from '@/components/ActiveJobsIndicator'
+import { UserProvider } from '@/providers/UserProvider'
 import type { ActiveJob, ActiveJobsResponse } from '@/api/jobs'
+import * as authApi from '@/api/auth'
+import { resetAuthSession } from './authSession'
 import { invalidateQueriesForCompletedJob, isGeodataAreaJob, isUserRecomputeJob, useActiveJobs } from './useActiveJobs'
 import { resetAccountWideInvalidationThrottle } from './valueCheckInvalidation'
 
@@ -12,6 +16,23 @@ vi.mock('@/api/jobs', async importOriginal => ({
   ...(await importOriginal<typeof import('@/api/jobs')>()),
   fetchActiveJobs: jobsApi.fetchActiveJobs,
 }))
+
+function makeWrapper(queryClient: QueryClient) {
+  queryClient.setQueryData(['me'], {
+    user_id: 'user-a',
+    is_admin: false,
+    locale: 'de',
+    units: 'metric',
+  })
+  return ({ children }: { children: ReactNode }) => (
+    <QueryClientProvider client={queryClient}>
+      <UserProvider>
+        <ActiveJobsIndicator />
+        {children}
+      </UserProvider>
+    </QueryClientProvider>
+  )
+}
 
 function makeJob(overrides: Partial<ActiveJob>): ActiveJob {
   return {
@@ -251,9 +272,7 @@ describe('user recompute runs', () => {
   it('refreshes status, schedules and history when a run starts and when it ends', async () => {
     jobsApi.fetchActiveJobs.mockResolvedValue({ jobs: [] })
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-    const wrapper = ({ children }: { children: ReactNode }) => (
-      <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
-    )
+    const wrapper = makeWrapper(queryClient)
     const { result } = renderHook(() => useActiveJobs(), { wrapper })
     await waitFor(() => expect(jobsApi.fetchActiveJobs).toHaveBeenCalled())
     await waitFor(() => expect(queryClient.getQueryData(['active-jobs'])).toBeDefined())
@@ -283,9 +302,7 @@ describe('user recompute runs', () => {
   it('leaves the run views alone for other jobs', async () => {
     jobsApi.fetchActiveJobs.mockResolvedValue({ jobs: [] })
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-    const wrapper = ({ children }: { children: ReactNode }) => (
-      <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
-    )
+    const wrapper = makeWrapper(queryClient)
     const { result } = renderHook(() => useActiveJobs(), { wrapper })
     await waitFor(() => expect(queryClient.getQueryData(['active-jobs'])).toBeDefined())
     const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries')
@@ -319,9 +336,7 @@ describe('useActiveJobs job transitions', () => {
     queryClient.setQueryData<ActiveJobsResponse>(['active-jobs'], { jobs: first, pending_enrichments: 0 })
     jobsApi.fetchActiveJobs.mockResolvedValue({ jobs: first, pending_enrichments: 0 })
     const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries')
-    const wrapper = ({ children }: { children: ReactNode }) => (
-      <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
-    )
+    const wrapper = makeWrapper(queryClient)
     const { result } = renderHook(() => useActiveJobs(), { wrapper })
     await act(async () => {
       await new Promise(resolve => setTimeout(resolve, 0))
@@ -332,8 +347,132 @@ describe('useActiveJobs job transitions', () => {
         queryClient.setQueryData<ActiveJobsResponse>(['active-jobs'], { jobs, pending_enrichments: 0 })
         await new Promise(resolve => setTimeout(resolve, 0))
       })
-    return { invalidateSpy, push, result }
+    return { invalidateSpy, push, result, queryClient }
   }
+
+  it('handles a completion once with the indicator and another jobs reader', async () => {
+    const job = makeJob({ job_type: 'gdpr_export', status: 'running' })
+    const { invalidateSpy, push, result } = await setupHook([job])
+    expect(result.current.isAnyActive).toBe(true)
+    await push([{ ...job, status: 'completed' }])
+    expect(result.current.isAnyActive).toBe(false)
+    expect(notification).toHaveBeenCalledTimes(1)
+    expect(
+      invalidateSpy.mock.calls.filter(([filters]) => filters?.queryKey?.[0] === 'data-export-latest'),
+    ).toHaveLength(1)
+    await push([{ ...job, status: 'completed' }])
+    expect(notification).toHaveBeenCalledTimes(1)
+    expect(invalidateSpy).toHaveBeenCalledTimes(1)
+  })
+
+  it.each([false, true])('handles completion without a profile (session reset: %s)', async resetSession => {
+    const profile = vi.spyOn(authApi, 'getMe').mockRejectedValue(new Error('Profile unavailable'))
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const job = makeJob({ job_type: 'gdpr_export', status: 'running' })
+    queryClient.setQueryData(['active-jobs'], { jobs: [job] })
+    const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries')
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={queryClient}>
+        <UserProvider>
+          <ActiveJobsIndicator />
+          {children}
+        </UserProvider>
+      </QueryClientProvider>
+    )
+    const { result } = renderHook(() => useActiveJobs(), { wrapper })
+    try {
+      await waitFor(() => expect(result.current?.isAnyActive).toBe(true))
+      expect(queryClient.getQueryState(['me'])?.status).toBe('error')
+      if (resetSession) {
+        await act(async () => {
+          resetAuthSession()
+          queryClient.setQueryData(['active-jobs'], { jobs: [{ ...job, status: 'completed' }] })
+          await new Promise(resolve => setTimeout(resolve, 0))
+        })
+        expect(notification).not.toHaveBeenCalled()
+        expect(invalidateSpy).not.toHaveBeenCalled()
+        await act(async () => {
+          queryClient.setQueryData(['active-jobs'], { jobs: [job] })
+          await new Promise(resolve => setTimeout(resolve, 0))
+        })
+      }
+      await act(async () => {
+        queryClient.setQueryData(['active-jobs'], { jobs: [{ ...job, status: 'completed' }] })
+        await new Promise(resolve => setTimeout(resolve, 0))
+      })
+      expect(notification).toHaveBeenCalledTimes(1)
+      expect(invalidateSpy).toHaveBeenCalledExactlyOnceWith({ queryKey: ['data-export-latest'] })
+    } finally {
+      profile.mockRestore()
+    }
+  })
+
+  it('does not repeat completion effects when a route reader remounts', async () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const job = makeJob({ job_type: 'gdpr_export', status: 'running' })
+    queryClient.setQueryData(['active-jobs'], { jobs: [job] })
+    const Wrapper = makeWrapper(queryClient)
+    function Reader() {
+      const { isAnyActive } = useActiveJobs()
+      return <output>{isAnyActive ? 'running' : 'idle'}</output>
+    }
+    const view = render(
+      <Wrapper>
+        <Reader key="first" />
+      </Wrapper>,
+    )
+    const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries')
+    await act(async () => {
+      queryClient.setQueryData(['active-jobs'], { jobs: [{ ...job, status: 'completed' }] })
+      await new Promise(resolve => setTimeout(resolve, 0))
+    })
+    expect(notification).toHaveBeenCalledTimes(1)
+    expect(invalidateSpy).toHaveBeenCalledTimes(1)
+    view.rerender(
+      <Wrapper>
+        <Reader key="second" />
+      </Wrapper>,
+    )
+    expect(view.getByText('idle')).toBeInTheDocument()
+    expect(notification).toHaveBeenCalledTimes(1)
+    expect(invalidateSpy).toHaveBeenCalledTimes(1)
+  })
+
+  it('rebaselines on account changes and handles the new account’s next transition', async () => {
+    const job = makeJob({ job_type: 'gdpr_export', status: 'running' })
+    const { queryClient, invalidateSpy, push } = await setupHook([job])
+    await act(async () => {
+      resetAuthSession()
+      queryClient.setQueryData(['me'], { user_id: 'user-b', locale: 'de', units: 'metric' })
+      queryClient.setQueryData(['active-jobs'], { jobs: [{ ...job, status: 'completed' }] })
+      await new Promise(resolve => setTimeout(resolve, 0))
+    })
+    expect(notification).not.toHaveBeenCalled()
+    expect(invalidateSpy).not.toHaveBeenCalled()
+    await push([{ ...job, id: 'next-job', status: 'running' }])
+    await push([{ ...job, id: 'next-job', status: 'completed' }])
+    expect(notification).toHaveBeenCalledTimes(1)
+    expect(invalidateSpy).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps the first loaded snapshot silent after waiting without job data', async () => {
+    let resolveJobs!: (response: ActiveJobsResponse) => void
+    jobsApi.fetchActiveJobs.mockReturnValue(
+      new Promise<ActiveJobsResponse>(resolve => {
+        resolveJobs = resolve
+      }),
+    )
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries')
+    const { result } = renderHook(() => useActiveJobs(), { wrapper: makeWrapper(queryClient) })
+    expect(result.current.loaded).toBe(false)
+    await act(async () => {
+      resolveJobs({ jobs: [makeJob({ job_type: 'stream_recompute' })], pending_enrichments: 0 })
+    })
+    await waitFor(() => expect(result.current.loaded).toBe(true))
+    expect(notification).not.toHaveBeenCalled()
+    expect(invalidateSpy).not.toHaveBeenCalled()
+  })
 
   it.each(['completed', 'failed'] as const)('refreshes device choices after a %s bulk run', async status => {
     const job = makeJob({ job_type: 'activity_recompute_all', status: 'running' })

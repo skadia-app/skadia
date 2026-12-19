@@ -12,6 +12,7 @@ import {
   invalidateValueCheck,
 } from '@/lib/valueCheckInvalidation'
 import { VALUE_CHECK_ROOT, VALUE_CHECK_STATUS_ROOT } from '@/lib/valueCheckQueryKeys'
+import { authSession } from './authSession'
 
 export type { ActiveJob }
 
@@ -250,34 +251,33 @@ const SILENT_REFRESH_JOB_TYPES: ReadonlySet<string> = new Set([
   'recompute_multisport',
 ])
 
-export function useActiveJobs() {
+/** Own completion effects once in the signed-in app shell, not in each jobs reader. */
+export function useActiveJobTransitions(jobs: ActiveJob[] | undefined) {
   const queryClient = useQueryClient()
-  const prevJobsRef = useRef<ActiveJob[]>([])
-  const initializedRef = useRef(false)
-
-  const { data } = useQuery({
-    queryKey: ['active-jobs'],
-    queryFn: fetchActiveJobs,
-    select: selectDisplayJobs,
-    // SSE delivers data every 5s via setQueryData. This 120s poll is a safety net
-    // for edge cases (suspended tabs, SSE failure, leader crash).
-    refetchInterval: 120_000,
-    refetchIntervalInBackground: false,
-    refetchOnWindowFocus: true,
-    staleTime: 30_000,
+  const session = authSession
+  const history = useRef<{ session: typeof session; jobs: ActiveJob[] | undefined }>({
+    session,
+    jobs: undefined,
   })
 
   // Invalidate affected queries when jobs complete.
   useEffect(() => {
-    if (!data) return
-    const prev = prevJobsRef.current
-    const current = data.jobs
+    // Ignore a snapshot rendered before logout or an account change.
+    if (session !== authSession) return
+    if (!jobs) {
+      history.current = { session, jobs: undefined }
+      return
+    }
+    const previous = history.current.session === session ? history.current.jobs : undefined
+    const initialized = previous !== undefined
+    const prev = previous ?? []
+    const current = jobs
 
     for (const job of current) {
       const prevJob = prev.find(j => j.id === job.id)
       const wasRunning = prevJob?.status === 'running'
       const newlyCompletedSilentRefresh =
-        initializedRef.current && !prevJob && SILENT_REFRESH_JOB_TYPES.has(job.job_type) && job.status === 'completed'
+        initialized && !prevJob && SILENT_REFRESH_JOB_TYPES.has(job.job_type) && job.status === 'completed'
 
       if (wasRunning && (job.status === 'completed' || job.status === 'failed')) {
         const suppressDesktopNotification = job.job_type === 'fusion_queue_compute' && job.status === 'completed'
@@ -297,7 +297,7 @@ export function useActiveJobs() {
       // finish between snapshots without ever appearing as running.
       const bulkRunEnded =
         (job.job_type === 'enrichment_backfill' || isRuleApplyJob(job)) &&
-        initializedRef.current &&
+        initialized &&
         (wasRunning || !prevJob) &&
         job.status !== 'running'
       if (
@@ -306,14 +306,14 @@ export function useActiveJobs() {
         bulkRunEnded
       ) {
         invalidateQueriesForCompletedJob(queryClient, job, current)
-      } else if (isGeodataAreaJob(job) && initializedRef.current) {
+      } else if (isGeodataAreaJob(job) && initialized) {
         // A geodata run changes area states when it starts and also when it
         // fails (each failed area records its reason).
         const started = job.status === 'running' && !wasRunning
         const failed = wasRunning && job.status === 'failed'
         if (started || failed) invalidateGeodataAreaQueries(queryClient)
       }
-      if (initializedRef.current && isUserRecomputeJob(job)) {
+      if (initialized && isUserRecomputeJob(job)) {
         const started = job.status === 'running' && !wasRunning
         const ended = job.status !== 'running' && (wasRunning || !prevJob)
         // Earlier activities may have been reassigned before a bulk run failed.
@@ -322,9 +322,22 @@ export function useActiveJobs() {
       }
     }
 
-    prevJobsRef.current = current
-    initializedRef.current = true
-  }, [data, queryClient])
+    history.current = { session, jobs: current }
+  }, [jobs, queryClient, session])
+}
+
+export function useActiveJobs() {
+  const { data } = useQuery({
+    queryKey: ['active-jobs'],
+    queryFn: fetchActiveJobs,
+    select: selectDisplayJobs,
+    // SSE delivers data every 5s via setQueryData. This 120s poll is a safety net
+    // for edge cases (suspended tabs, SSE failure, leader crash).
+    refetchInterval: 120_000,
+    refetchIntervalInBackground: false,
+    refetchOnWindowFocus: true,
+    staleTime: 30_000,
+  })
 
   const jobs = data?.jobs ?? []
   const isAnyActive = jobs.some(j => j.status === 'running')

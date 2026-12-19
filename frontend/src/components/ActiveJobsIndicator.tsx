@@ -19,7 +19,7 @@ import {
   getJobStatusLabel,
   getJobTypeLabel,
 } from '@/lib/jobLabels'
-import { useActiveJobs } from '@/lib/useActiveJobs'
+import { useActiveJobs, useActiveJobTransitions } from '@/lib/useActiveJobs'
 import type { ActiveJob } from '@/lib/useActiveJobs'
 import { useJobStream } from '@/lib/useJobStream'
 import { useEnrichmentProgress, ENRICHMENT_MODULES, type EnrichmentActivityProgress } from '@/lib/useEnrichmentProgress'
@@ -396,7 +396,8 @@ export default function ActiveJobsIndicator() {
   const { user, isAdmin } = useUser()
   const viewer: JobViewer = { userId: user?.user_id, isAdmin }
   useJobStream(user?.user_id ?? '')
-  const { jobs, isAnyActive } = useActiveJobs()
+  const { jobs, loaded, isAnyActive } = useActiveJobs()
+  useActiveJobTransitions(loaded ? jobs : undefined)
   const [open, setOpen] = useState(false)
   const ref = useRef<HTMLDivElement>(null)
 
