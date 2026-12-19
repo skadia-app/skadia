@@ -93,6 +93,10 @@ opencode.jsonc
 # Codex CLI trust marker (per-project)
 .codex
 
+# Local agent control-plane project config (personal, not tracked)
+/.t3/
+/t3.json
+
 # Go compiled cmd binaries (`go build ./cmd/<name>` from services/api/ drops the
 # binary into services/api/<name>). Source lives in services/api/cmd/<name>/.
 services/api/api
