@@ -136,6 +136,42 @@ describe('ActivityGearSection', () => {
     expect(screen.queryByText('Getragen')).not.toBeInTheDocument()
   })
 
+  it('offers to make a non-primary bike the primary gear without a dialog', async () => {
+    addActivityGearAssignment.mockResolvedValue({ id: 'assignment-2', gear_id: 'bike-b', role_key: 'primary' })
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
+    const user = userEvent.setup()
+    const assignment = (id: string, gearId: string, name: string, type: string, role: string) =>
+      ({
+        id,
+        gear_id: gearId,
+        gear_name: name,
+        gear_type: type,
+        role_key: role,
+        role_label: role,
+      }) as ActivityGearAssignment
+    render(
+      <ActivityGearSection
+        activityId="activity-1"
+        assignments={[
+          assignment('assignment-1', 'bike-a', 'Golf Bike', 'bike.road', 'primary'),
+          assignment('assignment-2', 'bike-b', 'Hotel Bike', 'bike.gravel', 'additional'),
+          assignment('assignment-3', 'helmet', 'India Helmet', 'helmet', 'worn'),
+          assignment('assignment-4', 'bike-c', 'Juliet Bike', 'bike', 'carried'),
+        ]}
+      />,
+      { wrapper: wrapper(queryClient) },
+    )
+
+    // Any role of a primary-default gear type, not only "additional".
+    const actions = screen.getAllByRole('button', { name: /als Hauptausrüstung setzen/ })
+    expect(actions).toHaveLength(2)
+    await user.click(screen.getByRole('button', { name: 'Hotel Bike als Hauptausrüstung setzen' }))
+
+    expect(addActivityGearAssignment).toHaveBeenCalledWith('activity-1', 'bike-b', 'primary')
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    await waitFor(() => expect(fetchActivity).toHaveBeenCalledWith('activity-1'))
+  })
+
   it('lists gear for the activity sport first, then gear without a sport, then other gear', async () => {
     fetchGear.mockResolvedValue(mixedGear)
     const user = userEvent.setup()

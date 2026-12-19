@@ -1,7 +1,12 @@
 import { describe, expect, it } from 'vitest'
 
 import { gearSchema } from './generatedGearSchema'
-import { assignmentRoleLabel, gearSchemaLabel, gearSchemaLabelCandidates } from './gearSchemaHelpers'
+import {
+  assignmentRoleLabel,
+  gearSchemaLabel,
+  gearSchemaLabelCandidates,
+  gearTypeDefaultsToPrimary,
+} from './gearSchemaHelpers'
 
 describe('gearSchemaLabel', () => {
   it('uses localized labels before falling back to labelDe', () => {
@@ -52,5 +57,13 @@ describe('assignmentRoleLabel', () => {
 
   it('returns undefined for an unknown role', () => {
     expect(assignmentRoleLabel(gearSchema, 'not-a-role', 'en')).toBeUndefined()
+  })
+})
+
+describe('gearTypeDefaultsToPrimary', () => {
+  it('is true for bikes and false for worn gear or unknown types', () => {
+    expect(gearTypeDefaultsToPrimary(gearSchema, 'bike.road')).toBe(true)
+    expect(gearTypeDefaultsToPrimary(gearSchema, 'helmet')).toBe(false)
+    expect(gearTypeDefaultsToPrimary(gearSchema, 'not-a-type')).toBe(false)
   })
 })

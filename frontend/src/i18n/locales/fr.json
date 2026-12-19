@@ -3745,6 +3745,8 @@
     "otherGear": "Autre équipement",
     "updating": "Mise à jour de l'équipement...",
     "remove": "Retirer {{name}}",
+    "makePrimary": "Définir comme équipement principal",
+    "makePrimaryFor": "Définir {{name}} comme équipement principal",
     "errors": {
       "addFailed": "L'équipement n'a pas pu être ajouté.",
       "endpointUnavailable": "L'endpoint API n'est pas encore disponible dans le backend en cours d'exécution.",

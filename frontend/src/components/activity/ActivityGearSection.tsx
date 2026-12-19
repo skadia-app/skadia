@@ -10,7 +10,11 @@ import { fetchGear } from '@/api/gear'
 import { getActiveSchema } from '@/lib/gearSchema'
 import { partitionGearBySport, sportGroupsGear } from '@/lib/gearSportFit'
 import { normalizeSportTuple, PROMOTE_SUB_TYPE, sportLabel } from '@/lib/sportTaxonomy'
-import { assignmentRoleLabel, gearTypeLabel as schemaGearTypeLabel } from '@/lib/gearSchemaHelpers'
+import {
+  assignmentRoleLabel,
+  gearTypeDefaultsToPrimary,
+  gearTypeLabel as schemaGearTypeLabel,
+} from '@/lib/gearSchemaHelpers'
 import { isSupportedLanguage, localeForLanguage, type SupportedLanguage, FALLBACK_LANGUAGE } from '@/i18n/languages'
 
 interface ActivityGearSectionProps {
@@ -107,7 +111,21 @@ export default function ActivityGearSection({
     },
   })
 
-  const busy = addMut.isPending || removeMut.isPending
+  // Makes an assigned item the primary gear, whatever role it holds. The
+  // previous primary gear stays on the activity (as additional gear, or in its
+  // type's usual role such as worn), so nothing is lost and no dialog is needed.
+  const primaryMut = useMutation({
+    mutationFn: (gearId: string) => addActivityGearAssignment(activityId, gearId, 'primary'),
+    onMutate: () => {
+      setErrorMessage(null)
+    },
+    onSuccess: refreshActivity,
+    onError: () => {
+      setErrorMessage(t('activityGear.errors.retry'))
+    },
+  })
+
+  const busy = addMut.isPending || removeMut.isPending || primaryMut.isPending
 
   const gearOption = (gear: (typeof availableGear)[number]) => (
     <option key={gear.id} value={gear.id}>
@@ -154,6 +172,18 @@ export default function ActivityGearSection({
                     assignment.role_label ||
                     gearTypeLabel(assignment.gear_type, language)}
                 </span>
+                {assignment.role_key !== 'primary' &&
+                  gearTypeDefaultsToPrimary(getActiveSchema(), assignment.gear_type) && (
+                    <button
+                      type="button"
+                      onClick={() => primaryMut.mutate(assignment.gear_id)}
+                      disabled={busy}
+                      className="ml-auto shrink-0 cursor-pointer text-xs text-accent-DEFAULT hover:underline disabled:opacity-50"
+                      aria-label={t('activityGear.makePrimaryFor', { name: assignment.gear_name })}
+                    >
+                      {t('activityGear.makePrimary')}
+                    </button>
+                  )}
                 <button
                   type="button"
                   onClick={() => removeMut.mutate(assignment.id)}

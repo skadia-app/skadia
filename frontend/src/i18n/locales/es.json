@@ -3745,6 +3745,8 @@
     "otherGear": "Otro equipo",
     "updating": "Actualizando equipo...",
     "remove": "Quitar {{name}}",
+    "makePrimary": "Establecer como equipo principal",
+    "makePrimaryFor": "Establecer {{name}} como equipo principal",
     "errors": {
       "addFailed": "No se pudo añadir el equipo.",
       "endpointUnavailable": "El endpoint API todavía no está disponible en el backend en ejecución.",

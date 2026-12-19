@@ -106,7 +106,8 @@ func (db *DB) AddActivityGearAssignment(ctx context.Context, userID, activityID,
 		// The gear type only suggests the primary role. An activity has at
 		// most one primary gear, and adding gear must never displace one the
 		// activity already has: the new gear then becomes "additional".
-		// Replacing the primary gear needs an explicit role_key=primary.
+		// Making another gear the primary one needs an explicit
+		// role_key=primary; the previous primary stays on the activity.
 		id, err := db.addPrimaryActivityGearIfUnset(ctx, userID, activityID, gearID)
 		if err != nil {
 			return nil, err
@@ -121,19 +122,13 @@ func (db *DB) AddActivityGearAssignment(ctx context.Context, userID, activityID,
 	case assignmentID != "":
 		// Added as the activity's first primary gear, or already its primary.
 	case roleKey == "primary":
-		var err error
-		impacted, err = SetUserPrimaryGearTx(ctx, db.Pool, userID, gearID, []string{activityID})
+		// Explicit choice: refreshes usage itself and keeps the previous
+		// primary gear on the activity.
+		id, err := db.SetActivityPrimaryGear(ctx, userID, activityID, gearID)
 		if err != nil {
 			return nil, err
 		}
-		if err := db.Pool.QueryRow(ctx, `
-			SELECT id::text
-			  FROM activity_gear_assignments
-			 WHERE activity_id = $1
-			   AND user_id = $2
-			   AND role_key = 'primary'`, activityID, userID).Scan(&assignmentID); err != nil {
-			return nil, fmt.Errorf("load primary assignment: %w", err)
-		}
+		return db.GetActivityGearAssignment(ctx, userID, activityID, id)
 	default:
 		if err := db.Pool.QueryRow(ctx, `
 			WITH owned AS (
@@ -174,6 +169,133 @@ func (db *DB) AddActivityGearAssignment(ctx context.Context, userID, activityID,
 	}
 
 	return db.GetActivityGearAssignment(ctx, userID, activityID, assignmentID)
+}
+
+// SetActivityPrimaryGear makes gearID the activity's primary gear as the
+// user's choice (source=user, so rules no longer replace it) and returns the
+// primary assignment ID. A different gear that held the primary role stays on
+// the activity in its gear type's default role, or as "additional" when that
+// default is primary (a second bike, for example). When that gear already
+// has another row on the activity, it keeps that row and only its primary
+// row is dropped, so it is counted once; no gear leaves the activity. An
+// assignment of gearID in any other role is promoted instead of adding a row,
+// and further assignments of gearID are dropped, so its usage counts the
+// activity once. Usage of both gears is refreshed in the same transaction.
+func (db *DB) SetActivityPrimaryGear(ctx context.Context, userID, activityID, gearID string) (string, error) {
+	var assignmentID string
+	err := db.changeAndRefreshUsage(ctx, userID, activityID, []string{gearID}, true, func(tx pgx.Tx) (bool, error) {
+		var owned bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT FROM gear WHERE id = $1 AND user_id = $2)`, gearID, userID).Scan(&owned); err != nil {
+			return false, fmt.Errorf("check gear owner: %w", err)
+		}
+		if !owned {
+			return false, ErrNotFound
+		}
+
+		// changeAndRefreshUsage has locked the activity and its primary row.
+		var primaryID, primaryGearID, primaryGearType string
+		err := tx.QueryRow(ctx, `
+			SELECT aga.id::text, aga.gear_id::text, g.type
+			  FROM activity_gear_assignments aga
+			  JOIN gear g ON g.id = aga.gear_id AND g.user_id = aga.user_id
+			 WHERE aga.activity_id = $1
+			   AND aga.user_id = $2
+			   AND aga.role_key = 'primary'`, activityID, userID).Scan(&primaryID, &primaryGearID, &primaryGearType)
+		switch {
+		case errors.Is(err, pgx.ErrNoRows):
+		case err != nil:
+			return false, fmt.Errorf("load primary assignment: %w", err)
+		case strings.EqualFold(primaryGearID, gearID):
+			if _, err := tx.Exec(ctx, `
+				UPDATE activity_gear_assignments
+				   SET source = 'user', updated_at = now()
+				 WHERE id = $1`, primaryID); err != nil {
+				return false, fmt.Errorf("confirm primary assignment: %w", err)
+			}
+			assignmentID = primaryID
+		default:
+			// Demote the previous primary to its type's default role. If that
+			// gear already has any other row on the activity, the primary row
+			// is redundant and is dropped, so the gear keeps one row and its
+			// usage counts the activity once.
+			demoteRole := defaultActivityGearRole(primaryGearType)
+			if demoteRole == "primary" {
+				demoteRole = "additional"
+			}
+			tag, err := tx.Exec(ctx, `
+				UPDATE activity_gear_assignments aga
+				   SET role_key = $2, source = 'user', updated_at = now()
+				 WHERE aga.id = $1
+				   AND NOT EXISTS (
+					SELECT 1 FROM activity_gear_assignments other
+					 WHERE other.activity_id = aga.activity_id
+					   AND other.gear_id = aga.gear_id
+					   AND other.id <> aga.id
+				   )`, primaryID, demoteRole)
+			if err != nil {
+				return false, fmt.Errorf("demote primary assignment: %w", err)
+			}
+			if tag.RowsAffected() == 0 {
+				if _, err := tx.Exec(ctx, `DELETE FROM activity_gear_assignments WHERE id = $1`, primaryID); err != nil {
+					return false, fmt.Errorf("drop redundant primary assignment: %w", err)
+				}
+			}
+		}
+
+		if assignmentID == "" {
+			err = tx.QueryRow(ctx, `
+				UPDATE activity_gear_assignments
+				   SET role_key = 'primary', source = 'user', updated_at = now()
+				 WHERE id = (
+					SELECT id FROM activity_gear_assignments
+					 WHERE activity_id = $1
+					   AND user_id = $2
+					   AND gear_id = $3
+					   AND role_key <> 'primary'
+					 ORDER BY created_at, id
+					 LIMIT 1
+				 )
+				RETURNING id::text`, activityID, userID, gearID).Scan(&assignmentID)
+			if errors.Is(err, pgx.ErrNoRows) {
+				err = tx.QueryRow(ctx, `
+					INSERT INTO activity_gear_assignments
+						(id, user_id, activity_id, gear_id, role_key, source, quantity)
+					VALUES (gen_random_uuid(), $2, $1, $3, 'primary', 'user', 1)
+					RETURNING id::text`, activityID, userID, gearID).Scan(&assignmentID)
+			}
+			if err != nil {
+				return false, fmt.Errorf("set primary assignment: %w", err)
+			}
+		}
+		if err := dropOtherGearAssignmentsTx(ctx, tx, userID, activityID, gearID, assignmentID); err != nil {
+			return false, err
+		}
+		return true, nil
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		// changeAndRefreshUsage found no activity of this user to lock, or a
+		// gear row it refreshes was deleted concurrently: both are not found.
+		return "", ErrNotFound
+	}
+	if err != nil {
+		return "", err
+	}
+	return assignmentID, nil
+}
+
+// dropOtherGearAssignmentsTx removes every assignment of gearID on the
+// activity except keepID. Usage counts each assignment row, so a gear that is
+// the primary gear must not also hold another role there.
+func dropOtherGearAssignmentsTx(ctx context.Context, tx pgx.Tx, userID, activityID, gearID, keepID string) error {
+	if _, err := tx.Exec(ctx, `
+		DELETE FROM activity_gear_assignments
+		 WHERE activity_id = $1
+		   AND user_id = $2
+		   AND gear_id = $3
+		   AND id <> $4`, activityID, userID, gearID, keepID); err != nil {
+		return fmt.Errorf("drop duplicate gear assignments: %w", err)
+	}
+	return nil
 }
 
 // addPrimaryActivityGearIfUnset makes gearID the activity's primary gear only

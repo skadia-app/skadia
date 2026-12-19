@@ -3745,6 +3745,8 @@
     "otherGear": "Weitere Ausrüstung",
     "updating": "Ausrüstung wird aktualisiert...",
     "remove": "{{name}} entfernen",
+    "makePrimary": "Als Hauptausrüstung setzen",
+    "makePrimaryFor": "{{name}} als Hauptausrüstung setzen",
     "errors": {
       "addFailed": "Ausrüstung konnte nicht hinzugefügt werden.",
       "endpointUnavailable": "Der API-Endpunkt ist im laufenden Backend noch nicht verfügbar.",

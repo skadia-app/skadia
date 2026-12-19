@@ -3745,6 +3745,8 @@
     "otherGear": "Other gear",
     "updating": "Updating gear...",
     "remove": "Remove {{name}}",
+    "makePrimary": "Set as primary gear",
+    "makePrimaryFor": "Set {{name}} as primary gear",
     "errors": {
       "addFailed": "Gear could not be added.",
       "endpointUnavailable": "The API endpoint is not available in the running backend yet.",
