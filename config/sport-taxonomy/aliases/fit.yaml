@@ -23,6 +23,24 @@ aliases:
   sport_type: cycling
   sub_type: mountain
   modifiers: {is_electric: true}
+- raw: fitness_equipment
+  raw_sub: pilates
+  sport_type: pilates
+- raw: fitness_equipment
+  raw_sub: strength_training
+  sport_type: strength_training
+- raw: fitness_equipment
+  raw_sub: yoga
+  sport_type: yoga
+- raw: training
+  raw_sub: pilates
+  sport_type: pilates
+- raw: training
+  raw_sub: strength_training
+  sport_type: strength_training
+- raw: training
+  raw_sub: yoga
+  sport_type: yoga
 - raw: geocaching
   sport_type: geocaching
 - raw: grinding

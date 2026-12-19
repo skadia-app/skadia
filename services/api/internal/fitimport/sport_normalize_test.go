@@ -234,3 +234,38 @@ func TestNormalizeParsedActivitySportBeforeStreamMovingTimeKeepsWheelchairRunThr
 		t.Fatalf("stream moving time = %d, want 0 with wheelchair run-speed threshold", streamMoving)
 	}
 }
+
+// strength_training, yoga and pilates are top-level sports in the taxonomy, so
+// the FIT sub sport must win over the generic parent sport that carries it.
+func TestNormalizeParsedActivitySportMapsFITSubSportsToTopLevelSports(t *testing.T) {
+	tests := []struct {
+		name      string
+		sport     typedef.Sport
+		subSport  typedef.SubSport
+		wantSport string
+	}{
+		{name: "training strength", sport: typedef.SportTraining, subSport: typedef.SubSportStrengthTraining, wantSport: "strength_training"},
+		{name: "training yoga", sport: typedef.SportTraining, subSport: typedef.SubSportYoga, wantSport: "yoga"},
+		{name: "training pilates", sport: typedef.SportTraining, subSport: typedef.SubSportPilates, wantSport: "pilates"},
+		{name: "fitness equipment strength", sport: typedef.SportFitnessEquipment, subSport: typedef.SubSportStrengthTraining, wantSport: "strength_training"},
+		{name: "fitness equipment yoga", sport: typedef.SportFitnessEquipment, subSport: typedef.SubSportYoga, wantSport: "yoga"},
+		{name: "fitness equipment pilates", sport: typedef.SportFitnessEquipment, subSport: typedef.SubSportPilates, wantSport: "pilates"},
+		{name: "generic training stays training", sport: typedef.SportTraining, subSport: typedef.SubSportGeneric, wantSport: "training"},
+		{name: "generic fitness equipment stays fitness equipment", sport: typedef.SportFitnessEquipment, subSport: typedef.SubSportGeneric, wantSport: "fitness_equipment"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			data := &model.ActivityData{
+				SportType: SportToString(tt.sport),
+				SubType:   SubSportToString(tt.subSport),
+			}
+			if err := normalizeParsedActivitySport(data); err != nil {
+				t.Fatalf("normalizeParsedActivitySport: %v", err)
+			}
+			if data.SportType != tt.wantSport || data.SubType != "" {
+				t.Fatalf("tuple = %s/%s, want %s/", data.SportType, data.SubType, tt.wantSport)
+			}
+		})
+	}
+}
