@@ -111,7 +111,8 @@ export default function ZoneEditor({
     value.polygon?.coordinates.slice(1).map(ring => ring.slice(0, -1) as [number, number][]) ?? []
 
   // ── State ──────────────────────────────────────────────────────────────────
-  const [mode, setMode] = useState<'circle' | 'polygon'>(initialMode)
+  const [internalMode, setMode] = useState<'circle' | 'polygon'>(initialMode)
+  const mode = hideModeSwitcher ? value.mode : internalMode
   const [center, setCenter] = useState<[number, number]>(initialCenter)
   const [radiusM, setRadiusM] = useState(initialRadius)
   const [radiusInput, setRadiusInput] = useState(String(radiusToInputValue(initialRadius, unitOptions.units)))
@@ -633,6 +634,7 @@ export default function ZoneEditor({
     // ── Double-click closes polygon or hole ────────────────────────────────
     map.on('dblclick', e => {
       e.preventDefault()
+      if (modeRef.current !== 'polygon') return
 
       if (drawingModeRef.current === 'hole') {
         // Close hole
@@ -654,7 +656,7 @@ export default function ZoneEditor({
         return
       }
 
-      if (modeRef.current !== 'polygon' || polygonClosedRef.current) return
+      if (polygonClosedRef.current) return
       setPolygonPoints(prev => {
         if (prev.length < 3) return prev
         polygonClosedRef.current = true
@@ -682,7 +684,7 @@ export default function ZoneEditor({
     let isMouseDown = false
     const applyCursor = () => {
       if (isMouseDown) return
-      if (drawingModeRef.current === 'hole' || (modeRef.current === 'polygon' && !polygonClosedRef.current)) {
+      if (modeRef.current === 'polygon' && (drawingModeRef.current === 'hole' || !polygonClosedRef.current)) {
         setCursorClass(container, 'crosshair')
       } else {
         setCursorClass(container, '')
@@ -747,14 +749,12 @@ export default function ZoneEditor({
         centerMarkerRef.current?.remove()
         centerMarkerRef.current = null
         updatePolygonLayer(map, polygonPointsRef.current, polygonClosedRef.current, holesRef.current)
-        if (polygonClosedRef.current) {
-          updateVertexMarkers(map, polygonPointsRef.current)
-          updateAllHoleMarkers(map, holesRef.current)
-        }
+        updateVertexMarkers(map, polygonPointsRef.current)
+        updateAllHoleMarkers(map, holesRef.current)
       }
 
-      // Set drawing cursor for polygon mode when not yet closed
-      if (mode === 'polygon' && !polygonClosedRef.current) {
+      // Resume the cursor for either an unfinished outer ring or cutout.
+      if (mode === 'polygon' && (!polygonClosedRef.current || drawingModeRef.current === 'hole')) {
         setCursorClass(mapContainerRef.current!, 'crosshair')
       } else {
         setCursorClass(mapContainerRef.current!, '')
@@ -806,7 +806,7 @@ export default function ZoneEditor({
   useEffect(() => {
     const el = mapContainerRef.current
     if (!el) return
-    const drawing = drawingMode === 'hole' || (mode === 'polygon' && !polygonClosed)
+    const drawing = mode === 'polygon' && (drawingMode === 'hole' || !polygonClosed)
     setCursorClass(el, drawing ? 'crosshair' : '')
   }, [mode, polygonClosed, drawingMode])
 
