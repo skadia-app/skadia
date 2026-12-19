@@ -1,11 +1,13 @@
 package imageutil
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
 	"strconv"
+	"time"
 )
 
 // VideoMeta enthält die Metadaten eines Videos aus ffprobe.
@@ -36,6 +38,14 @@ func ProbeVideo(videoBytes []byte, ext string) (VideoMeta, error) {
 // ProbeMedia reads dimensions and duration from visual media via ffprobe.
 // It also works for still-image formats decoded by ffmpeg but not Go's image package.
 func ProbeMedia(mediaBytes []byte, ext string) (VideoMeta, error) {
+	return ProbeMediaContext(context.Background(), mediaBytes, ext)
+}
+
+// ProbeMediaContext reads media metadata while observing cancellation.
+func ProbeMediaContext(ctx context.Context, mediaBytes []byte, ext string) (VideoMeta, error) {
+	if err := ctx.Err(); err != nil {
+		return VideoMeta{}, err
+	}
 	// Create a temporary input file so ffprobe can use the file extension.
 	tmp, err := os.CreateTemp("", "ffprobe-*"+ext)
 	if err != nil {
@@ -51,14 +61,19 @@ func ProbeMedia(mediaBytes []byte, ext string) (VideoMeta, error) {
 		return VideoMeta{}, fmt.Errorf("ffprobe temp close: %w", err)
 	}
 
-	out, err := exec.Command(
+	cmd := exec.CommandContext(ctx,
 		"ffprobe",
 		"-v", "quiet",
 		"-print_format", "json",
 		"-show_streams",
 		tmp.Name(),
-	).Output()
+	)
+	cmd.WaitDelay = 5 * time.Second
+	out, err := cmd.Output()
 	if err != nil {
+		if ctx.Err() != nil {
+			return VideoMeta{}, ctx.Err()
+		}
 		return VideoMeta{}, fmt.Errorf("ffprobe exec: %w", err)
 	}
 

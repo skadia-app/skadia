@@ -11,6 +11,7 @@ import (
 	"image/draw"
 	"image/jpeg"
 	"image/png"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -144,6 +145,27 @@ func TestProcessPhotoReplacementRefreshesDerivativesAndContentMetadata(t *testin
 	oldThumbID := activePhotoDerivedFileID(t, pool, userID, created.PhotoID, "thumb")
 	oldPreviewID := activePhotoDerivedFileID(t, pool, userID, created.PhotoID, "preview")
 	setPhotoClipEmbedding(t, pool, created.PhotoID)
+	oldOriginalID := photoFileID(t, pool, created.PhotoID)
+	oldTypes := map[string]string{oldOriginalID: "media", oldThumbID: "thumb", oldPreviewID: "preview"}
+	stored := make(map[string]string)
+	var storageOrder []string
+	svc.ShadowFS = &photoReplacementStorageObserver{
+		ShadowFS: svc.ShadowFS,
+		afterPut: func(entry shadowfs.FileEntry, rec shadowfs.FileRecord) {
+			stored[entry.FileType] = rec.ID
+			storageOrder = append(storageOrder, "put:"+entry.FileType)
+		},
+		beforeArchive: func(oldID, newID string) {
+			fileType, ok := oldTypes[oldID]
+			if !ok || newID == "" || stored[fileType] != newID {
+				t.Fatalf("archiving %q before its replacement %q was stored", oldID, newID)
+			}
+			if fileType == "media" && photoFileID(t, pool, created.PhotoID) != newID {
+				t.Fatal("original archived before the replacement was committed")
+			}
+			storageOrder = append(storageOrder, "archive:"+fileType)
+		},
+	}
 
 	large := encodePNGImage(t, photoPatternImage(2800, 2800))
 	replaced, err := svc.ProcessPhoto(ctx, userID, activityID, large, PhotoMetadata{
@@ -155,6 +177,9 @@ func TestProcessPhotoReplacementRefreshesDerivativesAndContentMetadata(t *testin
 	}
 	if replaced.Status != "replaced" {
 		t.Fatalf("replacement status = %q, want replaced", replaced.Status)
+	}
+	if got, want := strings.Join(storageOrder, ","), "put:media,archive:media,put:thumb,put:preview,archive:thumb,archive:preview"; got != want {
+		t.Fatalf("replacement storage order = %q, want %q", got, want)
 	}
 
 	var filename, contentType string
@@ -1627,5 +1652,153 @@ func TestProcessPhotoExactDuplicateReattachIsAtomicWithMetadata(t *testing.T) {
 	}
 	if gotActivityID == nil || *gotActivityID != activityID || gotTakenAt == nil || !gotTakenAt.Equal(takenAt) {
 		t.Fatalf("retry must persist attachment and metadata: activity=%v, taken_at=%v", gotActivityID, gotTakenAt)
+	}
+}
+
+func TestProcessPhotoExactDuplicateWaitsForMutationLock(t *testing.T) {
+	ctx := context.Background()
+	svc, _, userID, activityID := newPhotoServiceStorageFixture(t)
+	body := jpegPhotoTestBytes(t, 24, 24, color.RGBA{R: 80, G: 120, B: 160, A: 255}, 90)
+	meta := PhotoMetadata{OriginalFilename: "locked-photo.jpg", ContentType: "image/jpeg"}
+	if _, err := svc.ProcessPhoto(ctx, userID, activityID, body, meta); err != nil {
+		t.Fatal(err)
+	}
+	unlock, err := svc.lockUserPhotoDedup(ctx, userID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unlock()
+
+	deadlineCtx, cancel := context.WithTimeout(ctx, 200*time.Millisecond)
+	defer cancel()
+	if _, err := svc.ProcessPhoto(deadlineCtx, userID, activityID, body, meta); !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "photo dedup local lock") {
+		t.Fatalf("exact duplicate must expire at the held mutation lock, got %v", err)
+	}
+	unlock()
+	if result, err := svc.ProcessPhoto(ctx, userID, activityID, body, meta); err != nil || result.Status != "duplicate_exact" {
+		t.Fatalf("exact duplicate retry after unlock = %+v, %v", result, err)
+	}
+}
+
+func TestResolveQueuedPhotoHoldsMutationLockThroughCleanup(t *testing.T) {
+	for _, failResolve := range []bool{false, true} {
+		t.Run(strconv.FormatBool(failResolve), func(t *testing.T) {
+			ctx := context.Background()
+			svc, pool, userID, activityID := newPhotoServiceStorageFixture(t)
+			body := jpegPhotoTestBytes(t, 24, 24, color.RGBA{R: 40, G: 90, B: 170, A: 255}, 90)
+			queued, err := svc.ProcessOrphanPhoto(ctx, userID, body, PhotoMetadata{
+				OriginalFilename: "queued-lock.jpg", ContentType: "image/jpeg",
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if failResolve {
+				installFailingImportQueueResolveTrigger(t, pool, queued.QueueEntryID)
+			}
+			checked := false
+			svc.ShadowFS = &photoCleanupLockObserver{ShadowFS: svc.ShadowFS, beforeDelete: func(cleanupCtx context.Context) {
+				checked = true
+				if deadline, ok := cleanupCtx.Deadline(); !ok || time.Until(deadline) > time.Minute {
+					t.Fatal("queue cleanup must have a bounded deadline while holding its lock")
+				}
+				conn, err := pool.Acquire(ctx)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer conn.Release()
+				var available bool
+				key := "activity_photo_dedup:" + userID
+				if err := conn.QueryRow(ctx, `SELECT pg_try_advisory_lock(hashtextextended($1, 0))`, key).Scan(&available); err != nil {
+					t.Fatal(err)
+				}
+				if available {
+					_, _ = conn.Exec(ctx, `SELECT pg_advisory_unlock(hashtextextended($1, 0))`, key)
+					t.Error("queue cleanup must retain the photo mutation lock")
+				}
+			}}
+			_, err = svc.ResolveQueuedPhoto(ctx, userID, queued.QueueEntryID, activityID)
+			if (err != nil) != failResolve {
+				t.Fatalf("resolve error = %v, want failure %v", err, failResolve)
+			}
+			if !checked {
+				t.Fatal("expected storage cleanup")
+			}
+		})
+	}
+}
+
+type photoCleanupLockObserver struct {
+	shadowfs.ShadowFS
+	beforeDelete func(context.Context)
+}
+
+func (s *photoCleanupLockObserver) Delete(ctx context.Context, userID, fileID string) error {
+	s.beforeDelete(ctx)
+	return s.ShadowFS.Delete(ctx, userID, fileID)
+}
+
+type photoReplacementStorageObserver struct {
+	shadowfs.ShadowFS
+	afterPut      func(shadowfs.FileEntry, shadowfs.FileRecord)
+	beforeArchive func(oldID, newID string)
+}
+
+func (s *photoReplacementStorageObserver) Put(ctx context.Context, entry shadowfs.FileEntry, r io.Reader) (shadowfs.FileRecord, error) {
+	rec, err := s.ShadowFS.Put(ctx, entry, r)
+	if err == nil && s.afterPut != nil {
+		s.afterPut(entry, rec)
+	}
+	return rec, err
+}
+
+func (s *photoReplacementStorageObserver) Archive(ctx context.Context, userID, oldID, newID string) error {
+	if s.beforeArchive != nil {
+		s.beforeArchive(oldID, newID)
+	}
+	return s.ShadowFS.Archive(ctx, userID, oldID, newID)
+}
+
+func TestProcessPhotoReplacementCancellationBeforeCommitKeepsOriginal(t *testing.T) {
+	svc, pool, userID, activityID := newPhotoServiceStorageFixture(t)
+	setPhotoPhashThreshold(t, pool, userID, 64)
+	small := encodeJPEGImage(t, photoPatternImage(300, 300), 90)
+	created, err := svc.ProcessPhoto(context.Background(), userID, activityID, small, PhotoMetadata{
+		OriginalFilename: "small.jpg", ContentType: "image/jpeg",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldID := photoFileID(t, pool, created.PhotoID)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var attemptedID string
+	svc.ShadowFS = &photoReplacementStorageObserver{
+		ShadowFS: svc.ShadowFS,
+		afterPut: func(entry shadowfs.FileEntry, rec shadowfs.FileRecord) {
+			if entry.FileType == "media" {
+				attemptedID = rec.ID
+				cancel()
+			}
+		},
+		beforeArchive: func(oldID, newID string) {
+			t.Fatal("canceled replacement archived the previous file")
+		},
+	}
+	large := encodeJPEGImage(t, photoPatternImage(600, 600), 90)
+	_, err = svc.ProcessPhoto(ctx, userID, activityID, large, PhotoMetadata{
+		OriginalFilename: "large.jpg", ContentType: "image/jpeg",
+	})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("replacement error = %v, want caller cancellation", err)
+	}
+	if attemptedID == "" || attemptedID == oldID {
+		t.Fatal("test did not reach new-original storage before cancellation")
+	}
+	if got := photoFileID(t, pool, created.PhotoID); got != oldID {
+		t.Fatalf("canceled replacement changed original to %q, want %q", got, oldID)
+	}
+	assertUserFileStatus(t, pool, userID, oldID, "active", "")
+	if got := activeMediaCount(t, pool, userID); got != 1 {
+		t.Fatalf("canceled replacement left %d active originals, want 1", got)
 	}
 }

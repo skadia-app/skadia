@@ -3,10 +3,11 @@ package importer
 import (
 	"context"
 	"fmt"
-	"github.com/skadia-app/skadia/services/api/internal/imageutil"
-	"github.com/skadia-app/skadia/services/api/internal/model"
 	"log/slog"
 	"strings"
+
+	"github.com/skadia-app/skadia/services/api/internal/imageutil"
+	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
 type replaceActivityPhotoOriginalRequest struct {
@@ -24,9 +25,32 @@ type replaceActivityPhotoOriginalRequest struct {
 	previousFile string
 	videoMeta    *imageutil.VideoMeta
 	settings     *model.EnrichmentSettings
+	thumbData    []byte
+	previewData  []byte
 }
 
 func (s *Service) replaceActivityPhotoOriginal(ctx context.Context, req replaceActivityPhotoOriginalRequest) (*PhotoResult, error) {
+	ctx, cancel := context.WithTimeout(ctx, photoProcessingTimeout)
+	defer cancel()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	videoMeta := req.videoMeta
+	if videoMeta == nil && strings.HasPrefix(req.contentType, "video/") {
+		if vm, err := imageutil.ProbeMediaContext(ctx, req.photoBytes, fileExtFromContentType(req.contentType, req.meta.OriginalFilename)); err == nil {
+			videoMeta = &vm
+		} else {
+			slog.Warn("importer: ffprobe replacement failed", "filename", req.meta.OriginalFilename, "error", err)
+		}
+	}
+
+	// Generate before changing the original, so cancellation cannot commit a
+	// replacement whose prepared derivatives have already been discarded.
+	req.thumbData, req.previewData = buildActivityPhotoDerivatives(ctx, req.photoBytes, req.contentType, fileExtFromContentType(req.contentType, req.meta.OriginalFilename), videoMeta, req.settings)
+	if err := ctx.Err(); err != nil {
+		return nil, fmt.Errorf("prepare replacement derivatives: %w", err)
+	}
+
 	tx, err := s.DB.Pool.Begin(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("replace photo begin tx: %w", err)
@@ -88,14 +112,6 @@ func (s *Service) replaceActivityPhotoOriginal(ctx context.Context, req replaceA
 		}
 	}()
 
-	videoMeta := req.videoMeta
-	if videoMeta == nil && strings.HasPrefix(req.contentType, "video/") {
-		if vm, err := imageutil.ProbeVideo(req.photoBytes, fileExtFromContentType(req.contentType, req.meta.OriginalFilename)); err == nil {
-			videoMeta = &vm
-		} else {
-			slog.Warn("importer: ffprobe replacement failed", "filename", req.meta.OriginalFilename, "error", err)
-		}
-	}
 	durationS := req.meta.DurationS
 	videoWidth := req.meta.VideoWidth
 	videoHeight := req.meta.VideoHeight
@@ -139,19 +155,31 @@ func (s *Service) replaceActivityPhotoOriginal(ctx context.Context, req replaceA
 	}
 	cleanupNew = false
 
-	if oldFileID != "" && oldFileID != newFileID && s.ShadowFS != nil {
-		if err := s.finalizeReplacedPhotoOriginal(ctx, req.userID, oldFileID, newFileID); err != nil {
-			slog.Warn("importer: archive replaced photo original failed",
-				"photo_id", req.photoID, "old_file_id", oldFileID, "new_file_id", newFileID, "err", err)
-		}
+	if err := s.finishReplacedPhotoStorage(ctx, req, oldFileID, newFileID); err != nil {
+		slog.Warn("importer: replacement photo storage incomplete", "photo_id", req.photoID, "err", err)
 	}
-
-	thumbData, previewData := buildActivityPhotoDerivatives(req.photoBytes, req.contentType, fileExtFromContentType(req.contentType, req.meta.OriginalFilename), videoMeta, req.settings)
-	thumbID, previewID := s.storeActivityPhotoDerivatives(context.WithoutCancel(ctx), req.userID, req.photoID, req.fileHash, thumbData, previewData)
-	s.archivePreviousPhotoDerivatives(context.WithoutCancel(ctx), req.userID, req.photoID, "thumb", thumbID)
-	s.archivePreviousPhotoDerivatives(context.WithoutCancel(ctx), req.userID, req.photoID, "preview", previewID)
 
 	s.publishPhotoEmbed(req.userID, req.photoID, newFileID, req.contentType, req.settings)
 
 	return &PhotoResult{PhotoID: req.photoID, ActivityID: req.activityID, Status: "replaced", PHash: req.pHash}, nil
+}
+
+func (s *Service) finishReplacedPhotoStorage(ctx context.Context, req replaceActivityPhotoOriginalRequest, oldFileID, newFileID string) error {
+	return runQueuedPhotoCleanup(ctx, func(ctx context.Context) error {
+		if oldFileID != "" && oldFileID != newFileID && s.ShadowFS != nil {
+			if err := s.finalizeReplacedPhotoOriginal(ctx, req.userID, oldFileID, newFileID); err != nil {
+				slog.Warn("importer: archive replaced photo original failed",
+					"photo_id", req.photoID, "old_file_id", oldFileID, "new_file_id", newFileID, "err", err)
+			}
+		}
+
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		thumbID, previewID := s.storeActivityPhotoDerivatives(ctx, req.userID, req.photoID, req.fileHash, req.thumbData, req.previewData)
+		s.archivePreviousPhotoDerivatives(ctx, req.userID, req.photoID, "thumb", thumbID)
+		s.archivePreviousPhotoDerivatives(ctx, req.userID, req.photoID, "preview", previewID)
+
+		return nil
+	})
 }

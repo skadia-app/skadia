@@ -1,8 +1,11 @@
 package importer
 
 import (
+	"context"
+	"errors"
 	"reflect"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
@@ -61,5 +64,120 @@ func TestPhotoQueueNumericMetadata(t *testing.T) {
 		if got, ok := queueFloat64(input); ok || got != 0 {
 			t.Errorf("queueFloat64(%T) = %v, %v, want 0, false", input, got, ok)
 		}
+	}
+}
+
+func TestQueuedPhotoCompensationRequiresCreationOwnership(t *testing.T) {
+	for _, status := range []string{"duplicate_exact", "duplicate_phash", "replaced", ""} {
+		t.Run(status, func(t *testing.T) {
+			defer func() {
+				if recover() != nil {
+					t.Error("compensation accessed storage before establishing creation ownership")
+				}
+			}()
+			// An incomplete journal must fail closed before accessing the database.
+			svc := &Service{DB: &database.DB{}}
+			result := &PhotoResult{PhotoID: "photo-a", Status: status}
+			if err := svc.compensateFailedQueuedPhotoResolve(context.Background(), "user-a", result, &queuedPhotoMutationSnapshot{}); err == nil {
+				t.Fatal("compensation accepted a photo not created by this resolution")
+			}
+		})
+	}
+}
+
+func TestQueuedPhotoAcknowledgementUsesCallerLifetime(t *testing.T) {
+	resolveFailure := errors.New("synthetic queue resolution failure")
+	for _, tc := range []struct {
+		name           string
+		cancelCaller   bool
+		callerDeadline bool
+		resolveErr     error
+		wantErr        error
+	}{
+		{name: "processing deadline alone does not reject success"},
+		{name: "caller cancellation remains effective", cancelCaller: true, wantErr: context.Canceled},
+		{name: "caller deadline remains effective", callerDeadline: true, wantErr: context.DeadlineExceeded},
+		{name: "queue failure remains effective", resolveErr: resolveFailure, wantErr: resolveFailure},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				callerCtx, cancelCaller := context.WithCancel(context.Background())
+				defer cancelCaller()
+				if tc.callerDeadline {
+					var cancel context.CancelFunc
+					callerCtx, cancel = context.WithTimeout(callerCtx, 3*time.Millisecond)
+					defer cancel()
+				}
+				processingCtx, cancelProcessing := context.WithTimeout(callerCtx, time.Millisecond)
+				defer cancelProcessing()
+				completed := &PhotoResult{PhotoID: "photo-a", ActivityID: "activity-a", Status: "replaced"}
+				resolved := 0
+				got, err := processAndResolveQueuedPhoto(callerCtx, processingCtx,
+					func(ctx context.Context) (*PhotoResult, error) {
+						if ctx != processingCtx {
+							t.Fatal("processing did not receive its bounded context")
+						}
+						// Model successful processing whose detached storage cleanup
+						// outlasts the internal media timer, without a real backend.
+						<-ctx.Done()
+						if !errors.Is(ctx.Err(), context.DeadlineExceeded) {
+							t.Fatalf("processing timer error = %v", ctx.Err())
+						}
+						if tc.cancelCaller {
+							cancelCaller()
+						}
+						if tc.callerDeadline {
+							<-callerCtx.Done()
+						}
+						return completed, nil
+					},
+					func(ctx context.Context, result *PhotoResult) error {
+						resolved++
+						if result != completed {
+							t.Fatal("acknowledgement lost the completed photo result")
+						}
+						if err := ctx.Err(); err != nil {
+							return err
+						}
+						return tc.resolveErr
+					})
+				if !errors.Is(err, tc.wantErr) {
+					t.Fatalf("resolution error = %v, want %v", err, tc.wantErr)
+				}
+				if resolved != 1 {
+					t.Fatalf("resolution attempts = %d, want 1", resolved)
+				}
+				if tc.wantErr == nil && got != completed {
+					t.Fatalf("resolution result = %#v, want completed photo", got)
+				}
+				if tc.wantErr != nil && got != nil {
+					t.Fatalf("failed resolution returned success: %#v", got)
+				}
+			})
+		})
+	}
+}
+
+func TestQueuedPhotoAcknowledgementRequiresSuccessfulProcessing(t *testing.T) {
+	processFailure := errors.New("synthetic photo processing failure")
+	for _, tc := range []struct {
+		name   string
+		result *PhotoResult
+		err    error
+	}{
+		{name: "processing failed", err: processFailure},
+		{name: "photo rejected", result: &PhotoResult{Status: "error"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := processAndResolveQueuedPhoto(context.Background(), context.Background(),
+				func(context.Context) (*PhotoResult, error) { return tc.result, tc.err },
+				func(context.Context, *PhotoResult) error {
+					t.Fatal("unsuccessful processing acknowledged the queue item")
+					return nil
+				})
+			if !errors.Is(err, tc.err) || got != tc.result {
+				t.Fatalf("result = %#v, error = %v; want %#v, %v", got, err, tc.result, tc.err)
+			}
+		})
 	}
 }

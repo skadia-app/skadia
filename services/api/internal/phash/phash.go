@@ -5,6 +5,7 @@ package phash
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"image"
 	"image/color"
@@ -16,6 +17,7 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"time"
 
 	"github.com/bep/imagemeta"
 	"github.com/corona10/goimagehash"
@@ -220,7 +222,7 @@ func applyEXIFOrientation(img image.Image, orientation int) image.Image {
 
 // ComputeViaFFmpeg decodes any format (HEIC, JXL, etc.) via ffmpeg pipe, then computes pHash.
 func ComputeViaFFmpeg(data []byte) (uint64, error) {
-	img, err := decodeViaFFmpeg(data, "")
+	img, err := decodeViaFFmpeg(context.Background(), data, "")
 	if err != nil {
 		return 0, err
 	}
@@ -229,7 +231,12 @@ func ComputeViaFFmpeg(data []byte) (uint64, error) {
 
 // ComputeViaFFmpegWithExt decodes via a temporary file with the original extension.
 func ComputeViaFFmpegWithExt(data []byte, ext string) (uint64, error) {
-	img, err := decodeViaFFmpeg(data, ext)
+	return ComputeViaFFmpegWithExtContext(context.Background(), data, ext)
+}
+
+// ComputeViaFFmpegWithExtContext hashes an image while observing cancellation.
+func ComputeViaFFmpegWithExtContext(ctx context.Context, data []byte, ext string) (uint64, error) {
+	img, err := decodeViaFFmpeg(ctx, data, ext)
 	if err != nil {
 		return 0, err
 	}
@@ -238,7 +245,14 @@ func ComputeViaFFmpegWithExt(data []byte, ext string) (uint64, error) {
 
 // ComputeVideoFrame extracts a frame at the given timestamp and computes pHash.
 func ComputeVideoFrame(videoData []byte, atSeconds float64) (uint64, error) {
-	cmd := exec.Command("ffmpeg",
+	return computeVideoFrameContext(context.Background(), videoData, atSeconds)
+}
+
+func computeVideoFrameContext(ctx context.Context, videoData []byte, atSeconds float64) (uint64, error) {
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
+	cmd := exec.CommandContext(ctx, "ffmpeg",
 		"-hide_banner", "-loglevel", "error",
 		"-ss", fmt.Sprintf("%.2f", atSeconds),
 		"-i", "pipe:0",
@@ -247,12 +261,16 @@ func ComputeVideoFrame(videoData []byte, atSeconds float64) (uint64, error) {
 		"-vcodec", "png",
 		"pipe:1",
 	)
+	cmd.WaitDelay = 5 * time.Second
 	cmd.Stdin = bytes.NewReader(videoData)
 	var out bytes.Buffer
 	cmd.Stdout = &out
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
+		if ctx.Err() != nil {
+			return 0, ctx.Err()
+		}
 		return 0, fmt.Errorf("ffmpeg video frame: %w: %s", err, stderr.String())
 	}
 	img, _, err := image.Decode(&out)
@@ -264,11 +282,16 @@ func ComputeVideoFrame(videoData []byte, atSeconds float64) (uint64, error) {
 
 // ComputeVideoHash computes pHash for a video using a frame at 10% duration.
 func ComputeVideoHash(videoData []byte, durationSeconds float64) (uint64, error) {
+	return ComputeVideoHashContext(context.Background(), videoData, durationSeconds)
+}
+
+// ComputeVideoHashContext hashes a video frame while observing cancellation.
+func ComputeVideoHashContext(ctx context.Context, videoData []byte, durationSeconds float64) (uint64, error) {
 	t := durationSeconds * 0.10
 	if t < 0.5 {
 		t = 0.5
 	}
-	return ComputeVideoFrame(videoData, t)
+	return computeVideoFrameContext(ctx, videoData, t)
 }
 
 // FindBestMatch finds the closest pHash match from a list of existing hashes.
@@ -303,7 +326,10 @@ func computeFromImage(img image.Image) (uint64, error) {
 	return hash.GetHash(), nil
 }
 
-func decodeViaFFmpeg(data []byte, ext string) (image.Image, error) {
+func decodeViaFFmpeg(ctx context.Context, data []byte, ext string) (image.Image, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	input := "pipe:0"
 	var cleanup func()
 	if ext != "" {
@@ -327,7 +353,7 @@ func decodeViaFFmpeg(data []byte, ext string) (image.Image, error) {
 		defer cleanup()
 	}
 
-	cmd := exec.Command("ffmpeg",
+	cmd := exec.CommandContext(ctx, "ffmpeg",
 		"-hide_banner", "-loglevel", "error",
 		"-i", input,
 		"-frames:v", "1",
@@ -335,6 +361,7 @@ func decodeViaFFmpeg(data []byte, ext string) (image.Image, error) {
 		"-vcodec", "png",
 		"pipe:1",
 	)
+	cmd.WaitDelay = 5 * time.Second
 	if ext == "" {
 		cmd.Stdin = bytes.NewReader(data)
 	}
@@ -343,6 +370,9 @@ func decodeViaFFmpeg(data []byte, ext string) (image.Image, error) {
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
 		return nil, fmt.Errorf("ffmpeg convert: %w: %s", err, stderr.String())
 	}
 	img, _, err := image.Decode(&out)

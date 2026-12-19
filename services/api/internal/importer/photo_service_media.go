@@ -2,6 +2,7 @@ package importer
 
 import (
 	"bytes"
+	"context"
 	"image"
 	_ "image/gif"
 	_ "image/jpeg"
@@ -26,7 +27,7 @@ type activityPhotoMedia struct {
 	pHashOK     bool
 }
 
-func inspectActivityPhoto(photoBytes []byte, meta PhotoMetadata) activityPhotoMedia {
+func inspectActivityPhoto(ctx context.Context, photoBytes []byte, meta PhotoMetadata) activityPhotoMedia {
 	// 2. Determine content type: trust meta.ContentType if provided; otherwise sniff bytes.
 	ct := meta.ContentType
 	if ct == "" {
@@ -46,7 +47,7 @@ func inspectActivityPhoto(photoBytes []byte, meta PhotoMetadata) activityPhotoMe
 
 	var videoMeta *imageutil.VideoMeta
 	if isVideo {
-		if vm, err := imageutil.ProbeVideo(photoBytes, ext); err == nil {
+		if vm, err := imageutil.ProbeMediaContext(ctx, photoBytes, ext); err == nil {
 			videoMeta = &vm
 		} else {
 			slog.Warn("importer: ffprobe failed", "filename", meta.OriginalFilename, "error", err)
@@ -63,7 +64,7 @@ func inspectActivityPhoto(photoBytes []byte, meta PhotoMetadata) activityPhotoMe
 		} else if meta.DurationS != nil {
 			durationS = *meta.DurationS
 		}
-		if h, err := phash.ComputeVideoHash(photoBytes, durationS); err == nil {
+		if h, err := phash.ComputeVideoHashContext(ctx, photoBytes, durationS); err == nil {
 			pHashVal = int64(h)
 			pHashOk = true
 		} else {
@@ -74,7 +75,7 @@ func inspectActivityPhoto(photoBytes []byte, meta PhotoMetadata) activityPhotoMe
 			pHashVal = int64(h)
 			pHashOk = true
 		} else {
-			if h2, err2 := phash.ComputeViaFFmpegWithExt(photoBytes, ext); err2 == nil {
+			if h2, err2 := phash.ComputeViaFFmpegWithExtContext(ctx, photoBytes, ext); err2 == nil {
 				pHashVal = int64(h2)
 				pHashOk = true
 			} else {
@@ -86,19 +87,19 @@ func inspectActivityPhoto(photoBytes []byte, meta PhotoMetadata) activityPhotoMe
 	return activityPhotoMedia{contentType: ct, ext: ext, isVideo: isVideo, videoMeta: videoMeta, pHash: pHashVal, pHashOK: pHashOk}
 }
 
-func buildNewActivityPhotoDerivatives(photoBytes []byte, meta PhotoMetadata, media activityPhotoMedia, enrichSettings *model.EnrichmentSettings) ([]byte, []byte) {
+func buildNewActivityPhotoDerivatives(ctx context.Context, photoBytes []byte, meta PhotoMetadata, media activityPhotoMedia, enrichSettings *model.EnrichmentSettings) ([]byte, []byte) {
 	ct, ext, isVideo, videoMeta := media.contentType, media.ext, media.isVideo, media.videoMeta
 	// Thumbnail (200px) — first frame for video or ffmpeg-only images, otherwise imageutil.Resize
 	var thumbData []byte
 	switch {
 	case isVideo:
-		if td, err := imageutil.GenerateThumbnailFFmpeg(photoBytes, ext, 200, 0); err == nil {
+		if td, err := imageutil.GenerateThumbnailFFmpegContext(ctx, photoBytes, ext, 200, 0); err == nil {
 			thumbData = td
 		} else {
 			slog.Warn("importer: ffmpeg video thumbnail failed", "filename", meta.OriginalFilename, "error", err)
 		}
 	case usesFFmpegStillPipeline(ct):
-		if td, err := imageutil.GenerateThumbnailFFmpeg(photoBytes, ext, 200, 0); err == nil {
+		if td, err := imageutil.GenerateThumbnailFFmpegContext(ctx, photoBytes, ext, 200, 0); err == nil {
 			thumbData = td
 		} else {
 			slog.Warn("importer: ffmpeg image thumbnail failed", "ct", ct, "error", err)
@@ -114,7 +115,7 @@ func buildNewActivityPhotoDerivatives(photoBytes []byte, meta PhotoMetadata, med
 		if videoMeta != nil && videoMeta.DurationS > 2 {
 			midOffset = videoMeta.DurationS / 2
 		}
-		if pd, err := imageutil.GenerateThumbnailFFmpeg(photoBytes, ext, 2560, midOffset); err == nil {
+		if pd, err := imageutil.GenerateThumbnailFFmpegContext(ctx, photoBytes, ext, 2560, midOffset); err == nil {
 			previewData = pd
 		} else {
 			slog.Warn("importer: ffmpeg video preview failed", "filename", meta.OriginalFilename, "error", err)
@@ -128,7 +129,7 @@ func buildNewActivityPhotoDerivatives(photoBytes []byte, meta PhotoMetadata, med
 			}
 		}
 		if usesFFmpegStillPipeline(ct) {
-			previewData, _ = imageutil.GenerateThumbnailFFmpeg(photoBytes, ext, maxW, 0)
+			previewData, _ = imageutil.GenerateThumbnailFFmpegContext(ctx, photoBytes, ext, maxW, 0)
 		} else {
 			previewData, _ = imageutil.Resize(photoBytes, maxW, maxH, 85)
 		}
@@ -146,26 +147,26 @@ func usesFFmpegStillPipeline(ct string) bool {
 	}
 }
 
-func decodePhotoDimensions(data []byte, ext string) (int, int) {
+func decodePhotoDimensions(ctx context.Context, data []byte, ext string) (int, int) {
 	if img, _, err := image.Decode(bytes.NewReader(data)); err == nil {
 		return img.Bounds().Dx(), img.Bounds().Dy()
 	}
-	if meta, err := imageutil.ProbeMedia(data, ext); err == nil && meta.Width > 0 && meta.Height > 0 {
+	if meta, err := imageutil.ProbeMediaContext(ctx, data, ext); err == nil && meta.Width > 0 && meta.Height > 0 {
 		return meta.Width, meta.Height
 	}
 	return 0, 0
 }
 
-func buildActivityPhotoDerivatives(photoBytes []byte, ct, ext string, videoMeta *imageutil.VideoMeta, settings *model.EnrichmentSettings) ([]byte, []byte) {
+func buildActivityPhotoDerivatives(ctx context.Context, photoBytes []byte, ct, ext string, videoMeta *imageutil.VideoMeta, settings *model.EnrichmentSettings) ([]byte, []byte) {
 	isVideo := strings.HasPrefix(ct, "video/")
 	var thumbData []byte
 	switch {
 	case isVideo:
-		if td, err := imageutil.GenerateThumbnailFFmpeg(photoBytes, ext, 200, 0); err == nil {
+		if td, err := imageutil.GenerateThumbnailFFmpegContext(ctx, photoBytes, ext, 200, 0); err == nil {
 			thumbData = td
 		}
 	case usesFFmpegStillPipeline(ct):
-		if td, err := imageutil.GenerateThumbnailFFmpeg(photoBytes, ext, 200, 0); err == nil {
+		if td, err := imageutil.GenerateThumbnailFFmpegContext(ctx, photoBytes, ext, 200, 0); err == nil {
 			thumbData = td
 		}
 	default:
@@ -178,7 +179,7 @@ func buildActivityPhotoDerivatives(photoBytes []byte, ct, ext string, videoMeta 
 		if videoMeta != nil && videoMeta.DurationS > 2 {
 			midOffset = videoMeta.DurationS / 2
 		}
-		previewData, _ = imageutil.GenerateThumbnailFFmpeg(photoBytes, ext, 2560, midOffset)
+		previewData, _ = imageutil.GenerateThumbnailFFmpegContext(ctx, photoBytes, ext, 2560, midOffset)
 	} else {
 		maxW, maxH := 2048, 2048
 		if settings != nil {
@@ -187,7 +188,7 @@ func buildActivityPhotoDerivatives(photoBytes []byte, ct, ext string, videoMeta 
 			}
 		}
 		if usesFFmpegStillPipeline(ct) {
-			previewData, _ = imageutil.GenerateThumbnailFFmpeg(photoBytes, ext, maxW, 0)
+			previewData, _ = imageutil.GenerateThumbnailFFmpegContext(ctx, photoBytes, ext, maxW, 0)
 		} else {
 			previewData, _ = imageutil.Resize(photoBytes, maxW, maxH, 85)
 		}

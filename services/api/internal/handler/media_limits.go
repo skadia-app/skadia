@@ -7,7 +7,10 @@ import (
 	"log/slog"
 	"net/http"
 	"strconv"
+	"sync"
+	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
@@ -125,21 +128,45 @@ func acquireMediaParentLock(ctx context.Context, pool *pgxpool.Pool, key string)
 	if err != nil {
 		return nil, fmt.Errorf("media parent lock acquire: %w", err)
 	}
-	locked := false
-	defer func() {
-		if !locked {
-			conn.Release()
+	return lockMediaParentSession(ctx, pooledMediaParentSession{conn}, key)
+}
+
+type mediaParentSession interface {
+	Exec(context.Context, string, ...any) (pgconn.CommandTag, error)
+	Release()
+	discard(context.Context) error
+}
+
+type pooledMediaParentSession struct{ *pgxpool.Conn }
+
+func (s pooledMediaParentSession) discard(ctx context.Context) error { return s.Hijack().Close(ctx) }
+
+func lockMediaParentSession(ctx context.Context, conn mediaParentSession, key string) (func(), error) {
+	// The lock may have been granted before a response was lost. Never
+	// return such a session to the pool, including when acquisition fails.
+	discard := func() {
+		closeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		if err := conn.discard(closeCtx); err != nil {
+			slog.Warn("media parent session close failed", "error", err)
 		}
-	}()
+	}
 	if _, err := conn.Exec(ctx, `SELECT pg_advisory_lock(hashtextextended($1, 0))`, key); err != nil {
+		discard()
 		return nil, fmt.Errorf("media parent advisory lock: %w", err)
 	}
-	locked = true
+	var once sync.Once
 	return func() {
-		if _, err := conn.Exec(context.WithoutCancel(ctx), `SELECT pg_advisory_unlock(hashtextextended($1, 0))`, key); err != nil {
-			slog.Warn("media parent advisory unlock failed", "key", key, "error", err)
-		}
-		conn.Release()
+		once.Do(func() {
+			unlockCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			defer cancel()
+			if _, err := conn.Exec(unlockCtx, `SELECT pg_advisory_unlock(hashtextextended($1, 0))`, key); err != nil {
+				slog.Warn("media parent advisory unlock failed", "key", key, "error", err)
+				discard()
+				return
+			}
+			conn.Release()
+		})
 	}, nil
 }
 

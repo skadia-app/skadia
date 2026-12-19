@@ -2,6 +2,7 @@ package importer
 
 import (
 	"bytes"
+	"context"
 	"image"
 	"image/color"
 	"image/jpeg"
@@ -38,13 +39,13 @@ func TestInspectActivityPhotoStillImage(t *testing.T) {
 		{"explicit content type", "image/png", "sample.jpeg", "image/png", ".jpeg"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			media := inspectActivityPhoto(data, PhotoMetadata{OriginalFilename: tc.filename, ContentType: tc.contentType})
+			media := inspectActivityPhoto(context.Background(), data, PhotoMetadata{OriginalFilename: tc.filename, ContentType: tc.contentType})
 			if media.contentType != tc.wantType || media.ext != tc.wantExt || media.isVideo || media.videoMeta != nil || !media.pHashOK || media.pHash != int64(hash) {
 				t.Fatalf("media = %#v", media)
 			}
 		})
 	}
-	if w, h := decodePhotoDimensions(data, ".jpg"); w != 64 || h != 32 {
+	if w, h := decodePhotoDimensions(context.Background(), data, ".jpg"); w != 64 || h != 32 {
 		t.Fatalf("dimensions = %dx%d", w, h)
 	}
 }
@@ -52,7 +53,7 @@ func TestInspectActivityPhotoStillImage(t *testing.T) {
 func TestActivityPhotoStillDerivatives(t *testing.T) {
 	data := syntheticPhotoMediaJPEG(t, 4096, 128)
 	meta := PhotoMetadata{OriginalFilename: "sample.jpg", ContentType: "image/jpeg"}
-	media := inspectActivityPhoto(data, meta)
+	media := inspectActivityPhoto(context.Background(), data, meta)
 	for _, tc := range []struct {
 		settings                    *model.EnrichmentSettings
 		previewWidth, previewHeight int
@@ -63,8 +64,8 @@ func TestActivityPhotoStillDerivatives(t *testing.T) {
 		{&model.EnrichmentSettings{PhotoPreviewSize: "4k"}, 3840, 120},
 	} {
 		settings := tc.settings
-		thumb, preview := buildNewActivityPhotoDerivatives(data, meta, media, settings)
-		storedThumb, storedPreview := buildActivityPhotoDerivatives(data, media.contentType, media.ext, nil, settings)
+		thumb, preview := buildNewActivityPhotoDerivatives(context.Background(), data, meta, media, settings)
+		storedThumb, storedPreview := buildActivityPhotoDerivatives(context.Background(), data, media.contentType, media.ext, nil, settings)
 		if !bytes.Equal(thumb, storedThumb) || !bytes.Equal(preview, storedPreview) {
 			t.Fatal("new/replacement derivatives diverged")
 		}
@@ -86,7 +87,7 @@ func TestActivityPhotoStillDerivatives(t *testing.T) {
 func TestActivityPhotoDerivativesDoNotUpscale(t *testing.T) {
 	data := syntheticPhotoMediaJPEG(t, 64, 32)
 	meta := PhotoMetadata{OriginalFilename: "sample.jpg", ContentType: "image/jpeg"}
-	thumb, preview := buildNewActivityPhotoDerivatives(data, meta, inspectActivityPhoto(data, meta), nil)
+	thumb, preview := buildNewActivityPhotoDerivatives(context.Background(), data, meta, inspectActivityPhoto(context.Background(), data, meta), nil)
 	if thumb != nil || preview != nil {
 		t.Fatal("small images must preserve nil derivatives")
 	}
