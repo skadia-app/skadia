@@ -16,16 +16,18 @@ function tagCategoryKey(category?: string | null): string {
 interface TagsTableProps {
   tags: Tag[]
   editingId: string | null
+  editingActivitiesClosed: boolean
   expandedActivitiesId: string | null
   onEdit: (id: string) => void
   onDelete: (id: string) => void
   onToggleActivities: (id: string) => void
-  onCloseActivities: () => void
+  onCloseActivities: (id: string) => void
 }
 
 export function TagsTable({
   tags,
   editingId,
+  editingActivitiesClosed,
   expandedActivitiesId,
   onEdit,
   onDelete,
@@ -150,8 +152,8 @@ export function TagsTable({
                   </div>
                 </td>
               </tr>
-              {(expandedActivitiesId === tag.id || editingId === tag.id) && (
-                <TagActivitiesPanel tag={tag} onClose={onCloseActivities} />
+              {(expandedActivitiesId === tag.id || (editingId === tag.id && !editingActivitiesClosed)) && (
+                <TagActivitiesPanel tag={tag} onClose={() => onCloseActivities(tag.id)} />
               )}
             </Fragment>
           ))}
