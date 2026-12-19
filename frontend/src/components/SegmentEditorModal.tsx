@@ -1,23 +1,21 @@
 // frontend/src/components/SegmentEditorModal.tsx
 import { createPortal } from 'react-dom'
-import { useCallback, useEffect, useMemo, useRef, useState, useId } from 'react'
+import { useCallback, useEffect, useRef, useState, useId } from 'react'
 import { useTranslation } from 'react-i18next'
 import 'maplibre-gl/dist/maplibre-gl.css'
 import 'maplibre-gl-draw/dist/mapbox-gl-draw.css'
 import { X } from 'lucide-react'
-import { SegmentSidebar, type SegmentMetadata } from './segment-editor/SegmentSidebar'
+import { SegmentSidebar } from './segment-editor/SegmentSidebar'
 import { TrackModeBottomBar, type TrackPoint } from './segment-editor/TrackModeBottomBar'
 import { DrawModeBottomBar } from './segment-editor/DrawModeBottomBar'
 import { LapModeBottomBar } from './segment-editor/LapModeBottomBar'
 import { CheckpointModeBottomBar } from './segment-editor/CheckpointModeBottomBar'
 import { CheckpointEditorPanel } from './segment-editor/CheckpointEditorPanel'
-import { BIDIRECTIONAL_DEFAULT, deriveTrailDifficultyColor, type SegType } from './segment-editor/constants'
 import GeoSearch from '@/components/map/GeoSearch'
 import { cn } from '@/lib/utils'
-import { SPORT_DEFS, sportLabel } from '@/lib/sportTaxonomy'
-import { supportedLanguageFrom } from '@/i18n/localizedString'
 import { useSegmentPublication } from './segment-editor/useSegmentPublication'
 import { useSegmentEnrichment } from './segment-editor/useSegmentEnrichment'
+import { useSegmentMetadata } from './segment-editor/useSegmentMetadata'
 import { useSegmentEditorMap } from './segment-editor/useSegmentEditorMap'
 import { useSegmentDrawing } from './segment-editor/useSegmentDrawing'
 import { useSegmentEditorInfo } from './segment-editor/useSegmentEditorInfo'
@@ -43,56 +41,9 @@ const EMPTY_TRACK_POINTS: TrackPoint[] = []
 
 export default function SegmentEditorModal(props: SegmentEditorModalProps) {
   const { mode, trackPoints = EMPTY_TRACK_POINTS, sourceActivityId, onSuccess, onClose } = props
-  const { t, i18n } = useTranslation()
-  const language = supportedLanguageFrom(i18n.language)
+  const { t } = useTranslation()
 
-  // ── All sport types for the sidebar selector ──────────────────────────────
-  const allSportTypes = useMemo(
-    () =>
-      SPORT_DEFS.map(s => ({
-        key: s.sportType,
-        label: sportLabel(s.sportType, undefined, { language }),
-        category: s.categoryKey,
-      })),
-    [language],
-  )
-
-  // ── Metadata state ────────────────────────────────────────────────────────
-  const [meta, setMeta] = useState<SegmentMetadata>(() => ({
-    name: '',
-    segType: (mode === 'lap' ? 'lap' : 'standard') as SegType,
-    sportTypes: null,
-    sacScale: null,
-    mtbScale: null,
-    surface: null,
-    difficultyColor: null,
-    bidirectional: BIDIRECTIONAL_DEFAULT[(mode === 'lap' ? 'lap' : 'standard') as SegType],
-    userEditedBidirectional: false,
-    isPublic: !(mode === 'checkpoint' && !!sourceActivityId),
-    visibility: mode === 'checkpoint' && !!sourceActivityId ? 'private' : 'public',
-    accessScopeId: null,
-  }))
-
-  const patchMeta = useCallback((patch: Partial<SegmentMetadata>) => {
-    setMeta(prev => {
-      const next = { ...prev, ...patch }
-      if (next.segType === 'trail') {
-        next.difficultyColor = deriveTrailDifficultyColor(next.sacScale, next.mtbScale)
-      }
-      return next
-    })
-  }, [])
-
-  // ── Initial-meta snapshot (for dirty-tracking of all meta fields) ─────────
-  // Captured once when the component mounts (meta starts as all-empty defaults).
-  // Any subsequent user change produces JSON inequality → isDirty fires.
-  const initialMetaRef = useRef<SegmentMetadata | null>(null)
-  useEffect(() => {
-    if (initialMetaRef.current === null) {
-      initialMetaRef.current = meta
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
+  const { meta, patchMeta, resetMetadata, allSportTypes, metadataDirty } = useSegmentMetadata(mode, sourceActivityId)
 
   const { drawRef, drawnCoords, setDrawnCoords, drawUndoLast, drawReverse, drawClear } = useSegmentDrawing()
 
@@ -131,21 +82,8 @@ export default function SegmentEditorModal(props: SegmentEditorModalProps) {
     handleRangeReset()
     clearCheckpoints()
     resetPublicationConsent()
-    setMeta({
-      name: '',
-      segType: (mode === 'lap' ? 'lap' : 'standard') as SegType,
-      sportTypes: null,
-      sacScale: null,
-      mtbScale: null,
-      surface: null,
-      difficultyColor: null,
-      bidirectional: BIDIRECTIONAL_DEFAULT[(mode === 'lap' ? 'lap' : 'standard') as SegType],
-      userEditedBidirectional: false,
-      isPublic: !(mode === 'checkpoint' && !!sourceActivityId),
-      visibility: mode === 'checkpoint' && !!sourceActivityId ? 'private' : 'public',
-      accessScopeId: null,
-    })
-  }, [handleRangeReset, clearCheckpoints, resetPublicationConsent, mode, sourceActivityId])
+    resetMetadata()
+  }, [handleRangeReset, clearCheckpoints, resetPublicationConsent, resetMetadata])
 
   const info = useSegmentEditorInfo(mode, editedTrackPoints, range, drawnCoords)
 
@@ -153,17 +91,11 @@ export default function SegmentEditorModal(props: SegmentEditorModalProps) {
   // Checks all meta fields (name, sacScale, mtbScale, surface, difficultyColor,
   // sportTypes, segType, bidirectional, isPublic) via JSON deep-compare, plus
   // mode-specific coordinate/range changes.
-  const isDirty = (() => {
-    const initialMeta = initialMetaRef.current
-    const metaChanged =
-      initialMeta !== null ? JSON.stringify(meta) !== JSON.stringify(initialMeta) : meta.name.length > 0 // fallback before first effect fires (rare, same tick)
-    return (
-      metaChanged ||
-      (mode === 'track' && (range[0] !== initialRange[0] || range[1] !== initialRange[1])) ||
-      (mode === 'draw' && drawnCoords.length > 0) ||
-      (mode === 'checkpoint' && checkpointControls.length > 0)
-    )
-  })()
+  const isDirty =
+    metadataDirty ||
+    (mode === 'track' && (range[0] !== initialRange[0] || range[1] !== initialRange[1])) ||
+    (mode === 'draw' && drawnCoords.length > 0) ||
+    (mode === 'checkpoint' && checkpointControls.length > 0)
 
   const handleClose = useCallback(() => {
     if (isDirty) {
