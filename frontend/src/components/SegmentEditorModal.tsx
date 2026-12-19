@@ -4,7 +4,6 @@ import { useCallback, useEffect, useMemo, useRef, useState, useId } from 'react'
 import { useMutation } from '@tanstack/react-query'
 import { useNavigate } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
-import * as maplibregl from '@/lib/maplibre'
 import 'maplibre-gl/dist/maplibre-gl.css'
 import 'maplibre-gl-draw/dist/mapbox-gl-draw.css'
 import { X } from 'lucide-react'
@@ -13,26 +12,21 @@ import { TrackModeBottomBar, type TrackPoint } from './segment-editor/TrackModeB
 import { DrawModeBottomBar } from './segment-editor/DrawModeBottomBar'
 import { LapModeBottomBar } from './segment-editor/LapModeBottomBar'
 import { CheckpointModeBottomBar } from './segment-editor/CheckpointModeBottomBar'
-import { CheckpointControlsList } from './segment-editor/CheckpointControlsList'
+import { CheckpointEditorPanel } from './segment-editor/CheckpointEditorPanel'
 import { BIDIRECTIONAL_DEFAULT, deriveTrailDifficultyColor, type SegType } from './segment-editor/constants'
 import GeoSearch from '@/components/map/GeoSearch'
 import { cn } from '@/lib/utils'
 import { haversineM } from '@/lib/geoUtils'
-import { detectLapCrossings } from './segment-editor/TrackMode'
 import { useCapabilities } from '@/hooks/useCapabilities'
 import { featureAvailable } from '@/lib/deploymentCapabilities'
-import { createCheckpointCourse, createSegment, suggestSegmentEnrichment, type CheckpointControl } from '@/api/segments'
+import { createCheckpointCourse, createSegment, suggestSegmentEnrichment } from '@/api/segments'
 import { useToast } from '@/lib/toast'
 import { SPORT_DEFS, sportLabel } from '@/lib/sportTaxonomy'
 import { supportedLanguageFrom } from '@/i18n/localizedString'
 import { buildNewSegmentSportPatch } from './segment-editor/segmentSave'
 import { useSegmentEditorMap, type SegmentDrawControl } from './segment-editor/useSegmentEditorMap'
 import { useSegmentTrackMap, useSegmentTrackState } from './segment-editor/trackEditing'
-import {
-  buildCheckpointControlPreviewData,
-  createCheckpointControlAtCoordinate,
-  normalizeCheckpointControlOrder,
-} from './segment-editor/checkpointGeometry'
+import { useSegmentCourseMap, useSegmentCourseState } from './segment-editor/courseEditing'
 
 export {
   buildCheckpointControlPreviewData,
@@ -123,18 +117,8 @@ export default function SegmentEditorModal(props: SegmentEditorModalProps) {
   const [sourceActivityPublishConfirmed, setSourceActivityPublishConfirmed] = useState(false)
   const sourceActivityPublishConfirmedRef = useRef(false)
 
-  // ── Lap-mode state ────────────────────────────────────────────────────────
-  const [lapCrossings, setLapCrossings] = useState<number[]>([])
-  const detectedLaps = Math.max(0, lapCrossings.length - 1)
-  // Tracks how many lap-seg-{i} sources were added in the previous render so
-  // cleanup iterates exactly that many (avoids the magic-number-20 upper bound).
-  const prevLapSegCountRef = useRef(0)
-
-  // Lap detection: runs when map loads in lap mode (click-to-place finish line)
-  // is handled via the map click handler below.
-  const [checkpointControls, setCheckpointControls] = useState<CheckpointControl[]>([])
-  const [checkpointInsertShape, setCheckpointInsertShape] = useState<'point' | 'circle' | 'polygon'>('point')
-  const [checkpointInsertRadiusM, setCheckpointInsertRadiusM] = useState(30)
+  const course = useSegmentCourseState()
+  const { lapCrossings, detectedLaps, checkpointControls, clearLaps, clearCheckpoints } = course
 
   // ── Enrichment state ─────────────────────────────────────────────────────
   const [enrichmentSources, setEnrichmentSources] = useState<
@@ -317,194 +301,17 @@ export default function SegmentEditorModal(props: SegmentEditorModalProps) {
   })
 
   const editorMap = useSegmentEditorMap({ mode, trackPoints, drawRef, setDrawnCoords })
-  const {
-    mapContainerRef,
-    mapRef,
-    hasStyle,
-    styleVersion,
-    mapStyle,
-    setMapStyle,
-    supportedBase,
-    heatmapOn,
-    setHeatmapOn,
-  } = editorMap
+  const { mapContainerRef, mapRef, mapStyle, setMapStyle, supportedBase, heatmapOn, setHeatmapOn } = editorMap
 
   const { commitRangeToMap, handleTrackReverse } = useSegmentTrackMap(mode, editorMap, track)
 
-  // ── Lap-mode: visualize detected crossings ────────────────────────────────
-  useEffect(() => {
-    const map = mapRef.current
-    if (!map || mode !== 'lap' || lapCrossings.length < 2) return
-    if (styleVersion === 0) return
-
-    // Remove old lap layers (only up to the count added in the previous render).
-    const existingLayers = map.getStyle()?.layers ?? []
-    existingLayers.forEach(l => {
-      if (l.id.startsWith('lap-segment-')) map.removeLayer(l.id)
-    })
-    // prevLapSegCountRef tracks how many lap-seg-{i} sources were registered
-    // previously (indices 1..prevCount), avoiding an arbitrary upper-bound magic number.
-    for (let i = 1; i <= prevLapSegCountRef.current; i++) {
-      if (map.getSource(`lap-seg-${i}`)) map.removeSource(`lap-seg-${i}`)
-    }
-
-    // Add colored lap segments
-    const colors = ['#f97316', '#f59e0b']
-    for (let i = 1; i < lapCrossings.length; i++) {
-      const start = lapCrossings[i - 1]
-      const end = lapCrossings[i]
-      const coords = trackPoints.slice(start, end + 1).map(p => [p.lng, p.lat])
-      const srcId = `lap-seg-${i}`
-      map.addSource(srcId, {
-        type: 'geojson',
-        data: {
-          type: 'Feature',
-          properties: {},
-          geometry: { type: 'LineString', coordinates: coords },
-        } as GeoJSON.Feature,
-      })
-      map.addLayer({
-        id: `lap-segment-${i}`,
-        type: 'line',
-        source: srcId,
-        paint: {
-          'line-color': colors[(i - 1) % colors.length],
-          'line-width': 4,
-          'line-opacity': 0.9,
-        },
-      })
-    }
-    // Record how many sources were added so cleanup is exact on the next render.
-    prevLapSegCountRef.current = lapCrossings.length - 1
-  }, [mode, lapCrossings, trackPoints, styleVersion])
-
-  // ── Lap-mode: click to place finish line ─────────────────────────────────
-  useEffect(() => {
-    if (!hasStyle || mode !== 'lap' || lapCrossings.length > 0) return
-    const map = mapRef.current
-    if (!map) return
-    const handler = (e: maplibregl.MapMouseEvent) => {
-      // Find nearest track point to click
-      const { lng, lat } = e.lngLat
-      let bestIdx = 0
-      let bestDist = Infinity
-      for (let i = 0; i < trackPoints.length; i++) {
-        const d = haversineM(trackPoints[i].lat, trackPoints[i].lng, lat, lng)
-        if (d < bestDist) {
-          bestDist = d
-          bestIdx = i
-        }
-      }
-      const crossings = detectLapCrossings(trackPoints, bestIdx)
-      setLapCrossings(crossings)
-    }
-    map.on('click', handler)
-    return () => {
-      map.off('click', handler)
-    }
-  }, [hasStyle, mode, lapCrossings.length, trackPoints])
-
-  useEffect(() => {
-    if (!hasStyle || mode !== 'checkpoint') return
-    const map = mapRef.current
-    if (!map) return
-    const handler = (e: maplibregl.MapMouseEvent) => {
-      setCheckpointControls(prev => {
-        const nextIndex = prev.length
-        const role: 'start' | 'finish' = nextIndex === 0 ? 'start' : 'finish'
-        const controls: CheckpointControl[] = normalizeCheckpointControlOrder(prev).map((control, idx, all) => ({
-          ...control,
-          role: idx === all.length - 1 ? ('checkpoint' as const) : control.role,
-        }))
-        const radius = Math.min(5000, Math.max(1, checkpointInsertRadiusM))
-        controls.push(
-          createCheckpointControlAtCoordinate([e.lngLat.lng, e.lngLat.lat], {
-            sequenceIndex: nextIndex,
-            role,
-            shape: checkpointInsertShape,
-            radiusM: radius,
-          }),
-        )
-        return normalizeCheckpointControlOrder(controls)
-      })
-    }
-    map.on('click', handler)
-    return () => {
-      map.off('click', handler)
-    }
-  }, [hasStyle, mode, checkpointInsertRadiusM, checkpointInsertShape])
-
-  useEffect(() => {
-    if (mode !== 'checkpoint') return
-    const map = mapRef.current
-    if (!map || styleVersion === 0) return
-    const sourceID = 'checkpoint-controls'
-    const lineID = 'checkpoint-display-line'
-    const radiusID = 'checkpoint-control-radii'
-    const circleID = 'checkpoint-control-circles'
-    const labelID = 'checkpoint-control-labels'
-    const data = buildCheckpointControlPreviewData(checkpointControls, {
-      start: t('segmentDetail.controls.start'),
-      finish: t('segmentDetail.controls.finish'),
-    })
-    if (!map.getSource(sourceID)) {
-      map.addSource(sourceID, { type: 'geojson', data })
-    } else {
-      ;(map.getSource(sourceID) as maplibregl.GeoJSONSource).setData(data)
-    }
-    if (!map.getLayer(lineID)) {
-      map.addLayer({
-        id: lineID,
-        type: 'line',
-        source: sourceID,
-        filter: ['==', ['get', 'kind'], 'connector'],
-        paint: { 'line-color': '#525252', 'line-width': 2, 'line-dasharray': [2, 2], 'line-opacity': 0.65 },
-      })
-    }
-    if (!map.getLayer(radiusID)) {
-      map.addLayer({
-        id: radiusID,
-        type: 'fill',
-        source: sourceID,
-        filter: ['==', ['get', 'kind'], 'area'],
-        paint: { 'fill-color': '#f97316', 'fill-opacity': 0.13 },
-      })
-    }
-    if (!map.getLayer(circleID)) {
-      map.addLayer({
-        id: circleID,
-        type: 'circle',
-        source: sourceID,
-        filter: ['==', ['get', 'kind'], 'control'],
-        paint: {
-          'circle-radius': 13,
-          'circle-color': '#ffffff',
-          'circle-stroke-width': 2,
-          'circle-stroke-color': '#f97316',
-        },
-      })
-    }
-    if (!map.getLayer(labelID)) {
-      map.addLayer({
-        id: labelID,
-        type: 'symbol',
-        source: sourceID,
-        filter: ['==', ['get', 'kind'], 'control'],
-        layout: {
-          'text-field': ['get', 'label'],
-          'text-font': ['Noto Sans Regular'],
-          'text-size': 11,
-        },
-        paint: { 'text-color': '#111827' },
-      })
-    }
-  }, [mode, checkpointControls, styleVersion, t])
+  useSegmentCourseMap(mode, editorMap, trackPoints, course, t)
 
   // handleFullReset: resets both geometry selection and all form fields.
   // The initial meta shape mirrors the useState initializer at mount.
   const handleFullReset = useCallback(() => {
     handleRangeReset()
-    setCheckpointControls([])
+    clearCheckpoints()
     sourceActivityPublishConfirmedRef.current = false
     setSourceActivityPublishConfirmed(false)
     setMeta({
@@ -521,7 +328,7 @@ export default function SegmentEditorModal(props: SegmentEditorModalProps) {
       visibility: mode === 'checkpoint' && !!sourceActivityId ? 'private' : 'public',
       accessScopeId: null,
     })
-  }, [handleRangeReset, mode, sourceActivityId])
+  }, [handleRangeReset, clearCheckpoints, mode, sourceActivityId])
 
   // ── Live-Info for sub-range ───────────────────────────────────────────────
   const info = useMemo(() => {
@@ -819,64 +626,7 @@ export default function SegmentEditorModal(props: SegmentEditorModalProps) {
             enrichmentDisabledReason={enrichmentDisabledReason}
             enrichmentStatus={enrichmentStatus}
           />
-          {mode === 'checkpoint' && (
-            <>
-              <div className="border-t border-neutral-200 bg-white p-3 text-xs dark:border-neutral-800 dark:bg-neutral-900">
-                <div className="mb-2 font-semibold uppercase text-neutral-500 dark:text-neutral-400">
-                  {t('segmentEditor.checkpoint.newCheckpoint')}
-                </div>
-                <div className="grid grid-cols-2 gap-2">
-                  <label className="text-neutral-600 dark:text-neutral-300">
-                    {t('segmentEditor.checkpoint.shape')}
-                    <select
-                      value={checkpointInsertShape}
-                      onChange={e => setCheckpointInsertShape(e.target.value as 'point' | 'circle' | 'polygon')}
-                      className="mt-1 w-full rounded border border-neutral-200 bg-white px-2 py-1 dark:border-neutral-700 dark:bg-neutral-900"
-                    >
-                      <option value="point">{t('segmentEditor.checkpoint.shapes.point')}</option>
-                      <option value="circle">{t('segmentEditor.checkpoint.shapes.circle')}</option>
-                      <option value="polygon">{t('segmentEditor.checkpoint.shapes.polygon')}</option>
-                    </select>
-                  </label>
-                  <label className="text-neutral-600 dark:text-neutral-300">
-                    {t('segmentEditor.checkpoint.radius')}
-                    <input
-                      type="number"
-                      min={1}
-                      max={5000}
-                      value={checkpointInsertRadiusM}
-                      onChange={e =>
-                        setCheckpointInsertRadiusM(Math.min(5000, Math.max(1, Number(e.target.value) || 1)))
-                      }
-                      className="mt-1 w-full rounded border border-neutral-200 bg-white px-2 py-1 dark:border-neutral-700 dark:bg-neutral-900"
-                    />
-                  </label>
-                </div>
-              </div>
-              <CheckpointControlsList
-                controls={checkpointControls}
-                onRemove={index =>
-                  setCheckpointControls(prev => normalizeCheckpointControlOrder(prev.filter((_, i) => i !== index)))
-                }
-                onMove={(index, direction) =>
-                  setCheckpointControls(prev => {
-                    const next = [...prev]
-                    const target = index + direction
-                    if (target < 0 || target >= next.length) return prev
-                    ;[next[index], next[target]] = [next[target], next[index]]
-                    return normalizeCheckpointControlOrder(next)
-                  })
-                }
-                onUpdate={(index, patch) =>
-                  setCheckpointControls(prev =>
-                    normalizeCheckpointControlOrder(
-                      prev.map((control, idx) => (idx === index ? { ...control, ...patch } : control)),
-                    ),
-                  )
-                }
-              />
-            </>
-          )}
+          {mode === 'checkpoint' && <CheckpointEditorPanel editor={course} />}
         </div>
 
         {/* Right column: Map (flex-1) + BottomBar (intrinsic height) */}
@@ -924,19 +674,12 @@ export default function SegmentEditorModal(props: SegmentEditorModalProps) {
             />
           )}
           {mode === 'lap' && (
-            <LapModeBottomBar
-              detectedLaps={detectedLaps}
-              onBack={() => {
-                // Reset lap state so user can reclick the finish line
-                setLapCrossings([])
-              }}
-              onPreviewOrSave={handleSave}
-            />
+            <LapModeBottomBar detectedLaps={detectedLaps} onBack={clearLaps} onPreviewOrSave={handleSave} />
           )}
           {mode === 'checkpoint' && (
             <CheckpointModeBottomBar
               controlCount={checkpointControls.length}
-              onClear={() => setCheckpointControls([])}
+              onClear={clearCheckpoints}
               onPreviewOrSave={handleSave}
             />
           )}
