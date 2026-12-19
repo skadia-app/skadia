@@ -14,7 +14,18 @@ const style: StyleSpecification = { version: 8, sources: {}, layers: [] }
 
 const maps: TestMap[] = []
 
+class TestDraw {
+  features: GeoJSON.FeatureCollection = { type: 'FeatureCollection', features: [] }
+  render: (features: GeoJSON.FeatureCollection) => void = () => {}
+  getAll = () => this.features
+  set = (features: GeoJSON.FeatureCollection) => {
+    this.features = features
+    this.render(features)
+  }
+}
+
 class TestMap {
+  controls = new Set<TestDraw>()
   private canvas = document.createElement('canvas')
   private listeners = new Map<string, Set<Listener>>()
   private sources = new Map<string, { data: GeoJSON.GeoJSON; setData(data: GeoJSON.GeoJSON): void }>()
@@ -44,12 +55,35 @@ class TestMap {
   getCanvas = () => this.canvas
   resize = () => {}
   fitBounds = () => {}
+  getCenter = () => ({ lng: 12, lat: 47 })
+  getZoom = () => 12
+  jumpTo = () => {}
+  setStyle = () => {
+    this.sources.clear()
+    this.layers.clear()
+  }
+  addControl(draw: TestDraw) {
+    this.controls.add(draw)
+    // Reattaching the drawing control creates a new, empty feature store.
+    draw.set({ type: 'FeatureCollection', features: [] })
+    this.addSource('mapbox-gl-draw-cold', { data: draw.getAll() })
+    draw.render = features => this.getSource('mapbox-gl-draw-cold')?.setData(features)
+  }
+  removeControl(draw: TestDraw) {
+    this.controls.delete(draw)
+    draw.render = () => {}
+    this.sources.delete('mapbox-gl-draw-cold')
+  }
   remove = () => this.listeners.clear()
   removeLayer = (id: string) => this.layers.delete(id)
   removeSource = (id: string) => this.sources.delete(id)
-  addLayer = (layer: LayerSpecification) => this.layers.set(layer.id, layer)
+  addLayer(layer: LayerSpecification) {
+    if (this.layers.has(layer.id)) throw new Error(`Layer "${layer.id}" already exists.`)
+    this.layers.set(layer.id, layer)
+  }
 
   addSource(id: string, { data }: { data: GeoJSON.GeoJSON }) {
+    if (this.sources.has(id)) throw new Error(`Source "${id}" already exists.`)
     this.sources.set(id, {
       data,
       setData(next) {
@@ -59,6 +93,11 @@ class TestMap {
   }
 }
 
+vi.mock('maplibre-gl-draw', () => ({
+  default: function () {
+    return new TestDraw()
+  },
+}))
 vi.mock('@/lib/maplibre', () => ({
   Map: function () {
     return new TestMap()
@@ -68,7 +107,7 @@ vi.mock('@/hooks/useBaseMapStyle', () => ({
   useBaseMapStyle: () => ({
     baseLayers: [],
     style: baseMap.style,
-    styleKey: baseMap.style ? 'test' : null,
+    styleKey: baseMap.style ? (baseMap.style.name ?? 'test') : null,
     isLoading: !baseMap.style,
   }),
 }))
@@ -107,11 +146,19 @@ function openWithDeferredStyle(mode: SegmentEditorModalProps['mode']) {
   rerender(editor())
   expect(maps).toHaveLength(1)
   const map = maps[0]
-  act(() => {
-    map.emit('style.load')
-    map.emit('load')
-  })
-  return map
+  // These are separate events: effects may run after style.load, before load.
+  act(() => map.emit('style.load'))
+  act(() => map.emit('load'))
+  return {
+    map,
+    changeStyle() {
+      baseMap.style = { ...style, name: 'replacement' }
+      rerender(editor())
+      expect(map.getSource('activity-track')).toBeUndefined()
+      expect(map.getSource('mapbox-gl-draw-cold')).toBeUndefined()
+      act(() => map.emit('style.load'))
+    },
+  }
 }
 
 describe('SegmentEditorModal with a deferred basemap', () => {
@@ -121,7 +168,7 @@ describe('SegmentEditorModal with a deferred basemap', () => {
   })
 
   it('lets a map click add a checkpoint after the basemap loads', () => {
-    const map = openWithDeferredStyle('checkpoint')
+    const { map } = openWithDeferredStyle('checkpoint')
     expect(screen.getByText('0 Checkpoints')).toBeVisible()
 
     act(() => map.emit('click'))
@@ -137,7 +184,20 @@ describe('SegmentEditorModal with a deferred basemap', () => {
   })
 
   it('lets a map click change the selected track after the basemap loads', () => {
-    const map = openWithDeferredStyle('track')
+    const { map } = openWithDeferredStyle('track')
+    expect(map.getSource('activity-track')?.data).toMatchObject({
+      geometry: {
+        type: 'LineString',
+        coordinates: [
+          [12, 47],
+          [12.01, 47],
+          [12, 47],
+        ],
+      },
+    })
+    expect(map.getLayer('activity-track-line')).toMatchObject({ type: 'line', source: 'activity-track' })
+    expect(map.getStyle().layers.filter(layer => layer.id === 'activity-track-line')).toHaveLength(1)
+    expect(map.getCanvas().style.cursor).toBe('crosshair')
     expect(map.getSource('segment-preview')).toBeUndefined()
 
     act(() => map.emit('click', 12.01, 47))
@@ -153,8 +213,96 @@ describe('SegmentEditorModal with a deferred basemap', () => {
     })
   })
 
+  it('restores the activity line and selected preview after replacing the style', () => {
+    const { map, changeStyle } = openWithDeferredStyle('track')
+    act(() => map.emit('click', 12.01, 47))
+
+    changeStyle()
+
+    expect(maps).toHaveLength(1)
+    expect(map.getSource('activity-track')?.data).toMatchObject({
+      geometry: {
+        type: 'LineString',
+        coordinates: [
+          [12, 47],
+          [12.01, 47],
+          [12, 47],
+        ],
+      },
+    })
+    expect(map.getLayer('activity-track-line')).toMatchObject({ type: 'line', source: 'activity-track' })
+    expect(map.getSource('segment-preview')?.data).toMatchObject({
+      geometry: {
+        type: 'LineString',
+        coordinates: [
+          [12.01, 47],
+          [12, 47],
+        ],
+      },
+    })
+    act(() => map.emit('click', 12, 47))
+    expect(map.getSource('segment-preview')?.data).toMatchObject({
+      geometry: {
+        type: 'LineString',
+        coordinates: [
+          [12, 47],
+          [12.01, 47],
+          [12, 47],
+        ],
+      },
+    })
+  })
+
+  it('keeps drawn points editable after replacing the style', () => {
+    const { map, changeStyle } = openWithDeferredStyle('draw')
+    expect(map.controls.size).toBe(1)
+    const draw = [...map.controls][0]
+    act(() => {
+      draw.set({
+        type: 'FeatureCollection',
+        features: [
+          {
+            type: 'Feature',
+            properties: {},
+            geometry: {
+              type: 'LineString',
+              coordinates: [
+                [12, 47],
+                [12.01, 47],
+              ],
+            },
+          },
+        ],
+      })
+      map.emit('draw.create')
+    })
+    expect(screen.getByText('2 Punkte')).toBeVisible()
+
+    changeStyle()
+
+    expect(map.controls.size).toBe(1)
+    expect(map.getSource('mapbox-gl-draw-cold')?.data).toMatchObject({
+      features: [
+        {
+          geometry: {
+            type: 'LineString',
+            coordinates: [
+              [12, 47],
+              [12.01, 47],
+            ],
+          },
+        },
+      ],
+    })
+    act(() => {
+      draw.set({ type: 'FeatureCollection', features: [] })
+      map.emit('draw.delete')
+    })
+    expect(screen.getByText('0 Punkte')).toBeVisible()
+  })
+
   it('lets a map click pick a lap finish after the basemap loads', () => {
-    const map = openWithDeferredStyle('lap')
+    const { map } = openWithDeferredStyle('lap')
     expect(screen.getByRole('button', { name: 'Speichern' })).toBeDisabled()
 
     act(() => map.emit('click'))

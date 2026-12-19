@@ -50,7 +50,7 @@ export interface SegmentEditorModalProps {
 
 // ── Arrow+Track layer helper (A2) ─────────────────────────────────────────────
 // Adds direction-chevron symbols on the activity-track source.
-// Called after the source is added (track-mode init) and after style restores.
+// Called after the track source is added on initial style load and style restores.
 function addArrowLayer(m: maplibregl.Map) {
   if (m.getLayer('activity-track-arrows')) return
   const arrowSvg = `<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16"><path d="M8 0 L16 8 L8 16 L8 10 L0 10 L0 6 L8 6 Z" fill="#fff" stroke="#333" stroke-width="1"/></svg>`
@@ -622,27 +622,6 @@ export default function SegmentEditorModal(props: SegmentEditorModalProps) {
         )
       }
 
-      // Track-mode: draw the activity line in grey (#6b7280), width 4
-      if (mode === 'track' && current && current.length >= 2) {
-        map.addSource('activity-track', {
-          type: 'geojson',
-          data: {
-            type: 'Feature',
-            geometry: { type: 'LineString', coordinates: current.map(p => [p.lng, p.lat]) },
-            properties: {},
-          },
-        })
-        map.addLayer({
-          id: 'activity-track-line',
-          type: 'line',
-          source: 'activity-track',
-          layout: { 'line-join': 'round', 'line-cap': 'round' },
-          paint: { 'line-color': '#6b7280', 'line-width': 4, 'line-opacity': 0.9 },
-        })
-        // Direction chevrons on the track line (track-mode only)
-        addArrowLayer(map)
-      }
-
       // Draw-mode: attach MapboxDraw
       if (mode === 'draw') {
         const draw = new MapboxDraw({
@@ -741,7 +720,7 @@ export default function SegmentEditorModal(props: SegmentEditorModalProps) {
     const map = mapRef.current
     if (!map) return
 
-    // Re-add activity-track source+layer (track-mode only; A1 + A2)
+    // Own the activity-track source and layer on both initial style load and style restores.
     if (mode === 'track') {
       const current = trackPointsRef.current
       if (current && current.length >= 2 && !map.getSource('activity-track')) {
