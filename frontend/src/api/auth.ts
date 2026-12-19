@@ -599,8 +599,8 @@ export async function getLatestDataExport(): Promise<DataExportStatus | null> {
   return res.json()
 }
 
-export async function getDataExportStatus(jobId: string): Promise<DataExportStatus> {
-  const res = await apiFetch(`/api/v1/auth/data-export/${jobId}`)
+export async function getDataExportStatus(jobId: string, signal?: AbortSignal): Promise<DataExportStatus> {
+  const res = await apiFetch(`/api/v1/auth/data-export/${jobId}`, { signal })
   if (!res.ok) {
     const d = (await res.json().catch(() => ({}))) as { error?: string }
     throw new Error(d.error ?? 'Export status check failed')
@@ -611,8 +611,10 @@ export async function getDataExportStatus(jobId: string): Promise<DataExportStat
 export async function createDataExportDownloadSession(
   jobId: string,
   body: { single?: true; part?: string; all?: boolean },
+  signal?: AbortSignal,
 ): Promise<DataExportDownloadSession> {
   const res = await apiFetch(`/api/v1/auth/data-export/${jobId}/download-session`, {
+    ...(signal ? { signal } : {}),
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
@@ -724,8 +726,8 @@ export async function cancelMultipartDataImport(jobId: string): Promise<{ status
   return res.json()
 }
 
-export async function getDataImportStatus(jobId: string): Promise<DataImportStatus> {
-  const res = await apiFetch(`/api/v1/auth/data-import/${jobId}`)
+export async function getDataImportStatus(jobId: string, signal?: AbortSignal): Promise<DataImportStatus> {
+  const res = await apiFetch(`/api/v1/auth/data-import/${jobId}`, { signal })
   if (!res.ok) {
     const d = (await res.json().catch(() => ({}))) as { error?: string }
     throw new Error(d.error ?? 'Import status check failed')
