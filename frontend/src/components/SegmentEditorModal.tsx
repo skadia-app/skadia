@@ -363,8 +363,7 @@ export default function SegmentEditorModal(props: SegmentEditorModalProps) {
   // hasUserSelection: false = no orange sub-segment layer rendered (e.g. after Reset).
   // Becomes true on first map click-to-place or drag/brush interaction.
   const [hasUserSelection, setHasUserSelection] = useState(false)
-  // Preview phase removed after user feedback; the save button persists directly
-  // without an intermediate preview state.
+  // The save button persists directly without an intermediate preview state.
 
   // ── Discard-confirmation dialog ──────────────────────────────────────────
   const [discardDialogOpen, setDiscardDialogOpen] = useState(false)
@@ -623,7 +622,7 @@ export default function SegmentEditorModal(props: SegmentEditorModalProps) {
         )
       }
 
-      // Track-mode: draw activity line (A1: grey #6b7280, width 4)
+      // Track-mode: draw the activity line in grey (#6b7280), width 4
       if (mode === 'track' && current && current.length >= 2) {
         map.addSource('activity-track', {
           type: 'geojson',
@@ -640,7 +639,7 @@ export default function SegmentEditorModal(props: SegmentEditorModalProps) {
           layout: { 'line-join': 'round', 'line-cap': 'round' },
           paint: { 'line-color': '#6b7280', 'line-width': 4, 'line-opacity': 0.9 },
         })
-        // A2: direction chevrons on track line (track-mode only)
+        // Direction chevrons on the track line (track-mode only)
         addArrowLayer(map)
       }
 
@@ -830,7 +829,7 @@ export default function SegmentEditorModal(props: SegmentEditorModalProps) {
         type: 'line',
         source: 'segment-preview',
         layout: { 'line-join': 'round', 'line-cap': 'round' },
-        // A3: reduced sub-segment line-width from 5 → 4; preserve orange + opacity
+        // Highlight the sub-segment in opaque orange with line width 4.
         paint: { 'line-color': '#F97316', 'line-width': 4, 'line-opacity': 1.0 },
       })
     }
@@ -932,9 +931,10 @@ export default function SegmentEditorModal(props: SegmentEditorModalProps) {
     prevLapSegCountRef.current = lapCrossings.length - 1
   }, [mode, lapCrossings, trackPoints, styleVersion])
 
+  // Click effects rerun when a delayed basemap allows map creation above.
   // ── Click-to-place: lat-corrected nearest-point (track) ──────────────────
   useEffect(() => {
-    if (mode !== 'track') return
+    if (!hasStyle || mode !== 'track') return
     const map = mapRef.current
     if (!map) return
     const handler = (e: maplibregl.MapMouseEvent) => {
@@ -960,7 +960,7 @@ export default function SegmentEditorModal(props: SegmentEditorModalProps) {
       setRange(prev => {
         const distStart = Math.abs(bestIdx - prev[0])
         const distEnd = Math.abs(bestIdx - prev[1])
-        // Tie-breaker: bei gleicher Distanz wird Start bewegt (Spec §4.3 Edge-Cases).
+        // Tie-breaker: move the start endpoint when both endpoints are equally close.
         if (distStart <= distEnd) return [Math.min(bestIdx, prev[1] - 1), prev[1]]
         return [prev[0], Math.max(bestIdx, prev[0] + 1)]
       })
@@ -969,11 +969,11 @@ export default function SegmentEditorModal(props: SegmentEditorModalProps) {
     return () => {
       map.off('click', handler)
     }
-  }, [mode, editedTrackPoints])
+  }, [hasStyle, mode, editedTrackPoints])
 
   // ── Lap-mode: click to place finish line ─────────────────────────────────
   useEffect(() => {
-    if (mode !== 'lap' || lapCrossings.length > 0) return
+    if (!hasStyle || mode !== 'lap' || lapCrossings.length > 0) return
     const map = mapRef.current
     if (!map) return
     const handler = (e: maplibregl.MapMouseEvent) => {
@@ -995,10 +995,10 @@ export default function SegmentEditorModal(props: SegmentEditorModalProps) {
     return () => {
       map.off('click', handler)
     }
-  }, [mode, lapCrossings.length, trackPoints])
+  }, [hasStyle, mode, lapCrossings.length, trackPoints])
 
   useEffect(() => {
-    if (mode !== 'checkpoint') return
+    if (!hasStyle || mode !== 'checkpoint') return
     const map = mapRef.current
     if (!map) return
     const handler = (e: maplibregl.MapMouseEvent) => {
@@ -1025,7 +1025,7 @@ export default function SegmentEditorModal(props: SegmentEditorModalProps) {
     return () => {
       map.off('click', handler)
     }
-  }, [mode, checkpointInsertRadiusM, checkpointInsertShape])
+  }, [hasStyle, mode, checkpointInsertRadiusM, checkpointInsertShape])
 
   // ── Track-mode: commit range → fitBounds ─────────────────────────────────
   const commitRangeToMap = useCallback(
@@ -1443,7 +1443,7 @@ export default function SegmentEditorModal(props: SegmentEditorModalProps) {
 
       {/* Middle — Sidebar (full-height) + right column (Map + BottomBar) */}
       <div className="flex min-h-0 flex-1">
-        {/* Sidebar — always editable after preview locking was removed. */}
+        {/* Sidebar remains editable while selecting a segment. */}
         {/* min-h-0 is required so that div participates in flex shrinking and
             allows the child SegmentSidebar's overflow-y-auto to actually scroll. */}
         <div className="flex min-h-0 w-72 shrink-0 flex-col">
