@@ -606,10 +606,11 @@ if [ ${#STAGED_WORKFLOWS[@]} -gt 0 ]; then
 fi
 
 # ---- Check 13: hadolint on staged Dockerfiles ------------------------------
-# Optional, command-v guarded. Mirrors .github/workflows/repo-hygiene.yml's
-# hadolint job so contributors see the same Dockerfile lint findings
-# locally before push. Install via `brew install hadolint` or a binary
-# release from github.com/hadolint/hadolint.
+# Optional, command-v guarded. Mirrors the hadolint step of
+# .github/workflows/repo-hygiene.yml so contributors see the same
+# Dockerfile lint findings locally before push. Install via
+# `brew install hadolint` or a binary release from
+# github.com/hadolint/hadolint.
 staged_matching STAGED_DOCKERFILES '(^|/)Dockerfile([.-][^/]*)?$'
 if [ ${#STAGED_DOCKERFILES[@]} -gt 0 ] && command -v hadolint >/dev/null 2>&1; then
     lint_tree "${STAGED_DOCKERFILES[@]}"

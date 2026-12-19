@@ -1,19 +1,19 @@
 # Large-file size-gate path-prefix allowlist.
 #
 # Source-of-truth shared by .githooks/pre-commit (Check 1) and
-# .github/workflows/repo-hygiene.yml (large-files job).
+# .github/workflows/repo-hygiene.yml (size check of the "Lint and guards" job).
 #
 # Pure data file — NEVER executed as bash. Each non-empty, non-comment
 # line is a literal path prefix. Trailing slash recommended. Globs and
 # absolute paths are rejected by both consumers; do not put them here.
 #
-# Trust-boundary note: the large-files job in CI loads this file from
+# Trust-boundary note: the size check in CI loads this file from
 # origin/main, not from the PR head, so a PR cannot widen the allowlist for
 # the gate that protects main. The scan engine (.githooks/guard-scan, run by
 # the hooks) reads the copy in the scanned change: the index for staged
 # changes, the tip commit for a commit range; a change that edits this file
-# is checked against its own version, and the CI job still applies the one
-# on main.
+# is checked against its own version, and the size check in CI still
+# applies the one on main.
 #
 # IMPORTANT: node_modules/ is intentionally NOT allowlisted. Force-adding
 # a node_modules tree would otherwise bypass the size gate. .gitignore
