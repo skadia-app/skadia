@@ -7,6 +7,7 @@ import socket
 import sys
 import tempfile
 import urllib.error
+import urllib.request
 from pathlib import Path
 from unittest import TestCase, addModuleCleanup, main, mock
 
@@ -1406,7 +1407,7 @@ class CheckTests(RepoCase):
             net = FakeNet({"https://nodejs.org/dist/index.json": list(entries)})
             return watch.check_node(repo, net)
 
-        entry = watch.json.loads
+        entry = json.loads
         old = entry('{"version": "v24.9.0", "lts": "Krypton"}')
         new = entry('{"version": "v25.1.0", "lts": false}')
         self.assertEqual(check("24\n", old), [])
@@ -1666,7 +1667,7 @@ class NetTests(TestCase):
             self.Response(b"ok"),
         ]
         with (
-            mock.patch.object(watch.urllib.request, "urlopen", side_effect=calls) as opened,
+            mock.patch.object(urllib.request, "urlopen", side_effect=calls) as opened,
             mock.patch.object(watch.time, "sleep") as sleep,
         ):
             self.assertEqual(net.request("https://example.test/")[2], b"ok")
@@ -1676,14 +1677,14 @@ class NetTests(TestCase):
         net = watch.Net()
         failing = urllib.error.HTTPError("u", 503, "later", {}, None)
         with (
-            mock.patch.object(watch.urllib.request, "urlopen", side_effect=failing) as opened,
+            mock.patch.object(urllib.request, "urlopen", side_effect=failing) as opened,
             mock.patch.object(watch.time, "sleep"),
             self.assertRaises(watch.WatchError),
         ):
             net.request("https://example.test/")
         self.assertEqual(opened.call_count, 3)
         missing = urllib.error.HTTPError("u", 404, "no", {}, None)
-        with mock.patch.object(watch.urllib.request, "urlopen", side_effect=missing):
+        with mock.patch.object(urllib.request, "urlopen", side_effect=missing):
             self.assertEqual(net.request("https://example.test/")[0], 404)
 
     def throttled(self, code, retry_after=None):
@@ -1695,7 +1696,7 @@ class NetTests(TestCase):
             net = watch.Net()
             calls = [self.throttled(code, "7"), self.Response(b"ok")]
             with (
-                mock.patch.object(watch.urllib.request, "urlopen", side_effect=calls),
+                mock.patch.object(urllib.request, "urlopen", side_effect=calls),
                 mock.patch.object(watch.time, "sleep") as sleep,
             ):
                 self.assertEqual(net.request("https://example.test/")[2], b"ok")
@@ -1704,7 +1705,7 @@ class NetTests(TestCase):
     def test_a_403_without_retry_after_is_final(self):
         with (
             mock.patch.object(
-                watch.urllib.request, "urlopen", side_effect=self.throttled(403)
+                urllib.request, "urlopen", side_effect=self.throttled(403)
             ) as opened,
             mock.patch.object(watch.time, "sleep") as sleep,
         ):
@@ -1715,7 +1716,7 @@ class NetTests(TestCase):
         wait = str(watch.RETRY_AFTER_CAP_SECONDS + 1)
         with (
             mock.patch.object(
-                watch.urllib.request, "urlopen", side_effect=self.throttled(429, wait)
+                urllib.request, "urlopen", side_effect=self.throttled(429, wait)
             ) as opened,
             mock.patch.object(watch.time, "sleep") as sleep,
             self.assertRaisesRegex(watch.WatchError, f"HTTP 429, retry after {wait} s"),
@@ -1732,7 +1733,7 @@ class NetTests(TestCase):
         failing = urllib.error.HTTPError("u", 503, "later", {}, None)
         with (
             mock.patch.object(watch.time, "monotonic", return_value=98.0),
-            mock.patch.object(watch.urllib.request, "urlopen", side_effect=failing) as opened,
+            mock.patch.object(urllib.request, "urlopen", side_effect=failing) as opened,
             mock.patch.object(watch.time, "sleep") as sleep,
             self.assertRaises(watch.WatchError) as caught,
         ):
@@ -1745,7 +1746,7 @@ class NetTests(TestCase):
         with (
             mock.patch.object(watch.time, "monotonic", return_value=90.0),
             mock.patch.object(
-                watch.urllib.request, "urlopen", side_effect=[failing, self.Response(b"ok")]
+                urllib.request, "urlopen", side_effect=[failing, self.Response(b"ok")]
             ),
             mock.patch.object(watch.time, "sleep") as sleep,
         ):
@@ -1756,7 +1757,7 @@ class NetTests(TestCase):
         failing = urllib.error.HTTPError("u", 503, "later", {}, None)
         for method, calls in (("POST", 1), ("PATCH", 3)):
             with (
-                mock.patch.object(watch.urllib.request, "urlopen", side_effect=failing) as opened,
+                mock.patch.object(urllib.request, "urlopen", side_effect=failing) as opened,
                 mock.patch.object(watch.time, "sleep"),
                 self.assertRaises(watch.WatchError),
             ):
@@ -1769,7 +1770,7 @@ class NetTests(TestCase):
         with (
             mock.patch.object(watch.time, "monotonic", side_effect=[99.0, 101.0]),
             mock.patch.object(
-                watch.urllib.request, "urlopen", side_effect=urllib.error.URLError("down")
+                urllib.request, "urlopen", side_effect=urllib.error.URLError("down")
             ) as opened,
             mock.patch.object(watch.time, "sleep"),
             self.assertRaisesRegex(watch.WatchError, "time budget"),
@@ -1788,7 +1789,7 @@ class NetTests(TestCase):
 
     def test_authorization_is_not_forwarded_on_redirect(self):
         with mock.patch.object(
-            watch.urllib.request, "urlopen", return_value=self.Response()
+            urllib.request, "urlopen", return_value=self.Response()
         ) as opened:
             watch.Net().request("https://example.test/", auth="secret")
         request = opened.call_args.args[0]
@@ -1798,7 +1799,7 @@ class NetTests(TestCase):
     def test_github_token_goes_to_the_github_api_only(self):
         net = watch.Net("secret")
         with mock.patch.object(
-            watch.urllib.request, "urlopen", return_value=self.Response()
+            urllib.request, "urlopen", return_value=self.Response()
         ) as opened:
             net.text("https://api.github.com/x")
             net.text("https://raw.githubusercontent.com/x")
