@@ -64,17 +64,42 @@ func (db *DB) ListPrivacyZones(ctx context.Context, userID string) ([]model.Priv
 // CreatePrivacyZone creates a new private zone.
 // zoneType is 'circle' or 'polygon'. polygonGeoJSON is the GeoJSON string for polygon zones (nil for circles).
 func (db *DB) CreatePrivacyZone(ctx context.Context, userID, name string, lat, lng float64, radiusM int, color string, zoneType string, polygonGeoJSON *string) (*model.PrivacyZone, error) {
+	var zone *model.PrivacyZone
+	err := db.withZoneCreation(ctx, userID, func(tx pgx.Tx) error {
+		var err error
+		zone, err = createPrivacyZoneOn(ctx, tx, userID, name, lat, lng, radiusM, color, zoneType, polygonGeoJSON)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return zone, nil
+}
+
+// Share the importer's name-check lock with manual creation. Manual edits
+// may still use the same name as another zone.
+func (db *DB) withZoneCreation(ctx context.Context, userID string, create func(pgx.Tx) error) error {
+	return pgx.BeginFunc(ctx, db.Pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`,
+			dbutil.AdvisoryLockKey("privacy_zone_create:"+userID)); err != nil {
+			return err
+		}
+		return create(tx)
+	})
+}
+
+func createPrivacyZoneOn(ctx context.Context, q rowQuerier, userID, name string, lat, lng float64, radiusM int, color string, zoneType string, polygonGeoJSON *string) (*model.PrivacyZone, error) {
 	var z model.PrivacyZone
 	var err error
 	if zoneType == "polygon" && polygonGeoJSON != nil {
-		z, err = scanPrivacyZone(db.Pool.QueryRow(ctx, `
+		z, err = scanPrivacyZone(q.QueryRow(ctx, `
 			INSERT INTO user_privacy_zones (user_id, name, center, radius_m, color, zone_type, polygon)
 			VALUES ($1, $2, ST_SetSRID(ST_MakePoint($4, $3), 4326), $5, $6, 'polygon', ST_GeomFromGeoJSON($7))
 			RETURNING `+privacyZoneSelectCols,
 			userID, name, lat, lng, radiusM, color, *polygonGeoJSON,
 		))
 	} else {
-		z, err = scanPrivacyZone(db.Pool.QueryRow(ctx, `
+		z, err = scanPrivacyZone(q.QueryRow(ctx, `
 			INSERT INTO user_privacy_zones (user_id, name, center, radius_m, color, zone_type)
 			VALUES ($1, $2, ST_SetSRID(ST_MakePoint($4, $3), 4326), $5, $6, 'circle')
 			RETURNING `+privacyZoneSelectCols,
@@ -85,6 +110,33 @@ func (db *DB) CreatePrivacyZone(ctx context.Context, userID, name string, lat, l
 		return nil, fmt.Errorf("create privacy zone: %w", err)
 	}
 	return &z, nil
+}
+
+// ImportPrivacyZones saves a validated set of circles atomically. The same
+// name may legitimately refer to a manually edited or disabled zone.
+func (db *DB) ImportPrivacyZones(ctx context.Context, userID string, zones []model.PrivacyZone) (int, error) {
+	created := 0
+	err := db.withZoneCreation(ctx, userID, func(tx pgx.Tx) error {
+		for _, zone := range zones {
+			exists, err := privacyZoneExistsByName(ctx, tx, userID, zone.Name)
+			if err != nil {
+				return err
+			}
+			if exists {
+				continue
+			}
+			if _, err := createPrivacyZoneOn(ctx, tx, userID, zone.Name, zone.Lat, zone.Lng, zone.RadiusM,
+				model.DefaultPrivacyZoneColor, "circle", nil); err != nil {
+				return err
+			}
+			created++
+		}
+		return nil
+	})
+	if err != nil {
+		return 0, err
+	}
+	return created, nil
 }
 
 // UpdatePrivacyZone updates an existing privacy zone.

@@ -1,13 +1,14 @@
 import { useState, useRef, useEffect } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
+import { ApiError } from '@/api/client'
 import { getFusionQueue, type ScanResult, type ImportOptions } from '@/api/importWizard'
 import { useImportJobPolling } from '@/hooks/useImportJobPolling'
 import { ConfigPhase, ScanResultsView, StepIndicator, type WizardPhase } from './ExportImportPhases'
 import { ExportImportProgress } from './ExportImportProgress'
 import { exportImportApi, type ExportImportJob, type ExportImportSource } from './exportImportApi'
 import { saveImportJob } from './importJobStorage'
-import { importCurrentModuleLabel } from './importLabels'
+import { importCurrentModuleLabel, importJobErrorLabel } from './importLabels'
 
 import { useImportJobLog } from './ImportJobLog'
 import { useImportJobCompletion, useImportJobReconnect } from './useImportJobLifecycle'
@@ -76,7 +77,9 @@ export function ExportImportPanel({ platform, pathImportEnabled, capsLoading }: 
     }
     if (j.status === 'failed') {
       appendLog(t('importsPage.log.importFailed'), 'error')
-      j.errors?.forEach(err => appendLog(t('importsPage.log.errorWithMessage', { message: err }), 'error'))
+      j.errors?.forEach(err =>
+        appendLog(t('importsPage.log.errorWithMessage', { message: importJobErrorLabel(err, t) }), 'error'),
+      )
     }
   })
 
@@ -143,7 +146,11 @@ export function ExportImportPanel({ platform, pathImportEnabled, capsLoading }: 
       setImportOptions(prev => ({ ...prev, categories: cats }))
       setPhase('config')
     } catch (e) {
-      setScanError(e instanceof Error ? e.message : String(e))
+      if (e instanceof ApiError && e.json?.code === 'privacy_zones_invalid') {
+        setScanError(t('importsPage.diagnostics.privacyZonesUnreadable'))
+      } else {
+        setScanError(e instanceof Error ? e.message : String(e))
+      }
     } finally {
       setUploadStatus('idle')
     }

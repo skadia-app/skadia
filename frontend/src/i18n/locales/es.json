@@ -3960,6 +3960,10 @@
     "valueSources": "Corregir valores…"
   },
   "importsPage": {
+    "diagnostics": {
+      "privacyZonesUnreadable": "El archivo de zonas de privacidad es ilegible o ambiguo. No se han importado actividades. Revisa las direcciones, los radios y las coordenadas o crea una nueva exportación y vuelve a intentarlo.",
+      "context": "{{contextLabel}} — {{reason}}"
+    },
     "title": "Importación de datos",
     "description": "Importa actividades, equipo y perfiles desde una exportación local.",
     "loading": "Cargando…",

@@ -3,8 +3,10 @@ package handler
 import (
 	"archive/zip"
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"os"
 	"path"
@@ -12,6 +14,7 @@ import (
 
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/importutil"
+	"github.com/skadia-app/skadia/services/api/internal/strava"
 )
 
 // maxZIPUploadBytes is the maximum allowed size for an uploaded export ZIP (2 GB).
@@ -20,6 +23,9 @@ const maxZIPUploadBytes = 2 << 30
 // maxTotalExtractedBytes caps cumulative decompressed bytes across all entries
 // in a single ZIP archive to mitigate multi-file zip bombs.
 const maxTotalExtractedBytes int64 = 4 << 30
+
+var errInvalidZones = errors.New("privacy zones not recognized")
+var errEntryLimit = errors.New("file too large")
 
 // extractZipToTempDir reads a ZIP from r (limited to maxZIPUploadBytes),
 // extracts it to a newly created temp directory bound to userID and returns
@@ -49,19 +55,32 @@ func extractZipToTempDir(r io.Reader, userID string) (string, error) {
 		return "", fmt.Errorf("open zip: %w", err)
 	}
 	var totalExtracted int64
-	for _, f := range zr.File {
-		remaining := maxTotalExtractedBytes - totalExtracted
-		if remaining <= 0 {
-			break
+	for i, f := range zr.File {
+		normalized := strings.ReplaceAll(f.Name, "\\", "/")
+		zone := strings.EqualFold(path.Base(normalized), strava.PrivacyZonesFile)
+		if zone && (path.Clean(normalized) != strava.PrivacyZonesFile || !f.Mode().IsRegular()) {
+			_ = source.RemoveUpload()
+			return "", errInvalidZones
 		}
-		written, err := extractZipEntry(root, f, remaining)
+		written, err := extractZipEntry(root, f, maxTotalExtractedBytes-totalExtracted)
 		totalExtracted += written
 		if err != nil {
-			// Non-fatal: skip unsafe or unreadable entries and continue with remaining entries.
-			continue
+			if zone {
+				_ = source.RemoveUpload()
+				return "", errInvalidZones
+			}
+			// Optional corrupt entries must not discard the rest of the export.
+			if errors.Is(err, os.ErrExist) {
+				_ = source.RemoveUpload()
+				return "", zip.ErrFormat
+			}
+			if _, local := errors.AsType[*os.PathError](err); local || errors.Is(err, errEntryLimit) {
+				_ = source.RemoveUpload()
+				return "", err
+			}
+			slog.Warn("skipping unreadable archive entry", "index", i+1)
 		}
 	}
-
 	return tmpDir, nil
 }
 
@@ -70,11 +89,11 @@ func extractZipToTempDir(r io.Reader, userID string) (string, error) {
 func cleanZipEntryPath(name string) (string, error) {
 	normalized := strings.ReplaceAll(name, "\\", "/")
 	if strings.HasPrefix(normalized, "/") {
-		return "", fmt.Errorf("absolute path not allowed: %s", name)
+		return "", zip.ErrInsecurePath
 	}
 	clean := path.Clean(normalized)
 	if clean == "" || clean == "." || clean == ".." || strings.HasPrefix(clean, "../") || strings.Contains(clean, "/../") {
-		return "", fmt.Errorf("invalid path: %s", name)
+		return "", zip.ErrInsecurePath
 	}
 	return clean, nil
 }
@@ -83,7 +102,7 @@ func cleanZipEntryPath(name string) (string, error) {
 // path confinement (os.Root) and symlink/size-budget protection.
 func extractZipEntry(root *os.Root, f *zip.File, remainingBudget int64) (int64, error) {
 	if f.Mode()&os.ModeSymlink != 0 {
-		return 0, fmt.Errorf("symlinks not allowed in archive: %s", f.Name)
+		return 0, zip.ErrInsecurePath
 	}
 
 	relPath, err := cleanZipEntryPath(f.Name)
@@ -101,6 +120,11 @@ func extractZipEntry(root *os.Root, f *zip.File, remainingBudget int64) (int64, 
 		}
 	}
 
+	const maxEntrySize int64 = 500 << 20 // 500 MiB
+	limit := min(maxEntrySize, remainingBudget)
+	if limit < 0 || f.UncompressedSize64 > uint64(limit) {
+		return 0, errEntryLimit
+	}
 	rc, err := f.Open()
 	if err != nil {
 		return 0, err
@@ -111,13 +135,20 @@ func extractZipEntry(root *os.Root, f *zip.File, remainingBudget int64) (int64, 
 	if err != nil {
 		return 0, err
 	}
-	defer out.Close()
-
-	// Limit per-entry and cumulative extraction size to defend against zip bomb attacks.
-	const maxEntrySize int64 = 500 << 20 // 500 MB
-	limit := min(maxEntrySize, remainingBudget)
-	n, err := io.Copy(out, io.LimitReader(rc, limit))
-	return n, err
+	// Read through EOF for CRC validation, with a bound even if the
+	// declared uncompressed size is incorrect.
+	n, err := io.Copy(out, io.LimitReader(rc, limit+1))
+	closeErr := out.Close()
+	if n > limit || err != nil || closeErr != nil {
+		_ = root.Remove(relPath)
+	}
+	if n > limit {
+		return n, errEntryLimit
+	}
+	if err != nil {
+		return n, err
+	}
+	return n, closeErr
 }
 
 // parseUploadedZIP is a helper used by the upload-zip handlers.
@@ -139,7 +170,11 @@ func parseUploadedZIP(w http.ResponseWriter, r *http.Request, userID, path strin
 
 	tmpDir, err := extractZipToTempDir(file, userID)
 	if err != nil {
-		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "invalid ZIP: "+err.Error(), path)
+		if errors.Is(err, errInvalidZones) {
+			httputil.WriteProblem(w, 400, "Bad Request", errInvalidZones.Error(), "privacy_zones_invalid", path)
+		} else {
+			httputil.WriteError(w, 400, "Bad Request", "invalid archive", path)
+		}
 		return "", false
 	}
 	return tmpDir, true

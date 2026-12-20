@@ -3960,6 +3960,10 @@
     "valueSources": "Werte korrigieren…"
   },
   "importsPage": {
+    "diagnostics": {
+      "privacyZonesUnreadable": "Die Datei mit den Privacy-Zonen ist unlesbar oder mehrdeutig. Es wurden keine Aktivitäten importiert. Prüfe Adressen, Radien und Koordinaten oder erstelle einen neuen Export und versuche es erneut.",
+      "context": "{{contextLabel}} — {{reason}}"
+    },
     "title": "Datenimport",
     "description": "Importiere Aktivitäten, Ausrüstung und Profile aus einem lokalen Export.",
     "loading": "Lade…",

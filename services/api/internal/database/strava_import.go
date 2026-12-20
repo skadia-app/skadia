@@ -200,10 +200,9 @@ func (db *DB) GearExistsByNameForUser(ctx context.Context, userID, name string) 
 	return true, id, nil
 }
 
-// PrivacyZoneExistsByName returns true if a privacy zone with the given name already exists for this user.
-func (db *DB) PrivacyZoneExistsByName(ctx context.Context, userID, name string) (bool, error) {
+func privacyZoneExistsByName(ctx context.Context, q rowQuerier, userID, name string) (bool, error) {
 	var exists bool
-	err := db.Pool.QueryRow(ctx,
+	err := q.QueryRow(ctx,
 		`SELECT EXISTS(SELECT 1 FROM user_privacy_zones WHERE user_id = $1 AND name = $2)`,
 		userID, name,
 	).Scan(&exists)

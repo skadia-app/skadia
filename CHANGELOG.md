@@ -53,6 +53,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - Deleting a leg of a multisport activity updates the totals of the whole activity. Recalculating a manually entered multisport activity keeps its values.
 - Discarding the edits of an activity restores its trimmed parts even when the original file is no longer available.
 - The reprocessing page shows how many activities could only be processed in part because their original file is missing, and which steps were skipped.
+- Strava imports check privacy zones before importing activities. An unreadable or ambiguous zone file stops the import. Existing zones with the same name stay unchanged.
 
 ### Security
 

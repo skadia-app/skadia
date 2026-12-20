@@ -2,12 +2,33 @@ package importutil
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"slices"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/importer"
 	"github.com/skadia-app/skadia/services/api/internal/shadowfs"
 )
+
+// ErrFatalImport marks a module error that must abort the remaining import
+// modules and fail the import job rather than completing with partial errors.
+var ErrFatalImport = errors.New("fatal import error")
+
+// FatalError wraps err with ErrFatalImport so ImportRegistry.RunModules aborts
+// immediately and fails the enclosing import job.
+func FatalError(err error) error {
+	if err == nil {
+		return nil
+	}
+	return fatalError{err}
+}
+
+type fatalError struct{ cause error }
+
+func (e fatalError) Error() string     { return e.cause.Error() }
+func (e fatalError) Unwrap() error     { return e.cause }
+func (e fatalError) Is(err error) bool { return err == ErrFatalImport }
 
 // DataImporter is the interface for a single import module.
 type DataImporter[S any] interface {
@@ -81,14 +102,28 @@ func (r *ImportRegistry[S]) Detect(src S) []DetectedModule {
 }
 
 // RunModules executes the requested modules (or all available ones when modules is empty).
-// Returns all non-fatal error strings collected across modules.
+// The returned list includes module diagnostics even on a fatal error.
 func (r *ImportRegistry[S]) RunModules(ctx context.Context, modules []string, params ImportParams[S]) ([]string, error) {
 	var toRun []DataImporter[S]
 	for _, imp := range r.importers {
-		if len(modules) > 0 && !slices.Contains(modules, imp.Name()) {
-			continue
+		// A module may have to validate its input for another selected module
+		// even when the user has opted out of importing the data itself.
+		var available bool
+		if guard, ok := imp.(interface {
+			DetectForRun(S, []string) (bool, error)
+		}); ok {
+			var err error
+			available, err = guard.DetectForRun(params.Source, modules)
+			if err != nil {
+				failure := fmt.Errorf("%s: %w", imp.Name(), FatalError(err))
+				return []string{failure.Error()}, failure
+			}
+		} else {
+			if len(modules) > 0 && !slices.Contains(modules, imp.Name()) {
+				continue
+			}
+			available, _, _ = imp.Detect(params.Source)
 		}
-		available, _, _ := imp.Detect(params.Source)
 		if available {
 			toRun = append(toRun, imp)
 		}
@@ -102,19 +137,22 @@ func (r *ImportRegistry[S]) RunModules(ctx context.Context, modules []string, pa
 			return allErrors, ctx.Err()
 		}
 		result, err := imp.Import(ctx, params)
-		if err != nil {
-			allErrors = append(allErrors, imp.Name()+": "+err.Error())
-		}
 		if result != nil {
 			for _, e := range result.Errors {
 				allErrors = append(allErrors, imp.Name()+"/"+e)
+			}
+		}
+		if err != nil {
+			allErrors = append(allErrors, imp.Name()+": "+err.Error())
+			if errors.Is(err, ErrFatalImport) {
+				return allErrors, fmt.Errorf("%s: %w", imp.Name(), err)
 			}
 		}
 		if params.OnModuleComplete != nil {
 			params.OnModuleComplete(i+1, total, imp.Name())
 		}
 	}
-	// The error return is always nil: individual module failures are collected
-	// in allErrors so that remaining modules can still run.
+	// Non-fatal module errors are collected in allErrors so remaining modules
+	// can still run; fatal module errors abort immediately above.
 	return allErrors, nil
 }

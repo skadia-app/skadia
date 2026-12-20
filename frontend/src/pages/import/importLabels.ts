@@ -86,6 +86,16 @@ export function importCategoryLabel(cat: string, t: TFunction): string {
     : t('importsPage.categories.unknown')
 }
 
+export function importJobErrorLabel(message: string, t: TFunction): string {
+  if (message === 'privacy_zones: privacy zones not recognized') {
+    return t('importsPage.diagnostics.context', {
+      contextLabel: importCategoryLabel('privacy_zones', t),
+      reason: t('importsPage.diagnostics.privacyZonesUnreadable'),
+    })
+  }
+  return message
+}
+
 export function importFoundLabel(count: number, t: TFunction): string {
   return t('importsPage.found', { count })
 }

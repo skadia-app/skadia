@@ -60,3 +60,47 @@ func TestExtractZipToTempDirRejectsTraversalAndSymlinks(t *testing.T) {
 		t.Fatalf("traversal entry escaped temp dir: %s", parentEscape)
 	}
 }
+
+func TestArchivePrivacyZonesMustBeUnambiguous(t *testing.T) {
+	t.Setenv("TMPDIR", t.TempDir())
+	for _, name := range []string{"privacy_zones.csv", "./privacy_zones.csv", "../privacy_zones.csv", "nested/privacy_zones.csv"} {
+		var buf bytes.Buffer
+		zw := zip.NewWriter(&buf)
+		if _, err := zw.Create("privacy_zones.csv"); err != nil {
+			t.Fatal(err)
+		}
+		hdr := &zip.FileHeader{Name: name}
+		if name == "privacy_zones.csv" {
+			hdr.SetMode(fs.ModeSymlink | 0777)
+		}
+		if _, err := zw.CreateHeader(hdr); err != nil {
+			t.Fatal(err)
+		}
+		if err := zw.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := extractZipToTempDir(&buf, "owner"); err != errInvalidZones {
+			t.Fatalf("%s: %v", name, err)
+		}
+	}
+}
+
+func TestArchiveLocalWriteFailureAbortsExtraction(t *testing.T) {
+	t.Setenv("TMPDIR", t.TempDir())
+	for _, name := range []string{"activities", "activities/track.fit"} {
+		var buf bytes.Buffer
+		zw := zip.NewWriter(&buf)
+		// A regular file prevents creating a directory for another entry.
+		for _, path := range []string{"activities", name} {
+			if _, err := zw.Create(path); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := zw.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := extractZipToTempDir(&buf, "owner"); err == nil || name == "activities" && err != zip.ErrFormat {
+			t.Fatalf("entry %q: %v", name, err)
+		}
+	}
+}

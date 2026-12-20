@@ -3960,6 +3960,10 @@
     "valueSources": "Corriger les valeurs…"
   },
   "importsPage": {
+    "diagnostics": {
+      "privacyZonesUnreadable": "Le fichier des zones de confidentialité est illisible ou ambigu. Aucune activité n’a été importée. Vérifie les adresses, les rayons et les coordonnées ou crée un nouvel export, puis réessaie.",
+      "context": "{{contextLabel}} — {{reason}}"
+    },
     "title": "Import de données",
     "description": "Importe des activités, des équipements et des profils depuis un export local.",
     "loading": "Chargement…",
