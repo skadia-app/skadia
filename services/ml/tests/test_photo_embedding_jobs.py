@@ -170,7 +170,18 @@ async def test_last_failure_keeps_sibling_runnable_and_finishes_after_mixed_outc
     msg = await process(pool, failed, failing_download, delivery=MAX_RETRIES)
     assert msg.acked == 1
     selected = await scan(pool, monkeypatch)
-    assert [row["photo_id"] for row in selected if row["user_id"] == users[0]] == [sibling["photo_id"]]
+    assert [row for row in selected if row["user_id"] == users[0]] == [
+        {**sibling, "content_type": "image/jpeg", "video_clip_frames": 4}
+    ]
+    async with pool.acquire() as conn:
+        progress = await conn.fetchrow(
+            "SELECT status,progress_current,progress_total FROM background_jobs WHERE user_id=$1 AND job_type='photo_clip_embed'",
+            users[0],
+        )
+    # The archived photo and terminal failure are settled. The valid sibling
+    # is still pending, so the job remains running.
+    assert progress is not None
+    assert (progress["status"], progress["progress_current"], progress["progress_total"]) == ("running", 2, 3)
     success = await process(pool, sibling, successful_download)
     assert success.acked == 1
     for _ in range(2):
