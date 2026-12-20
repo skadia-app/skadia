@@ -25,6 +25,7 @@ type replaceActivityPhotoOriginalRequest struct {
 	previousFile string
 	videoMeta    *imageutil.VideoMeta
 	settings     *model.EnrichmentSettings
+	opts         PhotoProcessOptions
 	thumbData    []byte
 	previewData  []byte
 }
@@ -158,11 +159,13 @@ func (s *Service) replaceActivityPhotoOriginal(ctx context.Context, req replaceA
 	}
 	cleanupNew = false
 
-	if err := s.finishReplacedPhotoStorage(ctx, req, oldFileID, newFileID); err != nil {
-		slog.Warn("importer: replacement photo storage incomplete", "photo_id", req.photoID, "err", err)
-	}
-
-	s.publishPhotoEmbed(req.userID, req.photoID, newFileID, req.contentType, req.settings)
+	// Keep originals and derivatives usable for failed queue acknowledgements.
+	req.opts.afterPhotoResolution(func() {
+		if err := s.finishReplacedPhotoStorage(ctx, req, oldFileID, newFileID); err != nil {
+			slog.Warn("importer: replacement photo storage incomplete", "photo_id", req.photoID, "err", err)
+		}
+		s.publishPhotoEmbed(req.userID, req.photoID, newFileID, req.contentType, req.settings)
+	})
 
 	return &PhotoResult{PhotoID: req.photoID, ActivityID: req.activityID, Status: "replaced", PHash: req.pHash}, nil
 }

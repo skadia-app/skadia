@@ -1183,43 +1183,176 @@ func TestResolveQueuedPhotoRestoresDuplicateEnrichmentWhenQueueResolveFails(t *t
 }
 
 func TestResolveQueuedPhotoRestoresReplacementWhenQueueResolveFails(t *testing.T) {
-	ctx := context.Background()
-	svc, pool, userID, activityID := newPhotoServiceStorageFixture(t)
-	setPhotoPhashThreshold(t, pool, userID, 64)
+	for _, tc := range []struct {
+		name          string
+		keepVersions  int
+		changeQueue   string
+		wantQueue     string
+		wantRejection string
+	}{
+		{"zero_retention", 0, "", "pending", "forced queue resolve failure"},
+		{"keep_version", 1, "", "pending", "forced queue resolve failure"},
+		{"dismissed_before_acknowledgement", 0, "dismissed", "dismissed", "photo queue item is no longer pending"},
+		{"deleted_before_acknowledgement", 0, "deleted", "missing", "photo queue item is no longer pending"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			svc, pool, userID, activityID := newPhotoServiceStorageFixtureWithRetention(t, "local", tc.keepVersions)
+			setPhotoPhashThreshold(t, pool, userID, 64)
 
-	small := encodeJPEGImage(t, photoPatternImage(120, 120), 90)
-	created, err := svc.ProcessPhoto(ctx, userID, activityID, small, PhotoMetadata{
-		OriginalFilename: "existing-small.jpg",
-		ContentType:      "image/jpeg",
+			small := encodeJPEGImage(t, photoPatternImage(2600, 2600), 90)
+			created, err := svc.ProcessPhoto(ctx, userID, activityID, small, PhotoMetadata{
+				OriginalFilename: "existing-small.jpg", ContentType: "image/jpeg",
+			})
+			if err != nil {
+				t.Fatalf("ProcessPhoto created: %v", err)
+			}
+			oldFileID := photoFileID(t, pool, created.PhotoID)
+			originals := map[string][]byte{oldFileID: small}
+			for _, typ := range []string{"thumb", "preview"} {
+				id := activePhotoDerivedFileID(t, pool, userID, created.PhotoID, typ)
+				originals[id] = readQueuedPhotoFixtureFile(t, svc.ShadowFS, userID, id)
+			}
+			revision := time.Date(2026, 1, 15, 12, 0, 0, 0, time.UTC)
+			if _, err := pool.Exec(ctx, `UPDATE user_files SET updated_at=$1 WHERE id=$2 AND user_id=$3`, revision, oldFileID, userID); err != nil {
+				t.Fatalf("set original fixture revision: %v", err)
+			}
+			if _, err := pool.Exec(ctx, `UPDATE activity_photos SET clip_embedding_error='embedding_failed',
+				clip_embedding_error_file_id=$1, clip_embedding_error_file_updated_at=$2
+				WHERE id=$3 AND user_id=$4`, oldFileID, revision, created.PhotoID, userID); err != nil {
+				t.Fatalf("set original terminal state: %v", err)
+			}
+
+			large := encodeJPEGImage(t, photoPatternImage(2800, 2800), 90)
+			queued, err := svc.ProcessOrphanPhoto(ctx, userID, large, PhotoMetadata{
+				OriginalFilename: "queued-large.jpg", ContentType: "image/jpeg",
+			})
+			if err != nil {
+				t.Fatalf("ProcessOrphanPhoto queued replacement: %v", err)
+			}
+			queueChanges := 0
+			if tc.changeQueue == "" {
+				installFailingImportQueueResolveTrigger(t, pool, queued.QueueEntryID)
+			} else {
+				// Use the existing storage observer to order the two normal
+				// operations without a timed race or relying on goroutine scheduling.
+				svc.ShadowFS = &photoReplacementStorageObserver{ShadowFS: svc.ShadowFS, afterPut: func(entry shadowfs.FileEntry, _ shadowfs.FileRecord) {
+					if entry.FileType != "media" || queueChanges != 0 {
+						return
+					}
+					queueChanges++
+					var err error
+					if tc.changeQueue == "deleted" {
+						err = svc.DB.DeleteImportQueueItem(ctx, queued.QueueEntryID, userID)
+					} else {
+						err = svc.DB.UpdateImportQueueStatus(ctx, queued.QueueEntryID, userID, "dismissed", nil)
+					}
+					if err != nil {
+						t.Fatalf("transition own fixture queue item: %v", err)
+					}
+				}}
+			}
+			publisher := &recordingPhotoEmbedPublisher{}
+			svc.PhotoEmbedPublisher = publisher
+			_, err = svc.ResolveQueuedPhoto(ctx, userID, queued.QueueEntryID, activityID)
+			if tc.changeQueue != "" && queueChanges != 1 {
+				t.Fatal("fixture did not transition the queue item during replacement")
+			}
+			if err == nil || !strings.Contains(err.Error(), tc.wantRejection) {
+				t.Fatalf("ResolveQueuedPhoto error = %v, want %q", err, tc.wantRejection)
+			}
+
+			if currentFileID := photoFileID(t, pool, created.PhotoID); currentFileID != oldFileID {
+				t.Fatalf("photo file_id after failed queue replacement = %q, want original %q", currentFileID, oldFileID)
+			}
+			var terminalRevisionPreserved bool
+			if err := pool.QueryRow(ctx, `SELECT COALESCE(ap.clip_embedding_error='embedding_failed'
+				AND ap.clip_embedding_error_file_id=uf.id AND ap.clip_embedding_error_file_updated_at=uf.updated_at
+				AND uf.updated_at=$1, false)
+				FROM activity_photos ap JOIN user_files uf ON uf.id=ap.file_id AND uf.user_id=ap.user_id
+				WHERE ap.id=$2 AND ap.user_id=$3`, revision, created.PhotoID, userID).Scan(&terminalRevisionPreserved); err != nil {
+				t.Errorf("select restored embedding source revision: %v", err)
+			} else if !terminalRevisionPreserved {
+				t.Error("rollback did not restore the failed embedding on its original source revision")
+			}
+			for id, before := range originals {
+				assertUserFileStatus(t, pool, userID, id, "active", "")
+				if !bytes.Equal(readQueuedPhotoFixtureFile(t, svc.ShadowFS, userID, id), before) {
+					t.Errorf("rollback changed bytes for file %s", id)
+				}
+			}
+			var queueState string
+			if err := pool.QueryRow(ctx, `SELECT COALESCE((SELECT status FROM import_queue WHERE id=$1 AND user_id=$2), 'missing')`,
+				queued.QueueEntryID, userID).Scan(&queueState); err != nil || queueState != tc.wantQueue {
+				t.Errorf("queue state = %q, want %q: %v", queueState, tc.wantQueue, err)
+			}
+			if got := activeMediaCount(t, pool, userID); got != 2 {
+				t.Errorf("active media after rollback = %d, want existing and queued originals", got)
+			}
+			if got := activityPhotoRowCount(t, pool, userID); got != 1 {
+				t.Errorf("activity photos after rollback = %d, want only the original row", got)
+			}
+			if len(publisher.events) != 0 {
+				t.Error("failed queue replacement published an embedding event")
+			}
+		})
+	}
+}
+
+func TestResolveQueuedPhotoReplacementFinishesAfterAcknowledgement(t *testing.T) {
+	ctx := context.Background()
+	svc, pool, userID, activityID := newPhotoServiceStorageFixtureWithRetention(t, "local", 0)
+	setPhotoPhashThreshold(t, pool, userID, 64)
+	created, err := svc.ProcessPhoto(ctx, userID, activityID, encodeJPEGImage(t, photoPatternImage(120, 120), 90), PhotoMetadata{
+		OriginalFilename: "ack-small.jpg", ContentType: "image/jpeg",
 	})
 	if err != nil {
-		t.Fatalf("ProcessPhoto created: %v", err)
+		t.Fatal(err)
 	}
 	oldFileID := photoFileID(t, pool, created.PhotoID)
-
 	large := encodeJPEGImage(t, photoPatternImage(240, 240), 90)
 	queued, err := svc.ProcessOrphanPhoto(ctx, userID, large, PhotoMetadata{
-		OriginalFilename: "queued-large.jpg",
-		ContentType:      "image/jpeg",
+		OriginalFilename: "ack-large.jpg", ContentType: "image/jpeg",
 	})
 	if err != nil {
-		t.Fatalf("ProcessOrphanPhoto queued replacement: %v", err)
+		t.Fatal(err)
 	}
-	installFailingImportQueueResolveTrigger(t, pool, queued.QueueEntryID)
+	publisher := &recordingPhotoEmbedPublisher{beforePublish: func() {
+		item, err := svc.DB.GetImportQueueItem(ctx, queued.QueueEntryID, userID)
+		if err != nil || item == nil || item.Status != "resolved" {
+			t.Errorf("publication requires committed queue resolution: %v, %v", item, err)
+		}
+	}}
+	svc.PhotoEmbedPublisher = publisher
+	replaced, err := svc.ResolveQueuedPhoto(ctx, userID, queued.QueueEntryID, activityID)
+	if err != nil || replaced == nil || replaced.Status != "replaced" || replaced.PhotoID != created.PhotoID {
+		t.Fatalf("queued replacement: %v, %v", replaced, err)
+	}
+	newFileID := photoFileID(t, pool, created.PhotoID)
+	if newFileID == oldFileID || !bytes.Equal(readQueuedPhotoFixtureFile(t, svc.ShadowFS, userID, newFileID), large) {
+		t.Fatal("resolved replacement did not keep the new original")
+	}
+	var oldExists bool
+	if err := pool.QueryRow(ctx, `SELECT EXISTS (SELECT FROM user_files WHERE id=$1 AND user_id=$2)`, oldFileID, userID).Scan(&oldExists); err != nil || oldExists {
+		t.Fatalf("zero retention must retire the old original after acknowledgement: exists=%t, err=%v", oldExists, err)
+	}
+	if len(publisher.events) != 1 || publisher.events[0].FileID != newFileID {
+		t.Fatalf("replacement must publish exactly one event for its current file, got %v", publisher.events)
+	}
+}
 
-	_, err = svc.ResolveQueuedPhoto(ctx, userID, queued.QueueEntryID, activityID)
-	if err == nil {
-		t.Fatal("ResolveQueuedPhoto err = nil, want resolve failure")
+func readQueuedPhotoFixtureFile(t *testing.T, fs shadowfs.ShadowFS, userID, fileID string) []byte {
+	t.Helper()
+	r, err := fs.Get(context.Background(), userID, fileID)
+	if err != nil {
+		t.Fatal(err)
 	}
-
-	currentFileID := photoFileID(t, pool, created.PhotoID)
-	if currentFileID != oldFileID {
-		t.Fatalf("photo file_id after failed queue replacement = %q, want original %q", currentFileID, oldFileID)
+	defer r.Close()
+	data, err := io.ReadAll(r)
+	if err != nil {
+		t.Fatal(err)
 	}
-	assertUserFileStatus(t, pool, userID, oldFileID, "active", "")
-	if got := activeMediaCount(t, pool, userID); got != 2 {
-		t.Fatalf("active media after failed queue replacement = %d, want existing original + queued original", got)
-	}
+	return data
 }
 
 func TestResolveQueuedPhotoNetsQueuedFileForQuota(t *testing.T) {
@@ -1286,6 +1419,11 @@ func newPhotoServiceStorageFixture(t *testing.T) (*Service, *pgxpool.Pool, strin
 
 func newPhotoServiceStorageFixtureForTarget(t *testing.T, target string) (*Service, *pgxpool.Pool, string, string) {
 	t.Helper()
+	return newPhotoServiceStorageFixtureWithRetention(t, target, 1)
+}
+
+func newPhotoServiceStorageFixtureWithRetention(t *testing.T, target string, keepVersions int) (*Service, *pgxpool.Pool, string, string) {
+	t.Helper()
 	pool := testdb.Open(t)
 	db := &database.DB{Pool: pool}
 	userID := insertImporterPhotoTestUser(t, pool)
@@ -1301,7 +1439,7 @@ func newPhotoServiceStorageFixtureForTarget(t *testing.T, target string) (*Servi
 	default:
 		t.Fatalf("unknown target backend %q", target)
 	}
-	fs := shadowfs.NewUnifiedShadowFS(pool, local, s3, target, dir, shadowfs.NewSchemaRenderer(), nil, 1, 0, "skadia-originals", "", "skadia-originals")
+	fs := shadowfs.NewUnifiedShadowFS(pool, local, s3, target, dir, shadowfs.NewSchemaRenderer(), nil, keepVersions, 0, "skadia-originals", "", "skadia-originals")
 	return NewService(db, fs, nil), pool, userID, activityID
 }
 
@@ -1588,10 +1726,14 @@ func setPhotoClipEmbedding(t *testing.T, pool *pgxpool.Pool, photoID string) {
 }
 
 type recordingPhotoEmbedPublisher struct {
-	events []event.PhotoEmbedEvent
+	events        []event.PhotoEmbedEvent
+	beforePublish func()
 }
 
 func (p *recordingPhotoEmbedPublisher) PublishPhotoEmbed(ev event.PhotoEmbedEvent) error {
+	if p.beforePublish != nil {
+		p.beforePublish()
+	}
 	p.events = append(p.events, ev)
 	return nil
 }

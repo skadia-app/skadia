@@ -2,6 +2,7 @@ package database
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"testing"
 
@@ -282,5 +283,69 @@ func TestResolveImportQueueItem_CrossUserIsolation(t *testing.T) {
 	}
 	if statusB != "queued" {
 		t.Fatalf("user B import_log.status: want queued (untouched), got %s", statusB)
+	}
+}
+
+func TestResolvePendingPhotoImportQueueItem(t *testing.T) {
+	pool := testdb.Open(t)
+	db := &DB{Pool: pool}
+	ctx := context.Background()
+	username := "photo-queue-" + uuid.NewString()
+	var userID string
+	if err := pool.QueryRow(ctx, `INSERT INTO users (username, email, registration_source)
+		VALUES ($1, $2, 'test') RETURNING id`, username, username+"@example.com").Scan(&userID); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if _, err := pool.Exec(ctx, `DELETE FROM users WHERE id=$1`, userID); err != nil {
+			t.Errorf("cleanup: %v", err)
+		}
+	})
+	var activityID string
+	if err := pool.QueryRow(ctx, `INSERT INTO activities (user_id, sport_type, started_at, elapsed_time_s)
+		VALUES ($1, 'running', NOW(), 3600) RETURNING id`, userID).Scan(&activityID); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tc := range []struct {
+		name, kind, before, wantQueue, wantLog string
+		wantResolved                           bool
+	}{
+		{"pending_photo", "image_no_match", "pending", "resolved", "completed", true},
+		{"dismissed_photo", "image_no_match", "dismissed", "dismissed", "queued", false},
+		{"resolved_photo", "image_no_match", "resolved", "resolved", "queued", false},
+		{"pending_other_kind", "pdf_untyped", "pending", "pending", "queued", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			queueID := uuid.NewString()
+			if _, err := pool.Exec(ctx, `INSERT INTO import_queue (id, user_id, queue_type, status, original_filename, content_type)
+				VALUES ($1,$2,$3,$4,'synthetic.jpg','image/jpeg')`, queueID, userID, tc.kind, tc.before); err != nil {
+				t.Fatal(err)
+			}
+			photoType := model.ImportTypePhoto
+			logID, err := db.InsertImportLog(ctx, model.ImportLogEntry{
+				UserID: userID, SourcePlatform: "upload", Filename: "synthetic.jpg",
+				Status: "queued", ImportType: &photoType, Metadata: []byte(fmt.Sprintf(`{"queue_id":%q}`, queueID)),
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = db.ResolvePendingPhotoImportQueueItem(ctx, queueID, userID, activityID)
+			if tc.wantResolved && err != nil || !tc.wantResolved && !errors.Is(err, ErrPhotoImportQueueNotPending) {
+				t.Fatalf("photo queue transition resolved=%t: %v", tc.wantResolved, err)
+			}
+			var queueStatus, logStatus string
+			var acknowledgementRecorded, logActivityMatches bool
+			if err := pool.QueryRow(ctx, `SELECT q.status, q.resolved_at IS NOT NULL, l.status,
+				COALESCE(l.activity_id=$4::uuid, false)
+				FROM import_queue q JOIN import_log l ON l.user_id=q.user_id
+				WHERE q.id=$1 AND q.user_id=$2 AND l.id=$3`, queueID, userID, logID, activityID).
+				Scan(&queueStatus, &acknowledgementRecorded, &logStatus, &logActivityMatches); err != nil {
+				t.Fatal(err)
+			}
+			if queueStatus != tc.wantQueue || logStatus != tc.wantLog || acknowledgementRecorded != tc.wantResolved || logActivityMatches != tc.wantResolved {
+				t.Fatalf("queue=%q, log=%q, acknowledgement=%t, activity linked=%t", queueStatus, logStatus, acknowledgementRecorded, logActivityMatches)
+			}
+		})
 	}
 }

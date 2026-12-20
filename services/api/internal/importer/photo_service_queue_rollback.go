@@ -137,10 +137,12 @@ func (s *Service) compensateQueuedPhotoMutation(cleanupCtx context.Context, user
 
 	for _, fileID := range fileIDs {
 		if before, ok := snap.userFiles[fileID]; ok {
+			// An untouched file retains the source revision bound to its embedding state.
 			if _, err := s.DB.Pool.Exec(cleanupCtx,
 				`UPDATE user_files
 				 SET status = $1, replaced_by = NULLIF($2, '')::uuid, updated_at = NOW()
-				 WHERE id = $3 AND user_id = $4`,
+				 WHERE id = $3 AND user_id = $4
+				   AND (status IS DISTINCT FROM $1 OR replaced_by IS DISTINCT FROM NULLIF($2, '')::uuid)`,
 				before.Status, nullableStringValue(before.ReplacedBy), fileID, userID,
 			); err != nil {
 				return fmt.Errorf("restore queued photo file %s: %w", fileID, err)

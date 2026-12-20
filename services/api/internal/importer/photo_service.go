@@ -11,7 +11,6 @@ import (
 	"strings"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
-	"github.com/skadia-app/skadia/services/api/internal/event"
 	"github.com/skadia-app/skadia/services/api/internal/imageutil"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/shadowfs"
@@ -159,27 +158,13 @@ func (s *Service) createActivityPhoto(ctx context.Context, req activityPhotoImpo
 		s.storeActivityPhotoDerivatives(ctx, userID, saved.ID, fileHash, thumbData, previewData)
 	}
 
-	// Publish CLIP embed event (best-effort)
-	if s.PhotoEmbedPublisher != nil {
-		clipFrames := 4
-		if enrichSettings != nil && enrichSettings.VideoClipFrames > 0 {
-			clipFrames = enrichSettings.VideoClipFrames
-		}
+	opts.afterPhotoResolution(func() {
 		var photoFileID string
 		if saved.FileID != nil {
 			photoFileID = *saved.FileID
 		}
-		ev := event.PhotoEmbedEvent{
-			PhotoID:         saved.ID,
-			UserID:          userID,
-			FileID:          photoFileID,
-			ContentType:     media.contentType,
-			VideoClipFrames: clipFrames,
-		}
-		if err := s.PhotoEmbedPublisher.PublishPhotoEmbed(ev); err != nil {
-			slog.Warn("importer: failed to publish photo embed event", "photo_id", saved.ID, "err", err)
-		}
-	}
+		s.publishPhotoEmbed(userID, saved.ID, photoFileID, media.contentType, enrichSettings)
+	})
 
 	result := &PhotoResult{
 		PhotoID:    saved.ID,
