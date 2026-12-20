@@ -2,6 +2,7 @@ package handler
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -16,6 +17,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/garmin"
 	"github.com/skadia-app/skadia/services/api/internal/gpximport"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
+	"github.com/skadia-app/skadia/services/api/internal/importdiag"
 	"github.com/skadia-app/skadia/services/api/internal/importer"
 	"github.com/skadia-app/skadia/services/api/internal/importutil"
 	"github.com/skadia-app/skadia/services/api/internal/model"
@@ -45,23 +47,23 @@ func (h *Handler) Upload(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, maxUpload)
 	if err := r.ParseMultipartForm(min(maxUpload, 32<<20)); err != nil {
 		if _, isTooLarge := errors.AsType[*http.MaxBytesError](err); isTooLarge || strings.Contains(err.Error(), "http: request body too large") {
-			httputil.WriteError(w, http.StatusRequestEntityTooLarge, "Payload Too Large", "file exceeds maximum upload size", r.URL.Path)
+			httputil.WriteError(w, http.StatusRequestEntityTooLarge, "Payload Too Large", "file too large", "")
 			return
 		}
-		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "file too large or invalid multipart form", r.URL.Path)
+		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "invalid format", "")
 		return
 	}
 	if r.MultipartForm != nil {
 		defer func() {
 			if err := r.MultipartForm.RemoveAll(); err != nil {
-				slog.Warn("remove multipart temp files", "error", err)
+				slog.Warn("remove multipart temp files", "reason", importdiag.LogReason(err))
 			}
 		}()
 	}
 
 	file, header, err := r.FormFile("file")
 	if err != nil {
-		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "missing 'file' field", r.URL.Path)
+		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "file not found", "")
 		return
 	}
 	defer file.Close()
@@ -69,10 +71,10 @@ func (h *Handler) Upload(w http.ResponseWriter, r *http.Request) {
 	fileBytes, err := io.ReadAll(file)
 	if err != nil {
 		if _, isTooLarge := errors.AsType[*http.MaxBytesError](err); isTooLarge {
-			httputil.WriteError(w, http.StatusRequestEntityTooLarge, "Payload Too Large", "file exceeds maximum upload size", r.URL.Path)
+			httputil.WriteError(w, http.StatusRequestEntityTooLarge, "Payload Too Large", "file too large", "")
 			return
 		}
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to read file", r.URL.Path)
+		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", importdiag.SafeErrorReason(err), "")
 		return
 	}
 
@@ -90,7 +92,7 @@ func (h *Handler) processUploadBytes(w http.ResponseWriter, r *http.Request, use
 	// Detect format + decompress .gz if needed
 	decompressed, format, decompErr := detectFormatAndDecompress(fileBytes, filename, maxSize*10)
 	if decompErr != nil {
-		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", fmt.Sprintf("unsupported or unreadable file: %s", decompErr), r.URL.Path)
+		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", importdiag.SafeErrorReason(decompErr), "")
 		return
 	}
 
@@ -114,8 +116,12 @@ func (h *Handler) processUploadBytes(w http.ResponseWriter, r *http.Request, use
 			tracker.Processing(r.Context())
 			tracker.SetFileHash(r.Context(), hashStr)
 			tracker.Error(r.Context(), routeErr)
+			if errors.Is(routeErr, shadowfs.ErrQuotaExceeded) {
+				writeMediaUploadProblem(w, r, routeErr)
+				return
+			}
 			httputil.WriteError(w, http.StatusUnprocessableEntity, "Process Error",
-				fmt.Sprintf("failed to process FIT type %d: %s", ftype, routeErr), r.URL.Path)
+				importdiag.SafeErrorReason(routeErr), "")
 			return
 		}
 		if handled {
@@ -140,7 +146,7 @@ func (h *Handler) processUploadBytes(w http.ResponseWriter, r *http.Request, use
 		activities, parseErr := fitimport.ParseMultiSessionFIT(decompressed, filename)
 		if parseErr != nil {
 			httputil.WriteError(w, http.StatusUnprocessableEntity, "Parse Error",
-				fmt.Sprintf("failed to parse FIT file: %s", parseErr), r.URL.Path)
+				importdiag.SafeErrorReason(parseErr), "")
 			return
 		}
 
@@ -163,9 +169,9 @@ func (h *Handler) processUploadBytes(w http.ResponseWriter, r *http.Request, use
 				Tags:        shadowfs.ActivitySchemaTags(importer.MultisportActivitySchemaTagsInput(format, "upload", activities)),
 			}, bytes.NewReader(decompressed))
 			if putErr != nil {
-				slog.Error("shadowfs upload for multisport failed", "error", putErr)
+				slog.Error("shadowfs upload for multisport failed", "reason", importdiag.LogReason(putErr))
 				msTracker.Error(r.Context(), fmt.Errorf("ShadowFS upload: %w", putErr))
-				httputil.WriteError(w, http.StatusInternalServerError, "Upload Error", "failed to store file", r.URL.Path)
+				httputil.WriteError(w, http.StatusInternalServerError, "Upload Error", importdiag.SafeErrorReason(putErr), "")
 				return
 			}
 			msFileID = rec.ID
@@ -177,7 +183,7 @@ func (h *Handler) processUploadBytes(w http.ResponseWriter, r *http.Request, use
 			)
 			if msErr != nil {
 				msTracker.Error(r.Context(), msErr)
-				httputil.WriteError(w, http.StatusInternalServerError, "Import Error", msErr.Error(), r.URL.Path)
+				httputil.WriteError(w, http.StatusInternalServerError, "Import Error", importdiag.SafeErrorReason(msErr), "")
 				return
 			}
 
@@ -204,18 +210,10 @@ func (h *Handler) processUploadBytes(w http.ResponseWriter, r *http.Request, use
 
 		data.FileHash = hashStr
 		if data.SportType == "unknown" {
-			slog.Warn("sport type unknown", "filename", filename, "format", format)
+			slog.Warn("sport type unknown", "format", importdiag.FileFormat(format))
 		}
 
-		// Time overlap check
-		var warnings []string
-		if !data.StartedAt.IsZero() && !data.EndedAt.IsZero() {
-			if overlap, oErr := h.DB.CheckTimeOverlap(r.Context(), userID, data.StartedAt, data.EndedAt); oErr != nil {
-				slog.Error("time overlap check failed", "error", oErr)
-			} else if overlap != nil {
-				warnings = append(warnings, "time_overlap:"+overlap.ID)
-			}
-		}
+		overlapID := h.uploadOverlapID(r.Context(), userID, data)
 
 		// Import log for single-session FIT activity
 		sz := int64(len(decompressed))
@@ -225,9 +223,9 @@ func (h *Handler) processUploadBytes(w http.ResponseWriter, r *http.Request, use
 
 		fitResult, processErr := h.ImportService.ProcessActivity(r.Context(), userID, data, decompressed, importer.ImportMetadata{SourcePlatform: "webui", ConflictStrategy: conflictStrategy})
 		if processErr != nil {
-			slog.Error("process activity failed", "error", processErr)
+			slog.Error("process activity failed", "reason", importdiag.LogReason(processErr))
 			tracker.Error(r.Context(), processErr)
-			httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to process activity", r.URL.Path)
+			httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", importdiag.SafeErrorReason(processErr), "")
 			return
 		}
 
@@ -274,9 +272,9 @@ func (h *Handler) processUploadBytes(w http.ResponseWriter, r *http.Request, use
 				}),
 			}, bytes.NewReader(decompressed))
 			if putErr != nil {
-				slog.Error("shadowfs upload failed", "error", putErr)
+				slog.Error("shadowfs upload failed", "reason", importdiag.LogReason(putErr))
 				tracker.Error(r.Context(), fmt.Errorf("ShadowFS upload: %w", putErr))
-				httputil.WriteError(w, http.StatusInternalServerError, "Storage Error", "failed to store original file", r.URL.Path)
+				httputil.WriteError(w, http.StatusInternalServerError, "Storage Error", importdiag.SafeErrorReason(putErr), "")
 				return
 			}
 			fitFileID = rec.ID
@@ -284,14 +282,14 @@ func (h *Handler) processUploadBytes(w http.ResponseWriter, r *http.Request, use
 
 		fitActivity, _ := h.DB.GetActivity(r.Context(), fitResult.ActivityID)
 		if fitActivity == nil {
-			tracker.Error(r.Context(), fmt.Errorf("failed to fetch inserted activity"))
-			httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to fetch inserted activity", r.URL.Path)
+			tracker.Error(r.Context(), fmt.Errorf("database error"))
+			httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "database error", "")
 			return
 		}
 
 		if err := h.ImportService.PostProcess(r.Context(), userID, fitActivity.ID, data, fitFileID, format, filename, importer.ArchivePreviousOriginal, fitResult.Origin()); err != nil {
 			tracker.Error(r.Context(), err)
-			httputil.WriteError(w, http.StatusInternalServerError, "Import Error", "failed to process activity", r.URL.Path)
+			httputil.WriteError(w, http.StatusInternalServerError, "Import Error", importdiag.SafeErrorReason(err), "")
 			return
 		}
 
@@ -309,7 +307,7 @@ func (h *Handler) processUploadBytes(w http.ResponseWriter, r *http.Request, use
 		// "created": physiological profile + full response
 		if data.UserProfileImport != nil {
 			if profErr := h.DB.SetUserProfileFieldsIfNull(r.Context(), userID, data.UserProfileImport); profErr != nil {
-				slog.Warn("set user profile fields failed", "error", profErr)
+				slog.Warn("set user profile fields failed", "reason", importdiag.LogReason(profErr))
 			}
 		}
 
@@ -317,7 +315,7 @@ func (h *Handler) processUploadBytes(w http.ResponseWriter, r *http.Request, use
 		if full == nil {
 			full = fitActivity
 		}
-		httputil.WriteJSON(w, http.StatusCreated, model.UploadResponse{Activity: full, Warnings: warnings})
+		httputil.WriteJSON(w, http.StatusCreated, newActivityUploadResponse(full, overlapID))
 		return
 	}
 
@@ -331,9 +329,9 @@ func (h *Handler) processUploadBytes(w http.ResponseWriter, r *http.Request, use
 		data, err = tcximport.ParseTCX(bytes.NewReader(decompressed), filename)
 	}
 	if err != nil {
-		slog.Error("parse failed", "format", format, "error", err)
+		slog.Error("parse failed", "format", importdiag.FileFormat(format), "reason", importdiag.LogReason(err))
 		httputil.WriteError(w, http.StatusUnprocessableEntity, "Parse Error",
-			fmt.Sprintf("failed to parse %s file: %s", format, err), r.URL.Path)
+			importdiag.SafeErrorReason(err), "")
 		return
 	}
 
@@ -341,22 +339,10 @@ func (h *Handler) processUploadBytes(w http.ResponseWriter, r *http.Request, use
 
 	// Warn if sport type could not be determined
 	if data.SportType == "unknown" {
-		slog.Warn("sport type unknown, manual classification required",
-			"filename", filename, "format", format)
+		slog.Warn("sport type unknown, manual classification required", "format", importdiag.FileFormat(format))
 	}
 
-	// Time overlap check
-	var warnings []string
-	if !data.StartedAt.IsZero() && !data.EndedAt.IsZero() {
-		overlap, overlapErr := h.DB.CheckTimeOverlap(r.Context(), userID, data.StartedAt, data.EndedAt)
-		if overlapErr != nil {
-			slog.Error("time overlap check failed", "error", overlapErr)
-		} else if overlap != nil {
-			warnings = append(warnings, "time_overlap:"+overlap.ID)
-			slog.Warn("activity time overlaps with existing",
-				"existing_id", overlap.ID, "filename", filename)
-		}
-	}
+	overlapID := h.uploadOverlapID(r.Context(), userID, data)
 
 	// Import log for GPX/TCX activity
 	sz := int64(len(decompressed))
@@ -366,9 +352,9 @@ func (h *Handler) processUploadBytes(w http.ResponseWriter, r *http.Request, use
 
 	gpxResult, processErr := h.ImportService.ProcessActivity(r.Context(), userID, data, decompressed, importer.ImportMetadata{SourcePlatform: "webui", ConflictStrategy: conflictStrategy})
 	if processErr != nil {
-		slog.Error("process activity failed", "error", processErr)
+		slog.Error("process activity failed", "reason", importdiag.LogReason(processErr))
 		tracker.Error(r.Context(), processErr)
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to process activity", r.URL.Path)
+		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", importdiag.SafeErrorReason(processErr), "")
 		return
 	}
 
@@ -417,9 +403,9 @@ func (h *Handler) processUploadBytes(w http.ResponseWriter, r *http.Request, use
 			}),
 		}, bytes.NewReader(decompressed))
 		if putErr != nil {
-			slog.Error("shadowfs upload failed", "error", putErr)
+			slog.Error("shadowfs upload failed", "reason", importdiag.LogReason(putErr))
 			tracker.Error(r.Context(), fmt.Errorf("ShadowFS upload: %w", putErr))
-			httputil.WriteError(w, http.StatusInternalServerError, "Storage Error", "failed to store original file", r.URL.Path)
+			httputil.WriteError(w, http.StatusInternalServerError, "Storage Error", importdiag.SafeErrorReason(putErr), "")
 			return
 		}
 		gpxFileID = rec.ID
@@ -427,14 +413,14 @@ func (h *Handler) processUploadBytes(w http.ResponseWriter, r *http.Request, use
 
 	gpxActivity, _ := h.DB.GetActivity(r.Context(), gpxResult.ActivityID)
 	if gpxActivity == nil {
-		tracker.Error(r.Context(), fmt.Errorf("failed to fetch inserted activity"))
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to fetch inserted activity", r.URL.Path)
+		tracker.Error(r.Context(), fmt.Errorf("database error"))
+		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "database error", "")
 		return
 	}
 
 	if err := h.ImportService.PostProcess(r.Context(), userID, gpxActivity.ID, data, gpxFileID, format, filename, importer.ArchivePreviousOriginal, gpxResult.Origin()); err != nil {
 		tracker.Error(r.Context(), err)
-		httputil.WriteError(w, http.StatusInternalServerError, "Import Error", "failed to process activity", r.URL.Path)
+		httputil.WriteError(w, http.StatusInternalServerError, "Import Error", importdiag.SafeErrorReason(err), "")
 		return
 	}
 
@@ -454,13 +440,39 @@ func (h *Handler) processUploadBytes(w http.ResponseWriter, r *http.Request, use
 		full = gpxActivity
 	}
 
-	resp := model.UploadResponse{
-		Activity: full,
-		Warnings: warnings,
-	}
-	httputil.WriteJSON(w, http.StatusCreated, resp)
+	httputil.WriteJSON(w, http.StatusCreated, newActivityUploadResponse(full, overlapID))
 }
 
 func detectFormat(data []byte, filename string) string {
 	return importutil.DetectFormat(data, filename)
+}
+
+// Keep the navigation target separate from the fixed diagnostic code.
+type activityUploadResponse struct {
+	model.UploadResponse
+	OverlapActivityID string `json:"overlap_activity_id,omitempty"`
+}
+
+func newActivityUploadResponse(activity *model.Activity, overlapID string) activityUploadResponse {
+	resp := activityUploadResponse{Activity: activity, OverlapActivityID: overlapID}
+	if overlapID != "" {
+		resp.Warnings = []string{"time_overlap"}
+	}
+	return resp
+}
+
+func (h *Handler) uploadOverlapID(ctx context.Context, userID string, data *model.ActivityData) string {
+	if data.StartedAt.IsZero() || data.EndedAt.IsZero() {
+		return ""
+	}
+	overlap, err := h.DB.CheckTimeOverlap(ctx, userID, data.StartedAt, data.EndedAt)
+	if err != nil {
+		slog.Error("time overlap check failed", "reason", importdiag.LogReason(err))
+		return ""
+	}
+	if overlap == nil {
+		return ""
+	}
+	slog.Warn("activity time overlaps with existing", "existing_id", overlap.ID)
+	return overlap.ID
 }

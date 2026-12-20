@@ -178,8 +178,6 @@
       }
     },
     "hotfolderLabel": "Dossier surveillé",
-    "unsupportedFile_one": "Format de fichier non pris en charge : {{names}}",
-    "unsupportedFile_other": "{{count}} fichiers non pris en charge : {{names}}",
     "unsupportedFormatShort": "Format de fichier non pris en charge",
     "batch": {
       "progress_one": "{{completed}} sur {{count}} fichier traité",
@@ -3989,6 +3987,7 @@
       "document": "Échec du traitement du document",
       "failed": "Échec du traitement",
       "uploadUnavailable": "Le fichier envoyé n’est plus disponible. Renvoie l’export.",
+      "uploadBusy": "Cet Upload est en cours d’utilisation. Réessaie dans un instant sans le renvoyer.",
       "sourceUnavailable": "Source d’import indisponible. Vérifie le dossier.",
       "context": "{{contextLabel}} — {{reason}}",
       "file": "Fichier {{index}}",

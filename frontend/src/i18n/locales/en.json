@@ -178,8 +178,6 @@
       }
     },
     "hotfolderLabel": "Hotfolder",
-    "unsupportedFile_one": "Unsupported file format: {{names}}",
-    "unsupportedFile_other": "{{count}} unsupported files: {{names}}",
     "unsupportedFormatShort": "Unsupported file format",
     "batch": {
       "progress_one": "{{completed}} of {{count}} file processed",
@@ -3989,6 +3987,7 @@
       "document": "Document processing failed",
       "failed": "Processing failed",
       "uploadUnavailable": "Upload no longer available. Upload the export again.",
+      "uploadBusy": "This upload is currently in use. Try again shortly without uploading it again.",
       "sourceUnavailable": "Import source unavailable. Check the directory.",
       "context": "{{contextLabel}} — {{reason}}",
       "file": "File {{index}}",

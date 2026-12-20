@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -15,6 +16,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/fitimport"
 	"github.com/skadia-app/skadia/services/api/internal/garmin"
 	"github.com/skadia-app/skadia/services/api/internal/gpximport"
+	"github.com/skadia-app/skadia/services/api/internal/importdiag"
 	"github.com/skadia-app/skadia/services/api/internal/importer"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/shadowfs"
@@ -48,23 +50,44 @@ func (h *Handler) UploadFromFile(ctx context.Context, userID, filePath string) e
 		return fmt.Errorf("hotfolder input must be a regular file")
 	}
 	fileSize := info.Size()
+
+	// 2. Insert import_log entry (status=pending) + transition to processing
+	tracker := h.DB.NewImportTracker(ctx, userID, "hotfolder", filename, &fileSize, nil, model.ImportTypeActivity)
+	tracker.Processing(ctx)
+
 	if fileSize == 0 {
-		return fmt.Errorf("empty file: %s", filename)
+		tracker.Error(ctx, io.ErrUnexpectedEOF)
+		return io.ErrUnexpectedEOF
 	}
 	maxSize, _ := strconv.ParseInt(h.Settings.Get("limits.max_upload_bytes").Value, 10, 64)
 	if maxSize <= 0 {
 		maxSize = 52428800 // default 50 MB
 	}
 	if fileSize > maxSize {
-		return fmt.Errorf("file too large: %d bytes (max %d)", fileSize, maxSize)
+		tracker.Error(ctx, importdiag.ErrFileTooLarge)
+		return importdiag.ErrFileTooLarge
 	}
 
-	// 2. Insert import_log entry (status=pending) + transition to processing
-	tracker := h.DB.NewImportTracker(ctx, userID, "hotfolder", filename, &fileSize, nil, model.ImportTypeActivity)
-	tracker.Processing(ctx)
-
 	// 3. Read file
-	fileBytes, err := os.ReadFile(filePath)
+	f, err := os.Open(filePath)
+	if err != nil {
+		tracker.Error(ctx, err)
+		return err
+	}
+	current, err := f.Stat()
+	if err != nil || !os.SameFile(info, current) {
+		f.Close()
+		if err == nil {
+			err = fmt.Errorf("file access failed")
+		}
+		tracker.Error(ctx, err)
+		return err
+	}
+	fileBytes, err := io.ReadAll(io.LimitReader(f, maxSize+1))
+	f.Close()
+	if int64(len(fileBytes)) > maxSize {
+		err = importdiag.ErrFileTooLarge
+	}
 	if err != nil {
 		tracker.Error(ctx, fmt.Errorf("read file: %w", err))
 		return fmt.Errorf("read file: %w", err)
@@ -87,7 +110,7 @@ func (h *Handler) UploadFromFile(ctx context.Context, userID, filePath string) e
 		ftype := garmin.ReadFITFileType(decompressed)
 		handled, routeErr := garmin.RouteFITByType(ctx, h.DB, h.ShadowFS, decompressed, userID, ftype)
 		if routeErr != nil {
-			tracker.Error(ctx, fmt.Errorf("process FIT type %d: %s", ftype, routeErr))
+			tracker.Error(ctx, routeErr)
 			return routeErr
 		}
 		if handled {
@@ -99,9 +122,9 @@ func (h *Handler) UploadFromFile(ctx context.Context, userID, filePath string) e
 			})
 			tracker.SetMetadata(ctx, meta)
 			if removeErr := removeImportedInput(filePath, info, fileBytes); removeErr != nil {
-				slog.Warn("hotfolder: failed to delete FIT after import", "path", filePath, "error", removeErr)
+				slog.Warn("hotfolder: failed to delete FIT after import", "reason", importdiag.LogReason(removeErr))
 			}
-			slog.Info("hotfolder: non-activity FIT processed", "type", ftype, "file", filename)
+			slog.Info("hotfolder: non-activity FIT processed")
 			return nil
 		}
 		// handled==false → continue to activity import
@@ -167,14 +190,13 @@ func (h *Handler) UploadFromFile(ctx context.Context, userID, filePath string) e
 			slog.Info("hotfolder: multisport activity processed",
 				"parent_id", msResult.ParentID,
 				"children", len(msResult.Children),
-				"file", filename,
 			)
 			tracker.Completed(ctx, msResult.ParentID)
 			// Delete source file
 			if removeErr := removeImportedInput(filePath, info, fileBytes); removeErr != nil {
-				slog.Warn("hotfolder: failed to delete source file after multisport import", "path", filePath, "error", removeErr)
+				slog.Warn("hotfolder: failed to delete source file after multisport import", "reason", importdiag.LogReason(removeErr))
 			} else {
-				slog.Info("hotfolder: source file deleted after multisport import", "path", filePath)
+				slog.Info("hotfolder: source file deleted after multisport import")
 			}
 			return nil
 		}
@@ -204,17 +226,11 @@ func (h *Handler) UploadFromFile(ctx context.Context, userID, filePath string) e
 	if err != nil {
 		importErr := fmt.Errorf("process activity: %w", err)
 		tracker.Error(ctx, importErr)
-		slog.Error("hotfolder: ProcessActivity failed", "file", filename, "error", err)
+		slog.Error("hotfolder: ProcessActivity failed", "reason", importdiag.LogReason(err))
 		return importErr
 	}
 
-	slog.Info("hotfolder: activity processed",
-		"id", result.ActivityID,
-		"status", result.Status,
-		"sport", data.SportType,
-		"format", format,
-		"file", filename,
-	)
+	slog.Info("hotfolder: activity processed", "id", result.ActivityID, "format", importdiag.FileFormat(format))
 
 	// 12. Store and PostProcess only when child data must be written.
 	if result.Status == "created" || result.ShouldPostProcess() {
@@ -251,16 +267,16 @@ func (h *Handler) UploadFromFile(ctx context.Context, userID, filePath string) e
 		}
 		// Delete source file after successful import
 		if removeErr := removeImportedInput(filePath, info, fileBytes); removeErr != nil {
-			slog.Warn("hotfolder: failed to delete source file after import", "path", filePath, "error", removeErr)
+			slog.Warn("hotfolder: failed to delete source file after import", "reason", importdiag.LogReason(removeErr))
 		} else {
-			slog.Info("hotfolder: source file deleted after import", "path", filePath)
+			slog.Info("hotfolder: source file deleted after import")
 		}
 		tracker.Completed(ctx, result.ActivityID)
 	} else if result.Status == "enriched" || result.Status == "replaced" {
 		if removeErr := removeImportedInput(filePath, info, fileBytes); removeErr != nil {
-			slog.Warn("hotfolder: failed to delete source file after duplicate enrichment", "path", filePath, "error", removeErr)
+			slog.Warn("hotfolder: failed to delete source file after duplicate enrichment", "reason", importdiag.LogReason(removeErr))
 		} else {
-			slog.Info("hotfolder: source file deleted after duplicate enrichment", "path", filePath)
+			slog.Info("hotfolder: source file deleted after duplicate enrichment")
 		}
 		tracker.Completed(ctx, result.ActivityID)
 	} else if result.Status == "skipped" {

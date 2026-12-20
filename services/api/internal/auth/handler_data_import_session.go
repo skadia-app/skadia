@@ -204,7 +204,8 @@ func (h *Handler) DataImportMultipartStart(w http.ResponseWriter, r *http.Reques
 	tag, err := tx.Exec(ctx, `
 		UPDATE background_jobs
 		SET status = 'running', metadata = $3::jsonb, updated_at = NOW()
-		WHERE id = $1 AND user_id = $2 AND status = 'uploading'`,
+		WHERE id = $1 AND user_id = $2 AND job_type = 'data_import' AND status = 'uploading'
+		  AND (metadata #>> '{import_upload,expires_at}')::timestamptz > clock_timestamp()`,
 		jobID, userID, updatedMetadata)
 	if err != nil || tag.RowsAffected() != 1 {
 		httputil.WriteJSONNoCache(w, http.StatusConflict, map[string]string{"error": "start_conflict"})

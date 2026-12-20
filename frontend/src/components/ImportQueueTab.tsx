@@ -12,7 +12,7 @@ import {
   type ImportQueueItem,
 } from '@/api/importQueue'
 import { fetchGear } from '@/api/gear'
-import { ApiError } from '@/api/client'
+import { importReasonLabel, importRequestReason } from '@/lib/importDiagnostics'
 import { isInvalidSportTupleError, resolveSportConflict } from '@/api/sportConflict'
 import { fetchActivities } from '@/api/activities'
 import { displayActivityTitle } from '@/lib/activityTitle'
@@ -57,12 +57,6 @@ function formatBytes(bytes?: number): string {
 function currentLanguage(language: string): SupportedLanguage {
   const normalized = language.split('-')[0]
   return isSupportedLanguage(normalized) ? normalized : FALLBACK_LANGUAGE
-}
-
-/** Problem detail of an API error, if the response carried one. */
-function apiErrorDetail(err: unknown): string | undefined {
-  const detail = err instanceof ApiError ? err.json?.detail : undefined
-  return typeof detail === 'string' && detail ? detail : undefined
 }
 
 function isKnownItemType(type: string): type is ImportQueueItem['item_type'] {
@@ -224,6 +218,16 @@ function QueueImagePreview({ item }: { item: ImportQueueItem }) {
   )
 }
 
+function QueueActionError({ error }: { error: unknown }) {
+  const { t } = useTranslation()
+  if (!error) return null
+  return (
+    <p role="alert" className="text-xs text-red-600 dark:text-red-400">
+      {importReasonLabel(importRequestReason(error), t)}
+    </p>
+  )
+}
+
 function ImageNoExifItem({ item, onRefresh }: ItemProps) {
   const { t } = useTranslation()
   const [selectedActivityId, setSelectedActivityId] = useState('')
@@ -276,11 +280,7 @@ function ImageNoExifItem({ item, onRefresh }: ItemProps) {
           {t('importQueue.actions.discard')}
         </button>
       </div>
-      {assignMutation.isError && (
-        <p className="text-xs text-red-600 dark:text-red-400">
-          {assignMutation.error instanceof Error ? assignMutation.error.message : t('importQueue.errors.assignFailed')}
-        </p>
-      )}
+      <QueueActionError error={assignMutation.error ?? dismissMutation.error} />
     </div>
   )
 }
@@ -357,6 +357,7 @@ function ImageAmbiguousItem({ item, onRefresh }: ItemProps) {
           {t('importQueue.actions.discard')}
         </button>
       </div>
+      <QueueActionError error={assignMutation.error ?? dismissMutation.error} />
     </div>
   )
 }
@@ -439,6 +440,7 @@ function PdfUntypedItem({ item, onRefresh }: ItemProps) {
           {t('importQueue.actions.discard')}
         </button>
       </div>
+      <QueueActionError error={categorizeMutation.error ?? dismissMutation.error} />
     </div>
   )
 }
@@ -488,6 +490,7 @@ function DuplicateItem({ item, onRefresh }: ItemProps) {
           {deleteMutation.isPending ? t('importQueue.actions.deleting') : t('importQueue.actions.delete')}
         </button>
       </div>
+      <QueueActionError error={dismissMutation.error ?? deleteMutation.error} />
     </div>
   )
 }
@@ -509,7 +512,9 @@ function ImportErrorItem({ item, onRefresh }: ItemProps) {
       <div>
         <p className="text-sm font-medium text-neutral-900 dark:text-neutral-100 truncate">{item.filename}</p>
         {item.metadata?.error && (
-          <p className="text-xs text-red-600 dark:text-red-400 mt-0.5 break-words">{item.metadata.error}</p>
+          <p className="text-xs text-red-600 dark:text-red-400 mt-0.5 break-words">
+            {importReasonLabel(item.metadata.error, t)}
+          </p>
         )}
       </div>
       <div className="flex gap-2">
@@ -528,6 +533,7 @@ function ImportErrorItem({ item, onRefresh }: ItemProps) {
           {t('importQueue.actions.discard')}
         </button>
       </div>
+      <QueueActionError error={retryMutation.error ?? dismissMutation.error} />
     </div>
   )
 }
@@ -579,7 +585,7 @@ function SportConflictItem({ item, onRefresh }: ItemProps) {
       addToast({
         type: 'error',
         title: t('importQueue.errors.resolveConflictFailed'),
-        message: apiErrorDetail(err) ?? t('activityActions.toasts.unknownError'),
+        message: importReasonLabel(importRequestReason(err), t),
         duration: 0,
       })
     },
@@ -597,7 +603,7 @@ function SportConflictItem({ item, onRefresh }: ItemProps) {
     if (src === 'strava') return 'Strava'
     if (src === 'garmin') return 'Garmin'
     if (src === 'komoot') return 'Komoot'
-    return t('importQueue.sources.unknownCode', { code: src })
+    return t('importQueue.sources.unknownCode')
   }
 
   const choiceButtonClass: Record<SportConflictSide, string> = {
@@ -732,6 +738,7 @@ function FallbackItem({ item, onRefresh }: ItemProps) {
       >
         {dismissMutation.isPending ? t('importQueue.actions.discarding') : t('importQueue.actions.discard')}
       </button>
+      <QueueActionError error={dismissMutation.error} />
     </div>
   )
 }

@@ -7,7 +7,7 @@ import { ConfigPhase, ScanResultsView, StepIndicator, type WizardPhase } from '.
 import { ExportImportProgress } from './ExportImportProgress'
 import { exportImportApi, type ExportImportJob, type ExportImportSource } from './exportImportApi'
 import { saveImportJob } from './importJobStorage'
-import { importReasonLabel, importRequestReason } from '@/lib/importDiagnostics'
+import { importReasonLabel, importRequestReason, isImportUploadBusy } from '@/lib/importDiagnostics'
 import { importCurrentModuleLabel, importJobErrorLabel } from './importLabels'
 
 import { useImportJobLog } from './ImportJobLog'
@@ -58,6 +58,7 @@ export function ExportImportPanel({ platform, pathImportEnabled, capsLoading }: 
   const [job, setJob] = useState<ExportImportJob | null>(null)
   const [importing, setImporting] = useState(false)
   const [importError, setImportError] = useState<string | null>(null)
+  const [uploadBusy, setUploadBusy] = useState(false)
   const { log, appendLog, clearLog } = useImportJobLog()
 
   const [fusionSummary, setFusionSummary] = useState<{ jobId: string; count: number } | null>(null)
@@ -157,6 +158,7 @@ export function ExportImportPanel({ platform, pathImportEnabled, capsLoading }: 
     setPhase('import')
     setImporting(true)
     setImportError(null)
+    setUploadBusy(false)
     setJob(null)
     setJobId(null)
     clearLog()
@@ -191,6 +193,7 @@ export function ExportImportPanel({ platform, pathImportEnabled, capsLoading }: 
       queryClient.invalidateQueries({ queryKey: ['active-jobs'] })
     } catch (e) {
       setImportError(importReasonLabel(importRequestReason(e), t))
+      setUploadBusy(isImportUploadBusy(e))
       setImporting(false)
       // Stay on import phase so the error is visible — do NOT go back to config silently
     }
@@ -351,6 +354,16 @@ export function ExportImportPanel({ platform, pathImportEnabled, capsLoading }: 
             log={log}
             fusionCount={job?.status === 'completed' && fusionSummary?.jobId === job.id ? fusionSummary.count : null}
           />
+        )}
+
+        {phase === 'import' && importError && uploadBusy && (
+          <button
+            onClick={handleStartImport}
+            disabled={importing}
+            className="cursor-pointer mt-4 px-3 py-1.5 rounded-lg text-sm font-medium text-white bg-accent-DEFAULT hover:bg-accent-600 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+          >
+            {t('common.retry')}
+          </button>
         )}
 
         {/* Back navigation */}

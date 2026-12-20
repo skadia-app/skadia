@@ -278,7 +278,7 @@ func TestPinnedUploadSurvivesReplacement(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer src.Close()
-	if _, err := OpenImportSource(dir, "owner", true, nil); !errors.Is(err, ErrUploadDirUnavailable) {
+	if _, err := OpenImportSource(dir, "owner", true, nil); !errors.Is(err, ErrUploadDirBusy) {
 		t.Fatal("second claim succeeded")
 	}
 	if err := src.Root.WriteFile("original", nil, 0600); err != nil {

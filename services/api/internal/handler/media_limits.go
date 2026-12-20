@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
+	"github.com/skadia-app/skadia/services/api/internal/importdiag"
 	"github.com/skadia-app/skadia/services/api/internal/importer"
 	"github.com/skadia-app/skadia/services/api/internal/settings"
 	"github.com/skadia-app/skadia/services/api/internal/shadowfs"
@@ -148,7 +149,7 @@ func lockMediaParentSession(ctx context.Context, conn mediaParentSession, key st
 		closeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()
 		if err := conn.discard(closeCtx); err != nil {
-			slog.Warn("media parent session close failed", "error", err)
+			slog.Warn("media parent session close failed", "reason", importdiag.LogReason(err))
 		}
 	}
 	if _, err := conn.Exec(ctx, `SELECT pg_advisory_lock(hashtextextended($1, 0))`, key); err != nil {
@@ -161,7 +162,7 @@ func lockMediaParentSession(ctx context.Context, conn mediaParentSession, key st
 			unlockCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 			defer cancel()
 			if _, err := conn.Exec(unlockCtx, `SELECT pg_advisory_unlock(hashtextextended($1, 0))`, key); err != nil {
-				slog.Warn("media parent advisory unlock failed", "key", key, "error", err)
+				slog.Warn("media parent advisory unlock failed", "reason", importdiag.LogReason(err))
 				discard()
 				return
 			}
@@ -192,17 +193,17 @@ func countRoutePhotoRows(ctx context.Context, pool *pgxpool.Pool, userID, routeI
 	return current, nil
 }
 
-func writeMediaUploadProblem(w http.ResponseWriter, r *http.Request, err error) bool {
+func writeMediaUploadProblem(w http.ResponseWriter, _ *http.Request, err error) bool {
 	if errors.Is(err, importer.ErrActivityPhotoLimitExceeded) {
-		httputil.WriteProblem(w, http.StatusConflict, "Conflict", "activity photo limit reached", codeActivityPhotoLimitReached, r.URL.Path)
+		httputil.WriteProblem(w, http.StatusConflict, "Conflict", "activity photo limit reached", codeActivityPhotoLimitReached, "")
 		return true
 	}
 	if _, ok := errors.AsType[*routePhotoLimitError](err); ok {
-		httputil.WriteProblem(w, http.StatusConflict, "Conflict", "route photo limit reached", codeRoutePhotoLimitReached, r.URL.Path)
+		httputil.WriteProblem(w, http.StatusConflict, "Conflict", "route photo limit reached", codeRoutePhotoLimitReached, "")
 		return true
 	}
 	if errors.Is(err, shadowfs.ErrQuotaExceeded) {
-		httputil.WriteProblem(w, http.StatusInsufficientStorage, "Insufficient Storage", "storage quota exceeded", codeStorageQuotaExceeded, r.URL.Path)
+		httputil.WriteProblem(w, http.StatusInsufficientStorage, "Insufficient Storage", "storage quota exceeded", codeStorageQuotaExceeded, "")
 		return true
 	}
 	return false

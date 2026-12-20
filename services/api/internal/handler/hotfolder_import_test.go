@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -73,6 +74,36 @@ func TestHotfolderLinkFailureKeepsSource(t *testing.T) {
 	}
 }
 
+// Files that are rejected before they are read still appear in the history.
+func TestHotfolderRecordsRejectedSizes(t *testing.T) {
+	f := newEditWindowFixture(t)
+	t.Setenv("HOTFOLDER_MODE", "self-service")
+	f.h.Settings = settings.NewSettingsStore(f.h.DB, "", "local")
+	path := filepath.Join(t.TempDir(), "example.gpx")
+	for _, tc := range []struct {
+		size   int64
+		reason string
+	}{{0, "unexpected end of file"}, {52428801, "file too large"}} {
+		if err := os.WriteFile(path, nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Truncate(path, tc.size); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.h.UploadFromFile(t.Context(), f.userID, path); err == nil {
+			t.Fatalf("%d bytes: import succeeded", tc.size)
+		}
+		var status, reason string
+		if err := f.pool.QueryRow(t.Context(), `SELECT status, error_msg FROM import_log
+			WHERE user_id = $1 AND source_platform = 'hotfolder' AND file_size_bytes = $2`, f.userID, tc.size).Scan(&status, &reason); err != nil {
+			t.Fatalf("%d bytes: %v", tc.size, err)
+		}
+		if status != "error" || reason != tc.reason {
+			t.Errorf("%d bytes: history %q (%q), want error (%q)", tc.size, status, reason, tc.reason)
+		}
+	}
+}
+
 type offlineImport struct{}
 
 func (offlineImport) FetchReadings(context.Context, []enrichment.WeatherRequest) ([]model.WeatherReading, error) {
@@ -111,5 +142,36 @@ func TestHotfolderRemovalPreservesReplacedInput(t *testing.T) {
 		if got, err := os.ReadFile(path); err != nil || string(got) != "other" {
 			t.Fatalf("replaced input: %q, %v", got, err)
 		}
+	}
+}
+
+type quotaExceededFS struct{ shadowfs.ShadowFS }
+
+func (quotaExceededFS) Put(context.Context, shadowfs.FileEntry, io.Reader) (shadowfs.FileRecord, error) {
+	return shadowfs.FileRecord{}, shadowfs.ErrQuotaExceeded
+}
+
+func TestHotfolderHealthStorageFailureKeepsSource(t *testing.T) {
+	f := newEditWindowFixture(t)
+	t.Setenv("HOTFOLDER_MODE", "self-service")
+	f.h.Settings = settings.NewSettingsStore(f.h.DB, "", "local")
+	f.h.ShadowFS = quotaExceededFS{}
+	data, err := os.ReadFile("../garmin/testdata/sample_type32_monitoring_b.fit")
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "synthetic.fit")
+	if err := os.WriteFile(path, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.h.UploadFromFile(t.Context(), f.userID, path); !errors.Is(err, shadowfs.ErrQuotaExceeded) {
+		t.Fatalf("storage error = %v", err)
+	}
+	if got, err := os.ReadFile(path); err != nil || string(got) != string(data) {
+		t.Fatalf("source lost or changed: %v", err)
+	}
+	var status, reason string
+	if err := f.pool.QueryRow(t.Context(), "SELECT status, error_msg FROM import_log WHERE user_id=$1 AND source_platform='hotfolder'", f.userID).Scan(&status, &reason); err != nil || status != "error" || reason != "storage quota exceeded" {
+		t.Fatalf("import status %q, reason %q: %v", status, reason, err)
 	}
 }

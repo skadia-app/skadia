@@ -178,8 +178,6 @@
       }
     },
     "hotfolderLabel": "Cartella monitorata",
-    "unsupportedFile_one": "Formato file non supportato: {{names}}",
-    "unsupportedFile_other": "{{count}} file non supportati: {{names}}",
     "unsupportedFormatShort": "Formato file non supportato",
     "batch": {
       "progress_one": "{{completed}} di {{count}} file elaborato",
@@ -3989,6 +3987,7 @@
       "document": "Elaborazione del documento non riuscita",
       "failed": "Elaborazione non riuscita",
       "uploadUnavailable": "Il file caricato non è più disponibile. Carica di nuovo l’esportazione.",
+      "uploadBusy": "Questo Upload è attualmente in uso. Riprova tra poco senza caricarlo di nuovo.",
       "sourceUnavailable": "Origine dell’importazione non disponibile. Controlla la cartella.",
       "context": "{{contextLabel}} — {{reason}}",
       "file": "File {{index}}",

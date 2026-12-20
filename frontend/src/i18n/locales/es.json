@@ -178,8 +178,6 @@
       }
     },
     "hotfolderLabel": "Carpeta vigilada",
-    "unsupportedFile_one": "Formato de archivo no compatible: {{names}}",
-    "unsupportedFile_other": "{{count}} archivos no compatibles: {{names}}",
     "unsupportedFormatShort": "Formato de archivo no compatible",
     "batch": {
       "progress_one": "{{completed}} de {{count}} archivo procesado",
@@ -3989,6 +3987,7 @@
       "document": "No se pudo procesar el documento",
       "failed": "No se pudieron procesar los datos",
       "uploadUnavailable": "El archivo subido ya no está disponible. Vuelve a subir la exportación.",
+      "uploadBusy": "Este Upload está en uso. Vuelve a intentarlo en unos instantes sin subirlo de nuevo.",
       "sourceUnavailable": "Origen de importación no disponible. Comprueba el directorio.",
       "context": "{{contextLabel}} — {{reason}}",
       "file": "Archivo {{index}}",

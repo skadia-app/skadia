@@ -166,10 +166,18 @@ func (h *Handler) openImportSource(w http.ResponseWriter, r *http.Request, userI
 	if err == nil {
 		return src, true
 	}
-	if errors.Is(err, importutil.ErrImportLockUnavailable) {
-		writeImportStorageUnavailable(w, r.URL.Path)
-	} else {
-		httputil.WriteProblem(w, 409, "Conflict", "file access failed", "import_upload_unavailable", r.URL.Path)
-	}
+	writeImportSourceProblem(w, r.URL.Path, err)
 	return src, false
+}
+
+func writeImportSourceProblem(w http.ResponseWriter, path string, err error) {
+	if errors.Is(err, importutil.ErrImportLockUnavailable) {
+		writeImportStorageUnavailable(w, path)
+		return
+	}
+	code := "import_upload_unavailable"
+	if errors.Is(err, importutil.ErrUploadDirBusy) {
+		code = "import_upload_busy"
+	}
+	httputil.WriteProblem(w, http.StatusConflict, "Conflict", "file access failed", code, path)
 }

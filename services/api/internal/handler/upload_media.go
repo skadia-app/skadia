@@ -15,6 +15,7 @@ import (
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
+	"github.com/skadia-app/skadia/services/api/internal/importdiag"
 	"github.com/skadia-app/skadia/services/api/internal/importer"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/shadowfs"
@@ -22,9 +23,9 @@ import (
 
 const maxMediaUploadSize = 50 << 20 // 50 MB total
 
-// mediaUploadResult is the per-file result returned to the caller.
+// Results follow multipart file order. The client already has the selected
+// filenames and can associate each result by position, even for duplicates.
 type mediaUploadResult struct {
-	Filename      string  `json:"filename"`
 	Status        string  `json:"status"` // "assigned" | "queued" | "duplicate" | "skipped_limit_reached" | "storage_quota_exceeded" | "error"
 	ActivityID    *string `json:"activity_id,omitempty"`
 	ActivityTitle *string `json:"activity_title,omitempty"`
@@ -47,13 +48,17 @@ func (h *Handler) UploadMedia(w http.ResponseWriter, r *http.Request) {
 	maxUploadBytes := h.effectiveMaxUploadBytes(maxMediaUploadSize)
 	r.Body = http.MaxBytesReader(w, r.Body, maxUploadBytes)
 	if err := r.ParseMultipartForm(maxUploadBytes); err != nil {
-		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "request too large or invalid multipart form", r.URL.Path)
+		if _, large := errors.AsType[*http.MaxBytesError](err); large {
+			httputil.WriteError(w, http.StatusRequestEntityTooLarge, "Payload Too Large", "file too large", "")
+			return
+		}
+		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "invalid format", "")
 		return
 	}
 
 	files := r.MultipartForm.File["files"]
 	if len(files) == 0 {
-		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "no files in request (field name: files)", r.URL.Path)
+		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "file not found", "")
 		return
 	}
 
@@ -62,11 +67,10 @@ func (h *Handler) UploadMedia(w http.ResponseWriter, r *http.Request) {
 	for _, fileHeader := range files {
 		f, err := fileHeader.Open()
 		if err != nil {
-			errMsg := "failed to open file"
+			errMsg := importdiag.SafeErrorReason(err)
 			results = append(results, mediaUploadResult{
-				Filename: fileHeader.Filename,
-				Status:   "error",
-				Error:    &errMsg,
+				Status: "error",
+				Error:  &errMsg,
 			})
 			continue
 		}
@@ -74,11 +78,10 @@ func (h *Handler) UploadMedia(w http.ResponseWriter, r *http.Request) {
 		data, err := io.ReadAll(f)
 		f.Close()
 		if err != nil {
-			errMsg := "failed to read file"
+			errMsg := importdiag.SafeErrorReason(err)
 			results = append(results, mediaUploadResult{
-				Filename: fileHeader.Filename,
-				Status:   "error",
-				Error:    &errMsg,
+				Status: "error",
+				Error:  &errMsg,
 			})
 			continue
 		}
@@ -92,11 +95,10 @@ func (h *Handler) UploadMedia(w http.ResponseWriter, r *http.Request) {
 		case ct == "application/pdf":
 			res = h.processMediaPDF(r, userID, fileHeader.Filename, ct, data)
 		default:
-			errMsg := "unsupported file type: " + ct
+			errMsg := "unsupported format"
 			res = mediaUploadResult{
-				Filename: fileHeader.Filename,
-				Status:   "error",
-				Error:    &errMsg,
+				Status: "error",
+				Error:  &errMsg,
 			}
 		}
 
@@ -120,7 +122,7 @@ func (h *Handler) processMediaImage(r *http.Request, userID, filename, ct string
 		case res.QueueID != nil:
 			tracker.Queued(r.Context(), *res.QueueID)
 		case res.Error != nil:
-			tracker.Error(r.Context(), fmt.Errorf("%s", *res.Error))
+			tracker.Error(r.Context(), errors.New(*res.Error))
 		default:
 			// Defensive: queueMediaFile should always return either QueueID or Error.
 			// Without this branch, the tracker would stay 'pending' forever and keep
@@ -139,7 +141,7 @@ func (h *Handler) processMediaImage(r *http.Request, userID, filename, ct string
 
 	matches, err := h.DB.FindActivitiesCoveringTime(r.Context(), userID, *takenAt)
 	if err != nil {
-		slog.Error("upload media: find activities by time failed", "error", err)
+		slog.Error("upload media: find activities by time failed", "reason", importdiag.LogReason(err))
 		return finaliseQueued(h.queueMediaFile(r, userID, filename, ct, data, "image_ambiguous", queueMeta))
 	}
 
@@ -157,7 +159,7 @@ func (h *Handler) processMediaImage(r *http.Request, userID, filename, ct string
 			tracker.Skipped(r.Context(), "limit_reached", result.ActivityID)
 		case "storage_quota_exceeded", "error":
 			if result.Error != nil {
-				tracker.Error(r.Context(), fmt.Errorf("%s", *result.Error))
+				tracker.Error(r.Context(), errors.New(*result.Error))
 			}
 		}
 		return result
@@ -185,7 +187,7 @@ func (h *Handler) processMediaPDF(r *http.Request, userID, filename, ct string, 
 	if res.QueueID != nil {
 		tracker.Queued(r.Context(), *res.QueueID)
 	} else if res.Error != nil {
-		tracker.Error(r.Context(), fmt.Errorf("%s", *res.Error))
+		tracker.Error(r.Context(), errors.New(*res.Error))
 	} else {
 		// Defensive: queueMediaFile should always return either QueueID or Error.
 		tracker.Error(r.Context(), fmt.Errorf("queueMediaFile returned without QueueID or Error"))
@@ -213,8 +215,8 @@ func (h *Handler) autoAssignPhoto(
 	}
 
 	if h.ImportService == nil {
-		errMsg := "photo import service unavailable"
-		return mediaUploadResult{Filename: filename, Status: "error", Error: &errMsg}
+		errMsg := "processing failed"
+		return mediaUploadResult{Status: "error", Error: &errMsg}
 	}
 
 	locSrc := ""
@@ -233,10 +235,9 @@ func (h *Handler) autoAssignPhoto(
 	})
 	if err != nil {
 		if errors.Is(err, importer.ErrActivityPhotoLimitExceeded) {
-			errMsg := "activity photo limit reached"
+			errMsg := "activity photo limit exceeded"
 			errCode := codeActivityPhotoLimitReached
 			return mediaUploadResult{
-				Filename:   filename,
 				Status:     "skipped_limit_reached",
 				ActivityID: &match.ID,
 				Error:      &errMsg,
@@ -246,11 +247,11 @@ func (h *Handler) autoAssignPhoto(
 		if errors.Is(err, shadowfs.ErrQuotaExceeded) {
 			errMsg := "storage quota exceeded"
 			errCode := codeStorageQuotaExceeded
-			return mediaUploadResult{Filename: filename, Status: "storage_quota_exceeded", Error: &errMsg, ErrorCode: &errCode}
+			return mediaUploadResult{Status: "storage_quota_exceeded", Error: &errMsg, ErrorCode: &errCode}
 		}
-		slog.Error("upload media: ProcessPhoto failed", "error", err)
-		errMsg := "failed to save photo"
-		return mediaUploadResult{Filename: filename, Status: "error", Error: &errMsg}
+		slog.Error("upload media: ProcessPhoto failed", "reason", importdiag.LogReason(err))
+		errMsg := importdiag.SafeErrorReason(err)
+		return mediaUploadResult{Status: "error", Error: &errMsg}
 	}
 
 	if result.Status == "duplicate_exact" || result.Status == "duplicate_phash" || result.Status == "replaced" {
@@ -258,12 +259,11 @@ func (h *Handler) autoAssignPhoto(
 		if activityID == "" {
 			activityID = match.ID
 		}
-		return mediaUploadResult{Filename: filename, Status: "duplicate", ActivityID: &activityID}
+		return mediaUploadResult{Status: "duplicate", ActivityID: &activityID}
 	}
 
 	activityID := match.ID
 	return mediaUploadResult{
-		Filename:      filename,
 		Status:        "assigned",
 		ActivityID:    &activityID,
 		ActivityTitle: match.Title,
@@ -325,11 +325,11 @@ func (h *Handler) queueMediaFile(
 		if errors.Is(putErr, shadowfs.ErrQuotaExceeded) {
 			errMsg := "storage quota exceeded"
 			errCode := codeStorageQuotaExceeded
-			return mediaUploadResult{Filename: filename, Status: "storage_quota_exceeded", Error: &errMsg, ErrorCode: &errCode}
+			return mediaUploadResult{Status: "storage_quota_exceeded", Error: &errMsg, ErrorCode: &errCode}
 		}
-		slog.Error("upload media: ShadowFS.Put temp failed", "error", putErr)
-		errMsg := "failed to store file"
-		return mediaUploadResult{Filename: filename, Status: "error", Error: &errMsg}
+		slog.Error("upload media: ShadowFS.Put temp failed", "reason", importdiag.LogReason(putErr))
+		errMsg := importdiag.SafeErrorReason(putErr)
+		return mediaUploadResult{Status: "error", Error: &errMsg}
 	}
 	queueFileID := rec.ID
 
@@ -357,17 +357,16 @@ func (h *Handler) queueMediaFile(
 
 	queueID, err := h.DB.CreateImportQueueItem(r.Context(), qItem)
 	if err != nil {
-		slog.Error("upload media: create queue item failed", "error", err)
+		slog.Error("upload media: create queue item failed", "reason", importdiag.LogReason(err))
 		// Clean up the file we already stored to avoid orphans.
 		if delErr := h.ShadowFS.Delete(context.WithoutCancel(r.Context()), userID, queueFileID); delErr != nil {
-			slog.Warn("upload media: ShadowFS.Delete queue rollback failed", "file_id", queueFileID, "error", delErr)
+			slog.Warn("upload media: ShadowFS.Delete queue rollback failed", "file_id", queueFileID, "reason", importdiag.LogReason(delErr))
 		}
-		errMsg := "failed to create queue entry"
-		return mediaUploadResult{Filename: filename, Status: "error", Error: &errMsg}
+		errMsg := importdiag.SafeErrorReason(err)
+		return mediaUploadResult{Status: "error", Error: &errMsg}
 	}
 
 	return mediaUploadResult{
-		Filename:  filename,
 		Status:    "queued",
 		QueueID:   &queueID,
 		QueueType: &queueType,

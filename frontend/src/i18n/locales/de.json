@@ -178,8 +178,6 @@
       }
     },
     "hotfolderLabel": "Hotfolder",
-    "unsupportedFile_one": "Nicht unterstütztes Dateiformat: {{names}}",
-    "unsupportedFile_other": "{{count}} nicht unterstützte Dateien: {{names}}",
     "unsupportedFormatShort": "Nicht unterstütztes Dateiformat",
     "batch": {
       "progress_one": "{{completed}} von {{count}} Datei verarbeitet",
@@ -3989,6 +3987,7 @@
       "document": "Dokumentverarbeitung fehlgeschlagen",
       "failed": "Verarbeitung fehlgeschlagen",
       "uploadUnavailable": "Der Upload ist nicht mehr verfügbar. Lade den Export erneut hoch.",
+      "uploadBusy": "Dieser Upload wird gerade verwendet. Versuche es gleich noch einmal, ohne ihn erneut hochzuladen.",
       "sourceUnavailable": "Importquelle nicht verfügbar. Prüfe das Verzeichnis.",
       "context": "{{contextLabel}} — {{reason}}",
       "file": "Datei {{index}}",

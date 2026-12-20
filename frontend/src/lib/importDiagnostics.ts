@@ -32,6 +32,7 @@ const reasonKeys = new Map([
   ['document processing failed', 'document'],
   ['processing failed', 'failed'],
   ['upload unavailable', 'uploadUnavailable'],
+  ['upload busy', 'uploadBusy'],
   ['source unavailable', 'sourceUnavailable'],
 ])
 
@@ -40,11 +41,16 @@ const problemReasons = new Map([
   ['storage_quota_exceeded', 'storage quota exceeded'],
   ['activity_photo_limit_reached', 'activity photo limit exceeded'],
   ['import_upload_unavailable', 'upload unavailable'],
+  ['import_upload_busy', 'upload busy'],
   ['import_source_unavailable', 'source unavailable'],
   ['import_invalid_path', 'invalid path'],
   ['import_invalid_archive', 'invalid archive'],
   ['import_file_too_large', 'file too large'],
 ])
+
+export function isImportUploadBusy(error: unknown): boolean {
+  return error instanceof ApiError && error.status === 409 && error.json?.code === 'import_upload_busy'
+}
 
 export function isImportReason(value: unknown): value is string {
   return typeof value === 'string' && reasonKeys.has(value)

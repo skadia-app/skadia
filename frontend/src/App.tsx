@@ -1,11 +1,12 @@
-import { lazy, Suspense, useEffect } from 'react'
+import { lazy, Suspense, useEffect, useEffectEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Routes, Route, Navigate, useNavigate, useSearchParams, useLocation } from 'react-router-dom'
 import { apiClient } from '@/api/client'
 import { ThemeProvider } from '@/lib/theme'
 import { AccentColorProvider } from '@/lib/accentColor'
 import { GlobalSportSettingsProvider } from '@/lib/globalSportSettings'
-import { ToastProvider } from '@/lib/toast'
+import { importReasonLabel, importRequestReason } from '@/lib/importDiagnostics'
+import { ToastProvider, useToast } from '@/lib/toast'
 import { ModalProvider } from '@/lib/modal'
 import Layout from '@/components/Layout'
 import AuthGuard from '@/components/AuthGuard'
@@ -79,6 +80,15 @@ function ImportRedirect() {
   const [searchParams] = useSearchParams()
   const navigate = useNavigate()
   const url = searchParams.get('url')
+  const { addToast } = useToast()
+  const showError = useEffectEvent((error: unknown) => {
+    addToast({
+      type: 'error',
+      title: t('importsPage.log.importFailed'),
+      message: importReasonLabel(importRequestReason(error), t),
+      duration: 0,
+    })
+  })
 
   useEffect(() => {
     if (!url) {
@@ -96,7 +106,8 @@ function ImportRedirect() {
           navigate('/')
         }
       })
-      .catch(() => {
+      .catch(error => {
+        showError(error)
         navigate('/')
       })
   }, [url, navigate])

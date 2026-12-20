@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -22,6 +23,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/garmin"
 	"github.com/skadia-app/skadia/services/api/internal/gpximport"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
+	"github.com/skadia-app/skadia/services/api/internal/importdiag"
 	"github.com/skadia-app/skadia/services/api/internal/importer"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/shadowfs"
@@ -30,8 +32,8 @@ import (
 
 // importBytesResult holds the outcome of importFileBytes.
 type importBytesResult struct {
-	Activity *model.Activity
-	Warnings []string
+	Activity          *model.Activity
+	OverlapActivityID string
 	// Duplicate is true when the file was a duplicate and was handled per the
 	// user's conflict strategy. In this case Activity may be nil.
 	Duplicate bool
@@ -44,7 +46,10 @@ type importBytesResult struct {
 	MonitoringHandled bool
 }
 
-// ImportFromURL importiert eine Aktivitätsdatei von einer externen URL.
+// ImportFromURL imports an activity from an external URL.
+// A non-2xx download or failed read returns 502. A successful response
+// exceeding 100 MiB returns 413, even without a Content-Length header.
+// Neither failure reaches the activity parser.
 // POST /api/v1/import/from-url
 // Body: { "url": "https://example.com/activity.fit" }
 func (h *Handler) ImportFromURL(w http.ResponseWriter, r *http.Request) {
@@ -57,26 +62,26 @@ func (h *Handler) ImportFromURL(w http.ResponseWriter, r *http.Request) {
 		URL string `json:"url"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "invalid JSON", r.URL.Path)
+		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "invalid JSON", "")
 		return
 	}
 
 	if req.URL == "" {
-		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "url is required", r.URL.Path)
+		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "invalid format", "")
 		return
 	}
 
 	// URL validieren
 	parsedURL, err := url.Parse(req.URL)
 	if err != nil || (parsedURL.Scheme != "http" && parsedURL.Scheme != "https") {
-		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "invalid URL scheme (only http/https allowed)", r.URL.Path)
+		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "invalid format", "")
 		return
 	}
 
 	// SSRF-Schutz: Interne Netzwerke blocken
 	host := parsedURL.Hostname()
 	if isInternalHost(host) {
-		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "internal URLs not allowed", r.URL.Path)
+		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "permission denied", "")
 		return
 	}
 
@@ -96,11 +101,11 @@ func (h *Handler) ImportFromURL(w http.ResponseWriter, r *http.Request) {
 				return nil, lookupErr
 			}
 			if len(ips) == 0 {
-				return nil, fmt.Errorf("no IPs resolved for host: %s", host)
+				return nil, fmt.Errorf("no IPs resolved for host")
 			}
 			for _, ip := range ips {
 				if isPrivateIP(ip.IP) {
-					return nil, fmt.Errorf("connection to private IP blocked: %s", ip.IP)
+					return nil, fmt.Errorf("connection to private IP blocked")
 				}
 			}
 			// Bereits aufgelöste IP direkt verwenden — verhindert zweite DNS-Auflösung
@@ -128,26 +133,22 @@ func (h *Handler) ImportFromURL(w http.ResponseWriter, r *http.Request) {
 
 	httpReq, err := http.NewRequestWithContext(ctx, http.MethodGet, parsedURL.String(), nil)
 	if err != nil {
-		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "invalid URL", r.URL.Path)
+		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "invalid format", "")
 		return
 	}
 	dlResp, err := secureClient.Do(httpReq)
 	if err != nil {
-		slog.Error("import-url: download failed", "url", req.URL, "error", err)
-		httputil.WriteError(w, http.StatusBadGateway, "Download Failed", "failed to download file from URL", r.URL.Path)
+		slog.Error("import-url: download failed", "reason", importdiag.LogReason(err))
+		httputil.WriteError(w, http.StatusBadGateway, "Download Failed", importdiag.SafeErrorReason(err), "")
 		return
 	}
 	defer dlResp.Body.Close()
 
-	// Max 100 MB
-	limitedReader := io.LimitReader(dlResp.Body, 100*1024*1024)
-	fileBytes, err := io.ReadAll(limitedReader)
-	if err != nil {
-		httputil.WriteError(w, http.StatusBadGateway, "Download Failed", err.Error(), r.URL.Path)
+	fileBytes, ok := readImportDownload(w, dlResp, 100<<20)
+	if !ok {
 		return
 	}
-
-	// Filename aus URL oder Content-Disposition
+	// Prefer the filename supplied by the server.
 	filename := path.Base(parsedURL.Path)
 	if cd := dlResp.Header.Get("Content-Disposition"); cd != "" {
 		if _, params, parseErr := mime.ParseMediaType(cd); parseErr == nil {
@@ -162,16 +163,7 @@ func (h *Handler) ImportFromURL(w http.ResponseWriter, r *http.Request) {
 
 	result, importErr := h.importFileBytes(r.Context(), userID, fileBytes, filename)
 	if importErr != nil {
-		switch importErr.kind {
-		case importErrBadFormat:
-			httputil.WriteError(w, http.StatusBadRequest, "Bad Request", importErr.Error(), r.URL.Path)
-		case importErrParse:
-			httputil.WriteError(w, http.StatusUnprocessableEntity, "Parse Error", importErr.Error(), r.URL.Path)
-		case importErrStorage:
-			httputil.WriteError(w, http.StatusInternalServerError, "Storage Error", importErr.Error(), r.URL.Path)
-		default:
-			httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", importErr.Error(), r.URL.Path)
-		}
+		writeImportFileError(w, r, importErr)
 		return
 	}
 
@@ -200,10 +192,22 @@ func (h *Handler) ImportFromURL(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	httputil.WriteJSON(w, http.StatusCreated, model.UploadResponse{
-		Activity: result.Activity,
-		Warnings: result.Warnings,
-	})
+	httputil.WriteJSON(w, http.StatusCreated, newActivityUploadResponse(result.Activity, result.OverlapActivityID))
+}
+
+func writeImportFileError(w http.ResponseWriter, r *http.Request, importErr *importError) {
+	switch importErr.kind {
+	case importErrQuota:
+		writeMediaUploadProblem(w, r, shadowfs.ErrQuotaExceeded)
+	case importErrBadFormat:
+		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", importdiag.SafeErrorReason(importErr), "")
+	case importErrParse:
+		httputil.WriteError(w, http.StatusUnprocessableEntity, "Parse Error", importdiag.SafeErrorReason(importErr), "")
+	case importErrStorage:
+		httputil.WriteError(w, http.StatusInternalServerError, "Storage Error", importdiag.SafeErrorReason(importErr), "")
+	default:
+		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", importdiag.SafeErrorReason(importErr), "")
+	}
 }
 
 type importErrKind int
@@ -213,6 +217,7 @@ const (
 	importErrBadFormat importErrKind = iota
 	importErrParse     importErrKind = iota
 	importErrStorage   importErrKind = iota
+	importErrQuota     importErrKind = iota
 )
 
 type importError struct {
@@ -228,7 +233,7 @@ func (e *importError) Error() string { return e.message }
 func (h *Handler) importFileBytes(ctx context.Context, userID string, fileBytes []byte, filename string) (*importBytesResult, *importError) {
 	format := detectFormat(fileBytes, filename)
 	if format == "" {
-		return nil, &importError{importErrBadFormat, "unsupported file format (expected FIT, GPX, or TCX)"}
+		return nil, &importError{importErrBadFormat, "unsupported format"}
 	}
 
 	// Compute SHA256 hash on file bytes before any parsing
@@ -247,7 +252,10 @@ func (h *Handler) importFileBytes(ctx context.Context, userID string, fileBytes 
 			monTracker.Processing(ctx)
 			monTracker.SetFileHash(ctx, hashStr)
 			monTracker.Error(ctx, routeErr)
-			return nil, &importError{importErrGeneral, fmt.Sprintf("process FIT type %d: %s", ftype, routeErr)}
+			if errors.Is(routeErr, shadowfs.ErrQuotaExceeded) {
+				return nil, &importError{importErrQuota, importdiag.SafeErrorReason(routeErr)}
+			}
+			return nil, &importError{importErrGeneral, importdiag.SafeErrorReason(routeErr)}
 		}
 		if handled {
 			sz := int64(len(fileBytes))
@@ -271,7 +279,7 @@ func (h *Handler) importFileBytes(ctx context.Context, userID string, fileBytes 
 	if format == "fit" {
 		sessions, multiErr := fitimport.ParseMultiSessionFIT(fileBytes, filename)
 		if multiErr != nil {
-			return nil, &importError{importErrParse, fmt.Sprintf("failed to parse fit file: %s", multiErr)}
+			return nil, &importError{importErrParse, importdiag.SafeErrorReason(multiErr)}
 		}
 		if len(sessions) == 1 {
 			actData = sessions[0]
@@ -294,9 +302,9 @@ func (h *Handler) importFileBytes(ctx context.Context, userID string, fileBytes 
 				Tags:        shadowfs.ActivitySchemaTags(importer.MultisportActivitySchemaTagsInput(format, "url_import", sessions)),
 			}, bytes.NewReader(fileBytes))
 			if putErr != nil {
-				slog.Error("import_url: ShadowFS.Put multisport failed", "error", putErr)
+				slog.Error("import_url: ShadowFS.Put multisport failed", "reason", importdiag.LogReason(putErr))
 				msTracker.Error(ctx, fmt.Errorf("ShadowFS upload: %w", putErr))
-				return nil, &importError{importErrStorage, "failed to store file"}
+				return nil, &importError{importErrStorage, importdiag.SafeErrorReason(putErr)}
 			}
 			msFileID = rec.ID
 
@@ -310,7 +318,7 @@ func (h *Handler) importFileBytes(ctx context.Context, userID string, fileBytes 
 			)
 			if msErr != nil {
 				msTracker.Error(ctx, fmt.Errorf("process multisport: %w", msErr))
-				return nil, &importError{importErrGeneral, fmt.Sprintf("process multisport: %s", msErr)}
+				return nil, &importError{importErrGeneral, importdiag.SafeErrorReason(msErr)}
 			}
 			if msResult.Status == "skipped" {
 				msTracker.Skipped(ctx, "duplicate", &msResult.ParentID)
@@ -331,14 +339,14 @@ func (h *Handler) importFileBytes(ctx context.Context, userID string, fileBytes 
 		actData, err = tcximport.ParseTCX(bytes.NewReader(fileBytes), filename)
 	}
 	if err != nil {
-		slog.Error("import_url: parse failed", "format", format, "error", err)
-		return nil, &importError{importErrParse, fmt.Sprintf("failed to parse %s file: %s", format, err)}
+		slog.Error("import_url: parse failed", "format", importdiag.FileFormat(format), "reason", importdiag.LogReason(err))
+		return nil, &importError{importErrParse, importdiag.SafeErrorReason(err)}
 	}
 
 	actData.FileHash = hashStr
 
 	if actData.SportType == "unknown" {
-		slog.Warn("import_url: sport type unknown", "filename", filename, "format", format)
+		slog.Warn("import_url: sport type unknown", "format", importdiag.FileFormat(format))
 	}
 
 	// Import tracking
@@ -347,32 +355,23 @@ func (h *Handler) importFileBytes(ctx context.Context, userID string, fileBytes 
 	tracker.Processing(ctx)
 	tracker.SetFileHash(ctx, hashStr)
 
-	// Time overlap check (informational warnings only)
-	var warnings []string
-	if !actData.StartedAt.IsZero() && !actData.EndedAt.IsZero() {
-		overlap, overlapErr := h.DB.CheckTimeOverlap(ctx, userID, actData.StartedAt, actData.EndedAt)
-		if overlapErr != nil {
-			slog.Error("import_url: time overlap check failed", "error", overlapErr)
-		} else if overlap != nil {
-			warnings = append(warnings, "time_overlap:"+overlap.ID)
-		}
-	}
+	overlapID := h.uploadOverlapID(ctx, userID, actData)
 
 	// Delegate duplicate detection + insert to ImportService
 	result, processErr := h.ImportService.ProcessActivity(ctx, userID, actData, fileBytes, importer.ImportMetadata{SourcePlatform: "url", ConflictStrategy: conflictStrategy})
 	if processErr != nil {
-		slog.Error("import_url: process activity failed", "error", processErr)
+		slog.Error("import_url: process activity failed", "reason", importdiag.LogReason(processErr))
 		tracker.Error(ctx, processErr)
-		return nil, &importError{importErrGeneral, "failed to process activity"}
+		return nil, &importError{importErrGeneral, importdiag.SafeErrorReason(processErr)}
 	}
 
 	// enriched/replaced are successful operations — mark as completed
 	if !result.ResumeStorage && (result.Status == "enriched" || result.Status == "replaced") {
-		slog.Info("import_url: activity enriched/replaced", "status", result.Status, "id", result.ActivityID)
+		slog.Info("import_url: activity enriched/replaced", "id", result.ActivityID, "status", result.Status)
 		if result.ShouldPostProcess() {
 			if postErr := h.ImportService.PostProcess(ctx, userID, result.ActivityID, actData, "", format, filename, result.Origin()); postErr != nil {
 				tracker.Error(ctx, postErr)
-				return nil, &importError{importErrGeneral, "failed to process activity"}
+				return nil, &importError{importErrGeneral, importdiag.SafeErrorReason(postErr)}
 			}
 		}
 		tracker.Completed(ctx, result.ActivityID)
@@ -416,29 +415,29 @@ func (h *Handler) importFileBytes(ctx context.Context, userID string, fileBytes 
 			}),
 		}, bytes.NewReader(fileBytes))
 		if putErr != nil {
-			slog.Error("import_url: ShadowFS.Put failed", "error", putErr)
+			slog.Error("import_url: ShadowFS.Put failed", "reason", importdiag.LogReason(putErr))
 			tracker.Error(ctx, putErr)
-			return nil, &importError{importErrStorage, "failed to store file"}
+			return nil, &importError{importErrStorage, importdiag.SafeErrorReason(putErr)}
 		}
 		fileID = rec.ID
 	}
 
 	if format == "fit" && actData.UserProfileImport != nil {
 		if profErr := h.DB.SetUserProfileFieldsIfNull(ctx, userID, actData.UserProfileImport); profErr != nil {
-			slog.Warn("import_url: set user profile fields failed", "error", profErr)
+			slog.Warn("import_url: set user profile fields failed", "reason", importdiag.LogReason(profErr))
 		}
 	}
 
 	activity, getErr := h.DB.GetActivity(ctx, result.ActivityID)
 	if getErr != nil || activity == nil {
-		slog.Error("import_url: failed to fetch inserted activity", "id", result.ActivityID, "error", getErr)
-		tracker.Error(ctx, fmt.Errorf("failed to fetch inserted activity"))
-		return nil, &importError{importErrGeneral, "failed to fetch inserted activity"}
+		slog.Error("import_url: failed to fetch inserted activity", "id", result.ActivityID, "reason", importdiag.LogReason(getErr))
+		tracker.Error(ctx, fmt.Errorf("database error"))
+		return nil, &importError{importErrGeneral, "database error"}
 	}
 
 	if postErr := h.ImportService.PostProcess(ctx, userID, result.ActivityID, actData, fileID, format, filename, result.Origin()); postErr != nil {
 		tracker.Error(ctx, postErr)
-		return nil, &importError{importErrGeneral, "failed to process activity"}
+		return nil, &importError{importErrGeneral, importdiag.SafeErrorReason(postErr)}
 	}
 
 	tracker.Completed(ctx, result.ActivityID)
@@ -449,13 +448,8 @@ func (h *Handler) importFileBytes(ctx context.Context, userID string, fileBytes 
 		full = activity
 	}
 
-	slog.Info("import_url: activity imported",
-		"id", result.ActivityID,
-		"sport", actData.SportType,
-		"format", format,
-		"filename", filename,
-	)
-	return &importBytesResult{Activity: full, Warnings: warnings}, nil
+	slog.Info("import_url: activity imported", "id", result.ActivityID, "format", importdiag.FileFormat(format))
+	return &importBytesResult{Activity: full, OverlapActivityID: overlapID}, nil
 }
 
 // isPrivateIP returns true if the given net.IP is in a private/loopback/link-local range.
@@ -529,4 +523,35 @@ func isBlockedIP(ipStr string) bool {
 	}
 
 	return false
+}
+
+func readImportDownload(w http.ResponseWriter, dlResp *http.Response, maxDownload int64) ([]byte, bool) {
+	if dlResp.StatusCode < 200 || dlResp.StatusCode >= 300 {
+		reason := "network request failed"
+		switch dlResp.StatusCode {
+		case http.StatusTooManyRequests:
+			reason = "rate limited"
+		case http.StatusForbidden, http.StatusUnauthorized:
+			reason = "permission denied"
+		}
+		httputil.WriteError(w, http.StatusBadGateway, "Download Failed", reason, "")
+		return nil, false
+	}
+	if dlResp.ContentLength > maxDownload {
+		httputil.WriteError(w, http.StatusRequestEntityTooLarge, "Payload Too Large", "file too large", "")
+		return nil, false
+	}
+	// Chunked responses and incorrect lengths still require a bounded read.
+	limitedReader := io.LimitReader(dlResp.Body, maxDownload+1)
+	fileBytes, err := io.ReadAll(limitedReader)
+	if err != nil {
+		httputil.WriteError(w, http.StatusBadGateway, "Download Failed", importdiag.SafeErrorReason(err), "")
+		return nil, false
+	}
+
+	if int64(len(fileBytes)) > maxDownload {
+		httputil.WriteError(w, http.StatusRequestEntityTooLarge, "Payload Too Large", "file too large", "")
+		return nil, false
+	}
+	return fileBytes, true
 }

@@ -19,9 +19,13 @@ func uploadIdentity(info os.FileInfo, name string) string {
 	return fmt.Sprintf("%s:%d", name, st.Ino)
 }
 func lockUpload(dir *os.File) error {
-	if err := unix.Flock(int(dir.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
+	return uploadLockError(unix.Flock(int(dir.Fd()), unix.LOCK_EX|unix.LOCK_NB))
+}
+
+func uploadLockError(err error) error {
+	if err != nil {
 		if err == unix.EWOULDBLOCK {
-			return ErrUploadDirUnavailable
+			return ErrUploadDirBusy
 		}
 		return ErrImportLockUnavailable
 	}

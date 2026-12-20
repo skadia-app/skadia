@@ -1,4 +1,5 @@
-import { apiClient } from './client'
+import { apiClient, apiUpload } from './client'
+import { isImportReason } from '@/lib/importDiagnostics'
 
 // ---------------------------------------------------------------------------
 // Types
@@ -99,9 +100,28 @@ export async function deleteQueueItem(id: string): Promise<void> {
   return apiClient<void>(`/import-queue/${id}`, { method: 'DELETE' })
 }
 
-export async function uploadMedia(files: File[]): Promise<MediaUploadResult> {
-  const { apiUpload } = await import('./client')
+export async function uploadMedia(files: File[], signal?: AbortSignal): Promise<MediaUploadResult> {
   const fd = new FormData()
   for (const f of files) fd.append('files', f)
-  return apiUpload<MediaUploadResult>('/upload/media', fd)
+  const response = await apiUpload<{ results: Omit<MediaUploadResultItem, 'filename'>[] }>('/upload/media', fd, {
+    signal,
+  })
+  // One result per multipart file, in submission order. Only display the name
+  // selected locally, even when an older server echoes a name or an error.
+  return {
+    results: files.map((file, index) => {
+      const item = response.results?.[index]
+      if (!item) return { filename: file.name, status: 'error', error: 'processing failed' }
+      return {
+        filename: file.name,
+        status: item.status,
+        activity_id: item.activity_id,
+        activity_title: item.activity_title,
+        queue_id: item.queue_id,
+        queue_type: item.queue_type,
+        error: isImportReason(item.error) ? item.error : undefined,
+        error_code: item.error_code,
+      }
+    }),
+  }
 }

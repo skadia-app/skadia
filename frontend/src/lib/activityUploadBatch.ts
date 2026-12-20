@@ -1,4 +1,5 @@
 import { ApiError } from '@/api/client'
+import { importRequestReason } from './importDiagnostics'
 
 export type UploadEntryState =
   | 'waiting'
@@ -17,7 +18,7 @@ export interface UploadBatchEntry {
   state: UploadEntryState
   /** Activity created, updated, or matched as duplicate by the server. */
   activityId?: string
-  /** Server-provided reason, set for `failed` entries only. */
+  /** Registered import reason, set for `failed` entries only. */
   error?: string
   /** HTTP status of a `failed` entry whose response carried no usable reason. */
   httpStatus?: number
@@ -47,10 +48,8 @@ const SETTLED_STATES: ReadonlySet<UploadEntryState> = new Set([
   'failed',
 ])
 
-// The upload handler answers 400 "unsupported or unreadable file: <cause>" and
-// carries no machine-readable code. Only the "unsupported format" causes (plain
-// and after .gz decompression) mean the format is not supported; corrupt or
-// oversized .gz data ("decompress .gz: ...") is a failure with a reason.
+// Older servers append the filename to the unsupported format cause.
+// Only use the prefix to identify the outcome, never to display the detail.
 const UNSUPPORTED_DETAIL_PREFIX = 'unsupported or unreadable file: unsupported format'
 
 function asRecord(value: unknown): Record<string, unknown> | undefined {
@@ -92,18 +91,17 @@ export function classifyUploadResponse(response: unknown): UploadOutcome {
   return { state: 'imported', activityId }
 }
 
-/** Maps a rejected upload request to a per-file outcome, keeping the server's reason. */
 export function classifyUploadError(err: unknown): UploadOutcome {
+  const reason = importRequestReason(err)
+  if (reason === 'unsupported format') return { state: 'unsupported' }
+  if (reason) return { state: 'failed', error: reason }
   if (err instanceof ApiError) {
-    const detail = stringField(err.json, 'detail') ?? stringField(err.json, 'message') ?? stringField(err.json, 'error')
-    if (err.status === 400 && detail?.startsWith(UNSUPPORTED_DETAIL_PREFIX)) {
+    if (err.status === 400 && stringField(err.json, 'detail')?.startsWith(UNSUPPORTED_DETAIL_PREFIX)) {
       return { state: 'unsupported' }
     }
-    // Non-JSON bodies (for example HTML from a reverse proxy) are not shown; the
-    // caller renders a generic message with the status instead.
-    return detail ? { state: 'failed', error: detail } : { state: 'failed', httpStatus: err.status }
+    return { state: 'failed', httpStatus: err.status }
   }
-  return { state: 'failed', error: err instanceof Error ? err.message : String(err) }
+  return { state: 'failed', error: 'processing failed' }
 }
 
 export function isSettledState(state: UploadEntryState): boolean {

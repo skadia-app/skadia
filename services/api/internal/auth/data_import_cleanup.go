@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/skadia-app/skadia/services/api/internal/gdprartifacts"
 )
 
@@ -147,7 +148,7 @@ func (h *Handler) cleanupStaleImportJobs(ctx context.Context) error {
 		FROM background_jobs
 		WHERE job_type = 'data_import'
 		  AND status = 'uploading'
-		  AND (metadata #>> '{import_upload,expires_at}')::timestamptz < NOW()`)
+		  AND (metadata #>> '{import_upload,expires_at}')::timestamptz <= clock_timestamp()`)
 	if err != nil {
 		errs = append(errs, fmt.Errorf("data import cleanup: query expired multipart uploads: %w", err))
 		return errors.Join(errs...)
@@ -162,25 +163,63 @@ func (h *Handler) cleanupStaleImportJobs(ctx context.Context) error {
 	}
 	expiredUploads.Close()
 	for _, e := range uploads {
-		if h.ArtifactStore == nil {
-			continue
-		}
-		h.abortIncompleteArtifactUploads(ctx, "import", e.userID, e.id)
-		if err := h.ArtifactStore.DeletePrefix(ctx, gdprartifacts.ArtifactPrefix{Kind: "import", UserID: e.userID, JobID: e.id}); err != nil {
-			slog.Warn("data import cleanup: delete expired multipart artifacts failed", "job_id", e.id, "error", err)
-			continue
-		}
-		_ = h.releaseGDPRArtifactCapacity(ctx, e.id, e.userID, 0)
-		if _, err := pool.Exec(ctx, `
-			UPDATE background_jobs
-			SET status = 'failed', error = 'upload_expired', finished_at = NOW(), updated_at = NOW(),
-			    metadata = jsonb_set(COALESCE(metadata, '{}'::jsonb), '{import_upload,state}', to_jsonb('expired'::text), true)
-			WHERE id = $1`, e.id); err != nil {
-			slog.Warn("data import cleanup: mark expired multipart upload failed", "job_id", e.id, "error", err)
+		if err := h.cleanupExpiredImportUpload(ctx, e.id, e.userID); err != nil {
+			errs = append(errs, fmt.Errorf("data import cleanup: expired multipart upload %s: %w", e.id, err))
 		}
 	}
 	h.cleanupFailedImportArtifactsWithoutMetadata(ctx)
 	return errors.Join(errs...)
+}
+
+// cleanupExpiredImportUpload rechecks ownership of the uploading state before
+// deleting staged objects. Starting an import and expiring it serialize on the
+// same job row, so a previously selected job cannot lose its running input.
+func (h *Handler) cleanupExpiredImportUpload(ctx context.Context, jobID, userID string) error {
+	if h.ArtifactStore == nil {
+		return nil
+	}
+	tx, err := h.DB.Pool.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	var lockedJobID string
+	err = tx.QueryRow(ctx, `
+		SELECT id FROM background_jobs
+		WHERE id = $1 AND user_id = $2 AND job_type = 'data_import' AND status = 'uploading'
+		  AND (metadata #>> '{import_upload,expires_at}')::timestamptz <= clock_timestamp()
+		FOR UPDATE`, jobID, userID).Scan(&lockedJobID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if aborter, ok := h.ArtifactStore.(gdprartifacts.IncompleteMultipartAborter); ok {
+		if err := aborter.AbortIncompleteUploads(ctx, gdprartifacts.ArtifactPrefix{Kind: "import", UserID: userID, JobID: jobID}); err != nil {
+			return err
+		}
+	}
+	if err := h.ArtifactStore.DeletePrefix(ctx, gdprartifacts.ArtifactPrefix{Kind: "import", UserID: userID, JobID: jobID}); err != nil {
+		return err
+	}
+	// Release only after deletion, retaining the shared pending-cleanup guard.
+	if _, err := tx.Exec(ctx, `
+		UPDATE gdpr_artifact_reservations r
+		SET committed_bytes = 0, released_at = COALESCE(r.released_at, NOW()), updated_at = NOW()
+		FROM background_jobs j
+		WHERE r.job_id = $1 AND r.user_id = $2 AND j.id = r.job_id
+		  AND NOT (COALESCE(j.metadata, '{}'::jsonb) ? 'pending_artifact_cleanup')`, jobID, userID); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `
+		UPDATE background_jobs
+		SET status = 'failed', error = 'upload_expired', finished_at = NOW(), updated_at = NOW(),
+		    metadata = jsonb_set(COALESCE(metadata, '{}'::jsonb), '{import_upload,state}', to_jsonb('expired'::text), true)
+		WHERE id = $1 AND user_id = $2 AND job_type = 'data_import' AND status = 'uploading'`, jobID, userID); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
 }
 
 func (h *Handler) cleanupFailedImportArtifactsWithoutMetadata(ctx context.Context) {

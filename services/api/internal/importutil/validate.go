@@ -19,6 +19,10 @@ const TempImportDirPrefix = "skadia-import-"
 // missing, expired, legacy-formatted, or not owned by the caller.
 var ErrUploadDirUnavailable = errors.New("upload is no longer available; please upload the export again")
 
+// ErrUploadDirBusy signals that an existing upload is already in use.
+// Callers must verify ownership before exposing this distinction.
+var ErrUploadDirBusy = errors.New("upload is currently in use; try again shortly")
+
 // ErrImportLockUnavailable signals that the server cannot coordinate access
 // to uploads, for example when the temporary filesystem lacks locking.
 var ErrImportLockUnavailable = errors.New("upload directory locking unavailable")
@@ -329,7 +333,7 @@ func (s DirSource) ownedBy(userID string) bool {
 	return err == nil && string(data) == id
 }
 
-func claimDir(path string) (DirSource, error) {
+func openDir(path string) (DirSource, error) {
 	root, err := os.OpenRoot(path)
 	if err != nil {
 		return DirSource{}, ErrUploadDirUnavailable
@@ -339,9 +343,21 @@ func claimDir(path string) (DirSource, error) {
 		root.Close()
 		return DirSource{}, ErrUploadDirUnavailable
 	}
-	src := DirSource{Dir: path, Root: root, lock: lock}
-	if err = lockUpload(lock); err != nil {
+	return DirSource{Dir: path, Root: root, lock: lock}, nil
+}
+
+func claimDir(path string) (DirSource, error) {
+	src, err := openDir(path)
+	if err != nil {
+		return DirSource{}, err
+	}
+	if err = lockUpload(src.lock); err != nil {
 		src.Close()
+		// Cleanup skips an active directory; creation cannot offer a retry
+		// against an upload path it has not returned yet.
+		if errors.Is(err, ErrUploadDirBusy) {
+			return DirSource{}, ErrUploadDirUnavailable
+		}
 		return DirSource{}, err
 	}
 	return src, nil
@@ -351,13 +367,24 @@ func claimDir(path string) (DirSource, error) {
 // Configured roots are trusted, their descendants may change concurrently.
 func OpenImportSource(path, userID string, temp bool, allowed []string) (DirSource, error) {
 	if temp {
-		src, err := claimDir(path)
+		src, err := openDir(path)
 		if err != nil {
 			return DirSource{}, err
 		}
 		if !src.ownedBy(userID) {
 			src.Close()
 			return DirSource{}, ErrUploadDirUnavailable
+		}
+		err = lockUpload(src.lock)
+		// Revalidate the pinned directory before returning either its claim or
+		// its availability. An ownership change keeps the uniform response.
+		if !src.ownedBy(userID) {
+			src.Close()
+			return DirSource{}, ErrUploadDirUnavailable
+		}
+		if err != nil {
+			src.Close()
+			return DirSource{}, err
 		}
 		return src, nil
 	}

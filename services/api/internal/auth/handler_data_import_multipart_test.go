@@ -1150,3 +1150,201 @@ func assertImportCleanup(t *testing.T, store *importCleanupStore, importsDir str
 		t.Errorf("artifact files = %d, want %d", files, wantFiles)
 	}
 }
+
+func TestMultipartImportStartRejectsExpiredCompleteUpload(t *testing.T) {
+	h, userID, store := newMultipartImportHandlerForTest(t)
+	data := minimalImportZip(t)
+	jobID := createMultipartImportSessionForTest(t, h, userID, []multipartExpectedPart{{name: "metadata.zip", role: "metadata", data: data}})
+	uploadMultipartPartForTest(t, h, userID, jobID, "metadata.zip", data, http.StatusAccepted)
+	_, upload, err := h.loadImportUpload(context.Background(), jobID, userID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	setMultipartExpiryForTest(t, h, jobID, time.Now().Add(-time.Minute))
+	w := httptest.NewRecorder()
+	h.DataImportMultipartStart(w, newJobActionRequest(t, userID, http.MethodPost, "/api/v1/auth/data-import/"+jobID+"/start", jobID))
+	if w.Code != http.StatusNotFound || !strings.Contains(w.Body.String(), "not_found") {
+		t.Fatalf("expired start: status=%d body=%s", w.Code, w.Body.String())
+	}
+	assertMultipartStateAndReservationForTest(t, h, jobID, "uploading", false)
+	if store.deletePrefixCalls != 0 {
+		t.Fatal("rejected start deleted staging objects")
+	}
+	stat, err := store.Stat(context.Background(), *upload.Parts[0].Artifact)
+	if err != nil || stat.State != gdprartifacts.ObjectPresent {
+		t.Fatalf("staging object changed: state=%s err=%v", stat.State, err)
+	}
+}
+
+func TestExpiredMultipartCleanupRechecksSelectedJob(t *testing.T) {
+	for _, state := range []string{"running", "queued", "extended", "other-account"} {
+		t.Run(state, func(t *testing.T) {
+			h, userID, store := newMultipartImportHandlerForTest(t)
+			data := minimalImportZip(t)
+			jobID := createMultipartImportSessionForTest(t, h, userID, []multipartExpectedPart{{name: "metadata.zip", role: "metadata", data: data}})
+			setMultipartExpiryForTest(t, h, jobID, time.Now().Add(-time.Minute))
+			// Simulate a candidate collected earlier; the per-job operation must
+			// use the current committed state, not the earlier selection.
+			wantStatus := "uploading"
+			cleanupUserID := userID
+			switch state {
+			case "running", "queued":
+				wantStatus = state
+				if _, err := h.DB.Pool.Exec(context.Background(), `UPDATE background_jobs SET status=$2 WHERE id=$1`, jobID, state); err != nil {
+					t.Fatal(err)
+				}
+			case "extended":
+				setMultipartExpiryForTest(t, h, jobID, time.Now().Add(time.Hour))
+			case "other-account":
+				cleanupUserID = uuid.NewString()
+			}
+			if err := h.cleanupExpiredImportUpload(context.Background(), jobID, cleanupUserID); err != nil {
+				t.Fatal(err)
+			}
+			if store.deletePrefixCalls != 0 {
+				t.Fatalf("unexpected artifact deletion: %d", store.deletePrefixCalls)
+			}
+			assertMultipartStateAndReservationForTest(t, h, jobID, wantStatus, false)
+		})
+	}
+}
+
+func TestExpiredMultipartCleanupDeleteFailureCanRetry(t *testing.T) {
+	h, userID, store := newMultipartImportHandlerForTest(t)
+	data := minimalImportZip(t)
+	jobID := createMultipartImportSessionForTest(t, h, userID, []multipartExpectedPart{{name: "metadata.zip", role: "metadata", data: data}})
+	uploadMultipartPartForTest(t, h, userID, jobID, "metadata.zip", data, http.StatusAccepted)
+	setMultipartExpiryForTest(t, h, jobID, time.Now().Add(-time.Minute))
+	store.failDeletePrefix = true
+	if err := h.cleanupExpiredImportUpload(context.Background(), jobID, userID); err == nil {
+		t.Fatal("cleanup did not report deletion failure")
+	}
+	assertMultipartStateAndReservationForTest(t, h, jobID, "uploading", false)
+	store.failDeletePrefix = false
+	if err := h.cleanupExpiredImportUpload(context.Background(), jobID, userID); err != nil {
+		t.Fatal(err)
+	}
+	assertMultipartStateAndReservationForTest(t, h, jobID, "failed", true)
+	if err := assertImportArtifactPrefixMissing(t, store.LocalStore, userID, jobID); err != nil {
+		t.Fatal(err)
+	}
+	calls := store.deletePrefixCalls
+	if err := h.cleanupExpiredImportUpload(context.Background(), jobID, userID); err != nil {
+		t.Fatal(err)
+	}
+	if store.deletePrefixCalls != calls {
+		t.Fatal("completed cleanup attempted another deletion")
+	}
+}
+
+func setMultipartExpiryForTest(t *testing.T, h *Handler, jobID string, expiresAt time.Time) {
+	t.Helper()
+	// Use valid JSON time encoding, rather than PostgreSQL's text timestamp.
+	if _, err := h.DB.Pool.Exec(context.Background(), `
+		UPDATE background_jobs SET metadata = jsonb_set(metadata, '{import_upload,expires_at}', to_jsonb($2::text), true)
+		WHERE id=$1`, jobID, expiresAt.UTC().Format(time.RFC3339Nano)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func assertMultipartStateAndReservationForTest(t *testing.T, h *Handler, jobID, wantStatus string, wantReleased bool) {
+	t.Helper()
+	var status string
+	var released bool
+	if err := h.DB.Pool.QueryRow(context.Background(), `
+		SELECT j.status, r.released_at IS NOT NULL FROM background_jobs j
+		JOIN gdpr_artifact_reservations r ON r.job_id=j.id AND r.user_id::text=j.user_id
+		WHERE j.id=$1`, jobID).Scan(&status, &released); err != nil {
+		t.Fatal(err)
+	}
+	if status != wantStatus || released != wantReleased {
+		t.Fatalf("job/reservation = %s/%t, want %s/%t", status, released, wantStatus, wantReleased)
+	}
+}
+
+func TestMultipartImportStartRechecksExpiryAfterArtifactPreflight(t *testing.T) {
+	h, userID, store := newMultipartImportHandlerForTest(t)
+	data := minimalImportZip(t)
+	jobID := createMultipartImportSessionForTest(t, h, userID, []multipartExpectedPart{{name: "metadata.zip", role: "metadata", data: data}})
+	uploadMultipartPartForTest(t, h, userID, jobID, "metadata.zip", data, http.StatusAccepted)
+	_, upload, err := h.loadImportUpload(context.Background(), jobID, userID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	preflightReached := false
+	h.ArtifactStore = &expiryBeforeStartStore{
+		recordingArtifactStore: store,
+		afterOpen: func() {
+			preflightReached = true
+			// Advance the persisted deadline after the initial load succeeds,
+			// without sleeping or introducing concurrent test work.
+			setMultipartExpiryForTest(t, h, jobID, time.Now().Add(-time.Minute))
+		},
+	}
+	w := httptest.NewRecorder()
+	h.DataImportMultipartStart(w, newJobActionRequest(t, userID, http.MethodPost, "/api/v1/auth/data-import/"+jobID+"/start", jobID))
+	if !preflightReached {
+		t.Fatal("start did not reach artifact preflight")
+	}
+	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "start_conflict") {
+		t.Fatalf("start after expiry: status=%d body=%s", w.Code, w.Body.String())
+	}
+	assertMultipartStateAndReservationForTest(t, h, jobID, "uploading", false)
+	stat, err := store.Stat(context.Background(), *upload.Parts[0].Artifact)
+	if err != nil || stat.State != gdprartifacts.ObjectPresent {
+		t.Fatalf("staging object changed: state=%s err=%v", stat.State, err)
+	}
+}
+
+type expiryBeforeStartStore struct {
+	*recordingArtifactStore
+	afterOpen func()
+}
+
+func (s *expiryBeforeStartStore) OpenReaderAt(ctx context.Context, ref gdprartifacts.ObjectRef) (gdprartifacts.SizedReaderAt, error) {
+	reader, err := s.recordingArtifactStore.OpenReaderAt(ctx, ref)
+	if err == nil && s.afterOpen != nil {
+		afterOpen := s.afterOpen
+		s.afterOpen = nil
+		afterOpen()
+	}
+	return reader, err
+}
+
+func TestExpiredMultipartCleanupAbortFailureCanRetry(t *testing.T) {
+	h, userID, store := newMultipartImportHandlerForTest(t)
+	data := minimalImportZip(t)
+	jobID := createMultipartImportSessionForTest(t, h, userID, []multipartExpectedPart{{name: "metadata.zip", role: "metadata", data: data}})
+	setMultipartExpiryForTest(t, h, jobID, time.Now().Add(-time.Minute))
+	abortStore := &retryMultipartAbortStore{recordingArtifactStore: store, failAbort: true}
+	h.ArtifactStore = abortStore
+	if err := h.cleanupExpiredImportUpload(context.Background(), jobID, userID); err == nil {
+		t.Fatal("cleanup did not report incomplete-upload abort failure")
+	}
+	assertMultipartStateAndReservationForTest(t, h, jobID, "uploading", false)
+	if abortStore.calls != 1 || store.deletePrefixCalls != 0 {
+		t.Fatalf("abort/delete calls=%d/%d, want 1/0", abortStore.calls, store.deletePrefixCalls)
+	}
+	abortStore.failAbort = false
+	if err := h.cleanupExpiredImportUpload(context.Background(), jobID, userID); err != nil {
+		t.Fatal(err)
+	}
+	assertMultipartStateAndReservationForTest(t, h, jobID, "failed", true)
+	if abortStore.calls != 2 || store.deletePrefixCalls != 1 {
+		t.Fatalf("abort/delete calls=%d/%d, want 2/1", abortStore.calls, store.deletePrefixCalls)
+	}
+}
+
+type retryMultipartAbortStore struct {
+	*recordingArtifactStore
+	failAbort bool
+	calls     int
+}
+
+func (s *retryMultipartAbortStore) AbortIncompleteUploads(context.Context, gdprartifacts.ArtifactPrefix) error {
+	s.calls++
+	if s.failAbort {
+		return errors.New("temporary provider failure")
+	}
+	return nil
+}

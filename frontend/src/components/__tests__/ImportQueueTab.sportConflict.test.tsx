@@ -229,17 +229,17 @@ describe('ImportQueueTab sport conflict tuples', () => {
     expect(await screen.findByRole('button', { name: 'Apply' })).toBeInTheDocument()
   })
 
-  it('shows the problem detail or a generic message for other errors', async () => {
+  it('drops unregistered response details and proxy text for other errors', async () => {
     const platform = { sportType: 'cycling', subType: 'road' }
     mocks.resolveSportConflict.mockRejectedValueOnce(
-      new ApiError(500, '{"detail":"failed to resolve conflict"}', { detail: 'failed to resolve conflict' }),
+      new ApiError(500, 'private body', { detail: 'synthetic-private-label' }),
     )
     await renderQueue(conflictItem(platform, { sportType: 'running' }))
 
     fireEvent.click(screen.getByRole('button', { name: label(platform) }))
     await waitFor(() =>
       expect(mocks.addToast).toHaveBeenLastCalledWith(
-        expect.objectContaining({ type: 'error', message: 'failed to resolve conflict' }),
+        expect.objectContaining({ type: 'error', message: i18n.t('importsPage.diagnostics.failed') }),
       ),
     )
 

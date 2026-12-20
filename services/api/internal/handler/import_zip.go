@@ -33,6 +33,10 @@ var errInvalidZones = errors.New("privacy zones not recognized")
 // that directory path. The caller is responsible for removing the directory
 // when done.
 func extractZipToTempDir(r io.Reader, userID string) (string, error) {
+	return extractZipToTempDirWithExtractor(r, userID, extractZipEntry)
+}
+
+func extractZipToTempDirWithExtractor(r io.Reader, userID string, extract func(*os.Root, *zip.File, int64) (int64, error)) (string, error) {
 	data, err := io.ReadAll(io.LimitReader(r, maxZIPUploadBytes+1))
 	if err != nil {
 		return "", fmt.Errorf("read upload: %w", err)
@@ -49,6 +53,10 @@ func extractZipToTempDir(r io.Reader, userID string) (string, error) {
 	source, err := importutil.OpenImportSource(tmpDir, userID, true, nil)
 	if err != nil {
 		importutil.RemoveUserTempImportDir(tmpDir, userID)
+		// The client has not received an upload path to retry yet.
+		if errors.Is(err, importutil.ErrUploadDirBusy) {
+			return "", importutil.ErrUploadDirUnavailable
+		}
 		return "", err
 	}
 	defer source.Close()
@@ -66,9 +74,14 @@ func extractZipToTempDir(r io.Reader, userID string) (string, error) {
 			_ = source.RemoveUpload()
 			return "", errInvalidZones
 		}
-		written, err := extractZipEntry(root, f, maxTotalExtractedBytes-totalExtracted)
+		written, err := extract(root, f, maxTotalExtractedBytes-totalExtracted)
 		totalExtracted += written
 		if err != nil {
+			// Storage exhaustion does not make an otherwise valid zone file invalid.
+			if zipStorageUnavailable(err) {
+				_ = source.RemoveUpload()
+				return "", err
+			}
 			if zone {
 				_ = source.RemoveUpload()
 				return "", errInvalidZones
@@ -157,6 +170,11 @@ func extractZipEntry(root *os.Root, f *zip.File, remainingBudget int64) (int64, 
 	return n, closeErr
 }
 
+func zipStorageUnavailable(err error) bool {
+	return errors.Is(err, syscall.ENOSPC) || errors.Is(err, syscall.EDQUOT) ||
+		errors.Is(err, importutil.ErrImportLockUnavailable) || errors.Is(err, importutil.ErrUploadDirUnavailable)
+}
+
 func writeZIPProblem(w http.ResponseWriter, path string, err error) {
 	if errors.Is(err, errInvalidZones) {
 		httputil.WriteProblem(w, 400, "Bad Request", errInvalidZones.Error(), "privacy_zones_invalid", path)
@@ -167,7 +185,7 @@ func writeZIPProblem(w http.ResponseWriter, path string, err error) {
 		httputil.WriteProblem(w, http.StatusRequestEntityTooLarge, "Payload Too Large", "file too large", "import_file_too_large", path)
 		return
 	}
-	if errors.Is(err, importutil.ErrImportLockUnavailable) || errors.Is(err, importutil.ErrUploadDirUnavailable) {
+	if zipStorageUnavailable(err) {
 		writeImportStorageUnavailable(w, path)
 		return
 	}
