@@ -787,3 +787,138 @@ func TestSimulateAndApplyOverrideTagRemovalsAndAggregateCount(t *testing.T) {
 			customLinked, customRemoval, ebikeLinked)
 	}
 }
+
+func TestRulesAndPreviewRespectFusionPrimaryGear(t *testing.T) {
+	db, ctx := openAutomationTestDB(t)
+	owner := insertAutomationTestUser(t, db, ctx)
+
+	var fusionGear, ruleGear string
+	if err := db.Pool.QueryRow(ctx, `INSERT INTO gear(user_id,name,type,scope) VALUES($1,'Fusion Bike','bike','bike') RETURNING id`, owner).Scan(&fusionGear); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Pool.QueryRow(ctx, `INSERT INTO gear(user_id,name,type,scope) VALUES($1,'Rule Bike','bike','bike') RETURNING id`, owner).Scan(&ruleGear); err != nil {
+		t.Fatal(err)
+	}
+
+	fusionAct := insertTagConditionActivity(t, db, ctx, owner, "cycling")
+	ruleAct := insertTagConditionActivity(t, db, ctx, owner, "cycling")
+	if err := database.SetPrimaryGearForActivityTx(ctx, db.Pool, fusionAct, fusionGear, "fusion"); err != nil {
+		t.Fatal(err)
+	}
+	if err := database.SetPrimaryGearForActivityTx(ctx, db.Pool, ruleAct, fusionGear, "rule"); err != nil {
+		t.Fatal(err)
+	}
+
+	gearRule, err := db.CreateRule(ctx, owner, &model.AutomationRuleCreate{
+		Name:             "Assign Rule Bike",
+		Priority:         1,
+		TriggerEvent:     "on_enrichment_complete",
+		ApplyRetroactive: true,
+		Conditions:       json.RawMessage(`[{"field":"sport_type","op":"eq","value":"cycling"}]`),
+		Actions:          json.RawMessage(`[{"action":"set_gear","params":{"gear_id":"` + ruleGear + `"}}]`),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cascadeRule, err := db.CreateRule(ctx, owner, &model.AutomationRuleCreate{
+		Name:             "Cascade On Rule Bike",
+		Priority:         2,
+		TriggerEvent:     "on_enrichment_complete",
+		ApplyRetroactive: true,
+		Conditions:       json.RawMessage(`[{"field":"gear_id","op":"eq","value":"` + ruleGear + `"}]`),
+		Actions:          json.RawMessage(`[{"action":"set_name","params":{"template":"Switched to {gear_name}"}}]`),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Preview (compare=false and compare=true) must mark fusion gear as protected
+	// and must not trigger the cascading rule on the fusion activity, while still
+	// executing both rules on the rule-sourced control activity.
+	for _, compare := range []bool{false, true} {
+		sim, err := SimulateSavedRules(ctx, db, owner, "", compare, 0, 10)
+		if err != nil {
+			t.Fatalf("SimulateSavedRules(compare=%v): %v", compare, err)
+		}
+		matches := sim["matches"].([]map[string]any)
+		byAct := map[string][]map[string]any{}
+		for _, m := range matches {
+			byAct[m["activity_id"].(string)] = m["rules"].([]map[string]any)
+		}
+		fusionHits := byAct[fusionAct]
+		if len(fusionHits) != 1 || fusionHits[0]["rule_name"] != "Assign Rule Bike" || fusionHits[0]["suppressed"] != true || fusionHits[0]["reason"] != "manual_assignment" {
+			t.Fatalf("compare=%v fusion preview hits = %+v, want 1 suppressed manual_assignment hit", compare, fusionHits)
+		}
+		ruleHits := byAct[ruleAct]
+		if len(ruleHits) != 2 || ruleHits[0]["suppressed"] != false || ruleHits[1]["rule_name"] != "Cascade On Rule Bike" || ruleHits[1]["suppressed"] != false {
+			t.Fatalf("compare=%v rule preview hits = %+v, want 2 executable hits", compare, ruleHits)
+		}
+		if compare {
+			diff, ok := sim["comparison"].(comparison)
+			if !ok {
+				t.Fatalf("compare=true: comparison has type %T, want comparison", sim["comparison"])
+			}
+			// Legacy vs. current matchers must emit zero diffs for fusionAct;
+			// only ruleAct's cascading title rule appears as added (legacy has no cascade).
+			if diff.Added != 1 || diff.Removed != 0 || diff.Changed != 0 || diff.Skipped != 0 || len(diff.Items) != 1 {
+				t.Fatalf("compare=true: unexpected comparison diff = %+v", diff)
+			}
+			if item := diff.Items[0]; item.ActivityID != ruleAct || item.RuleID != cascadeRule.ID || item.Kind != "added" {
+				t.Fatalf("compare=true: unexpected diff item = %+v, want ruleAct (%s) / cascadeRule (%s) / added", item, ruleAct, cascadeRule.ID)
+			}
+		}
+	}
+
+	allRules, err := db.ListRules(ctx, owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Live execution (on_enrichment_complete and manual) must preserve fusion gear
+	// and skip cascading rules.
+	for _, occ := range []Occasion{Enriched, Manual} {
+		changed, err := ApplyRulesToActivity(ctx, db, fusionAct, owner, allRules, occ)
+		if err != nil {
+			t.Fatalf("ApplyRulesToActivity(fusion, %s): %v", occ, err)
+		}
+		if changed {
+			t.Fatalf("ApplyRulesToActivity(fusion, %s) changed=true, want false", occ)
+		}
+	}
+	var gotGear, gotSource string
+	if err := db.Pool.QueryRow(ctx, `SELECT gear_id::text, source FROM activity_gear_assignments WHERE activity_id=$1 AND role_key='primary'`, fusionAct).Scan(&gotGear, &gotSource); err != nil {
+		t.Fatal(err)
+	}
+	if gotGear != fusionGear || gotSource != "fusion" {
+		t.Fatalf("fusion activity gear = %s/%s, want %s/fusion", gotGear, gotSource, fusionGear)
+	}
+	var timesApplied int
+	if err := db.Pool.QueryRow(ctx, `SELECT times_applied FROM automation_rules WHERE id=$1`, gearRule.ID).Scan(&timesApplied); err != nil {
+		t.Fatal(err)
+	}
+	if timesApplied != 0 {
+		t.Fatalf("gearRule times_applied = %d after fusion-only runs, want 0", timesApplied)
+	}
+
+	// Control activity with source='rule' is updated and cascades.
+	changed, err := ApplyRulesToActivity(ctx, db, ruleAct, owner, allRules, Enriched)
+	if err != nil {
+		t.Fatalf("ApplyRulesToActivity(rule, Enriched): %v", err)
+	}
+	if !changed {
+		t.Fatalf("ApplyRulesToActivity(rule, Enriched) changed=false, want true")
+	}
+	if err := db.Pool.QueryRow(ctx, `SELECT gear_id::text, source FROM activity_gear_assignments WHERE activity_id=$1 AND role_key='primary'`, ruleAct).Scan(&gotGear, &gotSource); err != nil {
+		t.Fatal(err)
+	}
+	if gotGear != ruleGear || gotSource != "rule" {
+		t.Fatalf("rule activity gear = %s/%s, want %s/rule", gotGear, gotSource, ruleGear)
+	}
+	input, err := db.GetOwnedRuleInput(ctx, owner, ruleAct)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if input["title"] != "Switched to Rule Bike" {
+		t.Fatalf("rule activity title = %v, want Switched to Rule Bike", input["title"])
+	}
+}

@@ -184,13 +184,13 @@ type tagInfo struct {
 	systemCode string
 }
 type RuleEvalState struct {
-	templateOptions                      rules.TemplateOptions
-	lookup                               StateLookup
-	assigned                             map[string]string
-	removed                              []string
-	overrideTagRemovals                  bool
-	values                               map[string]any
-	eligibleGear                         []string
-	gearManual, titleManual, sportManual bool
-	sunBeforeVirtual                     any
+	templateOptions                         rules.TemplateOptions
+	lookup                                  StateLookup
+	assigned                                map[string]string
+	removed                                 []string
+	overrideTagRemovals                     bool
+	values                                  map[string]any
+	eligibleGear                            []string
+	gearProtected, titleManual, sportManual bool
+	sunBeforeVirtual                        any
 }

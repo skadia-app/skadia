@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/enrichment"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
@@ -74,6 +75,98 @@ func TestFusionEnrichmentRules(t *testing.T) {
 				checkPipelineGear(t, db, owner, id, gear, "rule", 0)
 			}
 		})
+	}
+}
+
+func TestFusionEnrichmentRulesPreserveFusionPrimaryGear(t *testing.T) {
+	ctx := t.Context()
+	h, db, owner, _ := systemSyncHandlerEnv(t)
+	probe := &fusionWeatherProbe{}
+	h.Stage1Deps = &enrichment.Stage1Deps{Weather: probe, Geocoder: offlineImport{}}
+	start := time.Date(2026, 3, 10, 10, 0, 0, 0, time.UTC)
+
+	fusionGear := pipelineGear(t, db, owner, "Fusion Selected Bike", false)
+	ruleGear := pipelineGear(t, db, owner, "Enrichment Rule Bike", false)
+
+	var gearRuleID, titleRuleID string
+	actions := `[{"action":"set_gear","params":{"gear_id":"` + ruleGear + `"}}]`
+	if err := db.Pool.QueryRow(ctx, `INSERT INTO automation_rules(user_id,name,priority,trigger_event,conditions,actions)
+		VALUES($1,'Override gear after enrichment',1,'on_enrichment_complete','[{"field":"sport_type","op":"eq","value":"cycling"}]'::jsonb,$2::jsonb)
+		RETURNING id::text`,
+		owner, actions).Scan(&gearRuleID); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Pool.QueryRow(ctx, `INSERT INTO automation_rules(user_id,name,priority,trigger_event,conditions,actions)
+		VALUES($1,'Title after enrichment',2,'on_enrichment_complete','[{"field":"sport_type","op":"eq","value":"cycling"}]'::jsonb,'[{"action":"set_name","params":{"template":"Enriched Fusion Ride"}}]'::jsonb)
+		RETURNING id::text`,
+		owner).Scan(&titleRuleID); err != nil {
+		t.Fatal(err)
+	}
+
+	var id string
+	if err := db.Pool.QueryRow(ctx, `INSERT INTO activities(user_id,sport_type,started_at,ended_at,has_gps)
+		VALUES($1,'cycling',$2,$3,true) RETURNING id`, owner, start, start.Add(time.Hour)).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	if err := database.SetPrimaryGearForActivityTx(ctx, db.Pool, id, fusionGear, "fusion"); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.RefreshGearAndDependentUsageStatsOwnerVerified(ctx, fusionGear); err != nil {
+		t.Fatal(err)
+	}
+
+	unlock, err := db.AcquireActivityPostProcessLock(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unlock()
+
+	data := &model.ActivityData{
+		SportType: "cycling", HasGPS: true, StartLat: 21, StartLng: 22,
+		StartedAt: start, EndedAt: start.Add(time.Hour), ElapsedTimeS: 3600,
+	}
+	if err := h.runFusionEnrichment(ctx, owner, id, data, nil); err != nil {
+		t.Fatalf("runFusionEnrichment: %v", err)
+	}
+	if probe.calls != 1 {
+		t.Fatalf("weather probe calls = %d, want 1", probe.calls)
+	}
+
+	// Verify enrichment rules actually evaluated: companion title rule applied,
+	// while the set_gear rule matched without mutating the protected fusion gear.
+	var title string
+	if err := db.Pool.QueryRow(ctx, `SELECT title FROM activities WHERE id = $1`, id).Scan(&title); err != nil {
+		t.Fatal(err)
+	}
+	if title != "Enriched Fusion Ride" {
+		t.Fatalf("activity title = %q, want %q", title, "Enriched Fusion Ride")
+	}
+	var gearRuleEvaluated bool
+	var gearRuleMatched, gearRuleApplied int
+	if err := db.Pool.QueryRow(ctx, `SELECT last_evaluated_at IS NOT NULL, last_matched_count, times_applied FROM automation_rules WHERE id = $1`, gearRuleID).
+		Scan(&gearRuleEvaluated, &gearRuleMatched, &gearRuleApplied); err != nil {
+		t.Fatal(err)
+	}
+	if !gearRuleEvaluated || gearRuleMatched != 1 || gearRuleApplied != 0 {
+		t.Fatalf("gear rule stats = (evaluated=%v, matched=%d, applied=%d), want (true, 1, 0)",
+			gearRuleEvaluated, gearRuleMatched, gearRuleApplied)
+	}
+	var titleRuleApplied int
+	if err := db.Pool.QueryRow(ctx, `SELECT times_applied FROM automation_rules WHERE id = $1`, titleRuleID).Scan(&titleRuleApplied); err != nil {
+		t.Fatal(err)
+	}
+	if titleRuleApplied != 1 {
+		t.Fatalf("title rule times_applied = %d, want 1", titleRuleApplied)
+	}
+
+	// Primary gear selected during fusion must survive on_enrichment_complete rules.
+	checkPipelineGear(t, db, owner, id, fusionGear, "fusion", 0)
+	var ruleGearCount int
+	if err := db.Pool.QueryRow(ctx, `SELECT total_activities FROM gear WHERE id = $1`, ruleGear).Scan(&ruleGearCount); err != nil {
+		t.Fatal(err)
+	}
+	if ruleGearCount != 0 {
+		t.Fatalf("ruleGear total_activities = %d, want 0", ruleGearCount)
 	}
 }
 

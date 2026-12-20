@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
@@ -93,11 +94,30 @@ func SetPrimaryGearForActivityIfUnsetTx(ctx context.Context, q Querier, activity
 	return nil
 }
 
+// protectedPrimaryGearSources lists activity_gear_assignments.source values
+// that automated rule or import writes must not overwrite or clear:
+//   - "user": explicit manual assignment in the UI.
+//   - "fusion": primary gear explicitly chosen or inherited during activity fusion.
+var protectedPrimaryGearSources = []string{"user", "fusion"}
+
+// ProtectedPrimaryGearSources returns a copy of the primary gear assignment
+// sources that automated rules and imports must not overwrite or clear.
+func ProtectedPrimaryGearSources() []string {
+	return slices.Clone(protectedPrimaryGearSources)
+}
+
+// IsProtectedPrimaryGearSource reports whether an existing primary
+// activity_gear_assignments.source must be preserved against automated writes.
+func IsProtectedPrimaryGearSource(source string) bool {
+	return slices.Contains(protectedPrimaryGearSources, source)
+}
+
 // SetPrimaryGearForActivityRespectingUserTx upserts the rule-driven primary
-// gear for the user's activity without overwriting a manual (source = 'user')
-// assignment. The target gear must belong to the activity owner. changed is
-// true only when a row was inserted or updated; oldGearID is the previous
-// primary gear ("" when none existed).
+// gear for the user's activity without overwriting a protected primary
+// assignment (source in ProtectedPrimaryGearSources: 'user' or 'fusion').
+// The target gear must belong to the activity owner. changed is true only when
+// a row was inserted or updated; oldGearID is the previous primary gear (""
+// when none existed).
 func SetPrimaryGearForActivityRespectingUserTx(ctx context.Context, q Querier, activityID, userID, gearID, source string) (changed bool, oldGearID string, err error) {
 	if gearID == "" {
 		return false, "", fmt.Errorf("SetPrimaryGearForActivityRespectingUserTx: gearID must not be empty")
@@ -117,7 +137,7 @@ func SetPrimaryGearForActivityRespectingUserTx(ctx context.Context, q Querier, a
 	case err != nil:
 		return false, "", fmt.Errorf("read primary gear assignment: %w", err)
 	default:
-		if existingSource == "user" || strings.EqualFold(oldGearID, gearID) {
+		if IsProtectedPrimaryGearSource(existingSource) || strings.EqualFold(oldGearID, gearID) {
 			return false, oldGearID, nil
 		}
 	}
@@ -133,21 +153,23 @@ func SetPrimaryGearForActivityRespectingUserTx(ctx context.Context, q Querier, a
 			gear_id    = EXCLUDED.gear_id,
 			source     = EXCLUDED.source,
 			updated_at = now()
-		WHERE activity_gear_assignments.source <> 'user'`,
-		activityID, userID, gearID, source)
+		WHERE NOT (activity_gear_assignments.source = ANY($5::text[]))`,
+		activityID, userID, gearID, source, protectedPrimaryGearSources)
 	if err != nil {
 		return false, oldGearID, fmt.Errorf("set primary gear assignment: %w", err)
 	}
 	return ct.RowsAffected() > 0, oldGearID, nil
 }
 
-// ClearPrimaryGearForActivityRespectingUserTx removes a non-manual primary
-// gear assignment of the user's activity. Manual (source = 'user') rows stay.
+// ClearPrimaryGearForActivityRespectingUserTx removes a non-protected primary
+// gear assignment of the user's activity. Protected rows (source in
+// ProtectedPrimaryGearSources: 'user' or 'fusion') stay.
 func ClearPrimaryGearForActivityRespectingUserTx(ctx context.Context, q Querier, activityID, userID string) (changed bool, oldGearID string, err error) {
 	err = q.QueryRow(ctx, `
 		DELETE FROM activity_gear_assignments
-		WHERE activity_id = $1::uuid AND user_id = $2::uuid AND role_key = 'primary' AND source <> 'user'
-		RETURNING gear_id::text`, activityID, userID).Scan(&oldGearID)
+		WHERE activity_id = $1::uuid AND user_id = $2::uuid AND role_key = 'primary'
+		  AND NOT (source = ANY($3::text[]))
+		RETURNING gear_id::text`, activityID, userID, protectedPrimaryGearSources).Scan(&oldGearID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, "", nil
 	}

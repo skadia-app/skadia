@@ -73,23 +73,23 @@ type comparison struct {
 
 func loadComparisonDetails(ctx context.Context, tx pgx.Tx, userID string, ids []string, states map[string]*RuleEvalState) error {
 	rows, err := tx.Query(ctx, `SELECT a.id::text,COALESCE(a.title_is_manual,false),
- EXISTS(SELECT FROM activity_gear_assignments WHERE user_id=a.user_id AND activity_id=a.id AND role_key='primary' AND source='user'),
+ EXISTS(SELECT FROM activity_gear_assignments WHERE user_id=a.user_id AND activity_id=a.id AND role_key='primary' AND source = ANY($3::text[])),
  ARRAY(SELECT g.id::text FROM gear g WHERE g.user_id=a.user_id AND
  (NOT g.is_retired OR (g.retired_at IS NOT NULL AND a.started_at::date<=g.retired_at)))
- FROM activities a WHERE a.user_id=$1 AND a.id=ANY($2::uuid[])`, userID, ids)
+ FROM activities a WHERE a.user_id=$1 AND a.id=ANY($2::uuid[])`, userID, ids, database.ProtectedPrimaryGearSources())
 	if err != nil {
 		return err
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var id string
-		var titleManual, gearManual bool
+		var titleManual, gearProtected bool
 		var gear []string
-		if err := rows.Scan(&id, &titleManual, &gearManual, &gear); err != nil {
+		if err := rows.Scan(&id, &titleManual, &gearProtected, &gear); err != nil {
 			return err
 		}
 		g := states[id]
-		g.titleManual, g.gearManual, g.eligibleGear = titleManual, gearManual, gear
+		g.titleManual, g.gearProtected, g.eligibleGear = titleManual, gearProtected, gear
 	}
 	return rows.Err()
 }
@@ -229,7 +229,7 @@ func (g *RuleEvalState) state(r model.AutomationRule, d rules.Decision, input ma
 			target = "gear"
 			if id, _ := value.(string); !slices.Contains(g.eligibleGear, id) {
 				reason = "missing_target"
-			} else if g.gearManual {
+			} else if g.gearProtected {
 				reason = "manual_assignment"
 			} else if g.values["gear_id"] == value {
 				reason = "unchanged"
