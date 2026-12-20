@@ -350,19 +350,22 @@ func (db *DB) refreshGearAndDependentUsageStatsOwnerVerifiedOn(ctx context.Conte
 	return nil
 }
 
-// RefreshGearUsageForActivityMetricChange refreshes usage stats for every gear
-// assigned to the given activity. Called by UpdateActivityParserMetrics and
-// UpdateActivityMetricsWithSportAndModifiers after the activity row is updated.
-// The userID is enforced on both the assignment and the activity to keep the
-// multi-user invariant; rows that do not match are silently ignored.
-func (db *DB) RefreshGearUsageForActivityMetricChange(ctx context.Context, activityID string, userID string) ([]string, error) {
-	rows, err := db.Pool.Query(ctx, `
+// listGearIDsForActivitiesOn returns the distinct, sorted gear IDs assigned to
+// any of activityIDs or their direct child legs (parent_id = ANY(activityIDs))
+// owned by userID. Enforces userID across assignments, activities, and gear,
+// and sorts by gear_id for deterministic lock ordering.
+func listGearIDsForActivitiesOn(ctx context.Context, q Querier, userID string, activityIDs []string) ([]string, error) {
+	if len(activityIDs) == 0 {
+		return nil, nil
+	}
+	rows, err := q.Query(ctx, `
 		SELECT DISTINCT aga.gear_id::text
 		FROM activity_gear_assignments aga
-		JOIN activities a ON a.id = aga.activity_id
-		WHERE aga.activity_id = $1
+		JOIN activities a ON a.id = aga.activity_id AND a.user_id = aga.user_id
+		JOIN gear g ON g.id = aga.gear_id AND g.user_id = aga.user_id
+		WHERE (aga.activity_id = ANY($1::uuid[]) OR a.parent_id = ANY($1::uuid[]))
 		  AND aga.user_id = $2
-		  AND a.user_id = $2`, activityID, userID)
+		ORDER BY 1`, activityIDs, userID)
 	if err != nil {
 		return nil, err
 	}
@@ -378,12 +381,46 @@ func (db *DB) RefreshGearUsageForActivityMetricChange(ctx context.Context, activ
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	if len(impacted) > 0 {
-		if err := db.refreshUsage(ctx, userID, "", impacted, false); err != nil {
-			return nil, err
-		}
+	return impacted, nil
+}
+
+// ListGearIDsForActivities returns the distinct, sorted gear IDs assigned to
+// any of the given activities (or their direct child legs) owned by userID.
+// Enforces userID on the assignment, activity, and gear rows.
+func (db *DB) ListGearIDsForActivities(ctx context.Context, userID string, activityIDs []string) ([]string, error) {
+	return listGearIDsForActivitiesOn(ctx, db.Pool, userID, activityIDs)
+}
+
+// RefreshGearUsageForIDs recomputes gear, component, and chain-rotation usage
+// totals for the given gear IDs owned by userID without delivering threshold
+// notifications.
+func (db *DB) RefreshGearUsageForIDs(ctx context.Context, userID string, gearIDs []string) error {
+	if len(gearIDs) == 0 {
+		return nil
+	}
+	return db.refreshUsage(ctx, userID, "", gearIDs, false)
+}
+
+// RefreshGearUsageForActivities resolves all gear assigned to activityIDs for
+// userID and recomputes their usage totals without delivering notifications.
+func (db *DB) RefreshGearUsageForActivities(ctx context.Context, userID string, activityIDs []string) ([]string, error) {
+	impacted, err := db.ListGearIDsForActivities(ctx, userID, activityIDs)
+	if err != nil {
+		return nil, err
+	}
+	if err := db.RefreshGearUsageForIDs(ctx, userID, impacted); err != nil {
+		return nil, err
 	}
 	return impacted, nil
+}
+
+// RefreshGearUsageForActivityMetricChange refreshes usage stats for every gear
+// assigned to the given activity. Called by UpdateActivityParserMetrics and
+// UpdateActivityMetricsWithSportAndModifiers after the activity row is updated.
+// The userID is enforced on the assignment, activity, and gear rows to keep the
+// multi-user invariant; rows that do not match are silently ignored.
+func (db *DB) RefreshGearUsageForActivityMetricChange(ctx context.Context, activityID string, userID string) ([]string, error) {
+	return db.RefreshGearUsageForActivities(ctx, userID, []string{activityID})
 }
 
 // GearSummaryFilter holds filter parameters for the gear summary aggregation.

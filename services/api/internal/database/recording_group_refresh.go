@@ -44,31 +44,11 @@ func loadRecordingGroupRefreshTargets(ctx context.Context, q Querier, userID str
 	if len(changedIDs) == 0 {
 		return targets, nil
 	}
-	activityIDs := changedIDs
-
-	gearRows, err := q.Query(ctx, `
-		SELECT DISTINCT aga.gear_id::text
-		  FROM activity_gear_assignments aga
-		  JOIN activities a ON a.id = aga.activity_id AND a.user_id = aga.user_id
-		  JOIN gear g ON g.id = aga.gear_id AND g.user_id = aga.user_id
-		 WHERE aga.activity_id = ANY($1::uuid[])
-		   AND aga.user_id = $2
-		 ORDER BY 1`, activityIDs, userID)
+	gearIDs, err := listGearIDsForActivitiesOn(ctx, q, userID, changedIDs)
 	if err != nil {
 		return targets, fmt.Errorf("load recording group gear: %w", err)
 	}
-	for gearRows.Next() {
-		var id string
-		if err := gearRows.Scan(&id); err != nil {
-			gearRows.Close()
-			return targets, fmt.Errorf("scan recording group gear: %w", err)
-		}
-		targets.gearIDs = append(targets.gearIDs, id)
-	}
-	gearRows.Close()
-	if err := gearRows.Err(); err != nil {
-		return targets, fmt.Errorf("iterate recording group gear: %w", err)
-	}
+	targets.gearIDs = gearIDs
 
 	actRows, err := q.Query(ctx, `
 		SELECT id::text
@@ -235,8 +215,8 @@ func (db *DB) RefreshRecordingGroupFlagChanges(ctx context.Context, before Recor
 	if err != nil {
 		return err
 	}
-	if err := db.refreshRecordingGroupGearOn(ctx, db.Pool, targets); err != nil {
-		return err
+	if err := db.RefreshGearUsageForIDs(ctx, before.userID, targets.gearIDs); err != nil {
+		return fmt.Errorf("refresh recording group gear usage: %w", err)
 	}
 	db.completeRecordingGroupRefresh(ctx, targets)
 	return nil
