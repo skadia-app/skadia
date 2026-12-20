@@ -238,14 +238,7 @@ export type ReadinessConfidence = 'high' | 'medium' | 'low'
 // Sources that appear on individual ReadinessFactor rows.
 // 'skadia' = factor computed by the Skadia ML pipeline (not a device source).
 export type ReadinessSource =
-  | 'garmin'
-  | 'garmin_fit'
-  | 'skadia'
-  | 'manual_override'
-  | 'strava'
-  | 'komoot'
-  | 'manual'
-  | 'mobile'
+  'garmin' | 'garmin_fit' | 'skadia' | 'manual_override' | 'strava' | 'komoot' | 'manual' | 'mobile'
 
 // Path preference stored in user_readiness_preferences.preferred_source.
 // Distinct domain from ReadinessSource: 'manufacturer' means "prefer device data

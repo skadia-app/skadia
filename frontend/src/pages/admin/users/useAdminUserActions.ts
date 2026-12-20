@@ -15,12 +15,7 @@ import { getAdminErrorMessage } from './adminUserPresentation'
 import type { AdminUserAction } from './UserActionsMenu'
 
 type ConfirmActionType =
-  | 'activate'
-  | 'deactivate'
-  | 'revoke-sessions'
-  | 'revoke-api-keys'
-  | 'set-admin'
-  | 'toggle-hotfolder'
+  'activate' | 'deactivate' | 'revoke-sessions' | 'revoke-api-keys' | 'set-admin' | 'toggle-hotfolder'
 
 // Mutation behind a confirm dialog in the user list: toast, refresh the list
 // and close the dialog either way.

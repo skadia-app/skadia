@@ -479,8 +479,7 @@ export interface ScheduleEditState {
 }
 
 export type BuildPatchResult =
-  | { ok: true; patch: UpdateTaskScheduleRequest }
-  | { ok: false; errors: ScheduleFormError[] }
+  { ok: true; patch: UpdateTaskScheduleRequest } | { ok: false; errors: ScheduleFormError[] }
 
 /** Whether the editor may change a schedule's timing. */
 export function timingEditable(schedule: Pick<TaskSchedule, 'timing_locked' | 'timing'>): boolean {

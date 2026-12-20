@@ -23,8 +23,7 @@ function readCamera(map: maplibregl.Map) {
 
 type FullscreenCamera = ReturnType<typeof readCamera>
 type PendingCameraRestore =
-  | { kind: 'style'; camera: Pick<FullscreenCamera, 'center' | 'zoom'> }
-  | { kind: 'fit'; camera: FullscreenCamera }
+  { kind: 'style'; camera: Pick<FullscreenCamera, 'center' | 'zoom'> } | { kind: 'fit'; camera: FullscreenCamera }
 
 function sameCamera(a: FullscreenCamera, b: FullscreenCamera) {
   return (

@@ -195,8 +195,7 @@ export interface ReprocessFilter {
  * when the user has a recompute waiting or running.
  */
 export type RecomputeStartResult =
-  | { status: 'requested'; schedule_id: string }
-  | { status: 'already_running'; schedule_id?: string; job_id?: string }
+  { status: 'requested'; schedule_id: string } | { status: 'already_running'; schedule_id?: string; job_id?: string }
 
 /** Starts a recompute of the user's activities as a background run. */
 export async function startRecomputeAll(filter?: ReprocessFilter): Promise<RecomputeStartResult> {

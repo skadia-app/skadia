@@ -183,9 +183,7 @@ export interface ValueCheckRunFilter {
 }
 
 export type ValueCheckJobSelection =
-  | { kind: 'ids'; activities: number }
-  | { kind: 'filter'; filter: ValueCheckRunFilter }
-  | { kind: 'all' }
+  { kind: 'ids'; activities: number } | { kind: 'filter'; filter: ValueCheckRunFilter } | { kind: 'all' }
 
 export interface ValueJob {
   id: string

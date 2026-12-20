@@ -173,8 +173,7 @@ function sportOrderFromActivityFilterProjection(): string[] {
 }
 
 type GeneratedLegacyAlias =
-  | (typeof GENERATED_LEGACY_ALIASES)[number]
-  | (typeof GENERATED_LEGACY_SUBTYPE_ALIASES)[number]
+  (typeof GENERATED_LEGACY_ALIASES)[number] | (typeof GENERATED_LEGACY_SUBTYPE_ALIASES)[number]
 
 function tupleFromGeneratedAlias(alias: GeneratedLegacyAlias): SportTuple {
   return {

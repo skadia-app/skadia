@@ -57,8 +57,7 @@ function requestedCells(group: GeoUnassignedGroup): string[] {
 
 /** What a "Löschen zurücknehmen" takes back. */
 type Withdrawal =
-  | { type: 'cells'; kind: string; cells: string[] }
-  | { type: 'intermediate'; kind: GeoCleanupIntermediateKind }
+  { type: 'cells'; kind: string; cells: string[] } | { type: 'intermediate'; kind: GeoCleanupIntermediateKind }
 
 /** How much a withdrawal took back: cells (or 1 for an intermediate kind) of those requested. */
 interface WithdrawResult {
