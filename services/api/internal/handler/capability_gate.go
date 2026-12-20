@@ -145,8 +145,8 @@ func (h *Handler) coreProfile() bool {
 	return h.deploymentProfile() == "core"
 }
 
-func (h *Handler) requireImportPathAvailable(w http.ResponseWriter, r *http.Request, sourcePath string) bool {
-	if isTempSourcePath(sourcePath) {
+func (h *Handler) requireImportPathAvailable(w http.ResponseWriter, r *http.Request, isTemp bool) bool {
+	if isTemp {
 		return true
 	}
 	return h.requireFeatureAvailable(w, r, capabilities.KeyImportPathEnabled)

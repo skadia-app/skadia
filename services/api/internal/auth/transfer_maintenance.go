@@ -15,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/importutil"
 )
 
 // Local transfer files are legacy export and import files under the
@@ -24,7 +25,7 @@ import (
 // only that instance can delete the file.
 const (
 	exportTempPrefix = "skadia-export-"
-	importTempPrefix = "skadia-import-"
+	importTempPrefix = importutil.TempImportDirPrefix
 
 	// localTransferFileMaxAge is how long a transfer file or directory in
 	// the temp dir may stay without a row that still needs it (download TTL
@@ -145,7 +146,7 @@ func cleanupOwnedTransferFiles(ctx context.Context, pool *pgxpool.Pool, workerID
 			(f.jobType == "data_import" && isValidImportPath(f.path))
 		if valid {
 			if err := os.Remove(f.path); err != nil && !errors.Is(err, fs.ErrNotExist) {
-				slog.Warn("local transfer cleanup: remove file failed", "job_id", f.id, "error", err)
+				slog.Warn("local transfer cleanup: remove file failed", "error", err)
 				continue
 			}
 		}
@@ -181,11 +182,23 @@ func sweepTransferTempDir(ctx context.Context, tempDir string, cutoff time.Time)
 			continue
 		}
 		path := filepath.Join(tempDir, name)
-		if err := os.RemoveAll(path); err != nil {
-			slog.Warn("local transfer cleanup: remove temp entry failed", "path", path, "error", err)
+		if info.IsDir() && strings.HasPrefix(name, importTempPrefix) {
+			err = importutil.RemoveAbandonedImportDir(path, info)
+			if errors.Is(err, importutil.ErrUploadDirUnavailable) {
+				continue
+			}
+			if errors.Is(err, importutil.ErrImportLockUnavailable) {
+				slog.Warn("local transfer cleanup: cannot claim import directory", "reason", importutil.ErrImportLockUnavailable.Error())
+				continue
+			}
+		} else {
+			err = os.RemoveAll(path)
+		}
+		if err != nil {
+			slog.Warn("local transfer cleanup: remove temp entry failed", "error", err)
 			continue
 		}
-		slog.Info("local transfer cleanup: removed temp entry", "path", path)
+		slog.Info("local transfer cleanup: removed temp entry")
 	}
 	return nil
 }

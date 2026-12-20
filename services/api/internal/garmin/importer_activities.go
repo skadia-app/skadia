@@ -55,7 +55,7 @@ func (a *ActivitiesImporter) Detect(src ExportSource) (bool, int, error) {
 	// we read the first 256 bytes to check the file_id type (activity = 4).
 	count := 0
 	for _, z := range zips {
-		zr, err := openActivityZIP(filepath.Join(src.BaseDir(), z))
+		zr, err := OpenExportZIP(src, z)
 		if err != nil {
 			continue
 		}
@@ -97,7 +97,7 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 	var allFiles []fileRef
 
 	for _, z := range zips {
-		zr, err := openActivityZIP(filepath.Join(params.Source.BaseDir(), z))
+		zr, err := OpenExportZIP(params.Source, z)
 		if err != nil {
 			slog.Warn("garmin activities: cannot open zip", "zip", z, "error", err)
 			continue
@@ -148,7 +148,7 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 		tracker := params.DB.NewImportTracker(ctx, params.UserID, "garmin", ref.fileName, nil, batchIDPtr, model.ImportTypeActivity)
 		tracker.Processing(ctx)
 
-		fileBytes, err := readFileFromZipCached(zipReaders, filepath.Join(params.Source.BaseDir(), ref.zipPath), ref.fileName)
+		fileBytes, err := readFileFromZipCached(zipReaders, params.Source, ref.zipPath, ref.fileName)
 		if err != nil {
 			slog.Warn("garmin activities: cannot read file from zip", "file", ref.fileName, "error", err)
 			result.Errors = append(result.Errors, fmt.Sprintf("read %s: %s", ref.fileName, err))
@@ -661,32 +661,17 @@ func extractActivityID(filename string) int64 {
 	return id
 }
 
-// openActivityZIP transfers ownership only when opening succeeds.
-func openActivityZIP(path string) (*zip.ReadCloser, error) {
-	return finishActivityZIPOpen(zip.OpenReader(path))
-}
-
-func finishActivityZIPOpen(reader *zip.ReadCloser, err error) (*zip.ReadCloser, error) {
-	if err != nil {
-		if reader != nil {
-			_ = reader.Close()
-		}
-		return nil, err
-	}
-	return reader, nil
-}
-
 type activityZIP struct {
-	reader  *zip.ReadCloser
+	reader  *ExportZIP
 	entries map[string]*zip.File
 }
 
 // readFileFromZipCached extracts a single named file using a cached ZIP reader.
 // The reader and index are created on first access, without opening any entries.
-func readFileFromZipCached(cache map[string]activityZIP, zipPath, fileName string) ([]byte, error) {
+func readFileFromZipCached(cache map[string]activityZIP, src ExportSource, zipPath, fileName string) ([]byte, error) {
 	archive, ok := cache[zipPath]
 	if !ok {
-		reader, err := openActivityZIP(zipPath)
+		reader, err := OpenExportZIP(src, zipPath)
 		if err != nil {
 			return nil, fmt.Errorf("open zip %s: %w", zipPath, err)
 		}

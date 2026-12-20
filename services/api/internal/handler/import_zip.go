@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
+	"github.com/skadia-app/skadia/services/api/internal/importutil"
 )
 
 // maxZIPUploadBytes is the maximum allowed size for an uploaded export ZIP (2 GB).
@@ -20,33 +21,33 @@ const maxZIPUploadBytes = 2 << 30
 // in a single ZIP archive to mitigate multi-file zip bombs.
 const maxTotalExtractedBytes int64 = 4 << 30
 
-// extractZipToTempDir reads a ZIP from r (limited to maxBytes), extracts it to a
-// newly created temp directory and returns that directory path.
-// The caller is responsible for removing the directory (os.RemoveAll) when done.
-func extractZipToTempDir(r io.Reader) (string, error) {
+// extractZipToTempDir reads a ZIP from r (limited to maxZIPUploadBytes),
+// extracts it to a newly created temp directory bound to userID and returns
+// that directory path. The caller is responsible for removing the directory
+// when done.
+func extractZipToTempDir(r io.Reader, userID string) (string, error) {
 	data, err := io.ReadAll(io.LimitReader(r, maxZIPUploadBytes))
 	if err != nil {
 		return "", fmt.Errorf("read upload: %w", err)
 	}
 
-	tmpDir, err := os.MkdirTemp("", "skadia-import-*")
+	tmpDir, err := importutil.CreateUserTempImportDir(userID)
 	if err != nil {
-		return "", fmt.Errorf("create temp dir: %w", err)
+		return "", err
 	}
 
+	source, err := importutil.OpenImportSource(tmpDir, userID, true, nil)
+	if err != nil {
+		importutil.RemoveUserTempImportDir(tmpDir, userID)
+		return "", err
+	}
+	defer source.Close()
+	root := source.Root
 	zr, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
 	if err != nil {
-		os.RemoveAll(tmpDir)
+		_ = source.RemoveUpload()
 		return "", fmt.Errorf("open zip: %w", err)
 	}
-
-	root, err := os.OpenRoot(tmpDir)
-	if err != nil {
-		os.RemoveAll(tmpDir)
-		return "", fmt.Errorf("open extract root: %w", err)
-	}
-	defer root.Close()
-
 	var totalExtracted int64
 	for _, f := range zr.File {
 		remaining := maxTotalExtractedBytes - totalExtracted
@@ -106,7 +107,7 @@ func extractZipEntry(root *os.Root, f *zip.File, remainingBudget int64) (int64, 
 	}
 	defer rc.Close()
 
-	out, err := root.OpenFile(relPath, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o644)
+	out, err := root.OpenFile(relPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
 	if err != nil {
 		return 0, err
 	}
@@ -120,8 +121,9 @@ func extractZipEntry(root *os.Root, f *zip.File, remainingBudget int64) (int64, 
 }
 
 // parseUploadedZIP is a helper used by the upload-zip handlers.
-// It parses the multipart form, extracts the ZIP to a temp dir and returns the dir path.
-func parseUploadedZIP(w http.ResponseWriter, r *http.Request, path string) (string, bool) {
+// It parses the multipart form, extracts the ZIP to a temp dir bound to userID
+// and returns the dir path.
+func parseUploadedZIP(w http.ResponseWriter, r *http.Request, userID, path string) (string, bool) {
 	r.Body = http.MaxBytesReader(w, r.Body, maxZIPUploadBytes+1<<20)
 	if err := r.ParseMultipartForm(32 << 20); err != nil {
 		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "cannot parse form (file too large?)", path)
@@ -135,7 +137,7 @@ func parseUploadedZIP(w http.ResponseWriter, r *http.Request, path string) (stri
 	}
 	defer file.Close()
 
-	tmpDir, err := extractZipToTempDir(file)
+	tmpDir, err := extractZipToTempDir(file, userID)
 	if err != nil {
 		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "invalid ZIP: "+err.Error(), path)
 		return "", false

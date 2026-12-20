@@ -55,6 +55,11 @@ func (h *Handler) stravaJobCallbacks() importJobCallbacks {
 // POST /api/v1/import/strava/detect
 // Body: {"source_path": "/path/to/strava/export"}
 func (h *Handler) DetectStravaModules(w http.ResponseWriter, r *http.Request) {
+	userID, ok := httputil.RequireUserID(w, r)
+	if !ok {
+		return
+	}
+
 	var req struct {
 		SourcePath string `json:"source_path"`
 	}
@@ -62,17 +67,18 @@ func (h *Handler) DetectStravaModules(w http.ResponseWriter, r *http.Request) {
 		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "invalid JSON body", r.URL.Path)
 		return
 	}
-	cleaned, err := importutil.ValidateImportSourcePathWithDirs(req.SourcePath, h.importAllowedDirs())
-	if err != nil {
-		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", err.Error(), r.URL.Path)
+	cleaned, isTemp, ok := h.resolveImportSourcePath(w, r, userID, req.SourcePath)
+	if !ok {
 		return
 	}
 	req.SourcePath = cleaned
-	if !h.requireImportPathAvailable(w, r, req.SourcePath) {
+
+	source, ok := h.openImportSource(w, r, userID, req.SourcePath, isTemp)
+	if !ok {
 		return
 	}
-
-	src := strava.NewDirSource(req.SourcePath)
+	defer source.Close()
+	src := &strava.DirSource{DirSource: source}
 	registry := h.buildStravaRegistry()
 	modules := registry.Detect(src)
 
@@ -98,20 +104,16 @@ func (h *Handler) StartStravaImport(w http.ResponseWriter, r *http.Request) {
 		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "invalid JSON body", r.URL.Path)
 		return
 	}
-	cleaned, err := importutil.ValidateImportSourcePathWithDirs(req.SourcePath, h.importAllowedDirs())
-	if err != nil {
-		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", err.Error(), r.URL.Path)
+	cleaned, isTemp, ok := h.resolveImportSourcePath(w, r, userID, req.SourcePath)
+	if !ok {
 		return
 	}
 	req.SourcePath = cleaned
-	if !h.requireImportPathAvailable(w, r, req.SourcePath) {
-		return
-	}
 
 	cb := h.stravaJobCallbacks()
-	h.startImportAsync(w, r, userID, req.SourcePath, isTempSourcePath(req.SourcePath), cb,
-		func(ctx context.Context, jobID string) {
-			src := strava.NewDirSource(req.SourcePath)
+	h.startImportAsync(w, r, userID, req.SourcePath, isTemp, cb,
+		func(ctx context.Context, jobID string, source importutil.DirSource) {
+			src := &strava.DirSource{DirSource: source}
 			registry := h.buildStravaRegistry()
 			onProgress, onModuleComplete := makeProgressCallbacks(cb, "strava import", jobID)
 
@@ -154,15 +156,15 @@ func (h *Handler) UploadStravaZIP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	tmpDir, ok := parseUploadedZIP(w, r, r.URL.Path)
+	tmpDir, ok := parseUploadedZIP(w, r, userID, r.URL.Path)
 	if !ok {
 		return
 	}
 
 	cb := h.stravaJobCallbacks()
 	h.startImportAsync(w, r, userID, tmpDir, true, cb,
-		func(ctx context.Context, jobID string) {
-			src := strava.NewDirSource(tmpDir)
+		func(ctx context.Context, jobID string, source importutil.DirSource) {
+			src := &strava.DirSource{DirSource: source}
 			registry := h.buildStravaRegistry()
 			allModules := registry.Detect(src)
 			moduleNames := make([]string, 0, len(allModules))
@@ -235,17 +237,18 @@ func (h *Handler) ScanStravaExport(w http.ResponseWriter, r *http.Request) {
 		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "invalid JSON body", r.URL.Path)
 		return
 	}
-	cleaned, err := importutil.ValidateImportSourcePathWithDirs(req.SourcePath, h.importAllowedDirs())
-	if err != nil {
-		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", err.Error(), r.URL.Path)
+	cleaned, isTemp, ok := h.resolveImportSourcePath(w, r, userID, req.SourcePath)
+	if !ok {
 		return
 	}
 	req.SourcePath = cleaned
-	if !h.requireImportPathAvailable(w, r, req.SourcePath) {
+
+	source, ok := h.openImportSource(w, r, userID, req.SourcePath, isTemp)
+	if !ok {
 		return
 	}
-
-	src := strava.NewDirSource(req.SourcePath)
+	defer source.Close()
+	src := &strava.DirSource{DirSource: source}
 	registry := h.buildStravaRegistry()
 	modules := registry.Detect(src)
 
@@ -375,12 +378,17 @@ func (h *Handler) UploadStravaZIPScan(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	tmpDir, ok := parseUploadedZIP(w, r, r.URL.Path)
+	tmpDir, ok := parseUploadedZIP(w, r, userID, r.URL.Path)
 	if !ok {
 		return
 	}
 
-	src := strava.NewDirSource(tmpDir)
+	source, ok := h.openImportSource(w, r, userID, tmpDir, true)
+	if !ok {
+		return
+	}
+	defer source.Close()
+	src := &strava.DirSource{DirSource: source}
 	registry := h.buildStravaRegistry()
 	modules := registry.Detect(src)
 

@@ -1,12 +1,10 @@
 package handler
 
 import (
-	"archive/zip"
 	"context"
 	"encoding/json"
 	"log/slog"
 	"net/http"
-	"path/filepath"
 	"strings"
 
 	"github.com/go-chi/chi/v5"
@@ -54,6 +52,11 @@ func (h *Handler) garminJobCallbacks() importJobCallbacks {
 // POST /api/v1/import/garmin/detect
 // Body: {"source_path": "/path/to/garmin/export"}
 func (h *Handler) DetectGarminModules(w http.ResponseWriter, r *http.Request) {
+	userID, ok := httputil.RequireUserID(w, r)
+	if !ok {
+		return
+	}
+
 	var req struct {
 		SourcePath string `json:"source_path"`
 	}
@@ -61,17 +64,18 @@ func (h *Handler) DetectGarminModules(w http.ResponseWriter, r *http.Request) {
 		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "invalid JSON body", r.URL.Path)
 		return
 	}
-	cleaned, err := importutil.ValidateImportSourcePathWithDirs(req.SourcePath, h.importAllowedDirs())
-	if err != nil {
-		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", err.Error(), r.URL.Path)
+	cleaned, isTemp, ok := h.resolveImportSourcePath(w, r, userID, req.SourcePath)
+	if !ok {
 		return
 	}
 	req.SourcePath = cleaned
-	if !h.requireImportPathAvailable(w, r, req.SourcePath) {
+
+	source, ok := h.openImportSource(w, r, userID, req.SourcePath, isTemp)
+	if !ok {
 		return
 	}
-
-	src := garmin.NewDirSource(req.SourcePath)
+	defer source.Close()
+	src := &garmin.DirSource{DirSource: source}
 	registry := h.buildGarminRegistry()
 	modules := registry.Detect(src)
 
@@ -97,20 +101,16 @@ func (h *Handler) StartGarminImport(w http.ResponseWriter, r *http.Request) {
 		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "invalid JSON body", r.URL.Path)
 		return
 	}
-	cleaned, err := importutil.ValidateImportSourcePathWithDirs(req.SourcePath, h.importAllowedDirs())
-	if err != nil {
-		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", err.Error(), r.URL.Path)
+	cleaned, isTemp, ok := h.resolveImportSourcePath(w, r, userID, req.SourcePath)
+	if !ok {
 		return
 	}
 	req.SourcePath = cleaned
-	if !h.requireImportPathAvailable(w, r, req.SourcePath) {
-		return
-	}
 
 	cb := h.garminJobCallbacks()
-	h.startImportAsync(w, r, userID, req.SourcePath, isTempSourcePath(req.SourcePath), cb,
-		func(ctx context.Context, jobID string) {
-			src := garmin.NewDirSource(req.SourcePath)
+	h.startImportAsync(w, r, userID, req.SourcePath, isTemp, cb,
+		func(ctx context.Context, jobID string, source importutil.DirSource) {
+			src := &garmin.DirSource{DirSource: source}
 			registry := h.buildGarminRegistry()
 			onProgress, onModuleComplete := makeProgressCallbacks(cb, "garmin import", jobID)
 
@@ -158,15 +158,15 @@ func (h *Handler) UploadGarminZIP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	tmpDir, ok := parseUploadedZIP(w, r, r.URL.Path)
+	tmpDir, ok := parseUploadedZIP(w, r, userID, r.URL.Path)
 	if !ok {
 		return
 	}
 
 	cb := h.garminJobCallbacks()
 	h.startImportAsync(w, r, userID, tmpDir, true, cb,
-		func(ctx context.Context, jobID string) {
-			src := garmin.NewDirSource(tmpDir)
+		func(ctx context.Context, jobID string, source importutil.DirSource) {
+			src := &garmin.DirSource{DirSource: source}
 			registry := h.buildGarminRegistry()
 			allModules := registry.Detect(src)
 			moduleNames := make([]string, 0, len(allModules))
@@ -244,17 +244,18 @@ func (h *Handler) ScanGarminExport(w http.ResponseWriter, r *http.Request) {
 		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "invalid JSON body", r.URL.Path)
 		return
 	}
-	cleaned, err := importutil.ValidateImportSourcePathWithDirs(req.SourcePath, h.importAllowedDirs())
-	if err != nil {
-		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", err.Error(), r.URL.Path)
+	cleaned, isTemp, ok := h.resolveImportSourcePath(w, r, userID, req.SourcePath)
+	if !ok {
 		return
 	}
 	req.SourcePath = cleaned
-	if !h.requireImportPathAvailable(w, r, req.SourcePath) {
+
+	source, ok := h.openImportSource(w, r, userID, req.SourcePath, isTemp)
+	if !ok {
 		return
 	}
-
-	src := garmin.NewDirSource(req.SourcePath)
+	defer source.Close()
+	src := &garmin.DirSource{DirSource: source}
 	registry := h.buildGarminRegistry()
 	modules := registry.Detect(src)
 
@@ -281,7 +282,7 @@ func scanExistingGarminActivities(ctx context.Context, h *Handler, userID string
 	seen := make(map[int64]struct{})
 
 	for _, z := range zips {
-		zr, err := zip.OpenReader(filepath.Join(src.BaseDir(), z))
+		zr, err := garmin.OpenExportZIP(src, z)
 		if err != nil {
 			slog.Warn("garmin scan: cannot open zip", "zip", z, "error", err)
 			continue
@@ -330,12 +331,17 @@ func (h *Handler) UploadGarminZIPScan(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	tmpDir, ok := parseUploadedZIP(w, r, r.URL.Path)
+	tmpDir, ok := parseUploadedZIP(w, r, userID, r.URL.Path)
 	if !ok {
 		return
 	}
 
-	src := garmin.NewDirSource(tmpDir)
+	source, ok := h.openImportSource(w, r, userID, tmpDir, true)
+	if !ok {
+		return
+	}
+	defer source.Close()
+	src := &garmin.DirSource{DirSource: source}
 	registry := h.buildGarminRegistry()
 	modules := registry.Detect(src)
 

@@ -58,6 +58,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 - Similar routes now use the shared ownership rules for the signed-in account.
 - Merging gear now uses the shared ownership rules for the signed-in account. Unknown items return `404 Not Found`.
+- Uploaded exports now use the shared ownership rules for the signed-in account.
 
 ---
 

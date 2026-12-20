@@ -38,7 +38,7 @@ func TestExtractZipToTempDirRejectsTraversalAndSymlinks(t *testing.T) {
 		t.Fatalf("close zip: %v", err)
 	}
 
-	tmpDir, err := extractZipToTempDir(&buf)
+	tmpDir, err := extractZipToTempDir(&buf, "00000000-0000-0000-0000-000000000001")
 	if err != nil {
 		t.Fatalf("extractZipToTempDir: %v", err)
 	}

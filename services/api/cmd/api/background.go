@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -15,6 +16,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/event"
 	"github.com/skadia-app/skadia/services/api/internal/handler"
+	"github.com/skadia-app/skadia/services/api/internal/importutil"
 	"github.com/skadia-app/skadia/services/api/internal/pmc"
 	"github.com/skadia-app/skadia/services/api/internal/shadowfs"
 	"github.com/skadia-app/skadia/services/api/internal/shutdown"
@@ -135,7 +137,7 @@ func cleanupImportDirs() {
 	}
 	threshold := time.Now().Add(-2 * time.Hour)
 	for _, e := range entries {
-		if !e.IsDir() || !strings.HasPrefix(e.Name(), "skadia-import-") {
+		if !e.IsDir() || !strings.HasPrefix(e.Name(), importutil.TempImportDirPrefix) {
 			continue
 		}
 		info, err := e.Info()
@@ -143,10 +145,18 @@ func cleanupImportDirs() {
 			continue
 		}
 		path := filepath.Join(tmpBase, e.Name())
-		if rmErr := os.RemoveAll(path); rmErr != nil {
-			slog.Warn("startup cleanup: failed to remove orphaned temp dir", "path", path, "error", rmErr)
+		rmErr := importutil.RemoveAbandonedImportDir(path, info)
+		if errors.Is(rmErr, importutil.ErrUploadDirUnavailable) {
+			continue
+		}
+		if errors.Is(rmErr, importutil.ErrImportLockUnavailable) {
+			slog.Warn("startup cleanup: cannot claim import directory", "reason", importutil.ErrImportLockUnavailable.Error())
+			continue
+		}
+		if rmErr != nil {
+			slog.Warn("startup cleanup: failed to remove orphaned temp dir", "error", rmErr)
 		} else {
-			slog.Info("startup cleanup: removed orphaned temp dir", "path", path)
+			slog.Info("startup cleanup: removed orphaned temp dir")
 		}
 	}
 }

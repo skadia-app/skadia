@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -284,7 +283,7 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 
 		// --- Try to load the track file ---
 		if filename != "" {
-			fileBytes, format, err = readStravaActivityFile(params.Source.BaseDir(), filename)
+			fileBytes, format, err = readStravaActivityFile(params.Source, filename)
 			if err != nil {
 				slog.Warn("strava activities: cannot read activity file",
 					"file", filename, "error", err)
@@ -691,26 +690,10 @@ func putStravaCSVSourceFile(ctx context.Context, fs shadowfs.ShadowFS, file *str
 
 // readStravaActivityFile reads and optionally decompresses an activity file.
 // Supported: .fit, .gpx, .fit.gz, .gpx.gz, .tcx, .tcx.gz
-func readStravaActivityFile(baseDir, relPath string) ([]byte, string, error) {
-	// M26: Path containment check — reject traversal attempts from CSV filenames.
-	fullPath := filepath.Join(baseDir, relPath)
-	cleanFull := filepath.Clean(fullPath)
-	cleanBase := filepath.Clean(baseDir) + string(filepath.Separator)
-	if !strings.HasPrefix(cleanFull, cleanBase) {
-		return nil, "", fmt.Errorf("path traversal blocked: %q escapes base %q", relPath, baseDir)
-	}
-	// L43: Size-limited read to prevent OOM on unexpectedly large files.
-	f, err := os.Open(cleanFull)
+func readStravaActivityFile(src ExportSource, relPath string) ([]byte, string, error) {
+	raw, err := src.ReadFile(relPath)
 	if err != nil {
-		return nil, "", fmt.Errorf("read file %s: %w", fullPath, err)
-	}
-	defer f.Close()
-	raw, err := io.ReadAll(io.LimitReader(f, maxStravaFileSize+1))
-	if err != nil {
-		return nil, "", fmt.Errorf("read file %s: %w", fullPath, err)
-	}
-	if int64(len(raw)) > maxStravaFileSize {
-		return nil, "", fmt.Errorf("file %s exceeds maximum size of %d bytes", relPath, maxStravaFileSize)
+		return nil, "", err
 	}
 
 	// Decompress gzip if needed

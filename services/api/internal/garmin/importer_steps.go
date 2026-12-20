@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
-	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -37,13 +36,8 @@ func (s *StepsImporter) Detect(src ExportSource) (bool, int, error) {
 	// Count actual JSON records instead of using a fixed heuristic.
 	total := 0
 	for _, f := range files {
-		data, err := os.ReadFile(filepath.Join(src.BaseDir(), f))
-		if err != nil {
-			continue
-		}
-		// UDSFile_*.json is a JSON array — count elements cheaply via json.RawMessage.
-		var records []json.RawMessage
-		if err := json.Unmarshal(data, &records); err != nil {
+		var records []struct{}
+		if err := src.ReadJSON(f, &records); err != nil {
 			continue
 		}
 		total += len(records)

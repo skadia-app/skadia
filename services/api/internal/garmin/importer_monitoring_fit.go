@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -75,8 +74,7 @@ func importMonitoringFITs(ctx context.Context, params ImportParams) (imported in
 	}()
 
 	for _, z := range zips {
-		zipPath := filepath.Join(params.Source.BaseDir(), z)
-		zr, err := zip.OpenReader(zipPath)
+		zr, err := OpenExportZIP(params.Source, z)
 		if err != nil {
 			slog.Warn("garmin monitoring fit: cannot open zip", "zip", z, "error", err)
 			continue
@@ -620,7 +618,7 @@ func (m *MonitoringFITImporter) Detect(src ExportSource) (bool, int, error) {
 	}
 	count := 0
 	for _, z := range zips {
-		zr, err := zip.OpenReader(filepath.Join(src.BaseDir(), z))
+		zr, err := OpenExportZIP(src, z)
 		if err != nil {
 			continue
 		}
