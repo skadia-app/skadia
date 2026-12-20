@@ -38,6 +38,7 @@ func TestFusionMembershipsAfterFuse(t *testing.T) {
 	actC := insertMinimalActivity(t, db, userID)
 
 	base := time.Date(2024, 6, 1, 8, 0, 0, 0, time.UTC)
+	setFusionTestWindows(t, db, base, actA, actB, actC)
 	lat, lng := new(47.0), new(11.0)
 
 	// A: GPS + HR
@@ -217,6 +218,7 @@ func TestFusionOfFusionLifecycle(t *testing.T) {
 	actC := insertMinimalActivity(t, db, userID)
 
 	base := time.Date(2024, 9, 1, 7, 0, 0, 0, time.UTC)
+	setFusionTestWindows(t, db, base, actA, actB, actC)
 	lat, lng := new(47.2), new(11.2)
 
 	// A: GPS

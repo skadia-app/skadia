@@ -11,7 +11,10 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"github.com/skadia-app/skadia/services/api/internal/activitytime"
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/fusion"
+	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
 // validStreamFields maps each supported selection to a stream column.
@@ -145,7 +148,7 @@ func insertUnifiedTimelineInto(ctx context.Context, q database.Querier, tempName
 	for i, id := range sourceIDs {
 		paramIdx := i + 2
 		unions = append(unions, fmt.Sprintf(
-			`SELECT DISTINCT time FROM activity_streams WHERE activity_id = $%d`, paramIdx))
+			`SELECT DISTINCT time FROM activity_streams WHERE activity_id = $%d`+fusion.StreamWindowSQL, paramIdx))
 		args = append(args, id)
 	}
 
@@ -166,7 +169,7 @@ func insertUnifiedTimelineInto(ctx context.Context, q database.Querier, tempName
 // row before changing its activity ID so new stream columns survive.
 func copyTargetStreamsInto(ctx context.Context, q database.Querier, tempName, mergedID, targetID string) error {
 	if _, err := q.Exec(ctx, fmt.Sprintf(
-		`INSERT INTO %s SELECT * FROM activity_streams WHERE activity_id = $1 ORDER BY time ASC`,
+		`INSERT INTO %s SELECT * FROM activity_streams WHERE activity_id = $1`+fusion.StreamWindowSQL+` ORDER BY time ASC`,
 		tempName,
 	), targetID); err != nil {
 		return fmt.Errorf("copy target streams: %w", err)
@@ -204,7 +207,7 @@ func fusionMergeStreamColumn(ctx context.Context, q database.Querier, tempName, 
 		FROM (
 			SELECT DISTINCT ON (time) time, %s
 			FROM activity_streams
-			WHERE activity_id = $1
+			WHERE activity_id = $1`+fusion.StreamWindowSQL+`
 			  AND %s IS NOT NULL
 			ORDER BY time, %s DESC
 		) s
@@ -234,7 +237,7 @@ func fusionMergeGPSFromSource(ctx context.Context, q database.Querier, tempName,
 			SELECT DISTINCT ON (time)
 			       time, lat, lng, altitude_m, distance_m, speed_ms, gps_accuracy_m, heading
 			FROM activity_streams
-			WHERE activity_id = $1
+			WHERE activity_id = $1`+fusion.StreamWindowSQL+`
 			  AND lat IS NOT NULL
 			  AND lng IS NOT NULL
 			ORDER BY time,
@@ -250,13 +253,87 @@ func fusionMergeGPSFromSource(ctx context.Context, q database.Querier, tempName,
 	return err
 }
 
-// Empty streams keep the time bounds copied from the metadata source.
-func updateFusionWindowTx(ctx context.Context, tx pgx.Tx, mergedID string) {
-	if _, err := tx.Exec(ctx, `
-		UPDATE activities SET
-			started_at = COALESCE((SELECT MIN(time) FROM activity_streams WHERE activity_id = $1), started_at),
-			ended_at   = COALESCE((SELECT MAX(time) FROM activity_streams WHERE activity_id = $1), ended_at)
-		WHERE id = $1`, mergedID); err != nil {
-		slog.Warn("fusion-merge: update time bounds failed", "error", err)
+func fusionSourceWindow(a *model.Activity) activitytime.Window {
+	w, _ := activitytime.Stored(a.StartedAt, a.EndedAt, a.ElapsedTimeS, a.TimerTimeS)
+	return w
+}
+
+// Unsampled starts, ends and summary-only recordings contribute to the
+// window. Samples may extend it for a legacy recording missing its end.
+// Parallel recorders describe one activity. Use the complete metadata
+// recorder first, then a complete recorder in request order. Keep the timer
+// and its transitions together, never infer them from partial recorders.
+func updateFusionWindowTx(ctx context.Context, tx pgx.Tx, p *fusionFinalizeParams) error {
+	windows := make([]activitytime.Window, 0, len(p.allSourceIDs)+1)
+	for _, id := range p.allSourceIDs {
+		a := p.activities[id]
+		w := fusionSourceWindow(a)
+		windows = append(windows, w)
+		original := fusionOriginal{source: a, windows: []activitytime.Window{w}}
+		if a.SportType == "multisport" {
+			rows, err := tx.Query(ctx, `SELECT a.started_at,a.ended_at,a.elapsed_time_s,
+           a.file_id,a.file_hash,a.original_file_format
+      FROM activities a WHERE a.parent_id=$1 AND a.user_id=$2
+       AND NOT EXISTS(SELECT FROM activity_fusion_memberships m WHERE m.source_id=a.id)
+      ORDER BY a.started_at,a.id`, id, p.userID)
+			if err != nil {
+				return err
+			}
+			legs, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (*model.Activity, error) {
+				var leg model.Activity
+				err := row.Scan(&leg.StartedAt, &leg.EndedAt, &leg.ElapsedTimeS, &leg.FileID, &leg.FileHash, &leg.OriginalFileFormat)
+				return &leg, err
+			})
+			if err != nil {
+				return err
+			}
+			if len(legs) > 0 {
+				original.windows = nil
+				for _, leg := range legs {
+					lw := fusionSourceWindow(leg)
+					original.windows = append(original.windows, lw)
+					windows = append(windows, lw)
+					if a.FileID == nil {
+						p.originals = append(p.originals, fusionOriginal{source: leg, windows: []activitytime.Window{lw}})
+					}
+				}
+				if a.FileID == nil {
+					continue
+				}
+			}
+		}
+		p.originals = append(p.originals, original)
 	}
+	var first, last *time.Time
+	if err := tx.QueryRow(ctx, `SELECT min(time),max(time) FROM activity_streams WHERE activity_id=$1`, p.merged.ID).Scan(&first, &last); err != nil {
+		return err
+	}
+	if first != nil && last != nil {
+		windows = append(windows, activitytime.Window{Start: *first, End: *last})
+	}
+	span := activitytime.Union(windows)
+	elapsed := span.Elapsed()
+	var recorder string
+	var timer *int
+	for _, id := range append([]string{p.metadataSourceID}, p.allSourceIDs...) {
+		if p.activities[id] == nil {
+			continue
+		}
+		w := fusionSourceWindow(p.activities[id])
+		if w.Start.Equal(span.Start) && w.End.Equal(span.End) && w.Known() {
+			timer, recorder = w.Timer, id
+			break
+		}
+	}
+	if _, err := tx.Exec(ctx, `UPDATE activities SET started_at=$3,ended_at=$4,elapsed_time_s=$5,timer_time_s=$6
+    WHERE id=$1 AND user_id=$2`, p.merged.ID, p.userID, span.Start, span.End, elapsed, timer); err != nil {
+		return err
+	}
+	if recorder == "" {
+		return nil
+	}
+	_, err := tx.Exec(ctx, `INSERT INTO activity_events (activity_id,timestamp,event,event_type,event_group,data)
+   SELECT $1,timestamp,event,event_type,event_group,data FROM activity_events
+   WHERE activity_id=$2 AND event=0 AND timestamp BETWEEN $3 AND $4`, p.merged.ID, recorder, span.Start, span.End)
+	return err
 }

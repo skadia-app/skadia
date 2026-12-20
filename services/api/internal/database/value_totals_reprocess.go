@@ -191,7 +191,14 @@ func (db *DB) ReplayParserMetrics(ctx context.Context, id string, info *Reproces
 				return err
 			}
 		}
-		change, err = db.writeParserMetricsTx(ctx, tx, id, data, rewriteSport)
+		keepOrigin, err := hasFusionReplayOrigin(ctx, tx, info.UserID, id)
+		if err != nil {
+			return err
+		}
+		change, err = db.writeParserMetricsTx(ctx, tx, id, data, parserMetricsOptions{
+			includeSportAndModifiers: rewriteSport,
+			keepFusionOrigin:         keepOrigin,
+		})
 		return err
 	}
 	var err error
@@ -218,10 +225,10 @@ func (db *DB) applyParserMetricsTx(ctx context.Context, tx pgx.Tx, activityID st
 	if _, err := loadValueRowsForUpdate(ctx, tx, activityID); err != nil {
 		return TotalsChange{ActivityID: activityID}, err
 	}
-	return db.writeParserMetricsTx(ctx, tx, activityID, data, includeSportAndModifiers)
+	return db.writeParserMetricsTx(ctx, tx, activityID, data, parserMetricsOptions{includeSportAndModifiers: includeSportAndModifiers})
 }
 
-func (db *DB) writeParserMetricsTx(ctx context.Context, tx pgx.Tx, activityID string, data *model.ActivityData, includeSportAndModifiers bool) (TotalsChange, error) {
+func (db *DB) writeParserMetricsTx(ctx context.Context, tx pgx.Tx, activityID string, data *model.ActivityData, opts parserMetricsOptions) (TotalsChange, error) {
 	var changed bool
 	err := tx.QueryRow(ctx, `SELECT started_at IS DISTINCT FROM $2 OR ended_at IS DISTINCT FROM $3
 		OR elapsed_time_s IS DISTINCT FROM $4 OR timer_time_s IS DISTINCT FROM $5
@@ -229,7 +236,7 @@ func (db *DB) writeParserMetricsTx(ctx context.Context, tx pgx.Tx, activityID st
 	if err != nil {
 		return TotalsChange{}, err
 	}
-	query, args := buildActivityMetricsUpdateSQL(activityID, data, includeSportAndModifiers)
+	query, args := buildParserMetricsSQL(activityID, data, opts)
 	if _, err := tx.Exec(ctx, query, args...); err != nil {
 		return TotalsChange{ActivityID: activityID}, fmt.Errorf("update activity metrics: %w", err)
 	}

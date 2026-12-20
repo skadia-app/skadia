@@ -103,6 +103,10 @@ func (h *Handler) prepareFusionMerge(w http.ResponseWriter, r *http.Request, use
 		}
 	}
 
+	return selectFusionSources(w, r, userID, req, activities)
+}
+
+func selectFusionSources(w http.ResponseWriter, r *http.Request, userID string, req FusionMergeRequest, activities map[string]*model.Activity) (*fusionMergeInput, bool) {
 	// A merged recording owns its streams directly. Inheriting the
 	// multisport container type would make clients look for nonexistent legs.
 	var singleSources []string

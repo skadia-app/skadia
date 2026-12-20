@@ -206,6 +206,7 @@ func TestCopyRelatedTablesUnionPartialFailureRollsBack(t *testing.T) {
 	actB := insertMinimalActivity(t, db, userID)
 
 	base := time.Date(2024, 11, 1, 9, 0, 0, 0, time.UTC)
+	setFusionTestWindows(t, db, base, actA, actB)
 	lat, lng := new(47.5), new(11.0)
 	insertStreams(t, db, actA, []model.StreamPoint{
 		{Time: base, Lat: lat, Lng: lng, HeartRate: new(int16(130))},

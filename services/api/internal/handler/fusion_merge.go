@@ -9,6 +9,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/dbutil"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/shutdown"
@@ -78,6 +79,20 @@ func (h *Handler) FusionMerge(w http.ResponseWriter, r *http.Request) {
 	req := input.req
 	ctx := r.Context()
 
+	ids, err := database.FusionSourceIDs(ctx, h.DB.Pool, userID, req.Sources)
+	if err != nil {
+		httputil.WriteError(w, http.StatusInternalServerError, "Internal Server Error", "failed to resolve recordings", r.URL.Path)
+		return
+	}
+	lockCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	unlock, err := h.DB.AcquireActivityPostProcessLocks(lockCtx, append(ids, "!multisport:"+userID))
+	cancel()
+	if err != nil {
+		httputil.WriteError(w, http.StatusConflict, "Conflict", "recordings are being updated", r.URL.Path)
+		return
+	}
+	defer unlock()
+
 	tx, err := h.beginTx(ctx)
 	if err != nil {
 		slog.Error("fusion-merge: begin transaction failed", "error", err)
@@ -98,7 +113,24 @@ func (h *Handler) FusionMerge(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if err := database.LockFusionStreamsTx(ctx, tx, ids); err != nil {
+		slog.Error("fusion-merge: lock source streams failed", "error", err)
+		httputil.WriteError(w, http.StatusInternalServerError, "Internal Server Error", "failed to lock recordings", r.URL.Path)
+		return
+	}
 	if !input.checkSourcesTx(w, r, tx) {
+		return
+	}
+	// The preflight used unlocked rows. Repeat the source selection from
+	// locked metadata before using any field, time range or file reference.
+	acts, err := database.LoadLockedFusionSourcesTx(ctx, tx, userID, req.Sources, ids)
+	if err != nil {
+		slog.Warn("fusion-merge: pin sources failed", "error", err)
+		httputil.WriteError(w, http.StatusConflict, "Conflict", "recordings changed during merge", r.URL.Path)
+		return
+	}
+	input, ok = selectFusionSources(w, r, userID, req, acts)
+	if !ok {
 		return
 	}
 
@@ -139,7 +171,11 @@ func (h *Handler) FusionMerge(w http.ResponseWriter, r *http.Request) {
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Server Error", "hide sources failed: "+err.Error(), r.URL.Path)
 		return
 	}
-	updateFusionWindowTx(ctx, tx, merged.ID)
+	if err := updateFusionWindowTx(ctx, tx, &fp); err != nil {
+		slog.Error("fusion-merge: determine window failed", "error", err)
+		httputil.WriteError(w, http.StatusInternalServerError, "Internal Server Error", "failed to determine recording window", r.URL.Path)
+		return
+	}
 	groups, err := h.recordFusionMembershipsTx(ctx, tx, input, merged.ID)
 	if err != nil {
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Server Error", err.Error(), r.URL.Path)
@@ -164,6 +200,20 @@ func (h *Handler) FusionMerge(w http.ResponseWriter, r *http.Request) {
 		slog.Error("fusion-merge: commit transaction failed", "error", err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Server Error", "failed to commit transaction", r.URL.Path)
 		return
+	}
+	unlock()
+	if fp.fitLevel {
+		// Keep attachment independent of HTTP cancellation after commit, but
+		// report its outcome to the caller before returning the merge result.
+		// Stay below common proxy timeouts: the merge itself is stored.
+		fitCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 45*time.Second)
+		warnings, err := h.fitLevelMerge(fitCtx, fp)
+		cancel()
+		mergeWarnings = append(mergeWarnings, warnings...)
+		if err != nil {
+			slog.Error("fusion-merge: FIT attachment failed", "error", err)
+			mergeWarnings = append(mergeWarnings, "The recording was merged, but its FIT file could not be attached.")
+		}
 	}
 	if err := h.DB.AfterTotalsChange(ctx, totalsChange); err != nil {
 		slog.Warn("fusion-merge: refresh after totals change failed", "merged_id", merged.ID, "error", err)

@@ -7,6 +7,7 @@ package handler
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/model"
@@ -114,5 +115,13 @@ func TestFusionMerge_ProductionDataSmoke(t *testing.T) {
 	}
 	if totalRows < 29000 {
 		t.Errorf("total rows: want ≥29000, got %d", totalRows)
+	}
+}
+
+// Align the synthetic activities with their fixed-date streams.
+func setFusionTestWindows(t *testing.T, db *database.DB, start time.Time, ids ...string) {
+	t.Helper()
+	if _, err := db.Pool.Exec(t.Context(), `UPDATE activities SET started_at=$1, ended_at=$2 WHERE id=ANY($3::uuid[])`, start, start.Add(30*time.Minute), ids); err != nil {
+		t.Fatal(err)
 	}
 }

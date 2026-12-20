@@ -2,6 +2,7 @@ package database
 
 import (
 	"context"
+	"slices"
 	"testing"
 	"time"
 
@@ -105,6 +106,22 @@ func TestUpdateActivityParserMetricsKeepsZeroCoordinateLocations(t *testing.T) {
 				t.Fatalf("UpdateActivityParserMetrics: %v", err)
 			}
 			assertStoredLocations(t, db, activityID, tc)
+		})
+	}
+}
+
+// Attachment validation observes the same NULL assignments as replay.
+// This also verifies that a point on one coordinate axis cannot be mistaken
+// for a missing position, even when the file has no GPS stream.
+func TestParserMetricsProjectionReportsMissingEndpoints(t *testing.T) {
+	for i, tc := range zeroCoordinateCases {
+		t.Run(tc.name, func(t *testing.T) {
+			data := zeroCoordinateData(time.Date(2033, 3, 2, 3, 4, 5, 0, time.UTC), i)
+			data.HasGPS = false
+			nulls, _ := parserMetricProjection(data, parserMetricsOptions{}, nil)
+			if slices.Contains(nulls, "start_location") == tc.wantStart || slices.Contains(nulls, "end_location") == tc.wantEnd {
+				t.Errorf("unexpected endpoint NULL assignments: %v", nulls)
+			}
 		})
 	}
 }

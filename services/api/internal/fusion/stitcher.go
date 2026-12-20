@@ -8,6 +8,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+
+	"github.com/skadia-app/skadia/services/api/internal/activitytime"
 )
 
 // dbQuerier abstracts *pgxpool.Pool and pgx.Tx for stitcher SQL operations.
@@ -50,7 +52,7 @@ type StitchConfig struct {
 // 1. Alle Quell-Streams laden und nach Zeit sortieren
 // 2. Unified Timeline aus allen einzigartigen Zeitpunkten erstellen
 // 3. Für jeden Zeitpunkt: Primary-Source bevorzugen, sonst Fallback
-// 4. Ergebnis per INSERT ON CONFLICT in tempName schreiben
+// 4. Update the existing timeline with the chosen GPS values.
 func StitchGPSTracks(
 	ctx context.Context,
 	q dbQuerier,
@@ -188,11 +190,19 @@ func (d *legDistance) appendLeg(points []StreamPoint) {
 	}
 }
 
+// StreamWindowSQL applies each recording or leg's own bounds before combining
+// streams. An edit keeps discarded measurements in the original stream.
+const StreamWindowSQL = ` AND EXISTS (
+ SELECT FROM activities a
+ WHERE a.id=activity_streams.activity_id AND activity_streams.time >= a.started_at
+   AND activity_streams.time <= ` + activitytime.RecordedUntilSQL + `
+)`
+
 func loadGPSStream(ctx context.Context, q dbQuerier, activityID string) ([]StreamPoint, error) {
 	rows, err := q.Query(ctx, `
 		SELECT time, lat, lng, altitude_m, speed_ms, distance_m, heading, gps_accuracy_m
 		FROM activity_streams
-		WHERE activity_id = $1
+		WHERE activity_id = $1`+StreamWindowSQL+`
 		ORDER BY time ASC
 	`, activityID)
 	if err != nil {
@@ -211,38 +221,27 @@ func loadGPSStream(ctx context.Context, q dbQuerier, activityID string) ([]Strea
 	return points, rows.Err()
 }
 
-// writeStitchedStream schreibt die fusionierten GPS-Punkte in die TEMP TABLE tempName.
-// tempName hat einen UNIQUE INDEX auf (activity_id, time), daher ON CONFLICT
-// (activity_id, time) DO UPDATE. mergedID wird als activity_id für neue Rows
-// gesetzt (bei ON CONFLICT nicht überschrieben).
-// Distanz-Recompute und Activity-Update entfallen hier — das übernimmt applyFusionTxExtras
-// nach finalizeStreamsMerge (auf den finalen activity_streams Rows).
+// Update only timestamps already admitted by the unified timeline.
 func writeStitchedStream(ctx context.Context, q dbQuerier, tempName, mergedID string, points []StreamPoint) error {
-	upsertSQL := fmt.Sprintf(`
-		INSERT INTO %s (activity_id, time, lat, lng, altitude_m, speed_ms, distance_m, heading, gps_accuracy_m)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-		ON CONFLICT (activity_id, time) DO UPDATE
-		SET lat = EXCLUDED.lat, lng = EXCLUDED.lng,
-			altitude_m = COALESCE(EXCLUDED.altitude_m, %s.altitude_m),
-			speed_ms = COALESCE(EXCLUDED.speed_ms, %s.speed_ms),
-			distance_m = COALESCE(EXCLUDED.distance_m, %s.distance_m),
-			heading = COALESCE(EXCLUDED.heading, %s.heading),
-			gps_accuracy_m = COALESCE(EXCLUDED.gps_accuracy_m, %s.gps_accuracy_m)`,
-		tempName, tempName, tempName, tempName, tempName, tempName)
-
+	updateSQL := fmt.Sprintf(`
+  UPDATE %s SET lat=$3,lng=$4,
+   altitude_m=COALESCE($5,altitude_m), speed_ms=COALESCE($6,speed_ms),
+   distance_m=COALESCE($7,distance_m), heading=COALESCE($8,heading),
+   gps_accuracy_m=COALESCE($9,gps_accuracy_m)
+  WHERE activity_id=$1 AND time=$2`, tempName)
 	batch := &pgx.Batch{}
 	for _, p := range points {
 		if p.Lat == nil || p.Lng == nil {
 			continue
 		}
-		batch.Queue(upsertSQL, mergedID, p.Time, p.Lat, p.Lng, p.AltitudeM, p.SpeedMS, p.DistanceM, p.Heading, p.GPSAccuracyM)
+		batch.Queue(updateSQL, mergedID, p.Time, p.Lat, p.Lng, p.AltitudeM, p.SpeedMS, p.DistanceM, p.Heading, p.GPSAccuracyM)
 	}
 	if batch.Len() > 0 {
 		br := q.SendBatch(ctx, batch)
 		for i := 0; i < batch.Len(); i++ {
 			if _, err := br.Exec(); err != nil {
 				br.Close()
-				return fmt.Errorf("upsert stream point batch: %w", err)
+				return fmt.Errorf("update stream point batch: %w", err)
 			}
 		}
 		if err := br.Close(); err != nil {

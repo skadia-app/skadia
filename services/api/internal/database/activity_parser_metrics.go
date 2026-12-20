@@ -92,25 +92,37 @@ func (db *DB) UpdateActivityMetricsWithSportAndModifiers(ctx context.Context, ac
 // system modifier flags (is_indoor, is_electric, is_virtual, is_commute) are
 // omitted from the SET list — see UpdateActivityParserMetrics for context.
 func buildActivityMetricsUpdateSQL(activityID string, data *model.ActivityData, includeSportAndModifiers bool) (string, []any) {
+	return buildParserMetricsSQL(activityID, data, parserMetricsOptions{includeSportAndModifiers: includeSportAndModifiers})
+}
+
+type parserMetricsOptions struct {
+	includeSportAndModifiers bool
+	keepFusionOrigin         bool
+}
+
+func buildParserMetricsSQL(activityID string, data *model.ActivityData, opts parserMetricsOptions) (string, []any) {
 	b := newSetBuilder(2) // $1 is the activity ID.
-	setParserSessionMetrics(b, data, includeSportAndModifiers)
+	setActivityParserMetrics(b, data, opts)
+	query := fmt.Sprintf("UPDATE activities SET %s WHERE id = $1", b.Clause())
+	return query, append([]any{activityID}, b.Args()...)
+}
+
+func setActivityParserMetrics(b *setBuilder, data *model.ActivityData, opts parserMetricsOptions) {
+	setParserSessionMetrics(b, data, opts)
 	setParserMovementMetrics(b, data)
 	setParserPowerAndSportMetrics(b, data)
 	setParserPhysiologyMetrics(b, data)
 	setParserWorkoutMetadata(b, data)
 	b.SetExpr("enrichment_status = 'pending'")
-
-	query := fmt.Sprintf("UPDATE activities SET %s WHERE id = $1", b.Clause())
-	return query, append([]any{activityID}, b.Args()...)
 }
 
-func setParserSessionMetrics(b *setBuilder, data *model.ActivityData, includeSportAndModifiers bool) {
+func setParserSessionMetrics(b *setBuilder, data *model.ActivityData, opts parserMetricsOptions) {
 	// Always update the parsed reference values so sport_type_is_manual
 	// can be correctly determined on future PATCH requests.
 	b.Set("parsed_sport_type", data.SportType)
 	b.Set("parsed_sub_type", nilIfEmpty(data.SubType))
 
-	if includeSportAndModifiers {
+	if opts.includeSportAndModifiers {
 		b.Set("sport_type", data.SportType)
 		b.Set("sub_type", nilIfEmpty(data.SubType))
 		b.Set("fit_sport_id", nilIfZeroI16(data.FitSportID))
@@ -158,7 +170,7 @@ func setParserSessionMetrics(b *setBuilder, data *model.ActivityData, includeSpo
 	b.Set("session_rmssd_ms", sessionIntMetric(data.SessionRmssdMs, data.SessionRmssdMsValid))
 	b.Set("avg_core_temperature_c", sessionF64Metric(data.AvgCoreTemperatureC, data.AvgCoreTemperatureCValid))
 	b.Set("threshold_power_w", sessionIntMetric(data.ThresholdPowerW, data.ThresholdPowerWValid))
-	if includeSportAndModifiers {
+	if opts.includeSportAndModifiers {
 		// is_indoor/is_electric/is_virtual/is_commute drive the system modifier
 		// tag triggers. Skip them in parser-metrics-only mode so the trigger
 		// has no Direction-B/C/D work to do for this UPDATE.
@@ -171,23 +183,30 @@ func setParserSessionMetrics(b *setBuilder, data *model.ActivityData, includeSpo
 
 	setParserLocations(b, data)
 
-	// Source
-	b.Set("source", nilIfEmpty(data.Source))
-	b.Set("source_device", nilIfEmpty(data.SourceDevice))
+	// Recorder information in a generated fusion FIT describes a donor, not
+	// the origin of the merged activity.
+	if !opts.keepFusionOrigin {
+		b.Set("source", nilIfEmpty(data.Source))
+		b.Set("source_device", nilIfEmpty(data.SourceDevice))
+	}
 }
 
-// SetExpr leaves placeholder numbering to the caller. Each point binds a
-// latitude and a longitude. A point is missing only when both are zero, so
-// positions on the equator or the prime meridian are kept.
+// Only (0, 0) means no position. A point on either coordinate axis
+// still uses the geometry expression. Missing points use a normal NULL
+// assignment so the replay projection sees the same deletion as the UPDATE.
 func setParserLocations(b *setBuilder, data *model.ActivityData) {
+	setParserLocation(b, "start_location", data.StartLat, data.StartLng)
+	setParserLocation(b, "end_location", data.EndLat, data.EndLng)
+}
+
+func setParserLocation(b *setBuilder, column string, lat, lng float64) {
+	if lat == 0 && lng == 0 {
+		b.Set(column, nil)
+		return
+	}
 	i := b.NextIdx()
-	b.SetExpr(fmt.Sprintf(
-		"start_location = CASE WHEN ($%[1]d::float8 != 0 OR $%[2]d::float8 != 0) THEN ST_SetSRID(ST_MakePoint($%[2]d::float8, $%[1]d::float8), 4326) ELSE NULL END",
-		i, i+1), data.StartLat, data.StartLng)
-	b.SetExpr(fmt.Sprintf(
-		"end_location = CASE WHEN ($%[1]d::float8 != 0 OR $%[2]d::float8 != 0) THEN ST_SetSRID(ST_MakePoint($%[2]d::float8, $%[1]d::float8), 4326) ELSE NULL END",
-		i+2, i+3), data.EndLat, data.EndLng)
-	b.idx += 4
+	b.SetExpr(fmt.Sprintf("%s = ST_SetSRID(ST_MakePoint($%d::float8, $%d::float8), 4326)", column, i+1, i), lat, lng)
+	b.idx += 2
 }
 
 func setParserMovementMetrics(b *setBuilder, data *model.ActivityData) {

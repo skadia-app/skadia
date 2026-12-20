@@ -12,6 +12,8 @@ import (
 	"github.com/muktihari/fit/profile/mesgdef"
 	"github.com/muktihari/fit/profile/typedef"
 	"github.com/muktihari/fit/proto"
+	"github.com/skadia-app/skadia/services/api/internal/activitytime"
+	"github.com/skadia-app/skadia/services/api/internal/fitimport"
 )
 
 func encodeTestFIT(t *testing.T, v proto.Version, msgs []proto.Message) []byte {
@@ -375,5 +377,147 @@ func TestMergeFITFiles_DeviceInfoDeveloperFieldsStayValid(t *testing.T) {
 	}
 	if len(gotDevInfo.DeveloperFields) != 1 || gotDevInfo.DeveloperFields[0].Value.String() != "sensor-fw-1.2" {
 		t.Errorf("DeviceInfo DeveloperFields = %#v, want [sensor-fw-1.2]", gotDevInfo.DeveloperFields)
+	}
+}
+
+func TestFITRecordingCopiesOnlyInWindowMetadata(t *testing.T) {
+	start := time.Date(2026, 1, 1, 10, 0, 0, 0, time.UTC)
+	end := start.Add(time.Minute)
+	rec := mesgdef.NewRecord(nil)
+	rec.Timestamp = start
+	rec.HeartRate = 140
+	other := mesgdef.NewRecord(nil)
+	other.Timestamp = end
+	other.Power = 220
+	sess := mesgdef.NewSession(nil)
+	sess.StartTime = start
+	sess.Timestamp = end
+	sess.TotalElapsedTime = 60000
+	out := NewFITRecording(makeFileID(start), sess.ToMesg(nil), makeActivity(end), []proto.Message{rec.ToMesg(nil), other.ToMesg(nil)}, nil)
+	for i, name := range []string{"one", "two", "three"} {
+		event := mesgdef.NewEvent(nil)
+		event.Timestamp = end
+		event.Event = typedef.EventTimer
+		event.EventType = typedef.EventTypeStopAll
+		raw := mesgdef.NewRecord(nil)
+		raw.Timestamp = start
+		raw.HeartRate = 190
+		raw.SetDeveloperFields(proto.DeveloperField{DeveloperDataIndex: 0, Num: 0, Value: proto.Uint16(uint16(200 + i))})
+		first := raw.ToMesg(nil)
+		raw.Timestamp = end
+		id := make([]byte, 16)
+		id[0] = byte(i + 1)
+		data := encodeTestFIT(t, proto.V2, []proto.Message{makeFileID(start), makeDevDataID(0, id), makeFieldDesc(0, 0, name, "", basetype.Uint16, 0), first, raw.ToMesg(nil), event.ToMesg(nil), makeSession(start, end, typedef.SportCycling), makeActivity(end)})
+		if err := out.AddOriginal(data, []activitytime.Window{{Start: start.Add(time.Second), End: end}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	data, err := out.Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []*mesgdef.Record
+	for _, m := range decodeTestFIT(t, data).Messages {
+		switch m.Num {
+		case typedef.MesgNumEvent:
+			t.Fatal("partial timer event copied")
+		case typedef.MesgNumRecord:
+			got = append(got, mesgdef.NewRecord(&m))
+		case typedef.MesgNumSession:
+			if mesgdef.NewSession(&m).TotalTimerTime != basetype.Uint32Invalid {
+				t.Fatal("synthetic timer")
+			}
+		}
+	}
+	if len(got) != 2 || got[0].HeartRate != 140 || len(got[0].DeveloperFields) != 0 || got[1].Power != 220 || got[1].HeartRate != basetype.Uint8Invalid || len(got[1].DeveloperFields) != 3 {
+		t.Fatalf("unexpected merged records: %+v", got)
+	}
+}
+
+func TestMergeFITFilesPartialTimerIsNotGlobal(t *testing.T) {
+	start := time.Date(2026, 1, 1, 10, 0, 0, 0, time.UTC)
+	recording := func(offset time.Duration) []byte {
+		first, last := start.Add(offset), start.Add(offset+10*time.Minute)
+		a, b := mesgdef.NewRecord(nil), mesgdef.NewRecord(nil)
+		a.Timestamp, b.Timestamp = first, last
+		stop := mesgdef.NewEvent(nil)
+		stop.Timestamp, stop.Event, stop.EventType = last, typedef.EventTimer, typedef.EventTypeStopAll
+		return encodeTestFIT(t, proto.V1, []proto.Message{makeFileID(first), a.ToMesg(nil), b.ToMesg(nil), stop.ToMesg(nil), makeSession(first, last, typedef.SportCycling), makeActivity(last)})
+	}
+	result, err := MergeFITFiles(recording(0), recording(5*time.Minute), nil, "other")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range decodeTestFIT(t, result.Data).Messages {
+		if m.Num == typedef.MesgNumEvent && mesgdef.NewEvent(&m).Event == typedef.EventTimer {
+			t.Fatal("partial timer transition")
+		}
+		if m.Num == typedef.MesgNumSession {
+			s := mesgdef.NewSession(&m)
+			if s.TotalElapsedTime != 900000 || s.TotalTimerTime != basetype.Uint32Invalid {
+				t.Fatalf("elapsed=%d, timer=%d", s.TotalElapsedTime, s.TotalTimerTime)
+			}
+		}
+	}
+}
+
+// A merged recording keeps its recorder's identity. Reading it again must
+// still use the values Skadia wrote and keep points of the same second.
+func TestFITRecordingReadsBackAsGenerated(t *testing.T) {
+	start := time.Date(2026, 1, 1, 10, 0, 0, 0, time.UTC)
+	end := start.Add(time.Minute)
+	record := func(at time.Time, half bool, speed uint32) proto.Message {
+		r := mesgdef.NewRecord(nil)
+		r.Timestamp, r.EnhancedSpeed = at, speed
+		if half {
+			r.Time128 = 64
+		}
+		return r.ToMesg(nil)
+	}
+	sess := mesgdef.NewSession(nil)
+	sess.StartTime, sess.Timestamp = start, end
+	sess.Sport = typedef.SportCycling
+	sess.TotalElapsedTime, sess.TotalTimerTime, sess.TotalMovingTime = 60000, 55000, 20000
+	source := encodeTestFIT(t, proto.V1, []proto.Message{makeFileID(start), record(start, false, 5000), makeSession(start, end, typedef.SportCycling), makeActivity(end)})
+	out := NewFITRecording(makeFileID(start), sess.ToMesg(nil), makeActivity(end),
+		[]proto.Message{record(start, false, 5000), record(start, true, 6000), record(end, false, 5000)}, nil)
+	for range 2 {
+		if err := out.AddOriginal(source, []activitytime.Window{{Start: start, End: end}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	data, err := out.Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		ad, err := fitimport.ParseFIT(bytes.NewReader(data), "merged.fit")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if ad.MovingTimeS != 20 || ad.TimerTimeS == nil || *ad.TimerTimeS != 55 {
+			t.Fatalf("moving=%d timer=%v", ad.MovingTimeS, ad.TimerTimeS)
+		}
+		if len(ad.Streams) != 3 || !ad.Streams[1].Time.Equal(start.Add(500*time.Millisecond)) {
+			t.Fatalf("points: %+v", ad.Streams)
+		}
+		// Merging a merged file must not repeat the mark.
+		again := NewFITRecording(makeFileID(start), sess.ToMesg(nil), makeActivity(end),
+			[]proto.Message{record(start, false, 5000), record(start, true, 6000), record(end, false, 5000)}, nil)
+		if err := again.AddOriginal(data, []activitytime.Window{{Start: start, End: end}}); err != nil {
+			t.Fatal(err)
+		}
+		if data, err = again.Encode(); err != nil {
+			t.Fatal(err)
+		}
+		marks := 0
+		for _, m := range decodeTestFIT(t, data).Messages {
+			if m.Num == typedef.MesgNumDeveloperDataId && fitimport.IsGeneratedApplication(mesgdef.NewDeveloperDataId(&m).ApplicationId) {
+				marks++
+			}
+		}
+		if marks != 1 {
+			t.Fatalf("generator marks = %d", marks)
+		}
 	}
 }

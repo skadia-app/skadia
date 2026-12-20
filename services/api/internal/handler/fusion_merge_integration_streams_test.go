@@ -170,6 +170,7 @@ func TestFusionMerge_UnifiedTimeline_IncludesAllSources(t *testing.T) {
 	srcC := insertMinimalActivity(t, db, userID)
 
 	base := time.Date(2024, 1, 1, 10, 0, 0, 0, time.UTC)
+	setFusionTestWindows(t, db, base, srcA, srcB, srcC)
 	t1 := base
 	t2 := base.Add(1 * time.Second)
 	t3 := base.Add(2 * time.Second)
@@ -358,6 +359,7 @@ func TestFusionMerge_FuseGPSIncludesTarget(t *testing.T) {
 	// Target: 3 GPS points in time range 10:00–10:02
 	// SrcB:   2 GPS points in time range 10:03–10:04 (no overlap)
 	base := time.Date(2024, 3, 15, 10, 0, 0, 0, time.UTC)
+	setFusionTestWindows(t, db, base, targetID, srcBID)
 	targetStreams := []model.StreamPoint{
 		{Time: base, Lat: new(47.0), Lng: new(11.0), AltitudeM: new(600.0)},
 		{Time: base.Add(1 * time.Second), Lat: new(47.01), Lng: new(11.01), AltitudeM: new(601.0)},
