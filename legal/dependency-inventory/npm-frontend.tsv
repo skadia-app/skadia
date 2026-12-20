@@ -3,22 +3,22 @@ package	version	license	license_source	lock_path	resolved
 @babel/code-frame	7.29.7	MIT	package-lock	node_modules/@babel/code-frame	https://registry.npmjs.org/@babel/code-frame/-/code-frame-7.29.7.tgz
 @babel/helper-string-parser	8.1.5	MIT	package-lock	node_modules/@babel/helper-string-parser	https://registry.npmjs.org/@babel/helper-string-parser/-/helper-string-parser-8.1.5.tgz
 @babel/helper-validator-identifier	7.29.17	MIT	package-lock	node_modules/@babel/helper-validator-identifier	https://registry.npmjs.org/@babel/helper-validator-identifier/-/helper-validator-identifier-7.29.17.tgz
-@babel/parser	8.1.6	MIT	package-lock	node_modules/@babel/parser	https://registry.npmjs.org/@babel/parser/-/parser-8.1.6.tgz
+@babel/parser	8.1.7	MIT	package-lock	node_modules/@babel/parser	https://registry.npmjs.org/@babel/parser/-/parser-8.1.7.tgz
 @babel/runtime	7.29.14	MIT	package-lock	node_modules/@babel/runtime	https://registry.npmjs.org/@babel/runtime/-/runtime-7.29.14.tgz
 @babel/types	8.1.6	MIT	package-lock	node_modules/@babel/types	https://registry.npmjs.org/@babel/types/-/types-8.1.6.tgz
 @babel/helper-validator-identifier	8.1.5	MIT	package-lock	node_modules/@babel/types/node_modules/@babel/helper-validator-identifier	https://registry.npmjs.org/@babel/helper-validator-identifier/-/helper-validator-identifier-8.1.5.tgz
 @bcoe/v8-coverage	1.0.2	MIT	package-lock	node_modules/@bcoe/v8-coverage	https://registry.npmjs.org/@bcoe/v8-coverage/-/v8-coverage-1.0.2.tgz
-@biomejs/biome	2.6.10	MIT OR Apache-2.0	package-lock	node_modules/@biomejs/biome	https://registry.npmjs.org/@biomejs/biome/-/biome-2.6.10.tgz
-@biomejs/cli-android-arm64	2.6.10	MIT OR Apache-2.0	package-lock	node_modules/@biomejs/cli-android-arm64	https://registry.npmjs.org/@biomejs/cli-android-arm64/-/cli-android-arm64-2.6.10.tgz
-@biomejs/cli-android-x64	2.6.10	MIT OR Apache-2.0	package-lock	node_modules/@biomejs/cli-android-x64	https://registry.npmjs.org/@biomejs/cli-android-x64/-/cli-android-x64-2.6.10.tgz
-@biomejs/cli-darwin-arm64	2.6.10	MIT OR Apache-2.0	package-lock	node_modules/@biomejs/cli-darwin-arm64	https://registry.npmjs.org/@biomejs/cli-darwin-arm64/-/cli-darwin-arm64-2.6.10.tgz
-@biomejs/cli-darwin-x64	2.6.10	MIT OR Apache-2.0	package-lock	node_modules/@biomejs/cli-darwin-x64	https://registry.npmjs.org/@biomejs/cli-darwin-x64/-/cli-darwin-x64-2.6.10.tgz
-@biomejs/cli-linux-arm64	2.6.10	MIT OR Apache-2.0	package-lock	node_modules/@biomejs/cli-linux-arm64	https://registry.npmjs.org/@biomejs/cli-linux-arm64/-/cli-linux-arm64-2.6.10.tgz
-@biomejs/cli-linux-arm64-musl	2.6.10	MIT OR Apache-2.0	package-lock	node_modules/@biomejs/cli-linux-arm64-musl	https://registry.npmjs.org/@biomejs/cli-linux-arm64-musl/-/cli-linux-arm64-musl-2.6.10.tgz
-@biomejs/cli-linux-x64	2.6.10	MIT OR Apache-2.0	package-lock	node_modules/@biomejs/cli-linux-x64	https://registry.npmjs.org/@biomejs/cli-linux-x64/-/cli-linux-x64-2.6.10.tgz
-@biomejs/cli-linux-x64-musl	2.6.10	MIT OR Apache-2.0	package-lock	node_modules/@biomejs/cli-linux-x64-musl	https://registry.npmjs.org/@biomejs/cli-linux-x64-musl/-/cli-linux-x64-musl-2.6.10.tgz
-@biomejs/cli-win32-arm64	2.6.10	MIT OR Apache-2.0	package-lock	node_modules/@biomejs/cli-win32-arm64	https://registry.npmjs.org/@biomejs/cli-win32-arm64/-/cli-win32-arm64-2.6.10.tgz
-@biomejs/cli-win32-x64	2.6.10	MIT OR Apache-2.0	package-lock	node_modules/@biomejs/cli-win32-x64	https://registry.npmjs.org/@biomejs/cli-win32-x64/-/cli-win32-x64-2.6.10.tgz
+@biomejs/biome	2.6.11	MIT OR Apache-2.0	package-lock	node_modules/@biomejs/biome	https://registry.npmjs.org/@biomejs/biome/-/biome-2.6.11.tgz
+@biomejs/cli-android-arm64	2.6.11	MIT OR Apache-2.0	package-lock	node_modules/@biomejs/cli-android-arm64	https://registry.npmjs.org/@biomejs/cli-android-arm64/-/cli-android-arm64-2.6.11.tgz
+@biomejs/cli-android-x64	2.6.11	MIT OR Apache-2.0	package-lock	node_modules/@biomejs/cli-android-x64	https://registry.npmjs.org/@biomejs/cli-android-x64/-/cli-android-x64-2.6.11.tgz
+@biomejs/cli-darwin-arm64	2.6.11	MIT OR Apache-2.0	package-lock	node_modules/@biomejs/cli-darwin-arm64	https://registry.npmjs.org/@biomejs/cli-darwin-arm64/-/cli-darwin-arm64-2.6.11.tgz
+@biomejs/cli-darwin-x64	2.6.11	MIT OR Apache-2.0	package-lock	node_modules/@biomejs/cli-darwin-x64	https://registry.npmjs.org/@biomejs/cli-darwin-x64/-/cli-darwin-x64-2.6.11.tgz
+@biomejs/cli-linux-arm64	2.6.11	MIT OR Apache-2.0	package-lock	node_modules/@biomejs/cli-linux-arm64	https://registry.npmjs.org/@biomejs/cli-linux-arm64/-/cli-linux-arm64-2.6.11.tgz
+@biomejs/cli-linux-arm64-musl	2.6.11	MIT OR Apache-2.0	package-lock	node_modules/@biomejs/cli-linux-arm64-musl	https://registry.npmjs.org/@biomejs/cli-linux-arm64-musl/-/cli-linux-arm64-musl-2.6.11.tgz
+@biomejs/cli-linux-x64	2.6.11	MIT OR Apache-2.0	package-lock	node_modules/@biomejs/cli-linux-x64	https://registry.npmjs.org/@biomejs/cli-linux-x64/-/cli-linux-x64-2.6.11.tgz
+@biomejs/cli-linux-x64-musl	2.6.11	MIT OR Apache-2.0	package-lock	node_modules/@biomejs/cli-linux-x64-musl	https://registry.npmjs.org/@biomejs/cli-linux-x64-musl/-/cli-linux-x64-musl-2.6.11.tgz
+@biomejs/cli-win32-arm64	2.6.11	MIT OR Apache-2.0	package-lock	node_modules/@biomejs/cli-win32-arm64	https://registry.npmjs.org/@biomejs/cli-win32-arm64/-/cli-win32-arm64-2.6.11.tgz
+@biomejs/cli-win32-x64	2.6.11	MIT OR Apache-2.0	package-lock	node_modules/@biomejs/cli-win32-x64	https://registry.npmjs.org/@biomejs/cli-win32-x64/-/cli-win32-x64-2.6.11.tgz
 @corvu/utils	0.4.2	MIT	package-lock	node_modules/@corvu/utils	https://registry.npmjs.org/@corvu/utils/-/utils-0.4.2.tgz
 @date-fns/tz	1.5.0	MIT	package-lock	node_modules/@date-fns/tz	https://registry.npmjs.org/@date-fns/tz/-/tz-1.5.0.tgz
 @exodus/bytes	1.16.0	MIT	package-lock	node_modules/@exodus/bytes	https://registry.npmjs.org/@exodus/bytes/-/bytes-1.16.0.tgz
@@ -26,7 +26,7 @@ package	version	license	license_source	lock_path	resolved
 @floating-ui/dom	1.8.0	MIT	package-lock	node_modules/@floating-ui/dom	https://registry.npmjs.org/@floating-ui/dom/-/dom-1.8.0.tgz
 @floating-ui/react-dom	2.1.9	MIT	package-lock	node_modules/@floating-ui/react-dom	https://registry.npmjs.org/@floating-ui/react-dom/-/react-dom-2.1.9.tgz
 @floating-ui/utils	0.2.12	MIT	package-lock	node_modules/@floating-ui/utils	https://registry.npmjs.org/@floating-ui/utils/-/utils-0.2.12.tgz
-@fontsource-variable/inter	5.3.1	OFL-1.1	package-lock	node_modules/@fontsource-variable/inter	https://registry.npmjs.org/@fontsource-variable/inter/-/inter-5.3.1.tgz
+@fontsource-variable/inter	5.3.2	OFL-1.1	package-lock	node_modules/@fontsource-variable/inter	https://registry.npmjs.org/@fontsource-variable/inter/-/inter-5.3.2.tgz
 @internationalized/number	3.6.10	Apache-2.0	package-lock	node_modules/@internationalized/number	https://registry.npmjs.org/@internationalized/number/-/number-3.6.10.tgz
 @jridgewell/gen-mapping	0.3.13	MIT	package-lock	node_modules/@jridgewell/gen-mapping	https://registry.npmjs.org/@jridgewell/gen-mapping/-/gen-mapping-0.3.13.tgz
 @jridgewell/remapping	2.3.5	MIT	package-lock	node_modules/@jridgewell/remapping	https://registry.npmjs.org/@jridgewell/remapping/-/remapping-2.3.5.tgz
@@ -410,7 +410,7 @@ hat	0.0.3	MIT/X11	package-lock	node_modules/hat	https://registry.npmjs.org/hat/-
 html-encoding-sniffer	7.0.0	MIT	package-lock	node_modules/html-encoding-sniffer	https://registry.npmjs.org/html-encoding-sniffer/-/html-encoding-sniffer-7.0.0.tgz
 html-parse-stringify	4.0.1	MIT	package-lock	node_modules/html-parse-stringify	https://registry.npmjs.org/html-parse-stringify/-/html-parse-stringify-4.0.1.tgz
 html-url-attributes	3.0.1	MIT	package-lock	node_modules/html-url-attributes	https://registry.npmjs.org/html-url-attributes/-/html-url-attributes-3.0.1.tgz
-i18next	27.2.11	MIT	package-lock	node_modules/i18next	https://registry.npmjs.org/i18next/-/i18next-27.2.11.tgz
+i18next	27.2.12	MIT	package-lock	node_modules/i18next	https://registry.npmjs.org/i18next/-/i18next-27.2.12.tgz
 ieee754	1.2.1	BSD-3-Clause	package-lock	node_modules/ieee754	https://registry.npmjs.org/ieee754/-/ieee754-1.2.1.tgz
 indent-string	4.0.0	MIT	package-lock	node_modules/indent-string	https://registry.npmjs.org/indent-string/-/indent-string-4.0.0.tgz
 ini	1.3.8	ISC	package-lock	node_modules/ini	https://registry.npmjs.org/ini/-/ini-1.3.8.tgz
@@ -427,7 +427,7 @@ is-regex	1.2.1	MIT	package-lock	node_modules/is-regex	https://registry.npmjs.org
 isexe	2.0.0	ISC	package-lock	node_modules/isexe	https://registry.npmjs.org/isexe/-/isexe-2.0.0.tgz
 jiti	2.7.0	MIT	package-lock	node_modules/jiti	https://registry.npmjs.org/jiti/-/jiti-2.7.0.tgz
 js-tokens	4.0.0	MIT	package-lock	node_modules/js-tokens	https://registry.npmjs.org/js-tokens/-/js-tokens-4.0.0.tgz
-jsdom	31.1.0	MIT	package-lock	node_modules/jsdom	https://registry.npmjs.org/jsdom/-/jsdom-31.1.0.tgz
+jsdom	31.3.0	MIT	package-lock	node_modules/jsdom	https://registry.npmjs.org/jsdom/-/jsdom-31.3.0.tgz
 json-stringify-pretty-compact	4.0.0	MIT	package-lock	node_modules/json-stringify-pretty-compact	https://registry.npmjs.org/json-stringify-pretty-compact/-/json-stringify-pretty-compact-4.0.0.tgz
 kdbush	4.1.0	ISC	package-lock	node_modules/kdbush	https://registry.npmjs.org/kdbush/-/kdbush-4.1.0.tgz
 kind-of	6.0.3	MIT	package-lock	node_modules/kind-of	https://registry.npmjs.org/kind-of/-/kind-of-6.0.3.tgz
@@ -459,7 +459,7 @@ lodash.isequal	4.5.0	MIT	package-lock	node_modules/lodash.isequal	https://regist
 longest-streak	3.1.0	MIT	package-lock	node_modules/longest-streak	https://registry.npmjs.org/longest-streak/-/longest-streak-3.1.0.tgz
 loose-envify	1.4.0	MIT	package-lock	node_modules/loose-envify	https://registry.npmjs.org/loose-envify/-/loose-envify-1.4.0.tgz
 lru-cache	11.6.0	BlueOak-1.0.0	package-lock	node_modules/lru-cache	https://registry.npmjs.org/lru-cache/-/lru-cache-11.6.0.tgz
-lucide-react	1.89.0	ISC	package-lock	node_modules/lucide-react	https://registry.npmjs.org/lucide-react/-/lucide-react-1.89.0.tgz
+lucide-react	1.91.0	ISC	package-lock	node_modules/lucide-react	https://registry.npmjs.org/lucide-react/-/lucide-react-1.91.0.tgz
 lz-string	1.5.0	MIT	package-lock	node_modules/lz-string	https://registry.npmjs.org/lz-string/-/lz-string-1.5.0.tgz
 magic-string	1.4.5	MIT	package-lock	node_modules/magic-string	https://registry.npmjs.org/magic-string/-/magic-string-1.4.5.tgz
 magicast	0.5.5	MIT	package-lock	node_modules/magicast	https://registry.npmjs.org/magicast/-/magicast-0.5.5.tgz
@@ -550,7 +550,7 @@ quickselect	3.0.0	ISC	package-lock	node_modules/quickselect	https://registry.npm
 rbush	2.0.2	MIT	package-lock	node_modules/rbush	https://registry.npmjs.org/rbush/-/rbush-2.0.2.tgz
 quickselect	1.1.1	ISC	package-lock	node_modules/rbush/node_modules/quickselect	https://registry.npmjs.org/quickselect/-/quickselect-1.1.1.tgz
 react	19.3.1	MIT	package-lock	node_modules/react	https://registry.npmjs.org/react/-/react-19.3.1.tgz
-react-day-picker	10.0.2	MIT	package-lock	node_modules/react-day-picker	https://registry.npmjs.org/react-day-picker/-/react-day-picker-10.0.2.tgz
+react-day-picker	10.0.3	MIT	package-lock	node_modules/react-day-picker	https://registry.npmjs.org/react-day-picker/-/react-day-picker-10.0.3.tgz
 react-dom	19.3.1	MIT	package-lock	node_modules/react-dom	https://registry.npmjs.org/react-dom/-/react-dom-19.3.1.tgz
 react-i18next	18.0.3	MIT	package-lock	node_modules/react-i18next	https://registry.npmjs.org/react-i18next/-/react-i18next-18.0.3.tgz
 react-is	17.0.2	MIT	package-lock	node_modules/react-is	https://registry.npmjs.org/react-is/-/react-is-17.0.2.tgz
@@ -602,11 +602,11 @@ tinyexec	1.3.1	MIT	package-lock	node_modules/tinyexec	https://registry.npmjs.org
 tinyglobby	0.2.17	MIT	package-lock	node_modules/tinyglobby	https://registry.npmjs.org/tinyglobby/-/tinyglobby-0.2.17.tgz
 tinyqueue	3.0.0	ISC	package-lock	node_modules/tinyqueue	https://registry.npmjs.org/tinyqueue/-/tinyqueue-3.0.0.tgz
 tinyrainbow	3.2.1	MIT	package-lock	node_modules/tinyrainbow	https://registry.npmjs.org/tinyrainbow/-/tinyrainbow-3.2.1.tgz
-tldts	7.5.5	MIT	package-lock	node_modules/tldts	https://registry.npmjs.org/tldts/-/tldts-7.5.5.tgz
-tldts-core	7.5.5	MIT	package-lock	node_modules/tldts-core	https://registry.npmjs.org/tldts-core/-/tldts-core-7.5.5.tgz
+tldts	7.6.8	MIT	package-lock	node_modules/tldts	https://registry.npmjs.org/tldts/-/tldts-7.6.8.tgz
+tldts-core	7.6.8	MIT	package-lock	node_modules/tldts-core	https://registry.npmjs.org/tldts-core/-/tldts-core-7.6.8.tgz
 topojson-client	3.1.0	ISC	package-lock	node_modules/topojson-client	https://registry.npmjs.org/topojson-client/-/topojson-client-3.1.0.tgz
 topojson-server	3.0.1	ISC	package-lock	node_modules/topojson-server	https://registry.npmjs.org/topojson-server/-/topojson-server-3.0.1.tgz
-tough-cookie	6.1.0	BSD-3-Clause	package-lock	node_modules/tough-cookie	https://registry.npmjs.org/tough-cookie/-/tough-cookie-6.1.0.tgz
+tough-cookie	6.1.1	BSD-3-Clause	package-lock	node_modules/tough-cookie	https://registry.npmjs.org/tough-cookie/-/tough-cookie-6.1.1.tgz
 tr46	7.0.0	MIT	package-lock	node_modules/tr46	https://registry.npmjs.org/tr46/-/tr46-7.0.0.tgz
 trim-lines	3.0.1	MIT	package-lock	node_modules/trim-lines	https://registry.npmjs.org/trim-lines/-/trim-lines-3.0.1.tgz
 trough	2.2.0	MIT	package-lock	node_modules/trough	https://registry.npmjs.org/trough/-/trough-2.2.0.tgz
@@ -637,7 +637,7 @@ warning	4.0.3	MIT	package-lock	node_modules/warning	https://registry.npmjs.org/w
 webidl-conversions	8.0.1	BSD-2-Clause	package-lock	node_modules/webidl-conversions	https://registry.npmjs.org/webidl-conversions/-/webidl-conversions-8.0.1.tgz
 wgs84	0.0.0	BSD-2-Clause	package-lock	node_modules/wgs84	https://registry.npmjs.org/wgs84/-/wgs84-0.0.0.tgz
 whatwg-mimetype	5.0.0	MIT	package-lock	node_modules/whatwg-mimetype	https://registry.npmjs.org/whatwg-mimetype/-/whatwg-mimetype-5.0.0.tgz
-whatwg-url	17.3.1	MIT	package-lock	node_modules/whatwg-url	https://registry.npmjs.org/whatwg-url/-/whatwg-url-17.3.1.tgz
+whatwg-url	17.3.2	MIT	package-lock	node_modules/whatwg-url	https://registry.npmjs.org/whatwg-url/-/whatwg-url-17.3.2.tgz
 which	1.3.1	ISC	package-lock	node_modules/which	https://registry.npmjs.org/which/-/which-1.3.1.tgz
 why-is-node-running	3.2.1	MIT	package-lock	node_modules/why-is-node-running	https://registry.npmjs.org/why-is-node-running/-/why-is-node-running-3.2.1.tgz
 xml-name-validator	5.0.0	Apache-2.0	package-lock	node_modules/xml-name-validator	https://registry.npmjs.org/xml-name-validator/-/xml-name-validator-5.0.0.tgz
