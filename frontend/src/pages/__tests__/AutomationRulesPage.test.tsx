@@ -620,7 +620,7 @@ describe('Saved rule previews', () => {
     renderPage()
     fireEvent.click(await screen.findByRole('button', { name: 'Apply rules' }))
     expect(await screen.findByText(/Earlier result is uncertain/)).toBeInTheDocument()
-    expect(screen.getByText(/Manual assignment protected/)).toHaveTextContent('Round trip')
+    expect(screen.getByText(/Existing assignment protected/)).toHaveTextContent('Round trip')
     expect(screen.getByText('Check the order of the branches.')).toBeInTheDocument()
     expect(applyRules).not.toHaveBeenCalled()
     expect(screen.getByText(/manually assigned tags/)).toBeInTheDocument()

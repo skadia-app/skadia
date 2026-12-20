@@ -3533,7 +3533,7 @@
       "manual_title": "Título manual protegido",
       "empty_template": "La plantilla no genera texto",
       "description_not_empty": "Ya hay una descripción",
-      "manual_assignment": "Asignación manual protegida",
+      "manual_assignment": "Asignación existente protegida",
       "removed_by_user": "Eliminado manualmente",
       "ineligible_sport": "No aplicable a este tipo de deporte",
       "protected_modifier": "Protegido por un atributo de la actividad",

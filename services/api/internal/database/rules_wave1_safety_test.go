@@ -696,6 +696,220 @@ func TestApplyRuleChangeSetGearRespectsManualAssignmentAndRefreshesStats(t *test
 	}
 }
 
+func TestApplyRuleChangeSetGearRespectsFusionAssignment(t *testing.T) {
+	pool := rulesSafetyTestPool(t)
+	db := &DB{Pool: pool}
+	ctx := context.Background()
+	owner := rulesSafetyUser(t, pool)
+	fusionGear := rulesSafetyGear(t, pool, owner, "Fusion Bike")
+	ruleGear := rulesSafetyGear(t, pool, owner, "Rule Bike")
+	manualGear := rulesSafetyGear(t, pool, owner, "Manual Bike")
+
+	primary := func(activityID string) (string, string) {
+		t.Helper()
+		var gearID, source string
+		if err := pool.QueryRow(ctx, `SELECT gear_id::text, source FROM activity_gear_assignments WHERE activity_id = $1 AND role_key = 'primary'`, activityID).Scan(&gearID, &source); err != nil {
+			t.Fatalf("read primary: %v", err)
+		}
+		return gearID, source
+	}
+	totalActivities := func(gearID string) int {
+		t.Helper()
+		var n int
+		if err := pool.QueryRow(ctx, `SELECT total_activities FROM gear WHERE id = $1`, gearID).Scan(&n); err != nil {
+			t.Fatalf("read gear totals: %v", err)
+		}
+		return n
+	}
+
+	fusionActivity := rulesSafetyActivity(t, pool, owner)
+	if err := SetPrimaryGearForActivityTx(ctx, pool, fusionActivity, fusionGear, "fusion"); err != nil {
+		t.Fatalf("seed fusion assignment: %v", err)
+	}
+	if err := db.RefreshGearAndDependentUsageStatsOwnerVerified(ctx, fusionGear); err != nil {
+		t.Fatalf("seed refresh: %v", err)
+	}
+	if got := totalActivities(fusionGear); got != 1 {
+		t.Fatalf("fusion gear total_activities = %d before, want 1", got)
+	}
+
+	// Direct respecting-user helpers must preserve source='fusion'.
+	changed, oldID, err := SetPrimaryGearForActivityRespectingUserTx(ctx, pool, fusionActivity, owner, ruleGear, "rule")
+	if err != nil {
+		t.Fatalf("SetPrimaryGearForActivityRespectingUserTx: %v", err)
+	}
+	if changed || oldID != fusionGear {
+		t.Fatalf("SetPrimaryGearForActivityRespectingUserTx = (%v, %s), want (false, %s)", changed, oldID, fusionGear)
+	}
+	changed, oldID, err = ClearPrimaryGearForActivityRespectingUserTx(ctx, pool, fusionActivity, owner)
+	if err != nil {
+		t.Fatalf("ClearPrimaryGearForActivityRespectingUserTx: %v", err)
+	}
+	if changed || oldID != "" {
+		t.Fatalf("ClearPrimaryGearForActivityRespectingUserTx = (%v, %q), want (false, \"\")", changed, oldID)
+	}
+
+	// ApplyRuleChange set/clear must leave fusion gear and totals untouched.
+	changed, err = db.ApplyRuleChange(ctx, owner, fusionActivity, "gear_id", ruleGear)
+	if err != nil {
+		t.Fatalf("ApplyRuleChange gear_id fusion: %v", err)
+	}
+	if changed {
+		t.Fatalf("ApplyRuleChange gear_id fusion changed=true, want false")
+	}
+	if gearID, source := primary(fusionActivity); gearID != fusionGear || source != "fusion" {
+		t.Fatalf("fusion primary after set = %s/%s, want %s/fusion", gearID, source, fusionGear)
+	}
+	if got := totalActivities(fusionGear); got != 1 {
+		t.Fatalf("fusion gear total_activities = %d, want 1", got)
+	}
+	if got := totalActivities(ruleGear); got != 0 {
+		t.Fatalf("rule gear total_activities = %d, want 0", got)
+	}
+
+	changed, err = db.ApplyRuleChange(ctx, owner, fusionActivity, "gear_id", "")
+	if err != nil {
+		t.Fatalf("ApplyRuleChange clear fusion: %v", err)
+	}
+	if changed {
+		t.Fatalf("ApplyRuleChange clear fusion changed=true, want false")
+	}
+	if gearID, source := primary(fusionActivity); gearID != fusionGear || source != "fusion" {
+		t.Fatalf("fusion primary after clear = %s/%s, want %s/fusion", gearID, source, fusionGear)
+	}
+
+	// Import gear handoff and deferred import rule writes must also preserve
+	// source='fusion' and leave totals intact once finalized.
+	if err := db.BeginRuleGearImport(ctx, owner, fusionActivity, ruleGear); err != nil {
+		t.Fatalf("BeginRuleGearImport fusion: %v", err)
+	}
+	changed, err = db.ApplyImportGearChange(ctx, owner, fusionActivity, ruleGear)
+	if err != nil {
+		t.Fatalf("ApplyImportGearChange set fusion: %v", err)
+	}
+	if changed {
+		t.Fatalf("ApplyImportGearChange set fusion changed=true, want false")
+	}
+	changed, err = db.ApplyImportGearChange(ctx, owner, fusionActivity, "")
+	if err != nil {
+		t.Fatalf("ApplyImportGearChange clear fusion: %v", err)
+	}
+	if changed {
+		t.Fatalf("ApplyImportGearChange clear fusion changed=true, want false")
+	}
+	if err := db.FinishRuleGearImport(ctx, owner, fusionActivity, false); err != nil {
+		t.Fatalf("FinishRuleGearImport fusion: %v", err)
+	}
+	if gearID, source := primary(fusionActivity); gearID != fusionGear || source != "fusion" {
+		t.Fatalf("fusion primary after import lifecycle = %s/%s, want %s/fusion", gearID, source, fusionGear)
+	}
+	if got := totalActivities(fusionGear); got != 1 {
+		t.Fatalf("fusion gear total_activities after import lifecycle = %d, want 1", got)
+	}
+	if got := totalActivities(ruleGear); got != 0 {
+		t.Fatalf("rule gear total_activities after import lifecycle = %d, want 0", got)
+	}
+
+	primaryCount := func(activityID string) int {
+		t.Helper()
+		var n int
+		if err := pool.QueryRow(ctx, `SELECT COUNT(*) FROM activity_gear_assignments WHERE activity_id = $1 AND role_key = 'primary'`, activityID).Scan(&n); err != nil {
+			t.Fatalf("count primary: %v", err)
+		}
+		return n
+	}
+
+	// Non-protected sources ('rule', 'import', 'legacy') remain directly
+	// overwritable and directly clearable by rules.
+	for _, src := range []string{"rule", "import", "legacy"} {
+		act := rulesSafetyActivity(t, pool, owner)
+		if err := SetPrimaryGearForActivityTx(ctx, pool, act, fusionGear, src); err != nil {
+			t.Fatalf("seed %s assignment: %v", src, err)
+		}
+		changed, err = db.ApplyRuleChange(ctx, owner, act, "gear_id", ruleGear)
+		if err != nil {
+			t.Fatalf("ApplyRuleChange gear_id %s: %v", src, err)
+		}
+		if !changed {
+			t.Fatalf("ApplyRuleChange gear_id %s changed=false, want true", src)
+		}
+		if gearID, source := primary(act); gearID != ruleGear || source != "rule" {
+			t.Fatalf("%s primary after rule = %s/%s, want %s/rule", src, gearID, source, ruleGear)
+		}
+		// Re-seed with the original non-protected source so clear exercises
+		// ClearPrimaryGearForActivityRespectingUserTx directly against src.
+		if err := SetPrimaryGearForActivityTx(ctx, pool, act, fusionGear, src); err != nil {
+			t.Fatalf("re-seed %s assignment before clear: %v", src, err)
+		}
+		changed, err = db.ApplyRuleChange(ctx, owner, act, "gear_id", "")
+		if err != nil {
+			t.Fatalf("ApplyRuleChange clear %s: %v", src, err)
+		}
+		if !changed {
+			t.Fatalf("ApplyRuleChange clear %s changed=false, want true", src)
+		}
+		if got := primaryCount(act); got != 0 {
+			t.Fatalf("%s primary count after clear = %d, want 0", src, got)
+		}
+	}
+
+	// Explicit user edits (AssignManualActivityGear and UpdateActivity PATCH set/clear)
+	// still override and clear source='fusion' and refresh totals.
+	if err := db.AssignManualActivityGear(ctx, owner, fusionActivity, manualGear); err != nil {
+		t.Fatalf("AssignManualActivityGear over fusion: %v", err)
+	}
+	if gearID, source := primary(fusionActivity); gearID != manualGear || source != "user" {
+		t.Fatalf("fusion primary after manual override = %s/%s, want %s/user", gearID, source, manualGear)
+	}
+	if got := totalActivities(fusionGear); got != 0 {
+		t.Fatalf("fusion gear total_activities after manual override = %d, want 0", got)
+	}
+	if got := totalActivities(manualGear); got != 1 {
+		t.Fatalf("manual gear total_activities after manual override = %d, want 1", got)
+	}
+
+	patchActivity := rulesSafetyActivity(t, pool, owner)
+	if err := SetPrimaryGearForActivityTx(ctx, pool, patchActivity, fusionGear, "fusion"); err != nil {
+		t.Fatalf("seed patch fusion assignment: %v", err)
+	}
+	if err := db.RefreshGearAndDependentUsageStatsOwnerVerified(ctx, fusionGear); err != nil {
+		t.Fatalf("seed patch refresh: %v", err)
+	}
+	if _, err := db.UpdateActivity(ctx, patchActivity, owner, &model.ActivityUpdate{
+		GearID: json.RawMessage(`"` + manualGear + `"`),
+	}); err != nil {
+		t.Fatalf("UpdateActivity set gear over fusion: %v", err)
+	}
+	if gearID, source := primary(patchActivity); gearID != manualGear || source != "user" {
+		t.Fatalf("patchActivity primary after set = %s/%s, want %s/user", gearID, source, manualGear)
+	}
+	if got := totalActivities(fusionGear); got != 0 {
+		t.Fatalf("fusion gear total_activities after PATCH set = %d, want 0", got)
+	}
+	if got := totalActivities(manualGear); got != 2 {
+		t.Fatalf("manual gear total_activities after PATCH set = %d, want 2", got)
+	}
+
+	// Re-seed source='fusion' and verify PATCH clear with both null and "".
+	for _, clearRaw := range []json.RawMessage{json.RawMessage("null"), json.RawMessage(`""`)} {
+		if err := SetPrimaryGearForActivityTx(ctx, pool, patchActivity, fusionGear, "fusion"); err != nil {
+			t.Fatalf("re-seed fusion for clear %s: %v", clearRaw, err)
+		}
+		if err := db.RefreshGearAndDependentUsageStatsOwnerVerified(ctx, fusionGear); err != nil {
+			t.Fatalf("refresh fusion before clear %s: %v", clearRaw, err)
+		}
+		if _, err := db.UpdateActivity(ctx, patchActivity, owner, &model.ActivityUpdate{GearID: clearRaw}); err != nil {
+			t.Fatalf("UpdateActivity clear gear %s over fusion: %v", clearRaw, err)
+		}
+		if got := primaryCount(patchActivity); got != 0 {
+			t.Fatalf("patchActivity primary count after clear %s = %d, want 0", clearRaw, got)
+		}
+		if got := totalActivities(fusionGear); got != 0 {
+			t.Fatalf("fusion gear total_activities after clear %s = %d, want 0", clearRaw, got)
+		}
+	}
+}
+
 func TestApplyRuleChangeNameTemplateRespectsManualTitle(t *testing.T) {
 	pool := rulesSafetyTestPool(t)
 	db := &DB{Pool: pool}
