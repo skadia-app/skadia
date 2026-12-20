@@ -29,8 +29,8 @@ class Hint:
     other: tuple[str, int] | None = None
 
 
-def run(root, *args):
-    return subprocess.check_output(args, cwd=root, text=True)
+def run(root, *args, env=None):
+    return subprocess.check_output(args, cwd=root, text=True, env=env)
 
 
 def changed_lines(base, head, name):
@@ -160,6 +160,8 @@ def frontend(root):
             "--no-exit-code",
             "--include",
             ",".join(kinds),
+            # Select the pinned portable parser even on CPUs without AVX2.
+            env={**os.environ, "NAPI_RS_FORCE_WASI": "true"},
         )
     )
     for issue in result["issues"]:
