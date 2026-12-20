@@ -45,7 +45,7 @@ func (h *Handler) RevertFusion(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if err := h.deleteFusionResult(ctx, userID, id); err != nil {
+	if err := h.deleteFusionResult(ctx, userID, id, sourceIDs); err != nil {
 		slog.Error("revert-fusion: delete result failed", "error", err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to delete fusion result", r.URL.Path)
 		return
@@ -220,7 +220,7 @@ func restoreFusionLinksTx(ctx context.Context, tx pgx.Tx, userID, id string, sou
 
 // Start a fresh deletion budget after commit so that client cancellation
 // cannot interrupt deletion and the lock wait consumes none of the budget.
-func (h *Handler) deleteFusionResult(ctx context.Context, userID, id string) error {
+func (h *Handler) deleteFusionResult(ctx context.Context, userID, id string, sourceIDs []string) error {
 	deleteCtx, deleteCancel := context.WithTimeout(context.WithoutCancel(ctx), 60*time.Second)
 	defer deleteCancel()
 
@@ -231,7 +231,16 @@ func (h *Handler) deleteFusionResult(ctx context.Context, userID, id string) err
 		slog.Warn("revert-fusion: delete streams failed (continuing with activity delete)", "error", err)
 	}
 
-	err := h.DB.DeleteActivity(deleteCtx, userID, id)
+	err := h.DB.DeleteRevertedFusionResult(deleteCtx, userID, id, sourceIDs)
+	if err != nil {
+		// Restoring source visibility already committed, even if deleting the
+		// result failed. Recount that current state without hiding the error.
+		gearCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+		if _, refreshErr := h.DB.RefreshGearUsageForActivityVisibilityChange(gearCtx, append([]string{id}, sourceIDs...), userID); refreshErr != nil {
+			slog.Warn("revert-fusion: refresh restored gear usage failed", "error", refreshErr)
+		}
+		cancel()
+	}
 	if errors.Is(err, database.ErrActivityNotFound) {
 		return nil
 	}

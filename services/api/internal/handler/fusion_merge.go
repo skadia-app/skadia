@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -167,11 +168,15 @@ func (h *Handler) FusionMerge(w http.ResponseWriter, r *http.Request) {
 	if err := h.DB.AfterTotalsChange(ctx, totalsChange); err != nil {
 		slog.Warn("fusion-merge: refresh after totals change failed", "merged_id", merged.ID, "error", err)
 	}
-	if !totalsChange.EffectiveChanged {
-		if _, err := h.DB.RefreshGearUsageForActivityMetricChange(ctx, merged.ID, userID); err != nil {
-			slog.Warn("fusion-merge: refresh merged gear usage failed", "merged_id", merged.ID, "error", err)
-		}
+	// The committed visibility change affects source assignments and their
+	// immediate legs even when no effective metrics changed on the result.
+	gearActivityIDs := append([]string{merged.ID}, req.Sources...)
+	gearCtx, cancelGearRefresh := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+	if _, err := h.DB.RefreshGearUsageForActivityVisibilityChange(gearCtx, gearActivityIDs, userID); err != nil {
+		slog.Warn("fusion-merge: refresh gear usage failed", "merged_id", merged.ID, "error", err)
 	}
+	cancelGearRefresh()
+
 	if groups.startRecompute {
 		h.DB.StartQueuedRecompute(ctx, userID)
 	}

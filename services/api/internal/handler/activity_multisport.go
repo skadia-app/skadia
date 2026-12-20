@@ -232,10 +232,16 @@ func (h *Handler) UngroupActivities(w http.ResponseWriter, r *http.Request) {
 	deleteCtx, deleteCancel := context.WithTimeout(context.WithoutCancel(ctx), 60*time.Second)
 	defer deleteCancel()
 
-	// Release children.
-	if _, err := h.DB.Pool.Exec(deleteCtx,
-		`UPDATE activities SET parent_id = NULL WHERE parent_id = $1 AND user_id = $2`,
-		parentID, userID); err != nil {
+	// Remember the children as they are detached; their parent link is gone
+	// by the time the gear refresh runs.
+	rows, err := h.DB.Pool.Query(deleteCtx,
+		`UPDATE activities SET parent_id = NULL WHERE parent_id = $1 AND user_id = $2 RETURNING id::text`,
+		parentID, userID)
+	var releasedIDs []string
+	if err == nil {
+		releasedIDs, err = pgx.CollectRows(rows, pgx.RowTo[string])
+	}
+	if err != nil {
 		slog.Error("ungroup activities: release children failed", "parent_id", parentID, "error", err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to ungroup activities", r.URL.Path)
 		return
@@ -243,14 +249,23 @@ func (h *Handler) UngroupActivities(w http.ResponseWriter, r *http.Request) {
 
 	// Clean up ShadowFS files before deleting the parent.
 	h.cleanupActivityFiles(deleteCtx, userID, parentID)
+	deleteErr := h.DB.DeleteMultisportParent(deleteCtx, userID, parentID)
+	unlockParent()
 
-	// Delete the parent.
-	if err := h.DB.DeleteMultisportParent(deleteCtx, userID, parentID); err != nil {
-		slog.Error("ungroup activities: delete parent failed", "parent_id", parentID, "error", err)
+	// Detaching already committed, even if deleting the parent failed. Give
+	// the refresh its own budget and keep the original delete result.
+	if len(releasedIDs) > 0 {
+		gearCtx, gearCancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+		if _, err := h.DB.RefreshGearUsageForActivityVisibilityChange(gearCtx, releasedIDs, userID); err != nil {
+			slog.Warn("ungroup activities: refresh gear usage failed", "parent_id", parentID, "error", err)
+		}
+		gearCancel()
+	}
+	if deleteErr != nil {
+		slog.Error("ungroup activities: delete parent failed", "parent_id", parentID, "error", deleteErr)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to delete multisport group", r.URL.Path)
 		return
 	}
-	unlockParent()
 
 	cacheCtx, cacheCancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cacheCancel()

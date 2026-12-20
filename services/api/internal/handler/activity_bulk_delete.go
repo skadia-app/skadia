@@ -132,6 +132,11 @@ func (h *Handler) cleanupBulkActivityFiles(ctx context.Context, userID string, f
 	if h.ShadowFS == nil || len(fileIDs) == 0 {
 		return false
 	}
+	// The committed delete and its gear refresh may have used up the caller's
+	// deadline. Give file cleanup its own bounded budget.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 60*time.Second)
+	defer cancel()
+
 	// Older stores may only expose record-deletion errors. Unified storage also
 	// reports physical cleanup failures without changing its legacy Delete API.
 	cleanupFS, _ := h.ShadowFS.(interface {

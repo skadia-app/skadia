@@ -1604,3 +1604,259 @@ func TestImmediateGearRuleRollsBackAssignmentOnUsageFailure(t *testing.T) {
 		t.Fatalf("previous assignment or usage lost: %v", err)
 	}
 }
+
+func TestGearUsageExcludesOnlyHiddenFusionSources(t *testing.T) {
+	db := &DB{Pool: testdb.Open(t)}
+	for _, tc := range []struct {
+		name            string
+		parent          bool
+		member          string
+		sameParent      bool
+		secondaryParent bool
+		hiddenParent    bool
+		secondary       bool
+		wantCount       int64
+	}{
+		{name: "standalone", wantCount: 1},
+		{name: "multisport_child", parent: true, wantCount: 1},
+		{name: "group_primary_source", member: "activity", wantCount: 1},
+		{name: "group_secondary_source", member: "activity", secondary: true},
+		{name: "source_under_other_parent", parent: true, member: "activity", wantCount: 1},
+		{name: "ad_hoc_hidden_source", parent: true, member: "activity", sameParent: true},
+		{name: "leg_of_hidden_fused_parent", parent: true, member: "parent", hiddenParent: true},
+		{name: "leg_of_group_primary_source", parent: true, member: "parent", wantCount: 1},
+		{name: "leg_of_secondary_parent", parent: true, secondaryParent: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			userID := insertGearVisibilityUser(t, db)
+			gearID := insertGearForUsageTest(t, db, userID, "Tour Bike")
+			componentA := insertComponentForUsageTest(t, db, gearID, "Chain A")
+			componentB := insertComponentForUsageTest(t, db, gearID, "Chain B")
+			if _, err := db.Pool.Exec(ctx, `UPDATE gear_components SET installed_at = NOW() - INTERVAL '2 hours'
+				WHERE id IN ($1, $2)`, componentA, componentB); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := db.Pool.Exec(ctx, `INSERT INTO component_assignments (component_id, gear_id, installed_at)
+				VALUES ($1, $2, NOW() - INTERVAL '2 hours')`, componentA, gearID); err != nil {
+				t.Fatal(err)
+			}
+			interval := 500.0
+			rotation, err := db.CreateChainRotation(ctx, userID, gearID, &ChainRotationGroupCreate{
+				Name: "Chain Rotation", SwapIntervalKM: &interval, ComponentIDs: []string{componentA, componentB},
+			})
+			if err != nil || len(rotation.Members) == 0 {
+				t.Fatalf("create rotation: %v", err)
+			}
+			activityID := insertActivityForUsageTest(t, db, userID, gearID, 25000, 3000, 3600, 200, 300)
+			if _, err := db.Pool.Exec(ctx, `UPDATE activities SET started_at = NOW() + INTERVAL '1 minute' WHERE id = $1`, activityID); err != nil {
+				t.Fatal(err)
+			}
+			parentID, fusedID := uuid.NewString(), uuid.NewString()
+			for _, id := range []string{parentID, fusedID} {
+				if _, err := db.Pool.Exec(ctx, `INSERT INTO activities (id, user_id, sport_type, started_at)
+					VALUES ($1, $2, 'multisport', NOW())`, id, userID); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.parent {
+				if _, err := db.Pool.Exec(ctx, `UPDATE activities SET parent_id = $1 WHERE id = $2`, parentID, activityID); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.secondary {
+				if _, err := db.Pool.Exec(ctx, `UPDATE activities SET is_group_secondary = true WHERE id = $1`, activityID); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.hiddenParent {
+				if _, err := db.Pool.Exec(ctx, `UPDATE activities SET parent_id = $1 WHERE id = $2`, fusedID, parentID); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.secondaryParent {
+				if _, err := db.Pool.Exec(ctx, `UPDATE activities SET is_group_secondary = true WHERE id = $1`, parentID); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.member != "" {
+				if tc.sameParent {
+					fusedID = parentID
+				}
+				sourceID := activityID
+				if tc.member == "parent" {
+					sourceID = parentID
+				}
+				// Multiple selected fields still describe one hidden source.
+				if _, err := db.Pool.Exec(ctx, `INSERT INTO activity_fusion_memberships (user_id, merged_id, source_id, field_key)
+					VALUES ($1, $2, $3, 'hr'), ($1, $2, $3, 'power')`, userID, fusedID, sourceID); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := db.UpdateGearStatsOwnerVerified(ctx, gearID); err != nil {
+				t.Fatal(err)
+			}
+			if err := db.UpdateChainRotationMemberStatsOwnerVerified(ctx, rotation.Members[0].ID); err != nil {
+				t.Fatal(err)
+			}
+			for _, read := range []struct{ name, query, id string }{
+				{"gear", `SELECT total_activities, total_distance_m FROM gear WHERE id = $1`, gearID},
+				{"component", `SELECT total_activities, total_distance_m FROM gear_components WHERE id = $1`, componentA},
+				{"assignment", `SELECT activities_count, distance_m FROM component_assignments WHERE component_id = $1 AND removed_at IS NULL`, componentA},
+				{"rotation", `SELECT total_activities, total_distance_m FROM chain_rotation_members WHERE id = $1`, rotation.Members[0].ID},
+			} {
+				var count int64
+				var distance float64
+				if err := db.Pool.QueryRow(ctx, read.query, read.id).Scan(&count, &distance); err != nil {
+					t.Fatalf("%s: %v", read.name, err)
+				}
+				if count != tc.wantCount || distance != float64(tc.wantCount)*25000 {
+					t.Errorf("%s usage = (%d, %.0f), want (%d, %.0f)", read.name, count, distance, tc.wantCount, float64(tc.wantCount)*25000)
+				}
+			}
+			summary, err := db.GetGearSummary(ctx, userID, GearSummaryFilter{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if summary.ActivityCount != tc.wantCount || summary.TotalDistanceM != float64(tc.wantCount)*25000 {
+				t.Errorf("summary usage = (%d, %.0f), want (%d, %.0f)", summary.ActivityCount, summary.TotalDistanceM, tc.wantCount, float64(tc.wantCount)*25000)
+			}
+		})
+	}
+}
+
+// A fusion membership can commit while delete is waiting on the result row.
+// Discover the affected sources only after the lock, not from stale state.
+func TestDeleteActivitiesSnapshotsFusionGearAfterResultLock(t *testing.T) {
+	db := &DB{Pool: testdb.Open(t)}
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	userID := insertGearVisibilityUser(t, db)
+	gearID := insertGearForUsageTest(t, db, userID, "Tour Bike")
+	sourceID := insertActivityForUsageTest(t, db, userID, gearID, 25000, 3000, 3600, 200, 300)
+	resultID := uuid.NewString()
+	if _, err := db.Pool.Exec(ctx, `INSERT INTO activities (id, user_id, sport_type, started_at)
+		VALUES ($1, $2, 'cycling', NOW())`, resultID, userID); err != nil {
+		t.Fatal(err)
+	}
+
+	fusion, err := db.Pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var finished chan struct{}
+	defer func() {
+		cancel()
+		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cleanupCancel()
+		_ = fusion.Rollback(cleanupCtx)
+		if finished != nil {
+			select {
+			case <-finished:
+			case <-cleanupCtx.Done():
+				t.Error("synthetic delete did not exit after cleanup")
+			}
+		}
+	}()
+	var fusionPID int32
+	if err := fusion.QueryRow(ctx, `SELECT pg_backend_pid() FROM activities
+		WHERE id = $1 AND user_id = $2 FOR UPDATE`, resultID, userID).Scan(&fusionPID); err != nil {
+		t.Fatal(err)
+	}
+
+	finished = make(chan struct{})
+	var deleted int64
+	var deleteErr error
+	go func() {
+		defer close(finished)
+		deleted, deleteErr = db.DeleteActivities(ctx, userID, []string{resultID})
+	}()
+
+	ticker := time.NewTicker(10 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		var waiting bool
+		if err := db.Pool.QueryRow(ctx, `SELECT EXISTS (
+			SELECT 1 FROM pg_stat_activity WHERE datname = current_database()
+			  AND $1 = ANY(pg_blocking_pids(pid)))`, fusionPID).Scan(&waiting); err != nil {
+			t.Fatalf("observe the synthetic delete waiting for its result lock: %v", err)
+		}
+		if waiting {
+			break
+		}
+		select {
+		case <-finished:
+			t.Fatalf("delete returned before acquiring the result lock: %d, %v", deleted, deleteErr)
+		case <-ctx.Done():
+			t.Fatal("delete did not wait for the result lock")
+		case <-ticker.C:
+		}
+	}
+
+	if _, err := fusion.Exec(ctx, `UPDATE activities SET parent_id = $1 WHERE id = $2 AND user_id = $3`, resultID, sourceID, userID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fusion.Exec(ctx, `INSERT INTO activity_fusion_memberships (user_id, merged_id, source_id, field_key)
+		VALUES ($1, $2, $3, 'hr')`, userID, resultID, sourceID); err != nil {
+		t.Fatal(err)
+	}
+	// The just-hidden source no longer contributes to its gear until the
+	// delete retains it again, at which point its original usage must return.
+	if _, err := fusion.Exec(ctx, `UPDATE gear SET total_activities = 0, total_distance_m = 0 WHERE id = $1`, gearID); err != nil {
+		t.Fatal(err)
+	}
+	if err := fusion.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-finished:
+	case <-ctx.Done():
+		t.Fatal("delete never finished after the result lock was released")
+	}
+	if deleteErr != nil || deleted != 1 {
+		t.Fatalf("delete returned %d, %v; want one result deleted", deleted, deleteErr)
+	}
+	var count int64
+	var distance float64
+	if err := db.Pool.QueryRow(ctx, `SELECT total_activities, total_distance_m FROM gear WHERE id = $1`, gearID).Scan(&count, &distance); err != nil {
+		t.Fatal(err)
+	}
+	if count != 1 || distance != 25000 {
+		t.Errorf("retained source gear usage = (%d, %.0f), want (1, 25000)", count, distance)
+	}
+}
+
+func insertGearVisibilityUser(t *testing.T, db *DB) string {
+	t.Helper()
+	id := uuid.NewString()
+	if _, err := db.Pool.Exec(t.Context(), `INSERT INTO users (id, username, email, email_verified, registration_source)
+        VALUES ($1, $2, $3, true, 'test')`, id, "gear-visibility-"+id, id+"@example.com"); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if _, err := db.Pool.Exec(context.Background(), `DELETE FROM users WHERE id = $1`, id); err != nil {
+			t.Error(err)
+		}
+	})
+	return id
+}
+
+func TestGearUsageMetricRefreshDoesNotIncludeChildren(t *testing.T) {
+	db := &DB{Pool: testdb.Open(t)}
+	user := insertGearVisibilityUser(t, db)
+	parentGear := insertGearForUsageTest(t, db, user, "Parent Bike")
+	childGear := insertGearForUsageTest(t, db, user, "Child Bike")
+	parent := insertActivityForUsageTest(t, db, user, parentGear, 25000, 3000, 3600, 200, 300)
+	child := insertActivityForUsageTest(t, db, user, childGear, 25000, 3000, 3600, 200, 300)
+	if _, err := db.Pool.Exec(t.Context(), `UPDATE activities SET parent_id = $1 WHERE id = $2`, parent, child); err != nil {
+		t.Fatal(err)
+	}
+	got, err := db.RefreshGearUsageForActivityMetricChange(t.Context(), parent, user)
+	if err != nil || len(got) != 1 || got[0] != parentGear {
+		t.Fatalf("metric refresh affected %v, %v; want only %s", got, err, parentGear)
+	}
+	got, err = db.RefreshGearUsageForActivityVisibilityChange(t.Context(), []string{parent}, user)
+	if err != nil || len(got) != 2 {
+		t.Fatalf("visibility refresh affected %v, %v; want both parent and child gear", got, err)
+	}
+}
