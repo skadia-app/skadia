@@ -4842,7 +4842,7 @@ scan_changes() {
                 -e "s/^[NYO]${TAB}//" "$W/c5.p" > "$W/c5.u"
             # Standalone diffs do not prove the source context before a
             # hunk. Keep their strict filename classification unchanged.
-            if [ -s "$W/fntpl.allow" ] && [ "$MODE" != "diff" ]; then
+            if [ "$MODE" != "diff" ]; then
                 # Shared Go lexer for complete post-image blobs
                 # (staged/range) and rule-5 candidate filtering.
                 # Tracks exactly four state variables across lines (in_raw,
@@ -4852,7 +4852,18 @@ scan_changes() {
                 # =, :=, [, same-line :, return, case); concatenation (+, +=,
                 # parenthesized operands) is rejected and an opening { does
                 # not itself grant an exemption.
-                local awk_go_lex c5_st
+                local awk_go_lex awk_go_files c5_st
+                # Check mode per file, since a symlink target can share a
+                # blob with regular source. Both passes need the same paths.
+                awk_go_files='
+                    FILENAME == ARGV[2] {
+                        split($0, f, "\t")
+                        if (f[5] != "100644" && f[5] != "100755") next
+                        foid[f[1]] = f[6]
+                        fpath[f[1]] = f[11]
+                        next
+                    }
+                '
                 awk_go_lex='
                     function go_after_ok(line, p, len,    ch, saw_rp) {
                         saw_rp = 0
@@ -4886,10 +4897,6 @@ scan_changes() {
                     }
                     function go_lex_line(line, emit, fp,    len, k, ch, rc, j, sc, closed, has_esc, tok, w_start, w_len, w_txt, emit_from, before_ok) {
                         len = length(line)
-                        if (emit && (len == 0 || index(line, "\"") == 0)) {
-                            print line
-                            return
-                        }
                         if (!emit) {
                             if (in_raw && index(line, bq) == 0) return
                             if (in_bcmt && index(line, "*/") == 0) {
@@ -4967,6 +4974,15 @@ scan_changes() {
                                 w_start = k
                                 k++
                                 while (k <= len && go_is_idch(substr(line, k, 1))) k++
+                                # Mask only the dot of an ASCII Go selector with
+                                # an all-caps extension. Keep scanning the rest
+                                # of the line, including literals and comments.
+                                if (emit && fp ~ /[.]go$/ && substr(line, k, 1) == "." &&
+                                    substr(line, w_start, k - w_start) ~ /^[A-Za-z_][A-Za-z_0-9]*$/ &&
+                                    substr(line, k + 1, 1) ~ /[A-Z]/ && substr(line, k + 1) ~ selector) {
+                                    printf "%s ", substr(line, emit_from, k - emit_from)
+                                    emit_from = k + 1
+                                }
                                 w_len = k - w_start
                                 w_txt = (w_len <= 6) ? substr(line, w_start, w_len) : ""
                                 if (w_txt == "return") prev_word = "return"
@@ -4987,16 +5003,10 @@ scan_changes() {
                 : > "$W/c5.ctx"
                 : > "$W/c5.oids"
                 : > "$W/c5.need"
-                OIDS="$W/c5.oids" NEED="$W/c5.need" xawk '
+                OIDS="$W/c5.oids" NEED="$W/c5.need" xawk "$awk_go_files"'
                     FILENAME == ARGV[1] {
                         p = index($0, "\t")
                         has_tpl[substr($0, 1, p - 1)] = 1
-                        next
-                    }
-                    FILENAME == ARGV[2] {
-                        split($0, f, "\t")
-                        foid[f[1]] = f[6]
-                        fpath[f[1]] = f[11]
                         next
                     }
                     FILENAME == ARGV[3] {
@@ -5009,7 +5019,7 @@ scan_changes() {
                         r = $0 + 0
                         fid = lfid[r]
                         fp = fpath[fid]
-                        if (!(fp in has_tpl)) next
+                        if (fp !~ /[.]go$/ && !(fp in has_tpl)) next
                         oid = foid[fid]
                         if ((length(oid) != 40 && length(oid) != 64) || oid !~ /^[0-9a-f]+$/ || oid ~ /^0+$/) next
                         if (!(oid in seen_oid)) {
@@ -5063,8 +5073,9 @@ scan_changes() {
                         die "cannot read post-image blobs for filename-template check (git ${c5_st[0]}, awk ${c5_st[1]})"
                     fi
                 fi
-                xawk "$awk_go_lex"'
+                xawk -v extensions="$SENSITIVE_EXT_ALT" "$awk_go_files$awk_go_lex"'
                     BEGIN {
+                        selector = "^(" toupper(extensions) ")([^A-Za-z0-9_\200-\377]|$)"
                         sq = sprintf("%c", 39)
                         bq = sprintf("%c", 96)
                         IDCH = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_"
@@ -5075,12 +5086,6 @@ scan_changes() {
                         tok = substr($0, p + 1)
                         has_tpl[path] = 1
                         allow[path SUBSEP tok] = 1
-                        next
-                    }
-                    FILENAME == ARGV[2] {
-                        split($0, f, "\t")
-                        foid[f[1]] = f[6]
-                        fpath[f[1]] = f[11]
                         next
                     }
                     FILENAME == ARGV[3] {
@@ -5104,7 +5109,7 @@ scan_changes() {
                         r = rec[FNR]
                         fid = lfid[r]
                         fp = fpath[fid]
-                        if (!(fp in has_tpl)) { print; next }
+                        if (fp !~ /[.]go$/ && !(fp in has_tpl)) { print; next }
                         ckey = foid[fid] SUBSEP llno[r]
                         if (!(ckey in ctx_have)) { print; next }
                         in_raw = ctx_raw[ckey]
