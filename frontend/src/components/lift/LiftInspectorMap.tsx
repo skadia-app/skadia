@@ -274,10 +274,6 @@ export default function LiftInspectorMap({
       )
       .addTo(m)
   }
-  // Refs for track coords — updated each render so addTrackLayer closures always
-  // see the latest data even when Effect 1 runs only once.
-  const continuousTrackCoordsRef = useRef<[number, number][]>([])
-  const gapBridgesRef = useRef<[number, number][][]>([])
   const lastFitTrackKeyRef = useRef<string | null>(null)
   const userId = useCurrentUserId()
 
@@ -339,9 +335,25 @@ export default function LiftInspectorMap({
     return bridges
   }, [trackSegments])
 
-  // Keep refs in sync so the Effect-1 closure ([] deps) sees latest coords.
-  continuousTrackCoordsRef.current = continuousTrackCoords
-  gapBridgesRef.current = gapBridges
+  const trackData = useMemo(
+    () => ({
+      track: {
+        type: 'Feature' as const,
+        geometry: { type: 'LineString' as const, coordinates: continuousTrackCoords },
+        properties: {},
+      },
+      bridges: {
+        type: 'Feature' as const,
+        geometry: { type: 'MultiLineString' as const, coordinates: gapBridges },
+        properties: {},
+      },
+    }),
+    [continuousTrackCoords, gapBridges],
+  )
+  // Style callbacks seed new sources with current data, not mount-time coordinates.
+  const trackDataRef = useRef(trackData)
+  trackDataRef.current = trackData
+  const mountedTrackDataRef = useRef<typeof trackData | null>(null)
 
   // C. Memoize per-candidate coords keyed on [candidates, streams] — avoids
   // recomputing streamSegmentForLift (O(|streams|) per candidate) on every
@@ -390,15 +402,10 @@ export default function LiftInspectorMap({
       // Gap-bridge overlay (inspector-track-bridges) renders the teleport segments
       // in dashed amber so discontinuities are visible without breaking the line.
       // Read from ref so this closure always uses the latest coords even with [] deps.
-      const coords = continuousTrackCoordsRef.current
-      const bridges = gapBridgesRef.current
+      const data = trackDataRef.current
       m.addSource('inspector-track', {
         type: 'geojson',
-        data: {
-          type: 'Feature',
-          geometry: { type: 'LineString', coordinates: coords },
-          properties: {},
-        },
+        data: data.track,
       })
       m.addLayer({
         id: 'inspector-track-line',
@@ -412,11 +419,7 @@ export default function LiftInspectorMap({
       // the gray track line so the gap is clearly marked.
       m.addSource('inspector-track-bridges', {
         type: 'geojson',
-        data: {
-          type: 'Feature',
-          geometry: { type: 'MultiLineString', coordinates: bridges },
-          properties: {},
-        },
+        data: data.bridges,
       })
       // Pause-bridges painted in the same gray as the track but dashed and a
       // touch heavier so the gap is visible without recruiting a colour that
@@ -436,16 +439,9 @@ export default function LiftInspectorMap({
         },
       })
 
-      // Fit to all GPS points on initial load only (preserve user pan/zoom across style switches).
-      if (!initialFitDone && coords.length >= 2) {
-        initialFitDone = true
-        const bounds = new maplibregl.LngLatBounds()
-        for (const coord of coords) bounds.extend(coord)
-        m.fitBounds(bounds, { padding: 40, maxZoom: 16, animate: false })
-      }
+      mountedTrackDataRef.current = data
     }
 
-    let initialFitDone = false
     const onLoad = () => {
       if (!map) return
       map.resize()
@@ -510,6 +506,8 @@ export default function LiftInspectorMap({
       map?.off('style.load', onStyleLoad)
       map?.remove()
       mapRef.current = null
+      mountedTrackDataRef.current = null
+      lastFitTrackKeyRef.current = null
       mountedCandidateIdsRef.current = new Set()
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -525,24 +523,21 @@ export default function LiftInspectorMap({
     const m = mapRef.current
     if (!m || !mapReady) return
     const track = m.getSource('inspector-track') as maplibregl.GeoJSONSource | undefined
-    track?.setData({
-      type: 'Feature',
-      geometry: { type: 'LineString', coordinates: continuousTrackCoords },
-      properties: {},
-    })
     const bridges = m.getSource('inspector-track-bridges') as maplibregl.GeoJSONSource | undefined
-    bridges?.setData({
-      type: 'Feature',
-      geometry: { type: 'MultiLineString', coordinates: gapBridges },
-      properties: {},
-    })
+    if (!track || !bridges) return
+    if (mountedTrackDataRef.current !== trackData) {
+      track.setData(trackData.track)
+      bridges.setData(trackData.bridges)
+      mountedTrackDataRef.current = trackData
+    }
+    // One fit owner handles both initial and late data, preserving the viewport on style reload.
     if (continuousTrackCoords.length >= 2 && trackBoundsKey && lastFitTrackKeyRef.current !== trackBoundsKey) {
       const bounds = new maplibregl.LngLatBounds()
       for (const coord of continuousTrackCoords) bounds.extend(coord)
       m.fitBounds(bounds, { padding: 40, maxZoom: 16, animate: false })
       lastFitTrackKeyRef.current = trackBoundsKey
     }
-  }, [continuousTrackCoords, gapBridges, mapReady, trackBoundsKey])
+  }, [continuousTrackCoords, trackData, mapReady, trackBoundsKey, styleVersion])
 
   // A. Style-switch effect — triggers when the user changes the base-layer via
   // the picker. The map is initially created with `baseLayer` already selected;
