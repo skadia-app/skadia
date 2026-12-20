@@ -82,11 +82,13 @@ type ActivityData struct {
 	ElapsedTimeS  int
 	TimerTimeS    *int // Device summary for the entire window, including a recorded zero.
 	MovingTimeS   int
-	// DeviceMovingTimeS is the recording device's timer time (FIT session
-	// timer, TCX lap time) before the stream refinement, 0 when the file
-	// has none. activityutil.RecomputeMovingTimeForSport bounds moving time
-	// by it when the final sport differs from the parsed one.
+	// DeviceMovingTimeS bounds movement before stream refinement.
+	// A recording may supply movement without supplying a timer.
+	// Only TimerTimeS represents a known timer for the entire window.
 	DeviceMovingTimeS int `json:"-"`
+	// ExportedMovingTimeS carries the already evaluated whole-window
+	// movement from a generated recording, including a measured zero.
+	ExportedMovingTimeS *int `json:"-"`
 
 	// TotalsOrigins records where the imported totals come from. It is not
 	// persisted; the value plausibility check reads it at import time.

@@ -200,3 +200,21 @@ func TestCSVTimesAndRecordingPrecedence(t *testing.T) {
 		})
 	}
 }
+
+func TestCSVTimesRespectExplicitZeroMovement(t *testing.T) {
+	// An exported summary can have known movement but no timer or samples.
+	// Keep an unknown movement eligible for the CSV fallback.
+	for _, known := range []bool{false, true} {
+		base := &model.ActivityData{ElapsedTimeS: 1200, MovingTimeS: 600}
+		file := &model.ActivityData{ElapsedTimeS: 1200}
+		want := 600
+		if known {
+			file.ExportedMovingTimeS = new(0)
+			want = 0
+		}
+		mergeActivityData(base, file)
+		if base.MovingTimeS != want || base.TimerTimeS != nil {
+			t.Errorf("known=%t: moving=%d, want %d, timer=%v", known, base.MovingTimeS, want, base.TimerTimeS)
+		}
+	}
+}

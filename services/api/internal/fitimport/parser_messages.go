@@ -167,6 +167,11 @@ func collectFITActivityMessages(raw []proto.Message) fitActivityMessages {
 }
 
 func applyActivityStreams(data *model.ActivityData, messages fitActivityMessages, fileMessages []proto.Message) {
+	if messages.generated() {
+		for _, record := range messages.records {
+			record.Timestamp = FractionalRecordTime(record)
+		}
+	}
 	// Extract streams, track, sensors
 	data.Streams = ExtractStreams(messages.records, messages.fieldDescs)
 	data.RRIntervals = messages.rrIntervals

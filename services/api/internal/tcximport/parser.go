@@ -88,8 +88,13 @@ type tcxLap struct {
 	Extensions       *tcxLapExt      `xml:"Extensions"`
 }
 
+type tcxTiming struct {
+	Timer  *float64 `xml:"TimerSeconds"`
+	Moving *float64 `xml:"MovingSeconds"`
+}
 type tcxLapExt struct {
-	LX *tcxLX `xml:"LX"`
+	Timing *tcxTiming `xml:"urn:skadia:activity:1 Timing"`
+	LX     *tcxLX     `xml:"LX"`
 }
 
 type tcxLX struct {
@@ -243,6 +248,16 @@ func ParseTCX(r io.Reader, filename string) (*model.ActivityData, error) {
 			lapSeconds = *timer
 			recorded = new(int(math.Round(lapSeconds)))
 		}
+		timerSeconds := lapSeconds
+		if lap.Extensions != nil && lap.Extensions.Timing != nil {
+			// Generated summaries put wall time in the standard duration field.
+			recorded = nil
+			timerSeconds = 0
+			if v := activityutil.FinitePtr(lap.Extensions.Timing.Timer); v != nil && *v >= 0 && *v <= lapSeconds {
+				recorded = new(int(math.Round(*v)))
+				timerSeconds = *v
+			}
+		}
 		lap.DistanceMeters = activityutil.FiniteValue(lap.DistanceMeters)
 		lap.MaximumSpeed = activityutil.FinitePtr(lap.MaximumSpeed)
 		totalTime += lapSeconds
@@ -271,10 +286,18 @@ func ParseTCX(r io.Reader, filename string) (*model.ActivityData, error) {
 			ID:                uuid.New().String(),
 			StartTime:         lapStart,
 			TotalElapsedTimeS: lapSeconds,
-			TotalTimerTimeS:   lapSeconds,
+			TotalTimerTimeS:   timerSeconds,
 			HasTimer:          recorded != nil,
 			TotalDistanceM:    lap.DistanceMeters,
 			TotalCalories:     int(lap.Calories),
+		}
+		if lap.Extensions != nil && lap.Extensions.Timing != nil {
+			if m := activityutil.FinitePtr(lap.Extensions.Timing.Moving); m != nil && *m >= 0 && *m <= lapSeconds {
+				l.TotalMovingTimeS = *m
+				if len(act.Laps) == 1 {
+					data.ExportedMovingTimeS = new(int(math.Round(*m)))
+				}
+			}
 		}
 		if lap.AvgHR != nil {
 			l.AvgHeartRate = int(lap.AvgHR.Value)
@@ -424,7 +447,7 @@ func ParseTCX(r io.Reader, filename string) (*model.ActivityData, error) {
 	}
 
 	data.Streams = streams
-	window, events := activitytime.Combine(windows)
+	window, events := activitytime.CombineRoundedLaps(windows)
 	if !window.Start.IsZero() {
 		window.Apply(data)
 		if len(windows) > 1 {

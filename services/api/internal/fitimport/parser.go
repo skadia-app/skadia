@@ -108,6 +108,8 @@ func buildActivityFromSessions(raw []proto.Message, filename string, sessions []
 
 	applySessionLapAndProfileSummary(data, session)
 
+	applyRecordedMovingTime(data, messages.generated() && !merge)
+
 	applySessionBounds(data, session)
 
 	applyUserProfileAndZones(data, messages.userProfile, messages.zonesTarget)

@@ -19,6 +19,7 @@ import (
 	"github.com/muktihari/fit/profile/typedef"
 	"github.com/muktihari/fit/proto"
 
+	"github.com/skadia-app/skadia/services/api/internal/activitytime"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/model"
@@ -154,8 +155,13 @@ type tcxLap struct {
 	Track            tcxTrack   `xml:"Track"`
 	Extensions       *tcxLapExt `xml:"Extensions,omitempty"`
 }
+type tcxTiming struct {
+	Timer  *int `xml:"TimerSeconds,omitempty"`
+	Moving *int `xml:"MovingSeconds,omitempty"`
+}
 type tcxLapExt struct {
-	LX *tcxLX `xml:"ae2:LX,omitempty"`
+	Timing tcxTiming `xml:"urn:skadia:activity:1 Timing"`
+	LX     *tcxLX    `xml:"ae2:LX,omitempty"`
 }
 type tcxLX struct {
 	AvgWatts *int `xml:"ae2:AvgWatts,omitempty"`
@@ -198,11 +204,32 @@ func tcxSportFromActivity(activity *model.Activity) string {
 	}
 }
 
+// Generated files carry the full window even when a legacy total
+// excluded a pause. A missing end falls back to the stored duration.
+func exportWindow(a *model.Activity) activitytime.Window {
+	w, known := activitytime.Stored(a.StartedAt, a.EndedAt, a.ElapsedTimeS, a.TimerTimeS)
+	if !known {
+		w.End = time.Time{}
+	}
+	return w
+}
+
+func exportPoints(a *model.Activity, points []model.StreamPoint) []model.StreamPoint {
+	w := exportWindow(a)
+	out := make([]model.StreamPoint, 0, len(points))
+	for _, point := range points {
+		if !point.Time.Before(w.Start) && (w.End.IsZero() || !point.Time.After(w.End)) {
+			out = append(out, point)
+		}
+	}
+	return out
+}
+
 func exportTCX(w http.ResponseWriter, activity *model.Activity, streams []model.StreamPoint) {
 	var points []tcxTrackpoint
-	for _, s := range streams {
+	for _, s := range exportPoints(activity, streams) {
 		tp := tcxTrackpoint{
-			Time: s.Time.Format(time.RFC3339),
+			Time: s.Time.Format(time.RFC3339Nano),
 		}
 		if s.Lat != nil && s.Lng != nil {
 			tp.Position = &tcxPosition{LatitudeDegrees: *s.Lat, LongitudeDegrees: *s.Lng}
@@ -233,18 +260,19 @@ func exportTCX(w http.ResponseWriter, activity *model.Activity, streams []model.
 	}
 
 	lap := tcxLap{
-		StartTime: activity.StartedAt.Format(time.RFC3339),
+		StartTime: activity.StartedAt.Format(time.RFC3339Nano),
 		Track:     tcxTrack{Points: points},
 	}
-	if activity.ElapsedTimeS != nil {
-		lap.TotalTimeSeconds = float64(*activity.ElapsedTimeS)
-	}
+	// TotalTimeSeconds remains the exported duration. Presence of the
+	// extension distinguishes it from a device lap timer, even when unknown.
+	lap.TotalTimeSeconds = float64(exportWindow(activity).Elapsed())
+	lap.Extensions = &tcxLapExt{Timing: tcxTiming{Timer: activity.TimerTimeS, Moving: activity.MovingTimeS}}
 	if activity.DistanceM != nil {
 		lap.DistanceMeters = *activity.DistanceM
 	}
 	if activity.AvgPowerW != nil {
 		avgPwr := int(*activity.AvgPowerW)
-		lap.Extensions = &tcxLapExt{LX: &tcxLX{AvgWatts: &avgPwr}}
+		lap.Extensions.LX = &tcxLX{AvgWatts: &avgPwr}
 	}
 
 	db := tcxDatabase{
@@ -253,7 +281,7 @@ func exportTCX(w http.ResponseWriter, activity *model.Activity, streams []model.
 		Activities: tcxActivities{
 			Activity: tcxActivity{
 				Sport: tcxSportFromActivity(activity),
-				Id:    activity.StartedAt.Format(time.RFC3339),
+				Id:    activity.StartedAt.Format(time.RFC3339Nano),
 				Lap:   lap,
 			},
 		},
@@ -281,6 +309,7 @@ func buildFITFileId(act *model.Activity) proto.Message {
 	fileId := mesgdef.NewFileId(nil)
 	fileId.Type = typedef.FileActivity
 	fileId.Manufacturer = typedef.ManufacturerDevelopment
+	fileId.ProductName = "Skadia"
 	fileId.TimeCreated = act.StartedAt
 	return fileId.ToMesg(nil)
 }
@@ -289,6 +318,11 @@ func buildFITFileId(act *model.Activity) proto.Message {
 func buildFITRecord(s model.StreamPoint) proto.Message {
 	rec := mesgdef.NewRecord(nil)
 	rec.Timestamp = s.Time
+	// Timestamps count whole seconds. The fraction keeps two points of the
+	// same second apart when the file is read again.
+	if fraction := s.Time.Sub(s.Time.Truncate(time.Second)); fraction > 0 {
+		rec.Time128 = uint8(fraction * 128 / time.Second)
+	}
 	if s.Lat != nil && s.Lng != nil {
 		rec.PositionLat = degToSemicircles(*s.Lat)
 		rec.PositionLong = degToSemicircles(*s.Lng)
@@ -323,12 +357,18 @@ func buildFITRecord(s model.StreamPoint) proto.Message {
 func buildFITSession(act *model.Activity) proto.Message {
 	sess := mesgdef.NewSession(nil)
 	sess.StartTime = act.StartedAt
-	if act.ElapsedTimeS != nil {
-		sess.TotalElapsedTime = uint32(*act.ElapsedTimeS * 1000)
-		sess.TotalTimerTime = uint32(*act.ElapsedTimeS * 1000)
-		if act.MovingTimeS != nil {
-			sess.TotalTimerTime = uint32(*act.MovingTimeS * 1000)
+	w := exportWindow(act)
+	if !w.End.IsZero() {
+		sess.Timestamp = w.End
+		if w.Elapsed() <= math.MaxUint32/1000 {
+			sess.TotalElapsedTime = uint32(w.Elapsed()) * 1000
 		}
+	}
+	if w.Known() && *w.Timer <= math.MaxUint32/1000 {
+		sess.TotalTimerTime = uint32(*w.Timer) * 1000
+	}
+	if m := act.MovingTimeS; m != nil && *m >= 0 && *m <= w.Elapsed() && *m <= math.MaxUint32/1000 {
+		sess.TotalMovingTime = uint32(*m) * 1000
 	}
 	if act.DistanceM != nil {
 		sess.TotalDistance = uint32(*act.DistanceM * 100)
@@ -372,13 +412,26 @@ func buildFITSession(act *model.Activity) proto.Message {
 	default:
 		sess.Sport = typedef.SportGeneric
 	}
+	if !act.SportTypeIsManual && act.FitSportID != nil && *act.FitSportID >= 0 && *act.FitSportID < 255 {
+		sess.Sport = typedef.Sport(*act.FitSportID)
+		if sub := act.FitSubSportID; sub != nil && *sub >= 0 && *sub < 255 {
+			sess.SubSport = typedef.SubSport(*sub)
+		}
+	}
 	return sess.ToMesg(nil)
 }
 
 // buildFITActivity builds the Activity wrapper message.
 func buildFITActivity(act *model.Activity, numSessions int) proto.Message {
 	a := mesgdef.NewActivity(nil)
+	w := exportWindow(act)
 	a.Timestamp = act.StartedAt
+	if !w.End.IsZero() {
+		a.Timestamp = w.End
+	}
+	if w.Known() && *w.Timer <= math.MaxUint32/1000 {
+		a.TotalTimerTime = uint32(*w.Timer) * 1000
+	}
 	a.NumSessions = uint16(numSessions)
 	a.Type = typedef.ActivityManual
 	return a.ToMesg(nil)
@@ -391,7 +444,7 @@ func exportFIT(w http.ResponseWriter, activity *model.Activity, streams []model.
 
 	var messages []proto.Message
 	messages = append(messages, buildFITFileId(activity))
-	for _, s := range streams {
+	for _, s := range exportPoints(activity, streams) {
 		messages = append(messages, buildFITRecord(s))
 	}
 	messages = append(messages, buildFITSession(activity))
@@ -495,6 +548,19 @@ func exportMultiSessionFIT(
 	ctx context.Context, w http.ResponseWriter, parent *model.Activity,
 	children []model.Activity, db *database.DB,
 ) {
+	data, err := encodeMultiSessionFIT(ctx, parent, children, db)
+	if err != nil {
+		slog.Error("multi-session FIT encode failed", "parent_id", parent.ID, "error", err)
+		http.Error(w, "export failed", http.StatusInternalServerError)
+		return
+	}
+	filename := fmt.Sprintf("%s_multisport.fit", parent.StartedAt.Format("2006-01-02"))
+	w.Header().Set("Content-Type", "application/octet-stream")
+	w.Header().Set("Content-Disposition", attachmentDisposition(filename))
+	writeResponseBody(w, data)
+}
+
+func encodeMultiSessionFIT(ctx context.Context, parent *model.Activity, children []model.Activity, db *database.DB) ([]byte, error) {
 	var messages []proto.Message
 	messages = append(messages, buildFITFileId(parent))
 
@@ -502,10 +568,9 @@ func exportMultiSessionFIT(
 	for _, child := range children {
 		streams, _, err := db.GetEffectiveStreamPoints(ctx, child.ID)
 		if err != nil {
-			slog.Warn("multi-session FIT: child streams not found", "child_id", child.ID, "error", err)
-			continue
+			return nil, fmt.Errorf("read multisport streams: %w", err)
 		}
-		for _, s := range streams {
+		for _, s := range exportPoints(&child, streams) {
 			messages = append(messages, buildFITRecord(s))
 		}
 		c := child // avoid loop variable capture
@@ -524,15 +589,9 @@ func exportMultiSessionFIT(
 	buf := new(bytes.Buffer)
 	enc := encoder.New(buf)
 	if err := enc.Encode(&proto.FIT{Messages: messages}); err != nil {
-		slog.Error("multi-session FIT encode failed", "parent_id", parent.ID, "error", err)
-		http.Error(w, "export failed", http.StatusInternalServerError)
-		return
+		return nil, err
 	}
-
-	filename := fmt.Sprintf("%s_multisport.fit", parent.StartedAt.Format("2006-01-02"))
-	w.Header().Set("Content-Type", "application/octet-stream")
-	w.Header().Set("Content-Disposition", attachmentDisposition(filename))
-	writeResponseBody(w, buf.Bytes())
+	return buf.Bytes(), nil
 }
 
 // writeResponseBody writes a fully buffered body. A failure here means the

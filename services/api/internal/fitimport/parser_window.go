@@ -1,6 +1,7 @@
 package fitimport
 
 import (
+	"math"
 	"time"
 
 	"github.com/muktihari/fit/profile/basetype"
@@ -153,12 +154,29 @@ func clipSessionEnd(data *model.ActivityData, end time.Time) {
 	}
 	w := activitytime.Window{Start: data.StartedAt, End: data.EndedAt, Timer: data.TimerTimeS}
 	w.Clip(w.Start, end, data.Events).Apply(data)
+	data.ExportedMovingTimeS = nil
 	data.DeviceMovingTimeS = min(data.DeviceMovingTimeS, data.ElapsedTimeS)
 	if data.TimerTimeS != nil {
 		data.DeviceMovingTimeS = *data.TimerTimeS
 	}
 	data.MovingTimeS = activityutil.DeviceBoundedMovingTime(data.Streams, data.SportType, data.SubType, data.DeviceMovingTimeS, data.ElapsedTimeS)
 	activityutil.SetDeviceMovingTimeOrigin(data)
+}
+
+// applyRecordedMovingTime keeps the moving time stored in the session message.
+// A recording exported by Skadia replays its own value. Without a timer the
+// value remains a bound for movement, but it is no timer evidence.
+func applyRecordedMovingTime(data *model.ActivityData, exported bool) {
+	if data.TotalMovingTimeS == nil || *data.TotalMovingTimeS > float64(data.ElapsedTimeS) {
+		return
+	}
+	moving := int(math.Round(*data.TotalMovingTimeS))
+	if exported {
+		data.ExportedMovingTimeS = new(moving)
+	}
+	if data.TimerTimeS == nil {
+		data.DeviceMovingTimeS = moving
+	}
 }
 
 func applyStreamMovingTime(data *model.ActivityData) {
@@ -172,4 +190,8 @@ func applyStreamMovingTime(data *model.ActivityData) {
 	// this with the final tuple (activityutil.RecomputeMovingTimeForSport).
 	data.MovingTimeS = activityutil.DeviceBoundedMovingTime(data.Streams, data.SportType, data.SubType, data.DeviceMovingTimeS, data.ElapsedTimeS)
 	activityutil.SetDeviceMovingTimeOrigin(data)
+
+	if data.ExportedMovingTimeS != nil {
+		activityutil.RecomputeMovingTimeForSport(data, data.SportType, data.SubType)
+	}
 }

@@ -67,6 +67,7 @@ func applyEditWindow(data *model.ActivityData, window editor.Window, sportType, 
 	}
 
 	w.ApplyTiming(window, editor.ParsedTiming(data))
+	data.ExportedMovingTimeS = nil
 	data.TimerTimeS = w.TimerS
 	data.StartedAt = w.StartedAt
 	data.EndedAt = w.EndedAt

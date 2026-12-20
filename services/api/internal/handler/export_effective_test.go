@@ -277,6 +277,14 @@ func TestGeneratedFITRoundTrip(t *testing.T) {
 	e.exec(`INSERT INTO activities (id, user_id, sport_type, started_at) VALUES ($1, $2, 'multisport', $3)`, parent, e.userID, rvtStart)
 	e.exec(`UPDATE activities SET parent_id = $1 WHERE id = $2`, parent, id)
 	multi := e.exportReq(parent, "fit").Body.Bytes()
+	parentRow, err := e.h.DB.GetActivity(e.ctx, parent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bulk, _, err := e.h.exportActivityBytes(e.ctx, parentRow, "fit")
+	if err != nil || !bytes.Equal(bulk, multi) {
+		t.Fatalf("archived multisport differs from individual export: %v", err)
+	}
 	assertFITRoundTrip(t, multi, len(eff), *act.DistanceM)
 	parsed, err := fitimport.ParseMultiSessionFIT(multi, "export.fit")
 	if err != nil || len(parsed) == 0 {

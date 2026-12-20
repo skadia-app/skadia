@@ -156,6 +156,12 @@ func RecomputeMovingTimeForSport(data *model.ActivityData, sportType, subType st
 	if data == nil {
 		return
 	}
+	if m := data.ExportedMovingTimeS; m != nil && *m >= 0 && *m <= data.ElapsedTimeS {
+		data.MovingTimeS = *m
+		data.TotalsOrigins.MovingTime = model.OriginParserDerived
+		data.TotalsOrigins.MovingTimeIsElapsedFallback = false
+		return
+	}
 	switch data.FileFormat {
 	case "gpx":
 		if len(data.Streams) >= 2 {
@@ -188,6 +194,10 @@ func tcxMovingTime(data *model.ActivityData, sportType, subType string) int {
 			n++
 		}
 		seconds := lap.TotalTimerTimeS
+		if !lap.HasTimer && lap.TotalMovingTimeS > 0 {
+			moving += lap.TotalMovingTimeS
+			continue
+		}
 		if n >= 2 {
 			track := points[:n]
 			if covered := CalcRecordingTime(track); covered > 0 {

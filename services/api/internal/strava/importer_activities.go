@@ -785,6 +785,7 @@ func mergeActivityData(base, parsed *model.ActivityData) {
 		base.ElapsedTimeS = parsed.ElapsedTimeS
 		base.TimerTimeS = parsed.TimerTimeS
 		base.DeviceMovingTimeS = parsed.DeviceMovingTimeS
+		base.ExportedMovingTimeS = parsed.ExportedMovingTimeS
 		base.EndedAt = parsed.EndedAt
 		if base.EndedAt.IsZero() {
 			base.EndedAt = base.StartedAt.Add(time.Duration(base.ElapsedTimeS) * time.Second)
@@ -792,7 +793,7 @@ func mergeActivityData(base, parsed *model.ActivityData) {
 	}
 
 	// Fill gaps in metrics from parsed data.
-	if parsed.MovingTimeS > 0 || parsed.TimerTimeS != nil || len(parsed.Streams) >= 2 {
+	if parsed.MovingTimeS > 0 || parsed.ExportedMovingTimeS != nil || parsed.TimerTimeS != nil || len(parsed.Streams) >= 2 {
 		base.MovingTimeS = parsed.MovingTimeS
 		base.TotalsOrigins.MovingTime = parsed.TotalsOrigins.MovingTime
 	}
