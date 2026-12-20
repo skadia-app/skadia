@@ -95,6 +95,30 @@ func TestComputeTargetPathS3UsesParentScopedKey(t *testing.T) {
 	}
 }
 
+func TestComputeTargetPathS3PreservesDistinctMarkerImages(t *testing.T) {
+	parentID := "e0e0e0e0-0008-4000-9000-000000000008"
+	rec := migrateRecord{
+		UserID:     "user-id",
+		FileType:   "media",
+		FileName:   "marker.jpg",
+		FileHash:   strings.Repeat("a", 64),
+		ParentType: "marker",
+		ParentID:   &parentID,
+	}
+
+	for _, fileID := range []string{
+		"e0e0e0e0-0008-4000-9000-000000000001",
+		"e0e0e0e0-0008-4000-9000-000000000002",
+	} {
+		rec.ID = fileID
+		got, _, err := computeTargetPath(t.Context(), nil, rec, "s3", func(string) string { return "" }, nil, nil)
+		want := "user-id/media/marker/" + parentID + "/" + fileID + "/" + rec.FileHash + ".jpg"
+		if err != nil || got != want {
+			t.Fatalf("path = %q, err = %v, want %q", got, err, want)
+		}
+	}
+}
+
 func TestUpdateMigrRecordDoesNotSilentlyFlipBackendOnDuplicatePath(t *testing.T) {
 	ctx := context.Background()
 	pool := testdb.Open(t)

@@ -23,6 +23,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/settings"
 )
 
@@ -433,11 +434,7 @@ func (u *UnifiedShadowFS) PutStream(ctx context.Context, entry FileEntry, data i
 			}
 			sum := sha256.Sum256(allData)
 			fileHash = hex.EncodeToString(sum[:])
-			if entry.ParentType != nil && *entry.ParentType != "" && entry.ParentID != nil && *entry.ParentID != "" {
-				storagePath = entry.UserID + "/" + dir + "/" + *entry.ParentType + "/" + *entry.ParentID + "/" + fileHash + ext
-			} else {
-				storagePath = entry.UserID + "/" + dir + "/" + fileHash + ext
-			}
+			storagePath = s3UploadPath(entry, dir, fileHash, ext)
 			w, hash, writeErr := be.Write(ctx, storagePath, bytes.NewReader(allData), contentType, false, opts)
 			if writeErr != nil {
 				return FileRecord{}, fmt.Errorf("shadowfs: s3 write: %w", writeErr)
@@ -448,11 +445,7 @@ func (u *UnifiedShadowFS) PutStream(ctx context.Context, entry FileEntry, data i
 		}
 
 		fileHash = expectedHash
-		if entry.ParentType != nil && *entry.ParentType != "" && entry.ParentID != nil && *entry.ParentID != "" {
-			storagePath = entry.UserID + "/" + dir + "/" + *entry.ParentType + "/" + *entry.ParentID + "/" + fileHash + ext
-		} else {
-			storagePath = entry.UserID + "/" + dir + "/" + fileHash + ext
-		}
+		storagePath = s3UploadPath(entry, dir, fileHash, ext)
 		w, hash, writeErr := streamingBE.WriteStream(ctx, storagePath, stream, contentType, false, expectedHash, opts)
 		if writeErr != nil {
 			return FileRecord{}, fmt.Errorf("shadowfs: s3 write: %w", writeErr)
@@ -548,6 +541,17 @@ func (u *UnifiedShadowFS) PutStream(ctx context.Context, entry FileEntry, data i
 	return rec, nil
 }
 
+func s3UploadPath(entry FileEntry, dir, fileHash, ext string) string {
+	prefix := entry.UserID + "/" + dir + "/"
+	if entry.ParentType != nil && *entry.ParentType != "" && entry.ParentID != nil && *entry.ParentID != "" {
+		prefix += *entry.ParentType + "/" + *entry.ParentID + "/"
+	}
+	if entry.DistinctUpload {
+		prefix += uuid.NewString() + "/"
+	}
+	return prefix + fileHash + ext
+}
+
 // Get returns an io.ReadCloser for the file identified by fileID.
 // Dispatches to the correct backend based on the file's storage_backend.
 func (u *UnifiedShadowFS) Get(ctx context.Context, userID, fileID string) (io.ReadCloser, error) {
@@ -579,24 +583,69 @@ func (u *UnifiedShadowFS) Delete(ctx context.Context, userID, fileID string) err
 // cleanupPending reports failed physical cleanup after the record was removed;
 // it does not imply an automatic retry. Errors retain Delete's record semantics.
 func (u *UnifiedShadowFS) DeleteWithCleanup(ctx context.Context, userID, fileID string) (cleanupPending bool, err error) {
+	return u.deleteWithCleanup(ctx, userID, fileID, false)
+}
+
+// DeleteUnreferencedWithCleanup retains files with a live reference. A row
+// lock prevents another transaction from attaching the file during deletion.
+func (u *UnifiedShadowFS) DeleteUnreferencedWithCleanup(ctx context.Context, userID, fileID string) (bool, error) {
+	return u.deleteWithCleanup(ctx, userID, fileID, true)
+}
+
+type deletedFile struct {
+	storagePath, fileType, backend string
+	hasSidecar                     bool
+}
+
+func deleteFileRow(ctx context.Context, q database.Querier, userID, fileID string) (deletedFile, error) {
+	var file deletedFile
+	err := q.QueryRow(ctx, `
+		DELETE FROM user_files WHERE id = $1 AND user_id = $2
+		RETURNING storage_path, file_type, storage_backend, has_sidecar
+	`, fileID, userID).Scan(&file.storagePath, &file.fileType, &file.backend, &file.hasSidecar)
+	return file, err
+}
+
+func (u *UnifiedShadowFS) deleteUnreferencedFileRow(ctx context.Context, userID, fileID string) (deletedFile, error) {
+	var file deletedFile
+	err := pgx.BeginFunc(ctx, u.pool, func(tx pgx.Tx) error {
+		var locked string
+		if err := tx.QueryRow(ctx, `SELECT id FROM user_files WHERE id = $1 AND user_id = $2 FOR UPDATE`, fileID, userID).Scan(&locked); err != nil {
+			return err
+		}
+
+		// A separate statement sees references committed while acquiring the lock.
+		ids, err := database.UnreferencedFileIDs(ctx, tx, userID, []string{locked})
+		if err != nil {
+			return err
+		}
+		if len(ids) == 0 {
+			return pgx.ErrNoRows
+		}
+		file, err = deleteFileRow(ctx, tx, userID, fileID)
+		return err
+	})
+	return file, err
+}
+
+func (u *UnifiedShadowFS) deleteWithCleanup(ctx context.Context, userID, fileID string, unreferencedOnly bool) (cleanupPending bool, err error) {
 	if err := u.ensureWritableStorage(ctx); err != nil {
 		return false, err
 	}
 
-	var storagePath, fileType, backend string
-	var hasSidecar bool
-	err = u.pool.QueryRow(ctx,
-		`SELECT storage_path, file_type, storage_backend, has_sidecar FROM user_files WHERE id = $1 AND user_id = $2`,
-		fileID, userID).Scan(&storagePath, &fileType, &backend, &hasSidecar)
-	if err != nil {
-		return false, fmt.Errorf("shadowfs: file not found: %w", err)
+	var file deletedFile
+	if unreferencedOnly {
+		file, err = u.deleteUnreferencedFileRow(ctx, userID, fileID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return false, nil
+		}
+	} else {
+		file, err = deleteFileRow(ctx, u.pool, userID, fileID)
 	}
-
-	// Delete DB record FIRST.
-	_, err = u.pool.Exec(ctx, `DELETE FROM user_files WHERE id = $1 AND user_id = $2`, fileID, userID)
 	if err != nil {
 		return false, fmt.Errorf("shadowfs: delete record: %w", err)
 	}
+	storagePath, fileType, backend := file.storagePath, file.fileType, file.backend
 
 	be, err := u.backendFor(backend)
 	if err != nil {
@@ -609,7 +658,7 @@ func (u *UnifiedShadowFS) DeleteWithCleanup(ctx context.Context, userID, fileID 
 		cleanupPending = true
 	}
 
-	if hasSidecar {
+	if file.hasSidecar {
 		if err := deleteInlineCompanions(ctx, be, storagePath, fileType, u.bucketOpts(fileType)); err != nil {
 			slog.Warn("shadowfs: companion delete failed; manual cleanup may be required", "path", storagePath+".meta", "err", err)
 			cleanupPending = true
