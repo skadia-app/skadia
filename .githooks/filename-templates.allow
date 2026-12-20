@@ -1,0 +1,48 @@
+# Exact filename templates allowed by .githooks/guard-scan (sensitive-filename rule).
+#
+# Pure data file — NEVER executed as bash. Each non-empty, non-comment line
+# binds one exact production Go source path (.go) to one exact double-quoted
+# format string literal, split into path, stem and lowercase extension (without
+# the leading dot) so this file itself never contains literal sensitive
+# filenames and stays protected by the same rule:
+#
+#   <path> <stem> <ext>
+#
+# Staged and range scans match "<stem>.<ext>" literally (case-sensitive) only as a
+# complete double-quoted Go string literal immediately preceded by a direct
+# expression delimiter ((, ,, =, :=, [, same-line :, return, case) outside
+# comments and raw strings in <path>; string concatenation (+, +=) is rejected
+# and an opening { does not itself grant an exemption (other accepted
+# delimiters such as , or : remain eligible inside braces). Exemptions come
+# only from the trusted kit's own copy; candidate changes to this file are
+# validated separately without granting self-exemptions. Commit messages and
+# PR descriptions never consult this file. Standalone diff scans retain strict
+# filename classification without using these exemptions.
+services/api/internal/auth/export_multipart.go files-%04d zip
+services/api/internal/auth/handler_data_export.go skadia-export-%s zip
+services/api/internal/garmin/importer_monitoring_fit.go hrv_night_%s fit
+services/api/internal/garmin/importer_monitoring_fit.go monitor_main_%s fit
+services/api/internal/garmin/parser_course.go %s_course fit
+services/api/internal/garmin/parser_monitoring_b.go monitoring_b_%s fit
+services/api/internal/garmin/parser_segment.go segment_%s fit
+services/api/internal/garmin/parser_sleep.go sleep_%s fit
+services/api/internal/garmin/parser_spo2.go spo2_%s fit
+services/api/internal/garmin/parser_weight.go weight_%s fit
+services/api/internal/garmin/parser_workout.go workout_%s fit
+services/api/internal/handler/activities.go %s_multisport fit
+services/api/internal/handler/activities.go activity-%s fit
+services/api/internal/handler/activities.go activity-%s gpx
+services/api/internal/handler/activities.go activity-%s tcx
+services/api/internal/handler/activities.go multisport-%s zip
+services/api/internal/handler/export_zip.go activity-%s-%s fit
+services/api/internal/handler/export_zip.go activity-%s-%s gpx
+services/api/internal/handler/export_zip.go activity-%s-%s tcx
+services/api/internal/handler/export_zip.go skadia-export-%s zip
+services/api/internal/importer/photo_service.go activity-photos/%s/%s_preview jpg
+services/api/internal/importer/photo_service.go activity-photos/%s/%s_thumb jpg
+services/api/internal/komoot/client.go /v007/tours/%d fit
+services/api/internal/komoot/client.go /v007/tours/%d gpx
+services/api/internal/komoot/importer_activities.go %d fit
+services/api/internal/komoot/importer_activities.go %d gpx
+services/api/internal/komoot/importer_photos.go komoot-tour-%d-%d jpg
+services/api/internal/komoot/importer_routes.go %d gpx

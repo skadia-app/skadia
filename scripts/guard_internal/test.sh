@@ -2201,7 +2201,7 @@ expect_status 0 "lines separated by other lines do not add up"
 RD="$TMP/rd"
 new_repo "$RD"
 mkdir -p "$RD/.githooks" "$RD/src" "$RD/big"
-cp "$SRC_KIT/opaque-run-allowlist-paths.txt" "$SRC_KIT"/large-files-allowlist-* "$RD/.githooks/"
+cp "$SRC_KIT/opaque-run-allowlist-paths.txt" "$SRC_KIT/filename-templates.allow" "$SRC_KIT"/large-files-allowlist-* "$RD/.githooks/"
 git -C "$RD" add -A && git -C "$RD" commit -q -m kit-data
 printf 'x = "%s"\n' "$RUN_1024" > "$RD/src/blob.txt"
 yes 'plain words' | head -c 600000 > "$RD/big/data.txt"
