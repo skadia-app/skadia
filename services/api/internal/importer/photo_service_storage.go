@@ -14,6 +14,16 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/shadowfs"
 )
 
+// afterPhotoResolution runs immediately for direct imports. Queued imports
+// discard these effects on failure and apply them only after durable resolution.
+func (opts PhotoProcessOptions) afterPhotoResolution(effect func()) {
+	if opts.pendingResolutionEffects == nil {
+		effect()
+		return
+	}
+	*opts.pendingResolutionEffects = append(*opts.pendingResolutionEffects, effect)
+}
+
 func (s *Service) storeActivityPhotoOriginal(ctx context.Context, userID, activityID string, photoBytes []byte, meta PhotoMetadata, contentType, fileHash, quotaCreditFileID string) (string, error) {
 	if s.ShadowFS == nil {
 		return "", fmt.Errorf("shadowfs not configured")

@@ -3,6 +3,7 @@ package database
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
 
@@ -244,19 +245,38 @@ type ActivityTimeMatch struct {
 // activityID may be empty (e.g. resolving without an activity assignment);
 // when non-empty it is written to the import_log.activity_id column.
 func (db *DB) ResolveImportQueueItem(ctx context.Context, id, userID, activityID string) error {
+	return db.resolveImportQueueItem(ctx, id, userID, activityID, false)
+}
+
+// ErrPhotoImportQueueNotPending means an assignment no longer has a pending photo to resolve.
+var ErrPhotoImportQueueNotPending = errors.New("photo queue item is no longer pending")
+
+// ResolvePendingPhotoImportQueueItem acknowledges exactly one pending unmatched photo.
+// A missing or already handled item leaves both the queue and its import log untouched.
+func (db *DB) ResolvePendingPhotoImportQueueItem(ctx context.Context, id, userID, activityID string) error {
+	return db.resolveImportQueueItem(ctx, id, userID, activityID, true)
+}
+
+func (db *DB) resolveImportQueueItem(ctx context.Context, id, userID, activityID string, pendingPhotoOnly bool) error {
 	tx, err := db.Pool.Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("resolve queue: begin tx: %w", err)
 	}
 	defer tx.Rollback(ctx)
 
-	if _, err := tx.Exec(ctx, `
+	query := `
 		UPDATE import_queue
 		SET status = 'resolved', resolved_at = NOW()
-		WHERE id = $1 AND user_id = $2`,
-		id, userID,
-	); err != nil {
+		WHERE id = $1 AND user_id = $2`
+	if pendingPhotoOnly {
+		query += ` AND queue_type = 'image_no_match' AND status = 'pending'`
+	}
+	updated, err := tx.Exec(ctx, query, id, userID)
+	if err != nil {
 		return fmt.Errorf("resolve queue: update queue: %w", err)
+	}
+	if pendingPhotoOnly && updated.RowsAffected() != 1 {
+		return ErrPhotoImportQueueNotPending
 	}
 
 	var actPtr *string

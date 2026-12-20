@@ -34,6 +34,9 @@ func (s *Service) ResolveQueuedPhotoWithOptions(callerCtx context.Context, userI
 	if item.QueueType != "image_no_match" {
 		return nil, fmt.Errorf("queue item is not an image_no_match entry (got %q)", item.QueueType)
 	}
+	if item.Status != "pending" {
+		return nil, database.ErrPhotoImportQueueNotPending
+	}
 	// Ownership already enforced by GetImportQueueItem (WHERE user_id = $2)
 
 	// 2. Load photo bytes from ShadowFS.
@@ -70,19 +73,24 @@ func (s *Service) ResolveQueuedPhotoWithOptions(callerCtx context.Context, userI
 	if err != nil {
 		return nil, err
 	}
+	var afterResolution []func()
+	opts.pendingResolutionEffects = &afterResolution
 	return processAndResolveQueuedPhoto(callerCtx, processingCtx,
 		func(ctx context.Context) (*PhotoResult, error) {
 			return s.processPhotoWithOptionsLocked(ctx, userID, targetActivityID, photoBytes, meta, opts)
 		},
 		func(ctx context.Context, result *PhotoResult) error {
 			// 4. Cleanup: mark resolved + delete temp files
-			if resolveErr := s.DB.ResolveImportQueueItem(ctx, queueEntryID, userID, targetActivityID); resolveErr != nil {
+			if resolveErr := s.DB.ResolvePendingPhotoImportQueueItem(ctx, queueEntryID, userID, targetActivityID); resolveErr != nil {
 				if cleanupErr := s.compensateFailedQueuedPhotoResolve(processingCtx, userID, result, mutationSnapshot); cleanupErr != nil {
 					return fmt.Errorf("resolve import queue item: %w; cleanup assigned photo: %v", resolveErr, cleanupErr)
 				}
 				return fmt.Errorf("resolve import queue item: %w", resolveErr)
 			}
 
+			for _, effect := range afterResolution {
+				effect()
+			}
 			if hasShadowFSID && shadowFSID != "" && s.ShadowFS != nil {
 				thumbFileID, _ := item.Metadata["file_store_id_thumb"].(string)
 				if cleanupErr := s.cleanupResolvedQueuedPhoto(processingCtx, userID, shadowFSID, thumbFileID); cleanupErr != nil {
