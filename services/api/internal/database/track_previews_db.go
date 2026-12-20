@@ -33,7 +33,7 @@ func (db *DB) GetTrackPreviews(ctx context.Context, userID string, activityIDs [
 			COALESCE(a.title_is_manual, false), a.started_at, a.timezone,
 			a.sport_type, a.sub_type, COALESCE(a.is_electric, false),
 			a.start_city, a.end_city, a.start_state, a.start_country,
-			a.distance_m, a.elevation_gain_m, a.moving_time_s, a.elapsed_time_s,
+			a.distance_m, a.elevation_gain_m, a.moving_time_s, a.timer_time_s, a.elapsed_time_s,
 			a.avg_speed_ms, a.avg_heart_rate, a.avg_power_w,
 			COUNT(*) OVER() AS total_count
 		FROM activities a
@@ -58,7 +58,7 @@ func (db *DB) GetTrackPreviews(ctx context.Context, userID string, activityIDs [
 			&item.TitleIsManual, &item.StartedAt, &item.Timezone,
 			&item.SportType, &item.SubType, &item.IsElectric,
 			&item.StartCity, &item.EndCity, &item.StartState, &item.StartCountry,
-			&item.DistanceM, &item.ElevationGainM, &item.MovingTimeS, &item.ElapsedTimeS,
+			&item.DistanceM, &item.ElevationGainM, &item.MovingTimeS, &item.TimerTimeS, &item.ElapsedTimeS,
 			&item.AvgSpeedMS, &item.AvgHeartRate, &item.AvgPowerW,
 			&rowTotal,
 		); err != nil {

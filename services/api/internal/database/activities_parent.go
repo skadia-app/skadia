@@ -268,7 +268,7 @@ func (db *DB) InsertActivityWithParent(ctx context.Context, userID string, data 
 			min_core_temperature_c, max_core_temperature_c,
 			avg_lap_time_s, best_lap_index, num_laps, first_lap_index,
 			intensity_factor, left_right_balance, sport_profile_name, sport_index,
-			nec_lat, nec_lng, swc_lat, swc_lng, import_pending_hash, rule_unavailable_sources
+			nec_lat, nec_lng, swc_lat, swc_lng, import_pending_hash, rule_unavailable_sources, timer_time_s
 		) VALUES (
 			-- Core ($1-$4, parsed reuses $3/$4)
 			$1, $2, $3, $4,
@@ -361,7 +361,7 @@ func (db *DB) InsertActivityWithParent(ctx context.Context, userID string, data 
 			-- FIT SDK: Intensity/Balance/Profile ($139-$142)
 			$139, $140, $141, $142,
 			-- Bounding Box ($143-$146)
-			$143, $144, $145, $146, $147, $148
+			$143, $144, $145, $146, $147, $148, $149
 		)
 		RETURNING id, is_electric, created_at, updated_at`,
 		userID, nilIfEmpty(data.FileHash), data.SportType, nilIfEmpty(data.SubType), // $1-$4
@@ -419,6 +419,7 @@ func (db *DB) InsertActivityWithParent(ctx context.Context, userID string, data 
 		data.AvgLapTimeS, data.BestLapIndex, data.NumLaps, data.FirstLapIndex, // $135-$138
 		data.IntensityFactor, data.LeftRightBalance, data.SportProfileName, data.SportIndex, // $139-$142
 		data.NecLat, data.NecLng, data.SwcLat, data.SwcLng, nilIfEmpty(data.ImportPendingHash), initialRuleSources(data.ImportPendingHash), // $143-$148
+		data.TimerTimeS, // $149
 	).Scan(&id, &isElectric, &createdAt, &updatedAt)
 	if err != nil {
 		return nil, fmt.Errorf("insert activity with parent: %w", err)
@@ -434,7 +435,6 @@ func (db *DB) InsertActivityWithParent(ctx context.Context, userID string, data 
 		SubType:              ptrString(data.SubType),
 		Source:               ptrString(data.Source),
 		SourceDevice:         ptrString(data.SourceDevice),
-		StartedAt:            data.StartedAt,
 		IsElectric:           isElectric,
 		IsVirtual:            data.IsVirtual,
 		ExcludeFromHeatmap:   data.IsVirtual,
@@ -470,8 +470,8 @@ func getChildActivities(ctx context.Context, q dbQueryer, parentID, accountID st
 		args = append(args, accountID)
 	}
 	rows, err := q.Query(ctx, `
-		SELECT a.id, a.user_id, a.sport_type, a.sub_type, a.title, NULLIF(`+activityTitleSQL+`, ''), a.title_auto, COALESCE(a.title_is_manual, false), a.started_at,
-		       a.elapsed_time_s, a.moving_time_s, a.distance_m, a.elevation_gain_m,
+		SELECT a.id, a.user_id, a.sport_type, a.sub_type, a.title, NULLIF(`+activityTitleSQL+`, ''), a.title_auto, COALESCE(a.title_is_manual, false), a.started_at, a.ended_at,
+		       a.elapsed_time_s, a.timer_time_s, a.moving_time_s, a.distance_m, a.elevation_gain_m,
 		       a.elevation_loss_m, a.avg_heart_rate, a.avg_power_w, a.parent_id,
 		       a.is_indoor, a.is_electric, a.is_virtual, a.exclude_from_heatmap, a.has_gps, a.enrichment_status, a.visibility,
 		       COALESCE(a.tags, '{}'),
@@ -488,8 +488,8 @@ func getChildActivities(ctx context.Context, q dbQueryer, parentID, accountID st
 	for rows.Next() {
 		var a model.Activity
 		if err := rows.Scan(
-			&a.ID, &a.UserID, &a.SportType, &a.SubType, &a.Title, &a.DisplayTitle, &a.TitleAuto, &a.TitleIsManual, &a.StartedAt,
-			&a.ElapsedTimeS, &a.MovingTimeS, &a.DistanceM, &a.ElevationGainM,
+			&a.ID, &a.UserID, &a.SportType, &a.SubType, &a.Title, &a.DisplayTitle, &a.TitleAuto, &a.TitleIsManual, &a.StartedAt, &a.EndedAt,
+			&a.ElapsedTimeS, &a.TimerTimeS, &a.MovingTimeS, &a.DistanceM, &a.ElevationGainM,
 			&a.ElevationLossM, &a.AvgHeartRate, &a.AvgPowerW, &a.ParentID,
 			&a.IsIndoor, &a.IsElectric, &a.IsVirtual, &a.ExcludeFromHeatmap, &a.HasGPS, &a.EnrichmentStatus, &a.Visibility,
 			&a.Tags,
@@ -508,8 +508,8 @@ func getChildActivities(ctx context.Context, q dbQueryer, parentID, accountID st
 // GetActivitiesByIDs loads multiple activities and verifies ownership via user_id.
 func (db *DB) GetActivitiesByIDs(ctx context.Context, userID string, ids []string) ([]model.Activity, error) {
 	rows, err := db.Pool.Query(ctx,
-		`SELECT id, user_id, sport_type, title, started_at,
-		        elapsed_time_s, moving_time_s, distance_m, elevation_gain_m, parent_id
+		`SELECT id, user_id, sport_type, title, started_at, ended_at,
+		        elapsed_time_s, timer_time_s, moving_time_s, distance_m, elevation_gain_m, parent_id
 		 FROM activities
 		 WHERE id = ANY($1::uuid[]) AND user_id = $2`,
 		ids, userID)
@@ -521,8 +521,8 @@ func (db *DB) GetActivitiesByIDs(ctx context.Context, userID string, ids []strin
 	for rows.Next() {
 		var a model.Activity
 		if err := rows.Scan(
-			&a.ID, &a.UserID, &a.SportType, &a.Title, &a.StartedAt,
-			&a.ElapsedTimeS, &a.MovingTimeS, &a.DistanceM, &a.ElevationGainM, &a.ParentID,
+			&a.ID, &a.UserID, &a.SportType, &a.Title, &a.StartedAt, &a.EndedAt,
+			&a.ElapsedTimeS, &a.TimerTimeS, &a.MovingTimeS, &a.DistanceM, &a.ElevationGainM, &a.ParentID,
 		); err != nil {
 			return nil, fmt.Errorf("scan activity: %w", err)
 		}

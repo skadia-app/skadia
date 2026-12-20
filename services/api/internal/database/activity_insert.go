@@ -91,7 +91,7 @@ func insertActivityOnQuerier(ctx context.Context, q rowQuerier, userID string, d
 			gps_accuracy_m,
 			-- Suunto Training Load
 			suunto_vo2max, suunto_peak_epoc, suunto_recovery_time_h,
-			is_commute, import_pending_hash, rule_unavailable_sources
+			is_commute, import_pending_hash, rule_unavailable_sources, timer_time_s
 		) VALUES (
 			-- Core ($1-$4, parsed reuses $3/$4)
 			$1, $2, $3, $4,
@@ -198,7 +198,7 @@ func insertActivityOnQuerier(ctx context.Context, q rowQuerier, userID string, d
 			-- Suunto Training Load ($159-$161)
 			$159, $160, $161,
 			-- Importer/runtime modifier ($162)
-			$162, $163, $164
+			$162, $163, $164, $165
 		)
 		RETURNING id, is_electric, is_virtual, created_at, updated_at`,
 		userID, nilIfEmpty(data.FileHash), data.SportType, nilIfEmpty(data.SubType), // $1-$4
@@ -263,6 +263,7 @@ func insertActivityOnQuerier(ctx context.Context, q rowQuerier, userID string, d
 		nilIfZeroInt(data.GpsAccuracyM),                                  // $158
 		data.SuuntoVO2max, data.SuuntoPeakEPOC, data.SuuntoRecoveryTimeH, // $159-$161
 		data.IsCommute, nilIfEmpty(data.ImportPendingHash), initialRuleSources(data.ImportPendingHash), // $162-$164
+		data.TimerTimeS, // $165
 	).Scan(&id, &isElectric, &isVirtual, &createdAt, &updatedAt)
 	if err != nil {
 		return nil, fmt.Errorf("insert activity: %w", err)
@@ -278,7 +279,6 @@ func insertActivityOnQuerier(ctx context.Context, q rowQuerier, userID string, d
 		SubType:              ptrString(data.SubType),
 		Source:               ptrString(data.Source),
 		SourceDevice:         ptrString(data.SourceDevice),
-		StartedAt:            data.StartedAt,
 		IsElectric:           isElectric,
 		IsVirtual:            isVirtual,
 		IsCommute:            data.IsCommute,
@@ -366,6 +366,11 @@ func hasActivitySessionMetrics(data *model.ActivityData) bool {
 }
 
 func setActivitySessionMetricFields(act *model.Activity, data *model.ActivityData) {
+	act.StartedAt = data.StartedAt
+	act.EndedAt = nilIfZeroTime(data.EndedAt)
+	act.ElapsedTimeS = &data.ElapsedTimeS
+	act.TimerTimeS = data.TimerTimeS
+	act.MovingTimeS = &data.MovingTimeS
 	act.TotalCalories = sessionIntMetric(data.TotalCalories, data.TotalCaloriesValid)
 	act.MinHeartRate = sessionIntMetric(data.MinHeartRate, data.MinHeartRateValid)
 	act.AerobicTrainingEffect = sessionF64Metric(data.AerobicTrainingEffect, data.AerobicTrainingEffectValid)

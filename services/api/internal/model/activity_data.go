@@ -80,6 +80,7 @@ type ActivityData struct {
 	StartedAt     time.Time
 	EndedAt       time.Time
 	ElapsedTimeS  int
+	TimerTimeS    *int // Device summary for the entire window, including a recorded zero.
 	MovingTimeS   int
 	// DeviceMovingTimeS is the recording device's timer time (FIT session
 	// timer, TCX lap time) before the stream refinement, 0 when the file

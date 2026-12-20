@@ -35,6 +35,7 @@ func TestDurationConsumers(t *testing.T) {
 		t.Fatalf("list: %v %v", page, err)
 	}
 	check("list", page.Activities[0].ElapsedTimeS, 28800)
+	check("list movement", page.Activities[0].MovingTimeS, 1800)
 	preview, err := db.GetTrackPreviews(ctx, user, []string{id}, 1, 0)
 	if err != nil || len(preview.Items) != 1 {
 		t.Fatalf("preview: %v %v", preview, err)

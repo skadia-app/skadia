@@ -33,6 +33,7 @@ type Activity struct {
 	StartedAt          time.Time  `json:"started_at"`
 	EndedAt            *time.Time `json:"ended_at,omitempty"`
 	ElapsedTimeS       *int       `json:"elapsed_time_s,omitempty"`
+	TimerTimeS         *int       `json:"timer_time_s,omitempty"`
 	MovingTimeS        *int       `json:"moving_time_s,omitempty"`
 	DistanceM          *float64   `json:"distance_m,omitempty"`
 	ElevationGainM     *float64   `json:"elevation_gain_m,omitempty"`

@@ -121,6 +121,7 @@ func setParserSessionMetrics(b *setBuilder, data *model.ActivityData, includeSpo
 	b.Set("started_at", data.StartedAt)
 	b.Set("ended_at", nilIfZeroTime(data.EndedAt))
 	b.Set("elapsed_time_s", nilIfZeroInt(data.ElapsedTimeS))
+	b.Set("timer_time_s", data.TimerTimeS)
 
 	// Distance, elevation gain/loss, moving time and the average/maximum
 	// speed are governed totals: ApplyActivityTotalsTx writes them.

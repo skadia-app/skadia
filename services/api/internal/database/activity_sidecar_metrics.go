@@ -53,6 +53,7 @@ func sidecarMetricColumns(data *model.ActivityData, opts SidecarMetricsOptions) 
 		sidecarColumn{name: "source", val: nilIfEmpty(data.Source), keep: true},
 		sidecarColumn{name: "ended_at", val: nilIfZeroTime(data.EndedAt), keep: true},
 		sidecarColumn{name: "elapsed_time_s", val: nilIfZeroInt(data.ElapsedTimeS), keep: true},
+		sidecarColumn{name: "timer_time_s", val: data.TimerTimeS},
 		// Distance, elevation gain/loss, moving time and the average/maximum
 		// speed are governed totals: ApplyActivityTotalsTx writes them
 		// (sidecarFileTotals).

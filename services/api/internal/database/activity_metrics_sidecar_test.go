@@ -15,7 +15,7 @@ import (
 // The sidecar UPDATE must contain every column listed here; a column that
 // silently drops out of the builder fails this test.
 var wantSidecarColumns = []string{
-	"parsed_sport_type", "parsed_sub_type", "started_at", "source", "ended_at", "elapsed_time_s",
+	"parsed_sport_type", "parsed_sub_type", "started_at", "source", "ended_at", "elapsed_time_s", "timer_time_s",
 	"max_elevation_m", "min_elevation_m", "avg_heart_rate", "max_heart_rate",
 	"avg_cadence", "total_calories", "avg_temperature_c",
 }
