@@ -825,3 +825,26 @@ func TestRemoveActivityGearAssignmentUnknownIsNotFound(t *testing.T) {
 	}
 	assertGearRoles(t, db, userID, activityID, map[string]string{bike.ID: "primary"})
 }
+
+func TestAddActivityGearAssignmentReusesExistingBikeWhenPrimaryIsEmpty(t *testing.T) {
+	db, userID := gearTestDB(t)
+	ctx := t.Context()
+	bike, err := db.CreateGear(ctx, userID, &model.GearCreate{Name: "Spare Bike", Type: "bike"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	activityID := insertGearAssignmentTestActivity(t, db, userID, "reuse-assignment")
+	existing, err := db.AddActivityGearAssignment(ctx, userID, activityID, bike.ID, "additional")
+	if err != nil {
+		t.Fatal(err)
+	}
+	added, err := db.AddActivityGearAssignment(ctx, userID, activityID, bike.ID, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if added.ID != existing.ID || added.RoleKey != "primary" {
+		t.Fatalf("got %s (%s), want primary on existing row %s", added.ID, added.RoleKey, existing.ID)
+	}
+	assertGearRoles(t, db, userID, activityID, map[string]string{bike.ID: "primary"})
+	assertGearActivities(t, db, map[string]int{bike.ID: 1})
+}
