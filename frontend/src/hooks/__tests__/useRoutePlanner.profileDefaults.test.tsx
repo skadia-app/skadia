@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { renderHook, waitFor, act } from '@testing-library/react'
 import type { QueryClient } from '@tanstack/react-query'
+import type { ProfileConfig } from '@/lib/routingProfiles'
 import {
   useRoutePlanner,
   createNullProfileFixture,
@@ -147,22 +148,79 @@ describe('useRoutePlanner profile lifecycle without an initial profile', () => {
   })
 
   it('mount-fetch does not overwrite profileConfig set by loadRoute', async () => {
-    let resolveMountFetch!: (v: any) => void
-    const mountFetchPromise = new Promise<any>(r => {
-      resolveMountFetch = r
-    })
-
     const { getProfileDefaults: fetchProfileDefaults } = await import('@/api/routes')
+    const { getProfileDefaults, cacheServerDefaults, serverResponseToConfig } = await import('@/lib/routingProfiles')
+    type DefaultsResponse = Awaited<ReturnType<typeof fetchProfileDefaults>>
+
+    let resolveMountFetch!: (value: DefaultsResponse) => void
+    const mountFetchPromise = new Promise<DefaultsResponse>(resolve => {
+      resolveMountFetch = resolve
+    })
     vi.mocked(fetchProfileDefaults).mockReturnValueOnce(mountFetchPromise)
 
-    const mtbProfileConfig = { profile: 'mtb', uphill_cost: 5 } as any
-    const { getProfileDefaults } = await import('@/lib/routingProfiles')
-    vi.mocked(getProfileDefaults).mockImplementation((name: string) => {
-      if (name === 'mtb') return mtbProfileConfig
-      return null
+    const mtbProfileConfig: ProfileConfig = { profile: 'mtb', uphill_cost: 5 }
+    const hikingDefaults: DefaultsResponse & { snap_threshold_m: number | null } = {
+      profile: 'hiking',
+      uphill_cost: 7,
+      downhill_cost: null,
+      uphill_cutoff_pct: null,
+      downhill_cutoff_pct: null,
+      elev_penalty_buffer_m: null,
+      elev_max_buffer_m: null,
+      elev_buffer_reduce: null,
+      max_sac_scale: null,
+      sac_preferred: null,
+      max_mtb_scale: null,
+      max_via_ferrata: null,
+      allow_unscaled_via_ferrata: null,
+      max_trail_visibility: null,
+      trail_visibility_penalty: null,
+      allow_steps: null,
+      allow_ferries: null,
+      forest_bonus: null,
+      noise_penalty: null,
+      traffic_penalty: null,
+      protected_bonus: null,
+      cycleroute_boost: null,
+      hikeroute_boost: null,
+      wet_weather: null,
+      path_preference: null,
+      turn_cost: null,
+      initial_cost_road: null,
+      pass0_coefficient: null,
+      path_cost: null,
+      track_cost: null,
+      track_grade1_cost: null,
+      track_grade2_cost: null,
+      track_grade3_cost: null,
+      track_grade4_cost: null,
+      track_grade5_cost: null,
+      footway_cost: null,
+      cycleway_cost: null,
+      bridleway_cost: null,
+      pedestrian_cost: null,
+      residential_cost: null,
+      service_cost: null,
+      unclassified_cost: null,
+      tertiary_cost: null,
+      secondary_cost: null,
+      primary_cost: null,
+      snap_threshold_m: null,
+    }
+    const profileCache = new Map<string, ProfileConfig>([['mtb', mtbProfileConfig]])
+    vi.mocked(getProfileDefaults).mockImplementation(name => {
+      const cached = profileCache.get(name)
+      return cached ? { ...cached } : null
+    })
+    vi.mocked(cacheServerDefaults).mockImplementation((name, response) => {
+      profileCache.set(name, serverResponseToConfig(response))
     })
 
     const { result } = renderHook(() => useRoutePlanner(), { wrapper })
+    await waitFor(() => {
+      expect(fetchProfileDefaults).toHaveBeenCalledTimes(1)
+      expect(fetchProfileDefaults).toHaveBeenCalledWith('hiking')
+    })
     expect(result.current.profile.status).toBe('loading')
 
     act(() => {
@@ -181,20 +239,20 @@ describe('useRoutePlanner profile lifecycle without an initial profile', () => {
       } as any)
     })
 
-    expect(result.current.profile.status).toBe('ready')
-    if (result.current.profile.status === 'ready') {
-      expect(result.current.profile.name).toBe('mtb')
-    }
+    expect(result.current.profile).toMatchObject({ status: 'ready', name: 'mtb' })
+    expect(result.current.profile).toHaveProperty('config', mtbProfileConfig)
 
     await act(async () => {
-      resolveMountFetch({ profile: 'hiking', uphill_cost: 7 })
-      await new Promise(r => setTimeout(r, 0))
+      resolveMountFetch(hikingDefaults)
+      await mountFetchPromise
+    })
+    await waitFor(() => {
+      expect(cacheServerDefaults).toHaveBeenCalledWith('hiking', hikingDefaults)
+      expect(profileCache.get('hiking')).toStrictEqual({ profile: 'hiking', uphill_cost: 7 })
     })
 
-    expect(result.current.profile.status).toBe('ready')
-    if (result.current.profile.status === 'ready') {
-      expect(result.current.profile.name).toBe('mtb')
-    }
+    expect(result.current.profile).toMatchObject({ status: 'ready', name: 'mtb' })
+    expect(result.current.profile).toHaveProperty('config', mtbProfileConfig)
   })
 
   it('skips profile-defaults hydration, suppresses error toast, and keeps BRouter planning/saving operational when badrouter is unavailable', async () => {
