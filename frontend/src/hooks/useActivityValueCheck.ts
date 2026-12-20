@@ -526,15 +526,7 @@ export function useValueJob(jobId: string | null | undefined) {
 }
 
 export type ValueCheckRunPhase =
-  | 'idle'
-  | 'checking'
-  | 'preview'
-  | 'none'
-  | 'applying'
-  | 'done'
-  | 'busy'
-  | 'failed'
-  | 'cancelled'
+  'idle' | 'checking' | 'preview' | 'none' | 'applying' | 'done' | 'busy' | 'failed' | 'cancelled'
 
 /** What a value re-check flow asks its start route for. */
 export interface ValueCheckRunStart {

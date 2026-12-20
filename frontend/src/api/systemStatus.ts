@@ -1,14 +1,7 @@
 import { apiClient, apiDownload } from './client'
 
 export type SystemStatusState =
-  | 'ok'
-  | 'degraded'
-  | 'unavailable'
-  | 'disabled'
-  | 'not_configured'
-  | 'missing_artifacts'
-  | 'blocked'
-  | 'unknown'
+  'ok' | 'degraded' | 'unavailable' | 'disabled' | 'not_configured' | 'missing_artifacts' | 'blocked' | 'unknown'
 
 export interface ComponentStatus {
   key: string

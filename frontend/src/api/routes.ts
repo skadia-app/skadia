@@ -82,10 +82,7 @@ export interface PlannedRoute {
 
 export type RoutePublicationVisibility = 'private' | 'shared' | 'public'
 export type RoutePublishPolicy =
-  | 'new_course'
-  | 'new_version_same_course'
-  | 'continue_equivalence_group'
-  | 'new_equivalence_group'
+  'new_course' | 'new_version_same_course' | 'continue_equivalence_group' | 'new_equivalence_group'
 export type RouteEquivalenceDecision = 'version_specific' | 'new_group' | 'continue_group'
 
 export interface CreateRouteSnapshotResponse {
@@ -310,13 +307,7 @@ export interface ListRoutesParams {
 }
 
 export type RoutePublicationVisibilityMode =
-  | 'visible_to_me'
-  | 'public_only'
-  | 'owner_private'
-  | 'shared_visible_to_me'
-  | 'public'
-  | 'owner'
-  | 'shared'
+  'visible_to_me' | 'public_only' | 'owner_private' | 'shared_visible_to_me' | 'public' | 'owner' | 'shared'
 
 export interface PublishedRouteCourse {
   publication_id: string

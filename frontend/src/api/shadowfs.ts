@@ -40,8 +40,7 @@ export type LibraryDir = LibraryDirResponse
 // BulkRenameResponse uses a discriminated union so candidate_count is required
 // when status='ok' and absent when status='bulk_rename_in_progress' (R2 NIT #18).
 export type BulkRenameResponse =
-  | { status: 'ok'; candidate_count: number; note?: string }
-  | { status: 'bulk_rename_in_progress' }
+  { status: 'ok'; candidate_count: number; note?: string } | { status: 'bulk_rename_in_progress' }
 
 export interface RenameResponse {
   status: 'ok' | 'rename_in_progress'

@@ -41,13 +41,7 @@ export const GEO_FEATURE_CAPABILITY: Readonly<Record<GeoFeature, string>> = {
 
 /** Requested operation on an area (`geo_areas.requested_ops`). */
 export type GeoOp =
-  | 'reimport'
-  | 'rebuild'
-  | 'rebuild_outdated'
-  | 'redownload'
-  | 'redownload_if_too_old'
-  | 'delete'
-  | 'remove_osm'
+  'reimport' | 'rebuild' | 'rebuild_outdated' | 'redownload' | 'redownload_if_too_old' | 'delete' | 'remove_osm'
 
 export type GeoAreaKind = 'catalog' | 'bbox'
 
