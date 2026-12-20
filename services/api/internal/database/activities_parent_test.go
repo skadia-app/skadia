@@ -181,3 +181,43 @@ func TestGetChildActivitiesUsesDisplayTitlePolicy(t *testing.T) {
 		t.Fatalf("Title = %#v, want raw source title", children[0].Title)
 	}
 }
+
+func TestAggregateParentMetricsRecordingWindow(t *testing.T) {
+	db, uid := activitiesParentTestDB(t)
+	ctx := context.Background()
+	start := time.Date(2025, 3, 1, 6, 0, 0, 0, time.UTC)
+	parent := uuid.NewString()
+	if err := db.InsertMultisportParent(ctx, &model.Activity{ID: parent, UserID: uid, SportType: "multisport", StartedAt: start.Add(-time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+	add := func(from, seconds int, timer *int) string {
+		at := start.Add(time.Duration(from) * time.Second)
+		child, err := db.InsertActivityWithParent(ctx, uid, &model.ActivityData{SportType: "running", StartedAt: at, EndedAt: at.Add(time.Duration(seconds) * time.Second), ElapsedTimeS: seconds, MovingTimeS: seconds, TimerTimeS: timer}, parent)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return child.ID
+	}
+	check := func(elapsed, moving int, timer *int) {
+		t.Helper()
+		if err := db.AggregateParentMetrics(ctx, parent); err != nil {
+			t.Fatal(err)
+		}
+		var ok bool
+		err := db.Pool.QueryRow(ctx, `SELECT started_at=$2 AND ended_at IS NOT DISTINCT FROM $3 AND elapsed_time_s=$4 AND moving_time_s=$5 AND timer_time_s IS NOT DISTINCT FROM $6 FROM activities WHERE id=$1`, parent, start, start.Add(time.Duration(elapsed)*time.Second), elapsed, moving, timer).Scan(&ok)
+		if err != nil || !ok {
+			t.Fatalf("expected span %d moving %d timer %v, err=%v", elapsed, moving, timer, err)
+		}
+	}
+	add(0, 600, new(600))
+	id := add(300, 600, new(300))
+	check(900, 900, nil)
+	if err := db.InsertActivityEvents(ctx, id, []model.EventRecord{{Timestamp: start.Add(300 * time.Second), EventType: 4}, {Timestamp: start.Add(600 * time.Second), EventType: 0}}); err != nil {
+		t.Fatal(err)
+	}
+	check(900, 900, new(900))
+	add(3600, 100, new(80))
+	check(3700, 1000, new(980))
+	add(3800, 100, nil)
+	check(3900, 1100, nil)
+}

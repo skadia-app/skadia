@@ -89,3 +89,14 @@ func TestActivitySchemaTagsInputFromDataCopiesCommuteAndCoreFields(t *testing.T)
 		t.Fatalf("modifiers = electric:%v indoor:%v virtual:%v commute:%v, want all true", got.IsElectric, got.IsIndoor, got.IsVirtual, got.IsCommute)
 	}
 }
+
+func TestMultisportActivitySchemaTagsWindow(t *testing.T) {
+	start := time.Date(2025, 3, 1, 6, 0, 0, 0, time.UTC)
+	got := MultisportActivitySchemaTagsInput("fit", "upload", []*model.ActivityData{
+		{StartedAt: start, ElapsedTimeS: 100},
+		{StartedAt: start.Add(time.Hour), EndedAt: start.Add(2 * time.Hour), ElapsedTimeS: 100},
+	})
+	if got.ElapsedTimeS != 7200 {
+		t.Fatalf("elapsed=%d", got.ElapsedTimeS)
+	}
+}

@@ -1,6 +1,9 @@
 package importer
 
 import (
+	"time"
+
+	"github.com/skadia-app/skadia/services/api/internal/activitytime"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/shadowfs"
 )
@@ -34,19 +37,25 @@ func MultisportActivitySchemaTagsInput(format, source string, sessions []*model.
 		SportType: "multisport",
 		Title:     "Multisport",
 	}
+	var windows []activitytime.Window
 	for _, session := range sessions {
 		if session == nil {
 			continue
 		}
-		if !session.StartedAt.IsZero() && (input.StartedAt.IsZero() || session.StartedAt.Before(input.StartedAt)) {
-			input.StartedAt = session.StartedAt
+		end := session.EndedAt
+		if end.IsZero() {
+			end = session.StartedAt.Add(time.Duration(session.ElapsedTimeS) * time.Second)
 		}
+		windows = append(windows, activitytime.Window{Start: session.StartedAt, End: end})
 		input.DistanceM += session.DistanceM
-		input.ElapsedTimeS += session.ElapsedTimeS
+
 		input.ElevationGainM += session.ElevationGainM
 		input.IsElectric = input.IsElectric || session.IsElectric
 		input.IsIndoor = input.IsIndoor || session.IsIndoor
 		input.IsVirtual = input.IsVirtual || session.IsVirtual
 	}
+	w := activitytime.Union(windows)
+	input.StartedAt = w.Start
+	input.ElapsedTimeS = w.Elapsed()
 	return input
 }

@@ -11,6 +11,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/skadia-app/skadia/services/api/internal/activitytime"
 	"github.com/skadia-app/skadia/services/api/internal/activitytitle"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
@@ -628,28 +629,82 @@ func (db *DB) CreateMultisportGroup(ctx context.Context, parent *model.Activity,
 	return tx.Commit(ctx)
 }
 
-// AggregateParentMetrics updates a parent activity's metrics by summing its children's values.
+// AggregateParentMetrics serializes parent refreshes. The child totals,
+// windows and timer transitions below all come from one statement snapshot.
 func (db *DB) AggregateParentMetrics(ctx context.Context, parentID string) error {
-	return aggregateParentMetrics(ctx, db.Pool, parentID)
+	if err := pgx.BeginFunc(ctx, db.Pool, func(tx pgx.Tx) error {
+		return aggregateParentMetrics(ctx, tx, parentID)
+	}); err != nil {
+		return err
+	}
+	return db.refreshGearUsageForActivity(ctx, parentID)
 }
 
-func aggregateParentMetrics(ctx context.Context, q rowQuerier, parentID string) error {
-	tag, err := q.Exec(ctx, `
-		UPDATE activities parent SET
-				elapsed_time_s  = (SELECT SUM(elapsed_time_s)   FROM activities WHERE parent_id = $1 AND user_id = parent.user_id),
-				moving_time_s   = (SELECT SUM(moving_time_s)    FROM activities WHERE parent_id = $1 AND user_id = parent.user_id),
-				distance_m      = (SELECT SUM(distance_m)       FROM activities WHERE parent_id = $1 AND user_id = parent.user_id),
-				elevation_gain_m = (SELECT SUM(elevation_gain_m) FROM activities WHERE parent_id = $1 AND user_id = parent.user_id),
-				elevation_loss_m = (SELECT SUM(elevation_loss_m) FROM activities WHERE parent_id = $1 AND user_id = parent.user_id),
-				total_calories  = (SELECT SUM(total_calories)   FROM activities WHERE parent_id = $1 AND user_id = parent.user_id),
-				is_indoor = COALESCE((SELECT BOOL_AND(is_indoor) FROM activities WHERE parent_id = $1 AND user_id = parent.user_id), false),
-				is_electric = COALESCE((SELECT BOOL_OR(is_electric) FROM activities WHERE parent_id = $1 AND user_id = parent.user_id), false),
-				is_virtual = COALESCE((SELECT BOOL_OR(is_virtual) FROM activities WHERE parent_id = $1 AND user_id = parent.user_id), false),
-				exclude_from_heatmap = COALESCE((SELECT BOOL_OR(is_virtual) FROM activities WHERE parent_id = $1 AND user_id = parent.user_id), false),
-				has_gps = COALESCE((SELECT BOOL_OR(has_gps) FROM activities WHERE parent_id = $1 AND user_id = parent.user_id), false)
-		WHERE id = $1`, parentID)
-	if err == nil && tag.RowsAffected() != 1 {
-		return pgx.ErrNoRows
+func aggregateParentMetrics(ctx context.Context, tx pgx.Tx, parentID string) error {
+	var userID string
+	if err := tx.QueryRow(ctx, `SELECT user_id FROM activities WHERE id=$1 FOR NO KEY UPDATE`, parentID).Scan(&userID); err != nil {
+		return err
 	}
+	rows, err := tx.Query(ctx, `
+  SELECT a.started_at, COALESCE(a.ended_at,a.started_at+COALESCE(a.elapsed_time_s,0)*interval '1 second'),
+         a.timer_time_s, a.moving_time_s, e.at, e.types,
+         SUM(a.distance_m) OVER (), SUM(a.elevation_gain_m) OVER (),
+         SUM(a.elevation_loss_m) OVER (), SUM(a.total_calories) OVER (),
+         COALESCE(BOOL_AND(a.is_indoor) OVER (),false),
+         COALESCE(BOOL_OR(a.is_electric) OVER (),false),
+         COALESCE(BOOL_OR(a.is_virtual) OVER (),false),
+         COALESCE(BOOL_OR(a.has_gps) OVER (),false)
+  FROM activities a
+  LEFT JOIN LATERAL (
+    SELECT array_agg(timestamp ORDER BY timestamp,event_type DESC) AS at,
+           array_agg(event_type ORDER BY timestamp,event_type DESC) AS types
+    FROM activity_events WHERE activity_id=a.id AND event=$3
+  ) e ON true
+  WHERE a.parent_id=$1 AND a.user_id=$2
+    AND NOT EXISTS (SELECT FROM activity_fusion_memberships m
+      WHERE m.merged_id=a.parent_id AND m.source_id=a.id AND m.user_id=a.user_id)`, parentID, userID, valueCheckEventTimer)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	var windows []activitytime.Source
+	var movement []activitytime.Movement
+	var distance, gain, loss *float64
+	var calories *int
+	var indoor, electric, virtual, gps bool
+	for rows.Next() {
+		var s activitytime.Source
+		var moving *int
+		var times []time.Time
+		var types []int16
+		if err := rows.Scan(&s.Start, &s.End, &s.Timer, &moving, &times, &types, &distance, &gain, &loss, &calories, &indoor, &electric, &virtual, &gps); err != nil {
+			return err
+		}
+		for i, t := range times {
+			s.Events = append(s.Events, model.EventRecord{Timestamp: t, EventType: types[i]})
+		}
+		windows = append(windows, s)
+		if moving != nil {
+			movement = append(movement, activitytime.Movement{Start: s.Start, End: s.End, Seconds: *moving})
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	window, _ := activitytime.Combine(windows)
+	var elapsed, moving *int
+	if len(windows) > 0 {
+		elapsed = new(window.Elapsed())
+	}
+	if len(movement) > 0 {
+		moving = new(activitytime.Moving(movement))
+	}
+	_, err = tx.Exec(ctx, `
+  UPDATE activities SET started_at=COALESCE($2,started_at),ended_at=$3,
+   elapsed_time_s=$4,timer_time_s=$5,moving_time_s=$6,
+   distance_m=$7,elevation_gain_m=$8,elevation_loss_m=$9,total_calories=$10,
+   is_indoor=$11,is_electric=$12,is_virtual=$13,exclude_from_heatmap=$13,has_gps=$14
+  WHERE id=$1 AND user_id=$15`, parentID, nilIfZeroTime(window.Start), nilIfZeroTime(window.End),
+		elapsed, window.Timer, moving, distance, gain, loss, calories, indoor, electric, virtual, gps, userID)
 	return err
 }
