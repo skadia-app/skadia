@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -45,13 +46,24 @@ func (h *Handler) RevertFusion(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	// Snapshot all gear IDs across restored sources, the merged activity, and
+	// any recording-group siblings before deletion cascades the merged row.
+	gearCtx, gearCancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	affectedGearIDs, gearSnapErr := h.DB.ListGearIDsForActivitiesAndGroupPeers(gearCtx, userID, append(slices.Clone(sourceIDs), id))
+	gearCancel()
+	if gearSnapErr != nil {
+		slog.Warn("revert-fusion: snapshot gear ids failed", "id", id, "error", gearSnapErr)
+	}
 	if err := h.deleteFusionResult(ctx, userID, id); err != nil {
+		unlockPostProcess()
+		h.refreshRevertedFusionGear(ctx, userID, id, sourceIDs, affectedGearIDs, gearSnapErr != nil)
 		slog.Error("revert-fusion: delete result failed", "error", err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to delete fusion result", r.URL.Path)
 		return
 	}
 	unlockPostProcess()
 
+	h.refreshRevertedFusionGear(ctx, userID, id, sourceIDs, affectedGearIDs, gearSnapErr != nil)
 	h.invalidateRevertedFusion(ctx, userID, id)
 	h.scheduleFusionSourceEfforts(id, sourceIDs)
 	w.WriteHeader(http.StatusNoContent)
@@ -236,6 +248,23 @@ func (h *Handler) deleteFusionResult(ctx context.Context, userID, id string) err
 		return nil
 	}
 	return err
+}
+
+// refreshRevertedFusionGear recomputes gear usage totals after fusion
+// memberships have been removed and deletion has been attempted.
+func (h *Handler) refreshRevertedFusionGear(ctx context.Context, userID, mergedID string, sourceIDs, gearIDs []string, snapshotFailed bool) {
+	refreshCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+	defer cancel()
+	if !snapshotFailed {
+		if err := h.DB.RefreshGearUsageForIDs(refreshCtx, userID, gearIDs); err != nil {
+			slog.Warn("revert-fusion: refresh gear usage failed", "id", mergedID, "error", err)
+		}
+		return
+	}
+	fallbackIDs := append(slices.Clone(sourceIDs), mergedID)
+	if _, err := h.DB.RefreshGearUsageForActivities(refreshCtx, userID, fallbackIDs); err != nil {
+		slog.Warn("revert-fusion: fallback refresh gear usage failed", "id", mergedID, "error", err)
+	}
 }
 
 func (h *Handler) invalidateRevertedFusion(ctx context.Context, userID, id string) {

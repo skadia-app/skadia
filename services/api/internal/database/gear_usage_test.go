@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 	"github.com/skadia-app/skadia/services/api/internal/model"
+	"github.com/skadia-app/skadia/services/api/internal/shutdown"
 )
 
 // insertGearForUsageTest inserts a minimal gear row (type='bike', scope='bike')
@@ -1603,4 +1604,545 @@ func TestImmediateGearRuleRollsBackAssignmentOnUsageFailure(t *testing.T) {
 		WHERE a.user_id=$1 AND a.id=$2 AND aga.role_key='primary'`, owner, id, oldID).Scan(&unchanged); err != nil || !unchanged {
 		t.Fatalf("previous assignment or usage lost: %v", err)
 	}
+}
+
+func TestGearUsageExcludesFusionSources(t *testing.T) {
+	db := mapLayerTestDB(t)
+	ctx := t.Context()
+
+	t.Run("excludes_fusion_source_and_keeps_multisport_leg", func(t *testing.T) {
+		userID := insertTestUser(t, db)
+		gearID := insertGearForUsageTest(t, db, userID, "Endurance Bike")
+		compA := insertComponentForUsageTest(t, db, gearID, "Chain A")
+		compB := insertComponentForUsageTest(t, db, gearID, "Chain B")
+		if _, err := db.Pool.Exec(ctx,
+			`UPDATE gear_components SET installed_at = NOW() - INTERVAL '3 hours' WHERE id IN ($1, $2)`,
+			compA, compB,
+		); err != nil {
+			t.Fatalf("update component install times: %v", err)
+		}
+		if _, err := db.Pool.Exec(ctx, `
+			INSERT INTO component_assignments (component_id, gear_id, installed_at)
+			VALUES ($1, $2, NOW() - INTERVAL '3 hours')`,
+			compA, gearID,
+		); err != nil {
+			t.Fatalf("insert component assignment: %v", err)
+		}
+		km := 500.0
+		rotation, err := db.CreateChainRotation(ctx, userID, gearID, &ChainRotationGroupCreate{
+			Name:           "Chain Rotation",
+			SwapIntervalKM: &km,
+			ComponentIDs:   []string{compA, compB},
+		})
+		if err != nil {
+			t.Fatalf("CreateChainRotation: %v", err)
+		}
+		memberID := rotation.Members[0].ID
+
+		// Insert activities strictly after rotation creation so chain rotation counts them.
+		sourceA := insertActivityForUsageTest(t, db, userID, gearID, 30000, 3600, 3800, 400, 390)
+		mergedM := insertActivityForUsageTest(t, db, userID, gearID, 32000, 3700, 3900, 420, 410)
+		multisportParent := uuid.NewString()
+		if _, err := db.Pool.Exec(ctx, `
+			INSERT INTO activities (id, user_id, sport_type, started_at, is_group_secondary)
+			VALUES ($1, $2, 'multisport', NOW() + INTERVAL '2 minutes', false)`,
+			multisportParent, userID,
+		); err != nil {
+			t.Fatalf("insert multisport parent: %v", err)
+		}
+		multisportLeg := insertActivityForUsageTest(t, db, userID, gearID, 10000, 1200, 1250, 100, 95)
+
+		if _, err := db.Pool.Exec(ctx, `
+			UPDATE activities SET started_at = NOW() + INTERVAL '2 minutes' WHERE id IN ($1, $2, $3)`,
+			sourceA, mergedM, multisportLeg,
+		); err != nil {
+			t.Fatalf("move activities after rotation start: %v", err)
+		}
+		// Mark sourceA as a hidden ad-hoc fusion source (is_group_secondary stays false).
+		if _, err := db.Pool.Exec(ctx,
+			`UPDATE activities SET parent_id = $1 WHERE id = $2`,
+			mergedM, sourceA,
+		); err != nil {
+			t.Fatalf("hide fusion source: %v", err)
+		}
+		if _, err := db.Pool.Exec(ctx, `
+			INSERT INTO activity_fusion_memberships (merged_id, source_id, field_key, user_id)
+			VALUES ($1, $2, 'gps', $3)`,
+			mergedM, sourceA, userID,
+		); err != nil {
+			t.Fatalf("insert fusion membership: %v", err)
+		}
+		// Attach multisportLeg to multisportParent (parent_id IS NOT NULL, not a fusion source).
+		if _, err := db.Pool.Exec(ctx,
+			`UPDATE activities SET parent_id = $1 WHERE id = $2`,
+			multisportParent, multisportLeg,
+		); err != nil {
+			t.Fatalf("attach multisport leg: %v", err)
+		}
+
+		if err := db.RefreshGearAndDependentUsageStatsOwnerVerified(ctx, gearID); err != nil {
+			t.Fatalf("RefreshGearAndDependentUsageStatsOwnerVerified: %v", err)
+		}
+
+		// Expect mergedM + multisportLeg = 2 activities, 42000 m, 4900 s moving, 5150 s elapsed, 520 m gain, 505 m loss.
+		var gearActs, gearMovingS, gearTimeS int
+		var gearDist, gearGain, gearLoss float64
+		if err := db.Pool.QueryRow(ctx, `
+			SELECT total_activities, total_distance_m, total_moving_time_s, total_time_s,
+			       total_elevation_gain_m, total_elevation_loss_m
+			FROM gear WHERE id = $1`, gearID,
+		).Scan(&gearActs, &gearDist, &gearMovingS, &gearTimeS, &gearGain, &gearLoss); err != nil {
+			t.Fatalf("query gear: %v", err)
+		}
+		if gearActs != 2 || gearDist != 42000 ||
+			gearMovingS != 4900 || gearTimeS != 5150 ||
+			gearGain != 520 || gearLoss != 505 {
+			t.Fatalf("gear totals = (%d acts, %.0f m, %d/%d s, %.0f/%.0f elev), want (2, 42000, 4900/5150, 520/505)",
+				gearActs, gearDist, gearMovingS, gearTimeS, gearGain, gearLoss)
+		}
+
+		var compActs int
+		var compDist float64
+		if err := db.Pool.QueryRow(ctx,
+			`SELECT total_activities, total_distance_m FROM gear_components WHERE id = $1`, compA,
+		).Scan(&compActs, &compDist); err != nil {
+			t.Fatalf("query gear_components: %v", err)
+		}
+		if compActs != 2 || compDist != 42000 {
+			t.Fatalf("gear_components totals = (%d, %.0f), want (2, 42000)", compActs, compDist)
+		}
+
+		var caActs int
+		var caDist float64
+		if err := db.Pool.QueryRow(ctx,
+			`SELECT activities_count, distance_m FROM component_assignments WHERE component_id = $1 AND removed_at IS NULL`, compA,
+		).Scan(&caActs, &caDist); err != nil {
+			t.Fatalf("query component_assignments: %v", err)
+		}
+		if caActs != 2 || caDist != 42000 {
+			t.Fatalf("component_assignments totals = (%d, %.0f), want (2, 42000)", caActs, caDist)
+		}
+
+		var memActs int
+		var memDist float64
+		if err := db.Pool.QueryRow(ctx,
+			`SELECT total_activities, total_distance_m FROM chain_rotation_members WHERE id = $1`, memberID,
+		).Scan(&memActs, &memDist); err != nil {
+			t.Fatalf("query chain_rotation_members: %v", err)
+		}
+		if memActs != 2 || memDist != 42000 {
+			t.Fatalf("chain_rotation_members totals = (%d, %.0f), want (2, 42000)", memActs, memDist)
+		}
+
+		summary, err := db.GetGearSummary(ctx, userID, GearSummaryFilter{})
+		if err != nil {
+			t.Fatalf("GetGearSummary: %v", err)
+		}
+		if summary.ActivityCount != 2 || summary.GearCount != 1 || summary.TotalDistanceM != 42000 ||
+			summary.TotalMovingTimeS != 4900 || summary.TotalTimeS != 5150 ||
+			summary.TotalElevationGainM != 520 || summary.TotalElevationLossM != 505 {
+			t.Fatalf("GetGearSummary = %+v, want 2 activities, 1 gear, 42000 m, 4900/5150 s, 520/505 elev", summary)
+		}
+	})
+
+	t.Run("all_excluded_resets_to_zero", func(t *testing.T) {
+		userID := insertTestUser(t, db)
+		gearID := insertGearForUsageTest(t, db, userID, "Backup Bike")
+		compA := insertComponentForUsageTest(t, db, gearID, "Chain 1")
+		compB := insertComponentForUsageTest(t, db, gearID, "Chain 2")
+		if _, err := db.Pool.Exec(ctx,
+			`UPDATE gear_components SET installed_at = NOW() - INTERVAL '3 hours' WHERE id IN ($1, $2)`,
+			compA, compB,
+		); err != nil {
+			t.Fatalf("update component install times: %v", err)
+		}
+		if _, err := db.Pool.Exec(ctx, `
+			INSERT INTO component_assignments (component_id, gear_id, installed_at)
+			VALUES ($1, $2, NOW() - INTERVAL '3 hours')`,
+			compA, gearID,
+		); err != nil {
+			t.Fatalf("insert component assignment: %v", err)
+		}
+		km := 500.0
+		rotation, err := db.CreateChainRotation(ctx, userID, gearID, &ChainRotationGroupCreate{
+			Name:           "Backup Rotation",
+			SwapIntervalKM: &km,
+			ComponentIDs:   []string{compA, compB},
+		})
+		if err != nil {
+			t.Fatalf("CreateChainRotation: %v", err)
+		}
+		memberID := rotation.Members[0].ID
+
+		sourceOnly := insertActivityForUsageTest(t, db, userID, gearID, 15000, 2000, 2100, 150, 140)
+		mergedNoGear := uuid.NewString()
+		if _, err := db.Pool.Exec(ctx, `
+			INSERT INTO activities (id, user_id, sport_type, started_at, is_group_secondary)
+			VALUES ($1, $2, 'cycling', NOW() + INTERVAL '2 minutes', false)`,
+			mergedNoGear, userID,
+		); err != nil {
+			t.Fatalf("insert merged activity: %v", err)
+		}
+		if _, err := db.Pool.Exec(ctx,
+			`UPDATE activities SET started_at = NOW() + INTERVAL '2 minutes' WHERE id = $1`, sourceOnly,
+		); err != nil {
+			t.Fatalf("move source activity: %v", err)
+		}
+
+		// Populate non-zero stats before hiding sourceOnly as a fusion source and
+		// verify every table actually starts non-zero before the hide+refresh.
+		if err := db.RefreshGearAndDependentUsageStatsOwnerVerified(ctx, gearID); err != nil {
+			t.Fatalf("initial refresh: %v", err)
+		}
+		var initGearActs, initCompActs, initCAActs, initMemActs int
+		var initGearDist, initCompDist, initCADist, initMemDist float64
+		if err := db.Pool.QueryRow(ctx, `SELECT total_activities, total_distance_m FROM gear WHERE id = $1`, gearID).Scan(&initGearActs, &initGearDist); err != nil {
+			t.Fatal(err)
+		}
+		if err := db.Pool.QueryRow(ctx, `SELECT total_activities, total_distance_m FROM gear_components WHERE id = $1`, compA).Scan(&initCompActs, &initCompDist); err != nil {
+			t.Fatal(err)
+		}
+		if err := db.Pool.QueryRow(ctx, `SELECT activities_count, distance_m FROM component_assignments WHERE component_id = $1 AND removed_at IS NULL`, compA).Scan(&initCAActs, &initCADist); err != nil {
+			t.Fatal(err)
+		}
+		if err := db.Pool.QueryRow(ctx, `SELECT total_activities, total_distance_m FROM chain_rotation_members WHERE id = $1`, memberID).Scan(&initMemActs, &initMemDist); err != nil {
+			t.Fatal(err)
+		}
+		initSummary, err := db.GetGearSummary(ctx, userID, GearSummaryFilter{})
+		if err != nil {
+			t.Fatalf("initial GetGearSummary: %v", err)
+		}
+		if initGearActs != 1 || initGearDist != 15000 || initCompActs != 1 || initCompDist != 15000 ||
+			initCAActs != 1 || initCADist != 15000 || initMemActs != 1 || initMemDist != 15000 ||
+			initSummary.ActivityCount != 1 || initSummary.TotalDistanceM != 15000 {
+			t.Fatalf("initial pre-hide totals not populated: gear=(%d,%.0f) comp=(%d,%.0f) ca=(%d,%.0f) mem=(%d,%.0f) summary=%+v",
+				initGearActs, initGearDist, initCompActs, initCompDist, initCAActs, initCADist, initMemActs, initMemDist, initSummary)
+		}
+
+		if _, err := db.Pool.Exec(ctx, `
+			INSERT INTO activity_fusion_memberships (merged_id, source_id, field_key, user_id)
+			VALUES ($1, $2, 'gps', $3)`,
+			mergedNoGear, sourceOnly, userID,
+		); err != nil {
+			t.Fatalf("insert fusion membership: %v", err)
+		}
+
+		if err := db.RefreshGearAndDependentUsageStatsOwnerVerified(ctx, gearID); err != nil {
+			t.Fatalf("post-hide refresh: %v", err)
+		}
+
+		var gearActs, gearMovingS, gearTimeS int
+		var gearDist, gearGain, gearLoss float64
+		if err := db.Pool.QueryRow(ctx, `
+			SELECT total_activities, total_distance_m, total_moving_time_s, total_time_s,
+			       total_elevation_gain_m, total_elevation_loss_m
+			FROM gear WHERE id = $1`, gearID,
+		).Scan(&gearActs, &gearDist, &gearMovingS, &gearTimeS, &gearGain, &gearLoss); err != nil {
+			t.Fatalf("query gear: %v", err)
+		}
+		if gearActs != 0 || gearDist != 0 || gearMovingS != 0 ||
+			gearTimeS != 0 || gearGain != 0 || gearLoss != 0 {
+			t.Fatalf("gear totals not reset to 0: (%d acts, %.0f m, %d/%d s, %.0f/%.0f elev)",
+				gearActs, gearDist, gearMovingS, gearTimeS, gearGain, gearLoss)
+		}
+
+		var compActs, caActs, memActs int
+		var compDist, caDist, memDist float64
+		if err := db.Pool.QueryRow(ctx, `SELECT total_activities, total_distance_m FROM gear_components WHERE id = $1`, compA).Scan(&compActs, &compDist); err != nil {
+			t.Fatal(err)
+		}
+		if err := db.Pool.QueryRow(ctx, `SELECT activities_count, distance_m FROM component_assignments WHERE component_id = $1 AND removed_at IS NULL`, compA).Scan(&caActs, &caDist); err != nil {
+			t.Fatal(err)
+		}
+		if err := db.Pool.QueryRow(ctx, `SELECT total_activities, total_distance_m FROM chain_rotation_members WHERE id = $1`, memberID).Scan(&memActs, &memDist); err != nil {
+			t.Fatal(err)
+		}
+		if compActs != 0 || compDist != 0 || caActs != 0 || caDist != 0 || memActs != 0 || memDist != 0 {
+			t.Fatalf("dependent counters not reset to 0: comp=(%d,%.0f) ca=(%d,%.0f) mem=(%d,%.0f)",
+				compActs, compDist, caActs, caDist, memActs, memDist)
+		}
+
+		summary, err := db.GetGearSummary(ctx, userID, GearSummaryFilter{})
+		if err != nil {
+			t.Fatalf("GetGearSummary: %v", err)
+		}
+		if summary.ActivityCount != 0 || summary.GearCount != 0 || summary.TotalDistanceM != 0 {
+			t.Fatalf("GetGearSummary not reset to 0: %+v", summary)
+		}
+	})
+
+	t.Run("excludes_legs_of_fused_or_group_secondary_multisport_parent", func(t *testing.T) {
+		userID := insertTestUser(t, db)
+		gearID := insertGearForUsageTest(t, db, userID, "Tri Bike")
+
+		// 1. Fused multisport parent -> its leg must be excluded.
+		fusedParent := uuid.NewString()
+		mergedAct := uuid.NewString()
+		for _, id := range []string{fusedParent, mergedAct} {
+			if _, err := db.Pool.Exec(ctx, `
+				INSERT INTO activities (id, user_id, sport_type, started_at, is_group_secondary)
+				VALUES ($1, $2, 'multisport', NOW() - INTERVAL '1 hour', false)`,
+				id, userID,
+			); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := db.Pool.Exec(ctx, `UPDATE activities SET parent_id = $1 WHERE id = $2`, mergedAct, fusedParent); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.Pool.Exec(ctx, `
+			INSERT INTO activity_fusion_memberships (merged_id, source_id, field_key, user_id)
+			VALUES ($1, $2, 'gps', $3)`,
+			mergedAct, fusedParent, userID,
+		); err != nil {
+			t.Fatal(err)
+		}
+		fusedLeg := insertActivityForUsageTest(t, db, userID, gearID, 40000, 4000, 4200, 300, 300)
+		if _, err := db.Pool.Exec(ctx, `UPDATE activities SET parent_id = $1 WHERE id = $2`, fusedParent, fusedLeg); err != nil {
+			t.Fatal(err)
+		}
+
+		// 2. Group-secondary multisport parent -> its leg must also be excluded.
+		secParent := uuid.NewString()
+		if _, err := db.Pool.Exec(ctx, `
+			INSERT INTO activities (id, user_id, sport_type, started_at, is_group_secondary)
+			VALUES ($1, $2, 'multisport', NOW() - INTERVAL '1 hour', true)`,
+			secParent, userID,
+		); err != nil {
+			t.Fatal(err)
+		}
+		secLeg := insertActivityForUsageTest(t, db, userID, gearID, 35000, 3500, 3600, 250, 250)
+		if _, err := db.Pool.Exec(ctx, `UPDATE activities SET parent_id = $1 WHERE id = $2`, secParent, secLeg); err != nil {
+			t.Fatal(err)
+		}
+
+		// 3. Visible multisport parent -> its leg MUST still count.
+		visParent := uuid.NewString()
+		if _, err := db.Pool.Exec(ctx, `
+			INSERT INTO activities (id, user_id, sport_type, started_at, is_group_secondary)
+			VALUES ($1, $2, 'multisport', NOW() - INTERVAL '1 hour', false)`,
+			visParent, userID,
+		); err != nil {
+			t.Fatal(err)
+		}
+		visLeg := insertActivityForUsageTest(t, db, userID, gearID, 18000, 1800, 1900, 120, 110)
+		if _, err := db.Pool.Exec(ctx, `UPDATE activities SET parent_id = $1 WHERE id = $2`, visParent, visLeg); err != nil {
+			t.Fatal(err)
+		}
+
+		// ListGearIDsForActivities on fusedParent must resolve gear assigned to its child leg.
+		resolved, err := db.ListGearIDsForActivities(ctx, userID, []string{fusedParent})
+		if err != nil {
+			t.Fatalf("ListGearIDsForActivities(fusedParent): %v", err)
+		}
+		if len(resolved) != 1 || resolved[0] != gearID {
+			t.Fatalf("ListGearIDsForActivities(fusedParent) = %v, want [%s]", resolved, gearID)
+		}
+
+		if err := db.RefreshGearUsageForIDs(ctx, userID, []string{gearID}); err != nil {
+			t.Fatalf("RefreshGearUsageForIDs: %v", err)
+		}
+
+		var gotActs int
+		var gotDist float64
+		if err := db.Pool.QueryRow(ctx, `SELECT total_activities, total_distance_m FROM gear WHERE id = $1`, gearID).Scan(&gotActs, &gotDist); err != nil {
+			t.Fatal(err)
+		}
+		if gotActs != 1 || gotDist != 18000 {
+			t.Fatalf("gear totals = (%d, %.0f), want (1, 18000)", gotActs, gotDist)
+		}
+
+		summary, err := db.GetGearSummary(ctx, userID, GearSummaryFilter{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if summary.ActivityCount != 1 || summary.TotalDistanceM != 18000 {
+			t.Fatalf("GetGearSummary = %+v, want 1 activity, 18000 m", summary)
+		}
+	})
+
+	t.Run("ignores_overrides_on_fusion_source_applies_lift_net_and_non_primary_roles", func(t *testing.T) {
+		userID := insertTestUser(t, db)
+		primaryGear := insertGearForUsageTest(t, db, userID, "Ski")
+		sensorGear := insertGearForUsageTest(t, db, userID, "Sensor")
+
+		// Visible activity with lift subtraction and a non-primary assignment on sensorGear.
+		visibleAct := insertActivityForUsageTest(t, db, userID, primaryGear, 25000, 3000, 3600, 1500, 1600)
+		if _, err := db.Pool.Exec(ctx, `
+			UPDATE activities
+			SET lift_distance_m = 5000, lift_ascent_m = 1000, lift_descent_m = 100, exclude_lift_subtraction = false
+			WHERE id = $1`, visibleAct,
+		); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.Pool.Exec(ctx, `
+			INSERT INTO activity_gear_assignments (user_id, activity_id, gear_id, role_key, source)
+			VALUES ($1, $2, $3, 'sensor', 'user')`,
+			userID, visibleAct, sensorGear,
+		); err != nil {
+			t.Fatal(err)
+		}
+
+		// Hidden fusion source with huge explicit overrides on both primaryGear and sensorGear.
+		hiddenSrc := insertActivityForUsageTest(t, db, userID, primaryGear, 10000, 1000, 1200, 100, 100)
+		if _, err := db.Pool.Exec(ctx, `
+			UPDATE activity_gear_assignments
+			SET distance_m_override = 99999, moving_time_s_override = 9999
+			WHERE activity_id = $1 AND gear_id = $2`, hiddenSrc, primaryGear,
+		); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.Pool.Exec(ctx, `
+			INSERT INTO activity_gear_assignments (user_id, activity_id, gear_id, role_key, source, distance_m_override)
+			VALUES ($1, $2, $3, 'sensor', 'user', 88888)`,
+			userID, hiddenSrc, sensorGear,
+		); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.Pool.Exec(ctx, `
+			INSERT INTO activity_fusion_memberships (merged_id, source_id, field_key, user_id)
+			VALUES ($1, $2, 'gps', $3)`,
+			visibleAct, hiddenSrc, userID,
+		); err != nil {
+			t.Fatal(err)
+		}
+
+		if err := db.RefreshGearUsageForIDs(ctx, userID, []string{primaryGear, sensorGear}); err != nil {
+			t.Fatal(err)
+		}
+
+		// Expect net values from visibleAct only: distance 20000, moving 3000, gain 500, loss 1500.
+		for _, tc := range []struct {
+			name, id string
+		}{
+			{"primaryGear", primaryGear},
+			{"sensorGear", sensorGear},
+		} {
+			var acts, movingS int
+			var dist, gain, loss float64
+			if err := db.Pool.QueryRow(ctx, `
+				SELECT total_activities, total_distance_m, total_moving_time_s, total_elevation_gain_m, total_elevation_loss_m
+				FROM gear WHERE id = $1`, tc.id,
+			).Scan(&acts, &dist, &movingS, &gain, &loss); err != nil {
+				t.Fatal(err)
+			}
+			if acts != 1 || dist != 20000 || movingS != 3000 || gain != 500 || loss != 1500 {
+				t.Fatalf("%s = (%d acts, %.0f m, %d s, %.0f/%.0f elev), want (1, 20000, 3000, 500/1500)",
+					tc.name, acts, dist, movingS, gain, loss)
+			}
+		}
+
+		// GetGearSummary aggregates primary role only -> 1 gear (primaryGear), 20000 m.
+		summary, err := db.GetGearSummary(ctx, userID, GearSummaryFilter{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if summary.ActivityCount != 1 || summary.GearCount != 1 || summary.TotalDistanceM != 20000 {
+			t.Fatalf("GetGearSummary = %+v, want 1 activity, 1 gear, 20000 m", summary)
+		}
+	})
+
+	t.Run("multi_user_isolation_of_gear_refresh_helpers", func(t *testing.T) {
+		owner := insertTestUser(t, db)
+		other := insertTestUser(t, db)
+		ownerGear := insertGearForUsageTest(t, db, owner, "Owner Bike")
+		ownerAct := insertActivityForUsageTest(t, db, owner, ownerGear, 12000, 1500, 1600, 100, 100)
+
+		// Another user must not see or refresh owner's gear.
+		gotOther, err := db.ListGearIDsForActivities(ctx, other, []string{ownerAct})
+		if err != nil {
+			t.Fatalf("ListGearIDsForActivities(other): %v", err)
+		}
+		if len(gotOther) != 0 {
+			t.Fatalf("other user resolved owner gear: %v", gotOther)
+		}
+		if _, err := db.RefreshGearUsageForActivities(ctx, other, []string{ownerAct}); err != nil {
+			t.Fatalf("RefreshGearUsageForActivities(other): %v", err)
+		}
+		if err := db.RefreshGearUsageForIDs(ctx, other, []string{ownerGear}); err != nil {
+			t.Fatalf("RefreshGearUsageForIDs(other): %v", err)
+		}
+		var acts int
+		if err := db.Pool.QueryRow(ctx, `SELECT total_activities FROM gear WHERE id = $1`, ownerGear).Scan(&acts); err != nil {
+			t.Fatal(err)
+		}
+		if acts != 0 {
+			t.Fatalf("other user refreshed ownerGear: total_activities = %d, want 0", acts)
+		}
+
+		// Owner refreshes their own gear cleanly.
+		refreshed, err := db.RefreshGearUsageForActivities(ctx, owner, []string{ownerAct})
+		if err != nil {
+			t.Fatalf("RefreshGearUsageForActivities(owner): %v", err)
+		}
+		if len(refreshed) != 1 || refreshed[0] != ownerGear {
+			t.Fatalf("refreshed = %v, want [%s]", refreshed, ownerGear)
+		}
+		if err := db.Pool.QueryRow(ctx, `SELECT total_activities FROM gear WHERE id = $1`, ownerGear).Scan(&acts); err != nil {
+			t.Fatal(err)
+		}
+		if acts != 1 {
+			t.Fatalf("ownerGear total_activities = %d, want 1", acts)
+		}
+	})
+
+	t.Run("delete_activity_and_bulk_delete_refresh_gear_including_cascaded_fusion_sources", func(t *testing.T) {
+		userID := insertTestUser(t, db)
+		// Drain detached recording-group refresh goroutines scheduled by
+		// DeleteActivity/DeleteActivities before test teardown closes the pool.
+		t.Cleanup(shutdown.Reset)
+		gearSource := insertGearForUsageTest(t, db, userID, "Source Bike")
+		gearMerged := insertGearForUsageTest(t, db, userID, "Merged Bike")
+		gearBulk := insertGearForUsageTest(t, db, userID, "Bulk Bike")
+
+		sourceAct := insertActivityForUsageTest(t, db, userID, gearSource, 22000, 2500, 2600, 200, 190)
+		mergedAct := insertActivityForUsageTest(t, db, userID, gearMerged, 23000, 2600, 2700, 210, 200)
+		if _, err := db.Pool.Exec(ctx, `UPDATE activities SET parent_id = $1 WHERE id = $2`, mergedAct, sourceAct); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.Pool.Exec(ctx, `
+			INSERT INTO activity_fusion_memberships (merged_id, source_id, field_key, user_id)
+			VALUES ($1, $2, 'gps', $3)`,
+			mergedAct, sourceAct, userID,
+		); err != nil {
+			t.Fatal(err)
+		}
+		bulkAct := insertActivityForUsageTest(t, db, userID, gearBulk, 11000, 1200, 1300, 80, 70)
+
+		if err := db.RefreshGearUsageForIDs(ctx, userID, []string{gearSource, gearMerged, gearBulk}); err != nil {
+			t.Fatal(err)
+		}
+		assertGear := func(label, gid string, wantActs int, wantDist float64) {
+			t.Helper()
+			var acts int
+			var dist float64
+			if err := db.Pool.QueryRow(ctx, `SELECT total_activities, total_distance_m FROM gear WHERE id = $1`, gid).Scan(&acts, &dist); err != nil {
+				t.Fatal(err)
+			}
+			if acts != wantActs || dist != wantDist {
+				t.Fatalf("%s = (%d, %.0f), want (%d, %.0f)", label, acts, dist, wantActs, wantDist)
+			}
+		}
+		assertGear("before delete gearSource", gearSource, 0, 0)
+		assertGear("before delete gearMerged", gearMerged, 1, 23000)
+		assertGear("before delete gearBulk", gearBulk, 1, 11000)
+
+		// Delete mergedAct directly (retaining sourceAct): cascade drops fusion membership.
+		if err := db.DeleteActivity(ctx, userID, mergedAct); err != nil {
+			t.Fatalf("DeleteActivity(mergedAct): %v", err)
+		}
+		assertGear("after DeleteActivity gearSource", gearSource, 1, 22000)
+		assertGear("after DeleteActivity gearMerged", gearMerged, 0, 0)
+
+		// Bulk delete bulkAct and sourceAct.
+		deleted, err := db.DeleteActivities(ctx, userID, []string{bulkAct, sourceAct})
+		if err != nil {
+			t.Fatalf("DeleteActivities: %v", err)
+		}
+		if deleted != 2 {
+			t.Fatalf("deleted = %d, want 2", deleted)
+		}
+		assertGear("after DeleteActivities gearSource", gearSource, 0, 0)
+		assertGear("after DeleteActivities gearBulk", gearBulk, 0, 0)
+	})
 }

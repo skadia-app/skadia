@@ -5,6 +5,8 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"slices"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -167,6 +169,18 @@ func (h *Handler) FusionMerge(w http.ResponseWriter, r *http.Request) {
 	if err := h.DB.AfterTotalsChange(ctx, totalsChange); err != nil {
 		slog.Warn("fusion-merge: refresh after totals change failed", "merged_id", merged.ID, "error", err)
 	}
+	// Hidden or group-demoted sources (plus any recording-group peers whose
+	// primary/secondary role changed) no longer contribute the same gear usage.
+	// Refresh every gear attached to the sources, affected group peers, or the
+	// merged activity with a detached budget so client disconnect cannot leave
+	// stale totals behind.
+	gearCtx, gearCancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+	gearActivityIDs := append(slices.Clone(req.Sources), merged.ID)
+	gearActivityIDs = append(gearActivityIDs, groups.before.ActivityIDs()...)
+	if _, err := h.DB.RefreshGearUsageForActivities(gearCtx, userID, gearActivityIDs); err != nil {
+		slog.Warn("fusion-merge: refresh gear usage failed", "merged_id", merged.ID, "error", err)
+	}
+	gearCancel()
 	if groups.startRecompute {
 		h.DB.StartQueuedRecompute(ctx, userID)
 	}

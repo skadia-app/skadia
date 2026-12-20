@@ -143,6 +143,18 @@ type RecordingGroupFlagSnapshot struct {
 	flags  map[string]bool
 }
 
+// ActivityIDs returns the activity IDs captured in the snapshot.
+func (s RecordingGroupFlagSnapshot) ActivityIDs() []string {
+	if len(s.flags) == 0 {
+		return nil
+	}
+	ids := make([]string, 0, len(s.flags))
+	for id := range s.flags {
+		ids = append(ids, id)
+	}
+	return ids
+}
+
 // SnapshotRecordingGroupFlags captures is_group_secondary for the owner's
 // activityIDs plus every current member of the groups those activities belong
 // to, plus every member of groupIDs. Pass the mutation's transaction as q so
@@ -199,10 +211,7 @@ func (db *DB) RefreshRecordingGroupFlagChanges(ctx context.Context, before Recor
 	if len(before.flags) == 0 {
 		return nil
 	}
-	ids := make([]string, 0, len(before.flags))
-	for id := range before.flags {
-		ids = append(ids, id)
-	}
+	ids := before.ActivityIDs()
 	after, err := SnapshotRecordingGroupFlags(ctx, db.Pool, before.userID, nil, ids)
 	if err != nil {
 		return err

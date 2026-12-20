@@ -3,7 +3,9 @@ package database
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -31,6 +33,10 @@ func (db *DB) DeleteActivity(ctx context.Context, userID, id string) error {
 	if err != nil {
 		return fmt.Errorf("delete activity: %w", err)
 	}
+	affectedGearIDs, err := listGearIDsForDeletedActivitiesOn(ctx, tx, userID, []string{id})
+	if err != nil {
+		return fmt.Errorf("delete activity: collect gear ids: %w", err)
+	}
 	result, err := tx.Exec(ctx, `DELETE FROM activities WHERE id = $1 AND user_id = $2`, id, userID)
 	if err != nil {
 		return fmt.Errorf("delete activity: %w", err)
@@ -41,6 +47,7 @@ func (db *DB) DeleteActivity(ctx context.Context, userID, id string) error {
 	if err := tx.Commit(ctx); err != nil {
 		return fmt.Errorf("delete activity: commit: %w", err)
 	}
+	db.refreshGearAfterActivityDelete(ctx, userID, affectedGearIDs)
 	db.refreshGroupsAfterActivityDelete(userID, []string{id}, groupFlags)
 	db.StartQueuedRecompute(ctx, recheckUsers...)
 	return nil
@@ -79,6 +86,17 @@ func (db *DB) DeleteMultisportParent(ctx context.Context, userID, parentID strin
 // failures are logged.
 func (db *DB) refreshGroupsAfterActivityDelete(userID string, deletedIDs []string, before RecordingGroupFlagSnapshot) {
 	db.ScheduleRecordingGroupFlagRefresh(before, "source", "delete activity", "deleted_activity_ids", deletedIDs)
+}
+
+func (db *DB) refreshGearAfterActivityDelete(ctx context.Context, userID string, gearIDs []string) {
+	if len(gearIDs) == 0 {
+		return
+	}
+	gearCtx, gearCancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+	defer gearCancel()
+	if err := db.RefreshGearUsageForIDs(gearCtx, userID, gearIDs); err != nil {
+		slog.Warn("delete activity: refresh gear usage failed", "user_id", userID, "error", err)
+	}
 }
 
 // DeleteActivities deletes multiple activities by ID that belong to the given user.
@@ -138,6 +156,10 @@ func (db *DB) deleteActivities(ctx context.Context, userID string, ids, selected
 	if err != nil {
 		return 0, fmt.Errorf("delete activities: %w", err)
 	}
+	affectedGearIDs, err := listGearIDsForDeletedActivitiesOn(ctx, tx, userID, ids)
+	if err != nil {
+		return 0, fmt.Errorf("delete activities: collect gear ids: %w", err)
+	}
 
 	// Photo rows cascade with their activity. Snapshot only this selection's
 	// owned photos so bookmark cleanup never becomes an orphan sweep.
@@ -173,6 +195,9 @@ func (db *DB) deleteActivities(ctx context.Context, userID string, ids, selected
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return 0, fmt.Errorf("delete activities: commit: %w", err)
+	}
+	if len(deletedIDs) > 0 {
+		db.refreshGearAfterActivityDelete(ctx, userID, affectedGearIDs)
 	}
 	db.refreshGroupsAfterActivityDelete(userID, ids, groupFlags)
 	db.StartQueuedRecompute(ctx, recheckUsers...)
