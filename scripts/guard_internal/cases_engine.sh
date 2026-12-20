@@ -3563,6 +3563,8 @@ done
 
 # Commit messages and PR texts never consult filename-templates.allow.
 eft_text_block=(
+    "&proto.$E_FIT_UP{}"
+    "*proto.$E_FIT_UP"
     "$eft_t1"
     "$eft_t2"
     "%s_morning-ride.$E_FIT"
@@ -4066,6 +4068,57 @@ printf '# empty\n' > "$EFT_EMPTY_STAGED_KIT/filename-templates.allow"
 tsv_in "$EFT_ML" "$EFT_EMPTY_STAGED_KIT/guard-scan" --staged --format tsv
 expect_status 1 "filename-templates: empty allowlist blocks same staged multiline Go fixture"
 expect_count 6 '^sensitive-filename' "filename-templates: empty allowlist staged negative control count"
+
+# Selectors require a Go post-image, independently of literal templates.
+ESEL="$TMP/go-selectors"
+new_repo "$ESEL"
+es_type="proto.$E_FIT_UP"
+cat > "$ESEL/types.go" <<'EOF'
+package types
+/*
+*/
+var raw = `
+`
+EOF
+git -C "$ESEL" add types.go && git -C "$ESEL" commit -q -m init
+cat >> "$ESEL/types.go" <<EOF
+func build(src *$es_type) *$es_type {
+    _ = meta.${E_PNG^^}
+    return &$es_type{}
+}
+EOF
+git -C "$ESEL" add types.go
+tsv_in "$ESEL" "$EFT_EMPTY_STAGED_KIT/guard-scan" --staged --format tsv
+expect_status 0 "selectors: pointer, literal and image constant without templates"
+git -C "$ESEL" commit -q -m selectors
+tsv_in "$ESEL" "$KIT/guard-scan" --format tsv --range 'HEAD^!'
+expect_status 0 "selectors: range"
+awk -v typ="$es_type" '{ print }
+    $0 == "/*" { print "*" typ }
+    $0 == "var raw = `" { print "&" typ "{}" }
+' "$ESEL/types.go" > "$TMP/selector-context"
+mv "$TMP/selector-context" "$ESEL/types.go"
+cat >> "$ESEL/types.go" <<EOF
+var a = "x.$E_FIT"
+var b = "$es_type"
+var c = \`$es_type\`
+var d = &$es_type{} // $es_type
+var e, f = &$es_type{}, "x.$E_FIT"
+var g = proto.$E_FIT
+EOF
+printf '*%s\n' "$es_type" > "$ESEL/notes.txt"
+git -C "$ESEL" add types.go notes.txt
+tsv_in "$ESEL" "$KIT/guard-scan" --staged --format tsv
+expect_status 1 "selectors: filenames remain strict"
+expect_count 9 '^sensitive-filename' "selectors: multiline contexts, literals, comments, lowercase and non-Go"
+
+# Equal blob IDs must not transfer the source exception to a link target.
+printf '%s' "$es_type" > "$ESEL/same.go"
+ln -s "$es_type" "$ESEL/link.go"
+git -C "$ESEL" add same.go link.go
+tsv_in "$ESEL" "$KIT/guard-scan" --staged --format tsv
+expect_count 10 '^sensitive-filename' "selectors: only the link adds a finding"
+expect_out "link.go:1: $es_type" "selectors: link target stays strict"
 
 # Fixed filenames without placeholders (exact per-path Go string literals):
 # - Allowed fixed literal passes at its exact path in --staged and --range
