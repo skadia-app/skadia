@@ -87,9 +87,11 @@ func (db *DB) GetHRVCorrelation(ctx context.Context, userID string, from, to tim
 	var result []HRVCorrelationPoint
 	for rows.Next() {
 		var p HRVCorrelationPoint
-		if err := rows.Scan(&p.Date, &p.RMSSD, &p.DailyTSS); err != nil {
+		var date time.Time
+		if err := rows.Scan(&date, &p.RMSSD, &p.DailyTSS); err != nil {
 			return nil, fmt.Errorf("scan hrv correlation point: %w", err)
 		}
+		p.Date = date.Format(time.DateOnly)
 		result = append(result, p)
 	}
 	if result == nil {
