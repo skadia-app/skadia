@@ -82,17 +82,7 @@ func (db *DB) AddActivityGearAssignment(ctx context.Context, userID, activityID,
 		return nil, fmt.Errorf("activity and gear are required")
 	}
 
-	var id string
-	var err error
-	if roleKey == "primary" {
-		id, err = db.SetActivityPrimaryGear(ctx, userID, activityID, gearID)
-	} else {
-		id, err = db.assignActivityGear(ctx, userID, activityID, gearID, roleKey)
-	}
-	if err != nil {
-		return nil, err
-	}
-	return db.GetActivityGearAssignment(ctx, userID, activityID, id)
+	return db.assignActivityGear(ctx, userID, activityID, gearID, roleKey)
 }
 
 // SetActivityPrimaryGear makes gearID the activity's primary gear as the
@@ -106,14 +96,18 @@ func (db *DB) AddActivityGearAssignment(ctx context.Context, userID, activityID,
 // and further assignments of gearID are dropped, so its usage counts the
 // activity once. Usage of both gears is refreshed in the same transaction.
 func (db *DB) SetActivityPrimaryGear(ctx context.Context, userID, activityID, gearID string) (string, error) {
-	return db.assignActivityGear(ctx, userID, activityID, gearID, "primary")
+	a, err := db.assignActivityGear(ctx, userID, activityID, gearID, "primary")
+	if err != nil {
+		return "", err
+	}
+	return a.ID, nil
 }
 
 // Decide the role under the same activity and gear locks as the write.
 // Otherwise a concurrent promotion can turn an implicit add into a second row.
-func (db *DB) assignActivityGear(ctx context.Context, userID, activityID, gearID, role string) (string, error) {
-	var assignmentID string
-	err := db.changeAndRefreshUsage(ctx, userID, activityID, []string{gearID}, true, func(tx pgx.Tx) (bool, error) {
+func (db *DB) assignActivityGear(ctx context.Context, userID, activityID, gearID, role string) (*model.ActivityGearAssignment, error) {
+	var result *model.ActivityGearAssignment
+	err := db.changeAndRefreshKnownUsage(ctx, userID, activityID, []string{gearID}, true, func(tx pgx.Tx) (bool, error) {
 		var gearType string
 		if err := tx.QueryRow(ctx, "SELECT type FROM gear WHERE id=$1 AND user_id=$2", gearID, userID).Scan(&gearType); err != nil {
 			return false, fmt.Errorf("load gear for assignment: %w", err)
@@ -125,18 +119,26 @@ func (db *DB) assignActivityGear(ctx context.Context, userID, activityID, gearID
 		if !validActivityGearRole(role) {
 			return false, fmt.Errorf("%w %q", ErrUnknownGearRole, role)
 		}
+		var assignmentID string
 		var err error
 		if role == "primary" {
 			assignmentID, err = assignPrimaryGearTx(ctx, tx, userID, activityID, gearID, explicit)
 		} else {
 			assignmentID, err = addSecondaryGearTx(ctx, tx, userID, activityID, gearID, role, explicit)
 		}
+		if err != nil {
+			return false, err
+		}
+		result, err = getActivityGearAssignment(ctx, tx, userID, activityID, assignmentID)
 		return err == nil, err
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
-		return "", ErrNotFound
+		return nil, ErrNotFound
 	}
-	return assignmentID, err
+	if err != nil {
+		return nil, err
+	}
+	return result, nil
 }
 
 // An implicit add reuses any existing assignment. Explicit requests can
@@ -261,8 +263,12 @@ func dropOtherGearAssignmentsTx(ctx context.Context, tx pgx.Tx, userID, activity
 }
 
 func (db *DB) GetActivityGearAssignment(ctx context.Context, userID, activityID, assignmentID string) (*model.ActivityGearAssignment, error) {
+	return getActivityGearAssignment(ctx, db.Pool, userID, activityID, assignmentID)
+}
+
+func getActivityGearAssignment(ctx context.Context, q Querier, userID, activityID, assignmentID string) (*model.ActivityGearAssignment, error) {
 	var a model.ActivityGearAssignment
-	if err := db.Pool.QueryRow(ctx, `
+	if err := q.QueryRow(ctx, `
 		SELECT aga.id::text, aga.gear_id::text, g.name, g.type, aga.role_key, aga.quantity
 		  FROM activity_gear_assignments aga
 		  JOIN activities act ON act.id = aga.activity_id AND act.user_id = aga.user_id
@@ -280,34 +286,40 @@ func (db *DB) GetActivityGearAssignment(ctx context.Context, userID, activityID,
 	return &a, nil
 }
 
-func (db *DB) RemoveActivityGearAssignment(ctx context.Context, userID, activityID, assignmentID string) error {
-	// Usage totals do not depend on the role, so only the removed gear and,
-	// when the primary goes, the gear that may be promoted can change (its
-	// other rows are merged into the primary one). Lock and refresh just
-	// those; changeAndRefreshUsage adds the current primary gear.
+func gearIDsForRemoval(ctx context.Context, tx pgx.Tx, userID, activityID, assignmentID string) ([]string, error) {
 	var removedGearID, removedRole string
-	if err := db.Pool.QueryRow(ctx, `
+	if err := tx.QueryRow(ctx, `
 		SELECT gear_id::text, role_key
 		  FROM activity_gear_assignments
 		 WHERE id = $1
 		   AND activity_id = $2
 		   AND user_id = $3`, assignmentID, activityID, userID).Scan(&removedGearID, &removedRole); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			return ErrNotFound
+			return nil, ErrNotFound
 		}
-		return fmt.Errorf("load activity gear assignment: %w", err)
+		return nil, fmt.Errorf("load activity gear assignment: %w", err)
 	}
 	gearIDs := []string{removedGearID}
 	if removedRole == "primary" {
-		candidate, err := solePrimaryCandidate(ctx, db.Pool, userID, activityID, assignmentID)
+		candidate, err := solePrimaryCandidate(ctx, tx, userID, activityID, assignmentID)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if candidate != nil {
 			gearIDs = append(gearIDs, candidate.gearID)
 		}
 	}
-	err := db.changeAndRefreshUsage(ctx, userID, activityID, gearIDs, true, func(tx pgx.Tx) (bool, error) {
+	return gearIDs, nil
+}
+
+func (db *DB) RemoveActivityGearAssignment(ctx context.Context, userID, activityID, assignmentID string) error {
+	var gearIDs []string
+	resolve := func(tx pgx.Tx) ([]string, error) {
+		var err error
+		gearIDs, err = gearIDsForRemoval(ctx, tx, userID, activityID, assignmentID)
+		return gearIDs, err
+	}
+	err := db.changeAndRefreshUsage(ctx, userID, activityID, nil, true, resolve, func(tx pgx.Tx) (bool, error) {
 		var role string
 		if err := tx.QueryRow(ctx, `
 			DELETE FROM activity_gear_assignments
@@ -388,21 +400,8 @@ func solePrimaryCandidate(ctx context.Context, q Querier, userID, activityID, ex
 	return found, nil
 }
 
-// promoteSolePrimaryCandidateTx runs after the primary assignment of an
-// activity was removed, with the activity and the gear rows in locked held
-// by changeAndRefreshUsage. When exactly one remaining gear is of a type that
-// defaults to the primary role and it holds the "additional" role, that row
-// becomes the primary gear as the user's choice (source=user), and the
-// gear's other rows are dropped so its usage counts the activity once. With
-// two or more such gears the choice is left to the user. Retired gear is not
-// promoted, and neither is any gear outside locked, as its gear row is not
-// locked. The caller reads the removed role and the candidate before taking
-// the locks, so a concurrent change in between can leave the activity
-// without a primary gear: a candidate added after that read, or a
-// concurrent "set as primary" that made the removed row the primary one and
-// demoted the previous primary gear, which is then not in locked. This race
-// is accepted: nothing is counted twice and no other gear leaves the
-// activity; the user can set the primary gear again.
+// Recheck eligibility after locking the candidate gear. Its retirement
+// status may have changed while the activity lock protected the assignments.
 func promoteSolePrimaryCandidateTx(ctx context.Context, tx pgx.Tx, userID, activityID string, locked []string) error {
 	c, err := solePrimaryCandidate(ctx, tx, userID, activityID, "")
 	if err != nil {

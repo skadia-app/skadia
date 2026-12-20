@@ -3,6 +3,8 @@ package database
 import (
 	"context"
 	"fmt"
+
+	"github.com/jackc/pgx/v5"
 )
 
 // SetUserPrimaryGearTx assigns one owned item to all requested activities.
@@ -15,10 +17,33 @@ import (
 // a concurrent upsert. Activity order keeps overlapping batches from locking
 // rows in opposite order; the merge reads the upsert's output, so it only
 // touches activities whose primary row this statement already holds.
-func SetUserPrimaryGearTx(ctx context.Context, q Querier, userID, gearID string, activityIDs []string) ([]string, error) {
+func SetUserPrimaryGearTx(ctx context.Context, db interface {
+	Begin(context.Context) (pgx.Tx, error)
+}, userID, gearID string, activityIDs []string) ([]string, error) {
 	if len(activityIDs) == 0 {
 		return nil, ErrNotFound
 	}
+	var impacted []string
+	err := pgx.BeginFunc(ctx, db, func(tx pgx.Tx) error {
+		// Take the activity locks in a separate statement. Under READ COMMITTED
+		// the subsequent write sees assignments committed while we waited.
+		tag, err := tx.Exec(ctx, `SELECT id FROM activities WHERE user_id=$1 AND id=ANY($2::uuid[]) ORDER BY id FOR UPDATE`, userID, activityIDs)
+		if err != nil {
+			return fmt.Errorf("lock activities for primary gear: %w", err)
+		}
+		if tag.RowsAffected() != int64(len(activityIDs)) {
+			return ErrNotFound
+		}
+		impacted, err = setLockedUserPrimaryGear(ctx, tx, userID, gearID, activityIDs)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return impacted, nil
+}
+
+func setLockedUserPrimaryGear(ctx context.Context, q pgx.Tx, userID, gearID string, activityIDs []string) ([]string, error) {
 	var assigned, changed, merged int
 	var previous []string
 	err := q.QueryRow(ctx, `WITH owned AS (

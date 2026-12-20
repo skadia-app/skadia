@@ -196,7 +196,7 @@ func (db *DB) AssignGearByRulesForActivity(ctx context.Context, userID, activity
 		return nil
 	}
 
-	return db.changeAndRefreshUsage(ctx, userID, activityID, []string{gearID}, false, func(tx pgx.Tx) (bool, error) {
+	return db.changeAndRefreshKnownUsage(ctx, userID, activityID, []string{gearID}, false, func(tx pgx.Tx) (bool, error) {
 		return true, SetPrimaryGearForActivityIfUnsetTx(ctx, tx, activityID, gearID, "rule")
 	})
 }
@@ -204,7 +204,7 @@ func (db *DB) AssignGearByRulesForActivity(ctx context.Context, userID, activity
 // AssignManualActivityGear records an explicit choice and delivers usage
 // notifications only after the assignment and totals have committed.
 func (db *DB) AssignManualActivityGear(ctx context.Context, userID, activityID, gearID string) error {
-	return db.changeAndRefreshUsage(ctx, userID, activityID, []string{gearID}, true, func(tx pgx.Tx) (bool, error) {
+	return db.changeAndRefreshKnownUsage(ctx, userID, activityID, []string{gearID}, true, func(tx pgx.Tx) (bool, error) {
 		var owned bool
 		if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM gear WHERE id=$1 AND user_id=$2)`, gearID, userID).Scan(&owned); err != nil {
 			return false, err
@@ -320,7 +320,7 @@ func (db *DB) applyRuleGearChange(ctx context.Context, userID, activityID, gearI
 			return assign(tx)
 		})
 	} else {
-		err = db.changeAndRefreshUsage(ctx, userID, activityID, []string{gearID}, false, func(tx pgx.Tx) (bool, error) {
+		err = db.changeAndRefreshKnownUsage(ctx, userID, activityID, []string{gearID}, false, func(tx pgx.Tx) (bool, error) {
 			err := assign(tx)
 			return changed, err
 		})

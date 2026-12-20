@@ -848,3 +848,49 @@ func TestAddActivityGearAssignmentReusesExistingBikeWhenPrimaryIsEmpty(t *testin
 	assertGearRoles(t, db, userID, activityID, map[string]string{bike.ID: "primary"})
 	assertGearActivities(t, db, map[string]int{bike.ID: 1})
 }
+
+func TestActivityGearConcurrentAddAndPrimaryChange(t *testing.T) {
+	db, user := gearTestDB(t)
+	ctx := t.Context()
+	first, err := db.CreateGear(ctx, user, &model.GearCreate{Name: "First bike", Type: "bike"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := db.CreateGear(ctx, user, &model.GearCreate{Name: "Second bike", Type: "bike"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, action := range []string{"remove", "correct"} {
+		t.Run(action, func(t *testing.T) {
+			for round := range 4 {
+				id := insertGearAssignmentTestActivity(t, db, user, fmt.Sprintf("%s-%d", action, round))
+				primary, err := db.AddActivityGearAssignment(ctx, user, id, first.ID, "")
+				if err != nil {
+					t.Fatal(err)
+				}
+				start := make(chan struct{})
+				done := make(chan error, 1)
+				go func() {
+					<-start
+					if action == "remove" {
+						done <- db.RemoveActivityGearAssignment(ctx, user, id, primary.ID)
+						return
+					}
+					_, err := SetUserPrimaryGearTx(ctx, db.Pool, user, second.ID, []string{id})
+					done <- err
+				}()
+				close(start)
+				added, addErr := db.AddActivityGearAssignment(ctx, user, id, second.ID, "")
+				changeErr := <-done
+				if addErr != nil || changeErr != nil {
+					t.Fatalf("add: %v, %s: %v", addErr, action, changeErr)
+				}
+				if added.GearID != second.ID {
+					t.Fatalf("returned gear %s, want %s", added.GearID, second.ID)
+				}
+				// Both serial orders leave the second bike as the only primary.
+				assertGearRoles(t, db, user, id, map[string]string{second.ID: "primary"})
+			}
+		})
+	}
+}

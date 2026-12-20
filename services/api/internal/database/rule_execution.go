@@ -304,27 +304,49 @@ func clearAbandonedGear(ctx context.Context, tx pgx.Tx, userID, except string, i
 }
 
 func (db *DB) refreshUsage(ctx context.Context, userID, activityID string, requested []string, deliver bool) error {
-	return db.changeAndRefreshUsage(ctx, userID, activityID, requested, deliver, nil)
+	return db.changeAndRefreshKnownUsage(ctx, userID, activityID, requested, deliver, nil)
 }
 
 // An immediate primary assignment and its usage totals must commit together.
 // Lock the activity before reading the old primary, then lock both gear rows
 // in the same order used by import completion before changing any references.
-func (db *DB) changeAndRefreshUsage(ctx context.Context, userID, activityID string, requested []string, deliver bool, assign func(pgx.Tx) (bool, error)) error {
+func (db *DB) changeAndRefreshKnownUsage(ctx context.Context, userID, activityID string, requested []string, deliver bool, assign func(pgx.Tx) (bool, error)) error {
+	return db.changeAndRefreshUsage(ctx, userID, activityID, requested, deliver, nil, assign)
+}
+
+func lockActivityForGearChange(ctx context.Context, tx pgx.Tx, userID, activityID string, ids []string, resolve func(pgx.Tx) ([]string, error)) ([]string, error) {
+	var exists bool
+	if err := tx.QueryRow(ctx, `SELECT true FROM activities WHERE user_id=$1 AND id=$2 FOR UPDATE`, userID, activityID).Scan(&exists); err != nil {
+		return nil, err
+	}
+	var current string
+	err := tx.QueryRow(ctx, `SELECT gear_id::text FROM activity_gear_assignments
+				WHERE user_id=$1 AND activity_id=$2 AND role_key='primary' FOR UPDATE`, userID, activityID).Scan(&current)
+	if err == nil {
+		ids = append(ids, current)
+	} else if !errors.Is(err, pgx.ErrNoRows) {
+		return nil, err
+	}
+	if resolve != nil {
+		extra, err := resolve(tx)
+		if err != nil {
+			return nil, err
+		}
+		ids = append(ids, extra...)
+	}
+	return ids, nil
+}
+
+// Resolve assignment-dependent gear IDs under the activity lock before
+// acquiring the sorted gear locks. An earlier read can miss concurrent adds.
+func (db *DB) changeAndRefreshUsage(ctx context.Context, userID, activityID string, requested []string, deliver bool, resolve func(pgx.Tx) ([]string, error), assign func(pgx.Tx) (bool, error)) error {
 	var hooks []queuedGearHook
 	err := db.WithUserTx(ctx, userID, func(tx pgx.Tx) error {
 		ids := slices.DeleteFunc(slices.Clone(requested), func(id string) bool { return id == "" })
 		if assign != nil {
-			var exists bool
-			if err := tx.QueryRow(ctx, `SELECT true FROM activities WHERE user_id=$1 AND id=$2 FOR UPDATE`, userID, activityID).Scan(&exists); err != nil {
-				return err
-			}
-			var current string
-			err := tx.QueryRow(ctx, `SELECT gear_id::text FROM activity_gear_assignments
-				WHERE user_id=$1 AND activity_id=$2 AND role_key='primary' FOR UPDATE`, userID, activityID).Scan(&current)
-			if err == nil {
-				ids = append(ids, current)
-			} else if !errors.Is(err, pgx.ErrNoRows) {
+			var err error
+			ids, err = lockActivityForGearChange(ctx, tx, userID, activityID, ids, resolve)
+			if err != nil {
 				return err
 			}
 		} else if activityID != "" {
