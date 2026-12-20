@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/skadia-app/skadia/services/api/internal/activitytime"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
@@ -61,5 +62,29 @@ func TestWindowMetricsDistance(t *testing.T) {
 func TestWindowMetricsTooFewPoints(t *testing.T) {
 	if _, err := WindowMetrics(windowPoints(100), "hiking", ""); !errors.Is(err, ErrWindowTooFewPoints) {
 		t.Fatalf("err %v, want ErrWindowTooFewPoints", err)
+	}
+}
+
+func TestWindowMovingTimeWithoutMovementData(t *testing.T) {
+	start := time.Date(2026, 1, 1, 8, 0, 0, 0, time.UTC)
+	var points []model.StreamPoint
+	for _, minute := range []int{0, 1, 2, 40, 41} {
+		points = append(points, model.StreamPoint{Time: start.Add(time.Duration(minute) * time.Minute), HeartRate: new(int16(100))})
+	}
+	window := activitytime.Window{Start: start, End: start.Add(41 * time.Minute)}
+	for _, tc := range []struct {
+		timer *int
+		want  int
+	}{{nil, 180}, {new(0), 0}, {new(300), 300}} {
+		m, err := WindowMetrics(points, "strength_training", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		w := window
+		w.Timer = tc.timer
+		m.ApplyTiming(Window{}, Timing{Window: w})
+		if m.MovingS != tc.want || m.ElapsedS != 2460 {
+			t.Errorf("timer %v: moving %d elapsed %d, want moving %d", tc.timer, m.MovingS, m.ElapsedS, tc.want)
+		}
 	}
 }

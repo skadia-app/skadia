@@ -108,7 +108,8 @@ func (r *activityRecompute) refreshOutputs(ctx context.Context, finalData *model
 		}
 	}
 
-	runBestEfforts := r.scope.doBestEfforts || changes.BestEfforts
+	// Longest duration reads elapsed time, independently of moving time.
+	runBestEfforts := r.scope.writesMetrics() || r.scope.doBestEfforts || changes.BestEfforts
 	runRunningForm := r.scope.doRunningForm || changes.RunningForm
 	if (runBestEfforts && r.h.BestEfforts != nil) || runRunningForm {
 		if err := r.h.recomputeBestEffortsAndRunningForm(ctx, r.userID, r.activityID, finalData.SportType, runBestEfforts, runRunningForm); err != nil {

@@ -139,13 +139,16 @@ func (r *activityRecompute) replaceSensors(ctx context.Context, data *model.Acti
 }
 
 func (r *activityRecompute) replaceDetails(ctx context.Context, data *model.ActivityData) error {
-	// InsertLaps replaces its own rows. Batch the remaining deletes.
+	// When metrics are requested, their transaction owns laps and events.
+	// A details-only run keeps its normal full replacement.
 	detailBatch := &pgx.Batch{}
 	detailBatch.Queue("DELETE FROM activity_splits WHERE activity_id = $1", r.activityID)
 	detailBatch.Queue("DELETE FROM activity_split_summaries WHERE activity_id = $1", r.activityID)
 	detailBatch.Queue("DELETE FROM activity_lengths WHERE activity_id = $1", r.activityID)
 	detailBatch.Queue("DELETE FROM activity_climb_pro_events WHERE activity_id = $1", r.activityID)
-	detailBatch.Queue("DELETE FROM activity_events WHERE activity_id = $1", r.activityID)
+	if !r.scope.writesMetrics() {
+		detailBatch.Queue("DELETE FROM activity_events WHERE activity_id = $1", r.activityID)
+	}
 	detailBatch.Queue("DELETE FROM activity_sets WHERE activity_id = $1", r.activityID)
 	detailBatch.Queue("DELETE FROM activity_jumps WHERE activity_id = $1", r.activityID)
 	detailBatch.Queue("DELETE FROM activity_hr_data WHERE activity_id = $1", r.activityID)
@@ -162,12 +165,16 @@ func (r *activityRecompute) replaceDetails(ctx context.Context, data *model.Acti
 
 	// Parallel inserts via errgroup.
 	g, gCtx := errgroup.WithContext(ctx)
-	g.Go(func() error { return r.h.DB.InsertLaps(gCtx, r.activityID, data.Laps) })
+	if !r.scope.writesMetrics() {
+		g.Go(func() error { return r.h.DB.InsertLaps(gCtx, r.activityID, data.Laps) })
+	}
 	g.Go(func() error { return r.h.DB.InsertSplits(gCtx, r.activityID, data.Splits) })
 	g.Go(func() error { return r.h.DB.InsertSplitSummaries(gCtx, r.activityID, data.SplitSummaries) })
 	g.Go(func() error { return r.h.DB.InsertLengths(gCtx, r.activityID, data.Lengths) })
 	g.Go(func() error { return r.h.DB.InsertClimbProEvents(gCtx, r.activityID, data.ClimbProEvents) })
-	g.Go(func() error { return r.h.DB.InsertActivityEvents(gCtx, r.activityID, data.Events) })
+	if !r.scope.writesMetrics() {
+		g.Go(func() error { return r.h.DB.InsertActivityEvents(gCtx, r.activityID, data.Events) })
+	}
 	g.Go(func() error { return r.h.DB.InsertActivitySets(gCtx, r.activityID, data.Sets) })
 	g.Go(func() error { return r.h.DB.InsertActivityJumps(gCtx, r.activityID, data.Jumps) })
 	g.Go(func() error { return r.h.DB.InsertActivityHrData(gCtx, r.activityID, data.HrData) })
@@ -175,7 +182,6 @@ func (r *activityRecompute) replaceDetails(ctx context.Context, data *model.Acti
 	if err := g.Wait(); err != nil {
 		return fmt.Errorf("insert details: %w", err)
 	}
-	r.saveTimeInZones(ctx, data)
 
 	// Developer field definitions (idempotent upsert)
 	if len(data.DeveloperFieldDefs) > 0 {
@@ -229,16 +235,13 @@ func (r *activityRecompute) updateMetrics(ctx context.Context, original *recompu
 
 	// Only a requested, non-manual sport rewrite may sync the modifier tags.
 	var err error
-	switch {
-	case original.sidecar != nil:
+	if original.sidecar != nil {
 		err = r.h.DB.UpdateSidecarActivityMetrics(ctx, r.activityID, original.data, database.SidecarMetricsOptions{
 			IncludeSportAndModifiers: rewriteSport,
 			ManualEntry:              original.info.FileFormat == "manual",
 		})
-	case rewriteSport:
-		err = r.h.DB.UpdateActivityMetricsWithSportAndModifiers(ctx, r.activityID, original.data)
-	default:
-		err = r.h.DB.UpdateActivityParserMetrics(ctx, r.activityID, original.data)
+	} else {
+		err = r.h.DB.ReplayParserMetrics(ctx, r.activityID, original.info, original.data, rewriteSport, r.scope.doDetails)
 	}
 	if err != nil {
 		return fmt.Errorf("update metrics: %w", err)

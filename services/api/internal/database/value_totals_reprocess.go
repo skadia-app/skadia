@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -156,6 +157,55 @@ func (db *DB) KeepRecordedAltitudeForParsedStreamsTx(ctx context.Context, tx pgx
 	return DEMStreamUncorrected, nil
 }
 
+// ReplayParserMetrics commits the timing evidence and the metrics it
+// supports together. An explicit details refresh replaces all events and
+// laps. Otherwise preserve non-timer events, lap IDs and unrelated fields.
+func (db *DB) ReplayParserMetrics(ctx context.Context, id string, info *ReprocessInfo, data *model.ActivityData, rewriteSport, details bool) error {
+	var change TotalsChange
+	apply := func(ctx context.Context, tx pgx.Tx) error {
+		if err := LockActivityStreamsTx(ctx, tx, id); err != nil {
+			return err
+		}
+		current, err := LockReprocessInfoTx(ctx, tx, info.UserID, id)
+		if err != nil {
+			return err
+		}
+		if current == nil || current.ReprocessOriginal != info.ReprocessOriginal || current.ImportPending {
+			return errors.New("recording changed before metrics update")
+		}
+		if details {
+			if err := ReplaceLapsTx(ctx, tx, id, data.Laps); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(ctx, `DELETE FROM activity_events WHERE activity_id=$1`, id); err != nil {
+				return err
+			}
+			if err := insertActivityEvents(ctx, tx, id, data.Events); err != nil {
+				return err
+			}
+		} else {
+			if err := ReconcileLapTimingTx(ctx, tx, id, data); err != nil {
+				return err
+			}
+			if err := ReplaceTimerEventsTx(ctx, tx, id, data.Events, time.Time{}, time.Time{}); err != nil {
+				return err
+			}
+		}
+		change, err = db.writeParserMetricsTx(ctx, tx, id, data, rewriteSport)
+		return err
+	}
+	var err error
+	if rewriteSport {
+		err = db.WithSystemModifierTagSyncSuspended(ctx, "metrics_sport_modifiers", []string{id}, apply)
+	} else {
+		err = db.WithActivityStreamsLock(ctx, id, func(tx pgx.Tx) error { return apply(ctx, tx) })
+	}
+	if err != nil {
+		return err
+	}
+	return db.afterParserMetrics(ctx, id, change)
+}
+
 // applyParserMetricsTx writes the parser metrics of a reprocessed file and
 // routes its totals through ApplyActivityTotalsTx in one transaction. The
 // caller has opened tx; the stream lock and the decision rows are taken
@@ -168,17 +218,45 @@ func (db *DB) applyParserMetricsTx(ctx context.Context, tx pgx.Tx, activityID st
 	if _, err := loadValueRowsForUpdate(ctx, tx, activityID); err != nil {
 		return TotalsChange{ActivityID: activityID}, err
 	}
+	return db.writeParserMetricsTx(ctx, tx, activityID, data, includeSportAndModifiers)
+}
+
+func (db *DB) writeParserMetricsTx(ctx context.Context, tx pgx.Tx, activityID string, data *model.ActivityData, includeSportAndModifiers bool) (TotalsChange, error) {
+	var changed bool
+	err := tx.QueryRow(ctx, `SELECT started_at IS DISTINCT FROM $2 OR ended_at IS DISTINCT FROM $3
+		OR elapsed_time_s IS DISTINCT FROM $4 OR timer_time_s IS DISTINCT FROM $5
+		FROM activities WHERE id=$1 FOR UPDATE`, activityID, data.StartedAt, nilIfZeroTime(data.EndedAt), nilIfZeroInt(data.ElapsedTimeS), data.TimerTimeS).Scan(&changed)
+	if err != nil {
+		return TotalsChange{}, err
+	}
 	query, args := buildActivityMetricsUpdateSQL(activityID, data, includeSportAndModifiers)
 	if _, err := tx.Exec(ctx, query, args...); err != nil {
 		return TotalsChange{ActivityID: activityID}, fmt.Errorf("update activity metrics: %w", err)
 	}
-	return db.ApplyActivityTotalsTx(ctx, tx, activityID, TotalsOptions{File: FileTotalsFromData(data)})
+	ch, err := db.ApplyActivityTotalsTx(ctx, tx, activityID, TotalsOptions{File: FileTotalsFromData(data)})
+	if err != nil || !changed {
+		return ch, err
+	}
+	return QueueWindowChangeTx(ctx, tx, ch)
+}
+
+// QueueWindowChangeTx schedules dependent work even when distance,
+// elevation and movement stayed unchanged. The caller runs AfterTotalsChange
+// after commit, which also propagates the new bounds to the parent.
+func QueueWindowChangeTx(ctx context.Context, tx pgx.Tx, ch TotalsChange) (TotalsChange, error) {
+	if !ch.RecomputeQueued {
+		if err := enqueueDerivedRecomputeTx(ctx, tx, ch.ActivityID, ch.UserID, ch.Bulk); err != nil {
+			return ch, err
+		}
+		ch.RecomputeQueued = true
+	}
+	ch.EffectiveChanged = true
+	return ch, nil
 }
 
 // afterParserMetrics refreshes what depends on the rewritten metrics once
 // their transaction committed: AfterTotalsChange for the governed totals,
-// else the gear usage (it also counts non-governed metrics such as the
-// elapsed time) and the re-check of the recording group peers
+// else the gear usage and the re-check of the recording group peers
 // (AfterTotalsChange without an effective change).
 func (db *DB) afterParserMetrics(ctx context.Context, activityID string, ch TotalsChange) error {
 	if ch.EffectiveChanged {

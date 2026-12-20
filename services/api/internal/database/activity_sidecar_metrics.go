@@ -4,9 +4,11 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/skadia-app/skadia/services/api/internal/activitytime"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/valuecheck"
 )
@@ -172,10 +174,41 @@ func (db *DB) applySidecarMetricsTx(ctx context.Context, tx pgx.Tx, activityID s
 	if err != nil {
 		return TotalsChange{ActivityID: activityID}, err
 	}
+	// A sidecar can omit duration. Keep the original bounds together in
+	// that case, repairing incomplete legacy rows before updating the totals.
+	var start time.Time
+	var end *time.Time
+	var elapsed int
+	var timer *int
+	if err := tx.QueryRow(ctx, `SELECT started_at, ended_at, COALESCE(elapsed_time_s,0),timer_time_s
+ FROM activities WHERE id=$1`, activityID).Scan(&start, &end, &elapsed, &timer); err != nil {
+		return TotalsChange{ActivityID: activityID}, err
+	}
+	if data.ElapsedTimeS == 0 {
+		copy := *data
+		w := activitytime.Window{Start: start}
+		if end != nil && end.After(start) {
+			w.End = *end
+		} else if elapsed > 0 {
+			w.End = start.Add(time.Duration(elapsed) * time.Second)
+		} else if data.MovingTimeS > 0 {
+			w.End = start.Add(time.Duration(data.MovingTimeS) * time.Second)
+		}
+		if !w.End.IsZero() {
+			w.Apply(&copy)
+			data = &copy
+		}
+	}
+	changed := !start.Equal(data.StartedAt) || elapsed != data.ElapsedTimeS || timer != nil ||
+		(end == nil && !data.EndedAt.IsZero()) || (end != nil && !end.Equal(data.EndedAt))
 	file := sidecarFileTotals(data, newTotalsState(rows, act).File)
 	query, args := buildSidecarMetricsUpdateSQL(activityID, data, opts)
 	if _, err := tx.Exec(ctx, query, args...); err != nil {
 		return TotalsChange{ActivityID: activityID}, fmt.Errorf("update sidecar activity metrics: %w", err)
 	}
-	return db.ApplyActivityTotalsTx(ctx, tx, activityID, TotalsOptions{File: file})
+	ch, err := db.ApplyActivityTotalsTx(ctx, tx, activityID, TotalsOptions{File: file})
+	if err != nil || !changed {
+		return ch, err
+	}
+	return QueueWindowChangeTx(ctx, tx, ch)
 }

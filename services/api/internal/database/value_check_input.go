@@ -450,7 +450,7 @@ func loadValueCheckPauses(ctx context.Context, q Querier, activityID string, win
 		SELECT timestamp, event_type
 		FROM public.activity_events
 		WHERE activity_id = $1 AND event = $2
-		ORDER BY timestamp`, activityID, valueCheckEventTimer)
+		ORDER BY timestamp, event_type DESC`, activityID, valueCheckEventTimer)
 	if err != nil {
 		return nil, fmt.Errorf("value check events query: %w", err)
 	}
@@ -539,8 +539,8 @@ func loadValueCheckSiblingKeys(ctx context.Context, q Querier, activityID string
 		JOIN activities a ON a.id = sib.activity_id
 		LEFT JOIN activity_value_decisions d ON d.activity_id = a.id AND d.metric = 'elevation'
 		CROSS JOIN LATERAL (
-			SELECT array_agg(e.timestamp ORDER BY e.timestamp, e.id) AS at,
-			       array_agg(e.event_type ORDER BY e.timestamp, e.id) AS types
+			SELECT array_agg(e.timestamp ORDER BY e.timestamp, e.event_type DESC, e.id) AS at,
+			       array_agg(e.event_type ORDER BY e.timestamp, e.event_type DESC, e.id) AS types
 			FROM activity_events e
 			WHERE e.activity_id = a.id AND e.event = $3
 		) ev

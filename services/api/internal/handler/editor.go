@@ -256,6 +256,7 @@ func (h *Handler) DeleteActivityEdits(w http.ResponseWriter, r *http.Request) {
 	// on the window it was requested for.
 	var sidecarFileID string
 	var trimsRemoved int64
+	var queuedUsers []string
 	unlock, err := h.DB.AcquireActivityPostProcessLock(ctx, activityID)
 	if err != nil {
 		slog.Error("editor: acquire activity lock failed", "id", activityID, "error", err)
@@ -270,14 +271,11 @@ func (h *Handler) DeleteActivityEdits(w http.ResponseWriter, r *http.Request) {
 		if resolveErr != nil {
 			return fmt.Errorf("resolve edit sidecar: %w", resolveErr)
 		}
-		tag, err := tx.Exec(ctx,
-			`DELETE FROM activity_edits WHERE activity_id = $1 AND user_id = $2 AND edit_type = $3`,
-			activityID, userID, editor.AuditEditTrim,
-		)
-		if err != nil {
-			return fmt.Errorf("delete trim records: %w", err)
+		var discardErr error
+		trimsRemoved, queuedUsers, discardErr = database.DiscardTrimRecordsTx(ctx, tx, activityID, userID)
+		if discardErr != nil {
+			return discardErr
 		}
-		trimsRemoved = tag.RowsAffected()
 		if trimsRemoved > 0 {
 			if ps, err := database.PendingSplitTransition(ctx, tx, activityID); err != nil {
 				return err
@@ -311,6 +309,8 @@ func (h *Handler) DeleteActivityEdits(w http.ResponseWriter, r *http.Request) {
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to discard edits", r.URL.Path)
 		return
 	}
+
+	h.DB.StartQueuedRecompute(ctx, queuedUsers...)
 
 	// The activity row still holds the trimmed values: rebuild them from the
 	// original file now, so the response already reflects the discard. This

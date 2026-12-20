@@ -4,6 +4,7 @@ import (
 	"errors"
 	"slices"
 
+	"github.com/skadia-app/skadia/services/api/internal/activitytime"
 	"github.com/skadia-app/skadia/services/api/internal/activityutil"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
@@ -16,6 +17,10 @@ var ErrWindowTooFewPoints = errors.New("edit window holds fewer than two points 
 // stream points inside it.
 type WindowTotals struct {
 	StreamMetrics
+	TimerS *int
+	// movingFromTime: the points carry neither speed nor positions, so
+	// MovingS is recording time, not measured movement.
+	movingFromTime bool
 	// Start and end position: the first and last window point with a
 	// position, nil when no window point has one.
 	StartLat, StartLng *float64
@@ -28,16 +33,18 @@ type WindowTotals struct {
 // what the edit wrote.
 //
 // Moving time follows the stream rule for the activity's sport tuple
-// (activityutil.StreamMovingTime, with the window's elapsed time when the
-// points carry neither speed nor positions). A device timer covers the whole
-// recording, not the window, so it does not bound a window's moving time.
+// (activityutil.StreamMovingTime). Points without speed and positions cannot
+// tell movement from rest: the recorded time without long gaps stands in, or
+// the device timer of the window when ApplyTiming knows it. A device timer
+// otherwise covers the whole recording and does not bound a window.
 // Distance and average speed follow WindowStreamMetrics.
 func WindowMetrics(points []model.StreamPoint, sportType, subType string) (WindowTotals, error) {
 	if len(points) < 2 {
 		return WindowTotals{}, ErrWindowTooFewPoints
 	}
 	t := WindowTotals{StreamMetrics: WindowStreamMetrics(points)}
-	t.MovingS = min(activityutil.StreamMovingTime(points, sportType, subType, t.ElapsedS), t.ElapsedS)
+	t.movingFromTime = !activityutil.HasGPSData(points) && !activityutil.HasSpeedData(points)
+	t.MovingS = min(activityutil.StreamMovingTime(points, sportType, subType, activityutil.CalcRecordingTime(points)), t.ElapsedS)
 	for i := range points {
 		if p := points[i]; p.Lat != nil && p.Lng != nil {
 			t.StartLat, t.StartLng = p.Lat, p.Lng
@@ -93,4 +100,39 @@ func windowDistance(points []model.StreamPoint) (float64, bool) {
 		}
 	}
 	return *points[last].DistanceM - *points[first].DistanceM, true
+}
+
+// ApplyTiming keeps the selected wall-clock edges, even between samples
+// or on a summary-only lap. Only a verifiable part of a device timer can
+// survive the cut. Movement still follows the sampled points.
+func (m *WindowTotals) ApplyTiming(window Window, timing Timing) {
+	source := timing.Window
+	start, end := source.Start, source.End
+	if start.IsZero() || !end.After(start) {
+		start, end = m.StartedAt, m.EndedAt
+	}
+	if window.From != nil && window.From.After(start) {
+		start = *window.From
+	}
+	if window.To != nil && window.To.Before(end) {
+		end = *window.To
+	}
+	// A replacement trim may restore points outside the current stored
+	// interval. Without the original this cannot restore a partial timer.
+	if m.StartedAt.Before(start) {
+		start = m.StartedAt
+	}
+	if m.EndedAt.After(end) {
+		end = m.EndedAt
+	}
+	m.StartedAt, m.EndedAt = start, end
+	m.ElapsedS = (activitytime.Window{Start: start, End: end}).Elapsed()
+	m.TimerS = timing.ClipTimer(start, end)
+	if m.movingFromTime && m.TimerS != nil {
+		m.MovingS = *m.TimerS
+	}
+	m.MovingS = min(m.MovingS, m.ElapsedS)
+	if m.ElapsedS > 0 {
+		m.AvgSpeedMS = m.DistanceM / float64(m.ElapsedS)
+	}
 }

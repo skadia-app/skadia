@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"time"
 
 	"github.com/skadia-app/skadia/services/api/internal/activityutil"
@@ -60,6 +61,9 @@ func (h *Handler) loadRecomputeOriginal(ctx context.Context, activityID, userID 
 	original := &recomputeOriginal{info: info}
 	switch info.FileFormat {
 	case "fit", "gpx", "tcx":
+		if len(info.FileHash) == sha256.Size*2 && fmt.Sprintf("%x", sha256.Sum256(raw)) != info.FileHash {
+			return nil, errReprocessChanged
+		}
 		original.data, err = parseOriginalStreams(info, raw)
 		if err != nil {
 			return nil, fmt.Errorf("%w: parse %s: %w", errReprocessParse, info.FileFormat, err)
@@ -110,7 +114,9 @@ func (h *Handler) loadOriginalActivityFile(ctx context.Context, activityID strin
 	// The stored label can disagree with the stored bytes (older imports
 	// relabeled activities without replacing their original). Parse what the
 	// file actually is.
-	if resolved, corrected := importutil.ResolveStoredFileFormat(info.FileFormat, fileBytes); corrected {
+	if info.FileFormat == "" {
+		info.FileFormat = importutil.DetectContentFormat(fileBytes)
+	} else if resolved, corrected := importutil.ResolveStoredFileFormat(info.FileFormat, fileBytes); corrected {
 		slog.Warn("reprocess: stored file format label does not match file content",
 			"activity_id", activityID, "label", info.FileFormat, "content", resolved)
 		info.FileFormat = resolved
@@ -132,7 +138,10 @@ func (h *Handler) loadMultisportLeg(ctx context.Context, userID, childID string)
 	if info.ImportPending {
 		return nil, nil, errReprocessPending
 	}
-	if info.ParentFileID == "" || info.ParentFileHash == "" || info.FileHash == "" {
+	if info.ParentFileID != "" && (info.ParentFileHash == "" || info.FileHash == "") {
+		return nil, nil, fmt.Errorf("%w: missing multisport session identity", errReprocessParse)
+	}
+	if info.ParentFileID == "" {
 		return nil, nil, fmt.Errorf("%w for activity %s", errNoOriginalFile, childID)
 	}
 	if h.ShadowFS == nil {
@@ -280,8 +289,8 @@ func activityDataFromManualSidecar(mf *sidecar.ManualActivityFile) *model.Activi
 		SportType:       mf.SportType,
 		SubType:         mf.SubType,
 		StartedAt:       mf.StartedAt,
-		ElapsedTimeS:    int(mf.ElapsedTimeS),
-		MovingTimeS:     int(mf.MovingTimeS),
+		ElapsedTimeS:    int(math.Round(mf.ElapsedTimeS)),
+		MovingTimeS:     int(math.Round(mf.MovingTimeS)),
 		DistanceM:       mf.DistanceM,
 		ElevationGainM:  mf.ElevationGainM,
 		ElevationLossM:  mf.ElevationLossM,
@@ -305,7 +314,7 @@ func activityDataFromManualSidecar(mf *sidecar.ManualActivityFile) *model.Activi
 		},
 	}
 	if mf.ElapsedTimeS > 0 {
-		data.EndedAt = mf.StartedAt.Add(time.Duration(mf.ElapsedTimeS) * time.Second)
+		data.EndedAt = mf.StartedAt.Add(time.Duration(data.ElapsedTimeS) * time.Second)
 	}
 	return data
 }
@@ -325,6 +334,10 @@ func keepStoredTotalsAbsentFromSidecar(data *model.ActivityData, existing *model
 	}
 	if data.ElapsedTimeS == 0 && existing.ElapsedTimeS != nil {
 		data.ElapsedTimeS = *existing.ElapsedTimeS
+		if existing.EndedAt != nil {
+			data.StartedAt = existing.StartedAt
+			data.EndedAt = *existing.EndedAt
+		}
 	}
 	if data.MovingTimeS == 0 && existing.MovingTimeS != nil {
 		data.MovingTimeS = *existing.MovingTimeS

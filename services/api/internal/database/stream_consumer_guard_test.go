@@ -136,6 +136,8 @@ var streamConsumers = map[string]streamConsumer{
 	"internal/handler/activity_export.go:ExportActivity:GetEffectiveStreamPoints":                     {consumerEffective, "generated exports serialise effective values"},
 	"internal/handler/activity_stats.go:GetZoneDistribution:GetActivityStreams":                       {consumerNA, "heart rate only"},
 	"internal/handler/activities.go:exportMultiSessionFIT:GetEffectiveStreamPoints":                   {consumerEffective, "generated exports serialise effective values"},
+	"internal/database/reprocess_times.go:ReprocessStoredTimes:sql":                                   {consumerNA, "recovers a missing recording end from stored timestamps"},
+	"internal/handler/activity_edit_timing.go:restoreSplitWindow:GetStreamPointsTx":                   {consumerRaw, "restore a split recording after discarding its trim"},
 	"internal/handler/activity_edit_ops.go:recordTrimTx:GetStreamPointsTx":                            {consumerRaw, "computes new file values (origin edited)"},
 	"internal/handler/activity_edit_ops.go:mergeStreamFieldsTx:sql":                                   {consumerRaw, "writer, covered by the streams_rev guard"},
 	"internal/handler/activity_edit_ops.go:prepareSplitTx:GetStreamPointsTx":                          {consumerRaw, "computes new file values (origin edited)"},

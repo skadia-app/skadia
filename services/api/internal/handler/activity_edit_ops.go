@@ -220,7 +220,7 @@ const (
 // totals (through the value decision write path, origin edited) are written
 // in one transaction under the activity's post-process lock and stream lock
 // (lock order: see the top of this file). A trim that selects the same
-// stream points as the current window changes nothing and records nothing,
+// time window changes nothing and records nothing,
 // so applying the same trim again is a no-op. Removing the trims
 // (trimReplace without bounds) deletes the records only; the caller rebuilds
 // the values with a reprocess. While a split in one step of the activity is
@@ -264,6 +264,12 @@ func (h *Handler) recordTrimLocked(ctx context.Context, activityID, userID strin
 		return false, fmt.Errorf("acquire activity lock: %w", err)
 	}
 	defer unlock()
+	if start != nil || end != nil {
+		alt.timing, err = h.loadEditTiming(ctx, userID, activityID, true)
+		if err != nil {
+			return false, err
+		}
+	}
 	var recorded bool
 	var ch database.TotalsChange
 	err = h.DB.WithActivityStreamsLock(ctx, activityID, func(tx pgx.Tx) error {
@@ -288,7 +294,8 @@ type trimRecordedAltitude struct {
 	dem bool
 	// orig is the parsed original file while dem; nil when the activity has
 	// no original with stream points (no recorded altitude to derive from).
-	orig *switchBackOriginal
+	orig   *switchBackOriginal
+	timing *database.RecordingTiming
 }
 
 // loadTrimRecordedAltitude reads, while the stored altitude of the activity
@@ -418,6 +425,14 @@ func (h *Handler) recordTrimTx(ctx context.Context, tx pgx.Tx, activityID, userI
 			return false, none, fmt.Errorf("resolve split window: %w", err)
 		}
 		trimStart, trimEnd = windowEdges(limits, streams)
+		if alt.timing != nil && !alt.timing.Window.Start.IsZero() {
+			if limits.From == nil {
+				trimStart = alt.timing.Window.Start
+			}
+			if limits.To == nil {
+				trimEnd = alt.timing.Window.End
+			}
+		}
 		if start != nil {
 			trimStart = *start
 		}
@@ -433,13 +448,26 @@ func (h *Handler) recordTrimTx(ctx context.Context, tx pgx.Tx, activityID, userI
 	}
 
 	trimWindow := editor.Window{From: &trimStart, To: &trimEnd}
-	points := trimWindow.Filter(streams)
-	if len(points) >= 2 && samePointRange(points, current.Filter(streams)) {
-		return false, none, nil
+	if alt.timing != nil {
+		trimWindow = trimWindow.Within(alt.timing.Window)
 	}
+	points := trimWindow.Filter(streams)
 	totals, err := editor.WindowMetrics(points, activity.sportType, activity.subType)
 	if err != nil {
 		return false, none, err
+	}
+	basis, err := editBasisTx(ctx, tx, userID, activityID, alt.timing)
+	if err != nil {
+		return false, none, err
+	}
+	totals.ApplyTiming(trimWindow, basis)
+	if activity.endedAt != nil && totals.StartedAt.Equal(activity.startedAt) && totals.EndedAt.Equal(*activity.endedAt) {
+		return false, none, nil
+	}
+	if alt.timing != nil && !alt.timing.Window.Start.IsZero() && alt.timing.SourceID == activityID {
+		if err := database.ReplaceTimerEventsTx(ctx, tx, activityID, basis.Events, time.Time{}, time.Time{}); err != nil {
+			return false, none, err
+		}
 	}
 	elevationPoints, err := trimElevationPoints(ctx, tx, activityID, trimWindow, points, alt)
 	if err != nil {
@@ -448,8 +476,8 @@ func (h *Handler) recordTrimTx(ctx context.Context, tx pgx.Tx, activityID, userI
 
 	// A reprocess replays the window from the audit records.
 	editData, _ := json.Marshal(map[string]any{
-		"trim_start": trimStart.Format(time.RFC3339Nano),
-		"trim_end":   trimEnd.Format(time.RFC3339Nano),
+		"trim_start": totals.StartedAt.Format(time.RFC3339Nano),
+		"trim_end":   totals.EndedAt.Format(time.RFC3339Nano),
 	})
 	if mode == trimReplace {
 		if err := deleteTrimRecords(ctx, tx, activityID, userID); err != nil {
@@ -531,30 +559,19 @@ func windowEdges(w editor.Window, streams []model.StreamPoint) (from, to time.Ti
 	return from, to
 }
 
-// samePointRange reports whether two window selections of the same streams
-// hold the same points (same count, first and last time).
-func samePointRange(a, b []model.StreamPoint) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	if len(a) == 0 {
-		return true
-	}
-	return a[0].Time.Equal(b[0].Time) && a[len(a)-1].Time.Equal(b[len(b)-1].Time)
-}
-
 // applyWindowColumns writes the window values of an edit that are not
 // governed totals to the activity row: start and end time, elapsed time,
 // heart rate, power, cadence, temperature and the start and end position. A
 // value the window points cannot provide (heart rate, power, cadence,
 // temperature) keeps the stored value; a window without positions is stored
 // as no position. The governed totals follow through applyWindowTotals.
-func applyWindowColumns(ctx context.Context, q database.Querier, activityID string, m editor.WindowTotals) error {
+func applyWindowColumns(ctx context.Context, q database.Querier, activityID string, m editor.WindowTotals, markEdited bool) error {
 	_, err := q.Exec(ctx,
 		`UPDATE activities SET
 			started_at      = $2,
 			ended_at        = $3,
 			elapsed_time_s  = $4,
+			timer_time_s    = $15,
 			avg_heart_rate  = COALESCE($5, avg_heart_rate),
 			max_heart_rate  = COALESCE($6, max_heart_rate),
 			avg_power_w     = COALESCE($7, avg_power_w),
@@ -565,7 +582,7 @@ func applyWindowColumns(ctx context.Context, q database.Querier, activityID stri
 			                       ELSE ST_SetSRID(ST_MakePoint($12::float8, $11::float8), 4326) END,
 			end_location    = CASE WHEN $13::float8 IS NULL THEN NULL
 			                       ELSE ST_SetSRID(ST_MakePoint($14::float8, $13::float8), 4326) END,
-			has_edits       = true
+			has_edits       = has_edits OR $16
 		WHERE id = $1`,
 		activityID,
 		m.StartedAt,
@@ -578,7 +595,7 @@ func applyWindowColumns(ctx context.Context, q database.Querier, activityID stri
 		m.AvgCad,
 		m.AvgTemp,
 		m.StartLat, m.StartLng,
-		m.EndLat, m.EndLng,
+		m.EndLat, m.EndLng, m.TimerS, markEdited,
 	)
 	if err != nil {
 		return fmt.Errorf("update window values: %w", err)
@@ -656,14 +673,18 @@ func windowElevationTotals(points []model.StreamPoint) (gain, loss *float64, ok 
 // the window points the file elevation is derived from (windowFileTotals).
 func (h *Handler) applyWindowTotals(ctx context.Context, tx pgx.Tx, activityID string, elevationPoints []model.StreamPoint, m editor.WindowTotals) (database.TotalsChange, error) {
 	ft := windowFileTotals(elevationPoints, m)
-	return h.DB.ApplyActivityTotalsTx(ctx, tx, activityID, database.TotalsOptions{File: &ft})
+	ch, err := h.DB.ApplyActivityTotalsTx(ctx, tx, activityID, database.TotalsOptions{File: &ft})
+	if err != nil {
+		return ch, err
+	}
+	return database.QueueWindowChangeTx(ctx, tx, ch)
 }
 
 // applyWindowEditTx applies a trim window to an activity in tx: the window
 // columns, the audit row (before the totals, so the check sees the edited
 // window) and the governed totals.
 func (h *Handler) applyWindowEditTx(ctx context.Context, tx pgx.Tx, activityID, userID, editType string, editData []byte, elevationPoints []model.StreamPoint, m editor.WindowTotals) (database.TotalsChange, error) {
-	if err := applyWindowColumns(ctx, tx, activityID, m); err != nil {
+	if err := applyWindowColumns(ctx, tx, activityID, m, true); err != nil {
 		return database.TotalsChange{}, err
 	}
 	if err := insertWindowEdit(ctx, tx, activityID, userID, editType, editData); err != nil {
@@ -742,6 +763,7 @@ type activitySplit struct {
 	activityID, userID, newID string
 	splitAt                   time.Time
 	splitAtText               string
+	timing                    *database.RecordingTiming
 }
 
 // splitParts are the stream points and window values of both parts.
@@ -749,6 +771,7 @@ type splitParts struct {
 	part1, part2       []model.StreamPoint
 	metrics1, metrics2 editor.WindowTotals
 	title              *string
+	events             []model.EventRecord
 }
 
 // prepareSplitTx validates the split against the activity's window and its
@@ -764,6 +787,9 @@ func (h *Handler) prepareSplitTx(ctx context.Context, tx pgx.Tx, s activitySplit
 	act, err := loadEditActivityTx(ctx, tx, s.activityID)
 	if err != nil {
 		return p, err
+	}
+	if act.userID != s.userID {
+		return p, database.ErrActivityNotFound
 	}
 	p.title = act.title
 	if !s.splitAt.After(act.startedAt) {
@@ -784,6 +810,14 @@ func (h *Handler) prepareSplitTx(ctx context.Context, tx pgx.Tx, s activitySplit
 	if err != nil {
 		return p, fmt.Errorf("resolve current window: %w", err)
 	}
+	basis, err := editBasisTx(ctx, tx, s.userID, s.activityID, s.timing)
+	if err != nil {
+		return p, err
+	}
+	current = current.Within(basis.Window)
+	if (current.From != nil && !s.splitAt.After(*current.From)) || (current.To != nil && !s.splitAt.Before(*current.To)) {
+		return p, &splitRejection{http.StatusBadRequest, "split_at must be within the recording window"}
+	}
 	p.part1 = editor.Window{From: current.From, To: &s.splitAt}.Filter(streams)
 	p.part2 = editor.Window{From: &s.splitAt, To: current.To}.Filter(streams)
 	if p.metrics1, err = editor.WindowMetrics(p.part1, act.sportType, act.subType); err != nil {
@@ -792,6 +826,9 @@ func (h *Handler) prepareSplitTx(ctx context.Context, tx pgx.Tx, s activitySplit
 	if p.metrics2, err = editor.WindowMetrics(p.part2, act.sportType, act.subType); err != nil {
 		return p, &splitRejection{http.StatusUnprocessableEntity, "split point too close to activity end (fewer than 2 stream points in part 2)"}
 	}
+	p.events = basis.Events
+	p.metrics1.ApplyTiming(editor.Window{From: current.From, To: &s.splitAt}, basis)
+	p.metrics2.ApplyTiming(editor.Window{From: &s.splitAt, To: current.To}, basis)
 	return p, nil
 }
 
@@ -827,11 +864,28 @@ func (h *Handler) splitActivityTx(ctx context.Context, tx pgx.Tx, s activitySpli
 		"new_activity_id": s.newID,
 		"part":            1,
 	})
-	editData2, _ := json.Marshal(map[string]any{
+	part2 := map[string]any{
 		"split_at":             s.splitAtText,
 		"original_activity_id": s.activityID,
 		"part":                 2,
-	})
+		"part_end":             p.metrics2.EndedAt,
+		"source_file_id":       "",
+	}
+	if s.timing != nil {
+		fileID := s.timing.Identity.FileID
+		if fileID == "" {
+			fileID = s.timing.Identity.ParentFileID
+		}
+		part2["source_file_id"] = fileID
+		part2["source_hash"] = s.timing.Identity.FileHash
+		part2["source_activity_id"] = s.timing.SourceID
+		if s.timing.SourceID == s.activityID && !s.timing.Window.Start.IsZero() {
+			if err := database.ReplaceTimerEventsTx(ctx, tx, s.activityID, p.events, time.Time{}, time.Time{}); err != nil {
+				return ch1, ch2, err
+			}
+		}
+	}
+	editData2, _ := json.Marshal(part2)
 
 	// Determine suffix for the new activity title.
 	origTitle := "(Teil 2)"
@@ -843,7 +897,7 @@ func (h *Handler) splitActivityTx(ctx context.Context, tx pgx.Tx, s activitySpli
 	// part 2 stream copy is half of one activity's stream, which one
 	// transaction holds without trouble. Part 1: window first, its audit
 	// row and totals follow below once part 2 exists.
-	if err := applyWindowColumns(ctx, tx, s.activityID, p.metrics1); err != nil {
+	if err := applyWindowColumns(ctx, tx, s.activityID, p.metrics1, true); err != nil {
 		return ch1, ch2, fmt.Errorf("update part 1 window: %w", err)
 	}
 
@@ -864,7 +918,7 @@ func (h *Handler) splitActivityTx(ctx context.Context, tx pgx.Tx, s activitySpli
 			enrichment_status,
 			source, source_device,
 			original_filename, original_file_format,
-			started_at, ended_at, elapsed_time_s, moving_time_s,
+			started_at, ended_at, elapsed_time_s, timer_time_s, moving_time_s,
 			distance_m,
 			avg_speed_ms, max_speed_ms,
 			avg_heart_rate, max_heart_rate,
@@ -884,7 +938,7 @@ func (h *Handler) splitActivityTx(ctx context.Context, tx pgx.Tx, s activitySpli
 			'pending',
 			source, source_device,
 			original_filename, original_file_format,
-			$4, $5, $6, $7,
+			$4, $5, $6, $21, $7,
 			$8,
 			$9, $10,
 			$11, $12,
@@ -908,7 +962,7 @@ func (h *Handler) splitActivityTx(ctx context.Context, tx pgx.Tx, s activitySpli
 		p.metrics2.AvgPW, p.metrics2.MaxPW,
 		p.metrics2.AvgCad, p.metrics2.AvgTemp,
 		p.metrics2.StartLat, p.metrics2.StartLng,
-		p.metrics2.EndLat, p.metrics2.EndLng,
+		p.metrics2.EndLat, p.metrics2.EndLng, p.metrics2.TimerS,
 	)
 	if err != nil {
 		return ch1, ch2, fmt.Errorf("create split activity: %w", err)
@@ -929,6 +983,10 @@ func (h *Handler) splitActivityTx(ctx context.Context, tx pgx.Tx, s activitySpli
 		return err
 	}); err != nil {
 		slog.Warn("split: copy gear assignment to new activity failed", "id", s.activityID, "new_id", s.newID, "error", err)
+	}
+
+	if err := database.ReplaceTimerEventsTx(ctx, tx, s.newID, p.events, p.metrics2.StartedAt, p.metrics2.EndedAt); err != nil {
+		return ch1, ch2, err
 	}
 
 	// Part 2 was recorded with the same sensors.
@@ -1075,6 +1133,12 @@ func (h *Handler) SplitActivity(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		slog.Error("split: acquire activity lock failed", "id", activityID, "error", err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to lock activity", r.URL.Path)
+		return
+	}
+	s.timing, err = h.loadEditTiming(ctx, userID, activityID, true)
+	if err != nil {
+		unlock()
+		httputil.WriteError(w, http.StatusConflict, "Conflict", "recording changed during split", r.URL.Path)
 		return
 	}
 	err = h.DB.WithActivityStreamsLock(ctx, activityID, func(tx pgx.Tx) error {

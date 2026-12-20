@@ -131,6 +131,22 @@ func (e *Engine) prepareRow(
 		out["clip_embedding_error"] = nil
 		out["clip_embedding_error_file_id"] = nil
 		out["clip_embedding_error_file_updated_at"] = nil
+	case "activity_edits":
+		if payload, ok := out["edit_data"].(map[string]any); ok && out["edit_type"] == "split" {
+			// Only remap split references. The timestamps, hash and other
+			// evidence belong to the recording and are unchanged by restore.
+			data := maps.Clone(payload)
+			for _, key := range []string{"original_activity_id", "new_activity_id", "source_activity_id", "source_file_id"} {
+				if old, ok := stringVal(data[key]); ok && old != "" {
+					mapped, _ := idMap.GetIfExists(old)
+					data[key] = mapped
+				}
+			}
+			if data["source_activity_id"] == "" {
+				data["source_file_id"] = ""
+			}
+			out["edit_data"] = data
+		}
 	case "segments":
 		out["visibility"] = "private"
 		out["access_scope_id"] = nil
