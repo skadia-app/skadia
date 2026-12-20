@@ -1,15 +1,18 @@
-"""Compare two source trees with the same tools. Only tool failures exit nonzero."""
+"""Compare the working tree with its branch point, or with an extracted base tree."""
 
+import argparse
 import json
 import os
+import re
 import subprocess
 import sys
-from collections import Counter
-from dataclasses import dataclass
+import tarfile
+from collections import Counter, defaultdict
+from dataclasses import dataclass, replace
 from difflib import SequenceMatcher
 from functools import cache
 from pathlib import Path
-from tempfile import TemporaryDirectory
+from tempfile import TemporaryDirectory, TemporaryFile
 from urllib.parse import quote
 
 TOOLS = Path(__file__).resolve().parent
@@ -17,6 +20,7 @@ BIN = TOOLS / "node_modules/.bin"
 FRONTEND = Path("frontend")
 BIOME = Path.cwd() / FRONTEND / "node_modules/.bin/biome"
 LIMIT = 10
+GROWTH = 5
 
 
 @dataclass(frozen=True)
@@ -27,23 +31,27 @@ class Hint:
     message: str
     identity: str = ""
     other: tuple[str, int] | None = None
+    score: int = 0
 
 
 def run(root, *args, env=None):
-    return subprocess.check_output(args, cwd=root, text=True, env=env)
+    return subprocess.check_output(args, cwd=root, text=True, env=env, timeout=180)
 
 
-def changed_lines(base, head, name):
-    """One-based head lines outside the unchanged blocks in this file."""
+def changes(base, head, name):
+    """Changed head lines and their old counterparts for one-to-one edits."""
     original = base / name
     before = original.read_bytes().splitlines() if original.is_file() else []
     after = (head / name).read_bytes().splitlines()
     if before == after:
-        return set()
-    changed = set(range(1, len(after) + 1))
-    for block in SequenceMatcher(None, before, after, autojunk=False).get_matching_blocks():
-        changed.difference_update(range(block.b + 1, block.b + block.size + 1))
-    return changed
+        return set(), {}
+    changed, positions = set(), {}
+    for tag, a, b, c, d in SequenceMatcher(None, before, after, autojunk=False).get_opcodes():
+        if tag != "equal":
+            changed.update(range(c + 1, d + 1))
+        if tag == "equal" or (tag == "replace" and b - a == d - c == 1):
+            positions.update(zip(range(c + 1, d + 1), range(a + 1, b + 1)))
+    return changed, positions
 
 
 def clones(base, head, changed):
@@ -54,9 +62,9 @@ def clones(base, head, changed):
             "--format",
             "go,python,typescript,tsx",
             "--min-lines",
-            "12",
+            "8",
             "--min-tokens",
-            "100",
+            "70",
             "--fail-on-empty",
             "--ignore",
             "**/*_test.go,**/*.test.*,**/__tests__/**,**/tests/**,**/*generated*",
@@ -76,47 +84,75 @@ def clones(base, head, changed):
         # The baseline counts fingerprints. With a third copy the new flag
         # can land on an old pair, so assign it to the changed occurrence.
         new = Counter(pair["fragment"] for pair in pairs if pair["isNew"])
+        locations = defaultdict(dict)
         for pair in pairs:
             fragment = pair["fragment"]
-            if not new[fragment]:
-                continue
-            first, second = pair["firstFile"], pair["secondFile"]
-            for side in (first, second):
-                if not changed(side["name"]).isdisjoint(range(side["start"], side["end"] + 1)):
+            if new[fragment]:
+                for side in (pair["firstFile"], pair["secondFile"]):
+                    locations[fragment][side["name"], side["start"], side["end"]] = pair["lines"]
+
+        for fragment, copies in locations.items():
+
+            def touched(location):
+                path, start, end = location
+                return not changed(path)[0].isdisjoint(range(start, end + 1))
+
+            # Prefer an unchanged reference. Each added location can be the
+            # subject of at most one warning, even in a star of clone pairs.
+            source = min(copies, key=touched)
+            for location in copies:
+                if location == source or not touched(location):
+                    continue
+                path, start, _ = location
+                yield Hint(
+                    "Duplicate",
+                    path,
+                    start,
+                    f"{copies[location]} lines also at {source[0]}:{source[1]}. Consider sharing the logic.",
+                    other=source[:2],
+                )
+                new[fragment] -= 1
+                if not new[fragment]:
                     break
-            else:
-                continue
-            if side is second:
-                first, second = second, first
-            new[fragment] -= 1
-            other = second["name"], second["start"]
-            yield Hint(
-                "Duplicate",
-                first["name"],
-                first["start"],
-                f"{pair['lines']} lines also at {other[0]}:{other[1]}. Consider sharing the logic.",
-                other=other,
-            )
 
 
 def go(root):
-    for tool, metric, limit in (("gocognit", "cognitive", 20), ("gocyclo", "cyclomatic", 15)):
-        binary = run(TOOLS.parent / "tools", "go", "tool", "-n", tool).strip()
-        scores = run(root, binary, "-ignore", r"(_test|_generated)\.go$", "services/api")
-        for record in scores.splitlines():
-            score, _, function, position = record.split(" ", 3)
-            if int(score) > limit:
-                path, line, _ = position.rsplit(":", 2)
-                yield Hint(
-                    tool,
-                    path,
-                    int(line),
-                    f"{function} has {metric} complexity {score} (limit {limit}).",
-                    function,
-                )
+    binary = run(TOOLS.parent / "tools", "go", "tool", "-n", "gocognit").strip()
+    scores = run(root, binary, "-json", "-ignore", r"(_test|_generated)\.go$", "services/api")
+    for item in json.loads(scores) or []:
+        score, name, pos = item["Complexity"], item["FuncName"], item["Pos"]
+        if score > 20:
+            yield Hint(
+                "gocognit",
+                pos["Filename"],
+                pos["Line"],
+                f"{name} has cognitive complexity {score} (limit 20).",
+                f"{item['PkgName']}.{name}",
+                score=score,
+            )
 
 
-def frontend(root):
+def frontend_symbol(path, location):
+    # The diagnostic spans the name for declarations and methods, but the
+    # arrow for a lambda. Only identify arrows assigned to a named binding.
+    lines = path.read_text().splitlines()
+    start, end = location["start"], location["end"]
+    line = start["line"] - 1
+    token = lines[line][start["column"] - 1 : end["column"] - 1].strip()
+    if re.fullmatch(r"[\w$]+", token) and token != "function":
+        return token
+    if token == "=>":
+        prefix = "\n".join([*lines[:line], lines[line][: start["column"] - 1]])
+        match = re.search(
+            r"\b(?:const|let|var)\s+([\w$]+)\s*=\s*(?:async\s+)?(?:\([^()]*\)|[\w$]+)\s*$",
+            prefix,
+        )
+        if match:
+            return match[1]
+    return ""
+
+
+def biome(root):
     cwd = root / FRONTEND
     result = json.loads(
         run(
@@ -134,13 +170,16 @@ def frontend(root):
     )
     for issue in result["diagnostics"]:
         loc = issue["location"]
-        yield Hint(
-            issue["category"].split("/")[-1],
-            str(FRONTEND / loc["path"]),
-            loc["start"]["line"],
-            issue["message"],
-        )
+        rule = issue["category"].split("/")[-1]
+        line, message = loc["start"]["line"], issue["message"]
+        score, name = 0, ""
+        if rule == "noExcessiveCognitiveComplexity":
+            score = int(re.search(r"complexity of (\d+)", message)[1])
+            name = frontend_symbol(cwd / loc["path"], loc)
+        yield Hint(rule, str(FRONTEND / loc["path"]), line, message, name, score=score)
 
+
+def knip(root):
     kinds = {
         "files": "file",
         "exports": "export",
@@ -150,7 +189,7 @@ def frontend(root):
     }
     result = json.loads(
         run(
-            cwd,
+            root / FRONTEND,
             BIN / "knip",
             "--tsConfig",
             "tsconfig.app.json",
@@ -171,12 +210,16 @@ def frontend(root):
                     f"Unused {label}",
                     str(FRONTEND / issue["file"]),
                     item.get("line", 1),
-                    f"Check whether {item['name']} is still needed.",
+                    (
+                        f"Check whether {item['name']} needs to be exported."
+                        if kind in {"exports", "types"}
+                        else f"Check whether {item['name']} is still needed."
+                    ),
                     item["name"],
                 )
 
 
-def python(root):
+def ruff(root):
     issues = json.loads(
         run(
             root,
@@ -192,65 +235,124 @@ def python(root):
     )
     for issue in issues:
         path = Path(issue["filename"]).relative_to(root)
-        # C901 describes the function as `name`, even when parameters change.
-        identity = (
-            issue["message"].partition("`")[2].partition("`")[0] if issue["code"] == "C901" else ""
-        )
-        yield Hint(issue["code"], str(path), issue["location"]["row"], issue["message"], identity)
+        message, rule = issue["message"], issue["code"]
+        score, name = 0, ""
+        if rule == "C901":
+            name, number = re.search(r"`([^`]+)`.*\((\d+) >", message).groups()
+            score = int(number)
+        yield Hint(rule, str(path), issue["location"]["row"], message, name, score=score)
 
 
-def findings(root):
-    for scan in (go, frontend, python):
-        for hint in scan(root):
-            path = Path(hint.path)
-            if (
-                "generated" in path.name
-                or "tests" in path.parts
-                or "__tests__" in path.parts
-                or ".test." in path.name
-            ):
-                continue
-            yield hint
+def findings(scan, root):
+    for hint in scan(root):
+        path = Path(hint.path)
+        if (
+            "generated" in path.name
+            or "tests" in path.parts
+            or "__tests__" in path.parts
+            or ".test." in path.name
+        ):
+            continue
+        yield hint
 
 
-def new_findings(base, head):
-    # Line numbers move. Match symbols by name and local lint findings by the
-    # offending line. Count repeats so a second identical issue is still new.
-    def key(root, hint):
-        identity = (
-            hint.identity or (root / hint.path).read_text().splitlines()[hint.line - 1].strip()
-        )
-        return hint.rule, hint.path, identity
+def compare(scan, base, head, changed):
+    # Anchor local lint findings to corresponding lines, including a single
+    # edited line. Named symbols can move independently of line alignment.
+    old = defaultdict(list)
+    for hint in findings(scan, base):
+        old[hint.rule, hint.path, hint.identity or hint.line].append(hint)
+    pending = []
+    for hint in sorted(findings(scan, head), key=lambda h: h.line in changed(h.path)[0]):
+        touched, positions = changed(hint.path)
+        line = positions.get(hint.line, None if hint.line in touched else hint.line)
+        matches = old[hint.rule, hint.path, hint.identity or line]
+        if matches:
+            previous = min(matches, key=lambda h: abs(h.line - (line or hint.line)))
+            matches.remove(previous)
+            yield from growth(previous, hint)
+        else:
+            pending.append(hint)
 
-    @cache
-    def changed(path):
-        return changed_lines(base, head, path)
-
-    old = Counter(key(base, hint) for hint in findings(base))
-    # Reserve the baseline for unchanged occurrences before looking at newly
-    # inserted ones, even when the insertion comes first in the file.
-    for hint in sorted(findings(head), key=lambda h: h.line in changed(h.path)):
-        match = key(head, hint)
-        if old[match]:
-            old[match] -= 1
+    # Only match unambiguous moves after resolving same-file names.
+    removed = defaultdict(list)
+    for group in old.values():
+        for hint in group:
+            if hint.score and hint.identity:
+                removed[hint.rule, hint.identity].append(hint)
+    counts = Counter((h.rule, h.identity) for h in pending)
+    for hint in pending:
+        symbol = hint.rule, hint.identity
+        candidates = removed[symbol]
+        if len(candidates) == counts[symbol] == 1:
+            yield from growth(candidates[0], hint)
         else:
             yield hint
-    yield from clones(base, head, changed)
+
+
+def growth(previous, current):
+    if current.score - previous.score >= GROWTH:
+        yield replace(current, message=f"{current.message} Previously {previous.score}.")
+
+
+def analyze(base, head):
+    @cache
+    def changed(path):
+        return changes(base, head, path)
+
+    hints, failures = [], []
+    for scan in (clones, go, biome, knip, ruff):
+        try:
+            results = (
+                clones(base, head, changed)
+                if scan is clones
+                else compare(scan, base, head, changed)
+            )
+            # Publish a tool's results only after both trees were processed.
+            completed = list(results)
+        except (
+            OSError,
+            subprocess.SubprocessError,
+            ValueError,
+            LookupError,
+            TypeError,
+            AttributeError,
+        ) as exc:
+            failures.append(f"{scan.__name__} failed: {exc}")
+        else:
+            hints.extend(completed)
+    hints.sort(key=lambda h: (h.other is None, -h.score, h.path, h.line, h.rule))
+    return hints, failures
 
 
 def escape(value):
     return value.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
 
 
-def report(hints):
+def report(hints, failures):
+    if "GITHUB_STEP_SUMMARY" not in os.environ:
+        for failure in failures:
+            print(f"WARNING: {failure}", file=sys.stderr)
+        for hint in hints:
+            print(f"{hint.path}:{hint.line} [{hint.rule}] {hint.message}")
+        print(f"{len(hints)} new findings, {len(failures)} failed checks")
+        return
+
+    if failures:
+        print(
+            f"::warning title=Incomplete maintainability analysis::{escape(' | '.join(failures))}"
+        )
     url = f"{os.getenv('GITHUB_SERVER_URL')}/{os.getenv('GITHUB_REPOSITORY')}/blob/{os.getenv('GITHUB_SHA')}"
     label = "finding" if len(hints) == 1 else "findings"
     summary = [f"### Maintainability — {len(hints)} new {label}", ""]
-    for hint in hints[:LIMIT]:
+    if failures:
+        summary.append(f"**Incomplete analysis** — {len(failures)} failed checks. See warnings.")
+    for i, hint in enumerate(hints):
         path = escape(hint.path).replace(":", "%3A").replace(",", "%2C")
-        print(
-            f"::warning file={path},line={hint.line},title={escape(hint.rule)}::{escape(hint.message)}"
-        )
+        if i < LIMIT - bool(failures):
+            print(
+                f"::warning file={path},line={hint.line},title={escape(hint.rule)}::{escape(hint.message)}"
+            )
         locations = [(hint.path, hint.line)]
         if hint.other:
             locations.append(hint.other)
@@ -258,18 +360,46 @@ def report(hints):
         for name, line in locations:
             safe = quote(name)
             links.append(f"[{safe}:{line}]({url}/{safe}#L{line})")
-        summary.append(f"- {hint.rule} — " + " and ".join(links))
-    if len(hints) > LIMIT:
-        summary.append(f"\nShowing the first {LIMIT} findings.")
-    if "GITHUB_STEP_SUMMARY" in os.environ:
-        with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as out:
-            print(*summary, sep="\n", file=out)
+        metric = f" ({hint.score})" if hint.score else ""
+        summary.append(f"- {hint.rule}{metric} — " + " and ".join(links))
+    with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as out:
+        print(*summary, sep="\n", file=out)
+
+
+def main():
+    parser = argparse.ArgumentParser(
+        description=__doc__,
+        epilog=(
+            "Run from the repository root with Go, Ruff and Node available. "
+            "Install dependencies with npm ci --ignore-scripts in frontend and .github/maintainability."
+        ),
+    )
+    base = parser.add_mutually_exclusive_group()
+    base.add_argument("directory", nargs="?", type=Path, help="already extracted base tree")
+    base.add_argument(
+        "--base", default="origin/main", help="branch or commit (default: origin/main)"
+    )
+    args = parser.parse_args()
+    head = Path.cwd()
+    if args.directory:
+        report(*analyze(args.directory.resolve(), head))
+        return
+    revision = run(head, "git", "merge-base", "HEAD", args.base).strip()
+    with TemporaryDirectory() as tmp:
+        base = Path(tmp)
+        paths = [".gitignore", "services/api", "services/ml", "frontend"]
+        with TemporaryFile() as archive:
+            subprocess.run(
+                ["git", "archive", revision, *paths], stdout=archive, check=True, timeout=180
+            )
+            archive.seek(0)
+            with tarfile.open(fileobj=archive) as source:
+                source.extractall(base, filter="data")
+        modules = head / "frontend/node_modules"
+        if modules.is_dir():
+            (base / "frontend/node_modules").symlink_to(modules)
+        report(*analyze(base, head))
 
 
 if __name__ == "__main__":
-    report(
-        sorted(
-            new_findings(Path(sys.argv[1]).resolve(), Path.cwd()),
-            key=lambda h: (h.path, h.line, h.rule),
-        )
-    )
+    main()
