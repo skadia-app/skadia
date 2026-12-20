@@ -1,0 +1,192 @@
+package osm
+
+import (
+	"bufio"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/skadia-app/skadia/services/api/internal/extproc"
+)
+
+// osm2pgsql 2.x progress pattern: "Processing: Node(12345k 1500.0/s) Way(0k 0.00/s) Relation(0 0.00/s)"
+var osmProgressNodeRe = regexp.MustCompile(`Node\((\d+)k`)
+var osmProgressWayRe = regexp.MustCompile(`Way\((\d+)k`)
+
+// Environment variables for the Lua script (one category can set several flags).
+var categoryEnvVars = map[string][]string{
+	"summits":        {"SKADIA_IMPORT_PEAKS"},
+	"passes":         {"SKADIA_IMPORT_PASSES"},
+	"lifts":          {"SKADIA_IMPORT_LIFTS"},
+	"settlements":    {"SKADIA_IMPORT_SETTLEMENTS"},
+	"gastronomy":     {"SKADIA_IMPORT_GASTRONOMY"},
+	"accommodation":  {"SKADIA_IMPORT_ACCOMMODATION"},
+	"infrastructure": {"SKADIA_IMPORT_INFRASTRUCTURE"},
+	"transport":      {"SKADIA_IMPORT_TRANSPORT"},
+	"viewpoints":     {"SKADIA_IMPORT_VIEWPOINTS"},
+	"shops":          {"SKADIA_IMPORT_SHOPS"},
+	"sport":          {"SKADIA_IMPORT_SPORT"},
+	"camping":        {"SKADIA_IMPORT_CAMPING"},
+	"information":    {"SKADIA_IMPORT_INFORMATION"},
+	"landmarks":      {"SKADIA_IMPORT_LANDMARKS"},
+	"religion":       {"SKADIA_IMPORT_RELIGION"},
+	"ways":           {"SKADIA_IMPORT_WAYS"},
+	"waterways":      {"SKADIA_IMPORT_WATERWAYS"},
+	"forests":        {"SKADIA_IMPORT_FORESTS"},
+	"glaciers":       {"SKADIA_IMPORT_GLACIERS"},
+	"wetlands":       {"SKADIA_IMPORT_WETLANDS"},
+	"boundaries":     {"SKADIA_IMPORT_BOUNDARIES"},
+	"pistes":         {"SKADIA_IMPORT_PISTES"},
+	"ferries":        {"SKADIA_IMPORT_FERRIES"},
+	"climbing":       {"SKADIA_IMPORT_CLIMBING"},
+	"routes":         {"SKADIA_IMPORT_ROUTES"},
+	"landuse":        {"SKADIA_IMPORT_LANDUSE"},
+	"railways":       {"SKADIA_IMPORT_RAILWAYS"},
+	"wind_turbines":  {"SKADIA_IMPORT_WIND_TURBINES"},
+}
+
+// runStagingImport runs the import subprocess and returns its original start time.
+// The caller owns the staging schema and source/Lua file lifetimes.
+func (p *Pipeline) runStagingImport(ctx context.Context, regionID string, config PipelineConfig,
+	stagingSchema, importPBF, luaPath string, reporter ProgressReporter) (time.Time, bool) {
+	// Environment variables for the Lua script.
+	envVars := os.Environ()
+	for _, cat := range config.Categories {
+		if envVarList, ok := categoryEnvVars[cat]; ok {
+			for _, envVar := range envVarList {
+				envVars = append(envVars, envVar+"=1")
+			}
+		}
+	}
+
+	envVars = p.withChildApplicationName(envVars)
+
+	// PostgreSQL import tuning passed to osm2pgsql via PGOPTIONS (applies to
+	// osm2pgsql's own libpq sessions without pinning an unused pgx pool connection).
+	if shouldInjectPGOptions(p.DBURL) {
+		maintWorkMemMB, maxParallelMaintWorkers := resolveOSMImportPGTuning(ctx, p.Pool)
+		pgOptions := buildOSM2PGSQLPGOptions(getEnvVar(envVars, "PGOPTIONS"), maintWorkMemMB, maxParallelMaintWorkers)
+		envVars = setEnvVar(envVars, "PGOPTIONS", pgOptions)
+		slog.Info("osm import: PGOPTIONS configured for osm2pgsql",
+			"region", regionID,
+			"maintenance_work_mem_mb", maintWorkMemMB,
+			"max_parallel_maintenance_workers", maxParallelMaintWorkers)
+	}
+
+	// Dynamic cache
+	var pbfBytes int64
+	if info, err := os.Stat(importPBF); err == nil {
+		pbfBytes = info.Size()
+	}
+	cacheMB := computeCacheMB(pbfBytes)
+
+	// A flat-nodes file left by a killed import is removed whichever cache
+	// mode this import uses; the file is as large as the node id range.
+	flatNodesPath := filepath.Join(p.DataDir, "flat-nodes.bin")
+	if err := os.Remove(flatNodesPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+		slog.Warn("osm import: removing a stale flat-nodes file failed", "path", flatNodesPath, "error", err)
+	}
+	args := osm2pgsqlArgs(p.DBURL, luaPath, stagingSchema, importPBF, flatNodesPath, cacheMB)
+
+	cmd := extproc.Command(ctx, "osm2pgsql", args...)
+	cmd.Env = envVars
+
+	stderr, _ := cmd.StderrPipe()
+	importStart := time.Now()
+	if err := cmd.Start(); err != nil {
+		slog.Error("osm import: osm2pgsql start failed", "error", err)
+		reportPipelineFailure(reporter, "osm.import.osm2pgsql_start_failed", map[string]any{
+			"region_id": regionID,
+			"error":     err.Error(),
+		}, "osm2pgsql konnte nicht gestartet werden: "+err.Error())
+		return importStart, false
+	}
+
+	var lastLines []string
+	var lastLinesMu sync.Mutex
+
+	go func() {
+		scanner := bufio.NewScanner(stderr)
+		scanner.Buffer(make([]byte, 0, 1024*1024), 1024*1024)
+		for scanner.Scan() {
+			line := scanner.Text()
+			slog.Info("osm2pgsql", "line", line)
+
+			lastLinesMu.Lock()
+			lastLines = append(lastLines, line)
+			if len(lastLines) > 5 {
+				lastLines = lastLines[len(lastLines)-5:]
+			}
+			lastLinesMu.Unlock()
+
+			if m := osmProgressNodeRe.FindStringSubmatch(line); len(m) > 1 {
+				if n, err := strconv.Atoi(m[1]); err == nil {
+					reporter.SetProgress(int64(n) * 1000)
+				}
+			}
+			if m := osmProgressWayRe.FindStringSubmatch(line); len(m) > 1 {
+				if n, err := strconv.Atoi(m[1]); err == nil {
+					reporter.SetProgress(int64(n) * 1000)
+				}
+			}
+		}
+		if err := scanner.Err(); err != nil {
+			slog.Warn("osm2pgsql: scanner error, draining stderr", "error", err)
+		}
+		if _, err := io.Copy(io.Discard, stderr); err != nil {
+			slog.Warn("osm2pgsql: draining stderr failed", "error", err)
+		}
+	}()
+
+	if err := cmd.Wait(); err != nil {
+		lastLinesMu.Lock()
+		errDetail := strings.Join(lastLines, "\n")
+		lastLinesMu.Unlock()
+		slog.Error("osm import: osm2pgsql failed", "error", err, "last_output", errDetail)
+		reportPipelineFailure(reporter, "osm.import.osm2pgsql_failed", map[string]any{
+			"region_id":      regionID,
+			"error":          err.Error(),
+			"last_output":    errDetail,
+			"staging_schema": stagingSchema,
+		}, fmt.Sprintf("osm2pgsql fehlgeschlagen: %s\n%s", err.Error(), errDetail))
+		return importStart, false
+	}
+	slog.Info("osm import: osm2pgsql completed", "region", regionID,
+		"duration", time.Since(importStart).Round(time.Second))
+
+	// Remove flat nodes after a successful import.
+	os.Remove(flatNodesPath)
+
+	return importStart, true
+}
+
+// osm2pgsqlArgs builds the ordered arguments for one staging import.
+func osm2pgsqlArgs(dbURL, luaPath, stagingSchema, importPBF, flatNodesPath string, cacheMB int) []string {
+	args := []string{
+		"--database", dbURL,
+		"--output=flex",
+		"--style", luaPath,
+		"--schema=" + stagingSchema,
+		"--middle-schema=" + stagingSchema,
+		"--slim", "--drop",
+	}
+
+	if cacheMB > 0 {
+		args = append(args, "--cache", strconv.Itoa(cacheMB))
+	} else {
+		args = append(args, "--flat-nodes", flatNodesPath, "--cache", "0")
+	}
+
+	args = append(args, importPBF)
+
+	return args
+}
