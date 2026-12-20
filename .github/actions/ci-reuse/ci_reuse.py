@@ -38,12 +38,16 @@ or error means a full run:
      answer about a full run must be complete and consistent (event,
      branch, commit, attempt, status and conclusion, and the chosen run
      listed the same way among the runs of its commit); anything else
-     means a full run. One branch-wide freshness response covers both
-     events without joining observations from different times. That window
-     and the chosen commit's full history must each fit in one complete
-     page (100 runs, including other events). Busy branches therefore fall
-     back to a full run too: mutable page sequences cannot prove complete
-     coverage. This bounds requests without event-specific follow-up scans.
+     means a full run. The runs of the freshness window are read per
+     event, so the pushes to a busy branch do not count against the bound
+     below; runs of any other event are not seen in the window, only
+     among the runs of the chosen commit. The window's answers are not
+     joined across moments: the scheduled runs are read again after the
+     manual ones and must read the same, and the later answer about the
+     chosen commit must agree with them. The runs of each event in that
+     window and the chosen commit's full history must each fit in one
+     complete page (100 runs); otherwise a full run, as a sequence of
+     pages can change while it is read.
 
 The script only reads (`gh api --method GET`). Each call may take
 GH_TIMEOUT_SECONDS, all calls together DEADLINE_SECONDS; beyond that the
@@ -355,14 +359,13 @@ def parse_max_age(value):
 # Events whose runs are full runs of the suite. A workflow that passes
 # full-run-max-age-hours must run its full suite on both (tests.yml does).
 FULL_RUN_EVENTS = ("schedule", "workflow_dispatch")
-# Offset pagination does not provide a stable snapshot. Full-run evidence
-# must fit in one complete response; otherwise run the full suite. The
-# branch-wide query includes other events so schedule and workflow_dispatch
-# are observed together. More than 100 fresh runs (even non-full ones) means
-# full CI rather than extra queries or joining mutable event/page responses.
+# Offset pagination does not provide a stable snapshot. Every listing of
+# full-run evidence must fit in one complete response; otherwise run the
+# full suite.
 FULL_RUN_SCAN = 100
-# These known events are not evidence of a full run. Unknown/missing event
-# labels cannot safely be classified and must not silently disappear.
+# These known events are not evidence of a full run. Among the runs of the
+# chosen commit, unknown/missing event labels cannot safely be classified
+# and must not silently disappear.
 NON_FULL_RUN_EVENTS = frozenset(
     {
         "branch_protection_rule",
@@ -508,33 +511,70 @@ def full_run_state(run, cfg):
     raise ReuseError(f"{label}: unexpected status {status!r}")
 
 
+def full_run_window(github, cfg, workflow, cutoff):
+    """The full runs of the freshness window, read as one snapshot.
+
+    The listing takes one event per request, so runs of other events are
+    not fetched and their number does not matter. Every event but the last
+    is read again after the last one and must read the same. A run only
+    moves forward: an attempt completes once, and a further attempt raises
+    its number for good. A listing that reads the same before and after a
+    moment therefore held the same attempts and results at that moment, and
+    all listings describe the moment of the last event's answer.
+
+    This relies on a later answer never showing an older state than an
+    earlier one, and on runs not being deleted in between. The second
+    reading asks the same address again, so answers must come from the
+    service and never from a cache.
+    """
+
+    def listing(event):
+        query = urlencode(
+            {
+                "branch": cfg["branch"],
+                "created": ">=" + cutoff.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "event": event,
+            }
+        )
+        batch = complete_run_listing(
+            github,
+            f"repos/{cfg['repo']}/actions/workflows/{workflow}/runs?{query}",
+        )
+        for run in batch:
+            if run.get("event") != event:
+                raise ReuseError(f"run {run['id']}: not a {event} run as requested")
+        return batch
+
+    def evidence(batch):
+        return {run["id"]: tuple(run.get(field) for field in FULL_RUN_FIELDS) for run in batch}
+
+    *earlier, last = FULL_RUN_EVENTS
+    first = {event: listing(event) for event in earlier}
+    runs = listing(last)
+    for event in earlier:
+        if evidence(listing(event)) != evidence(first[event]):
+            raise ReuseError(f"{event} runs changed while the full runs were read")
+        runs += first[event]
+    if len({run["id"] for run in runs}) != len(runs):
+        raise ReuseError("a run is listed under more than one full-run event")
+    return runs
+
+
 def newest_full_run(github, cfg, workflow, cutoff, now):
-    """Order full runs from one complete branch-wide freshness response.
+    """Order the full runs of the freshness window.
 
     Never assume API ordering, including creation-time ties. Retain all
     observations for reconciliation with the chosen commit's history.
     """
-    query = urlencode(
-        {
-            "branch": cfg["branch"],
-            "created": ">=" + cutoff.strftime("%Y-%m-%dT%H:%M:%SZ"),
-        }
-    )
-    batch = complete_run_listing(
-        github,
-        f"repos/{cfg['repo']}/actions/workflows/{workflow}/runs?{query}",
-    )
     found, observed = [], {}
-    for run in batch:
-        full = is_full_run(run, cfg)
+    for run in full_run_window(github, cfg, workflow, cutoff):
+        state = full_run_state(run, cfg)
         created = run_created(run, "workflow run")
         if not cutoff <= created <= now:
             raise ReuseError(f"run {run['id']} outside the requested freshness window")
         observed[run["id"]] = run
-        if full:
-            state = full_run_state(run, cfg)
-            if run["status"] == "completed":
-                found.append((created, state, run))
+        if run["status"] == "completed":
+            found.append((created, state, run))
     if not found:
         return None
     created, state, run = max(found, key=lambda item: (item[0], item[1] != "green"))
@@ -542,8 +582,7 @@ def newest_full_run(github, cfg, workflow, cutoff, now):
         raise ReuseError("newest green full runs tie across different commits")
     for other in observed.values():
         if (
-            other["event"] in FULL_RUN_EVENTS
-            and other["status"] != "completed"
+            other["status"] != "completed"
             and other["run_attempt"] > 1
             and run_created(other, "full run") >= created
         ):
@@ -558,11 +597,7 @@ def doubtful_full_runs(github, cfg, workflow, chosen, observed, cutoff, now):
     commit. A later response must never erase an already observed doubt.
     """
     head_sha = chosen["head_sha"]
-    expected = {
-        i: r
-        for i, r in observed.items()
-        if r["head_sha"] == head_sha and r["event"] in FULL_RUN_EVENTS
-    }
+    expected = {i: r for i, r in observed.items() if r["head_sha"] == head_sha}
     doubtful = [r for r in expected.values() if full_run_state(r, cfg) == "doubtful"]
     if doubtful:
         return doubtful
