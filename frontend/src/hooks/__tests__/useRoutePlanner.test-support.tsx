@@ -1,4 +1,6 @@
-import { vi } from 'vitest'
+import { expect, vi } from 'vitest'
+import { renderHook, waitFor } from '@testing-library/react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { RouteSegment, PlannedRoute, RouteWaypoint } from '@/api/routes'
 import type { RouteStats } from '../useRoutePlanner'
 import { makeFakeRouteStats } from '@/test-utils/routeFixtures'
@@ -198,4 +200,86 @@ export function makeTestRoute(overrides: Partial<PlannedRoute> = {}): PlannedRou
     enrichment: null,
     ...overrides,
   }
+}
+
+export function createNullProfileFixture() {
+  let qc: QueryClient
+
+  async function reset() {
+    qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    addToastMock.mockClear()
+    localStorage.removeItem('skadia-routing-profile')
+
+    const { getProfileDefaults, cacheServerDefaults } = await import('@/lib/routingProfiles')
+    vi.mocked(getProfileDefaults).mockReturnValue(null)
+    vi.mocked(cacheServerDefaults).mockReset()
+    return qc
+  }
+
+  const wrapper = ({ children }: { children: React.ReactNode }) => (
+    <ToastProvider>
+      <QueryClientProvider client={qc}>{children}</QueryClientProvider>
+    </ToastProvider>
+  )
+
+  return { reset, wrapper }
+}
+
+export const okRoute = (coords: number[][]) => ({
+  type: 'FeatureCollection',
+  features: [
+    {
+      type: 'Feature',
+      geometry: { type: 'LineString', coordinates: coords },
+      properties: { distance_m: 1000, ascent_m: 10, descent_m: 5 },
+    },
+  ],
+})
+
+export function readyProfile(result: { current: ReturnType<typeof useRoutePlanner> }) {
+  const profile = result.current.profile
+  if (profile.status !== 'ready') throw new Error('profile not ready')
+  return profile
+}
+
+export function createCurrentStateFixture() {
+  let qc: QueryClient
+
+  async function reset() {
+    qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    addToastMock.mockClear()
+    localStorage.removeItem('skadia-routing-profile')
+    clearMigrationCache()
+    getElevationAtVerticesChunkedMock.mockResolvedValue([])
+    computeInternalRouteMock.mockReset()
+    computeInternalRouteMock.mockResolvedValue(
+      okRoute([
+        [11.0, 47.0],
+        [11.1, 47.1],
+      ]),
+    )
+
+    const { getProfileDefaults, cacheServerDefaults } = await import('@/lib/routingProfiles')
+    vi.mocked(getProfileDefaults).mockReturnValue({ profile: 'hiking', uphill_cost: 7 } as any)
+    vi.mocked(cacheServerDefaults).mockReset()
+
+    const { getProfileDefaults: fetchProfileDefaults } = await import('@/api/routes')
+    vi.mocked(fetchProfileDefaults).mockResolvedValue({ profile: 'hiking', uphill_cost: 7 } as any)
+  }
+
+  const wrapper = ({ children }: { children: React.ReactNode }) => (
+    <ToastProvider>
+      <QueryClientProvider client={qc}>{children}</QueryClientProvider>
+    </ToastProvider>
+  )
+
+  async function renderReady() {
+    const hook = renderHook(() => useRoutePlanner(), { wrapper })
+    await waitFor(() => {
+      expect(hook.result.current.profile.status).toBe('ready')
+    })
+    return hook
+  }
+
+  return { reset, wrapper, renderReady }
 }

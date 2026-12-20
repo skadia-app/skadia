@@ -15,7 +15,7 @@
  *  ConcatHop: junction vertex in earlier segment, not duplicated
  *  Cache: second load with same id+updated_at hits session cache, no second DEM hop
  *  StillReachable: CI gate for migration-code removal
- *  NoAutoSave: migration is read-only (tested via useRoutePlanner.test.tsx)
+ *  NoAutoSave: migration is read-only (tested via useRoutePlanner.lazyFill.test.tsx)
  */
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 import type { PlannedRoute, RouteSegment, RouteWaypoint } from '@/api/routes'
