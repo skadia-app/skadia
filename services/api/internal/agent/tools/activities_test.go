@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -790,4 +791,34 @@ func activityWriteEnvelope(t *testing.T, pool *pgxpool.Pool, userID string, allo
 			}, nil
 		}},
 	})
+}
+
+func TestDurationAndBatchSelectionKeepParentAndLeg(t *testing.T) {
+	ctx := t.Context()
+	pool := testdb.Open(t)
+	user := insertActivityToolUser(t, pool)
+	parent := insertActivityToolActivity(t, pool, user, "Combined")
+	leg := insertActivityToolActivity(t, pool, user, "Leg")
+	if _, err := pool.Exec(ctx, `UPDATE activities SET parent_id=CASE WHEN id=$2 THEN $3::uuid END, moving_time_s=60 WHERE user_id=$1`, user, leg, parent); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	query, args, err := buildAggregateStatsSQL(user, aggregateStatsArgs{Metric: "total_duration", AllHistory: true}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var hours float64
+	var count int
+	if err := pool.QueryRow(ctx, query, args...).Scan(&hours, &count); err != nil || count != 2 || hours != 1 {
+		t.Fatalf("hours %v count %v error %v", hours, count, err)
+	}
+	criteria := activitySelectionCriteria{AllHistory: true}
+	preview, err := previewActivitySelection(ctx, pool, user, criteria, now, 5)
+	if err != nil || preview.Count != 2 {
+		t.Fatalf("preview: %+v %v", preview, err)
+	}
+	selection, err := resolveActivitySelectionIDs(ctx, pool, user, criteria, now, 5)
+	if err != nil || len(selection.IDs) != 2 || !slices.Contains(selection.IDs, parent) || !slices.Contains(selection.IDs, leg) {
+		t.Fatalf("batch: %+v %v", selection, err)
+	}
 }

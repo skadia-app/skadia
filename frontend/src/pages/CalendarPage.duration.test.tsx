@@ -1,0 +1,39 @@
+import { render, screen } from '@testing-library/react'
+import { expect, it, vi } from 'vitest'
+import { MemoryRouter } from 'react-router-dom'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { format } from 'date-fns'
+import '@/i18n/i18n'
+import CalendarPage from './CalendarPage'
+
+vi.mock('@/providers/UserProvider', () => ({ useUser: () => ({ locale: 'en', units: 'metric' }) }))
+vi.mock('@/api/stats', () => ({ fetchPMC: async () => [] }))
+vi.mock('@/api/health', () => ({
+  fetchHealthDailySummary: async () => [],
+  fetchHealthSleep: async () => [],
+  fetchHealthHRV: async () => [],
+}))
+vi.mock('@/api/activities', () => ({
+  fetchActivities: async () => ({
+    activities: [1200, null, 0].map((moving, id) => ({
+      id: String(id),
+      started_at: format(new Date(), 'yyyy-MM-dd') + 'T09:00:00Z',
+      sport_type: 'running',
+      elapsed_time_s: 3600,
+      moving_time_s: moving,
+      timer_time_s: 2700,
+    })),
+  }),
+}))
+
+it('adds moving time to the week and falls back to duration only for absent movement', async () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  render(
+    <QueryClientProvider client={client}>
+      <MemoryRouter>
+        <CalendarPage />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  )
+  expect(await screen.findByText('1:20')).toBeTruthy()
+})
