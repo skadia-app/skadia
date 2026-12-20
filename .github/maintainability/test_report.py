@@ -10,7 +10,7 @@ from contextlib import redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
-from report import Hint, analyze, changes, clones, report
+from report import Hint, analyze, changes, clones, compare, report
 
 
 class ReportTest(unittest.TestCase):
@@ -188,3 +188,149 @@ class ReportTest(unittest.TestCase):
                 self.assertEqual(out.getvalue().count("::warning"), 10)
                 self.assertIn("knip failed", out.getvalue())
                 self.assertIn("ruff failed", out.getvalue())
+
+
+class RenameComparisonTest(unittest.TestCase):
+    def compare_trees(self, before, after, old_hints, new_hints, *, global_scan=False):
+        with tempfile.TemporaryDirectory() as tmp:
+            base, head = Path(tmp) / "base", Path(tmp) / "head"
+            for root, files in ((base, before), (head, after)):
+                root.mkdir()
+                for name, content in files.items():
+                    path = root / name
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_bytes(content)
+
+            def scan(root):
+                return old_hints if root == base else new_hints
+
+            if global_scan:
+                with patch.multiple(
+                    "report",
+                    clones=lambda *args: (),
+                    go=lambda root: (),
+                    biome=lambda root: (),
+                    ruff=lambda root: (),
+                    knip=scan,
+                ):
+                    hints, failures = analyze(base, head)
+                self.assertEqual(failures, [])
+                return hints
+
+            return list(
+                compare(scan, base, head, lambda path: changes(base, head, path), rename_scope=".")
+            )
+
+    def test_unchanged_rename_keeps_existing_lint_out_of_new_findings(self):
+        cases = (
+            (
+                "services/ml",
+                "py",
+                "SIM103",
+                b"def check(flag):\n    if flag:\n        return True\n    return False\n",
+            ),
+            (
+                "frontend/src",
+                "ts",
+                "noUselessTernary",
+                b"const result = flag ? true : false\n",
+            ),
+        )
+        for folder, suffix, rule, content in cases:
+            with self.subTest(rule=rule):
+                old, moved, added = (
+                    f"{folder}/{name}.{suffix}" for name in ("old", "moved", "added")
+                )
+                hints = self.compare_trees(
+                    {old: content},
+                    {moved: content, added: content + b"\n"},
+                    [Hint(rule, old, 1, "Existing simplification")],
+                    [
+                        Hint(rule, moved, 1, "Existing simplification"),
+                        Hint(rule, added, 1, "New simplification"),
+                    ],
+                )
+                self.assertEqual([(h.rule, h.path) for h in hints], [(rule, added)])
+
+    def test_new_rule_in_unchanged_renamed_file_is_still_reported(self):
+        hints = self.compare_trees(
+            {"old.py": b"source\n"},
+            {"moved.py": b"source\n"},
+            [Hint("SIM103", "old.py", 1, "Existing simplification")],
+            [
+                Hint("SIM103", "moved.py", 1, "Existing simplification"),
+                Hint("SIM102", "moved.py", 1, "New simplification"),
+            ],
+        )
+        self.assertEqual([(h.rule, h.path) for h in hints], [("SIM102", "moved.py")])
+
+    def test_copied_file_keeps_its_new_finding(self):
+        hints = self.compare_trees(
+            {"old.py": b"source\n"},
+            {"old.py": b"source\n", "copy.py": b"source\n"},
+            [Hint("SIM103", "old.py", 1, "Existing simplification")],
+            [
+                Hint("SIM103", "old.py", 1, "Existing simplification"),
+                Hint("SIM103", "copy.py", 1, "New simplification"),
+            ],
+        )
+        self.assertEqual([h.path for h in hints], ["copy.py"])
+
+    def test_ambiguous_renames_keep_all_new_findings(self):
+        for old_names, new_names in (
+            (["a.py", "b.py"], ["c.py"]),
+            (["a.py"], ["b.py", "c.py"]),
+        ):
+            with self.subTest(old=old_names, new=new_names):
+                hints = self.compare_trees(
+                    {name: b"source\n" for name in old_names},
+                    {name: b"source\n" for name in new_names},
+                    [Hint("SIM103", name, 1, "Existing simplification") for name in old_names],
+                    [Hint("SIM103", name, 1, "New simplification") for name in new_names],
+                )
+                self.assertCountEqual([h.path for h in hints], new_names)
+
+    def test_changed_content_is_not_treated_as_unchanged_rename(self):
+        hints = self.compare_trees(
+            {"old.py": b"source\n"},
+            {"moved.py": b"source\r\n"},
+            [Hint("SIM103", "old.py", 1, "Existing simplification")],
+            [Hint("SIM103", "moved.py", 1, "New simplification")],
+        )
+        self.assertEqual([h.path for h in hints], ["moved.py"])
+
+    def test_existing_destination_is_not_treated_as_rename(self):
+        hints = self.compare_trees(
+            {"old.py": b"source\n", "destination.py": b"other\n"},
+            {"destination.py": b"source\n"},
+            [Hint("SIM103", "old.py", 1, "Existing simplification")],
+            [Hint("SIM103", "destination.py", 1, "New simplification")],
+        )
+        self.assertEqual([h.path for h in hints], ["destination.py"])
+
+    def test_unreported_duplicate_prevents_ambiguous_match(self):
+        for before, after in (
+            (["old.py", "clean.py"], ["moved.py"]),
+            (["old.py"], ["moved.py", "clean.py"]),
+        ):
+            with self.subTest(before=before, after=after):
+                hints = self.compare_trees(
+                    {name: b"source\n" for name in before},
+                    {name: b"source\n" for name in after},
+                    [Hint("SIM103", "old.py", 1, "Existing simplification")],
+                    [Hint("SIM103", "moved.py", 1, "New simplification")],
+                )
+                self.assertEqual([h.path for h in hints], ["moved.py"])
+
+    def test_unused_export_stays_new_when_references_change_across_rename(self):
+        content = b"export const value = 1\n"
+        hints = self.compare_trees(
+            {"frontend/src/old.ts": content, "frontend/src/main.ts": b"import './old'\n"},
+            {"frontend/src/moved.ts": content, "frontend/src/main.ts": b"export {}\n"},
+            [Hint("Unused export", "frontend/src/old.ts", 1, "Unused value", "value")],
+            [Hint("Unused export", "frontend/src/moved.ts", 1, "Unused value", "value")],
+            global_scan=True,
+        )
+        self.assertEqual(
+            [(h.rule, h.path) for h in hints], [("Unused export", "frontend/src/moved.ts")]
+        )

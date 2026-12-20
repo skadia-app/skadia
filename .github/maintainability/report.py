@@ -256,17 +256,91 @@ def findings(scan, root):
         yield hint
 
 
-def compare(scan, base, head, changed):
+def unchanged_renames(base, head, before, after, scope):
+    # Extracted trees have no rename metadata. Only pair unique removed and
+    # added files with identical bytes; copies and ambiguous moves stay new.
+    def missing_files(root, other, hints):
+        contents = defaultdict(list)
+        for name in sorted({hint.path for hint in hints}):
+            source, counterpart = root / name, other / name
+            if (
+                source.is_file()
+                and not source.is_symlink()
+                and not counterpart.exists()
+                and not counterpart.is_symlink()
+            ):
+                contents[source.read_bytes()].append(name)
+        return contents
+
+    try:
+        removed = missing_files(base, head, before)
+        added = missing_files(head, base, after)
+    except OSError:
+        return {}
+    candidates = {
+        content: (removed[content][0], destinations[0])
+        for content, destinations in added.items()
+        if len(destinations) == len(removed.get(content, ())) == 1
+    }
+    if not candidates:
+        return {}
+    sizes = {len(content) for content in candidates}
+    ignored = {
+        ".git",
+        ".mypy_cache",
+        ".pytest_cache",
+        ".ruff_cache",
+        ".venv",
+        "__pycache__",
+        "node_modules",
+    }
+
+    def fail(error):
+        raise error
+
+    def count_contents(root):
+        counts = Counter()
+        for folder, directories, filenames in (root / scope).walk(on_error=fail):
+            directories[:] = [name for name in directories if name not in ignored]
+            for name in filenames:
+                path = folder / name
+                if not path.is_symlink() and path.is_file() and path.stat().st_size in sizes:
+                    content = path.read_bytes()
+                    if content in candidates:
+                        counts[content] += 1
+        return counts
+
+    # Clean files are candidates too. An unreadable subtree cannot prove
+    # uniqueness, so fall back to the ordinary diagnostic comparison.
+    try:
+        old_counts, new_counts = count_contents(base), count_contents(head)
+    except OSError:
+        return {}
+    return {
+        destination: source
+        for content, (source, destination) in candidates.items()
+        if old_counts[content] == new_counts[content] == 1
+    }
+
+
+def compare(scan, base, head, changed, *, rename_scope=None):
     # Anchor local lint findings to corresponding lines, including a single
     # edited line. Named symbols can move independently of line alignment.
+    before, after = list(findings(scan, base)), list(findings(scan, head))
+    renames = unchanged_renames(base, head, before, after, rename_scope) if rename_scope else {}
     old = defaultdict(list)
-    for hint in findings(scan, base):
+    for hint in before:
         old[hint.rule, hint.path, hint.identity or hint.line].append(hint)
     pending = []
-    for hint in sorted(findings(scan, head), key=lambda h: h.line in changed(h.path)[0]):
+    for hint in sorted(after, key=lambda h: h.line in changed(h.path)[0]):
         touched, positions = changed(hint.path)
-        line = positions.get(hint.line, None if hint.line in touched else hint.line)
-        matches = old[hint.rule, hint.path, hint.identity or line]
+        path = renames.get(hint.path, hint.path)
+        line = (
+            hint.line
+            if hint.path in renames
+            else positions.get(hint.line, None if hint.line in touched else hint.line)
+        )
+        matches = old[hint.rule, path, hint.identity or line]
         if matches:
             previous = min(matches, key=lambda h: abs(h.line - (line or hint.line)))
             matches.remove(previous)
@@ -300,13 +374,16 @@ def analyze(base, head):
     def changed(path):
         return changes(base, head, path)
 
+    # Unused-code diagnostics depend on references throughout the project.
+    # Byte equality is enough to compare local lint findings, not usage.
+    rename_scopes = {go: "services/api", biome: "frontend/src", ruff: "services/ml"}
     hints, failures = [], []
     for scan in (clones, go, biome, knip, ruff):
         try:
             results = (
                 clones(base, head, changed)
                 if scan is clones
-                else compare(scan, base, head, changed)
+                else compare(scan, base, head, changed, rename_scope=rename_scopes.get(scan))
             )
             # Publish a tool's results only after both trees were processed.
             completed = list(results)
