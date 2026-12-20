@@ -112,6 +112,7 @@ export default function CustomMapsPanel({ onAddMarkerMode, addMarkerModeMapID, o
       addToast({
         type: 'error',
         title: t(file ? 'map.customMapPanel.imageUploadFailed' : 'map.customMapPanel.imageRemoveFailed'),
+        duration: 0,
       })
     },
   })
