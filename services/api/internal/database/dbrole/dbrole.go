@@ -13,6 +13,7 @@ const (
 	Readonly = "skadia_readonly"
 	Tiles    = "skadia_tiles"
 	SQLAgent = "skadia_sql_agent"
+	Request  = "skadia_request"
 )
 
 var simpleDatabase = regexp.MustCompile(`^[a-z0-9][a-z0-9_]{0,45}$`)

@@ -15,7 +15,7 @@ func TestForDatabase(t *testing.T) {
 		strings.Repeat("x", 46), strings.Repeat("x", 47), strings.Repeat("x", 62) + "b",
 		strings.Repeat("x", 62) + "a", "_" + strings.Repeat("a", 40),
 	} {
-		for _, base := range []string{Tiles, Readonly, SQLAgent} {
+		for _, base := range []string{Tiles, Readonly, SQLAgent, Request} {
 			name := ForDatabase(base, database)
 			if len(name) > 63 || names[name] || name == base {
 				t.Errorf("database %q yielded an invalid or duplicate role %q", database, name)
