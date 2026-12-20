@@ -1,7 +1,6 @@
 package handler
 
 import (
-	"archive/zip"
 	"os"
 	"path/filepath"
 	"testing"
@@ -9,7 +8,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/garmin"
 )
 
-func TestImportGarminScanUsesConfinedZIP(t *testing.T) {
+func TestImportGarminScanReadsOnlyTheExport(t *testing.T) {
 	pool := fusionTestPool(t)
 	h := newTestHandler(t, pool)
 	userID := insertTestUser(t, pool)
@@ -19,26 +18,15 @@ func TestImportGarminScanUsesConfinedZIP(t *testing.T) {
 	}
 
 	root := t.TempDir()
-	folder := filepath.Join(root, "DI_CONNECT", "DI-Connect-Uploaded-Files")
+	folder := filepath.Join(root, "DI_CONNECT", "DI-Connect-Fitness")
 	if err := os.MkdirAll(folder, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	outside := filepath.Join(t.TempDir(), "sample.zip")
-	f, err := os.Create(outside)
-	if err != nil {
+	outside := filepath.Join(t.TempDir(), "sample.json")
+	if err := os.WriteFile(outside, []byte(`[{"summarizedActivitiesExport":[{"activityId":1234}]}]`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	w := zip.NewWriter(f)
-	if _, err := w.Create("sample_1234_track.fit"); err != nil {
-		t.Fatal(err)
-	}
-	if err := w.Close(); err != nil {
-		t.Fatal(err)
-	}
-	if err := f.Close(); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink(outside, filepath.Join(folder, "UploadedFiles_external.zip")); err != nil {
+	if err := os.Symlink(outside, filepath.Join(folder, "external_summarizedActivities.json")); err != nil {
 		t.Fatal(err)
 	}
 	src := garmin.NewDirSource(root)
@@ -46,7 +34,7 @@ func TestImportGarminScanUsesConfinedZIP(t *testing.T) {
 		t.Errorf("scan counted entries outside the export: %d, %v", got, err)
 	}
 
-	if err := os.Rename(outside, filepath.Join(folder, "UploadedFiles_local.zip")); err != nil {
+	if err := os.Rename(outside, filepath.Join(folder, "local_summarizedActivities.json")); err != nil {
 		t.Fatal(err)
 	}
 	if got, err := scanExistingGarminActivities(t.Context(), h, userID, src); err != nil || got != 1 {

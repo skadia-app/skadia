@@ -60,6 +60,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - Importing a route with elevation data again recognizes the identical route right away.
 - Garmin activity imports find the Garmin Connect ID of multisport recordings and of files whose start time differs slightly from the export summary.
 - Garmin imports of multisport activities respect the date filter, link the recorded gear to each leg and no longer store another copy of files that were already imported.
+- Scanning a Garmin export counts the activities you already have correctly.
 - Hot folder, upload and URL imports report file, storage and download failures. URL downloads return HTTP 502 for upstream failures and HTTP 413 for files over 100 MiB.
 - `POST /api/v1/upload/media` returns HTTP 413 instead of 400 for files that are too large. Uploading an export returns HTTP 503 when the server cannot reserve storage for it, instead of reporting an invalid archive.
 - Multipart restore uploads cannot start after expiry. Cleanup of expired uploads leaves started imports untouched and retains failed cleanup attempts for retry.

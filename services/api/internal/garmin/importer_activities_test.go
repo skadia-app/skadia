@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strconv"
 	"testing"
 	"time"
@@ -403,4 +404,124 @@ func TestActivitiesImporterMultisportDateFilterGearAndDeferredShadowFS(t *testin
 
 func formatInt64(v int64) string {
 	return strconv.FormatInt(v, 10)
+}
+
+func encodeSyntheticSingleActivityFIT(t *testing.T, t0 time.Time, sport typedef.Sport, subSport typedef.SubSport) []byte {
+	t.Helper()
+	sess := mesgdef.NewSession(nil)
+	sess.Sport = sport
+	sess.SubSport = subSport
+	sess.StartTime = t0
+	sess.Timestamp = t0.Add(180 * time.Second)
+	sess.TotalElapsedTime = 180_000
+	sess.TotalTimerTime = 180_000
+	sess.TotalDistance = 150_000 // 1500 m
+
+	makeRec := func(at time.Time, dist uint32) proto.Message {
+		r := mesgdef.NewRecord(nil)
+		r.Timestamp = at
+		r.Distance = dist
+		return r.ToMesg(nil)
+	}
+
+	raw, err := encodeSyntheticFIT([]proto.Message{
+		syntheticFileID(typedef.FileActivity, t0),
+		makeRec(t0, 0),
+		makeRec(t0.Add(90*time.Second), 75_000),
+		makeRec(t0.Add(180*time.Second), 150_000),
+		sess.ToMesg(nil),
+	})
+	if err != nil {
+		t.Fatalf("encodeSyntheticFIT single activity: %v", err)
+	}
+	return raw
+}
+
+func TestLoadTopLevelActivityIDsExcludesChildrenAndDeduplicates(t *testing.T) {
+	src := writeGarminSummarizedFixture(t, `[{
+		"summarizedActivitiesExport": [
+			{"activityId": 930001, "startTimeGmt": 1720000000000},
+			{"activityId": 930002, "parentId": 930001, "startTimeGmt": 1720000000000},
+			{"activityId": 930003, "startTimeGmt": 1720003600000},
+			{"activityId": 930001, "startTimeGmt": 1720000000000}
+		]
+	}]`)
+
+	ids := LoadTopLevelActivityIDs(src)
+	want := []int64{930001, 930003}
+	if !slices.Equal(ids, want) {
+		t.Fatalf("LoadTopLevelActivityIDs = %v, want %v", ids, want)
+	}
+}
+
+func TestActivitiesImporterSkipsNonActivityFITsWithoutImportLogRows(t *testing.T) {
+	db, userID := garminGearTestDB(t)
+	ctx := context.Background()
+
+	t0 := time.Date(2026, 7, 1, 9, 0, 0, 0, time.UTC)
+	actFIT := encodeSyntheticSingleActivityFIT(t, t0, typedef.SportRunning, typedef.SubSportGeneric)
+	monFIT, err := encodeSyntheticFIT([]proto.Message{
+		syntheticFileID(typedef.FileMonitoringB, t0),
+	})
+	if err != nil {
+		t.Fatalf("encode monitoring FIT: %v", err)
+	}
+	sleepFIT, err := encodeSyntheticFIT([]proto.Message{
+		syntheticFileID(typedef.File(49), t0),
+	})
+	if err != nil {
+		t.Fatalf("encode sleep FIT: %v", err)
+	}
+
+	entries := map[string][]byte{
+		"athlete@example.com_700001.fit": actFIT,
+	}
+	for i := range 5 {
+		entries["athlete@example.com_70010"+strconv.Itoa(i)+".fit"] = monFIT
+		entries["athlete@example.com_70020"+strconv.Itoa(i)+".fit"] = sleepFIT
+	}
+
+	exportDir := t.TempDir()
+	writeZipFiles(t,
+		filepath.Join(exportDir, "DI_CONNECT", "DI-Connect-Uploaded-Files", "UploadedFiles_0-_Part1.zip"),
+		entries,
+	)
+
+	storeDir := t.TempDir()
+	ufs := shadowfs.NewUnifiedShadowFS(db.Pool, shadowfs.NewLocalBackend(storeDir), nil, "local", storeDir, shadowfs.NewSchemaRenderer(), nil, 1, 50<<20, "", "", "")
+	svc := importer.NewService(db, ufs, nil)
+	svc.Stage1Deps = &enrichment.Stage1Deps{Weather: noopWeatherFetcher{}, Geocoder: noopReverseGeocoder{}}
+	t.Cleanup(svc.Close)
+
+	var maxTotal int
+	imp := &ActivitiesImporter{}
+	res, err := imp.Import(ctx, ImportParams{
+		Source:        NewDirSource(exportDir),
+		UserID:        userID,
+		DB:            db,
+		ShadowFS:      ufs,
+		ImportService: svc,
+		OnProgress: func(_ int, total int, _ string) {
+			if total > maxTotal {
+				maxTotal = total
+			}
+		},
+	})
+	if err != nil {
+		t.Fatalf("Import: %v", err)
+	}
+	if res.Imported != 1 || res.Skipped != 0 || len(res.Errors) != 0 {
+		t.Fatalf("Import = %+v, want imported=1 skipped=0 errors=0", res)
+	}
+	if maxTotal != 1 {
+		t.Fatalf("progress total = %d, want 1 (non-activity FITs excluded)", maxTotal)
+	}
+
+	var logCount int
+	if err := db.Pool.QueryRow(ctx, `SELECT COUNT(*) FROM import_log WHERE user_id = $1`, userID).Scan(&logCount); err != nil {
+		t.Fatalf("count import_log: %v", err)
+	}
+	if logCount != 1 {
+		t.Fatalf("import_log count = %d, want 1 (no rows for non-activity FITs)", logCount)
+	}
 }

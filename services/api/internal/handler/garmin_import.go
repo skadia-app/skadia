@@ -250,45 +250,14 @@ func (h *Handler) ScanGarminExport(w http.ResponseWriter, r *http.Request) {
 	httputil.WriteJSON(w, http.StatusOK, result)
 }
 
-// scanExistingGarminActivities iterates all activity files inside the Garmin UploadedFiles ZIPs,
-// collects their Garmin activity IDs, and returns a count of how many already exist in the DB.
-// This is read-only: no data is written.
+// scanExistingGarminActivities returns how many recordings of the export already
+// exist in the DB. File names in the upload archives carry upload file IDs, so
+// the activity IDs come from the export's activity summaries. Read-only.
 func scanExistingGarminActivities(ctx context.Context, h *Handler, userID string, src *garmin.DirSource) (int, error) {
-	zips, err := src.FindFiles("DI_CONNECT/DI-Connect-Uploaded-Files/UploadedFiles_*.zip")
-	if err != nil || len(zips) == 0 {
-		return 0, nil
-	}
-
-	var garminIDs []int64
-	seen := make(map[int64]struct{})
-
-	for zipIdx, z := range zips {
-		zr, err := garmin.OpenExportZIP(src, z)
-		if err != nil {
-			slog.Warn("garmin scan: cannot open zip", "zip_index", zipIdx+1, "format", "zip", "reason", importutil.LogReason(err))
-			continue
-		}
-		for index, f := range zr.File {
-			if !zr.IsActivityCandidate(index) {
-				continue
-			}
-			id := garmin.ExtractActivityID(f.Name)
-			if id <= 0 {
-				continue
-			}
-			if _, dup := seen[id]; dup {
-				continue
-			}
-			seen[id] = struct{}{}
-			garminIDs = append(garminIDs, id)
-		}
-		zr.Close()
-	}
-
+	garminIDs := garmin.LoadTopLevelActivityIDs(src)
 	if len(garminIDs) == 0 {
 		return 0, nil
 	}
-
 	return h.DB.CountExistingGarminActivityIDs(ctx, userID, garminIDs)
 }
 

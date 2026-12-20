@@ -60,7 +60,7 @@ func (a *ActivitiesImporter) Detect(src ExportSource) (bool, int, error) {
 			continue
 		}
 		for index := range zr.File {
-			if zr.IsActivityCandidate(index) {
+			if _, ok := zr.activityCandidate(index); ok {
 				count++
 			}
 		}
@@ -69,12 +69,7 @@ func (a *ActivitiesImporter) Detect(src ExportSource) (bool, int, error) {
 	return count > 0 || unreadable, count, nil
 }
 
-// IsActivityCandidate applies the same cached FIT probe to scan and import.
-func (zr *ExportZIP) IsActivityCandidate(index int) bool {
-	_, ok := zr.activityCandidate(index)
-	return ok
-}
-
+// activityCandidate applies the same cached FIT probe to scan and import.
 func (zr *ExportZIP) activityCandidate(index int) (*fitProbe, bool) {
 	f := zr.File[index]
 	if !strings.HasSuffix(strings.ToLower(f.Name), ".fit") {
@@ -467,63 +462,75 @@ func loadActivityIDMap(src ExportSource, result *ImportResult) (map[int64]int64,
 // loadActivitySummaryIndex returns the map of loadActivityIDMap and, per parent
 // activity ID, the same kind of map for its legs.
 func loadActivitySummaryIndex(src ExportSource, result *ImportResult) (map[int64]int64, map[int64]map[int64]int64, bool) {
-	files, err := src.FindFiles("DI_CONNECT/DI-Connect-Fitness/*_summarizedActivities.json")
-	if err != nil || len(files) == 0 {
-		return nil, nil, err == nil
-	}
-	type entry struct {
-		ActivityID   int64   `json:"activityId"`
-		ParentID     float64 `json:"parentId"`
-		StartTimeGmt float64 `json:"startTimeGmt"` // Unix milliseconds
-	}
-	type fileRoot []struct {
-		Activities []entry `json:"summarizedActivitiesExport"`
-	}
 	m := make(map[int64]int64)
 	childrenByParent := make(map[int64]map[int64]int64)
-	complete := true
-	for fileIdx, f := range files {
-		var root fileRoot
+	complete := readActivitySummaries(src, result, func(a activitySummary) {
+		if a.StartTimeGmt <= 0 {
+			return
+		}
+		ids := m
+		if a.ParentID > 0 {
+			parentID := int64(a.ParentID)
+			if childrenByParent[parentID] == nil {
+				childrenByParent[parentID] = make(map[int64]int64)
+			}
+			ids = childrenByParent[parentID]
+		}
+		ts := int64(a.StartTimeGmt / 1000)
+		if prev, exists := ids[ts]; exists && prev != a.ActivityID {
+			ids[ts] = 0 // ambiguous — two distinct activities with same start second
+			return
+		}
+		ids[ts] = a.ActivityID
+	})
+	slog.Info("garmin activities: loaded summarizedActivities ID map", "entries", len(m))
+	return m, childrenByParent, complete
+}
+
+// LoadTopLevelActivityIDs returns the distinct Garmin Connect IDs of all
+// recordings in the export, without the legs of multisport recordings.
+func LoadTopLevelActivityIDs(src ExportSource) []int64 {
+	var ids []int64
+	readActivitySummaries(src, &ImportResult{}, func(a activitySummary) {
+		if a.ParentID <= 0 {
+			ids = append(ids, a.ActivityID)
+		}
+	})
+	slices.Sort(ids)
+	return slices.Compact(ids)
+}
+
+type activitySummary struct {
+	ActivityID   int64   `json:"activityId"`
+	ParentID     float64 `json:"parentId"`
+	StartTimeGmt float64 `json:"startTimeGmt"` // Unix milliseconds
+}
+
+// readActivitySummaries visits every entry with an activity ID in the export's
+// summary files and reports whether all files could be read.
+func readActivitySummaries(src ExportSource, result *ImportResult, visit func(activitySummary)) bool {
+	files, err := src.FindFiles("DI_CONNECT/DI-Connect-Fitness/*_summarizedActivities.json")
+	complete := err == nil
+	for i, f := range files {
+		var root []struct {
+			Activities []activitySummary `json:"summarizedActivitiesExport"`
+		}
 		if err := src.ReadJSON(f, &root); err != nil {
 			complete = false
-			result.Errors = append(result.Errors, fmt.Sprintf("activity summary file %d (json): %s", fileIdx+1, importutil.SafeErrorReason(err)))
-			slog.Warn("garmin activities: cannot read summarizedActivities", "module", "activities", "file_index", fileIdx+1, "format", "json", "reason", importutil.LogReason(err))
+			reason := importutil.SafeErrorReason(err)
+			result.Errors = append(result.Errors, fmt.Sprintf("activity summary file %d (json): %s", i+1, reason))
+			slog.Warn("garmin activities: cannot read summarizedActivities", "module", "activities", "file_index", i+1, "format", "json", "reason", reason)
 			continue
 		}
 		for _, section := range root {
 			for _, a := range section.Activities {
-				if a.ActivityID <= 0 || a.StartTimeGmt <= 0 {
-					continue
+				if a.ActivityID > 0 {
+					visit(a)
 				}
-				ts := int64(a.StartTimeGmt / 1000)
-				if a.ParentID > 0 {
-					parentID := int64(a.ParentID)
-					childMap := childrenByParent[parentID]
-					if childMap == nil {
-						childMap = make(map[int64]int64)
-						childrenByParent[parentID] = childMap
-					}
-					if prev, exists := childMap[ts]; exists {
-						if prev != a.ActivityID {
-							childMap[ts] = 0
-						}
-						continue
-					}
-					childMap[ts] = a.ActivityID
-					continue
-				}
-				if prev, exists := m[ts]; exists {
-					if prev != a.ActivityID {
-						m[ts] = 0 // ambiguous — two distinct top-level activities with same start second
-					}
-					continue
-				}
-				m[ts] = a.ActivityID
 			}
 		}
 	}
-	slog.Info("garmin activities: loaded summarizedActivities ID map", "entries", len(m))
-	return m, childrenByParent, complete
+	return complete
 }
 
 const garminActivityIDMatchWindowSec = 60
@@ -759,43 +766,4 @@ func isActivityFile(name string) bool {
 	return strings.HasSuffix(lower, ".fit") ||
 		strings.HasSuffix(lower, ".gpx") ||
 		strings.HasSuffix(lower, ".tcx")
-}
-
-// ExtractActivityID parses the Garmin activity ID from the filename.
-// Format: <email>_<activityId>_<rest>.<ext>
-// The email may contain underscore-like segments (it uses @ and .) so we split smartly.
-// Exported so that scan handlers in the handler package can reuse the same logic.
-func ExtractActivityID(filename string) int64 {
-	return extractActivityID(filename)
-}
-
-// extractActivityID is the internal implementation.
-func extractActivityID(filename string) int64 {
-	// Strip directory component
-	base := filepath.Base(filename)
-	// Strip extension
-	noExt := strings.TrimSuffix(base, filepath.Ext(base))
-	// Split by underscore; the activity ID is the numeric token after the email
-	// The email ends at the "@" sign – find position of first "_" after "@"
-	atIdx := strings.Index(noExt, "@")
-	if atIdx < 0 {
-		// No "@" – try simple split: first segment is email/prefix, second is ID
-		parts := strings.SplitN(noExt, "_", 3)
-		if len(parts) >= 2 {
-			id, _ := strconv.ParseInt(parts[1], 10, 64)
-			return id
-		}
-		return 0
-	}
-	// Find the first "_" after the "@"
-	afterAt := noExt[atIdx:]
-	_, after, ok := strings.Cut(afterAt, "_")
-	if !ok {
-		return 0
-	}
-	rest := after
-	// rest is now "<activityId>_<originalFilename>"
-	parts := strings.SplitN(rest, "_", 2)
-	id, _ := strconv.ParseInt(parts[0], 10, 64)
-	return id
 }
