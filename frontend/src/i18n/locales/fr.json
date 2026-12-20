@@ -707,6 +707,8 @@
       "imageUploadFailed": "Échec de l’upload de l’image",
       "replaceImage": "Remplacer l’image",
       "addImage": "Ajouter une image",
+      "removeImage": "Supprimer l’image",
+      "imageRemoveFailed": "Échec de la suppression de l’image",
       "saveFailed": "Enregistrement échoué",
       "saving": "Enregistrement...",
       "save": "Enregistrer"

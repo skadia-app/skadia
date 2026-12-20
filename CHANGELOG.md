@@ -4,6 +4,14 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ---
 
+## 2026-12-20
+
+### Fixed
+
+- Images on custom map markers are visible after reopening the editor. They can be added, replaced, and removed from the editor (#484).
+
+---
+
 ## 2026-12-18
 
 ### Fixed

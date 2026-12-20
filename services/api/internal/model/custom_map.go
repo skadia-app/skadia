@@ -16,14 +16,18 @@ type CustomMap struct {
 }
 
 type CustomMapMarker struct {
-	ID          string    `json:"id"`
-	MapID       string    `json:"map_id"`
-	UserID      string    `json:"user_id"`
-	Name        string    `json:"name"`
-	Description *string   `json:"description"`
-	Lat         float64   `json:"lat"`
-	Lng         float64   `json:"lng"`
-	Color       *string   `json:"color"`
+	ID          string  `json:"id"`
+	MapID       string  `json:"map_id"`
+	UserID      string  `json:"user_id"`
+	Name        string  `json:"name"`
+	Description *string `json:"description"`
+	Lat         float64 `json:"lat"`
+	Lng         float64 `json:"lng"`
+	Color       *string `json:"color"`
+	// ImageFileID is set while the marker has an image; the image itself is
+	// served at /custom-maps/{mapID}/markers/{markerID}/image. A new upload
+	// changes the ID, so clients can use it to refresh cached images.
+	ImageFileID *string   `json:"image_file_id"`
 	CreatedAt   time.Time `json:"created_at"`
 	UpdatedAt   time.Time `json:"updated_at"`
 }

@@ -10,11 +10,14 @@ import {
   deleteCustomMapMarker,
   updateCustomMapMarker,
   uploadMarkerImage,
+  deleteMarkerImage,
+  markerImageUrl,
   type CustomMap,
   type CustomMapMarker,
 } from '@/api/customMaps'
 import { useModal } from '@/lib/modal'
 import { useToast } from '@/lib/toast'
+import AuthenticatedImage from '@/components/AuthenticatedImage'
 import ColorPicker from '@/components/ColorPicker'
 import { DEFAULT_CUSTOM_MAP_COLOR, safeCssColor } from '@/lib/cssColor'
 import { ModalShell } from '@/components/ui/ModalShell'
@@ -51,6 +54,7 @@ export default function CustomMapsPanel({ onAddMarkerMode, addMarkerModeMapID, o
     queryFn: () => listCustomMapMarkers(expandedMapID!),
     enabled: !!expandedMapID,
   })
+  const imageFileID = expandedMarkers.find(marker => marker.id === editingMarker?.id)?.image_file_id
 
   const createMapMutation = useMutation({
     mutationFn: (req: { name: string; color: string }) => createCustomMap(req),
@@ -84,6 +88,31 @@ export default function CustomMapsPanel({ onAddMarkerMode, addMarkerModeMapID, o
       queryClient.invalidateQueries({ queryKey: ['custom-map-markers', vars.mapID] })
       queryClient.invalidateQueries({ queryKey: ['custom-maps'] })
       queryClient.invalidateQueries({ queryKey: ['all-custom-map-markers'] })
+    },
+  })
+
+  const markerImageMutation = useMutation({
+    mutationFn: ({ marker, file }: { marker: CustomMapMarker; file?: File }) =>
+      file ? uploadMarkerImage(marker.map_id, marker.id, file) : deleteMarkerImage(marker.map_id, marker.id),
+    onSuccess: async updated => {
+      const queryKey = ['custom-map-markers', updated.map_id]
+      await queryClient.cancelQueries({ queryKey })
+      queryClient.setQueryData<CustomMapMarker[]>(queryKey, markers =>
+        markers?.map(marker =>
+          marker.id === updated.id ? { ...marker, image_file_id: updated.image_file_id } : marker,
+        ),
+      )
+      queryClient.invalidateQueries({ queryKey })
+      queryClient.invalidateQueries({ queryKey: ['all-custom-map-markers'] })
+      if (updated.cleanup_pending) {
+        addToast({ type: 'warning', title: t('activities.deleteConfirm.cleanupPendingTitle') })
+      }
+    },
+    onError: (_error, { file }) => {
+      addToast({
+        type: 'error',
+        title: t(file ? 'map.customMapPanel.imageUploadFailed' : 'map.customMapPanel.imageRemoveFailed'),
+      })
     },
   })
 
@@ -329,21 +358,18 @@ export default function CustomMapsPanel({ onAddMarkerMode, addMarkerModeMapID, o
             {editingMarker.lat.toFixed(5)}, {editingMarker.lng.toFixed(5)}
           </div>
 
-          {editingMarker.image_file_id ? (
+          {imageFileID ? (
             <div className="relative">
-              <img
-                src={`/api/v1/maps/${editingMarker.map_id}/markers/${editingMarker.id}/image`}
+              <AuthenticatedImage
+                src={markerImageUrl(editingMarker.map_id, editingMarker.id, imageFileID)}
                 alt=""
                 className="w-full h-32 object-cover rounded-lg"
               />
               <button
-                className="absolute top-1 right-1 bg-black/50 text-white rounded-full w-5 h-5 text-xs flex items-center justify-center cursor-pointer"
-                onClick={async () => {
-                  await updateCustomMapMarker(editingMarker.map_id, editingMarker.id, { image_file_id: '' })
-                  queryClient.invalidateQueries({ queryKey: ['custom-map-markers', editingMarker.map_id] })
-                  queryClient.invalidateQueries({ queryKey: ['all-custom-map-markers'] })
-                  setEditingMarker({ ...editingMarker, image_file_id: undefined })
-                }}
+                aria-label={t('map.customMapPanel.removeImage')}
+                className="absolute top-1 right-1 bg-black/50 text-white rounded-full w-5 h-5 text-xs flex items-center justify-center cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                disabled={markerImageMutation.isPending}
+                onClick={() => markerImageMutation.mutate({ marker: editingMarker })}
               >
                 <svg className="w-3 h-3" viewBox="0 0 20 20" fill="currentColor">
                   <path d="M6.28 5.22a.75.75 0 00-1.06 1.06L8.94 10l-3.72 3.72a.75.75 0 101.06 1.06L10 11.06l3.72 3.72a.75.75 0 101.06-1.06L11.06 10l3.72-3.72a.75.75 0 00-1.06-1.06L10 8.94 6.28 5.22z" />
@@ -378,17 +404,11 @@ export default function CustomMapsPanel({ onAddMarkerMode, addMarkerModeMapID, o
               type="file"
               accept="image/*"
               className="hidden"
-              onChange={async e => {
+              disabled={markerImageMutation.isPending}
+              onChange={e => {
                 const file = e.target.files?.[0]
-                if (!file) return
-                try {
-                  const updated = await uploadMarkerImage(editingMarker.map_id, editingMarker.id, file)
-                  queryClient.invalidateQueries({ queryKey: ['custom-map-markers', editingMarker.map_id] })
-                  queryClient.invalidateQueries({ queryKey: ['all-custom-map-markers'] })
-                  setEditingMarker(updated)
-                } catch {
-                  addToast({ type: 'error', title: t('map.customMapPanel.imageUploadFailed') })
-                }
+                e.target.value = ''
+                if (file) markerImageMutation.mutate({ marker: editingMarker, file })
               }}
             />
             <svg className="w-3.5 h-3.5" viewBox="0 0 20 20" fill="currentColor">
@@ -398,7 +418,7 @@ export default function CustomMapsPanel({ onAddMarkerMode, addMarkerModeMapID, o
                 clipRule="evenodd"
               />
             </svg>
-            {editingMarker.image_file_id ? t('map.customMapPanel.replaceImage') : t('map.customMapPanel.addImage')}
+            {imageFileID ? t('map.customMapPanel.replaceImage') : t('map.customMapPanel.addImage')}
           </label>
 
           <div className="flex gap-2 pt-1">
