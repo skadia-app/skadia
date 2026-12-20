@@ -1108,7 +1108,12 @@ tracked_blob() {
         read -r mode oid typ <<< "${out%%"$TAB"*}"
         typ=blob
     fi
-    [ "$path" = "$2" ] || die "unexpected entry for $2 in ${1:-the index}: $path"
+    if [ "$path" != "$2" ]; then
+        if [ "$REDACT" = 1 ]; then
+            die "unexpected entry for $2 in ${1:-the index}"
+        fi
+        die "unexpected entry for $2 in ${1:-the index}: $path"
+    fi
     case "$mode:$typ" in
         100644:blob|100755:blob) TB_OID="$oid"; return 0 ;;
     esac
@@ -1442,6 +1447,104 @@ read_opaque_allowlist() {
         esac
         printf '%s\n' "$line"
     done < "$W/opaque.src"
+}
+
+# Parse and validate a filename-templates.allow file into <out> (empty string
+# validates without emitting). Never echoes line content or host paths in
+# diagnostics so --redact output stays free of candidate text.
+parse_filename_template_allowlist() {
+    local LC_ALL=C src="$1" label="$2" out="$3"
+    local line path path_lc base_lc stem ext nul_line lineno=0
+    local entry_re='^[^[:space:][:cntrl:]]+ [^[:space:][:cntrl:]]+ [^[:space:][:cntrl:]]+$'
+    local path_chars_re='^[A-Za-z0-9_./-]+$'
+    local path_code_re='\.go$'
+    local forbidden_dir_re='(^|/)(docs?|tests?|__tests__|\.[^/]+)/'
+    local stem_re='^/?([A-Za-z0-9]+|%(s|d|0[1-9]d))([/_-]([A-Za-z0-9]+|%(s|d|0[1-9]d)))*$'
+    local ext_re="^(${SENSITIVE_EXT_ALT})\$"
+
+    [ -f "$src" ] && [ -r "$src" ] || die "cannot read $label"
+
+    nul_line=$(LC_ALL=C command awk '
+        BEGIN { nul = sprintf("%c", 0) }
+        index($0, nul) { print FNR; exit 1 }
+    ' "$src") || die "$label:${nul_line:-1}: NUL byte in filename-templates allowlist"
+
+    if [ -n "$out" ]; then
+        { exec 4>"$out"; } 2>/dev/null || die "cannot write parsed filename-templates allowlist"
+    fi
+
+    while IFS= read -r line || [ -n "$line" ]; do
+        lineno=$((lineno + 1))
+        case "$line" in
+            *$'\r'*)
+                die "$label:$lineno: CR byte in filename-templates allowlist" ;;
+            ''|\#*) continue ;;
+        esac
+        if [[ ! "$line" =~ $entry_re ]]; then
+            die "$label:$lineno: invalid entry in filename-templates allowlist (expected '<path> <stem> <ext>')"
+        fi
+        IFS=' ' read -r path stem ext <<< "$line"
+        if [[ ! "$path" =~ $path_chars_re ]]; then
+            die "$label:$lineno: invalid path character in filename-templates allowlist"
+        fi
+        case "$path" in
+            ..|../*|*/..|*/../*|.|./*|*/.|*/./*|/*|*/|*//*)
+                die "$label:$lineno: unsafe path in filename-templates allowlist" ;;
+        esac
+        if [[ ! "$path" =~ $path_code_re ]]; then
+            die "$label:$lineno: path must be a production Go source file in filename-templates allowlist"
+        fi
+        path_lc="${path,,}"
+        base_lc="${path_lc##*/}"
+        case "$base_lc" in
+            .*|_*|*.test.go|*.spec.go|*_test.go)
+                die "$label:$lineno: disallowed path in filename-templates allowlist" ;;
+        esac
+        if [[ "$path_lc" =~ $forbidden_dir_re ]] || [[ "$path_lc" =~ $TEST_OR_FIXTURE_PATH_RE ]] || [[ "$path_lc" =~ $GUARD_FIXTURE_PATH_RE ]]; then
+            die "$label:$lineno: disallowed path in filename-templates allowlist"
+        fi
+        case "$stem" in
+            *%*) ;;
+            *) die "$label:$lineno: template stem must contain a format placeholder in filename-templates allowlist" ;;
+        esac
+        if [[ ! "$stem" =~ $stem_re ]]; then
+            die "$label:$lineno: invalid template stem in filename-templates allowlist"
+        fi
+        if [[ ! "$ext" =~ $ext_re ]]; then
+            die "$label:$lineno: invalid template extension in filename-templates allowlist"
+        fi
+        if [ -n "$out" ]; then
+            printf '%s\t%s.%s\n' "$path" "$stem" "$ext" >&4 2>/dev/null \
+                || die "cannot write parsed filename-templates allowlist"
+        fi
+    done < "$src"
+    if [ -n "$out" ]; then
+        exec 4>&- || die "cannot close parsed filename-templates allowlist"
+    fi
+}
+
+# Exact filename templates allowed in code (.githooks/filename-templates.allow).
+# Exemptions always come from the trusted kit's own copy ($KIT_DIR), never from
+# the scanned change itself, so a change cannot grant itself a privacy
+# exemption. When the scanned change carries .githooks/filename-templates.allow,
+# that candidate copy is validated separately with the same rules so malformed
+# or disallowed entries are caught before merge.
+read_filename_template_allowlist() {
+    local spec="" actual
+    [ -f "$KIT_DIR/filename-templates.allow" ] && [ -r "$KIT_DIR/filename-templates.allow" ] \
+        || die "missing data file: filename-templates.allow"
+    parse_filename_template_allowlist "$KIT_DIR/filename-templates.allow" "filename-templates.allow" "$W/fntpl.allow"
+    case "$MODE" in
+        staged) spec=":.githooks/filename-templates.allow" ;;
+        range) [ -z "${SCAN_TIP:-}" ] || spec="$SCAN_TIP:.githooks/filename-templates.allow" ;;
+    esac
+    if [ -n "$spec" ] && tracked_blob "${spec%%:*}" ".githooks/filename-templates.allow"; then
+        git cat-file blob "$TB_OID" > "$W/fntpl.cand" 2> "$W/git.err" \
+            || { cat "$W/git.err" >&2; die "cannot read .githooks/filename-templates.allow from the scanned change"; }
+        actual=$(git hash-object --stdin < "$W/fntpl.cand") && [ "$actual" = "$TB_OID" ] \
+            || die "incomplete .githooks/filename-templates.allow from the scanned change"
+        parse_filename_template_allowlist "$W/fntpl.cand" ".githooks/filename-templates.allow" ""
+    fi
 }
 
 # Size allowlists: literal path prefixes (no globs, no parent traversal, no
@@ -4265,6 +4368,7 @@ scan_changes() {
         for i in 9 10 11 12 14 15; do : > "$W/pc.$i"; done
     fi
     read_opaque_allowlist > "$W/opaque.allow"
+    read_filename_template_allowlist
     FC="$W/fclass.tsv" xawk -F '\t' -v OFS='\t' -v mode="$MODE" -v signoff="$MEDIA_SIGNOFF_PATH" '
         BEGIN { for (i = 1; i <= 15; i++) cls[ARGV[i]] = i }
         FILENAME == ARGV[16] {
@@ -4727,7 +4831,9 @@ scan_changes() {
         select_records c4 -i -E -e "$COORDINATE_CANDIDATE_RE"
         match_records c4 "$W/c4.t" "$W/h4" -E -i -e "$COORDINATE_RE"
 
-        # 5 sensitive-filename: path-specific URL removal, then token check.
+        # 5 sensitive-filename: path-specific URL removal, exact per-path
+        # template allowlist removal, independent token boundaries, then
+        # token check.
         select_records c5 -E -i -e "$SENSITIVE_FILENAME_PREFILTER_RE"
         : > "$W/h5"
         if [ -s "$W/c5.r" ]; then
@@ -4736,7 +4842,341 @@ scan_changes() {
                   { g = "O"; if (n[r[FNR]] == "1") g = "N"; else if (y[r[FNR]] == "1") g = "Y"; print g "\t" $0 }' \
                 "$W/lines.cls" "$W/c5.r" "$W/c5.t" > "$W/c5.p"
             xsed -E -e "/^N${TAB}/ $NPM_URL_SED" -e "/^Y${TAB}/ $RELEASE_URL_SED" \
-                -e "s/^[NYO]${TAB}//" "$W/c5.p" > "$W/c5.x"
+                -e "s/^[NYO]${TAB}//" "$W/c5.p" > "$W/c5.u"
+            if [ -s "$W/fntpl.allow" ]; then
+                # Single shared Go lexer used across all three passes:
+                # batched post-image blobs (staged/range), visible hunk lines
+                # (standalone --diff-file), and rule-5 candidate filtering.
+                # Tracks exactly four state variables across lines (in_raw,
+                # in_bcmt, prev_ch, prev_word), all serialized in c5.ctx.
+                # Exempts allowlisted double-quoted Go literals only when
+                # immediately preceded by a direct expression delimiter ((, ,,
+                # =, :=, [, same-line :, return, case); concatenation (+, +=,
+                # parenthesized operands) is rejected and an opening { does
+                # not itself grant an exemption.
+                local awk_go_lex c5_req_ctx=0 c5_st
+                awk_go_lex='
+                    function go_after_ok(line, p, len,    ch, saw_rp) {
+                        saw_rp = 0
+                        while (p <= len) {
+                            ch = substr(line, p, 1)
+                            if (ch == " " || ch == "\t" || ch == "\r") { p++; continue }
+                            if (ch == "/" && substr(line, p + 1, 1) == "/") return 1
+                            if (ch == "/" && substr(line, p + 1, 1) == "*") {
+                                p += 2
+                                while (p <= len) {
+                                    if (substr(line, p, 1) == "*" && substr(line, p + 1, 1) == "/") { p += 2; break }
+                                    p++
+                                }
+                                if (p > len) return 1
+                                continue
+                            }
+                            if (ch == ")") { saw_rp = 1; p++; continue }
+                            if (saw_rp) return (ch != "+")
+                            return (index(",;:}]", ch) > 0)
+                        }
+                        return 1
+                    }
+                    function go_is_idch(c) {
+                        return (index(IDCH, c) > 0 || c ~ /[\200-\377]/)
+                    }
+                    function go_finish_line() {
+                        if (prev_ch != "op=" && !(prev_ch != "" && index("(,=[+", prev_ch) > 0) && prev_word != "case") {
+                            prev_ch = ";"
+                            prev_word = ""
+                        }
+                    }
+                    function go_lex_line(line, emit, fp,    len, k, ch, rc, j, sc, closed, has_esc, tok, w_start, w_len, w_txt, emit_from, before_ok) {
+                        len = length(line)
+                        if (emit && (len == 0 || index(line, "\"") == 0)) {
+                            print line
+                            return
+                        }
+                        if (!emit) {
+                            if (in_raw && index(line, bq) == 0) return
+                            if (in_bcmt && index(line, "*/") == 0) {
+                                go_finish_line()
+                                return
+                            }
+                        }
+                        emit_from = 1
+                        k = 1
+                        if (!in_raw && !in_bcmt) {
+                            if (match(line, /[^ \t\r]/)) {
+                                k = RSTART
+                            } else {
+                                if (emit) print line
+                                else go_finish_line()
+                                return
+                            }
+                        }
+                        while (k <= len) {
+                            ch = substr(line, k, 1)
+                            if (in_raw) {
+                                if (ch == bq) { in_raw = 0; prev_ch = bq; prev_word = "" }
+                                k++
+                            } else if (in_bcmt) {
+                                if (ch == "*" && substr(line, k + 1, 1) == "/") { in_bcmt = 0; k += 2 }
+                                else k++
+                            } else if (ch == " " || ch == "\t" || ch == "\r") {
+                                k++
+                            } else if (ch == "/" && substr(line, k + 1, 1) == "/") {
+                                break
+                            } else if (ch == "/" && substr(line, k + 1, 1) == "*") {
+                                in_bcmt = 1; k += 2
+                            } else if (ch == bq) {
+                                in_raw = 1; k++
+                            } else if (ch == sq) {
+                                k++
+                                while (k <= len) {
+                                    rc = substr(line, k, 1)
+                                    if (rc == "\\") k += 2
+                                    else if (rc == sq) { k++; break }
+                                    else k++
+                                }
+                                prev_ch = sq; prev_word = ""
+                            } else if (ch == "\"") {
+                                j = k + 1
+                                has_esc = 0
+                                closed = 0
+                                while (j <= len) {
+                                    sc = substr(line, j, 1)
+                                    if (sc == "\\") { has_esc = 1; j += 2 }
+                                    else if (sc == "\"") { closed = 1; break }
+                                    else j++
+                                }
+                                if (!closed) break
+                                if (emit && !has_esc) {
+                                    tok = substr(line, k + 1, j - k - 1)
+                                    if ((fp SUBSEP tok) in allow) {
+                                        before_ok = (prev_ch != "" && index("(,=:[", prev_ch) > 0) || (prev_word == "return" || prev_word == "case")
+                                        if (before_ok && go_after_ok(line, j + 1, len)) {
+                                            printf "%s\"\"", substr(line, emit_from, k - emit_from)
+                                            emit_from = j + 1
+                                        }
+                                    }
+                                }
+                                prev_ch = "\""; prev_word = ""
+                                k = j + 1
+                            } else if (ch == "(") {
+                                if (prev_ch != "+" && prev_ch != "op=") prev_ch = "("
+                                prev_word = ""; k++
+                            } else if (ch == ":" && substr(line, k + 1, 1) == "=") {
+                                prev_ch = "="; prev_word = ""; k += 2
+                            } else if (index("+-*/%&|^!<>=", ch) > 0 && substr(line, k + 1, 1) == "=") {
+                                prev_ch = "op="; prev_word = ""; k += 2
+                            } else if (go_is_idch(ch)) {
+                                w_start = k
+                                k++
+                                while (k <= len && go_is_idch(substr(line, k, 1))) k++
+                                w_len = k - w_start
+                                w_txt = (w_len <= 6) ? substr(line, w_start, w_len) : ""
+                                if (w_txt == "return") prev_word = "return"
+                                else if (w_txt == "case") prev_word = "case"
+                                else prev_word = "other"
+                                prev_ch = substr(line, k - 1, 1)
+                            } else {
+                                prev_ch = ch; prev_word = ""; k++
+                            }
+                        }
+                        if (emit) {
+                            printf "%s\n", substr(line, emit_from)
+                        } else if (!in_raw) {
+                            go_finish_line()
+                        }
+                    }
+                '
+                : > "$W/c5.ctx"
+                if [ "$MODE" != "diff" ]; then
+                    c5_req_ctx=1
+                    : > "$W/c5.oids"
+                    : > "$W/c5.need"
+                    OIDS="$W/c5.oids" NEED="$W/c5.need" xawk '
+                        FILENAME == ARGV[1] {
+                            p = index($0, "\t")
+                            has_tpl[substr($0, 1, p - 1)] = 1
+                            next
+                        }
+                        FILENAME == ARGV[2] {
+                            split($0, f, "\t")
+                            foid[f[1]] = f[6]
+                            fpath[f[1]] = f[11]
+                            next
+                        }
+                        FILENAME == ARGV[3] {
+                            split($0, f, "\t")
+                            lfid[FNR] = f[2]
+                            llno[FNR] = f[3]
+                            next
+                        }
+                        {
+                            r = $0 + 0
+                            fid = lfid[r]
+                            fp = fpath[fid]
+                            if (!(fp in has_tpl)) next
+                            oid = foid[fid]
+                            if ((length(oid) != 40 && length(oid) != 64) || oid !~ /^[0-9a-f]+$/ || oid ~ /^0+$/) next
+                            if (!(oid in seen_oid)) {
+                                seen_oid[oid] = 1
+                                print oid > ENVIRON["OIDS"]
+                            }
+                            key = oid "\t" llno[r]
+                            if (!(key in seen_need)) {
+                                seen_need[key] = 1
+                                print key > ENVIRON["NEED"]
+                            }
+                        }
+                    ' "$W/fntpl.allow" "$W/files2.tsv" "$W/lines.cls" "$W/c5.r"
+                    if [ -s "$W/c5.oids" ]; then
+                        # Uses the same git cat-file --batch trust boundary
+                        # (OID header, exact byte count, guard-end sentinel,
+                        # PIPESTATUS) as batch_ctx and content sniffing.
+                        read_batch --batch < "$W/c5.oids" 2> "$W/git.err" \
+                            | REQUESTS="$W/c5.oids" LC_ALL=C command awk -F '\n' -v batch=fntpl "$AWK_BATCH""$awk_go_lex"'
+                                BEGIN {
+                                    sq = sprintf("%c", 39)
+                                    bq = sprintf("%c", 96)
+                                    IDCH = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_"
+                                }
+                                FILENAME == ARGV[1] {
+                                    p = index($0, "\t")
+                                    need_lno[substr($0, 1, p - 1) SUBSEP (substr($0, p + 1) + 0)] = 1
+                                    next
+                                }
+                                state == 0 {
+                                    present = batch_header($0)
+                                    if (present) { got = 0; ln = 0; in_raw = 0; in_bcmt = 0; prev_ch = ";"; prev_word = ""; state = 1 }
+                                    next
+                                }
+                                {
+                                    if (got < bytes) {
+                                        ln++
+                                        if ((oid SUBSEP ln) in need_lno) {
+                                            print oid "\t" ln "\t" in_raw "\t" in_bcmt "\t" prev_ch "\t" prev_word
+                                        }
+                                        go_lex_line($0, 0, "")
+                                    }
+                                    got += length($0) + 1
+                                    if (got == bytes + 1) state = 0
+                                    else if (got > bytes + 1) invalid_batch()
+                                }
+                            ' "$W/c5.need" - > "$W/c5.ctx"
+                        c5_st=("${PIPESTATUS[@]}")
+                        if [ "${c5_st[0]}" -ne 0 ] || [ "${c5_st[1]}" -ne 0 ]; then
+                            cat "$W/git.err" >&2
+                            die "cannot read post-image blobs for filename-template check (git ${c5_st[0]}, awk ${c5_st[1]})"
+                        fi
+                    fi
+                else
+                    # Standalone --diff-file mode: walk ordered visible hunk
+                    # lines (both added and unchanged context) from hunk.ctx,
+                    # resetting state at every hunk boundary and keying each
+                    # candidate by its unique added-line record number.
+                    xawk "$awk_go_lex"'
+                        BEGIN {
+                            sq = sprintf("%c", 39)
+                            bq = sprintf("%c", 96)
+                            IDCH = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_"
+                            in_raw = 0; in_bcmt = 0; prev_ch = ""; prev_word = ""; last_fid = ""
+                        }
+                        FILENAME == ARGV[1] {
+                            p = index($0, "\t")
+                            has_tpl[substr($0, 1, p - 1)] = 1
+                            next
+                        }
+                        FILENAME == ARGV[2] {
+                            split($0, f, "\t")
+                            fpath[f[1]] = f[11]
+                            next
+                        }
+                        FILENAME == ARGV[3] {
+                            cand[$0 + 0] = 1
+                            next
+                        }
+                        {
+                            p = index($0, "\t")
+                            kind = substr($0, 1, p - 1)
+                            rest = substr($0, p + 1)
+                            if (kind == "H") {
+                                in_raw = 0; in_bcmt = 0; prev_ch = ""; prev_word = ""; last_fid = rest
+                                next
+                            }
+                            p = index(rest, "\t")
+                            fid = substr(rest, 1, p - 1)
+                            if (fid != last_fid) {
+                                in_raw = 0; in_bcmt = 0; prev_ch = ""; prev_word = ""; last_fid = fid
+                            }
+                            if (!(fpath[fid] in has_tpl)) next
+                            rest = substr(rest, p + 1)
+                            p = index(rest, "\t")
+                            lrec = substr(rest, 1, p - 1) + 0
+                            txt = substr(rest, p + 1)
+                            if (kind == "A" && (lrec in cand)) {
+                                print lrec "\t0\t" in_raw "\t" in_bcmt "\t" prev_ch "\t" prev_word
+                            }
+                            go_lex_line(txt, 0, "")
+                        }
+                    ' "$W/fntpl.allow" "$W/files2.tsv" "$W/c5.r" "$W/hunk.ctx" > "$W/c5.ctx"
+                fi
+                xawk -v req_ctx="$c5_req_ctx" "$awk_go_lex"'
+                    BEGIN {
+                        sq = sprintf("%c", 39)
+                        bq = sprintf("%c", 96)
+                        IDCH = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_"
+                    }
+                    FILENAME == ARGV[1] {
+                        p = index($0, "\t")
+                        path = substr($0, 1, p - 1)
+                        tok = substr($0, p + 1)
+                        has_tpl[path] = 1
+                        allow[path SUBSEP tok] = 1
+                        next
+                    }
+                    FILENAME == ARGV[2] {
+                        split($0, f, "\t")
+                        foid[f[1]] = f[6]
+                        fpath[f[1]] = f[11]
+                        next
+                    }
+                    FILENAME == ARGV[3] {
+                        split($0, f, "\t")
+                        lfid[FNR] = f[2]
+                        llno[FNR] = f[3] + 0
+                        next
+                    }
+                    FILENAME == ARGV[4] {
+                        split($0, f, "\t")
+                        ckey = f[1] SUBSEP (f[2] + 0)
+                        ctx_have[ckey] = 1
+                        ctx_raw[ckey] = f[3] + 0
+                        ctx_bcmt[ckey] = f[4] + 0
+                        ctx_pch[ckey] = f[5]
+                        ctx_pw[ckey] = f[6]
+                        next
+                    }
+                    FILENAME == ARGV[5] { rec[FNR] = $0 + 0; next }
+                    {
+                        r = rec[FNR]
+                        fid = lfid[r]
+                        fp = fpath[fid]
+                        if (!(fp in has_tpl)) { print; next }
+                        ckey = (req_ctx ? (foid[fid] SUBSEP llno[r]) : (r SUBSEP 0))
+                        if (!(ckey in ctx_have)) {
+                            if (req_ctx) { print; next }
+                            in_raw = 0; in_bcmt = 0; prev_ch = ""; prev_word = ""
+                        } else {
+                            in_raw = ctx_raw[ckey]
+                            in_bcmt = ctx_bcmt[ckey]
+                            prev_ch = ctx_pch[ckey]
+                            prev_word = ctx_pw[ckey]
+                        }
+                        go_lex_line($0, 1, fp)
+                    }
+                ' "$W/fntpl.allow" "$W/files2.tsv" "$W/lines.cls" "$W/c5.ctx" "$W/c5.r" "$W/c5.u" > "$W/c5.s"
+            else
+                cp "$W/c5.u" "$W/c5.s" || die "cannot copy c5 candidates"
+            fi
+            xsed -E -e "s/[^[:alnum:]_.${HB}-]+/  /g" "$W/c5.s" > "$W/c5.x"
             xgrep -n -o -a -E -i -e "$SENSITIVE_FILENAME_TOKEN_RE" -- "$W/c5.x" > "$W/c5.tok"
             split_numbered "$W/c5.tok" "$W/c5.tk" "$W/c5.tv"
             : > "$W/c5.tc"

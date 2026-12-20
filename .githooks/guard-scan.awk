@@ -53,6 +53,7 @@ BEGIN {
     F_CTEXT = out "/ctx.txt"
     F_POST = out "/post.tsv"
     F_PRE = out "/pre.tsv"
+    F_HUNKCTX = out "/hunk.ctx"
     printf "" > F_COMMITS
     printf "" > F_FILES
     printf "" > F_META
@@ -64,6 +65,7 @@ BEGIN {
     printf "" > F_CTEXT
     printf "" > F_POST
     printf "" > F_PRE
+    printf "" > F_HUNKCTX
     nadd = 0
     nrem = 0
     nctx = 0
@@ -258,6 +260,7 @@ function tolerant_header(line,    p, c) {
         nfile++
         cur = nfile
         print cur "\t" ncommit "\t?\t-\t-\t-\t0\t0\t" lower_base(p) "\t" p > F_FILES
+        print "H\t" cur > F_HUNKCTX
         ln = 0
         return
     }
@@ -266,6 +269,7 @@ function tolerant_header(line,    p, c) {
             ln = h_nstart - 1
             rem_old = h_ocnt
             rem_new = h_ncnt
+            if (cur > 0) print "H\t" cur > F_HUNKCTX
             if (rem_old > 0 || rem_new > 0) state = "hunk"
         }
         return
@@ -275,22 +279,28 @@ function tolerant_header(line,    p, c) {
     if (c == "+") {
         if (substr(line, 1, 3) == "+++") return
         emit_added(substr(line, 2))
+        print "A\t" cur "\t" nadd "\t" substr(line, 2) > F_HUNKCTX
         return
     }
     if (c == "-") return
     ln++
+    print "C\t" cur "\t0\t" (c == " " ? substr(line, 2) : line) > F_HUNKCTX
 }
 
 function tolerant_line(line,    c) {
     if (state == "hunk") {
         c = substr(line, 1, 1)
         if (c == "+") {
-            if (cur > 0) emit_added(substr(line, 2))
+            if (cur > 0) {
+                emit_added(substr(line, 2))
+                print "A\t" cur "\t" nadd "\t" substr(line, 2) > F_HUNKCTX
+            }
             if (rem_new > 0) rem_new--
         } else if (c == "-") {
             if (rem_old > 0) rem_old--
         } else if (c == " ") {
             ln++
+            if (cur > 0) print "C\t" cur "\t0\t" substr(line, 2) > F_HUNKCTX
             if (rem_old > 0) rem_old--
             if (rem_new > 0) rem_new--
         } else if (c == "\\") {

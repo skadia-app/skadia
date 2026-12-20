@@ -3118,7 +3118,7 @@ EI="$TMP/interruption"
 new_repo "$EI"
 priv_setup "$EI"
 mkdir "$TMP/ei-kit"
-cp -p "$KIT/guard-scan.awk" "$KIT"/large-files-allowlist-* "$KIT/opaque-run-allowlist-paths.txt" "$TMP/ei-kit/"
+cp -p "$KIT/guard-scan.awk" "$KIT"/large-files-allowlist-* "$KIT/opaque-run-allowlist-paths.txt" "$KIT/filename-templates.allow" "$TMP/ei-kit/"
 printf 'plain\n' > "$EI/notes"
 git -C "$EI" add notes
 tsv_in "$EI" "$KIT/guard-scan" --format tsv --staged
@@ -3436,6 +3436,700 @@ for efn_prof in public-body commit-message; do
         cmp -s "$TMP/efn-rec" "$TMP/efn-original" && ok || bad "filename: $efn_prof changed records"
     done
 done
+
+# Exact per-path filename template allowlist (.githooks/filename-templates.allow):
+# - Allowed quoted literal passes only at its exact path and exact case, in code.
+# - Same template at another path, with surrounding punctuation/whitespace, inside
+#   comments or raw/escaped strings, or in commit/PR texts is blocked.
+# - Exemptions come only from the trusted kit ($KIT), never self-granted by the
+#   scanned change; candidate allowlist edits are validated separately without
+#   echoing content under --redact and rejecting NUL bytes across the whole file.
+eft_act_path="services/api/internal/handler/activities.go"
+eft_zip_path="services/api/internal/handler/export_zip.go"
+eft_kom_path="services/api/internal/komoot/client.go"
+eft_kom_act_path="services/api/internal/komoot/importer_activities.go"
+eft_pho_path="services/api/internal/importer/photo_service.go"
+eft_t1="%s_multisport.$E_FIT"
+eft_t2="activity-%s-%s.$E_FIT"
+eft_t3="%d.$E_FIT"
+eft_t4="%s_thumb.$E_JPG"
+eft_pdf_mix="photo%09d-report.$(printf 'P%sF' d)"
+eft_fit_mix="$(printf 'F%sT' i)"
+
+diff_for "$eft_act_path" \
+    "filename := fmt.Sprintf(\"$eft_t1\", d)" \
+    "filename := fmt.Sprintf(\"activity-%s.$E_FIT\", d) // trailing comment" \
+    "x /* note */= \"$eft_t1\"" \
+    "if c == '\"' { both := fmt.Sprintf(\"$eft_t1\", d); _ = fmt.Sprintf(\"activity-%s.$E_FIT\", d) }" > "$TMP/eft-ok-act.diff"
+tsv_in "$TMP" "$KIT/guard-scan" --format tsv --diff-file "$TMP/eft-ok-act.diff"
+expect_status 0 "filename-templates: allowed templates at allowed path (activities.go)"
+
+diff_for "$eft_zip_path" \
+    "return buf, fmt.Sprintf(\"$eft_t2\", date, id), nil" \
+    "zipFilename := fmt.Sprintf(\"skadia-export-%s.$E_ZIP\", date)" > "$TMP/eft-ok-zip.diff"
+tsv_in "$TMP" "$KIT/guard-scan" --format tsv --diff-file "$TMP/eft-ok-zip.diff"
+expect_status 0 "filename-templates: allowed templates at allowed path (export_zip.go)"
+
+diff_for "$eft_kom_path" "tourFIT = \"/v007/tours/$eft_t3\"" > "$TMP/eft-ok-kom.diff"
+tsv_in "$TMP" "$KIT/guard-scan" --format tsv --diff-file "$TMP/eft-ok-kom.diff"
+expect_status 0 "filename-templates: exact slash-prefixed literal at allowed path (komoot/client.go)"
+
+diff_for "$eft_pho_path" "s3KeyThumb := fmt.Sprintf(\"activity-photos/%s/$eft_t4\", u, h)" > "$TMP/eft-ok-pho.diff"
+tsv_in "$TMP" "$KIT/guard-scan" --format tsv --diff-file "$TMP/eft-ok-pho.diff"
+expect_status 0 "filename-templates: exact slash-prefixed jpg literal at allowed path (photo_service.go)"
+
+# Same templates at other paths or in docs/prose must still block.
+for eft_wrong_path in "$eft_zip_path" "services/api/internal/handler/other.go" "README.md" "docs/documentation/user/features/export.md"; do
+    diff_for "$eft_wrong_path" "filename := fmt.Sprintf(\"$eft_t1\", d)" > "$TMP/eft-wrong.diff"
+    tsv_in "$TMP" "$KIT/guard-scan" --format tsv --diff-file "$TMP/eft-wrong.diff"
+    expect_status 1 "filename-templates: allowed token blocked at other path ($eft_wrong_path)"
+    expect_out "sensitive-filename${TAB}privacy${TAB}diff${TAB}" "filename-templates: wrong path finding ($eft_wrong_path)"
+done
+
+diff_for "$eft_act_path" "return fmt.Sprintf(\"$eft_t2\", date, id)" > "$TMP/eft-swap.diff"
+tsv_in "$TMP" "$KIT/guard-scan" --format tsv --diff-file "$TMP/eft-swap.diff"
+expect_status 1 "filename-templates: swapped path blocked"
+
+# Slash-prefixed allowlist entries must not allow bare or different-prefix strings.
+for eft_slash_case in \
+    "$eft_kom_path|tourFIT = \"/private/$eft_t3\"" \
+    "$eft_kom_path|x := \"$eft_t3\"" \
+    "$eft_pho_path|s3Key := fmt.Sprintf(\"private/$eft_t4\", h)" \
+    "$eft_pho_path|x := \"$eft_t4\""; do
+    eft_sp="${eft_slash_case%%|*}"
+    eft_sl="${eft_slash_case#*|}"
+    diff_for "$eft_sp" "$eft_sl" > "$TMP/eft-slash-bad.diff"
+    tsv_in "$TMP" "$KIT/guard-scan" --format tsv --diff-file "$TMP/eft-slash-bad.diff"
+    expect_status 1 "filename-templates: non-matching slash literal blocked ($eft_sp)"
+done
+
+# Mixed, surrounding-punctuation/whitespace, comment, raw/escaped string, and
+# adversarial forms must block even inside an allowlisted path.
+eft_block_lines=(
+    "fmt.Sprintf(\"%s_multisport.$E_FIT_UP\", d)"
+    "fmt.Sprintf(\"%s_morning-ride.$E_FIT\", d)"
+    "fmt.Sprintf(\"1234567890%s.$E_FIT\", d)"
+    "fmt.Sprintf(\"2026-02-01-%s-summit.$E_GPX\", d)"
+    "fmt.Sprintf(\"%s.$E_FIT.morning-ride.$E_FIT\", d)"
+    "fmt.Sprintf(\"$eft_t1.morning-ride.$E_FIT\", d)"
+    "fmt.Sprintf(\"morning-ride_$eft_t1\", d)"
+    "fmt.Sprintf(\"morning-ride+$eft_t1\", d)"
+    "fmt.Sprintf(\"name\$activity-%s.$E_FIT\", d)"
+    "fmt.Sprintf(\"morning-ride $eft_t1\", d)"
+    "morning-ride+$eft_t1"
+    "morning-ride $eft_t1"
+    "// morning-ride \"$eft_t1\""
+    "// [track]($eft_t1)"
+    "/* \"$eft_t1\" */"
+    "raw := \`morning-ride \"$eft_t1\"\`"
+    "esc := \"morning-ride \\\"$eft_t1\\\"\""
+    "adj := \"foo\"\"$eft_t1\""
+    "sq := '\"$eft_t1\"'"
+    "plus := morning-ride+\"$eft_t1\""
+    "var a = \"$eft_t1\" + \" \" + \"activity-%s.$E_FIT\""
+    "var a = \"morning-ride\" + \"$eft_t1\""
+    "var a = \"$eft_t1\" /* note */ + \"tail\""
+    "var a = \"$eft_t1\"$(printf '\r') + \"tail\""
+    "s += \"$eft_t1\""
+    "s += (\"$eft_t1\")"
+    "s := \"prefix\" + (\"$eft_t1\")"
+    "s := \"prefix\" + ((\"$eft_t1\"))"
+    "s := (\"$eft_t1\") + \"tail\""
+    "var c = '\"' // fmt.Sprintf(\"$eft_t1\", d)"
+    "var c = '\"' /* fmt.Sprintf(\"$eft_t1\", d) */"
+    "var c = '\"' + \`fmt.Sprintf(\"$eft_t1\", d)\`"
+    "morning ride \"$eft_t1\""
+    " * \"$eft_t1\""
+    "	\"$eft_t1\","
+    "x := \"$eft_t1\" morning-ride"
+    "fmt.Sprintf(\"%$eft_t1\", d)"
+    "fmt.Sprintf(\"ride-%%s.$E_FIT\", d)"
+    "fmt.Sprintf(\"ride-%20day.$E_FIT\", d)"
+    "fmt.Sprintf(\"ride%2Fname.$E_FIT\", d)"
+    "fmt.Sprintf(\"$eft_pdf_mix\", d)"
+    "[track](tracks/%s_morning-ride.$eft_fit_mix)"
+    "C:\\Exports\\%s_morning-ride.$E_FIT"
+    "\"$eft_t1\", \"morning-ride.$E_FIT\""
+    "\"$eft_t1,morning-ride.$E_FIT\""
+    "\"example-a.$E_FIT,morning-ride.$E_FIT\""
+)
+for eft_i in "${!eft_block_lines[@]}"; do
+    diff_for "$eft_act_path" "${eft_block_lines[$eft_i]}" > "$TMP/eft-bad.diff"
+    tsv_in "$TMP" "$KIT/guard-scan" --format tsv --diff-file "$TMP/eft-bad.diff"
+    expect_status 1 "filename-templates: diff blocks case $eft_i (${eft_block_lines[$eft_i]})"
+    expect_out "sensitive-filename${TAB}privacy${TAB}diff${TAB}" "filename-templates: diff finding case $eft_i"
+done
+
+# Commit messages and PR texts never consult filename-templates.allow.
+eft_text_block=(
+    "$eft_t1"
+    "$eft_t2"
+    "%s_morning-ride.$E_FIT"
+    "1234567890%s.$E_FIT"
+    "2026-02-01-%s-summit.$E_GPX"
+    "%s.$E_FIT.morning-ride.$E_FIT"
+    "$eft_t1.morning-ride.$E_FIT"
+    "$eft_pdf_mix"
+    "[track](tracks/%s_morning-ride.$eft_fit_mix)"
+    "C:\\Exports\\%s_morning-ride.$E_FIT"
+)
+for eft_prof in public-body commit-message; do
+    : > "$TMP/eft-rec"
+    for eft_i in "${!eft_text_block[@]}"; do
+        printf 'tpl%s\0\0\0line\n%s\0' "$eft_i" "${eft_text_block[$eft_i]}" >> "$TMP/eft-rec"
+    done
+    tsv_in "$TMP" "$KIT/guard-scan" --format tsv --profile "$eft_prof" --records "$TMP/eft-rec"
+    expect_status 1 "filename-templates: $eft_prof remains strict"
+    expect_count "${#eft_text_block[@]}" '^sensitive-filename' "filename-templates: $eft_prof blocks all cases"
+done
+
+# Trust boundary & validation:
+# - Exemptions come solely from the trusted kit ($KIT/filename-templates.allow);
+#   a change cannot self-exempt a new template in --staged or --range.
+# - Candidate .githooks/filename-templates.allow edits are validated separately;
+#   disallowed paths, bad grammar, CRLF, and NUL bytes fail with exit 2 and never
+#   echo candidate text on stdout or stderr under --redact.
+EFT_R="$TMP/eft-repo"
+new_repo "$EFT_R"
+mkdir -p "$EFT_R/.githooks" "$EFT_R/src"
+cp "$KIT/opaque-run-allowlist-paths.txt" "$KIT"/large-files-allowlist-* "$EFT_R/.githooks/"
+printf '# empty\n' > "$EFT_R/.githooks/filename-templates.allow"
+git -C "$EFT_R" add -A && git -C "$EFT_R" commit -q -m init
+printf 'package src\nvar x = fmt.Sprintf("custom-%%s.%s", id)\n' "$E_FIT" > "$EFT_R/src/custom.go"
+printf 'src/custom.go custom-%%s %s\n' "$E_FIT" >> "$EFT_R/.githooks/filename-templates.allow"
+git -C "$EFT_R" add src/custom.go .githooks/filename-templates.allow
+tsv_in "$EFT_R" "$KIT/guard-scan" --staged --format tsv
+expect_status 1 "filename-templates: staged self-exemption is blocked when not in trusted kit"
+git -C "$EFT_R" commit -q -m self-exempt-attempt
+tsv_in "$EFT_R" "$KIT/guard-scan" --format tsv --range 'HEAD^!'
+expect_status 1 "filename-templates: range self-exemption is blocked when not in trusted kit"
+
+# A trusted kit copy carrying the approved entry allows the exact literal.
+EFT_CUSTOM_KIT="$TMP/eft-custom-kit"
+cp -R "$KIT" "$EFT_CUSTOM_KIT"
+printf 'src/custom.go custom-%%s %s\n' "$E_FIT" >> "$EFT_CUSTOM_KIT/filename-templates.allow"
+tsv_in "$EFT_R" "$EFT_CUSTOM_KIT/guard-scan" --format tsv --range 'HEAD^!'
+expect_status 0 "filename-templates: trusted kit entry allows exact literal in range scan"
+
+eft_bad_entries=(
+    "../escape.go %s $E_FIT"
+    "/abs/file.go %s $E_FIT"
+    "src/ %s $E_FIT"
+    "src/*.go %s $E_FIT"
+    "README.md ride%20day $E_FIT"
+    "README.md ride%2Fname $E_FIT"
+    "notes.md photo%09d-report $(printf 'P%sF' d)"
+    "notes.md %s_morning-ride $E_FIT"
+    "docs/guide.go custom-%s $E_FIT"
+    "src/docs/guide.go custom-%s $E_FIT"
+    "Docs/A.go custom-%s $E_FIT"
+    "testdata/F.go custom-%s $E_FIT"
+    "src/fixtures/a.go custom-%s $E_FIT"
+    "__tests__/a.tsx custom-%s $E_FIT"
+    "__tests__/a.go custom-%s $E_FIT"
+    "src/a_test.ts custom-%s $E_FIT"
+    "src/a.test.go custom-%s $E_FIT"
+    "src/a.spec.go custom-%s $E_FIT"
+    "src/a.TEST.go custom-%s $E_FIT"
+    "src/.hidden.go custom-%s $E_FIT"
+    "src/_ignored.go custom-%s $E_FIT"
+    "src/.go custom-%s $E_FIT"
+    "src/custom_test.go custom-%s $E_FIT"
+    "src/A_Test.go custom-%s $E_FIT"
+    "src/tests/a.go custom-%s $E_FIT"
+    "src/.hidden/a.go custom-%s $E_FIT"
+    "src/custom.py custom-%s $E_FIT"
+    "scripts/run.sh custom-%s $E_FIT"
+    "frontend/src/a.ts custom-%s $E_FIT"
+    "src/custom.go morning-ride $E_FIT"
+    "src/custom.go a.${E_FIT}%s $E_FIT"
+    "src/custom.go ride-%%s $E_FIT"
+    "src/custom.go ride%20day $E_FIT"
+    "src/custom.go ride%2Fname $E_FIT"
+    "src/custom.go photo%09d-report pdf"
+    "src/custom.go custom-%s $E_FIT_UP"
+    "src/custom.go %s txt"
+    "src/custom.go %s.$E_FIT"
+    "src/custom.go %s $E_FIT extra"
+    " src/custom.go %s $E_FIT"
+    "src/custom.go %s $E_FIT "
+    "src/custom.go  %s $E_FIT"
+    "src/custom.go${TAB}%s${TAB}$E_FIT"
+)
+for eft_i in "${!eft_bad_entries[@]}"; do
+    printf '%s\n' "${eft_bad_entries[$eft_i]}" > "$EFT_R/.githooks/filename-templates.allow"
+    git -C "$EFT_R" add .githooks/filename-templates.allow
+    tsv_in "$EFT_R" "$KIT/guard-scan" --staged --format tsv
+    expect_status 2 "filename-templates: malformed candidate entry $eft_i refused"
+    if grep -q 'filename-templates allowlist' "$TMP/stderr"; then ok
+    else bad "filename-templates: malformed entry $eft_i missing diagnostic"; fi
+done
+
+# Redaction check: malformed candidate entry under --redact must not echo
+# candidate text on stdout or stderr (both --staged and --range).
+eft_probe_tok="zz-redact-probe-98765"
+printf 'src/a.go %s.%s\n' "$eft_probe_tok" "$E_FIT" > "$EFT_R/.githooks/filename-templates.allow"
+git -C "$EFT_R" add .githooks/filename-templates.allow
+tsv_in "$EFT_R" "$KIT/guard-scan" --staged --redact --format tsv
+expect_status 2 "filename-templates: redacted staged malformed entry exits 2"
+if [ -z "$OUT" ]; then ok; else bad "filename-templates: redacted staged stdout not empty"; fi
+if ! grep -Fq "$eft_probe_tok" "$TMP/stderr" && grep -Fq ".githooks/filename-templates.allow:1:" "$TMP/stderr"; then ok
+else bad "filename-templates: redacted staged stderr leaked probe or lacked line info"; fi
+
+git -C "$EFT_R" commit -q -m malformed-candidate
+tsv_in "$EFT_R" "$KIT/guard-scan" --redact --format tsv --range 'HEAD^!'
+expect_status 2 "filename-templates: redacted range malformed entry exits 2"
+if [ -z "$OUT" ]; then ok; else bad "filename-templates: redacted range stdout not empty"; fi
+if ! grep -Fq "$eft_probe_tok" "$TMP/stderr" && grep -Fq ".githooks/filename-templates.allow:1:" "$TMP/stderr"; then ok
+else bad "filename-templates: redacted range stderr leaked probe or lacked line info"; fi
+
+# CRLF and NUL bytes (including past the 8,000-byte binary sniff window) must fail.
+printf 'src/custom.go %%d %s\r\n' "$E_FIT" > "$EFT_R/.githooks/filename-templates.allow"
+git -C "$EFT_R" add .githooks/filename-templates.allow
+tsv_in "$EFT_R" "$KIT/guard-scan" --staged --redact --format tsv
+expect_status 2 "filename-templates: CRLF entry refused"
+
+printf 'src/na\0me.go %%d %s\n' "$E_FIT" > "$EFT_R/.githooks/filename-templates.allow"
+git -C "$EFT_R" add .githooks/filename-templates.allow
+tsv_in "$EFT_R" "$KIT/guard-scan" --staged --redact --format tsv
+expect_status 2 "filename-templates: NUL byte in path refused"
+
+printf 'src/name.go %%\0d %s\n' "$E_FIT" > "$EFT_R/.githooks/filename-templates.allow"
+git -C "$EFT_R" add .githooks/filename-templates.allow
+tsv_in "$EFT_R" "$KIT/guard-scan" --staged --redact --format tsv
+expect_status 2 "filename-templates: NUL byte in stem refused"
+
+{
+    printf '# '
+    printf '%09000d\n' 0
+    printf 'src/name.go %%\0d %s\n' "$E_FIT"
+} > "$EFT_R/.githooks/filename-templates.allow"
+git -C "$EFT_R" add .githooks/filename-templates.allow
+tsv_in "$EFT_R" "$KIT/guard-scan" --staged --redact --format tsv
+expect_status 2 "filename-templates: NUL byte past 8000 bytes refused"
+
+# Directory replacement with a single child file must not echo the child path
+# under --redact.
+eft_dir_probe="zz-dir-probe-43210"
+git -C "$EFT_R" rm -q -f -- .githooks/filename-templates.allow
+mkdir -p "$EFT_R/.githooks/filename-templates.allow"
+printf 'x\n' > "$EFT_R/.githooks/filename-templates.allow/${eft_dir_probe}.${E_FIT}"
+git -C "$EFT_R" add .githooks/filename-templates.allow
+tsv_in "$EFT_R" "$KIT/guard-scan" --staged --redact --format tsv
+expect_status 2 "filename-templates: directory replacement refused"
+if [ -z "$OUT" ]; then ok; else bad "filename-templates: directory replacement redacted stdout not empty"; fi
+if ! grep -Fq "$eft_dir_probe" "$TMP/stderr" && grep -Fq "unexpected entry for .githooks/filename-templates.allow" "$TMP/stderr"; then ok
+else bad "filename-templates: directory replacement stderr leaked child path or lacked reason"; fi
+
+# Missing trusted kit allowlist must not expose the kit's absolute host path.
+EFT_MISSING_KIT="$TMP/eft-secret-kit-host-path"
+cp -R "$KIT" "$EFT_MISSING_KIT"
+rm -f "$EFT_MISSING_KIT/filename-templates.allow"
+tsv_in "$TMP" "$EFT_MISSING_KIT/guard-scan" --redact --format tsv --diff-file "$TMP/eft-ok-act.diff"
+expect_status 2 "filename-templates: missing trusted kit file exits 2"
+if [ -z "$OUT" ]; then ok; else bad "filename-templates: missing kit file redacted stdout not empty"; fi
+if ! grep -Fq "eft-secret-kit-host-path" "$TMP/stderr" && grep -Fq "missing data file: filename-templates.allow" "$TMP/stderr"; then ok
+else bad "filename-templates: missing kit file stderr exposed host path"; fi
+
+# Multiline Go lexical context (staged & range): lines inside new or existing
+# multiline /* ... */ comments or backtick raw strings must remain blocked,
+# while real Go code (including multiline fmt.Sprintf arguments) after closed
+# comments/raw strings passes.
+EFT_ML="$TMP/eft-multiline"
+new_repo "$EFT_ML"
+mkdir -p "$EFT_ML/.githooks" "$EFT_ML/services/api/internal/handler"
+cp "$KIT/opaque-run-allowlist-paths.txt" "$KIT"/large-files-allowlist-* "$KIT/filename-templates.allow" "$EFT_ML/.githooks/"
+cat > "$EFT_ML/$eft_act_path" <<'EOF'
+package handler
+
+/*
+existing comment header
+*/
+
+var existingRaw = `
+first line
+`
+EOF
+git -C "$EFT_ML" add -A && git -C "$EFT_ML" commit -q -m init
+
+# Added inside an existing multiline block comment (opening /* not in diff).
+cat > "$EFT_ML/$eft_act_path" <<EOF
+package handler
+
+/*
+existing comment header
+fmt.Sprintf("$eft_t1", d)
+*/
+
+var existingRaw = \`
+first line
+\`
+EOF
+git -C "$EFT_ML" add "$eft_act_path"
+tsv_in "$EFT_ML" "$KIT/guard-scan" --staged --format tsv
+expect_status 1 "filename-templates: multiline existing block comment blocks staged"
+expect_count 1 '^sensitive-filename' "filename-templates: multiline existing block comment finding count"
+expect_out "${eft_act_path}:5:" "filename-templates: multiline existing block comment line location"
+
+# Added inside an existing multiline raw string (isolated code-shaped line).
+cat > "$EFT_ML/$eft_act_path" <<EOF
+package handler
+
+/*
+existing comment header
+*/
+
+var existingRaw = \`
+first line
+fmt.Sprintf("$eft_t1", d)
+\`
+EOF
+git -C "$EFT_ML" add "$eft_act_path"
+tsv_in "$EFT_ML" "$KIT/guard-scan" --staged --format tsv
+expect_status 1 "filename-templates: multiline existing raw string (code) blocks staged"
+expect_count 1 '^sensitive-filename' "filename-templates: multiline existing raw string (code) finding count"
+expect_out "${eft_act_path}:9:" "filename-templates: multiline existing raw string (code) line location"
+git -C "$EFT_ML" commit -q -m raw-inside-code
+tsv_in "$EFT_ML" "$KIT/guard-scan" --format tsv --range 'HEAD^!'
+expect_status 1 "filename-templates: multiline existing raw string (code) blocks range"
+expect_count 1 '^sensitive-filename' "filename-templates: multiline existing raw string (code) range count"
+
+# Added inside a newly introduced multiline block comment (from a clean base):
+# verify BOTH prose-shaped and code-shaped lines are reported (count = 2).
+printf 'package handler\n' > "$EFT_ML/$eft_act_path"
+git -C "$EFT_ML" add "$eft_act_path" && git -C "$EFT_ML" commit -q -m clean-base
+cat > "$EFT_ML/$eft_act_path" <<EOF
+package handler
+
+/*
+new multiline comment
+morning ride "$eft_t1"
+fmt.Sprintf("activity-%s.$E_FIT", d)
+*/
+EOF
+git -C "$EFT_ML" add "$eft_act_path"
+tsv_in "$EFT_ML" "$KIT/guard-scan" --staged --format tsv
+expect_status 1 "filename-templates: new multiline block comment blocks staged"
+expect_count 2 '^sensitive-filename' "filename-templates: new multiline block comment reports both lines"
+
+# Multi-version range scan: commit 1 has both lines inside multiline /* ... */,
+# commit 2 uncomments into real Go code. Range must flag both lines from commit 1
+# only (count = 2) and zero findings for commit 2.
+git -C "$EFT_ML" commit -q -m multiline-comment-v1
+eft_c1=$(git -C "$EFT_ML" rev-parse HEAD)
+cat > "$EFT_ML/$eft_act_path" <<EOF
+package handler
+
+func build(d string) string {
+	return fmt.Sprintf(
+		"$eft_t1",
+		d,
+	)
+}
+EOF
+git -C "$EFT_ML" add "$eft_act_path" && git -C "$EFT_ML" commit -q -m real-multiline-go-v2
+eft_c2=$(git -C "$EFT_ML" rev-parse HEAD)
+tsv_in "$EFT_ML" "$KIT/guard-scan" --format tsv --range 'HEAD~1..HEAD'
+expect_status 0 "filename-templates: real Go multiline fmt.Sprintf passes range"
+tsv_in "$EFT_ML" "$KIT/guard-scan" --format tsv --range 'HEAD~2..HEAD'
+expect_status 1 "filename-templates: multi-version range flags only commented commit"
+expect_count 2 '^sensitive-filename' "filename-templates: multi-version range exact count from commit 1"
+expect_out "sensitive-filename${TAB}privacy${TAB}${eft_c1}${TAB}sensitive filename in public/private text ${eft_act_path}:5:" "filename-templates: multi-version range attributes line 5 to commit 1"
+expect_out "sensitive-filename${TAB}privacy${TAB}${eft_c1}${TAB}sensitive filename in public/private text ${eft_act_path}:6:" "filename-templates: multi-version range attributes line 6 to commit 1"
+expect_no_out "${TAB}${eft_c2}${TAB}" "filename-templates: multi-version range has zero findings for commit 2"
+
+# Multiline concatenation, return-ASI, control-block, bare-brace, and Unicode
+# identifier boundary cases in staged/range must stay blocked.
+printf 'package handler\n' > "$EFT_ML/$eft_act_path"
+git -C "$EFT_ML" add "$eft_act_path" && git -C "$EFT_ML" commit -q -m clean-concat-base
+cat > "$EFT_ML/$eft_act_path" <<EOF
+package handler
+
+var s = "morning-ride" +
+	"$eft_t1"
+var s2 = "morning-ride" + (
+	"$eft_t1")
+var s3 = ""
+func f1() {
+	s3 += (
+		"$eft_t1")
+}
+func f2() {
+	return
+	"$eft_t1"
+}
+func f3() {
+	return /* note
+	*/ "$eft_t1"
+}
+func f4() { /* note
+	*/ "$eft_t1"
+}
+func f5(ok bool) {
+	if ok {} else {
+		"$eft_t1"
+	}
+	if v := ok; v {
+		"$eft_t1"
+	}
+	{
+		"$eft_t1"
+	}
+	if ok &&
+		ok {
+		"$eft_t1"
+	}
+	for _, x := range []string{} {
+		"$eft_t1"
+	}
+	if ok && ok {
+		"$eft_t1"
+	}
+	if n&1 != 0 {
+		"$eft_t1"
+	}
+	if a[1:] != nil {
+		"$eft_t1"
+	}
+	_ = func() []string {
+		"$eft_t1"
+		return nil
+	}
+	_ = func() map[int]string {
+		"$eft_t1"
+		return nil
+	}
+	f(
+		func() string {
+			"$eft_t1"
+			return ""
+		})
+	switch x {
+	default:
+		"$eft_t1"
+	}
+	_ = []string{"$eft_t1"}
+	_ = fooπcase
+	"$eft_t1"
+}
+EOF
+git -C "$EFT_ML" add "$eft_act_path"
+tsv_in "$EFT_ML" "$KIT/guard-scan" --staged --format tsv
+expect_status 1 "filename-templates: multiline concat, return-ASI, control-block, brace and Unicode forms blocked staged"
+expect_count 20 '^sensitive-filename' "filename-templates: all 20 multiline, brace and Unicode negative forms reported"
+
+# Legacy hunkless diff must reset lexical state across file boundaries in both
+# directions (open call in file 1 cannot exempt standalone literal in file 2;
+# unclosed /* in file 1 cannot block legitimate call in file 2).
+cat > "$TMP/eft-hunkless-leak.diff" <<EOF
+--- a/$eft_zip_path
++++ b/$eft_zip_path
++fmt.Sprintf(
+--- a/$eft_act_path
++++ b/$eft_act_path
++"$eft_t1",
+EOF
+tsv_in "$TMP" "$KIT/guard-scan" --format tsv --diff-file "$TMP/eft-hunkless-leak.diff"
+expect_status 1 "filename-templates: legacy hunkless diff resets state across files (no false exempt)"
+expect_count 1 '^sensitive-filename' "filename-templates: legacy hunkless cross-file leak count"
+
+cat > "$TMP/eft-hunkless-cmt.diff" <<EOF
+--- a/$eft_zip_path
++++ b/$eft_zip_path
++/*
+--- a/$eft_act_path
++++ b/$eft_act_path
++fmt.Sprintf("$eft_t1", d)
+EOF
+tsv_in "$TMP" "$KIT/guard-scan" --format tsv --diff-file "$TMP/eft-hunkless-cmt.diff"
+expect_status 0 "filename-templates: legacy hunkless diff resets comment state across files (no false block)"
+
+# Standalone --diff-file visible multiline hunk context: contiguous added lines,
+# unchanged visible context lines, mixed added+unchanged context, and overlapping
+# hunk coordinates must all preserve lexical state accurately.
+diff_for "$eft_act_path" "/*" "fmt.Sprintf(\"$eft_t1\", d)" "*/" > "$TMP/eft-diff-bcmt.diff"
+tsv_in "$TMP" "$KIT/guard-scan" --format tsv --diff-file "$TMP/eft-diff-bcmt.diff"
+expect_status 1 "filename-templates: standalone diff multiline block comment blocked"
+expect_count 1 '^sensitive-filename' "filename-templates: standalone diff multiline block comment count"
+
+diff_for "$eft_act_path" 'var s = `' "fmt.Sprintf(\"$eft_t1\", d)" '`' > "$TMP/eft-diff-raw.diff"
+tsv_in "$TMP" "$KIT/guard-scan" --format tsv --diff-file "$TMP/eft-diff-raw.diff"
+expect_status 1 "filename-templates: standalone diff multiline raw string blocked"
+expect_count 1 '^sensitive-filename' "filename-templates: standalone diff multiline raw string count"
+
+cat > "$TMP/eft-diff-unchanged-bcmt.diff" <<EOF
+diff --git a/$eft_act_path b/$eft_act_path
+--- a/$eft_act_path
++++ b/$eft_act_path
+@@ -1,2 +1,3 @@
+ /*
++fmt.Sprintf("$eft_t1", d)
+ */
+EOF
+tsv_in "$TMP" "$KIT/guard-scan" --format tsv --diff-file "$TMP/eft-diff-unchanged-bcmt.diff"
+expect_status 1 "filename-templates: standalone diff unchanged block comment context blocked"
+expect_count 1 '^sensitive-filename' "filename-templates: standalone diff unchanged block comment context count"
+
+cat > "$TMP/eft-diff-unchanged-raw.diff" <<EOF
+diff --git a/$eft_act_path b/$eft_act_path
+--- a/$eft_act_path
++++ b/$eft_act_path
+@@ -1,2 +1,3 @@
+ var s = \`
++fmt.Sprintf("$eft_t1", d)
+ \`
+EOF
+tsv_in "$TMP" "$KIT/guard-scan" --format tsv --diff-file "$TMP/eft-diff-unchanged-raw.diff"
+expect_status 1 "filename-templates: standalone diff unchanged raw string context blocked"
+expect_count 1 '^sensitive-filename' "filename-templates: standalone diff unchanged raw string context count"
+
+cat > "$TMP/eft-diff-mixed-ctx.diff" <<EOF
+diff --git a/$eft_act_path b/$eft_act_path
+--- a/$eft_act_path
++++ b/$eft_act_path
+@@ -1,1 +1,4 @@
++/*
+ existing comment line
++fmt.Sprintf("$eft_t1", d)
++*/
+EOF
+tsv_in "$TMP" "$KIT/guard-scan" --format tsv --diff-file "$TMP/eft-diff-mixed-ctx.diff"
+expect_status 1 "filename-templates: standalone diff mixed added+unchanged context blocked"
+expect_count 1 '^sensitive-filename' "filename-templates: standalone diff mixed added+unchanged context count"
+
+cat > "$TMP/eft-diff-overlap.diff" <<EOF
+diff --git a/$eft_act_path b/$eft_act_path
+--- a/$eft_act_path
++++ b/$eft_act_path
+@@ -1,0 +1,3 @@
++/*
++fmt.Sprintf("$eft_t1", d)
++*/
+@@ -1,0 +1,2 @@
++package handler
++fmt.Sprintf("activity-%s.$E_FIT", d)
+EOF
+tsv_in "$TMP" "$KIT/guard-scan" --format tsv --diff-file "$TMP/eft-diff-overlap.diff"
+expect_status 1 "filename-templates: standalone diff overlapping hunk coordinates keep comment block"
+expect_count 1 '^sensitive-filename' "filename-templates: standalone diff overlapping hunk exact count"
+expect_out "$eft_t1" "filename-templates: overlapping hunk flags commented template"
+expect_no_out "activity-%s.$E_FIT" "filename-templates: overlapping hunk exempts executable template"
+
+# Non-vacuous staged positive test: HEAD (clean-concat-base) contains only
+# "package handler", so multiline fmt.Sprintf, argument-list, assignment,
+# struct-field, switch-case, and map-index literals are genuinely added
+# candidates; prove all pass with the trusted allowlist AND all 6 block with
+# an empty allowlist.
+cat > "$EFT_ML/$eft_act_path" <<EOF
+package handler
+
+/*
+closed block comment
+*/
+
+var closedRaw = \`
+raw text
+\`
+var s = "/* not a comment"
+
+func build2(d string, m map[string]int, s string) int {
+	_ = fmt.Sprintf(
+		"$eft_t1",
+		d,
+	)
+	_ = fmt.Sprintf(
+		"activity-%s.$E_FIT", d)
+	x :=
+		"activity-%s.$(printf 't%sx' c)"
+	_ = item{Name: "multisport-%s.$E_ZIP"}
+	switch x {
+	case /* note
+		*/ "$eft_t1":
+	}
+	return m[
+		"activity-%s.$E_GPX"]
+}
+EOF
+git -C "$EFT_ML" add "$eft_act_path"
+tsv_in "$EFT_ML" "$KIT/guard-scan" --staged --format tsv
+expect_status 0 "filename-templates: real Go direct expression literals pass staged"
+EFT_EMPTY_STAGED_KIT="$TMP/eft-empty-staged-kit"
+cp -R "$KIT" "$EFT_EMPTY_STAGED_KIT"
+printf '# empty\n' > "$EFT_EMPTY_STAGED_KIT/filename-templates.allow"
+tsv_in "$EFT_ML" "$EFT_EMPTY_STAGED_KIT/guard-scan" --staged --format tsv
+expect_status 1 "filename-templates: empty allowlist blocks same staged multiline Go fixture"
+expect_count 6 '^sensitive-filename' "filename-templates: empty allowlist staged negative control count"
+
+# Whitespace-heavy performance probe (40,000 leading spaces before code).
+eft_ws_line=$(LC_ALL=C awk -v t="$eft_t1" 'BEGIN { for (i = 0; i < 40000; i++) printf " "; printf "fmt.Sprintf(\"%s\", d)", t }')
+diff_for "$eft_act_path" "$eft_ws_line" > "$TMP/eft-ws-perf.diff"
+eft_t0=$SECONDS
+tsv_in "$TMP" "$KIT/guard-scan" --format tsv --diff-file "$TMP/eft-ws-perf.diff"
+eft_dt=$((SECONDS - eft_t0))
+expect_status 0 "filename-templates: 40k leading spaces before allowed template passes"
+if [ "$eft_dt" -le 5 ]; then ok
+else bad "filename-templates: 40k leading spaces took ${eft_dt}s (expected <= 5s)"; fi
+
+# Output write failure probe (/dev/full) sourcing actual constants & parser
+# directly from guard-scan (no copied regex definitions).
+if [ -w /dev/full ]; then
+    eft_parser_defs=$(LC_ALL=C awk '
+        /^(SENSITIVE_EXT_ALT|TEST_OR_FIXTURE_PATH_RE|GUARD_FIXTURE_PATH_RE)=/ { print }
+        /^parse_filename_template_allowlist\(\)/,/^}/ { print }
+    ' "$KIT/guard-scan")
+    run_in "$TMP" bash -c '
+        PROG=guard-scan
+        die() { echo "$PROG: $*" >&2; exit 2; }
+        '"$eft_parser_defs"'
+        parse_filename_template_allowlist "$1" "filename-templates.allow" /dev/full
+    ' _ "$KIT/filename-templates.allow"
+    expect_status 2 "filename-templates: parser write failure to /dev/full exits 2"
+    expect_out "cannot write parsed filename-templates allowlist" "filename-templates: parser /dev/full diagnostic"
+fi
+
+# Bounded linear-time performance probe on a pathological ~250 KB line.
+eft_big_line=$(LC_ALL=C awk -v e="$E_FIT" 'BEGIN { s = "\"%d." e "\""; for (i = 1; i <= 25000; i++) printf "%s%s", (i > 1 ? "," : ""), s }')
+diff_for "$eft_kom_act_path" "f($eft_big_line)" > "$TMP/eft-perf.diff"
+eft_t0=$SECONDS
+tsv_in "$TMP" "$KIT/guard-scan" --format tsv --diff-file "$TMP/eft-perf.diff"
+eft_dt=$((SECONDS - eft_t0))
+expect_status 0 "filename-templates: 250 KB repeated quoted template passes"
+if [ "$eft_dt" -le 10 ]; then ok
+else bad "filename-templates: 250 KB pathological line took ${eft_dt}s (expected <= 10s)"; fi
+
+# Deterministic negative control (permanent): a kit copy with an empty allowlist
+# must still block the exact templates on main.
+EFT_EMPTY_KIT="$TMP/eft-empty-kit"
+cp -R "$KIT" "$EFT_EMPTY_KIT"
+printf '# empty for negative control\n' > "$EFT_EMPTY_KIT/filename-templates.allow"
+tsv_in "$TMP" "$EFT_EMPTY_KIT/guard-scan" --format tsv --diff-file "$TMP/eft-ok-act.diff"
+expect_status 1 "negative control: empty allowlist blocks activities.go templates"
+tsv_in "$TMP" "$EFT_EMPTY_KIT/guard-scan" --format tsv --diff-file "$TMP/eft-ok-zip.diff"
+expect_status 1 "negative control: empty allowlist blocks export_zip.go templates"
+
+# Historical negative control against the previous kit (when origin/main lacks
+# the allowlist): old kit blocks existing templates and misses comma-adjacent names.
+if git -C "$REPO_ROOT" rev-parse -q --verify "$OLD_REF^{commit}" >/dev/null \
+    && git -C "$REPO_ROOT" cat-file -e "$OLD_REF:.githooks/guard-scan" 2>/dev/null \
+    && ! git -C "$REPO_ROOT" cat-file -e "$OLD_REF:.githooks/filename-templates.allow" 2>/dev/null; then
+    EFT_OLD="$TMP/eft-oldkit"
+    mkdir -p "$EFT_OLD"
+    git -C "$REPO_ROOT" archive "$OLD_REF" .githooks | tar -x -C "$EFT_OLD"
+    tsv_in "$TMP" "$EFT_OLD/.githooks/guard-scan" --format tsv --diff-file "$TMP/eft-ok-act.diff"
+    expect_status 1 "negative control: previous kit blocks allowed activities.go templates"
+    tsv_in "$TMP" "$EFT_OLD/.githooks/guard-scan" --format tsv --diff-file "$TMP/eft-ok-zip.diff"
+    expect_status 1 "negative control: previous kit blocks allowed export_zip.go templates"
+    diff_for "$eft_act_path" "\"example-a.$E_FIT,morning-ride.$E_FIT\"" > "$TMP/eft-comma.diff"
+    tsv_in "$TMP" "$EFT_OLD/.githooks/guard-scan" --format tsv --diff-file "$TMP/eft-comma.diff"
+    expect_status 0 "negative control: previous kit misses comma-adjacent name in diff"
+    tsv_in "$TMP" "$KIT/guard-scan" --format tsv --diff-file "$TMP/eft-comma.diff"
+    expect_status 1 "new kit blocks comma-adjacent name in diff"
+elif ! git -C "$REPO_ROOT" rev-parse -q --verify "$OLD_REF^{commit}" >/dev/null \
+    || ! git -C "$REPO_ROOT" cat-file -e "$OLD_REF:.githooks/guard-scan" 2>/dev/null; then
+    echo "SKIP: negative control of filename-templates ($OLD_REF unavailable or lacks .githooks/guard-scan)"
+else
+    echo "SKIP: negative control of filename-templates ($OLD_REF already carries .githooks/filename-templates.allow)"
+fi
 
 # Exercise the complete pull request body, including the disclosure and
 # trailer. Wording can warn, but a private value must stop delivery.

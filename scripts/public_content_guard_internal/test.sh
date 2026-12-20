@@ -449,6 +449,133 @@ assert_blocks_with "$npm_registry_readme_diff" "sensitive filename in public/pri
 assert_passes "$workflow_release_download_diff"
 assert_blocks_with "$workflow_release_trailing_sensitive_diff" "sensitive filename in public/private text"
 assert_blocks_with "$readme_release_download_diff" "sensitive filename in public/private text"
+
+allowed_template_activities_diff='diff --git a/services/api/internal/handler/activities.go b/services/api/internal/handler/activities.go
+--- a/services/api/internal/handler/activities.go
++++ b/services/api/internal/handler/activities.go
+@@ -1,1 +1,2 @@
++	filename := fmt.Sprintf("%s_multisport.fit", parent.StartedAt.Format("2006-01-02"))'
+
+allowed_template_export_zip_diff='diff --git a/services/api/internal/handler/export_zip.go b/services/api/internal/handler/export_zip.go
+--- a/services/api/internal/handler/export_zip.go
++++ b/services/api/internal/handler/export_zip.go
+@@ -1,1 +1,2 @@
++	return streamBuf.Bytes(), fmt.Sprintf("activity-%s-%s.fit", date, activity.ID[:8]), nil'
+
+allowed_template_komoot_client_diff='diff --git a/services/api/internal/komoot/client.go b/services/api/internal/komoot/client.go
+--- a/services/api/internal/komoot/client.go
++++ b/services/api/internal/komoot/client.go
+@@ -1,1 +1,2 @@
++	tourFIT = "/v007/tours/%d.fit"'
+
+allowed_template_photo_service_diff='diff --git a/services/api/internal/importer/photo_service.go b/services/api/internal/importer/photo_service.go
+--- a/services/api/internal/importer/photo_service.go
++++ b/services/api/internal/importer/photo_service.go
+@@ -1,1 +1,2 @@
++	s3KeyThumb := fmt.Sprintf("activity-photos/%s/%s_thumb.jpg", userID, fileHash)'
+
+disallowed_template_wrong_path_diff='diff --git a/services/api/internal/handler/other.go b/services/api/internal/handler/other.go
+--- a/services/api/internal/handler/other.go
++++ b/services/api/internal/handler/other.go
+@@ -1,1 +1,2 @@
++	filename := fmt.Sprintf("%s_multisport.fit", d)'
+
+disallowed_template_case_diff='diff --git a/services/api/internal/handler/activities.go b/services/api/internal/handler/activities.go
+--- a/services/api/internal/handler/activities.go
++++ b/services/api/internal/handler/activities.go
+@@ -1,1 +1,2 @@
++	filename := fmt.Sprintf("%s_multisport.FIT", d)'
+
+disallowed_template_mixed_stem_diff='diff --git a/services/api/internal/handler/activities.go b/services/api/internal/handler/activities.go
+--- a/services/api/internal/handler/activities.go
++++ b/services/api/internal/handler/activities.go
+@@ -1,1 +1,2 @@
++	filename := fmt.Sprintf("%s_morning-ride.fit", d)'
+
+disallowed_template_compound_ext_diff='diff --git a/services/api/internal/handler/activities.go b/services/api/internal/handler/activities.go
+--- a/services/api/internal/handler/activities.go
++++ b/services/api/internal/handler/activities.go
+@@ -1,1 +1,2 @@
++	filename := fmt.Sprintf("%s_multisport.fit.morning-ride.fit", d)'
+
+disallowed_template_url_like_diff='diff --git a/services/api/internal/handler/activities.go b/services/api/internal/handler/activities.go
+--- a/services/api/internal/handler/activities.go
++++ b/services/api/internal/handler/activities.go
+@@ -1,1 +1,2 @@
++	filename := "photo%09d-report.PdF"'
+
+disallowed_template_punct_prefix_diff='diff --git a/services/api/internal/handler/activities.go b/services/api/internal/handler/activities.go
+--- a/services/api/internal/handler/activities.go
++++ b/services/api/internal/handler/activities.go
+@@ -1,1 +1,2 @@
++	filename := "morning-ride+%s_multisport.fit"'
+
+disallowed_template_space_prefix_diff='diff --git a/services/api/internal/handler/activities.go b/services/api/internal/handler/activities.go
+--- a/services/api/internal/handler/activities.go
++++ b/services/api/internal/handler/activities.go
+@@ -1,1 +1,2 @@
++	filename := "morning-ride %s_multisport.fit"'
+
+disallowed_template_comment_diff='diff --git a/services/api/internal/handler/activities.go b/services/api/internal/handler/activities.go
+--- a/services/api/internal/handler/activities.go
++++ b/services/api/internal/handler/activities.go
+@@ -1,1 +1,2 @@
++	// [track](%s_multisport.fit)'
+
+disallowed_template_raw_string_diff='diff --git a/services/api/internal/handler/activities.go b/services/api/internal/handler/activities.go
+--- a/services/api/internal/handler/activities.go
++++ b/services/api/internal/handler/activities.go
+@@ -1,1 +1,2 @@
++	raw := `morning-ride "%s_multisport.fit"`'
+
+disallowed_template_prose_quote_diff='diff --git a/services/api/internal/handler/activities.go b/services/api/internal/handler/activities.go
+--- a/services/api/internal/handler/activities.go
++++ b/services/api/internal/handler/activities.go
+@@ -1,1 +1,2 @@
++	morning ride "%s_multisport.fit"'
+
+disallowed_template_bare_indented_diff='diff --git a/services/api/internal/handler/activities.go b/services/api/internal/handler/activities.go
+--- a/services/api/internal/handler/activities.go
++++ b/services/api/internal/handler/activities.go
+@@ -1,1 +1,2 @@
++	"%s_multisport.fit",'
+
+disallowed_template_wrong_prefix_diff='diff --git a/services/api/internal/komoot/client.go b/services/api/internal/komoot/client.go
+--- a/services/api/internal/komoot/client.go
++++ b/services/api/internal/komoot/client.go
+@@ -1,1 +1,2 @@
++	tourFIT = "/private/%d.fit"'
+
+disallowed_template_markdown_diff='diff --git a/README.md b/README.md
+--- a/README.md
++++ b/README.md
+@@ -1,1 +1,2 @@
++See [track](tracks/%s_multisport.fit).'
+
+disallowed_comma_adjacent_diff='diff --git a/services/api/internal/handler/activities.go b/services/api/internal/handler/activities.go
+--- a/services/api/internal/handler/activities.go
++++ b/services/api/internal/handler/activities.go
+@@ -1,1 +1,2 @@
++	names := "example-a.fit,morning-ride.fit"'
+
+assert_passes "$allowed_template_activities_diff"
+assert_passes "$allowed_template_export_zip_diff"
+assert_passes "$allowed_template_komoot_client_diff"
+assert_passes "$allowed_template_photo_service_diff"
+assert_blocks_with "$disallowed_template_wrong_path_diff" "sensitive filename in public/private text"
+assert_blocks_with "$disallowed_template_case_diff" "sensitive filename in public/private text"
+assert_blocks_with "$disallowed_template_mixed_stem_diff" "sensitive filename in public/private text"
+assert_blocks_with "$disallowed_template_compound_ext_diff" "sensitive filename in public/private text"
+assert_blocks_with "$disallowed_template_url_like_diff" "sensitive filename in public/private text"
+assert_blocks_with "$disallowed_template_punct_prefix_diff" "sensitive filename in public/private text"
+assert_blocks_with "$disallowed_template_space_prefix_diff" "sensitive filename in public/private text"
+assert_blocks_with "$disallowed_template_comment_diff" "sensitive filename in public/private text"
+assert_blocks_with "$disallowed_template_raw_string_diff" "sensitive filename in public/private text"
+assert_blocks_with "$disallowed_template_prose_quote_diff" "sensitive filename in public/private text"
+assert_blocks_with "$disallowed_template_bare_indented_diff" "sensitive filename in public/private text"
+assert_blocks_with "$disallowed_template_wrong_prefix_diff" "sensitive filename in public/private text"
+assert_blocks_with "$disallowed_template_markdown_diff" "sensitive filename in public/private text"
+assert_blocks_with "$disallowed_comma_adjacent_diff" "sensitive filename in public/private text"
 assert_blocks_with "$agents_coordinate_diff" "coordinate in public/private text"
 assert_blocks_with "$subtree_agents_tag_diff" "private tag marker in public/private text"
 assert_blocks_with "$legacy_private_coordinate_diff" "coordinate in public/private text"
