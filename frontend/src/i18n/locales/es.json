@@ -3748,7 +3748,7 @@
     "makePrimary": "Establecer como equipo principal",
     "makePrimaryFor": "Establecer {{name}} como equipo principal",
     "errors": {
-      "addFailed": "No se pudo añadir el equipo.",
+      "updateFailed": "No se pudo actualizar la asignación del equipo.",
       "endpointUnavailable": "El endpoint API todavía no está disponible en el backend en ejecución.",
       "retry": "Inténtalo de nuevo."
     }

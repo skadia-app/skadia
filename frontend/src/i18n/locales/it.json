@@ -3748,7 +3748,7 @@
     "makePrimary": "Imposta come attrezzatura principale",
     "makePrimaryFor": "Imposta {{name}} come attrezzatura principale",
     "errors": {
-      "addFailed": "Impossibile aggiungere l'attrezzatura.",
+      "updateFailed": "Impossibile modificare l’assegnazione dell’attrezzatura.",
       "endpointUnavailable": "L'endpoint API non è ancora disponibile nel backend in esecuzione.",
       "retry": "Riprova."
     }

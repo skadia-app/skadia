@@ -3748,7 +3748,7 @@
     "makePrimary": "Set as primary gear",
     "makePrimaryFor": "Set {{name}} as primary gear",
     "errors": {
-      "addFailed": "Gear could not be added.",
+      "updateFailed": "Gear assignment could not be updated.",
       "endpointUnavailable": "The API endpoint is not available in the running backend yet.",
       "retry": "Please try again."
     }

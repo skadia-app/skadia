@@ -60,7 +60,7 @@ describe('ActivityGearSection', () => {
     await user.selectOptions(await screen.findByRole('combobox', { name: 'Ausrüstung wählen' }), 'gear-1')
 
     expect(addActivityGearAssignment).toHaveBeenCalledWith('activity-1', 'gear-1')
-    expect(await screen.findByText('Ausrüstung konnte nicht hinzugefügt werden.')).toBeInTheDocument()
+    expect(await screen.findByText('Ausrüstungszuordnung konnte nicht geändert werden.')).toBeInTheDocument()
     expect(screen.getByText('Der API-Endpunkt ist im laufenden Backend noch nicht verfügbar.')).toBeInTheDocument()
   })
 
@@ -74,9 +74,9 @@ describe('ActivityGearSection', () => {
     await user.click(screen.getByRole('button', { name: 'Add gear' }))
     await user.selectOptions(await screen.findByRole('combobox', { name: 'Choose gear' }), 'gear-1')
 
-    expect(await screen.findByText('Gear could not be added.')).toBeInTheDocument()
+    expect(await screen.findByText('Gear assignment could not be updated.')).toBeInTheDocument()
     expect(screen.getByText('The API endpoint is not available in the running backend yet.')).toBeInTheDocument()
-    expect(screen.queryByText('Ausrüstung konnte nicht hinzugefügt werden.')).not.toBeInTheDocument()
+    expect(screen.queryByText('Ausrüstungszuordnung konnte nicht geändert werden.')).not.toBeInTheDocument()
   })
 
   it('refreshes the activity after a successful assignment', async () => {

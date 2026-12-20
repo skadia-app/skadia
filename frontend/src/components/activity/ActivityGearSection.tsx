@@ -233,7 +233,7 @@ export default function ActivityGearSection({
               className="rounded-md bg-red-50 px-2 py-1.5 text-xs text-red-700 dark:bg-red-950/30 dark:text-red-300"
               role="alert"
             >
-              <div className="font-semibold">{t('activityGear.errors.addFailed')}</div>
+              <div className="font-semibold">{t('activityGear.errors.updateFailed')}</div>
               <div>{errorMessage}</div>
             </div>
           )}

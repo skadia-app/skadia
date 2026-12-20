@@ -3748,7 +3748,7 @@
     "makePrimary": "Als Hauptausrüstung setzen",
     "makePrimaryFor": "{{name}} als Hauptausrüstung setzen",
     "errors": {
-      "addFailed": "Ausrüstung konnte nicht hinzugefügt werden.",
+      "updateFailed": "Ausrüstungszuordnung konnte nicht geändert werden.",
       "endpointUnavailable": "Der API-Endpunkt ist im laufenden Backend noch nicht verfügbar.",
       "retry": "Bitte erneut versuchen."
     }

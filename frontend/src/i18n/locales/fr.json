@@ -3748,7 +3748,7 @@
     "makePrimary": "Définir comme équipement principal",
     "makePrimaryFor": "Définir {{name}} comme équipement principal",
     "errors": {
-      "addFailed": "L'équipement n'a pas pu être ajouté.",
+      "updateFailed": "Impossible de modifier l’affectation du matériel.",
       "endpointUnavailable": "L'endpoint API n'est pas encore disponible dans le backend en cours d'exécution.",
       "retry": "Réessaie."
     }
