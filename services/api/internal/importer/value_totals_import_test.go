@@ -921,3 +921,65 @@ func TestNewImportGearHandoffExpiresAndRetryResumes(t *testing.T) {
 		t.Fatalf("late postprocessing did not finish: %v", err)
 	}
 }
+
+func TestImportPromotesSecondaryGearOnce(t *testing.T) {
+	for _, scenario := range []string{"richer import", "active rule", "manual primary", "manual secondary"} {
+		t.Run(scenario, func(t *testing.T) {
+			e := newIVEnv(t)
+			bike, shoes := uuid.NewString(), uuid.NewString()
+			e.exec(`INSERT INTO gear(id,user_id,name,type,scope) VALUES
+				($1,$3,'Test bike','bike','bike'), ($2,$3,'Test shoes','shoes','shoes')`, bike, shoes, e.user)
+			data := &model.ActivityData{FileHash: "promote-gear", FileFormat: "fit", SportType: "cycling", StartedAt: ivStart,
+				EndedAt: ivStart.Add(time.Minute), ElapsedTimeS: 60, ImportGearID: bike}
+			id, _ := e.importNew(data, StrategySkip)
+			e.exec(`INSERT INTO activity_gear_assignments(user_id,activity_id,gear_id,role_key,source,quantity)
+				VALUES ($1,$2,$3,'worn','import',1)`, e.user, id, shoes)
+			wantRole, wantSource := "primary", "import"
+			data.ImportGearID = shoes
+			switch scenario {
+			case "active rule":
+				data.ImportGearID = bike
+				wantSource = "rule"
+				e.exec(`INSERT INTO automation_rules(user_id,name,trigger_event,is_active,apply_retroactively,conditions,actions)
+					VALUES ($1,'Select shoes','on_import',true,true,'[{"field":"sport_type","op":"eq","value":"cycling"}]', $2::jsonb)`,
+					e.user, `[{"action":"set_gear","params":{"gear_id":"`+shoes+`"}}]`)
+			case "manual primary":
+				e.exec(`UPDATE activity_gear_assignments SET source='user' WHERE activity_id=$1 AND gear_id=$2`, id, bike)
+				wantRole = "worn"
+			case "manual secondary":
+				e.exec(`UPDATE activity_gear_assignments SET source='user' WHERE activity_id=$1 AND gear_id=$2`, id, shoes)
+				wantRole, wantSource = "worn", "user"
+			}
+			data.ElapsedTimeS, data.MovingTimeS, data.DistanceM, data.ElevationGainM, data.ElevationLossM = 120, 110, 400, 12, 8
+			data.EndedAt = ivStart.Add(2 * time.Minute)
+			if got, _ := e.importNew(data, StrategyReplaceAll); got != id {
+				t.Fatal("expected replacement")
+			}
+			var count int
+			var ok bool
+			err := e.db.Pool.QueryRow(e.ctx, `SELECT count(*),bool_and(role_key=$3 AND source=$4)
+				FROM activity_gear_assignments WHERE activity_id=$1 AND gear_id=$2`, id, shoes, wantRole, wantSource).Scan(&count, &ok)
+			if err != nil || count != 1 || !ok {
+				t.Errorf("shoes rows=%d, want one %s from %s: %v", count, wantRole, wantSource, err)
+			}
+			checkSingleGearUsage(t, e, id, shoes)
+			if scenario == "manual primary" {
+				if err := e.db.Pool.QueryRow(e.ctx, `SELECT source='user' AND role_key='primary' FROM activity_gear_assignments WHERE activity_id=$1 AND gear_id=$2`, id, bike).Scan(&ok); err != nil || !ok {
+					t.Fatal("manual primary changed", err)
+				}
+			}
+		})
+	}
+}
+
+func checkSingleGearUsage(t *testing.T, e *ivEnv, id, gear string) {
+	t.Helper()
+	var ok bool
+	err := e.db.Pool.QueryRow(e.ctx, `SELECT g.total_activities=1 AND g.total_time_s=a.elapsed_time_s
+		AND g.total_moving_time_s=coalesce(a.moving_time_s,0) AND g.total_distance_m=coalesce(a.distance_m,0)
+		AND g.total_elevation_gain_m=coalesce(a.elevation_gain_m,0) AND g.total_elevation_loss_m=coalesce(a.elevation_loss_m,0)
+		FROM activities a JOIN gear g ON g.user_id=a.user_id WHERE a.id=$1 AND g.id=$2`, id, gear).Scan(&ok)
+	if err != nil || !ok {
+		t.Errorf("expected exactly one activity's usage: %v", err)
+	}
+}

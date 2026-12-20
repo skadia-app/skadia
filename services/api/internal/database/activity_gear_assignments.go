@@ -153,8 +153,16 @@ func addSecondaryGearTx(ctx context.Context, tx pgx.Tx, userID, activityID, gear
 		err = tx.QueryRow(ctx, `
 			INSERT INTO activity_gear_assignments (user_id, activity_id, gear_id, role_key, source, quantity)
 			VALUES ($1, $2, $3, $4, 'user', 1) RETURNING id::text`, userID, activityID, gearID, role).Scan(&id)
+	} else if err == nil && explicit {
+		err = confirmGearAssignmentTx(ctx, tx, userID, activityID, id)
 	}
 	return id, err
+}
+
+func confirmGearAssignmentTx(ctx context.Context, tx pgx.Tx, userID, activityID, id string) error {
+	_, err := tx.Exec(ctx, `UPDATE activity_gear_assignments SET source='user', updated_at=now()
+		WHERE user_id=$1 AND activity_id=$2 AND id=$3`, userID, activityID, id)
+	return err
 }
 
 func assignPrimaryGearTx(ctx context.Context, tx pgx.Tx, userID, activityID, gearID string, explicit bool) (string, error) {
@@ -173,10 +181,7 @@ func assignPrimaryGearTx(ctx context.Context, tx pgx.Tx, userID, activityID, gea
 	case err != nil:
 		return "", fmt.Errorf("load primary assignment: %w", err)
 	case strings.EqualFold(primaryGearID, gearID):
-		if _, err := tx.Exec(ctx, `
-				UPDATE activity_gear_assignments
-				   SET source = 'user', updated_at = now()
-				 WHERE id = $1`, primaryID); err != nil {
+		if err := confirmGearAssignmentTx(ctx, tx, userID, activityID, primaryID); err != nil {
 			return "", fmt.Errorf("confirm primary assignment: %w", err)
 		}
 		assignmentID = primaryID

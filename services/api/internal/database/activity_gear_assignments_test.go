@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/skadia-app/skadia/services/api/internal/gear"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
@@ -896,6 +897,26 @@ func TestActivityGearConcurrentAddAndPrimaryChange(t *testing.T) {
 	}
 }
 
+func TestDefaultGearPromotesExistingSecondary(t *testing.T) {
+	db, user := gearTestDB(t)
+	ctx := t.Context()
+	id := insertGearAssignmentTestActivity(t, db, user, "default-gear")
+	item, err := db.CreateGear(ctx, user, &model.GearCreate{Name: "Synthetic bike", Type: "bike"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Pool.Exec(ctx, `INSERT INTO activity_gear_assignments(user_id,activity_id,gear_id,role_key,source) VALUES ($1,$2,$3,'additional','import')`, user, id, item.ID); err != nil {
+		t.Fatal(err)
+	}
+	err = db.WithUserTx(ctx, user, func(tx pgx.Tx) error {
+		return SetPrimaryGearForActivityIfUnsetTx(ctx, tx, id, item.ID, "rule")
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertGearRoles(t, db, user, id, map[string]string{item.ID: "primary"})
+}
+
 func TestActivityGearConflictRollbackAndCompatibleMerge(t *testing.T) {
 	db, user := gearTestDB(t)
 	ctx := t.Context()
@@ -975,4 +996,71 @@ func TestActivityGearConflictRollbackAndCompatibleMerge(t *testing.T) {
 		t.Fatalf("demotion lost protection or offsets: %v", err)
 	}
 	assertGearActivities(t, db, map[string]int{a.ID: 1, b.ID: 1})
+}
+
+func TestActivityGearAutomaticReplacement(t *testing.T) {
+	db, user := gearTestDB(t)
+	ctx := t.Context()
+	newBike := func(name string) string {
+		t.Helper()
+		item, err := db.CreateGear(ctx, user, &model.GearCreate{Name: name, Type: "bike"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return item.ID
+	}
+	a, b := newBike("First bike"), newBike("Second bike")
+	for _, scenario := range []string{"stale removal", "protected roles", "confirmed role"} {
+		t.Run(scenario, func(t *testing.T) {
+			id := insertGearAssignmentTestActivity(t, db, user, scenario)
+			importRole := func(item, role string) string {
+				t.Helper()
+				var key string
+				err := db.Pool.QueryRow(ctx, `INSERT INTO activity_gear_assignments(user_id,activity_id,gear_id,role_key,source)
+					VALUES ($1,$2,$3,$4,'import') RETURNING id::text`, user, id, item, role).Scan(&key)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return key
+			}
+			old := importRole(a, "primary")
+			if scenario != "stale removal" {
+				importRole(b, "additional")
+			}
+			switch scenario {
+			case "protected roles":
+				for _, role := range []string{"carried", "additional"} {
+					if _, err := db.AddActivityGearAssignment(ctx, user, id, a, role); err != nil {
+						t.Fatal(err)
+					}
+				}
+			case "confirmed role":
+				if _, err := db.AddActivityGearAssignment(ctx, user, id, b, "additional"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			changed, err := db.applyRuleGearChange(ctx, user, id, b, false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if scenario == "stale removal" {
+				if err := db.RemoveActivityGearAssignment(ctx, user, id, old); !errors.Is(err, ErrNotFound) {
+					t.Fatalf("stale removal returned %v, want not found", err)
+				}
+				assertGearRoles(t, db, user, id, map[string]string{b: "primary"})
+				return
+			}
+			if changed {
+				t.Fatal("automatic replacement changed protected roles")
+			}
+			var count int
+			want := 1
+			if scenario == "protected roles" {
+				want = 2
+			}
+			if err := db.Pool.QueryRow(ctx, `SELECT count(*) FROM activity_gear_assignments WHERE activity_id=$1 AND source='user' AND role_key <> 'primary'`, id).Scan(&count); err != nil || count != want {
+				t.Fatalf("protected secondary rows = %d, want %d: %v", count, want, err)
+			}
+		})
+	}
 }
