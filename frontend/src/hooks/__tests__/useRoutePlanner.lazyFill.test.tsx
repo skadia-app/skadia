@@ -25,6 +25,7 @@ describe('useRoutePlanner lazy-fill elevation profiles', () => {
   beforeEach(async () => {
     qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
     addToastMock.mockClear()
+    computeInternalRouteMock.mockReset()
     localStorage.removeItem('skadia-routing-profile')
     sessionStorage.removeItem('skadia.lazy_fill_notice_shown')
     // Reset migration session cache so each test starts clean.
