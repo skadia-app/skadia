@@ -3533,7 +3533,7 @@
       "manual_title": "Manual title protected",
       "empty_template": "Template produces no text",
       "description_not_empty": "Description already filled in",
-      "manual_assignment": "Manual assignment protected",
+      "manual_assignment": "Existing assignment protected",
       "removed_by_user": "Manually removed",
       "ineligible_sport": "Not applicable for this sport type",
       "protected_modifier": "Protected by activity modifier",
