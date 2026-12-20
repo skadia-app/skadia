@@ -116,7 +116,7 @@ describe('offroad elevation after segment edits', () => {
     // Wait for the DEM fill to complete
     await waitFor(() => {
       const seg = result.current.segments.find(s => s.from_waypoint === 'wp1' && s.to_waypoint === 'wp2')
-      return seg?.elevation_profile != null && seg.elevation_profile.length > 0
+      expect(seg?.elevation_profile).toHaveLength(3)
     })
 
     const seg = result.current.segments.find(s => s.from_waypoint === 'wp1' && s.to_waypoint === 'wp2')
@@ -329,7 +329,7 @@ describe('offroad elevation after segment edits', () => {
     // Wait for call 2 to land (ele=777)
     await waitFor(() => {
       const seg = result.current.segments.find(s => s.from_waypoint === 'wp1' && s.to_waypoint === 'wp2')
-      return seg?.elevation_profile != null && seg.elevation_profile[0].ele_m === 777
+      expect(seg?.elevation_profile?.[0]?.ele_m).toBe(777)
     })
 
     // Now resolve the stale call 1 with ele=999
