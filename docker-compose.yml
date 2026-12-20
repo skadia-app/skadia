@@ -312,7 +312,7 @@ services:
         condition: service_completed_successfully
 
   brouter-profile-init:
-    image: ghcr.io/abrensch/brouter:v1.7.8@sha256:3c6c8a616f054f9237c900760add5fec6b88fc17108348fb2733a1dd62444165
+    image: ghcr.io/abrensch/brouter:v1.7.11@sha256:6e069a87b82d51d464538a048e3e9228a3b028f9e28b7d4332212db425319720
     restart: "no"
     user: "0:0"
     entrypoint: ["/bin/bash", "-c"]
@@ -366,7 +366,7 @@ services:
         condition: service_healthy
 
   brouter:
-    image: ghcr.io/abrensch/brouter:v1.7.8@sha256:3c6c8a616f054f9237c900760add5fec6b88fc17108348fb2733a1dd62444165
+    image: ghcr.io/abrensch/brouter:v1.7.11@sha256:6e069a87b82d51d464538a048e3e9228a3b028f9e28b7d4332212db425319720
     restart: unless-stopped
     depends_on:
       brouter-profile-init:
