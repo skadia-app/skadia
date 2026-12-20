@@ -3,6 +3,7 @@ package dataimport
 import (
 	"archive/zip"
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -12,6 +13,12 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
+	"github.com/skadia-app/skadia/services/api/internal/migrate"
 )
 
 // createTestZip builds a minimal in-memory ZIP containing:
@@ -200,7 +207,7 @@ func TestManifestPartRoleBackwardsCompatibility(t *testing.T) {
 	filesPath := writeZipFileForReaderTest(t, filepath.Join(dir, "files-0001.zip"), map[string][]byte{
 		"files/activity/one.fit": []byte("one"),
 	})
-	writeManifestForReaderTest(t, dir, []ManifestPart{{
+	writeManifestForReaderTest(t, dir, "reader-test-user", 293, []ManifestPart{{
 		Name:      "files-0001.zip",
 		SHA256:    sha256FileForReaderTest(t, filesPath),
 		SizeBytes: fileSizeForReaderTest(t, filesPath),
@@ -240,7 +247,7 @@ func TestMultiPartSourceAcceptsListedMetadataZipAndVerifiesChecksum(t *testing.T
 	filesPath := writeZipFileForReaderTest(t, filepath.Join(dir, "files-0001.zip"), map[string][]byte{
 		"files/activity/one.fit": []byte("one"),
 	})
-	writeManifestForReaderTest(t, dir, []ManifestPart{
+	writeManifestForReaderTest(t, dir, "reader-test-user", 293, []ManifestPart{
 		{Name: "metadata.zip", Role: "metadata", SHA256: sha256FileForReaderTest(t, metadataPath), SizeBytes: fileSizeForReaderTest(t, metadataPath)},
 		{Name: "files-0001.zip", Role: "files", SHA256: sha256FileForReaderTest(t, filesPath), SizeBytes: fileSizeForReaderTest(t, filesPath)},
 	})
@@ -255,7 +262,7 @@ func TestMultiPartSourceAcceptsListedMetadataZipAndVerifiesChecksum(t *testing.T
 		t.Fatalf("OpenData from listed metadata.zip: %v", err)
 	}
 
-	writeManifestForReaderTest(t, dir, []ManifestPart{
+	writeManifestForReaderTest(t, dir, "reader-test-user", 293, []ManifestPart{
 		{Name: "metadata.zip", Role: "metadata", SHA256: strings.Repeat("0", 64), SizeBytes: fileSizeForReaderTest(t, metadataPath)},
 		{Name: "files-0001.zip", Role: "files", SHA256: sha256FileForReaderTest(t, filesPath), SizeBytes: fileSizeForReaderTest(t, filesPath)},
 	})
@@ -273,7 +280,7 @@ func TestMultiPartSourceRejectsDuplicateAndInvalidPartNames(t *testing.T) {
 		"files/activity/one.fit": []byte("one"),
 	})
 
-	writeManifestForReaderTest(t, dir, []ManifestPart{
+	writeManifestForReaderTest(t, dir, "reader-test-user", 293, []ManifestPart{
 		{Name: "metadata.zip", Role: "metadata", SHA256: sha256FileForReaderTest(t, metadataPath), SizeBytes: fileSizeForReaderTest(t, metadataPath)},
 		{Name: "files-0001.zip", Role: "files", SHA256: sha256FileForReaderTest(t, filesPath), SizeBytes: fileSizeForReaderTest(t, filesPath)},
 		{Name: "files-0001.zip", Role: "files", SHA256: sha256FileForReaderTest(t, filesPath), SizeBytes: fileSizeForReaderTest(t, filesPath)},
@@ -282,7 +289,7 @@ func TestMultiPartSourceRejectsDuplicateAndInvalidPartNames(t *testing.T) {
 		t.Fatal("NewMultiPartSource accepted duplicate part names")
 	}
 
-	writeManifestForReaderTest(t, dir, []ManifestPart{
+	writeManifestForReaderTest(t, dir, "reader-test-user", 293, []ManifestPart{
 		{Name: "metadata.zip", Role: "metadata", SHA256: sha256FileForReaderTest(t, metadataPath), SizeBytes: fileSizeForReaderTest(t, metadataPath)},
 		{Name: "../files-0001.zip", Role: "files", SHA256: sha256FileForReaderTest(t, filesPath), SizeBytes: fileSizeForReaderTest(t, filesPath)},
 	})
@@ -291,14 +298,117 @@ func TestMultiPartSourceRejectsDuplicateAndInvalidPartNames(t *testing.T) {
 	}
 }
 
-func writeManifestForReaderTest(t *testing.T, dir string, parts []ManifestPart) {
+// TestMultiPartSource imports a tag from a legacy multipart archive whose
+// manifest lists only the empty files part, without part roles.
+func TestMultiPartSource(t *testing.T) {
+	pool := testdb.Open(t)
+	ctx := t.Context()
+	current, err := migrate.ReadSchemaVersion(ctx, pool)
+	if err != nil {
+		t.Fatalf("read test database schema version: %v", err)
+	}
+
+	db := &database.DB{Pool: pool}
+	username := "multipart_" + strings.ReplaceAll(uuid.NewString(), "-", "")[:20]
+	user, err := db.CreateUserWithoutPassword(ctx, username+"@example.test", username, "test", nil, true)
+	if err != nil {
+		t.Fatalf("create multipart import user: %v", err)
+	}
+	t.Cleanup(func() {
+		cleanupCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		tx, err := pool.Begin(cleanupCtx)
+		if err != nil {
+			t.Errorf("begin multipart test cleanup: %v", err)
+			return
+		}
+		defer tx.Rollback(cleanupCtx) //nolint:errcheck
+
+		// Import queues jobs even for a tag-only archive. Jobs have no user FK.
+		if _, err := tx.Exec(cleanupCtx, `DELETE FROM public.background_jobs WHERE user_id = $1`, user.ID); err != nil {
+			t.Errorf("delete multipart test jobs: %v", err)
+			return
+		}
+		tag, err := tx.Exec(cleanupCtx, `DELETE FROM public.users WHERE id = $1`, user.ID)
+		if err != nil {
+			t.Errorf("delete multipart test user: %v", err)
+			return
+		}
+		if tag.RowsAffected() != 1 {
+			t.Errorf("deleted %d multipart test users, want 1", tag.RowsAffected())
+			return
+		}
+		if err := tx.Commit(cleanupCtx); err != nil {
+			t.Errorf("commit multipart test cleanup: %v", err)
+		}
+	})
+
+	const (
+		name      = "MultiPart Tag"
+		color     = "#AABBCC"
+		textColor = "#000000"
+		category  = "custom"
+	)
+	srcUser, oldTagID := uuid.NewString(), uuid.NewString()
+	tags, err := json.Marshal([]map[string]string{{
+		"id": oldTagID, "user_id": srcUser, "name": name,
+		"color": color, "text_color": textColor, "category": category,
+	}})
+	if err != nil {
+		t.Fatalf("marshal multipart tags: %v", err)
+	}
+
+	dir := t.TempDir()
+	writeZipFileForReaderTest(t, filepath.Join(dir, "metadata.zip"), map[string][]byte{
+		"columns.json":   []byte(`{"tags":["id","user_id","name","color","text_color","category"]}`),
+		"data/tags.json": tags,
+	})
+	filesPath := writeZipFileForReaderTest(t, filepath.Join(dir, "files-0001.zip"), nil)
+	writeManifestForReaderTest(t, dir, srcUser, int(current), []ManifestPart{{
+		Name:      "files-0001.zip",
+		SHA256:    sha256FileForReaderTest(t, filesPath),
+		SizeBytes: fileSizeForReaderTest(t, filesPath),
+	}})
+
+	src, err := NewMultiPartSource(dir)
+	if err != nil {
+		t.Fatalf("NewMultiPartSource: %v", err)
+	}
+	t.Cleanup(func() {
+		if err := src.Close(); err != nil {
+			t.Errorf("close multipart source: %v", err)
+		}
+	})
+
+	// No user_files index or attachments: neither import file phase calls storage.
+	eng := &Engine{DB: pool}
+	if _, err := eng.RunImport(ctx, ImportInput{Source: src, TargetUserID: user.ID}); err != nil {
+		t.Fatalf("RunImport with MultiPartSource: %v", err)
+	}
+
+	var gotID, gotName, gotColor, gotTextColor, gotCategory string
+	var count int
+	if err := pool.QueryRow(ctx, `
+		SELECT id, name, color, text_color, category, COUNT(*) OVER ()
+		FROM public.tags WHERE user_id = $1
+	`, user.ID).Scan(&gotID, &gotName, &gotColor, &gotTextColor, &gotCategory, &count); err != nil {
+		t.Fatalf("read remapped multipart tag: %v", err)
+	}
+	if count != 1 || gotID == "" || gotID == oldTagID ||
+		gotName != name || gotColor != color || gotTextColor != textColor || gotCategory != category {
+		t.Fatalf("unexpected multipart tag: count=%d id=%q name=%q color=%q text_color=%q category=%q",
+			count, gotID, gotName, gotColor, gotTextColor, gotCategory)
+	}
+}
+
+func writeManifestForReaderTest(t *testing.T, dir, userID string, schemaMigration int, parts []ManifestPart) {
 	t.Helper()
 	raw, err := json.Marshal(Manifest{
 		FormatVersion:   1,
 		SkadiaVersion:   "2026.04",
-		SchemaMigration: 293,
+		SchemaMigration: schemaMigration,
 		ExportedAt:      time.Date(2026, 5, 12, 12, 0, 0, 0, time.UTC),
-		UserID:          "reader-test-user",
+		UserID:          userID,
 		Multipart:       true,
 		Parts:           parts,
 	})
