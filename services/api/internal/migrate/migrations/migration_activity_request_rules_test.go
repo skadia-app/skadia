@@ -1,6 +1,7 @@
 package migrations_test
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
@@ -43,5 +44,164 @@ func TestMigration_ActivityRequestRules_RoundTrip(t *testing.T) {
 	var count int
 	if err := tx.QueryRow(ctx, "SELECT count(*) FROM activities").Scan(&count); err != nil || count != 1 {
 		t.Fatalf("upgraded rows: %d, %v", count, err)
+	}
+}
+
+func TestMigration_ActivityRequestRules_PreservesTableSettings(t *testing.T) {
+	up, down := migrationSQLFilesByTopic(t, "activity_request_rules")
+	pool := testdb.Open(t)
+	for _, tc := range []struct {
+		name  string
+		setup string
+	}{
+		{name: "pristine"},
+		{
+			name: "pre-hardened",
+			setup: `
+				ALTER TABLE public.user_files ENABLE ROW LEVEL SECURITY;
+				ALTER TABLE public.activity_events ENABLE ROW LEVEL SECURITY;
+				ALTER TABLE public.activity_events FORCE ROW LEVEL SECURITY;
+				CREATE POLICY preexisting_activity_events ON public.activity_events
+					FOR SELECT TO CURRENT_USER USING (false);`,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			tx, err := pool.Begin(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer tx.Rollback(ctx)
+			exec := func(step, sql string) {
+				t.Helper()
+				if _, err := tx.Exec(ctx, sql); err != nil {
+					t.Fatalf("%s: %v", step, err)
+				}
+			}
+
+			var targets []string
+			if err := tx.QueryRow(ctx, `
+				SELECT array_agg(c.relname::text ORDER BY c.relname)
+				FROM pg_catalog.pg_policy p
+				JOIN pg_catalog.pg_class c ON c.oid = p.polrelid
+				JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+				WHERE n.nspname = 'public' AND p.polname = 'request_account'
+				  AND (SELECT oid FROM pg_catalog.pg_roles
+				       WHERE rolname = public.skadia_db_role('skadia_request')) = ANY(p.polroles)
+			`).Scan(&targets); err != nil || len(targets) != 46 {
+				t.Fatalf("read request-policy targets: %d tables, %v", len(targets), err)
+			}
+
+			exec("initial downgrade", down)
+			if tc.setup != "" {
+				exec("prepare installation state", tc.setup)
+			}
+			tableSettings := func() string {
+				t.Helper()
+				var state string
+				if err := tx.QueryRow(ctx, `
+					SELECT jsonb_object_agg(c.relname, jsonb_build_object(
+						'enabled', c.relrowsecurity,
+						'forced', c.relforcerowsecurity,
+						'owner', pg_catalog.pg_get_userbyid(c.relowner),
+						'acl', (
+							SELECT jsonb_agg(to_jsonb(a) ORDER BY a.grantor, a.grantee, a.privilege_type)
+							FROM pg_catalog.aclexplode(COALESCE(c.relacl, pg_catalog.acldefault('r', c.relowner))) a
+						),
+						'policies', (
+							SELECT jsonb_agg(to_jsonb(p) ORDER BY p.policyname)
+							FROM pg_catalog.pg_policies p
+							WHERE p.schemaname = n.nspname AND p.tablename = c.relname
+						)))::text
+					FROM pg_catalog.pg_class c
+					JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+					WHERE n.nspname = 'public' AND c.relname::text = ANY($1::text[])
+				`, targets).Scan(&state); err != nil {
+					t.Fatalf("read table settings: %v", err)
+				}
+				return state
+			}
+			before := tableSettings()
+			for range 2 {
+				exec("upgrade", up)
+				exec("downgrade", down)
+				if got := tableSettings(); got != before {
+					t.Fatal("downgrade changed pre-upgrade table settings")
+				}
+			}
+		})
+	}
+}
+
+func TestMigration_ActivityRequestRules_DownIsOneStatement(t *testing.T) {
+	_, down := migrationSQLFilesByTopic(t, "activity_request_rules")
+	header, body, ok := strings.Cut(strings.TrimSpace(down), "\n")
+	if !ok {
+		t.Fatal("downgrade has no dollar-quoted DO block")
+	}
+	delimiter, ok := strings.CutPrefix(strings.TrimSpace(header), "DO ")
+	if !ok || len(delimiter) < 2 || !strings.HasPrefix(delimiter, "$") || !strings.HasSuffix(delimiter, "$") {
+		t.Fatal("downgrade must begin with a dollar-quoted DO block")
+	}
+	// A manual client may continue to the next statement after an error.
+	// Keep every rollback mutation inside the snapshot validation block.
+	_, tail, ok := strings.Cut(body, delimiter)
+	if !ok || strings.TrimSpace(tail) != ";" {
+		t.Fatal("downgrade must not contain statements outside the guarded DO block")
+	}
+}
+
+func TestMigration_ActivityRequestRules_RejectsInvalidRollbackSnapshot(t *testing.T) {
+	_, down := migrationSQLFilesByTopic(t, "activity_request_rules")
+	pool := testdb.Open(t)
+	for _, tc := range []struct {
+		name, setup, want string
+	}{
+		{
+			name:  "missing",
+			setup: "DROP TABLE public.skadia_previous_request_rls",
+			want:  "RLS snapshot is missing",
+		},
+		{
+			name:  "incomplete",
+			setup: "DELETE FROM public.skadia_previous_request_rls WHERE relation_name = 'activity_events'",
+			want:  "RLS snapshot does not match installed policies",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			tx, err := pool.Begin(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer tx.Rollback(ctx)
+			if _, err := tx.Exec(ctx, tc.setup); err != nil {
+				t.Fatal(err)
+			}
+			attempt, err := tx.Begin(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, downErr := attempt.Exec(ctx, down)
+			if err := attempt.Rollback(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if downErr == nil || !strings.Contains(downErr.Error(), tc.want) {
+				t.Fatalf("downgrade error = %v, want %q", downErr, tc.want)
+			}
+
+			var intact bool
+			if err := tx.QueryRow(ctx, `
+				SELECT (SELECT relrowsecurity FROM pg_catalog.pg_class
+				        WHERE oid = 'public.activity_events'::regclass)
+				   AND EXISTS (SELECT FROM pg_catalog.pg_policy
+				               WHERE polrelid = 'public.activity_events'::regclass
+				                 AND polname = 'request_account')
+				   AND EXISTS (SELECT FROM pg_catalog.pg_roles
+				               WHERE rolname = public.skadia_db_role('skadia_request'))
+			`).Scan(&intact); err != nil || !intact {
+				t.Fatalf("failed downgrade changed migration state: intact=%v, %v", intact, err)
+			}
+		})
 	}
 }

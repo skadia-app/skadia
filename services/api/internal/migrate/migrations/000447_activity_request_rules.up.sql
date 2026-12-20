@@ -1,8 +1,29 @@
--- Refuse to adopt a pre-existing cluster role, including one with memberships.
+-- Installation-local rollback state. Store names rather than catalog OIDs
+-- so a full database backup can restore the snapshot.
+CREATE TABLE public.skadia_previous_request_rls (
+    relation_name name PRIMARY KEY,
+    was_enabled boolean NOT NULL
+);
+REVOKE ALL ON TABLE public.skadia_previous_request_rls FROM PUBLIC;
+
 DO $$
 DECLARE
     scoped name := public.skadia_db_role('skadia_request');
+    grantee name;
 BEGIN
+    -- Do not let installation defaults expose rollback state to other roles.
+    FOR grantee IN
+        SELECT DISTINCT r.rolname
+        FROM pg_catalog.pg_class c
+        CROSS JOIN LATERAL pg_catalog.aclexplode(c.relacl) a
+        JOIN pg_catalog.pg_roles r ON r.oid = a.grantee
+        WHERE c.oid = 'public.skadia_previous_request_rls'::regclass
+          AND a.grantee <> c.relowner
+    LOOP
+        EXECUTE format('REVOKE ALL ON TABLE public.skadia_previous_request_rls FROM %I', grantee);
+    END LOOP;
+
+    -- Refuse to adopt a pre-existing cluster role, including one with memberships.
     EXECUTE format('CREATE ROLE %I NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS', scoped);
     EXECUTE format('COMMENT ON ROLE %I IS %L', scoped, 'Skadia database role for ' || current_database());
     EXECUTE format('GRANT USAGE ON SCHEMA public TO %I', scoped);
@@ -31,6 +52,16 @@ DECLARE
     write_check text;
     fk record;
 BEGIN
+    -- Hold the same lock as ENABLE across the pre-state read and schema change.
+    EXECUTE format('LOCK TABLE ONLY %s IN ACCESS EXCLUSIVE MODE', target);
+    INSERT INTO public.skadia_previous_request_rls (relation_name, was_enabled)
+    SELECT c.relname, c.relrowsecurity
+    FROM pg_class c
+    WHERE c.oid = target AND c.relnamespace = 'public'::regnamespace;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'Cannot record request RLS state outside public: %', target;
+    END IF;
+
     IF direct THEN
         predicate := $expr$user_id = NULLIF(current_setting('app.current_user_id', true), '')::uuid$expr$;
     ELSE
