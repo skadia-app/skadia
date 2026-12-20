@@ -619,10 +619,84 @@ func lockRecordingGroupForUpdate(ctx context.Context, tx pgx.Tx, userID, groupID
 	if !acquired {
 		return ErrFusionOperationInProgress
 	}
+	return lockOwnedRecordingGroupAndMembersTx(ctx, tx, userID, groupID, false)
+}
 
+// LockRecordingGroupForFusionTx takes the owned group row before any member
+// activity row. The caller must already hold the per-user fusion lock. Do
+// not wait on a member while holding the group: multisport ungroup can hold
+// that activity first and need the group when its memberships are removed.
+func LockRecordingGroupForFusionTx(ctx context.Context, tx pgx.Tx, userID, groupID string) error {
+	return lockOwnedRecordingGroupAndMembersTx(ctx, tx, userID, groupID, true)
+}
+
+// LockAdHocFusionSourcesTx takes every affected group lock before any source
+// or peer activity lock. Ad-hoc fusion detaches sources, which can dissolve
+// their groups. Lock the group rows strongly enough to delete them without
+// upgrading against a concurrent join's FK lock. The caller must already hold
+// the per-user fusion lock, and roll back on any error.
+func LockAdHocFusionSourcesTx(ctx context.Context, tx pgx.Tx, userID string, sourceIDs []string, sourceCount int) error {
+	rows, err := tx.Query(ctx, `SELECT g.id::text FROM recording_groups g
+		WHERE g.user_id = $1 AND EXISTS (
+			SELECT 1 FROM recording_group_members m WHERE m.group_id = g.id AND m.activity_id = ANY($2::uuid[])
+		) ORDER BY g.id FOR UPDATE OF g NOWAIT`, userID, sourceIDs)
+	if err != nil {
+		return fmt.Errorf("lock source recording groups: %w", err)
+	}
+	groupIDs, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return fmt.Errorf("lock source recording groups: %w", err)
+	}
+
+	// Group cleanup can update unselected peers as well as requested sources.
+	// Do not wait on any activity while holding its group. FOR UPDATE also
+	// fences new membership rows' FK locks until the visibility change commits.
+	rows, err = tx.Query(ctx, `SELECT a.id = ANY($2::uuid[]) FROM activities a
+		WHERE a.user_id = $1 AND (a.id = ANY($2::uuid[]) OR EXISTS (
+			SELECT 1 FROM recording_group_members m WHERE m.activity_id = a.id AND m.group_id = ANY($3::uuid[])
+		)) ORDER BY a.id FOR UPDATE OF a NOWAIT`, userID, sourceIDs, groupIDs)
+	if err != nil {
+		return fmt.Errorf("lock ad-hoc fusion activities: %w", err)
+	}
+	locked, err := pgx.CollectRows(rows, pgx.RowTo[bool])
+	if err != nil {
+		return fmt.Errorf("lock ad-hoc fusion activities: %w", err)
+	}
+	lockedSources := 0
+	for _, source := range locked {
+		if source {
+			lockedSources++
+		}
+	}
+	if lockedSources != sourceCount {
+		return ErrNotFound
+	}
+
+	// At READ COMMITTED, a membership may have committed between the group
+	// discovery and the activity locks. Start over rather than take a group
+	// lock after taking the activity locks.
+	var changed bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (
+		SELECT 1 FROM recording_group_members m JOIN activities a ON a.id = m.activity_id
+		WHERE a.user_id = $1 AND a.id = ANY($2::uuid[])
+		AND NOT EXISTS (SELECT 1 FROM unnest($3::uuid[]) AS locked(id) WHERE locked.id = m.group_id)
+	)`, userID, sourceIDs, groupIDs).Scan(&changed); err != nil {
+		return fmt.Errorf("recheck source recording groups: %w", err)
+	}
+	if changed {
+		return ErrFusionSourceGroupChanged
+	}
+	return nil
+}
+
+func lockOwnedRecordingGroupAndMembersTx(ctx context.Context, tx pgx.Tx, userID, groupID string, forFusion bool) error {
+	groupLock, memberLock := "FOR UPDATE", "FOR UPDATE OF a"
+	if forFusion {
+		groupLock, memberLock = "FOR NO KEY UPDATE", "FOR UPDATE OF a NOWAIT"
+	}
 	var lockedID string
 	if err := tx.QueryRow(ctx,
-		`SELECT id::text FROM recording_groups WHERE id = $1 AND user_id = $2 FOR UPDATE`,
+		`SELECT id::text FROM recording_groups WHERE id = $1 AND user_id = $2 `+groupLock,
 		groupID, userID,
 	).Scan(&lockedID); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -637,8 +711,7 @@ func lockRecordingGroupForUpdate(ctx context.Context, tx pgx.Tx, userID, groupID
 		  JOIN activities a ON a.id = rgm.activity_id
 		 WHERE rgm.group_id = $1
 		   AND a.user_id = $2
-		 ORDER BY a.id
-		   FOR UPDATE OF a`, groupID, userID); err != nil {
+		 ORDER BY a.id `+memberLock, groupID, userID); err != nil {
 		return fmt.Errorf("lock recording group members: %w", err)
 	}
 	return nil

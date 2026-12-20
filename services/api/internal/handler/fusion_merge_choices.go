@@ -2,8 +2,11 @@ package handler
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
+
+	"github.com/jackc/pgx/v5"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
 )
@@ -32,18 +35,87 @@ func (h *Handler) applyFusionSelections(ctx context.Context, tx database.Querier
 		}
 	}
 
+	gearWarnings, err := h.applyFusionGear(ctx, tx, p)
+	if err != nil {
+		return nil, err
+	}
+	warnings = append(warnings, gearWarnings...)
+
+	return append(warnings, applyFusionTags(ctx, tx, p)...), nil
+}
+
+// applyFusionGear copies the primary gear assignment from the chosen gear
+// source to the merged activity. Unlike title and cached tag names, gear lives
+// in activity_gear_assignments and is not seeded by createMergedActivity.
+// Source assignments are read inside tx so gear edits committed before the
+// gear read are observed rather than stale pre-transaction assignments.
+//
+// Default behavior:
+//   - If gear_source is omitted, the metadata source's primary gear is copied.
+//   - If gear_source points to a source without primary gear, the merged
+//     activity retains the metadata source's primary gear (if any) and emits a
+//     warning when that fallback applies.
+//   - If neither has primary gear, no assignment row is written.
+func (h *Handler) applyFusionGear(ctx context.Context, tx database.Querier, p fusionFinalizeParams) ([]string, error) {
+	var chosenID, gearID string
+	fallbackFromEmpty := false
+
 	if p.gearSource != nil {
-		if src, ok := p.activities[*p.gearSource]; ok {
-			if src.GearID == nil {
-				slog.Info("fusion-merge: gearSource has no gear_id set, merged activity retains metadata-source gear",
-					"gear_source", *p.gearSource)
-			} else if w := h.copyGearIfPresent(ctx, tx, p.merged.ID, src.ID, src.GearID); w != "" {
-				warnings = append(warnings, w)
-			}
+		if src, ok := p.activities[*p.gearSource]; !ok || src == nil {
+			return nil, fmt.Errorf("gear-source %s not found in activities map", *p.gearSource)
+		}
+		var err error
+		gearID, err = lookupPrimaryGearTx(ctx, tx, *p.gearSource)
+		if err != nil {
+			return nil, fmt.Errorf("lookup primary gear for source %s: %w", *p.gearSource, err)
+		}
+		if gearID != "" {
+			chosenID = *p.gearSource
+		} else if *p.gearSource != p.metadataSourceID {
+			fallbackFromEmpty = true
 		}
 	}
 
-	return append(warnings, applyFusionTags(ctx, tx, p)...), nil
+	if gearID == "" && p.metadataSourceID != "" && (p.gearSource == nil || *p.gearSource != p.metadataSourceID) {
+		var err error
+		gearID, err = lookupPrimaryGearTx(ctx, tx, p.metadataSourceID)
+		if err != nil {
+			return nil, fmt.Errorf("lookup primary gear for metadata source %s: %w", p.metadataSourceID, err)
+		}
+		if gearID != "" {
+			chosenID = p.metadataSourceID
+		}
+	}
+
+	if gearID == "" {
+		return nil, nil
+	}
+	if w := h.copyGearIfPresent(ctx, tx, p.merged.ID, chosenID, &gearID); w != "" {
+		return []string{w}, nil
+	}
+	if fallbackFromEmpty {
+		slog.Info("fusion-merge: gearSource has no gear_id set, merged activity retains metadata-source gear",
+			"gear_source", *p.gearSource)
+		return []string{"gear-source has no gear — merged activity retains its default gear"}, nil
+	}
+	return nil, nil
+}
+
+func lookupPrimaryGearTx(ctx context.Context, tx database.Querier, activityID string) (string, error) {
+	var gearID string
+	err := tx.QueryRow(ctx, `
+		SELECT gear_id::text
+		FROM activity_gear_assignments
+		WHERE activity_id = $1::uuid AND role_key = 'primary'
+		LIMIT 1`, activityID,
+	).Scan(&gearID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	return gearID, nil
 }
 
 // The activity row already holds the metadata source's tag names. Its
@@ -206,32 +278,53 @@ func fusionMergeActivityTags(ctx context.Context, q database.Querier, targetID, 
 	return warnings, nil
 }
 
-// copyGearIfPresent copies the gear from a source activity to the merged activity
-// by upserting the merged activity's primary aga row. Also flips has_edits=true.
-// Non-fatal: gear is user-visible but can be reassigned manually after merge.
-// The guard on gearID prevents an unnecessary write when the source has no gear set.
+// copyGearIfPresent copies the primary gear from a source activity to the
+// merged activity by upserting the merged activity's primary aga row inside a
+// savepoint. createMergedActivity already sets has_edits = true.
+// Non-fatal: gear is user-visible but can be reassigned manually after merge,
+// and the savepoint keeps the enclosing merge transaction usable on SQL error.
 // Returns a non-empty warning string if the copy failed; returns "" on success.
 func (h *Handler) copyGearIfPresent(ctx context.Context, tx database.Querier, mergedID, srcID string, gearID *string) string {
 	if gearID == nil || *gearID == "" {
 		return ""
 	}
+	const warning = "gear could not be copied — please reassign it manually after merge"
+	if _, err := tx.Exec(ctx, "SAVEPOINT fusion_gear_copy"); err != nil {
+		slog.Warn("fusion-merge: SAVEPOINT fusion_gear_copy failed",
+			"action", "fusion_merge_gear_copy_savepoint_failed",
+			"merged_id", mergedID,
+			"src", srcID,
+			"error", err)
+		return warning
+	}
 	if err := database.SetPrimaryGearForActivityTx(ctx, tx, mergedID, *gearID, "fusion"); err != nil {
+		if _, rbErr := tx.Exec(ctx, "ROLLBACK TO SAVEPOINT fusion_gear_copy"); rbErr != nil {
+			slog.Warn("fusion-merge: ROLLBACK TO SAVEPOINT fusion_gear_copy failed",
+				"action", "fusion_merge_gear_copy_rollback_failed",
+				"merged_id", mergedID,
+				"src", srcID,
+				"error", rbErr)
+		}
+		if _, relErr := tx.Exec(ctx, "RELEASE SAVEPOINT fusion_gear_copy"); relErr != nil {
+			slog.Warn("fusion-merge: RELEASE SAVEPOINT fusion_gear_copy failed",
+				"action", "fusion_merge_gear_copy_release_failed",
+				"merged_id", mergedID,
+				"src", srcID,
+				"error", relErr)
+		}
 		slog.Warn("fusion-merge: gear copy failed",
 			"action", "fusion_merge_gear_copy_nonfatal",
 			"merged_id", mergedID,
 			"src", srcID,
 			"error", err)
-		return "gear could not be copied — please reassign it manually after merge"
+		return warning
 	}
-	if _, err := tx.Exec(ctx,
-		`UPDATE activities SET has_edits = true WHERE id = $1`,
-		mergedID,
-	); err != nil {
-		slog.Warn("fusion-merge: has_edits flip after gear copy failed",
+	if _, err := tx.Exec(ctx, "RELEASE SAVEPOINT fusion_gear_copy"); err != nil {
+		slog.Warn("fusion-merge: RELEASE SAVEPOINT fusion_gear_copy failed",
+			"action", "fusion_merge_gear_copy_release_failed",
 			"merged_id", mergedID,
 			"src", srcID,
 			"error", err)
-		return "gear could not be copied — please reassign it manually after merge"
 	}
 	return ""
 }
