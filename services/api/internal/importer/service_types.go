@@ -1,6 +1,9 @@
 package importer
 
-import "time"
+import (
+	"context"
+	"time"
+)
 
 // ImportMetadata carries platform-specific identifiers from the platform importer.
 type ImportMetadata struct {
@@ -11,6 +14,15 @@ type ImportMetadata struct {
 	SourcePlatform   string           // "garmin" | "strava" | "komoot" | "webui" | "url" | "hotfolder"
 	ParentID         string           // non-empty for multisport child activities
 	ConflictStrategy ConflictStrategy // "enrich_missing" | "replace_all" | "skip" — empty = enrich_missing
+	// ImportGearIDs are resolved for this owner and applied to the multisport parent
+	// under the parent lock when no per-leg gear is assigned.
+	ImportGearIDs []string
+	// ImportGearUnavailable marks the gear rule source unavailable on the multisport
+	// parent when the platform assignment source could not be read.
+	ImportGearUnavailable bool
+	// StoreOriginal, when set and fileID is empty, is invoked by ProcessMultisport
+	// only after duplicate and conflict checks confirm the original must be stored.
+	StoreOriginal func(ctx context.Context) (string, error)
 }
 
 // ActivityResult is returned by ProcessActivity.

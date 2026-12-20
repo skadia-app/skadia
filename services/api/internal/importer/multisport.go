@@ -127,6 +127,18 @@ func (s *Service) ProcessMultisport(
 			return nil, fmt.Errorf("link recording identifiers: %w", err)
 		}
 	}
+	// storeOriginal stores the file once it is certain that it is needed.
+	storeOriginal := func() error {
+		if fileID != "" || meta.StoreOriginal == nil {
+			return nil
+		}
+		storedID, err := meta.StoreOriginal(ctx)
+		if err != nil {
+			return fmt.Errorf("store multisport original: %w", err)
+		}
+		fileID = storedID
+		return nil
+	}
 	if parent.SportType != "multisport" {
 		// Re-uploading a legacy merged recording must not change its shape
 		// or apply an individual leg over the stored activity.
@@ -141,6 +153,8 @@ func (s *Service) ProcessMultisport(
 			return nil, fmt.Errorf("cannot replace a single recording with multiple sports")
 		}
 		merged[0].FileHash = fileHash
+		merged[0].ImportGearIDs = meta.ImportGearIDs
+		merged[0].ImportGearUnavailable = meta.ImportGearUnavailable
 		if !resuming && meta.ConflictStrategy != StrategyReplaceAll {
 			count, err := EnrichActivity(ctx, s.DB, parent.ID, parent, merged[0])
 			if err != nil {
@@ -150,6 +164,9 @@ func (s *Service) ProcessMultisport(
 				result.Status = "enriched"
 			}
 			return result, nil
+		}
+		if err := storeOriginal(); err != nil {
+			return nil, err
 		}
 		if parent.FileID != nil && (s.ShadowFS == nil || fileID == "") {
 			return nil, fmt.Errorf("cannot replace merged recording without storing its original")
@@ -223,6 +240,12 @@ func (s *Service) ProcessMultisport(
 		}
 	}
 	replace := different && meta.ConflictStrategy == StrategyReplaceAll
+	linkOriginal := !different && (parent.FileID == nil || meta.ConflictStrategy == StrategyReplaceAll)
+	if replace || linkOriginal {
+		if err := storeOriginal(); err != nil {
+			return nil, err
+		}
+	}
 	if replace && parent.FileID != nil && (s.ShadowFS == nil || fileID == "") {
 		return nil, fmt.Errorf("cannot replace multisport recording without storing its original")
 	}
@@ -232,7 +255,7 @@ func (s *Service) ProcessMultisport(
 		}
 		parent.ImportPendingHash = &fileHash
 	}
-	if !different && s.ShadowFS != nil && fileID != "" && (parent.FileID == nil || meta.ConflictStrategy == StrategyReplaceAll) {
+	if linkOriginal && s.ShadowFS != nil && fileID != "" {
 		if err := s.DB.LinkActivityOriginalFile(ctx, parent.ID, fileID, format, filename); err != nil {
 			return nil, fmt.Errorf("link multisport original: %w", err)
 		}
@@ -287,7 +310,11 @@ func (s *Service) ProcessMultisport(
 				if !result.ParentCreated {
 					origin = repeatImport
 				}
-				if err := s.PostProcess(childCtx, userID, child.ActivityID, data, fileID, format, filename, origin); err != nil {
+				childFileID := fileID
+				if childFileID == "" && parent.FileID != nil {
+					childFileID = *parent.FileID
+				}
+				if err := s.PostProcess(childCtx, userID, child.ActivityID, data, childFileID, format, filename, origin); err != nil {
 					return nil, fmt.Errorf("postprocess multisport leg %d: %w", i+1, err)
 				}
 			}
@@ -321,7 +348,7 @@ func (s *Service) ProcessMultisport(
 		return nil, err
 	}
 	defer unlockParent()
-	if err := s.DB.BeginRuleGearImport(ctx, userID, parent.ID, ""); err != nil {
+	if err := s.DB.BeginRuleGearImport(ctx, userID, parent.ID, meta.ImportGearIDs...); err != nil {
 		return nil, err
 	}
 	gearFinished := false
@@ -330,6 +357,9 @@ func (s *Service) ProcessMultisport(
 			s.abortGearImport(ctx, userID, parent.ID)
 		}
 	}()
+	if err := s.DB.SetRuleSourcesUnavailable(ctx, userID, parent.ID, meta.ImportGearUnavailable && len(meta.ImportGearIDs) == 0 && parent.GearID == nil, "gear"); err != nil {
+		return nil, err
+	}
 	if processParent {
 		if err := s.DB.SetRuleSourcesUnavailable(ctx, userID, parent.ID, true, database.ImportRuleSources()...); err != nil {
 			return nil, err

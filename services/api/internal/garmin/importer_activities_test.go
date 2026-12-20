@@ -1,11 +1,25 @@
 package garmin
 
 import (
+	"archive/zip"
+	"context"
+	"io"
 	"os"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"testing"
 	"time"
+
+	"github.com/muktihari/fit/profile/mesgdef"
+	"github.com/muktihari/fit/profile/typedef"
+	"github.com/muktihari/fit/proto"
+
+	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/enrichment"
+	"github.com/skadia-app/skadia/services/api/internal/importer"
+	"github.com/skadia-app/skadia/services/api/internal/model"
+	"github.com/skadia-app/skadia/services/api/internal/shadowfs"
 )
 
 func TestLoadActivityIDMapShards(t *testing.T) {
@@ -144,4 +158,249 @@ func TestLoadActivityIDMapExcludesChildrenAndResolvesNearestWithin60s(t *testing
 	if got := resolveGarminActivityID(idMap, time.Unix(1720020017, 0)); got != 910008 {
 		t.Fatalf("unique closer neighbor (second) = %d, want 910008", got)
 	}
+}
+
+type noopWeatherFetcher struct{}
+
+func (noopWeatherFetcher) FetchReadings(context.Context, []enrichment.WeatherRequest) ([]model.WeatherReading, error) {
+	return nil, nil
+}
+
+type noopReverseGeocoder struct{}
+
+func (noopReverseGeocoder) Reverse(context.Context, *database.DB, string, float64, float64) (*enrichment.GeoResult, error) {
+	return nil, nil
+}
+
+type countingShadowFS struct {
+	shadowfs.ShadowFS
+	activityPuts int
+}
+
+func (c *countingShadowFS) Put(ctx context.Context, entry shadowfs.FileEntry, data io.Reader) (shadowfs.FileRecord, error) {
+	if entry.FileType == "activity" {
+		c.activityPuts++
+	}
+	return c.ShadowFS.Put(ctx, entry, data)
+}
+
+func encodeSyntheticMultisportFIT(t *testing.T, t0 time.Time) []byte {
+	t.Helper()
+
+	s1 := mesgdef.NewSession(nil)
+	s1.Sport = typedef.SportCycling
+	s1.StartTime = t0
+	s1.Timestamp = t0.Add(120 * time.Second)
+	s1.TotalElapsedTime = 120_000
+	s1.TotalTimerTime = 120_000
+	s1.TotalDistance = 100_000 // 1000 m
+
+	s2 := mesgdef.NewSession(nil)
+	s2.Sport = typedef.SportRunning
+	s2.StartTime = t0.Add(180 * time.Second)
+	s2.Timestamp = t0.Add(300 * time.Second)
+	s2.TotalElapsedTime = 120_000
+	s2.TotalTimerTime = 120_000
+	s2.TotalDistance = 50_000 // 500 m
+
+	makeRec := func(at time.Time, dist uint32) proto.Message {
+		r := mesgdef.NewRecord(nil)
+		r.Timestamp = at
+		r.Distance = dist
+		return r.ToMesg(nil)
+	}
+
+	raw, err := encodeSyntheticFIT([]proto.Message{
+		syntheticFileID(typedef.FileActivity, t0),
+		makeRec(t0, 0),
+		makeRec(t0.Add(60*time.Second), 50_000),
+		makeRec(t0.Add(120*time.Second), 100_000),
+		s1.ToMesg(nil),
+		makeRec(t0.Add(180*time.Second), 0),
+		makeRec(t0.Add(240*time.Second), 25_000),
+		makeRec(t0.Add(300*time.Second), 50_000),
+		s2.ToMesg(nil),
+	})
+	if err != nil {
+		t.Fatalf("encodeSyntheticFIT multisport: %v", err)
+	}
+	return raw
+}
+
+func writeZipFiles(t *testing.T, zipPath string, entries map[string][]byte) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(zipPath), 0o755); err != nil {
+		t.Fatalf("mkdir zip dir: %v", err)
+	}
+	f, err := os.Create(zipPath)
+	if err != nil {
+		t.Fatalf("create zip: %v", err)
+	}
+	zw := zip.NewWriter(f)
+	for name, content := range entries {
+		w, err := zw.Create(name)
+		if err != nil {
+			t.Fatalf("create zip entry %s: %v", name, err)
+		}
+		if _, err := w.Write(content); err != nil {
+			t.Fatalf("write zip entry %s: %v", name, err)
+		}
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatalf("close zip writer: %v", err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatalf("close zip file: %v", err)
+	}
+}
+
+func TestActivitiesImporterMultisportDateFilterGearAndDeferredShadowFS(t *testing.T) {
+	db, userID := garminGearTestDB(t)
+	ctx := context.Background()
+
+	t0 := time.Date(2026, 6, 15, 8, 0, 0, 0, time.UTC)
+	t0Ms := t0.UnixMilli()
+	leg2Ms := t0.Add(180 * time.Second).UnixMilli()
+
+	bike, err := db.CreateGear(ctx, userID, &model.GearCreate{Name: "Multi Bike", Type: "bike"})
+	if err != nil {
+		t.Fatalf("CreateGear bike: %v", err)
+	}
+	if err := db.SetGearGarminID(ctx, bike.ID, "1111aaaa-1111-1111-1111-111111111111"); err != nil {
+		t.Fatalf("SetGearGarminID bike: %v", err)
+	}
+	shoes, err := db.CreateGear(ctx, userID, &model.GearCreate{Name: "Multi Shoes", Type: "running_shoes"})
+	if err != nil {
+		t.Fatalf("CreateGear shoes: %v", err)
+	}
+	if err := db.SetGearGarminID(ctx, shoes.ID, "2222bbbb-2222-2222-2222-222222222222"); err != nil {
+		t.Fatalf("SetGearGarminID shoes: %v", err)
+	}
+
+	exportDir := t.TempDir()
+	msFIT := encodeSyntheticMultisportFIT(t, t0)
+	writeZipFiles(t,
+		filepath.Join(exportDir, "DI_CONNECT", "DI-Connect-Uploaded-Files", "UploadedFiles_0-_Part1.zip"),
+		map[string][]byte{"athlete@example.com_800001.fit": msFIT},
+	)
+
+	summaryPath := filepath.Join(exportDir, "DI_CONNECT", "DI-Connect-Fitness", "athlete_0_summarizedActivities.json")
+	if err := os.MkdirAll(filepath.Dir(summaryPath), 0o755); err != nil {
+		t.Fatalf("mkdir fitness: %v", err)
+	}
+	summaryJSON := `[{"summarizedActivitiesExport":[` +
+		`{"activityId":920001,"startTimeGmt":` + formatInt64(t0Ms) + `},` +
+		`{"activityId":920002,"parentId":920001,"startTimeGmt":` + formatInt64(t0Ms) + `},` +
+		`{"activityId":920003,"parentId":920001,"startTimeGmt":` + formatInt64(leg2Ms) + `}` +
+		`]}]`
+	if err := os.WriteFile(summaryPath, []byte(summaryJSON), 0o644); err != nil {
+		t.Fatalf("write summary: %v", err)
+	}
+	gearJSON := `[{
+		"gearDTOS": [
+			{"gearPk": 401, "uuid": "1111aaaa-1111-1111-1111-111111111111", "gearTypeName": "Bike", "gearStatusName": "active", "customMakeModel": "Multi Bike"},
+			{"gearPk": 402, "uuid": "2222bbbb-2222-2222-2222-222222222222", "gearTypeName": "Running Shoes", "gearStatusName": "active", "customMakeModel": "Multi Shoes"}
+		],
+		"gearActivityDTOs": {
+			"401": [{"activityId": 920002, "gearPk": 401}],
+			"402": [{"activityId": 920003, "gearPk": 402}]
+		}
+	}]`
+	if err := os.WriteFile(filepath.Join(exportDir, "DI_CONNECT", "DI-Connect-Fitness", "athlete_gear.json"), []byte(gearJSON), 0o644); err != nil {
+		t.Fatalf("write gear: %v", err)
+	}
+
+	storeDir := t.TempDir()
+	ufs := shadowfs.NewUnifiedShadowFS(db.Pool, shadowfs.NewLocalBackend(storeDir), nil, "local", storeDir, shadowfs.NewSchemaRenderer(), nil, 1, 50<<20, "", "", "")
+	fs := &countingShadowFS{ShadowFS: ufs}
+	svc := importer.NewService(db, fs, nil)
+	svc.Stage1Deps = &enrichment.Stage1Deps{Weather: noopWeatherFetcher{}, Geocoder: noopReverseGeocoder{}}
+	t.Cleanup(svc.Close)
+
+	imp := &ActivitiesImporter{}
+
+	// 1. DateFrom after the multisport start must skip before ShadowFS.Put.
+	afterStart := t0.Add(time.Hour)
+	resFiltered, err := imp.Import(ctx, ImportParams{
+		Source:        NewDirSource(exportDir),
+		UserID:        userID,
+		DB:            db,
+		ShadowFS:      fs,
+		ImportService: svc,
+		Options:       importer.ImportOptions{DateFrom: &afterStart},
+	})
+	if err != nil {
+		t.Fatalf("date-filtered Import: %v", err)
+	}
+	if resFiltered.Imported != 0 || resFiltered.Skipped != 1 || len(resFiltered.Errors) != 0 {
+		t.Fatalf("date-filtered result = %+v, want imported=0 skipped=1 errors=0", resFiltered)
+	}
+	if fs.activityPuts != 0 {
+		t.Fatalf("activityPuts after date filter = %d, want 0", fs.activityPuts)
+	}
+
+	// 2. Full import stores the original once and links per-leg gear.
+	resFirst, err := imp.Import(ctx, ImportParams{
+		Source:        NewDirSource(exportDir),
+		UserID:        userID,
+		DB:            db,
+		ShadowFS:      fs,
+		ImportService: svc,
+		Options:       importer.ImportOptions{ConflictStrategy: importer.StrategySkip},
+	})
+	if err != nil {
+		t.Fatalf("first Import: %v", err)
+	}
+	if resFirst.Imported != 2 || len(resFirst.Errors) != 0 {
+		t.Fatalf("first import = %+v, want imported=2 errors=0", resFirst)
+	}
+	if fs.activityPuts != 1 {
+		t.Fatalf("activityPuts after first import = %d, want 1", fs.activityPuts)
+	}
+
+	parentID, err := db.GetActivityIDByGarminID(ctx, userID, 920001)
+	if err != nil || parentID == "" {
+		t.Fatalf("GetActivityIDByGarminID(920001) = %q, %v", parentID, err)
+	}
+	children, err := db.GetChildActivities(ctx, parentID)
+	if err != nil || len(children) != 2 {
+		t.Fatalf("GetChildActivities = %d, %v", len(children), err)
+	}
+	leg0, err := db.GetActivity(ctx, children[0].ID)
+	if err != nil {
+		t.Fatalf("GetActivity leg0: %v", err)
+	}
+	leg1, err := db.GetActivity(ctx, children[1].ID)
+	if err != nil {
+		t.Fatalf("GetActivity leg1: %v", err)
+	}
+	if leg0.GearID == nil || *leg0.GearID != bike.ID {
+		t.Fatalf("cycling leg GearID = %v, want %q", leg0.GearID, bike.ID)
+	}
+	if leg1.GearID == nil || *leg1.GearID != shoes.ID {
+		t.Fatalf("running leg GearID = %v, want %q", leg1.GearID, shoes.ID)
+	}
+
+	// 3. Re-importing the exact duplicate must NOT call ShadowFS.Put again.
+	resDup, err := imp.Import(ctx, ImportParams{
+		Source:        NewDirSource(exportDir),
+		UserID:        userID,
+		DB:            db,
+		ShadowFS:      fs,
+		ImportService: svc,
+		Options:       importer.ImportOptions{ConflictStrategy: importer.StrategySkip},
+	})
+	if err != nil {
+		t.Fatalf("duplicate Import: %v", err)
+	}
+	if resDup.Imported != 0 || resDup.Skipped != 1 || len(resDup.Errors) != 0 {
+		t.Fatalf("duplicate import = %+v, want imported=0 skipped=1 errors=0", resDup)
+	}
+	if fs.activityPuts != 1 {
+		t.Fatalf("activityPuts after duplicate import = %d, want 1", fs.activityPuts)
+	}
+}
+
+func formatInt64(v int64) string {
+	return strconv.FormatInt(v, 10)
 }

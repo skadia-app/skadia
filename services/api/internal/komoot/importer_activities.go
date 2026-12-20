@@ -106,12 +106,7 @@ func (i *ActivitiesImporter) Import(ctx context.Context, p KomootImportParams) (
 		tracker.Processing(ctx)
 
 		// Date filter
-		if p.Options.DateFrom != nil && tour.Date.Before(*p.Options.DateFrom) {
-			result.Skipped++
-			tracker.Skipped(ctx, "date_filtered", nil)
-			continue
-		}
-		if p.Options.DateTo != nil && tour.Date.After(*p.Options.DateTo) {
+		if !p.Options.InDateRange(tour.Date) {
 			result.Skipped++
 			tracker.Skipped(ctx, "date_filtered", nil)
 			continue

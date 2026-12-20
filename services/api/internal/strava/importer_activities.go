@@ -139,12 +139,7 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 		}
 
 		// --- Date filter ---
-		if params.Options.DateFrom != nil && startedAt.Before(*params.Options.DateFrom) {
-			result.Skipped++
-			tracker.Skipped(ctx, "date_filtered", nil)
-			continue
-		}
-		if params.Options.DateTo != nil && startedAt.After(*params.Options.DateTo) {
+		if !params.Options.InDateRange(startedAt) {
 			result.Skipped++
 			tracker.Skipped(ctx, "date_filtered", nil)
 			continue

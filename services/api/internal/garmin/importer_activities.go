@@ -138,15 +138,24 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 	}
 	slog.Info("garmin activities: found activity files", "count", total)
 
-	// Build a map from start time → real Garmin Connect activity ID.
+	// Build a map from start time → real Garmin Connect activity ID (plus child
+	// legs keyed by parent ID so multisport leg gear can be resolved too).
 	// UploadedFiles filenames contain upload file IDs, not the activity IDs shown
 	// in Garmin Connect URLs — the summarizedActivities JSON has the real IDs.
-	activityIDMap, idsOK := loadActivityIDMap(params.Source, result)
+	activityIDMap, childActivityIDs, idsOK := loadActivitySummaryIndex(params.Source, result)
 	gearAssignments, gearOK := loadGearActivityAssignments(params.Source, result)
 	gearByKey, err := loadGarminActivityGear(ctx, params, gearAssignments)
 	if err != nil {
 		slog.Warn("garmin activities: cannot load gear", "reason", importutil.LogReason(err))
 		return result, fmt.Errorf("load activity gear: %w", err)
+	}
+
+	// importGear returns the linked gear of an exported activity and whether the
+	// export left its assignment unknown.
+	importGear := func(garminActivityID int64) ([]string, bool) {
+		groups := gearAssignments[garminActivityID]
+		gearIDs := resolveGarminActivityGear(gearByKey, groups)
+		return gearIDs, len(gearIDs) == 0 && (!gearOK || (!idsOK && len(gearAssignments) != 0) || len(groups) != 0)
 	}
 
 	// Files are ordered by archive, so only one reader needs to stay open.
@@ -239,38 +248,64 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 				data = sessions[0]
 			}
 			if len(sessions) > 1 {
-				// Multisport detected — route through ProcessMultisport
+				// Date filter before hashing, gear lookup, or storing the original.
+				if !params.Options.InDateRange(sessions[0].StartedAt) {
+					result.Skipped++
+					tracker.Skipped(ctx, "date_filtered", nil)
+					continue
+				}
+
+				for _, leg := range sessions {
+					if leg.Source == "" {
+						leg.Source = "Garmin"
+					}
+				}
+
+				// Multisport detected — route through ProcessMultisport.
 				hashArr := sha256.Sum256(fileBytes)
 				hashStr := hex.EncodeToString(hashArr[:])
 				tracker.SetFileHash(ctx, hashStr)
-				// Upload file via ShadowFS.
-				var msFileID string
-				if params.ShadowFS != nil {
-					rec, putErr := params.ShadowFS.Put(ctx, shadowfs.FileEntry{
-						UserID:      params.UserID,
-						FileType:    "activity",
-						ContentType: "application/octet-stream",
-						FileName:    filepath.Base(ref.fileName), // L47: sanitize
-						SizeBytes:   int64(len(fileBytes)),
-						FileHash:    hashStr,
-						Tags:        shadowfs.ActivitySchemaTags(importer.MultisportActivitySchemaTagsInput("fit", "garmin", sessions)),
-					}, bytes.NewReader(fileBytes))
-					if putErr != nil {
-						reason := importutil.SafeErrorReason(putErr)
-						slog.Error("garmin activities: ShadowFS.Put multisport failed — skipping activity", "module", "activities", "index", current, "format", format, "reason", importutil.LogReason(putErr))
-						result.Errors = append(result.Errors, fmt.Sprintf("activity %d (%s): %s", current, format, reason))
-						tracker.Error(ctx, errors.New(reason))
-						continue
-					}
-					msFileID = rec.ID
-				}
 
+				parentGarminID := resolveGarminActivityID(activityIDMap, sessions[0].StartedAt)
 				meta := importer.ImportMetadata{
-					GarminActivityID: resolveGarminActivityID(activityIDMap, sessions[0].StartedAt),
+					GarminActivityID: parentGarminID,
 					SourcePlatform:   "garmin",
 					ConflictStrategy: params.Options.ConflictStrategy,
 				}
-				msResult, msErr := params.ImportService.ProcessMultisport(ctx, params.UserID, sessions, fileBytes, hashStr, msFileID, "fit", ref.fileName, meta)
+				legActivityIDs := childActivityIDs[parentGarminID]
+				legGear := false
+				for _, leg := range sessions {
+					leg.ImportGearIDs, leg.ImportGearUnavailable = importGear(resolveGarminActivityID(legActivityIDs, leg.StartedAt))
+					legGear = legGear || len(leg.ImportGearIDs) != 0
+				}
+				// Gear on the recording as a whole only counts when no leg names its own.
+				if !legGear {
+					meta.ImportGearIDs, meta.ImportGearUnavailable = importGear(parentGarminID)
+				}
+
+				// Defer ShadowFS.Put until ProcessMultisport confirms the original
+				// must actually be persisted (skipping duplicates without writing).
+				if params.ShadowFS != nil {
+					safeName := filepath.Base(ref.fileName) // L47: sanitize
+					tags := shadowfs.ActivitySchemaTags(importer.MultisportActivitySchemaTagsInput("fit", "garmin", sessions))
+					meta.StoreOriginal = func(putCtx context.Context) (string, error) {
+						rec, putErr := params.ShadowFS.Put(putCtx, shadowfs.FileEntry{
+							UserID:      params.UserID,
+							FileType:    "activity",
+							ContentType: "application/octet-stream",
+							FileName:    safeName,
+							SizeBytes:   int64(len(fileBytes)),
+							FileHash:    hashStr,
+							Tags:        tags,
+						}, bytes.NewReader(fileBytes))
+						if putErr != nil {
+							return "", putErr
+						}
+						return rec.ID, nil
+					}
+				}
+
+				msResult, msErr := params.ImportService.ProcessMultisport(ctx, params.UserID, sessions, fileBytes, hashStr, "", "fit", ref.fileName, meta)
 				if msErr != nil {
 					reason := importutil.SafeErrorReason(msErr)
 					slog.Warn("garmin activities: multisport import failed", "module", "activities", "index", current, "format", format, "sessions", len(sessions), "reason", importutil.LogReason(msErr))
@@ -316,12 +351,7 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 		}
 
 		// Date filter
-		if params.Options.DateFrom != nil && data.StartedAt.Before(*params.Options.DateFrom) {
-			result.Skipped++
-			tracker.Skipped(ctx, "date_filtered", nil)
-			continue
-		}
-		if params.Options.DateTo != nil && data.StartedAt.After(*params.Options.DateTo) {
+		if !params.Options.InDateRange(data.StartedAt) {
 			result.Skipped++
 			tracker.Skipped(ctx, "date_filtered", nil)
 			continue
@@ -344,9 +374,7 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 		}
 		// Like FIT multi-session imports, multisport GPX imports do not use archive gear links.
 		if data.SportType != "multisport" {
-			groups := gearAssignments[meta.GarminActivityID]
-			data.ImportGearIDs = resolveGarminActivityGear(gearByKey, groups)
-			data.ImportGearUnavailable = len(data.ImportGearIDs) == 0 && (!gearOK || (!idsOK && len(gearAssignments) != 0) || len(groups) != 0)
+			data.ImportGearIDs, data.ImportGearUnavailable = importGear(meta.GarminActivityID)
 		}
 		actResult, processErr := params.ImportService.ProcessActivity(ctx, params.UserID, data, fileBytes, meta)
 		if processErr != nil {
@@ -432,9 +460,16 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 // file and the first leg shares the parent's start timestamp.
 // Timestamps shared by multiple distinct top-level activities map to 0 (ambiguous).
 func loadActivityIDMap(src ExportSource, result *ImportResult) (map[int64]int64, bool) {
+	topLevel, _, complete := loadActivitySummaryIndex(src, result)
+	return topLevel, complete
+}
+
+// loadActivitySummaryIndex returns the map of loadActivityIDMap and, per parent
+// activity ID, the same kind of map for its legs.
+func loadActivitySummaryIndex(src ExportSource, result *ImportResult) (map[int64]int64, map[int64]map[int64]int64, bool) {
 	files, err := src.FindFiles("DI_CONNECT/DI-Connect-Fitness/*_summarizedActivities.json")
 	if err != nil || len(files) == 0 {
-		return nil, err == nil
+		return nil, nil, err == nil
 	}
 	type entry struct {
 		ActivityID   int64   `json:"activityId"`
@@ -445,6 +480,7 @@ func loadActivityIDMap(src ExportSource, result *ImportResult) (map[int64]int64,
 		Activities []entry `json:"summarizedActivitiesExport"`
 	}
 	m := make(map[int64]int64)
+	childrenByParent := make(map[int64]map[int64]int64)
 	complete := true
 	for fileIdx, f := range files {
 		var root fileRoot
@@ -456,10 +492,26 @@ func loadActivityIDMap(src ExportSource, result *ImportResult) (map[int64]int64,
 		}
 		for _, section := range root {
 			for _, a := range section.Activities {
-				if a.ActivityID <= 0 || a.StartTimeGmt <= 0 || a.ParentID > 0 {
+				if a.ActivityID <= 0 || a.StartTimeGmt <= 0 {
 					continue
 				}
 				ts := int64(a.StartTimeGmt / 1000)
+				if a.ParentID > 0 {
+					parentID := int64(a.ParentID)
+					childMap := childrenByParent[parentID]
+					if childMap == nil {
+						childMap = make(map[int64]int64)
+						childrenByParent[parentID] = childMap
+					}
+					if prev, exists := childMap[ts]; exists {
+						if prev != a.ActivityID {
+							childMap[ts] = 0
+						}
+						continue
+					}
+					childMap[ts] = a.ActivityID
+					continue
+				}
 				if prev, exists := m[ts]; exists {
 					if prev != a.ActivityID {
 						m[ts] = 0 // ambiguous — two distinct top-level activities with same start second
@@ -471,7 +523,7 @@ func loadActivityIDMap(src ExportSource, result *ImportResult) (map[int64]int64,
 		}
 	}
 	slog.Info("garmin activities: loaded summarizedActivities ID map", "entries", len(m))
-	return m, complete
+	return m, childrenByParent, complete
 }
 
 const garminActivityIDMatchWindowSec = 60

@@ -1,6 +1,8 @@
 package importer
 
 import (
+	"bytes"
+	"context"
 	"slices"
 	"strings"
 	"sync"
@@ -9,6 +11,7 @@ import (
 
 	"github.com/skadia-app/skadia/services/api/internal/fusion"
 	"github.com/skadia-app/skadia/services/api/internal/model"
+	"github.com/skadia-app/skadia/services/api/internal/shadowfs"
 )
 
 func TestMultisportRecordingIdentity(t *testing.T) {
@@ -230,5 +233,87 @@ func TestTier1LegacyLegComparesWallTime(t *testing.T) {
 	export.ElapsedTimeS += run.ElapsedTimeS
 	if match, err := CheckTier1(e.ctx, e.db, e.user, nil, &export, 0, 0, 0); err != nil || match != nil {
 		t.Fatalf("entire recording matched a leg: %+v, %v", match, err)
+	}
+}
+
+func TestProcessMultisportDefersStoreOriginalAndAppliesParentGear(t *testing.T) {
+	e := newIVEnv(t)
+	e.setSwitch(false)
+	storeDir := t.TempDir()
+	ufs := shadowfs.NewUnifiedShadowFS(e.db.Pool, shadowfs.NewLocalBackend(storeDir), nil, "local", storeDir, shadowfs.NewSchemaRenderer(), nil, 1, 50<<20, "", "", "")
+	e.svc.ShadowFS = ufs
+
+	gear, err := e.db.CreateGear(e.ctx, e.user, &model.GearCreate{Name: "Triathlon Bike", Type: "bike"})
+	if err != nil {
+		t.Fatalf("CreateGear: %v", err)
+	}
+
+	var storeCalls int
+	storeOriginal := func(ctx context.Context) (string, error) {
+		storeCalls++
+		rec, putErr := ufs.Put(ctx, shadowfs.FileEntry{
+			UserID:      e.user,
+			FileType:    "activity",
+			ContentType: "application/octet-stream",
+			FileName:    "multi.fit",
+			SizeBytes:   4,
+			FileHash:    "multi-deferred",
+		}, bytes.NewReader([]byte("test")))
+		if putErr != nil {
+			return "", putErr
+		}
+		return rec.ID, nil
+	}
+
+	makeLegs := func() []*model.ActivityData {
+		return []*model.ActivityData{
+			{FileFormat: "fit", SportType: "cycling", StartedAt: ivStart, EndedAt: ivStart.Add(2 * time.Minute), ElapsedTimeS: 120, MovingTimeS: 120, DistanceM: 1000},
+			{FileFormat: "fit", SportType: "running", StartedAt: ivStart.Add(3 * time.Minute), EndedAt: ivStart.Add(5 * time.Minute), ElapsedTimeS: 120, MovingTimeS: 120, DistanceM: 500},
+		}
+	}
+
+	first, err := e.svc.ProcessMultisport(e.ctx, e.user, makeLegs(), nil, "multi-deferred", "", "fit", "multi.fit", ImportMetadata{
+		GarminActivityID: 777001,
+		SourcePlatform:   "garmin",
+		ConflictStrategy: StrategyEnrichMissing,
+		ImportGearIDs:    []string{gear.ID},
+		StoreOriginal:    storeOriginal,
+	})
+	if err != nil {
+		t.Fatalf("first ProcessMultisport: %v", err)
+	}
+	if !first.ParentCreated || storeCalls != 1 {
+		t.Fatalf("first import ParentCreated=%v storeCalls=%d, want true and 1", first.ParentCreated, storeCalls)
+	}
+
+	parent, err := e.db.GetActivity(e.ctx, first.ParentID)
+	if err != nil {
+		t.Fatalf("GetActivity parent: %v", err)
+	}
+	if parent.FileID == nil || *parent.FileID == "" {
+		t.Fatal("parent FileID is nil after StoreOriginal")
+	}
+	if parent.GearID == nil || *parent.GearID != gear.ID {
+		t.Fatalf("parent GearID = %v, want %q", parent.GearID, gear.ID)
+	}
+
+	// Duplicate re-imports (skip and enrich_missing) must NOT call StoreOriginal again.
+	for _, strategy := range []ConflictStrategy{StrategySkip, StrategyEnrichMissing} {
+		dup, err := e.svc.ProcessMultisport(e.ctx, e.user, makeLegs(), nil, "multi-deferred", "", "fit", "multi.fit", ImportMetadata{
+			GarminActivityID: 777001,
+			SourcePlatform:   "garmin",
+			ConflictStrategy: strategy,
+			ImportGearIDs:    []string{gear.ID},
+			StoreOriginal:    storeOriginal,
+		})
+		if err != nil {
+			t.Fatalf("duplicate ProcessMultisport(%s): %v", strategy, err)
+		}
+		if dup.ParentCreated || dup.ParentID != first.ParentID {
+			t.Fatalf("duplicate (%s) = %+v, want existing parent %s", strategy, dup, first.ParentID)
+		}
+		if storeCalls != 1 {
+			t.Fatalf("storeCalls after duplicate (%s) = %d, want 1", strategy, storeCalls)
+		}
 	}
 }
