@@ -5,7 +5,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"encoding/xml"
 	"errors"
 	"fmt"
 	"io"
@@ -244,53 +243,10 @@ func (h *Handler) exportActivityBytes(ctx context.Context, activity *model.Activ
 	return nil, "", fmt.Errorf("unsupported format: %s", format)
 }
 
-// writeGPXBytes writes GPX data to w. Mirrors exportGPX in activities.go.
+// writeGPXBytes writes the activity GPX document to a ZIP-entry buffer.
 func writeGPXBytes(w *bytes.Buffer, activity *model.Activity, streams []model.StreamPoint) {
-	// Reuse the same XML structs defined in activities.go (same package).
-	name := "Activity"
-	if activity.Title != nil && *activity.Title != "" {
-		name = *activity.Title
-	}
-	gpx := gpxRoot{
-		Version:     "1.1",
-		Creator:     "Skadia",
-		Xmlns:       "http://www.topografix.com/GPX/1/1",
-		XmlnsGpxTpx: "http://www.garmin.com/xmlschemas/TrackPointExtension/v1",
-		Metadata:    gpxMeta{Time: activity.StartedAt.Format(time.RFC3339)},
-		Trk:         gpxTrack{Name: name},
-	}
-	var points []gpxPoint
-	for _, s := range streams {
-		if s.Lat == nil || s.Lng == nil {
-			continue
-		}
-		pt := gpxPoint{
-			Lat:  strconv.FormatFloat(*s.Lat, 'f', 7, 64),
-			Lon:  strconv.FormatFloat(*s.Lng, 'f', 7, 64),
-			Time: s.Time.Format(time.RFC3339),
-		}
-		if s.AltitudeM != nil {
-			ele := strconv.FormatFloat(*s.AltitudeM, 'f', 1, 64)
-			pt.Ele = &ele
-		}
-		if s.HeartRate != nil || s.PowerW != nil || s.Cadence != nil || s.TemperatureC != nil {
-			tpExt := &gpxTpExt{
-				HR:    s.HeartRate,
-				Cad:   s.Cadence,
-				Atemp: s.TemperatureC,
-			}
-			if s.PowerW != nil {
-				tpExt.PowerExt = &gpxPowerExt{Power: s.PowerW}
-			}
-			pt.Ext = &gpxExt{TrackPointExt: tpExt}
-		}
-		points = append(points, pt)
-	}
-	gpx.Trk.Seg.Points = points
 	w.WriteString(`<?xml version="1.0" encoding="UTF-8"?>`)
-	enc := xml.NewEncoder(w)
-	enc.Indent("", "  ")
-	if err := enc.Encode(gpx); err != nil {
+	if err := encodeActivityGPX(w, activity, streams); err != nil {
 		slog.Warn("gpx export: encode failed", "error", err, "activity_id", activity.ID)
 	}
 }
