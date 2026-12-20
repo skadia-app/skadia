@@ -54,37 +54,38 @@ export async function apiClient<T>(path: string, options: RequestOptions = {}): 
 // Streaming callers consume the body themselves after the usual session and status checks.
 export async function apiResponse(path: string, options: RequestOptions = {}): Promise<Response> {
   const session = authSession
-  const response = await doFetch(path, options)
+  const response = await authenticatedResponse(
+    () => doFetch(path, options),
+    options.retryAfterRefresh ?? isIdempotentMethod(options.method),
+  )
+  if (session !== authSession) throw new ApiError(401, 'Unauthorized')
+  // Only successful responses update the ETag cache. Callers must explicitly
+  // accept the server state after a precondition failure before retrying a write.
+  maybeStoreETag(path, response, options)
+  return response
+}
+
+async function authenticatedResponse(send: () => Promise<Response>, retryAfterRefresh: boolean): Promise<Response> {
+  const session = authSession
+  const response = await send()
   if (session !== authSession) throw new ApiError(401, 'Unauthorized')
 
-  if (response.status === 401) {
-    const refreshed = await refreshToken()
-    if (!refreshed || session !== authSession) {
-      if (!getToken()) redirectToLogin()
-      throw new ApiError(401, 'Unauthorized')
-    }
-    if (options.retryAfterRefresh ?? isIdempotentMethod(options.method)) {
-      const retry = await doFetch(path, options)
-      if (session !== authSession) throw new ApiError(401, 'Unauthorized')
-      if (!retry.ok) throw await apiErrorFromResponse(retry)
-      maybeStoreETag(path, retry, options)
-      return retry
-    }
-    throw await apiErrorFromResponse(response)
+  if (response.status !== 401) {
+    if (!response.ok) throw await apiErrorFrom412OrResponse(response)
+    return response
   }
 
-  if (!response.ok) {
-    // 412: do NOT update the ETag cache. Updating it here would silently allow
-    // a second save attempt (with the stale local edits still in state) to pass
-    // the precondition check, overwriting the concurrent change. The caller
-    // must explicitly accept the conflict body and advance the cache via
-    // storeETagForPath() before the next write is permitted.
-    throw await apiErrorFrom412OrResponse(response)
+  const refreshed = await refreshToken()
+  if (!refreshed || session !== authSession) {
+    if (!getToken()) redirectToLogin()
+    throw new ApiError(401, 'Unauthorized')
   }
+  if (!retryAfterRefresh) throw await apiErrorFromResponse(response)
 
-  maybeStoreETag(path, response, options)
-
-  return response
+  const retry = await send()
+  if (session !== authSession) throw new ApiError(401, 'Unauthorized')
+  if (!retry.ok) throw await apiErrorFromResponse(retry)
+  return retry
 }
 
 async function parseApiSuccess<T>(response: Response): Promise<T> {
@@ -460,29 +461,21 @@ export async function apiDownload(
   options?: { method?: string; body?: unknown },
 ): Promise<{ blob: Blob; filename?: string; headers: Headers }> {
   const session = authSession
-  const token = getToken()
   const url = resolveDownloadUrl(path)
   const method = options?.method ?? 'GET'
-  const headers: Record<string, string> = {}
-  if (token) headers['Authorization'] = `Bearer ${token}`
-  if (method === 'POST' && options?.body !== undefined) {
-    headers['Content-Type'] = 'application/json'
-  }
-  const res = await fetch(url, {
-    method,
-    headers,
-    credentials: 'include',
-    cache: 'no-cache',
-    body: method === 'POST' && options?.body !== undefined ? JSON.stringify(options.body) : undefined,
-  })
-  if (session !== authSession) throw new ApiError(401, 'Unauthorized')
-  if (res.status === 401 && token === getToken()) {
-    clearToken()
-    redirectToLogin()
-    throw new ApiError(401, 'Unauthorized')
-  }
-  if (!res.ok) throw new ApiError(res.status, await res.text())
+  const body = method === 'POST' && options?.body !== undefined ? JSON.stringify(options.body) : undefined
+  const res = await authenticatedResponse(
+    () => {
+      const token = getToken()
+      const headers: Record<string, string> = {}
+      if (token) headers['Authorization'] = `Bearer ${token}`
+      if (body !== undefined) headers['Content-Type'] = 'application/json'
+      return fetch(url, { method, headers, credentials: 'include', cache: 'no-cache', body })
+    },
+    method === 'GET' || method === 'HEAD',
+  )
   const blob = await res.blob()
+  if (session !== authSession) throw new ApiError(401, 'Unauthorized')
   const filename = parseContentDisposition(res.headers.get('Content-Disposition'))
   return { blob, filename, headers: res.headers }
 }
