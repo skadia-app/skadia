@@ -1,0 +1,8 @@
+{
+  "name": "skadia-maintainability",
+  "private": true,
+  "dependencies": {
+    "jscpd": "5.4.4",
+    "knip": "6.57.0"
+  }
+}

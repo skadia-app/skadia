@@ -93,6 +93,17 @@ updates:
     open-pull-requests-limit: 2
     labels: [dependencies, python, ci]
 
+  # Analysis tools run only on pull requests.
+  - package-ecosystem: npm
+    directory: /.github/maintainability
+    schedule:
+      interval: weekly
+      day: monday
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 2
+    labels: [dependencies, ci]
+
   # Frontend npm.
   - package-ecosystem: npm
     directory: /frontend

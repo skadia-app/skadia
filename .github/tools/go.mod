@@ -6,7 +6,9 @@ toolchain go1.27.5
 
 tool (
 	github.com/boumenot/gocover-cobertura
+	github.com/fzipp/gocyclo/cmd/gocyclo
 	github.com/golangci/golangci-lint/v2/cmd/golangci-lint
+	github.com/uudashr/gocognit/cmd/gocognit
 	golang.org/x/vuln/cmd/govulncheck
 )
 
