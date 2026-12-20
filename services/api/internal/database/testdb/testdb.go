@@ -227,3 +227,17 @@ func buildReadonlyDSN(dsn, role, password string) (string, error) {
 func pgQuoteLiteral(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", "''") + "'"
 }
+
+// SetRequestAccount assumes the installation's request role for the current
+// transaction. An empty userID clears the account. Rollback (including to a
+// savepoint) restores both settings without changing the pool's login.
+func SetRequestAccount(t testing.TB, tx pgx.Tx, userID string) {
+	t.Helper()
+	role := dbrole.ForDatabase(dbrole.Request, tx.Conn().Config().Database)
+	if _, err := tx.Exec(t.Context(), "SET LOCAL ROLE "+pgx.Identifier{role}.Sanitize()); err != nil {
+		t.Fatalf("set request role: %v", err)
+	}
+	if _, err := tx.Exec(t.Context(), "SET LOCAL app.current_user_id = "+pgQuoteLiteral(userID)); err != nil {
+		t.Fatalf("set request account: %v", err)
+	}
+}

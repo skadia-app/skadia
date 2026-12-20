@@ -4,17 +4,19 @@ package migrations_test
 //
 // Asserts:
 //   - skadia_readonly with one user's current_user_id cannot see the other user's rows
-//   - each of the five new tables has exactly one policy (SELECT for skadia_readonly)
+//   - the complete set of role-specific policies on the five tables
 //   - activity_gear_assignments_user_match trigger rejects cross-user inserts
 //   - gear_component_swap_events_user_match trigger rejects cross-user inserts
 
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbrole"
 )
 
 // TestRLSPolicySelect_ActivityGearAssignments verifies that skadia_readonly
@@ -96,70 +98,26 @@ func TestRLSPolicySelect_ActivityGearAssignments(t *testing.T) {
 	}
 }
 
-// TestRLSOnlySelectPoliciesForGearTables asserts that each of the five tables
-// has exactly one policy, and that policy is SELECT for skadia_readonly.
-func TestRLSOnlySelectPoliciesForGearTables(t *testing.T) {
+func TestGearTablePolicyRoles(t *testing.T) {
 	pool := migrationTestPool(t)
-	ctx := context.Background()
-
-	tables := []string{
-		"activity_gear_assignments",
-		"gear_schema_definitions",
-		"gear_component_swap_events",
-		"gear_idempotency_keys",
-		"gear_rule_action_state",
-	}
-
-	for _, tbl := range tables {
-		t.Run(tbl, func(t *testing.T) {
-			rows, err := pool.Query(ctx, `
-				SELECT cmd, public.skadia_db_role('skadia_readonly') = ANY(roles)
-				FROM pg_policies
-				WHERE schemaname = 'public' AND tablename = $1
-			`, tbl)
+	database := pool.Config().ConnConfig.Database
+	for _, table := range []string{"activity_gear_assignments", "gear_schema_definitions", "gear_component_swap_events", "gear_idempotency_keys", "gear_rule_action_state"} {
+		t.Run(table, func(t *testing.T) {
+			want := []string{"SELECT:" + dbrole.ForDatabase(dbrole.Readonly, database)}
+			if table == "activity_gear_assignments" {
+				want = append(want, "SELECT:"+dbrole.ForDatabase(dbrole.SQLAgent, database), "ALL:"+dbrole.ForDatabase(dbrole.Request, database))
+			}
+			var got []string
+			err := pool.QueryRow(t.Context(), `
+                SELECT array_agg(cmd || ':' || array_to_string(roles, ','))
+                FROM pg_policies WHERE schemaname='public' AND tablename=$1`, table).Scan(&got)
 			if err != nil {
-				t.Fatalf("query pg_policies for %s: %v", tbl, err)
+				t.Fatal(err)
 			}
-			defer rows.Close()
-
-			var policies []struct {
-				cmd      string
-				readonly bool
-			}
-			for rows.Next() {
-				var p struct {
-					cmd      string
-					readonly bool
-				}
-				if err := rows.Scan(&p.cmd, &p.readonly); err != nil {
-					t.Fatalf("scan: %v", err)
-				}
-				policies = append(policies, p)
-			}
-			if err := rows.Err(); err != nil {
-				t.Fatalf("rows err: %v", err)
-			}
-
-			wantPolicies := 1
-			if tbl == "activity_gear_assignments" {
-				// SQL-agent role migration adds a dedicated SELECT policy for skadia_sql_agent.
-				wantPolicies = 2
-			}
-			if len(policies) != wantPolicies {
-				t.Errorf("%s: expected %d policies, got %d", tbl, wantPolicies, len(policies))
-				return
-			}
-			hasReadonly := false
-			for _, p := range policies {
-				if p.cmd != "SELECT" {
-					t.Errorf("%s: policy cmd = %q, want SELECT", tbl, p.cmd)
-				}
-				if p.readonly {
-					hasReadonly = true
-				}
-			}
-			if !hasReadonly {
-				t.Errorf("%s: no policy found for skadia_readonly: %+v", tbl, policies)
+			slices.Sort(want)
+			slices.Sort(got)
+			if !slices.Equal(got, want) {
+				t.Errorf("policies = %v, want %v", got, want)
 			}
 		})
 	}

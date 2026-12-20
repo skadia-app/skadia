@@ -98,39 +98,6 @@ func tableHasRLS000355(t *testing.T, ctx context.Context, pool *pgxpool.Pool, ta
 	return enabled
 }
 
-// countPolicies000355 counts policies for the table by cmd in pg_policies.
-func countPolicies000355(t *testing.T, ctx context.Context, pool *pgxpool.Pool, tableName, cmd string) int {
-	t.Helper()
-	var count int
-	err := pool.QueryRow(ctx, `
-		SELECT COUNT(*)
-		FROM pg_policies
-		WHERE schemaname = 'public'
-		  AND tablename  = $1
-		  AND cmd        = $2
-	`, tableName, cmd).Scan(&count)
-	if err != nil {
-		t.Fatalf("countPolicies %s/%s: %v", tableName, cmd, err)
-	}
-	return count
-}
-
-// countAllPolicies000355 counts all policies for the table.
-func countAllPolicies000355(t *testing.T, ctx context.Context, pool *pgxpool.Pool, tableName string) int {
-	t.Helper()
-	var count int
-	err := pool.QueryRow(ctx, `
-		SELECT COUNT(*)
-		FROM pg_policies
-		WHERE schemaname = 'public'
-		  AND tablename  = $1
-	`, tableName).Scan(&count)
-	if err != nil {
-		t.Fatalf("countAllPolicies %s: %v", tableName, err)
-	}
-	return count
-}
-
 // TestMigration_GearItemJSONBAndAssignments_Up verifies the schema state after
 // migration 000355 has been applied to the test database.
 func TestMigration_GearItemJSONBAndAssignments_Up(t *testing.T) {
@@ -252,7 +219,7 @@ func TestMigration_GearItemJSONBAndAssignments_Up(t *testing.T) {
 		}
 	})
 
-	t.Run("rls_tables_with_exactly_one_select_policy", func(t *testing.T) {
+	t.Run("row_security_enabled", func(t *testing.T) {
 		for _, tbl := range []string{
 			"activity_gear_assignments",
 			"gear_schema_definitions",
@@ -266,17 +233,6 @@ func TestMigration_GearItemJSONBAndAssignments_Up(t *testing.T) {
 				}
 				if !tableHasRLS000355(t, ctx, pool, tbl) {
 					t.Errorf("table %q does not have RLS enabled", tbl)
-				}
-				wantPolicies := 1
-				if tbl == "activity_gear_assignments" {
-					// SQL-agent role migration adds a dedicated SELECT policy for skadia_sql_agent.
-					wantPolicies = 2
-				}
-				if n := countPolicies000355(t, ctx, pool, tbl, "SELECT"); n != wantPolicies {
-					t.Errorf("table %q: expected %d SELECT policies, got %d", tbl, wantPolicies, n)
-				}
-				if n := countAllPolicies000355(t, ctx, pool, tbl); n != wantPolicies {
-					t.Errorf("table %q: expected exactly %d policies total, got %d", tbl, wantPolicies, n)
 				}
 			})
 		}
