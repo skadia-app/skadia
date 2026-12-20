@@ -184,7 +184,7 @@ func assignPrimaryGearTx(ctx context.Context, tx pgx.Tx, userID, activityID, gea
 		if !explicit {
 			return addSecondaryGearTx(ctx, tx, userID, activityID, gearID, "additional", false)
 		}
-		if err := demotePrimaryGearTx(ctx, tx, primaryID, primaryGearType); err != nil {
+		if err := demotePrimaryGearTx(ctx, tx, userID, activityID, primaryID, primaryGearID, primaryGearType, "user"); err != nil {
 			return "", err
 		}
 	}
@@ -214,52 +214,32 @@ func assignPrimaryGearTx(ctx context.Context, tx pgx.Tx, userID, activityID, gea
 			return "", fmt.Errorf("set primary assignment: %w", err)
 		}
 	}
-	return assignmentID, dropOtherGearAssignmentsTx(ctx, tx, userID, activityID, gearID, assignmentID)
+	return assignmentID, mergeGearAssignmentsTx(ctx, tx, userID, activityID, gearID, assignmentID)
 }
 
-func demotePrimaryGearTx(ctx context.Context, tx pgx.Tx, primaryID, primaryGearType string) error {
-	// Demote the previous primary to its type's default role. If that
-	// gear already has any other row on the activity, the primary row
-	// is redundant and is dropped, so the gear keeps one row and its
-	// usage counts the activity once.
-	demoteRole := defaultActivityGearRole(primaryGearType)
-	if demoteRole == "primary" {
-		demoteRole = "additional"
+func demotePrimaryGearTx(ctx context.Context, tx Querier, userID, activityID, primaryID, gearID, gearType, source string) error {
+	role := defaultActivityGearRole(gearType)
+	if role == "primary" {
+		role = "additional"
 	}
-	tag, err := tx.Exec(ctx, `
-				UPDATE activity_gear_assignments aga
-				   SET role_key = $2, source = 'user', updated_at = now()
-				 WHERE aga.id = $1
-				   AND NOT EXISTS (
-					SELECT 1 FROM activity_gear_assignments other
-					 WHERE other.activity_id = aga.activity_id
-					   AND other.gear_id = aga.gear_id
-					   AND other.id <> aga.id
-				   )`, primaryID, demoteRole)
-	if err != nil {
-		return fmt.Errorf("demote primary assignment: %w", err)
-	}
-	if tag.RowsAffected() == 0 {
-		if _, err := tx.Exec(ctx, `DELETE FROM activity_gear_assignments WHERE id = $1`, primaryID); err != nil {
-			return fmt.Errorf("drop redundant primary assignment: %w", err)
+	var keep string
+	err := tx.QueryRow(ctx, `SELECT id::text FROM activity_gear_assignments
+	WHERE user_id=$1 AND activity_id=$2 AND gear_id=$3 AND id<>$4
+	ORDER BY (source=ANY($5::text[])) DESC,(source='user') DESC,created_at,id LIMIT 1`, userID, activityID, gearID, primaryID, protectedPrimaryGearSources).Scan(&keep)
+	if err == nil {
+		if err := mergeGearAssignmentsTx(ctx, tx, userID, activityID, gearID, keep); err != nil {
+			return err
 		}
+		if source != "" {
+			_, err = tx.Exec(ctx, `UPDATE activity_gear_assignments SET source=$2 WHERE id=$1`, keep, source)
+		}
+		return err
 	}
-	return nil
-}
-
-// dropOtherGearAssignmentsTx removes every assignment of gearID on the
-// activity except keepID. Usage counts each assignment row, so a gear that is
-// the primary gear must not also hold another role there.
-func dropOtherGearAssignmentsTx(ctx context.Context, tx pgx.Tx, userID, activityID, gearID, keepID string) error {
-	if _, err := tx.Exec(ctx, `
-		DELETE FROM activity_gear_assignments
-		 WHERE activity_id = $1
-		   AND user_id = $2
-		   AND gear_id = $3
-		   AND id <> $4`, activityID, userID, gearID, keepID); err != nil {
-		return fmt.Errorf("drop duplicate gear assignments: %w", err)
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return err
 	}
-	return nil
+	_, err = tx.Exec(ctx, `UPDATE activity_gear_assignments SET role_key=$2,source=COALESCE(NULLIF($3,''),source),updated_at=now() WHERE id=$1`, primaryID, role, source)
+	return err
 }
 
 func (db *DB) GetActivityGearAssignment(ctx context.Context, userID, activityID, assignmentID string) (*model.ActivityGearAssignment, error) {
@@ -410,15 +390,18 @@ func promoteSolePrimaryCandidateTx(ctx context.Context, tx pgx.Tx, userID, activ
 	if c == nil || c.retired || c.additionalID == "" || !slices.Contains(locked, c.gearID) {
 		return nil
 	}
-	tag, err := tx.Exec(ctx, `
-		UPDATE activity_gear_assignments
-		   SET role_key = 'primary', source = 'user', updated_at = now()
-		 WHERE id = $1`, c.additionalID)
+	return promoteGearAssignmentTx(ctx, tx, userID, activityID, c.gearID, c.additionalID, "user")
+}
+
+func promoteGearAssignmentTx(ctx context.Context, tx Querier, userID, activityID, gearID, assignmentID, source string) error {
+	tag, err := tx.Exec(ctx, `UPDATE activity_gear_assignments
+		SET role_key='primary',source=$5,updated_at=now()
+		WHERE user_id=$1 AND activity_id=$2 AND gear_id=$3 AND id=$4`, userID, activityID, gearID, assignmentID, source)
 	if err != nil {
-		return fmt.Errorf("promote primary candidate: %w", err)
+		return fmt.Errorf("promote gear assignment: %w", err)
 	}
-	if tag.RowsAffected() == 0 {
-		return nil
+	if tag.RowsAffected() != 1 {
+		return ErrNotFound
 	}
-	return dropOtherGearAssignmentsTx(ctx, tx, userID, activityID, c.gearID, c.additionalID)
+	return mergeGearAssignmentsTx(ctx, tx, userID, activityID, gearID, assignmentID)
 }

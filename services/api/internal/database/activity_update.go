@@ -69,6 +69,10 @@ func (db *DB) updateLockedActivity(ctx context.Context, tx pgx.Tx, before *model
 			return nil, err
 		}
 	}
+	impacted, err := applyPrimaryGearEdit(ctx, tx, id, userID, update.GearID)
+	if err != nil {
+		return nil, err
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return nil, fmt.Errorf("update activity: commit: %w", err)
 	}
@@ -79,8 +83,10 @@ func (db *DB) updateLockedActivity(ctx context.Context, tx pgx.Tx, before *model
 		}
 	}
 
-	if err := db.applyPrimaryGearEdit(ctx, id, userID, update.GearID); err != nil {
-		return nil, err
+	if len(impacted) > 0 {
+		if err := db.RefreshDirectGearUsage(ctx, userID, impacted); err != nil {
+			return nil, err
+		}
 	}
 	if update.ExcludeLiftSubtraction != nil {
 		if _, err := db.RefreshGearUsageForActivityMetricChange(ctx, id, userID); err != nil {
@@ -194,13 +200,13 @@ func activityEditColumns(before *model.Activity, update *model.ActivityUpdate, p
 	return b, nil
 }
 
-// The primary gear assignment is updated after the activity transaction.
+// The primary gear assignment is updated inside the activity transaction.
 // An omitted or malformed value leaves it unchanged. JSON null and an
 // empty string both decode to an empty ID and clear the assignment.
-func (db *DB) applyPrimaryGearEdit(ctx context.Context, id, userID string, raw json.RawMessage) error {
+func applyPrimaryGearEdit(ctx context.Context, tx pgx.Tx, id, userID string, raw json.RawMessage) ([]string, error) {
 	var gearID string
 	if raw == nil || json.Unmarshal(raw, &gearID) != nil {
-		return nil
+		return nil, nil
 	}
 	// RETURNING captures the displaced item in the statement that changes it.
 	var impacted []string
@@ -208,7 +214,7 @@ func (db *DB) applyPrimaryGearEdit(ctx context.Context, id, userID string, raw j
 		var oldID string
 		// The deletion trigger handles existing assignments. An explicit
 		// clear also confirms absence when a restore left no row to delete.
-		err := db.Pool.QueryRow(ctx, `
+		err := tx.QueryRow(ctx, `
 				WITH removed AS (
 				    DELETE FROM activity_gear_assignments
 				    WHERE activity_id=$1 AND user_id=$2 AND role_key='primary'
@@ -221,25 +227,22 @@ func (db *DB) applyPrimaryGearEdit(ctx context.Context, id, userID string, raw j
 				SELECT COALESCE((SELECT gear_id::text FROM removed),'')
 				FROM activities WHERE id=$1 AND user_id=$2`, id, userID).Scan(&oldID)
 		if errors.Is(err, pgx.ErrNoRows) {
-			return ErrNotFound
+			return nil, ErrNotFound
 		}
 		if err != nil {
-			return fmt.Errorf("update activity: clear gear: %w", err)
+			return nil, fmt.Errorf("update activity: clear gear: %w", err)
 		}
 		if oldID != "" {
 			impacted = []string{oldID}
 		}
 	} else {
 		var err error
-		impacted, err = SetUserPrimaryGearTx(ctx, db.Pool, userID, gearID, []string{id})
+		impacted, err = SetUserPrimaryGearTx(ctx, tx, userID, gearID, []string{id})
 		if err != nil {
-			return fmt.Errorf("update activity: assign gear: %w", err)
+			return nil, fmt.Errorf("update activity: assign gear: %w", err)
 		}
 	}
-	if err := db.RefreshDirectGearUsage(ctx, userID, impacted); err != nil {
-		return fmt.Errorf("update activity: refresh assigned gear: %w", err)
-	}
-	return nil
+	return impacted, nil
 }
 
 // updateActivityColumnsWithTags writes the columns of b and, when newTags is

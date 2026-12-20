@@ -3747,7 +3747,18 @@
     "remove": "{{name}} entfernen",
     "makePrimary": "Als Hauptausrüstung setzen",
     "makePrimaryFor": "{{name}} als Hauptausrüstung setzen",
+    "conflicts": {
+      "distance_m_override": "Distanz in m",
+      "moving_time_s_override": "Bewegungszeit in s",
+      "quantity": "Anzahl",
+      "interval": "Start und Ende in s",
+      "start_offset_s": "Startversatz in s",
+      "end_offset_s": "Endversatz in s",
+      "slot_key": "Position",
+      "attributes": "Eigenschaften"
+    },
     "errors": {
+      "conflict": "Für {{name}} gibt es unterschiedliche Angaben zu {{field}}{{values}}. Die Zuordnungen bleiben unverändert.",
       "updateFailed": "Ausrüstungszuordnung konnte nicht geändert werden.",
       "endpointUnavailable": "Der API-Endpunkt ist im laufenden Backend noch nicht verfügbar.",
       "retry": "Bitte erneut versuchen."

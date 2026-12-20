@@ -54,6 +54,25 @@ func TestAddActivityGearAssignmentRejectsUnknownRole(t *testing.T) {
 	if rr := add("carried"); rr.Code != http.StatusCreated {
 		t.Fatalf("known role_key: status %d, want 201: %s", rr.Code, rr.Body.String())
 	}
+	if rr := add("additional"); rr.Code != http.StatusCreated {
+		t.Fatal(rr.Body.String())
+	}
+	if _, err := pool.Exec(ctx, `UPDATE activity_gear_assignments SET distance_m_override=CASE role_key WHEN 'carried' THEN 20000 ELSE 35000 END WHERE activity_id=$1`, activityID); err != nil {
+		t.Fatal(err)
+	}
+	rr := add("primary")
+	var problem struct {
+		Error   string `json:"error"`
+		Details struct {
+			GearID string   `json:"gear_id"`
+			Field  string   `json:"field"`
+			Values []string `json:"values"`
+		} `json:"details"`
+	}
+	if rr.Code != http.StatusConflict || json.Unmarshal(rr.Body.Bytes(), &problem) != nil || problem.Error != "gear_assignment_conflict" || problem.Details.GearID != bike.ID || problem.Details.Field != "distance_m_override" || len(problem.Details.Values) != 2 {
+		t.Fatalf("unexpected conflict %d %s", rr.Code, rr.Body.String())
+	}
+
 }
 
 func TestAddActivityGearAssignmentExplicitPrimaryKeepsPreviousGear(t *testing.T) {

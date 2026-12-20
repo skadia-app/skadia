@@ -2,6 +2,7 @@ package database
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"sync"
@@ -893,4 +894,85 @@ func TestActivityGearConcurrentAddAndPrimaryChange(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestActivityGearConflictRollbackAndCompatibleMerge(t *testing.T) {
+	db, user := gearTestDB(t)
+	ctx := t.Context()
+	a, err := db.CreateGear(ctx, user, &model.GearCreate{Name: "Bike North", Type: "bike"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := db.CreateGear(ctx, user, &model.GearCreate{Name: "Bike South", Type: "bike"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := insertGearAssignmentTestActivity(t, db, user, "merge-values")
+	primary, err := db.AddActivityGearAssignment(ctx, user, id, a.ID, "primary")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, role := range []string{"additional", "carried"} {
+		if _, err := db.AddActivityGearAssignment(ctx, user, id, b.ID, role); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec := func(sql string) {
+		t.Helper()
+		if _, err := db.Pool.Exec(ctx, sql, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(`UPDATE activity_gear_assignments SET distance_m_override=CASE role_key WHEN 'primary' THEN 50000 WHEN 'additional' THEN 20000 ELSE 35000 END WHERE activity_id=$1`)
+	check := func(err error) {
+		t.Helper()
+		var conflict *GearAssignmentConflict
+		if !errors.As(err, &conflict) || conflict.GearID != b.ID || conflict.Field != "distance_m_override" || len(conflict.Values) != 2 {
+			t.Fatalf("expected distance conflict, got %v", err)
+		}
+		var intact bool
+		if err := db.Pool.QueryRow(ctx, `SELECT count(*)=3 AND sum(distance_m_override)=105000 AND bool_or(id=$2 AND role_key='primary') FROM activity_gear_assignments WHERE activity_id=$1`, id, primary.ID).Scan(&intact); err != nil || !intact {
+			t.Fatalf("assignment change was not rolled back: %v", err)
+		}
+	}
+	_, err = db.AddActivityGearAssignment(ctx, user, id, b.ID, "primary")
+	check(err)
+	check(db.RemoveActivityGearAssignment(ctx, user, id, primary.ID))
+	title := "must roll back"
+	_, err = db.UpdateActivity(ctx, id, user, &model.ActivityUpdate{Title: &title, GearID: json.RawMessage(`"` + b.ID + `"`)})
+	check(err)
+	var changed bool
+	if err := db.Pool.QueryRow(ctx, `SELECT title IS NOT DISTINCT FROM $2 FROM activities WHERE id=$1`, id, title).Scan(&changed); err != nil || changed {
+		t.Fatalf("title changed on rejected patch: %v", err)
+	}
+	exec(`UPDATE activity_gear_assignments SET distance_m_override=NULL,moving_time_s_override=0,attributes='{"example":true}' WHERE activity_id=$1 AND role_key='carried'`)
+	exec(`UPDATE activity_gear_assignments SET start_offset_s=CASE WHEN role_key='additional' THEN 600 END,end_offset_s=CASE WHEN role_key='carried' THEN 300 END WHERE activity_id=$1`)
+	_, err = SetUserPrimaryGearTx(ctx, db.Pool, user, b.ID, []string{id})
+	var conflict *GearAssignmentConflict
+	if !errors.As(err, &conflict) || conflict.Field != "interval" {
+		t.Fatalf("expected reversed interval conflict, got %v", err)
+	}
+	exec(`UPDATE activity_gear_assignments SET start_offset_s=100 WHERE activity_id=$1 AND role_key='additional'`)
+	if _, err := SetUserPrimaryGearTx(ctx, db.Pool, user, b.ID, []string{id}); err != nil {
+		t.Fatal(err)
+	}
+	assertGearRoles(t, db, user, id, map[string]string{b.ID: "primary"})
+	var ok bool
+	if err := db.Pool.QueryRow(ctx, `SELECT distance_m_override=20000 AND moving_time_s_override=0 AND attributes='{"example":true}' FROM activity_gear_assignments WHERE activity_id=$1`, id).Scan(&ok); err != nil || !ok {
+		t.Fatalf("lost target values: %v", err)
+	}
+	for _, role := range []string{"worn", "carried"} {
+		if _, err := db.AddActivityGearAssignment(ctx, user, id, b.ID, role); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(`UPDATE activity_gear_assignments SET source='import' WHERE activity_id=$1 AND role_key<>'primary'`)
+	if _, err := db.AddActivityGearAssignment(ctx, user, id, a.ID, "primary"); err != nil {
+		t.Fatal(err)
+	}
+	assertGearRoles(t, db, user, id, map[string]string{a.ID: "primary", b.ID: "worn"})
+	if err := db.Pool.QueryRow(ctx, `SELECT source='user' AND start_offset_s=100 AND end_offset_s=300 FROM activity_gear_assignments WHERE activity_id=$1 AND gear_id=$2`, id, b.ID).Scan(&ok); err != nil || !ok {
+		t.Fatalf("demotion lost protection or offsets: %v", err)
+	}
+	assertGearActivities(t, db, map[string]int{a.ID: 1, b.ID: 1})
 }

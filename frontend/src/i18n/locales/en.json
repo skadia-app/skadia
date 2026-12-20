@@ -3747,7 +3747,18 @@
     "remove": "Remove {{name}}",
     "makePrimary": "Set as primary gear",
     "makePrimaryFor": "Set {{name}} as primary gear",
+    "conflicts": {
+      "distance_m_override": "distance in m",
+      "moving_time_s_override": "moving time in s",
+      "quantity": "quantity",
+      "interval": "start and end in s",
+      "start_offset_s": "start offset in s",
+      "end_offset_s": "end offset in s",
+      "slot_key": "position",
+      "attributes": "properties"
+    },
     "errors": {
+      "conflict": "{{name}} has conflicting entries for {{field}}{{values}}. Assignments are unchanged.",
       "updateFailed": "Gear assignment could not be updated.",
       "endpointUnavailable": "The API endpoint is not available in the running backend yet.",
       "retry": "Please try again."

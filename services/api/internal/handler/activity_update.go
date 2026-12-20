@@ -35,6 +35,9 @@ func (h *Handler) UpdateActivity(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
+		if writeGearAssignmentConflict(w, err) {
+			return
+		}
 		if errors.Is(err, database.ErrVirtualHeatmapRequired) {
 			httputil.WriteError(w, http.StatusBadRequest, "Bad Request", err.Error(), r.URL.Path)
 			return

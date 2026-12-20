@@ -172,6 +172,20 @@ describe('ActivityGearSection', () => {
     await waitFor(() => expect(fetchActivity).toHaveBeenCalledWith('activity-1'))
   })
 
+  it('identifies conflicting usage values without refreshing a rejected change', async () => {
+    addActivityGearAssignment.mockRejectedValueOnce(
+      new ApiError(409, '', {
+        error: 'gear_assignment_conflict',
+        details: { gear_id: 'gear-1', field: 'distance_m_override', values: ['20000', '35000'] },
+      }),
+    )
+    const { user } = renderSection()
+    await user.click(screen.getByRole('button', { name: 'Ausrüstung hinzufügen' }))
+    await user.selectOptions(await screen.findByRole('combobox'), 'gear-1')
+    expect(await screen.findByRole('alert')).toHaveTextContent(/Prototyp Trail 2020.*Distanz.*20000.*35000/)
+    expect(fetchActivity).not.toHaveBeenCalled()
+  })
+
   it('lists gear for the activity sport first, then gear without a sport, then other gear', async () => {
     fetchGear.mockResolvedValue(mixedGear)
     const user = userEvent.setup()

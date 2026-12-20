@@ -82,6 +82,23 @@ export default function ActivityGearSection({
     queryClient.invalidateQueries({ queryKey: ['gear-list'] })
   }
 
+  function assignmentError(error: unknown) {
+    if (!(error instanceof ApiError) || error.status !== 409 || error.json?.error !== 'gear_assignment_conflict') {
+      setErrorMessage(t('activityGear.errors.retry'))
+      return
+    }
+    const details = error.json.details as { gear_id?: string; field?: string; values?: unknown } | undefined
+    const item = assignments.find(a => a.gear_id === details?.gear_id)
+    const name = item?.gear_name ?? gearList?.find(g => g.id === details?.gear_id)?.name
+    if (name && details?.field) {
+      const field = t(`activityGear.conflicts.${details.field}`)
+      const values = Array.isArray(details.values) ? details.values.join(' / ') : ''
+      setErrorMessage(t('activityGear.errors.conflict', { name, field, values: values ? ` (${values})` : '' }))
+      return
+    }
+    setErrorMessage(t('activityGear.errors.retry'))
+  }
+
   const addMut = useMutation({
     mutationFn: (gearId: string) => addActivityGearAssignment(activityId, gearId),
     onMutate: () => {
@@ -96,7 +113,7 @@ export default function ActivityGearSection({
         setErrorMessage(t('activityGear.errors.endpointUnavailable'))
         return
       }
-      setErrorMessage(t('activityGear.errors.retry'))
+      assignmentError(error)
     },
   })
 
@@ -106,9 +123,7 @@ export default function ActivityGearSection({
       setErrorMessage(null)
     },
     onSuccess: refreshActivity,
-    onError: () => {
-      setErrorMessage(t('activityGear.errors.retry'))
-    },
+    onError: assignmentError,
   })
 
   // Makes an assigned item the primary gear, whatever role it holds. The
@@ -120,9 +135,7 @@ export default function ActivityGearSection({
       setErrorMessage(null)
     },
     onSuccess: refreshActivity,
-    onError: () => {
-      setErrorMessage(t('activityGear.errors.retry'))
-    },
+    onError: assignmentError,
   })
 
   const busy = addMut.isPending || removeMut.isPending || primaryMut.isPending

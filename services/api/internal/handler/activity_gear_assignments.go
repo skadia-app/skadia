@@ -39,6 +39,9 @@ func (h *Handler) AddActivityGearAssignment(w http.ResponseWriter, r *http.Reque
 	}
 	assignment, err := h.DB.AddActivityGearAssignment(r.Context(), userID, activityID, req.GearID, req.RoleKey)
 	if err != nil {
+		if writeGearAssignmentConflict(w, err) {
+			return
+		}
 		if errors.Is(err, database.ErrNotFound) {
 			httputil.WriteError(w, http.StatusNotFound, "Not Found", "gear or activity not found", r.URL.Path)
 			return
@@ -63,6 +66,9 @@ func (h *Handler) RemoveActivityGearAssignment(w http.ResponseWriter, r *http.Re
 	assignmentID := chi.URLParam(r, "assignmentID")
 
 	if err := h.DB.RemoveActivityGearAssignment(r.Context(), userID, activityID, assignmentID); err != nil {
+		if writeGearAssignmentConflict(w, err) {
+			return
+		}
 		if errors.Is(err, database.ErrNotFound) {
 			httputil.WriteError(w, http.StatusNotFound, "Not Found", "activity gear assignment not found", r.URL.Path)
 			return
@@ -72,4 +78,15 @@ func (h *Handler) RemoveActivityGearAssignment(w http.ResponseWriter, r *http.Re
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+func writeGearAssignmentConflict(w http.ResponseWriter, err error) bool {
+	var conflict *database.GearAssignmentConflict
+	if !errors.As(err, &conflict) {
+		return false
+	}
+	httputil.WriteMachineError(w, http.StatusConflict, "gear_assignment_conflict", conflict.Error(), map[string]any{
+		"gear_id": conflict.GearID, "field": conflict.Field, "values": conflict.Values,
+	})
+	return true
 }

@@ -3747,7 +3747,18 @@
     "remove": "Rimuovi {{name}}",
     "makePrimary": "Imposta come attrezzatura principale",
     "makePrimaryFor": "Imposta {{name}} come attrezzatura principale",
+    "conflicts": {
+      "distance_m_override": "distanza in m",
+      "moving_time_s_override": "tempo in movimento in s",
+      "quantity": "quantità",
+      "interval": "inizio e fine in s",
+      "start_offset_s": "scostamento iniziale in s",
+      "end_offset_s": "scostamento finale in s",
+      "slot_key": "posizione",
+      "attributes": "proprietà"
+    },
     "errors": {
+      "conflict": "I valori di {{field}} per {{name}} sono diversi{{values}}. Le assegnazioni restano invariate.",
       "updateFailed": "Impossibile modificare l’assegnazione dell’attrezzatura.",
       "endpointUnavailable": "L'endpoint API non è ancora disponibile nel backend in esecuzione.",
       "retry": "Riprova."
