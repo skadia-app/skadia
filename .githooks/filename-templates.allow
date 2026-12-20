@@ -1,10 +1,12 @@
-# Exact filename templates allowed by .githooks/guard-scan (sensitive-filename rule).
+# Exact filename templates and fixed filenames allowed by .githooks/guard-scan
+# (sensitive-filename rule).
 #
 # Pure data file — NEVER executed as bash. Each non-empty, non-comment line
 # binds one exact production Go source path (.go) to one exact double-quoted
-# format string literal, split into path, stem and lowercase extension (without
-# the leading dot) so this file itself never contains literal sensitive
-# filenames and stays protected by the same rule:
+# filename literal (either a printf format template or a fixed filename), split
+# into path, stem and lowercase extension (without the leading dot) so this
+# file itself never contains literal sensitive filenames and stays protected by
+# the same rule:
 #
 #   <path> <stem> <ext>
 #
@@ -19,7 +21,12 @@
 # PR descriptions never consult this file. Standalone diff scans retain strict
 # filename classification without using these exemptions.
 services/api/internal/auth/export_multipart.go files-%04d zip
+services/api/internal/auth/export_multipart.go metadata zip
 services/api/internal/auth/handler_data_export.go skadia-export-%s zip
+services/api/internal/auth/handler_data_import.go import zip
+services/api/internal/auth/handler_data_import.go metadata zip
+services/api/internal/dataimport/engine.go gdpr_export zip
+services/api/internal/dataimport/reader.go metadata zip
 services/api/internal/garmin/importer_monitoring_fit.go hrv_night_%s fit
 services/api/internal/garmin/importer_monitoring_fit.go monitor_main_%s fit
 services/api/internal/garmin/parser_course.go %s_course fit
@@ -27,6 +34,7 @@ services/api/internal/garmin/parser_monitoring_b.go monitoring_b_%s fit
 services/api/internal/garmin/parser_segment.go segment_%s fit
 services/api/internal/garmin/parser_sleep.go sleep_%s fit
 services/api/internal/garmin/parser_spo2.go spo2_%s fit
+services/api/internal/garmin/parser_sport.go sport fit
 services/api/internal/garmin/parser_weight.go weight_%s fit
 services/api/internal/garmin/parser_workout.go workout_%s fit
 services/api/internal/handler/activities.go %s_multisport fit
@@ -38,6 +46,10 @@ services/api/internal/handler/export_zip.go activity-%s-%s fit
 services/api/internal/handler/export_zip.go activity-%s-%s gpx
 services/api/internal/handler/export_zip.go activity-%s-%s tcx
 services/api/internal/handler/export_zip.go skadia-export-%s zip
+services/api/internal/handler/import_url.go imported fit
+services/api/internal/handler/route_photos.go preview jpg
+services/api/internal/handler/route_photos.go thumb_200x200 jpg
+services/api/internal/handler/tags.go cover_thumb jpg
 services/api/internal/importer/photo_service.go activity-photos/%s/%s_preview jpg
 services/api/internal/importer/photo_service.go activity-photos/%s/%s_thumb jpg
 services/api/internal/komoot/client.go /v007/tours/%d fit

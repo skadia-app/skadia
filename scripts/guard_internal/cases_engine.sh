@@ -4079,10 +4079,6 @@ expect_count 6 '^sensitive-filename' "filename-templates: empty allowlist staged
 #   (no exit 2) and still blocks code when absent from the trusted kit.
 eft_sport_path="services/api/internal/garmin/parser_sport.go"
 eft_sport_tok="sport.$E_FIT"
-EFT_FIXED_KIT="$TMP/eft-fixed-kit"
-cp -R "$KIT" "$EFT_FIXED_KIT"
-printf '%s sport %s\n' "$eft_sport_path" "$E_FIT" >> "$EFT_FIXED_KIT/filename-templates.allow"
-
 EFT_FIX="$TMP/eft-fixed"
 new_repo "$EFT_FIX"
 mkdir -p "$EFT_FIX/.githooks" "$EFT_FIX/services/api/internal/garmin" "$EFT_FIX/services/api/internal/handler" "$EFT_FIX/src"
@@ -4102,13 +4098,13 @@ func store() error {
 }
 EOF
 git -C "$EFT_FIX" add "$eft_sport_path"
-tsv_in "$EFT_FIX" "$EFT_FIXED_KIT/guard-scan" --staged --format tsv
+tsv_in "$EFT_FIX" "$KIT/guard-scan" --staged --format tsv
 expect_status 0 "filename-templates: fixed filename passes at exact allowed path (staged)"
 tsv_in "$EFT_FIX" "$EFT_EMPTY_STAGED_KIT/guard-scan" --staged --format tsv
 expect_status 1 "filename-templates: empty allowlist blocks fixed filename at allowed path (staged)"
 expect_count 1 '^sensitive-filename' "filename-templates: empty allowlist fixed filename count"
 git -C "$EFT_FIX" commit -q -m allow-sport-fixed
-tsv_in "$EFT_FIX" "$EFT_FIXED_KIT/guard-scan" --format tsv --range 'HEAD^!'
+tsv_in "$EFT_FIX" "$KIT/guard-scan" --format tsv --range 'HEAD^!'
 expect_status 0 "filename-templates: fixed filename passes at exact allowed path (range)"
 tsv_in "$EFT_FIX" "$EFT_EMPTY_STAGED_KIT/guard-scan" --format tsv --range 'HEAD^!'
 expect_status 1 "filename-templates: empty allowlist blocks fixed filename at allowed path (range)"
@@ -4123,7 +4119,7 @@ func other() string {
 }
 EOF
 git -C "$EFT_FIX" add "$eft_act_path"
-tsv_in "$EFT_FIX" "$EFT_FIXED_KIT/guard-scan" --staged --format tsv
+tsv_in "$EFT_FIX" "$KIT/guard-scan" --staged --format tsv
 expect_status 1 "filename-templates: fixed filename blocked at another Go path"
 expect_count 1 '^sensitive-filename' "filename-templates: fixed filename wrong Go path count"
 printf 'package handler\n' > "$EFT_FIX/$eft_act_path"
@@ -4131,7 +4127,7 @@ git -C "$EFT_FIX" add "$eft_act_path"
 
 printf '# notes\nUse "%s" here.\n' "$eft_sport_tok" > "$EFT_FIX/README.md"
 git -C "$EFT_FIX" add README.md
-tsv_in "$EFT_FIX" "$EFT_FIXED_KIT/guard-scan" --staged --format tsv
+tsv_in "$EFT_FIX" "$KIT/guard-scan" --staged --format tsv
 expect_status 1 "filename-templates: fixed filename blocked in README"
 expect_count 1 '^sensitive-filename' "filename-templates: fixed filename README count"
 printf '# notes\n' > "$EFT_FIX/README.md"
@@ -4155,17 +4151,17 @@ func badVariants() {
 }
 EOF
 git -C "$EFT_FIX" add "$eft_sport_path"
-tsv_in "$EFT_FIX" "$EFT_FIXED_KIT/guard-scan" --staged --format tsv
+tsv_in "$EFT_FIX" "$KIT/guard-scan" --staged --format tsv
 expect_status 1 "filename-templates: similar and adversarial fixed names blocked at same path"
 expect_count 9 '^sensitive-filename' "filename-templates: all 9 fixed-name negative variants reported"
 
 # Fixed filename remains strict in standalone --diff-file and commit/PR texts.
 diff_for "$eft_sport_path" "_, err := storeHealthFIT(ctx, db, fs, data, userID, \"sport\", \"$eft_sport_tok\", now)" > "$TMP/eft-sport-standalone.diff"
-tsv_in "$TMP" "$EFT_FIXED_KIT/guard-scan" --format tsv --diff-file "$TMP/eft-sport-standalone.diff"
+tsv_in "$TMP" "$KIT/guard-scan" --format tsv --diff-file "$TMP/eft-sport-standalone.diff"
 expect_status 1 "filename-templates: fixed filename stays strict in standalone diff"
 for eft_prof in public-body commit-message; do
     printf 'fix0\0\0\0line\n%s\0' "$eft_sport_tok" > "$TMP/eft-fix-rec"
-    tsv_in "$TMP" "$EFT_FIXED_KIT/guard-scan" --format tsv --profile "$eft_prof" --records "$TMP/eft-fix-rec"
+    tsv_in "$TMP" "$KIT/guard-scan" --format tsv --profile "$eft_prof" --records "$TMP/eft-fix-rec"
     expect_status 1 "filename-templates: fixed filename stays strict in $eft_prof"
     expect_count 1 '^sensitive-filename' "filename-templates: fixed filename count in $eft_prof"
 done
