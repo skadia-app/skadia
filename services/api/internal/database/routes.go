@@ -632,14 +632,19 @@ func (db *DB) CheckRouteBySource(ctx context.Context, userID, platform, sourceID
 	return &id, nil
 }
 
+// routeGeometryHash is the SQL for the geometry hash of a GeoJSON parameter.
+// Elevation is left out, as stored geometries are two-dimensional.
+func routeGeometryHash(geojson string) string {
+	return "encode(digest(ST_AsEWKB(ST_SnapToGrid(ST_Force2D(ST_GeomFromGeoJSON(" + geojson + ")), 0.00001)), 'sha256'), 'hex')"
+}
+
 // CheckRouteByGeometryHashFromGeoJSON computes the geometry hash in DB from GeoJSON and checks for duplicates.
 // Hash is always computed in DB to avoid Go/DB float rounding inconsistency.
 func (db *DB) CheckRouteByGeometryHashFromGeoJSON(ctx context.Context, userID, geojson string) (*string, error) {
 	var id string
 	err := db.Pool.QueryRow(ctx,
 		`SELECT id FROM planned_routes
-		 WHERE user_id = $1 AND geometry_hash = encode(
-		     digest(ST_AsEWKB(ST_SnapToGrid(ST_GeomFromGeoJSON($2), 0.00001)), 'sha256'), 'hex')`,
+		 WHERE user_id = $1 AND geometry_hash = `+routeGeometryHash("$2"),
 		userID, geojson,
 	).Scan(&id)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -717,7 +722,7 @@ func (db *DB) CreateRouteFromImport(ctx context.Context, userID string, r *model
 			ST_Force2D(ST_GeomFromGeoJSON($11)), $12, $13,
 			$14, $15, $16,
 			$17, $18, $19,
-			encode(digest(ST_AsEWKB(ST_SnapToGrid(ST_Force2D(ST_GeomFromGeoJSON($11)), 0.00001)), 'sha256'), 'hex'),
+			`+routeGeometryHash("$11")+`,
 			$20
 		) RETURNING id`,
 		userID, r.Name, r.Description, r.SportType, r.SubType,
