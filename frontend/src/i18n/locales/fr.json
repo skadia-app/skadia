@@ -2805,6 +2805,8 @@
   "activityStats": {
     "distance": "Distance",
     "duration": "Durée",
+    "durationHint": "Temps entre le départ et l’arrivée, pauses comprises",
+    "deviceTimer": "Chronomètre de l’appareil",
     "movingTime": "Temps en mouvement",
     "ascent": "Montée",
     "descent": "Descente",

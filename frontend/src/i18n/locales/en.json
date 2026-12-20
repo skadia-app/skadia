@@ -2805,6 +2805,8 @@
   "activityStats": {
     "distance": "Distance",
     "duration": "Duration",
+    "durationHint": "Time from start to finish, including all pauses",
+    "deviceTimer": "Device timer",
     "movingTime": "Moving time",
     "ascent": "Ascent",
     "descent": "Descent",

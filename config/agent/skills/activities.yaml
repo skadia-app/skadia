@@ -3,7 +3,8 @@ description: "Activities, workouts, pace, distance, sport types"
 schema_excerpt: |
   activities: id UUID, user_id UUID, sport_type TEXT, sub_type TEXT,
     is_electric BOOL, is_indoor BOOL, is_virtual BOOL, is_commute BOOL, title TEXT,
-    started_at TIMESTAMPTZ, elapsed_time_s INT, moving_time_s INT, distance_m REAL,
+    started_at TIMESTAMPTZ, elapsed_time_s INT, moving_time_s INT,
+    timer_time_s INT, distance_m REAL,
     elevation_gain_m REAL, avg_heart_rate SMALLINT, max_heart_rate SMALLINT,
     avg_speed_ms REAL (m/s), total_calories INT, start_city TEXT, start_location TEXT
   activity_laps: activity_id, message_index, total_distance_m, total_elapsed_time_s, avg_heart_rate, max_heart_rate
@@ -11,7 +12,9 @@ schema_excerpt: |
 domain_knowledge: |
   - Compute pace: (1000.0 / avg_speed_ms) / 60.0 = min/km
   - Compute speed: avg_speed_ms * 3.6 = km/h
-  - Duration: elapsed_time_s / 3600 = hours
+  - Duration: elapsed_time_s / 3600 = hours, from start to finish including pauses
+  - Moving time: moving_time_s, without standstill
+  - Device timer: timer_time_s, without paused recording; NULL = unknown, 0 = timer never ran
   - Distance: distance_m / 1000 = km
   - Sport types: running, cycling, hiking, walking, swimming,
     skiing, alpine_skiing, cross_country_skiing, strength_training,

@@ -374,6 +374,16 @@ func executeGetActivityDetail(ctx context.Context, deps *Deps, userID string, ra
 	delete(activity, "distance_m")
 	activity["duration"] = formatDuration(activity["elapsed_time_s"])
 	delete(activity, "elapsed_time_s")
+	// Moving time and the device timer are unknown for some recordings.
+	if activity["moving_time_s"] != nil {
+		activity["moving_time"] = formatDuration(activity["moving_time_s"])
+	}
+	delete(activity, "moving_time_s")
+	if activity["timer_time_s"] != nil {
+		// Keep seconds so a short running timer cannot look like known zero.
+		activity["device_timer"] = fmt.Sprintf("%gs", numberValue(activity["timer_time_s"]))
+	}
+	delete(activity, "timer_time_s")
 	return map[string]any{"activity": activity}, nil
 }
 
@@ -565,7 +575,7 @@ func buildActivityDetailSQL(userID string, args getActivityDetailArgs) (string, 
 	if err != nil {
 		return "", nil, fmt.Errorf("invalid activity_id: %w", err)
 	}
-	sql := "SELECT a.id, a.title, a.sport_type, a.sub_type, a.is_electric, a.is_indoor, a.is_virtual, a.is_commute, a.started_at, a.elapsed_time_s, " +
+	sql := "SELECT a.id, a.title, a.sport_type, a.sub_type, a.is_electric, a.is_indoor, a.is_virtual, a.is_commute, a.started_at, a.elapsed_time_s, a.moving_time_s, a.timer_time_s, " +
 		"a.distance_m, a.elevation_gain_m, " +
 		"a.avg_heart_rate, a.max_heart_rate, a.avg_speed_ms, a.avg_power_w, " +
 		"a.start_city, a.start_state, a.start_country, a.visited_country_codes, " +

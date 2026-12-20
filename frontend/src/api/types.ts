@@ -94,6 +94,7 @@ export interface Activity {
   started_at: string
   ended_at?: string
   elapsed_time_s: number
+  timer_time_s?: number | null
   moving_time_s?: number
   distance_m: number | null
   elevation_gain_m: number | null
@@ -1324,6 +1325,7 @@ export interface RecordingGroupMember {
   is_virtual: boolean
   distance_m: number | null
   elapsed_time_s: number | null
+  timer_time_s?: number | null
   field_richness: number
   source_device: string | null
   source: string | null

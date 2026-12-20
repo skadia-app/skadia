@@ -2805,6 +2805,8 @@
   "activityStats": {
     "distance": "Distanz",
     "duration": "Dauer",
+    "durationHint": "Zeit vom Start bis zum Ende einschließlich aller Pausen",
+    "deviceTimer": "Gerätetimer",
     "movingTime": "Bewegungszeit",
     "ascent": "Anstieg",
     "descent": "Abstieg",

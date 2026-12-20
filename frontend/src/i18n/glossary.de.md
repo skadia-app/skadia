@@ -21,3 +21,4 @@
 - App URL: session renewal = Sitzungserneuerung; HTTPS-only rule = HTTPS-Pflicht (HSTS).
 - About Skadia = Über Skadia, Project license = Projektlizenz, Source code for this version = Quellcode dieser Version, Third-party components = Drittanbieter, Component source = Herkunft.
 - Kartenlayer (Adressen): tile address / URL template = Adresse, URL-Vorlage; placeholder = Platzhalter ({z}, {-y}, {quadkey}); server list = Serverliste ({switch:a,b,c}); map service (WMS) = Kartendienst; projection = Projektion; tile server = Kachelserver; test address = Adresse testen; section (zuletzt gezeigter) = Ausschnitt; main map = Hauptkarte. WMS, TMS, XYZ, CRS und SRS bleiben unübersetzt. map area = Kartengebiet; tile size = Kachelgröße.
+- elapsed time = Gesamtdauer, device timer = Gerätetimer, moving time = Bewegungszeit.

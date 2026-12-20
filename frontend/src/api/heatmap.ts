@@ -52,6 +52,7 @@ export interface TrackPreviewItem {
   elevation_gain_m?: number | null
   moving_time_s?: number | null
   elapsed_time_s?: number | null
+  timer_time_s?: number | null
   avg_speed_ms?: number | null
   avg_heart_rate?: number | null
   avg_power_w?: number | null
