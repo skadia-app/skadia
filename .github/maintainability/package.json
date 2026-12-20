@@ -1,0 +1,9 @@
+{
+  "name": "skadia-maintainability",
+  "private": true,
+  "dependencies": {
+    "@oxc-parser/binding-wasm32-wasip1": "0.162.0",
+    "jscpd": "5.4.4",
+    "knip": "6.57.0"
+  }
+}
