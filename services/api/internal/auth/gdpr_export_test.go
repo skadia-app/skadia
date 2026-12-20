@@ -43,6 +43,25 @@ func TestBuildExportQuery_DeniedColumns(t *testing.T) {
 	}
 }
 
+func TestPhotoExportOmitsEmbeddingAttemptState(t *testing.T) {
+	const table = "activity_photos"
+	cols := []columnInfo{
+		{Name: "id", UDTName: "uuid"},
+		{Name: "clip_embedding", UDTName: "vector"},
+		{Name: "clip_embedding_error", UDTName: "text"},
+		{Name: "clip_embedding_error_file_id", UDTName: "uuid"},
+		{Name: "clip_embedding_error_file_updated_at", UDTName: "timestamptz"},
+	}
+	query, active := buildExportQuery(cols, table, "user_id = $1")
+	if strings.Contains(query, "clip_embedding_error") || !strings.Contains(query, `"clip_embedding"`) || !slices.Equal(active, cols[:2]) {
+		t.Fatalf("unexpected photo row projection: %s (%v)", query, active)
+	}
+	names := columnsMapToExported(map[string][]columnInfo{table: cols})[table]
+	if !slices.Equal(names, []string{"id", "clip_embedding"}) {
+		t.Fatalf("unexpected portable photo schema: %v", names)
+	}
+}
+
 func TestBuildExportQuery_MultipleGeometry(t *testing.T) {
 	cols := []columnInfo{
 		{Name: "id", UDTName: "uuid"},

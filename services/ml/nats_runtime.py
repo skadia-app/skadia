@@ -7,6 +7,8 @@ import logging
 import time
 import uuid
 from collections import OrderedDict
+from collections.abc import Awaitable
+from typing import Any
 
 logger = logging.getLogger("nats_consumer")
 
@@ -166,3 +168,35 @@ async def _decode_or_ack(msg, label: str) -> "dict | None":
         logger.error("Invalid %s payload: %s", label, msg.data)
         await msg.ack()
         return None
+
+
+async def run_with_in_progress_heartbeat(
+    msg: Any,
+    awaitable: Awaitable[Any],
+    timeout_seconds: float | None,
+    interval_seconds: float,
+) -> Any:
+    """Renew JetStream delivery; None delegates deadlines to the work itself."""
+    heartbeat = getattr(msg, "in_progress", None)
+    if heartbeat is None:
+        return await asyncio.wait_for(awaitable, timeout=timeout_seconds)
+    done = asyncio.Event()
+
+    async def pulse() -> None:
+        while not done.is_set():
+            try:
+                await asyncio.wait_for(done.wait(), timeout=interval_seconds)
+            except TimeoutError:
+                try:
+                    await heartbeat()
+                except Exception as exc:
+                    logger.warning("in-progress heartbeat failed: %s", exc)
+
+    task = asyncio.create_task(pulse())
+    try:
+        return await asyncio.wait_for(awaitable, timeout=timeout_seconds)
+    finally:
+        done.set()
+        task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await task

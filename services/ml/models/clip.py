@@ -15,6 +15,7 @@ import logging
 import os
 import subprocess
 import tempfile
+import threading
 from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
@@ -45,6 +46,7 @@ logger = logging.getLogger(__name__)
 
 CLIP_MODEL_NAME = "google/siglip2-so400m-patch14-384"
 CLIP_EMBEDDING_DIM = 1152
+_VIDEO_COMMAND_TIMEOUT_SECONDS = 15
 
 _model = None
 _processor = None
@@ -177,13 +179,42 @@ async def embed_video_bytes(video_bytes: bytes, num_frames: int = 1) -> list[flo
     Raises ValueError if no frames can be extracted (corrupt/unsupported video).
     """
     model, processor = await get_clip()
-    frames = await asyncio.to_thread(_extract_video_frames, video_bytes, num_frames)
+    stop = threading.Event()
+    extraction = asyncio.create_task(asyncio.to_thread(_extract_video_frames, video_bytes, num_frames, stop))
+    try:
+        frames = await asyncio.shield(extraction)
+    except asyncio.CancelledError:
+        # Keep ownership of the current native command until run() reaps it.
+        # The worker checks stop before the next command; no model pass is
+        # started for a cancelled extraction. A second cancel can arrive
+        # during shutdown, but must not detach the cleanup.
+        stop.set()
+        while not extraction.done():
+            try:
+                await asyncio.shield(extraction)
+            except asyncio.CancelledError:
+                continue
+            except Exception:
+                break  # The cancelled request must still report cancellation.
+        if not extraction.cancelled():
+            extraction.exception()  # consume any failure that raced cancellation
+        raise
     if not frames:
         raise ValueError("ffmpeg produced no usable frames")
     return await _run_on_model_thread(_embed_frames_sync, model, processor, frames)
 
 
-def _extract_video_frames(video_bytes: bytes, num_frames: int) -> list[Image.Image]:
+def _run_video_command(args: list[str]) -> subprocess.CompletedProcess[bytes]:
+    try:
+        # subprocess.run kills and waits for its child on TimeoutExpired.
+        return subprocess.run(
+            args, capture_output=True, stdin=subprocess.DEVNULL, timeout=_VIDEO_COMMAND_TIMEOUT_SECONDS
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise TimeoutError(f"{args[0]} timed out") from exc
+
+
+def _extract_video_frames(video_bytes: bytes, num_frames: int, stop: threading.Event) -> list[Image.Image]:
     import json as _json
 
     num_frames = max(1, min(10, num_frames))
@@ -195,11 +226,10 @@ def _extract_video_frames(video_bytes: bytes, num_frames: int) -> list[Image.Ima
             f.write(video_bytes)
 
         # Probe duration.
+        if stop.is_set():
+            return []
         duration = 0.0
-        probe = subprocess.run(
-            ["ffprobe", "-v", "quiet", "-print_format", "json", "-show_format", video_path],
-            capture_output=True,
-        )
+        probe = _run_video_command(["ffprobe", "-v", "quiet", "-print_format", "json", "-show_format", video_path])
         if probe.returncode == 0:
             try:
                 info = _json.loads(probe.stdout)
@@ -220,8 +250,10 @@ def _extract_video_frames(video_bytes: bytes, num_frames: int) -> list[Image.Ima
             offsets = [0.0]  # very short video: use start
 
         for idx, offset in enumerate(offsets):
+            if stop.is_set():
+                break
             frame_path = os.path.join(tmpdir, f"frame_{idx}.jpg")
-            result = subprocess.run(
+            result = _run_video_command(
                 [
                     "ffmpeg",
                     "-ss",
@@ -236,9 +268,10 @@ def _extract_video_frames(video_bytes: bytes, num_frames: int) -> list[Image.Ima
                     "-hide_banner",
                     "-loglevel",
                     "error",
-                ],
-                capture_output=True,
+                ]
             )
+            if stop.is_set():
+                break
             if result.returncode != 0 or not os.path.exists(frame_path):
                 logger.warning("embed_video: ffmpeg failed at offset %.1fs, skipping", offset)
                 continue

@@ -1,0 +1,642 @@
+"""Photo embedding lifecycle regressions using real PostgreSQL and synthetic photos."""
+
+from __future__ import annotations
+
+import asyncio
+import importlib
+import json
+import sys
+import types
+import uuid
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+
+import asyncpg
+import pytest
+import pytest_asyncio
+
+# S3 is injected in these lifecycle tests; a minimal local Python runtime may
+# lack this optional storage client, matching test_nats_consumer's convention.
+try:
+    importlib.import_module("aioboto3")
+except ImportError:
+    sys.modules.setdefault("aioboto3", types.ModuleType("aioboto3"))
+
+import nats_photo
+from nats_runtime import MAX_RETRIES, get_metrics
+from tests.conftest import seed_user
+
+
+class Message:
+    def __init__(self, photo: dict, delivery: int = 1):
+        self.data = json.dumps(photo).encode()
+        self.metadata = types.SimpleNamespace(num_delivered=delivery)
+        self.acked = 0
+        self.naked = 0
+
+    async def ack(self) -> None:
+        self.acked += 1
+
+    async def nak(self, delay: int = 0) -> None:
+        self.naked += 1
+
+    async def in_progress(self) -> None:
+        pass
+
+
+class Publisher:
+    def __init__(self):
+        self.photos: list[dict] = []
+
+    async def publish(self, subject: str, payload: bytes) -> None:
+        assert subject == "skadia.photo.embed"
+        self.photos.append(json.loads(payload))
+
+
+@pytest_asyncio.fixture
+async def photo_users(concurrent_pool: asyncpg.Pool) -> AsyncIterator[tuple[asyncpg.Pool, list[str]]]:
+    users: list[str] = []
+    async with concurrent_pool.acquire() as conn:
+        for _ in range(2):
+            user = await seed_user(conn)
+            users.append(user)
+            await conn.execute(
+                "INSERT INTO user_enrichment_settings (user_id) VALUES ($1) ON CONFLICT DO NOTHING", user
+            )
+    try:
+        yield concurrent_pool, users
+    finally:
+        async with concurrent_pool.acquire() as conn:
+            await conn.execute("DELETE FROM background_jobs WHERE user_id = ANY($1::text[])", users)
+            await conn.execute("DELETE FROM users WHERE id = ANY($1::uuid[])", users)
+
+
+async def add_photo(pool: asyncpg.Pool, user: str, *, activity: str | None = None, active: bool = True) -> dict:
+    photo, file_id = str(uuid.uuid4()), str(uuid.uuid4())
+    async with pool.acquire() as conn:
+        await conn.execute(
+            """INSERT INTO user_files
+               (id,user_id,file_type,storage_backend,storage_path,content_type,file_name,size_bytes,status)
+               VALUES ($1,$2,'media','local',$3,'image/jpeg','synthetic photo',4,$4)""",
+            file_id,
+            user,
+            f"synthetic/{file_id}.jpg",
+            "active" if active else "archived",
+        )
+        await conn.execute(
+            """INSERT INTO activity_photos
+               (id,user_id,activity_id,file_id,original_filename,content_type,file_size_bytes)
+               VALUES ($1,$2,$3,$4,'synthetic photo','image/jpeg',4)""",
+            photo,
+            user,
+            activity,
+            file_id,
+        )
+    return {"photo_id": photo, "user_id": user, "file_id": file_id}
+
+
+async def enabled(*args) -> bool:
+    return False
+
+
+async def ready() -> tuple[bool, dict]:
+    return True, {}
+
+
+async def process(pool: asyncpg.Pool, photo: dict, download, *, delivery: int = 1) -> Message:
+    msg = Message(photo, delivery)
+    await nats_photo._process_photo_embed(
+        msg,
+        pool,
+        None,
+        download_user_file=download,
+        _stop_if_full_processing_unavailable=enabled,
+        max_image_bytes=1024,
+        max_video_bytes=2048,
+    )
+    return msg
+
+
+async def scan(pool: asyncpg.Pool, monkeypatch) -> list[dict]:
+    publisher = Publisher()
+
+    async def stop(seconds: int) -> None:
+        assert seconds == 60
+        raise asyncio.CancelledError()
+
+    with monkeypatch.context() as patch:
+        patch.setattr(nats_photo.asyncio, "sleep", stop)
+        with pytest.raises(asyncio.CancelledError):
+            await nats_photo._catchup_missing_embeddings(
+                pool,
+                publisher,
+                _full_only_processing_disabled=lambda: False,
+                _storage_read_ready_for_full_processing=ready,
+            )
+    return publisher.photos
+
+
+async def failing_download(*args, **kwargs) -> bytes:
+    raise RuntimeError("synthetic unavailable image")
+
+
+async def successful_download(*args, **kwargs) -> bytes:
+    return b"synthetic-image"
+
+
+@pytest.fixture(autouse=True)
+def synthetic_embeddings(monkeypatch):
+    async def embed(*args, **kwargs) -> list[float]:
+        return [0.1] * 1152
+
+    clip = types.ModuleType("models.clip")
+    clip.embed_image = clip.embed_video_bytes = embed
+    clip.is_video = lambda *args: False
+    monkeypatch.setitem(sys.modules, "models.clip", clip)
+
+
+@pytest.mark.asyncio
+async def test_last_failure_keeps_sibling_runnable_and_finishes_after_mixed_outcomes(photo_users, monkeypatch):
+    pool, users = photo_users
+    async with pool.acquire() as conn:
+        activity = await conn.fetchval(
+            "INSERT INTO activities (user_id,title,sport_type,started_at) VALUES ($1,'Synthetic ride','cycling',now()) RETURNING id",
+            users[0],
+        )
+    failed = await add_photo(pool, users[0], activity=str(activity))
+    sibling = await add_photo(pool, users[0], activity=str(activity))
+    await add_photo(pool, users[0], active=False)
+    await scan(pool, monkeypatch)
+    msg = await process(pool, failed, failing_download, delivery=MAX_RETRIES)
+    assert msg.acked == 1
+    selected = await scan(pool, monkeypatch)
+    assert [row for row in selected if row["user_id"] == users[0]] == [
+        {**sibling, "content_type": "image/jpeg", "video_clip_frames": 4}
+    ]
+    async with pool.acquire() as conn:
+        progress = await conn.fetchrow(
+            "SELECT status,progress_current,progress_total FROM background_jobs WHERE user_id=$1 AND job_type='photo_clip_embed'",
+            users[0],
+        )
+    # The archived photo and terminal failure are settled. The valid sibling
+    # is still pending, so the job remains running.
+    assert progress is not None
+    assert (progress["status"], progress["progress_current"], progress["progress_total"]) == ("running", 2, 3)
+    success = await process(pool, sibling, successful_download)
+    assert success.acked == 1
+    for _ in range(2):
+        assert not [row for row in await scan(pool, monkeypatch) if row["user_id"] == users[0]]
+    async with pool.acquire() as conn:
+        jobs = await conn.fetch(
+            "SELECT status,progress_current,progress_total,error,metadata FROM background_jobs WHERE user_id=$1 AND job_type='photo_clip_embed'",
+            users[0],
+        )
+    assert len(jobs) == 1
+    job = jobs[0]
+    assert (job["status"], job["progress_current"], job["progress_total"]) == ("failed", 3, 3)
+    assert job["error"]
+    assert json.loads(job["metadata"])["params"] == {"succeeded": 1, "failed": 1, "skipped": 1}
+
+
+@pytest.mark.asyncio
+async def test_inactive_only_account_finishes_while_another_account_remains_pending(photo_users, monkeypatch):
+    pool, users = photo_users
+    await add_photo(pool, users[0], active=False)
+    pending = await add_photo(pool, users[1])
+    async with pool.acquire() as conn:
+        await conn.execute("INSERT INTO background_jobs(user_id,job_type) VALUES($1,'photo_clip_embed')", users[0])
+    selected = await scan(pool, monkeypatch)
+    assert [row["photo_id"] for row in selected if row["user_id"] in users] == [pending["photo_id"]]
+    async with pool.acquire() as conn:
+        assert (
+            await conn.fetchval(
+                "SELECT status FROM background_jobs WHERE user_id=$1 AND job_type='photo_clip_embed'", users[0]
+            )
+            == "completed"
+        )
+
+
+@pytest.mark.asyncio
+async def test_legacy_activity_error_is_preserved_without_suppressing_photos(photo_users, monkeypatch):
+    pool, users = photo_users
+    async with pool.acquire() as conn:
+        activity = await conn.fetchval(
+            "INSERT INTO activities(user_id,title,sport_type,started_at) VALUES($1,'Synthetic ride','cycling',now()) RETURNING id",
+            users[0],
+        )
+        old_error = await conn.fetchval(
+            "INSERT INTO enrichment_errors(activity_id,module,error_message) VALUES($1,'clip_embedding','Legacy failure without photo identity') RETURNING id",
+            activity,
+        )
+    photo = await add_photo(pool, users[0], activity=str(activity))
+    selected = await scan(pool, monkeypatch)
+    assert photo["photo_id"] in [row["photo_id"] for row in selected]
+    async with pool.acquire() as conn:
+        assert (
+            await conn.fetchval("SELECT error_message FROM enrichment_errors WHERE id=$1", old_error)
+            == "Legacy failure without photo identity"
+        )
+
+
+@pytest.mark.asyncio
+async def test_busy_photo_does_not_finish_account_or_block_another_account(photo_users, monkeypatch):
+    pool, users = photo_users
+    photo = await add_photo(pool, users[0])
+    peer = await add_photo(pool, users[1])
+    await scan(pool, monkeypatch)
+    started, release = asyncio.Event(), asyncio.Event()
+    downloads = 0
+
+    async def blocked_download(*args, **kwargs) -> bytes:
+        nonlocal downloads
+        downloads += 1
+        started.set()
+        await release.wait()
+        return b"synthetic-image"
+
+    worker = asyncio.create_task(process(pool, photo, blocked_download))
+    try:
+        await asyncio.wait_for(started.wait(), 2)
+        duplicate = await asyncio.wait_for(process(pool, photo, blocked_download), 2)
+        assert duplicate.acked == 1
+        assert downloads == 1
+        async with pool.acquire() as conn:
+            await conn.execute("UPDATE user_files SET status='archived' WHERE id=$1", photo["file_id"])
+        selected = await asyncio.wait_for(scan(pool, monkeypatch), 2)
+        assert peer["photo_id"] in [row["photo_id"] for row in selected]
+        async with pool.acquire() as conn:
+            assert (
+                await conn.fetchval(
+                    "SELECT status FROM background_jobs WHERE user_id=$1 AND job_type='photo_clip_embed'", users[0]
+                )
+                == "running"
+            )
+        release.set()
+        await asyncio.wait_for(worker, 2)
+        await scan(pool, monkeypatch)
+        async with pool.acquire() as conn:
+            assert await conn.fetchval(
+                "SELECT clip_embedding IS NULL FROM activity_photos WHERE id=$1", photo["photo_id"]
+            )
+            assert (
+                await conn.fetchval(
+                    "SELECT status FROM background_jobs WHERE user_id=$1 AND job_type='photo_clip_embed'", users[0]
+                )
+                == "completed"
+            )
+    finally:
+        release.set()
+        if not worker.done():
+            worker.cancel()
+        await asyncio.gather(worker, return_exceptions=True)
+
+
+@pytest.mark.asyncio
+async def test_cancelled_original_leaves_duplicate_acknowledged_photo_recoverable(photo_users, monkeypatch):
+    pool, users = photo_users
+    photo = await add_photo(pool, users[0])
+    started = asyncio.Event()
+
+    async def blocked_download(*args, **kwargs) -> bytes:
+        started.set()
+        await asyncio.Event().wait()
+        return b"unreachable"
+
+    worker = asyncio.create_task(process(pool, photo, blocked_download))
+    try:
+        await asyncio.wait_for(started.wait(), 2)
+        duplicate = await asyncio.wait_for(process(pool, photo, blocked_download), 2)
+        assert duplicate.acked == 1
+    finally:
+        worker.cancel()
+        await asyncio.gather(worker, return_exceptions=True)
+    selected = await scan(pool, monkeypatch)
+    assert photo["photo_id"] in [row["photo_id"] for row in selected]
+    result = await process(pool, photo, successful_download)
+    assert result.acked == 1
+    await scan(pool, monkeypatch)
+    async with pool.acquire() as conn:
+        assert await conn.fetchval(
+            "SELECT clip_embedding IS NOT NULL FROM activity_photos WHERE id=$1", photo["photo_id"]
+        )
+
+
+@pytest.mark.asyncio
+async def test_missing_storage_bytes_becomes_terminal_instead_of_requeued_forever(photo_users, monkeypatch):
+    pool, users = photo_users
+    photo = await add_photo(pool, users[0])
+
+    async def missing(*args, **kwargs) -> None:
+        return None
+
+    result = await process(pool, photo, missing, delivery=MAX_RETRIES)
+    assert result.acked == 1
+    selected = await scan(pool, monkeypatch)
+    assert photo["photo_id"] not in [row["photo_id"] for row in selected]
+
+
+@pytest.mark.asyncio
+async def test_failure_state_does_not_follow_replaced_original(photo_users, monkeypatch):
+    pool, users = photo_users
+    photo = await add_photo(pool, users[0])
+    await process(pool, photo, failing_download, delivery=MAX_RETRIES)
+    replacement = await add_photo(pool, users[0])
+    async with pool.acquire() as conn:
+        await conn.execute("DELETE FROM activity_photos WHERE id=$1", replacement["photo_id"])
+        await conn.execute(
+            "UPDATE activity_photos SET file_id=$2 WHERE id=$1", photo["photo_id"], replacement["file_id"]
+        )
+    selected = await scan(pool, monkeypatch)
+    assert any(row["photo_id"] == photo["photo_id"] and row["file_id"] == replacement["file_id"] for row in selected)
+    stale = await process(pool, photo, failing_download, delivery=MAX_RETRIES)
+    assert stale.acked == 1
+    selected = await scan(pool, monkeypatch)
+    assert any(row["photo_id"] == photo["photo_id"] and row["file_id"] == replacement["file_id"] for row in selected)
+
+
+@pytest.mark.asyncio
+async def test_default_enabled_account_without_settings_is_not_stranded(photo_users, monkeypatch):
+    pool, users = photo_users
+    photo = await add_photo(pool, users[0])
+    async with pool.acquire() as conn:
+        await conn.execute("DELETE FROM user_enrichment_settings WHERE user_id=$1", users[0])
+    assert photo["photo_id"] in [row["photo_id"] for row in await scan(pool, monkeypatch)]
+
+
+@pytest.mark.asyncio
+async def test_disabled_embeddings_close_empty_queue_with_skipped_count(photo_users, monkeypatch):
+    pool, users = photo_users
+    await add_photo(pool, users[0])
+    await scan(pool, monkeypatch)
+    async with pool.acquire() as conn:
+        await conn.execute(
+            "UPDATE user_enrichment_settings SET enable_photo_clip_embedding=false WHERE user_id=$1", users[0]
+        )
+    assert not [row for row in await scan(pool, monkeypatch) if row["user_id"] == users[0]]
+    async with pool.acquire() as conn:
+        job = await conn.fetchrow(
+            "SELECT status,metadata FROM background_jobs WHERE user_id=$1 AND job_type='photo_clip_embed'", users[0]
+        )
+    assert job["status"] == "completed"
+    assert json.loads(job["metadata"])["params"] == {"succeeded": 0, "failed": 0, "skipped": 1}
+
+
+@pytest.mark.asyncio
+async def test_failure_does_not_follow_changed_bytes_at_same_file_identity(photo_users, monkeypatch):
+    pool, users = photo_users
+    photo = await add_photo(pool, users[0])
+    async with pool.acquire() as conn:
+        await conn.execute(
+            "UPDATE user_files SET file_hash=$2, updated_at=clock_timestamp() WHERE id=$1", photo["file_id"], "a" * 64
+        )
+    await process(pool, photo, failing_download, delivery=MAX_RETRIES)
+    assert photo["photo_id"] not in [row["photo_id"] for row in await scan(pool, monkeypatch)]
+    async with pool.acquire() as conn:
+        await conn.execute(
+            "UPDATE user_files SET file_hash=$2, updated_at=clock_timestamp() WHERE id=$1", photo["file_id"], "b" * 64
+        )
+    assert photo["photo_id"] in [row["photo_id"] for row in await scan(pool, monkeypatch)]
+
+
+@pytest.mark.asyncio
+async def test_changed_source_during_inference_rejects_stale_outcome(photo_users, monkeypatch):
+    pool, users = photo_users
+    photo = await add_photo(pool, users[0])
+    started, release = asyncio.Event(), asyncio.Event()
+
+    async def blocked_download(*args, **kwargs) -> bytes:
+        started.set()
+        await release.wait()
+        return b"synthetic-image"
+
+    worker = asyncio.create_task(process(pool, photo, blocked_download))
+    try:
+        await asyncio.wait_for(started.wait(), 2)
+        async with pool.acquire() as conn:
+            await conn.execute(
+                "UPDATE user_files SET file_hash=$2, updated_at=clock_timestamp() WHERE id=$1",
+                photo["file_id"],
+                "b" * 64,
+            )
+        release.set()
+        await asyncio.wait_for(worker, 2)
+        async with pool.acquire() as conn:
+            assert await conn.fetchval(
+                "SELECT clip_embedding IS NULL FROM activity_photos WHERE id=$1", photo["photo_id"]
+            )
+        assert photo["photo_id"] in [row["photo_id"] for row in await scan(pool, monkeypatch)]
+    finally:
+        release.set()
+        if not worker.done():
+            worker.cancel()
+        await asyncio.gather(worker, return_exceptions=True)
+
+
+@pytest.mark.asyncio
+async def test_success_uses_registry_metadata_and_delivery_is_idempotent(photo_users):
+    pool, users = photo_users
+    photo = await add_photo(pool, users[0])
+    downloads = []
+
+    async def download(*args, **kwargs):
+        downloads.append((args, kwargs))
+        return b"synthetic-image"
+
+    for _ in range(2):
+        msg = await process(pool, photo, download)
+        assert (msg.acked, msg.naked) == (1, 0)
+    assert downloads == [
+        (
+            ("local", f"synthetic/{photo['file_id']}.jpg", "media"),
+            {"size_bytes": 4, "max_bytes": 1024, "label": "photo"},
+        )
+    ]
+    async with pool.acquire() as conn:
+        row = await conn.fetchrow(
+            "SELECT clip_embedding::text,clip_embedding_error FROM activity_photos WHERE id=$1", photo["photo_id"]
+        )
+    assert row["clip_embedding"] == "[" + ",".join(["0.1"] * 1152) + "]"
+    assert row["clip_embedding_error"] is None
+
+
+@pytest.mark.parametrize("delivery", [1, MAX_RETRIES])
+@pytest.mark.asyncio
+async def test_delivery_retry_and_terminal_failure_are_per_photo(photo_users, delivery):
+    pool, users = photo_users
+    photo = await add_photo(pool, users[0])
+    before = get_metrics()
+    msg = await process(pool, photo, failing_download, delivery=delivery)
+    terminal = delivery == MAX_RETRIES
+    assert (msg.acked, msg.naked) == (int(terminal), int(not terminal))
+    async with pool.acquire() as conn:
+        row = await conn.fetchrow(
+            "SELECT ap.clip_embedding_error,ap.clip_embedding_error_file_id,ap.clip_embedding_error_file_updated_at,uf.updated_at FROM activity_photos ap JOIN user_files uf ON uf.id=ap.file_id WHERE ap.id=$1",
+            photo["photo_id"],
+        )
+    assert row["clip_embedding_error"] == ("embedding_failed" if terminal else None)
+    if terminal:
+        assert str(row["clip_embedding_error_file_id"]) == photo["file_id"]
+        assert row["clip_embedding_error_file_updated_at"] == row["updated_at"]
+    after = get_metrics()
+    assert after["active_tasks"] == before["active_tasks"]
+    assert after["errors_total"] == before["errors_total"] + 1
+    assert after["processed_total"] == before["processed_total"]
+
+
+@pytest.mark.asyncio
+async def test_deleted_photo_delivery_does_not_read_storage(photo_users):
+    pool, users = photo_users
+    photo = await add_photo(pool, users[0])
+    async with pool.acquire() as conn:
+        await conn.execute("DELETE FROM activity_photos WHERE id=$1", photo["photo_id"])
+
+    async def forbidden(*args, **kwargs):
+        pytest.fail("deleted photo read storage")
+
+    msg = await process(pool, photo, forbidden)
+    assert (msg.acked, msg.naked) == (1, 0)
+
+
+@pytest.mark.asyncio
+async def test_terminal_failure_stays_settled_across_reads_until_registry_revision(photo_users, monkeypatch):
+    pool, users = photo_users
+    photo = await add_photo(pool, users[0])
+    await process(pool, photo, failing_download, delivery=MAX_RETRIES)
+    for _ in range(3):
+        async with pool.acquire() as conn:
+            await conn.fetchrow("SELECT * FROM user_files WHERE id=$1", photo["file_id"])
+        assert photo["photo_id"] not in [row["photo_id"] for row in await scan(pool, monkeypatch)]
+    # Compensation restores the registry to active and advances its revision,
+    # even when the source bytes and UUID are unchanged.
+    async with pool.acquire() as conn:
+        await conn.execute(
+            "UPDATE user_files SET status='active', updated_at=clock_timestamp() WHERE id=$1", photo["file_id"]
+        )
+    assert photo["photo_id"] in [row["photo_id"] for row in await scan(pool, monkeypatch)]
+
+
+@pytest.mark.asyncio
+async def test_inference_timeout_releases_account_and_records_final_attempt(photo_users, monkeypatch):
+    pool, users = photo_users
+    photo = await add_photo(pool, users[0])
+    monkeypatch.setattr(nats_photo, "PHOTO_INFERENCE_TIMEOUT_SECONDS", 0.01)
+
+    async def wait(*args, **kwargs):
+        await asyncio.Event().wait()
+
+    msg = await process(pool, photo, wait, delivery=MAX_RETRIES)
+    assert (msg.acked, msg.naked) == (1, 0)
+    assert photo["photo_id"] not in [row["photo_id"] for row in await scan(pool, monkeypatch)]
+    async with pool.acquire() as conn:
+        assert (
+            await conn.fetchval("SELECT clip_embedding_error FROM activity_photos WHERE id=$1", photo["photo_id"])
+            == "embedding_timeout"
+        )
+        assert (
+            await conn.fetchval(
+                "SELECT status FROM background_jobs WHERE user_id=$1 AND job_type='photo_clip_embed'", users[0]
+            )
+            == "failed"
+        )
+
+
+@pytest.mark.asyncio
+async def test_photo_slot_wait_does_not_enter_processing_deadline(monkeypatch):
+    admitted = asyncio.Event()
+    queued = asyncio.Event()
+    entered = []
+
+    @asynccontextmanager
+    async def deadline(seconds):
+        entered.append(seconds)
+        if seconds == nats_photo.PHOTO_QUEUE_TIMEOUT_SECONDS:
+            queued.set()
+        yield
+
+    async def operation():
+        admitted.set()
+
+    slot = asyncio.Semaphore(0)
+    monkeypatch.setattr(nats_photo, "_photo_embed_semaphore", slot)
+    monkeypatch.setattr(nats_photo, "asyncio", types.SimpleNamespace(timeout=deadline))
+    worker = asyncio.create_task(nats_photo._run_with_photo_slot(operation))
+    try:
+        await asyncio.wait_for(queued.wait(), 2)
+        assert not admitted.is_set()
+        assert entered == [nats_photo.PHOTO_QUEUE_TIMEOUT_SECONDS]
+        slot.release()
+        await asyncio.wait_for(worker, 2)
+        assert admitted.is_set()
+        assert entered == [nats_photo.PHOTO_QUEUE_TIMEOUT_SECONDS, nats_photo.PHOTO_WORK_TIMEOUT_SECONDS]
+    finally:
+        if not worker.done():
+            worker.cancel()
+        await asyncio.gather(worker, return_exceptions=True)
+
+
+@pytest.mark.asyncio
+async def test_photo_slot_expiry_naks_final_delivery_without_fake_terminal_failure(monkeypatch):
+    slot = asyncio.Semaphore(0)
+    monkeypatch.setattr(nats_photo, "_photo_embed_semaphore", slot)
+    monkeypatch.setattr(nats_photo, "PHOTO_QUEUE_TIMEOUT_SECONDS", 0.01)
+
+    async def must_not_process(*args, **kwargs):
+        pytest.fail("admission expiry must not start or mark the source")
+
+    monkeypatch.setattr(nats_photo, "_embed_current_photo", must_not_process)
+    photo = {key: str(uuid.uuid4()) for key in ("photo_id", "user_id", "file_id")}
+    msg = await process(None, photo, successful_download, delivery=MAX_RETRIES)
+    assert (msg.acked, msg.naked) == (0, 1)
+    assert slot.locked(), "a timed-out waiter must not release an unacquired slot"
+
+
+@pytest.mark.asyncio
+async def test_photo_catchup_omits_quiescent_account_but_reconciles_old_running_job(photo_users):
+    from nats_photo_state import list_photo_accounts
+
+    pool, users = photo_users
+    await add_photo(pool, users[0], active=False)
+    photo = await add_photo(pool, users[1])
+    await process(pool, photo, failing_download, delivery=MAX_RETRIES)
+    async with pool.acquire() as conn:
+        assert users[0] not in await list_photo_accounts(conn)
+        # A now-terminal photo still belongs to a job requiring settlement.
+        assert users[1] in await list_photo_accounts(conn)
+        await conn.execute(
+            "UPDATE background_jobs SET status='failed' WHERE user_id=$1 AND job_type='photo_clip_embed'", users[1]
+        )
+        assert users[1] not in await list_photo_accounts(conn)
+
+
+@pytest.mark.asyncio
+async def test_photo_catchup_rotates_past_account_using_entire_batch(photo_users, monkeypatch):
+    pool, users = photo_users
+    first, second = sorted(users)
+    # With no workers settling yet, the first account can fill each batch.
+    for _ in range(50):
+        await add_photo(pool, first)
+    await add_photo(pool, second)
+    publisher = Publisher()
+    passes = []
+
+    async def only_own_accounts(_conn):
+        return [first, second]
+
+    async def next_pass(seconds):
+        assert seconds == 60
+        passes.append(publisher.photos[:])
+        publisher.photos.clear()
+        if len(passes) == 2:
+            raise asyncio.CancelledError()
+
+    monkeypatch.setattr(nats_photo, "list_photo_accounts", only_own_accounts)
+    monkeypatch.setattr(nats_photo.asyncio, "sleep", next_pass)
+    with pytest.raises(asyncio.CancelledError):
+        await nats_photo._catchup_missing_embeddings(
+            pool,
+            publisher,
+            _full_only_processing_disabled=lambda: False,
+            _storage_read_ready_for_full_processing=ready,
+        )
+    assert [row["user_id"] for row in passes[0]] == [first] * 50
+    assert [row["user_id"] for row in passes[1]] == [second] + [first] * 49

@@ -754,6 +754,14 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Start the ML test database
+        # Pull the same pinned image as the Go/migration jobs while the
+        # runner installs this job's Python and Go tooling.
+        uses: ./.github/actions/test-postgres
+        with:
+          mode: start
+          image: timescale/timescaledb-ha@sha256:a1fb8d618c2c835f7c90ac2731c0ab219129dc673304c3551d8dcdba2272c837
+
       - name: Read the Python version of the ML image
         id: python
         # The tests run on the Python version of the ML image, so an update
@@ -786,6 +794,25 @@ jobs:
           grep -Ev '^(#|[[:space:]]*$|torch|transformers|pillow-heif|pillow-jxl-plugin|granite-tsfm|chronos-forecasting)' requirements.txt > /tmp/requirements-ci-light.txt
           pip install -r /tmp/requirements-ci-light.txt -r requirements-dev.txt
 
+      - name: Set up Go for the standard test migrations
+        # actions/setup-go v7.1.0 - pinned by SHA, as in the Go test jobs.
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version-file: services/api/go.mod
+          cache: false
+
+      - name: Install PostgreSQL client
+        run: |
+          if ! command -v psql >/dev/null 2>&1; then
+            sudo apt-get update -o Acquire::Retries=3
+            sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -o Acquire::Retries=3 --no-install-recommends postgresql-client
+          fi
+
+      - name: Wait for the ML test database
+        uses: ./.github/actions/test-postgres
+        with:
+          mode: wait
+
       - name: Lint and format-check ML service
         id: lint
         working-directory: services/ml
@@ -800,12 +827,59 @@ jobs:
         # Still runs when only the lint step failed, so one CI round reports
         # lint and test problems together; the job fails either way.
         if: ${{ success() || steps.lint.outcome == 'failure' }}
-        working-directory: services/ml
-        # Coverage settings: services/ml/.coveragerc; the second run adds
-        # to the data of the first.
+        env:
+          SKADIA_TEST_DB_AUTO_GC: '0'
+          SKADIA_TEST_PG_HOST: '127.0.0.1'
+        # Coverage settings: services/ml/.coveragerc. Run the required photo
+        # cases once, in the second coverage pass with the migrated test DB.
         run: |
-          pytest -q --cov --cov-report=
-          pytest -q --cov --cov-append --cov-report=xml:coverage.xml tests/test_nats_consumer.py tests/test_clip.py
+          (
+            cd services/ml
+            pytest -q --cov --cov-report= \
+              --ignore=tests/test_photo_embedding_jobs.py \
+              --deselect=tests/test_nats_consumer.py::test_process_photo_embed_naks_when_local_storage_mount_unavailable
+          )
+          ./scripts/test_db.sh run -- bash -euo pipefail <<'ML_TESTS'
+          : "${TEST_DATABASE_URL:?ML photo tests require the migrated test database}"
+          cd services/ml
+          pytest -q --cov --cov-append --cov-report=xml:coverage.xml \
+            --junitxml="$RUNNER_TEMP/ml-db-tests.xml" \
+            tests/test_nats_consumer.py tests/test_clip.py tests/test_photo_embedding_jobs.py
+          python - "$RUNNER_TEMP/ml-db-tests.xml" <<'PY'
+          import sys
+          import xml.etree.ElementTree as ET
+
+          cases = ET.parse(sys.argv[1]).getroot().findall(".//testcase")
+          selected = [
+              (
+                  "photo embedding lifecycle",
+                  [c for c in cases if c.get("classname") == "tests.test_photo_embedding_jobs"],
+                  21,
+              ),
+              (
+                  "missing local photo mount",
+                  [
+                      c for c in cases
+                      if c.get("classname") == "tests.test_nats_consumer"
+                      and c.get("name") == "test_process_photo_embed_naks_when_local_storage_mount_unavailable"
+                  ],
+                  1,
+              ),
+          ]
+          for suite, required, expected in selected:
+              names = {case.get("name") for case in required}
+              if len(required) != expected or len(names) != expected or None in names:
+                  raise SystemExit(f"{suite}: expected {expected} unique cases, observed {len(required)}")
+              incomplete = [
+                  case.get("name")
+                  for case in required
+                  if any(case.find(tag) is not None for tag in ("skipped", "failure", "error"))
+              ]
+              if incomplete:
+                  raise SystemExit(f"{suite}: required cases did not pass: {incomplete}")
+              print(f"{suite}: {expected}/{expected} required cases passed")
+          PY
+          ML_TESTS
 
       - name: Keep the coverage report
         # actions/upload-artifact v7.0.2 - pinned by SHA.
@@ -815,6 +889,12 @@ jobs:
           path: services/ml/coverage.xml
           if-no-files-found: error
           retention-days: 3
+
+      - name: Show the ML test database log
+        if: ${{ failure() || cancelled() }}
+        uses: ./.github/actions/test-postgres
+        with:
+          mode: logs
 
   coverage:
     name: Tests / Coverage
