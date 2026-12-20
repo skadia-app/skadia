@@ -167,6 +167,11 @@ func (h *Handler) FusionMerge(w http.ResponseWriter, r *http.Request) {
 	if err := h.DB.AfterTotalsChange(ctx, totalsChange); err != nil {
 		slog.Warn("fusion-merge: refresh after totals change failed", "merged_id", merged.ID, "error", err)
 	}
+	if !totalsChange.EffectiveChanged {
+		if _, err := h.DB.RefreshGearUsageForActivityMetricChange(ctx, merged.ID, userID); err != nil {
+			slog.Warn("fusion-merge: refresh merged gear usage failed", "merged_id", merged.ID, "error", err)
+		}
+	}
 	if groups.startRecompute {
 		h.DB.StartQueuedRecompute(ctx, userID)
 	}

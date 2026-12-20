@@ -38,7 +38,9 @@ func (m *fusionMergeInput) finalizeParams(merged *model.Activity) fusionFinalize
 		"group_id":  req.GroupID,
 		"sport":     req.Sport,
 	})
-	// Overrides only apply when the user selected a different recording.
+	// Overrides only apply to columns createMergedActivity already copied from
+	// the metadata source (title and the cached tags array). Gear lives in
+	// activity_gear_assignments and is copied by applyFusionGear.
 	override := func(id *string) *string {
 		if id != nil && *id == m.metadataSource.ID {
 			return nil
@@ -54,7 +56,7 @@ func (m *fusionMergeInput) finalizeParams(merged *model.Activity) fusionFinalize
 		metadataSourceID: m.metadataSource.ID,
 		titleSource:      override(req.TitleSource),
 		tagsSource:       override(req.TagsSource),
-		gearSource:       override(req.GearSource),
+		gearSource:       req.GearSource,
 		tagsMerge:        req.TagsMerge,
 		auditData:        auditData,
 		fitLevel:         req.FitLevel,
