@@ -3642,7 +3642,15 @@ eft_bad_entries=(
     "src/custom.py custom-%s $E_FIT"
     "scripts/run.sh custom-%s $E_FIT"
     "frontend/src/a.ts custom-%s $E_FIT"
-    "src/custom.go morning-ride $E_FIT"
+    "src/custom.go -bad $E_FIT"
+    "src/custom.go bad- $E_FIT"
+    "src/custom.go _bad $E_FIT"
+    "src/custom.go bad_ $E_FIT"
+    "src/custom.go bad--name $E_FIT"
+    "src/custom.go bad//name $E_FIT"
+    "src/custom.go bad/ $E_FIT"
+    "src/custom.go bad.name $E_FIT"
+    "src/custom.go / $E_FIT"
     "src/custom.go a.${E_FIT}%s $E_FIT"
     "src/custom.go ride-%%s $E_FIT"
     "src/custom.go ride%20day $E_FIT"
@@ -4058,6 +4066,127 @@ printf '# empty\n' > "$EFT_EMPTY_STAGED_KIT/filename-templates.allow"
 tsv_in "$EFT_ML" "$EFT_EMPTY_STAGED_KIT/guard-scan" --staged --format tsv
 expect_status 1 "filename-templates: empty allowlist blocks same staged multiline Go fixture"
 expect_count 6 '^sensitive-filename' "filename-templates: empty allowlist staged negative control count"
+
+# Fixed filenames without placeholders (exact per-path Go string literals):
+# - Allowed fixed literal passes at its exact path in --staged and --range
+#   (and blocks with an empty allowlist).
+# - Same fixed literal at another path (Go or docs), in standalone --diff-file,
+#   or in commit/PR texts is blocked.
+# - Similar literals and adversarial contexts at the same path (extra chars,
+#   prefix, uppercase ext, other ext, comment, concatenation, co-occurring
+#   disallowed filename on the same line) are blocked.
+# - Candidate self-exemption of a fixed filename is validated syntactically
+#   (no exit 2) and still blocks code when absent from the trusted kit.
+eft_sport_path="services/api/internal/garmin/parser_sport.go"
+eft_sport_tok="sport.$E_FIT"
+EFT_FIXED_KIT="$TMP/eft-fixed-kit"
+cp -R "$KIT" "$EFT_FIXED_KIT"
+printf '%s sport %s\n' "$eft_sport_path" "$E_FIT" >> "$EFT_FIXED_KIT/filename-templates.allow"
+
+EFT_FIX="$TMP/eft-fixed"
+new_repo "$EFT_FIX"
+mkdir -p "$EFT_FIX/.githooks" "$EFT_FIX/services/api/internal/garmin" "$EFT_FIX/services/api/internal/handler" "$EFT_FIX/src"
+cp "$KIT/opaque-run-allowlist-paths.txt" "$KIT"/large-files-allowlist-* "$KIT/filename-templates.allow" "$EFT_FIX/.githooks/"
+printf 'package garmin\n' > "$EFT_FIX/$eft_sport_path"
+printf 'package handler\n' > "$EFT_FIX/$eft_act_path"
+printf '# notes\n' > "$EFT_FIX/README.md"
+git -C "$EFT_FIX" add -A && git -C "$EFT_FIX" commit -q -m init
+
+# Allowed fixed literal at exact path passes staged & range, blocks without allowlist.
+cat > "$EFT_FIX/$eft_sport_path" <<EOF
+package garmin
+
+func store() error {
+	_, err := storeHealthFIT(ctx, db, fs, data, userID, "sport", "$eft_sport_tok", now)
+	return err
+}
+EOF
+git -C "$EFT_FIX" add "$eft_sport_path"
+tsv_in "$EFT_FIX" "$EFT_FIXED_KIT/guard-scan" --staged --format tsv
+expect_status 0 "filename-templates: fixed filename passes at exact allowed path (staged)"
+tsv_in "$EFT_FIX" "$EFT_EMPTY_STAGED_KIT/guard-scan" --staged --format tsv
+expect_status 1 "filename-templates: empty allowlist blocks fixed filename at allowed path (staged)"
+expect_count 1 '^sensitive-filename' "filename-templates: empty allowlist fixed filename count"
+git -C "$EFT_FIX" commit -q -m allow-sport-fixed
+tsv_in "$EFT_FIX" "$EFT_FIXED_KIT/guard-scan" --format tsv --range 'HEAD^!'
+expect_status 0 "filename-templates: fixed filename passes at exact allowed path (range)"
+tsv_in "$EFT_FIX" "$EFT_EMPTY_STAGED_KIT/guard-scan" --format tsv --range 'HEAD^!'
+expect_status 1 "filename-templates: empty allowlist blocks fixed filename at allowed path (range)"
+expect_count 1 '^sensitive-filename' "filename-templates: empty allowlist fixed filename range count"
+
+# Same fixed filename at another path (Go file or README) is blocked.
+cat > "$EFT_FIX/$eft_act_path" <<EOF
+package handler
+
+func other() string {
+	return "$eft_sport_tok"
+}
+EOF
+git -C "$EFT_FIX" add "$eft_act_path"
+tsv_in "$EFT_FIX" "$EFT_FIXED_KIT/guard-scan" --staged --format tsv
+expect_status 1 "filename-templates: fixed filename blocked at another Go path"
+expect_count 1 '^sensitive-filename' "filename-templates: fixed filename wrong Go path count"
+printf 'package handler\n' > "$EFT_FIX/$eft_act_path"
+git -C "$EFT_FIX" add "$eft_act_path"
+
+printf '# notes\nUse "%s" here.\n' "$eft_sport_tok" > "$EFT_FIX/README.md"
+git -C "$EFT_FIX" add README.md
+tsv_in "$EFT_FIX" "$EFT_FIXED_KIT/guard-scan" --staged --format tsv
+expect_status 1 "filename-templates: fixed filename blocked in README"
+expect_count 1 '^sensitive-filename' "filename-templates: fixed filename README count"
+printf '# notes\n' > "$EFT_FIX/README.md"
+git -C "$EFT_FIX" add README.md
+
+# Similar fixed names, case/ext variants, comment, concatenation and same-line
+# co-occurrence at the SAME path must all stay blocked.
+cat > "$EFT_FIX/$eft_sport_path" <<EOF
+package garmin
+
+func badVariants() {
+	_ = "sport2.$E_FIT"
+	_ = "my-sport.$E_FIT"
+	_ = "sport.$E_FIT_UP"
+	_ = "sport.$E_GPX"
+	// "$eft_sport_tok"
+	_ = "prefix" + "$eft_sport_tok"
+	_ = "$eft_sport_tok" + "tail"
+	_ = storePair("morning-ride.$E_FIT", "$eft_sport_tok")
+	_ = storePair("$eft_sport_tok", "morning-ride.$E_FIT")
+}
+EOF
+git -C "$EFT_FIX" add "$eft_sport_path"
+tsv_in "$EFT_FIX" "$EFT_FIXED_KIT/guard-scan" --staged --format tsv
+expect_status 1 "filename-templates: similar and adversarial fixed names blocked at same path"
+expect_count 9 '^sensitive-filename' "filename-templates: all 9 fixed-name negative variants reported"
+
+# Fixed filename remains strict in standalone --diff-file and commit/PR texts.
+diff_for "$eft_sport_path" "_, err := storeHealthFIT(ctx, db, fs, data, userID, \"sport\", \"$eft_sport_tok\", now)" > "$TMP/eft-sport-standalone.diff"
+tsv_in "$TMP" "$EFT_FIXED_KIT/guard-scan" --format tsv --diff-file "$TMP/eft-sport-standalone.diff"
+expect_status 1 "filename-templates: fixed filename stays strict in standalone diff"
+for eft_prof in public-body commit-message; do
+    printf 'fix0\0\0\0line\n%s\0' "$eft_sport_tok" > "$TMP/eft-fix-rec"
+    tsv_in "$TMP" "$EFT_FIXED_KIT/guard-scan" --format tsv --profile "$eft_prof" --records "$TMP/eft-fix-rec"
+    expect_status 1 "filename-templates: fixed filename stays strict in $eft_prof"
+    expect_count 1 '^sensitive-filename' "filename-templates: fixed filename count in $eft_prof"
+done
+
+# Candidate self-exemption of a fixed filename does not exit 2 (valid syntax)
+# and still blocks code when absent from the trusted kit (staged and range).
+EFT_FIX_SELF="$TMP/eft-fixed-self"
+new_repo "$EFT_FIX_SELF"
+mkdir -p "$EFT_FIX_SELF/.githooks" "$EFT_FIX_SELF/src"
+cp "$KIT/opaque-run-allowlist-paths.txt" "$KIT"/large-files-allowlist-* "$KIT/filename-templates.allow" "$EFT_FIX_SELF/.githooks/"
+git -C "$EFT_FIX_SELF" add -A && git -C "$EFT_FIX_SELF" commit -q -m init
+printf 'package src\nvar f = "morning-ride.%s"\n' "$E_FIT" > "$EFT_FIX_SELF/src/custom.go"
+printf 'src/custom.go morning-ride %s\n' "$E_FIT" >> "$EFT_FIX_SELF/.githooks/filename-templates.allow"
+git -C "$EFT_FIX_SELF" add src/custom.go .githooks/filename-templates.allow
+tsv_in "$EFT_FIX_SELF" "$KIT/guard-scan" --staged --format tsv
+expect_status 1 "filename-templates: staged self-exemption of fixed filename is blocked when not in trusted kit"
+expect_count 1 '^sensitive-filename' "filename-templates: staged fixed self-exemption finding count"
+git -C "$EFT_FIX_SELF" commit -q -m self-exempt-fixed
+tsv_in "$EFT_FIX_SELF" "$KIT/guard-scan" --format tsv --range 'HEAD^!'
+expect_status 1 "filename-templates: range self-exemption of fixed filename is blocked when not in trusted kit"
+expect_count 1 '^sensitive-filename' "filename-templates: range fixed self-exemption finding count"
 
 # Whitespace-heavy performance probe (40,000 leading spaces before code).
 eft_ws_line=$(LC_ALL=C awk -v t="$eft_t1" 'BEGIN { for (i = 0; i < 40000; i++) printf " "; printf "fmt.Sprintf(\"%s\", d)", t }')
