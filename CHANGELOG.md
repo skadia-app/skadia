@@ -58,6 +58,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - Garmin and Strava export jobs show localized errors with the affected item number where available. Export, hot folder, upload and URL history entries omit source names. Strava imports also report gear files they cannot read.
 - Garmin course imports find courses in the current and older export layouts, keep distinct courses that share a name when course IDs are missing, recognize road cycling courses and store named course waypoints, also from FIT files. GPX exports contain them, but the route planner does not show them yet. Courses you imported earlier do not receive waypoints afterwards.
 - Importing a route with elevation data again recognizes the identical route right away.
+- Garmin activity imports find the Garmin Connect ID of multisport recordings and of files whose start time differs slightly from the export summary.
 - Hot folder, upload and URL imports report file, storage and download failures. URL downloads return HTTP 502 for upstream failures and HTTP 413 for files over 100 MiB.
 - `POST /api/v1/upload/media` returns HTTP 413 instead of 400 for files that are too large. Uploading an export returns HTTP 503 when the server cannot reserve storage for it, instead of reporting an invalid archive.
 - Multipart restore uploads cannot start after expiry. Cleanup of expired uploads leaves started imports untouched and retains failed cleanup attempts for retry.

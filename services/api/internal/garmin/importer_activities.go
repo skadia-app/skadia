@@ -427,7 +427,10 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 // upload file ID is NOT the Garmin Connect activity ID shown in connect.garmin.com URLs.
 // The real activity IDs are in summarizedActivities.json, keyed by start time.
 //
-// Timestamps that appear more than once map to 0 (ambiguous; caller skips the ID write).
+// Child activities (those carrying a positive parentId, e.g. individual legs of a
+// multisport recording) are excluded because only the parent recording has an uploaded
+// file and the first leg shares the parent's start timestamp.
+// Timestamps shared by multiple distinct top-level activities map to 0 (ambiguous).
 func loadActivityIDMap(src ExportSource, result *ImportResult) (map[int64]int64, bool) {
 	files, err := src.FindFiles("DI_CONNECT/DI-Connect-Fitness/*_summarizedActivities.json")
 	if err != nil || len(files) == 0 {
@@ -435,6 +438,7 @@ func loadActivityIDMap(src ExportSource, result *ImportResult) (map[int64]int64,
 	}
 	type entry struct {
 		ActivityID   int64   `json:"activityId"`
+		ParentID     float64 `json:"parentId"`
 		StartTimeGmt float64 `json:"startTimeGmt"` // Unix milliseconds
 	}
 	type fileRoot []struct {
@@ -452,12 +456,14 @@ func loadActivityIDMap(src ExportSource, result *ImportResult) (map[int64]int64,
 		}
 		for _, section := range root {
 			for _, a := range section.Activities {
-				if a.ActivityID <= 0 || a.StartTimeGmt <= 0 {
+				if a.ActivityID <= 0 || a.StartTimeGmt <= 0 || a.ParentID > 0 {
 					continue
 				}
 				ts := int64(a.StartTimeGmt / 1000)
-				if _, exists := m[ts]; exists {
-					m[ts] = 0 // ambiguous — two activities with same start second
+				if prev, exists := m[ts]; exists {
+					if prev != a.ActivityID {
+						m[ts] = 0 // ambiguous — two distinct top-level activities with same start second
+					}
 					continue
 				}
 				m[ts] = a.ActivityID
@@ -468,19 +474,38 @@ func loadActivityIDMap(src ExportSource, result *ImportResult) (map[int64]int64,
 	return m, complete
 }
 
+const garminActivityIDMatchWindowSec = 60
+
 // resolveGarminActivityID returns the real Garmin Connect activity ID for an activity
-// with the given start time. Returns 0 if the map is nil, has no entry for this
-// timestamp, or has an ambiguous entry — in all those cases backfillPlatformIDs
-// will skip the write (meta.GarminActivityID <= 0), leaving any existing correct
-// value untouched. The upload file ID from the filename is never stored directly:
-// it is not a Garmin Connect activity ID and would produce broken deep-links.
+// with the given start time. It checks for an exact second match first and otherwise
+// accepts a unique nearest match within ±60 seconds. Returns 0 if the map is empty,
+// no entry falls within the window, or the nearest match is ambiguous (duplicate
+// timestamp or equidistant neighbors). In all 0 cases backfillPlatformIDs skips the
+// write, leaving any existing correct value untouched. The upload file ID from the
+// filename is never stored directly: it is not a Garmin Connect activity ID and would
+// produce broken deep-links.
 func resolveGarminActivityID(activityIDMap map[int64]int64, startTime time.Time) int64 {
-	if activityIDMap == nil {
+	if len(activityIDMap) == 0 || startTime.IsZero() {
 		return 0
 	}
-	id := activityIDMap[startTime.Unix()]
-	// id == 0 means either not found or ambiguous — both cases: skip write.
-	return id
+	ts := startTime.Unix()
+	if id, ok := activityIDMap[ts]; ok {
+		return id // 0 means ambiguous at exact second
+	}
+	for delta := int64(1); delta <= garminActivityIDMatchWindowSec; delta++ {
+		idMinus, okMinus := activityIDMap[ts-delta]
+		idPlus, okPlus := activityIDMap[ts+delta]
+		if okMinus && okPlus {
+			return 0 // equidistant tie
+		}
+		if okMinus {
+			return idMinus // 0 if nearest bucket itself is ambiguous
+		}
+		if okPlus {
+			return idPlus // 0 if nearest bucket itself is ambiguous
+		}
+	}
+	return 0
 }
 
 func loadGearActivityAssignments(src ExportSource, result *ImportResult) (map[int64][][]string, bool) {

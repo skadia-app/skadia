@@ -65,3 +65,83 @@ func TestLoadActivityIDMapMissing(t *testing.T) {
 		t.Errorf("nil map resolved to %d", resolved)
 	}
 }
+
+func writeGarminSummarizedFixture(t *testing.T, content string) *DirSource {
+	t.Helper()
+	dir := t.TempDir()
+	rel := filepath.Join("DI_CONNECT", "DI-Connect-Fitness", "athlete_0_summarizedActivities.json")
+	full := filepath.Join(dir, rel)
+	if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+		t.Fatalf("mkdir fixture dir: %v", err)
+	}
+	if err := os.WriteFile(full, []byte(content), 0o644); err != nil {
+		t.Fatalf("write summarizedActivities fixture: %v", err)
+	}
+	return NewDirSource(dir)
+}
+
+func TestLoadActivityIDMapExcludesChildrenAndResolvesNearestWithin60s(t *testing.T) {
+	baseTS := int64(1720000000)
+	src := writeGarminSummarizedFixture(t, `[{
+		"summarizedActivitiesExport": [
+			{"activityId": 910001, "startTimeGmt": 1720000000000},
+			{"activityId": 910002, "parentId": 910001, "startTimeGmt": 1720000000000},
+			{"activityId": 910003, "parentId": 910001, "startTimeGmt": 1720001800000},
+			{"activityId": 910004, "startTimeGmt": 1720005000000},
+			{"activityId": 910005, "startTimeGmt": 1720010000000},
+			{"activityId": 910006, "startTimeGmt": 1720010000000},
+			{"activityId": 910007, "startTimeGmt": 1720020000000},
+			{"activityId": 910008, "startTimeGmt": 1720020020000}
+		]
+	}]`)
+
+	idMap, ok := loadActivityIDMap(src, &ImportResult{})
+	if !ok {
+		t.Fatal("loadActivityIDMap ok = false, want true")
+	}
+
+	// Multisport parent must not collide with its child leg sharing the same start second.
+	if got := resolveGarminActivityID(idMap, time.Unix(baseTS, 0)); got != 910001 {
+		t.Fatalf("multisport parent exact match = %d, want 910001", got)
+	}
+	// Second child leg timestamp must not be present in the map.
+	if got := resolveGarminActivityID(idMap, time.Unix(baseTS+1800, 0)); got != 0 {
+		t.Fatalf("child leg timestamp resolved to %d, want 0", got)
+	}
+
+	// Unique nearest matches within ±60s (before and after, including boundary).
+	if got := resolveGarminActivityID(idMap, time.Unix(1720005000+42, 0)); got != 910004 {
+		t.Fatalf("offset +42s = %d, want 910004", got)
+	}
+	if got := resolveGarminActivityID(idMap, time.Unix(1720005000-60, 0)); got != 910004 {
+		t.Fatalf("offset -60s = %d, want 910004", got)
+	}
+	if got := resolveGarminActivityID(idMap, time.Unix(1720005000+60, 0)); got != 910004 {
+		t.Fatalf("offset +60s = %d, want 910004", got)
+	}
+	// Outside ±60s window must not match.
+	if got := resolveGarminActivityID(idMap, time.Unix(1720005000+61, 0)); got != 0 {
+		t.Fatalf("offset +61s = %d, want 0", got)
+	}
+
+	// Ambiguous exact bucket (two top-level activities at the same second) stays 0.
+	if got := resolveGarminActivityID(idMap, time.Unix(1720010000, 0)); got != 0 {
+		t.Fatalf("ambiguous exact match = %d, want 0", got)
+	}
+	// Nearest match pointing to an ambiguous bucket must also stay 0.
+	if got := resolveGarminActivityID(idMap, time.Unix(1720010000+5, 0)); got != 0 {
+		t.Fatalf("nearest match to ambiguous bucket = %d, want 0", got)
+	}
+
+	// Equidistant neighbors (+10s and -10s) are ambiguous and must return 0.
+	if got := resolveGarminActivityID(idMap, time.Unix(1720020010, 0)); got != 0 {
+		t.Fatalf("equidistant tie = %d, want 0", got)
+	}
+	// Strictly closer neighbor within ±60s resolves uniquely.
+	if got := resolveGarminActivityID(idMap, time.Unix(1720020004, 0)); got != 910007 {
+		t.Fatalf("unique closer neighbor = %d, want 910007", got)
+	}
+	if got := resolveGarminActivityID(idMap, time.Unix(1720020017, 0)); got != 910008 {
+		t.Fatalf("unique closer neighbor (second) = %d, want 910008", got)
+	}
+}
