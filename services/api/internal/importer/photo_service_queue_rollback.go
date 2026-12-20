@@ -13,24 +13,27 @@ type queuedPhotoMutationSnapshot struct {
 }
 
 type activityPhotoSnapshot struct {
-	ActivityID       sql.NullString
-	FileID           sql.NullString
-	FileSizeBytes    sql.NullInt64
-	FileHash         sql.NullString
-	Width            sql.NullInt64
-	Height           sql.NullInt64
-	PHash            sql.NullInt64
-	OriginalFilename sql.NullString
-	ContentType      sql.NullString
-	IsVideo          sql.NullBool
-	DurationS        sql.NullFloat64
-	VideoWidth       sql.NullInt64
-	VideoHeight      sql.NullInt64
-	TakenAt          sql.NullTime
-	Lat              sql.NullFloat64
-	Lng              sql.NullFloat64
-	LocationSource   sql.NullString
-	ClipEmbedding    sql.NullString
+	ActivityID                      sql.NullString
+	FileID                          sql.NullString
+	FileSizeBytes                   sql.NullInt64
+	FileHash                        sql.NullString
+	Width                           sql.NullInt64
+	Height                          sql.NullInt64
+	PHash                           sql.NullInt64
+	OriginalFilename                sql.NullString
+	ContentType                     sql.NullString
+	IsVideo                         sql.NullBool
+	DurationS                       sql.NullFloat64
+	VideoWidth                      sql.NullInt64
+	VideoHeight                     sql.NullInt64
+	TakenAt                         sql.NullTime
+	Lat                             sql.NullFloat64
+	Lng                             sql.NullFloat64
+	LocationSource                  sql.NullString
+	ClipEmbedding                   sql.NullString
+	ClipEmbeddingError              sql.NullString
+	ClipEmbeddingErrorFileID        sql.NullString
+	ClipEmbeddingErrorFileUpdatedAt sql.NullTime
 }
 
 type userFileSnapshot struct {
@@ -50,7 +53,8 @@ func (s *Service) snapshotQueuedPhotoMutationState(ctx context.Context, userID s
 		SELECT id::text, activity_id::text, file_id::text, file_size_bytes, file_hash,
 		       width, height, phash, original_filename, content_type, is_video,
 		       duration_s, video_width, video_height, taken_at, lat, lng,
-		       location_source, clip_embedding::text
+		       location_source, clip_embedding::text, clip_embedding_error,
+		       clip_embedding_error_file_id::text, clip_embedding_error_file_updated_at
 		FROM activity_photos
 		WHERE user_id = $1`, userID)
 	if err != nil {
@@ -63,7 +67,8 @@ func (s *Service) snapshotQueuedPhotoMutationState(ctx context.Context, userID s
 		if err := rows.Scan(&id, &row.ActivityID, &row.FileID, &row.FileSizeBytes, &row.FileHash,
 			&row.Width, &row.Height, &row.PHash, &row.OriginalFilename, &row.ContentType, &row.IsVideo,
 			&row.DurationS, &row.VideoWidth, &row.VideoHeight, &row.TakenAt, &row.Lat, &row.Lng,
-			&row.LocationSource, &row.ClipEmbedding); err != nil {
+			&row.LocationSource, &row.ClipEmbedding, &row.ClipEmbeddingError,
+			&row.ClipEmbeddingErrorFileID, &row.ClipEmbeddingErrorFileUpdatedAt); err != nil {
 			return nil, fmt.Errorf("scan queued photo snapshot: %w", err)
 		}
 		snap.photos[id] = row
@@ -198,14 +203,19 @@ func (s *Service) restoreActivityPhotoSnapshot(ctx context.Context, userID, phot
 		    lat = $15::double precision,
 		    lng = $16::double precision,
 		    location_source = NULLIF($17, ''),
-		    clip_embedding = CASE WHEN $18 = '' THEN NULL ELSE $18::vector END
-		WHERE id = $19 AND user_id = $20`,
+		    clip_embedding = CASE WHEN $18 = '' THEN NULL ELSE $18::vector END,
+		    clip_embedding_error = NULLIF($19, ''),
+		    clip_embedding_error_file_id = NULLIF($20, '')::uuid,
+		    clip_embedding_error_file_updated_at = $21::timestamptz
+		WHERE id = $22 AND user_id = $23`,
 		nullableStringValue(before.ActivityID), nullableStringValue(before.FileID), nullableInt64Value(before.FileSizeBytes),
 		nullableStringValue(before.FileHash), nullableInt64Value(before.Width), nullableInt64Value(before.Height),
 		nullableInt64Value(before.PHash), nullableStringValue(before.OriginalFilename), nullableStringValue(before.ContentType),
 		nullableBoolValue(before.IsVideo), nullableFloat64Value(before.DurationS), nullableInt64Value(before.VideoWidth),
 		nullableInt64Value(before.VideoHeight), nullableTimeValue(before.TakenAt), nullableFloat64Value(before.Lat),
 		nullableFloat64Value(before.Lng), nullableStringValue(before.LocationSource), nullableStringValue(before.ClipEmbedding),
+		nullableStringValue(before.ClipEmbeddingError), nullableStringValue(before.ClipEmbeddingErrorFileID),
+		nullableTimeValue(before.ClipEmbeddingErrorFileUpdatedAt),
 		photoID, userID,
 	)
 	if err != nil {

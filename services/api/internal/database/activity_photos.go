@@ -149,14 +149,24 @@ func (db *DB) ListAllUserPhotos(ctx context.Context, userID string) ([]model.Act
 	return photos, nil
 }
 
-// GetPhotosWithoutEmbedding returns id and file_id for all photos of a user
-// that have no CLIP embedding yet. The ML service uses file_id to locate the photo.
-func (db *DB) GetPhotosWithoutEmbedding(ctx context.Context, userID string) ([]model.ActivityPhoto, error) {
+// RetryPhotosWithoutEmbedding clears terminal failures for the account's active,
+// enabled, unembedded sources and returns the photo/file bindings to requeue.
+func (db *DB) RetryPhotosWithoutEmbedding(ctx context.Context, userID string) ([]model.ActivityPhoto, error) {
 	rows, err := db.Pool.Query(ctx, `
-		SELECT id, COALESCE(file_id::text, '') AS file_id
-		FROM activity_photos
-		WHERE user_id = $1 AND clip_embedding IS NULL
-		ORDER BY created_at
+		WITH runnable AS MATERIALIZED (
+			SELECT ap.id, ap.file_id, ap.created_at
+			FROM activity_photos ap JOIN user_files uf
+				ON uf.id = ap.file_id AND uf.user_id = ap.user_id AND uf.status = 'active'
+			WHERE ap.user_id = $1 AND ap.clip_embedding IS NULL
+				AND COALESCE((SELECT enable_photo_clip_embedding FROM user_enrichment_settings WHERE user_id = $1), true)
+		), cleared AS (
+			UPDATE activity_photos ap SET clip_embedding_error = NULL,
+				clip_embedding_error_file_id = NULL, clip_embedding_error_file_updated_at = NULL
+			FROM runnable r
+			WHERE ap.id = r.id AND ap.user_id = $1 AND ap.file_id = r.file_id
+				AND ap.clip_embedding IS NULL AND ap.clip_embedding_error IS NOT NULL
+		)
+		SELECT id, file_id::text FROM runnable ORDER BY created_at, id
 	`, userID)
 	if err != nil {
 		return nil, err

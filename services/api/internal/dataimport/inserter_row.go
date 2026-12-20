@@ -125,6 +125,12 @@ func (e *Engine) prepareRow(
 		out["status"] = "reconnection_required"
 	}
 	switch spec.Name {
+	case "activity_photos":
+		// Imported originals get a fresh local processing attempt. A previous
+		// server's source identity/revision cannot suppress the new account.
+		out["clip_embedding_error"] = nil
+		out["clip_embedding_error_file_id"] = nil
+		out["clip_embedding_error_file_updated_at"] = nil
 	case "segments":
 		out["visibility"] = "private"
 		out["access_scope_id"] = nil

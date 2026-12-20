@@ -17,6 +17,7 @@ import sys
 import threading
 import time
 import types
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -233,6 +234,68 @@ async def test_embed_video_bytes_falls_back_on_malformed_ffprobe_json(clip_env, 
     assert ffmpeg_offsets == ["0.0"]
     assert math.isclose(vec[0], 0.6, rel_tol=1e-5)
     assert math.isclose(vec[1], 0.8, rel_tol=1e-5)
+
+
+@pytest.mark.parametrize("command", ["ffprobe", "ffmpeg"])
+@pytest.mark.asyncio
+async def test_video_commands_have_owned_bounded_timeout(clip_env, monkeypatch, command):
+    clip, _ = clip_env
+    input_paths = []
+
+    async def fake_get_clip():
+        return None, None
+
+    def fake_run(args, **kwargs):
+        assert kwargs["timeout"] == clip._VIDEO_COMMAND_TIMEOUT_SECONDS
+        assert kwargs["stdin"] == subprocess.DEVNULL
+        input_paths.append(Path(args[-1] if args[0] == "ffprobe" else args[args.index("-i") + 1]))
+        if args[0] == command:
+            raise subprocess.TimeoutExpired(args, kwargs["timeout"])
+        return subprocess.CompletedProcess(args, 0, stdout=b'{"format":{"duration":12}}')
+
+    monkeypatch.setattr(clip, "get_clip", fake_get_clip)
+    monkeypatch.setattr(clip.subprocess, "run", fake_run)
+    with pytest.raises(TimeoutError, match=f"{command} timed out"):
+        await clip.embed_video_bytes(b"synthetic-video", num_frames=3)
+    assert len(input_paths) == (1 if command == "ffprobe" else 2)
+    assert all(not path.parent.exists() for path in input_paths)
+
+
+@pytest.mark.asyncio
+async def test_cancelled_video_waits_for_current_command_and_starts_no_next_command(clip_env, monkeypatch):
+    clip, _ = clip_env
+    started, release = asyncio.Event(), threading.Event()
+    calls = []
+    loop = asyncio.get_running_loop()
+
+    async def fake_get_clip():
+        return None, None
+
+    def fake_run(args, **kwargs):
+        calls.append(args[0])
+        assert args[0] == "ffprobe", "cancellation must prevent the next command"
+        assert kwargs["timeout"] == clip._VIDEO_COMMAND_TIMEOUT_SECONDS
+        loop.call_soon_threadsafe(started.set)
+        assert release.wait(5), "the fixture did not release its owned command"
+        return subprocess.CompletedProcess(args, 0, stdout=b'{"format":{"duration":12}}')
+
+    monkeypatch.setattr(clip, "get_clip", fake_get_clip)
+    monkeypatch.setattr(clip.subprocess, "run", fake_run)
+
+    worker = asyncio.create_task(clip.embed_video_bytes(b"synthetic-video", num_frames=3))
+    try:
+        await asyncio.wait_for(started.wait(), 2)
+        for _ in range(2):
+            worker.cancel()
+            await asyncio.sleep(0)
+            assert not worker.done(), "native cleanup detached on cancellation"
+        release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(worker, 2)
+        assert calls == ["ffprobe"]
+    finally:
+        release.set()
+        await asyncio.gather(worker, return_exceptions=True)
 
 
 @pytest.mark.asyncio

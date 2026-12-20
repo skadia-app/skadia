@@ -635,7 +635,7 @@ func (h *Handler) RecomputePhotoThumbnails(w http.ResponseWriter, r *http.Reques
 }
 
 // RecomputePhotoEmbeddings re-queues CLIP embedding computation for all user
-// photos that currently have no embedding stored (clip_embedding IS NULL).
+// active photos that have no embedding, explicitly retrying terminal failures.
 // Runs as a background job; returns 202 Accepted immediately.
 func (h *Handler) RecomputePhotoEmbeddings(w http.ResponseWriter, r *http.Request) {
 	userID, ok := httputil.RequireUserID(w, r)
@@ -646,7 +646,7 @@ func (h *Handler) RecomputePhotoEmbeddings(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	photos, err := h.DB.GetPhotosWithoutEmbedding(r.Context(), userID)
+	photos, err := h.DB.RetryPhotosWithoutEmbedding(r.Context(), userID)
 	if err != nil {
 		slog.Error("recompute embeddings: failed to query photos without embedding", "err", err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to list photos", r.URL.Path)

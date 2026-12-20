@@ -1,7 +1,6 @@
 """Consumer registration and stable dependency-injection entry points for ML queues."""
 
 import asyncio
-import contextlib
 import logging
 import os
 
@@ -24,9 +23,10 @@ from enrichment.document_vlm import (
 from enrichment.user_files import download_user_file
 from nats_analytics import _process_analytics_message as _dispatch_analytics_message
 from nats_document import _process_document_message as _dispatch_document_message
+from nats_photo import MAX_CONCURRENT_PHOTO_EMBED, PHOTO_ACK_WAIT_SECONDS
 from nats_photo import _catchup_missing_embeddings as _run_photo_catchup
 from nats_photo import _process_photo_embed as _dispatch_photo_embed
-from nats_runtime import MAX_RETRIES
+from nats_runtime import MAX_RETRIES, run_with_in_progress_heartbeat
 
 logger = logging.getLogger(__name__)
 
@@ -77,30 +77,7 @@ async def _stop_if_full_processing_unavailable(msg, label: str) -> bool:
 
 
 async def _run_with_in_progress_heartbeat(msg, awaitable, timeout_seconds: float):
-    heartbeat = getattr(msg, "in_progress", None)
-    if heartbeat is None:
-        return await asyncio.wait_for(awaitable, timeout=timeout_seconds)
-
-    done = asyncio.Event()
-
-    async def _heartbeat_loop() -> None:
-        while not done.is_set():
-            try:
-                await asyncio.wait_for(done.wait(), timeout=DOCUMENT_IN_PROGRESS_INTERVAL_SECONDS)
-            except TimeoutError:
-                try:
-                    await heartbeat()
-                except Exception as e:
-                    logger.warning("document in-progress heartbeat failed: %s", e)
-
-    task = asyncio.create_task(_heartbeat_loop())
-    try:
-        return await asyncio.wait_for(awaitable, timeout=timeout_seconds)
-    finally:
-        done.set()
-        task.cancel()
-        with contextlib.suppress(asyncio.CancelledError):
-            await task
+    return await run_with_in_progress_heartbeat(msg, awaitable, timeout_seconds, DOCUMENT_IN_PROGRESS_INTERVAL_SECONDS)
 
 
 async def _process_document_message(msg, nc: nats.NATS) -> None:
@@ -158,7 +135,7 @@ async def _ensure_stream(js, name: str, subjects: list[str]) -> None:
         await js.add_stream(name=name, subjects=subjects, retention="workqueue")
 
 
-async def _pull_loop(sub, handler, name: str) -> None:
+async def _pull_loop(sub, handler, name: str, *, max_inflight: int | None = None) -> None:
     """Generic pull-consumer loop: fetch one message at a time, dispatch to handler.
 
     Pull consumers don't bind exclusively to a subscription, so they survive
@@ -180,20 +157,31 @@ async def _pull_loop(sub, handler, name: str) -> None:
     try:
         while True:
             try:
-                msgs = await sub.fetch(batch=1, timeout=5)
-                for msg in msgs:
-                    # A cancelled acquire owns no permit to release.
-                    await semaphore.acquire()
-                    transferred = False
-                    try:
+                reserved = False
+                try:
+                    if max_inflight is not None:
+                        if len(handlers) >= max_inflight:
+                            # Backpressure before fetch: keep slots for other
+                            # consumers rather than waiting with live deliveries.
+                            await asyncio.wait(handlers, return_when=asyncio.FIRST_COMPLETED)
+                            continue
+                        await semaphore.acquire()
+                        reserved = True
+
+                    msgs = await sub.fetch(batch=1, timeout=5)
+                    for msg in msgs:
+                        if not reserved:
+                            # A cancelled acquire owns no permit to release.
+                            await semaphore.acquire()
+                            reserved = True
                         task = asyncio.create_task(handler(msg))
                         handlers.add(task)
                         task.add_done_callback(handler_finished)
-                        transferred = True
-                    finally:
                         # After handoff, only the handler's callback releases it.
-                        if not transferred:
-                            semaphore.release()
+                        reserved = False
+                finally:
+                    if reserved:
+                        semaphore.release()
             except nats.errors.TimeoutError:
                 pass  # No messages available — poll again
             except asyncio.CancelledError:
@@ -253,19 +241,8 @@ async def start_consumers(nc: nats.NATS) -> list[asyncio.Task]:
 
     pool = await get_pool()
 
-    # --- Startup cleanup: mark orphaned running jobs as failed ---
-    # Any background_job left in status='running' at startup was interrupted
-    # by a previous container crash/restart and will never complete on its own.
-    try:
-        async with pool.acquire() as conn:
-            n = await conn.execute(
-                "UPDATE background_jobs "
-                "SET status = 'failed', finished_at = NOW() "
-                "WHERE status = 'running' AND job_type = 'photo_clip_embed'",
-            )
-        logger.info("Startup cleanup: marked orphaned photo_clip_embed jobs as failed (%s)", n)
-    except Exception as e:
-        logger.warning("Startup cleanup: failed to mark orphaned jobs: %s", e)
+    # Photo catch-up reconciles persisted work after a crash. A new replica
+    # must not fail another replica's still-running photo jobs at startup.
 
     sub_photo = await js.pull_subscribe(
         "skadia.photo.embed",
@@ -274,7 +251,7 @@ async def start_consumers(nc: nats.NATS) -> list[asyncio.Task]:
             deliver_policy=DeliverPolicy.ALL,
             ack_policy=AckPolicy.EXPLICIT,
             max_deliver=MAX_RETRIES,
-            ack_wait=120,
+            ack_wait=PHOTO_ACK_WAIT_SECONDS,
         ),
     )
     # Do not detach tasks until all awaited startup steps have succeeded.
@@ -282,7 +259,14 @@ async def start_consumers(nc: nats.NATS) -> list[asyncio.Task]:
     tasks = [
         asyncio.create_task(_pull_loop(sub_doc, lambda msg: _process_document_message(msg, nc), "document")),
         asyncio.create_task(_pull_loop(sub_analytics, lambda msg: _process_analytics_message(msg, nc), "analytics")),
-        asyncio.create_task(_pull_loop(sub_photo, lambda msg: _process_photo_embed(msg, pool, nc), "photo-embed")),
+        asyncio.create_task(
+            _pull_loop(
+                sub_photo,
+                lambda msg: _process_photo_embed(msg, pool, nc),
+                "photo-embed",
+                max_inflight=MAX_CONCURRENT_PHOTO_EMBED,
+            )
+        ),
         asyncio.create_task(_catchup_missing_embeddings(pool, js)),
     ]
 

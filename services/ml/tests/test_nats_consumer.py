@@ -415,6 +415,77 @@ async def test_pull_loop_shutdown_waits_for_handler_cleanup(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_photo_pull_backpressure_preserves_shared_capacity(monkeypatch):
+    semaphore = asyncio.Semaphore(5)
+    monkeypatch.setattr(nats_consumer, "_global_semaphore", semaphore)
+    first_two, third, release, finish = (asyncio.Event() for _ in range(4))
+    fetched = 0
+
+    async def fetch(**kwargs):
+        nonlocal fetched
+        fetched += 1
+        return [fetched]
+
+    async def handler(message):
+        if message == 1:
+            await release.wait()
+        elif message == 2:
+            first_two.set()
+            await finish.wait()
+        else:
+            assert message == 3
+            third.set()
+            await finish.wait()
+
+    loop = asyncio.create_task(
+        nats_consumer._pull_loop(types.SimpleNamespace(fetch=fetch), handler, "photo-test", max_inflight=2)
+    )
+    try:
+        await asyncio.wait_for(first_two.wait(), 2)
+        assert fetched == 2
+        for _ in range(3):
+            await asyncio.wait_for(semaphore.acquire(), 2)
+        assert semaphore.locked()
+        for _ in range(3):
+            semaphore.release()
+        release.set()
+        await asyncio.wait_for(third.wait(), 2)
+        assert fetched == 3
+    finally:
+        loop.cancel()
+        await loop
+    for _ in range(5):
+        await asyncio.wait_for(semaphore.acquire(), 2)
+    assert semaphore.locked()
+
+
+@pytest.mark.asyncio
+async def test_photo_pull_cancel_during_fetch_releases_reserved_permit(monkeypatch):
+    semaphore = asyncio.Semaphore(1)
+    monkeypatch.setattr(nats_consumer, "_global_semaphore", semaphore)
+    fetching = asyncio.Event()
+
+    async def fetch(**kwargs):
+        assert semaphore.locked(), "no message should be fetched before capacity is reserved"
+        fetching.set()
+        await asyncio.Event().wait()
+
+    async def handler(message):
+        pytest.fail("cancelled fetch did not deliver a message")
+
+    loop = asyncio.create_task(
+        nats_consumer._pull_loop(types.SimpleNamespace(fetch=fetch), handler, "photo-test", max_inflight=2)
+    )
+    try:
+        await asyncio.wait_for(fetching.wait(), 2)
+    finally:
+        loop.cancel()
+        await loop
+    await asyncio.wait_for(semaphore.acquire(), 2)
+    assert semaphore.locked()
+
+
+@pytest.mark.asyncio
 async def test_consumer_startup_failure_leaves_no_background_loops(monkeypatch):
     spawned = []
     gate = asyncio.Event()
@@ -514,143 +585,39 @@ async def test_load_document_file_metadata_uses_file_id_user_and_doc_scope():
 
 
 @pytest.mark.asyncio
-async def test_load_photo_file_metadata_uses_photo_file_and_user_scope():
-    import nats_photo
+async def test_process_photo_embed_naks_when_local_storage_mount_unavailable(concurrent_pool, monkeypatch, caplog):
+    # Readiness is injected above; the real downloader still sees a mount
+    # unavailable between that probe and the user-file read.
+    from tests.test_photo_embedding_jobs import add_photo
 
-    class _Conn:
-        def __init__(self):
-            self.calls: list[tuple] = []
+    for name in ("ML_SHADOWFS_BASE_PATH", "LIBRARY_BASE_PATH", "SHADOW_FS_BASE_PATH"):
+        monkeypatch.delenv(name, raising=False)
 
-        async def fetchrow(self, query, *args):
-            self.calls.append((query, *args))
-            return {
-                "storage_backend": "local",
-                "storage_path": "user/media/synthetic-photo.jpg",
-                "file_type": "media",
-                "content_type": "image/jpeg",
-                "size_bytes": 1234,
-            }
+    async def must_not_infer(*args, **kwargs):
+        pytest.fail("unavailable mount reached the model")
 
-    conn = _Conn()
-    metadata = await nats_photo._load_photo_file_metadata(_FakePool(conn), FILE_ID, USER_ID, PHOTO_ID)
+    clip = types.ModuleType("models.clip")
+    clip.embed_image = clip.embed_video_bytes = must_not_infer
+    clip.is_video = lambda *args: False
+    monkeypatch.setitem(sys.modules, "models.clip", clip)
 
-    assert metadata == {
-        "storage_backend": "local",
-        "storage_path": "user/media/synthetic-photo.jpg",
-        "file_type": "media",
-        "content_type": "image/jpeg",
-        "size_bytes": 1234,
-    }
-    assert "activity_photos" in conn.calls[0][0]
-    assert "user_files" in conn.calls[0][0]
-    assert conn.calls[0][1:] == (FILE_ID, USER_ID, PHOTO_ID)
-
-
-@pytest.mark.asyncio
-async def test_process_photo_embed_loads_storage_metadata_from_file_id(monkeypatch):
-    class _Conn:
-        def __init__(self):
-            self.execute_calls: list[tuple] = []
-
-        async def fetchrow(self, query, *args):
-            if "enable_photo_clip_embedding" in query:
-                return {"enable_photo_clip_embedding": True}
-            return {
-                "storage_backend": "local",
-                "storage_path": "user/media/synthetic-photo.jpg",
-                "file_type": "media",
-                "content_type": "image/jpeg",
-                "size_bytes": 1234,
-            }
-
-        async def execute(self, *args):
-            self.execute_calls.append(args)
-            return "UPDATE 1"
-
-    downloaded: list[tuple] = []
-
-    async def fake_download_user_file(
-        storage_backend, storage_path, file_type, *, size_bytes=None, max_bytes=None, label="user_file"
-    ):
-        downloaded.append((storage_backend, storage_path, file_type, size_bytes, max_bytes, label))
-        return b"fake-image"
-
-    async def fake_embed_image(_bytes):
-        return [0.1] * 1152
-
-    clip_mod = types.ModuleType("models.clip")
-    clip_mod.embed_image = fake_embed_image
-    clip_mod.embed_video_bytes = lambda *args, **kwargs: None
-    clip_mod.is_video = lambda *args, **kwargs: False
-
-    monkeypatch.setattr(nats_consumer, "download_user_file", fake_download_user_file)
-    monkeypatch.setitem(sys.modules, "models.clip", clip_mod)
-
-    conn = _Conn()
-    msg = _FakeMsg({"photo_id": PHOTO_ID, "user_id": USER_ID, "file_id": FILE_ID})
-    await nats_consumer._process_photo_embed(msg, _FakePool(conn), nc=None)
-
-    assert msg.acked == 1
-    assert downloaded == [
-        ("local", "user/media/synthetic-photo.jpg", "media", 1234, nats_consumer.MAX_PHOTO_EMBED_IMAGE_BYTES, "photo")
-    ]
-    assert "file_id = $4::uuid" in conn.execute_calls[0][0]
-    assert conn.execute_calls[0][1:] == ("[" + ",".join(["0.100000"] * 1152) + "]", PHOTO_ID, USER_ID, FILE_ID)
-
-
-@pytest.mark.asyncio
-async def test_process_photo_embed_acks_without_storage_read_on_metadata_mismatch(monkeypatch):
-    class _Conn:
-        async def fetchrow(self, query, *args):
-            if "enable_photo_clip_embedding" in query:
-                return {"enable_photo_clip_embedding": True}
-            return None
-
-    reads = 0
-
-    async def fake_download_user_file(*args, **kwargs):
-        nonlocal reads
-        reads += 1
-        return b"bad"
-
-    monkeypatch.setattr(nats_consumer, "download_user_file", fake_download_user_file)
-
-    msg = _FakeMsg({"photo_id": PHOTO_ID, "user_id": USER_ID, "file_id": FILE_ID})
-    await nats_consumer._process_photo_embed(msg, _FakePool(_Conn()), nc=None)
-
-    assert msg.acked == 1
-    assert reads == 0
-
-
-@pytest.mark.asyncio
-async def test_process_photo_embed_naks_when_local_storage_mount_unavailable(monkeypatch):
-    class _Conn:
-        async def fetchrow(self, query, *args):
-            if "enable_photo_clip_embedding" in query:
-                return {"enable_photo_clip_embedding": True}
-            return {
-                "storage_backend": "local",
-                "storage_path": "user/media/synthetic-photo.jpg",
-                "file_type": "media",
-                "content_type": "image/jpeg",
-                "size_bytes": 1234,
-            }
-
-    monkeypatch.delenv("ML_SHADOWFS_BASE_PATH", raising=False)
-    monkeypatch.delenv("LIBRARY_BASE_PATH", raising=False)
-    monkeypatch.delenv("SHADOW_FS_BASE_PATH", raising=False)
-
-    clip_mod = types.ModuleType("models.clip")
-    clip_mod.embed_image = lambda *args, **kwargs: None
-    clip_mod.embed_video_bytes = lambda *args, **kwargs: None
-    clip_mod.is_video = lambda *args, **kwargs: False
-    monkeypatch.setitem(sys.modules, "models.clip", clip_mod)
-
-    msg = _FakeMsg({"photo_id": PHOTO_ID, "user_id": USER_ID, "file_id": FILE_ID})
-    await nats_consumer._process_photo_embed(msg, _FakePool(_Conn()), nc=None)
-
-    assert msg.acked == 0
-    assert msg.naked == 1
+    async with concurrent_pool.acquire() as conn:
+        user = await seed_user(conn)
+    try:
+        photo = await add_photo(concurrent_pool, user)
+        msg = _FakeMsg(photo)
+        await nats_consumer._process_photo_embed(msg, concurrent_pool, nc=None)
+        assert (msg.acked, msg.naked) == (0, 1)
+        assert "local ShadowFS photo storage is not mounted" in caplog.text
+        async with concurrent_pool.acquire() as conn:
+            assert await conn.fetchval(
+                "SELECT clip_embedding IS NULL AND clip_embedding_error IS NULL FROM activity_photos WHERE id=$1",
+                photo["photo_id"],
+            )
+    finally:
+        async with concurrent_pool.acquire() as conn:
+            await conn.execute("DELETE FROM background_jobs WHERE user_id=$1", user)
+            await conn.execute("DELETE FROM users WHERE id=$1", user)
 
 
 @pytest.mark.asyncio
@@ -1672,100 +1639,3 @@ async def test_document_heartbeat_wrapper_supports_messages_without_heartbeat():
         return "synthetic result"
 
     assert await nats_consumer._run_with_in_progress_heartbeat(object(), work(), 1.0) == "synthetic result"
-
-
-@pytest.mark.parametrize("delivery", [1, nats_consumer.MAX_RETRIES])
-@pytest.mark.asyncio
-async def test_photo_dispatch_retries_and_records_terminal_failure(monkeypatch, delivery):
-    writes = []
-
-    class _Conn:
-        async def fetchrow(self, query, *args):
-            if "enable_photo_clip_embedding" in query:
-                return {"enable_photo_clip_embedding": True}
-            if query.startswith("SELECT activity_id"):
-                return {"activity_id": DOC_ID}
-            return {
-                "storage_backend": "local",
-                "storage_path": "user/media/synthetic-photo.jpg",
-                "file_type": "media",
-                "content_type": "image/jpeg",
-                "size_bytes": 1234,
-            }
-
-        async def fetchval(self, query, *args):
-            return 0
-
-        async def execute(self, query, *args):
-            writes.append((query, args))
-
-    async def unavailable_download(*args, **kwargs):
-        raise RuntimeError("synthetic storage failure")
-
-    clip = types.ModuleType("models.clip")
-    clip.embed_image = clip.embed_video_bytes = clip.is_video = None
-    monkeypatch.setitem(sys.modules, "models.clip", clip)
-    monkeypatch.setattr(nats_consumer, "download_user_file", unavailable_download)
-    msg = _FakeMsg({"photo_id": PHOTO_ID, "user_id": USER_ID, "file_id": FILE_ID})
-    msg.metadata.num_delivered = delivery
-    before = nats_runtime.get_metrics()
-
-    await nats_consumer._process_photo_embed(msg, _FakePool(_Conn()), nc=None)
-
-    terminal = delivery == nats_consumer.MAX_RETRIES
-    assert msg.acked == int(terminal)
-    assert msg.naked == int(not terminal)
-    assert len(writes) == int(terminal)
-    if terminal:
-        assert "INSERT INTO enrichment_errors" in writes[0][0]
-        assert writes[0][1] == (DOC_ID, f"Photo {PHOTO_ID}: synthetic storage failure")
-    after = nats_runtime.get_metrics()
-    assert after["active_tasks"] == before["active_tasks"]
-    assert after["errors_total"] == before["errors_total"] + 1
-    assert after["processed_total"] == before["processed_total"]
-
-
-@pytest.mark.asyncio
-async def test_photo_catchup_updates_progress_and_publishes_file_reference(monkeypatch):
-    writes = []
-    published = []
-
-    class _Conn:
-        async def fetch(self, query):
-            if "GROUP BY ap.user_id" in query:
-                return [{"user_id": USER_ID, "total": 3, "missing": 1}]
-            return [{"id": PHOTO_ID, "user_id": USER_ID, "file_id": FILE_ID, "content_type": "image/jpeg"}]
-
-        async def execute(self, query, *args):
-            writes.append((query, args))
-            return "UPDATE 0"
-
-    class _JS:
-        async def publish(self, subject, payload):
-            published.append((subject, json.loads(payload)))
-
-    async def stop_after_iteration(seconds):
-        assert seconds == 60
-        raise asyncio.CancelledError()
-
-    monkeypatch.setattr(nats_consumer.asyncio, "sleep", stop_after_iteration)
-
-    with pytest.raises(asyncio.CancelledError):
-        await nats_consumer._catchup_missing_embeddings(_FakePool(_Conn()), _JS())
-
-    assert writes[0][1] == (USER_ID, 2, 3)
-    assert "INSERT INTO background_jobs" in writes[1][0]
-    assert writes[1][1] == (USER_ID, 2, 3)
-    assert "SET status = 'completed'" in writes[2][0]
-    assert published == [
-        (
-            "skadia.photo.embed",
-            {
-                "photo_id": PHOTO_ID,
-                "user_id": USER_ID,
-                "file_id": FILE_ID,
-                "content_type": "image/jpeg",
-                "video_clip_frames": 4,
-            },
-        )
-    ]
