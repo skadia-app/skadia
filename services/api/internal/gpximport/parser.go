@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/skadia-app/skadia/services/api/internal/activitytime"
 	"github.com/skadia-app/skadia/services/api/internal/activityutil"
 	"github.com/skadia-app/skadia/services/api/internal/elevfilter"
 	"github.com/skadia-app/skadia/services/api/internal/model"
@@ -228,33 +229,12 @@ func ParseGPX(r io.Reader, filename string) (*model.ActivityData, error) {
 		}
 	}
 
-	// Parse start/end times
-	firstTime, _ := time.Parse(time.RFC3339Nano, allPoints[0].Time)
-	lastTime, _ := time.Parse(time.RFC3339Nano, allPoints[len(allPoints)-1].Time)
-	if len(streams) > 0 {
-		firstTime = streams[0].Time
-		lastTime = streams[len(streams)-1].Time
-	}
-
-	data.StartedAt = firstTime
-	data.EndedAt = lastTime
-	elapsed := max(int(lastTime.Sub(firstTime).Seconds()), 0)
-	data.ElapsedTimeS = elapsed
-
-	// For merged GPX files with multi-hour gaps (or backward clock jumps), align
-	// ElapsedTimeS with recording time.
-	if len(streams) >= 2 {
-		recordingTime := activityutil.CalcRecordingTime(streams)
-		if recordingTime > 0 && (data.ElapsedTimeS == 0 || recordingTime < data.ElapsedTimeS) {
-			data.ElapsedTimeS = recordingTime
-		}
-	}
-
-	// Moving time from the positions (standstill noise excluded); a track
-	// without positions falls back to the (recording-time capped) elapsed
-	// time. Callers that replace the sport afterwards recompute it with
-	// activityutil.StreamMovingTime.
-	data.MovingTimeS = activityutil.StreamMovingTime(streams, sport, subType, data.ElapsedTimeS)
+	// The track bounds include pauses. Only intervals covered by records
+	// contribute to the moving-time fallback and the speed used for filtering.
+	data.StartedAt, data.EndedAt = activityutil.RecordingBounds(streams)
+	data.ElapsedTimeS = (activitytime.Window{Start: data.StartedAt, End: data.EndedAt}).Elapsed()
+	recorded := min(data.ElapsedTimeS, activityutil.CalcRecordingTime(streams))
+	data.MovingTimeS = min(data.ElapsedTimeS, activityutil.StreamMovingTime(streams, sport, subType, recorded))
 
 	data.DistanceM = totalDistance
 	data.TotalsOrigins = model.TotalsOrigins{
@@ -266,8 +246,8 @@ func ParseGPX(r io.Reader, filename string) (*model.ActivityData, error) {
 	// Apply Savitzky-Golay filter to reduce elevation noise (GPS ±5-15m)
 	// Calculate average speed for determining filter window size
 	var avgSpeed float64
-	if data.ElapsedTimeS > 0 {
-		avgSpeed = totalDistance / float64(data.ElapsedTimeS)
+	if recorded > 0 {
+		avgSpeed = totalDistance / float64(recorded)
 	}
 	if len(allElevations) > 0 {
 		elevGain, elevLoss = elevfilter.FilterElevationGainLoss(allElevations, allDistances, avgSpeed)
@@ -282,9 +262,7 @@ func ParseGPX(r io.Reader, filename string) (*model.ActivityData, error) {
 		data.MaxElevationM = maxEle
 	}
 
-	if data.ElapsedTimeS > 0 {
-		data.AvgSpeedMS = totalDistance / float64(data.ElapsedTimeS)
-	}
+	data.AvgSpeedMS = avgSpeed
 	data.MaxSpeedMS = maxSpeed
 
 	if hrCount > 0 {

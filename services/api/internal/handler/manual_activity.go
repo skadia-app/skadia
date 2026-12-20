@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"log/slog"
+	"math"
 	"net/http"
 	"time"
 
@@ -72,7 +73,8 @@ func (h *Handler) createManualActivityInner(w http.ResponseWriter, r *http.Reque
 	req.IsElectric = req.IsElectric || (patch.IsElectric != nil && *patch.IsElectric)
 	req.IsIndoor = req.IsIndoor || (patch.IsIndoor != nil && *patch.IsIndoor) || sport.IsIndoor(tuple.SportType, tuple.SubType)
 
-	if req.ElapsedTimeS <= 0 {
+	req.ElapsedTimeS = math.Round(req.ElapsedTimeS)
+	if req.ElapsedTimeS <= 0 || req.ElapsedTimeS > math.MaxInt32 {
 		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "elapsed_time_s must be positive", r.URL.Path)
 		return
 	}

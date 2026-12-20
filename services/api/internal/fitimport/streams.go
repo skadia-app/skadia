@@ -84,7 +84,8 @@ func ExtractStreams(records []*mesgdef.Record, fieldDescs []*mesgdef.FieldDescri
 		}
 
 		// Distance (uint32, Scale: 100)
-		if rec.Distance != 0xFFFFFFFF && rec.Distance != 0 {
+		// An explicit starting zero anchors the first distance interval.
+		if rec.Distance != 0xFFFFFFFF && (rec.Distance != 0 || len(streams) == 0) {
 			dist := float64(rec.Distance) / 100.0
 			sp.DistanceM = &dist
 		}

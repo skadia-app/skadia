@@ -13,7 +13,6 @@ import (
 
 type fitActivityMessages struct {
 	fileId               *mesgdef.FileId
-	sessions             []*mesgdef.Session
 	records              []*mesgdef.Record
 	deviceInfos          []*mesgdef.DeviceInfo
 	userProfile          *mesgdef.UserProfile
@@ -54,14 +53,22 @@ type fitActivityMessages struct {
 	activityTimestamp      time.Time
 }
 
+func fitSessionMessages(messages []proto.Message) []proto.Message {
+	var sessions []proto.Message
+	for i := range messages {
+		if messages[i].Num == typedef.MesgNumSession {
+			sessions = append(sessions, messages[i])
+		}
+	}
+	return sessions
+}
+
 func collectFITActivityMessages(raw []proto.Message) fitActivityMessages {
 	var messages fitActivityMessages
 	for i := range raw {
 		switch raw[i].Num {
 		case typedef.MesgNumFileId:
 			messages.fileId = mesgdef.NewFileId(&raw[i])
-		case typedef.MesgNumSession:
-			messages.sessions = append(messages.sessions, mesgdef.NewSession(&raw[i]))
 		case typedef.MesgNumRecord:
 			messages.records = append(messages.records, mesgdef.NewRecord(&raw[i]))
 		case typedef.MesgNumDeviceInfo:

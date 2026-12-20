@@ -48,7 +48,7 @@ func TestBuildActivityData_EndToEnd(t *testing.T) {
 		TotalCalories:    800,
 	}
 
-	// --- Records (spread over 30 min to avoid CalcRecordingTime capping) ---
+	// --- Records (spread over 30 min) ---
 	rec1 := &mesgdef.Record{
 		Timestamp:        now.Add(1 * time.Minute),
 		PositionLat:      554680000, // ~46.5 deg
@@ -172,6 +172,9 @@ func TestBuildActivityData_EndToEnd(t *testing.T) {
 	}
 	if data.ElapsedTimeS != 1800 {
 		t.Errorf("ElapsedTimeS: got %d, want 1800", data.ElapsedTimeS)
+	}
+	if data.TimerTimeS == nil || *data.TimerTimeS != 1700 {
+		t.Errorf("TimerTimeS: got %v, want 1700", data.TimerTimeS)
 	}
 	if math.Abs(data.DistanceM-20000.0) > 0.1 {
 		t.Errorf("DistanceM: got %f, want 20000.0", data.DistanceM)

@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/skadia-app/skadia/services/api/internal/activityutil"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/fitimport"
 	"github.com/skadia-app/skadia/services/api/internal/gpximport"
@@ -162,11 +163,6 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 		isVirtual := sportFields.IsVirtual
 		isCommute, _ := parseBool(colVal(row, hdr["Pendeln"]))
 
-		// Moving time (seconds)
-		movingTimeS, _ := parseGermanInt(colVal(row, hdr["Bewegungszeit"]))
-		// Elapsed time (seconds) — first column named "Verstrichene Zeit"
-		elapsedTimeS, _ := parseGermanInt(colVal(row, hdr["Verstrichene Zeit"]))
-
 		// Distances: column 17 is metres
 		distanceM, _ := parseGermanFloat(colVal(row, hdr["Distanz"]))
 		// But multiple "Distanz"/"Distance" columns exist — use the 2nd explicitly for metres.
@@ -213,14 +209,6 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 		// TSS (from training load if available)
 		tss, _ := parseGermanFloat(colVal(row, hdr["Trainingsbelastung"]))
 
-		// Computed end time
-		var endedAt time.Time
-		if elapsedTimeS > 0 {
-			endedAt = startedAt.Add(time.Duration(elapsedTimeS) * time.Second)
-		} else if movingTimeS > 0 {
-			endedAt = startedAt.Add(time.Duration(movingTimeS) * time.Second)
-		}
-
 		// Strava: filename=="" is a valuable signal (no GPS file = often indoor).
 		// Combine with taxonomy-based classification.
 		isIndoor := sportFields.IsIndoor || sport.IsIndoor(sportType, subType) || filename == ""
@@ -234,7 +222,6 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 			IsVirtual:  isVirtual,
 			IsCommute:  isCommute,
 			StartedAt:  startedAt,
-			EndedAt:    endedAt,
 		}
 		if activityName != "" {
 			data.OriginalName = activityName
@@ -245,13 +232,7 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 		}
 
 		// Numeric fields from CSV
-		if elapsedTimeS > 0 {
-			data.ElapsedTimeS = elapsedTimeS
-		}
-		if movingTimeS > 0 {
-			data.MovingTimeS = movingTimeS
-			data.TotalsOrigins.MovingTime = model.OriginPlatform
-		}
+		applyCSVTimes(data, row, hdr)
 		if distanceM > 0 {
 			data.DistanceM = distanceM
 			data.TotalsOrigins.Distance = model.OriginPlatform
@@ -758,6 +739,23 @@ func readStravaActivityFile(baseDir, relPath string) ([]byte, string, error) {
 	return raw, format, nil
 }
 
+// The CSV elapsed column includes pauses. Only a recording can distinguish
+// a running timer at rest from a stopped one. Missing columns must not
+// resolve to column zero, which can be a numeric activity ID.
+func applyCSVTimes(data *model.ActivityData, row []string, hdr map[string]int) {
+	if idx, ok := hdr["Verstrichene Zeit"]; ok {
+		elapsed, _ := parseGermanInt(colVal(row, idx))
+		data.ElapsedTimeS = max(0, elapsed)
+	}
+	if idx, ok := hdr["Bewegungszeit"]; ok {
+		if moving, _ := parseGermanInt(colVal(row, idx)); moving > 0 {
+			data.MovingTimeS = moving
+			data.TotalsOrigins.MovingTime = model.OriginPlatform
+		}
+	}
+	activityutil.ApplySummaryTimes(data)
+}
+
 // mergeActivityData merges parsedData (GPS/stream data) into base (CSV metadata).
 // GPS and stream fields from parsed file take precedence; CSV metrics fill gaps.
 func mergeActivityData(base, parsed *model.ActivityData) {
@@ -768,6 +766,7 @@ func mergeActivityData(base, parsed *model.ActivityData) {
 	base.EndLat = parsed.EndLat
 	base.EndLng = parsed.EndLng
 	base.Streams = parsed.Streams
+	base.Events = parsed.Events
 	base.TrackPoints = parsed.TrackPoints
 	base.Sensors = parsed.Sensors
 	base.Laps = parsed.Laps
@@ -777,21 +776,28 @@ func mergeActivityData(base, parsed *model.ActivityData) {
 	base.ClimbProEvents = parsed.ClimbProEvents
 	base.TimeInZoneData = parsed.TimeInZoneData
 
-	// Use parsed file times if more accurate (FIT/GPX have precise timestamps)
-	if !parsed.StartedAt.IsZero() {
-		base.StartedAt = parsed.StartedAt
-	}
-	if !parsed.EndedAt.IsZero() {
+	// Use a complete file window together with its timer, including a
+	// genuine zero. Reprocessing the stored track must yield the same times.
+	if parsed.ElapsedTimeS > 0 {
+		if !parsed.StartedAt.IsZero() {
+			base.StartedAt = parsed.StartedAt
+		}
+		base.ElapsedTimeS = parsed.ElapsedTimeS
+		base.TimerTimeS = parsed.TimerTimeS
+		base.DeviceMovingTimeS = parsed.DeviceMovingTimeS
 		base.EndedAt = parsed.EndedAt
+		if base.EndedAt.IsZero() {
+			base.EndedAt = base.StartedAt.Add(time.Duration(base.ElapsedTimeS) * time.Second)
+		}
 	}
 
-	// Fill gaps in metrics from parsed data
-	if base.ElapsedTimeS == 0 && parsed.ElapsedTimeS != 0 {
-		base.ElapsedTimeS = parsed.ElapsedTimeS
-	}
-	if base.MovingTimeS == 0 && parsed.MovingTimeS != 0 {
+	// Fill gaps in metrics from parsed data.
+	if parsed.MovingTimeS > 0 || parsed.TimerTimeS != nil || len(parsed.Streams) >= 2 {
 		base.MovingTimeS = parsed.MovingTimeS
 		base.TotalsOrigins.MovingTime = parsed.TotalsOrigins.MovingTime
+	}
+	if base.ElapsedTimeS > 0 {
+		base.MovingTimeS = min(base.ElapsedTimeS, base.MovingTimeS)
 	}
 	if base.DistanceM == 0 && parsed.DistanceM != 0 {
 		base.DistanceM = parsed.DistanceM

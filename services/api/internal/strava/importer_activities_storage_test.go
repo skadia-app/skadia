@@ -169,3 +169,34 @@ func TestBuildStravaCSVSourceFileStoresAllTotals(t *testing.T) {
 		t.Fatalf("sidecar totals not round-tripped: %+v", mf)
 	}
 }
+
+func TestCSVTimesAndRecordingPrecedence(t *testing.T) {
+	start := time.Date(2023, 5, 1, 0, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		name            string
+		header, row     []string
+		elapsed, moving int
+	}{
+		{"CSV reports moving time", []string{"Activity ID", "Elapsed Time", "Moving Time"}, []string{"98765", "33900", "1400.0"}, 33900, 1400},
+		{"elapsed only", []string{"Aktivitäts-ID", "Verstrichene Zeit"}, []string{"98765", "2220"}, 2220, 0},
+		{"moving only", []string{"Aktivitäts-ID", "Bewegungszeit"}, []string{"98765", "1200"}, 1200, 1200},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			base := &model.ActivityData{StartedAt: start}
+			applyCSVTimes(base, tc.row, CSVHeader(tc.header))
+			if base.ElapsedTimeS != tc.elapsed || base.MovingTimeS != tc.moving || base.TimerTimeS != nil || !base.EndedAt.Equal(start.Add(time.Duration(tc.elapsed)*time.Second)) {
+				t.Fatalf("CSV total=%d timer=%v moving=%d end=%v", base.ElapsedTimeS, base.TimerTimeS, base.MovingTimeS, base.EndedAt)
+			}
+			fileStart := start.Add(time.Minute)
+			parsed := &model.ActivityData{
+				StartedAt: fileStart, EndedAt: fileStart.Add(8 * time.Hour), ElapsedTimeS: 8 * 3600, TimerTimeS: new(1540), MovingTimeS: 1430,
+				Events: []model.EventRecord{{Timestamp: fileStart.Add(10 * time.Minute), EventType: 1}},
+			}
+			mergeActivityData(base, parsed)
+			wantMoving := parsed.MovingTimeS
+			if !base.StartedAt.Equal(fileStart) || !base.EndedAt.Equal(parsed.EndedAt) || base.ElapsedTimeS != 8*3600 || base.TimerTimeS == nil || *base.TimerTimeS != 1540 || base.MovingTimeS != wantMoving || len(base.Events) != 1 {
+				t.Fatalf("merged total=%d timer=%v moving=%d events=%d", base.ElapsedTimeS, base.TimerTimeS, base.MovingTimeS, len(base.Events))
+			}
+		})
+	}
+}

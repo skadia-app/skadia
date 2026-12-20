@@ -399,6 +399,7 @@ func tourToActivityDataFromMapping(tour Tour, mapping SportMapping, mapped bool)
 		data.TotalsOrigins.MovingTime = model.OriginPlatform
 		data.TotalsOrigins.MovingTimeIsElapsedFallback = false
 	}
+	activityutil.ApplySummaryTimes(data)
 	return data
 }
 
