@@ -1503,15 +1503,11 @@ parse_filename_template_allowlist() {
         if [[ "$path_lc" =~ $forbidden_dir_re ]] || [[ "$path_lc" =~ $TEST_OR_FIXTURE_PATH_RE ]] || [[ "$path_lc" =~ $GUARD_FIXTURE_PATH_RE ]]; then
             die "$label:$lineno: disallowed path in filename-templates allowlist"
         fi
-        case "$stem" in
-            *%*) ;;
-            *) die "$label:$lineno: template stem must contain a format placeholder in filename-templates allowlist" ;;
-        esac
         if [[ ! "$stem" =~ $stem_re ]]; then
-            die "$label:$lineno: invalid template stem in filename-templates allowlist"
+            die "$label:$lineno: invalid filename stem in filename-templates allowlist"
         fi
         if [[ ! "$ext" =~ $ext_re ]]; then
-            die "$label:$lineno: invalid template extension in filename-templates allowlist"
+            die "$label:$lineno: invalid filename extension in filename-templates allowlist"
         fi
         if [ -n "$out" ]; then
             printf '%s\t%s.%s\n' "$path" "$stem" "$ext" >&4 2>/dev/null \
@@ -1523,7 +1519,8 @@ parse_filename_template_allowlist() {
     fi
 }
 
-# Exact filename templates allowed in code (.githooks/filename-templates.allow).
+# Exact filename templates and fixed filenames allowed in code
+# (.githooks/filename-templates.allow).
 # Exemptions always come from the trusted kit's own copy ($KIT_DIR), never from
 # the scanned change itself, so a change cannot grant itself a privacy
 # exemption. When the scanned change carries .githooks/filename-templates.allow,
