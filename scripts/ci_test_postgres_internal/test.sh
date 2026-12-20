@@ -314,17 +314,27 @@ test_usage_errors() {
   [ ! -s "$FAKE_DIR/docker.log" ] || fail "docker was called on a usage error: $(cat "$FAKE_DIR/docker.log")"
 }
 
-# job_steps <workflow> <job>: the step names of a job, in order, with the
-# mode of each use of the action appended.
+# job_steps <workflow> <job>: the steps of a job, in order, with the
+# action mode and the failure/cancellation condition of log steps appended.
 job_steps() {
+  # shellcheck disable=SC2016  # The workflow expression is matched as text.
   awk -v job="  $2:" '
+    function emit() {
+      if (name != "") print name mode (mode == " [logs]" ? condition : "")
+    }
     $0 == job { inside = 1; next }
     inside && /^  [A-Za-z0-9_-]+:$/ { exit }
     !inside { next }
-    /^      - name: / { if (name != "") print name mode; name = substr($0, 15); mode = ""; uses = 0 }
+    /^      - / {
+      emit()
+      name = /^      - name: / ? substr($0, 15) : "[unnamed step]"
+      mode = condition = ""
+      uses = 0
+    }
+    $0 == "        if: ${{ failure() || cancelled() }}" { condition = " [failure/cancellation]" }
     /^        uses: \.\/\.github\/actions\/test-postgres$/ { uses = 1 }
     uses && /^          mode: / { mode = " [" $2 "]" }
-    END { if (name != "") print name mode }
+    END { emit() }
   ' "$REPO_ROOT/.github/workflows/$1"
 }
 
@@ -344,7 +354,7 @@ check_job() {
   compile="$(position "$steps" "$compile_step")"
   wait="$(position "$steps" "Wait for the test database [wait]")"
   use="$(position "$steps" "$first_use")"
-  logs="$(position "$steps" "Show the test database log [logs]")"
+  logs="$(position "$steps" "Show the test database log [logs] [failure/cancellation]")"
   for n in "$start" "$go" "$cache" "$compile" "$wait" "$use" "$logs"; do
     [ "$n" -gt 0 ] || fail "$workflow job $job lacks an expected step: $steps"
   done
@@ -356,19 +366,42 @@ check_job() {
   [ "$logs" = "$(wc -l <<< "$steps")" ] || fail "$workflow job $job does not end with the log step: $steps"
 }
 
+check_ml_job() {
+  local steps step current previous=0
+  steps="$(job_steps tests.yml ml-tests)"
+  # The image pulls during Python and Go setup; only the migrated test pass
+  # needs the database. Diagnostics still cover a failed or cancelled setup.
+  for step in \
+    "Check out repository" \
+    "Start the ML test database [start]" \
+    "Read the Python version of the ML image" \
+    "Install ML test dependencies" \
+    "Set up Go for the standard test migrations" \
+    "Install PostgreSQL client" \
+    "Wait for the ML test database [wait]" \
+    "Run ML unit and numerical regression tests" \
+    "Show the ML test database log [logs] [failure/cancellation]"; do
+    current="$(position "$steps" "$step")"
+    [ "$current" -gt "$previous" ] || fail "tests.yml job ml-tests lacks '$step' in the expected order: $steps"
+    previous="$current"
+  done
+  [ "$previous" = "$(wc -l <<< "$steps")" ] || fail "tests.yml job ml-tests does not end with the log step: $steps"
+}
+
 test_workflows_start_early_and_wait_before_the_database() {
   check_job tests.yml go-tests "Compile the test binaries" "Run Go tests"
   check_job tests.yml migration-database "Compile the migration tests" "Apply all migrations in isolated test DB"
   check_job go-race.yml race "Compile the test binaries" "Run Go tests with the race detector"
+  check_ml_job
 }
 
 test_log_steps_run_after_a_failure_or_cancellation() {
   local count
   # shellcheck disable=SC2016  # The workflow expression is matched as text.
-  count="$(grep -h -A 2 -F -- '- name: Show the test database log' \
+  count="$(grep -h -A 2 -xE -- '      - name: Show the (ML )?test database log' \
     "$REPO_ROOT/.github/workflows/tests.yml" "$REPO_ROOT/.github/workflows/go-race.yml" \
     | grep -c -xF '        if: ${{ failure() || cancelled() }}' || true)"
-  [ "$count" = 3 ] || fail "expected 3 log steps for failed and cancelled jobs, found $count"
+  [ "$count" = 4 ] || fail "expected 4 log steps for failed and cancelled jobs, found $count"
 }
 
 test_workflows_keep_one_pinned_image() {
@@ -382,7 +415,7 @@ test_workflows_keep_one_pinned_image() {
   # workflow files, so the reference stays there as an input of the action.
   lines="$(grep -hE '^\s+image:\s' "${files[@]}" | sed -E 's/^\s+image:\s*//' | sort)"
   count="$(wc -l <<< "$lines")"
-  [ "$count" = 3 ] || fail "expected 3 image lines, found $count: $lines"
+  [ "$count" = 4 ] || fail "expected 4 image lines, found $count: $lines"
   [ "$(sort -u <<< "$lines" | wc -l)" = 1 ] || fail "the jobs use different images: $lines"
   [[ "$(head -n 1 <<< "$lines")" =~ ^[a-z0-9./-]+@sha256:[0-9a-f]{64}$ ]] || fail "the image is not pinned by digest: $lines"
 }
