@@ -23,7 +23,7 @@ except ImportError:
     sys.modules.setdefault("aioboto3", types.ModuleType("aioboto3"))
 
 import nats_photo
-from nats_runtime import MAX_RETRIES
+from nats_runtime import MAX_RETRIES, get_metrics
 from tests.conftest import seed_user
 
 
@@ -451,11 +451,9 @@ async def test_success_uses_registry_metadata_and_delivery_is_idempotent(photo_u
 @pytest.mark.parametrize("delivery", [1, MAX_RETRIES])
 @pytest.mark.asyncio
 async def test_delivery_retry_and_terminal_failure_are_per_photo(photo_users, delivery):
-    import nats_runtime
-
     pool, users = photo_users
     photo = await add_photo(pool, users[0])
-    before = nats_runtime.get_metrics()
+    before = get_metrics()
     msg = await process(pool, photo, failing_download, delivery=delivery)
     terminal = delivery == MAX_RETRIES
     assert (msg.acked, msg.naked) == (int(terminal), int(not terminal))
@@ -468,7 +466,7 @@ async def test_delivery_retry_and_terminal_failure_are_per_photo(photo_users, de
     if terminal:
         assert str(row["clip_embedding_error_file_id"]) == photo["file_id"]
         assert row["clip_embedding_error_file_updated_at"] == row["updated_at"]
-    after = nats_runtime.get_metrics()
+    after = get_metrics()
     assert after["active_tasks"] == before["active_tasks"]
     assert after["errors_total"] == before["errors_total"] + 1
     assert after["processed_total"] == before["processed_total"]
