@@ -3438,7 +3438,8 @@ for efn_prof in public-body commit-message; do
 done
 
 # Exact per-path filename template allowlist (.githooks/filename-templates.allow):
-# - Allowed quoted literal passes only at its exact path and exact case, in code.
+# - Allowed quoted literals require their exact path/case and complete source context.
+# - Standalone diffs retain strict classification even for those literal templates.
 # - Same template at another path, with surrounding punctuation/whitespace, inside
 #   comments or raw/escaped strings, or in commit/PR texts is blocked.
 # - Exemptions come only from the trusted kit ($KIT), never self-granted by the
@@ -3462,21 +3463,21 @@ diff_for "$eft_act_path" \
     "x /* note */= \"$eft_t1\"" \
     "if c == '\"' { both := fmt.Sprintf(\"$eft_t1\", d); _ = fmt.Sprintf(\"activity-%s.$E_FIT\", d) }" > "$TMP/eft-ok-act.diff"
 tsv_in "$TMP" "$KIT/guard-scan" --format tsv --diff-file "$TMP/eft-ok-act.diff"
-expect_status 0 "filename-templates: allowed templates at allowed path (activities.go)"
+expect_status 1 "filename-templates: standalone activities templates stay strict"
 
 diff_for "$eft_zip_path" \
     "return buf, fmt.Sprintf(\"$eft_t2\", date, id), nil" \
     "zipFilename := fmt.Sprintf(\"skadia-export-%s.$E_ZIP\", date)" > "$TMP/eft-ok-zip.diff"
 tsv_in "$TMP" "$KIT/guard-scan" --format tsv --diff-file "$TMP/eft-ok-zip.diff"
-expect_status 0 "filename-templates: allowed templates at allowed path (export_zip.go)"
+expect_status 1 "filename-templates: standalone export templates stay strict"
 
 diff_for "$eft_kom_path" "tourFIT = \"/v007/tours/$eft_t3\"" > "$TMP/eft-ok-kom.diff"
 tsv_in "$TMP" "$KIT/guard-scan" --format tsv --diff-file "$TMP/eft-ok-kom.diff"
-expect_status 0 "filename-templates: exact slash-prefixed literal at allowed path (komoot/client.go)"
+expect_status 1 "filename-templates: standalone slash-prefixed literal stays strict"
 
 diff_for "$eft_pho_path" "s3KeyThumb := fmt.Sprintf(\"activity-photos/%s/$eft_t4\", u, h)" > "$TMP/eft-ok-pho.diff"
 tsv_in "$TMP" "$KIT/guard-scan" --format tsv --diff-file "$TMP/eft-ok-pho.diff"
-expect_status 0 "filename-templates: exact slash-prefixed jpg literal at allowed path (photo_service.go)"
+expect_status 1 "filename-templates: standalone slash-prefixed image literal stays strict"
 
 # Same templates at other paths or in docs/prose must still block.
 for eft_wrong_path in "$eft_zip_path" "services/api/internal/handler/other.go" "README.md" "docs/documentation/user/features/export.md"; do
@@ -3918,9 +3919,8 @@ tsv_in "$EFT_ML" "$KIT/guard-scan" --staged --format tsv
 expect_status 1 "filename-templates: multiline concat, return-ASI, control-block, brace and Unicode forms blocked staged"
 expect_count 20 '^sensitive-filename' "filename-templates: all 20 multiline, brace and Unicode negative forms reported"
 
-# Legacy hunkless diff must reset lexical state across file boundaries in both
-# directions (open call in file 1 cannot exempt standalone literal in file 2;
-# unclosed /* in file 1 cannot block legitimate call in file 2).
+# Legacy hunkless diffs retain strict classification independently of
+# surrounding text and file boundaries.
 cat > "$TMP/eft-hunkless-leak.diff" <<EOF
 --- a/$eft_zip_path
 +++ b/$eft_zip_path
@@ -3942,11 +3942,10 @@ cat > "$TMP/eft-hunkless-cmt.diff" <<EOF
 +fmt.Sprintf("$eft_t1", d)
 EOF
 tsv_in "$TMP" "$KIT/guard-scan" --format tsv --diff-file "$TMP/eft-hunkless-cmt.diff"
-expect_status 0 "filename-templates: legacy hunkless diff resets comment state across files (no false block)"
+expect_status 1 "filename-templates: legacy hunkless diff retains strict classification"
 
-# Standalone --diff-file visible multiline hunk context: contiguous added lines,
-# unchanged visible context lines, mixed added+unchanged context, and overlapping
-# hunk coordinates must all preserve lexical state accurately.
+# Standalone --diff-file context is unverified. Added/context-line combinations
+# and overlapping hunk coordinates must all retain strict classification.
 diff_for "$eft_act_path" "/*" "fmt.Sprintf(\"$eft_t1\", d)" "*/" > "$TMP/eft-diff-bcmt.diff"
 tsv_in "$TMP" "$KIT/guard-scan" --format tsv --diff-file "$TMP/eft-diff-bcmt.diff"
 expect_status 1 "filename-templates: standalone diff multiline block comment blocked"
@@ -4010,10 +4009,10 @@ diff --git a/$eft_act_path b/$eft_act_path
 +fmt.Sprintf("activity-%s.$E_FIT", d)
 EOF
 tsv_in "$TMP" "$KIT/guard-scan" --format tsv --diff-file "$TMP/eft-diff-overlap.diff"
-expect_status 1 "filename-templates: standalone diff overlapping hunk coordinates keep comment block"
-expect_count 1 '^sensitive-filename' "filename-templates: standalone diff overlapping hunk exact count"
+expect_status 1 "filename-templates: standalone overlapping hunks retain strict classification"
+expect_count 2 '^sensitive-filename' "filename-templates: standalone overlapping hunks classify both records"
 expect_out "$eft_t1" "filename-templates: overlapping hunk flags commented template"
-expect_no_out "activity-%s.$E_FIT" "filename-templates: overlapping hunk exempts executable template"
+expect_out "activity-%s.$E_FIT" "filename-templates: overlapping hunk also reports unverified source template"
 
 # Non-vacuous staged positive test: HEAD (clean-concat-base) contains only
 # "package handler", so multiline fmt.Sprintf, argument-list, assignment,
@@ -4066,7 +4065,7 @@ diff_for "$eft_act_path" "$eft_ws_line" > "$TMP/eft-ws-perf.diff"
 eft_t0=$SECONDS
 tsv_in "$TMP" "$KIT/guard-scan" --format tsv --diff-file "$TMP/eft-ws-perf.diff"
 eft_dt=$((SECONDS - eft_t0))
-expect_status 0 "filename-templates: 40k leading spaces before allowed template passes"
+expect_status 1 "filename-templates: 40k leading spaces retain strict standalone classification"
 if [ "$eft_dt" -le 5 ]; then ok
 else bad "filename-templates: 40k leading spaces took ${eft_dt}s (expected <= 5s)"; fi
 
@@ -4093,7 +4092,7 @@ diff_for "$eft_kom_act_path" "f($eft_big_line)" > "$TMP/eft-perf.diff"
 eft_t0=$SECONDS
 tsv_in "$TMP" "$KIT/guard-scan" --format tsv --diff-file "$TMP/eft-perf.diff"
 eft_dt=$((SECONDS - eft_t0))
-expect_status 0 "filename-templates: 250 KB repeated quoted template passes"
+expect_status 1 "filename-templates: 250 KB repeated template retains strict standalone classification"
 if [ "$eft_dt" -le 10 ]; then ok
 else bad "filename-templates: 250 KB pathological line took ${eft_dt}s (expected <= 10s)"; fi
 

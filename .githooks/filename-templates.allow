@@ -8,7 +8,7 @@
 #
 #   <path> <stem> <ext>
 #
-# At scan time "<stem>.<ext>" is matched literally (case-sensitive) only as a
+# Staged and range scans match "<stem>.<ext>" literally (case-sensitive) only as a
 # complete double-quoted Go string literal immediately preceded by a direct
 # expression delimiter ((, ,, =, :=, [, same-line :, return, case) outside
 # comments and raw strings in <path>; string concatenation (+, +=) is rejected
@@ -16,7 +16,8 @@
 # delimiters such as , or : remain eligible inside braces). Exemptions come
 # only from the trusted kit's own copy; candidate changes to this file are
 # validated separately without granting self-exemptions. Commit messages and
-# PR descriptions never consult this file.
+# PR descriptions never consult this file. Standalone diff scans retain strict
+# filename classification without using these exemptions.
 services/api/internal/auth/export_multipart.go files-%04d zip
 services/api/internal/auth/handler_data_export.go skadia-export-%s zip
 services/api/internal/garmin/importer_monitoring_fit.go hrv_night_%s fit

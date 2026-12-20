@@ -558,10 +558,10 @@ disallowed_comma_adjacent_diff='diff --git a/services/api/internal/handler/activ
 @@ -1,1 +1,2 @@
 +	names := "example-a.fit,morning-ride.fit"'
 
-assert_passes "$allowed_template_activities_diff"
-assert_passes "$allowed_template_export_zip_diff"
-assert_passes "$allowed_template_komoot_client_diff"
-assert_passes "$allowed_template_photo_service_diff"
+assert_blocks_with "$allowed_template_activities_diff" "sensitive filename in public/private text"
+assert_blocks_with "$allowed_template_export_zip_diff" "sensitive filename in public/private text"
+assert_blocks_with "$allowed_template_komoot_client_diff" "sensitive filename in public/private text"
+assert_blocks_with "$allowed_template_photo_service_diff" "sensitive filename in public/private text"
 assert_blocks_with "$disallowed_template_wrong_path_diff" "sensitive filename in public/private text"
 assert_blocks_with "$disallowed_template_case_diff" "sensitive filename in public/private text"
 assert_blocks_with "$disallowed_template_mixed_stem_diff" "sensitive filename in public/private text"
