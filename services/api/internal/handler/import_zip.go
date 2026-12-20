@@ -11,8 +11,10 @@ import (
 	"os"
 	"path"
 	"strings"
+	"syscall"
 
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
+	"github.com/skadia-app/skadia/services/api/internal/importdiag"
 	"github.com/skadia-app/skadia/services/api/internal/importutil"
 	"github.com/skadia-app/skadia/services/api/internal/strava"
 )
@@ -25,18 +27,20 @@ const maxZIPUploadBytes = 2 << 30
 const maxTotalExtractedBytes int64 = 4 << 30
 
 var errInvalidZones = errors.New("privacy zones not recognized")
-var errEntryLimit = errors.New("file too large")
 
 // extractZipToTempDir reads a ZIP from r (limited to maxZIPUploadBytes),
 // extracts it to a newly created temp directory bound to userID and returns
 // that directory path. The caller is responsible for removing the directory
 // when done.
 func extractZipToTempDir(r io.Reader, userID string) (string, error) {
-	data, err := io.ReadAll(io.LimitReader(r, maxZIPUploadBytes))
+	data, err := io.ReadAll(io.LimitReader(r, maxZIPUploadBytes+1))
 	if err != nil {
 		return "", fmt.Errorf("read upload: %w", err)
 	}
 
+	if len(data) > maxZIPUploadBytes {
+		return "", importdiag.ErrFileTooLarge
+	}
 	tmpDir, err := importutil.CreateUserTempImportDir(userID)
 	if err != nil {
 		return "", err
@@ -69,12 +73,14 @@ func extractZipToTempDir(r io.Reader, userID string) (string, error) {
 				_ = source.RemoveUpload()
 				return "", errInvalidZones
 			}
-			// Optional corrupt entries must not discard the rest of the export.
-			if errors.Is(err, os.ErrExist) {
+			// Optional corrupt entries must not discard the rest of the export,
+			// but entry names that cannot be extracted next to each other do.
+			if errors.Is(err, os.ErrExist) || errors.Is(err, syscall.ENAMETOOLONG) ||
+				errors.Is(err, syscall.ENOTDIR) || errors.Is(err, syscall.EISDIR) {
 				_ = source.RemoveUpload()
 				return "", zip.ErrFormat
 			}
-			if _, local := errors.AsType[*os.PathError](err); local || errors.Is(err, errEntryLimit) {
+			if _, local := errors.AsType[*os.PathError](err); local || errors.Is(err, importdiag.ErrFileTooLarge) {
 				_ = source.RemoveUpload()
 				return "", err
 			}
@@ -123,7 +129,7 @@ func extractZipEntry(root *os.Root, f *zip.File, remainingBudget int64) (int64, 
 	const maxEntrySize int64 = 500 << 20 // 500 MiB
 	limit := min(maxEntrySize, remainingBudget)
 	if limit < 0 || f.UncompressedSize64 > uint64(limit) {
-		return 0, errEntryLimit
+		return 0, importdiag.ErrFileTooLarge
 	}
 	rc, err := f.Open()
 	if err != nil {
@@ -143,12 +149,33 @@ func extractZipEntry(root *os.Root, f *zip.File, remainingBudget int64) (int64, 
 		_ = root.Remove(relPath)
 	}
 	if n > limit {
-		return n, errEntryLimit
+		return n, importdiag.ErrFileTooLarge
 	}
 	if err != nil {
 		return n, err
 	}
 	return n, closeErr
+}
+
+func writeZIPProblem(w http.ResponseWriter, path string, err error) {
+	if errors.Is(err, errInvalidZones) {
+		httputil.WriteProblem(w, 400, "Bad Request", errInvalidZones.Error(), "privacy_zones_invalid", path)
+		return
+	}
+	_, exceeded := errors.AsType[*http.MaxBytesError](err)
+	if exceeded || errors.Is(err, importdiag.ErrFileTooLarge) {
+		httputil.WriteProblem(w, http.StatusRequestEntityTooLarge, "Payload Too Large", "file too large", "import_file_too_large", path)
+		return
+	}
+	if errors.Is(err, importutil.ErrImportLockUnavailable) || errors.Is(err, importutil.ErrUploadDirUnavailable) {
+		writeImportStorageUnavailable(w, path)
+		return
+	}
+	if _, local := errors.AsType[*os.PathError](err); local {
+		httputil.WriteProblem(w, http.StatusInternalServerError, "Internal Error", importdiag.SafeErrorReason(err), "import_failed", path)
+		return
+	}
+	httputil.WriteProblem(w, http.StatusBadRequest, "Bad Request", "invalid archive", "import_invalid_archive", path)
 }
 
 // parseUploadedZIP is a helper used by the upload-zip handlers.
@@ -157,24 +184,20 @@ func extractZipEntry(root *os.Root, f *zip.File, remainingBudget int64) (int64, 
 func parseUploadedZIP(w http.ResponseWriter, r *http.Request, userID, path string) (string, bool) {
 	r.Body = http.MaxBytesReader(w, r.Body, maxZIPUploadBytes+1<<20)
 	if err := r.ParseMultipartForm(32 << 20); err != nil {
-		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "cannot parse form (file too large?)", path)
+		writeZIPProblem(w, path, err)
 		return "", false
 	}
 
 	file, _, err := r.FormFile("file")
 	if err != nil {
-		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "missing file field", path)
+		writeZIPProblem(w, path, err)
 		return "", false
 	}
 	defer file.Close()
 
 	tmpDir, err := extractZipToTempDir(file, userID)
 	if err != nil {
-		if errors.Is(err, errInvalidZones) {
-			httputil.WriteProblem(w, 400, "Bad Request", errInvalidZones.Error(), "privacy_zones_invalid", path)
-		} else {
-			httputil.WriteError(w, 400, "Bad Request", "invalid archive", path)
-		}
+		writeZIPProblem(w, path, err)
 		return "", false
 	}
 	return tmpDir, true

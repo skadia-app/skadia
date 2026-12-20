@@ -35,7 +35,7 @@ func TestLoadActivityIDMapShards(t *testing.T) {
 	}
 	want := map[int64]int64{1700000000: 101, 1700000001: 0, 1700000002: 0, 1700000004: 0}
 	src := NewDirSource(dir)
-	got, complete := loadActivityIDMap(src)
+	got, complete := loadActivityIDMap(src, &ImportResult{})
 	if !complete || !reflect.DeepEqual(got, want) {
 		t.Fatalf("map = %v, complete = %v; want %v, true", got, complete, want)
 	}
@@ -50,14 +50,14 @@ func TestLoadActivityIDMapShards(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(fitness, "c_summarizedActivities.json"), []byte("not json"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	got, complete = loadActivityIDMap(src)
+	got, complete = loadActivityIDMap(src, &ImportResult{})
 	if complete || !reflect.DeepEqual(got, want) {
 		t.Fatalf("partial map = %v, complete = %v; want %v, false", got, complete, want)
 	}
 }
 
 func TestLoadActivityIDMapMissing(t *testing.T) {
-	got, complete := loadActivityIDMap(NewDirSource(t.TempDir()))
+	got, complete := loadActivityIDMap(NewDirSource(t.TempDir()), &ImportResult{})
 	if got != nil || !complete {
 		t.Fatalf("map = %v, complete = %v; want nil, true", got, complete)
 	}

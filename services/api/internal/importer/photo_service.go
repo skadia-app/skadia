@@ -12,6 +12,7 @@ import (
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/imageutil"
+	"github.com/skadia-app/skadia/services/api/internal/importdiag"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/shadowfs"
 )
@@ -41,7 +42,7 @@ func (s *Service) processPhotoWithOptionsLocked(ctx context.Context, userID, act
 	// Load enrichment settings once — used for pHash threshold, preview size, and clip frames.
 	enrichSettings, err := s.DB.GetEnrichmentSettings(ctx, userID)
 	if err != nil {
-		slog.Warn("ProcessPhoto: get enrichment settings failed", "error", err)
+		slog.Warn("ProcessPhoto: get enrichment settings failed", "reason", importdiag.LogReason(err))
 	}
 
 	// 1. SHA256 exact dedup
@@ -121,7 +122,7 @@ func (s *Service) createActivityPhoto(ctx context.Context, req activityPhotoImpo
 
 	shadowFileID, storeErr := s.storeActivityPhotoOriginal(ctx, userID, activityID, photoBytes, meta, media.contentType, fileHash, opts.NetStorageFileID)
 	if storeErr != nil {
-		slog.Warn("importer: ShadowFS.Put photo failed", "err", storeErr)
+		slog.Warn("importer: ShadowFS.Put photo failed", "reason", importdiag.LogReason(storeErr))
 		return nil, fmt.Errorf("store activity photo original: %w", storeErr)
 	}
 
@@ -196,7 +197,7 @@ func (s *Service) storeActivityPhotoDerivatives(ctx context.Context, userID, pho
 			ParentID:    &parentID,
 		}, bytes.NewReader(thumbData))
 		if err != nil {
-			slog.Warn("importer: ShadowFS.Put thumb failed", "photo_id", photoID, "err", err)
+			slog.Warn("importer: ShadowFS.Put thumb failed", "photo_id", photoID, "reason", importdiag.LogReason(err))
 		} else {
 			thumbID = rec.ID
 		}
@@ -213,7 +214,7 @@ func (s *Service) storeActivityPhotoDerivatives(ctx context.Context, userID, pho
 			ParentID:    &parentID,
 		}, bytes.NewReader(previewData))
 		if err != nil {
-			slog.Warn("importer: ShadowFS.Put preview failed", "photo_id", photoID, "err", err)
+			slog.Warn("importer: ShadowFS.Put preview failed", "photo_id", photoID, "reason", importdiag.LogReason(err))
 		} else {
 			previewID = rec.ID
 		}
@@ -231,7 +232,7 @@ func (s *Service) ProcessOrphanPhoto(ctx context.Context, userID string, photoBy
 	if meta.TakenAt != nil {
 		activityID, err := s.DB.FindActivityIDAtTime(ctx, userID, *meta.TakenAt)
 		if err != nil {
-			slog.Warn("importer: FindActivityIDAtTime failed", "err", err)
+			slog.Warn("importer: FindActivityIDAtTime failed", "reason", importdiag.LogReason(err))
 		}
 		if activityID != "" {
 			result, err := s.ProcessPhoto(ctx, userID, activityID, photoBytes, meta)
@@ -314,7 +315,7 @@ func (s *Service) ProcessOrphanPhoto(ctx context.Context, userID string, photoBy
 				queueMeta["storage_backend_thumb"] = thumbRec.StorageBackend
 				queueMeta["storage_path_thumb"] = thumbRec.StoragePath
 			} else {
-				slog.Warn("importer: orphan thumb ShadowFS.Put failed", "err", thumbErr)
+				slog.Warn("importer: orphan thumb ShadowFS.Put failed", "reason", importdiag.LogReason(thumbErr))
 			}
 		}
 	} else {

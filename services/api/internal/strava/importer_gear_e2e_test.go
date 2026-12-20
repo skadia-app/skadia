@@ -3,6 +3,7 @@ package strava
 import (
 	"context"
 	"fmt"
+	"io/fs"
 	"testing"
 
 	"github.com/google/uuid"
@@ -24,7 +25,7 @@ func (m memorySource) Exists(_ string) bool { return false }
 func (m memorySource) ReadCSV(name string) ([][]string, error) {
 	rows, ok := m.files[name]
 	if !ok {
-		return nil, fmt.Errorf("not found: %s", name)
+		return nil, fmt.Errorf("%s: %w", name, fs.ErrNotExist)
 	}
 	return rows, nil
 }

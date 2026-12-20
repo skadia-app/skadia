@@ -9,13 +9,10 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/importdiag"
 )
 
 const reaperLockKey = "skadia.tasks.reaper"
-
-// importInterruptedMessage is the errors entry of an interrupted import, in
-// the shape the frontend already shows.
-const importInterruptedMessage = "Import durch Server-Neustart unterbrochen. Bitte erneut starten."
 
 // foreignServiceJobType is the job type the ML service writes into
 // background_jobs from its own sessions. Its rows are the ML service's: it
@@ -382,17 +379,17 @@ func (e *Engine) reapImportJobs(ctx context.Context) {
 		sctx, cancel := e.stmtCtx(ctx)
 		tag, err := e.pool.Exec(sctx, `
 			UPDATE `+table+` j
-			   SET status = 'failed', completed_at = now(), errors = jsonb_build_array($4::text)
+			   SET status = 'failed', completed_at = now(), current_module=NULL, errors = jsonb_build_array($4::text)
 			 WHERE j.status = 'running'
 			   AND ((j.worker_id IS NOT NULL AND j.worker_id <> $2
 			         AND NOT EXISTS (SELECT 1 FROM task_workers w
 			                          WHERE w.worker_id = j.worker_id
 			                            AND w.heartbeat_at > now() - make_interval(secs => $3)))
 			        OR (`+unstampedWriterGoneSQL+`))`,
-			database.WorkerApplicationName(""), e.cfg.WorkerID, e.leaseSeconds(), importInterruptedMessage)
+			database.WorkerApplicationName(""), e.cfg.WorkerID, e.leaseSeconds(), importdiag.JobError("interrupted"))
 		cancel()
 		if err != nil {
-			slog.Warn("tasks: reaper: import jobs failed", "table", table, "error", err)
+			slog.Warn("tasks: reaper: import jobs failed", "table", table, "reason", importdiag.LogReason(err))
 			continue
 		}
 		if n := tag.RowsAffected(); n > 0 {

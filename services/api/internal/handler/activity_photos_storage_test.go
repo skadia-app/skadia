@@ -96,7 +96,7 @@ func TestUploadActivityPhotoStoresOneOriginalUserFile(t *testing.T) {
 		SELECT status, import_type, metadata->>'target_type', metadata->>'target_id',
 		       metadata #>> '{steps,0,status}'
 		FROM import_log
-		WHERE user_id = $1 AND filename = 'created.jpg'
+		WHERE user_id = $1 AND filename = ''
 		ORDER BY created_at DESC
 		LIMIT 1`,
 		userID,
@@ -294,7 +294,7 @@ func TestUploadActivityPhotoLimitBlocksOnlyNewRows(t *testing.T) {
 	if err := pool.QueryRow(context.Background(), `
 		SELECT status
 		FROM import_log
-		WHERE user_id = $1 AND filename = 'duplicate.jpg'
+		WHERE user_id = $1 AND filename = ''
 		ORDER BY created_at DESC
 		LIMIT 1`,
 		userID,
@@ -343,7 +343,7 @@ func TestUploadActivityPhotoDuplicateImportLogIsTerminal(t *testing.T) {
 	if err := pool.QueryRow(context.Background(), `
 		SELECT status, metadata #>> '{steps,0,status}'
 		FROM import_log
-		WHERE user_id = $1 AND filename = 'synthetic-duplicate-photo.jpg'
+		WHERE user_id = $1 AND filename = ''
 		ORDER BY created_at DESC
 		LIMIT 1`,
 		userID,

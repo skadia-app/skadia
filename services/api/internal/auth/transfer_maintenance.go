@@ -15,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/importdiag"
 	"github.com/skadia-app/skadia/services/api/internal/importutil"
 )
 
@@ -146,7 +147,7 @@ func cleanupOwnedTransferFiles(ctx context.Context, pool *pgxpool.Pool, workerID
 			(f.jobType == "data_import" && isValidImportPath(f.path))
 		if valid {
 			if err := os.Remove(f.path); err != nil && !errors.Is(err, fs.ErrNotExist) {
-				slog.Warn("local transfer cleanup: remove file failed", "error", err)
+				slog.Warn("local transfer cleanup: remove file failed", "job_id", f.id, "reason", importdiag.LogReason(err))
 				continue
 			}
 		}
@@ -195,7 +196,7 @@ func sweepTransferTempDir(ctx context.Context, tempDir string, cutoff time.Time)
 			err = os.RemoveAll(path)
 		}
 		if err != nil {
-			slog.Warn("local transfer cleanup: remove temp entry failed", "error", err)
+			slog.Warn("local transfer cleanup: remove temp entry failed", "reason", importdiag.LogReason(err))
 			continue
 		}
 		slog.Info("local transfer cleanup: removed temp entry")

@@ -6,7 +6,6 @@ export type ExportImportSource = 'garmin' | 'strava'
 export interface ExportImportJob {
   id: string
   status: string
-  source_path: string
   total_modules: number
   completed_modules: number
   current_module: string | null

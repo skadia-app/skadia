@@ -151,9 +151,9 @@ func processSegmentFIT(ctx context.Context, db *database.DB, fs shadowfs.ShadowF
 		return err
 	}
 
-	if _, err := storeHealthFIT(ctx, db, fs, data, userID, "segment",
+	if err := storeHealthFIT(ctx, db, fs, data, userID, "segment",
 		fmt.Sprintf("segment_%s.fit", parsed.FileTS.Format("20060102_150405")), parsed.FileTS); err != nil {
-		slog.Warn("processSegmentFIT: storeHealthFIT failed", "error", err)
+		return err
 	}
 
 	if parsed.Disabled {
@@ -161,7 +161,7 @@ func processSegmentFIT(ctx context.Context, db *database.DB, fs shadowfs.ShadowF
 	}
 
 	if parsed.RouteHash == "" {
-		slog.Debug("processSegmentFIT: not enough points, skipping", "uuid", parsed.UUID)
+		slog.Debug("processSegmentFIT: not enough points, skipping")
 		return nil
 	}
 
@@ -247,7 +247,7 @@ func processSegmentFIT(ctx context.Context, db *database.DB, fs shadowfs.ShadowF
 		return fmt.Errorf("processSegmentFIT: commit: %w", err)
 	}
 
-	slog.Info("processSegmentFIT: segment imported", "id", segmentID, "name", parsed.Name, "sport_group", parsed.SportGroup)
+	slog.Info("processSegmentFIT: segment imported", "id", segmentID, "sport_group", parsed.SportGroup)
 	return nil
 }
 

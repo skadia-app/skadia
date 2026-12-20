@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -20,6 +21,7 @@ import (
 	"github.com/muktihari/fit/profile/typedef"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/importutil"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/shadowfs"
 )
@@ -61,39 +63,59 @@ type monitoringFITResult struct {
 // all other unknown types silently.
 // Returns import counts and any non-fatal errors.
 func importMonitoringFITs(ctx context.Context, params ImportParams) (imported int, errs []string) {
-	zips, _ := params.Source.FindFiles("DI_CONNECT/DI-Connect-Uploaded-Files/UploadedFiles_*.zip")
-	if len(zips) == 0 {
-		return 0, nil
+	zips, err := params.Source.FindFiles("DI_CONNECT/DI-Connect-Uploaded-Files/UploadedFiles_*.zip")
+	if err != nil {
+		return 0, []string{importutil.SafeErrorReason(err)}
 	}
 
+	var window monitoringWindow
 	fitErrors := 0
 
-	_, _ = params.DB.Pool.Exec(ctx, `SELECT remove_compression_policy('health_monitoring_samples', if_exists => true)`)
-	defer func() {
-		_, _ = params.DB.Pool.Exec(ctx, `SELECT add_compression_policy('health_monitoring_samples', INTERVAL '7 days')`)
-	}()
-
-	for _, z := range zips {
+	for zipIdx, z := range zips {
+		entryIdx := 0
+		if ctx.Err() != nil {
+			break
+		}
 		zr, err := OpenExportZIP(params.Source, z)
 		if err != nil {
-			slog.Warn("garmin monitoring fit: cannot open zip", "zip", z, "error", err)
+			errs = append(errs, fmt.Sprintf("monitoring file %d (zip): %s", zipIdx+1, importutil.SafeErrorReason(err)))
+			slog.Warn("garmin monitoring fit: cannot open zip", "module", "monitoring", "zip_index", zipIdx+1, "format", "zip", "reason", importutil.LogReason(err))
 			continue
 		}
 
-		for _, f := range zr.File {
+		for index, f := range zr.File {
+			if ctx.Err() != nil {
+				break
+			}
 			if !strings.HasSuffix(strings.ToLower(f.Name), ".fit") {
+				continue
+			}
+			entryIdx++
+			probe := zr.probe(index)
+			kind, prefixErr := probe.classify(nil)
+			if prefixErr == nil && (kind == fitFileTypeActivity || kind == 0) {
+				continue
+			}
+			if prefixErr != nil && prefixErr != errLateFITID {
+				errs = append(errs, fmt.Sprintf("monitoring file %d row %d (fit): %s", zipIdx+1, entryIdx, importutil.SafeErrorReason(prefixErr)))
+				fitErrors++
 				continue
 			}
 
 			data, err := readZipEntry(f)
 			if err != nil {
+				errs = append(errs, fmt.Sprintf("monitoring file %d row %d (fit): %s", zipIdx+1, entryIdx, importutil.SafeErrorReason(err)))
 				fitErrors++
 				continue
 			}
 
-			ftype := readFITFileType(data)
-
-			handled, procErr := RouteFITByType(ctx, params.DB, params.ShadowFS, data, params.UserID, ftype)
+			ftype, probeErr := probe.classify(data)
+			if probeErr != nil {
+				errs = append(errs, fmt.Sprintf("monitoring file %d row %d (fit): invalid format", zipIdx+1, entryIdx))
+				fitErrors++
+				continue
+			}
+			handled, procErr := routeFITByType(ctx, params.DB, params.ShadowFS, data, params.UserID, ftype, &window)
 			if !handled {
 				continue // activity or unknown → skip
 			}
@@ -103,13 +125,15 @@ func importMonitoringFITs(ctx context.Context, params ImportParams) (imported in
 			if params.JobID != "" {
 				batchIDPtr = &params.JobID
 			}
-			tracker := params.DB.NewImportTracker(ctx, params.UserID, "garmin", f.Name, &fileSize, batchIDPtr, ImportTypeForFITType(ftype))
+			tracker := params.DB.NewImportTracker(ctx, params.UserID, "garmin", "", &fileSize, batchIDPtr, ImportTypeForFITType(ftype))
 			tracker.Processing(ctx)
 			hashArr := sha256.Sum256(data)
 			tracker.SetFileHash(ctx, hex.EncodeToString(hashArr[:]))
 
 			if procErr != nil {
-				slog.Warn("garmin monitoring fit: process failed", "file", f.Name, "type", ftype, "error", procErr)
+				reason := importutil.SafeErrorReason(procErr)
+				slog.Warn("garmin monitoring fit: process failed", "module", "monitoring", "file_index", zipIdx+1, "row", entryIdx, "format", "fit", "fit_type", ftype, "reason", importutil.LogReason(procErr))
+				errs = append(errs, fmt.Sprintf("monitoring file %d row %d (fit): %s", zipIdx+1, entryIdx, reason))
 				tracker.Error(ctx, procErr)
 				fitErrors++
 				continue
@@ -121,10 +145,11 @@ func importMonitoringFITs(ctx context.Context, params ImportParams) (imported in
 		zr.Close()
 	}
 
-	// Compress all uncompressed chunks
-	_, _ = params.DB.Pool.Exec(ctx, `SELECT compress_chunk(c) FROM show_chunks('health_monitoring_samples') c WHERE NOT is_compressed`)
-	// Refresh Continuous Aggregate for all historical data
-	_, _ = params.DB.Pool.Exec(ctx, `CALL refresh_continuous_aggregate('health_monitoring_daily', NULL, NULL)`)
+	// The database compression policy stays in place during all imports.
+	// Refresh historical days outside the scheduled refresh window as well.
+	if err := window.refresh(ctx, params.DB); err != nil {
+		errs = append(errs, importutil.SafeErrorReason(err))
+	}
 
 	slog.Info("garmin monitoring fit: import done",
 		"imported", imported,
@@ -134,19 +159,35 @@ func importMonitoringFITs(ctx context.Context, params ImportParams) (imported in
 	return imported, errs
 }
 
-// readFITFileTypeFromZipEntry liest nur die ersten 256 Bytes eines ZIP-Eintrags und
-// bestimmt daraus den FIT-Dateityp. Das reicht für readFITFileType, da die file_id-
-// Nachricht immer als erste Nachricht direkt nach dem FIT-Header steht.
-// Deutlich schneller als readZipEntry für bloße Typ-Erkennung (Detect-Phase).
-func readFITFileTypeFromZipEntry(f *zip.File) uint8 {
+// Limit detection to a short prefix. An inconclusive prefix still qualifies
+// for full decoding during import so late file IDs are supported.
+const maxFITProbeBytes = 64 << 10
+
+var errLateFITID = errors.New("incomplete FIT prefix")
+
+// A readable file with an unknown type is distinct from a failed probe.
+// Keep failures selectable so the full bounded read can report the entry.
+func readFITFileTypeFromZipEntry(f *zip.File) (uint8, error) {
+	if f.UncompressedSize64 > maxMonitoringFileBytes {
+		return 0, errors.New("file too large")
+	}
 	rc, err := f.Open()
 	if err != nil {
-		return 0
+		return 0, err
 	}
 	defer rc.Close()
-	buf := make([]byte, 256)
-	n, _ := rc.Read(buf)
-	return readFITFileType(buf[:n])
+	prefix := &io.LimitedReader{R: rc, N: maxFITProbeBytes}
+	kind, err := peekFITFileType(prefix)
+	if err != nil {
+		if prefix.N == 0 && f.UncompressedSize64 > maxFITProbeBytes {
+			return 0, errLateFITID
+		}
+		if errors.Is(err, zip.ErrChecksum) || errors.Is(err, zip.ErrFormat) {
+			return 0, err
+		}
+		return 0, errors.New("invalid format")
+	}
+	return kind, nil
 }
 
 // maxMonitoringFileBytes limits monitoring FIT entries to 500 MB to prevent OOM.
@@ -155,6 +196,9 @@ const maxMonitoringFileBytes = 500 << 20
 // readZipEntry reads the full contents of a zip.File into a byte slice.
 // L46: Size-limited to prevent OOM on unexpectedly large zip entries.
 func readZipEntry(f *zip.File) ([]byte, error) {
+	if f.UncompressedSize64 > maxMonitoringFileBytes {
+		return nil, errors.New("file too large")
+	}
 	rc, err := f.Open()
 	if err != nil {
 		return nil, err
@@ -165,90 +209,29 @@ func readZipEntry(f *zip.File) ([]byte, error) {
 		return nil, err
 	}
 	if int64(len(data)) > maxMonitoringFileBytes {
-		return nil, fmt.Errorf("zip entry %s exceeds %d byte limit", f.Name, maxMonitoringFileBytes)
+		return nil, errors.New("file too large")
 	}
 	return data, nil
 }
 
-// readFITFileType reads the file_id.type field from the FIT binary header.
-// Returns the numeric file type, or 0 if unreadable.
-// FIT file format: 14-byte header, then definition+data messages.
-// file_id (global msg 0) contains field_num=0 → file type enum.
+// The decoder handles short reads, developer fields and file IDs after other
+// messages. Bound malformed streams and discard messages while probing them.
+func peekFITFileType(r io.Reader) (uint8, error) {
+	dec := decoder.New(io.LimitReader(r, maxMonitoringFileBytes),
+		decoder.WithIgnoreChecksum(), decoder.WithBroadcastOnly(), decoder.WithNoComponentExpansion())
+	id, err := dec.PeekFileId()
+	if err != nil {
+		return 0, err
+	}
+	if id.Type == typedef.FileInvalid {
+		return 0, nil
+	}
+	return uint8(id.Type), nil
+}
+
 func readFITFileType(data []byte) uint8 {
-	if len(data) < 20 || string(data[8:12]) != ".FIT" {
-		return 0
-	}
-
-	// Fast path: scan first few messages to find file_id type.
-	hSize := int(data[0])
-	pos := hSize
-	type defn struct {
-		global uint16
-		fields []struct{ num, size uint8 }
-		total  int
-	}
-	defs := map[uint8]*defn{}
-
-	for i := 0; i < 20 && pos < len(data)-1; i++ {
-		rh := data[pos]
-		pos++
-
-		if rh&0x80 != 0 { // Compressed timestamp
-			ln := (rh >> 5) & 0x3
-			if d, ok := defs[ln]; ok {
-				pos += d.total
-			}
-			continue
-		}
-
-		msgType := (rh >> 6) & 0x3
-		ln := rh & 0x0F
-
-		if msgType == 1 || msgType == 3 { // Definition
-			if pos+5 > len(data) {
-				break
-			}
-			arch := data[pos+1]
-			var g uint16
-			if arch == 0 {
-				g = uint16(data[pos+2]) | uint16(data[pos+3])<<8
-			} else {
-				g = uint16(data[pos+2])<<8 | uint16(data[pos+3])
-			}
-			nf := data[pos+4]
-			d := &defn{global: g}
-			for j := 0; j < int(nf); j++ {
-				off := pos + 5 + j*3
-				if off+2 >= len(data) {
-					break
-				}
-				d.fields = append(d.fields, struct{ num, size uint8 }{data[off], data[off+1]})
-				d.total += int(data[off+1])
-			}
-			defs[ln] = d
-			pos += 5 + int(nf)*3
-			if msgType == 3 && pos < len(data) {
-				nd := data[pos]
-				pos += 1 + int(nd)*3
-			}
-		} else if msgType == 0 { // Data
-			d, ok := defs[ln]
-			if !ok {
-				break
-			}
-			if d.global == 0 { // file_id
-				off := pos
-				for _, f := range d.fields {
-					if f.num == 0 && f.size == 1 && off < len(data) {
-						return data[off]
-					}
-					off += int(f.size)
-				}
-			}
-			pos += d.total
-		}
-	}
-	return 0
+	ft, _ := peekFITFileType(bytes.NewReader(data))
+	return ft
 }
 
 // ReadFITFileType is the exported version of readFITFileType for use outside
@@ -261,15 +244,19 @@ func ReadFITFileType(data []byte) uint8 {
 // Returns (true, nil) if handled, (false, nil) if the caller should handle it
 // (e.g. as activity), or (true, err) on processing error.
 func RouteFITByType(ctx context.Context, db *database.DB, fs shadowfs.ShadowFS, data []byte, userID string, ftype uint8) (handled bool, err error) {
+	return routeFITByType(ctx, db, fs, data, userID, ftype, nil)
+}
+
+func routeFITByType(ctx context.Context, db *database.DB, fs shadowfs.ShadowFS, data []byte, userID string, ftype uint8, window *monitoringWindow) (bool, error) {
 	switch ftype {
 	case fitFileTypeMonitorMain:
 		return true, processMonitorMainFIT(ctx, db, fs, data, userID)
 	case fitFileTypeHRVNight:
 		return true, processHRVNightFIT(ctx, db, fs, data, userID)
 	case fitFileTypeMonitoringA, fitFileTypeMonitoringDaily, fitFileTypeMonitoringB:
-		return true, processMonitoringBFIT(ctx, db, fs, data, userID)
+		return true, processMonitoringBFIT(ctx, db, fs, data, userID, window)
 	case fitFileTypeSleep:
-		return true, processSleepFIT(ctx, db, fs, data, userID)
+		return true, processSleepFIT(ctx, db, fs, data, userID, window)
 	case fitFileTypeSpO2:
 		return true, processSpO2FIT(ctx, db, fs, data, userID)
 	case fitFileTypeSport:
@@ -307,7 +294,7 @@ func ProcessMonitoringFIT(ctx context.Context, db *database.DB, fs shadowfs.Shad
 func processMonitorMainFIT(ctx context.Context, db *database.DB, fs shadowfs.ShadowFS, data []byte, userID string) error {
 	result := parseMonitorMainFIT(data, userID)
 	if result == nil {
-		return nil
+		return errors.New("invalid format")
 	}
 
 	// Store original FIT file in ShadowFS for GDPR export.
@@ -323,18 +310,17 @@ func processMonitorMainFIT(ctx context.Context, db *database.DB, fs shadowfs.Sha
 			}
 		}
 	}
-	storeHealthFIT(ctx, db, fs, data, userID, "monitor_main", fmt.Sprintf("monitor_main_%s.fit", fileTS.Format("20060102_150405")), fileTS)
+	var writes fitWrites
+	if err := storeHealthFIT(ctx, db, fs, data, userID, "monitor_main", fmt.Sprintf("monitor_main_%s.fit", fileTS.Format("20060102_150405")), fileTS); err != nil {
+		return err
+	}
 
 	for i := range result.HRVSnapshots {
 		snap := &result.HRVSnapshots[i]
-		if err := db.UpsertHealthHRVSnapshot(ctx, snap); err != nil {
-			slog.Warn("processMonitorMainFIT: upsert HRV snapshot failed", "error", err)
-		}
+		writes.record(db.UpsertHealthHRVSnapshot(ctx, snap))
 	}
 	if len(result.HRVNightValues) > 0 {
-		if err := db.UpsertHealthHRVNightValuesBatch(ctx, userID, result.HRVNightValues); err != nil {
-			slog.Warn("processMonitorMainFIT: upsert HRV night values failed", "error", err)
-		}
+		writes.record(db.UpsertHealthHRVNightValuesBatch(ctx, userID, result.HRVNightValues))
 	}
 	for calDate, rhr := range result.RestingHRByDate {
 		rhrVal := rhr
@@ -344,17 +330,15 @@ func processMonitorMainFIT(ctx context.Context, db *database.DB, fs shadowfs.Sha
 			RestingHeartRate: &rhrVal,
 			SourceType:       "garmin_fit",
 		}
-		if err := db.UpsertHealthDailySummary(ctx, summary); err != nil {
-			slog.Warn("processMonitorMainFIT: upsert resting HR failed", "date", calDate, "error", err)
-		}
+		writes.record(db.UpsertHealthDailySummary(ctx, summary))
 	}
-	return nil
+	return writes.err
 }
 
 func processHRVNightFIT(ctx context.Context, db *database.DB, fs shadowfs.ShadowFS, data []byte, userID string) error {
 	result := parseHRVNightFIT(data, userID)
 	if result == nil {
-		return nil
+		return errors.New("invalid format")
 	}
 
 	// Store original FIT file in ShadowFS for GDPR export.
@@ -367,18 +351,17 @@ func processHRVNightFIT(ctx context.Context, db *database.DB, fs shadowfs.Shadow
 			fileTS = cd
 		}
 	}
-	storeHealthFIT(ctx, db, fs, data, userID, "hrv_night", fmt.Sprintf("hrv_night_%s.fit", fileTS.Format("20060102_150405")), fileTS)
+	var writes fitWrites
+	if err := storeHealthFIT(ctx, db, fs, data, userID, "hrv_night", fmt.Sprintf("hrv_night_%s.fit", fileTS.Format("20060102_150405")), fileTS); err != nil {
+		return err
+	}
 	if len(result.HRVNightValues) > 0 {
-		if err := db.UpsertHealthHRVNightValuesBatch(ctx, userID, result.HRVNightValues); err != nil {
-			return fmt.Errorf("upsert HRV night values: %w", err)
-		}
+		writes.record(db.UpsertHealthHRVNightValuesBatch(ctx, userID, result.HRVNightValues))
 	}
 	for _, readiness := range result.TrainingReadiness {
-		if err := db.UpsertHealthReadinessScore(ctx, readiness); err != nil {
-			slog.Warn("processHRVNightFIT: upsert training readiness failed", "error", err)
-		}
+		writes.record(db.UpsertHealthReadinessScore(ctx, readiness))
 	}
-	return nil
+	return writes.err
 }
 
 // hrvsStatusExtra holds the extra HRV-status fields stored in health_snapshots.extra_data.
@@ -404,7 +387,7 @@ func parseMonitorMainFIT(data []byte, userID string) *monitoringFITResult {
 	dec := decoder.New(bytes.NewReader(data), decoder.WithIgnoreChecksum())
 	fit, err := dec.Decode()
 	if err != nil {
-		return result
+		return nil
 	}
 
 	for i := range fit.Messages {
@@ -502,7 +485,7 @@ func parseHRVNightFIT(data []byte, userID string) *monitoringFITResult {
 	dec := decoder.New(bytes.NewReader(data), decoder.WithIgnoreChecksum())
 	fit, err := dec.Decode()
 	if err != nil {
-		return result
+		return nil
 	}
 
 	for i := range fit.Messages {
@@ -612,36 +595,37 @@ func (m *MonitoringFITImporter) Description() string {
 func (m *MonitoringFITImporter) Priority() int { return 45 }
 
 func (m *MonitoringFITImporter) Detect(src ExportSource) (bool, int, error) {
-	zips, _ := src.FindFiles("DI_CONNECT/DI-Connect-Uploaded-Files/UploadedFiles_*.zip")
-	if len(zips) == 0 {
-		return false, 0, nil
+	zips, err := src.FindFiles("DI_CONNECT/DI-Connect-Uploaded-Files/UploadedFiles_*.zip")
+	if err != nil {
+		return false, 0, err
 	}
+	inconclusive := false
 	count := 0
 	for _, z := range zips {
 		zr, err := OpenExportZIP(src, z)
 		if err != nil {
 			continue
 		}
-		for _, f := range zr.File {
+		for index, f := range zr.File {
 			if !strings.HasSuffix(strings.ToLower(f.Name), ".fit") {
 				continue
 			}
-			ft := readFITFileTypeFromZipEntry(f)
-			// Count all FIT files that are NOT activities (type 4).
-			// This includes type 20 (hourly device monitoring), type 44 (HRV night),
-			// type 68 (HRV/resting HR status), and any other non-activity types.
-			if ft != 0 && ft != fitFileTypeActivity {
+			kind, err := zr.probe(index).classify(nil)
+			if err == errLateFITID {
+				inconclusive = true
+			}
+			if err == nil && kind != 0 && kind != fitFileTypeActivity {
 				count++
 			}
 		}
 		zr.Close()
 	}
-	return count > 0, count, nil
+	return count > 0 || inconclusive, count, nil
 }
 
 func (m *MonitoringFITImporter) Import(ctx context.Context, params ImportParams) (*ImportResult, error) {
 	imported, errs := importMonitoringFITs(ctx, params)
-	return &ImportResult{Imported: imported, Errors: errs}, nil
+	return &ImportResult{Imported: imported, Errors: errs}, ctx.Err()
 }
 
 // ImportTypeForFITType maps a FIT file_id type code to the corresponding
@@ -672,4 +656,57 @@ func ImportTypeForFITType(ftype uint8) string {
 			"ftype", ftype)
 		return "monitoring"
 	}
+}
+
+// Continue independent upserts, retaining one failure even for large files.
+type fitWrites struct{ err error }
+
+func (w *fitWrites) record(err error) {
+	if w.err == nil {
+		w.err = err
+	}
+}
+
+// monitoringWindow covers only successfully committed sample batches.
+type monitoringWindow struct{ first, last time.Time }
+
+func (w *monitoringWindow) include(samples []model.MonitoringSample) {
+	if w == nil {
+		return
+	}
+	for _, sample := range samples {
+		if w.first.IsZero() || sample.TS.Before(w.first) {
+			w.first = sample.TS
+		}
+		if sample.TS.After(w.last) {
+			w.last = sample.TS
+		}
+	}
+}
+
+func (w monitoringWindow) refresh(ctx context.Context, db *database.DB) error {
+	if w.first.IsZero() {
+		return nil
+	}
+	// Serialize overlapping refreshes across processes. The procedure runs
+	// outside a transaction, so hold the lock on the calling connection.
+	conn, err := db.Pool.Acquire(ctx)
+	if err != nil {
+		return err
+	}
+	defer conn.Release()
+	defer func() {
+		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		var unlocked bool
+		if err := conn.QueryRow(cleanup, "SELECT pg_advisory_unlock(hashtextextended('health_monitoring_daily', 0))").Scan(&unlocked); err != nil || !unlocked {
+			_ = conn.Conn().Close(cleanup)
+		}
+	}()
+	if _, err := conn.Exec(ctx, "SELECT pg_advisory_lock(hashtextextended('health_monitoring_daily', 0))"); err != nil {
+		return err
+	}
+	_, err = conn.Exec(ctx, "CALL refresh_continuous_aggregate('health_monitoring_daily', $1::timestamptz, $2::timestamptz)",
+		w.first.UTC().Truncate(24*time.Hour), w.last.UTC().Truncate(24*time.Hour).Add(24*time.Hour))
+	return err
 }

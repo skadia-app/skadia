@@ -16,6 +16,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/event"
 	"github.com/skadia-app/skadia/services/api/internal/handler"
+	"github.com/skadia-app/skadia/services/api/internal/importdiag"
 	"github.com/skadia-app/skadia/services/api/internal/importutil"
 	"github.com/skadia-app/skadia/services/api/internal/pmc"
 	"github.com/skadia-app/skadia/services/api/internal/shadowfs"
@@ -154,7 +155,7 @@ func cleanupImportDirs() {
 			continue
 		}
 		if rmErr != nil {
-			slog.Warn("startup cleanup: failed to remove orphaned temp dir", "error", rmErr)
+			slog.Warn("startup cleanup: failed to remove orphaned temp dir", "reason", importdiag.LogReason(rmErr))
 		} else {
 			slog.Info("startup cleanup: removed orphaned temp dir")
 		}

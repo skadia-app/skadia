@@ -46,7 +46,9 @@ func processCourseFIT(ctx context.Context, db *database.DB, fs shadowfs.ShadowFS
 				}
 			}
 		}
-		storeHealthFIT(ctx, db, fs, data, userID, "route", fmt.Sprintf("%s_course.fit", fileTS.Format("2006-01-02")), fileTS)
+		if err := storeHealthFIT(ctx, db, fs, data, userID, "route", fmt.Sprintf("%s_course.fit", fileTS.Format("2006-01-02")), fileTS); err != nil {
+			return err
+		}
 	}
 
 	// --- Collect data from messages ---
@@ -143,7 +145,7 @@ func processCourseFIT(ctx context.Context, db *database.DB, fs shadowfs.ShadowFS
 	}
 
 	if len(points) < 2 {
-		slog.Info("processCourseFIT: skipping course with < 2 GPS points", "name", courseName)
+		slog.Info("processCourseFIT: skipping course with < 2 GPS points")
 		return nil
 	}
 
@@ -193,7 +195,7 @@ func processCourseFIT(ctx context.Context, db *database.DB, fs shadowfs.ShadowFS
 		return fmt.Errorf("processCourseFIT: create route: %w", err)
 	}
 
-	slog.Info("processCourseFIT: route imported", "name", courseName, "sport", sportType, "points", len(points))
+	slog.Info("processCourseFIT: route imported", "sport", sportType, "points", len(points))
 	return nil
 }
 

@@ -3,7 +3,9 @@ package garmin
 import (
 	"context"
 	"log/slog"
+	"time"
 
+	"github.com/skadia-app/skadia/services/api/internal/importutil"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
@@ -47,7 +49,9 @@ func (p *ProfileImporter) Import(ctx context.Context, params ImportParams) (*Imp
 	// 1. Basic profile
 	var profile garminUserProfile
 	if err := params.Source.ReadJSON("DI_CONNECT/DI-Connect-User/user_profile.json", &profile); err != nil {
-		slog.Warn("garmin profile: cannot read user_profile.json", "error", err)
+		profile = garminUserProfile{}
+		result.Errors = append(result.Errors, "profile file 1 (json): "+importutil.SafeErrorReason(err))
+		slog.Warn("garmin profile: cannot read user_profile.json", "module", "profile", "format", "json", "reason", importutil.LogReason(err))
 	}
 
 	// 2. Bio-metric profile (find by glob since the user ID prefix is unknown)
@@ -55,10 +59,15 @@ func (p *ProfileImporter) Import(ctx context.Context, params ImportParams) (*Imp
 	bioFiles, _ := params.Source.FindFiles("DI_CONNECT/DI-Connect-Wellness/*_userBioMetricProfileData.json")
 	if len(bioFiles) > 0 {
 		if err := params.Source.ReadJSON(bioFiles[0], &bioProfiles); err != nil {
-			slog.Warn("garmin profile: cannot read bioMetricProfileData", "error", err)
+			bioProfiles = nil
+			result.Errors = append(result.Errors, "profile file 2 (json): "+importutil.SafeErrorReason(err))
+			slog.Warn("garmin profile: cannot read bioMetricProfileData", "module", "profile", "format", "json", "reason", importutil.LogReason(err))
 		}
 	}
 
+	if len(result.Errors) > 0 && profile == (garminUserProfile{}) && len(bioProfiles) == 0 {
+		return result, nil
+	}
 	// Build UserProfileImport
 	imp := &model.UserProfileImport{}
 
@@ -87,18 +96,12 @@ func (p *ProfileImporter) Import(ctx context.Context, params ImportParams) (*Imp
 		}
 	}
 
-	if err := params.DB.SetUserProfileFieldsIfNull(ctx, params.UserID, imp); err != nil {
-		slog.Warn("garmin profile: set user profile fields failed", "error", err)
-	}
-
-	// Set birth_date directly if we have one
 	if profile.BirthDate != "" {
-		if err := params.DB.SetUserBirthDateIfNull(ctx, params.UserID, profile.BirthDate); err != nil {
-			slog.Warn("garmin profile: set birth_date failed", "error", err)
+		if _, err := time.Parse("2006-01-02", profile.BirthDate); err != nil {
+			result.Errors = append(result.Errors, "profile file 1 (json): invalid timestamp format")
+			profile.BirthDate = ""
 		}
 	}
-
-	slog.Info("garmin profile import done", "user", params.UserID)
-	result.Imported = 1
+	params.SaveProfile(ctx, result, imp, profile.BirthDate)
 	return result, nil
 }

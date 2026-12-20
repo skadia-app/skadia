@@ -459,23 +459,24 @@ func decodeMonitoringB(raw []byte, userID string) (parsedMonitoringBData, error)
 // Two-pass approach:
 //  1. Collect all messages into typed slices, track HSA presence flags.
 //  2. Merge into final []model.MonitoringSample with source priority (HSA > legacy).
-func processMonitoringBFIT(ctx context.Context, db *database.DB, fs shadowfs.ShadowFS, data []byte, userID string) error {
+func processMonitoringBFIT(ctx context.Context, db *database.DB, fs shadowfs.ShadowFS, data []byte, userID string, window *monitoringWindow) error {
+	var writes fitWrites
 	parsed, err := decodeMonitoringB(data, userID)
 	if err != nil {
 		return err
 	}
 
-	storeHealthFIT(ctx, db, fs, data, userID, "monitoring_b",
-		fmt.Sprintf("monitoring_b_%s.fit", parsed.FileTS.Format("20060102_150405")), parsed.FileTS)
+	if err := storeHealthFIT(ctx, db, fs, data, userID, "monitoring_b",
+		fmt.Sprintf("monitoring_b_%s.fit", parsed.FileTS.Format("20060102_150405")), parsed.FileTS); err != nil {
+		return err
+	}
 
 	if len(parsed.Samples) > 0 {
 		if err := db.InsertMonitoringSamples(ctx, parsed.Samples); err != nil {
 			return fmt.Errorf("insert monitoring samples: %w", err)
 		}
-		slog.Info("processMonitoringBFIT: inserted samples",
-			"user_id", userID,
-			"count", len(parsed.Samples),
-		)
+		window.include(parsed.Samples)
+		slog.Info("processMonitoringBFIT: inserted samples", "user_id", userID, "count", len(parsed.Samples))
 	}
 
 	// Upsert resting HR
@@ -488,11 +489,11 @@ func processMonitoringBFIT(ctx context.Context, db *database.DB, fs shadowfs.Sha
 			SourceType:       "garmin_fit",
 		}
 		if err := db.UpsertHealthDailySummary(ctx, summary); err != nil {
-			slog.Warn("processMonitoringBFIT: upsert resting HR failed", "date", calDate, "error", err)
+			writes.record(err)
 		}
 	}
 
-	return nil
+	return writes.err
 }
 
 // hsaInterval returns the processing interval as a time.Duration.

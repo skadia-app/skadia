@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/skadia-app/skadia/services/api/internal/imageutil"
+	"github.com/skadia-app/skadia/services/api/internal/importdiag"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
@@ -41,7 +42,7 @@ func (s *Service) replaceActivityPhotoOriginal(ctx context.Context, req replaceA
 		if vm, err := imageutil.ProbeMediaContext(ctx, req.photoBytes, fileExtFromContentType(req.contentType, req.meta.OriginalFilename)); err == nil {
 			videoMeta = &vm
 		} else {
-			slog.Warn("importer: ffprobe replacement failed", "filename", req.meta.OriginalFilename, "error", err)
+			slog.Warn("importer: ffprobe replacement failed", "reason", importdiag.LogReason(err))
 		}
 	}
 
@@ -162,7 +163,7 @@ func (s *Service) replaceActivityPhotoOriginal(ctx context.Context, req replaceA
 	// Keep originals and derivatives usable for failed queue acknowledgements.
 	req.opts.afterPhotoResolution(func() {
 		if err := s.finishReplacedPhotoStorage(ctx, req, oldFileID, newFileID); err != nil {
-			slog.Warn("importer: replacement photo storage incomplete", "photo_id", req.photoID, "err", err)
+			slog.Warn("importer: replacement photo storage incomplete", "photo_id", req.photoID, "reason", importdiag.LogReason(err))
 		}
 		s.publishPhotoEmbed(req.userID, req.photoID, newFileID, req.contentType, req.settings)
 	})
@@ -174,8 +175,7 @@ func (s *Service) finishReplacedPhotoStorage(ctx context.Context, req replaceAct
 	return runQueuedPhotoCleanup(ctx, func(ctx context.Context) error {
 		if oldFileID != "" && oldFileID != newFileID && s.ShadowFS != nil {
 			if err := s.finalizeReplacedPhotoOriginal(ctx, req.userID, oldFileID, newFileID); err != nil {
-				slog.Warn("importer: archive replaced photo original failed",
-					"photo_id", req.photoID, "old_file_id", oldFileID, "new_file_id", newFileID, "err", err)
+				slog.Warn("importer: archive replaced photo original failed", "photo_id", req.photoID, "old_file_id", oldFileID, "new_file_id", newFileID, "reason", importdiag.LogReason(err))
 			}
 		}
 

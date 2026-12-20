@@ -1,13 +1,13 @@
 import { useState, useRef, useEffect } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
-import { ApiError } from '@/api/client'
 import { getFusionQueue, type ScanResult, type ImportOptions } from '@/api/importWizard'
 import { useImportJobPolling } from '@/hooks/useImportJobPolling'
 import { ConfigPhase, ScanResultsView, StepIndicator, type WizardPhase } from './ExportImportPhases'
 import { ExportImportProgress } from './ExportImportProgress'
 import { exportImportApi, type ExportImportJob, type ExportImportSource } from './exportImportApi'
 import { saveImportJob } from './importJobStorage'
+import { importReasonLabel, importRequestReason } from '@/lib/importDiagnostics'
 import { importCurrentModuleLabel, importJobErrorLabel } from './importLabels'
 
 import { useImportJobLog } from './ImportJobLog'
@@ -67,10 +67,9 @@ export function ExportImportPanel({ platform, pathImportEnabled, capsLoading }: 
   useImportJobPolling(jobId, source.fetchJob, j => {
     setJob(j)
 
-    if (j.current_module && j.current_module !== lastModuleRef.current) {
-      lastModuleRef.current = j.current_module
-      appendLog(importCurrentModuleLabel(j.current_module, t))
-    }
+    const current = j.status === 'running' ? j.current_module : null
+    if (current && current !== lastModuleRef.current) appendLog(importCurrentModuleLabel(current, t))
+    lastModuleRef.current = current
 
     if (j.status === 'completed') {
       appendLog(t('importsPage.log.completedModules', { count: j.completed_modules }), 'completed')
@@ -124,7 +123,7 @@ export function ExportImportPanel({ platform, pathImportEnabled, capsLoading }: 
       setScanResult(result)
       // Phase stays "scan"; the user reviews results and continues explicitly.
     } catch (e) {
-      setScanError(e instanceof Error ? e.message : String(e))
+      setScanError(importReasonLabel(importRequestReason(e), t))
     } finally {
       setScanning(false)
     }
@@ -146,11 +145,7 @@ export function ExportImportPanel({ platform, pathImportEnabled, capsLoading }: 
       setImportOptions(prev => ({ ...prev, categories: cats }))
       setPhase('config')
     } catch (e) {
-      if (e instanceof ApiError && e.json?.code === 'privacy_zones_invalid') {
-        setScanError(t('importsPage.diagnostics.privacyZonesUnreadable'))
-      } else {
-        setScanError(e instanceof Error ? e.message : String(e))
-      }
+      setScanError(importReasonLabel(importRequestReason(e), t))
     } finally {
       setUploadStatus('idle')
     }
@@ -190,12 +185,12 @@ export function ExportImportPanel({ platform, pathImportEnabled, capsLoading }: 
       setJobId(id)
       setImporting(true)
       clearLog()
-      appendLog(t('importsPage.log.jobStarted', { id: id.slice(0, 8) }))
+      appendLog(t('importsPage.status.running'))
 
       // Refresh the active-job indicator immediately.
       queryClient.invalidateQueries({ queryKey: ['active-jobs'] })
     } catch (e) {
-      setImportError(e instanceof Error ? e.message : String(e))
+      setImportError(importReasonLabel(importRequestReason(e), t))
       setImporting(false)
       // Stay on import phase so the error is visible — do NOT go back to config silently
     }
@@ -372,8 +367,7 @@ export function ExportImportPanel({ platform, pathImportEnabled, capsLoading }: 
             {t('importsPage.backToAnalysis')}
           </button>
         )}
-        {/* New import button — only after import completes */}
-        {phase === 'import' && job && (job.status === 'completed' || job.status === 'failed') && (
+        {phase === 'import' && (importError || job?.status === 'completed' || job?.status === 'failed') && (
           <button
             onClick={() => {
               setPhase('scan')
@@ -381,6 +375,8 @@ export function ExportImportPanel({ platform, pathImportEnabled, capsLoading }: 
               setScanError(null)
               setJob(null)
               setJobId(null)
+              setImportError(null)
+              if (importError) setSourcePath('')
               clearLog()
               setImportOptions({ conflict_strategy: 'enrich_missing' })
             }}

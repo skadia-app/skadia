@@ -46,8 +46,7 @@ func (s *Service) findActivityPhotoNearDuplicate(ctx context.Context, req activi
 				newPixels := newW * newH
 
 				if newPixels > existingPixels && existingPixels > 0 {
-					slog.Info("importer: phash duplicate with higher resolution, replacing",
-						"photo", matchedPhoto.ID, "old_pixels", existingPixels, "new_pixels", newPixels)
+					slog.Info("importer: phash duplicate with higher resolution, replacing", "photo", matchedPhoto.ID, "old_pixels", existingPixels, "new_pixels", newPixels)
 
 					return s.replaceActivityPhotoOriginal(ctx, replaceActivityPhotoOriginalRequest{
 						userID:       userID,

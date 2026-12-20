@@ -14,6 +14,7 @@ import (
 	"github.com/muktihari/fit/profile/typedef"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/importutil"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/shadowfs"
 )
@@ -135,32 +136,34 @@ func decodeSleep(raw []byte, userID string) (parsedSleepData, error) {
 //   - Sleep levels (msg 275) as MonitoringSamples
 //   - Sleep assessment scores (msg 346) as HealthSleep
 //   - Sleep window timestamps derived from Event msg 21 (event=74) or fallback to first/last SleepLevel
-func processSleepFIT(ctx context.Context, db *database.DB, fs shadowfs.ShadowFS, data []byte, userID string) error {
+func processSleepFIT(ctx context.Context, db *database.DB, fs shadowfs.ShadowFS, data []byte, userID string, window *monitoringWindow) error {
+	var writes fitWrites
 	parsed, err := decodeSleep(data, userID)
 	if err != nil {
 		return fmt.Errorf("processSleepFIT: %w", err)
 	}
 
 	filename := fmt.Sprintf("sleep_%s.fit", parsed.FirstTS.UTC().Format("20060102T150405Z"))
-	if _, err := storeHealthFIT(ctx, db, fs, data, userID, "sleep", filename, parsed.FirstTS); err != nil {
-		slog.Warn("processSleepFIT: storeHealthFIT failed", "error", err)
-		// non-fatal, continue
+	if err := storeHealthFIT(ctx, db, fs, data, userID, "sleep", filename, parsed.FirstTS); err != nil {
+		return err
 	}
 
 	if len(parsed.SleepLevels) > 0 {
 		if err := db.InsertMonitoringSamples(ctx, parsed.SleepLevels); err != nil {
-			slog.Warn("processSleepFIT: InsertMonitoringSamples failed", "error", err)
+			writes.record(err)
+		} else {
+			window.include(parsed.SleepLevels)
 		}
 	}
 
 	if parsed.Assessment == nil {
-		return nil
+		return writes.err
 	}
 
 	tzName := loadUserTimezone(ctx, db, userID)
 	loc, err := time.LoadLocation(tzName)
 	if err != nil {
-		slog.Warn("processSleepFIT: unknown timezone, falling back to UTC", "tz", tzName, "error", err)
+		slog.Warn("processSleepFIT: unknown timezone, falling back to UTC", "reason", importutil.LogReason(err))
 		loc = time.UTC
 	}
 
@@ -210,7 +213,7 @@ func processSleepFIT(ctx context.Context, db *database.DB, fs shadowfs.ShadowFS,
 		return fmt.Errorf("processSleepFIT: UpsertHealthSleep: %w", err)
 	}
 
-	return nil
+	return writes.err
 }
 
 // uint8PtrToIntPtr converts a uint8 value to *int, returning nil if invalid (255).

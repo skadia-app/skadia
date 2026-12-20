@@ -139,17 +139,20 @@ func decodeWeight(raw []byte, userID string) (parsedWeightData, error) {
 func processWeightFIT(ctx context.Context, db *database.DB, fs shadowfs.ShadowFS, data []byte, userID string) error {
 	parsed, err := decodeWeight(data, userID)
 	if err != nil {
-		slog.Warn("processWeightFIT: decode failed", "error", err)
-		return nil
+		return err
 	}
 
-	storeHealthFIT(ctx, db, fs, data, userID, "weight",
-		fmt.Sprintf("weight_%s.fit", parsed.FileTS.Format("20060102_150405")), parsed.FileTS) //nolint:errcheck // non-fatal
+	if err := storeHealthFIT(ctx, db, fs, data, userID, "weight",
+		fmt.Sprintf("weight_%s.fit", parsed.FileTS.Format("20060102_150405")), parsed.FileTS); err != nil {
+		return err
+	}
 
+	var writes fitWrites
 	count := 0
-	for _, entry := range parsed.Entries {
+	for i, entry := range parsed.Entries {
 		if upsertErr := db.UpsertHealthWeightEntry(ctx, entry); upsertErr != nil {
-			slog.Warn("processWeightFIT: upsert failed", "ts", entry.MeasuredAtUTC, "error", upsertErr)
+			slog.Warn("processWeightFIT: upsert failed", "record", i+1, "reason", "database error")
+			writes.record(upsertErr)
 			continue
 		}
 		count++
@@ -158,5 +161,5 @@ func processWeightFIT(ctx context.Context, db *database.DB, fs shadowfs.ShadowFS
 	if count > 0 {
 		slog.Info("processWeightFIT: upserted entries", "user_id", userID, "count", count)
 	}
-	return nil
+	return writes.err
 }

@@ -430,9 +430,12 @@ func TestImportUploadDirBoundToUser(t *testing.T) {
 			if directJob["status"] != "completed" {
 				t.Fatalf("direct upload job status = %v, want completed", directJob["status"])
 			}
-			directDir, ok := directJob["source_path"].(string)
-			if !ok || !filepath.IsAbs(directDir) || filepath.Dir(directDir) != importutil.ResolvedOSTempDir() || !strings.HasPrefix(filepath.Base(directDir), importutil.TempImportDirPrefix) {
-				t.Fatal("direct upload job did not return a temporary source directory")
+			if directJob["source_path"] != nil || directJob["user_id"] != nil {
+				t.Fatal("job exposed internal fields")
+			}
+			var directDir string
+			if err := pool.QueryRow(t.Context(), "SELECT source_path FROM "+imp.jobTable+" WHERE id=$1 AND user_id=$2", directResp.JobID, userA).Scan(&directDir); err != nil || filepath.Dir(directDir) != importutil.ResolvedOSTempDir() || !strings.HasPrefix(filepath.Base(directDir), importutil.TempImportDirPrefix) {
+				t.Fatalf("invalid upload directory: %v", err)
 			}
 			waitForDirRemoved(t, directDir)
 			genderA = nil

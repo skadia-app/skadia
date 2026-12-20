@@ -33,20 +33,12 @@ func (h *Handler) buildStravaRegistry() *strava.ImportRegistry {
 // stravaJobCallbacks returns the importJobCallbacks wired to the Strava DB methods.
 func (h *Handler) stravaJobCallbacks() importJobCallbacks {
 	return importJobCallbacks{
-		label:     "strava",
-		createJob: h.DB.CreateStravaImportJob,
-		failJob: func(ctx context.Context, jobID, errMsg string) error {
-			return h.DB.FailStravaImportJob(ctx, jobID, errMsg)
-		},
-		completeJob: func(ctx context.Context, jobID string, errs []string) error {
-			return h.DB.CompleteStravaImportJob(ctx, jobID, errs)
-		},
-		updateCurrentModule: func(ctx context.Context, jobID, module string) error {
-			return h.DB.UpdateStravaImportCurrentModule(ctx, jobID, module)
-		},
-		updateModuleProgress: func(ctx context.Context, jobID string, completed, total int) error {
-			return h.DB.UpdateStravaImportModuleProgress(ctx, jobID, completed, total)
-		},
+		label:                "strava",
+		createJob:            h.DB.CreateStravaImportJob,
+		failJob:              h.DB.FailStravaImportJob,
+		completeJob:          h.DB.CompleteStravaImportJob,
+		updateCurrentModule:  h.DB.UpdateStravaImportCurrentModule,
+		updateModuleProgress: h.DB.UpdateStravaImportModuleProgress,
 	}
 }
 
@@ -132,13 +124,8 @@ func (h *Handler) StartStravaImport(w http.ResponseWriter, r *http.Request) {
 			}
 
 			allErrors, err := registry.RunModules(ctx, req.Modules, params)
-			if err != nil {
-				slog.Error("strava import failed", "job_id", jobID, "error", err)
-				_ = cb.failJob(ctx, jobID, err.Error())
+			if !cb.finish(ctx, jobID, allErrors, err) {
 				return
-			}
-			if err := cb.completeJob(ctx, jobID, allErrors); err != nil {
-				slog.Warn("strava import: complete job failed", "job_id", jobID, "error", err)
 			}
 			slog.Info("strava import completed", "job_id", jobID, "errors", len(allErrors))
 		},
@@ -187,13 +174,8 @@ func (h *Handler) UploadStravaZIP(w http.ResponseWriter, r *http.Request) {
 			}
 
 			allErrors, err := registry.RunModules(ctx, moduleNames, params)
-			if err != nil {
-				slog.Error("strava import (zip) failed", "job_id", jobID, "error", err)
-				_ = cb.failJob(ctx, jobID, err.Error())
+			if !cb.finish(ctx, jobID, allErrors, err) {
 				return
-			}
-			if err := cb.completeJob(ctx, jobID, allErrors); err != nil {
-				slog.Warn("strava import (zip): complete job failed", "job_id", jobID, "error", err)
 			}
 			slog.Info("strava import (zip) completed", "job_id", jobID, "errors", len(allErrors))
 		},
@@ -211,7 +193,7 @@ func (h *Handler) GetStravaImportJob(w http.ResponseWriter, r *http.Request) {
 	}
 
 	job, err := h.DB.GetStravaImportJob(r.Context(), userID, jobID)
-	if httputil.HandleDBErr(w, r, err, "import job not found") {
+	if httputil.HandleImportDBErr(w, r, err, "import job not found") {
 		return
 	}
 
@@ -326,7 +308,7 @@ func scanExistingStravaMedia(ctx context.Context, h *Handler, userID string, src
 	}
 
 	existing := 0
-	for _, row := range rows[1:] {
+	for rowIdx, row := range rows[1:] {
 		if ctx.Err() != nil {
 			break
 		}
@@ -349,7 +331,7 @@ func scanExistingStravaMedia(ctx context.Context, h *Handler, userID string, src
 
 		exists, err := h.DB.ActivityPhotoExistsByHash(ctx, userID, hash)
 		if err != nil {
-			slog.Warn("strava scan: media hash check failed", "file", relPath, "error", err)
+			slog.Warn("strava scan: media hash check failed", "row", rowIdx+1, "format", importutil.FileFormatFromName(relPath), "reason", importutil.LogReason(err))
 			continue
 		}
 		if exists {

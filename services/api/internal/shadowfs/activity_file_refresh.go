@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/skadia-app/skadia/services/api/internal/activitytitle"
+	"github.com/skadia-app/skadia/services/api/internal/importdiag"
 	"github.com/skadia-app/skadia/services/api/internal/settings"
 )
 
@@ -75,7 +76,7 @@ func RefreshActivityFilePath(ctx context.Context, req ActivityFileRefreshRequest
 	}
 	defer func() {
 		if _, err := conn.Exec(context.Background(), `SELECT pg_advisory_unlock(hashtext($1)::bigint)`, lockName); err != nil {
-			slog.Warn("shadowfs: activity refresh advisory unlock failed", "file_id", rendered.FileID, "error", err)
+			slog.Warn("shadowfs: activity refresh advisory unlock failed", "file_id", rendered.FileID, "reason", importdiag.LogReason(err))
 		}
 	}()
 
@@ -98,7 +99,7 @@ func RefreshActivityFilePath(ctx context.Context, req ActivityFileRefreshRequest
 				`UPDATE user_files SET is_renaming = false, updated_at = NOW()
 				 WHERE id = $1 AND user_id = $2`,
 				rendered.FileID, req.UserID); err != nil {
-				slog.Warn("shadowfs: activity refresh clear is_renaming failed", "file_id", rendered.FileID, "error", err)
+				slog.Warn("shadowfs: activity refresh clear is_renaming failed", "file_id", rendered.FileID, "reason", importdiag.LogReason(err))
 			}
 		}
 	}()
@@ -131,7 +132,7 @@ func RefreshActivityFilePath(ctx context.Context, req ActivityFileRefreshRequest
 	}
 	clearRenaming = false
 	if err := root.Remove(oldRel); err != nil && !os.IsNotExist(err) {
-		slog.Warn("shadowfs: activity refresh remove old file failed", "file_id", rendered.FileID, "path", oldRel, "error", err)
+		slog.Warn("shadowfs: activity refresh remove old file failed", "file_id", rendered.FileID, "reason", importdiag.LogReason(err))
 	}
 	if renderedHasSidecar(ctx, req.Pool, rendered.FileID, req.UserID) {
 		moveMetaSidecarInRoot(root, oldRel, filepath.Clean(newRel))
@@ -316,11 +317,11 @@ func moveMetaSidecarInRoot(root *os.Root, oldMainRel, newMainRel string) {
 	}
 	if dir := filepath.Dir(newSidecar); dir != "." {
 		if err := root.MkdirAll(dir, 0o755); err != nil {
-			slog.Warn("shadowfs: activity refresh sidecar mkdir failed", "error", err)
+			slog.Warn("shadowfs: activity refresh sidecar mkdir failed", "reason", importdiag.LogReason(err))
 			return
 		}
 	}
 	if err := root.Rename(oldSidecar, newSidecar); err != nil {
-		slog.Warn("shadowfs: activity refresh sidecar rename failed", "from", oldSidecar, "to", newSidecar, "error", err)
+		slog.Warn("shadowfs: activity refresh sidecar rename failed", "reason", importdiag.LogReason(err))
 	}
 }

@@ -2,10 +2,12 @@ package garmin
 
 import (
 	"archive/zip"
+	"bytes"
 	"encoding/json"
 	"errors"
 	"io"
 	"os"
+	"sync"
 
 	"github.com/skadia-app/skadia/services/api/internal/importutil"
 )
@@ -22,6 +24,7 @@ type ExportSource interface {
 // DirSource reads from a directory on disk.
 type DirSource struct {
 	importutil.DirSource
+	probes sync.Map
 }
 
 // NewDirSource creates a DirSource rooted at path.
@@ -57,7 +60,10 @@ func (s *DirSource) ReadJSON(relativePath string, target any) error {
 // ExportZIP owns the open file backing an export archive.
 type ExportZIP struct {
 	*zip.Reader
-	file *os.File
+	file   *os.File
+	info   os.FileInfo
+	probes *sync.Map
+	name   string
 }
 
 func (z *ExportZIP) Close() error { return z.file.Close() }
@@ -78,5 +84,56 @@ func OpenExportZIP(src ExportSource, name string) (*ExportZIP, error) {
 		file.Close()
 		return nil, err
 	}
-	return &ExportZIP{zr, file}, nil
+	z := &ExportZIP{Reader: zr, file: file, info: info, name: name, probes: new(sync.Map)}
+	if src, ok := src.(interface{ fitProbes() *sync.Map }); ok {
+		z.probes = src.fitProbes()
+	}
+	return z, nil
+}
+
+// Cache only classification, never file contents or open archive handles.
+// A replacement archive or changed entry must get a fresh probe.
+func (s *DirSource) fitProbes() *sync.Map { return &s.probes }
+
+type fitProbe struct {
+	info   os.FileInfo
+	crc    uint32
+	size   uint64
+	prefix sync.Once
+	mu     sync.Mutex
+	kind   uint8
+	err    error
+}
+
+func (z *ExportZIP) probe(index int) *fitProbe {
+	f := z.File[index]
+	key := struct {
+		name  string
+		index int
+	}{z.name, index}
+	fresh := &fitProbe{info: z.info, crc: f.CRC32, size: f.UncompressedSize64}
+	value, _ := z.probes.LoadOrStore(key, fresh)
+	p := value.(*fitProbe)
+	if !os.SameFile(p.info, z.info) || p.info.Size() != z.info.Size() || !p.info.ModTime().Equal(z.info.ModTime()) || p.crc != f.CRC32 || p.size != f.UncompressedSize64 {
+		z.probes.Store(key, fresh)
+		p = fresh
+	}
+	p.prefix.Do(func() { p.kind, p.err = readFITFileTypeFromZipEntry(f) })
+	return p
+}
+
+// A very late file ID is resolved only on import after ZIP integrity checks.
+func (p *fitProbe) classify(data []byte) (uint8, error) {
+	if p == nil {
+		return peekFITFileType(bytes.NewReader(data))
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if data != nil && p.err == errLateFITID {
+		p.kind, p.err = peekFITFileType(bytes.NewReader(data))
+		if p.err != nil {
+			p.err = errors.New("invalid format")
+		}
+	}
+	return p.kind, p.err
 }

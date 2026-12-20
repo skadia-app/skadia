@@ -4,9 +4,15 @@ import (
 	"archive/zip"
 	"bytes"
 	"io/fs"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+
+	"github.com/skadia-app/skadia/services/api/internal/importdiag"
+	"github.com/skadia-app/skadia/services/api/internal/importutil"
 )
 
 func TestExtractZipToTempDirRejectsTraversalAndSymlinks(t *testing.T) {
@@ -85,9 +91,11 @@ func TestArchivePrivacyZonesMustBeUnambiguous(t *testing.T) {
 	}
 }
 
-func TestArchiveLocalWriteFailureAbortsExtraction(t *testing.T) {
+// Entries that cannot be stored next to each other are the archive's fault,
+// not the server's.
+func TestArchiveConflictingEntriesAreInvalid(t *testing.T) {
 	t.Setenv("TMPDIR", t.TempDir())
-	for _, name := range []string{"activities", "activities/track.fit"} {
+	for _, name := range []string{"activities", "activities/track.fit", strings.Repeat("x", 300)} {
 		var buf bytes.Buffer
 		zw := zip.NewWriter(&buf)
 		// A regular file prevents creating a directory for another entry.
@@ -99,8 +107,23 @@ func TestArchiveLocalWriteFailureAbortsExtraction(t *testing.T) {
 		if err := zw.Close(); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := extractZipToTempDir(&buf, "owner"); err == nil || name == "activities" && err != zip.ErrFormat {
+		if _, err := extractZipToTempDir(&buf, "owner"); err != zip.ErrFormat {
 			t.Fatalf("entry %q: %v", name, err)
+		}
+	}
+}
+
+func TestZIPProblemSeparatesArchiveFromServer(t *testing.T) {
+	for err, want := range map[error]int{
+		importutil.ErrImportLockUnavailable:               http.StatusServiceUnavailable,
+		importdiag.ErrFileTooLarge:                        http.StatusRequestEntityTooLarge,
+		zip.ErrFormat:                                     http.StatusBadRequest,
+		&fs.PathError{Op: "write", Err: fs.ErrPermission}: http.StatusInternalServerError,
+	} {
+		rr := httptest.NewRecorder()
+		writeZIPProblem(rr, "/imports", err)
+		if rr.Code != want {
+			t.Errorf("%v: status %d, want %d", err, rr.Code, want)
 		}
 	}
 }

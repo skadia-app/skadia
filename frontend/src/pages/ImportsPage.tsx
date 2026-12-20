@@ -20,6 +20,7 @@ import {
   Inbox,
 } from 'lucide-react'
 import { useImportQueue, useImportHistory } from '@/hooks/useImportLog'
+import { importReasonLabel } from '@/lib/importDiagnostics'
 import type { ImportLogEntry } from '@/api/imports'
 import { fetchImportQueueCount } from '@/api/importQueue'
 import { ImportUploadPanel } from '@/components/ImportHub'
@@ -49,13 +50,6 @@ function parseView(value: string | null): ViewId | null {
 
 function parseSource(value: string | null): ImportSource | null {
   return value === 'garmin' || value === 'strava' || value === 'komoot' ? value : null
-}
-
-function translateImportError(msg: string, t: TFunction): string {
-  if (msg === 'processing timeout — server may have restarted') {
-    return t('importsPage.hub.errors.processingTimeout')
-  }
-  return msg
 }
 
 function elapsedLabel(createdAt: string, t: TFunction): string {
@@ -319,8 +313,8 @@ function QueueSection() {
         </div>
       ) : (
         <div className="space-y-3">
-          {entries.map(entry => (
-            <QueueCard key={entry.id} entry={entry} />
+          {entries.map((entry, index) => (
+            <QueueCard index={index + 1} key={entry.id} entry={entry} />
           ))}
         </div>
       )}
@@ -328,7 +322,7 @@ function QueueSection() {
   )
 }
 
-function QueueCard({ entry }: { entry: ImportLogEntry }) {
+function QueueCard({ entry, index }: { entry: ImportLogEntry; index: number }) {
   const { t } = useTranslation()
   const cfg = getPlatformConfig(entry.source_platform)
   const step = activeImportStep(entry, t)
@@ -342,7 +336,9 @@ function QueueCard({ entry }: { entry: ImportLogEntry }) {
 
       {/* Info */}
       <div className="flex-1 min-w-0">
-        <p className="text-sm font-mono text-neutral-800 dark:text-neutral-200 truncate">{entry.filename}</p>
+        <p className="text-sm font-mono text-neutral-800 dark:text-neutral-200 truncate">
+          {entry.filename || t('importsPage.diagnostics.item', { index })}
+        </p>
         <div className="mt-1">
           <StatusBadge status={entry.status} />
         </div>
@@ -524,8 +520,9 @@ function HistorySection() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-neutral-100 dark:divide-neutral-800/50">
-                {entries.map(entry => (
+                {entries.map((entry, index) => (
                   <HistoryRow
+                    index={offset + index + 1}
                     key={entry.id}
                     entry={entry}
                     isExpanded={expandedErrors.has(entry.id)}
@@ -571,14 +568,15 @@ function HistorySection() {
 // ---------------------------------------------------------------------------
 
 interface HistoryRowProps {
+  index: number
   entry: ImportLogEntry
   isExpanded: boolean
   onToggleExpand: () => void
 }
 
-function HistoryRow({ entry, isExpanded, onToggleExpand }: HistoryRowProps) {
+function HistoryRow({ entry, index, isExpanded, onToggleExpand }: HistoryRowProps) {
   const { t, i18n } = useTranslation()
-  const hasError = entry.status === 'error' && !!entry.error_msg
+  const hasError = !!entry.error_msg
 
   return (
     <>
@@ -591,7 +589,7 @@ function HistoryRow({ entry, isExpanded, onToggleExpand }: HistoryRowProps) {
         {/* Filename */}
         <td className="px-3 py-2.5 max-w-[200px]">
           <span className="font-mono text-xs text-neutral-800 dark:text-neutral-200 truncate block">
-            {entry.filename}
+            {entry.filename || t('importsPage.diagnostics.item', { index })}
           </span>
         </td>
 
@@ -635,7 +633,7 @@ function HistoryRow({ entry, isExpanded, onToggleExpand }: HistoryRowProps) {
             className="px-4 py-3 bg-red-50 dark:bg-red-950/20 border-t border-red-100 dark:border-red-900/30"
           >
             <p className="text-xs text-red-700 dark:text-red-400 font-mono break-all">
-              {translateImportError(entry.error_msg!, t)}
+              {importReasonLabel(entry.error_msg, t)}
             </p>
           </td>
         </tr>

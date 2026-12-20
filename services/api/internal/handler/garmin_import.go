@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"log/slog"
 	"net/http"
-	"strings"
 
 	"github.com/go-chi/chi/v5"
 
@@ -30,20 +29,12 @@ func (h *Handler) buildGarminRegistry() *garmin.ImportRegistry {
 // garminJobCallbacks returns the importJobCallbacks wired to the Garmin DB methods.
 func (h *Handler) garminJobCallbacks() importJobCallbacks {
 	return importJobCallbacks{
-		label:     "garmin",
-		createJob: h.DB.CreateGarminImportJob,
-		failJob: func(ctx context.Context, jobID, errMsg string) error {
-			return h.DB.FailGarminImportJob(ctx, jobID, errMsg)
-		},
-		completeJob: func(ctx context.Context, jobID string, errs []string) error {
-			return h.DB.CompleteGarminImportJob(ctx, jobID, errs)
-		},
-		updateCurrentModule: func(ctx context.Context, jobID, module string) error {
-			return h.DB.UpdateGarminImportCurrentModule(ctx, jobID, module)
-		},
-		updateModuleProgress: func(ctx context.Context, jobID string, completed, total int) error {
-			return h.DB.UpdateGarminImportModuleProgress(ctx, jobID, completed, total)
-		},
+		label:                "garmin",
+		createJob:            h.DB.CreateGarminImportJob,
+		failJob:              h.DB.FailGarminImportJob,
+		completeJob:          h.DB.CompleteGarminImportJob,
+		updateCurrentModule:  h.DB.UpdateGarminImportCurrentModule,
+		updateModuleProgress: h.DB.UpdateGarminImportModuleProgress,
 	}
 }
 
@@ -129,17 +120,12 @@ func (h *Handler) StartGarminImport(w http.ResponseWriter, r *http.Request) {
 			}
 
 			allErrors, err := registry.RunModules(ctx, req.Modules, params)
-			if err != nil {
-				slog.Error("garmin import failed", "job_id", jobID, "error", err)
-				_ = cb.failJob(ctx, jobID, err.Error())
+			if !cb.finish(ctx, jobID, allErrors, err) {
 				return
-			}
-			if err := cb.completeJob(ctx, jobID, allErrors); err != nil {
-				slog.Warn("garmin import: complete job failed", "job_id", jobID, "error", err)
 			}
 			if h.AnalyticsInvalidator != nil {
 				if err := h.AnalyticsInvalidator.PublishAnalyticsInvalidate(userID); err != nil {
-					slog.Warn("garmin import: analytics invalidate failed", "user_id", userID, "err", err)
+					slog.Warn("garmin import: analytics invalidate failed", "user_id", userID, "reason", importutil.LogReason(err))
 				}
 			}
 			slog.Info("garmin import completed", "job_id", jobID, "errors", len(allErrors))
@@ -189,17 +175,12 @@ func (h *Handler) UploadGarminZIP(w http.ResponseWriter, r *http.Request) {
 			}
 
 			allErrors, err := registry.RunModules(ctx, moduleNames, params)
-			if err != nil {
-				slog.Error("garmin import (zip) failed", "job_id", jobID, "error", err)
-				_ = cb.failJob(ctx, jobID, err.Error())
+			if !cb.finish(ctx, jobID, allErrors, err) {
 				return
-			}
-			if err := cb.completeJob(ctx, jobID, allErrors); err != nil {
-				slog.Warn("garmin import (zip): complete job failed", "job_id", jobID, "error", err)
 			}
 			if h.AnalyticsInvalidator != nil {
 				if err := h.AnalyticsInvalidator.PublishAnalyticsInvalidate(userID); err != nil {
-					slog.Warn("garmin import (zip): analytics invalidate failed", "user_id", userID, "err", err)
+					slog.Warn("garmin import (zip): analytics invalidate failed", "user_id", userID, "reason", importutil.LogReason(err))
 				}
 			}
 			slog.Info("garmin import (zip) completed", "job_id", jobID, "errors", len(allErrors))
@@ -218,7 +199,7 @@ func (h *Handler) GetGarminImportJob(w http.ResponseWriter, r *http.Request) {
 	}
 
 	job, err := h.DB.GetGarminImportJob(r.Context(), userID, jobID)
-	if httputil.HandleDBErr(w, r, err, "import job not found") {
+	if httputil.HandleImportDBErr(w, r, err, "import job not found") {
 		return
 	}
 
@@ -281,14 +262,14 @@ func scanExistingGarminActivities(ctx context.Context, h *Handler, userID string
 	var garminIDs []int64
 	seen := make(map[int64]struct{})
 
-	for _, z := range zips {
+	for zipIdx, z := range zips {
 		zr, err := garmin.OpenExportZIP(src, z)
 		if err != nil {
-			slog.Warn("garmin scan: cannot open zip", "zip", z, "error", err)
+			slog.Warn("garmin scan: cannot open zip", "zip_index", zipIdx+1, "format", "zip", "reason", importutil.LogReason(err))
 			continue
 		}
-		for _, f := range zr.File {
-			if !isGarminActivityFile(f.Name) {
+		for index, f := range zr.File {
+			if !zr.IsActivityCandidate(index) {
 				continue
 			}
 			id := garmin.ExtractActivityID(f.Name)
@@ -309,14 +290,6 @@ func scanExistingGarminActivities(ctx context.Context, h *Handler, userID string
 	}
 
 	return h.DB.CountExistingGarminActivityIDs(ctx, userID, garminIDs)
-}
-
-// isGarminActivityFile returns true for FIT, GPX, and TCX files.
-func isGarminActivityFile(name string) bool {
-	lower := strings.ToLower(name)
-	return strings.HasSuffix(lower, ".fit") ||
-		strings.HasSuffix(lower, ".gpx") ||
-		strings.HasSuffix(lower, ".tcx")
 }
 
 // UploadGarminZIPScan accepts a ZIP upload, extracts it to a temp directory, runs a scan

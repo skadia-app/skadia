@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log/slog"
 	"math"
 	"slices"
 	"strconv"
@@ -152,6 +153,12 @@ func readPrivacyZones(src ExportSource) ([]model.PrivacyZone, error) {
 	return zones, nil
 }
 
+// zoneStoreError logs why the zones could not be stored or applied and stops the import.
+func zoneStoreError(jobID, step string, err error) error {
+	slog.Error("strava privacy zones: database step failed", "job_id", jobID, "step", step, "reason", importutil.LogReason(err))
+	return importutil.FatalError(errors.New("database error"))
+}
+
 func (p *PrivacyZonesImporter) Import(ctx context.Context, params ImportParams) (*ImportResult, error) {
 	result := &ImportResult{}
 	zones, err := readPrivacyZones(params.Source)
@@ -166,13 +173,13 @@ func (p *PrivacyZonesImporter) Import(ctx context.Context, params ImportParams) 
 	}
 	created, err := params.DB.ImportPrivacyZones(ctx, params.UserID, zones)
 	if err != nil {
-		return result, importutil.FatalError(errors.New("database error"))
+		return result, zoneStoreError(params.JobID, "import", err)
 	}
 	result.Imported, result.Skipped = created, len(zones)-created
 	// Wait for the same recomputation as manual creation. Retry it even when
 	// all names exist, since a prior import may have failed after commit.
 	if err := params.DB.RecomputeAllTrackPublic(ctx, params.UserID); err != nil {
-		return result, importutil.FatalError(errors.New("database error"))
+		return result, zoneStoreError(params.JobID, "recompute", err)
 	}
 	if params.OnProgress != nil {
 		params.OnProgress(len(zones), len(zones), fmt.Sprintf("privacy_zones: %d/%d", len(zones), len(zones)))

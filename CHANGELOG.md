@@ -54,6 +54,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - Discarding the edits of an activity restores its trimmed parts even when the original file is no longer available.
 - The reprocessing page shows how many activities could only be processed in part because their original file is missing, and which steps were skipped.
 - Strava imports check privacy zones before importing activities. An unreadable or ambiguous zone file stops the import. Existing zones with the same name stay unchanged.
+- Garmin and Strava export jobs show localized errors with the affected item number where available. Export, hot folder, upload and URL history entries omit source names.
 
 ### Security
 

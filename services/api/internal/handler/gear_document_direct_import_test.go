@@ -68,7 +68,7 @@ func TestUploadGearImageCompletesImportLogWithoutDocumentProcessing(t *testing.T
 		SELECT status, import_type, metadata->>'target_type', metadata->>'target_id',
 		       metadata #>> '{steps,0,status}'
 		FROM import_log
-		WHERE user_id = $1 AND filename = 'gear-photo.jpg'
+		WHERE user_id = $1 AND filename = ''
 		ORDER BY created_at DESC
 		LIMIT 1`,
 		userID,
@@ -121,7 +121,7 @@ func TestUploadGearPDFTracksProcessingImportLogWhenDocumentEventIsPublished(t *t
 		SELECT status, import_type, metadata->>'target_type', metadata->>'target_id',
 		       metadata #>> '{steps,2,status}'
 		FROM import_log
-		WHERE user_id = $1 AND filename = 'manual.pdf'
+		WHERE user_id = $1 AND filename = ''
 		ORDER BY created_at DESC
 		LIMIT 1`,
 		userID,
@@ -171,7 +171,7 @@ func TestUploadGearPDFSurvivesSynchronousProcessedCallback(t *testing.T) {
 	if err := pool.QueryRow(context.Background(), `
 		SELECT status, metadata #>> '{steps,2,status}'
 		FROM import_log
-		WHERE user_id = $1 AND filename = 'sync-callback.pdf'
+		WHERE user_id = $1 AND filename = ''
 		ORDER BY created_at DESC
 		LIMIT 1`,
 		userID,
@@ -235,7 +235,7 @@ func TestUploadGearPDFPublishFailureKeepsUploadCompleted(t *testing.T) {
 	if err := pool.QueryRow(context.Background(), `
 		SELECT status, error_msg, metadata #>> '{steps,1,status}', metadata #>> '{steps,2,status}'
 		FROM import_log
-		WHERE user_id = $1 AND filename = 'broker-down.pdf'
+		WHERE user_id = $1 AND filename = ''
 		ORDER BY created_at DESC
 		LIMIT 1`,
 		userID,
@@ -340,7 +340,7 @@ func TestUploadGearDocumentSniffsPDFDespiteImageHeader(t *testing.T) {
 	if err := pool.QueryRow(context.Background(), `
 		SELECT import_type, metadata->>'content_type'
 		FROM import_log
-		WHERE user_id = $1 AND filename = 'wrong-header.pdf'
+		WHERE user_id = $1 AND filename = ''
 		ORDER BY created_at DESC
 		LIMIT 1`,
 		userID,
@@ -387,7 +387,7 @@ func TestUploadGearDocumentInvalidAmountDoesNotStoreFile(t *testing.T) {
 	if err := pool.QueryRow(context.Background(), `
 		SELECT status
 		FROM import_log
-		WHERE user_id = $1 AND filename = 'bad-receipt.pdf'
+		WHERE user_id = $1 AND filename = ''
 		ORDER BY created_at DESC
 		LIMIT 1`,
 		userID,

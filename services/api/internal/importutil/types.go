@@ -7,6 +7,7 @@ import (
 	"slices"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/importdiag"
 	"github.com/skadia-app/skadia/services/api/internal/importer"
 	"github.com/skadia-app/skadia/services/api/internal/shadowfs"
 )
@@ -26,7 +27,7 @@ func FatalError(err error) error {
 
 type fatalError struct{ cause error }
 
-func (e fatalError) Error() string     { return e.cause.Error() }
+func (e fatalError) Error() string     { return SafeErrorReason(e.cause) }
 func (e fatalError) Unwrap() error     { return e.cause }
 func (e fatalError) Is(err error) bool { return err == ErrFatalImport }
 
@@ -115,14 +116,18 @@ func (r *ImportRegistry[S]) RunModules(ctx context.Context, modules []string, pa
 			var err error
 			available, err = guard.DetectForRun(params.Source, modules)
 			if err != nil {
-				failure := fmt.Errorf("%s: %w", imp.Name(), FatalError(err))
-				return []string{failure.Error()}, failure
+				failure := fmt.Errorf("%s: %w", importdiag.Module(imp.Name()), FatalError(err))
+				return []string{importdiag.ModuleError(imp.Name(), SafeErrorReason(err))}, failure
 			}
 		} else {
 			if len(modules) > 0 && !slices.Contains(modules, imp.Name()) {
 				continue
 			}
-			available, _, _ = imp.Detect(params.Source)
+			if len(modules) > 0 {
+				available = true
+			} else {
+				available, _, _ = imp.Detect(params.Source)
+			}
 		}
 		if available {
 			toRun = append(toRun, imp)
@@ -134,22 +139,29 @@ func (r *ImportRegistry[S]) RunModules(ctx context.Context, modules []string, pa
 
 	for i, imp := range toRun {
 		if ctx.Err() != nil {
-			return allErrors, ctx.Err()
+			return append(allErrors, SafeErrorReason(ctx.Err())), ctx.Err()
+		}
+		module := importdiag.Module(imp.Name())
+		if params.OnProgress != nil {
+			params.OnProgress(0, 0, module)
 		}
 		result, err := imp.Import(ctx, params)
 		if result != nil {
 			for _, e := range result.Errors {
-				allErrors = append(allErrors, imp.Name()+"/"+e)
+				allErrors = append(allErrors, importdiag.ModuleError(module, e))
 			}
 		}
+		if ctxErr := ctx.Err(); ctxErr != nil && !errors.Is(err, ErrFatalImport) {
+			return append(allErrors, importdiag.ModuleError(module, SafeErrorReason(ctxErr))), ctxErr
+		}
 		if err != nil {
-			allErrors = append(allErrors, imp.Name()+": "+err.Error())
+			allErrors = append(allErrors, importdiag.ModuleError(module, SafeErrorReason(err)))
 			if errors.Is(err, ErrFatalImport) {
-				return allErrors, fmt.Errorf("%s: %w", imp.Name(), err)
+				return allErrors, fmt.Errorf("%s: %w", module, FatalError(err))
 			}
 		}
 		if params.OnModuleComplete != nil {
-			params.OnModuleComplete(i+1, total, imp.Name())
+			params.OnModuleComplete(i+1, total, module)
 		}
 	}
 	// Non-fatal module errors are collected in allErrors so remaining modules

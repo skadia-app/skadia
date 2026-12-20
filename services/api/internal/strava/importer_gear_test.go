@@ -1,6 +1,9 @@
 package strava
 
 import (
+	"os"
+	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/skadia-app/skadia/services/api/internal/gear"
@@ -41,5 +44,20 @@ func assertGearPredicate(t *testing.T, got gear.GearDefaultPredicate, sportType,
 	}
 	if gotElectric != electric || gotVirtual != virtual {
 		t.Fatalf("modifiers electric=%v virtual=%v, want electric=%v virtual=%v", gotElectric, gotVirtual, electric, virtual)
+	}
+}
+
+func TestGearImporterReportsUnreadableFile(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "shoes.csv"), []byte("a,b\n1,2,3\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	src := NewDirSource(dir)
+	if found, _, err := (&GearImporter{}).Detect(src); !found || err == nil {
+		t.Fatalf("detect: found=%v, err=%v", found, err)
+	}
+	result, err := (&GearImporter{}).Import(t.Context(), ImportParams{Source: src})
+	if err != nil || !slices.Equal(result.Errors, []string{"gear file 2 (csv): invalid format"}) {
+		t.Fatalf("import: %+v, %v", result, err)
 	}
 }

@@ -593,7 +593,7 @@ func TestGearAssignmentIdentityAcrossFiles(t *testing.T) {
 	writeGarminFitnessFile(t, dir, "b_gear.json", `[{"gearDTOS":[{"gearPk":9007199254740995,"uuid":" large "},{"gearPk":77,"uuid":"split"}]}]`)
 	writeGarminFitnessFile(t, dir, "c_gear.json", `[{"gearDTOS":[{"gearPk":88,"uuid":"minimal","maximumMeters":{},"dateBegin":123}],
 	"gearActivityDTOs":[{"activityId":15,"uuid":"inline-only"}]}]`)
-	got, complete := loadGearActivityAssignments(NewDirSource(dir))
+	got, complete := loadGearActivityAssignments(NewDirSource(dir), &ImportResult{})
 	if !complete {
 		t.Error("identity decoding depends on unrelated fields")
 	}
@@ -610,7 +610,7 @@ func TestGearAssignmentEmptyIdentifiers(t *testing.T) {
 		{"activityId":1,"gearPk":null,"gearUuid":"a"},{"activityId":2,"gearPk":0,"uuid":"b"},
 		{"activityId":3,"gearPk":7,"gearUuid":null},{"activityId":4,"gearPk":null,"gearId":8}]},
 		{"gearActivityDTOs":{"9":[{"activityId":5,"gearPk":null},{"activityId":6,"gearPk":0}]}}]`)
-	got, complete := loadGearActivityAssignments(src)
+	got, complete := loadGearActivityAssignments(src, &ImportResult{})
 	if !complete || len(got) != 6 {
 		t.Errorf("assignments = %v, complete=%v", got, complete)
 	}
@@ -619,7 +619,7 @@ func TestGearAssignmentEmptyIdentifiers(t *testing.T) {
 			t.Errorf("activity %d: %v, want %s", id, got[id], want)
 		}
 	}
-	if _, complete := loadGearActivityAssignments(writeGarminGearFixture(t, `[{"gearActivityDTOs":[{"activityId":1,"gearPk":null,"gearUuid":null}]}]`)); complete {
+	if _, complete := loadGearActivityAssignments(writeGarminGearFixture(t, `[{"gearActivityDTOs":[{"activityId":1,"gearPk":null,"gearUuid":null}]}]`), &ImportResult{}); complete {
 		t.Error("assignment without any identifier counts as complete")
 	}
 }
@@ -629,7 +629,7 @@ func TestGearAssignmentInvalidIdentities(t *testing.T) {
 	"gearActivityDTOs":{"2":[{"activityId":1}],"3":[{"activityId":2,"gearPk":4}],"9223372036854775808":[{"activityId":3}],
 	"5":[{"activityId":4.5}],"6":[{"activityId":5,"gearPk":6.2}],"7":[{"activityId":6}],"8":"invalid"}},
 	{"gearActivityDTOs":[{"activityId":7,"gearPk":-1},{"activityId":8,"gearPk":0},{"activityId":9,"gearPk":3,"gearId":4}]}]`)
-	got, complete := loadGearActivityAssignments(src)
+	got, complete := loadGearActivityAssignments(src, &ImportResult{})
 	if complete || len(got) != 1 || len(got[6]) != 1 || !slices.Equal(got[6][0], []string{"pk:7"}) {
 		t.Errorf("ambiguous or invalid associations: %v, complete=%v", got, complete)
 	}
@@ -694,7 +694,7 @@ func TestGearImportRollsBackIdentityFailure(t *testing.T) {
 	p := ImportParams{DB: db, UserID: user, Source: writeGarminGearFixture(t, `[{"gearDTOS":[{"gearPk":42,"uuid":"reject-test-key","gearTypeName":"Bike"}]}]`)}
 	r, err := (&GearImporter{}).Import(ctx, p)
 	var count int
-	if err != nil || db.Pool.QueryRow(ctx, `SELECT count(*) FROM gear WHERE user_id=$1`, user).Scan(&count) != nil || count != 0 || len(r.Errors) != 1 || r.Imported != 0 {
+	if err != nil || db.Pool.QueryRow(ctx, `SELECT count(*) FROM gear WHERE user_id=$1`, user).Scan(&count) != nil || count != 0 || len(r.Errors) != 1 || r.Errors[0] != "gear row 1: database error" || r.Imported != 0 {
 		t.Fatalf("rows=%d result=%+v err=%v", count, r, err)
 	}
 }
@@ -707,7 +707,7 @@ func TestGearFileDiagnosticsOmitPath(t *testing.T) {
 	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
 	defer slog.SetDefault(old)
 	src := NewDirSource(dir)
-	loadGearActivityAssignments(src)
+	loadGearActivityAssignments(src, &ImportResult{})
 	if _, err := (&GearImporter{}).Import(t.Context(), ImportParams{Source: src}); err != nil {
 		t.Fatal(err)
 	}

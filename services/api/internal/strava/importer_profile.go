@@ -2,10 +2,12 @@ package strava
 
 import (
 	"context"
-	"log/slog"
+	"errors"
+	"io/fs"
 	"strings"
 	"time"
 
+	"github.com/skadia-app/skadia/services/api/internal/importutil"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
@@ -63,7 +65,7 @@ func (p *ProfileImporter) Import(ctx context.Context, params ImportParams) (*Imp
 			}
 		}
 	} else if err != nil {
-		slog.Warn("strava profile: cannot read profile.csv", "error", err)
+		result.Errors = append(result.Errors, "profile file 1 (csv): "+importutil.SafeErrorReason(err))
 	}
 
 	// --- 2. general_preferences.csv ---
@@ -88,7 +90,7 @@ func (p *ProfileImporter) Import(ctx context.Context, params ImportParams) (*Imp
 				}
 			}
 			if !parsed && dateStr != "" {
-				slog.Warn("strava profile: cannot parse birth date", "date", dateStr)
+				result.Errors = append(result.Errors, "profile file 2 (csv): invalid timestamp format")
 			}
 		}
 
@@ -117,27 +119,10 @@ func (p *ProfileImporter) Import(ctx context.Context, params ImportParams) (*Imp
 				imp.MaxHR = hr
 			}
 		}
-	} else if err != nil {
-		slog.Warn("strava profile: cannot read general_preferences.csv", "error", err)
+	} else if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		result.Errors = append(result.Errors, "profile file 2 (csv): "+importutil.SafeErrorReason(err))
 	}
 
-	// Apply to DB (only sets fields that are NULL)
-	if err := params.DB.SetUserProfileFieldsIfNull(ctx, params.UserID, imp); err != nil {
-		slog.Warn("strava profile: set user profile fields failed", "error", err)
-	} else {
-		slog.Info("strava profile: applied profile fields", "user", params.UserID,
-			"weight", imp.WeightKg, "ftp", imp.FTP, "max_hr", imp.MaxHR, "gender", imp.Gender)
-	}
-
-	if birthDate != "" {
-		if err := params.DB.SetUserBirthDateIfNull(ctx, params.UserID, birthDate); err != nil {
-			slog.Warn("strava profile: set birth_date failed", "error", err)
-		} else {
-			slog.Info("strava profile: set birth_date", "date", birthDate)
-		}
-	}
-
-	slog.Info("strava profile import done", "user", params.UserID)
-	result.Imported = 1
+	params.SaveProfile(ctx, result, imp, birthDate)
 	return result, nil
 }

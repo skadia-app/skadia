@@ -61,7 +61,7 @@ func TestEngine_ReaperEndsRowsOfGoneUnstampedWriters(t *testing.T) {
 	for _, table := range []string{"garmin_import_jobs", "strava_import_jobs"} {
 		var id string
 		if err := env.pool.QueryRow(ctx, `
-			INSERT INTO `+table+` (user_id, source_path, status, started_at) VALUES ($1::uuid, '/tmp/x', 'running', now())
+			INSERT INTO `+table+` (user_id, source_path, status, started_at, current_module) VALUES ($1::uuid, '/tmp/x', 'running', now(), 'gear: 2/5')
 			RETURNING id::text`, userID).Scan(&id); err != nil {
 			t.Fatalf("insert %s: %v", table, err)
 		}
@@ -92,14 +92,14 @@ func TestEngine_ReaperEndsRowsOfGoneUnstampedWriters(t *testing.T) {
 	importStatus := func(table, id string) (string, string) {
 		t.Helper()
 		var st, errs string
-		if err := env.pool.QueryRow(ctx, `SELECT status, COALESCE(errors::text, '') FROM `+table+` WHERE id = $1::uuid`, id).
+		if err := env.pool.QueryRow(ctx, `SELECT status, COALESCE(errors::text, '') || COALESCE(current_module,'') FROM `+table+` WHERE id = $1::uuid`, id).
 			Scan(&st, &errs); err != nil {
 			t.Fatal(err)
 		}
 		return st, errs
 	}
 	for table, id := range imports {
-		if st, errs := importStatus(table, id); st != "failed" || errs == "" {
+		if st, errs := importStatus(table, id); st != "failed" || errs != `["interrupted"]` {
 			t.Errorf("%s of a gone writer = %s %s, want failed with the interrupted message", table, st, errs)
 		}
 	}

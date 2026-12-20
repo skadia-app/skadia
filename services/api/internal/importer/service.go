@@ -20,6 +20,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/enrichment"
 	"github.com/skadia-app/skadia/services/api/internal/event"
+	"github.com/skadia-app/skadia/services/api/internal/importdiag"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/pmc"
 	"github.com/skadia-app/skadia/services/api/internal/routing"
@@ -44,7 +45,7 @@ type metaCompanionWriter func(ctx context.Context, userID, activityID, fileID st
 // function, when non-nil, is held until ProcessPhoto finishes.
 type ActivityPhotoCreateGuard func(ctx context.Context, userID, activityID string) (release func(), err error)
 
-var ErrActivityPhotoLimitExceeded = errors.New("activity photo limit exceeded")
+var ErrActivityPhotoLimitExceeded = importdiag.ErrActivityPhotoLimitExceeded
 
 type PhotoProcessOptions struct {
 	EnforceActivityPhotoLimit bool
@@ -292,8 +293,7 @@ func (s *Service) replaceParsedStreams(ctx context.Context, activityID, userID s
 			}
 		}
 		if err != nil && totalsErr != nil && st == database.DEMStreamApplied && ctx.Err() == nil {
-			slog.Warn("postprocess: totals after the elevation model failed; storing the recorded altitude with the elevation model fallback",
-				"activity_id", activityID, "error", totalsErr)
+			slog.Warn("postprocess: totals after the elevation model failed; storing the recorded altitude with the elevation model fallback", "activity_id", activityID, "reason", importdiag.LogReason(totalsErr))
 			keepRecorded = true
 			continue
 		}
@@ -303,7 +303,7 @@ func (s *Service) replaceParsedStreams(ctx context.Context, activityID, userID s
 		break
 	}
 	if err := s.DB.AfterTotalsChange(ctx, demTotals); err != nil {
-		slog.Warn("postprocess: after totals change failed (non-fatal)", "activity_id", activityID, "error", err)
+		slog.Warn("postprocess: after totals change failed (non-fatal)", "activity_id", activityID, "reason", importdiag.LogReason(err))
 	}
 	return nil
 }
@@ -408,8 +408,7 @@ func (s *Service) PostProcess(
 			return fmt.Errorf("postprocess check existing streams: %w", checkErr)
 		}
 		if hasStreams {
-			slog.Warn("postprocess: refusing empty stream replacement for activity with stored streams",
-				"activity_id", activityID)
+			slog.Warn("postprocess: refusing empty stream replacement for activity with stored streams", "activity_id", activityID)
 			return fmt.Errorf("postprocess activity %s: %w", activityID, database.ErrEmptyStreamReplacement)
 		}
 	}
@@ -473,7 +472,7 @@ func (s *Service) PostProcess(
 	g.Go(func() error {
 		if len(data.RRIntervals) > 0 {
 			if err := s.DB.InsertRRIntervals(gCtx, activityID, data.RRIntervals); err != nil {
-				slog.Error("insert rr intervals failed", "error", err)
+				slog.Error("insert rr intervals failed", "reason", importdiag.LogReason(err))
 			}
 		}
 		return nil
@@ -482,7 +481,7 @@ func (s *Service) PostProcess(
 	g.Go(func() error {
 		if err := s.DB.InsertSensors(gCtx, activityID, data.Sensors); err != nil {
 			sensorsOK = false
-			slog.Error("insert sensors failed", "error", err)
+			slog.Error("insert sensors failed", "reason", importdiag.LogReason(err))
 		}
 		// Register Recording Device
 		if data.RecordingDevice != nil {
@@ -490,10 +489,10 @@ func (s *Service) PostProcess(
 			data.RecordingDevice.SeenAt = data.StartedAt
 			deviceID, err := s.DB.UpsertHWDevice(gCtx, *data.RecordingDevice)
 			if err != nil {
-				slog.Error("upsert recording device failed", "activity", activityID, "error", err)
+				slog.Error("upsert recording device failed", "activity", activityID, "reason", importdiag.LogReason(err))
 			} else if deviceID != "" {
 				if err := s.DB.SetRecordingDeviceID(gCtx, activityID, deviceID); err != nil {
-					slog.Error("set recording device id failed", "activity", activityID, "error", err)
+					slog.Error("set recording device id failed", "activity", activityID, "reason", importdiag.LogReason(err))
 				} else {
 					recorderOK = true
 				}
@@ -510,7 +509,7 @@ func (s *Service) PostProcess(
 			deviceID, err := s.DB.UpsertHWDevice(gCtx, *sensor.DeviceUpsert)
 			if err != nil {
 				sensorsOK = false
-				slog.Error("upsert sensor device failed", "activity", activityID, "error", err)
+				slog.Error("upsert sensor device failed", "activity", activityID, "reason", importdiag.LogReason(err))
 				continue
 			}
 			if deviceID == "" {
@@ -518,14 +517,14 @@ func (s *Service) PostProcess(
 			} else {
 				if err := s.DB.SetSensorDeviceID(gCtx, activityID, sensor, deviceID); err != nil {
 					sensorsOK = false
-					slog.Error("set sensor device id failed", "activity", activityID, "error", err)
+					slog.Error("set sensor device id failed", "activity", activityID, "reason", importdiag.LogReason(err))
 				}
 			}
 		}
 		// Register Developer App Sensors
 		if err := s.DB.InsertDeveloperApps(gCtx, activityID, data.DeveloperApps); err != nil {
 			sensorsOK = false
-			slog.Error("insert developer apps failed", "activity", activityID, "error", err)
+			slog.Error("insert developer apps failed", "activity", activityID, "reason", importdiag.LogReason(err))
 		}
 		for _, app := range data.DeveloperApps {
 			deviceID, err := s.DB.UpsertHWDevice(gCtx, model.DeviceUpsert{
@@ -536,7 +535,7 @@ func (s *Service) PostProcess(
 			})
 			if err != nil {
 				sensorsOK = false
-				slog.Error("upsert developer app device failed", "activity", activityID, "error", err)
+				slog.Error("upsert developer app device failed", "activity", activityID, "reason", importdiag.LogReason(err))
 				continue
 			}
 			if deviceID == "" {
@@ -544,7 +543,7 @@ func (s *Service) PostProcess(
 			} else {
 				if err := s.DB.SetDeveloperAppDeviceID(gCtx, activityID, app.ApplicationID, deviceID); err != nil {
 					sensorsOK = false
-					slog.Error("set developer app device id failed", "activity", activityID, "error", err)
+					slog.Error("set developer app device id failed", "activity", activityID, "reason", importdiag.LogReason(err))
 				}
 			}
 		}
@@ -553,35 +552,35 @@ func (s *Service) PostProcess(
 
 	g.Go(func() error {
 		if err := s.DB.InsertLaps(gCtx, activityID, data.Laps); err != nil {
-			slog.Error("insert laps failed", "error", err)
+			slog.Error("insert laps failed", "reason", importdiag.LogReason(err))
 		}
 		return nil
 	})
 
 	g.Go(func() error {
 		if err := s.DB.InsertSplits(gCtx, activityID, data.Splits); err != nil {
-			slog.Error("insert splits failed", "error", err)
+			slog.Error("insert splits failed", "reason", importdiag.LogReason(err))
 		}
 		return nil
 	})
 
 	g.Go(func() error {
 		if err := s.DB.InsertSplitSummaries(gCtx, activityID, data.SplitSummaries); err != nil {
-			slog.Error("insert split summaries failed", "error", err)
+			slog.Error("insert split summaries failed", "reason", importdiag.LogReason(err))
 		}
 		return nil
 	})
 
 	g.Go(func() error {
 		if err := s.DB.InsertLengths(gCtx, activityID, data.Lengths); err != nil {
-			slog.Error("insert lengths failed", "error", err)
+			slog.Error("insert lengths failed", "reason", importdiag.LogReason(err))
 		}
 		return nil
 	})
 
 	g.Go(func() error {
 		if err := s.DB.InsertClimbProEvents(gCtx, activityID, data.ClimbProEvents); err != nil {
-			slog.Error("insert climb pro events failed", "error", err)
+			slog.Error("insert climb pro events failed", "reason", importdiag.LogReason(err))
 		}
 		return nil
 	})
@@ -589,19 +588,19 @@ func (s *Service) PostProcess(
 	g.Go(func() error {
 		if len(data.TimeInZoneData) > 0 {
 			if err := s.DB.SaveTimeInZones(gCtx, activityID, nil, nil, data.TimeInZoneData); err != nil {
-				slog.Error("save time in zones failed", "error", err)
+				slog.Error("save time in zones failed", "reason", importdiag.LogReason(err))
 			}
 		}
 		for lapID, zones := range data.LapTimeInZones {
 			id := lapID
 			if err := s.DB.SaveTimeInZones(gCtx, activityID, &id, nil, zones); err != nil {
-				slog.Warn("save lap time-in-zone", "err", err, "lap_id", id)
+				slog.Warn("save lap time-in-zone", "lap_id", id, "reason", importdiag.LogReason(err))
 			}
 		}
 		for slID, zones := range data.SegmentLapTimeInZones {
 			id := slID
 			if err := s.DB.SaveTimeInZones(gCtx, activityID, nil, &id, zones); err != nil {
-				slog.Warn("save segment-lap time-in-zone", "err", err, "segment_lap_id", id)
+				slog.Warn("save segment-lap time-in-zone", "segment_lap_id", id, "reason", importdiag.LogReason(err))
 			}
 		}
 		return nil
@@ -609,35 +608,35 @@ func (s *Service) PostProcess(
 
 	g.Go(func() error {
 		if err := s.DB.InsertActivityEvents(gCtx, activityID, data.Events); err != nil {
-			slog.Error("insert activity events failed", "error", err)
+			slog.Error("insert activity events failed", "reason", importdiag.LogReason(err))
 		}
 		return nil
 	})
 
 	g.Go(func() error {
 		if err := s.DB.InsertActivitySets(gCtx, activityID, data.Sets); err != nil {
-			slog.Error("insert activity sets failed", "error", err)
+			slog.Error("insert activity sets failed", "reason", importdiag.LogReason(err))
 		}
 		return nil
 	})
 
 	g.Go(func() error {
 		if err := s.DB.InsertActivityJumps(gCtx, activityID, data.Jumps); err != nil {
-			slog.Error("insert activity jumps failed", "error", err)
+			slog.Error("insert activity jumps failed", "reason", importdiag.LogReason(err))
 		}
 		return nil
 	})
 
 	g.Go(func() error {
 		if err := s.DB.InsertActivityHrData(gCtx, activityID, data.HrData); err != nil {
-			slog.Error("insert activity hr data failed", "error", err)
+			slog.Error("insert activity hr data failed", "reason", importdiag.LogReason(err))
 		}
 		return nil
 	})
 
 	g.Go(func() error {
 		if err := s.DB.InsertActivitySegmentLaps(gCtx, activityID, data.SegmentLaps); err != nil {
-			slog.Error("insert activity segment laps failed", "error", err)
+			slog.Error("insert activity segment laps failed", "reason", importdiag.LogReason(err))
 		}
 		return nil
 	})
@@ -646,7 +645,7 @@ func (s *Service) PostProcess(
 		if data.DiveSettings != nil {
 			data.DiveSettings.ActivityID = activityID
 			if err := s.DB.InsertDiveSettings(gCtx, *data.DiveSettings); err != nil {
-				slog.Error("insert dive settings failed", "error", err)
+				slog.Error("insert dive settings failed", "reason", importdiag.LogReason(err))
 			}
 		}
 		if len(data.DiveGases) > 0 {
@@ -654,7 +653,7 @@ func (s *Service) PostProcess(
 				data.DiveGases[i].ActivityID = activityID
 			}
 			if err := s.DB.InsertDiveGases(gCtx, data.DiveGases); err != nil {
-				slog.Error("insert dive gases failed", "error", err)
+				slog.Error("insert dive gases failed", "reason", importdiag.LogReason(err))
 			}
 		}
 		return nil
@@ -670,7 +669,7 @@ func (s *Service) PostProcess(
 	// Developer field definitions (idempotent upsert, no FK dependency)
 	if len(data.DeveloperFieldDefs) > 0 {
 		if err := s.DB.UpsertDeveloperFieldDefs(ctx, data.DeveloperFieldDefs); err != nil {
-			slog.Error("upsert developer field defs failed", "error", err)
+			slog.Error("upsert developer field defs failed", "reason", importdiag.LogReason(err))
 		}
 	}
 
@@ -678,10 +677,10 @@ func (s *Service) PostProcess(
 	if data.Workout != nil {
 		workoutID, err := s.DB.UpsertWorkout(ctx, userID, *data.Workout, data.WorkoutSteps)
 		if err != nil {
-			slog.Error("upsert workout failed", "error", err)
+			slog.Error("upsert workout failed", "reason", importdiag.LogReason(err))
 		} else if workoutID != "" {
 			if err := s.DB.SetActivityWorkoutID(ctx, activityID, workoutID); err != nil {
-				slog.Error("set activity workout id failed", "error", err)
+				slog.Error("set activity workout id failed", "reason", importdiag.LogReason(err))
 			}
 		}
 	}
@@ -701,7 +700,7 @@ func (s *Service) PostProcess(
 	if stageErr == nil {
 		ready = append(ready, "stage1", "light")
 	} else {
-		slog.Warn("import scalar enrichment failed", "activity_id", activityID, "error", stageErr)
+		slog.Warn("import scalar enrichment failed", "activity_id", activityID, "reason", importdiag.LogReason(stageErr))
 	}
 	if sensorsOK {
 		ready = append(ready, "sensors")
@@ -737,14 +736,14 @@ func (s *Service) PostProcess(
 
 		if s.BestEfforts != nil {
 			if streamErr != nil {
-				slog.Warn("postprocess: get stream points for best efforts failed (non-fatal)", "activity_id", activityID, "error", streamErr)
+				slog.Warn("postprocess: get stream points for best efforts failed (non-fatal)", "activity_id", activityID, "reason", importdiag.LogReason(streamErr))
 			} else {
 				info, err := s.DB.GetBestEffortActivityInfo(ctx, activityID)
 				if err != nil {
-					slog.Warn("postprocess: get best effort activity info failed (non-fatal)", "activity_id", activityID, "error", err)
+					slog.Warn("postprocess: get best effort activity info failed (non-fatal)", "activity_id", activityID, "reason", importdiag.LogReason(err))
 				} else if info != nil {
 					if _, err := s.BestEfforts.ComputeForActivity(ctx, *info, stream); err != nil {
-						slog.Warn("postprocess: compute best efforts failed (non-fatal)", "activity_id", activityID, "error", err)
+						slog.Warn("postprocess: compute best efforts failed (non-fatal)", "activity_id", activityID, "reason", importdiag.LogReason(err))
 					}
 				}
 			}
@@ -752,7 +751,7 @@ func (s *Service) PostProcess(
 
 		if isRunning {
 			if streamErr != nil {
-				slog.Warn("postprocess: get stream points for running form failed (non-fatal)", "activity_id", activityID, "error", streamErr)
+				slog.Warn("postprocess: get stream points for running form failed (non-fatal)", "activity_id", activityID, "reason", importdiag.LogReason(streamErr))
 			} else if rfResult := runningform.Compute(stream); rfResult != nil {
 				tier := rfResult.Tier
 				dutyFactor := nilIfNaN(rfResult.DutyFactor)
@@ -763,7 +762,7 @@ func (s *Service) PostProcess(
 				if err := s.DB.UpdateRunningForm(ctx, activityID,
 					dutyFactor, verticalRatio, gctAsymmetry,
 					fatigueDuty, fatigueVR, &tier); err != nil {
-					slog.Warn("postprocess: update running form failed (non-fatal)", "activity_id", activityID, "error", err)
+					slog.Warn("postprocess: update running form failed (non-fatal)", "activity_id", activityID, "reason", importdiag.LogReason(err))
 				}
 			}
 		}
@@ -778,12 +777,12 @@ func (s *Service) PostProcess(
 			HasGPS:     activity.HasGPS,
 		}
 		if err := s.ActivityUploadedPublisher.PublishActivityUploaded(evt); err != nil {
-			slog.Error("event publish failed", "error", err)
+			slog.Error("event publish failed", "reason", importdiag.LogReason(err))
 		}
 	}
 	if s.AnalyticsInvalidator != nil {
 		if err := s.AnalyticsInvalidator.PublishAnalyticsInvalidate(userID); err != nil {
-			slog.Warn("analytics invalidate failed", "user_id", userID, "error", err)
+			slog.Warn("analytics invalidate failed", "user_id", userID, "reason", importdiag.LogReason(err))
 		}
 	}
 
@@ -798,21 +797,14 @@ func (s *Service) PostProcess(
 		s.writeMetaCompanionAndRefreshActivityFile(ctx, userID, activityID, effectiveFileID, data, activity)
 	}
 
-	slog.Info("activity post-processed",
-		"id", activityID,
-		"sport", activity.SportType,
-		"format", format,
-		"streams", len(data.Streams),
-		"sensors", len(data.Sensors),
-		"has_gps", data.HasGPS,
-	)
+	slog.Info("activity post-processed", "id", activityID, "format", importdiag.FileFormat(format), "streams", len(data.Streams), "sensors", len(data.Sensors), "has_gps", data.HasGPS)
 	// Bump the fusion cache invalidation sequence/timestamp now that GPS streams
 	// and tracks are committed (covering immediate GET /fusion-queue runs that
 	// happened before InsertStreams committed, as well as StrategyReplaceAll),
 	// then re-arm the trailing post-import debounce.
 	if data.HasGPS && s.DB != nil {
 		if err := s.DB.InvalidateFusionCache(ctx, userID); err != nil {
-			slog.Warn("activity post-processed: invalidate fusion cache failed", "user_id", userID, "error", err)
+			slog.Warn("activity post-processed: invalidate fusion cache failed", "user_id", userID, "reason", importdiag.LogReason(err))
 		}
 	}
 	if data.ImportPendingHash != "" {
@@ -826,7 +818,7 @@ func (s *Service) PostProcess(
 	gearFinished = true
 	if replacedFileID != "" {
 		if err := s.ShadowFS.Archive(ctx, userID, replacedFileID, fileID); err != nil {
-			slog.Warn("archive old activity file failed", "error", err)
+			slog.Warn("archive old activity file failed", "reason", importdiag.LogReason(err))
 		}
 	}
 	s.schedulePostImportHook(ctx, userID)
@@ -1137,21 +1129,21 @@ func (s *Service) backfillPlatformIDs(ctx context.Context, activityID string, me
 	var backfilled []string
 	if meta.GarminActivityID > 0 {
 		if err := s.DB.SetActivityGarminID(ctx, activityID, meta.GarminActivityID); err != nil {
-			slog.Warn("backfill garmin_activity_id failed", "activity", activityID, "err", err)
+			slog.Warn("backfill garmin_activity_id failed", "activity", activityID, "reason", importdiag.LogReason(err))
 		} else {
 			backfilled = append(backfilled, "garmin_activity_id")
 		}
 	}
 	if meta.StravaActivityID > 0 {
 		if err := s.DB.SetActivityStravaID(ctx, activityID, meta.StravaActivityID); err != nil {
-			slog.Warn("backfill strava_activity_id failed", "activity", activityID, "err", err)
+			slog.Warn("backfill strava_activity_id failed", "activity", activityID, "reason", importdiag.LogReason(err))
 		} else {
 			backfilled = append(backfilled, "strava_activity_id")
 		}
 	}
 	if meta.KomootTourID > 0 {
 		if err := s.DB.SetActivityKomootTourID(ctx, activityID, meta.KomootTourID); err != nil {
-			slog.Warn("backfill komoot_tour_id failed", "activity", activityID, "err", err)
+			slog.Warn("backfill komoot_tour_id failed", "activity", activityID, "reason", importdiag.LogReason(err))
 		} else {
 			backfilled = append(backfilled, "komoot_tour_id")
 		}
