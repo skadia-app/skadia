@@ -31,6 +31,9 @@ aliases:
 - raw: road_cycling
   sport_type: cycling
   sub_type: road
+- raw: road_biking
+  sport_type: cycling
+  sub_type: road
 - raw: mountain_biking
   sport_type: cycling
   sub_type: mountain

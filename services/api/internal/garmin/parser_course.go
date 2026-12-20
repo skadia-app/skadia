@@ -3,7 +3,6 @@ package garmin
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"fmt"
 	"log/slog"
 	"math"
@@ -64,14 +63,7 @@ func processCourseFIT(ctx context.Context, db *database.DB, fs shadowfs.ShadowFS
 	}
 	var points []gpsPoint
 
-	type coursePoint struct {
-		Lat      float64
-		Lng      float64
-		Type     string
-		Name     string
-		Distance float64
-	}
-	var coursePoints []coursePoint
+	var markers []model.RouteWaypoint
 
 	var totalDistanceM *float64
 	var totalAscent *float64
@@ -111,21 +103,11 @@ func processCourseFIT(ctx context.Context, db *database.DB, fs shadowfs.ShadowFS
 			}
 			lat := float64(cp.PositionLat) * (180.0 / math.Pow(2, 31))
 			lng := float64(cp.PositionLong) * (180.0 / math.Pow(2, 31))
-			dist := 0.0
-			if cp.Distance != basetype.Uint32Invalid {
-				dist = float64(cp.Distance) / 100.0
-			}
 			name := ""
 			if cp.Name != basetype.StringInvalid {
 				name = cp.Name
 			}
-			coursePoints = append(coursePoints, coursePoint{
-				Lat:      lat,
-				Lng:      lng,
-				Type:     coursePointTypeName(cp.Type),
-				Name:     name,
-				Distance: dist,
-			})
+			markers = append(markers, routeMarker(lat, lng, name, coursePointTypeName(cp.Type)))
 
 		case 19: // Lap (msg 19) — aggregate distance and elevation
 			lap := mesgdef.NewLap(msg)
@@ -156,14 +138,8 @@ func processCourseFIT(ctx context.Context, db *database.DB, fs shadowfs.ShadowFS
 	}
 	geoJSON := fmt.Sprintf(`{"type":"LineString","coordinates":[%s]}`, strings.Join(coords, ","))
 
-	// --- Build waypoints JSONB from CoursePoints ---
-	waypointsJSON := "[]"
-	if len(coursePoints) > 0 {
-		b, err := json.Marshal(coursePoints)
-		if err == nil {
-			waypointsJSON = string(b)
-		}
-	}
+	first, last := points[0], points[len(points)-1]
+	waypointsJSON := routeWaypointsJSON([2]float64{first.Lat, first.Lng}, [2]float64{last.Lat, last.Lng}, markers)
 
 	// --- Map FIT sport enum to taxonomy sport type ---
 	sportType, routeSubType, modifierPatch := fitSportToRouteSport(sport, subSport)

@@ -10,9 +10,13 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 
+	"github.com/google/uuid"
+
+	"github.com/skadia-app/skadia/services/api/internal/activityutil"
 	"github.com/skadia-app/skadia/services/api/internal/geo"
 	"github.com/skadia-app/skadia/services/api/internal/importer"
 	"github.com/skadia-app/skadia/services/api/internal/importutil"
@@ -20,14 +24,20 @@ import (
 	sporttax "github.com/skadia-app/skadia/services/api/internal/sport"
 )
 
+var courseFilePatterns = []string{
+	"DI_CONNECT/DI-Connect-Routing/*_courses_*.json",
+	"DI-Connect-Routing/*_courses_*.json",
+}
+
 // GarminCourse represents a single course from the Garmin Connect export JSON.
 type GarminCourse struct {
-	CourseID      int64            `json:"courseId"`
-	CourseName    string           `json:"courseName"`
-	CourseType    string           `json:"courseType"` // "hiking", "mountain_biking", "road_cycling", etc.
-	ElevationGain float64          `json:"elevationGainMeter"`
-	ElevationLoss float64          `json:"elevationLossMeter"`
-	GeoPoints     []GarminGeoPoint `json:"geoPoints"`
+	CourseID      int64              `json:"courseId"`
+	CourseName    string             `json:"courseName"`
+	CourseType    string             `json:"courseType"` // "hiking", "mountain_biking", "road_biking", "road_cycling", etc.
+	ElevationGain float64            `json:"elevationGainMeter"`
+	ElevationLoss float64            `json:"elevationLossMeter"`
+	GeoPoints     []GarminGeoPoint   `json:"geoPoints"`
+	CoursePoints  garminCoursePoints `json:"coursePoints"`
 }
 
 // GarminGeoPoint is a single geographic point in a Garmin course.
@@ -35,6 +45,82 @@ type GarminGeoPoint struct {
 	Latitude  float64 `json:"latitude"`
 	Longitude float64 `json:"longitude"`
 	Elevation float64 `json:"elevation"`
+}
+
+// garminCoursePoints skips entries it cannot read. Markers are an addition and
+// must not keep the course itself from being imported.
+type garminCoursePoints []GarminCoursePoint
+
+func (p *garminCoursePoints) UnmarshalJSON(data []byte) error {
+	*p = nil
+	var entries []json.RawMessage
+	if json.Unmarshal(data, &entries) != nil {
+		return nil
+	}
+	for _, entry := range entries {
+		var point GarminCoursePoint
+		if json.Unmarshal(entry, &point) == nil {
+			*p = append(*p, point)
+		}
+	}
+	return nil
+}
+
+// GarminCoursePoint represents a waypoint/marker along a Garmin Connect course.
+// Export versions vary slightly in field naming: coordinates may use
+// latitude/longitude or lat/lon, and name/type may sit at top level, inside an
+// "information" object, or as a structured "type" object.
+type GarminCoursePoint struct {
+	Name            string   `json:"name"`
+	PointName       string   `json:"pointName"`
+	CoursePointType string   `json:"coursePointType"`
+	Lat             *float64 `json:"lat"`
+	Lon             *float64 `json:"lon"`
+	Latitude        *float64 `json:"latitude"`
+	Longitude       *float64 `json:"longitude"`
+	Information     any      `json:"information"` // a label or an object with name and type
+	Type            any      `json:"type"`        // a key or an object with a key
+}
+
+func (p GarminCoursePoint) coords() (lat, lon float64, ok bool) {
+	latPtr := p.Latitude
+	if latPtr == nil {
+		latPtr = p.Lat
+	}
+	lonPtr := p.Longitude
+	if lonPtr == nil {
+		lonPtr = p.Lon
+	}
+	if latPtr == nil || lonPtr == nil {
+		return 0, 0, false
+	}
+	lat, lon = *latPtr, *lonPtr
+	if !activityutil.IsValidGPSCoord(lat, lon) {
+		return 0, 0, false
+	}
+	return lat, lon, true
+}
+
+func (p GarminCoursePoint) label() string {
+	return stringValue(p.Name, p.PointName, stringFromNested(p.Information, "name"))
+}
+
+func (p GarminCoursePoint) pointType() string {
+	info, _ := p.Information.(map[string]any)
+	return strings.ToLower(stringValue(p.CoursePointType, info["coursePointType"], stringFromNested(p.Type, "typeKey")))
+}
+
+func findCourseFiles(src ExportSource) ([]string, error) {
+	var files []string
+	for _, pattern := range courseFilePatterns {
+		matches, err := src.FindFiles(pattern)
+		if err != nil {
+			return nil, err
+		}
+		files = append(files, matches...)
+	}
+	slices.Sort(files)
+	return files, nil
 }
 
 // CoursesImporter imports planned routes from Garmin DI-Connect-Routing export.
@@ -45,7 +131,7 @@ func (i *CoursesImporter) Description() string { return "Geplante Routen/Courses
 func (i *CoursesImporter) Priority() int       { return 50 }
 
 func (i *CoursesImporter) Detect(src ExportSource) (bool, int, error) {
-	files, err := src.FindFiles("DI-Connect-Routing/*_courses_*.json")
+	files, err := findCourseFiles(src)
 	if err != nil {
 		return false, 0, err
 	}
@@ -161,7 +247,7 @@ func streamCourses(ctx context.Context, r *io.LimitedReader, visit func(GarminCo
 }
 
 func (i *CoursesImporter) Import(ctx context.Context, p ImportParams) (*ImportResult, error) {
-	files, err := p.Source.FindFiles("DI-Connect-Routing/*_courses_*.json")
+	files, err := findCourseFiles(p.Source)
 	if err != nil {
 		return nil, fmt.Errorf("courses: find files: %w", err)
 	}
@@ -206,10 +292,14 @@ func (i *CoursesImporter) Import(ctx context.Context, p ImportParams) (*ImportRe
 
 		distM := courseCalculateDistance(course.GeoPoints)
 
-		// Use courseId for dedup; fallback to name if 0
-		sourceID := strconv.FormatInt(course.CourseID, 10)
-		if course.CourseID == 0 {
-			sourceID = course.CourseName
+		// Use courseId for dedup only when present. Current exports omit it;
+		// courseName would drop distinct courses with the same name, so these
+		// rely on their geometry.
+		var sourceID string
+		var sid *string
+		if course.CourseID > 0 {
+			sourceID = strconv.FormatInt(course.CourseID, 10)
+			sid = &sourceID
 		}
 		platform := "garmin"
 
@@ -235,7 +325,6 @@ func (i *CoursesImporter) Import(ctx context.Context, p ImportParams) (*ImportRe
 
 		sportType, subType, modifierPatch := garminCourseTypeToSport(course.CourseType)
 		sourcePlatform := platform
-		sid := sourceID
 		elevGain := course.ElevationGain
 		elevLoss := course.ElevationLoss
 		d := distM
@@ -247,13 +336,13 @@ func (i *CoursesImporter) Import(ctx context.Context, p ImportParams) (*ImportRe
 			IsElectric:         modifierPatch.IsElectric != nil && *modifierPatch.IsElectric,
 			Profile:            "outdoor",
 			GeometryGeoJSON:    geojson,
-			WaypointsJSON:      "[]",
+			WaypointsJSON:      courseWaypointsJSON(course.GeoPoints, course.CoursePoints),
 			SegmentsJSON:       "[]",
 			TotalDistanceM:     &d,
 			TotalElevationGain: &elevGain,
 			TotalElevationLoss: &elevLoss,
 			SourcePlatform:     &sourcePlatform,
-			SourceID:           &sid,
+			SourceID:           sid,
 		})
 		if err != nil {
 			reason := importutil.SafeErrorReason(err)
@@ -301,6 +390,51 @@ func garminCourseTypeToSport(courseType string) (string, *string, sporttax.Modif
 	}
 	sportType, subType := sporttax.RouteImportTuple(result.Tuple, "unknown")
 	return sportType, subType, result.Patch
+}
+
+// courseWaypointsJSON converts a Garmin course's markers into route waypoints.
+func courseWaypointsJSON(track []GarminGeoPoint, points []GarminCoursePoint) string {
+	markers := make([]model.RouteWaypoint, 0, len(points))
+	for _, pt := range points {
+		if lat, lon, ok := pt.coords(); ok {
+			markers = append(markers, routeMarker(lat, lon, pt.label(), pt.pointType()))
+		}
+	}
+	if len(track) < 2 {
+		return "[]"
+	}
+	first, last := track[0], track[len(track)-1]
+	return routeWaypointsJSON([2]float64{first.Latitude, first.Longitude}, [2]float64{last.Latitude, last.Longitude}, markers)
+}
+
+func routeMarker(lat, lng float64, name, kind string) model.RouteWaypoint {
+	marker := model.RouteWaypoint{ID: uuid.NewString(), LatLng: [2]float64{lat, lng}, Type: "via"}
+	if name != "" {
+		marker.POIName = &name
+	}
+	if kind != "" {
+		marker.POIType = &kind
+	}
+	return marker
+}
+
+// routeWaypointsJSON puts the markers of an imported course between its start
+// and end, in the format of planned_routes.waypoints. The route planner takes
+// the first and last waypoint as the ends of the route, so markers alone would
+// move them. Without markers the planner derives the ends from the track.
+func routeWaypointsJSON(start, end [2]float64, markers []model.RouteWaypoint) string {
+	if len(markers) == 0 {
+		return "[]"
+	}
+	waypoints := make([]model.RouteWaypoint, 0, len(markers)+2)
+	waypoints = append(waypoints, model.RouteWaypoint{ID: uuid.NewString(), LatLng: start, Type: "start"})
+	waypoints = append(waypoints, markers...)
+	waypoints = append(waypoints, model.RouteWaypoint{ID: uuid.NewString(), LatLng: end, Type: "end"})
+	b, err := json.Marshal(waypoints)
+	if err != nil {
+		return "[]"
+	}
+	return string(b)
 }
 
 // geoPointsToGeoJSON converts Garmin GeoPoints to a GeoJSON LineString string.

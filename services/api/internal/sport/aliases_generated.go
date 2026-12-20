@@ -43,6 +43,7 @@ var generatedSourceAliases = map[Source][]sourceAliasDef{
 		{RawSport: "mountain_biking", Tuple: Tuple{SportType: "cycling", SubType: "mountain"}},
 		{RawSport: "para_sport", Tuple: Tuple{SportType: "unknown"}},
 		{RawSport: "pool_apnea", Tuple: Tuple{SportType: "diving", SubType: "apnea_pool"}},
+		{RawSport: "road_biking", Tuple: Tuple{SportType: "cycling", SubType: "road"}},
 		{RawSport: "road_cycling", Tuple: Tuple{SportType: "cycling", SubType: "road"}},
 		{RawSport: "running", Tuple: Tuple{SportType: "running"}},
 		{RawSport: "skiing", Tuple: Tuple{SportType: "alpine_skiing"}},
