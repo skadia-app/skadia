@@ -897,7 +897,9 @@ func (h *Handler) interpolateFromTrack(ctx context.Context, activityID, userID s
 func serveResolvedFile(w http.ResponseWriter, r *http.Request, resolved shadowfs.ResolvedFile) {
 	setFileHeaders := func() {
 		storedfile.SetServeHeaders(w.Header(), resolved.ContentType, resolved.FileName)
-		w.Header().Set("Cache-Control", "private, max-age=86400")
+		if w.Header().Get("Cache-Control") == "" {
+			w.Header().Set("Cache-Control", "private, max-age=86400")
+		}
 	}
 
 	switch resolved.Type {

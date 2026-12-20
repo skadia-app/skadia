@@ -437,6 +437,7 @@ func DefaultAPIScopePolicy() map[RouteKey]ScopeRule {
 		"/api/v1/geo/search",
 		"/api/v1/custom-maps",
 		"/api/v1/custom-maps/{mapID}/markers",
+		"/api/v1/custom-maps/{mapID}/markers/{markerID}/image",
 		// Optional-auth read routes (IsAdminKey stays false so only own/public items are visible)
 		"/api/v1/route-publications",
 		"/api/v1/segments",
@@ -492,6 +493,7 @@ func DefaultAPIScopePolicy() map[RouteKey]ScopeRule {
 	add(http.MethodPut, "/api/v1/custom-maps/{mapID}/markers/{markerID}", userScope(ScopeRoutesWrite))
 	add(http.MethodDelete, "/api/v1/custom-maps/{mapID}/markers/{markerID}", userScope(ScopeRoutesWrite))
 	add(http.MethodPost, "/api/v1/custom-maps/{mapID}/markers/{markerID}/image", userScope(ScopeRoutesWrite))
+	add(http.MethodDelete, "/api/v1/custom-maps/{mapID}/markers/{markerID}/image", userScope(ScopeRoutesWrite))
 
 	// ── profile:read ─────────────────────────────────────────────────────────
 	add(http.MethodGet, "/api/v1/me", userScope(ScopeProfileRead))

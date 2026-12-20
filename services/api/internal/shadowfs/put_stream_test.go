@@ -127,20 +127,28 @@ type recordingStreamingBackend struct {
 	writeStreamCalled bool
 	lastPath          string
 	lastContentType   string
-	data              []byte
+	objects           map[string][]byte
 }
 
-func (b *recordingStreamingBackend) Read(context.Context, string, *BackendOpts) (io.ReadCloser, error) {
-	return io.NopCloser(bytes.NewReader(b.data)), nil
+func (b *recordingStreamingBackend) Read(_ context.Context, path string, _ *BackendOpts) (io.ReadCloser, error) {
+	data, ok := b.objects[path]
+	if !ok {
+		return nil, ErrNotFound
+	}
+	return io.NopCloser(bytes.NewReader(data)), nil
 }
 
-func (b *recordingStreamingBackend) Write(context.Context, string, io.Reader, string, bool, *BackendOpts) (int64, string, error) {
+func (b *recordingStreamingBackend) Write(_ context.Context, path string, data io.Reader, contentType string, _ bool, _ *BackendOpts) (int64, string, error) {
 	b.writeCalled = true
-	return 0, "", errors.New("buffered Write must not be called")
+	return b.write(path, data, contentType, "")
 }
 
 func (b *recordingStreamingBackend) WriteStream(_ context.Context, path string, data io.Reader, contentType string, _ bool, expectedHash string, _ *BackendOpts) (int64, string, error) {
 	b.writeStreamCalled = true
+	return b.write(path, data, contentType, expectedHash)
+}
+
+func (b *recordingStreamingBackend) write(path string, data io.Reader, contentType, expectedHash string) (int64, string, error) {
 	b.lastPath = path
 	b.lastContentType = contentType
 	content, err := io.ReadAll(data)
@@ -151,11 +159,17 @@ func (b *recordingStreamingBackend) WriteStream(_ context.Context, path string, 
 	if expectedHash != "" && expectedHash != hash {
 		return 0, "", errors.New("hash mismatch")
 	}
-	b.data = content
+	if b.objects == nil {
+		b.objects = make(map[string][]byte)
+	}
+	b.objects[path] = content
 	return int64(len(content)), hash, nil
 }
 
-func (b *recordingStreamingBackend) Delete(context.Context, string, *BackendOpts) error { return nil }
+func (b *recordingStreamingBackend) Delete(_ context.Context, path string, _ *BackendOpts) error {
+	delete(b.objects, path)
+	return nil
+}
 func (b *recordingStreamingBackend) Exists(context.Context, string, *BackendOpts) (bool, error) {
 	return false, nil
 }
@@ -211,6 +225,59 @@ func TestUnifiedShadowFSPutDelegatesToPutStream(t *testing.T) {
 	}
 	if !backend.writeStreamCalled {
 		t.Fatal("Put did not delegate to streaming backend")
+	}
+}
+
+func TestUnifiedShadowFSPutDistinctUploadsHaveIndependentRecords(t *testing.T) {
+	t.Run("buffered", func(t *testing.T) { testDistinctUploads(t, false) })
+	t.Run("prehashed", func(t *testing.T) { testDistinctUploads(t, true) })
+}
+
+func testDistinctUploads(t *testing.T, prehash bool) {
+	t.Helper()
+	ctx := t.Context()
+	pool := testdb.Open(t)
+	backend := &recordingStreamingBackend{}
+	fs := NewUnifiedShadowFS(pool, nil, backend, "s3", t.TempDir(), NewSchemaRenderer(), nil, 1, 0, "library", "", "")
+	userID := createPutStreamTestUser(t)
+	content := []byte("marker image content")
+	parentType := "marker"
+	entry := FileEntry{
+		UserID:         userID,
+		FileType:       "media",
+		FileName:       "marker.jpg",
+		ParentType:     &parentType,
+		ParentID:       &userID,
+		DistinctUpload: true,
+	}
+	if prehash {
+		entry.FileHash = sha256Hex(content)
+	}
+	first, err := fs.Put(ctx, entry, bytes.NewReader(content))
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := fs.Put(ctx, entry, bytes.NewReader(content))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.ID == second.ID || first.StoragePath == second.StoragePath {
+		t.Fatal("identical uploads share a storage object or file record")
+	}
+	if err := fs.Delete(ctx, userID, first.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, exists := backend.objects[first.StoragePath]; exists {
+		t.Fatal("the old storage object was not removed")
+	}
+	stored, err := fs.Get(ctx, userID, second.ID)
+	if err != nil {
+		t.Fatalf("get remaining upload: %v", err)
+	}
+	defer stored.Close()
+	remaining, err := io.ReadAll(stored)
+	if err != nil || !bytes.Equal(remaining, content) {
+		t.Fatalf("remaining image content = %q, err = %v", remaining, err)
 	}
 }
 

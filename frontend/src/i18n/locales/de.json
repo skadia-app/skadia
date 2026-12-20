@@ -707,6 +707,8 @@
       "imageUploadFailed": "Bild-Upload fehlgeschlagen",
       "replaceImage": "Bild ersetzen",
       "addImage": "Bild hinzufügen",
+      "removeImage": "Bild entfernen",
+      "imageRemoveFailed": "Bild konnte nicht entfernt werden",
       "saveFailed": "Speichern fehlgeschlagen",
       "saving": "Speichern...",
       "save": "Speichern"

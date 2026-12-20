@@ -707,6 +707,8 @@
       "imageUploadFailed": "Image upload failed",
       "replaceImage": "Replace image",
       "addImage": "Add image",
+      "removeImage": "Remove image",
+      "imageRemoveFailed": "Removing the image failed",
       "saveFailed": "Save failed",
       "saving": "Saving...",
       "save": "Save"

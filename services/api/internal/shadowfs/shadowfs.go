@@ -97,6 +97,9 @@ type FileEntry struct {
 	ParentID    *string           // ID of owner
 	HasSidecar  bool              // true if .meta sidecar will follow
 	Tags        map[string]string // Metadata for schema rendering
+	// DistinctUpload gives each write its own object and record, even when
+	// their contents and parent are identical. Use for independently deleted revisions.
+	DistinctUpload bool
 	// QuotaCreditFileID lets callers replace/assign one already-active file
 	// without temporarily mutating its status just to pass the quota precheck.
 	QuotaCreditFileID string

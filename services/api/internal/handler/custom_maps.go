@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 
@@ -83,12 +84,11 @@ func (h *Handler) DeleteCustomMap(w http.ResponseWriter, r *http.Request) {
 	}
 	mapID := chi.URLParam(r, "mapID")
 
-	// Clean up marker image files in ShadowFS before the CASCADE delete removes the DB rows.
-	h.cleanupCustomMapMarkerImages(r.Context(), mapID, userID)
-
-	if err := h.DB.DeleteCustomMap(r.Context(), mapID, userID); httputil.HandleDBErr(w, r, err, "custom map not found") {
+	imageFileIDs, err := h.DB.DeleteCustomMap(r.Context(), mapID, userID)
+	if httputil.HandleDBErr(w, r, err, "custom map not found") {
 		return
 	}
+	h.cleanupMarkerImageFiles(r.Context(), userID, imageFileIDs)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -165,30 +165,21 @@ func (h *Handler) DeleteCustomMapMarker(w http.ResponseWriter, r *http.Request) 
 	mapID := chi.URLParam(r, "mapID")
 	markerID := chi.URLParam(r, "markerID")
 
-	// Resolve image references before deletion so we can clean up storage.
-	var imageFileID string
-	_ = h.DB.Pool.QueryRow(r.Context(),
-		`SELECT COALESCE(image_file_id::text, '')
-		 FROM custom_map_markers WHERE id = $1 AND user_id = $2`,
-		markerID, userID,
-	).Scan(&imageFileID)
-
-	if err := h.DB.DeleteCustomMapMarker(r.Context(), markerID, mapID, userID); httputil.HandleDBErr(w, r, err, "marker not found") {
+	imageFileID, err := h.DB.DeleteCustomMapMarker(r.Context(), markerID, mapID, userID)
+	if httputil.HandleDBErr(w, r, err, "marker not found") {
 		return
 	}
-
-	// Best-effort ShadowFS cleanup (marker image).
-	if h.ShadowFS != nil && imageFileID != "" {
-		if delErr := h.ShadowFS.Delete(r.Context(), userID, imageFileID); delErr != nil {
-			slog.Warn("delete marker: ShadowFS.Delete image failed", "marker_id", markerID, "file_id", imageFileID, "error", delErr)
-		}
+	if imageFileID != nil {
+		h.cleanupMarkerImageFiles(r.Context(), userID, []string{*imageFileID})
 	}
 
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// UploadCustomMapMarkerImage uploads an image for a custom map marker.
-// Supports multipart file upload (field "file") or JSON body with { "image_url": "..." }.
+// UploadCustomMapMarkerImage uploads an image for a custom map marker and
+// replaces a previous one.
+// Supports multipart file upload (field "file"); a JSON body only returns the
+// current marker.
 // POST /api/v1/custom-maps/{mapID}/markers/{markerID}/image
 func (h *Handler) UploadCustomMapMarkerImage(w http.ResponseWriter, r *http.Request) {
 	userID, ok := httputil.RequireUserID(w, r)
@@ -198,17 +189,21 @@ func (h *Handler) UploadCustomMapMarkerImage(w http.ResponseWriter, r *http.Requ
 	mapID := chi.URLParam(r, "mapID")
 	markerID := chi.URLParam(r, "markerID")
 
-	ct := r.Header.Get("Content-Type")
+	// Check ownership before reading the body.
+	mk, err := h.DB.GetCustomMapMarker(r.Context(), markerID, mapID, userID)
+	if httputil.HandleDBErr(w, r, err, "marker not found") {
+		return
+	}
 
 	// JSON body path: legacy image_url assignment is no longer supported (column dropped).
 	// Return current marker state for backward compatibility.
-	if strings.HasPrefix(ct, "application/json") {
-		updateReq := model.UpdateMarkerRequest{}
-		mk, err := h.DB.UpdateCustomMapMarker(r.Context(), markerID, mapID, userID, updateReq)
-		if httputil.HandleDBErr(w, r, err, "marker not found") {
-			return
-		}
+	if strings.HasPrefix(r.Header.Get("Content-Type"), "application/json") {
 		httputil.WriteJSON(w, http.StatusOK, mk)
+		return
+	}
+
+	if h.ShadowFS == nil {
+		httputil.WriteError(w, http.StatusServiceUnavailable, "Service Unavailable", "no storage configured", r.URL.Path)
 		return
 	}
 
@@ -241,92 +236,119 @@ func (h *Handler) UploadCustomMapMarkerImage(w http.ResponseWriter, r *http.Requ
 		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", errMsg, r.URL.Path)
 		return
 	}
-	fileCT := detectedCT
 
-	// Resolve old image_file_id so we can delete it after successful DB update.
-	var oldImageFileID string
-	_ = h.DB.Pool.QueryRow(r.Context(),
-		`SELECT COALESCE(image_file_id::text, '') FROM custom_map_markers WHERE id = $1 AND user_id = $2`,
-		markerID, userID,
-	).Scan(&oldImageFileID)
-
-	// Upload marker image to ShadowFS.
-	var imageFileID string
-	if h.ShadowFS != nil {
-		rec, putErr := h.ShadowFS.Put(r.Context(), shadowfs.FileEntry{
-			UserID:      userID,
-			FileType:    "media",
-			ContentType: fileCT,
-			FileName:    header.Filename,
-			SizeBytes:   int64(len(data)),
-			ParentType:  func() *string { s := "marker"; return &s }(),
-			ParentID:    &markerID,
-			Tags:        map[string]string{"role": "marker_image"},
-		}, bytes.NewReader(data))
-		if putErr != nil {
-			slog.Error("shadowfs upload marker image failed", "error", putErr)
-			httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to store marker image", r.URL.Path)
-			return
-		}
-		imageFileID = rec.ID
-	}
-
-	// Update the marker row (no-op update just to get the RETURNING row).
-	updateReq := model.UpdateMarkerRequest{}
-	mk, err := h.DB.UpdateCustomMapMarker(r.Context(), markerID, mapID, userID, updateReq)
-	if httputil.HandleDBErr(w, r, err, "marker not found") {
-		// DB update failed — clean up the new file we already stored.
-		if imageFileID != "" && h.ShadowFS != nil {
-			if delErr := h.ShadowFS.Delete(r.Context(), userID, imageFileID); delErr != nil {
-				slog.Warn("upload marker image: ShadowFS.Delete new image rollback failed", "marker_id", markerID, "file_id", imageFileID, "error", delErr)
-			}
-		}
+	parentType := "marker"
+	rec, putErr := h.ShadowFS.Put(r.Context(), shadowfs.FileEntry{
+		UserID:         userID,
+		FileType:       "media",
+		ContentType:    detectedCT,
+		FileName:       header.Filename,
+		SizeBytes:      int64(len(data)),
+		ParentType:     &parentType,
+		ParentID:       &markerID,
+		Tags:           map[string]string{"role": "marker_image"},
+		DistinctUpload: true,
+	}, bytes.NewReader(data))
+	if putErr != nil {
+		slog.Error("shadowfs upload marker image failed", "error", putErr)
+		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to store marker image", r.URL.Path)
 		return
 	}
 
-	// Link ShadowFS record to domain row.
-	if imageFileID != "" {
-		if _, dbErr := h.DB.Pool.Exec(r.Context(),
-			`UPDATE custom_map_markers SET image_file_id = $1 WHERE id = $2`,
-			imageFileID, markerID,
-		); dbErr != nil {
-			slog.Warn("custom_maps: set image_file_id failed", "marker_id", markerID, "error", dbErr)
-		}
+	updated, previousFileID, err := h.DB.SetCustomMapMarkerImage(r.Context(), markerID, mapID, userID, &rec.ID)
+	if err != nil {
+		// Remove an unlinked upload even if the request context was canceled.
+		h.cleanupMarkerImageFiles(r.Context(), userID, []string{rec.ID})
+		httputil.HandleDBErr(w, r, err, "marker not found")
+		return
 	}
 
-	// Delete old marker image AFTER successful DB update to avoid orphaning new file on error.
-	if oldImageFileID != "" && h.ShadowFS != nil {
-		if delErr := h.ShadowFS.Delete(r.Context(), userID, oldImageFileID); delErr != nil {
-			slog.Warn("upload marker image: ShadowFS.Delete old image failed", "marker_id", markerID, "file_id", oldImageFileID, "error", delErr)
-		}
-	}
-
-	httputil.WriteJSON(w, http.StatusOK, mk)
+	h.writeMarkerImageResult(w, r, updated, previousFileID)
 }
 
-// cleanupCustomMapMarkerImages deletes ShadowFS (or legacy S3) files for all
-// marker images in a custom map. Must be called BEFORE the map is deleted
-// (CASCADE would drop the custom_map_markers rows and lose the references).
-func (h *Handler) cleanupCustomMapMarkerImages(ctx context.Context, mapID, userID string) {
-	if h.ShadowFS != nil {
-		rows, err := h.DB.Pool.Query(ctx,
-			`SELECT COALESCE(image_file_id::text, '') FROM custom_map_markers WHERE map_id = $1 AND user_id = $2`,
-			mapID, userID,
-		)
-		if err != nil {
-			slog.Warn("custom map delete: query marker image_file_ids failed", "map_id", mapID, "error", err)
-			return
-		}
-		defer rows.Close()
-
-		for rows.Next() {
-			var fileID string
-			if err := rows.Scan(&fileID); err != nil || fileID == "" {
-				continue
-			}
-			if delErr := h.ShadowFS.Delete(ctx, userID, fileID); delErr != nil {
-				slog.Warn("custom map delete: ShadowFS.Delete marker image failed", "map_id", mapID, "file_id", fileID, "error", delErr)
-			}
-		}
+// ServeCustomMapMarkerImage serves the image of a custom map marker.
+// GET /api/v1/custom-maps/{mapID}/markers/{markerID}/image
+func (h *Handler) ServeCustomMapMarkerImage(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	userID, ok := httputil.RequireUserID(w, r)
+	if !ok {
+		return
 	}
+	mapID := chi.URLParam(r, "mapID")
+	markerID := chi.URLParam(r, "markerID")
+
+	mk, err := h.DB.GetCustomMapMarker(r.Context(), markerID, mapID, userID)
+	if httputil.HandleDBErr(w, r, err, "marker not found") {
+		return
+	}
+	version := r.URL.Query().Get("v")
+	if mk.ImageFileID == nil || (version != "" && version != *mk.ImageFileID) {
+		httputil.WriteError(w, http.StatusNotFound, "Not Found", "marker has no image", r.URL.Path)
+		return
+	}
+	if h.ShadowFS == nil {
+		httputil.WriteError(w, http.StatusServiceUnavailable, "Service Unavailable", "storage not configured", r.URL.Path)
+		return
+	}
+
+	resolved, err := h.ShadowFS.Resolve(r.Context(), userID, *mk.ImageFileID)
+	if err != nil {
+		slog.Error("serve marker image: resolve failed", "marker_id", markerID, "file_id", *mk.ImageFileID, "error", err)
+		httputil.WriteError(w, http.StatusNotFound, "Not Found", "marker image not found", r.URL.Path)
+		return
+	}
+	serveResolvedFile(w, r, resolved)
+}
+
+// ClearCustomMapMarkerImage removes the image of a custom map marker and
+// deletes the stored file. Removing a missing image is not an error.
+// DELETE /api/v1/custom-maps/{mapID}/markers/{markerID}/image
+func (h *Handler) ClearCustomMapMarkerImage(w http.ResponseWriter, r *http.Request) {
+	userID, ok := httputil.RequireUserID(w, r)
+	if !ok {
+		return
+	}
+	mapID := chi.URLParam(r, "mapID")
+	markerID := chi.URLParam(r, "markerID")
+
+	updated, previousFileID, err := h.DB.SetCustomMapMarkerImage(r.Context(), markerID, mapID, userID, nil)
+	if httputil.HandleDBErr(w, r, err, "marker not found") {
+		return
+	}
+	h.writeMarkerImageResult(w, r, updated, previousFileID)
+}
+
+func (h *Handler) writeMarkerImageResult(w http.ResponseWriter, r *http.Request, marker model.CustomMapMarker, previousFileID *string) {
+	result := struct {
+		model.CustomMapMarker
+		CleanupPending bool `json:"cleanup_pending,omitempty"`
+	}{CustomMapMarker: marker}
+	if previousFileID != nil {
+		result.CleanupPending = h.cleanupMarkerImageFiles(r.Context(), marker.UserID, []string{*previousFileID})
+	}
+	httputil.WriteJSON(w, http.StatusOK, result)
+}
+
+func (h *Handler) cleanupMarkerImageFiles(ctx context.Context, userID string, fileIDs []string) bool {
+	if len(fileIDs) == 0 {
+		return false
+	}
+	storage, ok := h.ShadowFS.(interface {
+		DeleteUnreferencedWithCleanup(context.Context, string, string) (bool, error)
+	})
+	if !ok {
+		slog.Warn("reference-aware marker image cleanup requires unified storage", "file_ids", fileIDs)
+		return true
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+	defer cancel()
+	pending := false
+	for _, fileID := range fileIDs {
+		incomplete, err := storage.DeleteUnreferencedWithCleanup(ctx, userID, fileID)
+		if err != nil {
+			slog.Warn("marker image cleanup failed", "file_id", fileID, "error", err)
+		}
+		pending = pending || incomplete || err != nil
+	}
+	return pending
 }

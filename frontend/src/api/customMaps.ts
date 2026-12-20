@@ -22,7 +22,7 @@ export interface CustomMapMarker {
   lat: number
   lng: number
   color?: string
-  image_file_id?: string
+  image_file_id?: string | null
   created_at: string
   updated_at: string
 }
@@ -60,15 +60,30 @@ export async function createCustomMapMarker(
 export async function updateCustomMapMarker(
   mapID: string,
   markerID: string,
-  req: Partial<{ name: string; description: string; lat: number; lng: number; color: string; image_file_id: string }>,
+  req: Partial<{ name: string; description: string; lat: number; lng: number; color: string }>,
 ): Promise<CustomMapMarker> {
   return apiClient<CustomMapMarker>(`/custom-maps/${mapID}/markers/${markerID}`, { method: 'PUT', body: req })
 }
 
-export async function uploadMarkerImage(mapId: string, markerId: string, file: File): Promise<CustomMapMarker> {
+function markerImagePath(mapId: string, markerId: string): string {
+  return `/custom-maps/${mapId}/markers/${markerId}/image`
+}
+
+export function markerImageUrl(mapId: string, markerId: string, fileId: string): string {
+  // A replacement needs a different cache key in the authenticated image component.
+  return `${markerImagePath(mapId, markerId)}?v=${encodeURIComponent(fileId)}`
+}
+
+type MarkerImageResult = CustomMapMarker & { cleanup_pending?: boolean }
+
+export async function uploadMarkerImage(mapId: string, markerId: string, file: File): Promise<MarkerImageResult> {
   const formData = new FormData()
-  formData.append('image', file)
-  return apiUpload<CustomMapMarker>(`/custom-maps/${mapId}/markers/${markerId}/image`, formData)
+  formData.append('file', file)
+  return apiUpload<MarkerImageResult>(markerImagePath(mapId, markerId), formData)
+}
+
+export async function deleteMarkerImage(mapId: string, markerId: string): Promise<MarkerImageResult> {
+  return apiClient<MarkerImageResult>(markerImagePath(mapId, markerId), { method: 'DELETE' })
 }
 
 export async function deleteCustomMapMarker(mapID: string, markerID: string): Promise<void> {

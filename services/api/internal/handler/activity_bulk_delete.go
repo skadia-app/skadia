@@ -140,24 +140,9 @@ func (h *Handler) cleanupBulkActivityFiles(ctx context.Context, userID string, f
 	remaining := slices.Clone(fileIDs)
 	pending := false
 	for len(remaining) > 0 {
-		rows, err := h.DB.Pool.Query(ctx, `SELECT f.id::text FROM user_files f
-			WHERE f.user_id = $1 AND f.id = ANY($2::uuid[])
-			AND NOT EXISTS (SELECT 1 FROM activities a WHERE a.file_id = f.id OR a.sidecar_file_id = f.id)
-			AND NOT EXISTS (SELECT 1 FROM activity_photos p WHERE p.file_id = f.id)
-			AND NOT EXISTS (SELECT 1 FROM route_photos p WHERE p.file_id = f.id)
-			AND NOT EXISTS (SELECT 1 FROM gear_documents d WHERE d.file_id = f.id)
-			AND NOT EXISTS (SELECT 1 FROM tags t WHERE t.cover_file_id = f.id)
-			AND NOT EXISTS (SELECT 1 FROM custom_map_markers m WHERE m.image_file_id = f.id)
-			AND NOT EXISTS (SELECT 1 FROM file_attachments a WHERE a.file_id = f.id)
-			AND NOT EXISTS (SELECT 1 FROM user_files r WHERE r.replaced_by = f.id)
-			ORDER BY f.id`, userID, remaining)
+		unreferenced, err := database.UnreferencedFileIDs(ctx, h.DB.Pool, userID, remaining)
 		if err != nil {
 			slog.Warn("bulk delete activities: file cleanup discovery failed", "error", err)
-			return true
-		}
-		unreferenced, err := pgx.CollectRows(rows, pgx.RowTo[string])
-		if err != nil {
-			slog.Warn("bulk delete activities: file cleanup scan failed", "error", err)
 			return true
 		}
 		if len(unreferenced) == 0 {

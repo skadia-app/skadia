@@ -639,7 +639,9 @@ func mountAPIRoutes(
 			r.Post("/custom-maps/{mapID}/markers", h.CreateCustomMapMarker)
 			r.Put("/custom-maps/{mapID}/markers/{markerID}", h.UpdateCustomMapMarker)
 			r.Delete("/custom-maps/{mapID}/markers/{markerID}", h.DeleteCustomMapMarker)
+			r.Get("/custom-maps/{mapID}/markers/{markerID}/image", h.ServeCustomMapMarkerImage)
 			r.Post("/custom-maps/{mapID}/markers/{markerID}/image", h.UploadCustomMapMarkerImage)
+			r.Delete("/custom-maps/{mapID}/markers/{markerID}/image", h.ClearCustomMapMarkerImage)
 
 			// Activity Photos
 			r.Post("/activities/{id}/photos", h.UploadActivityPhoto)

@@ -1,6 +1,15 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { ApiError, apiClient, apiUpload, getCachedETag, storeETagForPath, throwOnApiResponse } from '@/api/client'
+import {
+  ApiError,
+  apiClient,
+  apiDownload,
+  apiResponse,
+  apiUpload,
+  getCachedETag,
+  storeETagForPath,
+  throwOnApiResponse,
+} from '@/api/client'
 import { apiFetch, clearToken, getToken, setToken } from '@/lib/auth'
 import { queryClient } from '@/lib/queryClient'
 
@@ -29,6 +38,35 @@ async function captureApiError(promise: Promise<unknown>): Promise<ApiError> {
 afterEach(() => {
   clearToken()
   vi.restoreAllMocks()
+})
+
+describe('apiDownload', () => {
+  it('retries an authenticated image GET with the refreshed token', async () => {
+    setToken(oldToken)
+    const fetch = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(new Response(null, { status: 401 }))
+      .mockResolvedValueOnce(jsonResponse({ token: newToken }))
+      .mockResolvedValueOnce(new Response('image data', { headers: { 'Content-Type': 'image/jpeg' } }))
+
+    const path = '/api/v1/custom-maps/map-1/markers/marker-1/image?v=file-1'
+    const result = await apiDownload(path)
+    expect(await result.blob.text()).toBe('image data')
+    expect(fetch).toHaveBeenNthCalledWith(
+      1,
+      path,
+      expect.objectContaining({
+        headers: { Authorization: `Bearer ${oldToken}` },
+      }),
+    )
+    expect(fetch).toHaveBeenNthCalledWith(
+      3,
+      path,
+      expect.objectContaining({
+        headers: { Authorization: `Bearer ${newToken}` },
+      }),
+    )
+  })
 })
 
 describe('throwOnApiResponse', () => {
@@ -228,6 +266,33 @@ describe('account switches during requests', () => {
 
   afterEach(() => {
     vi.useRealTimers()
+  })
+
+  it('discards a response if the account switches before caching the ETag', async () => {
+    setToken(accountA)
+    const response = jsonResponse({}, { headers: { ETag: '"account-a"' } })
+    vi.spyOn(response, 'ok', 'get').mockImplementation(() => {
+      queueMicrotask(() => setToken(accountB))
+      return true
+    })
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(response)
+
+    await expect(apiResponse(path)).rejects.toMatchObject({ status: 401 })
+    expect(getToken()).toBe(accountB)
+    expect(getCachedETag(path)).toBeUndefined()
+  })
+
+  it('discards a download if the account switches while reading the body', async () => {
+    setToken(accountA)
+    const response = new Response('image data')
+    vi.spyOn(response, 'blob').mockImplementation(async () => {
+      setToken(accountB)
+      return new Blob(['image data'])
+    })
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(response)
+
+    await expect(apiDownload('/api/v1/custom-maps/map-1/markers/marker-1/image')).rejects.toMatchObject({ status: 401 })
+    expect(getToken()).toBe(accountB)
   })
 
   it('does not retry mutations or an upload as the account that signs in during a 429', async () => {

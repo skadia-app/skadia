@@ -556,6 +556,11 @@ func computeTargetPath(
 		if key == "" {
 			key = rec.ID // fallback (should not happen after pre-pass)
 		}
+		if rec.FileType == "media" && rec.ParentType == "marker" {
+			// A restored image and its replacement can both remain referenced.
+			// Use a stable per-record path even when their contents match.
+			key = rec.ID + "/" + key
+		}
 		if rec.ParentType != "" && rec.ParentID != nil && *rec.ParentID != "" {
 			parentType, parentID, segErr := safeMigrateS3ParentSegments(rec.ParentType, *rec.ParentID)
 			if segErr != nil {

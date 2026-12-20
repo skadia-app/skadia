@@ -707,6 +707,8 @@
       "imageUploadFailed": "Error al subir la imagen",
       "replaceImage": "Sustituir imagen",
       "addImage": "Añadir imagen",
+      "removeImage": "Quitar imagen",
+      "imageRemoveFailed": "No se pudo quitar la imagen",
       "saveFailed": "Error al guardar",
       "saving": "Guardando...",
       "save": "Guardar"
