@@ -3,6 +3,7 @@ package garmin
 import (
 	"archive/zip"
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -12,6 +13,7 @@ import (
 	"io"
 	"log/slog"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -280,12 +282,10 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 			SourcePlatform:   "garmin",
 			ConflictStrategy: params.Options.ConflictStrategy,
 		}
-		data.ImportGearUnavailable = !gearOK || (!idsOK && len(gearAssignments) != 0)
-		if !data.ImportGearUnavailable {
-			data.ImportGearID, err = resolveGarminActivityGear(ctx, params, meta.GarminActivityID, gearAssignments)
-		}
+		data.ImportGearID, err = resolveGarminActivityGear(ctx, params, meta.GarminActivityID, gearAssignments)
+		data.ImportGearUnavailable = data.ImportGearID == "" && (!gearOK || (!idsOK && len(gearAssignments) != 0) || len(gearAssignments[meta.GarminActivityID]) != 0)
 		if err != nil {
-			result.Errors = append(result.Errors, fmt.Sprintf("resolve activity gear %s: %s", ref.fileName, err))
+			result.Errors = append(result.Errors, fmt.Sprintf("resolve activity gear %d: %s", current, err))
 			tracker.Error(ctx, err)
 			continue
 		}
@@ -421,48 +421,160 @@ func resolveGarminActivityID(activityIDMap map[int64]int64, startTime time.Time)
 	return id
 }
 
-func loadGearActivityAssignments(src ExportSource) (map[int64][]string, bool) {
+func loadGearActivityAssignments(src ExportSource) (map[int64][][]string, bool) {
 	files, err := src.FindFiles("DI_CONNECT/DI-Connect-Fitness/*_gear.json")
 	if err != nil || len(files) == 0 {
 		return nil, err == nil
 	}
-	type fileRoot []struct {
-		GearActivityDTOs []json.RawMessage `json:"gearActivityDTOs"`
+	type section struct {
+		GearDTOS         json.RawMessage `json:"gearDTOS"`
+		GearActivityDTOs json.RawMessage `json:"gearActivityDTOs"`
 	}
-	assignments := map[int64][]string{}
+	var entries []garminGearActivityEntry
+	pkToUUID := make(map[int64]string)
 	complete := true
-	for _, f := range files {
-		var root fileRoot
+	for i, f := range files {
+		var root []section
 		if err := src.ReadJSON(f, &root); err != nil {
 			complete = false
-			slog.Warn("garmin activities: cannot read gear activity assignments", "file", f, "err", err)
+			slog.Warn("garmin activities: cannot read gear assignments", "file_number", i+1)
 			continue
 		}
-		for _, section := range root {
-			for _, raw := range section.GearActivityDTOs {
-				activityID, gearIDs := parseGearActivityAssignment(raw)
-				if activityID <= 0 || len(gearIDs) == 0 {
+		for _, part := range root {
+			var identities []json.RawMessage
+			if len(part.GearDTOS) > 0 && json.Unmarshal(part.GearDTOS, &identities) != nil {
+				complete = false
+			}
+			for _, raw := range identities {
+				var identity struct {
+					PK   int64  `json:"gearPk"`
+					UUID string `json:"uuid"`
+				}
+				if json.Unmarshal(raw, &identity) != nil || identity.PK < 0 {
 					complete = false
 					continue
 				}
-				assignments[activityID] = append(assignments[activityID], gearIDs...)
+				if !recordGearIdentity(pkToUUID, identity.PK, identity.UUID) {
+					complete = false
+				}
 			}
+			group, err := decodeGearActivityDTOs(part.GearActivityDTOs)
+			if err != nil {
+				complete = false
+				slog.Warn("garmin activities: invalid gear assignments", "file_number", i+1)
+			}
+			entries = append(entries, group...)
 		}
+	}
+	assignments := map[int64][][]string{}
+	for _, entry := range entries {
+		activityID, gearIDs := parseGearActivityAssignment(entry.raw, entry.fallbackGearPk, pkToUUID)
+		if activityID <= 0 || len(gearIDs) == 0 {
+			complete = false
+			continue
+		}
+		assignments[activityID] = append(assignments[activityID], gearIDs)
 	}
 	return assignments, complete
 }
 
-func parseGearActivityAssignment(raw json.RawMessage) (int64, []string) {
-	var obj map[string]any
-	if err := json.Unmarshal(raw, &obj); err != nil {
+type garminGearActivityEntry struct {
+	raw            json.RawMessage
+	fallbackGearPk int64
+}
+
+func decodeGearActivityDTOs(raw json.RawMessage) ([]garminGearActivityEntry, error) {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return nil, nil
+	}
+	switch trimmed[0] {
+	case '[':
+		var list []json.RawMessage
+		if err := json.Unmarshal(trimmed, &list); err != nil {
+			return nil, err
+		}
+		entries := make([]garminGearActivityEntry, 0, len(list))
+		for _, item := range list {
+			entries = append(entries, garminGearActivityEntry{raw: item})
+		}
+		return entries, nil
+	case '{':
+		var grouped map[string]json.RawMessage
+		if err := json.Unmarshal(trimmed, &grouped); err != nil {
+			return nil, err
+		}
+		keys := make([]string, 0, len(grouped))
+		for k := range grouped {
+			keys = append(keys, k)
+		}
+		slices.SortFunc(keys, compareGarminGearPKKeys)
+		var entries []garminGearActivityEntry
+		var invalid error
+		for _, key := range keys {
+			fallbackPk, err := strconv.ParseInt(strings.TrimSpace(key), 10, 64)
+			var rows []json.RawMessage
+			if err != nil || fallbackPk <= 0 || json.Unmarshal(grouped[key], &rows) != nil || rows == nil {
+				invalid = errors.New("invalid gear assignment group")
+				continue
+			}
+			for _, item := range rows {
+				entries = append(entries, garminGearActivityEntry{
+					raw:            item,
+					fallbackGearPk: fallbackPk,
+				})
+			}
+		}
+		return entries, invalid
+	default:
+		return nil, fmt.Errorf("unexpected gearActivityDTOs JSON token %q", trimmed[0])
+	}
+}
+
+func compareGarminGearPKKeys(a, b string) int {
+	na, errA := strconv.ParseInt(strings.TrimSpace(a), 10, 64)
+	nb, errB := strconv.ParseInt(strings.TrimSpace(b), 10, 64)
+	switch {
+	case errA == nil && errB == nil:
+		if c := cmp.Compare(na, nb); c != 0 {
+			return c
+		}
+		return cmp.Compare(a, b)
+	case errA == nil:
+		return -1
+	case errB == nil:
+		return 1
+	default:
+		return cmp.Compare(a, b)
+	}
+}
+
+func parseGearActivityAssignment(raw json.RawMessage, fallbackGearPk int64, pkToUUID map[int64]string) (int64, []string) {
+	obj, err := decodeGearFields(raw)
+	if err != nil {
 		return 0, nil
 	}
-	activityID := numberAsInt64(obj["activityId"], obj["activityID"], obj["activityPk"], obj["activityPK"])
-	gearPk := numberAsInt64(obj["gearPk"], obj["gearId"], obj["gearID"])
+	activityID, ok := gearNumber(obj, "activityId", "activityID", "activityPk", "activityPK")
+	if !ok || activityID == 0 {
+		return 0, nil
+	}
+	gearPk, ok := gearNumber(obj, "gearPk", "gearId", "gearID")
+	if !ok || (gearPk != 0 && fallbackGearPk != 0 && gearPk != fallbackGearPk) {
+		return 0, nil
+	}
+	if gearPk == 0 {
+		gearPk = fallbackGearPk
+	}
 	gearUUID := stringValue(obj["gearUuid"], obj["gearUUID"], obj["uuid"])
+	if mapped, known := pkToUUID[gearPk]; known {
+		if mapped == "" || (gearUUID != "" && mapped != gearUUID) {
+			return 0, nil
+		}
+		gearUUID = mapped
+	}
 	var gearIDs []string
 	if gearUUID != "" {
-		gearIDs = append(gearIDs, strings.TrimSpace(gearUUID))
+		gearIDs = append(gearIDs, gearUUID)
 	}
 	if gearPk != 0 {
 		gearIDs = append(gearIDs, fmt.Sprintf("pk:%d", gearPk))
@@ -470,14 +582,14 @@ func parseGearActivityAssignment(raw json.RawMessage) (int64, []string) {
 	return activityID, gearIDs
 }
 
-func resolveGarminActivityGear(ctx context.Context, params ImportParams, garminActivityID int64, assignments map[int64][]string) (string, error) {
-	if garminActivityID > 0 {
-		for _, garminGearID := range assignments[garminActivityID] {
-			gearID, err := params.DB.FindGearIDByGarminID(ctx, params.UserID, garminGearID)
+func resolveGarminActivityGear(ctx context.Context, params ImportParams, garminActivityID int64, assignments map[int64][][]string) (string, error) {
+	for _, keys := range assignments[garminActivityID] {
+		for _, key := range keys {
+			id, err := params.DB.FindGearIDByGarminID(ctx, params.UserID, key)
 			if errors.Is(err, database.ErrGearNotFound) {
 				continue
 			}
-			return gearID, err
+			return id, err
 		}
 	}
 	return "", nil

@@ -1,0 +1,566 @@
+package garmin
+
+import (
+	"archive/zip"
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
+	"github.com/skadia-app/skadia/services/api/internal/importer"
+	"github.com/skadia-app/skadia/services/api/internal/model"
+)
+
+func writeGarminGearFixture(t *testing.T, content string) *DirSource {
+	t.Helper()
+	dir := t.TempDir()
+	rel := filepath.Join("DI_CONNECT", "DI-Connect-Fitness", "athlete_gear.json")
+	full := filepath.Join(dir, rel)
+	if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+		t.Fatalf("mkdir fixture dir: %v", err)
+	}
+	if err := os.WriteFile(full, []byte(content), 0o644); err != nil {
+		t.Fatalf("write gear fixture: %v", err)
+	}
+	return NewDirSource(dir)
+}
+
+func garminGearTestDB(t *testing.T) (*database.DB, string) {
+	t.Helper()
+	pool := testdb.Open(t)
+	ctx := context.Background()
+
+	userID := uuid.NewString()
+	if _, err := pool.Exec(ctx,
+		`INSERT INTO users (id, username, email, email_verified, registration_source)
+		 VALUES ($1, $2, $3, true, 'test')`,
+		userID, "garmin-gear-"+userID[:8], "garmin-gear-"+userID[:8]+"@example.com"); err != nil {
+		t.Fatalf("insert test user: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), `DELETE FROM users WHERE id = $1`, userID)
+	})
+	return &database.DB{Pool: pool}, userID
+}
+
+// TestLoadGearActivityAssignmentsGroupedObject verifies the real Garmin export
+// format where gearActivityDTOs is an object keyed by gearPk and entries carry
+// no UUID. On the previous array-only decoder this fails with complete=false
+// and zero assignments.
+func TestLoadGearActivityAssignmentsGroupedObject(t *testing.T) {
+	src := writeGarminGearFixture(t, `[{
+		"gearDTOS": [
+			{"gearPk": 1001, "uuid": "11111111-1111-1111-1111-111111111111", "gearTypeName": "Bike", "gearStatusName": "active", "customMakeModel": "Test Road Bike"},
+			{"gearPk": 1002, "uuid": "22222222-2222-2222-2222-222222222222", "gearTypeName": "Shoes", "gearStatusName": "active", "customMakeModel": "Test Shoes"},
+			{"gearPk": 1003, "uuid": "", "gearTypeName": "Bike", "gearStatusName": "active", "customMakeModel": "Test Fallback Bike"}
+		],
+		"gearActivityDTOs": {
+			"1001": [
+				{"activityId": 5000001, "gearPk": 1001},
+				{"activityId": 5000002}
+			],
+			"1002": [
+				{"activityId": 5000003, "gearPk": 1002}
+			],
+			"1003": [
+				{"activityId": 5000004, "gearPk": 1003}
+			]
+		}
+	}]`)
+
+	assignments, complete := loadGearActivityAssignments(src)
+	if !complete {
+		t.Fatalf("complete = false, want true for well-formed grouped object")
+	}
+
+	want := map[int64][][]string{
+		5000001: {{"11111111-1111-1111-1111-111111111111", "pk:1001"}},
+		5000002: {{"11111111-1111-1111-1111-111111111111", "pk:1001"}},
+		5000003: {{"22222222-2222-2222-2222-222222222222", "pk:1002"}},
+		5000004: {{"pk:1003"}},
+	}
+	if len(assignments) != len(want) {
+		t.Fatalf("len(assignments) = %d, want %d: %#v", len(assignments), len(want), assignments)
+	}
+	for activityID, wantGroups := range want {
+		gotGroups := assignments[activityID]
+		if len(gotGroups) != len(wantGroups) {
+			t.Errorf("assignments[%d] = %#v, want %#v", activityID, gotGroups, wantGroups)
+			continue
+		}
+		for i := range wantGroups {
+			if !slices.Equal(gotGroups[i], wantGroups[i]) {
+				t.Errorf("assignments[%d][%d] = %#v, want %#v", activityID, i, gotGroups[i], wantGroups[i])
+			}
+		}
+	}
+}
+
+func TestLoadGearActivityAssignmentsLegacyArray(t *testing.T) {
+	src := writeGarminGearFixture(t, `[{
+		"gearDTOS": [
+			{"gearPk": 2001, "uuid": "33333333-3333-3333-3333-333333333333", "gearTypeName": "Bike", "gearStatusName": "active", "customMakeModel": "Legacy Bike"},
+			{"gearPk": 2002, "uuid": "", "gearTypeName": "Shoes", "gearStatusName": "active", "customMakeModel": "Legacy Shoes"}
+		],
+		"gearActivityDTOs": [
+			{"activityId": 6000001, "gearPk": 2001},
+			{"activityId": 6000002, "gearPk": 2002}
+		]
+	}]`)
+
+	assignments, complete := loadGearActivityAssignments(src)
+	if !complete {
+		t.Fatalf("complete = false, want true for well-formed legacy array")
+	}
+	if len(assignments[6000001]) != 1 || !slices.Equal(assignments[6000001][0], []string{"33333333-3333-3333-3333-333333333333", "pk:2001"}) {
+		t.Errorf("assignments[6000001] = %#v, want UUID then pk:2001", assignments[6000001])
+	}
+	if len(assignments[6000002]) != 1 || !slices.Equal(assignments[6000002][0], []string{"pk:2002"}) {
+		t.Errorf("assignments[6000002] = %#v, want pk:2002", assignments[6000002])
+	}
+}
+
+func TestLoadGearActivityAssignmentsMalformedAndEmpty(t *testing.T) {
+	t.Run("missing activityId sets complete false", func(t *testing.T) {
+		src := writeGarminGearFixture(t, `[{
+			"gearDTOS": [{"gearPk": 1001, "uuid": "11111111-1111-1111-1111-111111111111"}],
+			"gearActivityDTOs": {
+				"1001": [
+					{"activityId": 5000001, "gearPk": 1001},
+					{"gearPk": 1001}
+				]
+			}
+		}]`)
+		assignments, complete := loadGearActivityAssignments(src)
+		if complete {
+			t.Fatal("complete = true, want false when an entry misses activityId")
+		}
+		if len(assignments[5000001]) != 1 || !slices.Equal(assignments[5000001][0], []string{"11111111-1111-1111-1111-111111111111", "pk:1001"}) {
+			t.Errorf("valid sibling assignment = %#v, want preserved", assignments[5000001])
+		}
+	})
+
+	t.Run("non-numeric key without entry gearPk sets complete false", func(t *testing.T) {
+		src := writeGarminGearFixture(t, `[{
+			"gearDTOS": [],
+			"gearActivityDTOs": {
+				"not-a-pk": [{"activityId": 5000002}]
+			}
+		}]`)
+		_, complete := loadGearActivityAssignments(src)
+		if complete {
+			t.Fatal("complete = true, want false when gearPk cannot be determined")
+		}
+	})
+
+	t.Run("non-array group value sets complete false", func(t *testing.T) {
+		src := writeGarminGearFixture(t, `[{
+			"gearDTOS": [],
+			"gearActivityDTOs": {"1001": "unexpected"}
+		}]`)
+		_, complete := loadGearActivityAssignments(src)
+		if complete {
+			t.Fatal("complete = true, want false for non-array group value")
+		}
+	})
+
+	t.Run("scalar gearActivityDTOs sets complete false", func(t *testing.T) {
+		src := writeGarminGearFixture(t, `[{
+			"gearDTOS": [],
+			"gearActivityDTOs": "unexpected"
+		}]`)
+		_, complete := loadGearActivityAssignments(src)
+		if complete {
+			t.Fatal("complete = true, want false for scalar gearActivityDTOs")
+		}
+	})
+
+	t.Run("empty object and empty group keep complete true", func(t *testing.T) {
+		src := writeGarminGearFixture(t, `[{
+			"gearDTOS": [{"gearPk": 1001, "uuid": "11111111-1111-1111-1111-111111111111"}],
+			"gearActivityDTOs": {"1001": []}
+		}]`)
+		assignments, complete := loadGearActivityAssignments(src)
+		if !complete {
+			t.Fatal("complete = false, want true for empty group")
+		}
+		if len(assignments) != 0 {
+			t.Errorf("assignments = %#v, want empty", assignments)
+		}
+	})
+}
+
+func TestResolveGarminActivityGearFromGroupedAssignments(t *testing.T) {
+	db, userID := garminGearTestDB(t)
+	ctx := context.Background()
+
+	importSrc := writeGarminGearFixture(t, `[{
+		"gearDTOS": [
+			{"gearPk": 1001, "uuid": "aaaa1111-1111-1111-1111-111111111111", "gearTypeName": "Bike", "gearStatusName": "active", "customMakeModel": "UUID Bike"},
+			{"gearPk": 1002, "uuid": "", "gearTypeName": "Shoes", "gearStatusName": "active", "customMakeModel": "PK-Only Shoes"}
+		],
+		"gearActivityDTOs": {
+			"1001": [{"activityId": 5000001, "gearPk": 1001}],
+			"1002": [{"activityId": 5000002, "gearPk": 1002}]
+		}
+	}]`)
+
+	params := ImportParams{
+		DB:     db,
+		UserID: userID,
+		Source: importSrc,
+	}
+	res, err := (&GearImporter{}).Import(ctx, params)
+	if err != nil {
+		t.Fatalf("GearImporter.Import: %v", err)
+	}
+	if res.Imported != 2 || len(res.Errors) != 0 {
+		t.Fatalf("GearImporter.Import = %+v, want 2 imported, 0 errors", res)
+	}
+
+	// Pre-store gear 1003 under the pk: fallback while the assignment fixture
+	// also has a UUID for gear 1003 — verifies UUID-first, then pk: fallback.
+	pkFallbackGear, err := db.CreateGear(ctx, userID, &model.GearCreate{Name: "Legacy PK Bike", Type: "bike"})
+	if err != nil {
+		t.Fatalf("CreateGear pk fallback: %v", err)
+	}
+	if err := db.SetGearGarminID(ctx, pkFallbackGear.ID, "pk:1003"); err != nil {
+		t.Fatalf("SetGearGarminID: %v", err)
+	}
+
+	uuidGearID, err := db.FindGearIDByGarminID(ctx, userID, "aaaa1111-1111-1111-1111-111111111111")
+	if err != nil {
+		t.Fatalf("FindGearIDByGarminID uuid: %v", err)
+	}
+	pkOnlyGearID, err := db.FindGearIDByGarminID(ctx, userID, "pk:1002")
+	if err != nil {
+		t.Fatalf("FindGearIDByGarminID pk:1002: %v", err)
+	}
+
+	assignSrc := writeGarminGearFixture(t, `[{
+		"gearDTOS": [
+			{"gearPk": 1001, "uuid": "aaaa1111-1111-1111-1111-111111111111", "gearTypeName": "Bike", "gearStatusName": "active", "customMakeModel": "UUID Bike"},
+			{"gearPk": 1002, "uuid": "", "gearTypeName": "Shoes", "gearStatusName": "active", "customMakeModel": "PK-Only Shoes"},
+			{"gearPk": 1003, "uuid": "bbbb3333-3333-3333-3333-333333333333", "gearTypeName": "Bike", "gearStatusName": "active", "customMakeModel": "Legacy PK Bike"}
+		],
+		"gearActivityDTOs": {
+			"1001": [{"activityId": 5000001, "gearPk": 1001}],
+			"1002": [{"activityId": 5000002, "gearPk": 1002}],
+			"1003": [{"activityId": 5000003, "gearPk": 1003}]
+		}
+	}]`)
+
+	assignments, complete := loadGearActivityAssignments(assignSrc)
+	if !complete {
+		t.Fatalf("loadGearActivityAssignments complete = false, want true")
+	}
+
+	got1, err := resolveGarminActivityGear(ctx, params, 5000001, assignments)
+	if err != nil || got1 != uuidGearID {
+		t.Fatalf("activity 5000001 resolved to %q (err=%v), want %q", got1, err, uuidGearID)
+	}
+	got2, err := resolveGarminActivityGear(ctx, params, 5000002, assignments)
+	if err != nil || got2 != pkOnlyGearID {
+		t.Fatalf("activity 5000002 resolved to %q (err=%v), want %q", got2, err, pkOnlyGearID)
+	}
+	got3, err := resolveGarminActivityGear(ctx, params, 5000003, assignments)
+	if err != nil || got3 != pkFallbackGear.ID {
+		t.Fatalf("activity 5000003 resolved to %q (err=%v), want %q", got3, err, pkFallbackGear.ID)
+	}
+}
+
+func TestCompareGarminGearPKKeysIsTransitive(t *testing.T) {
+	keys := []string{"9", "10", "1a", "2", "02", "b", "1"}
+	// Verify strict weak ordering transitivity over all triples.
+	for _, a := range keys {
+		for _, b := range keys {
+			for _, c := range keys {
+				if compareGarminGearPKKeys(a, b) < 0 && compareGarminGearPKKeys(b, c) < 0 {
+					if compareGarminGearPKKeys(a, c) >= 0 {
+						t.Fatalf("non-transitive order: %q < %q < %q, but compare(%q, %q) = %d",
+							a, b, c, a, c, compareGarminGearPKKeys(a, c))
+					}
+				}
+			}
+		}
+	}
+	sorted := slices.Clone(keys)
+	slices.SortFunc(sorted, compareGarminGearPKKeys)
+	want := []string{"1", "02", "2", "9", "10", "1a", "b"}
+	if !slices.Equal(sorted, want) {
+		t.Fatalf("sorted keys = %#v, want %#v", sorted, want)
+	}
+}
+
+func TestGarminGearAndAssignmentsReadAllFilesAndTrimUUID(t *testing.T) {
+	db, userID := garminGearTestDB(t)
+	ctx := context.Background()
+
+	dir := t.TempDir()
+	fitnessDir := filepath.Join(dir, "DI_CONNECT", "DI-Connect-Fitness")
+	if err := os.MkdirAll(fitnessDir, 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	file1 := `[{
+		"gearDTOS": [
+			{"gearPk": 1001, "uuid": "  aaaa1111-1111-1111-1111-111111111111  ", "gearTypeName": "Bike", "gearStatusName": "active", "customMakeModel": "File 1 Bike"}
+		],
+		"gearActivityDTOs": {
+			"1001": [{"activityId": 5000011, "gearPk": 1001}]
+		}
+	}]`
+	file2 := `[{
+		"gearDTOS": [
+			{"gearPk": 2002, "uuid": "bbbb2222-2222-2222-2222-222222222222", "gearTypeName": "Shoes", "gearStatusName": "active", "customMakeModel": "File 2 Shoes"}
+		],
+		"gearActivityDTOs": {
+			"2002": [{"activityId": 5000012, "gearPk": 2002}]
+		}
+	}]`
+	if err := os.WriteFile(filepath.Join(fitnessDir, "part1_gear.json"), []byte(file1), 0o644); err != nil {
+		t.Fatalf("write part1: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(fitnessDir, "part2_gear.json"), []byte(file2), 0o644); err != nil {
+		t.Fatalf("write part2: %v", err)
+	}
+
+	src := NewDirSource(dir)
+	gearImp := &GearImporter{}
+	ok, count, err := gearImp.Detect(src)
+	if err != nil || !ok || count != 2 {
+		t.Fatalf("Detect = (%v, %d, %v), want (true, 2, nil)", ok, count, err)
+	}
+
+	params := ImportParams{DB: db, UserID: userID, Source: src}
+	res, err := gearImp.Import(ctx, params)
+	if err != nil || res.Imported != 2 || len(res.Errors) != 0 {
+		t.Fatalf("Import = %+v (err=%v), want 2 imported, 0 errors", res, err)
+	}
+
+	bikeID, err := db.FindGearIDByGarminID(ctx, userID, "aaaa1111-1111-1111-1111-111111111111")
+	if err != nil {
+		t.Fatalf("FindGearIDByGarminID trimmed uuid: %v", err)
+	}
+	shoesID, err := db.FindGearIDByGarminID(ctx, userID, "bbbb2222-2222-2222-2222-222222222222")
+	if err != nil {
+		t.Fatalf("FindGearIDByGarminID second file: %v", err)
+	}
+
+	assignments, complete := loadGearActivityAssignments(src)
+	if !complete {
+		t.Fatal("complete = false, want true")
+	}
+	if got, err := resolveGarminActivityGear(ctx, params, 5000011, assignments); err != nil || got != bikeID {
+		t.Fatalf("activity 5000011 resolved to %q (err=%v), want %q", got, err, bikeID)
+	}
+	if got, err := resolveGarminActivityGear(ctx, params, 5000012, assignments); err != nil || got != shoesID {
+		t.Fatalf("activity 5000012 resolved to %q (err=%v), want %q", got, err, shoesID)
+	}
+}
+
+func syntheticTCX(sport string, start time.Time) []byte {
+	t0 := start.UTC().Format(time.RFC3339)
+	t1 := start.UTC().Add(time.Minute).Format(time.RFC3339)
+	return []byte(fmt.Sprintf(`<?xml version="1.0" encoding="UTF-8"?>
+<TrainingCenterDatabase xmlns="http://www.garmin.com/xmlschemas/TrainingCenterDatabase/v2">
+  <Activities>
+    <Activity Sport="%s">
+      <Id>%s</Id>
+      <Lap StartTime="%s">
+        <TotalTimeSeconds>60.0</TotalTimeSeconds>
+        <DistanceMeters>150.0</DistanceMeters>
+        <Intensity>Active</Intensity>
+        <TriggerMethod>Manual</TriggerMethod>
+        <Track>
+          <Trackpoint>
+            <Time>%s</Time>
+            <Position><LatitudeDegrees>10.0000</LatitudeDegrees><LongitudeDegrees>20.0000</LongitudeDegrees></Position>
+            <DistanceMeters>0.0</DistanceMeters>
+          </Trackpoint>
+          <Trackpoint>
+            <Time>%s</Time>
+            <Position><LatitudeDegrees>10.0010</LatitudeDegrees><LongitudeDegrees>20.0010</LongitudeDegrees></Position>
+            <DistanceMeters>150.0</DistanceMeters>
+          </Trackpoint>
+        </Track>
+      </Lap>
+    </Activity>
+  </Activities>
+</TrainingCenterDatabase>`, sport, t0, t0, t0, t1))
+}
+
+func writeGarminActivitiesZip(t *testing.T, dir string, files map[string][]byte) {
+	t.Helper()
+	zipPath := filepath.Join(dir, "DI_CONNECT", "DI-Connect-Uploaded-Files", "UploadedFiles_0-_Part1.zip")
+	if err := os.MkdirAll(filepath.Dir(zipPath), 0o755); err != nil {
+		t.Fatalf("mkdir zip dir: %v", err)
+	}
+	f, err := os.Create(zipPath)
+	if err != nil {
+		t.Fatalf("create zip: %v", err)
+	}
+	zw := zip.NewWriter(f)
+	for name, content := range files {
+		w, err := zw.Create(name)
+		if err != nil {
+			t.Fatalf("create zip entry %s: %v", name, err)
+		}
+		if _, err := w.Write(content); err != nil {
+			t.Fatalf("write zip entry %s: %v", name, err)
+		}
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatalf("close zip writer: %v", err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatalf("close zip file: %v", err)
+	}
+}
+
+func writeGarminFitnessFile(t *testing.T, dir, name, content string) {
+	t.Helper()
+	full := filepath.Join(dir, "DI_CONNECT", "DI-Connect-Fitness", name)
+	if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+		t.Fatalf("mkdir fitness dir: %v", err)
+	}
+	if err := os.WriteFile(full, []byte(content), 0o644); err != nil {
+		t.Fatalf("write %s: %v", name, err)
+	}
+}
+
+func TestActivitiesImporterLinksGearAndClearsUnavailableSource(t *testing.T) {
+	start := time.Date(2026, 5, 1, 8, 0, 0, 0, time.UTC)
+
+	t.Run("valid assignment survives a malformed sibling", func(t *testing.T) {
+		db, userID := garminGearTestDB(t)
+		ctx := context.Background()
+		svc := importer.NewService(db, nil, nil)
+		t.Cleanup(svc.Close)
+
+		dir := t.TempDir()
+		writeGarminActivitiesZip(t, dir, map[string][]byte{
+			"athlete@example.com_9900001_ride.tcx": syntheticTCX("Biking", start),
+		})
+		writeGarminFitnessFile(t, dir, "athlete_summarizedActivities.json", fmt.Sprintf(`[{
+			"summarizedActivitiesExport": [
+				{"activityId": 5000001, "startTimeGmt": %d}
+			]
+		}]`, start.UnixMilli()))
+		writeGarminFitnessFile(t, dir, "athlete_gear.json", `[{
+			"gearDTOS": [
+				{"gearPk": 1001, "uuid": "aaaa1111-1111-1111-1111-111111111111", "gearTypeName": "Bike", "gearStatusName": "active", "customMakeModel": "Test Road Bike"}
+			],
+			"gearActivityDTOs": {
+				"1001": [{"activityId": 5000001, "gearPk": 1001}, {"gearPk":1001}]
+			}
+		}]`)
+
+		params := ImportParams{
+			DB:            db,
+			UserID:        userID,
+			Source:        NewDirSource(dir),
+			ImportService: svc,
+		}
+		if res, err := (&GearImporter{}).Import(ctx, params); err != nil || res.Imported != 1 {
+			t.Fatalf("GearImporter.Import = %+v (err=%v), want 1 imported", res, err)
+		}
+		actRes, err := (&ActivitiesImporter{}).Import(ctx, params)
+		if err != nil || actRes.Imported != 1 || len(actRes.Errors) != 0 {
+			t.Fatalf("ActivitiesImporter.Import = %+v (err=%v), want 1 imported, 0 errors", actRes, err)
+		}
+
+		bikeID, err := db.FindGearIDByGarminID(ctx, userID, "aaaa1111-1111-1111-1111-111111111111")
+		if err != nil {
+			t.Fatalf("FindGearIDByGarminID: %v", err)
+		}
+		activityID, err := db.GetActivityIDByGarminID(ctx, userID, 5000001)
+		if err != nil {
+			t.Fatalf("GetActivityIDByGarminID: %v", err)
+		}
+
+		assigned, err := db.ListActivityGearAssignments(ctx, userID, activityID)
+		if err != nil {
+			t.Fatalf("ListActivityGearAssignments: %v", err)
+		}
+		if len(assigned) != 1 || assigned[0].GearID != bikeID || assigned[0].RoleKey != "primary" {
+			t.Fatalf("assigned = %#v, want single primary bike %s", assigned, bikeID)
+		}
+
+		var gearUnavailable bool
+		if err := db.Pool.QueryRow(ctx,
+			`SELECT 'gear' = ANY(rule_unavailable_sources) FROM activities WHERE id = $1 AND user_id = $2`,
+			activityID, userID,
+		).Scan(&gearUnavailable); err != nil {
+			t.Fatalf("query rule_unavailable_sources: %v", err)
+		}
+		if gearUnavailable {
+			t.Fatal("rule_unavailable_sources contains 'gear', want available")
+		}
+	})
+
+	t.Run("malformed gear file leaves activity unlinked and marks gear source unavailable", func(t *testing.T) {
+		db, userID := garminGearTestDB(t)
+		ctx := context.Background()
+		svc := importer.NewService(db, nil, nil)
+		t.Cleanup(svc.Close)
+
+		dir := t.TempDir()
+		writeGarminActivitiesZip(t, dir, map[string][]byte{
+			"athlete@example.com_9900002_ride.tcx": syntheticTCX("Biking", start),
+		})
+		writeGarminFitnessFile(t, dir, "athlete_summarizedActivities.json", fmt.Sprintf(`[{
+			"summarizedActivitiesExport": [
+				{"activityId": 5000002, "startTimeGmt": %d}
+			]
+		}]`, start.UnixMilli()))
+		writeGarminFitnessFile(t, dir, "athlete_gear.json", `[{
+			"gearDTOS": [
+				{"gearPk": 1001, "uuid": "aaaa1111-1111-1111-1111-111111111111", "gearTypeName": "Bike", "gearStatusName": "active", "customMakeModel": "Test Road Bike"}
+			],
+			"gearActivityDTOs": {
+				"1001": [{"gearPk": 1001}]
+			}
+		}]`)
+
+		params := ImportParams{
+			DB:            db,
+			UserID:        userID,
+			Source:        NewDirSource(dir),
+			ImportService: svc,
+		}
+		if _, err := (&GearImporter{}).Import(ctx, params); err != nil {
+			t.Fatalf("GearImporter.Import: %v", err)
+		}
+		actRes, err := (&ActivitiesImporter{}).Import(ctx, params)
+		if err != nil || actRes.Imported != 1 || len(actRes.Errors) != 0 {
+			t.Fatalf("ActivitiesImporter.Import = %+v (err=%v), want 1 imported, 0 errors", actRes, err)
+		}
+		activityID, err := db.GetActivityIDByGarminID(ctx, userID, 5000002)
+		if err != nil {
+			t.Fatalf("GetActivityIDByGarminID: %v", err)
+		}
+		assigned, err := db.ListActivityGearAssignments(ctx, userID, activityID)
+		if err != nil {
+			t.Fatalf("ListActivityGearAssignments: %v", err)
+		}
+		if len(assigned) != 0 {
+			t.Fatalf("assigned = %#v, want none on malformed gear file", assigned)
+		}
+		var gearUnavailable bool
+		if err := db.Pool.QueryRow(ctx,
+			`SELECT 'gear' = ANY(rule_unavailable_sources) FROM activities WHERE id = $1 AND user_id = $2`,
+			activityID, userID,
+		).Scan(&gearUnavailable); err != nil {
+			t.Fatalf("query rule_unavailable_sources: %v", err)
+		}
+		if !gearUnavailable {
+			t.Fatal("rule_unavailable_sources missing 'gear', want unavailable on malformed gear file")
+		}
+	})
+}

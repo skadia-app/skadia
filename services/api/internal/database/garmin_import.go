@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
 // --- Garmin Import Jobs ---
@@ -230,17 +231,46 @@ func (db *DB) SetGearGarminID(ctx context.Context, gearID, garminGearID string) 
 	return err
 }
 
-// GearExistsByGarminID returns true if the user already has a gear item with this Garmin ID.
-func (db *DB) GearExistsByGarminID(ctx context.Context, userID, garminGearID string) (bool, error) {
-	var exists bool
-	err := db.Pool.QueryRow(ctx,
-		`SELECT EXISTS(SELECT 1 FROM gear WHERE user_id = $1 AND garmin_gear_id = $2)`,
-		userID, garminGearID,
-	).Scan(&exists)
-	if err != nil {
-		return false, err
+// ImportGarminGear resolves the same ordered UUID and PK candidates as
+// activity linking. Keep an existing PK key usable by older exports.
+func (db *DB) ImportGarminGear(ctx context.Context, userID string, keys []string, create *model.GearCreate, retired bool) (string, bool, error) {
+	if len(keys) == 0 || keys[0] == "" {
+		return "", false, fmt.Errorf("missing gear identifier")
 	}
-	return exists, nil
+	var id string
+	created := false
+	err := db.WithUserTx(ctx, userID, func(tx pgx.Tx) error {
+		// Serialize fallback and UUID lookups even when the keys differ.
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('garmin_gear:' || $1,0))`, userID); err != nil {
+			return err
+		}
+		err := tx.QueryRow(ctx, `SELECT id FROM gear WHERE user_id=$1 AND garmin_gear_id=ANY($2::text[])
+			ORDER BY array_position($2::text[],garmin_gear_id) LIMIT 1`, userID, keys).Scan(&id)
+		if !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
+		item, err := db.CreateGearTx(ctx, tx, userID, create)
+		if err != nil {
+			return err
+		}
+		id = item.ID
+		if err := tx.QueryRow(ctx, `UPDATE gear SET garmin_gear_id=$3 WHERE id=$1 AND user_id=$2 RETURNING id`, id, userID, keys[0]).Scan(&id); err != nil {
+			return err
+		}
+		created = true
+		if retired {
+			return db.UpdateGearStatusTx(ctx, tx, id, userID, "retired")
+		}
+		return nil
+	})
+	if isUniqueViolation(err, "uq_gear_garmin_id") {
+		id, err = db.FindGearIDByGarminID(ctx, userID, keys[0])
+		created = false
+	}
+	if err != nil {
+		return "", false, fmt.Errorf("import gear: %w", err)
+	}
+	return id, created, nil
 }
 
 // FindGearIDByGarminID returns the local gear ID for a Garmin gear identifier.
