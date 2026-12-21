@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest'
 
-import { gearSchemaLabel, gearSchemaLabelCandidates } from './gearSchemaHelpers'
+import { gearSchema } from './generatedGearSchema'
+import {
+  assignmentRoleLabel,
+  gearSchemaLabel,
+  gearSchemaLabelCandidates,
+  gearTypeDefaultsToPrimary,
+} from './gearSchemaHelpers'
 
 describe('gearSchemaLabel', () => {
   it('uses localized labels before falling back to labelDe', () => {
@@ -39,5 +45,25 @@ describe('gearSchemaLabel', () => {
         },
       }),
     ).toEqual(['Rahmenmaterial', 'Frame material', 'Matériau du cadre', 'Materiale telaio', 'Material del cuadro'])
+  })
+})
+
+describe('assignmentRoleLabel', () => {
+  it('localizes assignment roles from the schema', () => {
+    expect(assignmentRoleLabel(gearSchema, 'additional', 'en')).toBe('Additional')
+    expect(assignmentRoleLabel(gearSchema, 'worn', 'fr')).toBe('Porté')
+    expect(assignmentRoleLabel(gearSchema, 'primary', 'de')).toBe('Hauptausrüstung')
+  })
+
+  it('returns undefined for an unknown role', () => {
+    expect(assignmentRoleLabel(gearSchema, 'not-a-role', 'en')).toBeUndefined()
+  })
+})
+
+describe('gearTypeDefaultsToPrimary', () => {
+  it('is true for bikes and false for worn gear or unknown types', () => {
+    expect(gearTypeDefaultsToPrimary(gearSchema, 'bike.road')).toBe(true)
+    expect(gearTypeDefaultsToPrimary(gearSchema, 'helmet')).toBe(false)
+    expect(gearTypeDefaultsToPrimary(gearSchema, 'not-a-type')).toBe(false)
   })
 })

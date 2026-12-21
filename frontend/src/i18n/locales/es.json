@@ -3740,10 +3740,26 @@
     "none": "Sin equipo",
     "choose": "Elegir equipo",
     "noActiveGear": "No hay equipo activo disponible",
+    "matchingSport": "Para {{sport}}",
+    "unrestrictedGear": "Sin deporte",
+    "otherGear": "Otro equipo",
     "updating": "Actualizando equipo...",
     "remove": "Quitar {{name}}",
+    "makePrimary": "Establecer como equipo principal",
+    "makePrimaryFor": "Establecer {{name}} como equipo principal",
+    "conflicts": {
+      "distance_m_override": "distancia en m",
+      "moving_time_s_override": "tiempo en movimiento en s",
+      "quantity": "cantidad",
+      "interval": "inicio y fin en s",
+      "start_offset_s": "desfase inicial en s",
+      "end_offset_s": "desfase final en s",
+      "slot_key": "posición",
+      "attributes": "propiedades"
+    },
     "errors": {
-      "addFailed": "No se pudo añadir el equipo.",
+      "conflict": "Hay valores distintos de {{field}} para {{name}}{{values}}. Las asignaciones no han cambiado.",
+      "updateFailed": "No se pudo actualizar la asignación del equipo.",
       "endpointUnavailable": "El endpoint API todavía no está disponible en el backend en ejecución.",
       "retry": "Inténtalo de nuevo."
     }

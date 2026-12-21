@@ -178,12 +178,27 @@ func readUsage(ctx context.Context, tx pgx.Tx, userID, id string) (usageTotals, 
 	return t, err
 }
 
-func lockGear(ctx context.Context, tx pgx.Tx, userID string, ids []string) ([]string, error) {
-	rows, err := tx.Query(ctx, `SELECT id::text FROM gear WHERE user_id=$1 AND id=ANY($2::uuid[]) ORDER BY id FOR UPDATE`, userID, ids)
+// lockGear locks the union in one order and returns only owned requested IDs,
+// not lock-only rows that a later assignment trigger can need.
+func lockGear(ctx context.Context, tx pgx.Tx, userID string, ids []string, lockOnly ...string) ([]string, error) {
+	rows, err := tx.Query(ctx, `SELECT id::text, COALESCE(id=ANY($2::uuid[]), false)
+		FROM gear WHERE user_id=$1 AND id=ANY($2::uuid[] || $3::uuid[]) ORDER BY id FOR UPDATE`, userID, ids, lockOnly)
 	if err != nil {
 		return nil, err
 	}
-	return pgx.CollectRows(rows, pgx.RowTo[string])
+	defer rows.Close()
+	var owned []string
+	for rows.Next() {
+		var id string
+		var requested bool
+		if err := rows.Scan(&id, &requested); err != nil {
+			return nil, err
+		}
+		if requested {
+			owned = append(owned, id)
+		}
+	}
+	return owned, rows.Err()
 }
 
 // RenewRuleGearHandoff reasserts the exact pending identity under the activity
@@ -211,7 +226,7 @@ func (db *DB) BeginRuleGearImport(ctx context.Context, userID, activityID, impor
 		if importedGearID == "" {
 			return nil
 		}
-		_, _, err := SetPrimaryGearForActivityRespectingUserTx(ctx, tx, activityID, userID, importedGearID, "import")
+		_, err := setImportPrimaryGear(ctx, tx, userID, activityID, importedGearID, "import")
 		return err
 	})
 }
@@ -304,27 +319,49 @@ func clearAbandonedGear(ctx context.Context, tx pgx.Tx, userID, except string, i
 }
 
 func (db *DB) refreshUsage(ctx context.Context, userID, activityID string, requested []string, deliver bool) error {
-	return db.changeAndRefreshUsage(ctx, userID, activityID, requested, deliver, nil)
+	return db.changeAndRefreshKnownUsage(ctx, userID, activityID, requested, deliver, nil)
 }
 
 // An immediate primary assignment and its usage totals must commit together.
 // Lock the activity before reading the old primary, then lock both gear rows
 // in the same order used by import completion before changing any references.
-func (db *DB) changeAndRefreshUsage(ctx context.Context, userID, activityID string, requested []string, deliver bool, assign func(pgx.Tx) (bool, error)) error {
+func (db *DB) changeAndRefreshKnownUsage(ctx context.Context, userID, activityID string, requested []string, deliver bool, assign func(pgx.Tx) (bool, error)) error {
+	return db.changeAndRefreshUsage(ctx, userID, activityID, requested, deliver, nil, assign)
+}
+
+func lockActivityForGearChange(ctx context.Context, tx pgx.Tx, userID, activityID string, ids []string, resolve func(pgx.Tx) ([]string, error)) (refresh, pending []string, err error) {
+	if err := tx.QueryRow(ctx, `SELECT rule_pending_gear_ids::text[] FROM activities WHERE user_id=$1 AND id=$2 FOR UPDATE`, userID, activityID).Scan(&pending); err != nil {
+		return nil, nil, err
+	}
+	var current string
+	err = tx.QueryRow(ctx, `SELECT gear_id::text FROM activity_gear_assignments
+				WHERE user_id=$1 AND activity_id=$2 AND role_key='primary' FOR UPDATE`, userID, activityID).Scan(&current)
+	if err == nil {
+		ids = append(ids, current)
+	} else if !errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil, err
+	}
+	if resolve != nil {
+		extra, err := resolve(tx)
+		if err != nil {
+			return nil, nil, err
+		}
+		ids = append(ids, extra...)
+	}
+	return ids, pending, nil
+}
+
+// Resolve assignment-dependent gear IDs under the activity lock before
+// acquiring the sorted gear locks. An earlier read can miss concurrent adds.
+func (db *DB) changeAndRefreshUsage(ctx context.Context, userID, activityID string, requested []string, deliver bool, resolve func(pgx.Tx) ([]string, error), assign func(pgx.Tx) (bool, error)) error {
 	var hooks []queuedGearHook
 	err := db.WithUserTx(ctx, userID, func(tx pgx.Tx) error {
 		ids := slices.DeleteFunc(slices.Clone(requested), func(id string) bool { return id == "" })
+		var pendingIDs []string
 		if assign != nil {
-			var exists bool
-			if err := tx.QueryRow(ctx, `SELECT true FROM activities WHERE user_id=$1 AND id=$2 FOR UPDATE`, userID, activityID).Scan(&exists); err != nil {
-				return err
-			}
-			var current string
-			err := tx.QueryRow(ctx, `SELECT gear_id::text FROM activity_gear_assignments
-				WHERE user_id=$1 AND activity_id=$2 AND role_key='primary' FOR UPDATE`, userID, activityID).Scan(&current)
-			if err == nil {
-				ids = append(ids, current)
-			} else if !errors.Is(err, pgx.ErrNoRows) {
+			var err error
+			ids, pendingIDs, err = lockActivityForGearChange(ctx, tx, userID, activityID, ids, resolve)
+			if err != nil {
 				return err
 			}
 		} else if activityID != "" {
@@ -340,7 +377,11 @@ func (db *DB) changeAndRefreshUsage(ctx context.Context, userID, activityID stri
 		if err != nil {
 			return err
 		}
-		ids, err = lockGear(ctx, tx, userID, append(ids, abandoned...))
+		// During import the assignment trigger also locks the activity's
+		// pending gear. Include it in the first sorted lock set to avoid
+		// taking a lower-ID lock after a higher one. Do not expand refresh
+		// or abandonment to pending-only gear.
+		ids, err = lockGear(ctx, tx, userID, append(ids, abandoned...), pendingIDs...)
 		if err != nil {
 			return err
 		}

@@ -120,7 +120,7 @@ export const gearSchema: GearSchema = {
       "labels": {
         "de": "Hauptausrüstung",
         "en": "Primary gear",
-        "es": "Equipamiento principal",
+        "es": "Equipo principal",
         "fr": "Équipement principal",
         "it": "Attrezzatura principale"
       },
@@ -156,7 +156,7 @@ export const gearSchema: GearSchema = {
       "labels": {
         "de": "Getragen",
         "en": "Worn",
-        "es": "Usado",
+        "es": "Puesto",
         "fr": "Porté",
         "it": "Indossata"
       },

@@ -8,12 +8,21 @@ import type { ActivityGearAssignment } from '@/api/types'
 import { addActivityGearAssignment, fetchActivity, removeActivityGearAssignment } from '@/api/activities'
 import { fetchGear } from '@/api/gear'
 import { getActiveSchema } from '@/lib/gearSchema'
-import { gearTypeLabel as schemaGearTypeLabel } from '@/lib/gearSchemaHelpers'
+import { partitionGearBySport, sportGroupsGear } from '@/lib/gearSportFit'
+import { normalizeSportTuple, PROMOTE_SUB_TYPE, sportLabel } from '@/lib/sportTaxonomy'
+import {
+  assignmentRoleLabel,
+  gearTypeDefaultsToPrimary,
+  gearTypeLabel as schemaGearTypeLabel,
+} from '@/lib/gearSchemaHelpers'
 import { isSupportedLanguage, localeForLanguage, type SupportedLanguage, FALLBACK_LANGUAGE } from '@/i18n/languages'
 
 interface ActivityGearSectionProps {
   activityId: string
   assignments?: ActivityGearAssignment[]
+  /** Activity sport; the picker lists gear meant for it first, then all other gear. */
+  sportType?: string | null
+  subType?: string | null
 }
 
 function currentLanguage(language: string): SupportedLanguage {
@@ -25,7 +34,12 @@ function gearTypeLabel(type: string, language: SupportedLanguage): string {
   return schemaGearTypeLabel(getActiveSchema(), type, language)
 }
 
-export default function ActivityGearSection({ activityId, assignments = [] }: ActivityGearSectionProps) {
+export default function ActivityGearSection({
+  activityId,
+  assignments = [],
+  sportType,
+  subType,
+}: ActivityGearSectionProps) {
   const queryClient = useQueryClient()
   const { t, i18n } = useTranslation()
   const language = currentLanguage(i18n.language)
@@ -39,16 +53,51 @@ export default function ActivityGearSection({ activityId, assignments = [] }: Ac
     staleTime: 60_000,
   })
 
+  function activitySportLabel(): string {
+    const tuple = normalizeSportTuple(sportType ?? '', subType ?? null)
+    return sportLabel(tuple.sportType, PROMOTE_SUB_TYPE.has(tuple.sportType) ? tuple.subType : null, { language })
+  }
+
   const assignedGearIds = new Set(assignments.map(a => a.gear_id))
-  const selectableGear = (gearList ?? [])
+  const primaryGearId = assignments.find(a => a.role_key === 'primary')?.gear_id
+  const availableGear = (gearList ?? [])
     .filter(g => !g.is_retired)
     .filter(g => !assignedGearIds.has(g.id))
     .sort((a, b) => a.name.localeCompare(b.name, locale))
+  const groupedGear = partitionGearBySport(availableGear, sportType, subType)
+  const gearGroups = sportGroupsGear(sportType, subType)
+    ? [
+        {
+          key: 'matching',
+          label: t('activityGear.matchingSport', { sport: activitySportLabel() }),
+          gear: groupedGear.matching,
+        },
+        { key: 'unrestricted', label: t('activityGear.unrestrictedGear'), gear: groupedGear.unrestricted },
+        { key: 'other', label: t('activityGear.otherGear'), gear: groupedGear.other },
+      ].filter(group => group.gear.length > 0)
+    : []
 
   const refreshActivity = async () => {
     const updated = await fetchActivity(activityId)
     setActivityDetail(queryClient, activityId, updated)
     queryClient.invalidateQueries({ queryKey: ['gear-list'] })
+  }
+
+  function assignmentError(error: unknown) {
+    if (!(error instanceof ApiError) || error.status !== 409 || error.json?.error !== 'gear_assignment_conflict') {
+      setErrorMessage(t('activityGear.errors.retry'))
+      return
+    }
+    const details = error.json.details as { gear_id?: string; field?: string; values?: unknown } | undefined
+    const item = assignments.find(a => a.gear_id === details?.gear_id)
+    const name = item?.gear_name ?? gearList?.find(g => g.id === details?.gear_id)?.name
+    if (name && details?.field) {
+      const field = t(`activityGear.conflicts.${details.field}`)
+      const values = Array.isArray(details.values) ? details.values.join(' / ') : ''
+      setErrorMessage(t('activityGear.errors.conflict', { name, field, values: values ? ` (${values})` : '' }))
+      return
+    }
+    setErrorMessage(t('activityGear.errors.retry'))
   }
 
   const addMut = useMutation({
@@ -65,7 +114,7 @@ export default function ActivityGearSection({ activityId, assignments = [] }: Ac
         setErrorMessage(t('activityGear.errors.endpointUnavailable'))
         return
       }
-      setErrorMessage(t('activityGear.errors.retry'))
+      assignmentError(error)
     },
   })
 
@@ -75,12 +124,28 @@ export default function ActivityGearSection({ activityId, assignments = [] }: Ac
       setErrorMessage(null)
     },
     onSuccess: refreshActivity,
-    onError: () => {
-      setErrorMessage(t('activityGear.errors.retry'))
-    },
+    onError: assignmentError,
   })
 
-  const busy = addMut.isPending || removeMut.isPending
+  // Makes an assigned item the primary gear, whatever role it holds. The
+  // previous primary gear stays on the activity (as additional gear, or in its
+  // type's usual role such as worn), so nothing is lost and no dialog is needed.
+  const primaryMut = useMutation({
+    mutationFn: (gearId: string) => addActivityGearAssignment(activityId, gearId, 'primary'),
+    onMutate: () => {
+      setErrorMessage(null)
+    },
+    onSuccess: refreshActivity,
+    onError: assignmentError,
+  })
+
+  const busy = addMut.isPending || removeMut.isPending || primaryMut.isPending
+
+  const gearOption = (gear: (typeof availableGear)[number]) => (
+    <option key={gear.id} value={gear.id}>
+      {gear.name} ({gearTypeLabel(gear.type, language)})
+    </option>
+  )
 
   return (
     <div className="space-y-2">
@@ -117,8 +182,22 @@ export default function ActivityGearSection({ activityId, assignments = [] }: Ac
               </Link>
               <div className="flex items-center justify-between gap-1">
                 <span className="wrap-anywhere text-xs text-neutral-500 dark:text-neutral-400">
-                  {assignment.role_label || gearTypeLabel(assignment.gear_type, language)}
+                  {assignmentRoleLabel(getActiveSchema(), assignment.role_key, language) ||
+                    assignment.role_label ||
+                    gearTypeLabel(assignment.gear_type, language)}
                 </span>
+                {assignment.gear_id !== primaryGearId &&
+                  gearTypeDefaultsToPrimary(getActiveSchema(), assignment.gear_type) && (
+                    <button
+                      type="button"
+                      onClick={() => primaryMut.mutate(assignment.gear_id)}
+                      disabled={busy}
+                      className="ml-auto shrink-0 cursor-pointer text-xs text-accent-DEFAULT hover:underline disabled:opacity-50"
+                      aria-label={t('activityGear.makePrimaryFor', { name: assignment.gear_name })}
+                    >
+                      {t('activityGear.makePrimary')}
+                    </button>
+                  )}
                 <button
                   type="button"
                   onClick={() => removeMut.mutate(assignment.id)}
@@ -145,13 +224,15 @@ export default function ActivityGearSection({ activityId, assignments = [] }: Ac
               className="w-full rounded-md border border-neutral-200 bg-white px-2 py-1.5 text-sm text-neutral-900 outline-none focus:border-orange-400 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100"
             >
               <option value="">
-                {selectableGear.length ? t('activityGear.choose') : t('activityGear.noActiveGear')}
+                {availableGear.length ? t('activityGear.choose') : t('activityGear.noActiveGear')}
               </option>
-              {selectableGear.map(gear => (
-                <option key={gear.id} value={gear.id}>
-                  {gear.name} ({gearTypeLabel(gear.type, language)})
-                </option>
-              ))}
+              {gearGroups.length > 1
+                ? gearGroups.map(group => (
+                    <optgroup key={group.key} label={group.label}>
+                      {group.gear.map(gearOption)}
+                    </optgroup>
+                  ))
+                : availableGear.map(gearOption)}
             </select>
           )}
 
@@ -166,7 +247,7 @@ export default function ActivityGearSection({ activityId, assignments = [] }: Ac
               className="rounded-md bg-red-50 px-2 py-1.5 text-xs text-red-700 dark:bg-red-950/30 dark:text-red-300"
               role="alert"
             >
-              <div className="font-semibold">{t('activityGear.errors.addFailed')}</div>
+              <div className="font-semibold">{t('activityGear.errors.updateFailed')}</div>
               <div>{errorMessage}</div>
             </div>
           )}

@@ -3740,10 +3740,26 @@
     "none": "Aucun équipement",
     "choose": "Choisir un équipement",
     "noActiveGear": "Aucun équipement actif disponible",
+    "matchingSport": "Pour {{sport}}",
+    "unrestrictedGear": "Sans sport",
+    "otherGear": "Autre équipement",
     "updating": "Mise à jour de l'équipement...",
     "remove": "Retirer {{name}}",
+    "makePrimary": "Définir comme équipement principal",
+    "makePrimaryFor": "Définir {{name}} comme équipement principal",
+    "conflicts": {
+      "distance_m_override": "distance en m",
+      "moving_time_s_override": "temps en mouvement en s",
+      "quantity": "quantité",
+      "interval": "début et fin en s",
+      "start_offset_s": "décalage de début en s",
+      "end_offset_s": "décalage de fin en s",
+      "slot_key": "position",
+      "attributes": "propriétés"
+    },
     "errors": {
-      "addFailed": "L'équipement n'a pas pu être ajouté.",
+      "conflict": "Les valeurs de {{field}} diffèrent pour {{name}}{{values}}. Les affectations restent inchangées.",
+      "updateFailed": "Impossible de modifier l’affectation du matériel.",
       "endpointUnavailable": "L'endpoint API n'est pas encore disponible dans le backend en cours d'exécution.",
       "retry": "Réessaie."
     }

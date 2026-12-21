@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 	"strings"
 
@@ -73,25 +74,12 @@ func ClearPrimaryGearForActivityTx(ctx context.Context, q Querier, activityID st
 // row currently exists. Used by automation rules so manual assignments are not
 // overwritten by rule-driven defaults.
 func SetPrimaryGearForActivityIfUnsetTx(ctx context.Context, q Querier, activityID, gearID, source string) error {
-	if gearID == "" {
-		return fmt.Errorf("SetPrimaryGearForActivityIfUnsetTx: gearID must not be empty")
+	var owner string
+	if err := q.QueryRow(ctx, `SELECT user_id::text FROM activities WHERE id=$1 FOR UPDATE`, activityID).Scan(&owner); err != nil {
+		return fmt.Errorf("lock activity for default gear: %w", err)
 	}
-	if source == "" {
-		source = "rule"
-	}
-	_, err := q.Exec(ctx, `
-		INSERT INTO activity_gear_assignments
-			(id, user_id, activity_id, gear_id, role_key, source, quantity)
-		SELECT gen_random_uuid(), a.user_id, a.id, $2::uuid, 'primary', $3, 1
-		FROM activities a
-		WHERE a.id = $1::uuid
-		ON CONFLICT (activity_id) WHERE role_key = 'primary'
-		DO NOTHING
-	`, activityID, gearID, source)
-	if err != nil {
-		return fmt.Errorf("conditional set primary gear assignment: %w", err)
-	}
-	return nil
+	_, _, err := setAutomaticPrimaryGear(ctx, q, activityID, owner, gearID, source, true)
+	return err
 }
 
 // protectedPrimaryGearSources lists activity_gear_assignments.source values
@@ -119,27 +107,82 @@ func IsProtectedPrimaryGearSource(source string) bool {
 // a row was inserted or updated; oldGearID is the previous primary gear (""
 // when none existed).
 func SetPrimaryGearForActivityRespectingUserTx(ctx context.Context, q Querier, activityID, userID, gearID, source string) (changed bool, oldGearID string, err error) {
+	return setAutomaticPrimaryGear(ctx, q, activityID, userID, gearID, source, false)
+}
+
+// Imported gear is optional. Roll back only the automatic assignment change
+// on conflicting usage evidence; keep the outer import's gear registration.
+func setImportPrimaryGear(ctx context.Context, tx pgx.Tx, userID, activityID, gearID, source string) (bool, error) {
+	savepoint, err := tx.Begin(ctx)
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = savepoint.Rollback(ctx) }()
+	changed, _, err := SetPrimaryGearForActivityRespectingUserTx(ctx, savepoint, activityID, userID, gearID, source)
+	if err != nil {
+		conflict, ok := errors.AsType[*GearAssignmentConflict](err)
+		if !ok {
+			return false, err
+		}
+		if err := savepoint.Rollback(ctx); err != nil {
+			return false, fmt.Errorf("roll back conflicting import gear: %w", err)
+		}
+		slog.WarnContext(ctx, "skipped conflicting automatic gear assignment during import",
+			"activity_id", activityID, "field", conflict.Field, "source", source)
+		return false, nil
+	}
+	if err := savepoint.Commit(ctx); err != nil {
+		return false, err
+	}
+	return changed, nil
+}
+
+func setAutomaticPrimaryGear(ctx context.Context, q Querier, activityID, userID, gearID, source string, onlyIfUnset bool) (changed bool, oldGearID string, err error) {
 	if gearID == "" {
 		return false, "", fmt.Errorf("SetPrimaryGearForActivityRespectingUserTx: gearID must not be empty")
 	}
 	if source == "" {
 		source = "rule"
 	}
-	var existingSource string
+	// The importer and rule engine hold the activity lock. Keep the target
+	// row (including its usage overrides) if the item is already assigned.
+	var primaryID, primaryType, existingSource string
 	err = q.QueryRow(ctx, `
-		SELECT gear_id::text, source
-		FROM activity_gear_assignments
-		WHERE activity_id = $1::uuid AND user_id = $2::uuid AND role_key = 'primary'
-		FOR UPDATE`, activityID, userID).Scan(&oldGearID, &existingSource)
-	switch {
-	case errors.Is(err, pgx.ErrNoRows):
-		oldGearID = ""
-	case err != nil:
+		SELECT a.id::text, a.gear_id::text, g.type, a.source
+		FROM activity_gear_assignments a JOIN gear g ON g.id=a.gear_id AND g.user_id=a.user_id
+		WHERE a.activity_id=$1 AND a.user_id=$2 AND a.role_key='primary'
+		FOR UPDATE OF a`, activityID, userID).Scan(&primaryID, &oldGearID, &primaryType, &existingSource)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return false, "", fmt.Errorf("read primary gear assignment: %w", err)
-	default:
-		if IsProtectedPrimaryGearSource(existingSource) || strings.EqualFold(oldGearID, gearID) {
+	}
+	if IsProtectedPrimaryGearSource(existingSource) || (onlyIfUnset && primaryID != "") {
+		return false, oldGearID, nil
+	}
+	var targetID, targetSource string
+	err = q.QueryRow(ctx, `
+		SELECT id::text, source FROM activity_gear_assignments
+		WHERE activity_id=$1 AND user_id=$2 AND gear_id=$3 AND role_key <> 'primary'
+		ORDER BY (source=ANY($4::text[])) DESC, created_at, id LIMIT 1 FOR UPDATE`, activityID, userID, gearID, protectedPrimaryGearSources).Scan(&targetID, &targetSource)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return false, oldGearID, fmt.Errorf("read secondary assignment: %w", err)
+	}
+	if IsProtectedPrimaryGearSource(targetSource) {
+		return false, oldGearID, nil
+	}
+	if strings.EqualFold(oldGearID, gearID) {
+		if targetID == "" {
 			return false, oldGearID, nil
 		}
+		return true, oldGearID, mergeGearAssignmentsTx(ctx, q, userID, activityID, gearID, primaryID)
+	}
+	if targetID != "" && primaryID != "" {
+		demoted, err := tryAutomaticGearDemotion(ctx, q, userID, activityID, primaryID, oldGearID, primaryType)
+		if err != nil || !demoted {
+			return false, oldGearID, err
+		}
+	}
+	if targetID != "" {
+		return true, oldGearID, promoteGearAssignmentTx(ctx, q, userID, activityID, gearID, targetID, source)
 	}
 	ct, err := q.Exec(ctx, `
 		INSERT INTO activity_gear_assignments
@@ -150,8 +193,12 @@ func SetPrimaryGearForActivityRespectingUserTx(ctx context.Context, q Querier, a
 		  AND EXISTS (SELECT 1 FROM gear g WHERE g.id = $3::uuid AND g.user_id = a.user_id)
 		ON CONFLICT (activity_id) WHERE role_key = 'primary'
 		DO UPDATE SET
+			id         = EXCLUDED.id,
+			created_at = EXCLUDED.created_at,
 			gear_id    = EXCLUDED.gear_id,
 			source     = EXCLUDED.source,
+			slot_key = NULL, quantity = 1, attributes = '{}', start_offset_s = NULL, end_offset_s = NULL,
+			distance_m_override = NULL, moving_time_s_override = NULL,
 			updated_at = now()
 		WHERE NOT (activity_gear_assignments.source = ANY($5::text[]))`,
 		activityID, userID, gearID, source, protectedPrimaryGearSources)
@@ -159,6 +206,23 @@ func SetPrimaryGearForActivityRespectingUserTx(ctx context.Context, q Querier, a
 		return false, oldGearID, fmt.Errorf("set primary gear assignment: %w", err)
 	}
 	return ct.RowsAffected() > 0, oldGearID, nil
+}
+
+func tryAutomaticGearDemotion(ctx context.Context, q Querier, userID, activityID, primaryID, oldGearID, primaryType string) (bool, error) {
+	// Demotion can retain one protected secondary role. Never choose
+	// between multiple protected roles on the user's behalf.
+	var multipleProtected bool
+	err := q.QueryRow(ctx, `SELECT count(*) > 1 FROM activity_gear_assignments
+			WHERE activity_id=$1 AND user_id=$2 AND gear_id=$3 AND role_key <> 'primary'
+			AND source=ANY($4::text[])`, activityID, userID, oldGearID, protectedPrimaryGearSources).Scan(&multipleProtected)
+	if err != nil {
+		return false, fmt.Errorf("check protected secondary roles: %w", err)
+	}
+	if multipleProtected {
+		return false, nil
+	}
+	err = demotePrimaryGearTx(ctx, q, userID, activityID, primaryID, oldGearID, primaryType, "")
+	return err == nil, err
 }
 
 // ClearPrimaryGearForActivityRespectingUserTx removes a non-protected primary
@@ -196,7 +260,7 @@ func (db *DB) AssignGearByRulesForActivity(ctx context.Context, userID, activity
 		return nil
 	}
 
-	return db.changeAndRefreshUsage(ctx, userID, activityID, []string{gearID}, false, func(tx pgx.Tx) (bool, error) {
+	return db.changeAndRefreshKnownUsage(ctx, userID, activityID, []string{gearID}, false, func(tx pgx.Tx) (bool, error) {
 		return true, SetPrimaryGearForActivityIfUnsetTx(ctx, tx, activityID, gearID, "rule")
 	})
 }
@@ -204,7 +268,7 @@ func (db *DB) AssignGearByRulesForActivity(ctx context.Context, userID, activity
 // AssignManualActivityGear records an explicit choice and delivers usage
 // notifications only after the assignment and totals have committed.
 func (db *DB) AssignManualActivityGear(ctx context.Context, userID, activityID, gearID string) error {
-	return db.changeAndRefreshUsage(ctx, userID, activityID, []string{gearID}, true, func(tx pgx.Tx) (bool, error) {
+	return db.changeAndRefreshKnownUsage(ctx, userID, activityID, []string{gearID}, true, func(tx pgx.Tx) (bool, error) {
 		var owned bool
 		if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM gear WHERE id=$1 AND user_id=$2)`, gearID, userID).Scan(&owned); err != nil {
 			return false, err
@@ -317,10 +381,15 @@ func (db *DB) applyRuleGearChange(ctx context.Context, userID, activityID, gearI
 			if err := registerGear(ctx, tx, userID, activityID, []string{gearID}); err != nil {
 				return err
 			}
-			return assign(tx)
+			if gearID == "" {
+				return assign(tx)
+			}
+			var err error
+			changed, err = setImportPrimaryGear(ctx, tx, userID, activityID, gearID, "rule")
+			return err
 		})
 	} else {
-		err = db.changeAndRefreshUsage(ctx, userID, activityID, []string{gearID}, false, func(tx pgx.Tx) (bool, error) {
+		err = db.changeAndRefreshKnownUsage(ctx, userID, activityID, []string{gearID}, false, func(tx pgx.Tx) (bool, error) {
 			err := assign(tx)
 			return changed, err
 		})

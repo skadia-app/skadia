@@ -12,6 +12,23 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ---
 
+## 2026-12-19
+
+### Fixed
+
+- Changing primary gear preserves compatible usage values for the same item. If assignments disagree, the change stops and activity details show the conflict. Imports and automation rules respect manual gear choices.
+- Adding gear to an activity no longer replaces its primary gear. A second bike, for example, is added alongside the existing one as additional gear. Setting an activity's gear through the assistant or `PATCH /api/v1/activities/{id}` no longer counts the activity twice for gear that was already on it.
+- The gear picker on an activity now lists gear for the activity's sport first, such as all cycling shoes for a ride, then gear without a sport, then all other gear. Gear without its own sports counts as made for the default sports of its gear type. Any item can still be chosen. Gear API responses include these derived sports in a new read-only `effective_sport_predicates` field.
+- Gear roles on an activity, such as "Worn" or "Additional", now appear in the interface language instead of always in German.
+- `POST /api/v1/activities/{id}/gear-assignments` now answers an unknown `role_key` with 400 Bad Request instead of 500.
+
+### Added
+
+- Bikes, skis and other gear that is usually an activity's main gear can be set as the activity's primary gear with one click once they are on it, whatever role they hold there. The previous primary gear stays on the activity, as additional gear or in its usual role, such as worn for shoes.
+- Removing the primary gear from an activity makes the remaining main gear, such as a second bike or pair of skis, its primary gear when exactly one such item is left and it is listed as additional gear. With two or more, or when the remaining item is retired, the choice stays with you.
+
+---
+
 ## 2026-12-18
 
 ### Fixed

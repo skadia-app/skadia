@@ -921,3 +921,120 @@ func TestNewImportGearHandoffExpiresAndRetryResumes(t *testing.T) {
 		t.Fatalf("late postprocessing did not finish: %v", err)
 	}
 }
+
+func TestImportPromotesSecondaryGearOnce(t *testing.T) {
+	for _, scenario := range []string{"richer import", "active rule", "manual primary", "manual secondary"} {
+		t.Run(scenario, func(t *testing.T) {
+			e := newIVEnv(t)
+			bike, shoes := uuid.NewString(), uuid.NewString()
+			e.exec(`INSERT INTO gear(id,user_id,name,type,scope) VALUES
+				($1,$3,'Test bike','bike','bike'), ($2,$3,'Test shoes','shoes','shoes')`, bike, shoes, e.user)
+			data := &model.ActivityData{FileHash: "promote-gear", FileFormat: "fit", SportType: "cycling", StartedAt: ivStart,
+				EndedAt: ivStart.Add(time.Minute), ElapsedTimeS: 60, ImportGearID: bike}
+			id, _ := e.importNew(data, StrategySkip)
+			e.exec(`INSERT INTO activity_gear_assignments(user_id,activity_id,gear_id,role_key,source,quantity)
+				VALUES ($1,$2,$3,'worn','import',1)`, e.user, id, shoes)
+			wantRole, wantSource := "primary", "import"
+			data.ImportGearID = shoes
+			switch scenario {
+			case "active rule":
+				data.ImportGearID = bike
+				wantSource = "rule"
+				e.exec(`INSERT INTO automation_rules(user_id,name,trigger_event,is_active,apply_retroactively,conditions,actions)
+					VALUES ($1,'Select shoes','on_import',true,true,'[{"field":"sport_type","op":"eq","value":"cycling"}]', $2::jsonb)`,
+					e.user, `[{"action":"set_gear","params":{"gear_id":"`+shoes+`"}}]`)
+			case "manual primary":
+				e.exec(`UPDATE activity_gear_assignments SET source='user' WHERE activity_id=$1 AND gear_id=$2`, id, bike)
+				wantRole = "worn"
+			case "manual secondary":
+				e.exec(`UPDATE activity_gear_assignments SET source='user' WHERE activity_id=$1 AND gear_id=$2`, id, shoes)
+				wantRole, wantSource = "worn", "user"
+			}
+			data.ElapsedTimeS, data.MovingTimeS, data.DistanceM, data.ElevationGainM, data.ElevationLossM = 120, 110, 400, 12, 8
+			data.EndedAt = ivStart.Add(2 * time.Minute)
+			if got, _ := e.importNew(data, StrategyReplaceAll); got != id {
+				t.Fatal("expected replacement")
+			}
+			var count int
+			var ok bool
+			err := e.db.Pool.QueryRow(e.ctx, `SELECT count(*),bool_and(role_key=$3 AND source=$4)
+				FROM activity_gear_assignments WHERE activity_id=$1 AND gear_id=$2`, id, shoes, wantRole, wantSource).Scan(&count, &ok)
+			if err != nil || count != 1 || !ok {
+				t.Errorf("shoes rows=%d, want one %s from %s: %v", count, wantRole, wantSource, err)
+			}
+			checkSingleGearUsage(t, e, id, shoes)
+			if scenario == "manual primary" {
+				if err := e.db.Pool.QueryRow(e.ctx, `SELECT source='user' AND role_key='primary' FROM activity_gear_assignments WHERE activity_id=$1 AND gear_id=$2`, id, bike).Scan(&ok); err != nil || !ok {
+					t.Fatal("manual primary changed", err)
+				}
+			}
+		})
+	}
+}
+
+func TestImportKeepsAssignmentsWhenAutomaticGearConflicts(t *testing.T) {
+	for _, path := range []string{"imported gear", "import rule"} {
+		t.Run(path, func(t *testing.T) {
+			e := newIVEnv(t)
+			bike, shoes := uuid.NewString(), uuid.NewString()
+			e.exec(`INSERT INTO gear(id,user_id,name,type,scope) VALUES
+				($1,$3,'Test bike','bike','bike'), ($2,$3,'Test shoes','shoes','shoes')`, bike, shoes, e.user)
+			data := &model.ActivityData{FileHash: "gear-conflict", FileFormat: "fit", SportType: "cycling", StartedAt: ivStart,
+				EndedAt: ivStart.Add(time.Minute), ElapsedTimeS: 60, ImportGearID: bike}
+			id, status := e.importNew(data, StrategySkip)
+			if status != "created" {
+				t.Fatalf("initial import status=%q, want created", status)
+			}
+			e.exec(`INSERT INTO activity_gear_assignments(user_id,activity_id,gear_id,role_key,source,distance_m_override)
+				VALUES ($1,$2,$3,'worn','import',120), ($1,$2,$3,'carried','import',240)`, e.user, id, shoes)
+			var assignmentsBefore string
+			if err := e.db.Pool.QueryRow(e.ctx, `SELECT jsonb_agg(to_jsonb(g) ORDER BY g.id)::text
+				FROM activity_gear_assignments g WHERE activity_id=$1`, id).Scan(&assignmentsBefore); err != nil {
+				t.Fatalf("snapshot gear assignments: %v", err)
+			}
+			if path == "import rule" {
+				e.exec(`INSERT INTO automation_rules(user_id,name,trigger_event,is_active,apply_retroactively,conditions,actions)
+					VALUES ($1,'Select shoes','on_import',true,true,'[{"field":"sport_type","op":"eq","value":"cycling"}]', $2::jsonb)`,
+					e.user, `[{"action":"set_gear","params":{"gear_id":"`+shoes+`"}},{"action":"set_intensity","params":{"intensity":"locker"}}]`)
+			} else {
+				data.ImportGearID = shoes
+			}
+			data.ElapsedTimeS, data.MovingTimeS, data.DistanceM, data.ElevationGainM, data.ElevationLossM = 120, 110, 400, 12, 8
+			data.EndedAt = ivStart.Add(2 * time.Minute)
+			if got, status := e.importNew(data, StrategyReplaceAll); got != id || status != "replaced" {
+				t.Fatalf("replacement id=%q status=%q, want %q/replaced", got, status, id)
+			}
+			var complete bool
+			err := e.db.Pool.QueryRow(e.ctx, `SELECT elapsed_time_s=120 AND ended_at=$2
+				AND import_pending_hash IS NULL AND cardinality(rule_pending_gear_ids)=0
+				AND rule_gear_handoff_until IS NULL AND NOT ('processing'=ANY(rule_unavailable_sources))
+				AND (NOT $3::boolean OR intensity='locker')
+				FROM activities WHERE id=$1`, id, data.EndedAt, path == "import rule").Scan(&complete)
+			if err != nil || !complete {
+				t.Fatalf("replacement did not update and finalize the activity or apply the independent rule action: %v", err)
+			}
+			var intact bool
+			err = e.db.Pool.QueryRow(e.ctx, `SELECT count(*)=3 AND
+				count(*) FILTER (WHERE gear_id=$2 AND role_key='primary' AND source='import')=1 AND
+				count(*) FILTER (WHERE gear_id=$3 AND role_key='worn' AND source='import' AND distance_m_override=120)=1 AND
+				count(*) FILTER (WHERE gear_id=$3 AND role_key='carried' AND source='import' AND distance_m_override=240)=1 AND
+				jsonb_agg(to_jsonb(g) ORDER BY g.id)=$4::jsonb
+				FROM activity_gear_assignments g WHERE activity_id=$1`, id, bike, shoes, assignmentsBefore).Scan(&intact)
+			if err != nil || !intact {
+				t.Fatalf("conflicting automatic assignment changed existing gear: %v", err)
+			}
+		})
+	}
+}
+
+func checkSingleGearUsage(t *testing.T, e *ivEnv, id, gear string) {
+	t.Helper()
+	var ok bool
+	err := e.db.Pool.QueryRow(e.ctx, `SELECT g.total_activities=1 AND g.total_time_s=a.elapsed_time_s
+		AND g.total_moving_time_s=coalesce(a.moving_time_s,0) AND g.total_distance_m=coalesce(a.distance_m,0)
+		AND g.total_elevation_gain_m=coalesce(a.elevation_gain_m,0) AND g.total_elevation_loss_m=coalesce(a.elevation_loss_m,0)
+		FROM activities a JOIN gear g ON g.user_id=a.user_id WHERE a.id=$1 AND g.id=$2`, id, gear).Scan(&ok)
+	if err != nil || !ok {
+		t.Errorf("expected exactly one activity's usage: %v", err)
+	}
+}

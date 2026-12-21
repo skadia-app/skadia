@@ -3,7 +3,7 @@ version: 1
 assignment_roles:
   - key: primary
     label_de: Hauptausrüstung
-    labels: {de: Hauptausrüstung, en: Primary gear, fr: Équipement principal, it: Attrezzatura principale, es: Equipamiento principal}
+    labels: {de: Hauptausrüstung, en: Primary gear, fr: Équipement principal, it: Attrezzatura principale, es: Equipo principal}
     unique_per_activity: true
   - key: additional
     label_de: Zusatz
@@ -15,7 +15,7 @@ assignment_roles:
     unique_per_activity: false
   - key: worn
     label_de: Getragen
-    labels: {de: Getragen, en: Worn, fr: Porté, it: Indossata, es: Usado}
+    labels: {de: Getragen, en: Worn, fr: Porté, it: Indossata, es: Puesto}
     unique_per_activity: false
   - key: sensor
     label_de: Sensor

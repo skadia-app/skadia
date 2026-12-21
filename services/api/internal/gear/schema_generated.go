@@ -136,10 +136,10 @@ type GearSchema struct {
 // Schema is the compiled gear schema.
 var Schema = GearSchema{
 	AssignmentRoles: []AssignmentRole{
-		{Key: "primary", LabelDE: "Hauptausrüstung", Labels: localizedLabels("Hauptausrüstung", map[string]string{"de": "Hauptausrüstung", "en": "Primary gear", "es": "Equipamiento principal", "fr": "Équipement principal", "it": "Attrezzatura principale"}), UniquePerActivity: true},
+		{Key: "primary", LabelDE: "Hauptausrüstung", Labels: localizedLabels("Hauptausrüstung", map[string]string{"de": "Hauptausrüstung", "en": "Primary gear", "es": "Equipo principal", "fr": "Équipement principal", "it": "Attrezzatura principale"}), UniquePerActivity: true},
 		{Key: "additional", LabelDE: "Zusatz", Labels: localizedLabels("Zusatz", map[string]string{"de": "Zusatz", "en": "Additional", "es": "Adicional", "fr": "Complémentaire", "it": "Aggiuntiva"}), UniquePerActivity: false},
 		{Key: "carried", LabelDE: "Mitgeführt", Labels: localizedLabels("Mitgeführt", map[string]string{"de": "Mitgeführt", "en": "Carried", "es": "Llevado", "fr": "Transporté", "it": "Trasportata"}), UniquePerActivity: false},
-		{Key: "worn", LabelDE: "Getragen", Labels: localizedLabels("Getragen", map[string]string{"de": "Getragen", "en": "Worn", "es": "Usado", "fr": "Porté", "it": "Indossata"}), UniquePerActivity: false},
+		{Key: "worn", LabelDE: "Getragen", Labels: localizedLabels("Getragen", map[string]string{"de": "Getragen", "en": "Worn", "es": "Puesto", "fr": "Porté", "it": "Indossata"}), UniquePerActivity: false},
 		{Key: "sensor", LabelDE: "Sensor", Labels: localizedLabels("Sensor", map[string]string{"de": "Sensor", "en": "Sensor", "es": "Sensor", "fr": "Capteur", "it": "Sensore"}), UniquePerActivity: false},
 		{Key: "consumable", LabelDE: "Verbrauchsmaterial", Labels: localizedLabels("Verbrauchsmaterial", map[string]string{"de": "Verbrauchsmaterial", "en": "Consumable", "es": "Consumible", "fr": "Consommable", "it": "Materiale di consumo"}), UniquePerActivity: false},
 	},

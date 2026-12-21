@@ -684,6 +684,7 @@ type Gear struct {
 	Status                    string                      `json:"status"`
 	DefaultSportPredicates    []gear.GearDefaultPredicate `json:"default_sport_predicates"`
 	ApplicableSportPredicates []gear.GearDefaultPredicate `json:"applicable_sport_predicates"`
+	EffectiveSportPredicates  []gear.GearDefaultPredicate `json:"effective_sport_predicates"` // read-only, derived on read; see gear.EffectiveSportPredicates
 	Attributes                map[string]any              `json:"attributes,omitempty"`
 	Modifiers                 map[string]any              `json:"modifiers,omitempty"`
 	Notes                     *string                     `json:"notes,omitempty"`
@@ -1215,7 +1216,7 @@ type ActivityGearAssignment struct {
 	GearName  string  `json:"gear_name"`
 	GearType  string  `json:"gear_type"`
 	RoleKey   string  `json:"role_key"`
-	RoleLabel string  `json:"role_label"`
+	RoleLabel string  `json:"role_label"` // German schema label; clients localize from RoleKey
 	Quantity  float64 `json:"quantity"`
 }
 

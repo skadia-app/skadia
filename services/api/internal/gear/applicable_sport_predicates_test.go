@@ -234,3 +234,25 @@ func TestComputeApplicableSportPredicates_ModifierOverlayOnFallback(t *testing.T
 		}
 	}
 }
+
+func TestEffectiveSportPredicates(t *testing.T) {
+	stored := []GearDefaultPredicate{{SportType: "running"}}
+	if got := EffectiveSportPredicates(stored, "ski", nil); len(got) != 1 || got[0].SportType != "running" {
+		t.Fatalf("stored predicates = %#v, want them unchanged", got)
+	}
+
+	skis := EffectiveSportPredicates(nil, "ski", nil)
+	if len(skis) == 0 || skis[0].SportType != "alpine_skiing" {
+		t.Fatalf("skis without stored predicates = %#v, want the ski type defaults", skis)
+	}
+
+	runningShoes := EffectiveSportPredicates([]GearDefaultPredicate{}, "shoes.running", nil)
+	if len(runningShoes) != 1 || runningShoes[0].SportType != "running" {
+		t.Fatalf("running shoes without stored predicates = %#v, want running", runningShoes)
+	}
+
+	other := EffectiveSportPredicates(nil, "other", nil)
+	if other == nil || len(other) != 0 {
+		t.Fatalf("type without defaults = %#v, want an empty non-nil slice", other)
+	}
+}
