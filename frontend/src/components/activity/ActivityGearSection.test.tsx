@@ -157,12 +157,14 @@ describe('ActivityGearSection', () => {
           assignment('assignment-2', 'bike-b', 'Hotel Bike', 'bike.gravel', 'additional'),
           assignment('assignment-3', 'helmet', 'India Helmet', 'helmet', 'worn'),
           assignment('assignment-4', 'bike-c', 'Juliet Bike', 'bike', 'carried'),
+          assignment('assignment-5', 'bike-a', 'Golf Bike', 'bike.road', 'carried'),
         ]}
       />,
       { wrapper: wrapper(queryClient) },
     )
 
-    // Any role of a primary-default gear type, not only "additional".
+    // Any role of a primary-default gear type, unless the same item is already primary.
+    expect(screen.queryByRole('button', { name: 'Golf Bike als Hauptausrüstung setzen' })).not.toBeInTheDocument()
     const actions = screen.getAllByRole('button', { name: /als Hauptausrüstung setzen/ })
     expect(actions).toHaveLength(2)
     await user.click(screen.getByRole('button', { name: 'Hotel Bike als Hauptausrüstung setzen' }))

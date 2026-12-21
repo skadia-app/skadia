@@ -59,6 +59,7 @@ export default function ActivityGearSection({
   }
 
   const assignedGearIds = new Set(assignments.map(a => a.gear_id))
+  const primaryGearId = assignments.find(a => a.role_key === 'primary')?.gear_id
   const availableGear = (gearList ?? [])
     .filter(g => !g.is_retired)
     .filter(g => !assignedGearIds.has(g.id))
@@ -185,7 +186,7 @@ export default function ActivityGearSection({
                     assignment.role_label ||
                     gearTypeLabel(assignment.gear_type, language)}
                 </span>
-                {assignment.role_key !== 'primary' &&
+                {assignment.gear_id !== primaryGearId &&
                   gearTypeDefaultsToPrimary(getActiveSchema(), assignment.gear_type) && (
                     <button
                       type="button"

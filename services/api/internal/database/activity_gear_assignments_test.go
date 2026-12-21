@@ -11,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/skadia-app/skadia/services/api/internal/gear"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
@@ -894,6 +895,42 @@ func TestActivityGearConcurrentAddAndPrimaryChange(t *testing.T) {
 				assertGearRoles(t, db, user, id, map[string]string{second.ID: "primary"})
 			}
 		})
+	}
+}
+
+func TestActivityGearLocksPendingGearBeforeAssignment(t *testing.T) {
+	db, user := gearTestDB(t)
+	ctx := t.Context()
+	id := insertGearAssignmentTestActivity(t, db, user, "pending-gear-lock")
+	pending, err := db.CreateGear(ctx, user, &model.GearCreate{Name: "Pending bike", Type: "bike"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	requested, err := db.CreateGear(ctx, user, &model.GearCreate{Name: "New bike", Type: "bike"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Pool.Exec(ctx, `UPDATE activities SET rule_pending_gear_ids=ARRAY[$1::uuid],
+		rule_unavailable_sources=array_append(rule_unavailable_sources,'processing')
+		WHERE id=$2 AND user_id=$3`, pending.ID, id, user); err != nil {
+		t.Fatal(err)
+	}
+	err = db.changeAndRefreshKnownUsage(ctx, user, id, []string{requested.ID}, false, func(tx pgx.Tx) (bool, error) {
+		// A second connection must already see the pending row locked
+		// before the first transaction writes assignments or fires triggers.
+		observerCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+		defer cancel()
+		var lockedID string
+		err := db.Pool.QueryRow(observerCtx, `SELECT id::text FROM gear WHERE id=$1 AND user_id=$2 FOR UPDATE NOWAIT`,
+			pending.ID, user).Scan(&lockedID)
+		var pgErr *pgconn.PgError
+		if !errors.As(err, &pgErr) || pgErr.Code != "55P03" {
+			return false, fmt.Errorf("pending gear was not locked before assignment: %v", err)
+		}
+		return false, nil
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
 }
 
