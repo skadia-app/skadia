@@ -31,10 +31,12 @@ type recordingGroupRefreshTargets struct {
 }
 
 // loadRecordingGroupRefreshTargets collects the owner's gear assigned to
-// changed activities or their immediate children, and the GPS activities in
-// restoredIDs (flag went from secondary to not secondary). It
-// reads only activities and gear assignments, so callers may run it after a
-// cascade removed the membership rows they derived the IDs from.
+// changed activities, to the sources of changed fusion results or to the
+// immediate children of either, and the GPS activities in restoredIDs (flag
+// went from secondary to not secondary). It does not read group memberships,
+// so callers may run it after a cascade removed the rows they derived the IDs
+// from. Fusion memberships must still exist: the sources of a deleted result
+// are not found.
 //
 // Activities that become secondaries keep their heatmap rows: all recordings
 // of a group may be drawn on the heatmap, and counting each group once in
@@ -44,7 +46,21 @@ func loadRecordingGroupRefreshTargets(ctx context.Context, q Querier, userID str
 	if len(changedIDs) == 0 {
 		return targets, nil
 	}
-	gearIDs, err := loadGearIDsForUsageActivities(ctx, q, changedIDs, userID, true)
+	// Whether a fusion result is a secondary also decides whether its sources
+	// count.
+	rows, err := q.Query(ctx, `
+		SELECT id FROM unnest($1::text[]) AS changed(id)
+		UNION
+		SELECT source_id::text FROM activity_fusion_memberships
+		 WHERE user_id = $2 AND merged_id = ANY($1::text[]::uuid[])`, changedIDs, userID)
+	if err != nil {
+		return targets, fmt.Errorf("load fusion sources of recording group: %w", err)
+	}
+	affectedIDs, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return targets, fmt.Errorf("load fusion sources of recording group: %w", err)
+	}
+	gearIDs, err := loadGearIDsForUsageActivities(ctx, q, affectedIDs, userID, true)
 	if err != nil {
 		return targets, fmt.Errorf("load recording group gear: %w", err)
 	}

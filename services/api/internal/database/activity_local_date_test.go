@@ -62,7 +62,7 @@ func TestActivityAnalyticsUseISOOffsets(t *testing.T) {
 
 	if _, err := pool.Exec(ctx, `
 		CREATE TEMP VIEW activities AS
-		SELECT f.*, NULL::text AS id, NULL::text AS parent_id, false AS is_group_secondary, false AS exclude_lift_subtraction,
+		SELECT f.*, NULL::uuid AS id, NULL::uuid AS parent_id, false AS is_group_secondary, false AS exclude_lift_subtraction,
 			0::double precision AS elevation_gain_m, 0::double precision AS elevation_loss_m,
 			0 AS moving_time_s, 0 AS elapsed_time_s, 0 AS total_calories, 0 AS lift_count,
 			0::double precision AS lift_distance_m, 0::double precision AS lift_ascent_m,
@@ -74,7 +74,7 @@ func TestActivityAnalyticsUseISOOffsets(t *testing.T) {
 			('other', TIMESTAMPTZ '2026-01-02 08:00+00', NULL, 9000, 900)
 		) f(user_id, started_at, timezone, distance_m, tss);
 		CREATE TEMP VIEW activity_fusion_memberships AS
-		SELECT NULL::text AS merged_id, NULL::text AS source_id, NULL::text AS user_id WHERE false;
+		SELECT NULL::uuid AS merged_id, NULL::uuid AS source_id, NULL::text AS user_id WHERE false;
 		CREATE TEMP VIEW health_readiness_scores AS
 		SELECT 'rider'::text AS user_id, DATE '2026-01-03' AS calendar_date, 50::double precision AS hrv_weekly_avg_ms;
 	`); err != nil {

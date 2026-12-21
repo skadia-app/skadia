@@ -52,6 +52,18 @@ func (f visibilityFixture) membership(t *testing.T, merged, source string) {
 		VALUES ($1, $2, 'gps', $3), ($1, $2, 'hr', $3)`, merged, source, f.userID)
 }
 
+// group puts the activities into a recording group with the first as primary.
+func (f visibilityFixture) group(t *testing.T, primary string, others ...string) string {
+	t.Helper()
+	id := uuid.NewString()
+	f.exec(t, `INSERT INTO recording_groups (id, user_id, primary_activity_id, sport_type) VALUES ($1, $2, $3, 'cycling')`, id, f.userID, primary)
+	f.exec(t, `INSERT INTO recording_group_members (group_id, activity_id) SELECT $1, unnest($2::uuid[])`, id, append([]string{primary}, others...))
+	if err := f.db.SetRecordingGroupPrimary(t.Context(), f.userID, id, primary); err != nil {
+		t.Fatal(err)
+	}
+	return id
+}
+
 // assertCounted checks every aggregate against one counted recording.
 func (f visibilityFixture) assertCounted(t *testing.T, wantID string, wantDistance float64) {
 	t.Helper()
@@ -135,7 +147,7 @@ func TestAnalyticsCountHiddenRecordingsOnce(t *testing.T) {
 		f := newVisibilityFixture(t)
 		merged, source := f.activity(t, 20000), f.activity(t, 21000)
 		f.membership(t, merged, source)
-		f.exec(t, `UPDATE activities SET is_group_secondary = true WHERE id = $1`, source)
+		f.group(t, merged, source)
 		f.assertCounted(t, merged, 20000)
 	})
 
@@ -143,8 +155,51 @@ func TestAnalyticsCountHiddenRecordingsOnce(t *testing.T) {
 		f := newVisibilityFixture(t)
 		merged, source := f.activity(t, 20000), f.activity(t, 21000)
 		f.membership(t, merged, source)
-		f.exec(t, `UPDATE activities SET is_group_secondary = true WHERE id = $1`, merged)
+		f.group(t, source, merged)
 		f.assertCounted(t, source, 21000)
+	})
+
+	t.Run("group with a fused result dissolved", func(t *testing.T) {
+		f := newVisibilityFixture(t)
+		merged, first, second := f.activity(t, 20000), f.activity(t, 21000), f.activity(t, 22000)
+		f.membership(t, merged, first)
+		f.membership(t, merged, second)
+		f.assertCounted(t, merged, 20000)
+	})
+
+	t.Run("fused result grouped again without its sources", func(t *testing.T) {
+		f := newVisibilityFixture(t)
+		merged, first, second, other := f.activity(t, 20000), f.activity(t, 21000), f.activity(t, 22000), f.activity(t, 23000)
+		f.membership(t, merged, first)
+		f.membership(t, merged, second)
+		f.group(t, other, merged)
+		f.assertCounted(t, other, 23000)
+	})
+
+	t.Run("group primary source removed from the group", func(t *testing.T) {
+		f := newVisibilityFixture(t)
+		merged, first, second := f.activity(t, 20000), f.activity(t, 21000), f.activity(t, 22000)
+		f.membership(t, merged, first)
+		f.membership(t, merged, second)
+		groupID := f.group(t, first, second, merged)
+		if err := f.db.RemoveRecordingGroupMember(t.Context(), groupID, first); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.db.SetRecordingGroupPrimary(t.Context(), f.userID, groupID, second); err != nil {
+			t.Fatal(err)
+		}
+		f.assertCounted(t, second, 22000)
+	})
+
+	t.Run("fused result merged again in another group", func(t *testing.T) {
+		f := newVisibilityFixture(t)
+		merged, first, second, other, outer := f.activity(t, 20000), f.activity(t, 21000), f.activity(t, 22000), f.activity(t, 23000), f.activity(t, 24000)
+		f.membership(t, merged, first)
+		f.membership(t, merged, second)
+		f.membership(t, outer, merged)
+		f.membership(t, outer, other)
+		f.group(t, outer, merged, other)
+		f.assertCounted(t, outer, 24000)
 	})
 
 	t.Run("legs of a hidden source", func(t *testing.T) {
@@ -163,4 +218,33 @@ func TestAnalyticsCountHiddenRecordingsOnce(t *testing.T) {
 		f.assertCounted(t, own, 20000)
 		other.assertCounted(t, foreign, 30000)
 	})
+}
+
+// Dissolving a group changes which recordings count. Stored gear totals follow.
+func TestDissolvedFusionGroupRefreshesSourceGear(t *testing.T) {
+	f := newVisibilityFixture(t)
+	gearID := insertGearForUsageTest(t, f.db, f.userID, "Tour Bike")
+	source := insertActivityForUsageTest(t, f.db, f.userID, gearID, 25000, 3000, 3600, 200, 300)
+	merged := f.activity(t, 25000)
+	f.membership(t, merged, source)
+	groupID := f.group(t, source, merged)
+	usage := func() (count int64) {
+		t.Helper()
+		if err := f.db.Pool.QueryRow(t.Context(), `SELECT total_activities FROM gear WHERE id = $1`, gearID).Scan(&count); err != nil {
+			t.Fatal(err)
+		}
+		return count
+	}
+	if err := f.db.UpdateGearStatsOwnerVerified(t.Context(), gearID); err != nil {
+		t.Fatal(err)
+	}
+	if got := usage(); got != 1 {
+		t.Fatalf("usage with the source as group primary = %d, want 1", got)
+	}
+	if err := f.db.DissolveRecordingGroup(t.Context(), f.userID, groupID); err != nil {
+		t.Fatal(err)
+	}
+	if got := usage(); got != 0 {
+		t.Errorf("usage after dissolving the group = %d, want 0: the result counts instead", got)
+	}
 }
