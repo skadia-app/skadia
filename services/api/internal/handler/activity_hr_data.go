@@ -13,13 +13,13 @@ func (h *Handler) HandleGetActivityHrData(w http.ResponseWriter, r *http.Request
 	if !ok {
 		return
 	}
-	_, activityID, ok := h.requireActivity(w, r, userID)
+	activityID, ok := requireActivityID(w, r)
 	if !ok {
 		return
 	}
 	limit, offset := httputil.ParsePagination(r, 100, 500)
-	hrData, err := h.DB.GetActivityHrData(r.Context(), activityID, limit, offset)
-	if httputil.HandleDBErr(w, r, err, "hr data not found") {
+	hrData, err := h.DB.GetOwnedActivityHrData(r.Context(), userID, activityID, limit, offset)
+	if handleActivityDetailReadError(w, r, err, "database error") {
 		return
 	}
 	httputil.WriteJSON(w, http.StatusOK, map[string]any{"hr_data": hrData})
