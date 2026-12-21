@@ -156,7 +156,7 @@ WITH target AS (
 SELECT coalesce(array_agg(r.oid), '{}'::oid[]) AS scoped_roles
 FROM target d JOIN pg_roles r
   ON r.rolname IN ('skadia_readonly' || d.suffix, 'skadia_sql_agent' || d.suffix, 'skadia_tiles' || d.suffix,
-                   'skadia_request' || d.suffix)
+                   'skadia_request' || d.suffix, 'skadia_stream' || d.suffix)
 WHERE shobj_description(r.oid, 'pg_authid') = 'Skadia database role for ' || :'db'
   AND NOT (r.rolsuper OR r.rolcreatedb OR r.rolcreaterole OR r.rolreplication OR r.rolbypassrls)
   AND EXISTS (SELECT FROM pg_shdepend s WHERE s.dbid = d.oid

@@ -427,13 +427,29 @@ new_parent_dir() {
 }
 
 test_gc_drops_zombie_db() {
-  local parent orphan="${FIX}0000000000a1"
+  local parent orphan="${FIX}0000000000a1" role remaining
+  role="skadia_stream_$orphan"
   parent="$(new_parent_dir)"
   make_registered_db "$orphan" "$parent/removed-worktree"
 
-  "$TEST_DB_SH" gc 2>/dev/null
+  # shellcheck source=lib.sh
+  source "$SCRIPT_DIR/lib.sh"
+  fixture_psql "$orphan" --set=role="$role" --set=db="$orphan" >/dev/null <<'SQL' || return 1
+BEGIN;
+CREATE ROLE :"role" NOLOGIN;
+SELECT format('COMMENT ON ROLE %I IS %L', :'role', 'Skadia database role for ' || :'db') \gexec
+GRANT SELECT ON _test_meta TO :"role";
+COMMIT;
+SQL
 
-  assert_db_dropped "$orphan" "gc drops a DB whose worktree path is gone"
+  "$TEST_DB_SH" gc 2>/dev/null || return 1
+
+  assert_db_dropped "$orphan" "gc drops a DB whose worktree path is gone" || return 1
+  remaining="$(psql_admin --set=role="$role" <<'SQL'
+SELECT rolname FROM pg_roles WHERE rolname = :'role';
+SQL
+)" || return 1
+  assert_eq "$remaining" "" "gc drops the marked stream role with a dependency on the removed DB"
 }
 
 test_gc_keeps_dbs_it_must_not_drop() {

@@ -211,7 +211,11 @@ func (db *DB) InsertLaps(ctx context.Context, activityID string, laps []model.La
 }
 
 func (db *DB) GetLaps(ctx context.Context, activityID string) ([]model.LapResponse, error) {
-	rows, err := db.Pool.Query(ctx, `
+	return getLaps(ctx, db.Pool, activityID)
+}
+
+func getLaps(ctx context.Context, q Querier, activityID string) ([]model.LapResponse, error) {
+	rows, err := q.Query(ctx, `
 		SELECT id, message_index, start_time, end_time,
 			lap_trigger, sport, sub_sport,
 			total_elapsed_time_s, total_timer_time_s, total_moving_time_s,
@@ -276,7 +280,7 @@ func (db *DB) GetLaps(ctx context.Context, activityID string) ([]model.LapRespon
 			total_fractional_ascent_m, total_fractional_descent_m,
 			-- Misc
 			repetition_num, wkt_step_index, event_group, gps_accuracy_m
-		FROM activity_laps
+		FROM public.activity_laps
 		WHERE activity_id = $1
 		ORDER BY message_index`,
 		activityID,
@@ -442,7 +446,11 @@ func (db *DB) InsertSplits(ctx context.Context, activityID string, splits []mode
 }
 
 func (db *DB) GetSplits(ctx context.Context, activityID string) ([]model.SplitResponse, error) {
-	rows, err := db.Pool.Query(ctx, `
+	return getSplits(ctx, db.Pool, activityID)
+}
+
+func getSplits(ctx context.Context, q Querier, activityID string) ([]model.SplitResponse, error) {
+	rows, err := q.Query(ctx, `
 		SELECT id, message_index, split_type,
 			start_time, end_time,
 			total_elapsed_time_s, total_timer_time_s, total_moving_time_s,
@@ -450,7 +458,7 @@ func (db *DB) GetSplits(ctx context.Context, activityID string) ([]model.SplitRe
 			avg_speed_ms, max_speed_ms, avg_vert_speed_ms,
 			start_lat, start_lng, end_lat, end_lng,
 			start_elevation_m, climbing_grade
-		FROM activity_splits
+		FROM public.activity_splits
 		WHERE activity_id = $1
 		ORDER BY message_index`,
 		activityID,
@@ -555,13 +563,17 @@ func (db *DB) InsertSplitSummaries(ctx context.Context, activityID string, summa
 }
 
 func (db *DB) GetSplitSummaries(ctx context.Context, activityID string) ([]model.SplitSummaryResponse, error) {
-	rows, err := db.Pool.Query(ctx, `
+	return getSplitSummaries(ctx, db.Pool, activityID)
+}
+
+func getSplitSummaries(ctx context.Context, q Querier, activityID string) ([]model.SplitSummaryResponse, error) {
+	rows, err := q.Query(ctx, `
 		SELECT id, message_index, split_type, num_splits,
 			total_timer_time_s, total_moving_time_s,
 			total_distance_m, total_ascent_m, total_descent_m, total_calories,
 			avg_speed_ms, max_speed_ms, avg_vert_speed_ms,
 			avg_heart_rate, max_heart_rate
-		FROM activity_split_summaries
+		FROM public.activity_split_summaries
 		WHERE activity_id = $1
 		ORDER BY message_index`,
 		activityID,

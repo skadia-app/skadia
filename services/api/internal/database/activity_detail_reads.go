@@ -26,16 +26,24 @@ func (db *DB) GetOwnedClimbProEvents(ctx context.Context, userID, activityID str
 
 func readOwnedActivityDetails[T any](db *DB, ctx context.Context, userID, activityID string, read func(context.Context, pgx.Tx, string) ([]T, error)) ([]T, error) {
 	var result []T
-	err := db.withOwnedActivityRequestTx(ctx, userID, activityID, func(tx pgx.Tx) error {
+	err := db.withOwnedActivityRequestTx(ctx, userID, activityID, withActivityDetailReadError(func(tx pgx.Tx) error {
 		var err error
 		result, err = read(ctx, tx, activityID)
-		if err != nil {
-			return fmt.Errorf("%w: %w", ErrActivityDetailRead, err)
-		}
-		return nil
-	})
+		return err
+	}))
 	if err != nil {
 		return nil, err
 	}
 	return result, nil
+}
+
+// withActivityDetailReadError keeps child failures distinct from parent or
+// transaction setup failures.
+func withActivityDetailReadError(read func(pgx.Tx) error) func(pgx.Tx) error {
+	return func(tx pgx.Tx) error {
+		if err := read(tx); err != nil {
+			return fmt.Errorf("%w: %w", ErrActivityDetailRead, err)
+		}
+		return nil
+	}
 }

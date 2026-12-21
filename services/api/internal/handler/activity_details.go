@@ -18,15 +18,13 @@ func (h *Handler) GetLaps(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	_, activityID, ok := h.requireActivity(w, r, userID)
+	activityID, ok := requireActivityID(w, r)
 	if !ok {
 		return
 	}
 
-	laps, derived, err := h.DB.GetEffectiveLaps(r.Context(), activityID)
-	if err != nil {
-		slog.Error("get laps failed", "error", err)
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to get laps", r.URL.Path)
+	laps, derived, err := h.DB.GetOwnedEffectiveLaps(r.Context(), userID, activityID)
+	if handleActivityDetailReadError(w, r, err, "failed to get laps") {
 		return
 	}
 
@@ -39,15 +37,13 @@ func (h *Handler) GetSplits(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	_, activityID, ok := h.requireActivity(w, r, userID)
+	activityID, ok := requireActivityID(w, r)
 	if !ok {
 		return
 	}
 
-	splits, summaries, derived, err := h.DB.GetEffectiveSplits(r.Context(), activityID)
-	if err != nil {
-		slog.Error("get splits failed", "error", err)
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to get splits", r.URL.Path)
+	splits, summaries, derived, err := h.DB.GetOwnedEffectiveSplits(r.Context(), userID, activityID)
+	if handleActivityDetailReadError(w, r, err, "failed to get splits") {
 		return
 	}
 

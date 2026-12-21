@@ -103,8 +103,8 @@ func LoadEffectiveDetailSources(ctx context.Context, q Querier, activityID strin
 		       e.source, e.reason_code,
 		       m.source, m.reason_code,
 		       COALESCE(a.is_indoor, false), COALESCE(a.is_virtual, false)`+effectiveStreamSourcesJoinSQL+`
-		LEFT JOIN activity_value_decisions e ON e.activity_id = a.id AND e.metric = 'elevation'
-		LEFT JOIN activity_value_decisions m ON m.activity_id = a.id AND m.metric = 'moving_time'
+		LEFT JOIN public.activity_value_decisions e ON e.activity_id = a.id AND e.metric = 'elevation'
+		LEFT JOIN public.activity_value_decisions m ON m.activity_id = a.id AND m.metric = 'moving_time'
 		WHERE a.id = $1`, activityID).Scan(dest...)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return EffectiveDetailSources{
@@ -184,6 +184,16 @@ func effectiveDetailWindowSQL() string {
 // the adjusted fields. Without anything to adjust it returns at once,
 // without a query; rows without a range stay unchanged.
 func adjustDetailRows(ctx context.Context, q Querier, src EffectiveDetailSources, rows []detailRow) (detailFieldSet, []float64, error) {
+	return adjustDetailRowsWithWindow(ctx, q, src, rows, queryStoredDetailWindow)
+}
+
+type effectiveDetailWindowQuery func(context.Context, Querier, model.EffectiveStreamSources) (pgx.Rows, error)
+
+func queryStoredDetailWindow(ctx context.Context, q Querier, src model.EffectiveStreamSources) (pgx.Rows, error) {
+	return queryEffectiveWindow(ctx, q, effectiveDetailWindowSQL(), src)
+}
+
+func adjustDetailRowsWithWindow(ctx context.Context, q Querier, src EffectiveDetailSources, rows []detailRow, queryWindow effectiveDetailWindowQuery) (detailFieldSet, []float64, error) {
 	if !src.adjusts() || len(rows) == 0 {
 		return 0, nil, nil
 	}
@@ -199,22 +209,9 @@ func adjustDetailRows(ctx context.Context, q Querier, src EffectiveDetailSources
 		return 0, nil, nil
 	}
 
-	sqlRows, err := queryEffectiveWindow(ctx, q, effectiveDetailWindowSQL(), src.EffectiveStreamSources)
+	pts, err := readEffectiveDetailPoints(ctx, q, src.EffectiveStreamSources, queryWindow)
 	if err != nil {
-		return 0, nil, fmt.Errorf("effective details: stream: %w", err)
-	}
-	pts := make([]model.StreamPoint, 0, src.PointCountHint)
-	for sqlRows.Next() {
-		var p model.StreamPoint
-		if err := sqlRows.Scan(&p.Time, &p.Lat, &p.Lng, &p.SpeedMS, &p.AltitudeM, &p.DistanceM, &p.GpsAccuracyM); err != nil {
-			sqlRows.Close()
-			return 0, nil, fmt.Errorf("effective details: scan stream point: %w", err)
-		}
-		pts = append(pts, p)
-	}
-	sqlRows.Close()
-	if err := sqlRows.Err(); err != nil {
-		return 0, nil, fmt.Errorf("effective details: stream: %w", err)
+		return 0, nil, err
 	}
 	if len(pts) == 0 {
 		return 0, nil, nil
@@ -271,35 +268,74 @@ func adjustDetailRows(ctx context.Context, q Querier, src EffectiveDetailSources
 		bases[i] = rows[i].timeBase()
 	}
 	for j, i := range idx {
-		r, t, rg := rows[i], totals[j], ranges[j]
+		rg := ranges[j]
 		if bases[i] <= 0 {
 			// No device time basis: the range's duration.
 			bases[i] = max(0, rg.End.Sub(rg.Start).Seconds())
 		}
-		if distance && t.DistanceM != nil {
-			d := *t.DistanceM
-			*r.distanceM = new(d)
-			set |= detailFieldDistance
-			if b := bases[i]; b > 0 {
-				*r.avgSpeedMS = new(d / b)
-				set |= detailFieldAvgSpeed
-			}
-			if t.MaxSpeedMS != nil {
-				*r.maxSpeedMS = new(*t.MaxSpeedMS)
-				set |= detailFieldMaxSpeed
-			}
-		}
-		if opt.MovingTime && t.MovingS != nil {
-			*r.movingS = new(*t.MovingS)
-			set |= detailFieldMovingTime
-		}
-		if opt.Elevation && t.GainM != nil && t.LossM != nil {
-			r.setAscent(int(math.Round(*t.GainM)))
-			r.setDescent(int(math.Round(*t.LossM)))
-			set |= detailFieldAscent | detailFieldDescent
-		}
+		set |= applyDetailRangeTotal(rows[i], totals[j], bases[i], distance, opt)
 	}
 	return set, bases, nil
+}
+
+func readEffectiveDetailPoints(ctx context.Context, q Querier, src model.EffectiveStreamSources, queryWindow effectiveDetailWindowQuery) ([]model.StreamPoint, error) {
+	sqlRows, err := queryWindow(ctx, q, src)
+	if err != nil {
+		return nil, fmt.Errorf("effective details: stream: %w", err)
+	}
+	pts := make([]model.StreamPoint, 0, src.PointCountHint)
+	for sqlRows.Next() {
+		var p model.StreamPoint
+		if err := sqlRows.Scan(&p.Time, &p.Lat, &p.Lng, &p.SpeedMS, &p.AltitudeM, &p.DistanceM, &p.GpsAccuracyM); err != nil {
+			sqlRows.Close()
+			return nil, fmt.Errorf("effective details: scan stream point: %w", err)
+		}
+		pts = append(pts, p)
+	}
+	sqlRows.Close()
+	if err := sqlRows.Err(); err != nil {
+		return nil, fmt.Errorf("effective details: stream: %w", err)
+	}
+	return pts, nil
+}
+
+func applyDetailRangeTotal(r detailRow, t valuecheck.RangeTotal, base float64, distance bool, opt valuecheck.RangeOptions) detailFieldSet {
+	var set detailFieldSet
+	if distance && t.DistanceM != nil {
+		d := *t.DistanceM
+		*r.distanceM = new(d)
+		set |= detailFieldDistance
+		if base > 0 {
+			*r.avgSpeedMS = new(d / base)
+			set |= detailFieldAvgSpeed
+		}
+		if t.MaxSpeedMS != nil {
+			*r.maxSpeedMS = new(*t.MaxSpeedMS)
+			set |= detailFieldMaxSpeed
+		}
+	}
+	if opt.MovingTime && t.MovingS != nil {
+		*r.movingS = new(*t.MovingS)
+		set |= detailFieldMovingTime
+	}
+	if opt.Elevation && t.GainM != nil && t.LossM != nil {
+		r.setAscent(int(math.Round(*t.GainM)))
+		r.setDescent(int(math.Round(*t.LossM)))
+		set |= detailFieldAscent | detailFieldDescent
+	}
+	return set
+}
+
+func adjustStoredDetails[T any](ctx context.Context, q Querier, activityID string, entries []T, asDetail func(*T) detailRow, queryWindow effectiveDetailWindowQuery) (detailFieldSet, []float64, error) {
+	src, err := LoadEffectiveDetailSources(ctx, q, activityID)
+	if err != nil {
+		return 0, nil, err
+	}
+	rows := make([]detailRow, len(entries))
+	for i := range entries {
+		rows[i] = asDetail(&entries[i])
+	}
+	return adjustDetailRowsWithWindow(ctx, q, src, rows, queryWindow)
 }
 
 func lapDetailRow(l *model.LapResponse) detailRow {
@@ -338,19 +374,15 @@ func segmentLapDetailRow(l *model.SegmentLapRecord) detailRow {
 // elevation adjusted to the effective values. The []string lists the
 // adjusted fields (nil when the stored rows are returned).
 func (db *DB) GetEffectiveLaps(ctx context.Context, activityID string) ([]model.LapResponse, []string, error) {
-	laps, err := db.GetLaps(ctx, activityID)
+	return getEffectiveLaps(ctx, db.Pool, activityID, queryStoredDetailWindow)
+}
+
+func getEffectiveLaps(ctx context.Context, q Querier, activityID string, queryWindow effectiveDetailWindowQuery) ([]model.LapResponse, []string, error) {
+	laps, err := getLaps(ctx, q, activityID)
 	if err != nil || len(laps) == 0 {
 		return laps, nil, err
 	}
-	src, err := LoadEffectiveDetailSources(ctx, db.Pool, activityID)
-	if err != nil {
-		return nil, nil, err
-	}
-	rows := make([]detailRow, len(laps))
-	for i := range laps {
-		rows[i] = lapDetailRow(&laps[i])
-	}
-	set, _, err := adjustDetailRows(ctx, db.Pool, src, rows)
+	set, _, err := adjustStoredDetails(ctx, q, activityID, laps, lapDetailRow, queryWindow)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -364,26 +396,22 @@ func (db *DB) GetEffectiveLaps(ctx context.Context, activityID string) ([]model.
 // summed device time bases and the maximum of their maximum speeds; other
 // summaries stay as stored.
 func (db *DB) GetEffectiveSplits(ctx context.Context, activityID string) ([]model.SplitResponse, []model.SplitSummaryResponse, []string, error) {
-	splits, err := db.GetSplits(ctx, activityID)
+	return getEffectiveSplits(ctx, db.Pool, activityID, queryStoredDetailWindow)
+}
+
+func getEffectiveSplits(ctx context.Context, q Querier, activityID string, queryWindow effectiveDetailWindowQuery) ([]model.SplitResponse, []model.SplitSummaryResponse, []string, error) {
+	splits, err := getSplits(ctx, q, activityID)
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	summaries, err := db.GetSplitSummaries(ctx, activityID)
+	summaries, err := getSplitSummaries(ctx, q, activityID)
 	if err != nil {
 		return nil, nil, nil, err
 	}
 	if len(splits) == 0 {
 		return splits, summaries, nil, nil
 	}
-	src, err := LoadEffectiveDetailSources(ctx, db.Pool, activityID)
-	if err != nil {
-		return nil, nil, nil, err
-	}
-	rows := make([]detailRow, len(splits))
-	for i := range splits {
-		rows[i] = splitDetailRow(&splits[i])
-	}
-	set, bases, err := adjustDetailRows(ctx, db.Pool, src, rows)
+	set, bases, err := adjustStoredDetails(ctx, q, activityID, splits, splitDetailRow, queryWindow)
 	if err != nil {
 		return nil, nil, nil, err
 	}
@@ -474,19 +502,15 @@ func adjustSplitSummaries(splits []model.SplitResponse, bases []float64, summari
 // segment laps adjusted like GetEffectiveLaps; a segment lap's range is
 // [start, start + elapsed].
 func (db *DB) GetEffectiveSegmentLaps(ctx context.Context, activityID string, limit, offset int) ([]model.SegmentLapRecord, []string, error) {
-	laps, err := db.GetActivitySegmentLaps(ctx, activityID, limit, offset)
+	return getEffectiveSegmentLaps(ctx, db.Pool, activityID, limit, offset, queryStoredDetailWindow)
+}
+
+func getEffectiveSegmentLaps(ctx context.Context, q Querier, activityID string, limit, offset int, queryWindow effectiveDetailWindowQuery) ([]model.SegmentLapRecord, []string, error) {
+	laps, err := getActivitySegmentLaps(ctx, q, activityID, limit, offset)
 	if err != nil || len(laps) == 0 {
 		return laps, nil, err
 	}
-	src, err := LoadEffectiveDetailSources(ctx, db.Pool, activityID)
-	if err != nil {
-		return nil, nil, err
-	}
-	rows := make([]detailRow, len(laps))
-	for i := range laps {
-		rows[i] = segmentLapDetailRow(&laps[i])
-	}
-	set, _, err := adjustDetailRows(ctx, db.Pool, src, rows)
+	set, _, err := adjustStoredDetails(ctx, q, activityID, laps, segmentLapDetailRow, queryWindow)
 	if err != nil {
 		return nil, nil, err
 	}
