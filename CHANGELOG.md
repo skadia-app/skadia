@@ -19,6 +19,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 ### Fixed
 
 - `GET /api/v1/activities/{id}/streams` applies the same activity time window to effective measurements whether the activity ID uses uppercase or lowercase letters.
+- The training load chart no longer stays outdated after several changes in a row.
 
 ---
 

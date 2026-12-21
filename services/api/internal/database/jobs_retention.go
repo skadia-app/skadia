@@ -62,7 +62,7 @@ func (db *DB) RunBackgroundJobRetention(ctx context.Context, policy BackgroundJo
 	if policy.Days == 0 && policy.ReportDays == 0 {
 		return 0, true, nil
 	}
-	unlock, acquired, err := db.tryAcquireSessionAdvisoryLock(ctx, LockBackgroundJobRetention, "background_job_retention")
+	unlock, acquired, err := db.TryAcquireSessionAdvisoryLock(ctx, LockBackgroundJobRetention, "background_job_retention")
 	if err != nil {
 		return 0, false, err
 	}
@@ -162,12 +162,12 @@ func (db *DB) deleteExpiredBackgroundJobs(ctx context.Context, policy Background
 	return total, nil
 }
 
-// tryAcquireSessionAdvisoryLock pins a pooled connection and tries the
+// TryAcquireSessionAdvisoryLock pins a pooled connection and tries the
 // session-level advisory lock key on it. When acquired is true, the caller
 // must call unlock, which releases the lock and returns the connection, or
 // closes the backend session if the unlock fails so the lock cannot leak
 // into a reused connection.
-func (db *DB) tryAcquireSessionAdvisoryLock(ctx context.Context, key int64, name string) (unlock func(), acquired bool, err error) {
+func (db *DB) TryAcquireSessionAdvisoryLock(ctx context.Context, key int64, name string) (unlock func(), acquired bool, err error) {
 	conn, err := db.Pool.Acquire(ctx)
 	if err != nil {
 		return nil, false, fmt.Errorf("acquire connection for %s lock: %w", name, err)

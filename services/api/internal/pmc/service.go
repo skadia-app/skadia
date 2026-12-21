@@ -15,6 +15,14 @@ import (
 // pmcLockBase is the domain prefix for PMC advisory lock keys. "PMCC" = 0x504D4343.
 const pmcLockBase = int64(0x504D4343)
 
+const (
+	// pmcLockPoll is how often a waiting recalculation tries the lock again.
+	pmcLockPoll = 100 * time.Millisecond
+	// pmcLockWait bounds the wait. It is shorter than the time the upload
+	// consumer has per event, so a blocked event is delivered again.
+	pmcLockWait = 20 * time.Second
+)
+
 // pmcLockKey returns a stable per-user int64 advisory lock key for PMC operations.
 func pmcLockKey(userID string) int64 {
 	h := fnv.New32a()
@@ -83,32 +91,41 @@ func (s *Service) recomputeStoredTSS(ctx context.Context, userID, id string) err
 	return s.computeTSS(ctx, userID, id, sport, sub, moving, power, hr, distance, started)
 }
 
+// lockRecalc takes the user's recalculation lock. It waits for a running
+// recalculation, because that one may have read the activities before the
+// caller's change. Waiting holds no database connection.
+func (s *Service) lockRecalc(ctx context.Context, userID string) (unlock func(), err error) {
+	ctx, cancel := context.WithTimeout(ctx, pmcLockWait)
+	defer cancel()
+	ticker := time.NewTicker(pmcLockPoll)
+	defer ticker.Stop()
+	for {
+		unlock, acquired, err := s.DB.TryAcquireSessionAdvisoryLock(ctx, pmcLockKey(userID), "pmc")
+		if err != nil {
+			return nil, err
+		}
+		if acquired {
+			return unlock, nil
+		}
+		select {
+		case <-ctx.Done():
+			return nil, fmt.Errorf("pmc: wait for running recalculation: %w", ctx.Err())
+		case <-ticker.C:
+		}
+	}
+}
+
 // RecalculatePMC recalculates PMC (combined + per-sport) from the user's earliest activity
 // up to 90 days from now. This satisfies the event.ActivityHandler interface.
 //
-// A non-blocking advisory lock is used to prevent parallel recalcs for the same user.
-// If another recalc is already running for this user, the call is a no-op (returns nil).
+// Recalculations of a user run one after another. A nil result means the
+// stored curve covers every change committed before the call.
 func (s *Service) RecalculatePMC(ctx context.Context, userID string, activityDate time.Time) error {
-	// Prevent parallel PMC recalcs for the same user. pg_try_advisory_lock is
-	// non-blocking — if a recalc is already in progress we skip this one.
-	// The connection is pinned so that lock and unlock use the same session.
-	// conn.Release() returns the connection to the pool, ending the session and
-	// automatically releasing all session-scoped advisory locks.
-	pmcConn, err := s.DB.Pool.Acquire(ctx)
+	unlock, err := s.lockRecalc(ctx, userID)
 	if err != nil {
-		return fmt.Errorf("pmc: acquire connection: %w", err)
+		return err
 	}
-	defer pmcConn.Release()
-
-	lockKey := pmcLockKey(userID)
-	var acquired bool
-	if err := pmcConn.QueryRow(ctx, "SELECT pg_try_advisory_lock($1)", lockKey).Scan(&acquired); err != nil {
-		return fmt.Errorf("pmc: try advisory lock: %w", err)
-	}
-	if !acquired {
-		slog.DebugContext(ctx, "pmc: skipping recalc, another recalc is running", "user_id", userID)
-		return nil
-	}
+	defer unlock()
 
 	// Start from the user's earliest activity (minus 42 days for CTL seeding window).
 	earliest, err := s.DB.GetEarliestActivityDate(ctx, userID)

@@ -60,5 +60,5 @@ const (
 // paths differ. The caller must release the claim when acquired is true.
 func (db *DB) TryAcquireHotfolderFileLock(ctx context.Context, userID, filename string) (unlock func(), acquired bool, err error) {
 	sum := sha256.Sum256([]byte("hotfolder:" + userID + ":" + filename))
-	return db.tryAcquireSessionAdvisoryLock(ctx, int64(binary.BigEndian.Uint64(sum[:8])), "hotfolder file")
+	return db.TryAcquireSessionAdvisoryLock(ctx, int64(binary.BigEndian.Uint64(sum[:8])), "hotfolder file")
 }
