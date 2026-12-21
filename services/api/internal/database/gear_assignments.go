@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 	"strings"
 
@@ -107,6 +108,33 @@ func IsProtectedPrimaryGearSource(source string) bool {
 // when none existed).
 func SetPrimaryGearForActivityRespectingUserTx(ctx context.Context, q Querier, activityID, userID, gearID, source string) (changed bool, oldGearID string, err error) {
 	return setAutomaticPrimaryGear(ctx, q, activityID, userID, gearID, source, false)
+}
+
+// Imported gear is optional. Roll back only the automatic assignment change
+// on conflicting usage evidence; keep the outer import's gear registration.
+func setImportPrimaryGear(ctx context.Context, tx pgx.Tx, userID, activityID, gearID, source string) (bool, error) {
+	savepoint, err := tx.Begin(ctx)
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = savepoint.Rollback(ctx) }()
+	changed, _, err := SetPrimaryGearForActivityRespectingUserTx(ctx, savepoint, activityID, userID, gearID, source)
+	if err != nil {
+		conflict, ok := errors.AsType[*GearAssignmentConflict](err)
+		if !ok {
+			return false, err
+		}
+		if err := savepoint.Rollback(ctx); err != nil {
+			return false, fmt.Errorf("roll back conflicting import gear: %w", err)
+		}
+		slog.WarnContext(ctx, "skipped conflicting automatic gear assignment during import",
+			"activity_id", activityID, "field", conflict.Field, "source", source)
+		return false, nil
+	}
+	if err := savepoint.Commit(ctx); err != nil {
+		return false, err
+	}
+	return changed, nil
 }
 
 func setAutomaticPrimaryGear(ctx context.Context, q Querier, activityID, userID, gearID, source string, onlyIfUnset bool) (changed bool, oldGearID string, err error) {
@@ -353,7 +381,12 @@ func (db *DB) applyRuleGearChange(ctx context.Context, userID, activityID, gearI
 			if err := registerGear(ctx, tx, userID, activityID, []string{gearID}); err != nil {
 				return err
 			}
-			return assign(tx)
+			if gearID == "" {
+				return assign(tx)
+			}
+			var err error
+			changed, err = setImportPrimaryGear(ctx, tx, userID, activityID, gearID, "rule")
+			return err
 		})
 	} else {
 		err = db.changeAndRefreshKnownUsage(ctx, userID, activityID, []string{gearID}, false, func(tx pgx.Tx) (bool, error) {

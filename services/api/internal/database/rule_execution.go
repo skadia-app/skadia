@@ -226,7 +226,7 @@ func (db *DB) BeginRuleGearImport(ctx context.Context, userID, activityID, impor
 		if importedGearID == "" {
 			return nil
 		}
-		_, _, err := SetPrimaryGearForActivityRespectingUserTx(ctx, tx, activityID, userID, importedGearID, "import")
+		_, err := setImportPrimaryGear(ctx, tx, userID, activityID, importedGearID, "import")
 		return err
 	})
 }
