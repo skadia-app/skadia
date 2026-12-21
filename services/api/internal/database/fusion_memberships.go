@@ -144,20 +144,35 @@ func (db *DB) GetFusionMembershipsForActivities(
 	ctx context.Context,
 	activityIDs []string,
 ) (memberships map[string][]FusionMembership, sourceCounts map[string]int, err error) {
+	return getFusionMembershipsForActivities(ctx, db.Pool, activityIDs, "")
+}
+
+func getFusionMembershipsForActivities(ctx context.Context, q dbQueryer, activityIDs []string, accountID string) (memberships map[string][]FusionMembership, sourceCounts map[string]int, err error) {
 	if len(activityIDs) == 0 {
 		return map[string][]FusionMembership{}, map[string]int{}, nil
 	}
 
 	memberships = make(map[string][]FusionMembership)
 	sourceCounts = make(map[string]int)
+	membershipTable := "activity_fusion_memberships"
+	accountPredicate := ""
+	args := []any{activityIDs}
+	if accountID != "" {
+		membershipTable = "public.activity_fusion_memberships"
+		// Check both activities as well as the denormalized membership owner.
+		accountPredicate = ` AND m.user_id = $2
+			AND EXISTS (SELECT 1 FROM public.activities a WHERE a.id = m.merged_id AND a.user_id = $2)
+			AND EXISTS (SELECT 1 FROM public.activities a WHERE a.id = m.source_id AND a.user_id = $2)`
+		args = append(args, accountID)
+	}
 
 	// Memberships where any given id is the merged_id.
-	rows, err := db.Pool.Query(ctx,
-		`SELECT merged_id, source_id, field_key, user_id
-		 FROM activity_fusion_memberships
-		 WHERE merged_id = ANY($1)
-		 ORDER BY merged_id, field_key, source_id`,
-		activityIDs,
+	rows, err := q.Query(ctx,
+		`SELECT m.merged_id, m.source_id, m.field_key, m.user_id
+		 FROM `+membershipTable+` m
+		 WHERE m.merged_id = ANY($1)`+accountPredicate+`
+		 ORDER BY m.merged_id, m.field_key, m.source_id`,
+		args...,
 	)
 	if err != nil {
 		return nil, nil, fmt.Errorf("query memberships for batch: %w", err)
@@ -177,12 +192,12 @@ func (db *DB) GetFusionMembershipsForActivities(
 	rows.Close()
 
 	// Source counts where any given id is the source_id.
-	countRows, err := db.Pool.Query(ctx,
-		`SELECT source_id, COUNT(DISTINCT merged_id)
-		 FROM activity_fusion_memberships
-		 WHERE source_id = ANY($1)
-		 GROUP BY source_id`,
-		activityIDs,
+	countRows, err := q.Query(ctx,
+		`SELECT m.source_id, COUNT(DISTINCT m.merged_id)
+		 FROM `+membershipTable+` m
+		 WHERE m.source_id = ANY($1)`+accountPredicate+`
+		 GROUP BY m.source_id`,
+		args...,
 	)
 	if err != nil {
 		return nil, nil, fmt.Errorf("query source counts for batch: %w", err)
