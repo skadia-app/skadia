@@ -67,7 +67,7 @@ func (h *Handler) GetSimilarRoutes(w http.ResponseWriter, r *http.Request) {
 			       ST_Length(at2.track_simplified::geography) AS track_len
 			FROM activities a
 			JOIN activity_tracks at2 ON at2.activity_id = a.id
-			WHERE a.id = $1 AND at2.track_simplified IS NOT NULL
+			WHERE a.id = $1 AND a.user_id = $2 AND at2.track_simplified IS NOT NULL
 		),
 		candidates AS (
 			SELECT a.id,

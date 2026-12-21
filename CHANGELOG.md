@@ -24,6 +24,10 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - The chat assistant counts a merged or grouped activity once in statistics, period comparisons, records, segments, visited places and searches.
 - The training load chart no longer stays outdated after several changes in a row.
 
+### Security
+
+- Similar routes now use the shared ownership rules for the signed-in account.
+
 ---
 
 ## 2026-12-20
