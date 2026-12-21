@@ -16,6 +16,10 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - Dependency inventories are now available as a download from the Third-party inventory workflow or through the local generator. Generated lists are no longer checked into the repository.
 - Upgrades no longer stop because unrelated database roles belong to `pg_read_all_data` or `pg_write_all_data`. After the upgrade, non-owner roles without `BYPASSRLS` are subject to row-level security and may not see every enrichment error. API requests remain limited to the requesting account.
 
+### Fixed
+
+- `GET /api/v1/activities/{id}/streams` applies the same activity time window to effective measurements whether the activity ID uses uppercase or lowercase letters.
+
 ---
 
 ## 2026-12-20
