@@ -85,13 +85,17 @@ func getStreamPointNearTime(ctx context.Context, q Querier, activityID string, t
 	return sp, nil
 }
 
-// GetActivityClimbs returns all detected climbs for an activity.
-func (db *DB) GetActivityClimbs(ctx context.Context, activityID string) ([]model.Climb, error) {
-	rows, err := db.Pool.Query(ctx,
+// GetOwnedActivityClimbs reads detected climbs in the activity's account-bound transaction.
+func (db *DB) GetOwnedActivityClimbs(ctx context.Context, userID, activityID string) ([]model.Climb, error) {
+	return readOwnedActivityDetails(db, ctx, userID, activityID, getActivityClimbs)
+}
+
+func getActivityClimbs(ctx context.Context, tx pgx.Tx, activityID string) ([]model.Climb, error) {
+	rows, err := tx.Query(ctx,
 		`SELECT id, climb_number, start_distance_m, end_distance_m, length_m,
 				elevation_gain_m, avg_gradient_pct, max_gradient_pct,
 				COALESCE(category, ''), sport_class
-		 FROM activity_climbs
+		 FROM public.activity_climbs
 		 WHERE activity_id = $1
 		 ORDER BY climb_number`,
 		activityID)

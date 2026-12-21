@@ -433,15 +433,13 @@ func (h *Handler) GetActivityClimbs(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	_, activityID, ok := h.requireActivity(w, r, userID)
+	activityID, ok := requireActivityID(w, r)
 	if !ok {
 		return
 	}
 
-	climbs, err := h.DB.GetActivityClimbs(r.Context(), activityID)
-	if err != nil {
-		slog.Error("get activity climbs failed", "error", err)
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to get activity climbs", r.URL.Path)
+	climbs, err := h.DB.GetOwnedActivityClimbs(r.Context(), userID, activityID)
+	if handleActivityDetailReadError(w, r, err, "failed to get activity climbs") {
 		return
 	}
 
