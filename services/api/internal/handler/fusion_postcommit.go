@@ -12,6 +12,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/automation"
 	"github.com/skadia-app/skadia/services/api/internal/enrichment"
 	"github.com/skadia-app/skadia/services/api/internal/model"
+	"github.com/skadia-app/skadia/services/api/internal/pmc"
 	"github.com/skadia-app/skadia/services/api/internal/routing"
 	"github.com/skadia-app/skadia/services/api/internal/shutdown"
 )
@@ -66,7 +67,9 @@ func (h *Handler) scheduleFusionAnalyticsRefresh(userID, job string) {
 // it would otherwise keep the previous selection until the next import.
 func (h *Handler) refreshFusionAnalytics(ctx context.Context, userID string) {
 	if h.PMC != nil {
-		if err := h.PMC.RecalculatePMC(ctx, userID, time.Time{}); err != nil {
+		if err := retryFusionPMCLock(ctx, func() error {
+			return h.PMC.RecalculatePMC(ctx, userID, time.Time{})
+		}); err != nil {
 			slog.Warn("fusion: recalculate training load failed", "user_id", userID, "error", err)
 		}
 	}
@@ -78,6 +81,22 @@ func (h *Handler) refreshFusionAnalytics(ctx context.Context, userID string) {
 			slog.Warn("fusion: publish analytics invalidation failed", "user_id", userID, "error", err)
 		}
 	}
+}
+
+// Merge and revert do not have the upload consumer's redelivery. Retry
+// only an expired contention wait, once, in the same background budget.
+func retryFusionPMCLock(ctx context.Context, recalculate func() error) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	err := recalculate()
+	if !errors.Is(err, pmc.ErrRecalcLockTimeout) {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return recalculate()
 }
 
 func (h *Handler) rebuildFusionArtifacts(ctx context.Context, p fusionFinalizeParams) bool {

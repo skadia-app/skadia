@@ -1,7 +1,10 @@
 package handler
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -15,6 +18,47 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/pmc"
 	"github.com/skadia-app/skadia/services/api/internal/shutdown"
 )
+
+func TestFusionPMCOnlyRetriesLockWaitOnce(t *testing.T) {
+	lockWait := fmt.Errorf("recalculate training load: %w", pmc.ErrRecalcLockTimeout)
+	dbDeadline := fmt.Errorf("compute training load: %w", context.DeadlineExceeded)
+	for _, tc := range []struct {
+		name         string
+		results      []error
+		cancelBefore bool
+		cancelDuring bool
+		want         error
+	}{
+		{name: "success", results: []error{nil}},
+		{name: "lock became available", results: []error{lockWait, nil}},
+		{name: "lock remained busy", results: []error{lockWait, lockWait}, want: pmc.ErrRecalcLockTimeout},
+		{name: "ordinary deadline", results: []error{dbDeadline}, want: dbDeadline},
+		{name: "shutdown during wait", results: []error{lockWait}, cancelDuring: true, want: context.Canceled},
+		{name: "already shutting down", cancelBefore: true, want: context.Canceled},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			if tc.cancelBefore {
+				cancel()
+			}
+			calls := 0
+			err := retryFusionPMCLock(ctx, func() error {
+				calls++
+				if calls > len(tc.results) {
+					t.Fatalf("unexpected recalculation attempt %d", calls)
+				}
+				if tc.cancelDuring {
+					cancel()
+				}
+				return tc.results[calls-1]
+			})
+			if calls != len(tc.results) || !errors.Is(err, tc.want) {
+				t.Fatalf("attempts=%d, error=%v; want attempts=%d, error=%v", calls, err, len(tc.results), tc.want)
+			}
+		})
+	}
+}
 
 // The training load curve is stored per day. It has to follow a merge and its
 // revert without waiting for the next import.

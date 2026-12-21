@@ -23,6 +23,10 @@ const (
 	pmcLockWait = 20 * time.Second
 )
 
+// ErrRecalcLockTimeout means the local wait expired while another
+// recalculation held the lock. It does not classify pool or query errors.
+var ErrRecalcLockTimeout = errors.New("PMC recalculation lock wait timed out")
+
 // pmcLockKey returns a stable per-user int64 advisory lock key for PMC operations.
 func pmcLockKey(userID string) int64 {
 	h := fnv.New32a()
@@ -95,12 +99,18 @@ func (s *Service) recomputeStoredTSS(ctx context.Context, userID, id string) err
 // recalculation, because that one may have read the activities before the
 // caller's change. Waiting holds no database connection.
 func (s *Service) lockRecalc(ctx context.Context, userID string) (unlock func(), err error) {
-	ctx, cancel := context.WithTimeout(ctx, pmcLockWait)
+	waitCtx, cancel := context.WithTimeoutCause(ctx, pmcLockWait, ErrRecalcLockTimeout)
 	defer cancel()
 	ticker := time.NewTicker(pmcLockPoll)
 	defer ticker.Stop()
+	return waitForRecalcLock(waitCtx, ticker.C, func(ctx context.Context) (func(), bool, error) {
+		return s.DB.TryAcquireSessionAdvisoryLock(ctx, pmcLockKey(userID), "pmc")
+	})
+}
+
+func waitForRecalcLock(ctx context.Context, tick <-chan time.Time, try func(context.Context) (func(), bool, error)) (func(), error) {
 	for {
-		unlock, acquired, err := s.DB.TryAcquireSessionAdvisoryLock(ctx, pmcLockKey(userID), "pmc")
+		unlock, acquired, err := try(ctx)
 		if err != nil {
 			return nil, err
 		}
@@ -109,8 +119,15 @@ func (s *Service) lockRecalc(ctx context.Context, userID string) (unlock func(),
 		}
 		select {
 		case <-ctx.Done():
-			return nil, fmt.Errorf("pmc: wait for running recalculation: %w", ctx.Err())
-		case <-ticker.C:
+		case <-tick:
+		}
+		// Both cases may have been ready at once. Check cancellation before
+		// asking the pool to acquire another connection.
+		if err := ctx.Err(); err != nil {
+			if errors.Is(context.Cause(ctx), ErrRecalcLockTimeout) {
+				return nil, fmt.Errorf("pmc: wait for running recalculation: %w (%w)", ErrRecalcLockTimeout, err)
+			}
+			return nil, fmt.Errorf("pmc: wait for running recalculation: %w", err)
 		}
 	}
 }

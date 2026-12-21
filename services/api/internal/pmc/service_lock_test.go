@@ -2,6 +2,8 @@ package pmc
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -10,6 +12,42 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 )
+
+func TestRecalcLockTimeoutClassification(t *testing.T) {
+	localExpiry, stopLocal := context.WithDeadlineCause(t.Context(), time.Time{}, ErrRecalcLockTimeout)
+	defer stopLocal()
+	callerExpiry, stopCaller := context.WithDeadline(t.Context(), time.Time{})
+	defer stopCaller()
+	poolErr := fmt.Errorf("pool acquisition: %w", context.DeadlineExceeded)
+	for _, tc := range []struct {
+		name        string
+		ctx         context.Context
+		tryErr      error
+		wantTimeout bool
+	}{
+		{name: "contended wait expired", ctx: localExpiry, wantTimeout: true},
+		{name: "caller deadline expired", ctx: callerExpiry},
+		{name: "pool acquisition failed", ctx: localExpiry, tryErr: poolErr},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// No timer or scheduling dependency: the deadline is already
+			// expired when the attempt reports its result.
+			tick := make(chan time.Time, 1)
+			tick <- time.Time{}
+			attempts := 0
+			_, err := waitForRecalcLock(tc.ctx, tick, func(context.Context) (func(), bool, error) {
+				attempts++
+				return nil, false, tc.tryErr
+			})
+			if attempts != 1 || !errors.Is(err, context.DeadlineExceeded) || errors.Is(err, ErrRecalcLockTimeout) != tc.wantTimeout {
+				t.Fatalf("attempts=%d, error=%v, want one attempt and lock timeout=%v", attempts, err, tc.wantTimeout)
+			}
+			if tc.tryErr != nil && err != tc.tryErr {
+				t.Fatalf("acquisition failure changed: got %v, want %v", err, tc.tryErr)
+			}
+		})
+	}
+}
 
 // The pool keeps sessions open, so a lock left behind would make every later
 // recalculation on another connection wait in vain.
