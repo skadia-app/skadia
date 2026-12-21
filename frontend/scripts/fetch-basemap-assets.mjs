@@ -408,7 +408,18 @@ async function main() {
   }
 }
 
-if (import.meta.main) {
+function isMainModule() {
+  // import.meta.main is unavailable on the oldest supported Node.js releases.
+  if (import.meta.main !== undefined) return import.meta.main
+  if (!process.argv[1]) return false
+  try {
+    return fs.realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)
+  } catch {
+    return false
+  }
+}
+
+if (isMainModule()) {
   main().catch(err => {
     console.error(`[basemap-assets] ERROR: ${err.message}`)
     process.exit(1)
