@@ -27,8 +27,8 @@ BEGIN
             USING ERRCODE = '0A000';
     END IF;
 
-    -- Standard API/ML login owns this table. Keep that owner unaffected by RLS
-    -- without FORCE, and refuse rather than change existing non-owner row access.
+    -- Keep explicit table/column grants and the owner path unchanged. Unrelated
+    -- cluster roles follow normal RLS; Request must not inherit table-wide rights.
     IF EXISTS (
         SELECT FROM pg_catalog.aclexplode(baseline.relacl) AS a
         WHERE a.grantee <> baseline.relowner
@@ -39,13 +39,13 @@ BEGIN
         WHERE att.attrelid = errors AND att.attnum > 0 AND NOT att.attisdropped
           AND a.grantee <> baseline.relowner
           AND a.privilege_type IN ('SELECT', 'INSERT', 'UPDATE')
-    ) OR EXISTS (
-        SELECT FROM pg_catalog.pg_auth_members
-        WHERE roleid IN ('pg_read_all_data'::regrole, 'pg_write_all_data'::regrole)
-    ) THEN
+    ) OR pg_catalog.has_table_privilege(request_role, errors, 'SELECT,INSERT,UPDATE,DELETE') THEN
         RAISE EXCEPTION 'Cannot scope enrichment errors: existing non-owner row access'
             USING ERRCODE = '0A000',
-                  HINT = 'Review table, column and all-data role grants before upgrading; existing grants were not changed.';
+                  HINT = pg_catalog.format(
+                      'Review table and column grants and whether %I inherits privileges through direct or indirect '
+                      || 'membership in pg_read_all_data or pg_write_all_data. Existing grants were not changed.',
+                      request_role);
     END IF;
 
     EXECUTE pg_catalog.format(

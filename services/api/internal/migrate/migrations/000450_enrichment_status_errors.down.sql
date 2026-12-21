@@ -27,7 +27,8 @@ BEGIN
             USING ERRCODE = '0A000';
     END IF;
 
-    -- Disabling RLS must not expose rows to a role added after the upgrade.
+    -- Preserve later explicit grants and reject effective table-wide Request
+    -- rights that would survive revoking the migration's narrow column grant.
     IF EXISTS (
         SELECT FROM pg_catalog.aclexplode(baseline.relacl) AS a
         WHERE a.grantee <> baseline.relowner
@@ -42,10 +43,7 @@ BEGIN
               a.grantee = request_oid AND a.grantor = baseline.relowner AND NOT a.is_grantable
               AND a.privilege_type = 'SELECT' AND att.attname IN ('activity_id', 'module', 'error_message')
           )
-    ) OR EXISTS (
-        SELECT FROM pg_catalog.pg_auth_members
-        WHERE roleid IN ('pg_read_all_data'::regrole, 'pg_write_all_data'::regrole)
-    ) THEN
+    ) OR pg_catalog.has_table_privilege(request_role, errors, 'SELECT,INSERT,UPDATE,DELETE') THEN
         RAISE EXCEPTION 'Cannot roll back scoped enrichment errors: non-owner row access changed'
             USING ERRCODE = '0A000';
     END IF;

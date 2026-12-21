@@ -162,6 +162,125 @@ func TestMigration_EnrichmentStatusErrors_RoundTrip(t *testing.T) {
 	}
 }
 
+func enrichmentErrorsTestRole(t *testing.T, tx pgx.Tx, attributes string) string {
+	t.Helper()
+	var name string
+	if err := tx.QueryRow(t.Context(),
+		"SELECT 'skadia_test_enrichment_' || replace(gen_random_uuid()::text,'-','')").Scan(&name); err != nil {
+		t.Fatal(err)
+	}
+	enrichmentErrorsExec(t, tx, "CREATE ROLE "+pgx.Identifier{name}.Sanitize()+" "+attributes)
+	return name
+}
+
+func TestMigration_EnrichmentStatusErrors_UnrelatedAllDataRoles(t *testing.T) {
+	up, down := migrationSQLFilesByTopic(t, "enrichment_status_errors")
+	pool := testdb.Open(t)
+	for _, group := range []string{"pg_read_all_data", "pg_write_all_data"} {
+		for _, tc := range []struct {
+			name, attributes string
+			bypass           bool
+		}{
+			{"ordinary", "LOGIN NOSUPERUSER NOBYPASSRLS", false},
+			{"bypass", "LOGIN NOSUPERUSER BYPASSRLS", true},
+		} {
+			for _, timing := range []string{"before_upgrade", "after_upgrade"} {
+				t.Run(group+"/"+tc.name+"/"+timing, func(t *testing.T) {
+					tx, err := pool.Begin(t.Context())
+					if err != nil {
+						t.Fatal(err)
+					}
+					defer tx.Rollback(t.Context())
+					enrichmentErrorsExec(t, tx, down)
+					before := enrichmentErrorsState(t, tx)
+					accountA, activityA := seedEnrichmentError(t, tx, "all-data-fixture-a")
+					accountB, activityB := seedEnrichmentError(t, tx, "all-data-fixture-b")
+
+					if timing == "after_upgrade" {
+						enrichmentErrorsExec(t, tx, up)
+					}
+					role := enrichmentErrorsTestRole(t, tx, tc.attributes)
+					enrichmentErrorsExec(t, tx, "GRANT "+pgx.Identifier{group}.Sanitize()+
+						" TO "+pgx.Identifier{role}.Sanitize()+" WITH INHERIT TRUE")
+					if timing == "before_upgrade" {
+						enrichmentErrorsExec(t, tx, up)
+					}
+
+					var narrow bool
+					if err := tx.QueryRow(t.Context(), `
+                        SELECT NOT has_table_privilege(public.skadia_db_role('skadia_request'),
+                            'public.enrichment_errors','SELECT,INSERT,UPDATE,DELETE')`).Scan(&narrow); err != nil || !narrow {
+						t.Fatalf("unrelated role changed Request rights: narrow=%t, err=%v", narrow, err)
+					}
+					requireEnrichmentErrorRows(t, tx, accountA, activityA, activityB, "all-data-fixture-a")
+					requireEnrichmentErrorRows(t, tx, accountB, activityA, activityB, "all-data-fixture-b")
+					requireEnrichmentErrorRows(t, tx, "", activityA, activityB, "")
+
+					enrichmentErrorsExec(t, tx, down)
+					if after := enrichmentErrorsState(t, tx); after != before {
+						t.Fatal("round trip changed the original table security state")
+					}
+					var untouched bool
+					if err := tx.QueryRow(t.Context(), `
+                        SELECT rolcanlogin AND NOT rolsuper AND rolbypassrls = $2
+                            AND pg_has_role(oid, $3::regrole, 'USAGE')
+                        FROM pg_roles WHERE rolname = $1`, role, tc.bypass, group).Scan(&untouched); err != nil || !untouched {
+						t.Fatalf("migration changed unrelated role attributes or membership: untouched=%t, err=%v", untouched, err)
+					}
+				})
+			}
+		}
+	}
+}
+
+func TestMigration_EnrichmentStatusErrors_RequestAllDataRoles(t *testing.T) {
+	up, down := migrationSQLFilesByTopic(t, "enrichment_status_errors")
+	pool := testdb.Open(t)
+	for _, group := range []string{"pg_read_all_data", "pg_write_all_data"} {
+		for _, direction := range []string{"upgrade", "rollback"} {
+			t.Run(group+"/"+direction, func(t *testing.T) {
+				tx, err := pool.Begin(t.Context())
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer tx.Rollback(t.Context())
+				sql, problem := down, "non-owner row access changed"
+				if direction == "upgrade" {
+					enrichmentErrorsExec(t, tx, down)
+					sql, problem = up, "existing non-owner row access"
+				}
+
+				// Effective rights also include indirect membership, not just direct grants.
+				bridge := enrichmentErrorsTestRole(t, tx, "NOLOGIN NOSUPERUSER NOBYPASSRLS")
+				var request string
+				if err := tx.QueryRow(t.Context(), "SELECT public.skadia_db_role('skadia_request')").Scan(&request); err != nil {
+					t.Fatal(err)
+				}
+				enrichmentErrorsExec(t, tx, "GRANT "+pgx.Identifier{group}.Sanitize()+
+					" TO "+pgx.Identifier{bridge}.Sanitize()+" WITH INHERIT TRUE")
+				enrichmentErrorsExec(t, tx, "GRANT "+pgx.Identifier{bridge}.Sanitize()+
+					" TO "+pgx.Identifier{request}.Sanitize()+" WITH INHERIT TRUE")
+				before := enrichmentErrorsState(t, tx)
+				attempt, err := tx.Begin(t.Context())
+				if err != nil {
+					t.Fatal(err)
+				}
+				_, failure := attempt.Exec(t.Context(), sql)
+				if err := attempt.Rollback(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+				var pgErr *pgconn.PgError
+				if !errors.As(failure, &pgErr) || pgErr.Code != "0A000" || !strings.Contains(pgErr.Message, problem) {
+					t.Fatalf("expected Request rights refusal %q, got %v", problem, failure)
+				}
+				if after := enrichmentErrorsState(t, tx); after != before {
+					t.Fatal("refusal changed existing policies, flags, ACLs or the 447 snapshot")
+				}
+			})
+		}
+	}
+}
+
 func TestMigration_EnrichmentStatusErrors_Preflight(t *testing.T) {
 	up, down := migrationSQLFilesByTopic(t, "enrichment_status_errors")
 	pool := testdb.Open(t)
