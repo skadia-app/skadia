@@ -34,6 +34,7 @@ type ImportParams[S any] struct {
 // ImportResult summarises the outcome of a single module run.
 type ImportResult struct {
 	Imported int
+	Updated  int
 	Skipped  int
 	Errors   []string
 }

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/skadia-app/skadia/services/api/internal/gear"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
@@ -233,7 +234,8 @@ func (db *DB) SetGearGarminID(ctx context.Context, gearID, garminGearID string) 
 
 // ImportGarminGear resolves the same ordered UUID and PK candidates as
 // activity linking. Keep an existing PK key usable by older exports.
-func (db *DB) ImportGarminGear(ctx context.Context, userID string, keys []string, create *model.GearCreate, retired bool) (string, bool, error) {
+// Only a specific type settles a new item's classification.
+func (db *DB) ImportGarminGear(ctx context.Context, userID string, keys []string, create *model.GearCreate, retired, typeSettled bool) (string, bool, error) {
 	if len(keys) == 0 || keys[0] == "" {
 		return "", false, fmt.Errorf("missing gear identifier")
 	}
@@ -254,7 +256,7 @@ func (db *DB) ImportGarminGear(ctx context.Context, userID string, keys []string
 			return err
 		}
 		id = item.ID
-		if err := tx.QueryRow(ctx, `UPDATE gear SET garmin_gear_id=$3 WHERE id=$1 AND user_id=$2 RETURNING id`, id, userID, keys[0]).Scan(&id); err != nil {
+		if err := tx.QueryRow(ctx, `UPDATE gear SET garmin_gear_id=$3,garmin_type_settled=$4 WHERE id=$1 AND user_id=$2 RETURNING id`, id, userID, keys[0], typeSettled).Scan(&id); err != nil {
 			return err
 		}
 		created = true
@@ -287,6 +289,59 @@ func (db *DB) FindGearIDByGarminID(ctx context.Context, userID, garminGearID str
 		return "", err
 	}
 	return id, nil
+}
+
+// CorrectGarminGearOnReimport updates gear from an older import once. It
+// matches the entire legacy classification; the old importer supplied no
+// modifiers and other switches are unrelated. A specific entry settles the type
+// even when nothing changes, so a later choice of the user is final. An
+// unspecific one leaves the item open for a more detailed export file.
+func (db *DB) CorrectGarminGearOnReimport(
+	ctx context.Context,
+	userID, gearID string,
+	legacyTypes []string,
+	newType, newScope string,
+	addElectric, specific bool,
+) (corrected bool, err error) {
+	legacyScopes := make([]string, len(legacyTypes))
+	for i, legacyType := range legacyTypes {
+		legacyScopes[i] = "other"
+		if gt, ok := gear.LookupGearType(legacyType); ok && gt.Scope != "" {
+			legacyScopes[i] = gt.Scope
+		}
+	}
+	err = db.WithUserTx(ctx, userID, func(tx pgx.Tx) error {
+		var legacy bool
+		var currentType string
+		err := tx.QueryRow(ctx, `
+			SELECT (type,scope) IN (SELECT * FROM unnest($3::text[],$4::text[]))
+			       AND NOT (modifiers ? 'is_electric'), type
+			  FROM gear WHERE id=$1 AND user_id=$2 AND NOT garmin_type_settled FOR UPDATE`,
+			gearID, userID, legacyTypes, legacyScopes).Scan(&legacy, &currentType)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if !legacy || (newType == currentType && !addElectric) {
+			if !specific {
+				return nil
+			}
+			_, err = tx.Exec(ctx, `UPDATE gear SET garmin_type_settled=true WHERE id=$1 AND user_id=$2`, gearID, userID)
+			return err
+		}
+		corrected = true
+		_, err = tx.Exec(ctx, `
+			UPDATE gear SET garmin_type_settled=$6,type=$3,scope=$4,
+				modifiers=CASE WHEN $5 THEN modifiers || '{"is_electric":true}'::jsonb ELSE modifiers END
+			WHERE id=$1 AND user_id=$2`, gearID, userID, newType, newScope, addElectric, specific)
+		return err
+	})
+	if err != nil {
+		return false, fmt.Errorf("correct garmin gear on re-import: %w", err)
+	}
+	return corrected, nil
 }
 
 // SetUserBirthDateIfNull sets birth_date on users only when it is not already set.

@@ -2,6 +2,7 @@ package garmin
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"log/slog"
@@ -10,8 +11,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/skadia-app/skadia/services/api/internal/gear"
 	"github.com/skadia-app/skadia/services/api/internal/importer"
+	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
 func TestGarminGearDecodeAppliesActivityTypeDefaults(t *testing.T) {
@@ -206,6 +209,377 @@ func TestGarminEBikeGetsElectricModifier(t *testing.T) {
 	bike := gearCreateFromGarminDTO(garminGearDTO{GearPk: 9, UUID: "gear-9", CustomMakeModel: "Test Bike", GearTypeName: "ROAD_BIKE"}, nil)
 	if len(bike.Modifiers) != 0 {
 		t.Fatalf("road bike modifiers = %#v, want none", bike.Modifiers)
+	}
+}
+
+func TestGarminGearReimportPlan(t *testing.T) {
+	cases := []struct {
+		raw        string
+		wantLegacy string
+		wantNew    string
+		wantScope  string
+		wantElec   bool
+	}{
+		{raw: "Bike", wantLegacy: "bike", wantNew: "bike", wantScope: "bike"},
+		{raw: "Shoes", wantLegacy: "shoes", wantNew: "shoes", wantScope: "shoes"},
+		{raw: "RUNNING_SHOES", wantLegacy: "shoes", wantNew: "shoes.running", wantScope: "shoes"},
+		{raw: "Running Shoes", wantLegacy: "other", wantNew: "shoes.running", wantScope: "shoes"},
+		{raw: "trail-running shoes", wantLegacy: "other", wantNew: "shoes.running.trail", wantScope: "shoes"},
+		{raw: "ROAD_BIKE", wantLegacy: "bike", wantNew: "bike.road", wantScope: "bike"},
+		{raw: "Road Bike", wantLegacy: "other", wantNew: "bike.road", wantScope: "bike"},
+		{raw: "MOUNTAIN_BIKE", wantLegacy: "bike", wantNew: "bike.mtb", wantScope: "bike"},
+		{raw: "GRAVEL_BIKE", wantLegacy: "bike", wantNew: "bike.gravel", wantScope: "bike"},
+		{raw: "E_BIKE", wantLegacy: "bike", wantNew: "bike", wantScope: "bike", wantElec: true},
+		{raw: "E-Bike", wantLegacy: "other", wantNew: "bike", wantScope: "bike", wantElec: true},
+		{raw: "Skis", wantLegacy: "skis", wantNew: "ski", wantScope: "winter"},
+		{raw: "Racket", wantLegacy: "racket", wantNew: "other", wantScope: "other"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.raw, func(t *testing.T) {
+			plan := garminGearReimportPlan(tc.raw)
+			if !slices.Contains(plan.legacyTypes, tc.wantLegacy) || !slices.Contains(plan.legacyTypes, "other") || plan.newType != tc.wantNew || plan.newScope != tc.wantScope || plan.addElectric != tc.wantElec {
+				t.Fatalf("garminGearReimportPlan(%q) = %+v, want legacy=%q new=%q scope=%q electric=%v",
+					tc.raw, plan, tc.wantLegacy, tc.wantNew, tc.wantScope, tc.wantElec)
+			}
+		})
+	}
+}
+
+// Exports spell types differently and can list an item more than once. The
+// correction must not depend on the spelling at the time of the first import,
+// and an entry without a detailed type must not end it.
+func TestGarminCorrectionWaitsForDetailedType(t *testing.T) {
+	db, userID := garminGearTestDB(t)
+	params := ImportParams{DB: db, UserID: userID}
+	for _, tc := range []struct {
+		name, stored string
+		entries      []string
+		want         string
+		settled      bool
+	}{
+		{"other spelling", "bike", []string{"Road Bike"}, "bike.road", true},
+		{"broad type first", "bike", []string{"", "Bike", "ROAD_BIKE"}, "bike.road", true},
+		{"unknown then broad then detailed", "other", []string{"Gadget", "Shoes", "Running Shoes"}, "shoes.running", true},
+		{"broad type only", "bike", []string{"BIKE"}, "bike", false},
+		{"type set by the user", "bike.mtb", []string{"ROAD_BIKE"}, "bike.mtb", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			item, err := db.CreateGear(t.Context(), userID, &model.GearCreate{Name: tc.name, Type: tc.stored})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, entry := range tc.entries {
+				if _, err := correctExistingGarminGear(t.Context(), params, item.ID, garminGearReimportPlan(entry)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var got string
+			var settled bool
+			if err := db.Pool.QueryRow(t.Context(), `SELECT type, garmin_type_settled FROM gear WHERE id=$1`, item.ID).Scan(&got, &settled); err != nil {
+				t.Fatal(err)
+			}
+			if got != tc.want || settled != tc.settled {
+				t.Errorf("type %q settled %v, want %q %v", got, settled, tc.want, tc.settled)
+			}
+		})
+	}
+}
+
+func TestGarminGearImportUsesDetailedTypeAcrossFiles(t *testing.T) {
+	for _, tc := range []struct {
+		name, want, legacy string
+		entries            []string
+		settled, electric  bool
+	}{
+		{"broad before detailed", "bike.road", "", []string{"BIKE", "ROAD_BIKE"}, true, false},
+		{"detailed before broad", "bike.road", "", []string{"ROAD_BIKE", "BIKE"}, true, false},
+		{"unknown before broad and detailed", "shoes.running", "", []string{"GADGET", "SHOES", "RUNNING_SHOES"}, true, false},
+		{"broad only", "bike", "", []string{"BIKE"}, false, false},
+		{"running before trail", "shoes.running.trail", "", []string{"RUNNING_SHOES", "TRAIL_RUNNING_SHOES"}, true, false},
+		{"trail before running", "shoes.running.trail", "", []string{"TRAIL_RUNNING_SHOES", "RUNNING_SHOES"}, true, false},
+		{"electric before road", "bike.road", "", []string{"E_BIKE", "ROAD_BIKE"}, true, true},
+		{"road before electric", "bike.road", "", []string{"ROAD_BIKE", "E_BIKE"}, true, true},
+		{"legacy shoes refined to trail", "shoes.running.trail", "shoes", []string{"RUNNING_SHOES", "TRAIL_RUNNING_SHOES"}, true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			db, user := garminGearTestDB(t)
+			ctx := t.Context()
+			name, imported, updated := "Synthetic item 0", 1, 0
+			if tc.legacy != "" {
+				name, imported, updated = "Legacy synthetic item", 0, 1
+				item, err := db.CreateGear(ctx, user, &model.GearCreate{Name: name, Type: tc.legacy})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := db.SetGearGarminID(ctx, item.ID, "item-1"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			dir := t.TempDir()
+			for i, entry := range tc.entries {
+				id := "item-1"
+				if i == 0 && len(tc.entries) > 1 {
+					id = "" // The following entry supplies its UUID.
+				}
+				writeGarminFitnessFile(t, dir, fmt.Sprintf("%d_gear.json", i),
+					fmt.Sprintf(`[{"gearDTOS":[{"gearPk":1,"uuid":%q,"customMakeModel":"Synthetic item %d","gearTypeName":%q}]}]`, id, i, entry))
+			}
+			params := ImportParams{DB: db, UserID: user, Source: NewDirSource(dir)}
+			if res, err := (&GearImporter{}).Import(ctx, params); err != nil || len(res.Errors) != 0 || res.Imported != imported || res.Updated != updated {
+				t.Fatalf("import = %+v, %v", res, err)
+			}
+			id, err := db.FindGearIDByGarminID(ctx, user, "item-1")
+			if err != nil {
+				t.Fatal(err)
+			}
+			var gotName, typ string
+			var settled, electric bool
+			if err := db.Pool.QueryRow(ctx, `SELECT name, type, garmin_type_settled, COALESCE((modifiers->>'is_electric')::bool, false) FROM gear WHERE id=$1`, id).
+				Scan(&gotName, &typ, &settled, &electric); err != nil {
+				t.Fatal(err)
+			}
+			if gotName != name || typ != tc.want || settled != tc.settled || electric != tc.electric {
+				t.Errorf("name %q type %q settled %v electric %v, want %q %q %v %v", gotName, typ, settled, electric, name, tc.want, tc.settled, tc.electric)
+			}
+		})
+	}
+}
+
+func TestGarminGearClassificationLeavesIncompatibleTypesUnranked(t *testing.T) {
+	for _, tc := range []struct {
+		first, second, want string
+	}{
+		{"ROAD_BIKE", "MOUNTAIN_BIKE", "bike.road"},
+		{"MOUNTAIN_BIKE", "ROAD_BIKE", "bike.mtb"},
+		{"RUNNING_SHOES", "E_BIKE", "shoes.running"},
+	} {
+		plan := garminGearReimportPlan(tc.first).refine(garminGearReimportPlan(tc.second))
+		if plan.newType != tc.want || plan.addElectric {
+			t.Errorf("%s then %s: type %q electric %v, want %q false", tc.first, tc.second, plan.newType, plan.addElectric, tc.want)
+		}
+	}
+}
+
+func TestGarminGearReimportCorrectsLegacyTypes(t *testing.T) {
+	db, userID := garminGearTestDB(t)
+	ctx := context.Background()
+
+	// Create a second user to verify user_id isolation during re-import.
+	otherUserID := uuid.NewString()
+	if _, err := db.Pool.Exec(ctx,
+		`INSERT INTO users (id, username, email, email_verified, registration_source)
+		 VALUES ($1, $2, $3, true, 'test')`,
+		otherUserID, "garmin-other-"+otherUserID[:8], "garmin-other-"+otherUserID[:8]+"@example.com"); err != nil {
+		t.Fatalf("insert other user: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = db.Pool.Exec(context.Background(), `DELETE FROM users WHERE id = $1`, otherUserID)
+	})
+
+	seedGear := func(ownerID, name, gearType, garminID string, mods map[string]any) *model.Gear {
+		t.Helper()
+		g, err := db.CreateGear(ctx, ownerID, &model.GearCreate{
+			Name:      name,
+			Type:      gearType,
+			Modifiers: mods,
+		})
+		if err != nil {
+			t.Fatalf("CreateGear(%s): %v", name, err)
+		}
+		if err := db.SetGearGarminID(ctx, g.ID, garminID); err != nil {
+			t.Fatalf("SetGearGarminID(%s): %v", name, err)
+		}
+		return g
+	}
+
+	// Seed every legacy item with the exact type produced by the pre-fix mapper
+	// (plain strings.ToUpper only: space/hyphen names previously landed in "other").
+	runShoesUnderscore := seedGear(userID, "Legacy Underscore Run Shoes", legacyMapGearType("RUNNING_SHOES"), "uuid-run-1", nil)
+	runShoesSpace := seedGear(userID, "Legacy Space Run Shoes", legacyMapGearType("Running Shoes"), "uuid-run-2", nil)
+	trailShoesHyphen := seedGear(userID, "Legacy Hyphen Trail Shoes", legacyMapGearType("trail-running shoes"), "uuid-trail-1", nil)
+	roadBike := seedGear(userID, "Legacy Road Bike", legacyMapGearType("ROAD_BIKE"), "uuid-road-1", nil)
+	mtbBike := seedGear(userID, "Legacy MTB", legacyMapGearType("MOUNTAIN_BIKE"), "uuid-mtb-1", nil)
+	gravelBike := seedGear(userID, "Legacy Gravel Bike", legacyMapGearType("GRAVEL_BIKE"), "uuid-gravel-1", nil)
+	skis := seedGear(userID, "Legacy Skis", legacyMapGearType("Skis"), "uuid-skis-1", nil)
+	racket := seedGear(userID, "Legacy Racket", legacyMapGearType("Racket"), "uuid-racket-1", nil)
+	ebikeUnderscore := seedGear(userID, "Legacy Underscore E-Bike", legacyMapGearType("E_BIKE"), "uuid-ebike-1", map[string]any{"is_indoor": true})
+	ebikeHyphen := seedGear(userID, "Legacy Hyphen E-Bike", legacyMapGearType("E-Bike"), "uuid-ebike-2", map[string]any{"is_indoor": true})
+
+	// Items that must NOT be modified on re-import:
+	ebikeManualOff := seedGear(userID, "Manual Non-Electric", "bike", "uuid-ebike-manual", map[string]any{"is_electric": false})
+	userChangedShoes := seedGear(userID, "User Retyped Shoes", "shoes.cycling", "uuid-user-changed-shoes", nil)
+	userChangedBike := seedGear(userID, "User Retyped Bike", "bike.mtb", "uuid-user-changed-bike", nil)
+	alreadyCorrect := seedGear(userID, "Already Running Shoes", "shoes.running", "uuid-already-ok", nil)
+	plainBike := seedGear(userID, "Plain Bike", "bike", "uuid-plain-bike", nil)
+	otherUserSkis := seedGear(otherUserID, "Other User Skis", legacyMapGearType("Skis"), "uuid-skis-1", nil)
+
+	// Sanity-check realistic legacy seeds for space/hyphen names.
+	if runShoesSpace.Type != "other" || trailShoesHyphen.Type != "other" || ebikeHyphen.Type != "other" {
+		t.Fatalf("unexpected legacy seed types: runShoesSpace=%q trailShoesHyphen=%q ebikeHyphen=%q",
+			runShoesSpace.Type, trailShoesHyphen.Type, ebikeHyphen.Type)
+	}
+
+	src := writeGarminGearFixture(t, `[{
+		"gearDTOS": [
+			{"gearPk": 101, "uuid": "uuid-run-1", "customMakeModel": "Legacy Underscore Run Shoes", "gearTypeName": "RUNNING_SHOES", "gearStatusName": "active"},
+			{"gearPk": 102, "uuid": "uuid-run-2", "customMakeModel": "Legacy Space Run Shoes", "gearTypeName": "Running Shoes", "gearStatusName": "active"},
+			{"gearPk": 103, "uuid": "uuid-trail-1", "customMakeModel": "Legacy Hyphen Trail Shoes", "gearTypeName": "trail-running shoes", "gearStatusName": "active"},
+			{"gearPk": 104, "uuid": "uuid-road-1", "customMakeModel": "Legacy Road Bike", "gearTypeName": "ROAD_BIKE", "gearStatusName": "active"},
+			{"gearPk": 105, "uuid": "uuid-mtb-1", "customMakeModel": "Legacy MTB", "gearTypeName": "MOUNTAIN_BIKE", "gearStatusName": "active"},
+			{"gearPk": 106, "uuid": "uuid-gravel-1", "customMakeModel": "Legacy Gravel Bike", "gearTypeName": "GRAVEL_BIKE", "gearStatusName": "active"},
+			{"gearPk": 107, "uuid": "uuid-skis-1", "customMakeModel": "Legacy Skis", "gearTypeName": "Skis", "gearStatusName": "active"},
+			{"gearPk": 108, "uuid": "uuid-racket-1", "customMakeModel": "Legacy Racket", "gearTypeName": "Racket", "gearStatusName": "active"},
+			{"gearPk": 109, "uuid": "uuid-ebike-1", "customMakeModel": "Legacy Underscore E-Bike", "gearTypeName": "E_BIKE", "gearStatusName": "active"},
+			{"gearPk": 110, "uuid": "uuid-ebike-2", "customMakeModel": "Legacy Hyphen E-Bike", "gearTypeName": "E-Bike", "gearStatusName": "active"},
+			{"gearPk": 111, "uuid": "uuid-ebike-manual", "customMakeModel": "Manual Non-Electric", "gearTypeName": "E_BIKE", "gearStatusName": "active"},
+			{"gearPk": 112, "uuid": "uuid-user-changed-shoes", "customMakeModel": "User Retyped Shoes", "gearTypeName": "RUNNING_SHOES", "gearStatusName": "active"},
+			{"gearPk": 113, "uuid": "uuid-user-changed-bike", "customMakeModel": "User Retyped Bike", "gearTypeName": "ROAD_BIKE", "gearStatusName": "active"},
+			{"gearPk": 114, "uuid": "uuid-already-ok", "customMakeModel": "Already Running Shoes", "gearTypeName": "RUNNING_SHOES", "gearStatusName": "active"},
+			{"gearPk": 115, "uuid": "uuid-plain-bike", "customMakeModel": "Plain Bike", "gearTypeName": "Bike", "gearStatusName": "active"}
+		]
+	}]`)
+
+	res, err := (&GearImporter{}).Import(ctx, ImportParams{
+		DB:     db,
+		UserID: userID,
+		Source: src,
+	})
+	if err != nil {
+		t.Fatalf("GearImporter.Import re-import: %v", err)
+	}
+	if res.Imported != 0 || res.Updated != 10 || res.Skipped != 5 || len(res.Errors) != 0 {
+		t.Fatalf("re-import result = %+v, want imported=0 updated=10 skipped=5 errors=0", res)
+	}
+
+	// Verify import_log reports corrected items distinctly from unchanged duplicates.
+	var correctedLogs, plainDupLogs int
+	if err := db.Pool.QueryRow(ctx, `
+		SELECT
+			COUNT(*) FILTER (WHERE skip_reason = 'duplicate_corrected'),
+			COUNT(*) FILTER (WHERE skip_reason = 'duplicate')
+		  FROM import_log
+		 WHERE user_id = $1 AND import_type = 'gear'`, userID,
+	).Scan(&correctedLogs, &plainDupLogs); err != nil {
+		t.Fatalf("query import_log skip_reason counts: %v", err)
+	}
+	if correctedLogs != 10 || plainDupLogs != 5 {
+		t.Errorf("import_log counts: duplicate_corrected=%d duplicate=%d, want 10 and 5", correctedLogs, plainDupLogs)
+	}
+
+	mustGet := func(id string) *model.Gear {
+		t.Helper()
+		g, err := db.GetGear(ctx, id)
+		if err != nil || g == nil {
+			t.Fatalf("GetGear(%s) = %v, err=%v", id, g, err)
+		}
+		return g
+	}
+
+	if got := mustGet(runShoesUnderscore.ID); got.Type != "shoes.running" || got.Scope != "shoes" {
+		t.Errorf("runShoesUnderscore = type %q scope %q, want shoes.running / shoes", got.Type, got.Scope)
+	}
+	if got := mustGet(runShoesSpace.ID); got.Type != "shoes.running" || got.Scope != "shoes" {
+		t.Errorf("runShoesSpace = type %q scope %q, want shoes.running / shoes", got.Type, got.Scope)
+	}
+	if got := mustGet(trailShoesHyphen.ID); got.Type != "shoes.running.trail" || got.Scope != "shoes" {
+		t.Errorf("trailShoesHyphen = type %q scope %q, want shoes.running.trail / shoes", got.Type, got.Scope)
+	}
+	if got := mustGet(roadBike.ID); got.Type != "bike.road" || got.Scope != "bike" {
+		t.Errorf("roadBike = type %q scope %q, want bike.road / bike", got.Type, got.Scope)
+	}
+	if got := mustGet(mtbBike.ID); got.Type != "bike.mtb" || got.Scope != "bike" {
+		t.Errorf("mtbBike = type %q scope %q, want bike.mtb / bike", got.Type, got.Scope)
+	}
+	if got := mustGet(gravelBike.ID); got.Type != "bike.gravel" || got.Scope != "bike" {
+		t.Errorf("gravelBike = type %q scope %q, want bike.gravel / bike", got.Type, got.Scope)
+	}
+	if got := mustGet(skis.ID); got.Type != "ski" || got.Scope != "winter" {
+		t.Errorf("skis = type %q scope %q, want ski / winter", got.Type, got.Scope)
+	}
+	if got := mustGet(racket.ID); got.Type != "other" || got.Scope != "other" {
+		t.Errorf("racket = type %q scope %q, want other / other", got.Type, got.Scope)
+	}
+	if got := mustGet(ebikeUnderscore.ID); got.Type != "bike" || got.Scope != "bike" || got.Modifiers["is_electric"] != true || got.Modifiers["is_indoor"] != true {
+		t.Errorf("ebikeUnderscore = type %q scope %q modifiers %#v, want bike / bike with is_electric=true and is_indoor=true", got.Type, got.Scope, got.Modifiers)
+	}
+	if got := mustGet(ebikeHyphen.ID); got.Type != "bike" || got.Scope != "bike" || got.Modifiers["is_electric"] != true || got.Modifiers["is_indoor"] != true {
+		t.Errorf("ebikeHyphen = type %q scope %q modifiers %#v, want bike / bike with is_electric=true and is_indoor=true", got.Type, got.Scope, got.Modifiers)
+	}
+	if got := mustGet(ebikeManualOff.ID); got.Type != "bike" || got.Modifiers["is_electric"] != false {
+		t.Errorf("ebikeManualOff = type %q modifiers %#v, want bike with is_electric=false preserved", got.Type, got.Modifiers)
+	}
+	if got := mustGet(userChangedShoes.ID); got.Type != "shoes.cycling" {
+		t.Errorf("userChangedShoes = type %q, want shoes.cycling untouched", got.Type)
+	}
+	if got := mustGet(userChangedBike.ID); got.Type != "bike.mtb" {
+		t.Errorf("userChangedBike = type %q, want bike.mtb untouched", got.Type)
+	}
+	if got := mustGet(alreadyCorrect.ID); got.Type != "shoes.running" {
+		t.Errorf("alreadyCorrect = type %q, want shoes.running untouched", got.Type)
+	}
+	if got := mustGet(plainBike.ID); got.Type != "bike" {
+		t.Errorf("plainBike = type %q, want bike untouched", got.Type)
+	}
+	if got := mustGet(otherUserSkis.ID); got.Type != "skis" || got.Scope != "other" {
+		t.Errorf("otherUserSkis = type %q scope %q, want untouched skis / other", got.Type, got.Scope)
+	}
+}
+
+// The user may choose exactly the type an older import would have written, on
+// gear created by this importer as well as on gear it already corrected.
+func TestGarminReimportKeepsLaterUserType(t *testing.T) {
+	for _, tc := range []struct {
+		name, firstType, laterType, imported, chosen string
+		legacy                                       bool
+	}{
+		{"new road bike", "ROAD_BIKE", "ROAD_BIKE", "bike.road", "bike", false},
+		{"new running shoes", "RUNNING_SHOES", "RUNNING_SHOES", "shoes.running", "shoes", false},
+		{"corrected road bike", "ROAD_BIKE", "ROAD_BIKE", "bike.road", "bike", true},
+		{"broad bike later edited", "BIKE", "ROAD_BIKE", "bike", "other", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			db, user := garminGearTestDB(t)
+			ctx := t.Context()
+			if tc.legacy {
+				item, err := db.CreateGear(ctx, user, &model.GearCreate{Name: "Synthetic item", Type: tc.chosen})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := db.SetGearGarminID(ctx, item.ID, "item-1"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			sourceFor := func(garminType string) ExportSource {
+				return writeGarminGearFixture(t, fmt.Sprintf(
+					`[{"gearDTOS":[{"gearPk":1,"uuid":"item-1","customMakeModel":"Synthetic item","gearTypeName":%q}]}]`, garminType))
+			}
+			params := ImportParams{DB: db, UserID: user, Source: sourceFor(tc.firstType)}
+			importAndCheck := func(want string) string {
+				t.Helper()
+				if res, err := (&GearImporter{}).Import(ctx, params); err != nil || len(res.Errors) != 0 {
+					t.Fatalf("import = %+v, %v", res, err)
+				}
+				id, err := db.FindGearIDByGarminID(ctx, user, "item-1")
+				if err != nil {
+					t.Fatal(err)
+				}
+				if item, err := db.GetGear(ctx, id); err != nil || item.Type != want {
+					t.Fatalf("type = %q, want %q: %v", item.Type, want, err)
+				}
+				return id
+			}
+			id := importAndCheck(tc.imported)
+			scope := "other"
+			if gt, ok := gear.LookupGearType(tc.chosen); ok {
+				scope = gt.Scope
+			}
+			if _, err := db.UpdateGear(ctx, id, &model.GearUpdate{Type: &tc.chosen, Scope: &scope}); err != nil {
+				t.Fatal(err)
+			}
+			params.Source = sourceFor(tc.laterType)
+			importAndCheck(tc.chosen)
+			importAndCheck(tc.chosen)
+		})
 	}
 }
 

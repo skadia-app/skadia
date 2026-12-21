@@ -269,11 +269,15 @@ func (db *DB) UpdateGearTx(ctx context.Context, tx pgx.Tx, id string, update *mo
 
 func gearUpdateFields(update *model.GearUpdate) (*setBuilder, error) {
 	b := newSetBuilder(1)
+	// Conditions on the stored row that hold when this update changes how the
+	// gear is classified, not when a form sends the same values again.
+	var reclassified []string
 
 	if update.Name != nil {
 		b.Set("name", *update.Name)
 	}
 	if update.Type != nil {
+		reclassified = append(reclassified, fmt.Sprintf("type IS DISTINCT FROM $%d", b.NextIdx()))
 		b.Set("type", *update.Type)
 	}
 	if update.SubType != nil {
@@ -319,9 +323,11 @@ func gearUpdateFields(update *model.GearUpdate) (*setBuilder, error) {
 		}
 		idx := b.NextIdx()
 		b.SetExpr(fmt.Sprintf("modifiers = $%d::jsonb", idx), string(modsJSON))
+		reclassified = append(reclassified, fmt.Sprintf("modifiers IS DISTINCT FROM $%d::jsonb", idx))
 		b.idx++
 	}
 	if update.Scope != nil {
+		reclassified = append(reclassified, fmt.Sprintf("scope IS DISTINCT FROM $%d", b.NextIdx()))
 		b.Set("scope", *update.Scope)
 	}
 	if update.Notes != nil {
@@ -329,6 +335,11 @@ func gearUpdateFields(update *model.GearUpdate) (*setBuilder, error) {
 	}
 	if update.WeightG != nil {
 		b.Set("weight_g", *update.WeightG)
+	}
+	if len(reclassified) > 0 {
+		// The user's own classification of imported gear is final.
+		b.SetExpr("garmin_type_settled = garmin_type_settled OR (garmin_gear_id IS NOT NULL AND (" +
+			strings.Join(reclassified, " OR ") + "))")
 	}
 	return b, nil
 }
