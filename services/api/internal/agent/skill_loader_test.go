@@ -84,6 +84,7 @@ func TestSkillGearContextStringMatchesPythonFormatting(t *testing.T) {
 		"  last_service_distance_m FLOAT8, next_due_at TIMESTAMPTZ",
 		"",
 		"### Notes",
+		"- total_time_s = operating time without pauses: device timer, else moving time, else duration",
 		"- Use query_gear_maintenance first for due and overdue intervals. Its threshold_value is interval_value in SQL.",
 		"- metric_key units are meters (distance_m, elevation_gain_m, elevation_loss_m), seconds (moving_time_s, elapsed_time_s),",
 		"  days (elapsed_days) or activities (activity_count). Lifespan estimates do not establish configured intervals.",

@@ -674,7 +674,7 @@ type Gear struct {
 	Brand                     *string                     `json:"brand,omitempty"`
 	Model                     *string                     `json:"model,omitempty"`
 	TotalDistanceM            float64                     `json:"total_distance_m"`
-	TotalTimeS                int64                       `json:"total_time_s"`        // elapsed time across all activities (includes pauses, indoor-without-GPS)
+	TotalTimeS                int64                       `json:"total_time_s"`        // operating time: device timer, else moving time, else duration
 	TotalMovingTimeS          int64                       `json:"total_moving_time_s"` // moving time; 0 for activities without GPS
 	TotalElevationGainM       float64                     `json:"total_elevation_gain_m"`
 	TotalElevationLossM       float64                     `json:"total_elevation_loss_m"`

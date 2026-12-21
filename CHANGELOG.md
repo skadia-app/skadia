@@ -42,6 +42,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - Restoring a data export keeps the link between a gear component and its parent component, whatever their order in the export.
 - Saving a gear item together with components added in the edit form no longer fails with a server error.
 - Activity duration now includes pauses from start to finish, including long breaks between recorded sections. Trimming, splitting, merging and recalculating activities use the same time boundaries. Generated FIT and TCX files keep the full duration.
+- Operating hours of gear and components now count the device timer, or moving time when no timer was recorded, instead of the duration with its pauses. Totals can therefore drop the next time an item is updated, which also affects cost per hour and automation rules. Service reminders based on operating hours can appear later.
 
 ### Security
 
