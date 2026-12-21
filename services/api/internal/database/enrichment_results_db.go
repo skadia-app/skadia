@@ -12,7 +12,18 @@ import (
 
 // GetGeoTags returns all geo tags for an activity.
 func (db *DB) GetGeoTags(ctx context.Context, activityID string) ([]model.GeoTag, error) {
-	rows, err := db.Pool.Query(ctx, `
+	return getGeoTags(ctx, db.Pool, activityID)
+}
+
+// GetOwnedGeoTags reads geo tags in the activity's account-bound transaction.
+func (db *DB) GetOwnedGeoTags(ctx context.Context, userID, activityID string) ([]model.GeoTag, error) {
+	return readOwnedActivityDetails(db, ctx, userID, activityID, func(ctx context.Context, tx pgx.Tx, id string) ([]model.GeoTag, error) {
+		return getGeoTags(ctx, tx, id)
+	})
+}
+
+func getGeoTags(ctx context.Context, q Querier, activityID string) ([]model.GeoTag, error) {
+	rows, err := q.Query(ctx, `
 		SELECT id, activity_id, category, name, osm_type, osm_id,
 			lat, lng, ele, dist_m, duration_min, created_at,
 			map_type, map_point_lat, map_point_lon,
