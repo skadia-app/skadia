@@ -300,14 +300,22 @@ func TestFusionOfFusionLifecycle(t *testing.T) {
 		`{"sources":[%q,%q],"field_map":{"gps":%q,"power":%q},"tags_merge":false}`,
 		M1, actC, M1, actC,
 	)
-	httpReqM2 := httptest.NewRequest(http.MethodPost, "/api/v1/fusion-merge",
-		strings.NewReader(reqBodyM2))
-	httpReqM2.Header.Set("Content-Type", "application/json")
-	httpReqM2 = httpReqM2.WithContext(
-		context.WithValue(httpReqM2.Context(), middleware.UserIDKey, userID),
-	)
-	rrM2 := httptest.NewRecorder()
-	h.FusionMerge(rrM2, httpReqM2)
+	// The background work of the first merge can still hold M1. The conflict
+	// asks the client to retry.
+	var rrM2 *httptest.ResponseRecorder
+	for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		httpReqM2 := httptest.NewRequest(http.MethodPost, "/api/v1/fusion-merge",
+			strings.NewReader(reqBodyM2))
+		httpReqM2.Header.Set("Content-Type", "application/json")
+		httpReqM2 = httpReqM2.WithContext(
+			context.WithValue(httpReqM2.Context(), middleware.UserIDKey, userID),
+		)
+		rrM2 = httptest.NewRecorder()
+		h.FusionMerge(rrM2, httpReqM2)
+		if rrM2.Code != http.StatusConflict || time.Now().After(deadline) {
+			break
+		}
+	}
 	if rrM2.Code != http.StatusCreated {
 		t.Fatalf("FusionMerge (M1+C→M2): expected 201, got %d — body: %s",
 			rrM2.Code, rrM2.Body.String())
