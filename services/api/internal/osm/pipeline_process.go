@@ -3,7 +3,6 @@ package osm
 import (
 	"bufio"
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -12,7 +11,6 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/skadia-app/skadia/services/api/internal/extproc"
@@ -58,6 +56,16 @@ var categoryEnvVars = map[string][]string{
 // The caller owns the staging schema and source/Lua file lifetimes.
 func (p *Pipeline) runStagingImport(ctx context.Context, regionID string, config PipelineConfig,
 	stagingSchema, importPBF, luaPath string, reporter ProgressReporter) (time.Time, bool) {
+	var pbfBytes int64
+	if info, err := os.Stat(importPBF); err == nil {
+		pbfBytes = info.Size()
+	}
+	return p.runStagingImportWithCache(ctx, regionID, config, stagingSchema, importPBF, luaPath, computeCacheMB(pbfBytes), reporter)
+}
+
+// runStagingImportWithCache executes an import with its chosen memory budget.
+func (p *Pipeline) runStagingImportWithCache(ctx context.Context, regionID string, config PipelineConfig,
+	stagingSchema, importPBF, luaPath string, cacheMB int, reporter ProgressReporter) (time.Time, bool) {
 	// Environment variables for the Lua script.
 	envVars := os.Environ()
 	for _, cat := range config.Categories {
@@ -82,26 +90,43 @@ func (p *Pipeline) runStagingImport(ctx context.Context, regionID string, config
 			"max_parallel_maintenance_workers", maxParallelMaintWorkers)
 	}
 
-	// Dynamic cache
-	var pbfBytes int64
-	if info, err := os.Stat(importPBF); err == nil {
-		pbfBytes = info.Size()
-	}
-	cacheMB := computeCacheMB(pbfBytes)
-
-	// A flat-nodes file left by a killed import is removed whichever cache
-	// mode this import uses; the file is as large as the node id range.
-	flatNodesPath := filepath.Join(p.DataDir, "flat-nodes.bin")
-	if err := os.Remove(flatNodesPath); err != nil && !errors.Is(err, os.ErrNotExist) {
-		slog.Warn("osm import: removing a stale flat-nodes file failed", "path", flatNodesPath, "error", err)
+	importStart := time.Now()
+	var flatNodesPath string
+	if cacheMB <= 0 {
+		// Each invocation owns its scratch, even when regions share DataDir.
+		// Clean it after Wait on all normal returns, including failed imports.
+		// A hard-killed API may leave its directory behind; other jobs must not
+		// guess whether it is stale and delete files they do not own.
+		flatDir, err := os.MkdirTemp(p.DataDir, ".osm-import-*")
+		if err != nil {
+			slog.Error("osm import: creating flat-node workspace failed", "error", err)
+			reportPipelineFailure(reporter, "osm.import.osm2pgsql_start_failed", map[string]any{
+				"region_id": regionID,
+				"error":     err.Error(),
+			}, "osm2pgsql konnte nicht gestartet werden: "+err.Error())
+			return importStart, false
+		}
+		defer func() {
+			// After a pipe deadline a surviving descendant can still hold an
+			// unlinked file open; its disk space is released when it closes it.
+			if err := os.RemoveAll(flatDir); err != nil {
+				slog.Warn("osm import: removing flat-node workspace failed", "path", flatDir, "error", err)
+			}
+		}()
+		flatNodesPath = filepath.Join(flatDir, "flat-nodes.bin")
 	}
 	args := osm2pgsqlArgs(p.DBURL, luaPath, stagingSchema, importPBF, flatNodesPath, cacheMB)
 
 	cmd := extproc.Command(ctx, "osm2pgsql", args...)
 	cmd.Env = envVars
 
-	stderr, _ := cmd.StderrPipe()
-	importStart := time.Now()
+	// Let exec own the child-side pipe so Wait drains stderr and still applies
+	// WaitDelay when a descendant keeps the descriptor open. The scanner owns
+	// this in-process pipe until the writer closes after Wait.
+	stderr, stderrWriter := io.Pipe()
+	defer stderr.Close()
+	defer stderrWriter.Close()
+	cmd.Stderr = stderrWriter
 	if err := cmd.Start(); err != nil {
 		slog.Error("osm import: osm2pgsql start failed", "error", err)
 		reportPipelineFailure(reporter, "osm.import.osm2pgsql_start_failed", map[string]any{
@@ -111,31 +136,55 @@ func (p *Pipeline) runStagingImport(ctx context.Context, regionID string, config
 		return importStart, false
 	}
 
+	// Progress persistence can exceed WaitDelay. Keep it off the stderr drain
+	// path, coalescing pending updates instead of blocking the child or exec's
+	// pipe copier. A single worker preserves order and delivers the final value.
+	progress := make(chan int64, 1)
+	progressDone := make(chan struct{})
+	go func() {
+		defer close(progressDone)
+		for current := range progress {
+			reporter.SetProgress(current)
+		}
+	}()
+	reportProgress := func(current int64) {
+		select {
+		case progress <- current:
+		default:
+			select {
+			case <-progress:
+			default: // The worker already took the pending value.
+			}
+			// The scanner is the only sender, so this slot stays available.
+			progress <- current
+		}
+	}
+
 	var lastLines []string
-	var lastLinesMu sync.Mutex
+	stderrDone := make(chan struct{})
 
 	go func() {
+		defer close(stderrDone)
+		defer close(progress)
 		scanner := bufio.NewScanner(stderr)
 		scanner.Buffer(make([]byte, 0, 1024*1024), 1024*1024)
 		for scanner.Scan() {
 			line := scanner.Text()
 			slog.Info("osm2pgsql", "line", line)
 
-			lastLinesMu.Lock()
 			lastLines = append(lastLines, line)
 			if len(lastLines) > 5 {
 				lastLines = lastLines[len(lastLines)-5:]
 			}
-			lastLinesMu.Unlock()
 
 			if m := osmProgressNodeRe.FindStringSubmatch(line); len(m) > 1 {
 				if n, err := strconv.Atoi(m[1]); err == nil {
-					reporter.SetProgress(int64(n) * 1000)
+					reportProgress(int64(n) * 1000)
 				}
 			}
 			if m := osmProgressWayRe.FindStringSubmatch(line); len(m) > 1 {
 				if n, err := strconv.Atoi(m[1]); err == nil {
-					reporter.SetProgress(int64(n) * 1000)
+					reportProgress(int64(n) * 1000)
 				}
 			}
 		}
@@ -147,10 +196,12 @@ func (p *Pipeline) runStagingImport(ctx context.Context, regionID string, config
 		}
 	}()
 
-	if err := cmd.Wait(); err != nil {
-		lastLinesMu.Lock()
+	err := cmd.Wait()
+	stderrWriter.Close()
+	<-stderrDone   // Includes the last partial line and diagnostic tail.
+	<-progressDone // No callback can overwrite a later phase or failure.
+	if err != nil {
 		errDetail := strings.Join(lastLines, "\n")
-		lastLinesMu.Unlock()
 		slog.Error("osm import: osm2pgsql failed", "error", err, "last_output", errDetail)
 		reportPipelineFailure(reporter, "osm.import.osm2pgsql_failed", map[string]any{
 			"region_id":      regionID,
@@ -162,9 +213,6 @@ func (p *Pipeline) runStagingImport(ctx context.Context, regionID string, config
 	}
 	slog.Info("osm import: osm2pgsql completed", "region", regionID,
 		"duration", time.Since(importStart).Round(time.Second))
-
-	// Remove flat nodes after a successful import.
-	os.Remove(flatNodesPath)
 
 	return importStart, true
 }
