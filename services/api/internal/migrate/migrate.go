@@ -245,7 +245,8 @@ func applyPendingMigration(ctx context.Context, pool *pgxpool.Pool, m embeddedMi
 	}
 
 	_, topic, _ := strings.Cut(m.name, "_")
-	if topic == "activity_detail_stream.up.sql" || topic == "enrichment_status_errors.up.sql" || topic == "activity_title_settings.up.sql" {
+	if topic == "activity_detail_stream.up.sql" || topic == "enrichment_status_errors.up.sql" ||
+		topic == "activity_title_settings.up.sql" || topic == "activity_measurement_reads.up.sql" {
 		applied, err := applyMigrationAtomically(ctx, pool, m.version, statement)
 		if err != nil {
 			return fmt.Errorf("apply migration %d (%s): %w", m.version, m.name, err)

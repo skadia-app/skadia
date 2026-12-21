@@ -68,13 +68,10 @@ func (db *DB) GetFusionTrackIDs(ctx context.Context, userID, activityID string) 
 // FusionTrackIDsOn also resolves sources inside a merge transaction.
 func FusionTrackIDsOn(ctx context.Context, q Querier, userID, activityID string) ([]string, error) {
 	rows, err := q.Query(ctx, `
-		SELECT COALESCE(leg.id, a.id)
-		FROM activities a
-		LEFT JOIN activities leg ON a.sport_type = 'multisport'
-		    AND leg.parent_id = a.id AND leg.user_id = a.user_id
-		    AND NOT EXISTS (SELECT 1 FROM activity_fusion_memberships m WHERE m.source_id = leg.id)
-		WHERE a.user_id = $1 AND a.id = $2
-		ORDER BY leg.started_at, leg.id`, userID, activityID)
+		SELECT source_id::text
+        FROM public.skadia_activity_recording_sources
+        WHERE user_id = $1 AND root_id = $2
+        ORDER BY source_started_at, source_id`, userID, activityID)
 	if err != nil {
 		return nil, fmt.Errorf("resolve fusion tracks: %w", err)
 	}
