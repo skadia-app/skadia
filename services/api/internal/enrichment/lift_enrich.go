@@ -96,7 +96,7 @@ func enrichStreamLiftsOpts(
 // a per-activity settings round-trip.
 //
 // Mode dispatch (from resolved opts):
-//   - Both false → early return before cleanup Tx, no DB writes.
+//   - Both false → clean up derived rows while preserving rejected audit rows.
 //   - Heuristic=false, OSMSnap=true → pure-OSM: MethodACoverageGapForAllOSM
 //     emits one Stage3PlanEntry per OSM candidate; inserted via
 //     insertStage3SegmentEffortsBatched.
@@ -218,36 +218,8 @@ func detectStreamLifts(
 			return false, fmt.Errorf("enrichStreamLifts: both-off begin tx: %w", err)
 		}
 		defer cleanTx.Rollback(ctx) //nolint:errcheck
-		if _, err := cleanTx.Exec(ctx, `
-			DELETE FROM activity_lift_candidates alc
-			USING activities a
-			WHERE alc.activity_id = $1 AND a.id = alc.activity_id AND a.user_id = $2
-			  AND NOT alc.rejected_by_user
-		`, activityID, userID); err != nil {
-			return false, fmt.Errorf("enrichStreamLifts: both-off delete candidates: %w", err)
-		}
-		if _, err := cleanTx.Exec(ctx, `
-			UPDATE activity_lift_candidates alc
-			SET segment_effort_id = NULL
-			FROM activities a
-			WHERE alc.activity_id = $1
-			  AND a.id = alc.activity_id
-			  AND a.user_id = $2
-			  AND alc.rejected_by_user = true
-			  AND alc.segment_effort_id IS NOT NULL
-		`, activityID, userID); err != nil {
-			return false, fmt.Errorf("enrichStreamLifts: both-off null-out rejected segment_effort_id: %w", err)
-		}
-		if _, err := cleanTx.Exec(ctx, `
-			DELETE FROM segment_efforts se
-			USING activities a, segments s
-			WHERE se.activity_id = $1
-			  AND a.id = se.activity_id
-			  AND a.user_id = $2
-			  AND s.id = se.segment_id
-			  AND s.segment_type = 'lift'
-		`, activityID, userID); err != nil {
-			return false, fmt.Errorf("enrichStreamLifts: both-off delete lift segment_efforts: %w", err)
+		if err := cleanupLiftDetectionTx(ctx, cleanTx, userID, activityID, true); err != nil {
+			return false, err
 		}
 		if err := cleanTx.Commit(ctx); err != nil {
 			return false, fmt.Errorf("enrichStreamLifts: both-off commit: %w", err)
@@ -289,19 +261,20 @@ func detectStreamLifts(
 	//    cable-hold signal evaluation.
 	//    When heuristic is disabled, rides stays nil; Stage 1 and Stage 2 are
 	//    nil-safe (they range over the slice) and produce no output.
-	streamPts := make([]lifts.StreamPoint, 0, len(stream))
-	for _, sp := range stream {
-		streamPts = append(streamPts, lifts.StreamPoint{
-			Time:      sp.Time,
-			Lat:       sp.Lat,
-			Lng:       sp.Lng,
-			AltitudeM: sp.AltitudeM,
-			SpeedMs:   sp.SpeedMs,
-			DistanceM: sp.DistanceM,
-		})
-	}
+	var streamPts []lifts.StreamPoint
 	var rides []lifts.RideWithIndices
 	if opts.Heuristic {
+		streamPts = make([]lifts.StreamPoint, 0, len(stream))
+		for _, sp := range stream {
+			streamPts = append(streamPts, lifts.StreamPoint{
+				Time:      sp.Time,
+				Lat:       sp.Lat,
+				Lng:       sp.Lng,
+				AltitudeM: sp.AltitudeM,
+				SpeedMs:   sp.SpeedMs,
+				DistanceM: sp.DistanceM,
+			})
+		}
 		rides = lifts.DetectHeuristicWithIndices(streamPts, lifts.DefaultDetectorConfig(act.SportType))
 	}
 
@@ -392,60 +365,8 @@ func detectStreamLifts(
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck // Rollback after Commit is a no-op
 
-	// Idempotent delete — guard user_id so only the activity's owner is
-	// affected. Rows with rejected_by_user=true are intentionally preserved:
-	// they are user-authored audit traces that must survive re-enrichment
-	// (soft-reject). The re-insert path uses insertHeuristicCandidateTx (and
-	// insertAuditCandidateTx) to suppress re-detection of overlapping
-	// rejected candidates.
-	if _, err := tx.Exec(ctx, `
-		DELETE FROM activity_lift_candidates alc
-		USING activities a
-		WHERE alc.activity_id = $1 AND a.id = alc.activity_id AND a.user_id = $2
-		  AND NOT alc.rejected_by_user
-	`, activityID, userID); err != nil {
-		return false, fmt.Errorf("enrichStreamLifts: delete candidates: %w", err)
-	}
-	// Break the orphan FK on soft-rejected audit rows. Those
-	// rows are intentionally preserved across re-enrichment so the user's
-	// reject decision survives, but their segment_effort_id pointer would
-	// dangle once the segment_efforts DELETE below removes the referenced
-	// row. There is no DB-level FK from activity_lift_candidates →
-	// segment_efforts (the hypertable's composite PK is not referenceable),
-	// so an explicit NULL update is the only way to keep the audit row
-	// orphan-free. The column is nullable since migration 000357. NULL is
-	// the correct soft-reject state (matches the heuristic-rejected case
-	// where the candidate never had a segment_effort).
-	//
-	// N5c trade-off note: with cleanup + rebuild now atomic in one Tx, the
-	// NULL-update is no longer a defensive measure against rebuild failure
-	// (Tx-rollback would restore both the segment_efforts rows and the
-	// original pointers). It IS still required on the success path: the
-	// segment_efforts DELETE that follows would otherwise leave the
-	// preserved rejected rows pointing at deleted IDs after Commit. Keeping
-	// the NULL-update preserves that contract regardless of Tx outcome.
-	if _, err := tx.Exec(ctx, `
-		UPDATE activity_lift_candidates alc
-		SET segment_effort_id = NULL
-		FROM activities a
-		WHERE alc.activity_id = $1
-		  AND a.id = alc.activity_id
-		  AND a.user_id = $2
-		  AND alc.rejected_by_user = true
-		  AND alc.segment_effort_id IS NOT NULL
-	`, activityID, userID); err != nil {
-		return false, fmt.Errorf("enrichStreamLifts: null-out rejected audit segment_effort_id: %w", err)
-	}
-	if _, err := tx.Exec(ctx, `
-		DELETE FROM segment_efforts se
-		USING activities a, segments s
-		WHERE se.activity_id = $1
-		  AND a.id = se.activity_id
-		  AND a.user_id = $2
-		  AND s.id = se.segment_id
-		  AND s.segment_type = 'lift'
-	`, activityID, userID); err != nil {
-		return false, fmt.Errorf("enrichStreamLifts: delete lift segment_efforts: %w", err)
+	if err := cleanupLiftDetectionTx(ctx, tx, userID, activityID, false); err != nil {
+		return false, err
 	}
 
 	// 5. Persist Stage-1 + Stage-2 results inside the Tx.
@@ -562,6 +483,74 @@ func detectStreamLifts(
 		"heuristic_rides", len(rides),
 	)
 	return opts.Heuristic || (opts.OSMSnap && hasOSM), nil
+}
+
+// cleanupLiftDetectionTx removes derived lift rows while preserving rejected
+// audit decisions. The caller owns the transaction and activity advisory lock.
+func cleanupLiftDetectionTx(ctx context.Context, tx pgx.Tx, userID, activityID string, bothOff bool) error {
+	prefix := "enrichStreamLifts: "
+	rejectedLabel := "rejected audit"
+	if bothOff {
+		prefix += "both-off "
+		rejectedLabel = "rejected"
+	}
+	// Idempotent delete — guard user_id so only the activity's owner is
+	// affected. Rows with rejected_by_user=true are intentionally preserved:
+	// they are user-authored audit traces that must survive re-enrichment
+	// (soft-reject). The re-insert path uses insertHeuristicCandidateTx (and
+	// insertAuditCandidateTx) to suppress re-detection of overlapping
+	// rejected candidates.
+	if _, err := tx.Exec(ctx, `
+		DELETE FROM activity_lift_candidates alc
+		USING activities a
+		WHERE alc.activity_id = $1 AND a.id = alc.activity_id AND a.user_id = $2
+		  AND NOT alc.rejected_by_user
+	`, activityID, userID); err != nil {
+		return fmt.Errorf("%sdelete candidates: %w", prefix, err)
+	}
+	// Break the orphan FK on soft-rejected audit rows. Those
+	// rows are intentionally preserved across re-enrichment so the user's
+	// reject decision survives, but their segment_effort_id pointer would
+	// dangle once the segment_efforts DELETE below removes the referenced
+	// row. There is no DB-level FK from activity_lift_candidates →
+	// segment_efforts (the hypertable's composite PK is not referenceable),
+	// so an explicit NULL update is the only way to keep the audit row
+	// orphan-free. The column is nullable since migration 000357. NULL is
+	// the correct soft-reject state (matches the heuristic-rejected case
+	// where the candidate never had a segment_effort).
+	//
+	// With cleanup and rebuild atomic in one transaction, the
+	// NULL-update is no longer a defensive measure against rebuild failure
+	// (Tx-rollback would restore both the segment_efforts rows and the
+	// original pointers). It IS still required on the success path: the
+	// segment_efforts DELETE that follows would otherwise leave the
+	// preserved rejected rows pointing at deleted IDs after Commit. Keeping
+	// the NULL-update preserves that contract regardless of Tx outcome.
+	if _, err := tx.Exec(ctx, `
+		UPDATE activity_lift_candidates alc
+		SET segment_effort_id = NULL
+		FROM activities a
+		WHERE alc.activity_id = $1
+		  AND a.id = alc.activity_id
+		  AND a.user_id = $2
+		  AND alc.rejected_by_user = true
+		  AND alc.segment_effort_id IS NOT NULL
+	`, activityID, userID); err != nil {
+		return fmt.Errorf("%snull-out %s segment_effort_id: %w", prefix, rejectedLabel, err)
+	}
+	if _, err := tx.Exec(ctx, `
+		DELETE FROM segment_efforts se
+		USING activities a, segments s
+		WHERE se.activity_id = $1
+		  AND a.id = se.activity_id
+		  AND a.user_id = $2
+		  AND s.id = se.segment_id
+		  AND s.segment_type = 'lift'
+	`, activityID, userID); err != nil {
+		return fmt.Errorf("%sdelete lift segment_efforts: %w", prefix, err)
+	}
+
+	return nil
 }
 
 // loadOSMLiftCandidates fetches every OSM lift in PostGIS proximity of the
@@ -1132,21 +1121,11 @@ func insertStage3SegmentEffortsBatched(
 	}
 
 	// Step 3: batch INSERT audit candidates.
-	auStartedAts := make([]time.Time, n)
 	auEndedAts := make([]time.Time, n)
-	auDurationSs := make([]int, n)
-	auAscentMs := make([]float64, n)
-	auDistanceMs := make([]float64, n)
 	auConfidences := make([]string, n)
-	auEffortIDs := make([]string, n)
 	for i, r := range rows {
-		auStartedAts[i] = r.startedAt
 		auEndedAts[i] = r.endedAt
-		auDurationSs[i] = r.durationS
-		auAscentMs[i] = r.ascentM
-		auDistanceMs[i] = r.osm.LengthM
 		auConfidences[i] = "high"
-		auEffortIDs[i] = r.effortID
 	}
 	_, err = tx.Exec(ctx, `
 		INSERT INTO activity_lift_candidates
@@ -1164,8 +1143,8 @@ func insertStage3SegmentEffortsBatched(
 		    segment_effort_id = EXCLUDED.segment_effort_id,
 		    confirmed = EXCLUDED.confirmed
 	`, activityID,
-		auStartedAts, auEndedAts, auDurationSs,
-		auAscentMs, auDistanceMs, auConfidences, auEffortIDs,
+		startedAts, auEndedAts, durationSs,
+		ascentMs, distanceMs, auConfidences, ids,
 		userID)
 	if err != nil {
 		return 0, fmt.Errorf("stage3 batch audit candidate insert: %w", err)
