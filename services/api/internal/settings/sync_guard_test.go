@@ -4,21 +4,14 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"runtime"
 	"strings"
 	"testing"
 )
 
-// projectRoot resolves the repository root relative to this test file's location.
+// projectRoot resolves the repository root relative to this package.
 func projectRoot(t *testing.T) string {
 	t.Helper()
-	_, file, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("runtime.Caller failed")
-	}
-	// services/api/internal/settings/ → ../../../../
-	root := filepath.Join(filepath.Dir(file), "..", "..", "..", "..")
-	abs, err := filepath.Abs(root)
+	abs, err := filepath.Abs(filepath.Join("..", "..", "..", ".."))
 	if err != nil {
 		t.Fatalf("filepath.Abs: %v", err)
 	}

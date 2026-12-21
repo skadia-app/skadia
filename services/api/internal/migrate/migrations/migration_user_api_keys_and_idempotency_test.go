@@ -5,8 +5,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"os"
-	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -16,12 +14,7 @@ import (
 
 func migrationSQLFilesByTopic(t *testing.T, topic string) (upSQL, downSQL string) {
 	t.Helper()
-	_, file, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("runtime.Caller failed")
-	}
-	dir := filepath.Dir(file)
-	entries, err := os.ReadDir(dir)
+	entries, err := os.ReadDir(".")
 	if err != nil {
 		t.Fatalf("read migrations dir: %v", err)
 	}
@@ -29,10 +22,10 @@ func migrationSQLFilesByTopic(t *testing.T, topic string) (upSQL, downSQL string
 	for _, e := range entries {
 		name := e.Name()
 		if strings.HasSuffix(name, "_"+topic+".up.sql") {
-			upPath = filepath.Join(dir, name)
+			upPath = name
 		}
 		if strings.HasSuffix(name, "_"+topic+".down.sql") {
-			downPath = filepath.Join(dir, name)
+			downPath = name
 		}
 	}
 	if upPath == "" || downPath == "" {
