@@ -1,12 +1,14 @@
 package handler
 
 import (
+	"errors"
 	"log/slog"
 	"net/http"
 	"strings"
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
@@ -61,15 +63,13 @@ func (h *Handler) GetLengths(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	_, activityID, ok := h.requireActivity(w, r, userID)
+	activityID, ok := requireActivityID(w, r)
 	if !ok {
 		return
 	}
 
-	lengths, err := h.DB.GetLengths(r.Context(), activityID)
-	if err != nil {
-		slog.Error("get lengths failed", "error", err)
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to get lengths", r.URL.Path)
+	lengths, err := h.DB.GetOwnedLengths(r.Context(), userID, activityID)
+	if handleActivityDetailReadError(w, r, err, "failed to get lengths") {
 		return
 	}
 
@@ -81,19 +81,34 @@ func (h *Handler) GetClimbProEvents(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	_, activityID, ok := h.requireActivity(w, r, userID)
+	activityID, ok := requireActivityID(w, r)
 	if !ok {
 		return
 	}
 
-	events, err := h.DB.GetClimbProEvents(r.Context(), activityID)
-	if err != nil {
-		slog.Error("get climb pro events failed", "error", err)
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to get climb pro events", r.URL.Path)
+	events, err := h.DB.GetOwnedClimbProEvents(r.Context(), userID, activityID)
+	if handleActivityDetailReadError(w, r, err, "failed to get climb pro events") {
 		return
 	}
 
 	httputil.WriteJSON(w, http.StatusOK, events)
+}
+
+func handleActivityDetailReadError(w http.ResponseWriter, r *http.Request, err error, readDetail string) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, database.ErrActivityNotFound) {
+		httputil.WriteError(w, http.StatusNotFound, "Not Found", "activity not found", r.URL.Path)
+		return true
+	}
+	detail := "failed to load activity"
+	if errors.Is(err, database.ErrActivityDetailRead) {
+		detail = readDetail
+	}
+	slog.Error(detail, "error", err, "path", r.URL.Path)
+	httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", detail, r.URL.Path)
+	return true
 }
 
 // PatchSplit updates mutable split fields (currently only climbing_grade).

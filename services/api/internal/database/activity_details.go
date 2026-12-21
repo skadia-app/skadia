@@ -651,14 +651,14 @@ func (db *DB) InsertLengths(ctx context.Context, activityID string, lengths []mo
 	return nil
 }
 
-func (db *DB) GetLengths(ctx context.Context, activityID string) ([]model.LengthResponse, error) {
-	rows, err := db.Pool.Query(ctx, `
+func getLengths(ctx context.Context, tx pgx.Tx, activityID string) ([]model.LengthResponse, error) {
+	rows, err := tx.Query(ctx, `
 		SELECT id, message_index, start_time, end_time,
 			total_elapsed_time_s, total_timer_time_s,
 			total_strokes, total_calories,
 			avg_speed_ms, avg_swimming_cadence,
 			swim_stroke, length_type
-		FROM activity_lengths
+		FROM public.activity_lengths
 		WHERE activity_id = $1
 		ORDER BY message_index`,
 		activityID,
@@ -738,12 +738,12 @@ func (db *DB) InsertClimbProEvents(ctx context.Context, activityID string, event
 	return nil
 }
 
-func (db *DB) GetClimbProEvents(ctx context.Context, activityID string) ([]model.ClimbProEventResponse, error) {
-	rows, err := db.Pool.Query(ctx, `
+func getClimbProEvents(ctx context.Context, tx pgx.Tx, activityID string) ([]model.ClimbProEventResponse, error) {
+	rows, err := tx.Query(ctx, `
 		SELECT id, timestamp, event_type,
 			climb_number, climb_category, current_dist_m,
 			lat, lng
-		FROM activity_climb_pro_events
+		FROM public.activity_climb_pro_events
 		WHERE activity_id = $1
 		ORDER BY timestamp`,
 		activityID,
