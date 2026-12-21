@@ -24,6 +24,9 @@ var (
 	// ErrFusionOperationInProgress reports that another fusion or recording
 	// group operation of the same user holds the per-user fusion lock.
 	ErrFusionOperationInProgress = errors.New("another fusion operation is in progress for this user")
+
+	// ErrFusionSourceGroupChanged is retryable: a source joined a group before its row was locked.
+	ErrFusionSourceGroupChanged = errors.New("a source changed recording group; retry fusion")
 )
 
 // isUniqueViolation reports whether err is a Postgres unique-constraint violation (SQLSTATE 23505).

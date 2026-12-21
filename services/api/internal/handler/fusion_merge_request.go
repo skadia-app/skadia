@@ -8,6 +8,7 @@ import (
 	"slices"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
@@ -147,6 +148,32 @@ func (h *Handler) loadAndVerifyActivities(w http.ResponseWriter, r *http.Request
 func (m *fusionMergeInput) checkSourcesTx(w http.ResponseWriter, r *http.Request, tx pgx.Tx) bool {
 	ctx := r.Context()
 	req, userID := m.req, m.userID
+
+	// Lock activities before touching gear, and lock any recording groups
+	// first because membership changes update their activity flags.
+	missing := "one or more source activities no longer exist"
+	busy := "a source recording group or activity is being updated; retry fusion"
+	var lockErr error
+	if req.hasGroup() {
+		missing = "recording group not found"
+		busy = "a recording group member is being updated; retry fusion"
+		lockErr = database.LockRecordingGroupForFusionTx(ctx, tx, userID, *req.GroupID)
+	} else {
+		lockErr = database.LockAdHocFusionSourcesTx(ctx, tx, userID, req.Sources, len(m.activities))
+	}
+	if lockErr != nil {
+		if errors.Is(lockErr, database.ErrNotFound) {
+			httputil.WriteError(w, http.StatusNotFound, "Not Found", missing, r.URL.Path)
+		} else if errors.Is(lockErr, database.ErrFusionSourceGroupChanged) {
+			httputil.WriteError(w, http.StatusConflict, "Conflict", lockErr.Error(), r.URL.Path)
+		} else if dbErr, ok := errors.AsType[*pgconn.PgError](lockErr); ok && dbErr.Code == "55P03" {
+			httputil.WriteError(w, http.StatusConflict, "Conflict", busy, r.URL.Path)
+		} else {
+			slog.Error("fusion-merge: lock source activities failed", "error", lockErr)
+			httputil.WriteError(w, http.StatusInternalServerError, "Internal Server Error", "preflight failed", r.URL.Path)
+		}
+		return false
+	}
 
 	// A concurrent merge may have committed between loading the sources
 	// and acquiring the lock.

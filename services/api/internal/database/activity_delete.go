@@ -2,13 +2,28 @@ package database
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"log/slog"
+	"slices"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 )
 
 func (db *DB) DeleteActivity(ctx context.Context, userID, id string) error {
+	return db.deleteActivity(ctx, userID, id, nil)
+}
+
+// DeleteRevertedFusionResult deletes a result after its source links were
+// restored. Snapshot its current gear too: it may have been reassigned since
+// fusion, and deleting its assignment must reset that gear's usage.
+func (db *DB) DeleteRevertedFusionResult(ctx context.Context, userID, id string, sourceIDs []string) error {
+	return db.deleteActivity(ctx, userID, id, sourceIDs)
+}
+
+func (db *DB) deleteActivity(ctx context.Context, userID, id string, restoredSourceIDs []string) error {
 	// Clean up any pending sport conflict queue entries for this activity
 	_ = db.ResolveImportQueueByActivity(ctx, userID, id)
 
@@ -24,6 +39,15 @@ func (db *DB) DeleteActivity(ctx context.Context, userID, id string) error {
 	if err := forceCustomPlanTx(ctx, tx); err != nil {
 		return fmt.Errorf("delete activity: %w", err)
 	}
+	lockedDeleteIDs, err := lockOwnedActivityDeleteTargets(ctx, tx, userID, []string{id})
+	if err != nil {
+		return fmt.Errorf("delete activity: lock gear deletion target: %w", err)
+	}
+	usage, err := snapshotActivityGearForDeleteTx(ctx, tx, userID, lockedDeleteIDs, restoredSourceIDs)
+	if err != nil {
+		return fmt.Errorf("delete activity: snapshot gear: %w", err)
+	}
+
 	groupFlags := snapshotRecordingGroupFlagsBestEffort(ctx, tx, userID, []string{id})
 	// Activities whose value decisions use the deleted one as group source
 	// are re-checked; queued before the delete clears the reference.
@@ -41,6 +65,7 @@ func (db *DB) DeleteActivity(ctx context.Context, userID, id string) error {
 	if err := tx.Commit(ctx); err != nil {
 		return fmt.Errorf("delete activity: commit: %w", err)
 	}
+	db.refreshGearAfterActivityDelete(ctx, userID, usage)
 	db.refreshGroupsAfterActivityDelete(userID, []string{id}, groupFlags)
 	db.StartQueuedRecompute(ctx, recheckUsers...)
 	return nil
@@ -60,14 +85,31 @@ func (db *DB) DeleteMultisportParent(ctx context.Context, userID, parentID strin
 	if err := forceCustomPlanTx(ctx, tx); err != nil {
 		return fmt.Errorf("delete multisport parent: %w", err)
 	}
+	var lockedID string
+	err = tx.QueryRow(ctx, `SELECT id::text FROM activities
+		WHERE id = $1 AND user_id = $2 AND sport_type = 'multisport' FOR UPDATE`, parentID, userID).Scan(&lockedID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("delete multisport parent: lock parent: %w", err)
+	}
+	deletedIDs := []string{lockedID}
+	usage, err := snapshotActivityGearForDeleteTx(ctx, tx, userID, deletedIDs, nil)
+	if err != nil {
+		return fmt.Errorf("delete multisport parent: snapshot gear: %w", err)
+	}
+	groupFlags := snapshotRecordingGroupFlagsBestEffort(ctx, tx, userID, deletedIDs)
 	if _, err := tx.Exec(ctx,
 		`DELETE FROM activities WHERE id = $1 AND user_id = $2 AND sport_type = 'multisport'`,
-		parentID, userID); err != nil {
+		lockedID, userID); err != nil {
 		return fmt.Errorf("delete multisport parent: %w", err)
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return fmt.Errorf("delete multisport parent: commit: %w", err)
 	}
+	db.refreshGearAfterActivityDelete(ctx, userID, usage)
+	db.refreshGroupsAfterActivityDelete(userID, deletedIDs, groupFlags)
 	return nil
 }
 
@@ -131,6 +173,21 @@ func (db *DB) deleteActivities(ctx context.Context, userID string, ids, selected
 	if err := forceCustomPlanTx(ctx, tx); err != nil {
 		return 0, fmt.Errorf("delete activities: %w", err)
 	}
+	// Checked selections already locked and revalidated every delete target.
+	// The direct path must acquire the same sorted target locks before reading
+	// memberships: a fusion may commit new links while that lock waits.
+	lockedDeleteIDs := ids
+	if selectedIDs == nil {
+		lockedDeleteIDs, err = lockOwnedActivityDeleteTargets(ctx, tx, userID, ids)
+		if err != nil {
+			return 0, fmt.Errorf("delete activities: lock gear deletion targets: %w", err)
+		}
+	}
+	usage, err := snapshotActivityGearForDeleteTx(ctx, tx, userID, lockedDeleteIDs, nil)
+	if err != nil {
+		return 0, fmt.Errorf("delete activities: snapshot gear: %w", err)
+	}
+
 	groupFlags := snapshotRecordingGroupFlagsBestEffort(ctx, tx, userID, ids)
 	// Activities whose value decisions use a deleted one as group source
 	// are re-checked; queued before the delete clears the reference.
@@ -174,7 +231,115 @@ func (db *DB) deleteActivities(ctx context.Context, userID string, ids, selected
 	if err := tx.Commit(ctx); err != nil {
 		return 0, fmt.Errorf("delete activities: commit: %w", err)
 	}
+	db.refreshGearAfterActivityDelete(ctx, userID, usage)
 	db.refreshGroupsAfterActivityDelete(userID, ids, groupFlags)
 	db.StartQueuedRecompute(ctx, recheckUsers...)
 	return int64(len(deletedIDs)), nil
+}
+
+// Lock only owned activities selected for deletion, in the same order as the
+// checked selection. Membership discovery runs in the next statement.
+func lockOwnedActivityDeleteTargets(ctx context.Context, tx pgx.Tx, userID string, deletedIDs []string) ([]string, error) {
+	rows, err := tx.Query(ctx, `SELECT id::text FROM activities
+		WHERE user_id = $1 AND id = ANY($2::uuid[]) ORDER BY id FOR UPDATE`, userID, deletedIDs)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[string])
+}
+
+// Collect source roots before memberships cascade, plus hidden deleted
+// parents whose retained legs will become visible. The delete targets must
+// already be locked: a fusion may have committed while those locks waited.
+func loadActivityDeleteVisibilityRoots(ctx context.Context, tx pgx.Tx, userID string, lockedDeleteIDs []string) ([]string, error) {
+	rows, err := tx.Query(ctx, `SELECT a.id::text FROM activities a
+		WHERE a.user_id = $1 AND (
+            (a.id = ANY($2::uuid[]) AND NOT (`+gearUsageActivityFilter+`))
+            OR EXISTS (
+                SELECT 1 FROM activity_fusion_memberships fm
+                JOIN activities merged ON merged.id = fm.merged_id AND merged.user_id = fm.user_id
+                WHERE fm.user_id = $1 AND fm.merged_id = ANY($2::uuid[])
+                  AND a.id = fm.source_id))
+		ORDER BY a.id`, userID, lockedDeleteIDs)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[string])
+}
+
+type activityDeleteGearSnapshot struct {
+	deletedGearIDs      []string
+	retainedActivityIDs []string
+	retainedRoots       []string
+}
+
+// Snapshot direct assignments on every locked delete target independently of
+// the fusion links, which may have already been cleared by a partial revert.
+// Only visibility-changing roots expand into retained legs. Read retained
+// assignments after commit, without creating a second activity lock order.
+func snapshotActivityGearForDeleteTx(ctx context.Context, tx pgx.Tx, userID string, lockedDeleteIDs, restoredSourceIDs []string) (activityDeleteGearSnapshot, error) {
+	var snapshot activityDeleteGearSnapshot
+	if len(lockedDeleteIDs) == 0 {
+		return snapshot, nil
+	}
+	roots, err := loadActivityDeleteVisibilityRoots(ctx, tx, userID, lockedDeleteIDs)
+	if err != nil {
+		return snapshot, fmt.Errorf("collect visibility roots: %w", err)
+	}
+	roots = append(roots, restoredSourceIDs...)
+	if len(roots) > 0 {
+		affectedIDs, err := activityDeleteIDs(ctx, tx, userID, roots)
+		if err != nil {
+			return snapshot, fmt.Errorf("collect affected legs: %w", err)
+		}
+		deleting := make(map[string]bool, len(lockedDeleteIDs))
+		for _, id := range lockedDeleteIDs {
+			deleting[id] = true
+		}
+		isDeleting := func(id string) bool { return deleting[id] }
+		snapshot.retainedActivityIDs = slices.DeleteFunc(affectedIDs, isDeleting)
+		snapshot.retainedRoots = slices.DeleteFunc(roots, isDeleting)
+	}
+
+	rows, err := tx.Query(ctx, `SELECT aga.gear_id::text FROM activity_gear_assignments aga
+		JOIN gear g ON g.id = aga.gear_id AND g.user_id = aga.user_id
+		WHERE aga.user_id = $1 AND aga.activity_id = ANY($2::uuid[])
+		ORDER BY aga.id FOR UPDATE OF aga`, userID, lockedDeleteIDs)
+	if err != nil {
+		return snapshot, err
+	}
+	gearIDs, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return snapshot, err
+	}
+	slices.Sort(gearIDs)
+	snapshot.deletedGearIDs = slices.Compact(gearIDs)
+	return snapshot, nil
+}
+
+// The deletion has committed. Refresh its affected gear once per ID without
+// turning a refresh failure into a misleading failed-delete response.
+func (db *DB) refreshGearAfterActivityDelete(ctx context.Context, userID string, snapshot activityDeleteGearSnapshot) {
+	if len(snapshot.deletedGearIDs) == 0 && len(snapshot.retainedActivityIDs) == 0 && len(snapshot.retainedRoots) == 0 {
+		return
+	}
+	refreshCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+	defer cancel()
+	if len(snapshot.retainedRoots) > 0 {
+		// Include legs now attached to surviving sources, without losing the
+		// pre-delete IDs whose link was already detached by the cascade.
+		currentIDs, err := activityDeleteIDs(refreshCtx, db.Pool, userID, snapshot.retainedRoots)
+		if err != nil {
+			slog.Warn("delete activity: load current fusion gear activities failed", "error", err)
+		} else {
+			snapshot.retainedActivityIDs = append(snapshot.retainedActivityIDs, currentIDs...)
+		}
+	}
+	retainedGearIDs, err := loadGearIDsForUsageActivities(refreshCtx, db.Pool, snapshot.retainedActivityIDs, userID, false)
+	if err != nil {
+		slog.Warn("delete activity: load retained activity gear failed", "error", err)
+	}
+	if err := db.refreshUsage(refreshCtx, userID, "", append(snapshot.deletedGearIDs, retainedGearIDs...), false); err != nil {
+		slog.Warn("delete activity: refresh gear usage failed", "error", err)
+	}
 }

@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -98,6 +99,79 @@ func (fs bulkDeleteOrderFS) Delete(ctx context.Context, userID, fileID string) e
 	return fs.ShadowFS.Delete(ctx, userID, fileID)
 }
 
+func TestDeleteActivityParentOnlyRefreshesRetainedLegGear(t *testing.T) {
+	f := newBulkDeleteFixture(t)
+	ctx := t.Context()
+	parentID, primaryID, legID, otherLegID, gearID := uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString()
+	if _, err := f.pool.Exec(ctx, `
+		INSERT INTO activities (id, user_id, sport_type, started_at, parent_id, distance_m)
+		VALUES ($1, $2, 'multisport', now(), NULL, 30000), ($3, $2, 'cycling', now(), NULL, 30000),
+		       ($4, $2, 'cycling', now(), $1, 25000), ($5, $2, 'running', now(), $1, 5000)`,
+		parentID, f.user, primaryID, legID, otherLegID); err != nil {
+		t.Fatalf("insert recording group activities: %v", err)
+	}
+	if _, err := f.pool.Exec(ctx, `
+		INSERT INTO gear (id, user_id, name, type, scope) VALUES ($1, $2, 'Leg bike', 'bike', 'bike')`, gearID, f.user); err != nil {
+		t.Fatalf("insert leg gear: %v", err)
+	}
+	if _, err := f.pool.Exec(ctx, `
+		INSERT INTO activity_gear_assignments (user_id, activity_id, gear_id, role_key, source)
+		VALUES ($1, $2, $3, 'primary', 'user')`, f.user, legID, gearID); err != nil {
+		t.Fatalf("assign gear only to leg: %v", err)
+	}
+	if _, err := f.h.DB.CreateRecordingGroup(ctx, f.user, []string{primaryID, parentID}, primaryID, ""); err != nil {
+		t.Fatalf("create recording group: %v", err)
+	}
+	var secondary bool
+	if err := f.pool.QueryRow(ctx, `SELECT is_group_secondary FROM activities WHERE id = $1 AND user_id = $2`,
+		parentID, f.user).Scan(&secondary); err != nil || !secondary {
+		t.Fatalf("multisport parent is secondary = %t, err = %v", secondary, err)
+	}
+	if err := f.h.DB.RefreshGearAndDependentUsageStatsOwnerVerified(ctx, gearID); err != nil {
+		t.Fatalf("seed leg gear totals: %v", err)
+	}
+	assertUsage := func(wantCount int, wantDistance float64) {
+		t.Helper()
+		var count int
+		var distance float64
+		if err := f.pool.QueryRow(ctx, `SELECT total_activities, total_distance_m FROM gear WHERE id = $1 AND user_id = $2`,
+			gearID, f.user).Scan(&count, &distance); err != nil {
+			t.Fatalf("read leg gear totals: %v", err)
+		}
+		if count != wantCount || distance != wantDistance {
+			t.Fatalf("retained leg gear usage = (%d, %.0f), want (%d, %.0f)", count, distance, wantCount, wantDistance)
+		}
+	}
+	assertUsage(0, 0)
+
+	router := chi.NewRouter()
+	router.Delete("/api/v1/activities/{id}", f.h.DeleteActivity)
+	req := httptest.NewRequestWithContext(context.WithValue(ctx, middleware.UserIDKey, f.user), http.MethodDelete, "/api/v1/activities/"+parentID, nil)
+	rr := httptest.NewRecorder()
+	router.ServeHTTP(rr, req)
+	if rr.Code != http.StatusNoContent {
+		t.Fatalf("delete parent only: status = %d, body = %s", rr.Code, rr.Body.String())
+	}
+	var parentExists bool
+	if err := f.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM activities WHERE id = $1 AND user_id = $2)`,
+		parentID, f.user).Scan(&parentExists); err != nil || parentExists {
+		t.Fatalf("parent exists after delete = %t, err = %v", parentExists, err)
+	}
+	var retained int
+	if err := f.pool.QueryRow(ctx, `SELECT count(*) FROM activities
+		WHERE user_id = $1 AND id = ANY($2::uuid[]) AND parent_id IS NULL AND NOT is_group_secondary`,
+		f.user, []string{legID, otherLegID}).Scan(&retained); err != nil || retained != 2 {
+		t.Fatalf("visible detached legs = %d, err = %v; want 2", retained, err)
+	}
+	var assignments int
+	if err := f.pool.QueryRow(ctx, `SELECT count(*) FROM activity_gear_assignments
+		WHERE user_id = $1 AND activity_id = $2 AND gear_id = $3 AND role_key = 'primary' AND source = 'user'`,
+		f.user, legID, gearID).Scan(&assignments); err != nil || assignments != 1 {
+		t.Fatalf("retained primary gear assignments = %d, err = %v; want 1", assignments, err)
+	}
+	assertUsage(1, 25000)
+}
+
 func TestBulkDeleteCommitsBeforeFileCleanup(t *testing.T) {
 	f := newBulkDeleteFixture(t)
 	parent, _ := f.activity(t, "")
@@ -128,6 +202,48 @@ func TestBulkDeleteCommitsBeforeFileCleanup(t *testing.T) {
 	}
 	if err := json.Unmarshal(rr.Body.Bytes(), &response); err != nil || response.Deleted != 2 {
 		t.Fatalf("deleted response=%+v err=%v", response, err)
+	}
+}
+
+func TestActivityDeleteFileCleanupRenewsExpiredDeadline(t *testing.T) {
+	f := newBulkDeleteFixture(t)
+	ctx := t.Context()
+	activityID, fileID := f.activity(t, "")
+	var path string
+	if err := f.pool.QueryRow(ctx, `SELECT storage_path FROM user_files WHERE id = $1 AND user_id = $2`,
+		fileID, f.user).Scan(&path); err != nil {
+		t.Fatal(err)
+	}
+	ids := []string{activityID}
+	if n, err := f.h.DB.DeleteSelectedActivities(ctx, f.user, ids, ids); err != nil || n != 1 {
+		t.Fatalf("commit activity delete: count = %d, err = %v", n, err)
+	}
+
+	// Simulate reaching post-commit cleanup after the delete deadline expired,
+	// without slowing the transaction or waiting for the real timeout.
+	expired, cancel := context.WithTimeout(ctx, 0)
+	defer cancel()
+	var cleaned bool
+	f.h.ShadowFS = bulkDeleteOrderFS{f.h.ShadowFS, func(cleanupCtx context.Context, id string) {
+		cleaned = id == fileID
+		if err := cleanupCtx.Err(); err != nil {
+			t.Errorf("cleanup inherited the expired transaction context: %v", err)
+		}
+		deadline, ok := cleanupCtx.Deadline()
+		if remaining := time.Until(deadline); !ok || remaining <= 0 || remaining > time.Minute {
+			t.Errorf("cleanup must have a live, bounded deadline, remaining = %v", remaining)
+		}
+	}}
+	if pending := f.h.cleanupBulkActivityFiles(expired, f.user, []string{fileID}); pending || !cleaned {
+		t.Fatalf("cleanup with expired delete context: pending = %t, file reached storage = %t", pending, cleaned)
+	}
+	var registered bool
+	if err := f.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM user_files WHERE id = $1 AND user_id = $2)`,
+		fileID, f.user).Scan(&registered); err != nil || registered {
+		t.Errorf("deleted file remains registered = %t, err = %v", registered, err)
+	}
+	if exists, err := shadowfs.NewLocalBackend(f.dir).Exists(ctx, path, nil); err != nil || exists {
+		t.Errorf("physical file remains = %t, err = %v", exists, err)
 	}
 }
 

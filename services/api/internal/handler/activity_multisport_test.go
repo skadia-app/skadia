@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -90,6 +91,215 @@ func TestGroupActivitiesCommitsParentChildrenAndMetrics(t *testing.T) {
 	}
 	if linked != 2 {
 		t.Fatalf("linked children = %d, want 2", linked)
+	}
+}
+
+func TestUngroupActivitiesRefreshesRetainedLegGear(t *testing.T) {
+	h, userID, legs := multisportGroupTestHandler(t)
+	ctx := t.Context()
+	pool := h.DB.Pool
+	if _, err := pool.Exec(ctx, `UPDATE activities SET sport_type = 'cycling', distance_m = 25000
+		WHERE id = $1 AND user_id = $2`, legs[0], userID); err != nil {
+		t.Fatalf("set fixture leg metrics: %v", err)
+	}
+	gearID := uuid.NewString()
+	if _, err := pool.Exec(ctx, `INSERT INTO gear (id, user_id, name, type, scope)
+		VALUES ($1, $2, 'Leg bike', 'bike', 'bike')`, gearID, userID); err != nil {
+		t.Fatalf("insert fixture gear: %v", err)
+	}
+	if _, err := h.DB.AddActivityGearAssignment(ctx, userID, legs[0], gearID, "primary"); err != nil {
+		t.Fatalf("assign gear to the retained leg: %v", err)
+	}
+	w := requestMultisportGroup(t, h, userID, legs)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("create multisport group: status = %d, body = %s", w.Code, w.Body.String())
+	}
+	var parent model.Activity
+	if err := json.Unmarshal(w.Body.Bytes(), &parent); err != nil || parent.ID == "" {
+		t.Fatalf("read created multisport parent ID: %q, err = %v", parent.ID, err)
+	}
+	primaryID, siblingID := uuid.NewString(), uuid.NewString()
+	if _, err := pool.Exec(ctx, `INSERT INTO activities (id, user_id, sport_type, started_at)
+		VALUES ($1, $2, 'cycling', now()), ($3, $2, 'cycling', now())`, primaryID, userID, siblingID); err != nil {
+		t.Fatalf("insert fixture recording peers: %v", err)
+	}
+	group, err := h.DB.CreateRecordingGroup(ctx, userID, []string{primaryID, siblingID}, primaryID, "")
+	if err != nil {
+		t.Fatalf("create recording group: %v", err)
+	}
+	readUsage := func() (int, float64) {
+		t.Helper()
+		var count int
+		var distance float64
+		if err := pool.QueryRow(ctx, `SELECT total_activities, total_distance_m FROM gear WHERE id = $1 AND user_id = $2`,
+			gearID, userID).Scan(&count, &distance); err != nil {
+			t.Fatalf("read gear totals: %v", err)
+		}
+		return count, distance
+	}
+	if count, distance := readUsage(); count != 1 || distance != 25000 {
+		t.Fatalf("visible grouped leg gear usage = (%d, %.0f), want (1, 25000)", count, distance)
+	}
+
+	router := chi.NewRouter()
+	router.Post("/api/v1/recording-groups/{id}/members", h.AddGroupMember)
+	router.Delete("/api/v1/activities/{id}/group", h.UngroupActivities)
+	ownerCtx := context.WithValue(ctx, middleware.UserIDKey, userID)
+	body, err := json.Marshal(map[string]string{"activity_id": parent.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	add := httptest.NewRequestWithContext(ownerCtx, http.MethodPost, "/api/v1/recording-groups/"+group.ID+"/members", bytes.NewReader(body))
+	add.Header.Set("Content-Type", "application/json")
+	w = httptest.NewRecorder()
+	router.ServeHTTP(w, add)
+	if w.Code != http.StatusOK {
+		t.Fatalf("add multisport parent to recording group: status = %d, body = %s", w.Code, w.Body.String())
+	}
+	var secondary bool
+	if err := pool.QueryRow(ctx, `SELECT is_group_secondary FROM activities WHERE id = $1 AND user_id = $2`,
+		parent.ID, userID).Scan(&secondary); err != nil || !secondary {
+		t.Fatalf("multisport parent is secondary = %t, err = %v", secondary, err)
+	}
+	// Member addition refreshes Gear after commit. Observe the hidden state
+	// before ungrouping so that earlier work cannot supply the final result.
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		count, distance := readUsage()
+		if count == 0 && distance == 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("hidden leg gear usage = (%d, %.0f), want (0, 0) before ungroup", count, distance)
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+
+	ungroup := httptest.NewRequestWithContext(ownerCtx, http.MethodDelete, "/api/v1/activities/"+parent.ID+"/group", nil)
+	w = httptest.NewRecorder()
+	router.ServeHTTP(w, ungroup)
+	if w.Code != http.StatusNoContent {
+		t.Fatalf("ungroup activities: status = %d, body = %s", w.Code, w.Body.String())
+	}
+	var parentExists bool
+	var retained int
+	if err := pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM activities WHERE id = $1 AND user_id = $2),
+		(SELECT count(*) FROM activities WHERE user_id = $2 AND id = ANY($3::uuid[]) AND parent_id IS NULL AND NOT is_group_secondary)`,
+		parent.ID, userID, legs).Scan(&parentExists, &retained); err != nil || parentExists || retained != len(legs) {
+		t.Fatalf("after ungroup: parent exists = %t, visible detached legs = %d, err = %v", parentExists, retained, err)
+	}
+	var assignments int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM activity_gear_assignments
+		WHERE activity_id = $1 AND user_id = $2 AND gear_id = $3 AND role_key = 'primary' AND source = 'user'`,
+		legs[0], userID, gearID).Scan(&assignments); err != nil || assignments != 1 {
+		t.Fatalf("retained leg primary assignment count = %d, err = %v; want 1", assignments, err)
+	}
+	if count, distance := readUsage(); count != 1 || distance != 25000 {
+		t.Fatalf("ungrouped leg gear usage = (%d, %.0f), want (1, 25000)", count, distance)
+	}
+}
+
+// Deleting the visible primary can expose the surviving member at commit,
+// beyond the legs the ungrouping request already detached.
+func TestUngroupActivitiesRefreshesDeletedParentAndExposedPeerGear(t *testing.T) {
+	h, userID, legs := multisportGroupTestHandler(t)
+	ctx := t.Context()
+	pool := h.DB.Pool
+
+	w := requestMultisportGroup(t, h, userID, legs)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("create multisport group: status = %d, body = %s", w.Code, w.Body.String())
+	}
+	var parent model.Activity
+	if err := json.Unmarshal(w.Body.Bytes(), &parent); err != nil || parent.ID == "" {
+		t.Fatalf("read multisport parent ID: %q, err = %v", parent.ID, err)
+	}
+
+	peer, peerLeg := uuid.NewString(), uuid.NewString()
+	if _, err := pool.Exec(ctx, `INSERT INTO activities
+		(id, user_id, sport_type, started_at, distance_m, is_indoor)
+		VALUES ($1, $2, 'multisport', now(), 25000, true), ($3, $2, 'cycling', now(), 25000, true)`,
+		peer, userID, peerLeg); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE activities SET parent_id = $1 WHERE id = $2 AND user_id = $3`, peer, peerLeg, userID); err != nil {
+		t.Fatal(err)
+	}
+	group, err := h.DB.CreateRecordingGroup(ctx, userID, []string{parent.ID, peer}, parent.ID, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if group.PrimaryActivityID == nil || *group.PrimaryActivityID != parent.ID {
+		t.Fatalf("expected the multisport parent to be the recording-group primary: %+v", group)
+	}
+	var secondary bool
+	if err := pool.QueryRow(ctx, `SELECT is_group_secondary FROM activities WHERE user_id = $1 AND id = $2`, userID, peer).
+		Scan(&secondary); err != nil || !secondary {
+		t.Fatalf("peer secondary = %t, err = %v before ungroup", secondary, err)
+	}
+
+	parentGear, peerLegGear := uuid.NewString(), uuid.NewString()
+	if _, err := pool.Exec(ctx, `INSERT INTO gear (id, user_id, name, type, scope)
+		VALUES ($1, $2, 'Parent gear', 'bike', 'bike'), ($3, $2, 'Peer leg gear', 'bike', 'bike')`,
+		parentGear, userID, peerLegGear); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.DB.AddActivityGearAssignment(ctx, userID, parent.ID, parentGear, "primary"); err != nil {
+		t.Fatal(err)
+	}
+	peerAssignment, err := h.DB.AddActivityGearAssignment(ctx, userID, peerLeg, peerLegGear, "primary")
+	if err != nil {
+		t.Fatal(err)
+	}
+	readUsage := func(gearID string) (int, float64) {
+		t.Helper()
+		var count int
+		var distance float64
+		if err := pool.QueryRow(ctx, `SELECT total_activities, total_distance_m FROM gear WHERE id = $1 AND user_id = $2`,
+			gearID, userID).Scan(&count, &distance); err != nil {
+			t.Fatal(err)
+		}
+		return count, distance
+	}
+	if count, distance := readUsage(parentGear); count != 1 || distance != 200 {
+		t.Fatalf("visible parent usage = (%d, %.0f), want (1, 200)", count, distance)
+	}
+	if count, distance := readUsage(peerLegGear); count != 0 || distance != 0 {
+		t.Fatalf("hidden peer leg usage = (%d, %.0f), want (0, 0)", count, distance)
+	}
+
+	router := chi.NewRouter()
+	router.Delete("/api/v1/activities/{id}/group", h.UngroupActivities)
+	ownerCtx := context.WithValue(ctx, middleware.UserIDKey, userID)
+	w = httptest.NewRecorder()
+	router.ServeHTTP(w, httptest.NewRequestWithContext(ownerCtx, http.MethodDelete, "/api/v1/activities/"+parent.ID+"/group", nil))
+	if w.Code != http.StatusNoContent {
+		t.Fatalf("ungroup activities: status = %d, body = %s", w.Code, w.Body.String())
+	}
+	var parentExists, peerLegPreserved bool
+	if err := pool.QueryRow(ctx, `SELECT
+		EXISTS (SELECT 1 FROM activities WHERE user_id = $1 AND id = $2),
+		EXISTS (SELECT 1 FROM activities leg
+			JOIN activities peer ON peer.id = leg.parent_id AND peer.user_id = leg.user_id
+			JOIN activity_gear_assignments aga ON aga.activity_id = leg.id AND aga.user_id = leg.user_id
+			WHERE leg.user_id = $1 AND peer.id = $3 AND NOT peer.is_group_secondary
+			  AND leg.id = $4 AND aga.id = $5 AND aga.gear_id = $6 AND aga.role_key = 'primary')`,
+		userID, parent.ID, peer, peerLeg, peerAssignment.ID, peerLegGear).Scan(&parentExists, &peerLegPreserved); err != nil || parentExists || !peerLegPreserved {
+		t.Fatalf("after ungroup: parent exists = %t, visible peer leg assignment preserved = %t, err = %v", parentExists, peerLegPreserved, err)
+	}
+	if count, distance := readUsage(parentGear); count != 0 || distance != 0 {
+		t.Errorf("deleted parent usage = (%d, %.0f), want (0, 0)", count, distance)
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		count, distance := readUsage(peerLegGear)
+		if count == 1 && distance == 25000 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("exposed peer leg usage = (%d, %.0f), want (1, 25000)", count, distance)
+		}
+		time.Sleep(25 * time.Millisecond)
 	}
 }
 

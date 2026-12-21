@@ -316,6 +316,110 @@ func TestSetRecordingGroupPrimary_RefreshesGearTotalsAndHeatmap(t *testing.T) {
 	}
 }
 
+func TestSetRecordingGroupPrimaryRefreshesChildOnlyGear(t *testing.T) {
+	db := groupRefreshTestDB(t)
+	for _, tc := range []struct {
+		name         string
+		dissolve     bool
+		fusionSource bool
+	}{
+		{name: "primary_switch"},
+		{name: "fused_source_primary_switch", fusionSource: true},
+		{name: "dissolve", dissolve: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			userID := insertGroupRefreshTestUser(t, db)
+			type recording struct {
+				parentID, legID, gearID string
+				distance                float64
+			}
+			insertRecording := func(distance float64) recording {
+				t.Helper()
+				r := recording{parentID: uuid.NewString(), legID: uuid.NewString(), gearID: insertGroupRefreshTestGear(t, db, userID), distance: distance}
+				if _, err := db.Pool.Exec(ctx, `
+					INSERT INTO activities (id, user_id, sport_type, started_at, parent_id, distance_m)
+					VALUES ($1, $2, 'multisport', now(), NULL, $4), ($3, $2, 'cycling', now(), $1, $4)`,
+					r.parentID, userID, r.legID, r.distance); err != nil {
+					t.Fatalf("insert recording and leg: %v", err)
+				}
+				if _, err := db.Pool.Exec(ctx, `
+					INSERT INTO activity_gear_assignments (user_id, activity_id, gear_id, role_key, source)
+					VALUES ($1, $2, $3, 'primary', 'user')`, userID, r.legID, r.gearID); err != nil {
+					t.Fatalf("assign gear to leg: %v", err)
+				}
+				return r
+			}
+			primary, secondary := insertRecording(25000), insertRecording(19000)
+			group, err := db.CreateRecordingGroup(ctx, userID, []string{primary.parentID, secondary.parentID}, primary.parentID, "")
+			if err != nil {
+				t.Fatalf("create recording group: %v", err)
+			}
+
+			if tc.fusionSource {
+				// Group-mode fusion leaves membership provenance in place when
+				// a source is later selected as the visible primary again.
+				tx, err := db.Pool.Begin(ctx)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer tx.Rollback(ctx)
+				if _, err := tx.Exec(ctx, `SET LOCAL skadia.skip_rgm_cleanup = 'true'`); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := tx.Exec(ctx, `INSERT INTO activity_fusion_memberships (user_id, merged_id, source_id, field_key)
+                    VALUES ($1, $2, $3, 'hr')`, userID, primary.parentID, secondary.parentID); err != nil {
+					t.Fatal(err)
+				}
+				if err := tx.Commit(ctx); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			assertState := func(r recording, wantSecondary bool) {
+				t.Helper()
+				if got := activitySecondaryFlag(t, db, r.parentID); got != wantSecondary {
+					t.Errorf("recording %s secondary = %t, want %t", r.parentID, got, wantSecondary)
+				}
+				var wantDistance float64
+				var wantCount int
+				if !wantSecondary {
+					wantDistance, wantCount = r.distance, 1
+				}
+				if dist, count := gearTotals(t, db, r.gearID); dist != wantDistance || count != wantCount {
+					t.Errorf("gear used only by leg %s totals = %v m / %d, want %v m / %d", r.legID, dist, count, wantDistance, wantCount)
+				}
+				var linked bool
+				if err := db.Pool.QueryRow(ctx, `SELECT EXISTS (
+					SELECT 1 FROM activities a JOIN activity_gear_assignments aga
+					  ON aga.activity_id = a.id AND aga.user_id = a.user_id
+					WHERE a.id = $1 AND a.user_id = $2 AND a.parent_id = $3 AND aga.gear_id = $4)`,
+					r.legID, userID, r.parentID, r.gearID).Scan(&linked); err != nil || !linked {
+					t.Errorf("leg %s parent and gear assignment preserved = %t, err = %v", r.legID, linked, err)
+				}
+			}
+			// Seed the persisted totals once. The mutation must refresh them itself.
+			for _, r := range []recording{primary, secondary} {
+				if err := db.RefreshGearAndDependentUsageStatsOwnerVerified(ctx, r.gearID); err != nil {
+					t.Fatalf("seed leg gear totals: %v", err)
+				}
+			}
+			assertState(primary, false)
+			assertState(secondary, true)
+
+			if tc.dissolve {
+				if err := db.DissolveRecordingGroup(ctx, userID, group.ID); err != nil {
+					t.Fatalf("dissolve recording group: %v", err)
+				}
+			} else if err := db.SetRecordingGroupPrimary(ctx, userID, group.ID, secondary.parentID); err != nil {
+				t.Fatalf("switch recording group primary: %v", err)
+			}
+			assertState(primary, !tc.dissolve)
+			assertState(secondary, false)
+		})
+	}
+}
+
 func TestSetRecordingGroupPrimary_RejectsOtherOwner(t *testing.T) {
 	db := groupRefreshTestDB(t)
 	ctx := context.Background()

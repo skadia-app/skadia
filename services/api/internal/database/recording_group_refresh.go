@@ -30,9 +30,9 @@ type recordingGroupRefreshTargets struct {
 	heatmapActivityIDs []string
 }
 
-// loadRecordingGroupRefreshTargets collects the owner's gear assigned to any
-// activity in changedIDs (flag flipped in either direction) and the GPS
-// activities in restoredIDs (flag went from secondary to not secondary). It
+// loadRecordingGroupRefreshTargets collects the owner's gear assigned to
+// changed activities or their immediate children, and the GPS activities in
+// restoredIDs (flag went from secondary to not secondary). It
 // reads only activities and gear assignments, so callers may run it after a
 // cascade removed the membership rows they derived the IDs from.
 //
@@ -44,31 +44,11 @@ func loadRecordingGroupRefreshTargets(ctx context.Context, q Querier, userID str
 	if len(changedIDs) == 0 {
 		return targets, nil
 	}
-	activityIDs := changedIDs
-
-	gearRows, err := q.Query(ctx, `
-		SELECT DISTINCT aga.gear_id::text
-		  FROM activity_gear_assignments aga
-		  JOIN activities a ON a.id = aga.activity_id AND a.user_id = aga.user_id
-		  JOIN gear g ON g.id = aga.gear_id AND g.user_id = aga.user_id
-		 WHERE aga.activity_id = ANY($1::uuid[])
-		   AND aga.user_id = $2
-		 ORDER BY 1`, activityIDs, userID)
+	gearIDs, err := loadGearIDsForUsageActivities(ctx, q, changedIDs, userID, true)
 	if err != nil {
 		return targets, fmt.Errorf("load recording group gear: %w", err)
 	}
-	for gearRows.Next() {
-		var id string
-		if err := gearRows.Scan(&id); err != nil {
-			gearRows.Close()
-			return targets, fmt.Errorf("scan recording group gear: %w", err)
-		}
-		targets.gearIDs = append(targets.gearIDs, id)
-	}
-	gearRows.Close()
-	if err := gearRows.Err(); err != nil {
-		return targets, fmt.Errorf("iterate recording group gear: %w", err)
-	}
+	targets.gearIDs = gearIDs
 
 	actRows, err := q.Query(ctx, `
 		SELECT id::text
