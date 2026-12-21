@@ -54,13 +54,27 @@ func (db *DB) DeleteActivitySets(ctx context.Context, activityID string) error {
 	return nil
 }
 
-func (db *DB) GetActivitySets(ctx context.Context, activityID string, limit, offset int) ([]model.SetRecord, error) {
-	rows, err := db.Pool.Query(ctx, `
+// GetOwnedActivitySets reads an account's activity sets under the request role.
+func (db *DB) GetOwnedActivitySets(ctx context.Context, userID, activityID string, limit, offset int) ([]model.SetRecord, error) {
+	var records []model.SetRecord
+	err := db.withOwnedActivityRequestTx(ctx, userID, activityID, func(tx pgx.Tx) error {
+		var err error
+		records, err = getActivitySets(ctx, tx, activityID, limit, offset)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return records, nil
+}
+
+func getActivitySets(ctx context.Context, tx pgx.Tx, activityID string, limit, offset int) ([]model.SetRecord, error) {
+	rows, err := tx.Query(ctx, `
 		SELECT message_index, timestamp, start_time,
 			duration_s, set_type, repetitions, weight_kg,
 			weight_display_unit, exercise_categories, exercise_subtypes,
 			wkt_step_index
-		FROM activity_sets
+		FROM public.activity_sets
 		WHERE activity_id = $1
 		ORDER BY message_index
 		LIMIT $2 OFFSET $3`,

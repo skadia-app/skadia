@@ -57,14 +57,28 @@ func (db *DB) DeleteActivityEvents(ctx context.Context, activityID string) error
 	return nil
 }
 
-func (db *DB) GetActivityEvents(ctx context.Context, activityID string, limit, offset int) ([]model.EventRecord, error) {
-	rows, err := db.Pool.Query(ctx, `
+// GetOwnedActivityEvents reads an account's activity events under the request role.
+func (db *DB) GetOwnedActivityEvents(ctx context.Context, userID, activityID string, limit, offset int) ([]model.EventRecord, error) {
+	var records []model.EventRecord
+	err := db.withOwnedActivityRequestTx(ctx, userID, activityID, func(tx pgx.Tx) error {
+		var err error
+		records, err = getActivityEvents(ctx, tx, activityID, limit, offset)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return records, nil
+}
+
+func getActivityEvents(ctx context.Context, tx pgx.Tx, activityID string, limit, offset int) ([]model.EventRecord, error) {
+	rows, err := tx.Query(ctx, `
 		SELECT timestamp, event, event_type, event_group,
 			data, front_gear_num, front_gear, rear_gear_num, rear_gear,
 			radar_threat_level_max, radar_threat_count,
 			radar_threat_avg_approach_speed_ms, radar_threat_max_approach_speed_ms,
 			score, opponent_score, device_index, activity_type, start_timestamp
-		FROM activity_events
+		FROM public.activity_events
 		WHERE activity_id = $1
 		ORDER BY timestamp
 		LIMIT $2 OFFSET $3`,

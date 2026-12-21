@@ -45,3 +45,25 @@ func requireActivityID(w http.ResponseWriter, r *http.Request) (string, bool) {
 	}
 	return activityID, true
 }
+
+// requireActivityRequestIDs extracts the authenticated account and activity IDs
+// for an account-bound activity request.
+func requireActivityRequestIDs(w http.ResponseWriter, r *http.Request) (userID, activityID string, ok bool) {
+	userID, ok = httputil.RequireUserID(w, r)
+	if !ok {
+		return "", "", false
+	}
+	activityID, ok = requireActivityID(w, r)
+	if !ok {
+		return "", "", false
+	}
+	// The database codec accepts canonical and undashed IDs, not other forms
+	// allowed by the UUID parser used by requireActivityID.
+	switch len(activityID) {
+	case 32, 36:
+		return userID, activityID, true
+	default:
+		httputil.WriteError(w, http.StatusNotFound, "Not Found", "activity not found", r.URL.Path)
+		return "", "", false
+	}
+}
