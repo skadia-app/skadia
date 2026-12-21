@@ -954,10 +954,11 @@ function RecomputeStatusNote({
   onWithdraw?: () => void
   withdrawing?: boolean
 }) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   if (status.status === 'idle') return null
 
   let state: string
+  let partial: string | null = null
   let detail: string | null = null
   let tone: 'neutral' | 'failed' = 'neutral'
   if (status.status === 'waiting') {
@@ -984,6 +985,16 @@ function RecomputeStatusNote({
       detail = message
       tone = 'failed'
     }
+    if (status.partial) {
+      partial = t('workshopOperations.reprocess.status.partial', { count: status.partial })
+      const stages = Object.keys(status.skipped_stages ?? {})
+        .map(key => t(reprocessScopeLabelKey(key), { defaultValue: '' }))
+        .filter(Boolean)
+      if (stages.length > 0) {
+        const list = new Intl.ListFormat(i18n.language, { style: 'long', type: 'conjunction' }).format(stages)
+        partial += ` ${t('workshopOperations.reprocess.status.skippedStages', { stages: list })}`
+      }
+    }
   }
 
   const busy = status.status === 'waiting' || status.status === 'running'
@@ -1004,6 +1015,7 @@ function RecomputeStatusNote({
           <span className="font-medium">{t('workshopOperations.reprocess.status.title')}</span> <span>{state}</span>
         </p>
         {detail && <p className={failed ? undefined : 'text-neutral-500 dark:text-neutral-400'}>{detail}</p>}
+        {partial && <p>{partial}</p>}
         {onWithdraw && (
           <button
             type="button"

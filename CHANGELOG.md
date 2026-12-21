@@ -45,6 +45,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - Operating hours of gear and components now count the device timer, or moving time when no timer was recorded, instead of the duration with its pauses. Totals can therefore drop the next time an item is updated, which also affects cost per hour and automation rules. Service reminders based on operating hours can appear later.
 - Deleting a leg of a multisport activity updates the totals of the whole activity. Recalculating a manually entered multisport activity keeps its values.
 - Discarding the edits of an activity restores its trimmed parts even when the original file is no longer available.
+- The reprocessing page shows how many activities could only be processed in part because their original file is missing, and which steps were skipped.
 
 ### Security
 

@@ -8900,6 +8900,9 @@
         "failed": "failed",
         "cancelled": "cancelled",
         "skipped": "skipped",
+        "partial_one": "{{count}} activity could only be reprocessed in part because its original file is missing.",
+        "partial_other": "{{count}} activities could only be reprocessed in part because their original files are missing.",
+        "skippedStages": "Skipped: {{stages}}.",
         "loadError": "The state of the reprocessing could not be loaded."
       },
       "planDialog": {
