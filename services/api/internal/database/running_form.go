@@ -32,8 +32,9 @@ func (db *DB) GetRunningFormBaseline(ctx context.Context, userID string) (*Runni
 			PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY running_form_vertical_ratio) AS vr_median,
 			PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY running_form_gct_asymmetry_pct) AS asymmetry_median,
 			COUNT(*) AS activity_count
-		FROM activities
-		WHERE user_id = $1
+		FROM activities a
+		WHERE a.user_id = $1
+			AND `+visibleActivityFilter+`
 			AND running_form_tier IS NOT NULL
 			-- Top-level running covers canonical road, trail, indoor, track, and virtual runs.
 			AND sport_type = 'running'
@@ -58,8 +59,9 @@ func (db *DB) GetRunningFormTrend(ctx context.Context, userID string, from, to *
 	rows, err := db.Pool.Query(ctx, `
 		SELECT id, started_at::date, running_form_duty_factor, running_form_vertical_ratio,
 			running_form_gct_asymmetry_pct, running_form_tier
-		FROM activities
-		WHERE user_id = $1
+		FROM activities a
+		WHERE a.user_id = $1
+			AND `+visibleActivityFilter+`
 			AND running_form_tier IS NOT NULL
 			-- Top-level running covers canonical road, trail, indoor, track, and virtual runs.
 			AND sport_type = 'running'

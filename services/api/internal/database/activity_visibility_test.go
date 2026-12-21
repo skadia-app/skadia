@@ -248,3 +248,25 @@ func TestDissolvedFusionGroupRefreshesSourceGear(t *testing.T) {
 		t.Errorf("usage after dissolving the group = %d, want 0: the result counts instead", got)
 	}
 }
+
+func TestRunningFormAndMaxHeartRateSkipHiddenRecordings(t *testing.T) {
+	f := newVisibilityFixture(t)
+	f.day = time.Now().UTC().AddDate(0, 0, -1)
+	merged, source := f.activity(t, 10000), f.activity(t, 10000)
+	f.exec(t, `UPDATE activities SET sport_type = 'running', running_form_tier = 1, running_form_duty_factor = 0.30, max_heart_rate = 170 WHERE id = $1`, merged)
+	f.exec(t, `UPDATE activities SET sport_type = 'running', running_form_tier = 1, running_form_duty_factor = 0.40, max_heart_rate = 200, parent_id = $1 WHERE id = $2`, merged, source)
+	f.membership(t, merged, source)
+
+	baseline, err := f.db.GetRunningFormBaseline(t.Context(), f.userID)
+	if err != nil || baseline.ActivityCount != 1 {
+		t.Errorf("running form baseline = %+v, err = %v; want one activity", baseline, err)
+	}
+	trend, err := f.db.GetRunningFormTrend(t.Context(), f.userID, nil, nil)
+	if err != nil || len(trend) != 1 || trend[0].ActivityID != merged {
+		t.Errorf("running form trend = %+v, err = %v; want the merged activity", trend, err)
+	}
+	maxHR, err := f.db.GetMaxHRPercentile(t.Context(), f.userID)
+	if err != nil || maxHR != 170 {
+		t.Errorf("max heart rate = %d, err = %v; want 170", maxHR, err)
+	}
+}
