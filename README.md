@@ -263,7 +263,7 @@ Use [`.env.example`](.env.example) as the reference for available environment va
 
 Back up your data before upgrades:
 
-- **PostgreSQL:** Do not copy `${SKADIA_DATA_ROOT}/postgres` while PostgreSQL is running (this can produce a corrupted backup). Stop the stack first (`./scripts/compose.sh stop`) before a filesystem backup, or take a logical dump while running (`./scripts/compose.sh exec -T postgres pg_dump -U skadia skadia > backup.sql`).
+- **PostgreSQL:** Do not copy `${SKADIA_DATA_ROOT}/postgres` while PostgreSQL is running. Stop the stack first (`./scripts/compose.sh stop`) before a filesystem backup, or take a logical dump while running (`./scripts/compose.sh exec -T postgres pg_dump -U skadia -Fc skadia > backup.dump`). Write it to a new file in protected storage. The archive contains private application data and account password hashes, but not PostgreSQL roles.
 - **Files & config:** Back up `${SKADIA_DATA_ROOT}/library`, `${SKADIA_DATA_ROOT}/exports` and `${SKADIA_DATA_ROOT}/imports` (unless backed by S3), and `.env` / secret files.
 - **Migrations:** Schema up-migrations run automatically when the API container starts. Down-migration SQL files are manual recovery documentation only.
 - **Hot folders:** When enabling watched directories, keep files you do not want imported out of them because the initial scan processes existing files and removes successfully imported inputs. Multi-instance deployments require shared storage for watched directories.
