@@ -3259,9 +3259,9 @@
     },
     "preview": {
       "title": "Vista previa - aplicar reglas",
-      "noMatchesActive": "Ninguna actividad se vería afectada por las reglas activas.",
-      "oneMatch": "1 actividad se vería afectada.",
-      "matchCount": "{{count}} actividades se verían afectadas.",
+      "noMatchesActive": "Ninguna actividad en la vista previa.",
+      "oneMatch": "1 actividad en la vista previa.",
+      "matchCount": "{{count}} actividades en la vista previa.",
       "from": "Desde (UTC)",
       "to": "Hasta (UTC)",
       "sport": "Deporte",

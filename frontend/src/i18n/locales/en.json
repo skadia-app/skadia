@@ -3259,9 +3259,9 @@
     },
     "preview": {
       "title": "Preview - apply rules",
-      "noMatchesActive": "No activities would be affected by active rules.",
-      "oneMatch": "1 activity would be affected.",
-      "matchCount": "{{count}} activities would be affected.",
+      "noMatchesActive": "No activities in the preview.",
+      "oneMatch": "1 activity in the preview.",
+      "matchCount": "{{count}} activities in the preview.",
       "from": "From (UTC)",
       "to": "To (UTC)",
       "sport": "Sport",

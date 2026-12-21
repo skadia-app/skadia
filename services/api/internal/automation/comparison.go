@@ -42,6 +42,11 @@ func (e previewEffect) hit(ruleName string, userTags map[string]tagInfo) map[str
 		}
 	}
 	hit := map[string]any{"rule_name": ruleName, "action": label, "suppressed": !e.Executable}
+	if e.Type == "retraction" && e.Action == "set_field" {
+		if _, ok := systemRuleRetractionDefault(e.Target); ok {
+			hit["retracted_field"] = e.Target
+		}
+	}
 	if e.Reason != "" {
 		hit["reason"] = e.Reason
 	}
@@ -54,6 +59,13 @@ type previewState struct {
 	Effects []previewEffect `json:"effects"`
 	Reasons []string        `json:"reasons"`
 }
+
+// Preserve match diagnostics, and report a non-match only when applying
+// the rule would actually undo a previous system effect.
+func (s previewState) includesInSummary(effect previewEffect) bool {
+	return s.Status == "matched" || (s.Status == "no_match" && effect.Type == "retraction" && effect.Executable)
+}
+
 type changeItem struct {
 	ActivityID string       `json:"activity_id"`
 	RuleID     string       `json:"rule_id"`
@@ -176,12 +188,7 @@ func (g *RuleEvalState) state(r model.AutomationRule, d rules.Decision, input ma
 		}
 		add("retraction", "remove_tag", "tag", reason, id)
 		for _, a := range spec.Actions {
-			if a["action"] != "set_field" {
-				continue
-			}
-			params, _ := a["params"].(map[string]any)
-			field, _ := params["field"].(string)
-			if v, ok := systemRuleRetractionDefault(field); ok {
+			if field, v, ok := systemRuleRetractionField(a); ok {
 				why := g.fieldReason(field, v)
 				if g.assigned[id] == "manual" {
 					why = "manual_assignment"
@@ -523,7 +530,7 @@ func SimulateSavedRulesWithOptions(ctx context.Context, db *database.DB, userID,
 			newGuards := guards.fork(input)
 			var hits []map[string]any
 			visible := count >= offset && len(matches) < limit
-			matched := false
+			reported := false
 			stopped, oldStopped := false, false
 			actHadSuppressedRemoval := false
 			for _, r := range active {
@@ -559,11 +566,11 @@ func SimulateSavedRulesWithOptions(ctx context.Context, db *database.DB, userID,
 					}
 					diff.record(id, r.ID, oldGuards.state(r, before, oldInput), newState, uncertainEfforts(r, oldInput), offset, limit)
 				}
-				if d.Status != "matched" {
-					continue
-				}
 				for _, effect := range newState.Effects {
-					matched = true
+					if !newState.includesInSummary(effect) {
+						continue
+					}
+					reported = true
 					if effect.Reason == "removed_by_user" {
 						suppressedTagRemovalsTotal++
 						actHadSuppressedRemoval = true
@@ -572,14 +579,14 @@ func SimulateSavedRulesWithOptions(ctx context.Context, db *database.DB, userID,
 						hits = append(hits, effect.hit(r.Name, userTags))
 					}
 				}
-				if r.StopOnMatch {
+				if d.Status == "matched" && r.StopOnMatch {
 					stopped = true
 				}
 			}
 			if actHadSuppressedRemoval {
 				suppressedTagRemovalActivitiesTotal++
 			}
-			if !matched {
+			if !reported {
 				continue
 			}
 			count++
