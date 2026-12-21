@@ -130,21 +130,8 @@ func (h *Handler) GetActivityDetectedLaps(w http.ResponseWriter, r *http.Request
 	}
 	id := chi.URLParam(r, "id")
 
-	activity, err := h.DB.GetActivity(r.Context(), id)
-	if err != nil {
-		slog.Error("get detected laps: get activity failed", "id", id, "error", err)
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to load activity", r.URL.Path)
-		return
-	}
-	if activity == nil || activity.UserID != userID {
-		httputil.WriteError(w, http.StatusNotFound, "Not Found", "activity not found", r.URL.Path)
-		return
-	}
-
-	laps, err := h.DB.GetDetectedLaps(r.Context(), id)
-	if err != nil {
-		slog.Error("get detected laps failed", "error", err)
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to get detected laps", r.URL.Path)
+	laps, err := h.DB.GetOwnedDetectedLaps(r.Context(), userID, id)
+	if handleActivityDetailReadError(w, r, err, "failed to get detected laps") {
 		return
 	}
 

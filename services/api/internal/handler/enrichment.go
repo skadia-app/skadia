@@ -28,15 +28,13 @@ func (h *Handler) GetGeoTags(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	_, activityID, ok := h.requireActivity(w, r, userID)
+	activityID, ok := requireActivityID(w, r)
 	if !ok {
 		return
 	}
 
-	tags, err := h.DB.GetGeoTags(r.Context(), activityID)
-	if err != nil {
-		slog.Error("get geo tags failed", "error", err)
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to get geo tags", r.URL.Path)
+	tags, err := h.DB.GetOwnedGeoTags(r.Context(), userID, activityID)
+	if handleActivityDetailReadError(w, r, err, "failed to get geo tags") {
 		return
 	}
 

@@ -89,16 +89,14 @@ func (h *Handler) GetCombinedTrack(w http.ResponseWriter, r *http.Request) {
 	activityID := chi.URLParam(r, "id")
 	ctx := r.Context()
 
-	activity, err := h.DB.GetActivity(ctx, activityID)
-	if err != nil || activity == nil || activity.UserID != userID || activity.SportType != "multisport" {
-		httputil.WriteError(w, http.StatusNotFound, "Not Found", "multisport activity not found", r.URL.Path)
-		return
-	}
-
-	children, err := h.DB.GetChildActivities(ctx, activityID)
-	if err != nil {
+	tracks, err := h.DB.GetOwnedCombinedTracks(ctx, userID, activityID)
+	if errors.Is(err, database.ErrActivityDetailRead) {
 		slog.Error("get combined track: failed to load child activities", "activity_id", activityID, "err", err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to load child activities", r.URL.Path)
+		return
+	}
+	if err != nil {
+		httputil.WriteError(w, http.StatusNotFound, "Not Found", "multisport activity not found", r.URL.Path)
 		return
 	}
 
@@ -108,34 +106,20 @@ func (h *Handler) GetCombinedTrack(w http.ResponseWriter, r *http.Request) {
 		Properties map[string]any  `json:"properties"`
 	}
 
-	var features []Feature
-	for i, child := range children {
-		var geojson json.RawMessage
-		err := h.DB.Pool.QueryRow(ctx,
-			`SELECT ST_AsGeoJSON(track_full) FROM activity_tracks WHERE activity_id = $1`,
-			child.ID).Scan(&geojson)
-		if err != nil || len(geojson) == 0 {
-			continue
-		}
-		title := ""
-		if child.Title != nil {
-			title = *child.Title
-		}
+	features := make([]Feature, 0, len(tracks))
+	for _, track := range tracks {
 		features = append(features, Feature{
 			Type:     "Feature",
-			Geometry: geojson,
+			Geometry: track.Geometry,
 			Properties: map[string]any{
-				"activity_id": child.ID,
-				"sport_type":  child.SportType,
-				"title":       title,
-				"child_index": i,
+				"activity_id": track.ActivityID,
+				"sport_type":  track.SportType,
+				"title":       track.Title,
+				"child_index": track.ChildIndex,
 			},
 		})
 	}
 
-	if features == nil {
-		features = []Feature{}
-	}
 	httputil.WriteJSON(w, http.StatusOK, map[string]any{
 		"type":     "FeatureCollection",
 		"features": features,
