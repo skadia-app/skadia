@@ -6,7 +6,7 @@ hits=$(grep -rln "default_for_sports" \
   services/api/internal/model/activity.go \
   services/api/internal/dataimport/sport_taxonomy.go \
   services/api/internal/dataimport/sport_taxonomy_test.go \
-  services/api/internal/dataimport/engine_test.go \
+  services/api/internal/dataimport/engine*_test.go \
   frontend/src/api/types.ts \
   frontend/src/components/GearForm.tsx \
   frontend/src/components/GearForm.test.tsx \
