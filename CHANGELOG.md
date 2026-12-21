@@ -4,6 +4,14 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ---
 
+## Unreleased
+
+### Changed
+
+- Dependency inventories are now available as a download from the Third-party inventory workflow or through the local generator. Generated lists are no longer checked into the repository.
+
+---
+
 ## 2026-12-20
 
 ### Fixed
