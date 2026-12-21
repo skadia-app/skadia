@@ -270,36 +270,10 @@ func validateForwardCandidate(rows []StreamPoint, start, finalEnd int, kind stri
 		peeled := false
 		sinStitched := final.sinuosity > cfg.MaxSinuosity && final.sinuosity <= 1.30
 		if sinStitched && (kind == "high" || kind == "medium") {
-			// peelStepS / peelMaxS: walk back 30 s at a time up to 900 s (15 min). 30 s matches
-			// the segment granularity of the stitched-pair case (L02→L01 walk ≈ 30–120 s);
-			// 900 s is the longest observed single-lift ride in the corpus.
-			const peelStepS = 30.0
-			const peelMaxS = 900.0
-			for stepS := peelStepS; stepS <= peelMaxS; stepS += peelStepS {
-				cutoffT := rows[finalEnd].Time.Add(-time.Duration(stepS) * time.Second)
-				if !cutoffT.After(rows[start].Time.Add(60 * time.Second)) {
-					break
-				}
-				retryEnd := -1
-				for k := finalEnd - 1; k > start; k-- {
-					if !rows[k].Time.After(cutoffT) {
-						retryEnd = k
-						break
-					}
-				}
-				if retryEnd < 0 || retryEnd-start < cfg.MinSamples {
-					break
-				}
-				retryStats := computeStats(rows, start, retryEnd, cfg)
-				if validateRide(retryStats, kind, cfg) {
-					dprintf("PEEL-OK step=%.0fs new finalEnd=%d t=%s sin=%.3f cv=%.3f rate=%.2f\n",
-						stepS, retryEnd, rows[retryEnd].Time.Format("15:04:05"),
-						retryStats.sinuosity, retryStats.speedCV, retryStats.altRateMs)
-					finalEnd = retryEnd
-					final = retryStats
-					peeled = true
-					break
-				}
+			if retryEnd, retryStats, ok := findValidTailPeel(rows, start, finalEnd, kind, cfg); ok {
+				finalEnd = retryEnd
+				final = retryStats
+				peeled = true
 			}
 		}
 		if !peeled {
@@ -312,6 +286,36 @@ func validateForwardCandidate(rows []StreamPoint, start, finalEnd int, kind stri
 		return 0, 0, stats{}, false
 	}
 	return start, finalEnd, final, true
+}
+
+// findValidTailPeel returns the first valid shorter window in 30-second steps.
+func findValidTailPeel(rows []StreamPoint, start, finalEnd int, kind string, cfg DetectorConfig) (int, stats, bool) {
+	const peelStepS = 30.0
+	const peelMaxS = 900.0
+	for stepS := peelStepS; stepS <= peelMaxS; stepS += peelStepS {
+		cutoffT := rows[finalEnd].Time.Add(-time.Duration(stepS) * time.Second)
+		if !cutoffT.After(rows[start].Time.Add(60 * time.Second)) {
+			break
+		}
+		retryEnd := -1
+		for k := finalEnd - 1; k > start; k-- {
+			if !rows[k].Time.After(cutoffT) {
+				retryEnd = k
+				break
+			}
+		}
+		if retryEnd < 0 || retryEnd-start < cfg.MinSamples {
+			break
+		}
+		retryStats := computeStats(rows, start, retryEnd, cfg)
+		if validateRide(retryStats, kind, cfg) {
+			dprintf("PEEL-OK step=%.0fs new finalEnd=%d t=%s sin=%.3f cv=%.3f rate=%.2f\n",
+				stepS, retryEnd, rows[retryEnd].Time.Format("15:04:05"),
+				retryStats.sinuosity, retryStats.speedCV, retryStats.altRateMs)
+			return retryEnd, retryStats, true
+		}
+	}
+	return 0, stats{}, false
 }
 
 func hasMinimumLiftMass(final stats, kind string) bool {
