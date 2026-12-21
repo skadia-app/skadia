@@ -14,6 +14,8 @@ restore_specs=()
 GC_STATE_DIR="$(mktemp -d)"
 export SKADIA_TEST_DB_STATE_DIR="$GC_STATE_DIR"
 export SKADIA_TEST_DB_AUTO_GC=0
+# The tests name the instances they use.
+unset SKADIA_TEST_DB_INSTANCE
 # Test databases and fixtures use their own prefix: the suite never touches the
 # developer's skadia_test_* databases, and gc runs of other sessions never touch
 # the fixtures.
@@ -128,6 +130,47 @@ test_slug_stable() {
   assert_eq "$s1" "$s2" "slug stable across calls"
   [ "${#s1}" -eq 12 ] || { echo "  FAIL: slug length != 12 (got ${#s1})"; return 1; }
   echo "  PASS: slug length is 12"
+}
+
+# Further databases of one worktree: each instance has its own database and
+# its own lock, so test runs of two instances can go side by side.
+test_instances_have_their_own_database_and_lock() {
+  # shellcheck source=lib.sh
+  source "$SCRIPT_DIR/lib.sh"
+  local main one two
+  main="$(worktree_db_name)"
+  one="$(SKADIA_TEST_DB_INSTANCE=1 worktree_db_name)"
+  two="$(SKADIA_TEST_DB_INSTANCE=2 worktree_db_name)"
+  assert_eq "$(SKADIA_TEST_DB_INSTANCE='' worktree_db_name)" "$main" "an empty instance is the usual database"
+  assert_eq "$(SKADIA_TEST_DB_INSTANCE=1 worktree_db_name)" "$one" "the name of an instance is stable"
+  assert_eq "$(printf '%s\n' "$main" "$one" "$two" | sort -u | grep -cE "^${FIX}[0-9a-f]{12}\$")" "3" \
+    "every instance has a database name of its own"
+
+  # The first run of instance 1 holds the lock until the file "release" is
+  # there, or for a minute. Each run writes down when it has its lock.
+  local dir first second
+  dir="$(mktemp -d)"
+  cleanup_dirs+=("$dir")
+  # shellcheck disable=SC2016  # $0 is the folder, given to the inner shell.
+  SKADIA_TEST_DB_INSTANCE=1 cmd_with_worktree_db_lock bash -c '
+    echo "instance 1" >> "$0/log"
+    for _ in {1..600}; do [ ! -e "$0/release" ] || break; sleep 0.1; done
+    echo "instance 1 ends" >> "$0/log"' "$dir" &
+  first=$!
+  until [ -s "$dir/log" ]; do
+    kill -0 "$first" || return 1
+    sleep 0.1
+  done
+  # shellcheck disable=SC2016
+  SKADIA_TEST_DB_INSTANCE=1 cmd_with_worktree_db_lock bash -c 'echo "instance 1 again" >> "$0/log"' "$dir" &
+  second=$!
+  # shellcheck disable=SC2016
+  (SKADIA_TEST_DB_INSTANCE=2 cmd_with_worktree_db_lock bash -c 'echo "instance 2" >> "$0/log"' "$dir")
+  touch "$dir/release"
+  wait "$first"
+  wait "$second"
+  assert_eq "$(paste -sd, "$dir/log")" "instance 1,instance 2,instance 1 ends,instance 1 again" \
+    "instances do not wait for each other, runs of one instance do"
 }
 
 test_slug_same_for_home_aliases() {
@@ -632,6 +675,27 @@ test_gc_drops_db_of_replaced_worktree() {
   assert_db_kept "$own" "gc keeps a week-old DB of the worktree at its path"
 }
 
+# The database of an instance is listed with the name of the instance, and
+# only its own last use counts: the worktree is still there in both cases.
+test_instance_databases_are_listed_and_cleaned_up() {
+  # shellcheck source=lib.sh
+  source "$SCRIPT_DIR/lib.sh"
+  local repo parent used unused
+  repo="$(make_git_repo)"
+  parent="$(new_parent_dir)"
+  used="$(cd "$repo" && SKADIA_TEST_DB_INSTANCE=used worktree_db_name)"
+  unused="$(cd "$repo" && SKADIA_TEST_DB_INSTANCE=unused worktree_db_name)"
+  make_registered_db "$used" "$repo" $((8 * 86400)) "$(migrations_fingerprint_for_root "$repo")"
+  make_registered_db "$unused" "$repo" $((8 * 86400))
+  (cd "$repo" && SKADIA_TEST_DB_INSTANCE=used "$TEST_DB_SH" ensure >/dev/null 2>&1)
+
+  assert_eq "$("$TEST_DB_SH" inspect | grep "^$used" | cut -f3 | grep -o '\[.*')" "[used]" \
+    "inspect shows the name of the instance"
+  (cd "$parent" && "$TEST_DB_SH" gc 2>/dev/null)
+  assert_db_kept "$used" "gc keeps the DB of an instance after a new run"
+  assert_db_dropped "$unused" "gc drops the DB of an instance after a week without use"
+}
+
 test_gc_drops_db_with_timescaledb_scheduler() {
   local parent sched_db="${FIX}0000000000c1" has_ext n=0 _
   parent="$(new_parent_dir)"
@@ -817,6 +881,7 @@ run_test test_help_exits_zero
 run_test test_emit_url_format
 run_test test_emit_url_fails_outside_worktree
 run_test test_slug_stable
+run_test test_instances_have_their_own_database_and_lock
 run_test test_slug_same_for_home_aliases
 run_test test_fingerprint_changes_on_content_edit
 run_test test_fingerprint_changes_on_filename_only_edit
@@ -837,6 +902,7 @@ run_test test_gc_follows_moved_worktree
 run_test test_gc_uses_database_comment_registration
 run_test test_gc_drops_db_whose_first_migration_failed
 run_test test_gc_drops_db_of_replaced_worktree
+run_test test_instance_databases_are_listed_and_cleaned_up
 run_test test_gc_drops_db_with_timescaledb_scheduler
 run_test test_gc_races_with_connecting_client
 run_test test_gc_outside_git_repository

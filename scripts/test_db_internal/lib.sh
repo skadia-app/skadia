@@ -32,13 +32,20 @@ worktree_slug_for_path() {
   printf '%s' "$identity" | sha256sum | cut -c1-12
 }
 
+# worktree_slug names the database and the lock of the current worktree.
+# SKADIA_TEST_DB_INSTANCE selects a further database of the worktree with a
+# lock of its own, so test runs of two instances can go side by side.
 worktree_slug() {
-  local path
+  local path slug
   path="$(worktree_root)" || {
     echo "test_db.sh: not inside a git worktree" >&2
     return 1
   }
-  worktree_slug_for_path "$path"
+  slug="$(worktree_slug_for_path "$path")" || return 1
+  if [ -n "${SKADIA_TEST_DB_INSTANCE:-}" ]; then
+    slug="$(printf '%s:%s' "$slug" "$SKADIA_TEST_DB_INSTANCE" | sha256sum | cut -c1-12)"
+  fi
+  printf '%s' "$slug"
 }
 
 worktree_db_name() {
@@ -174,6 +181,8 @@ cmd_ensure_locked() {
   fingerprint="$(migrations_fingerprint)"
   repo_root="$(worktree_root)"
   branch="$(git rev-parse --abbrev-ref HEAD)"
+  # The name of an instance is only a part of a hash: inspect shows it here.
+  [ -z "${SKADIA_TEST_DB_INSTANCE:-}" ] || branch="$branch [$SKADIA_TEST_DB_INSTANCE]"
 
   local needs_rebuild=1
   if psql_admin --set=db="$db" <<'SQL' | grep -q 1; then
@@ -276,7 +285,8 @@ SQL
 # gc never drops a database that was used more recently than this.
 TEST_DB_GC_MIN_IDLE_SECONDS=3600
 # A database whose recorded path now holds a different worktree (removed and
-# recreated at the same path) is dropped after this much idle time.
+# recreated at the same path) is dropped after this much idle time, and so is
+# a further database of a worktree (SKADIA_TEST_DB_INSTANCE).
 TEST_DB_GC_REPLACED_IDLE_SECONDS=604800
 
 TEST_DB_LIB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -488,13 +498,14 @@ SQL
     case "$state" in
       present)
         # The path holds a worktree, but maybe not the one this database
-        # belongs to: the name carries the slug of its worktree.
+        # belongs to: the name carries the slug of its worktree. The name of
+        # an instance never matches.
         path_slug="$(worktree_slug_for_path "$path" 2>/dev/null)" || continue
         if [ -z "$path_slug" ] || [ "${db#"$prefix_re"}" = "$path_slug" ] \
             || [ "$idle" -lt "$TEST_DB_GC_REPLACED_IDLE_SECONDS" ]; then
           continue
         fi
-        reason="$path now holds another worktree"
+        reason="unused for a week and not the usual database of $path"
         ;;
       invalid)
         [ "$log_keep" -eq 0 ] || echo "$prefix $db: $path exists but is not a Git worktree - leaving alone" >&2
