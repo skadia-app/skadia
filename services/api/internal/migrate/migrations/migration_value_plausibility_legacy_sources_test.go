@@ -137,6 +137,11 @@ func TestMigration_ValuePlausibilityLegacySources_Up(t *testing.T) {
 	upSQL, downSQL := readMigrationValuePlausibilityLegacySourcesSQL(t)
 	ctx, tx := beginValueDecisionsTx(t)
 
+	// Remove the later views before dropping the stored stream revision.
+	_, measurementDown := migrationSQLFilesByTopic(t, "activity_measurement_reads")
+	if _, err := tx.Exec(ctx, measurementDown); err != nil {
+		t.Fatalf("apply activity measurement reads down: %v", err)
+	}
 	if _, err := tx.Exec(ctx, downSQL); err != nil {
 		t.Fatalf("apply down: %v", err)
 	}
@@ -377,6 +382,11 @@ func TestMigration_ValuePlausibilityLegacySources_DownUp(t *testing.T) {
 		t.Fatal("migration not applied before the test; is the test DB migrated?")
 	}
 
+	// Remove the later views before dropping the stored stream revision.
+	_, measurementDown := migrationSQLFilesByTopic(t, "activity_measurement_reads")
+	if _, err := tx.Exec(ctx, measurementDown); err != nil {
+		t.Fatalf("apply activity measurement reads down: %v", err)
+	}
 	if _, err := tx.Exec(ctx, downSQL); err != nil {
 		t.Fatalf("apply down: %v", err)
 	}

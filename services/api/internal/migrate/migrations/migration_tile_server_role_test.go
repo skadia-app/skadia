@@ -520,6 +520,11 @@ func TestMigration_TileServerRole_DownRestoresAndUpReapplies(t *testing.T) {
 		t.Fatalf("begin: %v", err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+	// Remove later views that use the installation role helper.
+	_, measurementDown := migrationSQLFilesByTopic(t, "activity_measurement_reads")
+	if _, err := tx.Exec(ctx, measurementDown); err != nil {
+		t.Fatalf("apply activity measurement reads down: %v", err)
+	}
 	// Replay this historical migration against its original role grants.
 	if _, err := tx.Exec(ctx, readMigrationFileBySuffix(t, "_installation_roles.down.sql")); err != nil {
 		t.Fatalf("restore historical role grants: %v", err)

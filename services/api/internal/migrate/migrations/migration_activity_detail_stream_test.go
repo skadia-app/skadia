@@ -151,6 +151,8 @@ func TestMigration_ActivityDetailStream_RoundTrip(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer tx.Rollback(t.Context())
+			_, measurementDown := migrationSQLFilesByTopic(t, "activity_measurement_reads")
+			detailStreamMigrationExec(t, tx, measurementDown)
 			detailStreamMigrationExec(t, tx, down)
 			if defaults {
 				var readonly string
@@ -202,6 +204,8 @@ func TestMigration_ActivityDetailStream_RejectsStreamPolicies(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer tx.Rollback(ctx)
+			_, measurementDown := migrationSQLFilesByTopic(t, "activity_measurement_reads")
+			detailStreamMigrationExec(t, tx, measurementDown)
 			detailStreamMigrationExec(t, tx, down)
 			// These settings are fixture-only, not an external install path:
 			// TimescaleDB does not accept a native policy on a columnstore table.

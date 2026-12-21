@@ -251,9 +251,16 @@ func (db *DB) GetStreams(ctx context.Context, activityID string) ([]model.Stream
 // getStreams is GetStreams on q, bounded by the activity's stored stream
 // time range when that is valid (loadActivityStreamRows).
 func getStreams(ctx context.Context, q Querier, activityID string) ([]model.StreamResponse, error) {
+	return getStreamsWithQuery(ctx, q, activityID,
+		`SELECT `+streamPointColumnsSQL+` FROM activity_streams WHERE activity_id = $1`)
+}
+
+// getStreamsWithQuery shares stored-row decoding and lossless time bounds.
+// Callers select a fixed query for either raw or account-bound stream rows.
+func getStreamsWithQuery(ctx context.Context, q Querier, activityID, query string) ([]model.StreamResponse, error) {
 	var streams []model.StreamResponse
 	err := loadActivityStreamRows(ctx, q, activityID,
-		`SELECT `+streamPointColumnsSQL+` FROM activity_streams WHERE activity_id = $1`, ` ORDER BY time ASC`,
+		query, ` ORDER BY time ASC`,
 		nil, nil, func() { streams = nil },
 		func(rows pgx.Rows) error {
 			var s model.StreamResponse

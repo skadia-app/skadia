@@ -24,6 +24,9 @@ const (
 	consumerRaw streamConsumerClass = "raw"
 	// consumerEffective reads per-point values replaced by the effective sources.
 	consumerEffective streamConsumerClass = "effective"
+	// consumerSelected dispatches on an explicit caller value mode: effective
+	// by default, stored only when requested.
+	consumerSelected streamConsumerClass = "selected"
 	// consumerNA reads columns that carry no distance, speed or grade, or is
 	// the loader definition itself.
 	consumerNA streamConsumerClass = "n/a"
@@ -47,6 +50,11 @@ var streamLoaderNames = map[string]bool{
 	"loadValueCheckStream":       true,
 }
 
+// selectedStreamLoaderNames are account-bound loaders with an explicit mode.
+var selectedStreamLoaderNames = map[string]bool{
+	"GetOwnedActivityStreams": true,
+}
+
 // effectiveStreamLoaderNames are the effective loaders whose calls are
 // inventoried. TestEveryActivityStreamsConsumerIsClassified requires every
 // declared GetEffective…Stream… function to be listed.
@@ -59,10 +67,11 @@ var effectiveStreamLoaderNames = map[string]bool{
 	"GetEffectiveGPSStream":               true,
 }
 
-// activityStreamsReadRe matches a SQL read of activity_streams: FROM, JOIN
+// activityStreamsReadRe matches a SQL read of activity_streams or its
+// measurement views: FROM, JOIN
 // or USING it (schema-qualified or quoted too), a comma join, or a COPY of
 // it (or of a query over it) TO a client.
-var activityStreamsReadRe = regexp.MustCompile(`(?i)(\b(from|join|using)\s+|,\s*)(public\.)?"?activity_streams\b|\bcopy\s+\(?\s*(select\b[^;]*\bfrom\s+)?(public\.)?activity_streams\b[^;]*\bto\b`)
+var activityStreamsReadRe = regexp.MustCompile(`(?i)(\b(from|join|using)\s+|,\s*)(public\.)?"?(?:activity_streams|skadia_activity_measurement_(?:stream|fields))\b|\bcopy\s+\(?\s*(select\b[^;]*\bfrom\s+)?(public\.)?activity_streams\b[^;]*\bto\b`)
 
 // streamConsumers is the inventory of every stream loader call and every SQL
 // read of activity_streams outside internal/migrate. Keys are
@@ -86,7 +95,7 @@ var streamConsumers = map[string]streamConsumer{
 	"internal/database/dem.go:ApplyDEMElevation:GetStreamPointsTx":                                    {consumerRaw, "DEM correction rewrites the stored rows"},
 	"internal/database/dem.go:DEMCoverage:sql":                                                        {consumerRaw, "coverage of the DEM rewrite's point set"},
 	"internal/database/developer_field_reimport.go:ListDeveloperFieldReimportCandidates:sql":          {consumerNA, "developer fields only"},
-	"internal/database/developer_fields.go:getDeveloperFieldsForActivity:sql":                         {consumerNA, "developer fields only"},
+	"internal/database/developer_fields.go:GetOwnedActivityDeveloperFields:sql":                       {consumerNA, "developer fields only"},
 	"internal/database/dive_db.go:getDivePo2Stats:sql":                                                {consumerNA, "dive pO2 and depth only"},
 	"internal/database/effective_details.go:effectiveDetailWindowSQL:sql":                             {consumerEffective, "device laps, splits and segment laps adjusted to the effective values on read"},
 	"internal/database/effective_laps_probe.go:loadProbeWindowTimes:sql":                              {consumerNA, "calibration probe: row times only, to count the rows device laps leave out"},
@@ -157,8 +166,9 @@ var streamConsumers = map[string]streamConsumer{
 	"internal/handler/route_from_activity.go:RouteFromActivity:GetActivityGPSStream":                  {consumerRaw, "route geometry from the recording"},
 	"internal/handler/route_from_activity.go:RouteFromActivityWaypoints:GetActivityGPSStream":         {consumerRaw, "route geometry from the recording"},
 	"internal/handler/segment_matching.go:collectSegmentEfforts:GetEffectiveGPSStream":                {consumerEffective, "segment efforts use the effective GPS speed"},
-	"internal/handler/streams.go:GetStreams:GetEffectiveStreams":                                      {consumerEffective, "API streams are effective by default"},
-	"internal/handler/streams.go:GetStreams:GetStreams":                                               {consumerRaw, "values=stored returns the stored rows"},
+	"internal/handler/streams.go:GetStreams:GetOwnedActivityStreams":                                  {consumerSelected, "API streams default to effective; values=stored returns ordered raw source rows"},
+	"internal/database/activity_measurement_reads.go:measurementStoredSQL:sql":                        {consumerRaw, "complete authorized source rows and unwindowed effective fallback"},
+	"internal/database/activity_measurement_reads.go:measurementEffectiveLoad:sql":                    {consumerEffective, "same effective window and row order on the authorized stream view"},
 	"internal/handler/value_transitions.go:restoreRecordedAltitude:GetStreamPointsTx":                 {consumerRaw, "switch-back reads the stored rows to restore their recorded altitude"},
 	"internal/importer/duplicate_detector.go:checkTier1:GetStreams":                                   {consumerRaw, "compares recordings"},
 	"internal/importer/duplicate_detector.go:loadFusionRoute:GetActivityGPSStream":                    {consumerRaw, "compares recordings"},
@@ -240,7 +250,7 @@ const streamConsumerSQL = "sql"
 
 // isStreamLoaderName reports whether a call of name loads stream points.
 func isStreamLoaderName(name string) bool {
-	return streamLoaderNames[name] || effectiveStreamLoaderNames[name]
+	return streamLoaderNames[name] || effectiveStreamLoaderNames[name] || selectedStreamLoaderNames[name]
 }
 
 // collectStreamConsumers returns key -> every position for every loader
@@ -605,7 +615,7 @@ func TestEveryActivityStreamsConsumerIsClassified(t *testing.T) {
 			problems = append(problems, key+": classified consumer no longer exists")
 		}
 		switch c.class {
-		case consumerRaw, consumerEffective, consumerNA:
+		case consumerRaw, consumerEffective, consumerSelected, consumerNA:
 		default:
 			problems = append(problems, key+": unknown class "+string(c.class))
 		}

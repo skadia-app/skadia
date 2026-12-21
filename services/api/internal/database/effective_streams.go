@@ -188,10 +188,11 @@ func loadEffectiveStreamSource(ctx context.Context, q Querier, activityID string
 // separately (effectiveAllOrderSQL, pmcFileOrderSQL) so the stored stream
 // time range can bound them (loadActivityStreamRows).
 const (
-	effectiveWindowSQL = ` FROM activity_streams
-		WHERE activity_id = $1 AND time >= $2 AND ($3::timestamptz IS NULL OR time <= $3)
-		ORDER BY time ASC, distance_m ASC NULLS LAST`
-	effectiveAllSQL = ` FROM activity_streams
+	effectiveWindowFilterSQL = `
+        WHERE activity_id = $1 AND time >= $2 AND ($3::timestamptz IS NULL OR time <= $3)
+        ORDER BY time ASC, distance_m ASC NULLS LAST`
+	effectiveWindowSQL = ` FROM activity_streams` + effectiveWindowFilterSQL
+	effectiveAllSQL    = ` FROM activity_streams
 		WHERE activity_id = $1`
 	effectiveAllOrderSQL = `
 		ORDER BY time ASC, distance_m ASC NULLS LAST`
@@ -466,12 +467,19 @@ func fileMeta(src model.EffectiveStreamSources) EffectiveStreamMeta {
 // to the activity window (queryEffectiveRows: rows outside a window that
 // holds none of them are served unwindowed, stored and stale).
 func (db *DB) GetEffectiveStreams(ctx context.Context, activityID string) ([]model.StreamResponse, EffectiveStreamMeta, error) {
-	src, err := loadEffectiveStreamSource(ctx, db.Pool, activityID)
+	return getEffectiveStreamsWithLoad(ctx, db.Pool, activityID, effectiveFullLoad)
+}
+
+// getEffectiveStreamsWithLoad uses one querier for the source, complete rows,
+// and timer pauses. The fixed load changes only the authorized read surface;
+// window fallback, decoding and derived values remain shared.
+func getEffectiveStreamsWithLoad(ctx context.Context, q Querier, activityID string, load effectiveLoad) ([]model.StreamResponse, EffectiveStreamMeta, error) {
+	src, err := loadEffectiveStreamSource(ctx, q, activityID)
 	if err != nil {
 		return nil, EffectiveStreamMeta{}, err
 	}
 	streams := make([]model.StreamResponse, 0, src.PointCountHint)
-	unwindowed, err := queryEffectiveRows(ctx, db.Pool, effectiveFullLoad, src, func() { streams = streams[:0] }, func(rows pgx.Rows) error {
+	unwindowed, err := queryEffectiveRows(ctx, q, load, src, func() { streams = streams[:0] }, func(rows pgx.Rows) error {
 		var s model.StreamResponse
 		if err := rows.Scan(streamResponseScanDest(&s)...); err != nil {
 			return fmt.Errorf("scan effective stream: %w", err)
@@ -497,7 +505,7 @@ func (db *DB) GetEffectiveStreams(ctx context.Context, activityID string) ([]mod
 		pts[i] = model.StreamPoint{Time: s.Time, Lat: s.Lat, Lng: s.Lng, AltitudeM: s.AltitudeM,
 			SpeedMS: s.SpeedMS, DistanceM: s.DistanceM, GpsAccuracyM: s.GpsAccuracyM}
 	}
-	d, err := deriveEffectiveWindow(ctx, db.Pool, src, pts, true)
+	d, err := deriveEffectiveWindow(ctx, q, src, pts, true)
 	if err != nil {
 		return nil, EffectiveStreamMeta{}, err
 	}

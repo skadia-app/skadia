@@ -218,6 +218,11 @@ func TestMigration_InstallationRoles_RollbackKeepsClusterAttributes(t *testing.T
 		return state
 	}
 	before := legacyState()
+	// Remove later views that use the installation role helper.
+	_, measurementDown := migrationSQLFilesByTopic(t, "activity_measurement_reads")
+	if _, err := tx.Exec(ctx, measurementDown); err != nil {
+		t.Fatalf("apply activity measurement reads down: %v", err)
+	}
 	if _, err := tx.Exec(ctx, down); err != nil {
 		t.Fatal(err)
 	}

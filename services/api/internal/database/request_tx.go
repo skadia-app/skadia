@@ -20,7 +20,21 @@ func (db *DB) withRequestTx(ctx context.Context, userID string, fn func(pgx.Tx, 
 	return db.withRequestTxOptions(ctx, userID, pgx.TxOptions{}, "", fn)
 }
 
+// requestActivityScope selects a fixed read surface, not caller-supplied SQL.
+type requestActivityScope struct {
+	detailID        string
+	measurementID   string
+	measurementMode string
+}
+
 func (db *DB) withRequestTxOptions(ctx context.Context, userID string, opts pgx.TxOptions, activityDetailID string, fn func(pgx.Tx, string) error) error {
+	return db.withRequestActivityScope(ctx, userID, opts, requestActivityScope{detailID: activityDetailID}, fn)
+}
+
+func (db *DB) withRequestActivityScope(ctx context.Context, userID string, opts pgx.TxOptions, scope requestActivityScope, fn func(pgx.Tx, string) error) error {
+	if scope.detailID != "" && scope.measurementID != "" {
+		return fmt.Errorf("request transaction must select only one activity read scope")
+	}
 	account, err := uuid.Parse(userID)
 	accountID := account.String()
 	if err != nil || account == uuid.Nil || !strings.EqualFold(userID, accountID) {
@@ -31,11 +45,18 @@ func (db *DB) withRequestTxOptions(ctx context.Context, userID string, opts pgx.
 		// have permission to call set_config.
 		bind := "SELECT pg_catalog.set_config('app.current_user_id', $1, true)"
 		args := []any{accountID}
-		if activityDetailID != "" {
+		if scope.detailID != "" {
 			// Use the same UUID type as the subsequent parent check, then store
 			// its canonical form for the detail view's transaction-local scope.
 			bind += ", pg_catalog.set_config('skadia.activity_detail_id', $2::uuid::text, true)"
-			args = append(args, activityDetailID)
+			args = append(args, scope.detailID)
+		}
+		if scope.measurementID != "" {
+			// The UUID codec is the same as the parent lookup. Bind its
+			// canonical database representation, not an arbitrary source list.
+			bind += ", pg_catalog.set_config('skadia.activity_measurement_id', $2::uuid::text, true)"
+			bind += ", pg_catalog.set_config('skadia.activity_measurement_mode', $3, true)"
+			args = append(args, scope.measurementID, scope.measurementMode)
 		}
 		if _, err := tx.Exec(ctx, bind, args...); err != nil {
 			return fmt.Errorf("bind local request settings: %w", err)
