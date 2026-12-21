@@ -2,8 +2,11 @@ package database
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
@@ -59,16 +62,40 @@ func (db *DB) ListActivitiesForBackfill(ctx context.Context, userID string) ([]B
 	return activities, nil
 }
 
-// GetEnrichmentModuleStatus returns per-module enrichment status for an activity.
-// It checks enrichment_errors for failures and various data tables for presence.
-func (db *DB) GetEnrichmentModuleStatus(ctx context.Context, activityID string) ([]model.EnrichmentModuleStatus, error) {
-	return getEnrichmentModuleStatus(ctx, db.Pool, activityID)
+// GetOwnedEnrichmentStatus reads the activity status and its modules in one account-bound snapshot.
+func (db *DB) GetOwnedEnrichmentStatus(ctx context.Context, userID, activityID string) (string, []model.EnrichmentModuleStatus, error) {
+	var status string
+	var modules []model.EnrichmentModuleStatus
+	opts := pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}
+	readModules := withActivityDetailReadError(func(tx pgx.Tx) error {
+		var err error
+		modules, err = getEnrichmentModuleStatus(ctx, tx, activityID)
+		return err
+	})
+	err := db.withRequestTxOptions(ctx, userID, opts, "", func(tx pgx.Tx, accountID string) error {
+		err := tx.QueryRow(ctx, `
+			SELECT enrichment_status
+			FROM public.activities
+			WHERE id = $1 AND user_id = $2
+		`, activityID, accountID).Scan(&status)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrActivityNotFound
+		}
+		if err != nil {
+			return fmt.Errorf("load activity enrichment status: %w", err)
+		}
+		return readModules(tx)
+	})
+	if err != nil {
+		return "", nil, err
+	}
+	return status, modules, nil
 }
 
 func getEnrichmentModuleStatus(ctx context.Context, q dbQueryer, activityID string) ([]model.EnrichmentModuleStatus, error) {
 	// 1) Fetch errors from enrichment_errors
 	errorRows, err := q.Query(ctx,
-		`SELECT module, error_message FROM enrichment_errors WHERE activity_id = $1`,
+		`SELECT module, error_message FROM public.enrichment_errors WHERE activity_id = $1`,
 		activityID)
 	if err != nil {
 		return nil, fmt.Errorf("get enrichment errors: %w", err)
@@ -93,17 +120,17 @@ func getEnrichmentModuleStatus(ctx context.Context, q dbQueryer, activityID stri
 	var hasGastronomy bool
 	err = q.QueryRow(ctx, `
 		SELECT
-			(SELECT count(*) FROM activity_geo_tags WHERE activity_id = $1 AND category IN ('summit', 'pass')),
-			(SELECT count(*) FROM activity_geo_tags WHERE activity_id = $1 AND category = 'settlement'),
-			(SELECT count(*) FROM activity_geo_tags WHERE activity_id = $1 AND category IN ('still_water', 'flowing_water')),
-			(SELECT count(*) FROM activity_geo_tags WHERE activity_id = $1 AND category = 'forest'),
-			(SELECT count(*) FROM activity_geo_tags WHERE activity_id = $1 AND category = 'border'),
-			(SELECT count(*) FROM activity_stops WHERE activity_id = $1),
-			(SELECT count(*) FROM activity_enrichments WHERE activity_id = $1 AND category IN ('surface', 'highway')),
-			(SELECT count(*) FROM activity_climbs WHERE activity_id = $1),
-			(SELECT count(*) FROM activity_lift_candidates WHERE activity_id = $1),
-			(SELECT count(*) FROM activity_intervals WHERE activity_id = $1),
-			(SELECT count(*) FROM activity_geo_tags WHERE activity_id = $1 AND category = 'gastronomy') > 0
+			(SELECT count(*) FROM public.activity_geo_tags WHERE activity_id = $1 AND category IN ('summit', 'pass')),
+			(SELECT count(*) FROM public.activity_geo_tags WHERE activity_id = $1 AND category = 'settlement'),
+			(SELECT count(*) FROM public.activity_geo_tags WHERE activity_id = $1 AND category IN ('still_water', 'flowing_water')),
+			(SELECT count(*) FROM public.activity_geo_tags WHERE activity_id = $1 AND category = 'forest'),
+			(SELECT count(*) FROM public.activity_geo_tags WHERE activity_id = $1 AND category = 'border'),
+			(SELECT count(*) FROM public.activity_stops WHERE activity_id = $1),
+			(SELECT count(*) FROM public.activity_enrichments WHERE activity_id = $1 AND category IN ('surface', 'highway')),
+			(SELECT count(*) FROM public.activity_climbs WHERE activity_id = $1),
+			(SELECT count(*) FROM public.activity_lift_candidates WHERE activity_id = $1),
+			(SELECT count(*) FROM public.activity_intervals WHERE activity_id = $1),
+			(SELECT count(*) FROM public.activity_geo_tags WHERE activity_id = $1 AND category = 'gastronomy') > 0
 	`, activityID).Scan(
 		&summitCount, &settlementCount, &waterCount, &forestCount, &borderCount,
 		&stopCount, &surfaceCount, &climbCount, &liftCount, &intervalCount,

@@ -474,20 +474,18 @@ func (h *Handler) GetEnrichmentStatus(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	activity, activityID, ok := h.requireActivity(w, r, userID)
+	activityID, ok := requireActivityID(w, r)
 	if !ok {
 		return
 	}
 
-	modules, err := h.DB.GetEnrichmentModuleStatus(r.Context(), activityID)
-	if err != nil {
-		slog.Error("get enrichment status failed", "error", err)
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to get enrichment status", r.URL.Path)
+	status, modules, err := h.DB.GetOwnedEnrichmentStatus(r.Context(), userID, activityID)
+	if handleActivityDetailReadError(w, r, err, "failed to get enrichment status") {
 		return
 	}
 
 	// If enrichment_status is pending/processing, mark no_data as pending only for ML-only modules
-	if activity.EnrichmentStatus == "pending" || activity.EnrichmentStatus == "processing" {
+	if status == "pending" || status == "processing" {
 		for i := range modules {
 			if modules[i].Status == "no_data" && !enrichment.GoNativeModules[modules[i].Name] {
 				modules[i].Status = "pending"
@@ -496,7 +494,7 @@ func (h *Handler) GetEnrichmentStatus(w http.ResponseWriter, r *http.Request) {
 	}
 
 	httputil.WriteJSON(w, http.StatusOK, map[string]any{
-		"enrichment_status": activity.EnrichmentStatus,
+		"enrichment_status": status,
 		"modules":           modules,
 	})
 }

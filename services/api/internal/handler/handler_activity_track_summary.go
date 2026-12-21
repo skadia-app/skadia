@@ -1,7 +1,6 @@
 package handler
 
 import (
-	"context"
 	"crypto/sha1"
 	"encoding/json"
 	"errors"
@@ -10,13 +9,12 @@ import (
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
-	"github.com/jackc/pgx/v5"
 
 	"github.com/skadia-app/skadia/services/api/internal/capabilities"
+	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/enrichment"
 	"github.com/skadia-app/skadia/services/api/internal/enrichment/edgetags"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
-	"github.com/skadia-app/skadia/services/api/internal/middleware"
 )
 
 // trackSummaryCacheControl: track-summary content depends on enrichment
@@ -90,32 +88,14 @@ type waterItem struct {
 	TrackPos *float64 `json:"track_pos"`
 }
 
-type trackSummaryEnrichmentRow struct {
-	Category   string
-	Type       string
-	Percentage float64
-	LengthM    *float64
-	Ranges     []edgetags.CoordRange
-}
+type trackSummaryEnrichmentRow = database.TrackSummaryEnrichmentRow
 
-type trackSummaryGeoTagRow struct {
-	ID       string
-	Category string
-	Name     string
-	OSMType  *string
-	OSMID    *int64
-	Lat      *float64
-	Lng      *float64
-	EleM     *float64
-	DistM    *float64
-	TrackPos *float64
-}
+type trackSummaryGeoTagRow = database.TrackSummaryGeoTagRow
 
 // ActivityTrackSummary returns the consolidated per-track enrichment summary for one activity.
 func (h *Handler) ActivityTrackSummary(w http.ResponseWriter, r *http.Request) {
-	userID := middleware.GetUserID(r.Context())
-	if userID == "" {
-		httputil.WriteError(w, http.StatusUnauthorized, "Unauthorized", "no user ID in context", r.URL.Path)
+	userID, ok := httputil.RequireUserID(w, r)
+	if !ok {
 		return
 	}
 
@@ -125,70 +105,24 @@ func (h *Handler) ActivityTrackSummary(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var ownerID string
-	if err := h.DB.Pool.QueryRow(r.Context(),
-		`SELECT user_id::text FROM activities WHERE id = $1`,
-		activityID,
-	).Scan(&ownerID); err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			httputil.WriteError(w, http.StatusNotFound, "Not Found", "activity not found", r.URL.Path)
-			return
-		}
-		slog.Error("activity track summary: owner lookup failed", "activity_id", activityID, "error", err)
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to load activity", r.URL.Path)
-		return
-	}
-	if ownerID != userID {
-		// Defense-in-depth audit log: Skadia is multi-user (selfhost target up
-		// to 100k+ accounts), so cross-user access attempts must be auditable
-		// even when the 403 path looks identical to the caller.
-		slog.Warn("track-summary: cross-user access attempt",
-			"user_id", userID,
-			"owner_id", ownerID,
-			"activity_id", activityID,
-		)
-		httputil.WriteError(w, http.StatusForbidden, "Forbidden", "activity belongs to another user", r.URL.Path)
-		return
-	}
-
-	readEnrichments, readGeoTags := h.activityTrackSummaryReadPlan(r.Context())
-	var enrichmentRows []trackSummaryEnrichmentRow
-	if readEnrichments {
-		var err error
-		enrichmentRows, err = h.readTrackSummaryEnrichments(r, activityID)
-		if err != nil {
-			slog.Error("activity track summary: enrichment lookup failed", "activity_id", activityID, "error", err)
-			httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to load activity enrichments", r.URL.Path)
-			return
-		}
-	}
-	var geoTagRows []trackSummaryGeoTagRow
-	if readGeoTags {
-		var err error
-		geoTagRows, err = h.readTrackSummaryGeoTags(r, activityID, userID)
-		if err != nil {
-			slog.Error("activity track summary: geo tag lookup failed", "activity_id", activityID, "error", err)
-			httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to load activity geo tags", r.URL.Path)
-			return
-		}
-	}
-	// Read persisted enrichment path from activity_enrichment_meta.
-	// Nil means the activity has not been enriched via EnrichTrackAnalysis yet.
-	// Route: GET /api/v1/activities/{id}/track-summary (registered with v1 prefix).
-	enrichmentPath, err := h.readEnrichmentPath(r, activityID)
+	// Capabilities describe deployment-wide artifacts. Probe before opening
+	// the account transaction so a probe never acquires a second connection
+	// while that transaction is holding one.
+	caps := h.detectCapabilitiesForGate(r.Context())
+	readEnrichments, readGeoTags := activityTrackSummaryReadPlan(caps)
+	data, err := h.DB.GetOwnedTrackSummary(r.Context(), userID, activityID, readEnrichments, readGeoTags)
 	if err != nil {
-		slog.Error("activity track summary: enrichment meta lookup failed", "activity_id", activityID, "error", err)
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to load enrichment meta", r.URL.Path)
+		writeTrackSummaryReadError(w, r, activityID, err)
 		return
 	}
 
-	summary, err := buildTrackSummary(enrichmentRows, geoTagRows, enrichmentPath)
+	summary, err := buildTrackSummary(data.Enrichments, data.GeoTags, data.EnrichmentPath)
 	if err != nil {
 		slog.Error("activity track summary: build failed", "activity_id", activityID, "error", err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to build track summary", r.URL.Path)
 		return
 	}
-	summary.FeatureCapabilities = h.activityTrackSummaryFeatureCapabilities(r.Context())
+	summary.FeatureCapabilities = activityTrackSummaryFeatureCapabilities(caps)
 
 	body, err := json.Marshal(summary)
 	if err != nil {
@@ -212,8 +146,7 @@ func (h *Handler) ActivityTrackSummary(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (h *Handler) activityTrackSummaryFeatureCapabilities(ctx context.Context) map[string]capabilities.FeatureState {
-	caps := h.detectCapabilitiesForGate(ctx)
+func activityTrackSummaryFeatureCapabilities(caps capabilities.Capabilities) map[string]capabilities.FeatureState {
 	out := make(map[string]capabilities.FeatureState, 2)
 	for _, key := range []string{capabilities.KeyActivityTrackSummaryGeo, capabilities.KeyActivityTrackSummarySurface} {
 		if state, ok := caps.Features[key]; ok {
@@ -223,127 +156,33 @@ func (h *Handler) activityTrackSummaryFeatureCapabilities(ctx context.Context) m
 	return out
 }
 
-func (h *Handler) activityTrackSummaryReadPlan(ctx context.Context) (readEnrichments bool, readGeoTags bool) {
-	caps := h.detectCapabilitiesForGate(ctx)
+func activityTrackSummaryReadPlan(caps capabilities.Capabilities) (readEnrichments bool, readGeoTags bool) {
 	geoAvailable := caps.FeatureEnabled(capabilities.KeyActivityTrackSummaryGeo)
 	surfaceAvailable := caps.FeatureEnabled(capabilities.KeyActivityTrackSummarySurface)
 	return geoAvailable || surfaceAvailable, geoAvailable
 }
 
-func (h *Handler) readTrackSummaryEnrichments(r *http.Request, activityID string) ([]trackSummaryEnrichmentRow, error) {
-	rows, err := h.DB.Pool.Query(r.Context(), `
-		SELECT category, type, percentage, length_m, ranges
-		FROM activity_enrichments
-		WHERE activity_id = $1
-		ORDER BY category, type
-	`, activityID)
-	if err != nil {
-		return nil, err
+func writeTrackSummaryReadError(w http.ResponseWriter, r *http.Request, activityID string, err error) {
+	if errors.Is(err, database.ErrActivityNotFound) {
+		w.Header().Set("Cache-Control", "no-store")
+		httputil.WriteError(w, http.StatusNotFound, "Not Found", "activity not found", r.URL.Path)
+		return
 	}
-	defer rows.Close()
-
-	var out []trackSummaryEnrichmentRow
-	for rows.Next() {
-		var row trackSummaryEnrichmentRow
-		var rangesJSON []byte
-		if err := rows.Scan(&row.Category, &row.Type, &row.Percentage, &row.LengthM, &rangesJSON); err != nil {
-			return nil, err
-		}
-		ranges, err := decodeTrackSummaryRanges(rangesJSON)
-		if err != nil {
-			return nil, fmt.Errorf("decode ranges for %s/%s: %w", row.Category, row.Type, err)
-		}
-		row.Ranges = ranges
-		out = append(out, row)
+	detail := "failed to load activity"
+	switch {
+	case errors.Is(err, database.ErrTrackSummaryEnrichments):
+		detail = "failed to load activity enrichments"
+	case errors.Is(err, database.ErrTrackSummaryGeoTags):
+		detail = "failed to load activity geo tags"
+	case errors.Is(err, database.ErrTrackSummaryMeta):
+		detail = "failed to load enrichment meta"
 	}
-	return out, rows.Err()
-}
-
-func (h *Handler) readTrackSummaryGeoTags(r *http.Request, activityID string, userID string) ([]trackSummaryGeoTagRow, error) {
-	// Defense-in-depth: re-verify activity ownership inside the query rather
-	// than relying solely on the upstream owner-check. activity_geo_tags has
-	// no direct user_id column today; once RLS lands on that table the EXISTS
-	// predicate becomes redundant but harmless.
-	rows, err := h.DB.Pool.Query(r.Context(), `
-		SELECT DISTINCT ON (g.osm_type, g.osm_id, g.category)
-			g.id::text,
-			g.category,
-			g.name,
-			g.osm_type,
-			g.osm_id,
-			g.lat,
-			g.lng,
-			COALESCE(g.ele_m, g.ele) AS ele_m,
-			g.dist_m,
-			CASE
-				WHEN g.lat IS NOT NULL AND g.lng IS NOT NULL AND t.track_full IS NOT NULL
-				THEN ST_LineLocatePoint(t.track_full, ST_SetSRID(ST_MakePoint(g.lng, g.lat), 4326))
-				ELSE NULL
-			END AS track_pos
-		FROM activity_geo_tags g
-		JOIN activity_tracks t ON t.activity_id = g.activity_id
-		WHERE g.activity_id = $1
-		  AND g.category IN ('summit', 'pass', 'still_water', 'flowing_water', 'settlement')
-		  AND EXISTS (SELECT 1 FROM activities a WHERE a.id = $1 AND a.user_id::text = $2)
-		ORDER BY g.osm_type, g.osm_id, g.category, g.dist_m NULLS LAST
-	`, activityID, userID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	var out []trackSummaryGeoTagRow
-	for rows.Next() {
-		var row trackSummaryGeoTagRow
-		if err := rows.Scan(
-			&row.ID,
-			&row.Category,
-			&row.Name,
-			&row.OSMType,
-			&row.OSMID,
-			&row.Lat,
-			&row.Lng,
-			&row.EleM,
-			&row.DistM,
-			&row.TrackPos,
-		); err != nil {
-			return nil, err
-		}
-		out = append(out, row)
-	}
-	return out, rows.Err()
-}
-
-// readEnrichmentPath reads the persisted enrichment path for an activity from
-// activity_enrichment_meta. Returns nil when no row exists (not yet enriched).
-// Returns "graph" or "sql" otherwise.
-func (h *Handler) readEnrichmentPath(r *http.Request, activityID string) (*string, error) {
-	var path string
-	err := h.DB.Pool.QueryRow(r.Context(), `
-		SELECT path FROM activity_enrichment_meta WHERE activity_id = $1
-	`, activityID).Scan(&path)
-	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return nil, nil
-		}
-		return nil, err
-	}
-	return &path, nil
-}
-
-func decodeTrackSummaryRanges(raw []byte) ([]edgetags.CoordRange, error) {
-	if len(raw) == 0 || string(raw) == "null" {
-		return nil, nil
-	}
-	var ranges []edgetags.CoordRange
-	if err := json.Unmarshal(raw, &ranges); err != nil {
-		return nil, err
-	}
-	return ranges, nil
+	slog.Error("activity track summary: "+detail, "activity_id", activityID, "error", err)
+	httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", detail, r.URL.Path)
 }
 
 func buildTrackSummary(
-	enrichments []trackSummaryEnrichmentRow,
+	enrichments []database.TrackSummaryEnrichmentRow,
 	geoTags []trackSummaryGeoTagRow,
 	enrichmentPath *string,
 ) (*activityTrackSummaryResponse, error) {
