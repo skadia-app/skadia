@@ -291,6 +291,26 @@ func (db *DB) FindGearIDByGarminID(ctx context.Context, userID, garminGearID str
 	return id, nil
 }
 
+// GearIDsByGarminID maps the given Garmin gear identifiers to the user's gear.
+// All activities of an export share the result, never several users.
+func (db *DB) GearIDsByGarminID(ctx context.Context, userID string, keys []string) (map[string]string, error) {
+	if len(keys) == 0 {
+		return nil, nil
+	}
+	rows, err := db.Pool.Query(ctx, `SELECT garmin_gear_id, id::text
+		FROM gear WHERE user_id=$1 AND garmin_gear_id=ANY($2::text[])`, userID, keys)
+	if err != nil {
+		return nil, err
+	}
+	ids := make(map[string]string)
+	var key, id string
+	_, err = pgx.ForEachRow(rows, []any{&key, &id}, func() error {
+		ids[key] = id
+		return nil
+	})
+	return ids, err
+}
+
 // CorrectGarminGearOnReimport updates gear from an older import once. It
 // matches the entire legacy classification; the old importer supplied no
 // modifiers and other switches are unrelated. A specific entry settles the type

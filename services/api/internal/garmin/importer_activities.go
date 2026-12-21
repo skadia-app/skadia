@@ -12,13 +12,13 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
 
-	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/fitimport"
 	"github.com/skadia-app/skadia/services/api/internal/gpximport"
 	"github.com/skadia-app/skadia/services/api/internal/importer"
@@ -118,6 +118,10 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 	// in Garmin Connect URLs — the summarizedActivities JSON has the real IDs.
 	activityIDMap, idsOK := loadActivityIDMap(params.Source)
 	gearAssignments, gearOK := loadGearActivityAssignments(params.Source)
+	gearByKey, err := loadGarminActivityGear(ctx, params, gearAssignments)
+	if err != nil {
+		return result, fmt.Errorf("load activity gear: %w", err)
+	}
 
 	// Cache open ZIP readers and their exact-name indexes per archive.
 	zipReaders := make(map[string]activityZIP)
@@ -282,12 +286,11 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 			SourcePlatform:   "garmin",
 			ConflictStrategy: params.Options.ConflictStrategy,
 		}
-		data.ImportGearID, err = resolveGarminActivityGear(ctx, params, meta.GarminActivityID, gearAssignments)
-		data.ImportGearUnavailable = data.ImportGearID == "" && (!gearOK || (!idsOK && len(gearAssignments) != 0) || len(gearAssignments[meta.GarminActivityID]) != 0)
-		if err != nil {
-			result.Errors = append(result.Errors, fmt.Sprintf("resolve activity gear %d: %s", current, err))
-			tracker.Error(ctx, err)
-			continue
+		// Like FIT multi-session imports, multisport GPX imports do not use archive gear links.
+		if data.SportType != "multisport" {
+			groups := gearAssignments[meta.GarminActivityID]
+			data.ImportGearIDs = resolveGarminActivityGear(gearByKey, groups)
+			data.ImportGearUnavailable = len(data.ImportGearIDs) == 0 && (!gearOK || (!idsOK && len(gearAssignments) != 0) || len(groups) != 0)
 		}
 		actResult, processErr := params.ImportService.ProcessActivity(ctx, params.UserID, data, fileBytes, meta)
 		if processErr != nil {
@@ -582,17 +585,33 @@ func parseGearActivityAssignment(raw json.RawMessage, fallbackGearPk int64, pkTo
 	return activityID, gearIDs
 }
 
-func resolveGarminActivityGear(ctx context.Context, params ImportParams, garminActivityID int64, assignments map[int64][][]string) (string, error) {
-	for _, keys := range assignments[garminActivityID] {
-		for _, key := range keys {
-			id, err := params.DB.FindGearIDByGarminID(ctx, params.UserID, key)
-			if errors.Is(err, database.ErrGearNotFound) {
-				continue
+func loadGarminActivityGear(ctx context.Context, params ImportParams, assignments map[int64][][]string) (map[string]string, error) {
+	keys := map[string]struct{}{}
+	for _, groups := range assignments {
+		for _, candidates := range groups {
+			for _, key := range candidates {
+				keys[key] = struct{}{}
 			}
-			return id, err
 		}
 	}
-	return "", nil
+	return params.DB.GearIDsByGarminID(ctx, params.UserID, slices.Collect(maps.Keys(keys)))
+}
+
+func resolveGarminActivityGear(gearByKey map[string]string, groups [][]string) []string {
+	var ids []string
+	for _, candidates := range groups {
+		for _, key := range candidates {
+			id, ok := gearByKey[key]
+			if !ok {
+				continue
+			}
+			if !slices.Contains(ids, id) {
+				ids = append(ids, id)
+			}
+			break
+		}
+	}
+	return ids
 }
 
 // isActivityFile returns true for FIT, GPX, TCX files (not CSV etc.)

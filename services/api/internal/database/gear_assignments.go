@@ -137,6 +137,68 @@ func setImportPrimaryGear(ctx context.Context, tx pgx.Tx, userID, activityID, ge
 	return changed, nil
 }
 
+// linkImportedGearTx links the gear an import resolved for one activity and
+// reports whether any assignment changed. Callers hold the activity and gear
+// locks, so items deleted since the import read them drop out before the
+// primary item is chosen for the stored sport. That is the file's sport, or the
+// one the user set. A protected primary gear stays; the import then lists its
+// own best match next to it like the other items, unless it knows only one
+// item. Existing assignments are reused, so usage counts each item once.
+func linkImportedGearTx(ctx context.Context, tx pgx.Tx, userID, activityID string, gearIDs []string) (changed bool, err error) {
+	items, err := importedGearCandidates(ctx, tx, userID, gearIDs)
+	if err != nil || len(items) == 0 {
+		return false, err
+	}
+	if len(items) == 1 {
+		return setImportPrimaryGear(ctx, tx, userID, activityID, items[0].ID, "import")
+	}
+	var sportType, subType string
+	var modifiers sport.ModifierValues
+	if err := tx.QueryRow(ctx, `
+		SELECT COALESCE(sport_type,''), COALESCE(sub_type,''), COALESCE(is_electric,false),
+		       COALESCE(is_indoor,false), COALESCE(is_virtual,false)
+		  FROM activities WHERE id=$1 AND user_id=$2`, activityID, userID).
+		Scan(&sportType, &subType, &modifiers.IsElectric, &modifiers.IsIndoor, &modifiers.IsVirtual); err != nil {
+		return false, fmt.Errorf("load activity sport for imported gear: %w", err)
+	}
+	primary := items[gearpkg.SelectPrimary(items, sportType, subType, modifiers)]
+	if changed, err = setImportPrimaryGear(ctx, tx, userID, activityID, primary.ID, "import"); err != nil {
+		return false, err
+	}
+	for _, item := range items {
+		_, added, err := addSecondaryGearTx(ctx, tx, userID, activityID, item.ID, secondaryActivityGearRole(item.Type), "import", false)
+		if err != nil {
+			return false, fmt.Errorf("add imported gear: %w", err)
+		}
+		changed = changed || added
+	}
+	return changed, nil
+}
+
+// importedGearCandidates loads the user's still existing items in the given order.
+func importedGearCandidates(ctx context.Context, tx pgx.Tx, userID string, gearIDs []string) ([]gearpkg.PrimaryCandidate, error) {
+	if len(gearIDs) == 0 {
+		return nil, nil
+	}
+	rows, err := tx.Query(ctx, `SELECT id::text, type, applicable_sport_predicates, modifiers
+		FROM gear WHERE user_id=$1 AND id=ANY($2::uuid[]) ORDER BY array_position($2::uuid[], id)`, userID, gearIDs)
+	if err != nil {
+		return nil, fmt.Errorf("load imported gear: %w", err)
+	}
+	items, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (gearpkg.PrimaryCandidate, error) {
+		var item gearpkg.PrimaryCandidate
+		var stored []gearpkg.GearDefaultPredicate
+		var modifiers map[string]any
+		err := row.Scan(&item.ID, &item.Type, &stored, &modifiers)
+		item.SportPredicates = gearpkg.EffectiveSportPredicates(stored, item.Type, modifiers)
+		return item, err
+	})
+	if err != nil {
+		return nil, fmt.Errorf("load imported gear: %w", err)
+	}
+	return items, nil
+}
+
 func setAutomaticPrimaryGear(ctx context.Context, q Querier, activityID, userID, gearID, source string, onlyIfUnset bool) (changed bool, oldGearID string, err error) {
 	if gearID == "" {
 		return false, "", fmt.Errorf("SetPrimaryGearForActivityRespectingUserTx: gearID must not be empty")

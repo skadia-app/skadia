@@ -415,7 +415,7 @@ func (s *Service) PostProcess(
 	}
 
 	fresh := slices.Contains(options, newImport) && !slices.Contains(options, repeatImport)
-	if err := s.DB.BeginRuleGearImport(ctx, userID, activityID, data.ImportGearID); err != nil {
+	if err := s.DB.BeginRuleGearImport(ctx, userID, activityID, data.ImportGearIDs...); err != nil {
 		return fmt.Errorf("begin gear import: %w", err)
 	}
 	gearStarted = true
@@ -1035,7 +1035,7 @@ func (s *Service) processDuplicate(ctx context.Context, userID, id string, data 
 	}
 	switch meta.ConflictStrategy {
 	case StrategySkip:
-		return s.finishMetadataImport(ctx, userID, result, data.ImportGearID)
+		return s.finishMetadataImport(ctx, userID, result, data.ImportGearIDs)
 	case StrategyReplaceAll:
 		result.Status = "replaced"
 	default:
@@ -1052,7 +1052,7 @@ func (s *Service) processDuplicate(ctx context.Context, userID, id string, data 
 				result.Status = "enriched"
 			}
 
-			return s.finishMetadataImport(ctx, userID, result, data.ImportGearID)
+			return s.finishMetadataImport(ctx, userID, result, data.ImportGearIDs)
 		}
 		result.Status = "enriched"
 	}
@@ -1064,13 +1064,13 @@ func (s *Service) processDuplicate(ctx context.Context, userID, id string, data 
 }
 
 // finishMetadataImport runs under the duplicate's activity lock. An actual
-// metadata enrichment may bring a primary assignment without a new stream.
-// Keep user assignments and refresh both items without delivering gear rules.
-func (s *Service) finishMetadataImport(ctx context.Context, userID string, result *ActivityResult, gearID string) (*ActivityResult, error) {
-	if gearID == "" || result.Status != "enriched" {
+// metadata enrichment may bring gear assignments without a new stream.
+// Keep user assignments and refresh all items without delivering gear rules.
+func (s *Service) finishMetadataImport(ctx context.Context, userID string, result *ActivityResult, gearIDs []string) (*ActivityResult, error) {
+	if len(gearIDs) == 0 || result.Status != "enriched" {
 		return result, nil
 	}
-	if err := s.DB.BeginRuleGearImport(ctx, userID, result.ActivityID, gearID); err != nil {
+	if err := s.DB.BeginRuleGearImport(ctx, userID, result.ActivityID, gearIDs...); err != nil {
 		return nil, fmt.Errorf("assign metadata gear: %w", err)
 	}
 	if err := s.DB.SetRuleSourcesUnavailable(ctx, userID, result.ActivityID, false, "gear"); err != nil {

@@ -1,0 +1,18 @@
+[
+  {"name": "sport type", "predicates": [{"sport_type": "cycling"}], "sport_type": "cycling", "sub_type": "", "fit": "matching", "grouped": true},
+  {"name": "sub-types are ignored", "predicates": [{"sport_type": "cycling", "sub_type": "gravel_cycling"}], "sport_type": "cycling", "sub_type": "road", "fit": "matching", "grouped": true},
+  {"name": "another sport", "predicates": [{"sport_type": "running"}], "sport_type": "cycling", "sub_type": "", "fit": "other", "grouped": true},
+  {"name": "no sport named", "predicates": [], "sport_type": "cycling", "sub_type": "", "fit": "unrestricted", "grouped": true},
+  {"name": "several sports, one fits", "predicates": [{"sport_type": "running"}, {"sport_type": "alpine_skiing"}, {"sport_type": "backcountry_skiing"}], "sport_type": "alpine_skiing", "sub_type": "", "fit": "matching", "grouped": true},
+  {"name": "broad skiing takes skis", "predicates": [{"sport_type": "alpine_skiing"}, {"sport_type": "backcountry_skiing"}], "sport_type": "skiing", "sub_type": "", "fit": "matching", "grouped": true},
+  {"name": "broad skiing leaves shoes", "predicates": [{"sport_type": "running"}], "sport_type": "skiing", "sub_type": "", "fit": "other", "grouped": true},
+  {"name": "indoor bike among fitness equipment", "predicates": [{"sport_type": "cycling"}], "sport_type": "fitness_equipment", "sub_type": "indoor_cycling", "fit": "matching", "grouped": true},
+  {"name": "shoes on the indoor bike", "predicates": [{"sport_type": "running"}], "sport_type": "fitness_equipment", "sub_type": "indoor_cycling", "fit": "other", "grouped": true},
+  {"name": "generic sport", "predicates": [{"sport_type": "cycling"}], "sport_type": "generic", "sub_type": "", "fit": "other", "grouped": false},
+  {"name": "generic sport, no sport named", "predicates": [], "sport_type": "generic", "sub_type": "", "fit": "unrestricted", "grouped": false},
+  {"name": "multisport", "predicates": [{"sport_type": "cycling"}], "sport_type": "multisport", "sub_type": "", "fit": "other", "grouped": false},
+  {"name": "transition", "predicates": [{"sport_type": "running"}], "sport_type": "transition", "sub_type": "", "fit": "other", "grouped": false},
+  {"name": "unknown sport", "predicates": [{"sport_type": "cycling"}], "sport_type": "unknown", "sub_type": "", "fit": "other", "grouped": false},
+  {"name": "sport outside the taxonomy", "predicates": [{"sport_type": "cycling"}], "sport_type": "definitely_not_a_sport", "sub_type": "", "fit": "other", "grouped": false},
+  {"name": "no sport", "predicates": [{"sport_type": "cycling"}], "sport_type": "", "sub_type": "", "fit": "other", "grouped": false}
+]

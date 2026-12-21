@@ -7,10 +7,14 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 	"github.com/skadia-app/skadia/services/api/internal/importer"
@@ -261,17 +265,15 @@ func TestResolveGarminActivityGearFromGroupedAssignments(t *testing.T) {
 		t.Fatalf("loadGearActivityAssignments complete = false, want true")
 	}
 
-	got1, err := resolveGarminActivityGear(ctx, params, 5000001, assignments)
-	if err != nil || got1 != uuidGearID {
-		t.Fatalf("activity 5000001 resolved to %q (err=%v), want %q", got1, err, uuidGearID)
+	byKey, err := loadGarminActivityGear(ctx, params, assignments)
+	if err != nil {
+		t.Fatal(err)
 	}
-	got2, err := resolveGarminActivityGear(ctx, params, 5000002, assignments)
-	if err != nil || got2 != pkOnlyGearID {
-		t.Fatalf("activity 5000002 resolved to %q (err=%v), want %q", got2, err, pkOnlyGearID)
-	}
-	got3, err := resolveGarminActivityGear(ctx, params, 5000003, assignments)
-	if err != nil || got3 != pkFallbackGear.ID {
-		t.Fatalf("activity 5000003 resolved to %q (err=%v), want %q", got3, err, pkFallbackGear.ID)
+	for activityID, want := range map[int64]string{5000001: uuidGearID, 5000002: pkOnlyGearID, 5000003: pkFallbackGear.ID} {
+		got := resolveGarminActivityGear(byKey, assignments[activityID])
+		if !slices.Equal(got, []string{want}) {
+			t.Errorf("activity %d: want gear %s, got %v", activityID, want, got)
+		}
 	}
 }
 
@@ -356,11 +358,15 @@ func TestGarminGearAndAssignmentsReadAllFilesAndTrimUUID(t *testing.T) {
 	if !complete {
 		t.Fatal("complete = false, want true")
 	}
-	if got, err := resolveGarminActivityGear(ctx, params, 5000011, assignments); err != nil || got != bikeID {
-		t.Fatalf("activity 5000011 resolved to %q (err=%v), want %q", got, err, bikeID)
+	byKey, err := loadGarminActivityGear(ctx, params, assignments)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if got, err := resolveGarminActivityGear(ctx, params, 5000012, assignments); err != nil || got != shoesID {
-		t.Fatalf("activity 5000012 resolved to %q (err=%v), want %q", got, err, shoesID)
+	for activityID, want := range map[int64]string{5000011: bikeID, 5000012: shoesID} {
+		got := resolveGarminActivityGear(byKey, assignments[activityID])
+		if !slices.Equal(got, []string{want}) {
+			t.Errorf("activity %d: want gear %s, got %v", activityID, want, got)
+		}
 	}
 }
 
@@ -563,4 +569,185 @@ func TestActivitiesImporterLinksGearAndClearsUnavailableSource(t *testing.T) {
 			t.Fatal("rule_unavailable_sources missing 'gear', want unavailable on malformed gear file")
 		}
 	})
+}
+
+type gearLookupTrace struct{ queries atomic.Int64 }
+
+func (tr *gearLookupTrace) TraceQueryStart(ctx context.Context, _ *pgx.Conn, d pgx.TraceQueryStartData) context.Context {
+	if strings.Contains(d.SQL, "garmin_gear_id") && strings.Contains(d.SQL, "FROM gear") {
+		tr.queries.Add(1)
+	}
+	return ctx
+}
+func (*gearLookupTrace) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
+
+func TestActivitiesImporterLinksMultipleGearItemsBySportFit(t *testing.T) {
+	rideStart := time.Date(2026, 6, 1, 8, 0, 0, 0, time.UTC)
+	runStart := time.Date(2026, 6, 2, 8, 0, 0, 0, time.UTC)
+
+	db, userID := garminGearTestDB(t)
+	ctx := context.Background()
+	svc := importer.NewService(db, nil, nil)
+	t.Cleanup(svc.Close)
+
+	dir := t.TempDir()
+	writeGarminActivitiesZip(t, dir, map[string][]byte{
+		"athlete@example.com_9910001_ride.tcx": syntheticTCX("Biking", rideStart),
+		"athlete@example.com_9910002_run.tcx":  syntheticTCX("Running", runStart),
+	})
+	writeGarminFitnessFile(t, dir, "athlete_summarizedActivities.json", fmt.Sprintf(`[{
+		"summarizedActivitiesExport": [
+			{"activityId": 5100001, "startTimeGmt": %d},
+			{"activityId": 5100002, "startTimeGmt": %d}
+		]
+	}]`, rideStart.UnixMilli(), runStart.UnixMilli()))
+	// Give shoes a lower gearPk (1001) than the road bike (1002) and generic
+	// cycling shoes (1003) so sport fit, not PK order, chooses the primary gear.
+	writeGarminFitnessFile(t, dir, "athlete_gear.json", `[{
+		"gearDTOS": [
+			{"gearPk": 1001, "uuid": "1111aaaa-1111-1111-1111-111111111111", "gearTypeName": "Running Shoes", "gearStatusName": "active", "customMakeModel": "Test Run Shoes"},
+			{"gearPk": 1002, "uuid": "2222bbbb-2222-2222-2222-222222222222", "gearTypeName": "Road Bike", "gearStatusName": "active", "customMakeModel": "Test Road Bike"},
+			{"gearPk": 1003, "uuid": "3333cccc-3333-3333-3333-333333333333", "gearTypeName": "Shoes", "gearStatusName": "active", "customMakeModel": "Test Ride Shoes"}
+		],
+		"gearActivityDTOs": {
+			"1001": [
+				{"activityId": 5100001, "gearPk": 1001},
+				{"activityId": 5100002, "gearPk": 1001}
+			],
+			"1002": [
+				{"activityId": 5100001, "gearPk": 1002},
+				{"activityId": 5100002, "gearPk": 1002}
+			],
+			"1003": [
+				{"activityId": 5100001, "gearPk": 1003}
+			]
+		}
+	}]`)
+
+	params := ImportParams{
+		DB:            db,
+		UserID:        userID,
+		Source:        NewDirSource(dir),
+		ImportService: svc,
+	}
+	if res, err := (&GearImporter{}).Import(ctx, params); err != nil || res.Imported != 3 {
+		t.Fatalf("GearImporter.Import = %+v (err=%v), want 3 imported", res, err)
+	}
+	cfg := db.Pool.Config()
+	trace := new(gearLookupTrace)
+	cfg.ConnConfig.Tracer = trace
+	pool, err := pgxpool.NewWithConfig(ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	params.DB = &database.DB{Pool: pool}
+	actRes, err := (&ActivitiesImporter{}).Import(ctx, params)
+	if err != nil || actRes.Imported != 2 || len(actRes.Errors) != 0 {
+		t.Fatalf("ActivitiesImporter.Import = %+v (err=%v), want 2 imported, 0 errors", actRes, err)
+	}
+
+	if n := trace.queries.Load(); n != 1 {
+		t.Errorf("gear identity queries=%d, want one per export", n)
+	}
+	runShoesID, err := db.FindGearIDByGarminID(ctx, userID, "1111aaaa-1111-1111-1111-111111111111")
+	if err != nil {
+		t.Fatalf("find run shoes: %v", err)
+	}
+	bikeID, err := db.FindGearIDByGarminID(ctx, userID, "2222bbbb-2222-2222-2222-222222222222")
+	if err != nil {
+		t.Fatalf("find bike: %v", err)
+	}
+	rideShoesID, err := db.FindGearIDByGarminID(ctx, userID, "3333cccc-3333-3333-3333-333333333333")
+	if err != nil {
+		t.Fatalf("find ride shoes: %v", err)
+	}
+
+	// Ride (5100001): bike is primary, both pairs of shoes are worn.
+	rideID, err := db.GetActivityIDByGarminID(ctx, userID, 5100001)
+	if err != nil {
+		t.Fatalf("find ride: %v", err)
+	}
+	rideAssigned, err := db.ListActivityGearAssignments(ctx, userID, rideID)
+	if err != nil {
+		t.Fatalf("list ride gear: %v", err)
+	}
+	rideRoles := map[string]string{}
+	for _, a := range rideAssigned {
+		rideRoles[a.GearID] = a.RoleKey
+	}
+	if len(rideAssigned) != 3 ||
+		rideRoles[bikeID] != "primary" ||
+		rideRoles[runShoesID] != "worn" ||
+		rideRoles[rideShoesID] != "worn" {
+		t.Fatalf("ride gear roles = %#v (all=%#v), want bike=primary, both shoes=worn", rideRoles, rideAssigned)
+	}
+
+	// Run (5100002): running shoes are primary (fit running), bike is additional.
+	runID, err := db.GetActivityIDByGarminID(ctx, userID, 5100002)
+	if err != nil {
+		t.Fatalf("find run: %v", err)
+	}
+	runAssigned, err := db.ListActivityGearAssignments(ctx, userID, runID)
+	if err != nil {
+		t.Fatalf("list run gear: %v", err)
+	}
+	runRoles := map[string]string{}
+	for _, a := range runAssigned {
+		runRoles[a.GearID] = a.RoleKey
+	}
+	if len(runAssigned) != 2 ||
+		runRoles[runShoesID] != "primary" ||
+		runRoles[bikeID] != "additional" {
+		t.Fatalf("run gear roles = %#v (all=%#v), want runShoes=primary, bike=additional", runRoles, runAssigned)
+	}
+
+	// Verify usage counters were refreshed for every linked gear item.
+	for name, tc := range map[string]struct {
+		id   string
+		want int
+	}{
+		"runShoes":  {id: runShoesID, want: 2},
+		"bike":      {id: bikeID, want: 2},
+		"rideShoes": {id: rideShoesID, want: 1},
+	} {
+		g, err := db.GetGear(ctx, tc.id)
+		if err != nil || g == nil {
+			t.Fatalf("GetGear(%s): %v", name, err)
+		}
+		if g.TotalActivities != tc.want {
+			t.Errorf("%s TotalActivities = %d, want %d", name, g.TotalActivities, tc.want)
+		}
+	}
+}
+
+// Two accounts can hold the same export identifiers, for example after a
+// restored backup. Each import resolves only the gear of its own account.
+func TestGarminActivityGearStaysWithOwner(t *testing.T) {
+	db, user := garminGearTestDB(t)
+	_, stranger := garminGearTestDB(t)
+	ctx := t.Context()
+	want := map[string]string{}
+	for _, owner := range []string{user, stranger} {
+		id, created, err := db.ImportGarminGear(ctx, owner, []string{"shared-uuid", "pk:1001"}, &model.GearCreate{Name: "Synthetic bike", Type: "bike"}, false, false)
+		if err != nil || !created {
+			t.Fatalf("import for account: created=%v err=%v", created, err)
+		}
+		want[owner] = id
+	}
+	onlyStranger, _, err := db.ImportGarminGear(ctx, stranger, []string{"pk:1002"}, &model.GearCreate{Name: "Synthetic shoes", Type: "shoes"}, false, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assignments := map[int64][][]string{5300001: {{"shared-uuid", "pk:1001"}, {"pk:1002"}}}
+	for owner, wantIDs := range map[string][]string{user: {want[user]}, stranger: {want[stranger], onlyStranger}} {
+		byKey, err := loadGarminActivityGear(ctx, ImportParams{DB: db, UserID: owner}, assignments)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := resolveGarminActivityGear(byKey, assignments[5300001])
+		if !slices.Equal(got, wantIDs) {
+			t.Errorf("resolved gear = %v, want %v", got, wantIDs)
+		}
+	}
 }

@@ -479,11 +479,14 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 			ConflictStrategy: params.Options.ConflictStrategy,
 		}
 		if gearName != "" {
-			data.ImportGearID, err = resolveStravaActivityGear(ctx, params, gearName, stravaID)
+			gearID, err := resolveStravaActivityGear(ctx, params, gearName, stravaID)
 			if err != nil {
 				result.Errors = append(result.Errors, fmt.Sprintf("resolve activity gear strava_id=%d: %s", stravaID, err))
 				tracker.Error(ctx, err)
 				continue
+			}
+			if gearID != "" {
+				data.ImportGearIDs = []string{gearID}
 			}
 		}
 		actResult, err := params.ImportService.ProcessActivity(ctx, params.UserID, data, fileBytes, importMeta)

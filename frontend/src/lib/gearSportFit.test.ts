@@ -1,4 +1,6 @@
+import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
+import type { GearDefaultSportPredicate } from '@/api/types'
 import { gearSportFit, partitionGearBySport, sportGroupsGear } from './gearSportFit'
 
 const cyclingShoes = { applicable_sport_predicates: [{ sport_type: 'cycling', sub_type: 'gravel_cycling' }] }
@@ -17,6 +19,23 @@ const storedEmptyRunningShoes = {
 }
 const indoorBike = { applicable_sport_predicates: [{ sport_type: 'cycling', sub_type: 'indoor_cycling' }] }
 const unrestricted = { applicable_sport_predicates: [], effective_sport_predicates: [] }
+
+// The backend chooses the primary gear of imported activities by the same rule.
+const sharedCases: {
+  name: string
+  predicates: GearDefaultSportPredicate[]
+  sport_type: string
+  sub_type: string
+  fit: string
+  grouped: boolean
+}[] = JSON.parse(readFileSync('../services/api/internal/gear/testdata/sport_fit.json', 'utf8'))
+
+describe('sport fit shared with the backend', () => {
+  it.each(sharedCases)('$name', ({ predicates, sport_type, sub_type, fit, grouped }) => {
+    expect(gearSportFit({ applicable_sport_predicates: predicates }, sport_type, sub_type)).toBe(fit)
+    expect(sportGroupsGear(sport_type, sub_type)).toBe(grouped)
+  })
+})
 
 describe('gearSportFit', () => {
   it('matches on the sport type only, ignoring sub-types', () => {

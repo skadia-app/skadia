@@ -777,7 +777,7 @@ func TestReplacementParserSnapshotAndGearHandoff(t *testing.T) {
 		EndedAt: ivStart.Add(time.Minute), ElapsedTimeS: 60, DistanceM: 123,
 		AvgHeartRate: 123, MaxHeartRate: 142, MinHeartRate: 82, AvgPowerW: 130, MaxPowerW: 160,
 		NormalizedPowerW: 137, AvgCadence: 72, MaxCadence: 84, AvgTemperatureC: 12,
-		MinTemperatureC: new(8.0), MaxTemperatureC: new(16.0), TSS: 17.5, ImportGearID: gear,
+		MinTemperatureC: new(8.0), MaxTemperatureC: new(16.0), TSS: 17.5, ImportGearIDs: []string{gear},
 	}
 	id, _ := e.importNew(first, StrategySkip)
 	e.exec(`UPDATE activities SET intensity='locker',min_power_w=32,min_speed_ms=1 WHERE id=$1`, id)
@@ -855,14 +855,14 @@ func TestMetadataGearOnlyOnEnrichment(t *testing.T) {
 			t.Fatalf("expected gear %s from %s with no delivery: %v", gear, source, err)
 		}
 	}
-	data.ImportGearID = one
+	data.ImportGearIDs = []string{one}
 	check(StrategySkip, "enriched", one, "import")
-	data.ImportGearID = two
+	data.ImportGearIDs = []string{two}
 	check(StrategySkip, "skipped", one, "import")
 	data.AvgHeartRate = 131
 	check(StrategyEnrichMissing, "enriched", two, "import")
 	e.exec(`UPDATE activity_gear_assignments SET source='user' WHERE activity_id=$1`, id)
-	data.ImportGearID, data.MaxHeartRate = one, 165
+	data.ImportGearIDs, data.MaxHeartRate = []string{one}, 165
 	check(StrategyEnrichMissing, "enriched", two, "user")
 }
 
@@ -930,15 +930,15 @@ func TestImportPromotesSecondaryGearOnce(t *testing.T) {
 			e.exec(`INSERT INTO gear(id,user_id,name,type,scope) VALUES
 				($1,$3,'Test bike','bike','bike'), ($2,$3,'Test shoes','shoes','shoes')`, bike, shoes, e.user)
 			data := &model.ActivityData{FileHash: "promote-gear", FileFormat: "fit", SportType: "cycling", StartedAt: ivStart,
-				EndedAt: ivStart.Add(time.Minute), ElapsedTimeS: 60, ImportGearID: bike}
+				EndedAt: ivStart.Add(time.Minute), ElapsedTimeS: 60, ImportGearIDs: []string{bike}}
 			id, _ := e.importNew(data, StrategySkip)
 			e.exec(`INSERT INTO activity_gear_assignments(user_id,activity_id,gear_id,role_key,source,quantity)
 				VALUES ($1,$2,$3,'worn','import',1)`, e.user, id, shoes)
 			wantRole, wantSource := "primary", "import"
-			data.ImportGearID = shoes
+			data.ImportGearIDs = []string{shoes}
 			switch scenario {
 			case "active rule":
-				data.ImportGearID = bike
+				data.ImportGearIDs = []string{bike}
 				wantSource = "rule"
 				e.exec(`INSERT INTO automation_rules(user_id,name,trigger_event,is_active,apply_retroactively,conditions,actions)
 					VALUES ($1,'Select shoes','on_import',true,true,'[{"field":"sport_type","op":"eq","value":"cycling"}]', $2::jsonb)`,
@@ -980,7 +980,7 @@ func TestImportKeepsAssignmentsWhenAutomaticGearConflicts(t *testing.T) {
 			e.exec(`INSERT INTO gear(id,user_id,name,type,scope) VALUES
 				($1,$3,'Test bike','bike','bike'), ($2,$3,'Test shoes','shoes','shoes')`, bike, shoes, e.user)
 			data := &model.ActivityData{FileHash: "gear-conflict", FileFormat: "fit", SportType: "cycling", StartedAt: ivStart,
-				EndedAt: ivStart.Add(time.Minute), ElapsedTimeS: 60, ImportGearID: bike}
+				EndedAt: ivStart.Add(time.Minute), ElapsedTimeS: 60, ImportGearIDs: []string{bike}}
 			id, status := e.importNew(data, StrategySkip)
 			if status != "created" {
 				t.Fatalf("initial import status=%q, want created", status)
@@ -997,7 +997,7 @@ func TestImportKeepsAssignmentsWhenAutomaticGearConflicts(t *testing.T) {
 					VALUES ($1,'Select shoes','on_import',true,true,'[{"field":"sport_type","op":"eq","value":"cycling"}]', $2::jsonb)`,
 					e.user, `[{"action":"set_gear","params":{"gear_id":"`+shoes+`"}},{"action":"set_intensity","params":{"intensity":"locker"}}]`)
 			} else {
-				data.ImportGearID = shoes
+				data.ImportGearIDs = []string{shoes}
 			}
 			data.ElapsedTimeS, data.MovingTimeS, data.DistanceM, data.ElevationGainM, data.ElevationLossM = 120, 110, 400, 12, 8
 			data.EndedAt = ivStart.Add(2 * time.Minute)
