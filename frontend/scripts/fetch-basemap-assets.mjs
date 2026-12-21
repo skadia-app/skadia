@@ -24,6 +24,7 @@ const FRONTEND_DIR = path.resolve(__dirname, '..')
 const MANIFEST_PATH = path.join(FRONTEND_DIR, 'basemap-assets.manifest.json')
 const PUBLIC_BASE_DIR = path.join(FRONTEND_DIR, 'public', 'basemap-assets')
 const GENERATED_MODULE_PATH = path.join(FRONTEND_DIR, 'src', 'lib', 'generatedBasemapAssets.ts')
+const SPRITE_LICENSE = path.join(FRONTEND_DIR, 'legal', 'sprites.txt')
 const PINNED_UPSTREAM_REPO = 'protomaps/basemaps-assets'
 const PINNED_UPSTREAM_COMMIT = '028c18f713baecad011301ff7a69acc39bcc2ae7'
 const ARCHIVE_URL = `https://github.com/${PINNED_UPSTREAM_REPO}/archive/${PINNED_UPSTREAM_COMMIT}.tar.gz`
@@ -69,6 +70,20 @@ export function basemapSpriteUrl(origin: string, flavor: BasemapSpriteFlavor): s
 `
 }
 
+function writeAtomic(dest, content) {
+  const parent = path.dirname(dest)
+  fs.mkdirSync(parent, { recursive: true })
+  if (fs.realpathSync(parent) !== parent) throw new Error(`Invalid output directory: ${parent}`)
+
+  const tmpFile = `${dest}.tmp-${crypto.randomUUID()}`
+  try {
+    fs.writeFileSync(tmpFile, content, { flag: 'wx' })
+    fs.renameSync(tmpFile, dest)
+  } finally {
+    fs.rmSync(tmpFile, { force: true })
+  }
+}
+
 function syncGeneratedModule(manifest) {
   const expected = renderGeneratedModule(manifest)
   let existing = ''
@@ -78,10 +93,7 @@ function syncGeneratedModule(manifest) {
     if (err?.code !== 'ENOENT') throw err
   }
   if (existing !== expected) {
-    fs.mkdirSync(path.dirname(GENERATED_MODULE_PATH), { recursive: true })
-    const tmpFile = `${GENERATED_MODULE_PATH}.tmp-${process.pid}`
-    fs.writeFileSync(tmpFile, expected, 'utf8')
-    fs.renameSync(tmpFile, GENERATED_MODULE_PATH)
+    writeAtomic(GENERATED_MODULE_PATH, expected)
   }
 }
 
@@ -249,17 +261,34 @@ function cleanupOldVersions(keepVersion) {
   }
 }
 
-function expandManifestFiles(manifest) {
-  const files = {}
-  if (manifest.fontsLicenseSha256) {
-    files['fonts/OFL.txt'] = manifest.fontsLicenseSha256
+function spriteLicensePath(manifest) {
+  return `sprites/${manifest.spriteVersion}/LICENSE.txt`
+}
+
+export function basemapFiles(manifest) {
+  if (
+    !/^v\d+-[a-f0-9]{12}$/.test(manifest?.version) ||
+    !/^v\d+$/.test(manifest.spriteVersion) ||
+    !manifest.fonts ||
+    !manifest.sprites
+  ) {
+    throw new Error('Invalid basemap asset manifest')
   }
-  for (const [stack, ranges] of Object.entries(manifest.fonts ?? {})) {
+  if (manifest.upstreamRepo !== PINNED_UPSTREAM_REPO || manifest.commit !== PINNED_UPSTREAM_COMMIT) {
+    throw new Error(
+      `Manifest upstream (${manifest.upstreamRepo}@${manifest.commit}) does not match pinned source (${PINNED_UPSTREAM_REPO}@${PINNED_UPSTREAM_COMMIT})`,
+    )
+  }
+  const files = {
+    'fonts/OFL.txt': manifest.fontsLicenseSha256,
+    [spriteLicensePath(manifest)]: manifest.spritesLicenseSha256,
+  }
+  for (const [stack, ranges] of Object.entries(manifest.fonts)) {
     for (const [range, sha] of Object.entries(ranges)) {
       files[`fonts/${stack}/${range}.pbf`] = sha
     }
   }
-  for (const [flavor, scales] of Object.entries(manifest.sprites ?? {})) {
+  for (const [flavor, scales] of Object.entries(manifest.sprites)) {
     for (const [scaleKey, exts] of Object.entries(scales)) {
       const suffix = scaleKey === '2x' ? '@2x' : ''
       for (const [ext, sha] of Object.entries(exts)) {
@@ -267,21 +296,64 @@ function expandManifestFiles(manifest) {
       }
     }
   }
+  for (const [name, digest] of Object.entries(files)) {
+    if (
+      path.posix.normalize(name) !== name ||
+      name.includes('\\') ||
+      typeof digest !== 'string' ||
+      !/^[a-f0-9]{64}$/.test(digest)
+    ) {
+      throw new Error(`Invalid basemap asset entry: ${name}`)
+    }
+  }
   return files
+}
+
+// Validate and read the same open file. Nonblocking mode lets us reject
+// a named pipe without waiting for a writer.
+export function readRegularFile(file) {
+  const { O_RDONLY, O_NOFOLLOW, O_NONBLOCK } = fs.constants
+  const fd = fs.openSync(file, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
+  try {
+    if (!fs.fstatSync(fd).isFile() || fs.realpathSync(file) !== file) {
+      throw new Error('Expected a regular local file')
+    }
+    return fs.readFileSync(fd)
+  } finally {
+    fs.closeSync(fd)
+  }
+}
+
+// The pinned archive references this license but does not contain it.
+// https://github.com/tangrams/icons/blob/d7e160177365e00532d36e35e689727b97eb6be1/LICENSE.md
+function readSpriteLicense(expectedSha) {
+  const content = readRegularFile(SPRITE_LICENSE)
+  if (sha256Buffer(content) !== expectedSha) {
+    throw new Error('Checksum mismatch for legal/sprites.txt')
+  }
+  return content
+}
+
+function completeDirectory(dir, expectedFiles, licensePath, content) {
+  writeAtomic(path.join(dir, licensePath), content)
+  const check = verifyDirectory(dir, expectedFiles)
+  if (!check.ok) throw new Error(`Post-install verification failed: ${check.reason}`)
 }
 
 async function main() {
   const manifest = JSON.parse(fs.readFileSync(MANIFEST_PATH, 'utf8'))
-  if (!manifest.version || !manifest.upstreamRepo || !manifest.commit || !manifest.fonts || !manifest.sprites) {
-    throw new Error(`Invalid manifest at ${MANIFEST_PATH}`)
-  }
-  const expectedFiles = expandManifestFiles(manifest)
+  const expectedFiles = basemapFiles(manifest)
+  const licensePath = spriteLicensePath(manifest)
+  const { [licensePath]: licenseSha, ...archiveFiles } = expectedFiles
+  const license = readSpriteLicense(licenseSha)
 
   syncGeneratedModule(manifest)
 
   const targetDir = path.join(PUBLIC_BASE_DIR, manifest.version)
-  const existingCheck = verifyDirectory(targetDir, expectedFiles)
-  if (existingCheck.ok) {
+  if (verifyDirectory(targetDir, archiveFiles).ok) {
+    if (!verifyDirectory(targetDir, { [licensePath]: licenseSha }).ok) {
+      completeDirectory(targetDir, expectedFiles, licensePath, license)
+    }
     cleanupOldVersions(manifest.version)
     console.log(`[basemap-assets] Verified ${Object.keys(expectedFiles).length} files (${manifest.version}); up to date.`)
     return
@@ -295,24 +367,19 @@ async function main() {
     const cacheDir = process.env.BASEMAP_ASSETS_CACHE_DIR
     let populatedFromCache = false
     if (cacheDir) {
-      populatedFromCache = copyFromCacheDir(cacheDir, tempDir, manifest.version, expectedFiles)
+      populatedFromCache = copyFromCacheDir(cacheDir, tempDir, manifest.version, archiveFiles)
       if (populatedFromCache) {
         console.log(`[basemap-assets] Restored verified assets from cache (${manifest.version}).`)
       }
     }
 
     if (!populatedFromCache) {
-      if (manifest.upstreamRepo !== PINNED_UPSTREAM_REPO || manifest.commit !== PINNED_UPSTREAM_COMMIT) {
-        throw new Error(
-          `Manifest upstream (${manifest.upstreamRepo}@${manifest.commit}) does not match pinned source (${PINNED_UPSTREAM_REPO}@${PINNED_UPSTREAM_COMMIT})`,
-        )
-      }
       console.log(`[basemap-assets] Downloading ${ARCHIVE_URL} ...`)
       const gzBuffer = await fetchArchiveBuffer(ARCHIVE_URL)
       const tarBuffer = zlib.gunzipSync(gzBuffer)
       const entries = parseTarEntries(tarBuffer)
 
-      for (const [relPath, expectedSha] of Object.entries(expectedFiles)) {
+      for (const [relPath, expectedSha] of Object.entries(archiveFiles)) {
         const content = entries.get(relPath)
         if (!content) {
           throw new Error(`Missing expected asset in upstream archive: ${relPath}`)
@@ -327,10 +394,7 @@ async function main() {
       }
     }
 
-    const postCheck = verifyDirectory(tempDir, expectedFiles)
-    if (!postCheck.ok) {
-      throw new Error(`Post-extract verification failed: ${postCheck.reason}`)
-    }
+    completeDirectory(tempDir, expectedFiles, licensePath, license)
 
     fs.rmSync(targetDir, { recursive: true, force: true })
     fs.renameSync(tempDir, targetDir)
@@ -344,7 +408,9 @@ async function main() {
   }
 }
 
-main().catch(err => {
-  console.error(`[basemap-assets] ERROR: ${err.message}`)
-  process.exit(1)
-})
+if (import.meta.main) {
+  main().catch(err => {
+    console.error(`[basemap-assets] ERROR: ${err.message}`)
+    process.exit(1)
+  })
+}

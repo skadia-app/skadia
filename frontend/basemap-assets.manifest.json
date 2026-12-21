@@ -1,5 +1,5 @@
 {
-  "version": "v4-e04fca40b52e",
+  "version": "v4-671faf03f749",
   "upstreamRepo": "protomaps/basemaps-assets",
   "commit": "028c18f713baecad011301ff7a69acc39bcc2ae7",
   "spriteVersion": "v4",
@@ -1070,5 +1070,6 @@
         "png": "23f6e9df27c2e9a14385763980a24e3608966bfc8192a106058bc2ca959ab563"
       }
     }
-  }
+  },
+  "spritesLicenseSha256": "46d0ca73c10d7366ef7bf3932d8508267096393ccc9ef3a41d1b1d1fe37023f1"
 }

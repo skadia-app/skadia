@@ -5,6 +5,7 @@ WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci
 COPY basemap-assets.manifest.json ./
+COPY legal/sprites.txt ./legal/
 COPY scripts/fetch-basemap-assets.mjs ./scripts/
 RUN --mount=type=bind,from=basemap-cache,target=/tmp/basemap-cache \
     BASEMAP_ASSETS_CACHE_DIR=/tmp/basemap-cache npm run assets:basemap
