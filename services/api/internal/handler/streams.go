@@ -92,21 +92,8 @@ func (h *Handler) GetStreams(w http.ResponseWriter, r *http.Request) {
 //
 // GET /api/v1/activities/{id}/track (ScopeActivitiesRead)
 func (h *Handler) GetActivityTrack(w http.ResponseWriter, r *http.Request) {
-	userID, ok := httputil.RequireUserID(w, r)
+	userID, activityID, ok := requireActivityRequestIDs(w, r)
 	if !ok {
-		return
-	}
-	activityID, ok := requireActivityID(w, r)
-	if !ok {
-		return
-	}
-
-	// The UUID parser also accepts forms that the database codec cannot encode.
-	switch len(activityID) {
-	case 32, 36:
-		// Retain both undashed and canonical IDs already accepted by this route.
-	default:
-		httputil.WriteError(w, http.StatusNotFound, "Not Found", "activity not found", r.URL.Path)
 		return
 	}
 

@@ -51,12 +51,26 @@ func (db *DB) DeleteActivityJumps(ctx context.Context, activityID string) error 
 	return nil
 }
 
-func (db *DB) GetActivityJumps(ctx context.Context, activityID string, limit, offset int) ([]model.JumpRecord, error) {
-	rows, err := db.Pool.Query(ctx, `
+// GetOwnedActivityJumps reads an account's activity jumps under the request role.
+func (db *DB) GetOwnedActivityJumps(ctx context.Context, userID, activityID string, limit, offset int) ([]model.JumpRecord, error) {
+	var records []model.JumpRecord
+	err := db.withOwnedActivityRequestTx(ctx, userID, activityID, func(tx pgx.Tx) error {
+		var err error
+		records, err = getActivityJumps(ctx, tx, activityID, limit, offset)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return records, nil
+}
+
+func getActivityJumps(ctx context.Context, tx pgx.Tx, activityID string, limit, offset int) ([]model.JumpRecord, error) {
+	rows, err := tx.Query(ctx, `
 		SELECT timestamp, distance_m, height_m,
 			hang_time_s, score, rotations, speed_ms,
 			lat, lng
-		FROM activity_jumps
+		FROM public.activity_jumps
 		WHERE activity_id = $1
 		ORDER BY timestamp
 		LIMIT $2 OFFSET $3`,
