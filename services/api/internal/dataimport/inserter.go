@@ -448,10 +448,8 @@ func (e *Engine) insertRowWithState(
 			return failed, err
 		}
 		if found {
-			if spec.Name == "devices" {
-				if err := fillMergedDevice(ctx, tx, existingID, row); err != nil {
-					return failed, err
-				}
+			if err := fillMergedRow(ctx, tx, spec, existingID, userID, row); err != nil {
+				return failed, err
 			}
 			// Re-map oldID → existingID so all downstream FK references resolve to
 			// the pre-existing row rather than a fresh UUID that was never inserted.
@@ -475,6 +473,25 @@ func (e *Engine) insertRowWithState(
 	default: // cmInsert, cmReplace (delete already done), cmUpsert
 		return e.doInsert(ctx, tx, spec, row, insertCols, geometryCols, targetCols)
 	}
+}
+
+// fillMergedRow adds what the imported row knows about an item that already
+// exists. Values of the existing row win.
+func fillMergedRow(ctx context.Context, tx pgx.Tx, spec tableSpec, existingID, userID string, row map[string]any) error {
+	switch spec.Name {
+	case "devices":
+		return fillMergedDevice(ctx, tx, existingID, row)
+	case "gear":
+		if row["garmin_type_settled"] != true {
+			return nil
+		}
+		// Keep the user's decision if both sides agree on the type.
+		if _, err := tx.Exec(ctx, `UPDATE gear SET garmin_type_settled=true
+			WHERE id=$1 AND user_id=$2 AND type=$3 AND scope=$4`, existingID, userID, row["type"], row["scope"]); err != nil {
+			return fmt.Errorf("keep gear type decision: %w", err)
+		}
+	}
+	return nil
 }
 
 // ---------------------------------------------------------------------------

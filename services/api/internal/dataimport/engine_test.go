@@ -647,6 +647,206 @@ func TestGearImportPreservesCurrentApplicableSportPredicates(t *testing.T) {
 	}
 }
 
+// An export made before a type correction restores into the corrected item.
+// Matching only name and type would violate the unique Garmin identifier.
+func TestGearImportMergesByGarminIDAfterTypeChange(t *testing.T) {
+	pool := testDB(t)
+	ctx := t.Context()
+	userID := createTestUser(t, pool)
+	srcUser, oldGear, oldActivity := uuid.NewString(), uuid.NewString(), uuid.NewString()
+	existing := uuid.NewString()
+	if _, err := pool.Exec(ctx, `INSERT INTO gear(id,user_id,name,type,scope,garmin_gear_id)
+		VALUES ($1,$2,'Synthetic bike','bike.road','bike','item-1')`, existing, userID); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	zipPath := buildExportZip(t, zipBuildOpts{
+		sourceUserID:    srcUser,
+		schemaMigration: currentSchemaMigration(t, pool),
+		columns: map[string][]string{
+			"gear":                      {"id", "user_id", "name", "type", "scope", "status", "garmin_gear_id"},
+			"activities":                {"id", "user_id", "title", "sport_type", "started_at", "ended_at", "visibility", "is_manual_entry"},
+			"activity_gear_assignments": {"id", "user_id", "activity_id", "gear_id", "role_key", "source"},
+		},
+		gear: []map[string]any{{"id": oldGear, "user_id": srcUser, "name": "Synthetic bike", "type": "bike",
+			"scope": "bike", "status": "active", "garmin_gear_id": "item-1"}},
+		extraFiles: map[string][]byte{
+			"data/activities.json": mustMarshalJSON(t, []map[string]any{{"id": oldActivity, "user_id": srcUser, "title": "Synthetic ride",
+				"sport_type": "cycling", "started_at": now.Format(time.RFC3339), "ended_at": now.Add(time.Hour).Format(time.RFC3339),
+				"visibility": "private", "is_manual_entry": false}}),
+			"data/activity_gear_assignments.json": mustMarshalJSON(t, []map[string]any{{"id": uuid.NewString(), "user_id": srcUser,
+				"activity_id": oldActivity, "gear_id": oldGear, "role_key": "primary", "source": "import"}}),
+		},
+	})
+	if _, err := newEngine(pool).RunImport(ctx, ImportInput{Source: openZipSource(t, zipPath), TargetUserID: userID}); err != nil {
+		t.Fatalf("RunImport: %v", err)
+	}
+	var id, gearType, linked string
+	var count int
+	if err := pool.QueryRow(ctx, `SELECT count(*),min(id::text),min(type) FROM gear WHERE user_id=$1`, userID).Scan(&count, &id, &gearType); err != nil {
+		t.Fatal(err)
+	}
+	if count != 1 || id != existing || gearType != "bike.road" {
+		t.Errorf("gear rows=%d id=%s type=%s, want the existing bike.road only", count, id, gearType)
+	}
+	if err := pool.QueryRow(ctx, `SELECT gear_id::text FROM activity_gear_assignments WHERE user_id=$1`, userID).Scan(&linked); err != nil || linked != existing {
+		t.Errorf("restored assignment points to %q, want %s: %v", linked, existing, err)
+	}
+}
+
+// Two items can share name and type. Their Garmin identifiers keep them apart,
+// and merging keeps the user's settled type.
+func TestGearImportKeepsSameNamedItemsApart(t *testing.T) {
+	pool := testDB(t)
+	ctx := t.Context()
+	userID, srcUser := createTestUser(t, pool), uuid.NewString()
+	if _, err := pool.Exec(ctx, `INSERT INTO gear(user_id,name,type,scope,garmin_gear_id) VALUES ($1,'Twin shoes','shoes','shoes','twin-a')`, userID); err != nil {
+		t.Fatal(err)
+	}
+	var rows []map[string]any
+	for _, id := range []string{"twin-a", "twin-b", "twin-c"} {
+		rows = append(rows, map[string]any{"id": uuid.NewString(), "user_id": srcUser, "name": "Twin shoes", "type": "shoes",
+			"scope": "shoes", "status": "active", "garmin_gear_id": id, "garmin_type_settled": true})
+	}
+	zipPath := buildExportZip(t, zipBuildOpts{sourceUserID: srcUser, schemaMigration: currentSchemaMigration(t, pool),
+		columns: map[string][]string{"gear": {"id", "user_id", "name", "type", "scope", "status", "garmin_gear_id", "garmin_type_settled"}}, gear: rows})
+	if _, err := newEngine(pool).RunImport(ctx, ImportInput{Source: openZipSource(t, zipPath), TargetUserID: userID}); err != nil {
+		t.Fatal(err)
+	}
+	var count, settled int
+	if err := pool.QueryRow(ctx, `SELECT count(DISTINCT garmin_gear_id), count(*) FILTER (WHERE garmin_type_settled) FROM gear WHERE user_id=$1`, userID).Scan(&count, &settled); err != nil {
+		t.Fatal(err)
+	}
+	if count != 3 || settled != 3 {
+		t.Errorf("items=%d settled=%d, want 3 and 3", count, settled)
+	}
+}
+
+// A manual item and independently identified Garmin items may share a name
+// and type without sharing identity or activity assignments.
+func TestGearImportKeepsManualAndGarminIdentitiesApart(t *testing.T) {
+	pool := testDB(t)
+	migration := currentSchemaMigration(t, pool)
+	for _, tc := range []struct {
+		name       string
+		seedManual bool
+		garminIDs  []any
+	}{
+		{"existing manual", true, []any{nil, "twin-a", "twin-b"}},
+		{"archived manual", false, []any{"twin-b", "twin-a", nil}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			userID, srcUser := createTestUser(t, pool), uuid.NewString()
+			const archivedNotes = "archived manual notes"
+			var existingManual string
+			wantNotes := archivedNotes
+			if tc.seedManual {
+				existingManual, wantNotes = uuid.NewString(), "existing manual notes"
+				if _, err := pool.Exec(ctx, `INSERT INTO gear(id,user_id,name,type,scope,notes)
+					VALUES ($1,$2,'Twin shoes','shoes','shoes',$3)`, existingManual, userID, wantNotes); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			opts := zipBuildOpts{
+				sourceUserID: srcUser, schemaMigration: migration,
+				columns: map[string][]string{
+					"gear":                      {"id", "user_id", "name", "type", "scope", "status", "garmin_gear_id", "garmin_type_settled", "notes"},
+					"activities":                {"id", "user_id", "title", "sport_type", "started_at", "ended_at", "visibility", "is_manual_entry"},
+					"activity_gear_assignments": {"id", "user_id", "activity_id", "gear_id", "role_key", "source"},
+				},
+			}
+			var activities, assignments []map[string]any
+			now := time.Now().UTC()
+			for i, garminID := range tc.garminIDs {
+				gearID, activityID := uuid.NewString(), uuid.NewString()
+				row := map[string]any{"id": gearID, "user_id": srcUser, "name": "Twin shoes", "type": "shoes",
+					"scope": "shoes", "status": "active", "garmin_gear_id": garminID, "garmin_type_settled": garminID != nil}
+				if garminID == nil {
+					row["notes"] = archivedNotes
+				}
+				opts.gear = append(opts.gear, row)
+				start := now.Add(time.Duration(i) * time.Hour)
+				activities = append(activities, map[string]any{"id": activityID, "user_id": srcUser, "title": fmt.Sprintf("Synthetic run %d", i),
+					"sport_type": "running", "started_at": start.Format(time.RFC3339), "ended_at": start.Add(time.Minute).Format(time.RFC3339),
+					"visibility": "private", "is_manual_entry": false})
+				assignments = append(assignments, map[string]any{"id": uuid.NewString(), "user_id": srcUser,
+					"activity_id": activityID, "gear_id": gearID, "role_key": "primary", "source": "import"})
+			}
+			run := func(opts zipBuildOpts) {
+				t.Helper()
+				zipPath := buildExportZip(t, opts)
+				if _, err := newEngine(pool).RunImport(ctx, ImportInput{Source: openZipSource(t, zipPath), TargetUserID: userID}); err != nil {
+					t.Fatalf("RunImport: %v", err)
+				}
+			}
+			// Restore gear first, while the target remains eligible for a full
+			// restore. The next archive also exercises exact-ID reuse and FKs.
+			run(opts)
+			assertRowCount(t, pool, "gear", userID, 3)
+			wantIDs := make([]string, len(tc.garminIDs))
+			for i, garminID := range tc.garminIDs {
+				if err := pool.QueryRow(ctx, `SELECT id::text FROM gear
+					WHERE user_id=$1 AND garmin_gear_id IS NOT DISTINCT FROM $2`, userID, garminID).Scan(&wantIDs[i]); err != nil {
+					t.Fatalf("lookup gear %v: %v", garminID, err)
+				}
+			}
+
+			opts.activities = activities
+			opts.extraFiles = map[string][]byte{"data/activity_gear_assignments.json": mustMarshalJSON(t, assignments)}
+			run(opts)
+			assertRowCount(t, pool, "gear", userID, 3)
+			assertRowCount(t, pool, "activity_gear_assignments", userID, 3)
+			for i, wantID := range wantIDs {
+				var linked string
+				if err := pool.QueryRow(ctx, `SELECT aga.gear_id::text FROM activity_gear_assignments aga
+					JOIN activities a ON a.id=aga.activity_id WHERE aga.user_id=$1 AND a.title=$2`,
+					userID, activities[i]["title"]).Scan(&linked); err != nil || linked != wantID {
+					t.Errorf("assignment for gear %v points to %q, want %s: %v", tc.garminIDs[i], linked, wantID, err)
+				}
+			}
+
+			var manual, notes string
+			var settled bool
+			if err := pool.QueryRow(ctx, `SELECT id::text, notes, garmin_type_settled FROM gear
+				WHERE user_id=$1 AND garmin_gear_id IS NULL`, userID).Scan(&manual, &notes, &settled); err != nil {
+				t.Fatal(err)
+			}
+			if (tc.seedManual && manual != existingManual) || notes != wantNotes || settled {
+				t.Errorf("manual gear changed: id=%s notes=%q settled=%v", manual, notes, settled)
+			}
+		})
+	}
+}
+
+// The settled state survives a restore, so a later import cannot undo the
+// user's type. Older exports lack the column and keep the one-time check.
+func TestGearImportRestoresSettledGarminType(t *testing.T) {
+	pool := testDB(t)
+	ctx := t.Context()
+	userID := createTestUser(t, pool)
+	srcUser := uuid.NewString()
+	for _, withColumn := range []bool{true, false} {
+		name := map[bool]string{true: "current", false: "older"}[withColumn]
+		columns := []string{"id", "user_id", "name", "type", "scope", "status", "garmin_gear_id"}
+		row := map[string]any{"id": uuid.NewString(), "user_id": srcUser, "name": name, "type": "bike",
+			"scope": "bike", "status": "active", "garmin_gear_id": name}
+		if withColumn {
+			columns, row["garmin_type_settled"] = append(columns, "garmin_type_settled"), true
+		}
+		zipPath := buildExportZip(t, zipBuildOpts{sourceUserID: srcUser, schemaMigration: currentSchemaMigration(t, pool),
+			columns: map[string][]string{"gear": columns}, gear: []map[string]any{row}})
+		if _, err := newEngine(pool).RunImport(ctx, ImportInput{Source: openZipSource(t, zipPath), TargetUserID: userID}); err != nil {
+			t.Fatalf("RunImport: %v", err)
+		}
+		var settled bool
+		if err := pool.QueryRow(ctx, `SELECT garmin_type_settled FROM gear WHERE user_id=$1 AND name=$2`, userID, name).Scan(&settled); err != nil || settled != withColumn {
+			t.Errorf("%s export: settled=%v err=%v", name, settled, err)
+		}
+	}
+}
+
 // ---------------------------------------------------------------------------
 // DB-backed mockShadowFS
 // ---------------------------------------------------------------------------
