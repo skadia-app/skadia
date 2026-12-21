@@ -1,0 +1,2 @@
+module	version	directory
+github.com/protomaps/go-pmtiles	v1.31.2	services/api/internal/offlinemap/pmtiles

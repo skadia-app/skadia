@@ -2,9 +2,27 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-OUT="${1:-$ROOT/legal/dependency-inventory}"
+check=false
+if [[ ${1-} == --check ]]; then
+    check=true
+    shift
+fi
+if (( $# > 1 )) || [[ ${1-} == -* || ${1-default} == "" ]]; then
+    echo "Usage: $0 [--check] [directory]" >&2
+    exit 2
+fi
+OUT="$(realpath -m -- "${1:-$ROOT/tmp/third-party-inventory}")"
 mkdir -p "$OUT"
 cd "$ROOT"
+files=(npm-frontend.tsv go-api-modules.tsv python-ml-direct.tsv container-images.tsv data-sources.tsv)
+for file in "${files[@]}"; do
+    rm -f -- "$OUT/$file"
+done
+
+# Keep partial reports available when generation fails.
+if "$check"; then
+    trap 'python3 scripts/legal/check_inventory.py "$OUT" "${files[@]}"' EXIT
+fi
 
 node <<'NODE' > "$OUT/npm-frontend.tsv"
 const fs = require('fs')
@@ -18,7 +36,7 @@ function cell(value) {
   if (value === undefined || value === null) return ''
   if (Array.isArray(value)) return value.map(cell).join('; ')
   if (typeof value === 'object') return JSON.stringify(value)
-  return String(value).replace(/\t/g, ' ').replace(/\r?\n/g, ' ')
+  return String(value).replace(/\t/g, ' ').replace(/[\r\n]/g, ' ')
 }
 
 function packageName(lockKey, meta) {
@@ -33,41 +51,20 @@ const manualLicenseOverrides = new Map([
   ['get-closest@0.0.4', ['MIT', 'known npm package LICENSE and legacy licenses metadata']],
 ])
 
-function licenseFromPackageFiles(lockKey, meta) {
-  const override = manualLicenseOverrides.get(`${packageName(lockKey, meta)}@${meta.version}`)
-  if (override) return override
-  const packagePath = path.join(root, 'frontend', lockKey)
-  const packageJson = path.join(packagePath, 'package.json')
-  if (fs.existsSync(packageJson)) {
-    const installed = JSON.parse(fs.readFileSync(packageJson, 'utf8'))
-    if (installed.license) return [cell(installed.license), 'installed package.json']
-    if (Array.isArray(installed.licenses)) {
-      return [installed.licenses.map(item => item.type || item).map(cell).join('; '), 'installed package.json licenses']
-    }
-  }
-  const licenseFiles = fs.existsSync(packagePath)
-    ? fs.readdirSync(packagePath).filter(name => /^licen[sc]e/i.test(name))
-    : []
-  if (licenseFiles.length > 0) {
-    const licenseText = fs.readFileSync(path.join(packagePath, licenseFiles[0]), 'utf8')
-    if (/MIT License|The MIT License/i.test(licenseText)) return ['MIT', `installed ${licenseFiles[0]}`]
-    if (/BSD 3-Clause License|Redistribution and use in source and binary forms/i.test(licenseText)) return ['BSD-style license file', `installed ${licenseFiles[0]}`]
-    if (/Apache License/i.test(licenseText)) return ['Apache-2.0', `installed ${licenseFiles[0]}`]
-    if (/GNU GENERAL PUBLIC LICENSE[\s\S]*Version 3/i.test(licenseText)) return ['GPL-3.0', `installed ${licenseFiles[0]}`]
-    return ['LICENSE file present; review exact terms', `installed ${licenseFiles[0]}`]
-  }
-  return ['UNKNOWN', 'no package license metadata or local license file']
+function licenseText(value) {
+  const values = Array.isArray(value) ? value : [value]
+  const types = values.map(item => typeof item === 'string' ? item : item?.type)
+  if (!types.length || types.some(type => typeof type !== 'string' || !type.trim() || type.trim().toUpperCase() === 'UNKNOWN')) return ''
+  return types.map(type => cell(type).trim()).join('; ')
 }
 
 function license(lockKey, meta) {
-  if (meta.license) return [cell(meta.license), 'package-lock']
-  if (meta.licenses) {
-    if (Array.isArray(meta.licenses)) {
-      return [meta.licenses.map(item => item.type || item).map(cell).join('; '), 'package-lock licenses']
-    }
-    return [cell(meta.licenses), 'package-lock licenses']
-  }
-  return licenseFromPackageFiles(lockKey, meta)
+  const declared = licenseText(meta.license)
+  if (declared) return [declared, 'package-lock']
+  const legacy = licenseText(meta.licenses)
+  if (legacy) return [legacy, 'package-lock licenses']
+  return manualLicenseOverrides.get(`${packageName(lockKey, meta)}@${meta.version}`)
+    || ['UNKNOWN', 'no package-lock license metadata']
 }
 
 console.log(['package', 'version', 'license', 'license_source', 'lock_path', 'resolved'].join('\t'))
@@ -75,17 +72,18 @@ for (const [lockKey, meta] of Object.entries(lock.packages || {})) {
   if (!lockKey.startsWith('node_modules/')) continue
   const [lic, licenseSource] = license(lockKey, meta)
   console.log([
-    packageName(lockKey, meta),
+    cell(packageName(lockKey, meta)),
     cell(meta.version),
     lic,
     licenseSource,
-    lockKey,
+    cell(lockKey),
     cell(meta.resolved),
   ].join('\t'))
 }
 NODE
 
-python3 <<'PY' > "$OUT/go-api-modules.tsv"
+python3 -B <<'PY' > "$OUT/go-api-modules.tsv"
+from scripts.legal.copied_sources import COPIED_SOURCES, parse_copied_sources
 from pathlib import Path
 import json
 import shutil
@@ -126,6 +124,12 @@ while pos < len(raw_json):
         continue
     modules.append(obj)
 
+def is_notice(p):
+    return (
+        p.suffix.lower() not in {".go", ".s", ".c", ".h"}
+        and p.name.lower().startswith(("license", "licence", "notice", "credit", "copying"))
+    )
+
 rows = []
 for obj in sorted(modules, key=lambda m: m.get("Path", "")):
     module = obj.get("Path", "")
@@ -137,29 +141,26 @@ for obj in sorted(modules, key=lambda m: m.get("Path", "")):
     notice_files = []
     if mod_dir and mod_dir.exists():
         for p in mod_dir.rglob("*"):
-            if (
-                p.is_file()
-                and p.suffix.lower() not in {".go", ".s", ".c", ".h"}
-                and p.name.lower().startswith(("license", "notice", "credit", "copying"))
-            ):
+            if is_notice(p) and p.is_file():
                 notice_files.append(str(p.relative_to(mod_dir)))
     notice_summary = "; ".join(sorted(notice_files)) if notice_files else "-"
     rows.append((module, version, rel, notice_summary))
 
-# Source files copied into the tree: `go list -m all` does not see them, so
-# they are listed by hand. (module, version, directory of the copy)
-copied = [
-    ("github.com/protomaps/go-pmtiles", "v1.31.2", "services/api/internal/offlinemap/pmtiles"),
-]
+# Copied files are invisible to go list.
+try:
+    copied = parse_copied_sources((root / COPIED_SOURCES).read_text())
+except ValueError as exc:
+    raise SystemExit(str(exc)) from exc
 for module, version, directory in copied:
-    notice_files = sorted(
-        p.name
-        for p in (root / directory).iterdir()
-        if p.is_file()
-        and p.suffix.lower() not in {".go", ".s", ".c", ".h"}
-        and p.name.lower().startswith(("license", "notice", "credit", "copying"))
-    )
-    rows.append((module, version, "copied (%s)" % directory, "; ".join(notice_files) if notice_files else "-"))
+    path = root / directory
+    if not path.is_dir() or path.resolve() != path:
+        raise SystemExit(f"{COPIED_SOURCES}: missing or linked directory {directory}")
+    files = [p for p in path.iterdir() if not p.is_symlink() and p.is_file()]
+    if not any(p.stem.lower() in {"license", "licence", "copying"}
+               and p.suffix.lower() in {"", ".txt", ".md"} and p.stat().st_size for p in files):
+        raise SystemExit(f"{COPIED_SOURCES}: missing license file in {directory}")
+    notice_files = sorted(p.name for p in files if is_notice(p))
+    rows.append((module, version, f"copied ({directory})", "; ".join(notice_files)))
 rows.sort(key=lambda row: row[0])
 
 print("module\tversion\trelationship\tlicense_notice_files")

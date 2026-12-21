@@ -4,36 +4,36 @@ Skadia is licensed under the GNU Affero General Public License v3.0, see
 [`LICENSE`](LICENSE).
 
 This file records third-party software, runtime images, and data sources used
-by the public Skadia distribution. Detailed inventories are generated from the
-current dependency manifests into [`legal/dependency-inventory/`](legal/dependency-inventory/).
-
-Regenerate the inventories after dependency changes:
+by the public Skadia distribution. The [Third-party inventory workflow](https://github.com/skadia-app/skadia/actions/workflows/inventory.yml)
+generates five lists on relevant pull requests, weekly and on request.
+Download the `third-party-inventory` artifact from a run or generate the
+lists locally with Bash, Node.js, Python 3, Go and network access for Go modules.
 
 ```sh
-scripts/legal/generate-third-party-inventory.sh
+scripts/legal/generate-third-party-inventory.sh --check
 ```
 
-A scheduled check regenerates them and reports when the committed files are
-out of date. `SKADIA_FETCH_PYPI=1` adds licence data from PyPI to the Python
-list for a local look; the committed list is generated without it. The
-licences of all installed Python packages are checked from the built ML
-image instead.
+The default output directory is `tmp/third-party-inventory/`. Pass a directory
+after `--check` to choose another location. The check reports missing npm
+license metadata, invalid copied sources and empty inventories.
+Set `SKADIA_FETCH_PYPI=1` to look up additional Python metadata locally.
+The separate licence workflow checks installed packages in the built ML image.
 
 ## Dependency Inventories
 
 | Inventory | Source |
 |---|---|
-| [`npm-frontend.tsv`](legal/dependency-inventory/npm-frontend.tsv) | `frontend/package-lock.json` |
-| [`go-api-modules.tsv`](legal/dependency-inventory/go-api-modules.tsv) | `services/api/go.mod` and `services/api/go.sum` |
-| [`python-ml-direct.tsv`](legal/dependency-inventory/python-ml-direct.tsv) | `services/ml/requirements.txt` |
-| [`container-images.tsv`](legal/dependency-inventory/container-images.tsv) | `docker-compose.yml` and Dockerfiles |
-| [`data-sources.tsv`](legal/dependency-inventory/data-sources.tsv) | Curated runtime data/source inventory |
+| `npm-frontend.tsv` | `frontend/package-lock.json` |
+| `go-api-modules.tsv` | `services/api/go.mod`, `services/api/go.sum` and [copied sources](legal/copied-sources.tsv) |
+| `python-ml-direct.tsv` | `services/ml/requirements.txt` |
+| `container-images.tsv` | `docker-compose.yml` and Dockerfiles |
+| `data-sources.tsv` | Curated runtime data/source inventory |
 
 ## Go API Modules
 
 Go API dependencies are pinned in `services/api/go.mod` and verified via
 `services/api/go.sum`. Their upstream license, notice, credit, and copying
-files are recorded in `go-api-modules.tsv`.
+files are recorded in the generated `go-api-modules.tsv`.
 
 Notable upstream notice files include:
 
@@ -50,16 +50,13 @@ Notable upstream notice files include:
 
 ## Frontend Packages
 
-Frontend packages are listed in `npm-frontend.tsv`. Most packages declare
+Frontend packages are listed in the generated `npm-frontend.tsv`. Most packages declare
 permissive licenses in `package-lock.json`; non-MIT licenses include Apache-2.0,
 BSD variants, ISC, MPL-2.0, OFL-1.1, CC0-1.0, and related permissive forms.
 
-Known npm metadata exceptions:
-
-- `rw@0.1.4` has no package-lock license field, but the generator records the
-  BSD-style license file shipped in the installed npm package.
-- `get-closest@0.0.4` has no package-lock license field, but the generator
-  records its MIT license from the installed package metadata.
+The generator uses two version-specific overrides for missing lockfile data.
+It records the BSD-style license file for `rw@0.1.4` and MIT for
+`get-closest@0.0.4`. Installed frontend packages do not affect the inventory.
 
 The frontend also uses `@fontsource-variable/inter`, which is licensed under
 OFL-1.1.
@@ -87,7 +84,7 @@ tag of the shipped version (`v<version>`), together with their license file
 
 ## ML Service Packages
 
-Direct ML service requirements are listed in `python-ml-direct.tsv`.
+Direct ML service requirements are listed in the generated `python-ml-direct.tsv`.
 
 Important limitations:
 
@@ -101,11 +98,13 @@ Important limitations:
 - Scientific Python wheels can bundle native libraries with their own notices;
   preserve wheel-provided license files in binary distributions.
 - The ML service downloads model weights at runtime; they are not part of the
-  repository. Their sources and licences are listed in `data-sources.tsv`.
+  repository. The model cards for `amazon/chronos-t5-small`,
+  `google/siglip2-so400m-patch14-384`, `ibm-granite/granite-timeseries-tspulse-r1`
+  and `ibm-granite/granite-timeseries-ttm-r2` list Apache-2.0 for the weights.
 
 ## Runtime Images
 
-Runtime and build images are listed in `container-images.tsv`. The stack uses
+Runtime and build images are listed in the generated `container-images.tsv`. The stack uses
 images for PostgreSQL/TimescaleDB, Garage, NATS, BRouter, Martin, Ollama,
 Traefik, Node.js, nginx, Python, Go, and Debian.
 
@@ -136,7 +135,8 @@ still carry attribution and usage obligations:
   is copied, in trimmed and adapted form, from `github.com/protomaps/go-pmtiles`
   v1.31.2 (BSD-3-Clause, Copyright 2021 Protomaps LLC). The license text is
   kept in `services/api/internal/offlinemap/pmtiles/LICENSE`. Because it is
-  a copy, the Go inventory lists it by hand (`go-api-modules.tsv`).
+  a copy, its version and directory are tracked in
+  [copied sources](legal/copied-sources.tsv).
 - Protomaps basemap assets (fetched and checksum-verified at build time from
   `protomaps/basemaps-assets`, served under `/basemap-assets/`):
   - Pre-rendered Noto Sans glyph PBFs are licensed under the SIL Open Font

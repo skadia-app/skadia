@@ -1486,12 +1486,27 @@ class CheckTests(RepoCase):
         answers = {tags_url("o/s"): {"tags": ["v1.3", "v1.3-legacycpu", "v1.2-legacycpu"]}}
         self.assertEqual(watch.check_tag_variants(repo, FakeNet(answers)), [])
 
+    def test_invalid_copied_sources(self):
+        header = "module\tversion\tdirectory\n"
+        row = "example.org/m\tv1.0.0\tinternal/m\n"
+        for text, error in [
+            ("wrong\n" + row, "header"),
+            (header, "no copied"),
+            (header + "a\tb\n", "expected"),
+            (header + "a\t\tc\n", "expected"),
+            (header + row * 2, "duplicate"),
+            (header + row.replace("internal", ".."), "invalid repository"),
+            (header + row.replace("internal", ""), "invalid repository"),
+        ]:
+            with self.subTest(text=text), self.assertRaisesRegex(watch.WatchError, error):
+                watch.copied_go_pins(self.repo({watch.COPIED_SOURCES: text}))
+
     def test_copied_go_source_tracks_same_path_and_new_majors(self):
         module = "example.org/m"
         directory = "internal/m"
         repo = self.repo(
             {
-                watch.GO_INVENTORY: f"{module}\tv1.1.0\tcopied ({directory})\tLICENSE\n",
+                watch.COPIED_SOURCES: f"module\tversion\tdirectory\n{module}\tv1.1.0\t{directory}\n",
                 "internal/m/a.go": f"// Copied from {module} v1.1.0 (file)\n",
             }
         )
