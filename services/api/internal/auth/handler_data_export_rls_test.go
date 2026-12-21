@@ -12,7 +12,6 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -700,12 +699,16 @@ func TestGDPRExportJobTransitionGuards(t *testing.T) {
 		}
 		enteredWriter := make(chan struct{})
 		releaseWriter := make(chan struct{})
-		var enteredOnce sync.Once
+		var entered atomic.Bool
 		hookStore := &rlsExportHookStore{
 			Store: baseStore,
 			onCreateWriter: func() {
-				enteredOnce.Do(func() { close(enteredWriter) })
-				<-releaseWriter
+				// Only the first job waits here. A second one runs on the
+				// goroutine of the test, which could then not release either.
+				if entered.CompareAndSwap(false, true) {
+					close(enteredWriter)
+					<-releaseWriter
+				}
 			},
 		}
 		h := &Handler{
@@ -721,7 +724,20 @@ func TestGDPRExportJobTransitionGuards(t *testing.T) {
 			h.runExportJob(ctx, queuedID, ownerID)
 		}()
 
-		<-enteredWriter
+		// A job that fails before it creates the writer never closes
+		// enteredWriter. Waiting for that alone would block until the test
+		// timeout of the whole package.
+		select {
+		case <-enteredWriter:
+		case <-done:
+			var status, jobError string
+			if err := pool.QueryRow(ctx,
+				`SELECT status, COALESCE(error, '') FROM background_jobs WHERE id = $1`, queuedID,
+			).Scan(&status, &jobError); err != nil {
+				t.Fatalf("read export job that ended early: %v", err)
+			}
+			t.Fatalf("export job ended before it created the writer: status=%q error=%q", status, jobError)
+		}
 
 		// Second run invocation while the first worker is actively running must be a clean no-op.
 		h.runExportJob(ctx, queuedID, ownerID)
