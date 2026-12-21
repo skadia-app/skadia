@@ -53,7 +53,18 @@ func insertDetectedLaps(ctx context.Context, q Querier, activityID string, laps 
 
 // GetDetectedLaps returns all detected laps for an activity, ordered by lap number.
 func (db *DB) GetDetectedLaps(ctx context.Context, activityID string) ([]model.DetectedLap, error) {
-	rows, err := db.Pool.Query(ctx, `
+	return getDetectedLaps(ctx, db.Pool, activityID)
+}
+
+// GetOwnedDetectedLaps reads the stored laps in the activity owner's transaction.
+func (db *DB) GetOwnedDetectedLaps(ctx context.Context, userID, activityID string) ([]model.DetectedLap, error) {
+	return readOwnedActivityDetails(db, ctx, userID, activityID, func(ctx context.Context, tx pgx.Tx, id string) ([]model.DetectedLap, error) {
+		return getDetectedLaps(ctx, tx, id)
+	})
+}
+
+func getDetectedLaps(ctx context.Context, q Querier, activityID string) ([]model.DetectedLap, error) {
+	rows, err := q.Query(ctx, `
 		SELECT id, activity_id, lap_number, start_time, end_time, elapsed_time_s,
 		       distance_m, avg_speed_ms, avg_heart_rate, avg_power_w, avg_cadence,
 		       total_ascent_m, total_descent_m, start_lat, start_lng
