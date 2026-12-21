@@ -33,6 +33,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - A built-in map that an administrator renamed shows its new name on the main map too.
 - `GET /api/v1/activities/{id}/streams` applies the same activity time window to effective measurements whether the activity ID uses uppercase or lowercase letters.
 - Statistics count a merged activity once. Totals, yearly overview, active days, streaks, Eddington number, distributions, personal records and training load no longer include the original recordings behind it, and merging or undoing a merge schedules a training load chart refresh (#546). The same applies to the running form baseline, the maximum heart rate estimate and training clusters.
+- Garmin imports now tell apart running and trail running shoes, road, mountain and gravel bikes, skis and electric bikes, however the export spells the type. If the export names no default sports, the type decides which sports the gear is suggested for. Rackets appear as other gear.
 - After a recording group is dissolved, the original recordings behind a merged activity no longer count again. Gear totals of groups dissolved before this version are corrected with the next change to the gear or its activities.
 - The chat assistant counts a merged or grouped activity once in statistics, period comparisons, records, segments, visited places and searches.
 - When training load refreshes overlap, a new refresh waits for the one already running. After merging activities or undoing a merge, Skadia makes one more attempt if that wait times out.

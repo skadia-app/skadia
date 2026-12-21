@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"unicode"
 
 	"github.com/skadia-app/skadia/services/api/internal/gear"
 	"github.com/skadia-app/skadia/services/api/internal/model"
@@ -169,8 +170,10 @@ func gearCreateFromGarminDTO(dto garminGearDTO, defaultSports map[string]garminG
 	if dto.DateBegin != "" {
 		purchasedAt = &dto.DateBegin
 	}
-	// garminDefaultPredicatesForDTO returns nil when no defaults are known for
-	// this device — nil maps to "field not sent, compute from taxonomy".
+	// garminDefaultPredicatesForDTO returns nil when the export lists no
+	// default sports for this item. The gear is then stored without sports,
+	// which keeps the export's "no default" signal, so automatic assignment
+	// skips it.
 	preds := garminDefaultPredicatesForDTO(dto, defaultSports)
 	var applicablePredicates *[]gear.GearDefaultPredicate
 	if preds != nil {
@@ -181,7 +184,42 @@ func gearCreateFromGarminDTO(dto garminGearDTO, defaultSports map[string]garminG
 		Type:                      mapGearType(dto.GearTypeName),
 		PurchasedAt:               purchasedAt,
 		ApplicableSportPredicates: applicablePredicates,
+		Modifiers:                 garminGearModifiers(dto.GearTypeName),
 	}
+}
+
+// garminGearModifiers returns the gear modifiers implied by a Garmin gear
+// type name, such as is_electric for an e-bike.
+func garminGearModifiers(garminType string) map[string]any {
+	if normalizeGarminGearType(garminType) == "E_BIKE" {
+		return map[string]any{"is_electric": true}
+	}
+	return nil
+}
+
+// normalizeGarminGearType trims whitespace, upper-cases letters, and collapses
+// spaces, hyphens, and underscores into single underscores.
+func normalizeGarminGearType(garminType string) string {
+	trimmed := strings.TrimSpace(garminType)
+	if trimmed == "" {
+		return ""
+	}
+	var b strings.Builder
+	b.Grow(len(trimmed))
+	prevUnderscore := false
+	for _, r := range trimmed {
+		switch {
+		case r == '_' || r == '-' || unicode.IsSpace(r):
+			if !prevUnderscore {
+				b.WriteByte('_')
+				prevUnderscore = true
+			}
+		default:
+			b.WriteRune(unicode.ToUpper(r))
+			prevUnderscore = false
+		}
+	}
+	return b.String()
 }
 
 func garminDefaultPredicatesForDTO(dto garminGearDTO, defaults map[string]garminGearDefaults) []gear.GearDefaultPredicate {
@@ -338,20 +376,29 @@ func stringFromNested(value any, keys ...string) string {
 
 // mapGearType converts Garmin gear type names to Skadia gear types.
 func mapGearType(garminType string) string {
-	switch strings.ToUpper(garminType) {
-	case "SHOES", "RUNNING_SHOES", "TRAIL_RUNNING_SHOES":
+	switch normalizeGarminGearType(garminType) {
+	case "SHOES":
 		return "shoes"
-	case "BIKE", "ROAD_BIKE", "MOUNTAIN_BIKE", "GRAVEL_BIKE", "E_BIKE":
+	case "RUNNING_SHOES":
+		return "shoes.running"
+	case "TRAIL_RUNNING_SHOES":
+		return "shoes.running.trail"
+	case "ROAD_BIKE":
+		return "bike.road"
+	case "MOUNTAIN_BIKE":
+		return "bike.mtb"
+	case "GRAVEL_BIKE":
+		return "bike.gravel"
+	case "BIKE", "E_BIKE":
 		return "bike"
 	case "WETSUIT":
 		return "wetsuit"
 	case "SKIS", "SKI":
-		return "skis"
+		return "ski"
 	case "SNOWBOARD":
 		return "snowboard"
-	case "RACKET":
-		return "racket"
 	default:
+		// Includes RACKET: the gear schema has no racket type.
 		return "other"
 	}
 }
