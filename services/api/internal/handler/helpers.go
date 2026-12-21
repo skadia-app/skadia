@@ -15,13 +15,8 @@ import (
 // Returns (activity, activityID, true) on success, or (nil, "", false) with error written.
 // An id that is not a UUID is answered 404 like an unknown activity.
 func (h *Handler) requireActivity(w http.ResponseWriter, r *http.Request, userID string) (*model.Activity, string, bool) {
-	activityID := chi.URLParam(r, "id")
-	if activityID == "" {
-		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "missing activity ID", r.URL.Path)
-		return nil, "", false
-	}
-	if _, err := uuid.Parse(activityID); err != nil {
-		httputil.WriteError(w, http.StatusNotFound, "Not Found", "activity not found", r.URL.Path)
+	activityID, ok := requireActivityID(w, r)
+	if !ok {
 		return nil, "", false
 	}
 	activity, err := h.DB.GetActivity(r.Context(), activityID)
@@ -35,4 +30,18 @@ func (h *Handler) requireActivity(w http.ResponseWriter, r *http.Request, userID
 		return nil, "", false
 	}
 	return activity, activityID, true
+}
+
+// requireActivityID preserves the same response for invalid and unknown IDs.
+func requireActivityID(w http.ResponseWriter, r *http.Request) (string, bool) {
+	activityID := chi.URLParam(r, "id")
+	if activityID == "" {
+		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "missing activity ID", r.URL.Path)
+		return "", false
+	}
+	if _, err := uuid.Parse(activityID); err != nil {
+		httputil.WriteError(w, http.StatusNotFound, "Not Found", "activity not found", r.URL.Path)
+		return "", false
+	}
+	return activityID, true
 }

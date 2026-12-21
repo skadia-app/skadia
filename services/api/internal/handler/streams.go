@@ -96,15 +96,29 @@ func (h *Handler) GetActivityTrack(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	_, activityID, ok := h.requireActivity(w, r, userID)
+	activityID, ok := requireActivityID(w, r)
 	if !ok {
 		return
 	}
 
-	track, err := h.DB.GetActivityTrack(r.Context(), activityID)
+	// The UUID parser also accepts forms that the database codec cannot encode.
+	switch len(activityID) {
+	case 32, 36:
+		// Retain both undashed and canonical IDs already accepted by this route.
+	default:
+		httputil.WriteError(w, http.StatusNotFound, "Not Found", "activity not found", r.URL.Path)
+		return
+	}
+
+	track, err := h.DB.GetOwnedActivityTrack(r.Context(), userID, activityID)
 	if err != nil {
 		slog.Error("get activity track failed", "activity_id", activityID, "error", err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to get activity track", r.URL.Path)
+		return
+	}
+
+	if track == nil {
+		httputil.WriteError(w, http.StatusNotFound, "Not Found", "activity not found", r.URL.Path)
 		return
 	}
 

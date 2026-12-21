@@ -6,11 +6,13 @@ import (
 	"math"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
@@ -38,7 +40,16 @@ func TestGetActivityTrack_OwnerIsolationNullPointCountAndEmptyFallback(t *testin
 	ctx := context.Background()
 	pool := testdb.Open(t)
 	db := &database.DB{Pool: pool}
-	h := &Handler{DB: db}
+	// Keep fixture writes on a separate pool and let the real handler bind
+	// each account and switch roles on one reused login connection.
+	cfg := pool.Config()
+	cfg.MaxConns = 1
+	requestPool, err := pgxpool.NewWithConfig(ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(requestPool.Close)
+	h := &Handler{DB: &database.DB{Pool: requestPool}}
 
 	r := chi.NewRouter()
 	r.Get("/api/v1/activities/{id}/track", h.GetActivityTrack)
@@ -127,6 +138,93 @@ func TestGetActivityTrack_OwnerIsolationNullPointCountAndEmptyFallback(t *testin
 	emptyResp := decodeTrackJSON(t, recEmpty.Body.Bytes())
 	if emptyResp.PointCount != 0 || emptyResp.Coordinates == nil || len(emptyResp.Coordinates) != 0 {
 		t.Fatalf("empty track response = %+v, want {0, []}", emptyResp)
+	}
+
+	// An existing track row with NULL geometry is also an empty owner track.
+	if _, err := pool.Exec(ctx, `INSERT INTO activity_tracks (activity_id) VALUES ($1)`, actNoTrack); err != nil {
+		t.Fatal(err)
+	}
+	recEmpty = httptest.NewRecorder()
+	r.ServeHTTP(recEmpty, reqEmpty)
+	nullTrack := decodeTrackJSON(t, recEmpty.Body.Bytes())
+	if recEmpty.Code != http.StatusOK || nullTrack.PointCount != 0 || nullTrack.Coordinates == nil || len(nullTrack.Coordinates) != 0 {
+		t.Fatalf("NULL geometry: status=%d track=%+v", recEmpty.Code, nullTrack)
+	}
+
+	// Reuse the same handler connection for B's track, then A's track again.
+	otherActivity := insertDedupTestActivity(t, ctx, pool, otherUserID, base, 0, 0, 0)
+	if err := db.InsertTrack(ctx, otherActivity, []model.TrackPoint{{Lng: 12, Lat: 46}, {Lng: 12.001, Lat: 46.001}}); err != nil {
+		t.Fatal(err)
+	}
+	reqB := httptest.NewRequest(http.MethodGet, "/api/v1/activities/"+otherActivity+"/track", nil)
+	reqB = reqB.WithContext(context.WithValue(reqB.Context(), middleware.UserIDKey, otherUserID))
+	recB := httptest.NewRecorder()
+	r.ServeHTTP(recB, reqB)
+	gotB := decodeTrackJSON(t, recB.Body.Bytes())
+	if recB.Code != http.StatusOK || gotB.PointCount != 2 || len(gotB.Coordinates) != 2 || gotB.Coordinates[0] != [2]float64{12, 46} {
+		t.Fatalf("B's own track: status=%d track=%+v", recB.Code, gotB)
+	}
+	reqA := httptest.NewRequest(http.MethodGet, "/api/v1/activities/"+strings.ReplaceAll(actWithTrack, "-", "")+"/track", nil)
+	reqA = reqA.WithContext(context.WithValue(reqA.Context(), middleware.UserIDKey, strings.ToUpper(ownerID)))
+	recA := httptest.NewRecorder()
+	r.ServeHTTP(recA, reqA)
+	gotA := decodeTrackJSON(t, recA.Body.Bytes())
+	if recA.Code != http.StatusOK || gotA.PointCount != 5 || len(gotA.Coordinates) != 5 || gotA.Coordinates[0] != resp.Coordinates[0] {
+		t.Fatalf("A after B: status=%d track=%+v", recA.Code, gotA)
+	}
+}
+
+func TestGetActivityTrack_RequestErrors(t *testing.T) {
+	pool := testdb.Open(t)
+	h := &Handler{DB: &database.DB{Pool: pool}}
+	userID := insertDedupTestUser(t, t.Context(), pool)
+	for _, tc := range []struct {
+		name       string
+		activityID string
+		userID     string
+		canceled   bool
+		status     int
+	}{
+		{"missing ID", "", userID, false, http.StatusBadRequest},
+		{"invalid ID", "not-a-uuid", userID, false, http.StatusNotFound},
+		{"invalid wrapped ID", "x" + uuid.NewString() + "y", userID, false, http.StatusNotFound},
+		{"unknown ID", uuid.NewString(), userID, false, http.StatusNotFound},
+		{"unauthenticated", uuid.NewString(), "", false, http.StatusUnauthorized},
+		{"database failure", uuid.NewString(), userID, true, http.StatusInternalServerError},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, "/api/v1/activities/"+tc.activityID+"/track", nil)
+			route := chi.NewRouteContext()
+			route.URLParams.Add("id", tc.activityID)
+			ctx := context.WithValue(req.Context(), chi.RouteCtxKey, route)
+			ctx = context.WithValue(ctx, middleware.UserIDKey, tc.userID)
+			if tc.canceled {
+				var cancel context.CancelFunc
+				ctx, cancel = context.WithCancel(ctx)
+				cancel()
+			}
+			rec := httptest.NewRecorder()
+			h.GetActivityTrack(rec, req.WithContext(ctx))
+			if rec.Code != tc.status {
+				t.Fatalf("status = %d, want %d; body=%s", rec.Code, tc.status, rec.Body.String())
+			}
+		})
+	}
+}
+
+func TestGetActivityTrack_DeniedRequestRoleFailsClosed(t *testing.T) {
+	pool := testdb.Open(t)
+	userID := insertDedupTestUser(t, t.Context(), pool)
+	activityID := insertDedupTestActivity(t, t.Context(), pool, userID, time.Date(2026, 6, 2, 9, 0, 0, 0, time.UTC), 0, 0, 0)
+	h := &Handler{DB: &database.DB{Pool: testdb.OpenReadonly(t)}}
+	router := chi.NewRouter()
+	router.Get("/api/v1/activities/{id}/track", h.GetActivityTrack)
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/activities/"+activityID+"/track", nil)
+	req = req.WithContext(context.WithValue(req.Context(), middleware.UserIDKey, userID))
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("denied role status = %d, want 500; body=%s", rec.Code, rec.Body.String())
 	}
 }
 
