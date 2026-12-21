@@ -2,13 +2,12 @@ package edgetags
 
 import (
 	"github.com/skadia-app/skadia/services/api/internal/geo"
+	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/routing/graph"
 )
 
-type CoordRange struct {
-	From int `json:"from"`
-	To   int `json:"to"`
-}
+// CoordRange is the shared model type for coordinate-index ranges.
+type CoordRange = model.CoordRange
 
 type AllRanges struct {
 	Forest    []CoordRange
