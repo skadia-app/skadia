@@ -23,6 +23,8 @@ func TestMigration_ActivityRequestRules_RoundTrip(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	_, streamDown := migrationSQLFilesByTopic(t, "activity_detail_stream")
+	exec(streamDown) // Remove later grants before dropping the request role.
 	exec(down)
 	var restored bool
 	if err := tx.QueryRow(ctx, `
@@ -92,6 +94,8 @@ func TestMigration_ActivityRequestRules_PreservesTableSettings(t *testing.T) {
 				t.Fatalf("read request-policy targets: %d tables, %v", len(targets), err)
 			}
 
+			_, streamDown := migrationSQLFilesByTopic(t, "activity_detail_stream")
+			exec("later detail stream downgrade", streamDown)
 			exec("initial downgrade", down)
 			if tc.setup != "" {
 				exec("prepare installation state", tc.setup)

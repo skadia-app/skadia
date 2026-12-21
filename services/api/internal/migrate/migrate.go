@@ -224,48 +224,99 @@ func Run(ctx context.Context, pool *pgxpool.Pool) error {
 	slog.Info("pending migrations", "current", current, "pending", len(pending))
 
 	for _, m := range pending {
-		sql, err := migrationFS.ReadFile(path.Join("migrations", m.name))
-		if err != nil {
-			return fmt.Errorf("read migration %s: %w", m.name, err)
-		}
-
-		statement, err := bootstrapRoleSQL(m.name, string(sql))
-		if err != nil {
+		if err := applyPendingMigration(ctx, pool, m); err != nil {
 			return err
 		}
-
-		// Mark version as dirty before executing
-		if _, err := pool.Exec(ctx,
-			`INSERT INTO schema_migrations (version, dirty) VALUES ($1, true)
-			 ON CONFLICT (version) DO UPDATE SET dirty = true`, m.version); err != nil {
-			return fmt.Errorf("mark migration %d dirty: %w", m.version, err)
-		}
-
-		// Execute migration in a transaction
-		tx, err := pool.Begin(ctx)
-		if err != nil {
-			return fmt.Errorf("begin tx for migration %d: %w", m.version, err)
-		}
-		if _, err := tx.Exec(ctx, statement); err != nil {
-			_ = tx.Rollback(ctx)
-			return fmt.Errorf("execute migration %d (%s): %w", m.version, m.name, err)
-		}
-		if err := tx.Commit(ctx); err != nil {
-			return fmt.Errorf("commit migration %d: %w", m.version, err)
-		}
-
-		// Mark clean and remove old version row
-		if _, err := pool.Exec(ctx, `DELETE FROM schema_migrations WHERE version < $1`, m.version); err != nil {
-			return fmt.Errorf("clean old versions after %d: %w", m.version, err)
-		}
-		if _, err := pool.Exec(ctx,
-			`UPDATE schema_migrations SET dirty = false WHERE version = $1`, m.version); err != nil {
-			return fmt.Errorf("mark migration %d clean: %w", m.version, err)
-		}
-
-		slog.Info("migration applied", "version", m.version, "file", m.name)
 	}
 
 	slog.Info("all migrations applied", "version", pending[len(pending)-1].version)
 	return nil
+}
+
+func applyPendingMigration(ctx context.Context, pool *pgxpool.Pool, m embeddedMigration) error {
+	sql, err := migrationFS.ReadFile(path.Join("migrations", m.name))
+	if err != nil {
+		return fmt.Errorf("read migration %s: %w", m.name, err)
+	}
+
+	statement, err := bootstrapRoleSQL(m.name, string(sql))
+	if err != nil {
+		return err
+	}
+
+	if _, topic, _ := strings.Cut(m.name, "_"); topic == "activity_detail_stream.up.sql" {
+		applied, err := applyActivityDetailStreamMigration(ctx, pool, m.version, statement)
+		if err != nil {
+			return fmt.Errorf("apply migration %d (%s): %w", m.version, m.name, err)
+		}
+		if applied {
+			slog.Info("migration applied", "version", m.version, "file", m.name)
+		}
+		return nil
+	}
+
+	// Mark version as dirty before executing
+	if _, err := pool.Exec(ctx,
+		`INSERT INTO schema_migrations (version, dirty) VALUES ($1, true)
+		 ON CONFLICT (version) DO UPDATE SET dirty = true`, m.version); err != nil {
+		return fmt.Errorf("mark migration %d dirty: %w", m.version, err)
+	}
+
+	// Execute migration in a transaction
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("begin tx for migration %d: %w", m.version, err)
+	}
+	if _, err := tx.Exec(ctx, statement); err != nil {
+		_ = tx.Rollback(ctx)
+		return fmt.Errorf("execute migration %d (%s): %w", m.version, m.name, err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("commit migration %d: %w", m.version, err)
+	}
+
+	// Mark clean and remove old version row
+	if _, err := pool.Exec(ctx, `DELETE FROM schema_migrations WHERE version < $1`, m.version); err != nil {
+		return fmt.Errorf("clean old versions after %d: %w", m.version, err)
+	}
+	if _, err := pool.Exec(ctx,
+		`UPDATE schema_migrations SET dirty = false WHERE version = $1`, m.version); err != nil {
+		return fmt.Errorf("mark migration %d clean: %w", m.version, err)
+	}
+
+	slog.Info("migration applied", "version", m.version, "file", m.name)
+	return nil
+}
+
+// applyActivityDetailStreamMigration keeps the first-statement policy check,
+// schema changes and version bookkeeping in one transaction. Refusing an
+// incompatible policy must not leave the database marked dirty.
+func applyActivityDetailStreamMigration(ctx context.Context, pool *pgxpool.Pool, version int64, statement string) (bool, error) {
+	applied := false
+	err := pgx.BeginTxFunc(ctx, pool, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
+		// Serialize this migration with other attempts before rereading its
+		// current version. Ordinary version reads can proceed.
+		if _, err := tx.Exec(ctx, "LOCK TABLE schema_migrations IN SHARE ROW EXCLUSIVE MODE"); err != nil {
+			return fmt.Errorf("lock schema_migrations: %w", err)
+		}
+		current, err := ReadSchemaVersion(ctx, tx)
+		if err != nil {
+			return err
+		}
+		if current >= version {
+			return nil
+		}
+		if _, err := tx.Exec(ctx, statement); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, "INSERT INTO schema_migrations (version, dirty) VALUES ($1, false)", version); err != nil {
+			return fmt.Errorf("record migration %d: %w", version, err)
+		}
+		if _, err := tx.Exec(ctx, "DELETE FROM schema_migrations WHERE version < $1", version); err != nil {
+			return fmt.Errorf("clean old versions after %d: %w", version, err)
+		}
+		applied = true
+		return nil
+	})
+	return applied, err
 }
