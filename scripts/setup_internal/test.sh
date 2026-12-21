@@ -1506,7 +1506,7 @@ test_api_writable_runtime_paths_repair_legacy_podman_subuid_owner() {
     cat > "$tmp/bin/chmod" <<'SH'
 #!/usr/bin/env bash
 set -euo pipefail
-if [ "$*" = "0755 data/ml" ]; then
+if [ "$*" = "0755 ./data/ml" ]; then
     exit 1
 fi
 exec /usr/bin/chmod "$@"
@@ -1515,12 +1515,9 @@ SH
 
     run_setup "$tmp"
 
-    grep -q 'unshare chown 0:0 data/ml' "$tmp/commands.log" \
-        || fail "setup did not repair legacy subuid ownership for data/ml"
-    grep -q 'unshare chmod 0755 data/ml' "$tmp/commands.log" \
-        || fail "setup did not restore the data/ml mode after ownership repair"
-    grep -q 'unshare chown 999:999' "$tmp/commands.log" \
-        && fail "setup must not recreate legacy subuid ownership"
+    assert_command_log_contains "unshare chown 0:0 ./data/ml" "$tmp/commands.log"
+    assert_command_log_contains "unshare chmod 0755 ./data/ml" "$tmp/commands.log"
+    assert_command_log_not_contains "unshare chown 999:999" "$tmp/commands.log"
 }
 
 test_database_tuning_uses_env_not_compose_command_override() {
@@ -2646,6 +2643,7 @@ test_existing_postgres_cluster_does_not_rotate_placeholder_password
 test_generated_readonly_password_updates_direct_readonly_database_url
 test_tiles_db_password_generated_on_upgrade_and_kept_afterwards
 test_api_writable_runtime_paths_keep_host_owner_for_keep_id
+test_api_writable_runtime_paths_repair_legacy_podman_subuid_owner
 test_database_tuning_uses_env_not_compose_command_override
 test_env_updates_preserve_secret_metacharacters
 test_build_metadata_written_from_git_stub
