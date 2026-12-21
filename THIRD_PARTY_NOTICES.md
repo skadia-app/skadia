@@ -136,7 +136,8 @@ still carry attribution and usage obligations:
   is copied, in trimmed and adapted form, from `github.com/protomaps/go-pmtiles`
   v1.31.2 (BSD-3-Clause, Copyright 2021 Protomaps LLC). The license text is
   kept in `services/api/internal/offlinemap/pmtiles/LICENSE`. Because it is
-  a copy, the Go inventory lists it by hand (`go-api-modules.tsv`).
+  a copy, its version and directory are tracked in
+  [copied sources](legal/copied-sources.tsv).
 - Protomaps basemap assets (fetched and checksum-verified at build time from
   `protomaps/basemaps-assets`, served under `/basemap-assets/`):
   - Pre-rendered Noto Sans glyph PBFs are licensed under the SIL Open Font

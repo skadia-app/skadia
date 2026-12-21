@@ -10,7 +10,6 @@ ISSUE_AUTHOR = "github-actions[bot]"
 MARKER = "<!-- version-watch -->"
 STATE_RE = re.compile(r"<!-- version-watch-state: (\{.*\}) -->")
 API_DOCKERFILE = "services/api/Dockerfile"
-GO_INVENTORY = "legal/dependency-inventory/go-api-modules.tsv"
 VISUALIZER = "services/api/cmd/lift_detect_viz/main.go"
 API_GO_MOD = "services/api/go.mod"
 ML_DOCKERFILE = "services/ml/Dockerfile"

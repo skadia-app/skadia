@@ -3,12 +3,13 @@
 import json
 import re
 
+from legal.copied_sources import COPIED_SOURCES, parse_copied_sources
+
 from .policy import (
     API_DOCKERFILE,
     API_GO_MOD,
     BASEMAP_MANIFEST,
     FROM_PREFIX,
-    GO_INVENTORY,
     GO_MODS,
     GO_VERSION_FILE_RE,
     NVMRC,
@@ -213,16 +214,17 @@ def latest_go_major(net, module, version):
 
 
 def copied_go_pins(repo):
-    pins = re.findall(r"^(\S+)\t(\S+)\tcopied \(([^)]+)\)\t", repo.read(GO_INVENTORY), re.M)
-    if not pins:
-        raise WatchError(f"no copied Go sources in {GO_INVENTORY}")
+    try:
+        pins = parse_copied_sources(repo.read(COPIED_SOURCES))
+    except ValueError as exc:
+        raise WatchError(str(exc)) from exc
     for module, version, directory in pins:
         require_release(version, module)
         copies = repo.occurrences(
             rf"^{re.escape(directory)}/[^/]+\.go$", rf"^// Copied from {re.escape(module)} (\S+)"
         )
         if set(copies) != {version}:
-            raise WatchError(f"{directory}: source versions disagree with {GO_INVENTORY}")
+            raise WatchError(f"{directory}: source versions disagree with {COPIED_SOURCES}")
     return pins
 
 
@@ -238,8 +240,8 @@ def check_copied_go(repo, net):
                     module,
                     version,
                     latest,
-                    [directory, GO_INVENTORY],
-                    "source copied outside go.mod, review local changes and update the inventory",
+                    [directory, COPIED_SOURCES],
+                    "source copied outside go.mod, review local changes and update the copied source pin",
                     latest.split(".")[0],
                 )
             )

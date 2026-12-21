@@ -85,7 +85,8 @@ for (const [lockKey, meta] of Object.entries(lock.packages || {})) {
 }
 NODE
 
-python3 <<'PY' > "$OUT/go-api-modules.tsv"
+python3 -B <<'PY' > "$OUT/go-api-modules.tsv"
+from scripts.legal.copied_sources import COPIED_SOURCES, parse_copied_sources
 from pathlib import Path
 import json
 import shutil
@@ -146,20 +147,25 @@ for obj in sorted(modules, key=lambda m: m.get("Path", "")):
     notice_summary = "; ".join(sorted(notice_files)) if notice_files else "-"
     rows.append((module, version, rel, notice_summary))
 
-# Source files copied into the tree: `go list -m all` does not see them, so
-# they are listed by hand. (module, version, directory of the copy)
-copied = [
-    ("github.com/protomaps/go-pmtiles", "v1.31.2", "services/api/internal/offlinemap/pmtiles"),
-]
+# Copied files are invisible to go list.
+try:
+    copied = parse_copied_sources((root / COPIED_SOURCES).read_text())
+except ValueError as exc:
+    raise SystemExit(str(exc)) from exc
 for module, version, directory in copied:
+    path = root / directory
+    if not path.is_dir() or path.resolve() != path:
+        raise SystemExit(f"{COPIED_SOURCES}: missing or linked directory {directory}")
+    files = [p for p in path.iterdir() if not p.is_symlink() and p.is_file()]
+    if not any(p.stem.lower() in {"license", "licence", "copying"}
+               and p.suffix.lower() in {"", ".txt", ".md"} and p.stat().st_size for p in files):
+        raise SystemExit(f"{COPIED_SOURCES}: missing license file in {directory}")
     notice_files = sorted(
-        p.name
-        for p in (root / directory).iterdir()
-        if p.is_file()
-        and p.suffix.lower() not in {".go", ".s", ".c", ".h"}
-        and p.name.lower().startswith(("license", "notice", "credit", "copying"))
+        p.name for p in files
+        if p.suffix.lower() not in {".go", ".s", ".c", ".h"}
+        and p.name.lower().startswith(("license", "licence", "notice", "credit", "copying"))
     )
-    rows.append((module, version, "copied (%s)" % directory, "; ".join(notice_files) if notice_files else "-"))
+    rows.append((module, version, f"copied ({directory})", "; ".join(notice_files)))
 rows.sort(key=lambda row: row[0])
 
 print("module\tversion\trelationship\tlicense_notice_files")
