@@ -4,6 +4,10 @@ import tailwindcss from '@tailwindcss/vite'
 import path from 'path'
 import { pdfjsAssetsPlugin } from './vite-plugins/pdfjsAssets.ts'
 
+import { mapDistance } from './vite-plugins/mapDistance.ts'
+
+const distance = mapDistance(import.meta.dirname)
+
 const API_PROXY_TIMEOUT_MS = 10 * 60 * 1000
 
 export default defineConfig({
@@ -21,7 +25,9 @@ export default defineConfig({
       reporter: ['cobertura'],
     },
   },
+  worker: { plugins: () => [distance.worker()] },
   plugins: [
+    distance.main,
     {
       name: 'skadia-long-running-api-proxy',
       configureServer(server) {
