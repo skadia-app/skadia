@@ -198,7 +198,6 @@ func TestMigration_InstallationRoles_SideBySide(t *testing.T) {
 func TestMigration_InstallationRoles_RollbackKeepsClusterAttributes(t *testing.T) {
 	pool := testdb.Open(t)
 	ctx := t.Context()
-	_, down := migrationSQLFilesByTopic(t, "installation_roles")
 	tx, err := pool.Begin(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -218,14 +217,7 @@ func TestMigration_InstallationRoles_RollbackKeepsClusterAttributes(t *testing.T
 		return state
 	}
 	before := legacyState()
-	// Remove later views that use the installation role helper.
-	_, measurementDown := migrationSQLFilesByTopic(t, "activity_measurement_reads")
-	if _, err := tx.Exec(ctx, measurementDown); err != nil {
-		t.Fatalf("apply activity measurement reads down: %v", err)
-	}
-	if _, err := tx.Exec(ctx, down); err != nil {
-		t.Fatal(err)
-	}
+	restoreHistoricalRoleGrants(ctx, t, tx)
 	if legacyState() != before {
 		t.Fatal("rollback changed shared login attributes or membership")
 	}
