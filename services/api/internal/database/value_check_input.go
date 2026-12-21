@@ -448,7 +448,7 @@ func valueCheckPauseRanges(events []valueCheckTimerEvent, windowEnd time.Time) [
 func loadValueCheckPauses(ctx context.Context, q Querier, activityID string, windowEnd time.Time) ([]valuecheck.TimeRange, error) {
 	evRows, err := q.Query(ctx, `
 		SELECT timestamp, event_type
-		FROM activity_events
+		FROM public.activity_events
 		WHERE activity_id = $1 AND event = $2
 		ORDER BY timestamp`, activityID, valueCheckEventTimer)
 	if err != nil {

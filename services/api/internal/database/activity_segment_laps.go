@@ -179,7 +179,11 @@ func (db *DB) DeleteActivitySegmentLaps(ctx context.Context, activityID string) 
 }
 
 func (db *DB) GetActivitySegmentLaps(ctx context.Context, activityID string, limit, offset int) ([]model.SegmentLapRecord, error) {
-	rows, err := db.Pool.Query(ctx, `
+	return getActivitySegmentLaps(ctx, db.Pool, activityID, limit, offset)
+}
+
+func getActivitySegmentLaps(ctx context.Context, q Querier, activityID string, limit, offset int) ([]model.SegmentLapRecord, error) {
+	rows, err := q.Query(ctx, `
 		SELECT id, message_index, timestamp, start_time,
 			name, uuid, status, manufacturer, sport, sub_sport,
 			event, event_type, event_group, sport_event,
@@ -215,7 +219,7 @@ func (db *DB) GetActivitySegmentLaps(ctx context.Context, activityID string, lim
 			front_gear_shift_count, rear_gear_shift_count,
 			total_grit, total_flow, avg_grit, avg_flow,
 			repetition_num, wkt_step_index
-		FROM activity_segment_laps
+		FROM public.activity_segment_laps
 		WHERE activity_id = $1
 		ORDER BY message_index
 		LIMIT $2 OFFSET $3`,

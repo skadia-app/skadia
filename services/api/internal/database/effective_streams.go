@@ -82,9 +82,9 @@ const (
 		       d.source, d.applied_value, d.algorithm_version, d.reason_code,
 		       t.point_count`
 	effectiveStreamSourcesJoinSQL = `
-		FROM activities a
-		LEFT JOIN activity_value_decisions d ON d.activity_id = a.id AND d.metric = 'distance'
-		LEFT JOIN activity_tracks t ON t.activity_id = a.id`
+		FROM public.activities a
+		LEFT JOIN public.activity_value_decisions d ON d.activity_id = a.id AND d.metric = 'distance'
+		LEFT JOIN public.activity_tracks t ON t.activity_id = a.id`
 )
 
 // effectiveStreamSourceRow holds the scanned columns of
