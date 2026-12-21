@@ -23,6 +23,8 @@ func TestMigration_ActivityRequestRules_RoundTrip(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	_, errorsDown := migrationSQLFilesByTopic(t, "enrichment_status_errors")
+	exec(errorsDown) // The enrichment error policy also depends on the request role.
 	_, streamDown := migrationSQLFilesByTopic(t, "activity_detail_stream")
 	exec(streamDown) // Remove later grants before dropping the request role.
 	exec(down)
@@ -94,6 +96,8 @@ func TestMigration_ActivityRequestRules_PreservesTableSettings(t *testing.T) {
 				t.Fatalf("read request-policy targets: %d tables, %v", len(targets), err)
 			}
 
+			_, errorsDown := migrationSQLFilesByTopic(t, "enrichment_status_errors")
+			exec("later enrichment errors downgrade", errorsDown)
 			_, streamDown := migrationSQLFilesByTopic(t, "activity_detail_stream")
 			exec("later detail stream downgrade", streamDown)
 			exec("initial downgrade", down)

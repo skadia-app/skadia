@@ -244,8 +244,9 @@ func applyPendingMigration(ctx context.Context, pool *pgxpool.Pool, m embeddedMi
 		return err
 	}
 
-	if _, topic, _ := strings.Cut(m.name, "_"); topic == "activity_detail_stream.up.sql" {
-		applied, err := applyActivityDetailStreamMigration(ctx, pool, m.version, statement)
+	_, topic, _ := strings.Cut(m.name, "_")
+	if topic == "activity_detail_stream.up.sql" || topic == "enrichment_status_errors.up.sql" {
+		applied, err := applyMigrationAtomically(ctx, pool, m.version, statement)
 		if err != nil {
 			return fmt.Errorf("apply migration %d (%s): %w", m.version, m.name, err)
 		}
@@ -288,10 +289,10 @@ func applyPendingMigration(ctx context.Context, pool *pgxpool.Pool, m embeddedMi
 	return nil
 }
 
-// applyActivityDetailStreamMigration keeps the first-statement policy check,
+// applyMigrationAtomically keeps the first-statement policy check,
 // schema changes and version bookkeeping in one transaction. Refusing an
 // incompatible policy must not leave the database marked dirty.
-func applyActivityDetailStreamMigration(ctx context.Context, pool *pgxpool.Pool, version int64, statement string) (bool, error) {
+func applyMigrationAtomically(ctx context.Context, pool *pgxpool.Pool, version int64, statement string) (bool, error) {
 	applied := false
 	err := pgx.BeginTxFunc(ctx, pool, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
 		// Serialize this migration with other attempts before rereading its
