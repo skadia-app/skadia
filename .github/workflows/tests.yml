@@ -45,6 +45,12 @@ concurrency:
 # main.
 # Every job that needs reuse carries its own if: a job without one would be
 # skipped along with it (checked by scripts/ci_reuse_internal).
+#
+# A job with needs queues for a runner only after the jobs it waits for, so
+# it starts late when the runners are busy. The Go tests, among the longest
+# jobs of a pull request run, are therefore two jobs with the same steps:
+# go-tests does not name reuse in its needs and runs on every event but a
+# push, go-tests-main waits for reuse and runs on a push.
 
 jobs:
   reuse:
@@ -82,6 +88,7 @@ jobs:
           # Jobs skipped on pull requests by design; all others must pass.
           skippable-jobs: |
             Tests / reuse the pull request run
+            Tests / Go tests on main
             Tests / Coverage (from the pull request run)
             Report a failed scheduled run
 
@@ -202,11 +209,10 @@ jobs:
     # appends the values itself, as "(group, round)"; outside the full
     # runs the round is always 1.
     name: Tests / Go tests
-    needs: [reuse]
-    if: ${{ !cancelled() && needs.reuse.outputs.reuse != 'true' }}
+    if: ${{ github.event_name != 'push' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 20
-    strategy:
+    strategy: &go-tests-strategy
       fail-fast: false
       # Only a full run has more than four jobs here: it leaves room for
       # other runs.
@@ -217,7 +223,7 @@ jobs:
         group: [handler, database, rest]
         # Three rounds in the full runs, one otherwise.
         round: ${{ fromJSON((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '[1, 2, 3]' || '[1]') }}
-    steps:
+    steps: &go-tests-steps
       - name: Check out repository
         # actions/checkout v7.0.1 - pinned by SHA against tag-move attacks.
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -335,9 +341,18 @@ jobs:
         with:
           mode: logs
 
+  go-tests-main:
+    name: Tests / Go tests on main
+    needs: [reuse]
+    if: ${{ github.event_name == 'push' && !cancelled() && needs.reuse.outputs.reuse != 'true' }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    strategy: *go-tests-strategy
+    steps: *go-tests-steps
+
   go:
     name: Tests / Go
-    needs: [reuse, go-checks, go-tests]
+    needs: [reuse, go-checks, go-tests, go-tests-main]
     # always(): a skipped required check counts as passed, so the summary
     # also runs when the run is cancelled and then fails.
     if: ${{ always() }}
@@ -347,12 +362,15 @@ jobs:
       - name: Require every Go job to pass
         # reuse is only read, not judged: it is skipped on pull requests,
         # and when it fails the jobs run in full. With reuse=true a skipped
-        # job counts as passed; otherwise every job must succeed.
+        # job counts as passed; otherwise every job must succeed. Of the
+        # two jobs for the Go tests, the one for the other events is left
+        # out.
         env:
           NEEDS: ${{ toJSON(needs) }}
           REUSE: ${{ needs.reuse.outputs.reuse }}
+          OTHER_EVENTS: ${{ github.event_name == 'push' && 'go-tests' || 'go-tests-main' }}
         run: |
-          results="$(jq -r 'to_entries[] | select(.key != "reuse") | "\(.key) \(.value.result)"' <<<"$NEEDS")"
+          results="$(jq -r --arg other "$OTHER_EVENTS" 'to_entries[] | select(.key != "reuse" and .key != $other) | "\(.key) \(.value.result)"' <<<"$NEEDS")"
           if [ -z "$results" ]; then
             echo "::error::No job results to check."
             exit 1
@@ -928,10 +946,10 @@ jobs:
     # A report, not a gate: it runs when every test job passed and is not a
     # required check. Its own if: without one it would be skipped with
     # reuse on every pull request.
-    needs: [reuse, go-tests, migration-database, frontend-tests, ml-tests]
+    needs: [reuse, go-tests, go-tests-main, migration-database, frontend-tests, ml-tests]
     if: >-
       ${{ !cancelled() && needs.reuse.outputs.reuse != 'true'
-      && needs.go-tests.result == 'success'
+      && (needs.go-tests.result == 'success' || needs.go-tests-main.result == 'success')
       && needs.migration-database.result == 'success'
       && needs.frontend-tests.result == 'success'
       && needs.ml-tests.result == 'success' }}
