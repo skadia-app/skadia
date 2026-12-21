@@ -455,14 +455,13 @@ func (h *Handler) GetActivityStops(w http.ResponseWriter, r *http.Request) {
 	if !h.requireFeatureAvailable(w, r, capabilities.KeyGeoPOIEnrichment) {
 		return
 	}
-	_, activityID, ok := h.requireActivity(w, r, userID)
+	activityID, ok := requireActivityID(w, r)
 	if !ok {
 		return
 	}
 
-	stops, err := h.DB.GetActivityStops(r.Context(), activityID)
-	if err != nil {
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to get stops", r.URL.Path)
+	stops, err := h.DB.GetOwnedActivityStops(r.Context(), userID, activityID)
+	if handleActivityDetailReadError(w, r, err, "failed to get stops") {
 		return
 	}
 	if stops == nil {

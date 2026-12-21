@@ -120,13 +120,17 @@ func getActivityClimbs(ctx context.Context, tx pgx.Tx, activityID string) ([]mod
 	return climbs, rows.Err()
 }
 
-// GetActivityStops returns detected stops for an activity.
-func (db *DB) GetActivityStops(ctx context.Context, activityID string) ([]model.ActivityStop, error) {
-	rows, err := db.Pool.Query(ctx,
+// GetOwnedActivityStops reads detected stops in the activity's account-bound transaction.
+func (db *DB) GetOwnedActivityStops(ctx context.Context, userID, activityID string) ([]model.ActivityStop, error) {
+	return readOwnedActivityDetails(db, ctx, userID, activityID, getActivityStops)
+}
+
+func getActivityStops(ctx context.Context, tx pgx.Tx, activityID string) ([]model.ActivityStop, error) {
+	rows, err := tx.Query(ctx,
 		`SELECT id, started_at, ended_at, duration_s,
 		        ST_Y(location::geometry) AS lat, ST_X(location::geometry) AS lng,
 		        name, poi_type, poi_name, poi_osm_id, poi_category, confidence
-		 FROM activity_stops WHERE activity_id = $1 ORDER BY started_at`,
+		 FROM public.activity_stops WHERE activity_id = $1 ORDER BY started_at`,
 		activityID)
 	if err != nil {
 		return nil, fmt.Errorf("get activity stops: %w", err)
