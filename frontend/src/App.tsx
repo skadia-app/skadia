@@ -15,6 +15,7 @@ import { UserProviderLayout } from '@/providers/UserProvider'
 import ErrorBoundary from '@/components/ErrorBoundary'
 import { ToastContainer } from '@/components/Toast'
 import { ModalContainer } from '@/components/Modal'
+import { isLicensesPath, LICENSES_PATH } from '@/lib/publicPaths'
 import PublicLayout from '@/components/auth/PublicLayout'
 
 // Lazy-loaded pages (route-based code splitting)
@@ -44,6 +45,7 @@ const TrainingTab = lazy(() => import('@/pages/analytics/TrainingTab'))
 const HealthTab = lazy(() => import('@/pages/analytics/HealthTab'))
 const StatsTab = lazy(() => import('@/pages/analytics/StatsTab'))
 const InsightsTab = lazy(() => import('@/pages/analytics/InsightsTab'))
+const LicensesPage = lazy(() => import('@/pages/LicensesPage'))
 const LoginPage = lazy(() => import('@/pages/LoginPage'))
 const RegisterPage = lazy(() => import('@/pages/RegisterPage'))
 const ForgotPasswordPage = lazy(() => import('@/pages/ForgotPasswordPage'))
@@ -137,6 +139,7 @@ export function LoadingSpinner() {
 }
 
 export default function App() {
+  const { pathname } = useLocation()
   return (
     <ThemeProvider>
       <ToastProvider>
@@ -148,6 +151,8 @@ export default function App() {
                   <Routes>
                     {/* Public routes */}
                     <Route element={<PublicLayout />}>
+                      {/* The router also accepts encoded paths and repeated trailing slashes. */}
+                      {isLicensesPath(pathname) && <Route path={LICENSES_PATH} element={<LicensesPage />} />}
                       <Route path="/login" element={<LoginPage />} />
                       <Route path="/register" element={<RegisterPage />} />
                       <Route path="/forgot-password" element={<ForgotPasswordPage />} />

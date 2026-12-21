@@ -23,7 +23,13 @@ import { PhotoPreviewSection } from '@/pages/settings/PhotoPreviewSection'
 import { GeocodingFallbackSection, GeosearchOnlineSection } from '@/pages/settings/GeocodingSettingsSections'
 import { HeatmapSettingsSection } from '@/pages/settings/HeatmapSettingsSection'
 import { ImportSettingsSection } from '@/pages/settings/ImportSettingsSection'
-import { SettingsMobileNavigation, SettingsSidebar, type SettingsTab } from '@/pages/settings/SettingsNavigation'
+import { AboutSkadia } from '@/components/AboutSkadia'
+import {
+  resolveSettingsTab,
+  SettingsMobileNavigation,
+  SettingsSidebar,
+  type SettingsTab,
+} from '@/pages/settings/SettingsNavigation'
 import { GeneralSettingsContent } from '@/pages/settings/GeneralSettingsContent'
 import { HotfolderSettingsSection, useHotfolderSettings } from '@/pages/settings/HotfolderSettingsSection'
 
@@ -33,16 +39,12 @@ export { PhotoPreviewSection }
 
 export { AutomatischeAnalysenSection }
 
-const VALID_TABS = new Set<SettingsTab>(['general', 'import', 'karte', 'analysen', 'ai', 'konto', 'admin'])
-
 export default function SettingsPage() {
   const { t } = useTranslation()
   const { isAdmin } = useUser()
   const { data: capabilities } = useCapabilities()
   const [searchParams, setSearchParams] = useSearchParams()
-  const rawTab = searchParams.get('tab')
-  const activeTab: SettingsTab =
-    VALID_TABS.has(rawTab as SettingsTab) && (rawTab !== 'admin' || isAdmin) ? (rawTab as SettingsTab) : 'general'
+  const activeTab = resolveSettingsTab(searchParams.get('tab'), isAdmin)
   const activeAdminSection: AdminSubTab = resolveAdminSubTab(searchParams.get('section'))
 
   const setActiveTab = useCallback(
@@ -104,6 +106,12 @@ export default function SettingsPage() {
           {activeTab === 'konto' && (
             <div role="tabpanel" id="settings-panel-konto" aria-labelledby="settings-tab-konto">
               <AccountSettingsTab />
+            </div>
+          )}
+
+          {activeTab === 'about' && (
+            <div role="tabpanel" id="settings-panel-about" aria-labelledby="settings-tab-about">
+              <AboutSkadia showVersion />
             </div>
           )}
 

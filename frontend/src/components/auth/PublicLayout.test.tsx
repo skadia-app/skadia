@@ -80,6 +80,17 @@ describe('public language selector', () => {
     })
   })
 
+  it.each([false, true])('keeps license and source links accessible during bootstrap=%s', async bootstrap => {
+    authMock.getAuthConfig.mockResolvedValue({ bootstrap_mode: bootstrap, social_providers: [] })
+    renderPublicRoutes('/login')
+    if (bootstrap) await waitFor(() => expect(authMock.getAuthConfig).toHaveBeenCalledTimes(2))
+    expect(screen.getByRole('link', { name: 'Lizenzen' })).toHaveAttribute('href', '/licenses')
+    expect(screen.getByRole('link', { name: 'Skadia-Projekt' })).toHaveAttribute(
+      'href',
+      'https://github.com/skadia-app/skadia',
+    )
+  })
+
   it('offers every supported language on the login page', async () => {
     renderPublicRoutes('/login')
 
