@@ -1,7 +1,6 @@
 package handler
 
 import (
-	"log/slog"
 	"net/http"
 
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
@@ -14,15 +13,13 @@ func (h *Handler) GetActivityIntervals(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	_, activityID, ok := h.requireActivity(w, r, userID)
+	activityID, ok := requireActivityID(w, r)
 	if !ok {
 		return
 	}
 
-	intervals, err := h.DB.GetActivityIntervals(r.Context(), activityID)
-	if err != nil {
-		slog.Error("get activity intervals failed", "error", err)
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to get activity intervals", r.URL.Path)
+	intervals, err := h.DB.GetOwnedActivityIntervals(r.Context(), userID, activityID)
+	if handleActivityDetailReadError(w, r, err, "failed to get activity intervals") {
 		return
 	}
 

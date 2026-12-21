@@ -45,11 +45,18 @@ func (db *DB) DeleteActivityHrData(ctx context.Context, activityID string) error
 	return nil
 }
 
-func (db *DB) GetActivityHrData(ctx context.Context, activityID string, limit, offset int) ([]model.HrDataRecord, error) {
-	rows, err := db.Pool.Query(ctx, `
+// GetOwnedActivityHrData reads stored HR samples in the activity's account-bound transaction.
+func (db *DB) GetOwnedActivityHrData(ctx context.Context, userID, activityID string, limit, offset int) ([]model.HrDataRecord, error) {
+	return readOwnedActivityDetails(db, ctx, userID, activityID, func(ctx context.Context, tx pgx.Tx, id string) ([]model.HrDataRecord, error) {
+		return getActivityHrData(ctx, tx, id, limit, offset)
+	})
+}
+
+func getActivityHrData(ctx context.Context, tx pgx.Tx, activityID string, limit, offset int) ([]model.HrDataRecord, error) {
+	rows, err := tx.Query(ctx, `
 		SELECT timestamp, fractional_timestamp,
 			filtered_bpm, event_timestamp
-		FROM activity_hr_data
+		FROM public.activity_hr_data
 		WHERE activity_id = $1
 		ORDER BY timestamp
 		LIMIT $2 OFFSET $3`,
