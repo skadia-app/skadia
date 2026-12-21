@@ -19,24 +19,54 @@ type ActivityTrack struct {
 // 6 decimal digits ≈ 0.11 m precision) stored in activity_tracks.track_full
 // for activityID. Returns an empty ActivityTrack when no track row exists.
 func (db *DB) GetActivityTrack(ctx context.Context, activityID string) (*ActivityTrack, error) {
-	var (
-		pointCount  int
-		geoJSONText string
-	)
-	err := db.Pool.QueryRow(ctx, `
-		SELECT COALESCE(ST_NPoints(track_full), 0),
-		       COALESCE(ST_AsGeoJSON(track_full, 6), '')
-		FROM activity_tracks
-		WHERE activity_id = $1 AND track_full IS NOT NULL
-	`, activityID).Scan(&pointCount, &geoJSONText)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return &ActivityTrack{PointCount: 0, Coordinates: json.RawMessage(`[]`)}, nil
-	}
+	track, err := scanActivityTrack(db.Pool.QueryRow(ctx, `
+        SELECT COALESCE(ST_NPoints(track_full), 0),
+               COALESCE(ST_AsGeoJSON(track_full, 6), '')
+        FROM activity_tracks
+        WHERE activity_id = $1 AND track_full IS NOT NULL
+    `, activityID))
 	if err != nil {
+		return nil, err
+	}
+	if track == nil {
+		return &ActivityTrack{Coordinates: json.RawMessage(`[]`)}, nil
+	}
+	return track, nil
+}
+
+// GetOwnedActivityTrack reads only the authenticated account's activity and
+// stored track under the request role. A nil result means no visible activity;
+// an existing activity without a track returns empty coordinates.
+func (db *DB) GetOwnedActivityTrack(ctx context.Context, userID, activityID string) (*ActivityTrack, error) {
+	var track *ActivityTrack
+	err := db.withRequestTx(ctx, userID, func(tx pgx.Tx, accountID string) error {
+		var err error
+		track, err = scanActivityTrack(tx.QueryRow(ctx, `
+            SELECT COALESCE(ST_NPoints(t.track_full), 0),
+                   COALESCE(ST_AsGeoJSON(t.track_full, 6), '')
+            FROM activities a
+            LEFT JOIN activity_tracks t ON t.activity_id = a.id
+            WHERE a.id = $1 AND a.user_id = $2
+        `, activityID, accountID))
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return track, nil
+}
+
+func scanActivityTrack(row pgx.Row) (*ActivityTrack, error) {
+	var pointCount int
+	var geoJSONText string
+	if err := row.Scan(&pointCount, &geoJSONText); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, nil
+		}
 		return nil, fmt.Errorf("get activity track: %w", err)
 	}
 	if geoJSONText == "" {
-		return &ActivityTrack{PointCount: 0, Coordinates: json.RawMessage(`[]`)}, nil
+		return &ActivityTrack{Coordinates: json.RawMessage(`[]`)}, nil
 	}
 	var geom struct {
 		Coordinates json.RawMessage `json:"coordinates"`
@@ -45,7 +75,7 @@ func (db *DB) GetActivityTrack(ctx context.Context, activityID string) (*Activit
 		return nil, fmt.Errorf("parse activity track geojson: %w", err)
 	}
 	if len(geom.Coordinates) == 0 {
-		return &ActivityTrack{PointCount: 0, Coordinates: json.RawMessage(`[]`)}, nil
+		return &ActivityTrack{Coordinates: json.RawMessage(`[]`)}, nil
 	}
 	return &ActivityTrack{
 		PointCount:  pointCount,
