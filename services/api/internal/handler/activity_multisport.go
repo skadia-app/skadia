@@ -27,53 +27,31 @@ func (h *Handler) GetChildActivities(w http.ResponseWriter, r *http.Request) {
 	}
 	id := chi.URLParam(r, "id")
 
-	// Verify ownership
-	parent, err := h.DB.GetActivity(r.Context(), id)
+	result, err := h.DB.GetOwnedChildActivities(r.Context(), userID, id)
+	if errors.Is(err, database.ErrActivityNotFound) {
+		httputil.WriteError(w, http.StatusNotFound, "Not Found", "activity not found", r.URL.Path)
+		return
+	}
+	if errors.Is(err, database.ErrActivityDetailRead) {
+		slog.Error("get child activities failed", "id", id, "error", err)
+		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to get child activities", r.URL.Path)
+		return
+	}
 	if err != nil {
 		slog.Error("get child activities: get parent failed", "id", id, "error", err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to load parent activity", r.URL.Path)
 		return
 	}
-	if parent == nil || parent.UserID != userID {
-		httputil.WriteError(w, http.StatusNotFound, "Not Found", "activity not found", r.URL.Path)
-		return
-	}
-
-	children, err := h.DB.GetChildActivities(r.Context(), id)
-	if err != nil {
-		slog.Error("get child activities failed", "id", id, "error", err)
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to get child activities", r.URL.Path)
-		return
-	}
+	children := result.Children
 	if children == nil {
 		children = []model.Activity{}
 	}
-
-	// Populate fusion membership fields — one roundtrip for all children.
-	if len(children) > 0 {
-		childIDs := make([]string, len(children))
-		for i := range children {
-			childIDs[i] = children[i].ID
-		}
-		membsByMerged, countsBySource, fusionErr := h.DB.GetFusionMembershipsForActivities(r.Context(), childIDs)
-		if fusionErr != nil {
-			slog.Error("fusion_memberships batch fetch failed — child-activities endpoint returning partial data",
-				"action", "fusion_memberships_batch_error",
-				"parent_id", id,
-				"activity_count", len(childIDs),
-				"error", fusionErr)
-		} else {
-			for i := range children {
-				cid := children[i].ID
-				for _, m := range membsByMerged[cid] {
-					children[i].FusionMemberships = append(children[i].FusionMemberships,
-						model.FusionMembershipResponse{SourceID: m.SourceID, FieldKey: m.FieldKey})
-				}
-				if c, ok := countsBySource[cid]; ok {
-					children[i].FusionSourceCount = c
-				}
-			}
-		}
+	if result.FusionError != nil {
+		slog.Error("fusion_memberships batch fetch failed — child-activities endpoint returning partial data",
+			"action", "fusion_memberships_batch_error",
+			"parent_id", id,
+			"activity_count", len(children),
+			"error", result.FusionError)
 	}
 
 	httputil.WriteJSON(w, http.StatusOK, map[string]any{"children": children})

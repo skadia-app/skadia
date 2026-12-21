@@ -9,6 +9,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/skadia-app/skadia/services/api/internal/activitytitle"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
@@ -427,17 +428,32 @@ func (db *DB) InsertActivityWithParent(ctx context.Context, userID string, data 
 
 // GetChildActivities returns all child activities for a given parent ID.
 func (db *DB) GetChildActivities(ctx context.Context, parentID string) ([]model.Activity, error) {
+	return getChildActivities(ctx, db.Pool, parentID, "")
+}
+
+// An account ID selects the canonical request query. The legacy pool callers
+// keep their parent-derived ownership check and existing settings resolution.
+func getChildActivities(ctx context.Context, q dbQueryer, parentID, accountID string) ([]model.Activity, error) {
 	activityTitleSQL := ActivityDisplayTitleSQL("a")
-	rows, err := db.Pool.Query(ctx, `
+	activitiesTable := "activities"
+	ownerPredicate := "a.user_id = (SELECT user_id FROM activities WHERE id = $1)"
+	args := []any{parentID}
+	if accountID != "" {
+		activityTitleSQL = activitytitle.DisplayTitleSQLWithPublicSettings("a")
+		activitiesTable = "public.activities"
+		ownerPredicate = "a.user_id = $2"
+		args = append(args, accountID)
+	}
+	rows, err := q.Query(ctx, `
 		SELECT a.id, a.user_id, a.sport_type, a.sub_type, a.title, NULLIF(`+activityTitleSQL+`, ''), a.title_auto, COALESCE(a.title_is_manual, false), a.started_at,
 		       a.elapsed_time_s, a.moving_time_s, a.distance_m, a.elevation_gain_m,
 		       a.elevation_loss_m, a.avg_heart_rate, a.avg_power_w, a.parent_id,
 		       a.is_indoor, a.is_electric, a.is_virtual, a.exclude_from_heatmap, a.has_gps, a.enrichment_status, a.visibility,
 		       COALESCE(a.tags, '{}'),
 		       a.file_hash, a.import_pending_hash, a.file_id, a.original_filename, a.original_file_format
-		FROM activities a
-		WHERE a.parent_id = $1 AND a.user_id = (SELECT user_id FROM activities WHERE id = $1)
-		ORDER BY a.started_at`, parentID)
+		FROM `+activitiesTable+` a
+		WHERE a.parent_id = $1 AND `+ownerPredicate+`
+		ORDER BY a.started_at`, args...)
 	if err != nil {
 		return nil, fmt.Errorf("get child activities: %w", err)
 	}
