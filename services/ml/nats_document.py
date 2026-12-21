@@ -7,7 +7,7 @@ from typing import Any
 
 import nats
 
-from enrichment.document_vlm import RetryableDocumentError
+from enrichment.document_vlm import RetryableDocumentError, _PDFPageCache
 from nats_runtime import (
     MAX_RETRIES,
     _BoundedSemaphoreMap,
@@ -223,6 +223,7 @@ async def _process_document_message(
                     await _complete_document_import_log(pool, doc_id, user_id, file_id, False)
                     await msg.ack()
                     return
+                pdf_page_cache = _PDFPageCache()
                 markdown_status = "skipped"
                 extracted_text = data.get("extracted_text", "") or ""
                 existing_markdown = ""
@@ -257,6 +258,7 @@ async def _process_document_message(
                             file_type=storage_metadata["file_type"],
                             content_type=storage_metadata["content_type"],
                             size_bytes=storage_metadata.get("size_bytes"),
+                            pdf_page_cache=pdf_page_cache,
                         ),
                         markdown_timeout_seconds,
                     )
@@ -291,6 +293,7 @@ async def _process_document_message(
                         file_type=storage_metadata["file_type"],
                         content_type=storage_metadata["content_type"],
                         size_bytes=storage_metadata.get("size_bytes"),
+                        pdf_page_cache=pdf_page_cache,
                     ),
                     process_timeout_seconds,
                 )
