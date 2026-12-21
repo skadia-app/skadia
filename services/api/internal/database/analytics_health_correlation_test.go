@@ -25,8 +25,11 @@ func TestGetHRVCorrelationDecodesDate(t *testing.T) {
 
 	if _, err := pool.Exec(ctx, `
 		CREATE TEMP VIEW activities AS
-		SELECT 'rider'::text AS user_id, TIMESTAMPTZ '2026-01-02 12:00+00' AS started_at,
+		SELECT 'activity'::text AS id, NULL::text AS parent_id, FALSE AS is_group_secondary,
+			'rider'::text AS user_id, TIMESTAMPTZ '2026-01-02 12:00+00' AS started_at,
 			'UTC'::text AS timezone, 80::double precision AS tss;
+		CREATE TEMP VIEW activity_fusion_memberships AS
+		SELECT NULL::text AS source_id, NULL::text AS merged_id, NULL::text AS user_id WHERE FALSE;
 		CREATE TEMP VIEW health_readiness_scores AS
 		SELECT 'rider'::text AS user_id, DATE '2026-01-03' AS calendar_date,
 			50::double precision AS hrv_weekly_avg_ms;

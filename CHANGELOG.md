@@ -19,6 +19,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 ### Fixed
 
 - `GET /api/v1/activities/{id}/streams` applies the same activity time window to effective measurements whether the activity ID uses uppercase or lowercase letters.
+- Statistics count a merged activity once. Totals, yearly overview, active days, streaks, Eddington number, distributions, personal records and training load no longer include the original recordings behind it, and the training load chart updates after merging or undoing a merge (#546).
 - The training load chart no longer stays outdated after several changes in a row.
 
 ---

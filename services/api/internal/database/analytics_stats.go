@@ -55,7 +55,7 @@ func (db *DB) GetLifetimeStats(ctx context.Context, userID string, whereClause s
 			COALESCE(SUM(COALESCE(lift_distance_m, 0)), 0)             AS lift_distance_m
 		FROM activities a
 		WHERE a.user_id = $1
-		  AND NOT a.is_group_secondary` + whereClause
+		  AND ` + visibleActivityFilter + whereClause
 
 	allArgs := append([]any{userID}, args...)
 	var s LifetimeStats
@@ -88,7 +88,7 @@ func (db *DB) GetLifetimeStats(ctx context.Context, userID string, whereClause s
 			END
 		) AS vc(country_code) ON true
 		WHERE a.user_id = $1
-		  AND NOT a.is_group_secondary` + whereClause
+		  AND ` + visibleActivityFilter + whereClause
 	if err := db.Pool.QueryRow(ctx, countryQuery, allArgs...).Scan(&s.Countries); err != nil {
 		return nil, fmt.Errorf("get lifetime countries: %w", err)
 	}
@@ -127,7 +127,7 @@ func (db *DB) GetEddingtonData(ctx context.Context, userID string, metric string
 		SELECT ` + aggExpr + ` AS value
 		FROM activities a
 		WHERE a.user_id = $1
-		  AND NOT a.is_group_secondary` + whereClause + `
+		  AND ` + visibleActivityFilter + whereClause + `
 		GROUP BY ` + activityLocalDateSQL("a") + `
 		ORDER BY value DESC`
 
@@ -244,7 +244,7 @@ func (db *DB) GetDistribution(ctx context.Context, userID string, distType strin
 		FROM activities a
 		` + joinClause + `
 		WHERE a.user_id = $1
-		  AND NOT a.is_group_secondary` + whereClause + `
+		  AND ` + visibleActivityFilter + whereClause + `
 		GROUP BY ` + groupBy + `
 		ORDER BY value DESC`
 
@@ -293,9 +293,9 @@ func (db *DB) GetYearlyOverview(ctx context.Context, userID string) ([]YearlyOve
 			COALESCE(SUM(distance_m), 0)        AS distance_m,
 			COALESCE(SUM(elevation_gain_m), 0)  AS elevation_m,
 			COALESCE(SUM(moving_time_s), 0)     AS duration_s
-		FROM activities
-		WHERE user_id = $1
-		  AND NOT is_group_secondary
+		FROM activities a
+		WHERE a.user_id = $1
+		  AND ` + visibleActivityFilter + `
 		GROUP BY year, month
 		ORDER BY year DESC, month`
 
@@ -326,10 +326,10 @@ func (db *DB) GetYearlyOverview(ctx context.Context, userID string) ([]YearlyOve
 // Used for streak calculation.
 func (db *DB) GetActiveDays(ctx context.Context, userID string) ([]time.Time, error) {
 	query := `
-		SELECT DISTINCT ` + activityLocalDateSQL("") + ` AS day
-		FROM activities
-		WHERE user_id = $1
-		  AND NOT is_group_secondary
+		SELECT DISTINCT ` + activityLocalDateSQL("a") + ` AS day
+		FROM activities a
+		WHERE a.user_id = $1
+		  AND ` + visibleActivityFilter + `
 		ORDER BY day`
 
 	rows, err := db.Pool.Query(ctx, query, userID)

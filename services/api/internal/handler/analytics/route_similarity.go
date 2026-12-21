@@ -79,6 +79,7 @@ func (h *Handler) GetSimilarRoutes(w http.ResponseWriter, r *http.Request) {
 			CROSS JOIN target t
 			WHERE a.id != t.id
 			  AND a.user_id = $2
+			  AND ` + database.VisibleActivitySQL() + `
 			  AND at2.track_simplified IS NOT NULL
 			  AND ST_DWithin(ST_StartPoint(at2.track_simplified)::geography, t.start_pt::geography, 500)
 			  AND ST_DWithin(ST_EndPoint(at2.track_simplified)::geography, t.end_pt::geography, 500)
