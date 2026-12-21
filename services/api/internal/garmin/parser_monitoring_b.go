@@ -51,27 +51,21 @@ func decodeMonitoringB(raw []byte, userID string) (parsedMonitoringBData, error)
 
 	// --- Pass 1: Collect all messages into typed slices ---
 
-	type monSample struct {
-		ts   time.Time
-		s    model.MonitoringSample
-		from string // source tag for priority resolution
-	}
-
 	var (
 		// Legacy sources
-		legacyMonitoring []monSample // msg 55
-		legacyStress     []monSample // msg 227 stress
-		legacyBB         []monSample // msg 227 body battery
-		legacyResp       []monSample // msg 297
-		legacySpo2       []monSample // msg 269
+		legacyMonitoring []model.MonitoringSample // msg 55
+		legacyStress     []model.MonitoringSample // msg 227 stress
+		legacyBB         []model.MonitoringSample // msg 227 body battery
+		legacyResp       []model.MonitoringSample // msg 297
+		legacySpo2       []model.MonitoringSample // msg 269
 
 		// HSA sources
-		hsaStress []monSample // msg 306
-		hsaBB     []monSample // msg 314
-		hsaResp   []monSample // msg 307
-		hsaHR     []monSample // msg 308
-		hsaSpo2   []monSample // msg 305
-		hsaWristT []monSample // msg 409
+		hsaStress []model.MonitoringSample // msg 306
+		hsaBB     []model.MonitoringSample // msg 314
+		hsaResp   []model.MonitoringSample // msg 307
+		hsaHR     []model.MonitoringSample // msg 308
+		hsaSpo2   []model.MonitoringSample // msg 305
+		hsaWristT []model.MonitoringSample // msg 409
 
 		hasHsaStress bool
 		hasHsaBB     bool
@@ -138,7 +132,7 @@ func decodeMonitoringB(raw []byte, userID string) (parsedMonitoringBData, error)
 			}
 
 			if hasField {
-				legacyMonitoring = append(legacyMonitoring, monSample{ts: s.TS, s: s, from: "mon55"})
+				legacyMonitoring = append(legacyMonitoring, s)
 			}
 
 		case typedef.MesgNumStressLevel: // 227 — stress + body battery (undocumented)
@@ -151,14 +145,10 @@ func decodeMonitoringB(raw []byte, userID string) (parsedMonitoringBData, error)
 			// Stress: field 0 (int16), only store 0-100; negative → NULL
 			if sl.StressLevelValue != basetype.Sint16Invalid && sl.StressLevelValue >= 0 && sl.StressLevelValue <= 100 {
 				stress := sl.StressLevelValue
-				legacyStress = append(legacyStress, monSample{
-					ts: ts,
-					s: model.MonitoringSample{
-						UserID: userID,
-						TS:     ts,
-						Stress: &stress,
-					},
-					from: "stress227",
+				legacyStress = append(legacyStress, model.MonitoringSample{
+					UserID: userID,
+					TS:     ts,
+					Stress: &stress,
 				})
 			}
 
@@ -168,20 +158,16 @@ func decodeMonitoringB(raw []byte, userID string) (parsedMonitoringBData, error)
 				bb := bbVal.Int8()
 				if bb >= 0 && bb <= 100 {
 					bbInt16 := int16(bb)
-					sample := monSample{
-						ts: ts,
-						s: model.MonitoringSample{
-							UserID:      userID,
-							TS:          ts,
-							BodyBattery: &bbInt16,
-						},
-						from: "bb227",
+					sample := model.MonitoringSample{
+						UserID:      userID,
+						TS:          ts,
+						BodyBattery: &bbInt16,
 					}
 					// Body Battery Delta: undocumented field 2 (int8)
 					bbDeltaVal := msg.FieldValueByNum(2)
 					if bbDeltaVal.Valid(basetype.Sint8) {
 						delta := int16(bbDeltaVal.Int8())
-						sample.s.BodyBatteryDelta = &delta
+						sample.BodyBatteryDelta = &delta
 					}
 					legacyBB = append(legacyBB, sample)
 				}
@@ -205,14 +191,10 @@ func decodeMonitoringB(raw []byte, userID string) (parsedMonitoringBData, error)
 					continue
 				}
 				stress := int16(v)
-				hsaStress = append(hsaStress, monSample{
-					ts: ts,
-					s: model.MonitoringSample{
-						UserID: userID,
-						TS:     ts,
-						Stress: &stress,
-					},
-					from: "hsa_stress",
+				hsaStress = append(hsaStress, model.MonitoringSample{
+					UserID: userID,
+					TS:     ts,
+					Stress: &stress,
 				})
 			}
 
@@ -230,14 +212,10 @@ func decodeMonitoringB(raw []byte, userID string) (parsedMonitoringBData, error)
 			if scaled <= 0 || scaled > 100 {
 				continue
 			}
-			legacyResp = append(legacyResp, monSample{
-				ts: rr.Timestamp,
-				s: model.MonitoringSample{
-					UserID:          userID,
-					TS:              rr.Timestamp,
-					RespirationRate: &scaled,
-				},
-				from: "resp297",
+			legacyResp = append(legacyResp, model.MonitoringSample{
+				UserID:          userID,
+				TS:              rr.Timestamp,
+				RespirationRate: &scaled,
 			})
 
 		case typedef.MesgNumHsaRespirationData: // 307 — HSA respiration array
@@ -259,14 +237,10 @@ func decodeMonitoringB(raw []byte, userID string) (parsedMonitoringBData, error)
 				if scaled <= 0 || scaled > 100 {
 					continue
 				}
-				hsaResp = append(hsaResp, monSample{
-					ts: ts,
-					s: model.MonitoringSample{
-						UserID:          userID,
-						TS:              ts,
-						RespirationRate: &scaled,
-					},
-					from: "hsa_resp",
+				hsaResp = append(hsaResp, model.MonitoringSample{
+					UserID:          userID,
+					TS:              ts,
+					RespirationRate: &scaled,
 				})
 			}
 
@@ -289,14 +263,10 @@ func decodeMonitoringB(raw []byte, userID string) (parsedMonitoringBData, error)
 					continue
 				}
 				hrVal := int16(hr)
-				hsaHR = append(hsaHR, monSample{
-					ts: ts,
-					s: model.MonitoringSample{
-						UserID:    userID,
-						TS:        ts,
-						HeartRate: &hrVal,
-					},
-					from: "hsa_hr",
+				hsaHR = append(hsaHR, model.MonitoringSample{
+					UserID:    userID,
+					TS:        ts,
+					HeartRate: &hrVal,
 				})
 			}
 
@@ -317,14 +287,10 @@ func decodeMonitoringB(raw []byte, userID string) (parsedMonitoringBData, error)
 					continue
 				}
 				bb := int16(v)
-				hsaBB = append(hsaBB, monSample{
-					ts: ts,
-					s: model.MonitoringSample{
-						UserID:      userID,
-						TS:          ts,
-						BodyBattery: &bb,
-					},
-					from: "hsa_bb",
+				hsaBB = append(hsaBB, model.MonitoringSample{
+					UserID:      userID,
+					TS:          ts,
+					BodyBattery: &bb,
 				})
 			}
 
@@ -343,14 +309,10 @@ func decodeMonitoringB(raw []byte, userID string) (parsedMonitoringBData, error)
 					continue
 				}
 				tempC := float64(raw) / 1000.0
-				hsaWristT = append(hsaWristT, monSample{
-					ts: ts,
-					s: model.MonitoringSample{
-						UserID:            userID,
-						TS:                ts,
-						WristTemperatureC: &tempC,
-					},
-					from: "hsa_wrist_t",
+				hsaWristT = append(hsaWristT, model.MonitoringSample{
+					UserID:            userID,
+					TS:                ts,
+					WristTemperatureC: &tempC,
 				})
 			}
 
@@ -363,18 +325,14 @@ func decodeMonitoringB(raw []byte, userID string) (parsedMonitoringBData, error)
 				continue
 			}
 			spo2Val := int16(spo2.ReadingSpo2)
-			sample := monSample{
-				ts: spo2.Timestamp,
-				s: model.MonitoringSample{
-					UserID:  userID,
-					TS:      spo2.Timestamp,
-					SpO2Pct: &spo2Val,
-				},
-				from: "spo2_269",
+			sample := model.MonitoringSample{
+				UserID:  userID,
+				TS:      spo2.Timestamp,
+				SpO2Pct: &spo2Val,
 			}
 			if spo2.ReadingConfidence != basetype.Uint8Invalid {
 				conf := int16(spo2.ReadingConfidence)
-				sample.s.SpO2Confidence = &conf
+				sample.SpO2Confidence = &conf
 			}
 			legacySpo2 = append(legacySpo2, sample)
 
@@ -395,18 +353,14 @@ func decodeMonitoringB(raw []byte, userID string) (parsedMonitoringBData, error)
 					continue
 				}
 				spo2Val := int16(reading)
-				sample := monSample{
-					ts: ts,
-					s: model.MonitoringSample{
-						UserID:  userID,
-						TS:      ts,
-						SpO2Pct: &spo2Val,
-					},
-					from: "hsa_spo2",
+				sample := model.MonitoringSample{
+					UserID:  userID,
+					TS:      ts,
+					SpO2Pct: &spo2Val,
 				}
 				if i < len(hsa.Confidence) && hsa.Confidence[i] != basetype.Uint8Invalid {
 					conf := int16(hsa.Confidence[i])
-					sample.s.SpO2Confidence = &conf
+					sample.SpO2Confidence = &conf
 				}
 				hsaSpo2 = append(hsaSpo2, sample)
 			}
@@ -442,70 +396,43 @@ func decodeMonitoringB(raw []byte, userID string) (parsedMonitoringBData, error)
 		return s
 	}
 
+	mergeSamples := func(batch []model.MonitoringSample) {
+		for i := range batch {
+			mergeMonitoringSample(getOrCreate(batch[i].TS), &batch[i])
+		}
+	}
+
 	// Always include: monitoring (msg 55), HSA HR, HSA respiration, HSA wrist temp
-	for _, m := range legacyMonitoring {
-		s := getOrCreate(m.ts)
-		mergeMonitoringSample(s, &m.s)
-	}
-	for _, m := range hsaHR {
-		s := getOrCreate(m.ts)
-		mergeMonitoringSample(s, &m.s)
-	}
-	for _, m := range hsaWristT {
-		s := getOrCreate(m.ts)
-		mergeMonitoringSample(s, &m.s)
-	}
+	mergeSamples(legacyMonitoring)
+	mergeSamples(hsaHR)
+	mergeSamples(hsaWristT)
 
 	// Stress: prefer HSA if present, else legacy
 	if hasHsaStress {
-		for _, m := range hsaStress {
-			s := getOrCreate(m.ts)
-			mergeMonitoringSample(s, &m.s)
-		}
+		mergeSamples(hsaStress)
 	} else {
-		for _, m := range legacyStress {
-			s := getOrCreate(m.ts)
-			mergeMonitoringSample(s, &m.s)
-		}
+		mergeSamples(legacyStress)
 	}
 
 	// Body Battery: prefer HSA if present, else legacy (from msg 227)
 	if hasHsaBB {
-		for _, m := range hsaBB {
-			s := getOrCreate(m.ts)
-			mergeMonitoringSample(s, &m.s)
-		}
+		mergeSamples(hsaBB)
 	} else {
-		for _, m := range legacyBB {
-			s := getOrCreate(m.ts)
-			mergeMonitoringSample(s, &m.s)
-		}
+		mergeSamples(legacyBB)
 	}
 
 	// Respiration: HSA replaces legacy (no flag needed — HSA is always preferred)
 	if len(hsaResp) > 0 {
-		for _, m := range hsaResp {
-			s := getOrCreate(m.ts)
-			mergeMonitoringSample(s, &m.s)
-		}
+		mergeSamples(hsaResp)
 	} else {
-		for _, m := range legacyResp {
-			s := getOrCreate(m.ts)
-			mergeMonitoringSample(s, &m.s)
-		}
+		mergeSamples(legacyResp)
 	}
 
 	// SpO2: prefer HSA if present, else legacy
 	if hasHsaSpo2 {
-		for _, m := range hsaSpo2 {
-			s := getOrCreate(m.ts)
-			mergeMonitoringSample(s, &m.s)
-		}
+		mergeSamples(hsaSpo2)
 	} else {
-		for _, m := range legacySpo2 {
-			s := getOrCreate(m.ts)
-			mergeMonitoringSample(s, &m.s)
-		}
+		mergeSamples(legacySpo2)
 	}
 
 	// NOTE: When HSA stress is present, we still want Body Battery from msg 227

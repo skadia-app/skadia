@@ -5,6 +5,7 @@ import (
 	"flag"
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 	"time"
 
@@ -14,6 +15,8 @@ import (
 	"github.com/muktihari/fit/profile/mesgdef"
 	"github.com/muktihari/fit/profile/typedef"
 	"github.com/muktihari/fit/proto"
+
+	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
 var updateGarminHealthFixtures = flag.Bool("update-garmin-health-fixtures", false, "rewrite synthetic Garmin health FIT fixtures")
@@ -245,5 +248,146 @@ func syntheticField(num byte, base basetype.BaseType, value proto.Value) proto.F
 			Scale:    1,
 		},
 		Value: value,
+	}
+}
+
+func TestDecodeMonitoringBSourcePriority(t *testing.T) {
+	start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	i16 := func(v int16) *int16 { return &v }
+	f64 := func(v float64) *float64 { return &v }
+	stress := mesgdef.NewHsaStressData(nil)
+	stress.Timestamp, stress.StressLevel = start, []int8{-16}
+	bb := mesgdef.NewHsaBodyBatteryData(nil)
+	bb.Timestamp, bb.Level = start, []int8{-16}
+	spo2 := mesgdef.NewHsaSpo2Data(nil)
+	spo2.Timestamp, spo2.ReadingSpo2 = start, []uint8{240}
+	resp := mesgdef.NewHsaRespirationData(nil)
+	resp.Timestamp, resp.RespirationRate = start, []int16{240}
+	zeroStress := *stress
+	zeroStress.StressLevel = []int8{0}
+	zeroBB := *bb
+	zeroBB.Level = []int8{0}
+	validSpo2 := *spo2
+	validSpo2.ReadingSpo2, validSpo2.Confidence = []uint8{95}, []uint8{0}
+	validResp := *resp
+	validResp.RespirationRate = []int16{1800}
+	staleStress := *stress
+	staleStress.Timestamp = time.Date(2009, 1, 1, 0, 0, 0, 0, time.UTC)
+
+	for _, tc := range []struct {
+		name                   string
+		messages               []proto.Message
+		stress, bb, spo2, resp bool
+		zero                   bool
+	}{
+		{name: "legacy"},
+		{name: "blank stress suppresses only legacy stress", messages: []proto.Message{stress.ToMesg(nil)}, stress: true},
+		{name: "blank battery suppresses only legacy battery", messages: []proto.Message{bb.ToMesg(nil)}, bb: true},
+		{name: "blank spo2 suppresses only legacy spo2", messages: []proto.Message{spo2.ToMesg(nil)}, spo2: true},
+		{name: "blank respiration retains legacy", messages: []proto.Message{resp.ToMesg(nil)}},
+		{name: "stale stress retains legacy", messages: []proto.Message{staleStress.ToMesg(nil)}},
+		{name: "valid HSA and zero values", messages: []proto.Message{zeroStress.ToMesg(nil), zeroBB.ToMesg(nil), validSpo2.ToMesg(nil), validResp.ToMesg(nil)}, stress: true, bb: true, spo2: true, resp: true, zero: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			messages := syntheticMonitoringBFIT(false)
+			want := make(map[time.Time]model.MonitoringSample)
+			for i := range 2 {
+				ts := start.Add(time.Duration(i) * time.Minute)
+				legacy := mesgdef.NewSpo2Data(nil)
+				legacy.Timestamp, legacy.ReadingSpo2, legacy.ReadingConfidence = ts, uint8(97-i), 90
+				messages = append(messages, legacy.ToMesg(nil))
+				s := model.MonitoringSample{UserID: "synthetic-user", TS: ts, HeartRate: i16(int16(60 + i)), Stress: i16(int16(20 + i)), BodyBattery: i16(int16(50 + i)), BodyBatteryDelta: i16(int16(i - 1)), RespirationRate: f64(float64(1500+i*10) / 100), SpO2Pct: i16(int16(97 - i)), SpO2Confidence: i16(90)}
+				if tc.stress {
+					s.Stress = nil
+				}
+				if tc.bb {
+					s.BodyBattery, s.BodyBatteryDelta = nil, nil
+				}
+				if tc.spo2 {
+					s.SpO2Pct, s.SpO2Confidence = nil, nil
+				}
+				if tc.resp {
+					s.RespirationRate = nil
+				}
+				if tc.zero && i == 0 {
+					s.Stress, s.BodyBattery = i16(0), i16(0)
+					s.SpO2Pct, s.SpO2Confidence, s.RespirationRate = i16(95), i16(0), f64(18)
+				}
+				want[ts] = s
+			}
+			raw, err := encodeSyntheticFIT(append(messages, tc.messages...))
+			if err != nil {
+				t.Fatal(err)
+			}
+			parsed, err := decodeMonitoringB(raw, "synthetic-user")
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := make(map[time.Time]model.MonitoringSample)
+			for _, s := range parsed.Samples {
+				if _, exists := got[s.TS]; exists {
+					t.Fatalf("duplicate sample at %s", s.TS)
+				}
+				got[s.TS] = s
+			}
+			if !reflect.DeepEqual(got, want) {
+				t.Errorf("samples = %#v, want %#v", got, want)
+			}
+			if !parsed.FileTS.Equal(start) {
+				t.Errorf("FileTS = %s, want %s", parsed.FileTS, start)
+			}
+		})
+	}
+}
+
+func TestDecodeMonitoringBFirstNonNilFieldWins(t *testing.T) {
+	start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	hsa := mesgdef.NewHsaHeartRateData(nil)
+	hsa.Timestamp, hsa.Status, hsa.HeartRate = start, 1, []uint8{90, 91}
+	hsa.ProcessingInterval = 30
+	first := mesgdef.NewMonitoring(nil)
+	first.Timestamp, first.HeartRate, first.Intensity = start, 60, 0
+	second := mesgdef.NewMonitoring(nil)
+	second.Timestamp, second.HeartRate, second.Intensity, second.Temperature = start, 70, 5, 2100
+	wrist := mesgdef.NewHsaWristTemperatureData(nil)
+	wrist.Timestamp, wrist.Value = start, []uint16{32000}
+	rhr := mesgdef.NewMonitoringHrData(nil)
+	rhr.Timestamp, rhr.CurrentDayRestingHeartRate = start, 45
+	raw, err := encodeSyntheticFIT([]proto.Message{syntheticFileID(typedef.FileMonitoringB, start), hsa.ToMesg(nil), first.ToMesg(nil), second.ToMesg(nil), wrist.ToMesg(nil), rhr.ToMesg(nil)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	parsed, err := decodeMonitoringB(raw, "synthetic-user")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(parsed.Samples) != 2 {
+		t.Fatalf("samples = %d, want 2", len(parsed.Samples))
+	}
+	byTime := make(map[time.Time]model.MonitoringSample, len(parsed.Samples))
+	for _, s := range parsed.Samples {
+		ts := s.TS.UTC()
+		if _, exists := byTime[ts]; exists {
+			t.Fatalf("duplicate sample at %s", ts)
+		}
+		byTime[ts] = s
+	}
+	merged, ok := byTime[start]
+	if !ok {
+		t.Fatalf("missing merged sample at %s", start)
+	}
+	if merged.HeartRate == nil || *merged.HeartRate != 60 || merged.Intensity == nil || *merged.Intensity != 0 || merged.TemperatureC == nil || *merged.TemperatureC != 21 || merged.WristTemperatureC == nil || *merged.WristTemperatureC != 32 {
+		t.Errorf("merged sample = %+v", merged)
+	}
+	hsaOnlyTime := start.Add(30 * time.Second)
+	hsaOnly, ok := byTime[hsaOnlyTime]
+	if !ok {
+		t.Fatalf("missing HSA-only sample at %s", hsaOnlyTime)
+	}
+	if hsaOnly.HeartRate == nil || *hsaOnly.HeartRate != 91 {
+		t.Errorf("HSA-only sample = %+v", hsaOnly)
+	}
+	if parsed.RestingHRByDate["2026-01-01"] != 45 {
+		t.Errorf("resting HR = %v", parsed.RestingHRByDate)
 	}
 }
