@@ -69,6 +69,23 @@ func (db *DB) ReprocessStoredTimes(ctx context.Context, userID, id string, expec
 			}
 			if limits.To != nil && !limits.To.Before(start) {
 				end = limits.To
+			} else if source == nil {
+				// Stored samples alone do not prove when this fileless recording
+				// stopped. Keep an ambiguous window unchanged rather than using
+				// a detached clock sample or excluding any existing samples.
+				if elapsed == nil || *elapsed < 0 {
+					return nil
+				}
+				reported := start.Add(time.Duration(*elapsed) * time.Second)
+				var pointsBeyondEnd bool
+				if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM activity_streams
+					WHERE activity_id=$1 AND time>$2)`, id, reported).Scan(&pointsBeyondEnd); err != nil {
+					return err
+				}
+				if pointsBeyondEnd {
+					return nil
+				}
+				end = &reported
 			} else {
 				if err := tx.QueryRow(ctx, `SELECT max(time) FROM activity_streams WHERE activity_id=$1 AND time>$2`, id, start).Scan(&end); err != nil {
 					return err
@@ -130,13 +147,11 @@ func (db *DB) ReprocessStoredTimes(ctx context.Context, userID, id string, expec
 	return true, db.afterParserMetrics(ctx, id, change)
 }
 
-// DiscardTrimRecordsTx schedules a recheck independently of the synchronous
-// file replay. The original can be unavailable when the trim is removed.
-func DiscardTrimRecordsTx(ctx context.Context, tx pgx.Tx, id, userID string) (int64, []string, error) {
-	tag, err := tx.Exec(ctx, `DELETE FROM activity_edits WHERE activity_id=$1 AND user_id=$2 AND edit_type=$3`, id, userID, editor.AuditEditTrim)
-	if err != nil || tag.RowsAffected() == 0 {
-		return 0, nil, err
+// DeleteTrimRecordsTx removes the recorded trims of an activity.
+func DeleteTrimRecordsTx(ctx context.Context, tx pgx.Tx, id, userID string) error {
+	if _, err := tx.Exec(ctx, `DELETE FROM activity_edits WHERE activity_id=$1 AND user_id=$2 AND edit_type=$3`,
+		id, userID, editor.AuditEditTrim); err != nil {
+		return fmt.Errorf("delete trim records: %w", err)
 	}
-	users, err := enqueueValueRecheckIDsTx(ctx, tx, []string{id}, false)
-	return tag.RowsAffected(), users, err
+	return nil
 }

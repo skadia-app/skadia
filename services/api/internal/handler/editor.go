@@ -255,8 +255,8 @@ func (h *Handler) DeleteActivityEdits(w http.ResponseWriter, r *http.Request) {
 	// While a split in one step is pending, the trims stay: the split relies
 	// on the window it was requested for.
 	var sidecarFileID string
-	var trimsRemoved int64
-	var queuedUsers []string
+	var trimsRemoved bool
+	var change database.TotalsChange
 	unlock, err := h.DB.AcquireActivityPostProcessLock(ctx, activityID)
 	if err != nil {
 		slog.Error("editor: acquire activity lock failed", "id", activityID, "error", err)
@@ -265,18 +265,18 @@ func (h *Handler) DeleteActivityEdits(w http.ResponseWriter, r *http.Request) {
 	}
 	err = h.DB.WithActivityStreamsLock(ctx, activityID, func(tx pgx.Tx) error {
 		sidecarFileID = ""
-		trimsRemoved = 0
+		trimsRemoved, change = false, database.TotalsChange{}
 		var resolveErr error
 		sidecarFileID, resolveErr = ownedEditSidecarFileID(ctx, tx, userID, activityID)
 		if resolveErr != nil {
 			return fmt.Errorf("resolve edit sidecar: %w", resolveErr)
 		}
 		var discardErr error
-		trimsRemoved, queuedUsers, discardErr = database.DiscardTrimRecordsTx(ctx, tx, activityID, userID)
+		trimsRemoved, change, discardErr = h.discardTrimsTx(ctx, tx, activityID, userID)
 		if discardErr != nil {
 			return discardErr
 		}
-		if trimsRemoved > 0 {
+		if trimsRemoved {
 			if ps, err := database.PendingSplitTransition(ctx, tx, activityID); err != nil {
 				return err
 			} else if ps != nil {
@@ -310,16 +310,15 @@ func (h *Handler) DeleteActivityEdits(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	h.DB.StartQueuedRecompute(ctx, queuedUsers...)
-
-	// The activity row still holds the trimmed values: rebuild them from the
-	// original file now, so the response already reflects the discard. This
-	// runs synchronously like the editor's apply step (a metrics reprocess of
-	// one activity re-parses one file); a client disconnect must not cut it
-	// off halfway. The discard itself is committed, so a failed rebuild is
-	// only logged: without an original file the row keeps its values, and a
-	// later reprocess rebuilds it.
-	if trimsRemoved > 0 {
+	// The discard committed the values of the whole range (discardTrimsTx). A
+	// metrics reprocess re-reads them from the original file, if there is one,
+	// before the response, as the editor's apply step does. A client
+	// disconnect must not cut either off halfway, and a failure only leaves
+	// the restored values in place, so it is logged.
+	if trimsRemoved {
+		if err := h.DB.AfterTotalsChange(context.WithoutCancel(ctx), change); err != nil {
+			slog.Warn("editor: follow-up of discarded trims failed", "id", activityID, "error", err)
+		}
 		if err := h.reprocessActivity(context.WithoutCancel(ctx), activityID, userID,
 			map[string]bool{"metrics": true}, 0, false, nil); err != nil {
 			slog.Warn("editor: rebuild after discarding trims failed", "id", activityID, "error", err)

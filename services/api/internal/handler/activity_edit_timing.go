@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -103,36 +104,124 @@ func (h *Handler) loadEditTiming(ctx context.Context, userID, id string, allowSt
 
 // Resolve the selected bounds using the original timer and transitions if
 // available. Keep the current edges for a split of an already trimmed row.
-func editBasisTx(ctx context.Context, tx pgx.Tx, userID, id string, t *database.RecordingTiming) (editor.Timing, error) {
+func editBasisTx(ctx context.Context, tx pgx.Tx, userID, id string, t *database.RecordingTiming) (editor.Timing, database.ReprocessOriginal, error) {
+	var none database.ReprocessOriginal
 	current, err := database.LockReprocessInfoTx(ctx, tx, userID, id)
+	if errors.Is(err, database.ErrRecordingParentChanged) {
+		return editor.Timing{}, none, errOriginalReplaced
+	}
 	if err != nil {
-		return editor.Timing{}, err
+		return editor.Timing{}, none, err
 	}
 	if current == nil {
-		return editor.Timing{}, errReprocessChanged
+		return editor.Timing{}, none, errReprocessChanged
 	}
 	if current.ImportPending {
-		return editor.Timing{}, errReprocessPending
+		return editor.Timing{}, none, errReprocessPending
 	}
 	if t != nil {
 		if t.SourceID == id {
 			if current.ReprocessOriginal != t.Identity {
-				return editor.Timing{}, errOriginalReplaced
+				return editor.Timing{}, none, errOriginalReplaced
 			}
 		} else {
 			if current.FileID != "" || current.ParentFileID != "" {
-				return editor.Timing{}, errOriginalReplaced
+				return editor.Timing{}, none, errOriginalReplaced
 			}
 			if err := t.CheckTx(ctx, tx, userID); err != nil {
-				return editor.Timing{}, err
+				return editor.Timing{}, none, err
 			}
 		}
 	}
 	if t == nil || t.Window.Start.IsZero() {
 		window, events, err := database.LoadActivityWindowTx(ctx, tx, userID, id)
-		return editor.Timing{Window: window, Events: events}, err
+		return editor.Timing{Window: window, Events: events}, current.ReprocessOriginal, err
 	}
-	return t.Timing, nil
+	return t.Timing, current.ReprocessOriginal, nil
+}
+
+// discardTrimsTx removes the recorded trims of an activity and gives it back
+// the range its splits leave. The values stored before the first trim apply as
+// they are unless a later split cut into them; otherwise the retained points
+// of that range provide them. A following replay of the original file, when
+// there is one, refines the result, but the discard does not depend on it.
+// The caller holds the post-process lock and the stream lock and passes the
+// change to AfterTotalsChange.
+func (h *Handler) discardTrimsTx(ctx context.Context, tx pgx.Tx, activityID, userID string) (bool, database.TotalsChange, error) {
+	var none database.TotalsChange
+	edits, err := database.ListActivityWindowEditsTx(ctx, tx, activityID, userID)
+	if err != nil {
+		return false, none, err
+	}
+	if !slices.ContainsFunc(edits, func(e editor.AuditEdit) bool { return e.Type == editor.AuditEditTrim }) {
+		return false, none, nil
+	}
+	info, err := database.LockReprocessInfoTx(ctx, tx, userID, activityID)
+	if err != nil {
+		return false, none, err
+	}
+	if info == nil {
+		return false, none, database.ErrActivityNotFound
+	}
+	original, err := database.StoredTrimOriginal(edits, info.ReprocessOriginal)
+	if err != nil {
+		return false, none, err
+	}
+	window, err := splitWindow(edits)
+	if err != nil {
+		return false, none, fmt.Errorf("resolve split window: %w", err)
+	}
+	if err := database.DeleteTrimRecordsTx(ctx, tx, activityID, userID); err != nil {
+		return false, none, err
+	}
+	if original != nil {
+		if w := original.Window(); window.Contains(w.Start) && window.Contains(w.End) {
+			ch, err := h.DB.RestoreTrimOriginalTx(ctx, tx, activityID, original)
+			return true, ch, err
+		}
+	}
+	// The current row only knows the trimmed range, but keeps all events.
+	_, events, err := database.LoadActivityWindowTx(ctx, tx, userID, activityID)
+	if err != nil {
+		return false, none, err
+	}
+	timing := editor.Timing{Events: events}
+	if original != nil {
+		timing.Window = original.Window()
+	}
+	ch, err := h.restoreWindowTx(ctx, tx, activityID, info, window, timing)
+	return true, ch, err
+}
+
+// restoreWindowTx widens an activity to window again, using the retained
+// stream points. timing holds what is known about the recording; its zero
+// window leaves an open bound at the first or last point.
+func (h *Handler) restoreWindowTx(ctx context.Context, tx pgx.Tx, activityID string, info *database.ReprocessInfo, window editor.Window, timing editor.Timing) (database.TotalsChange, error) {
+	var none database.TotalsChange
+	points, err := h.DB.GetStreamPointsTx(ctx, tx, activityID)
+	if err != nil {
+		return none, err
+	}
+	window = window.Within(timing.Window)
+	points = window.Filter(points)
+	totals, err := editor.WindowMetrics(points, info.SportType, info.SubType)
+	if err != nil {
+		return none, err
+	}
+	totals.ApplyTiming(window, timing)
+	if err := applyWindowColumns(ctx, tx, activityID, totals, false); err != nil {
+		return none, err
+	}
+	// Elevation model altitude is no recorded altitude: the stored file
+	// elevation stays, as for a trim without an original.
+	dem, err := database.StoredAltitudeIsDEMTx(ctx, tx, activityID)
+	if err != nil {
+		return none, err
+	}
+	if dem {
+		points = nil
+	}
+	return h.applyWindowTotals(ctx, tx, activityID, points, totals)
 }
 
 // A discarded trim leaves the old bounds on the activity row until the
@@ -178,26 +267,11 @@ func (r *activityRecompute) restoreSplitWindow(ctx context.Context, info *databa
 				return err
 			}
 		}
-		points, err := db.GetStreamPointsTx(ctx, tx, r.activityID)
-		if err != nil {
+		change, err = r.h.restoreWindowTx(ctx, tx, r.activityID, current, window, timing)
+		if err != nil || source == nil {
 			return err
 		}
-		points = window.Filter(points)
-		totals, err := editor.WindowMetrics(points, current.SportType, current.SubType)
-		if err != nil {
-			return err
-		}
-		totals.ApplyTiming(window, timing)
-		if source != nil {
-			if err := database.ReplaceTimerEventsTx(ctx, tx, r.activityID, source.Events, totals.StartedAt, totals.EndedAt); err != nil {
-				return err
-			}
-		}
-		if err := applyWindowColumns(ctx, tx, r.activityID, totals, false); err != nil {
-			return err
-		}
-		change, err = r.h.applyWindowTotals(ctx, tx, r.activityID, points, totals)
-		return err
+		return database.ReplaceTimerEventsTx(ctx, tx, r.activityID, source.Events, *window.From, *window.To)
 	})
 	if err != nil {
 		return false, err

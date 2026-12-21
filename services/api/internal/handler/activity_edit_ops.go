@@ -46,12 +46,14 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"github.com/skadia-app/skadia/services/api/internal/activitytime"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/editor"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
@@ -222,8 +224,8 @@ const (
 // (lock order: see the top of this file). A trim that selects the same
 // time window changes nothing and records nothing,
 // so applying the same trim again is a no-op. Removing the trims
-// (trimReplace without bounds) deletes the records only; the caller rebuilds
-// the values with a reprocess. While a split in one step of the activity is
+// (trimReplace without bounds) restores the values from before the first trim
+// (discardTrimsTx); the caller refines them with a reprocess. While a split in one step of the activity is
 // pending, every trim is refused with *database.SplitInProgressError: the
 // split relies on the window it was requested for. recorded reports whether
 // anything was written.
@@ -378,19 +380,28 @@ func (h *Handler) recordTrimTx(ctx context.Context, tx pgx.Tx, activityID, userI
 	}
 
 	if mode == trimReplace && start == nil && end == nil {
-		var trims int
-		for _, e := range edits {
-			if e.Type == editor.AuditEditTrim {
-				trims++
-			}
+		removed, ch, err := h.discardTrimsTx(ctx, tx, activityID, userID)
+		return removed, ch, err
+	}
+
+	basis, recording, err := editBasisTx(ctx, tx, userID, activityID, alt.timing)
+	if err != nil {
+		return false, none, err
+	}
+	original, err := database.StoredTrimOriginal(edits, recording)
+	if err != nil {
+		return false, none, err
+	}
+	// Without the recording itself, the values stored before the first trim
+	// know the edges and the timer an earlier trim removed.
+	parsed := alt.timing != nil && !alt.timing.Window.Start.IsZero()
+	bounds := basis.Window
+	if !parsed {
+		bounds = activitytime.Window{}
+		if original != nil {
+			bounds = original.Window()
+			basis.Window = bounds
 		}
-		if trims == 0 {
-			return false, none, nil
-		}
-		if err := deleteTrimRecords(ctx, tx, activityID, userID); err != nil {
-			return false, none, err
-		}
-		return true, none, nil
 	}
 
 	streams, err := h.DB.GetStreamPointsTx(ctx, tx, activityID)
@@ -425,12 +436,12 @@ func (h *Handler) recordTrimTx(ctx context.Context, tx pgx.Tx, activityID, userI
 			return false, none, fmt.Errorf("resolve split window: %w", err)
 		}
 		trimStart, trimEnd = windowEdges(limits, streams)
-		if alt.timing != nil && !alt.timing.Window.Start.IsZero() {
+		if !bounds.Start.IsZero() {
 			if limits.From == nil {
-				trimStart = alt.timing.Window.Start
+				trimStart = bounds.Start
 			}
 			if limits.To == nil {
-				trimEnd = alt.timing.Window.End
+				trimEnd = bounds.End
 			}
 		}
 		if start != nil {
@@ -448,15 +459,11 @@ func (h *Handler) recordTrimTx(ctx context.Context, tx pgx.Tx, activityID, userI
 	}
 
 	trimWindow := editor.Window{From: &trimStart, To: &trimEnd}
-	if alt.timing != nil {
-		trimWindow = trimWindow.Within(alt.timing.Window)
+	if parsed {
+		trimWindow = trimWindow.Within(bounds)
 	}
 	points := trimWindow.Filter(streams)
 	totals, err := editor.WindowMetrics(points, activity.sportType, activity.subType)
-	if err != nil {
-		return false, none, err
-	}
-	basis, err := editBasisTx(ctx, tx, userID, activityID, alt.timing)
 	if err != nil {
 		return false, none, err
 	}
@@ -474,13 +481,19 @@ func (h *Handler) recordTrimTx(ctx context.Context, tx pgx.Tx, activityID, userI
 		return false, none, err
 	}
 
-	// A reprocess replays the window from the audit records.
-	editData, _ := json.Marshal(map[string]any{
-		"trim_start": totals.StartedAt.Format(time.RFC3339Nano),
-		"trim_end":   totals.EndedAt.Format(time.RFC3339Nano),
-	})
+	// A reprocess replays the window from the audit records. Only the first
+	// trim sees the values it replaces; later ones pass them on.
+	if !slices.ContainsFunc(edits, func(e editor.AuditEdit) bool { return e.Type == editor.AuditEditTrim }) {
+		if original, err = database.LoadTrimOriginalTx(ctx, tx, activityID, recording); err != nil {
+			return false, none, err
+		}
+	}
+	editData, err := database.TrimAuditData(totals.StartedAt, totals.EndedAt, original)
+	if err != nil {
+		return false, none, err
+	}
 	if mode == trimReplace {
-		if err := deleteTrimRecords(ctx, tx, activityID, userID); err != nil {
+		if err := database.DeleteTrimRecordsTx(ctx, tx, activityID, userID); err != nil {
 			return false, none, err
 		}
 	}
@@ -516,17 +529,6 @@ func loadEditActivityTx(ctx context.Context, q database.Querier, activityID stri
 		return a, fmt.Errorf("load activity: %w", err)
 	}
 	return a, nil
-}
-
-// deleteTrimRecords removes an activity's recorded trims.
-func deleteTrimRecords(ctx context.Context, q database.Querier, activityID, userID string) error {
-	if _, err := q.Exec(ctx,
-		`DELETE FROM activity_edits WHERE activity_id = $1 AND user_id = $2 AND edit_type = $3`,
-		activityID, userID, editor.AuditEditTrim,
-	); err != nil {
-		return fmt.Errorf("delete trim records: %w", err)
-	}
-	return nil
 }
 
 // splitWindow returns the part of the recording an activity covers after
@@ -810,7 +812,7 @@ func (h *Handler) prepareSplitTx(ctx context.Context, tx pgx.Tx, s activitySplit
 	if err != nil {
 		return p, fmt.Errorf("resolve current window: %w", err)
 	}
-	basis, err := editBasisTx(ctx, tx, s.userID, s.activityID, s.timing)
+	basis, _, err := editBasisTx(ctx, tx, s.userID, s.activityID, s.timing)
 	if err != nil {
 		return p, err
 	}

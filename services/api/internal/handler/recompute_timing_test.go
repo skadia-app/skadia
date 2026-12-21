@@ -150,6 +150,40 @@ func TestRecomputeTimingStoredPartial(t *testing.T) {
 	}
 }
 
+func TestRecomputeTimingWithoutIndependentEndPreservesAmbiguousWindow(t *testing.T) {
+	f := newEditWindowFixture(t)
+	ctx := t.Context()
+	for _, detached := range []bool{false, true} {
+		id := f.importedActivity(t)
+		if _, err := f.pool.Exec(ctx, "UPDATE activities SET file_id=NULL, ended_at=NULL, elapsed_time_s=1800 WHERE id=$1", id); err != nil {
+			t.Fatal(err)
+		}
+		if detached {
+			if _, err := f.pool.Exec(ctx, `INSERT INTO activity_streams(activity_id,time)
+				VALUES ($1,$2)`, id, editWindowBase.Add(48*time.Hour)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		info, err := f.h.DB.GetActivityReprocessInfo(ctx, id)
+		if err != nil || info == nil {
+			t.Fatalf("read fixture timing: %v", err)
+		}
+		updated, err := f.h.DB.ReprocessStoredTimes(ctx, f.userID, id, info.ReprocessOriginal, nil)
+		if err != nil || updated == detached {
+			t.Fatalf("detached=%v, updated=%v, err=%v", detached, updated, err)
+		}
+		var end *time.Time
+		var elapsed int
+		if err := f.pool.QueryRow(ctx, "SELECT ended_at,elapsed_time_s FROM activities WHERE id=$1", id).Scan(&end, &elapsed); err != nil {
+			t.Fatal(err)
+		}
+		if elapsed != 1800 || detached && end != nil ||
+			!detached && (end == nil || !end.Equal(editWindowBase.Add(30*time.Minute))) {
+			t.Fatalf("detached=%v, ended_at=%v, elapsed=%d", detached, end, elapsed)
+		}
+	}
+}
+
 func TestRecomputeTimingSplitStop(t *testing.T) {
 	f := newEditWindowFixture(t)
 	id := f.importedActivity(t)
@@ -364,4 +398,178 @@ func TestRecomputeTimingDetectsChangedSplitBytes(t *testing.T) {
 		t.Error("accepted replacement bytes under the original identity")
 	}
 	f.checkTimer(t, second, -1)
+}
+
+// recordedValues reads every value a trim rewrites.
+func (f sportFlowFixture) recordedValues(t *testing.T, id string) string {
+	t.Helper()
+	var got string
+	if err := f.pool.QueryRow(t.Context(), `SELECT json_build_array(started_at, ended_at, elapsed_time_s, timer_time_s,
+		moving_time_s, distance_m, elevation_gain_m, elevation_loss_m, avg_speed_ms, max_speed_ms,
+		avg_heart_rate, max_heart_rate, avg_power_w, avg_cadence, avg_temperature_c,
+		ST_AsText(start_location), ST_AsText(end_location))::text FROM activities WHERE id=$1`, id).Scan(&got); err != nil {
+		t.Fatal(err)
+	}
+	return got
+}
+
+// The values of an activity without a file cannot be read again, so they
+// need not match what its points would give.
+func (f sportFlowFixture) filelessActivity(t *testing.T) string {
+	t.Helper()
+	id := f.importedActivity(t)
+	if _, err := f.pool.Exec(t.Context(), `UPDATE activities SET file_id=NULL, started_at=started_at - interval '1 minute',
+		elapsed_time_s=1860, timer_time_s=1700, moving_time_s=1650, distance_m=12345, elevation_gain_m=77,
+		avg_speed_ms=7.5, max_speed_ms=15, avg_heart_rate=NULL, max_heart_rate=181 WHERE id=$1`, id); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.pool.Exec(t.Context(), "DELETE FROM activity_value_decisions WHERE activity_id=$1", id); err != nil {
+		t.Fatal(err)
+	}
+	return id
+}
+
+func TestDiscardTrimRestoresFilelessValues(t *testing.T) {
+	at := func(minute int) string {
+		return editWindowBase.Add(time.Duration(minute) * time.Minute).Format(time.RFC3339)
+	}
+	f := newEditWindowFixture(t)
+	id := f.filelessActivity(t)
+	want := f.recordedValues(t, id)
+	f.postEdit(t, "trim", id, map[string]string{"trim_end": at(20)})
+	f.postEdit(t, "trim", id, map[string]string{"trim_start": at(5)})
+	assertWindow(t, "trimmed", f.windowState(t, id), editWindowBase.Add(5*time.Minute), editWindowBase.Add(20*time.Minute))
+	f.discardEdits(t, id)
+	if got := f.recordedValues(t, id); got != want {
+		t.Fatalf("after discard:\n got %s\nwant %s", got, want)
+	}
+
+	// Replacing the trim keeps what the first one saw.
+	bound := func(minute int) *time.Time { return new(editWindowBase.Add(time.Duration(minute) * time.Minute)) }
+	for _, bounds := range [][2]*time.Time{{bound(3), bound(12)}, {bound(8), nil}, {nil, nil}} {
+		if _, err := f.h.recordTrim(t.Context(), id, f.userID, bounds[0], bounds[1], trimReplace); err != nil {
+			t.Fatal(err)
+		}
+		if bounds[0] != nil && bounds[1] == nil {
+			assertWindow(t, "open end", f.windowState(t, id), *bounds[0], editWindowBase.Add(30*time.Minute))
+		}
+	}
+	if got := f.recordedValues(t, id); got != want {
+		t.Fatalf("after removing the draft trim:\n got %s\nwant %s", got, want)
+	}
+}
+
+func TestDiscardTrimKeepsLaterSplit(t *testing.T) {
+	f := newEditWindowFixture(t)
+	id := f.filelessActivity(t)
+	start := f.windowState(t, id).startedAt
+	f.postEdit(t, "trim", id, map[string]string{"trim_start": editWindowBase.Add(5 * time.Minute).Format(time.RFC3339)})
+	cut := editWindowBase.Add(15 * time.Minute)
+	f.splitAt(t, id, cut)
+	// A trim recorded after the split still carries the first original.
+	if _, err := f.h.recordTrim(t.Context(), id, f.userID, new(editWindowBase.Add(7*time.Minute)), nil, trimReplace); err != nil {
+		t.Fatal(err)
+	}
+	f.discardEdits(t, id)
+	got := f.windowState(t, id)
+	assertWindow(t, "first part", got, start, cut)
+	if got.distance <= 0 || got.distance >= 12345 {
+		t.Fatalf("distance of the first part = %v", got.distance)
+	}
+	f.checkTimer(t, id, -1)
+}
+
+// Trims recorded before their original values were stored fall back to the
+// retained points.
+func TestDiscardLegacyTrimUsesRetainedPoints(t *testing.T) {
+	f := newEditWindowFixture(t)
+	id := f.importedActivity(t)
+	want := f.windowState(t, id)
+	if _, err := f.pool.Exec(t.Context(), "UPDATE activities SET file_id=NULL WHERE id=$1", id); err != nil {
+		t.Fatal(err)
+	}
+	f.postEdit(t, "trim", id, map[string]string{"trim_end": editWindowBase.Add(10 * time.Minute).Format(time.RFC3339)})
+	if _, err := f.pool.Exec(t.Context(), "UPDATE activity_edits SET edit_data=edit_data-'original' WHERE activity_id=$1", id); err != nil {
+		t.Fatal(err)
+	}
+	f.discardEdits(t, id)
+	assertWindow(t, "legacy", f.windowState(t, id), want.startedAt, want.endedAt)
+}
+
+func TestRecomputeManualMultisportKeepsValues(t *testing.T) {
+	f := newEditWindowFixture(t)
+	ctx := t.Context()
+	var id string
+	if err := f.pool.QueryRow(ctx, `INSERT INTO activities(user_id,sport_type,started_at,ended_at,elapsed_time_s,moving_time_s,distance_m,elevation_gain_m,total_calories,is_manual_entry)
+		VALUES($1,'multisport',$2,$3,7200,6600,51500,320,1900,true) RETURNING id`, f.userID, editWindowBase, editWindowBase.Add(2*time.Hour)).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	want := f.recordedValues(t, id)
+	processed, failed, err := f.h.runBulkRecompute(ctx, f.userID, database.ReprocessFilter{IDs: []string{id}}, map[string]bool{"metrics": true}, &recordingReporter{})
+	if err != nil || processed != 1 || failed != 0 {
+		t.Fatalf("bulk: processed=%d failed=%d err=%v", processed, failed, err)
+	}
+	if got := f.recordedValues(t, id); got != want {
+		t.Fatalf("bulk:\n got %s\nwant %s", got, want)
+	}
+	job, err := f.h.DB.InsertBackgroundJob(ctx, f.userID, "recompute_multisport", &id, nil, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.h.runMultisportRecompute(job, id, f.userID, nil, map[string]bool{"metrics": true})
+	var status string
+	if err := f.pool.QueryRow(ctx, "SELECT status FROM background_jobs WHERE id=$1", job).Scan(&status); err != nil || status != "completed" {
+		t.Fatalf("single: status=%s err=%v", status, err)
+	}
+	if got := f.recordedValues(t, id); got != want {
+		t.Fatalf("single:\n got %s\nwant %s", got, want)
+	}
+}
+
+func TestRecomputeManualMultisportReportsSkippedStages(t *testing.T) {
+	for _, withTitle := range []bool{false, true} {
+		t.Run(fmt.Sprintf("auto_title=%t", withTitle), func(t *testing.T) {
+			f := newEditWindowFixture(t)
+			ctx := t.Context()
+			var id string
+			if err := f.pool.QueryRow(ctx, `INSERT INTO activities(user_id,sport_type,started_at,ended_at,elapsed_time_s,moving_time_s,distance_m,is_manual_entry)
+				VALUES($1,'multisport',$2,$3,7200,6600,51500,true) RETURNING id`, f.userID, editWindowBase, editWindowBase.Add(2*time.Hour)).Scan(&id); err != nil {
+				t.Fatal(err)
+			}
+			want := f.recordedValues(t, id)
+			scope := map[string]bool{"metrics": true, "streams": true}
+			if withTitle {
+				scope["auto_title"] = true
+			}
+			reporter := &recordingReporter{}
+			processed, failed, err := f.h.runBulkRecompute(ctx, f.userID, database.ReprocessFilter{IDs: []string{id}}, scope, reporter)
+			if err != nil || processed != 1 || failed != 0 {
+				t.Fatalf("bulk: processed=%d failed=%d err=%v", processed, failed, err)
+			}
+			_, bulkParams := reporter.message(t)
+			job, err := f.h.DB.InsertBackgroundJob(ctx, f.userID, "recompute_multisport", &id, nil, 1)
+			if err != nil {
+				t.Fatal(err)
+			}
+			f.h.runMultisportRecompute(job, id, f.userID, nil, scope)
+			var status string
+			var rawParams []byte
+			if err := f.pool.QueryRow(ctx, `SELECT status, metadata->'params' FROM background_jobs WHERE id=$1`, job).Scan(&status, &rawParams); err != nil || status != "completed" {
+				t.Fatalf("single: status=%s err=%v", status, err)
+			}
+			var singleParams map[string]any
+			if err := json.Unmarshal(rawParams, &singleParams); err != nil {
+				t.Fatal(err)
+			}
+			for mode, params := range map[string]map[string]any{"single": singleParams, "bulk": bulkParams} {
+				skipped, _ := params["skipped_stages"].(map[string]any)
+				if params["partial"] != 1.0 || skipped["streams"] != 1.0 || len(skipped) != 1 {
+					t.Errorf("%s: expected only streams to be skipped, got %v", mode, params)
+				}
+			}
+			if got := f.recordedValues(t, id); got != want {
+				t.Fatalf("manual values changed:\n got %s\nwant %s", got, want)
+			}
+		})
+	}
 }
