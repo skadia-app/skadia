@@ -3259,7 +3259,7 @@
     },
     "preview": {
       "title": "Vorschau - Regeln anwenden",
-      "noMatchesActive": "Keine Aktivitäten würden von aktiven Regeln betroffen.",
+      "noMatchesActive": "Keine Aktivitäten in der Vorschau.",
       "oneMatch": "1 Aktivität in der Vorschau.",
       "matchCount": "{{count}} Aktivitäten in der Vorschau.",
       "from": "Von (UTC)",

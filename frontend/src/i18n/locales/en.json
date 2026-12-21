@@ -3259,7 +3259,7 @@
     },
     "preview": {
       "title": "Preview - apply rules",
-      "noMatchesActive": "No activities would be affected by active rules.",
+      "noMatchesActive": "No activities in the preview.",
       "oneMatch": "1 activity in the preview.",
       "matchCount": "{{count}} activities in the preview.",
       "from": "From (UTC)",

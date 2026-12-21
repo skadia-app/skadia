@@ -3259,7 +3259,7 @@
     },
     "preview": {
       "title": "Anteprima - applica regole",
-      "noMatchesActive": "Nessuna attività sarebbe interessata dalle regole attive.",
+      "noMatchesActive": "Nessuna attività nell’anteprima.",
       "oneMatch": "1 attività nell’anteprima.",
       "matchCount": "{{count}} attività nell’anteprima.",
       "from": "Dal (UTC)",

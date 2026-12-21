@@ -3259,7 +3259,7 @@
     },
     "preview": {
       "title": "Aperçu - appliquer les règles",
-      "noMatchesActive": "Aucune activité ne serait affectée par les règles actives.",
+      "noMatchesActive": "Aucune activité dans l’aperçu.",
       "oneMatch": "1 activité dans l’aperçu.",
       "matchCount": "{{count}} activités dans l’aperçu.",
       "from": "Du (UTC)",
