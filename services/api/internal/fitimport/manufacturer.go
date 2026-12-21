@@ -151,8 +151,7 @@ func ResolveDevelopmentManufacturer(productName, descriptor string) (source, dev
 }
 
 // virtualPlatformMap maps FIT manufacturer enum strings to display names.
-// Must cover at minimum all manufacturers from the isVirtual detection in parser.go
-// (ManufacturerZwift, ZwiftByte, Bkool, Mywhoosh, Virtualtraining, Ictrainer, Virtugo)
+// It must cover every manufacturer recognized as virtual by newFITActivityData,
 // plus additional known platforms and devices with non-standard casing.
 var virtualPlatformMap = map[string]string{
 	// Virtual cycling platforms
