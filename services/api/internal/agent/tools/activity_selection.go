@@ -280,6 +280,7 @@ func buildActivitySelectionPlan(userID string, criteria activitySelectionCriteri
 		params = append(params, normalized.TagName)
 		conditions = append(conditions, fmt.Sprintf("EXISTS (SELECT 1 FROM activity_tags at JOIN tags t ON t.id = at.tag_id WHERE at.activity_id = a.id AND t.user_id = a.user_id AND lower(t.name) = lower($%d))", len(params)))
 	}
+	conditions = visibleUnlessNamed(conditions, len(normalized.ActivityIDs) > 0)
 
 	return &activitySelectionPlan{
 		Criteria:            normalized,

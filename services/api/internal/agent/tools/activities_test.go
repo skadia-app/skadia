@@ -303,7 +303,7 @@ func TestBuildComparePeriodsSQLFiltersUserFirst(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
-		"FROM activities WHERE user_id = $1",
+		"FROM activities a WHERE a.user_id = $1",
 		"started_at::date BETWEEN $2 AND $3",
 		"sport_type = $4",
 		"sub_type = $5",
@@ -316,6 +316,90 @@ func TestBuildComparePeriodsSQLFiltersUserFirst(t *testing.T) {
 	wantParams := []any{"user-1", dateOnly(2026, 5, 1), dateOnly(2026, 5, 12), "cycling", "road", false}
 	if !reflect.DeepEqual(params, wantParams) {
 		t.Fatalf("params mismatch:\nwant %#v\ngot  %#v", wantParams, params)
+	}
+}
+
+func TestActivityToolsCountMergedRecordingsOnce(t *testing.T) {
+	ctx := t.Context()
+	pool := testdb.Open(t)
+	userID := insertActivityToolUser(t, pool)
+	merged := insertActivityToolActivity(t, pool, userID, "Merged ride")
+	source := insertActivityToolActivity(t, pool, userID, "Original recording")
+	if _, err := pool.Exec(ctx, `UPDATE activities SET parent_id = $1 WHERE id = $2`, merged, source); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO activity_fusion_memberships (merged_id, source_id, field_key, user_id)
+		VALUES ($1, $2, 'gps', $3)`, merged, source, userID); err != nil {
+		t.Fatal(err)
+	}
+	deps := &Deps{Readonly: pool}
+	now := time.Now().UTC()
+
+	sql, params, err := buildAggregateStatsSQL(userID, aggregateStatsArgs{Metric: "count"}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows, err := queryRowsForUser(ctx, deps, userID, sql, params...)
+	if err != nil || len(rows) != 1 || rows[0]["activity_count"] != int64(1) {
+		t.Fatalf("aggregate = %v, err = %v; want one activity", rows, err)
+	}
+	period, err := queryPeriodStats(ctx, deps, userID, now.AddDate(0, 0, -30).Format(time.DateOnly), now.AddDate(0, 0, 1).Format(time.DateOnly), comparePeriodsArgs{})
+	if err != nil || period["count"] != int64(1) {
+		t.Fatalf("period = %v, err = %v; want one activity", period, err)
+	}
+	secondary := insertActivityToolActivity(t, pool, userID, "Group recording")
+	if _, err := pool.Exec(ctx, `UPDATE activities SET is_group_secondary = true WHERE id = $1`, secondary); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO activity_geo_tags (activity_id, category, name, ele_m)
+		SELECT unnest($1::uuid[]), 'summit', 'Test Summit', 1234`, []string{merged, source, secondary}); err != nil {
+		t.Fatal(err)
+	}
+	countSQL, listSQL, params, _, _, err := buildQueryGeoFeaturesSQL(userID, queryGeoFeaturesArgs{FeatureType: "summit"}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var features int64
+	if err := pool.QueryRow(ctx, countSQL, params...).Scan(&features); err != nil || features != 1 {
+		t.Fatalf("geo feature count = %d, err = %v; want one visit", features, err)
+	}
+	if rows, err := queryRowsForUser(ctx, deps, userID, listSQL, params...); err != nil || len(rows) != 1 {
+		t.Fatalf("geo features = %v, err = %v; want one visit", rows, err)
+	}
+	_, listSQL, params, _, _, err = buildQueryGeoFeaturesSQL(userID, queryGeoFeaturesArgs{FeatureType: "summit", ActivityIDs: []string{source}}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rows, err := queryRowsForUser(ctx, deps, userID, listSQL, params...); err != nil || len(rows) != 1 {
+		t.Fatalf("geo features of a named activity = %v, err = %v; want its visit", rows, err)
+	}
+	routesSQL, params, _, err := buildSearchRoutesSQL(userID, searchRoutesArgs{}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rows, err := queryRowsForUser(ctx, deps, userID, routesSQL, params...); err != nil || len(rows) != 1 {
+		t.Fatalf("routes = %v, err = %v; want one activity", rows, err)
+	}
+	found, err := resolveActivitySelectionIDs(ctx, pool, userID, activitySelectionCriteria{}, now, 10)
+	if err != nil || found.Count != 1 {
+		t.Fatalf("activity search = %+v, err = %v; want one activity", found, err)
+	}
+	for query, want := range map[string]int{"Merged": 1, "Original": 0, "Group": 0} {
+		raw, err := json.Marshal(resolveEntityArgs{EntityType: "activity", Query: query})
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := executeResolveEntity(ctx, deps, userID, raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n := got.(map[string]any)["count"]; n != want {
+			t.Errorf("activities named %q = %v, want %d", query, n, want)
+		}
+	}
+	named, err := resolveActivitySelectionIDs(ctx, pool, userID, activitySelectionCriteria{ActivityIDs: []string{source}}, now, 10)
+	if err != nil || named.Count != 1 {
+		t.Fatalf("activity named by ID = %+v, err = %v; want it reachable", named, err)
 	}
 }
 

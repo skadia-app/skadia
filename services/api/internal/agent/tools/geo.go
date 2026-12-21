@@ -246,16 +246,10 @@ func buildQueryGeoFeaturesSQL(userID string, args queryGeoFeaturesArgs, now time
 		if err != nil {
 			return "", "", nil, 0, "", err
 		}
-		conditions, params = applyActivityFilters(conditions, params, ActivityFilters{
-			TableAlias:   "a",
-			SportType:    criteria.SportType,
-			SubType:      criteria.SubType,
-			IsElectric:   criteria.IsElectric,
-			IsIndoor:     criteria.IsIndoor,
-			IsVirtual:    criteria.IsVirtual,
-			IsCommute:    criteria.IsCommute,
-			CountryCodes: criteria.CountryCodes,
-		})
+		conditions, params, err = applyGeoActivitySelection(conditions, params, criteria, args.ActivityIDs)
+		if err != nil {
+			return "", "", nil, 0, "", err
+		}
 		where := strings.Join(conditions, " AND ")
 		join := "FROM activity_stops s JOIN activities a ON a.id = s.activity_id WHERE " + where
 		selectSQL := "SELECT s.poi_name AS name, s.poi_type AS subtype, ST_Y(s.location) AS lat, ST_X(s.location) AS lng, s.duration_s, a.id::text AS activity_id, a.started_at::date AS activity_date, a.title AS activity_title, COALESCE(a.sport_type, '') AS sport_type, COALESCE(a.sub_type, '') AS sub_type "
@@ -276,6 +270,19 @@ func buildQueryGeoFeaturesSQL(userID string, args queryGeoFeaturesArgs, now time
 		params = append(params, *args.MinElevation)
 		conditions = append(conditions, fmt.Sprintf("COALESCE(gt.ele, gt.ele_m) >= $%d", len(params)))
 	}
+	conditions, params, err = applyGeoActivitySelection(conditions, params, criteria, args.ActivityIDs)
+	if err != nil {
+		return "", "", nil, 0, "", err
+	}
+	where := strings.Join(conditions, " AND ")
+	join := "FROM activity_geo_tags gt JOIN activities a ON a.id = gt.activity_id WHERE " + where
+	selectSQL := "SELECT gt.name, gt.category, COALESCE(gt.ele, gt.ele_m) AS ele, gt.lat, gt.lng, a.id::text AS activity_id, a.started_at::date AS activity_date, a.title AS activity_title, COALESCE(a.sport_type, '') AS sport_type, COALESCE(a.sub_type, '') AS sub_type "
+	return "SELECT COUNT(*) " + join, selectSQL + join + fmt.Sprintf(" ORDER BY %s LIMIT %d", geoFeatureOrderBy(args.OrderBy, "gt", "a"), limit), params, limit, featureType, nil
+}
+
+// applyGeoActivitySelection limits a place query to the selected activities.
+// The activity row must be aliased as a.
+func applyGeoActivitySelection(conditions []string, params []any, criteria activitySelectionCriteria, activityIDs []string) ([]string, []any, error) {
 	conditions, params = applyActivityFilters(conditions, params, ActivityFilters{
 		TableAlias:   "a",
 		SportType:    criteria.SportType,
@@ -286,22 +293,20 @@ func buildQueryGeoFeaturesSQL(userID string, args queryGeoFeaturesArgs, now time
 		IsCommute:    criteria.IsCommute,
 		CountryCodes: criteria.CountryCodes,
 	})
-	if len(args.ActivityIDs) > 0 {
-		ids := make([]uuid.UUID, 0, len(args.ActivityIDs))
-		for _, id := range args.ActivityIDs {
+	conditions = visibleUnlessNamed(conditions, len(activityIDs) > 0)
+	if len(activityIDs) > 0 {
+		ids := make([]uuid.UUID, 0, len(activityIDs))
+		for _, id := range activityIDs {
 			parsed, err := uuid.Parse(id)
 			if err != nil {
-				return "", "", nil, 0, "", fmt.Errorf("invalid activity_id %q: %w", id, err)
+				return nil, nil, fmt.Errorf("invalid activity_id %q: %w", id, err)
 			}
 			ids = append(ids, parsed)
 		}
 		params = append(params, ids)
 		conditions = append(conditions, fmt.Sprintf("a.id = ANY($%d::uuid[])", len(params)))
 	}
-	where := strings.Join(conditions, " AND ")
-	join := "FROM activity_geo_tags gt JOIN activities a ON a.id = gt.activity_id WHERE " + where
-	selectSQL := "SELECT gt.name, gt.category, COALESCE(gt.ele, gt.ele_m) AS ele, gt.lat, gt.lng, a.id::text AS activity_id, a.started_at::date AS activity_date, a.title AS activity_title, COALESCE(a.sport_type, '') AS sport_type, COALESCE(a.sub_type, '') AS sub_type "
-	return "SELECT COUNT(*) " + join, selectSQL + join + fmt.Sprintf(" ORDER BY %s LIMIT %d", geoFeatureOrderBy(args.OrderBy, "gt", "a"), limit), params, limit, featureType, nil
+	return conditions, params, nil
 }
 
 func buildQueryGeoFeatureGroupsSQL(userID string, args queryGeoFeaturesArgs, now time.Time) (string, []any, error) {
@@ -356,27 +361,9 @@ func buildQueryGeoFeatureGroupsSQL(userID string, args queryGeoFeaturesArgs, now
 		params = append(params, *args.MinElevation)
 		conditions = append(conditions, fmt.Sprintf("COALESCE(gt.ele, gt.ele_m) >= $%d", len(params)))
 	}
-	conditions, params = applyActivityFilters(conditions, params, ActivityFilters{
-		TableAlias:   "a",
-		SportType:    criteria.SportType,
-		SubType:      criteria.SubType,
-		IsElectric:   criteria.IsElectric,
-		IsIndoor:     criteria.IsIndoor,
-		IsVirtual:    criteria.IsVirtual,
-		IsCommute:    criteria.IsCommute,
-		CountryCodes: criteria.CountryCodes,
-	})
-	if len(args.ActivityIDs) > 0 {
-		ids := make([]uuid.UUID, 0, len(args.ActivityIDs))
-		for _, id := range args.ActivityIDs {
-			parsed, err := uuid.Parse(id)
-			if err != nil {
-				return "", nil, fmt.Errorf("invalid activity_id %q: %w", id, err)
-			}
-			ids = append(ids, parsed)
-		}
-		params = append(params, ids)
-		conditions = append(conditions, fmt.Sprintf("a.id = ANY($%d::uuid[])", len(params)))
+	conditions, params, err = applyGeoActivitySelection(conditions, params, criteria, args.ActivityIDs)
+	if err != nil {
+		return "", nil, err
 	}
 	groupExpr := geoSQLGroupExpr(args.groupBy(), nameExpr, categoryExpr)
 	sql := fmt.Sprintf(`

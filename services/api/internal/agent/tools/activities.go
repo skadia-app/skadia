@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/enrichment"
 )
 
@@ -525,7 +526,7 @@ func buildComparePeriodSQL(userID, start, end string, args comparePeriodsArgs) (
 	if err != nil {
 		return "", nil, fmt.Errorf("invalid period end %q: %w", end, err)
 	}
-	conditions := []string{"user_id = $1", "started_at::date BETWEEN $2 AND $3"}
+	conditions := []string{"a.user_id = $1", "a.started_at::date BETWEEN $2 AND $3", database.VisibleActivitySQL()}
 	params := []any{userID, startDate, endDate}
 	criteria, err := normalizeActivitySelectionCriteria(activitySelectionCriteria{
 		SportQuery:   args.SportQuery,
@@ -541,6 +542,7 @@ func buildComparePeriodSQL(userID, start, end string, args comparePeriodsArgs) (
 		return "", nil, err
 	}
 	conditions, params = applyActivityFilters(conditions, params, ActivityFilters{
+		TableAlias:   "a",
 		SportType:    criteria.SportType,
 		SubType:      criteria.SubType,
 		IsElectric:   criteria.IsElectric,
@@ -554,7 +556,7 @@ func buildComparePeriodSQL(userID, start, end string, args comparePeriodsArgs) (
 		"COALESCE(SUM(elapsed_time_s), 0) AS total_duration_s, " +
 		"ROUND(COALESCE(AVG(avg_heart_rate), 0)::numeric, 1)::float8 AS avg_heart_rate, " +
 		"ROUND(COALESCE(SUM(elevation_gain_m), 0)::numeric, 0)::float8 AS total_elevation_m " +
-		"FROM activities WHERE " + strings.Join(conditions, " AND ")
+		"FROM activities a WHERE " + strings.Join(conditions, " AND ")
 	return sql, params, nil
 }
 

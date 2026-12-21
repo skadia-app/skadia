@@ -66,6 +66,20 @@ func TestBuildQueryGeoFeaturesSQLKeepsGastronomyUserOwned(t *testing.T) {
 	}
 }
 
+func TestBuildQueryGeoFeaturesSQLSelectsNamedStops(t *testing.T) {
+	const id = "7c0b52be-6f0c-4b8e-9a53-0e8a3a2f7d11"
+	for _, ids := range [][]string{nil, {id}} {
+		sql, _, params, _, _, err := buildQueryGeoFeaturesSQL("user-1", queryGeoFeaturesArgs{FeatureType: "gastronomy", ActivityIDs: ids}, time.Now())
+		if err != nil {
+			t.Fatal(err)
+		}
+		named := len(ids) > 0
+		if strings.Contains(sql, database.VisibleActivitySQL()) == named || strings.Contains(sql, "a.id = ANY(") != named {
+			t.Errorf("activity IDs %v: selection = %s, params = %v", ids, sql, params)
+		}
+	}
+}
+
 func TestBuildQueryGeoFeaturesSQLMapsWaterAndFiltersActivities(t *testing.T) {
 	subType := "trail"
 	virtual := false
