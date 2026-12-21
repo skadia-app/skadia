@@ -614,7 +614,12 @@ func TestTargetOverlayHotPathSQLDoesNotUseOverlayDetailTables(t *testing.T) {
 	if err != nil || len(paths) == 0 {
 		t.Fatalf("find segment queries: %v", err)
 	}
-	paths = append(paths, "../handler/segments.go", "../handler/segment_matching.go", "route_publications.go")
+	handlerPaths, err := filepath.Glob("../handler/segments*.go")
+	if err != nil || len(handlerPaths) == 0 {
+		t.Fatalf("find segment handlers: %v", err)
+	}
+	paths = append(paths, handlerPaths...)
+	paths = append(paths, "../handler/segment_matching.go", "route_publications.go")
 	for _, path := range paths {
 		if strings.HasSuffix(path, "_test.go") {
 			continue

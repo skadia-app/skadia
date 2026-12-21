@@ -68,8 +68,8 @@ func TestSegmentRecomputePathsAvoidPreDelete(t *testing.T) {
 		file string
 		fn   string
 	}{
-		{"segments.go", "RecomputeSegment"},
-		{"segments.go", "PublishSegment"},
+		{"segments_recompute.go", "RecomputeSegment"},
+		{"segments_publish.go", "PublishSegment"},
 		{"segment_matching.go", "MatchActivitySegments"},
 		{"recompute_activity.go", "reprocessActivity"},
 		{"recompute_enrichment.go", "clearGeoData"},
@@ -94,7 +94,7 @@ func TestSegmentRecomputePathsAvoidPreDelete(t *testing.T) {
 }
 
 func TestCreateBackfillRefreshesSegmentRanks(t *testing.T) {
-	body := functionBodyString(t, "segments.go", "backfillSegmentEfforts")
+	body := functionBodyString(t, "segments_create.go", "backfillSegmentEfforts")
 	if !strings.Contains(body, "UpdateSegmentEffortRanks(ctx, segmentID)") {
 		t.Fatalf("backfillSegmentEfforts does not refresh ranks/counts after backfill")
 	}
