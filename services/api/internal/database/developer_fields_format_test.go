@@ -185,9 +185,9 @@ func TestStreamDeveloperFieldsFormatRoundTrip(t *testing.T) {
 		t.Errorf("stream response JSON exposes the format: %s", body)
 	}
 
-	fields, err := db.GetDeveloperFieldsForActivity(ctx, activityID)
+	fields, err := db.GetOwnedActivityDeveloperFields(ctx, userID, activityID)
 	if err != nil {
-		t.Fatalf("GetDeveloperFieldsForActivity: %v", err)
+		t.Fatalf("GetOwnedActivityDeveloperFields: %v", err)
 	}
 	if len(fields) != 1 || fields[0].FieldKey != "synthetic_temp" {
 		t.Errorf("developer fields = %#v, want only synthetic_temp", fields)

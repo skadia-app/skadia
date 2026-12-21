@@ -67,10 +67,11 @@ var effectiveStreamLoaderNames = map[string]bool{
 	"GetEffectiveGPSStream":               true,
 }
 
-// activityStreamsReadRe matches a SQL read of activity_streams: FROM, JOIN
+// activityStreamsReadRe matches a SQL read of activity_streams or its
+// measurement views: FROM, JOIN
 // or USING it (schema-qualified or quoted too), a comma join, or a COPY of
 // it (or of a query over it) TO a client.
-var activityStreamsReadRe = regexp.MustCompile(`(?i)(\b(from|join|using)\s+|,\s*)(public\.)?"?(?:activity_streams|skadia_activity_measurement_stream)\b|\bcopy\s+\(?\s*(select\b[^;]*\bfrom\s+)?(public\.)?activity_streams\b[^;]*\bto\b`)
+var activityStreamsReadRe = regexp.MustCompile(`(?i)(\b(from|join|using)\s+|,\s*)(public\.)?"?(?:activity_streams|skadia_activity_measurement_(?:stream|fields))\b|\bcopy\s+\(?\s*(select\b[^;]*\bfrom\s+)?(public\.)?activity_streams\b[^;]*\bto\b`)
 
 // streamConsumers is the inventory of every stream loader call and every SQL
 // read of activity_streams outside internal/migrate. Keys are
@@ -94,7 +95,7 @@ var streamConsumers = map[string]streamConsumer{
 	"internal/database/dem.go:ApplyDEMElevation:GetStreamPointsTx":                                    {consumerRaw, "DEM correction rewrites the stored rows"},
 	"internal/database/dem.go:DEMCoverage:sql":                                                        {consumerRaw, "coverage of the DEM rewrite's point set"},
 	"internal/database/developer_field_reimport.go:ListDeveloperFieldReimportCandidates:sql":          {consumerNA, "developer fields only"},
-	"internal/database/developer_fields.go:getDeveloperFieldsForActivity:sql":                         {consumerNA, "developer fields only"},
+	"internal/database/developer_fields.go:GetOwnedActivityDeveloperFields:sql":                       {consumerNA, "developer fields only"},
 	"internal/database/dive_db.go:getDivePo2Stats:sql":                                                {consumerNA, "dive pO2 and depth only"},
 	"internal/database/effective_details.go:effectiveDetailWindowSQL:sql":                             {consumerEffective, "device laps, splits and segment laps adjusted to the effective values on read"},
 	"internal/database/effective_laps_probe.go:loadProbeWindowTimes:sql":                              {consumerNA, "calibration probe: row times only, to count the rows device laps leave out"},

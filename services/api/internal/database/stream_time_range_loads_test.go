@@ -5,10 +5,12 @@ import (
 	"math"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 	"github.com/skadia-app/skadia/services/api/internal/model"
@@ -34,7 +36,7 @@ type remainingStreamLoads struct {
 // remainingStreamLoadCount is the number of statements on activity_streams
 // loadRemainingStreamLoads runs: one per read plus the effective load's
 // windowed statement (never bounded by the stored range).
-const remainingStreamLoadCount = 10
+const remainingStreamLoadCount = 9
 
 // streamTimeRangeLoadPoints is streamTimeRangePoints with heart rate on the
 // window rows, pO2 and depth on a few rows (the highest pO2 on the row far
@@ -89,7 +91,7 @@ func loadEffectiveFallback(t *testing.T, q Querier, src model.EffectiveStreamSou
 	return pts, unwindowed
 }
 
-func loadRemainingStreamLoads(t *testing.T, q Querier, id string, start time.Time, far time.Time) remainingStreamLoads {
+func loadRemainingStreamLoads(t *testing.T, db *DB, q Querier, userID, id string, start time.Time, far time.Time) remainingStreamLoads {
 	t.Helper()
 	ctx := context.Background()
 	var out remainingStreamLoads
@@ -109,7 +111,9 @@ func loadRemainingStreamLoads(t *testing.T, q Querier, id string, start time.Tim
 	if out.nearMid, err = getStreamPointNearTime(ctx, q, id, start.Add(37*time.Second+200*time.Millisecond)); err != nil {
 		t.Fatal(err)
 	}
-	if out.devFields, err = getDeveloperFieldsForActivity(ctx, q, id); err != nil {
+	// This projection applies the range inside SQL under Request, not
+	// through the raw-stream query recorder.
+	if out.devFields, err = db.GetOwnedActivityDeveloperFields(ctx, userID, id); err != nil {
 		t.Fatal(err)
 	}
 	if out.po2, err = getDivePo2Stats(ctx, q, id); err != nil {
@@ -163,6 +167,7 @@ func TestStreamTimeRange_RemainingLoadsMatchUnbounded(t *testing.T) {
 	db := &DB{Pool: pool}
 	start := time.Date(2026, 6, 14, 8, 0, 0, 0, time.UTC)
 	id := insertRewriteTestActivity(t, ctx, pool, start)
+	userID := streamTimeRangeFixtureOwner(t, ctx, pool, id)
 	pts := streamTimeRangeLoadPoints(start, 120)
 	if err := db.ReplaceStreams(ctx, id, pts); err != nil {
 		t.Fatal(err)
@@ -170,7 +175,7 @@ func TestStreamTimeRange_RemainingLoadsMatchUnbounded(t *testing.T) {
 	far := pts[len(pts)-1].Time.Add(time.Hour)
 	rec := &streamLoadRecorder{Pool: pool}
 
-	bounded := loadRemainingStreamLoads(t, rec, id, start, far)
+	bounded := loadRemainingStreamLoads(t, db, rec, userID, id, start, far)
 	if b, u := rec.bounded(); b != remainingStreamLoadCount || u != 1 {
 		t.Fatalf("valid range: %d bounded / %d unbounded statements, want %d / 1 (the effective window)",
 			b, u, remainingStreamLoadCount)
@@ -192,7 +197,7 @@ func TestStreamTimeRange_RemainingLoadsMatchUnbounded(t *testing.T) {
 	if bounded.po2 == nil || math.Abs(bounded.po2.MaxPo2-*pts[len(pts)-1].Po2) > 1e-6 {
 		t.Fatalf("bounded: pO2 stats %+v, want the maximum on the far row", bounded.po2)
 	}
-	if !slices.ContainsFunc(bounded.devFields, func(f DeveloperFieldInfo) bool { return f.FieldKey == "SyntheticFar" }) {
+	if !hasStreamTimeRangeDeveloperField(bounded.devFields, "SyntheticFar") {
 		t.Fatalf("bounded: developer fields %+v miss the key of the far row", bounded.devFields)
 	}
 
@@ -200,7 +205,7 @@ func TestStreamTimeRange_RemainingLoadsMatchUnbounded(t *testing.T) {
 	if err := bumpStreamsRevTx(ctx, pool, id); err != nil {
 		t.Fatal(err)
 	}
-	unbounded := loadRemainingStreamLoads(t, rec, id, start, far)
+	unbounded := loadRemainingStreamLoads(t, db, rec, userID, id, start, far)
 	if b, u := rec.bounded(); b != 0 || u != remainingStreamLoadCount+1 {
 		t.Fatalf("invalid range: %d bounded / %d unbounded statements, want 0 / %d", b, u, remainingStreamLoadCount+1)
 	}
@@ -211,28 +216,29 @@ func TestStreamTimeRange_RemainingLoadsMatchUnbounded(t *testing.T) {
 	if err := db.DeleteStreams(ctx, id); err != nil {
 		t.Fatal(err)
 	}
-	emptyBounded := loadRemainingStreamLoads(t, rec, id, start, far)
+	emptyBounded := loadRemainingStreamLoads(t, db, rec, userID, id, start, far)
 	if b, u := rec.bounded(); b != 0 || u != 1 {
 		t.Fatalf("empty range: %d bounded / %d unbounded statements, want 0 / 1", b, u)
 	}
 	if err := bumpStreamsRevTx(ctx, pool, id); err != nil {
 		t.Fatal(err)
 	}
-	emptyUnbounded := loadRemainingStreamLoads(t, rec, id, start, far)
+	emptyUnbounded := loadRemainingStreamLoads(t, db, rec, userID, id, start, far)
 	if b, u := rec.bounded(); b != 0 || u != remainingStreamLoadCount+1 {
 		t.Fatalf("invalid empty range: %d bounded / %d unbounded statements, want 0 / %d", b, u, remainingStreamLoadCount+1)
 	}
 	assertRemainingStreamLoadsEqual(t, "empty: valid vs invalid range", emptyBounded, emptyUnbounded)
 	if emptyBounded.streams == nil || len(emptyBounded.streams) != 0 || emptyBounded.light == nil || emptyBounded.has ||
-		emptyBounded.nearFar != nil || emptyBounded.po2 != nil || emptyBounded.channels != 0 {
+		emptyBounded.devFields == nil || len(emptyBounded.devFields) != 0 || emptyBounded.nearFar != nil ||
+		emptyBounded.po2 != nil || emptyBounded.channels != 0 {
 		t.Fatalf("empty range: %+v", emptyBounded)
 	}
 }
 
 // A writer that commits a row outside the range between reading the range
-// and the bounded statement makes every read fall back to the unbounded
-// statement: the parameters after the activity id, the aggregates and the
-// effective fallback see the new row.
+// and the bounded statement makes each non-snapshot read fall back to the
+// unbounded statement: the parameters after the activity id, the aggregates
+// and the effective fallback see the new row.
 func TestStreamTimeRange_RemainingLoadsFallBackOnConcurrentChange(t *testing.T) {
 	pool := testdb.Open(t)
 	ctx := context.Background()
@@ -267,13 +273,6 @@ func TestStreamTimeRange_RemainingLoadsFallBackOnConcurrentChange(t *testing.T) 
 			}
 			return p != nil && p.Time.Equal(outside), p
 		}},
-		{"developer fields", func(q Querier, id string) (bool, any) {
-			f, err := getDeveloperFieldsForActivity(ctx, q, id)
-			if err != nil {
-				t.Fatal(err)
-			}
-			return slices.ContainsFunc(f, func(f DeveloperFieldInfo) bool { return f.FieldKey == "SyntheticLate" }), f
-		}},
 		{"pO2", func(q Querier, id string) (bool, any) {
 			s, err := getDivePo2Stats(ctx, q, id)
 			if err != nil {
@@ -293,24 +292,7 @@ func TestStreamTimeRange_RemainingLoadsFallBackOnConcurrentChange(t *testing.T) 
 				t.Fatal(err)
 			}
 			rec := &streamLoadRecorder{Pool: pool, onBound: func() {
-				// A writer that does not carry the range (an older version, say).
-				tx, err := pool.Begin(ctx)
-				if err != nil {
-					t.Error(err)
-					return
-				}
-				defer func() { _ = tx.Rollback(ctx) }()
-				if _, err := tx.Exec(ctx, `
-					INSERT INTO activity_streams (activity_id, time, lat, lng, temperature_c, po2, depth_m, developer_fields)
-					VALUES ($1, $2, -61.2, -131.4, 21, 1.5, 40, '{"SyntheticLate": 1}')`, id, outside); err != nil {
-					t.Error(err)
-					return
-				}
-				if err := bumpStreamsRevTx(ctx, tx, id); err != nil {
-					t.Error(err)
-					return
-				}
-				if err := tx.Commit(ctx); err != nil {
+				if err := commitLateStreamTimeRangeRow(ctx, pool, id, outside); err != nil {
 					t.Error(err)
 				}
 			}}
@@ -323,6 +305,91 @@ func TestStreamTimeRange_RemainingLoadsFallBackOnConcurrentChange(t *testing.T) 
 				t.Fatalf("result %v misses the row committed during the bounded load", got)
 			}
 		})
+	}
+}
+
+func streamTimeRangeFixtureOwner(t *testing.T, ctx context.Context, pool *pgxpool.Pool, id string) string {
+	t.Helper()
+	var userID string
+	if err := pool.QueryRow(ctx, `SELECT user_id FROM activities WHERE id = $1`, id).Scan(&userID); err != nil {
+		t.Fatal(err)
+	}
+	return userID
+}
+
+func hasStreamTimeRangeDeveloperField(fields []DeveloperFieldInfo, key string) bool {
+	return slices.ContainsFunc(fields, func(f DeveloperFieldInfo) bool { return f.FieldKey == key })
+}
+
+func commitLateStreamTimeRangeRow(ctx context.Context, pool *pgxpool.Pool, id string, at time.Time) error {
+	// A writer that does not carry the range (an older version, say).
+	return pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `
+            INSERT INTO activity_streams (activity_id, time, lat, lng, temperature_c, po2, depth_m, developer_fields)
+            VALUES ($1, $2, -61.2, -131.4, 21, 1.5, 40, '{"SyntheticLate": 1}')`, id, at); err != nil {
+			return err
+		}
+		return bumpStreamsRevTx(ctx, tx, id)
+	})
+}
+
+type streamTimeRangeDeveloperFieldsTrace struct {
+	beforeFields func()
+}
+
+func (tr *streamTimeRangeDeveloperFieldsTrace) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
+	if tr.beforeFields != nil && strings.Contains(data.SQL, "FROM public.skadia_activity_measurement_fields") {
+		write := tr.beforeFields
+		tr.beforeFields = nil
+		write()
+	}
+	return ctx
+}
+
+func (*streamTimeRangeDeveloperFieldsTrace) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {
+}
+
+func TestStreamTimeRange_DeveloperFieldsUseRequestSnapshot(t *testing.T) {
+	pool := testdb.Open(t)
+	ctx := context.Background()
+	start := time.Date(2026, 7, 2, 6, 0, 0, 0, time.UTC)
+	id := insertRewriteTestActivity(t, ctx, pool, start)
+	userID := streamTimeRangeFixtureOwner(t, ctx, pool, id)
+	if err := (&DB{Pool: pool}).ReplaceStreams(ctx, id, streamTimeRangeLoadPoints(start, 30)); err != nil {
+		t.Fatal(err)
+	}
+
+	var writeErr error
+	trace := &streamTimeRangeDeveloperFieldsTrace{beforeFields: func() {
+		writeErr = commitLateStreamTimeRangeRow(ctx, pool, id, start.Add(150*24*time.Hour))
+	}}
+	config := pool.Config()
+	config.ConnConfig.Tracer = trace
+	readPool, err := pgxpool.NewWithConfig(ctx, config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(readPool.Close)
+	db := &DB{Pool: readPool}
+
+	// The writer commits before the field statement, but after the request
+	// snapshot began. Only the next request can see the newly stored key.
+	before, err := db.GetOwnedActivityDeveloperFields(ctx, userID, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if trace.beforeFields != nil || writeErr != nil {
+		t.Fatalf("late write did not commit during the request: %v", writeErr)
+	}
+	if !hasStreamTimeRangeDeveloperField(before, "SyntheticFar") || hasStreamTimeRangeDeveloperField(before, "SyntheticLate") {
+		t.Fatalf("first snapshot fields = %+v, want the original far key but not the late key", before)
+	}
+	after, err := db.GetOwnedActivityDeveloperFields(ctx, userID, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !hasStreamTimeRangeDeveloperField(after, "SyntheticFar") || !hasStreamTimeRangeDeveloperField(after, "SyntheticLate") {
+		t.Fatalf("next snapshot fields = %+v, want both far and late keys", after)
 	}
 }
 

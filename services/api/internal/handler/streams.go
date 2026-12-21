@@ -14,14 +14,13 @@ func (h *Handler) GetActivityDeveloperFields(w http.ResponseWriter, r *http.Requ
 	if !ok {
 		return
 	}
-	_, activityID, ok := h.requireActivity(w, r, userID)
+	activityID, ok := requireActivityID(w, r)
 	if !ok {
 		return
 	}
 
-	fields, err := h.DB.GetDeveloperFieldsForActivity(r.Context(), activityID)
-	if err != nil {
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to get developer fields", r.URL.Path)
+	fields, err := h.DB.GetOwnedActivityDeveloperFields(r.Context(), userID, activityID)
+	if handleActivityDetailReadError(w, r, err, "failed to get developer fields") {
 		return
 	}
 	if fields == nil {

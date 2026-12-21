@@ -199,8 +199,16 @@ func TestActivityMeasurementReads_CompressedPoolAndBounds(t *testing.T) {
 					t.Fatal(err)
 				}
 				measurementAssertRows(t, rows, times[1:3], marker)
+				fields, err := db.GetOwnedActivityDeveloperFields(t.Context(), tc.account, tc.id)
+				key := fmt.Sprintf("measurement_%d", i+1)
+				if err != nil || !reflect.DeepEqual(fields, []DeveloperFieldInfo{{FieldKey: key, FieldName: key}}) {
+					t.Fatalf("own fields=%+v err=%v", fields, err)
+				}
 				if _, _, err := db.GetOwnedActivityStreams(t.Context(), tc.account, tc.other, "stored"); !errors.Is(err, ErrActivityNotFound) {
 					t.Fatalf("other account activity error=%v", err)
+				}
+				if _, err := db.GetOwnedActivityDeveloperFields(t.Context(), tc.account, tc.other); !errors.Is(err, ErrActivityNotFound) {
+					t.Fatalf("other account metadata error=%v", err)
 				}
 				if got := measurementState(t, pool); got != baseline {
 					t.Fatalf("connection binding leaked after commit/rollback: %+v, want %+v", got, baseline)
@@ -226,6 +234,10 @@ func TestActivityMeasurementReads_CompressedPoolAndBounds(t *testing.T) {
 		})
 		if err != nil {
 			t.Fatal(err)
+		}
+		fields, err := db.GetOwnedActivityDeveloperFields(t.Context(), f.OwnerID, first)
+		if err != nil || len(fields) != 1 || fields[0].FieldKey != "measurement_1" {
+			t.Fatalf("stale-range fields=%+v err=%v", fields, err)
 		}
 	})
 	t.Run("mixed_rowstore", func(t *testing.T) {
@@ -257,6 +269,10 @@ func TestActivityMeasurementReads_CompressedPoolAndBounds(t *testing.T) {
 		})
 		if err != nil {
 			t.Fatal(err)
+		}
+		fields, err := db.GetOwnedActivityDeveloperFields(t.Context(), f.OwnerID, empty)
+		if err != nil || len(fields) != 0 {
+			t.Fatalf("empty fields=%+v err=%v", fields, err)
 		}
 	})
 }
@@ -331,6 +347,17 @@ func TestActivityMeasurementReads_OperatorParentAndChildPolicy(t *testing.T) {
 				}
 			} else {
 				measurementAssertRows(t, streams, []time.Time{start}, tc.marker)
+			}
+			var fields int
+			if err := tx.QueryRow(ctx, `SELECT count(*) FROM public.skadia_activity_measurement_fields`).Scan(&fields); err != nil {
+				t.Fatal(err)
+			}
+			want := 0
+			if tc.mode == "self" && len(tc.sources) > 0 {
+				want = 1
+			}
+			if fields != want {
+				t.Fatalf("projected fields=%d want=%d", fields, want)
 			}
 		})
 	}
@@ -428,8 +455,17 @@ func measurementComparePlan(t *testing.T, f *testdb.CompressedFixture, id string
 	bounds := []any{pgx.QueryExecModeCacheDescribe, id, start, start.Add(3 * time.Second)}
 	storedRaw := measure(`SELECT `+streamPointColumnsSQL+` FROM public.activity_streams
 		WHERE activity_id=$1 AND time >= $2 AND time <= $3 ORDER BY time ASC`, bounds...)
+	// Compare the sampling phase of the field query: the later catalog
+	// lookup does not read hypertable chunks. The projection must prune using
+	// its internally derived bounds; it receives no activity/time parameters.
+	fieldsRaw := measure(`SELECT developer_fields FROM public.activity_streams
+		WHERE activity_id=$1 AND time >= $2 AND time <= $3 AND developer_fields IS NOT NULL
+		ORDER BY time LIMIT 5000`, bounds...)
 	measurementBind(t, tx, f.OwnerID, id, "stored")
 	assertScan("stored samples", storedRaw, measure(scoped.sql, scoped.args...))
+	measurementBind(t, tx, f.OwnerID, id, "self")
+	assertScan("developer fields", fieldsRaw, measure(`SELECT field_key, field_name, units, app_id
+		FROM public.skadia_activity_measurement_fields ORDER BY field_key`))
 }
 
 func measurementAssertChunkACL(t *testing.T, pool *pgxpool.Pool) {

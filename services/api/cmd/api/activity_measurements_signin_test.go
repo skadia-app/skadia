@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -156,6 +157,18 @@ func TestActivityMeasurementsAfterWebSignIn(t *testing.T) {
 	appID := uuid.New()
 	namedField := "synthetic_" + appID.String()
 	unknownField := "unknown_" + appID.String()
+	if _, err := db.Pool.Exec(t.Context(), `INSERT INTO developer_field_definitions
+		(application_id, developer_data_index, field_definition_number, field_name, units)
+		VALUES ($1, 0, 0, $2, 'C')`, appID[:], namedField); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if _, err := db.Pool.Exec(ctx, "DELETE FROM developer_field_definitions WHERE application_id = $1 AND field_name = $2", appID[:], namedField); err != nil {
+			t.Errorf("delete synthetic developer field definition: %v", err)
+		}
+	})
 	outside := sample(-2*time.Minute, 101)
 	outside.DeveloperFields = map[string]any{namedField: 33.02, unknownField: 7}
 	outside.DeveloperFieldsFormat = model.DeveloperFieldsFormatScaled
@@ -201,7 +214,7 @@ func TestActivityMeasurementsAfterWebSignIn(t *testing.T) {
 	}
 
 	t.Run("ownership-and-empty", func(t *testing.T) {
-		for _, endpoint := range []string{"streams", "streams?values=effective", "streams?values=stored"} {
+		for _, endpoint := range []string{"streams", "streams?values=effective", "streams?values=stored", "developer-fields"} {
 			body, _ := get(t, own, endpoint, "", "", http.StatusUnauthorized)
 			var denied map[string]string
 			if err := json.Unmarshal(body, &denied); err != nil || denied["error"] != "missing or invalid Authorization header" {
@@ -250,6 +263,27 @@ func TestActivityMeasurementsAfterWebSignIn(t *testing.T) {
 		}
 	})
 
+	t.Run("developer-metadata", func(t *testing.T) {
+		body, _ := get(t, own, "developer-fields", token, "", http.StatusOK)
+		var fields []database.DeveloperFieldInfo
+		if err := json.Unmarshal(body, &fields); err != nil {
+			t.Fatal(err)
+		}
+		want := map[string]database.DeveloperFieldInfo{
+			namedField:   {FieldKey: namedField, FieldName: namedField, Units: "C", AppID: hex.EncodeToString(appID[:])},
+			unknownField: {FieldKey: unknownField, FieldName: unknownField},
+		}
+		if len(fields) != len(want) {
+			t.Fatalf("unexpected developer fields: %v", fields)
+		}
+		for _, field := range fields {
+			if field != want[field.FieldKey] {
+				t.Fatalf("unexpected developer metadata: %+v", field)
+			}
+			delete(want, field.FieldKey)
+		}
+	})
+
 	t.Run("api-key-scope", func(t *testing.T) {
 		makeKey := func(scope string) string {
 			t.Helper()
@@ -265,7 +299,7 @@ func TestActivityMeasurementsAfterWebSignIn(t *testing.T) {
 		}
 		readKey := makeKey(middleware.ScopeActivitiesRead)
 		uploadKey := makeKey(middleware.ScopeActivitiesUpload)
-		for _, endpoint := range []string{"streams?values=stored"} {
+		for _, endpoint := range []string{"streams?values=stored", "developer-fields"} {
 			want, _ := get(t, own, endpoint, token, "", http.StatusOK)
 			got, _ := get(t, own, endpoint, "", readKey, http.StatusOK)
 			if !bytes.Equal(got, want) {
