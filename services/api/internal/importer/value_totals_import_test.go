@@ -832,7 +832,7 @@ func TestReplacementParserSnapshotAndGearHandoff(t *testing.T) {
 	}
 }
 
-func TestMetadataGearOnlyOnEnrichment(t *testing.T) {
+func TestOtherPlatformMetadataGearOnlyOnEnrichment(t *testing.T) {
 	e := newIVEnv(t)
 	one, two := uuid.NewString(), uuid.NewString()
 	e.exec(`INSERT INTO gear(id,user_id,name,type,scope) VALUES
@@ -842,7 +842,7 @@ func TestMetadataGearOnlyOnEnrichment(t *testing.T) {
 	id, _ := e.importNew(data, StrategySkip)
 	check := func(strategy ConflictStrategy, status, gear, source string) {
 		t.Helper()
-		res, err := e.svc.ProcessActivity(e.ctx, e.user, data, nil, ImportMetadata{ConflictStrategy: strategy, GarminActivityID: 7654321})
+		res, err := e.svc.ProcessActivity(e.ctx, e.user, data, nil, ImportMetadata{SourcePlatform: "strava", ConflictStrategy: strategy, StravaActivityID: 7654321})
 		if err != nil || res.Status != status || res.ShouldPostProcess() || res.ActivityID != id {
 			t.Fatalf("metadata result: %+v, %v", res, err)
 		}
@@ -864,6 +864,75 @@ func TestMetadataGearOnlyOnEnrichment(t *testing.T) {
 	e.exec(`UPDATE activity_gear_assignments SET source='user' WHERE activity_id=$1`, id)
 	data.ImportGearIDs, data.MaxHeartRate = []string{one}, 165
 	check(StrategyEnrichMissing, "enriched", two, "user")
+}
+
+func TestDuplicateReimportLinksGearWhenMissingAndKeepsExisting(t *testing.T) {
+	e := newIVEnv(t)
+	bike, shoes, otherBike := uuid.NewString(), uuid.NewString(), uuid.NewString()
+	e.exec(`INSERT INTO gear(id,user_id,name,type,scope) VALUES
+		($1,$4,'Road bike','bike.road','bike'),
+		($2,$4,'Ride shoes','shoes','shoes'),
+		($3,$4,'Other bike','bike','bike')`, bike, shoes, otherBike, e.user)
+
+	// Initial import had unavailable gear source, so activity has no gear and
+	// rule_unavailable_sources contains 'gear'.
+	data := &model.ActivityData{
+		FileHash: "reimport-gear-backfill", FileFormat: "fit", SportType: "cycling",
+		StartedAt: ivStart, EndedAt: ivStart.Add(time.Minute), ElapsedTimeS: 60,
+		ImportGearUnavailable: true,
+	}
+	id, _ := e.importNew(data, StrategySkip)
+	var unavailable bool
+	if err := e.db.Pool.QueryRow(e.ctx, `SELECT 'gear'=ANY(rule_unavailable_sources) FROM activities WHERE id=$1`, id).Scan(&unavailable); err != nil || !unavailable {
+		t.Fatalf("expected initial gear unavailable marker, got %v (err=%v)", unavailable, err)
+	}
+
+	// Ignoring existing activities leaves the activity without gear.
+	data.ImportGearUnavailable = false
+	data.ImportGearIDs = []string{bike, shoes}
+	res, err := e.svc.ProcessActivity(e.ctx, e.user, data, nil, ImportMetadata{SourcePlatform: "garmin", ConflictStrategy: StrategySkip})
+	if err != nil || res.Status != "skipped" || res.ShouldPostProcess() || res.ActivityID != id {
+		t.Fatalf("ignored duplicate = %+v, err=%v", res, err)
+	}
+	if assigned, err := e.db.ListActivityGearAssignments(e.ctx, e.user, id); err != nil || len(assigned) != 0 {
+		t.Fatalf("ignored duplicate received gear %#v: %v", assigned, err)
+	}
+
+	// A plain re-import without metadata changes links the resolved gear
+	// (primary + worn) and clears the stale 'gear' marker.
+	res, err = e.svc.ProcessActivity(e.ctx, e.user, data, nil, ImportMetadata{SourcePlatform: "garmin", ConflictStrategy: StrategyEnrichMissing})
+	if err != nil || res.Status != "enriched" || res.ShouldPostProcess() || res.ActivityID != id {
+		t.Fatalf("backfill result = %+v, err=%v", res, err)
+	}
+	assigned, err := e.db.ListActivityGearAssignments(e.ctx, e.user, id)
+	if err != nil {
+		t.Fatalf("ListActivityGearAssignments: %v", err)
+	}
+	roles := map[string]string{}
+	for _, a := range assigned {
+		roles[a.GearID] = a.RoleKey
+	}
+	if len(assigned) != 2 || roles[bike] != "primary" || roles[shoes] != "worn" {
+		t.Fatalf("backfilled roles = %#v, want bike=primary and shoes=worn", roles)
+	}
+	if err := e.db.Pool.QueryRow(e.ctx, `SELECT 'gear'=ANY(rule_unavailable_sources) FROM activities WHERE id=$1`, id).Scan(&unavailable); err != nil || unavailable {
+		t.Fatalf("expected gear unavailable marker cleared, got %v (err=%v)", unavailable, err)
+	}
+
+	// Subsequent re-import with a different gear leaves the activity untouched
+	// because it already has gear.
+	data.ImportGearIDs = []string{otherBike}
+	res, err = e.svc.ProcessActivity(e.ctx, e.user, data, nil, ImportMetadata{SourcePlatform: "garmin", ConflictStrategy: StrategyEnrichMissing})
+	if err != nil || res.Status != "skipped" {
+		t.Fatalf("already-geared re-import = %+v (err=%v), want skipped", res, err)
+	}
+	assigned, err = e.db.ListActivityGearAssignments(e.ctx, e.user, id)
+	if err != nil {
+		t.Fatalf("ListActivityGearAssignments after skip: %v", err)
+	}
+	if len(assigned) != 2 || assigned[0].GearID != bike {
+		t.Fatalf("already-geared assignments changed to %#v", assigned)
+	}
 }
 
 func TestNewImportGearHandoffExpiresAndRetryResumes(t *testing.T) {

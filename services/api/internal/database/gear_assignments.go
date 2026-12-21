@@ -199,6 +199,35 @@ func importedGearCandidates(ctx context.Context, tx pgx.Tx, userID string, gearI
 	return items, nil
 }
 
+// BackfillActivityGear links imported gear to an activity without any gear
+// and refreshes usage without delivering rules. The activity is locked before
+// the callback, whose own statement therefore sees assignments committed while
+// waiting. Multisport recordings and their legs stay as they are.
+func (db *DB) BackfillActivityGear(ctx context.Context, userID, activityID string, gearIDs []string) (bool, error) {
+	if len(gearIDs) == 0 {
+		return false, nil
+	}
+	linked := false
+	err := db.changeAndRefreshKnownUsage(ctx, userID, activityID, gearIDs, false, func(tx pgx.Tx) (bool, error) {
+		var eligible bool
+		err := tx.QueryRow(ctx, `
+			SELECT parent_id IS NULL AND sport_type IS DISTINCT FROM 'multisport'
+			       AND NOT EXISTS (SELECT FROM activity_gear_assignments WHERE activity_id=a.id)
+			  FROM activities a WHERE a.id=$1 AND a.user_id=$2`, activityID, userID).Scan(&eligible)
+		if err != nil {
+			return false, fmt.Errorf("check activity for gear backfill: %w", err)
+		}
+		if !eligible {
+			return false, nil
+		}
+		// The assignment trigger clears the unavailable gear source with the
+		// primary write. A failed usage refresh rolls that back as well.
+		linked, err = linkImportedGearTx(ctx, tx, userID, activityID, gearIDs)
+		return linked, err
+	})
+	return linked && err == nil, err
+}
+
 func setAutomaticPrimaryGear(ctx context.Context, q Querier, activityID, userID, gearID, source string, onlyIfUnset bool) (changed bool, oldGearID string, err error) {
 	if gearID == "" {
 		return false, "", fmt.Errorf("SetPrimaryGearForActivityRespectingUserTx: gearID must not be empty")

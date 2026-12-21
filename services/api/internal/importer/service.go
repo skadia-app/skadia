@@ -938,7 +938,11 @@ func (s *Service) ProcessActivity(ctx context.Context, userID string, data *mode
 			existing, dbErr := s.DB.CheckDuplicate(ctx, userID, data.FileHash)
 			if dbErr == nil && existing != nil {
 				slog.Info("concurrent duplicate upload resolved via unique constraint", "existing", existing.ID)
-				meta.ConflictStrategy = StrategySkip
+				// The other import wrote this very file. Never replace it, but
+				// still add what only this import knows, such as its gear.
+				if meta.ConflictStrategy == StrategyReplaceAll {
+					meta.ConflictStrategy = StrategyEnrichMissing
+				}
 				return s.processDuplicate(ctx, userID, existing.ID, data, meta)
 			}
 			slog.Warn("unique constraint fired but conflicting activity not found", "user_id", userID, "constraint", pgErr.ConstraintName)
@@ -1035,7 +1039,7 @@ func (s *Service) processDuplicate(ctx context.Context, userID, id string, data 
 	}
 	switch meta.ConflictStrategy {
 	case StrategySkip:
-		return s.finishMetadataImport(ctx, userID, result, data.ImportGearIDs)
+		return s.finishMetadataImport(ctx, userID, result, meta, data)
 	case StrategyReplaceAll:
 		result.Status = "replaced"
 	default:
@@ -1052,7 +1056,7 @@ func (s *Service) processDuplicate(ctx context.Context, userID, id string, data 
 				result.Status = "enriched"
 			}
 
-			return s.finishMetadataImport(ctx, userID, result, data.ImportGearIDs)
+			return s.finishMetadataImport(ctx, userID, result, meta, data)
 		}
 		result.Status = "enriched"
 	}
@@ -1063,14 +1067,32 @@ func (s *Service) processDuplicate(ctx context.Context, userID, id string, data 
 	return result, nil
 }
 
-// finishMetadataImport runs under the duplicate's activity lock. An actual
-// metadata enrichment may bring gear assignments without a new stream.
-// Keep user assignments and refresh all items without delivering gear rules.
-func (s *Service) finishMetadataImport(ctx context.Context, userID string, result *ActivityResult, gearIDs []string) (*ActivityResult, error) {
-	if len(gearIDs) == 0 || result.Status != "enriched" {
+// finishMetadataImport runs under the duplicate's activity lock. A Garmin
+// duplicate can fill an empty gear list regardless of metadata changes, unless
+// the user chose to ignore existing activities. Otherwise only an actual
+// metadata enrichment brings gear without a new stream. Keep user assignments
+// and refresh all items without delivering gear rules.
+func (s *Service) finishMetadataImport(ctx context.Context, userID string, result *ActivityResult, meta ImportMetadata, data *model.ActivityData) (*ActivityResult, error) {
+	if len(data.ImportGearIDs) == 0 {
 		return result, nil
 	}
-	if err := s.DB.BeginRuleGearImport(ctx, userID, result.ActivityID, gearIDs...); err != nil {
+	if meta.SourcePlatform == "garmin" {
+		if meta.ConflictStrategy == StrategySkip {
+			return result, nil
+		}
+		changed, err := s.DB.BackfillActivityGear(ctx, userID, result.ActivityID, data.ImportGearIDs)
+		if err != nil {
+			return nil, fmt.Errorf("backfill activity gear: %w", err)
+		}
+		if changed {
+			result.Status = "enriched"
+		}
+		return result, nil
+	}
+	if result.Status != "enriched" {
+		return result, nil
+	}
+	if err := s.DB.BeginRuleGearImport(ctx, userID, result.ActivityID, data.ImportGearIDs...); err != nil {
 		return nil, fmt.Errorf("assign metadata gear: %w", err)
 	}
 	if err := s.DB.SetRuleSourcesUnavailable(ctx, userID, result.ActivityID, false, "gear"); err != nil {

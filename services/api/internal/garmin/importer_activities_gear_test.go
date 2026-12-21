@@ -721,6 +721,176 @@ func TestActivitiesImporterLinksMultipleGearItemsBySportFit(t *testing.T) {
 	}
 }
 
+func TestActivitiesImporterReimportBackfillsMissingGearOnly(t *testing.T) {
+	t1 := time.Date(2026, 7, 1, 8, 0, 0, 0, time.UTC)
+	t2 := time.Date(2026, 7, 2, 8, 0, 0, 0, time.UTC)
+	t3 := time.Date(2026, 7, 3, 8, 0, 0, 0, time.UTC)
+
+	db, userID := garminGearTestDB(t)
+	ctx := context.Background()
+	svc := importer.NewService(db, nil, nil)
+	t.Cleanup(svc.Close)
+
+	dir := t.TempDir()
+	writeGarminActivitiesZip(t, dir, map[string][]byte{
+		"athlete@example.com_9920001_ride1.tcx": syntheticTCX("Biking", t1),
+		"athlete@example.com_9920002_ride2.tcx": syntheticTCX("Biking", t2),
+		"athlete@example.com_9920003_ride3.tcx": syntheticTCX("Biking", t3),
+	})
+	writeGarminFitnessFile(t, dir, "athlete_summarizedActivities.json", fmt.Sprintf(`[{
+		"summarizedActivitiesExport": [
+			{"activityId": 5200001, "startTimeGmt": %d},
+			{"activityId": 5200002, "startTimeGmt": %d},
+			{"activityId": 5200003, "startTimeGmt": %d}
+		]
+	}]`, t1.UnixMilli(), t2.UnixMilli(), t3.UnixMilli()))
+	// First import uses a malformed gearActivityDTOs file to simulate an
+	// earlier import before grouped assignments worked.
+	writeGarminFitnessFile(t, dir, "athlete_gear.json", `[{
+		"gearDTOS": [
+			{"gearPk": 1001, "uuid": "aaaa9999-1111-1111-1111-111111111111", "gearTypeName": "Bike", "gearStatusName": "active", "customMakeModel": "Export Bike"},
+			{"gearPk": 1002, "uuid": "bbbb9999-2222-2222-2222-222222222222", "gearTypeName": "Shoes", "gearStatusName": "active", "customMakeModel": "Export Shoes"}
+		],
+		"gearActivityDTOs": {
+			"1001": [{"gearPk": 1001}]
+		}
+	}]`)
+
+	params := ImportParams{
+		DB:            db,
+		UserID:        userID,
+		Source:        NewDirSource(dir),
+		ImportService: svc,
+	}
+	if res, err := (&GearImporter{}).Import(ctx, params); err != nil || res.Imported != 2 {
+		t.Fatalf("initial GearImporter.Import = %+v (err=%v)", res, err)
+	}
+	if res, err := (&ActivitiesImporter{}).Import(ctx, params); err != nil || res.Imported != 3 || len(res.Errors) != 0 {
+		t.Fatalf("initial ActivitiesImporter.Import = %+v (err=%v)", res, err)
+	}
+
+	act1, err := db.GetActivityIDByGarminID(ctx, userID, 5200001)
+	if err != nil {
+		t.Fatalf("get act1: %v", err)
+	}
+	act2, err := db.GetActivityIDByGarminID(ctx, userID, 5200002)
+	if err != nil {
+		t.Fatalf("get act2: %v", err)
+	}
+	act3, err := db.GetActivityIDByGarminID(ctx, userID, 5200003)
+	if err != nil {
+		t.Fatalf("get act3: %v", err)
+	}
+
+	// Manually assign a different bike to act2 (primary) and a pair of shoes to
+	// act3 (worn only, no primary) so both must be left untouched on re-import.
+	userBike, err := db.CreateGear(ctx, userID, &model.GearCreate{Name: "Manual Bike", Type: "bike"})
+	if err != nil {
+		t.Fatalf("CreateGear userBike: %v", err)
+	}
+	if _, err := db.SetActivityPrimaryGear(ctx, userID, act2, userBike.ID); err != nil {
+		t.Fatalf("SetActivityPrimaryGear act2: %v", err)
+	}
+	userShoes, err := db.CreateGear(ctx, userID, &model.GearCreate{Name: "Manual Shoes", Type: "shoes"})
+	if err != nil {
+		t.Fatalf("CreateGear userShoes: %v", err)
+	}
+	if _, err := db.AddActivityGearAssignment(ctx, userID, act3, userShoes.ID, "worn"); err != nil {
+		t.Fatalf("AddActivityGearAssignment act3: %v", err)
+	}
+
+	// Confirm act1 starts with no gear and a stale 'gear' unavailable marker.
+	var act1Unavailable bool
+	if err := db.Pool.QueryRow(ctx, `SELECT 'gear'=ANY(rule_unavailable_sources) FROM activities WHERE id=$1`, act1).Scan(&act1Unavailable); err != nil || !act1Unavailable {
+		t.Fatalf("act1 initial gear unavailable = %v (err=%v), want true", act1Unavailable, err)
+	}
+
+	// Replace athlete_gear.json with a valid grouped file and re-import.
+	writeGarminFitnessFile(t, dir, "athlete_gear.json", `[{
+		"gearDTOS": [
+			{"gearPk": 1001, "uuid": "aaaa9999-1111-1111-1111-111111111111", "gearTypeName": "Bike", "gearStatusName": "active", "customMakeModel": "Export Bike"},
+			{"gearPk": 1002, "uuid": "bbbb9999-2222-2222-2222-222222222222", "gearTypeName": "Shoes", "gearStatusName": "active", "customMakeModel": "Export Shoes"}
+		],
+		"gearActivityDTOs": {
+			"1001": [
+				{"activityId": 5200001, "gearPk": 1001},
+				{"activityId": 5200002, "gearPk": 1001},
+				{"activityId": 5200003, "gearPk": 1001}
+			],
+			"1002": [
+				{"activityId": 5200001, "gearPk": 1002}, {"activityId": 5200001, "gearPk": 1002}
+			]
+		}
+	}]`)
+
+	// The stored sport was corrected after the original ride was imported.
+	if _, err := db.Pool.Exec(ctx, `UPDATE activities SET sport_type='running',sub_type=NULL WHERE id=$1`, act1); err != nil {
+		t.Fatal(err)
+	}
+	reimportRes, err := (&ActivitiesImporter{}).Import(ctx, params)
+	if err != nil || reimportRes.Imported != 0 || len(reimportRes.Errors) != 0 {
+		t.Fatalf("re-import ActivitiesImporter.Import = %+v (err=%v), want 0 imported, 0 errors", reimportRes, err)
+	}
+
+	exportBikeID, err := db.FindGearIDByGarminID(ctx, userID, "aaaa9999-1111-1111-1111-111111111111")
+	if err != nil {
+		t.Fatalf("find exportBike: %v", err)
+	}
+	exportShoesID, err := db.FindGearIDByGarminID(ctx, userID, "bbbb9999-2222-2222-2222-222222222222")
+	if err != nil {
+		t.Fatalf("find exportShoes: %v", err)
+	}
+
+	// act1 (no gear before): ranked for the stored run, with shoes primary,
+	// stale 'gear' unavailable marker cleared.
+	act1Assigned, err := db.ListActivityGearAssignments(ctx, userID, act1)
+	if err != nil {
+		t.Fatalf("list act1 gear: %v", err)
+	}
+	act1Roles := map[string]string{}
+	for _, a := range act1Assigned {
+		act1Roles[a.GearID] = a.RoleKey
+	}
+	if len(act1Assigned) != 2 || act1Roles[exportBikeID] != "additional" || act1Roles[exportShoesID] != "primary" {
+		t.Fatalf("act1 gear = %#v, want exportBike=additional and exportShoes=primary", act1Assigned)
+	}
+	if err := db.Pool.QueryRow(ctx, `SELECT 'gear'=ANY(rule_unavailable_sources) FROM activities WHERE id=$1`, act1).Scan(&act1Unavailable); err != nil || act1Unavailable {
+		t.Fatalf("act1 gear unavailable after re-import = %v (err=%v), want false", act1Unavailable, err)
+	}
+
+	if res, err := (&ActivitiesImporter{}).Import(ctx, params); err != nil || res.Skipped != 3 || len(res.Errors) != 0 {
+		t.Fatalf("repeat import: %+v %v", res, err)
+	}
+	for _, gearID := range []string{exportBikeID, exportShoesID} {
+		var ok bool
+		err := db.Pool.QueryRow(ctx, `SELECT g.total_activities=1 AND g.total_time_s=a.elapsed_time_s
+			AND g.total_moving_time_s=coalesce(a.moving_time_s,0) AND g.total_distance_m=coalesce(a.distance_m,0)
+			AND g.total_elevation_gain_m=coalesce(a.elevation_gain_m,0) AND g.total_elevation_loss_m=coalesce(a.elevation_loss_m,0)
+			FROM activities a JOIN gear g ON g.user_id=a.user_id WHERE a.id=$1 AND g.id=$2`, act1, gearID).Scan(&ok)
+		if err != nil || !ok {
+			t.Errorf("repeat usage mismatch: %v", err)
+		}
+	}
+
+	// act2 (already had userBike): left alone.
+	act2Assigned, err := db.ListActivityGearAssignments(ctx, userID, act2)
+	if err != nil {
+		t.Fatalf("list act2 gear: %v", err)
+	}
+	if len(act2Assigned) != 1 || act2Assigned[0].GearID != userBike.ID || act2Assigned[0].RoleKey != "primary" {
+		t.Fatalf("act2 gear = %#v, want manual bike untouched", act2Assigned)
+	}
+
+	// act3 (already had userShoes as worn): left alone.
+	act3Assigned, err := db.ListActivityGearAssignments(ctx, userID, act3)
+	if err != nil {
+		t.Fatalf("list act3 gear: %v", err)
+	}
+	if len(act3Assigned) != 1 || act3Assigned[0].GearID != userShoes.ID || act3Assigned[0].RoleKey != "worn" {
+		t.Fatalf("act3 gear = %#v, want manual shoes untouched", act3Assigned)
+	}
+}
+
 // Two accounts can hold the same export identifiers, for example after a
 // restored backup. Each import resolves only the gear of its own account.
 func TestGarminActivityGearStaysWithOwner(t *testing.T) {
