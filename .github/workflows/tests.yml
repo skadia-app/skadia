@@ -653,6 +653,11 @@ jobs:
         working-directory: frontend
         run: npm run build
 
+      - name: Verify web licenses
+        run: |
+          python3 -m unittest discover -s scripts/legal -p 'test_verify_web.py'
+          python3 scripts/legal/verify_web.py frontend/dist
+
   frontend-tests:
     # No matrix value in the name, see go-tests; GitHub appends the shard.
     name: Tests / Frontend tests

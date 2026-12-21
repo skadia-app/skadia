@@ -74,3 +74,5 @@ frontend/src/lib/ruleCatalog.generated.ts linguist-generated=true
 
 # Preserve upstream license bytes, including terminal blank lines.
 frontend/legal/*.txt -text whitespace=-blank-at-eof
+# Preserve the original spacing of the pinned license text.
+frontend/legal/content-disposition.txt whitespace=-blank-at-eol,-blank-at-eof
