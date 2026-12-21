@@ -44,15 +44,19 @@ func (db *DB) ReprocessStoredTimes(ctx context.Context, userID, id string, expec
 		if err != nil {
 			return err
 		}
-		if info == nil || info.ReprocessOriginal != expected || info.ImportPending || info.FileID != "" || info.ParentFileID != "" || info.SportType == "multisport" {
+		if info == nil || info.ReprocessOriginal != expected || info.ImportPending || info.FileID != "" || info.ParentFileID != "" {
 			return errors.New("recording unavailable for stored replay")
 		}
 		var start time.Time
 		var end *time.Time
 		var elapsed, timer *int
-		if err := tx.QueryRow(ctx, `SELECT started_at, ended_at, elapsed_time_s, timer_time_s
-			FROM activities WHERE id=$1 AND user_id=$2`, id, userID).Scan(&start, &end, &elapsed, &timer); err != nil {
+		var hasLegs bool
+		if err := tx.QueryRow(ctx, `SELECT a.started_at, a.ended_at, a.elapsed_time_s, a.timer_time_s, `+multisportParentSQL+`
+			FROM activities a WHERE a.id=$1 AND a.user_id=$2`, id, userID).Scan(&start, &end, &elapsed, &timer, &hasLegs); err != nil {
 			return err
+		}
+		if hasLegs {
+			return errors.New("multisport totals come from the legs")
 		}
 		if end == nil || end.Before(start) || end.Equal(start) && elapsed != nil && *elapsed > 0 {
 			edits, err := ListActivityWindowEditsTx(ctx, tx, id, userID)

@@ -227,11 +227,16 @@ func (r *activityRecompute) replayStored(ctx context.Context, scope map[string]b
 		return errReprocessPending
 	}
 	remaining := expandRecomputeScopeLeaves(scope)
+	aggregated := false
 	if info.SportType == "multisport" {
-		if err := db.AggregateParentMetrics(ctx, r.activityID); err != nil {
+		if aggregated, err = db.AggregateParentMetrics(ctx, r.activityID); err != nil {
 			return err
 		}
-	} else {
+	}
+	// A manual multisport entry has no legs. Its own values are repaired like
+	// those of any other activity without a file. An imported parent whose
+	// legs were all deleted has nothing left to rebuild.
+	if !aggregated && (info.SportType != "multisport" || info.FileID == "") {
 		if info.FileID != "" || info.ParentFileID != "" {
 			return errReprocessChanged
 		}

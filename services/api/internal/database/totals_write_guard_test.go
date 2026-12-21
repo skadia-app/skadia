@@ -53,6 +53,8 @@ var totalsWriterExceptions = []totalsWriterException{
 		"initial INSERT of a multisport child; the import runs ApplyActivityTotals for it like for insertActivityOnQuerier"},
 	{"internal/database/activities_parent.go", "aggregateParentMetrics",
 		"a multisport parent holds the sum of its children; the write path leaves parents unchanged (no check)"},
+	{"internal/database/activity_delete.go", "updateParentsAfterDeleteTx",
+		"clears the sum of the children of a multisport parent whose last child was deleted; the write path leaves parents unchanged (no check)"},
 	{"internal/handler/fusion_merge_metadata.go", "createMergedActivity",
 		"initial INSERT of a merged activity as a copy of its metadata source; the merge stores its totals through ApplyActivityTotalsTx in the same transaction"},
 	{"internal/handler/activity_edit_ops.go", "splitActivityTx",

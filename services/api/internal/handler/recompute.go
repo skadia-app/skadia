@@ -240,7 +240,19 @@ func (h *Handler) runMultisportRecompute(jobID, parentID, userID string, childre
 	}
 	_ = h.DB.UpdateBackgroundJobPhase(ctx, jobID, "Zusammenfassen")
 	_ = h.DB.UpdateBackgroundJobProgress(ctx, jobID, int64(len(children)))
-	if aggrErr := h.DB.AggregateParentMetrics(ctx, parentID); aggrErr != nil {
+	aggregated, aggrErr := h.DB.AggregateParentMetrics(ctx, parentID)
+	if aggrErr == nil && !aggregated && flags.doMetrics {
+		// A manual entry without legs only carries its own values.
+		run := activityRecompute{h: h, activityID: parentID, userID: userID, scope: flags}
+		parentScope := expandRecomputeScopeLeaves(scope)
+		// The parent title is refreshed below, once, after its values.
+		delete(parentScope, "auto_title")
+		aggrErr = run.replayStored(ctx, parentScope)
+		if aggrErr == nil {
+			partial.add(run.skipped)
+		}
+	}
+	if aggrErr != nil {
 		failures++
 		slog.Warn("reprocess multisport: aggregate failed", "id", parentID, "error", aggrErr)
 	}

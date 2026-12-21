@@ -623,7 +623,7 @@ func (db *DB) CreateMultisportGroup(ctx context.Context, parent *model.Activity,
 	if tag.RowsAffected() != int64(len(activityIDs)) {
 		return pgx.ErrNoRows
 	}
-	if err := aggregateParentMetrics(ctx, tx, parent.ID); err != nil {
+	if _, err := aggregateParentMetrics(ctx, tx, parent.ID); err != nil {
 		return err
 	}
 	return tx.Commit(ctx)
@@ -631,22 +631,27 @@ func (db *DB) CreateMultisportGroup(ctx context.Context, parent *model.Activity,
 
 // AggregateParentMetrics serializes parent refreshes. The child totals,
 // windows and timer transitions below all come from one statement snapshot.
-func (db *DB) AggregateParentMetrics(ctx context.Context, parentID string) error {
+// It reports false and changes nothing for an activity without legs, such as
+// a manual multisport entry: its totals are its own.
+func (db *DB) AggregateParentMetrics(ctx context.Context, parentID string) (aggregated bool, err error) {
 	if err := pgx.BeginFunc(ctx, db.Pool, func(tx pgx.Tx) error {
-		return aggregateParentMetrics(ctx, tx, parentID)
-	}); err != nil {
+		aggregated, err = aggregateParentMetrics(ctx, tx, parentID)
 		return err
+	}); err != nil || !aggregated {
+		return false, err
 	}
-	return db.refreshGearUsageForActivity(ctx, parentID)
+	return true, db.refreshGearUsageForActivity(ctx, parentID)
 }
 
-func aggregateParentMetrics(ctx context.Context, tx pgx.Tx, parentID string) error {
+// aggregateParentMetrics writes the parent's totals from its legs and reports
+// whether it has any.
+func aggregateParentMetrics(ctx context.Context, tx pgx.Tx, parentID string) (bool, error) {
 	var userID string
 	if err := tx.QueryRow(ctx, `SELECT user_id FROM activities WHERE id=$1 FOR NO KEY UPDATE`, parentID).Scan(&userID); err != nil {
-		return err
+		return false, err
 	}
 	rows, err := tx.Query(ctx, `
-  SELECT a.started_at, COALESCE(a.ended_at,a.started_at+COALESCE(a.elapsed_time_s,0)*interval '1 second'),
+  SELECT a.started_at, `+activitytime.StoredEndSQL+`,
          a.timer_time_s, a.moving_time_s, e.at, e.types,
          SUM(a.distance_m) OVER (), SUM(a.elevation_gain_m) OVER (),
          SUM(a.elevation_loss_m) OVER (), SUM(a.total_calories) OVER (),
@@ -664,7 +669,7 @@ func aggregateParentMetrics(ctx context.Context, tx pgx.Tx, parentID string) err
     AND NOT EXISTS (SELECT FROM activity_fusion_memberships m
       WHERE m.merged_id=a.parent_id AND m.source_id=a.id AND m.user_id=a.user_id)`, parentID, userID, valueCheckEventTimer)
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer rows.Close()
 	var windows []activitytime.Source
@@ -678,7 +683,7 @@ func aggregateParentMetrics(ctx context.Context, tx pgx.Tx, parentID string) err
 		var times []time.Time
 		var types []int16
 		if err := rows.Scan(&s.Start, &s.End, &s.Timer, &moving, &times, &types, &distance, &gain, &loss, &calories, &indoor, &electric, &virtual, &gps); err != nil {
-			return err
+			return false, err
 		}
 		for i, t := range times {
 			s.Events = append(s.Events, model.EventRecord{Timestamp: t, EventType: types[i]})
@@ -689,13 +694,13 @@ func aggregateParentMetrics(ctx context.Context, tx pgx.Tx, parentID string) err
 		}
 	}
 	if err := rows.Err(); err != nil {
-		return err
+		return false, err
+	}
+	if len(windows) == 0 {
+		return false, nil
 	}
 	window, _ := activitytime.Combine(windows)
-	var elapsed, moving *int
-	if len(windows) > 0 {
-		elapsed = new(window.Elapsed())
-	}
+	var moving *int
 	if len(movement) > 0 {
 		moving = new(activitytime.Moving(movement))
 	}
@@ -705,6 +710,6 @@ func aggregateParentMetrics(ctx context.Context, tx pgx.Tx, parentID string) err
    distance_m=$7,elevation_gain_m=$8,elevation_loss_m=$9,total_calories=$10,
    is_indoor=$11,is_electric=$12,is_virtual=$13,exclude_from_heatmap=$13,has_gps=$14
   WHERE id=$1 AND user_id=$15`, parentID, nilIfZeroTime(window.Start), nilIfZeroTime(window.End),
-		elapsed, window.Timer, moving, distance, gain, loss, calories, indoor, electric, virtual, gps, userID)
-	return err
+		window.Elapsed(), window.Timer, moving, distance, gain, loss, calories, indoor, electric, virtual, gps, userID)
+	return err == nil, err
 }

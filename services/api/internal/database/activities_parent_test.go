@@ -95,7 +95,7 @@ func TestAggregateParentMetricsRollsUpModifiers(t *testing.T) {
 		}
 	}
 
-	if err := db.AggregateParentMetrics(ctx, parentID); err != nil {
+	if _, err := db.AggregateParentMetrics(ctx, parentID); err != nil {
 		t.Fatalf("AggregateParentMetrics: %v", err)
 	}
 	parent, err := db.GetActivity(ctx, parentID)
@@ -200,7 +200,7 @@ func TestAggregateParentMetricsRecordingWindow(t *testing.T) {
 	}
 	check := func(elapsed, moving int, timer *int) {
 		t.Helper()
-		if err := db.AggregateParentMetrics(ctx, parent); err != nil {
+		if _, err := db.AggregateParentMetrics(ctx, parent); err != nil {
 			t.Fatal(err)
 		}
 		var ok bool
@@ -220,4 +220,62 @@ func TestAggregateParentMetricsRecordingWindow(t *testing.T) {
 	check(3700, 1000, new(980))
 	add(3800, 100, nil)
 	check(3900, 1100, nil)
+}
+
+func TestDeletedLegLeavesParentTotals(t *testing.T) {
+	db, uid := activitiesParentTestDB(t)
+	ctx := t.Context()
+	start := time.Date(2025, 3, 1, 6, 0, 0, 0, time.UTC)
+	parent := uuid.NewString()
+	if err := db.InsertMultisportParent(ctx, &model.Activity{ID: parent, UserID: uid, SportType: "multisport", StartedAt: start}); err != nil {
+		t.Fatal(err)
+	}
+	var legs []string
+	for i, meters := range []float64{1000, 20000, 5000} {
+		at := start.Add(time.Duration(i) * time.Hour)
+		leg, err := db.InsertActivityWithParent(ctx, uid, &model.ActivityData{SportType: "running", StartedAt: at, EndedAt: at.Add(30 * time.Minute),
+			ElapsedTimeS: 1800, MovingTimeS: 1700, TimerTimeS: new(1750), DistanceM: meters}, parent)
+		if err != nil {
+			t.Fatal(err)
+		}
+		legs = append(legs, leg.ID)
+	}
+	if _, err := db.AggregateParentMetrics(ctx, parent); err != nil {
+		t.Fatal(err)
+	}
+	gear := insertGearForUsageTest(t, db, uid, "Parent gear")
+	if _, err := db.Pool.Exec(ctx, `INSERT INTO activity_gear_assignments(user_id,activity_id,gear_id,role_key,source) VALUES($1,$2,$3,'primary','manual')`, uid, parent, gear); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.UpdateGearStatsOwnerVerified(ctx, gear); err != nil {
+		t.Fatal(err)
+	}
+	check := func(label string, distance, elapsed, gearDistance, gearSeconds float64) {
+		t.Helper()
+		var d, e, gd, gs float64
+		if err := db.Pool.QueryRow(ctx, `SELECT COALESCE(a.distance_m,-1),COALESCE(a.elapsed_time_s,-1),g.total_distance_m,g.total_time_s
+			FROM activities a, gear g WHERE a.id=$1 AND g.id=$2`, parent, gear).Scan(&d, &e, &gd, &gs); err != nil {
+			t.Fatal(err)
+		}
+		if d != distance || e != elapsed || gd != gearDistance || gs != gearSeconds {
+			t.Fatalf("%s: parent %v m %v s, gear %v m %v s; want %v %v %v %v", label, d, e, gd, gs, distance, elapsed, gearDistance, gearSeconds)
+		}
+	}
+	// Gear hours follow the timer; the parent's duration has long breaks.
+	check("all legs", 26000, 9000, 26000, 5250)
+	if err := db.DeleteActivity(ctx, uid, legs[2]); err != nil {
+		t.Fatal(err)
+	}
+	check("two legs", 21000, 5400, 21000, 3500)
+	if _, err := db.DeleteActivities(ctx, uid, legs[:1]); err != nil {
+		t.Fatal(err)
+	}
+	check("one leg", 20000, 1800, 20000, 1750)
+	if _, err := db.DeleteActivities(ctx, uid, legs[1:2]); err != nil {
+		t.Fatal(err)
+	}
+	check("no legs", -1, -1, 0, 0)
+	if aggregated, err := db.AggregateParentMetrics(ctx, parent); err != nil || aggregated {
+		t.Fatalf("aggregated=%v err=%v without legs", aggregated, err)
+	}
 }

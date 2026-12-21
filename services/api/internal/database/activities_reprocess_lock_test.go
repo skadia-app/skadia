@@ -2,26 +2,45 @@ package database
 
 import (
 	"context"
+	"fmt"
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
-// A multisport delete locks the activity and its legs in ID order. The
-// reprocess of a leg must follow the same order in both directions.
-func TestReprocessLocksLegAndParentInIDOrder(t *testing.T) {
+// Reprocessing a leg and deleting it both need the leg and its parent. Each
+// must lock the lower ID first, whichever of the two it is.
+func TestLegAndParentAreLockedInIDOrder(t *testing.T) {
 	db, userID := activitiesParentTestDB(t)
 	low, high := uuid.NewString(), uuid.NewString()
 	if high < low {
 		low, high = high, low
 	}
 	start := time.Date(2026, 1, 3, 8, 0, 0, 0, time.UTC)
-	for _, tc := range []struct{ name, parent, leg string }{
-		{"parent first", low, high},
-		{"leg first", high, low},
+	reprocess := func(ctx context.Context, tx pgx.Tx, leg string) error {
+		_, err := LockReprocessInfoTx(ctx, tx, userID, leg)
+		return err
+	}
+	remove := func(ctx context.Context, tx pgx.Tx, leg string) error {
+		targets, err := lockOwnedActivityDeleteTargets(ctx, tx, userID, []string{leg})
+		if err == nil && !slices.Equal(targets, []string{leg}) {
+			err = fmt.Errorf("delete targets %v, want only the leg", targets)
+		}
+		return err
+	}
+	for _, tc := range []struct {
+		name, parent, leg string
+		lock              func(context.Context, pgx.Tx, string) error
+	}{
+		{"reprocess, parent lower", low, high, reprocess},
+		{"reprocess, leg lower", high, low, reprocess},
+		{"delete, parent lower", low, high, remove},
+		{"delete, leg lower", high, low, remove},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
@@ -37,14 +56,14 @@ func TestReprocessLocksLegAndParentInIDOrder(t *testing.T) {
 				_, _ = db.Pool.Exec(context.Background(), `DELETE FROM activities WHERE id = ANY($1::uuid[])`, []string{tc.parent, tc.leg})
 			})
 
-			remover, err := db.Pool.Begin(ctx)
+			other, err := db.Pool.Begin(ctx)
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer func() { _ = remover.Rollback(context.WithoutCancel(ctx)) }()
+			defer func() { _ = other.Rollback(context.WithoutCancel(ctx)) }()
 			lock := `SELECT pg_backend_pid() FROM activities WHERE id=$1 FOR UPDATE`
 			var pid int
-			if err := remover.QueryRow(ctx, lock, low).Scan(&pid); err != nil {
+			if err := other.QueryRow(ctx, lock, low).Scan(&pid); err != nil {
 				t.Fatal(err)
 			}
 
@@ -56,8 +75,7 @@ func TestReprocessLocksLegAndParentInIDOrder(t *testing.T) {
 					return
 				}
 				defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
-				_, err = LockReprocessInfoTx(ctx, tx, userID, tc.leg)
-				done <- err
+				done <- tc.lock(ctx, tx, tc.leg)
 			}()
 			for blocked := false; !blocked; time.Sleep(10 * time.Millisecond) {
 				if err := db.Pool.QueryRow(ctx, `SELECT EXISTS (SELECT FROM pg_stat_activity
@@ -66,10 +84,10 @@ func TestReprocessLocksLegAndParentInIDOrder(t *testing.T) {
 				}
 			}
 			// Whoever waits for the lower ID must not hold the higher one.
-			if err := remover.QueryRow(ctx, lock+` NOWAIT`, high).Scan(&pid); err != nil {
-				t.Errorf("reprocess holds the later row while it waits: %v", err)
+			if err := other.QueryRow(ctx, lock+` NOWAIT`, high).Scan(&pid); err != nil {
+				t.Errorf("the higher row is held while waiting: %v", err)
 			}
-			if err := remover.Rollback(ctx); err != nil {
+			if err := other.Rollback(ctx); err != nil {
 				t.Fatal(err)
 			}
 			if err := <-done; err != nil {

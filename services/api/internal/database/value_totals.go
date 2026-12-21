@@ -310,7 +310,7 @@ func (db *DB) afterEffectiveTotalsChange(ctx context.Context, ch TotalsChange) e
 		return fmt.Errorf("invalidate analytics cache: %w", err)
 	}
 	if ch.ParentID != "" && ctx.Value(deferredParentMetricsKey{}) != ch.ParentID {
-		if err := db.AggregateParentMetrics(ctx, ch.ParentID); err != nil {
+		if _, err := db.AggregateParentMetrics(ctx, ch.ParentID); err != nil {
 			return fmt.Errorf("aggregate parent metrics: %w", err)
 		}
 	}

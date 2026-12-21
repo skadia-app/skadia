@@ -335,7 +335,7 @@ func (s *Service) ProcessMultisport(
 			return nil, err
 		}
 	}
-	if err := s.DB.AggregateParentMetrics(ctx, parent.ID); err != nil {
+	if _, err := s.DB.AggregateParentMetrics(ctx, parent.ID); err != nil {
 		return nil, fmt.Errorf("aggregate multisport metrics: %w", err)
 	}
 	if err := s.DB.SetRuleSourcesUnavailable(ctx, userID, parent.ID, false, "totals"); err != nil {

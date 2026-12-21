@@ -51,12 +51,7 @@ func lockActivityDeleteSelection(ctx context.Context, tx pgx.Tx, userID string, 
 	// required to attach a new child. Lock every target in a stable order,
 	// then re-resolve the selection so concurrent regrouping cannot make a
 	// formerly selected child disappear or a new child escape deletion.
-	rows, err := tx.Query(ctx, `SELECT id::text FROM activities
-		WHERE user_id = $1 AND id = ANY($2::uuid[]) ORDER BY id FOR UPDATE`, userID, expectedIDs)
-	if err != nil {
-		return err
-	}
-	locked, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	locked, err := lockOwnedActivityDeleteTargets(ctx, tx, userID, expectedIDs)
 	if err != nil {
 		return err
 	}
