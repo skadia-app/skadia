@@ -51,6 +51,10 @@ func TestBootstrapRollbackRestoresOriginalConnect(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	measurementDown, err := os.ReadFile("migrations/000452_activity_measurement_reads.down.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
 	// Replay just the preamble of the last legacy role migration on an
 	// existing schema. Earlier migrations may have performed the same step.
 	bootstrap, err := bootstrapRoleSQL("000411_sql_agent_role.up.sql", "GRANT skadia_sql_agent TO skadia_readonly;")
@@ -63,6 +67,11 @@ func TestBootstrapRollbackRestoresOriginalConnect(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer tx.Rollback(ctx)
+		// The recording source view depends on the role naming function.
+		// Unwind it once before replaying the installation roles migration.
+		if _, err := tx.Exec(ctx, string(measurementDown)); err != nil {
+			t.Fatalf("roll back activity measurement reads: %v", err)
+		}
 		set := "REVOKE CONNECT ON DATABASE %I FROM PUBLIC"
 		if want {
 			set = "GRANT CONNECT ON DATABASE %I TO PUBLIC"

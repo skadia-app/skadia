@@ -114,6 +114,11 @@ func TestMigration_ActivityValueDecisionsSQLAgentAccess_GrantPolicyAndRoundTrip(
 		t.Fatalf("begin round-trip tx: %v", err)
 	}
 	defer rt.Rollback(ctx)
+	// Remove later views that use the installation role helper.
+	_, measurementDown := migrationSQLFilesByTopic(t, "activity_measurement_reads")
+	if _, err := rt.Exec(ctx, measurementDown); err != nil {
+		t.Fatalf("apply activity measurement reads down: %v", err)
+	}
 	// Replay this historical migration against its original role grants.
 	if _, err := rt.Exec(ctx, readMigrationFileBySuffix(t, "_installation_roles.down.sql")); err != nil {
 		t.Fatalf("restore historical role grants: %v", err)
