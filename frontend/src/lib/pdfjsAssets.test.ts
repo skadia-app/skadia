@@ -3,6 +3,7 @@ import { createRequire } from 'node:module'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 
+import { coreVersion } from '../../vite-plugins/legal/embedded'
 import type { Rolldown } from 'vite'
 import {
   bundleFileForHref,
@@ -50,15 +51,23 @@ describe('document viewer assets', () => {
     expect(workerSource.includes('CoreJS Company')).toBe(true)
   })
 
-  it('lists the core-js version of the legacy build in the served notices', () => {
-    const bundled = new Set(
-      [workerSource, readFileSync(path.join(pdfjs.dir, 'legacy', 'build', 'pdf.mjs'), 'utf8')].flatMap(src =>
-        [...src.matchAll(/core-js\/blob\/v(\d+\.\d+\.\d+)\/LICENSE/g)].map(m => m[1]),
-      ),
-    )
-    expect(bundled.size).toBe(1)
-    const notices = readFileSync(path.join(process.cwd(), 'public', 'third-party-notices.txt'), 'utf8')
-    expect(notices).toContain(`core-js ${[...bundled][0]} `)
+  it('binds both legacy builds to the same reviewed polyfill text', () => {
+    const version = coreVersion([
+      workerSource,
+      readFileSync(path.join(pdfjs.dir, 'legacy/build/pdf.mjs'), 'utf8'),
+      readFileSync(path.join(pdfjs.dir, 'legacy/web/pdf_viewer.mjs'), 'utf8'),
+    ])
+    const rules = JSON.parse(readFileSync('legal/embedded/rules.json', 'utf8')) as {
+      part: string
+      version: string
+      texts: string[]
+    }[]
+    const texts = JSON.parse(readFileSync('legal/embedded/texts.json', 'utf8'))
+    const rule = rules.find(r => r.part === 'core-js' && r.version === version)
+    expect(texts[rule?.texts[0] ?? '']).toContain('CoreJS Company')
+    expect(() => coreVersion([workerSource, ''])).toThrow()
+    expect(() => coreVersion([workerSource, 'core-js/blob/v0.0.1/LICENSE'])).toThrow()
+    expect(() => coreVersion([workerSource + ' core-js/blob/v0.0.1/LICENSE'])).toThrow()
   })
 
   it('resolves every pdfjs-dist import of react-pdf to the legacy build', () => {

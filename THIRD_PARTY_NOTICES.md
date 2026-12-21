@@ -50,9 +50,9 @@ Notable upstream notice files include:
 
 ## Frontend Packages
 
-Frontend packages are listed in the generated `npm-frontend.tsv`. Most packages declare
-permissive licenses in `package-lock.json`; non-MIT licenses include Apache-2.0,
-BSD variants, ISC, MPL-2.0, OFL-1.1, CC0-1.0, and related permissive forms.
+The generated `npm-frontend.tsv` lists packages from the frontend lockfile,
+including development and build dependencies. It records declared licenses
+such as MIT, Apache-2.0, BSD variants, ISC, MPL-2.0, OFL-1.1 and CC0-1.0.
 
 The generator uses two version-specific overrides for missing lockfile data.
 It records the BSD-style license file for `rw@0.1.4` and MIT for
@@ -61,8 +61,18 @@ It records the BSD-style license file for `rw@0.1.4` and MIT for
 The frontend also uses `@fontsource-variable/inter`, which is licensed under
 OFL-1.1.
 
-The frontend image serves package-required license text for bundled assets
-from `/third-party-notices.txt`.
+### Web application notices
+
+The production build generates notices for packages used by the web
+application, identified embedded components, fonts, icons and other bundled
+assets. Embedded components can have their own license terms even when
+they have no separate entry in the lockfile.
+
+Open **About Skadia** in Settings or visit `/licenses` without signing in
+to search by component name or license. Download the notices as plain text
+from `/third-party-notices.txt` or as JSON from `/third-party-notices.json`.
+
+### PDF preview
 
 The PDF preview serves files of `pdfjs-dist` from `/assets/pdfjs/<version>/`:
 the worker (Apache-2.0), the packed character maps (BSD-3-Clause), the standard

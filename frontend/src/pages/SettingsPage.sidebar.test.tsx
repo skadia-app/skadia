@@ -131,6 +131,25 @@ describe('SettingsPage sidebar and admin gating', () => {
     userState.isAdmin = false
   })
 
+  it.each([false, true])('exposes About as the last personal tab with admin=%s', async isAdmin => {
+    userState.isAdmin = isAdmin
+    renderSettings('/settings?tab=about')
+    const user = userEvent.setup()
+    const personal = within(screen.getAllByRole('tablist')[0])
+    const about = personal.getAllByRole('tab').at(-1)!
+    expect(about).toHaveAccessibleName('Über Skadia')
+    expect(about).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByText(/^Web-Version /)).toBeVisible()
+    expect(screen.queryByTestId('admin-tab')).not.toBeInTheDocument()
+
+    about.focus()
+    await user.keyboard('{ArrowDown}')
+    expect(screen.getByTestId('location').textContent?.includes('tab=admin')).toBe(isAdmin)
+    await user.selectOptions(screen.getByRole('combobox'), 'about')
+    expect(screen.getByTestId('location')).toHaveTextContent('?tab=about')
+    expect(screen.getByRole('tabpanel')).toHaveAccessibleName('Über Skadia')
+  })
+
   it('falls back to general settings for non-admins opening ?tab=admin', () => {
     renderSettings('/settings?tab=admin')
 

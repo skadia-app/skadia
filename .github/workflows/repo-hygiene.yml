@@ -14,6 +14,7 @@ name: Repo Hygiene
 #   - shellcheck   — shell-script linting on scripts/ and .githooks/
 #   - test-db      — guard test against direct DATABASE_URL use in Go tests
 #   - compose      — image tag guard for docker-compose.yml
+#   - publishing   — guard against accidental image publication
 #
 # zizmor runs in a job of its own, because it alone needs to write code
 # scanning results. All other checks share the job "Lint and guards", one
@@ -23,8 +24,8 @@ name: Repo Hygiene
 on:
   push:
     branches: [main]
+  # Also check changes proposed against another pull request.
   pull_request:
-    branches: [main]
 
 permissions:
   contents: read
@@ -56,8 +57,8 @@ jobs:
       # Every check below runs even when an earlier one failed, so one run
       # shows all findings; the job fails if any of them failed. Order: the
       # checks that are plain scripts of this file first, then the linters,
-      # whose actions download their tool when they run, and last the one
-      # that executes code of the checked commit. shellcheck stays ahead of
+      # whose actions download their tool when they run, and last the checks
+      # that execute code of the checked commit. shellcheck stays ahead of
       # actionlint, whose problem matcher would repeat its findings.
 
       - name: Determine the diff range of the size check
@@ -269,7 +270,17 @@ jobs:
           cd services/api
           go test ./internal/migrate/migrations -run TestForbidsDirectDatabaseURLInTests -count=1
 
+      - name: Test image publishing guard
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+        run: scripts/check-image-publishing.sh --self-test
+
+      - name: Check image publishing signals
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+        run: scripts/check-image-publishing.sh
+
   zizmor:
+    # Keep code scanning uploads on the original main branch triggers.
+    if: github.event_name == 'push' || github.base_ref == 'main'
     name: zizmor (GHA security audit)
     runs-on: ubuntu-26.04
     timeout-minutes: 5

@@ -8,6 +8,7 @@ COPY frontend/package.json frontend/package-lock.json ./
 RUN npm ci
 
 COPY frontend/basemap-assets.manifest.json ./
+COPY frontend/legal/sprites.txt ./legal/
 COPY frontend/scripts/fetch-basemap-assets.mjs ./scripts/
 RUN --mount=type=bind,from=basemap-cache,target=/tmp/basemap-cache \
     BASEMAP_ASSETS_CACHE_DIR=/tmp/basemap-cache npm run assets:basemap
@@ -17,6 +18,8 @@ ARG SKADIA_GIT_COMMIT=unknown
 ARG SKADIA_GIT_COMMIT_TIME=unknown
 ARG SKADIA_BUILD_TIME=unknown
 ARG SKADIA_CONFIG_VERSION=1
+ARG SKADIA_SOURCE_URL
+ARG SKADIA_RELEASE
 RUN VITE_SKADIA_GIT_COMMIT="$SKADIA_GIT_COMMIT" \
     VITE_SKADIA_GIT_COMMIT_TIME="$SKADIA_GIT_COMMIT_TIME" \
     VITE_SKADIA_BUILD_TIME="$SKADIA_BUILD_TIME" \

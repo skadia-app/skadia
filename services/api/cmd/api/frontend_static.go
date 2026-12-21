@@ -47,6 +47,8 @@ func mountFrontendStatic(r chi.Router, dir string) bool {
 // fetches its character maps (.bcmap) and standard fonts (.pfb, .ttf), and
 // browsers fetch the PWA manifest (.webmanifest).
 var staticContentTypes = map[string]string{
+	".json":        "application/json",
+	".txt":         "text/plain; charset=utf-8",
 	".bcmap":       "application/octet-stream",
 	".pfb":         "application/x-font-type1",
 	".ttf":         "font/ttf",
@@ -82,6 +84,10 @@ func frontendStaticHandler(root *os.Root) http.HandlerFunc {
 		}
 
 		if rel, ok := frontendStaticRelPath(r.URL.Path); ok {
+			switch rel {
+			case "third-party-notices.json", "third-party-notices.txt", "skadia-license.txt":
+				w.Header().Set("Cache-Control", "no-cache")
+			}
 			if strings.HasPrefix(r.URL.Path, "/assets/") || strings.HasPrefix(r.URL.Path, "/basemap-assets/") {
 				if info, err := root.Stat(rel); err == nil && !info.IsDir() {
 					w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")

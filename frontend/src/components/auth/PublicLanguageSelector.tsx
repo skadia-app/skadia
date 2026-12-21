@@ -17,7 +17,13 @@ import { cn } from '@/lib/utils'
  * on the next load. Profile saves run one at a time and only the latest choice
  * is sent, so quick clicks cannot leave the UI and the profile out of sync.
  */
-export default function PublicLanguageSelector({ className }: { className?: string }) {
+export default function PublicLanguageSelector({
+  className,
+  localOnly = false,
+}: {
+  className?: string
+  localOnly?: boolean
+}) {
   const { t, i18n } = useTranslation()
   const queryClient = useQueryClient()
   const current = i18n.language.split('-')[0]
@@ -38,6 +44,7 @@ export default function PublicLanguageSelector({ className }: { className?: stri
   function selectLanguage(language: SupportedLanguage) {
     const choice = ++latestChoice.current
     void setLanguagePreference(language)
+    if (localOnly) return
     saveQueue.current = saveQueue.current.then(() => saveToProfile(language, choice))
   }
 

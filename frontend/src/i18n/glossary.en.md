@@ -19,3 +19,4 @@
 - Automation rules — dwell = Stay in area, inactive copy = inactive copy, prepend to title = Prepend to title, append to title = Append to title, set description = Set description.
 - App URL (administration settings): app URL = app URL (the address at which Skadia is reached), http address / https address = http address / https address, sign in = sign in.
 - App URL: session renewal = session renewal; HTTPS-only rule = HTTPS-only rule (HSTS).
+- About Skadia = About Skadia, Project license = Project license, Source code for this version = Source code for this version, Third-party components = Third-party components, Component source = Component source.

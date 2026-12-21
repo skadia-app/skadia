@@ -40,6 +40,29 @@ func TestMountFrontendStaticServesSPAWithoutMaskingAPI404(t *testing.T) {
 	assertStaticResponse(t, router, "/assets/missing.js", http.StatusNotFound, "", "")
 }
 
+func TestMountFrontendStaticLicenses(t *testing.T) {
+	dir := t.TempDir()
+	writeTestFile(t, filepath.Join(dir, "index.html"), "<!doctype html>app")
+	router := chi.NewRouter()
+	if !mountFrontendStatic(router, dir) {
+		t.Fatal("missing frontend")
+	}
+	assertStaticResponse(t, router, "/licenses", http.StatusOK, "text/html", "app")
+	for _, name := range []string{"third-party-notices.json", "third-party-notices.txt", "skadia-license.txt"} {
+		mime := "text/plain"
+		if strings.HasSuffix(name, ".json") {
+			mime = "application/json"
+		}
+		assertStaticResponse(t, router, "/"+name, http.StatusNotFound, "", "")
+		writeTestFile(t, filepath.Join(dir, name), "example")
+		assertStaticResponse(t, router, "/"+name, http.StatusOK, mime, "example")
+		assertStaticHeader(t, router, "/"+name, "Cache-Control", "no-cache")
+		writeTestFile(t, filepath.Join(dir, "assets/legal/new", name), "example")
+		assertStaticResponse(t, router, "/assets/legal/old/"+name, http.StatusNotFound, "", "")
+		assertStaticHeader(t, router, "/assets/legal/new/"+name, "Cache-Control", "public, max-age=31536000, immutable")
+	}
+}
+
 // The document viewer loads its worker, fallback decoders, character maps and
 // standard fonts from the own origin. Their types must not depend on the
 // host's mime tables or on content sniffing.

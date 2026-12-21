@@ -71,3 +71,8 @@ services/api/internal/gear/schema_generated.go linguist-generated=true
 frontend/src/lib/generatedGearSchema.ts linguist-generated=true
 # Rule catalog generator, verified by TestCheckedInCatalog in the Go tests.
 frontend/src/lib/ruleCatalog.generated.ts linguist-generated=true
+
+# Preserve upstream license bytes, including terminal blank lines.
+frontend/legal/*.txt -text whitespace=-blank-at-eof
+# Preserve the original spacing of the pinned license text.
+frontend/legal/content-disposition.txt whitespace=-blank-at-eol,-blank-at-eof

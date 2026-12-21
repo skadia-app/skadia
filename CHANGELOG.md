@@ -6,6 +6,10 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ## Unreleased
 
+### Added
+
+- About Skadia provides project information, searchable third-party license notices and a text download. You can also read the notices at `/licenses` without signing in.
+
 ### Changed
 
 - Dependency inventories are now available as a download from the Third-party inventory workflow or through the local generator. Generated lists are no longer checked into the repository.

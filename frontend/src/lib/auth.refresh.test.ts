@@ -1,9 +1,12 @@
+import { isPublicPath } from './publicPaths'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import {
   clearToken,
   getToken,
   initAuthSync,
+  initVisibilityRefresh,
+  redirectToLogin,
   refreshToken,
   sessionTemporarilyUnavailable,
   setToken,
@@ -155,5 +158,46 @@ describe('session refresh', () => {
     expect(await tryRestoreSession()).toBe(true)
     expect(lock).toHaveBeenCalledOnce()
     expect(request).not.toHaveBeenCalled()
+  })
+})
+
+describe('public licenses page', () => {
+  it('matches only the exact path with an optional trailing slash', () => {
+    expect(isPublicPath('/licenses')).toBe(true)
+    expect(isPublicPath('/licenses/')).toBe(true)
+    for (const path of ['/licenses//', '/licenses/account', '/licenses-old', '/licensesXYZ', '/LICENSES']) {
+      expect(isPublicPath(path)).toBe(false)
+    }
+    expect(isPublicPath('/callback/provider')).toBe(true)
+  })
+
+  it('stays public across a failed session, visibility changes and cross-tab logout', () => {
+    const location = { pathname: '/licenses/', href: '/licenses/?lang=en', search: '?lang=en' }
+    vi.stubGlobal('window', { location })
+    const fetch = vi.spyOn(globalThis, 'fetch')
+    const doc = new EventTarget()
+    vi.stubGlobal('document', Object.assign(doc, { visibilityState: 'visible' }))
+    let logout!: () => void
+    vi.stubGlobal(
+      'BroadcastChannel',
+      class {
+        postMessage = vi.fn()
+        set onmessage(handler: (event: { data: unknown }) => void) {
+          logout = () => handler({ data: { type: 'logout' } })
+        }
+      },
+    )
+    initAuthSync()
+    initVisibilityRefresh()
+    redirectToLogin()
+    doc.dispatchEvent(new Event('visibilitychange'))
+    setToken(oldToken)
+    logout()
+    expect(getToken()).toBeNull()
+    expect(fetch).not.toHaveBeenCalled()
+    expect(location.href).toBe('/licenses/?lang=en')
+    location.pathname = '/licenses-private'
+    redirectToLogin()
+    expect(location.href).toBe('/login?returnTo=%2Flicenses-private%3Flang%3Den')
   })
 })

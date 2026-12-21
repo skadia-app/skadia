@@ -1,9 +1,23 @@
 import { useCallback, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
-import type { TFunction } from 'i18next'
 import { ADMIN_SUB_TABS, type AdminSubTab } from '@/pages/settings/adminSubTabs'
 
-export type SettingsTab = 'general' | 'import' | 'karte' | 'analysen' | 'ai' | 'konto' | 'admin'
+const PERSONAL_TABS = [
+  { id: 'general', labelKey: 'settingsPage.tabs.general' },
+  { id: 'konto', labelKey: 'settingsPage.tabs.account' },
+  { id: 'import', labelKey: 'settingsPage.tabs.import' },
+  { id: 'karte', labelKey: 'settingsPage.tabs.map' },
+  { id: 'analysen', labelKey: 'settingsPage.tabs.analysis' },
+  { id: 'ai', labelKey: 'settingsPage.tabs.ai' },
+  { id: 'about', labelKey: 'about.title' },
+] as const
+
+export type SettingsTab = (typeof PERSONAL_TABS)[number]['id'] | 'admin'
+
+export function resolveSettingsTab(value: string | null, isAdmin: boolean): SettingsTab {
+  if (value === 'admin' && isAdmin) return 'admin'
+  return PERSONAL_TABS.find(tab => tab.id === value)?.id ?? 'general'
+}
 
 interface SettingsNavigationProps {
   activeTab: SettingsTab
@@ -11,17 +25,6 @@ interface SettingsNavigationProps {
   isAdmin: boolean
   setActiveTab: (tab: SettingsTab) => void
   setAdminSection: (section: AdminSubTab) => void
-}
-
-function personalSettingsTabs(t: TFunction) {
-  return [
-    { id: 'general' as const, label: t('settingsPage.tabs.general') },
-    { id: 'konto' as const, label: t('settingsPage.tabs.account') },
-    { id: 'import' as const, label: t('settingsPage.tabs.import') },
-    { id: 'karte' as const, label: t('settingsPage.tabs.map') },
-    { id: 'analysen' as const, label: t('settingsPage.tabs.analysis') },
-    { id: 'ai' as const, label: t('settingsPage.tabs.ai') },
-  ]
 }
 
 export function SettingsMobileNavigation({
@@ -32,14 +35,13 @@ export function SettingsMobileNavigation({
   setAdminSection,
 }: SettingsNavigationProps) {
   const { t } = useTranslation()
-  const personalTabs = personalSettingsTabs(t)
   const mobileSelectValue = activeTab === 'admin' && isAdmin ? `admin:${activeAdminSection}` : activeTab
 
   const handleMobileSelectChange = (value: string) => {
     if (value.startsWith('admin:')) {
       setAdminSection(value.slice('admin:'.length) as AdminSubTab)
     } else {
-      setActiveTab(value as SettingsTab)
+      setActiveTab(resolveSettingsTab(value, isAdmin))
     }
   }
 
@@ -52,9 +54,9 @@ export function SettingsMobileNavigation({
         className="w-full rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 px-3 py-2 text-sm text-neutral-900 dark:text-neutral-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-DEFAULT"
       >
         <optgroup label={t('settingsPage.title')}>
-          {personalTabs.map(tab => (
+          {PERSONAL_TABS.map(tab => (
             <option key={tab.id} value={tab.id}>
-              {tab.label}
+              {t(tab.labelKey)}
             </option>
           ))}
         </optgroup>
@@ -80,7 +82,6 @@ export function SettingsSidebar({
   setAdminSection,
 }: SettingsNavigationProps) {
   const { t } = useTranslation()
-  const personalTabs = personalSettingsTabs(t)
   const tabListRef = useRef<HTMLDivElement>(null)
 
   const handleTabKeyDown = useCallback((e: React.KeyboardEvent<HTMLDivElement>) => {
@@ -125,7 +126,7 @@ export function SettingsSidebar({
             aria-labelledby="settings-sidebar-personal-heading"
             className="space-y-1"
           >
-            {personalTabs.map((tab, idx) => {
+            {PERSONAL_TABS.map((tab, idx) => {
               const selected = activeTab === tab.id
               const tabbable = activeTab === 'admin' ? idx === 0 : selected
               return (
@@ -144,7 +145,7 @@ export function SettingsSidebar({
                       : 'text-neutral-600 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-neutral-100 hover:bg-neutral-100 dark:hover:bg-neutral-800/70'
                   }`}
                 >
-                  {tab.label}
+                  {t(tab.labelKey)}
                 </button>
               )
             })}

@@ -147,6 +147,10 @@ jobs:
           # Keep in sync with scripts/ci_changed_paths_internal/test.sh.
           paths: |
             frontend/**
+            LICENSE
+            scripts/legal/verify_web.py
+            scripts/check-licenses.py
+            .github/licenses/**
             services/api/**
             .dockerignore
             .github/workflows/images.yml
@@ -176,6 +180,10 @@ jobs:
         if: ${{ steps.inputs.outputs.changed != 'false' }}
         run: docker build --build-context basemap-cache=frontend/public/basemap-assets --file services/api/Dockerfile --tag skadia-api:ci .
 
+      - name: Verify the web licenses in the image
+        if: ${{ steps.inputs.outputs.changed != 'false' }}
+        run: python3 scripts/legal/verify_web.py --image skadia-api:ci /app/frontend
+
   frontend-image:
     name: Images / frontend
     needs: [reuse]
@@ -204,6 +212,10 @@ jobs:
           # Keep in sync with scripts/ci_changed_paths_internal/test.sh.
           paths: |
             frontend/**
+            LICENSE
+            scripts/legal/verify_web.py
+            scripts/check-licenses.py
+            .github/licenses/**
             .github/workflows/images.yml
             .github/actions/changed-paths/**
 
@@ -230,6 +242,10 @@ jobs:
       - name: Build frontend image
         if: ${{ steps.inputs.outputs.changed != 'false' }}
         run: docker build --build-context basemap-cache=frontend/public/basemap-assets --file frontend/Dockerfile --tag skadia-frontend:ci frontend
+
+      - name: Verify the web licenses in the image
+        if: ${{ steps.inputs.outputs.changed != 'false' }}
+        run: python3 scripts/legal/verify_web.py --image skadia-frontend:ci /usr/share/nginx/html
 
       - name: Check the nginx configuration
         if: ${{ steps.inputs.outputs.changed != 'false' }}

@@ -38,11 +38,19 @@ scripts/test_db_internal/**
 # The image inputs per job of images.yml; test_images_workflow_uses_the_lists
 # checks that each job passes its list to the action.
 IMAGES_API_PATHS='frontend/**
+LICENSE
+scripts/legal/verify_web.py
+scripts/check-licenses.py
+.github/licenses/**
 services/api/**
 .dockerignore
 .github/workflows/images.yml
 .github/actions/changed-paths/**'
 IMAGES_FRONTEND_PATHS='frontend/**
+LICENSE
+scripts/legal/verify_web.py
+scripts/check-licenses.py
+.github/licenses/**
 .github/workflows/images.yml
 .github/actions/changed-paths/**'
 IMAGES_ML_PATHS='services/ml/**
@@ -549,6 +557,9 @@ test_images_build_only_on_their_inputs() {
   #           path                                        api   front ml
   images_case "$src" frontend/src/app.ts                  true  true  false
   images_case "$src" frontend/Dockerfile                  true  true  false
+  images_case "$src" scripts/legal/verify_web.py        true  true  false
+  images_case "$src" .github/licenses/allowed.txt        true  true  false
+  images_case "$src" LICENSE                             true  true  false
   images_case "$src" frontend/.dockerignore               true  true  false
   images_case "$src" services/api/main.go                 true  false false
   images_case "$src" services/api/Dockerfile              true  false false

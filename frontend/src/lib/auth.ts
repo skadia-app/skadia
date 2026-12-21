@@ -3,6 +3,7 @@
 // Cross-tab sync via BroadcastChannel ensures all tabs share the same token
 // without persisting it to storage.
 
+import { isPublicPath } from './publicPaths'
 import { withRefreshLock } from './refreshLock'
 import { authSession, resetAuthSession } from './authSession'
 
@@ -278,21 +279,9 @@ export async function apiFetch(
   return res
 }
 
-const PUBLIC_PATHS = [
-  '/login',
-  '/register',
-  '/forgot-password',
-  '/reset-password',
-  '/verify-email',
-  '/callback',
-  '/confirm-email-change',
-  '/cancel-deletion',
-]
-
 /** Redirect to login, preserving the current URL as returnTo parameter. */
 export function redirectToLogin(): void {
-  const isPublic = PUBLIC_PATHS.some(p => window.location.pathname.startsWith(p))
-  if (isPublic) return
+  if (isPublicPath(window.location.pathname)) return
   const returnTo = window.location.pathname + window.location.search
   window.location.href = `/login?returnTo=${encodeURIComponent(returnTo)}`
 }
@@ -314,8 +303,7 @@ export function initVisibilityRefresh(): void {
       // Token was cleared while the tab was backgrounded (e.g. scheduled refresh
       // failed). If we're on a protected page, attempt a silent restore — or
       // redirect to login so the user isn't stuck in a zombie state.
-      const isPublicPath = PUBLIC_PATHS.some(p => window.location.pathname.startsWith(p))
-      if (!isPublicPath) {
+      if (!isPublicPath(window.location.pathname)) {
         void tryRestoreSession().then(ok => {
           if (!ok && !accessToken && !unavailable) redirectToLogin()
         })
@@ -366,8 +354,7 @@ export function initAuthSync(): void {
       suppressBroadcast = true
       clearToken()
       suppressBroadcast = false
-      const isPublic = PUBLIC_PATHS.some(p => window.location.pathname.startsWith(p))
-      if (!isPublic) window.location.href = '/login'
+      if (!isPublicPath(window.location.pathname)) window.location.href = '/login'
     } else if (msg.type === 'token-request') {
       // Another tab (e.g., after F5 reload) is asking for the current token
       const token = getToken()

@@ -1,0 +1,4 @@
+IntWrapper by dwu
+https://raw.githubusercontent.com/lemire/JavaFastPFOR/3840a5ec90e0290159c34cc3a73a6125ca9247ae/src/main/java/me/lemire/integercompression/IntWrapper.java
+
+The embedded implementation ports the Java class to JavaScript and adapts its methods.

@@ -5,11 +5,15 @@ WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci
 COPY basemap-assets.manifest.json ./
+COPY legal/sprites.txt ./legal/
 COPY scripts/fetch-basemap-assets.mjs ./scripts/
 RUN --mount=type=bind,from=basemap-cache,target=/tmp/basemap-cache \
     BASEMAP_ASSETS_CACHE_DIR=/tmp/basemap-cache npm run assets:basemap
 COPY . .
-RUN npm run build
+ARG SKADIA_GIT_COMMIT=unknown
+ARG SKADIA_SOURCE_URL
+ARG SKADIA_RELEASE
+RUN VITE_SKADIA_GIT_COMMIT="$SKADIA_GIT_COMMIT" npm run build
 
 FROM nginx:1.31-alpine@sha256:7fc0fb4af7bf006aeb31aea88069976060f8f0a0a86b667126742cc17f4e31ae
 
