@@ -186,7 +186,7 @@ func writeZIPProblem(w http.ResponseWriter, path string, err error) {
 		return
 	}
 	if zipStorageUnavailable(err) {
-		writeImportStorageUnavailable(w, path)
+		writeImportStorageUnavailable(w, path, err)
 		return
 	}
 	if _, local := errors.AsType[*os.PathError](err); local {

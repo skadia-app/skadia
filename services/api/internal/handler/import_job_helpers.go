@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"syscall"
 
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/importdiag"
@@ -155,9 +156,19 @@ func (h *Handler) resolveImportSourcePath(w http.ResponseWriter, r *http.Request
 	return cleaned, isTemp, true
 }
 
-// writeImportStorageUnavailable answers ErrImportLockUnavailable: the server
-// cannot claim an upload directory, which says nothing about the upload.
-func writeImportStorageUnavailable(w http.ResponseWriter, path string) {
+// writeImportStorageUnavailable reports a server-side storage failure without
+// exposing filesystem paths or untrusted error text in the response or log.
+func writeImportStorageUnavailable(w http.ResponseWriter, path string, err error) {
+	reason := "unavailable"
+	switch {
+	case errors.Is(err, syscall.ENOSPC):
+		reason = "no space"
+	case errors.Is(err, syscall.EDQUOT):
+		reason = "disk quota"
+	case errors.Is(err, importutil.ErrImportLockUnavailable):
+		reason = "lock unavailable"
+	}
+	slog.Error("import storage unavailable", "reason", reason)
 	httputil.WriteProblem(w, http.StatusServiceUnavailable, "Service Unavailable", "file access failed", "import_failed", path)
 }
 
@@ -172,7 +183,7 @@ func (h *Handler) openImportSource(w http.ResponseWriter, r *http.Request, userI
 
 func writeImportSourceProblem(w http.ResponseWriter, path string, err error) {
 	if errors.Is(err, importutil.ErrImportLockUnavailable) {
-		writeImportStorageUnavailable(w, path)
+		writeImportStorageUnavailable(w, path, err)
 		return
 	}
 	code := "import_upload_unavailable"

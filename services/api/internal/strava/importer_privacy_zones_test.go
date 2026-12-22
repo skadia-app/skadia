@@ -386,7 +386,8 @@ func TestPrivacyZonesInsertAndPointFailure(t *testing.T) {
 			reg := NewRegistry()
 			reg.Register(&PrivacyZonesImporter{})
 			diagnostics, err := reg.RunModules(ctx, []string{"privacy_zones"}, params)
-			if !errors.Is(err, importutil.ErrFatalImport) || len(diagnostics) == 0 || strings.Contains(strings.Join(diagnostics, " "), "synthetic secret") {
+			if !errors.Is(err, importutil.ErrFatalImport) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) ||
+				len(diagnostics) != 1 || diagnostics[0] != "privacy_zones: database error" || strings.Contains(err.Error(), "synthetic secret") {
 				t.Fatalf("diagnostics=%v err=%v", diagnostics, err)
 			}
 			if table == "user_privacy_zones" {
