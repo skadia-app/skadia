@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 
 	"github.com/jackc/pgx/v5"
 
@@ -169,7 +170,7 @@ func activityEditColumns(before *model.Activity, update *model.ActivityUpdate, p
 		}
 		b.Set("exclude_from_heatmap", *update.ExcludeFromHeatmap)
 	} else if update.IsVirtual != nil {
-		b.Set("exclude_from_heatmap", virtual)
+		b.SetExpr("exclude_from_heatmap = " + HeatmapExclusionSQL("", strconv.FormatBool(virtual)))
 	}
 	if update.Visibility != nil {
 		b.Set("visibility", *update.Visibility)

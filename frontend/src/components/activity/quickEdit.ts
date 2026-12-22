@@ -22,6 +22,7 @@ export interface ActivityQuickEditDraft {
   sportType: string
   subType: string
   modifiers: Partial<Record<SportModifierTSField, boolean>>
+  // The user's own choice. A virtual activity is excluded in any case.
   excludeFromHeatmap: boolean
   excludeFromStats: boolean
   visibility: Activity['visibility']
@@ -148,7 +149,7 @@ export function activityQuickEditDraftFromActivity(
     sportType: activity.sport_type,
     subType: activity.sub_type ?? '',
     modifiers,
-    excludeFromHeatmap: activity.is_virtual || activity.exclude_from_heatmap,
+    excludeFromHeatmap: !activity.is_virtual && activity.exclude_from_heatmap,
     excludeFromStats: activity.exclude_from_stats,
     visibility: activity.visibility,
     hideMap: activity.hide_map ?? false,
@@ -188,7 +189,8 @@ export function buildActivityQuickEditPatch(activity: Activity, draft: ActivityQ
       ;(patch as Record<string, unknown>)[jsonKey] = selected
     }
   }
-  if (activity.exclude_from_heatmap !== effectiveExcludeFromHeatmap)
+  // Without the field, the server would lift the exclusion together with virtual.
+  if (activity.is_virtual !== draftVirtual || activity.exclude_from_heatmap !== effectiveExcludeFromHeatmap)
     patch.exclude_from_heatmap = effectiveExcludeFromHeatmap
   if (activity.exclude_from_stats !== draft.excludeFromStats) patch.exclude_from_stats = draft.excludeFromStats
   if (activity.visibility !== draft.visibility) patch.visibility = draft.visibility
@@ -324,7 +326,6 @@ function setQuickEditModifier(draft: ActivityQuickEditDraft, modifier: SportModi
   if (!QuickEditApplicableModifierKeys.includes(modifier)) return
   const field = modifierTSField(modifier)
   draft.modifiers = { ...draft.modifiers, [field]: selected }
-  if (modifier === HEATMAP_LOCKING_MODIFIER) draft.excludeFromHeatmap = selected
 }
 
 export function quickEditModifierSelected(draft: ActivityQuickEditDraft, modifier: SportModifierKey): boolean {
