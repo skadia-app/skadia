@@ -4,19 +4,18 @@ import { useTranslation } from 'react-i18next'
 import {
   fetchSegment,
   updateSegment,
-  publishSegment,
   reverseSegment,
   type Segment,
   type SegmentVisibility,
   type UpdateSegmentPayload,
 } from '@/api/segments'
-import { getMe } from '@/api/auth'
-import { ApiError } from '@/api/client'
+import { ApiError, refusalDetail } from '@/api/client'
 import { ModalShell } from '@/components/ui/ModalShell'
 import { AUTH_INPUT_CLASS } from '@/pages/auth/styles'
 import { useModal } from '@/lib/modal'
 import { useToast } from '@/lib/toast'
 import { useCapabilities } from '@/hooks/useCapabilities'
+import { usePublishSegment } from '@/hooks/usePublishSegment'
 import { featureAvailable } from '@/lib/deploymentCapabilities'
 
 // Shared Components
@@ -43,6 +42,11 @@ import VisibilityAccessField from './target-objects/VisibilityAccessField'
 const SEGMENT_TYPES: readonly SegType[] = ['standard', 'trail', 'lap', 'wintersport', 'wassersport', 'lift']
 const CLIMB_TYPES: readonly ClimbType[] = ['standard', 'bergauf', 'bergab']
 
+interface SaveRequest {
+  payload: UpdateSegmentPayload
+  publish: boolean
+}
+
 interface Props {
   segment: Segment
   onClose: () => void
@@ -54,19 +58,6 @@ function isSegType(value: unknown): value is SegType {
 
 function isClimbType(value: unknown): value is ClimbType {
   return typeof value === 'string' && CLIMB_TYPES.includes(value as ClimbType)
-}
-
-function isPublishPrivacyConfirmationError(error: unknown): boolean {
-  if (!(error instanceof ApiError) || error.status !== 409) return false
-  const title = typeof error.json?.title === 'string' ? error.json.title : ''
-  const code = typeof error.json?.code === 'string' ? error.json.code : ''
-  const detail = typeof error.json?.detail === 'string' ? error.json.detail : error.body
-  return (
-    code === 'segment_publish_privacy_confirmation_required' ||
-    title === 'Privacy Confirmation Required' ||
-    detail.includes('active privacy zone') ||
-    detail.includes('Privacy-Zone')
-  )
 }
 
 export default function SegmentEditModal({ segment: initialSegment, onClose }: Props) {
@@ -90,8 +81,6 @@ export default function SegmentEditModal({ segment: initialSegment, onClose }: P
     queryFn: () => fetchSegment(initialSegment.id, { includeGeoJSON: true }),
     staleTime: 5 * 60 * 1000,
   })
-
-  const { data: me } = useQuery({ queryKey: ['me'], queryFn: getMe, staleTime: 60_000 })
 
   const [name, setName] = useState(initialSegment.name)
   const [description, setDescription] = useState(initialSegment.description ?? '')
@@ -148,11 +137,12 @@ export default function SegmentEditModal({ segment: initialSegment, onClose }: P
 
   const { openModal } = useModal()
   const { addToast } = useToast()
+  const { askToPublish } = usePublishSegment()
   const { data: capabilities } = useCapabilities()
   const segmentPublishAvailable = featureAvailable(capabilities, 'segment_publish')
 
   // Only the publish endpoint makes a segment public.
-  const publishes = segmentPublishAvailable && initialSegment.visibility === 'private' && visibility === 'public'
+  const publishes = segmentPublishAvailable && initialSegment.visibility !== 'public' && visibility === 'public'
 
   /** Contains only what the user changed: the server asks for a new version when matching settings change. */
   function buildPayload(): UpdateSegmentPayload {
@@ -199,46 +189,19 @@ export default function SegmentEditModal({ segment: initialSegment, onClose }: P
     }
   }
 
-  const mutation = useMutation({
-    mutationFn: (payload: UpdateSegmentPayload) => updateSegment(initialSegment.id, payload),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['segments'] })
-      qc.invalidateQueries({ queryKey: ['segment', initialSegment.id] })
-      addToast({ type: 'success', title: t('segmentEdit.toasts.updated') })
-      onClose()
-    },
-  })
+  /** Publishing starts when the other changes are saved and the dialog is closed. */
+  function finish(publish: boolean) {
+    onClose()
+    if (publish) askToPublish(initialSegment)
+  }
 
-  const publishMut = useMutation({
-    mutationFn: (options?: { sourceActivityPublishConfirmed?: boolean }) =>
-      options ? publishSegment(initialSegment.id, options) : publishSegment(initialSegment.id),
-    onSuccess: () => {
-      addToast({
-        type: 'success',
-        title: t('segmentDetail.toasts.publishSuccessTitle'),
-        message: t('segmentEdit.toasts.publishStarted'),
-      })
+  const saveMut = useMutation({
+    mutationFn: ({ payload }: SaveRequest) => updateSegment(initialSegment.id, payload),
+    onSuccess: (_data, { publish }) => {
+      addToast({ type: 'success', title: t('segmentEdit.toasts.updated') })
       qc.invalidateQueries({ queryKey: ['segments'] })
       qc.invalidateQueries({ queryKey: ['segment', initialSegment.id] })
-      onClose()
-    },
-    onError: error => {
-      if (isPublishPrivacyConfirmationError(error)) {
-        openModal({
-          title: t('segmentDetail.modals.privacyTitle'),
-          message: t('segmentDetail.modals.privacyMessage'),
-          buttons: [
-            { label: t('common.cancel'), variant: 'default', onClick: () => {} },
-            {
-              label: t('segmentDetail.modals.publishAnyway'),
-              variant: 'destructive',
-              onClick: () => publishMut.mutate({ sourceActivityPublishConfirmed: true }),
-            },
-          ],
-        })
-        return
-      }
-      addToast({ type: 'error', title: t('segmentDetail.toasts.publishFailed'), duration: 0 })
+      finish(publish)
     },
   })
 
@@ -259,6 +222,12 @@ export default function SegmentEditModal({ segment: initialSegment, onClose }: P
     },
   })
 
+  // A request that runs cannot be taken back, so the dialog stays until it ends.
+  const isSaving = saveMut.isPending || reverseMutation.isPending
+  function handleClose() {
+    if (!isSaving) onClose()
+  }
+
   function handleReverse() {
     const effortMsg =
       segment.effort_count > 0 ? t('segmentEdit.modals.reverseWithEfforts') : t('segmentEdit.modals.reverseMessage')
@@ -274,7 +243,7 @@ export default function SegmentEditModal({ segment: initialSegment, onClose }: P
 
   return (
     <ModalShell
-      onClose={onClose}
+      onClose={handleClose}
       maxWidth="max-w-md"
       className="bg-white dark:bg-neutral-900 rounded-xl border border-neutral-200 dark:border-neutral-800 space-y-4"
     >
@@ -385,7 +354,7 @@ export default function SegmentEditModal({ segment: initialSegment, onClose }: P
         )}
       </div>
 
-      {/* Matching settings of a checkpoint course cannot change, it has no new versions. */}
+      {/* This dialog cannot create a new version of a checkpoint course. */}
       {!isCheckpointCourse && (
         <div className="space-y-1.5">
           <label className="text-[11px] font-semibold tracking-wider text-neutral-500 dark:text-neutral-400 uppercase">
@@ -464,17 +433,16 @@ export default function SegmentEditModal({ segment: initialSegment, onClose }: P
         </label>
       )}
 
-      {mutation.isError && (
+      {saveMut.isError && (
         <p className="text-sm text-red-600 dark:text-red-400">
           {(() => {
-            const err = mutation.error
+            const err = saveMut.error
             if (err instanceof ApiError) {
               if (err.status === 403) return t('segmentEdit.errors.forbidden')
               if (err.status === 404) return t('segmentDetail.notFound')
-              const detail = (err.json?.detail as string | undefined) ?? (err.json?.message as string | undefined)
-              if (detail) return t('segmentEdit.errors.saveWithDetail', { detail })
             }
-            return t('segmentEdit.errors.save')
+            const detail = refusalDetail(err)
+            return detail ? t('segmentEdit.errors.saveWithDetail', { detail }) : t('segmentEdit.errors.save')
           })()}
         </p>
       )}
@@ -484,7 +452,7 @@ export default function SegmentEditModal({ segment: initialSegment, onClose }: P
           <button
             type="button"
             onClick={handleReverse}
-            disabled={mutation.isPending || publishMut.isPending || reverseMutation.isPending}
+            disabled={isSaving}
             className="cursor-pointer rounded-lg border border-amber-300 dark:border-amber-800/60 bg-amber-50 dark:bg-amber-950/30 px-3 py-1.5 text-sm text-amber-700 dark:text-amber-400 hover:bg-amber-100 dark:hover:bg-amber-900/40 disabled:opacity-50 disabled:cursor-not-allowed"
           >
             ⇄ {t('segmentEdit.actions.reverseDirection')}
@@ -493,47 +461,21 @@ export default function SegmentEditModal({ segment: initialSegment, onClose }: P
         <div className="flex gap-2">
           <button
             onClick={onClose}
-            disabled={reverseMutation.isPending}
+            disabled={isSaving}
             className="cursor-pointer px-3 py-1.5 text-sm border border-neutral-300 dark:border-neutral-700 rounded-lg text-neutral-600 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-800 disabled:opacity-50 disabled:cursor-not-allowed"
           >
             {t('common.cancel')}
           </button>
           <button
             onClick={() => {
-              if (publishes) {
-                const isForeignAdmin = me?.is_admin && initialSegment.created_by !== me?.user_id
-                openModal({
-                  title: t('segmentDetail.modals.publishTitle'),
-                  message: isForeignAdmin
-                    ? t('segmentDetail.modals.publishAdminMessage')
-                    : t('segmentEdit.modals.publishMessage'),
-                  buttons: [
-                    { label: t('common.cancel'), variant: 'default', onClick: () => {} },
-                    {
-                      label: t('segmentDetail.actions.publish'),
-                      variant: 'destructive',
-                      onClick: () => publishMut.mutate(undefined),
-                    },
-                  ],
-                })
-                return
-              }
               const payload = buildPayload()
-              if (Object.keys(payload).length === 0) onClose()
-              else mutation.mutate(payload)
+              if (Object.keys(payload).length === 0) finish(publishes)
+              else saveMut.mutate({ payload, publish: publishes })
             }}
-            disabled={
-              !name.trim() ||
-              (visibility === 'shared' && !accessScopeId) ||
-              mutation.isPending ||
-              publishMut.isPending ||
-              reverseMutation.isPending
-            }
+            disabled={!name.trim() || (visibility === 'shared' && !accessScopeId) || isSaving}
             className="cursor-pointer px-4 py-1.5 text-sm bg-accent-DEFAULT rounded-lg text-white hover:bg-accent-600 disabled:opacity-50 disabled:cursor-not-allowed"
           >
-            {mutation.isPending || publishMut.isPending
-              ? t('segmentEdit.actions.saving')
-              : t('segmentEdit.actions.save')}
+            {saveMut.isPending ? t('segmentEdit.actions.saving') : t('segmentEdit.actions.save')}
           </button>
         </div>
       </div>

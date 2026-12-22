@@ -6163,7 +6163,6 @@
     },
     "toasts": {
       "updated": "Segment mis à jour",
-      "publishStarted": "Calcul lancé.",
       "reversedTitle": "Segment inversé",
       "reversedMessage": "Les efforts existants restent liés à leur version d'origine.",
       "reverseFailed": "Inversion échouée"
@@ -6171,8 +6170,7 @@
     "modals": {
       "reverseTitle": "Inverser le sens ?",
       "reverseWithEfforts": "Le sens sera enregistré comme nouvelle version du segment. Les efforts existants restent liés à leur version d'origine. Cette action est irréversible.",
-      "reverseMessage": "Enregistrer le sens du segment comme nouvelle version ?",
-      "publishMessage": "Tous les utilisateurs pourront ensuite voir le segment. Un recalcul sera lancé."
+      "reverseMessage": "Enregistrer le sens du segment comme nouvelle version ?"
     },
     "errors": {
       "forbidden": "Aucune autorisation : tu n'es pas le propriétaire de ce segment.",

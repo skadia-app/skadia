@@ -1,6 +1,6 @@
 import '@testing-library/jest-dom/vitest'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError } from '@/api/client'
 import SegmentEditModal from './SegmentEditModal'
@@ -62,6 +62,9 @@ vi.mock('./target-objects/VisibilityAccessField', () => ({
       <button type="button" onClick={() => onChange({ visibility: 'private', access_scope_id: null })}>
         Privat wählen
       </button>
+      <button type="button" onClick={() => onChange({ visibility: 'shared', access_scope_id: 'scope-1' })}>
+        Geteilt wählen
+      </button>
     </>
   ),
 }))
@@ -89,8 +92,8 @@ function renderModal(segment: Segment = segmentFixture()) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   })
-  const onClose = vi.fn()
-  render(
+  const onClose = vi.fn(() => view.unmount())
+  const view = render(
     <QueryClientProvider client={queryClient}>
       <SegmentEditModal segment={segment} onClose={onClose} />
     </QueryClientProvider>,
@@ -109,51 +112,6 @@ describe('SegmentEditModal', () => {
     mocks.addToast.mockReset()
     mocks.fetchSegment.mockImplementation((id: string) => Promise.resolve(segmentFixture({ id })))
     mocks.getMe.mockResolvedValue({ user_id: 'user-1', is_admin: false })
-  })
-
-  it('retries publish with source activity privacy confirmation after a publish conflict', async () => {
-    mocks.publishSegment
-      .mockRejectedValueOnce(
-        new ApiError(
-          409,
-          JSON.stringify({
-            title: 'Privacy Confirmation Required',
-            detail:
-              'source activity intersects an active privacy zone; confirm publishing the current segment/course geometry',
-          }),
-          {
-            title: 'Privacy Confirmation Required',
-            detail:
-              'source activity intersects an active privacy zone; confirm publishing the current segment/course geometry',
-          },
-        ),
-      )
-      .mockResolvedValueOnce({ status: 'queued', run_id: 'run-1' })
-
-    renderModal()
-
-    fireEvent.click(await screen.findByRole('button', { name: 'Öffentlich wählen' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Speichern' }))
-
-    const publishModal = await waitFor(() => mocks.openModal.mock.calls.at(-1)?.[0])
-    publishModal.buttons.find((button: { label: string }) => button.label === 'Veröffentlichen')?.onClick()
-
-    await waitFor(() => {
-      expect(mocks.publishSegment).toHaveBeenCalledWith('seg-1')
-    })
-    const confirmationModal = await waitFor(() => {
-      const latest = mocks.openModal.mock.calls.at(-1)?.[0]
-      expect(latest.title).toBe('Privacy-Zone bestätigen?')
-      return latest
-    })
-
-    confirmationModal.buttons
-      .find((button: { label: string }) => button.label === 'Trotzdem veröffentlichen')
-      ?.onClick()
-
-    await waitFor(() => {
-      expect(mocks.publishSegment).toHaveBeenLastCalledWith('seg-1', { sourceActivityPublishConfirmed: true })
-    })
   })
 
   it('marks checkpoint controls immutable and saves only changed metadata', async () => {
@@ -229,6 +187,82 @@ describe('SegmentEditModal', () => {
 
     await waitFor(() => expect(onClose).toHaveBeenCalled())
     expect(mocks.updateSegment).not.toHaveBeenCalled()
+  })
+
+  const privacyConflict = () => new ApiError(409, '', { title: 'Privacy Confirmation Required' })
+  const latestModal = async (title: string) =>
+    waitFor(() => {
+      const latest = mocks.openModal.mock.calls.at(-1)?.[0]
+      expect(latest?.title).toBe(title)
+      return latest as { message: string; buttons: { label: string; onClick: () => void }[] }
+    })
+  const press = (modal: { buttons: { label: string; onClick: () => void }[] }, label: string) => {
+    const button = modal.buttons.find(b => b.label === label)
+    expect(button).toBeDefined()
+    act(() => button?.onClick())
+  }
+
+  it('saves other changes, closes and then publishes a shared segment', async () => {
+    mocks.updateSegment.mockResolvedValue(segmentFixture())
+    mocks.publishSegment.mockRejectedValueOnce(privacyConflict()).mockResolvedValueOnce({ status: 'queued' })
+    const onClose = renderModal(segmentFixture({ visibility: 'shared', access_scope_id: 'scope-1' }))
+
+    fireEvent.change(await screen.findByDisplayValue('Privates Segment'), { target: { value: 'Neuer Name' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Öffentlich wählen' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Speichern' }))
+    const publishQuestion = await latestModal('Segment veröffentlichen?')
+    expect(onClose).toHaveBeenCalledOnce()
+    expect(mocks.addToast).toHaveBeenLastCalledWith({ type: 'success', title: 'Segment aktualisiert' })
+    expect(mocks.publishSegment).not.toHaveBeenCalled()
+
+    press(publishQuestion, 'Veröffentlichen')
+    press(await latestModal('Privacy-Zone bestätigen?'), 'Trotzdem veröffentlichen')
+
+    await waitFor(() =>
+      expect(mocks.addToast).toHaveBeenLastCalledWith(expect.objectContaining({ title: 'Segment veröffentlicht' })),
+    )
+    expect(mocks.updateSegment.mock.calls).toEqual([['seg-1', { name: 'Neuer Name' }]])
+    expect(mocks.publishSegment.mock.calls).toEqual([['seg-1'], ['seg-1', { sourceActivityPublishConfirmed: true }]])
+  })
+
+  it('cannot be cancelled while saving', async () => {
+    let saved: (segment: Segment) => void = () => {}
+    mocks.updateSegment.mockReturnValueOnce(new Promise<Segment>(resolve => (saved = resolve)))
+    const onClose = renderModal()
+
+    fireEvent.change(await screen.findByDisplayValue('Privates Segment'), { target: { value: 'Neuer Name' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Speichern' }))
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Abbrechen' })).toBeDisabled())
+    fireEvent.keyDown(screen.getByDisplayValue('Neuer Name'), { key: 'Escape' })
+    expect(onClose).not.toHaveBeenCalled()
+
+    act(() => saved(segmentFixture()))
+    await waitFor(() => expect(onClose).toHaveBeenCalledOnce())
+  })
+
+  it('publishes without saving when only the visibility changed', async () => {
+    mocks.publishSegment.mockResolvedValueOnce({ status: 'queued' })
+    renderModal()
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Öffentlich wählen' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Speichern' }))
+    press(await latestModal('Segment veröffentlichen?'), 'Veröffentlichen')
+
+    await waitFor(() => expect(mocks.publishSegment).toHaveBeenCalledWith('seg-1'))
+    expect(mocks.updateSegment).not.toHaveBeenCalled()
+  })
+
+  it('stays open and does not publish when the other changes are rejected', async () => {
+    mocks.updateSegment.mockRejectedValueOnce(new ApiError(422, '', { detail: 'nicht erlaubt' }))
+    const onClose = renderModal()
+
+    fireEvent.change(await screen.findByDisplayValue('Privates Segment'), { target: { value: 'Neuer Name' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Öffentlich wählen' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Speichern' }))
+
+    expect(await screen.findByText(/nicht erlaubt/)).toBeInTheDocument()
+    expect(onClose).not.toHaveBeenCalled()
+    expect(mocks.openModal).not.toHaveBeenCalled()
   })
 
   it('renames a standard segment with a surface without touching its details', async () => {

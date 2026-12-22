@@ -6163,7 +6163,6 @@
     },
     "toasts": {
       "updated": "Segment aktualisiert",
-      "publishStarted": "Berechnung gestartet.",
       "reversedTitle": "Segment umgekehrt",
       "reversedMessage": "Bestehende Efforts bleiben ihrer ursprünglichen Version zugeordnet.",
       "reverseFailed": "Umkehren fehlgeschlagen"
@@ -6171,8 +6170,7 @@
     "modals": {
       "reverseTitle": "Richtung umkehren?",
       "reverseWithEfforts": "Die Richtung wird als neue Segmentversion gespeichert. Bestehende Efforts bleiben ihrer ursprünglichen Version zugeordnet. Diese Aktion kann nicht rückgängig gemacht werden.",
-      "reverseMessage": "Richtung des Segments als neue Version speichern?",
-      "publishMessage": "Alle Nutzer können das Segment danach sehen. Eine Neuberechnung wird gestartet."
+      "reverseMessage": "Richtung des Segments als neue Version speichern?"
     },
     "errors": {
       "forbidden": "Keine Berechtigung: Du bist nicht der Besitzer dieses Segments.",

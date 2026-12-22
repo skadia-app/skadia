@@ -6163,7 +6163,6 @@
     },
     "toasts": {
       "updated": "Segmento actualizado",
-      "publishStarted": "Cálculo iniciado.",
       "reversedTitle": "Segmento invertido",
       "reversedMessage": "Los intentos anteriores siguen asignados a su versión original.",
       "reverseFailed": "Error al invertir"
@@ -6171,8 +6170,7 @@
     "modals": {
       "reverseTitle": "¿Invertir dirección?",
       "reverseWithEfforts": "El cambio de sentido se guardará como una nueva versión del segmento. Los intentos anteriores seguirán asignados a su versión original. Esta acción no se puede deshacer.",
-      "reverseMessage": "¿Guardar la dirección del segmento como nueva versión?",
-      "publishMessage": "Después todos los usuarios podrán ver el segmento. Se iniciará un recálculo."
+      "reverseMessage": "¿Guardar la dirección del segmento como nueva versión?"
     },
     "errors": {
       "forbidden": "Sin permiso: no eres el propietario de este segmento.",
