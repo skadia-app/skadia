@@ -153,6 +153,9 @@ jobs:
             .github/licenses/**
             services/api/**
             .dockerignore
+            config/brouter/**
+            docker-compose.yml
+            scripts/brouter_stack_internal/**
             .github/workflows/images.yml
             .github/actions/changed-paths/**
 
@@ -183,6 +186,18 @@ jobs:
       - name: Verify the web licenses in the image
         if: ${{ steps.inputs.outputs.changed != 'false' }}
         run: python3 scripts/legal/verify_web.py --image skadia-api:ci /app/frontend
+
+      - name: Set up Go for the BRouter stack test
+        if: ${{ steps.inputs.outputs.changed != 'false' }}
+        # actions/setup-go - pinned by SHA against tag-move attacks.
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version-file: services/api/go.mod
+          cache: false
+
+      - name: Route with the BRouter image on segments of the api image
+        if: ${{ steps.inputs.outputs.changed != 'false' }}
+        run: scripts/brouter_stack_internal/test.sh skadia-api:ci "$RUNNER_TEMP/brouter-stack"
 
   frontend-image:
     name: Images / frontend
