@@ -3,6 +3,7 @@ package database
 import (
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
@@ -106,5 +107,31 @@ func TestGroupModifierAnswersMemberQuestionsAsForOneActivity(t *testing.T) {
 		if pending, questions := sportQuestionState(t, db.Pool, user, id); pending || questions != 0 {
 			t.Fatalf("pending=%v questions=%d", pending, questions)
 		}
+	}
+}
+
+func TestParserMetricsKeepSportChosenMeanwhile(t *testing.T) {
+	db, user := activitiesParentTestDB(t)
+	start := time.Date(2025, 8, 10, 7, 0, 0, 0, time.UTC)
+	data := &model.ActivityData{SportType: "cycling", StartedAt: start, EndedAt: start.Add(time.Hour), ElapsedTimeS: 3600}
+	activity, err := db.InsertActivity(t.Context(), user, data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	info, err := db.GetActivityReprocessInfo(t.Context(), activity.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.UpdateActivity(t.Context(), activity.ID, user, &model.ActivityUpdate{SportType: new("hiking"), SubType: new("")}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.ReplayParserMetrics(t.Context(), activity.ID, info, data, true, false); err != nil {
+		t.Fatal(err)
+	}
+	if !info.SportTypeIsManual || info.SportType != "hiking" {
+		t.Fatalf("the caller continues with %s, chosen %v", info.SportType, info.SportTypeIsManual)
+	}
+	if stored, err := db.GetActivity(t.Context(), activity.ID); err != nil || stored.SportType != "hiking" {
+		t.Fatalf("stored %+v, error %v", stored, err)
 	}
 }
