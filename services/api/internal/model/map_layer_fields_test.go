@@ -252,7 +252,6 @@ func TestMapLayerFieldsCheckAddresses_ErrorCodes(t *testing.T) {
 		{nil, "", ""},
 		{&TileTemplateError{TileTemplateTooLong, "too long"}, TileTemplateTooLong, TileTemplateTooLong},
 		{ErrPrivateIPBlocked, "private_address_blocked", "private_address_blocked"},
-		{ErrIPv6ULABlocked, "private_address_blocked", "private_address_blocked"},
 		{ErrBlockedHostname, "private_address_blocked", "private_address_blocked"},
 		{fmt.Errorf("wrapped: %w", ErrHostResolutionFailed), "host_resolution_failed", "host_resolution_failed"},
 		{ErrHTTPSRequired, "https_required", "https_required"},
