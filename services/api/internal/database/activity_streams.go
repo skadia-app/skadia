@@ -353,8 +353,9 @@ func getStreamPointsLightweight(ctx context.Context, q Querier, activityID strin
 }
 
 // CountStreamChannels returns the number of distinct non-NULL sensor channels
-// present in the activity_streams for the given activity (0–6). Power counts
-// from the first value above 0 W, see activityutil.FillPower.
+// present in the activity_streams for the given activity (0–6). Power and
+// cadence count from the first value above 0, see activityutil.FillPower and
+// activityutil.ClearIdleCadence.
 func (db *DB) CountStreamChannels(ctx context.Context, activityID string) (int, error) {
 	return countStreamChannels(ctx, db.Pool, activityID)
 }
@@ -367,7 +368,7 @@ func countStreamChannels(ctx context.Context, q Querier, activityID string) (int
 	err := loadActivityStreamRows(ctx, q, activityID, `
 		SELECT
 			(CASE WHEN COUNT(*) FILTER (WHERE heart_rate IS NOT NULL) > 0 THEN 1 ELSE 0 END) +
-			(CASE WHEN COUNT(*) FILTER (WHERE cadence IS NOT NULL) > 0 THEN 1 ELSE 0 END) +
+			(CASE WHEN COUNT(*) FILTER (WHERE cadence > 0) > 0 THEN 1 ELSE 0 END) +
 			(CASE WHEN COUNT(*) FILTER (WHERE power_w > 0) > 0 THEN 1 ELSE 0 END) +
 			(CASE WHEN COUNT(*) FILTER (WHERE temperature_c IS NOT NULL) > 0 THEN 1 ELSE 0 END) +
 			(CASE WHEN COUNT(*) FILTER (WHERE altitude_m IS NOT NULL) > 0 THEN 1 ELSE 0 END) +

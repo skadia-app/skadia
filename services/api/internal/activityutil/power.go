@@ -86,24 +86,25 @@ func MeanPower[T any, N sampleValue](window []T, power func(*T) (time.Time, *N))
 // StreamPointPower returns time and power of a stream point.
 func StreamPointPower(p *model.StreamPoint) (time.Time, *int16) { return p.Time, p.PowerW }
 
-// cleanParsedPower prepares the power of a parsed file for the consolidation of
-// its rows. A recording that contains nothing but zeros had no working power
-// measurement and loses them, so it is not taken for a recording with power.
-// Where rows share a timestamp, a zero gives way to a positive sample: some
-// devices fill the additional row with 0.
-func cleanParsedPower(points []model.StreamPoint) {
+// cleanParsedZeros prepares a channel of a parsed file, power or cadence, for the
+// consolidation of its rows. A recording that contains nothing but zeros had no
+// working sensor and loses them, so it is not taken for a recording with that
+// channel. Where rows share a timestamp, a zero gives way to a positive sample:
+// some devices fill the additional row with 0.
+func cleanParsedZeros(points []model.StreamPoint, channel func(*model.StreamPoint) **int16) {
 	positiveAt := make(map[time.Time]struct{})
 	for i := range points {
-		if w := points[i].PowerW; w != nil && *w > 0 {
+		if v := *channel(&points[i]); v != nil && *v > 0 {
 			positiveAt[canonicalTimeKey(points[i].Time)] = struct{}{}
 		}
 	}
 	for i := range points {
-		if w := points[i].PowerW; w == nil || *w > 0 {
+		v := channel(&points[i])
+		if *v == nil || **v > 0 {
 			continue
 		}
 		if _, superseded := positiveAt[canonicalTimeKey(points[i].Time)]; superseded || len(positiveAt) == 0 {
-			points[i].PowerW = nil
+			*v = nil
 		}
 	}
 }

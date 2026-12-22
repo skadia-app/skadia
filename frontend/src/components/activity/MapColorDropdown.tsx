@@ -3,15 +3,8 @@ import { useMemo, useRef, useState, useEffect } from 'react'
 import type { StreamPoint } from '@/api/types'
 import type { Metric, Mode } from '@/lib/mapColorUtils'
 import { DROPDOWN_LABELS, METRIC_LABELS, MODE_LABELS } from '@/lib/colorMetricLabels'
-import { motionProfileForSport, METRIC_AVAILABILITY_THRESHOLDS } from '@/lib/colorScaleRanges'
+import { metricCoverage, motionProfileForSport, METRIC_AVAILABILITY_THRESHOLDS } from '@/lib/colorScaleRanges'
 import { useClickOutside } from '@/hooks/useClickOutside'
-
-function pctNonNull(streams: StreamPoint[], field: keyof StreamPoint): number {
-  if (streams.length === 0) return 0
-  let n = 0
-  for (const s of streams) if (s[field] != null) n++
-  return n / streams.length
-}
 
 interface Props {
   streams: StreamPoint[]
@@ -72,22 +65,22 @@ export default function MapColorDropdown({
 
   const availableOptions = useMemo(() => {
     const opts: Array<{ key: Metric; label: string }> = [{ key: 'sport', label: METRIC_LABELS.sport }]
-    if (pctNonNull(streams, 'heart_rate') >= METRIC_AVAILABILITY_THRESHOLDS.hr) {
+    if (metricCoverage(streams, 'heart_rate') >= METRIC_AVAILABILITY_THRESHOLDS.hr) {
       opts.push({ key: 'hr', label: METRIC_LABELS.hr })
     }
-    if (pctNonNull(streams, 'speed_ms') >= METRIC_AVAILABILITY_THRESHOLDS.speed) {
+    if (metricCoverage(streams, 'speed_ms') >= METRIC_AVAILABILITY_THRESHOLDS.speed) {
       opts.push({ key: speedMetric, label: speedLabel })
     }
-    if (pctNonNull(streams, 'altitude_m') >= METRIC_AVAILABILITY_THRESHOLDS.altitude) {
+    if (metricCoverage(streams, 'altitude_m') >= METRIC_AVAILABILITY_THRESHOLDS.altitude) {
       opts.push({ key: 'altitude', label: METRIC_LABELS.altitude })
     }
-    if (pctNonNull(streams, 'cadence') >= METRIC_AVAILABILITY_THRESHOLDS.cadence) {
+    if (metricCoverage(streams, 'cadence') >= METRIC_AVAILABILITY_THRESHOLDS.cadence) {
       opts.push({ key: 'cadence', label: cadenceLabel })
     }
-    if (pctNonNull(streams, 'power_w') >= METRIC_AVAILABILITY_THRESHOLDS.power) {
+    if (metricCoverage(streams, 'power_w') >= METRIC_AVAILABILITY_THRESHOLDS.power) {
       opts.push({ key: 'power', label: METRIC_LABELS.power })
     }
-    if (pctNonNull(streams, 'temperature_c') >= METRIC_AVAILABILITY_THRESHOLDS.temperature) {
+    if (metricCoverage(streams, 'temperature_c') >= METRIC_AVAILABILITY_THRESHOLDS.temperature) {
       opts.push({ key: 'temperature', label: METRIC_LABELS.temperature })
     }
     return opts

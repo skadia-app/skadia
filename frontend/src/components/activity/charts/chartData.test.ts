@@ -10,6 +10,16 @@ function footPodPower(...watts: (number | undefined)[]): number[] {
   return buildChartData(streams).strydPower
 }
 
+describe('cadence in the activity charts', () => {
+  it('shows coasting as 0 and missing samples as a gap', () => {
+    const streams = [85, 0, undefined].map((cadence, i) => ({
+      time: new Date(Date.UTC(2026, 0, 1, 10, 0, i)).toISOString(),
+      cadence,
+    })) as StreamPoint[]
+    expect(buildChartData(streams).cadence).toEqual([85, 0, NaN])
+  })
+})
+
 describe('foot pod power in the activity charts', () => {
   it('keeps 0 W and drops placeholders', () => {
     expect(footPodPower(250, 0, 65535, undefined)).toEqual([250, 0, NaN, NaN])

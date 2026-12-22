@@ -159,7 +159,8 @@ export function resolveScale(
           : motionProfile.cadence === 'paddle'
             ? 'spm'
             : 'spm'
-      const values = fullStreams.map(s => s.cadence).filter((v): v is number => v != null && !Number.isNaN(v))
+      // Zeros (coasting, standing) get the lowest color, but do not stretch the scale.
+      const values = fullStreams.map(s => s.cadence).filter((v): v is number => v != null && v > 0)
       if (values.length === 0) {
         // Fallback: use profile as default scale
         const p = CADENCE_PROFILES[motionProfile.cadence]
