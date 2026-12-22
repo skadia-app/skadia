@@ -65,12 +65,12 @@ func (s *Service) enrichRecordingPart(ctx context.Context, userID, activityID st
 	if stored == nil || stored.UserID != userID || (parentID != nil && (stored.ParentID == nil || *stored.ParentID != *parentID)) {
 		return nil, fmt.Errorf("activity changed during import")
 	}
-	count, err := enrichActivity(ctx, s.DB, stored.ID, stored, data, meta.PreserveExistingSport)
+	enriched, err := s.enrichStoredActivity(ctx, stored, data, meta.PreserveExistingSport)
 	if err != nil {
 		return nil, err
 	}
 	result := &ActivityResult{ActivityID: stored.ID, Status: "skipped", Stored: stored}
-	if count > 0 {
+	if enriched {
 		result.Status = "enriched"
 	}
 	return s.finishMetadataImport(ctx, userID, result, meta, data)

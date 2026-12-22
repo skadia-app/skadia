@@ -3,6 +3,7 @@ package importer
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
@@ -396,6 +397,36 @@ func TestRepeatedMultisportImportFillsOnlyMissingGear(t *testing.T) {
 	want := slices.Sorted(slices.Values(gear))
 	if got := assigned(stored.ID); !slices.Equal(got, want) {
 		t.Errorf("gear = %v, want %v", got, want)
+	}
+}
+
+func TestRepeatedMultisportImportAddsMissingSportDetails(t *testing.T) {
+	e := newIVEnv(t)
+	run := func(ride, walk model.ActivityData) *MultisportResult {
+		t.Helper()
+		legs := []*model.ActivityData{&ride, &walk}
+		for i, leg := range legs {
+			leg.FileFormat, leg.ElapsedTimeS = "fit", 60
+			leg.StartedAt = ivStart.Add(time.Duration(i) * time.Minute)
+			leg.EndedAt = leg.StartedAt.Add(time.Minute)
+		}
+		result, err := e.svc.ProcessMultisport(e.ctx, e.user, legs, nil, "leg details", "", "fit", "multi.fit",
+			ImportMetadata{SourcePlatform: "garmin", ConflictStrategy: StrategyEnrichMissing, PreserveExistingSport: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+	recording := run(model.ActivityData{SportType: "cycling"}, model.ActivityData{SportType: "running", SubType: "trail"})
+	run(model.ActivityData{SportType: "cycling", SubType: "mountain", IsElectric: true}, model.ActivityData{SportType: "running", SubType: "track"})
+	for i, want := range []string{"cycling mountain true", "running trail false"} {
+		got, err := e.db.GetActivity(e.ctx, recording.Children[i].ActivityID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if have := fmt.Sprintf("%s %s %t", got.SportType, *got.SubType, got.IsElectric); have != want {
+			t.Errorf("leg %d = %s, want %s", i+1, have, want)
+		}
 	}
 }
 

@@ -15,8 +15,8 @@ import (
 // The caller holds the post-process lock and has registered the previous gear.
 // When preserveSport is true, the stored sport tuple and sport modifiers are
 // preserved even if sport_type_is_manual is false. The parsed reference then
-// stays as well, so that details a service added to the new data do not reach
-// the activity when it is reprocessed.
+// stays as well, so that reprocessing does not bring a sport the activity did
+// not take over.
 func (db *DB) ReplaceActivityMetrics(ctx context.Context, userID, id string, data *model.ActivityData, replacedFile, preserveSport bool) error {
 	file := FileTotalsFromData(data)
 	if data.FileFormat != "" {

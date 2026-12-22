@@ -66,38 +66,50 @@ var validEnrichmentCols = map[string]bool{
 // UpdateEnrichmentFields updates enrichment-related fields on an activity.
 // Always overwrites existing values — use UpdateEnrichmentFieldsSafe for lock-free fill-in semantics.
 func (db *DB) UpdateEnrichmentFields(ctx context.Context, activityID string, fields map[string]any) error {
-	return updateEnrichmentFieldsExec(ctx, db.Pool, activityID, fields)
+	return updateEnrichmentFieldsExec(ctx, db.Pool, activityID, "", fields)
+}
+
+// UpdateImportedSport writes the sport fields an import adds to a stored
+// activity, unless the user has chosen the sport in the meantime.
+func (db *DB) UpdateImportedSport(ctx context.Context, activityID string, fields map[string]any) error {
+	return updateEnrichmentFieldsExec(ctx, db.Pool, activityID, "sport_type_is_manual IS NOT TRUE", fields)
+}
+
+// enrichmentAssignments returns the SET clauses of the allowed columns, built
+// from format with the column and its parameter number, and all parameters
+// after activityID as $1.
+func enrichmentAssignments(activityID string, fields map[string]any, format string) (sets []string, args []any) {
+	args = []any{activityID}
+	for col, val := range fields {
+		if !validEnrichmentCols[col] {
+			slog.Warn("enrichment: unknown column skipped", "col", col)
+			continue
+		}
+		args = append(args, val)
+		sets = append(sets, fmt.Sprintf(format, col, len(args)))
+	}
+	return sets, args
 }
 
 // updateEnrichmentFieldsExec runs the UpdateEnrichmentFields SQL against any
 // pgx querier (pool, tx, or the systemModifierTagSyncQuerier interface). This
 // is the tx-aware path used by the WithSystemModifierTagSyncSuspended helper
 // when a caller needs to write enrichment fields atomically alongside system
-// modifier tag updates.
-func updateEnrichmentFieldsExec(ctx context.Context, q systemModifierTagSyncQuerier, activityID string, fields map[string]any) error {
+// modifier tag updates. The activity must also meet condition, if given.
+func updateEnrichmentFieldsExec(ctx context.Context, q systemModifierTagSyncQuerier, activityID, condition string, fields map[string]any) error {
 	if len(fields) == 0 {
 		return nil
 	}
 
-	var sets []string
-	var args []any
-	args = append(args, activityID) // $1
-	argIdx := 2
-
-	for col, val := range fields {
-		if !validEnrichmentCols[col] {
-			slog.Warn("enrichment: unknown column skipped", "col", col)
-			continue
-		}
-		sets = append(sets, fmt.Sprintf("%s = $%d", col, argIdx))
-		args = append(args, val)
-		argIdx++
-	}
+	sets, args := enrichmentAssignments(activityID, fields, "%[1]s = $%[2]d")
 	if len(sets) == 0 {
 		return nil
 	}
 
 	query := fmt.Sprintf("UPDATE activities SET %s WHERE id = $1", strings.Join(sets, ", "))
+	if condition != "" {
+		query += " AND " + condition
+	}
 	if _, err := q.Exec(ctx, query, args...); err != nil {
 		return fmt.Errorf("update enrichment fields: %w", err)
 	}
@@ -113,21 +125,8 @@ func (db *DB) UpdateEnrichmentFieldsSafe(ctx context.Context, activityID string,
 		return nil
 	}
 
-	var sets []string
-	var args []any
-	args = append(args, activityID) // $1
-	argIdx := 2
-
-	for col, val := range fields {
-		if !validEnrichmentCols[col] {
-			slog.Warn("enrichment: unknown column skipped", "col", col)
-			continue
-		}
-		// COALESCE(col, $N): keeps existing non-NULL value, writes $N only when NULL
-		sets = append(sets, fmt.Sprintf("%s = COALESCE(%s, $%d)", col, col, argIdx))
-		args = append(args, val)
-		argIdx++
-	}
+	// Keeps an existing non-NULL value, writes $N only when NULL.
+	sets, args := enrichmentAssignments(activityID, fields, "%[1]s = COALESCE(%[1]s, $%[2]d)")
 	if len(sets) == 0 {
 		return nil
 	}

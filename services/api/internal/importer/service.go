@@ -1051,11 +1051,11 @@ func (s *Service) processDuplicate(ctx context.Context, userID, id string, data 
 			return nil, fmt.Errorf("compare stream richness: %w", err)
 		}
 		if richness <= 0 {
-			count, err := enrichActivity(ctx, s.DB, id, existing, data, meta.PreserveExistingSport)
+			enriched, err := s.enrichStoredActivity(ctx, existing, data, meta.PreserveExistingSport)
 			if err != nil {
 				return nil, fmt.Errorf("enrich duplicate: %w", err)
 			}
-			if count > 0 {
+			if enriched {
 				result.Status = "enriched"
 			}
 

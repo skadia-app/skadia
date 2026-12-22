@@ -99,9 +99,9 @@ func applyPlatformSport(data *model.ActivityData, rawActivityType string) *platf
 
 // queueConflict asks the user when the sports disagree. An activity that was
 // already stored keeps its sport, so there the reported sport is compared with
-// the stored one, unless the import has just filled it in. A sport the user has
-// chosen is not questioned, and neither are existing activities the import was
-// told to skip.
+// the stored one, unless the import has just filled in the sport or subtype of
+// the recording. A sport the user has chosen is not questioned, and neither are
+// existing activities the import was told to skip.
 func (p *platformSport) queueConflict(ctx context.Context, params ImportParams, activity *importer.ActivityResult, fileFormat string) error {
 	if p == nil {
 		return nil
@@ -111,7 +111,10 @@ func (p *platformSport) queueConflict(ctx context.Context, params ImportParams, 
 		if activity.Stored.SportTypeIsManual || params.Options.ConflictStrategy == importer.StrategySkip {
 			return nil
 		}
-		if stored, source := importer.StoredSport(activity.Stored); !sport.IsUnspecified(stored.Sport) {
+		stored, source := importer.StoredSport(activity.Stored)
+		filledIn := sport.IsUnspecified(stored.Sport) ||
+			(stored.Sport == p.file.Sport && !stored.HasSubType() && p.file.HasSubType())
+		if !filledIn {
 			conflict.File = stored
 			if source != "" {
 				conflict.FileSource = source

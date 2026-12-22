@@ -3,10 +3,14 @@ package importer
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"maps"
+	"time"
 
+	"github.com/skadia-app/skadia/services/api/internal/activitysync"
 	"github.com/skadia-app/skadia/services/api/internal/activityutil"
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/importdiag"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/sport"
 )
@@ -78,6 +82,8 @@ func duplicateSportUpdateFields(existing *model.Activity, newData *model.Activit
 		fields["parsed_sub_type"] = nilIfEmptySportField(newData.SubType)
 	} else if existing.SportType == newData.SportType && (existingSubType == "" || existingSubType == "generic") && newData.SubType != "" && newData.SubType != "generic" {
 		fields["sub_type"] = newData.SubType
+		// The reference can still name another sport, so both parts change.
+		fields["parsed_sport_type"] = newData.SportType
 		fields["parsed_sub_type"] = newData.SubType
 	}
 
@@ -92,6 +98,23 @@ func duplicateSportUpdateFields(existing *model.Activity, newData *model.Activit
 		fields["exclude_from_heatmap"] = true
 	}
 	return fields
+}
+
+// missingSportDetails returns the subtype and modifiers that newData adds to a
+// stored sport it agrees with. The details of another sport or subtype
+// describe a different discipline and are left out.
+func missingSportDetails(existing *model.Activity, newData *model.ActivityData) map[string]any {
+	if existing.SportType != newData.SportType {
+		return nil
+	}
+	var stored SportSnapshot
+	if existing.SubType != nil {
+		stored.SubType = *existing.SubType
+	}
+	if SportSnapshotOf(newData).SubTypesDiffer(stored) {
+		return nil
+	}
+	return duplicateSportUpdateFields(existing, newData)
 }
 
 func nilIfEmptySportField(v string) any {
@@ -129,7 +152,7 @@ func EnrichActivity(ctx context.Context, db *database.DB, existingID string, exi
 }
 
 // enrichActivity is EnrichActivity; preserveSport keeps a specific stored
-// sport and its modifiers.
+// sport and only adds its missing details.
 func enrichActivity(ctx context.Context, db *database.DB, existingID string, existing *model.Activity, newData *model.ActivityData, preserveSport bool) (int, error) {
 	if newData == nil {
 		return 0, nil
@@ -140,7 +163,7 @@ func enrichActivity(ctx context.Context, db *database.DB, existingID string, exi
 		delete(fields, col)
 	}
 	if preserveSport && !sport.IsUnspecified(existing.SportType) {
-		directFields = nil
+		directFields = missingSportDetails(existing, newData)
 	}
 	_, sportChanges := directFields["sport_type"]
 	_, subTypeChanges := directFields["sub_type"]
@@ -153,7 +176,7 @@ func enrichActivity(ctx context.Context, db *database.DB, existingID string, exi
 		}
 	}
 	if len(directFields) > 0 {
-		if err := db.UpdateEnrichmentFields(ctx, existingID, directFields); err != nil {
+		if err := db.UpdateImportedSport(ctx, existingID, directFields); err != nil {
 			return 0, err
 		}
 	}
@@ -167,6 +190,37 @@ func enrichActivity(ctx context.Context, db *database.DB, existingID string, exi
 		return len(fields) + len(directFields), fmt.Errorf("apply activity totals: %w", err)
 	}
 	return len(fields) + len(directFields) + len(ch.Metrics), nil
+}
+
+// enrichStoredActivity runs enrichActivity for an activity that is not
+// processed again afterwards and refreshes what depends on the changed fields,
+// such as heatmap, best efforts and metadata file. It returns whether any field
+// was submitted.
+func (s *Service) enrichStoredActivity(ctx context.Context, stored *model.Activity, data *model.ActivityData, preserveSport bool) (bool, error) {
+	count, err := enrichActivity(ctx, s.DB, stored.ID, stored, data, preserveSport)
+	if count == 0 {
+		return false, err
+	}
+	// The fields are stored now, so another import would not see a change and
+	// not repeat a missed refresh. As after a full import, a failed refresh is
+	// logged but does not fail the activity.
+	refreshCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+	defer cancel()
+	enriched, getErr := s.DB.GetActivity(refreshCtx, stored.ID)
+	if getErr != nil {
+		slog.Warn("import: reload enriched activity failed", "activity_id", stored.ID, "reason", importdiag.LogReason(getErr))
+		return true, err
+	}
+	reconciler := &activitysync.Reconciler{DB: s.DB, ShadowFS: s.ShadowFS, BestEfforts: s.BestEfforts}
+	if s.ActivityFileRefresher != nil {
+		reconciler.RefreshFilePath = func(ctx context.Context, userID, activityID string) error {
+			s.ActivityFileRefresher(ctx, userID, activityID, "")
+			return nil
+		}
+	}
+	// The reconciler logs its failures itself.
+	_, _ = reconciler.ReconcileAfterChange(refreshCtx, stored, enriched, activitysync.ReconcileOptions{SyncBestEfforts: true})
+	return true, err
 }
 
 // ReplaceActivity prepares a replacement for PostProcess. Callers already
@@ -203,7 +257,12 @@ func recomputeMovingTimeForStoredSport(existing *model.Activity, data *model.Act
 
 func (s *Service) replaceActivityLocked(ctx context.Context, existing *model.Activity, data *model.ActivityData, preserveSport bool) error {
 	preserveSport = preserveSport && !sport.IsUnspecified(existing.SportType)
-	if preserveSport || existing.SportTypeIsManual {
+	var details map[string]any
+	if preserveSport {
+		details = missingSportDetails(existing, data)
+	}
+	_, subTypeChanges := details["sub_type"]
+	if (preserveSport || existing.SportTypeIsManual) && !subTypeChanges {
 		recomputeMovingTimeForStoredSport(existing, data)
 	}
 	// Register before changing even the elapsed time. Writing the pending
@@ -211,6 +270,11 @@ func (s *Service) replaceActivityLocked(ctx context.Context, existing *model.Act
 	// activity lock, assigns the imported gear and completes the refresh.
 	if err := s.DB.BeginRuleGearImport(ctx, existing.UserID, existing.ID, ""); err != nil {
 		return fmt.Errorf("begin replacement gear import: %w", err)
+	}
+	// Written first, so that the replacement keeps them with the stored sport.
+	if err := s.DB.UpdateImportedSport(ctx, existing.ID, details); err != nil {
+		s.abortGearImport(ctx, existing.UserID, existing.ID)
+		return fmt.Errorf("add missing sport details: %w", err)
 	}
 	if err := s.DB.ReplaceActivityMetrics(ctx, existing.UserID, existing.ID, data, isDifferentFile(existing, data), preserveSport); err != nil {
 		s.abortGearImport(ctx, existing.UserID, existing.ID)
