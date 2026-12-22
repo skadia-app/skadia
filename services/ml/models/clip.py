@@ -1,7 +1,6 @@
 """SigLIP2 CLIP model for semantic photo search.
 
 Lazy-loaded to avoid startup overhead (~1.6 GB, CPU-only).
-Pattern follows services/ml/models/tsfm.py.
 
 Supported formats:
 - Images: JPEG, PNG, WebP, HEIC/HEIF (via pillow-heif), JXL (via pillow-jxl-plugin)

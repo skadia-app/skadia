@@ -4,8 +4,6 @@ import re
 import subprocess
 from pathlib import Path
 
-import tomllib
-
 from .policy import (
     COMPOSE_FILE,
     DEPENDABOT_FILE,
@@ -14,11 +12,9 @@ from .policy import (
     MAJOR_UPDATE,
     ML_DOCKERFILE,
     ML_REQUIREMENTS,
-    SAFE_SPEC_RE,
     UPDATE_TYPES,
     WatchError,
     require_release,
-    safe,
     satisfies,
 )
 
@@ -215,16 +211,6 @@ def requirement(text, name):
     return spec, find(r"(?:==|>=|~=)\s*([0-9][0-9.]*)", spec, f"{name} lower bound")[1]
 
 
-def granite_pin(text):
-    match = find(
-        r"^granite-tsfm\s*@\s*git\+https://github\.com/([\w.-]+/[\w.-]+?)(?:\.git)?"
-        r"@([0-9a-f]{40})\s*$",
-        text,
-        f"granite-tsfm commit in {ML_REQUIREMENTS}",
-    )
-    return match[1], match[2]
-
-
 def ml_python(dockerfile):
     return find(rf"{FROM_PREFIX}python:(\d+\.\d+)", dockerfile, "ML python base image")[1]
 
@@ -311,22 +297,6 @@ def next_major_path(module, version, step=1):
     # Version 0 and 1 share the unsuffixed path; +incompatible can be higher.
     major = max(int(version[1:].split(".")[0]), 1)
     return f"{module}/v{major + step}"
-
-
-def pyproject_limits(text):
-    """Return requires-python and the dependency specifiers the watch relies on."""
-    project = tomllib.loads(text)["project"]
-    requires_python = safe(project.get("requires-python", ""), SAFE_SPEC_RE)
-    dependencies = {}
-    for entry in project.get("dependencies", []):
-        match = re.fullmatch(r"([\w.-]+)(?:\[[^\]]*\])?\s*([^;]*)(;.*)?", entry.strip())
-        name = match and re.sub(r"[-_.]+", "-", match[1]).lower()
-        if name not in ("torch", "scikit-learn", "transformers"):
-            continue
-        if match[3]:
-            raise WatchError(f"environment marker on {name} is not supported")
-        dependencies[name] = safe(match[2].strip(" ()"), SAFE_SPEC_RE)
-    return requires_python, dependencies
 
 
 def ml_ignores(repo):

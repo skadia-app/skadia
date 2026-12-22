@@ -1650,24 +1650,9 @@
     },
     "mlService": {
       "title": "Service ML",
-      "description": "Statut du service ML et jobs d'analyse nocturnes.",
-      "available": "Joignable",
-      "unavailable": "Injoignable",
-      "nightlyJobs": "Jobs nocturnes",
-      "time": "({{time}})",
-      "toggleAria": "Activer {{label}}",
-      "updateFailed": "Le job nocturne n'a pas pu être mis à jour",
-      "jobs": {
-        "nightly_feature_engineering": {
-          "description": "Métriques HRV NeuroKit2 + features TSFEL"
-        },
-        "nightly_tsfm_analysis": {
-          "description": "Détection d'anomalies TSPulse + prévisions TTM"
-        },
-        "nightly_changepoint_detection": {
-          "description": "Changepoints ruptures PELT dans les données d'entraînement"
-        }
-      }
+      "description": "Indique si le service ML est prêt à traiter les requêtes.",
+      "available": "Prêt",
+      "unavailable": "Pas prêt"
     },
     "notifications": {
       "title": "Notifications",

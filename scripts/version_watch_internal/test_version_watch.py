@@ -50,13 +50,12 @@ ARG TORCH_PACKAGE="torch==2.10.0+cpu"
 ARG TORCH_INDEX_URL="{INDEX}"
 """
 
-REQUIREMENTS = f"""\
+REQUIREMENTS = """\
 scikit-learn>=1.7.2,<1.8
 httpx==0.29.0
 torch>=2.10,<2.11
 transformers>=5.0.0,<6.0.0
 # a comment
-granite-tsfm @ git+https://github.com/example/granite.git@{SHA_PINNED}
 """
 
 DEPENDABOT = """\
@@ -96,18 +95,6 @@ volumes:
 
 
 DEPENDABOT_ML_NAMES = ["torch", "transformers", "scikit-learn"]
-
-
-def pyproject(python, torch):
-    return f"""\
-[project]
-requires-python = "{python}"
-dependencies = [
-    "transformers[torch]>=4.57.6,<6",
-    "torch{torch}",
-    "scikit-learn<1.8",
-]
-"""
 
 
 def wheel_index(*wheels):
@@ -160,12 +147,7 @@ def tags_url(name, registry="registry-1.docker.io"):
     return f"https://{registry}/v2/{name}/tags/list?n=1000"
 
 
-PINNED = ("v1.0", SHA_PINNED, ">=3.11,<3.14", ">=2.10,<2.12")
-
-
-def python_answers(latest=PINNED, pinned=PINNED):
-    raw = "https://raw.githubusercontent.com/example/granite/{}/pyproject.toml"
-    api = "https://api.github.com/repos/example/granite/"
+def python_answers():
     return {
         tags_url("library/python"): {
             "tags": ["3.12-slim", "3.13-slim", "3.14-slim", "3.15-slim", "3.16.0a1-slim"]
@@ -180,12 +162,6 @@ def python_answers(latest=PINNED, pinned=PINNED):
                 "1.8.0": [{"filename": "scikit_learn-1.8.0-cp315-cp315-manylinux_2_17_x86_64.whl"}],
             }
         },
-        api + "releases/latest": {"tag_name": latest[0]},
-        api + f"commits/{latest[0]}": {"sha": latest[1]},
-        api + f"compare/{latest[1]}...{pinned[1]}": {"status": "behind"},
-        api + "tags?per_page=100&page=1": [{"name": pinned[0], "commit": {"sha": pinned[1]}}],
-        raw.format(pinned[1]): pyproject(pinned[2], pinned[3]),
-        raw.format(latest[1]): pyproject(latest[2], latest[3]),
     }
 
 
@@ -412,10 +388,6 @@ class ParsingTests(RepoCase):
         with self.assertRaises(watch.WatchError):
             watch.torch_wheels(FakeNet({INDEX + "/torch/": "<html></html>"}), INDEX, "+cpu")
 
-    def test_markers_on_relevant_dependencies_are_refused(self):
-        with self.assertRaises(watch.WatchError):
-            watch.pyproject_limits(pyproject(">=3.11", ">=2.10; python_version < '3.14'"))
-
     def test_upstream_values_cannot_inject_markup(self):
         for value in ("@someone", "1.0 <b>", "1|2", None):
             with self.assertRaises(watch.WatchError):
@@ -507,21 +479,23 @@ class MLTests(RepoCase):
     def test_python_held_reports_every_blocker(self):
         [item] = watch.check_ml_python(self.ml_repo(), FakeNet(python_answers()))
         self.assertEqual((item.current, item.available), ("3.13", "3.15 (held)"))
-        self.assertIn("3.14 held: pinned granite-tsfm v1.0 requires Python", item.why)
+        self.assertIn("3.14 passes the pin checks with torch 2.10.0", item.why)
         self.assertIn(
-            "requires Python `>=3.11,<3.14` and allows torch `>=2.10,<2.12` "
-            "while wheels for it start at 2.15.0",
+            "3.15 held: pinned torch 2.10.0+cpu has no wheel "
+            "(torch wheels for it start at 2.15.0); no scikit-learn wheel",
             item.why,
         )
         self.assertIn("ignore rule hides", item.why)
-        self.assertEqual(item.signal, "3.15 ready=")
+        self.assertEqual(item.signal, "3.15 ready=3.14")
 
-        self.assertIn("pinned torch 2.10.0+cpu has no wheel", item.why)
-        self.assertIn("no scikit-learn wheel", item.why)
+    def test_python_without_any_torch_wheel_names_no_start_version(self):
+        answers = python_answers()
+        answers[INDEX + "/torch/"] = wheel_index(("2.10.0", "313"), ("2.10.0", "314"))
+        [item] = watch.check_ml_python(self.ml_repo(), FakeNet(answers))
+        self.assertIn("3.15 held: pinned torch 2.10.0+cpu has no wheel;", item.why)
 
     def test_alternative_torch_and_incompatible_sklearn_wheels_do_not_unblock_python(self):
-        pin = ("v1.0", SHA_PINNED, ">=3.11,<3.16", ">=2.10,<3")
-        answers = python_answers(pin, pin)
+        answers = python_answers()
         releases = answers["https://pypi.org/pypi/scikit-learn/json"]["releases"]
         releases["1.7.2"].extend(
             [
@@ -544,9 +518,8 @@ class MLTests(RepoCase):
         self.assertEqual(item.signal, "3.15 ready=3.14,3.15")
 
     def test_python_needs_the_pinned_torch_build(self):
-        pin = ("v1.0", SHA_PINNED, ">=3.11,<3.15", ">=2.10,<3")
         for suffix in ("+other", ""):
-            answers = python_answers(pin, pin)
+            answers = python_answers()
             answers[INDEX + "/torch/"] = WHEELS.replace("2.10.0+cpu-cp314", f"2.10.0{suffix}-cp314")
             [item] = watch.check_ml_python(self.ml_repo(), FakeNet(answers))
             self.assertEqual(item.signal, "3.15 ready=")
@@ -556,8 +529,7 @@ class MLTests(RepoCase):
             watch.torch_pins(self.repo(files))
 
     def test_sklearn_candidate_selection(self):
-        pin = ("v1.0", SHA_PINNED, ">=3.11,<3.15", ">=2.10,<3")
-        answers = python_answers(pin, pin)
+        answers = python_answers()
         releases = answers["https://pypi.org/pypi/scikit-learn/json"]["releases"]
         releases["1.7.2"][1]["requires_python"] = "<3.14"
         [item] = watch.check_ml_python(self.ml_repo(), FakeNet(answers))
@@ -578,8 +550,7 @@ class MLTests(RepoCase):
         files = self.ml_files()
         files[watch.ML_REQUIREMENTS] = REQUIREMENTS.replace("<1.8", "<1.9")
         [item] = watch.check_ml_python(self.repo(files), FakeNet(answers))
-        self.assertIn("CI: no scikit-learn wheel for 1.8.0", item.why)
-        self.assertNotIn("image: no scikit-learn wheel for 1.8.0", item.why)
+        self.assertIn("no scikit-learn wheel for 1.8.0 (requires a source build)", item.why)
 
     def test_torch_patch_below_ignore_range(self):
         answers = python_answers()
@@ -589,28 +560,12 @@ class MLTests(RepoCase):
         self.assertEqual(watch.check_torch_pin(self.ml_repo(), FakeNet(python_answers())), [])
 
     def test_python_ready_changes_the_signal(self):
-        pinned = ("v1.0", SHA_PINNED, ">=3.11,<3.15", ">=2.10,<2.12")
-        net = FakeNet(python_answers(pinned, pinned))
-        [item] = watch.check_ml_python(self.ml_repo(), net)
-        self.assertIn("3.14 passes the pin checks with torch 2.10.0", item.why)
+        answers = python_answers()
+        [item] = watch.check_ml_python(self.ml_repo(), FakeNet(answers))
         self.assertEqual(item.signal, "3.15 ready=3.14")
-
-    def test_newer_granite_release_that_unblocks_is_named(self):
-        repo = self.ml_repo()
-        net = FakeNet(python_answers(("v2.0", SHA_NEXT, ">=3.11,<3.16", ">=2.10,<3")))
-        [item] = watch.check_ml_python(repo, net)
-        self.assertIn("granite-tsfm v2.0 would allow it with torch 2.15.0", item.why)
-        [pin] = watch.check_granite(repo, net)
-        self.assertEqual(pin.available, f"v2.0 ({SHA_NEXT[:7]})")
-
-    def test_dropped_dependency_in_the_newest_granite_release_is_unrestricted(self):
-        answers = python_answers(("v2.0", SHA_NEXT, ">=3.11", ">=2.10"))
-        raw = "https://raw.githubusercontent.com/example/granite/" + SHA_NEXT + "/pyproject.toml"
-        answers[raw] = '[project]\ndependencies = ["scikit-learn>=1.7"]\n'
-        answers["https://pypi.org/pypi/transformers/json"] = {"releases": {"5.0.0": [{}]}}
-        answers["https://pypi.org/pypi/scikit-learn/json"] = {"releases": {"1.7.2": [{}]}}
-        [item] = watch.check_python_ignores(self.ml_repo(), FakeNet(answers))
-        self.assertIn("granite-tsfm v2.0 allows `unrestricted`", item.why)
+        answers[INDEX + "/torch/"] = WHEELS.replace("cp314", "cp312")
+        [item] = watch.check_ml_python(self.ml_repo(), FakeNet(answers))
+        self.assertEqual(item.signal, "3.15 ready=")
 
     def test_ignored_packages(self):
         answers = python_answers()
@@ -625,14 +580,10 @@ class MLTests(RepoCase):
         self.assertEqual(sorted(items), ["scikit-learn", "torch"])
         torch = items["torch"]
         self.assertEqual((torch.current, torch.available), ("2.10.0", "2.15.0"))
-        self.assertIn("2.11.0 fits these upstream limits", torch.why)
         self.assertEqual(
             torch.where[1:], [watch.ML_DOCKERFILE, watch.COMPOSE_FILE, watch.ENV_EXAMPLE]
         )
-        self.assertEqual(torch.signal, "usable=2.11.0")
         self.assertEqual(items["scikit-learn"].available, "1.10.0")
-        self.assertEqual(items["scikit-learn"].signal, "")
-        self.assertNotIn("usable now", items["scikit-learn"].why)
 
     def ml_rule_rows(self, rules, releases):
         """check_python_ignores with only the given dependabot rules and PyPI releases."""
@@ -701,66 +652,6 @@ class MLTests(RepoCase):
         for path, text in bad.items():
             with self.assertRaises(watch.WatchError, msg=path):
                 watch.torch_pins(self.repo({**files, path: text}))
-
-    def test_unreadable_limits_of_the_newest_release_are_not_evaluable(self):
-        for latest in (
-            ("v2.0", SHA_NEXT, ">=3.11", "~=2.10"),
-            ("v2.0", SHA_NEXT, ">=3.11", "==2.*"),
-        ):
-            net = FakeNet(python_answers(latest))
-            repo = self.ml_repo()
-            [item] = watch.check_ml_python(repo, net)
-            self.assertIn("latest granite-tsfm v2.0 has dependency limits", item.why)
-            [pin] = watch.check_granite(repo, net)
-            self.assertIn(f"torch `{latest[3]}`", pin.why)
-
-    def test_unreadable_metadata_of_the_newest_release_is_noted_not_fatal(self):
-        raw = "https://raw.githubusercontent.com/example/granite/" + SHA_NEXT + "/pyproject.toml"
-        for broken in ("not toml [", "[tool]\n"):
-            net = FakeNet({**python_answers(("v2.0", SHA_NEXT, "", "")), raw: broken})
-            repo = self.ml_repo()
-            [item] = watch.check_ml_python(repo, net)
-            self.assertIn("latest granite-tsfm v2.0 has dependency limits that", item.why)
-            [pin] = watch.check_granite(repo, net)
-            self.assertIn("cannot be evaluated", pin.why)
-
-    def test_unreadable_limits_of_the_pin_are_a_failure(self):
-        for pinned in (
-            ("v1.0", SHA_PINNED, ">=3.11", "~=2.10"),
-            ("v1.0", SHA_PINNED, ">=3.11", "==2.*"),
-        ):
-            net = FakeNet(python_answers(pinned=pinned, latest=pinned))
-            with self.assertRaises(watch.WatchError, msg=pinned):
-                watch.check_ml_python(self.ml_repo(), net)
-
-    def test_dependency_names_are_normalized_and_dropped_ones_tolerated(self):
-        text = '[project]\ndependencies = ["Scikit_Learn<1.8", "torch>=2.10"]\n'
-        self.assertEqual(
-            watch.pyproject_limits(text), ("", {"scikit-learn": "<1.8", "torch": ">=2.10"})
-        )
-        net = FakeNet(python_answers(("v2.0", SHA_NEXT, "", "")))
-        net.answers[
-            "https://raw.githubusercontent.com/example/granite/" + SHA_NEXT + "/pyproject.toml"
-        ] = '[project]\ndependencies = ["scikit_learn<1.9"]\n'
-        [item] = watch.check_ml_python(self.ml_repo(), net)
-        self.assertIn("granite-tsfm v2.0 would allow it with torch 2.15.0", item.why)
-
-    def test_pin_after_the_latest_release_is_current(self):
-        api = "https://api.github.com/repos/example/granite/"
-        answers = python_answers(("v2.0", SHA_NEXT, ">=3.11", ">=2.10,<2.12"))
-        for status, expected in (("ahead", 0), ("identical", 0), ("behind", 1), ("diverged", 1)):
-            answers[api + f"compare/{SHA_NEXT}...{SHA_PINNED}"] = {"status": status}
-            found = watch.check_granite(self.ml_repo(), FakeNet(answers))
-            self.assertEqual(len(found), expected, status)
-
-    def test_tags_are_paginated_until_the_pin_is_found(self):
-        api = "https://api.github.com/repos/example/granite/tags"
-        answers = python_answers()
-        filler = [{"name": f"old{i}", "commit": {"sha": "c" * 40}} for i in range(100)]
-        answers[api + "?per_page=100&page=1"] = filler
-        answers[api + "?per_page=100&page=2"] = [{"name": "v1.0", "commit": {"sha": SHA_PINNED}}]
-        pinned, _ = watch.granite_releases(self.ml_repo(), FakeNet(answers))
-        self.assertEqual(pinned.name, "v1.0")
 
     def test_index_answer_older_than_the_pin_is_a_failure(self):
         answers = python_answers()
@@ -1901,7 +1792,6 @@ class TrackedFilesTests(TestCase):
         watch.ml_python(dockerfile)
         watch.torch_pins(repo)
         requirements = repo.read(watch.ML_REQUIREMENTS)
-        watch.granite_pin(requirements)
         images = watch.compose_images(repo)
         tags = {name.removeprefix("library/"): tag for _, name, tag, _ in images.values()}
         for rule in watch.parse_ignores(repo):

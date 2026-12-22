@@ -9,12 +9,8 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from typing import NamedTuple
-
-import tomllib
 
 from .policy import (
-    ML_REQUIREMENTS,
     REQUEST_TIMEOUT_SECONDS,
     RETRY_AFTER_CAP_SECONDS,
     TAG_RE,
@@ -22,10 +18,6 @@ from .policy import (
     newest,
     release,
     safe,
-)
-from .repository import (
-    granite_pin,
-    pyproject_limits,
 )
 
 
@@ -268,48 +260,3 @@ def torch_wheels(net, index, suffix):
     if not wheels:
         raise WatchError("torch index lists no Linux x86_64 wheels")
     return wheels
-
-
-class Granite(NamedTuple):
-    name: str
-    sha: str
-    python: str
-    dependencies: dict
-    # Set when the declared limits could not be read, so no verdict is given.
-    problem: str = ""
-
-
-def granite_releases(repo, net):
-    """Return the pinned and the latest granite-tsfm with their declared limits.
-
-    A pin on a commit after the latest release counts as the latest. Unreadable
-    limits are fatal for the pin, but only noted for a release we do not use yet.
-    """
-    slug, sha = granite_pin(repo.read(ML_REQUIREMENTS))
-    latest_tag = safe(net.github(f"repos/{slug}/releases/latest").get("tag_name"))
-    latest_sha = safe(net.github(f"repos/{slug}/commits/{latest_tag}").get("sha"))
-    names = (
-        t["name"]
-        for t in net.pages(f"https://api.github.com/repos/{slug}/tags")
-        if t["commit"]["sha"] == sha
-    )
-
-    def granite(name, ref, pin):
-        text = net.text(f"https://raw.githubusercontent.com/{slug}/{ref}/pyproject.toml")
-        try:
-            limits = pyproject_limits(text)
-            if pin and not {"torch", "scikit-learn"} <= set(limits[1]):
-                raise WatchError("pyproject.toml declares no torch or scikit-learn dependency")
-            return Granite(name, ref, *limits)
-        except (WatchError, KeyError, tomllib.TOMLDecodeError) as err:
-            if pin:
-                raise WatchError(f"granite-tsfm {name}: {err}") from err
-            return Granite(name, ref, "", {}, "has dependency limits that cannot be evaluated")
-
-    pinned = granite(safe(next(names, sha[:7])), sha, True)
-    if latest_sha == sha:
-        return pinned, pinned
-    behind = net.github(f"repos/{slug}/compare/{latest_sha}...{sha}")["status"]
-    return pinned, pinned if behind in ("identical", "ahead") else granite(
-        latest_tag, latest_sha, False
-    )

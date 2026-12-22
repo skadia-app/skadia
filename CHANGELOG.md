@@ -30,6 +30,11 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - Upgrades no longer stop because unrelated database roles belong to `pg_read_all_data` or `pg_write_all_data`. After the upgrade, non-owner roles without `BYPASSRLS` are subject to row-level security and may not see every enrichment error. API requests remain limited to the requesting account.
 - Import responses omit internal details. Media upload results omit `filename`. Import jobs omit `source_path` and `user_id`. Import queue items omit `user_id`, `storage_backend`, `storage_path` and internal `metadata` entries. The upload warning `time_overlap:<id>` is now `time_overlap` with the activity in `overlap_activity_id`.
 
+### Removed
+
+- The ML service settings no longer show switches for nightly jobs. The switches had no effect because Skadia has no scheduler for these jobs. `GET /api/v1/admin/settings/ml` and `PUT /api/v1/admin/settings/ml/{key}` are gone with them.
+- The ML service no longer includes the time series models and their internal endpoints under `/ml/forecast`, which no part of Skadia used. `GET /ml/models` no longer returns `tsfm`. Readiness, change points, clustering and photo search are unchanged.
+
 ### Fixed
 
 - Your own map overlays keep their place in the layer list when the map is opened again.

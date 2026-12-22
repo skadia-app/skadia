@@ -866,10 +866,10 @@ jobs:
         working-directory: services/ml
         run: |
           # Install test deps plus the pure-wheel subset of requirements.txt
-          # (excluding torch, transformers, git-pinned TSFM models, and native
+          # (excluding torch, transformers, and native
           # libheif/libjxl bindings) so API, analytics, NeuroKit2, and TSFEL
           # regression tests run against the declared versions in requirements.txt.
-          grep -Ev '^(#|[[:space:]]*$|torch|transformers|pillow-heif|pillow-jxl-plugin|granite-tsfm|chronos-forecasting)' requirements.txt > /tmp/requirements-ci-light.txt
+          grep -Ev '^(#|[[:space:]]*$|torch|transformers|pillow-heif|pillow-jxl-plugin)' requirements.txt > /tmp/requirements-ci-light.txt
           pip install -r /tmp/requirements-ci-light.txt -r requirements-dev.txt
 
       - name: Set up Go for the standard test migrations

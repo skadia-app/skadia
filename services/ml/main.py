@@ -10,7 +10,6 @@ from pythonjsonlogger.json import JsonFormatter
 
 from api.embed import router as embed_router
 from api.features import router as features_router
-from api.forecast import router as forecast_router
 from api.health import router as health_router
 from config import (
     ML_CALLBACK_SECRET,
@@ -198,7 +197,6 @@ async def status(x_ml_callback_secret: str | None = Header(default=None, alias="
 
 app.include_router(features_router)
 app.include_router(health_router)
-app.include_router(forecast_router)
 app.include_router(embed_router)
 
 # Defensive: verify no imported router shadowed our probe endpoints.

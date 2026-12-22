@@ -101,16 +101,13 @@ Important limitations:
 - `services/ml/requirements.txt` currently contains version ranges for several
   packages. The exact transitive Python dependency set is therefore not fixed
   until installation resolves those ranges.
-- `granite-tsfm` is installed from a pinned Git commit and is listed separately
-  in the inventory as Apache-2.0 based on the source license at that commit.
 - `pillow-jxl-plugin` is listed as GPL-3.0-only from its upstream source
   license; review this dependency before changing Skadia's distribution model.
 - Scientific Python wheels can bundle native libraries with their own notices;
   preserve wheel-provided license files in binary distributions.
 - The ML service downloads model weights at runtime; they are not part of the
-  repository. The model cards for `amazon/chronos-t5-small`,
-  `google/siglip2-so400m-patch14-384`, `ibm-granite/granite-timeseries-tspulse-r1`
-  and `ibm-granite/granite-timeseries-ttm-r2` list Apache-2.0 for the weights.
+  repository. The model card for `google/siglip2-so400m-patch14-384` lists
+  Apache-2.0 for the weights.
 
 ## Runtime Images
 

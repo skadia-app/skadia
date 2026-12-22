@@ -302,7 +302,6 @@ const UNAFFECTED: Record<string, string[]> = {
     'object-access-scopes',
     'audit-log',
     'ml-status',
-    'ml-system-settings',
     'ml-user-settings',
     'osm-status',
     'admin-email-templates',
