@@ -15,7 +15,9 @@ import (
 	"github.com/ringsaturn/tzf"
 	suncalc "github.com/sixdouglas/suncalc"
 
+	"github.com/skadia-app/skadia/services/api/internal/activityutil"
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/editor"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/pmc"
 	"github.com/skadia-app/skadia/services/api/internal/routing"
@@ -245,38 +247,19 @@ func runStage1(ctx context.Context, db *database.DB, userID, activityID string, 
 		fields["efficiency_factor"] = ef
 	}
 
-	// Aerobic Decoupling: compare EF of first vs second half of streams
-	if data.AvgPowerW > 0 && data.AvgHeartRate > 0 && len(data.Streams) > 60 {
-		half := len(data.Streams) / 2
-		var p1Sum, hr1Sum, p2Sum, hr2Sum float64
-		var p1Count, hr1Count, p2Count, hr2Count int
-		for i, s := range data.Streams {
-			if s.PowerW != nil && *s.PowerW > 0 {
-				if i < half {
-					p1Sum += float64(*s.PowerW)
-					p1Count++
-				} else {
-					p2Sum += float64(*s.PowerW)
-					p2Count++
-				}
-			}
-			if s.HeartRate != nil && *s.HeartRate > 0 {
-				if i < half {
-					hr1Sum += float64(*s.HeartRate)
-					hr1Count++
-				} else {
-					hr2Sum += float64(*s.HeartRate)
-					hr2Count++
-				}
-			}
-		}
-		if p1Count > 0 && hr1Count > 0 && p2Count > 0 && hr2Count > 0 {
-			ef1 := (p1Sum / float64(p1Count)) / (hr1Sum / float64(hr1Count))
-			ef2 := (p2Sum / float64(p2Count)) / (hr2Sum / float64(hr2Count))
-			if ef1 > 0 {
-				decoupling := (ef1 - ef2) / ef1 * 100
-				fields["aerobic_decoupling"] = decoupling
-			}
+	// Without a stream (a merge derives the value on its own) nothing can be
+	// said. With one, an effort that is not steady clears an older value.
+	if len(data.Streams) > 0 {
+		merged, err := db.IsMergedActivity(ctx, activityID)
+		if err != nil {
+			slog.Warn("stage1: aerobic decoupling skipped", "activity_id", activityID, "error", err)
+			sourceErr = errors.Join(sourceErr, err)
+		} else {
+			streams := slices.Clone(data.Streams)
+			activityutil.FillStreamPower(streams, merged)
+			// Trims and splits narrow the window and keep the whole stream.
+			window := editor.Window{}.Within(editor.ParsedTiming(data).Window)
+			fields["aerobic_decoupling"] = AerobicDecoupling(window.Filter(streams))
 		}
 	}
 

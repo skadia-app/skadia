@@ -4438,7 +4438,7 @@
     "titles": {
       "variability": "Indice de variabilité : NP/Power moyenne. 1.0 = régulier, >1.05 = irrégulier",
       "efficiencyFactor": "Facteur d'efficacité : Power moyenne/HR moyenne. Augmente avec la forme",
-      "aerobicDecoupling": "Aerobic Decoupling Pw:Hr. <5% = bonne endurance",
+      "aerobicDecoupling": "Aerobic Decoupling : baisse en pourcentage de la Power par battement de cœur entre la première et la seconde moitié, sans les 10 premières minutes. Négatif = hausse. Seulement pour les efforts réguliers d'au moins 50 minutes",
       "feel": "Bien-être subjectif pendant le Training",
       "rpe": "Effort subjectif (RPE 1-10, depuis un appareil Garmin)",
       "trainingEffect": "Training Effect aérobie (Garmin Firstbeat, 1-5)"

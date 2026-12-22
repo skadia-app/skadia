@@ -22,7 +22,8 @@ import (
 // stream_recompute lease job. The job recomputes every result derived from
 // the stored streams through the effective loaders: stops, climbs and
 // intervals, segment efforts and their ranks, detected laps, best efforts
-// and running form, TSS and the PMC. It needs no original file.
+// and running form, TSS and the PMC, aerobic decoupling. It needs no original
+// file.
 //
 // A change of a check input of the governed totals (group membership,
 // sport, lifts, device rules) queues a re-check in the same way (the row's
@@ -370,6 +371,17 @@ type streamDerivedResult struct {
 	StartedAt time.Time
 }
 
+// recomputeAerobicDecoupling derives the aerobic decoupling from the stored
+// streams. Without a stream the value stays. The caller holds the activity's
+// post-process lock.
+func (h *Handler) recomputeAerobicDecoupling(ctx context.Context, activityID string) error {
+	points, _, err := h.DB.GetEffectiveStreamPoints(ctx, activityID)
+	if err != nil || len(points) == 0 {
+		return err
+	}
+	return h.DB.UpdateEnrichmentFields(ctx, activityID, map[string]any{"aerobic_decoupling": enrichment.AerobicDecoupling(points)})
+}
+
 // recomputeStreamDerived recomputes the results derived from an activity's
 // stored streams through the effective loaders, under the activity's
 // post-process lock. It loads no file, so it works without a stored
@@ -458,6 +470,9 @@ func (h *Handler) recomputeStreamDerived(ctx context.Context, activityID, userID
 	}
 	if _, err := h.recomputeActivityTSS(ctx, userID, activityID); err != nil {
 		errs = append(errs, fmt.Errorf("training load: %w", err))
+	}
+	if err := h.recomputeAerobicDecoupling(ctx, activityID); err != nil {
+		errs = append(errs, fmt.Errorf("aerobic decoupling: %w", err))
 	}
 	res.StartedAt = act.StartedAt
 	return res, errors.Join(errs...)

@@ -81,6 +81,13 @@ func MergedActivitySQL(alias string) string {
 	return `(COALESCE(` + alias + `.source, '') = 'fusion')`
 }
 
+// IsMergedActivity reports whether an activity was merged from several
+// recordings (MergedActivitySQL). It does not check ownership.
+func (db *DB) IsMergedActivity(ctx context.Context, activityID string) (merged bool, err error) {
+	err = db.Pool.QueryRow(ctx, `SELECT `+MergedActivitySQL("a")+` FROM activities a WHERE a.id = $1`, activityID).Scan(&merged)
+	return merged, err
+}
+
 // effectiveStreamSourcesSelectSQL and effectiveStreamSourcesJoinSQL are the
 // columns and joins of the effective stream sources of activities a
 // (scanned by effectiveStreamSourceRow). Callers append columns after the

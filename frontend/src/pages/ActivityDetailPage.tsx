@@ -874,13 +874,7 @@ export default function ActivityDetailPage() {
                 {t('activityDetail.aerobicDecoupling')}
               </div>
               <div
-                className={`text-lg font-semibold ${
-                  Math.abs(activity.aerobic_decoupling) < 5
-                    ? 'text-green-600'
-                    : Math.abs(activity.aerobic_decoupling) < 10
-                      ? 'text-yellow-600'
-                      : 'text-red-600'
-                }`}
+                className="text-lg font-semibold text-neutral-900 dark:text-neutral-100"
                 title={t('activityDetail.titles.aerobicDecoupling')}
               >
                 {activity.aerobic_decoupling.toFixed(1)}%

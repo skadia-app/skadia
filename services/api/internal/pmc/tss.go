@@ -20,12 +20,13 @@ func CalcNP(power []float64) float64 {
 		return 0
 	}
 	power = repairDropouts(power)
-	return calcNormalized(power)
+	return CalcNormalized(power)
 }
 
-// calcNormalized applies 30s SMA → 4th power → mean → 4th root.
-// Used by both CalcNP (power) and CalcNGP (speed). Does NOT call repairDropouts.
-func calcNormalized(stream []float64) float64 {
+// CalcNormalized applies 30s SMA → 4th power → mean → 4th root to a 1 Hz
+// stream. Returns 0 if it has fewer than 30 samples. CalcNP and CalcNGP (speed)
+// use it. Every 0 counts as 0; CalcNP bridges short ones as dropouts first.
+func CalcNormalized(stream []float64) float64 {
 	if len(stream) < 30 {
 		return 0
 	}
@@ -253,7 +254,7 @@ func CalcNGP(speeds, grades []float64, gapStream []float64) float64 {
 		}
 	}
 	// NP algorithm without repairDropouts
-	return calcNormalized(gasStream)
+	return CalcNormalized(gasStream)
 }
 
 // --- sTSS (Swimming) ---

@@ -4438,7 +4438,7 @@
     "titles": {
       "variability": "Variabilitätsindex: NP/Ø-Power. 1.0 = gleichmäßig, >1.05 = unruhig",
       "efficiencyFactor": "Effizienzfaktor: Ø-Power/Ø-HR. Steigt bei besserer Fitness",
-      "aerobicDecoupling": "Aerob. Decoupling Pw:Hr. <5% = gute Ausdauer",
+      "aerobicDecoupling": "Aerobic Decoupling: Um so viel Prozent sank die Power pro Herzschlag von der ersten zur zweiten Hälfte, ohne die ersten 10 Minuten. Negativ = gestiegen. Nur bei gleichmäßigen Einheiten ab 50 Minuten",
       "feel": "Subjektives Wohlbefinden beim Training",
       "rpe": "Subjektive Belastung (RPE 1-10, aus Garmin-Gerät)",
       "trainingEffect": "Aerober Training Effect (Garmin Firstbeat, 1-5)"
