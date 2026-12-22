@@ -248,8 +248,8 @@ func allTables() []tableSpec {
 			Phase:    3,
 			PKField:  "id",
 			UserCol:  "created_by",
-			FKFields: []string{"access_scope_id", "source_activity_publish_confirmed_by"},
-			Deferred: []string{"source_activity_id", "source_activity_publish_confirmed_segment_version_id"},
+			FKFields: []string{"access_scope_id"},
+			Deferred: []string{"source_activity_id"},
 		},
 
 		// ── Phase 4: FK to Phase 3 ─────────────────────────────────────────────

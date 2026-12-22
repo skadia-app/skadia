@@ -351,8 +351,9 @@ func TestPublishSegmentFromPrivacyZoneSourceRequiresCurrentVersionConfirmation_D
 	}
 	var confirmedVersionID, activeVersionID *string
 	if err := pool.QueryRow(context.Background(), `
-		SELECT s.source_activity_publish_confirmed_segment_version_id::text, sv.id::text
+		SELECT c.segment_version_id::text, sv.id::text
 		FROM segments s
+		LEFT JOIN segment_zone_confirmations c ON c.segment_id = s.id
 		JOIN LATERAL (
 			SELECT id
 			FROM segment_versions
@@ -829,20 +830,16 @@ func insertActivePrivacyZone(t *testing.T, pool *pgxpool.Pool, userID, centerWKT
 
 func assertSourceActivityPublishConfirmationStored(t *testing.T, pool *pgxpool.Pool, segmentID, userID string) {
 	t.Helper()
-	var confirmedAt *time.Time
-	var confirmedBy *string
+	var confirmedBy string
 	if err := pool.QueryRow(context.Background(), `
-		SELECT source_activity_publish_confirmed_at, source_activity_publish_confirmed_by::text
-		FROM segments
-		WHERE id = $1
-	`, segmentID).Scan(&confirmedAt, &confirmedBy); err != nil {
-		t.Fatalf("load source activity publish confirmation: %v", err)
+		SELECT confirmed_by::text
+		FROM segment_zone_confirmations
+		WHERE segment_id = $1
+	`, segmentID).Scan(&confirmedBy); err != nil {
+		t.Fatalf("load segment privacy zone confirmation: %v", err)
 	}
-	if confirmedAt == nil {
-		t.Fatalf("source_activity_publish_confirmed_at is nil for segment %s", segmentID)
-	}
-	if confirmedBy == nil || *confirmedBy != userID {
-		t.Fatalf("source_activity_publish_confirmed_by = %v, want %s", confirmedBy, userID)
+	if confirmedBy != userID {
+		t.Fatalf("confirmed_by = %s, want %s", confirmedBy, userID)
 	}
 }
 
