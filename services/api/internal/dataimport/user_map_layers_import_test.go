@@ -100,11 +100,17 @@ func TestImportUserMapLayerChecksAddresses(t *testing.T) {
 		layer(8, "Synthetic Two Lists", "raster_tiles", map[string]any{"url_template": "https://203.0.113.10/{switch:a,b}/{switch:c,d}/{z}/{x}/{y}.png"}),
 		layer(9, "Synthetic Credentials", "raster_tiles", map[string]any{"url_template": "https://user:secret@203.0.113.10/{z}/{x}/{y}.png"}),
 		layer(10, "Synthetic Extent", "raster_tiles", map[string]any{"url_template": "https://203.0.113.10/wms?CRS=EPSG:3857&BBOX={bbox-epsg-3857}"}),
+		layer(11, "Synthetic Swapped Zoom", "raster_tiles", map[string]any{
+			"url_template": "https://203.0.113.10/{z}/{x}/{y}.png", "min_zoom": 12, "max_zoom": 4,
+		}),
+		layer(12, " Synthetic Zoom ", "vector_style", map[string]any{
+			"url_template": "", "style_url": " https://203.0.113.10/style.json ", "min_zoom": 4, "max_zoom": 12,
+		}),
 	}
 	zipPath := buildExportZip(t, zipBuildOpts{
 		sourceUserID: sourceUserID,
 		columns: map[string][]string{
-			"user_map_layers": {"id", "user_id", "role", "name", "source_kind", "url_template", "style_url", "attribution"},
+			"user_map_layers": {"id", "user_id", "role", "name", "source_kind", "url_template", "style_url", "attribution", "min_zoom", "max_zoom"},
 		},
 		extraFiles: map[string][]byte{"data/user_map_layers.json": mustMarshalJSON(t, rows)},
 	})
@@ -134,8 +140,16 @@ func TestImportUserMapLayerChecksAddresses(t *testing.T) {
 			t.Errorf("%s: attribution not sanitized: %q", name, attribution)
 		}
 	}
-	if strings.Join(names, ",") != "Synthetic Extent,Synthetic Style,Synthetic Two Lists,Synthetic Unresolvable,Synthetic Valid" {
-		t.Errorf("imported layers = %v, want Synthetic Extent, Style, Two Lists, Unresolvable and Valid", names)
+	if strings.Join(names, ",") != "Synthetic Extent,Synthetic Style,Synthetic Two Lists,Synthetic Unresolvable,Synthetic Valid,Synthetic Zoom" {
+		t.Errorf("imported layers = %v, want Synthetic Extent, Style, Two Lists, Unresolvable, Valid and Zoom", names)
+	}
+
+	var normalized bool
+	if err := pool.QueryRow(context.Background(), `
+		SELECT url_template IS NULL AND style_url = 'https://203.0.113.10/style.json' AND min_zoom = 4 AND max_zoom = 12
+		FROM user_map_layers WHERE user_id = $1 AND name = 'Synthetic Zoom'
+	`, userID).Scan(&normalized); err != nil || !normalized {
+		t.Errorf("Synthetic Zoom: normalized %t, %v", normalized, err)
 	}
 
 	var warnings []string
@@ -144,8 +158,8 @@ func TestImportUserMapLayerChecksAddresses(t *testing.T) {
 			warnings = append(warnings, w)
 		}
 	}
-	if len(warnings) != 6 {
-		t.Fatalf("user_map_layers warnings = %q, want 6", warnings)
+	if len(warnings) != 7 {
+		t.Fatalf("user_map_layers warnings = %q, want 7", warnings)
 	}
 	for i, want := range []string{
 		"row 1: skipped (invalid url_template",
@@ -154,6 +168,7 @@ func TestImportUserMapLayerChecksAddresses(t *testing.T) {
 		"row 5: imported, but the address could not be checked (url_template)",
 		"row 6: skipped (invalid url_template",
 		"row 8: skipped (invalid url_template",
+		"row 10: skipped (invalid min_zoom",
 	} {
 		if !strings.Contains(warnings[i], want) {
 			t.Errorf("warning %d = %q, want it to contain %q", i, warnings[i], want)

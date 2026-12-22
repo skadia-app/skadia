@@ -37,15 +37,15 @@ func NewLayerAddressChecker(ctx context.Context, lookup HostLookup) *LayerAddres
 	return &LayerAddressChecker{ctx: ctx, lookup: lookup, results: map[string]error{}}
 }
 
-// URLTemplate validates a url_template like ValidateURLTemplate(tpl, true), but
+// URLTemplate validates a url_template like ValidateURLTemplate, but
 // also accepts the older form of a layer saved by an earlier version.
 func (c *LayerAddressChecker) URLTemplate(tpl string) error {
 	return validateImportedURLTemplate(tpl, c.checkHost)
 }
 
-// StyleURL validates a style_url like ValidateStyleURL(s, true).
+// StyleURL validates a style_url like ValidateStyleURL.
 func (c *LayerAddressChecker) StyleURL(s string) error {
-	return validateStyleURL(s, c.checkHost, true)
+	return validateStyleURL(s, c.checkHost)
 }
 
 func (c *LayerAddressChecker) checkHost(host string) error {

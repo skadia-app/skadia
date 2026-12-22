@@ -63,11 +63,10 @@ func (h *Handler) PatchSystemLayerVisibility(w http.ResponseWriter, r *http.Requ
 		}
 	}
 
-	// Validate default_opacity via the shared helper so the rules don't drift
-	// between system-visibility and map-layer handlers.
-	if v, ok := patch["default_opacity"].(float64); ok {
-		if code, msg := validateOpacityFloat(v); code != "" {
-			httputil.WriteJSON(w, http.StatusUnprocessableEntity, mapLayerErrBody(code, msg))
+	// The DB CHECK would answer with 500 instead of a meaningful 422.
+	if v := patch["default_opacity"]; v != nil {
+		if err := model.CheckMapLayerField("default_opacity", v); err != nil {
+			writeMapLayerSaveError(w, r, err)
 			return
 		}
 	}

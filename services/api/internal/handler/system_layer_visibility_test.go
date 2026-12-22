@@ -151,6 +151,15 @@ func TestPatchSystemLayerVisibility_OpacityOutOfRange_TooLarge(t *testing.T) {
 	}
 }
 
+func TestPatchSystemLayerVisibility_OpacityOfAnotherType(t *testing.T) {
+	h := &Handler{DB: &database.DB{Pool: fusionTestPool(t)}}
+	for _, value := range []any{"50", true} {
+		if rr := patchOpacity(t, h, value); rr.Code != http.StatusUnprocessableEntity || !bytes.Contains(rr.Body.Bytes(), []byte("invalid_opacity")) {
+			t.Errorf("%v: got %d: %s", value, rr.Code, rr.Body.String())
+		}
+	}
+}
+
 func TestPatchSystemLayerVisibility_OpacityBoundary_Zero(t *testing.T) {
 	pool := fusionTestPool(t)
 	h := &Handler{DB: &database.DB{Pool: pool}}

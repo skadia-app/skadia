@@ -18,7 +18,7 @@ func TestValidateURLTemplate_Valid(t *testing.T) {
 		"https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
 	}
 	for _, tpl := range cases {
-		if err := model.ValidateURLTemplate(tpl, false); err != nil {
+		if err := model.ValidateURLTemplate(t.Context(), tpl, false); err != nil {
 			t.Errorf("expected valid, got error %q for %s", err, tpl)
 		}
 	}
@@ -36,7 +36,7 @@ func TestValidateURLTemplate_Invalid(t *testing.T) {
 		"too-long":      "https://" + strings.Repeat("x", 2050) + "/{z}/{x}/{y}",
 	}
 	for name, tpl := range cases {
-		if err := model.ValidateURLTemplate(tpl, false); err == nil {
+		if err := model.ValidateURLTemplate(t.Context(), tpl, false); err == nil {
 			t.Errorf("expected error for %s, got nil", name)
 		}
 	}
@@ -46,70 +46,31 @@ func TestValidateURLTemplate_Invalid(t *testing.T) {
 // servers, so a plain http layer would stay empty: it is rejected at save.
 func TestValidateLayerURLs_RejectPlainHTTP(t *testing.T) {
 	for _, block := range []bool{false, true} {
-		err := model.ValidateURLTemplate("http://tiles.example.org/{z}/{x}/{y}.png", block)
+		err := model.ValidateURLTemplate(t.Context(), "http://tiles.example.org/{z}/{x}/{y}.png", block)
 		if !errors.Is(err, model.ErrHTTPSRequired) {
 			t.Errorf("url_template http (block=%v): got %v, want ErrHTTPSRequired", block, err)
 		}
-		err = model.ValidateURLTemplate("HTTP://{switch:a,b}.tiles.example.org/{z}/{x}/{y}.png", block)
+		err = model.ValidateURLTemplate(t.Context(), "HTTP://{switch:a,b}.tiles.example.org/{z}/{x}/{y}.png", block)
 		if !errors.Is(err, model.ErrHTTPSRequired) {
 			t.Errorf("url_template upper-case HTTP (block=%v): got %v, want ErrHTTPSRequired", block, err)
 		}
-		err = model.ValidateStyleURL("http://tiles.example.org/styles/basic.json", block)
+		err = model.ValidateStyleURL(t.Context(), "http://tiles.example.org/styles/basic.json", block)
 		if !errors.Is(err, model.ErrHTTPSRequired) {
 			t.Errorf("style_url http (block=%v): got %v, want ErrHTTPSRequired", block, err)
 		}
 	}
-	if err := model.ValidateStyleURL("/api/v1/tiles/style.json", true); err != nil {
+	if err := model.ValidateStyleURL(t.Context(), "/api/v1/tiles/style.json", true); err != nil {
 		t.Errorf("same-origin style path must stay valid: %v", err)
 	}
 }
 
-// A layer stored before https was required may send its plain http address
-// back unchanged; the syntax, scheme and host-literal checks still apply.
-func TestValidateStoredLayerURLs_KeepOtherChecks(t *testing.T) {
-	if err := model.ValidateStoredURLTemplate("http://203.0.113.10/{z}/{x}/{y}.png"); err != nil {
-		t.Errorf("stored http url_template: %v", err)
-	}
-	if err := model.ValidateStoredStyleURL("http://203.0.113.10/styles/basic.json"); err != nil {
-		t.Errorf("stored http style_url: %v", err)
-	}
-	for _, tpl := range []string{
-		"http://127.0.0.1/{z}/{x}/{y}.png",
-		"http://localhost/{z}/{x}/{y}.png",
-		"http://[fd00::1]/{z}/{x}/{y}.png",
-		"http://203.0.113.10/{z}/{x}.png",
-		"ftp://203.0.113.10/{z}/{x}/{y}.png",
-	} {
-		if err := model.ValidateStoredURLTemplate(tpl); err == nil {
-			t.Errorf("stored url_template %s: expected error", tpl)
-		}
-	}
-	for _, style := range []string{
-		"http://127.0.0.1/style.json",
-		"http://postgres/style.json",
-		"ftp://203.0.113.10/style.json",
-		"http:///style.json",
-	} {
-		if err := model.ValidateStoredStyleURL(style); err == nil {
-			t.Errorf("stored style_url %s: expected error", style)
-		}
-	}
-}
-
-// The stored-address check does not resolve the host, so a host that no
-// longer resolves (".invalid" never does, RFC 2606) still passes.
-func TestValidateStoredLayerURLs_NoLookup(t *testing.T) {
-	if err := model.ValidateStoredURLTemplate("http://tiles.example.invalid/{z}/{x}/{y}.png"); err != nil {
-		t.Errorf("stored url_template with unresolvable host: %v", err)
-	}
-	if err := model.ValidateStoredStyleURL("http://tiles.example.invalid/style.json"); err != nil {
-		t.Errorf("stored style_url with unresolvable host: %v", err)
-	}
-	// The full validators still resolve and fail closed, with a fixed message
-	// that does not name the resolver.
-	err := model.ValidateStyleURL("https://tiles.example.invalid/style.json", true)
+// The validators resolve the host and fail closed when it does not exist
+// (".invalid" never does, RFC 2606), with a fixed message that does not name the
+// resolver.
+func TestValidateStyleURL_UnresolvableHost(t *testing.T) {
+	err := model.ValidateStyleURL(t.Context(), "https://tiles.example.invalid/style.json", true)
 	if !errors.Is(err, model.ErrHostResolutionFailed) {
-		t.Errorf("ValidateStyleURL with unresolvable host: got %v, want ErrHostResolutionFailed", err)
+		t.Errorf("got %v, want ErrHostResolutionFailed", err)
 	} else if err.Error() != model.ErrHostResolutionFailed.Error() {
 		t.Errorf("resolution error message = %q, want the fixed text", err.Error())
 	}
@@ -126,13 +87,13 @@ func TestValidateURLTemplate_PrivateIPBlocked(t *testing.T) {
 		"https://[fc00::1]/{z}/{x}/{y}",
 	}
 	for _, tpl := range cases {
-		if err := model.ValidateURLTemplate(tpl, true); err == nil {
+		if err := model.ValidateURLTemplate(t.Context(), tpl, true); err == nil {
 			t.Errorf("expected private-IP block for %s, got nil", tpl)
 		}
 		// Parameter contract: blockPrivateIPs=false skips the SSRF check
 		// (reserved for tests / dry-run paths only — admin AND user handler
 		// paths both pass true now).
-		if err := model.ValidateURLTemplate(tpl, false); err != nil {
+		if err := model.ValidateURLTemplate(t.Context(), tpl, false); err != nil {
 			t.Errorf("blockPrivateIPs=false should skip block for %s: %v", tpl, err)
 		}
 	}
@@ -145,7 +106,7 @@ func TestValidateURLTemplate_SwitchPlaceholder(t *testing.T) {
 		"https://{switch:tile1,tile2}.example.org/{z}/{x}/{y}",
 	}
 	for _, tpl := range valid {
-		if err := model.ValidateURLTemplate(tpl, false); err != nil {
+		if err := model.ValidateURLTemplate(t.Context(), tpl, false); err != nil {
 			t.Errorf("expected valid switch placeholder in %s, got %v", tpl, err)
 		}
 	}
@@ -156,7 +117,7 @@ func TestValidateURLTemplate_SwitchPlaceholder(t *testing.T) {
 		"https://{switch:a,b!}.example.org/{z}/{x}/{y}",
 	}
 	for _, tpl := range invalid {
-		if err := model.ValidateURLTemplate(tpl, false); err == nil {
+		if err := model.ValidateURLTemplate(t.Context(), tpl, false); err == nil {
 			t.Errorf("expected error for invalid switch placeholder in %s, got nil", tpl)
 		}
 	}
@@ -170,46 +131,46 @@ func TestValidateStyleURL(t *testing.T) {
 			"https://tiles.example.com/styles/v1/style.json?key=abc",
 		}
 		for _, s := range cases {
-			if err := model.ValidateStyleURL(s, false); err != nil {
+			if err := model.ValidateStyleURL(t.Context(), s, false); err != nil {
 				t.Errorf("expected valid for %q, got %v", s, err)
 			}
 		}
 	})
 
 	t.Run("rejects empty", func(t *testing.T) {
-		if err := model.ValidateStyleURL("", false); err == nil {
+		if err := model.ValidateStyleURL(t.Context(), "", false); err == nil {
 			t.Error("expected error for empty style_url")
 		}
 	})
 
 	t.Run("rejects too long", func(t *testing.T) {
 		long := "https://example.com/" + strings.Repeat("x", 2050)
-		err := model.ValidateStyleURL(long, false)
+		err := model.ValidateStyleURL(t.Context(), long, false)
 		if err == nil || !strings.Contains(err.Error(), "too long") {
 			t.Errorf("expected too-long error, got %v", err)
 		}
 	})
 
 	t.Run("rejects bad scheme", func(t *testing.T) {
-		if err := model.ValidateStyleURL("ftp://x.example.org/style.json", false); err == nil {
+		if err := model.ValidateStyleURL(t.Context(), "ftp://x.example.org/style.json", false); err == nil {
 			t.Error("expected error for ftp scheme")
 		}
 	})
 
 	t.Run("rejects relative non-/api/v1/", func(t *testing.T) {
-		if err := model.ValidateStyleURL("/etc/passwd", false); err == nil {
+		if err := model.ValidateStyleURL(t.Context(), "/etc/passwd", false); err == nil {
 			t.Error("expected error for non-/api/v1/ relative path")
 		}
 	})
 
 	t.Run("blocks private IP when flag set", func(t *testing.T) {
-		if err := model.ValidateStyleURL("https://10.0.0.1/style.json", true); err == nil {
+		if err := model.ValidateStyleURL(t.Context(), "https://10.0.0.1/style.json", true); err == nil {
 			t.Error("expected private-IP block")
 		}
 		// Parameter contract: blockPrivateIPs=false skips the SSRF check.
 		// Both admin and user handler paths now pass true; this exercises the
 		// bypass for tests / dry-run callers.
-		if err := model.ValidateStyleURL("https://10.0.0.1/style.json", false); err != nil {
+		if err := model.ValidateStyleURL(t.Context(), "https://10.0.0.1/style.json", false); err != nil {
 			t.Errorf("blockPrivateIPs=false should allow IP literal: %v", err)
 		}
 	})
@@ -228,13 +189,13 @@ func TestValidateURLTemplate_LocalhostHostname(t *testing.T) {
 		"https://garage/{z}/{x}/{y}",
 	}
 	for _, tpl := range cases {
-		if err := model.ValidateURLTemplate(tpl, true); err == nil {
+		if err := model.ValidateURLTemplate(t.Context(), tpl, true); err == nil {
 			t.Errorf("expected hostname block for %s, got nil", tpl)
 		}
 		// Parameter contract: blockPrivateIPs=false bypasses the hostname
 		// blocklist. Both admin and user handler paths now pass true; this
 		// branch only exercises the bypass for tests / dry-run callers.
-		if err := model.ValidateURLTemplate(tpl, false); err != nil {
+		if err := model.ValidateURLTemplate(t.Context(), tpl, false); err != nil {
 			t.Errorf("blockPrivateIPs=false should skip block for %s: %v", tpl, err)
 		}
 	}
@@ -248,7 +209,7 @@ func TestValidateURLTemplate_LocalhostHostname(t *testing.T) {
 // sandboxed CI environments without network access.
 func TestValidateURLTemplate_HostnameResolvesPrivate(t *testing.T) {
 	tpl := "https://127.0.0.1.nip.io/{z}/{x}/{y}"
-	err := model.ValidateURLTemplate(tpl, true)
+	err := model.ValidateURLTemplate(t.Context(), tpl, true)
 	if err == nil {
 		t.Fatalf("expected DNS-resolves-to-private block, got nil")
 	}
@@ -268,10 +229,10 @@ func TestValidateStyleURL_LocalhostHostname(t *testing.T) {
 		"https://postgres/style.json",
 	}
 	for _, s := range cases {
-		if err := model.ValidateStyleURL(s, true); err == nil {
+		if err := model.ValidateStyleURL(t.Context(), s, true); err == nil {
 			t.Errorf("expected hostname block for %s, got nil", s)
 		}
-		if err := model.ValidateStyleURL(s, false); err != nil {
+		if err := model.ValidateStyleURL(t.Context(), s, false); err != nil {
 			t.Errorf("blockPrivateIPs=false should skip block for %s: %v", s, err)
 		}
 	}
@@ -287,7 +248,7 @@ func TestValidateMapLayer_TrimsLeadingWhitespace(t *testing.T) {
 		"\thttps://tile.openstreetmap.org/{z}/{x}/{y}.png",
 	}
 	for _, tpl := range cases {
-		if err := model.ValidateURLTemplate(tpl, false); err != nil {
+		if err := model.ValidateURLTemplate(t.Context(), tpl, false); err != nil {
 			t.Errorf("expected valid after TrimSpace for %q, got %v", tpl, err)
 		}
 	}
@@ -302,7 +263,7 @@ func TestValidateStyleURL_TrimsLeadingWhitespace(t *testing.T) {
 		"\thttps://demotiles.example.org/style.json",
 	}
 	for _, s := range cases {
-		if err := model.ValidateStyleURL(s, false); err != nil {
+		if err := model.ValidateStyleURL(t.Context(), s, false); err != nil {
 			t.Errorf("expected valid after TrimSpace for %q, got %v", s, err)
 		}
 	}
@@ -407,12 +368,10 @@ func TestLayerURLHostsReadLikeBrowsers(t *testing.T) {
 		style := "https://" + host + "/style.json"
 		checker := model.NewLayerAddressChecker(context.Background(), noLookup)
 		for entry, err := range map[string]error{
-			"ValidateURLTemplate":       model.ValidateURLTemplate(tpl, true),
-			"ValidateStoredURLTemplate": model.ValidateStoredURLTemplate(tpl),
-			"checker.URLTemplate":       checker.URLTemplate(tpl),
-			"ValidateStyleURL":          model.ValidateStyleURL(style, true),
-			"ValidateStoredStyleURL":    model.ValidateStoredStyleURL(style),
-			"checker.StyleURL":          checker.StyleURL(style),
+			"ValidateURLTemplate": model.ValidateURLTemplate(t.Context(), tpl, true),
+			"checker.URLTemplate": checker.URLTemplate(tpl),
+			"ValidateStyleURL":    model.ValidateStyleURL(t.Context(), style, true),
+			"checker.StyleURL":    checker.StyleURL(style),
 		} {
 			if !errors.Is(err, want) {
 				t.Errorf("%s(%s): got %v, want %v", entry, host, err, want)
@@ -420,6 +379,10 @@ func TestLayerURLHostsReadLikeBrowsers(t *testing.T) {
 		}
 	}
 
+	// Public addresses need a lookup only for names.
+	public := model.NewLayerAddressChecker(context.Background(), func(context.Context, string) ([]net.IPAddr, error) {
+		return []net.IPAddr{{IP: net.ParseIP("203.0.113.8")}}, nil
+	})
 	// A missing host (browsers would take it from the path) and a
 	// percent-encoded host are rejected.
 	for _, tpl := range []string{
@@ -427,20 +390,19 @@ func TestLayerURLHostsReadLikeBrowsers(t *testing.T) {
 		"https:127.0.0.1/{z}/{x}/{y}.png",
 		"https://%31%32%37.1/{z}/{x}/{y}.png",
 	} {
-		if err := model.ValidateStoredURLTemplate(tpl); err == nil {
+		if err := public.URLTemplate(tpl); err == nil {
 			t.Errorf("%s: expected an error", tpl)
 		}
 	}
 	for _, style := range []string{"https:///127.0.0.1/style.json", "https://:443/style.json"} {
-		if err := model.ValidateStoredStyleURL(style); err == nil {
+		if err := public.StyleURL(style); err == nil {
 			t.Errorf("%s: expected an error", style)
 		}
 	}
 
-	// Public addresses in other notations and names with a trailing dot pass
-	// the checks that need no lookup.
+	// Public addresses in other notations and names with a trailing dot pass.
 	for _, host := range []string{"0xcb00710a", "203.0.113.10.", "tiles.example.org."} {
-		if err := model.ValidateStoredURLTemplate("https://" + host + "/{z}/{x}/{y}.png"); err != nil {
+		if err := public.URLTemplate("https://" + host + "/{z}/{x}/{y}.png"); err != nil {
 			t.Errorf("%s: %v", host, err)
 		}
 	}

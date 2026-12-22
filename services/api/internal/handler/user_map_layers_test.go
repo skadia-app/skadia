@@ -9,7 +9,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -218,14 +217,6 @@ func TestCreateUserMapLayer_UnresolvedHostname_ReturnsHostResolutionFailed(t *te
 	}
 	if resp["error"] != "host_resolution_failed" {
 		t.Errorf("expected error=host_resolution_failed, got %q", resp["error"])
-	}
-}
-
-func TestMapLayerAddressValidationErrorCode_HostResolutionFailed(t *testing.T) {
-	err := fmt.Errorf("wrapped: %w", model.ErrHostResolutionFailed)
-
-	if got := mapLayerAddressValidationErrorCode(err, "invalid_url"); got != "host_resolution_failed" {
-		t.Fatalf("expected host_resolution_failed, got %q", got)
 	}
 }
 
