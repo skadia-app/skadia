@@ -206,19 +206,19 @@ export default function CalendarPage() {
 
   // ── Task 5: Fetch Health Data ──────────────────────────────────────────────
   const { data: healthDailies } = useQuery({
-    queryKey: ['health-daily', fromStr, toStr],
+    queryKey: ['health', 'daily', fromStr, toStr],
     queryFn: () => fetchHealthDailySummary(fromStr, toStr),
     enabled: showHealthData && tab === 'weeks',
   })
 
   const { data: healthSleepData } = useQuery({
-    queryKey: ['health-sleep', fromStr, toStr],
+    queryKey: ['health', 'sleep', fromStr, toStr],
     queryFn: () => fetchHealthSleep(fromStr, toStr),
     enabled: showHealthData && tab === 'weeks',
   })
 
   const { data: healthHRVData } = useQuery({
-    queryKey: ['health-hrv', fromStr, toStr],
+    queryKey: ['health', 'hrv', fromStr, toStr],
     queryFn: () => fetchHealthHRV(fromStr, toStr),
     enabled: showHealthData && tab === 'weeks',
   })

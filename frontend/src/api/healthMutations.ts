@@ -1,5 +1,9 @@
 import { apiClient } from './client'
-import type { HealthWeightEntry, HealthBloodPressureEntry } from './health'
+import type { HealthBloodPressureEntry, HealthDailySummary, HealthWeightEntry } from './health'
+
+/** A person waits for the answer, so a hanging connection counts as failed. */
+const post = <T>(path: string, body: unknown) =>
+  apiClient<T>(path, { method: 'POST', body, signal: AbortSignal.timeout(30_000) })
 
 // ── Blood Pressure ────────────────────────────────────────────────────────────
 
@@ -12,7 +16,19 @@ export interface BloodPressureCreateInput {
 }
 
 export async function createBloodPressure(data: BloodPressureCreateInput): Promise<HealthBloodPressureEntry> {
-  return apiClient<HealthBloodPressureEntry>('/health/blood-pressure', { method: 'POST', body: data })
+  return post<HealthBloodPressureEntry>('/health/blood-pressure', data)
+}
+
+// ── Resting heart rate ────────────────────────────────────────────────────────
+
+export interface RestingHeartRateCreateInput {
+  override?: boolean
+  measured_at: string // RFC3339
+  resting_heart_rate: number
+}
+
+export async function createRestingHeartRate(data: RestingHeartRateCreateInput): Promise<HealthDailySummary> {
+  return post<HealthDailySummary>('/health/resting-heart-rate', data)
 }
 
 // ── Weight ────────────────────────────────────────────────────────────────────
@@ -33,5 +49,5 @@ export interface WeightCreateInput {
 }
 
 export async function createWeightEntry(data: WeightCreateInput): Promise<HealthWeightEntry> {
-  return apiClient<HealthWeightEntry>('/health/weight', { method: 'POST', body: data })
+  return post<HealthWeightEntry>('/health/weight', data)
 }

@@ -197,15 +197,7 @@ const UNAFFECTED: Record<string, string[]> = {
     'coverage-info',
   ],
   'recording groups and their badge, which read no totals': ['recording-groups', 'recording-groups-badge'],
-  'device wellness data imported from a device, not computed from activities': [
-    'health',
-    'healthContext',
-    'health-daily',
-    'health-hrv',
-    'health-overview',
-    'health-sleep',
-    'health-weight',
-  ],
+  'device wellness data imported from a device, not computed from activities': ['health'],
   'gear lists, components and documents that show names, status and service state only': [
     'gear-list',
     'gear-documents',

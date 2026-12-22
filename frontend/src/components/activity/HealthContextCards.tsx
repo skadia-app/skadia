@@ -195,7 +195,7 @@ function RestingHrCard({ hc }: RestingHrCardProps) {
 
 export function HealthContextCards({ activityId }: HealthContextCardsProps) {
   const { data: hc } = useQuery({
-    queryKey: ['healthContext', activityId],
+    queryKey: ['health', 'activity-context', activityId],
     queryFn: () => fetchHealthContext(activityId),
     staleTime: 5 * 60 * 1000,
   })
