@@ -7,6 +7,7 @@ import (
 	"net/netip"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/outbound/outboundtest"
@@ -55,6 +56,51 @@ func TestCheckAddr_Ranges(t *testing.T) {
 	})
 }
 
+func TestServerPool(t *testing.T) {
+	p := newServerPool()
+	server := model.TileServer{Scheme: "http", Host: "nas.example.org", Port: 80}
+	acquire := func(ctx context.Context) func(outcome) {
+		t.Helper()
+		release, err := p.acquire(ctx, server, "layer")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return release
+	}
+
+	// An answer in between ends the row of failures.
+	for _, result := range []outcome{noConnection, noConnection, answered, noConnection, noConnection, unknown, noAnswer, noAnswer} {
+		acquire(t.Context())(result)
+	}
+	acquire(t.Context())(answered)
+	if len(p.unreachable.failing) != 0 || len(p.unanswered.failing) != 0 || len(p.gate.entries) != 0 {
+		t.Error("server without news is remembered")
+	}
+
+	releases := make([]func(outcome), maxConnsPerServer)
+	for i := range releases {
+		releases[i] = acquire(t.Context())
+	}
+	short, cancel := context.WithTimeout(t.Context(), 10*time.Millisecond)
+	defer cancel()
+	if _, err := p.acquire(short, server, "layer"); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("one request too many: got %v", err)
+	}
+	other := server
+	other.Port = 8080
+	if release, err := p.acquire(t.Context(), other, "layer"); err != nil {
+		t.Errorf("another server: %v", err)
+	} else {
+		release(answered)
+	}
+	for _, release := range releases {
+		release(unknown)
+	}
+	if len(p.gate.entries) != 0 {
+		t.Errorf("%d servers remembered", len(p.gate.entries))
+	}
+}
+
 func TestCheckTarget_FailedLookup(t *testing.T) {
 	p := New(Config{Lookup: func(context.Context, string) ([]string, error) {
 		return nil, &net.DNSError{Err: "no such host", Server: "192.0.2.53:53"}
@@ -95,6 +141,45 @@ func TestCheckTarget_UnlistedNameIsNotLookedUp(t *testing.T) {
 		if err := p.CheckTarget(t.Context(), tc.scope, tc.server); !errors.Is(err, want) || looked != tc.lookup {
 			t.Errorf("%s layer from %s: got %v, looked up %t", tc.scope, tc.server, err, looked)
 		}
+	}
+}
+
+// A server that is switched off closes no connections. Requests on those kept
+// from before must not end the pause that new ones have started.
+func TestServerPool_NoAnswerKeepsThePause(t *testing.T) {
+	p := newServerPool()
+	server := model.TileServer{Scheme: "http", Host: "nas.example.org", Port: 80}
+	releases := make([]func(outcome), pauseAfter+1)
+	for i := range releases {
+		var err error
+		if releases[i], err = p.acquire(t.Context(), server, "layer"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, release := range releases[:pauseAfter] {
+		release(noConnection)
+	}
+	releases[pauseAfter](noAnswer)
+	if _, err := p.acquire(t.Context(), server, "layer"); err == nil {
+		t.Error("the pause has ended")
+	}
+}
+
+func TestPauses_ForgetsOldFailures(t *testing.T) {
+	p := newPauses[string]()
+	now := time.Now()
+	p.now = func() time.Time { return now }
+	for range pauseAfter - 1 {
+		p.failed("old")
+	}
+	now = now.Add(forgetTime)
+	p.failed("new")
+	if len(p.failing) != 1 {
+		t.Errorf("%d remembered, want 1", len(p.failing))
+	}
+	p.failed("old")
+	if rest := p.rest("old"); rest != 0 {
+		t.Errorf("paused for %s after failures long ago", rest)
 	}
 }
 
