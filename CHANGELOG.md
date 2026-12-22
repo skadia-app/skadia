@@ -113,6 +113,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - Drawing a segment by hand in the route planner replaces its length, elevations, climb and way types, also in a saved route. Before, the route kept those of the calculated segment.
 - A saved route with a single segment that has no elevations of its own shows its saved elevation profile again when you open it in the route planner.
 - GPX downloads of planned routes with several segments contain the right elevations. Before, every segment started with the elevations of the route's start.
+- The route planner calculates with the way costs of customized BadRouter profile files and shows them in the profile editor. Before, it showed the costs built into Skadia and replaced those of the file with them. `GET /api/v1/routing/profiles/defaults/{name}` now also returns the costs of the file, and the snap distance the router uses when the profile sets none.
 - The highlights for forest, protected areas and difficulty start at the right point on routes with several segments. Routes that are already saved need a recalculation.
 - Saving a route after removing a waypoint no longer gives a later waypoint the name of a removed one, or a segment the approach and elevations of another.
 - The API returns the correct `route_schema_version` after creating or changing a route. After saving changes to an existing route, the route planner no longer treats it as one in an old format.
