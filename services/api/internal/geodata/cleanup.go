@@ -15,6 +15,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/skadia-app/skadia/services/api/internal/fileutil"
 	"github.com/skadia-app/skadia/services/api/internal/tasks"
 )
 
@@ -554,20 +555,7 @@ func removeInside(base, p string) (int64, error) {
 			return 0, fmt.Errorf("%s: not a directory", rel)
 		}
 	}
-	fi, err := os.Lstat(p)
-	if errors.Is(err, fs.ErrNotExist) {
-		return 0, nil
-	}
-	if err != nil {
-		return 0, err
-	}
-	if !fi.Mode().IsRegular() {
-		return 0, fmt.Errorf("%s: not a regular file", rel)
-	}
-	if err := os.Remove(p); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return 0, err
-	}
-	return fi.Size(), nil
+	return fileutil.RemoveRegular(p, rel)
 }
 
 // ---------------------------------------------------------------------------

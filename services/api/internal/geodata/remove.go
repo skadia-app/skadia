@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/skadia-app/skadia/services/api/internal/fileutil"
 	"github.com/skadia-app/skadia/services/api/internal/osm"
 	"github.com/skadia-app/skadia/services/api/internal/tasks"
 )
@@ -355,23 +356,11 @@ func removeSourceFiles(dir, path string) (int64, error) {
 			errs = append(errs, fmt.Errorf("%s: outside the data directory", p))
 			continue
 		}
-		fi, err := os.Lstat(p)
-		if errors.Is(err, fs.ErrNotExist) {
-			continue
-		}
+		n, err := fileutil.RemoveRegular(p, filepath.Base(p))
+		freed += n
 		if err != nil {
 			errs = append(errs, err)
-			continue
 		}
-		if !fi.Mode().IsRegular() {
-			errs = append(errs, fmt.Errorf("%s: not a regular file", filepath.Base(p)))
-			continue
-		}
-		if err := os.Remove(p); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			errs = append(errs, err)
-			continue
-		}
-		freed += fi.Size()
 	}
 	return freed, errors.Join(errs...)
 }
