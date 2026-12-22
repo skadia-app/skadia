@@ -5,9 +5,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
@@ -70,7 +73,17 @@ func (e *Engine) runPhase1(ctx context.Context, input ImportInput, manifest *Man
 		if !ok {
 			continue
 		}
-		setClauses = append(setClauses, fmt.Sprintf("%s = $%d", pgx.Identifier{col}.Sanitize(), n))
+		val, err := restoreZoneProfileValue(col, val)
+		if err != nil {
+			return nil, fmt.Errorf("decode profile field %s: %w", col, err)
+		}
+		if col == "max_hr_detected_bpm" {
+			// Detected HR is a high-water mark, as in normal profile imports.
+			// PostgreSQL GREATEST ignores NULL, preserving an existing value.
+			setClauses = append(setClauses, fmt.Sprintf("max_hr_detected_bpm = GREATEST(max_hr_detected_bpm, $%d)", n))
+		} else {
+			setClauses = append(setClauses, fmt.Sprintf("%s = $%d", pgx.Identifier{col}.Sanitize(), n))
+		}
 		args = append(args, val)
 		n++
 	}
@@ -112,4 +125,37 @@ func decodeProfile(raw []byte) (map[string]any, error) {
 		return nil, fmt.Errorf("expected one user row, got %d", len(rows))
 	}
 	return rows[0], nil
+}
+
+// restoreZoneProfileValue supplies the database types of the three profile
+// fields used by heart-rate zones. Other allow-listed fields keep their contract.
+func restoreZoneProfileValue(column string, value any) (any, error) {
+	if value == nil {
+		return nil, nil
+	}
+	switch column {
+	case "birth_date":
+		text, ok := value.(string)
+		if !ok {
+			return nil, fmt.Errorf("expected a date string")
+		}
+		// DATE values from the normal exporter are RFC3339 UTC midnight.
+		date, err := time.Parse(time.RFC3339, text)
+		if err != nil {
+			date, err = time.Parse(time.DateOnly, text)
+		}
+		if err != nil {
+			return nil, fmt.Errorf("expected a calendar date")
+		}
+		year, month, day := date.Date()
+		return pgtype.Date{Time: time.Date(year, month, day, 0, 0, 0, 0, time.UTC), Valid: true}, nil
+	case "max_hr_bpm", "max_hr_detected_bpm":
+		number, ok := value.(float64) // decodeProfile uses encoding/json.
+		if !ok || math.Trunc(number) != number || number < math.MinInt32 || number > math.MaxInt32 {
+			return nil, fmt.Errorf("expected an integer")
+		}
+		return int32(number), nil
+	default:
+		return value, nil
+	}
 }
