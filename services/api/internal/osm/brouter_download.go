@@ -258,6 +258,11 @@ func downloadSegmentCell(ctx context.Context, opts SegmentDownloadOptions, looku
 		out.Bytes = info.Size()
 		existingErr = CheckSegmentFile(outPath, lookupVersion)
 		out.ExistingInvalid = existingErr != nil
+		if _, _, err := OtherSegmentVersion(outPath, lookupVersion); err != nil {
+			// The file may be fine, so it would not be replaced.
+			out.Outcome, out.Err = CellFailed, err
+			return out
+		}
 		if !opts.Replace && existingErr == nil {
 			v, check := opts.Check[tileID]
 			if !check {
@@ -375,7 +380,7 @@ func downloadSegmentFile(ctx context.Context, client *httpfetch.Client, url, out
 		os.Remove(tmpPath)
 		return 0, v, false, err
 	}
-	if err := os.Rename(tmpPath, outPath); err != nil {
+	if err := installSegmentFile(tmpPath, outPath); err != nil {
 		os.Remove(tmpPath)
 		return 0, v, false, err
 	}

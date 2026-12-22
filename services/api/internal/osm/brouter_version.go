@@ -35,6 +35,14 @@ const segmentPositionMask uint64 = (1 << 48) - 1
 // format version.
 var errNotASegment = errors.New("not a segment file")
 
+// IsDamagedSegment reports whether err, returned by SegmentFileVersion or
+// CheckSegmentFile, means that the content of the file is no whole segment.
+// Every other error (I/O, permission) says nothing about the content: the
+// file may be fine.
+func IsDamagedSegment(err error) bool {
+	return errors.Is(err, errNotASegment) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF)
+}
+
 // SegmentVersionError reports a segment file whose format version differs
 // from the lookup version of lookups.dat.
 type SegmentVersionError struct {
