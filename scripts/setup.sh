@@ -651,22 +651,14 @@ prepare_api_writable_runtime_path() {
 seed_brouter_profiles() {
     local src="$PROJECT_ROOT/config/brouter/profiles"
     local dest="$DATA_ROOT/brouter/profiles"
-    local src_canonical
-    local dest_canonical
-    local file
-    local target
 
     [ -d "$src" ] || return 0
-    src_canonical="$(canonicalize_path "$src")"
-    dest_canonical="$(canonicalize_path "$dest")"
-    [ "$src_canonical" != "$dest_canonical" ] || return 0
-
-    for file in "$src"/*; do
-        [ -f "$file" ] || continue
-        target="$dest/$(basename "$file")"
-        [ -e "$target" ] && continue
-        cp "$file" "$target"
-    done
+    [ "$(canonicalize_path "$src")" != "$(canonicalize_path "$dest")" ] || return 0
+    # An existing lookups.dat stays: the router of the previous release may
+    # still use it. The brouter-profile-init container replaces it.
+    if ! sh "$PROJECT_ROOT/config/brouter/install-profiles.sh" --missing-only "$src" "$dest" "$DATA_ROOT/brouter/segments"; then
+        warn "The BRouter files in $dest are not complete. The brouter-profile-init container tries again at the next start; if the error above remains, the API and BRouter do not start."
+    fi
 }
 
 # Activate local git hooks (.githooks/pre-commit + helper hooks). Catches

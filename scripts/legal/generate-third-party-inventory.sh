@@ -283,7 +283,7 @@ PY
 python3 <<'PY' > "$OUT/data-sources.tsv"
 rows = [
     ("source", "purpose", "repo_locations", "notice"),
-    ("BRouter", "HTTP routing engine, RD5 segment generation JAR, shipped routing profiles", "config/brouter/profiles; services/api/Dockerfile; docker-compose.yml", "BRouter is MIT licensed. Shipped profiles match abrensch/brouter v1.7.8 misc/profiles2 for the local filenames."),
+    ("BRouter", "HTTP routing engine, RD5 segment generation JAR, shipped routing profiles", "config/brouter/profiles; services/api/Dockerfile; docker-compose.yml", "BRouter is MIT licensed. Shipped profiles match abrensch/brouter v1.7.8 misc/profiles2 for the local filenames; lookups.dat matches v1.7.11."),
     ("BRouter segment downloads", "Prebuilt RD5 segment data", "scripts/brouter-download-segments.sh; services/api/internal/osm/brouter_download.go", "Downloaded runtime data is not committed; users should follow the upstream service/data terms."),
     ("OpenStreetMap", "Map data, local OSM import, enrichment, routing graph input", "services/api/internal/osm; services/api/internal/migrate/migrations/000333_map_layers.up.sql; frontend/src", "OSM-derived data requires OpenStreetMap attribution and ODbL compliance where applicable."),
     ("OpenStreetMap extract index (Geofabrik)", "Region catalogue: extract URLs, names, parents and simplified clipping polygons", "services/api/cmd/gen-osm-catalog; services/api/internal/osm/catalog", "Generated derived database under ODbL 1.0: © OpenStreetMap contributors; extract boundaries © Geofabrik GmbH. See services/api/internal/osm/catalog/CATALOG_LICENSE.md."),

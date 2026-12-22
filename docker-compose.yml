@@ -314,21 +314,14 @@ services:
         condition: service_completed_successfully
 
   brouter-profile-init:
-    image: ghcr.io/abrensch/brouter:v1.7.8@sha256:3c6c8a616f054f9237c900760add5fec6b88fc17108348fb2733a1dd62444165
+    image: ghcr.io/abrensch/brouter:v1.7.11@sha256:6e069a87b82d51d464538a048e3e9228a3b028f9e28b7d4332212db425319720
     restart: "no"
     user: "0:0"
-    entrypoint: ["/bin/bash", "-c"]
-    command:
-      - |
-        set -euo pipefail
-        mkdir -p /data/brouter/profiles
-        for file in /config/brouter/profiles/*; do
-          [ -f "$$file" ] || continue
-          target="/data/brouter/profiles/$$(basename "$$file")"
-          [ -e "$$target" ] || cp "$$file" "$$target"
-        done
+    entrypoint: ["/bin/sh", "/config/brouter/install-profiles.sh"]
+    command: ["/config/brouter/profiles", "/data/brouter/profiles", "/data/brouter/segments"]
     volumes:
-      - ./config/brouter/profiles:/config/brouter/profiles${SKADIA_VOLUME_OPTS_RO_PRIVATE:-:ro,Z}
+      - ./config/brouter:/config/brouter${SKADIA_VOLUME_OPTS_RO_PRIVATE:-:ro,Z}
+      - ${BROUTER_SEGMENTS_HOST_PATH:-${SKADIA_DATA_ROOT:-./data}/brouter/segments}:/data/brouter/segments${SKADIA_VOLUME_OPTS_RW_SHARED-:z}
       - ${BROUTER_PROFILES_HOST_PATH:-${SKADIA_DATA_ROOT:-./data}/brouter/profiles}:/data/brouter/profiles${SKADIA_VOLUME_OPTS_RW_SHARED-:z}
 
   martin:
@@ -368,7 +361,7 @@ services:
         condition: service_healthy
 
   brouter:
-    image: ghcr.io/abrensch/brouter:v1.7.8@sha256:3c6c8a616f054f9237c900760add5fec6b88fc17108348fb2733a1dd62444165
+    image: ghcr.io/abrensch/brouter:v1.7.11@sha256:6e069a87b82d51d464538a048e3e9228a3b028f9e28b7d4332212db425319720
     restart: unless-stopped
     depends_on:
       brouter-profile-init:
@@ -385,7 +378,9 @@ services:
       - ${BROUTER_SEGMENTS_HOST_PATH:-${SKADIA_DATA_ROOT:-./data}/brouter/segments}:/segments4${SKADIA_VOLUME_OPTS_RW_SHARED-:z}
       - ${BROUTER_PROFILES_HOST_PATH:-${SKADIA_DATA_ROOT:-./data}/brouter/profiles}:/profiles2${SKADIA_VOLUME_OPTS_RW_SHARED-:z}
     environment:
-      - JAVA_OPTS=-Xmx512m -Xss256k
+      # Replaces every JVM default of the image: maxRunningTime (seconds per
+      # request) would otherwise fall back to 60.
+      - JAVA_OPTS=-Xmx512m -Xss256k -DmaxRunningTime=300 -DuseRFCMimeType=false
 
   # ── ML / AI Service (Phase 4b+) ─────────────────────────────────────────
   ollama:

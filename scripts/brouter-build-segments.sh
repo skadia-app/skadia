@@ -8,7 +8,8 @@
 #   - BRouter profiles in data/brouter/profiles/
 #
 # Output:
-#   - rd5 segment files in data/brouter/segments/
+#   - rd5 segment files in data/brouter/segments/ (existing ones of the same
+#     name are overwritten without a copy)
 set -euo pipefail
 
 PBF_FILE="${1:?Usage: $0 <pbf-file> [srtm-dir] [srtm-fallback-dir]}"
@@ -23,18 +24,21 @@ BROUTER_JAR="${PROJECT_DIR}/data/brouter/brouter-server-all.jar"
 WORK_DIR=$(mktemp -d)
 
 # Cleanup on exit
-trap 'rm -rf "$WORK_DIR"' EXIT
+TMP_SEGMENT=""
+trap 'rm -rf "$WORK_DIR"; [ -z "$TMP_SEGMENT" ] || rm -f "$TMP_SEGMENT"' EXIT
 
 # Check prerequisites
 if [ ! -f "$BROUTER_JAR" ]; then
     echo "ERROR: BRouter JAR not found at $BROUTER_JAR"
-    echo "Extract from Docker: docker run --rm -v ${PROJECT_DIR}/data/brouter:/out ghcr.io/abrensch/brouter:latest sh -c 'cp /brouter/brouter-server-*-all.jar /out/brouter-server-all.jar'"
+    # The builder must be the release of the router that reads the segments.
+    BROUTER_IMAGE="$(awk '$1 == "image:" && $2 ~ /abrensch\/brouter:/ { print $2; exit }' "$PROJECT_DIR/docker-compose.yml")"
+    echo "Extract from Docker: docker run --rm --user 0:0 --entrypoint cp -v ${PROJECT_DIR}/data/brouter:/out:z ${BROUTER_IMAGE} /app/brouter.jar /out/brouter-server-all.jar"
     exit 1
 fi
 
 if [ ! -f "$PROFILES_DIR/lookups.dat" ]; then
     echo "ERROR: lookups.dat not found in $PROFILES_DIR"
-    echo "Run: cd $PROFILES_DIR && curl -sLO https://raw.githubusercontent.com/abrensch/brouter/master/misc/profiles2/lookups.dat"
+    echo "Run: sh $PROJECT_DIR/config/brouter/install-profiles.sh $PROJECT_DIR/config/brouter/profiles $PROFILES_DIR $SEGMENTS_DIR"
     exit 1
 fi
 
@@ -114,7 +118,17 @@ $JAVA $JAVA_OPTS -cp "$BROUTER_JAR" -DuseDenseMaps=true \
 echo ""
 echo "Moving segments to $SEGMENTS_DIR..."
 mkdir -p "$SEGMENTS_DIR"
-mv segments/*.rd5 "$SEGMENTS_DIR/"
+for segment in segments/*.rd5; do
+    # The working directory may be on another file system, where a move is a
+    # copy: only a complete segment gets its final name.
+    tile="$(basename "$segment" .rd5)"
+    TMP_SEGMENT="$(mktemp "$SEGMENTS_DIR/$tile.XXXXXX.rd5.tmp")"
+    cp "$segment" "$TMP_SEGMENT"
+    chmod 0644 "$TMP_SEGMENT"
+    mv -f "$TMP_SEGMENT" "$SEGMENTS_DIR/$tile.rd5"
+    TMP_SEGMENT=""
+    rm -f "$segment"
+done
 
 RD5_COUNT=$(ls "$SEGMENTS_DIR"/*.rd5 2>/dev/null | wc -l)
 echo ""

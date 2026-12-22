@@ -72,7 +72,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # BRouter mapcreator JAR for building rd5 segments from PBF files.
 # Only the JAR is baked in; lookups.dat + profiles come via bind-mount
 # (data/brouter/profiles) so API and BRouter containers share the same version.
-COPY --from=ghcr.io/abrensch/brouter:v1.7.8@sha256:3c6c8a616f054f9237c900760add5fec6b88fc17108348fb2733a1dd62444165 /brouter.jar /brouter/brouter.jar
+# Keep the version equal to the brouter services in docker-compose.yml.
+COPY --from=ghcr.io/abrensch/brouter:v1.7.11@sha256:6e069a87b82d51d464538a048e3e9228a3b028f9e28b7d4332212db425319720 /app/brouter.jar /brouter/brouter.jar
 
 COPY --from=builder /api /api
 COPY --from=frontend-builder /frontend/dist /app/frontend
