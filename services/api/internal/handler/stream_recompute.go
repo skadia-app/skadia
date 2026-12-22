@@ -413,6 +413,8 @@ func (h *Handler) recomputeStreamDerived(ctx context.Context, activityID, userID
 		return res, err
 	}
 	if parent {
+		// The parent's own training load still counts for its day.
+		res.StartedAt = act.StartedAt
 		return res, nil
 	}
 

@@ -23,6 +23,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/routing"
 	"github.com/skadia-app/skadia/services/api/internal/shutdown"
 	"github.com/skadia-app/skadia/services/api/internal/sport"
+	"github.com/skadia-app/skadia/services/api/internal/timezone"
 )
 
 var (
@@ -62,8 +63,12 @@ func stage1FallbackTimezone(data *model.ActivityData) string {
 	}
 
 	// DeviceSettings supplies a fallback in quarter-hour increments.
+	// The device can report one that no zone has.
 	if data.DeviceTzOffsetQuarters != 0 {
-		return formatStage1TimezoneOffset(int(data.DeviceTzOffsetQuarters) * 15)
+		offset := formatStage1TimezoneOffset(int(data.DeviceTzOffsetQuarters) * 15)
+		if _, err := timezone.LoadRecorded(offset); err == nil {
+			return offset
+		}
 	}
 	return ""
 }
@@ -200,9 +205,17 @@ func runStage1(ctx context.Context, db *database.DB, userID, activityID string, 
 
 	// Timezone from GPS coordinates (skip virtual — GPS is simulated)
 	if hasStartPosition(data) && !data.IsVirtual {
-		tz := DetermineTimezone(data.StartLat, data.StartLng)
-		if tz != "" {
-			fields["timezone"] = tz
+		if tz := DetermineTimezone(data.StartLat, data.StartLng); tz != "" {
+			known, err := database.KnowsTimeZone(ctx, db.Pool, tz)
+			switch {
+			case err != nil:
+				slog.Warn("stage1: could not check the time zone", "activity_id", activityID, "error", err)
+				sourceErr = errors.Join(sourceErr, err)
+			case known:
+				fields["timezone"] = tz
+			default:
+				slog.Warn("stage1: the database does not know the time zone", "activity_id", activityID, "timezone", tz)
+			}
 		}
 	}
 

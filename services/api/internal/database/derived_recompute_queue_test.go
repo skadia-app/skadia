@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
 	"github.com/skadia-app/skadia/services/api/internal/valuecheck"
@@ -52,6 +53,16 @@ func drqEnqueue(e *vtEnv, id string, bulk bool) {
 	}
 	if err := tx.Commit(e.ctx); err != nil {
 		e.t.Fatalf("commit: %v", err)
+	}
+}
+
+func TestEnqueueDerivedRecompute_MissingActivity(t *testing.T) {
+	e := newVTEnv(t)
+	err := pgx.BeginFunc(e.ctx, e.pool, func(tx pgx.Tx) error {
+		return enqueueDerivedRecomputeTx(e.ctx, tx, uuid.NewString(), e.user, false)
+	})
+	if !errors.Is(err, ErrNotFound) {
+		t.Fatalf("enqueue of a missing activity: %v, want ErrNotFound", err)
 	}
 }
 

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strconv"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -40,19 +41,37 @@ type DerivedRecomputeItem struct {
 // previous request committed still gets a later, distinct value, so it
 // supersedes a claimed row and sorts after it.
 func enqueueDerivedRecomputeTx(ctx context.Context, tx pgx.Tx, activityID, userID string, bulk bool) error {
-	if _, err := tx.Exec(ctx, `
-		INSERT INTO activity_derived_recompute_queue (activity_id, user_id, bulk, recompute_derived, requested_at)
-		VALUES ($1, $2, $3, true, clock_timestamp())
+	n, err := enqueueDerivedRecomputeOfTx(ctx, tx, bulk,
+		`SELECT id FROM activities WHERE id = $1 AND user_id = $2`, activityID, userID)
+	if err == nil && n == 0 {
+		return fmt.Errorf("enqueue derived recompute: %w", ErrNotFound)
+	}
+	return err
+}
+
+// enqueueDerivedRecomputeOfTx is enqueueDerivedRecomputeTx for the activities
+// whose ids the query sel returns (sel takes args), and returns their number.
+// It locks the activity rows like enqueueValueRecheckTx.
+func enqueueDerivedRecomputeOfTx(ctx context.Context, tx pgx.Tx, bulk bool, sel string, args ...any) (int64, error) {
+	tag, err := tx.Exec(ctx, `
+		INSERT INTO activity_derived_recompute_queue AS q
+		       (activity_id, user_id, bulk, recompute_derived, requested_at)
+		SELECT a.id, a.user_id, `+strconv.FormatBool(bulk)+`, true, clock_timestamp()
+		  FROM activities a
+		 WHERE a.id IN (`+sel+`)
+		 ORDER BY a.id
+		   FOR KEY SHARE OF a
 		ON CONFLICT (activity_id) DO UPDATE
 		SET requested_at = clock_timestamp(),
-		    bulk = activity_derived_recompute_queue.bulk AND EXCLUDED.bulk,
+		    bulk = q.bulk AND EXCLUDED.bulk,
 		    attempts = 0,
 		    last_error = NULL,
 		    recompute_derived = true
-	`, activityID, userID, bulk); err != nil {
-		return fmt.Errorf("enqueue derived recompute: %w", err)
+	`, args...)
+	if err != nil {
+		return 0, fmt.Errorf("enqueue derived recompute: %w", err)
 	}
-	return nil
+	return tag.RowsAffected(), nil
 }
 
 // ClaimDerivedRecompute returns up to limit queued activities of the user,

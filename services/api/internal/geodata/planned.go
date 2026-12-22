@@ -14,6 +14,7 @@ import (
 
 	"github.com/skadia-app/skadia/services/api/internal/settings"
 	"github.com/skadia-app/skadia/services/api/internal/tasks"
+	"github.com/skadia-app/skadia/services/api/internal/timezone"
 )
 
 // Planned changes are once schedules of geodata.change_area (scope system,
@@ -394,9 +395,6 @@ func plannedDate(runAt time.Time, zone *string) (string, string) {
 	if zone != nil && *zone != "" {
 		name = *zone
 	}
-	loc, err := settings.LoadZone(name)
-	if err != nil {
-		name, loc = "UTC", time.UTC
-	}
+	name, loc := timezone.Resolve(name)
 	return name, runAt.In(loc).Format(time.DateOnly)
 }

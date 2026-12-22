@@ -288,7 +288,8 @@ export function invalidateForFinishedValueJob(qc: QueryClient, job: ActiveJob, j
     return true
   }
   if (job.job_type === 'stream_recompute') {
-    if (job.status !== 'completed') return true
+    // A run commits row by row: a failed one may have changed activities too.
+    if (job.status !== 'completed' && job.status !== 'failed') return true
     // A running dry run invalidates nothing when it ends, so it does not hold this back.
     const valueRunGoing = jobs.some(j => j.status === 'running' && isRealValueRun(j))
     if (valueRunGoing) return true

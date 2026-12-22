@@ -179,3 +179,38 @@ func TestSummarizePMCUsesCalendarWindowsForGappedDates(t *testing.T) {
 		t.Fatalf("gapped-date ratio/status = %v/%q, want 1.14/optimal", got.ACWR, got.ACWRStatus)
 	}
 }
+
+// Without "to" the curve ends on the account's current day, which can be the
+// next or the previous day of the server.
+func TestPMCEndsOnAccountDay(t *testing.T) {
+	db := &database.DB{Pool: testdb.Open(t)}
+	ctx := t.Context()
+	now := time.Now().UTC()
+	zone, today := "Pacific/Kiritimati", now.Add(14*time.Hour)
+	if now.Hour() < 10 {
+		zone, today = "Pacific/Pago_Pago", now.Add(-11*time.Hour)
+	}
+	id := uuid.NewString()
+	if _, err := db.Pool.Exec(ctx, `INSERT INTO users (id, username, email, registration_source, timezone)
+		VALUES ($1, $2, $3, 'test', $4)`, id, "pmc-"+id, "pmc-"+id+"@example.test", zone); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = db.Pool.Exec(context.Background(), "DELETE FROM users WHERE id = $1", id) })
+	var days []model.PMCDay
+	for i := -3; i <= 3; i++ {
+		days = append(days, model.PMCDay{Date: now.AddDate(0, 0, i).Format(time.DateOnly), TSS: 50, CTL: 20, ATL: 30})
+	}
+	if err := db.UpsertPMCDays(ctx, id, days); err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/analytics/pmc", nil)
+	rec := httptest.NewRecorder()
+	(&Handler{DB: db}).GetPMC(rec, req.WithContext(context.WithValue(ctx, middleware.UserIDKey, id)))
+	var got PMCResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil || len(got.Days) == 0 {
+		t.Fatalf("%d %s, %v", rec.Code, rec.Body.String(), err)
+	}
+	if last := got.Days[len(got.Days)-1].Date; last != today.Format(time.DateOnly) {
+		t.Errorf("curve ends on %s, want %s in %s", last, today.Format(time.DateOnly), zone)
+	}
+}
