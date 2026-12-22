@@ -186,9 +186,9 @@ func (h *Handler) recomputeFusionEfforts(ctx context.Context, userID, mergedID s
 		}
 	}
 
-	// The merge copied the value of one source.
-	if err := h.recomputeAerobicDecoupling(ctx, mergedID); err != nil {
-		slog.Warn("fusion-merge: aerobic decoupling failed", "id", mergedID, "error", err)
+	// The merge copied the values of one source.
+	if err := h.recomputePointTotals(ctx, act); err != nil {
+		slog.Warn("fusion-merge: totals of the merged points failed", "id", mergedID, "error", err)
 	}
 
 	if err := h.RecomputeEffortsForActivity(ctx, mergedID, userID); err != nil {

@@ -108,6 +108,17 @@ func NewTimeline[T any, N sampleValue](points []T, value func(*T) (time.Time, *N
 	return line
 }
 
+// Covered is the time with a value, without gaps.
+func (line Timeline) Covered() time.Duration {
+	var ms int64
+	for _, seg := range line {
+		if !seg.Gap {
+			ms += seg.EndMs - seg.StartMs
+		}
+	}
+	return time.Duration(ms) * time.Millisecond
+}
+
 // Seconds yields the value at each full second after the start of the
 // recording. Seconds inside a gap are left out.
 func (line Timeline) Seconds() iter.Seq2[int, float64] {

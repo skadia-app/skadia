@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"maps"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -324,6 +325,13 @@ func SegmentGroup(sportType string) string {
 	}
 	return d.SegmentGroup
 }
+
+// onFoot lists the sports done on foot. The ML service has the same list in
+// services/ml/analytics/feature_store.py.
+var onFoot = []string{"running", "walking", "hiking", "mountaineering", "snowshoeing", "floor_climbing", "geocaching"}
+
+// OnFoot reports whether a sport is done on foot, where a foot pod can measure.
+func OnFoot(sportType string) bool { return slices.Contains(onFoot, sportType) }
 
 // MovingThreshold returns the minimum speed (m/s) that counts as "moving"
 // for the given sport type.

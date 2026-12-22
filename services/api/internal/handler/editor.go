@@ -14,7 +14,6 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
 
-	"github.com/skadia-app/skadia/services/api/internal/activityutil"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/editor"
 	"github.com/skadia-app/skadia/services/api/internal/enrichment"
@@ -785,11 +784,11 @@ func (h *Handler) recalcActivityMetricsFromStreams(ctx context.Context, activity
 	if err != nil {
 		return fmt.Errorf("resolve edit window: %w", err)
 	}
-	merged, err := h.DB.IsMergedActivity(ctx, activityID)
+	kind, err := h.DB.GetRecordingKind(ctx, activityID)
 	if err != nil {
-		return fmt.Errorf("check for merged activity: %w", err)
+		return fmt.Errorf("load recording kind: %w", err)
 	}
-	activityutil.FillStreamPower(points, merged)
+	window.FillPower(points, kind)
 	points = window.Filter(points)
 	if len(points) == 0 {
 		return nil

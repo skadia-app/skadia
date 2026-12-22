@@ -629,11 +629,11 @@ func ExtractStreams(records []*mesgdef.Record, fieldDescs []*mesgdef.FieldDescri
 	return activityutil.FillMissingDistanceAndSpeed(activityutil.FixDistanceResets(consolidated.Points))
 }
 
-// devFieldNumber returns a scalar numeric developer field value as it is
+// DevFieldNumber returns a scalar numeric developer field value as it is
 // stored: Scale and Offset are applied to integer values as in
 // extractDevFieldValue, while invalid sentinels, non-finite values, arrays and
 // non-numeric values yield ok=false.
-func devFieldNumber(val proto.Value, fd *mesgdef.FieldDescription) (float64, bool) {
+func DevFieldNumber(val proto.Value, fd *mesgdef.FieldDescription) (float64, bool) {
 	switch val.Type() {
 	case proto.TypeInt8, proto.TypeUint8,
 		proto.TypeInt16, proto.TypeUint16,
@@ -646,7 +646,7 @@ func devFieldNumber(val proto.Value, fd *mesgdef.FieldDescription) (float64, boo
 	if fd != nil && fd.FitBaseTypeId.Valid() && val.Align(fd.FitBaseTypeId) && !val.Valid(fd.FitBaseTypeId) {
 		return 0, false
 	}
-	f, ok := devValueToFloat64(val.Any())
+	f, ok := activityutil.DeveloperFieldNumber(val.Any())
 	if !ok {
 		return 0, false
 	}
@@ -659,7 +659,7 @@ func devFieldNumber(val proto.Value, fd *mesgdef.FieldDescription) (float64, boo
 
 // devFieldFloat64 returns a promoted developer field value for a float column.
 func devFieldFloat64(val proto.Value, fd *mesgdef.FieldDescription) *float64 {
-	f, ok := devFieldNumber(val, fd)
+	f, ok := DevFieldNumber(val, fd)
 	if !ok {
 		return nil
 	}
@@ -669,7 +669,7 @@ func devFieldFloat64(val proto.Value, fd *mesgdef.FieldDescription) *float64 {
 // devFieldInt16 returns a promoted developer field value for a SMALLINT
 // column, rounded to the nearest integer; values outside int16 yield nil.
 func devFieldInt16(val proto.Value, fd *mesgdef.FieldDescription) *int16 {
-	f, ok := devFieldNumber(val, fd)
+	f, ok := DevFieldNumber(val, fd)
 	if !ok {
 		return nil
 	}
@@ -746,7 +746,7 @@ func radarNearestRangeM(val proto.Value, fd *mesgdef.FieldDescription) *int16 {
 		if fd != nil && fd.FitBaseTypeId.Valid() && elem.Align(fd.FitBaseTypeId) && !elem.Valid(fd.FitBaseTypeId) {
 			continue
 		}
-		f, ok := devValueToFloat64(elem.Any())
+		f, ok := activityutil.DeveloperFieldNumber(elem.Any())
 		if !ok {
 			continue
 		}

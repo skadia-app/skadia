@@ -130,20 +130,24 @@ func (db *DB) ForEachPowerStream(ctx context.Context, userID string, from, to ti
 }
 
 // powerStreamSources lists the activities of a date range that hold a power
-// sample above 0 W. The bound on the sample time only spares the query the
-// older chunks: an activity's window never starts before from. If no sample
-// lies in the window, the loader falls back to all samples; such an activity is
-// listed only when one of them is not older than from.
+// sample above 0 W. Only FIT recordings have developer fields. The bound on the
+// sample time only spares the query the older chunks: an activity's window
+// never starts before from. If no sample lies in the window, the loader falls
+// back to all samples; such an activity is listed only when one of them is not
+// older than from.
 // The statement is planned for its values (see queryEffectiveWindow).
 func (db *DB) powerStreamSources(ctx context.Context, userID string, from, to time.Time, sportType string) ([]model.EffectiveStreamSources, error) {
 	rows, err := db.Pool.Query(ctx, effectiveStreamSourcesSelectSQL+effectiveStreamSourcesJoinSQL+`
 		WHERE a.user_id = $1
 		  AND a.started_at >= $2 AND a.started_at <= $3
 		  AND ($4 = '' OR a.sport_type = $4)
-		  AND EXISTS (
+		  AND (EXISTS (
 			SELECT 1 FROM activity_streams p
 			WHERE p.activity_id = a.id AND p.time >= $2 AND p.power_w > 0
-		  )`,
+		  ) OR COALESCE(a.original_file_format, 'fit') = 'fit' AND EXISTS (
+			SELECT 1 FROM activity_streams p
+			WHERE p.activity_id = a.id AND p.time >= $2 AND `+DeveloperPowerSQL+` > 0
+		  ))`,
 		pgx.QueryExecModeCacheDescribe, userID, from, to, sportType)
 	if err != nil {
 		return nil, fmt.Errorf("list activities with power: %w", err)

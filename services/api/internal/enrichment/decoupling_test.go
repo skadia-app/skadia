@@ -144,7 +144,7 @@ func TestAerobicDecoupling(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			activityutil.FillStreamPower(c.pts, c.merged)
+			activityutil.FillStreamPower(c.pts, model.RecordingKind{Merged: c.merged})
 			got := AerobicDecoupling(c.pts)
 			switch {
 			case got == nil && !math.IsNaN(c.want):

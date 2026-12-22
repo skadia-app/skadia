@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/skadia-app/skadia/services/api/internal/activityutil"
 	"github.com/skadia-app/skadia/services/api/internal/editor"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
@@ -64,7 +63,7 @@ func applyEditWindow(data *model.ActivityData, window editor.Window, sportType, 
 	window = window.Within(editor.ParsedTiming(data).Window)
 	// The parsed points are stored later and keep their power.
 	filled := slices.Clone(data.Streams)
-	activityutil.FillStreamPower(filled, merged)
+	window.FillPower(filled, model.NewRecordingKind(merged, sportType))
 	points := window.Filter(filled)
 	if len(points) == len(data.Streams) && len(points) >= 2 && window.Contains(data.StartedAt) && window.Contains(data.EndedAt) {
 		return nil

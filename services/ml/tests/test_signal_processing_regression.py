@@ -10,7 +10,7 @@ from __future__ import annotations
 import json
 import math
 import os
-from datetime import date
+from datetime import UTC, date, datetime, timedelta
 from uuid import uuid4
 
 import pytest
@@ -128,8 +128,13 @@ async def test_tsfel_activity_features_numerical_regression_and_coverage_filter(
                 "cadence": 172.0 + 2.0 * math.sin(2.0 * math.pi * i / 10.0),
                 "power_w": 240.0 * (i % 2) if i < 10 else None,
                 "altitude_m": 500.0 + 0.5 * i,
+                "developer_power_w": None,
+                "on_foot": False,
+                "in_window": True,
             }
         )
+    # Trimmed off, so it must not count.
+    rows.append(rows[-1] | {"time": 120, "heart_rate": 100_000.0, "in_window": False})
 
     pool = _FakePool(rows)
     features = await compute_activity_features(pool, uuid4(), uuid4(), date(2026, 12, 1))
@@ -150,6 +155,9 @@ async def test_tsfel_activity_features_numerical_regression_and_coverage_filter(
     parsed_blob = json.loads(blob_writes[0])
     assert parsed_blob == features
 
+    outside = _FakePool([r | {"in_window": False} for r in rows[:-1]])
+    assert await compute_activity_features(outside, uuid4(), uuid4(), date(2026, 12, 1)) == features
+
 
 @pytest.mark.parametrize(
     ("times", "watts", "merged", "want"),
@@ -164,10 +172,34 @@ async def test_tsfel_activity_features_numerical_regression_and_coverage_filter(
     ],
 )
 def test_fill_power(times, watts, merged, want):
+    assert _fill_power(times, watts, [None] * len(times), merged=merged) == want
+
+
+@pytest.mark.parametrize(
+    ("times", "device", "developer", "on_foot", "want"),
+    [
+        pytest.param([0, 1], [300, 310], [250.4, 0.0], True, [250, 0], id="foot pod wins on foot"),
+        pytest.param([0, 1], [300, 310], [250.0, 260.0], False, [300, 310], id="device wins in other sports"),
+        pytest.param([0, 1], [None, None], [250.0, None], False, [250, None], id="only the second channel"),
+        pytest.param([0, 1], [300, 310], [0.0, 0.0], True, [300, 310], id="only zeros"),
+        pytest.param([0, 1], [300, 310], [65535.0, None], True, [300, 310], id="placeholder"),
+        pytest.param([0, 10, 20, 30], [300] * 4, [250.0, None, None, None], True, [300] * 4, id="foot pod fails early"),
+        pytest.param(
+            [0, 10, 20, 30], [300, 0, None, None], [250.0] * 4, False, [300, 0, None, None], id="half is enough"
+        ),
+        pytest.param([0, 10, 20, 30], [300, None, None, None], [250.0] * 4, False, [250] * 4, id="device fails early"),
+    ],
+)
+def test_fill_power_second_channel(times, device, developer, on_foot, want):
+    assert _fill_power(times, device, developer, on_foot=on_foot) == want
+
+
+def _fill_power(seconds, watts, developer, *, merged=False, on_foot=False):
     _require_or_skip("tsfel")
     from analytics.feature_store import fill_power
 
-    assert fill_power(times, watts, merged) == want
+    start = datetime(2026, 1, 1, 8, tzinfo=UTC)
+    return fill_power([start + timedelta(seconds=s) for s in seconds], watts, developer, merged=merged, on_foot=on_foot)
 
 
 @pytest.mark.asyncio
@@ -176,7 +208,14 @@ async def test_tsfel_skips_streams_shorter_than_50_samples():
     from analytics.feature_store import compute_activity_features
 
     rows = [
-        {"heart_rate": 140.0, "speed_ms": 3.0, "cadence": 170.0, "power_w": None, "altitude_m": 500.0}
+        {
+            "heart_rate": 140.0,
+            "speed_ms": 3.0,
+            "cadence": 170.0,
+            "power_w": None,
+            "altitude_m": 500.0,
+            "in_window": True,
+        }
         for _ in range(49)
     ]
     pool = _FakePool(rows)

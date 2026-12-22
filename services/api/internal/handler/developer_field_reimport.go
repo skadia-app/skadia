@@ -6,11 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"math"
 	"os"
 	"sort"
 	"strconv"
-	"strings"
 	"time"
 
 	s3types "github.com/aws/aws-sdk-go-v2/service/s3/types"
@@ -84,7 +82,7 @@ func transientReimportError(reason string, err error) *reimportError {
 type developerFieldReimportResult struct {
 	Rewritten    int  // stream rows whose developer fields were read again
 	Unmatched    int  // unmarked rows with developer fields but no file point at the same time
-	PowerChanged bool // the "Power" developer field changed (TSS input)
+	PowerChanged bool // the "Power" developer field changed
 	// Consolidated: the stored stream holds rows sharing a timestamp (or a
 	// backward step), so the write-back's lossless consolidation can merge
 	// rows and change the per-point check input; the totals are
@@ -181,7 +179,6 @@ func (h *Handler) runDeveloperFieldReimport(ctx context.Context, filter database
 
 	stats := developerFieldReimportStats{candidates: len(candidates), failures: map[string]int{}}
 	var users []string // users with rewritten activities, in candidate order
-	powerUsers := map[string]bool{}
 	for i, c := range candidates {
 		if i > 0 {
 			if err := reimportPause(ctx); err != nil {
@@ -222,8 +219,7 @@ func (h *Handler) runDeveloperFieldReimport(ctx context.Context, filter database
 				}
 			}
 			if res.PowerChanged {
-				h.recomputeReimportedTSS(ctx, c)
-				powerUsers[c.UserID] = true
+				h.recomputeReimportedPower(ctx, c)
 			}
 		}
 		if (i+1)%reimportProgressEvery == 0 {
@@ -237,11 +233,6 @@ func (h *Handler) runDeveloperFieldReimport(ctx context.Context, filter database
 			slog.Warn("developer field reimport: Suunto column backfill failed", "user_id", uid, "error", err)
 		}
 		cancel()
-		if powerUsers[uid] && h.PMC != nil {
-			if err := h.PMC.RecalculatePMC(ctx, uid, time.Time{}); err != nil {
-				slog.Warn("developer field reimport: PMC recalculation failed", "user_id", uid, "error", err)
-			}
-		}
 		if h.AnalyticsInvalidator != nil {
 			if err := h.AnalyticsInvalidator.PublishAnalyticsInvalidate(uid); err != nil {
 				slog.Warn("developer field reimport: analytics invalidate failed", "user_id", uid, "error", err)
@@ -281,11 +272,11 @@ func (h *Handler) runDeveloperFieldReimport(ctx context.Context, filter database
 	return nil
 }
 
-// recomputeReimportedTSS recomputes the stored TSS of an activity whose
-// "Power" developer field changed, with the inputs the importer uses.
-func (h *Handler) recomputeReimportedTSS(ctx context.Context, c database.DeveloperFieldReimportCandidate) {
-	if _, err := h.recomputeActivityTSS(ctx, c.UserID, c.ActivityID); err != nil {
-		slog.Warn("developer field reimport: TSS recompute failed", "activity_id", c.ActivityID, "error", err)
+// recomputeReimportedPower queues the derived results of an activity whose
+// "Power" developer field changed.
+func (h *Handler) recomputeReimportedPower(ctx context.Context, c database.DeveloperFieldReimportCandidate) {
+	if err := h.DB.QueueDerivedRecompute(ctx, c.UserID, []string{c.ActivityID}); err != nil {
+		slog.Warn("developer field reimport: recompute of the power not queued", "activity_id", c.ActivityID, "error", err)
 	}
 }
 
@@ -517,23 +508,10 @@ func applyReimportedDeveloperFields(s *model.StreamPoint, fields map[string]any,
 // whatever numeric type decoding produced; non-numeric values compare by
 // their text.
 func sameDeveloperFieldNumber(a, b any) bool {
-	fa, okA := developerFieldFloat(a)
-	fb, okB := developerFieldFloat(b)
+	fa, okA := activityutil.DeveloperFieldNumber(a)
+	fb, okB := activityutil.DeveloperFieldNumber(b)
 	if okA && okB {
 		return fa == fb
 	}
 	return okA == okB && fmt.Sprint(a) == fmt.Sprint(b)
-}
-
-func developerFieldFloat(v any) (float64, bool) {
-	switch x := v.(type) {
-	case float64:
-		return x, !math.IsNaN(x)
-	case float32:
-		return float64(x), true
-	case int8, int16, int32, int64, int, uint8, uint16, uint32, uint64:
-		f, err := strconv.ParseFloat(strings.TrimSpace(fmt.Sprint(x)), 64)
-		return f, err == nil
-	}
-	return 0, false
 }

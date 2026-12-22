@@ -19,6 +19,7 @@ import (
 
 	"github.com/skadia-app/skadia/services/api/internal/activitytime"
 	"github.com/skadia-app/skadia/services/api/internal/activityutil"
+	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
 // FITMergeResult contains the merged FIT file bytes and metadata.
@@ -435,7 +436,10 @@ func buildMergedSession(records []proto.Message, allTimes []time.Time, targetMet
 		sess.AvgHeartRate = uint8(sumHR / hrCount)
 		sess.MaxHeartRate = maxHR
 	}
-	activityutil.FillPower(power, func(p *recordPower) (time.Time, **uint16) { return p.at, &p.watts }, true)
+	// The session fields describe the device channel; a developer field stays
+	// next to them in the records.
+	activityutil.FillPower(power, model.RecordingKind{Merged: true},
+		func(p *recordPower) (time.Time, **uint16) { return p.at, &p.watts }, nil)
 	if avg, ok := activityutil.MeanPower(power, func(p *recordPower) (time.Time, *uint16) { return p.at, p.watts }); ok {
 		sess.AvgPower = uint16(math.Round(avg))
 		sess.MaxPower = 0

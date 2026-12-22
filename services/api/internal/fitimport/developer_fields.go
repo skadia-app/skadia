@@ -1,13 +1,13 @@
 package fitimport
 
 import (
-	"math"
 	"strings"
 
 	"github.com/muktihari/fit/profile/basetype"
 	"github.com/muktihari/fit/profile/mesgdef"
 	"github.com/muktihari/fit/profile/typedef"
 
+	"github.com/skadia-app/skadia/services/api/internal/activityutil"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
@@ -118,7 +118,7 @@ func extractSuuntoSessionDevFields(session *mesgdef.Session, fieldDescs []*mesgd
 		if !ok {
 			continue
 		}
-		val, ok := devValueToFloat64(raw)
+		val, ok := activityutil.DeveloperFieldNumber(raw)
 		if !ok {
 			continue
 		}
@@ -163,36 +163,4 @@ func normalizeRecoveryTimeHours(val float64, units string) float64 {
 	default:
 		return val
 	}
-}
-
-func devValueToFloat64(v any) (float64, bool) {
-	var f float64
-	switch val := v.(type) {
-	case float64:
-		f = val
-	case float32:
-		f = float64(val)
-	case int8:
-		f = float64(val)
-	case int16:
-		f = float64(val)
-	case int32:
-		f = float64(val)
-	case int64:
-		f = float64(val)
-	case uint8:
-		f = float64(val)
-	case uint16:
-		f = float64(val)
-	case uint32:
-		f = float64(val)
-	case uint64:
-		f = float64(val)
-	default:
-		return 0, false
-	}
-	if math.IsNaN(f) || math.IsInf(f, 0) {
-		return 0, false
-	}
-	return f, true
 }
