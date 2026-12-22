@@ -58,6 +58,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - The average power of merged activities counts every point in time once, even if the recording has several entries for it.
 - The power curve in the training analysis counts freewheeling and pauses. Before, it joined the pedalling sections without the time in between, which made longer durations too high. It also leaves out the parts of a recording that were trimmed off.
 - Saving a route after removing a waypoint no longer gives a later waypoint the name of a removed one, or a segment the approach and elevations of another.
+- The API returns the correct `route_schema_version` after creating or changing a route. After saving changes to an existing route, the route planner no longer treats it as one in an old format.
 - Your own map overlays keep their place in the layer list when the map is opened again.
 - The forms for map layers can be scrolled when they are taller than the window, so the button to save stays within reach.
 - The track preview in the photo gallery shows the map attribution below the map, so a long one is no longer cut off.
