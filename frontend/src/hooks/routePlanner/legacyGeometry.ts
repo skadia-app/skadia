@@ -1,5 +1,7 @@
-import type { PlannedRoute } from '@/api/routes'
-import { assignWaypointTypes, haversineDistanceM } from './geometry'
+import type { PlannedRoute, RouteSegment } from '@/api/routes'
+import { cumulativeDistancesM } from '@/lib/geoUtils'
+import { assignWaypointTypes, densifyLineString } from './geometry'
+import { placeOnLine, splitAtWaypoints } from './waypointLegs'
 
 function lineStringFromRouteGeometry(route: PlannedRoute): GeoJSON.LineString | null {
   if (!route.geometry_geojson) return null
@@ -27,15 +29,14 @@ function lineStringFromRouteGeometry(route: PlannedRoute): GeoJSON.LineString | 
   return null
 }
 
-function distanceForCoordinates(coords: GeoJSON.Position[]): number {
-  let dist = 0
-  for (let i = 1; i < coords.length; i++) {
-    dist += haversineDistanceM(coords[i - 1], coords[i])
-  }
-  return dist
-}
+// Largest gap between two vertices when a leg has to end near a waypoint.
+const LEG_VERTEX_STEP_M = 25
 
-/** Recover a single segment when a saved route lacks segments or endpoint waypoints. */
+/**
+ * Recover the segments when a saved route lacks segments or endpoint waypoints.
+ * Imported routes can carry named waypoints between start and end. They split
+ * the saved line without changing its course.
+ */
 export function routeWithGeometryFallback(route: PlannedRoute): PlannedRoute {
   if (route.waypoints.length >= 2 && route.segments.length > 0) return route
 
@@ -43,64 +44,73 @@ export function routeWithGeometryFallback(route: PlannedRoute): PlannedRoute {
   const coords = line?.coordinates ?? []
   if (coords.length < 2) return route
 
+  // Old course imports stored waypoints in a format the API reads without ID and
+  // position. They can neither end nor split a leg.
+  const stored = new Set(route.waypoints.map(wp => wp.id || null))
+  const readable = !stored.has(null) && stored.size === route.waypoints.length ? route.waypoints : []
+
   const start = coords[0]
   const end = coords[coords.length - 1]
-  const startWaypoint = route.waypoints[0] ?? {
+  const startWaypoint = readable[0] ?? {
     id: `${route.id}-legacy-start`,
     latlng: [start[1], start[0]] as [number, number],
     type: 'start' as const,
   }
-  const endWaypoint = route.waypoints[route.waypoints.length - 1] ?? {
+  // A single saved waypoint is the start, not the end as well.
+  const endWaypoint = readable.slice(1).at(-1) ?? {
     id: `${route.id}-legacy-end`,
     latlng: [end[1], end[0]] as [number, number],
     type: 'end' as const,
   }
-  const waypoints = assignWaypointTypes([startWaypoint, endWaypoint])
-  const distanceM = route.total_distance_m ?? distanceForCoordinates(coords)
+  const interior = readable.slice(1, -1)
+  const lengthM = cumulativeDistancesM(coords).at(-1)!
+  // Every waypoint needs a vertex of its own, even on a sparse line.
+  const stepM = Math.min(LEG_VERTEX_STEP_M, lengthM / (interior.length + 2))
+  const splitCoords = interior.length > 0 ? densifyLineString(line!, stepM).coordinates : coords
+  const placement = placeOnLine(splitCoords, interior)
+  if (!placement) return route
 
-  return {
-    ...route,
-    waypoints,
-    segments: [
-      {
-        from_waypoint: waypoints[0].id,
-        to_waypoint: waypoints[1].id,
-        mode: 'routed',
-        geometry: { type: 'LineString', coordinates: coords },
-        control_points: [],
-        smooth: false,
-        distance_m: distanceM,
-        elevation_gain: route.total_elevation_gain ?? 0,
-        elevation_loss: route.total_elevation_loss ?? 0,
-        elevation_profile: route.elevation_profile ?? null,
-      },
-    ],
+  const waypoints = assignWaypointTypes([startWaypoint, ...placement.waypoints, endWaypoint])
+  const segment: RouteSegment = {
+    from_waypoint: startWaypoint.id,
+    to_waypoint: endWaypoint.id,
+    mode: 'routed',
+    geometry: { type: 'LineString', coordinates: splitCoords },
+    control_points: [],
+    smooth: false,
+    distance_m: route.total_distance_m ?? lengthM,
+    elevation_gain: route.total_elevation_gain ?? 0,
+    elevation_loss: route.total_elevation_loss ?? 0,
+    elevation_profile: route.elevation_profile ?? null,
   }
+  const segments = interior.length > 0 ? splitAtWaypoints(segment, waypoints, placement.cuts) : [segment]
+  return { ...route, waypoints, segments }
 }
 
-/** Sample interior vertices by index and convert GeoJSON positions to [lat, lng]. */
-export function sampleViaPointsFromGeometry(line: GeoJSON.LineString, maxVia = 25): [number, number][] {
+/**
+ * Sample interior vertices by index and convert GeoJSON positions to [lat, lng].
+ * A sample moves to the closest of the `preferred` vertices in its section of
+ * the line, so the samples stay spread over the whole line.
+ */
+export function sampleViaPointsFromGeometry(
+  line: GeoJSON.LineString,
+  maxVia = 25,
+  preferred: number[] = [],
+): [number, number][] {
   const coords = line.coordinates
-  if (coords.length <= 2) return []
+  const last = coords.length - 1
+  const count = Math.min(last - 1, maxVia)
+  if (count < 1) return []
 
-  const interiorStart = 1
-  const interiorEnd = coords.length - 2
-  const interiorCount = interiorEnd - interiorStart + 1
-  const out: [number, number][] = []
-
-  if (interiorCount <= maxVia) {
-    for (let i = interiorStart; i <= interiorEnd; i++) {
-      out.push([coords[i][1], coords[i][0]])
-    }
-    return out
+  const step = last / (count + 1)
+  const samples = Array.from({ length: count }, (_, i) => Math.round(step * (i + 1)))
+  const closest = new Map<number, number>()
+  for (const vertex of preferred) {
+    const sample = Math.min(Math.max(Math.round(vertex / step), 1), count) - 1
+    const distance = Math.abs(vertex - step * (sample + 1))
+    if (distance >= (closest.get(sample) ?? Infinity)) continue
+    closest.set(sample, distance)
+    samples[sample] = vertex
   }
-
-  const used = new Set<number>()
-  for (let slot = 1; slot <= maxVia; slot++) {
-    const idx = Math.round(((coords.length - 1) * slot) / (maxVia + 1))
-    if (idx <= 0 || idx >= coords.length - 1 || used.has(idx)) continue
-    used.add(idx)
-    out.push([coords[idx][1], coords[idx][0]])
-  }
-  return out
+  return [...new Set(samples)].map(i => [coords[i][1], coords[i][0]])
 }

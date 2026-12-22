@@ -133,7 +133,7 @@ export function buildCombinedProfileFromSegments(
 }
 
 /** Haversine distance in meters between two [lon, lat] points. */
-export function haversineDistanceM(a: GeoJSON.Position, b: GeoJSON.Position): number {
+function haversineDistanceM(a: GeoJSON.Position, b: GeoJSON.Position): number {
   const R = 6371000
   const dLat = ((b[1] - a[1]) * Math.PI) / 180
   const dLon = ((b[0] - a[0]) * Math.PI) / 180
