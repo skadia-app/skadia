@@ -9606,7 +9606,6 @@
     "correlations": {
       "title": "Corrélations",
       "noData": "Aucune donnée de corrélation disponible",
-      "labelNeutral": "{{strength}} (neutre)",
       "labelDirected": "{{strength}} {{direction}}",
       "strength": {
         "strong": "forte",
@@ -9616,7 +9615,11 @@
       "direction": {
         "positive": "positive",
         "negative": "négative"
-      }
+      },
+      "daysLater_one": "{{count}} jour plus tard",
+      "daysLater_other": "{{count}} jours plus tard",
+      "comparedDays_one": "{{count}} jour comparé",
+      "comparedDays_other": "{{count}} jours comparés"
     },
     "projection": {
       "title": "Projections d’objectifs",
@@ -9674,7 +9677,9 @@
         "rampRateRisk": "Rampe de charge critique",
         "recoveryDeficit": "Déficit de récupération",
         "unknown": "Alerte inconnue"
-      }
+      },
+      "unusualValue": "Le {{date}} : {{value}}. La plage habituelle va de {{low}} à {{high}}.",
+      "showAll": "Afficher les {{count}}"
     }
   },
   "analyticsTrainingStats": {

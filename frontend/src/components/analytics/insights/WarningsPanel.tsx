@@ -1,8 +1,13 @@
+import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { fetchInsightsWarnings } from '@/api/analytics'
 import type { Warning } from '@/api/analytics'
 import { useAnalyticsFilters } from '@/lib/analyticsFilters'
+import { formatDateOnly } from '@/lib/taskLabels'
+import { FALLBACK_LANGUAGE } from '@/i18n/languages'
+
+const COLLAPSED_WARNINGS = 5
 
 function severityBorderColor(severity: Warning['severity']): string {
   switch (severity) {
@@ -113,8 +118,50 @@ export function formatWarningType(type: string, t: (key: string) => string): str
   return t(labelKey ?? 'analyticsHealthInsights.warnings.types.unknown')
 }
 
+const severityOrder: Record<Warning['severity'], number> = { critical: 0, danger: 0, warning: 1, info: 2 }
+
+/** Warnings without a day first, then the newest day, the most severe first. */
+function sortWarnings(warnings: Warning[]): Warning[] {
+  const day = (w: Warning) => w.message_params?.date ?? '9999'
+  return warnings
+    .slice()
+    .sort((a, b) => day(b).localeCompare(day(a)) || severityOrder[a.severity] - severityOrder[b.severity])
+}
+
+/** Unit and largest possible value of the metrics behind an unusual value. */
+const ANOMALY_METRICS: Record<string, { unit?: string; max?: number }> = {
+  hrv_rmssd_anomaly: { unit: 'ms' },
+  resting_hr_anomaly: { unit: 'bpm' },
+  sleep_score_anomaly: { max: 100 },
+  spo2_anomaly: { unit: '%', max: 100 },
+}
+
+/** The day of an unusual value and its usual range. Other warnings bring their own text. */
+function AnomalyText({ warning }: { warning: Warning }) {
+  const { t, i18n } = useTranslation()
+  const { date, baseline_mean: mean, baseline_std: std } = warning.message_params ?? {}
+  if (!date || mean == null || std == null) return null
+  const { unit, max = Infinity } = ANOMALY_METRICS[warning.type] ?? {}
+  const locale = i18n.language || FALLBACK_LANGUAGE
+  const format = (value: number, options?: Intl.NumberFormatOptions) =>
+    new Intl.NumberFormat(locale, { maximumFractionDigits: 1, ...options }).format(value)
+  const formatWithUnit = (value: number) =>
+    unit === '%' ? format(value, { style: 'unit', unit: 'percent' }) : [format(value), unit].filter(Boolean).join(' ')
+  return (
+    <p className="text-xs text-neutral-600 dark:text-neutral-300">
+      {t('analyticsHealthInsights.warnings.unusualValue', {
+        date: formatDateOnly(date),
+        value: formatWithUnit(warning.value),
+        low: format(Math.max(mean - 2 * std, 0)),
+        high: formatWithUnit(Math.min(mean + 2 * std, max)),
+      })}
+    </p>
+  )
+}
+
 export default function WarningsPanel() {
   const { t } = useTranslation()
+  const [showAll, setShowAll] = useState(false)
   const { toQueryString } = useAnalyticsFilters()
   const queryParams = toQueryString()
 
@@ -144,11 +191,8 @@ export default function WarningsPanel() {
     )
   }
 
-  // Sort: danger → warning → info
-  const severityOrder: Record<Warning['severity'], number> = { critical: 0, danger: 0, warning: 1, info: 2 }
-  const warnings = (Array.isArray(data) ? data : [])
-    .slice()
-    .sort((a, b) => severityOrder[a.severity] - severityOrder[b.severity])
+  const warnings = sortWarnings(Array.isArray(data) ? data : [])
+  const visible = showAll ? warnings : warnings.slice(0, COLLAPSED_WARNINGS)
 
   return (
     <div className="rounded-xl border border-neutral-200 dark:border-neutral-800 p-5 space-y-3">
@@ -180,7 +224,7 @@ export default function WarningsPanel() {
       )}
 
       <div className="space-y-2">
-        {warnings.map((warning, i) => (
+        {visible.map((warning, i) => (
           <div
             key={i}
             className={`rounded-lg ${severityBorderColor(warning.severity)} ${severityBg(warning.severity)} p-3 space-y-1`}
@@ -203,25 +247,41 @@ export default function WarningsPanel() {
               </div>
             </div>
 
-            <p className="text-xs text-neutral-600 dark:text-neutral-300">{warning.message}</p>
+            {warning.message_params?.date ? (
+              <AnomalyText warning={warning} />
+            ) : (
+              <>
+                <p className="text-xs text-neutral-600 dark:text-neutral-300">{warning.message}</p>
 
-            <div className="flex items-center gap-3 text-xs text-neutral-500 dark:text-neutral-400">
-              <span>
-                {t('analyticsHealthInsights.common.value')}:{' '}
-                <strong className="text-neutral-700 dark:text-neutral-200">{warning.value.toFixed(1)}</strong>
-              </span>
-              <span>
-                {t('analyticsHealthInsights.warnings.threshold')}:{' '}
-                <strong className="text-neutral-700 dark:text-neutral-200">{warning.threshold.toFixed(1)}</strong>
-              </span>
-            </div>
+                <div className="flex items-center gap-3 text-xs text-neutral-500 dark:text-neutral-400">
+                  <span>
+                    {t('analyticsHealthInsights.common.value')}:{' '}
+                    <strong className="text-neutral-700 dark:text-neutral-200">{warning.value.toFixed(1)}</strong>
+                  </span>
+                  <span>
+                    {t('analyticsHealthInsights.warnings.threshold')}:{' '}
+                    <strong className="text-neutral-700 dark:text-neutral-200">{warning.threshold.toFixed(1)}</strong>
+                  </span>
+                </div>
 
-            {warning.explanation && (
-              <p className="text-xs text-neutral-400 dark:text-neutral-500 italic">{warning.explanation}</p>
+                {warning.explanation && (
+                  <p className="text-xs text-neutral-400 dark:text-neutral-500 italic">{warning.explanation}</p>
+                )}
+              </>
             )}
           </div>
         ))}
       </div>
+
+      {warnings.length > visible.length && (
+        <button
+          type="button"
+          onClick={() => setShowAll(true)}
+          className="text-xs font-medium text-accent-DEFAULT hover:underline cursor-pointer"
+        >
+          {t('analyticsHealthInsights.warnings.showAll', { count: warnings.length })}
+        </button>
+      )}
     </div>
   )
 }

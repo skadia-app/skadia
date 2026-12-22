@@ -9606,7 +9606,6 @@
     "correlations": {
       "title": "Korrelationen",
       "noData": "Keine Korrelationsdaten verfügbar",
-      "labelNeutral": "{{strength}} (neutral)",
       "labelDirected": "{{strength}} {{direction}}",
       "strength": {
         "strong": "stark",
@@ -9616,7 +9615,11 @@
       "direction": {
         "positive": "positiv",
         "negative": "negativ"
-      }
+      },
+      "daysLater_one": "{{count}} Tag später",
+      "daysLater_other": "{{count}} Tage später",
+      "comparedDays_one": "{{count}} Tag verglichen",
+      "comparedDays_other": "{{count}} Tage verglichen"
     },
     "projection": {
       "title": "Ziel-Projektionen",
@@ -9674,7 +9677,9 @@
         "rampRateRisk": "Kritische Belastungsrampe",
         "recoveryDeficit": "Erholungsdefizit",
         "unknown": "Unbekannte Warnung"
-      }
+      },
+      "unusualValue": "Am {{date}}: {{value}}. Üblich sind {{low}} bis {{high}}.",
+      "showAll": "Alle {{count}} anzeigen"
     }
   },
   "analyticsTrainingStats": {

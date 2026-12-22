@@ -3,6 +3,8 @@ package analytics
 import (
 	"context"
 	"encoding/json"
+	"math"
+	"reflect"
 	"testing"
 
 	"github.com/google/uuid"
@@ -123,6 +125,20 @@ func TestComputeCorrelationsReadsDailyValues(t *testing.T) {
 		}
 	}
 	t.Errorf("no correlation between sleep and HRV in %+v", got)
+}
+
+func TestStrongestPerPair(t *testing.T) {
+	entry := func(a, b string, lag int, r float64) CorrelationEntry {
+		return CorrelationEntry{FeatureA: a, FeatureB: b, LagDays: lag, RPearson: r, AbsR: math.Abs(r)}
+	}
+	got := strongestPerPair([]CorrelationEntry{
+		entry("sleep_score", "tss", 0, 0.2), entry("hrv_rmssd", "tss", 0, 0.3),
+		entry("sleep_score", "tss", 1, 0.2), entry("hrv_rmssd", "tss", 1, -0.6),
+	})
+	want := []CorrelationEntry{entry("hrv_rmssd", "tss", 1, -0.6), entry("sleep_score", "tss", 0, 0.2)}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("strongest pairs = %+v, want %+v", got, want)
+	}
 }
 
 func TestComputeProjectionUsesCombinedLoad(t *testing.T) {
