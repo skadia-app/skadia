@@ -99,6 +99,10 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 	distance2Idx := findNthColMulti(rows[0], 2, "Distanz", "Distance")
 	maxHR2Idx := findNthColMulti(rows[0], 2, "Max. Herzfrequenz", "Max Heart Rate")
 	commuteCols := findCols(rows[0], "Pendeln", "Commute")
+	fileRows := make(map[string]int, len(rows))
+	for _, row := range rows[1:] {
+		fileRows[hdrVal(row, hdr, "Dateiname")]++
+	}
 	total := len(rows) - 1
 
 	// Detect locale for logging (aliases make both languages work transparently).
@@ -318,38 +322,45 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 					parsedData = sessions[0]
 				}
 				if msParseErr == nil && len(sessions) > 1 {
-					// Multi-session FIT: upload via ShadowFS, then delegate.
 					hash := sha256.Sum256(fileBytes)
 					msHash := hex.EncodeToString(hash[:])
-					var msFileID string
-					if params.ShadowFS != nil {
-						rec, putErr := params.ShadowFS.Put(ctx, shadowfs.FileEntry{
-							UserID:      params.UserID,
-							FileType:    "activity",
-							ContentType: "application/octet-stream",
-							FileName:    filepath.Base(filename), // L48: strip directory prefix
-							SizeBytes:   int64(len(fileBytes)),
-							FileHash:    msHash,
-							Tags:        shadowfs.ActivitySchemaTags(importer.MultisportActivitySchemaTagsInput("fit", "strava", sessions)),
-						}, bytes.NewReader(fileBytes))
-						if putErr != nil {
-							reason := importutil.SafeErrorReason(putErr)
-							slog.Error("strava activities: ShadowFS.Put multisport failed — skipping activity", "module", "activities", "row", i+1, "format", "fit", "reason", importutil.LogReason(putErr))
-							result.Errors = append(result.Errors, fmt.Sprintf("activity row %d (fit): %s", i+1, reason))
-							tracker.Error(ctx, errors.New(reason))
-							continue
+					tracker.SetFileHash(ctx, msHash)
+					for _, leg := range sessions {
+						if leg.Source == "" {
+							leg.Source = "Strava"
 						}
-						msFileID = rec.ID
 					}
-
 					importMeta := importer.ImportMetadata{
 						StravaActivityID: stravaID,
 						SourcePlatform:   "strava",
 						ConflictStrategy: params.Options.ConflictStrategy,
 					}
+					// A row describes the whole recording unless several rows
+					// share the file. Then each row stands for one leg.
+					if fileRows[filename] == 1 {
+						importMeta.RecordingTitle = activityName
+						for _, leg := range sessions {
+							leg.IsCommute = leg.IsCommute || isCommute
+						}
+					}
+					// Stored only once the import is known to need the file.
+					if params.ShadowFS != nil {
+						importMeta.StoreOriginal = func(ctx context.Context) (string, error) {
+							rec, err := params.ShadowFS.Put(ctx, shadowfs.FileEntry{
+								UserID:      params.UserID,
+								FileType:    "activity",
+								ContentType: "application/octet-stream",
+								FileName:    filepath.Base(filename), // L48: strip directory prefix
+								SizeBytes:   int64(len(fileBytes)),
+								FileHash:    msHash,
+								Tags:        shadowfs.ActivitySchemaTags(importer.MultisportActivitySchemaTagsInput("fit", "strava", sessions)),
+							}, bytes.NewReader(fileBytes))
+							return rec.ID, err
+						}
+					}
 					msResult, msErr := params.ImportService.ProcessMultisport(
 						ctx, params.UserID, sessions, fileBytes, msHash,
-						msFileID, "fit", filename, importMeta,
+						"", "fit", filename, importMeta,
 					)
 					if msErr != nil {
 						reason := importutil.SafeErrorReason(msErr)
