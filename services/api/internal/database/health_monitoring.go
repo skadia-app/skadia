@@ -50,7 +50,9 @@ func (db *DB) InsertMonitoringSamples(ctx context.Context, samples []model.Monit
 		return fmt.Errorf("copy to staging: %w", err)
 	}
 
-	// 3. Upsert from staging into real table — COALESCE preserves existing non-NULL values
+	// 3. Upsert from staging into real table — COALESCE preserves existing non-NULL values.
+	// Oxygen value and confidence belong to one reading: the higher value counts,
+	// then the higher confidence. GREATEST ignores NULL.
 	_, err = tx.Exec(ctx, `
 		INSERT INTO health_monitoring_samples (
 			user_id, ts, heart_rate, activity_type, intensity,
@@ -79,8 +81,13 @@ func (db *DB) InsertMonitoringSamples(ctx context.Context, samples []model.Monit
 			body_battery_delta  = COALESCE(EXCLUDED.body_battery_delta,  health_monitoring_samples.body_battery_delta),
 			respiration_rate    = COALESCE(EXCLUDED.respiration_rate,    health_monitoring_samples.respiration_rate),
 			sleep_level         = COALESCE(EXCLUDED.sleep_level,         health_monitoring_samples.sleep_level),
-			spo2_pct            = COALESCE(EXCLUDED.spo2_pct,            health_monitoring_samples.spo2_pct),
-			spo2_confidence     = COALESCE(EXCLUDED.spo2_confidence,     health_monitoring_samples.spo2_confidence),
+			spo2_pct            = GREATEST(EXCLUDED.spo2_pct, health_monitoring_samples.spo2_pct),
+			spo2_confidence     = CASE
+				WHEN EXCLUDED.spo2_pct IS NULL OR EXCLUDED.spo2_pct < health_monitoring_samples.spo2_pct
+					THEN health_monitoring_samples.spo2_confidence
+				WHEN EXCLUDED.spo2_pct = health_monitoring_samples.spo2_pct
+					THEN GREATEST(EXCLUDED.spo2_confidence, health_monitoring_samples.spo2_confidence)
+				ELSE EXCLUDED.spo2_confidence END,
 			wrist_temperature_c = COALESCE(EXCLUDED.wrist_temperature_c, health_monitoring_samples.wrist_temperature_c)
 	`)
 	if err != nil {
