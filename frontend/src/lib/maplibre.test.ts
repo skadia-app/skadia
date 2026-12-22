@@ -30,4 +30,24 @@ describe('lib/maplibre worker initialization', () => {
 
     await expect(import('@/lib/maplibre')).resolves.toBeDefined()
   })
+
+  it('lets every map request failed tiles again', async () => {
+    const on = vi.fn()
+    class BaseMap {
+      options: object
+      on = on
+      constructor(options: object) {
+        this.options = options
+      }
+    }
+    vi.resetModules()
+    vi.doMock('maplibre-gl', () => ({ Map: BaseMap }))
+
+    const { Map: MapWithRetry } = await import('@/lib/maplibre')
+    const map = new MapWithRetry({ container: 'map' })
+
+    expect(map).toBeInstanceOf(BaseMap)
+    expect(map).toHaveProperty('options', { container: 'map' })
+    expect(on.mock.calls.map(([type]) => type)).toEqual(['error', 'remove'])
+  })
 })

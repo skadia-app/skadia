@@ -9,9 +9,9 @@ import (
 // changed the address after it was checked.
 var ErrMapLayerChanged = errors.New("map layer address changed by another request")
 
-// mapLayerTargetFields decide which server a layer loads from. That server is
-// checked before the row is locked.
-var mapLayerTargetFields = []string{"source_kind", "url_template", "style_url"}
+// mapLayerTargetFields decide which server a layer loads from, and who asks it.
+// That server is checked before the row is locked.
+var mapLayerTargetFields = []string{"source_kind", "url_template", "style_url", "proxy_through_backend"}
 
 // MapLayerPatch is a partial update of a layer. PrepareMapLayerPatch checks the
 // server of a changed address, which can take seconds, before the row is

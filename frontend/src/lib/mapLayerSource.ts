@@ -3,6 +3,7 @@
 import type { RasterSourceSpecification } from 'maplibre-gl'
 import type { MapLayer } from '@/api/mapLayers'
 import { AREA_FIELDS, layerArea } from '@/lib/mapLayerArea'
+import { getLayerTileBaseUrl } from '@/lib/mapRequestTransform'
 import { hasTileZoomRange, lowestTileZoom, mapTileAddresses, TILE_SIZE } from '@/lib/tileTemplate'
 
 /**
@@ -19,12 +20,25 @@ export function layerTileSize(layer: Pick<MapLayer, 'tile_size'>): number {
   return layer.tile_size ?? TILE_SIZE
 }
 
+/**
+ * Where the browser loads the tiles of a raster layer: from the server of the
+ * layer, or from Skadia when that loads them. Undefined for other layers.
+ */
+export function layerTileTemplate(
+  layer: Pick<MapLayer, 'id' | 'url_template' | 'proxy_through_backend' | 'tile_version'>,
+): string | undefined {
+  if (!layer.proxy_through_backend) return layer.url_template
+  const version = encodeURIComponent(layer.tile_version ?? '')
+  return `${getLayerTileBaseUrl(layer.id)}/{z}/{x}/{y}?tv=${version}`
+}
+
 /** Raster source of a layer with `source_kind: 'raster_tiles'`. */
 export function buildRasterSource(layer: MapLayer): RasterSourceSpecification | null {
-  if (!hasTileZoomRange(layer.url_template!, layer.min_zoom, layer.max_zoom)) return null
-  const { tiles, scheme } = mapTileAddresses(layer.url_template!, layerTileSize(layer))
+  const template = layerTileTemplate(layer)!
+  if (!hasTileZoomRange(template, layer.min_zoom, layer.max_zoom)) return null
+  const { tiles, scheme } = mapTileAddresses(template, layerTileSize(layer))
   const bounds = layerArea(layer)
-  const minzoom = lowestTileZoom(layer.url_template!, layer.min_zoom)
+  const minzoom = lowestTileZoom(template, layer.min_zoom)
   return {
     type: 'raster',
     tiles,
@@ -39,7 +53,17 @@ export function buildRasterSource(layer: MapLayer): RasterSourceSpecification | 
 
 /** The layer fields that end up in the map style, per kind of source. */
 const SOURCE_FIELDS: Record<string, readonly (keyof MapLayer)[] | undefined> = {
-  raster_tiles: ['url_template', 'attribution', 'min_zoom', 'max_zoom', 'tile_size', ...AREA_FIELDS],
+  raster_tiles: [
+    'id',
+    'url_template',
+    'proxy_through_backend',
+    'tile_version',
+    'attribution',
+    'min_zoom',
+    'max_zoom',
+    'tile_size',
+    ...AREA_FIELDS,
+  ],
   vector_style: ['style_url'],
   protomaps_offline: ['attribution'],
 } satisfies Record<MapLayer['source_kind'], readonly (keyof MapLayer)[]>

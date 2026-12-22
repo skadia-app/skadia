@@ -35,7 +35,10 @@ export interface MapLayer {
   is_system: boolean
   enabled: boolean
   sort_order: number
+  /** The Skadia server loads the tiles. Only the list for administrators then has `url_template`. */
   proxy_through_backend: boolean
+  /** Changes with everything the tiles depend on. Only for layers the Skadia server loads. */
+  tile_version?: string
   requires_capability?: string
   /**
    * True when this base map writes summit names itself; Skadia then labels its
@@ -161,7 +164,7 @@ export async function createMapLayer(body: MapLayerChanges): Promise<Omit<MapLay
  * Patch an admin-managed map layer.
  *
  * @param ifMatchUpdatedAt RFC3339Nano timestamp of the layer's current updated_at;
- *   required when patching url_template or style_url (server returns 428 otherwise).
+ *   required when patching url_template, style_url or proxy_through_backend (server returns 428 otherwise).
  *   Uses X-If-Match-Updated-At to avoid RFC 7232 quoting issues with raw If-Match.
  */
 export async function patchMapLayer(id: number, body: MapLayerChanges, ifMatchUpdatedAt?: string): Promise<void> {

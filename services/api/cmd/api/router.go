@@ -621,6 +621,11 @@ func mountAPIRoutes(
 			// Map layers — public read (authenticated users)
 			r.Get("/map-layers", h.GetMapLayers)
 
+			// Tiles of map layers the browser cannot load itself (session only: not
+			// in the API-key scope policy). The limit is counted per process.
+			tileRL := middleware.RateLimitPerUserProblem(middleware.NewRateLimiter(shutdownCtx), "map-tile:", 60, 600)
+			r.With(tileRL).Get("/map-layers/{id}/tiles/{z}/{x}/{y}", h.GetMapLayerTile)
+
 			// User-managed custom tile-URL layers
 			r.Route("/map-layers/user", func(r chi.Router) {
 				r.Get("/", h.GetUserMapLayers)

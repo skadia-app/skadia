@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { clearToken, setToken } from '@/lib/auth'
 import type { StoredViewport } from '@/lib/mapViewport'
 import { emptyLayerForm, type MapLayerForm } from '@/lib/mapLayerForm'
 import MapAddressField, { ADDRESS_ERROR_DELAY_MS } from './MapAddressField'
@@ -19,15 +20,21 @@ vi.mock('@/providers/UserProvider', async importOriginal => ({
 
 const TILES = 'https://tiles.example.org/{z}/{x}/{y}.png'
 
+const PROXIED_TILES = `${window.location.origin}/api/v1/map-layers/7/tiles/{z}/{x}/{y}?tv=abc`
+
 interface FormProps {
   address?: string
   stored?: string
   min?: string
   max?: string
   tiles?: Partial<MapLayerForm>
+  /** Given for a form that offers to load the tiles through the Skadia server. */
+  proxied?: boolean
+  storedProxied?: boolean
+  proxiedTiles?: string | null
 }
 
-function Form({ address = '', stored, min = '0', max = '22', tiles }: FormProps) {
+function Form({ address = '', stored, min = '0', max = '22', tiles, proxied, storedProxied, proxiedTiles }: FormProps) {
   const [form, setForm] = useState({
     ...emptyLayerForm('base'),
     url_template: address,
@@ -40,8 +47,9 @@ function Form({ address = '', stored, min = '0', max = '22', tiles }: FormProps)
       <MapAddressField
         id="address"
         label="Adresse"
-        form={form}
-        storedAddress={stored}
+        form={{ ...form, proxy_through_backend: proxied }}
+        stored={stored === undefined ? null : { url_template: stored, proxy_through_backend: storedProxied }}
+        proxiedTiles={proxiedTiles}
         onChange={update => setForm(previous => ({ ...previous, ...update }))}
       />
       <output>{`${form.min_zoom}-${form.max_zoom}`}</output>
@@ -343,5 +351,79 @@ describe('MapAddressField', () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+
+  describe('of a map whose tiles the Skadia server loads', () => {
+    const PLAIN = 'http://maps.example.org/{z}/{x}/{y}.png'
+
+    beforeEach(() => setToken('test-token'))
+    afterEach(() => clearToken())
+
+    function test(answer: () => Promise<Response>) {
+      fetchMock.mockImplementation(answer)
+      render(<Form address={PLAIN} stored={PLAIN} proxied storedProxied proxiedTiles={PROXIED_TILES} />)
+      fireEvent.click(testButton())
+    }
+
+    it('has to be saved before it can be tested', () => {
+      render(<Form address={PLAIN} proxied proxiedTiles={null} />)
+      fireEvent.blur(field())
+      expect(field()).toBeValid()
+      expect(testButton()).toBeDisabled()
+      expect(testButton()).toHaveAccessibleDescription(/Speichere sie zuerst/)
+    })
+
+    it('loads the test tile from the Skadia server', async () => {
+      viewportMock.load.mockReturnValue({ center: [10, 50], zoom: 8.2, viewMode: 'tracks', baseStyle: 'osm' })
+      test(async () => new Response('image'))
+      expect(testButton()).not.toHaveAccessibleDescription()
+      expect(await screen.findByRole('img', { name: 'Geladene Kachel' })).toBeInTheDocument()
+      expect(fetchMock).toHaveBeenCalledExactlyOnceWith(
+        `${window.location.origin}/api/v1/map-layers/7/tiles/9/270/173?tv=abc`,
+        expect.objectContaining({ cache: 'no-store' }),
+      )
+      const { headers } = fetchMock.mock.calls[0][1] as { headers: Headers }
+      expect(headers.get('Authorization')).toBe('Bearer test-token')
+    })
+
+    it.each<[number, object, RegExp]>([
+      [502, { code: 'tile_upstream_status', upstream_status: 403 }, /lehnt die Anfrage ab \(Status 403\)/],
+      [502, { code: 'tile_upstream_status', upstream_status: 503 }, /gerade nicht beantworten \(Status 503\)/],
+      [502, { code: 'tile_upstream_no_image' }, /nicht mit einem Bild, das die Karte anzeigen kann/],
+      [502, { code: 'tile_upstream_redirect' }, /leitet auf eine andere Adresse weiter/],
+      [502, { code: 'tile_upstream_too_large' }, /zu groß/],
+      [504, { code: 'tile_upstream_timeout' }, /antwortet Skadia nicht/],
+      [502, { code: 'tile_upstream_certificate' }, /kein gültiges Zertifikat/],
+      [502, { code: 'tile_upstream_no_https' }, /bietet kein https an/],
+      [429, { code: 'tile_proxy_busy' }, /lädt gerade zu viele Kacheln/],
+      [429, { code: 'rate_limited' }, /lädt gerade zu viele Kacheln/],
+      [403, { code: 'proxy_target_not_allowed' }, /MAP_PROXY_ALLOWED_ENDPOINTS/],
+      [403, { code: 'proxy_target_blocked' }, /lädt nie vom eigenen Rechner/],
+      // Answers of the Skadia server itself.
+      [404, {}, /keine Kachel \(Status 404\)/],
+    ])('explains status %i with %o', async (status, problem, text) => {
+      test(async () => new Response(JSON.stringify(problem), { status }))
+      expect(await screen.findByText(text)).toBeInTheDocument()
+    })
+
+    it('explains an answer that is not from Skadia or missing', async () => {
+      test(async () => new Response('<html>', { status: 502 }))
+      expect(await screen.findByText(/Status 502/)).toBeInTheDocument()
+      fetchMock.mockRejectedValue(new TypeError('Failed to fetch'))
+      fireEvent.click(testButton())
+      expect(await screen.findByText(/Skadia ist gerade nicht erreichbar/)).toBeInTheDocument()
+    })
+
+    it('says at once when the stored address needs the Skadia server', () => {
+      const props = { address: PLAIN, stored: PLAIN, storedProxied: true }
+      const { rerender } = render(<Form {...props} proxied />)
+      expect(field()).toBeValid()
+      rerender(<Form {...props} proxied={false} />)
+      expect(field()).toHaveAccessibleDescription(/Über Skadia laden/)
+      expect(field()).toBeInvalid()
+      expect(testButton()).toBeDisabled()
+      rerender(<Form {...props} proxied />)
+      expect(field()).toBeValid()
+    })
   })
 })

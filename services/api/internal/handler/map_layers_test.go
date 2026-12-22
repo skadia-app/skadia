@@ -75,6 +75,16 @@ func insertTestMapLayer(t *testing.T, h *Handler, key, name string) int64 {
 	return id
 }
 
+// mapLayerUpdatedAt returns the value for X-If-Match-Updated-At.
+func mapLayerUpdatedAt(t *testing.T, h *Handler, id int64) string {
+	t.Helper()
+	layer, err := h.DB.GetMapLayer(context.Background(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return layer.UpdatedAt.Format(time.RFC3339Nano)
+}
+
 func TestGetMapLayers_ReturnsSeededLayers(t *testing.T) {
 	h := newMapLayerHandler(t)
 	req := httptest.NewRequest(http.MethodGet, "/map-layers", nil)
@@ -367,7 +377,7 @@ func TestPatchMapLayer_StyleURLBadScheme(t *testing.T) {
 }
 
 // A plain http style or tile URL would stay empty in the browser, so the admin
-// endpoints reject it with a dedicated code.
+// endpoints reject it with a dedicated code unless the server loads the tiles.
 func TestMapLayerAdmin_PlainHTTPRejected(t *testing.T) {
 	h := newMapLayerHandler(t)
 	id := insertTestMapLayer(t, h, "plain-http-"+strconv.FormatInt(time.Now().UnixNano(), 36), "Plain HTTP")
@@ -376,13 +386,16 @@ func TestMapLayerAdmin_PlainHTTPRejected(t *testing.T) {
 		{"url_template": "http://tiles.example.org/{z}/{x}/{y}.png"},
 		{"style_url": "http://tiles.example.org/styles/basic.json"},
 	} {
+		want := "proxy_required"
 		if _, style := body["style_url"]; style {
+			// Styles cannot be loaded through the server.
+			want = "https_required"
 			makeTestVectorLayer(t, h, id)
 		}
 		b, _ := json.Marshal(body)
 		req := httptest.NewRequest(http.MethodPatch, "/admin/map-layers/"+strconv.FormatInt(id, 10), bytes.NewReader(b))
 		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set("X-If-Match-Updated-At", time.Now().Format(time.RFC3339Nano))
+		req.Header.Set("X-If-Match-Updated-At", mapLayerUpdatedAt(t, h, id))
 		rctx := chi.NewRouteContext()
 		rctx.URLParams.Add("id", strconv.FormatInt(id, 10))
 		req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
@@ -395,8 +408,8 @@ func TestMapLayerAdmin_PlainHTTPRejected(t *testing.T) {
 		}
 		var resp map[string]any
 		_ = json.Unmarshal(rr.Body.Bytes(), &resp)
-		if resp["error"] != "https_required" {
-			t.Errorf("patch %v: expected error=https_required, got %q", body, resp["error"])
+		if resp["error"] != want {
+			t.Errorf("patch %v: expected error=%s, got %q", body, want, resp["error"])
 		}
 	}
 
@@ -418,8 +431,8 @@ func TestMapLayerAdmin_PlainHTTPRejected(t *testing.T) {
 	}
 	var resp map[string]any
 	_ = json.Unmarshal(rr.Body.Bytes(), &resp)
-	if resp["error"] != "https_required" {
-		t.Errorf("create: expected error=https_required, got %q", resp["error"])
+	if resp["error"] != "proxy_required" {
+		t.Errorf("create: expected error=proxy_required, got %q", resp["error"])
 	}
 }
 

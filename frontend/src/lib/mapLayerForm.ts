@@ -101,6 +101,8 @@ const SAVE_ERROR_CODES = [
   'name_too_long',
   'attribution_too_long',
   'invalid_zoom_range',
+  'proxy_target_not_allowed',
+  'proxy_target_blocked',
   'host_resolution_failed',
 ] as const
 

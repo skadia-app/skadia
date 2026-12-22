@@ -6,7 +6,24 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/config"
 	"github.com/skadia-app/skadia/services/api/internal/event"
 	"github.com/skadia-app/skadia/services/api/internal/handler"
+	"github.com/skadia-app/skadia/services/api/internal/model"
 )
+
+func TestMapProxyWiring(t *testing.T) {
+	h := &handler.Handler{}
+	if err := wireMapProxy(h, &config.Config{MapProxyAllowedEndpoints: "localhost:80"}); err == nil || h.MapProxy != nil {
+		t.Errorf("invalid allowlist: got %v", err)
+	}
+	if err := wireMapProxy(h, &config.Config{MapProxyAllowedEndpoints: "192.168.1.50:8080"}); err != nil {
+		t.Fatal(err)
+	}
+	for port, want := range map[uint16]bool{8080: true, 8081: false} {
+		err := h.MapProxy.CheckTarget(t.Context(), model.InstanceMapLayer, model.TileServer{Scheme: "http", Host: "192.168.1.50", Port: port})
+		if (err == nil) != want {
+			t.Errorf("port %d: got %v, allowed %t", port, err, want)
+		}
+	}
+}
 
 func TestOptionalPublisherWiring(t *testing.T) {
 	h := &handler.Handler{}

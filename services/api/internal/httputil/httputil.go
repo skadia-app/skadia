@@ -4,9 +4,11 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"math"
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -42,49 +44,41 @@ func WriteError(w http.ResponseWriter, status int, title, detail, instance strin
 // on code without parsing the URI. Existing WriteError callers (no code)
 // keep their original status-text URI for backwards compatibility.
 func WriteProblem(w http.ResponseWriter, status int, title, detail, code, instance string) {
-	typeURI := "https://skadia.io/errors/"
-	if code != "" {
-		typeURI += code
-	} else {
-		typeURI += strings.ReplaceAll(http.StatusText(status), " ", "-")
-	}
-	problem := model.ProblemDetail{
-		Type:     typeURI,
-		Title:    title,
-		Status:   status,
-		Detail:   detail,
-		Code:     code,
-		Instance: instance,
-	}
-	w.Header().Set("Content-Type", "application/problem+json")
-	w.WriteHeader(status)
-	if err := json.NewEncoder(w).Encode(problem); err != nil {
-		slog.Error("failed to encode JSON response", "error", err)
-	}
+	writeProblem(w, model.ProblemDetail{Title: title, Status: status, Detail: detail, Code: code, Instance: instance})
 }
 
-// WriteProblemWithJob writes an RFC 7807/9457 problem+json response with a
-// machine-readable code and an optional job_id extension member. Used for 409
-// responses where the caller needs the job ID to track progress (e.g. a
+// WriteProblemWithJob is WriteProblem with a job_id extension member. Used for
+// 409 responses where the caller needs the job ID to track progress (e.g. a
 // re-detect endpoint that found a running job for the same resource).
 func WriteProblemWithJob(w http.ResponseWriter, status int, title, detail, code, jobID, instance string) {
-	typeURI := "https://skadia.io/errors/"
-	if code != "" {
-		typeURI += code
-	} else {
-		typeURI += strings.ReplaceAll(http.StatusText(status), " ", "-")
+	writeProblem(w, model.ProblemDetail{Title: title, Status: status, Detail: detail, Code: code, Instance: instance, JobID: jobID})
+}
+
+// WriteProblemRetryAfter is WriteProblem for a request that may succeed after
+// the given time, which the response names in the header Retry-After and in the
+// extension member retry_after, in whole seconds.
+func WriteProblemRetryAfter(w http.ResponseWriter, status int, title, detail, code, instance string, retryAfter time.Duration) {
+	seconds := max(1, int(math.Ceil(retryAfter.Seconds())))
+	w.Header().Set("Retry-After", strconv.Itoa(seconds))
+	writeProblem(w, model.ProblemDetail{Title: title, Status: status, Detail: detail, Code: code, Instance: instance, RetryAfter: seconds})
+}
+
+// WriteUpstreamProblem writes a 502 problem for an unusable answer of another
+// server, with the status of that answer in the extension member
+// upstream_status.
+func WriteUpstreamProblem(w http.ResponseWriter, detail, code string, upstreamStatus int, instance string) {
+	const status = http.StatusBadGateway
+	writeProblem(w, model.ProblemDetail{Title: http.StatusText(status), Status: status, Detail: detail, Code: code, Instance: instance, UpstreamStatus: upstreamStatus})
+}
+
+func writeProblem(w http.ResponseWriter, problem model.ProblemDetail) {
+	slug := problem.Code
+	if slug == "" {
+		slug = strings.ReplaceAll(http.StatusText(problem.Status), " ", "-")
 	}
-	problem := model.ProblemDetail{
-		Type:     typeURI,
-		Title:    title,
-		Status:   status,
-		Detail:   detail,
-		Code:     code,
-		Instance: instance,
-		JobID:    jobID,
-	}
+	problem.Type = "https://skadia.io/errors/" + slug
 	w.Header().Set("Content-Type", "application/problem+json")
-	w.WriteHeader(status)
+	w.WriteHeader(problem.Status)
 	if err := json.NewEncoder(w).Encode(problem); err != nil {
 		slog.Error("failed to encode JSON response", "error", err)
 	}

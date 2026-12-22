@@ -53,6 +53,9 @@ func (r *addressRecorder) URLTemplate(tpl string) error {
 	r.checked = append(r.checked, tpl)
 	return r.err
 }
+func (r *addressRecorder) ProxiedURLTemplate(tpl string) error {
+	return r.URLTemplate("proxied " + tpl)
+}
 func (r *addressRecorder) StyleURL(style string) error { return r.URLTemplate(style) }
 
 func TestMapLayerFields_Apply(t *testing.T) {
@@ -114,7 +117,7 @@ func TestMapLayerFields_Apply_RejectsWrongValues(t *testing.T) {
 		"url_template": "invalid_url", "style_url": "invalid_style_url", "attribution": "invalid_attribution",
 		"min_zoom": "invalid_zoom_range", "max_zoom": "invalid_zoom_range", "default_opacity": "invalid_opacity",
 		"enabled": "invalid_enabled", "sort_order": "invalid_sort_order", "labels_peaks": "invalid_labels_peaks",
-		"tile_size":   "invalid_tile_size",
+		"tile_size": "invalid_tile_size", "proxy_through_backend": "invalid_proxy",
 		"bounds_west": "invalid_bounds", "bounds_south": "invalid_bounds", "bounds_east": "invalid_bounds", "bounds_north": "invalid_bounds",
 	}
 	if len(codes) != len(mapLayerFields) {
@@ -127,7 +130,7 @@ func TestMapLayerFields_Apply_RejectsWrongValues(t *testing.T) {
 			wrong = append(wrong, nil)
 		}
 		switch field {
-		case "enabled", "labels_peaks":
+		case "enabled", "labels_peaks", "proxy_through_backend":
 			wrong = append(wrong, "true", float64(1))
 		case "min_zoom", "max_zoom", "default_opacity", "sort_order", "tile_size":
 			wrong = append(wrong, "4", true, 4.5, 1e30)
@@ -217,13 +220,54 @@ func TestMapLayerFieldsCheckRules(t *testing.T) {
 		"area without height":         {func(f *MapLayerFields) { setBounds(f, 10, 47, 12, 47) }, OwnMapLayer, "invalid_bounds"},
 		"south and north swapped":     {func(f *MapLayerFields) { setBounds(f, 10, 48, 12, 47) }, OwnMapLayer, "invalid_bounds"},
 		"one side missing":            {func(f *MapLayerFields) { setBounds(f, 10, 47, 12, 48); f.BoundsNorth = nil }, OwnMapLayer, "invalid_bounds"},
-		"sort order":                  {func(f *MapLayerFields) { f.SortOrder = 2_000_000_001 }, OwnMapLayer, "invalid_sort_order"},
+		"through the server":          {func(f *MapLayerFields) { f.ProxyThroughBackend = true }, InstanceMapLayer, ""},
+		"own through the server":      {func(f *MapLayerFields) { f.ProxyThroughBackend = true }, OwnMapLayer, "proxy_target_not_allowed"},
+		"style through the server": {func(f *MapLayerFields) {
+			f.SourceKind, f.StyleURL, f.URLTemplate, f.ProxyThroughBackend = "vector_style", f.URLTemplate, nil, true
+		}, InstanceMapLayer, "proxy_requires_raster"},
+		"http through the server":                         {func(f *MapLayerFields) { proxied(f, "http://192.168.1.50:8080/{z}/{x}/{y}.png") }, InstanceMapLayer, ""},
+		"http":                                            {func(f *MapLayerFields) { f.URLTemplate = new("http://tiles.example.org/{z}/{x}/{y}.png") }, InstanceMapLayer, "proxy_required"},
+		"private address":                                 {func(f *MapLayerFields) { f.URLTemplate = new("https://192.168.1.50/{z}/{x}/{y}.png") }, InstanceMapLayer, "proxy_required"},
+		"private address among the servers":               {func(f *MapLayerFields) { f.URLTemplate = new("https://{switch:9,10}.0.0.1/{z}/{x}/{y}.png") }, InstanceMapLayer, "proxy_required"},
+		"private address in another notation":             {func(f *MapLayerFields) { f.URLTemplate = new("https://0xC0A80132/{z}/{x}/{y}.png") }, InstanceMapLayer, "proxy_required"},
+		"loopback address, never allowed":                 {func(f *MapLayerFields) { f.URLTemplate = new("https://127.0.0.1/{z}/{x}/{y}.png") }, InstanceMapLayer, ""},
+		"own with http, left to the check of the address": {func(f *MapLayerFields) { f.URLTemplate = new("http://tiles.example.org/{z}/{x}/{y}.png") }, OwnMapLayer, ""},
+		"sort order":                                      {func(f *MapLayerFields) { f.SortOrder = 2_000_000_001 }, OwnMapLayer, "invalid_sort_order"},
 	} {
 		layer := rasterFields()
 		tc.edit(&layer)
 		if got := fieldErrorCode(layer.checkRules(tc.scope, nil)); got != tc.code {
 			t.Errorf("%s: code %q, want %q", name, got, tc.code)
 		}
+	}
+}
+
+func proxied(f *MapLayerFields, address string) {
+	f.URLTemplate, f.ProxyThroughBackend = &address, true
+}
+
+// Who loads the tiles decides which server a layer may have, so switching the
+// proxy is checked like another address.
+func TestMapLayerPatch_ProxyChecksTheServer(t *testing.T) {
+	addresses := &addressRecorder{}
+	patch, err := PrepareMapLayerPatch(InstanceMapLayer, map[string]any{"proxy_through_backend": true}, storedRaster, addresses)
+	if err != nil || !patch.ChangesAddress() || !slices.Equal(addresses.checked, []string{"proxied " + testTemplate}) {
+		t.Errorf("switched on: %v, checked %q", err, addresses.checked)
+	}
+
+	stored := func() (MapLayerFields, error) {
+		layer := rasterFields()
+		proxied(&layer, "http://nas.example.org/{z}/{x}/{y}.png")
+		return layer, nil
+	}
+	addresses = &addressRecorder{}
+	patch, err = PrepareMapLayerPatch(InstanceMapLayer, map[string]any{"proxy_through_backend": false}, stored, addresses)
+	if err != nil {
+		t.Fatal(err)
+	}
+	layer, _ := stored()
+	if got := fieldErrorCode(patch.Apply(&layer)); got != "proxy_required" || len(addresses.checked) != 0 {
+		t.Errorf("switched off: code %q, checked %q", got, addresses.checked)
 	}
 }
 
@@ -255,6 +299,8 @@ func TestMapLayerFieldsCheckAddresses_ErrorCodes(t *testing.T) {
 		{ErrBlockedHostname, "private_address_blocked", "private_address_blocked"},
 		{fmt.Errorf("wrapped: %w", ErrHostResolutionFailed), "host_resolution_failed", "host_resolution_failed"},
 		{ErrHTTPSRequired, "https_required", "https_required"},
+		{fmt.Errorf("wrapped: %w", ErrProxyTargetNotAllowed), "proxy_target_not_allowed", "proxy_target_not_allowed"},
+		{fmt.Errorf("wrapped: %w", ErrProxyTargetBlocked), "proxy_target_blocked", "proxy_target_blocked"},
 		{ErrStyleURLTooLong, "style_url_too_long", "style_url_too_long"},
 		{ErrInvalidHost, "invalid_url", "invalid_style_url"},
 	} {
@@ -600,5 +646,38 @@ func TestMapLayerPatch_UnchangedHistoricalZoomWithXYZAddressChange(t *testing.T)
 	}
 	if *locked.MinZoom != 0 || *locked.MaxZoom != -1 {
 		t.Errorf("stored range changed: %v", locked)
+	}
+}
+
+func TestMapLayerFieldsHasTile(t *testing.T) {
+	regional := rasterFields()
+	regional.MinZoom, regional.MaxZoom = new(int16(5)), new(int16(12))
+	setBounds(&regional, 0, 0, 45, 40.97989806962013) // columns 4 to 4, row 3 at zoom 3
+	quadkey := MapLayerFields{URLTemplate: new("https://tiles.example.org/{quadkey}.png")}
+	for name, tc := range map[string]struct {
+		layer MapLayerFields
+		tile  TileCoordinate
+		want  bool
+	}{
+		"world":                       {MapLayerFields{}, TileCoordinate{0, 0, 0}, true},
+		"last tile":                   {MapLayerFields{}, TileCoordinate{3, 7, 7}, true},
+		"column behind the last":      {MapLayerFields{}, TileCoordinate{3, 8, 0}, false},
+		"row behind the last":         {MapLayerFields{}, TileCoordinate{3, 0, 8}, false},
+		"negative column":             {MapLayerFields{}, TileCoordinate{3, -1, 0}, false},
+		"zoom above every layer":      {MapLayerFields{}, TileCoordinate{25, 0, 0}, false},
+		"zoom below the layer":        {regional, TileCoordinate{4, 8, 7}, false},
+		"zoom above the layer":        {regional, TileCoordinate{13, 4096, 4000}, false},
+		"inside the area":             {regional, TileCoordinate{5, 17, 13}, true},
+		"touches the area":            {regional, TileCoordinate{5, 20, 13}, true},
+		"east of the area":            {regional, TileCoordinate{5, 21, 13}, false},
+		"west of the area":            {regional, TileCoordinate{5, 14, 13}, false},
+		"north of the area":           {regional, TileCoordinate{5, 17, 10}, false},
+		"south of the area":           {regional, TileCoordinate{5, 17, 17}, false},
+		"zoom 0 has no quadkey":       {quadkey, TileCoordinate{0, 0, 0}, false},
+		"zoom 1 of a quadkey address": {quadkey, TileCoordinate{1, 0, 0}, true},
+	} {
+		if got := tc.layer.HasTile(tc.tile); got != tc.want {
+			t.Errorf("%s: %+v: got %t", name, tc.tile, got)
+		}
 	}
 }

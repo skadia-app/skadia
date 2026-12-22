@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { MapLayer } from '@/api/mapLayers'
-import { buildRasterSource, renderFingerprint } from './mapLayerSource'
+import { buildRasterSource, layerTileTemplate, renderFingerprint } from './mapLayerSource'
 
 const layer: MapLayer = {
   id: 1,
@@ -82,6 +82,36 @@ describe('buildRasterSource with a quadkey', () => {
   })
 })
 
+describe('buildRasterSource of a layer whose tiles the Skadia server loads', () => {
+  // The list for all users names neither the server nor how it counts rows.
+  const proxied: MapLayer = {
+    ...layer,
+    id: 7,
+    url_template: undefined,
+    proxy_through_backend: true,
+    tile_version: 'v+1',
+    min_zoom: 1,
+  }
+  const address = `${window.location.origin}/api/v1/map-layers/7/tiles/{z}/{x}/{y}?tv=v%2B1`
+
+  it('asks the Skadia server and keeps everything else', () => {
+    expect(buildRasterSource({ ...proxied, tile_size: 512, max_zoom: 14, attribution: 'Sample data' })).toEqual({
+      type: 'raster',
+      tiles: [address],
+      tileSize: 512,
+      attribution: 'Sample data',
+      minzoom: 1,
+      maxzoom: 14,
+    })
+  })
+
+  it('does not use the address that administrators see', () => {
+    const url_template = 'http://maps.example.org/{z}/{x}/{-y}.png'
+    expect(layerTileTemplate({ ...proxied, url_template })).toBe(address)
+    expect(buildRasterSource({ ...proxied, url_template })).not.toHaveProperty('scheme')
+  })
+})
+
 describe('renderFingerprint', () => {
   it.each<Partial<MapLayer>>([
     { source_kind: 'vector_style' },
@@ -94,6 +124,8 @@ describe('renderFingerprint', () => {
     { bounds_south: 47 },
     { bounds_east: 12 },
     { bounds_north: 48 },
+    { proxy_through_backend: true },
+    { tile_version: 'other' },
   ])('changes with %o', change => {
     expect(renderFingerprint({ ...layer, ...change })).not.toBe(renderFingerprint(layer))
   })

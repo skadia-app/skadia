@@ -2,6 +2,7 @@ package model
 
 import (
 	"fmt"
+	"net"
 	"net/url"
 	"regexp"
 	"slices"
@@ -46,18 +47,51 @@ const (
 	bboxPlaceholder        = "{bbox-epsg-3857}"
 )
 
-// tilePlaceholderSamples lists the placeholders besides {switch:...}, each with
-// a value that makes the address parseable.
-var tilePlaceholderSamples = map[string]string{
-	"{z}":           "1",
-	"{x}":           "1",
-	"{y}":           "1",
-	"{-y}":          "1",
-	"{quadkey}":     "1",
-	bboxPlaceholder: "0,0,1,1",
-	"{width}":       "256",
-	"{height}":      "256",
-	"{ratio}":       "",
+// TileCoordinate names a tile by zoom, column and row, counted from the
+// north-west corner.
+type TileCoordinate struct{ Z, X, Y int }
+
+// tilePlaceholders gives the value of every placeholder besides {switch:...}
+// for a tile and the edge length of its image. PLACEHOLDER_VALUES in
+// frontend/src/lib/tileTemplate.ts is the same table.
+var tilePlaceholders = map[string]func(tile TileCoordinate, tileSize int) string{
+	"{z}":           func(tile TileCoordinate, _ int) string { return strconv.Itoa(tile.Z) },
+	"{x}":           func(tile TileCoordinate, _ int) string { return strconv.Itoa(tile.X) },
+	"{y}":           func(tile TileCoordinate, _ int) string { return strconv.Itoa(tile.Y) },
+	"{-y}":          func(tile TileCoordinate, _ int) string { return strconv.Itoa(tile.rowFromBottom()) },
+	"{quadkey}":     func(tile TileCoordinate, _ int) string { return tile.quadkey() },
+	bboxPlaceholder: func(tile TileCoordinate, _ int) string { return tile.extent() },
+	"{width}":       func(_ TileCoordinate, tileSize int) string { return strconv.Itoa(tileSize) },
+	"{height}":      func(_ TileCoordinate, tileSize int) string { return strconv.Itoa(tileSize) },
+	// Standard resolution.
+	"{ratio}": func(TileCoordinate, int) string { return "" },
+}
+
+func (t TileCoordinate) rowFromBottom() int { return 1<<t.Z - 1 - t.Y }
+
+func (t TileCoordinate) quadkey() string {
+	key := make([]byte, t.Z)
+	for i := range key {
+		level := t.Z - 1 - i
+		key[i] = '0' + byte(t.X>>level&1) + 2*byte(t.Y>>level&1)
+	}
+	return string(key)
+}
+
+// halfMercatorWorld is half the circumference of the Web Mercator world in metres.
+const halfMercatorWorld = 20037508.342789244
+
+// extent returns west, south, east and north of the tile in EPSG:3857.
+func (t TileCoordinate) extent() string {
+	size := 2 * halfMercatorWorld / float64(int(1)<<t.Z)
+	row := t.rowFromBottom()
+	sides := make([]string, 4)
+	for i, steps := range []int{t.X, row, t.X + 1, row + 1} {
+		// The conversion keeps the two steps apart, so that every processor and
+		// the web interface round alike.
+		sides[i] = strconv.FormatFloat(float64(float64(steps)*size)-halfMercatorWorld, 'f', -1, 64)
+	}
+	return strings.Join(sides, ",")
 }
 
 var (
@@ -76,67 +110,159 @@ var (
 	reProjectionParam = regexp.MustCompile(`(?i)^(?:crs|srs|bboxsr|imagesr)$`)
 )
 
-// tileTemplateHosts checks the form of a new or changed url_template and
-// returns the host of every server it can load from. The hosts themselves are
-// not checked.
-func tileTemplateHosts(tpl string) ([]string, error) {
-	tpl = strings.TrimSpace(tpl)
-	if utf8.RuneCountInString(tpl) > tileTemplateMaxLen {
-		return nil, &TileTemplateError{TileTemplateTooLong, fmt.Sprintf("too long (max %d)", tileTemplateMaxLen)}
-	}
-	servers, _, err := scanTilePlaceholders(tpl)
-	if err != nil {
-		return nil, err
-	}
-	_, addressing, err := scanTilePlaceholders(tileAddressingPart(tpl))
-	if err != nil {
-		return nil, err
-	}
-	if err := checkTileAddressing(addressing); err != nil {
-		return nil, err
-	}
-	if !reWebScheme.MatchString(tpl) {
-		return nil, fmt.Errorf("url_template: %w", errAddressStart)
-	}
-	authority := urlAuthority(tpl)
-	for _, m := range reTilePlaceholder.FindAllString(authority, -1) {
-		if !strings.HasPrefix(m, "{switch:") {
-			return nil, &TileTemplateError{TileTemplatePlaceholderInHost, "only {switch:a,b,...} is allowed in the host name"}
-		}
-	}
-	if strings.Contains(authority, "@") {
-		return nil, errTileTemplateCredentials()
-	}
-	if strings.HasPrefix(strings.ToLower(tpl), "http:") {
-		return nil, fmt.Errorf("url_template: %w", ErrHTTPSRequired)
-	}
-	if !validAddressCharacters(tpl) {
-		return nil, fmt.Errorf("url_template: %w", errAddressInvalid)
-	}
+// TileServer is a server a url_template can load from. Host is a lower-case
+// name or an IP address, as browsers read it.
+type TileServer struct {
+	Scheme string // "https" or "http"
+	Host   string
+	Port   uint16
+}
 
-	var hosts []string
-	for _, server := range servers {
-		address := fillTileTemplateSample(tpl, server)
-		u, err := parseLayerURL(address)
+func (s TileServer) String() string {
+	return s.Scheme + "://" + net.JoinHostPort(s.Host, strconv.Itoa(int(s.Port)))
+}
+
+// tileTemplateServers checks the form of a new or changed url_template and
+// returns every server it can load from. The servers themselves are not
+// checked. plainHTTP accepts http addresses, which only the Skadia server can
+// load.
+func tileTemplateServers(tpl string, plainHTTP bool) ([]TileServer, error) {
+	tpl = strings.TrimSpace(tpl)
+	names, seen, err := checkTileTemplate(tpl, plainHTTP)
+	if err != nil {
+		return nil, err
+	}
+	var servers []TileServer
+	for _, name := range names {
+		u, server, err := parseTileAddress(fillTileTemplate(tpl, name, TileCoordinate{Z: 1}, 256))
 		if err != nil {
 			return nil, fmt.Errorf("url_template: %w", err)
 		}
-		if !validAuthority(urlAuthority(address)) {
-			return nil, fmt.Errorf("url_template: %w", ErrInvalidHost)
-		}
-		if _, _, err := browserHost(u.Hostname()); err != nil {
-			return nil, fmt.Errorf("url_template: %w", err)
-		}
-		if addressing[bboxPlaceholder] {
+		if seen[bboxPlaceholder] {
 			if err := checkMapProjection(u); err != nil {
 				return nil, err
 			}
 		}
-		if !slices.Contains(hosts, u.Hostname()) {
-			hosts = append(hosts, u.Hostname())
+		if !slices.Contains(servers, server) {
+			servers = append(servers, server)
 		}
 	}
-	return hosts, nil
+	return servers, nil
+}
+
+// checkTileTemplate applies the rules that do not need a filled address. It
+// returns the servers of the {switch:...} (one empty entry without one) and the
+// other placeholders sent to the server.
+func checkTileTemplate(tpl string, plainHTTP bool) (names []string, seen map[string]bool, err error) {
+	if utf8.RuneCountInString(tpl) > tileTemplateMaxLen {
+		return nil, nil, &TileTemplateError{TileTemplateTooLong, fmt.Sprintf("too long (max %d)", tileTemplateMaxLen)}
+	}
+	names, _, err = scanTilePlaceholders(tpl)
+	if err != nil {
+		return nil, nil, err
+	}
+	_, seen, err = scanTilePlaceholders(tileAddressingPart(tpl))
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := checkTileAddressing(seen); err != nil {
+		return nil, nil, err
+	}
+	if !reWebScheme.MatchString(tpl) {
+		return nil, nil, fmt.Errorf("url_template: %w", errAddressStart)
+	}
+	authority := urlAuthority(tpl)
+	for _, m := range reTilePlaceholder.FindAllString(authority, -1) {
+		if !strings.HasPrefix(m, "{switch:") {
+			return nil, nil, &TileTemplateError{TileTemplatePlaceholderInHost, "only {switch:a,b,...} is allowed in the host name"}
+		}
+	}
+	if strings.Contains(authority, "@") {
+		return nil, nil, errTileTemplateCredentials()
+	}
+	if !plainHTTP && strings.HasPrefix(strings.ToLower(tpl), "http:") {
+		return nil, nil, fmt.Errorf("url_template: %w", ErrHTTPSRequired)
+	}
+	if !validAddressCharacters(tpl) {
+		return nil, nil, fmt.Errorf("url_template: %w", errAddressInvalid)
+	}
+	return names, seen, nil
+}
+
+// TileURL returns the address of one tile and the server it leads to.
+// Neighbouring tiles are spread over the servers of a {switch:...} the way the
+// web interface does it. The address has the form tileTemplateServers accepts,
+// also with plain http, and is escaped like browsers do it.
+func TileURL(tpl string, tile TileCoordinate, tileSize int) (*url.URL, TileServer, error) {
+	tpl = strings.TrimSpace(tpl)
+	names, _, err := checkTileTemplate(tpl, true)
+	if err != nil {
+		return nil, TileServer{}, err
+	}
+	u, server, err := parseTileAddress(fillTileTemplate(tpl, names[(tile.X+tile.Y)%len(names)], tile, tileSize))
+	if err != nil {
+		return nil, TileServer{}, err
+	}
+	// The server that was checked, not another way to write its name.
+	u.Host = net.JoinHostPort(server.Host, strconv.Itoa(int(server.Port)))
+	if u.Port() == defaultPorts[u.Scheme] {
+		u.Host = strings.TrimSuffix(u.Host, ":"+u.Port())
+	}
+	u.Fragment, u.RawFragment = "", ""
+	return u, server, nil
+}
+
+var defaultPorts = map[string]string{"http": "80", "https": "443"}
+
+// parseTileAddress parses an address without placeholders.
+func parseTileAddress(address string) (*url.URL, TileServer, error) {
+	authority := urlAuthority(address)
+	pathStart := strings.Index(address, "://") + len("://") + len(authority)
+	u, err := url.Parse(address[:pathStart] + escapeLikeBrowser(address[pathStart:]))
+	if err != nil {
+		return nil, TileServer{}, errAddressInvalid
+	}
+	if u.Hostname() == "" || !validAuthority(authority) {
+		return nil, TileServer{}, ErrInvalidHost
+	}
+	name, ip, err := browserHost(u.Hostname())
+	if err != nil {
+		return nil, TileServer{}, err
+	}
+	if ip != nil {
+		name = ip.String()
+	}
+	port := u.Port()
+	if port == "" {
+		port = defaultPorts[u.Scheme]
+	}
+	number, err := strconv.ParseUint(port, 10, 16)
+	if err != nil || number == 0 {
+		return nil, TileServer{}, errAddressInvalid
+	}
+	return u, TileServer{Scheme: u.Scheme, Host: name, Port: uint16(number)}, nil
+}
+
+// escapeLikeBrowser escapes the characters in path and query that browsers
+// escape too when they send the address (WHATWG URL). What is escaped already
+// stays as it is.
+func escapeLikeBrowser(address string) string {
+	var escaped strings.Builder
+	inQuery := false
+	for i := range len(address) {
+		c := address[i]
+		inQuery = inQuery || c == '?'
+		special := "\"<>`^|{}"
+		if inQuery {
+			special = "\"<>'"
+		}
+		if c <= ' ' || c >= 0x7f || strings.IndexByte(special, c) >= 0 {
+			fmt.Fprintf(&escaped, "%%%02X", c)
+		} else {
+			escaped.WriteByte(c)
+		}
+	}
+	return escaped.String()
 }
 
 func errTileTemplateCredentials() error {
@@ -149,7 +275,7 @@ func scanTilePlaceholders(tpl string) (servers []string, seen map[string]bool, e
 	seen = map[string]bool{}
 	for _, m := range reTilePlaceholder.FindAllString(tpl, -1) {
 		if !strings.HasPrefix(m, "{switch:") {
-			if _, ok := tilePlaceholderSamples[m]; !ok {
+			if _, ok := tilePlaceholders[m]; !ok {
 				return nil, nil, &TileTemplateError{TileTemplateUnsupportedPlaceholder, "contains an unsupported placeholder"}
 			}
 			seen[m] = true
@@ -246,12 +372,12 @@ func validAuthority(authority string) bool {
 	return err == nil
 }
 
-func fillTileTemplateSample(tpl, server string) string {
+func fillTileTemplate(tpl, server string, tile TileCoordinate, tileSize int) string {
 	return reTilePlaceholder.ReplaceAllStringFunc(tpl, func(m string) string {
-		if strings.HasPrefix(m, "{switch:") {
-			return server
+		if value, ok := tilePlaceholders[m]; ok {
+			return value(tile, tileSize)
 		}
-		return tilePlaceholderSamples[m]
+		return server
 	})
 }
 

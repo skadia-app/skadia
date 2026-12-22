@@ -38,6 +38,7 @@ import {
   type MapLayerForm,
   zoomLimitsInvalid,
 } from '@/lib/mapLayerForm'
+import { layerTileTemplate } from '@/lib/mapLayerSource'
 import { changedTileTemplateError } from '@/lib/tileTemplate'
 
 function mapLayerLabels(t: TFunction) {
@@ -88,6 +89,8 @@ function mapLayerLabels(t: TFunction) {
     fieldCapNone: t('mapLayersAdmin.fields.capabilityNone'),
     fixedAfterCreate: t('mapLayersAdmin.fields.fixedAfterCreate'),
     fixedShipped: t('mapLayersAdmin.fields.fixedShipped'),
+    fieldProxy: t('mapLayers.proxy.label'),
+    fieldProxyHint: t('mapLayers.proxy.hint', { variable: 'MAP_PROXY_ALLOWED_ENDPOINTS' }),
     fieldLabelsPeaks: t('mapLayers.labelsPeaks.label'),
     fieldLabelsPeaksHint: t('mapLayers.labelsPeaks.hint'),
     loading: t('mapLayersAdmin.loading'),
@@ -103,22 +106,58 @@ type MapLayerLabels = ReturnType<typeof mapLayerLabels>
 
 interface AdminLayerForm extends MapLayerForm {
   enabled: boolean
+  proxy_through_backend: boolean
   requires_capability: string // empty = none
 }
 
-const emptyForm = (): AdminLayerForm => ({ ...emptyLayerForm('base'), enabled: true, requires_capability: '' })
+const emptyForm = (): AdminLayerForm => ({
+  ...emptyLayerForm('base'),
+  enabled: true,
+  proxy_through_backend: false,
+  requires_capability: '',
+})
 
 const adminLayerToForm = (layer: MapLayer): AdminLayerForm => ({
   ...layerToForm(layer),
   enabled: layer.enabled,
+  proxy_through_backend: layer.proxy_through_backend,
   requires_capability: layer.requires_capability ?? '',
 })
 
 const formToBody = (form: AdminLayerForm, storedLayer?: MapLayer) => ({
   ...(storedLayer ? layerFormValues(form, storedLayer.url_template) : newLayerFormValues(form)),
   enabled: form.enabled,
+  // Only raster tiles can be loaded through the server.
+  proxy_through_backend: form.source_kind === 'raster_tiles' && form.proxy_through_backend,
   requires_capability: form.requires_capability || null,
 })
+
+/** What the form changes. source_kind and role of a stored layer cannot be changed. */
+function formChanges(form: AdminLayerForm, layer: MapLayer) {
+  const {
+    role: _role,
+    source_kind: _kind,
+    ...changes
+  } = changedValues(formToBody(form, layer), formToBody(adminLayerToForm(layer), layer))
+  // A style owns these fields, even after a temporary source selection.
+  if (layer.source_kind === 'vector_style' && form.source_kind === 'vector_style') {
+    delete changes.attribution
+    delete changes.min_zoom
+    delete changes.max_zoom
+  }
+  // System tile size and area are supplied by the catalog, not this form.
+  if (layer.is_system) {
+    delete changes.tile_size
+    for (const field of AREA_FIELDS) delete changes[field]
+  }
+  return changes
+}
+
+/** Where tiles that the server loads can be tested, null while the form is not what it has stored. */
+function proxiedTiles(form: AdminLayerForm, layer: MapLayer | null): string | null {
+  if (!layer?.proxy_through_backend || !layer.enabled || Object.keys(formChanges(form, layer)).length > 0) return null
+  return layerTileTemplate(layer) ?? null
+}
 
 // ── Layer modal ───────────────────────────────────────────────────────────────
 
@@ -142,30 +181,14 @@ function LayerModal({ layer, capabilityKeys, labels, onClose, onSaved }: LayerMo
   const saveMut = useMutation({
     mutationFn: async () => {
       if (layer) {
-        // source_kind and role of a stored layer cannot be changed.
-        const {
-          role: _role,
-          source_kind: _kind,
-          ...changes
-        } = changedValues(formToBody(form, layer), formToBody(adminLayerToForm(layer), layer))
-        // A style owns these fields, even after a temporary source selection.
-        if (layer.source_kind === 'vector_style' && form.source_kind === 'vector_style') {
-          delete changes.attribution
-          delete changes.min_zoom
-          delete changes.max_zoom
-        }
-        // System tile size and area are supplied by the catalog, not this form.
-        if (layer.is_system) {
-          delete changes.tile_size
-          for (const field of AREA_FIELDS) delete changes[field]
-        }
-        // A changed address requires the If-Match header.
-        const urlChanged = 'url_template' in changes || 'style_url' in changes
+        const changes = formChanges(form, layer)
+        // Another server or another way to it requires the If-Match header.
+        const sourceChanged = 'url_template' in changes || 'style_url' in changes || 'proxy_through_backend' in changes
 
         // Only send the request when there is actually something to change.
         // An empty PATCH body would either 200 no-op or 400 depending on backend.
         if (Object.keys(changes).length > 0) {
-          await patchMapLayer(layer.id, changes, urlChanged ? layer.updated_at : undefined)
+          await patchMapLayer(layer.id, changes, sourceChanged ? layer.updated_at : undefined)
         }
       } else {
         await createMapLayer(formToBody(form))
@@ -191,7 +214,10 @@ function LayerModal({ layer, capabilityKeys, labels, onClose, onSaved }: LayerMo
           return
         }
         if (code === 'private_address_blocked') {
-          addToast({ type: 'error', title: labels.toastPrivateAddress, duration: 0 })
+          // The browser never loads from the home network, but Skadia may.
+          const viaSkadia = form.source_kind === 'raster_tiles' && !form.proxy_through_backend
+          const title = (viaSkadia && labels.saveError('proxy_required')) || labels.toastPrivateAddress
+          addToast({ type: 'error', title, duration: 0 })
           return
         }
         const saveError = labels.saveError(code)
@@ -212,8 +238,7 @@ function LayerModal({ layer, capabilityKeys, labels, onClose, onSaved }: LayerMo
   const isVectorStyle = form.source_kind === 'vector_style'
   const shipped = layer?.is_system ?? false
   const zoomInvalid = !isVectorStyle && zoomLimitsInvalid(form, layer)
-  const addressInvalid =
-    addressMissing(form) || (isRaster && changedTileTemplateError(form.url_template, layer?.url_template) !== null)
+  const addressInvalid = addressMissing(form) || (isRaster && changedTileTemplateError(form, layer) !== null)
   // Explains why fields of a shipped layer are disabled.
   const fixedHint = shipped ? 'layer-modal-fixed' : undefined
 
@@ -302,10 +327,31 @@ function LayerModal({ layer, capabilityKeys, labels, onClose, onSaved }: LayerMo
             id="layer-modal-url-template"
             label={labels.fieldUrlTemplate}
             form={form}
-            storedAddress={layer?.url_template}
+            stored={layer}
+            proxiedTiles={proxiedTiles(form, layer)}
             fixedHint={fixedHint}
             onChange={patch}
           />
+        )}
+        {isRaster && (
+          <div className="space-y-1">
+            <label className="flex items-center gap-2 cursor-pointer has-disabled:cursor-default has-disabled:opacity-50">
+              <input
+                type="checkbox"
+                checked={form.proxy_through_backend}
+                onChange={e => patch({ proxy_through_backend: e.target.checked })}
+                disabled={shipped}
+                aria-describedby={fixedHint ?? 'layer-modal-proxy-hint'}
+                className="h-4 w-4 rounded border-neutral-300 accent-accent-DEFAULT"
+              />
+              <span className="text-sm text-neutral-700 dark:text-neutral-300">{labels.fieldProxy}</span>
+            </label>
+            {!shipped && (
+              <p id="layer-modal-proxy-hint" className="text-xs text-neutral-500 dark:text-neutral-400">
+                {labels.fieldProxyHint}
+              </p>
+            )}
+          </div>
         )}
         {isVectorStyle && (
           <div className="space-y-1">

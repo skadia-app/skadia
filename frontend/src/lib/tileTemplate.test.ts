@@ -52,13 +52,39 @@ describe('tileTemplateError', () => {
 
   it('leaves the stored address and an empty field alone', () => {
     const older = 'https://{switch:a,b}.example.org/{switch:c,d}/{z}/{x}/{y}.png'
-    expect(changedTileTemplateError(older, older)).toBeNull()
-    expect(changedTileTemplateError(older, 'https://tiles.example.org/{z}/{x}/{y}.png')).toBe('multiple_switches')
-    expect(changedTileTemplateError(' ', undefined)).toBeNull()
+    expect(changedTileTemplateError({ url_template: older }, { url_template: older })).toBeNull()
+    expect(
+      changedTileTemplateError({ url_template: older }, { url_template: 'https://tiles.example.org/{z}/{x}/{y}.png' }),
+    ).toBe('multiple_switches')
+    expect(changedTileTemplateError({ url_template: ' ' }, undefined)).toBeNull()
+  })
+
+  describe('with a choice of who loads the tiles', () => {
+    const plain = 'http://maps.example.org/{z}/{x}/{y}.png'
+
+    it('accepts http only when the Skadia server loads them', () => {
+      expect(tileTemplateError(plain)).toBe('https_required')
+      expect(tileTemplateError(plain, false)).toBe('proxy_required')
+      expect(tileTemplateError(plain, true)).toBeNull()
+      expect(tileTemplateError('http://user@maps.example.org/{z}/{x}/{y}.png', true)).toBe('credentials_in_url')
+      expect(tileTemplateError('http://ma ps.example.org/{z}/{x}/{y}.png', true)).toBe('invalid_url')
+      expect(tileTemplateError('ftp://maps.example.org/{z}/{x}/{y}.png', true)).toBe('invalid_url')
+    })
+
+    it('checks the stored address again when the choice changes', () => {
+      const proxied = { url_template: plain, proxy_through_backend: true }
+      const direct = { url_template: plain, proxy_through_backend: false }
+      expect(changedTileTemplateError(proxied, proxied)).toBeNull()
+      expect(changedTileTemplateError(direct, proxied)).toBe('proxy_required')
+      expect(changedTileTemplateError(direct, direct)).toBeNull()
+      expect(changedTileTemplateError(proxied, direct)).toBeNull()
+    })
   })
 
   it('accepts an address that is translated when the field is left', () => {
-    expect(changedTileTemplateError('https://tiles.example.org/{zoom}/{x}/{y}.png', undefined)).toBeNull()
+    expect(
+      changedTileTemplateError({ url_template: 'https://tiles.example.org/{zoom}/{x}/{y}.png' }, undefined),
+    ).toBeNull()
   })
 })
 
