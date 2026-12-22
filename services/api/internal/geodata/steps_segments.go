@@ -13,7 +13,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/skadia-app/skadia/services/api/internal/fileutil"
 	"github.com/skadia-app/skadia/services/api/internal/httpfetch"
 	"github.com/skadia-app/skadia/services/api/internal/osm"
 	"github.com/skadia-app/skadia/services/api/internal/tasks"
@@ -274,6 +273,18 @@ func (s *steps) downloadSegments(ctx context.Context, in StepInput) (StepResult,
 			rec.wrote = true
 			rec.bytes += o.Bytes - prevSize(prev, wasPresent)
 		case osm.CellSkipped:
+			if o.Changed {
+				// Another writer's segment: the row keeps its origin, so a
+				// local build stays one.
+				rowOrigin := origin
+				if had && prev.Origin != nil {
+					rowOrigin = *prev.Origin
+				}
+				rec.arts = append(rec.arts, changedSegmentRow(o.Tile, rowOrigin, o.Bytes, now))
+				rec.wrote = true
+				rec.bytes += o.Bytes - prevSize(prev, wasPresent)
+				continue
+			}
 			// Found on disk without a row (a run killed after the file was
 			// written): new to the area, no validator known.
 			size := o.Bytes
@@ -323,6 +334,17 @@ func (s *steps) downloadSegments(ctx context.Context, in StepInput) (StepResult,
 		}
 	}
 	return s.recordSegments(ctx, rec, runErr)
+}
+
+// changedSegmentRow is the row of a cell whose segment another writer
+// changed while a step downloaded or built it, leaving one the router can
+// read (osm.SegmentOutcome.Changed, osm.SegmentCellResult.Changed): present
+// with the size found and without an input version, so that the next build
+// or upstream check does not take it for its own result. A download keeps
+// the origin of the cell's row (the step's for a new row), a build records
+// build.
+func changedSegmentRow(cell, origin string, size int64, at time.Time) Artifact {
+	return Artifact{Kind: KindBRouterSegment, Cell: cell, State: ArtifactPresent, Origin: &origin, BuiltAt: &at, SizeBytes: &size}
 }
 
 func prevSize(prev Artifact, present bool) int64 {
@@ -586,7 +608,7 @@ func (s *steps) buildSegments(ctx context.Context, in StepInput) (StepResult, er
 			// The builder proved that the areas have nothing routable inside
 			// the cell (osm.SegmentCellResult.NoData): a file there (an
 			// earlier download) would not match the empty row.
-			freed, removed, rmErr := s.removeEmptySegment(c)
+			freed, removed, rmErr := s.removeEmptySegment(ctx, c)
 			if rmErr != nil {
 				rec.fail(id, rmErr)
 				rec.arts = append(rec.arts, failedSegment(id, origin, CodeCellsFailed, nil, rmErr, now))
@@ -596,6 +618,10 @@ func (s *steps) buildSegments(ctx context.Context, in StepInput) (StepResult, er
 			rec.arts = append(rec.arts, Artifact{Kind: KindBRouterSegment, Cell: id, State: ArtifactEmpty, Origin: &origin, BuiltAt: &now})
 			rec.versions[id] = versions[id]
 			rec.wrote = rec.wrote || removed
+		case r.Changed:
+			rec.arts = append(rec.arts, changedSegmentRow(id, origin, r.Bytes, now))
+			rec.wrote = true
+			rec.bytes += r.Bytes - before
 		default:
 			size := r.Bytes
 			rec.arts = append(rec.arts, Artifact{Kind: KindBRouterSegment, Cell: id, State: ArtifactPresent, Origin: &origin, BuiltAt: &now, SizeBytes: &size})
@@ -654,26 +680,10 @@ func segmentFileSize(dir string, c Cell) (int64, error) {
 // returns the bytes freed and whether there was a file. One of another format
 // version is kept for a rollback and frees nothing; one that cannot be read
 // at the moment stays with an error.
-func (s *steps) removeEmptySegment(c Cell) (freed int64, removed bool, err error) {
-	name, _ := c.FileName()
+func (s *steps) removeEmptySegment(ctx context.Context, c Cell) (freed int64, removed bool, err error) {
 	want, err := osm.ReadLookupVersion(s.cfg.Segments.ProfilesDir)
-	if err == nil {
-		_, other, err := osm.OtherSegmentVersion(filepath.Join(s.cfg.Dirs.BRouter, name), want)
-		if err != nil {
-			return 0, false, err
-		}
-		if other {
-			moved, err := osm.SetAsideSegment(s.cfg.Dirs.BRouter, c.ID(), want)
-			return 0, moved, err
-		}
+	if err != nil {
+		want = 0 // the version is unknown: nothing to keep
 	}
-	freed, err = removeSegmentFile(s.cfg.Dirs.BRouter, c)
-	return freed, freed > 0, err
-}
-
-// removeSegmentFile removes the segment file of c if there is one and
-// returns its size.
-func removeSegmentFile(dir string, c Cell) (int64, error) {
-	name, _ := c.FileName()
-	return fileutil.RemoveRegular(filepath.Join(dir, name), name)
+	return osm.RemoveSegment(ctx, s.cfg.Dirs.BRouter, c.ID(), want)
 }

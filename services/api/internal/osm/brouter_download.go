@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"math"
 	"net/http"
@@ -127,6 +128,10 @@ type SegmentOutcome struct {
 	// KnownMissing is set only when Stat confirms that the local file is
 	// absent. A failure before inspecting files must not imply absence.
 	KnownMissing bool
+	// Changed means that another writer changed the segment during the
+	// download, which was dropped (ErrSegmentChanged): CellSkipped with the
+	// size of a segment the router can read now, else CellFailed.
+	Changed bool
 	// Err is set for CellFailed.
 	Err error
 }
@@ -252,6 +257,13 @@ func downloadSegmentCell(ctx context.Context, opts SegmentDownloadOptions, looku
 	outPath := filepath.Join(outputDir, tileID+".rd5")
 	var cond httpfetch.Validator
 	var existingErr error
+	// What the decision below sees; the download is installed only while
+	// the segment is still that one.
+	before, err := statSegment(outPath)
+	if err != nil {
+		out.Outcome, out.Err = CellFailed, err
+		return out
+	}
 	info, statErr := os.Stat(outPath)
 	switch {
 	case statErr == nil:
@@ -293,7 +305,10 @@ func downloadSegmentCell(ctx context.Context, opts SegmentDownloadOptions, looku
 			case <-t.C:
 			}
 		}
-		n, v, notModified, err := downloadSegmentFile(ctx, opts.Client, url, outPath, cond, lookupVersion)
+		n, v, notModified, err := downloadSegmentFile(ctx, opts.Client, url, outPath, before, cond, lookupVersion)
+		if errors.Is(err, ErrSegmentChanged) {
+			return changedSegmentOutcome(out, outPath, lookupVersion)
+		}
 		if err == nil {
 			if notModified {
 				out.Outcome, out.Validator = CellNotModified, v
@@ -322,12 +337,32 @@ func downloadSegmentCell(ctx context.Context, opts SegmentDownloadOptions, looku
 	return out
 }
 
+// changedSegmentOutcome is the outcome of a tile whose segment another writer
+// changed during the download, which was therefore dropped: a segment the
+// router can read now counts as found on disk (CellSkipped), anything else
+// fails with ErrSegmentChanged.
+func changedSegmentOutcome(out SegmentOutcome, outPath string, lookupVersion int) SegmentOutcome {
+	out.KnownMissing, out.ExistingInvalid, out.Changed = false, false, true
+	if size, ok := readableSegment(outPath, lookupVersion); ok {
+		out.Outcome, out.Bytes = CellSkipped, size
+		return out
+	}
+	fi, err := os.Stat(outPath)
+	if err == nil {
+		out.Bytes, out.ExistingInvalid = fi.Size(), true
+	} else if errors.Is(err, fs.ErrNotExist) {
+		out.Bytes, out.KnownMissing = 0, true
+	}
+	out.Outcome, out.Err = CellFailed, ErrSegmentChanged
+	return out
+}
+
 // downloadSegmentFile writes url to outPath through a temp file and a rename.
 // With a non-zero cond the request is conditional; notModified reports that
 // the server confirmed cond (nothing is written). A file whose format version
 // differs from lookupVersion is refused after its header, before anything is
 // written. It returns the bytes written and the validator of the response.
-func downloadSegmentFile(ctx context.Context, client *httpfetch.Client, url, outPath string,
+func downloadSegmentFile(ctx context.Context, client *httpfetch.Client, url, outPath string, before segmentState,
 	cond httpfetch.Validator, lookupVersion int) (written int64, v httpfetch.Validator, notModified bool, err error) {
 	res, err := client.GetIfChanged(ctx, url, cond)
 	if err != nil {
@@ -385,7 +420,7 @@ func downloadSegmentFile(ctx context.Context, client *httpfetch.Client, url, out
 		os.Remove(tmpPath)
 		return 0, v, false, err
 	}
-	if err := installSegmentFile(tmpPath, outPath); err != nil {
+	if err := installSegmentFile(ctx, tmpPath, outPath, before); err != nil {
 		os.Remove(tmpPath)
 		return 0, v, false, err
 	}
