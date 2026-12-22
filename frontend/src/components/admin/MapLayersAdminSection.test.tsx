@@ -10,6 +10,7 @@ import { MapLayersAdminSection } from './MapLayersAdminSection'
 import type { MapLayer } from '@/api/mapLayers'
 import { ApiError } from '@/api/client'
 import { i18n } from '@/i18n/i18n'
+import { wms130 } from '@/test/wmsService'
 
 // ── Mocks ─────────────────────────────────────────────────────────────────────
 
@@ -189,6 +190,33 @@ describe('MapLayersAdminSection', () => {
       min_zoom: 11,
       tile_size: 512,
       default_opacity: 60,
+      enabled: true,
+    })
+  })
+
+  it('stores a chosen layer of a map service without further changes', async () => {
+    const service = wms130({ layers: '<Layer><Name>relief</Name><Title>Relief</Title><CRS>EPSG:3857</CRS></Layer>' })
+    vi.stubGlobal('fetch', () => Promise.resolve(new Response(service)))
+    render(<MapLayersAdminSection />, { wrapper: makeWrapper() })
+    fireEvent.click(await screen.findByRole('button', { name: 'Layer hinzufügen' }))
+    fireEvent.click(screen.getByText(/^Kartendienst durchsuchen/))
+    fireEvent.change(screen.getByLabelText('Adresse des Dienstes'), {
+      target: { value: 'https://maps.example.org/wms' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Ebenen anzeigen', hidden: true }))
+    fireEvent.click(await screen.findByRole('checkbox', { name: /^Relief/, hidden: true }))
+    fireEvent.click(screen.getByRole('radio', { name: 'Karte (Basis)', hidden: true }))
+    fireEvent.click(screen.getByRole('button', { name: 'Felder ausfüllen', hidden: true }))
+    fireEvent.click(screen.getByRole('button', { name: 'Speichern' }))
+    vi.unstubAllGlobals()
+
+    await waitFor(() => expect(mockCreateMapLayer).toHaveBeenCalledOnce())
+    expect(mockCreateMapLayer.mock.calls[0][0]).toMatchObject({
+      name: 'Relief',
+      role: 'base',
+      source_kind: 'raster_tiles',
+      url_template: expect.stringMatching(/&LAYERS=relief&STYLES=&.*&TRANSPARENT=FALSE/),
+      attribution: 'Karten von Beispielland',
       enabled: true,
     })
   })

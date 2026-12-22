@@ -22,6 +22,7 @@ import { featureAvailable } from '@/lib/deploymentCapabilities'
 import MapAddressField from '@/components/MapAddressField'
 import MapProxyField from '@/components/MapProxyField'
 import MapSecretField from '@/components/MapSecretField'
+import MapServiceField from '@/components/MapServiceField'
 import MapTemplateField from '@/components/MapTemplateField'
 import MapTileFields from '@/components/MapTileFields'
 import { AREA_FIELDS } from '@/lib/mapLayerArea'
@@ -236,6 +237,7 @@ function LayerModal({ layer, capabilityKeys, labels, onClose, onSaved }: LayerMo
         </h2>
 
         {layer === null && <MapTemplateField id="layer-modal-template" form={form} onChange={patch} />}
+        {layer === null && <MapServiceField id="layer-modal-service" form={form} onChange={patch} />}
 
         {/* Name */}
         <div className="space-y-1">
