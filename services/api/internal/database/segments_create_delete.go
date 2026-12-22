@@ -61,6 +61,34 @@ func (db *DB) CreateSegment(ctx context.Context, userID string, create *model.Se
 	return s, nil
 }
 
+const createdSegmentColumns = `id, created_by, name, description, sport_group,
+	allowed_predicates, segment_type, segment_type_meta,
+	source_activity_id, osm_lift_id, distance_m, elevation_gain_m,
+	effort_count, athlete_count, visibility, access_scope_id,
+	route_hash, created_at, terrain_type, climb_type,
+	elevation_kind, bidirectional, course_kind`
+
+// scanCreatedSegment reads createdSegmentColumns.
+func scanCreatedSegment(row pgx.Row) (*model.Segment, error) {
+	var s model.Segment
+	var predicates []byte
+	if err := row.Scan(
+		&s.ID, &s.CreatedBy, &s.Name, &s.Description, &s.SportGroup,
+		&predicates, &s.SegmentType, &s.SegmentTypeMeta,
+		&s.SourceActivityID, &s.OsmLiftID, &s.DistanceM, &s.ElevationGainM,
+		&s.EffortCount, &s.AthleteCount, &s.Visibility, &s.AccessScopeID,
+		&s.RouteHash, &s.CreatedAt, &s.TerrainType, &s.ClimbType,
+		&s.ElevationKind, &s.Bidirectional, &s.CourseKind,
+	); err != nil {
+		return nil, err
+	}
+	var err error
+	if s.AllowedPredicates, err = decodeSegmentPredicates(predicates); err != nil {
+		return nil, fmt.Errorf("decode segment predicates: %w", err)
+	}
+	return &s, nil
+}
+
 func (db *DB) createSegmentTx(ctx context.Context, tx pgx.Tx, userID string, create *model.SegmentCreate) (*model.Segment, error) {
 	segmentTypeMeta := create.SegmentTypeMeta
 	if segmentTypeMeta == nil {
@@ -101,9 +129,7 @@ func (db *DB) createSegmentTx(ctx context.Context, tx pgx.Tx, userID string, cre
 	}
 
 	// Insert segment
-	var s model.Segment
-	var scannedPredicatesJSON []byte
-	err = tx.QueryRow(ctx, `
+	s, err := scanCreatedSegment(tx.QueryRow(ctx, `
 			INSERT INTO segments (
 				created_by, name, description, sport_group, segment_type,
 				segment_type_meta, source_activity_id, terrain_type, climb_type,
@@ -116,34 +142,14 @@ func (db *DB) createSegmentTx(ctx context.Context, tx pgx.Tx, userID string, cre
 				$10, $11, $12, $13,
 				$14, $15
 			)
-			RETURNING id, created_by, name, description, sport_group,
-			          allowed_predicates,
-			          segment_type, segment_type_meta,
-		          source_activity_id, osm_lift_id,
-		          distance_m, elevation_gain_m,
-		          effort_count, athlete_count,
-		          visibility, access_scope_id, route_hash, created_at,
-		          terrain_type, climb_type, elevation_kind`,
+			RETURNING `+createdSegmentColumns,
 		userID, create.Name, create.Description, segmentSportGroup,
 		create.SegmentType, segmentTypeMeta, create.SourceActivityID,
 		create.TerrainType, create.ClimbType, elevationKind, visibility, create.AccessScopeID,
 		allowedPredicatesJSON, bidirectional, create.RouteHash,
-	).Scan(
-		&s.ID, &s.CreatedBy, &s.Name, &s.Description, &s.SportGroup,
-		&scannedPredicatesJSON,
-		&s.SegmentType, &s.SegmentTypeMeta,
-		&s.SourceActivityID, &s.OsmLiftID,
-		&s.DistanceM, &s.ElevationGainM,
-		&s.EffortCount, &s.AthleteCount,
-		&s.Visibility, &s.AccessScopeID, &s.RouteHash, &s.CreatedAt,
-		&s.TerrainType, &s.ClimbType, &s.ElevationKind,
-	)
+	))
 	if err != nil {
 		return nil, fmt.Errorf("insert segment: %w", err)
-	}
-	s.AllowedPredicates, err = decodeSegmentPredicates(scannedPredicatesJSON)
-	if err != nil {
-		return nil, fmt.Errorf("decode segment predicates: %w", err)
 	}
 
 	trackGeoJSON, err := normalizeSegmentTrackForTypeTx(ctx, tx, create.SegmentType, create.GeoJSONTrack)
@@ -191,7 +197,7 @@ func (db *DB) createSegmentTx(ctx context.Context, tx pgx.Tx, userID string, cre
 		return nil, err
 	}
 
-	return &s, nil
+	return s, nil
 }
 
 // similarSegmentDistanceM is the Hausdorff distance in meters below which two
