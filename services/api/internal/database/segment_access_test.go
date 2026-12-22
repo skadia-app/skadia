@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -311,4 +312,82 @@ func TestUpdateSegmentIgnoresUnchangedVersionedFields(t *testing.T) {
 		t.Errorf("segment after rejected updates = %v, error %v", loaded, err)
 	}
 	assertSegmentVersionVisibility(t, db, segment.ID, "public", 1)
+}
+
+// A course and the publication behind it must be readable for the same
+// accounts everywhere: segment page, segment list, collections and overlays.
+func TestSegmentReadersAgree(t *testing.T) {
+	db, ownerID := routeSubTypeTestDB(t)
+	ctx := t.Context()
+	granted := insertObjectAccessTestUser(t, db)
+	governor := insertObjectAccessTestUser(t, db)
+	stranger := insertObjectAccessTestUser(t, db)
+	linkHash := "sha256:segment-readers-agree"
+	scope, err := db.CreateObjectAccessScope(ctx, model.ObjectAccessScopeInput{
+		OwnerUserID: ownerID, CreatedBy: ownerID, ScopeKind: "manual",
+		Grants: []model.ObjectAccessGrantInput{
+			{PrincipalKind: "user", PrincipalUserID: &granted},
+			{PrincipalKind: "link_token", LinkTokenHash: &linkHash},
+		},
+	})
+	if err != nil {
+		t.Fatalf("CreateObjectAccessScope: %v", err)
+	}
+	publication := publishSearchTestCourse(t, db, ownerID, "readers agree", "readers-agree")
+	courseID := publication.CourseSegmentID
+	createTargetObjectGovernanceGrant(t, db, ownerID, governor, "course", courseID, []string{"edit_metadata"}, "metadata")
+	collection := createTargetCollectionFixture(t, db, ownerID, "readers agree", "public", nil)
+	addTargetCollectionMemberFixture(t, db, ownerID, collection.ID, "course", courseID, "member")
+	addTargetCollectionMemberFixture(t, db, ownerID, collection.ID, "route_publication", publication.ID, "member")
+
+	for _, tc := range []struct {
+		visibility string
+		scopeID    *string
+		readers    []string
+	}{
+		{"public", nil, []string{"owner", "granted", "governor", "stranger", "link"}},
+		{"shared", &scope.ID, []string{"owner", "granted", "governor", "link"}},
+		{"private", nil, []string{"owner", "governor"}},
+	} {
+		if _, err := db.Pool.Exec(ctx, `UPDATE segments SET visibility = $2, access_scope_id = $3 WHERE id = $1`, courseID, tc.visibility, tc.scopeID); err != nil {
+			t.Fatalf("set access: %v", err)
+		}
+		for _, viewer := range []struct {
+			name, userID string
+			linkHash     *string
+		}{
+			{"owner", ownerID, nil}, {"granted", granted, nil}, {"governor", governor, nil},
+			{"stranger", stranger, nil}, {"link", stranger, &linkHash},
+		} {
+			want := slices.Contains(tc.readers, viewer.name)
+			scopes, err := db.ResolveVisibleAccessScopes(ctx, viewer.userID, viewer.linkHash, nil)
+			if err != nil {
+				t.Fatalf("ResolveVisibleAccessScopes: %v", err)
+			}
+			check := func(reader string, got bool, err error) {
+				t.Helper()
+				if err != nil || got != want {
+					t.Errorf("%s course, %s, %s: readable = %t, error %v, want %t", tc.visibility, viewer.name, reader, got, err, want)
+				}
+			}
+			segment, err := db.GetSegmentWithOptions(ctx, courseID, viewer.userID, false, GetSegmentOptions{VisibleAccessScopeIDs: scopes})
+			check("page", segment != nil, err)
+			list, err := db.ListSegments(ctx, model.ListSegmentsParams{UserID: viewer.userID, Name: "readers agree", VisibleAccessScopeIDs: scopes, Limit: -1})
+			if err != nil {
+				t.Fatalf("ListSegments: %v", err)
+			}
+			check("list", objectAccessSegmentListContains(list.Segments, courseID), nil)
+			for kind, id := range map[string]string{"course": courseID, "route_publication": publication.ID} {
+				visible, err := db.CanViewTargetOverlaySubject(ctx, viewer.userID, kind, id, scopes)
+				check(kind+" overlay", visible, err)
+			}
+			detail, err := db.GetTargetCollection(ctx, viewer.userID, collection.ID, scopes, true)
+			if err != nil {
+				t.Fatalf("GetTargetCollection: %v", err)
+			}
+			members := targetCollectionMemberIDs(detail.Members)
+			check("course member", slices.Contains(members, courseID), nil)
+			check("publication member", slices.Contains(members, publication.ID), nil)
+		}
+	}
 }
