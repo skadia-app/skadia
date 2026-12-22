@@ -34,6 +34,7 @@ const LAYER_OFFROAD = 'route-planner-offroad'
 const LAYER_APPROACH = 'route-planner-approach'
 const LAYER_WP_CIRCLE = 'route-planner-waypoints'
 const LAYER_WP_LABEL = 'route-planner-waypoints-label'
+const LAYER_WP_NAME = 'route-planner-waypoints-name'
 const LAYER_CP_CIRCLE = 'route-planner-control-points'
 const LAYER_CALCULATING = 'route-planner-calculating'
 const LAYER_HIGHLIGHT = 'route-planner-highlight'
@@ -181,7 +182,7 @@ function buildCalculatingGeoJSON(
 }
 
 // ── Build GeoJSON for waypoints ──────────────────────────────────────────────
-function buildWaypointGeoJSON(waypoints: RouteWaypoint[]): GeoJSON.FeatureCollection<GeoJSON.Point> {
+export function buildWaypointGeoJSON(waypoints: RouteWaypoint[]): GeoJSON.FeatureCollection<GeoJSON.Point> {
   const features: GeoJSON.Feature<GeoJSON.Point>[] = waypoints.map((wp, idx) => ({
     type: 'Feature',
     properties: {
@@ -191,6 +192,7 @@ function buildWaypointGeoJSON(waypoints: RouteWaypoint[]): GeoJSON.FeatureCollec
       label: wp.type === 'start' ? 'A' : wp.type === 'end' ? 'B' : String(idx),
       // via waypoints are smaller; start/end are large
       size: wp.type === 'via' ? 8 : 14,
+      ...(wp.poi_name && { name: wp.poi_name }),
     },
     geometry: {
       type: 'Point',
@@ -493,11 +495,34 @@ export function useRouteEditor(
         },
       })
     }
+
+    // Names of waypoints. Labels that would overlap appear when zooming in.
+    if (!map.getLayer(LAYER_WP_NAME)) {
+      map.addLayer({
+        id: LAYER_WP_NAME,
+        type: 'symbol',
+        source: SOURCE_WP,
+        filter: ['has', 'name'],
+        layout: {
+          'text-field': ['get', 'name'],
+          'text-size': 11,
+          'text-font': ['Noto Sans Regular'],
+          'text-anchor': 'top',
+          'text-offset': [0, 1.5],
+        },
+        paint: {
+          'text-color': '#1a1a1a',
+          'text-halo-color': '#ffffff',
+          'text-halo-width': 2,
+        },
+      })
+    }
   }, [])
 
   const removeLayers = useCallback((map: maplibregl.Map) => {
     const layers = [
       LAYER_HIGHLIGHT,
+      LAYER_WP_NAME,
       LAYER_WP_LABEL,
       LAYER_WP_CIRCLE,
       LAYER_CP_CIRCLE,

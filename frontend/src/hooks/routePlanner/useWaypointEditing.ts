@@ -2,8 +2,36 @@ import { useCallback } from 'react'
 import type { RouteWaypoint } from '@/api/routes'
 import { assignWaypointTypes } from './geometry'
 import { errorWithoutSegments, involvesWaypoint, isSegment } from './routingErrors'
-import type { PlannerActions } from './state'
+import type { PlannerActions, RoutePlannerState } from './state'
+import { mergeSegmentStatsForState, segmentKey } from './stats'
 import type { useRouting } from './useRouting'
+import { joinLegs } from './waypointLegs'
+
+/**
+ * Imported courses mark places along their line, most of them with a name.
+ * Removing such a waypoint joins the legs around it, so the current line stays,
+ * including a detour to a waypoint that was moved. Returns null for other
+ * waypoints and for legs that cannot be joined.
+ */
+function withoutImportedMarker(s: RoutePlannerState, wpId: string): RoutePlannerState | null {
+  const waypoint = s.waypoints.find(w => w.id === wpId)
+  // Places picked in the planner have an ID, and the route leads there on purpose.
+  const isMarker = !!(waypoint?.poi_name || waypoint?.poi_type) && waypoint.poi_id == null
+  if (!isMarker || s.isCalculating) return null
+  const into = s.segments.find(seg => seg.to_waypoint === wpId)
+  const from = s.segments.find(seg => seg.from_waypoint === wpId)
+  const joined = into && from && joinLegs(into, from)
+  if (!joined) return null
+
+  const { [segmentKey(into)]: intoStats, [segmentKey(from)]: fromStats, ...statsCache } = s.statsCache
+  const stats = intoStats && fromStats ? mergeSegmentStatsForState([into, from], s.statsCache) : null
+  if (stats) statsCache[segmentKey(joined)] = stats
+  return {
+    ...s,
+    statsCache,
+    segments: s.segments.flatMap(seg => (seg === into ? [joined] : seg === from ? [] : [seg])),
+  }
+}
 
 export function useWaypointEditing(
   { getState, updateState }: PlannerActions,
@@ -32,20 +60,18 @@ export function useWaypointEditing(
 
   const removeWaypoint = useCallback(
     (wpId: string) => {
-      updateState(s => {
-        const newWaypoints = assignWaypointTypes(s.waypoints.filter(w => w.id !== wpId))
-        // Remove segments that involved this waypoint
-        const newSegments = s.segments.filter(seg => seg.from_waypoint !== wpId && seg.to_waypoint !== wpId)
-        return {
+      updateState(s => ({
+        // Without the legs of this waypoint when they cannot become one.
+        ...(withoutImportedMarker(s, wpId) ?? {
           ...s,
-          waypoints: newWaypoints,
-          segments: newSegments,
+          segments: s.segments.filter(seg => seg.from_waypoint !== wpId && seg.to_waypoint !== wpId),
           routeStats: null,
           statsCache: {},
-          // A failure of a segment that no longer exists is no longer shown.
-          calculationError: errorWithoutSegments(s.calculationError, involvesWaypoint(wpId)),
-        }
-      })
+        }),
+        waypoints: assignWaypointTypes(s.waypoints.filter(w => w.id !== wpId)),
+        // A failure of a segment that no longer exists is no longer shown.
+        calculationError: errorWithoutSegments(s.calculationError, involvesWaypoint(wpId)),
+      }))
     },
     [updateState],
   )

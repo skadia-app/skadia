@@ -200,6 +200,7 @@ func (db *DB) createRouteOn(ctx context.Context, q Querier, route *model.Planned
 	if err != nil {
 		return "", fmt.Errorf("create route: %w", err)
 	}
+	route.RouteSchemaVersion = schemaVersion
 	return id, nil
 }
 
@@ -439,6 +440,7 @@ func (db *DB) UpdateRoute(ctx context.Context, route *model.PlannedRoute, expect
 		return fmt.Errorf("update route: %w", err)
 	}
 	route.Version = newVersion
+	route.RouteSchemaVersion = schemaVersion
 	return nil
 }
 

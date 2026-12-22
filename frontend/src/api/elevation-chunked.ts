@@ -1,5 +1,5 @@
 import type GeoJSON from 'geojson'
-import { haversineM } from '@/lib/geoUtils'
+import { cumulativeDistancesM } from '@/lib/geoUtils'
 import { getElevationProfile, type ElevationPoint } from './routes'
 import type { RouteElevationPoint } from './routes'
 import type { Toast } from '@/lib/toast'
@@ -162,7 +162,7 @@ export function concatProfilesWithDedup(
     const startIdx = i > 0 ? 1 : 0
 
     // Cumulative Haversine distances within this chunk (index 0 always = 0).
-    const cumDist = computeCumulativeDistancesFromCoords(chunkCoords)
+    const cumDist = cumulativeDistancesM(chunkCoords)
 
     for (let j = startIdx; j < p.length; j++) {
       out.push({
@@ -185,22 +185,9 @@ export function concatProfilesWithDedup(
  */
 function fractionProfileToRoutePoints(profile: ElevationPoint[], coords: GeoJSON.Position[]): RouteElevationPoint[] {
   if (profile.length === 0) return []
-  const cumDist = computeCumulativeDistancesFromCoords(coords)
+  const cumDist = cumulativeDistancesM(coords)
   return profile.map((p, i) => ({
     dist_m: cumDist[i] ?? 0,
     ele_m: p.elevation,
   }))
-}
-
-/**
- * Builds a cumulative-distance array (metres) from GeoJSON [lng, lat] coordinate
- * pairs. Index 0 is always 0.
- */
-export function computeCumulativeDistancesFromCoords(coords: GeoJSON.Position[]): number[] {
-  const d = new Array<number>(coords.length).fill(0)
-  for (let i = 1; i < coords.length; i++) {
-    // GeoJSON Position is [lng, lat, ?ele]
-    d[i] = d[i - 1] + haversineM(coords[i - 1][1], coords[i - 1][0], coords[i][1], coords[i][0])
-  }
-  return d
 }

@@ -9,6 +9,17 @@ export function assignWaypointTypes(waypoints: RouteWaypoint[]): RouteWaypoint[]
   }))
 }
 
+/** Both ends of a leg, or null unless the two waypoints directly follow each other. */
+export function legEnds(
+  waypoints: RouteWaypoint[],
+  fromId: string,
+  toId: string,
+): [RouteWaypoint, RouteWaypoint] | null {
+  const idx = waypoints.findIndex(w => w.id === fromId)
+  const to = waypoints[idx + 1]
+  return idx >= 0 && to?.id === toId ? [waypoints[idx], to] : null
+}
+
 // A null elevation is a coverage gap. Keep it so the chart can show the gap.
 export function extractElevationProfile(raw: unknown): RouteElevationPoint[] | undefined {
   if (!Array.isArray(raw)) return undefined
@@ -94,6 +105,12 @@ export function segmentsInWaypointOrder(segments: RouteSegment[], waypoints: Rou
   )
 }
 
+/** Appends the line of a leg. Its first point repeats the end of the line so far. */
+export function appendCoordinates(target: number[][], segment: RouteSegment) {
+  const coords = segment.geometry?.coordinates ?? []
+  for (let i = target.length === 0 ? 0 : 1; i < coords.length; i++) target.push(coords[i])
+}
+
 // Saving and elevation sampling both keep the repeated vertices at segment junctions.
 export function combinedCoordinates(orderedSegments: RouteSegment[]): GeoJSON.Position[] {
   return orderedSegments.flatMap(seg => seg.geometry?.coordinates ?? [])
@@ -127,7 +144,7 @@ export function buildCombinedProfileFromSegments(
 }
 
 /** Haversine distance in meters between two [lon, lat] points. */
-export function haversineDistanceM(a: GeoJSON.Position, b: GeoJSON.Position): number {
+function haversineDistanceM(a: GeoJSON.Position, b: GeoJSON.Position): number {
   const R = 6371000
   const dLat = ((b[1] - a[1]) * Math.PI) / 180
   const dLon = ((b[0] - a[0]) * Math.PI) / 180
