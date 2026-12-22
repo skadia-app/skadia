@@ -2,8 +2,10 @@ name: training
 description: "CTL, ATL, TSB, ACWR, periodization, training zones"
 schema_excerpt: |
   pmc_daily: user_id, date, tss REAL, ctl REAL (Fitness/42d), atl REAL (fatigue/7d),
-    tsb REAL (form = CTL - ATL)
+    tsb REAL (form = CTL - ATL),
+    sport_group TEXT ('__combined__' = all sports, plus one row per sport and day)
 domain_knowledge: |
+  - pmc_daily: always filter sport_group = '__combined__' unless one sport is asked for
   - TSB (Form): <-30 overloaded, -30..-10 productive, -10..+5 optimal, >+15 loss of form
   - ACWR: ATL/CTL ratio. <0.8 underloaded, 0.8-1.3 optimal, >1.5 injury risk
   - CTL rising = fitness build-up, CTL falling = detraining

@@ -255,7 +255,7 @@ func getTrainingLoad(ctx context.Context, pool *pgxpool.Pool, userID string, arg
 	rows, err := queryRowsFromPoolForUser(ctx, pool, userID, `
 		SELECT date, tss, ctl, atl, tsb
 		FROM pmc_daily
-		WHERE user_id = $1::uuid AND date >= $2
+		WHERE user_id = $1::uuid AND date >= $2 AND sport_group = '__combined__'
 		ORDER BY date`, userID, sinceDate(time.Now().UTC(), args.days()))
 	if err != nil {
 		return nil, err

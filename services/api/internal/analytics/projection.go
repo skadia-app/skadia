@@ -11,6 +11,7 @@ const (
 	projectionCacheKey    = "projection"
 	projectionMinDays     = 14
 	projectionDays        = 28
+	projectionHistoryDays = 90
 	plateauSlopeThreshold = 0.05 // CTL/Tag
 )
 
@@ -32,28 +33,14 @@ type ProjectionResult struct {
 //
 // Graceful skip: weniger als 14 CTL-Datenpunkte → return nil.
 func ComputeProjection(ctx context.Context, db *database.DB, userID string) error {
-	rows, err := db.Pool.Query(ctx, `
-		SELECT date, ctl FROM pmc_daily
-		WHERE user_id = $1
-		  AND date >= CURRENT_DATE - interval '90 days'
-		  AND ctl IS NOT NULL
-		ORDER BY date ASC
-	`, userID)
+	daily, err := fetchDailySeries(ctx, db, userID, "ctl", projectionHistoryDays)
 	if err != nil {
-		return nil // graceful skip
+		return err
 	}
-	defer rows.Close()
-
-	var ctlValues []float64
-	for rows.Next() {
-		var dateIgnored any
-		var ctl float64
-		if err := rows.Scan(&dateIgnored, &ctl); err != nil {
-			continue
-		}
-		ctlValues = append(ctlValues, ctl)
+	ctlValues := make([]float64, 0, len(daily))
+	for _, day := range sortedKeys(daily) {
+		ctlValues = append(ctlValues, daily[day])
 	}
-	rows.Close()
 
 	if len(ctlValues) < projectionMinDays {
 		// Not enough data — write empty projection and return
