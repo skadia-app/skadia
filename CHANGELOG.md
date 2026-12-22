@@ -104,6 +104,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - Multipart restore uploads cannot start after expiry. Cleanup of expired uploads leaves started imports untouched and retains failed cleanup attempts for retry.
 - Routing segments whose format does not match the lookup file `lookups.dat` are no longer downloaded. Before, such a segment was stored and every route through it failed. A present segment of that kind is downloaded again and replaced as soon as a matching one is available; until then it stays and the area names the cause when it checks for updates.
 - The chat assistant no longer reports routing segments as available when BRouter cannot read them.
+- `scripts/brouter-download-segments.sh` downloads segments again. It used file names the server does not have. It now runs in the API container, checks the format of each segment and replaces segments BRouter cannot read.
 
 ### Security
 
