@@ -6170,7 +6170,9 @@
     "modals": {
       "reverseTitle": "Inverser le sens ?",
       "reverseWithEfforts": "Le sens sera enregistré comme nouvelle version du segment. Les efforts existants restent liés à leur version d'origine. Cette action est irréversible.",
-      "reverseMessage": "Enregistrer le sens du segment comme nouvelle version ?"
+      "reverseMessage": "Enregistrer le sens du segment comme nouvelle version ?",
+      "sharePrivacyMessage": "L’activité source traverse une zone privée active. Partage ce segment uniquement si toutes les personnes ayant accès peuvent voir le tracé actuel du segment ou du parcours malgré cette zone.",
+      "shareAnyway": "Partager quand même"
     },
     "errors": {
       "forbidden": "Aucune autorisation : tu n'es pas le propriétaire de ce segment.",

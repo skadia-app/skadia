@@ -127,6 +127,10 @@ func (h *Handler) UpdateSegment(w http.ResponseWriter, r *http.Request) {
 
 	segment, err := h.DB.UpdateSegment(r.Context(), id, userID, isAdmin, &update)
 	if err != nil {
+		if errors.Is(err, database.ErrSegmentPublishPrivacyConfirmationRequired) {
+			writeSegmentPrivacyConfirmationRequired(w, r)
+			return
+		}
 		if errors.Is(err, database.ErrSegmentValidation) {
 			httputil.WriteError(w, http.StatusUnprocessableEntity, "Validation Error", err.Error(), r.URL.Path)
 			return

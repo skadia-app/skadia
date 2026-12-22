@@ -18,8 +18,9 @@ import (
 // UpdateSegment changes metadata and access of a segment. Fields that already
 // have the requested value are no change. What decides about matching needs
 // NewVersion; name, description, terrain and access do not. Making a segment
-// public goes through PublishSegmentAndSeedRecalculationRun. The result is nil
-// when the segment does not exist or may not be edited.
+// public goes through PublishSegmentAndSeedRecalculationRun. Sharing with more
+// people may need PrivacyZoneConfirmed. The result is nil when the segment does
+// not exist or may not be edited.
 func (db *DB) UpdateSegment(ctx context.Context, segmentID, userID string, isAdmin bool, update *model.SegmentUpdate) (*model.Segment, error) {
 	tx, err := db.Pool.Begin(ctx)
 	if err != nil {
@@ -39,7 +40,8 @@ func (db *DB) UpdateSegment(ctx context.Context, segmentID, userID string, isAdm
 	if versioned && !update.NewVersion {
 		return nil, fmt.Errorf("%w: changes to segment type, type details, allowed sports and direction require new_version", ErrSegmentValidation)
 	}
-	if err := current.applyAccessUpdateTx(ctx, tx, segmentID, update); err != nil {
+	zoneConfirmed, err := current.applyAccessUpdateTx(ctx, tx, segmentID, update)
+	if err != nil {
 		return nil, err
 	}
 	if len(changes.set) > 0 {
@@ -53,6 +55,12 @@ func (db *DB) UpdateSegment(ctx context.Context, segmentID, userID string, isAdm
 		}
 	} else if len(changes.set) > 0 {
 		if err := syncActiveSegmentVersionEligibilitySnapshotTx(ctx, tx, segmentID); err != nil {
+			return nil, err
+		}
+	}
+	// A confirmation belongs to the version people see, which may be new.
+	if zoneConfirmed {
+		if err := recordActiveSegmentZoneConfirmationTx(ctx, tx, segmentID, userID); err != nil {
 			return nil, err
 		}
 	}
@@ -103,7 +111,9 @@ func lockSegmentForUpdateTx(ctx context.Context, tx pgx.Tx, segmentID, userID st
 	return &state, nil
 }
 
-func (s *segmentUpdateState) applyAccessUpdateTx(ctx context.Context, tx pgx.Tx, segmentID string, update *model.SegmentUpdate) error {
+// applyAccessUpdateTx changes who may see the segment and tells whether the
+// request confirmed an overlap with a privacy zone.
+func (s *segmentUpdateState) applyAccessUpdateTx(ctx context.Context, tx pgx.Tx, segmentID string, update *model.SegmentUpdate) (bool, error) {
 	visibility, accessScopeID := s.visibility, s.accessScopeID
 	if update.Visibility != nil {
 		visibility = strings.TrimSpace(*update.Visibility)
@@ -116,15 +126,22 @@ func (s *segmentUpdateState) applyAccessUpdateTx(ctx context.Context, tx pgx.Tx,
 		accessScopeID = nil
 	}
 	if visibility == s.visibility && equalStringPtr(accessScopeID, s.accessScopeID) {
-		return nil
+		return false, nil
 	}
 	if err := validateSegmentAccessScopeForOwner(ctx, tx, visibility, accessScopeID, s.ownerID); err != nil {
-		return err
+		return false, err
 	}
 	if visibility == "public" {
-		return fmt.Errorf("%w: publish the segment to make it public", ErrSegmentValidation)
+		return false, fmt.Errorf("%w: publish the segment to make it public", ErrSegmentValidation)
 	}
-	return setSegmentAccessTx(ctx, tx, []string{segmentID}, visibility, accessScopeID)
+	zoneConfirmed := false
+	if visibility == "shared" && s.visibility != "public" {
+		var err error
+		if zoneConfirmed, err = checkSegmentZoneOverlapTx(ctx, tx, segmentID, update.PrivacyZoneConfirmed); err != nil {
+			return false, err
+		}
+	}
+	return zoneConfirmed, setSegmentAccessTx(ctx, tx, []string{segmentID}, visibility, accessScopeID)
 }
 
 func equalStringPtr(a, b *string) bool {

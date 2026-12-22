@@ -10,6 +10,7 @@ import {
   type UpdateSegmentPayload,
 } from '@/api/segments'
 import { ApiError, refusalDetail } from '@/api/client'
+import { isPublishPrivacyConfirmationError } from '@/lib/segmentPrivacyConfirmation'
 import { ModalShell } from '@/components/ui/ModalShell'
 import { AUTH_INPUT_CLASS } from '@/pages/auth/styles'
 import { useModal } from '@/lib/modal'
@@ -202,6 +203,21 @@ export default function SegmentEditModal({ segment: initialSegment, onClose }: P
       qc.invalidateQueries({ queryKey: ['segments'] })
       qc.invalidateQueries({ queryKey: ['segment', initialSegment.id] })
       finish(publish)
+    },
+    onError: (error, { payload, publish }) => {
+      if (!isPublishPrivacyConfirmationError(error)) return
+      openModal({
+        title: t('segmentDetail.modals.privacyTitle'),
+        message: t('segmentEdit.modals.sharePrivacyMessage'),
+        buttons: [
+          { label: t('common.cancel'), variant: 'default', onClick: () => {} },
+          {
+            label: t('segmentEdit.modals.shareAnyway'),
+            variant: 'destructive',
+            onClick: () => saveMut.mutate({ payload: { ...payload, privacy_zone_confirmed: true }, publish }),
+          },
+        ],
+      })
     },
   })
 
@@ -433,7 +449,7 @@ export default function SegmentEditModal({ segment: initialSegment, onClose }: P
         </label>
       )}
 
-      {saveMut.isError && (
+      {saveMut.isError && !isPublishPrivacyConfirmationError(saveMut.error) && (
         <p className="text-sm text-red-600 dark:text-red-400">
           {(() => {
             const err = saveMut.error
