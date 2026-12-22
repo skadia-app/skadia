@@ -21,8 +21,11 @@ export type RouteStats = Enrichment & {
   coordinates: number[][]
 }
 
+/** The key of the leg between two waypoints. */
+export const pairKey = (fromId: string, toId: string) => `${fromId}:${toId}`
+
 export function segmentKey(seg: RouteSegment): string {
-  return `${seg.from_waypoint}:${seg.to_waypoint}`
+  return pairKey(seg.from_waypoint, seg.to_waypoint)
 }
 
 // Live responses normalize absent fields to null. Stored v1 data preserves missing values as undefined.

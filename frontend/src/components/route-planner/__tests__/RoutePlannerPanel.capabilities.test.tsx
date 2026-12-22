@@ -91,13 +91,13 @@ function renderPanel(overrides: Partial<RoutePlannerPanelProps> = {}) {
     onProfileChange: vi.fn(),
     onRemoveWaypoint: vi.fn(),
     onReorderWaypoints: vi.fn(),
-    onRecalculateAll: vi.fn(),
     onMakeSegmentOffroad: vi.fn(),
     onToggleHeatmap: vi.fn(),
     onClearRoute: vi.fn(),
     onSave: vi.fn(),
     onSuggest: vi.fn(),
     onClose: vi.fn(),
+    canSave: true,
     ...overrides,
   }
 
@@ -169,6 +169,18 @@ describe('RoutePlannerPanel capability gates', () => {
     expect(screen.queryByLabelText('Kompatibilitätsprofil')).not.toBeInTheDocument()
     expect(screen.queryByLabelText('Veröffentlichungsart')).not.toBeInTheDocument()
     expect(screen.queryByLabelText('Fork-Name')).not.toBeInTheDocument()
+  })
+
+  it('does not save while the route is being calculated', () => {
+    const waypoints = [
+      { id: 'a', latlng: [0, 0], type: 'start' },
+      { id: 'b', latlng: [1, 1], type: 'end' },
+    ] as RoutePlannerPanelProps['waypoints']
+    const { unmount } = renderPanel({ waypoints, canSave: false })
+    expect(screen.getByRole('button', { name: 'Speichern' })).toBeDisabled()
+    unmount()
+    renderPanel({ waypoints })
+    expect(screen.getByRole('button', { name: 'Speichern' })).toBeEnabled()
   })
 
   it('shows why a segment could not be routed and offers to draw it offroad', () => {

@@ -21,9 +21,10 @@ import {
   segmentsInWaypointOrder,
 } from './geometry'
 import { routeWithGeometryFallback, sampleViaPointsFromGeometry } from './legacyGeometry'
+import { hasOpenLegs } from './legWork'
 import { placeOnRecalculatedLine, splitAtWaypoints } from './waypointLegs'
 import { profileNameForRoute } from './profileNames'
-import { routingCalculationError, routingFailureOf, type RoutingFailure } from './routingErrors'
+import { routingFailureOf, savedLineError, type RoutingFailure } from './routingErrors'
 import type { PlannerActions, RoutePlannerState } from './state'
 import { extractRouteStatsFromFeature, routeStatsForLoadedRoute, segmentKey, statsFromSuggestion } from './stats'
 
@@ -44,7 +45,8 @@ function withLoadedRoute(state: RoutePlannerState, route: PlannedRoute, saved: b
     isIndoor: route.is_indoor ?? false,
     isVirtual: route.is_virtual ?? false,
     isCommute: route.is_commute ?? false,
-    isCalculating: false,
+    pendingLegs: {},
+    failedLegs: {},
     calculationError: null,
     effectiveProfile: route.elevation_profile ?? null,
     profileSource: route.elevation_profile?.length ? 'segments' : state.profileSource,
@@ -76,7 +78,7 @@ async function hydrateSavedLine(route: PlannedRoute): Promise<Partial<RoutePlann
   const via = sampleViaPointsFromGeometry(line, undefined, cuts)
   const points = [from.latlng, ...via, to.latlng]
   const fail = (failure: RoutingFailure): Partial<RoutePlannerState> => ({
-    calculationError: routingCalculationError(failure, 'badrouter', 'saved_route', from, to, points),
+    calculationError: savedLineError(failure, from, to, points),
   })
 
   try {
@@ -148,7 +150,8 @@ export function useRouteLoading(
       // Migration fills missing profiles in memory. Only a newly routed
       // saved line sets the pending-save hint.
       if (hasSavedLine) {
-        void hydrateSavedLine(route).then(finish)
+        // Legs that are calculated meanwhile replace the saved line anyway.
+        void hydrateSavedLine(route).then(changes => finish(hasOpenLegs(getState()) ? {} : changes))
       } else {
         void migrateRouteCached(route).then(
           segments => finish({ segments }),
@@ -181,7 +184,8 @@ export function useRouteLoading(
         lazyFillPendingSave: false,
         waypoints,
         segments: [],
-        isCalculating: false,
+        pendingLegs: {},
+        failedLegs: {},
         calculationError: null,
         editingRouteId: null,
         editingRouteVersion: null,
@@ -247,7 +251,8 @@ export function useRouteLoading(
         editingRouteVersion: null,
         routeSchemaVersion: null,
         calculationError: null,
-        isCalculating: false,
+        pendingLegs: {},
+        failedLegs: {},
         routingEngine: 'badrouter',
         dirtyEngines: { ...st.dirtyEngines, badrouter: false },
         effectiveProfile: s.elevation_profile ?? null,

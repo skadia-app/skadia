@@ -2701,6 +2701,8 @@
       "failure": {
         "unavailableTitle": "Service d'itinéraire injoignable",
         "unavailableDescription": "Réessaie plus tard.",
+        "routerMissingTitle": "{{router}} n'est pas disponible",
+        "routerMissingDescription": "Réessaie plus tard ou choisis un autre routeur.",
         "timeoutTitle": "Le calcul a pris trop de temps",
         "timeoutDescription": "Rapproche les points de passage ou réessaie.",
         "errorTitle": "L'itinéraire n'a pas pu être calculé",
@@ -2718,7 +2720,6 @@
       "profileDefaultsLoadFailed": "Les valeurs par défaut du profil n'ont pas pu être chargées",
       "notAvailable": "non disponible",
       "badRouterUnavailable": "BadRouter indisponible",
-      "recalculateUnavailable": "Cet itinéraire ne peut pas être recalculé avec ce profil ({{reason}}).",
       "elevationMigrationFailed": "Migration du profil d'altitude échouée",
       "elevationMigrationIncomplete": "Le profil d’altitude reste incomplet. Recharge la page.",
       "invalidSuggestionGeometry": "La géométrie de la suggestion est manquante ou invalide",

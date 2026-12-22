@@ -1,9 +1,11 @@
 import { useCallback, useState } from 'react'
 import { useCapabilities } from './useCapabilities'
 import { segmentTotals } from './routePlanner/geometry'
+import { calculationErrorOf, withDismissedFailures } from './routePlanner/legWork'
 import { INITIAL_STATE, usePlannerState } from './routePlanner/state'
 import { useOffroadEditing, useOffroadElevation } from './routePlanner/useOffroadEditing'
 import { useAvailableEngine } from './routePlanner/useAvailableEngine'
+import { useLegQueue } from './routePlanner/useLegQueue'
 import { useRouteElevation } from './routePlanner/useRouteElevation'
 import { useRouteLoading } from './routePlanner/useRouteLoading'
 import { useRouteSaving } from './routePlanner/useRouteSaving'
@@ -42,10 +44,12 @@ export function useRoutePlanner() {
   }, [])
 
   const scheduleFill = useOffroadElevation(planner)
-  const routing = useRouting(planner, capabilities, resetScalePin, scheduleFill)
-  const waypoints = useWaypointEditing(planner, routing)
-  const offroad = useOffroadEditing(planner, routing.calculateSegment, scheduleFill)
-  useAvailableEngine(planner, capabilities, routing.recalculateAll)
+  // The router is chosen before the queue asks it.
+  useAvailableEngine(planner, capabilities.data)
+  useLegQueue(planner, capabilities, scheduleFill)
+  const routing = useRouting(planner, capabilities.data)
+  const waypoints = useWaypointEditing(planner)
+  const offroad = useOffroadEditing(planner, scheduleFill)
   const loading = useRouteLoading(planner, capabilities.data, resetScalePin)
   const { forceMigrateAndSave, ...saving } = useRouteSaving(planner, loading.loadRoute)
   const elevation = useRouteElevation(planner)
@@ -87,8 +91,10 @@ export function useRoutePlanner() {
   }, [updateState])
 
   const clearError = useCallback(() => {
-    updateState(s => ({ ...s, calculationError: null }))
+    updateState(withDismissedFailures)
   }, [updateState])
+
+  const isCalculating = Object.keys(state.pendingLegs).length > 0
 
   return {
     waypoints: state.waypoints,
@@ -99,18 +105,17 @@ export function useRoutePlanner() {
     isIndoor: state.isIndoor,
     isVirtual: state.isVirtual,
     isCommute: state.isCommute,
-    isCalculating: state.isCalculating,
-    calculationError: state.calculationError,
+    isCalculating,
+    calculationError: calculationErrorOf(state),
     editingRouteId: state.editingRouteId,
     editingRouteVersion: state.editingRouteVersion,
     routeSchemaVersion: state.routeSchemaVersion,
     routingEngine: state.routingEngine,
     brouterProfile: state.brouterProfile,
     totals: segmentTotals(state.segments),
-    canSave: state.waypoints.length >= 2 && !state.isCalculating && !saving.isSaving,
+    canSave: state.waypoints.length >= 2 && !isCalculating && !saving.isSaving,
     isDirty: state.waypoints.length > 0,
     ...waypoints,
-    calculateSegment: routing.calculateSegment,
     ...offroad,
     setSportType,
     setRouteModifiers,
@@ -126,7 +131,6 @@ export function useRoutePlanner() {
       config: state.profileConfig,
       name: state.profileConfig.profile,
       setAndRecalculate: routing.setProfileAndRecalculate,
-      recalculate: routing.recalculateAll,
       ...saving,
     },
     scalePin,

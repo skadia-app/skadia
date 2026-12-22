@@ -260,8 +260,8 @@ describe('RouteFailureNotice', () => {
     expect(screen.getByRole('alert')).toHaveTextContent('Etwas ist schiefgegangen')
   })
 
-  it('shows nothing when the router is unavailable (a toast says so)', () => {
-    const { container } = renderNotice({ kind: 'unavailable' })
-    expect(container).toBeEmptyDOMElement()
+  it('says that the server has no such router', () => {
+    renderNotice(routingError('unavailable'))
+    expect(screen.getByRole('alert')).toHaveTextContent('BadRouter ist nicht verfügbar')
   })
 })
