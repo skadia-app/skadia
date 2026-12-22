@@ -3,6 +3,7 @@ package tools
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -311,16 +312,7 @@ func executeAddGearComponent(ctx context.Context, deps *WriteExecutionDeps, user
 	if err := requireOwnedGear(ctx, deps, in.GearID, userID); err != nil {
 		return nil, err
 	}
-	if in.ParentComponentID != nil {
-		parentGearID, _, err := requireOwnedComponent(ctx, deps, *in.ParentComponentID, userID)
-		if err != nil {
-			return nil, err
-		}
-		if parentGearID != in.GearID {
-			return nil, fmt.Errorf("FORBIDDEN")
-		}
-	}
-	component, err := createGearComponentTx(ctx, deps, in.GearID, &model.GearComponentCreate{
+	component, err := database.CreateComponentTx(ctx, deps.Tx, in.GearID, &model.GearComponentCreate{
 		Name:              in.Name,
 		Type:              in.Type,
 		ParentComponentID: trimPtr(in.ParentComponentID),
@@ -333,6 +325,9 @@ func executeAddGearComponent(ctx context.Context, deps *WriteExecutionDeps, user
 		Notes:             in.Notes,
 		PresetGearTypeKey: trimPtr(in.PresetGearTypeKey),
 	})
+	if errors.Is(err, database.ErrParentComponentNotFound) {
+		return nil, fmt.Errorf("FORBIDDEN")
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -783,23 +778,6 @@ func createChainRotationTx(ctx context.Context, deps *WriteExecutionDeps, userID
 		}
 	}
 	return groupID, nil
-}
-
-func createGearComponentTx(ctx context.Context, deps *WriteExecutionDeps, gearID string, create *model.GearComponentCreate) (*model.GearComponent, error) {
-	var component model.GearComponent
-	err := deps.Tx.QueryRow(ctx, `
-		INSERT INTO gear_components (gear_id, parent_component_id, name, type, brand, model,
-		  purchase_price, purchase_date, weight_g, serial_number, notes, preset_gear_type_key)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
-		RETURNING id, gear_id, name, type, status, is_retired`,
-		gearID, create.ParentComponentID, create.Name, create.Type, create.Brand, create.Model,
-		create.PurchasePrice, create.PurchaseDate, create.WeightG, create.SerialNumber, create.Notes,
-		create.PresetGearTypeKey,
-	).Scan(&component.ID, &component.GearID, &component.Name, &component.Type, &component.Status, &component.IsRetired)
-	if err != nil {
-		return nil, fmt.Errorf("create component: %w", err)
-	}
-	return &component, nil
 }
 
 func updateGearComponentStatusTx(ctx context.Context, deps *WriteExecutionDeps, componentID, userID, status string) error {

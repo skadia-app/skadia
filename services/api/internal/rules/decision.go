@@ -405,7 +405,7 @@ func segmentEfforts(raw any, field string) ([]map[string]any, bool) {
 	}
 	for _, row := range rows {
 		id, _ := row["segment_id"].(string)
-		if !isCanonicalUUID(id) {
+		if !model.IsCanonicalUUID(id) {
 			return nil, false
 		}
 		if field == "has_segment_effort" {
@@ -429,7 +429,7 @@ func matchSegment(c Condition, data map[string]any) bool {
 	}
 	params, _ := toStringMap(c.Value)
 	id := segmentID(c.Value, params)
-	if !isCanonicalUUID(id) {
+	if !model.IsCanonicalUUID(id) {
 		return false
 	}
 	for _, row := range rows {

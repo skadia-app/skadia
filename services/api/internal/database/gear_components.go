@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -28,17 +30,28 @@ const componentSelectCols = `id, gear_id, parent_component_id, name, type, type_
 // surfaced to the caller so it can decide whether absent rows are an error.
 func scanComponentRow(c *model.GearComponent, row pgx.Row) error {
 	var attributesJSON []byte
+	var purchased, installed, removed *time.Time
 	err := row.Scan(
 		&c.ID, &c.GearID, &c.ParentComponentID, &c.Name, &c.Type,
 		&c.TypeKey, &c.SlotKey, &c.PresetGearTypeKey, &c.Brand, &c.Model,
 		&c.TotalDistanceM, &c.TotalElevationGainM, &c.TotalElevationLossM,
 		&c.TotalTimeS, &c.TotalMovingTimeS, &c.TotalActivities,
 		&attributesJSON,
-		&c.PurchasePrice, &c.PurchaseDate, &c.WeightG, &c.SerialNumber,
-		&c.InstalledAt, &c.RemovedAt, &c.IsRetired, &c.Status, &c.Notes,
+		&c.PurchasePrice, &purchased, &c.WeightG, &c.SerialNumber,
+		&installed, &removed, &c.IsRetired, &c.Status, &c.Notes,
 	)
 	if err != nil {
 		return err
+	}
+	c.PurchaseDate, c.InstalledAt, c.RemovedAt = nil, nil, nil
+	if purchased != nil {
+		c.PurchaseDate = new(purchased.Format(time.DateOnly))
+	}
+	if installed != nil {
+		c.InstalledAt = new(installed.UTC().Format(time.RFC3339Nano))
+	}
+	if removed != nil {
+		c.RemovedAt = new(removed.UTC().Format(time.RFC3339Nano))
 	}
 	if len(attributesJSON) > 0 && string(attributesJSON) != "{}" {
 		if err := json.Unmarshal(attributesJSON, &c.Attributes); err != nil {
@@ -78,17 +91,61 @@ func listComponentsOn(ctx context.Context, q Querier, gearID string) ([]model.Ge
 }
 
 func (db *DB) CreateComponent(ctx context.Context, gearID string, create *model.GearComponentCreate) (*model.GearComponent, error) {
-	c, err := scanComponent(db.Pool.QueryRow(ctx,
+	return CreateComponentTx(ctx, db.Pool, gearID, create)
+}
+
+// requireParentComponent checks that a component's parent belongs to the owner
+// of gearID and is not the component itself (componentID, empty for a new one).
+// It may sit on another item, because moving a component to other gear keeps
+// its parent.
+func requireParentComponent(ctx context.Context, q Querier, gearID, componentID string, parentID *string) error {
+	if parentID == nil {
+		return nil
+	}
+	if !model.IsCanonicalUUID(*parentID) || strings.EqualFold(*parentID, componentID) {
+		return ErrParentComponentNotFound
+	}
+	var owned bool
+	if err := q.QueryRow(ctx, `
+		SELECT EXISTS (
+			SELECT FROM gear_components p
+			  JOIN gear pg ON pg.id = p.gear_id
+			  JOIN gear g ON g.user_id = pg.user_id
+			 WHERE p.id = $1 AND g.id = $2)`, *parentID, gearID).Scan(&owned); err != nil {
+		return fmt.Errorf("check parent component: %w", err)
+	}
+	if !owned {
+		return ErrParentComponentNotFound
+	}
+	return nil
+}
+
+// componentWriteError reports a parent deleted since requireParentComponent
+// like one that was missing from the start.
+func componentWriteError(err error) error {
+	if isForeignKeyViolation(err, "gear_components_parent_component_id_fkey") {
+		return ErrParentComponentNotFound
+	}
+	return err
+}
+
+// CreateComponentTx adds a component to gearID. Callers verify that the gear
+// belongs to the user.
+func CreateComponentTx(ctx context.Context, q Querier, gearID string, create *model.GearComponentCreate) (*model.GearComponent, error) {
+	if err := requireParentComponent(ctx, q, gearID, "", create.ParentComponentID); err != nil {
+		return nil, err
+	}
+	c, err := scanComponent(q.QueryRow(ctx,
 		`INSERT INTO gear_components (gear_id, parent_component_id, name, type, brand, model,
 		  purchase_price, purchase_date, weight_g, serial_number, notes, preset_gear_type_key)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, NULLIF($12, ''))
 		 RETURNING `+componentSelectCols,
 		gearID, create.ParentComponentID, create.Name, create.Type, create.Brand, create.Model,
 		create.PurchasePrice, create.PurchaseDate, create.WeightG, create.SerialNumber, create.Notes,
 		create.PresetGearTypeKey,
 	))
 	if err != nil {
-		return nil, fmt.Errorf("create component: %w", err)
+		return nil, fmt.Errorf("create component: %w", componentWriteError(err))
 	}
 	return c, nil
 }
@@ -167,6 +224,9 @@ func (db *DB) ApplyGearComponents(ctx context.Context, tx pgx.Tx, gearID, userID
 
 	// Phase 2: upsert each desired row.
 	for _, item := range desired {
+		if err := requireParentComponent(ctx, tx, gearID, item.ID, item.ParentComponentID); err != nil {
+			return fmt.Errorf("apply components: %w", err)
+		}
 		attrs := item.Attributes
 		if attrs == nil {
 			attrs = map[string]any{}
@@ -188,13 +248,13 @@ func (db *DB) ApplyGearComponents(ctx context.Context, tx pgx.Tx, gearID, userID
 				   preset_gear_type_key,
 				   brand, model, purchase_price, purchase_date, weight_g, serial_number,
 				   is_retired, notes, attributes)
-				 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16::jsonb)`,
+				 VALUES ($1, $2, $3, $4, $5, $6, NULLIF($7, ''), $8, $9, $10, $11, $12, $13, $14, $15, $16::jsonb)`,
 				gearID, item.ParentComponentID, item.Name, item.Type, item.TypeKey, item.SlotKey,
 				item.PresetGearTypeKey,
 				item.Brand, item.Model, item.PurchasePrice, item.PurchaseDate, item.WeightG, item.SerialNumber,
 				isRetired, item.Notes, string(attrsJSON),
 			); err != nil {
-				return fmt.Errorf("apply components: insert: %w", err)
+				return fmt.Errorf("apply components: insert: %w", componentWriteError(err))
 			}
 			continue
 		}
@@ -211,7 +271,7 @@ func (db *DB) ApplyGearComponents(ctx context.Context, tx pgx.Tx, gearID, userID
 			        type                  = $3,
 			        type_key              = $4,
 			        slot_key              = $5,
-			        preset_gear_type_key  = $6,
+			        preset_gear_type_key  = NULLIF($6, ''),
 			        brand                 = $7,
 			        model                 = $8,
 			        purchase_price        = $9,
@@ -229,7 +289,7 @@ func (db *DB) ApplyGearComponents(ctx context.Context, tx pgx.Tx, gearID, userID
 			item.ID, gearID,
 		)
 		if err != nil {
-			return fmt.Errorf("apply components: update %s: %w", item.ID, err)
+			return fmt.Errorf("apply components: update %s: %w", item.ID, componentWriteError(err))
 		}
 		if tag.RowsAffected() == 0 {
 			return fmt.Errorf("apply components: update %s: id not on gear %s", item.ID, gearID)

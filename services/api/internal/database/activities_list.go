@@ -8,8 +8,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/google/uuid"
-
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
@@ -57,7 +55,7 @@ func (o activityListOrder) after(cursor string, next int) (string, []any) {
 	}
 	value, id, ok := strings.Cut(string(decoded), "|")
 	// Cursors always carry a hyphenated UUID, including in the NULL group.
-	if !ok || len(id) != 36 || uuid.Validate(id) != nil {
+	if !ok || !model.IsCanonicalUUID(id) {
 		return "", nil
 	}
 

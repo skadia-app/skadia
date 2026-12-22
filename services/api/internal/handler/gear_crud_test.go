@@ -15,6 +15,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 	"github.com/skadia-app/skadia/services/api/internal/middleware"
+	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
 // injectChiURLParam sets a chi URL parameter in the request context.
@@ -540,6 +541,81 @@ func TestSwapComponentRetiresOldAndAssignsNewAtomically(t *testing.T) {
 	}
 	if count != 1 {
 		t.Errorf("expected 1 swap event, got %d", count)
+	}
+}
+
+func TestSwapComponentPreservesComponentDates(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		purchaseDate *string
+	}{
+		{name: "without purchase date"},
+		{name: "with purchase date", purchaseDate: new("2026-04-03")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h, userID, pool := gearCRUDTestHandler(t)
+			ctx := t.Context()
+			gearID := insertTestGear(t, pool, userID, "Date Fixture Bike", "bike", "bike")
+			var oldID string
+			if err := pool.QueryRow(ctx, `
+				INSERT INTO gear_components (gear_id, name, type, purchase_date, installed_at)
+				VALUES ($1, 'Old Chain', 'chain', $2, '2026-04-01T10:20:30.123456+02:00')
+				RETURNING id`, gearID, tc.purchaseDate).Scan(&oldID); err != nil {
+				t.Fatalf("insert old component: %v", err)
+			}
+			body, err := json.Marshal(map[string]any{
+				"slot_key":                          "chain",
+				"existing_component_lookup_by_name": "Old Chain",
+				"new_component_payload": model.GearComponentCreate{
+					Name: "New Chain", Type: "chain", PurchaseDate: tc.purchaseDate,
+				},
+				"swap_date": "2026-04-15T11:22:33.654321+02:00",
+			})
+			if err != nil {
+				t.Fatalf("marshal swap: %v", err)
+			}
+			rr := callSwapComponent(t, h, userID, gearID, body)
+			if rr.Code != http.StatusCreated {
+				t.Fatalf("swap status = %d, want 201: %s", rr.Code, rr.Body.String())
+			}
+			var result database.SwapComponentResult
+			if err := json.Unmarshal(rr.Body.Bytes(), &result); err != nil {
+				t.Fatalf("decode swap: %v", err)
+			}
+			if result.RetiredComponentID == nil || *result.RetiredComponentID != oldID || result.NewComponentID == "" || result.SwapEventID == "" {
+				t.Fatalf("swap result = %#v", result)
+			}
+			gear, err := h.DB.GetGear(ctx, gearID)
+			if err != nil {
+				t.Fatalf("GetGear after swap: %v", err)
+			}
+			if gear == nil || len(gear.Components) != 2 {
+				t.Fatalf("gear after swap = %#v, want both components", gear)
+			}
+			for _, component := range gear.Components {
+				if tc.purchaseDate == nil {
+					if component.PurchaseDate != nil {
+						t.Errorf("purchase_date = %q, want nil", *component.PurchaseDate)
+					}
+				} else if component.PurchaseDate == nil || *component.PurchaseDate != *tc.purchaseDate {
+					t.Errorf("purchase_date = %v, want %s", component.PurchaseDate, *tc.purchaseDate)
+				}
+				switch component.ID {
+				case oldID:
+					if component.Status != "retired" || !component.IsRetired ||
+						component.InstalledAt == nil || *component.InstalledAt != "2026-04-01T08:20:30.123456Z" ||
+						component.RemovedAt == nil || *component.RemovedAt != "2026-04-15T09:22:33.654321Z" {
+						t.Errorf("retired component = %#v", component)
+					}
+				case result.NewComponentID:
+					if component.Status != "active" || component.IsRetired || component.InstalledAt != nil || component.RemovedAt != nil {
+						t.Errorf("new component = %#v, want active with unset status dates", component)
+					}
+				default:
+					t.Errorf("unexpected component %s", component.ID)
+				}
+			}
+		})
 	}
 }
 
@@ -1568,5 +1644,121 @@ func TestGetMaintenanceAlertsValidatesAndFiltersByScope(t *testing.T) {
 	}
 	if len(allAlerts) != 2 {
 		t.Fatalf("all alerts len = %d, want 2: %#v", len(allAlerts), allAlerts)
+	}
+}
+
+// Every way of writing a component validates its parent the same way. A parent
+// on another item stays valid, as moving components keeps it.
+func TestComponentParentValidation(t *testing.T) {
+	h, userID, pool := gearCRUDTestHandler(t)
+	ctx := t.Context()
+	gearID := insertTestGear(t, pool, userID, "Example bike", "bike", "bike")
+	parentOn := func(gearID string) string {
+		t.Helper()
+		component, err := h.DB.CreateComponent(ctx, gearID, &model.GearComponentCreate{Name: "Parent", Type: "bike.fork"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return component.ID
+	}
+	parents := map[string]struct {
+		id string
+		ok bool
+	}{
+		"same item":    {parentOn(gearID), true},
+		"own item":     {parentOn(insertTestGear(t, pool, userID, "Second bike", "bike", "bike")), true},
+		"other user":   {parentOn(insertTestGear(t, pool, insertTestUser(t, pool), "Their bike", "bike", "bike")), false},
+		"unknown":      {uuid.NewString(), false},
+		"malformed ID": {"not-a-uuid", false},
+		"URN form":     {"urn:uuid:" + uuid.NewString(), false},
+		"empty":        {"", false},
+	}
+	call := func(handle http.HandlerFunc, id string, body any) int {
+		t.Helper()
+		raw, err := json.Marshal(body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req := httptest.NewRequest(http.MethodPost, "/", bytes.NewReader(raw))
+		req = injectChiURLParam(req.WithContext(context.WithValue(req.Context(), middleware.UserIDKey, userID)), "id", id)
+		rr := httptest.NewRecorder()
+		handle(rr, req)
+		return rr.Code
+	}
+	var ownComponent string
+	if err := pool.QueryRow(ctx, `SELECT id FROM gear_components WHERE gear_id=$1`, gearID).Scan(&ownComponent); err != nil {
+		t.Fatal(err)
+	}
+	for name, parent := range parents {
+		t.Run(name, func(t *testing.T) {
+			child := map[string]any{"name": "Child", "type": "bike.fork", "parent_component_id": parent.id}
+			for write, tc := range map[string]struct {
+				status  int
+				success int
+			}{
+				"create component": {call(h.CreateComponent, gearID, child), http.StatusCreated},
+				"swap component":   {call(h.SwapComponent, gearID, map[string]any{"slot_key": "fork", "new_component_payload": child}), http.StatusCreated},
+				"create gear":      {call(h.CreateGear, "", map[string]any{"name": "New bike", "type": "bike", "components": []any{child}}), http.StatusCreated},
+				"update gear": {call(h.UpdateGear, insertTestGear(t, pool, userID, "Edited bike", "bike", "bike"),
+					map[string]any{"components": []any{child}}), http.StatusOK},
+			} {
+				want := tc.success
+				if !parent.ok {
+					want = http.StatusBadRequest
+				}
+				if tc.status != want {
+					t.Errorf("%s: status %d, want %d", write, tc.status, want)
+				}
+			}
+			var stored, newGear int
+			if err := pool.QueryRow(ctx, `SELECT count(*) FROM gear_components WHERE parent_component_id::text=$1`, parent.id).Scan(&stored); err != nil {
+				t.Fatal(err)
+			}
+			if err := pool.QueryRow(ctx, `SELECT count(*) FROM gear WHERE user_id=$1 AND name='New bike'`, userID).Scan(&newGear); err != nil {
+				t.Fatal(err)
+			}
+			wantStored, wantGear := 4, 1
+			if !parent.ok {
+				wantStored, wantGear = 0, 0
+			}
+			if stored != wantStored || newGear != wantGear {
+				t.Errorf("stored %d components and %d new items, want %d and %d", stored, newGear, wantStored, wantGear)
+			}
+			if _, err := pool.Exec(ctx, `DELETE FROM gear WHERE user_id=$1 AND name='New bike'`, userID); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+	// Changing the parent of a stored component follows the same rule, and a
+	// component cannot be its own parent.
+	for name, parent := range map[string]string{"other user": parents["other user"].id, "itself": ownComponent} {
+		if code := call(h.UpdateGear, gearID, map[string]any{"components": []any{map[string]any{
+			"id": ownComponent, "name": "Parent", "type": "bike.fork", "parent_component_id": parent}}}); code != http.StatusBadRequest {
+			t.Errorf("changing the parent of a stored component to %s: status %d, want 400", name, code)
+		}
+	}
+}
+
+// A swapped-in component keeps the item type chosen for it; an empty one
+// counts as not chosen.
+func TestSwapComponentStoresPresetItemType(t *testing.T) {
+	h, userID, pool := gearCRUDTestHandler(t)
+	gearID := insertTestGear(t, pool, userID, "Example bike", "bike", "bike")
+	for _, tc := range []struct {
+		preset string
+		want   *string
+	}{{"bike.gravel", new("bike.gravel")}, {"", nil}} {
+		if _, err := h.DB.SwapGearComponent(t.Context(), userID, gearID, "fork", nil,
+			&model.GearComponentCreate{Name: "Fork " + tc.preset, Type: "bike.fork", PresetGearTypeKey: &tc.preset}, nil, nil); err != nil {
+			t.Fatal(err)
+		}
+		var got *string
+		if err := pool.QueryRow(t.Context(), `SELECT preset_gear_type_key FROM gear_components WHERE gear_id=$1 AND name=$2`,
+			gearID, "Fork "+tc.preset).Scan(&got); err != nil {
+			t.Fatal(err)
+		}
+		if (got == nil) != (tc.want == nil) || got != nil && *got != *tc.want {
+			t.Errorf("preset %q: stored %v, want %v", tc.preset, got, tc.want)
+		}
 	}
 }

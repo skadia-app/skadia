@@ -198,6 +198,10 @@ func (h *Handler) CreateGear(w http.ResponseWriter, r *http.Request) {
 
 	gear, err := h.DB.CreateGear(r.Context(), userID, &create)
 	if err != nil {
+		if errors.Is(err, database.ErrParentComponentNotFound) {
+			writeErrorIdempotent(w, r, h, userID, "POST /gear", http.StatusBadRequest, "Bad Request", "parent component not found")
+			return
+		}
 		slog.Error("create gear failed", "error", err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to create gear", r.URL.Path)
 		return
@@ -328,6 +332,10 @@ func (h *Handler) UpdateGear(w http.ResponseWriter, r *http.Request) {
 
 	gear, err := h.DB.UpdateGear(r.Context(), id, &update)
 	if err != nil {
+		if errors.Is(err, database.ErrParentComponentNotFound) {
+			httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "parent component not found", r.URL.Path)
+			return
+		}
 		slog.Error("update gear failed", "error", err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to update gear", r.URL.Path)
 		return
@@ -475,6 +483,10 @@ func (h *Handler) CreateComponent(w http.ResponseWriter, r *http.Request) {
 
 	component, err := h.DB.CreateComponent(r.Context(), gearID, &create)
 	if err != nil {
+		if errors.Is(err, database.ErrParentComponentNotFound) {
+			httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "parent component not found", r.URL.Path)
+			return
+		}
 		slog.Error("create component failed", "error", err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to create component", r.URL.Path)
 		return
@@ -2198,6 +2210,10 @@ func (h *Handler) SwapComponent(w http.ResponseWriter, r *http.Request) {
 	result, err := h.DB.SwapGearComponent(r.Context(), userID, gearID, req.SlotKey,
 		oldComponentID, req.NewComponentPayload, req.SwapDate, req.SwapReason)
 	if err != nil {
+		if errors.Is(err, database.ErrParentComponentNotFound) {
+			writeErrorIdempotent(w, r, h, userID, swapRoute, http.StatusBadRequest, "Bad Request", "parent component not found")
+			return
+		}
 		slog.Error("swap component failed", "error", err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to swap component", r.URL.Path)
 		return
