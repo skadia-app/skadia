@@ -281,6 +281,7 @@ describe('geodata area runs', () => {
   it('recognises geodata runs by task key or job type', () => {
     expect(isGeodataAreaJob({ job_type: 'other', task_key: 'geodata.refresh' })).toBe(true)
     expect(isGeodataAreaJob({ job_type: 'geodata.reconcile' })).toBe(true)
+    expect(isGeodataAreaJob({ job_type: 'geodata.segment_format' })).toBe(true)
     expect(isGeodataAreaJob({ job_type: 'osm_import' })).toBe(false)
   })
 })

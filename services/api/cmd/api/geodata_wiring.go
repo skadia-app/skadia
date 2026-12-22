@@ -65,6 +65,7 @@ type geodataRuntime struct {
 	reconciler *geodata.Reconciler
 	refresher  *geodata.Refresher
 	rebuilder  *geodata.DerivedRebuilder
+	formatter  *geodata.SegmentFormatter
 	changer    *geodata.AreaChanger
 	gate       *geodata.AdoptionGate
 	// offline builds the offline map (geodata.offline_map); nil when its
@@ -191,6 +192,9 @@ func newGeodataRuntime(d geodataDeps) geodataRuntime {
 		refresher:  geodata.NewRefresher(geodata.RefreshConfig{DB: pool}),
 		rebuilder: geodata.NewDerivedRebuilder(geodata.RebuildDerivedConfig{
 			DB: pool, Policy: policy, Versions: versions,
+		}),
+		formatter: geodata.NewSegmentFormatter(geodata.SegmentFormatConfig{
+			DB: pool, Steps: steps, Policy: policy, VersionChanged: reloader.VersionBumped,
 		}),
 		changer: geodata.NewAreaChanger(geodata.ChangeAreaConfig{
 			DB: pool, Configured: configured, OfflineGate: areaGate,
@@ -324,14 +328,16 @@ func geodataAdopted(gate *geodata.AdoptionGate, q geodata.Querier) func(context.
 }
 
 // registerGeodataTasks registers geodata.reconcile, geodata.refresh,
-// geodata.rebuild_derived, geodata.change_area and, with a builder,
-// geodata.offline_map; all stay disabled until the existing installation
+// geodata.rebuild_derived, geodata.segment_format, geodata.change_area and,
+// with a builder, geodata.offline_map; all stay disabled until the existing installation
 // was adopted.
 func registerGeodataTasks(register func(tasks.Definition), rec *geodata.Reconciler, ref *geodata.Refresher,
-	reb *geodata.DerivedRebuilder, chg *geodata.AreaChanger, off *geodata.OfflineBuilder, gate *geodata.AdoptionGate) {
+	reb *geodata.DerivedRebuilder, fmtr *geodata.SegmentFormatter, chg *geodata.AreaChanger,
+	off *geodata.OfflineBuilder, gate *geodata.AdoptionGate) {
 	register(geodata.ReconcileDefinition(rec, gate))
 	register(geodata.RefreshDefinition(ref, gate))
 	register(geodata.RebuildDerivedDefinition(reb, gate))
+	register(geodata.SegmentFormatDefinition(fmtr, gate))
 	register(geodata.ChangeAreaDefinition(chg, gate))
 	if off != nil {
 		register(geodata.OfflineMapDefinition(off, gate))
@@ -408,6 +414,58 @@ func warnGeodataAdoption(ctx context.Context, q geodata.Querier, runsTasks bool,
 	slog.Warn("geodata adoption needs a task worker that mounts the volumes "+strings.Join(need, ", ")+
 		"; this worker does not adopt, geodata tasks stay disabled and areas cannot be changed until one does", args...)
 	return true
+}
+
+// segmentFormatAttempts are the waits before the checks after a start that
+// request a run of geodata.segment_format. The later ones repeat a failed run
+// (an unreachable segment server) without waiting for the maintenance window
+// and notice a lookups.dat that was replaced after the start; after them the
+// daily schedule goes on.
+var segmentFormatAttempts = []time.Duration{0, 10 * time.Minute, time.Hour, 6 * time.Hour}
+
+// segmentFormatRuns is what requestSegmentFormat needs to know and do.
+type segmentFormatRuns struct {
+	due     func(context.Context) (bool, error)
+	state   func(ctx context.Context, since time.Time) (running, cancelled bool, err error)
+	request func(context.Context) error
+}
+
+// requestSegmentFormat checks once per wait in attempts whether the router
+// cannot read an installed segment and then requests a run of
+// geodata.segment_format. It asks for none while one works, because a
+// request would start another right after it, also after a cancellation, and
+// for none at all once an admin cancelled one after the first check.
+func requestSegmentFormat(ctx context.Context, runs segmentFormatRuns, attempts []time.Duration) {
+	started := time.Now()
+	for _, wait := range attempts {
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(wait):
+		}
+		due, err := runs.due(ctx)
+		if err != nil {
+			slog.Warn("geodata: checking the BRouter segment versions failed", "error", err)
+			continue
+		}
+		if !due {
+			continue
+		}
+		running, cancelled, err := runs.state(ctx, started)
+		switch {
+		case err != nil:
+			slog.Warn("geodata: reading the state of the BRouter segment replacement failed", "error", err)
+			continue
+		case running:
+			continue
+		case cancelled:
+			return
+		}
+		slog.Info("geodata: the router cannot read installed BRouter segments; replacing them")
+		if err := runs.request(ctx); err != nil {
+			slog.Warn("geodata: requesting the BRouter segment replacement failed", "error", err)
+		}
+	}
 }
 
 // geodataAdoptionRetry is the wait after a failed adoption.

@@ -1358,6 +1358,7 @@
       "geodataReconcile": "Aplicar las zonas de geodatos",
       "geodataRefresh": "Actualizar los geodatos",
       "geodataRebuildDerived": "Reconstruir datos derivados",
+      "geodataSegmentFormat": "Reemplazar segmentos de enrutamiento ilegibles",
       "geodataChangeArea": "Cambio de zona programado",
       "activityDerivedRefresh": "Actualizar datos de equipo y remontes",
       "geodataOfflineMap": "Mapa sin conexión",
@@ -11062,6 +11063,10 @@
         "label": "Reconstruir datos derivados cada mes",
         "description": "Marca para reconstruir las zonas con datos de enrutamiento y del entorno desactualizados: según la programación solo cuando en Datos está ajustado «Mensualmente», siempre al iniciarlo a mano. «Aplicar zonas» lo lleva a cabo."
       },
+      "geodata_segment_format": {
+        "label": "Reemplazar segmentos de enrutamiento ilegibles",
+        "description": "Descarga o genera de nuevo los segmentos de enrutamiento que el enrutador ya no puede leer tras una actualización. Los archivos reemplazados se conservan 30 días por si vuelves a la versión anterior."
+      },
       "geodata_change_area": {
         "label": "Cambio de zona programado",
         "description": "Cambia o elimina una zona el día para el que se programó el cambio en la pestaña Datos. Después lo aplica «Aplicar zonas»."
@@ -11397,6 +11402,8 @@
       "plannedChangeRefusedUnknown": "El servidor lo rechazó sin indicar un motivo conocido.",
       "areas_failedLandmarksToo_one": "{{count}} de {{total}} zonas ha fallado, y también el cálculo de los puntos de referencia; los motivos están en Datos.",
       "areas_failedLandmarksToo_other": "{{count}} de {{total}} zonas han fallado, y también el cálculo de los puntos de referencia; los motivos están en Datos.",
+      "segments_not_replaced_one": "No se ha podido reemplazar {{count}} segmento de enrutamiento ilegible; BRouter no calcula rutas allí. La próxima ejecución lo vuelve a intentar. Comprueba el espacio libre en disco y los detalles. Si el problema continúa, cambia entre «Descargar» y «Construir en este servidor» en Estándar del servidor o quita el enrutamiento BRouter de la zona.",
+      "segments_not_replaced_other": "No se han podido reemplazar {{count}} segmentos de enrutamiento ilegibles; BRouter no calcula rutas allí. La próxima ejecución lo vuelve a intentar. Comprueba el espacio libre en disco y los detalles. Si el problema continúa, cambia entre «Descargar» y «Construir en este servidor» en Estándar del servidor o quita el enrutamiento BRouter de la zona.",
       "offline_cells_failed_one": "{{count}} de {{total}} celdas del mapa sin conexión ha fallado; el mapa sin conexión en Datos muestra el motivo.",
       "offline_cells_failed_other": "{{count}} de {{total}} celdas del mapa sin conexión han fallado; el mapa sin conexión en Datos muestra los motivos."
     },

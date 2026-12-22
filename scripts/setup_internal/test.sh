@@ -146,6 +146,7 @@ SH
 seed_fixture_brouter_profiles() {
     local tmp="$1"
     mkdir -p "$tmp/config/brouter/profiles"
+    cp "$ROOT/config/brouter/install-profiles.sh" "$tmp/config/brouter/install-profiles.sh"
     printf '%s\n' 'fixture official BRouter profile' > "$tmp/config/brouter/profiles/hiking-mountain.brf"
 }
 
@@ -353,9 +354,89 @@ test_compose_local_is_not_vite_dev() {
 
 test_compose_seeds_brouter_profiles_without_setup_wizard() {
     assert_contains "brouter-profile-init:" "$ROOT/docker-compose.yml"
-    assert_contains "./config/brouter/profiles:/config/brouter/profiles" "$ROOT/docker-compose.yml"
-    assert_contains "cp \"\$\$file\" \"\$\$target\"" "$ROOT/docker-compose.yml"
+    assert_contains "./config/brouter:/config/brouter" "$ROOT/docker-compose.yml"
+    assert_contains '["/bin/sh", "/config/brouter/install-profiles.sh"]' "$ROOT/docker-compose.yml"
     assert_contains "condition: service_completed_successfully" "$ROOT/docker-compose.yml"
+}
+
+# Prints a directory with shipped files of lookup version 11 in src/.
+new_brouter_profiles_fixture() {
+    local tmp
+    tmp="$(mktemp -d)"
+    mkdir -p "$tmp/src" "$tmp/dest" "$tmp/segments"
+    printf '%s\n' '---lookupversion:11' '---minorversion:3' > "$tmp/src/lookups.dat"
+    printf '%s\n' 'shipped trekking' > "$tmp/src/trekking.brf"
+    printf '%s\n' 'shipped mtb' > "$tmp/src/mtb.brf"
+    printf '%s\n' "$tmp"
+}
+
+install_brouter_profiles() {
+    sh "$ROOT/config/brouter/install-profiles.sh" "$1/src" "$1/dest" "$1/segments"
+}
+
+test_brouter_profiles_fresh_install_keeps_no_rollback_copy() {
+    local tmp
+    tmp="$(new_brouter_profiles_fixture)"
+
+    install_brouter_profiles "$tmp" > "$tmp/out"
+
+    diff -r "$tmp/src" "$tmp/dest" || fail "a fresh install differs from the shipped files"
+    [ ! -s "$tmp/out" ] || fail "a fresh install reported: $(cat "$tmp/out")"
+}
+
+test_brouter_profiles_update_replaces_lookups_and_keeps_profiles() {
+    local tmp
+    tmp="$(new_brouter_profiles_fixture)"
+    printf '%s\n' '---lookupversion:10' '---minorversion:14' 'local change' > "$tmp/dest/lookups.dat"
+    cp "$tmp/dest/lookups.dat" "$tmp/lookups.old"
+    printf '%s\n' 'customized trekking' > "$tmp/dest/trekking.brf"
+    printf '%s\n' 'own profile' > "$tmp/dest/own.brf"
+
+    install_brouter_profiles "$tmp" > "$tmp/out"
+
+    cmp "$tmp/src/lookups.dat" "$tmp/dest/lookups.dat" || fail "lookups.dat was not replaced"
+    cmp "$tmp/lookups.old" "$tmp/dest/lookups.dat.rollback-10" || fail "the replaced lookups.dat was not kept"
+    assert_contains "customized trekking" "$tmp/dest/trekking.brf"
+    assert_contains "own profile" "$tmp/dest/own.brf"
+    assert_contains "shipped mtb" "$tmp/dest/mtb.brf"
+    assert_contains "lookups.dat.rollback-10" "$tmp/out"
+}
+
+test_brouter_profiles_second_run_changes_nothing() {
+    local tmp
+    tmp="$(new_brouter_profiles_fixture)"
+    printf '%s\n' '---lookupversion:10' > "$tmp/dest/lookups.dat"
+    install_brouter_profiles "$tmp" > /dev/null
+    (cd "$tmp/dest" && stat -c '%n %i %Y' lookups.dat* ./*.brf) > "$tmp/before"
+
+    install_brouter_profiles "$tmp" > "$tmp/out"
+
+    (cd "$tmp/dest" && stat -c '%n %i %Y' lookups.dat* ./*.brf) > "$tmp/after"
+    diff "$tmp/before" "$tmp/after" || fail "the second run changed files"
+    [ ! -s "$tmp/out" ] || fail "the second run reported: $(cat "$tmp/out")"
+}
+
+test_brouter_profiles_are_readable_for_the_unprivileged_router() {
+    local tmp
+    tmp="$(new_brouter_profiles_fixture)"
+    printf '%s\n' 'own profile' > "$tmp/dest/own.brf"
+    printf '%s\n' 'segment' > "$tmp/segments/E0_N0.rd5"
+    chmod 0600 "$tmp/dest/own.brf" "$tmp/segments/E0_N0.rd5" "$tmp/src/lookups.dat"
+    chmod 0700 "$tmp/dest" "$tmp/segments"
+
+    install_brouter_profiles "$tmp"
+
+    assert_file_mode "$tmp/dest" 755
+    assert_file_mode "$tmp/segments" 755
+    assert_file_mode "$tmp/dest/own.brf" 644
+    assert_file_mode "$tmp/dest/lookups.dat" 644
+    assert_file_mode "$tmp/segments/E0_N0.rd5" 644
+}
+
+test_brouter_image_is_the_same_for_router_init_and_builder() {
+    local count
+    count="$(grep -hoE 'ghcr\.io/abrensch/brouter:[^[:space:]]+' "$ROOT/docker-compose.yml" "$ROOT/services/api/Dockerfile" | sort -u | wc -l)"
+    [ "$count" -eq 1 ] || fail "$count different BRouter images"
 }
 
 test_fresh_env_example_interactive_setup_prompts_for_install_decisions() {
@@ -501,9 +582,13 @@ test_custom_data_root_does_not_create_project_data_root() {
 SKADIA_DATA_ROOT=./custom-data
 ENV
     seed_fixture_brouter_profiles "$tmp"
+    printf '%s\n' '---lookupversion:11' > "$tmp/config/brouter/profiles/lookups.dat"
+    mkdir -p "$tmp/custom-data/brouter/profiles"
+    printf '%s\n' '---lookupversion:10' > "$tmp/custom-data/brouter/profiles/lookups.dat"
 
     run_setup "$tmp"
 
+    assert_contains '---lookupversion:10' "$tmp/custom-data/brouter/profiles/lookups.dat"
     [ -d "$tmp/custom-data/postgres" ] || fail "custom data root did not receive postgres dir"
     [ -f "$tmp/custom-data/brouter/profiles/hiking-mountain.brf" ] || fail "custom data root did not receive shipped BRouter profiles"
     [ ! -d "$tmp/data/postgres" ] || fail "project data root was created despite custom SKADIA_DATA_ROOT"
@@ -2582,6 +2667,134 @@ test_setup_warns_when_legacy_litellm_config_exists() {
 
     assert_contains "litellm/config.yaml detected" "$tmp/out"
     assert_contains "--remove-orphans" "$tmp/out"
+}
+
+test_profile_install_rejects_a_directory_in_place_of_the_lookup_file() {
+    local dir
+    dir="$(mktemp -d)"
+    mkdir -p "$dir/src" "$dir/dest/lookups.dat"
+    printf -- '---lookupversion:11\n' >"$dir/src/lookups.dat"
+    if sh "$ROOT/config/brouter/install-profiles.sh" "$dir/src" "$dir/dest" 2>"$dir/err"; then
+        fail "a directory in place of lookups.dat was accepted"
+    fi
+    assert_contains "is not a regular file" "$dir/err"
+    [ -z "$(ls -A "$dir/dest/lookups.dat")" ] || fail "lookups.dat was written into the directory"
+}
+
+# Runs the install script of the fixture $1 with a command $2 that fails.
+install_brouter_profiles_without() {
+    mkdir -p "$1/bin"
+    printf '#!/bin/sh\nexit 1\n' > "$1/bin/$2"
+    chmod +x "$1/bin/$2"
+    PATH="$1/bin:$PATH" install_brouter_profiles "$1"
+}
+
+test_profile_install_names_a_file_it_cannot_write() {
+    local dir
+    dir="$(new_brouter_profiles_fixture)"
+    if install_brouter_profiles_without "$dir" cp 2>"$dir/err"; then
+        fail "a failed copy was accepted"
+    fi
+    assert_contains "ERROR: cannot write $dir/dest/lookups.dat" "$dir/err"
+    [ -z "$(ls -A "$dir/dest")" ] || fail "files left: $(ls -A "$dir/dest")"
+}
+
+test_profile_install_goes_on_with_the_old_lookup_file_it_cannot_replace() {
+    local dir
+    dir="$(new_brouter_profiles_fixture)"
+    printf '%s\n' '---lookupversion:10' > "$dir/dest/lookups.dat"
+    cp "$dir/src/"*.brf "$dir/dest/"
+    install_brouter_profiles_without "$dir" cp 2>"$dir/err" || fail "a usable lookups.dat stops the start"
+    assert_contains "WARNING: cannot write $dir/dest/lookups.dat" "$dir/err"
+    assert_contains "lookupversion:10" "$dir/dest/lookups.dat"
+    [ -z "$(find "$dir/dest" -name '.install-profiles.*')" ] || fail "a temporary file is left"
+
+    printf '%s\n' 'damaged' > "$dir/dest/lookups.dat"
+    if install_brouter_profiles_without "$dir" cp 2>"$dir/err"; then
+        fail "a damaged lookups.dat was accepted"
+    fi
+    assert_contains "ERROR: cannot write $dir/dest/lookups.dat" "$dir/err"
+}
+
+test_profile_install_adds_only_missing_files_on_request() {
+    local dir
+    dir="$(new_brouter_profiles_fixture)"
+    printf '%s\n' '---lookupversion:10' > "$dir/dest/lookups.dat"
+    sh "$ROOT/config/brouter/install-profiles.sh" --missing-only "$dir/src" "$dir/dest" "$dir/segments"
+    [ "$(cat "$dir/dest/lookups.dat")" = '---lookupversion:10' ] || fail "lookups.dat was replaced"
+    assert_contains "shipped mtb" "$dir/dest/mtb.brf"
+    rm "$dir/dest/lookups.dat"
+    sh "$ROOT/config/brouter/install-profiles.sh" --missing-only "$dir/src" "$dir/dest" "$dir/segments"
+    cmp "$dir/src/lookups.dat" "$dir/dest/lookups.dat" || fail "a missing lookups.dat was not added"
+}
+
+test_profile_install_reports_only_files_others_cannot_read() {
+    local dir
+    dir="$(new_brouter_profiles_fixture)"
+    install_brouter_profiles "$dir"
+    printf 'segment' > "$dir/segments/E0_N0.rd5"
+    printf 'segment' > "$dir/segments/E5_N0.rd5"
+    chmod 0644 "$dir/segments/E0_N0.rd5"
+    chmod 0640 "$dir/segments/E5_N0.rd5"
+    # Like files of another owner: their permissions cannot be changed.
+    install_brouter_profiles_without "$dir" chmod 2>"$dir/err"
+    [ "$(cat "$dir/err")" = "Could not make $dir/segments/E5_N0.rd5 readable for the BRouter user." ] \
+        || fail "reported: $(cat "$dir/err")"
+}
+
+# A segment gets its final name only when it is complete, also when the
+# working directory is on another file system.
+test_segment_build_copies_to_a_temporary_name() {
+    local dir
+    dir="$(mktemp -d)"
+    mkdir -p "$dir/scripts" "$dir/bin" "$dir/data/brouter/profiles"
+    cp "$ROOT/scripts/brouter-build-segments.sh" "$dir/scripts/"
+    touch "$dir/data/brouter/brouter-server-all.jar" "$dir/data/brouter/profiles/lookups.dat" "$dir/map.osm.pbf"
+    printf '#!/bin/sh\ncase "$*" in *WayLinker*) echo segment > segments/E5_N45.rd5 ;; esac\n' > "$dir/bin/java"
+    printf '#!/bin/sh\necho "$2" >> "%s/copies"\nexec "%s" "$@"\n' "$dir" "$(command -v cp)" > "$dir/bin/cp"
+    chmod +x "$dir/bin/java" "$dir/bin/cp"
+    JAVA_HOME='' PATH="$dir/bin:$PATH" bash "$dir/scripts/brouter-build-segments.sh" "$dir/map.osm.pbf" > "$dir/out"
+    [[ "$(cat "$dir/copies")" == "$dir/data/brouter/segments/E5_N45."*.rd5.tmp ]] || fail "copied to $(cat "$dir/copies")"
+    [ "$(ls -A "$dir/data/brouter/segments")" = E5_N45.rd5 ] || fail "files: $(ls -A "$dir/data/brouter/segments")"
+    assert_file_mode "$dir/data/brouter/segments/E5_N45.rd5" 644
+}
+
+# Prepares $1 with the download script and a compose stub that logs its calls;
+# "exec" answers with status $2.
+prepare_segment_download() {
+    mkdir -p "$1/scripts"
+    cp "$ROOT/scripts/brouter-download-segments.sh" "$1/scripts/"
+    printf '#!/bin/sh\necho "$*" >> "%s/calls"\ncase "$1" in exec) exit %s ;; esac\n' "$1" "$2" >"$1/scripts/compose.sh"
+    chmod +x "$1/scripts/compose.sh"
+}
+
+test_segment_download_uses_the_running_api() {
+    local dir
+    dir="$(mktemp -d)"
+    prepare_segment_download "$dir" 0
+    bash "$dir/scripts/brouter-download-segments.sh" dach
+    [ "$(cat "$dir/calls")" = "exec -T api true
+exec -T api /api brouter-segments dach" ] || fail "calls: $(cat "$dir/calls")"
+}
+
+test_segment_download_installs_the_lookup_file_first() {
+    local dir
+    dir="$(mktemp -d)"
+    prepare_segment_download "$dir" 1
+    bash "$dir/scripts/brouter-download-segments.sh"
+    [ "$(cat "$dir/calls")" = "exec -T api true
+run --rm --no-deps brouter-profile-init
+run --rm --no-deps -T api /api brouter-segments alps" ] || fail "calls: $(cat "$dir/calls")"
+}
+
+test_segment_download_rejects_an_unknown_region() {
+    local dir
+    dir="$(mktemp -d)"
+    prepare_segment_download "$dir" 0
+    if bash "$dir/scripts/brouter-download-segments.sh" nowhere 2>/dev/null; then
+        fail "unknown region accepted"
+    fi
+    [ ! -e "$dir/calls" ] || fail "compose called for an unknown region"
 }
 
 # Runs one test and prints its output unless it passes, also when the run is

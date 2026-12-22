@@ -1358,6 +1358,7 @@
       "geodataReconcile": "Applica le zone dei geodati",
       "geodataRefresh": "Aggiorna i geodati",
       "geodataRebuildDerived": "Ricostruisci i dati derivati",
+      "geodataSegmentFormat": "Sostituisci i segmenti di routing illeggibili",
       "geodataChangeArea": "Modifica di zona pianificata",
       "activityDerivedRefresh": "Aggiorna dati di attrezzatura e lift",
       "geodataOfflineMap": "Mappa offline",
@@ -11062,6 +11063,10 @@
         "label": "Ricostruisci i dati derivati ogni mese",
         "description": "Segna per la ricostruzione le zone con dati di routing e ambientali obsoleti: secondo la pianificazione solo quando in Dati è impostato «Mensilmente», sempre se avviato a mano. «Applica zone» la esegue."
       },
+      "geodata_segment_format": {
+        "label": "Sostituisci i segmenti di routing illeggibili",
+        "description": "Scarica o genera di nuovo i segmenti di routing che il router non riesce più a leggere dopo un aggiornamento. I file sostituiti vengono conservati per 30 giorni per consentire il ritorno alla versione precedente."
+      },
       "geodata_change_area": {
         "label": "Modifica di zona pianificata",
         "description": "Modifica o rimuove una zona nel giorno per cui la modifica è stata pianificata nella scheda Dati. Viene poi applicata da «Applica zone»."
@@ -11397,6 +11402,8 @@
       "plannedChangeRefusedUnknown": "Il server l'ha rifiutata senza indicare un motivo noto.",
       "areas_failedLandmarksToo_one": "{{count}} zona su {{total}} non è riuscita, e nemmeno il calcolo dei punti di riferimento; i motivi sono in Dati.",
       "areas_failedLandmarksToo_other": "{{count}} zone su {{total}} non sono riuscite, e nemmeno il calcolo dei punti di riferimento; i motivi sono in Dati.",
+      "segments_not_replaced_one": "{{count}} segmento di routing illeggibile non è stato sostituito; lì BRouter non calcola percorsi. La prossima esecuzione ci riprova. Controlla lo spazio libero su disco e i dettagli. Se il problema resta, passa da «Scarica» a «Costruisci su questo server» o viceversa in Standard del server, oppure rimuovi il routing BRouter dalla zona.",
+      "segments_not_replaced_other": "{{count}} segmenti di routing illeggibili non sono stati sostituiti; lì BRouter non calcola percorsi. La prossima esecuzione ci riprova. Controlla lo spazio libero su disco e i dettagli. Se il problema resta, passa da «Scarica» a «Costruisci su questo server» o viceversa in Standard del server, oppure rimuovi il routing BRouter dalla zona.",
       "offline_cells_failed_one": "{{count}} cella su {{total}} della mappa offline non è riuscita; il motivo è nella mappa offline sotto Dati.",
       "offline_cells_failed_other": "{{count}} celle su {{total}} della mappa offline non sono riuscite; i motivi sono nella mappa offline sotto Dati."
     },

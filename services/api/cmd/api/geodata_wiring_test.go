@@ -90,16 +90,17 @@ func TestRegisterGeodataTasks_GatedUntilAdoption(t *testing.T) {
 	rec := geodata.NewReconciler(geodata.ReconcileConfig{DB: tx, Steps: geodata.StepSet{}})
 	ref := geodata.NewRefresher(geodata.RefreshConfig{DB: tx})
 	reb := geodata.NewDerivedRebuilder(geodata.RebuildDerivedConfig{DB: tx})
+	sf := geodata.NewSegmentFormatter(geodata.SegmentFormatConfig{DB: tx, Steps: geodata.NewSteps(geodata.StepsConfig{DB: tx})})
 	chg := geodata.NewAreaChanger(geodata.ChangeAreaConfig{DB: tx})
 	off := geodata.NewOfflineBuilder(geodata.OfflineConfig{DB: tx})
 	cat := tasks.NewCatalog()
-	registerGeodataTasks(cat.Register, rec, ref, reb, chg, off, gate)
+	registerGeodataTasks(cat.Register, rec, ref, reb, sf, chg, off, gate)
 
 	if _, ok := cat.Lookup("geodata.osm_update"); ok {
 		t.Error("the retired geodata.osm_update is still registered")
 	}
 	var defs []*tasks.Definition
-	for _, key := range []string{geodata.ReconcileKey, geodata.RefreshKey, geodata.RebuildDerivedKey, geodata.ChangeAreaKey,
+	for _, key := range []string{geodata.ReconcileKey, geodata.RefreshKey, geodata.RebuildDerivedKey, geodata.SegmentFormatKey, geodata.ChangeAreaKey,
 		geodata.OfflineMapKey} {
 		def, ok := cat.Lookup(key)
 		if !ok {
@@ -129,6 +130,14 @@ func TestRegisterGeodataTasks_GatedUntilAdoption(t *testing.T) {
 		t.Errorf("rebuild_derived definition = resource %q, builtin %+v, requests %v", rd.Resource, rd.Builtin, rd.Requests)
 	}
 
+	sfd, _ := cat.Lookup(geodata.SegmentFormatKey)
+	if sfd.Resource != tasks.ResourceGeodata || sfd.Builtin == nil || !sfd.Builtin.Required || !sfd.DiskGuard {
+		t.Errorf("segment_format definition = resource %q, builtin %+v, disk guard %v", sfd.Resource, sfd.Builtin, sfd.DiskGuard)
+	}
+	if vs, err := sfd.VolumesFn(t.Context()); err != nil || !slices.Contains(vs, tasks.VolumeBRouter) {
+		t.Errorf("segment_format volumes = %v, %v", vs, err)
+	}
+
 	ca, _ := cat.Lookup(geodata.ChangeAreaKey)
 	if ca.Resource != tasks.ResourceNone || ca.Builtin != nil || ca.MaxRuntime != 15*time.Minute ||
 		!slices.Equal(ca.Retry, []time.Duration{5 * time.Minute, 30 * time.Minute}) ||
@@ -145,7 +154,7 @@ func TestRegisterGeodataTasks_GatedUntilAdoption(t *testing.T) {
 	}
 	// Without a builder (an unusable upstream URL) the run is not offered.
 	bare := tasks.NewCatalog()
-	registerGeodataTasks(bare.Register, rec, ref, reb, chg, nil, gate)
+	registerGeodataTasks(bare.Register, rec, ref, reb, sf, chg, nil, gate)
 	if _, ok := bare.Lookup(geodata.OfflineMapKey); ok {
 		t.Error("offline_map registered without a builder")
 	}
@@ -409,4 +418,49 @@ func TestOfflineGate(t *testing.T) {
 	if g, err = offlineGate(tx, nil)(ctx); err != nil || g.LegacyArchive || g.Unavailable != "" {
 		t.Fatalf("no legacy check: %+v %v", g, err)
 	}
+}
+
+func TestRequestSegmentFormat(t *testing.T) {
+	waits := []time.Duration{0, time.Millisecond, time.Millisecond}
+	for _, tc := range []struct {
+		name               string
+		due                []bool // per check; the last one repeats
+		running, cancelled bool   // after the first request
+		busy               bool   // a run works from the start
+		requestErr         error
+		wantRequests       int
+	}{
+		{name: "readable", due: []bool{false}},
+		{name: "replaced by the first run", due: []bool{true, false}, wantRequests: 1},
+		{name: "lookup file replaced after the start", due: []bool{false, true, false}, wantRequests: 1},
+		{name: "keeps failing", due: []bool{true}, wantRequests: len(waits)},
+		{name: "still running", due: []bool{true}, running: true, wantRequests: 1},
+		{name: "cancelled", due: []bool{true}, cancelled: true, wantRequests: 1},
+		{name: "run of another process", due: []bool{true}, busy: true},
+		{name: "request refused", due: []bool{true}, requestErr: errors.New("no task engine"), wantRequests: len(waits)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			checks, requests := 0, 0
+			requestSegmentFormat(t.Context(), segmentFormatRuns{
+				due: func(context.Context) (bool, error) {
+					d := tc.due[min(checks, len(tc.due)-1)]
+					checks++
+					return d, nil
+				},
+				state: func(context.Context, time.Time) (bool, bool, error) {
+					return tc.busy || (requests > 0 && tc.running), requests > 0 && tc.cancelled, nil
+				},
+				request: func(context.Context) error { requests++; return tc.requestErr },
+			}, waits)
+			if requests != tc.wantRequests {
+				t.Fatalf("requests = %d, want %d", requests, tc.wantRequests)
+			}
+		})
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	requestSegmentFormat(ctx, segmentFormatRuns{
+		due:     func(context.Context) (bool, error) { return true, nil },
+		request: func(context.Context) error { t.Error("requested after the stop"); return nil },
+	}, []time.Duration{time.Hour})
 }

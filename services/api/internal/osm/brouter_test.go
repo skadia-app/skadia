@@ -1,6 +1,7 @@
 package osm
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"os"
@@ -8,6 +9,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/skadia-app/skadia/services/api/internal/osm/osmtest"
 )
 
 // fakeJava replaces runJava. The WayLinker step writes a segment for each
@@ -35,7 +38,7 @@ func fakeJava(t *testing.T, fail string, cells ...string) (calls *[]string, inpu
 				t.Errorf("output %s outside the work dir %s", out, dir)
 			}
 			for _, c := range cells {
-				if err := os.WriteFile(filepath.Join(out, c+".rd5"), []byte("built-"+c), 0o644); err != nil {
+				if err := os.WriteFile(filepath.Join(out, c+".rd5"), builtSegment(c), 0o644); err != nil {
 					return err
 				}
 			}
@@ -44,6 +47,13 @@ func fakeJava(t *testing.T, fail string, cells ...string) (calls *[]string, inpu
 	}
 	t.Cleanup(func() { runJava = old })
 	return &got, &in
+}
+
+// builtSegment is the segment the fake builder writes for a cell.
+func builtSegment(cell string) []byte {
+	b := osmtest.SegmentBody(testLookupVersion, 300, 0)
+	copy(b[200:], "built-"+cell)
+	return b
 }
 
 func noWorkDirs(t *testing.T, dir string) {
@@ -77,7 +87,7 @@ func TestBuildSegmentCellKeepsOnlyTheTargetCell(t *testing.T) {
 	osmium := recordOsmium(t, "")
 	java, input := fakeJava(t, "", "E10_N45", "E5_N45", "E15_N45")
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "E10_N45.rd5"), []byte("downloaded full cell, much larger"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "E10_N45.rd5"), osmtest.SegmentBody(testLookupVersion, 900, 'd'), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	var last [2]int64
@@ -89,12 +99,12 @@ func TestBuildSegmentCellKeepsOnlyTheTargetCell(t *testing.T) {
 	if err != nil {
 		t.Fatalf("build: %v", err)
 	}
-	if res.NoData || res.Bytes != int64(len("built-E10_N45")) {
+	if res.NoData || res.Bytes != int64(len(builtSegment("E10_N45"))) {
 		t.Fatalf("result %+v", res)
 	}
 	// The smaller local build replaces the existing file (no size guard).
-	if b, _ := os.ReadFile(filepath.Join(dir, "E10_N45.rd5")); string(b) != "built-E10_N45" {
-		t.Fatalf("segment content %q", b)
+	if b, _ := os.ReadFile(filepath.Join(dir, "E10_N45.rd5")); !bytes.Equal(b, builtSegment("E10_N45")) {
+		t.Fatalf("segment content: %d bytes", len(b))
 	}
 	for _, other := range []string{"E5_N45.rd5", "E15_N45.rd5"} {
 		if _, err := os.Stat(filepath.Join(dir, other)); !errors.Is(err, os.ErrNotExist) {

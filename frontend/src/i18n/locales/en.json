@@ -1358,6 +1358,7 @@
       "geodataReconcile": "Apply geodata areas",
       "geodataRefresh": "Update geodata",
       "geodataRebuildDerived": "Rebuild derived data",
+      "geodataSegmentFormat": "Replace unreadable routing segments",
       "geodataChangeArea": "Planned area change",
       "activityDerivedRefresh": "Update gear and lift data",
       "geodataOfflineMap": "Offline map",
@@ -11062,6 +11063,10 @@
         "label": "Rebuild derived data monthly",
         "description": "Marks areas with outdated routing and surroundings data for a rebuild: on schedule only when Data is set to \"Monthly\", when started by hand always. \"Apply areas\" carries it out."
       },
+      "geodata_segment_format": {
+        "label": "Replace unreadable routing segments",
+        "description": "Downloads or builds routing segments again that the router can no longer read after an update. The replaced files are kept for 30 days in case you go back to the previous version."
+      },
       "geodata_change_area": {
         "label": "Planned area change",
         "description": "Changes or removes an area on the day the change was planned for in the Data tab. It is then applied by “Apply areas”."
@@ -11397,6 +11402,8 @@
       "plannedChangeRefusedUnknown": "The server refused it without giving a known reason.",
       "areas_failedLandmarksToo_one": "{{count}} of {{total}} areas failed, and so did computing the landmarks; the reasons are under Data.",
       "areas_failedLandmarksToo_other": "{{count}} of {{total}} areas failed, and so did computing the landmarks; the reasons are under Data.",
+      "segments_not_replaced_one": "{{count}} unreadable routing segment could not be replaced; BRouter calculates no routes there. The next run tries again. Check the free disk space and the details. If that does not help, switch between “Download” and “Build on this server” under Server standard, or remove BRouter routing from the area.",
+      "segments_not_replaced_other": "{{count}} unreadable routing segments could not be replaced; BRouter calculates no routes there. The next run tries again. Check the free disk space and the details. If that does not help, switch between “Download” and “Build on this server” under Server standard, or remove BRouter routing from the area.",
       "offline_cells_failed_one": "{{count}} of {{total}} cells of the offline map failed; the offline map under Data shows the reason.",
       "offline_cells_failed_other": "{{count}} of {{total}} cells of the offline map failed; the offline map under Data shows the reasons."
     },

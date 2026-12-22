@@ -468,8 +468,8 @@ func clearCleanupRaw(ctx context.Context, q Querier, kind CellKind, cell string)
 
 // cellFiles returns the files of a cell below its kind's directory dir:
 // for an elevation cell the HGT file and its metadata sidecar, for a routing
-// tile and a segment the file and the temporary file of an interrupted
-// write, for a coverage cell the file in every layer directory (the internal
+// tile and a segment the file and the temporary files of interrupted
+// writes, for a coverage cell the file in every layer directory (the internal
 // inputs beside the layers included). Names come from the parsed cell.
 func cellFiles(dir string, c Cell) ([]string, error) {
 	name, ok := c.FileName()
@@ -479,8 +479,17 @@ func cellFiles(dir string, c Cell) ([]string, error) {
 	switch c.Kind {
 	case KindDEMCell:
 		return []string{filepath.Join(dir, name), filepath.Join(dir, name+".aux.xml")}, nil
-	case KindRoutingTile, KindBRouterSegment:
+	case KindRoutingTile:
 		return []string{filepath.Join(dir, name), filepath.Join(dir, name+".tmp")}, nil
+	case KindBRouterSegment:
+		// Every download has a temporary name of its own; earlier versions
+		// used the first pattern.
+		out := []string{filepath.Join(dir, name), filepath.Join(dir, name+".tmp")}
+		temps, err := filepath.Glob(filepath.Join(dir, c.ID()+".*.rd5.tmp"))
+		if err != nil {
+			return nil, err
+		}
+		return append(out, temps...), nil
 	case KindCoverageTile:
 		layers, err := coverageLayerDirs(dir)
 		if err != nil {
