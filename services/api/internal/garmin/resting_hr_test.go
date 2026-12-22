@@ -2,6 +2,8 @@ package garmin
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -136,6 +138,73 @@ func TestRestingHR_LastOfLocalDayAcrossFiles(t *testing.T) {
 	}
 	if rows[0].RestingHeartRate7dAvg == nil || *rows[0].RestingHeartRate7dAvg != 52 {
 		t.Errorf("RestingHeartRate7dAvg = %v, want 52", rows[0].RestingHeartRate7dAvg)
+	}
+}
+
+func TestStepsImporter_UDSRestingHRSeparation(t *testing.T) {
+	pool := testdb.Open(t)
+	db := &database.DB{Pool: pool}
+	ctx := context.Background()
+
+	userID := uuid.New().String()
+	username := "uds_rhr_" + userID[:8]
+	if _, err := pool.Exec(ctx,
+		`INSERT INTO users (id, username, email, display_name, timezone) VALUES ($1, $2, $3, 'UDS RHR', 'UTC')`,
+		userID, username, username+"@example.test"); err != nil {
+		t.Fatalf("insert test user: %v", err)
+	}
+	t.Cleanup(func() {
+		if _, err := pool.Exec(context.Background(), `DELETE FROM health_daily_summary WHERE user_id=$1`, userID); err != nil {
+			t.Errorf("clean up health_daily_summary: %v", err)
+		}
+		if _, err := pool.Exec(context.Background(), `DELETE FROM users WHERE id=$1`, userID); err != nil {
+			t.Errorf("clean up users: %v", err)
+		}
+	})
+
+	dir := t.TempDir()
+	udsDir := filepath.Join(dir, "DI_CONNECT", "DI-Connect-Aggregator")
+	if err := os.MkdirAll(udsDir, 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	payload := `[
+		{"calendarDate":"2026-06-15","totalSteps":8000,"currentDayRestingHeartRate":49,"restingHeartRate":53},
+		{"calendarDate":"2026-06-16","totalSteps":7500,"restingHeartRate":54}
+	]`
+	if err := os.WriteFile(filepath.Join(udsDir, "UDSFile_2026-06-01_2026-06-30.json"), []byte(payload), 0o644); err != nil {
+		t.Fatalf("write UDS: %v", err)
+	}
+
+	src := NewDirSource(dir)
+	imp := &StepsImporter{}
+	res := &ImportResult{}
+	imported := imp.importUDS(ctx, ImportParams{DB: db, Source: src, UserID: userID}, "2026-06-30", res)
+	if imported != 2 {
+		t.Fatalf("imported = %d, want 2 (errors=%v)", imported, res.Errors)
+	}
+
+	rows, err := db.GetHealthDailySummaries(ctx, userID, "2026-06-15", "2026-06-16")
+	if err != nil {
+		t.Fatalf("GetHealthDailySummaries: %v", err)
+	}
+	if len(rows) != 2 {
+		t.Fatalf("got %d rows, want 2", len(rows))
+	}
+
+	// Day 1: daily = 49, 7d reference = 53.
+	if rows[0].RestingHeartRate == nil || *rows[0].RestingHeartRate != 49 {
+		t.Errorf("2026-06-15 RestingHeartRate = %v, want 49", rows[0].RestingHeartRate)
+	}
+	if rows[0].RestingHeartRate7dAvg == nil || *rows[0].RestingHeartRate7dAvg != 53 {
+		t.Errorf("2026-06-15 RestingHeartRate7dAvg = %v, want 53", rows[0].RestingHeartRate7dAvg)
+	}
+
+	// Day 2: daily must stay nil when only restingHeartRate (7d mean) is present.
+	if rows[1].RestingHeartRate != nil {
+		t.Errorf("2026-06-16 RestingHeartRate = %d, want nil (7d mean must not be stored as daily RHR)", *rows[1].RestingHeartRate)
+	}
+	if rows[1].RestingHeartRate7dAvg == nil || *rows[1].RestingHeartRate7dAvg != 54 {
+		t.Errorf("2026-06-16 RestingHeartRate7dAvg = %v, want 54", rows[1].RestingHeartRate7dAvg)
 	}
 }
 

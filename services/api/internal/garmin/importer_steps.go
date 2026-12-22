@@ -1,6 +1,7 @@
 package garmin
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -117,20 +118,23 @@ func parseBodyBattery(raw json.RawMessage) (min, max *int) {
 
 // garminUDSRecord matches UDSFile_*.json items.
 type garminUDSRecord struct {
-	CalendarDate        string          `json:"calendarDate"`
-	TotalSteps          *int            `json:"totalSteps"`
-	DailyStepGoal       *int            `json:"dailyStepGoal"`
-	RestingHeartRate    *int            `json:"restingHeartRate"`
-	MinHeartRate        *int            `json:"minHeartRate"`
-	MaxHeartRate        *int            `json:"maxHeartRate"`
-	TotalKilocalories   *float64        `json:"totalKilocalories"`
-	ActiveKilocalories  *float64        `json:"activeKilocalories"`
-	BmrKilocalories     *float64        `json:"bmrKilocalories"`
-	TotalDistanceMeters *float64        `json:"totalDistanceMeters"`
-	HighlyActiveSeconds *int            `json:"highlyActiveSeconds"`
-	ActiveSeconds       *int            `json:"activeSeconds"`
-	AllDayStress        json.RawMessage `json:"allDayStress"`
-	BodyBattery         json.RawMessage `json:"bodyBattery"`
+	CalendarDate               string          `json:"calendarDate"`
+	IncludesWellnessData       *bool           `json:"includesWellnessData"`
+	TotalSteps                 *int            `json:"totalSteps"`
+	DailyStepGoal              *int            `json:"dailyStepGoal"`
+	CurrentDayRestingHeartRate *int            `json:"currentDayRestingHeartRate"` // Daily resting HR for this calendar date
+	RestingHeartRate           *int            `json:"restingHeartRate"`           // Platform 7-day rolling mean (reference only)
+	MinHeartRate               *int            `json:"minHeartRate"`
+	MaxHeartRate               *int            `json:"maxHeartRate"`
+	TotalKilocalories          *float64        `json:"totalKilocalories"`
+	ActiveKilocalories         *float64        `json:"activeKilocalories"`
+	BmrKilocalories            *float64        `json:"bmrKilocalories"`
+	TotalDistanceMeters        *float64        `json:"totalDistanceMeters"`
+	HighlyActiveSeconds        *int            `json:"highlyActiveSeconds"`
+	ActiveSeconds              *int            `json:"activeSeconds"`
+	AllDayStress               json.RawMessage `json:"allDayStress"`
+	BodyBattery                json.RawMessage `json:"bodyBattery"`
+	Hydration                  json.RawMessage `json:"hydration"`
 }
 
 // garminSleepRecord matches *_sleepData.json items.
@@ -216,12 +220,6 @@ type garminTrainingLoad struct {
 type garminFitnessAge struct {
 	AsOfDateGmt   string  `json:"asOfDateGmt"`   // "2026-03-01T00:00:00.0"
 	CurrentBioAge float64 `json:"currentBioAge"` // fitness age in years
-}
-
-// garminHydrationLog matches DI-Connect-Aggregator/HydrationLogFile_*.json items.
-type garminHydrationLog struct {
-	CalendarDate string  `json:"calendarDate"` // "YYYY-MM-DD"
-	ValueInML    float64 `json:"valueInML"`    // intake in ml (0 for sweat-loss entries)
 }
 
 type healthPosition struct {
@@ -381,11 +379,99 @@ func (s *StepsImporter) Import(ctx context.Context, params ImportParams) (*Impor
 	result.Imported += s.importTrainingReadiness(ctx, params, state, result)
 	result.Imported += s.importTrainingLoad(ctx, params, state, result)
 	result.Imported += s.importFitnessAge(ctx, params, state, result)
-	result.Imported += s.importHydration(ctx, params, state, result)
 
 	// Monitoring FIT files (HRV, Ruhepuls) sind jetzt im separaten MonitoringFITImporter.
 
 	return result, ctx.Err()
+}
+
+func validBPM(v *int) *int {
+	if v == nil || !validRestingHR(*v) {
+		return nil
+	}
+	return v
+}
+
+// summary converts the daily record of the export.
+func (rec *garminUDSRecord) summary(userID, state string) *model.HealthDailySummary {
+	bbMin, bbMax := parseBodyBattery(rec.BodyBattery)
+	hydrationML, hydrationGoalML := parseHydration(rec.Hydration)
+	return &model.HealthDailySummary{
+		Origin:                model.HealthOrigin{ExportState: state},
+		UserID:                userID,
+		CalendarDate:          rec.CalendarDate,
+		TotalSteps:            rec.TotalSteps,
+		StepGoal:              rec.DailyStepGoal,
+		RestingHeartRate:      validBPM(rec.CurrentDayRestingHeartRate),
+		RestingHeartRate7dAvg: validBPM(rec.RestingHeartRate),
+		MinHeartRate:          rec.MinHeartRate,
+		MaxHeartRate:          rec.MaxHeartRate,
+		TotalCalories:         rec.TotalKilocalories,
+		ActiveCalories:        rec.ActiveKilocalories,
+		BmrCalories:           rec.BmrKilocalories,
+		TotalDistanceM:        rec.TotalDistanceMeters,
+		HighlyActiveSeconds:   rec.HighlyActiveSeconds,
+		ActiveSeconds:         rec.ActiveSeconds,
+		StressAvg:             parseStressAverage(rec.AllDayStress),
+		BodyBatteryMin:        bbMin,
+		BodyBatteryMax:        bbMax,
+		HydrationML:           hydrationML,
+		HydrationGoalML:       hydrationGoalML,
+		SourceType:            "garmin",
+	}
+}
+
+// hasReadings reports whether the day has a value that was measured or entered.
+// Goals and the basal metabolic rate exist without either.
+func hasReadings(s *model.HealthDailySummary) bool {
+	for _, v := range []*int{s.TotalSteps, s.RestingHeartRate, s.RestingHeartRate7dAvg, s.MinHeartRate, s.MaxHeartRate, s.HighlyActiveSeconds, s.ActiveSeconds, s.BodyBatteryMin, s.BodyBatteryMax} {
+		if v != nil && *v > 0 {
+			return true
+		}
+	}
+	for _, v := range []*float64{s.ActiveCalories, s.TotalDistanceM, s.StressAvg, s.HydrationML} {
+		if v != nil && *v > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+func parseStressAverage(raw json.RawMessage) *float64 {
+	var allDayStress struct {
+		AggregatorList []struct {
+			Type               string  `json:"type"`
+			AverageStressLevel float64 `json:"averageStressLevel"`
+		} `json:"aggregatorList"`
+	}
+	if len(raw) == 0 || json.Unmarshal(raw, &allDayStress) != nil {
+		return nil
+	}
+	for _, agg := range allDayStress.AggregatorList {
+		if agg.Type == "TOTAL" {
+			return &agg.AverageStressLevel
+		}
+	}
+	return nil
+}
+
+// parseHydration returns the amount of the day and its goal. Zero means unknown.
+func parseHydration(raw json.RawMessage) (amountML, goalML *float64) {
+	var hydration struct {
+		ValueInML    *float64 `json:"valueInML"`
+		GoalInML     *float64 `json:"goalInML"`
+		BaseGoalInML *float64 `json:"baseGoalInML"`
+	}
+	if len(raw) == 0 || json.Unmarshal(raw, &hydration) != nil {
+		return nil, nil
+	}
+	positive := func(v *float64) *float64 {
+		if v == nil || *v <= 0 {
+			return nil
+		}
+		return v
+	}
+	return positive(hydration.ValueInML), cmp.Or(positive(hydration.GoalInML), positive(hydration.BaseGoalInML))
 }
 
 func (s *StepsImporter) importUDS(ctx context.Context, params ImportParams, state string, result *ImportResult) int {
@@ -433,48 +519,9 @@ func (s *StepsImporter) importUDS(ctx context.Context, params ImportParams, stat
 				pos.fail(result, "uds", failure)
 				continue
 			}
-
-			// Parse stress average from allDayStress.aggregatorList
-			var stressAvg *float64
-			if len(rec.AllDayStress) > 0 && string(rec.AllDayStress) != "null" {
-				var allDayStress struct {
-					AggregatorList []struct {
-						Type               string  `json:"type"`
-						AverageStressLevel float64 `json:"averageStressLevel"`
-					} `json:"aggregatorList"`
-				}
-				if err := json.Unmarshal(rec.AllDayStress, &allDayStress); err == nil {
-					for _, agg := range allDayStress.AggregatorList {
-						if agg.Type == "TOTAL" {
-							v := agg.AverageStressLevel
-							stressAvg = &v
-							break
-						}
-					}
-				}
-			}
-
-			bbMin, bbMax := parseBodyBattery(rec.BodyBattery)
-
-			summary := &model.HealthDailySummary{
-				Origin:              model.HealthOrigin{ExportState: state},
-				UserID:              params.UserID,
-				CalendarDate:        rec.CalendarDate,
-				TotalSteps:          rec.TotalSteps,
-				StepGoal:            rec.DailyStepGoal,
-				RestingHeartRate:    rec.RestingHeartRate,
-				MinHeartRate:        rec.MinHeartRate,
-				MaxHeartRate:        rec.MaxHeartRate,
-				TotalCalories:       rec.TotalKilocalories,
-				ActiveCalories:      rec.ActiveKilocalories,
-				BmrCalories:         rec.BmrKilocalories,
-				TotalDistanceM:      rec.TotalDistanceMeters,
-				HighlyActiveSeconds: rec.HighlyActiveSeconds,
-				ActiveSeconds:       rec.ActiveSeconds,
-				StressAvg:           stressAvg,
-				BodyBatteryMin:      bbMin,
-				BodyBatteryMax:      bbMax,
-				SourceType:          "garmin",
+			summary := rec.summary(params.UserID, state)
+			if rec.IncludesWellnessData != nil && !*rec.IncludesWellnessData && !hasReadings(summary) {
+				continue // A placeholder day.
 			}
 
 			if err := params.DB.UpsertHealthDailySummary(ctx, summary); err != nil {
@@ -487,6 +534,8 @@ func (s *StepsImporter) importUDS(ctx context.Context, params ImportParams, stat
 
 		total += fileImported
 		switch {
+		case failure == nil && fileImported == 0:
+			tracker.Skipped(ctx, "no wellness data", nil)
 		case failure == nil:
 			tracker.Completed(ctx, "")
 		case fileImported == 0:
@@ -884,48 +933,5 @@ func (s *StepsImporter) importFitnessAge(ctx context.Context, params ImportParam
 		total++
 	}
 	slog.Info("garmin health: imported fitness age records", "count", total)
-	return total
-}
-
-func (s *StepsImporter) importHydration(ctx context.Context, params ImportParams, state string, result *ImportResult) int {
-	// Per-day valueInML entries are aggregated and saved to health_daily_summary.hydration_ml.
-	// Only entries with valueInML > 0 (actual intake, not sweat-loss) are counted.
-	records := readJSONFiles[garminHydrationLog](ctx, params.Source, "DI-Connect-Aggregator/HydrationLogFile_*.json", "hydration", result)
-
-	type dayTotal struct {
-		first healthPosition
-		ml    float64
-	}
-	hydrationByDate := map[string]*dayTotal{}
-	var days []string
-	for pos, rec := range records {
-		if rec.CalendarDate == "" || rec.ValueInML <= 0 {
-			continue
-		}
-		if hydrationByDate[rec.CalendarDate] == nil {
-			hydrationByDate[rec.CalendarDate] = &dayTotal{first: pos}
-			days = append(days, rec.CalendarDate)
-		}
-		hydrationByDate[rec.CalendarDate].ml += rec.ValueInML
-	}
-
-	total := 0
-	for _, calDate := range days {
-		day := hydrationByDate[calDate]
-		pos, ml := day.first, day.ml
-		summary := &model.HealthDailySummary{
-			Origin:       model.HealthOrigin{ExportState: state},
-			UserID:       params.UserID,
-			CalendarDate: calDate,
-			HydrationML:  &ml,
-			SourceType:   "garmin",
-		}
-		if err := params.DB.UpsertHealthDailySummary(ctx, summary); err != nil {
-			pos.fail(result, "hydration", err)
-			continue
-		}
-		total++
-	}
-	slog.Info("garmin health: imported hydration records", "count", total)
 	return total
 }

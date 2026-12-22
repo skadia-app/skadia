@@ -10,10 +10,86 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/muktihari/fit/profile/mesgdef"
+	"github.com/muktihari/fit/profile/typedef"
+	"github.com/muktihari/fit/proto"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 )
+
+func TestStepsImporter_UDSHydrationAndWellnessFilter(t *testing.T) {
+	pool := testdb.Open(t)
+	db := &database.DB{Pool: pool}
+	ctx := context.Background()
+
+	userID := uuid.New().String()
+	username := "uds_hyd_" + userID[:8]
+	if _, err := pool.Exec(ctx,
+		`INSERT INTO users (id, username, email, display_name, timezone) VALUES ($1, $2, $3, 'UDS Hyd', 'UTC')`,
+		userID, username, username+"@example.test"); err != nil {
+		t.Fatalf("insert test user: %v", err)
+	}
+	t.Cleanup(func() {
+		if _, err := pool.Exec(context.Background(), `DELETE FROM health_daily_summary WHERE user_id=$1`, userID); err != nil {
+			t.Errorf("clean up health_daily_summary: %v", err)
+		}
+		if _, err := pool.Exec(context.Background(), `DELETE FROM users WHERE id=$1`, userID); err != nil {
+			t.Errorf("clean up users: %v", err)
+		}
+	})
+
+	dir := t.TempDir()
+	aggDir := filepath.Join(dir, "DI_CONNECT", "DI-Connect-Aggregator")
+	if err := os.MkdirAll(aggDir, 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	uds := `[
+		{
+			"calendarDate": "2026-06-15",
+			"includesWellnessData": true,
+			"totalSteps": 9100,
+			"hydration": {"valueInML": 1850, "goalInML": 2400}
+		},
+		{
+			"calendarDate": "2026-06-16",
+			"includesWellnessData": false,
+			"totalSteps": null,
+			"dailyStepGoal": 8000,
+			"bmrKilocalories": 1700,
+			"hydration": {"goalInML": 2400}
+		},
+		{
+			"calendarDate": "2026-06-17",
+			"includesWellnessData": false,
+			"hydration": {"valueInML": 1500}
+		}
+	]`
+	if err := os.WriteFile(filepath.Join(aggDir, "UDSFile_2026-06-01_2026-06-30.json"), []byte(uds), 0o644); err != nil {
+		t.Fatalf("write UDS: %v", err)
+	}
+
+	imp := &StepsImporter{}
+	res := &ImportResult{}
+	imported := imp.importUDS(ctx, ImportParams{DB: db, Source: NewDirSource(dir), UserID: userID}, "2099-01-01", res)
+	if imported != 2 {
+		t.Fatalf("imported = %d, want 2 (a day without any reading must be skipped)", imported)
+	}
+
+	rows, err := db.GetHealthDailySummaries(ctx, userID, "2026-06-15", "2026-06-17")
+	if err != nil {
+		t.Fatalf("GetHealthDailySummaries: %v", err)
+	}
+	if len(rows) != 2 || rows[0].CalendarDate != "2026-06-15" || rows[1].CalendarDate != "2026-06-17" {
+		t.Fatalf("rows = %+v, want 2026-06-15 and 2026-06-17", rows)
+	}
+	if rows[0].HydrationML == nil || *rows[0].HydrationML != 1850 {
+		t.Errorf("HydrationML = %v, want 1850", rows[0].HydrationML)
+	}
+	if rows[0].HydrationGoalML == nil || *rows[0].HydrationGoalML != 2400 {
+		t.Errorf("HydrationGoalML = %v, want 2400", rows[0].HydrationGoalML)
+	}
+}
 
 func TestStepsImporter_SleepSubScores(t *testing.T) {
 	pool := testdb.Open(t)
@@ -413,6 +489,28 @@ const (
 	hydrationLog = "DI_CONNECT/DI-Connect-Aggregator/HydrationLogFile_A.json"
 )
 
+// The daily total of the export is the only source. Log files hold sweat loss.
+func TestStepsImporter_HydrationFromDailyTotal(t *testing.T) {
+	p := healthJSONUser(t)
+	newer := map[string]string{
+		udsFile:      `[{"calendarDate":"2026-06-15","hydration":{"valueInML":2000,"baseGoalInML":2500}},{"calendarDate":"2026-06-20"}]`,
+		hydrationLog: `[{"calendarDate":"2026-06-15","valueInML":900},{"calendarDate":"2026-06-16","valueInML":200}]`,
+	}
+	older := map[string]string{udsFile: `[{"calendarDate":"2026-06-15","hydration":{"valueInML":1500,"goalInML":0}},{"calendarDate":"2026-06-16"}]`}
+	for _, archive := range []map[string]string{newer, older, newer} {
+		if errs := runJSONArchive(t, p, archive); len(errs) > 0 {
+			t.Fatal(errs)
+		}
+		rows, err := p.DB.GetHealthDailySummaries(t.Context(), p.UserID, "2026-06-15", "2026-06-16")
+		if err != nil || len(rows) == 0 || rows[0].HydrationML == nil || *rows[0].HydrationML != 2000 || *rows[0].HydrationGoalML != 2500 {
+			t.Fatalf("hydration: %+v %v", rows, err)
+		}
+		if len(rows) > 1 && rows[1].HydrationML != nil {
+			t.Fatalf("log file counted: %v", *rows[1].HydrationML)
+		}
+	}
+}
+
 // A complete older export must not undo a newer partial one.
 func TestStepsImporter_NewerExportWins(t *testing.T) {
 	newer := map[string]string{weightFile: `[
@@ -469,6 +567,45 @@ func TestStepsImporter_LastTrainingLoadOfDay(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// The export of a running day holds an interim value. The device file of the
+// evening replaces it, the next export settles it.
+func TestRestingHR_ProvisionalOnExportDay(t *testing.T) {
+	noon := map[string]string{udsFile: `[{"calendarDate":"2026-06-15","currentDayRestingHeartRate":52,"restingHeartRate":53}]`}
+	later := map[string]string{udsFile: `[{"calendarDate":"2026-06-15","currentDayRestingHeartRate":47,"restingHeartRate":51},{"calendarDate":"2026-06-22"}]`}
+	evening := mesgdef.NewMonitoringHrData(nil)
+	evening.Timestamp = time.Date(2026, 6, 15, 20, 0, 0, 0, time.UTC)
+	evening.CurrentDayRestingHeartRate = 48
+	raw, err := encodeSyntheticFIT([]proto.Message{syntheticFileID(typedef.FileMonitoringB, evening.Timestamp), evening.ToMesg(nil)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := healthJSONUser(t)
+	device := func() {
+		t.Helper()
+		if err := processMonitoringBFIT(t.Context(), p.DB, nil, raw, p.UserID, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	export := func(archive map[string]string) func() {
+		return func() {
+			t.Helper()
+			if errs := runJSONArchive(t, p, archive); len(errs) > 0 {
+				t.Fatal(errs)
+			}
+		}
+	}
+	for i, step := range []struct {
+		write func()
+		want  int
+	}{{export(noon), 52}, {device, 48}, {export(noon), 48}, {export(later), 47}, {device, 47}, {export(noon), 47}} {
+		step.write()
+		day, err := p.DB.GetHealthDailySummaries(t.Context(), p.UserID, "2026-06-15", "2026-06-15")
+		if err != nil || len(day) != 1 || day[0].RestingHeartRate == nil || *day[0].RestingHeartRate != step.want {
+			t.Fatalf("step %d: want %d, got %+v %v", i, step.want, day, err)
+		}
 	}
 }
 
