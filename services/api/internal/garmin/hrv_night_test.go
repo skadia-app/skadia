@@ -1,7 +1,9 @@
 package garmin
 
 import (
+	"context"
 	"encoding/json"
+	"io"
 	"slices"
 	"testing"
 	"time"
@@ -11,6 +13,8 @@ import (
 	"github.com/muktihari/fit/profile/mesgdef"
 	"github.com/muktihari/fit/profile/typedef"
 	"github.com/muktihari/fit/proto"
+
+	"github.com/skadia-app/skadia/services/api/internal/shadowfs"
 )
 
 func syntheticHRVValue(ts time.Time, ms uint16) proto.Message {
@@ -118,5 +122,41 @@ func TestMetricsFIT_AcclimationIsNoHRV(t *testing.T) {
 	}
 	if got := parseMetricsFIT(raw, "user-1"); got == nil || len(got.HRVNightValues) != 0 || len(got.HRVSnapshots) != 0 {
 		t.Errorf("acclimation read as HRV: %+v", got)
+	}
+}
+
+// archiveOnly records the files handed to the archive.
+type archiveOnly struct {
+	shadowfs.ShadowFS
+	files []shadowfs.FileEntry
+}
+
+func (a *archiveOnly) Put(_ context.Context, entry shadowfs.FileEntry, _ io.Reader) (shadowfs.FileRecord, error) {
+	a.files = append(a.files, entry)
+	return shadowfs.FileRecord{}, nil
+}
+
+func TestMonitorMain_StoresStatusWithoutWeeklyMean(t *testing.T) {
+	p := healthJSONUser(t)
+	at := time.Date(2026, 6, 15, 9, 0, 0, 0, time.UTC)
+	status := mesgdef.NewHrvStatusSummary(nil)
+	status.Timestamp, status.LastNightAverage = at, 48*128
+	raw, err := encodeSyntheticFIT([]proto.Message{syntheticFileID(typedef.File(68), at), status.ToMesg(nil)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	archive := &archiveOnly{}
+	if err := processMonitorMainFIT(t.Context(), p.DB, archive, raw, p.UserID); err != nil {
+		t.Fatal(err)
+	}
+	if len(archive.files) != 1 {
+		t.Errorf("archived %d files, want 1", len(archive.files))
+	}
+	entries, err := p.DB.GetHealthHRV(t.Context(), p.UserID, "2026-06-15", "2026-06-15")
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("%d entries, want the night mean only (%v)", len(entries), err)
+	}
+	if e := entries[0]; !e.IsDayValue || *e.RmssdMS != 48 || e.WeeklyAvgMS != nil {
+		t.Errorf("entry %+v", e)
 	}
 }

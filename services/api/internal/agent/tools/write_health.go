@@ -91,7 +91,20 @@ func executeRecordHealthMetric(ctx context.Context, deps *WriteExecutionDeps, us
 		if err := deps.DB.UpsertHealthHRVSnapshotTx(ctx, deps.Tx, entry); err != nil {
 			return nil, err
 		}
-		return map[string]any{"affected_id": measuredAt.UTC().Format(time.RFC3339), "metric_kind": args.MetricKind, "status": "ok", "rmssd_ms": entry.RmssdMS}, nil
+		result := map[string]any{"affected_id": measuredAt.UTC().Format(time.RFC3339), "metric_kind": args.MetricKind, "status": "ok", "rmssd_ms": entry.RmssdMS}
+		zone, err := deps.DB.AccountTimeZone(ctx, userID)
+		if err != nil {
+			return nil, err
+		}
+		counts, err := database.IsHRVDayValue(ctx, deps.Tx, userID, zone, entry.MeasuredAtUTC)
+		if err != nil {
+			return nil, err
+		}
+		result["is_day_value"] = counts
+		if !counts {
+			result["note"] = "Saved as a single reading. Another reading, usually the mean of the night, remains the HRV value of that day."
+		}
+		return result, nil
 	case "sleep_hours":
 		if args.TotalMinutes == nil || *args.TotalMinutes <= 0 {
 			return nil, fmt.Errorf("INVALID_VALUE")

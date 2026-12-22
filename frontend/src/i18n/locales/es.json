@@ -4938,9 +4938,9 @@
     "stageTooltip": "{{stage}}: {{duration}}"
   },
   "healthOverview": {
-    "stepsToday": "Pasos hoy",
+    "steps": "Pasos",
     "goal": "Objetivo: {{value}}",
-    "sleepLastNight": "Sueño de anoche",
+    "sleep": "Sueño",
     "score": "Score: {{value}}",
     "noMeasurement": "Sin medición",
     "weight": "Peso",
@@ -5147,6 +5147,13 @@
     "goal": "Objetivo: {{value}}",
     "score": "Score: {{value}}",
     "sevenDayAverage": "Media 7 días",
+    "hrvDayValue": "Valor del día (RMSSD)",
+    "hrvOtherReadings": "Otras mediciones",
+    "hrvKinds": {
+      "snapshot": "Medición (RMSSD)",
+      "nightAverage": "Media de la noche (RMSSD)",
+      "weeklyAverage": "Media semanal de HRV de la plataforma"
+    },
     "weight": "Peso",
     "bodyFat": "Grasa corporal",
     "atlShortTerm": "ATL (corto plazo)",
@@ -8597,6 +8604,7 @@
     }
   },
   "calendar": {
+    "hrvWeeklyShort": "media 7 d",
     "title": "Calendario",
     "healthData": "Datos de salud",
     "week": "Semana",
@@ -9501,7 +9509,7 @@
     },
     "hrvAnalysis": {
       "title": "Análisis HRV",
-      "subtitle": "Tendencia RMSSD con detección de anomalías",
+      "subtitle": "Media semanal de la plataforma con detección de anomalías",
       "anomaly": "Anomalía",
       "anomalyCount_one": "{{count}} anomalía",
       "anomalyCount_other": "{{count}} anomalías",
@@ -9514,7 +9522,7 @@
     },
     "hrvCorrelation": {
       "title": "Correlación HRV",
-      "subtitle": "HRV vs. Training Stress (TSS del día anterior)",
+      "subtitle": "Media semanal de HRV vs. Training Stress (TSS del día anterior)",
       "xAxis": "TSS (día anterior)",
       "dataPoints_one": "{{count}} punto de datos",
       "dataPoints_other": "{{count}} puntos de datos",
@@ -9545,7 +9553,7 @@
       "noData": "No hay métricas de salud disponibles",
       "metrics": {
         "rhr": "Frecuencia cardiaca en reposo",
-        "hrvRmssd": "HRV (RMSSD)",
+        "hrvRmssd": "Media semanal de HRV",
         "sleepDuration": "Duración del sueño",
         "sleepScore": "Calidad del sueño",
         "weight": "Peso",

@@ -16,7 +16,7 @@ describe('HealthOverviewCards', () => {
     await i18n.changeLanguage('en')
 
     const data: HealthOverview = {
-      weight: {
+      latest_weight: {
         user_id: 'user-1',
         measured_at_utc: '2026-05-31T00:00:00Z',
         weight_g: 70_000,
@@ -39,7 +39,7 @@ describe('HealthOverviewCards', () => {
     await i18n.changeLanguage('de')
 
     const data: HealthOverview = {
-      readiness: {
+      latest_readiness: {
         user_id: 'user-1',
         calendar_date: '2026-05-31',
         score: 72,
@@ -61,5 +61,33 @@ describe('HealthOverviewCards', () => {
 
     expect(screen.getByText(i18n.t('healthReadiness.levels.unknown'))).toBeInTheDocument()
     expect(document.body).not.toHaveTextContent('BACKEND_ADDED_LEVEL')
+  })
+
+  it('names the kind and the day of the latest HRV', async () => {
+    await i18n.changeLanguage('en')
+    const hrv = {
+      user_id: 'example',
+      measured_at_utc: '2020-06-15T00:00:00Z',
+      calendar_date: '2020-06-16',
+      series_kind: 'weekly_avg' as const,
+      weekly_avg_ms: 55.4,
+      is_day_value: false,
+      rmssd_ms: null,
+      sdrr_ms: null,
+      time_of_day: null,
+      source_type: 'garmin',
+    }
+    const { rerender } = render(<HealthOverviewCards data={{ latest_hrv: hrv }} />)
+    expect(screen.getByText('55 ms')).toBeInTheDocument()
+    expect(screen.getByText(i18n.t('healthCharts.hrvKinds.weeklyAverage'))).toBeInTheDocument()
+    expect(screen.getByText('Jun 16, 2020')).toBeInTheDocument()
+
+    rerender(
+      <HealthOverviewCards
+        data={{ latest_hrv: { ...hrv, series_kind: 'night_avg', rmssd_ms: 48, is_day_value: true } }}
+      />,
+    )
+    expect(screen.getByText('48 ms')).toBeInTheDocument()
+    expect(screen.getByText(i18n.t('healthCharts.hrvKinds.nightAverage'))).toBeInTheDocument()
   })
 })

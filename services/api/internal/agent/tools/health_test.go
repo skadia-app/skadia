@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/skadia-app/skadia/services/api/internal/agent"
 	"github.com/skadia-app/skadia/services/api/internal/database"
@@ -148,12 +149,12 @@ func TestGetHealthStatusReadsRequestedAspectOnly(t *testing.T) {
 	})
 	if _, err := pool.Exec(ctx, `
 		INSERT INTO health_snapshots (user_id, measured_at_utc, rmssd_ms, sdrr_ms, extra_data)
-		VALUES ($1::uuid, $2, 50, 70, '{"weekly_avg": 48, "status": "balanced"}'::jsonb)
+		VALUES ($1::uuid, $2, 50, 70, '{"weekly_avg_ms": 48, "hrv_status": "balanced"}'::jsonb)
 	`, userID, time.Now().UTC()); err != nil {
 		t.Fatalf("insert health_snapshots: %v", err)
 	}
 
-	got, err := getHealthStatus(ctx, pool, userID, getHealthStatusArgs{Aspect: "hrv", Days: 30})
+	got, err := getHealthStatus(ctx, pool, userID, "UTC", getHealthStatusArgs{Aspect: "hrv", Days: 30})
 	if err != nil {
 		t.Fatalf("getHealthStatus: %v", err)
 	}
@@ -165,8 +166,11 @@ func TestGetHealthStatusReadsRequestedAspectOnly(t *testing.T) {
 		t.Fatalf("avg_rmssd = %#v, want 50", hrv["avg_rmssd"])
 	}
 	latest := hrv["latest"].(map[string]any)
-	if latest["status"] != "balanced" {
-		t.Fatalf("latest status = %#v, want balanced", latest["status"])
+	if latest["hrv_status"] != "balanced" {
+		t.Fatalf("latest status = %#v, want balanced", latest["hrv_status"])
+	}
+	if weekly := hrv["platform_weekly_avgs"].([]map[string]any); len(weekly) != 1 || weekly[0]["weekly_avg_ms"] != 48.0 {
+		t.Fatalf("weekly means = %#v", weekly)
 	}
 }
 
@@ -286,7 +290,7 @@ func TestGetHealthStatusRestingHeartRate(t *testing.T) {
 		userID, before, yesterday, today); err != nil {
 		t.Fatal(err)
 	}
-	status, err := getHealthStatus(t.Context(), pool, userID, getHealthStatusArgs{Aspect: "resting_hr"})
+	status, err := getHealthStatus(t.Context(), pool, userID, "UTC", getHealthStatusArgs{Aspect: "resting_hr"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -299,5 +303,41 @@ func TestGetHealthStatusRestingHeartRate(t *testing.T) {
 		`{"date":"` + today + `","platform_7d_avg_bpm":52,"resting_hr_bpm":null,"resting_hr_origin":null}]`
 	if string(got) != want {
 		t.Errorf("got  %s\nwant %s", got, want)
+	}
+}
+
+// A single entry does not replace the mean of the night, a confirmed one does.
+func TestRecordHealthMetricReportsHRVDayValue(t *testing.T) {
+	pool := testdb.Open(t)
+	userID := "00000000-0000-0000-0000-0000000aa206"
+	insertToolTestUser(t, pool, userID, "agent-health-hrv-day")
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), `DELETE FROM health_snapshots WHERE user_id = $1`, userID)
+	})
+	if _, err := pool.Exec(t.Context(), `INSERT INTO health_snapshots (user_id, measured_at_utc, rmssd_ms, source_type)
+		VALUES ($1, '2026-05-12T05:00:00Z', 48, 'garmin_fit')`, userID); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		args string
+		want bool
+	}{
+		{`{"metric_kind":"hrv_rmssd","recorded_at_iso":"2026-05-12T07:00:00Z","value_ms":61}`, false},
+		{`{"metric_kind":"hrv_rmssd","recorded_at_iso":"2026-05-12T07:00:00Z","value_ms":61,"override":true}`, true},
+	} {
+		err := pgx.BeginFunc(t.Context(), pool, func(tx pgx.Tx) error {
+			got, err := executeRecordHealthMetric(t.Context(), &WriteExecutionDeps{Deps: &Deps{DB: &database.DB{Pool: pool}}, Tx: tx}, userID, json.RawMessage(tc.args))
+			if err != nil {
+				return err
+			}
+			result := got.(map[string]any)
+			if _, noted := result["note"]; result["is_day_value"] != tc.want || noted == tc.want {
+				t.Errorf("%s: %v", tc.args, result)
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
 	}
 }
