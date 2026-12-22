@@ -2,6 +2,8 @@ package database
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -13,6 +15,7 @@ import (
 	"testing"
 
 	"github.com/skadia-app/skadia/services/api/internal/model"
+	"github.com/skadia-app/skadia/services/api/internal/sport"
 )
 
 // segmentAccessWriters lists the functions that change who may see an
@@ -213,4 +216,99 @@ func assertSegmentVersionVisibility(t *testing.T, db *DB, segmentID, want string
 	if visibility != want || total != versions || matching != versions {
 		t.Fatalf("segment is %s with %d of %d versions %s, want %s in all %d", visibility, matching, total, want, want, versions)
 	}
+}
+
+func TestUpdateSegmentAccessKeepsVersion(t *testing.T) {
+	db, ownerID := segmentPRTestDB(t)
+	ctx := t.Context()
+	scope := createTargetObjectAccessScope(t, db, ownerID, insertObjectAccessTestUser(t, db))
+	t.Cleanup(func() {
+		_, _ = db.Pool.Exec(context.Background(), `DELETE FROM segments WHERE created_by = $1`, ownerID)
+	})
+	line, err := db.CreateSegment(ctx, ownerID, objectAccessSegmentCreate("access update line", "public", nil))
+	if err != nil {
+		t.Fatalf("CreateSegment: %v", err)
+	}
+	checkpoints, err := db.CreateCheckpointCourse(ctx, ownerID, &model.CheckpointCourseCreate{
+		Name: "access update checkpoints", SportGroup: "bike", Visibility: "public",
+		Controls: []model.CheckpointControl{
+			checkpointPoint(0, model.CheckpointControlStart, 8.000, 49.000, 30),
+			checkpointPoint(1, model.CheckpointControlFinish, 8.020, 49.020, 30),
+		},
+	})
+	if err != nil {
+		t.Fatalf("CreateCheckpointCourse: %v", err)
+	}
+	for _, segment := range []*model.Segment{line, checkpoints} {
+		t.Run(string(segment.CourseKind), func(t *testing.T) {
+			versionID := latestSegmentVersionID(t, db, segment.ID)
+			group := activeTestLeaderboardEquivalenceGroup(t, db, segment.ID, versionID)
+			update := func(change model.SegmentUpdate) *model.Segment {
+				t.Helper()
+				got, err := db.UpdateSegment(ctx, segment.ID, ownerID, false, &change)
+				if err != nil || got == nil {
+					t.Fatalf("update %+v: segment %v, error %v", change, got, err)
+				}
+				return got
+			}
+			if got := update(model.SegmentUpdate{Visibility: new("shared"), AccessScopeID: &scope.ID}); got.Visibility != "shared" || got.AccessScopeID == nil || *got.AccessScopeID != scope.ID {
+				t.Fatalf("shared segment = %s/%v", got.Visibility, got.AccessScopeID)
+			}
+			assertSegmentVersionVisibility(t, db, segment.ID, "shared", 1)
+			if got := update(model.SegmentUpdate{Visibility: new("private"), Name: new("renamed")}); got.Visibility != "private" || got.AccessScopeID != nil || got.Name != "renamed" {
+				t.Fatalf("private segment = %s/%v %q", got.Visibility, got.AccessScopeID, got.Name)
+			}
+			assertSegmentVersionVisibility(t, db, segment.ID, "private", 1)
+			if got := latestSegmentVersionID(t, db, segment.ID); got != versionID {
+				t.Errorf("version = %s, want unchanged %s", got, versionID)
+			}
+			if got := activeTestLeaderboardEquivalenceGroup(t, db, segment.ID, versionID); got != group {
+				t.Errorf("leaderboard group = %s, want unchanged %s", got, group)
+			}
+			if _, err := db.UpdateSegment(ctx, segment.ID, ownerID, false, &model.SegmentUpdate{Visibility: new("public")}); !errors.Is(err, ErrSegmentValidation) {
+				t.Errorf("public through an update: error %v, want ErrSegmentValidation", err)
+			}
+		})
+	}
+}
+
+func TestUpdateSegmentIgnoresUnchangedVersionedFields(t *testing.T) {
+	db, ownerID := segmentPRTestDB(t)
+	ctx := t.Context()
+	input := objectAccessSegmentCreate("unchanged fields", "public", nil)
+	input.AllowedPredicates = []sport.Predicate{{Sport: "cycling", SubType: new("mountain")}}
+	segment, err := db.CreateSegment(ctx, ownerID, input)
+	if err != nil {
+		t.Fatalf("CreateSegment: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = db.Pool.Exec(context.Background(), `DELETE FROM segments WHERE id = $1`, segment.ID)
+	})
+	same := model.SegmentUpdate{
+		Name:              new("only the name"),
+		SegmentType:       &segment.SegmentType,
+		SegmentTypeMeta:   new(json.RawMessage(`{}`)),
+		Visibility:        new("public"),
+		Bidirectional:     new(segment.Bidirectional),
+		AllowedPredicates: json.RawMessage(`[{"sub_type":"mountain","sport":"cycling"}]`),
+	}
+	got, err := db.UpdateSegment(ctx, segment.ID, ownerID, false, &same)
+	if err != nil || got == nil || got.Name != "only the name" {
+		t.Fatalf("unchanged fields: segment %v, error %v", got, err)
+	}
+	for name, change := range map[string]model.SegmentUpdate{
+		"type":      {SegmentType: new("trail")},
+		"meta":      {SegmentTypeMeta: new(json.RawMessage(`{"surface":"gravel"}`))},
+		"direction": {Bidirectional: new(!segment.Bidirectional)},
+		"sports":    {AllowedPredicates: json.RawMessage(`[]`)},
+	} {
+		change.Name = new("not stored")
+		if got, err := db.UpdateSegment(ctx, segment.ID, ownerID, false, &change); got != nil || !errors.Is(err, ErrSegmentValidation) {
+			t.Errorf("%s without a new version: segment %v, error %v, want ErrSegmentValidation", name, got, err)
+		}
+	}
+	if loaded, err := db.GetSegment(ctx, segment.ID, ownerID, false, false); err != nil || loaded.Name != "only the name" {
+		t.Errorf("segment after rejected updates = %v, error %v", loaded, err)
+	}
+	assertSegmentVersionVisibility(t, db, segment.ID, "public", 1)
 }

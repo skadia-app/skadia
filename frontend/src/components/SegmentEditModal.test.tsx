@@ -55,9 +55,14 @@ vi.mock('./segment-editor/MapPreview', () => ({
 
 vi.mock('./target-objects/VisibilityAccessField', () => ({
   default: ({ onChange }: { onChange: (next: { visibility: string; access_scope_id?: string | null }) => void }) => (
-    <button type="button" onClick={() => onChange({ visibility: 'public', access_scope_id: null })}>
-      Öffentlich wählen
-    </button>
+    <>
+      <button type="button" onClick={() => onChange({ visibility: 'public', access_scope_id: null })}>
+        Öffentlich wählen
+      </button>
+      <button type="button" onClick={() => onChange({ visibility: 'private', access_scope_id: null })}>
+        Privat wählen
+      </button>
+    </>
   ),
 }))
 
@@ -84,11 +89,13 @@ function renderModal(segment: Segment = segmentFixture()) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   })
+  const onClose = vi.fn()
   render(
     <QueryClientProvider client={queryClient}>
-      <SegmentEditModal segment={segment} onClose={vi.fn()} />
+      <SegmentEditModal segment={segment} onClose={onClose} />
     </QueryClientProvider>,
   )
+  return onClose
 }
 
 describe('SegmentEditModal', () => {
@@ -149,32 +156,69 @@ describe('SegmentEditModal', () => {
     })
   })
 
-  it('marks checkpoint controls immutable and saves only supported checkpoint metadata', async () => {
+  it('marks checkpoint controls immutable and saves only changed metadata', async () => {
     mocks.updateSegment.mockResolvedValueOnce(segmentFixture({ course_kind: 'checkpoint_sequence' }))
     renderModal(segmentFixture({ course_kind: 'checkpoint_sequence', controls: [] }))
 
     expect(await screen.findByText('Checkpoint-Geometrie ist hier nicht bearbeitbar.')).toBeInTheDocument()
     expect(screen.queryByText('Segment-Typ')).not.toBeInTheDocument()
     expect(screen.queryByText('Bidirektionales Matching')).not.toBeInTheDocument()
+    expect(screen.queryByText('Erlaubte Sportarten')).not.toBeInTheDocument()
 
+    fireEvent.change(screen.getByDisplayValue('Privates Segment'), {
+      target: { value: 'Neuer Name' },
+    })
     fireEvent.click(screen.getByRole('button', { name: 'Speichern' }))
 
     await waitFor(() => {
-      expect(mocks.updateSegment).toHaveBeenCalledWith(
-        'seg-1',
-        expect.not.objectContaining({
-          segment_type: expect.anything(),
-          segment_type_meta: expect.anything(),
-          bidirectional: expect.anything(),
-          climb_type: expect.anything(),
-        }),
-      )
+      expect(mocks.updateSegment).toHaveBeenCalledWith('seg-1', {
+        name: 'Neuer Name',
+      })
     })
   })
 
-  it('does not overwrite unknown segment and climb tokens when saving unchanged metadata', async () => {
-    mocks.updateSegment.mockResolvedValueOnce(segmentFixture())
+  it('sends only changed fields', async () => {
+    mocks.updateSegment.mockResolvedValue(segmentFixture())
     renderModal(
+      segmentFixture({
+        visibility: 'public',
+        description: 'Alt',
+        segment_type: 'trail',
+        segment_type_meta: { surface: 'gravel' },
+        climb_type: 'bergauf',
+        bidirectional: false,
+      }),
+    )
+
+    fireEvent.change(await screen.findByDisplayValue('Alt'), {
+      target: { value: '' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Speichern' }))
+
+    await waitFor(() => {
+      expect(mocks.updateSegment).toHaveBeenCalledWith('seg-1', {
+        description: '',
+      })
+    })
+  })
+
+  it('withdraws a shared segment without a new version', async () => {
+    mocks.updateSegment.mockResolvedValue(segmentFixture())
+    renderModal(segmentFixture({ visibility: 'shared', access_scope_id: 'scope-1' }))
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Privat wählen' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Speichern' }))
+
+    await waitFor(() => {
+      expect(mocks.updateSegment).toHaveBeenCalledWith('seg-1', {
+        visibility: 'private',
+        access_scope_id: null,
+      })
+    })
+  })
+
+  it('closes without a request when nothing changed, also with unknown type and climb tokens', async () => {
+    const onClose = renderModal(
       segmentFixture({
         segment_type: 'mystery_type',
         climb_type: 'mystery_climb',
@@ -183,14 +227,17 @@ describe('SegmentEditModal', () => {
 
     fireEvent.click(await screen.findByRole('button', { name: 'Speichern' }))
 
-    await waitFor(() => {
-      expect(mocks.updateSegment).toHaveBeenCalledWith(
-        'seg-1',
-        expect.not.objectContaining({
-          segment_type: expect.anything(),
-          climb_type: expect.anything(),
-        }),
-      )
-    })
+    await waitFor(() => expect(onClose).toHaveBeenCalled())
+    expect(mocks.updateSegment).not.toHaveBeenCalled()
+  })
+
+  it('renames a standard segment with a surface without touching its details', async () => {
+    mocks.updateSegment.mockResolvedValue(segmentFixture())
+    renderModal(segmentFixture({ visibility: 'public', segment_type_meta: { surface: 'Asphalt' } }))
+
+    fireEvent.change(await screen.findByDisplayValue('Privates Segment'), { target: { value: 'Neuer Name' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Speichern' }))
+
+    await waitFor(() => expect(mocks.updateSegment).toHaveBeenCalledWith('seg-1', { name: 'Neuer Name' }))
   })
 })

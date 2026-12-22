@@ -32,7 +32,12 @@ import { Pill } from './ui/Pill'
 import { filterSegmentSportSelection, removeSegmentSportSelectionKeys } from './segment-editor/segmentSportSelection'
 import { SPORT_DEFS, sportLabel } from '@/lib/sportTaxonomy'
 import { isSupportedLanguage, FALLBACK_LANGUAGE } from '@/i18n/languages'
-import { buildExistingSegmentSportPatch } from './segment-editor/segmentSave'
+import {
+  buildExistingSegmentSportPatch,
+  changedFields,
+  segmentAccessPatch,
+  segmentMetaPatch,
+} from './segment-editor/segmentSave'
 import VisibilityAccessField from './target-objects/VisibilityAccessField'
 
 const SEGMENT_TYPES: readonly SegType[] = ['standard', 'trail', 'lap', 'wintersport', 'wassersport', 'lift']
@@ -146,69 +151,56 @@ export default function SegmentEditModal({ segment: initialSegment, onClose }: P
   const { data: capabilities } = useCapabilities()
   const segmentPublishAvailable = featureAvailable(capabilities, 'segment_publish')
 
-  const mutation = useMutation({
-    mutationFn: () => {
-      const meta: Record<string, unknown> = { ...segment.segment_type_meta }
-      if (segType === 'trail') {
-        if (sacScale) meta.sac_scale = sacScale
-        else delete meta.sac_scale
-        if (mtbScale) meta.mtb_scale = mtbScale
-        else delete meta.mtb_scale
-        if (surface) meta.surface = surface
-        else delete meta.surface
-      } else {
-        delete meta.sac_scale
-        delete meta.mtb_scale
-        delete meta.surface
-      }
-      if (segType === 'trail' || segType === 'wintersport') {
-        if (diffColor) meta.difficulty_color = diffColor
-        else delete meta.difficulty_color
-      } else {
-        delete meta.difficulty_color
-      }
+  // Only the publish endpoint makes a segment public.
+  const publishes = segmentPublishAvailable && initialSegment.visibility === 'private' && visibility === 'public'
 
-      const sportPatch = buildExistingSegmentSportPatch({
+  /** Contains only what the user changed: the server asks for a new version when matching settings change. */
+  function buildPayload(): UpdateSegmentPayload {
+    const payload: UpdateSegmentPayload = {
+      ...changedFields(
+        { name: initialSegment.name, description: initialSegment.description ?? '' },
+        { name: name.trim(), description: description.trim() },
+      ),
+      ...(publishes ? {} : segmentAccessPatch(initialSegment, visibility, accessScopeId)),
+    }
+    if (isCheckpointCourse) return payload
+
+    const typeKnown = initialSegTypeSupported || segmentTypeTouched
+    const climbTypeKnown = initialClimbTypeSupported || climbTypeTouched || segmentTypeTouched
+    return {
+      ...payload,
+      ...buildExistingSegmentSportPatch({
         segType,
         initialSegType,
         selection: allowedSportTypes,
         initialAllowedPredicates: initialSegment.allowed_predicates,
         touched: sportSelectionTouched,
-      })
-      if (isCheckpointCourse) {
-        const payload: UpdateSegmentPayload = {
-          name: name.trim(),
-          description: description.trim() || undefined,
-          ...sportPatch,
-        }
-        if (!(segmentPublishAvailable && initialSegment.visibility === 'private' && visibility === 'public')) {
-          payload.visibility = visibility
-          payload.access_scope_id = visibility === 'shared' ? accessScopeId : null
-        }
-        return updateSegment(initialSegment.id, payload)
-      }
-      const payload: UpdateSegmentPayload = {
-        name: name.trim(),
-        description: description.trim() || undefined,
-        segment_type_meta: Object.keys(meta).length > 0 ? meta : undefined,
-        new_version: newVersion || undefined,
-        bidirectional,
-        ...sportPatch,
-      }
-      if (initialSegTypeSupported || segmentTypeTouched) {
-        payload.segment_type = segType
-      }
-      if (segType === 'lap') {
-        payload.climb_type = 'standard'
-      } else if (initialClimbTypeSupported || climbTypeTouched || segmentTypeTouched) {
-        payload.climb_type = climbType
-      }
-      if (!(segmentPublishAvailable && initialSegment.visibility === 'private' && visibility === 'public')) {
-        payload.visibility = visibility
-        payload.access_scope_id = visibility === 'shared' ? accessScopeId : null
-      }
-      return updateSegment(initialSegment.id, payload)
-    },
+      }),
+      ...segmentMetaPatch(segType, initialSegType, initialSegment.segment_type_meta, {
+        sac_scale: sacScale,
+        mtb_scale: mtbScale,
+        surface,
+        difficulty_color: diffColor,
+      }),
+      ...changedFields(
+        {
+          segment_type: rawInitialSegType,
+          climb_type: rawInitialClimbType,
+          bidirectional: initialSegment.bidirectional ?? true,
+          new_version: false,
+        },
+        {
+          segment_type: typeKnown ? segType : rawInitialSegType,
+          climb_type: climbTypeKnown ? (segType === 'lap' ? 'standard' : climbType) : rawInitialClimbType,
+          bidirectional,
+          new_version: newVersion,
+        },
+      ),
+    }
+  }
+
+  const mutation = useMutation({
+    mutationFn: (payload: UpdateSegmentPayload) => updateSegment(initialSegment.id, payload),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['segments'] })
       qc.invalidateQueries({ queryKey: ['segment', initialSegment.id] })
@@ -393,49 +385,52 @@ export default function SegmentEditModal({ segment: initialSegment, onClose }: P
         )}
       </div>
 
-      <div className="space-y-1.5">
-        <label className="text-[11px] font-semibold tracking-wider text-neutral-500 dark:text-neutral-400 uppercase">
-          {t('segmentEdit.fields.allowedSports')}
-        </label>
-        <SportCategoryChips
-          segType={segType}
-          activeTypes={allowedSportTypes}
-          onToggleCategory={catKey => {
-            setSportSelectionTouched(true)
-            const whitelist = whitelistForSegmentType(segType)
-            const types = expandCategoryToSportTypes(catKey, whitelist)
-            if (types.length === 0) return
+      {/* Matching settings of a checkpoint course cannot change, it has no new versions. */}
+      {!isCheckpointCourse && (
+        <div className="space-y-1.5">
+          <label className="text-[11px] font-semibold tracking-wider text-neutral-500 dark:text-neutral-400 uppercase">
+            {t('segmentEdit.fields.allowedSports')}
+          </label>
+          <SportCategoryChips
+            segType={segType}
+            activeTypes={allowedSportTypes}
+            onToggleCategory={catKey => {
+              setSportSelectionTouched(true)
+              const whitelist = whitelistForSegmentType(segType)
+              const types = expandCategoryToSportTypes(catKey, whitelist)
+              if (types.length === 0) return
 
-            const isFull = isCategoryFullyActive(catKey, allowedSportTypes, whitelist)
-            setAllowedSportTypes(prev => {
-              const current = prev ?? []
-              if (isFull) {
-                return removeSegmentSportSelectionKeys(current, types)
-              } else {
-                const next = [...current]
-                types.forEach(t => {
-                  if (!next.includes(t)) next.push(t)
-                })
+              const isFull = isCategoryFullyActive(catKey, allowedSportTypes, whitelist)
+              setAllowedSportTypes(prev => {
+                const current = prev ?? []
+                if (isFull) {
+                  return removeSegmentSportSelectionKeys(current, types)
+                } else {
+                  const next = [...current]
+                  types.forEach(t => {
+                    if (!next.includes(t)) next.push(t)
+                  })
+                  return next
+                }
+              })
+            }}
+            onSetAll={() => {
+              setSportSelectionTouched(true)
+              setAllowedSportTypes(null)
+            }}
+            availableSportTypes={allSportTypes}
+            showDetailPicker
+            onToggleSportType={sportType => {
+              setSportSelectionTouched(true)
+              setAllowedSportTypes(prev => {
+                if (prev === null) return [sportType]
+                const next = prev.includes(sportType) ? prev.filter(t => t !== sportType) : [...prev, sportType]
                 return next
-              }
-            })
-          }}
-          onSetAll={() => {
-            setSportSelectionTouched(true)
-            setAllowedSportTypes(null)
-          }}
-          availableSportTypes={allSportTypes}
-          showDetailPicker
-          onToggleSportType={sportType => {
-            setSportSelectionTouched(true)
-            setAllowedSportTypes(prev => {
-              if (prev === null) return [sportType]
-              const next = prev.includes(sportType) ? prev.filter(t => t !== sportType) : [...prev, sportType]
-              return next
-            })
-          }}
-        />
-      </div>
+              })
+            }}
+          />
+        </div>
+      )}
 
       {/* Visibility — not for lift segments */}
       {segType !== 'lift' && (
@@ -448,9 +443,7 @@ export default function SegmentEditModal({ segment: initialSegment, onClose }: P
               setAccessScopeId(next.access_scope_id ?? null)
             }}
           />
-          {segmentPublishAvailable && initialSegment.visibility === 'private' && visibility === 'public' && (
-            <p className="text-xs text-amber-400">{t('segmentEdit.publishHint')}</p>
-          )}
+          {publishes && <p className="text-xs text-amber-400">{t('segmentEdit.publishHint')}</p>}
         </div>
       )}
 
@@ -507,7 +500,7 @@ export default function SegmentEditModal({ segment: initialSegment, onClose }: P
           </button>
           <button
             onClick={() => {
-              if (segmentPublishAvailable && initialSegment.visibility === 'private' && visibility === 'public') {
+              if (publishes) {
                 const isForeignAdmin = me?.is_admin && initialSegment.created_by !== me?.user_id
                 openModal({
                   title: t('segmentDetail.modals.publishTitle'),
@@ -523,9 +516,11 @@ export default function SegmentEditModal({ segment: initialSegment, onClose }: P
                     },
                   ],
                 })
-              } else {
-                mutation.mutate()
+                return
               }
+              const payload = buildPayload()
+              if (Object.keys(payload).length === 0) onClose()
+              else mutation.mutate(payload)
             }}
             disabled={
               !name.trim() ||
