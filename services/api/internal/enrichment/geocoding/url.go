@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"maps"
 	"net/url"
+
+	"github.com/skadia-app/skadia/services/api/internal/outbound"
 )
 
 // buildProviderURL composes a provider request URL by merging `extra` query
@@ -30,7 +32,7 @@ import (
 func buildProviderURL(base string, extra url.Values) (string, error) {
 	u, err := url.Parse(base)
 	if err != nil {
-		return "", fmt.Errorf("parse base %q: %w", base, err)
+		return "", fmt.Errorf("parse base: %w", outbound.WithoutURL(err))
 	}
 	q := u.Query()
 	// extra always sets single values in this package; replace wins.

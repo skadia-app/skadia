@@ -7,6 +7,8 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"github.com/skadia-app/skadia/services/api/internal/outbound"
 )
 
 const defaultPhotonURL = "https://photon.komoot.io/reverse"
@@ -99,7 +101,7 @@ func (p *Photon) Reverse(ctx context.Context, lat, lng float64, lang string) (*R
 
 	resp, err := client.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("photon request: %w", err)
+		return nil, fmt.Errorf("photon request: %w", outbound.WithoutURL(err))
 	}
 	defer resp.Body.Close()
 

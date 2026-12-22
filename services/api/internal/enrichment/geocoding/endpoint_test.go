@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"net/netip"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -238,6 +239,22 @@ func TestDefaultClient(t *testing.T) {
 	// The usual transport honours the HTTP proxy of the environment.
 	if got := defaultClient("", 0); got.Transport != nil || got.Timeout != 5*time.Second {
 		t.Errorf("client of the public default = %+v", got)
+	}
+}
+
+// Errors are logged, and the address may contain a key.
+func TestReverse_ErrorsDoNotRepeatTheAddress(t *testing.T) {
+	withRelaxedLimiters(t)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		panic(http.ErrAbortHandler)
+	}))
+	defer srv.Close()
+	providers := providersAt(publicEndpoint(t, srv) + "/reverse?key=secret")
+	providers = append(providers, providersAt("http://geo.example:port/reverse?key=secret")...)
+	for _, p := range providers {
+		if _, err := p.Reverse(t.Context(), 47.1, 11.2, ""); err == nil || strings.Contains(err.Error(), "secret") {
+			t.Errorf("%s: err = %v", p.Name(), err)
+		}
 	}
 }
 

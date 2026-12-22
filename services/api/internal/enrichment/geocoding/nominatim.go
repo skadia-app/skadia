@@ -8,6 +8,8 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"github.com/skadia-app/skadia/services/api/internal/outbound"
 )
 
 const defaultNominatimURL = "https://nominatim.openstreetmap.org/reverse"
@@ -106,7 +108,7 @@ func (n *Nominatim) Reverse(ctx context.Context, lat, lng float64, lang string) 
 
 	resp, err := client.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("nominatim request: %w", err)
+		return nil, fmt.Errorf("nominatim request: %w", outbound.WithoutURL(err))
 	}
 	defer resp.Body.Close()
 

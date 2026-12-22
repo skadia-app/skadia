@@ -320,7 +320,7 @@ func externalReverseGeocode(ctx context.Context, db *database.DB, userID string,
 	result, err := provider.Reverse(ctx, lat, lng, "de,en")
 	if err != nil {
 		slog.Warn("reverse geocode fallback request failed",
-			"provider", providerName, "error", err, "lat", lat, "lng", lng)
+			"provider", providerName, "error", err, "lat", geocoding.RoundCoord(lat), "lng", geocoding.RoundCoord(lng))
 		return nil
 	}
 

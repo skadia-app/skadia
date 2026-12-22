@@ -11,6 +11,7 @@ import (
 	"golang.org/x/time/rate"
 
 	"github.com/skadia-app/skadia/services/api/internal/geosearch"
+	"github.com/skadia-app/skadia/services/api/internal/outbound"
 )
 
 // DefaultPhotonSearchURL is the forward search endpoint of the public
@@ -116,7 +117,7 @@ func (p *PhotonSearch) ForwardSearch(ctx context.Context, opts geosearch.SearchO
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("photon search request: %w", err)
+		return nil, fmt.Errorf("photon search request: %w", outbound.WithoutURL(err))
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {

@@ -166,11 +166,7 @@ func (s *webhookSender) send(ctx context.Context, webhookURL string, payload []b
 
 	resp, err := s.client.Do(req)
 	if err != nil {
-		// url.Error embeds the full URL; keep only the underlying cause.
-		if ue, ok := errors.AsType[*url.Error](err); ok {
-			err = ue.Err
-		}
-		return fmt.Errorf("webhook request to %s failed: %w", host, err)
+		return fmt.Errorf("webhook request to %s failed: %w", host, outbound.WithoutURL(err))
 	}
 	defer resp.Body.Close()
 

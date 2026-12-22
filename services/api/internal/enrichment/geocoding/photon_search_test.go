@@ -158,3 +158,13 @@ func TestPhotonSearchRejectsInvalidBaseURL(t *testing.T) {
 		t.Fatal("ftp base URL accepted")
 	}
 }
+
+// Errors are logged, and the address contains the searched text.
+func TestPhotonSearch_ErrorsDoNotRepeatTheAddress(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { panic(http.ErrAbortHandler) }))
+	defer srv.Close()
+	_, err := (&PhotonSearch{BaseURL: srv.URL}).ForwardSearch(t.Context(), geosearch.SearchOptions{Query: "secret", Limit: 1})
+	if err == nil || strings.Contains(err.Error(), "secret") {
+		t.Errorf("err = %v", err)
+	}
+}

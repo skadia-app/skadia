@@ -59,7 +59,7 @@ func ValidateOperatorURL(raw string) error {
 func parseEndpointURL(raw string) (*url.URL, error) {
 	u, err := url.Parse(strings.TrimSpace(raw))
 	if err != nil {
-		return nil, fmt.Errorf("%w: parse: %v", ErrInvalidBaseURL, err)
+		return nil, fmt.Errorf("%w: %v", ErrInvalidBaseURL, outbound.WithoutURL(err))
 	}
 	if u.Scheme != "http" && u.Scheme != "https" {
 		return nil, fmt.Errorf("%w: scheme %q not allowed (only http, https)", ErrInvalidBaseURL, u.Scheme)
