@@ -1,18 +1,25 @@
 import { useTranslation } from 'react-i18next'
+import { useShownMapArea } from '@/hooks/useShownMapArea'
+import { areasOverlap, layerArea } from '@/lib/mapLayerArea'
 import type { MapLayerForm } from '@/lib/mapLayerForm'
 import {
   findMapLayerTemplate,
   MAP_LAYER_TEMPLATES,
+  type MapLayerTemplate,
   mapLayerTemplateForm,
   mapLayerTemplateNote,
 } from '@/lib/mapLayerTemplates'
 import { formatDateOnly } from '@/lib/taskLabels'
 
-/** Region and topic of each group in the list, in the order of the catalog. */
-const GROUPS = MAP_LAYER_TEMPLATES.filter(
-  ({ region, topic }, i) =>
-    MAP_LAYER_TEMPLATES.findIndex(other => other.region === region && other.topic === topic) === i,
-)
+/** The templates of each region and topic, in the order of the catalog. */
+function groups(templates: readonly MapLayerTemplate[]): MapLayerTemplate[][] {
+  const found = new Map<string, MapLayerTemplate[]>()
+  for (const template of templates) {
+    const key = `${template.region}/${template.topic}`
+    found.set(key, [...(found.get(key) ?? []), template])
+  }
+  return [...found.values()]
+}
 
 const LINK_CLASS = 'text-accent-DEFAULT hover:underline'
 
@@ -22,12 +29,23 @@ interface MapTemplateFieldProps {
   onChange: (update: MapLayerForm<'raster_tiles'>) => void
 }
 
-/** Fills the form of a new layer with the settings of an official map service. */
+/**
+ * Fills the form of a new layer with the settings of an official map service.
+ * Offers those for the section the main map showed last: a service covers one
+ * region, and the list is of no use elsewhere.
+ */
 export default function MapTemplateField({ id, form, onChange }: MapTemplateFieldProps) {
   const { t } = useTranslation()
   // Read from the form: after the address is changed it is no longer this map.
   const chosen = findMapLayerTemplate(form)
   const note = chosen && mapLayerTemplateNote(chosen, 'full')
+  const area = useShownMapArea()
+  const offered = MAP_LAYER_TEMPLATES.filter(
+    template => template === chosen || (area && areasOverlap(area, layerArea(template.layer)!)),
+  )
+  if (area && offered.length === 0) {
+    return <p className="text-xs text-neutral-500 dark:text-neutral-400">{t('mapLayerTemplates.noneHere')}</p>
+  }
 
   return (
     <div className="space-y-1">
@@ -37,6 +55,7 @@ export default function MapTemplateField({ id, form, onChange }: MapTemplateFiel
       <select
         id={id}
         value={chosen?.id ?? ''}
+        disabled={offered.length === 0}
         onChange={e => {
           const template = MAP_LAYER_TEMPLATES.find(candidate => candidate.id === e.target.value)
           if (template) onChange(mapLayerTemplateForm(template, t))
@@ -47,21 +66,19 @@ export default function MapTemplateField({ id, form, onChange }: MapTemplateFiel
         <option value="" disabled>
           {t('mapLayerTemplates.choose')}
         </option>
-        {GROUPS.map(({ region, topic }) => (
+        {groups(offered).map(templates => (
           <optgroup
-            key={`${region}/${topic}`}
+            key={templates[0].id}
             label={t('mapLayerTemplates.group', {
-              region: t(`mapLayerTemplates.regions.${region}`),
-              topic: t(`mapLayerTemplates.topics.${topic}`),
+              region: t(`mapLayerTemplates.regions.${templates[0].region}`),
+              topic: t(`mapLayerTemplates.topics.${templates[0].topic}`),
             })}
           >
-            {MAP_LAYER_TEMPLATES.filter(template => template.region === region && template.topic === topic).map(
-              ({ id: templateId }) => (
-                <option key={templateId} value={templateId}>
-                  {t(`mapLayerTemplates.names.${templateId}`)}
-                </option>
-              ),
-            )}
+            {templates.map(({ id: templateId }) => (
+              <option key={templateId} value={templateId}>
+                {t(`mapLayerTemplates.names.${templateId}`)}
+              </option>
+            ))}
           </optgroup>
         ))}
       </select>

@@ -248,6 +248,7 @@ const UNAFFECTED: Record<string, string[]> = {
     'all-custom-map-markers',
     'map-layers',
     'user-map-layers',
+    'imagery-index',
     'system-layer-keys',
     'heatmap-settings',
     'privacy-zones',

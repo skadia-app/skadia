@@ -405,6 +405,7 @@
     "choose": "Scegli un modello…",
     "group": "{{region}}: {{topic}}",
     "hint": "Un modello compila i campi per una mappa ufficiale. Dopo puoi modificare tutto.",
+    "noneHere": "Non ci sono modelli di mappe ufficiali per la zona mostrata per ultima sulla mappa principale.",
     "license": "Licenza:",
     "source": "Fonte dei dati",
     "checked": "verificato il {{date}}",
@@ -503,6 +504,45 @@
     "group": "Gruppo con altri layer. Alcuni servizi non disegnano nulla per esso.",
     "imageHost": "Le immagini della mappa provengono da {{host}}.",
     "noCommonProjection": "Questi layer non si possono combinare, perché il servizio li offre in proiezioni diverse."
+  },
+  "imageryIndex": {
+    "title": "Scegli una foto aerea o una mappa da un elenco (facoltativo)",
+    "hint": "L’elenco pubblico raccoglie foto aeree e mappe di tutto il mondo, riunite per disegnare OpenStreetMap. Il tuo browser lo carica direttamente dal fornitore:",
+    "terms": "L’elenco non dice se puoi usare una mappa in Skadia. Leggi le informazioni sulla licenza prima di salvare.",
+    "load": "Carica l’elenco (circa {{size}} MB)",
+    "loading": "Caricamento dell’elenco…",
+    "loaded_one": "L’elenco contiene {{count}} mappa utilizzabile.",
+    "loaded_other": "L’elenco contiene {{count}} mappe utilizzabili.",
+    "coverage": "Estensione",
+    "local": "Zona ({{count}})",
+    "worldwide": "Tutto il mondo ({{count}})",
+    "section": "La zona è quella mostrata per ultima dalla mappa principale.",
+    "firstSection": "La zona è la vista iniziale della mappa principale, perché non ne è ancora salvata un’altra.",
+    "leftOut": "La ricerca riguarda l’estensione scelta. Le mappe che Skadia non può mostrare mancano, ad esempio quelle che richiedono una chiave di accesso.",
+    "entries": "Mappe",
+    "search": "Cerca mappe",
+    "use": "Usa",
+    "useEntry": "Usa «{{name}}»",
+    "license": "Informazioni sulla licenza",
+    "noLicense": "Licenza sconosciuta",
+    "credit": "Fonte: {{credit}}",
+    "maybeOnlyForOsm": "L’autorizzazione del fornitore potrebbe valere solo per OpenStreetMap. Altri usi della mappa possono essere vietati.",
+    "categories": {
+      "photo": "Foto aerea",
+      "map": "Mappa",
+      "osmbasedmap": "Mappa da dati OpenStreetMap",
+      "elevation": "Rilievo",
+      "other": "Altro",
+      "historicphoto": "Foto aerea meno recente",
+      "historicmap": "Mappa storica",
+      "qa": "Mappa di controllo per OpenStreetMap"
+    },
+    "problems": {
+      "unreachable": "L’elenco non è raggiungibile. Puoi comunque inserire la mappa a mano.",
+      "timeout": "L’elenco non ha risposto in tempo. Riprova più tardi.",
+      "too_large": "L’elenco è più grande del previsto e non è stato caricato.",
+      "changed": "L’elenco risponde in modo inatteso. Puoi comunque inserire la mappa a mano."
+    }
   },
   "mapLayersAdmin": {
     "title": "Layer mappa (admin)",

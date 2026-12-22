@@ -1,28 +1,35 @@
-import { type ReactNode, useRef, useState } from 'react'
+import { type ReactNode, useCallback, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { MapLayerForm } from '@/lib/mapLayerForm'
+
+/** `note` stays below the section until the address is changed. */
+export type FillForm = (filled: MapLayerForm<'raster_tiles'>, note?: ReactNode) => void
 
 interface MapSourcePanelProps {
   title: string
   form: MapLayerForm
   onChange: (update: MapLayerForm<'raster_tiles'>) => void
-  children: (fill: (filled: MapLayerForm<'raster_tiles'>) => void) => ReactNode
+  /** `fill` stays the same function. */
+  children: (fill: FillForm) => ReactNode
 }
 
 /** A section to open in the form of a new layer that fills in the other fields and then closes. */
 export default function MapSourcePanel({ title, form, onChange, children }: MapSourcePanelProps) {
   const { t } = useTranslation()
   /** The address that was filled in. After the form is changed the note about it is gone. */
-  const [applied, setApplied] = useState<string | null>(null)
+  const [applied, setApplied] = useState<{ address: string; note?: ReactNode } | null>(null)
+  const change = useRef(onChange)
+  change.current = onChange
   const details = useRef<HTMLDetailsElement>(null)
   const summary = useRef<HTMLElement>(null)
 
-  function fill(filled: MapLayerForm<'raster_tiles'>) {
-    onChange(filled)
-    setApplied(filled.url_template)
+  const fill = useCallback<FillForm>((filled, note) => {
+    change.current(filled)
+    setApplied({ address: filled.url_template, note })
     if (details.current) details.current.open = false
     summary.current?.focus()
-  }
+  }, [])
+  const shown = applied?.address === form.url_template ? applied : null
 
   return (
     <div className="space-y-1">
@@ -35,10 +42,9 @@ export default function MapSourcePanel({ title, form, onChange, children }: MapS
         </div>
       </details>
       <p role="status" className="empty:mb-0 text-xs text-neutral-500 dark:text-neutral-400">
-        {applied !== null &&
-          form.url_template === applied &&
-          t('mapSource.applied', { test: t('mapLayers.address.test') })}
+        {shown && t('mapSource.applied', { test: t('mapLayers.address.test') })}
       </p>
+      {shown?.note}
     </div>
   )
 }
