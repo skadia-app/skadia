@@ -242,6 +242,8 @@ export function useLayerPanel(mapRef: MapRef, styleVersion: number) {
   layerEntriesRef.current = layerEntries
 
   useEffect(() => {
+    // Before they are loaded, none is stale: their stored places would be lost.
+    if (!userLayersData) return
     const activeKeys = new Set(userOverlaysForPicker.map(ul => `user-${ul.id}`))
     // Add new ones; existing ones keep their place.
     userOverlaysForPicker.forEach(ul => {
@@ -251,7 +253,7 @@ export function useLayerPanel(mapRef: MapRef, styleVersion: number) {
     layerEntriesRef.current
       .filter(e => e.key.startsWith('user-') && !activeKeys.has(e.key))
       .forEach(e => removeUserEntry(e.key))
-  }, [userOverlaysForPicker, addUserEntry, removeUserEntry])
+  }, [userLayersData, userOverlaysForPicker, addUserEntry, removeUserEntry])
 
   const panel: LayerPanelProps = {
     overlayState,

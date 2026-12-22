@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router-dom'
-import { act, renderHook } from '@testing-library/react'
+import { act, renderHook, waitFor } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import type { MapFilterState, ViewMode } from '@/lib/mapFilterState'
 import { ModalProvider } from '@/lib/modal'
@@ -234,6 +234,36 @@ describe('map page layers', () => {
       undefined,
     )
     expect(map.addSource).toHaveBeenCalledTimes(6)
+  })
+
+  it('keeps the stored place of an own overlay until the own layers are loaded', async () => {
+    const { mapRef, client, wrapper } = mapFixture()
+    const stored = (id: number) => ({ key: `user-${id}`, zone: 'above', maplibreIds: [`user-user-overlay-${id}`] })
+    localStorage.setItem('skadia-layer-order', JSON.stringify([stored(2), stored(3)]))
+    client.setQueryData(['capabilities'], {})
+    client.setQueryData(['map-layers'], { layers: [], system_visibility: {} })
+    // Public pages load no own layers; the test provides them later.
+    const { result } = renderHook(() => useLayerPanel(mapRef, 1), { wrapper })
+    const ownEntries = () => result.current.panel.layerEntries.filter(entry => entry.key.startsWith('user-'))
+    expect(ownEntries()).toEqual([stored(2), stored(3)])
+    act(() => {
+      client.setQueryData(
+        ['user-map-layers', 'anon'],
+        [
+          {
+            id: 2,
+            name: 'Mine',
+            role: 'overlay',
+            source_kind: 'raster_tiles',
+            url_template: 'https://tiles.example.org/{z}/{x}/{y}.png',
+            default_opacity: 100,
+            enabled: true,
+            sort_order: 0,
+          },
+        ],
+      )
+    })
+    await waitFor(() => expect(ownEntries()).toEqual([stored(2)]))
   })
 
   it('restores suggested routes and their highlight without resetting the camera on a style change', () => {
