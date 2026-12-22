@@ -42,6 +42,14 @@ func checkHealthMigration(t *testing.T, name, probe string) {
 	}
 }
 
+func TestMigration_HealthHRVDays_RoundTrip(t *testing.T) {
+	checkHealthMigration(t, "health_hrv_days", `SELECT to_regprocedure('health_hrv_days(uuid,date,date,text,timestamptz)') IS NOT NULL
+	    AND bool_and(c.relrowsecurity
+	        AND has_table_privilege(skadia_db_role('skadia_readonly'), c.oid, 'SELECT')
+	        AND EXISTS (SELECT FROM pg_policy p WHERE p.polrelid = c.oid AND p.polname = 'user_isolation_direct'))
+	    FROM pg_class c WHERE c.oid IN ('health_readiness_scores'::regclass, 'health_hrv_night_values'::regclass)`)
+}
+
 func TestMigration_HealthMetricProvenance_RoundTrip(t *testing.T) {
 	checkHealthMigration(t, "health_metric_provenance", `SELECT to_regprocedure('merge_health_metrics(jsonb,jsonb)') IS NOT NULL AND count(*)=10 FROM information_schema.columns WHERE table_schema='public' AND table_name LIKE 'health_%' AND column_name='metric_meta' AND data_type='jsonb'`)
 }
