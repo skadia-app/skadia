@@ -1,12 +1,17 @@
 package garmin
 
 import (
+	"context"
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/muktihari/fit/profile/mesgdef"
 	"github.com/muktihari/fit/profile/typedef"
 	"github.com/muktihari/fit/proto"
+
+	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 )
 
 func TestFITTimezone_MonitoringInfo103(t *testing.T) {
@@ -118,5 +123,18 @@ func TestFITTimezone_OutOfRangeOffsetIgnored(t *testing.T) {
 	_ = parsed
 	if loc, ok := fitMessageLocalLocation(&[]proto.Message{mi.ToMesg(nil)}[0], utcTS); ok || loc != nil {
 		t.Fatalf("expected out-of-range offset to be ignored, got loc=%v ok=%v", loc, ok)
+	}
+}
+
+// A zone that cannot be read must not become UTC: the day stored with it stays.
+func TestLoadUserLocationReportsReadError(t *testing.T) {
+	db := &database.DB{Pool: testdb.Open(t)}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if loc, err := loadUserLocation(ctx, db, uuid.NewString()); err == nil {
+		t.Errorf("got %v without an error", loc)
+	}
+	if loc, err := loadUserLocation(t.Context(), nil, ""); err != nil || loc != time.UTC {
+		t.Errorf("without a database: %v %v, want UTC", loc, err)
 	}
 }

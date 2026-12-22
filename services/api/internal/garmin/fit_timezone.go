@@ -3,7 +3,6 @@ package garmin
 import (
 	"context"
 	"fmt"
-	"log/slog"
 	"sort"
 	"time"
 
@@ -14,7 +13,6 @@ import (
 	"github.com/muktihari/fit/proto"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
-	"github.com/skadia-app/skadia/services/api/internal/importutil"
 )
 
 const (
@@ -25,49 +23,38 @@ const (
 
 // loadUserLocation loads the user's configured IANA time zone as a *time.Location.
 // Falls back to time.UTC when db is nil, the value is empty, or the zone name is unknown.
-func loadUserLocation(ctx context.Context, db *database.DB, userID string) *time.Location {
+// If the zone cannot be read, the import must fail: a value stored under a
+// guessed day would stay there.
+func loadUserLocation(ctx context.Context, db *database.DB, userID string) (*time.Location, error) {
 	if db == nil {
-		return time.UTC
+		return time.UTC, nil
 	}
-	zone, err := db.AccountTimeZone(ctx, userID)
+	now, err := db.AccountNow(ctx, userID)
 	if err != nil {
-		slog.Warn("garmin: account time zone not available, falling back to UTC", "reason", importutil.LogReason(err))
-		return time.UTC
+		return nil, fmt.Errorf("read account time zone: %w", err)
 	}
-	loc, err := time.LoadLocation(zone)
-	if err != nil {
-		return time.UTC
-	}
-	return loc
+	return now.Location(), nil
 }
 
-// resolveLocation returns primary if non-nil, else fallback if non-nil, else time.UTC.
-func resolveLocation(primary, fallback *time.Location) *time.Location {
-	if primary != nil {
-		return primary
+// localDay returns the calendar day of an instant: in the offset of the device
+// file if it has one, else in the account zone.
+func localDay(ts time.Time, offset, account *time.Location) string {
+	loc := time.UTC
+	if offset != nil {
+		loc = offset
+	} else if account != nil {
+		loc = account
 	}
-	if fallback != nil {
-		return fallback
-	}
-	return time.UTC
+	return ts.In(loc).Format(time.DateOnly)
 }
 
-// fixedOffsetLocation constructs a fixed-offset *time.Location for a validated
-// UTC-to-local duration offset.
-func fixedOffsetLocation(offset time.Duration) *time.Location {
-	secs := int(offset.Round(time.Second) / time.Second)
-	sign := "+"
-	abs := secs
-	if abs < 0 {
-		sign = "-"
-		abs = -abs
+// offsetLocation returns a zone with a fixed offset, false if the offset is
+// not plausible.
+func offsetLocation(offset time.Duration) (*time.Location, bool) {
+	if offset < -maxFITTimezoneOffset || offset > maxFITTimezoneOffset {
+		return nil, false
 	}
-	name := fmt.Sprintf("UTC%s%02d:%02d", sign, abs/3600, (abs%3600)/60)
-	return time.FixedZone(name, secs)
-}
-
-func validTimezoneOffset(offset time.Duration) bool {
-	return offset >= -maxFITTimezoneOffset && offset <= maxFITTimezoneOffset
+	return time.FixedZone("", int(offset.Round(time.Second)/time.Second)), true
 }
 
 func offsetFromTimestampPair(utcTS, localTS time.Time) (*time.Location, bool) {
@@ -77,11 +64,7 @@ func offsetFromTimestampPair(utcTS, localTS time.Time) (*time.Location, bool) {
 	if utcTS.Before(minSaneTimestamp) || localTS.Before(minSaneTimestamp) {
 		return nil, false
 	}
-	offset := localTS.Sub(utcTS)
-	if !validTimezoneOffset(offset) {
-		return nil, false
-	}
-	return fixedOffsetLocation(offset), true
+	return offsetLocation(localTS.Sub(utcTS))
 }
 
 // fitFileCreatedTime extracts file_id.time_created when present and sane.
@@ -127,50 +110,27 @@ func fitMessageLocalLocation(msg *proto.Message, fileCreatedUTC time.Time) (*tim
 
 	case mesgNumSleepMetadata: // 273
 		v := msg.FieldValueByNum(2)
-		switch v.Type() {
-		case proto.TypeInt32:
-			if !v.Valid(basetype.Sint32) {
-				return nil, false
+		switch {
+		case v.Type() == proto.TypeInt32 && v.Valid(basetype.Sint32):
+			return offsetLocation(time.Duration(v.Int32()) * time.Second)
+		case v.Type() == proto.TypeInt16 && v.Valid(basetype.Sint16):
+			return offsetLocation(time.Duration(v.Int16()) * time.Second)
+		case v.Type() == proto.TypeUint32 && v.Valid(basetype.Uint32):
+			localTS := datetime.ToTime(v.Uint32())
+			if localTS.Before(minSaneTimestamp) {
+				return offsetLocation(time.Duration(v.Uint32()) * time.Second)
 			}
-			offset := time.Duration(v.Int32()) * time.Second
-			if validTimezoneOffset(offset) {
-				return fixedOffsetLocation(offset), true
+			utcTS := fitTimestamp(msg)
+			if utcTS.IsZero() {
+				utcTS = fileCreatedUTC
 			}
-		case proto.TypeInt16:
-			if !v.Valid(basetype.Sint16) {
-				return nil, false
-			}
-			offset := time.Duration(v.Int16()) * time.Second
-			if validTimezoneOffset(offset) {
-				return fixedOffsetLocation(offset), true
-			}
-		case proto.TypeUint32:
-			if !v.Valid(basetype.Uint32) {
-				return nil, false
-			}
-			raw := v.Uint32()
-			if localTS := datetime.ToTime(raw); !localTS.IsZero() && !localTS.Before(minSaneTimestamp) {
-				utcTS := fileCreatedUTC
-				if rawUTC := msg.FieldValueByNum(253); rawUTC.Valid(basetype.Uint32) {
-					if candidate := datetime.ToTime(rawUTC.Uint32()); !candidate.IsZero() && !candidate.Before(minSaneTimestamp) {
-						utcTS = candidate
-					}
-				}
-				return offsetFromTimestampPair(utcTS, localTS)
-			}
-			offset := time.Duration(raw) * time.Second
-			if validTimezoneOffset(offset) {
-				return fixedOffsetLocation(offset), true
-			}
+			return offsetFromTimestampPair(utcTS, localTS)
 		}
 
 	case mesgNumReadiness: // 369
-		rawUTC := msg.FieldValueByNum(253)
-		rawLocal := msg.FieldValueByNum(20)
-		if !rawUTC.Valid(basetype.Uint32) || !rawLocal.Valid(basetype.Uint32) {
-			return nil, false
+		if local := msg.FieldValueByNum(20); local.Valid(basetype.Uint32) {
+			return offsetFromTimestampPair(fitTimestamp(msg), datetime.ToTime(local.Uint32()))
 		}
-		return offsetFromTimestampPair(datetime.ToTime(rawUTC.Uint32()), datetime.ToTime(rawLocal.Uint32()))
 	}
 
 	return nil, false

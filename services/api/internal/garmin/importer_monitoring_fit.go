@@ -16,10 +16,10 @@ import (
 	"time"
 
 	"github.com/muktihari/fit/decoder"
-	"github.com/muktihari/fit/kit/datetime"
 	"github.com/muktihari/fit/profile/basetype"
 	"github.com/muktihari/fit/profile/mesgdef"
 	"github.com/muktihari/fit/profile/typedef"
+	"github.com/muktihari/fit/proto"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/importutil"
@@ -483,7 +483,11 @@ func ProcessMonitoringFIT(ctx context.Context, db *database.DB, fs shadowfs.Shad
 }
 
 func processMonitorMainFIT(ctx context.Context, db *database.DB, fs shadowfs.ShadowFS, data []byte, userID string) error {
-	result := parseMonitorMainFIT(data, userID, loadUserLocation(ctx, db, userID))
+	account, err := loadUserLocation(ctx, db, userID)
+	if err != nil {
+		return err
+	}
+	result := parseMonitorMainFIT(data, userID, account)
 	if result == nil {
 		return errors.New("invalid format")
 	}
@@ -643,7 +647,7 @@ func setNightDays(values []model.HealthHRVNightValue, offsets fitOffsets, accoun
 			values[i].CalendarDate = values[i+1].CalendarDate
 			continue
 		}
-		values[i].CalendarDate = values[i].TS.In(resolveLocation(offsets.at(values[i].TS), account)).Format(time.DateOnly)
+		values[i].CalendarDate = localDay(values[i].TS, offsets.at(values[i].TS), account)
 	}
 }
 
@@ -660,63 +664,35 @@ func parseMetricsFIT(data []byte, userID string) *monitoringFITResult {
 
 	for i := range fit.Messages {
 		msg := &fit.Messages[i]
-		switch msg.Num {
-		case 369: // Training Readiness (proprietary)
-			rawTS := msg.FieldValueByNum(253).Uint32()
-			if rawTS == basetype.Uint32Invalid {
-				continue
-			}
-			ts := datetime.ToTime(rawTS)
-			if ts.IsZero() || ts.Before(time.Date(2010, 1, 1, 0, 0, 0, 0, time.UTC)) {
-				continue
-			}
-			calDate := ts.UTC().Format("2006-01-02")
-			readiness := &model.HealthReadinessScore{
-				Origin:       model.HealthOrigin{ObservedAt: ts},
-				UserID:       userID,
-				CalendarDate: calDate,
-				SourceType:   "garmin_fit",
-			}
-			// Field 0: score (sint16 → int)
-			if v := msg.FieldValueByNum(0); v.Valid(basetype.Sint16) {
-				s := int(v.Int16())
-				readiness.Score = &s
-			}
-			// Field 5: sleep_score
-			if v := msg.FieldValueByNum(5); v.Valid(basetype.Sint16) {
-				s := int(v.Int16())
-				readiness.SleepScore = &s
-			}
-			// Field 8: recovery_time_factor_pct (sint16 → float64)
-			if v := msg.FieldValueByNum(8); v.Valid(basetype.Sint16) {
-				f := float64(v.Int16())
-				readiness.RecoveryTimeFactorPct = &f
-			}
-			// Field 10: acwr_pct
-			if v := msg.FieldValueByNum(10); v.Valid(basetype.Sint16) {
-				f := float64(v.Int16())
-				readiness.AcwrPct = &f
-			}
-			// Field 12: stress_history_factor_pct
-			if v := msg.FieldValueByNum(12); v.Valid(basetype.Sint16) {
-				f := float64(v.Int16())
-				readiness.StressHistoryFactorPct = &f
-			}
-			// Field 14: hrv_factor_pct
-			if v := msg.FieldValueByNum(14); v.Valid(basetype.Sint16) {
-				f := float64(v.Int16())
-				readiness.HRVFactorPct = &f
-			}
-			// Field 16: sleep_history_factor_pct
-			if v := msg.FieldValueByNum(16); v.Valid(basetype.Sint16) {
-				f := float64(v.Int16())
-				readiness.SleepHistoryFactorPct = &f
-			}
-			result.TrainingReadiness = append(result.TrainingReadiness, readiness)
+		ts := fitTimestamp(msg)
+		if msg.Num != mesgNumReadiness || ts.IsZero() {
+			continue
 		}
+		result.TrainingReadiness = append(result.TrainingReadiness, &model.HealthReadinessScore{
+			Origin:                 model.HealthOrigin{ObservedAt: ts},
+			UserID:                 userID,
+			CalendarDate:           ts.UTC().Format(time.DateOnly),
+			SourceType:             "garmin_fit",
+			Score:                  sint16Field[int](msg, 0),
+			SleepScore:             sint16Field[int](msg, 5),
+			RecoveryTimeFactorPct:  sint16Field[float64](msg, 8),
+			AcwrPct:                sint16Field[float64](msg, 10),
+			StressHistoryFactorPct: sint16Field[float64](msg, 12),
+			HRVFactorPct:           sint16Field[float64](msg, 14),
+			SleepHistoryFactorPct:  sint16Field[float64](msg, 16),
+		})
 	}
 
 	return result
+}
+
+// sint16Field reads a signed 16-bit field, nil if the device left it empty.
+func sint16Field[T int | float64](msg *proto.Message, num byte) *T {
+	v := msg.FieldValueByNum(num)
+	if !v.Valid(basetype.Sint16) {
+		return nil
+	}
+	return new(T(v.Int16()))
 }
 
 // hrvStatusString converts typedef.HrvStatus to a human-readable string.
