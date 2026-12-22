@@ -209,3 +209,11 @@ func (offsets fitOffsets) at(ts time.Time) *time.Location {
 	}
 	return offsets[max(0, i-1)].loc
 }
+
+func (offsets fitOffsets) seconds(ts time.Time) *int {
+	if loc := offsets.at(ts); loc != nil {
+		_, sec := ts.In(loc).Zone()
+		return &sec
+	}
+	return nil
+}
