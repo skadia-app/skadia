@@ -11,88 +11,9 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+
+	"github.com/skadia-app/skadia/services/api/internal/outbound"
 )
-
-func TestIsBlockedIP(t *testing.T) {
-	cases := []struct {
-		ip      string
-		blocked bool
-	}{
-		{"127.0.0.1", true},
-		{"::1", true},
-		{"10.1.2.3", true},
-		{"172.16.0.1", true},
-		{"192.168.1.1", true},
-		{"169.254.169.254", true},
-		{"fe80::1", true},
-		{"::ffff:127.0.0.1", true},
-		{"::ffff:a9fe:a9fe", true},
-		{"64:ff9b::127.0.0.1%eth0", true},
-		{"fe80::1%eth0", true},
-		{"100.64.0.1", true},
-		{"64:ff9b::127.0.0.1", true},
-		{"64:ff9b:1::1", true},
-		{"2002:7f00:0001::1", true},
-		{"2001::1", true},
-		{"::ffff:0:127.0.0.1", true},   // SIIT
-		{"::ffff:0:0:127.0.0.1", true}, // reserved ::/8 form
-		{"::127.0.0.1", true},          // IPv4-compatible
-		{"fec0::1", true},
-		{"fc00::1", true},
-		{"fd12::1", true},
-		{"198.18.0.1", true},
-		{"192.0.2.1", true},
-		{"198.51.100.1", true},
-		{"203.0.113.1", true},
-		{"224.0.0.1", true},
-		{"ff02::1", true},
-		{"255.255.255.255", true},
-		{"240.0.0.1", true},
-		{"0.0.0.0", true},
-		{"0.1.2.3", true},
-		{"::", true},
-		{"100::1", true},
-		{"2001:db8::1", true},
-		{"not-an-ip", true},
-		{"", true},
-		// Public addresses.
-		{"45.33.0.10", false},
-		{"::ffff:45.33.0.10", false},
-		{"2a00:1450::1", false},
-	}
-	for _, tc := range cases {
-		if got := isBlockedIP(tc.ip); got != tc.blocked {
-			t.Errorf("isBlockedIP(%q) = %v, want %v", tc.ip, got, tc.blocked)
-		}
-	}
-}
-
-func TestIsHardBlockedIP(t *testing.T) {
-	hard := []string{
-		"127.0.0.1", "127.9.9.9", "::1", "::ffff:127.0.0.1", "0.0.0.0", "::",
-		"169.254.169.254", "169.254.170.2", "100.100.100.200", "fd00:ec2::254",
-		"fe80::1", "224.0.0.1", "ff02::1", "255.255.255.255",
-		// IPv6 forms embedding an IPv4 address.
-		"::7f00:1", "::a00:5", "::ffff:0:7f00:1", "64:ff9b::7f00:1", "64:ff9b::a00:5",
-		"64:ff9b:1::a00:5", "2002:7f00:1::1", "2002:a00:5::1",
-	}
-	for _, s := range hard {
-		if !isHardBlockedIP(netip.MustParseAddr(s)) {
-			t.Errorf("isHardBlockedIP(%s) = false, want true", s)
-		}
-	}
-	if !isHardBlockedIP(netip.MustParseAddr("fd12::1%eth0")) {
-		t.Error("address with zone must be hard-blocked")
-	}
-	if !isHardBlockedIP(netip.Addr{}) {
-		t.Error("invalid address must be hard-blocked")
-	}
-	for _, s := range []string{"10.0.0.5", "192.168.1.50", "fd12::5", "100.64.0.1", "45.33.0.10"} {
-		if isHardBlockedIP(netip.MustParseAddr(s)) {
-			t.Errorf("isHardBlockedIP(%s) = true, want false (allowlist-overridable)", s)
-		}
-	}
-}
 
 func TestParseWebhookEndpointPolicy_Rejects(t *testing.T) {
 	bad := []string{
@@ -198,7 +119,7 @@ func TestParseWebhookEndpointPolicy_Empty(t *testing.T) {
 			t.Errorf("policy from %q must allow nothing", raw)
 		}
 	}
-	var nilPolicy *WebhookEndpointPolicy
+	var nilPolicy *outbound.Allowlist
 	if nilPolicy.Allows("hub.lan", 80, netip.MustParseAddr("10.0.0.1")) {
 		t.Error("nil policy must allow nothing")
 	}
@@ -211,7 +132,7 @@ var errTestDialReached = errors.New("test: dial reached")
 // and whose dialer records the pinned address. When target is non-empty the
 // dialer connects there (a local test server) instead of the pinned address;
 // otherwise it returns errTestDialReached. All address checks run unchanged.
-func testSender(t *testing.T, policy *WebhookEndpointPolicy, ips []string, target string) (*webhookSender, *atomic.Value) {
+func testSender(t *testing.T, policy *outbound.Allowlist, ips []string, target string) (*webhookSender, *atomic.Value) {
 	t.Helper()
 	var pinned atomic.Value
 	s := newWebhookSender(policy,
@@ -228,7 +149,7 @@ func testSender(t *testing.T, policy *WebhookEndpointPolicy, ips []string, targe
 	return s, &pinned
 }
 
-func mustPolicy(t *testing.T, raw string) *WebhookEndpointPolicy {
+func mustPolicy(t *testing.T, raw string) *outbound.Allowlist {
 	t.Helper()
 	p, err := ParseWebhookEndpointPolicy(raw)
 	if err != nil {

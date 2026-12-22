@@ -11,12 +11,10 @@ import (
 	"io"
 	"log/slog"
 	"mime"
-	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"path"
-	"slices"
-	"strings"
 	"time"
 
 	"github.com/skadia-app/skadia/services/api/internal/fitimport"
@@ -26,6 +24,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/importdiag"
 	"github.com/skadia-app/skadia/services/api/internal/importer"
 	"github.com/skadia-app/skadia/services/api/internal/model"
+	"github.com/skadia-app/skadia/services/api/internal/outbound"
 	"github.com/skadia-app/skadia/services/api/internal/shadowfs"
 	"github.com/skadia-app/skadia/services/api/internal/tcximport"
 )
@@ -78,10 +77,8 @@ func (h *Handler) ImportFromURL(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// SSRF-Schutz: Interne Netzwerke blocken
-	host := parsedURL.Hostname()
-	if isInternalHost(host) {
-		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "permission denied", "")
+	if parsedURL.Hostname() == "" {
+		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "invalid format", "")
 		return
 	}
 
@@ -89,54 +86,20 @@ func (h *Handler) ImportFromURL(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 60*time.Second)
 	defer cancel()
 
-	// Sicherer HTTP-Client: verhindert SSRF via Redirects und DNS-Rebinding.
-	secureTransport := &http.Transport{
-		DialContext: func(dialCtx context.Context, network, addr string) (net.Conn, error) {
-			host, port, splitErr := net.SplitHostPort(addr)
-			if splitErr != nil {
-				return nil, fmt.Errorf("invalid address: %w", splitErr)
-			}
-			ips, lookupErr := net.DefaultResolver.LookupIPAddr(dialCtx, host)
-			if lookupErr != nil {
-				return nil, lookupErr
-			}
-			if len(ips) == 0 {
-				return nil, fmt.Errorf("no IPs resolved for host")
-			}
-			for _, ip := range ips {
-				if isPrivateIP(ip.IP) {
-					return nil, fmt.Errorf("connection to private IP blocked")
-				}
-			}
-			// Bereits aufgelöste IP direkt verwenden — verhindert zweite DNS-Auflösung
-			// (TOCTOU-DNS-Rebinding: TTL=0 könnte beim zweiten Lookup eine private IP liefern).
-			return (&net.Dialer{Timeout: 10 * time.Second}).DialContext(dialCtx, network, net.JoinHostPort(ips[0].IP.String(), port))
-		},
-	}
-	defer secureTransport.CloseIdleConnections()
-	secureClient := &http.Client{
-		Transport: secureTransport,
-		CheckRedirect: func(redirectReq *http.Request, via []*http.Request) error {
-			if redirectReq.URL.Scheme != "http" && redirectReq.URL.Scheme != "https" {
-				return fmt.Errorf("redirect to disallowed scheme blocked")
-			}
-			if isInternalHost(redirectReq.URL.Hostname()) {
-				return fmt.Errorf("redirect to internal host blocked")
-			}
-			if len(via) >= 10 {
-				return fmt.Errorf("too many redirects")
-			}
-			return nil
-		},
-		Timeout: 30 * time.Second,
-	}
+	client := newImportURLClient(nil, nil)
+	defer client.CloseIdleConnections()
 
 	httpReq, err := http.NewRequestWithContext(ctx, http.MethodGet, parsedURL.String(), nil)
 	if err != nil {
 		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "invalid format", "")
 		return
 	}
-	dlResp, err := secureClient.Do(httpReq)
+	dlResp, err := client.Do(httpReq)
+	if errors.Is(err, errImportURLInternal) {
+		slog.Warn("import-url: address refused")
+		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "permission denied", "")
+		return
+	}
 	if err != nil {
 		slog.Error("import-url: download failed", "reason", importdiag.LogReason(err))
 		httputil.WriteError(w, http.StatusBadGateway, "Download Failed", importdiag.SafeErrorReason(err), "")
@@ -451,77 +414,47 @@ func (h *Handler) importFileBytes(ctx context.Context, userID string, fileBytes 
 	return &importBytesResult{Activity: full, OverlapActivityID: overlapID}, nil
 }
 
-// isPrivateIP returns true if the given net.IP is in a private/loopback/link-local range.
-func isPrivateIP(ip net.IP) bool {
-	return isBlockedIP(ip.String())
-}
+// importURLBlocked holds the classes a file must not be fetched from.
+// Transition addresses with a known layout count as their IPv4 address.
+// Documentation and benchmark ranges retain their existing treatment.
+const importURLBlocked = ^(outbound.Public | outbound.Documentation | outbound.Benchmark)
 
-var importURLCGNATRange = func() *net.IPNet {
-	_, cidr, _ := net.ParseCIDR("100.64.0.0/10")
-	return cidr
-}()
+var errImportURLInternal = errors.New("connection to internal address blocked")
 
-// isInternalHost returns true for RFC-1918 / loopback / link-local hosts to
-// prevent SSRF attacks. It resolves hostnames to IPs before checking.
-func isInternalHost(host string) bool {
-	normalized := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(host)), ".")
-	if normalized == "" || normalized == "localhost" {
-		return true
+// newImportURLClient returns a client that connects only to addresses allowed
+// for file downloads, also after a redirect; otherwise its error is
+// errImportURLInternal. Tests replace lookup and dial, nil uses the system's.
+func newImportURLClient(lookup outbound.LookupFunc, dial outbound.DialFunc) *http.Client {
+	dialer := &outbound.Dialer{
+		CheckHost: func(host string, _ uint16) error {
+			if host == "localhost" {
+				return fmt.Errorf("%w: %s", errImportURLInternal, host)
+			}
+			return nil
+		},
+		CheckAddr: func(_ context.Context, host string, _ uint16, addr netip.Addr) error {
+			if importURLBlocked.MayReach(addr) {
+				return fmt.Errorf("%w: %s at %s", errImportURLInternal, host, addr)
+			}
+			return nil
+		},
+		Lookup:  lookup,
+		Timeout: 10 * time.Second,
+		Dial:    dial,
 	}
-
-	// Resolve hostname to IPs and check each resolved address
-	ips, err := net.LookupHost(normalized)
-	if err != nil {
-		// If we can't resolve, also check the raw host string as an IP
-		ips = []string{normalized}
+	return &http.Client{
+		Transport: dialer.Transport(),
+		CheckRedirect: func(redirectReq *http.Request, via []*http.Request) error {
+			if redirectReq.URL.Scheme != "http" && redirectReq.URL.Scheme != "https" {
+				return fmt.Errorf("redirect to disallowed scheme blocked")
+			}
+			if len(via) >= 10 {
+				return fmt.Errorf("too many redirects")
+			}
+			return nil
+		},
+		Timeout: 30 * time.Second,
 	}
-
-	return slices.ContainsFunc(ips, isBlockedIP)
-}
-
-// isBlockedIP checks whether a single IP string belongs to a private/loopback/link-local/CGNAT range.
-func isBlockedIP(ipStr string) bool {
-	// Block IPv4-mapped IPv6 addresses (::ffff:x.x.x.x) — extract the IPv4 part
-	if after, ok := strings.CutPrefix(ipStr, "::ffff:"); ok {
-		ipStr = after
-	}
-
-	ip := net.ParseIP(ipStr)
-	if ip == nil {
-		return false
-	}
-
-	// Explicit zero address
-	if ip.Equal(net.IPv4zero) || ipStr == "0.0.0.0" {
-		return true
-	}
-
-	// Carrier-grade NAT / shared address space (100.64.0.0/10)
-	if importURLCGNATRange.Contains(ip) {
-		return true
-	}
-
-	// Loopback (127.0.0.0/8, ::1)
-	if ip.IsLoopback() {
-		return true
-	}
-
-	// Link-local (169.254.0.0/16, fe80::/10) & multicast
-	if ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsMulticast() {
-		return true
-	}
-
-	// Private (10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, fc00::/7)
-	if ip.IsPrivate() {
-		return true
-	}
-
-	// Unspecified (0.0.0.0, ::)
-	if ip.IsUnspecified() {
-		return true
-	}
-
-	return false
 }
 
 func readImportDownload(w http.ResponseWriter, dlResp *http.Response, maxDownload int64) ([]byte, bool) {

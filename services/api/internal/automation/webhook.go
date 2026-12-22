@@ -6,13 +6,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"net/netip"
 	"net/url"
-	"strconv"
+	"strings"
 	"sync/atomic"
 	"time"
+
+	"github.com/skadia-app/skadia/services/api/internal/outbound"
 )
 
 const (
@@ -24,59 +25,45 @@ const (
 // at least one address that is not covered by the admin allowlist.
 var errPlainHTTPNotAllowlisted = errors.New("plain HTTP webhooks require an allowlisted endpoint")
 
-// webhookDenyPrefixes are reserved, special-purpose and non-public ranges that
-// a webhook must not reach unless an admin allowlist entry covers the target.
-var webhookDenyPrefixes = []netip.Prefix{
-	// IPv4
-	netip.MustParsePrefix("0.0.0.0/8"),
-	netip.MustParsePrefix("100.64.0.0/10"), // CGNAT
-	netip.MustParsePrefix("192.0.0.0/24"),
-	netip.MustParsePrefix("192.0.2.0/24"),
-	netip.MustParsePrefix("198.18.0.0/15"), // benchmarking
-	netip.MustParsePrefix("198.51.100.0/24"),
-	netip.MustParsePrefix("203.0.113.0/24"),
-	netip.MustParsePrefix("224.0.0.0/4"),
-	netip.MustParsePrefix("240.0.0.0/4"), // reserved, incl. 255.255.255.255
-	// IPv6
-	netip.MustParsePrefix("::/8"), // reserved: unspecified, loopback, IPv4-compatible, IPv4-mapped forms
-	netip.MustParsePrefix("::/96"),
-	netip.MustParsePrefix("::ffff:0:0:0/96"), // SIIT
-	netip.MustParsePrefix("64:ff9b::/96"),    // NAT64
-	netip.MustParsePrefix("64:ff9b:1::/48"),  // local-use NAT64
-	netip.MustParsePrefix("100::/64"),        // discard-only
-	netip.MustParsePrefix("2001::/32"),       // Teredo
-	netip.MustParsePrefix("2001:db8::/32"),   // documentation
-	netip.MustParsePrefix("2002::/16"),       // 6to4
-	netip.MustParsePrefix("fc00::/7"),        // unique local
-	netip.MustParsePrefix("fec0::/10"),       // site-local (deprecated)
-	netip.MustParsePrefix("fe80::/10"),       // link-local
-	netip.MustParsePrefix("ff00::/8"),        // multicast
+// webhookNever can never be reached by a webhook, whatever the allowlist says.
+const webhookNever = outbound.Invalid | outbound.Unspecified | outbound.Loopback |
+	outbound.LinkLocal | outbound.Metadata | outbound.Multicast | outbound.Transition
+
+// webhookServiceHostnames are compose/service names of the Skadia stack.
+// Webhooks must never target them, even when an admin lists them.
+var webhookServiceHostnames = map[string]struct{}{
+	"postgres": {},
+	"garage":   {},
+	"nats":     {},
+	"api":      {},
+	"ml":       {},
+	"brouter":  {},
+	"martin":   {},
+	"tiles":    {},
+	"proxy":    {},
+	"litellm":  {},
+	"ollama":   {},
 }
 
-// isBlockedIP reports whether a webhook must not connect to ipStr without an
-// admin allowlist entry. Fail-closed: unparsable input and addresses carrying
-// an IPv6 zone are blocked.
-func isBlockedIP(ipStr string) bool {
-	addr, err := netip.ParseAddr(ipStr)
-	if err != nil {
+// isForbiddenWebhookHostname reports whether a canonical hostname must never
+// be used as a webhook target: localhost names and internal service names.
+func isForbiddenWebhookHostname(canonicalHost string) bool {
+	if canonicalHost == "localhost" || strings.HasSuffix(canonicalHost, ".localhost") {
 		return true
 	}
-	// Prefix.Contains never matches an address with a zone, so the zone check
-	// has to happen before any prefix test.
-	if addr.Zone() != "" {
-		return true
-	}
-	addr = addr.Unmap()
-	if addr.IsLoopback() || addr.IsPrivate() || addr.IsLinkLocalUnicast() ||
-		addr.IsLinkLocalMulticast() || addr.IsMulticast() || addr.IsUnspecified() {
-		return true
-	}
-	for _, p := range webhookDenyPrefixes {
-		if p.Contains(addr) {
-			return true
-		}
-	}
-	return false
+	_, internal := webhookServiceHostnames[canonicalHost]
+	return internal
+}
+
+// ParseWebhookEndpointPolicy parses the WEBHOOK_ALLOWED_ENDPOINTS value: targets
+// that the address checks would otherwise reject (private networks, plain-HTTP
+// endpoints). See outbound.Allowlist for the syntax.
+func ParseWebhookEndpointPolicy(raw string) (*outbound.Allowlist, error) {
+	return outbound.ParseAllowlist(raw, outbound.AllowlistRules{
+		Variable:      "WEBHOOK_ALLOWED_ENDPOINTS",
+		Never:         webhookNever,
+		ForbiddenHost: isForbiddenWebhookHostname,
+	})
 }
 
 // plainHTTPContextKey marks requests whose URL scheme is http so the dialer
@@ -86,44 +73,28 @@ type plainHTTPContextKey struct{}
 // webhookSender owns one shared transport bound to one policy. It is rebuilt
 // only when the policy changes, never per request.
 type webhookSender struct {
-	policy    *WebhookEndpointPolicy
+	policy    *outbound.Allowlist
 	transport *http.Transport
 	client    *http.Client
-
-	// lookupHost resolves a hostname. Production uses net.DefaultResolver.
-	lookupHost func(ctx context.Context, host string) ([]string, error)
-	// dialPinned dials the already-validated "ip:port" address. Production
-	// uses a plain net.Dialer.
-	dialPinned func(ctx context.Context, network, addr string) (net.Conn, error)
 }
 
-// newWebhookSender builds a sender for policy. lookupHost and dialPinned may
-// be nil to use the production resolver and dialer; tests inject both to
-// reach local test servers without relaxing any address check.
-func newWebhookSender(
-	policy *WebhookEndpointPolicy,
-	lookupHost func(ctx context.Context, host string) ([]string, error),
-	dialPinned func(ctx context.Context, network, addr string) (net.Conn, error),
-) *webhookSender {
-	if lookupHost == nil {
-		lookupHost = net.DefaultResolver.LookupHost
+// newWebhookSender builds a sender for policy. lookup and dial may be nil
+// to use the production resolver and dialer; tests inject both to reach local
+// test servers without relaxing any address check.
+func newWebhookSender(policy *outbound.Allowlist, lookup outbound.LookupFunc, dial outbound.DialFunc) *webhookSender {
+	s := &webhookSender{policy: policy}
+	dialer := &outbound.Dialer{
+		CheckHost: func(host string, _ uint16) error { return checkWebhookHost(host) },
+		CheckAddr: s.checkAddr,
+		Lookup:    lookup,
+		Timeout:   webhookRequestTimeout,
+		Dial:      dial,
 	}
-	if dialPinned == nil {
-		dialer := &net.Dialer{Timeout: webhookRequestTimeout}
-		dialPinned = dialer.DialContext
-	}
-	s := &webhookSender{policy: policy, lookupHost: lookupHost, dialPinned: dialPinned}
-	s.transport = &http.Transport{
-		// No proxy: a proxy would bypass the dial-time address checks.
-		Proxy:                 nil,
-		DialContext:           s.dialContext,
-		ForceAttemptHTTP2:     true,
-		MaxIdleConns:          32,
-		MaxIdleConnsPerHost:   2,
-		IdleConnTimeout:       90 * time.Second,
-		TLSHandshakeTimeout:   webhookRequestTimeout,
-		ResponseHeaderTimeout: webhookRequestTimeout,
-	}
+	s.transport = dialer.Transport()
+	s.transport.ForceAttemptHTTP2 = true
+	s.transport.MaxIdleConns = 32
+	s.transport.TLSHandshakeTimeout = webhookRequestTimeout
+	s.transport.ResponseHeaderTimeout = webhookRequestTimeout
 	s.client = &http.Client{
 		Timeout:   webhookRequestTimeout,
 		Transport: s.transport,
@@ -134,54 +105,29 @@ func newWebhookSender(
 	return s
 }
 
-// dialContext resolves the host once, validates every resolved address
-// against the hard blocklist, the deny ranges and the admin policy, and pins
-// the connection to the first address (DNS rebinding protection).
-func (s *webhookSender) dialContext(ctx context.Context, network, address string) (net.Conn, error) {
-	rawHost, portStr, err := net.SplitHostPort(address)
-	if err != nil {
-		return nil, fmt.Errorf("webhook dial: %w", err)
-	}
-	port64, err := strconv.ParseUint(portStr, 10, 16)
-	if err != nil || port64 == 0 {
-		return nil, fmt.Errorf("webhook dial: invalid port %q", portStr)
-	}
-	port := uint16(port64)
-	host := canonicalWebhookHost(rawHost)
+func checkWebhookHost(host string) error {
 	if isForbiddenWebhookHostname(host) {
-		return nil, fmt.Errorf("webhook host %q is not allowed", host)
+		return fmt.Errorf("webhook host %q is not allowed", host)
 	}
+	return nil
+}
 
-	var ips []string
-	if _, err := netip.ParseAddr(rawHost); err == nil {
-		// IP literal (zones included, so they fail the hard-block check).
-		ips = []string{rawHost}
-	} else {
-		ips, err = s.lookupHost(ctx, host)
-		if err != nil {
-			return nil, fmt.Errorf("webhook DNS resolution failed: %w", err)
-		}
+// checkAddr accepts public addresses over HTTPS and allowlisted endpoints
+// over both schemes.
+func (s *webhookSender) checkAddr(ctx context.Context, host string, port uint16, addr netip.Addr) error {
+	if webhookNever.Contain(addr) {
+		return fmt.Errorf("webhook URL resolves to forbidden address %s (SSRF blocked)", addr)
 	}
-	if len(ips) == 0 {
-		return nil, errors.New("webhook DNS resolution returned no addresses")
+	if s.policy.Allows(host, port, addr) {
+		return nil
 	}
-
-	plainHTTP, _ := ctx.Value(plainHTTPContextKey{}).(bool)
-	for _, ipStr := range ips {
-		addr, err := netip.ParseAddr(ipStr)
-		if err != nil || isHardBlockedIP(addr) {
-			return nil, fmt.Errorf("webhook URL resolves to forbidden address %s (SSRF blocked)", ipStr)
-		}
-		allowed := s.policy.Allows(host, port, addr)
-		if isBlockedIP(ipStr) && !allowed {
-			return nil, fmt.Errorf("webhook URL resolves to private address %s (SSRF blocked)", ipStr)
-		}
-		if plainHTTP && !allowed {
-			return nil, errPlainHTTPNotAllowlisted
-		}
+	if !outbound.Public.Contain(addr) {
+		return fmt.Errorf("webhook URL resolves to private address %s (SSRF blocked)", addr)
 	}
-
-	return s.dialPinned(ctx, network, net.JoinHostPort(ips[0], portStr))
+	if plainHTTP, _ := ctx.Value(plainHTTPContextKey{}).(bool); plainHTTP {
+		return errPlainHTTPNotAllowlisted
+	}
+	return nil
 }
 
 // send performs the POST. The error never contains the URL path or query,
@@ -202,12 +148,12 @@ func (s *webhookSender) send(ctx context.Context, webhookURL string, payload []b
 	if parsed.User != nil {
 		return errors.New("webhook URL must not contain credentials")
 	}
-	host := canonicalWebhookHost(parsed.Hostname())
+	host := outbound.CanonicalHost(parsed.Hostname())
 	if host == "" {
 		return errors.New("webhook URL has no host")
 	}
-	if isForbiddenWebhookHostname(host) {
-		return fmt.Errorf("webhook host %q is not allowed", host)
+	if err := checkWebhookHost(host); err != nil {
+		return err
 	}
 
 	ctx = context.WithValue(ctx, plainHTTPContextKey{}, plainHTTP)
@@ -248,7 +194,7 @@ func init() {
 // SetDefaultWebhookPolicy installs the admin allowlist for all subsequent
 // webhook requests. It rebuilds the shared transport once; idle connections
 // of the previous transport are closed. A nil policy allows nothing.
-func SetDefaultWebhookPolicy(policy *WebhookEndpointPolicy) {
+func SetDefaultWebhookPolicy(policy *outbound.Allowlist) {
 	old := defaultWebhookSender.Swap(newWebhookSender(policy, nil, nil))
 	if old != nil {
 		old.transport.CloseIdleConnections()
@@ -266,7 +212,7 @@ func SendWebhookContext(ctx context.Context, webhookURL string, payload []byte) 
 // sendWebhookWithPolicy sends one webhook with an explicit policy. It builds
 // a dedicated transport and closes it afterwards; production code paths use
 // SendWebhookContext and its shared transport instead.
-func sendWebhookWithPolicy(ctx context.Context, webhookURL string, payload []byte, policy *WebhookEndpointPolicy) error {
+func sendWebhookWithPolicy(ctx context.Context, webhookURL string, payload []byte, policy *outbound.Allowlist) error {
 	s := newWebhookSender(policy, nil, nil)
 	defer s.transport.CloseIdleConnections()
 	return s.send(ctx, webhookURL, payload)
