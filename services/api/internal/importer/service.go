@@ -945,6 +945,11 @@ func (s *Service) ProcessActivity(ctx context.Context, userID string, data *mode
 	// Set platform IDs on the new activity (best-effort)
 	s.backfillPlatformIDs(ctx, inserted.ID, meta) //nolint:errcheck
 
+	// A failure leaves the import pending, so a retry settles the sport.
+	if _, err := s.settleSport(ctx, userID, inserted.ID, nil, data, meta, false); err != nil {
+		return nil, err
+	}
+
 	return &ActivityResult{
 		ActivityID:          inserted.ID,
 		Status:              "created",
@@ -1023,6 +1028,9 @@ func (s *Service) processDuplicate(ctx context.Context, userID, id string, data 
 			data.ImportPendingHash = *pending
 			result.Status, result.PostProcessRequired = "enriched", true
 			result.PlatformIDsBackfilled, _ = s.backfillPlatformIDs(ctx, id, meta)
+			if _, err := s.settleSport(ctx, userID, id, existing, data, meta, false); err != nil {
+				return nil, err
+			}
 			return result, nil
 		}
 	}
@@ -1051,11 +1059,11 @@ func (s *Service) processDuplicate(ctx context.Context, userID, id string, data 
 			return nil, fmt.Errorf("compare stream richness: %w", err)
 		}
 		if richness <= 0 {
-			enriched, err := s.enrichStoredActivity(ctx, existing, data, meta.PreserveExistingSport)
+			changed, err := s.settleAndEnrich(ctx, userID, existing, data, meta)
 			if err != nil {
 				return nil, fmt.Errorf("enrich duplicate: %w", err)
 			}
-			if enriched {
+			if changed {
 				result.Status = "enriched"
 			}
 
@@ -1063,7 +1071,14 @@ func (s *Service) processDuplicate(ctx context.Context, userID, id string, data 
 		}
 		result.Status = "enriched"
 	}
+	corrected, err := s.settleSport(ctx, userID, id, existing, data, meta, true)
+	if err != nil {
+		return nil, err
+	}
 	if err := s.replaceActivityLocked(ctx, existing, data, meta.PreserveExistingSport); err != nil {
+		if corrected {
+			s.reconcileStoredActivity(ctx, existing)
+		}
 		return nil, fmt.Errorf("replace activity %s: %w", id, err)
 	}
 	result.PostProcessRequired = true

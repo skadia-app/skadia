@@ -19,9 +19,9 @@ func pendingSportQuestion(t *testing.T, db *DB, userID string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.QueueSportConflict(t.Context(), userID, activity.ID, map[string]any{
+	if _, err := db.ReportSportConflict(t.Context(), userID, activity.ID, map[string]any{
 		"activity_id": activity.ID, "platform_source": "garmin", "platform_sport": "running",
-	}); err != nil {
+	}, nil); err != nil {
 		t.Fatal(err)
 	}
 	return activity.ID
@@ -115,9 +115,9 @@ func TestManualSportEditResolvesQueueBeforeCommit(t *testing.T) {
 		t.Fatalf("pending=%v questions=%d", pending, questions)
 	}
 	for _, source := range []string{"garmin", "komoot", "strava"} {
-		if err := db.QueueSportConflict(t.Context(), user, id, map[string]any{
+		if _, err := db.ReportSportConflict(t.Context(), user, id, map[string]any{
 			"activity_id": id, "platform_source": source, "platform_sport": "cycling",
-		}); err != nil {
+		}, nil); err != nil {
 			t.Fatal(err)
 		}
 	}

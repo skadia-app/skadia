@@ -33,8 +33,10 @@ func TestGarminActivityTypeKeyStringAndObject(t *testing.T) {
 
 // reconciled applies the platform sport and returns both sides of the report.
 func reconciled(data *model.ActivityData, raw string) (platform, file importer.SportSnapshot, conflict bool) {
-	if report := applyPlatformSport(data, raw); report != nil {
-		return report.platform, report.file, report.contradicts(report.file)
+	file = importer.SportSnapshotOf(data)
+	if report := reportedSport(raw); report != nil {
+		report.Apply(data)
+		return report.Reported, file, report.ContradictsRecording()
 	}
 	return
 }
@@ -152,13 +154,15 @@ func TestGarminPlatformSportContradictions(t *testing.T) {
 		{"hiking", importer.SportSnapshot{Sport: "cycling"}, true},
 		{"hiking", importer.SportSnapshot{Sport: "unknown"}, false},
 		{"hiking", importer.SportSnapshot{Sport: "multisport"}, false},
+		{"tennis", importer.SportSnapshot{Sport: "training"}, false},
+		{"running", importer.SportSnapshot{Sport: "training"}, true},
 	} {
-		report := applyPlatformSport(&model.ActivityData{SportType: "cycling"}, tc.raw)
+		report := reportedSport(tc.raw)
 		if report == nil {
 			t.Errorf("%s names no sport", tc.raw)
 			continue
 		}
-		if got := report.contradicts(tc.file); got != tc.want {
+		if got := report.Contradicts(tc.file); got != tc.want {
 			t.Errorf("%s against %+v: contradicts = %v, want %v", tc.raw, tc.file, got, tc.want)
 		}
 	}
@@ -583,8 +587,9 @@ func TestConcreteGarminSubtypeConflictKeepsRecordedModifiers(t *testing.T) {
 		for _, recordedElectric := range []bool{false, true} {
 			data := &model.ActivityData{SportType: "cycling", SubType: "road", IsElectric: recordedElectric, IsVirtual: true}
 			before := importer.SportSnapshotOf(data)
-			report := applyPlatformSport(data, platform)
-			if report == nil || !report.contradicts(report.file) || importer.SportSnapshotOf(data) != before {
+			report := reportedSport(platform)
+			report.Apply(data)
+			if report == nil || !report.ContradictsRecording() || importer.SportSnapshotOf(data) != before {
 				t.Fatalf("%s changed recorded tuple: before=%+v after=%+v report=%+v", platform, before, importer.SportSnapshotOf(data), report)
 			}
 		}
@@ -596,7 +601,9 @@ func TestGarminSubtypeOnlyRecomputesMovingTime(t *testing.T) {
 	data := &model.ActivityData{SportType: "wheelchair_push", FileFormat: "gpx", StartedAt: start, ElapsedTimeS: 30, MovingTimeS: 30,
 		Streams: []model.StreamPoint{{Time: start, SpeedMS: new(0.3)}, {Time: start.Add(30 * time.Second), SpeedMS: new(0.3)}},
 	}
-	if report := applyPlatformSport(data, "wheelchair_push_run"); report == nil || data.SubType != "run_speed" || data.MovingTimeS != 0 {
+	report := reportedSport("wheelchair_push_run")
+	report.Apply(data)
+	if report == nil || data.SubType != "run_speed" || data.MovingTimeS != 0 {
 		t.Fatalf("subtype=%s moving=%d report=%+v", data.SubType, data.MovingTimeS, report)
 	}
 }

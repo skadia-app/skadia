@@ -27,9 +27,13 @@ type ImportMetadata struct {
 	StoreOriginal func(ctx context.Context) (string, error)
 	// PreserveExistingSport keeps the specific sport of an already-stored
 	// activity (even when sport_type_is_manual is false). Import data of the
-	// same sport only adds a missing subtype and modifiers. For a different
-	// sport the importer queues a conflict instead of overriding it.
+	// same sport only adds a missing subtype and modifiers. Only
+	// PlatformSport can correct a different sport.
 	PreserveExistingSport bool
+	// PlatformSport is the sport the service reports, already applied to the
+	// data. LegSports holds one entry per session of a multisport recording.
+	PlatformSport *PlatformSport
+	LegSports     []*PlatformSport
 }
 
 // ActivityResult is returned by ProcessActivity.

@@ -30,6 +30,8 @@ type Activity struct {
 	ExcludeFromStats   bool       `json:"exclude_from_stats"`
 	IsManualEntry      bool       `json:"is_manual_entry"`
 	SportTypeIsManual  bool       `json:"sport_type_is_manual,omitempty"`
+	ParsedSportType    *string    `json:"-"` // the sport as imported, before rules and edits
+	ParsedSubType      *string    `json:"-"`
 	StartedAt          time.Time  `json:"started_at"`
 	EndedAt            *time.Time `json:"ended_at,omitempty"`
 	ElapsedTimeS       *int       `json:"elapsed_time_s,omitempty"`
@@ -369,6 +371,9 @@ type SportConflictMeta struct {
 	PlatformIsIndoor   bool   `json:"platform_is_indoor,omitempty"`
 	PlatformIsVirtual  bool   `json:"platform_is_virtual,omitempty"`
 	PlatformSource     string `json:"platform_source"`
+	// Corrected is set if the activity has the platform sport until the user
+	// answers. Without it, a manual sport next to the question is the user's.
+	Corrected bool `json:"-"`
 }
 
 // ActivityUpdate is the PATCH request body for updating an activity.
