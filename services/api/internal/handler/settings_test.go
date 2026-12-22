@@ -5,13 +5,18 @@ package handler
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"maps"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+
+	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/middleware"
 	"github.com/skadia-app/skadia/services/api/internal/settings"
 )
@@ -159,6 +164,9 @@ func TestUpdateMeRejectsInvalidLocaleAndUnits(t *testing.T) {
 	}{
 		{name: "locale", body: `{"locale":"pt"}`},
 		{name: "units", body: `{"units":"nautical"}`},
+		{name: "timezone_empty", body: `{"timezone":""}`},
+		{name: "timezone_local", body: `{"timezone":"Local"}`},
+		{name: "timezone_unknown", body: `{"timezone":"Mars/Base"}`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -173,4 +181,320 @@ func TestUpdateMeRejectsInvalidLocaleAndUnits(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestGetAndUpdateMeTimezone(t *testing.T) {
+	pool := fusionTestPool(t)
+	h := newTestHandler(t, pool)
+	uid := insertTestUser(t, pool)
+
+	// Default timezone on GET /api/v1/me.
+	getReq := httptest.NewRequest(http.MethodGet, "/api/v1/me", nil)
+	getReq = getReq.WithContext(context.WithValue(getReq.Context(), middleware.UserIDKey, uid))
+	getRR := httptest.NewRecorder()
+	h.GetMe(getRR, getReq)
+	if getRR.Code != http.StatusOK {
+		t.Fatalf("GET /api/v1/me: expected 200, got %d: %s", getRR.Code, getRR.Body.String())
+	}
+	var getResp struct {
+		Timezone string `json:"timezone"`
+	}
+	if err := json.NewDecoder(getRR.Body).Decode(&getResp); err != nil {
+		t.Fatalf("decode GET response: %v", err)
+	}
+	if getResp.Timezone != "UTC" {
+		t.Fatalf("default timezone = %q, want UTC", getResp.Timezone)
+	}
+
+	// Update timezone via PATCH /api/v1/me.
+	patchReq := httptest.NewRequest(http.MethodPatch, "/api/v1/me",
+		strings.NewReader(`{"timezone":"Europe/Berlin"}`))
+	patchReq.Header.Set("Content-Type", "application/json")
+	patchReq = patchReq.WithContext(context.WithValue(patchReq.Context(), middleware.UserIDKey, uid))
+	patchRR := httptest.NewRecorder()
+	h.UpdateMe(patchRR, patchReq)
+	if patchRR.Code != http.StatusOK {
+		t.Fatalf("PATCH /api/v1/me: expected 200, got %d: %s", patchRR.Code, patchRR.Body.String())
+	}
+	var patchResp struct {
+		Timezone string `json:"timezone"`
+	}
+	if err := json.NewDecoder(patchRR.Body).Decode(&patchResp); err != nil {
+		t.Fatalf("decode PATCH response: %v", err)
+	}
+	if patchResp.Timezone != "Europe/Berlin" {
+		t.Fatalf("response timezone = %q, want Europe/Berlin", patchResp.Timezone)
+	}
+
+	var stored string
+	if err := pool.QueryRow(context.Background(),
+		`SELECT timezone FROM users WHERE id = $1`, uid).Scan(&stored); err != nil {
+		t.Fatalf("select users.timezone: %v", err)
+	}
+	if stored != "Europe/Berlin" {
+		t.Fatalf("stored users.timezone = %q, want Europe/Berlin", stored)
+	}
+}
+
+func patchMe(t *testing.T, h *Handler, uid, body string) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodPatch, "/api/v1/me", strings.NewReader(body))
+	req = req.WithContext(context.WithValue(t.Context(), middleware.UserIDKey, uid))
+	rr := httptest.NewRecorder()
+	h.UpdateMe(rr, req)
+	return rr
+}
+
+func TestUpdateMeTimezoneQueuesMovedTrainingDays(t *testing.T) {
+	e := newTrainingDayEnv(t)
+	e.checkDays(t, 125, 0)
+	other := newTrainingDayEnv(t)
+
+	// The queue row commits with the zone: nothing depends on this process.
+	if rr := patchMe(t, e.h, e.uid, `{"timezone":"Europe/Berlin"}`); rr.Code != http.StatusOK {
+		t.Fatalf("change zone: %d %s", rr.Code, rr.Body.String())
+	}
+	e.checkQueued(t, e.moving)
+	other.checkQueued(t)
+	drainQueuedRecompute(t, t.Context(), e.h, e.uid)
+	e.checkDays(t, 25, 100) // Only the activity without a recorded zone moves.
+
+	for _, body := range []string{
+		`{"timezone":"Europe/Berlin"}`, // unchanged
+		`{"units":"imperial"}`,
+		`{"timezone":"Europe/Vienna"}`, // another zone with the same days
+	} {
+		if rr := patchMe(t, e.h, e.uid, body); rr.Code != http.StatusOK {
+			t.Fatalf("%s: %d %s", body, rr.Code, rr.Body.String())
+		}
+		e.checkQueued(t)
+	}
+}
+
+// Cached results can depend on the account's current day.
+func TestUpdateMeTimezoneDropsAnalyticsCache(t *testing.T) {
+	e, other := newTrainingDayEnv(t), newTrainingDayEnv(t)
+	for _, uid := range []string{e.uid, other.uid} {
+		if _, err := e.h.DB.Pool.Exec(t.Context(), `
+			INSERT INTO analytics_cache (user_id, cache_key, data) VALUES ($1, 'test', '{}')`, uid); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, step := range []struct {
+		body string
+		want int
+	}{{`{"units":"imperial"}`, 2}, {`{"timezone":"Europe/Berlin"}`, 1}} {
+		if rr := patchMe(t, e.h, e.uid, step.body); rr.Code != http.StatusOK {
+			t.Fatalf("%s: %d %s", step.body, rr.Code, rr.Body.String())
+		}
+		var n int
+		if err := e.h.DB.Pool.QueryRow(t.Context(),
+			`SELECT count(*) FROM analytics_cache WHERE user_id = ANY($1::uuid[])`, []string{e.uid, other.uid}).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		if n != step.want {
+			t.Errorf("%s: %d cached results, want %d", step.body, n, step.want)
+		}
+	}
+}
+
+// An open transaction that stored a row of the user holds a key-share lock on
+// the user until it commits.
+func TestUpdateMeTimezoneDoesNotWaitForReferences(t *testing.T) {
+	e := newTrainingDayEnv(t)
+	tx, err := e.h.DB.Pool.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(context.WithoutCancel(t.Context())) //nolint:errcheck
+	if _, err := tx.Exec(t.Context(), `SELECT 1 FROM users WHERE id = $1 FOR KEY SHARE`, e.uid); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	zone := "Europe/Berlin"
+	if err := e.h.DB.UpdateAccount(ctx, e.uid, database.AccountUpdate{Timezone: &zone}); err != nil {
+		t.Fatalf("zone change next to an open reference: %v", err)
+	}
+}
+
+// A zone only one side knows must not reach users.timezone.
+func TestUpdateMeRejectsUnknownTimezone(t *testing.T) {
+	pool := fusionTestPool(t)
+	h := newTestHandler(t, pool)
+	uid := insertTestUser(t, pool)
+	for _, zone := range []string{"", "Local", "local", "localtime", "Nowhere/Land", "+02:00", "UTC+3"} {
+		rr := patchMe(t, h, uid, `{"units":"imperial","timezone":"`+zone+`"}`)
+		if rr.Code != http.StatusBadRequest || !strings.Contains(rr.Body.String(), "invalid_timezone") {
+			t.Errorf("zone %q: %d %s", zone, rr.Code, rr.Body.String())
+		}
+	}
+	var zone, units string
+	if err := pool.QueryRow(t.Context(), `SELECT timezone, units FROM users WHERE id = $1`, uid).Scan(&zone, &units); err != nil {
+		t.Fatal(err)
+	}
+	if zone != "UTC" || units != "metric" {
+		t.Fatalf("rejected update stored zone %q, units %q", zone, units)
+	}
+}
+
+// A zone another release or a restored archive left behind must not lock the
+// account out of a valid one.
+func TestUpdateMeReplacesUnknownStoredTimezone(t *testing.T) {
+	e := newTrainingDayEnv(t)
+	for _, broken := range []string{"", "Mars/Base"} {
+		if _, err := e.h.DB.Pool.Exec(t.Context(), `UPDATE users SET timezone = $2 WHERE id = $1`, e.uid, broken); err != nil {
+			t.Fatal(err)
+		}
+		if rr := patchMe(t, e.h, e.uid, `{"timezone":"Europe/Berlin"}`); rr.Code != http.StatusOK {
+			t.Fatalf("replace account zone %q: %d %s", broken, rr.Code, rr.Body.String())
+		}
+		e.checkQueued(t, e.moving)
+		drainQueuedRecompute(t, t.Context(), e.h, e.uid)
+		e.checkDays(t, 25, 100)
+	}
+}
+
+// The load of a multisport parent counts for the parent's own day, although a
+// recompute of its derived results has nothing else to do.
+func TestTimezoneChangeMovesMultisportParent(t *testing.T) {
+	e := newTrainingDayEnv(t)
+	if _, err := e.h.DB.Pool.Exec(t.Context(), `
+		INSERT INTO activities (user_id, sport_type, started_at, parent_id, timezone)
+		VALUES ($1, 'cycling', $2, $3, '-03:00')`, e.uid, e.start, e.moving); err != nil {
+		t.Fatal(err)
+	}
+	if rr := patchMe(t, e.h, e.uid, `{"timezone":"Europe/Berlin"}`); rr.Code != http.StatusOK {
+		t.Fatalf("change zone: %d %s", rr.Code, rr.Body.String())
+	}
+	drainQueuedRecompute(t, t.Context(), e.h, e.uid)
+	e.checkDays(t, 25, 100)
+}
+
+// waitForBlocked waits until another backend waits for a lock that pid holds.
+func waitForBlocked(t *testing.T, e *trainingDayEnv, pid uint32) (blocked uint32) {
+	t.Helper()
+	for deadline := time.Now().Add(30 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
+		err := e.h.DB.Pool.QueryRow(t.Context(), `SELECT pid FROM pg_stat_activity
+			WHERE datname = current_database() AND $1 = ANY(pg_blocking_pids(pid)) LIMIT 1`, int32(pid)).Scan(&blocked)
+		if err == nil {
+			return blocked
+		}
+		if !errors.Is(err, pgx.ErrNoRows) {
+			t.Fatal(err)
+		}
+	}
+	t.Fatal("nothing waits for the lock")
+	return 0
+}
+
+// Other writers take the user's row and queue rows in either order. A zone
+// change that meets one of them must let it finish and then succeed itself.
+func TestUpdateMeTimezoneNextToOtherWriters(t *testing.T) {
+	changeZone := func(t *testing.T, e *trainingDayEnv) <-chan error {
+		done := make(chan error, 1)
+		go func() {
+			zone := "Europe/Berlin"
+			done <- e.h.DB.UpdateAccount(t.Context(), e.uid, database.AccountUpdate{Timezone: &zone})
+		}()
+		return done
+	}
+	begin := func(t *testing.T, e *trainingDayEnv) pgx.Tx {
+		tx, err := e.h.DB.Pool.Begin(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = tx.Rollback(context.WithoutCancel(t.Context())) })
+		return tx
+	}
+
+	// The delete queues the activity whose value comes from the deleted one,
+	// then updates the user's row.
+	t.Run("delete", func(t *testing.T) {
+		e := newTrainingDayEnv(t)
+		if _, err := e.h.DB.Pool.Exec(t.Context(), `
+			INSERT INTO activity_value_decisions (activity_id, user_id, metric, source, origin, source_activity_id, applied_value)
+			VALUES ($1, $2, 'distance', 'group', 'user', $3, 1)`, e.moving, e.uid, e.fixed); err != nil {
+			t.Fatal(err)
+		}
+		// Holds the delete between the two.
+		gate := begin(t, e)
+		if _, err := gate.Exec(t.Context(), `
+			SELECT 1 FROM activity_value_decisions WHERE source_activity_id = $1 FOR SHARE`, e.fixed); err != nil {
+			t.Fatal(err)
+		}
+		deleted := make(chan error, 1)
+		go func() { deleted <- e.h.DB.DeleteActivity(t.Context(), e.uid, e.fixed) }()
+		deleting := waitForBlocked(t, e, gate.Conn().PgConn().PID())
+		changed := changeZone(t, e)
+		waitForBlocked(t, e, deleting)
+		if err := gate.Rollback(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if err := <-deleted; err != nil {
+			t.Errorf("delete: %v", err)
+		}
+		if err := <-changed; err != nil {
+			t.Errorf("zone change: %v", err)
+		}
+		e.checkQueued(t, e.moving)
+	})
+
+	// The deleted activity is itself one the zone change queues.
+	t.Run("delete a moved activity", func(t *testing.T) {
+		e := newTrainingDayEnv(t)
+		tx := begin(t, e)
+		if _, err := tx.Exec(t.Context(), `SELECT 1 FROM activities WHERE id = $1 FOR UPDATE`, e.moving); err != nil {
+			t.Fatal(err)
+		}
+		changed := changeZone(t, e)
+		waitForBlocked(t, e, tx.Conn().PgConn().PID())
+		if _, err := tx.Exec(t.Context(), `DELETE FROM activities WHERE id = $1`, e.moving); err != nil {
+			t.Errorf("delete: %v", err)
+		}
+		if err := tx.Commit(t.Context()); err != nil {
+			t.Error(err)
+		}
+		if err := <-changed; err != nil {
+			t.Errorf("zone change: %v", err)
+		}
+		e.checkQueued(t)
+	})
+
+	// A changed recording window updates the user's row, then queues the
+	// activity.
+	t.Run("recording window", func(t *testing.T) {
+		e := newTrainingDayEnv(t)
+		tx := begin(t, e)
+		if _, err := tx.Exec(t.Context(), `UPDATE activities SET ended_at = started_at + interval '1 hour' WHERE id = $1`, e.moving); err != nil {
+			t.Fatal(err)
+		}
+		changed := changeZone(t, e)
+		waitForBlocked(t, e, tx.Conn().PgConn().PID())
+		if _, err := database.QueueWindowChangeTx(t.Context(), tx, database.TotalsChange{ActivityID: e.moving, UserID: e.uid}); err != nil {
+			t.Errorf("queue the changed window: %v", err)
+		}
+		if err := tx.Commit(t.Context()); err != nil {
+			t.Error(err)
+		}
+		if err := <-changed; err != nil {
+			t.Errorf("zone change: %v", err)
+		}
+		e.checkQueued(t, e.moving)
+	})
+}
+
+// An activity whose recorded zone the database does not know follows the
+// account zone.
+func TestUpdateMeTimezoneMovesUnknownActivityZone(t *testing.T) {
+	e := newTrainingDayEnv(t)
+	if _, err := e.h.DB.Pool.Exec(t.Context(), `UPDATE activities SET timezone = 'Mars/Base' WHERE id = $1`, e.moving); err != nil {
+		t.Fatal(err)
+	}
+	if rr := patchMe(t, e.h, e.uid, `{"timezone":"Europe/Berlin"}`); rr.Code != http.StatusOK {
+		t.Fatalf("change zone: %d %s", rr.Code, rr.Body.String())
+	}
+	e.checkQueued(t, e.moving)
+	drainQueuedRecompute(t, t.Context(), e.h, e.uid)
+	e.checkDays(t, 25, 100)
 }

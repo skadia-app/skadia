@@ -170,6 +170,7 @@ describe('account preference API', () => {
           registration_source: 'local',
           locale: 'en',
           units: 'imperial',
+          timezone: 'Europe/Berlin',
         }),
         {
           status: 200,
@@ -178,14 +179,15 @@ describe('account preference API', () => {
       ),
     )
 
-    const result = await updateMe({ locale: 'en', units: 'imperial' })
+    const result = await updateMe({ locale: 'en', units: 'imperial', timezone: 'Europe/Berlin' })
 
     expect(apiFetchMock).toHaveBeenCalledWith('/api/v1/me', {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ locale: 'en', units: 'imperial' }),
+      body: JSON.stringify({ locale: 'en', units: 'imperial', timezone: 'Europe/Berlin' }),
     })
     expect(result.locale).toBe('en')
     expect(result.units).toBe('imperial')
+    expect(result.timezone).toBe('Europe/Berlin')
   })
 })

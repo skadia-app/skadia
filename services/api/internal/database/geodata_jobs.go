@@ -65,6 +65,12 @@ func GeodataSlotBusy(ctx context.Context, q Querier) (bool, error) {
 	return busy, nil
 }
 
+// isLockTimeoutError reports whether a statement gave up after lock_timeout.
+func isLockTimeoutError(err error) bool {
+	pgErr, ok := errors.AsType[*pgconn.PgError](err)
+	return ok && pgErr.Code == "55P03" // lock_not_available
+}
+
 // BeginGeodataJob runs fn, which inserts the top-level job row of a geodata
 // job, only when the cluster-wide geodata slot is free. It opens a short
 // transaction, takes the geodata resource lock (waiting at most 5 s),
@@ -85,7 +91,7 @@ func (db *DB) BeginGeodataJob(ctx context.Context, fn func(tx pgx.Tx) error) (bu
 		return false, fmt.Errorf("set lock timeout: %w", err)
 	}
 	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, ResourceLockName(ResourceClassGeodata)); err != nil {
-		if pgErr, ok := errors.AsType[*pgconn.PgError](err); ok && pgErr.Code == "55P03" { // lock_not_available
+		if isLockTimeoutError(err) {
 			return true, nil
 		}
 		return false, fmt.Errorf("lock geodata slot: %w", err)

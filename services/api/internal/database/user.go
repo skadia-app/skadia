@@ -813,30 +813,118 @@ func (db *DB) CheckUsernameCollision(ctx context.Context, username, excludeUserI
 	return exists, err
 }
 
-// UpdateAccountInfo updates the username and/or display_name for a user.
-// Nil pointers leave the corresponding field unchanged (COALESCE semantics).
-func (db *DB) UpdateAccountInfo(ctx context.Context, userID string, username, displayName *string) error {
-	_, err := db.Pool.Exec(ctx,
-		`UPDATE users SET
-			username     = COALESCE($1, username),
-			display_name = COALESCE($2, display_name),
-			updated_at   = NOW()
-		 WHERE id = $3 AND deleted_at IS NULL`,
-		username, displayName, userID)
-	return err
+// AccountUpdate holds the account fields PATCH /me can change; nil keeps the
+// stored value.
+type AccountUpdate struct {
+	Username, DisplayName, Locale, Units, Timezone *string
 }
 
-// UpdateUserPreferences updates locale and unit preferences for a user.
-// Nil pointers leave the corresponding field unchanged.
-func (db *DB) UpdateUserPreferences(ctx context.Context, userID string, locale, units *string) error {
-	_, err := db.Pool.Exec(ctx,
-		`UPDATE users SET
-			locale     = COALESCE($1, locale),
-			units      = COALESCE($2, units),
-			updated_at = NOW()
-		 WHERE id = $3 AND deleted_at IS NULL`,
-		locale, units, userID)
-	return err
+// accountZoneLockTimeout limits each wait for a lock while a zone change holds
+// locks of its own. It is far below the server's deadlock_timeout (one second
+// by default), so the change steps back before a deadlock is reported.
+const accountZoneLockTimeout = "100ms"
+
+// UpdateAccount stores the changes in one transaction. When the time zone
+// changes, the activities whose training load now counts for another day are
+// queued in the same transaction (enqueueAccountZoneChangeTx). It returns
+// ErrUnknownTimeZone for an unknown zone.
+//
+// A zone change needs the user's row and queue rows of many activities. No
+// fixed order suits every other writer: a delete queues dependent activities
+// before it updates the user's row in the trigger invalidate_fusion_cache, a
+// changed recording window does it the other way round. So the change waits
+// only accountZoneLockTimeout for a lock, then releases all it holds and starts
+// again, until ctx ends.
+func (db *DB) UpdateAccount(ctx context.Context, userID string, in AccountUpdate) error {
+	for {
+		var moved int64
+		err := db.WithUserTx(ctx, userID, func(tx pgx.Tx) (err error) {
+			moved, err = updateAccountTx(ctx, tx, userID, in)
+			return err
+		})
+		if in.Timezone != nil && isLockTimeoutError(err) && ctx.Err() == nil {
+			continue
+		}
+		if err != nil {
+			return fmt.Errorf("update account: %w", err)
+		}
+		if moved > 0 {
+			db.StartQueuedRecompute(ctx, userID)
+		}
+		return nil
+	}
+}
+
+// updateAccountTx returns the number of activities it queued.
+func updateAccountTx(ctx context.Context, tx pgx.Tx, userID string, in AccountUpdate) (int64, error) {
+	if in.Timezone != nil {
+		if err := CheckTimeZone(ctx, tx, *in.Timezone); err != nil {
+			return 0, err
+		}
+		if _, err := tx.Exec(ctx, `SET LOCAL lock_timeout = '`+accountZoneLockTimeout+`'`); err != nil {
+			return 0, err
+		}
+	}
+	var previous, current string
+	// Lock the row so concurrent updates see the latest zone.
+	if err := tx.QueryRow(ctx, `
+		SELECT timezone FROM users WHERE id = $1 AND deleted_at IS NULL FOR NO KEY UPDATE`,
+		userID).Scan(&previous); err != nil {
+		return 0, err
+	}
+	// An UPDATE that names the unique username takes the full row lock and
+	// waits for every open insert that references the user, so it runs only
+	// for a new name.
+	if in.Username != nil {
+		if _, err := tx.Exec(ctx, `
+			UPDATE users SET username = $2 WHERE id = $1 AND username IS DISTINCT FROM $2`,
+			userID, *in.Username); err != nil {
+			return 0, err
+		}
+	}
+	if err := tx.QueryRow(ctx, `
+		UPDATE users SET
+			display_name = COALESCE($2, display_name),
+			locale       = COALESCE($3, locale),
+			units        = COALESCE($4, units),
+			timezone     = COALESCE($5, timezone),
+			updated_at   = NOW()
+		WHERE id = $1
+		RETURNING timezone`,
+		userID, in.DisplayName, in.Locale, in.Units, in.Timezone).Scan(&current); err != nil {
+		return 0, err
+	}
+	if previous == current {
+		return 0, nil
+	}
+	// Cached results can depend on the account's current day.
+	if _, err := tx.Exec(ctx, `DELETE FROM analytics_cache WHERE user_id = $1`, userID); err != nil {
+		return 0, err
+	}
+	return enqueueAccountZoneChangeTx(ctx, tx, userID, previous, current)
+}
+
+// enqueueAccountZoneChangeTx queues the user's activities whose training load
+// counts for another day once the account zone changes from previous to next.
+// Only activities without a recorded zone follow the account, and those whose
+// recorded zone the database does not know (withUnknownZones).
+//
+// An import can store the load of such an activity between this statement and
+// the commit of the zone. The activity then stays on its day in the previous
+// zone until the curve is recalculated next, at the latest when the server
+// starts, and keeps the resting heart rate of that day.
+func enqueueAccountZoneChangeTx(ctx context.Context, tx pgx.Tx, userID, previous, next string) (int64, error) {
+	broken, err := unknownStoredZones(ctx, tx, userID, previous)
+	if err != nil {
+		return 0, err
+	}
+	return enqueueDerivedRecomputeOfTx(ctx, tx, true, `
+		SELECT a.id FROM activities a
+		WHERE a.user_id = $1
+		  AND (NULLIF(a.timezone, '') IS NULL OR a.timezone = ANY($4::text[]))
+		  AND `+storedTrainingLoadFilter+`
+		  AND `+dayMovedSQL("a.started_at", "$2::text", "$3::text", "$4::text[]"),
+		userID, previous, next, broken)
 }
 
 // GetUserHotfolderEnabled returns the user's hotfolder_enabled preference.

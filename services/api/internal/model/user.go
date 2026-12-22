@@ -75,6 +75,7 @@ type MeResponse struct {
 	RegistrationSource *string `json:"registration_source,omitempty"`
 	Locale             string  `json:"locale"`
 	Units              string  `json:"units"`
+	Timezone           string  `json:"timezone"`
 }
 
 // UserProfile holds physiological data for training zone calculations.
