@@ -868,61 +868,58 @@ jobs:
         env:
           SKADIA_TEST_DB_AUTO_GC: '0'
           SKADIA_TEST_PG_HOST: '127.0.0.1'
-        # Coverage settings: services/ml/.coveragerc. Run the required photo and document
-        # cases once, in the second coverage pass with the migrated test DB.
+        # Coverage settings: services/ml/.coveragerc. All tests run with the
+        # migrated test DB: without it, those that need one are only skipped.
+        # The second pass repeats four files in another order and adds to the
+        # coverage data of the first.
         run: |
-          (
-            cd services/ml
-            pytest -q --cov --cov-report= \
-              --ignore=tests/test_photo_embedding_jobs.py \
-              --ignore=tests/test_document_render_reuse.py \
-              --deselect=tests/test_nats_consumer.py::test_process_photo_embed_naks_when_local_storage_mount_unavailable
-          )
           ./scripts/test_db.sh run -- bash -euo pipefail <<'ML_TESTS'
-          : "${TEST_DATABASE_URL:?ML database tests require the migrated test database}"
+          : "${TEST_DATABASE_URL:?ML tests require the migrated test database}"
           cd services/ml
+          pytest -q --cov --cov-report= --junitxml="$RUNNER_TEMP/ml-tests.xml"
           pytest -q --cov --cov-append --cov-report=xml:coverage.xml \
-            --junitxml="$RUNNER_TEMP/ml-db-tests.xml" \
+            --junitxml="$RUNNER_TEMP/ml-reordered-tests.xml" \
             tests/test_nats_consumer.py tests/test_clip.py tests/test_photo_embedding_jobs.py \
             tests/test_document_render_reuse.py
-          python - "$RUNNER_TEMP/ml-db-tests.xml" <<'PY'
+          python - "$RUNNER_TEMP/ml-tests.xml" "$RUNNER_TEMP/ml-reordered-tests.xml" <<'PY'
           import sys
           import xml.etree.ElementTree as ET
 
-          cases = ET.parse(sys.argv[1]).getroot().findall(".//testcase")
-          selected = [
-              (
-                  "photo embedding lifecycle",
-                  [c for c in cases if c.get("classname") == "tests.test_photo_embedding_jobs"],
-                  21,
-              ),
-              (
-                  "missing local photo mount",
-                  [
-                      c for c in cases
-                      if c.get("classname") == "tests.test_nats_consumer"
-                      and c.get("name") == "test_process_photo_embed_naks_when_local_storage_mount_unavailable"
-                  ],
-                  1,
-              ),
-              (
-                  "document render reuse",
-                  [c for c in cases if c.get("classname") == "tests.test_document_render_reuse"],
-                  8,
-              ),
-          ]
-          for suite, required, expected in selected:
-              names = {case.get("name") for case in required}
-              if len(required) != expected or len(names) != expected or None in names:
-                  raise SystemExit(f"{suite}: expected {expected} unique cases, observed {len(required)}")
-              incomplete = [
-                  case.get("name")
-                  for case in required
-                  if any(case.find(tag) is not None for tag in ("skipped", "failure", "error"))
+          for report in sys.argv[1:]:
+              cases = ET.parse(report).getroot().findall(".//testcase")
+              selected = [
+                  (
+                      "photo embedding lifecycle",
+                      [c for c in cases if c.get("classname") == "tests.test_photo_embedding_jobs"],
+                      21,
+                  ),
+                  (
+                      "missing local photo mount",
+                      [
+                          c for c in cases
+                          if c.get("classname") == "tests.test_nats_consumer"
+                          and c.get("name") == "test_process_photo_embed_naks_when_local_storage_mount_unavailable"
+                      ],
+                      1,
+                  ),
+                  (
+                      "document render reuse",
+                      [c for c in cases if c.get("classname") == "tests.test_document_render_reuse"],
+                      8,
+                  ),
               ]
-              if incomplete:
-                  raise SystemExit(f"{suite}: required cases did not pass: {incomplete}")
-              print(f"{suite}: {expected}/{expected} required cases passed")
+              for suite, required, expected in selected:
+                  names = {case.get("name") for case in required}
+                  if len(required) != expected or len(names) != expected or None in names:
+                      raise SystemExit(f"{report}: {suite}: expected {expected} unique cases, observed {len(required)}")
+                  incomplete = [
+                      case.get("name")
+                      for case in required
+                      if any(case.find(tag) is not None for tag in ("skipped", "failure", "error"))
+                  ]
+                  if incomplete:
+                      raise SystemExit(f"{report}: {suite}: required cases did not pass: {incomplete}")
+                  print(f"{report}: {suite}: {expected}/{expected} required cases passed")
           PY
           ML_TESTS
 

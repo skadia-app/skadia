@@ -41,7 +41,7 @@ from analytics.readiness import (
     compute_readiness,
     handle_readiness_message,
 )
-from tests.conftest import seed_user
+from tests.conftest import seed_hrv_today, seed_user
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -61,18 +61,6 @@ async def _insert_hrv_night_history(conn, uid: str, n_days: int, rmssd_mean: flo
             i,
             rmssd_mean + (rmssd_sd if i % 2 == 0 else -rmssd_sd),
         )
-
-
-async def _insert_hrv_today_snapshot(conn, uid: str, rmssd: float = 60.0, hours_ago: float = 2.0):
-    await conn.execute(
-        """
-        INSERT INTO health_snapshots (user_id, measured_at_utc, rmssd_ms, source_type)
-        VALUES ($1::uuid, NOW() - ($2::float || ' hours')::interval, $3, 'garmin_fit')
-        """,
-        uid,
-        hours_ago,
-        rmssd,
-    )
 
 
 async def _insert_sleep(
@@ -413,7 +401,7 @@ def test_mix_available_sources_both():
 async def test_load_hrv_status_with_baseline(conn):
     uid = await seed_user(conn)
     await _insert_hrv_night_history(conn, uid, n_days=30)
-    await _insert_hrv_today_snapshot(conn, uid, rmssd=60.0, hours_ago=2.0)
+    await seed_hrv_today(conn, uid, rmssd=60.0)
 
     f = await _load_hrv_status(conn, uid, "UTC")
     assert not f.missing
@@ -433,7 +421,7 @@ async def test_load_hrv_status_no_data_today(conn):
 
 async def test_load_hrv_status_no_baseline(conn):
     uid = await seed_user(conn)
-    await _insert_hrv_today_snapshot(conn, uid, rmssd=60.0)
+    await seed_hrv_today(conn, uid, rmssd=60.0)
     # Only 5 days of baseline → < 7 → missing
     await _insert_hrv_night_history(conn, uid, n_days=5)
     f = await _load_hrv_status(conn, uid, "UTC")
@@ -540,7 +528,7 @@ async def test_refusal_no_data_db(conn):
 async def test_refusal_one_critical_only_insufficient(conn):
     uid = await seed_user(conn)
     await _insert_hrv_night_history(conn, uid, n_days=30)
-    await _insert_hrv_today_snapshot(conn, uid, rmssd=55.0)
+    await seed_hrv_today(conn, uid, rmssd=55.0)
     result = await compute_readiness(conn, uid)
     assert result["refused"] is True
     assert result["refusal_reason"] == "insufficient_factors"
@@ -549,7 +537,7 @@ async def test_refusal_one_critical_only_insufficient(conn):
 async def test_path_a_with_two_factors(conn):
     uid = await seed_user(conn)
     await _insert_hrv_night_history(conn, uid, n_days=30)
-    await _insert_hrv_today_snapshot(conn, uid, rmssd=55.0)
+    await seed_hrv_today(conn, uid, rmssd=55.0)
     await _insert_sleep(conn, uid, score=82)
     result = await compute_readiness(conn, uid)
     assert result["refused"] is False
@@ -574,7 +562,7 @@ async def test_path_b_manufacturer_only(conn):
 async def test_path_selection_pref_manufacturer_chooses_b(conn):
     uid = await seed_user(conn)
     await _insert_hrv_night_history(conn, uid, n_days=30)
-    await _insert_hrv_today_snapshot(conn, uid, rmssd=55.0)
+    await seed_hrv_today(conn, uid, rmssd=55.0)
     await _insert_sleep(conn, uid, score=82)
     await _insert_manufacturer(conn, uid, score=50)
     await _insert_pref(conn, uid, "manufacturer")
@@ -586,7 +574,7 @@ async def test_path_selection_pref_manufacturer_chooses_b(conn):
 async def test_path_selection_pref_skadia_chooses_a(conn):
     uid = await seed_user(conn)
     await _insert_hrv_night_history(conn, uid, n_days=30)
-    await _insert_hrv_today_snapshot(conn, uid, rmssd=55.0)
+    await seed_hrv_today(conn, uid, rmssd=55.0)
     await _insert_sleep(conn, uid, score=82)
     await _insert_manufacturer(conn, uid, score=20)
     await _insert_pref(conn, uid, "skadia")
@@ -643,7 +631,7 @@ async def test_mix_sources_via_compute_pref_null_path_b_when_eigen_incomplete(co
     Path B (manufacturer score used directly)."""
     uid = await seed_user(conn)
     await _insert_hrv_night_history(conn, uid, n_days=30)
-    await _insert_hrv_today_snapshot(conn, uid, rmssd=55.0)
+    await seed_hrv_today(conn, uid, rmssd=55.0)
     await _insert_sleep(conn, uid, score=82)
     # No pmc_daily → eigen incomplete (training_load missing).
     await _insert_manufacturer(conn, uid, score=75, hrv=40, sleep=40, acwr=40)
@@ -710,7 +698,7 @@ async def test_pref_race_handle_message_republishes(conn, monkeypatch):
     """
     uid = await seed_user(conn)
     await _insert_hrv_night_history(conn, uid, n_days=30)
-    await _insert_hrv_today_snapshot(conn, uid, rmssd=55.0)
+    await seed_hrv_today(conn, uid, rmssd=55.0)
     await _insert_sleep(conn, uid, score=82)
     await _insert_pref(conn, uid, "skadia")
 
@@ -756,7 +744,7 @@ async def test_pref_race_no_cache_write_on_stale(conn, monkeypatch):
     """stale_compute_pref_changed must not UPSERT analytics_cache."""
     uid = await seed_user(conn)
     await _insert_hrv_night_history(conn, uid, n_days=30)
-    await _insert_hrv_today_snapshot(conn, uid, rmssd=55.0)
+    await seed_hrv_today(conn, uid, rmssd=55.0)
     await _insert_sleep(conn, uid, score=82)
     await _insert_pref(conn, uid, "skadia")
 
@@ -793,7 +781,7 @@ async def test_pref_race_handle_message_calls_publisher_once(conn, monkeypatch):
     publish_analytics_invalidate at most once per stale-detection."""
     uid = await seed_user(conn)
     await _insert_hrv_night_history(conn, uid, n_days=30)
-    await _insert_hrv_today_snapshot(conn, uid, rmssd=55.0)
+    await seed_hrv_today(conn, uid, rmssd=55.0)
     await _insert_sleep(conn, uid, score=82)
     await _insert_pref(conn, uid, "skadia")
 
@@ -834,7 +822,7 @@ async def test_tenant_isolation(conn):
 
     # User A: fully populated, should compute path-A
     await _insert_hrv_night_history(conn, a, n_days=30)
-    await _insert_hrv_today_snapshot(conn, a, rmssd=55.0)
+    await seed_hrv_today(conn, a, rmssd=55.0)
     await _insert_sleep(conn, a, score=82)
     # User B: nothing
     res_a = await compute_readiness(conn, a)
@@ -1023,13 +1011,7 @@ async def test_compute_readiness_picks_up_local_today_for_far_east_tz(conn):
         )
 
     # Today's HRV snapshot — a moment in user-local today.
-    await conn.execute(
-        """
-        INSERT INTO health_snapshots (user_id, measured_at_utc, rmssd_ms, source_type)
-        VALUES ($1::uuid, NOW(), 60.0, 'garmin_fit')
-        """,
-        uid,
-    )
+    await seed_hrv_today(conn, uid)
 
     # Sleep ending a couple of hours ago (well within 36h freshness gate).
     await conn.execute(

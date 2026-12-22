@@ -118,7 +118,7 @@ except Exception:  # noqa: BLE001
 
 import analytics.readiness as readiness_mod  # noqa: E402
 import nats_consumer  # noqa: E402
-from tests.conftest import seed_user  # noqa: E402
+from tests.conftest import seed_hrv_today, seed_user  # noqa: E402
 
 DOC_ID = "11111111-1111-1111-1111-111111111111"
 USER_ID = "22222222-2222-2222-2222-222222222222"
@@ -1235,20 +1235,6 @@ async def _insert_hrv_night_history(conn, uid: str, n_days: int = 30):
         )
 
 
-async def _insert_hrv_today(conn, uid: str, rmssd: float = 60.0):
-    """Keep the sample on the UTC fixture user's day, including before 02:00."""
-    await conn.execute(
-        """
-        INSERT INTO health_snapshots (user_id, measured_at_utc, rmssd_ms, source_type)
-        VALUES ($1::uuid,
-                GREATEST(date_trunc('day', NOW(), 'UTC'), NOW() - INTERVAL '2 hours'),
-                $2, 'garmin_fit')
-        """,
-        uid,
-        rmssd,
-    )
-
-
 async def _insert_sleep(conn, uid: str, score: int = 82):
     await conn.execute(
         """
@@ -1301,7 +1287,7 @@ async def test_message_writes_readiness_cache(conn, patch_pool):
     cache row with expires_at set."""
     uid = await seed_user(conn)
     await _insert_hrv_night_history(conn, uid)
-    await _insert_hrv_today(conn, uid)
+    await seed_hrv_today(conn, uid)
     await _insert_sleep(conn, uid)
     await _insert_pref(conn, uid)
 
@@ -1378,7 +1364,7 @@ async def test_pref_race_triggers_publisher(conn, patch_pool):
     """Force the pref-race path; the dispatch publisher must be called once."""
     uid = await seed_user(conn)
     await _insert_hrv_night_history(conn, uid)
-    await _insert_hrv_today(conn, uid)
+    await seed_hrv_today(conn, uid)
     await _insert_sleep(conn, uid)
     await _insert_pref(conn, uid, "skadia")
 
