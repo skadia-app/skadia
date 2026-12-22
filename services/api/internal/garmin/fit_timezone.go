@@ -14,6 +14,7 @@ import (
 	"github.com/muktihari/fit/proto"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/importutil"
 )
 
 const (
@@ -28,10 +29,13 @@ func loadUserLocation(ctx context.Context, db *database.DB, userID string) *time
 	if db == nil {
 		return time.UTC
 	}
-	tzName := loadUserTimezone(ctx, db, userID)
-	loc, err := time.LoadLocation(tzName)
+	zone, err := db.AccountTimeZone(ctx, userID)
 	if err != nil {
-		slog.Warn("garmin: unknown user timezone, falling back to UTC", "tz", tzName, "error", err)
+		slog.Warn("garmin: account time zone not available, falling back to UTC", "reason", importutil.LogReason(err))
+		return time.UTC
+	}
+	loc, err := time.LoadLocation(zone)
+	if err != nil {
 		return time.UTC
 	}
 	return loc

@@ -15,19 +15,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/shadowfs"
-	"github.com/skadia-app/skadia/services/api/internal/timezone"
 )
-
-// loadUserTimezone loads the timezone string for a user from the database.
-// Returns "UTC" as fallback if the query fails or the value is empty.
-func loadUserTimezone(ctx context.Context, db *database.DB, userID string) string {
-	var tz string
-	err := db.Pool.QueryRow(ctx, `SELECT timezone FROM users WHERE id = $1`, userID).Scan(&tz)
-	if err != nil || tz == "" {
-		return "UTC"
-	}
-	return tz
-}
 
 // parsedSleepData holds the pure decode output of a sleep FIT file.
 type parsedSleepData struct {
@@ -159,7 +147,7 @@ func processSleepFIT(ctx context.Context, db *database.DB, fs shadowfs.ShadowFS,
 		return writes.err
 	}
 
-	_, loc := timezone.Resolve(loadUserTimezone(ctx, db, userID))
+	loc := loadUserLocation(ctx, db, userID)
 
 	// calendar_date = sleep start in local time
 	calDate := parsed.SleepStartUTC.In(loc).Format("2006-01-02")
