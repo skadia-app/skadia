@@ -59,6 +59,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - Garmin and Strava export jobs show localized errors with the affected item number where available. Export, hot folder, upload and URL history entries omit source names. Strava imports also report gear files they cannot read.
 - Garmin course imports find courses in the current and older export layouts, keep distinct courses that share a name when course IDs are missing, recognize road cycling courses and store named course waypoints, also from FIT files. GPX exports contain them, but the route planner does not show them yet. Courses you imported earlier do not receive waypoints afterwards.
 - A sport question you have answered does not come back when you import the same Garmin, Strava or Komoot activity again.
+- Recalculating activities from their original file keeps the subtype and the electric, indoor and virtual settings that a connected service added.
 - Importing a route with elevation data again recognizes the identical route right away.
 - Garmin activity imports find the Garmin Connect ID of multisport recordings and of files whose start time differs slightly from the export summary. Recordings of two devices on the same ride stay separate. The ID, gear and activity type from Garmin Connect then go to one of them.
 - Garmin imports of multisport activities respect the date filter, link the recorded gear to each leg, also to legs without gear when you import them again, and no longer store another copy of files that were already imported.
