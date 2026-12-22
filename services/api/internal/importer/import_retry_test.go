@@ -137,6 +137,10 @@ func TestMultisportRetryPendingAndMissingLegs(t *testing.T) {
 		t.Run(map[bool]string{false: "insert", true: "replace"}[replace], func(t *testing.T) {
 			e := newIVEnv(t)
 			e.setSwitch(false)
+			bike, err := e.db.CreateGear(e.ctx, e.user, &model.GearCreate{Name: "Test bike", Type: "bike"})
+			if err != nil {
+				t.Fatal(err)
+			}
 			run := func(hash string, strategy ConflictStrategy) (*MultisportResult, error) {
 				legs := []*model.ActivityData{retryLeg(ivStart), retryLeg(ivStart.Add(time.Minute)), retryLeg(ivStart.Add(2 * time.Minute))}
 				legs[1].SportType = "running"
@@ -148,7 +152,7 @@ func TestMultisportRetryPendingAndMissingLegs(t *testing.T) {
 					tourID = 0 // The retry came from a file upload.
 				}
 				return e.svc.ProcessMultisport(e.ctx, e.user, legs, nil, hash, "", "fit", "sample.fit", ImportMetadata{
-					ConflictStrategy: strategy, KomootTourID: tourID, RecordingTitle: "Morning ride",
+					ConflictStrategy: strategy, KomootTourID: tourID, RecordingTitle: "Morning ride", ImportGearIDs: []string{bike.ID},
 				})
 			}
 			strategy := StrategySkip
@@ -185,6 +189,9 @@ func TestMultisportRetryPendingAndMissingLegs(t *testing.T) {
 			parent, err := e.db.GetActivity(e.ctx, id)
 			if err != nil || parent.ImportPendingHash != nil || *parent.FileHash != "incoming" || parent.Title == nil || *parent.Title != "Morning ride" || parent.Visibility != "public" || parent.Source == nil || *parent.Source != "Komoot" {
 				t.Fatalf("parent metadata lost or import still pending: %v", err)
+			}
+			if parent.GearID == nil || *parent.GearID != bike.ID {
+				t.Fatalf("gear of the completed recording = %v, want %s", parent.GearID, bike.ID)
 			}
 			for _, child := range got.Children {
 				e.checkTrack(child.ActivityID, 10)

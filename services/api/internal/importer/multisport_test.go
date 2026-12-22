@@ -9,7 +9,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/skadia-app/skadia/services/api/internal/activityutil"
 	"github.com/skadia-app/skadia/services/api/internal/fusion"
+	"github.com/skadia-app/skadia/services/api/internal/geo"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/shadowfs"
 )
@@ -316,4 +318,124 @@ func TestProcessMultisportDefersStoreOriginalAndAppliesParentGear(t *testing.T) 
 			t.Fatalf("storeCalls after duplicate (%s) = %d, want 1", strategy, storeCalls)
 		}
 	}
+}
+
+func TestRepeatedMultisportImportFillsOnlyMissingGear(t *testing.T) {
+	e := newIVEnv(t)
+	e.setSwitch(false)
+	var gear []string
+	for _, name := range []string{"First bike", "Second bike"} {
+		item, err := e.db.CreateGear(e.ctx, e.user, &model.GearCreate{Name: name, Type: "bike"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		gear = append(gear, item.ID)
+	}
+	run := func(hash string, meta ImportMetadata, legGear ...string) *MultisportResult {
+		t.Helper()
+		legs := []*model.ActivityData{
+			{FileFormat: "fit", SportType: "cycling", StartedAt: ivStart, EndedAt: ivStart.Add(time.Minute), ElapsedTimeS: 60},
+			{FileFormat: "fit", SportType: "running", StartedAt: ivStart.Add(time.Minute), EndedAt: ivStart.Add(2 * time.Minute), ElapsedTimeS: 60},
+		}
+		for i, id := range legGear {
+			legs[i].ImportGearIDs = []string{id}
+		}
+		meta.SourcePlatform = "garmin"
+		if meta.ConflictStrategy == "" {
+			meta.ConflictStrategy = StrategyEnrichMissing
+		}
+		result, err := e.svc.ProcessMultisport(e.ctx, e.user, legs, nil, hash, "", "fit", "multi.fit", meta)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+	assigned := func(activityID string) (ids []string) {
+		t.Helper()
+		if err := e.db.Pool.QueryRow(e.ctx, `SELECT COALESCE(array_agg(gear_id::text ORDER BY gear_id), '{}') FROM activity_gear_assignments WHERE activity_id = $1`, activityID).Scan(&ids); err != nil {
+			t.Fatal(err)
+		}
+		return ids
+	}
+
+	const garminID = 880001
+	recording := run("repeated", ImportMetadata{GarminActivityID: garminID, ImportGearIDs: gear[:1]})
+	run("repeated", ImportMetadata{ImportGearIDs: gear[1:]})
+	if got := assigned(recording.ParentID); !slices.Equal(got, gear[:1]) {
+		t.Errorf("gear of the recording = %v, want it unchanged", got)
+	}
+	run("repeated", ImportMetadata{}, gear[1])
+	run("other file", ImportMetadata{GarminActivityID: garminID, ConflictStrategy: StrategyReplaceAll}, gear[1])
+	if got := assigned(recording.Children[0].ActivityID); len(got) != 0 {
+		t.Errorf("gear of a leg = %v, want none beside the recording's", got)
+	}
+
+	// Another file of the same recording fills in the missing gear of a leg,
+	// and the recording does not repeat gear a leg already has.
+	if _, err := e.db.Pool.Exec(e.ctx, `DELETE FROM activity_gear_assignments WHERE activity_id = $1`, recording.ParentID); err != nil {
+		t.Fatal(err)
+	}
+	run("third file", ImportMetadata{GarminActivityID: garminID}, gear[1])
+	if got := assigned(recording.Children[0].ActivityID); !slices.Equal(got, gear[1:]) {
+		t.Errorf("gear of a leg = %v, want %v", got, gear[1:])
+	}
+	run("third file", ImportMetadata{GarminActivityID: garminID, ImportGearIDs: gear[:1]})
+	if got := assigned(recording.ParentID); len(got) != 0 {
+		t.Errorf("gear of the recording = %v, want none beside the leg's", got)
+	}
+
+	// A recording stored as one activity takes the gear of its legs.
+	single := &model.ActivityData{FileFormat: "fit", FileHash: "single", SportType: "cycling", StartedAt: ivStart.Add(48 * time.Hour), ElapsedTimeS: 120}
+	stored, err := e.db.InsertActivity(e.ctx, e.user, single)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result := run("single", ImportMetadata{}, gear[0], gear[1]); result.ParentID != stored.ID || result.Status != "enriched" {
+		t.Fatalf("result = %+v, want the stored activity enriched", result)
+	}
+	want := slices.Sorted(slices.Values(gear))
+	if got := assigned(stored.ID); !slices.Equal(got, want) {
+		t.Errorf("gear = %v, want %v", got, want)
+	}
+}
+
+func TestMovingTimeFollowsKeptSport(t *testing.T) {
+	e := newIVEnv(t)
+	stored, err := e.db.InsertActivity(e.ctx, e.user, &model.ActivityData{
+		FileFormat: "gpx", FileHash: "kept-sport", SportType: "hiking", StartedAt: ivStart, ElapsedTimeS: ivDurationS,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Slow walking counts as moving on a hike, but not on a ride.
+	points := make([]model.StreamPoint, 0, 361)
+	for i := range 361 {
+		points = append(points, model.StreamPoint{
+			Time: ivStart.Add(time.Duration(i*10) * time.Second), Lat: new(ivLat0 + 3*float64(i)/geo.MetersPerDegreeLat), Lng: new(ivLng0),
+		})
+	}
+	data := &model.ActivityData{FileFormat: "gpx", FileHash: "kept-sport", SportType: "cycling", StartedAt: ivStart, ElapsedTimeS: ivDurationS, HasGPS: true, Streams: points}
+	hiking := activityutil.StreamMovingTime(points, "hiking", "", ivDurationS)
+	if hiking == activityutil.StreamMovingTime(points, "cycling", "", ivDurationS) {
+		t.Fatal("the points do not tell the sports apart")
+	}
+	check := func(how string) {
+		t.Helper()
+		got, err := e.db.GetActivity(e.ctx, stored.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.SportType != "hiking" || got.MovingTimeS == nil || *got.MovingTimeS != hiking {
+			t.Errorf("%s: sport %s with moving time %v, want hiking with %d", how, got.SportType, got.MovingTimeS, hiking)
+		}
+	}
+	enriched := *data
+	if _, err := EnrichActivity(e.ctx, e.db, stored.ID, stored, &enriched); err != nil {
+		t.Fatal(err)
+	}
+	check("enriched")
+	if _, err := e.svc.ProcessActivity(e.ctx, e.user, data, nil, ImportMetadata{SourcePlatform: "garmin", ConflictStrategy: StrategyReplaceAll, PreserveExistingSport: true}); err != nil {
+		t.Fatal(err)
+	}
+	check("replaced")
 }

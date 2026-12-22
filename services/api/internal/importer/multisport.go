@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -29,6 +30,50 @@ type MultisportResult struct {
 // independent of its mutable sport, title and start time.
 func MultisportSessionHash(fileHash string, index int) string {
 	return fmt.Sprintf("%x", sha256.Sum256(fmt.Appendf(nil, "%s:%d", fileHash, index)))
+}
+
+// recordingGear returns the gear of a recording kept as one activity: its own,
+// or that of all legs if only they name any.
+func recordingGear(meta ImportMetadata, sessions []*model.ActivityData) *model.ActivityData {
+	gear := &model.ActivityData{ImportGearIDs: meta.ImportGearIDs, ImportGearUnavailable: meta.ImportGearUnavailable}
+	if len(meta.ImportGearIDs) != 0 {
+		return gear
+	}
+	for _, leg := range sessions {
+		for _, id := range leg.ImportGearIDs {
+			if !slices.Contains(gear.ImportGearIDs, id) {
+				gear.ImportGearIDs = append(gear.ImportGearIDs, id)
+			}
+		}
+		gear.ImportGearUnavailable = gear.ImportGearUnavailable || leg.ImportGearUnavailable
+	}
+	return gear
+}
+
+// enrichRecordingPart fills missing fields and gear of a stored leg, or of a
+// recording kept as one activity when parentID is nil.
+func (s *Service) enrichRecordingPart(ctx context.Context, userID, activityID string, parentID *string, data *model.ActivityData, meta ImportMetadata) (*ActivityResult, error) {
+	unlock, err := s.acquirePostProcessLocks(ctx, activityID)
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
+	stored, err := s.DB.GetActivity(ctx, activityID)
+	if err != nil {
+		return nil, fmt.Errorf("read activity: %w", err)
+	}
+	if stored == nil || stored.UserID != userID || (parentID != nil && (stored.ParentID == nil || *stored.ParentID != *parentID)) {
+		return nil, fmt.Errorf("activity changed during import")
+	}
+	count, err := enrichActivity(ctx, s.DB, stored.ID, stored, data, meta.PreserveExistingSport)
+	if err != nil {
+		return nil, err
+	}
+	result := &ActivityResult{ActivityID: stored.ID, Status: "skipped", Stored: stored}
+	if count > 0 {
+		result.Status = "enriched"
+	}
+	return s.finishMetadataImport(ctx, userID, result, meta, data)
 }
 
 // Bound the extra connections held for recording locks. The child processing
@@ -142,7 +187,21 @@ func (s *Service) ProcessMultisport(
 	if parent.SportType != "multisport" {
 		// Re-uploading a legacy merged recording must not change its shape
 		// or apply an individual leg over the stored activity.
-		if !resuming && (meta.ConflictStrategy == StrategySkip || (meta.ConflictStrategy != StrategyReplaceAll && parent.FileHash != nil && *parent.FileHash == fileHash)) {
+		if !resuming && meta.ConflictStrategy == StrategySkip {
+			return result, nil
+		}
+		gear := recordingGear(meta, sessions)
+		if !resuming && meta.ConflictStrategy != StrategyReplaceAll && parent.FileHash != nil && *parent.FileHash == fileHash {
+			unlock, err := s.acquirePostProcessLocks(ctx, parent.ID)
+			if err != nil {
+				return nil, err
+			}
+			defer unlock()
+			activity, err := s.finishMetadataImport(ctx, userID, &ActivityResult{ActivityID: parent.ID, Status: result.Status}, meta, gear)
+			if err != nil {
+				return nil, err
+			}
+			result.Status = activity.Status
 			return result, nil
 		}
 		merged, err := fitimport.ParseMultiSessionFITForReprocess(fileBytes, filename)
@@ -153,16 +212,14 @@ func (s *Service) ProcessMultisport(
 			return nil, fmt.Errorf("cannot replace a single recording with multiple sports")
 		}
 		merged[0].FileHash = fileHash
-		merged[0].ImportGearIDs = meta.ImportGearIDs
-		merged[0].ImportGearUnavailable = meta.ImportGearUnavailable
+		merged[0].ImportGearIDs = gear.ImportGearIDs
+		merged[0].ImportGearUnavailable = gear.ImportGearUnavailable
 		if !resuming && meta.ConflictStrategy != StrategyReplaceAll {
-			count, err := enrichActivity(ctx, s.DB, parent.ID, parent, merged[0], meta.PreserveExistingSport)
+			activity, err := s.enrichRecordingPart(ctx, userID, parent.ID, nil, merged[0], meta)
 			if err != nil {
 				return nil, fmt.Errorf("enrich merged recording: %w", err)
 			}
-			if count > 0 {
-				result.Status = "enriched"
-			}
+			result.Status = activity.Status
 			return result, nil
 		}
 		if err := storeOriginal(); err != nil {
@@ -240,7 +297,9 @@ func (s *Service) ProcessMultisport(
 		}
 	}
 	replace := different && meta.ConflictStrategy == StrategyReplaceAll
-	linkOriginal := !different && (parent.FileID == nil || meta.ConflictStrategy == StrategyReplaceAll)
+	// An identical file needs no second copy. A caller that stored it already
+	// still gets it linked.
+	linkOriginal := !different && (parent.FileID == nil || (meta.ConflictStrategy == StrategyReplaceAll && fileID != ""))
 	if replace || linkOriginal {
 		if err := storeOriginal(); err != nil {
 			return nil, err
@@ -274,6 +333,18 @@ func (s *Service) ProcessMultisport(
 			return nil, err
 		}
 	}
+	if !result.ParentCreated {
+		// Gear on the recording as a whole already covers the legs.
+		covered, _, err := s.DB.RecordingGearAssigned(ctx, userID, parent.ID)
+		if err != nil {
+			return nil, err
+		}
+		if covered {
+			for _, leg := range sessions {
+				leg.ImportGearIDs, leg.ImportGearUnavailable = nil, false
+			}
+		}
+	}
 	childCtx := database.WithDeferredParentMetrics(ctx, parent.ID)
 	childMeta := ImportMetadata{
 		ParentID:              parent.ID,
@@ -290,20 +361,9 @@ func (s *Service) ProcessMultisport(
 		} else if different && !replace {
 			// A richer export may fill missing fields, but trading only some
 			// legs for another file would break the one-original invariant.
-			stored, err := s.DB.GetActivity(ctx, existing[oldHashes[i]].ID)
-			if err != nil {
-				return nil, fmt.Errorf("read multisport leg %d: %w", i+1, err)
-			}
-			if stored == nil || stored.UserID != userID || stored.ParentID == nil || *stored.ParentID != parent.ID {
-				return nil, fmt.Errorf("multisport leg %d changed during import", i+1)
-			}
-			count, err := enrichActivity(childCtx, s.DB, stored.ID, stored, data, meta.PreserveExistingSport)
+			child, err = s.enrichRecordingPart(childCtx, userID, existing[oldHashes[i]].ID, &parent.ID, data, childMeta)
 			if err != nil {
 				return nil, fmt.Errorf("enrich multisport leg %d: %w", i+1, err)
-			}
-			child = &ActivityResult{ActivityID: stored.ID, Status: "skipped", Stored: stored}
-			if count > 0 {
-				child.Status = "enriched"
 			}
 		} else {
 			child, err = s.ProcessActivity(childCtx, userID, data, fileBytes, childMeta)
@@ -353,7 +413,20 @@ func (s *Service) ProcessMultisport(
 		return nil, err
 	}
 	defer unlockParent()
-	if err := s.DB.BeginRuleGearImport(ctx, userID, parent.ID, meta.ImportGearIDs...); err != nil {
+	gearIDs := meta.ImportGearIDs
+	if !result.ParentCreated && len(gearIDs) != 0 {
+		// As with a single activity, only a replacement adds to a gear list.
+		// Gear on a leg is not repeated on the recording as a whole. An import
+		// that is being completed gets the gear it would have got at once.
+		recording, legs, err := s.DB.RecordingGearAssigned(ctx, userID, parent.ID)
+		if err != nil {
+			return nil, err
+		}
+		if !resuming && (legs || (recording && result.Status != "replaced")) {
+			gearIDs = nil
+		}
+	}
+	if err := s.DB.BeginRuleGearImport(ctx, userID, parent.ID, gearIDs...); err != nil {
 		return nil, err
 	}
 	gearFinished := false

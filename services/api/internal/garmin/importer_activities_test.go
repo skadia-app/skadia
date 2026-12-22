@@ -404,6 +404,34 @@ func TestActivitiesImporterMultisportDateFilterGearAndDeferredShadowFS(t *testin
 	if fs.activityPuts != 1 {
 		t.Fatalf("activityPuts after duplicate import = %d, want 1", fs.activityPuts)
 	}
+
+	// 4. Neither does replacing everything with the same file. Legs without
+	// gear get theirs back.
+	if _, err := db.Pool.Exec(ctx, `DELETE FROM activity_gear_assignments WHERE activity_id = $1`, leg1.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Pool.Exec(ctx, `DELETE FROM activity_gear_removals WHERE activity_id = $1`, leg1.ID); err != nil {
+		t.Fatal(err)
+	}
+	for _, strategy := range []importer.ConflictStrategy{importer.StrategyEnrichMissing, importer.StrategyReplaceAll} {
+		res, err := imp.Import(ctx, ImportParams{
+			Source: NewDirSource(exportDir), UserID: userID, DB: db, ShadowFS: fs, ImportService: svc,
+			Options: importer.ImportOptions{ConflictStrategy: strategy},
+		})
+		if err != nil || len(res.Errors) != 0 {
+			t.Fatalf("%s import = %+v, %v", strategy, res, err)
+		}
+		if fs.activityPuts != 1 {
+			t.Fatalf("activityPuts after %s = %d, want 1", strategy, fs.activityPuts)
+		}
+		leg, err := db.GetActivity(ctx, leg1.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if leg.GearID == nil || *leg.GearID != shoes.ID {
+			t.Fatalf("running leg GearID after %s = %v, want %q", strategy, leg.GearID, shoes.ID)
+		}
+	}
 }
 
 func TestActivitiesImporterKeepsRecordingsOfTwoDevicesApart(t *testing.T) {
