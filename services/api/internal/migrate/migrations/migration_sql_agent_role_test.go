@@ -7,10 +7,11 @@ import (
 	"sort"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+
+	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 )
 
 func TestMigration_SQLAgentRole_PrivilegesRLSAndRoundTrip(t *testing.T) {
@@ -330,23 +331,11 @@ func TestMigration_SQLAgentRole_PrivilegesRLSAndRoundTrip(t *testing.T) {
 }
 
 // restoreHistoricalRoleGrants puts the original role grants back, so that tx
-// can replay a migration from before the installation-specific roles.
-//
-// The original roles belong to the whole database server, not to one test
-// database. Two test runs that replay such a migration at the same time in
-// their own databases would deadlock on them. The row lock lets the second
-// run wait here, before it holds anything the first one needs. All replays
-// lock the same role, on behalf of all original roles, and they lock its row
-// because an advisory lock would only count within one database.
+// can replay a migration from before the installation-specific roles. Call
+// it before tx changes anything.
 func restoreHistoricalRoleGrants(ctx context.Context, t *testing.T, tx pgx.Tx) {
 	t.Helper()
-	// A replay takes seconds; a longer wait means that another run is stuck.
-	lockCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
-	defer cancel()
-	var role string
-	if err := tx.QueryRow(lockCtx, `SELECT rolname FROM pg_authid WHERE rolname = 'skadia_sql_agent' FOR UPDATE`).Scan(&role); err != nil {
-		t.Fatalf("wait for the replay of another test run: %v", err)
-	}
+	testdb.LockForRoleReplay(ctx, t, tx)
 	// Remove later views that use the installation role helper.
 	_, zoneProfileDown := migrationSQLFilesByTopic(t, "activity_zone_profile")
 	if _, err := tx.Exec(ctx, zoneProfileDown); err != nil {

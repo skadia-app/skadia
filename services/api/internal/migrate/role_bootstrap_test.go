@@ -76,6 +76,7 @@ func TestBootstrapRollbackRestoresOriginalConnect(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer tx.Rollback(ctx)
+		testdb.LockForRoleReplay(ctx, t, tx)
 		// The recording source view depends on the role naming function.
 		// Unwind it once before replaying the installation roles migration.
 		if _, err := tx.Exec(ctx, string(zoneProfileDown)); err != nil {

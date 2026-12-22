@@ -22,6 +22,7 @@ import (
 const (
 	readonlyRoleTimeout = 30 * time.Second
 	readonlyRoleTTL     = time.Hour
+	roleReplayTimeout   = 2 * time.Minute
 )
 
 // RequireSafeDSN returns TEST_DATABASE_URL after asserting that it points at a
@@ -226,6 +227,48 @@ func buildReadonlyDSN(dsn, role, password string) (string, error) {
 
 func pgQuoteLiteral(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", "''") + "'"
+}
+
+// LockForRoleReplay prepares tx for replaying a migration that moves the
+// grants of the database roles. Call it before tx changes anything.
+//
+// The original roles belong to the whole database server, not to one test
+// database. Two test runs that replay such a migration at the same time in
+// their own databases would deadlock on them. The row lock lets the second
+// run wait here, before it holds anything the first one needs. All replays
+// lock the same role, on behalf of all original roles, and they lock its row
+// because an advisory lock would only count within one database.
+//
+// The replay changes the grants on the tables and afterwards needs the
+// tables exclusively, for their policies. A maintenance run that is just
+// finishing one of these tables waits for the replay at that point and still
+// holds its own lock on the table; the server would abort the replay to
+// resolve that deadlock. With every table in the public schema locked first,
+// no maintenance run can be inside one of them.
+func LockForRoleReplay(ctx context.Context, t testing.TB, tx pgx.Tx) {
+	t.Helper()
+	// A replay takes seconds and a maintenance run on a test table not much
+	// longer; a longer wait for either means that something is stuck.
+	lockCtx, cancel := context.WithTimeout(ctx, roleReplayTimeout)
+	defer cancel()
+	var role string
+	if err := tx.QueryRow(lockCtx, `SELECT rolname FROM pg_authid WHERE rolname = 'skadia_sql_agent' FOR UPDATE`).Scan(&role); err != nil {
+		t.Fatalf("testdb.LockForRoleReplay: wait for the replay of another test run: %v", err)
+	}
+	if _, err := tx.Exec(lockCtx, `
+DO $$
+DECLARE
+    tbl regclass;
+BEGIN
+    FOR tbl IN SELECT c.oid FROM pg_class c
+               WHERE c.relnamespace = 'public'::regnamespace AND c.relkind IN ('r', 'p')
+               ORDER BY c.oid LOOP
+        EXECUTE format('LOCK TABLE %s IN ACCESS EXCLUSIVE MODE', tbl);
+    END LOOP;
+END
+$$`); err != nil {
+		t.Fatalf("testdb.LockForRoleReplay: lock the tables: %v", err)
+	}
 }
 
 // SetRequestAccount assumes the installation's request role for the current
