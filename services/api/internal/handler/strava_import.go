@@ -235,11 +235,26 @@ func (h *Handler) ScanStravaExport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer source.Close()
+	result, ok := h.scanStravaSource(w, r, userID, source)
+	if !ok {
+		return
+	}
+	httputil.WriteJSON(w, http.StatusOK, result)
+}
+
+// scanStravaSource counts the items of an opened export per module. When it
+// returns false, it has answered the request or the client is gone.
+func (h *Handler) scanStravaSource(w http.ResponseWriter, r *http.Request, userID string, source importutil.DirSource) (map[string]categoryStats, bool) {
 	src := &strava.DirSource{DirSource: source}
 	registry := h.buildStravaRegistry()
-	modules := registry.Detect(src)
 
-	result := buildScanResult(r.Context(), "strava scan", modules, func(ctx context.Context, name string) (int, error) {
+	if _, err := registry.CheckSource(src, nil); err != nil {
+		httputil.WriteProblem(w, http.StatusUnprocessableEntity, "Unprocessable Entity",
+			importutil.SafeErrorReason(err), "import_unsupported_language", r.URL.Path)
+		return nil, false
+	}
+
+	result := buildScanResult(r.Context(), "strava scan", registry.Detect(src), func(ctx context.Context, name string) (int, error) {
 		switch name {
 		case "activities":
 			return scanExistingStravaActivities(ctx, h, userID, src)
@@ -248,11 +263,7 @@ func (h *Handler) ScanStravaExport(w http.ResponseWriter, r *http.Request) {
 		}
 		return 0, nil
 	})
-
-	if r.Context().Err() != nil {
-		return
-	}
-	httputil.WriteJSON(w, http.StatusOK, result)
+	return result, r.Context().Err() == nil
 }
 
 // scanExistingStravaActivities reads activities.csv, collects all Strava activity IDs,
@@ -266,8 +277,7 @@ func scanExistingStravaActivities(ctx context.Context, h *Handler, userID string
 	hdr := stravaCSVHeader(rows[0])
 	idColIdx, ok := hdr["Aktivitäts-ID"]
 	if !ok {
-		// Fallback: column 0 is always the activity ID
-		idColIdx = 0
+		return 0, nil
 	}
 
 	var stravaIDs []int64
@@ -493,21 +503,10 @@ func (h *Handler) UploadStravaZIPScan(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer source.Close()
-	src := &strava.DirSource{DirSource: source}
-	registry := h.buildStravaRegistry()
-	modules := registry.Detect(src)
-
-	scanResult := buildScanResult(r.Context(), "strava zip scan", modules, func(ctx context.Context, name string) (int, error) {
-		switch name {
-		case "activities":
-			return scanExistingStravaActivities(ctx, h, userID, src)
-		case "media":
-			return scanExistingStravaMedia(ctx, h, userID, src)
-		}
-		return 0, nil
-	})
-
-	if r.Context().Err() != nil {
+	scanResult, ok := h.scanStravaSource(w, r, userID, source)
+	if !ok {
+		// Nobody learns the path of this upload, so nothing can use it anymore.
+		_ = source.RemoveUpload()
 		return
 	}
 	httputil.WriteJSON(w, http.StatusOK, map[string]any{

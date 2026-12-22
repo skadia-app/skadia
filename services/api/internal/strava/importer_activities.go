@@ -97,13 +97,13 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 
 	hdr := CSVHeader(rows[0])
 	distance2Idx := findNthColMulti(rows[0], 2, "Distanz", "Distance")
-	maxHR2Idx := findNthColMulti(rows[0], 2, "Max. Herzfrequenz", "Max Heart Rate")
-	total := len(rows) - 1
-
-	// Detect locale for logging (aliases make both languages work transparently).
-	if _, ok := hdr["Activity ID"]; ok {
-		slog.Info("strava activities: detected English-language export")
+	maxHRCols := findCols(rows[0], "Max. Herzfrequenz", "Max Heart Rate")
+	commuteCols := findCols(rows[0], "Pendeln", "Commute")
+	fileRows := make(map[string]int, len(rows))
+	for _, row := range rows[1:] {
+		fileRows[hdrVal(row, hdr, "Dateiname")]++
 	}
+	total := len(rows) - 1
 
 	slog.Info("strava activities: found rows", "count", total)
 
@@ -124,11 +124,11 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 		tracker.Processing(ctx)
 
 		// --- Parse Strava activity ID ---
-		stravaIDStr := colVal(row, hdr["Aktivitäts-ID"])
+		stravaIDStr := hdrVal(row, hdr, "Aktivitäts-ID")
 		stravaID, _ := strconv.ParseInt(stravaIDStr, 10, 64)
 
 		// --- Parse started_at: "DD.MM.YYYY, HH:MM:SS" ---
-		dateStr := colVal(row, hdr["Aktivitätsdatum"])
+		dateStr := hdrVal(row, hdr, "Aktivitätsdatum")
 		startedAt, err := parseStravaDateTime(dateStr)
 		if err != nil {
 			slog.Warn("strava activities: cannot parse date", "module", "activities", "row", i+1, "reason", "invalid date format")
@@ -145,16 +145,13 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 		}
 
 		// --- Get file path ---
-		var filename string
-		if col, ok := hdr["Dateiname"]; ok {
-			filename = colVal(row, col)
-		}
+		filename := hdrVal(row, hdr, "Dateiname")
 		gearName := stravaActivityGearName(row, hdr)
 
 		// --- Build ActivityData ---
-		activityName := colVal(row, hdr["Name der Aktivität"])
-		description := colVal(row, hdr["Aktivitätsbeschreibung"])
-		sportStr := colVal(row, hdr["Aktivitätsart"])
+		activityName := hdrVal(row, hdr, "Name der Aktivität")
+		description := hdrVal(row, hdr, "Aktivitätsbeschreibung")
+		sportStr := hdrVal(row, hdr, "Aktivitätsart")
 		sportFields, err := normalizeStravaSportFields(sportStr, i+1)
 		if err != nil {
 			slog.Warn("strava activities: cannot normalize sport type", "source", "strava", "row", i+1, "reason", importutil.LogReason(err))
@@ -162,13 +159,15 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 			tracker.Skipped(ctx, "sport_type_error", nil)
 			continue
 		}
+		tags := stravaTags(row, hdr)
+		electricFromTag := sportFields.applyElectricTag(tags)
 		sportType, subType := sportFields.SportType, sportFields.SubType
 		isElectric := sportFields.IsElectric
 		isVirtual := sportFields.IsVirtual
-		isCommute, _ := parseBool(colVal(row, hdr["Pendeln"]))
+		isCommute := isStravaCommute(row, commuteCols, tags)
 
 		// Distances: column 17 is metres
-		distanceM, _ := parseGermanFloat(colVal(row, hdr["Distanz"]))
+		distanceM, _ := parseGermanFloat(hdrVal(row, hdr, "Distanz"))
 		// But multiple "Distanz"/"Distance" columns exist — use the 2nd explicitly for metres.
 		if distance2Idx >= 0 {
 			if v, ok := parseNumber(colVal(row, distance2Idx)); ok {
@@ -177,45 +176,35 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 		}
 
 		// Elevation gain
-		elevGainM, _ := parseGermanFloat(colVal(row, hdr["Höhenzunahme"]))
-		elevLossM, _ := parseGermanFloat(colVal(row, hdr["Höhenunterschied"]))
+		elevGainM, _ := parseGermanFloat(hdrVal(row, hdr, "Höhenzunahme"))
+		elevLossM, _ := parseGermanFloat(hdrVal(row, hdr, "Höhenunterschied"))
 		// Max / min elevation
-		maxElevM, hasMaxElev := parseGermanFloat(colVal(row, hdr["Max. Höhe"]))
-		minElevM, hasMinElev := parseGermanFloat(colVal(row, hdr["Min. Höhe"]))
+		maxElevM, hasMaxElev := parseGermanFloat(hdrVal(row, hdr, "Max. Höhe"))
+		minElevM, hasMinElev := parseGermanFloat(hdrVal(row, hdr, "Min. Höhe"))
 
 		// Speed
-		maxSpeedMS, _ := parseGermanFloat(colVal(row, hdr["Höchstgeschw."]))
-		avgSpeedMS, _ := parseGermanFloat(colVal(row, hdr["Durchschnittliche Geschwindigkeit"]))
+		maxSpeedMS, _ := parseGermanFloat(hdrVal(row, hdr, "Höchstgeschw."))
+		avgSpeedMS, _ := parseGermanFloat(hdrVal(row, hdr, "Durchschnittliche Geschwindigkeit"))
 
-		// Heart rate — two "Max. Herzfrequenz"/"Max Heart Rate" columns: col 7 and col 30
-		// Use the second occurrence (col 30) which is numeric bpm.
-		avgHR, _ := parseNumber(colVal(row, hdr["Durchschnittliche Herzfrequenz"]))
-		maxHR, _ := parseInt(colVal(row, hdr["Max. Herzfrequenz"]))
-		// Prefer the second Max. HR occurrence (col 30) if col 7 is the same
-		if maxHR2Idx >= 0 {
-			if v, ok := parseInt(colVal(row, maxHR2Idx)); ok && v > 0 {
-				maxHR = v
-			}
-		}
+		avgHR, _ := parseNumber(hdrVal(row, hdr, "Durchschnittliche Herzfrequenz"))
+		maxHR, otherMaxHR := stravaMaxHeartRates(row, maxHRCols)
 
 		// Power: intentionally not read from CSV — Strava often estimates power
 		// even without a power meter. Values are taken from the activity file only.
 
 		// Cadence
-		avgCadence, _ := parseGermanFloat(colVal(row, hdr["Durchschnittliche Trittfrequenz"]))
+		avgCadence, _ := parseGermanFloat(hdrVal(row, hdr, "Durchschnittliche Trittfrequenz"))
 
 		// Calories
-		calories, _ := parseGermanInt(colVal(row, hdr["Kalorien"]))
+		calories, _ := parseGermanInt(hdrVal(row, hdr, "Kalorien"))
 
 		// Temperature
-		avgTempC, hasTempC := parseGermanFloat(colVal(row, hdr["Durchschnittliche Temperatur"]))
+		avgTempC, hasTempC := parseGermanFloat(hdrVal(row, hdr, "Durchschnittliche Temperatur"))
 
 		// TSS (from training load if available)
-		tss, _ := parseGermanFloat(colVal(row, hdr["Trainingsbelastung"]))
+		tss, _ := parseGermanFloat(hdrVal(row, hdr, "Trainingsbelastung"))
 
-		// Strava: filename=="" is a valuable signal (no GPS file = often indoor).
-		// Combine with taxonomy-based classification.
-		isIndoor := sportFields.IsIndoor || sport.IsIndoor(sportType, subType) || filename == ""
+		isIndoor := sportFields.IsIndoor || sport.IsIndoor(sportType, subType)
 
 		// Build base ActivityData (will be enriched if GPS file exists)
 		data := &model.ActivityData{
@@ -228,12 +217,11 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 			StartedAt:  startedAt,
 		}
 		if activityName != "" {
-			data.OriginalName = activityName
 			data.Title = activityName
 		}
-		if description != "" {
-			slog.Debug("strava activities: activity description (not yet stored)", "length", len(description))
-		}
+		// The stored summary keeps the text only in its source fields. As its
+		// description it would overwrite later edits on every reprocessing.
+		data.Description = description
 
 		// Numeric fields from CSV
 		applyCSVTimes(data, row, hdr)
@@ -281,7 +269,7 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 		data.IsIndoor = isIndoor
 
 		var fileBytes []byte
-		var format string
+		var format, storedName string
 		var fileSportType string // set during parse if file has a sport type
 		var conflictPlatformSnapshot importer.SportSnapshot
 		var conflictFileSnapshot importer.SportSnapshot
@@ -301,14 +289,15 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 			if err != nil {
 				warnTrack(importutil.FileFormatFromName(filename), err)
 			}
+			storedName = stravaStoredName(filename)
 		}
 
 		var hashStr string
 		if len(fileBytes) > 0 {
 			// For FIT files, try multi-session parsing to handle multisport activities.
 			var parsedData *model.ActivityData
-			if format == "fit" && params.ImportService != nil {
-				sessions, msParseErr := fitimport.ParseMultiSessionFIT(fileBytes, filename)
+			if format == "fit" {
+				sessions, msParseErr := fitimport.ParseMultiSessionFIT(fileBytes, storedName)
 				if errors.Is(msParseErr, fitimport.ErrInvalidMultisport) {
 					tracker.Error(ctx, msParseErr)
 					result.Errors = append(result.Errors, fmt.Sprintf("activity row %d (fit): %s", i+1, importutil.SafeErrorReason(msParseErr)))
@@ -318,38 +307,45 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 					parsedData = sessions[0]
 				}
 				if msParseErr == nil && len(sessions) > 1 {
-					// Multi-session FIT: upload via ShadowFS, then delegate.
 					hash := sha256.Sum256(fileBytes)
 					msHash := hex.EncodeToString(hash[:])
-					var msFileID string
-					if params.ShadowFS != nil {
-						rec, putErr := params.ShadowFS.Put(ctx, shadowfs.FileEntry{
-							UserID:      params.UserID,
-							FileType:    "activity",
-							ContentType: "application/octet-stream",
-							FileName:    filepath.Base(filename), // L48: strip directory prefix
-							SizeBytes:   int64(len(fileBytes)),
-							FileHash:    msHash,
-							Tags:        shadowfs.ActivitySchemaTags(importer.MultisportActivitySchemaTagsInput("fit", "strava", sessions)),
-						}, bytes.NewReader(fileBytes))
-						if putErr != nil {
-							reason := importutil.SafeErrorReason(putErr)
-							slog.Error("strava activities: ShadowFS.Put multisport failed — skipping activity", "module", "activities", "row", i+1, "format", "fit", "reason", importutil.LogReason(putErr))
-							result.Errors = append(result.Errors, fmt.Sprintf("activity row %d (fit): %s", i+1, reason))
-							tracker.Error(ctx, errors.New(reason))
-							continue
+					tracker.SetFileHash(ctx, msHash)
+					for _, leg := range sessions {
+						if leg.Source == "" {
+							leg.Source = "Strava"
 						}
-						msFileID = rec.ID
 					}
-
 					importMeta := importer.ImportMetadata{
 						StravaActivityID: stravaID,
 						SourcePlatform:   "strava",
 						ConflictStrategy: params.Options.ConflictStrategy,
 					}
+					// A row describes the whole recording unless several rows
+					// share the file. Then each row stands for one leg.
+					if fileRows[filename] == 1 {
+						importMeta.RecordingTitle = activityName
+						for _, leg := range sessions {
+							leg.IsCommute = leg.IsCommute || isCommute
+						}
+					}
+					// Stored only once the import is known to need the file.
+					if params.ShadowFS != nil {
+						importMeta.StoreOriginal = func(ctx context.Context) (string, error) {
+							rec, err := params.ShadowFS.Put(ctx, shadowfs.FileEntry{
+								UserID:      params.UserID,
+								FileType:    "activity",
+								ContentType: "application/octet-stream",
+								FileName:    storedName,
+								SizeBytes:   int64(len(fileBytes)),
+								FileHash:    msHash,
+								Tags:        shadowfs.ActivitySchemaTags(importer.MultisportActivitySchemaTagsInput("fit", "strava", sessions)),
+							}, bytes.NewReader(fileBytes))
+							return rec.ID, err
+						}
+					}
 					msResult, msErr := params.ImportService.ProcessMultisport(
 						ctx, params.UserID, sessions, fileBytes, msHash,
-						msFileID, "fit", filename, importMeta,
+						"", "fit", storedName, importMeta,
 					)
 					if msErr != nil {
 						reason := importutil.SafeErrorReason(msErr)
@@ -360,12 +356,10 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 						result.Skipped++
 						tracker.Skipped(ctx, "duplicate", &msResult.ParentID)
 					} else {
-						for _, child := range msResult.Children {
-							if child.Status == "created" {
-								result.Imported++
-							} else {
-								result.Skipped++
-							}
+						if msResult.ParentCreated {
+							result.Imported++
+						} else {
+							result.Skipped++ // counts as "not newly created" for import stats
 						}
 						tracker.Completed(ctx, msResult.ParentID)
 					}
@@ -380,12 +374,12 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 			switch format {
 			case "fit":
 				if parsedData == nil {
-					parsedData, parseErr = fitimport.ParseFIT(bytes.NewReader(fileBytes), filename)
+					parsedData, parseErr = fitimport.ParseFIT(bytes.NewReader(fileBytes), storedName)
 				}
 			case "gpx":
-				parsedData, parseErr = gpximport.ParseGPX(bytes.NewReader(fileBytes), filename)
+				parsedData, parseErr = gpximport.ParseGPX(bytes.NewReader(fileBytes), storedName)
 			case "tcx":
-				parsedData, parseErr = tcximport.ParseTCX(bytes.NewReader(fileBytes), filename)
+				parsedData, parseErr = tcximport.ParseTCX(bytes.NewReader(fileBytes), storedName)
 			}
 
 			if parseErr != nil {
@@ -413,6 +407,13 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 					}
 					fileSnapshot := importer.SportSnapshotOf(parsedData)
 
+					// Recordings rarely name the motor. A tag that does is no
+					// contradiction, unlike an activity type.
+					compared := platformSnapshot
+					if electricFromTag {
+						compared.IsElectric = fileSnapshot.IsElectric
+					}
+
 					conflict := false
 					if csvGroup == "generic" && fileGroup == "generic" {
 						// Both unknown → queue
@@ -426,7 +427,7 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 						if parsedData != nil {
 							data.SubType = parsedData.SubType
 						}
-					} else if platformSnapshot.Sport == fileSnapshot.Sport && platformSnapshot.DetailsDiffer(fileSnapshot) {
+					} else if platformSnapshot.Sport == fileSnapshot.Sport && compared.DetailsDiffer(fileSnapshot) {
 						conflict = true
 					}
 					// csvGroup == "generic" && fileGroup != "generic" → file already wins (from merge)
@@ -434,6 +435,7 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 					// Same group → merge result stands
 
 					if conflict {
+						applyOffroadTag(platformSnapshot.Sport, &platformSnapshot.SubType, tags)
 						conflictPlatformSnapshot = platformSnapshot
 						conflictFileSnapshot = fileSnapshot
 						data.SportConflictPending = true
@@ -447,17 +449,13 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 			tracker.SetFileHash(ctx, hashStr)
 			data.FileHash = hashStr
 			data.FileFormat = format
-		} else if filename != "" {
-			// File reading or decompression failed: generate a synthetic hash based on filename + timestamp
-			// so that InsertActivity() gets a FileHash that the download handler can detect
-			h := sha256.New()
-			h.Write([]byte(filename))
-			h.Write([]byte(startedAt.String()))
-			hashStr = hex.EncodeToString(h.Sum(nil))
-			// Mark this as a fallback hash: "-missing" suffix indicates file was not successfully retrieved
-			data.FileHash = hashStr + "-missing"
-			// Do not set FileFormat since we don't know it
 		}
+
+		// The coarsest and least reliable details fill what is still open.
+		if data.MaxHeartRate == 0 {
+			data.MaxHeartRate = otherMaxHR
+		}
+		applyOffroadTag(data.SportType, &data.SubType, tags)
 
 		// File upload is deferred until after ProcessActivity confirms a "created" status.
 		// This prevents orphaned files in ShadowFS for duplicates/skipped activities.
@@ -472,6 +470,7 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 			} else {
 				hashStr = csvSourceFile.hash
 				format = "strava_csv"
+				storedName = csvSourceFile.entry.FileName
 				data.FileHash = hashStr
 				data.FileFormat = format
 			}
@@ -500,6 +499,7 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 				data.ImportGearIDs = []string{gearID}
 			}
 		}
+		data.OriginalName = storedName
 		actResult, err := params.ImportService.ProcessActivity(ctx, params.UserID, data, fileBytes, importMeta)
 		if err != nil {
 			slog.Warn("strava activities: ProcessActivity failed", "row", i+1, "reason", importutil.LogReason(err))
@@ -514,7 +514,7 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 			continue
 		}
 		if !actResult.ResumeStorage && actResult.Status != "created" && actResult.ShouldPostProcess() {
-			if postErr := params.ImportService.PostProcess(ctx, params.UserID, actResult.ActivityID, data, fileID, format, filename, actResult.Origin()); postErr != nil {
+			if postErr := params.ImportService.PostProcess(ctx, params.UserID, actResult.ActivityID, data, fileID, format, storedName, actResult.Origin()); postErr != nil {
 				tracker.Error(ctx, postErr)
 				result.Errors = append(result.Errors, fmt.Sprintf("activity row %d (%s): %s", i+1, sourceFormat, importutil.SafeErrorReason(postErr)))
 				continue
@@ -541,7 +541,7 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 					UserID:      params.UserID,
 					FileType:    "activity",
 					ContentType: contentType,
-					FileName:    filepath.Base(filename), // L48: strip directory prefix
+					FileName:    storedName,
 					SizeBytes:   int64(len(fileBytes)),
 					FileHash:    hashStr,
 					Tags:        shadowfs.ActivitySchemaTags(importer.ActivitySchemaTagsInputFromData(format, "strava", data)),
@@ -566,7 +566,7 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 		}
 
 		// New activity inserted: run PostProcess (streams, track, heatmap, Stage 1, NATS…)
-		if err := params.ImportService.PostProcess(ctx, params.UserID, actResult.ActivityID, data, fileID, format, filename, actResult.Origin()); err != nil {
+		if err := params.ImportService.PostProcess(ctx, params.UserID, actResult.ActivityID, data, fileID, format, storedName, actResult.Origin()); err != nil {
 			tracker.Error(ctx, err)
 			result.Errors = append(result.Errors, fmt.Sprintf("activity row %d (%s): %s", i+1, sourceFormat, importutil.SafeErrorReason(err)))
 			continue
@@ -600,9 +600,42 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 	return result, nil
 }
 
+// stravaMaxHeartRates returns the value of the second of the repeated columns
+// and that of the last other column with one. Either is 0 when missing.
+func stravaMaxHeartRates(row []string, cols []int) (preferred, other int) {
+	for i, col := range cols {
+		hr, _ := parseInt(colVal(row, col))
+		if i == min(1, len(cols)-1) {
+			preferred = max(0, hr)
+		} else if hr > 0 {
+			other = hr
+		}
+	}
+	return preferred, other
+}
+
+// stravaTags returns the lower-case tokens of the "Tag" column, such as
+// "riding|commute". Older exports do not have the column.
+func stravaTags(row []string, hdr map[string]int) []string {
+	tags := strings.Split(strings.ToLower(hdrVal(row, hdr, "Tag")), "|")
+	for i := range tags {
+		tags[i] = strings.TrimSpace(tags[i])
+	}
+	return tags
+}
+
+// isStravaCommute reads the flag from every commute column. Exports have two
+// of them, and which one is filled depends on the age of the export.
+func isStravaCommute(row []string, cols []int, tags []string) bool {
+	return slices.Contains(tags, "commute") || slices.ContainsFunc(cols, func(col int) bool {
+		commute, _ := parseBool(colVal(row, col))
+		return commute
+	})
+}
+
 func stravaActivityGearName(row []string, hdr map[string]int) string {
 	for _, col := range []string{"Ausrüstung", "Aktivitätsausrüstung", "Activity Gear", "Gear"} {
-		if value := strings.TrimSpace(colVal(row, hdr[col])); value != "" {
+		if value := hdrVal(row, hdr, col); value != "" {
 			return value
 		}
 	}
@@ -698,6 +731,16 @@ func putStravaCSVSourceFile(ctx context.Context, fs shadowfs.ShadowFS, file *str
 	return fs.Put(ctx, file.entry, bytes.NewReader(file.data))
 }
 
+// stravaStoredName names the decompressed recording, without the directory of
+// the export.
+func stravaStoredName(relPath string) string {
+	name := filepath.Base(relPath)
+	if ext := filepath.Ext(name); strings.EqualFold(ext, ".gz") {
+		name = strings.TrimSuffix(name, ext)
+	}
+	return name
+}
+
 // readStravaActivityFile reads and optionally decompresses an activity file.
 // Supported: .fit, .gpx, .fit.gz, .gpx.gz, .tcx, .tcx.gz
 func readStravaActivityFile(src ExportSource, relPath string) ([]byte, string, error) {
@@ -738,18 +781,14 @@ func readStravaActivityFile(src ExportSource, relPath string) ([]byte, string, e
 }
 
 // The CSV elapsed column includes pauses. Only a recording can distinguish
-// a running timer at rest from a stopped one. Missing columns must not
-// resolve to column zero, which can be a numeric activity ID.
+// a running timer at rest from a stopped one.
 func applyCSVTimes(data *model.ActivityData, row []string, hdr map[string]int) {
-	if idx, ok := hdr["Verstrichene Zeit"]; ok {
-		elapsed, _ := parseGermanInt(colVal(row, idx))
+	if elapsed, ok := parseGermanInt(hdrVal(row, hdr, "Verstrichene Zeit")); ok {
 		data.ElapsedTimeS = max(0, elapsed)
 	}
-	if idx, ok := hdr["Bewegungszeit"]; ok {
-		if moving, _ := parseGermanInt(colVal(row, idx)); moving > 0 {
-			data.MovingTimeS = moving
-			data.TotalsOrigins.MovingTime = model.OriginPlatform
-		}
+	if moving, _ := parseGermanInt(hdrVal(row, hdr, "Bewegungszeit")); moving > 0 {
+		data.MovingTimeS = moving
+		data.TotalsOrigins.MovingTime = model.OriginPlatform
 	}
 	activityutil.ApplySummaryTimes(data)
 }
@@ -773,6 +812,10 @@ func mergeActivityData(base, parsed *model.ActivityData) {
 	base.Lengths = parsed.Lengths
 	base.ClimbProEvents = parsed.ClimbProEvents
 	base.TimeInZoneData = parsed.TimeInZoneData
+
+	// The clock of the device gives the local time of a recording without GPS.
+	base.LocalTimestamp, base.LocalTimestampUTC = parsed.LocalTimestamp, parsed.LocalTimestampUTC
+	base.DeviceTzOffsetQuarters = parsed.DeviceTzOffsetQuarters
 
 	// Use a complete file window together with its timer, including a
 	// genuine zero. Reprocessing the stored track must yield the same times.
@@ -860,11 +903,6 @@ func mergeActivityData(base, parsed *model.ActivityData) {
 	if parsed.IsCommute {
 		base.IsCommute = true
 	}
-
-	// UserProfileImport from FIT
-	if parsed.UserProfileImport != nil {
-		base.UserProfileImport = parsed.UserProfileImport
-	}
 }
 
 // parseStravaDateTime parses Strava date strings in German ("DD.MM.YYYY, HH:MM:SS")
@@ -876,8 +914,11 @@ func parseStravaDateTime(s string) (time.Time, error) {
 	if t, err := time.Parse("Jan 2, 2006, 3:04:05 PM", s); err == nil {
 		return t, nil
 	}
-	// English 24h variant (some locales)
+	// English 24h variants (some locales), month or day first
 	if t, err := time.Parse("Jan 2, 2006, 15:04:05", s); err == nil {
+		return t, nil
+	}
+	if t, err := time.Parse("2 Jan 2006, 15:04:05", s); err == nil {
 		return t, nil
 	}
 
@@ -899,6 +940,31 @@ type normalizedStravaSport struct {
 	IsElectric bool
 	IsIndoor   bool
 	IsVirtual  bool
+}
+
+// applyElectricTag adds the motor an activity type such as "Ride" leaves out.
+// It reports whether only the tag names it.
+func (s *normalizedStravaSport) applyElectricTag(tags []string) bool {
+	if !slices.Contains(tags, "e_riding") {
+		return false
+	}
+	if sport.IsUnspecified(s.SportType) {
+		s.SportType, s.SubType = "cycling", ""
+	}
+	if s.SportType != "cycling" || s.IsElectric {
+		return false
+	}
+	s.IsElectric = true
+	return true
+}
+
+// applyOffroadTag makes a ride a mountain bike ride when neither its activity
+// type nor its recording names a kind of cycling.
+func applyOffroadTag(sportType string, subType *string, tags []string) {
+	if sportType == "cycling" && sport.CanonicalSubTypeID(*subType) == "" && slices.Contains(tags, "offroad") &&
+		(slices.Contains(tags, "riding") || slices.Contains(tags, "e_riding")) {
+		*subType = "mountain"
+	}
 }
 
 func normalizeStravaSportFields(stravaSport string, row ...int) (normalizedStravaSport, error) {

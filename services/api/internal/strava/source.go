@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/skadia-app/skadia/services/api/internal/importutil"
@@ -222,11 +224,23 @@ func colVal(row []string, idx int) string {
 	return strings.TrimSpace(row[idx])
 }
 
+// hdrVal returns the value of the named column, empty when the export does not
+// have that column.
+func hdrVal(row []string, hdr map[string]int, col string) string {
+	idx, ok := hdr[col]
+	if !ok {
+		return ""
+	}
+	return colVal(row, idx)
+}
+
+var commaThousands = regexp.MustCompile(`^[+-]?[1-9]\d{0,2}(,\d{3})+$`)
+
 // parseNumber parses numeric strings in either German (comma decimal, dot
 // thousand separator) or English (dot decimal, comma thousand separator) format.
-// Heuristic: if the string contains both '.' and ',' the LAST separator is the
-// decimal mark. If only one separator type exists, commas are treated as decimal
-// (German) when followed by ≤2 digits at end, otherwise as thousand separators.
+// If the string contains both '.' and ',', the LAST separator is the decimal
+// mark. Commas alone separate thousands only when they form complete groups of
+// three digits behind a number without a leading zero.
 func parseNumber(s string) (float64, bool) {
 	s = strings.TrimSpace(s)
 	if s == "" || s == "--" {
@@ -250,15 +264,11 @@ func parseNumber(s string) (float64, bool) {
 			s = strings.ReplaceAll(s, ",", "")
 		}
 	case hasComma:
-		// Only commas. "1,384" (thousand sep) vs "10,52" (decimal).
-		// Heuristic: if exactly 3 digits after the LAST comma → thousand separator.
-		lastComma := strings.LastIndex(s, ",")
-		afterComma := s[lastComma+1:]
-		if len(afterComma) == 3 && !strings.ContainsAny(afterComma, ".,") {
-			// Thousand separator — just remove
+		// Only commas: a thousand separator needs complete groups ("1,384"),
+		// anything else is a decimal comma ("10,52", "0,125", "1000,125").
+		if commaThousands.MatchString(s) {
 			s = strings.ReplaceAll(s, ",", "")
 		} else {
-			// Decimal comma (German)
 			s = strings.ReplaceAll(s, ",", ".")
 		}
 		// hasDot only: standard float, nothing to do
@@ -291,30 +301,30 @@ func parseBool(s string) (bool, bool) {
 		return false, false
 	}
 	switch normalized {
-	case "1", "true", "t", "yes", "y", "ja", "j", "wahr":
+	case "1", "1.0", "1,0", "true", "t", "yes", "y", "ja", "j", "wahr":
 		return true, true
-	case "0", "false", "f", "no", "n", "nein", "falsch":
+	case "0", "0.0", "0,0", "false", "f", "no", "n", "nein", "falsch":
 		return false, true
 	}
 	return false, false
 }
 
-// findNthColMulti finds the nth (1-based) occurrence of any of the given column
-// names in the raw header row. Useful for columns that appear multiple times
-// (e.g. "Distance"/"Distanz" at cols 6 and 17).
-func findNthColMulti(headerRow []string, n int, names ...string) int {
-	count := 0
+// findCols returns the indexes of all columns with one of the given names, in
+// header order. An export repeats some names, such as "Distance" or "Commute".
+func findCols(headerRow []string, names ...string) []int {
+	var cols []int
 	for i, h := range headerRow {
-		h = strings.TrimSpace(h)
-		for _, name := range names {
-			if h == name {
-				count++
-				if count == n {
-					return i
-				}
-				break
-			}
+		if slices.Contains(names, strings.TrimSpace(h)) {
+			cols = append(cols, i)
 		}
+	}
+	return cols
+}
+
+// findNthColMulti returns the index of the nth (1-based) of these columns, or -1.
+func findNthColMulti(headerRow []string, n int, names ...string) int {
+	if cols := findCols(headerRow, names...); len(cols) >= n {
+		return cols[n-1]
 	}
 	return -1
 }

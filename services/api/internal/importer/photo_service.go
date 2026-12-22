@@ -226,7 +226,8 @@ func (s *Service) storeActivityPhotoDerivatives(ctx context.Context, userID, pho
 // If the photo's TakenAt timestamp falls within a known activity's window, it is
 // immediately processed via ProcessPhoto (status: "matched").
 // Otherwise the photo is stored in ShadowFS and a corresponding import_queue
-// record (queue_type="image_no_match") is created (status: "queued").
+// record (queue_type="image_no_match") is created (status: "queued"), unless
+// the user already has the photo or is still to assign it (status: "duplicate").
 func (s *Service) ProcessOrphanPhoto(ctx context.Context, userID string, photoBytes []byte, meta PhotoMetadata) (*OrphanResult, error) {
 	// 1. Time-based activity lookup
 	if meta.TakenAt != nil {
@@ -243,9 +244,22 @@ func (s *Service) ProcessOrphanPhoto(ctx context.Context, userID string, photoBy
 		}
 	}
 
-	// 2. No match — store and enqueue for manual review
+	// 2. No match — store and enqueue for manual review. The lock keeps a
+	// second import from queueing the photo between the check and the insert.
+	ctx, finish, err := startPhotoProcessing(ctx, userID, s.lockUserPhotoDedup)
+	if err != nil {
+		return nil, err
+	}
+	defer finish()
 	hashArr := sha256.Sum256(photoBytes)
 	fileHash := hex.EncodeToString(hashArr[:])
+	known, err := s.DB.PhotoStoredOrQueued(ctx, userID, int64(len(photoBytes)), fileHash)
+	if err != nil {
+		return nil, fmt.Errorf("look up orphan photo: %w", err)
+	}
+	if known {
+		return &OrphanResult{Status: "duplicate"}, nil
+	}
 
 	// Determine content type
 	ct := meta.ContentType

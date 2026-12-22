@@ -102,9 +102,58 @@ func TestAggregateParentMetricsRollsUpModifiers(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetActivity parent: %v", err)
 	}
+	if parent.IsCommute {
+		t.Error("commute flag set although no leg is a commute")
+	}
 	if !parent.IsIndoor || !parent.IsElectric || !parent.IsVirtual || !parent.ExcludeFromHeatmap || !parent.HasGPS {
 		t.Fatalf("parent modifiers indoor/electric/virtual/heatmap/gps = %v/%v/%v/%v/%v, want all true",
 			parent.IsIndoor, parent.IsElectric, parent.IsVirtual, parent.ExcludeFromHeatmap, parent.HasGPS)
+	}
+}
+
+func TestRecordingTakesCommuteOnlyFromNewLegs(t *testing.T) {
+	db, userID := activitiesParentTestDB(t)
+	ctx := t.Context()
+	hash := uuid.NewString()
+	parent := &model.Activity{
+		ID: uuid.NewString(), UserID: userID, SportType: "multisport",
+		StartedAt: time.Now().UTC(), FileHash: &hash, ImportPendingHash: &hash,
+	}
+	if err := db.InsertMultisportParent(ctx, parent); err != nil {
+		t.Fatal(err)
+	}
+	leg, err := db.InsertActivityWithParent(ctx, userID, &model.ActivityData{
+		SportType: "cycling", StartedAt: parent.StartedAt, IsCommute: true,
+	}, parent.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	children, err := db.GetChildActivities(ctx, parent.ID)
+	if err != nil || len(children) != 1 || !leg.IsCommute || !children[0].IsCommute {
+		t.Fatalf("inserted leg commute=%v, stored legs %+v, error %v", leg.IsCommute, children, err)
+	}
+	aggregated := func() bool {
+		t.Helper()
+		if _, err := db.AggregateParentMetrics(ctx, parent.ID); err != nil {
+			t.Fatal(err)
+		}
+		stored, err := db.GetActivity(ctx, parent.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return stored.IsCommute
+	}
+	if !aggregated() {
+		t.Fatal("imported recording did not take the commute flag of its leg")
+	}
+	// The second state is that of a recording whose file is being replaced.
+	for _, pending := range []*string{nil, new(uuid.NewString())} {
+		if _, err := db.Pool.Exec(ctx, `UPDATE activities SET import_pending_hash = $2, is_commute = false WHERE id = $1`, parent.ID, pending); err != nil {
+			t.Fatal(err)
+		}
+		if aggregated() {
+			t.Fatalf("a refresh of the totals changed the commute flag of the recording, file pending = %v", pending != nil)
+		}
 	}
 }
 

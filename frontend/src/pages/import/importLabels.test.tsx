@@ -13,6 +13,14 @@ describe('importCurrentModuleLabel and ExportImportProgress', () => {
     expect(message).toContain('Check the addresses')
   })
 
+  it.each(['de', 'en', 'fr', 'it', 'es'])('explains an unsupported export language (%s)', async language => {
+    await i18n.changeLanguage(language)
+    const t = i18n.t.bind(i18n)
+    const message = importJobErrorLabel('activities: unsupported export language', t)
+    expect(message).toContain(t('importsPage.diagnostics.unsupportedLanguage'))
+    expect(message).toContain('Strava')
+  })
+
   it('renders localized category names with item counters and supports courses and routes', async () => {
     await i18n.changeLanguage('en')
     const t = i18n.t.bind(i18n)

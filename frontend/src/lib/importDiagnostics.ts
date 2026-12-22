@@ -24,6 +24,7 @@ const reasonKeys = new Map([
   ['storage quota exceeded', 'quota'],
   ['storage maintenance active', 'maintenance'],
   ['unsupported format', 'unsupportedFormat'],
+  ['unsupported export language', 'unsupportedLanguage'],
   ['missing track data', 'missingTrack'],
   ['activity photo limit exceeded', 'photoLimit'],
   ['invalid timestamp format', 'timestamp'],
@@ -46,6 +47,7 @@ const problemReasons = new Map([
   ['import_invalid_path', 'invalid path'],
   ['import_invalid_archive', 'invalid archive'],
   ['import_file_too_large', 'file too large'],
+  ['import_unsupported_language', 'unsupported export language'],
 ])
 
 export function isImportUploadBusy(error: unknown): boolean {

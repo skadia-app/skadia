@@ -207,7 +207,8 @@ func segmentMatchSportTupleForReprocess(data *model.ActivityData, activity *mode
 // sport information. The re-parse then keeps the stored system sport instead
 // of resetting it to unknown: the parsed reference tuple, or the stored tuple
 // when the reference holds no sport and the sport was not set by hand. The
-// stored electric, indoor, virtual and commute flags are kept along with it.
+// stored electric, indoor and virtual flags are kept along with it. The stored
+// commute flag survives every sport rewrite.
 // data's tuple is written to parsed_sport_type/parsed_sub_type, and to
 // sport_type/sub_type when rewritesSport is true. A file with a sport is used
 // as parsed, completed with the details a connected service added. A manually
@@ -239,8 +240,13 @@ func prepareReprocessSport(data *model.ActivityData, info *database.ReprocessInf
 			data.IsElectric = data.IsElectric || info.IsElectric
 			data.IsIndoor = data.IsIndoor || info.IsIndoor
 			data.IsVirtual = data.IsVirtual || info.IsVirtual
-			data.IsCommute = data.IsCommute || info.IsCommute
 		}
+	}
+
+	// Rewriting the sport also writes the commute flag. It is no property of the
+	// sport, so the stored choice stays, even when a summary file names another.
+	if info != nil && rewritesSport {
+		data.IsCommute = info.IsCommute
 	}
 
 	if info != nil && info.PlatformLinked && data.SportType == info.ParsedSportType {
