@@ -4216,7 +4216,7 @@
       "hrv": "HRV",
       "stress": "Stress",
       "spo2": "SpO₂",
-      "bloodPressure": "Pressione sanguigna",
+      "bloodPressure": "Pressione arteriosa",
       "readiness": "Preparazione all’allenamento",
       "trainingLoad": "Carico di allenamento",
       "fitnessAge": "Età fitness",
@@ -9318,7 +9318,6 @@
       "loading": "Caricamento…",
       "median": "Mediana",
       "metric": "Metrica",
-      "minutes": "Minuti",
       "mlRequired": "Questa funzionalità richiede il servizio ML.",
       "nextRefreshHint": "I dati verranno analizzati al prossimo refresh.",
       "notCalculated": "Non ancora calcolato",
@@ -9441,7 +9440,7 @@
     },
     "hrvAnalysis": {
       "title": "Analisi HRV",
-      "subtitle": "Media settimanale della piattaforma con rilevamento anomalie",
+      "subtitle": "Valori giornalieri e media settimanale della piattaforma con rilevamento anomalie",
       "anomaly": "Anomalia",
       "anomalyCount_one": "{{count}} anomalia",
       "anomalyCount_other": "{{count}} anomalie",
@@ -9462,7 +9461,6 @@
       "loading": "Caricamento correlazioni HRV...",
       "loadFailed": "Impossibile caricare le correlazioni HRV",
       "noData": "Nessuna correlazione HRV disponibile",
-      "noDataHint": "Sono necessari dati HRV e TSS",
       "interpretations": {
         "strongPositive": "Forte correlazione positiva",
         "moderatePositive": "Correlazione positiva moderata",
@@ -9471,36 +9469,31 @@
         "moderateNegative": "Correlazione negativa moderata",
         "weakNegative": "Debole correlazione negativa",
         "none": "Nessuna correlazione significativa"
-      },
-      "presets": {
-        "thirtyDays": "30 g",
-        "ninetyDays": "90 g",
-        "oneYear": "1 a",
-        "all": "Tutto"
       }
     },
     "healthMetrics": {
-      "title": "Metriche salute",
+      "title": "Valori più recenti",
+      "subtitle": "Degli ultimi 12 mesi",
+      "trend": "Media degli ultimi 7 valori rispetto ai valori precedenti: {{value}}",
       "loadFailed": "Impossibile caricare le metriche salute",
       "noData": "Nessuna metrica salute disponibile",
       "metrics": {
         "rhr": "Frequenza cardiaca a riposo",
+        "hrvDay": "HRV giornaliera",
         "hrvRmssd": "Media HRV settimanale",
         "sleepDuration": "Durata del sonno",
         "sleepScore": "Qualità del sonno",
         "weight": "Peso",
         "steps": "Passi",
         "stress": "Livello di stress",
-        "bodyBattery": "Body Battery"
+        "bodyBattery": "Body Battery",
+        "bloodPressure": "Pressione arteriosa"
       }
     },
     "sleep": {
       "title": "Analisi del sonno",
       "averageDuration": "Durata media sonno: {{value}}",
       "averageScore": "Score medio: {{value}}",
-      "durationHoursMinutes": "{{hours}} h {{minutes}} min",
-      "durationMinutes": "{{minutes}} min",
-      "minutesValue": "{{value}} min",
       "axisHours": "{{value}} h",
       "loading": "Caricamento dati sonno…",
       "loadFailed": "Impossibile caricare i dati sonno",

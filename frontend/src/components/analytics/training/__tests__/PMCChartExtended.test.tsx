@@ -131,8 +131,6 @@ describe('PMCChartExtended — pure-aggregate filter isolation', () => {
 
   it('always sends from= and to= in API calls (own internal picker, not from URL sport filters)', async () => {
     // PMC uses its own date-range picker and is NOT affected by URL sport/tag params.
-    // The plan-drift decision: PMC keeps its own picker rather than PureAggregateRangePicker
-    // (the existing picker is richer and would be lossy to replace).
     renderWithProviders('/analytics/training?from=2024-01-01&to=2024-06-30&sport_type=running')
 
     await screen.findByText('Performance Management (PMC)')

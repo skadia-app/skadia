@@ -17,38 +17,30 @@ export default function HealthTab() {
   return (
     <HealthRangeProvider>
       <div className="space-y-6">
-        {/* Shared range picker — controls all health-daily components below */}
+        {/* Newest values, whatever the range */}
+        <HealthMetricsGrid />
+
+        {/* Range of all charts below */}
         <HealthRangePresetBar />
 
-        {/* HRV Analysis — full width */}
         <HRVAnalysisChart />
 
-        {/* Sleep — full width */}
         <SleepAnalysisChart />
 
-        {/* Weight — full width */}
         <WeightChart />
 
-        {/* Stress — full width */}
         <StressChart />
 
-        {/* SpO2 — full width */}
         <SpO2Chart />
 
         {/* Glucose — full width, only rendered when user has glucose data */}
         <GlucoseChart />
 
-        {/* Blood Pressure — full width */}
         <BloodPressureChart />
 
-        {/* Fitness Age — full width */}
         <FitnessAgeChart />
 
-        {/* HRV Correlation — full width */}
         <HRVCorrelationChart />
-
-        {/* Health Metrics Grid — full width */}
-        <HealthMetricsGrid />
       </div>
     </HealthRangeProvider>
   )

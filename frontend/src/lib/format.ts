@@ -1,8 +1,9 @@
 import { i18n } from '@/i18n/i18n'
+import { parseLocalISO } from '@/lib/dateUtils'
 import { isSupportedLanguage, localeForLanguage, type SupportedLanguage, FALLBACK_LANGUAGE } from '@/i18n/languages'
 import { de, enUS, es, fr, it, type Locale } from 'date-fns/locale'
 
-export type DurationStyle = 'clock' | 'human' | 'compact' | 'short' | 'lifetime' | 'abbr' | 'decimal'
+export type DurationStyle = 'clock' | 'hours' | 'human' | 'compact' | 'short' | 'lifetime' | 'abbr' | 'decimal'
 export type DateFnsLocale = Locale
 
 export const DEFAULT_LOCALE = localeForLanguage(FALLBACK_LANGUAGE)
@@ -18,7 +19,7 @@ export function dateFnsLocaleForLanguage(language: SupportedLanguage): Locale {
   return DATE_FNS_LOCALES[language]
 }
 
-/** Format seconds in various styles. Default 'clock' = h:mm:ss / m:ss */
+/** Format seconds in various styles. Default 'clock' = h:mm:ss / m:ss; 'hours' = h:mm h */
 export function fmtDuration(s: number | null | undefined, style: DurationStyle = 'clock'): string {
   if (s == null || isNaN(s)) return '—'
   const h = Math.floor(s / 3600)
@@ -28,6 +29,8 @@ export function fmtDuration(s: number | null | undefined, style: DurationStyle =
     case 'clock':
       if (h > 0) return `${h}:${m.toString().padStart(2, '0')}:${sec.toString().padStart(2, '0')}`
       return `${m}:${sec.toString().padStart(2, '0')}`
+    case 'hours':
+      return `${h}:${m.toString().padStart(2, '0')} h`
     case 'human':
       if (h > 0) return `${h}h ${m.toString().padStart(2, '0')}min`
       return `${m}min`
@@ -158,6 +161,19 @@ export function fmtDateMedium(iso: string, timezone?: string | null, locale: str
   const tz = normTz(timezone)
   if (tz) opts.timeZone = tz
   return new Date(iso).toLocaleDateString(locale, opts)
+}
+
+/**
+ * Format a calendar day (YYYY-MM-DD) without a time zone. The year is only shown when it is not the current one.
+ * Example in en-US: "Mar 28"
+ */
+export function fmtDay(day: string, locale: string = activeLocale()): string {
+  const date = parseLocalISO(day)
+  return date.toLocaleDateString(locale, {
+    day: 'numeric',
+    month: 'short',
+    year: date.getFullYear() === new Date().getFullYear() ? undefined : 'numeric',
+  })
 }
 
 /**

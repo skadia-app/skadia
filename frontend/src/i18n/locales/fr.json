@@ -9318,7 +9318,6 @@
       "loading": "Chargement…",
       "median": "Médiane",
       "metric": "Métrique",
-      "minutes": "Minutes",
       "mlRequired": "Cette fonctionnalité nécessite le service ML.",
       "nextRefreshHint": "Les données seront analysées au prochain rafraîchissement.",
       "notCalculated": "Pas encore calculé",
@@ -9441,7 +9440,7 @@
     },
     "hrvAnalysis": {
       "title": "Analyse HRV",
-      "subtitle": "Moyenne hebdomadaire de la plateforme avec détection d’anomalies",
+      "subtitle": "Valeurs du jour et moyenne hebdomadaire de la plateforme avec détection d’anomalies",
       "anomaly": "Anomalie",
       "anomalyCount_one": "{{count}} anomalie",
       "anomalyCount_other": "{{count}} anomalies",
@@ -9462,7 +9461,6 @@
       "loading": "Chargement des corrélations HRV...",
       "loadFailed": "Impossible de charger les corrélations HRV",
       "noData": "Aucune corrélation HRV disponible",
-      "noDataHint": "Des données HRV et TSS sont nécessaires",
       "interpretations": {
         "strongPositive": "Forte corrélation positive",
         "moderatePositive": "Corrélation positive modérée",
@@ -9471,36 +9469,31 @@
         "moderateNegative": "Corrélation négative modérée",
         "weakNegative": "Faible corrélation négative",
         "none": "Aucune corrélation significative"
-      },
-      "presets": {
-        "thirtyDays": "30 j",
-        "ninetyDays": "90 j",
-        "oneYear": "1 an",
-        "all": "Tout"
       }
     },
     "healthMetrics": {
-      "title": "Métriques de santé",
+      "title": "Dernières valeurs",
+      "subtitle": "Des 12 derniers mois",
+      "trend": "Moyenne des 7 dernières valeurs par rapport aux valeurs précédentes : {{value}}",
       "loadFailed": "Impossible de charger les métriques de santé",
       "noData": "Aucune métrique de santé disponible",
       "metrics": {
         "rhr": "Fréquence cardiaque au repos",
+        "hrvDay": "HRV du jour",
         "hrvRmssd": "Moyenne HRV hebdomadaire",
         "sleepDuration": "Durée de sommeil",
         "sleepScore": "Qualité du sommeil",
         "weight": "Poids",
         "steps": "Pas",
         "stress": "Niveau de stress",
-        "bodyBattery": "Body Battery"
+        "bodyBattery": "Body Battery",
+        "bloodPressure": "Tension artérielle"
       }
     },
     "sleep": {
       "title": "Analyse du sommeil",
       "averageDuration": "Durée moyenne de sommeil : {{value}}",
       "averageScore": "Score moyen : {{value}}",
-      "durationHoursMinutes": "{{hours}} h {{minutes}} min",
-      "durationMinutes": "{{minutes}} min",
-      "minutesValue": "{{value}} min",
       "axisHours": "{{value}} h",
       "loading": "Chargement des données de sommeil…",
       "loadFailed": "Impossible de charger les données de sommeil",

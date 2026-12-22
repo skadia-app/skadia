@@ -9318,7 +9318,6 @@
       "loading": "Laden…",
       "median": "Median",
       "metric": "Metrik",
-      "minutes": "Minuten",
       "mlRequired": "Dieses Feature benötigt den ML-Service.",
       "nextRefreshHint": "Daten werden beim nächsten Refresh analysiert.",
       "notCalculated": "Noch nicht berechnet",
@@ -9441,7 +9440,7 @@
     },
     "hrvAnalysis": {
       "title": "HRV-Analyse",
-      "subtitle": "Wochenmittel der Plattform mit Anomalie-Erkennung",
+      "subtitle": "Tageswerte und Wochenmittel der Plattform mit Anomalie-Erkennung",
       "anomaly": "Anomalie",
       "anomalyCount_one": "{{count}} Anomalie",
       "anomalyCount_other": "{{count}} Anomalien",
@@ -9462,7 +9461,6 @@
       "loading": "Lade HRV-Korrelationsdaten...",
       "loadFailed": "Fehler beim Laden der HRV-Korrelationsdaten",
       "noData": "Keine HRV-Korrelationsdaten vorhanden",
-      "noDataHint": "Es werden HRV- und TSS-Daten benötigt",
       "interpretations": {
         "strongPositive": "Starke positive Korrelation",
         "moderatePositive": "Moderate positive Korrelation",
@@ -9471,36 +9469,31 @@
         "moderateNegative": "Moderate negative Korrelation",
         "weakNegative": "Schwache negative Korrelation",
         "none": "Keine bedeutsame Korrelation"
-      },
-      "presets": {
-        "thirtyDays": "30T",
-        "ninetyDays": "90T",
-        "oneYear": "1J",
-        "all": "Alle"
       }
     },
     "healthMetrics": {
-      "title": "Gesundheitsmetriken",
+      "title": "Neueste Werte",
+      "subtitle": "Aus den letzten 12 Monaten",
+      "trend": "Mittel der letzten 7 Werte gegenüber den Werten davor: {{value}}",
       "loadFailed": "Fehler beim Laden der Gesundheitsmetriken",
       "noData": "Keine Gesundheitsmetriken verfügbar",
       "metrics": {
         "rhr": "Ruhepuls",
+        "hrvDay": "HRV-Tageswert",
         "hrvRmssd": "HRV-Wochenmittel",
         "sleepDuration": "Schlafdauer",
         "sleepScore": "Schlafqualität",
         "weight": "Gewicht",
         "steps": "Schritte",
         "stress": "Stresslevel",
-        "bodyBattery": "Body Battery"
+        "bodyBattery": "Body Battery",
+        "bloodPressure": "Blutdruck"
       }
     },
     "sleep": {
       "title": "Schlaf-Analyse",
       "averageDuration": "Durchschnittliche Schlafdauer: {{value}}",
       "averageScore": "Durchschnittlicher Score: {{value}}",
-      "durationHoursMinutes": "{{hours}} h {{minutes}} min",
-      "durationMinutes": "{{minutes}} min",
-      "minutesValue": "{{value}} min",
       "axisHours": "{{value}} h",
       "loading": "Lade Schlaf-Daten…",
       "loadFailed": "Fehler beim Laden der Schlaf-Daten",
