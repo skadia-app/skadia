@@ -25,6 +25,21 @@ func (s GearSchema) GearTypeAppliesToTarget(sourceTypeKey, targetTypeKey string)
 	return false
 }
 
+// GearTypeRoot returns the topmost ancestor of typeKey in the
+// GearType.ParentKey chain, or typeKey itself when it has none.
+//
+// Example: "bike.mtb.enduro" → "bike", "climb.harness" → "climb.harness".
+func (s GearSchema) GearTypeRoot(typeKey string) string {
+	for range 32 { // depth guard against cycles
+		parent, ok := s.gearTypeParent(typeKey)
+		if !ok || parent == "" {
+			break
+		}
+		typeKey = parent
+	}
+	return typeKey
+}
+
 // ComponentTypeAppliesToGear reports whether a component of componentTypeKey
 // may be installed on a gear of gearTypeKey. The relation holds when the gear
 // type (or any of its GearType ancestors) has a slot whose ComponentType

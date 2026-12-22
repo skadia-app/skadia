@@ -13,6 +13,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/migrate"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/settings"
@@ -262,6 +263,9 @@ func (e *Engine) RunImport(ctx context.Context, input ImportInput) (*ImportResul
 	// Only the fully processed assignment table can establish absence.
 	if err := e.finishRestoredGear(ctx, input.TargetUserID, result.gear); err != nil {
 		return result, fmt.Errorf("RunImport phase 6c (restore primary gear): %w", err)
+	}
+	if err := database.DropAssignedGearRemovalsTx(ctx, e.DB, input.TargetUserID, "", ""); err != nil {
+		return result, fmt.Errorf("RunImport phase 6c (removed gear): %w", err)
 	}
 	// Phase 6d: legacy correction flags of an archive from before value
 	// decisions become decisions (no-op for newer archives).

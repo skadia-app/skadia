@@ -653,7 +653,7 @@ func TestGearImportMergesByGarminIDAfterTypeChange(t *testing.T) {
 	pool := testDB(t)
 	ctx := t.Context()
 	userID := createTestUser(t, pool)
-	srcUser, oldGear, oldActivity := uuid.NewString(), uuid.NewString(), uuid.NewString()
+	srcUser, oldGear, removedGear, oldActivity := uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString()
 	existing := uuid.NewString()
 	if _, err := pool.Exec(ctx, `INSERT INTO gear(id,user_id,name,type,scope,garmin_gear_id)
 		VALUES ($1,$2,'Synthetic bike','bike.road','bike','item-1')`, existing, userID); err != nil {
@@ -667,15 +667,21 @@ func TestGearImportMergesByGarminIDAfterTypeChange(t *testing.T) {
 			"gear":                      {"id", "user_id", "name", "type", "scope", "status", "garmin_gear_id"},
 			"activities":                {"id", "user_id", "title", "sport_type", "started_at", "ended_at", "visibility", "is_manual_entry"},
 			"activity_gear_assignments": {"id", "user_id", "activity_id", "gear_id", "role_key", "source"},
+			"activity_gear_removals":    {"activity_id", "gear_id", "removed_at"},
 		},
 		gear: []map[string]any{{"id": oldGear, "user_id": srcUser, "name": "Synthetic bike", "type": "bike",
-			"scope": "bike", "status": "active", "garmin_gear_id": "item-1"}},
+			"scope": "bike", "status": "active", "garmin_gear_id": "item-1"},
+			{"id": removedGear, "user_id": srcUser, "name": "Removed bike", "type": "bike", "scope": "bike", "status": "active"}},
 		extraFiles: map[string][]byte{
 			"data/activities.json": mustMarshalJSON(t, []map[string]any{{"id": oldActivity, "user_id": srcUser, "title": "Synthetic ride",
 				"sport_type": "cycling", "started_at": now.Format(time.RFC3339), "ended_at": now.Add(time.Hour).Format(time.RFC3339),
 				"visibility": "private", "is_manual_entry": false}}),
 			"data/activity_gear_assignments.json": mustMarshalJSON(t, []map[string]any{{"id": uuid.NewString(), "user_id": srcUser,
 				"activity_id": oldActivity, "gear_id": oldGear, "role_key": "primary", "source": "import"}}),
+			"data/activity_gear_removals.json": mustMarshalJSON(t, []map[string]any{{"activity_id": oldActivity, "gear_id": removedGear,
+				"removed_at": now.Format(time.RFC3339)},
+				// The activity has this item, so its entry is dropped.
+				{"activity_id": oldActivity, "gear_id": oldGear, "removed_at": now.Format(time.RFC3339)}}),
 		},
 	})
 	if _, err := newEngine(pool).RunImport(ctx, ImportInput{Source: openZipSource(t, zipPath), TargetUserID: userID}); err != nil {
@@ -683,7 +689,7 @@ func TestGearImportMergesByGarminIDAfterTypeChange(t *testing.T) {
 	}
 	var id, gearType, linked string
 	var count int
-	if err := pool.QueryRow(ctx, `SELECT count(*),min(id::text),min(type) FROM gear WHERE user_id=$1`, userID).Scan(&count, &id, &gearType); err != nil {
+	if err := pool.QueryRow(ctx, `SELECT count(*),min(id::text),min(type) FROM gear WHERE user_id=$1 AND name='Synthetic bike'`, userID).Scan(&count, &id, &gearType); err != nil {
 		t.Fatal(err)
 	}
 	if count != 1 || id != existing || gearType != "bike.road" {
@@ -691,6 +697,11 @@ func TestGearImportMergesByGarminIDAfterTypeChange(t *testing.T) {
 	}
 	if err := pool.QueryRow(ctx, `SELECT gear_id::text FROM activity_gear_assignments WHERE user_id=$1`, userID).Scan(&linked); err != nil || linked != existing {
 		t.Errorf("restored assignment points to %q, want %s: %v", linked, existing, err)
+	}
+	var removed string
+	if err := pool.QueryRow(ctx, `SELECT string_agg(g.name, ',') FROM activity_gear_removals r JOIN gear g ON g.id=r.gear_id AND g.user_id=$1
+		JOIN activities a ON a.id=r.activity_id AND a.user_id=$1`, userID).Scan(&removed); err != nil || removed != "Removed bike" {
+		t.Errorf("restored removal names %q: %v", removed, err)
 	}
 }
 

@@ -18,6 +18,16 @@ func TestGearTypeAppliesToTarget_AncestorChain(t *testing.T) {
 	}
 }
 
+func TestGearTypeRoot(t *testing.T) {
+	for typeKey, want := range map[string]string{
+		"bike.mtb.enduro": "bike", "shoes": "shoes", "climb.harness": "climb.harness", "unknown.type": "unknown.type", "": "",
+	} {
+		if got := Schema.GearTypeRoot(typeKey); got != want {
+			t.Errorf("root of %q is %q, want %q", typeKey, got, want)
+		}
+	}
+}
+
 // TestGearTypeAppliesToTarget_CrossCategory verifies that unrelated categories
 // do not match.
 func TestGearTypeAppliesToTarget_CrossCategory(t *testing.T) {

@@ -138,6 +138,9 @@ func (db *DB) assignActivityGear(ctx context.Context, userID, activityID, gearID
 		if err != nil {
 			return false, err
 		}
+		if err := forgetGearRemovalsTx(ctx, tx, userID, gearID, []string{activityID}); err != nil {
+			return false, err
+		}
 		result, err = getActivityGearAssignment(ctx, tx, userID, activityID, assignmentID)
 		return err == nil, err
 	})
@@ -312,17 +315,20 @@ func (db *DB) RemoveActivityGearAssignment(ctx context.Context, userID, activity
 		return gearIDs, err
 	}
 	err := db.changeAndRefreshUsage(ctx, userID, activityID, nil, true, resolve, func(tx pgx.Tx) (bool, error) {
-		var role string
+		var role, gearID string
 		if err := tx.QueryRow(ctx, `
 			DELETE FROM activity_gear_assignments
 			 WHERE id = $1
 			   AND activity_id = $2
 			   AND user_id = $3
-			RETURNING role_key`, assignmentID, activityID, userID).Scan(&role); err != nil {
+			RETURNING role_key, gear_id::text`, assignmentID, activityID, userID).Scan(&role, &gearID); err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
 				return false, ErrNotFound
 			}
 			return false, fmt.Errorf("remove activity gear assignment: %w", err)
+		}
+		if err := recordGearRemovalsTx(ctx, tx, userID, []string{activityID}, []string{gearID}); err != nil {
+			return false, err
 		}
 		if role == "primary" {
 			if err := promoteSolePrimaryCandidateTx(ctx, tx, userID, activityID, gearIDs); err != nil {

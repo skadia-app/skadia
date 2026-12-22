@@ -16,6 +16,7 @@ var allowedRelatedTables = map[string]struct{}{
 	"activity_geo_tags":         {},
 	"activity_privacy_sections": {},
 	"activity_tag_removals":     {},
+	"activity_gear_removals":    {},
 	"activity_developer_apps":   {},
 	"best_effort_exclusions":    {},
 }
@@ -52,6 +53,13 @@ func copyRelatedTablesUnion(ctx context.Context, tx database.Querier, mergedID s
 	if err := copyRelatedTableUnion(ctx, tx, mergedID, sources, "activity_tag_removals",
 		`ON CONFLICT (activity_id, tag_id) DO NOTHING`); err != nil {
 		return fmt.Errorf("activity_tag_removals: %w", err)
+	}
+	if err := copyRelatedTableUnion(ctx, tx, mergedID, sources, "activity_gear_removals",
+		`ON CONFLICT (activity_id, gear_id) DO NOTHING`); err != nil {
+		return fmt.Errorf("activity_gear_removals: %w", err)
+	}
+	if err := database.DropAssignedGearRemovalsTx(ctx, tx, userID, mergedID, ""); err != nil {
+		return err
 	}
 
 	// Metadata-source-wins tables: seed from metadataSource first, then union remainder.

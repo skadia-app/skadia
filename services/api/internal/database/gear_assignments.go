@@ -144,13 +144,23 @@ func setImportPrimaryGear(ctx context.Context, tx pgx.Tx, userID, activityID, ge
 // one the user set. A protected primary gear stays; the import then lists its
 // own best match next to it like the other items, unless it knows only one
 // item. Existing assignments are reused, so usage counts each item once.
+// Items the user took off the activity stay away. If the best match is one of
+// them, only a comparable item takes its place, so a helmet does not become
+// the primary gear of a ride without its bike.
 func linkImportedGearTx(ctx context.Context, tx pgx.Tx, userID, activityID string, gearIDs []string) (changed bool, err error) {
-	items, err := importedGearCandidates(ctx, tx, userID, gearIDs)
-	if err != nil || len(items) == 0 {
+	items, removed, err := importedGearCandidates(ctx, tx, userID, activityID, gearIDs)
+	if err != nil {
 		return false, err
 	}
+	isRemoved := func(item gearpkg.PrimaryCandidate) bool { return slices.Contains(removed, item.ID) }
+	available := slices.DeleteFunc(slices.Clone(items), isRemoved)
+	if len(available) == 0 {
+		return false, nil
+	}
+	// Count resolved items before removals; exclusions must not turn a
+	// multi-item import into a single-item primary replacement.
 	if len(items) == 1 {
-		return setImportPrimaryGear(ctx, tx, userID, activityID, items[0].ID, "import")
+		return setImportPrimaryGear(ctx, tx, userID, activityID, available[0].ID, "import")
 	}
 	var sportType, subType string
 	var modifiers sport.ModifierValues
@@ -161,11 +171,19 @@ func linkImportedGearTx(ctx context.Context, tx pgx.Tx, userID, activityID strin
 		Scan(&sportType, &subType, &modifiers.IsElectric, &modifiers.IsIndoor, &modifiers.IsVirtual); err != nil {
 		return false, fmt.Errorf("load activity sport for imported gear: %w", err)
 	}
-	primary := items[gearpkg.SelectPrimary(items, sportType, subType, modifiers)]
-	if changed, err = setImportPrimaryGear(ctx, tx, userID, activityID, primary.ID, "import"); err != nil {
-		return false, err
+	candidates := available
+	if best := items[gearpkg.SelectPrimary(items, sportType, subType, modifiers)]; isRemoved(best) {
+		candidates = slices.DeleteFunc(slices.Clone(available), func(item gearpkg.PrimaryCandidate) bool {
+			return !canReplacePrimaryGear(best.Type, item.Type)
+		})
 	}
-	for _, item := range items {
+	if len(candidates) > 0 {
+		primary := candidates[gearpkg.SelectPrimary(candidates, sportType, subType, modifiers)]
+		if changed, err = setImportPrimaryGear(ctx, tx, userID, activityID, primary.ID, "import"); err != nil {
+			return false, err
+		}
+	}
+	for _, item := range available {
 		_, added, err := addSecondaryGearTx(ctx, tx, userID, activityID, item.ID, secondaryActivityGearRole(item.Type), "import", false)
 		if err != nil {
 			return false, fmt.Errorf("add imported gear: %w", err)
@@ -175,28 +193,47 @@ func linkImportedGearTx(ctx context.Context, tx pgx.Tx, userID, activityID strin
 	return changed, nil
 }
 
-// importedGearCandidates loads the user's still existing items in the given order.
-func importedGearCandidates(ctx context.Context, tx pgx.Tx, userID string, gearIDs []string) ([]gearpkg.PrimaryCandidate, error) {
+// canReplacePrimaryGear reports whether an item of another type can take the
+// place of a removed primary item. Both need the same usual role. Roles other
+// than primary cover unlike gear such as shoes and helmets, so these items
+// must also belong to the same family of types.
+func canReplacePrimaryGear(removedType, otherType string) bool {
+	role := defaultActivityGearRole(removedType)
+	if role != defaultActivityGearRole(otherType) {
+		return false
+	}
+	return role == "primary" || gearpkg.Schema.GearTypeRoot(removedType) == gearpkg.Schema.GearTypeRoot(otherType)
+}
+
+// importedGearCandidates loads the user's still existing items in the given
+// order. removed names those the user took off the activity.
+func importedGearCandidates(ctx context.Context, tx pgx.Tx, userID, activityID string, gearIDs []string) (items []gearpkg.PrimaryCandidate, removed []string, err error) {
 	if len(gearIDs) == 0 {
-		return nil, nil
+		return nil, nil, nil
 	}
-	rows, err := tx.Query(ctx, `SELECT id::text, type, applicable_sport_predicates, modifiers
-		FROM gear WHERE user_id=$1 AND id=ANY($2::uuid[]) ORDER BY array_position($2::uuid[], id)`, userID, gearIDs)
+	rows, err := tx.Query(ctx, `SELECT id::text, type, applicable_sport_predicates, modifiers,
+		       EXISTS (SELECT FROM activity_gear_removals WHERE activity_id=$3 AND gear_id=g.id)
+		FROM gear g WHERE user_id=$1 AND id=ANY($2::uuid[])
+		ORDER BY array_position($2::uuid[], id)`, userID, gearIDs, activityID)
 	if err != nil {
-		return nil, fmt.Errorf("load imported gear: %w", err)
+		return nil, nil, fmt.Errorf("load imported gear: %w", err)
 	}
-	items, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (gearpkg.PrimaryCandidate, error) {
+	items, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (gearpkg.PrimaryCandidate, error) {
 		var item gearpkg.PrimaryCandidate
 		var stored []gearpkg.GearDefaultPredicate
 		var modifiers map[string]any
-		err := row.Scan(&item.ID, &item.Type, &stored, &modifiers)
+		var isRemoved bool
+		err := row.Scan(&item.ID, &item.Type, &stored, &modifiers, &isRemoved)
+		if isRemoved {
+			removed = append(removed, item.ID)
+		}
 		item.SportPredicates = gearpkg.EffectiveSportPredicates(stored, item.Type, modifiers)
 		return item, err
 	})
 	if err != nil {
-		return nil, fmt.Errorf("load imported gear: %w", err)
+		return nil, nil, fmt.Errorf("load imported gear: %w", err)
 	}
-	return items, nil
+	return items, removed, nil
 }
 
 // BackfillActivityGear links imported gear to an activity without any gear

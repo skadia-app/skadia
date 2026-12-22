@@ -23,6 +23,8 @@ func TestMigration_ActivityRequestRules_RoundTrip(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	_, gearRemovalsDown := migrationSQLFilesByTopic(t, "activity_gear_removals")
+	exec(gearRemovalsDown) // A later table also uses the request policy.
 	_, measurementDown := migrationSQLFilesByTopic(t, "activity_measurement_reads")
 	exec(measurementDown)
 	_, titleSettingsDown := migrationSQLFilesByTopic(t, "activity_title_settings")
@@ -87,6 +89,8 @@ func TestMigration_ActivityRequestRules_PreservesTableSettings(t *testing.T) {
 				}
 			}
 
+			_, gearRemovalsDown := migrationSQLFilesByTopic(t, "activity_gear_removals")
+			exec("later gear removals downgrade", gearRemovalsDown)
 			var targets []string
 			if err := tx.QueryRow(ctx, `
 				SELECT array_agg(c.relname::text ORDER BY c.relname)

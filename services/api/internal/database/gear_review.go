@@ -85,7 +85,7 @@ func (db *DB) MergeGear(ctx context.Context, userID, primaryID, secondaryID stri
 	}
 	defer tx.Rollback(ctx)
 
-	// Only source assignments are changed. A target assignment compared for
+	// Only source assignments and removal markers are changed. A target assignment compared for
 	// deduplication belongs to the same activity as a source assignment, and
 	// the usage refresh reads target-only activities without locking them.
 	// Lock the source activities first, then gear in ID order, including gear
@@ -159,6 +159,10 @@ func (db *DB) MergeGear(ctx context.Context, userID, primaryID, secondaryID stri
 		return fmt.Errorf("reassign aga rows: %w", err)
 	}
 
+	if err = moveGearRemovalsTx(ctx, tx, userID, secondaryID, primaryID, activityIDs); err != nil {
+		return err
+	}
+
 	// 3. Reassign components from secondary to primary
 	_, err = tx.Exec(ctx,
 		`UPDATE gear_components SET gear_id = $1 WHERE gear_id = $2`,
@@ -196,9 +200,14 @@ func (db *DB) MergeGear(ctx context.Context, userID, primaryID, secondaryID stri
 // activity sets, not assignment counts or query row order.
 func gearMergeActivityIDs(ctx context.Context, tx pgx.Tx, userID, secondaryID string) ([]string, error) {
 	rows, err := tx.Query(ctx, `
-		SELECT activity_id::text FROM activity_gear_assignments
-		 WHERE user_id = $1 AND gear_id = $2
-		 GROUP BY activity_id ORDER BY activity_id`, userID, secondaryID)
+		SELECT activity_id::text FROM (
+			SELECT activity_id FROM activity_gear_assignments
+			 WHERE user_id = $1 AND gear_id = $2
+			UNION
+			SELECT r.activity_id FROM activity_gear_removals r
+			 JOIN activities a ON a.id = r.activity_id AND a.user_id = $1
+			 WHERE r.gear_id = $2
+		) affected ORDER BY activity_id`, userID, secondaryID)
 	if err != nil {
 		return nil, err
 	}
