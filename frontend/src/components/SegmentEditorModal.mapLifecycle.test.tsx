@@ -570,7 +570,7 @@ describe('SegmentEditorModal with a deferred basemap', () => {
     const confirmation = screen.getByRole('dialog', { name: 'Exakte Geometrie veröffentlichen?' })
     expect(createCheckpointCourse).not.toHaveBeenCalled()
     fireEvent.click(within(confirmation).getByRole('button', { name: 'Veröffentlichen' }))
-    await waitFor(() => expect(onSuccess).toHaveBeenCalledWith('course-test'))
+    await waitFor(() => expect(onSuccess).toHaveBeenCalledWith(expect.objectContaining({ id: 'course-test' })))
     expect(createCheckpointCourse).toHaveBeenCalledWith(
       expect.objectContaining({
         name: 'Test course',

@@ -282,13 +282,18 @@ func similarSegmentExistsTx(ctx context.Context, tx pgx.Tx, userID, sportGroup, 
 	return exists, err
 }
 
+// importedLiftSQL matches lifts imported from map data. Lifts a user drew have
+// no osm_lift_id.
+func importedLiftSQL(segments string) string {
+	return "(" + segments + ".segment_type = 'lift' AND " + segments + ".osm_lift_id IS NOT NULL)"
+}
+
 func (db *DB) DeleteSegment(ctx context.Context, userID, segmentID string, isAdmin bool) error {
-	var segType string
-	var osmLiftID *int64
+	var importedLift bool
 	var createdBy string
 	err := db.Pool.QueryRow(ctx,
-		`SELECT segment_type, osm_lift_id, created_by FROM segments WHERE id = $1`,
-		segmentID).Scan(&segType, &osmLiftID, &createdBy)
+		`SELECT `+importedLiftSQL("segments")+`, created_by FROM segments WHERE id = $1`,
+		segmentID).Scan(&importedLift, &createdBy)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrSegmentNotFound
 	}
@@ -298,7 +303,7 @@ func (db *DB) DeleteSegment(ctx context.Context, userID, segmentID string, isAdm
 	if !isAdmin && createdBy != userID {
 		return ErrSegmentNotAuthorized
 	}
-	if segType == "lift" && osmLiftID != nil {
+	if importedLift {
 		return ErrSegmentOSMLift
 	}
 
@@ -319,7 +324,7 @@ func (db *DB) DeleteSegment(ctx context.Context, userID, segmentID string, isAdm
 }
 
 // DeleteSegments bulk-deletes segments owned by userID.
-// OSM-imported lift segments (segment_type='lift' AND osm_lift_id IS NOT NULL) are silently skipped.
+// Lifts imported from map data are silently skipped.
 // Returns the number of rows actually deleted.
 func (db *DB) DeleteSegments(ctx context.Context, ids []string, userID string) (int64, error) {
 	if len(ids) == 0 {
@@ -329,7 +334,7 @@ func (db *DB) DeleteSegments(ctx context.Context, ids []string, userID string) (
 		`DELETE FROM segments
 		 WHERE id = ANY($1::uuid[])
 		   AND created_by = $2
-		   AND NOT (segment_type = 'lift' AND osm_lift_id IS NOT NULL)`,
+		   AND NOT `+importedLiftSQL("segments"),
 		ids, userID)
 	if err != nil {
 		return 0, fmt.Errorf("delete segments: %w", err)

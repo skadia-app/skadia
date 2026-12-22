@@ -110,7 +110,7 @@ func newSegmentListQuery(p model.ListSegmentsParams) segmentListQuery {
 	line := string(model.CourseKindLine)
 	q := segmentListQuery{
 		args:         segmentQueryArgs{viewer},
-		inlineCounts: p.CompletedOnly || p.LiftsOnlyRidden,
+		inlineCounts: p.CompletedOnly || p.RiddenOrOwn || p.LiftsOnlyRidden,
 		checkpoint:   p.CourseKind == checkpoint || slices.Contains(p.CourseKinds, checkpoint),
 		line: len(p.CourseKinds) == 0 && p.CourseKind != checkpoint ||
 			p.CourseKind == line || slices.Contains(p.CourseKinds, line),
@@ -129,7 +129,10 @@ func (q *segmentListQuery) build(p model.ListSegmentsParams) string {
 	query += q.boundsFilter()
 	if p.CompletedOnly {
 		query += " AND COALESCE(ue.ridden_count, 0) > 0"
-	} else if p.LiftsOnlyRidden {
+	} else if p.RiddenOrOwn {
+		query += " AND (COALESCE(ue.ridden_count, 0) > 0 OR (s.created_by = $1 AND NOT " + importedLiftSQL("s") + "))"
+	}
+	if p.LiftsOnlyRidden {
 		query += " AND (s.segment_type != 'lift' OR COALESCE(ue.ridden_count, 0) > 0)"
 	}
 	query += q.terrainFilters(p)

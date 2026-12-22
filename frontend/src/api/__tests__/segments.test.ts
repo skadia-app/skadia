@@ -36,6 +36,14 @@ describe('segment API', () => {
     expect(apiClientMock).toHaveBeenCalledWith('/segments?elevation_kind=uphill')
   })
 
+  it('asks for ridden and own segments', async () => {
+    apiClientMock.mockResolvedValueOnce({ segments: [], has_more: false })
+
+    await fetchSegments({ ridden_or_own: true, limit: 50 })
+
+    expect(apiClientMock).toHaveBeenCalledWith('/segments?ridden_or_own=true&limit=50')
+  })
+
   it('adds checkpoint course list query parameters', async () => {
     apiClientMock.mockResolvedValueOnce({ segments: [], has_more: false })
 

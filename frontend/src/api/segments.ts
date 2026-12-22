@@ -232,6 +232,8 @@ export interface FetchSegmentsOpts {
   bbox?: string
   lifts_only_ridden?: boolean
   completed_only?: boolean
+  /** segments the viewer has ridden or created; an imported lift does not count as created; completed_only wins */
+  ridden_or_own?: boolean
   include_geojson?: boolean
   cursor?: string
   limit?: number
@@ -257,6 +259,7 @@ export async function fetchSegments(params: FetchSegmentsOpts = {}): Promise<Seg
   if (params.bbox) qs.set('bbox', params.bbox)
   if (params.lifts_only_ridden) qs.set('lifts_only_ridden', 'true')
   if (params.completed_only) qs.set('completed_only', 'true')
+  if (params.ridden_or_own) qs.set('ridden_or_own', 'true')
   if (params.include_geojson) qs.set('include_geojson', 'true')
   if (params.cursor) qs.set('cursor', params.cursor)
   if (params.limit !== undefined) qs.set('limit', String(params.limit))

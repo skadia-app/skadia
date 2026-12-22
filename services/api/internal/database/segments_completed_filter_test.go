@@ -3,6 +3,7 @@ package database
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -455,4 +456,109 @@ func TestListSegmentsReturnsBidirectional(t *testing.T) {
 			}
 		}
 	}
+}
+
+func TestListSegmentsRiddenOrOwn(t *testing.T) {
+	db, userID := activitiesParentTestDB(t)
+	ctx := t.Context()
+	name := "ridden-or-own-" + userID
+	var otherID string
+	if err := db.Pool.QueryRow(ctx, `
+		INSERT INTO users (username, email, registration_source)
+		VALUES ($1, $1 || '@example.com', 'local') RETURNING id
+	`, name).Scan(&otherID); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = db.Pool.Exec(context.Background(), "DELETE FROM segments WHERE name LIKE $1", name+"%")
+		_, _ = db.Pool.Exec(context.Background(), "DELETE FROM users WHERE id = $1", otherID)
+	})
+
+	createCompletedFilterSegment(t, db, userID, name+"-own")
+	createCompletedFilterSegmentOfType(t, db, userID, name+"-own-lift", "lift")
+	ownRidden := createCompletedFilterSegment(t, db, userID, name+"-own-ridden")
+	createCompletedFilterSegment(t, db, otherID, name+"-other")
+	otherRidden := createCompletedFilterSegment(t, db, otherID, name+"-other-ridden")
+	otherPrivate := createCompletedFilterSegment(t, db, otherID, name+"-other-private")
+	imported := createCompletedFilterSegmentOfType(t, db, userID, name+"-imported-lift", "lift")
+	importedRidden := createCompletedFilterSegmentOfType(t, db, userID, name+"-imported-lift-ridden", "lift")
+	for i, lift := range []string{imported.ID, importedRidden.ID} {
+		if _, err := db.Pool.Exec(ctx, "UPDATE segments SET osm_lift_id = $1 WHERE id = $2", -(time.Now().UnixNano() + int64(i)), lift); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	act, err := db.InsertActivity(ctx, userID, &model.ActivityData{SportType: "cycling", StartedAt: time.Now().UTC()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, segment := range []*model.Segment{ownRidden, otherRidden, otherPrivate, importedRidden} {
+		if _, err := db.Pool.Exec(ctx, `
+			INSERT INTO segment_efforts (segment_id, segment_version_id, activity_id, user_id, started_at, elapsed_time_s, sport_type, sub_type)
+			VALUES ($1, $2, $3, $4, $5, 60, 'cycling', 'generic')
+		`, segment.ID, latestSegmentVersionID(t, db, segment.ID), act.ID, userID, time.Now().UTC()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The filter must not widen what the viewer may see.
+	if _, err := db.Pool.Exec(ctx, "UPDATE segments SET visibility = 'private' WHERE id = $1", otherPrivate.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	ridden := []string{"-imported-lift-ridden", "-other-ridden", "-own-ridden"}
+	for _, tc := range []struct {
+		label  string
+		params model.ListSegmentsParams
+		want   []string
+	}{
+		{"ridden or own", model.ListSegmentsParams{RiddenOrOwn: true},
+			[]string{"-imported-lift-ridden", "-other-ridden", "-own", "-own-lift", "-own-ridden"}},
+		{"with visibility filter", model.ListSegmentsParams{RiddenOrOwn: true, VisibilityFilter: "public"},
+			[]string{"-imported-lift-ridden", "-other-ridden", "-own", "-own-lift", "-own-ridden"}},
+		{"completed only", model.ListSegmentsParams{CompletedOnly: true}, ridden},
+		{"both", model.ListSegmentsParams{CompletedOnly: true, RiddenOrOwn: true}, ridden},
+		{"with ridden lifts only", model.ListSegmentsParams{RiddenOrOwn: true, LiftsOnlyRidden: true},
+			[]string{"-imported-lift-ridden", "-other-ridden", "-own", "-own-ridden"}},
+	} {
+		t.Run(tc.label, func(t *testing.T) {
+			tc.params.UserID, tc.params.Name, tc.params.Limit = userID, name, -1
+			result, err := db.ListSegments(ctx, tc.params)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := make([]string, 0, len(result.Segments))
+			for _, segment := range result.Segments {
+				got = append(got, strings.TrimPrefix(segment.Name, name))
+			}
+			slices.Sort(got)
+			if !slices.Equal(got, tc.want) {
+				t.Fatalf("got %v, want %v", got, tc.want)
+			}
+		})
+	}
+
+	t.Run("pages", func(t *testing.T) {
+		var got []string
+		params := model.ListSegmentsParams{UserID: userID, Name: name, RiddenOrOwn: true, Limit: 2}
+		for page := 1; ; page++ {
+			result, err := db.ListSegments(ctx, params)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, segment := range result.Segments {
+				got = append(got, strings.TrimPrefix(segment.Name, name))
+			}
+			if !result.HasMore {
+				break
+			}
+			if len(result.Segments) != params.Limit || page == 3 {
+				t.Fatalf("page %d has %d segments and more to come", page, len(result.Segments))
+			}
+			params.Cursor = result.NextCursor
+		}
+		slices.Sort(got)
+		if want := []string{"-imported-lift-ridden", "-other-ridden", "-own", "-own-lift", "-own-ridden"}; !slices.Equal(got, want) {
+			t.Fatalf("got %v, want %v", got, want)
+		}
+	})
 }

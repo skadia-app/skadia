@@ -71,6 +71,18 @@ export function shouldFetchNextSegmentPage({
   return isIntersecting && hasNextPage && !isFetchingNextPage
 }
 
+/** Adds the kind of a new segment to the type filter, so that the list shows it. Other filters stay. */
+function includeSegmentKind(params: URLSearchParams, segment: Segment): URLSearchParams {
+  const next = new URLSearchParams(params)
+  if (segment.course_kind === 'checkpoint_sequence') {
+    next.set('checkpoint_courses', 'true')
+    return next
+  }
+  const types = next.get('segment_types')?.split(',').filter(Boolean) ?? DEFAULT_SEGMENT_TYPES
+  if (!types.includes(segment.segment_type)) next.set('segment_types', [...types, segment.segment_type].join(','))
+  return next
+}
+
 export default function SegmentsPage() {
   const [searchParams, setSearchParams] = useSearchParams()
   const { t, i18n } = useTranslation()
@@ -243,7 +255,7 @@ export default function SegmentsPage() {
       sport_group: sportGroup || undefined,
       search: search || undefined,
       segment_types: includeLineCourses ? terrainFilter.join(',') : undefined,
-      completed_only: !showAllSegments ? true : undefined,
+      ridden_or_own: !showAllSegments ? true : undefined,
       sac_scale: sacFilter.length > 0 ? sacFilter.join(',') : undefined,
       mtb_scale: mtbFilter.length > 0 ? mtbFilter.join(',') : undefined,
       surface: surfaceFilter.length > 0 ? surfaceFilter.join(',') : undefined,
@@ -280,20 +292,16 @@ export default function SegmentsPage() {
     enabled: !hasExplicitEmptySegmentTypes,
   })
 
-  const rawSegments = useMemo(() => data?.pages.flatMap(p => p.segments) ?? [], [data])
-  const segments = useMemo(
-    () => (showAllSegments ? rawSegments : rawSegments.filter(segment => segment.ridden_count > 0)),
-    [rawSegments, showAllSegments],
-  )
+  const segments = useMemo(() => data?.pages.flatMap(p => p.segments) ?? [], [data])
   const segmentRecomputeAvailable = featureAvailable(capabilities, 'segment_recompute')
   const fullSegmentEnrichmentAvailable = featureAvailable(capabilities, 'segment_enrichment_suggest')
-  const hasHistoricalDifficulty = rawSegments.some(
+  const hasHistoricalDifficulty = segments.some(
     segment =>
       !!segment.segment_type_meta?.sac_scale ||
       !!segment.segment_type_meta?.mtb_scale ||
       !!segment.segment_type_meta?.difficulty_color,
   )
-  const hasHistoricalSurface = rawSegments.some(segment => !!segment.segment_type_meta?.surface)
+  const hasHistoricalSurface = segments.some(segment => !!segment.segment_type_meta?.surface)
   const showDifficultyFilters =
     fullSegmentEnrichmentAvailable || hasHistoricalDifficulty || sacFilter.length > 0 || mtbFilter.length > 0
   const showSurfaceFilters = fullSegmentEnrichmentAvailable || hasHistoricalSurface || surfaceFilter.length > 0
@@ -484,7 +492,7 @@ export default function SegmentsPage() {
     (elevationKind ? 1 : 0) +
     (visibilityFilter.length === 1 ? 1 : 0) +
     (includeCheckpointCourses ? 1 : 0)
-  const completedOnlyEmpty = segments.length === 0 && !showAllSegments && !hasExplicitEmptySegmentTypes
+  const riddenOrOwnEmpty = segments.length === 0 && !showAllSegments && !hasExplicitEmptySegmentTypes
 
   return (
     <div>
@@ -526,8 +534,9 @@ export default function SegmentsPage() {
       {editorMode && (
         <SegmentEditorModal
           mode={editorMode}
-          onSuccess={() => {
+          onSuccess={created => {
             setEditorMode(null)
+            setSearchParams(prev => includeSegmentKind(prev, created), { replace: true })
             queryClient.invalidateQueries({ queryKey: ['segments'] })
           }}
           onClose={() => setEditorMode(null)}
@@ -918,9 +927,9 @@ export default function SegmentsPage() {
       {segments.length === 0 ? (
         <div className="flex flex-col items-center justify-center h-48 gap-3 text-neutral-400">
           <p className="text-sm">
-            {completedOnlyEmpty ? t('segmentsList.empty.completedOnly') : t('segmentsList.empty.default')}
+            {riddenOrOwnEmpty ? t('segmentsList.empty.riddenOrOwn') : t('segmentsList.empty.default')}
           </p>
-          {completedOnlyEmpty && (
+          {riddenOrOwnEmpty && (
             <button
               onClick={() => setFilter('show_all_segments', 'true')}
               className="px-3 py-1.5 text-xs rounded-lg border border-neutral-200 dark:border-neutral-700 text-neutral-600 dark:text-neutral-400 hover:bg-neutral-50 dark:hover:bg-neutral-800 cursor-pointer transition-colors"

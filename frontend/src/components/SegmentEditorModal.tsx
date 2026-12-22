@@ -4,6 +4,7 @@ import { useCallback, useId } from 'react'
 import { useTranslation } from 'react-i18next'
 import 'maplibre-gl/dist/maplibre-gl.css'
 import 'maplibre-gl-draw/dist/mapbox-gl-draw.css'
+import type { Segment } from '@/api/segments'
 import { SegmentSidebar } from './segment-editor/SegmentSidebar'
 import { TrackModeBottomBar, type TrackPoint } from './segment-editor/TrackModeBottomBar'
 import { DrawModeBottomBar } from './segment-editor/DrawModeBottomBar'
@@ -33,7 +34,7 @@ export interface SegmentEditorModalProps {
   mode: 'track' | 'draw' | 'lap' | 'checkpoint'
   trackPoints?: TrackPoint[]
   sourceActivityId?: string
-  onSuccess: (segmentId?: string) => void
+  onSuccess: (created: Segment) => void
   onClose: () => void
 }
 

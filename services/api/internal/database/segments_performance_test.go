@@ -244,6 +244,7 @@ func TestListSegmentsUsesSegmentScopedEffortDedupe(t *testing.T) {
 	}{
 		{model.ListSegmentsParams{}, false},
 		{model.ListSegmentsParams{CompletedOnly: true}, true},
+		{model.ListSegmentsParams{RiddenOrOwn: true}, true},
 		{model.ListSegmentsParams{LiftsOnlyRidden: true}, true},
 	} {
 		q := newSegmentListQuery(tc.params)
