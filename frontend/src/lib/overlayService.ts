@@ -1,17 +1,49 @@
 // Asks the map service (WMS) of an overlay what it says about its layers at the moment.
 import type { MapLayer, UserMapLayer } from '@/api/mapLayers'
 import { loadMapService } from '@/lib/mapService'
-import { requestedLayers } from '@/lib/mapServiceAddress'
+import { asksForImages, legendAddress, requestedLayers, requestedStyles } from '@/lib/mapServiceAddress'
+import type { MapServiceLayer } from '@/lib/serviceCapabilities'
 import { expandSwitch } from '@/lib/tileTemplate'
 import { parseTimes, type TimeStep } from '@/lib/wmsTime'
+
+/** The image that explains the colours of a layer. */
+interface Legend {
+  /** Of the layers it is for. */
+  title: string
+  address: string
+}
 
 export interface OverlayService {
   /** The times it can be drawn for, the newest first. */
   times: TimeStep[]
+  /** Of the layers with one, from top to bottom. */
+  legends: Legend[]
 }
 
 /** The address of its images on the first of its servers. */
 const serviceOf = (layer: MapLayer | UserMapLayer): string => expandSwitch(layer.url_template ?? '')[0]
+
+/** Whether the browser can ask the service of a map. Of one that Skadia loads it may not even know the server. */
+export const hasOverlayService = (layer: MapLayer | UserMapLayer): boolean =>
+  layer.source_kind === 'raster_tiles' && !layer.proxy_through_backend && asksForImages(serviceOf(layer))
+
+/** The legends of the layers a map shows, each once. */
+function legendsOf(address: string, layers: MapServiceLayer[], names: string[]): Legend[] {
+  const styles = requestedStyles(
+    address,
+    layers.flatMap(layer => layer.styles.map(({ name }) => name)),
+  )
+  const titles = new Map<string, string[]>()
+  // The service draws the first layer at the bottom.
+  for (const [i, name] of [...names.entries()].reverse()) {
+    const layer = layers.find(other => other.name === name)
+    const style = styles[i]
+    const named = style ? layer?.styles.find(other => other.name === style)?.legend : layer?.legend
+    const image = named && legendAddress(named, address)
+    if (layer && image) titles.set(image, [...(titles.get(image) ?? []), layer.title])
+  }
+  return [...titles].map(([image, of]) => ({ title: of.join(', '), address: image }))
+}
 
 /** Throws when the service does not answer. */
 export async function loadOverlayService(layer: MapLayer | UserMapLayer, signal: AbortSignal): Promise<OverlayService> {
@@ -25,5 +57,5 @@ export async function loadOverlayService(layer: MapLayer | UserMapLayer, signal:
     layers.flatMap(({ name }) => name ?? []),
   )
   const listed = layers.find(({ name, times }) => times !== null && names.includes(name))?.times
-  return { times: listed ? parseTimes(listed, Date.now()) : [] }
+  return { times: listed ? parseTimes(listed, Date.now()) : [], legends: legendsOf(address, layers, names) }
 }

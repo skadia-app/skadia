@@ -972,6 +972,13 @@
         "outdated": "Noch kein neuer Stand. Zuletzt geladen: {{time}}.",
         "noData": "Für diese Zeit keine Daten (geprüft in der Kartenmitte).",
         "failed": "Der Dienst liefert die Karte für diese Zeit gerade nicht."
+      },
+      "legend": {
+        "show": "Legende",
+        "of": "Legende zu {{name}}",
+        "loading": "Legende wird geladen …",
+        "none": "Der Dienst bietet keine Legende.",
+        "unreachable": "Die Legende lässt sich gerade nicht laden."
       }
     },
     "customMapPanel": {

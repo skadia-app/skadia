@@ -6,9 +6,11 @@ import type { CoverageOverlayState, CoverageCompositeState } from '@/hooks/useCo
 import type { MapLayer, UserMapLayer } from '@/api/mapLayers'
 import type { LayerEntry } from '@/hooks/useLayerOrder'
 import { useSystemLayerVisibility } from '@/hooks/useSystemLayerVisibility'
+import OverlayLegend from '@/components/OverlayLegend'
 import OverlayStatusNote from '@/components/OverlayStatusNote'
 import { layerNeedsHttpsAddress } from '@/lib/mapLayerAddress'
 import { mapLayerId } from '@/lib/mapLayerSource'
+import { hasOverlayService } from '@/lib/overlayService'
 import { userMapLayerId } from '@/lib/userMapLayer'
 import type { OverlayStatus } from '@/lib/vectorOverlay'
 import { TriangleAlert } from 'lucide-react'
@@ -444,6 +446,16 @@ function CoverageRow({
   )
 }
 
+/** For maps whose service can be asked. */
+function LegendRow({ layer }: { layer: MapLayer | UserMapLayer }) {
+  if (!hasOverlayService(layer)) return null
+  return (
+    <div className="pl-7 pr-2 pb-1">
+      <OverlayLegend layer={layer} />
+    </div>
+  )
+}
+
 function UserLayerRow({
   drag,
   layer,
@@ -535,6 +547,7 @@ function UserLayerRow({
           disabled={!layer.enabled}
         />
       )}
+      {expanded && <LegendRow layer={layer} />}
       {layer.enabled && <OverlayStatusNote status={status} details={expanded} />}
     </div>
   )
@@ -584,6 +597,7 @@ function InstanceOverlayRow({
           disabled={!enabled}
         />
       )}
+      {expanded && <LegendRow layer={layer} />}
       {enabled && <OverlayStatusNote status={status} details={expanded} />}
     </div>
   )

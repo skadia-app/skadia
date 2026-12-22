@@ -356,4 +356,16 @@ describe('OverlayTime', () => {
     expect(await screen.findByText(/lassen sich gerade nicht laden/)).toBeInTheDocument()
     expect(list()).toHaveDisplayValue('Aktuell')
   })
+
+  it('offers the legend of the service, if it has one', async () => {
+    const { unmount } = show()
+    await listed(3)
+    expect(screen.queryByRole('button', { name: /^Legende/ })).not.toBeInTheDocument()
+    unmount()
+    times += `</Dimension><Style><Name>s</Name><LegendURL><Format>image/png</Format><OnlineResource
+      xmlns:xlink="http://www.w3.org/1999/xlink" xlink:href="https://maps.example.org/l.png"/></LegendURL></Style><Dimension name="x">`
+    show()
+    fireEvent.click(await screen.findByRole('button', { name: 'Legende zu Regen' }))
+    expect(screen.getByRole('img')).toHaveAttribute('src', 'https://maps.example.org/l.png')
+  })
 })
