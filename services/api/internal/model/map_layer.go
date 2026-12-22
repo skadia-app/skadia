@@ -63,7 +63,7 @@ type UserMapLayer struct {
 // systemLayerImmutableFields may not be changed when is_system=true, enforced in
 // database.UpdateMapLayer. An update never writes key and is_system.
 var systemLayerImmutableFields = append([]string{
-	"source_kind", "url_template", "style_url", "requires_capability", "tile_size", "proxy_through_backend",
+	"source_kind", "url_template", "style_url", "requires_capability", "tile_size", "proxy_through_backend", "auth_header",
 }, mapLayerBoundsFields...)
 
 // HasTile reports whether the tile exists and lies within the zoom range and

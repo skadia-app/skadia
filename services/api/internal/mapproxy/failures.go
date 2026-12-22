@@ -18,8 +18,8 @@ type failureLog struct {
 }
 
 type failureKind struct {
-	server, code string
-	status       int
+	server, code, layer string
+	status              int
 }
 
 func newFailureLog() *failureLog {
@@ -29,7 +29,7 @@ func newFailureLog() *failureLog {
 // repeated reports whether the server failed in the same way less than
 // repeatTime ago, and remembers the failure otherwise.
 func (l *failureLog) repeated(failure *Error) bool {
-	kind := failureKind{server: failure.Server, code: failure.Code, status: failure.UpstreamStatus}
+	kind := failureKind{server: failure.Server, code: failure.Code, layer: failure.layer, status: failure.UpstreamStatus}
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	now := l.now()

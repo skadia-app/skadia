@@ -73,6 +73,7 @@ func (p *Proxy) Version(scope model.MapLayerScope, id int64, layer *model.MapLay
 	content, err := json.Marshal([]any{
 		scope.String(), id, layer.URLTemplate, layer.TileSize, layer.MinZoom, layer.MaxZoom,
 		layer.BoundsWest, layer.BoundsSouth, layer.BoundsEast, layer.BoundsNorth,
+		layer.AuthHeader, layer.Secret.Encrypted,
 	})
 	if err != nil {
 		// Only an infinite number cannot be encoded, and none is stored.
