@@ -91,10 +91,10 @@ func (g *GearImporter) Import(ctx context.Context, params ImportParams) (*Import
 				params.OnProgress(current, total, fmt.Sprintf("gear: %d/%d", current, total))
 			}
 
-			name := colVal(row, hdr["Fahrradname"])
-			brand := colVal(row, hdr["Fahrradmarke"])
-			modelStr := colVal(row, hdr["Fahrradmodell"])
-			sports := colVal(row, hdr["Fahrrad-Standardsportarten"])
+			name := hdrVal(row, hdr, "Fahrradname")
+			brand := hdrVal(row, hdr, "Fahrradmarke")
+			modelStr := hdrVal(row, hdr, "Fahrradmodell")
+			sports := hdrVal(row, hdr, "Fahrrad-Standardsportarten")
 
 			// Derive a meaningful display name
 			displayName := buildGearName(name, brand, modelStr)
@@ -170,10 +170,10 @@ func (g *GearImporter) Import(ctx context.Context, params ImportParams) (*Import
 				params.OnProgress(current, total, fmt.Sprintf("gear: %d/%d", current, total))
 			}
 
-			name := colVal(row, hdr["Schuhname"])
-			brand := colVal(row, hdr["Schuhmarke"])
-			modelStr := colVal(row, hdr["Schuhmodell"])
-			sports := colVal(row, hdr["Schuh-Standardsportarten"])
+			name := hdrVal(row, hdr, "Schuhname")
+			brand := hdrVal(row, hdr, "Schuhmarke")
+			modelStr := hdrVal(row, hdr, "Schuhmodell")
+			sports := hdrVal(row, hdr, "Schuh-Standardsportarten")
 
 			displayName := buildGearName(name, brand, modelStr)
 
@@ -240,10 +240,10 @@ func (g *GearImporter) Import(ctx context.Context, params ImportParams) (*Import
 				params.OnProgress(current, total, fmt.Sprintf("gear: %d/%d", current, total))
 			}
 
-			bikeName := colVal(row, hdr["Fahrradname"])
-			compType := colVal(row, hdr["Komponentenart"])
-			compBrand := colVal(row, hdr["Komponentenmarke"])
-			compModel := colVal(row, hdr["Komponentenmodell"])
+			bikeName := hdrVal(row, hdr, "Fahrradname")
+			compType := hdrVal(row, hdr, "Komponentenart")
+			compBrand := hdrVal(row, hdr, "Komponentenmarke")
+			compModel := hdrVal(row, hdr, "Komponentenmodell")
 
 			gearID, ok := bikeNameToID[bikeName]
 			if !ok || gearID == "" {
