@@ -5,13 +5,24 @@ import { useTranslation } from 'react-i18next'
 import { useToast } from '@/lib/toast'
 import { useUserMapLayers, useUserMapLayersMutations } from '@/hooks/useUserMapLayers'
 import { useSettingsLimits } from '@/hooks/useSettingsLimits'
-import { type UserMapLayer } from '@/api/mapLayers'
+import type { UserMapLayer } from '@/api/mapLayers'
 import { ModalShell } from '@/components/ui/ModalShell'
 import ConfirmModal from '@/components/ConfirmModal'
 import { ApiError } from '@/api/client'
 import MapAddressField from '@/components/MapAddressField'
+import MapZoomFields from '@/components/MapZoomFields'
 import { layerNeedsHttpsAddress } from '@/lib/mapLayerAddress'
-import { changedTileTemplateError, isTileTemplateErrorCode, type TileTemplateErrorCode } from '@/lib/tileTemplate'
+import {
+  changedValues,
+  emptyLayerForm,
+  layerFormValues,
+  newLayerFormValues,
+  layerSaveErrorText,
+  layerToForm,
+  type MapLayerForm,
+  zoomLimitsInvalid,
+} from '@/lib/mapLayerForm'
+import { changedTileTemplateError } from '@/lib/tileTemplate'
 
 // ── i18n-ready labels ─────────────────────────────────────────────────────────
 
@@ -43,8 +54,6 @@ function useCustomLayerLabels() {
     fieldStyleUrlPlaceholder: t('components.userCustomLayers.placeholders.styleUrl'),
     fieldUrlEmptyHint: t('components.userCustomLayers.validation.urlRequired'),
     fieldAttribution: t('components.userCustomLayers.fields.attribution'),
-    fieldMinZoom: t('components.userCustomLayers.fields.minZoom'),
-    fieldMaxZoom: t('components.userCustomLayers.fields.maxZoom'),
     fieldDefaultOpacity: t('components.userCustomLayers.fields.defaultOpacity'),
     fieldLabelsPeaks: t('mapLayers.labelsPeaks.label'),
     fieldLabelsPeaksHint: t('mapLayers.labelsPeaks.hint'),
@@ -59,7 +68,8 @@ function useCustomLayerLabels() {
     toastDeleted: t('components.userCustomLayers.toasts.deleted'),
     toastError: t('common.error'),
     toast422PrivateIP: t('components.userCustomLayers.toasts.privateIp'),
-    addressError: (code: TileTemplateErrorCode) => t(`mapLayers.addressErrors.${code}`),
+    saveError: (code: string) => layerSaveErrorText(code, t),
+    toastOutdated: t('mapLayers.changedMeanwhile'),
     toast409Duplicate: t('components.userCustomLayers.toasts.duplicate'),
     toastFieldImmutable: t('components.userCustomLayers.toasts.fieldImmutable'),
     toast422LimitReached: (used: number, max: number) =>
@@ -81,70 +91,7 @@ function useCustomLayerLabels() {
 
 // ── Form state ────────────────────────────────────────────────────────────────
 
-interface LayerFormState {
-  name: string
-  role: 'base' | 'overlay'
-  source_kind: 'raster_tiles' | 'vector_style'
-  url_template: string
-  style_url: string
-  attribution: string
-  min_zoom: string
-  max_zoom: string
-  default_opacity_pct: string
-  labels_peaks: boolean
-}
-
-function emptyForm(): LayerFormState {
-  return {
-    name: '',
-    role: 'overlay',
-    source_kind: 'raster_tiles',
-    url_template: '',
-    style_url: '',
-    attribution: '',
-    min_zoom: '0',
-    max_zoom: '22',
-    default_opacity_pct: '100',
-    labels_peaks: false,
-  }
-}
-
-function layerToForm(l: UserMapLayer): LayerFormState {
-  return {
-    name: l.name,
-    role: l.role,
-    source_kind: l.source_kind,
-    url_template: l.url_template ?? '',
-    style_url: l.style_url ?? '',
-    attribution: l.attribution ?? '',
-    min_zoom: l.min_zoom != null ? String(l.min_zoom) : '',
-    max_zoom: l.max_zoom != null ? String(l.max_zoom) : '',
-    default_opacity_pct: String(l.default_opacity ?? 100),
-    labels_peaks: l.labels_peaks ?? false,
-  }
-}
-
-function formToBody(f: LayerFormState): Partial<UserMapLayer> {
-  const body: Partial<UserMapLayer> = {
-    name: f.name,
-    role: f.role,
-    source_kind: f.source_kind,
-    attribution: f.attribution || undefined,
-    min_zoom: f.min_zoom !== '' ? Number(f.min_zoom) : undefined,
-    max_zoom: f.max_zoom !== '' ? Number(f.max_zoom) : undefined,
-    default_opacity: Number(f.default_opacity_pct),
-    labels_peaks: f.labels_peaks,
-  }
-  // Send only the relevant URL field; clear the other so the backend stays consistent.
-  if (f.source_kind === 'raster_tiles') {
-    body.url_template = f.url_template.trim() || undefined
-    body.style_url = undefined
-  } else {
-    body.style_url = f.style_url.trim() || undefined
-    body.url_template = undefined
-  }
-  return body
-}
+type LayerFormState = MapLayerForm<UserMapLayer['source_kind']>
 
 // ── Error classification ──────────────────────────────────────────────────────
 
@@ -158,8 +105,17 @@ interface MapLayerErrorBody {
 }
 
 function classifyError(err: unknown): {
-  kind: 'private_ip' | 'address' | 'duplicate' | 'limit_reached' | 'rate_limit' | 'field_immutable' | 'generic'
-  addressError?: TileTemplateErrorCode
+  kind:
+    | 'private_ip'
+    | 'refused'
+    | 'duplicate'
+    | 'limit_reached'
+    | 'rate_limit'
+    | 'field_immutable'
+    | 'outdated'
+    | 'generic'
+  /** Error code of a layer the server refused. */
+  code?: string
   retryAfter?: string
   limit?: number
 } {
@@ -170,8 +126,8 @@ function classifyError(err: unknown): {
     if (err.status === 422 && code === 'private_address_blocked') {
       return { kind: 'private_ip' }
     }
-    if (err.status === 422 && isTileTemplateErrorCode(code)) {
-      return { kind: 'address', addressError: code }
+    if (err.status === 412) {
+      return { kind: 'outdated' }
     }
     if (err.status === 409 || code === 'duplicate_name') {
       return { kind: 'duplicate' }
@@ -190,7 +146,7 @@ function classifyError(err: unknown): {
       // a sane default. If/when the client surfaces headers, plumb it here.
       return { kind: 'rate_limit', retryAfter: '60' }
     }
-    return { kind: 'generic' }
+    return { kind: 'refused', code }
   }
   // Fallback for non-ApiError throws (network errors, legacy call sites that
   // wrap with plain Error). Keep the substring matchers so we degrade
@@ -200,7 +156,7 @@ function classifyError(err: unknown): {
     return { kind: 'private_ip' }
   }
   if (msg.includes('422') && msg.includes('https_required')) {
-    return { kind: 'address', addressError: 'https_required' }
+    return { kind: 'refused', code: 'https_required' }
   }
   if (msg.includes('409') || msg.includes('duplicate_name') || msg.includes('Name bereits')) {
     return { kind: 'duplicate' }
@@ -232,7 +188,7 @@ function LayerModal({ layer, usedCount, maxCount, onClose }: LayerModalProps) {
   const { addToast } = useToast()
   const qc = useQueryClient()
   const mutations = useUserMapLayersMutations()
-  const [form, setForm] = useState<LayerFormState>(() => (layer ? layerToForm(layer) : emptyForm()))
+  const [form, setForm] = useState<LayerFormState>(() => (layer ? layerToForm(layer) : emptyLayerForm('overlay')))
 
   function patch(update: Partial<LayerFormState>) {
     setForm(prev => ({ ...prev, ...update }))
@@ -244,8 +200,10 @@ function LayerModal({ layer, usedCount, maxCount, onClose }: LayerModalProps) {
       case 'private_ip':
         addToast({ type: 'error', title: LABELS.toast422PrivateIP, duration: 0 })
         break
-      case 'address':
-        addToast({ type: 'error', title: LABELS.addressError(classification.addressError!), duration: 0 })
+      case 'outdated':
+        // The mutation reloads the list; the form still shows the old layer.
+        addToast({ type: 'error', title: LABELS.toastOutdated, duration: 0 })
+        onClose()
         break
       case 'duplicate':
         addToast({ type: 'error', title: LABELS.toast409Duplicate, duration: 0 })
@@ -267,8 +225,14 @@ function LayerModal({ layer, usedCount, maxCount, onClose }: LayerModalProps) {
         addToast({ type: 'error', title: LABELS.toastFieldImmutable, duration: 0 })
         break
       default: {
+        const reason = LABELS.saveError(classification.code ?? '')
         const msg = err instanceof Error ? err.message : String(err)
-        addToast({ type: 'error', title: LABELS.toastError, message: msg, duration: 0 })
+        addToast({
+          type: 'error',
+          title: reason ?? LABELS.toastError,
+          message: reason === null ? msg : undefined,
+          duration: 0,
+        })
       }
     }
   }
@@ -279,18 +243,22 @@ function LayerModal({ layer, usedCount, maxCount, onClose }: LayerModalProps) {
   const isVectorSource = form.source_kind === 'vector_style'
   const activeUrlEmpty = isVectorSource ? !form.style_url.trim() : !form.url_template.trim()
   const addressInvalid = !isVectorSource && changedTileTemplateError(form.url_template, layer?.url_template) !== null
-  const canSubmit = !isPending && form.name.trim().length > 0 && !activeUrlEmpty && !addressInvalid
+  const zoomInvalid = !isVectorSource && zoomLimitsInvalid(form, layer)
+  const canSubmit = !isPending && form.name.trim().length > 0 && !activeUrlEmpty && !addressInvalid && !zoomInvalid
 
   function handleSave() {
-    const body = formToBody(form)
-    if (form.source_kind === 'vector_style') {
-      delete body.attribution
-      delete body.min_zoom
-      delete body.max_zoom
-    }
+    const stored = layer?.url_template
+    const body = layer ? layerFormValues(form, stored) : newLayerFormValues(form)
     if (layer) {
+      const changes = changedValues(body, layerFormValues(layerToForm(layer), stored))
+      // A style owns these fields, even after a temporary source selection.
+      if (layer.source_kind === 'vector_style' && form.source_kind === 'vector_style') {
+        delete changes.attribution
+        delete changes.min_zoom
+        delete changes.max_zoom
+      }
       mutations.update.mutate(
-        { id: layer.id, body },
+        { id: layer.id, body: changes },
         {
           onSuccess: () => {
             addToast({ type: 'success', title: LABELS.toastUpdated })
@@ -432,14 +400,18 @@ function LayerModal({ layer, usedCount, maxCount, onClose }: LayerModalProps) {
           </div>
         )}
 
+        {/* A vector style supplies its own attribution and zoom range. */}
         {!isVectorSource && (
           <>
-            {/* Attribution */}
             <div className="space-y-1">
-              <label className="block text-sm font-medium text-neutral-700 dark:text-neutral-300">
+              <label
+                htmlFor="user-layer-modal-attribution"
+                className="block text-sm font-medium text-neutral-700 dark:text-neutral-300"
+              >
                 {LABELS.fieldAttribution}
               </label>
               <textarea
+                id="user-layer-modal-attribution"
                 value={form.attribution}
                 onChange={e => patch({ attribution: e.target.value })}
                 rows={2}
@@ -447,35 +419,7 @@ function LayerModal({ layer, usedCount, maxCount, onClose }: LayerModalProps) {
               />
             </div>
 
-            {/* Zoom range */}
-            <div className="flex gap-3">
-              <div className="flex-1 space-y-1">
-                <label className="block text-sm font-medium text-neutral-700 dark:text-neutral-300">
-                  {LABELS.fieldMinZoom}
-                </label>
-                <input
-                  type="number"
-                  min={0}
-                  max={24}
-                  value={form.min_zoom}
-                  onChange={e => patch({ min_zoom: e.target.value })}
-                  className="w-full rounded-md border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 px-3 py-1.5 text-sm focus:outline-none focus:ring-1 focus:ring-accent-DEFAULT"
-                />
-              </div>
-              <div className="flex-1 space-y-1">
-                <label className="block text-sm font-medium text-neutral-700 dark:text-neutral-300">
-                  {LABELS.fieldMaxZoom}
-                </label>
-                <input
-                  type="number"
-                  min={0}
-                  max={24}
-                  value={form.max_zoom}
-                  onChange={e => patch({ max_zoom: e.target.value })}
-                  className="w-full rounded-md border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 px-3 py-1.5 text-sm focus:outline-none focus:ring-1 focus:ring-accent-DEFAULT"
-                />
-              </div>
-            </div>
+            <MapZoomFields id="user-layer-modal" form={form} invalid={zoomInvalid} onChange={patch} />
           </>
         )}
 

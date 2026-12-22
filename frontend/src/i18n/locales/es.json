@@ -289,6 +289,17 @@
     }
   },
   "mapLayers": {
+    "zoom": {
+      "min": "Zoom mín.",
+      "max": "Zoom máx."
+    },
+    "saveErrors": {
+      "host_resolution_failed": "No se ha encontrado el servidor de mapas. Comprueba la dirección o vuelve a intentarlo más tarde.",
+      "name_too_long": "El nombre es demasiado largo (200 caracteres como máximo)",
+      "attribution_too_long": "La atribución es demasiado larga (500 caracteres como máximo)",
+      "invalid_zoom_range": "Los niveles de zoom deben ser números enteros de 0 a 24 y el mínimo no puede superar al máximo. Las direcciones quadkey empiezan en el nivel de zoom 1, por lo que el zoom máximo debe ser al menos 1."
+    },
+    "changedMeanwhile": "La capa se ha modificado mientras tanto. Ábrela de nuevo y repite el cambio.",
     "labelsPeaks": {
       "label": "El mapa base muestra los nombres de las cumbres",
       "hint": "Marca esta opción si este mapa base ya muestra los nombres de las cumbres. Skadia escribe entonces los nombres de las cumbres solo donde hacen falta."
@@ -355,10 +366,8 @@
       "roleOverlay": "Capa superpuesta",
       "sourceKind": "Fuente",
       "urlTemplate": "Plantilla de URL de teselas",
-      "styleUrl": "URL del estilo (vectorial / Protomaps)",
+      "styleUrl": "URL del estilo vectorial externo",
       "attribution": "Atribución",
-      "minZoom": "Zoom mín.",
-      "maxZoom": "Zoom máx.",
       "defaultOpacity": "Opacidad predeterminada (%)",
       "enabled": "Activado",
       "requiresCapability": "Requiere capacidad",
@@ -369,7 +378,6 @@
       "updated": "Capa guardada",
       "deleted": "Capa eliminada",
       "sortSaved": "Orden guardado",
-      "outdated": "Los datos han cambiado. Recarga la página e inténtalo de nuevo.",
       "fieldImmutable": "Estos campos no se pueden cambiar después de crear la capa",
       "privateAddress": "Las direcciones privadas no están permitidas"
     },
@@ -6880,8 +6888,6 @@
         "urlTemplate": "Plantilla de URL de teselas",
         "styleUrl": "URL de estilo",
         "attribution": "Atribución",
-        "minZoom": "Zoom mín.",
-        "maxZoom": "Zoom máx.",
         "defaultOpacity": "Opacidad predeterminada (%)"
       },
       "roles": {

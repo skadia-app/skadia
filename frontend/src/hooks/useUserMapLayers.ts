@@ -7,6 +7,7 @@ import {
   deleteUserMapLayer,
   bulkSortUserMapLayers,
   type UserMapLayer,
+  type UserMapLayerChanges,
 } from '@/api/mapLayers'
 import { ANONYMOUS_USER_ID, useCurrentUserId } from '@/providers/UserProvider'
 
@@ -32,7 +33,7 @@ export function useUserMapLayers() {
 
 export interface UpdateUserMapLayerVars {
   id: number
-  body: Partial<UserMapLayer>
+  body: UserMapLayerChanges
   optimisticPrev?: UserMapLayer[]
 }
 

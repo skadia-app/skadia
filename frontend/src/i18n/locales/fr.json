@@ -289,6 +289,17 @@
     }
   },
   "mapLayers": {
+    "zoom": {
+      "min": "Zoom min.",
+      "max": "Zoom max."
+    },
+    "saveErrors": {
+      "host_resolution_failed": "Le serveur de cartes est introuvable. Vérifiez l’adresse ou réessayez plus tard.",
+      "name_too_long": "Le nom est trop long (200 caractères au maximum)",
+      "attribution_too_long": "L'attribution est trop longue (500 caractères au maximum)",
+      "invalid_zoom_range": "Les niveaux de zoom doivent être des nombres entiers de 0 à 24, et le minimum ne doit pas dépasser le maximum. Les adresses quadkey commencent au niveau de zoom 1 ; le zoom maximal doit donc être au moins égal à 1."
+    },
+    "changedMeanwhile": "Le layer a été modifié entre-temps. Ouvre-le à nouveau et refais ta modification.",
     "labelsPeaks": {
       "label": "La carte de base affiche les noms des sommets",
       "hint": "Coche cette case si cette carte de base affiche elle-même les noms des sommets. Skadia n’écrit alors les noms des sommets que là où c’est utile."
@@ -355,10 +366,8 @@
       "roleOverlay": "Overlay",
       "sourceKind": "Source",
       "urlTemplate": "Modèle d'URL (tile URL)",
-      "styleUrl": "Style-URL (Vector / Protomaps)",
+      "styleUrl": "URL du style vectoriel externe",
       "attribution": "Attribution",
-      "minZoom": "Zoom min.",
-      "maxZoom": "Zoom max.",
       "defaultOpacity": "Opacité par défaut (%)",
       "enabled": "Activé",
       "requiresCapability": "Capacité requise",
@@ -369,7 +378,6 @@
       "updated": "Layer enregistré",
       "deleted": "Layer supprimé",
       "sortSaved": "Ordre enregistré",
-      "outdated": "Obsolète - recharge et réessaie.",
       "fieldImmutable": "Ces champs ne peuvent plus être modifiés après la création",
       "privateAddress": "Les adresses privées ne sont pas autorisées"
     },
@@ -6880,8 +6888,6 @@
         "urlTemplate": "Modèle d’URL de tuile",
         "styleUrl": "URL du style",
         "attribution": "Attribution",
-        "minZoom": "Zoom min.",
-        "maxZoom": "Zoom max.",
         "defaultOpacity": "Opacité par défaut (%)"
       },
       "roles": {

@@ -72,6 +72,15 @@ export interface UserMapLayer {
   updated_at: string
 }
 
+type ClearableField = 'attribution' | 'min_zoom' | 'max_zoom' | 'requires_capability'
+
+/** Values to save. null clears an optional field, a missing one stays as it is. */
+type LayerChanges<Layer> = Partial<Omit<Layer, ClearableField>> & {
+  [Field in ClearableField & keyof Layer]?: Layer[Field] | null
+}
+export type MapLayerChanges = LayerChanges<MapLayer>
+export type UserMapLayerChanges = LayerChanges<UserMapLayer>
+
 // Public-authenticated: GET /api/v1/map-layers
 export async function fetchMapLayers(): Promise<{
   layers: MapLayer[]
@@ -95,7 +104,7 @@ export async function fetchSystemLayerKeys(): Promise<SystemLayerDescriptor[]> {
 }
 
 // Admin CRUD — routes under /api/v1/admin/map-layers
-export async function createMapLayer(body: Partial<MapLayer>): Promise<MapLayer> {
+export async function createMapLayer(body: MapLayerChanges): Promise<MapLayer> {
   return apiClient('/admin/map-layers', { method: 'POST', body })
 }
 
@@ -106,7 +115,7 @@ export async function createMapLayer(body: Partial<MapLayer>): Promise<MapLayer>
  *   required when patching url_template or style_url (server returns 428 otherwise).
  *   Uses X-If-Match-Updated-At to avoid RFC 7232 quoting issues with raw If-Match.
  */
-export async function patchMapLayer(id: number, body: Partial<MapLayer>, ifMatchUpdatedAt?: string): Promise<void> {
+export async function patchMapLayer(id: number, body: MapLayerChanges, ifMatchUpdatedAt?: string): Promise<void> {
   const headers: Record<string, string> = {}
   if (ifMatchUpdatedAt) headers['X-If-Match-Updated-At'] = ifMatchUpdatedAt
   await apiClient(`/admin/map-layers/${id}`, { method: 'PATCH', body, headers })
@@ -132,11 +141,11 @@ export async function fetchUserMapLayers(): Promise<UserMapLayer[]> {
   return data ?? []
 }
 
-export async function createUserMapLayer(body: Partial<UserMapLayer>): Promise<UserMapLayer> {
+export async function createUserMapLayer(body: UserMapLayerChanges): Promise<UserMapLayer> {
   return apiClient('/map-layers/user/', { method: 'POST', body })
 }
 
-export async function patchUserMapLayer(id: number, body: Partial<UserMapLayer>): Promise<void> {
+export async function patchUserMapLayer(id: number, body: UserMapLayerChanges): Promise<void> {
   await apiClient(`/map-layers/user/${id}`, { method: 'PATCH', body })
 }
 

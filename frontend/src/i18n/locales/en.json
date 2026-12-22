@@ -289,6 +289,17 @@
     }
   },
   "mapLayers": {
+    "zoom": {
+      "min": "Min. zoom",
+      "max": "Max. zoom"
+    },
+    "saveErrors": {
+      "host_resolution_failed": "The map server could not be found. Check the address or try again later.",
+      "name_too_long": "The name is too long (at most 200 characters)",
+      "attribution_too_long": "The attribution is too long (at most 500 characters)",
+      "invalid_zoom_range": "The zoom levels must be whole numbers from 0 to 24, and the smallest must not be above the largest. Quadkey addresses start at zoom level 1, so the maximum zoom must be at least 1."
+    },
+    "changedMeanwhile": "The layer has been changed in the meantime. Open it again and repeat your change.",
     "labelsPeaks": {
       "label": "Base map shows summit names",
       "hint": "Tick this if this base map shows summit names itself. Skadia then writes summit names only where needed."
@@ -355,10 +366,8 @@
       "roleOverlay": "Overlay",
       "sourceKind": "Source",
       "urlTemplate": "URL template (tile URL)",
-      "styleUrl": "Style URL (Vector / Protomaps)",
+      "styleUrl": "External vector style URL",
       "attribution": "Attribution",
-      "minZoom": "Min. zoom",
-      "maxZoom": "Max. zoom",
       "defaultOpacity": "Default opacity (%)",
       "enabled": "Enabled",
       "requiresCapability": "Requires capability",
@@ -369,7 +378,6 @@
       "updated": "Layer saved",
       "deleted": "Layer deleted",
       "sortSaved": "Order saved",
-      "outdated": "Outdated - reload and try again.",
       "fieldImmutable": "These fields cannot be changed after creation",
       "privateAddress": "Private addresses are not allowed"
     },
@@ -6880,8 +6888,6 @@
         "urlTemplate": "Tile URL template",
         "styleUrl": "Style URL",
         "attribution": "Attribution",
-        "minZoom": "Min. zoom",
-        "maxZoom": "Max. zoom",
         "defaultOpacity": "Default opacity (%)"
       },
       "roles": {

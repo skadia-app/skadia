@@ -289,6 +289,17 @@
     }
   },
   "mapLayers": {
+    "zoom": {
+      "min": "Zoom min.",
+      "max": "Zoom max."
+    },
+    "saveErrors": {
+      "host_resolution_failed": "Impossibile trovare il server delle mappe. Controlla l’indirizzo o riprova più tardi.",
+      "name_too_long": "Il nome è troppo lungo (al massimo 200 caratteri)",
+      "attribution_too_long": "L'attribuzione è troppo lunga (al massimo 500 caratteri)",
+      "invalid_zoom_range": "I livelli di zoom devono essere numeri interi da 0 a 24 e il minimo non deve superare il massimo. Gli indirizzi quadkey iniziano dal livello di zoom 1, quindi lo zoom massimo deve essere almeno 1."
+    },
+    "changedMeanwhile": "Il layer è stato modificato nel frattempo. Aprilo di nuovo e ripeti la modifica.",
     "labelsPeaks": {
       "label": "La mappa base mostra i nomi delle vette",
       "hint": "Seleziona questa opzione se questa mappa base mostra già i nomi delle vette. Skadia scrive allora i nomi delle vette solo dove servono."
@@ -355,10 +366,8 @@
       "roleOverlay": "Overlay",
       "sourceKind": "Fonte",
       "urlTemplate": "Template URL (tile URL)",
-      "styleUrl": "Style-URL (Vector / Protomaps)",
+      "styleUrl": "URL dello stile vettoriale esterno",
       "attribution": "Attribuzione",
-      "minZoom": "Zoom min.",
-      "maxZoom": "Zoom max.",
       "defaultOpacity": "Opacità predefinita (%)",
       "enabled": "Attivo",
       "requiresCapability": "Richiede capacità",
@@ -369,7 +378,6 @@
       "updated": "Layer salvato",
       "deleted": "Layer eliminato",
       "sortSaved": "Ordine salvato",
-      "outdated": "Obsoleto - ricarica e riprova.",
       "fieldImmutable": "Questi campi non possono essere modificati dopo la creazione",
       "privateAddress": "Gli indirizzi privati non sono consentiti"
     },
@@ -6880,8 +6888,6 @@
         "urlTemplate": "Modello URL tile",
         "styleUrl": "URL stile",
         "attribution": "Attribuzione",
-        "minZoom": "Zoom min.",
-        "maxZoom": "Zoom max.",
         "defaultOpacity": "Opacità predefinita (%)"
       },
       "roles": {

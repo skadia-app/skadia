@@ -289,6 +289,17 @@
     }
   },
   "mapLayers": {
+    "zoom": {
+      "min": "Min. Zoom",
+      "max": "Max. Zoom"
+    },
+    "saveErrors": {
+      "host_resolution_failed": "Der Kartenserver konnte nicht gefunden werden. Prüfe die Adresse oder versuche es später erneut.",
+      "name_too_long": "Der Name ist zu lang (höchstens 200 Zeichen)",
+      "attribution_too_long": "Die Attribution ist zu lang (höchstens 500 Zeichen)",
+      "invalid_zoom_range": "Die Zoomstufen müssen ganze Zahlen von 0 bis 24 sein, und die kleinste darf nicht über der größten liegen. Quadkey-Adressen beginnen bei Zoomstufe 1; die höchste Zoomstufe muss daher mindestens 1 sein."
+    },
+    "changedMeanwhile": "Der Layer wurde inzwischen geändert. Öffne ihn erneut und wiederhole deine Änderung.",
     "labelsPeaks": {
       "label": "Basiskarte zeigt Gipfelnamen",
       "hint": "Kreuze das an, wenn diese Basiskarte die Namen von Gipfeln selbst anzeigt. Skadia schreibt Gipfelnamen dann nur dort, wo sie gebraucht werden."
@@ -355,10 +366,8 @@
       "roleOverlay": "Überlagerung",
       "sourceKind": "Quelle",
       "urlTemplate": "URL-Vorlage (Tile-URL)",
-      "styleUrl": "Style-URL (Vector / Protomaps)",
+      "styleUrl": "Style-URL (externe Vektorkarte)",
       "attribution": "Attribution",
-      "minZoom": "Min. Zoom",
-      "maxZoom": "Max. Zoom",
       "defaultOpacity": "Standard-Deckkraft (%)",
       "enabled": "Aktiviert",
       "requiresCapability": "Benötigt Fähigkeit",
@@ -369,7 +378,6 @@
       "updated": "Layer gespeichert",
       "deleted": "Layer gelöscht",
       "sortSaved": "Reihenfolge gespeichert",
-      "outdated": "Veraltet - bitte neu laden und erneut versuchen.",
       "fieldImmutable": "Diese Felder lassen sich nach dem Anlegen nicht mehr ändern",
       "privateAddress": "Private Adressen sind nicht erlaubt"
     },
@@ -6880,8 +6888,6 @@
         "urlTemplate": "Tile-URL-Vorlage",
         "styleUrl": "Style-URL",
         "attribution": "Attribution",
-        "minZoom": "Min. Zoom",
-        "maxZoom": "Max. Zoom",
         "defaultOpacity": "Standard-Deckkraft (%)"
       },
       "roles": {
