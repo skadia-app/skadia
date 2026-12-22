@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"time"
 
@@ -26,8 +27,20 @@ import (
 // browser resolves and loads the address itself when the map shows the
 // layer; skipping would lose layers only because the import ran offline.
 // The warning names only the field: the lookup error may name the resolver.
+//
+// A layer that is loaded through the Skadia server may name a server this
+// installation has not opened. It is imported without that option, with a
+// warning, if the browser can load its address too, and skipped otherwise.
 func checkUserMapLayerImportRow(row map[string]any, addresses *model.LayerAddressChecker) (skip string, warnings []string) {
 	layer, err := model.NewMapLayerFields(model.OwnMapLayer, row, addresses)
+	if errors.Is(err, model.ErrProxyTargetNotAllowed) {
+		direct := maps.Clone(row)
+		direct["proxy_through_backend"] = false
+		if directLayer, directErr := model.NewMapLayerFields(model.OwnMapLayer, direct, addresses); directErr == nil || errors.Is(directErr, model.ErrHostResolutionFailed) {
+			layer, err = directLayer, directErr
+			warnings = append(warnings, "imported, but not loaded through Skadia, because this installation has not opened the server of the map")
+		}
+	}
 	if err != nil {
 		field := "layer"
 		if invalid, ok := errors.AsType[*model.MapLayerFieldError](err); ok {

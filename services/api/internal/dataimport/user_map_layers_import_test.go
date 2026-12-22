@@ -8,6 +8,8 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+
+	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
 func importedUserMapLayerLabelsPeaks(t *testing.T, columns []string, row map[string]any) bool {
@@ -224,8 +226,8 @@ func TestImportUserMapLayerChecksAddresses(t *testing.T) {
 		t.Fatalf("user_map_layers warnings = %q, want 7", warnings)
 	}
 	for i, want := range []string{
-		"row 1: skipped (invalid url_template",
-		"row 2: skipped (invalid url_template",
+		"row 1: skipped (invalid proxy_through_backend",
+		"row 2: skipped (invalid proxy_through_backend",
 		"row 3: skipped (invalid style_url",
 		"row 5: imported, but the address could not be checked (url_template)",
 		"row 6: skipped (invalid url_template",
@@ -236,8 +238,8 @@ func TestImportUserMapLayerChecksAddresses(t *testing.T) {
 			t.Errorf("warning %d = %q, want it to contain %q", i, warnings[i], want)
 		}
 	}
-	if !strings.Contains(warnings[0], "https") {
-		t.Errorf("plain http warning should name https: %q", warnings[0])
+	if !strings.Contains(warnings[0], "address with http") {
+		t.Errorf("plain http warning should name http: %q", warnings[0])
 	}
 	if strings.Contains(warnings[5], "secret") {
 		t.Errorf("warning repeats the password: %q", warnings[5])
@@ -358,13 +360,95 @@ func TestImportUserMapLayerReadsHostsLikeBrowsers(t *testing.T) {
 	skipped := 0
 	for _, w := range res.Warnings {
 		if strings.HasPrefix(w, "table user_map_layers ") {
-			if !strings.Contains(w, "skipped (invalid url_template") {
-				t.Errorf("warning %q: want a skip", w)
+			// A map in the home network only needs the Skadia server to load it.
+			field := "url_template"
+			if strings.HasPrefix(w, "table user_map_layers row 4:") {
+				field = "proxy_through_backend"
+			}
+			if !strings.Contains(w, "skipped (invalid "+field) {
+				t.Errorf("warning %q: want a skip because of %s", w, field)
 			}
 			skipped++
 		}
 	}
 	if skipped != len(hosts) {
 		t.Errorf("%d skip warnings, want %d: %q", skipped, len(hosts), res.Warnings)
+	}
+}
+
+// A layer that is loaded through the Skadia server keeps that only if this
+// installation has opened its server. Otherwise the browser loads it, if it can.
+func TestImportUserMapLayerThroughServer(t *testing.T) {
+	pool := testDB(t)
+	const (
+		listed   = "http://192.168.1.50:8080/{z}/{x}/{y}.png"
+		unlisted = "http://192.168.1.51/{z}/{x}/{y}.png"
+		public   = "https://203.0.113.10/{z}/{x}/{y}.png"
+		unknown  = "http://unknown.example.org/{z}/{x}/{y}.png"
+	)
+	target := func(_ context.Context, server model.TileServer) error {
+		switch server.Host {
+		case "192.168.1.50":
+			return nil
+		case "unknown.example.org":
+			return model.ErrHostResolutionFailed
+		}
+		return model.ErrProxyTargetNotAllowed
+	}
+	const direct = "imported, but not loaded through Skadia"
+	for name, tc := range map[string]struct {
+		target   model.ProxyTargetCheck
+		want     string
+		warnings []string
+	}{
+		"with an opened server": {target, "Listed true; Public false; Unknown true", []string{"row 1: skipped (invalid url_template", "row 2: " + direct, "row 3: imported, but the address could not be checked (url_template)"}},
+		"without any":           {nil, "Public false", []string{"row 0: skipped (invalid url_template", "row 1: skipped (invalid url_template", "row 2: " + direct, "row 3: skipped (invalid url_template"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			userID, sourceUserID := createTestUser(t, pool), uuid.New().String()
+			var rows []map[string]any
+			for i, layer := range [][2]string{{"Listed", listed}, {"Unlisted", unlisted}, {"Public", public}, {"Unknown", unknown}} {
+				rows = append(rows, map[string]any{
+					"id": i + 1, "user_id": sourceUserID, "role": "overlay", "name": layer[0], "source_kind": "raster_tiles",
+					"url_template": layer[1], "proxy_through_backend": true,
+				})
+			}
+			zipPath := buildExportZip(t, zipBuildOpts{
+				sourceUserID: sourceUserID,
+				columns: map[string][]string{
+					"user_map_layers": {"id", "user_id", "role", "name", "source_kind", "url_template", "proxy_through_backend"},
+				},
+				extraFiles: map[string][]byte{"data/user_map_layers.json": mustMarshalJSON(t, rows)},
+			})
+			eng := newEngine(pool)
+			eng.MapLayerProxyTarget = tc.target
+			res, err := eng.RunImport(t.Context(), ImportInput{Source: openZipSource(t, zipPath), TargetUserID: userID})
+			if err != nil {
+				t.Fatalf("RunImport: %v", err)
+			}
+			var got string
+			if err := pool.QueryRow(t.Context(), `
+				SELECT string_agg(concat_ws(' ', name, proxy_through_backend::text), '; ' ORDER BY name)
+				FROM user_map_layers WHERE user_id = $1`, userID).Scan(&got); err != nil {
+				t.Fatal(err)
+			}
+			if got != tc.want {
+				t.Errorf("imported %q, want %q", got, tc.want)
+			}
+			var warnings []string
+			for _, w := range res.Warnings {
+				if strings.HasPrefix(w, "table user_map_layers ") {
+					warnings = append(warnings, w)
+				}
+			}
+			if len(warnings) != len(tc.warnings) {
+				t.Fatalf("warnings = %q, want %d", warnings, len(tc.warnings))
+			}
+			for i, want := range tc.warnings {
+				if !strings.Contains(warnings[i], want) {
+					t.Errorf("warning %d = %q, want it to contain %q", i, warnings[i], want)
+				}
+			}
+		})
 	}
 }

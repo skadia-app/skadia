@@ -104,7 +104,12 @@ func TestMapLayerTiles_RateLimitedThroughRouter(t *testing.T) {
 	}
 	const burst = 600
 	for i := range 20 * burst {
-		req := httptest.NewRequest(http.MethodGet, "/api/v1/map-layers/unknown/tiles/0/0/0", nil)
+		// Both routes share the limit.
+		path := "/api/v1/map-layers/unknown/tiles/0/0/0"
+		if i%2 == 1 {
+			path = "/api/v1/map-layers/user/unknown/tiles/0/0/0"
+		}
+		req := httptest.NewRequest(http.MethodGet, path, nil)
 		req.Header.Set("Authorization", "Bearer "+tok)
 		rec := httptest.NewRecorder()
 		r.ServeHTTP(rec, req)

@@ -54,8 +54,10 @@ type UserMapLayer struct {
 	ID     int64  `json:"id"`
 	UserID string `json:"-"` // UUID; never expose in JSON
 	MapLayerFields
-	CreatedAt time.Time `json:"created_at"`
-	UpdatedAt time.Time `json:"updated_at"`
+	// TileVersion is the one of MapLayer.
+	TileVersion string    `json:"tile_version,omitempty"`
+	CreatedAt   time.Time `json:"created_at"`
+	UpdatedAt   time.Time `json:"updated_at"`
 }
 
 // systemLayerImmutableFields may not be changed when is_system=true, enforced in
