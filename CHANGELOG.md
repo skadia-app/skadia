@@ -81,6 +81,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - Saving a route after removing a waypoint no longer gives a later waypoint the name of a removed one, or a segment the approach and elevations of another.
 - The API returns the correct `route_schema_version` after creating or changing a route. After saving changes to an existing route, the route planner no longer treats it as one in an old format.
 - Your own map overlays keep their place in the layer list when the map is opened again.
+- The layer list of the main map no longer opens partly outside the window when only a few base maps are offered or the window is narrow.
 - On narrow screens the buttons at the lower edge of the main map no longer cover each other or the sources of the map. The sources can be folded away there and make room when the map is moved.
 - The forms for map layers can be scrolled when they are taller than the window, so the button to save stays within reach.
 - The track preview in the photo gallery shows the map attribution below the map, so a long one is no longer cut off.
