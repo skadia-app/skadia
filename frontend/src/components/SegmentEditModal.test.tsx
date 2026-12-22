@@ -202,6 +202,25 @@ describe('SegmentEditModal', () => {
     act(() => button?.onClick())
   }
 
+  it('asks before sharing a segment in a privacy zone and repeats the request confirmed', async () => {
+    mocks.updateSegment.mockRejectedValueOnce(privacyConflict()).mockResolvedValueOnce(segmentFixture())
+    const onClose = renderModal()
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Geteilt wählen' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Speichern' }))
+    const modal = await latestModal('Privacy-Zone bestätigen?')
+    expect(modal.message).toContain('Teile das Segment nur')
+    expect(screen.queryByText(/Fehler beim Speichern/)).not.toBeInTheDocument()
+    press(modal, 'Trotzdem teilen')
+
+    await waitFor(() => expect(onClose).toHaveBeenCalled())
+    const access = { visibility: 'shared', access_scope_id: 'scope-1' }
+    expect(mocks.updateSegment.mock.calls).toEqual([
+      ['seg-1', access],
+      ['seg-1', { ...access, privacy_zone_confirmed: true }],
+    ])
+  })
+
   it('saves other changes, closes and then publishes a shared segment', async () => {
     mocks.updateSegment.mockResolvedValue(segmentFixture())
     mocks.publishSegment.mockRejectedValueOnce(privacyConflict()).mockResolvedValueOnce({ status: 'queued' })

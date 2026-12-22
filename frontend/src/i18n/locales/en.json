@@ -6170,7 +6170,9 @@
     "modals": {
       "reverseTitle": "Reverse direction?",
       "reverseWithEfforts": "The direction will be stored as a new segment version. Existing efforts stay assigned to their original version. This action cannot be undone.",
-      "reverseMessage": "Store the segment direction as a new version?"
+      "reverseMessage": "Store the segment direction as a new version?",
+      "sharePrivacyMessage": "The source activity intersects an active Privacy Zone. Share the segment only if everyone with access may still see the current segment or course geometry.",
+      "shareAnyway": "Share anyway"
     },
     "errors": {
       "forbidden": "No permission: you are not the owner of this segment.",

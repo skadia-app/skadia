@@ -78,6 +78,10 @@ type SegmentUpdate struct {
 	AccessScopeID     *string          `json:"access_scope_id,omitempty"`    // required for shared, forbidden for public/private
 	AllowedPredicates json.RawMessage  `json:"allowed_predicates,omitempty"` // absent = unchanged; null = legacy match-all inside stored sport_group; [] = no sports; entries = tuple predicates
 	Bidirectional     *bool            `json:"bidirectional,omitempty"`      // nil = unchanged
+
+	// PrivacyZoneConfirmed answers the 409 "Privacy Confirmation Required" that
+	// sharing a segment with more people can return. It holds for this request.
+	PrivacyZoneConfirmed bool `json:"privacy_zone_confirmed,omitempty"`
 }
 
 type SegmentVersion struct {

@@ -6170,7 +6170,9 @@
     "modals": {
       "reverseTitle": "Richtung umkehren?",
       "reverseWithEfforts": "Die Richtung wird als neue Segmentversion gespeichert. Bestehende Efforts bleiben ihrer ursprünglichen Version zugeordnet. Diese Aktion kann nicht rückgängig gemacht werden.",
-      "reverseMessage": "Richtung des Segments als neue Version speichern?"
+      "reverseMessage": "Richtung des Segments als neue Version speichern?",
+      "sharePrivacyMessage": "Die Quellaktivität schneidet eine aktive Privacy-Zone. Teile das Segment nur, wenn alle mit Zugriff die aktuelle Segment- oder Kursgeometrie trotzdem sehen dürfen.",
+      "shareAnyway": "Trotzdem teilen"
     },
     "errors": {
       "forbidden": "Keine Berechtigung: Du bist nicht der Besitzer dieses Segments.",

@@ -81,7 +81,7 @@ func (h *Handler) PublishSegment(w http.ResponseWriter, r *http.Request) {
 	})
 	if err != nil {
 		if errors.Is(err, database.ErrSegmentPublishPrivacyConfirmationRequired) {
-			httputil.WriteError(w, http.StatusConflict, "Privacy Confirmation Required", "source activity intersects an active privacy zone; confirm publishing the current segment/course geometry", r.URL.Path)
+			writeSegmentPrivacyConfirmationRequired(w, r)
 			return
 		}
 		if errors.Is(err, database.ErrRoutePublicationValidation) {
@@ -104,4 +104,10 @@ func (h *Handler) PublishSegment(w http.ResponseWriter, r *http.Request) {
 		"run_id":           runID,
 		"total_activities": total,
 	})
+}
+
+// writeSegmentPrivacyConfirmationRequired answers a request that would show a
+// segment to more people although its source activity crosses a privacy zone.
+func writeSegmentPrivacyConfirmationRequired(w http.ResponseWriter, r *http.Request) {
+	httputil.WriteError(w, http.StatusConflict, "Privacy Confirmation Required", "source activity intersects an active privacy zone; confirm publishing the current segment/course geometry", r.URL.Path)
 }
