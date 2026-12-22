@@ -2,6 +2,7 @@ package database
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 )
 
@@ -79,4 +80,29 @@ func (db *DB) ResolveSportConflict(ctx context.Context, activityID, userID strin
 	}
 	db.StartQueuedRecompute(ctx, recheckUsers...)
 	return affected, nil
+}
+
+// QueueSportConflict asks the user about an activity's sport: it adds the
+// question to the import queue and flags the activity in one statement. An
+// activity has at most one pending question.
+func (db *DB) QueueSportConflict(ctx context.Context, userID, activityID string, metadata map[string]any) error {
+	raw, err := json.Marshal(metadata)
+	if err != nil {
+		return fmt.Errorf("queue sport conflict: %w", err)
+	}
+	_, err = db.Pool.Exec(ctx, `
+		WITH queued AS (
+			INSERT INTO import_queue (user_id, queue_type, original_filename, content_type, metadata)
+			SELECT $1::uuid, 'sport_conflict', '', '', $3::jsonb
+			WHERE NOT EXISTS (
+				SELECT 1 FROM import_queue
+				WHERE user_id = $1::uuid AND queue_type = 'sport_conflict'
+				  AND metadata->>'activity_id' = $2::text AND status = 'pending'
+			))
+		UPDATE activities SET sport_conflict_pending = true
+		WHERE id = $2::text::uuid AND user_id = $1::uuid AND NOT sport_conflict_pending`, userID, activityID, raw)
+	if err != nil {
+		return fmt.Errorf("queue sport conflict: %w", err)
+	}
+	return nil
 }
