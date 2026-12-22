@@ -2,7 +2,6 @@ package database
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"slices"
 	"time"
@@ -26,64 +25,6 @@ func (db *DB) UpsertHealthDailySummary(ctx context.Context, s *model.HealthDaily
 		s.MinHeartRate, s.MaxHeartRate,
 		s.TotalCalories, s.ActiveCalories, s.BmrCalories, s.StressAvg, s.BodyBatteryMin, s.BodyBatteryMax,
 		s.HydrationML, s.HydrationGoalML, s.SourceType, s.ExtraData, healthMetadata(s.SourceType, &s.Origin))
-}
-
-const healthDailySummarySelect = `
-		SELECT user_id, calendar_date, total_steps, step_goal, total_distance_m,
-		       active_seconds, highly_active_seconds, resting_heart_rate,
-		       CASE WHEN resting_heart_rate IS NOT NULL THEN health_value_origin(metric_meta, 'resting_heart_rate') END,
-		       resting_heart_rate_7d_avg, min_heart_rate, max_heart_rate,
-		       total_calories, active_calories, bmr_calories, stress_avg, body_battery_min, body_battery_max,
-		       hydration_ml, hydration_goal_ml, source_type, extra_data, created_at
-		FROM health_daily_summary
-`
-
-func scanHealthDailySummary(row pgx.CollectableRow) (model.HealthDailySummary, error) {
-	var s model.HealthDailySummary
-	var calDate time.Time
-	err := row.Scan(
-		&s.UserID, &calDate, &s.TotalSteps, &s.StepGoal, &s.TotalDistanceM,
-		&s.ActiveSeconds, &s.HighlyActiveSeconds, &s.RestingHeartRate, &s.RestingHeartRateOrigin,
-		&s.RestingHeartRate7dAvg, &s.MinHeartRate, &s.MaxHeartRate,
-		&s.TotalCalories, &s.ActiveCalories, &s.BmrCalories, &s.StressAvg, &s.BodyBatteryMin, &s.BodyBatteryMax,
-		&s.HydrationML, &s.HydrationGoalML, &s.SourceType, &s.ExtraData, &s.CreatedAt,
-	)
-	s.CalendarDate = calDate.Format(time.DateOnly)
-	return s, err
-}
-
-func (db *DB) GetHealthDailySummaries(ctx context.Context, userID, from, to string) ([]model.HealthDailySummary, error) {
-	rows, err := db.Pool.Query(ctx, healthDailySummarySelect+`
-		WHERE user_id = $1 AND calendar_date BETWEEN $2::date AND $3::date
-		ORDER BY calendar_date ASC
-	`, userID, from, to)
-	if err != nil {
-		return nil, fmt.Errorf("get health daily summaries: %w", err)
-	}
-	results, err := pgx.CollectRows(rows, scanHealthDailySummary)
-	if err != nil {
-		return nil, fmt.Errorf("get health daily summaries: %w", err)
-	}
-	return results, nil
-}
-
-func (db *DB) GetLatestHealthDailySummary(ctx context.Context, userID string) (*model.HealthDailySummary, error) {
-	rows, err := db.Pool.Query(ctx, healthDailySummarySelect+`
-		WHERE user_id = $1
-		ORDER BY calendar_date DESC
-		LIMIT 1
-	`, userID)
-	if err != nil {
-		return nil, fmt.Errorf("get latest health daily summary: %w", err)
-	}
-	s, err := pgx.CollectExactlyOneRow(rows, scanHealthDailySummary)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, fmt.Errorf("get latest health daily summary: %w", err)
-	}
-	return &s, nil
 }
 
 // --- health_sleep ---
@@ -113,84 +54,6 @@ func (db *DB) UpsertHealthSleepTx(ctx context.Context, tx pgx.Tx, s *model.Healt
 		s.ScoreRestlessness, s.ScoreInterruptions, s.ScoreRecovery, healthMetadata(s.SourceType, &s.Origin))
 }
 
-func (db *DB) GetHealthSleep(ctx context.Context, userID, from, to string) ([]model.HealthSleep, error) {
-	rows, err := db.Pool.Query(ctx, `
-		SELECT user_id, calendar_date, sleep_start_utc, sleep_end_utc,
-		       deep_seconds, light_seconds, rem_seconds, awake_seconds,
-		       score_overall, score_quality, score_duration, score_deep, score_rem,
-		       respiration_avg, awake_count, restless_moments, avg_sleep_stress,
-		       source_type, extra_data,
-		       score_light, score_awake_time, score_awakenings, score_combined_awake,
-		       score_restlessness, score_interruptions, score_recovery,
-		       created_at
-		FROM health_sleep
-		WHERE user_id = $1 AND calendar_date BETWEEN $2::date AND $3::date
-		ORDER BY calendar_date ASC
-	`, userID, from, to)
-	if err != nil {
-		return nil, fmt.Errorf("get health sleep: %w", err)
-	}
-	defer rows.Close()
-
-	var results []model.HealthSleep
-	for rows.Next() {
-		var s model.HealthSleep
-		var calDate time.Time
-		if err := rows.Scan(
-			&s.UserID, &calDate, &s.SleepStartUTC, &s.SleepEndUTC,
-			&s.DeepSeconds, &s.LightSeconds, &s.RemSeconds, &s.AwakeSeconds,
-			&s.ScoreOverall, &s.ScoreQuality, &s.ScoreDuration, &s.ScoreDeep, &s.ScoreRem,
-			&s.RespirationAvg, &s.AwakeCount, &s.RestlessMoments, &s.AvgSleepStress,
-			&s.SourceType, &s.ExtraData,
-			&s.ScoreLight, &s.ScoreAwakeTime, &s.ScoreAwakenings, &s.ScoreCombinedAwake,
-			&s.ScoreRestlessness, &s.ScoreInterruptions, &s.ScoreRecovery,
-			&s.CreatedAt,
-		); err != nil {
-			return nil, fmt.Errorf("scan health sleep: %w", err)
-		}
-		s.CalendarDate = calDate.Format("2006-01-02")
-		results = append(results, s)
-	}
-	return results, rows.Err()
-}
-
-func (db *DB) GetLatestHealthSleep(ctx context.Context, userID string) (*model.HealthSleep, error) {
-	row := db.Pool.QueryRow(ctx, `
-		SELECT user_id, calendar_date, sleep_start_utc, sleep_end_utc,
-		       deep_seconds, light_seconds, rem_seconds, awake_seconds,
-		       score_overall, score_quality, score_duration, score_deep, score_rem,
-		       respiration_avg, awake_count, restless_moments, avg_sleep_stress,
-		       source_type, extra_data,
-		       score_light, score_awake_time, score_awakenings, score_combined_awake,
-		       score_restlessness, score_interruptions, score_recovery,
-		       created_at
-		FROM health_sleep
-		WHERE user_id = $1
-		ORDER BY calendar_date DESC
-		LIMIT 1
-	`, userID)
-	var s model.HealthSleep
-	var calDate time.Time
-	err := row.Scan(
-		&s.UserID, &calDate, &s.SleepStartUTC, &s.SleepEndUTC,
-		&s.DeepSeconds, &s.LightSeconds, &s.RemSeconds, &s.AwakeSeconds,
-		&s.ScoreOverall, &s.ScoreQuality, &s.ScoreDuration, &s.ScoreDeep, &s.ScoreRem,
-		&s.RespirationAvg, &s.AwakeCount, &s.RestlessMoments, &s.AvgSleepStress,
-		&s.SourceType, &s.ExtraData,
-		&s.ScoreLight, &s.ScoreAwakeTime, &s.ScoreAwakenings, &s.ScoreCombinedAwake,
-		&s.ScoreRestlessness, &s.ScoreInterruptions, &s.ScoreRecovery,
-		&s.CreatedAt,
-	)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, fmt.Errorf("get latest health sleep: %w", err)
-	}
-	s.CalendarDate = calDate.Format("2006-01-02")
-	return &s, nil
-}
-
 // --- health_snapshots ---
 
 var hrvSnapshotStatement = newHealthStatement("health_snapshots", `user_id, measured_at_utc, rmssd_ms, sdrr_ms,
@@ -210,36 +73,6 @@ func writeHRVSnapshot(ctx context.Context, tx healthWriter, s *model.HealthHRVSn
 		s.AvgHeartRateBPM, s.SpO2Pct, s.RespirationBRPM, s.StressLevel, s.Title,
 		s.TimeOfDay, s.SourceType, s.ExtraData, healthMetadata(s.SourceType, &s.Origin))
 }
-
-// Treat date-only bounds as whole account days. Explicit instants retain
-// their inclusive boundary. A microsecond is the database timestamp precision.
-const healthBounds = `
- WITH account AS (
-   SELECT $4::text AS tz
- ), bounds AS (
-   SELECT tz,
-    CASE WHEN length($2::text)=10 THEN $2::text::date::timestamp AT TIME ZONE tz
-         ELSE $2::text::timestamptz END AS first_at,
-    CASE WHEN length($3::text)=10 THEN (($3::text::date+1)::timestamp AT TIME ZONE tz) - interval '1 microsecond'
-         ELSE $3::text::timestamptz END AS last_at
-   FROM account
- )
-`
-
-// Date-only bounds describe measurement days. Keep an indexable UTC
-// prefilter even when the recorded and account offsets are opposite.
-const measurementBounds = healthBounds + `
- , window_bounds AS (
-   SELECT *,
-     CASE WHEN length($2::text)=10 THEN ($2::text::date::timestamp AT TIME ZONE 'UTC') - interval '14 hours' ELSE first_at END AS scan_start,
-     CASE WHEN length($3::text)=10 THEN (($3::text::date+1)::timestamp AT TIME ZONE 'UTC') + interval '14 hours' - interval '1 microsecond' ELSE last_at END AS scan_end
-   FROM bounds
- )`
-
-const measurementFilter = `
- WHERE user_id = $1 AND measured_at_utc BETWEEN scan_start AND scan_end
- AND CASE WHEN length($2::text)=10 THEN local_day >= $2::text::date ELSE true END
- AND CASE WHEN length($3::text)=10 THEN local_day <= $3::text::date ELSE true END`
 
 // --- health_weight_entries ---
 
@@ -264,84 +97,6 @@ func (db *DB) UpsertHealthWeightEntryTx(ctx context.Context, tx pgx.Tx, s *model
 		s.SubcutaneousFatPct, s.ProteinPct, s.SkeletalMusclePct, s.LeanBodyMassG, s.TotalBodyWaterL, healthMetadata(s.SourceType, &s.Origin))
 }
 
-// weightBMI is the stored BMI if it was recorded together with the weight.
-// Otherwise it follows from the weight and the height in the profile, for
-// example after a person has corrected an imported weight.
-const weightBMI = `COALESCE(CASE WHEN (metric_meta->'bmi'->>'source', metric_meta->'bmi'->>'at')
-		         IS NOT DISTINCT FROM (metric_meta->'weight_g'->>'source', metric_meta->'weight_g'->>'at') THEN bmi END, (SELECT round(weight_g * 10.0 / (u.height_cm * u.height_cm), 1)::float8
-		         FROM users u WHERE u.id = user_id AND u.height_cm > 0))`
-
-func (db *DB) GetHealthWeight(ctx context.Context, userID, from, to string) ([]model.HealthWeightEntry, error) {
-	zone, err := db.AccountTimeZone(ctx, userID)
-	if err != nil {
-		return nil, err
-	}
-	rows, err := db.Pool.Query(ctx, measurementBounds+`
-		SELECT user_id, measured_at_utc, weight_g, `+weightBMI+`, body_fat_pct, muscle_mass_g, bone_mass_g,
-		       source_type, extra_data,
-		       percent_hydration, visceral_fat_mass_g, basal_met, active_met,
-		       physique_rating, metabolic_age, visceral_fat_rating,
-		       subcutaneous_fat_pct, protein_pct, skeletal_muscle_pct, lean_body_mass_g, total_body_water_l,
-		       created_at
-		FROM health_weight_entries CROSS JOIN window_bounds
-        CROSS JOIN LATERAL (SELECT health_local_day(measured_at_utc, metric_meta, source_type, tz) AS local_day) d
-        `+measurementFilter+`
-        ORDER BY measured_at_utc ASC
-	`, userID, from, to, zone)
-	if err != nil {
-		return nil, fmt.Errorf("get health weight: %w", err)
-	}
-	defer rows.Close()
-
-	var results []model.HealthWeightEntry
-	for rows.Next() {
-		var s model.HealthWeightEntry
-		if err := rows.Scan(
-			&s.UserID, &s.MeasuredAtUTC, &s.WeightG, &s.BMI, &s.BodyFatPct, &s.MuscleMassG, &s.BoneMassG,
-			&s.SourceType, &s.ExtraData,
-			&s.PercentHydration, &s.VisceralFatMassG, &s.BasalMet, &s.ActiveMet,
-			&s.PhysiqueRating, &s.MetabolicAge, &s.VisceralFatRating,
-			&s.SubcutaneousFatPct, &s.ProteinPct, &s.SkeletalMusclePct, &s.LeanBodyMassG, &s.TotalBodyWaterL,
-			&s.CreatedAt,
-		); err != nil {
-			return nil, fmt.Errorf("scan health weight: %w", err)
-		}
-		results = append(results, s)
-	}
-	return results, rows.Err()
-}
-
-func (db *DB) GetLatestHealthWeight(ctx context.Context, userID string) (*model.HealthWeightEntry, error) {
-	row := db.Pool.QueryRow(ctx, `
-		SELECT user_id, measured_at_utc, weight_g, `+weightBMI+`, body_fat_pct, muscle_mass_g, bone_mass_g,
-		       source_type, extra_data,
-		       percent_hydration, visceral_fat_mass_g, basal_met, active_met,
-		       physique_rating, metabolic_age, visceral_fat_rating,
-		       subcutaneous_fat_pct, protein_pct, skeletal_muscle_pct, lean_body_mass_g, total_body_water_l,
-		       created_at
-		FROM health_weight_entries
-		WHERE user_id = $1
-		ORDER BY measured_at_utc DESC
-		LIMIT 1
-	`, userID)
-	var s model.HealthWeightEntry
-	err := row.Scan(
-		&s.UserID, &s.MeasuredAtUTC, &s.WeightG, &s.BMI, &s.BodyFatPct, &s.MuscleMassG, &s.BoneMassG,
-		&s.SourceType, &s.ExtraData,
-		&s.PercentHydration, &s.VisceralFatMassG, &s.BasalMet, &s.ActiveMet,
-		&s.PhysiqueRating, &s.MetabolicAge, &s.VisceralFatRating,
-		&s.SubcutaneousFatPct, &s.ProteinPct, &s.SkeletalMusclePct, &s.LeanBodyMassG, &s.TotalBodyWaterL,
-		&s.CreatedAt,
-	)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, fmt.Errorf("get latest health weight: %w", err)
-	}
-	return &s, nil
-}
-
 // --- health_readiness_scores ---
 
 var readinessScoreStatement = newHealthStatement("health_readiness_scores", `user_id, calendar_date, score, level, sleep_score, hrv_weekly_avg_ms, recovery_time_min,
@@ -354,124 +109,12 @@ func (db *DB) UpsertHealthReadinessScore(ctx context.Context, s *model.HealthRea
 		s.RecoveryTimeFactorPct, s.SourceType, s.ExtraData, healthMetadata(s.SourceType, &s.Origin))
 }
 
-func (db *DB) GetHealthReadiness(ctx context.Context, userID, from, to string) ([]model.HealthReadinessScore, error) {
-	rows, err := db.Pool.Query(ctx, `
-		SELECT user_id, calendar_date, score, level, sleep_score, hrv_weekly_avg_ms, recovery_time_min,
-		       acwr_pct, hrv_factor_pct, sleep_history_factor_pct, stress_history_factor_pct,
-		       recovery_time_factor_pct, source_type, extra_data, created_at
-		FROM health_readiness_scores
-		WHERE user_id = $1 AND calendar_date BETWEEN $2::date AND $3::date
-		ORDER BY calendar_date ASC
-	`, userID, from, to)
-	if err != nil {
-		return nil, fmt.Errorf("get health readiness: %w", err)
-	}
-	defer rows.Close()
-
-	var results []model.HealthReadinessScore
-	for rows.Next() {
-		var s model.HealthReadinessScore
-		var calDate time.Time
-		if err := rows.Scan(
-			&s.UserID, &calDate, &s.Score, &s.Level, &s.SleepScore, &s.HRVWeeklyAvgMS, &s.RecoveryTimeMin,
-			&s.AcwrPct, &s.HRVFactorPct, &s.SleepHistoryFactorPct, &s.StressHistoryFactorPct,
-			&s.RecoveryTimeFactorPct, &s.SourceType, &s.ExtraData, &s.CreatedAt,
-		); err != nil {
-			return nil, fmt.Errorf("scan health readiness: %w", err)
-		}
-		s.CalendarDate = calDate.Format("2006-01-02")
-		results = append(results, s)
-	}
-	return results, rows.Err()
-}
-
-func (db *DB) GetLatestHealthReadiness(ctx context.Context, userID string) (*model.HealthReadinessScore, error) {
-	row := db.Pool.QueryRow(ctx, `
-		SELECT user_id, calendar_date, score, level, sleep_score, hrv_weekly_avg_ms, recovery_time_min,
-		       acwr_pct, hrv_factor_pct, sleep_history_factor_pct, stress_history_factor_pct,
-		       recovery_time_factor_pct, source_type, extra_data, created_at
-		FROM health_readiness_scores
-		WHERE user_id = $1
-		ORDER BY calendar_date DESC
-		LIMIT 1
-	`, userID)
-	var s model.HealthReadinessScore
-	var calDate time.Time
-	err := row.Scan(
-		&s.UserID, &calDate, &s.Score, &s.Level, &s.SleepScore, &s.HRVWeeklyAvgMS, &s.RecoveryTimeMin,
-		&s.AcwrPct, &s.HRVFactorPct, &s.SleepHistoryFactorPct, &s.StressHistoryFactorPct,
-		&s.RecoveryTimeFactorPct, &s.SourceType, &s.ExtraData, &s.CreatedAt,
-	)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, fmt.Errorf("get latest health readiness: %w", err)
-	}
-	s.CalendarDate = calDate.Format("2006-01-02")
-	return &s, nil
-}
-
 // --- health_training_load ---
 
 var trainingLoadStatement = newHealthStatement("health_training_load", `user_id, calendar_date, atl_acute, ctl_chronic, acwr_pct, acwr_status, source_type, extra_data`)
 
 func (db *DB) UpsertHealthTrainingLoad(ctx context.Context, s *model.HealthTrainingLoad) error {
 	return writeHealth(ctx, db.Pool, trainingLoadStatement.upsert, s.SourceType, &s.Origin, s, s.UserID, s.CalendarDate, s.ATLAcute, s.CTLChronic, s.AcwrPct, s.AcwrStatus, s.SourceType, s.ExtraData, healthMetadata(s.SourceType, &s.Origin))
-}
-
-func (db *DB) GetHealthTrainingLoad(ctx context.Context, userID, from, to string) ([]model.HealthTrainingLoad, error) {
-	rows, err := db.Pool.Query(ctx, `
-		SELECT user_id, calendar_date, atl_acute, ctl_chronic, acwr_pct, acwr_status,
-		       source_type, extra_data, created_at
-		FROM health_training_load
-		WHERE user_id = $1 AND calendar_date BETWEEN $2::date AND $3::date
-		ORDER BY calendar_date ASC
-	`, userID, from, to)
-	if err != nil {
-		return nil, fmt.Errorf("get health training load: %w", err)
-	}
-	defer rows.Close()
-
-	var results []model.HealthTrainingLoad
-	for rows.Next() {
-		var s model.HealthTrainingLoad
-		var calDate time.Time
-		if err := rows.Scan(
-			&s.UserID, &calDate, &s.ATLAcute, &s.CTLChronic, &s.AcwrPct, &s.AcwrStatus,
-			&s.SourceType, &s.ExtraData, &s.CreatedAt,
-		); err != nil {
-			return nil, fmt.Errorf("scan health training load: %w", err)
-		}
-		s.CalendarDate = calDate.Format("2006-01-02")
-		results = append(results, s)
-	}
-	return results, rows.Err()
-}
-
-func (db *DB) GetLatestHealthTrainingLoad(ctx context.Context, userID string) (*model.HealthTrainingLoad, error) {
-	row := db.Pool.QueryRow(ctx, `
-		SELECT user_id, calendar_date, atl_acute, ctl_chronic, acwr_pct, acwr_status,
-		       source_type, extra_data, created_at
-		FROM health_training_load
-		WHERE user_id = $1
-		ORDER BY calendar_date DESC
-		LIMIT 1
-	`, userID)
-	var s model.HealthTrainingLoad
-	var calDate time.Time
-	err := row.Scan(
-		&s.UserID, &calDate, &s.ATLAcute, &s.CTLChronic, &s.AcwrPct, &s.AcwrStatus,
-		&s.SourceType, &s.ExtraData, &s.CreatedAt,
-	)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, fmt.Errorf("get latest health training load: %w", err)
-	}
-	s.CalendarDate = calDate.Format("2006-01-02")
-	return &s, nil
 }
 
 // --- health_stress_snapshots ---
@@ -482,104 +125,12 @@ func (db *DB) UpsertHealthStressSnapshot(ctx context.Context, s *model.HealthStr
 	return writeHealth(ctx, db.Pool, stressSnapshotStatement.upsert, s.SourceType, &s.Origin, s, s.UserID, s.MeasuredAtUTC, s.StressLevel, s.SourceType, s.ExtraData, healthMetadata(s.SourceType, &s.Origin))
 }
 
-func (db *DB) GetHealthStress(ctx context.Context, userID, from, to string) ([]model.HealthStressSnapshot, error) {
-	zone, err := db.AccountTimeZone(ctx, userID)
-	if err != nil {
-		return nil, err
-	}
-	rows, err := db.Pool.Query(ctx, healthBounds+`
-		SELECT user_id, measured_at_utc, stress_level, source_type, extra_data, created_at
-		FROM health_stress_snapshots CROSS JOIN bounds
-		WHERE user_id = $1 AND measured_at_utc BETWEEN first_at AND last_at
-		ORDER BY measured_at_utc ASC
-	`, userID, from, to, zone)
-	if err != nil {
-		return nil, fmt.Errorf("get health stress: %w", err)
-	}
-	defer rows.Close()
-
-	var results []model.HealthStressSnapshot
-	for rows.Next() {
-		var s model.HealthStressSnapshot
-		if err := rows.Scan(&s.UserID, &s.MeasuredAtUTC, &s.StressLevel, &s.SourceType, &s.ExtraData, &s.CreatedAt); err != nil {
-			return nil, fmt.Errorf("scan health stress: %w", err)
-		}
-		results = append(results, s)
-	}
-	return results, rows.Err()
-}
-
-func (db *DB) GetLatestHealthStress(ctx context.Context, userID string) (*model.HealthStressSnapshot, error) {
-	row := db.Pool.QueryRow(ctx, `
-		SELECT user_id, measured_at_utc, stress_level, source_type, extra_data, created_at
-		FROM health_stress_snapshots
-		WHERE user_id = $1
-		ORDER BY measured_at_utc DESC
-		LIMIT 1
-	`, userID)
-	var s model.HealthStressSnapshot
-	err := row.Scan(&s.UserID, &s.MeasuredAtUTC, &s.StressLevel, &s.SourceType, &s.ExtraData, &s.CreatedAt)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, fmt.Errorf("get latest health stress: %w", err)
-	}
-	return &s, nil
-}
-
 // --- health_spo2_snapshots ---
 
 var spO2SnapshotStatement = newHealthStatement("health_spo2_snapshots", `user_id, measured_at_utc, spo2_pct, source_type, extra_data, confidence`)
 
 func (db *DB) UpsertHealthSpO2Snapshot(ctx context.Context, s *model.HealthSpO2Snapshot) error {
 	return writeHealth(ctx, db.Pool, spO2SnapshotStatement.upsert, s.SourceType, &s.Origin, s, s.UserID, s.MeasuredAtUTC, s.SpO2Pct, s.SourceType, s.ExtraData, s.Confidence, healthMetadata(s.SourceType, &s.Origin))
-}
-
-func (db *DB) GetHealthSpO2(ctx context.Context, userID, from, to string) ([]model.HealthSpO2Snapshot, error) {
-	zone, err := db.AccountTimeZone(ctx, userID)
-	if err != nil {
-		return nil, err
-	}
-	rows, err := db.Pool.Query(ctx, healthBounds+`
-		SELECT user_id, measured_at_utc, spo2_pct, source_type, extra_data, confidence, created_at
-		FROM health_spo2_snapshots CROSS JOIN bounds
-		WHERE user_id = $1 AND measured_at_utc BETWEEN first_at AND last_at
-		ORDER BY measured_at_utc ASC
-	`, userID, from, to, zone)
-	if err != nil {
-		return nil, fmt.Errorf("get health spo2: %w", err)
-	}
-	defer rows.Close()
-
-	var results []model.HealthSpO2Snapshot
-	for rows.Next() {
-		var s model.HealthSpO2Snapshot
-		if err := rows.Scan(&s.UserID, &s.MeasuredAtUTC, &s.SpO2Pct, &s.SourceType, &s.ExtraData, &s.Confidence, &s.CreatedAt); err != nil {
-			return nil, fmt.Errorf("scan health spo2: %w", err)
-		}
-		results = append(results, s)
-	}
-	return results, rows.Err()
-}
-
-func (db *DB) GetLatestHealthSpO2(ctx context.Context, userID string) (*model.HealthSpO2Snapshot, error) {
-	row := db.Pool.QueryRow(ctx, `
-		SELECT user_id, measured_at_utc, spo2_pct, source_type, extra_data, confidence, created_at
-		FROM health_spo2_snapshots
-		WHERE user_id = $1
-		ORDER BY measured_at_utc DESC
-		LIMIT 1
-	`, userID)
-	var s model.HealthSpO2Snapshot
-	err := row.Scan(&s.UserID, &s.MeasuredAtUTC, &s.SpO2Pct, &s.SourceType, &s.ExtraData, &s.Confidence, &s.CreatedAt)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, fmt.Errorf("get latest health spo2: %w", err)
-	}
-	return &s, nil
 }
 
 // --- health_blood_pressure ---
@@ -598,111 +149,12 @@ func (db *DB) UpsertHealthBloodPressureTx(ctx context.Context, tx pgx.Tx, s *mod
 	return writeHealth(ctx, tx, bloodPressureStatement.upsert, s.SourceType, &s.Origin, s, s.UserID, s.MeasuredAtUTC, s.Systolic, s.Diastolic, s.Pulse, s.SourceType, s.ExtraData, healthMetadata(s.SourceType, &s.Origin))
 }
 
-func (db *DB) GetHealthBloodPressure(ctx context.Context, userID, from, to string) ([]model.HealthBloodPressure, error) {
-	zone, err := db.AccountTimeZone(ctx, userID)
-	if err != nil {
-		return nil, err
-	}
-	rows, err := db.Pool.Query(ctx, measurementBounds+`
-		SELECT user_id, measured_at_utc, systolic, diastolic, pulse, source_type, extra_data, created_at
-		FROM health_blood_pressure CROSS JOIN window_bounds
-        CROSS JOIN LATERAL (SELECT health_local_day(measured_at_utc, metric_meta, source_type, tz) AS local_day) d
-        `+measurementFilter+`
-        ORDER BY measured_at_utc ASC
-	`, userID, from, to, zone)
-	if err != nil {
-		return nil, fmt.Errorf("get health blood pressure: %w", err)
-	}
-	defer rows.Close()
-
-	var results []model.HealthBloodPressure
-	for rows.Next() {
-		var s model.HealthBloodPressure
-		if err := rows.Scan(
-			&s.UserID, &s.MeasuredAtUTC, &s.Systolic, &s.Diastolic, &s.Pulse,
-			&s.SourceType, &s.ExtraData, &s.CreatedAt,
-		); err != nil {
-			return nil, fmt.Errorf("scan health blood pressure: %w", err)
-		}
-		results = append(results, s)
-	}
-	return results, rows.Err()
-}
-
-func (db *DB) GetLatestHealthBloodPressure(ctx context.Context, userID string) (*model.HealthBloodPressure, error) {
-	row := db.Pool.QueryRow(ctx, `
-		SELECT user_id, measured_at_utc, systolic, diastolic, pulse, source_type, extra_data, created_at
-		FROM health_blood_pressure
-		WHERE user_id = $1
-		ORDER BY measured_at_utc DESC
-		LIMIT 1
-	`, userID)
-	var s model.HealthBloodPressure
-	err := row.Scan(
-		&s.UserID, &s.MeasuredAtUTC, &s.Systolic, &s.Diastolic, &s.Pulse,
-		&s.SourceType, &s.ExtraData, &s.CreatedAt,
-	)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, fmt.Errorf("get latest health blood pressure: %w", err)
-	}
-	return &s, nil
-}
-
 // --- health_fitness_age ---
 
 var fitnessAgeStatement = newHealthStatement("health_fitness_age", `user_id, calendar_date, fitness_age, source_type, extra_data`)
 
 func (db *DB) UpsertHealthFitnessAge(ctx context.Context, s *model.HealthFitnessAge) error {
 	return writeHealth(ctx, db.Pool, fitnessAgeStatement.upsert, s.SourceType, &s.Origin, s, s.UserID, s.CalendarDate, s.FitnessAge, s.SourceType, s.ExtraData, healthMetadata(s.SourceType, &s.Origin))
-}
-
-func (db *DB) GetHealthFitnessAge(ctx context.Context, userID, from, to string) ([]model.HealthFitnessAge, error) {
-	rows, err := db.Pool.Query(ctx, `
-		SELECT user_id, calendar_date, fitness_age, source_type, extra_data, created_at
-		FROM health_fitness_age
-		WHERE user_id = $1 AND calendar_date BETWEEN $2::date AND $3::date
-		ORDER BY calendar_date ASC
-	`, userID, from, to)
-	if err != nil {
-		return nil, fmt.Errorf("get health fitness age: %w", err)
-	}
-	defer rows.Close()
-
-	var results []model.HealthFitnessAge
-	for rows.Next() {
-		var s model.HealthFitnessAge
-		var calDate time.Time
-		if err := rows.Scan(&s.UserID, &calDate, &s.FitnessAge, &s.SourceType, &s.ExtraData, &s.CreatedAt); err != nil {
-			return nil, fmt.Errorf("scan health fitness age: %w", err)
-		}
-		s.CalendarDate = calDate.Format("2006-01-02")
-		results = append(results, s)
-	}
-	return results, rows.Err()
-}
-
-func (db *DB) GetLatestHealthFitnessAge(ctx context.Context, userID string) (*model.HealthFitnessAge, error) {
-	row := db.Pool.QueryRow(ctx, `
-		SELECT user_id, calendar_date, fitness_age, source_type, extra_data, created_at
-		FROM health_fitness_age
-		WHERE user_id = $1
-		ORDER BY calendar_date DESC
-		LIMIT 1
-	`, userID)
-	var s model.HealthFitnessAge
-	var calDate time.Time
-	err := row.Scan(&s.UserID, &calDate, &s.FitnessAge, &s.SourceType, &s.ExtraData, &s.CreatedAt)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, fmt.Errorf("get latest health fitness age: %w", err)
-	}
-	s.CalendarDate = calDate.Format("2006-01-02")
-	return &s, nil
 }
 
 // --- GetHealthOverview ---
