@@ -497,9 +497,9 @@ export default function SegmentsPage() {
 
   return (
     <div>
-      <div className="flex items-center justify-between mb-6">
+      <div className="flex flex-wrap items-center justify-between gap-3 mb-6">
         <h1 className="text-2xl font-semibold text-neutral-900 dark:text-neutral-100">{t('navigation.segments')}</h1>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           {/* Map is secondary, drawing is primary, selection mode is a toggle. */}
           <Link
             to="/map"
@@ -988,7 +988,7 @@ export default function SegmentsPage() {
                     )}
                 </div>
                 <div
-                  className={`flex items-center gap-1 flex-shrink-0 ${selectionMode ? 'hidden' : isSegmentRecomputing(segment.id) ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'}`}
+                  className={`flex items-center gap-1 flex-shrink-0 pointer-coarse:-my-2 pointer-coarse:-mr-2 pointer-coarse:gap-0 pointer-coarse:[&>button]:p-3 ${selectionMode ? 'hidden' : isSegmentRecomputing(segment.id) ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 focus-within:opacity-100 pointer-coarse:opacity-100'}`}
                 >
                   <button
                     onClick={e => {
