@@ -10,6 +10,11 @@ func TestParseBool(t *testing.T) {
 	}{
 		{input: "true", want: true, ok: true},
 		{input: "FALSE", want: false, ok: true},
+		{input: "1.0", want: true, ok: true},
+		{input: "0.0", want: false, ok: true},
+		{input: "1,0", want: true, ok: true},
+		{input: "0,0", want: false, ok: true},
+		{input: "2.0", want: false, ok: false},
 		{input: "ja", want: true, ok: true},
 		{input: "nein", want: false, ok: true},
 		{input: "", want: false, ok: false},

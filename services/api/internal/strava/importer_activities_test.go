@@ -1,0 +1,141 @@
+package strava
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
+	"github.com/skadia-app/skadia/services/api/internal/importer"
+	"github.com/skadia-app/skadia/services/api/internal/shadowfs"
+)
+
+func TestStravaActivityCommute(t *testing.T) {
+	tests := []struct {
+		name   string
+		header []string
+		row    []string
+		want   bool
+	}{
+		{
+			name:   "german old export second column 1.0",
+			header: []string{"Aktivitäts-ID", "Pendeln", "Distanz", "Pendeln"},
+			row:    []string{"1", "", "12.5", "1.0"},
+			want:   true,
+		},
+		{
+			name:   "german old export second column 0.0",
+			header: []string{"Aktivitäts-ID", "Pendeln", "Distanz", "Pendeln"},
+			row:    []string{"2", "", "12.5", "0.0"},
+			want:   false,
+		},
+		{
+			name:   "german new export first column true second column empty",
+			header: []string{"Aktivitäts-ID", "Pendeln", "Distanz", "Pendeln"},
+			row:    []string{"3", "true", "12.5", ""},
+			want:   true,
+		},
+		{
+			name:   "german new export both false",
+			header: []string{"Aktivitäts-ID", "Pendeln", "Distanz", "Pendeln"},
+			row:    []string{"4", "false", "12.5", "0.0"},
+			want:   false,
+		},
+		{
+			name:   "english old export second column 1.0",
+			header: []string{"Activity ID", "Commute", "Distance", "Commute"},
+			row:    []string{"5", "", "12.5", "1.0"},
+			want:   true,
+		},
+		{
+			name:   "english new export first column true",
+			header: []string{"Activity ID", "Commute", "Distance", "Commute"},
+			row:    []string{"6", "true", "12.5", "false"},
+			want:   true,
+		},
+		{
+			name:   "english new export both false",
+			header: []string{"Activity ID", "Commute", "Distance", "Commute"},
+			row:    []string{"7", "false", "12.5", "0.0"},
+			want:   false,
+		},
+		{
+			name:   "tag column commute fallback",
+			header: []string{"Aktivitäts-ID", "Pendeln", "Tag"},
+			row:    []string{"8", "", "riding| Commute"},
+			want:   true,
+		},
+		{
+			name:   "tag column without commute",
+			header: []string{"Aktivitäts-ID", "Pendeln", "Tag"},
+			row:    []string{"9", "false", "riding|workout"},
+			want:   false,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			hdr := CSVHeader(tt.header)
+			if got := isStravaCommute(tt.row, findCols(tt.header, "Pendeln", "Commute"), stravaTags(tt.row, hdr)); got != tt.want {
+				t.Fatalf("isStravaCommute() = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestActivitiesImporterPersistsCommuteFlag(t *testing.T) {
+	db := &database.DB{Pool: testdb.Open(t)}
+	userID := insertStravaTestUser(t, db)
+	storageDir := t.TempDir()
+	fs := shadowfs.NewUnifiedShadowFS(db.Pool, shadowfs.NewLocalBackend(storageDir), nil, "local", storageDir, shadowfs.NewSchemaRenderer(), nil, 1, 1<<20, "", "", "")
+	svc := importer.NewService(db, fs, nil)
+	defer svc.Close()
+
+	runCase := func(t *testing.T, csvContent string, wantByStravaID map[int64]bool) {
+		t.Helper()
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, "activities.csv"), []byte(csvContent), 0600); err != nil {
+			t.Fatal(err)
+		}
+		res, err := (&ActivitiesImporter{}).Import(t.Context(), ImportParams{
+			Source:        NewDirSource(dir),
+			DB:            db,
+			UserID:        userID,
+			ImportService: svc,
+			ShadowFS:      fs,
+			Options:       importer.ImportOptions{ConflictStrategy: importer.StrategySkip},
+		})
+		if err != nil || len(res.Errors) != 0 {
+			t.Fatalf("Import failed: res=%+v err=%v", res, err)
+		}
+		for stravaID, want := range wantByStravaID {
+			var got bool
+			if err := db.Pool.QueryRow(t.Context(),
+				`SELECT is_commute FROM activities WHERE user_id = $1 AND strava_activity_id = $2`,
+				userID, stravaID,
+			).Scan(&got); err != nil {
+				t.Fatalf("query strava_id=%d: %v", stravaID, err)
+			}
+			if got != want {
+				t.Fatalf("strava_id=%d is_commute = %v, want %v", stravaID, got, want)
+			}
+		}
+	}
+
+	t.Run("german old and new formats", func(t *testing.T) {
+		csv := "Aktivitäts-ID,Aktivitätsdatum,Name der Aktivität,Aktivitätsart,Pendeln,Dateiname,Verstrichene Zeit,Pendeln\n" +
+			"10001,\"01.05.2025, 07:30:00\",Morning Commute Old,Radfahrt,,,1800,1.0\n" +
+			"10002,\"02.05.2025, 07:30:00\",Morning Commute New,Radfahrt,true,,1800,0.0\n" +
+			"10003,\"03.05.2025, 07:30:00\",Leisure Ride,Radfahrt,false,,1800,0.0\n"
+		runCase(t, csv, map[int64]bool{10001: true, 10002: true, 10003: false})
+	})
+
+	t.Run("english old and new formats", func(t *testing.T) {
+		csv := "Activity ID,Activity Date,Activity Name,Activity Type,Commute,Filename,Elapsed Time,Commute\n" +
+			"10004,\"May 4, 2025, 7:30:00 AM\",Evening Commute Old,Ride,,,1800,1.0\n" +
+			"10005,\"May 5, 2025, 7:30:00 AM\",Evening Commute New,Ride,true,,1800,false\n" +
+			"10006,\"May 6, 2025, 7:30:00 AM\",Weekend Ride,Ride,false,,1800,0.0\n"
+		runCase(t, csv, map[int64]bool{10004: true, 10005: true, 10006: false})
+	})
+}

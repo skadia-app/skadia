@@ -212,6 +212,16 @@ func (db *DB) InsertActivityWithParent(ctx context.Context, userID string, data 
 	var createdAt, updatedAt time.Time
 	var isElectric bool
 
+	// Once its import has finished, the commute flag of the recording is a
+	// choice of its own. A deleted leg that comes back must not set it again.
+	if data.IsCommute {
+		if _, err := db.Pool.Exec(ctx, `
+			UPDATE activities SET is_commute = true
+			WHERE user_id = $1 AND id = $2 AND import_pending_hash IS NOT NULL AND NOT is_commute`, userID, parentID); err != nil {
+			return nil, fmt.Errorf("set commute flag of parent: %w", err)
+		}
+	}
+
 	// Re-use the same column set as InsertActivity, adding parent_id.
 	err := db.Pool.QueryRow(ctx, `
 		INSERT INTO activities (
@@ -269,7 +279,7 @@ func (db *DB) InsertActivityWithParent(ctx context.Context, userID string, data 
 			min_core_temperature_c, max_core_temperature_c,
 			avg_lap_time_s, best_lap_index, num_laps, first_lap_index,
 			intensity_factor, left_right_balance, sport_profile_name, sport_index,
-			nec_lat, nec_lng, swc_lat, swc_lng, import_pending_hash, rule_unavailable_sources, timer_time_s
+			nec_lat, nec_lng, swc_lat, swc_lng, import_pending_hash, rule_unavailable_sources, timer_time_s, is_commute
 		) VALUES (
 			-- Core ($1-$4, parsed reuses $3/$4)
 			$1, $2, $3, $4,
@@ -362,7 +372,7 @@ func (db *DB) InsertActivityWithParent(ctx context.Context, userID string, data 
 			-- FIT SDK: Intensity/Balance/Profile ($139-$142)
 			$139, $140, $141, $142,
 			-- Bounding Box ($143-$146)
-			$143, $144, $145, $146, $147, $148, $149
+			$143, $144, $145, $146, $147, $148, $149, $150
 		)
 		RETURNING id, is_electric, created_at, updated_at`,
 		userID, nilIfEmpty(data.FileHash), data.SportType, nilIfEmpty(data.SubType), // $1-$4
@@ -420,7 +430,7 @@ func (db *DB) InsertActivityWithParent(ctx context.Context, userID string, data 
 		data.AvgLapTimeS, data.BestLapIndex, data.NumLaps, data.FirstLapIndex, // $135-$138
 		data.IntensityFactor, data.LeftRightBalance, data.SportProfileName, data.SportIndex, // $139-$142
 		data.NecLat, data.NecLng, data.SwcLat, data.SwcLng, nilIfEmpty(data.ImportPendingHash), initialRuleSources(data.ImportPendingHash), // $143-$148
-		data.TimerTimeS, // $149
+		data.TimerTimeS, data.IsCommute, // $149-$150
 	).Scan(&id, &isElectric, &createdAt, &updatedAt)
 	if err != nil {
 		return nil, fmt.Errorf("insert activity with parent: %w", err)
@@ -438,6 +448,7 @@ func (db *DB) InsertActivityWithParent(ctx context.Context, userID string, data 
 		SourceDevice:         ptrString(data.SourceDevice),
 		IsElectric:           isElectric,
 		IsVirtual:            data.IsVirtual,
+		IsCommute:            data.IsCommute,
 		ExcludeFromHeatmap:   data.IsVirtual,
 		IsIndoor:             data.IsIndoor,
 		HasGPS:               data.HasGPS,
@@ -474,7 +485,7 @@ func getChildActivities(ctx context.Context, q dbQueryer, parentID, accountID st
 		SELECT a.id, a.user_id, a.sport_type, a.sub_type, a.title, NULLIF(`+activityTitleSQL+`, ''), a.title_auto, COALESCE(a.title_is_manual, false), a.started_at, a.ended_at,
 		       a.elapsed_time_s, a.timer_time_s, a.moving_time_s, a.distance_m, a.elevation_gain_m,
 		       a.elevation_loss_m, a.avg_heart_rate, a.avg_power_w, a.parent_id,
-		       a.is_indoor, a.is_electric, a.is_virtual, a.exclude_from_heatmap, a.has_gps, a.enrichment_status, a.visibility,
+		       a.is_indoor, a.is_electric, a.is_virtual, a.is_commute, a.exclude_from_heatmap, a.has_gps, a.enrichment_status, a.visibility,
 		       COALESCE(a.tags, '{}'),
 		       a.file_hash, a.import_pending_hash, a.file_id, a.original_filename, a.original_file_format
 		FROM `+activitiesTable+` a
@@ -492,7 +503,7 @@ func getChildActivities(ctx context.Context, q dbQueryer, parentID, accountID st
 			&a.ID, &a.UserID, &a.SportType, &a.SubType, &a.Title, &a.DisplayTitle, &a.TitleAuto, &a.TitleIsManual, &a.StartedAt, &a.EndedAt,
 			&a.ElapsedTimeS, &a.TimerTimeS, &a.MovingTimeS, &a.DistanceM, &a.ElevationGainM,
 			&a.ElevationLossM, &a.AvgHeartRate, &a.AvgPowerW, &a.ParentID,
-			&a.IsIndoor, &a.IsElectric, &a.IsVirtual, &a.ExcludeFromHeatmap, &a.HasGPS, &a.EnrichmentStatus, &a.Visibility,
+			&a.IsIndoor, &a.IsElectric, &a.IsVirtual, &a.IsCommute, &a.ExcludeFromHeatmap, &a.HasGPS, &a.EnrichmentStatus, &a.Visibility,
 			&a.Tags,
 			&a.FileHash, &a.ImportPendingHash, &a.FileID, &a.OriginalFilename, &a.OriginalFileFormat,
 		); err != nil {
