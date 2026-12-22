@@ -285,7 +285,7 @@ func (db *DB) UpdateEnrichmentFieldsTx(ctx context.Context, tx pgx.Tx, activityI
 	if err := assertSystemModifierTagSyncSkipFlagSet(ctx, tx, "UpdateEnrichmentFieldsTx"); err != nil {
 		return err
 	}
-	return updateEnrichmentFieldsExec(ctx, tx, activityID, fields)
+	return updateEnrichmentFieldsExec(ctx, tx, activityID, "", fields)
 }
 
 // validateAndDedupeSystemModifierActivityIDs validates UUID shape and

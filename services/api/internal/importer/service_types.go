@@ -25,10 +25,10 @@ type ImportMetadata struct {
 	// StoreOriginal, when set and fileID is empty, is invoked by ProcessMultisport
 	// only after duplicate and conflict checks confirm the original must be stored.
 	StoreOriginal func(ctx context.Context) (string, error)
-	// PreserveExistingSport prevents duplicate enrichment or replacement from
-	// modifying an already-stored activity's sport tuple or sport modifiers
-	// (even when sport_type_is_manual is false). The importer queues a sport
-	// conflict instead of overriding another platform's sport.
+	// PreserveExistingSport keeps the specific sport of an already-stored
+	// activity (even when sport_type_is_manual is false). Import data of the
+	// same sport only adds a missing subtype and modifiers. For a different
+	// sport the importer queues a conflict instead of overriding it.
 	PreserveExistingSport bool
 }
 

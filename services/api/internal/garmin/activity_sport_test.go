@@ -478,19 +478,38 @@ func TestActivitiesImporterPreservesManualAndOtherPlatformSportAndDeduplicatesCo
 	}
 }
 
-func TestActivitiesImporterKeepsStoredSportUnlessUnspecified(t *testing.T) {
+func TestActivitiesImporterOnlyAddsMissingSportDetails(t *testing.T) {
 	db, userID := garminGearTestDB(t)
 	ctx := context.Background()
 	start := time.Date(2026, 9, 1, 8, 0, 0, 0, time.UTC)
+	const (
+		generic = typedef.SubSportGeneric
+		road    = typedef.SubSportRoad
+	)
 	cases := []struct {
-		name, sport, subType, platform string
-		wantSport, wantReference       string
-		wantQuestion                   bool
+		name          string
+		stored        string // sport/subtype
+		reference     string // parsed sport/subtype, if not the stored one
+		manual        bool
+		file          typedef.SubSport // subtype of the recorded ride
+		platform      string
+		want          string
+		wantReference string
+		wantModifiers string
+		wantQuestion  bool
 	}{
-		{"other subtype", "cycling", "road", "mountain_biking", "cycling/road", "cycling/road", true},
-		{"missing subtype", "cycling", "", "mountain_biking", "cycling/", "cycling/", false},
-		{"unspecified", "generic", "", "mountain_biking", "cycling/mountain", "cycling/mountain", false},
-		{"unspecified and contradiction", "unknown", "", "hiking", "cycling/", "cycling/", true},
+		{"other subtype", "cycling/road", "", false, generic, "e_bike_mountain", "cycling/road", "cycling/road", "", true},
+		{"missing subtype", "cycling/", "", false, generic, "mountain_biking", "cycling/mountain", "cycling/mountain", "", false},
+		{"missing subtype and electric", "cycling/", "", false, generic, "e_bike_mountain", "cycling/mountain", "cycling/mountain", "electric", false},
+		{"missing electric", "cycling/mountain", "", false, generic, "e_bike_mountain", "cycling/mountain", "cycling/mountain", "electric", false},
+		{"missing indoor", "cycling/", "", false, generic, "indoor_cycling", "cycling/indoor_cycling", "cycling/indoor_cycling", "indoor", false},
+		{"missing virtual", "cycling/", "", false, generic, "virtual_ride", "cycling/", "cycling/", "virtual", false},
+		{"subtype of the file contradicts", "cycling/", "", false, road, "mountain_biking", "cycling/road", "cycling/road", "", true},
+		{"reference of another sport", "cycling/", "hiking/", false, generic, "mountain_biking", "cycling/mountain", "cycling/mountain", "", false},
+		{"chosen by the user", "cycling/", "", true, generic, "e_bike_mountain", "cycling/", "cycling/", "", false},
+		{"other sport", "hiking/", "", false, generic, "e_bike_mountain", "hiking/", "hiking/", "", true},
+		{"unspecified", "generic/", "", false, generic, "mountain_biking", "cycling/mountain", "cycling/mountain", "", false},
+		{"unspecified and contradiction", "unknown/", "", false, generic, "hiking", "cycling/", "cycling/", "", true},
 	}
 	files := map[string][]byte{}
 	var summaries []string
@@ -498,15 +517,18 @@ func TestActivitiesImporterKeepsStoredSportUnlessUnspecified(t *testing.T) {
 	for i, tc := range cases {
 		at := start.AddDate(0, 0, i)
 		garminID := formatInt64(int64(960001 + i))
-		raw := encodeSyntheticSingleActivityFIT(t, at, typedef.SportCycling, typedef.SubSportGeneric)
+		raw := encodeSyntheticSingleActivityFIT(t, at, typedef.SportCycling, tc.file)
 		files["athlete@example.com_"+garminID+".fit"] = raw
 		summaries = append(summaries, `{"activityId":`+garminID+`,"startTimeGmt":`+formatInt64(at.UnixMilli())+`,"activityType":"`+tc.platform+`"}`)
+		if cases[i].reference == "" {
+			cases[i].reference = tc.stored
+		}
 		// The same original proves this is the stored recording. Leave streams
 		// absent so the incoming file is richer and replaces the recorded data.
 		if err := db.Pool.QueryRow(ctx, `
-			INSERT INTO activities (user_id, sport_type, sub_type, parsed_sport_type, parsed_sub_type, started_at, garmin_activity_id, file_hash)
-			VALUES ($1, $2, NULLIF($3, ''), $2, NULLIF($3, ''), $4, $5, $6) RETURNING id::text`,
-			userID, tc.sport, tc.subType, at, int64(960001+i), recordingHash(raw)).Scan(&ids[i]); err != nil {
+			INSERT INTO activities (user_id, sport_type, sub_type, parsed_sport_type, parsed_sub_type, sport_type_is_manual, started_at, garmin_activity_id, file_hash)
+			VALUES ($1, split_part($2, '/', 1), NULLIF(split_part($2, '/', 2), ''), split_part($3, '/', 1), NULLIF(split_part($3, '/', 2), ''), $4, $5, $6, $7) RETURNING id::text`,
+			userID, tc.stored, cases[i].reference, tc.manual, at, int64(960001+i), recordingHash(raw)).Scan(&ids[i]); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -536,20 +558,21 @@ func TestActivitiesImporterKeepsStoredSportUnlessUnspecified(t *testing.T) {
 			t.Fatalf("%s activity count = %d, want %d: %v", strategy, activityCount, len(cases), err)
 		}
 		for i, tc := range cases {
-			var stored, parsed string
+			var stored, parsed, modifiers string
 			var question bool
 			if err := db.Pool.QueryRow(ctx, `
-				SELECT sport_type || '/' || COALESCE(sub_type, ''), parsed_sport_type || '/' || COALESCE(parsed_sub_type, ''), sport_conflict_pending
-				FROM activities WHERE id = $1`, ids[i]).Scan(&stored, &parsed, &question); err != nil {
+				SELECT sport_type || '/' || COALESCE(sub_type, ''), parsed_sport_type || '/' || COALESCE(parsed_sub_type, ''),
+				       concat_ws(' ', CASE WHEN is_electric THEN 'electric' END, CASE WHEN is_indoor THEN 'indoor' END, CASE WHEN is_virtual THEN 'virtual' END),
+				       sport_conflict_pending
+				FROM activities WHERE id = $1`, ids[i]).Scan(&stored, &parsed, &modifiers, &question); err != nil {
 				t.Fatal(err)
 			}
-			want := []any{tc.wantSport, tc.wantReference, tc.wantQuestion}
+			want := []any{tc.want, tc.wantReference, tc.wantModifiers, tc.wantQuestion}
 			if strategy == importer.StrategySkip {
-				before := tc.sport + "/" + tc.subType
-				want = []any{before, before, false}
+				want = []any{tc.stored, tc.reference, "", false}
 			}
-			if got := []any{stored, parsed, question}; !slices.Equal(got, want) {
-				t.Errorf("%s, %s: sport, reference, question = %v, want %v", tc.name, strategy, got, want)
+			if got := []any{stored, parsed, modifiers, question}; !slices.Equal(got, want) {
+				t.Errorf("%s, %s: sport, reference, modifiers, question = %q, want %q", tc.name, strategy, got, want)
 			}
 		}
 	}

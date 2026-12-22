@@ -6,40 +6,50 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/skadia-app/skadia/services/api/internal/activityutil"
 	"github.com/skadia-app/skadia/services/api/internal/model"
+	"github.com/skadia-app/skadia/services/api/internal/sport"
 )
 
 // ReplaceActivityMetrics commits the parser snapshot, pending file identity and
 // governed totals together. It uses the reprocess conversion for every metric,
 // including the distinction between absent and explicitly measured zeroes.
 // The caller holds the post-process lock and has registered the previous gear.
-// When preserveSport is true, the stored sport tuple and sport modifiers are
-// preserved even if sport_type_is_manual is false. The parsed reference then
-// stays as well, so that details a service added to the new data do not reach
-// the activity when it is reprocessed.
+// When preserveSport is true, a specific stored tuple stays authoritative;
+// only agreeing missing details are added. The parsed reference follows those
+// additions so reprocessing cannot introduce a sport the activity did not take
+// over. Manual choices and their modifiers always remain unchanged.
 func (db *DB) ReplaceActivityMetrics(ctx context.Context, userID, id string, data *model.ActivityData, replacedFile, preserveSport bool) error {
-	file := FileTotalsFromData(data)
-	if data.FileFormat != "" {
-		// A stored original retains its format until the new one is linked.
-		file.Origins = file.Origins.OrDefault(data.FileFormat, false)
-	}
-
+	snapshot := *data
 	var change TotalsChange
 	err := db.WithActivityStreamsLock(ctx, id, func(tx pgx.Tx) error {
-		if _, err := loadValueRowsForUpdate(ctx, tx, id); err != nil {
+		stored, err := lockImportedActivity(ctx, tx, userID, id)
+		if err != nil {
 			return err
 		}
-		// Preserve a manual sport tuple and its modifiers (or any existing sport
-		// when the caller requests preservation), and the existing commute
-		// decision even when replacing the effective sport.
-		snapshot := *data
-		var manual bool
-		var storedSport, storedSubType, parsedSport, parsedSubType *string
-		if err := tx.QueryRow(ctx, `SELECT COALESCE(sport_type_is_manual, false), is_commute,
-				sport_type, sub_type, parsed_sport_type, parsed_sub_type
-			FROM activities WHERE id=$1 AND user_id=$2 FOR UPDATE`, id, userID).Scan(&manual, &snapshot.IsCommute,
-			&storedSport, &storedSubType, &parsedSport, &parsedSubType); err != nil {
+		preserveSport = preserveSport && !sport.IsUnspecified(stored.SportType)
+		if preserveSport {
+			stored, _, err = addImportedSportDetails(ctx, tx, stored, data, true)
+			if err != nil {
+				return err
+			}
+		}
+		manual := stored.SportTypeIsManual
+		storedSport, storedSubType := new(stored.SportType), stored.SubType
+		var parsedSport, parsedSubType *string
+		if err := tx.QueryRow(ctx, `SELECT parsed_sport_type,parsed_sub_type FROM activities WHERE id=$1 AND user_id=$2`, id, userID).Scan(&parsedSport, &parsedSubType); err != nil {
 			return err
+		}
+		snapshot.IsCommute = stored.IsCommute
+		keepSport := manual || preserveSport
+		finalSport, finalSub := data.SportType, data.SubType
+		if keepSport {
+			finalSport, finalSub = stored.SportType, derefOr(stored.SubType, "")
+		}
+		activityutil.RecomputeMovingTimeForSport(&snapshot, finalSport, finalSub)
+		file := FileTotalsFromData(&snapshot)
+		if data.FileFormat != "" {
+			file.Origins = file.Origins.OrDefault(data.FileFormat, false)
 		}
 		if parsedSport == nil && !manual {
 			parsedSport, parsedSubType = storedSport, storedSubType
@@ -51,7 +61,6 @@ func (db *DB) ReplaceActivityMetrics(ctx context.Context, userID, id string, dat
 				snapshot.SubType = *parsedSubType
 			}
 		}
-		keepSport := manual || preserveSport
 		query, args := buildActivityMetricsUpdateSQL(id, &snapshot, !keepSport)
 		if _, err := tx.Exec(ctx, query, args...); err != nil {
 			return fmt.Errorf("replace parser metrics: %w", err)
@@ -70,7 +79,6 @@ func (db *DB) ReplaceActivityMetrics(ctx context.Context, userID, id string, dat
 		}
 		// The incoming streams are installed by PostProcess. Do not compare
 		// the new file values against the displaced stream.
-		var err error
 		change, err = db.ApplyActivityTotalsTx(ctx, tx, id, TotalsOptions{
 			File: file, ReplacedFile: replacedFile, SkipCheck: true,
 		})
@@ -79,6 +87,7 @@ func (db *DB) ReplaceActivityMetrics(ctx context.Context, userID, id string, dat
 	if err != nil {
 		return err
 	}
+	data.MovingTimeS, data.TotalsOrigins = snapshot.MovingTimeS, snapshot.TotalsOrigins
 	data.ImportPendingHash = data.FileHash
 	return db.AfterTotalsChange(ctx, change)
 }

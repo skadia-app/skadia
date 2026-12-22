@@ -1051,11 +1051,11 @@ func (s *Service) processDuplicate(ctx context.Context, userID, id string, data 
 			return nil, fmt.Errorf("compare stream richness: %w", err)
 		}
 		if richness <= 0 {
-			count, err := enrichActivity(ctx, s.DB, id, existing, data, meta.PreserveExistingSport)
+			enriched, err := s.enrichStoredActivity(ctx, existing, data, meta.PreserveExistingSport)
 			if err != nil {
 				return nil, fmt.Errorf("enrich duplicate: %w", err)
 			}
-			if count > 0 {
+			if enriched {
 				result.Status = "enriched"
 			}
 
@@ -1076,6 +1076,18 @@ func (s *Service) processDuplicate(ctx context.Context, userID, id string, data 
 // metadata enrichment brings gear without a new stream. Keep user assignments
 // and refresh all items without delivering gear rules.
 func (s *Service) finishMetadataImport(ctx context.Context, userID string, result *ActivityResult, meta ImportMetadata, data *model.ActivityData) (*ActivityResult, error) {
+	before := result.Stored
+	if before == nil {
+		var err error
+		before, err = s.DB.GetActivity(ctx, result.ActivityID)
+		if err != nil {
+			return nil, fmt.Errorf("read metadata snapshot: %w", err)
+		}
+	}
+	// Refresh from the final committed row, including gear, even if a later
+	// metadata step reports an error after another step has committed.
+	defer s.reconcileStoredActivity(ctx, before)
+
 	if len(data.ImportGearIDs) == 0 {
 		return result, nil
 	}
