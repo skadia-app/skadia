@@ -190,13 +190,35 @@ func (db *DB) RetryPhotosWithoutEmbedding(ctx context.Context, userID string) ([
 	return photos, nil
 }
 
-func (db *DB) ActivityPhotoExistsByHash(ctx context.Context, userID, hash string) (bool, error) {
-	var exists bool
-	err := db.Pool.QueryRow(ctx,
-		`SELECT EXISTS(SELECT 1 FROM activity_photos WHERE user_id = $1 AND file_hash = $2)`,
-		userID, hash,
-	).Scan(&exists)
-	return exists, err
+// ActivityPhotoHashesBySize returns the file hashes of the user's photos,
+// grouped by file size. A file whose size is missing here cannot be a copy of
+// a stored photo, so callers need not read it.
+func (db *DB) ActivityPhotoHashesBySize(ctx context.Context, userID string) (map[int64]map[string]struct{}, error) {
+	rows, err := db.Pool.Query(ctx,
+		`SELECT DISTINCT file_size_bytes, file_hash FROM activity_photos WHERE user_id = $1 AND file_hash IS NOT NULL`,
+		userID,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("list photo hashes: %w", err)
+	}
+	defer rows.Close()
+
+	hashes := make(map[int64]map[string]struct{})
+	for rows.Next() {
+		var size int64
+		var hash string
+		if err := rows.Scan(&size, &hash); err != nil {
+			return nil, fmt.Errorf("scan photo hash: %w", err)
+		}
+		if hashes[size] == nil {
+			hashes[size] = make(map[string]struct{})
+		}
+		hashes[size][hash] = struct{}{}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("list photo hashes: %w", err)
+	}
+	return hashes, nil
 }
 
 // PhotoFeedRow ist ein internes Scan-Ziel für ListPhotoFeed.
