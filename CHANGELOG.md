@@ -58,6 +58,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - The average power of merged activities counts every point in time once, even if the recording has several entries for it.
 - The power curve in the training analysis counts freewheeling and pauses. Before, it joined the pedalling sections without the time in between, which made longer durations too high. It also leaves out the parts of a recording that were trimmed off.
 - GPX downloads of planned routes with several segments contain the right elevations. Before, every segment started with the elevations of the route's start.
+- The highlights for forest, protected areas and difficulty start at the right point on routes with several segments. Routes that are already saved need a recalculation.
 - Saving a route after removing a waypoint no longer gives a later waypoint the name of a removed one, or a segment the approach and elevations of another.
 - The API returns the correct `route_schema_version` after creating or changing a route. After saving changes to an existing route, the route planner no longer treats it as one in an old format.
 - Your own map overlays keep their place in the layer list when the map is opened again.
