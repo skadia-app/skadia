@@ -912,6 +912,7 @@ has_switch web && refuse_channel web
 has_switch editor && refuse_channel editor
 has_opt recover && refuse_channel recover
 has_opt attach && refuse_channel attach
+stack_min=0
 case "$CMD" in
     "pr edit"|"issue edit")
         n_edit=0
@@ -981,6 +982,7 @@ case "$CMD" in
             [[ ${BASH_REMATCH[2]} = . || ${BASH_REMATCH[2]} = .. ]]; then
             refuse "$route_error" "$route_fix"
         fi
+        api_repo="${BASH_REMATCH[1]}/${BASH_REMATCH[2]}"
         route="${BASH_REMATCH[3]}"
         async_merge=0
         if [[ $API_METHOD = PUT && $route =~ ^pulls/[1-9][0-9]*/merge$ ]]; then
@@ -999,8 +1001,16 @@ case "$CMD" in
             fields="labels[]"
         elif [[ $API_METHOD = POST && $explicit = 1 && $route = stacks ]]; then
             fields="pull_requests[]"
-            stack_fix="use --method POST and repeat -F 'pull_requests[]=NUMBER' in stack order"
-            declare -A stack_numbers=()
+            stack_min=2
+        elif [[ $API_METHOD = POST && $explicit = 1 && $route =~ ^stacks/([1-9][0-9]*)/add$ ]]; then
+            [ "${BASH_REMATCH[1]}" -gt 0 ] 2>/dev/null || refuse "$route_error" "$route_fix"
+            # Appending is available only for the explicitly registered repository.
+            [[ $NREG = 1 && $api_repo = "$SLUG" ]] ||
+                refuse "stack additions require the registered repository" "use its literal owner/repository path"
+            [[ -z ${GH_HOST:-} || $GH_HOST = github.com ]] ||
+                refuse "unsupported stack host" "use github.com for stack additions"
+            fields="pull_requests[]"
+            stack_min=1
         elif [[ $API_METHOD = DELETE && $route =~ ^git/refs/heads/([a-zA-Z0-9_./+-]+)$ ]]; then
             API_BRANCH="${BASH_REMATCH[1]}"
             git check-ref-format "refs/heads/$API_BRANCH" || refuse "$route_error" "$route_fix"
@@ -1008,13 +1018,17 @@ case "$CMD" in
         else
             refuse "$route_error" "$route_fix"
         fi
+        if ((stack_min > 0)); then
+            stack_fix="use --method POST and repeat -F 'pull_requests[]=NUMBER' in stack order"
+            declare -A stack_numbers=()
+        fi
         for ((m = 0; m < ${#OPT_NAME[@]}; m++)); do
             case "${OPT_NAME[m]}" in
                 field|raw-field) ;;
                 method) continue ;;
                 *)
                     [ "$async_merge" = 0 ] || refuse "unsupported async merge option" "$async_fix"
-                    [ "$route" != stacks ] || refuse "unsupported stack option" "$stack_fix"
+                    [ "$stack_min" = 0 ] || refuse "unsupported stack option" "$stack_fix"
                     continue ;;
             esac
             pair="${OPT_VAL[m]}"
@@ -1033,7 +1047,7 @@ case "$CMD" in
                     merge_method) [[ $value =~ ^(merge|rebase|squash)$ ]] || refuse "invalid merge method" "$async_fix" ;;
                 esac
                 async_fields[$key]=1
-            elif [ "$route" = stacks ]; then
+            elif ((stack_min > 0)); then
                 # Require typed fields. The test builtin also rejects integer overflow.
                 if [[ ${OPT_NAME[m]} != field || ! $value =~ ^[1-9][0-9]*$ ]] || ! [ "$value" -gt 0 ] 2>/dev/null; then
                     refuse "stack entries require typed positive integers" "$stack_fix"
@@ -1047,8 +1061,10 @@ case "$CMD" in
         if [[ $async_merge = 1 && ${#async_fields[@]} -ne 2 ]]; then
             refuse "async merge requires both sha and merge_method" "$async_fix"
         fi
-        if [[ $route = stacks && ${#stack_numbers[@]} -lt 2 ]]; then
+        if [[ $stack_min = 2 && ${#stack_numbers[@]} -lt 2 ]]; then
             refuse "a stack needs at least two pull requests" "$stack_fix"
+        elif [[ $stack_min = 1 && ${#stack_numbers[@]} -lt 1 ]]; then
+            refuse "adding to a stack needs at least one pull request" "$stack_fix"
         fi ;;
 esac
 
@@ -1272,6 +1288,9 @@ engine public-body "$W/body.rec"
 engine commit-message "$W/cm.rec"
 engine ref-name "$W/ref.rec"
 [ "$BLOCKED" = 0 ] || exit 1
+
+# Bind validated stack additions even when the client has a different default host.
+if [[ ${stack_min:-0} = 1 ]]; then export GH_HOST=github.com; fi
 
 # No interactive input after the scan.
 export GH_PROMPT_DISABLED=1
