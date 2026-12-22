@@ -4,10 +4,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/netip"
 	"reflect"
 	"slices"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/skadia-app/skadia/services/api/internal/outbound"
 )
 
 // MapLayerFields are the settings that map layers of the instance and map
@@ -32,6 +35,9 @@ type MapLayerFields struct {
 	BoundsEast  *float64 `json:"bounds_east,omitempty"`
 	BoundsNorth *float64 `json:"bounds_north,omitempty"`
 
+	// The Skadia server loads the tiles and passes them on. Raster tiles only.
+	ProxyThroughBackend bool `json:"proxy_through_backend"`
+
 	DefaultOpacity int16 `json:"default_opacity"`
 	Enabled        bool  `json:"enabled"`
 	SortOrder      int32 `json:"sort_order"`
@@ -45,6 +51,13 @@ const (
 	InstanceMapLayer MapLayerScope = iota
 	OwnMapLayer
 )
+
+func (s MapLayerScope) String() string {
+	if s == OwnMapLayer {
+		return "own"
+	}
+	return "instance"
+}
 
 // newMapLayerDefaults are the settings of a new layer that does not name them.
 var newMapLayerDefaults = map[MapLayerScope]MapLayerFields{
@@ -170,6 +183,10 @@ var (
 		boundsField("bounds_south", mapLayerMaxLatitude, func(f *MapLayerFields) **float64 { return &f.BoundsSouth }),
 		boundsField("bounds_east", mapLayerMaxLongitude, func(f *MapLayerFields) **float64 { return &f.BoundsEast }),
 		boundsField("bounds_north", mapLayerMaxLatitude, func(f *MapLayerFields) **float64 { return &f.BoundsNorth }),
+		{
+			name: "proxy_through_backend", code: "invalid_proxy", rule: "must be true or false",
+			ref: func(f *MapLayerFields) any { return &f.ProxyThroughBackend },
+		},
 		{
 			name: "default_opacity", code: "invalid_opacity", rule: "must be an integer between 0 and 100",
 			ref:   func(f *MapLayerFields) any { return &f.DefaultOpacity },
@@ -402,6 +419,8 @@ var mapLayerRules = []mapLayerRule{
 		return nil
 	}},
 	{mapLayerBoundsFields, checkMapLayerBounds},
+	{[]string{"source_kind", "proxy_through_backend"}, checkProxyKind},
+	{[]string{"url_template", "proxy_through_backend"}, checkDirectAddress},
 }
 
 func incompleteBounds(missing string) error {
@@ -480,9 +499,47 @@ func checkAddressKind(f *MapLayerFields, _ MapLayerScope) error {
 		errors.New("url_template/style_url must match source_kind: raster_tiles needs url_template, vector_style needs style_url, protomaps_offline needs neither")}
 }
 
+func checkProxyKind(f *MapLayerFields, scope MapLayerScope) error {
+	switch {
+	case !f.ProxyThroughBackend:
+		return nil
+	case f.SourceKind != "raster_tiles":
+		return &MapLayerFieldError{"proxy_through_backend", "proxy_requires_raster",
+			errors.New("only raster_tiles can be loaded through the Skadia server")}
+	case scope == OwnMapLayer:
+		return &MapLayerFieldError{"proxy_through_backend", "proxy_target_not_allowed",
+			errors.New("layers of users cannot be loaded through the Skadia server")}
+	}
+	return nil
+}
+
+// checkDirectAddress refuses addresses that only the Skadia server could load:
+// plain http and private IP addresses. Whether it may is checked once the layer
+// asks for it. A name that leads to a private address is left to the check of
+// the address.
+func checkDirectAddress(f *MapLayerFields, scope MapLayerScope) error {
+	if f.URLTemplate == nil || f.ProxyThroughBackend || scope == OwnMapLayer {
+		return nil
+	}
+	servers, err := tileTemplateServers(*f.URLTemplate, true)
+	if err != nil {
+		return nil //nolint:nilerr // the check of the address reports the form
+	}
+	for _, server := range servers {
+		addr, _ := netip.ParseAddr(server.Host)
+		if server.Scheme == "http" || outbound.Private.Contain(addr) {
+			return &MapLayerFieldError{"proxy_through_backend", "proxy_required",
+				errors.New("an http address or a private IP address needs proxy_through_backend")}
+		}
+	}
+	return nil
+}
+
 // LayerAddressValidator checks the form of an address and the servers it names.
 type LayerAddressValidator interface {
 	URLTemplate(tpl string) error
+	// ProxiedURLTemplate is URLTemplate for a layer the Skadia server loads.
+	ProxiedURLTemplate(tpl string) error
 	StyleURL(style string) error
 }
 
@@ -491,7 +548,11 @@ type LayerAddressValidator interface {
 // server cannot be resolved can still be renamed or switched off.
 func (f *MapLayerFields) checkAddresses(validator LayerAddressValidator) error {
 	if f.URLTemplate != nil {
-		if err := validator.URLTemplate(*f.URLTemplate); err != nil {
+		check := validator.URLTemplate
+		if f.ProxyThroughBackend {
+			check = validator.ProxiedURLTemplate
+		}
+		if err := check(*f.URLTemplate); err != nil {
 			return &MapLayerFieldError{"url_template", layerAddressErrorCode(err, "invalid_url"), err}
 		}
 	}
@@ -510,6 +571,10 @@ func layerAddressErrorCode(err error, fallback string) string {
 	switch {
 	case errors.Is(err, ErrPrivateIPBlocked), errors.Is(err, ErrBlockedHostname):
 		return "private_address_blocked"
+	case errors.Is(err, ErrProxyTargetBlocked):
+		return "proxy_target_blocked"
+	case errors.Is(err, ErrProxyTargetNotAllowed):
+		return "proxy_target_not_allowed"
 	case errors.Is(err, ErrHostResolutionFailed):
 		return "host_resolution_failed"
 	case errors.Is(err, ErrHTTPSRequired):

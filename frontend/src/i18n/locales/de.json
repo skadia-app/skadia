@@ -291,11 +291,17 @@
       "min": "Min. Zoom",
       "max": "Max. Zoom"
     },
+    "proxy": {
+      "label": "Über Skadia laden",
+      "hint": "Für Server, die nur http anbieten, im Heimnetz stehen oder keinen Abruf durch den Browser erlauben. Der Anbieter sieht dann die Adresse deines Skadia-Servers; seine Nutzungsbedingungen gelten auch dafür. Server im Heimnetz oder mit http müssen in der Umgebungsvariable {{variable}} stehen."
+    },
     "saveErrors": {
       "host_resolution_failed": "Der Kartenserver konnte nicht gefunden werden. Prüfe die Adresse oder versuche es später erneut.",
       "name_too_long": "Der Name ist zu lang (höchstens 200 Zeichen)",
       "attribution_too_long": "Die Attribution ist zu lang (höchstens 500 Zeichen)",
-      "invalid_zoom_range": "Die Zoomstufen müssen ganze Zahlen von 0 bis 24 sein, und die kleinste darf nicht über der größten liegen. Quadkey-Adressen beginnen bei Zoomstufe 1; die höchste Zoomstufe muss daher mindestens 1 sein."
+      "invalid_zoom_range": "Die Zoomstufen müssen ganze Zahlen von 0 bis 24 sein, und die kleinste darf nicht über der größten liegen. Quadkey-Adressen beginnen bei Zoomstufe 1; die höchste Zoomstufe muss daher mindestens 1 sein.",
+      "proxy_target_not_allowed": "Skadia darf von diesem Server nicht laden. Trage ihn in die Umgebungsvariable MAP_PROXY_ALLOWED_ENDPOINTS ein und starte Skadia neu",
+      "proxy_target_blocked": "Skadia lädt nie vom eigenen Rechner, aus den eigenen Containern oder von technischen Adressen wie 169.254.169.254. Verwende die Adresse des Servers im Heimnetz"
     },
     "tileSize": {
       "label": "Kachelgröße",
@@ -330,6 +336,7 @@
       "credentials_in_url": "Die Adresse darf keinen Benutzernamen und kein Passwort enthalten",
       "unsupported_projection": "Der Kartendienst muss die Projektion EPSG:3857 verwenden. Stelle sie in der Adresse ein (CRS, SRS, bboxSR und imageSR)",
       "https_required": "Die Adresse muss mit https:// beginnen",
+      "proxy_required": "Der Browser kann diese Adresse nicht laden. Schalte „Über Skadia laden“ ein oder verwende eine öffentliche Adresse mit https://",
       "invalid_url": "Die Adresse ist ungültig"
     },
     "address": {
@@ -347,6 +354,14 @@
       "testNoImageUnknown": "Der Server antwortet, aber nicht mit einem Bild, das die Karte anzeigen kann.",
       "testImageFormat": "Der Server liefert ein Bildformat, das die Karte nicht anzeigen kann ({{contentType}}).",
       "testUnreachable": "Der Server ist nicht erreichbar oder erlaubt keinen direkten Abruf durch den Browser.",
+      "testNoAnswer": "Der Kartenserver antwortet Skadia nicht. Prüfe die Adresse und ob der Server läuft.",
+      "testBusy": "Skadia lädt gerade zu viele Kacheln. Versuche es gleich noch einmal.",
+      "testCertificate": "Der Kartenserver hat kein gültiges Zertifikat. Im Heimnetz kannst du stattdessen eine Adresse mit http:// verwenden.",
+      "testSkadiaUnreachable": "Skadia ist gerade nicht erreichbar oder antwortet zu langsam. Versuche es noch einmal.",
+      "testNoHttps": "Der Kartenserver bietet kein https an. Verwende eine Adresse mit http://.",
+      "testRedirect": "Der Kartenserver leitet auf eine andere Adresse weiter. Trage die Zieladresse direkt ein.",
+      "testTooLarge": "Die Kachel ist zu groß (mehr als 5 MB).",
+      "testSaveFirst": "Skadia testet die gespeicherte Karte. Speichere sie zuerst und schalte sie ein.",
       "serverHint": "{s} steht für mehrere Server. Schreibe stattdessen deren Namen, zum Beispiel {switch:a,b,c}",
       "helpTitle": "Welche Adressen funktionieren?",
       "helpTiles": "Kachelserver: {z}, {x} und {y} stehen für Zoom, Spalte und Zeile, {-y} für eine von unten gezählte Zeile, {quadkey} für einen Kachelschlüssel. Adressen aus anderen Kartenprogrammen übersetzt Skadia beim Einfügen, soweit möglich.",

@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
-	"strings"
 	"sync/atomic"
 	"time"
 
@@ -29,32 +28,6 @@ var errPlainHTTPNotAllowlisted = errors.New("plain HTTP webhooks require an allo
 const webhookNever = outbound.Invalid | outbound.Unspecified | outbound.Loopback |
 	outbound.LinkLocal | outbound.Metadata | outbound.Multicast | outbound.Transition
 
-// webhookServiceHostnames are compose/service names of the Skadia stack.
-// Webhooks must never target them, even when an admin lists them.
-var webhookServiceHostnames = map[string]struct{}{
-	"postgres": {},
-	"garage":   {},
-	"nats":     {},
-	"api":      {},
-	"ml":       {},
-	"brouter":  {},
-	"martin":   {},
-	"tiles":    {},
-	"proxy":    {},
-	"litellm":  {},
-	"ollama":   {},
-}
-
-// isForbiddenWebhookHostname reports whether a canonical hostname must never
-// be used as a webhook target: localhost names and internal service names.
-func isForbiddenWebhookHostname(canonicalHost string) bool {
-	if canonicalHost == "localhost" || strings.HasSuffix(canonicalHost, ".localhost") {
-		return true
-	}
-	_, internal := webhookServiceHostnames[canonicalHost]
-	return internal
-}
-
 // ParseWebhookEndpointPolicy parses the WEBHOOK_ALLOWED_ENDPOINTS value: targets
 // that the address checks would otherwise reject (private networks, plain-HTTP
 // endpoints). See outbound.Allowlist for the syntax.
@@ -62,7 +35,7 @@ func ParseWebhookEndpointPolicy(raw string) (*outbound.Allowlist, error) {
 	return outbound.ParseAllowlist(raw, outbound.AllowlistRules{
 		Variable:      "WEBHOOK_ALLOWED_ENDPOINTS",
 		Never:         webhookNever,
-		ForbiddenHost: isForbiddenWebhookHostname,
+		ForbiddenHost: outbound.IsInternalName,
 	})
 }
 
@@ -106,7 +79,7 @@ func newWebhookSender(policy *outbound.Allowlist, lookup outbound.LookupFunc, di
 }
 
 func checkWebhookHost(host string) error {
-	if isForbiddenWebhookHostname(host) {
+	if outbound.IsInternalName(host) {
 		return fmt.Errorf("webhook host %q is not allowed", host)
 	}
 	return nil

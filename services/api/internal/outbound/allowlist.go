@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -180,6 +181,16 @@ func parsePort(s string) (uint16, error) {
 // Empty reports whether the allowlist allows nothing.
 func (a *Allowlist) Empty() bool {
 	return a == nil || (len(a.hosts) == 0 && len(a.prefixes) == 0)
+}
+
+// MayAllow reports whether Allows can be true for some address of the host, so
+// that a name without any matching entry needs no lookup.
+func (a *Allowlist) MayAllow(canonicalHost string, port uint16) bool {
+	if a.Empty() {
+		return false
+	}
+	_, named := a.hosts[hostPort{host: canonicalHost, port: port}]
+	return named || slices.ContainsFunc(a.prefixes, func(pp prefixPort) bool { return pp.port == port })
 }
 
 // Allows reports whether the target is covered by the allowlist, either via

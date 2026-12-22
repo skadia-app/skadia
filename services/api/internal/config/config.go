@@ -99,6 +99,9 @@ type Config struct {
 	MLCallbackSecret string // shared secret for ML callbacks
 	MLLLMBrokerToken string // token for ML-to-API broker calls; defaults to MLCallbackSecret
 
+	// Map tile proxy
+	MapProxyAllowedEndpoints string // comma-separated allowlist of internal and plain-HTTP map servers and of those for layers of users
+
 	// Automation webhooks
 	WebhookAllowedEndpoints string // comma-separated admin allowlist for private/plain-HTTP webhook targets
 
@@ -290,7 +293,8 @@ func Load() (*Config, error) {
 		MLCallbackSecret: getSecret("ML_CALLBACK_SECRET", ""),
 		MLLLMBrokerToken: getSecret("ML_LLM_BROKER_TOKEN", ""),
 
-		WebhookAllowedEndpoints: strings.TrimSpace(os.Getenv("WEBHOOK_ALLOWED_ENDPOINTS")),
+		MapProxyAllowedEndpoints: strings.TrimSpace(os.Getenv("MAP_PROXY_ALLOWED_ENDPOINTS")),
+		WebhookAllowedEndpoints:  strings.TrimSpace(os.Getenv("WEBHOOK_ALLOWED_ENDPOINTS")),
 
 		BRouterURL:       os.Getenv("BROUTER_URL"),
 		MartinURL:        getEnvDefault("MARTIN_URL", "http://martin:3000"),

@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -21,7 +22,9 @@ import (
 )
 
 // GetMapLayers — public (any authenticated user).
-// Returns only enabled layers so users never see disabled URLs.
+// Returns only enabled layers so users never see disabled URLs. A layer that is
+// loaded through the Skadia server comes without its address, which may name an
+// internal server.
 // Returns { layers: [...], system_visibility: { key: {...}, ... } }.
 func (h *Handler) GetMapLayers(w http.ResponseWriter, r *http.Request) {
 	h.getMapLayersInternal(w, r, false)
@@ -39,6 +42,18 @@ func (h *Handler) getMapLayersInternal(w http.ResponseWriter, r *http.Request, i
 	if err != nil {
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "database error", r.URL.Path)
 		return
+	}
+	for i := range layers {
+		layer := &layers[i]
+		if !layer.ProxyThroughBackend {
+			continue
+		}
+		if h.MapProxy != nil {
+			layer.TileVersion = h.MapProxy.Version(model.InstanceMapLayer, layer.ID, &layer.MapLayerFields)
+		}
+		if !includeDisabled {
+			layer.URLTemplate = nil
+		}
 	}
 	vis, err := h.DB.ListSystemLayerVisibility(r.Context())
 	if err != nil {
@@ -79,7 +94,7 @@ func (h *Handler) CreateMapLayer(w http.ResponseWriter, r *http.Request) {
 	}
 	err := applyRequiredCapability(&m, body)
 	if err == nil {
-		m.MapLayerFields, err = model.NewMapLayerFields(model.InstanceMapLayer, body, model.NewLayerAddress{Context: r.Context()})
+		m.MapLayerFields, err = model.NewMapLayerFields(model.InstanceMapLayer, body, h.newLayerAddress(r.Context(), model.InstanceMapLayer))
 	}
 	if err != nil {
 		writeMapLayerSaveError(w, r, err)
@@ -108,7 +123,8 @@ func (h *Handler) CreateMapLayer(w http.ResponseWriter, r *http.Request) {
 }
 
 // PatchMapLayer — admin only. Honors X-If-Match-Updated-At for concurrent-edit detection.
-// For url_template / style_url changes the header is REQUIRED (428 otherwise).
+// For url_template / style_url / proxy_through_backend changes the header is
+// REQUIRED (428 otherwise).
 func (h *Handler) PatchMapLayer(w http.ResponseWriter, r *http.Request) {
 	id, err := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
 	if err != nil {
@@ -147,15 +163,16 @@ func (h *Handler) PatchMapLayer(w http.ResponseWriter, r *http.Request) {
 	patch, err := model.PrepareMapLayerPatch(model.InstanceMapLayer, body, func() (model.MapLayerFields, error) {
 		stored, err := h.DB.GetMapLayer(r.Context(), id)
 		return stored.MapLayerFields, err
-	}, model.NewLayerAddress{Context: r.Context()})
+	}, h.newLayerAddress(r.Context(), model.InstanceMapLayer))
 	if err != nil {
 		writeMapLayerSaveError(w, r, err)
 		return
 	}
-	// url_template / style_url changes require the header so two admins don't clobber each other.
+	// Changes of the server a layer loads from require the header so two admins
+	// don't clobber each other.
 	if patch.ChangesAddress() && ifMatch == nil {
 		httputil.WriteJSON(w, http.StatusPreconditionRequired,
-			mapLayerErrBody("if_match_required", "PATCH on url_template/style_url requires X-If-Match-Updated-At header"))
+			mapLayerErrBody("if_match_required", "PATCH on url_template, style_url or proxy_through_backend requires X-If-Match-Updated-At header"))
 		return
 	}
 	err = h.DB.UpdateMapLayer(r.Context(), id, ifMatch, func(m *model.MapLayer) error {
@@ -238,6 +255,17 @@ func (h *Handler) BulkSortMapLayers(w http.ResponseWriter, r *http.Request) {
 }
 
 // ─── helpers ─────────────────────────────────────────────────────────────────
+
+// newLayerAddress returns the check for a new or changed address of a layer.
+func (h *Handler) newLayerAddress(ctx context.Context, scope model.MapLayerScope) model.NewLayerAddress {
+	address := model.NewLayerAddress{Context: ctx}
+	if h.MapProxy != nil {
+		address.ProxyTarget = func(ctx context.Context, server model.TileServer) error {
+			return h.MapProxy.CheckTarget(ctx, scope, server)
+		}
+	}
+	return address
+}
 
 func mapLayerErrBody(code, msg string) map[string]any {
 	return map[string]any{"error": code, "message": msg}

@@ -291,11 +291,17 @@
       "min": "Zoom min.",
       "max": "Zoom max."
     },
+    "proxy": {
+      "label": "Carica tramite Skadia",
+      "hint": "Per i server che offrono solo http, si trovano nella rete domestica o non consentono il caricamento dal browser. Il fornitore vede allora l'indirizzo del tuo server Skadia; le sue condizioni d'uso valgono anche in questo caso. I server nella rete domestica o con http devono essere elencati nella variabile d'ambiente {{variable}}."
+    },
     "saveErrors": {
       "host_resolution_failed": "Impossibile trovare il server delle mappe. Controlla l’indirizzo o riprova più tardi.",
       "name_too_long": "Il nome è troppo lungo (al massimo 200 caratteri)",
       "attribution_too_long": "L'attribuzione è troppo lunga (al massimo 500 caratteri)",
-      "invalid_zoom_range": "I livelli di zoom devono essere numeri interi da 0 a 24 e il minimo non deve superare il massimo. Gli indirizzi quadkey iniziano dal livello di zoom 1, quindi lo zoom massimo deve essere almeno 1."
+      "invalid_zoom_range": "I livelli di zoom devono essere numeri interi da 0 a 24 e il minimo non deve superare il massimo. Gli indirizzi quadkey iniziano dal livello di zoom 1, quindi lo zoom massimo deve essere almeno 1.",
+      "proxy_target_not_allowed": "Skadia non può caricare da questo server. Aggiungilo alla variabile d'ambiente MAP_PROXY_ALLOWED_ENDPOINTS e riavvia Skadia",
+      "proxy_target_blocked": "Skadia non carica mai dal proprio computer, dai propri container o da indirizzi tecnici come 169.254.169.254. Usa l'indirizzo del server nella rete domestica"
     },
     "tileSize": {
       "label": "Dimensione dei riquadri",
@@ -330,6 +336,7 @@
       "credentials_in_url": "L'indirizzo non deve contenere nome utente o password",
       "unsupported_projection": "Il servizio cartografico deve usare la proiezione EPSG:3857. Impostala nell'indirizzo (CRS, SRS, bboxSR e imageSR)",
       "https_required": "L'indirizzo deve iniziare con https://",
+      "proxy_required": "Il browser non può caricare questo indirizzo. Attiva «Carica tramite Skadia» o usa un indirizzo pubblico con https://",
       "invalid_url": "L'indirizzo non è valido"
     },
     "address": {
@@ -347,6 +354,14 @@
       "testNoImageUnknown": "Il server risponde, ma non con un'immagine che la mappa possa mostrare.",
       "testImageFormat": "Il server restituisce un formato di immagine che la mappa non può mostrare ({{contentType}}).",
       "testUnreachable": "Il server non è raggiungibile o non consente il caricamento diretto dal browser.",
+      "testNoAnswer": "Il server delle mappe non risponde a Skadia. Controlla l'indirizzo e che il server sia in funzione.",
+      "testBusy": "Skadia sta caricando troppi riquadri. Riprova tra poco.",
+      "testCertificate": "Il server delle mappe non ha un certificato valido. Nella rete domestica puoi usare invece un indirizzo con http://.",
+      "testSkadiaUnreachable": "Skadia non è raggiungibile al momento o risponde troppo lentamente. Riprova.",
+      "testNoHttps": "Il server delle mappe non offre https. Usa un indirizzo con http://.",
+      "testRedirect": "Il server delle mappe reindirizza a un altro indirizzo. Inserisci direttamente l'indirizzo di destinazione.",
+      "testTooLarge": "Il riquadro è troppo grande (più di 5 MB).",
+      "testSaveFirst": "Skadia prova la mappa salvata. Prima salvala e attivala.",
       "serverHint": "{s} indica più server. Scrivi invece i loro nomi, per esempio {switch:a,b,c}",
       "helpTitle": "Quali indirizzi funzionano?",
       "helpTiles": "Server di riquadri: {z}, {x} e {y} indicano zoom, colonna e riga, {-y} una riga contata dal basso, {quadkey} una chiave del riquadro. Quando incolli un indirizzo da un altro programma di mappe, Skadia lo traduce per quanto possibile.",

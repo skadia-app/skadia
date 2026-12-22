@@ -153,6 +153,7 @@ const TILE_TEMPLATE_ERROR_CODES = [
   'credentials_in_url',
   'unsupported_projection',
   'https_required',
+  'proxy_required',
   'invalid_url',
 ] as const
 
@@ -214,15 +215,16 @@ function hasOtherProjection(address: URL): boolean {
 // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are what it looks for
 const AMBIGUOUS_CHARACTERS = /[\\\x00-\x1f\x7f]|%(?![0-9a-f]{2})/i
 
-/** Host name and port, without characters that a host name cannot contain. */
-const HOST = /^https:\/\/(?:\[[0-9a-f:.]+\]|(?!\.+(?::|[/?#]|$))[^\s[\]:%<>^|"`/?#]+)(?::[0-9]*)?(?:[/?#]|$)/i
+/** Host name and port, without characters that a host name cannot contain and without port 0. */
+const HOST =
+  /^https?:\/\/(?:\[[0-9a-f:.]+\]|(?!\.+(?::|[/?#]|$))[^\s[\]:%<>^|"`/?#]+)(?::(?!0+(?:[/?#]|$))[0-9]*)?(?:[/?#]|$)/i
 
-function checkAddress(template: string): TileTemplateErrorCode | null {
+function checkAddress(template: string, proxied: boolean | undefined): TileTemplateErrorCode | null {
   const [, scheme, host] = template.match(/^(https?):\/\/(?=[^/])([^/\\?#]*)/i) ?? []
   if (scheme === undefined) return 'invalid_url'
   if (host.match(PLACEHOLDER)?.some(placeholder => !isSwitch(placeholder))) return 'placeholder_in_host'
   if (host.includes('@')) return 'credentials_in_url'
-  if (scheme.toLowerCase() === 'http') return 'https_required'
+  if (scheme.toLowerCase() === 'http' && !proxied) return proxied === undefined ? 'https_required' : 'proxy_required'
   if (AMBIGUOUS_CHARACTERS.test(template)) return 'invalid_url'
   const samples = expandSwitch(template).map(server => fillTileTemplate(server, { z: 1, x: 0, y: 0 }, TILE_SIZE) ?? '')
   if (!samples.every(sample => HOST.test(sample) && URL.canParse(sample))) return 'invalid_url'
@@ -233,30 +235,39 @@ function checkAddress(template: string): TileTemplateErrorCode | null {
 
 /**
  * Checks the form of a new or changed tile address. Whether its server may be
- * used is decided by the API.
+ * used is decided by the API. `proxied` tells whether the Skadia server loads
+ * the tiles, which it can also do over http; undefined when that is no choice.
  */
-export function tileTemplateError(address: string): TileTemplateErrorCode | null {
+export function tileTemplateError(address: string, proxied?: boolean): TileTemplateErrorCode | null {
   const template = address.trim()
   // Characters, not UTF-16 units, like the API and the database.
   if ([...template].length > MAX_LENGTH) return 'url_template_too_long'
   const placeholders = template.match(PLACEHOLDER) ?? []
   const addressing = tileAddressingPart(template).match(PLACEHOLDER) ?? []
-  return checkPlaceholders(placeholders, template) ?? checkAddressing(addressing) ?? checkAddress(template)
+  return checkPlaceholders(placeholders, template) ?? checkAddressing(addressing) ?? checkAddress(template, proxied)
+}
+
+/** A tile address and who loads from it. */
+export interface TileSourceChoice {
+  url_template?: string | null
+  /** Undefined when it is no choice. */
+  proxy_through_backend?: boolean
 }
 
 /**
  * Checks the address in a layer form as it will be saved: the form translates
- * other notations when the field is left. The address the layer already has
- * stays valid even if a new one would not be. Null while nothing is entered.
+ * other notations when the field is left. What the layer already has stays
+ * valid even if a new address would not be. Null while nothing is entered.
  */
 export function changedTileTemplateError(
-  address: string,
-  storedAddress: string | null | undefined,
+  form: TileSourceChoice,
+  stored: TileSourceChoice | null | undefined,
 ): TileTemplateErrorCode | null {
-  const entered = address.trim()
-  return entered === '' || entered === storedAddress?.trim()
-    ? null
-    : tileTemplateError(translateTileTemplate(entered).template)
+  const entered = form.url_template?.trim() ?? ''
+  const proxied = form.proxy_through_backend
+  const unchanged =
+    entered === stored?.url_template?.trim() && (proxied === undefined || proxied === stored.proxy_through_backend)
+  return entered === '' || unchanged ? null : tileTemplateError(translateTileTemplate(entered).template, proxied)
 }
 
 /** Notations of other map programs and what they mean here. */

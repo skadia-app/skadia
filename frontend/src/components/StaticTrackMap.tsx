@@ -5,7 +5,8 @@
 import { useMemo } from 'react'
 import { useBaseMapStyle } from '@/hooks/useBaseMapStyle'
 import { layerArea, tilesInArea } from '@/lib/mapLayerArea'
-import { layerTileSize } from '@/lib/mapLayerSource'
+import { layerTileSize, layerTileTemplate } from '@/lib/mapLayerSource'
+import { isAuthenticatedTilePath } from '@/lib/mapRequestTransform'
 import { fillTileTemplate, lowestTileZoom, TILE_SIZE as TILE_PX } from '@/lib/tileTemplate'
 import { cn } from '@/lib/utils'
 import { latToWorldY, lngToWorldX } from '@/lib/webMercator'
@@ -71,22 +72,14 @@ interface MapData {
 export default function StaticTrackMap({ geojsonStr, color, className }: Props) {
   const { layer } = useBaseMapStyle()
   const rasterTemplate = useMemo(() => {
-    if (layer?.source_kind !== 'raster_tiles' || !layer.url_template) return null
-    const sampleUrl = fillTileTemplate(layer.url_template, { z: 0, x: 0, y: 0 }, TILE_PX)
-    if (sampleUrl === null) return null
-    // SVG <image> elements cannot attach Authorization headers, so skip
-    // same-origin authenticated tile proxy templates and render a neutral canvas.
-    try {
-      const origin = typeof window !== 'undefined' ? window.location.origin : ''
-      const parsed = new URL(sampleUrl, origin || 'http://localhost')
-      if (origin && parsed.origin === origin && parsed.pathname.startsWith('/api/v1/tiles/')) {
-        return null
-      }
-    } catch {
-      return null
-    }
-    return layer.url_template
-  }, [layer?.source_kind, layer?.url_template])
+    const template = layer?.source_kind === 'raster_tiles' ? layerTileTemplate(layer) : undefined
+    if (!template) return null
+    const sampleUrl = fillTileTemplate(template, { z: 0, x: 0, y: 0 }, TILE_PX)
+    if (sampleUrl === null || !URL.canParse(sampleUrl, window.location.href)) return null
+    // SVG <image> elements cannot attach Authorization headers, so tiles of the
+    // Skadia server are left out for a neutral background.
+    return isAuthenticatedTilePath(sampleUrl) ? null : template
+  }, [layer])
 
   const attributionText = useMemo(() => {
     if (!rasterTemplate || !layer?.attribution) return ''

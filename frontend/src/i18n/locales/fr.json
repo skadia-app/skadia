@@ -291,11 +291,17 @@
       "min": "Zoom min.",
       "max": "Zoom max."
     },
+    "proxy": {
+      "label": "Charger via Skadia",
+      "hint": "Pour les serveurs qui ne proposent que http, qui se trouvent sur le réseau domestique ou qui n'autorisent pas le chargement par le navigateur. Le fournisseur voit alors l'adresse de ton serveur Skadia ; ses conditions d'utilisation s'appliquent aussi dans ce cas. Les serveurs du réseau domestique ou en http doivent figurer dans la variable d'environnement {{variable}}."
+    },
     "saveErrors": {
-      "host_resolution_failed": "Le serveur de cartes est introuvable. Vérifiez l’adresse ou réessayez plus tard.",
+      "host_resolution_failed": "Le serveur de cartes est introuvable. Vérifie l’adresse ou réessaie plus tard.",
       "name_too_long": "Le nom est trop long (200 caractères au maximum)",
       "attribution_too_long": "L'attribution est trop longue (500 caractères au maximum)",
-      "invalid_zoom_range": "Les niveaux de zoom doivent être des nombres entiers de 0 à 24, et le minimum ne doit pas dépasser le maximum. Les adresses quadkey commencent au niveau de zoom 1 ; le zoom maximal doit donc être au moins égal à 1."
+      "invalid_zoom_range": "Les niveaux de zoom doivent être des nombres entiers de 0 à 24, et le minimum ne doit pas dépasser le maximum. Les adresses quadkey commencent au niveau de zoom 1 ; le zoom maximal doit donc être au moins égal à 1.",
+      "proxy_target_not_allowed": "Skadia n'est pas autorisé à charger depuis ce serveur. Ajoute-le à la variable d'environnement MAP_PROXY_ALLOWED_ENDPOINTS et redémarre Skadia",
+      "proxy_target_blocked": "Skadia ne charge jamais depuis son propre ordinateur, ses propres conteneurs ou des adresses techniques comme 169.254.169.254. Utilise l'adresse du serveur sur le réseau domestique"
     },
     "tileSize": {
       "label": "Taille des tuiles",
@@ -330,6 +336,7 @@
       "credentials_in_url": "L'adresse ne doit contenir ni nom d'utilisateur ni mot de passe",
       "unsupported_projection": "Le service cartographique doit utiliser la projection EPSG:3857. Indique-la dans l'adresse (CRS, SRS, bboxSR et imageSR)",
       "https_required": "L'adresse doit commencer par https://",
+      "proxy_required": "Le navigateur ne peut pas charger cette adresse. Active « Charger via Skadia » ou utilise une adresse publique en https://",
       "invalid_url": "L'adresse n'est pas valide"
     },
     "address": {
@@ -347,6 +354,14 @@
       "testNoImageUnknown": "Le serveur répond, mais pas avec une image que la carte peut afficher.",
       "testImageFormat": "Le serveur renvoie un format d'image que la carte ne peut pas afficher ({{contentType}}).",
       "testUnreachable": "Le serveur est inaccessible ou n'autorise pas le chargement direct par le navigateur.",
+      "testNoAnswer": "Le serveur de cartes ne répond pas à Skadia. Vérifie l'adresse et que le serveur fonctionne.",
+      "testBusy": "Skadia charge trop de tuiles pour le moment. Réessaie dans un instant.",
+      "testCertificate": "Le serveur de cartes n'a pas de certificat valide. Sur le réseau domestique, tu peux utiliser une adresse en http:// à la place.",
+      "testSkadiaUnreachable": "Skadia est injoignable pour le moment ou répond trop lentement. Réessaie.",
+      "testNoHttps": "Le serveur de cartes ne propose pas https. Utilise une adresse en http://.",
+      "testRedirect": "Le serveur de cartes redirige vers une autre adresse. Saisis directement l'adresse cible.",
+      "testTooLarge": "La tuile est trop volumineuse (plus de 5 Mo).",
+      "testSaveFirst": "Skadia teste la carte enregistrée. Enregistre-la d'abord et active-la.",
       "serverHint": "{s} représente plusieurs serveurs. Écris plutôt leurs noms, par exemple {switch:a,b,c}",
       "helpTitle": "Quelles adresses fonctionnent ?",
       "helpTiles": "Serveur de tuiles : {z}, {x} et {y} représentent le zoom, la colonne et la ligne, {-y} une ligne comptée depuis le bas, {quadkey} une clé de tuile. Skadia traduit autant que possible les adresses d'autres logiciels de cartographie lorsque tu les colles.",

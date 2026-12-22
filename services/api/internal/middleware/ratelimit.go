@@ -218,7 +218,8 @@ const rateLimitedCode = "rate_limited"
 // keeps its own bucket, so a user's effective limit grows with the number
 // of processes.
 func RateLimitPerUserProblem(rl *RateLimiter, prefix string, rps float64, burst int) func(http.Handler) http.Handler {
-	retryAfter := strconv.Itoa(max(1, int(math.Ceil(1/rps))))
+	seconds := max(1, int(math.Ceil(1/rps)))
+	retryAfter := strconv.Itoa(seconds)
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			userID := GetUserID(r.Context())
@@ -237,6 +238,8 @@ func RateLimitPerUserProblem(rl *RateLimiter, prefix string, rps float64, burst 
 					Detail:   "too many requests; retry after " + retryAfter + " s",
 					Code:     rateLimitedCode,
 					Instance: r.URL.Path,
+
+					RetryAfter: seconds,
 				})
 				return
 			}

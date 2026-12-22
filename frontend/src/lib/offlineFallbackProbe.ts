@@ -31,7 +31,7 @@ function currentOrigin(override?: string): string {
 /**
  * Resolves the browser probe target for an external base layer: a tile in the
  * middle of its area, or the first one of the whole world.
- * Returns null for same-origin and offline layers, for templates with
+ * Returns null for offline layers and those of the Skadia server, for templates with
  * unsupported placeholders, and for map services (WMS) without an area: many
  * refuse the extent of the whole world, which would falsely force them into
  * offline fallback.
@@ -39,7 +39,8 @@ function currentOrigin(override?: string): string {
 export function resolveExternalProbeTarget(layer: MapLayer, originOverride?: string): ExternalProbeTarget | null {
   const origin = currentOrigin(originOverride)
 
-  if (layer.source_kind === 'protomaps_offline') {
+  // The Skadia server also reaches maps in the home network without internet.
+  if (layer.source_kind === 'protomaps_offline' || layer.proxy_through_backend) {
     return null
   }
 

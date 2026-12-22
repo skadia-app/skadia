@@ -291,11 +291,17 @@
       "min": "Min. zoom",
       "max": "Max. zoom"
     },
+    "proxy": {
+      "label": "Load through Skadia",
+      "hint": "For servers that offer only http, run in the home network or do not allow the browser to load from them. The provider then sees the address of your Skadia server; its terms of use apply to this as well. Servers in the home network or with http must be listed in the environment variable {{variable}}."
+    },
     "saveErrors": {
       "host_resolution_failed": "The map server could not be found. Check the address or try again later.",
       "name_too_long": "The name is too long (at most 200 characters)",
       "attribution_too_long": "The attribution is too long (at most 500 characters)",
-      "invalid_zoom_range": "The zoom levels must be whole numbers from 0 to 24, and the smallest must not be above the largest. Quadkey addresses start at zoom level 1, so the maximum zoom must be at least 1."
+      "invalid_zoom_range": "The zoom levels must be whole numbers from 0 to 24, and the smallest must not be above the largest. Quadkey addresses start at zoom level 1, so the maximum zoom must be at least 1.",
+      "proxy_target_not_allowed": "Skadia may not load from this server. Add it to the environment variable MAP_PROXY_ALLOWED_ENDPOINTS and restart Skadia",
+      "proxy_target_blocked": "Skadia never loads from its own computer, its own containers or technical addresses such as 169.254.169.254. Use the address of the server in the home network"
     },
     "tileSize": {
       "label": "Tile size",
@@ -330,6 +336,7 @@
       "credentials_in_url": "The address must not contain a user name or password",
       "unsupported_projection": "The map service has to use the projection EPSG:3857. Set it in the address (CRS, SRS, bboxSR and imageSR)",
       "https_required": "The address must start with https://",
+      "proxy_required": "The browser cannot load this address. Turn on \"Load through Skadia\" or use a public address with https://",
       "invalid_url": "The address is invalid"
     },
     "address": {
@@ -347,6 +354,14 @@
       "testNoImageUnknown": "The server answers, but not with an image the map can show.",
       "testImageFormat": "The server returns an image format the map cannot show ({{contentType}}).",
       "testUnreachable": "The server cannot be reached or does not allow the browser to load from it directly.",
+      "testNoAnswer": "The map server does not answer Skadia. Check the address and whether the server is running.",
+      "testBusy": "Skadia is loading too many tiles right now. Try again in a moment.",
+      "testCertificate": "The map server has no valid certificate. In the home network, you can use an address with http:// instead.",
+      "testSkadiaUnreachable": "Skadia cannot be reached right now or answers too slowly. Try again.",
+      "testNoHttps": "The map server does not offer https. Use an address with http://.",
+      "testRedirect": "The map server redirects to another address. Enter the target address directly.",
+      "testTooLarge": "The tile is too large (more than 5 MB).",
+      "testSaveFirst": "Skadia tests the saved map. Save it first and turn it on.",
       "serverHint": "{s} stands for several servers. Write their names instead, for example {switch:a,b,c}",
       "helpTitle": "Which addresses work?",
       "helpTiles": "Tile server: {z}, {x} and {y} stand for zoom, column and row, {-y} for a row counted from the bottom, {quadkey} for a tile key. Skadia translates addresses from other map programs when you paste them, as far as possible.",
