@@ -639,39 +639,3 @@ func TestActivitiesImporterSkipsNonActivityFITsWithoutImportLogRows(t *testing.T
 		t.Fatalf("import_log count = %d, want 1 (no rows for non-activity FITs)", logCount)
 	}
 }
-
-func TestGarminActivityLinksGiveEachIDToOneRecording(t *testing.T) {
-	const id = int64(980001)
-	start := time.Date(2026, 6, 20, 8, 0, 0, 0, time.UTC)
-	at := func(s int) time.Time { return start.Add(time.Duration(s) * time.Second) }
-	for name, tc := range map[string]struct {
-		holder   *time.Time
-		earlier  []int // recordings imported before in the same run
-		recorded int
-		wantID   int64
-		exact    bool
-	}{
-		"exact":                             {recorded: 0, wantID: id, exact: true},
-		"nearby":                            {recorded: 20, wantID: id},
-		"nearby after exact":                {earlier: []int{0}, recorded: 20},
-		"nearby after nearby":               {earlier: []int{20}, recorded: 30},
-		"same recording again":              {earlier: []int{20}, recorded: 20, wantID: id},
-		"nearby, held by another recording": {holder: new(at(0)), recorded: 20},
-		"exact, held by another recording":  {holder: new(at(20)), recorded: 0},
-		"held by the same recording":        {holder: new(at(20)), recorded: 20, wantID: id},
-		"held with a slightly other start":  {holder: new(at(5)), recorded: 0, wantID: id, exact: true},
-	} {
-		links := garminActivityLinks{summaries: map[int64]int64{start.Unix(): id}, exact: map[int64]bool{}, claims: map[int64]garminActivityClaim{}}
-		if tc.holder != nil {
-			links.holders = map[int64]time.Time{id: *tc.holder}
-		}
-		for _, s := range tc.earlier {
-			if got, exact := links.resolve(at(s)); !exact {
-				links.claim(got, at(s), "earlier")
-			}
-		}
-		if got, exact := links.resolve(at(tc.recorded)); got != tc.wantID || exact != tc.exact {
-			t.Errorf("%s: resolve = %d, %v, want %d, %v", name, got, exact, tc.wantID, tc.exact)
-		}
-	}
-}

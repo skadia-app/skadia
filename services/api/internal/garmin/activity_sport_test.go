@@ -498,13 +498,15 @@ func TestActivitiesImporterKeepsStoredSportUnlessUnspecified(t *testing.T) {
 	for i, tc := range cases {
 		at := start.AddDate(0, 0, i)
 		garminID := formatInt64(int64(960001 + i))
-		files["athlete@example.com_"+garminID+".fit"] = encodeSyntheticSingleActivityFIT(t, at, typedef.SportCycling, typedef.SubSportGeneric)
+		raw := encodeSyntheticSingleActivityFIT(t, at, typedef.SportCycling, typedef.SubSportGeneric)
+		files["athlete@example.com_"+garminID+".fit"] = raw
 		summaries = append(summaries, `{"activityId":`+garminID+`,"startTimeGmt":`+formatInt64(at.UnixMilli())+`,"activityType":"`+tc.platform+`"}`)
-		// Without streams, the file is richer and replaces the recorded data.
+		// The same original proves this is the stored recording. Leave streams
+		// absent so the incoming file is richer and replaces the recorded data.
 		if err := db.Pool.QueryRow(ctx, `
-			INSERT INTO activities (user_id, sport_type, sub_type, parsed_sport_type, parsed_sub_type, started_at, garmin_activity_id)
-			VALUES ($1, $2, NULLIF($3, ''), $2, NULLIF($3, ''), $4, $5) RETURNING id::text`,
-			userID, tc.sport, tc.subType, at, int64(960001+i)).Scan(&ids[i]); err != nil {
+			INSERT INTO activities (user_id, sport_type, sub_type, parsed_sport_type, parsed_sub_type, started_at, garmin_activity_id, file_hash)
+			VALUES ($1, $2, NULLIF($3, ''), $2, NULLIF($3, ''), $4, $5, $6) RETURNING id::text`,
+			userID, tc.sport, tc.subType, at, int64(960001+i), recordingHash(raw)).Scan(&ids[i]); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -526,8 +528,12 @@ func TestActivitiesImporterKeepsStoredSportUnlessUnspecified(t *testing.T) {
 			Source: NewDirSource(dir), UserID: userID, DB: db, ImportService: svc,
 			Options: importer.ImportOptions{ConflictStrategy: strategy},
 		})
-		if err != nil || len(res.Errors) != 0 || res.Imported != 0 {
+		if err != nil || len(res.Errors) != 0 || res.Imported != 0 || res.Skipped != len(cases) {
 			t.Fatalf("%s import = %+v, %v", strategy, res, err)
+		}
+		var activityCount int
+		if err := db.Pool.QueryRow(ctx, `SELECT count(*) FROM activities WHERE user_id = $1`, userID).Scan(&activityCount); err != nil || activityCount != len(cases) {
+			t.Fatalf("%s activity count = %d, want %d: %v", strategy, activityCount, len(cases), err)
 		}
 		for i, tc := range cases {
 			var stored, parsed string

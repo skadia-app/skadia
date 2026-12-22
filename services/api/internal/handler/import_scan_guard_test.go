@@ -1,9 +1,14 @@
 package handler
 
 import (
+	"archive/zip"
+	"crypto/sha256"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/muktihari/fit/profile/typedef"
 
 	"github.com/skadia-app/skadia/services/api/internal/garmin"
 )
@@ -13,20 +18,36 @@ func TestImportGarminScanReadsOnlyTheExport(t *testing.T) {
 	h := newTestHandler(t, pool)
 	userID := insertTestUser(t, pool)
 	activityID := insertMinimalActivity(t, h.DB, userID)
-	if _, err := pool.Exec(t.Context(), "UPDATE activities SET garmin_activity_id=1234 WHERE id=$1", activityID); err != nil {
+	raw := encodeReprocessFIT(t, typedef.SportCycling)
+	if _, err := pool.Exec(t.Context(), "UPDATE activities SET file_hash=$2 WHERE id=$1", activityID, fmt.Sprintf("%x", sha256.Sum256(raw))); err != nil {
 		t.Fatal(err)
 	}
 
 	root := t.TempDir()
-	folder := filepath.Join(root, "DI_CONNECT", "DI-Connect-Fitness")
+	folder := filepath.Join(root, "DI_CONNECT", "DI-Connect-Uploaded-Files")
 	if err := os.MkdirAll(folder, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	outside := filepath.Join(t.TempDir(), "sample.json")
-	if err := os.WriteFile(outside, []byte(`[{"summarizedActivitiesExport":[{"activityId":1234}]}]`), 0o600); err != nil {
+	outside := filepath.Join(t.TempDir(), "sample.zip")
+	file, err := os.Create(outside)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink(outside, filepath.Join(folder, "external_summarizedActivities.json")); err != nil {
+	writer := zip.NewWriter(file)
+	entry, err := writer.Create("recording.fit")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := entry.Write(raw); err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := file.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(folder, "UploadedFiles_external.zip")); err != nil {
 		t.Fatal(err)
 	}
 	src := garmin.NewDirSource(root)
@@ -34,7 +55,7 @@ func TestImportGarminScanReadsOnlyTheExport(t *testing.T) {
 		t.Errorf("scan counted entries outside the export: %d, %v", got, err)
 	}
 
-	if err := os.Rename(outside, filepath.Join(folder, "local_summarizedActivities.json")); err != nil {
+	if err := os.Rename(outside, filepath.Join(folder, "UploadedFiles_local.zip")); err != nil {
 		t.Fatal(err)
 	}
 	if got, err := scanExistingGarminActivities(t.Context(), h, userID, src); err != nil || got != 1 {

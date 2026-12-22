@@ -61,7 +61,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - A sport question you have answered does not come back when you import the same Garmin, Strava or Komoot activity again.
 - Recalculating activities from their original file keeps the subtype and the electric, indoor and virtual settings that a connected service added.
 - Importing a route with elevation data again recognizes the identical route right away.
-- Garmin activity imports find the Garmin Connect ID of multisport recordings and of files whose start time differs slightly from the export summary. Recordings of two devices on the same ride stay separate. The ID, gear and activity type from Garmin Connect then go to one of them.
+- Garmin activity imports find the Garmin Connect ID of multisport recordings and of files whose start time differs slightly from the export summary. Recordings of two devices on the same ride stay separate. Only an unambiguous recording receives the summary’s ID, gear and activity type.
 - Garmin imports of multisport activities respect the date filter, link the recorded gear to each leg, also to legs without gear when you import them again, and no longer store another copy of files that were already imported.
 - Scanning a Garmin export counts the activities you already have correctly.
 - Hot folder, upload and URL imports report file, storage and download failures. URL downloads return HTTP 502 for upstream failures and HTTP 413 for files over 100 MiB.

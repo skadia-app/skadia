@@ -250,15 +250,10 @@ func (h *Handler) ScanGarminExport(w http.ResponseWriter, r *http.Request) {
 	httputil.WriteJSON(w, http.StatusOK, result)
 }
 
-// scanExistingGarminActivities returns how many recordings of the export already
-// exist in the DB. File names in the upload archives carry upload file IDs, so
-// the activity IDs come from the export's activity summaries. Read-only.
+// scanExistingGarminActivities counts actual eligible archive files already
+// represented by the account's recordings, not summary IDs without files.
 func scanExistingGarminActivities(ctx context.Context, h *Handler, userID string, src *garmin.DirSource) (int, error) {
-	garminIDs := garmin.LoadTopLevelActivityIDs(src)
-	if len(garminIDs) == 0 {
-		return 0, nil
-	}
-	return h.DB.CountExistingGarminActivityIDs(ctx, userID, garminIDs)
+	return garmin.CountExistingActivityFiles(ctx, h.DB, userID, src)
 }
 
 // UploadGarminZIPScan accepts a ZIP upload, extracts it to a temp directory, runs a scan

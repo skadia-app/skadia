@@ -14,7 +14,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/garmin"
 )
 
-func TestScanExistingGarminActivitiesUsesSummarizedActivityIDs(t *testing.T) {
+func TestScanExistingGarminActivitiesDoesNotCountSummariesWithoutFiles(t *testing.T) {
 	pool := testdb.Open(t)
 	db := &database.DB{Pool: pool}
 	ctx := context.Background()
@@ -70,7 +70,7 @@ func TestScanExistingGarminActivitiesUsesSummarizedActivityIDs(t *testing.T) {
 	if err != nil {
 		t.Fatalf("scanExistingGarminActivities: %v", err)
 	}
-	if got != 1 {
-		t.Fatalf("scanExistingGarminActivities = %d, want 1", got)
+	if got != 0 {
+		t.Fatalf("scanExistingGarminActivities = %d, want 0 without archive files", got)
 	}
 }
