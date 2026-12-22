@@ -32,7 +32,7 @@ func (e *Engine) prepareRow(
 	}
 
 	// 2. PK remap.
-	if spec.PKField != "" {
+	if spec.PKField != "" && spec.Name != "user_map_layers" {
 		if oldID, ok := stringVal(out[spec.PKField]); ok && oldID != "" {
 			out[spec.PKField] = idMap.Get(oldID)
 		}
@@ -195,6 +195,9 @@ func isDeferred(spec tableSpec, col string) bool {
 // extractOldID returns the original (pre-remap) PK value from a raw export row.
 // After prepareRow the PK is already replaced; callers should pass the raw row.
 func extractOldID(row map[string]any, spec tableSpec) string {
+	if spec.Name == "user_map_layers" {
+		return ""
+	} // Numeric IDs stay out of the UUID map.
 	if spec.PKField == "" {
 		return ""
 	}

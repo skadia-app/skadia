@@ -19,7 +19,7 @@ import { ModalShell } from '@/components/ui/ModalShell'
 import ConfirmModal from '@/components/ConfirmModal'
 import { ApiError } from '@/api/client'
 import { featureAvailable } from '@/lib/deploymentCapabilities'
-import TileTemplateHint from '@/components/TileTemplateHint'
+import MapAddressField from '@/components/MapAddressField'
 import { layerNeedsHttpsAddress } from '@/lib/mapLayerAddress'
 import { changedTileTemplateError, isTileTemplateErrorCode, type TileTemplateErrorCode } from '@/lib/tileTemplate'
 
@@ -264,7 +264,9 @@ function LayerModal({ layer, capabilityKeys, labels, onClose, onSaved }: LayerMo
   })
 
   const isVectorSource = form.source_kind !== 'raster_tiles'
-  const addressInvalid = !isVectorSource && changedTileTemplateError(form.url_template, layer?.url_template) !== null
+  const addressInvalid =
+    !isVectorSource &&
+    (form.url_template.trim() === '' || changedTileTemplateError(form.url_template, layer?.url_template) !== null)
 
   return (
     <ModalShell onClose={onClose} maxWidth="max-w-lg">
@@ -330,25 +332,15 @@ function LayerModal({ layer, capabilityKeys, labels, onClose, onSaved }: LayerMo
 
         {/* URL — conditional on source_kind */}
         {!isVectorSource ? (
-          <div className="space-y-1">
-            <label className="block text-sm font-medium text-neutral-700 dark:text-neutral-300">
-              {labels.fieldUrlTemplate}
-            </label>
-            <input
-              type="url"
-              value={form.url_template}
-              onChange={e => patch({ url_template: e.target.value })}
-              placeholder="https://tile.example.com/{z}/{x}/{y}.png"
-              aria-invalid={addressInvalid}
-              aria-describedby="layer-modal-url-template-error"
-              className="w-full rounded-md border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 px-3 py-1.5 text-sm focus:outline-none focus:ring-1 focus:ring-accent-DEFAULT"
-            />
-            <TileTemplateHint
-              id="layer-modal-url-template-error"
-              address={form.url_template}
-              storedAddress={layer?.url_template}
-            />
-          </div>
+          <MapAddressField
+            id="layer-modal-url-template"
+            label={labels.fieldUrlTemplate}
+            address={form.url_template}
+            storedAddress={layer?.url_template}
+            minZoom={form.min_zoom}
+            maxZoom={form.max_zoom}
+            onChange={patch}
+          />
         ) : form.source_kind === 'vector_style' ? (
           <div className="space-y-1">
             <label className="block text-sm font-medium text-neutral-700 dark:text-neutral-300">

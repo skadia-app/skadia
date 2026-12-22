@@ -20,4 +20,4 @@
 - App URL (administration settings): app URL = app URL (the address at which Skadia is reached), http address / https address = http address / https address, sign in = sign in.
 - App URL: session renewal = session renewal; HTTPS-only rule = HTTPS-only rule (HSTS).
 - About Skadia = About Skadia, Project license = Project license, Source code for this version = Source code for this version, Third-party components = Third-party components, Component source = Component source.
-- Map layers (addresses): tile address / URL template = address, URL template; placeholder = placeholder ({z}, {-y}, {quadkey}); server list = server list ({switch:a,b,c}); map service (WMS) = map service; projection = projection. WMS, TMS, XYZ, CRS and SRS stay as they are.
+- Map layers (addresses): tile address / URL template = address, URL template; placeholder = placeholder ({z}, {-y}, {quadkey}); server list = server list ({switch:a,b,c}); map service (WMS) = map service; projection = projection; tile server = tile server; test address = test address; section (shown last) = section; main map = main map. WMS, TMS, XYZ, CRS and SRS stay as they are.

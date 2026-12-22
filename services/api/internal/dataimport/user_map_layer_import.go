@@ -1,8 +1,13 @@
 package dataimport
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"slices"
+	"time"
+
+	"github.com/jackc/pgx/v5"
 
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
@@ -48,4 +53,37 @@ func checkUserMapLayerImportRow(row map[string]any, addresses *model.LayerAddres
 		row["attribution"] = model.SanitizeAttribution(v)
 	}
 	return "", warnings
+}
+
+// Own map layers have BIGSERIAL IDs, not UUIDs. Allocate from the target DB
+// instead of inserting a source ID that may already belong to another account.
+func (e *Engine) insertUserMapLayer(ctx context.Context, tx pgx.Tx, spec tableSpec, row map[string]any, userID string, insertCols []string, geometryCols map[string]bool, targetCols []targetColumn) (insertResult, int64, error) {
+	var id int64
+	err := tx.QueryRow(ctx, `SELECT id FROM user_map_layers WHERE user_id=$1 AND lower(name)=lower($2) ORDER BY id LIMIT 1`, userID, row["name"]).Scan(&id)
+	if err == nil {
+		return skipped, id, nil
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return failed, 0, fmt.Errorf("find own map layer: %w", err)
+	}
+	// Older restores inserted explicit IDs without advancing the sequence.
+	// Only retry a primary-key collision; never overwrite that existing row or
+	// swallow a name/constraint failure. Keep the allocation bounded by time
+	// and attempts even when an old import occupied many consecutive values.
+	allocationCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	if !slices.Contains(insertCols, "id") {
+		insertCols = append(slices.Clip(insertCols), "id")
+	}
+	for range 256 {
+		if err := tx.QueryRow(allocationCtx, `SELECT nextval(pg_get_serial_sequence('user_map_layers', 'id'))`).Scan(&id); err != nil {
+			return failed, 0, fmt.Errorf("allocate own map layer: %w", err)
+		}
+		row["id"] = id
+		res, err := e.doInsert(allocationCtx, tx, spec, row, insertCols, geometryCols, targetCols)
+		if err != nil || res != skipped {
+			return res, id, err
+		}
+	}
+	return failed, 0, fmt.Errorf("allocate own map layer: too many occupied sequence values")
 }

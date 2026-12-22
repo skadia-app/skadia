@@ -46,6 +46,16 @@ func mountAPIRoutes(
 	analyticsHandler *analyticshandler.Handler,
 	shutdownCtx context.Context,
 ) {
+	// This private preference must not be cached even when authentication or
+	// the API-key scope gate rejects the request before its handler is reached.
+	r.Use(func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/api/v1/settings/map-viewport" {
+				w.Header().Set("Cache-Control", "no-store")
+			}
+			next.ServeHTTP(w, r)
+		})
+	})
 	r.Use(middleware.TrustedProxyRealIP(cfg.TrustedProxyCIDRs))
 	r.Use(middleware.SecurityHeaders(settingsStore.AppURLIsHTTPS))
 
@@ -522,6 +532,9 @@ func mountAPIRoutes(
 			r.Patch("/me", h.UpdateMe)
 
 			r.Get("/settings/limits", h.GetSettingsLimits)
+
+			r.With(middleware.RequireSessionJWT()).Get("/settings/map-viewport", h.GetMapViewport)
+			r.With(middleware.RequireSessionJWT()).Put("/settings/map-viewport", h.PutMapViewport)
 
 			r.Get("/settings/profile", h.GetProfile)
 			r.Patch("/settings/profile", h.PatchProfile)

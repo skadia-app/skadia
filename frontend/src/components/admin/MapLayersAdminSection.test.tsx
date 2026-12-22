@@ -46,6 +46,8 @@ vi.mock('@/lib/mapStyles', async () => {
 
 // ── Fixtures ─────────────────────────────────────────────────────────────────
 
+const NEW_ADDRESS = 'https://tiles.example.org/{z}/{x}/{y}.png'
+
 const SYSTEM_LAYER: MapLayer = {
   id: 1,
   key: 'osm',
@@ -183,6 +185,7 @@ describe('MapLayersAdminSection', () => {
     // Fill name — label with htmlFor="layer-modal-name"
     const nameInput = screen.getByLabelText(/Name/)
     fireEvent.change(nameInput, { target: { value: 'Neuer Layer' } })
+    fireEvent.change(screen.getByLabelText('URL-Vorlage (Tile-URL)'), { target: { value: NEW_ADDRESS } })
 
     // Save button
     const saveBtn = screen.getAllByRole('button').find(b => b.textContent === 'Speichern')!
@@ -192,6 +195,7 @@ describe('MapLayersAdminSection', () => {
     const body = mockCreateMapLayer.mock.calls[0][0] as Partial<MapLayer>
     expect(body.name).toBe('Neuer Layer')
     expect(body.role).toBe('base')
+    expect(body.url_template).toBe(NEW_ADDRESS)
   })
 
   it('Capability field is a dropdown (not free text)', async () => {
@@ -242,7 +246,7 @@ describe('MapLayersAdminSection', () => {
     await waitFor(() => expect(screen.getByText('Layer bearbeiten')).toBeInTheDocument())
 
     // Change the URL (input has a recognizable placeholder)
-    const urlInput = screen.getByPlaceholderText('https://tile.example.com/{z}/{x}/{y}.png')
+    const urlInput = screen.getByLabelText('URL-Vorlage (Tile-URL)')
     fireEvent.change(urlInput, { target: { value: 'https://newurl.example.com/{z}/{x}/{y}.png' } })
 
     const saveBtn = screen.getAllByRole('button').find(b => b.textContent === 'Speichern')!
@@ -268,7 +272,7 @@ describe('MapLayersAdminSection', () => {
     await waitFor(() => expect(screen.getByText('Layer bearbeiten')).toBeInTheDocument())
 
     // Modify URL to trigger If-Match path
-    const urlInput = screen.getByPlaceholderText('https://tile.example.com/{z}/{x}/{y}.png')
+    const urlInput = screen.getByLabelText('URL-Vorlage (Tile-URL)')
     fireEvent.change(urlInput, { target: { value: 'https://changed.example.com/{z}/{x}/{y}.png' } })
 
     const saveBtn = screen.getAllByRole('button').find(b => b.textContent === 'Speichern')!
@@ -290,6 +294,7 @@ describe('MapLayersAdminSection', () => {
     fireEvent.click(addBtn)
     await waitFor(() => expect(screen.getByText('Layer hinzufügen', { selector: 'h2' })).toBeInTheDocument())
     fireEvent.change(screen.getByLabelText(/Name/), { target: { value: 'Plain' } })
+    fireEvent.change(screen.getByLabelText('URL-Vorlage (Tile-URL)'), { target: { value: NEW_ADDRESS } })
 
     const saveBtn = screen.getAllByRole('button').find(b => b.textContent === 'Speichern')!
     fireEvent.click(saveBtn)
@@ -297,6 +302,37 @@ describe('MapLayersAdminSection', () => {
     await waitFor(() => {
       expect(screen.getByText('Die Adresse muss mit https:// beginnen')).toBeInTheDocument()
     })
+  })
+
+  it('explains an unusable or missing address and does not save it', async () => {
+    render(<MapLayersAdminSection />, { wrapper: makeWrapper() })
+    fireEvent.click(await screen.findByRole('button', { name: 'Layer hinzufügen' }))
+    fireEvent.change(await screen.findByLabelText(/Name/), { target: { value: 'Plain' } })
+    const address = screen.getByLabelText('URL-Vorlage (Tile-URL)')
+    const save = screen.getByRole('button', { name: 'Speichern' })
+    expect(save).toBeDisabled()
+
+    fireEvent.change(address, { target: { value: 'https://tiles.example.org/{z}/{x}/{y}/{-y}.png' } })
+    fireEvent.blur(address)
+    expect(address).toHaveAccessibleDescription(/auf mehrere Arten/)
+    expect(save).toBeDisabled()
+
+    fireEvent.change(address, { target: { value: NEW_ADDRESS } })
+    expect(address).toBeValid()
+    expect(save).toBeEnabled()
+  })
+
+  it('keeps a stored address of the older form editable', async () => {
+    const older = 'https://{switch:a,b}.example.org/{switch:c,d}/{z}/{x}/{y}.png'
+    mockFetchAdminMapLayers.mockResolvedValue({
+      layers: [{ ...USER_LAYER, url_template: older }],
+      system_visibility: {},
+    })
+    render(<MapLayersAdminSection />, { wrapper: makeWrapper() })
+    fireEvent.click(await screen.findByRole('button', { name: 'Bearbeiten' }))
+    fireEvent.change(await screen.findByLabelText(/Name/), { target: { value: 'Renamed' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Speichern' }))
+    await waitFor(() => expect(mockPatchMapLayer).toHaveBeenCalledWith(USER_LAYER.id, { name: 'Renamed' }, undefined))
   })
 
   it('marks a stored layer with a plain http address', async () => {

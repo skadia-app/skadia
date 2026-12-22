@@ -25,9 +25,10 @@ type ImportResult struct {
 	legacyIntervalTagID  string
 	// clearedRefs counts imported rows per table and column whose optional
 	// reference was cleared because the target row was not imported.
-	clearedRefs  map[clearedRefKey]int
-	gear         *restoredGear
-	restoredTags *restoredTagIndex
+	clearedRefs         map[clearedRefKey]int
+	gear                *restoredGear
+	restoredTags        *restoredTagIndex
+	restoredMapViewport *restoredMapViewport
 }
 
 // clearedRefKey identifies one optional reference column (see

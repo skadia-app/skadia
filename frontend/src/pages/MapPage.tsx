@@ -1,9 +1,13 @@
 import { useRef, useState, useCallback } from 'react'
+import { useAccountMapViewport } from '@/hooks/useAccountMapViewport'
+import { useCurrentUserId, ANONYMOUS_USER_ID } from '@/providers/UserProvider'
+import { Spinner } from '@/components/ui/Spinner'
 import { useTranslation } from 'react-i18next'
 import { useQuery } from '@tanstack/react-query'
 import type { MeData } from '@/api/auth'
 import { apiClient } from '@/api/client'
 import type * as maplibregl from '@/lib/maplibre'
+import { INITIAL_MAP_CENTER, INITIAL_MAP_ZOOM } from '@/lib/mapViewport'
 import MapFilters from '@/components/MapFilters'
 import CustomMapsPanel from '@/components/CustomMapsPanel'
 import IndoorAssignPanel from '@/components/IndoorAssignPanel'
@@ -41,6 +45,12 @@ export type { SportOption } from '@/lib/sportOptions'
 export { getAllSportKeys } from '@/lib/sportOptions'
 
 export default function MapPage() {
+  const userId = useCurrentUserId()
+  const ready = useAccountMapViewport(userId === ANONYMOUS_USER_ID ? undefined : userId)
+  return ready ? <LoadedMapPage /> : <Spinner className="mx-auto mt-8 h-8 w-8" />
+}
+
+function LoadedMapPage() {
   const { t } = useTranslation()
 
   const mapRef = useRef<maplibregl.Map | null>(null)
@@ -128,8 +138,8 @@ export default function MapPage() {
               ref={routePlannerMapRef}
               className="w-full h-full"
               initialStyle={initialMapStyle}
-              initialCenter={savedViewport ? savedViewport.center : [10.45, 51.16]}
-              initialZoom={savedViewport ? savedViewport.zoom : 6}
+              initialCenter={savedViewport ? savedViewport.center : INITIAL_MAP_CENTER}
+              initialZoom={savedViewport ? savedViewport.zoom : INITIAL_MAP_ZOOM}
               onMapReady={map => {
                 mapRef.current = map
                 summitImagesCleanupRef.current?.()

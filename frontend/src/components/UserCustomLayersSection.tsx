@@ -9,7 +9,7 @@ import { type UserMapLayer } from '@/api/mapLayers'
 import { ModalShell } from '@/components/ui/ModalShell'
 import ConfirmModal from '@/components/ConfirmModal'
 import { ApiError } from '@/api/client'
-import TileTemplateHint from '@/components/TileTemplateHint'
+import MapAddressField from '@/components/MapAddressField'
 import { layerNeedsHttpsAddress } from '@/lib/mapLayerAddress'
 import { changedTileTemplateError, isTileTemplateErrorCode, type TileTemplateErrorCode } from '@/lib/tileTemplate'
 
@@ -39,7 +39,6 @@ function useCustomLayerLabels() {
     fieldRoleOverlayHint: t('components.userCustomLayers.roles.overlayHint'),
     fieldSourceKind: t('components.userCustomLayers.fields.sourceKind'),
     fieldUrlTemplate: t('components.userCustomLayers.fields.urlTemplate'),
-    fieldUrlTemplatePlaceholder: t('components.userCustomLayers.placeholders.urlTemplate'),
     fieldStyleUrl: t('components.userCustomLayers.fields.styleUrl'),
     fieldStyleUrlPlaceholder: t('components.userCustomLayers.placeholders.styleUrl'),
     fieldUrlEmptyHint: t('components.userCustomLayers.validation.urlRequired'),
@@ -401,32 +400,15 @@ function LayerModal({ layer, usedCount, maxCount, onClose }: LayerModalProps) {
 
         {/* URL — switches based on source_kind */}
         {!isVectorSource ? (
-          <div className="space-y-1">
-            <label
-              htmlFor="user-layer-modal-url-template"
-              className="block text-sm font-medium text-neutral-700 dark:text-neutral-300"
-            >
-              {LABELS.fieldUrlTemplate}
-            </label>
-            <input
-              id="user-layer-modal-url-template"
-              type="url"
-              value={form.url_template}
-              onChange={e => patch({ url_template: e.target.value })}
-              placeholder={LABELS.fieldUrlTemplatePlaceholder}
-              aria-invalid={addressInvalid}
-              aria-describedby="user-layer-modal-url-template-error"
-              className="w-full rounded-md border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 px-3 py-1.5 text-sm focus:outline-none focus:ring-1 focus:ring-accent-DEFAULT"
-            />
-            {!form.url_template.trim() && (
-              <p className="text-xs text-red-500 dark:text-red-400">{LABELS.fieldUrlEmptyHint}</p>
-            )}
-            <TileTemplateHint
-              id="user-layer-modal-url-template-error"
-              address={form.url_template}
-              storedAddress={layer?.url_template}
-            />
-          </div>
+          <MapAddressField
+            id="user-layer-modal-url-template"
+            label={LABELS.fieldUrlTemplate}
+            address={form.url_template}
+            storedAddress={layer?.url_template}
+            minZoom={form.min_zoom}
+            maxZoom={form.max_zoom}
+            onChange={patch}
+          />
         ) : (
           <div className="space-y-1">
             <label

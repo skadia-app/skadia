@@ -306,6 +306,24 @@
       "unsupported_projection": "Il servizio cartografico deve usare la proiezione EPSG:3857. Impostala nell'indirizzo (CRS, SRS, bboxSR e imageSR)",
       "https_required": "L'indirizzo deve iniziare con https://",
       "invalid_url": "L'indirizzo non è valido"
+    },
+    "address": {
+      "test": "Prova indirizzo",
+      "testPrivacy": "Il test richiede al fornitore un riquadro della zona impostata o dell’ultima vista della mappa. Il fornitore riceve le coordinate del riquadro.",
+      "testRunning": "Caricamento di un riquadro…",
+      "testImageAlt": "Riquadro caricato",
+      "testImage": "L'indirizzo restituisce un'immagine (zoom {{z}}, colonna {{x}}, riga {{y}}). La prova usa la zona mostrata per ultima sulla mappa principale.",
+      "testNoTile": "Il server non ha un riquadro per questa zona allo zoom {{z}} (stato {{status}}). Controlla lo zoom massimo o sposta la mappa principale nell'area coperta. Puoi salvare comunque.",
+      "testServerError": "Il server al momento non può rispondere alla richiesta (stato {{status}}). Riprova più tardi.",
+      "testRefused": "Il server rifiuta la richiesta (stato {{status}}).",
+      "testNoImage": "Il server risponde, ma non con un'immagine ({{contentType}}).",
+      "testNoImageUnknown": "Il server risponde, ma non con un'immagine che la mappa possa mostrare.",
+      "testImageFormat": "Il server restituisce un formato di immagine che la mappa non può mostrare ({{contentType}}).",
+      "testUnreachable": "Il server non è raggiungibile o non consente il caricamento diretto dal browser.",
+      "serverHint": "{s} indica più server. Scrivi invece i loro nomi, per esempio {switch:a,b,c}",
+      "helpTitle": "Quali indirizzi funzionano?",
+      "helpTiles": "Server di riquadri: {z}, {x} e {y} indicano zoom, colonna e riga, {-y} una riga contata dal basso, {quadkey} una chiave del riquadro. Quando incolli un indirizzo da un altro programma di mappe, Skadia lo traduce per quanto possibile.",
+      "helpWms": "Servizio cartografico (WMS): inserisci il nome del layer dopo LAYERS, per esempio:"
     }
   },
   "mapLayersAdmin": {
@@ -377,7 +395,7 @@
       "loading": "Caricamento layer di sistema..."
     },
     "sourceKinds": {
-      "rasterTiles": "Tile raster",
+      "rasterTiles": "Tile raster (XYZ, TMS, WMS)",
       "vectorStyle": "Stile vettoriale (MapLibre)",
       "protomapsOffline": "Protomaps offline"
     },
@@ -6841,7 +6859,7 @@
     },
     "userCustomLayers": {
       "title": "Layer mappa personalizzati",
-      "description": "Aggiungi server di tile personalizzati come layer aggiuntivi.",
+      "description": "Aggiungi server di riquadri personalizzati come layer aggiuntivi.",
       "limitDisplay": "{{used}} / {{max}} usati",
       "addButton": "Aggiungi layer",
       "editButton": "Modifica",
@@ -6873,11 +6891,10 @@
         "overlayHint": "Si sovrappone alla mappa di sfondo."
       },
       "sourceKinds": {
-        "raster": "Tile raster (URL XYZ)",
+        "raster": "Tile raster (XYZ, TMS, WMS)",
         "vector": "Vector Style (MapLibre Style URL)"
       },
       "placeholders": {
-        "urlTemplate": "https://example.com/{z}/{x}/{y}.png",
         "styleUrl": "https://example.com/style.json"
       },
       "validation": {
@@ -6885,7 +6902,7 @@
       },
       "privacy": {
         "title": "Note sulla privacy",
-        "line1": "I tile vengono caricati direttamente dal tuo browser dal server di tile configurato. Il server può vedere il tuo indirizzo IP e le coordinate delle aree della mappa visualizzate.",
+        "line1": "I riquadri vengono caricati direttamente dal tuo browser dal server di riquadri configurato. Il server può vedere il tuo indirizzo IP e le coordinate delle aree della mappa visualizzate.",
         "line2": "Aggiungi solo server di cui ti fidi."
       },
       "deleteConfirm": {

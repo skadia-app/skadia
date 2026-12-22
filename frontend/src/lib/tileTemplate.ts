@@ -112,7 +112,6 @@ export function hasTileZoomRange(
 
 /** Largest zoom tiles are loaded at when the layer sets no limit. */
 const DEFAULT_MAX_ZOOM = 22
-const MAX_ZOOM_LIMIT = 24
 
 /** The zoom within the limits of a layer that is closest to `zoom`. */
 export function clampTileZoom(
@@ -236,13 +235,67 @@ export function tileTemplateError(address: string): TileTemplateErrorCode | null
 }
 
 /**
- * Checks the address in a layer form. The address the layer already has stays
- * valid even if a new one would not be. Null while nothing is entered.
+ * Checks the address in a layer form as it will be saved: the form translates
+ * other notations when the field is left. The address the layer already has
+ * stays valid even if a new one would not be. Null while nothing is entered.
  */
 export function changedTileTemplateError(
   address: string,
   storedAddress: string | null | undefined,
 ): TileTemplateErrorCode | null {
   const entered = address.trim()
-  return entered === '' || entered === storedAddress?.trim() ? null : tileTemplateError(entered)
+  return entered === '' || entered === storedAddress?.trim()
+    ? null
+    : tileTemplateError(translateTileTemplate(entered).template)
+}
+
+/** Notations of other map programs and what they mean here. */
+const OTHER_NOTATIONS: readonly [string, string][] = [
+  ['{zoom}', '{z}'],
+  ['{r}', '{ratio}'],
+  ['{bbox}', EXTENT],
+  ['{w},{s},{e},{n}', EXTENT],
+  ['{proj}', 'EPSG:3857'],
+  ['{wkid}', '3857'],
+]
+
+/** Kind of server with optional zoom limits before the address: `tms[3,18]:`, `tms[3-18]:`, `wms:`. */
+const KIND_PREFIX = /^\s*(?:tms|wms)(?:\[(?:(\d{1,2})[,-])?(\d{1,2})\])?:(?=https?:\/\/)/i
+
+/** Largest zoom limit a layer can have. */
+const MAX_ZOOM_LIMIT = 24
+
+/** Curly brackets as an address copied from a browser contains them. */
+const ESCAPED_BRACKETS = /%7B([^{}%]+)%7D/gi
+
+const KNOWN_PLACEHOLDERS = new Set([
+  ...PLACEHOLDER_VALUES.keys(),
+  ...OTHER_NOTATIONS.flatMap(([other]) => other.match(PLACEHOLDER) ?? []),
+])
+
+/** Restores the brackets of placeholders. Others belong to the address, for example around an ID. */
+function unescapePlaceholders(address: string): string {
+  return address.replace(ESCAPED_BRACKETS, (escaped, name) => {
+    const placeholder = `{${name}}`
+    return KNOWN_PLACEHOLDERS.has(placeholder) || isSwitch(placeholder) ? placeholder : escaped
+  })
+}
+
+function zoomLimits(min: string | undefined, max: string | undefined): { minZoom?: number; maxZoom?: number } {
+  const limits = {
+    ...(min && { minZoom: Math.min(Number(min), MAX_ZOOM_LIMIT) }),
+    ...(max && { maxZoom: Math.min(Number(max), MAX_ZOOM_LIMIT) }),
+  }
+  return (limits.minZoom ?? 0) > (limits.maxZoom ?? MAX_ZOOM_LIMIT) ? {} : limits
+}
+
+/**
+ * Turns an address copied from another map program into the form Skadia uses.
+ * An address that already has it comes back unchanged.
+ */
+export function translateTileTemplate(address: string): { template: string; minZoom?: number; maxZoom?: number } {
+  const prefix = address.match(KIND_PREFIX)
+  let template = unescapePlaceholders(prefix ? address.slice(prefix[0].length) : address)
+  for (const [other, own] of OTHER_NOTATIONS) template = template.replaceAll(other, own)
+  return { template, ...zoomLimits(prefix?.[1], prefix?.[2]) }
 }

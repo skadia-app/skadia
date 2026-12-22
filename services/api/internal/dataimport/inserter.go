@@ -250,7 +250,14 @@ func (e *Engine) importTable(
 		if keepLegacyRecorder {
 			rowSpec.Conflict = cmInsert
 		}
-		res, insertErr := e.insertRowWithState(ctx, tx, rowSpec, prepared, rowIDMap, oldID, userID, insertCols, geometryCols, targetCols, result.restoredTags)
+		var res insertResult
+		var insertErr error
+		var targetLayerID int64
+		if spec.Name == "user_map_layers" {
+			res, targetLayerID, insertErr = e.insertUserMapLayer(ctx, tx, rowSpec, prepared, userID, insertCols, geometryCols, targetCols)
+		} else {
+			res, insertErr = e.insertRowWithState(ctx, tx, rowSpec, prepared, rowIDMap, oldID, userID, insertCols, geometryCols, targetCols, result.restoredTags)
+		}
 		if keepLegacyRecorder {
 			// Roll back the phase on a serial collision. Continuing would
 			// leave the imported rules without their original device.
@@ -262,6 +269,10 @@ func (e *Engine) importTable(
 
 		if err := finishImportRowSavepoint(ctx, tx, spec.Name, rowIndex, res, insertErr); err != nil {
 			return err
+		}
+
+		if spec.Name == "user_map_layers" && insertErr == nil && (res == inserted || res == skipped) {
+			result.restoredMapViewport.record(rawRow["id"], rawRow["role"], targetLayerID)
 		}
 
 		if shouldCommitRowState(spec, res) {
@@ -422,6 +433,10 @@ func (e *Engine) insertRowWithState(
 	if missingRequiredRef(spec.Name, row) {
 		return skippedWithWarning, nil
 	}
+	if spec.Name == "user_map_layers" {
+		res, _, err := e.insertUserMapLayer(ctx, tx, spec, row, userID, insertCols, geometryCols, targetCols)
+		return res, err
+	}
 	if spec.Name == "automation_rules" {
 		return e.insertAutomationRule(ctx, tx, spec, row, idMap, oldID, userID, insertCols, geometryCols, restoredTags)
 	}
@@ -555,6 +570,11 @@ func (e *Engine) doInsert(
 			ignoreConflicts = true
 			query += fmt.Sprintf(" ON CONFLICT (%s) DO NOTHING", strings.Join(conflictTargets, ", "))
 		}
+	} else if spec.Name == "user_map_layers" {
+		// Its allocator retries only occupied sequence IDs left by old restores.
+		// Other uniqueness/constraint errors must still fail the row.
+		query += " ON CONFLICT (id) DO NOTHING"
+		ignoreConflicts = true
 	} else if ignoreConflicts {
 		query += " ON CONFLICT DO NOTHING"
 	}
