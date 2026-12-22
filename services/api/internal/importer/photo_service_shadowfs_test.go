@@ -1413,6 +1413,53 @@ func TestProcessOrphanPhotoMatchesActivityByExifTime(t *testing.T) {
 	}
 }
 
+func TestProcessOrphanPhotoAsksOnlyOnce(t *testing.T) {
+	ctx := t.Context()
+	svc, pool, userID, activityID := newPhotoServiceStorageFixture(t)
+	otherUserID := insertImporterPhotoTestUser(t, pool)
+	body := jpegPhotoTestBytes(t, 24, 24, color.RGBA{R: 10, G: 120, B: 60, A: 255}, 90)
+	process := func(user, want string) *OrphanResult {
+		t.Helper()
+		result, err := svc.ProcessOrphanPhoto(ctx, user, body, PhotoMetadata{OriginalFilename: "again.jpg", ContentType: "image/jpeg"})
+		if err != nil || result.Status != want {
+			t.Fatalf("result = %+v, error %v, want %s", result, err, want)
+		}
+		return result
+	}
+	queued := process(userID, "queued")
+	process(userID, "duplicate")
+	process(otherUserID, "queued")
+
+	if _, err := svc.ResolveQueuedPhoto(ctx, userID, queued.QueueEntryID, activityID); err != nil {
+		t.Fatal(err)
+	}
+	process(userID, "duplicate")
+}
+
+func TestParallelImportsQueuePhotoOnce(t *testing.T) {
+	svc, _, userID, _ := newPhotoServiceStorageFixture(t)
+	body := jpegPhotoTestBytes(t, 24, 24, color.RGBA{R: 90, G: 20, B: 60, A: 255}, 90)
+	const imports = 4
+	statuses := make(chan string, imports)
+	for range imports {
+		go func() {
+			result, err := svc.ProcessOrphanPhoto(t.Context(), userID, body, PhotoMetadata{OriginalFilename: "same.jpg", ContentType: "image/jpeg"})
+			if err != nil {
+				statuses <- err.Error()
+				return
+			}
+			statuses <- result.Status
+		}()
+	}
+	got := map[string]int{}
+	for range imports {
+		got[<-statuses]++
+	}
+	if got["queued"] != 1 || got["duplicate"] != imports-1 {
+		t.Fatalf("results = %v, want one queued photo", got)
+	}
+}
+
 func newPhotoServiceStorageFixture(t *testing.T) (*Service, *pgxpool.Pool, string, string) {
 	return newPhotoServiceStorageFixtureForTarget(t, "local")
 }
