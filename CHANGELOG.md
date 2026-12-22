@@ -33,6 +33,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 ### Fixed
 
 - Your own map overlays keep their place in the layer list when the map is opened again.
+- The forms for map layers can be scrolled when they are taller than the window, so the button to save stays within reach.
 - Personal exports preserve separate originals with the same filename and keep each file's companion metadata with it. Restore accepts the new layout and unambiguous older native archive layouts.
 - Maps that are already open show a changed tile address, zoom range or attribution of their base map without reloading the page. Position and unsaved edits are kept.
 - Emptying the attribution or a zoom limit of a map layer is saved. Before, the old value came back. The forms also point out zoom levels that cannot be saved and explain why the server refused a layer.
