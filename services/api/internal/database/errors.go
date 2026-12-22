@@ -27,6 +27,10 @@ var (
 
 	// ErrFusionSourceGroupChanged is retryable: a source joined a group before its row was locked.
 	ErrFusionSourceGroupChanged = errors.New("a source changed recording group; retry fusion")
+
+	// ErrParentComponentNotFound reports a parent component that does not exist
+	// among the components of the gear's owner.
+	ErrParentComponentNotFound = errors.New("parent component not found")
 )
 
 // isUniqueViolation reports whether err is a Postgres unique-constraint violation (SQLSTATE 23505).
@@ -37,6 +41,12 @@ func isUniqueViolation(err error, constraintName string) bool {
 		return false
 	}
 	return constraintName == "" || pgErr.ConstraintName == constraintName
+}
+
+// isForeignKeyViolation reports whether err violates the named foreign key (SQLSTATE 23503).
+func isForeignKeyViolation(err error, constraintName string) bool {
+	pgErr, ok := errors.AsType[*pgconn.PgError](err)
+	return ok && pgErr.Code == "23503" && pgErr.ConstraintName == constraintName
 }
 
 // isCheckViolation reports whether err is a Postgres check-constraint violation (SQLSTATE 23514).

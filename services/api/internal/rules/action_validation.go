@@ -10,8 +10,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/google/uuid"
-
+	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/sport"
 	"github.com/skadia-app/skadia/services/api/internal/tags"
 )
@@ -283,7 +282,7 @@ func validateRuleActionParams(action ruleActionMap, surface string) error {
 		}
 	case "run_task":
 		scheduleID, _ := params["schedule_id"].(string)
-		if !isCanonicalUUID(scheduleID) {
+		if !model.IsCanonicalUUID(scheduleID) {
 			return &ValidationError{Path: surface + ".params.schedule_id", Code: "invalid_params"}
 		}
 	case "notify", "webhook":
@@ -343,19 +342,9 @@ func lowercaseReferenceID(action ruleActionMap) {
 		return
 	}
 	params, _ := action["params"].(map[string]any)
-	if id, ok := params[key].(string); ok && isCanonicalUUID(id) {
+	if id, ok := params[key].(string); ok && model.IsCanonicalUUID(id) {
 		params[key] = strings.ToLower(id)
 	}
-}
-
-// isCanonicalUUID accepts only the hyphenated 36-character form (either
-// case); uuid.Parse also takes braced, urn:uuid: and bare 32-hex forms.
-func isCanonicalUUID(s string) bool {
-	if len(s) != 36 {
-		return false
-	}
-	_, err := uuid.Parse(s)
-	return err == nil
 }
 
 func nonEmptyStringParam(params map[string]any, key string) bool {
@@ -570,17 +559,11 @@ func ExtractReferencedActionIDs(actions, branches json.RawMessage) (tagIDs, gear
 			if raw == "" {
 				continue
 			}
-			// Only the hyphenated 36-character form (either case) is accepted.
-			// uuid.Parse also takes braced, urn:uuid: and bare 32-hex forms,
-			// which would be validated here but stored raw in the rule.
-			if len(raw) != 36 {
+			// The rule stores the raw value, so other UUID notations are rejected.
+			if !model.IsCanonicalUUID(raw) {
 				return fmt.Errorf("%w: %s %q is not a canonical UUID", ErrInvalidActionParams, key, raw)
 			}
-			parsed, perr := uuid.Parse(raw)
-			if perr != nil {
-				return fmt.Errorf("%w: %s %q is not a valid UUID", ErrInvalidActionParams, key, raw)
-			}
-			canonical := parsed.String()
+			canonical := strings.ToLower(raw)
 			if _, dup := seen[key][canonical]; dup {
 				continue
 			}

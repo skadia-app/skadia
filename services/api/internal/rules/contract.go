@@ -338,7 +338,7 @@ func normalizeOperand(f FieldDefinition, c *Condition) string {
 		params, ok := c.Value.(map[string]any)
 		id, _ := params["segment_id"].(string)
 		number, isNumber := params[key].(float64)
-		if !ok || len(params) != 2 || !isCanonicalUUID(id) || !isNumber || number <= 0 || number != math.Trunc(number) || number > 1<<53-1 {
+		if !ok || len(params) != 2 || !model.IsCanonicalUUID(id) || !isNumber || number <= 0 || number != math.Trunc(number) || number > 1<<53-1 {
 			return invalid
 		}
 		params["segment_id"] = strings.ToLower(id)
@@ -362,7 +362,7 @@ func normalizeOperand(f FieldDefinition, c *Condition) string {
 				return invalid
 			}
 			if f.Reference != "" {
-				if !isCanonicalUUID(value) {
+				if !model.IsCanonicalUUID(value) {
 					return invalid
 				}
 				value = strings.ToLower(value)
@@ -432,7 +432,7 @@ func (p parsedRule) checkActions(list *[]Action, path string, tags map[string]st
 			return &ValidationError{item + ".params", "invalid_params"}
 		}
 		m := ruleActionMap{"action": a.Action, "params": params}
-		if def.Reference != "" && !isCanonicalUUID(toStringValue(params[def.Params[0]])) {
+		if def.Reference != "" && !model.IsCanonicalUUID(toStringValue(params[def.Params[0]])) {
 			return &ValidationError{item + ".params." + def.Params[0], "invalid_params"}
 		}
 		if validateRuleActionParams(m, item) != nil {

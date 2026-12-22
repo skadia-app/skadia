@@ -303,20 +303,11 @@ func (db *DB) SwapGearComponent(ctx context.Context, userID, gearID, slotKey str
 	}
 
 	// Insert new component.
-	var newComponentID string
-	err = tx.QueryRow(ctx,
-		`INSERT INTO gear_components (gear_id, parent_component_id, name, type, brand, model,
-		  purchase_price, purchase_date, weight_g, serial_number, notes)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
-		 RETURNING id`,
-		gearID, newCreate.ParentComponentID, newCreate.Name, newCreate.Type,
-		newCreate.Brand, newCreate.Model,
-		newCreate.PurchasePrice, newCreate.PurchaseDate,
-		newCreate.WeightG, newCreate.SerialNumber, newCreate.Notes,
-	).Scan(&newComponentID)
+	created, err := CreateComponentTx(ctx, tx, gearID, newCreate)
 	if err != nil {
 		return nil, fmt.Errorf("swap component: insert new: %w", err)
 	}
+	newComponentID := created.ID
 
 	// Record swap event.
 	var swapEventID string

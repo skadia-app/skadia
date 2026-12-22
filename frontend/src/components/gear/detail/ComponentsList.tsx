@@ -63,7 +63,8 @@ export default function ComponentsList({
   const removeMutation = useMutation({
     mutationFn: (id: string) => deleteComponent(id),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['gear-detail', gearId] })
+      // Components on other gear may have named the deleted one as their parent.
+      queryClient.invalidateQueries({ queryKey: ['gear-detail'] })
     },
   })
 

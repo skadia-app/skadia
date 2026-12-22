@@ -235,6 +235,42 @@ func TestAddGearComponentNormalizesGermanComponentType(t *testing.T) {
 	}
 }
 
+func TestAddGearComponentPreservesPurchaseDate(t *testing.T) {
+	fx := newGearToolFixture(t)
+	ctx := t.Context()
+	envelope := gearWriteEnvelope(t, fx, "add_gear_component")
+	request := ToolExecutionRequest{
+		UserID: fx.userID, SessionID: uuid.NewString(), ToolCallID: "call-add-dated-component", ToolName: "add_gear_component",
+		Args: json.RawMessage(`{"gear_id":"` + fx.gearID + `","name":"Dated Chain","type":"chain","purchase_date":"2026-04-03"}`),
+	}
+	if _, err := envelope.PrepareConfirmation(ctx, request); err != nil {
+		t.Fatalf("PrepareConfirmation: %v", err)
+	}
+	confirmEnvelopeTool(t, envelope, request.SessionID, request.ToolCallID)
+	result, err := envelope.ExecuteConfirmed(ctx, request)
+	if err != nil {
+		t.Fatalf("ExecuteConfirmed: %v", err)
+	}
+	componentID, _ := result.(map[string]any)["component_id"].(string)
+	if componentID == "" {
+		t.Fatalf("missing component_id: %#v", result)
+	}
+	gear, err := fx.db.GetGear(ctx, fx.gearID)
+	if err != nil {
+		t.Fatalf("GetGear after confirmed create: %v", err)
+	}
+	if gear == nil || len(gear.Components) != 1 {
+		t.Fatalf("gear after confirmed create = %#v, want one component", gear)
+	}
+	component := gear.Components[0]
+	if component.ID != componentID || component.PurchaseDate == nil || *component.PurchaseDate != "2026-04-03" {
+		t.Fatalf("created component = %#v, want returned component with purchase date", component)
+	}
+	if component.InstalledAt != nil || component.RemovedAt != nil {
+		t.Fatalf("created status dates = %v/%v, want nil/nil", component.InstalledAt, component.RemovedAt)
+	}
+}
+
 func TestSetActivityGearRejectsForeignGear(t *testing.T) {
 	fx := newGearToolFixture(t)
 	ctx := context.Background()
@@ -346,6 +382,34 @@ func TestAddGearComponentRejectsForeignParentComponent(t *testing.T) {
 	})
 	if err == nil || !strings.Contains(err.Error(), "FORBIDDEN") {
 		t.Fatalf("ExecuteConfirmed err = %v, want FORBIDDEN", err)
+	}
+}
+
+func TestAddGearComponentAcceptsParentOnOtherOwnGear(t *testing.T) {
+	fx := newGearToolFixture(t)
+	ctx := t.Context()
+	otherGearID := fx.insertGearForUser(t, fx.userID, "Second Bike", "bike", "bike", false)
+	parentID := uuid.NewString()
+	if _, err := fx.pool.Exec(ctx, `INSERT INTO gear_components (id, gear_id, name, type) VALUES ($1, $2, 'Chain', 'chain')`,
+		parentID, otherGearID); err != nil {
+		t.Fatal(err)
+	}
+	envelope := gearWriteEnvelope(t, fx, "add_gear_component")
+	request := ToolExecutionRequest{
+		UserID: fx.userID, SessionID: uuid.NewString(), ToolCallID: "call-add-component", ToolName: "add_gear_component",
+		Args: json.RawMessage(`{"gear_id":"` + fx.gearID + `","name":"Child Chain","type":"chain","parent_component_id":"` + parentID + `"}`),
+	}
+	if _, err := envelope.PrepareConfirmation(ctx, request); err != nil {
+		t.Fatal(err)
+	}
+	confirmEnvelopeTool(t, envelope, request.SessionID, request.ToolCallID)
+	if _, err := envelope.ExecuteConfirmed(ctx, request); err != nil {
+		t.Fatal(err)
+	}
+	var stored string
+	if err := fx.pool.QueryRow(ctx, `SELECT parent_component_id::text FROM gear_components WHERE gear_id = $1 AND name = 'Child Chain'`,
+		fx.gearID).Scan(&stored); err != nil || stored != parentID {
+		t.Fatalf("stored parent = %q, err %v, want %s", stored, err, parentID)
 	}
 }
 
