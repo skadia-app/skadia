@@ -4,10 +4,12 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 	"github.com/skadia-app/skadia/services/api/internal/importer"
+	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/shadowfs"
 )
 
@@ -138,4 +140,14 @@ func TestActivitiesImporterPersistsCommuteFlag(t *testing.T) {
 			"10006,\"May 6, 2025, 7:30:00 AM\",Weekend Ride,Ride,false,,1800,0.0\n"
 		runCase(t, csv, map[int64]bool{10004: true, 10005: true, 10006: false})
 	})
+}
+
+func TestMergeActivityDataKeepsDeviceClock(t *testing.T) {
+	at := time.Date(2025, 8, 10, 7, 0, 0, 0, time.UTC)
+	parsed := &model.ActivityData{LocalTimestamp: at.Add(2 * time.Hour), LocalTimestampUTC: at, DeviceTzOffsetQuarters: 8}
+	base := &model.ActivityData{}
+	mergeActivityData(base, parsed)
+	if base.LocalTimestamp != parsed.LocalTimestamp || base.LocalTimestampUTC != at || base.DeviceTzOffsetQuarters != 8 {
+		t.Fatalf("local=%v utc=%v quarters=%d", base.LocalTimestamp, base.LocalTimestampUTC, base.DeviceTzOffsetQuarters)
+	}
 }
