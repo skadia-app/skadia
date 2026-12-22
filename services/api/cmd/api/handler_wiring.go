@@ -100,7 +100,7 @@ func wireMapProxy(h *handler.Handler, cfg *config.Config) error {
 	if err != nil {
 		return err
 	}
-	h.MapProxy = mapproxy.New(mapproxy.Config{Allowlist: allowlist})
+	h.MapProxy = mapproxy.New(mapproxy.Config{Allowlist: allowlist, Secret: cfg.JWTSecretBytes})
 	return nil
 }
 

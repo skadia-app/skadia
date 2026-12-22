@@ -90,7 +90,7 @@ type Handler struct {
 	// basemap to the tile server like every other source.
 	OfflineMap *offlinemap.Server
 
-	// MapProxy knows the servers map tiles may be loaded from; nil: no layer
+	// MapProxy loads the tiles of map layers for the browser; nil: no layer
 	// can be loaded through the Skadia server.
 	MapProxy *mapproxy.Proxy
 

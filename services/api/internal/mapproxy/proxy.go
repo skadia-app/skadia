@@ -1,14 +1,17 @@
-// Package mapproxy is about map tiles the browser cannot load itself: from
-// servers without CORS headers, over plain http and in the home network.
+// Package mapproxy loads map tiles for layers the browser cannot load itself:
+// from servers without CORS headers, over plain http and in the home network.
 //
-// Which servers they may come from is decided by Proxy.CheckTarget.
+// Which servers it may reach is decided by Proxy.CheckTarget, when a layer is
+// saved and again for every connection.
 package mapproxy
 
 import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"net/netip"
+	"time"
 
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/outbound"
@@ -42,19 +45,64 @@ type Config struct {
 	// Allowlist comes from ParseAllowedEndpoints; nil allows no server that
 	// needs an entry.
 	Allowlist *outbound.Allowlist
-	// Lookup replaces the resolver, for tests.
+	// Secret keys the version of the tiles, see Proxy.Version. All API
+	// processes need the same.
+	Secret []byte
+	// Lookup and Dial replace the resolver and the network, for tests.
 	Lookup outbound.LookupFunc
+	Dial   outbound.DialFunc
 }
 
-// Proxy knows the servers tiles may be loaded from.
+// Proxy loads tiles. It keeps no tiles, so several API processes can run side
+// by side; which servers cannot be reached is known to each process on its own.
 type Proxy struct {
-	allowlist *outbound.Allowlist
-	lookup    outbound.LookupFunc
+	allowlist  *outbound.Allowlist
+	lookup     outbound.LookupFunc
+	versionKey []byte
+	users      *gate[string]
+	servers    *serverPool
+	failures   *failureLog
+	// A connection is reused without checking its address again, so requests
+	// under different rules must not share any.
+	public, listed *http.Client
 }
 
 // New returns a proxy.
 func New(cfg Config) *Proxy {
-	return &Proxy{allowlist: cfg.Allowlist, lookup: cfg.Lookup}
+	p := &Proxy{
+		allowlist:  cfg.Allowlist,
+		lookup:     cfg.Lookup,
+		versionKey: versionKey(cfg.Secret),
+		users:      newGate[string](maxTilesPerUser),
+		servers:    newServerPool(),
+		failures:   newFailureLog(),
+	}
+	p.public = p.newClient(cfg.Dial, true)
+	p.listed = p.newClient(cfg.Dial, false)
+	return p
+}
+
+func (p *Proxy) newClient(dial outbound.DialFunc, publicAllowed bool) *http.Client {
+	dialer := &outbound.Dialer{
+		CheckHost: func(host string, port uint16) error { return p.checkHost(host, port, publicAllowed) },
+		CheckAddr: func(_ context.Context, host string, port uint16, addr netip.Addr) error {
+			return p.checkAddr(host, port, addr, publicAllowed)
+		},
+		Lookup:  p.lookup,
+		Timeout: connectTimeout,
+		Dial:    dial,
+	}
+	transport := dialer.Transport()
+	transport.TLSHandshakeTimeout = connectTimeout
+	transport.MaxIdleConnsPerHost = maxConnsPerServer
+	// A connection that is being opened outlives a request the client gives up,
+	// so the limit of serverPool alone would not hold.
+	transport.MaxConnsPerHost = maxConnsPerServer
+	return &http.Client{
+		Transport: transport,
+		// A redirect could lead anywhere, and the address of the layer is wrong.
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
 }
 
 // publicAllowed reports whether a layer may load from any public server without
@@ -116,3 +164,19 @@ func (p *Proxy) checkAddr(host string, port uint16, addr netip.Addr, publicAllow
 func notAllowed(host string) error {
 	return fmt.Errorf("%w: host %q", model.ErrProxyTargetNotAllowed, host)
 }
+
+const (
+	// connectTimeout limits the lookup and opening a connection, and once more
+	// the TLS handshake.
+	connectTimeout = 5 * time.Second
+	// waitTimeout limits waiting for a free connection. That time says nothing
+	// about the server, so it is not part of requestTimeout.
+	waitTimeout = 10 * time.Second
+	// requestTimeout limits the request to the server.
+	requestTimeout = 20 * time.Second
+	maxTileBytes   = 5 << 20
+	// maxTilesPerUser is how many tiles a user can load at the same time. A map
+	// asks for up to 16; the limit keeps one user from filling the queue of a
+	// server and the memory with images on their way.
+	maxTilesPerUser = 32
+)

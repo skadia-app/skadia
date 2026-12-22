@@ -1,9 +1,29 @@
 package mapproxy
 
 import (
+	"context"
+	"crypto/tls"
+	"encoding/binary"
+	"errors"
 	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptrace"
+	"sync/atomic"
 	"time"
+
+	"github.com/skadia-app/skadia/services/api/internal/model"
+	"github.com/skadia-app/skadia/services/api/internal/outbound"
 )
+
+// Tile is the answer to a request for a tile.
+type Tile struct {
+	// Image is nil for a tile without content.
+	Image       []byte
+	ContentType string
+	// CacheControl is the header for the browser.
+	CacheControl string
+}
 
 // Codes of Error, stable for the web interface.
 const (
@@ -49,3 +69,199 @@ func (e *Error) Error() string {
 }
 
 func (e *Error) Unwrap() error { return e.Err }
+
+// Admit waits until the user may load one more tile. The caller must call done
+// once, after sending the tile. The errors are those of Fetch.
+func (p *Proxy) Admit(ctx context.Context, userID string) (done func(), err error) {
+	waiting, cancel := context.WithTimeout(ctx, waitTimeout)
+	defer cancel()
+	done, err = p.users.enter(waiting, userID)
+	if err != nil && ctx.Err() == nil {
+		err = p.noted(&Error{Code: CodeBusy, RetryAfter: minRetryAfter, Err: errors.New("a user loads too many tiles")})
+	}
+	return done, err
+}
+
+// Fetch loads one tile of a layer. It returns an *Error, or the error of ctx
+// when the client has given up.
+func (p *Proxy) Fetch(ctx context.Context, scope model.MapLayerScope, layer *model.MapLayerFields, tile model.TileCoordinate) (*Tile, error) {
+	loaded, err := p.fetch(ctx, scope, layer, tile)
+	if failure, ok := errors.AsType[*Error](err); ok && failure.Code != CodeNotFound {
+		return nil, p.noted(failure)
+	}
+	return loaded, err
+}
+
+func (p *Proxy) noted(failure *Error) error {
+	failure.Repeated = p.failures.repeated(failure)
+	return failure
+}
+
+func (p *Proxy) fetch(ctx context.Context, scope model.MapLayerScope, layer *model.MapLayerFields, tile model.TileCoordinate) (*Tile, error) {
+	if !layer.HasTile(tile) {
+		return nil, &Error{Code: CodeNotFound}
+	}
+	if layer.URLTemplate == nil {
+		return nil, &Error{Code: CodeAddress}
+	}
+	address, server, err := model.TileURL(*layer.URLTemplate, tile, int(layer.TileSize))
+	if err != nil {
+		return nil, &Error{Code: CodeAddress, Err: err}
+	}
+	client := p.listed
+	if publicAllowed(scope, server) {
+		client = p.public
+	}
+
+	loaded, err := p.loadInTurn(ctx, client, server, *layer.URLTemplate, address.String())
+	if err != nil {
+		return nil, p.explain(ctx, server, *layer.URLTemplate, err)
+	}
+	return loaded, nil
+}
+
+// loadInTurn loads the address of a tile of the layer once the server has a free
+// connection.
+func (p *Proxy) loadInTurn(ctx context.Context, client *http.Client, server model.TileServer, layer, address string) (*Tile, error) {
+	waiting, cancel := context.WithTimeout(ctx, waitTimeout)
+	defer cancel()
+	release, err := p.servers.acquire(waiting, server, layer)
+	if errors.Is(err, context.DeadlineExceeded) {
+		return nil, &Error{Code: CodeBusy, RetryAfter: minRetryAfter, Err: errors.New("too many tiles of the server are being loaded")}
+	}
+	if err != nil {
+		return nil, err
+	}
+	result := unknown
+	defer func() { release(result) }()
+	limited, cancel := context.WithTimeout(ctx, requestTimeout)
+	defer cancel()
+	loaded, err := load(limited, client, address)
+	result = outcomeOf(ctx, err)
+	return loaded, err
+}
+
+// errNoConnection marks the errors of a server that cannot be reached.
+var errNoConnection = errors.New("no connection")
+
+func outcomeOf(client context.Context, err error) outcome {
+	switch {
+	case client.Err() != nil, errors.Is(err, model.ErrProxyTargetNotAllowed):
+		return unknown
+	case errors.Is(err, errNoConnection):
+		return noConnection
+	}
+	if _, ok := errors.AsType[*Error](err); err == nil || ok {
+		return answered
+	}
+	return noAnswer
+}
+
+// explain turns an error of loadInTurn into an *Error, or into the error
+// of the client's context when that is the reason.
+func (p *Proxy) explain(client context.Context, server model.TileServer, layer string, err error) error {
+	if client.Err() != nil {
+		return client.Err()
+	}
+	failure, ok := errors.AsType[*Error](err)
+	switch {
+	case ok:
+	case errors.Is(err, model.ErrProxyTargetBlocked):
+		failure = &Error{Code: CodeBlocked}
+	case errors.Is(err, model.ErrProxyTargetNotAllowed):
+		failure = &Error{Code: CodeNotAllowed}
+	default:
+		failure = &Error{Code: CodeTimeout, RetryAfter: p.servers.retryAfter(server, layer), Err: err}
+	}
+	failure.Server = server.String()
+	return failure
+}
+
+func load(ctx context.Context, client *http.Client, address string) (*Tile, error) {
+	var gotConnection atomic.Bool
+	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
+		// Asked for again when a connection kept from before turns out to be closed.
+		GetConn: func(string) { gotConnection.Store(false) },
+		GotConn: func(httptrace.GotConnInfo) { gotConnection.Store(true) },
+	})
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
+	if err != nil {
+		return nil, &Error{Code: CodeAddress, Err: outbound.WithoutURL(err)}
+	}
+	req.Header.Set("User-Agent", "Skadia")
+	req.Header.Set("Accept", "image/*")
+	resp, err := client.Do(req)
+	if _, ok := errors.AsType[*tls.CertificateVerificationError](err); ok {
+		return nil, &Error{Code: CodeCertificate, Err: outbound.WithoutURL(err)}
+	}
+	if errors.Is(err, http.ErrSchemeMismatch) {
+		return nil, &Error{Code: CodeNoHTTPS, Err: outbound.WithoutURL(err)}
+	}
+	if err != nil {
+		err = outbound.WithoutURL(err)
+		if !gotConnection.Load() {
+			err = fmt.Errorf("%w: %w", errNoConnection, err)
+		}
+		return nil, err
+	}
+	defer resp.Body.Close()
+
+	cacheControl := cacheControl(resp.Header, time.Now())
+	switch status := resp.StatusCode; {
+	case status == http.StatusOK:
+	case status == http.StatusNoContent:
+		return &Tile{CacheControl: cacheControl}, nil
+	case status == http.StatusNotFound, status == http.StatusGone:
+		return nil, &Error{Code: CodeNotFound, UpstreamStatus: status}
+	case status >= 300 && status < 400:
+		return nil, &Error{Code: CodeRedirect, UpstreamStatus: status}
+	default:
+		return nil, &Error{Code: CodeStatus, UpstreamStatus: status}
+	}
+	image, err := io.ReadAll(io.LimitReader(resp.Body, maxTileBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(image) > maxTileBytes {
+		return nil, &Error{Code: CodeTooLarge, UpstreamStatus: resp.StatusCode}
+	}
+	if len(image) == 0 {
+		// Browsers show it as an empty tile too.
+		return &Tile{CacheControl: cacheControl}, nil
+	}
+	contentType := imageType(image)
+	if contentType == "" {
+		return nil, &Error{Code: CodeNoImage, UpstreamStatus: resp.StatusCode}
+	}
+	return &Tile{Image: image, ContentType: contentType, CacheControl: cacheControl}, nil
+}
+
+// imageType returns the type of an image a map can draw, or "". It looks at the
+// content: many servers send tiles without or with a wrong type, and a type the
+// server claims must not make the browser run anything.
+func imageType(content []byte) string {
+	switch contentType := http.DetectContentType(content); contentType {
+	case "image/png", "image/jpeg", "image/webp", "image/gif":
+		return contentType
+	}
+	if isAVIF(content) {
+		return "image/avif"
+	}
+	return ""
+}
+
+// isAVIF reports whether content is an ISO base media file that names AV1 image
+// or image sequence among its brands: the major one, a version number, then the
+// compatible ones.
+func isAVIF(content []byte) bool {
+	if len(content) < 12 || string(content[4:8]) != "ftyp" {
+		return false
+	}
+	end := min(uint64(binary.BigEndian.Uint32(content)), uint64(len(content)))
+	for at := uint64(8); at+4 <= end; at += 4 {
+		if brand := string(content[at : at+4]); at != 12 && (brand == "avif" || brand == "avis") {
+			return true
+		}
+	}
+	return false
+}
