@@ -208,6 +208,20 @@ describe('SegmentDetailPage publish privacy gate', () => {
     expect(screen.getByRole('button', { name: 'Löschen' })).toBeInTheDocument()
   })
 
+  it.each([
+    { lift: 'a drawn', osm_lift_id: undefined, actions: 1 },
+    { lift: 'an imported', osm_lift_id: -1, actions: 0 },
+  ])('shows edit and delete $actions times for $lift lift', async ({ osm_lift_id, actions }) => {
+    mocks.fetchSegment.mockResolvedValue(segmentFixture({ segment_type: 'lift', osm_lift_id }))
+
+    renderPage()
+
+    // The publish button shows that the signed-in user is known and owns the segment.
+    expect(await screen.findByRole('button', { name: 'Veröffentlichen' })).toBeInTheDocument()
+    expect(screen.queryAllByRole('button', { name: 'Bearbeiten' })).toHaveLength(actions)
+    expect(screen.queryAllByRole('button', { name: 'Löschen' })).toHaveLength(actions)
+  })
+
   it('uses generic labels for unknown segment taxonomy and climb values', async () => {
     mocks.fetchSegment.mockResolvedValue(
       segmentFixture({

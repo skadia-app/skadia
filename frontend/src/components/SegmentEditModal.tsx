@@ -417,20 +417,17 @@ export default function SegmentEditModal({ segment: initialSegment, onClose }: P
         </div>
       )}
 
-      {/* Visibility — not for lift segments */}
-      {segType !== 'lift' && (
-        <div className="space-y-2">
-          <VisibilityAccessField
-            visibility={visibility}
-            accessScopeId={accessScopeId}
-            onChange={next => {
-              setVisibility(next.visibility as SegmentVisibility)
-              setAccessScopeId(next.access_scope_id ?? null)
-            }}
-          />
-          {publishes && <p className="text-xs text-amber-400">{t('segmentEdit.publishHint')}</p>}
-        </div>
-      )}
+      <div className="space-y-2">
+        <VisibilityAccessField
+          visibility={visibility}
+          accessScopeId={accessScopeId}
+          onChange={next => {
+            setVisibility(next.visibility as SegmentVisibility)
+            setAccessScopeId(next.access_scope_id ?? null)
+          }}
+        />
+        {publishes && <p className="text-xs text-amber-400">{t('segmentEdit.publishHint')}</p>}
+      </div>
 
       {!isCheckpointCourse && (
         <label className="flex items-start gap-3 cursor-pointer">

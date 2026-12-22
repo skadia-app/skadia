@@ -9,6 +9,7 @@ import {
   deleteSegments,
   recomputeSegment,
   exportSegments,
+  isImportedLift,
   type Segment,
   type SegmentLeaderboardQuery,
 } from '@/api/segments'
@@ -1005,7 +1006,7 @@ export default function SegmentsPage() {
                       />
                     </svg>
                   </button>
-                  {segment.segment_type !== 'lift' && (segment.created_by === me?.user_id || me?.is_admin) && (
+                  {!isImportedLift(segment) && (segment.created_by === me?.user_id || me?.is_admin) && (
                     <button
                       aria-label={t('segmentDetail.actions.edit')}
                       onClick={e => {
@@ -1045,7 +1046,7 @@ export default function SegmentsPage() {
                       </svg>
                     </button>
                   )}
-                  {segment.segment_type !== 'lift' && (segment.created_by === me?.user_id || me?.is_admin) && (
+                  {!isImportedLift(segment) && (segment.created_by === me?.user_id || me?.is_admin) && (
                     <button
                       aria-label={t('segmentDetail.actions.delete')}
                       onClick={e => handleDelete(e, segment.id)}

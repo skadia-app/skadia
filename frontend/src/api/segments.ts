@@ -76,6 +76,13 @@ export interface Segment {
   control_map_features?: CheckpointControlMapFeature[]
   controls?: CheckpointControl[]
   overlay_summary?: TargetOverlaySummary | null
+  /** Set on lifts that were imported from the map data; a lift someone drew has none. */
+  osm_lift_id?: number
+}
+
+/** The pages offer no editing or deleting for lifts imported from map data; a drawn lift is a segment like any other. */
+export function isImportedLift(segment: Pick<Segment, 'segment_type' | 'osm_lift_id'>): boolean {
+  return segment.segment_type === 'lift' && segment.osm_lift_id != null
 }
 
 export interface SegmentEffort {
