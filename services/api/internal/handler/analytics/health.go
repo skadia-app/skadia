@@ -14,7 +14,11 @@ func (h *Handler) GetHRV(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	from, to := parseDateOnly(r)
+	from, to, err := h.accountDates(r, userID)
+	if err != nil {
+		httputil.WriteError(w, http.StatusInternalServerError, "Internal Server Error", "failed to determine the current day", r.URL.Path)
+		return
+	}
 
 	points, err := h.DB.GetHRVAnalysis(r.Context(), userID, from, to)
 	if err != nil {
@@ -71,9 +75,13 @@ func (h *Handler) GetHRVCorrelation(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	filter := ParseFilters(r)
+	from, to, err := h.accountDates(r, userID)
+	if err != nil {
+		httputil.WriteError(w, http.StatusInternalServerError, "Internal Server Error", "failed to determine the current day", r.URL.Path)
+		return
+	}
 
-	pts, err := h.DB.GetHRVCorrelation(r.Context(), userID, filter.From, filter.To)
+	pts, err := h.DB.GetHRVCorrelation(r.Context(), userID, from, to)
 	if err != nil {
 		httputil.WriteError(w, http.StatusInternalServerError, "HRV Correlation Query Failed",
 			err.Error(), r.URL.Path)
@@ -155,7 +163,11 @@ func (h *Handler) GetSleep(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	from, to := parseDateOnly(r)
+	from, to, err := h.accountDates(r, userID)
+	if err != nil {
+		httputil.WriteError(w, http.StatusInternalServerError, "Internal Server Error", "failed to determine the current day", r.URL.Path)
+		return
+	}
 
 	pts, err := h.DB.GetSleepAnalytics(r.Context(), userID, from, to)
 	if err != nil {
@@ -209,7 +221,11 @@ func (h *Handler) GetWeight(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	from, to := parseDateOnly(r)
+	from, to, err := h.accountDates(r, userID)
+	if err != nil {
+		httputil.WriteError(w, http.StatusInternalServerError, "Internal Server Error", "failed to determine the current day", r.URL.Path)
+		return
+	}
 
 	pts, err := h.DB.GetWeightAnalytics(r.Context(), userID, from, to)
 	if err != nil {
@@ -269,9 +285,13 @@ func (h *Handler) GetHealthMetrics(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	filter := ParseFilters(r)
+	from, to, err := h.accountDates(r, userID)
+	if err != nil {
+		httputil.WriteError(w, http.StatusInternalServerError, "Internal Server Error", "failed to determine the current day", r.URL.Path)
+		return
+	}
 
-	metrics, err := h.DB.GetHealthMetrics(r.Context(), userID, filter.From, filter.To)
+	metrics, err := h.DB.GetHealthMetrics(r.Context(), userID, from, to)
 	if err != nil {
 		httputil.WriteError(w, http.StatusInternalServerError, "Health Metrics Query Failed",
 			err.Error(), r.URL.Path)

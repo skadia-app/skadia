@@ -67,6 +67,7 @@ export interface HealthHRVEntry {
 
 export interface HealthWeightEntry {
   user_id: string
+  calendar_date: string
   measured_at_utc: string
   weight_g: number
   bmi: number | null
@@ -79,6 +80,7 @@ export interface HealthWeightEntry {
 
 export interface HealthBloodPressureEntry {
   user_id: string
+  calendar_date: string
   measured_at_utc: string
   systolic: number | null
   diastolic: number | null

@@ -136,6 +136,7 @@ type HealthHRVEntry struct {
 type HealthWeightEntry struct {
 	Origin             HealthOrigin `json:"-"`
 	UserID             string       `json:"user_id"`
+	CalendarDate       string       `json:"calendar_date,omitempty"` // day of the measurement, set on reading
 	MeasuredAtUTC      time.Time    `json:"measured_at_utc"`
 	WeightG            int          `json:"weight_g"`
 	BMI                *float64     `json:"bmi"`
@@ -243,6 +244,7 @@ type HealthSpO2Snapshot struct {
 type HealthBloodPressure struct {
 	Origin        HealthOrigin `json:"-"`
 	UserID        string       `json:"user_id"`
+	CalendarDate  string       `json:"calendar_date,omitempty"` // day of the measurement, set on reading
 	MeasuredAtUTC time.Time    `json:"measured_at_utc"`
 	Systolic      *int         `json:"systolic"`
 	Diastolic     *int         `json:"diastolic"`

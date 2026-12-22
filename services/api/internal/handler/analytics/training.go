@@ -210,18 +210,10 @@ func (h *Handler) GetPMC(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	from, to := parseDateOnly(r)
-	if r.URL.Query().Get("to") == "" {
-		// The curve has one value per day in the account zone, which can be
-		// ahead of the server's day.
-		today, err := h.DB.ActivityDay(ctx, userID, "", time.Now())
-		if err == nil {
-			to, err = time.Parse(time.DateOnly, today)
-		}
-		if err != nil {
-			httputil.WriteError(w, http.StatusInternalServerError, "Internal Server Error", "failed to determine the current day", r.URL.Path)
-			return
-		}
+	from, to, err := h.accountDates(r, userID)
+	if err != nil {
+		httputil.WriteError(w, http.StatusInternalServerError, "Internal Server Error", "failed to determine the current day", r.URL.Path)
+		return
 	}
 	splitBySport := r.URL.Query().Get("split_by_sport") == "true"
 

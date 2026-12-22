@@ -23,7 +23,8 @@ type healthRows[T any] struct {
 // healthWindow selects the rows between two bounds, $2 and $3 of user $1.
 type healthWindow struct {
 	with, filter string
-	zoned        bool // needs the account zone as $4
+	zoned        bool   // needs the account zone as $4
+	localDay     string // join that provides local_day, needs the account zone
 }
 
 // Treat date-only bounds as whole account days. Explicit instants retain
@@ -56,18 +57,24 @@ const measurementFilter = `
  AND CASE WHEN length($2::text)=10 THEN local_day >= $2::text::date ELSE true END
  AND CASE WHEN length($3::text)=10 THEN local_day <= $3::text::date ELSE true END`
 
+// localDayJoin provides local_day, the calendar day of a reading. It takes the
+// account zone from the column tz.
+const localDayJoin = ` CROSS JOIN LATERAL (SELECT health_local_day(measured_at_utc, metric_meta, source_type, tz) AS local_day) d `
+
+const localDay = `to_char(local_day, 'YYYY-MM-DD')`
+
 const healthDay = `to_char(calendar_date, 'YYYY-MM-DD')`
 
 var (
 	// dayWindow is for tables with one row per calendar day.
 	dayWindow = healthWindow{filter: `WHERE user_id = $1 AND calendar_date BETWEEN $2::date AND $3::date`}
 	// instantWindow is for readings that count at their instant.
-	instantWindow = healthWindow{healthBounds,
-		`CROSS JOIN bounds WHERE user_id = $1 AND measured_at_utc BETWEEN first_at AND last_at`, true}
+	instantWindow = healthWindow{with: healthBounds, zoned: true,
+		filter: `CROSS JOIN bounds WHERE user_id = $1 AND measured_at_utc BETWEEN first_at AND last_at`}
 	// measurementWindow is for readings that count for the day of their
 	// measurement, see the SQL function health_local_day.
-	measurementWindow = healthWindow{measurementBounds, `CROSS JOIN window_bounds
-		CROSS JOIN LATERAL (SELECT health_local_day(measured_at_utc, metric_meta, source_type, tz) AS local_day) d` + measurementFilter, true}
+	measurementWindow = healthWindow{with: measurementBounds, zoned: true, localDay: localDayJoin,
+		filter: `CROSS JOIN window_bounds` + localDayJoin + measurementFilter}
 )
 
 // between returns the rows from..to in ascending order.
@@ -93,7 +100,16 @@ func (h healthRows[T]) between(ctx context.Context, db *DB, userID, from, to str
 
 // latest returns the last row, nil if there is none.
 func (h healthRows[T]) latest(ctx context.Context, db *DB, userID string) (*T, error) {
-	rows, err := db.Pool.Query(ctx, "SELECT "+h.columns+" FROM "+h.table+" WHERE user_id = $1 ORDER BY "+h.key+" DESC LIMIT 1", userID)
+	from, args := h.table, []any{userID}
+	if h.window.localDay != "" {
+		zone, err := db.AccountTimeZone(ctx, userID)
+		if err != nil {
+			return nil, err
+		}
+		from += " CROSS JOIN (SELECT $2::text AS tz) account" + h.window.localDay
+		args = append(args, zone)
+	}
+	rows, err := db.Pool.Query(ctx, "SELECT "+h.columns+" FROM "+from+" WHERE user_id = $1 ORDER BY "+h.key+" DESC LIMIT 1", args...)
 	if err != nil {
 		return nil, fmt.Errorf("get latest %s: %w", h.table, err)
 	}
@@ -183,7 +199,7 @@ const weightBMI = `COALESCE(
 
 var weightRecords = healthRows[model.HealthWeightEntry]{
 	table: "health_weight_entries", key: "measured_at_utc", window: measurementWindow,
-	columns: `user_id, measured_at_utc, weight_g, ` + weightBMI + `, body_fat_pct, muscle_mass_g, bone_mass_g,
+	columns: `user_id, ` + localDay + `, measured_at_utc, weight_g, ` + weightBMI + `, body_fat_pct, muscle_mass_g, bone_mass_g,
 		source_type, extra_data,
 		percent_hydration, visceral_fat_mass_g, basal_met, active_met,
 		physique_rating, metabolic_age, visceral_fat_rating,
@@ -191,7 +207,7 @@ var weightRecords = healthRows[model.HealthWeightEntry]{
 		created_at`,
 	fields: func(s *model.HealthWeightEntry) []any {
 		return []any{
-			&s.UserID, &s.MeasuredAtUTC, &s.WeightG, &s.BMI, &s.BodyFatPct, &s.MuscleMassG, &s.BoneMassG,
+			&s.UserID, &s.CalendarDate, &s.MeasuredAtUTC, &s.WeightG, &s.BMI, &s.BodyFatPct, &s.MuscleMassG, &s.BoneMassG,
 			&s.SourceType, &s.ExtraData,
 			&s.PercentHydration, &s.VisceralFatMassG, &s.BasalMet, &s.ActiveMet,
 			&s.PhysiqueRating, &s.MetabolicAge, &s.VisceralFatRating,
@@ -289,10 +305,10 @@ func (db *DB) GetLatestHealthSpO2(ctx context.Context, userID string) (*model.He
 
 var bloodPressureRecords = healthRows[model.HealthBloodPressure]{
 	table: "health_blood_pressure", key: "measured_at_utc", window: measurementWindow,
-	columns: `user_id, measured_at_utc, systolic, diastolic, pulse, source_type, extra_data, created_at`,
+	columns: `user_id, ` + localDay + `, measured_at_utc, systolic, diastolic, pulse, source_type, extra_data, created_at`,
 	fields: func(s *model.HealthBloodPressure) []any {
 		return []any{
-			&s.UserID, &s.MeasuredAtUTC, &s.Systolic, &s.Diastolic, &s.Pulse,
+			&s.UserID, &s.CalendarDate, &s.MeasuredAtUTC, &s.Systolic, &s.Diastolic, &s.Pulse,
 			&s.SourceType, &s.ExtraData, &s.CreatedAt,
 		}
 	},

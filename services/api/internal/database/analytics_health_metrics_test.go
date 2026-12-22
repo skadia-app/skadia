@@ -103,7 +103,7 @@ func TestGetHealthMetricsSparseSources(t *testing.T) {
 		healthMetricsExec(t, pool, `INSERT INTO health_weight_entries
 			(user_id, measured_at_utc, weight_g) VALUES
 			($1, '2024-12-31 23:59:59Z', 999000), ($1, '2025-01-01 00:00:00Z', 70000),
-			($1, '2025-01-31 12:00:00Z', 71250), ($1, '2025-01-31 12:00:01Z', 999000)`, id)
+			($1, '2025-01-31 23:59:59Z', 71250), ($1, '2025-02-01 00:00:00Z', 999000)`, id)
 	}
 	from := time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)
 	to := time.Date(2025, 1, 31, 12, 0, 0, 0, time.UTC)

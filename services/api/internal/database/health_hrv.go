@@ -94,12 +94,10 @@ func ReadHealthHRV(ctx context.Context, q healthReader, userID, zone, from, to s
 	}
 
 	rows, err = q.Query(ctx, measurementBounds+`
-		SELECT to_char(local_day, 'YYYY-MM-DD'), user_id, measured_at_utc, rmssd_ms, sdrr_ms,
+		SELECT `+localDay+`, user_id, measured_at_utc, rmssd_ms, sdrr_ms,
 		       avg_heart_rate_bpm, spo2_pct, respiration_brpm, stress_level, title,
 		       time_of_day, source_type, extra_data, created_at
-		FROM health_snapshots CROSS JOIN window_bounds
-		CROSS JOIN LATERAL (SELECT health_local_day(measured_at_utc, metric_meta, source_type, tz) AS local_day) d
-		`+measurementFilter, userID, from, to, zone)
+		FROM health_snapshots CROSS JOIN window_bounds`+localDayJoin+measurementFilter, userID, from, to, zone)
 	if err != nil {
 		return nil, fmt.Errorf("query health hrv: %w", err)
 	}

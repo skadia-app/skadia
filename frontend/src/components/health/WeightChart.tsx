@@ -23,7 +23,7 @@ export default function WeightChart({ data }: Props) {
 
   const containerRef = useECharts(
     theme => {
-      const dates = sorted.map(d => d.measured_at_utc.split('T')[0])
+      const dates = sorted.map(d => d.calendar_date)
       const weights = sorted.map(d => d.weight_g / 1000)
 
       return {

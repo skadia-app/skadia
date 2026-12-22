@@ -134,12 +134,13 @@ func getHealthStatus(ctx context.Context, pool *pgxpool.Pool, userID, zone strin
 	}
 	if aspect == "weight" || aspect == "all" {
 		weight, err := queryRowsFromPoolForUser(ctx, pool, userID, `
-			SELECT measured_at_utc::date AS date,
+			SELECT day AS date,
 			       ROUND((weight_g / 1000.0)::numeric, 1)::float8 AS weight_kg,
 			       body_fat_pct
 			FROM health_weight_entries
-			WHERE user_id = $1::uuid AND measured_at_utc >= $2
-			ORDER BY measured_at_utc`, userID, since)
+			CROSS JOIN LATERAL health_local_day(measured_at_utc, metric_meta, source_type, $3) AS day
+			WHERE user_id = $1::uuid AND measured_at_utc >= $2::timestamptz - interval '1 day' AND day >= $2::timestamptz::date
+			ORDER BY measured_at_utc`, userID, since, zone)
 		if err != nil {
 			return nil, err
 		}
