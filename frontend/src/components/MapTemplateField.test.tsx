@@ -66,13 +66,13 @@ describe('MapTemplateField', () => {
   })
 
   const LIMITS = { hazards: /ersetzt keinen aktuellen Lagebericht/i, nature: /nicht rechtsverbindlich/ }
-  it.each(MAP_LAYER_TEMPLATES)('shows the limits of $id in the form and on the map', ({ id, topic, layer }) => {
+  it.each(MAP_LAYER_TEMPLATES)('shows the limits of $id in the form and on the map', ({ id, category, layer }) => {
     render(<Form />)
     choose(id)
     const { attribution } = JSON.parse(document.querySelector('output')?.textContent ?? '')
-    if (topic === 'hazards' || topic === 'nature') {
-      expect(screen.getByText(LIMITS[topic], { selector: 'p' })).toBeInTheDocument()
-      expect(attribution).toMatch(LIMITS[topic])
+    if (category === 'hazards' || category === 'nature') {
+      expect(screen.getByText(LIMITS[category], { selector: 'p' })).toBeInTheDocument()
+      expect(attribution).toMatch(LIMITS[category])
     } else {
       expect(attribution).toBe(layer.attribution)
     }

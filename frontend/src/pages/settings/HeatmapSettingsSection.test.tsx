@@ -168,4 +168,22 @@ describe('default base map setting', () => {
     await waitFor(() => expect(replaced()).toBeNull())
     expect(select.value).toBe('user-base-5')
   })
+
+  it('groups the maps by category as soon as two are used', async () => {
+    const photo = { ...instanceMap, id: 6, key: 'photo', name: 'Photo', category: 'aerial' } as MapLayer
+    const limited = { ...photo, id: 7, key: 'limited', name: 'Limited', requires_capability: 'offline_map' }
+    capabilities.value = { offline_map: false }
+    vi.mocked(fetchMapLayers).mockResolvedValue({ layers: [instanceMap, limited, photo], system_visibility: {} })
+    const { select } = renderSection()
+    await screen.findByRole('option', { name: 'Photo' })
+    await screen.findByRole('option', { name: i18n.t('map.ownMapAria', { name: 'Own' }) })
+    const groups = [...select.querySelectorAll('optgroup')].map(({ label, children }) => [
+      label,
+      [...children].map(option => (option as HTMLOptionElement).value),
+    ])
+    expect(groups).toEqual([
+      [i18n.t('mapLayers.categories.other'), ['instance', 'user-base-5']],
+      [i18n.t('mapLayers.categories.aerial'), ['photo', 'limited']],
+    ])
+  })
 })

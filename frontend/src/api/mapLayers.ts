@@ -3,6 +3,10 @@ import { ApiError, apiClient } from './client'
 export type MapLayerRole = 'base' | 'overlay'
 export type MapLayerSourceKind = 'raster_tiles' | 'vector_style' | 'protomaps_offline'
 
+/** What a map shows. */
+export type MapLayerCategory =
+  'topographic' | 'aerial' | 'relief' | 'nature' | 'hazards' | 'weather' | 'routes' | 'other'
+
 /** Who provides a map: the installation, for everybody, or the user, for themselves. */
 type MapLayerScope = 'instance' | 'user'
 
@@ -32,6 +36,8 @@ export interface MapLayer {
   bounds_north?: number
   /** `wms` when the address has the parameter `TIME={time}`, so that a time can be chosen. Missing means `none`. */
   time_mode?: 'none' | 'wms'
+  /** Lists group the maps by it. Missing means `other`. */
+  category?: MapLayerCategory
   default_opacity: number
   /** Shipped with Skadia: keeps its address and cannot be deleted. Says nothing about the owner. */
   is_system: boolean
@@ -94,6 +100,8 @@ export interface UserMapLayer {
   bounds_north?: number
   /** See MapLayer. */
   time_mode?: 'none' | 'wms'
+  /** Lists group the maps by it. Missing means `other`. */
+  category?: MapLayerCategory
   default_opacity: number
   enabled: boolean
   sort_order: number

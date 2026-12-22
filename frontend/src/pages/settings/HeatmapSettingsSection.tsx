@@ -4,8 +4,10 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { useEnrichmentSettings } from '@/lib/useEnrichmentSettings'
 import { getHeatmapSettings, updateHeatmapSettings } from '@/api/settings'
 import { useMapLayersMerged } from '@/hooks/useMapLayers'
+import { type BaseMapChoice, baseMapChoices } from '@/lib/baseMapChoices'
 import { mapLayerPickerText } from '@/lib/i18nDisplay'
 import { loadDefaultBaseStyle, resolveBaseMapLayer, saveDefaultBaseStyle } from '@/lib/mapDefaults'
+import { groupByCategory } from '@/lib/mapLayerCategory'
 import Toggle from '@/components/Toggle'
 import { SettingsSection } from '@/components/ui/SettingsSection'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
@@ -30,6 +32,15 @@ export function HeatmapSettingsSection() {
     isLoaded: layersLoaded,
     userLayersLoaded,
   } = useMapLayersMerged()
+  const baseMapOption = (layer: BaseMapChoice) => {
+    const name = mapLayerPickerText(layer, t)
+    const capability = layer.missingCapability
+    return (
+      <option key={layer.key} value={layer.key} disabled={capability !== undefined}>
+        {capability === undefined ? name : t('settingsPage.map.missingCapability', { name, capability })}
+      </option>
+    )
+  }
   const defaultIsAvailable = baseLayers.some(l => l.key === defaultBaseStyle)
   const defaultIsListed = defaultIsAvailable || disabledLayers.some(d => d.layer.key === defaultBaseStyle)
 
@@ -113,21 +124,15 @@ export function HeatmapSettingsSection() {
                 : t('settingsPage.map.defaultStyleNotLoaded')}
             </option>
           )}
-          {baseLayers.map(l => (
-            <option key={l.key} value={l.key}>
-              {mapLayerPickerText(l, t)}
-            </option>
-          ))}
-          {disabledLayers
-            .filter(d => d.layer.role === 'base')
-            .map(({ layer, missingCapability }) => (
-              <option key={layer.key} value={layer.key} disabled>
-                {t('settingsPage.map.missingCapability', {
-                  name: mapLayerPickerText(layer, t),
-                  capability: missingCapability,
-                })}
-              </option>
-            ))}
+          {groupByCategory(baseMapChoices(baseLayers, disabledLayers)).map(({ category, layers }) =>
+            category === null ? (
+              layers.map(baseMapOption)
+            ) : (
+              <optgroup key={category} label={t(`mapLayers.categories.${category}`)}>
+                {layers.map(baseMapOption)}
+              </optgroup>
+            ),
+          )}
         </select>
         {defaultIsListed && replacement && (
           <p role="status" className="mt-2 text-xs text-neutral-500 dark:text-neutral-400">

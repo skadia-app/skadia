@@ -287,6 +287,20 @@
     }
   },
   "mapLayers": {
+    "category": {
+      "label": "Categoría",
+      "hint": "La selección de mapas y los ajustes agrupan los mapas por categoría."
+    },
+    "categories": {
+      "topographic": "Topografía",
+      "aerial": "Imágenes aéreas",
+      "relief": "Relieve",
+      "nature": "Naturaleza",
+      "hazards": "Peligros",
+      "weather": "Meteorología",
+      "routes": "Rutas",
+      "other": "Otros"
+    },
     "zoom": {
       "min": "Zoom mín.",
       "max": "Zoom máx."
@@ -404,13 +418,19 @@
     },
     "order": {
       "up": "Subir {{name}}",
-      "down": "Bajar {{name}}"
+      "down": "Bajar {{name}}",
+      "groupUp": "Subir la categoría {{name}}",
+      "groupDown": "Bajar la categoría {{name}}"
+    },
+    "roles": {
+      "base": "Mapas base",
+      "overlay": "Capas superpuestas"
     }
   },
   "mapLayerTemplates": {
     "label": "A partir de una plantilla (opcional)",
     "choose": "Elegir una plantilla…",
-    "group": "{{region}}: {{topic}}",
+    "group": "{{region}}: {{category}}",
     "hint": "Una plantilla rellena los campos de un mapa oficial. Después puedes cambiarlo todo.",
     "noneHere": "No hay plantillas de mapas oficiales para la zona que el mapa principal mostró por última vez.",
     "license": "Licencia:",
@@ -418,13 +438,6 @@
     "checked": "comprobado el {{date}}",
     "regions": {
       "bavaria": "Baviera"
-    },
-    "topics": {
-      "base": "Mapas base",
-      "relief": "Relieve",
-      "routes": "Rutas",
-      "nature": "Espacios protegidos",
-      "hazards": "Peligros naturales"
     },
     "httpsOnly": "Este servicio solo entrega mapas a páginas con HTTPS. Has abierto Skadia sin HTTPS, por eso este mapa queda vacío.",
     "notes": {

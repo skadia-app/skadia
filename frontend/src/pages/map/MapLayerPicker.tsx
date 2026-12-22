@@ -2,6 +2,8 @@ import { useEffect, useState, type RefObject } from 'react'
 import { useTranslation } from 'react-i18next'
 import { displayMapLayerName } from '@/lib/i18nDisplay'
 import type { BaseStyle } from '@/lib/mapStyles'
+import { type BaseMapChoice, baseMapChoices } from '@/lib/baseMapChoices'
+import { MapLayerRow, MapLayerSections } from '@/components/MapLayerGroups'
 import { MapLayerLabel } from '@/components/MapLayerLabel'
 import { LayerPanel, type LayerPanelProps } from '@/components/LayerPanel'
 import type { UseBaseMapStyleResult } from '@/hooks/useBaseMapStyle'
@@ -37,40 +39,37 @@ export function MapLayerPicker({
 
   const panelProps = { ...panel, open: layerPanelOpen, onOpenChange: setLayerPanelOpen }
 
-  function renderOptions(compact: boolean) {
-    const size = compact ? 'px-3 py-1.5 text-left' : 'flex-shrink-0 px-2.5 py-1'
+  const choices = baseMapChoices(baseLayers, disabledLayers)
+
+  function renderOption(layer: BaseMapChoice, compact: boolean) {
+    const size = compact ? 'w-full px-3 py-1.5 text-left' : 'flex-shrink-0 px-2.5 py-1'
+    if (layer.missingCapability !== undefined) {
+      return (
+        <button
+          key={layer.key}
+          disabled
+          title={t('map.requiresCapability', { capability: layer.missingCapability })}
+          className={`${size} text-xs font-medium opacity-40 cursor-not-allowed text-neutral-600 dark:text-neutral-300`}
+        >
+          {displayMapLayerName(layer, t)}
+        </button>
+      )
+    }
     return (
-      <>
-        {baseLayers.map(layer => (
-          <button
-            key={layer.key}
-            onClick={() => {
-              setBaseStyle(layer.key)
-              if (compact) setLayerMenuOpen(false)
-            }}
-            className={`flex items-center ${size} text-xs font-medium transition-colors cursor-pointer ${
-              selectedKey === layer.key
-                ? 'bg-accent-DEFAULT text-white'
-                : 'text-neutral-600 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-700'
-            }`}
-          >
-            <MapLayerLabel layer={layer} />
-          </button>
-        ))}
-        {/* Capability-missing base layers: shown grayed-out so users know they exist */}
-        {disabledLayers
-          .filter(d => d.layer.role === 'base')
-          .map(({ layer, missingCapability }) => (
-            <button
-              key={layer.key}
-              disabled
-              title={t('map.requiresCapability', { capability: missingCapability })}
-              className={`${size} text-xs font-medium opacity-40 cursor-not-allowed text-neutral-600 dark:text-neutral-300`}
-            >
-              {displayMapLayerName(layer, t)}
-            </button>
-          ))}
-      </>
+      <button
+        key={layer.key}
+        onClick={() => {
+          setBaseStyle(layer.key)
+          if (compact) setLayerMenuOpen(false)
+        }}
+        className={`flex items-center ${size} text-xs font-medium transition-colors cursor-pointer ${
+          selectedKey === layer.key
+            ? 'bg-accent-DEFAULT text-white'
+            : 'text-neutral-600 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-700'
+        }`}
+      >
+        <MapLayerLabel layer={layer} />
+      </button>
     )
   }
   return (
@@ -86,7 +85,7 @@ export function MapLayerPicker({
         {/* Scrollable base-layer area — overflow-hidden kept here so LayerPanel can overflow upward */}
         <div className="rounded-l-lg overflow-hidden border border-neutral-300 dark:border-neutral-600 bg-white/90 dark:bg-neutral-800/90 backdrop-blur-sm flex-shrink min-w-0">
           <div className="flex overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-            {renderOptions(false)}
+            <MapLayerRow layers={choices}>{layer => renderOption(layer, false)}</MapLayerRow>
           </div>
         </div>
         {/* LayerPanel — sibling outside overflow-hidden so its dropdown can overflow upward.
@@ -122,8 +121,10 @@ export function MapLayerPicker({
               </svg>
             </button>
             {layerMenuOpen && (
-              <div className="absolute bottom-full mb-1 left-0 flex flex-col rounded-lg border border-neutral-300 dark:border-neutral-600 bg-white/95 dark:bg-neutral-800/95 backdrop-blur-sm shadow-lg overflow-hidden min-w-[6rem] z-10">
-                {renderOptions(true)}
+              <div className="absolute bottom-full mb-1 left-0 flex flex-col rounded-lg border border-neutral-300 dark:border-neutral-600 bg-white/95 dark:bg-neutral-800/95 backdrop-blur-sm shadow-lg min-w-[6rem] max-h-[min(70vh,calc(100dvh-9rem-var(--map-controls-bottom,1rem)))] overflow-y-auto z-10">
+                <MapLayerSections layers={choices} headingClassName="px-3 pt-1.5 pb-0.5">
+                  {layer => renderOption(layer, true)}
+                </MapLayerSections>
               </div>
             )}
           </div>

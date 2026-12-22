@@ -287,6 +287,20 @@
     }
   },
   "mapLayers": {
+    "category": {
+      "label": "Category",
+      "hint": "The map selection and the settings group the maps by it."
+    },
+    "categories": {
+      "topographic": "Topography",
+      "aerial": "Aerial images",
+      "relief": "Relief",
+      "nature": "Nature",
+      "hazards": "Hazards",
+      "weather": "Weather",
+      "routes": "Routes",
+      "other": "Other"
+    },
     "zoom": {
       "min": "Min. zoom",
       "max": "Max. zoom"
@@ -404,13 +418,19 @@
     },
     "order": {
       "up": "Move {{name}} up",
-      "down": "Move {{name}} down"
+      "down": "Move {{name}} down",
+      "groupUp": "Move the category {{name}} up",
+      "groupDown": "Move the category {{name}} down"
+    },
+    "roles": {
+      "base": "Base maps",
+      "overlay": "Overlays"
     }
   },
   "mapLayerTemplates": {
     "label": "From a template (optional)",
     "choose": "Choose a template…",
-    "group": "{{region}}: {{topic}}",
+    "group": "{{region}}: {{category}}",
     "hint": "A template fills in the fields for an official map. You can change everything afterwards.",
     "noneHere": "There are no templates for official maps for the section the main map showed last.",
     "license": "License:",
@@ -418,13 +438,6 @@
     "checked": "checked on {{date}}",
     "regions": {
       "bavaria": "Bavaria"
-    },
-    "topics": {
-      "base": "Base maps",
-      "relief": "Relief",
-      "routes": "Routes",
-      "nature": "Protected areas",
-      "hazards": "Natural hazards"
     },
     "httpsOnly": "This service only delivers maps to pages with HTTPS. You opened Skadia without HTTPS, so this map stays empty.",
     "notes": {

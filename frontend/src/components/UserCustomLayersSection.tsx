@@ -11,6 +11,7 @@ import ConfirmModal from '@/components/ConfirmModal'
 import { ApiError } from '@/api/client'
 import ImageryIndexField from '@/components/ImageryIndexField'
 import MapAddressField from '@/components/MapAddressField'
+import MapCategoryField from '@/components/MapCategoryField'
 import MapLayerList from '@/components/MapLayerList'
 import MapProxyField from '@/components/MapProxyField'
 import MapSecretField from '@/components/MapSecretField'
@@ -327,6 +328,8 @@ function LayerModal({ layer, usedCount, maxCount, position, onClose }: LayerModa
             className="w-full rounded-md border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 px-3 py-1.5 text-sm focus:outline-none focus:ring-1 focus:ring-accent-DEFAULT"
           />
         </div>
+
+        <MapCategoryField id="user-layer-modal-category" form={form} onChange={patch} />
 
         {/* Role — radio group */}
         <fieldset className="space-y-1">

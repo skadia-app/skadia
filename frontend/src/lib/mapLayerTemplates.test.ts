@@ -5,7 +5,7 @@ import { formArea, layerFormValues, zoomLimitsInvalid } from '@/lib/mapLayerForm
 import { findMapLayerTemplate, MAP_LAYER_TEMPLATES, mapLayerTemplateForm } from '@/lib/mapLayerTemplates'
 import { tileTemplateError, translateTileTemplate } from '@/lib/tileTemplate'
 
-type TemplateTexts = Record<'names' | 'regions' | 'topics', Record<string, string>>
+type TemplateTexts = Record<'names' | 'regions', Record<string, string>>
 
 const TEXTS = Object.entries(resources).map(
   ([language, catalog]) => [language, catalog.mapLayerTemplates as TemplateTexts] as const,
@@ -45,13 +45,12 @@ describe('map layer templates', () => {
       expect(template.checked).toMatch(/^\d{4}-\d{2}-\d{2}$/)
     })
 
-    it.each(TEXTS)('is translated (%s)', (language, { names, regions, topics }) => {
+    it.each(TEXTS)('is translated (%s)', (language, { names, regions }) => {
       const { attribution } = mapLayerTemplateForm(template, i18n.getFixedT(language))
       expect(attribution.startsWith(template.layer.attribution)).toBe(true)
       expect(attribution.length).toBeLessThanOrEqual(500)
       expect(names).toHaveProperty(template.id)
       expect(regions).toHaveProperty(template.region)
-      expect(topics).toHaveProperty(template.topic)
     })
   })
 

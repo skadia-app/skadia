@@ -1,6 +1,6 @@
 // Reads the public Editor Layer Index, a list of aerial images and maps for
 // map editors, and turns its entries into settings of a map layer.
-import type { MapLayerRole } from '@/api/mapLayers'
+import type { MapLayerCategory, MapLayerRole } from '@/api/mapLayers'
 import { isRecord } from '@/lib/isRecord'
 import { type LoadProblem, loadLimited } from '@/lib/limitedLoad'
 import type { MapArea } from '@/lib/mapLayerArea'
@@ -29,6 +29,18 @@ const TIMEOUT_MS = 60_000
 
 /** Kinds of maps in the index, in the order in which they are listed. */
 const CATEGORIES = ['photo', 'map', 'osmbasedmap', 'elevation', 'other', 'historicphoto', 'historicmap', 'qa'] as const
+
+/** The category a layer made from an entry belongs to. */
+const LAYER_CATEGORY: Record<(typeof CATEGORIES)[number], MapLayerCategory> = {
+  photo: 'aerial',
+  map: 'topographic',
+  osmbasedmap: 'topographic',
+  elevation: 'relief',
+  other: 'other',
+  historicphoto: 'aerial',
+  historicmap: 'topographic',
+  qa: 'other',
+}
 
 type Ring = [longitude: number, latitude: number][]
 
@@ -250,6 +262,7 @@ export function imageryForm(entry: ImageryEntry, shown: MapArea): MapLayerForm<'
   const area = near.length === 0 ? null : boundingArea(sides.map(String))
   return rasterForm({
     titles: [entry.name],
+    category: LAYER_CATEGORY[entry.category],
     role: entry.role,
     address: entry.template,
     provider: null,
