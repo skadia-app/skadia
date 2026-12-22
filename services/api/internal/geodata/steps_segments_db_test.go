@@ -216,6 +216,52 @@ func TestSegments_FailedCheckKeepsPresentCell(t *testing.T) {
 	}
 }
 
+// Segments of another format version than lookups.dat are refused: the
+// step names the cause, a present cell keeps its row and file, an absent
+// one is recorded failed with the versions.
+func TestSegments_FormatMismatchIsNamed(t *testing.T) {
+	e := newSegEnv(t, BRouterModeDownload)
+	a := e.h.addArea("sg-format", FeatureRoutingBRouter)
+	a.BBox = segBBox
+	e.putSegment("E5_N45", ArtifactPresent, nil)
+	mismatch := &osm.SegmentVersionError{Got: 11, Want: 10}
+	e.download = func(tiles []string, _ osm.SegmentDownloadOptions) []osm.SegmentOutcome {
+		out := make([]osm.SegmentOutcome, len(tiles))
+		for i, id := range tiles {
+			out[i] = osm.SegmentOutcome{Tile: id, Outcome: osm.CellFailed, Err: mismatch}
+		}
+		return out
+	}
+	_, err := e.run(StepBRouterSegments, StepInput{Area: a, Work: Work{Rev: a.AppliedRev},
+		Policy: Policy{DerivedRebuild: DerivedRebuildWithUpdates, BRouterMode: BRouterModeDownload}})
+	se, ok := errors.AsType[*StepError](err)
+	if !ok || se.Code != CodeSegmentFormatMismatch || se.Params["got"] != 11 || se.Params["want"] != 10 || se.Params["failed"] != 2 {
+		t.Fatalf("err = %#v", err)
+	}
+	rows := e.segRows()
+	if r := rows["E5_N45"]; r.State != ArtifactPresent {
+		t.Fatalf("present cell: %+v", r)
+	}
+	if r := rows["E10_N45"]; r.State != ArtifactFailed || r.Error == nil || r.Error.Code != CodeSegmentFormatMismatch {
+		t.Fatalf("absent cell: %+v", r)
+	}
+
+	// Mixed with another failure the generic code stays.
+	e.download = func(tiles []string, _ osm.SegmentDownloadOptions) []osm.SegmentOutcome {
+		out := make([]osm.SegmentOutcome, len(tiles))
+		for i, id := range tiles {
+			out[i] = osm.SegmentOutcome{Tile: id, Outcome: osm.CellFailed, Err: mismatch}
+		}
+		out[0].Err = errors.New("busy")
+		return out
+	}
+	_, err = e.run(StepBRouterSegments, StepInput{Area: a, Work: Work{Rev: a.AppliedRev},
+		Policy: Policy{DerivedRebuild: DerivedRebuildWithUpdates, BRouterMode: BRouterModeDownload}})
+	if stepCode(err) != CodeCellsFailed {
+		t.Fatalf("mixed: err = %v", err)
+	}
+}
+
 // putBuiltSegment records a present segment built here (hash version).
 func (e *segEnv) putBuiltSegment(cell string) {
 	e.h.t.Helper()
@@ -262,6 +308,12 @@ func TestSegments_DownloadReplacesSegmentsBuiltHere(t *testing.T) {
 	}
 	if o := e.downloads[1]; !o.Replace || o.Check != nil {
 		t.Fatalf("replace call %+v", o)
+	}
+	// Both calls check the files against the router's lookups.dat.
+	for i, o := range e.downloads {
+		if o.ProfilesDir != filepath.Join(e.dirs.BRouter, "profiles") {
+			t.Fatalf("call %d: profiles dir %q", i, o.ProfilesDir)
+		}
 	}
 	r := e.segRows()["E10_N45"]
 	if r.State != ArtifactPresent || r.Origin == nil || *r.Origin != OriginDownload ||

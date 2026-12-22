@@ -325,7 +325,7 @@ func runMapCreator(ctx context.Context, work, input string, paths BRouterPaths, 
 		}
 	}
 	jar := paths.jar()
-	lookups := filepath.Join(paths.ProfilesDir, "lookups.dat")
+	lookups := filepath.Join(paths.ProfilesDir, LookupsFile)
 	allBrf := filepath.Join(paths.ProfilesDir, "all.brf")
 	trekkingBrf := filepath.Join(paths.ProfilesDir, "trekking.brf")
 	softBrf := filepath.Join(paths.ProfilesDir, "softaccess.brf")

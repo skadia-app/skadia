@@ -11328,6 +11328,8 @@
       "osm_extract_failed": "Falló el recorte de los archivos cartográficos. Vuelve a intentarlo; si sigue fallando, revisa el registro del servidor.",
       "cells_failed_one": "No se pudo descargar 1 celda. El resto se conservó; vuelve a intentarlo para obtener la celda que falta.",
       "cells_failed_other": "No se pudieron descargar {{count}} celdas. El resto se conservó; vuelve a intentarlo para obtener las celdas que faltan.",
+      "segment_format_mismatch_one": "1 segmento de enrutamiento tiene un formato distinto (versión {{got}}) del archivo lookup de este servidor (versión {{want}}) y no se ha adoptado. Los segmentos existentes se conservan. Cambia a «Construir en este servidor» en Estándar del servidor o actualiza Skadia a una versión con un archivo lookup que coincida.",
+      "segment_format_mismatch_other": "{{count}} segmentos de enrutamiento tienen un formato distinto (versión {{got}}) del archivo lookup de este servidor (versión {{want}}) y no se han adoptado. Los segmentos existentes se conservan. Cambia a «Construir en este servidor» en Estándar del servidor o actualiza Skadia a una versión con un archivo lookup que coincida.",
       "coverage_build_failed": "Falló la creación de los datos del entorno. Vuelve a intentarlo; si sigue fallando, revisa el registro del servidor.",
       "coverage_not_loaded": "No se crearon las teselas de enrutamiento porque los datos del entorno no están cargados. Actualiza primero los datos del entorno y vuelve a crear las teselas de enrutamiento.",
       "routing_tiles_failed": "Falló la creación de las teselas de enrutamiento. Vuelve a intentarlo. Si sigue fallando, revisa el registro del servidor.",

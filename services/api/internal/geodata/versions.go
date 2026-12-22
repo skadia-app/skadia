@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/skadia-app/skadia/services/api/internal/dem"
+	"github.com/skadia-app/skadia/services/api/internal/osm"
 	"github.com/skadia-app/skadia/services/api/internal/routing/graph"
 )
 
@@ -82,7 +83,7 @@ const SegmentSourceBuffer = 0.1
 
 // segmentProfileFiles are the files of the profile directory the segment
 // build reads; other profiles in the directory do not count.
-var segmentProfileFiles = []string{"lookups.dat", "all.brf", "trekking.brf", "softaccess.brf"}
+var segmentProfileFiles = []string{osm.LookupsFile, "all.brf", "trekking.brf", "softaccess.brf"}
 
 // segmentDEMDirs are the elevation directories the segment build reads, in
 // the roles the builder gives them.

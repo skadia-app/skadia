@@ -1,7 +1,9 @@
 package osm
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -88,6 +90,11 @@ type SegmentOutcome struct {
 // SegmentDownloadOptions configures DownloadSegments. Zero values take the
 // defaults.
 type SegmentDownloadOptions struct {
+	// ProfilesDir holds the lookups.dat the router uses. Required: a
+	// downloaded file whose format version differs from its lookup version
+	// is refused (CellFailed with a *SegmentVersionError) and a present
+	// file stays in place.
+	ProfilesDir string
 	// BaseURL of the segment files; "" = the default segment server.
 	BaseURL string
 	// Client is the download client; nil = a client allowing only the host
@@ -123,10 +130,16 @@ const minSegmentBytesWithoutLength = 1024
 // skipped unless opts.Check or opts.Replace asks for them. A cell the server
 // does not have (404/410) is CellNoData (a present file is left in place);
 // every other problem is CellFailed with the error, and the other cells
-// continue. A present file is replaced only by a complete download.
+// continue. A present file is replaced only by a complete download whose
+// format version matches the lookup version of opts.ProfilesDir. A present
+// file the router cannot read is downloaded again without a condition, also
+// when it would be skipped; when a file of another version comes or the
+// download fails, it stays and the cell fails, and when the server has no
+// file for the cell, it stays as with every present file (CellNoData).
 //
-// The returned error is set only when the run as a whole stopped: the output
-// directory cannot be created, or ctx ended. In the latter case the outcomes
+// The returned error is set only when the run as a whole stopped: the lookup
+// version cannot be read, the output directory cannot be created, or ctx
+// ended. In the latter case the outcomes
 // of cells that did not finish are CellFailed with the context error.
 func DownloadSegments(ctx context.Context, tiles []string, outputDir string, opts SegmentDownloadOptions) ([]SegmentOutcome, error) {
 	if opts.BaseURL == "" {
@@ -143,6 +156,10 @@ func DownloadSegments(ctx context.Context, tiles []string, outputDir string, opt
 	}
 	if opts.RetryDelay <= 0 {
 		opts.RetryDelay = 5 * time.Second
+	}
+	lookupVersion, err := ReadLookupVersion(opts.ProfilesDir)
+	if err != nil {
+		return nil, fmt.Errorf("brouter lookup version: %w", err)
 	}
 	if err := os.MkdirAll(outputDir, 0o755); err != nil {
 		return nil, fmt.Errorf("mkdir %s: %w", outputDir, err)
@@ -167,7 +184,7 @@ func DownloadSegments(ctx context.Context, tiles []string, outputDir string, opt
 				outcomes[i].Err = err
 				return nil
 			}
-			outcomes[i] = downloadSegmentCell(ctx, opts, tileID, outputDir)
+			outcomes[i] = downloadSegmentCell(ctx, opts, lookupVersion, tileID, outputDir)
 			finish()
 			return nil
 		})
@@ -186,21 +203,29 @@ func DownloadSegments(ctx context.Context, tiles []string, outputDir string, opt
 	return outcomes, nil
 }
 
-func downloadSegmentCell(ctx context.Context, opts SegmentDownloadOptions, tileID, outputDir string) SegmentOutcome {
+func downloadSegmentCell(ctx context.Context, opts SegmentDownloadOptions, lookupVersion int, tileID, outputDir string) SegmentOutcome {
 	out := SegmentOutcome{Tile: tileID}
 	outPath := filepath.Join(outputDir, tileID+".rd5")
 	var cond httpfetch.Validator
 	if info, err := os.Stat(outPath); err == nil && info.Size() > 0 && !opts.Replace {
-		v, check := opts.Check[tileID]
-		if !check {
-			out.Outcome, out.Bytes = CellSkipped, info.Size()
-			return out
-		}
-		if v.IsZero() {
-			v.LastModified = info.ModTime().UTC().Format(http.TimeFormat)
-		}
-		cond = v
 		out.Bytes = info.Size()
+		v, check := opts.Check[tileID]
+		switch {
+		case CheckSegmentFile(outPath, lookupVersion) != nil:
+			// The router cannot read the present file (another format
+			// version, copied in or fetched before the check existed, or
+			// no segment at all): download it without a condition. A
+			// matching file replaces it; otherwise it stays and the cell
+			// fails.
+		case !check:
+			out.Outcome = CellSkipped
+			return out
+		default:
+			if v.IsZero() {
+				v.LastModified = info.ModTime().UTC().Format(http.TimeFormat)
+			}
+			cond = v
+		}
 	}
 	url := fmt.Sprintf("%s/%s.rd5", opts.BaseURL, tileID)
 	var lastErr error
@@ -215,7 +240,7 @@ func downloadSegmentCell(ctx context.Context, opts SegmentDownloadOptions, tileI
 			case <-t.C:
 			}
 		}
-		n, v, notModified, err := downloadSegmentFile(ctx, opts.Client, url, outPath, cond)
+		n, v, notModified, err := downloadSegmentFile(ctx, opts.Client, url, outPath, cond, lookupVersion)
 		if err == nil {
 			if notModified {
 				out.Outcome, out.Validator = CellNotModified, v
@@ -229,8 +254,9 @@ func downloadSegmentCell(ctx context.Context, opts SegmentDownloadOptions, tileI
 			return out
 		}
 		lastErr = err
-		if ctx.Err() != nil {
-			break
+		var verr *SegmentVersionError
+		if ctx.Err() != nil || errors.As(err, &verr) {
+			break // another attempt gets the same file
 		}
 	}
 	slog.Warn("brouter download: tile failed", "tile", tileID, "error", lastErr)
@@ -240,10 +266,11 @@ func downloadSegmentCell(ctx context.Context, opts SegmentDownloadOptions, tileI
 
 // downloadSegmentFile writes url to outPath through a temp file and a rename.
 // With a non-zero cond the request is conditional; notModified reports that
-// the server confirmed cond (nothing is written). It returns the bytes
-// written and the validator of the response.
+// the server confirmed cond (nothing is written). A file whose format version
+// differs from lookupVersion is refused after its header, before anything is
+// written. It returns the bytes written and the validator of the response.
 func downloadSegmentFile(ctx context.Context, client *httpfetch.Client, url, outPath string,
-	cond httpfetch.Validator) (written int64, v httpfetch.Validator, notModified bool, err error) {
+	cond httpfetch.Validator, lookupVersion int) (written int64, v httpfetch.Validator, notModified bool, err error) {
 	res, err := client.GetIfChanged(ctx, url, cond)
 	if err != nil {
 		return 0, v, false, err
@@ -254,12 +281,20 @@ func downloadSegmentFile(ctx context.Context, client *httpfetch.Client, url, out
 	resp := res.Response
 	defer resp.Body.Close()
 
+	header, version, err := readSegmentHeader(resp.Body)
+	if err != nil {
+		return 0, v, false, fmt.Errorf("%w: %s", err, url)
+	}
+	if version != lookupVersion {
+		return 0, v, false, &SegmentVersionError{Got: version, Want: lookupVersion}
+	}
+
 	tmpPath := outPath + ".tmp"
 	f, err := os.Create(tmpPath)
 	if err != nil {
 		return 0, v, false, err
 	}
-	written, err = io.Copy(f, resp.Body)
+	written, err = io.Copy(f, io.MultiReader(bytes.NewReader(header), resp.Body))
 	closeErr := f.Close()
 	if err == nil {
 		err = closeErr

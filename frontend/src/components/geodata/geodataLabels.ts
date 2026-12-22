@@ -839,6 +839,13 @@ export function areaErrorText(err: GeoErrorInfo): string {
       if (failed != null) return i18n.t('geodata.errors.cells_failed', { count: failed })
       break
     }
+    case 'segment_format_mismatch': {
+      const failed = num(params.failed)
+      if (failed != null) {
+        return i18n.t('geodata.errors.segment_format_mismatch', { count: failed, got: params.got, want: params.want })
+      }
+      break
+    }
     default:
       break
   }

@@ -11328,6 +11328,8 @@
       "osm_extract_failed": "La découpe de l’extrait dans les fichiers cartographiques a échoué. Réessaie ; si l’échec persiste, consulte le journal du serveur.",
       "cells_failed_one": "1 cellule n’a pas pu être téléchargée. Le reste a été conservé ; réessaie pour récupérer la cellule manquante.",
       "cells_failed_other": "{{count}} cellules n’ont pas pu être téléchargées. Le reste a été conservé ; réessaie pour récupérer les cellules manquantes.",
+      "segment_format_mismatch_one": "1 segment de routage a un autre format (version {{got}}) que le fichier lookup de ce serveur (version {{want}}) et n’a pas été repris. Les segments existants sont conservés. Passe à « Construire sur ce serveur » dans Standard du serveur, ou mets Skadia à jour vers une version avec un fichier lookup correspondant.",
+      "segment_format_mismatch_other": "{{count}} segments de routage ont un autre format (version {{got}}) que le fichier lookup de ce serveur (version {{want}}) et n’ont pas été repris. Les segments existants sont conservés. Passe à « Construire sur ce serveur » dans Standard du serveur, ou mets Skadia à jour vers une version avec un fichier lookup correspondant.",
       "coverage_build_failed": "La création des données d’environnement a échoué. Réessaie ; si l’échec persiste, consulte le journal du serveur.",
       "coverage_not_loaded": "Les tuiles de routage n’ont pas été créées, car les données d’environnement ne sont pas chargées. Mets d’abord à jour les données d’environnement, puis recrée les tuiles de routage.",
       "routing_tiles_failed": "La création des tuiles de routage a échoué. Réessaie ; si l’échec persiste, consulte le journal du serveur.",

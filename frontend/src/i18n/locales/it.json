@@ -11328,6 +11328,8 @@
       "osm_extract_failed": "Il ritaglio dai file cartografici non è riuscito. Riprova; se continua a fallire, controlla il log del server.",
       "cells_failed_one": "Non è stato possibile scaricare 1 cella. Il resto è stato conservato; riprova per scaricare la cella mancante.",
       "cells_failed_other": "Non è stato possibile scaricare {{count}} celle. Il resto è stato conservato; riprova per scaricare le celle mancanti.",
+      "segment_format_mismatch_one": "1 segmento di routing ha un formato diverso (versione {{got}}) dal file lookup di questo server (versione {{want}}) e non è stato acquisito. I segmenti esistenti restano. Passa a «Costruisci su questo server» in Standard del server, oppure aggiorna Skadia a una versione con un file lookup corrispondente.",
+      "segment_format_mismatch_other": "{{count}} segmenti di routing hanno un formato diverso (versione {{got}}) dal file lookup di questo server (versione {{want}}) e non sono stati acquisiti. I segmenti esistenti restano. Passa a «Costruisci su questo server» in Standard del server, oppure aggiorna Skadia a una versione con un file lookup corrispondente.",
       "coverage_build_failed": "La creazione dei dati dell’ambiente non è riuscita. Riprova; se continua a fallire, controlla il log del server.",
       "coverage_not_loaded": "I riquadri di routing non sono stati creati perché i dati dell’ambiente non sono caricati. Aggiorna prima i dati dell’ambiente, poi crea di nuovo i riquadri di routing.",
       "routing_tiles_failed": "La creazione dei riquadri di routing non è riuscita. Riprova; se continua a fallire, controlla il log del server.",

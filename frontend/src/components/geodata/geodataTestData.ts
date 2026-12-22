@@ -85,6 +85,7 @@ export const BACKEND_AREA_ERROR_CODES: readonly string[] = [
   'source_not_in_catalog',
   'source_fetch_failed',
   'cells_failed',
+  'segment_format_mismatch',
   'coverage_build_failed',
   'coverage_not_loaded',
   'routing_tiles_failed',

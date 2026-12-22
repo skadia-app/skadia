@@ -11328,6 +11328,8 @@
       "osm_extract_failed": "Cutting the section out of the map files failed. Try again; if it keeps failing, check the server log.",
       "cells_failed_one": "1 cell could not be downloaded. The rest was kept; try again to fetch the missing cell.",
       "cells_failed_other": "{{count}} cells could not be downloaded. The rest was kept; try again to fetch the missing cells.",
+      "segment_format_mismatch_one": "1 routing segment has a different format (version {{got}}) than this server’s lookup file (version {{want}}) and was not taken over. Existing segments stay. Switch to “Build on this server” under Server standard, or update Skadia to a version with a matching lookup file.",
+      "segment_format_mismatch_other": "{{count}} routing segments have a different format (version {{got}}) than this server’s lookup file (version {{want}}) and were not taken over. Existing segments stay. Switch to “Build on this server” under Server standard, or update Skadia to a version with a matching lookup file.",
       "coverage_build_failed": "Building the surroundings data failed. Try again; if it keeps failing, check the server log.",
       "coverage_not_loaded": "The routing tiles were not built because the surroundings data is not loaded. Update the surroundings data first, then build the routing tiles again.",
       "routing_tiles_failed": "Building the routing tiles failed. Try again; if it keeps failing, check the server log.",

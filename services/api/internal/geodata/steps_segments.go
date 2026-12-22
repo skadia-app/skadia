@@ -27,7 +27,8 @@ import (
 // at the start of the run like every has-work decision.
 type SegmentStepConfig struct {
 	// ProfilesDir holds lookups.dat and the build profiles
-	// (BROUTER_PROFILES_DIR); build mode only.
+	// (BROUTER_PROFILES_DIR). Build mode builds with them; download mode
+	// accepts only segments matching the lookup version of lookups.dat.
 	ProfilesDir string
 	// Jar is the builder's jar; "" = osm.BRouterJarPath.
 	Jar string
@@ -199,7 +200,8 @@ func (s *steps) downloadSegments(ctx context.Context, in StepInput) (StepResult,
 	if len(tiles)+len(replace) == 0 {
 		return StepResult{NoWork: true}, nil
 	}
-	opts := osm.SegmentDownloadOptions{Client: s.cfg.SegmentClient, Replace: forced}
+	profiles := s.cfg.Segments.ProfilesDir
+	opts := osm.SegmentDownloadOptions{ProfilesDir: profiles, Client: s.cfg.SegmentClient, Replace: forced}
 	if !forced {
 		opts.Check = validators
 	}
@@ -214,7 +216,7 @@ func (s *steps) downloadSegments(ctx context.Context, in StepInput) (StepResult,
 		calls = append(calls, call{tiles, opts})
 	}
 	if len(replace) > 0 {
-		calls = append(calls, call{replace, osm.SegmentDownloadOptions{Client: s.cfg.SegmentClient, Replace: true}})
+		calls = append(calls, call{replace, osm.SegmentDownloadOptions{ProfilesDir: profiles, Client: s.cfg.SegmentClient, Replace: true}})
 	}
 	total := int64(len(tiles) + len(replace))
 	prog := newStepProgress(in.Reporter)
@@ -290,9 +292,16 @@ func (s *steps) downloadSegments(ctx context.Context, in StepInput) (StepResult,
 			}
 			rec.fail(o.Tile, o.Err)
 			if wasPresent {
-				continue // the file there stays usable
+				// The present file stays; a refused or failed download
+				// does not remove it (one the router cannot read is named
+				// by the step error and the BRouter status).
+				continue
 			}
-			rec.arts = append(rec.arts, failedSegment(o.Tile, origin, CodeCellsFailed, nil, o.Err, now))
+			code, params := CodeCellsFailed, map[string]any(nil)
+			if verr, ok := errors.AsType[*osm.SegmentVersionError](o.Err); ok {
+				code, params = CodeSegmentFormatMismatch, map[string]any{"got": verr.Got, "want": verr.Want}
+			}
+			rec.arts = append(rec.arts, failedSegment(o.Tile, origin, code, params, o.Err, now))
 		}
 	}
 	return s.recordSegments(ctx, rec, runErr)
@@ -324,12 +333,22 @@ type segmentRecord struct {
 	unchanged int   // present cells confirmed current
 	failed    []string
 	firstErr  error
+	// mismatched counts the failed cells whose segment has another format
+	// version than lookups.dat; versionErr is the first of them.
+	mismatched int
+	versionErr *osm.SegmentVersionError
 }
 
 func (r *segmentRecord) fail(cell string, err error) {
 	r.failed = append(r.failed, cell)
 	if r.firstErr == nil {
 		r.firstErr = err
+	}
+	if verr, ok := errors.AsType[*osm.SegmentVersionError](err); ok {
+		r.mismatched++
+		if r.versionErr == nil {
+			r.versionErr = verr
+		}
 	}
 }
 
@@ -356,6 +375,14 @@ func (s *steps) recordSegments(ctx context.Context, rec segmentRecord, runErr er
 		return res, stopped(ctx)
 	case runErr != nil:
 		return res, &StepError{Code: CodeStepFailed, Params: map[string]any{"step": string(StepBRouterSegments)}, Message: runErr.Error(), Err: runErr}
+	case len(rec.failed) > 0 && rec.mismatched == len(rec.failed):
+		// Every failure is a segment the router could not read: name the
+		// cause, retrying does not help.
+		params := map[string]any{"kind": string(KindBRouterSegment), "failed": len(rec.failed),
+			"cells": rec.failed[:min(len(rec.failed), maxFailedCellsListed)],
+			"got":   rec.versionErr.Got, "want": rec.versionErr.Want}
+		msg := fmt.Sprintf("%d of %d cells refused: %v", len(rec.failed), rec.requested, rec.versionErr)
+		return res, &StepError{Code: CodeSegmentFormatMismatch, Params: params, Message: msg, Err: rec.versionErr}
 	case len(rec.failed) > 0:
 		params := map[string]any{"kind": string(KindBRouterSegment), "failed": len(rec.failed),
 			"cells": rec.failed[:min(len(rec.failed), maxFailedCellsListed)]}
@@ -382,6 +409,12 @@ var errSourceMissing = errors.New("map data file missing")
 // (Policy.SegmentBuildUnavailable). The step does not fall back to
 // downloads: that would replace the segments behind the admin's back.
 const CodeBuildUnavailable = "build_unavailable"
+
+// CodeSegmentFormatMismatch is the error of a downloaded segment cell, and
+// of the step when every failed cell is one, whose file has another format
+// version than the router's lookups.dat (params got, want): the router
+// cannot read it, so it is refused and a present file stays.
+const CodeSegmentFormatMismatch = "segment_format_mismatch"
 
 // errBuildUnavailable is the error of a cell the step would build without
 // the capability.

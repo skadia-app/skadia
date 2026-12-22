@@ -11328,6 +11328,8 @@
       "osm_extract_failed": "Das Erstellen des Ausschnitts aus den Kartendateien ist fehlgeschlagen. Versuche es erneut; schlägt es weiter fehl, prüfe das Server-Log.",
       "cells_failed_one": "1 Zelle konnte nicht geladen werden. Der Rest wurde behalten; versuche es erneut, um die fehlende Zelle nachzuladen.",
       "cells_failed_other": "{{count}} Zellen konnten nicht geladen werden. Der Rest wurde behalten; versuche es erneut, um die fehlenden Zellen nachzuladen.",
+      "segment_format_mismatch_one": "1 Routing-Segment hat ein anderes Format (Version {{got}}) als die Lookup-Datei dieses Servers (Version {{want}}) und wurde nicht übernommen. Vorhandene Segmente bleiben. Stelle unter Server-Standard auf „Auf diesem Server bauen“ um oder aktualisiere Skadia auf eine Version mit passender Lookup-Datei.",
+      "segment_format_mismatch_other": "{{count}} Routing-Segmente haben ein anderes Format (Version {{got}}) als die Lookup-Datei dieses Servers (Version {{want}}) und wurden nicht übernommen. Vorhandene Segmente bleiben. Stelle unter Server-Standard auf „Auf diesem Server bauen“ um oder aktualisiere Skadia auf eine Version mit passender Lookup-Datei.",
       "coverage_build_failed": "Das Erstellen der Umgebungsdaten ist fehlgeschlagen. Versuche es erneut; schlägt es weiter fehl, prüfe das Server-Log.",
       "coverage_not_loaded": "Die Routing-Kacheln wurden nicht erstellt, weil die Umgebungsdaten nicht geladen sind. Aktualisiere zuerst die Umgebungsdaten und erstelle die Routing-Kacheln danach erneut.",
       "routing_tiles_failed": "Das Erstellen der Routing-Kacheln ist fehlgeschlagen. Versuche es erneut; schlägt es weiter fehl, prüfe das Server-Log.",
