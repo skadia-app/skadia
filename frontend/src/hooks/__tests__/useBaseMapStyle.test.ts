@@ -334,6 +334,63 @@ describe('useBaseMapStyle', () => {
       expect(addToastMock).not.toHaveBeenCalled()
     })
 
+    it('checks each layer of two maps on one host once, then only at the regular interval', async () => {
+      useMapLayersMock.mockImplementation(() => ({
+        isLoading: false,
+        capabilitiesLoading: false,
+        // New objects on every render, like a refetched catalog.
+        base: [{ ...osmLayer }, { ...topoLayer }, { ...offlineLayer }],
+        overlay: [],
+        disabled: [],
+        raw: [],
+        systemVisibility: {},
+      }))
+      const first = renderHook(() => useBaseMapStyle({ selectedKey: 'osm' }))
+      const second = renderHook(() => useBaseMapStyle({ selectedKey: 'topo' }))
+      await advance(0)
+      expect(first.result.current.layer?.key).toBe('osm')
+      expect(second.result.current.layer?.key).toBe('topo')
+      expect(externalCalls()).toBe(2)
+
+      first.rerender()
+      second.rerender()
+      await advance(EXTERNAL_BASE_RECHECK_INTERVAL_MS - 5_000)
+      expect(externalCalls()).toBe(2)
+      await advance(5_000)
+      expect(externalCalls()).toBe(4)
+    })
+
+    it('checks the address of a layer picked later on the same host', async () => {
+      useMapLayersMock.mockReturnValue({
+        isLoading: false,
+        capabilitiesLoading: false,
+        base: [osmLayer, topoLayer, offlineLayer],
+        overlay: [],
+        disabled: [],
+        raw: [],
+        systemVisibility: {},
+      })
+      const { result, rerender } = renderHook(({ key }) => useBaseMapStyle({ selectedKey: key }), {
+        initialProps: { key: 'osm' },
+      })
+      await advance(0)
+      rerender({ key: 'topo' })
+      // The map keeps its layer until the new address has answered.
+      expect(result.current.layer?.key).toBe('osm')
+      await advance(0)
+      expect(fetchMock).toHaveBeenLastCalledWith('https://tiles.example.test/topo/0/0/0.png', expect.anything())
+      expect(result.current.layer?.key).toBe('topo')
+    })
+
+    it('keeps a map that has no tile at the checked position', async () => {
+      fetchMock.mockImplementation(async () => new Response('not found', { status: 404 }))
+      const { result } = renderHook(() => useBaseMapStyle({ selectedKey: 'osm' }))
+      await advance(LOSS_DETECTED_MS)
+      expect(result.current.layer?.key).toBe('osm')
+      expect(result.current.isFallbackActive).toBe(false)
+      expect(addToastMock).not.toHaveBeenCalled()
+    })
+
     it('stops checking once the map unmounts', async () => {
       const { unmount } = renderHook(() => useBaseMapStyle({ selectedKey: 'osm' }))
       await advance(0)
@@ -383,8 +440,8 @@ describe('useBaseMapStyle', () => {
 
     expect(first.result.current.isFallbackActive).toBe(true)
     expect(second.result.current.isFallbackActive).toBe(true)
-    // One probe of the shared external host (plus the check of the own server).
-    expect(fetchMock.mock.calls.filter(c => String(c[0]).includes('tiles.example.test'))).toHaveLength(1)
+    // One probe per layer on the shared external host (plus the check of the own server).
+    expect(fetchMock.mock.calls.filter(c => String(c[0]).includes('tiles.example.test'))).toHaveLength(2)
     expect(addToastMock).toHaveBeenCalledTimes(1)
     expect(addToastMock).toHaveBeenCalledWith(
       expect.objectContaining({

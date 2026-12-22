@@ -21,7 +21,7 @@ import {
   resolveExternalProbeTarget,
   retryExternalBaseProbe,
   subscribeExternalBaseProbe,
-  watchExternalBaseHost,
+  watchExternalBaseProbe,
 } from '@/lib/offlineFallbackProbe'
 import { useTheme } from '@/lib/theme'
 import { useOptionalToast } from '@/lib/toast'
@@ -106,17 +106,17 @@ function useResolveBaseMapStyle(
     () => (candidateLayer ? resolveExternalProbeTarget(candidateLayer) : null),
     [candidateLayer],
   )
-  const probeOrigin = probeTarget?.origin ?? null
+  const probeUrl = probeTarget?.url ?? null
 
   const probeStatus = useSyncExternalStore(
     subscribeExternalBaseProbe,
-    () => getExternalBaseProbeStatus(probeOrigin),
-    () => getExternalBaseProbeStatus(probeOrigin),
+    () => getExternalBaseProbeStatus(probeUrl),
+    () => getExternalBaseProbeStatus(probeUrl),
   )
 
   // Only run the browser reachability probe when the chosen layer is external
   // AND an offline base map is available to fall back to.
-  const shouldProbe = Boolean(candidateLayer && offlineLayer && probeOrigin !== null)
+  const shouldProbe = Boolean(candidateLayer && offlineLayer && probeUrl !== null)
 
   useEffect(() => {
     if (!shouldProbe || !candidateLayer) return
@@ -125,22 +125,22 @@ function useResolveBaseMapStyle(
     }
   }, [shouldProbe, candidateLayer, probeStatus])
 
-  // While this map uses an external layer, keep checking its host so a
+  // While this map uses an external layer, keep checking its address so a
   // connection lost mid-session moves the map to the offline layer.
   useEffect(() => {
-    if (!shouldProbe || !probeOrigin) return
-    return watchExternalBaseHost(probeOrigin)
-  }, [shouldProbe, probeOrigin])
+    if (!shouldProbe || !probeUrl) return
+    return watchExternalBaseProbe(probeUrl)
+  }, [shouldProbe, probeUrl])
 
-  // Explicitly picking a layer whose host was unreachable checks the host
-  // again (rate-limited in the probe module) instead of keeping the session
+  // Explicitly picking an unreachable layer checks its address again
+  // (rate-limited in the probe module) instead of keeping the session
   // fallback forever.
   const explicitKey = options?.selectedKey ?? null
   useEffect(() => {
     if (explicitKey && shouldProbe && probeStatus === 'unreachable') {
-      retryExternalBaseProbe(probeOrigin)
+      retryExternalBaseProbe(probeUrl)
     }
-  }, [explicitKey, shouldProbe, probeStatus, probeOrigin])
+  }, [explicitKey, shouldProbe, probeStatus, probeUrl])
 
   // Wait for the probe before exposing an external style so MapLibre does not
   // fire external tile requests when offline.

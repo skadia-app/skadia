@@ -15,7 +15,7 @@ import {
   resolveExternalProbeTarget,
   retryExternalBaseProbe,
   subscribeExternalBaseProbe,
-  watchExternalBaseHost,
+  watchExternalBaseProbe,
 } from '@/lib/offlineFallbackProbe'
 
 function makeLayer(overrides: Partial<MapLayer> = {}): MapLayer {
@@ -53,7 +53,6 @@ describe('offlineFallbackProbe', () => {
     const raster = makeLayer()
     expect(resolveExternalProbeTarget(raster, 'https://skadia.example')).toEqual({
       url: 'https://a.tile.example.test/0/0/0.png',
-      origin: 'https://a.tile.example.test',
       kind: 'raster',
     })
 
@@ -65,7 +64,6 @@ describe('offlineFallbackProbe', () => {
     })
     expect(resolveExternalProbeTarget(vector, 'https://skadia.example')).toEqual({
       url: 'https://tiles.example.test/styles/dark',
-      origin: 'https://tiles.example.test',
       kind: 'vector',
     })
 
@@ -116,7 +114,7 @@ describe('offlineFallbackProbe', () => {
 
     expect(r1).toBe('reachable')
     expect(r2).toBe('reachable')
-    expect(getExternalBaseProbeStatus('https://a.tile.example.test')).toBe('reachable')
+    expect(getExternalBaseProbeStatus('https://a.tile.example.test/0/0/0.png')).toBe('reachable')
     expect(fetchMock).toHaveBeenCalledTimes(1)
 
     // Subsequent calls reuse the settled session result without fetching again.
@@ -133,7 +131,7 @@ describe('offlineFallbackProbe', () => {
 
     const result = await probeExternalBaseLayer(makeLayer(), 'https://skadia.example')
     expect(result).toBe('unreachable')
-    expect(getExternalBaseProbeStatus('https://a.tile.example.test')).toBe('unreachable')
+    expect(getExternalBaseProbeStatus('https://a.tile.example.test/0/0/0.png')).toBe('unreachable')
   })
 
   it('treats network errors and non-2xx responses as unreachable', async () => {
@@ -168,12 +166,12 @@ describe('offlineFallbackProbe', () => {
     vi.stubGlobal('fetch', fetchMock)
 
     const pending = probeExternalBaseLayer(makeLayer(), 'https://skadia.example')
-    expect(getExternalBaseProbeStatus('https://a.tile.example.test')).toBe('pending')
+    expect(getExternalBaseProbeStatus('https://a.tile.example.test/0/0/0.png')).toBe('pending')
 
     // The external probe times out, then the own server's check (also hanging) does.
     await vi.advanceTimersByTimeAsync(EXTERNAL_BASE_PROBE_TIMEOUT_MS * 2 + 10)
     expect(await pending).toBe('unreachable')
-    expect(getExternalBaseProbeStatus('https://a.tile.example.test')).toBe('unreachable')
+    expect(getExternalBaseProbeStatus('https://a.tile.example.test/0/0/0.png')).toBe('unreachable')
   })
 
   it('allows the offline fallback toast to be consumed only once per session', () => {
@@ -196,11 +194,11 @@ describe('offlineFallbackProbe', () => {
 
     expect(await probeExternalBaseLayer(brokenLayer, 'https://skadia.example')).toBe('unreachable')
     expect(await probeExternalBaseLayer(healthyLayer, 'https://skadia.example')).toBe('reachable')
-    expect(getExternalBaseProbeStatus('https://broken.example.test')).toBe('unreachable')
-    expect(getExternalBaseProbeStatus('https://healthy.example.test')).toBe('reachable')
+    expect(getExternalBaseProbeStatus('https://broken.example.test/0/0/0.png')).toBe('unreachable')
+    expect(getExternalBaseProbeStatus('https://healthy.example.test/0/0/0.png')).toBe('reachable')
   })
 
-  const ORIGIN = 'https://a.tile.example.test'
+  const PROBE_URL = 'https://a.tile.example.test/0/0/0.png'
   const TICK = 5_000
 
   /** Fetch mock: external tile host follows `state.online`, own origin follows `state.ownOnline`. */
@@ -226,26 +224,26 @@ describe('offlineFallbackProbe', () => {
     subscribeExternalBaseProbe(listener)
 
     expect(await probeExternalBaseLayer(makeLayer(), 'https://skadia.example')).toBe('reachable')
-    const unwatch = watchExternalBaseHost(ORIGIN)
+    const unwatch = watchExternalBaseProbe(PROBE_URL)
 
     // Still online: the recheck keeps the status without notifying.
     listener.mockClear()
     await vi.advanceTimersByTimeAsync(EXTERNAL_BASE_RECHECK_INTERVAL_MS)
     expect(externalCalls(fetchMock)).toBe(2)
-    expect(getExternalBaseProbeStatus(ORIGIN)).toBe('reachable')
+    expect(getExternalBaseProbeStatus(PROBE_URL)).toBe('reachable')
     expect(listener).not.toHaveBeenCalled()
 
     // One failed recheck does not flip the host ...
     state.online = false
     await vi.advanceTimersByTimeAsync(EXTERNAL_BASE_RECHECK_INTERVAL_MS)
     expect(externalCalls(fetchMock)).toBe(3)
-    expect(getExternalBaseProbeStatus(ORIGIN)).toBe('reachable')
+    expect(getExternalBaseProbeStatus(PROBE_URL)).toBe('reachable')
     expect(listener).not.toHaveBeenCalled()
 
     // ... the second one, after the minimum gap, does and checks the own server.
     await vi.advanceTimersByTimeAsync(EXTERNAL_BASE_REPROBE_MIN_GAP_MS)
     expect(externalCalls(fetchMock)).toBe(4)
-    expect(getExternalBaseProbeStatus(ORIGIN)).toBe('unreachable')
+    expect(getExternalBaseProbeStatus(PROBE_URL)).toBe('unreachable')
     expect(getOwnOriginProbeStatus()).toBe('reachable')
     expect(listener).toHaveBeenCalled()
 
@@ -253,7 +251,7 @@ describe('offlineFallbackProbe', () => {
     expect(consumeOfflineFallbackToast()).toBe(true)
     state.online = true
     await vi.advanceTimersByTimeAsync(EXTERNAL_BASE_REPROBE_INTERVAL_MS)
-    expect(getExternalBaseProbeStatus(ORIGIN)).toBe('reachable')
+    expect(getExternalBaseProbeStatus(PROBE_URL)).toBe('reachable')
     expect(consumeOfflineFallbackToast()).toBe(true)
     unwatch()
   })
@@ -265,14 +263,14 @@ describe('offlineFallbackProbe', () => {
     const onLine = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(true)
 
     await probeExternalBaseLayer(makeLayer(), 'https://skadia.example')
-    const unwatch = watchExternalBaseHost(ORIGIN)
+    const unwatch = watchExternalBaseProbe(PROBE_URL)
     await vi.advanceTimersByTimeAsync(EXTERNAL_BASE_REPROBE_MIN_GAP_MS)
 
     state.online = false
     onLine.mockReturnValue(false)
     window.dispatchEvent(new Event('offline'))
     await vi.advanceTimersByTimeAsync(0)
-    expect(getExternalBaseProbeStatus(ORIGIN)).toBe('unreachable')
+    expect(getExternalBaseProbeStatus(PROBE_URL)).toBe('unreachable')
     unwatch()
   })
 
@@ -287,7 +285,7 @@ describe('offlineFallbackProbe', () => {
     expect(getOwnOriginProbeStatus()).toBe('unreachable')
 
     // The own server is checked again while a map watches an unreachable host.
-    const unwatch = watchExternalBaseHost(ORIGIN)
+    const unwatch = watchExternalBaseProbe(PROBE_URL)
     state.ownOnline = true
     await vi.advanceTimersByTimeAsync(EXTERNAL_BASE_REPROBE_INTERVAL_MS)
     expect(getOwnOriginProbeStatus()).toBe('reachable')
@@ -305,7 +303,7 @@ describe('offlineFallbackProbe', () => {
     expect(externalCalls(fetchMock)).toBe(1)
 
     const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden')
-    const unwatch = watchExternalBaseHost(ORIGIN)
+    const unwatch = watchExternalBaseProbe(PROBE_URL)
     await vi.advanceTimersByTimeAsync(EXTERNAL_BASE_REPROBE_INTERVAL_MS * 2)
     expect(externalCalls(fetchMock)).toBe(1)
 
@@ -324,15 +322,15 @@ describe('offlineFallbackProbe', () => {
     vi.stubGlobal('fetch', fetchMock)
 
     await probeExternalBaseLayer(makeLayer(), 'https://skadia.example')
-    const unwatchA = watchExternalBaseHost(ORIGIN)
-    const unwatchB = watchExternalBaseHost(ORIGIN)
+    const unwatchA = watchExternalBaseProbe(PROBE_URL)
+    const unwatchB = watchExternalBaseProbe(PROBE_URL)
     unwatchA()
     unwatchA() // idempotent: a second call must not drop the other watcher
 
     await vi.advanceTimersByTimeAsync(EXTERNAL_BASE_RECHECK_INTERVAL_MS - TICK)
     // A page change shortly before the check is due: unmount and mount again.
     unwatchB()
-    const unwatchC = watchExternalBaseHost(ORIGIN)
+    const unwatchC = watchExternalBaseProbe(PROBE_URL)
     await vi.advanceTimersByTimeAsync(TICK)
     expect(externalCalls(fetchMock)).toBe(2)
 
@@ -348,11 +346,38 @@ describe('offlineFallbackProbe', () => {
     vi.stubGlobal('fetch', fetchMock)
 
     expect(await probeExternalBaseLayer(makeLayer(), 'https://skadia.example')).toBe('unreachable')
+    const unwatch = watchExternalBaseProbe(PROBE_URL)
     state.online = true
     window.dispatchEvent(new Event('online'))
     await vi.advanceTimersByTimeAsync(0)
     expect(externalCalls(fetchMock)).toBe(2)
-    expect(getExternalBaseProbeStatus(ORIGIN)).toBe('reachable')
+    expect(getExternalBaseProbeStatus(PROBE_URL)).toBe('reachable')
+    unwatch()
+  })
+
+  it('forgets an unreachable address that no map uses when the browser comes back online', async () => {
+    const fetchMock = connectivityFetch({ online: false, ownOnline: true })
+    vi.stubGlobal('fetch', fetchMock)
+    expect(await probeExternalBaseLayer(makeLayer(), 'https://skadia.example')).toBe('unreachable')
+    window.dispatchEvent(new Event('online'))
+    expect(externalCalls(fetchMock)).toBe(1)
+    expect(getExternalBaseProbeStatus(PROBE_URL)).toBe('idle')
+  })
+
+  it('arms the toast again when a corrected address answers, but not while a used one fails', async () => {
+    const failing = makeLayer({ url_template: 'https://failing.example.test/{z}/{x}/{y}.png' })
+    const corrected = makeLayer({ url_template: 'https://a.tile.example.test/v2/{z}/{x}/{y}.png' })
+    vi.stubGlobal('fetch', connectivityFetch({ online: true, ownOnline: false }))
+    expect(await probeExternalBaseLayer(failing, 'https://skadia.example')).toBe('unreachable')
+    const unwatch = watchExternalBaseProbe('https://failing.example.test/0/0/0.png')
+    expect(consumeOfflineFallbackToast()).toBe(true)
+
+    expect(await probeExternalBaseLayer(makeLayer(), 'https://skadia.example')).toBe('reachable')
+    expect(consumeOfflineFallbackToast()).toBe(false)
+
+    unwatch()
+    expect(await probeExternalBaseLayer(corrected, 'https://skadia.example')).toBe('reachable')
+    expect(consumeOfflineFallbackToast()).toBe(true)
   })
 
   it('rate-limits explicit retries of an unreachable host', async () => {
@@ -363,21 +388,64 @@ describe('offlineFallbackProbe', () => {
       return new Response('', { status: 200, headers: { 'content-type': 'image/png' } })
     })
     vi.stubGlobal('fetch', fetchMock)
-    const origin = 'https://a.tile.example.test'
 
     expect(await probeExternalBaseLayer(makeLayer(), 'https://skadia.example')).toBe('unreachable')
 
-    retryExternalBaseProbe(origin)
+    retryExternalBaseProbe(PROBE_URL)
     expect(externalCalls(fetchMock)).toBe(1)
 
     online = true
     await vi.advanceTimersByTimeAsync(EXTERNAL_BASE_REPROBE_MIN_GAP_MS)
-    retryExternalBaseProbe(origin)
+    retryExternalBaseProbe(PROBE_URL)
     await vi.advanceTimersByTimeAsync(0)
     expect(externalCalls(fetchMock)).toBe(2)
-    expect(getExternalBaseProbeStatus(origin)).toBe('reachable')
+    expect(getExternalBaseProbeStatus(PROBE_URL)).toBe('reachable')
 
-    retryExternalBaseProbe(origin)
+    retryExternalBaseProbe(PROBE_URL)
     expect(externalCalls(fetchMock)).toBe(2)
+  })
+
+  it.each([204, 404, 410])('counts a raster host that answers %i as reachable', async status => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response(null, { status, headers: { 'content-type': 'text/html' } })),
+    )
+    expect(await probeExternalBaseLayer(makeLayer(), 'https://skadia.example')).toBe('reachable')
+  })
+
+  it.each([401, 403, 500, 503])('counts a raster host that answers %i as unreachable', async status => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response('', { status, headers: { 'content-type': 'image/png' } })),
+    )
+    expect(await probeExternalBaseLayer(makeLayer(), 'https://skadia.example')).toBe('unreachable')
+  })
+
+  it.each([404, 410])('counts a missing style document (%i) as unreachable', async status => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response(null, { status, headers: { 'content-type': 'application/json' } })),
+    )
+    const vector = makeLayer({
+      source_kind: 'vector_style',
+      url_template: undefined,
+      style_url: 'https://styles.example.test/sample.json',
+    })
+    expect(await probeExternalBaseLayer(vector, 'https://skadia.example')).toBe('unreachable')
+  })
+
+  it('checks each layer of one host on its own', async () => {
+    const layerAt = (path: string) => makeLayer({ url_template: `https://a.tile.example.test/${path}/{z}/{x}/{y}.png` })
+    const fetchMock = vi.fn(async (url: string) => {
+      if (!url.includes('tile.example.test')) return new Response('', { status: 401 })
+      const status = url.includes('/second/') ? 403 : 200
+      return new Response('', { status, headers: { 'content-type': 'image/png' } })
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    expect(await probeExternalBaseLayer(layerAt('first'), 'https://skadia.example')).toBe('reachable')
+    expect(await probeExternalBaseLayer(layerAt('second'), 'https://skadia.example')).toBe('unreachable')
+    expect(getExternalBaseProbeStatus('https://a.tile.example.test/first/0/0/0.png')).toBe('reachable')
+    expect(getExternalBaseProbeStatus('https://a.tile.example.test/second/0/0/0.png')).toBe('unreachable')
   })
 })
