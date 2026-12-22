@@ -1,9 +1,22 @@
-import { useQueries, type UseQueryResult } from '@tanstack/react-query'
+import { onlineManager, useQueries, type UseQueryResult } from '@tanstack/react-query'
 import { type RefObject, useEffect, useMemo, useRef, useState } from 'react'
+import type { ErrorEvent } from 'maplibre-gl'
 import { mapLayerId } from '@/lib/mapLayerSource'
 import { type MapOverlay, rasterOverlay } from '@/lib/mapOverlay'
+import type { TileErrorEvent } from '@/lib/tileRetry'
 import { loadVectorOverlay, type OverlayStatus, type VectorOverlay, VectorOverlayError } from '@/lib/vectorOverlay'
-import { drawOverlays, showLoadedTimes, type OverlayStack, type ShownOverlay } from './drawOverlays'
+import {
+  drawOverlays,
+  isLoading,
+  noteFailure,
+  type OverlayStack,
+  type PlannedOverlay,
+  renewCurrentStates,
+  showLoaded,
+  type ShownOverlay,
+  type TimeProgress,
+  timeProgress,
+} from './drawOverlays'
 import { type LayerOrderRef, reconcileMapLayerOrder } from './mapLayerOrder'
 import type { MapRef } from './mapRef'
 
@@ -39,36 +52,62 @@ function useVectorOverlays(shown: ShownOverlay[]) {
   )
 }
 
-/** After this time the panel says that a chosen time is still loading. */
-const NOTED_WAIT_MS = 1000
 const LONGEST_FRAME_MS = 1000
 
-/** Changes to the images of a chosen time when they are there. Returns the overlays that take long. */
-function useLoadedTimes(
+/** How often it is looked whether the current state of an overlay is old. */
+const RENEW_CHECK_MS = 30_000
+
+/**
+ * Changes to the images of a chosen time when they are there, and renews the
+ * current state of the overlays without one. Not while nobody sees the page,
+ * but at once afterwards.
+ */
+function useOverlayTimes(
   mapRef: MapRef,
   styleVersion: number,
   shown: ShownOverlay[],
   drawnRef: RefObject<OverlayStack>,
-) {
-  const [slow, setSlow] = useState<readonly string[]>([])
+): TimeProgress {
+  const [progress, setProgress] = useState<TimeProgress>({ slow: [], inView: {}, incomplete: [], outdated: {} })
   useEffect(() => {
     const map = mapRef.current
     if (!map || styleVersion === 0) return
     let frame = 0
     let last = performance.now()
-    const look = () => {
+    const look = (fillGaps = false) => {
+      cancelAnimationFrame(frame)
       const now = performance.now()
       // A tab in the background gets no frames, and the map loads little there.
-      const waiting = showLoadedTimes(map, drawnRef.current, Math.min(now - last, LONGEST_FRAME_MS))
+      showLoaded(map, drawnRef.current, Math.min(now - last, LONGEST_FRAME_MS))
       last = now
-      const next = [...waiting].filter(([, waited]) => waited > NOTED_WAIT_MS).map(([id]) => id)
-      setSlow(old => (old.join() === next.join() ? old : next))
-      if (waiting.size > 0) frame = requestAnimationFrame(look)
+      if (onlineManager.isOnline()) renewCurrentStates(map, drawnRef.current, fillGaps)
+      const next = timeProgress(drawnRef.current)
+      setProgress(old => (JSON.stringify(old) === JSON.stringify(next) ? old : next))
+      frame = isLoading(drawnRef.current) ? requestAnimationFrame(() => look()) : 0
     }
-    look()
-    return () => cancelAnimationFrame(frame)
+    const check = (fillGaps = false) => {
+      if (document.visibilityState !== 'hidden') look(fillGaps)
+    }
+    const checkAge = () => check()
+    const fail = (event: ErrorEvent) => {
+      const { sourceId, tile } = event as TileErrorEvent
+      if (sourceId && tile) noteFailure(drawnRef.current, sourceId, tile)
+    }
+    // Until its next frame the map takes an overlay that was just switched on for loaded.
+    frame = requestAnimationFrame(() => look())
+    map.on('error', fail)
+    const timer = setInterval(checkAge, RENEW_CHECK_MS)
+    document.addEventListener('visibilitychange', checkAge)
+    const unsubscribe = onlineManager.subscribe(check)
+    return () => {
+      cancelAnimationFrame(frame)
+      map.off('error', fail)
+      clearInterval(timer)
+      document.removeEventListener('visibilitychange', checkAge)
+      unsubscribe()
+    }
   }, [mapRef, styleVersion, shown, drawnRef])
-  return slow
+  return progress
 }
 
 /**
@@ -81,7 +120,7 @@ export function useMapOverlays(
   styleVersion: number,
   shown: ShownOverlay[],
   applyOrderRef: LayerOrderRef,
-): { status: Record<string, OverlayStatus>; slowTimes: readonly string[] } {
+): { status: Record<string, OverlayStatus>; progress: TimeProgress } {
   const loaded = useVectorOverlays(shown)
   const drawnRef = useRef<OverlayStack>(new Map())
   // How many layers of a drawn overlay the map refused, for example because of an error in the style.
@@ -90,7 +129,7 @@ export function useMapOverlays(
   useEffect(() => {
     const map = mapRef.current
     if (!map || styleVersion === 0) return
-    const next: OverlayStack = new Map()
+    const next = new Map<string, PlannedOverlay>()
     for (const entry of shown) {
       const { layer } = entry
       const id = mapLayerId(layer)
@@ -112,7 +151,7 @@ export function useMapOverlays(
   }, [mapRef, styleVersion, shown, loaded, applyOrderRef])
 
   // After the effect above, which draws what this one waits for.
-  const slowTimes = useLoadedTimes(mapRef, styleVersion, shown, drawnRef)
+  const progress = useOverlayTimes(mapRef, styleVersion, shown, drawnRef)
 
   const status = useMemo(
     () =>
@@ -132,5 +171,5 @@ export function useMapOverlays(
       ),
     [loaded, refused],
   )
-  return { status, slowTimes }
+  return { status, progress }
 }

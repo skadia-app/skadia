@@ -6,7 +6,8 @@ import { act, renderHook, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { MapLayer, UserMapLayer } from '@/api/mapLayers'
 import { ModalProvider } from '@/lib/modal'
-import { LONGEST_WAIT_MS } from './drawOverlays'
+import type { FailedTile } from '@/lib/tileRetry'
+import { LONGEST_WAIT_MS, RENEW_MS, RETRY_MS } from './drawOverlays'
 import { reconcileMapLayerOrder } from './mapLayerOrder'
 import type { MapRef } from './mapRef'
 import { useLayerPanel } from './useLayerPanel'
@@ -25,6 +26,7 @@ interface Layer {
 function fakeMap() {
   const sources = new Map<string, object>()
   const loading = new Set<string>()
+  const unasked = new Set<string>()
   const events = new EventEmitter()
   const camera = { lng: 11 }
   let layers: Layer[] = []
@@ -50,7 +52,12 @@ function fakeMap() {
       insert(layer, before)
     },
     setLayoutProperty: (id: string, _: string, visibility: string) => {
-      byId(id)!.layout.visibility = visibility
+      const { layout, source } = byId(id)!
+      layout.visibility = visibility
+      if (visibility === 'none') return
+      // The map asks for the images of a hidden layer with its next frame.
+      unasked.add(source)
+      requestAnimationFrame(() => unasked.delete(source))
     },
     setPaintProperty: (id: string, name: string, value: unknown) => {
       byId(id)!.paint[name] = value
@@ -58,7 +65,7 @@ function fakeMap() {
     getSource: (id: string) => sources.get(id),
     getCenter: () => ({ lng: camera.lng, lat: 48 }),
     getZoom: () => 9,
-    isSourceLoaded: (id: string) => !loading.has(id),
+    isSourceLoaded: (id: string) => unasked.has(id) || !loading.has(id),
     on: (event: string, listener: () => void) => events.on(event, listener),
     off: (event: string, listener: () => void) => events.off(event, listener),
     addSource: vi.fn((id: string, source: object) => {
@@ -82,6 +89,12 @@ function fakeMap() {
     finish: async (id: string) => {
       loading.delete(id)
       await act(() => new Promise<void>(resolve => requestAnimationFrame(() => resolve())))
+    },
+    /** An image of a source cannot be loaded. The map keeps an own listener for errors. */
+    fail: (sourceId: string, tile: Partial<FailedTile> = {}) => {
+      const failed = { state: 'errored', uses: 1, ...tile }
+      events.emit('error', { sourceId, tile: failed })
+      return failed
     },
     /** Moves the map to a longitude. */
     moveTo: (lng: number) => {
@@ -449,6 +462,7 @@ describe('overlays on the main map', () => {
       const clock = vi.spyOn(performance, 'now').mockImplementation(() => (now += frame))
       choose('10:00')
       expect(times().slow).toEqual([])
+      expect(times().inView).toEqual({})
       // Time without frames, as in a tab in the background, does not count.
       now += 10 * LONGEST_WAIT_MS
       frame = 600
@@ -456,12 +470,216 @@ describe('overlays on the main map', () => {
       expect(shown()).toContainEqual([RAIN, 0.8])
       // Some images take longer.
       await waitFor(() => expect(shown()).toEqual([[at('10:00'), 0.8]]))
+      expect(times().inView).toEqual({})
       expect(now).toBeGreaterThan(11 * LONGEST_WAIT_MS - 1000)
       expect(times().slow).toEqual([RAIN])
       await finish(at('10:00'))
       await waitFor(() => expect(times().slow).toEqual([]))
+      expect(times().inView).toEqual({ [RAIN]: '10:00' })
       expect(shown()).toEqual([[at('10:00'), 0.8]])
       clock.mockRestore()
+    })
+
+    it('says when the current state takes long after it was switched on', async () => {
+      const { finish, setOwn, times } = await rainMap()
+      let now = 0
+      const clock = vi.spyOn(performance, 'now').mockImplementation(() => (now += 600))
+      expect(times().slow).toEqual([])
+      await setOwn([own(1, rain), own(2, rain)])
+      await waitFor(() => expect(times().slow).toEqual(['user-user-overlay-2']))
+      await finish('user-user-overlay-2')
+      await waitFor(() => expect(times().slow).toEqual([]))
+      clock.mockRestore()
+    })
+
+    it('also when an overlay of the instance is shown that the map knew but had not loaded', async () => {
+      const { finish, panel, times } = await rainMap()
+      let now = 0
+      const clock = vi.spyOn(performance, 'now').mockImplementation(() => (now += 600))
+      act(() => panel().onToggleSystemOverlay('style-3', true))
+      await waitFor(() => expect(times().slow).toEqual(['instance-style-3']))
+      await finish('instance-style-3')
+      await waitFor(() => expect(times().slow).toEqual([]))
+      clock.mockRestore()
+    })
+
+    describe('renews the current state', () => {
+      const AGAIN = at('current')
+      let visibility: ReturnType<typeof vi.spyOn>
+      beforeEach(() => {
+        visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible')
+        vi.useFakeTimers({ toFake: ['Date'] })
+      })
+      afterEach(() => {
+        vi.useRealTimers()
+        visibility.mockRestore()
+      })
+      /** The page looks every now and then, and when the user returns to it. */
+      const pass = (ms: number) => {
+        vi.setSystemTime(Date.now() + ms)
+        act(() => void document.dispatchEvent(new Event('visibilitychange')))
+      }
+
+      it('every few minutes, and keeps the former images until all new ones are there', async () => {
+        const { choose, finish, shown, times } = await rainMap()
+        vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] })
+        // The page begins to look with this change.
+        choose('10:00')
+        choose(null)
+        await finish(RAIN)
+        act(() => void vi.advanceTimersByTime(RENEW_MS - 30_000))
+        expect(shown()).toEqual([[RAIN, 0.8]])
+        act(() => void vi.advanceTimersByTime(30_000))
+        expect(shown()).toEqual([
+          [AGAIN, 0],
+          [RAIN, 0.8],
+        ])
+        // It takes as long as it takes, and that is no reason for a message yet.
+        pass(LONGEST_WAIT_MS)
+        expect(shown()).toHaveLength(2)
+        expect(times()).toMatchObject({ slow: [], outdated: {} })
+        await finish(AGAIN)
+        expect(shown()).toEqual([[AGAIN, 0.8]])
+        pass(RENEW_MS)
+        expect(shown()).toEqual([
+          [RAIN, 0],
+          [AGAIN, 0.8],
+        ])
+        await finish(RAIN)
+        expect(shown()).toEqual([[RAIN, 0.8]])
+      })
+
+      it('only when the user has not chosen a time and sees the page', async () => {
+        const { choose, finish, shown, sources } = await rainMap()
+        pass(RENEW_MS)
+        // The request for the current state ends with the choice of a time.
+        choose('10:00')
+        expect(sources.has(AGAIN)).toBe(false)
+        await finish(at('10:00'))
+        pass(3 * RENEW_MS)
+        expect(shown()).toEqual([[at('10:00'), 0.8]])
+        choose(null)
+        await finish(RAIN)
+        visibility.mockReturnValue('hidden')
+        pass(3 * RENEW_MS)
+        expect(shown()).toEqual([[RAIN, 0.8]])
+        visibility.mockReturnValue('visible')
+        pass(0)
+        expect(shown()).toHaveLength(2)
+      })
+
+      it('when the network is back', async () => {
+        const { shown } = await rainMap()
+        act(() => onlineManager.setOnline(false))
+        pass(RENEW_MS)
+        expect(shown()).toHaveLength(1)
+        act(() => onlineManager.setOnline(true))
+        expect(shown()).toHaveLength(2)
+      })
+
+      it('but keeps the images it has when new ones fail, says how old they are and tries again', async () => {
+        const { fail, finish, shown, times } = await rainMap()
+        const loadedAt = Date.now()
+        for (const wait of [RENEW_MS, RETRY_MS]) {
+          pass(wait)
+          expect(shown()).toHaveLength(2)
+          fail(AGAIN)
+          await finish(AGAIN)
+          expect(shown()).toEqual([[RAIN, 0.8]])
+        }
+        expect(times().outdated).toEqual({})
+        // It does not go on that often.
+        pass(RETRY_MS)
+        expect(shown()).toHaveLength(1)
+        act(() => onlineManager.setOnline(false))
+        pass(RENEW_MS)
+        expect(times().outdated).toEqual({ [RAIN]: expect.closeTo(loadedAt, -3) })
+        act(() => onlineManager.setOnline(true))
+        await finish(AGAIN)
+        expect(shown()).toEqual([[AGAIN, 0.8]])
+        await waitFor(() => expect(times().outdated).toEqual({}))
+      })
+
+      it('also when some images always fail', async () => {
+        const { fail, finish, shown } = await rainMap()
+        fail(RAIN)
+        pass(RENEW_MS)
+        fail(AGAIN)
+        await finish(AGAIN)
+        expect(shown()).toEqual([[AGAIN, 0.8]])
+      })
+
+      it('but not with more gaps than there are, whatever has failed before', async () => {
+        const { fail, finish, shown } = await rainMap()
+        const before = Array.from({ length: 5 }, () => fail(RAIN))
+        // The map was moved, or has loaded them meanwhile.
+        for (const [i, tile] of before.entries()) Object.assign(tile, i < 3 ? { uses: 0 } : { state: 'loaded' })
+        pass(RENEW_MS)
+        fail(AGAIN)
+        await finish(AGAIN)
+        expect(shown()).toEqual([[RAIN, 0.8]])
+      })
+
+      it('and keeps an image that the map itself could not renew', async () => {
+        const { fail, shown, times } = await rainMap()
+        const tile = fail(RAIN, { texture: {} })
+        expect(tile.state).toBe('loaded')
+        pass(0)
+        expect(times().incomplete).toEqual([])
+        // One of an overlay without times stays as it is.
+        expect(fail('land', { texture: {} }).state).toBe('errored')
+        expect(shown()).toEqual([[RAIN, 0.8]])
+      })
+
+      it('at once when images are missing and the network is back', async () => {
+        const { fail, finish, shown, times } = await rainMap()
+        act(() => onlineManager.setOnline(false))
+        fail(RAIN)
+        pass(0)
+        expect(times().incomplete).toEqual([RAIN])
+        expect(shown()).toHaveLength(1)
+        act(() => onlineManager.setOnline(true))
+        await finish(AGAIN)
+        expect(shown()).toEqual([[AGAIN, 0.8]])
+        await waitFor(() => expect(times().incomplete).toEqual([]))
+      })
+
+      it('at once when an overlay is switched on again after a while', async () => {
+        const { finish, order, panel, times } = await rainMap()
+        const OF_INSTANCE = 'instance-style-3'
+        const toggle = (on: boolean) => act(() => panel().onToggleSystemOverlay('style-3', on))
+        const drawn = () => order().filter(id => id.startsWith(OF_INSTANCE))
+        pass(2 * RENEW_MS + 1)
+        // It has not been loaded before, so there is nothing to renew.
+        toggle(true)
+        await finish(OF_INSTANCE)
+        expect(drawn()).toEqual([OF_INSTANCE])
+        toggle(false)
+        pass(2 * RENEW_MS + 1)
+        expect(drawn()).toEqual([OF_INSTANCE])
+        toggle(true)
+        await waitFor(() => expect(drawn()).toEqual([`${OF_INSTANCE}:current`, OF_INSTANCE]))
+        expect(times().outdated).toHaveProperty(OF_INSTANCE)
+        // Switched off meanwhile, the map loads nothing.
+        toggle(false)
+        await waitFor(() => expect(drawn()).toEqual([OF_INSTANCE]))
+      })
+
+      it('of each overlay in its own time', async () => {
+        const { choose, finish, order, panel } = await rainMap()
+        pass(RENEW_MS / 2)
+        act(() => panel().onToggleSystemOverlay('style-3', true))
+        await finish('instance-style-3')
+        const renewed = () => order().filter(id => id.endsWith(':current'))
+        pass(RENEW_MS / 2)
+        expect(renewed()).toEqual([AGAIN])
+        await finish(AGAIN)
+        // Changes to one do not put off the others.
+        choose('10:00')
+        await finish(at('10:00'))
+        pass(RENEW_MS / 2)
+        expect(renewed()).toEqual(['instance-style-3:current'])
+      })
     })
 
     it('checks again whether there is data after the map was moved', async () => {
@@ -489,7 +707,7 @@ describe('overlays on the main map', () => {
       choose('11:00')
       // Nothing loads at no opacity, so there is nothing to wait for.
       await setOwn([own(1, { ...rain, default_opacity: 0 })])
-      expect(order().filter(id => id.startsWith(RAIN))).toEqual([at('11:00')])
+      await waitFor(() => expect(order().filter(id => id.startsWith(RAIN))).toEqual([at('11:00')]))
       await setOwn([])
       expect([...sources.keys()]).toEqual(['instance-style-3'])
     })
