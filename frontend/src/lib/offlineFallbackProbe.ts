@@ -70,15 +70,17 @@ export function isExternalBaseLayer(layer: MapLayer, originOverride?: string): b
   return resolveExternalProbeTarget(layer, originOverride) !== null
 }
 
+/** What tile servers send that do not name the image type. Maps show such tiles. */
+const UNNAMED_IMAGE_TYPES: ReadonlySet<string> = new Set(['', 'application/octet-stream', 'binary/octet-stream'])
+
 /**
  * Checks whether the response Content-Type matches the expected resource kind.
  * Rejects captive-portal HTML or plain-text responses even on HTTP 200.
  */
 export function isExpectedProbeContentType(kind: 'raster' | 'vector', contentType: string | null): boolean {
-  if (!contentType) return false
-  const mime = contentType.split(';')[0].trim().toLowerCase()
+  const mime = (contentType ?? '').split(';')[0].trim().toLowerCase()
   if (kind === 'raster') {
-    return mime.startsWith('image/')
+    return mime.startsWith('image/') || UNNAMED_IMAGE_TYPES.has(mime)
   }
   return mime === 'application/json' || mime.endsWith('+json')
 }

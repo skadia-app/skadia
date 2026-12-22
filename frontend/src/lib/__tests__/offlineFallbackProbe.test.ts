@@ -95,11 +95,14 @@ describe('offlineFallbackProbe', () => {
     expect(isExpectedProbeContentType('raster', 'image/png')).toBe(true)
     expect(isExpectedProbeContentType('raster', 'image/jpeg; charset=binary')).toBe(true)
     expect(isExpectedProbeContentType('raster', 'text/html; charset=utf-8')).toBe(false)
-    expect(isExpectedProbeContentType('raster', null)).toBe(false)
+    expect(isExpectedProbeContentType('raster', 'text/plain')).toBe(false)
+    expect(isExpectedProbeContentType('raster', 'application/octet-stream')).toBe(true)
+    expect(isExpectedProbeContentType('raster', null)).toBe(true)
 
     expect(isExpectedProbeContentType('vector', 'application/json')).toBe(true)
     expect(isExpectedProbeContentType('vector', 'application/vnd.mapbox+json; charset=utf-8')).toBe(true)
     expect(isExpectedProbeContentType('vector', 'text/html')).toBe(false)
+    expect(isExpectedProbeContentType('vector', null)).toBe(false)
   })
 
   it('marks reachable on 2xx with matching content type and shares a single probe per session', async () => {
