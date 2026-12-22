@@ -17,6 +17,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/editor"
 	"github.com/skadia-app/skadia/services/api/internal/shadowfs"
 )
@@ -188,12 +189,27 @@ func TestReprocessKeepsSplitWindow(t *testing.T) {
 	f := newEditWindowFixture(t)
 	id := f.importedActivity(t)
 
+	// The corrected sport and the question about it belong to both parts.
+	if corrected, err := f.h.DB.ReportSportConflict(t.Context(), f.userID, id, map[string]any{
+		"activity_id": id, "platform_source": "strava", "platform_sport": "hiking", "file_sport": "cycling",
+	}, &database.SportCorrection{SportType: "hiking"}); err != nil || !corrected {
+		t.Fatalf("correct sport: %v, %v", corrected, err)
+	}
 	splitAt := editWindowBase.Add(20 * time.Minute)
 	var resp struct {
 		NewActivityID string `json:"new_activity_id"`
 	}
 	if err := json.Unmarshal(f.postEdit(t, "split", id, map[string]string{"split_at": splitAt.Format(time.RFC3339)}), &resp); err != nil {
 		t.Fatalf("decode split response: %v", err)
+	}
+	for _, part := range []string{id, resp.NewActivityID} {
+		a, err := f.h.DB.GetActivity(t.Context(), part)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if q := a.SportConflictMeta; a.SportType != "hiking" || !a.SportTypeIsManual || !a.SportConflictPending || q == nil || !q.Corrected || q.FileSport != "cycling" {
+			t.Fatalf("part %s: sport %s, manual %v, question %+v", part, a.SportType, a.SportTypeIsManual, q)
+		}
 	}
 	split := f.windowState(t, id)
 	assertWindow(t, "split part 1", split, editWindowBase, splitAt)
