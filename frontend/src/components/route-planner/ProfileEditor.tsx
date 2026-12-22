@@ -1,14 +1,16 @@
-import { useState, useEffect, useCallback, useMemo, useRef } from 'react'
+import { useState, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 import {
   FIELD_METADATA,
-  getProfileDefaults,
-  cacheServerDefaults,
+  effectiveProfile,
+  withProfileValue,
+  withoutProfileValues,
   type ProfileConfig,
   type FieldSection,
 } from '@/lib/routingProfiles'
 import { PROFILE_ORDER } from '@/lib/profileLabels'
-import { getProfileDefaults as fetchProfileDefaults, type ProfileDefaultsResponse } from '@/api/routes'
+import { useRoutingProfileDefaults } from '@/hooks/useRoutingProfileDefaults'
+import { Spinner } from '@/components/ui/Spinner'
 import { routeSportOptions } from '@/lib/sportTaxonomy'
 import { getRouteModifierLabels } from '@/lib/routeModifierLabels'
 import type { ModifierFilters, SportPredicate } from '@/lib/sportPredicates'
@@ -110,7 +112,7 @@ function SliderField({
   onCancelEdit,
 }: SliderFieldProps) {
   const { t } = useTranslation()
-  const display = step < 0.1 ? value.toFixed(2) : step < 1 ? value.toFixed(2) : String(Math.round(value))
+  const display = step < 1 ? value.toFixed(2) : String(Math.round(value))
   const isEditing = editingField === fieldKey
   const isOverMax = value > max
 
@@ -397,9 +399,11 @@ export interface ProfileEditorProps {
 
 export default function ProfileEditor({ config, onChange }: ProfileEditorProps) {
   const { t, i18n } = useTranslation()
-  const currentProfile = config.profile ?? 'hiking'
-  // getProfileDefaults returns null when server cache is not yet populated
-  const defaults = getProfileDefaults(currentProfile)
+  const currentProfile = config.profile
+  const defaultsQuery = useRoutingProfileDefaults(currentProfile)
+  // Includes the way costs, with null for blocked types.
+  const serverDefaults = defaultsQuery.data
+  const values = useMemo(() => effectiveProfile(config, serverDefaults), [config, serverDefaults])
 
   // Inline editing state
   const [editingField, setEditingField] = useState<string | null>(null)
@@ -413,7 +417,7 @@ export default function ProfileEditor({ config, onChange }: ProfileEditorProps) 
   function handleCommitEdit(key: string, min: number) {
     const parsed = parseFloat(editValue)
     if (!isNaN(parsed)) {
-      onChange({ ...config, [key]: Math.max(min, parsed) })
+      updateField(key as keyof ProfileConfig, Math.max(min, parsed))
     }
     setEditingField(null)
   }
@@ -422,86 +426,24 @@ export default function ProfileEditor({ config, onChange }: ProfileEditorProps) 
     setEditingField(null)
   }
 
-  // Server-side defaults (includes highway costs with null for blocked types)
-  const [serverDefaults, setServerDefaults] = useState<ProfileDefaultsResponse | null>(null)
-
-  // Track which profile the user most recently switched to (for stale-fetch guard)
-  const switchTargetRef = useRef<string>(currentProfile)
-
-  const loadServerDefaults = useCallback((profileName: string) => {
-    fetchProfileDefaults(profileName)
-      .then(resp => {
-        // Cache in the global store so getProfileDefaults() returns server values
-        cacheServerDefaults(profileName, resp)
-        setServerDefaults(resp)
-      })
-      .catch(() => {
-        // Silently fall back — sliders will show without server defaults
-        setServerDefaults(null)
-      })
-  }, [])
-
-  useEffect(() => {
-    loadServerDefaults(currentProfile)
-  }, [currentProfile, loadServerDefaults])
-
   function updateField<K extends keyof ProfileConfig>(key: K, value: ProfileConfig[K]) {
-    onChange({ ...config, [key]: value })
+    onChange(withProfileValue(config, key, value, serverDefaults))
   }
 
   function resetSection(section: FieldSection) {
-    if (!defaults) return
-    const sectionFields = FIELD_METADATA.filter(f => f.section === section)
-    const patch: Partial<ProfileConfig> = {}
-    for (const f of sectionFields) {
-      const k = f.key as keyof ProfileConfig
-      const defaultVal = defaults[k]
-      if (defaultVal !== undefined) {
-        ;(patch as Record<string, unknown>)[k] = defaultVal
-      }
-    }
-    onChange({ ...config, ...patch })
+    const keys = FIELD_METADATA.filter(f => f.section === section).map(f => f.key)
+    // Shown below the via ferrata level instead of as a field of its own.
+    if (section === 'difficulty') keys.push('allow_unscaled_via_ferrata')
+    onChange(withoutProfileValues(config, keys))
   }
 
   function resetHighwayCosts() {
-    // Remove all highway cost overrides (revert to server defaults)
-    const patch = { ...config }
-    for (const def of HIGHWAY_COST_DEFS) {
-      delete patch[def.key]
-    }
-    onChange(patch)
-  }
-
-  function handleProfileSwitch(profileName: string) {
-    // Mark this as the most recent switch target (stale-fetch guard)
-    switchTargetRef.current = profileName
-
-    // Immediate: apply cached server defaults if available
-    const cached = getProfileDefaults(profileName)
-    if (cached) onChange(cached)
-
-    // Async: fetch authoritative server defaults and update if they differ
-    fetchProfileDefaults(profileName)
-      .then(resp => {
-        cacheServerDefaults(profileName, resp)
-        setServerDefaults(resp)
-
-        // Only apply if user hasn't switched to a different profile in the meantime
-        if (switchTargetRef.current === profileName) {
-          const fresh = getProfileDefaults(profileName)
-          if (fresh) onChange(fresh)
-        }
-      })
-      .catch(() => {
-        // Server unreachable — keep whatever was applied above
-        setServerDefaults(null)
-      })
-  }
-
-  /** Get the server default for a highway cost key. Returns null for blocked types. */
-  function getServerDefault(key: HighwayCostKey): number | null {
-    if (!serverDefaults) return null
-    return serverDefaults[key]
+    onChange(
+      withoutProfileValues(
+        config,
+        HIGHWAY_COST_DEFS.map(def => def.key),
+      ),
+    )
   }
 
   /** Build a tooltip hint, adding the paved-tracks hint for the road profile track slider. */
@@ -511,6 +453,25 @@ export default function ProfileEditor({ config, onChange }: ProfileEditorProps) 
     }
     return def.hint
   }
+
+  // Without the defaults, unchanged values would show up wrong.
+  const defaultsNotice = defaultsQuery.isError ? (
+    <p className="text-xs text-red-600 dark:text-red-400">
+      {t('routePlanner.hook.profileDefaultsLoadFailed')}{' '}
+      <button
+        type="button"
+        onClick={() => void defaultsQuery.refetch()}
+        className="text-accent-DEFAULT hover:underline cursor-pointer"
+      >
+        {t('common.retry')}
+      </button>
+    </p>
+  ) : (
+    <div className="flex items-center justify-center gap-2 text-xs text-neutral-400">
+      <Spinner className="h-3.5 w-3.5" />
+      {t('routePlanner.panel.loadingProfileDefaults')}
+    </div>
+  )
 
   const sections = ['elevation', 'difficulty', 'environment', 'paths', 'behavior'] as FieldSection[]
   const predicates = config.predicates ?? []
@@ -582,7 +543,7 @@ export default function ProfileEditor({ config, onChange }: ProfileEditorProps) 
             return (
               <button
                 key={name}
-                onClick={() => handleProfileSwitch(name)}
+                onClick={() => onChange({ profile: name })}
                 title={description}
                 className={`px-2 py-1 rounded text-xs font-medium transition-colors cursor-pointer ${
                   currentProfile === name
@@ -660,10 +621,13 @@ export default function ProfileEditor({ config, onChange }: ProfileEditorProps) 
         </div>
       </div>
 
+      {!serverDefaults && <div className="px-3 py-2">{defaultsNotice}</div>}
+
       {/* Collapsible sections */}
       {sections.map((section, idx) => {
         const fields = FIELD_METADATA.filter(f => f.section === section)
         if (fields.length === 0) return null
+        const shownFields = serverDefaults ? fields : []
 
         return (
           <Section
@@ -672,24 +636,20 @@ export default function ProfileEditor({ config, onChange }: ProfileEditorProps) 
             onReset={() => resetSection(section)}
             defaultOpen={idx === 0}
           >
-            {fields.map(field => {
-              const rawValue = config[field.key]
-
+            {shownFields.map(field => {
               if (field.type === 'boolean') {
-                const boolVal =
-                  rawValue !== undefined ? Boolean(rawValue) : ((defaults?.[field.key] as boolean | undefined) ?? false)
                 return (
                   <SwitchField
                     key={field.key}
                     label={t(`routePlanner.profileEditor.fields.${field.key}.label`)}
-                    value={boolVal}
+                    value={Boolean(values[field.key])}
                     hint={field.hint ? t(`routePlanner.profileEditor.fields.${field.key}.hint`) : undefined}
                     onChange={v => updateField(field.key, v as ProfileConfig[typeof field.key])}
                   />
                 )
               }
 
-              const numVal = rawValue !== undefined ? Number(rawValue) : Number(defaults?.[field.key] ?? field.min ?? 0)
+              const numVal = Number(values[field.key] ?? field.min ?? 0)
 
               if (field.type === 'int') {
                 if (field.key === 'max_via_ferrata') {
@@ -712,7 +672,7 @@ export default function ProfileEditor({ config, onChange }: ProfileEditorProps) 
                           <label className="flex items-start gap-2 py-1 cursor-pointer">
                             <input
                               type="checkbox"
-                              checked={config.allow_unscaled_via_ferrata ?? false}
+                              checked={values.allow_unscaled_via_ferrata ?? false}
                               onChange={e => updateField('allow_unscaled_via_ferrata', e.target.checked)}
                               className="mt-0.5 h-3.5 w-3.5 flex-shrink-0 accent-[var(--color-accent-DEFAULT,#F97316)] cursor-pointer"
                             />
@@ -771,9 +731,9 @@ export default function ProfileEditor({ config, onChange }: ProfileEditorProps) 
       })}
 
       {/* Highway cost section */}
-      {serverDefaults && (
-        <Section title={t('routePlanner.profileEditor.highway.title')} onReset={resetHighwayCosts} defaultOpen={false}>
-          {(['trails', 'roads'] as const).map(group => {
+      <Section title={t('routePlanner.profileEditor.highway.title')} onReset={resetHighwayCosts} defaultOpen={false}>
+        {serverDefaults &&
+          (['trails', 'roads'] as const).map(group => {
             const groupDefs = HIGHWAY_COST_DEFS.filter(d => d.group === group)
             return (
               <div key={group} className="space-y-2">
@@ -781,11 +741,10 @@ export default function ProfileEditor({ config, onChange }: ProfileEditorProps) 
                   {t(`routePlanner.profileEditor.highway.groups.${group}`)}
                 </div>
                 {groupDefs.map(def => {
-                  const serverDefault = getServerDefault(def.key)
+                  const serverDefault = serverDefaults[def.key]
                   const blocked = serverDefault === null
-                  const currentValue = config[def.key]
-                  const displayValue = currentValue ?? (blocked ? 1 : (serverDefault ?? 1))
-                  const isModified = currentValue !== undefined && !blocked
+                  const displayValue = values[def.key] ?? 1
+                  const isModified = !blocked && displayValue !== serverDefault
 
                   return (
                     <HighwayCostSlider
@@ -795,22 +754,8 @@ export default function ProfileEditor({ config, onChange }: ProfileEditorProps) 
                       defaultValue={serverDefault}
                       hint={getHighwayHint(def)}
                       isModified={isModified}
-                      onChange={v => {
-                        // Only set if different from server default
-                        if (serverDefault !== null && v === serverDefault) {
-                          // Remove the override (back to default)
-                          const patch = { ...config }
-                          delete patch[def.key]
-                          onChange(patch)
-                        } else {
-                          updateField(def.key, v)
-                        }
-                      }}
-                      onReset={() => {
-                        const patch = { ...config }
-                        delete patch[def.key]
-                        onChange(patch)
-                      }}
+                      onChange={v => updateField(def.key, v)}
+                      onReset={() => onChange(withoutProfileValues(config, [def.key]))}
                       fieldKey={def.key}
                       editingField={editingField}
                       editValue={editValue}
@@ -824,8 +769,7 @@ export default function ProfileEditor({ config, onChange }: ProfileEditorProps) 
               </div>
             )
           })}
-        </Section>
-      )}
+      </Section>
     </div>
   )
 }

@@ -24,16 +24,6 @@ describe('useRoutePlanner elevation fallback during route changes', () => {
     computeInternalRouteMock.mockReset()
     clearMigrationCache()
     getElevationAtVerticesChunkedMock.mockResolvedValue([])
-
-    const { getProfileDefaults, cacheServerDefaults } = await import('@/lib/routingProfiles')
-    vi.mocked(getProfileDefaults).mockReturnValue(null)
-    vi.mocked(cacheServerDefaults).mockReset()
-
-    const { getProfileDefaults: fetchProfileDefaults } = await import('@/api/routes')
-    vi.mocked(fetchProfileDefaults).mockResolvedValue({
-      profile: 'hiking',
-      uphill_cost: 7,
-    } as any)
   })
 
   const wrapper = ({ children }: { children: React.ReactNode }) => (
@@ -96,16 +86,6 @@ describe('useRoutePlanner lazy-fill distance axis', () => {
     localStorage.removeItem('skadia-routing-profile')
     sessionStorage.removeItem('skadia.lazy_fill_notice_shown')
     computeInternalRouteMock.mockReset()
-
-    const { getProfileDefaults, cacheServerDefaults } = await import('@/lib/routingProfiles')
-    vi.mocked(getProfileDefaults).mockReturnValue(null)
-    vi.mocked(cacheServerDefaults).mockReset()
-
-    const { getProfileDefaults: fetchProfileDefaults } = await import('@/api/routes')
-    vi.mocked(fetchProfileDefaults).mockResolvedValue({
-      profile: 'hiking',
-      uphill_cost: 7,
-    } as any)
   })
 
   const wrapper = ({ children }: { children: React.ReactNode }) => (

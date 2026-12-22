@@ -606,8 +606,8 @@ export interface ProfileDefaultsResponse {
   max_mtb_scale: number | null
   max_via_ferrata: number | null
   allow_unscaled_via_ferrata: boolean | null
-  max_trail_visibility: number | null // NEW
-  trail_visibility_penalty: number | null // NEW
+  max_trail_visibility: number | null
+  trail_visibility_penalty: number | null
   allow_steps: boolean | null
   allow_ferries: boolean | null
   // Enrichment weights
@@ -624,6 +624,7 @@ export interface ProfileDefaultsResponse {
   turn_cost: number | null
   initial_cost_road: number | null
   pass0_coefficient: number | null
+  snap_threshold_m: number | null
   // Highway costs — null means permanently blocked for this profile
   path_cost: number | null
   track_cost: number | null

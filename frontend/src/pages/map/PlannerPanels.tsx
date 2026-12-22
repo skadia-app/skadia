@@ -62,7 +62,7 @@ export function PlannerSidebar({
           <RoutePlannerPanel
             waypoints={planner.waypoints}
             segments={planner.segments}
-            profileConfig={planner.profile.status === 'ready' ? planner.profile.config : null}
+            profileConfig={planner.profile.config}
             showHeatmap={viewMode === 'heatmap'}
             routingEngine={planner.routingEngine}
             brouterProfile={planner.brouterProfile}
@@ -74,24 +74,17 @@ export function PlannerSidebar({
             totalElevationGain={planner.totals.elevation_gain}
             totalElevationLoss={planner.totals.elevation_loss}
             estimatedTimeMin={undefined}
-            onProfileChange={cfg => {
-              if (planner.profile.status === 'ready') void planner.profile.setAndRecalculate(cfg)
-            }}
+            onProfileChange={cfg => void planner.profile.setAndRecalculate(cfg)}
             onRemoveWaypoint={planner.removeWaypoint}
             onReorderWaypoints={planner.reorderWaypoints}
-            onRecalculateAll={() => {
-              if (planner.profile.status === 'ready') void planner.profile.recalculate()
-            }}
+            onRecalculateAll={() => void planner.profile.recalculate()}
             onMakeSegmentOffroad={planner.makeSegmentOffroad}
             onToggleHeatmap={enabled => setViewMode(enabled ? 'heatmap' : 'off')}
             onClearRoute={planner.clear}
             onSave={() => {
               if (planner.editingRouteId) {
                 // Loaded route: always silent-PATCH, never open dialog (would create duplicate).
-                // If profileConfig isn't ready, saveRoute() shows an error toast itself.
-                if (planner.profile.status === 'ready') {
-                  planner.profile.saveRoute()
-                }
+                planner.profile.saveRoute()
               } else {
                 setShowSaveDialog(true)
               }
@@ -104,7 +97,7 @@ export function PlannerSidebar({
             onClearError={planner.clearError}
             editingRouteId={planner.editingRouteId}
             editingRouteVersion={planner.editingRouteVersion}
-            isSaving={planner.profile.status === 'ready' && planner.profile.isSaving}
+            isSaving={planner.profile.isSaving}
             lazyFillPendingSave={planner.lazyFillPendingSave}
           />
         </div>
@@ -203,7 +196,7 @@ export function PlannerDialogs({
         <RouteSaveDialog
           waypoints={planner.waypoints}
           segments={planner.segments}
-          currentProfile={planner.profile.status === 'ready' ? planner.profile.name : 'hiking'}
+          currentProfile={planner.profile.name}
           currentSportType={planner.sportType}
           currentSubType={planner.subType}
           currentIsElectric={planner.isElectric}
