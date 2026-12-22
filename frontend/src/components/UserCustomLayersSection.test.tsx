@@ -302,6 +302,33 @@ describe('UserCustomLayersSection', () => {
     expect(await screen.findByText(text)).toBeInTheDocument()
   })
 
+  it('saves tile size and area and explains an area that cannot be saved', async () => {
+    mockFetchUserMapLayers.mockResolvedValue([makeLayer(1, 'Mine')])
+    render(<UserCustomLayersSection />, { wrapper: makeWrapper() })
+    fireEvent.click(await screen.findByRole('button', { name: /Bearbeiten/ }))
+    const save = screen.getByRole('button', { name: 'Speichern' })
+    const enter = (label: RegExp, value: string) => fireEvent.input(screen.getByLabelText(label), { target: { value } })
+    fireEvent.change(screen.getByLabelText(/Kachelgröße/), { target: { value: '512' } })
+    enter(/West/, '12')
+    expect(screen.getByText(/alle vier Felder/)).toBeInTheDocument()
+    expect(save).toBeDisabled()
+    enter(/Süd/, '47')
+    enter(/Ost/, '10')
+    enter(/Nord/, '48')
+    expect(screen.getByText(/Das Gebiet ist ungültig/)).toBeInTheDocument()
+    expect(save).toBeDisabled()
+    enter(/West/, '-10')
+    fireEvent.click(save)
+    await waitFor(() => expect(mockPatchUserMapLayer).toHaveBeenCalledOnce())
+    expect(mockPatchUserMapLayer.mock.calls[0][1]).toEqual({
+      tile_size: 512,
+      bounds_west: -10,
+      bounds_south: 47,
+      bounds_east: 10,
+      bounds_north: 48,
+    })
+  })
+
   it('closes the form and reloads when the layer was changed meanwhile', async () => {
     mockFetchUserMapLayers.mockResolvedValue([makeLayer(1, 'Mine')])
     mockPatchUserMapLayer.mockRejectedValue(new ApiError(412, '', { error: 'stale' }))

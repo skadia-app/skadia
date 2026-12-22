@@ -2,18 +2,26 @@
 // versions of a layer draw the same source.
 import type { RasterSourceSpecification } from 'maplibre-gl'
 import type { MapLayer } from '@/api/mapLayers'
+import { AREA_FIELDS, layerArea } from '@/lib/mapLayerArea'
 import { hasTileZoomRange, lowestTileZoom, mapTileAddresses, TILE_SIZE } from '@/lib/tileTemplate'
+
+/** Edge length of the tile images of a layer in pixels. */
+export function layerTileSize(layer: Pick<MapLayer, 'tile_size'>): number {
+  return layer.tile_size ?? TILE_SIZE
+}
 
 /** Raster source of a layer with `source_kind: 'raster_tiles'`. */
 export function buildRasterSource(layer: MapLayer): RasterSourceSpecification | null {
   if (!hasTileZoomRange(layer.url_template!, layer.min_zoom, layer.max_zoom)) return null
-  const { tiles, scheme } = mapTileAddresses(layer.url_template!)
+  const { tiles, scheme } = mapTileAddresses(layer.url_template!, layerTileSize(layer))
+  const bounds = layerArea(layer)
   const minzoom = lowestTileZoom(layer.url_template!, layer.min_zoom)
   return {
     type: 'raster',
     tiles,
     ...(scheme !== 'xyz' && { scheme }),
-    tileSize: TILE_SIZE,
+    tileSize: layerTileSize(layer),
+    ...(bounds && { bounds }),
     attribution: layer.attribution ?? '',
     ...((layer.min_zoom != null || minzoom > 0) && { minzoom }),
     ...(layer.max_zoom != null && { maxzoom: layer.max_zoom }),
@@ -22,7 +30,7 @@ export function buildRasterSource(layer: MapLayer): RasterSourceSpecification | 
 
 /** The layer fields that end up in the map style, per kind of source. */
 const SOURCE_FIELDS: Record<string, readonly (keyof MapLayer)[] | undefined> = {
-  raster_tiles: ['url_template', 'attribution', 'min_zoom', 'max_zoom'],
+  raster_tiles: ['url_template', 'attribution', 'min_zoom', 'max_zoom', 'tile_size', ...AREA_FIELDS],
   vector_style: ['style_url'],
   protomaps_offline: ['attribution'],
 } satisfies Record<MapLayer['source_kind'], readonly (keyof MapLayer)[]>

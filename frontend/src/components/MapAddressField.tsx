@@ -4,23 +4,21 @@ import type { TFunction } from 'i18next'
 import { useAccountMapViewport } from '@/hooks/useAccountMapViewport'
 import { useCurrentUserId, ANONYMOUS_USER_ID } from '@/providers/UserProvider'
 import { Spinner } from '@/components/ui/Spinner'
-import { testTileAddress, testTileFor, type TileTestResult } from '@/lib/tileTest'
+import { formArea, layerFormValues, type MapLayerForm } from '@/lib/mapLayerForm'
+import { testTileAddress, testTileFor, type TestedTiles, type TileTestResult } from '@/lib/tileTest'
 import { changedTileTemplateError, hasTileZoomRange, translateTileTemplate } from '@/lib/tileTemplate'
 import { cn } from '@/lib/utils'
 
 const WMS_EXAMPLE =
   'https://example.com/wms?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=relief&STYLES=&CRS=EPSG:3857&BBOX={bbox-epsg-3857}&WIDTH={width}&HEIGHT={height}&FORMAT=image/png&TRANSPARENT=true'
 
-/** Zoom levels as a form holds them; an empty field has no limit. */
-function zoomLimit(value: string): number | null {
-  const zoom = Number(value)
-  return value.trim() === '' ? null : zoom
-}
-
-function failureText(result: Exclude<TileTestResult, { kind: 'image' }>, t: TFunction): string {
+function failureText(result: Exclude<TileTestResult, { kind: 'image' }>, hasArea: boolean, t: TFunction): string {
   switch (result.kind) {
     case 'no_tile':
-      return t('mapLayers.address.testNoTile', { status: result.status, z: result.tile.z })
+      return t(hasArea ? 'mapLayers.address.testNoTileArea' : 'mapLayers.address.testNoTile', {
+        status: result.status,
+        z: result.tile.z,
+      })
     case 'server_error':
       return t('mapLayers.address.testServerError', { status: result.status })
     case 'refused':
@@ -57,18 +55,17 @@ function TestImage({ image, alt }: { image: Blob; alt: string }) {
 
 interface AddressTestProps {
   address: string
-  minZoom: string
-  maxZoom: string
+  tiles: TestedTiles
   disabled: boolean
 }
 
 /** Button that loads one tile and shows it, or why it did not load. Never blocks saving. */
-function AddressTest({ address, minZoom, maxZoom, disabled }: AddressTestProps) {
+function AddressTest({ address, tiles, disabled }: AddressTestProps) {
   const { t } = useTranslation()
-  // What a result belongs to: a changed address or zoom range starts
-  // without one. The button stays the same element, because a click on it
-  // first leaves the address field, which can change both.
-  const subject = JSON.stringify([address, minZoom, maxZoom])
+  // What a result belongs to: a changed address, zoom range, size or area
+  // starts without one. The button stays the same element, because a click on it
+  // first leaves the address field, which can change address and zoom range.
+  const subject = JSON.stringify([address, tiles])
   const [test, setTest] = useState<{ subject: string; result: TileTestResult | null } | null>(null)
   const current = test?.subject === subject ? test : null
   const result = current?.result
@@ -86,12 +83,12 @@ function AddressTest({ address, minZoom, maxZoom, disabled }: AddressTestProps) 
 
   async function run() {
     if (running || disabled) return
-    const tile = testTileFor(address, zoomLimit(minZoom), zoomLimit(maxZoom))
+    const tile = testTileFor(address, tiles)
     if (tile === null) return
     const controller = new AbortController()
     abort.current = controller
     setTest({ subject, result: null })
-    const next = await testTileAddress(address, tile, controller.signal)
+    const next = await testTileAddress(address, tile, tiles.tileSize, controller.signal)
     if (controller.signal.aborted) return
     setTest({ subject, result: next })
   }
@@ -101,7 +98,7 @@ function AddressTest({ address, minZoom, maxZoom, disabled }: AddressTestProps) 
       <button
         type="button"
         onClick={() => void run()}
-        disabled={disabled || !hasTileZoomRange(address, zoomLimit(minZoom), zoomLimit(maxZoom))}
+        disabled={disabled || !hasTileZoomRange(address, tiles.minZoom, tiles.maxZoom)}
         // Stays focusable, so the keyboard position is kept during the test.
         aria-disabled={running}
         className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border border-neutral-300 dark:border-neutral-600 text-neutral-700 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-800 disabled:opacity-50 disabled:cursor-not-allowed aria-disabled:opacity-50 aria-disabled:cursor-not-allowed transition-colors cursor-pointer"
@@ -116,12 +113,14 @@ function AddressTest({ address, minZoom, maxZoom, disabled }: AddressTestProps) 
           <>
             <TestImage image={result.image} alt={t('mapLayers.address.testImageAlt')} />
             <p className="text-neutral-600 dark:text-neutral-300">
-              {t('mapLayers.address.testImage', { ...result.tile })}
+              {t(tiles.area ? 'mapLayers.address.testImageArea' : 'mapLayers.address.testImage', { ...result.tile })}
             </p>
           </>
         )}
         {result && result.kind !== 'image' && (
-          <p className="text-amber-700 dark:text-amber-300 break-words min-w-0">{failureText(result, t)}</p>
+          <p className="text-amber-700 dark:text-amber-300 break-words min-w-0">
+            {failureText(result, tiles.area !== null, t)}
+          </p>
         )}
       </div>
     </div>
@@ -137,11 +136,9 @@ interface MapAddressUpdate {
 interface MapAddressFieldProps {
   id: string
   label: string
-  address: string
+  form: MapLayerForm
   /** Address the layer already has; undefined for a new layer. */
   storedAddress?: string | null
-  minZoom: string
-  maxZoom: string
   onChange: (update: MapAddressUpdate) => void
 }
 
@@ -158,23 +155,23 @@ export const ADDRESS_ERROR_DELAY_MS = 700
  * Tile address of a map layer form: turns common other notations into the one
  * Skadia uses, explains an address that cannot be saved and tests it.
  */
-export default function MapAddressField({
-  id,
-  label,
-  address,
-  storedAddress,
-  minZoom,
-  maxZoom,
-  onChange,
-}: MapAddressFieldProps) {
+export default function MapAddressField({ id, label, form, storedAddress, onChange }: MapAddressFieldProps) {
   const { t } = useTranslation()
+  const address = form.url_template
+  const values = layerFormValues(form, storedAddress)
+  const tiles: TestedTiles = {
+    minZoom: values.min_zoom,
+    maxZoom: values.max_zoom,
+    tileSize: form.tile_size,
+    area: formArea(form).area,
+  }
   const userId = useCurrentUserId()
-  const viewportReady = useAccountMapViewport(userId === ANONYMOUS_USER_ID ? undefined : userId)
+  // An explicit valid area selects its own tile without loading the account camera.
+  const viewportReady = useAccountMapViewport(tiles.area !== null || userId === ANONYMOUS_USER_ID ? undefined : userId)
   const error = changedTileTemplateError(address, storedAddress)
   const empty = address.trim() === ''
   // Clicking the test button also leaves the field, which translates the address.
-  const translated = address === storedAddress ? { template: address } : translateTileTemplate(address)
-  const tested = translated.template
+  const tested = values.url_template ?? ''
   // The address the message is about. It follows the entered one after a pause
   // or when the field is left, so half an address is not reported as wrong.
   const [explained, setExplained] = useState<string | null>(null)
@@ -260,12 +257,7 @@ export default function MapAddressField({
           <code className="block break-all text-neutral-700 dark:text-neutral-300">{WMS_EXAMPLE}</code>
         </div>
       </details>
-      <AddressTest
-        address={tested}
-        minZoom={translated.minZoom?.toString() ?? minZoom}
-        maxZoom={translated.maxZoom?.toString() ?? maxZoom}
-        disabled={empty || error !== null || !viewportReady}
-      />
+      <AddressTest address={tested} tiles={tiles} disabled={empty || error !== null || !viewportReady} />
     </div>
   )
 }

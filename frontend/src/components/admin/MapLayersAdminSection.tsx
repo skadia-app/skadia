@@ -20,11 +20,14 @@ import ConfirmModal from '@/components/ConfirmModal'
 import { ApiError } from '@/api/client'
 import { featureAvailable } from '@/lib/deploymentCapabilities'
 import MapAddressField from '@/components/MapAddressField'
+import MapTileFields from '@/components/MapTileFields'
+import { AREA_FIELDS } from '@/lib/mapLayerArea'
 import MapZoomFields from '@/components/MapZoomFields'
 import { layerNeedsHttpsAddress } from '@/lib/mapLayerAddress'
 import {
   changedValues,
   emptyLayerForm,
+  formArea,
   layerFormValues,
   newLayerFormValues,
   layerSaveErrorText,
@@ -146,6 +149,11 @@ function LayerModal({ layer, capabilityKeys, labels, onClose, onSaved }: LayerMo
           delete changes.attribution
           delete changes.min_zoom
           delete changes.max_zoom
+        }
+        // System tile size and area are supplied by the catalog, not this form.
+        if (layer.is_system) {
+          delete changes.tile_size
+          for (const field of AREA_FIELDS) delete changes[field]
         }
         // A changed address requires the If-Match header.
         const urlChanged = 'url_template' in changes || 'style_url' in changes
@@ -274,10 +282,8 @@ function LayerModal({ layer, capabilityKeys, labels, onClose, onSaved }: LayerMo
           <MapAddressField
             id="layer-modal-url-template"
             label={labels.fieldUrlTemplate}
-            address={form.url_template}
+            form={form}
             storedAddress={layer?.url_template}
-            minZoom={form.min_zoom}
-            maxZoom={form.max_zoom}
             onChange={patch}
           />
         ) : isVectorStyle ? (
@@ -328,6 +334,10 @@ function LayerModal({ layer, capabilityKeys, labels, onClose, onSaved }: LayerMo
 
             <MapZoomFields id="layer-modal" form={form} invalid={zoomInvalid} onChange={patch} />
           </>
+        )}
+
+        {form.source_kind === 'raster_tiles' && !layer?.is_system && (
+          <MapTileFields id="layer-modal" form={form} onChange={patch} />
         )}
 
         {/* Default opacity */}
@@ -401,7 +411,9 @@ function LayerModal({ layer, capabilityKeys, labels, onClose, onSaved }: LayerMo
           <button
             type="button"
             onClick={() => saveMut.mutate()}
-            disabled={saveMut.isPending || !form.name.trim() || addressInvalid || zoomInvalid}
+            disabled={
+              saveMut.isPending || !form.name.trim() || addressInvalid || zoomInvalid || formArea(form).problem !== null
+            }
             className="cursor-pointer rounded-lg px-4 py-2 text-sm font-medium text-white bg-accent-DEFAULT hover:bg-accent-600 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
           >
             {saveMut.isPending ? labels.modalSaving : labels.modalSave}

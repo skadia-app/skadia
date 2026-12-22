@@ -9,8 +9,10 @@ vi.mock('@/lib/mapViewport', () => ({
 
 describe('manual tile test zoom range', () => {
   const template = 'https://tiles.example.org/{quadkey}.png'
+  const tiles = { minZoom: 0, maxZoom: 0, tileSize: 256, area: null }
   it('does not select a tile above the explicit maximum', () => {
-    expect(testTileFor(template, 0, 0)).toBeNull()
-    expect(testTileFor(template, 0, 1)?.z).toBe(1)
+    expect(testTileFor(template, tiles)).toBeNull()
+    expect(testTileFor(template, { ...tiles, area: [10, 47, 12, 48] })).toBeNull()
+    expect(testTileFor(template, { ...tiles, maxZoom: 1 })?.z).toBe(1)
   })
 })

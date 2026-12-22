@@ -299,6 +299,21 @@
       "attribution_too_long": "Die Attribution ist zu lang (höchstens 500 Zeichen)",
       "invalid_zoom_range": "Die Zoomstufen müssen ganze Zahlen von 0 bis 24 sein, und die kleinste darf nicht über der größten liegen. Quadkey-Adressen beginnen bei Zoomstufe 1; die höchste Zoomstufe muss daher mindestens 1 sein."
     },
+    "tileSize": {
+      "label": "Kachelgröße",
+      "pixels": "{{size}} Pixel",
+      "hint": "Die meisten Server liefern Kacheln mit 256 Pixeln. Wähle 512, wenn der Server größere liefert oder ein Kartendienst Beschriftungen zu klein zeichnet."
+    },
+    "area": {
+      "label": "Kartengebiet (optional)",
+      "hint": "In Grad. Außerhalb davon lädt Skadia keine Kacheln. Lass alle Felder leer, wenn die Karte überall gilt.",
+      "bounds_west": "West (Länge)",
+      "bounds_south": "Süd (Breite)",
+      "bounds_east": "Ost (Länge)",
+      "bounds_north": "Nord (Breite)",
+      "incomplete": "Fülle alle vier Felder aus oder lass alle leer.",
+      "invalid": "Das Gebiet ist ungültig. West muss kleiner als Ost sein und Süd kleiner als Nord. Erlaubt sind Längen von -180 bis 180 und Breiten von -85,0511 bis 85,0511."
+    },
     "changedMeanwhile": "Der Layer wurde inzwischen geändert. Öffne ihn erneut und wiederhole deine Änderung.",
     "labelsPeaks": {
       "label": "Basiskarte zeigt Gipfelnamen",
@@ -324,7 +339,9 @@
       "testRunning": "Kachel wird geladen …",
       "testImageAlt": "Geladene Kachel",
       "testImage": "Die Adresse liefert ein Bild (Zoom {{z}}, Spalte {{x}}, Zeile {{y}}). Getestet wird der Ausschnitt, den die Hauptkarte zuletzt gezeigt hat.",
+      "testImageArea": "Die Adresse liefert ein Bild (Zoom {{z}}, Spalte {{x}}, Zeile {{y}}). Getestet wird die Mitte des Kartengebiets.",
       "testNoTile": "Der Server hat für diesen Ausschnitt bei Zoom {{z}} keine Kachel (Status {{status}}). Prüfe den größten Zoom oder verschiebe die Hauptkarte in das Gebiet dieser Karte. Speichern kannst du trotzdem.",
+      "testNoTileArea": "Der Server hat in der Mitte des Kartengebiets bei Zoom {{z}} keine Kachel (Status {{status}}). Prüfe das Gebiet und die Zoomstufen. Speichern kannst du trotzdem.",
       "testServerError": "Der Server kann die Anfrage gerade nicht beantworten (Status {{status}}). Versuche es später noch einmal.",
       "testRefused": "Der Server lehnt die Anfrage ab (Status {{status}}).",
       "testNoImage": "Der Server antwortet, aber nicht mit einem Bild ({{contentType}}).",

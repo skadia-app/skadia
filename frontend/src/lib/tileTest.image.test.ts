@@ -56,7 +56,7 @@ describe('tile image decoding', () => {
   }
 
   it('accepts a PNG through the image-element fallback and releases its temporary URL', async () => {
-    const result = await testTileAddress(TEMPLATE, TILE, new AbortController().signal)
+    const result = await testTileAddress(TEMPLATE, TILE, 256, new AbortController().signal)
     expect(result?.kind).toBe('image')
     const blob = vi.mocked(URL.createObjectURL).mock.calls[0][0] as Blob
     expect(blob.type).toBe('image/png')
@@ -66,7 +66,7 @@ describe('tile image decoding', () => {
 
   it('reports an image decode failure and releases its temporary URL', async () => {
     outcome = 'error'
-    const result = await testTileAddress(TEMPLATE, TILE, new AbortController().signal)
+    const result = await testTileAddress(TEMPLATE, TILE, 256, new AbortController().signal)
     expect(result?.kind).toBe('no_image')
     expectReleased()
   })
@@ -74,7 +74,7 @@ describe('tile image decoding', () => {
   it('stops a pending fallback decode and releases its temporary URL when cancelled', async () => {
     outcome = 'pending'
     const controller = new AbortController()
-    const result = testTileAddress(TEMPLATE, TILE, controller.signal)
+    const result = testTileAddress(TEMPLATE, TILE, 256, controller.signal)
     await vi.waitFor(() => expect(images).toHaveLength(1))
     controller.abort()
     expect(await result).toBeNull()
@@ -85,7 +85,7 @@ describe('tile image decoding', () => {
     vi.useFakeTimers()
     try {
       outcome = 'pending'
-      const result = testTileAddress(TEMPLATE, TILE, new AbortController().signal)
+      const result = testTileAddress(TEMPLATE, TILE, 256, new AbortController().signal)
       await vi.advanceTimersByTimeAsync(0)
       expect(images).toHaveLength(1)
       await vi.advanceTimersByTimeAsync(15_000)
@@ -100,7 +100,7 @@ describe('tile image decoding', () => {
     const close = vi.fn()
     const decode = vi.fn().mockResolvedValue({ close })
     vi.stubGlobal('createImageBitmap', decode)
-    const result = await testTileAddress(TEMPLATE, TILE, new AbortController().signal)
+    const result = await testTileAddress(TEMPLATE, TILE, 256, new AbortController().signal)
     expect(result?.kind).toBe('image')
     expect(decode).toHaveBeenCalledOnce()
     expect(close).toHaveBeenCalledOnce()

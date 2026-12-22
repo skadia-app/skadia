@@ -299,6 +299,21 @@
       "attribution_too_long": "L'attribuzione è troppo lunga (al massimo 500 caratteri)",
       "invalid_zoom_range": "I livelli di zoom devono essere numeri interi da 0 a 24 e il minimo non deve superare il massimo. Gli indirizzi quadkey iniziano dal livello di zoom 1, quindi lo zoom massimo deve essere almeno 1."
     },
+    "tileSize": {
+      "label": "Dimensione dei riquadri",
+      "pixels": "{{size}} pixel",
+      "hint": "La maggior parte dei server fornisce riquadri da 256 pixel. Scegli 512 se il server ne fornisce di più grandi o se un servizio cartografico disegna scritte troppo piccole."
+    },
+    "area": {
+      "label": "Zona della mappa (facoltativa)",
+      "hint": "In gradi. Al di fuori Skadia non carica riquadri. Lascia vuoti tutti i campi se la mappa copre tutto.",
+      "bounds_west": "Ovest (longitudine)",
+      "bounds_south": "Sud (latitudine)",
+      "bounds_east": "Est (longitudine)",
+      "bounds_north": "Nord (latitudine)",
+      "incomplete": "Compila tutti e quattro i campi o lasciali tutti vuoti.",
+      "invalid": "La zona non è valida. L'ovest deve essere minore dell'est e il sud minore del nord. Le longitudini vanno da -180 a 180, le latitudini da -85,0511 a 85,0511."
+    },
     "changedMeanwhile": "Il layer è stato modificato nel frattempo. Aprilo di nuovo e ripeti la modifica.",
     "labelsPeaks": {
       "label": "La mappa base mostra i nomi delle vette",
@@ -324,7 +339,9 @@
       "testRunning": "Caricamento di un riquadro…",
       "testImageAlt": "Riquadro caricato",
       "testImage": "L'indirizzo restituisce un'immagine (zoom {{z}}, colonna {{x}}, riga {{y}}). La prova usa la zona mostrata per ultima sulla mappa principale.",
+      "testImageArea": "L'indirizzo restituisce un'immagine (zoom {{z}}, colonna {{x}}, riga {{y}}). La prova usa il centro della zona della mappa.",
       "testNoTile": "Il server non ha un riquadro per questa zona allo zoom {{z}} (stato {{status}}). Controlla lo zoom massimo o sposta la mappa principale nell'area coperta. Puoi salvare comunque.",
+      "testNoTileArea": "Il server non ha un riquadro al centro della zona della mappa allo zoom {{z}} (stato {{status}}). Controlla la zona e i livelli di zoom. Puoi salvare comunque.",
       "testServerError": "Il server al momento non può rispondere alla richiesta (stato {{status}}). Riprova più tardi.",
       "testRefused": "Il server rifiuta la richiesta (stato {{status}}).",
       "testNoImage": "Il server risponde, ma non con un'immagine ({{contentType}}).",

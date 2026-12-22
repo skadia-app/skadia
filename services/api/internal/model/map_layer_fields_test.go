@@ -19,8 +19,16 @@ const testTemplate = "https://tiles.example.org/{z}/{x}/{y}.png"
 func rasterFields() MapLayerFields {
 	return MapLayerFields{
 		Role: "overlay", Name: "Contours", SourceKind: "raster_tiles", URLTemplate: new(testTemplate),
-		Attribution: new("Example"), MinZoom: new(int16(4)), MaxZoom: new(int16(12)), DefaultOpacity: 80, Enabled: true,
+		Attribution: new("Example"), MinZoom: new(int16(4)), MaxZoom: new(int16(12)), TileSize: 256, DefaultOpacity: 80, Enabled: true,
 	}
+}
+
+func setBounds(f *MapLayerFields, west, south, east, north float64) {
+	f.BoundsWest, f.BoundsSouth, f.BoundsEast, f.BoundsNorth = &west, &south, &east, &north
+}
+
+func boundsValues(west, south, east, north any) map[string]any {
+	return map[string]any{"bounds_west": west, "bounds_south": south, "bounds_east": east, "bounds_north": north}
 }
 
 func fieldErrorCode(err error) string {
@@ -106,11 +114,13 @@ func TestMapLayerFields_Apply_RejectsWrongValues(t *testing.T) {
 		"url_template": "invalid_url", "style_url": "invalid_style_url", "attribution": "invalid_attribution",
 		"min_zoom": "invalid_zoom_range", "max_zoom": "invalid_zoom_range", "default_opacity": "invalid_opacity",
 		"enabled": "invalid_enabled", "sort_order": "invalid_sort_order", "labels_peaks": "invalid_labels_peaks",
+		"tile_size":   "invalid_tile_size",
+		"bounds_west": "invalid_bounds", "bounds_south": "invalid_bounds", "bounds_east": "invalid_bounds", "bounds_north": "invalid_bounds",
 	}
 	if len(codes) != len(mapLayerFields) {
 		t.Fatalf("%d fields tested, there are %d", len(codes), len(mapLayerFields))
 	}
-	optional := []string{"url_template", "style_url", "attribution", "min_zoom", "max_zoom"}
+	optional := append([]string{"url_template", "style_url", "attribution", "min_zoom", "max_zoom"}, mapLayerBoundsFields...)
 	for field, code := range codes {
 		wrong := []any{map[string]any{}, []any{"x"}}
 		if !slices.Contains(optional, field) {
@@ -119,17 +129,51 @@ func TestMapLayerFields_Apply_RejectsWrongValues(t *testing.T) {
 		switch field {
 		case "enabled", "labels_peaks":
 			wrong = append(wrong, "true", float64(1))
-		case "min_zoom", "max_zoom", "default_opacity", "sort_order":
+		case "min_zoom", "max_zoom", "default_opacity", "sort_order", "tile_size":
 			wrong = append(wrong, "4", true, 4.5, 1e30)
+		case "bounds_west", "bounds_south", "bounds_east", "bounds_north":
+			wrong = append(wrong, "4", true)
 		default:
 			wrong = append(wrong, true, float64(1))
 		}
 		for _, value := range wrong {
 			layer := rasterFields()
-			if got := fieldErrorCode(layer.apply(map[string]any{field: value})); got != code {
+			values := map[string]any{field: value}
+			if slices.Contains(mapLayerBoundsFields, field) {
+				values = boundsValues(nil, nil, nil, nil)
+				values[field] = value
+			}
+			if got := fieldErrorCode(layer.apply(values)); got != code {
 				t.Errorf("%s = %v: code %q, want %q", field, value, got, code)
 			}
 		}
+	}
+}
+
+// The sides of the area are set or cleared together, also when the layer
+// already has the others.
+func TestMapLayerFields_Apply_Bounds(t *testing.T) {
+	layer := rasterFields()
+	if err := layer.apply(boundsValues(10.5, 47.0, 12.0, 48.25)); err != nil {
+		t.Fatal(err)
+	}
+	want := rasterFields()
+	setBounds(&want, 10.5, 47, 12, 48.25)
+	if !reflect.DeepEqual(layer, want) {
+		t.Errorf("got %+v, want %+v", layer, want)
+	}
+	for _, field := range mapLayerBoundsFields {
+		if got := fieldErrorCode(layer.apply(map[string]any{field: 11.0})); got != "invalid_bounds" {
+			t.Errorf("only %s: code %q", field, got)
+		}
+		values := boundsValues(nil, nil, nil, nil)
+		delete(values, field)
+		if got := fieldErrorCode(layer.apply(values)); got != "invalid_bounds" {
+			t.Errorf("without %s: code %q", field, got)
+		}
+	}
+	if err := layer.apply(boundsValues(nil, nil, nil, nil)); err != nil || !reflect.DeepEqual(layer, rasterFields()) {
+		t.Errorf("cleared: %+v, %v", layer, err)
 	}
 }
 
@@ -161,6 +205,18 @@ func TestMapLayerFieldsCheckRules(t *testing.T) {
 		"equal zoom limits":           {func(f *MapLayerFields) { f.MinZoom = new(int16(12)) }, OwnMapLayer, ""},
 		"one zoom limit":              {func(f *MapLayerFields) { f.MinZoom, f.MaxZoom = new(int16(20)), nil }, OwnMapLayer, ""},
 		"opacity":                     {func(f *MapLayerFields) { f.DefaultOpacity = 101 }, OwnMapLayer, "invalid_opacity"},
+		"large tiles":                 {func(f *MapLayerFields) { f.TileSize = 512 }, OwnMapLayer, ""},
+		"other tile size":             {func(f *MapLayerFields) { f.TileSize = 1024 }, OwnMapLayer, "invalid_tile_size"},
+		"area":                        {func(f *MapLayerFields) { setBounds(f, 10, 47, 12, 48) }, OwnMapLayer, ""},
+		"whole map":                   {func(f *MapLayerFields) { setBounds(f, -180, -85.0511, 180, 85.0511) }, OwnMapLayer, ""},
+		"beyond the date line":        {func(f *MapLayerFields) { setBounds(f, 170, -20, 190, -10) }, OwnMapLayer, "invalid_bounds"},
+		"across the date line":        {func(f *MapLayerFields) { setBounds(f, 170, -20, -170, -10) }, OwnMapLayer, "invalid_bounds"},
+		"south of the map":            {func(f *MapLayerFields) { setBounds(f, 10, -86, 12, 48) }, OwnMapLayer, "invalid_bounds"},
+		"north of the map":            {func(f *MapLayerFields) { setBounds(f, 10, 47, 12, 85.06) }, OwnMapLayer, "invalid_bounds"},
+		"area without width":          {func(f *MapLayerFields) { setBounds(f, 10, 47, 10, 48) }, OwnMapLayer, "invalid_bounds"},
+		"area without height":         {func(f *MapLayerFields) { setBounds(f, 10, 47, 12, 47) }, OwnMapLayer, "invalid_bounds"},
+		"south and north swapped":     {func(f *MapLayerFields) { setBounds(f, 10, 48, 12, 47) }, OwnMapLayer, "invalid_bounds"},
+		"one side missing":            {func(f *MapLayerFields) { setBounds(f, 10, 47, 12, 48); f.BoundsNorth = nil }, OwnMapLayer, "invalid_bounds"},
 		"sort order":                  {func(f *MapLayerFields) { f.SortOrder = 2_000_000_001 }, OwnMapLayer, "invalid_sort_order"},
 	} {
 		layer := rasterFields()
@@ -242,7 +298,7 @@ func TestMapLayerPatch_ReadsOnlyForAnAddress(t *testing.T) {
 func TestNewMapLayerFields_Defaults(t *testing.T) {
 	values := map[string]any{"name": "Contours", "url_template": testTemplate}
 	own, err := NewMapLayerFields(OwnMapLayer, values, &addressRecorder{})
-	if err != nil || own.Role != "overlay" || own.SourceKind != "raster_tiles" || !own.Enabled {
+	if err != nil || own.Role != "overlay" || own.SourceKind != "raster_tiles" || own.TileSize != 256 || !own.Enabled {
 		t.Errorf("own layer: %+v, %v", own, err)
 	}
 	_, err = NewMapLayerFields(InstanceMapLayer, values, &addressRecorder{})
@@ -390,11 +446,56 @@ func TestMapLayerPatch_SwitchesTheKindOfSource(t *testing.T) {
 	}
 }
 
+func TestMapLayerFields_TileSettingsOnlyForRasterTiles(t *testing.T) {
+	const style = "https://tiles.example.org/style.json"
+	hasNone := func(f MapLayerFields) bool {
+		return f.TileSize == 256 && f.BoundsWest == nil && f.BoundsSouth == nil && f.BoundsEast == nil && f.BoundsNorth == nil
+	}
+	created, err := NewMapLayerFields(OwnMapLayer, map[string]any{
+		"name": "Contours", "source_kind": "vector_style", "style_url": style, "tile_size": float64(512),
+		"bounds_west": float64(10), "bounds_south": float64(47), "bounds_east": float64(12), "bounds_north": float64(48),
+	}, &addressRecorder{})
+	if err != nil || !hasNone(created) {
+		t.Errorf("new layer: %+v (%v)", created, err)
+	}
+
+	for field, sent := range map[string]map[string]any{
+		"tile_size":   {"tile_size": float64(300)},
+		"bounds_west": {"bounds_west": float64(500), "bounds_south": float64(47), "bounds_east": float64(12), "bounds_north": float64(48)},
+		"bounds_east": {"bounds_west": float64(12), "bounds_south": float64(47), "bounds_east": float64(10), "bounds_north": float64(48)},
+	} {
+		values := map[string]any{"name": "Contours", "source_kind": "vector_style", "style_url": style}
+		maps.Copy(values, sent)
+		want := map[bool]string{true: "invalid_tile_size", false: "invalid_bounds"}[field == "tile_size"]
+		if _, err := NewMapLayerFields(OwnMapLayer, values, &addressRecorder{}); fieldErrorCode(err) != want {
+			t.Errorf("impossible %s: got %v, want %s", field, err, want)
+		}
+	}
+
+	raster := rasterFields()
+	raster.TileSize = 512
+	setBounds(&raster, 10, 47, 12, 48)
+	patch, err := PrepareMapLayerPatch(OwnMapLayer, map[string]any{"source_kind": "vector_style", "style_url": style},
+		func() (MapLayerFields, error) { return raster, nil }, &addressRecorder{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := patch.Apply(&raster); err != nil || !hasNone(raster) {
+		t.Errorf("another kind: %+v (%v)", raster, err)
+	}
+}
+
 func TestMapLayerImmutableChanges(t *testing.T) {
 	before := MapLayer{MapLayerFields: rasterFields()}
 	after := before
 	after.Name, after.URLTemplate, after.RequiresCapability = "Renamed", new("https://other.example.org/{z}/{x}/{y}.png"), new("x")
 	if got := after.ImmutableChanges(&before); !slices.Equal(got, []string{"url_template", "requires_capability"}) {
+		t.Errorf("got %v", got)
+	}
+	after = before
+	after.TileSize, after.MaxZoom = 512, nil
+	setBounds(&after.MapLayerFields, 10, 47, 12, 48)
+	if got := after.ImmutableChanges(&before); !slices.Equal(got, append([]string{"tile_size"}, mapLayerBoundsFields...)) {
 		t.Errorf("got %v", got)
 	}
 }

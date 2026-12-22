@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   changedValues,
   emptyLayerForm,
+  formArea,
   layerFormValues,
   layerToForm,
   layerSaveErrorText,
@@ -45,6 +46,30 @@ describe('mapLayerForm', () => {
     expect(changes({ min_zoom: '', max_zoom: '14' })).toEqual({ min_zoom: null, max_zoom: 14 })
   })
 
+  it('sends the sides of the area together and clears them together', () => {
+    const area = { bounds_west: 10, bounds_south: 47, bounds_east: 12, bounds_north: 48 }
+    const entered = { bounds_west: '10', bounds_south: '47', bounds_east: '12', bounds_north: '48' }
+    expect(changes({ ...entered, tile_size: 512 })).toEqual({ ...area, tile_size: 512 })
+
+    const stored = { ...layer, ...area }
+    const edited = (update: Partial<ReturnType<typeof layerToForm<UserMapLayer>>>) =>
+      changedValues(layerFormValues({ ...layerToForm(stored), ...update }), layerFormValues(layerToForm(stored)))
+    expect(edited({ name: 'Summits' })).toEqual({ name: 'Summits' })
+    expect(edited({ bounds_west: '9.5' })).toEqual({ ...area, bounds_west: 9.5 })
+    expect(edited({ bounds_west: '', bounds_south: '', bounds_east: '', bounds_north: '' })).toEqual({
+      bounds_west: null,
+      bounds_south: null,
+      bounds_east: null,
+      bounds_north: null,
+    })
+  })
+
+  it('has no area for a vector style', () => {
+    const form = { ...emptyLayerForm('base'), source_kind: 'vector_style' as const, bounds_west: '10', tile_size: 512 }
+    expect(formArea(form)).toEqual({ area: null, problem: null })
+    expect(layerFormValues(form)).toMatchObject({ bounds_west: null, tile_size: 256 })
+  })
+
   it('sends the address that belongs to a new kind of source', () => {
     const style = 'https://tiles.example.org/style.json'
     expect(changes({ source_kind: 'vector_style', style_url: ` ${style}` })).toEqual({
@@ -68,6 +93,7 @@ describe('mapLayerForm', () => {
   it('leaves out an address that was never entered', () => {
     expect(layerFormValues(emptyLayerForm('base'))).toMatchObject({ url_template: undefined, attribution: null })
   })
+
   it('does not send an external style address for offline maps', () => {
     expect(
       layerFormValues({

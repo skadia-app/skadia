@@ -10,6 +10,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 - About Skadia provides project information, searchable third-party license notices and a text download. You can also read the notices at `/licenses` without signing in.
 - Map layers can use map services (WMS) and tile servers that count rows from the bottom (TMS) or use quadkeys. The layer form translates addresses copied from other map programs, explains why an address cannot be used and can load a tile to test it.
+- A map layer with raster tiles can be limited to the area it covers, so no tiles are requested outside of it, and can use tiles of 512 pixels. The API fields are `tile_size` and `bounds_west`, `bounds_south`, `bounds_east` and `bounds_north`; the four sides are set or cleared together. Exports and imports keep them.
 
 ### Changed
 

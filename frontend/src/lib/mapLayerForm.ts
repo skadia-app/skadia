@@ -1,9 +1,12 @@
 import type { TFunction } from 'i18next'
 import type { MapLayer, MapLayerRole, MapLayerSourceKind, UserMapLayer } from '@/api/mapLayers'
-import { addressErrorCode, lowestTileZoom, MAX_ZOOM_LIMIT, translateTileTemplate } from '@/lib/tileTemplate'
+import { AREA_FIELDS, type AreaField, parseArea } from '@/lib/mapLayerArea'
+import { layerTileSize } from '@/lib/mapLayerSource'
+import { addressErrorCode, lowestTileZoom, MAX_ZOOM_LIMIT, TILE_SIZE, translateTileTemplate } from '@/lib/tileTemplate'
 
 /** What the forms for maps of the installation and for own maps have in common. */
-export interface MapLayerForm<SourceKind extends MapLayerSourceKind = MapLayerSourceKind> {
+export interface MapLayerForm<SourceKind extends MapLayerSourceKind = MapLayerSourceKind>
+  extends Record<AreaField, string> {
   name: string
   role: MapLayerRole
   source_kind: SourceKind
@@ -12,6 +15,7 @@ export interface MapLayerForm<SourceKind extends MapLayerSourceKind = MapLayerSo
   attribution: string
   min_zoom: string
   max_zoom: string
+  tile_size: number
   default_opacity_pct: string
   labels_peaks: boolean
 }
@@ -26,6 +30,11 @@ export function emptyLayerForm(role: MapLayerRole): MapLayerForm<'raster_tiles'>
     attribution: '',
     min_zoom: '0',
     max_zoom: '22',
+    tile_size: TILE_SIZE,
+    bounds_west: '',
+    bounds_south: '',
+    bounds_east: '',
+    bounds_north: '',
     default_opacity_pct: '100',
     labels_peaks: false,
   }
@@ -41,6 +50,11 @@ export function layerToForm<Layer extends MapLayer | UserMapLayer>(layer: Layer)
     attribution: layer.attribution ?? '',
     min_zoom: layer.min_zoom?.toString() ?? '',
     max_zoom: layer.max_zoom?.toString() ?? '',
+    tile_size: layerTileSize(layer),
+    bounds_west: layer.bounds_west?.toString() ?? '',
+    bounds_south: layer.bounds_south?.toString() ?? '',
+    bounds_east: layer.bounds_east?.toString() ?? '',
+    bounds_north: layer.bounds_north?.toString() ?? '',
     default_opacity_pct: String(layer.default_opacity ?? 100),
     labels_peaks: layer.labels_peaks ?? false,
   }
@@ -76,8 +90,15 @@ const SAVE_ERROR_CODES = [
 export function layerSaveErrorText(code: string, t: TFunction): string | null {
   const addressError = addressErrorCode(code)
   if (addressError) return t(`mapLayers.addressErrors.${addressError}`)
+  if (code === 'invalid_bounds') return t('mapLayers.area.invalid')
   const known = SAVE_ERROR_CODES.find(candidate => candidate === code)
   return known ? t(`mapLayers.saveErrors.${known}`) : null
+}
+
+/** The area entered in a form. Only raster tiles have one. */
+export function formArea(form: MapLayerForm): ReturnType<typeof parseArea> {
+  if (form.source_kind !== 'raster_tiles') return { area: null, problem: null }
+  return parseArea(AREA_FIELDS.map(field => form[field]))
 }
 
 /**
@@ -95,6 +116,7 @@ export function layerFormValues<SourceKind extends MapLayerSourceKind>(
     entered === storedAddress?.trim()
       ? { template: entered, minZoom: undefined, maxZoom: undefined }
       : translateTileTemplate(entered)
+  const [west, south, east, north] = formArea(form).area ?? [null, null, null, null]
   return {
     name: form.name,
     role: form.role,
@@ -105,6 +127,11 @@ export function layerFormValues<SourceKind extends MapLayerSourceKind>(
     attribution: form.attribution || null,
     min_zoom: address.minZoom ?? (form.min_zoom === '' ? null : Number(form.min_zoom)),
     max_zoom: address.maxZoom ?? (form.max_zoom === '' ? null : Number(form.max_zoom)),
+    tile_size: raster ? form.tile_size : TILE_SIZE,
+    bounds_west: west,
+    bounds_south: south,
+    bounds_east: east,
+    bounds_north: north,
     default_opacity: Number(form.default_opacity_pct),
     labels_peaks: form.labels_peaks,
   }
@@ -116,11 +143,20 @@ export function newLayerFormValues<SourceKind extends MapLayerSourceKind>(form: 
   return form.source_kind === 'vector_style' ? { ...values, attribution: null, min_zoom: null, max_zoom: null } : values
 }
 
-/** The values that differ, so a form does not overwrite what somebody else changed meanwhile. */
-export function changedValues<Values extends object>(values: Values, before: Values): Partial<Values> {
+/**
+ * The values that differ, so a form does not overwrite what somebody else
+ * changed meanwhile. The API takes the sides of the area only together.
+ */
+export function changedValues<Values extends Record<AreaField, number | null>>(
+  values: Values,
+  before: Values,
+): Partial<Values> {
   const changes: Partial<Values> = {}
   for (const key in values) {
     if (values[key] !== before[key]) changes[key] = values[key]
+  }
+  if (AREA_FIELDS.some(field => field in changes)) {
+    for (const field of AREA_FIELDS) changes[field] = values[field]
   }
   return changes
 }

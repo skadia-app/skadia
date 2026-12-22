@@ -5,6 +5,28 @@ import (
 	"testing"
 )
 
+func TestDataExportIncludesUserMapLayerTileSizeAndArea(t *testing.T) {
+	pool := openGearExportDB(t)
+	userID := createUserForGearTest(t, pool)
+	if _, err := pool.Exec(context.Background(), `
+		INSERT INTO user_map_layers (user_id, name, url_template, tile_size, bounds_west, bounds_south, bounds_east, bounds_north)
+		VALUES ($1, 'Synthetic Area', 'https://tiles.example.com/{z}/{x}/{y}.png', 512, 10.5, 47, 12, 48.25)
+	`, userID); err != nil {
+		t.Fatal(err)
+	}
+	rows := readZIPEntry(t, runExportForUser(t, pool, userID), "data/user_map_layers.json")
+	if len(rows) != 1 {
+		t.Fatalf("got %d rows: %v", len(rows), rows)
+	}
+	for field, want := range map[string]float64{
+		"tile_size": 512, "bounds_west": 10.5, "bounds_south": 47, "bounds_east": 12, "bounds_north": 48.25,
+	} {
+		if rows[0][field] != want {
+			t.Errorf("%s = %v, want %v", field, rows[0][field], want)
+		}
+	}
+}
+
 func TestDataExportIncludesUserMapLayerLabelsPeaks(t *testing.T) {
 	pool := openGearExportDB(t)
 	ctx := context.Background()

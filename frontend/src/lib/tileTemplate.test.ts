@@ -65,17 +65,22 @@ describe('tileTemplateError', () => {
 describe('fillTileTemplate', () => {
   const tiles = cases.valid.flatMap(({ name, template, tiles }) => tiles.map(tile => ({ name, template, ...tile })))
   it.each(tiles)('fills $name at $z/$x/$y', ({ template, url, ...tile }) => {
-    expect(fillTileTemplate(template, tile)).toBe(url)
+    expect(fillTileTemplate(template, tile, 256)).toBe(url)
+  })
+
+  it('asks a map service for the size of the image', () => {
+    const template = 'https://maps.example.org/wms?bbox={bbox-epsg-3857}&width={width}&height={height}'
+    expect(fillTileTemplate(template, { z: 0, x: 0, y: 0 }, 512)).toMatch(/&width=512&height=512$/)
   })
 
   it.each(['{r}', '{Y}', '{unknown}', '{constructor}'])('returns null for %s', placeholder => {
-    expect(fillTileTemplate(`https://t.example.org/{z}/{x}/${placeholder}`, { z: 3, x: 4, y: 2 })).toBeNull()
+    expect(fillTileTemplate(`https://t.example.org/{z}/{x}/${placeholder}`, { z: 3, x: 4, y: 2 }, 256)).toBeNull()
   })
 })
 
 describe('mapTileAddresses', () => {
   it('turns a row counted from the bottom into the row order of the source', () => {
-    expect(mapTileAddresses('https://{switch:a,b}.example.org/{z}/{x}/{-y}.png')).toEqual({
+    expect(mapTileAddresses('https://{switch:a,b}.example.org/{z}/{x}/{-y}.png', 256)).toEqual({
       tiles: ['https://a.example.org/{z}/{x}/{y}.png', 'https://b.example.org/{z}/{x}/{y}.png'],
       scheme: 'tms',
     })
@@ -83,8 +88,8 @@ describe('mapTileAddresses', () => {
 
   it('fills the size and leaves the other placeholders to the map', () => {
     const template = 'https://maps.example.org/wms?bbox={bbox-epsg-3857}&width={width}&height={height}&{ratio}'
-    expect(mapTileAddresses(template)).toEqual({
-      tiles: ['https://maps.example.org/wms?bbox={bbox-epsg-3857}&width=256&height=256&{ratio}'],
+    expect(mapTileAddresses(template, 512)).toEqual({
+      tiles: ['https://maps.example.org/wms?bbox={bbox-epsg-3857}&width=512&height=512&{ratio}'],
       scheme: 'xyz',
     })
   })
@@ -163,6 +168,6 @@ describe('tile zoom range', () => {
     const grid = 'https://tiles.example.org/{z}/{x}/{y}.png'
     expect(lowestTileZoom(`${grid}#{quadkey}`, 0)).toBe(0)
     expect(usesTileExtent(`${grid}#{bbox-epsg-3857}`)).toBe(false)
-    expect(mapTileAddresses(`${grid}#{-y}`).scheme).toBe('xyz')
+    expect(mapTileAddresses(`${grid}#{-y}`, 256).scheme).toBe('xyz')
   })
 })

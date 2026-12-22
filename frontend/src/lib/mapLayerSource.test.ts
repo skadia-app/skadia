@@ -44,6 +44,24 @@ describe('buildRasterSource', () => {
   })
 })
 
+describe('buildRasterSource with tile size and area', () => {
+  const area = { bounds_west: 10.5, bounds_south: 0, bounds_east: 12, bounds_north: 48.25 }
+
+  it('passes both on, including a side at 0', () => {
+    expect(buildRasterSource({ ...layer, ...area, tile_size: 512 })).toMatchObject({
+      tileSize: 512,
+      bounds: [10.5, 0, 12, 48.25],
+    })
+  })
+
+  it('asks a map service for images of that size', () => {
+    const url_template = 'https://maps.example.org/wms?bbox={bbox-epsg-3857}&w={width}&h={height}'
+    expect(buildRasterSource({ ...layer, url_template, tile_size: 512 })?.tiles).toEqual([
+      'https://maps.example.org/wms?bbox={bbox-epsg-3857}&w=512&h=512',
+    ])
+  })
+})
+
 describe('buildRasterSource with a quadkey', () => {
   it('does not construct a source for an empty range', () => {
     expect(
@@ -70,6 +88,11 @@ describe('renderFingerprint', () => {
     { attribution: 'Other source' },
     { min_zoom: 0 },
     { max_zoom: 12 },
+    { tile_size: 512 },
+    { bounds_west: 10 },
+    { bounds_south: 47 },
+    { bounds_east: 12 },
+    { bounds_north: 48 },
   ])('changes with %o', change => {
     expect(renderFingerprint({ ...layer, ...change })).not.toBe(renderFingerprint(layer))
   })

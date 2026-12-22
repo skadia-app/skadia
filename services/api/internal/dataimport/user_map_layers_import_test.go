@@ -74,6 +74,68 @@ func TestImportUserMapLayerDefaultsMissingLabelsPeaks(t *testing.T) {
 	}
 }
 
+// Tile size and area are imported, invalid ones skip the layer, and an export
+// written before the columns existed gets the defaults.
+func TestImportUserMapLayerTileSizeAndArea(t *testing.T) {
+	pool := testDB(t)
+	userID := createTestUser(t, pool)
+	added := []string{"tile_size", "bounds_west", "bounds_south", "bounds_east", "bounds_north"}
+	type layer struct {
+		id     int
+		name   string
+		values []any // of the added columns
+	}
+	runImport := func(columns []string, layers ...layer) []string {
+		t.Helper()
+		sourceUserID := uuid.New().String()
+		var rows []map[string]any
+		for _, l := range layers {
+			row := map[string]any{
+				"id": l.id, "user_id": sourceUserID, "role": "overlay", "name": l.name,
+				"source_kind": "raster_tiles", "url_template": "https://203.0.113.10/{z}/{x}/{y}.png",
+			}
+			for i, value := range l.values {
+				row[added[i]] = value
+			}
+			rows = append(rows, row)
+		}
+		zipPath := buildExportZip(t, zipBuildOpts{
+			sourceUserID: sourceUserID,
+			columns:      map[string][]string{"user_map_layers": columns},
+			extraFiles:   map[string][]byte{"data/user_map_layers.json": mustMarshalJSON(t, rows)},
+		})
+		res, err := newEngine(pool).RunImport(context.Background(), ImportInput{Source: openZipSource(t, zipPath), TargetUserID: userID})
+		if err != nil {
+			t.Fatalf("RunImport: %v", err)
+		}
+		return res.Warnings
+	}
+	columns := []string{"id", "user_id", "role", "name", "source_kind", "url_template"}
+	runImport(columns, layer{1, "Synthetic Older", nil})
+	warnings := strings.Join(runImport(append(columns, added...),
+		layer{2, "Synthetic Area", []any{512, 10.5, 47, 12, 48.25}},
+		layer{3, "Synthetic No Area", []any{256, nil, nil, nil, nil}},
+		layer{4, "Synthetic Tile Size", []any{300, nil, nil, nil, nil}},
+		layer{5, "Synthetic Half Area", []any{256, 10, nil, 12, nil}},
+		layer{6, "Synthetic Wrong Area", []any{256, 12, 47, 10, 48}},
+	), "\n")
+	for _, want := range []string{"skipped (invalid tile_size", "skipped (invalid bounds_south", "skipped (invalid bounds_west"} {
+		if strings.Count(warnings, want) != 1 {
+			t.Errorf("warnings %q do not contain %q once", warnings, want)
+		}
+	}
+
+	var got string
+	if err := pool.QueryRow(context.Background(), `
+		SELECT string_agg(concat_ws(' ', name, tile_size, bounds_west, bounds_south, bounds_east, bounds_north), '; ' ORDER BY name)
+		FROM user_map_layers WHERE user_id = $1`, userID).Scan(&got); err != nil {
+		t.Fatal(err)
+	}
+	if want := "Synthetic Area 512 10.5 47 12 48.25; Synthetic No Area 256; Synthetic Older 256"; got != want {
+		t.Errorf("imported %q, want %q", got, want)
+	}
+}
+
 // Imported layers pass the same address checks as layers saved through the
 // API; a layer that fails them is skipped and reported, the others import.
 func TestImportUserMapLayerChecksAddresses(t *testing.T) {

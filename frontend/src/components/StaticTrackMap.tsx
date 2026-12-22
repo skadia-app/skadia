@@ -4,6 +4,8 @@
 
 import { useMemo } from 'react'
 import { useBaseMapStyle } from '@/hooks/useBaseMapStyle'
+import { layerArea, tilesInArea } from '@/lib/mapLayerArea'
+import { layerTileSize } from '@/lib/mapLayerSource'
 import { fillTileTemplate, lowestTileZoom, TILE_SIZE as TILE_PX } from '@/lib/tileTemplate'
 import { cn } from '@/lib/utils'
 import { latToWorldY, lngToWorldX } from '@/lib/webMercator'
@@ -72,7 +74,7 @@ export default function StaticTrackMap({ geojsonStr, color, className }: Props) 
   const { layer } = useBaseMapStyle()
   const rasterTemplate = useMemo(() => {
     if (layer?.source_kind !== 'raster_tiles' || !layer.url_template) return null
-    const sampleUrl = fillTileTemplate(layer.url_template, { z: 0, x: 0, y: 0 })
+    const sampleUrl = fillTileTemplate(layer.url_template, { z: 0, x: 0, y: 0 }, TILE_PX)
     if (sampleUrl === null) return null
     // SVG <image> elements cannot attach Authorization headers, so skip
     // same-origin authenticated tile proxy templates and render a neutral canvas.
@@ -93,11 +95,13 @@ export default function StaticTrackMap({ geojsonStr, color, className }: Props) 
     return attributionToPlainText(layer.attribution)
   }, [rasterTemplate, layer?.attribution])
 
-  // Outside its zoom range the layer has no tiles: a large track gets the
-  // neutral background, a small one the enlarged tiles of the largest zoom, as
-  // on the interactive maps.
+  // Outside its zoom range and area the layer has no tiles: a large track gets
+  // the neutral background, a small one the enlarged tiles of the largest zoom,
+  // as on the interactive maps.
   const minZoom = lowestTileZoom(rasterTemplate ?? '', layer?.min_zoom)
   const maxZoom = layer?.max_zoom ?? MAX_VIEW_ZOOM
+  const imageSize = layer ? layerTileSize(layer) : TILE_PX
+  const area = useMemo(() => layer && layerArea(layer), [layer])
 
   const data = useMemo<MapData | null>(() => {
     let coords: [number, number][]
@@ -141,13 +145,15 @@ export default function StaticTrackMap({ geojsonStr, color, className }: Props) 
     const vbTop = trackCenterY - VH / 2
     const viewBox = `${vbLeft.toFixed(0)} ${vbTop.toFixed(0)} ${VW} ${VH}`
 
-    const tileZoom = Math.min(zoom, maxZoom)
+    // A larger image shows the area of several tiles of the grid the preview is
+    // laid out in, so it is taken from a lower zoom.
+    const tileZoom = Math.min(zoom - Math.log2(imageSize / TILE_PX), maxZoom)
     const tileSize = TILE_PX * 2 ** (zoom - tileZoom)
-    const maxTile = 2 ** tileZoom - 1
-    const leftTile = Math.max(0, Math.floor(vbLeft / tileSize))
-    const rightTile = Math.min(maxTile, Math.floor((vbLeft + VW) / tileSize))
-    const topTile = Math.max(0, Math.floor(vbTop / tileSize))
-    const bottomTile = Math.min(maxTile, Math.floor((vbTop + VH) / tileSize))
+    const available = tilesInArea(area, tileZoom)
+    const leftTile = Math.max(available.left, Math.floor(vbLeft / tileSize))
+    const rightTile = Math.min(available.right, Math.floor((vbLeft + VW) / tileSize))
+    const topTile = Math.max(available.top, Math.floor(vbTop / tileSize))
+    const bottomTile = Math.min(available.bottom, Math.floor((vbTop + VH) / tileSize))
 
     const tiles: TileData[] = []
     for (let ty = topTile; tileZoom >= minZoom && ty <= bottomTile; ty++) {
@@ -172,7 +178,7 @@ export default function StaticTrackMap({ geojsonStr, color, className }: Props) 
       VW,
       VH,
     }
-  }, [geojsonStr, minZoom, maxZoom])
+  }, [geojsonStr, minZoom, maxZoom, imageSize, area])
 
   if (!data) return null
   const { viewBox, vbLeft, vbTop, tiles, tileSize, trackPoints, attrX, attrY, VW, VH } = data
@@ -185,7 +191,7 @@ export default function StaticTrackMap({ geojsonStr, color, className }: Props) 
             {tiles.map(t => (
               <image
                 key={`${t.tx}-${t.ty}`}
-                href={fillTileTemplate(rasterTemplate, { z: t.z, x: t.tx, y: t.ty }) ?? undefined}
+                href={fillTileTemplate(rasterTemplate, { z: t.z, x: t.tx, y: t.ty }, imageSize) ?? undefined}
                 x={t.x}
                 y={t.y}
                 width={tileSize}

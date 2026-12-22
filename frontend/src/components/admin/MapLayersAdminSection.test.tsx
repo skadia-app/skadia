@@ -272,6 +272,69 @@ describe('MapLayersAdminSection', () => {
     expect(mockPatchMapLayer.mock.calls[0][1]).toEqual({ attribution: null, max_zoom: null })
   })
 
+  it('does not offer protected system tile settings and preserves them on rename', async () => {
+    mockFetchAdminMapLayers.mockResolvedValue({
+      layers: [
+        { ...SYSTEM_LAYER, tile_size: 512, bounds_west: 10, bounds_south: 47, bounds_east: 12, bounds_north: 48 },
+      ],
+      system_visibility: {},
+    })
+    render(<MapLayersAdminSection />, { wrapper: makeWrapper() })
+    fireEvent.click(await screen.findByRole('button', { name: 'Bearbeiten' }))
+    expect(screen.queryByLabelText('Kachelgröße')).not.toBeInTheDocument()
+    expect(screen.queryByLabelText(/^West/)).not.toBeInTheDocument()
+    expect(screen.queryByLabelText(/^Süd/)).not.toBeInTheDocument()
+    expect(screen.queryByLabelText(/^Ost/)).not.toBeInTheDocument()
+    expect(screen.queryByLabelText(/^Nord/)).not.toBeInTheDocument()
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Renamed' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Speichern' }))
+    await waitFor(() => expect(mockPatchMapLayer).toHaveBeenCalledWith(SYSTEM_LAYER.id, { name: 'Renamed' }, undefined))
+  })
+
+  it('allows tile settings for a custom raster layer', async () => {
+    mockFetchAdminMapLayers.mockResolvedValue({ layers: [USER_LAYER], system_visibility: {} })
+    render(<MapLayersAdminSection />, { wrapper: makeWrapper() })
+    fireEvent.click(await screen.findByRole('button', { name: 'Bearbeiten' }))
+    fireEvent.change(screen.getByLabelText('Kachelgröße'), { target: { value: '512' } })
+    const enter = (label: RegExp, value: string) => fireEvent.input(screen.getByLabelText(label), { target: { value } })
+    enter(/^West/, '10')
+    enter(/^Süd/, '47')
+    enter(/^Ost/, '12')
+    enter(/^Nord/, '48')
+    fireEvent.click(screen.getByRole('button', { name: 'Speichern' }))
+    await waitFor(() => expect(mockPatchMapLayer).toHaveBeenCalledOnce())
+    expect(mockPatchMapLayer.mock.calls[0][1]).toEqual({
+      tile_size: 512,
+      bounds_west: 10,
+      bounds_south: 47,
+      bounds_east: 12,
+      bounds_north: 48,
+    })
+  })
+
+  it('creates a layer with tile size and area, but not with half an area', async () => {
+    render(<MapLayersAdminSection />, { wrapper: makeWrapper() })
+    fireEvent.click(await screen.findByRole('button', { name: 'Layer hinzufügen' }))
+    fireEvent.change(await screen.findByLabelText('Name'), { target: { value: 'Regional' } })
+    fireEvent.change(screen.getByLabelText('URL-Vorlage (Tile-URL)'), { target: { value: NEW_ADDRESS } })
+    fireEvent.change(screen.getByLabelText('Kachelgröße'), { target: { value: '512' } })
+    const enter = (label: RegExp, value: string) => fireEvent.input(screen.getByLabelText(label), { target: { value } })
+    enter(/^West/, '10')
+    enter(/^Süd/, '47')
+    enter(/^Ost/, '12')
+    expect(screen.getByRole('button', { name: 'Speichern' })).toBeDisabled()
+    enter(/^Nord/, '48')
+    fireEvent.click(screen.getByRole('button', { name: 'Speichern' }))
+    await waitFor(() => expect(mockCreateMapLayer).toHaveBeenCalledOnce())
+    expect(mockCreateMapLayer.mock.calls[0][0]).toMatchObject({
+      tile_size: 512,
+      bounds_west: 10,
+      bounds_south: 47,
+      bounds_east: 12,
+      bounds_north: 48,
+    })
+  })
+
   it('explains that a built-in layer keeps its address', async () => {
     mockPatchMapLayer.mockRejectedValue(new ApiError(422, '', { error: 'system_layer_field_immutable' }))
     mockFetchAdminMapLayers.mockResolvedValue({ layers: [USER_LAYER], system_visibility: {} })

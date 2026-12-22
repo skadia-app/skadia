@@ -1,9 +1,13 @@
 import type { MapLayer } from '@/api/mapLayers'
+import { layerArea, tileInMiddle } from '@/lib/mapLayerArea'
+import { layerTileSize } from '@/lib/mapLayerSource'
 import { fillTileTemplate, hasTileZoomRange, lowestTileZoom, usesTileExtent } from '@/lib/tileTemplate'
 
 export type ExternalBaseProbeStatus = 'idle' | 'pending' | 'reachable' | 'unreachable'
 
 export const EXTERNAL_BASE_PROBE_TIMEOUT_MS = 3000
+/** A map service (WMS) draws the image first, which can take several seconds. */
+export const MAP_SERVICE_PROBE_TIMEOUT_MS = 10_000
 /** Delay before an unreachable address is probed again in the background. */
 export const EXTERNAL_BASE_REPROBE_INTERVAL_MS = 60_000
 /** Minimum spacing between re-probes of one address, whatever triggers them. */
@@ -16,7 +20,7 @@ export const EXTERNAL_BASE_RECHECK_INTERVAL_MS = 60_000
 
 export interface ExternalProbeTarget {
   url: string
-  kind: 'raster' | 'vector'
+  kind: 'raster' | 'vector' | 'map_service'
 }
 
 function currentOrigin(override?: string): string {
@@ -25,10 +29,12 @@ function currentOrigin(override?: string): string {
 }
 
 /**
- * Resolves the browser probe target for an external base layer.
+ * Resolves the browser probe target for an external base layer: a tile in the
+ * middle of its area, or the first one of the whole world.
  * Returns null for same-origin and offline layers, for templates with
- * unsupported placeholders, and for map services (WMS): many refuse the extent
- * of the whole world, which would falsely force them into offline fallback.
+ * unsupported placeholders, and for map services (WMS) without an area: many
+ * refuse the extent of the whole world, which would falsely force them into
+ * offline fallback.
  */
 export function resolveExternalProbeTarget(layer: MapLayer, originOverride?: string): ExternalProbeTarget | null {
   const origin = currentOrigin(originOverride)
@@ -38,19 +44,20 @@ export function resolveExternalProbeTarget(layer: MapLayer, originOverride?: str
   }
 
   if (layer.source_kind === 'raster_tiles') {
-    if (
-      !layer.url_template ||
-      !hasTileZoomRange(layer.url_template, layer.min_zoom, layer.max_zoom) ||
-      usesTileExtent(layer.url_template)
-    )
+    const { url_template: template, min_zoom: minZoom, max_zoom: maxZoom } = layer
+    const area = layerArea(layer)
+    if (!template || !hasTileZoomRange(template, minZoom, maxZoom) || (area === null && usesTileExtent(template)))
       return null
-    const z = lowestTileZoom(layer.url_template, layer.min_zoom)
-    const candidate = fillTileTemplate(layer.url_template, { z, x: 0, y: 0 })
+    const tile = area
+      ? tileInMiddle(area, template, minZoom, maxZoom)
+      : { z: lowestTileZoom(template, minZoom), x: 0, y: 0 }
+    if (tile === null) return null
+    const candidate = fillTileTemplate(template, tile, layerTileSize(layer))
     if (candidate === null) return null
     try {
       const parsed = new URL(candidate, origin || 'http://localhost')
       if (origin && parsed.origin === origin) return null
-      return { url: parsed.toString(), kind: 'raster' }
+      return { url: parsed.toString(), kind: usesTileExtent(template) ? 'map_service' : 'raster' }
     } catch {
       return null
     }
@@ -156,9 +163,30 @@ export function consumeOfflineFallbackToast(): boolean {
   return true
 }
 
+/**
+ * Whether a map service (WMS) answered. It may draw nothing at the scale of the
+ * check and send an error description instead, but work at others.
+ */
+function mapServiceAnswered(response: Response): boolean {
+  const refused =
+    response.status === 401 || response.status === 403 || response.status === 429 || response.status >= 500
+  if (refused) return false
+  const mime = (response.headers.get('content-type') ?? '').split(';')[0].trim().toLowerCase()
+  // A no-content success has no image or service description to label.
+  if (response.status === 204 && mime === '') return true
+  const serviceDescription = mime === 'text/xml' || mime === 'application/xml' || mime === 'application/vnd.ogc.se_xml'
+  // An XML exception may describe a scale with no map, not a failed service.
+  if (serviceDescription) return response.ok || response.status === 400 || NO_TILE_STATUSES.has(response.status)
+  const image = isExpectedProbeContentType('raster', mime)
+  return image && (response.ok || NO_TILE_STATUSES.has(response.status))
+}
+
 async function fetchProbe(target: ExternalProbeTarget): Promise<'reachable' | 'unreachable'> {
   const controller = new AbortController()
-  const timer = setTimeout(() => controller.abort(), EXTERNAL_BASE_PROBE_TIMEOUT_MS)
+  const timer = setTimeout(
+    () => controller.abort(),
+    target.kind === 'map_service' ? MAP_SERVICE_PROBE_TIMEOUT_MS : EXTERNAL_BASE_PROBE_TIMEOUT_MS,
+  )
   try {
     const response = await fetch(target.url, {
       method: 'GET',
@@ -167,6 +195,7 @@ async function fetchProbe(target: ExternalProbeTarget): Promise<'reachable' | 'u
       signal: controller.signal,
     })
     response.body?.cancel?.().catch(() => {})
+    if (target.kind === 'map_service') return mapServiceAnswered(response) ? 'reachable' : 'unreachable'
     if (target.kind === 'raster' && NO_TILE_STATUSES.has(response.status)) return 'reachable'
     return response.ok && isExpectedProbeContentType(target.kind, response.headers.get('content-type'))
       ? 'reachable'

@@ -56,4 +56,6 @@ type UserMapLayer struct {
 
 // systemLayerImmutableFields may not be changed when is_system=true, enforced in
 // database.UpdateMapLayer. An update never writes key and is_system.
-var systemLayerImmutableFields = []string{"source_kind", "url_template", "style_url", "requires_capability"}
+var systemLayerImmutableFields = append([]string{
+	"source_kind", "url_template", "style_url", "requires_capability", "tile_size",
+}, mapLayerBoundsFields...)

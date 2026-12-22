@@ -299,6 +299,21 @@
       "attribution_too_long": "The attribution is too long (at most 500 characters)",
       "invalid_zoom_range": "The zoom levels must be whole numbers from 0 to 24, and the smallest must not be above the largest. Quadkey addresses start at zoom level 1, so the maximum zoom must be at least 1."
     },
+    "tileSize": {
+      "label": "Tile size",
+      "pixels": "{{size}} pixels",
+      "hint": "Most servers return tiles of 256 pixels. Choose 512 if the server returns larger ones or a map service draws its labels too small."
+    },
+    "area": {
+      "label": "Map area (optional)",
+      "hint": "In degrees. Skadia loads no tiles outside of it. Leave all fields empty if the map covers everything.",
+      "bounds_west": "West (longitude)",
+      "bounds_south": "South (latitude)",
+      "bounds_east": "East (longitude)",
+      "bounds_north": "North (latitude)",
+      "incomplete": "Fill in all four fields or leave all of them empty.",
+      "invalid": "The area is not valid. West must be less than east and south less than north. Longitudes range from -180 to 180, latitudes from -85.0511 to 85.0511."
+    },
     "changedMeanwhile": "The layer has been changed in the meantime. Open it again and repeat your change.",
     "labelsPeaks": {
       "label": "Base map shows summit names",
@@ -324,7 +339,9 @@
       "testRunning": "Loading a tile…",
       "testImageAlt": "Loaded tile",
       "testImage": "The address returns an image (zoom {{z}}, column {{x}}, row {{y}}). The test uses the section the main map showed last.",
+      "testImageArea": "The address returns an image (zoom {{z}}, column {{x}}, row {{y}}). The test uses the middle of the map area.",
       "testNoTile": "The server has no tile for this section at zoom {{z}} (status {{status}}). Check the largest zoom or move the main map to the area this map covers. You can save anyway.",
+      "testNoTileArea": "The server has no tile in the middle of the map area at zoom {{z}} (status {{status}}). Check the area and the zoom levels. You can save anyway.",
       "testServerError": "The server cannot answer the request right now (status {{status}}). Try again later.",
       "testRefused": "The server refuses the request (status {{status}}).",
       "testNoImage": "The server answers, but not with an image ({{contentType}}).",

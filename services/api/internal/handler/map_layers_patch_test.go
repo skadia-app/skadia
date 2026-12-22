@@ -68,6 +68,51 @@ func TestPatchMapLayers_NullClearsAField(t *testing.T) {
 	}
 }
 
+// TestPatchMapLayers_TileSizeAndArea also reads the values back as the API
+// lists them.
+func TestPatchMapLayers_TileSizeAndArea(t *testing.T) {
+	h, targets := mapLayerPatchTargets(t)
+	stored := func(target mapLayerPatchTarget) string {
+		t.Helper()
+		var text string
+		if err := h.DB.Pool.QueryRow(context.Background(), fmt.Sprintf(
+			`SELECT concat_ws(' ', tile_size, bounds_west, bounds_south, bounds_east, bounds_north) FROM %s WHERE id = $1`,
+			target.table), target.id).Scan(&text); err != nil {
+			t.Fatal(err)
+		}
+		return text
+	}
+	for _, target := range targets {
+		if got := stored(target); got != "256" {
+			t.Errorf("%s: a new layer has %q", target.name, got)
+		}
+		for _, step := range []struct{ body, code, want string }{
+			{`{"tile_size": 512, "bounds_west": 10.5, "bounds_south": 47, "bounds_east": 12, "bounds_north": 48.25}`, "", "512 10.5 47 12 48.25"},
+			{`{"tile_size": null}`, "invalid_tile_size", "512 10.5 47 12 48.25"},
+			{`{"tile_size": 300}`, "invalid_tile_size", "512 10.5 47 12 48.25"},
+			{`{"bounds_west": 11}`, "invalid_bounds", "512 10.5 47 12 48.25"},
+			{`{"bounds_west": 13, "bounds_south": 47, "bounds_east": 12, "bounds_north": 48}`, "invalid_bounds", "512 10.5 47 12 48.25"},
+			{`{"max_zoom": 11}`, "", "512 10.5 47 12 48.25"},
+			{`{"bounds_west": null, "bounds_south": null, "bounds_east": null, "bounds_north": null}`, "", "512"},
+		} {
+			rr := target.patch(step.body)
+			if step.code == "" && rr.Code != http.StatusNoContent {
+				t.Errorf("%s %s: got %d %s", target.name, step.body, rr.Code, rr.Body.String())
+			}
+			if step.code != "" && (rr.Code != http.StatusUnprocessableEntity || errorCode(t, rr) != step.code) {
+				t.Errorf("%s %s: got %d %s, want 422 %s", target.name, step.body, rr.Code, rr.Body.String(), step.code)
+			}
+			if got := stored(target); got != step.want {
+				t.Errorf("%s %s: stored %q, want %q", target.name, step.body, got, step.want)
+			}
+		}
+	}
+	execMapLayer(t, h, targets[0], `UPDATE %s SET is_system = true WHERE id = $1`)
+	if rr := targets[0].patch(`{"tile_size": 256}`); errorCode(t, rr) != "system_layer_field_immutable" {
+		t.Errorf("built-in layer: got %d %s", rr.Code, rr.Body.String())
+	}
+}
+
 func TestPatchMapLayers_ChecksTheMergedLayer(t *testing.T) {
 	h, targets := mapLayerPatchTargets(t)
 	for _, target := range targets {

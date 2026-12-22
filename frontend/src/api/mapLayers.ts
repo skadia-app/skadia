@@ -14,6 +14,13 @@ export interface MapLayer {
   attribution?: string
   min_zoom?: number
   max_zoom?: number
+  /** Edge length of a tile image in pixels, 256 or 512. Missing means 256. */
+  tile_size?: number
+  /** The area the map covers in degrees: all four or none. */
+  bounds_west?: number
+  bounds_south?: number
+  bounds_east?: number
+  bounds_north?: number
   default_opacity: number
   is_system: boolean
   enabled: boolean
@@ -59,6 +66,13 @@ export interface UserMapLayer {
   attribution?: string
   min_zoom?: number
   max_zoom?: number
+  /** Edge length of a tile image in pixels, 256 or 512. Missing means 256. */
+  tile_size?: number
+  /** The area the map covers in degrees: all four or none. */
+  bounds_west?: number
+  bounds_south?: number
+  bounds_east?: number
+  bounds_north?: number
   default_opacity: number
   enabled: boolean
   sort_order: number
@@ -72,7 +86,15 @@ export interface UserMapLayer {
   updated_at: string
 }
 
-type ClearableField = 'attribution' | 'min_zoom' | 'max_zoom' | 'requires_capability'
+type ClearableField =
+  | 'attribution'
+  | 'min_zoom'
+  | 'max_zoom'
+  | 'bounds_west'
+  | 'bounds_south'
+  | 'bounds_east'
+  | 'bounds_north'
+  | 'requires_capability'
 
 /** Values to save. null clears an optional field, a missing one stays as it is. */
 type LayerChanges<Layer> = Partial<Omit<Layer, ClearableField>> & {
