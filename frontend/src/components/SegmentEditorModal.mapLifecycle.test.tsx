@@ -551,6 +551,11 @@ describe('SegmentEditorModal with a deferred basemap', () => {
     expect(screen.getByRole('button', { name: 'Speichern' })).toBeEnabled()
   })
 
+  it.each(['track', 'draw', 'lap', 'checkpoint'] as const)('starts a new %s segment as private', mode => {
+    openWithDeferredStyle(mode)
+    expect(screen.getByRole('option', { name: 'Privat', selected: true })).toBeInTheDocument()
+  })
+
   it('submits activity-derived checkpoints publicly only after confirmation', async () => {
     const onSuccess = vi.fn()
     const { map } = openWithDeferredStyle('checkpoint', { sourceActivityId: 'activity-test', onSuccess })

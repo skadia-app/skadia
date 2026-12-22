@@ -45,7 +45,7 @@ export default function SegmentEditorModal(props: SegmentEditorModalProps) {
   const { mode, trackPoints = EMPTY_TRACK_POINTS, sourceActivityId, onSuccess, onClose } = props
   const { t } = useTranslation()
 
-  const { meta, patchMeta, resetMetadata, allSportTypes, metadataDirty } = useSegmentMetadata(mode, sourceActivityId)
+  const { meta, patchMeta, resetMetadata, allSportTypes, metadataDirty } = useSegmentMetadata(mode)
 
   const { drawRef, drawnCoords, setDrawnCoords, drawUndoLast, drawReverse, drawClear } = useSegmentDrawing()
 
@@ -89,7 +89,7 @@ export default function SegmentEditorModal(props: SegmentEditorModalProps) {
 
   // ── Dirty state + close logic ─────────────────────────────────────────────
   // Checks all meta fields (name, sacScale, mtbScale, surface, difficultyColor,
-  // sportTypes, segType, bidirectional, isPublic) via JSON deep-compare, plus
+  // sportTypes, segType, bidirectional, visibility) via JSON deep-compare, plus
   // mode-specific coordinate/range changes.
   const isDirty =
     metadataDirty ||
