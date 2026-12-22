@@ -54,6 +54,11 @@ export function FullscreenMapControls({
   } = overlays
   return (
     <>
+      {/* Before the controls, so that their menus cover it; a low window has room for these only. */}
+      {hasGps && (
+        <MapColorLegend scale={metricColoring.scale} position="bottom-3 left-3 [@media(max-height:26rem)]:hidden" />
+      )}
+
       {/* Base maps, heatmap and colour, beside the buttons for summits, photos and closing */}
       <MapToolbar buttons={3}>
         <MapLayerButtons layers={base} selectedKey={baseStyle} onSelect={setBaseStyle} />
@@ -91,13 +96,6 @@ export function FullscreenMapControls({
           />
         )}
       </MapToolbar>
-
-      {/* Metric color legend */}
-      {hasGps && metricColoring.scale && (
-        <div className="absolute bottom-3 left-3 z-10">
-          <MapColorLegend scale={metricColoring.scale} />
-        </div>
-      )}
 
       {/* Summit toggle button (only if activity has summits/passes) */}
       {(geoTags ?? []).some(t => (t.category === 'summit' || t.category === 'pass') && t.lat != null) && (

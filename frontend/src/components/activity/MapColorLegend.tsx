@@ -5,9 +5,11 @@ import { useUnitFormatters } from '@/lib/useUnitFormatters'
 
 interface Props {
   scale: ScaleDefinition | null
+  /** Where the map shows it. */
+  position?: string
 }
 
-export default function MapColorLegend({ scale }: Props) {
+export default function MapColorLegend({ scale, position = 'top-3 right-14' }: Props) {
   const { t } = useTranslation()
   const unitFormatters = useUnitFormatters()
   // Hide but keep slot to prevent layout shifts
@@ -15,7 +17,7 @@ export default function MapColorLegend({ scale }: Props) {
 
   return (
     <div
-      className={`absolute top-3 right-14 z-10 rounded-lg bg-white/90 dark:bg-neutral-800/90 backdrop-blur-sm shadow-md p-2 text-xs text-neutral-700 dark:text-neutral-300 max-w-[220px] ${
+      className={`absolute ${position} z-10 rounded-lg bg-white/90 dark:bg-neutral-800/90 backdrop-blur-sm shadow-md p-2 text-xs text-neutral-700 dark:text-neutral-300 max-w-[220px] ${
         hidden ? 'invisible' : ''
       }`}
       aria-hidden={hidden}
