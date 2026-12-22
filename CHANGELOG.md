@@ -12,6 +12,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - Map layers can use map services (WMS) and tile servers that count rows from the bottom (TMS) or use quadkeys. The layer form translates addresses copied from other map programs, explains why an address cannot be used and can load a tile to test it.
 - Administrators can delete the map layers they created and change everything about them except role and source, for example a wrong address. Before, these layers were protected like the ones Skadia ships.
 - A map layer with raster tiles can be limited to the area it covers, so no tiles are requested outside of it, and can use tiles of 512 pixels. The API fields are `tile_size` and `bounds_west`, `bounds_south`, `bounds_east` and `bounds_north`; the four sides are set or cleared together. Exports and imports keep them.
+- New map layers can be filled in from templates for official maps of Bavaria: aerial image, topographic map, web map, relief, hiking, cycling and mountain bike routes, protected areas, avalanches, rockfall and landslides. Each template shows its license and brings the required attribution. Afterwards the layer can be changed like any other.
 - Activity details show the device timer separately from duration and moving time when the recording provides an exact value. A stopped timer can read zero. An unknown timer stays hidden.
 - Garmin imports link all recorded gear to an activity with a single sport, such as a bike and shoes. The item that fits the sport best becomes the main gear, and every item counts the activity once in its usage. Main gear you chose yourself stays.
 - Garmin activity imports use the activity type from Garmin Connect to fill in a missing subtype, such as mountain biking, and the electric, indoor and virtual settings, also when you import activities again that you already have. Virtual activities are left out of the heatmap. If the recording and Garmin Connect name different sports or subtypes, the import queue asks which one is right. Existing activities keep their sport unless they have none, and the queue only asks about real contradictions, never about a sport you chose yourself.
@@ -39,6 +40,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 - Your own map overlays keep their place in the layer list when the map is opened again.
 - The forms for map layers can be scrolled when they are taller than the window, so the button to save stays within reach.
+- The track preview in the photo gallery shows the map attribution below the map, so a long one is no longer cut off.
 - Personal exports preserve separate originals with the same filename and keep each file's companion metadata with it. Restore accepts the new layout and unambiguous older native archive layouts.
 - Offline map tiles no longer return intermittent `503` errors when concurrent requests evict a cached archive before its reader acquires it.
 - Maps that are already open show a changed tile address, zoom range or attribution of their base map without reloading the page. Position and unsaved edits are kept.

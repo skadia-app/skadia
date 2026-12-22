@@ -64,6 +64,12 @@ describe('StaticTrackMap', () => {
     expect(container.textContent).toContain('© OpenTopoMap')
   })
 
+  it('shows the attribution outside of the drawing, where a long one wraps', () => {
+    const { container } = drawLayer({ attribution: '<a href="https://example.test">Example</a>, CC BY 4.0' })
+    expect(container.querySelector('svg')).toHaveTextContent('')
+    expect(container.querySelector('p')).toHaveTextContent('Example, CC BY 4.0')
+  })
+
   const drawLayer = (overrides: Partial<MapLayer>) => {
     useBaseMapStyleMock.mockReturnValue({ layer: makeLayer(overrides) })
     const { container } = render(<StaticTrackMap geojsonStr={sampleTrack} color="#F97316" />)

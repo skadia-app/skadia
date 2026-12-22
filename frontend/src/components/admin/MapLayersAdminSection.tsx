@@ -20,6 +20,7 @@ import ConfirmModal from '@/components/ConfirmModal'
 import { ApiError } from '@/api/client'
 import { featureAvailable } from '@/lib/deploymentCapabilities'
 import MapAddressField from '@/components/MapAddressField'
+import MapTemplateField from '@/components/MapTemplateField'
 import MapTileFields from '@/components/MapTileFields'
 import { AREA_FIELDS } from '@/lib/mapLayerArea'
 import MapZoomFields from '@/components/MapZoomFields'
@@ -222,6 +223,8 @@ function LayerModal({ layer, capabilityKeys, labels, onClose, onSaved }: LayerMo
         <h2 className="text-base font-semibold text-neutral-900 dark:text-neutral-100">
           {layer ? labels.modalEditTitle : labels.modalAddTitle}
         </h2>
+
+        {layer === null && <MapTemplateField id="layer-modal-template" form={form} onChange={patch} />}
 
         {/* Name */}
         <div className="space-y-1">

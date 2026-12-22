@@ -338,7 +338,7 @@
       "testRunning": "Kachel wird geladen …",
       "testImageAlt": "Geladene Kachel",
       "testImage": "Die Adresse liefert ein Bild (Zoom {{z}}, Spalte {{x}}, Zeile {{y}}). Getestet wird der Ausschnitt, den die Hauptkarte zuletzt gezeigt hat.",
-      "testImageArea": "Die Adresse liefert ein Bild (Zoom {{z}}, Spalte {{x}}, Zeile {{y}}). Getestet wird die Mitte des Kartengebiets.",
+      "testImageArea": "Die Adresse liefert ein Bild (Zoom {{z}}, Spalte {{x}}, Zeile {{y}}). Getestet wird die Mitte des Kartengebiets. Das Bild ist leer, wenn die Karte dort nichts zeigt.",
       "testNoTile": "Der Server hat für diesen Ausschnitt bei Zoom {{z}} keine Kachel (Status {{status}}). Prüfe den größten Zoom oder verschiebe die Hauptkarte in das Gebiet dieser Karte. Speichern kannst du trotzdem.",
       "testNoTileArea": "Der Server hat in der Mitte des Kartengebiets bei Zoom {{z}} keine Kachel (Status {{status}}). Prüfe das Gebiet und die Zoomstufen. Speichern kannst du trotzdem.",
       "testServerError": "Der Server kann die Anfrage gerade nicht beantworten (Status {{status}}). Versuche es später noch einmal.",
@@ -351,6 +351,54 @@
       "helpTitle": "Welche Adressen funktionieren?",
       "helpTiles": "Kachelserver: {z}, {x} und {y} stehen für Zoom, Spalte und Zeile, {-y} für eine von unten gezählte Zeile, {quadkey} für einen Kachelschlüssel. Adressen aus anderen Kartenprogrammen übersetzt Skadia beim Einfügen, soweit möglich.",
       "helpWms": "Kartendienst (WMS): Trage bei LAYERS den Namen der Ebene ein, zum Beispiel:"
+    }
+  },
+  "mapLayerTemplates": {
+    "label": "Aus Vorlage (optional)",
+    "choose": "Vorlage auswählen …",
+    "group": "{{region}}: {{topic}}",
+    "hint": "Eine Vorlage füllt die Felder für eine amtliche Karte aus. Danach kannst du alles ändern.",
+    "license": "Lizenz:",
+    "source": "Datenquelle",
+    "checked": "geprüft am {{date}}",
+    "regions": {
+      "bavaria": "Bayern"
+    },
+    "topics": {
+      "base": "Grundkarten",
+      "relief": "Relief",
+      "routes": "Wege",
+      "nature": "Schutzgebiete",
+      "hazards": "Naturgefahren"
+    },
+    "httpsOnly": "Dieser Dienst liefert Karten nur an Seiten mit HTTPS. Du hast Skadia ohne HTTPS geöffnet, deshalb bleibt diese Karte leer.",
+    "notes": {
+      "nature": {
+        "full": "Die Grenzen sind nicht rechtsverbindlich. Verbindliche Auskunft gibt die zuständige Naturschutzbehörde.",
+        "short": "Grenzen nicht rechtsverbindlich."
+      },
+      "hazards": {
+        "full": "Diese Karte ersetzt keinen aktuellen Lagebericht und keine eigene Beurteilung vor Ort. Auch wo sie nichts zeigt, kann Gefahr bestehen.",
+        "short": "Ersetzt keinen aktuellen Lagebericht. Auch leere Flächen können gefährlich sein."
+      }
+    },
+    "names": {
+      "bavariaAerial": "Luftbild Bayern",
+      "bavariaTopographic": "Topographische Karte Bayern",
+      "bavariaWebMap": "Webkarte Bayern",
+      "bavariaReliefHillshade": "Relief Bayern (Schräglicht)",
+      "bavariaReliefCombined": "Relief Bayern (kombiniert)",
+      "bavariaHiking": "Wanderwege Bayern",
+      "bavariaCycling": "Radwege Bayern",
+      "bavariaMountainbike": "Mountainbikewege Bayern",
+      "bavariaNatureReserves": "Naturschutzgebiete Bayern",
+      "bavariaLandscapeAreas": "Landschaftsschutzgebiete Bayern",
+      "bavariaHabitats": "FFH-Gebiete Bayern",
+      "bavariaBirds": "Vogelschutzgebiete Bayern",
+      "bavariaNationalParks": "Nationalparke Bayern",
+      "bavariaAvalanches": "Lawinenkataster Bayern",
+      "bavariaRockfall": "Steinschlag und Felssturz Bayern (Gefahrenhinweis)",
+      "bavariaLandslides": "Rutschungen Bayern (Gefahrenhinweis)"
     }
   },
   "mapLayersAdmin": {

@@ -338,7 +338,7 @@
       "testRunning": "Chargement d'une tuile…",
       "testImageAlt": "Tuile chargée",
       "testImage": "L'adresse renvoie une image (zoom {{z}}, colonne {{x}}, ligne {{y}}). Le test utilise la zone affichée en dernier sur la carte principale.",
-      "testImageArea": "L'adresse renvoie une image (zoom {{z}}, colonne {{x}}, ligne {{y}}). Le test utilise le milieu de la zone de la carte.",
+      "testImageArea": "L'adresse renvoie une image (zoom {{z}}, colonne {{x}}, ligne {{y}}). Le test utilise le milieu de la zone de la carte. L'image est vide si la carte n'y affiche rien.",
       "testNoTile": "Le serveur n'a pas de tuile pour cette zone au zoom {{z}} (statut {{status}}). Vérifie le zoom maximal ou déplace la carte principale vers la région couverte. Tu peux enregistrer quand même.",
       "testNoTileArea": "Le serveur n'a pas de tuile au milieu de la zone de la carte au zoom {{z}} (statut {{status}}). Vérifie la zone et les niveaux de zoom. Tu peux enregistrer quand même.",
       "testServerError": "Le serveur ne peut pas répondre à la requête pour le moment (statut {{status}}). Réessaie plus tard.",
@@ -351,6 +351,54 @@
       "helpTitle": "Quelles adresses fonctionnent ?",
       "helpTiles": "Serveur de tuiles : {z}, {x} et {y} représentent le zoom, la colonne et la ligne, {-y} une ligne comptée depuis le bas, {quadkey} une clé de tuile. Skadia traduit autant que possible les adresses d'autres logiciels de cartographie lorsque tu les colles.",
       "helpWms": "Service cartographique (WMS) : indique le nom de la couche après LAYERS, par exemple :"
+    }
+  },
+  "mapLayerTemplates": {
+    "label": "À partir d'un modèle (facultatif)",
+    "choose": "Choisir un modèle…",
+    "group": "{{region}} : {{topic}}",
+    "hint": "Un modèle remplit les champs pour une carte officielle. Tu peux ensuite tout modifier.",
+    "license": "Licence :",
+    "source": "Source des données",
+    "checked": "vérifié le {{date}}",
+    "regions": {
+      "bavaria": "Bavière"
+    },
+    "topics": {
+      "base": "Cartes de base",
+      "relief": "Relief",
+      "routes": "Itinéraires",
+      "nature": "Zones protégées",
+      "hazards": "Dangers naturels"
+    },
+    "httpsOnly": "Ce service ne fournit des cartes qu'aux pages en HTTPS. Tu as ouvert Skadia sans HTTPS, cette carte reste donc vide.",
+    "notes": {
+      "nature": {
+        "full": "Les limites ne sont pas juridiquement contraignantes. L'autorité de protection de la nature compétente fournit les informations officielles.",
+        "short": "Limites sans valeur juridique."
+      },
+      "hazards": {
+        "full": "Cette carte ne remplace ni un bulletin de danger à jour ni ta propre évaluation sur place. Il peut y avoir un danger même là où elle n'affiche rien.",
+        "short": "Ne remplace pas un bulletin de danger à jour. Les zones vides peuvent aussi être dangereuses."
+      }
+    },
+    "names": {
+      "bavariaAerial": "Bavière : photo aérienne",
+      "bavariaTopographic": "Bavière : carte topographique",
+      "bavariaWebMap": "Bavière : carte web",
+      "bavariaReliefHillshade": "Bavière : relief (ombrage)",
+      "bavariaReliefCombined": "Bavière : relief (combiné)",
+      "bavariaHiking": "Bavière : itinéraires de randonnée",
+      "bavariaCycling": "Bavière : itinéraires cyclables",
+      "bavariaMountainbike": "Bavière : itinéraires Mountainbike",
+      "bavariaNatureReserves": "Bavière : réserves naturelles",
+      "bavariaLandscapeAreas": "Bavière : zones de protection du paysage",
+      "bavariaHabitats": "Bavière : sites de la directive Habitats",
+      "bavariaBirds": "Bavière : zones de protection des oiseaux",
+      "bavariaNationalParks": "Bavière : parcs nationaux",
+      "bavariaAvalanches": "Bavière : cadastre des avalanches",
+      "bavariaRockfall": "Bavière : chutes de pierres (indication de danger)",
+      "bavariaLandslides": "Bavière : glissements de terrain (indication de danger)"
     }
   },
   "mapLayersAdmin": {

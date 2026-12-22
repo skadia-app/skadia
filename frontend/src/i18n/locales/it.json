@@ -338,7 +338,7 @@
       "testRunning": "Caricamento di un riquadro…",
       "testImageAlt": "Riquadro caricato",
       "testImage": "L'indirizzo restituisce un'immagine (zoom {{z}}, colonna {{x}}, riga {{y}}). La prova usa la zona mostrata per ultima sulla mappa principale.",
-      "testImageArea": "L'indirizzo restituisce un'immagine (zoom {{z}}, colonna {{x}}, riga {{y}}). La prova usa il centro della zona della mappa.",
+      "testImageArea": "L'indirizzo restituisce un'immagine (zoom {{z}}, colonna {{x}}, riga {{y}}). La prova usa il centro della zona della mappa. L'immagine è vuota se la mappa lì non mostra nulla.",
       "testNoTile": "Il server non ha un riquadro per questa zona allo zoom {{z}} (stato {{status}}). Controlla lo zoom massimo o sposta la mappa principale nell'area coperta. Puoi salvare comunque.",
       "testNoTileArea": "Il server non ha un riquadro al centro della zona della mappa allo zoom {{z}} (stato {{status}}). Controlla la zona e i livelli di zoom. Puoi salvare comunque.",
       "testServerError": "Il server al momento non può rispondere alla richiesta (stato {{status}}). Riprova più tardi.",
@@ -351,6 +351,54 @@
       "helpTitle": "Quali indirizzi funzionano?",
       "helpTiles": "Server di riquadri: {z}, {x} e {y} indicano zoom, colonna e riga, {-y} una riga contata dal basso, {quadkey} una chiave del riquadro. Quando incolli un indirizzo da un altro programma di mappe, Skadia lo traduce per quanto possibile.",
       "helpWms": "Servizio cartografico (WMS): inserisci il nome del layer dopo LAYERS, per esempio:"
+    }
+  },
+  "mapLayerTemplates": {
+    "label": "Da un modello (facoltativo)",
+    "choose": "Scegli un modello…",
+    "group": "{{region}}: {{topic}}",
+    "hint": "Un modello compila i campi per una mappa ufficiale. Dopo puoi modificare tutto.",
+    "license": "Licenza:",
+    "source": "Fonte dei dati",
+    "checked": "verificato il {{date}}",
+    "regions": {
+      "bavaria": "Baviera"
+    },
+    "topics": {
+      "base": "Mappe base",
+      "relief": "Rilievo",
+      "routes": "Percorsi",
+      "nature": "Aree protette",
+      "hazards": "Pericoli naturali"
+    },
+    "httpsOnly": "Questo servizio fornisce mappe solo a pagine con HTTPS. Hai aperto Skadia senza HTTPS, quindi questa mappa resta vuota.",
+    "notes": {
+      "nature": {
+        "full": "I confini non sono giuridicamente vincolanti. Informazioni vincolanti sono fornite dall'autorità competente per la tutela della natura.",
+        "short": "Confini senza valore giuridico."
+      },
+      "hazards": {
+        "full": "Questa mappa non sostituisce un bollettino di pericolo aggiornato né la tua valutazione sul posto. Può esserci pericolo anche dove non mostra nulla.",
+        "short": "Non sostituisce un bollettino di pericolo aggiornato. Anche le zone vuote possono essere pericolose."
+      }
+    },
+    "names": {
+      "bavariaAerial": "Baviera: foto aerea",
+      "bavariaTopographic": "Baviera: carta topografica",
+      "bavariaWebMap": "Baviera: mappa web",
+      "bavariaReliefHillshade": "Baviera: rilievo (ombreggiato)",
+      "bavariaReliefCombined": "Baviera: rilievo (combinato)",
+      "bavariaHiking": "Baviera: percorsi escursionistici",
+      "bavariaCycling": "Baviera: percorsi ciclabili",
+      "bavariaMountainbike": "Baviera: percorsi Mountainbike",
+      "bavariaNatureReserves": "Baviera: riserve naturali",
+      "bavariaLandscapeAreas": "Baviera: aree di protezione del paesaggio",
+      "bavariaHabitats": "Baviera: siti della direttiva Habitat",
+      "bavariaBirds": "Baviera: zone di protezione degli uccelli",
+      "bavariaNationalParks": "Baviera: parchi nazionali",
+      "bavariaAvalanches": "Baviera: catasto delle valanghe",
+      "bavariaRockfall": "Baviera: caduta massi (indicazione di pericolo)",
+      "bavariaLandslides": "Baviera: frane (indicazione di pericolo)"
     }
   },
   "mapLayersAdmin": {

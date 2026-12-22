@@ -9,6 +9,7 @@ import { ToastContainer } from '@/components/Toast'
 import { UserCustomLayersSection } from './UserCustomLayersSection'
 import type { UserMapLayer } from '@/api/mapLayers'
 import { ApiError } from '@/api/client'
+import { findMapLayerTemplate } from '@/lib/mapLayerTemplates'
 
 // ── Mocks ─────────────────────────────────────────────────────────────────────
 
@@ -58,6 +59,8 @@ function makeLayer(id: number, name: string): UserMapLayer {
     updated_at: '2025-01-01T00:00:00Z',
   }
 }
+
+const BAVARIA_AERIAL = 'https://wmtsod1.bayernwolke.de/wmts/by_dop/smerc/{z}/{x}/{y}'
 
 const ADMIN_SETTINGS_50 = {
   library: {
@@ -156,6 +159,29 @@ describe('UserCustomLayersSection', () => {
       expect(mockDeleteUserMapLayer).toHaveBeenCalled()
       expect(mockDeleteUserMapLayer.mock.calls[0][0]).toBe(1)
     })
+  })
+
+  it('fills a new layer from a template and stores it as an ordinary layer', async () => {
+    render(<UserCustomLayersSection />, { wrapper: makeWrapper() })
+    fireEvent.click(await screen.findByRole('button', { name: /Layer hinzufügen/ }))
+    fireEvent.change(screen.getByLabelText('Aus Vorlage (optional)'), { target: { value: 'bavariaAerial' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Speichern' }))
+
+    await waitFor(() => expect(mockCreateUserMapLayer).toHaveBeenCalledOnce())
+    expect(mockCreateUserMapLayer.mock.calls[0][0]).toEqual({
+      ...findMapLayerTemplate({ source_kind: 'raster_tiles', url_template: BAVARIA_AERIAL })?.layer,
+      name: 'Luftbild Bayern',
+      source_kind: 'raster_tiles',
+      style_url: undefined,
+      enabled: true,
+    })
+  })
+
+  it('offers templates only for new layers', async () => {
+    render(<UserCustomLayersSection />, { wrapper: makeWrapper() })
+    fireEvent.click((await screen.findAllByRole('button', { name: 'Bearbeiten' }))[0])
+    expect(screen.getByLabelText('Name')).toHaveValue('Layer A')
+    expect(screen.queryByLabelText('Aus Vorlage (optional)')).not.toBeInTheDocument()
   })
 
   it('409 duplicate name shows toast', async () => {

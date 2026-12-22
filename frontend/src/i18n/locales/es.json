@@ -338,7 +338,7 @@
       "testRunning": "Cargando una tesela…",
       "testImageAlt": "Tesela cargada",
       "testImage": "La dirección devuelve una imagen (zoom {{z}}, columna {{x}}, fila {{y}}). La prueba usa la zona que el mapa principal mostró por última vez.",
-      "testImageArea": "La dirección devuelve una imagen (zoom {{z}}, columna {{x}}, fila {{y}}). La prueba usa el centro de la zona del mapa.",
+      "testImageArea": "La dirección devuelve una imagen (zoom {{z}}, columna {{x}}, fila {{y}}). La prueba usa el centro de la zona del mapa. La imagen está vacía si el mapa no muestra nada allí.",
       "testNoTile": "El servidor no tiene ninguna tesela para esta zona con zoom {{z}} (estado {{status}}). Comprueba el zoom máximo o mueve el mapa principal a la región que cubre este mapa. Puedes guardar de todos modos.",
       "testNoTileArea": "El servidor no tiene ninguna tesela en el centro de la zona del mapa con zoom {{z}} (estado {{status}}). Comprueba la zona y los niveles de zoom. Puedes guardar de todos modos.",
       "testServerError": "El servidor no puede responder a la solicitud en este momento (estado {{status}}). Vuelve a intentarlo más tarde.",
@@ -351,6 +351,54 @@
       "helpTitle": "¿Qué direcciones funcionan?",
       "helpTiles": "Servidor de teselas: {z}, {x} e {y} representan el zoom, la columna y la fila; {-y}, una fila contada desde abajo; {quadkey}, una clave de tesela. Al pegar direcciones de otros programas de mapas, Skadia las traduce en la medida de lo posible.",
       "helpWms": "Servicio de mapas (WMS): indica el nombre de la capa después de LAYERS, por ejemplo:"
+    }
+  },
+  "mapLayerTemplates": {
+    "label": "A partir de una plantilla (opcional)",
+    "choose": "Elegir una plantilla…",
+    "group": "{{region}}: {{topic}}",
+    "hint": "Una plantilla rellena los campos de un mapa oficial. Después puedes cambiarlo todo.",
+    "license": "Licencia:",
+    "source": "Fuente de los datos",
+    "checked": "comprobado el {{date}}",
+    "regions": {
+      "bavaria": "Baviera"
+    },
+    "topics": {
+      "base": "Mapas base",
+      "relief": "Relieve",
+      "routes": "Rutas",
+      "nature": "Espacios protegidos",
+      "hazards": "Peligros naturales"
+    },
+    "httpsOnly": "Este servicio solo entrega mapas a páginas con HTTPS. Has abierto Skadia sin HTTPS, por eso este mapa queda vacío.",
+    "notes": {
+      "nature": {
+        "full": "Los límites no son jurídicamente vinculantes. La autoridad competente de conservación de la naturaleza ofrece información vinculante.",
+        "short": "Límites sin valor jurídico."
+      },
+      "hazards": {
+        "full": "Este mapa no sustituye un boletín de peligro actual ni tu propia valoración en el lugar. Puede haber peligro incluso donde no muestra nada.",
+        "short": "No sustituye un boletín de peligro actual. Las zonas vacías también pueden ser peligrosas."
+      }
+    },
+    "names": {
+      "bavariaAerial": "Baviera: imagen aérea",
+      "bavariaTopographic": "Baviera: mapa topográfico",
+      "bavariaWebMap": "Baviera: mapa web",
+      "bavariaReliefHillshade": "Baviera: relieve (sombreado)",
+      "bavariaReliefCombined": "Baviera: relieve (combinado)",
+      "bavariaHiking": "Baviera: rutas de senderismo",
+      "bavariaCycling": "Baviera: rutas ciclistas",
+      "bavariaMountainbike": "Baviera: rutas de Mountainbike",
+      "bavariaNatureReserves": "Baviera: reservas naturales",
+      "bavariaLandscapeAreas": "Baviera: áreas de protección del paisaje",
+      "bavariaHabitats": "Baviera: espacios de la Directiva Hábitats",
+      "bavariaBirds": "Baviera: zonas de protección de aves",
+      "bavariaNationalParks": "Baviera: parques nacionales",
+      "bavariaAvalanches": "Baviera: registro de aludes",
+      "bavariaRockfall": "Baviera: caída de rocas (indicación de peligro)",
+      "bavariaLandslides": "Baviera: deslizamientos (indicación de peligro)"
     }
   },
   "mapLayersAdmin": {
