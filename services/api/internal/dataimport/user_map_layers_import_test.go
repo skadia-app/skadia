@@ -518,3 +518,40 @@ func TestImportUserMapLayerWithKey(t *testing.T) {
 		t.Errorf("warnings %q", res.Warnings)
 	}
 }
+
+// An overlay with a time keeps it, and one that breaks a rule about the time is
+// skipped.
+func TestImportUserMapLayerTime(t *testing.T) {
+	pool := testDB(t)
+	userID := createTestUser(t, pool)
+	sourceUserID := uuid.New().String()
+	const address = "https://203.0.113.10/wms?TIME={time}&BBOX={bbox-epsg-3857}"
+	rows := []map[string]any{
+		{"id": 1, "name": "Synthetic Rain", "role": "overlay", "time_mode": "wms"},
+		{"id": 2, "name": "Synthetic Base", "role": "base", "time_mode": "wms"},
+		{"id": 3, "name": "Synthetic Mismatch", "role": "overlay", "time_mode": "none"},
+	}
+	for _, row := range rows {
+		row["user_id"], row["source_kind"], row["url_template"] = sourceUserID, "raster_tiles", address
+	}
+	zipPath := buildExportZip(t, zipBuildOpts{
+		sourceUserID: sourceUserID,
+		columns:      map[string][]string{"user_map_layers": {"id", "user_id", "role", "name", "source_kind", "url_template", "time_mode"}},
+		extraFiles:   map[string][]byte{"data/user_map_layers.json": mustMarshalJSON(t, rows)},
+	})
+	res, err := newEngine(pool).RunImport(context.Background(), ImportInput{Source: openZipSource(t, zipPath), TargetUserID: userID})
+	if err != nil {
+		t.Fatalf("RunImport: %v", err)
+	}
+	if got := strings.Count(strings.Join(res.Warnings, "\n"), "skipped (invalid time_mode"); got != 2 {
+		t.Errorf("%d layers skipped for their time, want 2: %q", got, res.Warnings)
+	}
+	var got string
+	if err := pool.QueryRow(context.Background(), `
+		SELECT string_agg(name || ' ' || time_mode || ' ' || url_template, '; ') FROM user_map_layers WHERE user_id = $1`, userID).Scan(&got); err != nil {
+		t.Fatal(err)
+	}
+	if want := "Synthetic Rain wms " + address; got != want {
+		t.Errorf("imported %q, want %q", got, want)
+	}
+}

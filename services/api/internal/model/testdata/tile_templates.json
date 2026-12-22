@@ -72,6 +72,30 @@
       "tiles": []
     },
     {
+      "name": "time between other parameters",
+      "template": "https://maps.example.org/wms?SERVICE=WMS&TIME={time}&BBOX={bbox-epsg-3857}",
+      "tiles": [
+        {
+          "z": 1,
+          "x": 1,
+          "y": 0,
+          "url": "https://maps.example.org/wms?SERVICE=WMS&BBOX=0,0,20037508.342789244,20037508.342789244"
+        }
+      ]
+    },
+    {
+      "name": "time as the first parameter, in lower case",
+      "template": "https://maps.example.org/wms?time={time}&bbox={bbox-epsg-3857}#now",
+      "tiles": [
+        {
+          "z": 1,
+          "x": 1,
+          "y": 0,
+          "url": "https://maps.example.org/wms?bbox=0,0,20037508.342789244,20037508.342789244#now"
+        }
+      ]
+    },
+    {
       "name": "high resolution suffix",
       "template": "https://tiles.example.org/{z}/{x}/{y}{ratio}.png",
       "tiles": [{ "z": 3, "x": 4, "y": 2, "url": "https://tiles.example.org/3/4/2.png" }]
@@ -113,6 +137,41 @@
     }
   ],
   "invalid": [
+    {
+      "name": "time without a map extent",
+      "template": "https://tiles.example.org/{z}/{x}/{y}.png?TIME={time}",
+      "code": "invalid_time_placeholder"
+    },
+    {
+      "name": "time in the path",
+      "template": "https://maps.example.org/{time}/wms?BBOX={bbox-epsg-3857}",
+      "code": "invalid_time_placeholder"
+    },
+    {
+      "name": "time as a part of a value",
+      "template": "https://maps.example.org/wms?TIME={time}/PT1H&BBOX={bbox-epsg-3857}",
+      "code": "invalid_time_placeholder"
+    },
+    {
+      "name": "time in another parameter",
+      "template": "https://maps.example.org/wms?DATE={time}&BBOX={bbox-epsg-3857}",
+      "code": "invalid_time_placeholder"
+    },
+    {
+      "name": "two times",
+      "template": "https://maps.example.org/wms?TIME={time}&time={time}&BBOX={bbox-epsg-3857}",
+      "code": "invalid_time_placeholder"
+    },
+    {
+      "name": "time next to a fixed one",
+      "template": "https://maps.example.org/wms?TIME=2026-01-01&TIME={time}&BBOX={bbox-epsg-3857}",
+      "code": "invalid_time_placeholder"
+    },
+    {
+      "name": "time only in the fragment",
+      "template": "https://maps.example.org/wms?BBOX={bbox-epsg-3857}#?TIME={time}",
+      "code": "invalid_time_placeholder"
+    },
     {
       "name": "addressing only in a fragment",
       "template": "https://tiles.example.org/tile#{z}/{x}/{y}",
