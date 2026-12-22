@@ -105,11 +105,6 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 	}
 	total := len(rows) - 1
 
-	// Detect locale for logging (aliases make both languages work transparently).
-	if _, ok := hdr["Activity ID"]; ok {
-		slog.Info("strava activities: detected English-language export")
-	}
-
 	slog.Info("strava activities: found rows", "count", total)
 
 	for i, row := range rows[1:] {
@@ -301,7 +296,7 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 		if len(fileBytes) > 0 {
 			// For FIT files, try multi-session parsing to handle multisport activities.
 			var parsedData *model.ActivityData
-			if format == "fit" && params.ImportService != nil {
+			if format == "fit" {
 				sessions, msParseErr := fitimport.ParseMultiSessionFIT(fileBytes, storedName)
 				if errors.Is(msParseErr, fitimport.ErrInvalidMultisport) {
 					tracker.Error(ctx, msParseErr)
@@ -454,16 +449,6 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 			tracker.SetFileHash(ctx, hashStr)
 			data.FileHash = hashStr
 			data.FileFormat = format
-		} else if filename != "" {
-			// File reading or decompression failed: generate a synthetic hash based on filename + timestamp
-			// so that InsertActivity() gets a FileHash that the download handler can detect
-			h := sha256.New()
-			h.Write([]byte(filename))
-			h.Write([]byte(startedAt.String()))
-			hashStr = hex.EncodeToString(h.Sum(nil))
-			// Mark this as a fallback hash: "-missing" suffix indicates file was not successfully retrieved
-			data.FileHash = hashStr + "-missing"
-			// Do not set FileFormat since we don't know it
 		}
 
 		// The coarsest and least reliable details fill what is still open.
@@ -917,11 +902,6 @@ func mergeActivityData(base, parsed *model.ActivityData) {
 	}
 	if parsed.IsCommute {
 		base.IsCommute = true
-	}
-
-	// UserProfileImport from FIT
-	if parsed.UserProfileImport != nil {
-		base.UserProfileImport = parsed.UserProfileImport
 	}
 }
 
