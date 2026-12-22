@@ -2215,6 +2215,39 @@ out="$(cd "$B2" && PATH="$BLINDGIT:$PATH" bash "$INSTALL" --doctor --offline 2>&
 check "effective hook directory: doctor healthy again" test "$rc" -eq 0
 check "effective hook directory: doctor reports the stubs in use" contains "$out" "ok    hook directory: git runs the stubs in $B2/.git/hooks"
 
+# Exercise a real /home <-> /var/home bind alias without mounting anything.
+# Set SETUP_TEST_TMP to a directory below either path to enable this case;
+# a fixture under /tmp has no such alias and is explicitly skipped.
+alias_hooks=''
+case "$B2" in
+  /home/*) alias_hooks="/var$B2/.git/hooks" ;;
+  /var/home/*) alias_hooks="${B2#/var}/.git/hooks" ;;
+esac
+if [[ -n $alias_hooks && -d $alias_hooks && $alias_hooks -ef $B2/.git/hooks &&
+      $alias_hooks/.. -ef $B2/.git &&
+      $(readlink -m -- "$alias_hooks") != "$(readlink -m -- "$B2/.git/hooks")" ]]; then
+  mkdir "$W/aliasgit"
+  cat >"$W/aliasgit/git" <<EOF
+#!/bin/sh
+case "\$*" in
+  *'rev-parse --path-format=absolute --git-path hooks')
+    : >"\$GUARD_TEST_HOOK_ALIAS_SEEN"
+    printf '%s\n' "\$GUARD_TEST_HOOK_ALIAS"; exit 0 ;;
+esac
+exec $(command -v git) "\$@"
+EOF
+  chmod +x "$W/aliasgit/git"
+  out="$(GUARD_TEST_HOOK_ALIAS="$alias_hooks" GUARD_TEST_HOOK_ALIAS_SEEN="$W/aliasgit/served" \
+    PATH="$W/aliasgit:$PATH" \
+    install_in "$B2" --doctor --offline 2>&1)" && rc=0 || rc=$?
+  check "effective hook directory: alias wrapper served the path" test -f "$W/aliasgit/served"
+  check "effective hook directory: physical bind alias accepted" test "$rc" -eq 0
+  check "effective hook directory: alias still uses checked stubs" contains "$out" \
+    "ok    hook directory: git runs the stubs in $B2/.git/hooks"
+else
+  printf 'SKIP  effective hook directory bind alias: no distinct normalized /home and /var/home fixture; set SETUP_TEST_TMP below a bind alias\n'
+fi
+
 # A checkout update does not edit the installed file. Use the same installer
 # with a private copy of its template so the checkout under test stays intact.
 upgrade="$(clone upgrade)"

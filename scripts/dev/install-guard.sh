@@ -556,7 +556,9 @@ inspect_directories() {
     else
       d='(git did not say)'
     fi
-    [[ $d == "$hook_dir" ]] || wrong_dirs+=("$d (seen from $wt)")
+    [[ $d == "$hook_dir" ]] ||
+      [[ -d $d && -d $hook_dir && $d -ef $hook_dir && $d/.. -ef $common_dir ]] ||
+      wrong_dirs+=("$d (seen from $wt)")
   done
 }
 
