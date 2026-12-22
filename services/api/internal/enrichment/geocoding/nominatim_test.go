@@ -2,6 +2,7 @@ package geocoding
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -68,13 +69,7 @@ func TestNominatimReverse_CityFallback(t *testing.T) {
 			}))
 			defer srv.Close()
 
-			// httptest.NewServer binds to 127.0.0.1, which the SSRF validator
-			// rejects by default. Opt in explicitly for these provider-shape
-			// tests — production admins use the same opt-in for in-cluster
-			// Photon/Nominatim mirrors.
-			bypassValidationForTest(t)
-
-			n := &Nominatim{BaseURL: srv.URL, Timeout: 2 * time.Second}
+			n := &Nominatim{BaseURL: publicEndpoint(t, srv), Timeout: 2 * time.Second}
 			// Loosen the process-wide 1-req/s bucket so consecutive
 			// subtests don't serialize on the limiter. withRelaxedLimiters
 			// restores the production default on t.Cleanup — critical for
@@ -104,9 +99,7 @@ func TestNominatimReverse_EmptyResponse(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	bypassValidationForTest(t)
-
-	n := &Nominatim{BaseURL: srv.URL, Timeout: 2 * time.Second}
+	n := &Nominatim{BaseURL: publicEndpoint(t, srv), Timeout: 2 * time.Second}
 	withRelaxedLimiters(t)
 	got, err := n.Reverse(context.Background(), 0, 0, "de")
 	if err != nil {
@@ -128,8 +121,9 @@ func TestNominatimReverse_RejectsPrivateBaseURL(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected SSRF-rejection error, got nil")
 	}
-	if !strings.Contains(err.Error(), "invalid geocoding base URL") {
-		t.Errorf("error %q should mention invalid base URL", err.Error())
+	// Rejected before the rate limiter, not only on connecting.
+	if !errors.Is(err, ErrInvalidBaseURL) || !strings.HasPrefix(err.Error(), "nominatim base url: ") {
+		t.Errorf("err = %v, want the base URL rejected", err)
 	}
 }
 
@@ -139,9 +133,7 @@ func TestNominatimReverse_HTTPError(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	bypassValidationForTest(t)
-
-	n := &Nominatim{BaseURL: srv.URL, Timeout: 2 * time.Second}
+	n := &Nominatim{BaseURL: publicEndpoint(t, srv), Timeout: 2 * time.Second}
 	withRelaxedLimiters(t)
 	_, err := n.Reverse(context.Background(), 1, 1, "de")
 	if err == nil {
@@ -161,9 +153,7 @@ func TestNominatimReverse_ErrorKeyBody(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	bypassValidationForTest(t)
-
-	n := &Nominatim{BaseURL: srv.URL, Timeout: 2 * time.Second}
+	n := &Nominatim{BaseURL: publicEndpoint(t, srv), Timeout: 2 * time.Second}
 	withRelaxedLimiters(t)
 	got, err := n.Reverse(context.Background(), 1, 1, "de")
 	if err != nil {
@@ -186,11 +176,9 @@ func TestNominatimReverse_BaseURLWithFragment(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	bypassValidationForTest(t)
-
 	// Admin-pasted URL including a fragment — previously the naive concat
 	// produced "…/reverse#frag?lat=…" which servers dropped entirely.
-	n := &Nominatim{BaseURL: srv.URL + "/reverse#section", Timeout: 2 * time.Second}
+	n := &Nominatim{BaseURL: publicEndpoint(t, srv) + "/reverse#section", Timeout: 2 * time.Second}
 	withRelaxedLimiters(t)
 	got, err := n.Reverse(context.Background(), 48.2, 16.37, "de")
 	if err != nil {

@@ -5805,7 +5805,7 @@
       "providerLabel": "Servicio",
       "privacyNotice": "Si se activa, las coordenadas de inicio (redondeadas a unos 75-110 m) se envían al servicio externo. Solo en actividades donde los datos OSM locales no proporcionan ciudad.",
       "urlLabel": "URL del servidor (opcional)",
-      "urlHelp": "Dejar vacío para el servicio público. Usa un valor propio solo con reverse proxy o self-hosting.",
+      "urlHelp": "Dejar vacío para el servicio público. Usa un valor propio solo con reverse proxy o self-hosting. El servidor debe ser accesible en una dirección pública.",
       "timeoutLabel": "Tiempo de espera",
       "timeoutUnit": "segundos",
       "attribution": "Datos © colaboradores de OpenStreetMap (ODbL).",

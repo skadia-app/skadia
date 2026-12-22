@@ -52,7 +52,7 @@ func (p *Photon) Reverse(ctx context.Context, lat, lng float64, lang string) (*R
 	if base == "" {
 		base = defaultPhotonURL
 	}
-	// SSRF guard: see nominatim.go — same rule applies.
+	// Same check as in nominatim.go.
 	if err := ValidateBaseURL(p.BaseURL); err != nil {
 		return nil, fmt.Errorf("photon base url: %w", err)
 	}
@@ -95,11 +95,7 @@ func (p *Photon) Reverse(ctx context.Context, lat, lng float64, lang string) (*R
 
 	client := p.Client
 	if client == nil {
-		timeout := p.Timeout
-		if timeout <= 0 {
-			timeout = 5 * time.Second
-		}
-		client = &http.Client{Timeout: timeout}
+		client = defaultClient(p.BaseURL, p.Timeout)
 	}
 
 	resp, err := client.Do(req)

@@ -1,19 +1,15 @@
 package geocoding
 
-import "testing"
+import (
+	"net/http/httptest"
+	"testing"
+)
 
-// bypassValidationForTest disables the SSRF validator for the duration of a
-// test. Provider tests need this because httptest.NewServer binds to
-// 127.0.0.1, which the validator rejects in production. Automatically
-// restored via t.Cleanup so tests stay isolated.
-//
-// Prefer this over building per-test public-looking DNS entries or custom
-// Listeners: the validator is exercised directly in validate_test.go, so the
-// provider tests can trust that layer without re-testing it.
-func bypassValidationForTest(t *testing.T) {
+// publicEndpoint returns a base URL that leads to srv through
+// endpointTransport, with a public address: the address check would reject
+// that of srv, 127.0.0.1.
+func publicEndpoint(t *testing.T, srv *httptest.Server) string {
 	t.Helper()
-	validationBypassForTest.Store(true)
-	t.Cleanup(func() {
-		validationBypassForTest.Store(false)
-	})
+	useEndpointLookup(t, srv, func(string) []string { return []string{"45.33.0.10"} })
+	return "http://geo.example"
 }

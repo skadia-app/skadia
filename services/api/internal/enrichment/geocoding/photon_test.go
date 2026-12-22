@@ -2,6 +2,7 @@ package geocoding
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -26,10 +27,7 @@ func TestPhotonReverse_FirstFeature(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	// httptest binds to 127.0.0.1 — opt in to bypass the SSRF validator.
-	bypassValidationForTest(t)
-
-	p := &Photon{BaseURL: srv.URL, Timeout: 2 * time.Second}
+	p := &Photon{BaseURL: publicEndpoint(t, srv), Timeout: 2 * time.Second}
 	withRelaxedLimiters(t)
 	got, err := p.Reverse(context.Background(), 47.8, 13.04, "de")
 	if err != nil {
@@ -54,9 +52,7 @@ func TestPhotonReverse_CityFallsBackToCounty(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	bypassValidationForTest(t)
-
-	p := &Photon{BaseURL: srv.URL, Timeout: 2 * time.Second}
+	p := &Photon{BaseURL: publicEndpoint(t, srv), Timeout: 2 * time.Second}
 	withRelaxedLimiters(t)
 	got, err := p.Reverse(context.Background(), 47.2, 11.9, "de")
 	if err != nil {
@@ -76,8 +72,9 @@ func TestPhotonReverse_RejectsPrivateBaseURL(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected SSRF-rejection error for AWS metadata URL, got nil")
 	}
-	if !strings.Contains(err.Error(), "invalid geocoding base URL") {
-		t.Errorf("error %q should mention invalid base URL", err.Error())
+	// Rejected before the rate limiter, not only on connecting.
+	if !errors.Is(err, ErrInvalidBaseURL) || !strings.HasPrefix(err.Error(), "photon base url: ") {
+		t.Errorf("err = %v, want the base URL rejected", err)
 	}
 }
 
@@ -87,9 +84,7 @@ func TestPhotonReverse_NoFeatures(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	bypassValidationForTest(t)
-
-	p := &Photon{BaseURL: srv.URL, Timeout: 2 * time.Second}
+	p := &Photon{BaseURL: publicEndpoint(t, srv), Timeout: 2 * time.Second}
 	withRelaxedLimiters(t)
 	got, err := p.Reverse(context.Background(), 0, 0, "de")
 	if err != nil {
@@ -112,8 +107,6 @@ func TestPhotonReverse_RateLimiterWaits(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	bypassValidationForTest(t)
-
 	// Swap in a strict 1 req/s bucket for the duration of this test and
 	// restore the production defaults on cleanup.
 	origLimit := photonLimiter.Limit()
@@ -125,7 +118,7 @@ func TestPhotonReverse_RateLimiterWaits(t *testing.T) {
 		photonLimiter.SetBurst(origBurst)
 	})
 
-	p := &Photon{BaseURL: srv.URL, Timeout: 2 * time.Second}
+	p := &Photon{BaseURL: publicEndpoint(t, srv), Timeout: 2 * time.Second}
 
 	// Drain the bucket: first call consumes the sole token.
 	if _, err := p.Reverse(context.Background(), 1, 1, "de"); err != nil {
@@ -164,9 +157,7 @@ func TestPhotonReverse_BaseURLWithFragment(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	bypassValidationForTest(t)
-
-	p := &Photon{BaseURL: srv.URL + "/reverse#frag", Timeout: 2 * time.Second}
+	p := &Photon{BaseURL: publicEndpoint(t, srv) + "/reverse#frag", Timeout: 2 * time.Second}
 	withRelaxedLimiters(t)
 	got, err := p.Reverse(context.Background(), 47.2, 11.4, "de")
 	if err != nil {

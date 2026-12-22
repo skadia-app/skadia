@@ -61,8 +61,8 @@ func (n *Nominatim) Reverse(ctx context.Context, lat, lng float64, lang string) 
 	if base == "" {
 		base = defaultNominatimURL
 	}
-	// SSRF guard: reject loopback / RFC1918 / link-local / *.local hosts.
-	// Empty BaseURL is fine — it's replaced by the public default above.
+	// A user's endpoint must not lead into the instance's own network;
+	// defaultClient checks the address again on every connection.
 	if err := ValidateBaseURL(n.BaseURL); err != nil {
 		return nil, fmt.Errorf("nominatim base url: %w", err)
 	}
@@ -102,11 +102,7 @@ func (n *Nominatim) Reverse(ctx context.Context, lat, lng float64, lang string) 
 
 	client := n.Client
 	if client == nil {
-		timeout := n.Timeout
-		if timeout <= 0 {
-			timeout = 5 * time.Second
-		}
-		client = &http.Client{Timeout: timeout}
+		client = defaultClient(n.BaseURL, n.Timeout)
 	}
 
 	resp, err := client.Do(req)

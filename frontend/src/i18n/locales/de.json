@@ -5805,7 +5805,7 @@
       "providerLabel": "Dienst",
       "privacyNotice": "Wenn aktiviert, werden Start-Koordinaten (auf ca. 75–110 m gerundet) an den externen Dienst übermittelt. Nur bei Aktivitäten, für die lokale OSM-Daten keine Stadt liefern.",
       "urlLabel": "Server-URL (optional)",
-      "urlHelp": "Leer lassen für den öffentlichen Dienst. Eigener Wert nur bei Reverse-Proxy oder Self-Hosting nötig.",
+      "urlHelp": "Leer lassen für den öffentlichen Dienst. Eigener Wert nur bei Reverse-Proxy oder Self-Hosting nötig. Der Server muss unter einer öffentlichen Adresse erreichbar sein.",
       "timeoutLabel": "Zeitüberschreitung",
       "timeoutUnit": "Sekunden",
       "attribution": "Daten © OpenStreetMap-Mitwirkende (ODbL).",
