@@ -194,11 +194,11 @@ func (l *garminActivityLinks) resolve(ctx context.Context, params ImportParams, 
 	if len(sessions) != 1 || sessions[0].SportType == "multisport" || holder.SportType == "multisport" {
 		return 0, nil
 	}
-	existing, err := findExistingActivityFile(ctx, params.DB, params.UserID, raw, sessions)
+	matches, err := importer.MatchesActivityRecording(ctx, params.DB, params.UserID, holder.ID, raw, sessions[0])
 	if err != nil {
 		return 0, err
 	}
-	if existing == holder.ID {
+	if matches {
 		return id, nil
 	}
 	return 0, nil
@@ -220,7 +220,7 @@ func (l *garminActivityLinks) store(ctx context.Context, params ImportParams) er
 	return errors.Join(errs...)
 }
 
-func findExistingActivityFile(ctx context.Context, db *database.DB, user string, raw []byte, sessions []*model.ActivityData) (string, error) {
+func findExistingActivityFile(ctx context.Context, db *database.DB, user string, raw []byte, sessions []*model.ActivityData, garminID int64) (string, error) {
 	if len(sessions) != 1 || sessions[0].SportType == "multisport" {
 		hash := recordingHash(raw)
 		holder, err := db.FindMultisportRecording(ctx, &model.Activity{UserID: user, FileHash: &hash})
@@ -229,7 +229,7 @@ func findExistingActivityFile(ctx context.Context, db *database.DB, user string,
 		}
 		return holder.ID, nil
 	}
-	match, err := importer.CheckTier1(ctx, db, user, raw, sessions[0], 0, 0, 0)
+	match, err := importer.CheckTier1(ctx, db, user, raw, sessions[0], garminID, 0, 0)
 	if err != nil || match == nil {
 		return "", err
 	}
@@ -251,6 +251,9 @@ func CountExistingActivityFiles(ctx context.Context, db *database.DB, user strin
 	}
 	reader := activityArchiveReader{source: src}
 	defer reader.close()
+	// With no observed candidates or claims, resolve can only return an ID
+	// proved against an existing holder. Summaries alone never add a count.
+	links := garminActivityLinks{summaries: loadActivitySummaryIndex(src, &ImportResult{}).byStartTime}
 	count := 0
 	for _, file := range files {
 		if err := ctx.Err(); err != nil {
@@ -264,7 +267,11 @@ func CountExistingActivityFiles(ctx context.Context, db *database.DB, user strin
 		if err != nil || len(sessions) == 0 {
 			continue
 		}
-		id, err := findExistingActivityFile(ctx, db, user, raw, sessions)
+		garminID, err := links.resolve(ctx, ImportParams{DB: db, UserID: user}, raw, sessions)
+		if err != nil {
+			return count, err
+		}
+		id, err := findExistingActivityFile(ctx, db, user, raw, sessions, garminID)
 		if err != nil {
 			return count, err
 		}

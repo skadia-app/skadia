@@ -38,6 +38,7 @@ type ActivityResult struct {
 	Status                string          // "created" | "enriched" | "replaced" | "skipped"
 	PlatformIDsBackfilled []string        // e.g. ["strava_activity_id"]
 	ResumeStorage         bool            // The original failed to link on the first attempt.
+	ProtectedRecording    bool            // A derived result or recording container must remain unchanged.
 	PostProcessRequired   bool            // true when imported child data must be written for this result
 	Stored                *model.Activity // the activity as it was before this import, nil for a new one
 }

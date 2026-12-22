@@ -264,33 +264,281 @@ func TestGarminActivityPreviewCountsFilesAndKeepsProvenMatches(t *testing.T) {
 	}
 }
 
-func TestGarminHeldIdentityAcceptsIndependentSingleTrackProof(t *testing.T) {
-	db, user := garminGearTestDB(t)
-	start := time.Date(2026, 6, 20, 8, 0, 0, 0, time.UTC)
-	var holder string
-	if err := db.Pool.QueryRow(t.Context(), `INSERT INTO activities(user_id,sport_type,started_at,garmin_activity_id,file_hash) VALUES($1,'cycling',$2,980001,$3) RETURNING id`, user, start, recordingHash([]byte("older FIT representation"))).Scan(&holder); err != nil {
-		t.Fatal(err)
-	}
+func identityGPSRecording(start time.Time, latitudeOffset float64) ([]byte, []model.StreamPoint) {
 	var streams []model.StreamPoint
 	var points string
 	for i := range 12 {
 		at := start.Add(time.Duration(i) * 10 * time.Second)
-		lat, lon := 47+float64(i)*.001, 11+float64(i)*.001
+		lat, lon := 47+latitudeOffset+float64(i)*.001, 11+float64(i)*.001
 		streams = append(streams, model.StreamPoint{Time: at, Lat: &lat, Lng: &lon})
-		points += fmt.Sprintf(`<trkpt lat="%.6f" lon="%.6f"><time>%s</time></trkpt>`, lat, lon, at.Add(5*time.Second).Format(time.RFC3339))
+		points += fmt.Sprintf(`<trkpt lat="%.6f" lon="%.6f"><time>%s</time></trkpt>`, lat, lon, at.Format(time.RFC3339))
 	}
-	if err := db.InsertStreams(t.Context(), holder, streams); err != nil {
+	return []byte(`<?xml version="1.0"?><gpx version="1.1"><trk><type>cycling</type><trkseg>` + points + `</trkseg></trk></gpx>`), streams
+}
+
+func TestGarminHeldIdentityAcceptsIndependentSingleTrackProof(t *testing.T) {
+	for _, displayOffset := range []time.Duration{0, 90 * time.Second} {
+		t.Run(displayOffset.String(), func(t *testing.T) {
+			db, user := garminGearTestDB(t)
+			ctx := t.Context()
+			start := time.Date(2026, 6, 20, 8, 0, 0, 0, time.UTC)
+			oldHash := recordingHash([]byte("older FIT representation"))
+			var holder string
+			if err := db.Pool.QueryRow(ctx, `INSERT INTO activities(user_id,sport_type,parsed_sport_type,started_at,ended_at,garmin_activity_id,file_hash) VALUES($1,'cycling','cycling',$2,$3,980001,$4) RETURNING id`, user, start.Add(displayOffset), start.Add(110*time.Second), oldHash).Scan(&holder); err != nil {
+				t.Fatal(err)
+			}
+			_, streams := identityGPSRecording(start, 0)
+			if err := db.InsertStreams(ctx, holder, streams); err != nil {
+				t.Fatal(err)
+			}
+			raw, _ := identityGPSRecording(start.Add(5*time.Second), 0)
+			sessions, _, err := parseGarminActivityFile(raw, "same.gpx", nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			links := newIdentityLinks(start, 980001)
+			params := ImportParams{DB: db, UserID: user}
+			if got, err := links.resolve(ctx, params, raw, sessions); err != nil || got != 980001 {
+				t.Fatalf("independent raw GPS proof: id=%d err=%v", got, err)
+			}
+			src := identityArchive(t, []identityArchiveEntry{{"same.gpx", raw}})
+			writeGarminCourseFixture(t, src.Dir, filepath.Join("DI_CONNECT", "DI-Connect-Fitness", "athlete_summarizedActivities.json"), fmt.Sprintf(`[{"summarizedActivitiesExport":[{"activityId":980001,"startTimeGmt":%d}]}]`, start.UnixMilli()))
+			if got, err := CountExistingActivityFiles(ctx, db, user, src); err != nil || got != 1 {
+				t.Fatalf("trimmed preview=%d err=%v, want1", got, err)
+			}
+			svc := importer.NewService(db, nil, nil)
+			t.Cleanup(svc.Close)
+			params.Source, params.ImportService = src, svc
+			params.Options.ConflictStrategy = importer.StrategySkip
+			result, err := (&ActivitiesImporter{}).Import(ctx, params)
+			if err != nil || len(result.Errors) != 0 || result.Imported != 0 || result.Skipped != 1 {
+				t.Fatalf("trimmed import=%+v err=%v", result, err)
+			}
+			var count int
+			if err := db.Pool.QueryRow(ctx, `SELECT count(*) FROM activities WHERE user_id=$1`, user).Scan(&count); err != nil || count != 1 {
+				t.Fatalf("trimmed row count=%d err=%v", count, err)
+			}
+			stored, err := db.GetActivity(ctx, holder)
+			if err != nil || stored == nil || !stored.StartedAt.Equal(start.Add(displayOffset)) || stored.FileHash == nil || *stored.FileHash != oldHash || stored.GarminActivityID == nil || *stored.GarminActivityID != 980001 {
+				t.Fatalf("trim or original identity changed: %+v err=%v", stored, err)
+			}
+			for _, other := range []struct {
+				name           string
+				delay          time.Duration
+				latitudeOffset float64
+			}{{"other day", 24 * time.Hour, 0}, {"other track", 0, .25}} {
+				otherStart := start.Add(other.delay)
+				otherRaw, _ := identityGPSRecording(otherStart, other.latitudeOffset)
+				otherSessions, _, err := parseGarminActivityFile(otherRaw, "other.gpx", nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				otherLinks := newIdentityLinks(otherStart, 980001)
+				if got, err := otherLinks.resolve(ctx, params, otherRaw, otherSessions); err != nil || got != 0 {
+					t.Fatalf("%s borrowed identity: id=%d err=%v", other.name, got, err)
+				}
+			}
+			// An actual original-file owner wins even when both routes coincide.
+			if _, err := db.Pool.Exec(ctx, `INSERT INTO activities(user_id,sport_type,started_at,file_hash) VALUES($1,'cycling',$2,$3)`, user, start, recordingHash(raw)); err != nil {
+				t.Fatal(err)
+			}
+			if got, err := links.resolve(ctx, params, raw, sessions); err != nil || got != 0 {
+				t.Fatalf("another original's hash lost priority: id=%d err=%v", got, err)
+			}
+		})
+	}
+}
+
+func TestGarminImportKeepsDistinctRideAtTrimmedDisplayStart(t *testing.T) {
+	db, user := garminGearTestDB(t)
+	ctx := t.Context()
+	start := time.Date(2026, 6, 20, 8, 0, 0, 0, time.UTC)
+	displayStart := start.Add(90 * time.Second)
+	oldHash := recordingHash([]byte("older FIT representation"))
+	var holder string
+	if err := db.Pool.QueryRow(ctx, `INSERT INTO activities(user_id,sport_type,parsed_sport_type,started_at,ended_at,garmin_activity_id,file_hash) VALUES($1,'cycling','cycling',$2,$3,980001,$4) RETURNING id`, user, displayStart, start.Add(110*time.Second), oldHash).Scan(&holder); err != nil {
 		t.Fatal(err)
 	}
-	raw := []byte(`<?xml version="1.0"?><gpx version="1.1"><trk><trkseg>` + points + `</trkseg></trk></gpx>`)
+	_, streams := identityGPSRecording(start, 0)
+	if err := db.InsertStreams(ctx, holder, streams); err != nil {
+		t.Fatal(err)
+	}
+	snapshot := func() string {
+		var value string
+		if err := db.Pool.QueryRow(ctx, `SELECT jsonb_build_object(
+			'activity',to_jsonb(a),
+			'streams',(SELECT jsonb_agg(to_jsonb(s) ORDER BY time) FROM activity_streams s WHERE activity_id=a.id))::text
+			FROM activities a WHERE a.id=$1 AND a.user_id=$2`, holder, user).Scan(&value); err != nil {
+			t.Fatal(err)
+		}
+		return value
+	}
+	before := snapshot()
+	// The later recording starts exactly at the old one's edited display
+	// start and follows the same route, but its physical start is different.
+	raw, _ := identityGPSRecording(displayStart, 0)
+	sessions, _, err := parseGarminActivityFile(raw, "later.gpx", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	links := newIdentityLinks(displayStart, 980001)
+	if got, err := links.resolve(ctx, ImportParams{DB: db, UserID: user}, raw, sessions); err != nil || got != 0 {
+		t.Fatalf("later recording borrowed the held identity: id=%d err=%v", got, err)
+	}
+	if match, err := importer.CheckTier1(ctx, db, user, raw, sessions[0], 0, 0, 0); err != nil || match != nil {
+		t.Fatalf("later recording matched trimmed original: match=%+v err=%v", match, err)
+	}
+	src := identityArchive(t, []identityArchiveEntry{{"later.gpx", raw}})
+	writeGarminCourseFixture(t, src.Dir, filepath.Join("DI_CONNECT", "DI-Connect-Fitness", "athlete_summarizedActivities.json"), fmt.Sprintf(`[{"summarizedActivitiesExport":[{"activityId":980001,"startTimeGmt":%d,"activityType":"road_biking"}]}]`, displayStart.UnixMilli()))
+	if got, err := CountExistingActivityFiles(ctx, db, user, src); err != nil || got != 0 {
+		t.Fatalf("later recording preview=%d err=%v, want0", got, err)
+	}
+	svc := importer.NewService(db, nil, nil)
+	svc.Stage1Deps = &enrichment.Stage1Deps{Weather: noopWeatherFetcher{}, Geocoder: noopReverseGeocoder{}}
+	t.Cleanup(svc.Close)
+	result, err := (&ActivitiesImporter{}).Import(ctx, ImportParams{Source: src, DB: db, UserID: user, ImportService: svc, Options: importer.ImportOptions{ConflictStrategy: importer.StrategyReplaceAll}})
+	if err != nil || len(result.Errors) != 0 || result.Imported != 1 || result.Skipped != 0 {
+		t.Fatalf("later recording import=%+v err=%v", result, err)
+	}
+	if snapshot() != before {
+		t.Fatal("import changed the trimmed original, its identity or raw streams")
+	}
+	var count, claims, newOriginals int
+	if err := db.Pool.QueryRow(ctx, `SELECT count(*),count(*) FILTER(WHERE garmin_activity_id=980001),count(*) FILTER(WHERE id<>$2 AND file_hash=$3 AND garmin_activity_id IS NULL) FROM activities WHERE user_id=$1`, user, holder, recordingHash(raw)).Scan(&count, &claims, &newOriginals); err != nil {
+		t.Fatal(err)
+	}
+	if count != 2 || claims != 1 || newOriginals != 1 {
+		t.Fatalf("rows/old ID/new original=%d/%d/%d, want2/1/1", count, claims, newOriginals)
+	}
+}
+
+func TestGarminUntrimmedGPSIdentityKeepsDelayedFixTolerance(t *testing.T) {
+	db, user := garminGearTestDB(t)
+	ctx := t.Context()
+	start := time.Date(2026, 6, 20, 8, 0, 0, 0, time.UTC)
+	var holder string
+	if err := db.Pool.QueryRow(ctx, `INSERT INTO activities(user_id,sport_type,started_at) VALUES($1,'cycling',$2) RETURNING id`, user, start).Scan(&holder); err != nil {
+		t.Fatal(err)
+	}
+	_, streams := identityGPSRecording(start.Add(90*time.Second), 0)
+	if err := db.InsertStreams(ctx, holder, streams); err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := identityGPSRecording(start.Add(5*time.Second), 0)
 	sessions, _, err := parseGarminActivityFile(raw, "same.gpx", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	links := newIdentityLinks(start, 980001)
-	got, err := links.resolve(t.Context(), ImportParams{DB: db, UserID: user}, raw, sessions)
-	if err != nil || got != 980001 {
-		t.Fatalf("independent cross-format GPS proof: id=%d err=%v", got, err)
+	match, err := importer.CheckTier1(ctx, db, user, raw, sessions[0], 0, 0, 0)
+	if err != nil || match == nil || match.ExistingActivityID != holder {
+		t.Fatalf("untrimmed duplicate=%+v err=%v, want %s", match, err, holder)
+	}
+}
+
+func TestGarminImportPreservesFusionResults(t *testing.T) {
+	for _, exactResultFile := range []bool{false, true} {
+		t.Run(fmt.Sprintf("result_hash_%t", exactResultFile), func(t *testing.T) {
+			db, user := garminGearTestDB(t)
+			ctx := t.Context()
+			start := time.Date(2026, 6, 20, 8, 0, 0, 0, time.UTC)
+			raw, streams := identityGPSRecording(start, 0)
+			seed := func(at time.Time, hash, name string) string {
+				var id string
+				if err := db.Pool.QueryRow(ctx, `INSERT INTO activities(user_id,sport_type,parsed_sport_type,started_at,ended_at,elapsed_time_s,file_hash,title,original_file_format,original_filename) VALUES($1,'cycling','cycling',$2,$3,110,$4,$5,'fit','recording.fit') RETURNING id`, user, at, at.Add(110*time.Second), hash, name).Scan(&id); err != nil {
+					t.Fatal(err)
+				}
+				return id
+			}
+			source := seed(start.Add(5*time.Second), recordingHash([]byte("bicycle original")), "Bicycle original")
+			second := seed(start.Add(6*time.Second), recordingHash([]byte("sensor original")), "Sensor original")
+			resultHash := recordingHash([]byte("combined original"))
+			if exactResultFile {
+				resultHash = recordingHash(raw)
+			}
+			merged := seed(start, resultHash, "Combined recording")
+			for _, id := range []string{source, merged} {
+				if err := db.InsertStreams(ctx, id, streams); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := db.InsertSensors(ctx, merged, []model.SensorRecord{{DeviceIndex: 1, SourceType: "antplus", ProductName: "Combined sensor"}}); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := db.Pool.Exec(ctx, `INSERT INTO activity_fusion_memberships(merged_id,source_id,field_key,user_id) VALUES($1,$2,'_',$4),($1,$3,'_',$4)`, merged, source, second, user); err != nil {
+				t.Fatal(err)
+			}
+			// The merged result is closer, but discovery must return its original.
+			candidates, err := db.FindActivitiesByTimeRange(ctx, user, start.Add(-time.Minute), start.Add(time.Minute), "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(candidates) != 2 || candidates[0].ID != source {
+				t.Fatalf("original candidates=%+v", candidates)
+			}
+			sessions, _, err := parseGarminActivityFile(raw, "same.gpx", nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			match, err := importer.CheckTier1(ctx, db, user, raw, sessions[0], 0, 0, 0)
+			wantID := source
+			if exactResultFile {
+				wantID = merged
+			}
+			if err != nil || match == nil || match.ExistingActivityID != wantID {
+				t.Fatalf("duplicate=%+v err=%v want=%s", match, err, wantID)
+			}
+			snapshot := func() string {
+				var value string
+				if err := db.Pool.QueryRow(ctx, `SELECT jsonb_build_object(
+					'activity',to_jsonb(a),
+					'streams',(SELECT jsonb_agg(to_jsonb(s) ORDER BY time) FROM activity_streams s WHERE activity_id=a.id),
+					'sensors',(SELECT jsonb_agg(to_jsonb(s) ORDER BY id) FROM activity_sensors s WHERE activity_id=a.id),
+					'memberships',(SELECT jsonb_agg(to_jsonb(m) ORDER BY source_id,field_key) FROM activity_fusion_memberships m WHERE merged_id=a.id),
+					'gear',(SELECT jsonb_agg(to_jsonb(g) ORDER BY id) FROM activity_gear_assignments g WHERE activity_id=a.id))::text
+					FROM activities a WHERE a.id=$1 AND a.user_id=$2`, merged, user).Scan(&value); err != nil {
+					t.Fatal(err)
+				}
+				return value
+			}
+			before := snapshot()
+			bike, err := db.CreateGear(ctx, user, &model.GearCreate{Name: "Summary bicycle", Type: "bike"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := db.SetGearGarminID(ctx, bike.ID, "1111aaaa-1111-1111-1111-111111111111"); err != nil {
+				t.Fatal(err)
+			}
+			src := identityArchive(t, []identityArchiveEntry{{"same.gpx", raw}})
+			writeGarminCourseFixture(t, src.Dir, filepath.Join("DI_CONNECT", "DI-Connect-Fitness", "athlete_summarizedActivities.json"), fmt.Sprintf(`[{"summarizedActivitiesExport":[{"activityId":980001,"startTimeGmt":%d,"activityType":"road_biking"}]}]`, start.UnixMilli()))
+			writeGarminCourseFixture(t, src.Dir, filepath.Join("DI_CONNECT", "DI-Connect-Fitness", "athlete_gear.json"), `[{"gearDTOS":[{"gearPk":401,"uuid":"1111aaaa-1111-1111-1111-111111111111"}],"gearActivityDTOs":{"401":[{"activityId":980001,"gearPk":401}]}}]`)
+			if got, err := CountExistingActivityFiles(ctx, db, user, src); err != nil || got != 1 {
+				t.Fatalf("fusion preview=%d err=%v", got, err)
+			}
+			svc := importer.NewService(db, nil, nil)
+			svc.Stage1Deps = &enrichment.Stage1Deps{Weather: noopWeatherFetcher{}, Geocoder: noopReverseGeocoder{}}
+			t.Cleanup(svc.Close)
+			result, err := (&ActivitiesImporter{}).Import(ctx, ImportParams{Source: src, DB: db, UserID: user, ImportService: svc, Options: importer.ImportOptions{ConflictStrategy: importer.StrategyReplaceAll}})
+			if err != nil || len(result.Errors) != 0 || result.Imported != 0 || result.Skipped != 1 {
+				t.Fatalf("fusion import=%+v err=%v", result, err)
+			}
+			if after := snapshot(); after != before {
+				t.Fatal("import changed the fusion result, its original, streams, sensors, memberships or gear")
+			}
+			var rows, claimed, queued int
+			if err := db.Pool.QueryRow(ctx, `SELECT count(*),count(*) FILTER(WHERE garmin_activity_id=980001) FROM activities WHERE user_id=$1`, user).Scan(&rows, &claimed); err != nil {
+				t.Fatal(err)
+			}
+			if err := db.Pool.QueryRow(ctx, `SELECT count(*) FROM import_queue WHERE user_id=$1 AND metadata->>'activity_id'=$2`, user, merged).Scan(&queued); err != nil {
+				t.Fatal(err)
+			}
+			wantClaims := 1
+			if exactResultFile {
+				wantClaims = 0
+			}
+			if rows != 3 || claimed != wantClaims || queued != 0 {
+				t.Fatalf("rows/claims/merged queue=%d/%d/%d", rows, claimed, queued)
+			}
+		})
 	}
 }
 

@@ -972,13 +972,23 @@ func (s *Service) processDuplicate(ctx context.Context, userID, id string, data 
 	if meta.ParentID != "" && (existing.ParentID == nil || *existing.ParentID != meta.ParentID) {
 		return nil, fmt.Errorf("session belongs to a different recording")
 	}
+	fusionResult, err := s.DB.IsFusionResult(ctx, userID, id)
+	if err != nil {
+		return nil, fmt.Errorf("check fusion result: %w", err)
+	}
+	if fusionResult {
+		result.ProtectedRecording = true
+		return result, nil
+	}
 	// An individual export identifies the child, never the whole recording.
 	// Keep its original, platform IDs and membership intact, even on replace.
 	if meta.ParentID == "" && existing.ParentID != nil {
+		result.ProtectedRecording = true
 		return result, nil
 	}
 	if meta.ParentID == "" && existing.SportType == "multisport" {
 		if existing.ImportPendingHash == nil || *existing.ImportPendingHash != data.FileHash {
+			result.ProtectedRecording = true
 			return result, nil
 		}
 		standalone, err := s.DB.IsStandaloneImport(ctx, userID, id)
@@ -986,6 +996,7 @@ func (s *Service) processDuplicate(ctx context.Context, userID, id string, data 
 			return nil, fmt.Errorf("check standalone recording: %w", err)
 		}
 		if !standalone {
+			result.ProtectedRecording = true
 			return result, nil
 		}
 	}

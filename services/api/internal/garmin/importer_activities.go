@@ -336,12 +336,10 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 			continue
 		}
 
-		// A single-file duplicate can be an existing multisport discipline or
-		// a protected whole recording. The importer deliberately leaves those
+		// A single-file duplicate can be an existing multisport discipline,
+		// recording container or fusion result. The importer leaves those
 		// unchanged; do not attach a new summary or ask about its sport later.
-		protectedRecording := actResult.Status == "skipped" && actResult.Stored != nil &&
-			(actResult.Stored.ParentID != nil || actResult.Stored.SportType == "multisport")
-		if !protectedRecording {
+		if !actResult.ProtectedRecording {
 			links.claim(garminID, actResult.ActivityID)
 			if err := sportReport.queueConflict(ctx, params, actResult, format); err != nil {
 				result.Errors = append(result.Errors, fmt.Sprintf("activity %d (%s): %s", current, format, importutil.SafeErrorReason(err)))

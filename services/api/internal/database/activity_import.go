@@ -50,15 +50,18 @@ func (db *DB) CheckTimeOverlap(ctx context.Context, userID string, startedAt, en
 // FindActivitiesByTimeRange looks for duplicate candidates near the midpoint
 // of the time window. Only restrict the sport when it is known.
 // Include grouped and multisport legs so standalone exports can match
-// their own source. Prefer the closest start time among simultaneous rides.
+// their own source, but never a derived fusion result. Exclude results before
+// limiting candidates, then prefer the closest start among simultaneous rides.
 func (db *DB) FindActivitiesByTimeRange(ctx context.Context, userID string, from, to time.Time, sportType string) ([]model.Activity, error) {
 	knownSport := sportType != "" && sportType != "unknown" && sportType != "generic"
 
 	query := `SELECT id, parent_id, sport_type, started_at, ended_at, elapsed_time_s, distance_m,
 	                 avg_heart_rate, max_heart_rate, avg_power_w, max_power_w,
 	                 avg_cadence, avg_temperature_c, elevation_gain_m
-	          FROM activities
-	          WHERE user_id = $1 AND started_at BETWEEN $2 AND $3`
+	          FROM activities a
+	          WHERE a.user_id = $1 AND a.started_at BETWEEN $2 AND $3
+	            AND NOT EXISTS (SELECT 1 FROM activity_fusion_memberships m
+	                            WHERE m.merged_id = a.id AND m.user_id = a.user_id)`
 	args := []any{userID, from, to, from.Add(to.Sub(from) / 2)}
 	if knownSport {
 		query += " AND sport_type = $5"
