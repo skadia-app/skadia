@@ -38,8 +38,8 @@ vi.mock('echarts/renderers', () => ({ CanvasRenderer: {} }))
 const buildOption = vi.hoisted(() => ({ current: null as null | (() => unknown) }))
 
 vi.mock('@/hooks/useECharts', () => ({
-  useECharts: (build: () => unknown) => {
-    buildOption.current = build
+  useECharts: (build: (theme: unknown) => unknown) => {
+    buildOption.current = () => build({ isDark: false, textColor: '#000', gridLineColor: '#eee' })
     return useRef<HTMLDivElement>(null)
   },
 }))
@@ -65,6 +65,7 @@ vi.mock('@/api/analytics', async () => {
 
 // ── Component under test ──────────────────────────────────────────────────────
 
+import { HealthRangeProvider } from '@/components/analytics/filters/HealthRangeContext'
 import HRVAnalysisChart from '../HRVAnalysis'
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
@@ -84,7 +85,9 @@ function renderWithProviders(url = '/analytics/health') {
   return render(
     <MemoryRouter initialEntries={[url]}>
       <QueryClientProvider client={client}>
-        <HRVAnalysisChart />
+        <HealthRangeProvider>
+          <HRVAnalysisChart />
+        </HealthRangeProvider>
       </QueryClientProvider>
     </MemoryRouter>,
   )

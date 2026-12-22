@@ -9318,7 +9318,6 @@
       "loading": "Caricamento…",
       "median": "Mediana",
       "metric": "Metrica",
-      "minutes": "Minuti",
       "mlRequired": "Questa funzionalità richiede il servizio ML.",
       "nextRefreshHint": "I dati verranno analizzati al prossimo refresh.",
       "notCalculated": "Non ancora calcolato",
@@ -9462,7 +9461,6 @@
       "loading": "Caricamento correlazioni HRV...",
       "loadFailed": "Impossibile caricare le correlazioni HRV",
       "noData": "Nessuna correlazione HRV disponibile",
-      "noDataHint": "Sono necessari dati HRV e TSS",
       "interpretations": {
         "strongPositive": "Forte correlazione positiva",
         "moderatePositive": "Correlazione positiva moderata",
@@ -9471,12 +9469,6 @@
         "moderateNegative": "Correlazione negativa moderata",
         "weakNegative": "Debole correlazione negativa",
         "none": "Nessuna correlazione significativa"
-      },
-      "presets": {
-        "thirtyDays": "30 g",
-        "ninetyDays": "90 g",
-        "oneYear": "1 a",
-        "all": "Tutto"
       }
     },
     "healthMetrics": {
@@ -9498,9 +9490,6 @@
       "title": "Analisi del sonno",
       "averageDuration": "Durata media sonno: {{value}}",
       "averageScore": "Score medio: {{value}}",
-      "durationHoursMinutes": "{{hours}} h {{minutes}} min",
-      "durationMinutes": "{{minutes}} min",
-      "minutesValue": "{{value}} min",
       "axisHours": "{{value}} h",
       "loading": "Caricamento dati sonno…",
       "loadFailed": "Impossibile caricare i dati sonno",

@@ -9318,7 +9318,6 @@
       "loading": "Loading…",
       "median": "Median",
       "metric": "Metric",
-      "minutes": "Minutes",
       "mlRequired": "This feature requires the ML service.",
       "nextRefreshHint": "Data will be analyzed on the next refresh.",
       "notCalculated": "Not calculated yet",
@@ -9462,7 +9461,6 @@
       "loading": "Loading HRV correlation data...",
       "loadFailed": "Failed to load HRV correlation data",
       "noData": "No HRV correlation data available",
-      "noDataHint": "HRV and TSS data are required",
       "interpretations": {
         "strongPositive": "Strong positive correlation",
         "moderatePositive": "Moderate positive correlation",
@@ -9471,12 +9469,6 @@
         "moderateNegative": "Moderate negative correlation",
         "weakNegative": "Weak negative correlation",
         "none": "No meaningful correlation"
-      },
-      "presets": {
-        "thirtyDays": "30d",
-        "ninetyDays": "90d",
-        "oneYear": "1y",
-        "all": "All"
       }
     },
     "healthMetrics": {
@@ -9498,9 +9490,6 @@
       "title": "Sleep analysis",
       "averageDuration": "Avg sleep duration: {{value}}",
       "averageScore": "Avg Score: {{value}}",
-      "durationHoursMinutes": "{{hours}} h {{minutes}} min",
-      "durationMinutes": "{{minutes}} min",
-      "minutesValue": "{{value}} min",
       "axisHours": "{{value}} h",
       "loading": "Loading sleep data…",
       "loadFailed": "Failed to load sleep data",

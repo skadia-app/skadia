@@ -9318,7 +9318,6 @@
       "loading": "Chargement…",
       "median": "Médiane",
       "metric": "Métrique",
-      "minutes": "Minutes",
       "mlRequired": "Cette fonctionnalité nécessite le service ML.",
       "nextRefreshHint": "Les données seront analysées au prochain rafraîchissement.",
       "notCalculated": "Pas encore calculé",
@@ -9462,7 +9461,6 @@
       "loading": "Chargement des corrélations HRV...",
       "loadFailed": "Impossible de charger les corrélations HRV",
       "noData": "Aucune corrélation HRV disponible",
-      "noDataHint": "Des données HRV et TSS sont nécessaires",
       "interpretations": {
         "strongPositive": "Forte corrélation positive",
         "moderatePositive": "Corrélation positive modérée",
@@ -9471,12 +9469,6 @@
         "moderateNegative": "Corrélation négative modérée",
         "weakNegative": "Faible corrélation négative",
         "none": "Aucune corrélation significative"
-      },
-      "presets": {
-        "thirtyDays": "30 j",
-        "ninetyDays": "90 j",
-        "oneYear": "1 an",
-        "all": "Tout"
       }
     },
     "healthMetrics": {
@@ -9498,9 +9490,6 @@
       "title": "Analyse du sommeil",
       "averageDuration": "Durée moyenne de sommeil : {{value}}",
       "averageScore": "Score moyen : {{value}}",
-      "durationHoursMinutes": "{{hours}} h {{minutes}} min",
-      "durationMinutes": "{{minutes}} min",
-      "minutesValue": "{{value}} min",
       "axisHours": "{{value}} h",
       "loading": "Chargement des données de sommeil…",
       "loadFailed": "Impossible de charger les données de sommeil",

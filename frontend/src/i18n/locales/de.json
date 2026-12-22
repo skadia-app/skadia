@@ -9318,7 +9318,6 @@
       "loading": "Laden…",
       "median": "Median",
       "metric": "Metrik",
-      "minutes": "Minuten",
       "mlRequired": "Dieses Feature benötigt den ML-Service.",
       "nextRefreshHint": "Daten werden beim nächsten Refresh analysiert.",
       "notCalculated": "Noch nicht berechnet",
@@ -9462,7 +9461,6 @@
       "loading": "Lade HRV-Korrelationsdaten...",
       "loadFailed": "Fehler beim Laden der HRV-Korrelationsdaten",
       "noData": "Keine HRV-Korrelationsdaten vorhanden",
-      "noDataHint": "Es werden HRV- und TSS-Daten benötigt",
       "interpretations": {
         "strongPositive": "Starke positive Korrelation",
         "moderatePositive": "Moderate positive Korrelation",
@@ -9471,12 +9469,6 @@
         "moderateNegative": "Moderate negative Korrelation",
         "weakNegative": "Schwache negative Korrelation",
         "none": "Keine bedeutsame Korrelation"
-      },
-      "presets": {
-        "thirtyDays": "30T",
-        "ninetyDays": "90T",
-        "oneYear": "1J",
-        "all": "Alle"
       }
     },
     "healthMetrics": {
@@ -9498,9 +9490,6 @@
       "title": "Schlaf-Analyse",
       "averageDuration": "Durchschnittliche Schlafdauer: {{value}}",
       "averageScore": "Durchschnittlicher Score: {{value}}",
-      "durationHoursMinutes": "{{hours}} h {{minutes}} min",
-      "durationMinutes": "{{minutes}} min",
-      "minutesValue": "{{value}} min",
       "axisHours": "{{value}} h",
       "loading": "Lade Schlaf-Daten…",
       "loadFailed": "Fehler beim Laden der Schlaf-Daten",
