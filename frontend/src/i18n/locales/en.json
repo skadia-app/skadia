@@ -4438,7 +4438,7 @@
     "titles": {
       "variability": "Variability index: NP/average Power. 1.0 = steady, >1.05 = uneven",
       "efficiencyFactor": "Efficiency factor: average Power/average HR. Rises as fitness improves",
-      "aerobicDecoupling": "Aerobic Decoupling Pw:Hr. <5% = good endurance",
+      "aerobicDecoupling": "Aerobic Decoupling: percentage by which power per heartbeat fell from the first to the second half, without the first 10 minutes. Negative = it rose. Only for steady efforts of at least 50 minutes",
       "feel": "Subjective wellbeing during training",
       "rpe": "Subjective exertion (RPE 1-10, from Garmin device)",
       "trainingEffect": "Aerobic Training Effect (Garmin Firstbeat, 1-5)"

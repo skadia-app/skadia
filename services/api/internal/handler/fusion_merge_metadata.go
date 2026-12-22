@@ -302,7 +302,8 @@ var fieldMapTotals = map[string]func(ft *database.FileTotals) []**float64{
 // recompute. They are filled via COALESCE from other sources when the richest source
 // has NULL. Excludes: enrichment-computed fields (time_of_day, timezone, sunrise_at,
 // sunset_at, start_city, end_city, etc.), FieldMap-correlated fields (handled separately),
-// and external IDs (NULLed out explicitly).
+// external IDs (NULLed out explicitly) and aerobic_decoupling, where NULL says
+// that the effort was not steady.
 var sessionOnlyCOALESCECols = []string{
 	// Training / health
 	"training_load_peak", "aerobic_training_effect", "anaerobic_training_effect",
@@ -313,7 +314,7 @@ var sessionOnlyCOALESCECols = []string{
 	"total_calories",
 	// Computed metrics (from enrichment but session-sourced)
 	"tss", "trimp",
-	"variability_index", "efficiency_factor", "aerobic_decoupling",
+	"variability_index", "efficiency_factor",
 	"computed_tss", "computed_np_w", "computed_ngp_mps", "tss_method", "computed_if",
 	"intensity_factor", "left_right_balance",
 	// Movement / cycles
