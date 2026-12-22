@@ -15,6 +15,7 @@ import {
   TILE_SIZE,
   tileTemplateError,
   translateTileTemplate,
+  usesTime,
 } from '@/lib/tileTemplate'
 
 export const IMAGERY_INDEX = {
@@ -113,7 +114,7 @@ function templateOf(entry: Record<string, unknown>): string | null {
     address = url.replaceAll('{proj}', name).replaceAll('{wkid}', name.replace(/^.*:/, ''))
   }
   const { template } = translateTileTemplate(address)
-  return tileTemplateError(template, false) === null ? template : null
+  return tileTemplateError(template, false) === null && !usesTime(template) ? template : null
 }
 
 /** The index also links pages and files with a permission that was given to OpenStreetMap. */

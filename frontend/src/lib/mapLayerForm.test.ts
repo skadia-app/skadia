@@ -50,6 +50,16 @@ describe('mapLayerForm', () => {
     expect(changes({ min_zoom: '', max_zoom: '14' })).toEqual({ min_zoom: null, max_zoom: 14 })
   })
 
+  it('says whether the address has a time', () => {
+    const timed = 'https://maps.example.org/wms?TIME={time}&BBOX={bbox-epsg-3857}'
+    expect(changes({ url_template: timed })).toEqual({ url_template: timed, time_mode: 'wms' })
+    // Somebody else may have changed it meanwhile.
+    expect(changes({ url_template: 'https://b.example.org/{z}/{x}/{y}.png' })).toMatchObject({ time_mode: 'none' })
+    expect(layerFormValues(layerToForm({ ...layer, url_template: timed, source_kind: 'vector_style' }))).toMatchObject({
+      time_mode: 'none',
+    })
+  })
+
   it('leaves the choice of who loads the tiles to raster tiles', () => {
     expect(changes({ proxy_through_backend: true })).toEqual({ proxy_through_backend: true })
     expect(changes({ proxy_through_backend: true, source_kind: 'vector_style' })).not.toHaveProperty(
@@ -77,6 +87,7 @@ describe('mapLayerForm', () => {
       expect(keyChanges({ auth_secret: 'Bearer 1 ' })).toEqual({
         auth_secret: 'Bearer 1 ',
         url_template: 'https://tiles.example.org/{z}/{x}/{y}.png',
+        time_mode: 'none',
       })
     })
 

@@ -354,7 +354,7 @@
     },
     "addressErrors": {
       "url_template_too_long": "L'indirizzo è troppo lungo (al massimo 2048 caratteri)",
-      "unsupported_placeholder": "L'indirizzo contiene un segnaposto sconosciuto. Sono ammessi {z}, {x}, {y}, {-y}, {quadkey}, {bbox-epsg-3857}, {width}, {height}, {ratio}, {secret} e {switch:a,b,c}",
+      "unsupported_placeholder": "L'indirizzo contiene un segnaposto sconosciuto. Sono ammessi {z}, {x}, {y}, {-y}, {quadkey}, {bbox-epsg-3857}, {width}, {height}, {ratio}, {secret}, {time} e {switch:a,b,c}",
       "invalid_switch": "L'elenco dei server non è valido. Scrivilo come {switch:a,b,c}, con al massimo 20 nomi composti da lettere minuscole e cifre",
       "multiple_switches": "L'indirizzo può contenere un solo elenco di server {switch:a,b,c}",
       "multiple_secrets": "L'indirizzo può contenere {secret} una sola volta",
@@ -364,6 +364,8 @@
       "placeholder_in_host": "L'unico segnaposto ammesso nel nome del server è {switch:a,b,c}",
       "credentials_in_url": "L'indirizzo non deve contenere nome utente o password",
       "unsupported_projection": "Il servizio cartografico deve usare la proiezione EPSG:3857. Impostala nell'indirizzo (CRS, SRS, bboxSR e imageSR)",
+      "invalid_time_placeholder": "{time} può comparire una sola volta, come parametro TIME={time} di un servizio cartografico con {bbox-epsg-3857}",
+      "time_requires_direct_overlay": "Solo gli overlay che il browser carica direttamente possono offrire la scelta della data con {time}. Scegli «Overlay» e disattiva «Carica tramite Skadia», oppure togli TIME={time} dall'indirizzo",
       "https_required": "L'indirizzo deve iniziare con https://",
       "proxy_required": "Il browser non può caricare questo indirizzo. Attiva «Carica tramite Skadia» o usa un indirizzo pubblico con https://",
       "secret_requires_proxy": "Solo Skadia può inserire la chiave {secret}. Attiva «Carica tramite Skadia» o togli {secret} dall'indirizzo",
@@ -397,7 +399,8 @@
       "serverHint": "{s} indica più server. Scrivi invece i loro nomi, per esempio {switch:a,b,c}",
       "helpTitle": "Quali indirizzi funzionano?",
       "helpTiles": "Server di riquadri: {z}, {x} e {y} indicano zoom, colonna e riga, {-y} una riga contata dal basso, {quadkey} una chiave del riquadro. Quando incolli un indirizzo da un altro programma di mappe, Skadia lo traduce per quanto possibile.",
-      "helpWms": "Servizio cartografico (WMS): inserisci il nome del layer dopo LAYERS, per esempio:"
+      "helpWms": "Servizio cartografico (WMS): inserisci il nome del layer dopo LAYERS, per esempio:",
+      "helpTime": "Overlay di un servizio cartografico con date, per esempio un radar della pioggia: con TIME={time} nell'indirizzo puoi scegliere la data sulla mappa principale."
     }
   },
   "mapLayerTemplates": {
@@ -489,7 +492,7 @@
     "problems": {
       "invalid_address": "Questo non è un indirizzo web valido.",
       "unreachable": "Il servizio non è raggiungibile o non consente l’accesso diretto dal browser. Skadia usa sempre https.",
-      "timeout": "Il servizio non ha risposto entro 20 secondi.",
+      "timeout": "Il servizio non ha risposto entro 60 secondi.",
       "too_large": "La risposta del servizio è troppo grande (più di 10 MB).",
       "no_service": "A questo indirizzo non risponde alcun servizio cartografico che Skadia possa leggere (WMS o WMTS). Per alcuni servizi con WMTS serve l’indirizzo del file WMTSCapabilities.xml.",
       "no_layers": "Il servizio non offre layer.",
@@ -502,6 +505,7 @@
     "removeLayer": "Rimuovi «{{title}}»",
     "role": "Usa come",
     "group": "Gruppo con altri layer. Alcuni servizi non disegnano nulla per esso.",
+    "times": "Puoi scegliere la data sulla mappa se lo usi come overlay.",
     "imageHost": "Le immagini della mappa provengono da {{host}}.",
     "noCommonProjection": "Questi layer non si possono combinare, perché il servizio li offre in proiezioni diverse."
   },
@@ -951,6 +955,18 @@
         "forests": "Boschi",
         "visitedPois": "Soste visitate",
         "amenities": "Soste (tiles)"
+      },
+      "time": {
+        "label": "Data per {{name}}",
+        "current": "Attuale",
+        "earlier": "{{name}}: data precedente",
+        "later": "{{name}}: data successiva",
+        "loading": "Caricamento delle date…",
+        "unreachable": "Al momento non è possibile caricare le date disponibili.",
+        "none": "Il servizio non indica alcuna data.",
+        "drawing": "Caricamento della mappa per questa data…",
+        "noData": "Nessun dato per questa data (verificato al centro della mappa).",
+        "failed": "Al momento il servizio non fornisce la mappa per questa data."
       }
     },
     "customMapPanel": {

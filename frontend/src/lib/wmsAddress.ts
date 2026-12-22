@@ -18,11 +18,21 @@ interface WmsTiles {
   projection?: string
   format?: string
   transparent: boolean
+  /** The user can choose the time. */
+  withTime?: boolean
 }
 
 export function wmsTileTemplate(
   service: string,
-  { version = '1.3.0', layers, styles = [], projection = 'EPSG:3857', format = 'image/png', transparent }: WmsTiles,
+  {
+    version = '1.3.0',
+    layers,
+    styles = [],
+    projection = 'EPSG:3857',
+    format = 'image/png',
+    transparent,
+    withTime = false,
+  }: WmsTiles,
 ): string {
   return addParameters(service, [
     'SERVICE=WMS',
@@ -36,5 +46,6 @@ export function wmsTileTemplate(
     'HEIGHT={height}',
     `FORMAT=${queryValue(format)}`,
     `TRANSPARENT=${transparent ? 'TRUE' : 'FALSE'}`,
+    ...(withTime ? ['TIME={time}'] : []),
   ])
 }

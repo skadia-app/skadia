@@ -812,7 +812,7 @@ describe('MapLayersAdminSection', () => {
       await waitFor(() =>
         expect(mockPatchMapLayer).toHaveBeenCalledExactlyOnceWith(
           USER_LAYER.id,
-          { auth_header: 'Authorization', auth_secret: 'Bearer 1', url_template: PLAIN_ADDRESS },
+          { auth_header: 'Authorization', auth_secret: 'Bearer 1', url_template: PLAIN_ADDRESS, time_mode: 'none' },
           USER_LAYER.updated_at,
         ),
       )

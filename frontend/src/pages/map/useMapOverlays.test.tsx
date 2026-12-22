@@ -1,3 +1,4 @@
+import { EventEmitter } from 'node:events'
 import type { ReactNode } from 'react'
 import { focusManager, onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router-dom'
@@ -5,6 +6,7 @@ import { act, renderHook, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { MapLayer, UserMapLayer } from '@/api/mapLayers'
 import { ModalProvider } from '@/lib/modal'
+import { LONGEST_WAIT_MS } from './drawOverlays'
 import { reconcileMapLayerOrder } from './mapLayerOrder'
 import type { MapRef } from './mapRef'
 import { useLayerPanel } from './useLayerPanel'
@@ -22,6 +24,9 @@ interface Layer {
 /** A map that keeps its layers in order and refuses broken sources and layers. */
 function fakeMap() {
   const sources = new Map<string, object>()
+  const loading = new Set<string>()
+  const events = new EventEmitter()
+  const camera = { lng: 11 }
   let layers: Layer[] = []
   const byId = (id: string) => layers.find(layer => layer.id === id)
   const insert = (layer: Layer, before?: string) => {
@@ -51,12 +56,21 @@ function fakeMap() {
       byId(id)!.paint[name] = value
     },
     getSource: (id: string) => sources.get(id),
+    getCenter: () => ({ lng: camera.lng, lat: 48 }),
+    getZoom: () => 9,
+    isSourceLoaded: (id: string) => !loading.has(id),
+    on: (event: string, listener: () => void) => events.on(event, listener),
+    off: (event: string, listener: () => void) => events.off(event, listener),
     addSource: vi.fn((id: string, source: object) => {
-      if (!('broken' in source)) sources.set(id, source)
+      if ('broken' in source) return
+      sources.set(id, source)
+      if ('tiles' in source) loading.add(id)
     }),
     removeSource: (id: string) => {
       if (layers.some(layer => layer.source === id)) throw new Error('source in use')
       sources.delete(id)
+      // The map sends this event before it returns.
+      events.emit('sourcedata')
     },
   }
   return {
@@ -64,6 +78,16 @@ function fakeMap() {
     sources,
     byId,
     order: () => layers.map(({ id }) => id),
+    /** The last image of a source arrives, and the map draws again. */
+    finish: async (id: string) => {
+      loading.delete(id)
+      await act(() => new Promise<void>(resolve => requestAnimationFrame(() => resolve())))
+    },
+    /** Moves the map to a longitude. */
+    moveTo: (lng: number) => {
+      camera.lng = lng
+      events.emit('moveend')
+    },
     /** A new base map: everything else is gone. */
     reset: (...ids: string[]) => {
       sources.clear()
@@ -154,10 +178,11 @@ describe('overlays on the main map', () => {
       ),
     })
     const panel = () => result.current.panel
+    const times = () => result.current.times
     const arrange = () => reconcileMapLayerOrder(mapRef.current!, result.current.applyOrder)
     /** How often a layer with a coverage map was added. */
     const addedCoverage = () => fake.map.addLayer.mock.calls.filter(([{ id }]) => id.startsWith('coverage-')).length
-    return { ...fake, addedCoverage, client, panel, rerender, setLayers, setOwn, arrange }
+    return { ...fake, addedCoverage, client, panel, times, rerender, setLayers, setOwn, arrange }
   }
 
   const A1 = 'user-user-overlay-1:a'
@@ -346,6 +371,139 @@ describe('overlays on the main map', () => {
     answers[1] = answers[2]
     act(() => onlineManager.setOnline(true))
     await waitFor(() => expect(order()).toContain(A1))
+  })
+
+  describe('with a choice of times', () => {
+    const rain = {
+      source_kind: 'raster_tiles',
+      style_url: undefined,
+      time_mode: 'wms',
+      url_template: 'https://maps.example.org/wms?TIME={time}&BBOX={bbox-epsg-3857}',
+      default_opacity: 80,
+    } as const
+    const RAIN = 'user-user-overlay-1'
+    const at = (time: string) => `${RAIN}:${time}`
+
+    async function rainMap() {
+      const page = setup({ catalog: [instance(3, rain)], mine: [own(1, rain)] })
+      await waitFor(() => expect(page.order()).toEqual(['land', 'instance-style-3', RAIN, 'heatmap-lines']))
+      await page.finish(RAIN)
+      const choose = (time: string | null) =>
+        act(() => page.times().onSetTime(RAIN, time === null ? null : { value: time, at: 0, precision: 'time' }))
+      /** The layers of the overlay with their opacity. */
+      const shown = () =>
+        page
+          .order()
+          .filter(id => id.startsWith(RAIN))
+          .map(id => [id, page.byId(id)!.paint['raster-opacity']])
+      return { ...page, choose, shown }
+    }
+
+    it('shows a time when all of it is there, in the same place', async () => {
+      const { byId, choose, shown, finish, order, sources } = await rainMap()
+      expect(sources.get(RAIN)).toMatchObject({ tiles: ['https://maps.example.org/wms?BBOX={bbox-epsg-3857}'] })
+      choose('10:00')
+      expect(sources.get(at('10:00'))).toMatchObject({
+        tiles: ['https://maps.example.org/wms?TIME=10:00&BBOX={bbox-epsg-3857}'],
+      })
+      expect(shown()).toEqual([
+        [at('10:00'), 0],
+        [RAIN, 0.8],
+      ])
+      await finish(at('10:00'))
+      expect(shown()).toEqual([[at('10:00'), 0.8]])
+      // Fading in would show the map below for a moment.
+      expect(byId(at('10:00'))!.paint['raster-opacity-transition']).toEqual({ duration: 0 })
+      expect(order()).toEqual(['land', 'instance-style-3', at('10:00'), 'heatmap-lines'])
+      expect(sources.has(RAIN)).toBe(false)
+      choose(null)
+      await finish(RAIN)
+      expect(shown()).toEqual([[RAIN, 0.8]])
+    })
+
+    it('stops loading a time that was passed', async () => {
+      const { choose, shown, finish, sources } = await rainMap()
+      choose('10:00')
+      choose('11:00')
+      expect(sources.has(at('10:00'))).toBe(false)
+      expect(shown()).toEqual([
+        [at('11:00'), 0],
+        [RAIN, 0.8],
+      ])
+      choose('12:00')
+      expect(shown()).toEqual([
+        [at('12:00'), 0],
+        [RAIN, 0.8],
+      ])
+      // Back to what is still shown.
+      choose(null)
+      expect(shown()).toEqual([[RAIN, 0.8]])
+      await finish(RAIN)
+      expect(shown()).toEqual([[RAIN, 0.8]])
+    })
+
+    it('says when a time takes long and shows what is there in the end', async () => {
+      const { choose, shown, finish, times } = await rainMap()
+      let now = 0
+      let frame = 0
+      const clock = vi.spyOn(performance, 'now').mockImplementation(() => (now += frame))
+      choose('10:00')
+      expect(times().slow).toEqual([])
+      // Time without frames, as in a tab in the background, does not count.
+      now += 10 * LONGEST_WAIT_MS
+      frame = 600
+      await waitFor(() => expect(times().slow).toEqual([RAIN]))
+      expect(shown()).toContainEqual([RAIN, 0.8])
+      // Some images take longer.
+      await waitFor(() => expect(shown()).toEqual([[at('10:00'), 0.8]]))
+      expect(now).toBeGreaterThan(11 * LONGEST_WAIT_MS - 1000)
+      expect(times().slow).toEqual([RAIN])
+      await finish(at('10:00'))
+      await waitFor(() => expect(times().slow).toEqual([]))
+      expect(shown()).toEqual([[at('10:00'), 0.8]])
+      clock.mockRestore()
+    })
+
+    it('checks again whether there is data after the map was moved', async () => {
+      const { client, moveTo } = await rainMap()
+      const key = ['map-time-check', 'address', '10:00']
+      client.setQueryData(key, 'no_data')
+      const outdated = () => client.getQueryState(key)?.isInvalidated
+      // A change of the size also ends with this event.
+      act(() => moveTo(11))
+      expect(outdated()).toBe(false)
+      act(() => moveTo(12))
+      expect(outdated()).toBe(true)
+    })
+
+    it('keeps opacity and visibility while a time is loading', async () => {
+      const { choose, shown, finish, setOwn, sources, order } = await rainMap()
+      choose('10:00')
+      await setOwn([own(1, { ...rain, default_opacity: 50 })])
+      expect(shown()).toEqual([
+        [at('10:00'), 0],
+        [RAIN, 0.5],
+      ])
+      await finish(at('10:00'))
+      expect(shown()).toEqual([[at('10:00'), 0.5]])
+      choose('11:00')
+      // Nothing loads at no opacity, so there is nothing to wait for.
+      await setOwn([own(1, { ...rain, default_opacity: 0 })])
+      expect(order().filter(id => id.startsWith(RAIN))).toEqual([at('11:00')])
+      await setOwn([])
+      expect([...sources.keys()]).toEqual(['instance-style-3'])
+    })
+
+    it('removes both times with the overlay and keeps the choice for a new base map', async () => {
+      const { choose, shown, setOwn, sources, reset, rerender } = await rainMap()
+      choose('10:00')
+      reset('sea', 'heatmap-lines')
+      rerender(2)
+      await waitFor(() => expect(shown()).toEqual([[at('10:00'), 0.8]]))
+      choose('11:00')
+      await setOwn([])
+      expect([...sources.keys()]).toEqual(['instance-style-3'])
+    })
   })
 
   it('puts the overlays back after a change of the base map without loading the style again', async () => {

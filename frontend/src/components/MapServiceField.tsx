@@ -113,6 +113,7 @@ function LayerList({ service, chosen, onChange }: LayerListProps) {
                   <span id={`${id}-${index}`} className="block text-xs text-neutral-500 dark:text-neutral-400">
                     {[...layer.groups, layer.name].join(' › ')}
                     {layer.isGroup && <span className="block">{t('mapService.group')}</span>}
+                    {layer.times && <span className="block">{t('mapService.times')}</span>}
                     {layer.problem && (
                       <span className="block text-amber-700 dark:text-amber-300">
                         {t(`mapService.layerProblems.${layer.problem}`)}

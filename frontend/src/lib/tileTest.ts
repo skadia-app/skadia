@@ -51,17 +51,20 @@ export interface TestedTiles {
   area: MapArea | null
 }
 
+/** The zoom level of the tiles that the main map showed last. */
+export function shownTileZoom(tileSize: number): number {
+  // The zoom of the map counts in tiles of 512 pixels, the one of smaller tiles is one higher.
+  return Math.round(lastCamera().zoom) + (tileSize === TILE_SIZE ? 1 : 0)
+}
+
 /** Tile in the middle of the area, or of the section the main map showed last. */
 export function testTileFor(
   template: string,
   { minZoom, maxZoom, tileSize, area }: TestedTiles,
 ): TileCoordinate | null {
   if (area) return tileInMiddle(area, template, minZoom, maxZoom)
-  const { center, zoom } = lastCamera()
-  // The zoom of the map counts in tiles of 512 pixels, the one of smaller tiles is one higher.
-  const shown = Math.round(zoom) + (tileSize === TILE_SIZE ? 1 : 0)
-  const z = clampTileZoom(shown, template, minZoom, maxZoom)
-  return z === null ? null : tileAt(center, z)
+  const z = clampTileZoom(shownTileZoom(tileSize), template, minZoom, maxZoom)
+  return z === null ? null : tileAt(lastCamera().center, z)
 }
 
 function failedStatus(status: number): 'no_tile' | 'server_error' | 'refused' {
@@ -153,6 +156,7 @@ export async function testTileAddress(
   tile: TileCoordinate,
   tileSize: number,
   signal: AbortSignal,
+  patience = TIMEOUT_MS,
 ): Promise<TileTestResult | null> {
   const url = fillTileTemplate(template.trim(), tile, tileSize)
   if (url === null) return { kind: 'unreachable', tile }
@@ -160,7 +164,7 @@ export async function testTileAddress(
   const request = new AbortController()
   const stop = () => request.abort()
   signal.addEventListener('abort', stop)
-  const timer = setTimeout(stop, proxied ? PROXIED_TIMEOUT_MS : TIMEOUT_MS)
+  const timer = setTimeout(stop, proxied ? PROXIED_TIMEOUT_MS : patience)
   try {
     const options: RequestInit = { cache: 'no-store', signal: request.signal }
     const response = proxied

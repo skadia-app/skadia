@@ -76,11 +76,12 @@ export function MapLayerPicker({
   return (
     <>
       {/* Base style selector: full row when wide, dropdown when narrow */}
+      {/* z-20: the layer list opens over the controls in the middle. */}
       {/* max-w + overflow-x-auto: prevents clipping in the parent overflow-hidden map container */}
       <div
         ref={baseStylesFullRowRef}
         aria-hidden={baseStylesCollapsed || undefined}
-        className={`absolute bottom-[var(--map-controls-bottom,1rem)] left-4 z-10 max-w-[calc(100%-2rem)] flex items-stretch shadow-md ${baseStylesCollapsed ? 'invisible pointer-events-none' : ''}`}
+        className={`absolute bottom-[var(--map-controls-bottom,1rem)] left-4 z-20 max-w-[calc(100%-2rem)] flex items-stretch shadow-md ${baseStylesCollapsed ? 'invisible pointer-events-none' : ''}`}
       >
         {/* Scrollable base-layer area — overflow-hidden kept here so LayerPanel can overflow upward */}
         <div className="rounded-l-lg overflow-hidden border border-neutral-300 dark:border-neutral-600 bg-white/90 dark:bg-neutral-800/90 backdrop-blur-sm flex-shrink min-w-0">
@@ -95,7 +96,6 @@ export function MapLayerPicker({
         </div>
       </div>
       {baseStylesCollapsed && (
-        // Above the view modes: the panel opens over them on a phone.
         <div
           ref={collapsedRowRef}
           className="absolute bottom-[var(--map-controls-bottom,1rem)] left-4 z-20 flex items-end gap-1"
