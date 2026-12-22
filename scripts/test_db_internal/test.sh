@@ -14,6 +14,8 @@ restore_specs=()
 GC_STATE_DIR="$(mktemp -d)"
 export SKADIA_TEST_DB_STATE_DIR="$GC_STATE_DIR"
 export SKADIA_TEST_DB_AUTO_GC=0
+# The tests name the instances they use.
+unset SKADIA_TEST_DB_INSTANCE
 # Test databases and fixtures use their own prefix: the suite never touches the
 # developer's skadia_test_* databases, and gc runs of other sessions never touch
 # the fixtures.
@@ -128,6 +130,47 @@ test_slug_stable() {
   assert_eq "$s1" "$s2" "slug stable across calls"
   [ "${#s1}" -eq 12 ] || { echo "  FAIL: slug length != 12 (got ${#s1})"; return 1; }
   echo "  PASS: slug length is 12"
+}
+
+# Further databases of one worktree: each instance has its own database and
+# its own lock, so test runs of two instances can go side by side.
+test_instances_have_their_own_database_and_lock() {
+  # shellcheck source=lib.sh
+  source "$SCRIPT_DIR/lib.sh"
+  local main one two
+  main="$(worktree_db_name)"
+  one="$(SKADIA_TEST_DB_INSTANCE=1 worktree_db_name)"
+  two="$(SKADIA_TEST_DB_INSTANCE=2 worktree_db_name)"
+  assert_eq "$(SKADIA_TEST_DB_INSTANCE='' worktree_db_name)" "$main" "an empty instance is the usual database"
+  assert_eq "$(SKADIA_TEST_DB_INSTANCE=1 worktree_db_name)" "$one" "the name of an instance is stable"
+  assert_eq "$(printf '%s\n' "$main" "$one" "$two" | sort -u | grep -cE "^${FIX}[0-9a-f]{12}\$")" "3" \
+    "every instance has a database name of its own"
+
+  # The first run of instance 1 holds the lock until the file "release" is
+  # there, or for a minute. Each run writes down when it has its lock.
+  local dir first second
+  dir="$(mktemp -d)"
+  cleanup_dirs+=("$dir")
+  # shellcheck disable=SC2016  # $0 is the folder, given to the inner shell.
+  SKADIA_TEST_DB_INSTANCE=1 cmd_with_worktree_db_lock bash -c '
+    echo "instance 1" >> "$0/log"
+    for _ in {1..600}; do [ ! -e "$0/release" ] || break; sleep 0.1; done
+    echo "instance 1 ends" >> "$0/log"' "$dir" &
+  first=$!
+  until [ -s "$dir/log" ]; do
+    kill -0 "$first" || return 1
+    sleep 0.1
+  done
+  # shellcheck disable=SC2016
+  SKADIA_TEST_DB_INSTANCE=1 cmd_with_worktree_db_lock bash -c 'echo "instance 1 again" >> "$0/log"' "$dir" &
+  second=$!
+  # shellcheck disable=SC2016
+  (SKADIA_TEST_DB_INSTANCE=2 cmd_with_worktree_db_lock bash -c 'echo "instance 2" >> "$0/log"' "$dir")
+  touch "$dir/release"
+  wait "$first"
+  wait "$second"
+  assert_eq "$(paste -sd, "$dir/log")" "instance 1,instance 2,instance 1 ends,instance 1 again" \
+    "instances do not wait for each other, runs of one instance do"
 }
 
 test_slug_same_for_home_aliases() {
@@ -614,7 +657,7 @@ test_gc_drops_db_whose_first_migration_failed() {
   assert_db_dropped "$db" "gc drops the database of a removed worktree whose migration failed"
 }
 
-test_gc_drops_db_of_replaced_worktree() {
+test_gc_keeps_dbs_at_existing_worktree() {
   # shellcheck source=lib.sh
   source "$SCRIPT_DIR/lib.sh"
   local repo parent own
@@ -627,9 +670,126 @@ test_gc_drops_db_of_replaced_worktree() {
 
   (cd "$parent" && "$TEST_DB_SH" gc 2>/dev/null)
 
-  assert_db_dropped "${FIX}0000000000b1" "gc drops a week-old DB whose path holds another worktree"
+  assert_db_kept "${FIX}0000000000b1" "gc keeps an old DB while its path holds a worktree"
   assert_db_kept "${FIX}0000000000b4" "gc keeps a recently used DB whose path holds another worktree"
   assert_db_kept "$own" "gc keeps a week-old DB of the worktree at its path"
+}
+
+# Instance databases remain registered while their worktree exists, even
+# when the last use is old. Removing the worktree makes them GC candidates.
+test_instance_databases_are_listed_and_cleaned_up() {
+  # shellcheck source=lib.sh
+  source "$SCRIPT_DIR/lib.sh"
+  local repo parent used unused
+  repo="$(make_git_repo)"
+  parent="$(new_parent_dir)"
+  used="$(cd "$repo" && SKADIA_TEST_DB_INSTANCE=used worktree_db_name)"
+  unused="$(cd "$repo" && SKADIA_TEST_DB_INSTANCE=unused worktree_db_name)"
+  make_registered_db "$used" "$repo" $((8 * 86400)) "$(migrations_fingerprint_for_root "$repo")"
+  make_registered_db "$unused" "$repo" $((8 * 86400))
+  (cd "$repo" && SKADIA_TEST_DB_INSTANCE=used "$TEST_DB_SH" ensure >/dev/null 2>&1)
+
+  assert_eq "$("$TEST_DB_SH" inspect | grep "^$used" | cut -f3 | grep -o '\[.*')" "[used]" \
+    "inspect shows the name of the instance"
+  (cd "$parent" && "$TEST_DB_SH" gc 2>/dev/null)
+  assert_db_kept "$used" "gc keeps the DB of an instance after a new run"
+  assert_db_kept "$unused" "gc keeps an old instance DB while its worktree exists"
+
+  rm -rf "$repo"
+  (cd "$parent" && "$TEST_DB_SH" gc 2>/dev/null)
+  assert_db_dropped "$unused" "gc drops the old instance DB after its worktree is removed"
+}
+
+# Keep a running instance through a worktree move even if its old
+# registration has not been refreshed and there are no database connections.
+test_gc_keeps_active_instance_without_db_connection() {
+  # shellcheck source=lib.sh
+  source "$SCRIPT_DIR/lib.sh"
+  local fixture_old fixture_moved fixture_dir fixture_db fixture_lock
+  local fixture_bad_path fixture_record=
+  fixture_dir="$(mktemp -d)" || return 1
+  cleanup_dirs+=("$fixture_dir")
+  fixture_old="$fixture_dir/worktree"
+  fixture_moved="$fixture_dir/moved"
+  git init -q "$fixture_old" || return 1
+  fixture_db="$(cd "$fixture_old" && SKADIA_TEST_DB_INSTANCE=compiling worktree_db_name)" || return 1
+  fixture_lock="$(worktree_db_lock_file "${fixture_db#"$FIX"}")" || return 1
+  cleanup_paths+=("$fixture_lock")
+
+  # shellcheck disable=SC2329 # The stubs and callback are invoked indirectly.
+  (
+    # Stub every database boundary; the only client count is zero.
+    psql_admin() {
+      case "${1:-}" in
+        --set=re=*) printf '%s\n' "$fixture_db" ;;
+        --set=db=*) echo 0 ;;
+        -c) return 0 ;;
+        *) return 1 ;;
+      esac
+    }
+    gc_registration() {
+      if [ -n "$fixture_record" ]; then
+        printf '%s' "$fixture_record"
+        return
+      fi
+      local reads last_used=1.500000
+      reads="$(cat "$fixture_dir/reads")" || return 1
+      printf '%s\n' "$((reads + 1))" > "$fixture_dir/reads" || return 1
+      if [ "$fixture_refresh" = yes ] && [ "$reads" -gt 0 ]; then
+        last_used=2.500000
+      fi
+      printf '%s\t%s\t%s\n' "$fixture_old" "$last_used" "$((8 * 86400 + reads))"
+    }
+    drop_test_database() { printf '%s\n' "$1" >> "$fixture_dir/dropped"; }
+    collect_fixture() {
+      echo 0 > "$fixture_dir/reads" || return 1
+      (cd "$fixture_dir" && cmd_gc "")
+    }
+
+    fixture_refresh=no
+    : > "$fixture_dir/dropped" || exit 1
+    (cd "$fixture_old" && SKADIA_TEST_DB_INSTANCE=compiling cmd_with_worktree_db_lock collect_fixture) || exit 1
+    assert_eq "$(cat "$fixture_dir/dropped")" "" \
+      "gc keeps an active instance at an existing worktree" || exit 1
+
+    mv -- "$fixture_old" "$fixture_moved" || exit 1
+    assert_eq "$(cd "$fixture_moved" && SKADIA_TEST_DB_INSTANCE=compiling worktree_db_name)" "$fixture_db" \
+      "moving a worktree within its filesystem preserves the instance name" || exit 1
+    (cd "$fixture_moved" && SKADIA_TEST_DB_INSTANCE=compiling cmd_with_worktree_db_lock collect_fixture) || exit 1
+    assert_eq "$(cat "$fixture_dir/dropped")" "" \
+      "gc keeps a moved active instance with no DB connection" || exit 1
+
+    # The characters are legal in worktree names, but not unambiguous in
+    # the tab-separated registration. In both cases the prefix alone is gone.
+    for fixture_bad_path in "$fixture_old"$'\tworktree' "$fixture_old"$'\nworktree'; do
+      mv -- "$fixture_moved" "$fixture_bad_path" || exit 1
+      fixture_record="$fixture_bad_path"$'\t1\t691200\n'
+      collect_fixture || exit 1
+      assert_eq "$(cat "$fixture_dir/dropped")" "" \
+        "gc rejects a registration with a tab or newline in the worktree path" || exit 1
+      mv -- "$fixture_bad_path" "$fixture_moved" || exit 1
+    done
+
+    for fixture_record in \
+      "$fixture_old"$'\tinvalid\t691200\n' \
+      "$fixture_old"$'\t1\tinvalid\n' \
+      "$fixture_old"$'\t1\t691200\n/another-worktree\t2\t691200\n' \
+      "$fixture_old"$'\t1\t691200\n\n'; do
+      collect_fixture || exit 1
+      assert_eq "$(cat "$fixture_dir/dropped")" "" \
+        "gc rejects malformed and multiline registration records" || exit 1
+    done
+    fixture_record=
+    rm -rf -- "$fixture_moved" || exit 1
+    fixture_refresh=yes
+    collect_fixture || exit 1
+    assert_eq "$(cat "$fixture_dir/dropped")" "" \
+      "gc keeps an unlocked orphan when the registration changes before recheck" || exit 1
+    fixture_refresh=no
+    collect_fixture || exit 1
+    assert_eq "$(cat "$fixture_dir/dropped")" "$fixture_db" \
+      "gc collects an unlocked orphan whose registration is unchanged"
+  )
 }
 
 test_gc_drops_db_with_timescaledb_scheduler() {
@@ -817,6 +977,7 @@ run_test test_help_exits_zero
 run_test test_emit_url_format
 run_test test_emit_url_fails_outside_worktree
 run_test test_slug_stable
+run_test test_instances_have_their_own_database_and_lock
 run_test test_slug_same_for_home_aliases
 run_test test_fingerprint_changes_on_content_edit
 run_test test_fingerprint_changes_on_filename_only_edit
@@ -836,7 +997,9 @@ run_test test_gc_keeps_locked_worktree_db
 run_test test_gc_follows_moved_worktree
 run_test test_gc_uses_database_comment_registration
 run_test test_gc_drops_db_whose_first_migration_failed
-run_test test_gc_drops_db_of_replaced_worktree
+run_test test_gc_keeps_dbs_at_existing_worktree
+run_test test_instance_databases_are_listed_and_cleaned_up
+run_test test_gc_keeps_active_instance_without_db_connection
 run_test test_gc_drops_db_with_timescaledb_scheduler
 run_test test_gc_races_with_connecting_client
 run_test test_gc_outside_git_repository

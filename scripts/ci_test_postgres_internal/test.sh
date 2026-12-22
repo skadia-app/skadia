@@ -173,10 +173,10 @@ test_start_passes_the_container_settings() {
     esac
   done
   # After the image comes the server command, with the usage report of the
-  # image switched off from the first start.
+  # image switched off from the first start and without crash safety.
   case "$line" in
-    *" $IMAGE postgres -c timescaledb.telemetry_level=off") ;;
-    *) fail "docker run does not end with the image and the server setting: $line" ;;
+    *" $IMAGE postgres -c timescaledb.telemetry_level=off -c fsync=off -c synchronous_commit=off -c full_page_writes=off") ;;
+    *) fail "docker run does not end with the image and the server settings: $line" ;;
   esac
   assert_logged "pull --quiet $IMAGE"
 }

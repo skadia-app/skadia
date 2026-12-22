@@ -10,9 +10,9 @@ description: >-
   cancelled, which includes a job that ran into its time limit. The server
   listens
   on port 5432 of the runner, with the user, password and database that
-  scripts/test_db.sh expects, and with the usage report of the image
-  switched off. The container is not removed: the action is meant for
-  runners that are discarded after the job.
+  scripts/test_db.sh expects, with the usage report of the image switched
+  off and without crash safety (no fsync). The container is not removed: the
+  action is meant for runners that are discarded after the job.
 inputs:
   mode:
     description: start, wait or logs.

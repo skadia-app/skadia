@@ -27,8 +27,9 @@ $MODULE/internal/migrate
 $MODULE/internal/migrate/migrations
 $MODULE/internal/zulu"
 
-# go stub: answers the two calls of the script, fails on request or on any
-# other call.
+# go stub: answers the two calls of the script and records test runs, fails
+# on request or on any other call. The test run of FAKE_FAILING_SHARD fails
+# at once, the others take a moment.
 FAKE_BIN="$TEST_ROOT/bin"
 mkdir -p "$FAKE_BIN"
 cat > "$FAKE_BIN/go" <<'EOF'
@@ -40,6 +41,13 @@ fi
 case "$*" in
   "list -m") printf '%s\n' "$FAKE_GO_MODULE" ;;
   "list ./...") printf '%s\n' "$FAKE_GO_PACKAGES" ;;
+  "test "*)
+    if [[ "$SHARD" == "${FAKE_FAILING_SHARD:-}" ]]; then
+      exit 1
+    fi
+    sleep 0.3
+    echo "$SHARD on $TEST_DATABASE_URL: go $*" >> "$FAKE_GO_TEST_LOG"
+    ;;
   *) echo "go stub: unexpected call: $*" >&2; exit 1 ;;
 esac
 EOF
@@ -178,36 +186,79 @@ test_split_of_the_real_packages_is_balanced() {
   done
 }
 
-# The test workflow hands the flags of the part to the run of the tests,
-# ahead of the packages; the race detector runs whole packages.
-# shellcheck disable=SC2016 # the patterns are the literal text of the workflow
-test_workflows_pass_the_selection() {
-  local tests="$REPO_ROOT/.github/workflows/tests.yml" race="$REPO_ROOT/.github/workflows/go-race.yml"
-  grep -qF 'flags="$(scripts/go-test-shard.sh --test-flags "$SHARD")"' "$tests" \
-    || fail "tests.yml does not read the test flags of the shard"
-  grep -qF 'mapfile -t select <<<"$flags"' "$tests" || fail "tests.yml does not keep the test flags"
-  grep -qE '^ +go test -p 1 -count=1 "\$\{cover\[@\]\}" "\$\{select\[@\]\}" "\$\{pkgs\[@\]\}" -args ' "$tests" \
-    || fail "tests.yml does not pass the test flags to the test run"
-  [[ "$(grep -c 'go test -p 1 ' "$tests")" -eq 1 ]] || fail "tests.yml has more than one shard test run"
-  if grep -qF -- '--test-flags' "$race"; then
+# The race detector runs whole packages.
+test_race_workflow_runs_whole_packages() {
+  if grep -qF -- '--test-flags' "$REPO_ROOT/.github/workflows/go-race.yml"; then
     fail "go-race.yml must run whole packages"
   fi
 }
 
-# The shard list of a matrix in a workflow file, space separated.
-matrix_shards() {
-  local file="$1" line
-  line="$(grep -E '^[[:space:]]+shard: \[[a-z]' "$file")" || fail "no shard matrix in $file"
-  [[ "$(printf '%s\n' "$line" | wc -l)" -eq 1 ]] || fail "more than one shard matrix in $file"
+# The names in the matrix list of a workflow file, space separated.
+matrix_names() {
+  local file="$1" key="$2" line
+  line="$(grep -E "^[[:space:]]+$key: \[[a-z]" "$file")" || fail "no $key matrix in $file"
+  [[ "$(printf '%s\n' "$line" | wc -l)" -eq 1 ]] || fail "more than one $key matrix in $file"
   printf '%s\n' "$line" | sed -E 's/^[^[]*\[([^]]*)\].*$/\1/; s/,[[:space:]]*/ /g'
 }
 
-# A part missing from the matrix would silently drop its tests.
+# Runs the step "Run Go tests" of the test workflow as it is written there,
+# for the group $1, with stubs for go and for the test database helper.
+# Prints what the step prints; the test runs are in $TEST_ROOT/step/log.
+run_test_step() {
+  local dir="$TEST_ROOT/step"
+  rm -rf "$dir"
+  mkdir -p "$dir/scripts" "$dir/services/api"
+  cp "$SCRIPT_UNDER_TEST" "$dir/scripts/go-test-shard.sh"
+  cat > "$dir/scripts/test_db.sh" <<'EOF'
+#!/usr/bin/env bash
+[[ "$1 $2" == "run --" ]] || exit 1
+shift 2
+TEST_DATABASE_URL="database $SKADIA_TEST_DB_INSTANCE" exec "$@"
+EOF
+  chmod +x "$dir/scripts/test_db.sh"
+  awk '
+    /^      - / { inside = ($0 == "      - name: Run Go tests") }
+    inside && script { sub(/^          /, ""); print }
+    inside && $0 == "        run: |" { script = 1 }
+  ' "$REPO_ROOT/.github/workflows/tests.yml" > "$dir/step.sh"
+  [[ -s "$dir/step.sh" ]] || fail "no step 'Run Go tests' in tests.yml"
+  : > "$dir/log"
+  (cd "$dir" && PATH="$FAKE_BIN:$PATH" FAKE_GO_MODULE="$MODULE" FAKE_GO_PACKAGES="$PACKAGES" \
+    FAKE_GO_TEST_LOG="$dir/log" GITHUB_ACTIONS="" GROUP="$1" RUNNER_TEMP="$dir" bash -e "$dir/step.sh")
+}
+
+# A shard missing from the workflows would silently drop its tests. The test
+# workflow runs the two shards of a group in one job, each with its own
+# database and with the flags of its part ahead of the packages.
 test_workflows_run_every_shard() {
-  assert_eq "$TEST_SHARDS" "$(matrix_shards "$REPO_ROOT/.github/workflows/tests.yml")" \
-    "shards of tests.yml"
-  assert_eq "$RACE_SHARDS" "$(matrix_shards "$REPO_ROOT/.github/workflows/go-race.yml")" \
+  local group name packages flags shards="" expected
+  for group in $(matrix_names "$REPO_ROOT/.github/workflows/tests.yml" group); do
+    run_test_step "$group" >/dev/null || fail "the test step fails for the group $group"
+    for name in "$group-1" "$group-2"; do
+      shards="$shards$name "
+      packages="$(shard "$name" | paste -sd' ' -)"
+      flags="$(shard --test-flags "$name" | paste -sd' ' -)"
+      expected="$name on database $name: go test -p 1 -count=1 -cover -coverpkg=./... ${flags:+$flags }$packages -args -test.gocoverdir=$TEST_ROOT/step/go-coverage"
+      assert_eq "$expected" "$(grep "^$name " "$TEST_ROOT/step/log")" "test run of the shard $name"
+    done
+    assert_eq 2 "$(wc -l < "$TEST_ROOT/step/log")" "number of test runs for the group $group"
+  done
+  assert_eq "$TEST_SHARDS" "${shards% }" "shards of tests.yml"
+  assert_eq "$RACE_SHARDS" "$(matrix_names "$REPO_ROOT/.github/workflows/go-race.yml" shard)" \
     "shards of go-race.yml"
+}
+
+# A failed shard fails the job, whichever of the two it is, and the other one
+# still runs to its end.
+test_step_fails_with_either_shard() {
+  local failing other rc
+  for failing in rest-1 rest-2; do
+    other="rest-$((3 - ${failing#rest-}))"
+    rc=0
+    FAKE_FAILING_SHARD="$failing" run_test_step rest >/dev/null || rc=$?
+    [[ "$rc" -ne 0 ]] || fail "the test step passes although $failing failed"
+    assert_eq "$other" "$(cut -d' ' -f1 "$TEST_ROOT/step/log")" "finished shards after $failing failed"
+  done
 }
 
 test_workflow_shards_are_known() {

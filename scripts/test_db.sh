@@ -32,6 +32,8 @@ Environment:
   SKADIA_TEST_PG_USER       Postgres role (default: skadia)
   SKADIA_TEST_PG_PASSWORD   Password (default: skadia_dev_password)
   SKADIA_TEST_PG_ADMIN_DB   Admin/maintenance DB (default: postgres)
+  SKADIA_TEST_DB_INSTANCE   Name of a further test-DB of this worktree with its
+                            own lock, for test runs side by side (default: none)
   SKADIA_TEST_DB_AUTO_GC    1 or 0 to force the automatic gc on or off
                             (default: on, off when CI is set)
   SKADIA_TEST_DB_AUTO_GC_INTERVAL

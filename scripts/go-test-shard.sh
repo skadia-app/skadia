@@ -7,7 +7,7 @@
 #
 # Usage: scripts/go-test-shard.sh [--test-flags] <shard>
 #
-# Shards of the test workflow:
+# Shards of the test workflow, two in each job:
 #   handler-1 handler-2 database-1 database-2 rest-1 rest-2
 # Shards of the race detector workflow:
 #   handler database rest-1 rest-2

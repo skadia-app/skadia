@@ -39,12 +39,15 @@ pull_and_run() {
     sleep "$pull_pause_seconds"
   done
   # The image enables the TimescaleDB usage report; a test database sends
-  # none. As a server setting it holds from the first start.
+  # none. The server ends with the job and never has to recover its data, so
+  # it does not wait for the disk. As server settings they hold from the
+  # first start.
   docker run --detach --name "$name" --publish 5432:5432 \
     --env POSTGRES_USER=skadia \
     --env POSTGRES_PASSWORD=skadia_dev_password \
     --env POSTGRES_DB=skadia \
-    "$image" postgres -c timescaledb.telemetry_level=off
+    "$image" postgres -c timescaledb.telemetry_level=off \
+    -c fsync=off -c synchronous_commit=off -c full_page_writes=off
 }
 
 start() {

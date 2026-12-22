@@ -25,15 +25,15 @@ concurrency:
 # area succeeded. The test jobs measure line coverage; Tests / Coverage
 # merges it into the run summary (script: scripts/coverage-report.py).
 #
-# The scheduled and manually started runs are full runs: the Go test
-# shards run three times there (matrix dimension round) to catch unstable
-# tests, at most four Go test jobs at a time (the other jobs start as in a
-# push run), and only round 1 keeps its coverage data. A
-# failed or cancelled job in a scheduled run opens or updates an issue. A
-# manual run is for main only: on another branch it would replace the
-# required checks of the pull request run, which tests the merge with the
-# base branch, so the jobs behind those checks fail there. A failed manual
-# run opens no issue; it is watched by whoever started it.
+# The scheduled and manually started runs are full runs: the Go test jobs
+# run three times there (matrix dimension round) to catch unstable tests, at
+# most four of them at a time (the other jobs start as in a push run), and
+# only round 1 keeps its coverage data. A failed or cancelled job in a
+# scheduled run opens or updates an issue. A manual run is for main only: on
+# another branch it would replace the required checks of the pull request
+# run, which tests the merge with the base branch, so the jobs behind those
+# checks fail there. A failed manual run opens no issue; it is watched by
+# whoever started it.
 #
 # On a push to main the test jobs skip when a pull request run of this
 # workflow already tested exactly the pushed tree on its first attempt and
@@ -45,6 +45,12 @@ concurrency:
 # main.
 # Every job that needs reuse carries its own if: a job without one would be
 # skipped along with it (checked by scripts/ci_reuse_internal).
+#
+# A job with needs queues for a runner only after the jobs it waits for, so
+# it starts late when the runners are busy. The Go tests, among the longest
+# jobs of a pull request run, are therefore two jobs with the same steps:
+# go-tests does not name reuse in its needs and runs on every event but a
+# push, go-tests-main waits for reuse and runs on a push.
 
 jobs:
   reuse:
@@ -82,6 +88,7 @@ jobs:
           # Jobs skipped on pull requests by design; all others must pass.
           skippable-jobs: |
             Tests / reuse the pull request run
+            Tests / Go tests on main
             Tests / Coverage (from the pull request run)
             Report a failed scheduled run
 
@@ -199,25 +206,24 @@ jobs:
   go-tests:
     # No matrix value in the name: a job that is skipped as a whole is
     # listed with its name as written here, expression included. GitHub
-    # appends the values itself, as "(shard, round)"; outside the full
+    # appends the values itself, as "(group, round)"; outside the full
     # runs the round is always 1.
     name: Tests / Go tests
-    needs: [reuse]
-    if: ${{ !cancelled() && needs.reuse.outputs.reuse != 'true' }}
+    if: ${{ github.event_name != 'push' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 20
-    strategy:
+    strategy: &go-tests-strategy
       fail-fast: false
-      # Six shards: no limit for a single round; in a full run at most
-      # four Go test jobs at a time, so it leaves room for other runs.
-      max-parallel: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && 4 || 6 }}
+      # Only a full run has more than four jobs here: it leaves room for
+      # other runs.
+      max-parallel: 4
       matrix:
-        # Package and test selection: scripts/go-test-shard.sh. The two
-        # largest packages run in two parts each.
-        shard: [handler-1, handler-2, database-1, database-2, rest-1, rest-2]
+        # Each job runs two shards side by side, <group>-1 and <group>-2.
+        # Package and test selection: scripts/go-test-shard.sh.
+        group: [handler, database, rest]
         # Three rounds in the full runs, one otherwise.
         round: ${{ fromJSON((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '[1, 2, 3]' || '[1]') }}
-    steps:
+    steps: &go-tests-steps
       - name: Check out repository
         # actions/checkout v7.0.1 - pinned by SHA against tag-move attacks.
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -262,14 +268,15 @@ jobs:
       - name: Compile the test binaries
         # In parallel and without running them (-exec /bin/true), so it
         # needs no database and overlaps with the image download; the test
-        # step then runs the packages one after the other. Same coverage
-        # flags as the test step, whose instrumented builds share no cache
-        # entries with plain ones. Both parts of a split package compile
-        # the whole package: the part is chosen when the tests run.
+        # step then runs the packages of a shard one after the other. Same
+        # coverage flags as the test step, whose instrumented builds share
+        # no cache entries with plain ones. The two shards of a split
+        # package name the same package, which is compiled once: the part
+        # is chosen when the tests run.
         env:
-          SHARD: ${{ matrix.shard }}
+          GROUP: ${{ matrix.group }}
         run: |
-          list="$(scripts/go-test-shard.sh "$SHARD")"
+          list="$(scripts/go-test-shard.sh "$GROUP-1" && scripts/go-test-shard.sh "$GROUP-2")"
           mapfile -t pkgs <<<"$list"
           cd services/api
           go test -exec /bin/true -cover -coverpkg=./... "${pkgs[@]}"
@@ -280,10 +287,15 @@ jobs:
           mode: wait
 
       - name: Run Go tests
+        # Both shards at the same time, each with its own test database.
+        # Every line of the output starts with the name of its shard, and
+        # one shard goes on when the other one fails.
         env:
-          SHARD: ${{ matrix.shard }}
+          GROUP: ${{ matrix.group }}
         run: |
-          ./scripts/test_db.sh run -- bash -euo pipefail <<'EOF'
+          set -o pipefail
+          run_shard() {
+            SHARD="$1" SKADIA_TEST_DB_INSTANCE="$1" ./scripts/test_db.sh run -- bash -euo pipefail <<'EOF' 2>&1 | sed -u "s/^/[$1] /"
           list="$(scripts/go-test-shard.sh "$SHARD")"
           mapfile -t pkgs <<<"$list"
           # The part of a split package: -run or -skip with its expression.
@@ -301,6 +313,15 @@ jobs:
           mkdir -p "$RUNNER_TEMP/go-coverage"
           go test -p 1 -count=1 "${cover[@]}" "${select[@]}" "${pkgs[@]}" -args -test.gocoverdir="$RUNNER_TEMP/go-coverage"
           EOF
+          }
+          run_shard "$GROUP-1" &
+          first=$!
+          run_shard "$GROUP-2" &
+          second=$!
+          status=0
+          wait "$first" || status=1
+          wait "$second" || status=1
+          exit "$status"
 
       - name: Keep the coverage data
         # Round 1 only: the later rounds of a full run repeat its tests.
@@ -308,7 +329,7 @@ jobs:
         # actions/upload-artifact v7.0.2 - pinned by SHA.
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: go-coverage-${{ matrix.shard }}
+          name: go-coverage-${{ matrix.group }}
           path: ${{ runner.temp }}/go-coverage
           if-no-files-found: error
           retention-days: 3
@@ -320,9 +341,18 @@ jobs:
         with:
           mode: logs
 
+  go-tests-main:
+    name: Tests / Go tests on main
+    needs: [reuse]
+    if: ${{ github.event_name == 'push' && !cancelled() && needs.reuse.outputs.reuse != 'true' }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    strategy: *go-tests-strategy
+    steps: *go-tests-steps
+
   go:
     name: Tests / Go
-    needs: [reuse, go-checks, go-tests]
+    needs: [reuse, go-checks, go-tests, go-tests-main]
     # always(): a skipped required check counts as passed, so the summary
     # also runs when the run is cancelled and then fails.
     if: ${{ always() }}
@@ -332,12 +362,15 @@ jobs:
       - name: Require every Go job to pass
         # reuse is only read, not judged: it is skipped on pull requests,
         # and when it fails the jobs run in full. With reuse=true a skipped
-        # job counts as passed; otherwise every job must succeed.
+        # job counts as passed; otherwise every job must succeed. Of the
+        # two jobs for the Go tests, the one for the other events is left
+        # out.
         env:
           NEEDS: ${{ toJSON(needs) }}
           REUSE: ${{ needs.reuse.outputs.reuse }}
+          OTHER_EVENTS: ${{ github.event_name == 'push' && 'go-tests' || 'go-tests-main' }}
         run: |
-          results="$(jq -r 'to_entries[] | select(.key != "reuse") | "\(.key) \(.value.result)"' <<<"$NEEDS")"
+          results="$(jq -r --arg other "$OTHER_EVENTS" 'to_entries[] | select(.key != "reuse" and .key != $other) | "\(.key) \(.value.result)"' <<<"$NEEDS")"
           if [ -z "$results" ]; then
             echo "::error::No job results to check."
             exit 1
@@ -913,10 +946,10 @@ jobs:
     # A report, not a gate: it runs when every test job passed and is not a
     # required check. Its own if: without one it would be skipped with
     # reuse on every pull request.
-    needs: [reuse, go-tests, migration-database, frontend-tests, ml-tests]
+    needs: [reuse, go-tests, go-tests-main, migration-database, frontend-tests, ml-tests]
     if: >-
       ${{ !cancelled() && needs.reuse.outputs.reuse != 'true'
-      && needs.go-tests.result == 'success'
+      && (needs.go-tests.result == 'success' || needs.go-tests-main.result == 'success')
       && needs.migration-database.result == 'success'
       && needs.frontend-tests.result == 'success'
       && needs.ml-tests.result == 'success' }}
