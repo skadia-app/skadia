@@ -45,14 +45,17 @@ func TestStreamRecompute_FootPodPower(t *testing.T) {
 	for name, c := range map[string]struct {
 		sport    string
 		pod      int
+		podFrom  int
 		windowS  int
 		activity int
 		laps     []int
 	}{
-		"foot pod wins on foot":       {"running", 200, seconds, 225, []int{200, 250}},
-		"trimmed":                     {"running", 200, seconds / 2, 200, []int{200, 250}},
-		"device wins in other sports": {"cycling", 200, seconds, 300, []int{300, 300}},
-		"without a foot pod":          {"running", -1, seconds, 111, []int{111, 111}},
+		"foot pod wins on foot": {"running", 200, 0, seconds, 225, []int{200, 250}},
+		"trimmed":               {"running", 200, 0, seconds / 2, 200, []int{200, 250}},
+		// The part that is left has no foot pod, so the watch counts for all laps.
+		"foot pod outside the trim":   {"running", 200, seconds / 2, seconds / 2, 300, []int{300, 300}},
+		"device wins in other sports": {"cycling", 200, 0, seconds, 300, []int{300, 300}},
+		"without a foot pod":          {"running", -1, 0, seconds, 111, []int{111, 111}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			id := uuid.NewString()
@@ -65,7 +68,7 @@ func TestStreamRecompute_FootPodPower(t *testing.T) {
 				t.Fatal(err)
 			}
 			pod := func(i int) int {
-				if c.pod < 0 {
+				if c.pod < 0 || i < c.podFrom {
 					return -1
 				}
 				return c.pod + i/(seconds/2)*50
@@ -81,6 +84,14 @@ func TestStreamRecompute_FootPodPower(t *testing.T) {
 			}
 			if err := f.h.DB.InsertLaps(t.Context(), id, laps); err != nil {
 				t.Fatal(err)
+			}
+			if c.windowS < seconds {
+				if _, err := f.pool.Exec(t.Context(), `
+					INSERT INTO activity_edits (activity_id, user_id, edit_type, edit_data)
+					VALUES ($1, $2, 'trim', jsonb_build_object('trim_start', $3::text, 'trim_end', $4::text))`,
+					id, f.userID, editWindowBase.Format(time.RFC3339), end.Format(time.RFC3339)); err != nil {
+					t.Fatal(err)
+				}
 			}
 
 			if _, err := f.h.recomputeStreamDerived(t.Context(), id, f.userID); err != nil {
@@ -280,8 +291,8 @@ func TestFootPodPower_AllPathsAgree(t *testing.T) {
 				"trim_start": editWindowBase.Add(200 * time.Second).Format(time.RFC3339),
 				"trim_end":   editWindowBase.Add(599 * time.Second).Format(time.RFC3339),
 			})
-			if avg, highest, _ := power(id); avg != c.trimmed || highest != c.trimmed {
-				t.Errorf("trim: %v, %v W, want %v", avg, highest, c.trimmed)
+			if avg, highest, normalized := power(id); avg != c.trimmed || highest != c.trimmed || math.Abs(normalized-c.trimmed) > 0.01 {
+				t.Errorf("trim: %v, %v, %v W, want %v", avg, highest, normalized, c.trimmed)
 			}
 			steps("trimmed:", c.trimmed)
 		})

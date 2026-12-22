@@ -31,13 +31,13 @@ func (h *Handler) keepStoredEditWindow(ctx context.Context, activityID, userID s
 }
 
 // applyEditWindow rewrites the window-dependent values of data with
-// editor.WindowMetrics over the stream points inside window, the values the
-// trim and split operations write: start and end time, elapsed and moving
-// time, distance, speed, elevation gain and loss, heart rate, power,
-// cadence, temperature and the start and end position (none when no window
-// point has a position). A value the window points cannot provide
-// (distance and speed, elevation, heart rate, power, cadence, temperature)
-// keeps the parsed value, as in the edit.
+// windowTotals over the stream points inside window, the values the trim and
+// split operations write: start and end time, elapsed and moving time,
+// distance, speed, elevation gain and loss, heart rate, power (average,
+// maximum, normalized), cadence, temperature and the start and end position
+// (none when no window point has a position). A value the window points cannot
+// provide (distance and speed, elevation, heart rate, power, cadence,
+// temperature) keeps the parsed value, as in the edit.
 //
 // The governed totals the window provides (windowFileTotals: moving time,
 // distance and speeds for a positive window distance, elevation for a window
@@ -68,7 +68,7 @@ func applyEditWindow(data *model.ActivityData, window editor.Window, sportType, 
 	if len(points) == len(data.Streams) && len(points) >= 2 && window.Contains(data.StartedAt) && window.Contains(data.EndedAt) {
 		return nil
 	}
-	w, err := editor.WindowMetrics(points, sportType, subType)
+	w, err := windowTotals(points, sportType, subType)
 	if err != nil {
 		return err
 	}
@@ -98,6 +98,7 @@ func applyEditWindow(data *model.ActivityData, window editor.Window, sportType, 
 	}
 	if w.AvgPW != nil {
 		data.AvgPowerW, data.AvgPowerValid = *w.AvgPW, true
+		data.NormalizedPowerW = derefFloat(w.NormalizedPW)
 	}
 	if w.MaxPW != nil {
 		data.MaxPowerW, data.MaxPowerValid = *w.MaxPW, true
