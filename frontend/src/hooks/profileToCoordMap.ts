@@ -7,20 +7,12 @@
  * buildCombinedProfileFromSegments so the two arrays are always in sync.
  */
 import type { RouteSegment, RouteWaypoint, RouteElevationPoint } from '@/api/routes'
+import { cumulativeDistancesM } from '@/lib/geoUtils'
+import { segmentsInWaypointOrder } from './routePlanner/geometry'
 
 /** Index i → coordIdx: the combined-coordinate index corresponding to
  *  combined-profile point i. Length equals the combined profile length. */
 export type ProfileToCoordMap = number[]
-
-function haversineM(a: [number, number], b: [number, number]): number {
-  const R = 6371000
-  const dLat = ((b[1] - a[1]) * Math.PI) / 180
-  const dLon = ((b[0] - a[0]) * Math.PI) / 180
-  const sinDLat = Math.sin(dLat / 2)
-  const sinDLon = Math.sin(dLon / 2)
-  const h = sinDLat * sinDLat + Math.cos((a[1] * Math.PI) / 180) * Math.cos((b[1] * Math.PI) / 180) * sinDLon * sinDLon
-  return 2 * R * Math.asin(Math.sqrt(h))
-}
 
 function nearestDistanceIndex(cumulative: number[], target: number): number {
   if (cumulative.length === 0) return -1
@@ -65,10 +57,7 @@ export function buildProfileToCoordMap(
   coords: [number, number][]
 } | null {
   // Sort by waypoint order (defensive, mirrors buildCombinedProfileFromSegments).
-  const wpOrder = new Map(waypoints.map((wp, i) => [wp.id, i]))
-  const sorted = [...segments].sort(
-    (a, b) => (wpOrder.get(a.from_waypoint) ?? Infinity) - (wpOrder.get(b.from_waypoint) ?? Infinity),
-  )
+  const sorted = segmentsInWaypointOrder(segments, waypoints)
 
   const profile: RouteElevationPoint[] = []
   const map: ProfileToCoordMap = []
@@ -154,12 +143,7 @@ export function buildFallbackProfileToCoordMap(
 } | null {
   if (!profile || profile.length === 0 || coords.length < 2) return null
 
-  const cumulative = new Array<number>(coords.length)
-  cumulative[0] = 0
-  for (let i = 1; i < coords.length; i++) {
-    cumulative[i] = cumulative[i - 1] + haversineM(coords[i - 1], coords[i])
-  }
-
+  const cumulative = cumulativeDistancesM(coords)
   const totalCoordDist = cumulative[cumulative.length - 1]
   const profileStart = profile[0]?.dist_m ?? 0
   const profileEnd = profile[profile.length - 1]?.dist_m ?? profileStart

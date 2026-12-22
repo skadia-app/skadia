@@ -1,5 +1,6 @@
 import type { RouteElevationPoint, RouteSegment, RouteSubSegment, RouteWaypoint } from '@/api/routes'
 import { catmullRom, polylineDistanceM } from '@/lib/catmull-rom'
+import { haversineM } from '@/lib/geoUtils'
 
 export function assignWaypointTypes(waypoints: RouteWaypoint[]): RouteWaypoint[] {
   if (waypoints.length === 0) return waypoints
@@ -143,17 +144,6 @@ export function buildCombinedProfileFromSegments(
   return profileFromOrderedSegments(segmentsInWaypointOrder(segments, waypoints))
 }
 
-/** Haversine distance in meters between two [lon, lat] points. */
-function haversineDistanceM(a: GeoJSON.Position, b: GeoJSON.Position): number {
-  const R = 6371000
-  const dLat = ((b[1] - a[1]) * Math.PI) / 180
-  const dLon = ((b[0] - a[0]) * Math.PI) / 180
-  const sinDLat = Math.sin(dLat / 2)
-  const sinDLon = Math.sin(dLon / 2)
-  const h = sinDLat * sinDLat + Math.cos((a[1] * Math.PI) / 180) * Math.cos((b[1] * Math.PI) / 180) * sinDLon * sinDLon
-  return 2 * R * Math.asin(Math.sqrt(h))
-}
-
 /** Subdivide long edges for elevation sampling, preserving all original vertices. */
 export function densifyLineString(line: GeoJSON.LineString, stepM: number): GeoJSON.LineString {
   const coords = line.coordinates
@@ -163,7 +153,7 @@ export function densifyLineString(line: GeoJSON.LineString, stepM: number): GeoJ
   for (let i = 1; i < coords.length; i++) {
     const a = coords[i - 1]
     const b = coords[i]
-    const segM = haversineDistanceM(a, b)
+    const segM = haversineM(a[1], a[0], b[1], b[0])
     if (segM > stepM) {
       const subdivisions = Math.ceil(segM / stepM)
       for (let k = 1; k < subdivisions; k++) {
