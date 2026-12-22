@@ -203,7 +203,7 @@ func (e *Engine) RunImport(ctx context.Context, input ImportInput) (*ImportResul
 	if input.OnProgress != nil {
 		input.OnProgress(ProgressEvent{Phase: 1, PhaseName: "profile", PhasesTotal: totalPhases, Message: "Updating profile..."})
 	}
-	result.restoredMapViewport, err = e.runPhase1(ctx, input, manifest)
+	result.restoredMapViewport, err = e.runPhase1(ctx, input, manifest, result)
 	if err != nil {
 		return result, fmt.Errorf("RunImport phase 1: %w", err)
 	}

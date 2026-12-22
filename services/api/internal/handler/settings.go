@@ -2,10 +2,12 @@ package handler
 
 import (
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
 
 	"github.com/skadia-app/skadia/services/api/internal/auth"
+	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/middleware"
 	"github.com/skadia-app/skadia/services/api/internal/model"
@@ -28,6 +30,7 @@ func (h *Handler) UpdateMe(w http.ResponseWriter, r *http.Request) {
 		DisplayName *string `json:"display_name,omitempty"`
 		Locale      *string `json:"locale,omitempty"`
 		Units       *string `json:"units,omitempty"`
+		Timezone    *string `json:"timezone,omitempty"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		http.Error(w, `{"error":"invalid_request"}`, http.StatusBadRequest)
@@ -62,13 +65,16 @@ func (h *Handler) UpdateMe(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := h.DB.UpdateAccountInfo(r.Context(), userID, req.Username, req.DisplayName); err != nil {
-		slog.Error("UpdateMe: update account info failed", "error", err)
-		httputil.WriteJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal_error"})
+	err := h.DB.UpdateAccount(r.Context(), userID, database.AccountUpdate{
+		Username: req.Username, DisplayName: req.DisplayName,
+		Locale: req.Locale, Units: req.Units, Timezone: req.Timezone,
+	})
+	if errors.Is(err, database.ErrUnknownTimeZone) {
+		httputil.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_timezone"})
 		return
 	}
-	if err := h.DB.UpdateUserPreferences(r.Context(), userID, req.Locale, req.Units); err != nil {
-		slog.Error("UpdateMe: update preferences failed", "error", err)
+	if err != nil {
+		slog.Error("UpdateMe: update account failed", "error", err)
 		httputil.WriteJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal_error"})
 		return
 	}
@@ -94,6 +100,10 @@ func writeMeResponse(w http.ResponseWriter, r *http.Request, h *Handler, userID 
 		http.Error(w, `{"error":"unauthorized"}`, http.StatusUnauthorized)
 		return
 	}
+	tz := user.Timezone
+	if tz == "" {
+		tz = "UTC"
+	}
 	resp := model.MeResponse{
 		UserID:             user.ID,
 		Username:           user.Username,
@@ -106,6 +116,7 @@ func writeMeResponse(w http.ResponseWriter, r *http.Request, h *Handler, userID 
 		RegistrationSource: user.RegistrationSrc,
 		Locale:             user.Locale,
 		Units:              user.Units,
+		Timezone:           tz,
 	}
 	httputil.WriteJSON(w, http.StatusOK, resp)
 }

@@ -883,9 +883,14 @@
     },
     "preferences": {
       "title": "Darstellung",
-      "description": "Sprache und Einheiten für dein Konto.",
+      "description": "Sprache, Einheiten und Zeitzone für dein Konto.",
       "languageLabel": "Sprache",
-      "unitsLabel": "Einheiten"
+      "unitsLabel": "Einheiten",
+      "timezoneLabel": "Zeitzone",
+      "timezoneHint": "Diese Zeitzone bestimmt den Tag für die Trainingsbelastung von Aktivitäten ohne eigene Zeitzone, für importierten Schlaf und für die Bereitschaft. Neue eigene Zeitpläne verwenden sie ebenfalls. Änderst du sie, wird die Belastung im Hintergrund angepasst.",
+      "useBrowserTimezone": "Browser-Zeitzone verwenden ({{timezone}})",
+      "saveTimezone": "Zeitzone speichern",
+      "timezoneSaved": "Zeitzone gespeichert"
     },
     "email": {
       "title": "E-Mail",
@@ -1235,6 +1240,7 @@
       "provider_error": "Fehler beim Social Login. Bitte versuche es erneut.",
       "exchange_failed": "Anmeldung fehlgeschlagen. Bitte versuche es erneut.",
       "invalid_state": "Ungültige Sitzung. Bitte versuche es erneut.",
+      "invalid_timezone": "Nicht unterstützte Zeitzone.",
       "email_required": "E-Mail-Adresse ist erforderlich.",
       "token_and_password_required": "Token und neues Passwort sind erforderlich.",
       "account_deletion_started": "Die endgültige Löschung hat bereits begonnen. Dieses Konto kann nicht mehr wiederhergestellt werden.",

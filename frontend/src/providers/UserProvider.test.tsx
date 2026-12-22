@@ -33,25 +33,28 @@ const baseUser = {
   registration_source: 'local',
   locale: 'de',
   units: 'metric',
+  timezone: 'UTC',
 }
 
 function renderProvider(child = <PreferenceConsumer />) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
-  return render(
+  const view = render(
     <QueryClientProvider client={queryClient}>
       <I18nProvider>
         <UserProvider>{child}</UserProvider>
       </I18nProvider>
     </QueryClientProvider>,
   )
+  return { ...view, queryClient }
 }
 
 function PreferenceConsumer() {
-  const { locale, units, setLocale, setUnits } = useUser()
+  const { locale, units, timezone, setLocale, setUnits, setTimezone } = useUser()
   return (
     <div>
       <p data-testid="locale">{locale}</p>
       <p data-testid="units">{units}</p>
+      <p data-testid="timezone">{timezone}</p>
       <button
         onClick={() => {
           void setLocale('en')
@@ -65,6 +68,13 @@ function PreferenceConsumer() {
         }}
       >
         Imperial
+      </button>
+      <button
+        onClick={() => {
+          void setTimezone('Europe/Berlin')
+        }}
+      >
+        Berlin
       </button>
     </div>
   )
@@ -149,5 +159,26 @@ describe('UserProvider preferences', () => {
       expect(authMock.updateMe.mock.calls[0]?.[0]).toEqual({ units: 'imperial' })
       expect(screen.getByTestId('units').textContent).toBe('imperial')
     })
+  })
+
+  it('updates the cached timezone preference', async () => {
+    authMock.updateMe.mockResolvedValue({ ...baseUser, timezone: 'Europe/Berlin' })
+
+    const { queryClient } = renderProvider()
+    expect((await screen.findByTestId('timezone')).textContent).toBe('UTC')
+
+    // Cached days of other pages belong to the previous zone.
+    queryClient.setQueryData(['health-overview'], {})
+    queryClient.setQueryData(['calendar-pmc', '2026-01-01', '2026-01-31'], [])
+
+    await userEvent.click(screen.getByRole('button', { name: 'Berlin' }))
+
+    await waitFor(() => {
+      expect(authMock.updateMe.mock.calls[0]?.[0]).toEqual({ timezone: 'Europe/Berlin' })
+      expect(screen.getByTestId('timezone').textContent).toBe('Europe/Berlin')
+      expect(queryClient.getQueryState(['health-overview'])?.isInvalidated).toBe(true)
+      expect(queryClient.getQueryState(['calendar-pmc', '2026-01-01', '2026-01-31'])?.isInvalidated).toBe(true)
+    })
+    expect(authMock.getMe).toHaveBeenCalledTimes(1)
   })
 })

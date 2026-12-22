@@ -8,6 +8,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ### Added
 
+- You can set your time zone in account settings. It sets the day for the training load of activities without a recorded time zone, for imported sleep and for Readiness, and new schedules of your own use it. A change updates the load in the background. `GET` and `PATCH /api/v1/me` contain the new field `timezone`.
 - About Skadia provides project information, searchable third-party license notices and a text download. You can also read the notices at `/licenses` without signing in.
 - Map layers can use map services (WMS) and tile servers that count rows from the bottom (TMS) or use quadkeys. The layer form translates addresses copied from other map programs, explains why an address cannot be used and can load a tile to test it.
 - Administrators can delete the map layers they created and change everything about them except role and source, for example a wrong address. Before, these layers were protected like the ones Skadia ships.
