@@ -1,6 +1,7 @@
 package model
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -19,9 +20,14 @@ const testTemplate = "https://tiles.example.org/{z}/{x}/{y}.png"
 func rasterFields() MapLayerFields {
 	return MapLayerFields{
 		Role: "overlay", Name: "Contours", SourceKind: "raster_tiles", URLTemplate: new(testTemplate),
-		Attribution: new("Example"), MinZoom: new(int16(4)), MaxZoom: new(int16(12)), TileSize: 256, DefaultOpacity: 80, Enabled: true,
+		Attribution: new("Example"), MinZoom: new(int16(4)), MaxZoom: new(int16(12)), TileSize: 256, TimeMode: "none",
+		DefaultOpacity: 80, Enabled: true,
 	}
 }
+
+const testTimeTemplate = "https://maps.example.org/wms?SERVICE=WMS&TIME={time}&BBOX={bbox-epsg-3857}"
+
+func setTime(f *MapLayerFields) { f.URLTemplate, f.TimeMode = new(testTimeTemplate), "wms" }
 
 func setBounds(f *MapLayerFields, west, south, east, north float64) {
 	f.BoundsWest, f.BoundsSouth, f.BoundsEast, f.BoundsNorth = &west, &south, &east, &north
@@ -117,7 +123,7 @@ func TestMapLayerFields_Apply_RejectsWrongValues(t *testing.T) {
 		"url_template": "invalid_url", "style_url": "invalid_style_url", "attribution": "invalid_attribution",
 		"min_zoom": "invalid_zoom_range", "max_zoom": "invalid_zoom_range", "default_opacity": "invalid_opacity",
 		"enabled": "invalid_enabled", "sort_order": "invalid_sort_order", "labels_peaks": "invalid_labels_peaks",
-		"tile_size": "invalid_tile_size", "proxy_through_backend": "invalid_proxy", "auth_header": "auth_header_not_allowed",
+		"tile_size": "invalid_tile_size", "proxy_through_backend": "invalid_proxy", "auth_header": "auth_header_not_allowed", "time_mode": "invalid_time_mode",
 		"bounds_west": "invalid_bounds", "bounds_south": "invalid_bounds", "bounds_east": "invalid_bounds", "bounds_north": "invalid_bounds",
 	}
 	if len(codes) != len(mapLayerFields) {
@@ -232,6 +238,12 @@ func TestMapLayerFieldsCheckRules(t *testing.T) {
 		"private address in another notation": {func(f *MapLayerFields) { f.URLTemplate = new("https://0xC0A80132/{z}/{x}/{y}.png") }, InstanceMapLayer, "proxy_required"},
 		"loopback address, never allowed":     {func(f *MapLayerFields) { f.URLTemplate = new("https://127.0.0.1/{z}/{x}/{y}.png") }, InstanceMapLayer, ""},
 		"own with http":                       {func(f *MapLayerFields) { f.URLTemplate = new("http://tiles.example.org/{z}/{x}/{y}.png") }, OwnMapLayer, "proxy_required"},
+		"time":                                {setTime, OwnMapLayer, ""},
+		"time without its address":            {func(f *MapLayerFields) { f.TimeMode = "wms" }, OwnMapLayer, "time_mode_mismatch"},
+		"address with an undeclared time":     {func(f *MapLayerFields) { setTime(f); f.TimeMode = "none" }, InstanceMapLayer, "time_mode_mismatch"},
+		"unknown kind of time":                {func(f *MapLayerFields) { f.TimeMode = "range" }, OwnMapLayer, "invalid_time_mode"},
+		"base map with a time":                {func(f *MapLayerFields) { setTime(f); f.Role = "base" }, OwnMapLayer, "time_requires_direct_overlay"},
+		"time through the server":             {func(f *MapLayerFields) { setTime(f); f.ProxyThroughBackend = true }, InstanceMapLayer, "time_requires_direct_overlay"},
 		"sort order":                          {func(f *MapLayerFields) { f.SortOrder = 2_000_000_001 }, OwnMapLayer, "invalid_sort_order"},
 	} {
 		layer := rasterFields()
@@ -494,7 +506,7 @@ func TestMapLayerPatch_SwitchesTheKindOfSource(t *testing.T) {
 func TestMapLayerFields_TileSettingsOnlyForRasterTiles(t *testing.T) {
 	const style = "https://tiles.example.org/style.json"
 	hasNone := func(f MapLayerFields) bool {
-		return f.TileSize == 256 && f.BoundsWest == nil && f.BoundsSouth == nil && f.BoundsEast == nil && f.BoundsNorth == nil
+		return f.TileSize == 256 && f.TimeMode == "none" && f.BoundsWest == nil && f.BoundsSouth == nil && f.BoundsEast == nil && f.BoundsNorth == nil
 	}
 	created, err := NewMapLayerFields(OwnMapLayer, map[string]any{
 		"name": "Contours", "source_kind": "vector_style", "style_url": style, "tile_size": float64(512),
@@ -506,12 +518,13 @@ func TestMapLayerFields_TileSettingsOnlyForRasterTiles(t *testing.T) {
 
 	for field, sent := range map[string]map[string]any{
 		"tile_size":   {"tile_size": float64(300)},
+		"time_mode":   {"time_mode": "range"},
 		"bounds_west": {"bounds_west": float64(500), "bounds_south": float64(47), "bounds_east": float64(12), "bounds_north": float64(48)},
 		"bounds_east": {"bounds_west": float64(12), "bounds_south": float64(47), "bounds_east": float64(10), "bounds_north": float64(48)},
 	} {
 		values := map[string]any{"name": "Contours", "source_kind": "vector_style", "style_url": style}
 		maps.Copy(values, sent)
-		want := map[bool]string{true: "invalid_tile_size", false: "invalid_bounds"}[field == "tile_size"]
+		want := cmp.Or(map[string]string{"tile_size": "invalid_tile_size", "time_mode": "invalid_time_mode"}[field], "invalid_bounds")
 		if _, err := NewMapLayerFields(OwnMapLayer, values, &addressRecorder{}); fieldErrorCode(err) != want {
 			t.Errorf("impossible %s: got %v, want %s", field, err, want)
 		}
@@ -519,6 +532,7 @@ func TestMapLayerFields_TileSettingsOnlyForRasterTiles(t *testing.T) {
 
 	raster := rasterFields()
 	raster.TileSize = 512
+	setTime(&raster)
 	setBounds(&raster, 10, 47, 12, 48)
 	patch, err := PrepareMapLayerPatch(OwnMapLayer, map[string]any{"source_kind": "vector_style", "style_url": style},
 		func() (MapLayerFields, error) { return raster, nil }, &addressRecorder{})
@@ -678,6 +692,39 @@ func TestMapLayerFieldsHasTile(t *testing.T) {
 	} {
 		if got := tc.layer.HasTile(tc.tile); got != tc.want {
 			t.Errorf("%s: %+v: got %t", name, tc.tile, got)
+		}
+	}
+}
+
+// The rules about the time hold for the whole layer, whichever field a PATCH
+// names.
+func TestMapLayerPatch_Time(t *testing.T) {
+	timed := rasterFields()
+	setTime(&timed)
+	proxied := rasterFields()
+	proxied.ProxyThroughBackend = true
+	for name, tc := range map[string]struct {
+		stored MapLayerFields
+		values map[string]any
+		code   string
+	}{
+		"added":                     {rasterFields(), map[string]any{"url_template": testTimeTemplate, "time_mode": "wms"}, ""},
+		"added without the mode":    {rasterFields(), map[string]any{"url_template": testTimeTemplate}, "time_mode_mismatch"},
+		"added to a proxied layer":  {proxied, map[string]any{"url_template": testTimeTemplate, "time_mode": "wms"}, "time_requires_direct_overlay"},
+		"loaded through the server": {timed, map[string]any{"proxy_through_backend": true}, "time_requires_direct_overlay"},
+		"made a base map":           {timed, map[string]any{"role": "base"}, "time_requires_direct_overlay"},
+		"mode dropped alone":        {timed, map[string]any{"time_mode": "none"}, "time_mode_mismatch"},
+		"dropped":                   {timed, map[string]any{"url_template": testTemplate, "time_mode": "none"}, ""},
+		"renamed":                   {timed, map[string]any{"name": "Rain"}, ""},
+	} {
+		patch, err := PrepareMapLayerPatch(OwnMapLayer, tc.values, func() (MapLayerFields, error) { return tc.stored, nil }, &addressRecorder{})
+		if err != nil {
+			t.Errorf("%s: %v", name, err)
+			continue
+		}
+		layer := tc.stored
+		if got := fieldErrorCode(patch.Apply(&layer)); got != tc.code {
+			t.Errorf("%s: code %q, want %q", name, got, tc.code)
 		}
 	}
 }
