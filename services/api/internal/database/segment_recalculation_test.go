@@ -303,6 +303,36 @@ func TestSegmentRecalculationRunClaimsOnlyQueuedOrStaleRunning(t *testing.T) {
 	}
 }
 
+func TestSegmentRecalculationRunsOfImportsWaitForOthers(t *testing.T) {
+	db, userID := segmentPRTestDB(t)
+	ctx := context.Background()
+	clearPendingSegmentRecalculationRuns(t, db)
+	activityID := insertVersioningTestActivity(t, db, userID, time.Date(2025, 5, 5, 9, 0, 0, 0, time.UTC))
+
+	importedID, _ := insertVersioningTestSegment(t, db, userID, "Imported First")
+	importRunID := insertSegmentRecalculationRun(t, db, importedID, userID)
+	insertSegmentRecalculationRunActivity(t, db, importRunID, activityID, userID, "queued", nil)
+	if _, err := db.Pool.Exec(ctx, `
+		UPDATE segment_recalculation_runs
+		SET metadata = jsonb_build_object('source', $2::text), created_at = NOW() - INTERVAL '1 hour'
+		WHERE id = $1`, importRunID, SegmentImportRunSource); err != nil {
+		t.Fatalf("mark import run: %v", err)
+	}
+	editedID, _ := insertVersioningTestSegment(t, db, userID, "Edited Later")
+	editRunID := insertSegmentRecalculationRun(t, db, editedID, userID)
+	insertSegmentRecalculationRunActivity(t, db, editRunID, activityID, userID, "queued", nil)
+
+	for _, want := range []string{editRunID, importRunID} {
+		claim, err := db.ClaimNextSegmentRecalculationActivity(ctx, "test-worker", time.Minute)
+		if err != nil {
+			t.Fatalf("ClaimNextSegmentRecalculationActivity: %v", err)
+		}
+		if claim == nil || claim.RunID != want {
+			t.Fatalf("claim = %#v, want run %s", claim, want)
+		}
+	}
+}
+
 func TestFailSegmentRecalculationActivityFinalizesRunAndRedactsError(t *testing.T) {
 	db, userID := segmentPRTestDB(t)
 	ctx := context.Background()

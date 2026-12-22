@@ -51,6 +51,17 @@ func (db *DB) CreateSegment(ctx context.Context, userID string, create *model.Se
 	}
 	defer tx.Rollback(ctx)
 
+	s, err := db.createSegmentTx(ctx, tx, userID, create)
+	if err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, fmt.Errorf("commit: %w", err)
+	}
+	return s, nil
+}
+
+func (db *DB) createSegmentTx(ctx context.Context, tx pgx.Tx, userID string, create *model.SegmentCreate) (*model.Segment, error) {
 	segmentTypeMeta := create.SegmentTypeMeta
 	if segmentTypeMeta == nil {
 		segmentTypeMeta = json.RawMessage("{}")
@@ -98,7 +109,7 @@ func (db *DB) CreateSegment(ctx context.Context, userID string, create *model.Se
 				segment_type_meta, source_activity_id, terrain_type, climb_type,
 				elevation_kind, visibility, access_scope_id, allowed_predicates,
 				bidirectional, source_activity_publish_confirmed_at,
-				source_activity_publish_confirmed_by
+				source_activity_publish_confirmed_by, route_hash
 			)
 			VALUES (
 				$1, $2, $3, $4, $5,
@@ -106,7 +117,8 @@ func (db *DB) CreateSegment(ctx context.Context, userID string, create *model.Se
 				$10, $11, $12, $13,
 				$14,
 				CASE WHEN $7::uuid IS NOT NULL AND $11 IN ('public', 'shared') AND $15 THEN NOW() ELSE NULL END,
-				CASE WHEN $7::uuid IS NOT NULL AND $11 IN ('public', 'shared') AND $15 THEN $1::uuid ELSE NULL END
+				CASE WHEN $7::uuid IS NOT NULL AND $11 IN ('public', 'shared') AND $15 THEN $1::uuid ELSE NULL END,
+				$16
 			)
 			RETURNING id, created_by, name, description, sport_group,
 			          allowed_predicates,
@@ -119,7 +131,7 @@ func (db *DB) CreateSegment(ctx context.Context, userID string, create *model.Se
 		userID, create.Name, create.Description, segmentSportGroup,
 		create.SegmentType, segmentTypeMeta, create.SourceActivityID,
 		create.TerrainType, create.ClimbType, elevationKind, visibility, create.AccessScopeID,
-		allowedPredicatesJSON, bidirectional, create.SourceActivityPublishConfirmed,
+		allowedPredicatesJSON, bidirectional, create.SourceActivityPublishConfirmed, create.RouteHash,
 	).Scan(
 		&s.ID, &s.CreatedBy, &s.Name, &s.Description, &s.SportGroup,
 		&scannedPredicatesJSON,
@@ -187,11 +199,88 @@ func (db *DB) CreateSegment(ctx context.Context, userID string, create *model.Se
 		return nil, err
 	}
 
-	if err := tx.Commit(ctx); err != nil {
-		return nil, fmt.Errorf("commit: %w", err)
-	}
-
 	return &s, nil
+}
+
+// similarSegmentDistanceM is the Hausdorff distance in meters below which two
+// segment tracks count as the same course. Their lengths may differ by the
+// share similarSegmentLengthDiff, so that a course and two laps of it, or the
+// way there and back, stay apart.
+const (
+	similarSegmentDistanceM  = 30
+	similarSegmentLengthDiff = 0.2
+)
+
+// ImportSegment stores the segment of an imported file, which create.RouteHash
+// identifies, and returns its ID. A segment that an earlier import created from
+// the same file is returned instead. The ID is empty if another segment visible
+// to the user already covers the course.
+func (db *DB) ImportSegment(ctx context.Context, userID string, create *model.SegmentCreate) (id string, created bool, err error) {
+	tx, err := db.Pool.Begin(ctx)
+	if err != nil {
+		return "", false, fmt.Errorf("begin tx: %w", err)
+	}
+	defer tx.Rollback(ctx)
+	// Two imports at the same time must not both find nothing.
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('segment_import:' || $1, 0))`, userID); err != nil {
+		return "", false, fmt.Errorf("lock segment import: %w", err)
+	}
+	err = tx.QueryRow(ctx, `
+		SELECT id FROM segments
+		WHERE created_by = $1 AND route_hash = $2
+		ORDER BY created_at LIMIT 1`, userID, create.RouteHash).Scan(&id)
+	if err == nil || !errors.Is(err, pgx.ErrNoRows) {
+		return id, false, err
+	}
+	similar, err := similarSegmentExistsTx(ctx, tx, userID, create.SportGroup, create.GeoJSONTrack)
+	if err != nil {
+		return "", false, fmt.Errorf("find similar segment: %w", err)
+	}
+	if similar {
+		return "", false, nil
+	}
+	s, err := db.createSegmentTx(ctx, tx, userID, create)
+	if err != nil {
+		return "", false, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return "", false, fmt.Errorf("commit: %w", err)
+	}
+	return s.ID, true, nil
+}
+
+// similarSegmentExistsTx reports whether a segment visible to the user already
+// covers the track in its direction for every sport of the group. A closed
+// course starts and ends at the same place either way, so the direction also
+// follows from the points between: they must be closer to those of the other
+// track than to those of its reverse.
+func similarSegmentExistsTx(ctx context.Context, tx pgx.Tx, userID, sportGroup, trackGeoJSON string) (bool, error) {
+	var exists bool
+	err := tx.QueryRow(ctx, `
+		WITH imported AS MATERIALIZED (
+			SELECT track, ST_Length(track::geography) AS length_m,
+			       -- Web Mercator stretches distances with the latitude.
+			       $4 / cos(radians(ST_Y(ST_StartPoint(track)))) AS mercator_distance
+			FROM (SELECT ST_SetSRID(ST_GeomFromGeoJSON($3), 4326) AS track) t
+		)
+		SELECT EXISTS (
+			SELECT 1
+			FROM imported
+			JOIN segment_versions sv ON `+segmentTracksNearSQL("sv.track", "imported.track")+`
+			JOIN segments s ON s.id = sv.segment_id
+			WHERE `+visibleSegmentExportSQL("s", "$1")+`
+			  AND s.segment_type = 'standard' AND s.sport_group = $2 AND s.allowed_predicates IS NULL
+			  AND sv.version_number = (SELECT max(version_number) FROM segment_versions WHERE segment_id = s.id)
+			  AND abs(ST_Length(sv.track::geography) - imported.length_m) <= $5 * imported.length_m
+			  AND ST_HausdorffDistance(ST_Transform(sv.track, 3857), ST_Transform(imported.track, 3857)) < imported.mercator_distance
+			  AND (s.bidirectional OR (
+				ST_DistanceSphere(ST_StartPoint(sv.track), ST_StartPoint(imported.track)) < $4
+				AND ST_DistanceSphere(ST_EndPoint(sv.track), ST_EndPoint(imported.track)) < $4
+				AND (SELECT sum(ST_DistanceSphere(ST_LineInterpolatePoint(sv.track, part), ST_LineInterpolatePoint(imported.track, part)))
+				         <= sum(ST_DistanceSphere(ST_LineInterpolatePoint(sv.track, part), ST_LineInterpolatePoint(imported.track, 1 - part)))
+				     FROM unnest(ARRAY[0.1, 0.2, 0.3, 0.4, 0.6, 0.7, 0.8, 0.9]::float8[]) AS part)))
+		)`, userID, sportGroup, trackGeoJSON, float64(similarSegmentDistanceM), similarSegmentLengthDiff).Scan(&exists)
+	return exists, err
 }
 
 func (db *DB) DeleteSegment(ctx context.Context, userID, segmentID string, isAdmin bool) error {

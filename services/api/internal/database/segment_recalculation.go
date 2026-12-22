@@ -366,6 +366,10 @@ SELECT $1, id, user_id
 FROM candidate_activity
 ON CONFLICT (run_id, activity_id) DO NOTHING`
 
+// SegmentImportRunSource is the metadata source of runs queued by an import. An
+// export can contain hundreds of segments, so these runs wait for all others.
+const SegmentImportRunSource = "segment_import"
+
 func (db *DB) ClaimNextSegmentRecalculationActivity(ctx context.Context, workerID string, ttl time.Duration) (*SegmentRecalculationActivityClaim, error) {
 	if ttl <= 0 {
 		ttl = 5 * time.Minute
@@ -380,22 +384,30 @@ func (db *DB) ClaimNextSegmentRecalculationActivity(ctx context.Context, workerI
 	var claim SegmentRecalculationActivityClaim
 	err = tx.QueryRow(ctx, `
 		WITH picked AS (
-			SELECT ra.run_id,
+			-- The first run with a free activity, so that a claim does not read
+			-- the activities of all pending runs.
+			SELECT r.id AS run_id,
 			       r.segment_id,
 			       ra.activity_id,
 			       ra.user_id,
 			       r.generation,
 			       r.requested_from_at,
 			       r.requested_until_at
-			FROM segment_recalculation_run_activities ra
-			JOIN segment_recalculation_runs r ON r.id = ra.run_id
+			FROM segment_recalculation_runs r
+			CROSS JOIN LATERAL (
+			    SELECT activity_id, user_id
+			    FROM segment_recalculation_run_activities
+			    WHERE run_id = r.id
+			      AND (
+			        status = 'queued'
+			        OR (status = 'running' AND claimed_until < NOW())
+			      )
+			    ORDER BY activity_id
+			    FOR UPDATE SKIP LOCKED
+			    LIMIT 1
+			) ra
 			WHERE r.status IN ('queued', 'running')
-			  AND (
-			    ra.status = 'queued'
-			    OR (ra.status = 'running' AND ra.claimed_until < NOW())
-			  )
-			ORDER BY r.created_at, ra.activity_id
-			FOR UPDATE SKIP LOCKED
+			ORDER BY (r.metadata->>'source' = $3) IS TRUE, r.created_at
 			LIMIT 1
 		),
 		updated AS (
@@ -415,7 +427,7 @@ func (db *DB) ClaimNextSegmentRecalculationActivity(ctx context.Context, workerI
 		SELECT run_id, segment_id, activity_id, user_id, claim_token::text,
 		       generation, requested_from_at, requested_until_at
 		FROM updated
-	`, claimTTL, workerID).Scan(&claim.RunID, &claim.SegmentID, &claim.ActivityID, &claim.UserID, &claim.ClaimToken, &claim.Generation, &claim.FromAt, &claim.UntilAt)
+	`, claimTTL, workerID, SegmentImportRunSource).Scan(&claim.RunID, &claim.SegmentID, &claim.ActivityID, &claim.UserID, &claim.ClaimToken, &claim.Generation, &claim.FromAt, &claim.UntilAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, tx.Commit(ctx)
 	}

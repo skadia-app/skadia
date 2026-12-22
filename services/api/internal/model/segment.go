@@ -61,6 +61,8 @@ type SegmentCreate struct {
 	Controls          []CheckpointControl `json:"controls,omitempty"`
 	// Required when public/shared creation from a source activity intersects an active privacy zone.
 	SourceActivityPublishConfirmed bool `json:"source_activity_publish_confirmed,omitempty"`
+	// RouteHash identifies an imported segment. Clients cannot set it.
+	RouteHash *string `json:"-"`
 }
 
 type SegmentUpdate struct {

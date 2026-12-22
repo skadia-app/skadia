@@ -1,11 +1,21 @@
 package garmin
 
 import (
+	"context"
 	"fmt"
 	"math"
+	"slices"
+	"strings"
 	"testing"
+	"time"
 
+	"github.com/muktihari/fit/profile/mesgdef"
 	"github.com/muktihari/fit/profile/typedef"
+	"github.com/muktihari/fit/proto"
+
+	"golang.org/x/sync/errgroup"
+
+	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
 // TestFitSportToSegmentGroup prüft das Mapping von FIT-Sport zu Skadia-Segment-Gruppe.
@@ -74,39 +84,153 @@ func TestSegmentSemicirclesToDegrees(t *testing.T) {
 	}
 }
 
-// TestSegmentEnhancedAltitudeScaling prüft die Höhen-Dekodierung im Segment-Parser.
-// Formula: raw/5 - 500 = Meter (identisch mit Course-Parser)
-func TestSegmentEnhancedAltitudeScaling(t *testing.T) {
-	// 0m: raw = 2500
-	if ele := float64(uint32(2500))/5.0 - 500.0; ele != 0.0 {
-		t.Errorf("enhanced alt 2500 → %.1fm, want 0.0", ele)
+// syntheticSegmentFIT encodes a segment along the given [lat, lng] degrees.
+func syntheticSegmentFIT(t *testing.T, sport typedef.Sport, points ...[2]float64) []byte {
+	t.Helper()
+	messages := []proto.Message{
+		syntheticFileID(typedef.FileSegment, time.Date(2026, 5, 1, 8, 0, 0, 0, time.UTC)),
+		mesgdef.NewSegmentId(nil).SetName("Test climb").SetSport(sport).SetEnabled(typedef.BoolTrue).ToMesg(nil),
 	}
-
-	// 800m: raw = (800+500)*5 = 6500
-	if ele := float64(uint32(6500))/5.0 - 500.0; ele != 800.0 {
-		t.Errorf("enhanced alt 6500 → %.1fm, want 800.0", ele)
+	semicircles := func(deg float64) int32 { return int32(math.Round(deg * math.Pow(2, 31) / 180)) }
+	for i, p := range points {
+		messages = append(messages, mesgdef.NewSegmentPoint(nil).SetMessageIndex(typedef.MessageIndex(i)).
+			SetPositionLat(semicircles(p[0])).SetPositionLong(semicircles(p[1])).ToMesg(nil))
 	}
+	data, err := encodeSyntheticFIT(messages)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data
+}
 
-	// 3798m (Großvenediger): raw = (3798+500)*5 = 21490
-	if ele := float64(uint32(21490))/5.0 - 500.0; ele != 3798.0 {
-		t.Errorf("enhanced alt 21490 → %.1fm, want 3798.0", ele)
+func TestSegmentImport(t *testing.T) {
+	db, userID := garminCoursesTestDB(t)
+	_, otherID := garminCoursesTestDB(t)
+	ctx := context.Background()
+	reversed := func(points [][2]float64) [][2]float64 {
+		points = slices.Clone(points)
+		slices.Reverse(points)
+		return points
+	}
+	climb := [][2]float64{{10.000, 20.000}, {10.005, 20.002}, {10.010, 20.000}}
+	loop := [][2]float64{{10.000, 20.000}, {10.005, 20.000}, {10.005, 20.005}, {10.000, 20.005}, {10.000, 20.000}}
+	upAndDown := append(slices.Clone(climb), reversed(climb)[1:]...)
+	twoLaps := append(slices.Clone(loop), loop[1:]...)
+	bike := func(points [][2]float64) []byte { return syntheticSegmentFIT(t, typedef.SportCycling, points...) }
+	existing := func(user, visibility string, bidirectional bool, points [][2]float64) {
+		t.Helper()
+		coords := make([]string, len(points))
+		for i, p := range points {
+			coords[i] = fmt.Sprintf("[%f,%f]", p[1], p[0])
+		}
+		segment := &model.SegmentCreate{
+			Name: "Existing course", SportGroup: "bike", SegmentType: "standard", TerrainType: "standard", ClimbType: "standard",
+			Visibility: visibility, Bidirectional: &bidirectional,
+			GeoJSONTrack: `{"type":"LineString","coordinates":[` + strings.Join(coords, ",") + `]}`,
+		}
+		revoke := visibility == "no longer shared"
+		if visibility == "shared" || revoke {
+			segment.Visibility = "shared"
+			scope, err := db.CreateObjectAccessScope(ctx, model.ObjectAccessScopeInput{
+				OwnerUserID: user,
+				Grants:      []model.ObjectAccessGrantInput{{PrincipalKind: "user", PrincipalUserID: &userID, Permission: "view"}},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			segment.AccessScopeID = &scope.ID
+		}
+		if _, err := db.CreateSegment(ctx, user, segment); err != nil {
+			t.Fatal(err)
+		}
+		if revoke {
+			if err := db.RevokeObjectAccessScope(ctx, *segment.AccessScopeID, user); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	// Public segments outlive their creator and would cover the course in the
+	// next run as well.
+	deleteSegments := func() {
+		t.Helper()
+		if _, err := db.Pool.Exec(ctx, `DELETE FROM segments WHERE created_by = ANY($1) OR name = 'Existing course'`, []string{userID, otherID}); err != nil {
+			t.Error(err)
+		}
+	}
+	t.Cleanup(deleteSegments)
+	for name, tc := range map[string]struct {
+		prepare func()
+		files   [][]byte
+		want    int
+	}{
+		"new":                         {files: [][]byte{bike(climb)}, want: 1},
+		"again":                       {files: [][]byte{bike(climb), bike(climb)}, want: 1},
+		"another sport":               {files: [][]byte{bike(climb), syntheticSegmentFIT(t, typedef.SportRunning, climb...)}, want: 2},
+		"both ways":                   {files: [][]byte{bike(climb), bike(reversed(climb))}, want: 2},
+		"own segment":                 {prepare: func() { existing(userID, "private", true, climb) }, files: [][]byte{bike(climb)}},
+		"public segment":              {prepare: func() { existing(otherID, "public", true, climb) }, files: [][]byte{bike(climb)}},
+		"shared segment":              {prepare: func() { existing(otherID, "shared", true, climb) }, files: [][]byte{bike(climb)}},
+		"segment no longer shared":    {prepare: func() { existing(otherID, "no longer shared", true, climb) }, files: [][]byte{bike(climb)}, want: 1},
+		"segment not visible":         {prepare: func() { existing(otherID, "private", true, climb) }, files: [][]byte{bike(climb)}, want: 1},
+		"other way of a one-way":      {prepare: func() { existing(otherID, "public", false, climb) }, files: [][]byte{bike(reversed(climb))}, want: 1},
+		"other way of a two-way":      {prepare: func() { existing(otherID, "public", true, climb) }, files: [][]byte{bike(reversed(climb))}},
+		"same one-way loop":           {prepare: func() { existing(otherID, "public", false, loop) }, files: [][]byte{bike(loop)}},
+		"other way of a one-way loop": {prepare: func() { existing(otherID, "public", false, loop) }, files: [][]byte{bike(reversed(loop))}, want: 1},
+		"up and down of a climb":      {prepare: func() { existing(otherID, "public", true, climb) }, files: [][]byte{bike(upAndDown)}, want: 1},
+		"two laps of a loop":          {prepare: func() { existing(otherID, "public", true, loop) }, files: [][]byte{bike(twoLaps)}, want: 1},
+		"too few points to compare":   {files: [][]byte{bike(climb[:1])}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			deleteSegments()
+			if tc.prepare != nil {
+				tc.prepare()
+			}
+			for _, file := range tc.files {
+				if handled, err := RouteFITByType(ctx, db, nil, file, userID, fitFileTypeSegment); !handled || err != nil {
+					t.Fatalf("route = %v, %v", handled, err)
+				}
+			}
+			var imported, matchable, queued, private int
+			if err := db.Pool.QueryRow(ctx, `
+				SELECT count(*),
+				       count(*) FILTER (WHERE EXISTS (SELECT 1 FROM target_course_eligibility_projection p
+				           WHERE p.target_kind = 'segment' AND p.target_id = s.id AND p.match_allowed)),
+				       count(*) FILTER (WHERE (SELECT count(*) FROM segment_recalculation_runs r WHERE r.segment_id = s.id) = 1),
+				       count(*) FILTER (WHERE s.visibility = 'private')
+				FROM segments s WHERE s.created_by = $1 AND s.route_hash IS NOT NULL`, userID).Scan(&imported, &matchable, &queued, &private); err != nil {
+				t.Fatal(err)
+			}
+			if imported != tc.want || matchable != tc.want || queued != tc.want || private != tc.want {
+				t.Errorf("imported %d, matchable %d, queued once %d, private %d, want %d each", imported, matchable, queued, private, tc.want)
+			}
+		})
 	}
 }
 
-// TestSegmentRouteHashDedup prüft das Format der Hash-Parts für den Deduplizierungsschlüssel.
-// Format: "lat,lng" mit 5 Dezimalstellen, Trennzeichen "|"
-func TestSegmentRouteHashFormat(t *testing.T) {
-	hashPart := "47.26000,11.39400"
-	expected := "47.26000,11.39400"
-	if hashPart != expected {
-		t.Errorf("hash part format: got %q, want %q", hashPart, expected)
+// Two imports at the same time, such as an upload during an export import, add
+// a segment once.
+func TestSegmentImportAtTheSameTime(t *testing.T) {
+	db, userID := garminCoursesTestDB(t)
+	ctx := context.Background()
+	file := syntheticSegmentFIT(t, typedef.SportCycling, [2]float64{10, 20}, [2]float64{10.01, 20})
+	var group errgroup.Group
+	for range 6 {
+		group.Go(func() error {
+			_, err := RouteFITByType(ctx, db, nil, file, userID, fitFileTypeSegment)
+			return err
+		})
 	}
-
-	// Stelle sicher, dass das Format reproduzierbar ist
-	lat := 47.26003
-	lng := 11.39401
-	formatted := fmt.Sprintf("%.5f,%.5f", lat, lng)
-	if formatted != "47.26003,11.39401" {
-		t.Errorf("hash part format: got %q, want '47.26003,11.39401'", formatted)
+	if err := group.Wait(); err != nil {
+		t.Fatal(err)
+	}
+	var segments, runs int
+	if err := db.Pool.QueryRow(ctx, `
+		SELECT count(DISTINCT s.id), count(r.id) FROM segments s
+		LEFT JOIN segment_recalculation_runs r ON r.segment_id = s.id
+		WHERE s.created_by = $1`, userID).Scan(&segments, &runs); err != nil {
+		t.Fatal(err)
+	}
+	if segments != 1 || runs != 1 {
+		t.Errorf("%d segments with %d runs, want one each", segments, runs)
 	}
 }
