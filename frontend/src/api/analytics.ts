@@ -514,8 +514,9 @@ export async function fetchHealthSpO2(from: string, to: string): Promise<HealthS
   return apiClient(`/health/spo2?${params}`)
 }
 
-export async function fetchHealthBloodPressure(from: string, to: string): Promise<HealthBloodPressureEntry[]> {
-  const params = new URLSearchParams({ from, to }).toString()
+/** Without `to` up to the current day of the account. */
+export async function fetchHealthBloodPressure(from: string, to?: string): Promise<HealthBloodPressureEntry[]> {
+  const params = new URLSearchParams(to ? { from, to } : { from }).toString()
   return apiClient(`/health/blood-pressure?${params}`)
 }
 

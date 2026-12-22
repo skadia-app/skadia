@@ -85,7 +85,6 @@ const chartsWithParams = {
   hrvCorrelation: vi.mocked(analytics.fetchHRVCorrelation),
   sleep: vi.mocked(analytics.fetchSleepAnalysis),
   weight: vi.mocked(analytics.fetchWeightAnalysis),
-  metrics: vi.mocked(analytics.fetchHealthMetrics),
 }
 const chartsWithDates = {
   stress: vi.mocked(analytics.fetchHealthStress),
@@ -104,7 +103,8 @@ function requestedRanges() {
     ranges[name] = call && { from: params.get('from'), to: params.get('to') }
   }
   for (const [name, fetch] of Object.entries(chartsWithDates)) {
-    const call = fetch.mock.lastCall as [string, string] | undefined
+    // The latest values ask for blood pressure without an end.
+    const call = [...(fetch.mock.calls as [string, string?][])].reverse().find(([, to]) => to)
     ranges[name] = call && { from: call[0], to: call[1] }
   }
   return ranges
@@ -136,6 +136,13 @@ describe('HealthTab range', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Letzte 7 Tage' }))
     await waitFor(() => expect(requestedRanges()).toEqual(everyChart(presetToRange('7d'))))
     expect(screen.getAllByRole('button', { name: /Tage|Jahr/ })).toHaveLength(4)
+  })
+
+  it('keeps the latest values when the range changes', async () => {
+    await waitFor(() => expect(analytics.fetchHealthMetrics).toHaveBeenCalledTimes(1))
+    fireEvent.click(screen.getByRole('button', { name: '90 Tage' }))
+    await waitFor(() => expect(requestedRanges()).toEqual(everyChart(presetToRange('90d'))))
+    expect(analytics.fetchHealthMetrics).toHaveBeenCalledTimes(1)
   })
 
   it('shows a chart without data as one line', async () => {

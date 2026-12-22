@@ -9472,18 +9472,22 @@
       }
     },
     "healthMetrics": {
-      "title": "Health metrics",
+      "title": "Latest values",
+      "subtitle": "From the last 12 months",
+      "trend": "Mean of the last 7 values compared with the values before: {{value}}",
       "loadFailed": "Failed to load health metrics",
       "noData": "No health metrics available",
       "metrics": {
         "rhr": "Resting heart rate",
+        "hrvDay": "Daily HRV",
         "hrvRmssd": "Weekly HRV average",
         "sleepDuration": "Sleep duration",
         "sleepScore": "Sleep quality",
         "weight": "Weight",
         "steps": "Steps",
         "stress": "Stress level",
-        "bodyBattery": "Body Battery"
+        "bodyBattery": "Body Battery",
+        "bloodPressure": "Blood pressure"
       }
     },
     "sleep": {

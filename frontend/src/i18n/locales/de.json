@@ -9472,18 +9472,22 @@
       }
     },
     "healthMetrics": {
-      "title": "Gesundheitsmetriken",
+      "title": "Neueste Werte",
+      "subtitle": "Aus den letzten 12 Monaten",
+      "trend": "Mittel der letzten 7 Werte gegenüber den Werten davor: {{value}}",
       "loadFailed": "Fehler beim Laden der Gesundheitsmetriken",
       "noData": "Keine Gesundheitsmetriken verfügbar",
       "metrics": {
         "rhr": "Ruhepuls",
+        "hrvDay": "HRV-Tageswert",
         "hrvRmssd": "HRV-Wochenmittel",
         "sleepDuration": "Schlafdauer",
         "sleepScore": "Schlafqualität",
         "weight": "Gewicht",
         "steps": "Schritte",
         "stress": "Stresslevel",
-        "bodyBattery": "Body Battery"
+        "bodyBattery": "Body Battery",
+        "bloodPressure": "Blutdruck"
       }
     },
     "sleep": {
