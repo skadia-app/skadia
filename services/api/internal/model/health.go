@@ -81,6 +81,8 @@ type HealthSleep struct {
 // Contains HRV, heart rate, SpO2, respiration, and stress from a 2-minute measurement.
 type HealthHRVSnapshot struct {
 	Origin          HealthOrigin `json:"-"`
+	CalendarDate    string       `json:"calendar_date,omitempty"`
+	SeriesKind      string       `json:"series_kind,omitempty"`
 	UserID          string       `json:"user_id"`
 	MeasuredAtUTC   time.Time    `json:"measured_at_utc"`
 	RmssdMS         *float64     `json:"rmssd_ms"`

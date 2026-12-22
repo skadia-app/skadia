@@ -248,69 +248,45 @@ const measurementFilter = `
  AND CASE WHEN length($2::text)=10 THEN local_day >= $2::text::date ELSE true END
  AND CASE WHEN length($3::text)=10 THEN local_day <= $3::text::date ELSE true END`
 
-// GetHealthHRV returns HRV snapshots for the given time range.
-//
-// Data source strategy:
-//  1. health_snapshots — real per-measurement snapshots (Garmin HRV Status / wellness
-//     activities). Sparse: only exists when the watch performed an HRV measurement.
-//  2. health_readiness_scores.hrv_weekly_avg_ms — daily rolling-7-day average imported
-//     from TrainingReadinessDTO. Dense (one row per day). Used as a synthetic daily
-//     snapshot when no real snapshot exists for that calendar day.
-//
-// The UNION ensures the frontend HRV chart always has data even when explicit HRV Status
-// measurements are absent (which is the common case for most Garmin devices).
+// A weekly reference series is useful only when no usable RMSSD snapshots
+// exist in the requested range. Never splice the two kinds of values.
+const hrvSeries = measurementBounds + `
+ , snapshots AS (
+   SELECT user_id, measured_at_utc, rmssd_ms, sdrr_ms,
+          avg_heart_rate_bpm, spo2_pct, respiration_brpm, stress_level, title,
+          time_of_day, source_type, extra_data, created_at,
+          to_char(local_day,'YYYY-MM-DD') AS calendar_date, 'snapshot' AS series_kind
+   FROM health_snapshots CROSS JOIN window_bounds
+   CROSS JOIN LATERAL (SELECT health_local_day(measured_at_utc, metric_meta, source_type, tz) AS local_day) d
+   ` + measurementFilter + ` AND rmssd_ms > 0
+   ORDER BY measured_at_utc DESC LIMIT $4
+ )
+ SELECT * FROM snapshots
+ UNION ALL
+ (SELECT r.user_id,r.calendar_date::timestamp AT TIME ZONE tz,r.hrv_weekly_avg_ms,
+         NULL,NULL,NULL,NULL,NULL,NULL,'weekly_avg',r.source_type,NULL,r.created_at,
+         to_char(r.calendar_date,'YYYY-MM-DD'),'weekly_avg'
+  FROM health_readiness_scores r CROSS JOIN bounds
+  WHERE r.user_id=$1 AND r.hrv_weekly_avg_ms > 0 AND NOT EXISTS (SELECT 1 FROM snapshots)
+    AND (r.calendar_date::timestamp AT TIME ZONE tz) BETWEEN first_at AND last_at
+  ORDER BY r.calendar_date DESC LIMIT $4)
+ ORDER BY measured_at_utc ASC`
+
 func (db *DB) GetHealthHRV(ctx context.Context, userID, from, to string) ([]model.HealthHRVSnapshot, error) {
-	rows, err := db.Pool.Query(ctx, `
-		SELECT user_id, measured_at_utc, rmssd_ms, sdrr_ms,
-		       avg_heart_rate_bpm, spo2_pct, respiration_brpm, stress_level, title,
-		       time_of_day, source_type, extra_data, created_at
-		FROM health_snapshots
-		WHERE user_id = $1 AND measured_at_utc BETWEEN $2::timestamptz AND $3::timestamptz
+	return db.readHRV(ctx, userID, from, to, nil)
+}
 
-		UNION ALL
-
-		-- Fill in days without a real snapshot from the daily readiness rolling average.
-		SELECT
-			r.user_id,
-			r.calendar_date::timestamptz  AS measured_at_utc,
-			r.hrv_weekly_avg_ms           AS rmssd_ms,
-			NULL::double precision         AS sdrr_ms,
-			NULL::smallint                 AS avg_heart_rate_bpm,
-			NULL::smallint                 AS spo2_pct,
-			NULL::smallint                 AS respiration_brpm,
-			NULL::smallint                 AS stress_level,
-			NULL::text                     AS title,
-			'daily_avg'                    AS time_of_day,
-			r.source_type,
-			NULL::jsonb                    AS extra_data,
-			r.created_at
-		FROM health_readiness_scores r
-		WHERE r.user_id = $1
-		  AND r.hrv_weekly_avg_ms IS NOT NULL
-		  AND r.calendar_date BETWEEN $2::date AND $3::date
-		  -- Exclude dates already covered by a real snapshot.
-		  AND NOT EXISTS (
-			SELECT 1 FROM health_snapshots h
-			WHERE h.user_id = r.user_id
-			  AND h.measured_at_utc::date = r.calendar_date
-		  )
-
-		ORDER BY measured_at_utc ASC
-	`, userID, from, to)
+func (db *DB) readHRV(ctx context.Context, userID, from, to string, limit *int) ([]model.HealthHRVSnapshot, error) {
+	rows, err := db.Pool.Query(ctx, hrvSeries, userID, from, to, limit)
 	if err != nil {
-		return nil, fmt.Errorf("get health hrv: %w", err)
+		return nil, fmt.Errorf("query health HRV: %w", err)
 	}
 	defer rows.Close()
-
 	var results []model.HealthHRVSnapshot
 	for rows.Next() {
 		var s model.HealthHRVSnapshot
-		if err := rows.Scan(
-			&s.UserID, &s.MeasuredAtUTC, &s.RmssdMS, &s.SdrrMS,
-			&s.AvgHeartRateBPM, &s.SpO2Pct, &s.RespirationBRPM, &s.StressLevel, &s.Title,
-			&s.TimeOfDay, &s.SourceType, &s.ExtraData, &s.CreatedAt,
-		); err != nil {
-			return nil, fmt.Errorf("scan health hrv: %w", err)
+		if err := rows.Scan(&s.UserID, &s.MeasuredAtUTC, &s.RmssdMS, &s.SdrrMS, &s.AvgHeartRateBPM, &s.SpO2Pct, &s.RespirationBRPM, &s.StressLevel, &s.Title, &s.TimeOfDay, &s.SourceType, &s.ExtraData, &s.CreatedAt, &s.CalendarDate, &s.SeriesKind); err != nil {
+			return nil, err
 		}
 		results = append(results, s)
 	}
@@ -318,26 +294,11 @@ func (db *DB) GetHealthHRV(ctx context.Context, userID, from, to string) ([]mode
 }
 
 func (db *DB) GetLatestHealthHRV(ctx context.Context, userID string) (*model.HealthHRVSnapshot, error) {
-	row := db.Pool.QueryRow(ctx, `
-		SELECT user_id, measured_at_utc, rmssd_ms, sdrr_ms,
-		       avg_heart_rate_bpm, spo2_pct, respiration_brpm, stress_level, title,
-		       time_of_day, source_type, extra_data, created_at
-		FROM health_snapshots
-		WHERE user_id = $1
-		ORDER BY measured_at_utc DESC
-		LIMIT 1
-	`, userID)
-	var s model.HealthHRVSnapshot
-	err := row.Scan(&s.UserID, &s.MeasuredAtUTC, &s.RmssdMS, &s.SdrrMS,
-		&s.AvgHeartRateBPM, &s.SpO2Pct, &s.RespirationBRPM, &s.StressLevel, &s.Title,
-		&s.TimeOfDay, &s.SourceType, &s.ExtraData, &s.CreatedAt)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, nil
+	rows, err := db.readHRV(ctx, userID, "-infinity", "infinity", new(1))
+	if err != nil || len(rows) == 0 {
+		return nil, err
 	}
-	if err != nil {
-		return nil, fmt.Errorf("get latest health hrv: %w", err)
-	}
-	return &s, nil
+	return &rows[0], nil
 }
 
 // --- health_weight_entries ---
