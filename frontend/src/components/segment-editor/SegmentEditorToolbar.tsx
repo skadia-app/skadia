@@ -1,12 +1,13 @@
 import { useTranslation } from 'react-i18next'
 import { X } from 'lucide-react'
 import type { MapLayer } from '@/api/mapLayers'
+import { MapLayerLabel } from '@/components/MapLayerLabel'
 import { cn } from '@/lib/utils'
 import type { SegmentEditorModalProps } from '../SegmentEditorModal'
 
 interface SegmentEditorToolbarProps {
   mode: SegmentEditorModalProps['mode']
-  supportedBase: Pick<MapLayer, 'key' | 'name'>[]
+  supportedBase: MapLayer[]
   mapStyle: string
   onSelectStyle: (key: string) => void
   heatmapOn: boolean
@@ -43,7 +44,7 @@ export function SegmentEditorToolbar({
                 : 'text-neutral-600 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-neutral-100',
             )}
           >
-            {l.name}
+            <MapLayerLabel layer={l} />
           </button>
         ))}
       </div>

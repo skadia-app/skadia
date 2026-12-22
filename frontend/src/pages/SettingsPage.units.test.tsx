@@ -34,7 +34,7 @@ vi.mock('@/hooks/useCapabilities', () => ({
 }))
 
 vi.mock('@/hooks/useMapLayers', () => ({
-  useMapLayers: () => ({ base: [{ key: 'osm', name: 'OSM' }], disabled: [] }),
+  useMapLayersMerged: () => ({ base: [{ key: 'osm', name: 'OSM', is_system: true }], disabled: [] }),
 }))
 
 vi.mock('@/api/settings', () => ({

@@ -3,10 +3,11 @@ import { useQueryClient } from '@tanstack/react-query'
 import { useNavigate, useLocation } from 'react-router-dom'
 import { buildRasterSource } from '@/lib/mapLayerSource'
 import { opacityPercentToFloat } from '@/lib/mapStyles'
-import { userLayerToMapLayer, userMapLayerKey } from '@/lib/userMapLayer'
+import { isOwnMapLayer, userMapLayerKey } from '@/lib/userMapLayer'
 import { featureAvailable } from '@/lib/deploymentCapabilities'
 import { mapLayerStackDiff } from '@/lib/mapLayerStackDiff'
 import { useCapabilities } from '@/hooks/useCapabilities'
+import { useMapLayersMerged } from '@/hooks/useMapLayers'
 import { useUserMapLayers, useUserMapLayersMutations } from '@/hooks/useUserMapLayers'
 import { useLayerOrder } from '@/hooks/useLayerOrder'
 import type { MapLayer, UserMapLayer } from '@/api/mapLayers'
@@ -27,15 +28,16 @@ const defaultOverlayState: MapOverlayState = {
   showSegmentsOverlay: false,
 }
 
-export function useLayerPanel(mapRef: MapRef, styleVersion: number, systemOverlayLayers: MapLayer[]) {
+export function useLayerPanel(mapRef: MapRef, styleVersion: number) {
   const navigate = useNavigate()
   const location = useLocation()
   const queryClient = useQueryClient()
   const { data: caps } = useCapabilities()
   // Overlay re-apply: track the previous stack to compute minimal diffs.
   const prevOverlayStackRef = useRef<MapLayer[]>([])
-  // User-custom layers (personal raster overlays) — still fetched separately
-  // for the overlay diff pipeline (mapLayerStackDiff) which keeps its own logic.
+  // Enabled overlays of the instance and of the user, as drawn on the map.
+  const { overlay: overlayLayers } = useMapLayersMerged()
+  // The panel also lists the user's overlays that are switched off.
   const { data: userLayersData } = useUserMapLayers()
 
   const {
@@ -58,7 +60,7 @@ export function useLayerPanel(mapRef: MapRef, styleVersion: number, systemOverla
 
   // System-overlay + user-custom stack re-apply
   //
-  // Runs whenever the capability-passing system overlay list or user layers change.
+  // Runs whenever the overlays of the instance or of the user change.
   // Uses mapLayerStackDiff to compute minimal add/remove/replace operations so
   // MapLibre only re-fetches tiles for layers that actually changed.
   //
@@ -72,7 +74,7 @@ export function useLayerPanel(mapRef: MapRef, styleVersion: number, systemOverla
     function applyStackOp(op: import('@/lib/mapLayerStackDiff').StackDiffOp) {
       if (!map) return
       const l = op.layer
-      const opacity = (l.is_system ? sysOverlayOpacity[l.key] : undefined) ?? l.default_opacity ?? 100
+      const opacity = (isOwnMapLayer(l) ? undefined : sysOverlayOpacity[l.key]) ?? l.default_opacity ?? 100
       if (op.op === 'paint-update') {
         if (map.getLayer(l.key)) {
           try {
@@ -97,7 +99,7 @@ export function useLayerPanel(mapRef: MapRef, styleVersion: number, systemOverla
               id: l.key,
               type: 'raster',
               source: l.key,
-              layout: { visibility: l.is_system && !sysOverlayEnabled[l.key] ? 'none' : 'visible' },
+              layout: { visibility: !isOwnMapLayer(l) && !sysOverlayEnabled[l.key] ? 'none' : 'visible' },
               paint: { 'raster-opacity': opacityPercentToFloat(opacity) },
             },
             BEFORE_ID,
@@ -106,18 +108,9 @@ export function useLayerPanel(mapRef: MapRef, styleVersion: number, systemOverla
       }
     }
 
-    // System overlays: role='overlay', enabled=true, capability-passing.
-    const sysOverlays = systemOverlayLayers.filter(l => l.enabled && l.source_kind === 'raster_tiles')
-
-    // User-custom raster overlays only: role='overlay', source_kind='raster_tiles'.
-    // vector_style user overlays are out of scope — MapLibre style-composition would be
-    // needed and is not yet implemented. Base-role user layers are excluded here because
-    // they switch the whole map style (handled in the base-style selector, not the diff stack).
-    const userOverlays: MapLayer[] = (userLayersData ?? [])
-      .filter(ul => ul.enabled && ul.role === 'overlay' && ul.source_kind === 'raster_tiles')
-      .map(userLayerToMapLayer)
-
-    const next = [...sysOverlays, ...userOverlays]
+    // Raster overlays only: MapLibre cannot combine a vector_style overlay with
+    // the style of the base map.
+    const next = overlayLayers.filter(l => l.source_kind === 'raster_tiles')
     // A style reload can remove the layers even when the catalog is unchanged.
     const mounted = prevOverlayStackRef.current.filter(layer => map.getLayer(layer.key))
     const ops = mapLayerStackDiff(mounted, next)
@@ -129,7 +122,7 @@ export function useLayerPanel(mapRef: MapRef, styleVersion: number, systemOverla
     // Re-apply layer ordering whenever overlays were added or replaced.
     // Without this, addLayer's BEFORE_ID anchor (gps-track-line-casing or top-of-stack)
     // wins over the user-controlled order in layerEntries, and overlay positions
-    // drift to the top whenever userLayersData refetches (toggles, opacity, etc.).
+    // drift to the top whenever the user's layers are refetched (toggles, opacity, etc.).
     // paint-update keeps the layer in place, so no reorder needed.
     if (ops.some(op => op.op === 'add' || op.op === 'replace')) {
       requestAnimationFrame(() => {
@@ -138,7 +131,7 @@ export function useLayerPanel(mapRef: MapRef, styleVersion: number, systemOverla
         reconcileMapLayerOrder(m, applyOrderRef.current)
       })
     }
-  }, [mapRef, styleVersion, systemOverlayLayers, userLayersData, sysOverlayEnabled, sysOverlayOpacity])
+  }, [mapRef, styleVersion, overlayLayers, sysOverlayEnabled, sysOverlayOpacity])
   const coverageTilesAvailable = featureAvailable(caps, 'coverage_tiles')
   const {
     coverageState,
@@ -232,7 +225,7 @@ export function useLayerPanel(mapRef: MapRef, styleVersion: number, systemOverla
     }
   }, [])
   // System overlay layers from the catalog (raster or vector_style, enabled).
-  const sysOverlaysForPicker = systemOverlayLayers.filter(l => l.enabled && l.is_system)
+  const sysOverlaysForPicker = overlayLayers.filter(l => !isOwnMapLayer(l))
   // User raster overlays only — vector_style overlays are out of scope for overlay use.
   const userOverlaysForPicker = useMemo(
     () => (userLayersData ?? []).filter(ul => ul.role === 'overlay' && ul.source_kind === 'raster_tiles'),

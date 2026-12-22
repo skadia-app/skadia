@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { UserMapLayer } from '@/api/mapLayers'
-import { userLayerToMapLayer } from './userMapLayer'
+import { isOwnBaseMapKey, isOwnMapLayer, userLayerToMapLayer } from './userMapLayer'
 
 const own: UserMapLayer = {
   id: 7,
@@ -34,5 +34,15 @@ describe('userLayerToMapLayer', () => {
 
   it('separates the keys of base maps and overlays', () => {
     expect(userLayerToMapLayer({ ...own, role: 'overlay' }).key).toBe('user-overlay-7')
+  })
+})
+
+describe('own maps', () => {
+  it('recognises a converted map and its key', () => {
+    const layer = userLayerToMapLayer(own)
+    expect(isOwnMapLayer(layer)).toBe(true)
+    expect(isOwnMapLayer({ ...layer, is_system: true })).toBe(false)
+    expect(isOwnBaseMapKey(layer.key)).toBe(true)
+    expect(isOwnBaseMapKey('osm')).toBe(false)
   })
 })

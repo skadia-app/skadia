@@ -196,7 +196,7 @@ describe('map page layers', () => {
     client.setQueryData(['capabilities'], {})
     client.setQueryData(['map-layers'], { layers: catalog, system_visibility: {} })
     client.setQueryData(['user-map-layers', 'anon'], [{ ...system, id: 2, is_system: false }])
-    const { result, rerender } = renderHook(version => useLayerPanel(mapRef, version, catalog), {
+    const { result, rerender } = renderHook(version => useLayerPanel(mapRef, version), {
       wrapper,
       initialProps: 1,
     })

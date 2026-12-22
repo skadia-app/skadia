@@ -17,7 +17,7 @@ const mocks = vi.hoisted(() => {
   const user = { locale: 'en', units: 'metric' as 'metric' | 'imperial' }
   const baseStyleState = {
     styleKey: 'osm',
-    baseLayers: [] as { key: string; name: string }[],
+    baseLayers: [] as { key: string; name: string; is_system: boolean }[],
     style: { version: 8, sources: {}, layers: [] } as Record<string, unknown> | null,
   }
   type Handler = (event: unknown) => void
@@ -137,7 +137,8 @@ vi.mock('@/api/activityPhotos', () => ({ listActivityPhotos: vi.fn(async () => [
 vi.mock('@/api/activities', () => ({ fetchActivityTrack: vi.fn() }))
 vi.mock('@/api/client', () => ({ apiClient: vi.fn(async () => ({ user_id: 'u1' })), apiDownload: vi.fn() }))
 vi.mock('@/hooks/useBaseMapStyle', () => ({
-  useBaseMapStyle: () => ({
+  useBaseMapStyle: (options?: { selectedKey?: string | null }) => ({
+    selectedKey: options?.selectedKey ?? 'osm',
     style: mocks.baseStyleState.style,
     styleKey: mocks.baseStyleState.styleKey,
     layer: null,
@@ -402,8 +403,8 @@ describe('MapFullscreen summit markers', () => {
 
   it('keeps base-style and close actions connected through the control surface', () => {
     mocks.baseStyleState.baseLayers = [
-      { key: 'osm', name: 'Streets' },
-      { key: 'terrain', name: 'Terrain' },
+      { key: 'streets', name: 'Streets', is_system: true },
+      { key: 'terrain', name: 'Terrain', is_system: true },
     ]
     const onClose = vi.fn()
     render(view([], onClose))

@@ -5459,6 +5459,8 @@
       "description": "Settings for the Heatmap and map view.",
       "defaultStyle": "Default map style",
       "defaultStyleDescription": "Used the first time the map opens. During a session, the last used style is saved.",
+      "defaultStyleNotLoaded": "Selected map (not loaded)",
+      "defaultStyleReplaced": "Selected map is unavailable. Fallback selection: {{name}}",
       "missingCapability": "{{name}} (missing capability: {{capability}})",
       "heatmapTerra": "Heatmap & Terra Incognita",
       "terraRadius": "Terra Incognita — visibility radius",

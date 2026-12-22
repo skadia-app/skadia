@@ -42,6 +42,7 @@ vi.mock('@/lib/useEnrichmentSettings', () => ({
 
 vi.mock('@/hooks/useMapLayers', () => ({
   useMapLayers: () => ({ layers: [], isLoading: false }),
+  useMapLayersMerged: () => ({ base: [], disabled: [], isLoaded: false, userLayersLoaded: false }),
 }))
 
 vi.mock('@/api/settings', () => ({

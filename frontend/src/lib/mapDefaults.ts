@@ -1,3 +1,5 @@
+import type { MapLayer } from '@/api/mapLayers'
+
 export const MAP_DEFAULTS_STORAGE_KEY = 'skadia-map-defaults'
 export const FALLBACK_DEFAULT_BASE_STYLE = 'osm'
 
@@ -42,4 +44,9 @@ export function saveDefaultBaseStyle(key: string): void {
   } catch {
     // Ignore storage errors (private mode / quota).
   }
+}
+
+/** Selects a requested base map, or the first available one, without changing the saved choice. */
+export function resolveBaseMapLayer(layers: readonly MapLayer[], requestedKey: string): MapLayer | null {
+  return layers.find(layer => layer.key === requestedKey) ?? layers[0] ?? null
 }

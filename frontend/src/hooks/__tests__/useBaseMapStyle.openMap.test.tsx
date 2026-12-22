@@ -13,7 +13,7 @@ const maps = state.maps as MapInstance[]
 
 vi.mock('@/hooks/useMapLayers', () => {
   const layers = () => ({ isLoading: false, capabilitiesLoading: false, base: state.base, overlay: [], disabled: [] })
-  return { useMapLayers: layers, useMapLayersMerged: layers }
+  return { useMapLayersMerged: layers }
 })
 vi.mock('@/hooks/useCapabilities', () => ({ useCapabilities: () => ({ data: {}, isLoading: false }) }))
 vi.mock('@/lib/theme', () => ({ useTheme: () => ({ theme: 'light' }) }))

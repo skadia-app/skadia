@@ -2,12 +2,12 @@ import { useEffect, useState, type RefObject } from 'react'
 import { useTranslation } from 'react-i18next'
 import { displayMapLayerName } from '@/lib/i18nDisplay'
 import type { BaseStyle } from '@/lib/mapStyles'
+import { MapLayerLabel } from '@/components/MapLayerLabel'
 import { LayerPanel, type LayerPanelProps } from '@/components/LayerPanel'
-import type { UseBaseMapStyleMergedResult } from '@/hooks/useBaseMapStyle'
+import type { UseBaseMapStyleResult } from '@/hooks/useBaseMapStyle'
 
 interface MapLayerPickerProps {
-  catalog: UseBaseMapStyleMergedResult
-  baseStyle: BaseStyle
+  catalog: UseBaseMapStyleResult
   setBaseStyle: (style: BaseStyle) => void
   panel: LayerPanelProps
   baseStylesCollapsed: boolean
@@ -16,14 +16,14 @@ interface MapLayerPickerProps {
 
 export function MapLayerPicker({
   catalog,
-  baseStyle,
   setBaseStyle,
   panel,
   baseStylesCollapsed,
   baseStylesFullRowRef,
 }: MapLayerPickerProps) {
   const { t } = useTranslation()
-  const { layer: selectedBaseLayer, baseLayers, disabledLayers } = catalog
+  const { selectedKey, baseLayers, disabledLayers } = catalog
+  const selectedBaseLayer = baseLayers.find(layer => layer.key === selectedKey)
 
   const [layerMenuOpen, setLayerMenuOpen] = useState(false)
   const [layerPanelOpen, setLayerPanelOpen] = useState(false)
@@ -38,42 +38,22 @@ export function MapLayerPicker({
     const size = compact ? 'px-3 py-1.5 text-left' : 'flex-shrink-0 px-2.5 py-1'
     return (
       <>
-        {baseLayers.map(layer => {
-          const layerLabel = displayMapLayerName(layer, t)
-          return (
-            <button
-              key={layer.key}
-              onClick={() => {
-                setBaseStyle(layer.key)
-                if (compact) setLayerMenuOpen(false)
-              }}
-              aria-label={layer.is_system ? layerLabel : t('map.ownMapAria', { name: layerLabel })}
-              className={`flex items-center gap-1 ${size} text-xs font-medium transition-colors cursor-pointer ${
-                (selectedBaseLayer?.key ?? baseStyle) === layer.key
-                  ? 'bg-accent-DEFAULT text-white'
-                  : 'text-neutral-600 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-700'
-              }`}
-            >
-              {!layer.is_system && (
-                /* User-layer indicator: small person silhouette (Lucide User outline) */
-                <svg
-                  className="w-3 h-3 flex-shrink-0 opacity-70"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="2"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  aria-hidden="true"
-                >
-                  <circle cx="12" cy="8" r="4" />
-                  <path d="M4 20c0-4 3.6-7 8-7s8 3 8 7" />
-                </svg>
-              )}
-              {layerLabel}
-            </button>
-          )
-        })}
+        {baseLayers.map(layer => (
+          <button
+            key={layer.key}
+            onClick={() => {
+              setBaseStyle(layer.key)
+              if (compact) setLayerMenuOpen(false)
+            }}
+            className={`flex items-center ${size} text-xs font-medium transition-colors cursor-pointer ${
+              selectedKey === layer.key
+                ? 'bg-accent-DEFAULT text-white'
+                : 'text-neutral-600 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-700'
+            }`}
+          >
+            <MapLayerLabel layer={layer} />
+          </button>
+        ))}
         {/* Capability-missing base layers: shown grayed-out so users know they exist */}
         {disabledLayers
           .filter(d => d.layer.role === 'base')
@@ -118,7 +98,7 @@ export function MapLayerPicker({
               onClick={() => setLayerMenuOpen(o => !o)}
               className="flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-lg border border-neutral-300 dark:border-neutral-600 bg-white/90 dark:bg-neutral-800/90 backdrop-blur-sm shadow-md text-neutral-600 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-700 cursor-pointer transition-colors"
             >
-              {selectedBaseLayer ? displayMapLayerName(selectedBaseLayer, t) : baseStyle}
+              {selectedBaseLayer ? <MapLayerLabel layer={selectedBaseLayer} /> : selectedKey}
               <svg
                 className={`w-3 h-3 transition-transform ${layerMenuOpen ? 'rotate-180' : ''}`}
                 viewBox="0 0 20 20"

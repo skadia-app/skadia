@@ -77,7 +77,7 @@ export default function MapPage() {
   const [showSegments, setShowSegments] = useState(false)
   const route = useMapPlanner(mapRef, styleVersion, catalog)
   const { plannerActive, plannerAvailable, plannerPanelOpen, routePlannerMapRef, plannerCombinedCoords } = route
-  const { panel, applyOrderRef, applyOrder, registerIds } = useLayerPanel(mapRef, styleVersion, catalog.systemOverlay)
+  const { panel, applyOrderRef, applyOrder, registerIds } = useLayerPanel(mapRef, styleVersion)
   const { overlayState } = panel
 
   const { data: me } = useQuery({ queryKey: ['me'], queryFn: () => apiClient<MeData>('/me'), staleTime: Infinity })
@@ -149,7 +149,6 @@ export default function MapPage() {
             <ScaleLegend kind={route.scale} hasUnknownVf={route.hasUnknownVf} />
             <MapLayerPicker
               catalog={catalog}
-              baseStyle={baseStyle}
               setBaseStyle={setBaseStyle}
               panel={panel}
               baseStylesCollapsed={baseStylesCollapsed}

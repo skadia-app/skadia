@@ -150,8 +150,13 @@ function formToBody(f: LayerFormState): Partial<MapLayer> {
     body.url_template = urlTemplate || undefined
     body.style_url = undefined
   } else {
-    body.style_url = styleUrl || undefined
+    body.style_url = f.source_kind === 'vector_style' ? styleUrl || undefined : undefined
     body.url_template = undefined
+  }
+  if (f.source_kind === 'vector_style') {
+    delete body.attribution
+    delete body.min_zoom
+    delete body.max_zoom
   }
   return body
 }
@@ -186,9 +191,10 @@ function LayerModal({ layer, capabilityKeys, labels, onClose, onSaved }: LayerMo
         const patch: Partial<MapLayer> = {}
 
         if (form.name !== original.name) patch.name = full.name
-        if (form.attribution !== original.attribution) patch.attribution = full.attribution
-        if (form.min_zoom !== original.min_zoom) patch.min_zoom = full.min_zoom
-        if (form.max_zoom !== original.max_zoom) patch.max_zoom = full.max_zoom
+        if (form.source_kind !== 'vector_style' && form.attribution !== original.attribution)
+          patch.attribution = full.attribution
+        if (form.source_kind !== 'vector_style' && form.min_zoom !== original.min_zoom) patch.min_zoom = full.min_zoom
+        if (form.source_kind !== 'vector_style' && form.max_zoom !== original.max_zoom) patch.max_zoom = full.max_zoom
         if (form.default_opacity_pct !== original.default_opacity_pct) patch.default_opacity = full.default_opacity
         if (form.enabled !== original.enabled) patch.enabled = full.enabled
         if (form.requires_capability !== original.requires_capability)
@@ -333,63 +339,68 @@ function LayerModal({ layer, capabilityKeys, labels, onClose, onSaved }: LayerMo
               className="w-full rounded-md border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 px-3 py-1.5 text-sm focus:outline-none focus:ring-1 focus:ring-accent-DEFAULT"
             />
           </div>
-        ) : (
+        ) : form.source_kind === 'vector_style' ? (
           <div className="space-y-1">
             <label className="block text-sm font-medium text-neutral-700 dark:text-neutral-300">
               {labels.fieldStyleUrl}
             </label>
             <input
               type="url"
+              required
               value={form.style_url}
               onChange={e => patch({ style_url: e.target.value })}
               placeholder="https://example.com/style.json"
               className="w-full rounded-md border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 px-3 py-1.5 text-sm focus:outline-none focus:ring-1 focus:ring-accent-DEFAULT"
             />
           </div>
+        ) : null}
+
+        {form.source_kind !== 'vector_style' && (
+          <>
+            {/* Attribution */}
+            <div className="space-y-1">
+              <label className="block text-sm font-medium text-neutral-700 dark:text-neutral-300">
+                {labels.fieldAttribution}
+              </label>
+              <textarea
+                value={form.attribution}
+                onChange={e => patch({ attribution: e.target.value })}
+                rows={2}
+                className="w-full rounded-md border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 px-3 py-1.5 text-sm focus:outline-none focus:ring-1 focus:ring-accent-DEFAULT resize-none"
+              />
+            </div>
+
+            {/* Zoom range */}
+            <div className="flex gap-3">
+              <div className="flex-1 space-y-1">
+                <label className="block text-sm font-medium text-neutral-700 dark:text-neutral-300">
+                  {labels.fieldMinZoom}
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  max={24}
+                  value={form.min_zoom}
+                  onChange={e => patch({ min_zoom: e.target.value })}
+                  className="w-full rounded-md border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 px-3 py-1.5 text-sm focus:outline-none focus:ring-1 focus:ring-accent-DEFAULT"
+                />
+              </div>
+              <div className="flex-1 space-y-1">
+                <label className="block text-sm font-medium text-neutral-700 dark:text-neutral-300">
+                  {labels.fieldMaxZoom}
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  max={24}
+                  value={form.max_zoom}
+                  onChange={e => patch({ max_zoom: e.target.value })}
+                  className="w-full rounded-md border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 px-3 py-1.5 text-sm focus:outline-none focus:ring-1 focus:ring-accent-DEFAULT"
+                />
+              </div>
+            </div>
+          </>
         )}
-
-        {/* Attribution */}
-        <div className="space-y-1">
-          <label className="block text-sm font-medium text-neutral-700 dark:text-neutral-300">
-            {labels.fieldAttribution}
-          </label>
-          <textarea
-            value={form.attribution}
-            onChange={e => patch({ attribution: e.target.value })}
-            rows={2}
-            className="w-full rounded-md border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 px-3 py-1.5 text-sm focus:outline-none focus:ring-1 focus:ring-accent-DEFAULT resize-none"
-          />
-        </div>
-
-        {/* Zoom range */}
-        <div className="flex gap-3">
-          <div className="flex-1 space-y-1">
-            <label className="block text-sm font-medium text-neutral-700 dark:text-neutral-300">
-              {labels.fieldMinZoom}
-            </label>
-            <input
-              type="number"
-              min={0}
-              max={24}
-              value={form.min_zoom}
-              onChange={e => patch({ min_zoom: e.target.value })}
-              className="w-full rounded-md border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 px-3 py-1.5 text-sm focus:outline-none focus:ring-1 focus:ring-accent-DEFAULT"
-            />
-          </div>
-          <div className="flex-1 space-y-1">
-            <label className="block text-sm font-medium text-neutral-700 dark:text-neutral-300">
-              {labels.fieldMaxZoom}
-            </label>
-            <input
-              type="number"
-              min={0}
-              max={24}
-              value={form.max_zoom}
-              onChange={e => patch({ max_zoom: e.target.value })}
-              className="w-full rounded-md border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 px-3 py-1.5 text-sm focus:outline-none focus:ring-1 focus:ring-accent-DEFAULT"
-            />
-          </div>
-        </div>
 
         {/* Default opacity */}
         <div className="space-y-1">
@@ -462,7 +473,9 @@ function LayerModal({ layer, capabilityKeys, labels, onClose, onSaved }: LayerMo
           <button
             type="button"
             onClick={() => saveMut.mutate()}
-            disabled={saveMut.isPending || !form.name.trim()}
+            disabled={
+              saveMut.isPending || !form.name.trim() || (form.source_kind === 'vector_style' && !form.style_url.trim())
+            }
             className="cursor-pointer rounded-lg px-4 py-2 text-sm font-medium text-white bg-accent-DEFAULT hover:bg-accent-600 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
           >
             {saveMut.isPending ? labels.modalSaving : labels.modalSave}

@@ -2,7 +2,7 @@ import { useRef, useEffect, useState, useCallback, useMemo } from 'react'
 import type * as maplibregl from '@/lib/maplibre'
 import type { BaseStyle } from '@/lib/mapStyles'
 import { loadDefaultBaseStyle } from '@/lib/mapDefaults'
-import { useBaseMapStyleMerged, type UseBaseMapStyleMergedResult } from '@/hooks/useBaseMapStyle'
+import { useBaseMapStyle, type UseBaseMapStyleResult } from '@/hooks/useBaseMapStyle'
 import { useTheme } from '@/lib/theme'
 import { removeTerraIncognitaLayers } from '@/lib/mapTerraIncognita'
 import { type ViewMode, VIEW_MODES } from '@/lib/mapFilterState'
@@ -42,7 +42,7 @@ export function useMapViewport() {
   const [savedViewport] = useState<StoredViewport | null>(loadViewport)
 
   const [baseStyle, setBaseStyle] = useState<BaseStyle>(() => savedViewport?.baseStyle ?? loadDefaultBaseStyle())
-  const catalog = useBaseMapStyleMerged({ selectedKey: baseStyle })
+  const catalog = useBaseMapStyle({ selectedKey: baseStyle })
   const { layer: selectedBaseLayer, isFallbackActive: isOfflineFallbackActive } = catalog
   const baseStyleRef = useRef(baseStyle)
   const [viewMode, setViewMode] = useState<ViewMode>(() =>
@@ -111,7 +111,7 @@ export function useMapViewport() {
 // Register the style switch after the planner and overlay hooks have initialized.
 export function useMapStyle(
   mapRef: MapRef,
-  { style: resolvedBaseStyle, styleKey: resolvedStyleKey }: UseBaseMapStyleMergedResult,
+  { style: resolvedBaseStyle, styleKey: resolvedStyleKey }: UseBaseMapStyleResult,
   onStyleReady: () => void,
 ) {
   const appliedStyleKeyRef = useRef<string | null>(resolvedStyleKey)

@@ -12,6 +12,7 @@ import { apiClient } from '@/api/client'
 import ColorPicker from '@/components/ColorPicker'
 import { mapRequestTransform } from '@/lib/mapRequestTransform'
 import { loadDefaultBaseStyle } from '@/lib/mapDefaults'
+import { MapLayerLabel } from '@/components/MapLayerLabel'
 import { useBaseMapStyle } from '@/hooks/useBaseMapStyle'
 import {
   addHeatmapLayers,
@@ -57,16 +58,8 @@ export default function MultiTrackMap({
     baseLayers: base,
     style: resolvedStyle,
     styleKey: resolvedStyleKey,
-    isLoading: baseStyleLoading,
+    selectedKey,
   } = useBaseMapStyle({ selectedKey: baseStyle })
-
-  // Sync baseStyle to DB reality once loaded: if the persisted key is no longer
-  // in base (admin disabled it), fall back to base[0].
-  useEffect(() => {
-    if (!baseStyleLoading && base.length > 0 && !base.find(l => l.key === baseStyle)) {
-      setBaseStyle(base[0].key)
-    }
-  }, [baseStyleLoading, base, baseStyle])
 
   // Refs kept current so the map-init closure always sees the latest style.
   const resolvedStyleRef = useRef(resolvedStyle)
@@ -248,12 +241,12 @@ export default function MultiTrackMap({
                 onClick={() => setBaseStyle(l.key)}
                 className={[
                   'px-2 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer',
-                  baseStyle === l.key
+                  selectedKey === l.key
                     ? 'bg-accent-DEFAULT text-white'
                     : 'text-neutral-600 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-700',
                 ].join(' ')}
               >
-                {l.name}
+                <MapLayerLabel layer={l} />
               </button>
             ))}
           </div>

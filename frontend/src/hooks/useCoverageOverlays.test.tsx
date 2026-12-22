@@ -33,6 +33,7 @@ function mockVisibility(keys: Record<string, { enabled: boolean }>) {
   }
   ;(useMapLayers as ReturnType<typeof vi.fn>).mockReturnValue({
     isLoading: false,
+    isLoaded: true,
     base: [],
     overlay: [],
     disabled: [],

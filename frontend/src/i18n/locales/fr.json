@@ -5459,6 +5459,8 @@
       "description": "Paramètres de la Heatmap et de la vue carte.",
       "defaultStyle": "Style de carte par défaut",
       "defaultStyleDescription": "Utilisé à la première ouverture. Pendant la session, le dernier style utilisé est mémorisé.",
+      "defaultStyleNotLoaded": "Carte choisie (non chargée)",
+      "defaultStyleReplaced": "La carte sélectionnée est indisponible. Carte de remplacement sélectionnée : {{name}}",
       "missingCapability": "{{name}} (capacité manquante : {{capability}})",
       "heatmapTerra": "Heatmap & Terra Incognita",
       "terraRadius": "Terra Incognita — rayon de visibilité",

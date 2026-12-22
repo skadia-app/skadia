@@ -69,7 +69,7 @@ export default function SegmentEditorModal(props: SegmentEditorModalProps) {
     })
 
   const editorMap = useSegmentEditorMap({ mode, trackPoints, drawRef, setDrawnCoords })
-  const { mapContainerRef, mapRef, mapStyle, setMapStyle, supportedBase, heatmapOn, setHeatmapOn } = editorMap
+  const { mapContainerRef, mapRef, selectedKey, setMapStyle, supportedBase, heatmapOn, setHeatmapOn } = editorMap
 
   const { commitRangeToMap, handleTrackReverse } = useSegmentTrackMap(mode, editorMap, track)
 
@@ -110,7 +110,7 @@ export default function SegmentEditorModal(props: SegmentEditorModalProps) {
       <SegmentEditorToolbar
         mode={mode}
         supportedBase={supportedBase}
-        mapStyle={mapStyle}
+        mapStyle={selectedKey}
         onSelectStyle={setMapStyle}
         heatmapOn={heatmapOn}
         onToggleHeatmap={() => setHeatmapOn(value => !value)}

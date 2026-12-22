@@ -55,11 +55,16 @@ interface TileData {
   y: number
 }
 
+/** Largest zoom the preview draws at. */
+const MAX_VIEW_ZOOM = 17
+
 interface MapData {
   viewBox: string
   vbLeft: number
   vbTop: number
   tiles: TileData[]
+  /** Edge length of a drawn tile; larger than the image when it is enlarged. */
+  tileSize: number
   trackPoints: string
   attrX: number
   attrY: number
@@ -100,6 +105,12 @@ export default function StaticTrackMap({ geojsonStr, color, className }: Props) 
     return attributionToPlainText(layer.attribution)
   }, [rasterTemplate, layer?.attribution])
 
+  // Outside its zoom range the layer has no tiles: a large track gets the
+  // neutral background, a small one the enlarged tiles of the largest zoom, as
+  // on the interactive maps.
+  const minZoom = layer?.min_zoom ?? 0
+  const maxZoom = layer?.max_zoom ?? MAX_VIEW_ZOOM
+
   const data = useMemo<MapData | null>(() => {
     let coords: [number, number][]
     try {
@@ -126,7 +137,7 @@ export default function StaticTrackMap({ geojsonStr, color, className }: Props) 
     const VH = 300
 
     let zoom = 5
-    for (let z = 17; z >= 1; z--) {
+    for (let z = MAX_VIEW_ZOOM; z >= 1; z--) {
       const xSpan = lngToWorldX(maxLng, z) - lngToWorldX(minLng, z)
       const ySpan = latToWorldY(minLat, z) - latToWorldY(maxLat, z)
       if (xSpan <= VW * 0.72 && ySpan <= VH * 0.72) {
@@ -142,16 +153,18 @@ export default function StaticTrackMap({ geojsonStr, color, className }: Props) 
     const vbTop = trackCenterY - VH / 2
     const viewBox = `${vbLeft.toFixed(0)} ${vbTop.toFixed(0)} ${VW} ${VH}`
 
-    const maxTile = Math.pow(2, zoom) - 1
-    const leftTile = Math.max(0, Math.floor(vbLeft / TILE_PX))
-    const rightTile = Math.min(maxTile, Math.floor((vbLeft + VW) / TILE_PX))
-    const topTile = Math.max(0, Math.floor(vbTop / TILE_PX))
-    const bottomTile = Math.min(maxTile, Math.floor((vbTop + VH) / TILE_PX))
+    const tileZoom = Math.min(zoom, maxZoom)
+    const tileSize = TILE_PX * 2 ** (zoom - tileZoom)
+    const maxTile = 2 ** tileZoom - 1
+    const leftTile = Math.max(0, Math.floor(vbLeft / tileSize))
+    const rightTile = Math.min(maxTile, Math.floor((vbLeft + VW) / tileSize))
+    const topTile = Math.max(0, Math.floor(vbTop / tileSize))
+    const bottomTile = Math.min(maxTile, Math.floor((vbTop + VH) / tileSize))
 
     const tiles: TileData[] = []
-    for (let ty = topTile; ty <= bottomTile; ty++) {
+    for (let ty = topTile; tileZoom >= minZoom && ty <= bottomTile; ty++) {
       for (let tx = leftTile; tx <= rightTile; tx++) {
-        tiles.push({ z: zoom, tx, ty, x: tx * TILE_PX, y: ty * TILE_PX })
+        tiles.push({ z: tileZoom, tx, ty, x: tx * tileSize, y: ty * tileSize })
       }
     }
 
@@ -164,21 +177,22 @@ export default function StaticTrackMap({ geojsonStr, color, className }: Props) 
       vbLeft,
       vbTop,
       tiles,
+      tileSize,
       trackPoints,
       attrX: vbLeft + VW - 3,
       attrY: vbTop + VH - 4,
       VW,
       VH,
     }
-  }, [geojsonStr])
+  }, [geojsonStr, minZoom, maxZoom])
 
   if (!data) return null
-  const { viewBox, vbLeft, vbTop, tiles, trackPoints, attrX, attrY, VW, VH } = data
+  const { viewBox, vbLeft, vbTop, tiles, tileSize, trackPoints, attrX, attrY, VW, VH } = data
 
   return (
     <div className={cn('overflow-hidden bg-neutral-100 dark:bg-neutral-800', className)}>
       <svg viewBox={viewBox} className="w-full h-full block" aria-hidden="true">
-        {rasterTemplate ? (
+        {rasterTemplate && tiles.length > 0 ? (
           <>
             {tiles.map(t => (
               <image
@@ -186,8 +200,8 @@ export default function StaticTrackMap({ geojsonStr, color, className }: Props) 
                 href={fillTileTemplate(rasterTemplate, { z: t.z, x: t.tx, y: t.ty }) ?? undefined}
                 x={t.x}
                 y={t.y}
-                width={TILE_PX}
-                height={TILE_PX}
+                width={tileSize}
+                height={tileSize}
                 preserveAspectRatio="none"
               />
             ))}
@@ -215,7 +229,7 @@ export default function StaticTrackMap({ geojsonStr, color, className }: Props) 
           opacity="0.95"
         />
 
-        {attributionText ? (
+        {attributionText && tiles.length > 0 ? (
           <text
             x={attrX}
             y={attrY}

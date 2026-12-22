@@ -7,6 +7,7 @@ import { mapRequestTransform } from '@/lib/mapRequestTransform'
 import 'maplibre-gl/dist/maplibre-gl.css'
 import { patchActivityPhotoLocation, isVideoPhoto, type ActivityPhoto } from '@/api/activityPhotos'
 import { loadDefaultBaseStyle } from '@/lib/mapDefaults'
+import { MapLayerLabel } from '@/components/MapLayerLabel'
 import { useBaseMapStyle } from '@/hooks/useBaseMapStyle'
 import { apiDownload } from '@/api/client'
 import { useToast } from '@/lib/toast'
@@ -70,14 +71,13 @@ export default function PhotoGeoAssignmentOverlay({
   const addMarkerRef = useRef<((photo: PositionedPhoto, map: maplibregl.Map) => void) | null>(null)
   const patchMutateRef = useRef<((vars: PatchVars) => void) | null>(null)
 
-  // State: styleKey tracks the currently selected base layer key.
-  const [styleKey, setStyleKey] = useState<string>(loadDefaultBaseStyle)
+  const [baseStyle, setBaseStyle] = useState<string>(loadDefaultBaseStyle)
   const {
     baseLayers: base,
     style: resolvedStyle,
     styleKey: resolvedStyleKey,
-    isLoading: baseStyleLoading,
-  } = useBaseMapStyle({ selectedKey: styleKey })
+    selectedKey,
+  } = useBaseMapStyle({ selectedKey: baseStyle })
   const resolvedStyleRef = useRef(resolvedStyle)
   const resolvedStyleKeyRef = useRef(resolvedStyleKey)
   resolvedStyleRef.current = resolvedStyle
@@ -85,13 +85,6 @@ export default function PhotoGeoAssignmentOverlay({
   const hasStyle = resolvedStyle !== null
   const appliedStyleKeyRef = useRef<string | null>(null)
 
-  // Sync styleKey to DB reality once loaded: if the persisted key is no longer
-  // in base (admin disabled it), fall back to base[0].
-  useEffect(() => {
-    if (!baseStyleLoading && base.length > 0 && !base.find(l => l.key === styleKey)) {
-      setStyleKey(base[0].key)
-    }
-  }, [baseStyleLoading, base, styleKey])
   const [pending, setPending] = useState<ActivityPhoto[]>(unpositionedPhotos)
   const [assigned, setAssigned] = useState<PositionedPhoto[]>(positionedPhotos)
 
@@ -436,14 +429,14 @@ export default function PhotoGeoAssignmentOverlay({
               {base.map(l => (
                 <button
                   key={l.key}
-                  onClick={() => setStyleKey(l.key)}
+                  onClick={() => setBaseStyle(l.key)}
                   className={`px-2.5 py-1 text-xs font-medium cursor-pointer transition-colors ${
-                    styleKey === l.key
+                    selectedKey === l.key
                       ? 'bg-accent-DEFAULT text-white'
                       : 'bg-neutral-900/90 text-neutral-300 hover:bg-neutral-800 hover:text-white'
                   }`}
                 >
-                  {l.name}
+                  <MapLayerLabel layer={l} />
                 </button>
               ))}
             </div>

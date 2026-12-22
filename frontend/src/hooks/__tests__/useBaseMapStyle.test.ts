@@ -10,16 +10,14 @@ import {
   resetOfflineFallbackProbeForTests,
 } from '@/lib/offlineFallbackProbe'
 
-const useMapLayersMock = vi.fn()
-const useMapLayersMergedMock = vi.fn()
+const mapLayersMock = vi.fn()
 const useCapabilitiesMock = vi.fn()
 const addToastMock = vi.fn()
 const mockThemeState = { theme: 'light' as 'light' | 'dark' }
 const mockI18nState = { language: 'de-CH' }
 
 vi.mock('@/hooks/useMapLayers', () => ({
-  useMapLayers: () => useMapLayersMock(),
-  useMapLayersMerged: () => useMapLayersMergedMock(),
+  useMapLayersMerged: () => mapLayersMock(),
 }))
 
 vi.mock('@/hooks/useCapabilities', () => ({
@@ -77,8 +75,7 @@ describe('useBaseMapStyle', () => {
     resetOfflineFallbackProbeForTests()
     mockThemeState.theme = 'light'
     mockI18nState.language = 'de-CH'
-    useMapLayersMock.mockReset()
-    useMapLayersMergedMock.mockReset()
+    mapLayersMock.mockReset()
     useCapabilitiesMock.mockReset()
     addToastMock.mockReset()
   })
@@ -88,7 +85,7 @@ describe('useBaseMapStyle', () => {
   })
 
   it('returns null style while map layers or capabilities are loading', () => {
-    useMapLayersMock.mockReturnValue({
+    mapLayersMock.mockReturnValue({
       isLoading: true,
       capabilitiesLoading: true,
       base: [osmLayer],
@@ -108,7 +105,7 @@ describe('useBaseMapStyle', () => {
 
   it('uses the stored defaultBaseStyle from skadia-map-defaults when no selectedKey is given', () => {
     localStorage.setItem(MAP_DEFAULTS_STORAGE_KEY, JSON.stringify({ defaultBaseStyle: 'topo' }))
-    useMapLayersMock.mockReturnValue({
+    mapLayersMock.mockReturnValue({
       isLoading: false,
       capabilitiesLoading: false,
       base: [osmLayer, topoLayer],
@@ -128,7 +125,7 @@ describe('useBaseMapStyle', () => {
 
   it('prefers an explicit selectedKey over the stored default', () => {
     localStorage.setItem(MAP_DEFAULTS_STORAGE_KEY, JSON.stringify({ defaultBaseStyle: 'topo' }))
-    useMapLayersMock.mockReturnValue({
+    mapLayersMock.mockReturnValue({
       isLoading: false,
       capabilitiesLoading: false,
       base: [osmLayer, topoLayer],
@@ -146,7 +143,7 @@ describe('useBaseMapStyle', () => {
 
   it('falls back to base[0] without mutating localStorage when the stored key is absent', () => {
     localStorage.setItem(MAP_DEFAULTS_STORAGE_KEY, JSON.stringify({ defaultBaseStyle: 'local' }))
-    useMapLayersMock.mockReturnValue({
+    mapLayersMock.mockReturnValue({
       isLoading: false,
       capabilitiesLoading: false,
       base: [osmLayer, topoLayer],
@@ -166,7 +163,7 @@ describe('useBaseMapStyle', () => {
 
   it('switches cleanly once capabilities finish loading and reveal a capability-gated default', () => {
     localStorage.setItem(MAP_DEFAULTS_STORAGE_KEY, JSON.stringify({ defaultBaseStyle: 'topo' }))
-    useMapLayersMock.mockReturnValue({
+    mapLayersMock.mockReturnValue({
       isLoading: true,
       capabilitiesLoading: true,
       base: [osmLayer],
@@ -180,7 +177,7 @@ describe('useBaseMapStyle', () => {
     const { result, rerender } = renderHook(() => useBaseMapStyle())
     expect(result.current.style).toBeNull()
 
-    useMapLayersMock.mockReturnValue({
+    mapLayersMock.mockReturnValue({
       isLoading: false,
       capabilitiesLoading: false,
       base: [osmLayer, topoLayer],
@@ -204,7 +201,7 @@ describe('useBaseMapStyle', () => {
       url_template: undefined,
       requires_capability: 'offline_map',
     })
-    useMapLayersMock.mockReturnValue({
+    mapLayersMock.mockReturnValue({
       isLoading: false,
       capabilitiesLoading: false,
       base: [osmLayer, offlineLayer],
@@ -237,7 +234,7 @@ describe('useBaseMapStyle', () => {
     const fetchMock = vi.fn(async () => new Response('', { status: 200, headers: { 'content-type': 'image/png' } }))
     vi.stubGlobal('fetch', fetchMock)
 
-    useMapLayersMock.mockReturnValue({
+    mapLayersMock.mockReturnValue({
       isLoading: false,
       capabilitiesLoading: false,
       base: [osmLayer, offlineLayer],
@@ -286,7 +283,7 @@ describe('useBaseMapStyle', () => {
         return new Response('', { status: 200, headers: { 'content-type': own ? 'application/json' : 'image/png' } })
       })
       vi.stubGlobal('fetch', fetchMock)
-      useMapLayersMock.mockReturnValue({
+      mapLayersMock.mockReturnValue({
         isLoading: false,
         capabilitiesLoading: false,
         base: [osmLayer, offlineLayer],
@@ -335,7 +332,7 @@ describe('useBaseMapStyle', () => {
     })
 
     it('checks each layer of two maps on one host once, then only at the regular interval', async () => {
-      useMapLayersMock.mockImplementation(() => ({
+      mapLayersMock.mockImplementation(() => ({
         isLoading: false,
         capabilitiesLoading: false,
         // New objects on every render, like a refetched catalog.
@@ -361,7 +358,7 @@ describe('useBaseMapStyle', () => {
     })
 
     it('checks the address of a layer picked later on the same host', async () => {
-      useMapLayersMock.mockReturnValue({
+      mapLayersMock.mockReturnValue({
         isLoading: false,
         capabilitiesLoading: false,
         base: [osmLayer, topoLayer, offlineLayer],
@@ -418,7 +415,7 @@ describe('useBaseMapStyle', () => {
     )
     vi.stubGlobal('fetch', fetchMock)
 
-    useMapLayersMock.mockReturnValue({
+    mapLayersMock.mockReturnValue({
       isLoading: false,
       capabilitiesLoading: false,
       base: [osmLayer, topoLayer, offlineLayer],
@@ -493,7 +490,7 @@ describe('useBaseMapStyle', () => {
     })
     vi.stubGlobal('fetch', fetchMock)
 
-    useMapLayersMock.mockReturnValue({
+    mapLayersMock.mockReturnValue({
       isLoading: false,
       capabilitiesLoading: false,
       base: [osmLayer, otherHostLayer, offlineLayer],
@@ -532,7 +529,7 @@ describe('useBaseMapStyle', () => {
     })
 
     function provide(...base: MapLayer[]) {
-      useMapLayersMock.mockReturnValue({
+      mapLayersMock.mockReturnValue({
         isLoading: false,
         capabilitiesLoading: false,
         base,
@@ -588,6 +585,72 @@ describe('useBaseMapStyle', () => {
       pending.release?.()
       await waitFor(() => expect(result.current.styleKey).toBe(styleKeyOf(moved)))
       expect(JSON.stringify(result.current.style)).toContain('moved.example.test')
+    })
+  })
+
+  describe('with own base maps', () => {
+    const ownLayer = makeLayer('user-base-5', { id: 1, is_system: false })
+
+    function provide(base: MapLayer[], state: { isLoading?: boolean; userLayersLoading?: boolean } = {}) {
+      mapLayersMock.mockReturnValue({
+        isLoading: false,
+        capabilitiesLoading: false,
+        userLayersLoading: false,
+        base,
+        overlay: [],
+        disabled: [],
+        raw: [],
+        systemVisibility: {},
+        ...state,
+      })
+      useCapabilitiesMock.mockReturnValue({ data: {}, isLoading: false })
+    }
+
+    it('waits for the own maps when one of them is the default, then shows it', () => {
+      localStorage.setItem(MAP_DEFAULTS_STORAGE_KEY, JSON.stringify({ defaultBaseStyle: 'user-base-5' }))
+      provide([osmLayer], { userLayersLoading: true })
+      const { result, rerender } = renderHook(() => useBaseMapStyle())
+      expect(result.current.isLoading).toBe(true)
+      expect(result.current.style).toBeNull()
+
+      provide([osmLayer, ownLayer])
+      rerender()
+      expect(result.current.isLoading).toBe(false)
+      expect(result.current.layer?.key).toBe('user-base-5')
+      expect(result.current.selectedKey).toBe('user-base-5')
+    })
+
+    it('does not wait for them when an instance map is requested', () => {
+      provide([osmLayer, topoLayer], { userLayersLoading: true })
+      const { result } = renderHook(() => useBaseMapStyle({ selectedKey: 'topo' }))
+      expect(result.current.isLoading).toBe(false)
+      expect(result.current.layer?.key).toBe('topo')
+    })
+
+    it('shows an instance map when the own maps fail and keeps the stored default', () => {
+      const stored = JSON.stringify({ defaultBaseStyle: 'user-base-5' })
+      localStorage.setItem(MAP_DEFAULTS_STORAGE_KEY, stored)
+      provide([osmLayer])
+      const { result, rerender } = renderHook(() => useBaseMapStyle())
+      expect(result.current.layer?.key).toBe('osm')
+      expect(result.current.selectedKey).toBe('osm')
+      expect(localStorage.getItem(MAP_DEFAULTS_STORAGE_KEY)).toBe(stored)
+
+      // A later successful retry brings the chosen map back.
+      provide([osmLayer, ownLayer])
+      rerender()
+      expect(result.current.layer?.key).toBe('user-base-5')
+    })
+
+    it('keeps the shown map while own maps load again', () => {
+      provide([osmLayer])
+      const { result, rerender } = renderHook(() => useBaseMapStyle({ selectedKey: 'user-base-5' }))
+      expect(result.current.layer?.key).toBe('osm')
+
+      provide([osmLayer], { userLayersLoading: true })
+      rerender()
+      expect(result.current.isLoading).toBe(false)
+      expect(result.current.style).not.toBeNull()
     })
   })
 })

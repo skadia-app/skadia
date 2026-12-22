@@ -12,7 +12,7 @@ vi.mock('@/providers/UserProvider', () => ({
   useUser: () => ({ locale: 'en', units: 'metric' }),
 }))
 vi.mock('@/hooks/useEscapeKey', () => ({ useEscapeKey: vi.fn() }))
-vi.mock('@/hooks/useMapLayers', () => ({ useMapLayers: () => ({ base: [] }) }))
+vi.mock('@/hooks/useMapLayers', () => ({ useMapLayersMerged: () => ({ base: [] }) }))
 vi.mock('@/hooks/useCapabilities', () => ({ useCapabilities: () => ({ data: { features: {} } }) }))
 vi.mock('@/hooks/useSummitCollection', () => ({
   useSummitCollection: () => ({ displaySummits: mocks.entries, availableCountries: [], availableYears: [] }),
