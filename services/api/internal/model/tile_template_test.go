@@ -137,6 +137,33 @@ func TestTileURL(t *testing.T) {
 	}
 }
 
+func TestNewLayerAddress_ProxiedURLTemplate(t *testing.T) {
+	var asked []string
+	address := model.NewLayerAddress{Context: t.Context(), ProxyTarget: func(_ context.Context, server model.TileServer) error {
+		asked = append(asked, server.String())
+		if server.Host == "b.example.org" {
+			return model.ErrProxyTargetNotAllowed
+		}
+		return nil
+	}}
+	if err := address.ProxiedURLTemplate("http://a.example.org:8080/{z}/{x}/{y}.png"); err != nil {
+		t.Error(err)
+	}
+	if err := address.ProxiedURLTemplate("http://{switch:a,b}.example.org/{z}/{x}/{y}.png"); !errors.Is(err, model.ErrProxyTargetNotAllowed) {
+		t.Errorf("second server not allowed: got %v", err)
+	}
+	if want := []string{"http://a.example.org:8080", "http://a.example.org:80", "http://b.example.org:80"}; !slices.Equal(asked, want) {
+		t.Errorf("asked about %v, want %v", asked, want)
+	}
+	if code := tileTemplateCode(address.ProxiedURLTemplate("http://a.example.org/{z}/{x}.png")); code != model.TileTemplateAddressMissing {
+		t.Errorf("wrong form: code %s", code)
+	}
+	address.ProxyTarget = nil
+	if err := address.ProxiedURLTemplate("https://a.example.org/{z}/{x}/{y}.png"); !errors.Is(err, model.ErrProxyTargetNotAllowed) {
+		t.Errorf("no proxy: got %v", err)
+	}
+}
+
 // The length counts characters, like the limit of the database column.
 func TestValidateURLTemplate_LengthInCharacters(t *testing.T) {
 	address := "https://tiles.example.org/{z}/{x}/{y}.png?name="

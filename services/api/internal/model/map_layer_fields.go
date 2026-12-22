@@ -46,6 +46,13 @@ const (
 	OwnMapLayer
 )
 
+func (s MapLayerScope) String() string {
+	if s == OwnMapLayer {
+		return "own"
+	}
+	return "instance"
+}
+
 // newMapLayerDefaults are the settings of a new layer that does not name them.
 var newMapLayerDefaults = map[MapLayerScope]MapLayerFields{
 	InstanceMapLayer: {TileSize: 256},
@@ -510,6 +517,10 @@ func layerAddressErrorCode(err error, fallback string) string {
 	switch {
 	case errors.Is(err, ErrPrivateIPBlocked), errors.Is(err, ErrBlockedHostname):
 		return "private_address_blocked"
+	case errors.Is(err, ErrProxyTargetBlocked):
+		return "proxy_target_blocked"
+	case errors.Is(err, ErrProxyTargetNotAllowed):
+		return "proxy_target_not_allowed"
 	case errors.Is(err, ErrHostResolutionFailed):
 		return "host_resolution_failed"
 	case errors.Is(err, ErrHTTPSRequired):
