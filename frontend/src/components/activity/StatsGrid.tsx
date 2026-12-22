@@ -1,6 +1,6 @@
-import type { ReactNode } from 'react'
+import { useMemo, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
-import type { Activity } from '@/api/types'
+import type { Activity, StreamPoint } from '@/api/types'
 import type { ValueCheck, ValueMetricName } from '@/api/valueCheck'
 import { hasValueTileMarker, ValueTileMarker } from '@/components/activity/ValueTileMarker'
 import { fmtDuration } from '@/lib/format'
@@ -8,6 +8,7 @@ import { formatDuration } from '@/lib/utils'
 import { fieldLabel, fieldUnit, formatSpeedValue, cyclesLabel, defaultSpeedMode } from '@/lib/sportFieldLabels'
 import { getSegmentGroup } from '@/lib/sportTaxonomy'
 import { getNetActivityTotals } from '@/lib/netActivityTotals'
+import { isPedalled, meanPedallingPower } from '@/lib/pedallingPower'
 import { localeForLanguage } from '@/i18n/languages'
 import { useUser } from '@/providers/UserProvider'
 import {
@@ -20,6 +21,8 @@ import {
 
 interface StatsGridProps {
   activity: Activity
+  /** The recording, once loaded: provides the average power while pedalling. */
+  streams?: StreamPoint[]
   variant?: 'default' | 'overview'
   /** From useActivityValueCheck: marks values from another source than the imported one, and open findings. */
   valueCheck?: ValueCheck | null
@@ -60,7 +63,7 @@ function formatSignedElevation(
   return `${sign}${formatElevation(meters, options)}`
 }
 
-export function StatsGrid({ activity, variant = 'default', valueCheck, onOpenValueReview }: StatsGridProps) {
+export function StatsGrid({ activity, streams, variant = 'default', valueCheck, onOpenValueReview }: StatsGridProps) {
   const { t } = useTranslation()
   const { locale, units } = useUser()
   const unitOptions = { locale: localeForLanguage(locale), units }
@@ -68,6 +71,16 @@ export function StatsGrid({ activity, variant = 'default', valueCheck, onOpenVal
   const net = getNetActivityTotals(activity)
   const gain = formatSignedElevation(net.elevationGainM, '+', unitOptions)
   const loss = formatSignedElevation(net.elevationLossM, '−', unitOptions)
+
+  // Shown only next to an average that is lower because it counts coasting.
+  const pedallingPower = useMemo(
+    () => (streams && isPedalled(sport, activity.sub_type) ? meanPedallingPower(streams) : null),
+    [streams, sport, activity.sub_type],
+  )
+  const showPedallingPower =
+    pedallingPower != null &&
+    activity.avg_power_w != null &&
+    Math.round(pedallingPower) > Math.round(activity.avg_power_w)
 
   // Value check marker of a metric: an open finding or running change, or the
   // source of a value that does not come from the imported file. The reasons
@@ -171,6 +184,9 @@ export function StatsGrid({ activity, variant = 'default', valueCheck, onOpenVal
       ? {
           label: `Ø ${fieldLabel('power', sport)}`,
           value: `${Math.round(activity.avg_power_w)} W`,
+          secondary: showPedallingPower
+            ? t('activityStats.powerWhilePedalling', { power: `${Math.round(pedallingPower)} W` })
+            : undefined,
         }
       : null,
     activity.max_power_w != null

@@ -1,5 +1,5 @@
 import type { Gear, GearDefaultSportPredicate } from '@/api/types'
-import { getSportDef, normalizeSportTuple, type SportTraits } from '@/lib/sportTaxonomy'
+import { getSportDef, normalizeSportTuple, sportTraits, type SportTraits } from '@/lib/sportTaxonomy'
 
 // Activity forms that stand for several disciplines or none (multisport,
 // transitions, generic/unknown); their gear is listed without grouping.
@@ -22,8 +22,7 @@ function resolveActivitySport(sportType: string | null | undefined, subType?: st
   const tuple = normalizeSportTuple(raw, subType ?? null)
   const def = getSportDef(tuple.sportType)
   if (!def) return null
-  const subDef = tuple.subType ? def.subTypes.find(sub => sub.subType === tuple.subType) : undefined
-  return { sportType: tuple.sportType, form: def.traits.activityForm, traits: subDef?.traits ?? def.traits }
+  return { sportType: tuple.sportType, form: def.traits.activityForm, traits: sportTraits(raw, subType) ?? def.traits }
 }
 
 function sharesFamily(a: string[], b: string[], neutral: Set<string>): boolean {
