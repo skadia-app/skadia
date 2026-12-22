@@ -503,6 +503,46 @@ describe('migrateRoute — Stage-2 legacyToRouteProfile gate', () => {
     expect(getElevationAtVerticesChunkedMock).toHaveBeenCalledTimes(1)
   })
 
+  it('uses the saved route profile in the current format for a single segment', async () => {
+    const saved = [
+      { dist_m: 0, ele_m: 800 },
+      { dist_m: 6000, ele_m: null },
+      { dist_m: 12000, ele_m: 850 },
+    ]
+    const route = makeRoute({ segments: [makeSegment2D('w1', 'w2')], elevation_profile: saved })
+
+    const [filled] = await migrateRoute(route)
+
+    expect(filled.elevation_profile).toEqual(saved)
+    expect(getElevationAtVerticesChunkedMock).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['is longer than the segment', [0, 10000, 20000]],
+    ['ends before the segment does', [0, 2000, 6000]],
+    ['is out of order', [6000, 0, 12000]],
+  ])('does not use a saved route profile that %s', async (_, distances) => {
+    const saved = distances.map(dist_m => ({ dist_m, ele_m: 800 }))
+
+    await migrateRoute(makeRoute({ segments: [makeSegment2D('w1', 'w2')], elevation_profile: saved }))
+
+    expect(getElevationAtVerticesChunkedMock).toHaveBeenCalledOnce()
+  })
+
+  it('replaces saved profiles whose points have no distance', async () => {
+    const broken = [{ dist_m: null }, { dist_m: null }] as unknown as RouteSegment['elevation_profile']
+    const sampled = [0, 6000, 12000].map(dist_m => ({ dist_m, ele_m: 800 }))
+    getElevationAtVerticesChunkedMock.mockResolvedValue(sampled)
+    const route = makeRoute({
+      route_schema_version: 1,
+      segments: [makeSegment2D('w1', 'w2', 'routed', broken)],
+      elevation_profile: broken,
+    })
+
+    expect(needsMigration(route)).toBe(true)
+    expect((await migrateRoute(route))[0].elevation_profile).toEqual(sampled)
+  })
+
   it('TestMigration_SingleSegment_LegacyTopLevel_Applied: Stage 2 triggers for single-segment routes', async () => {
     // Single-segment route with a top-level elevation_profile (legacy BRouter).
     // Stage 1 fails (2D geometry), Stage 2 should fill it → DEM must NOT be called.
