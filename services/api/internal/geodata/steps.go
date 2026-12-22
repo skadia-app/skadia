@@ -126,6 +126,10 @@ type StepInput struct {
 	// Policy is the derived data policy of the run (read once at its start);
 	// the grid steps pass it to StepCellScope.
 	Policy Policy
+	// Cells limits the segment step to these cells of the area and makes it
+	// download or build each of them, whatever its row says
+	// (geodata.segment_format). nil: the cells the has-work rules choose.
+	Cells []string
 }
 
 // StepResult is the outcome of a step that returned.

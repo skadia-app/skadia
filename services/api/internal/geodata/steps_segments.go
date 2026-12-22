@@ -163,8 +163,14 @@ func builtSegment(r Artifact) bool {
 // conditional request would send the local build's time and keep it while
 // upstream is older. The validator of each download is stored as the cell's
 // input version.
+//
+// With in.Cells it downloads exactly these cells; the downloader sends no
+// condition for a present file the router cannot read.
 func (s *steps) downloadSegments(ctx context.Context, in StepInput) (StepResult, error) {
-	ids := CellIDsFor(KindBRouterSegment, in.Area.BBox)
+	ids := in.Cells
+	if ids == nil {
+		ids = CellIDsFor(KindBRouterSegment, in.Area.BBox)
+	}
 	rows, err := ListArtifacts(ctx, s.cfg.DB, KindBRouterSegment, ids)
 	if err != nil {
 		return StepResult{}, err
@@ -179,7 +185,7 @@ func (s *steps) downloadSegments(ctx context.Context, in StepInput) (StepResult,
 	for _, id := range ids {
 		r, ok := rows[id]
 		switch {
-		case !ok || r.State == ArtifactFailed:
+		case !ok || r.State == ArtifactFailed || in.Cells != nil:
 			tiles = append(tiles, id)
 		case r.State == ArtifactPresent && builtSegment(r):
 			if forced {
@@ -496,7 +502,9 @@ func (s *steps) buildSegments(ctx context.Context, in StepInput) (StepResult, er
 	env := s.cfg.Segments.SegmentVersionEnv(s.cfg.Dirs, BRouterModeBuild)
 	ids := CellIDsFor(KindBRouterSegment, a.BBox)
 	todo := ids
-	if !StepCellScope(StepBRouterSegments, in.Work, a, in.Policy).All {
+	if in.Cells != nil {
+		todo = in.Cells
+	} else if !StepCellScope(StepBRouterSegments, in.Work, a, in.Policy).All {
 		st, err := CellsToBuild(ctx, s.cfg.DB, env, KindBRouterSegment, ids, areas)
 		if err != nil {
 			return StepResult{}, err
@@ -544,6 +552,11 @@ func (s *steps) buildSegments(ctx context.Context, in StepInput) (StepResult, er
 		// The volume changes by the size of the file on disk, whatever its
 		// row says (a failed build leaves the file of the cell in place).
 		before, err := segmentFileSize(s.cfg.Dirs.BRouter, c)
+		if err == nil {
+			// A file that cannot be read at the moment is not replaced: do
+			// not build for hours first.
+			_, _, err = osm.OtherSegmentVersion(filepath.Join(s.cfg.Dirs.BRouter, id+".rd5"), 0)
+		}
 		if err != nil {
 			rec.fail(id, err)
 			rec.arts = append(rec.arts, failedSegment(id, origin, CodeCellsFailed, nil, err, now))
@@ -572,7 +585,7 @@ func (s *steps) buildSegments(ctx context.Context, in StepInput) (StepResult, er
 			// The builder proved that the areas have nothing routable inside
 			// the cell (osm.SegmentCellResult.NoData): a file there (an
 			// earlier download) would not match the empty row.
-			freed, rmErr := removeSegmentFile(s.cfg.Dirs.BRouter, c)
+			freed, removed, rmErr := s.removeEmptySegment(c)
 			if rmErr != nil {
 				rec.fail(id, rmErr)
 				rec.arts = append(rec.arts, failedSegment(id, origin, CodeCellsFailed, nil, rmErr, now))
@@ -581,7 +594,7 @@ func (s *steps) buildSegments(ctx context.Context, in StepInput) (StepResult, er
 			rec.bytes -= freed
 			rec.arts = append(rec.arts, Artifact{Kind: KindBRouterSegment, Cell: id, State: ArtifactEmpty, Origin: &origin, BuiltAt: &now})
 			rec.versions[id] = versions[id]
-			rec.wrote = rec.wrote || freed > 0
+			rec.wrote = rec.wrote || removed
 		default:
 			size := r.Bytes
 			rec.arts = append(rec.arts, Artifact{Kind: KindBRouterSegment, Cell: id, State: ArtifactPresent, Origin: &origin, BuiltAt: &now, SizeBytes: &size})
@@ -634,6 +647,27 @@ func segmentFileSize(dir string, c Cell) (int64, error) {
 		return 0, fmt.Errorf("segment %s is not a regular file", name)
 	}
 	return fi.Size(), nil
+}
+
+// removeEmptySegment removes the segment file of a cell without data. It
+// returns the bytes freed and whether there was a file. One of another format
+// version is kept for a rollback and frees nothing; one that cannot be read
+// at the moment stays with an error.
+func (s *steps) removeEmptySegment(c Cell) (freed int64, removed bool, err error) {
+	name, _ := c.FileName()
+	want, err := osm.ReadLookupVersion(s.cfg.Segments.ProfilesDir)
+	if err == nil {
+		_, other, err := osm.OtherSegmentVersion(filepath.Join(s.cfg.Dirs.BRouter, name), want)
+		if err != nil {
+			return 0, false, err
+		}
+		if other {
+			moved, err := osm.SetAsideSegment(s.cfg.Dirs.BRouter, c.ID(), want)
+			return 0, moved, err
+		}
+	}
+	freed, err = removeSegmentFile(s.cfg.Dirs.BRouter, c)
+	return freed, freed > 0, err
 }
 
 // removeSegmentFile removes the segment file of c if there is one and
