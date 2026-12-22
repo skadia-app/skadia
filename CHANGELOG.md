@@ -152,6 +152,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - Place names from your own geocoding service are only reused for accounts that use the same service. The upgrade empties the stored place names once; Skadia asks for them again when it needs them.
 - When a request to a geocoding service fails, the server log no longer repeats the full address with its parameters.
 - Uploaded exports now use the shared ownership rules for the signed-in account.
+- The second part of a split activity now takes over the hidden map, the visibility of individual values and the exclusions from heatmap and statistics from the original. Parts split earlier keep their settings, so check them if you had limited the original.
 
 ---
 
