@@ -66,7 +66,7 @@ var totalsWriterExceptions = []totalsWriterException{
 	// guard keeps the governed columns out.
 	{"internal/database/enrichment_db.go", "updateEnrichmentFieldsExec",
 		"dynamic SET list from validEnrichmentCols; TestValidEnrichmentColsExcludeGovernedTotals"},
-	{"internal/database/enrichment_db.go", "UpdateEnrichmentFieldsSafe",
+	{"internal/database/enrichment_db.go", "updateEnrichmentFieldsSafeExec",
 		"dynamic SET list from validEnrichmentCols; TestValidEnrichmentColsExcludeGovernedTotals"},
 	{"internal/database/activity_update.go", "updateActivityColumnsTx",
 		"dynamic SET list of user-editable fields built by UpdateActivityMetadataTx; its literal Set/SetExpr columns are scanned"},

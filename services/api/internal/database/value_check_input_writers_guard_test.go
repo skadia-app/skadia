@@ -93,10 +93,11 @@ const checkInputImmediatePrimitive = "ApplyActivityTotalsTx"
 // into a dynamic UPDATE activities; their call sites are scanned for the
 // map's keys instead of the dynamic SQL inside them.
 var checkInputEnrichmentWriters = map[string]bool{
-	"UpdateEnrichmentFields":     true,
-	"UpdateEnrichmentFieldsSafe": true,
-	"UpdateEnrichmentFieldsTx":   true,
-	"updateEnrichmentFieldsExec": true,
+	"UpdateEnrichmentFields":         true,
+	"UpdateEnrichmentFieldsSafe":     true,
+	"UpdateEnrichmentFieldsTx":       true,
+	"updateEnrichmentFieldsExec":     true,
+	"updateEnrichmentFieldsSafeExec": true,
 }
 
 // checkInputWriterExceptions are the functions on a write path that need no

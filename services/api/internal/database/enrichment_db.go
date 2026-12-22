@@ -69,12 +69,6 @@ func (db *DB) UpdateEnrichmentFields(ctx context.Context, activityID string, fie
 	return updateEnrichmentFieldsExec(ctx, db.Pool, activityID, "", fields)
 }
 
-// UpdateImportedSport writes the sport fields an import adds to a stored
-// activity, unless the user has chosen the sport in the meantime.
-func (db *DB) UpdateImportedSport(ctx context.Context, activityID string, fields map[string]any) error {
-	return updateEnrichmentFieldsExec(ctx, db.Pool, activityID, "sport_type_is_manual IS NOT TRUE", fields)
-}
-
 // enrichmentAssignments returns the SET clauses of the allowed columns, built
 // from format with the column and its parameter number, and all parameters
 // after activityID as $1.
@@ -121,6 +115,10 @@ func updateEnrichmentFieldsExec(ctx context.Context, q systemModifierTagSyncQuer
 // This is safe for concurrent imports — parallel importers cannot overwrite each
 // other's data and will never replace a real value with a zero/null.
 func (db *DB) UpdateEnrichmentFieldsSafe(ctx context.Context, activityID string, fields map[string]any) error {
+	return updateEnrichmentFieldsSafeExec(ctx, db.Pool, activityID, fields)
+}
+
+func updateEnrichmentFieldsSafeExec(ctx context.Context, q systemModifierTagSyncQuerier, activityID string, fields map[string]any) error {
 	if len(fields) == 0 {
 		return nil
 	}
@@ -132,7 +130,7 @@ func (db *DB) UpdateEnrichmentFieldsSafe(ctx context.Context, activityID string,
 	}
 
 	query := fmt.Sprintf("UPDATE activities SET %s WHERE id = $1", strings.Join(sets, ", "))
-	_, err := db.Pool.Exec(ctx, query, args...)
+	_, err := q.Exec(ctx, query, args...)
 	if err != nil {
 		return fmt.Errorf("update enrichment fields safe: %w", err)
 	}
