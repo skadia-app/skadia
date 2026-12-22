@@ -329,6 +329,22 @@ func (db *DB) changeAndRefreshKnownUsage(ctx context.Context, userID, activityID
 	return db.changeAndRefreshUsage(ctx, userID, activityID, requested, deliver, nil, assign)
 }
 
+// lockActivitiesForGearChange locks several activities of the user in ID
+// order. It returns how many exist and the gear pending on them, which callers
+// pass to lockGear.
+func lockActivitiesForGearChange(ctx context.Context, tx pgx.Tx, userID string, activityIDs []string) (count int, pending []string, err error) {
+	rows, err := tx.Query(ctx, `SELECT rule_pending_gear_ids::text[] FROM activities
+		WHERE user_id=$1 AND id=ANY($2::uuid[]) ORDER BY id FOR UPDATE`, userID, activityIDs)
+	if err != nil {
+		return 0, nil, fmt.Errorf("lock activities for gear change: %w", err)
+	}
+	perActivity, err := pgx.CollectRows(rows, pgx.RowTo[[]string])
+	if err != nil {
+		return 0, nil, fmt.Errorf("lock activities for gear change: %w", err)
+	}
+	return len(perActivity), slices.Concat(perActivity...), nil
+}
+
 func lockActivityForGearChange(ctx context.Context, tx pgx.Tx, userID, activityID string, ids []string, resolve func(pgx.Tx) ([]string, error)) (refresh, pending []string, err error) {
 	if err := tx.QueryRow(ctx, `SELECT rule_pending_gear_ids::text[] FROM activities WHERE user_id=$1 AND id=$2 FOR UPDATE`, userID, activityID).Scan(&pending); err != nil {
 		return nil, nil, err

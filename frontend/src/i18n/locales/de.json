@@ -6467,6 +6467,7 @@
       "saveFailed": "Speichern fehlgeschlagen."
     },
     "merge": {
+      "failed": "Das Zusammenführen ist fehlgeschlagen. Die Liste wurde neu geladen.",
       "found": "{{count}} mögliche Duplikate gefunden.",
       "ignore": "Ignorieren",
       "keepName": "{{name}} behalten",

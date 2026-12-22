@@ -2,10 +2,14 @@ package handler
 
 import (
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
+
+	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 )
 
@@ -50,7 +54,19 @@ func (h *Handler) MergeGear(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := h.DB.MergeGear(r.Context(), userID, primaryID, req.MergeFromID); err != nil {
+	for _, id := range []string{primaryID, req.MergeFromID} {
+		if uuid.Validate(id) != nil {
+			httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "invalid gear ID", r.URL.Path)
+			return
+		}
+	}
+
+	err := h.DB.MergeGear(r.Context(), userID, primaryID, req.MergeFromID)
+	if errors.Is(err, database.ErrNotFound) {
+		httputil.WriteError(w, http.StatusNotFound, "Not Found", "gear not found", r.URL.Path)
+		return
+	}
+	if err != nil {
 		slog.Error("merge gear failed", "error", err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "merge failed", r.URL.Path)
 		return

@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/jackc/pgx/v5"
+
 	gearpkg "github.com/skadia-app/skadia/services/api/internal/gear"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
@@ -61,7 +63,8 @@ func (db *DB) ListPendingReviewGear(ctx context.Context, userID string) ([]model
 // MergeGear merges secondaryID into primaryID.
 // Fields of the secondary fill gaps of the primary (via COALESCE), activities,
 // activity_gear_assignments, and components are reassigned, and the secondary
-// record is deleted — all within a single transaction.
+// record is deleted — all within a single transaction. It returns ErrNotFound
+// unless both are different items of the user.
 //
 // aga.gear_id has ON DELETE CASCADE on gear, so the final
 // `DELETE FROM gear WHERE id = secondaryID` would destroy any aga row still
@@ -73,8 +76,32 @@ func (db *DB) MergeGear(ctx context.Context, userID, primaryID, secondaryID stri
 	}
 	defer tx.Rollback(ctx)
 
+	// Like other gear changes, lock the activities first and then all gear in
+	// ID order. That includes gear pending on them, which the assignment
+	// trigger locks during an import.
+	rows, err := tx.Query(ctx, `
+		SELECT activity_id::text FROM activity_gear_assignments
+		 WHERE user_id = $1 AND gear_id = ANY($2::uuid[])`, userID, []string{primaryID, secondaryID})
+	if err != nil {
+		return fmt.Errorf("load activities for gear merge: %w", err)
+	}
+	activityIDs, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return fmt.Errorf("load activities for gear merge: %w", err)
+	}
+	_, pending, err := lockActivitiesForGearChange(ctx, tx, userID, activityIDs)
+	if err != nil {
+		return err
+	}
+	owned, err := lockGear(ctx, tx, userID, []string{primaryID, secondaryID}, pending...)
+	if err != nil {
+		return fmt.Errorf("lock gear for merge: %w", err)
+	}
+	if len(owned) != 2 {
+		return ErrNotFound
+	}
+
 	// 1. Fill empty fields of primary from secondary (COALESCE keeps primary value when non-NULL).
-	// g1.user_id = $3 enforces ownership: a user cannot merge another user's gear as primary.
 	_, err = tx.Exec(ctx, `
 		UPDATE gear g1 SET
 			brand        = COALESCE(g1.brand,        g2.brand),

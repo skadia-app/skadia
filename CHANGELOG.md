@@ -23,10 +23,12 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - After a recording group is dissolved, the original recordings behind a merged activity no longer count again. Gear totals of groups dissolved before this version are corrected with the next change to the gear or its activities.
 - The chat assistant counts a merged or grouped activity once in statistics, period comparisons, records, segments, visited places and searches.
 - When training load refreshes overlap, a new refresh waits for the one already running. After merging activities or undoing a merge, Skadia makes one more attempt if that wait times out.
+- Merging duplicate gear reports an error when it fails and refreshes the list.
 
 ### Security
 
 - Similar routes now use the shared ownership rules for the signed-in account.
+- Merging gear now uses the shared ownership rules for the signed-in account. Unknown items return `404 Not Found`.
 
 ---
 

@@ -6467,6 +6467,7 @@
       "saveFailed": "Error al guardar."
     },
     "merge": {
+      "failed": "No se pudo combinar. La lista se ha recargado.",
       "found": "{{count}} posibles duplicados encontrados.",
       "ignore": "Ignorar",
       "keepName": "Mantener {{name}}",
