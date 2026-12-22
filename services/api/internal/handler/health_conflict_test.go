@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -84,5 +85,138 @@ func TestManualHealthConflictAndOverride(t *testing.T) {
 				t.Fatalf("persisted response: %d %s %v", rr.Code, rr.Body, err)
 			}
 		}
+	}
+}
+
+func TestManualHealthMobileCalendar(t *testing.T) {
+	pool := fusionTestPool(t)
+	h := newTestHandler(t, pool)
+	uid := insertTestUser(t, pool)
+	ctx := t.Context()
+	t.Cleanup(func() {
+		for _, table := range []string{"health_sleep", "health_snapshots", "health_weight_entries", "health_blood_pressure"} {
+			if _, err := pool.Exec(context.Background(), "DELETE FROM "+table+" WHERE user_id=$1", uid); err != nil {
+				t.Error(err)
+			}
+		}
+	})
+	if _, err := pool.Exec(ctx, "UPDATE users SET timezone='Etc/GMT+5' WHERE id=$1", uid); err != nil {
+		t.Fatal(err)
+	}
+	post := func(kind, body string, want int) {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(`{"date":"2025-01-02","type":"`+kind+`","data":`+body+`}`))
+		req.Header.Set("Content-Type", "application/json")
+		rr := httptest.NewRecorder()
+		h.ingestHealthDataInner(rr, req, uid)
+		if rr.Code != want {
+			t.Fatalf("%s: %d %s", kind, rr.Code, rr.Body)
+		}
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO health_snapshots(user_id,measured_at_utc,rmssd_ms,source_type)
+	    VALUES ($1,'2025-01-02T00:00:00Z',42,'mobile')`, uid); err != nil {
+		t.Fatal(err)
+	}
+	post("hrv", `{"rmssd_ms":48}`, 200)
+	readings, err := h.DB.GetHealthHRV(ctx, uid, "2025-01-02", "2025-01-02")
+	if err != nil || len(readings) != 1 || readings[0].RmssdMS == nil || *readings[0].RmssdMS != 48 || readings[0].MeasuredAtUTC.UTC().Hour() != 0 || readings[0].CalendarDate != "2025-01-02" {
+		t.Fatalf("HRV day %+v %v", readings, err)
+	}
+	if _, err := pool.Exec(ctx, "UPDATE users SET timezone='Pacific/Kiritimati' WHERE id=$1", uid); err != nil {
+		t.Fatal(err)
+	}
+	for _, reading := range []string{`"type":"weight","data":{"weight_g":69000}`, `"type":"blood_pressure","data":{"systolic":120,"diastolic":80}`} {
+		req := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(`{"date":"2025-01-04T12:00:00Z",`+reading+"}"))
+		req.Header.Set("Content-Type", "application/json")
+		rr := httptest.NewRecorder()
+		h.ingestHealthDataInner(rr, req, uid)
+		if rr.Code != 200 {
+			t.Fatal(rr.Body)
+		}
+	}
+	weights, err := h.DB.GetHealthWeight(ctx, uid, "2025-01-05", "2025-01-05")
+	if err != nil || len(weights) != 1 {
+		t.Errorf("timestamped weight: %+v %v", weights, err)
+	}
+	pressures, err := h.DB.GetHealthBloodPressure(ctx, uid, "2025-01-05", "2025-01-05")
+	if err != nil || len(pressures) != 1 {
+		t.Errorf("timestamped pressure: %+v %v", pressures, err)
+	}
+	post("sleep", `{"deep_seconds":1000}`, 200)
+	night, err := h.DB.GetLatestHealthSleep(ctx, uid)
+	midnight := time.Date(2025, 1, 2, 0, 0, 0, 0, time.UTC)
+	if err != nil || night == nil || !night.SleepStartUTC.Equal(midnight) || !night.SleepEndUTC.Equal(midnight) || *night.DeepSeconds != 1000 {
+		t.Fatalf("stage-only night %+v %v", night, err)
+	}
+	post("sleep", `{"sleep_start_utc":"bad"}`, 400)
+	post("sleep", `{"sleep_start_utc":"2025-01-02T03:00:00Z","sleep_end_utc":"2025-01-02T11:00:00Z"}`, 200)
+	post("sleep", `{"sleep_start_utc":"2025-01-02T12:00:00Z"}`, 200) // half a window changes nothing
+	post("sleep", `{"deep_seconds":3600}`, 200)
+	night, err = h.DB.GetLatestHealthSleep(ctx, uid)
+	if err != nil || night == nil || night.DeepSeconds == nil || *night.DeepSeconds != 3600 || night.SleepEndUTC.UTC().Hour() != 11 {
+		t.Fatalf("night %+v %v", night, err)
+	}
+	post("weight", `{"weight_g":71000}`, 200)
+	post("blood_pressure", `{"systolic":120,"diastolic":80}`, 200)
+	for _, table := range []string{"health_weight_entries", "health_blood_pressure"} {
+		var day string
+		if err := pool.QueryRow(ctx, "SELECT (measured_at_utc AT TIME ZONE 'UTC')::date::text FROM "+table+" WHERE user_id=$1 ORDER BY measured_at_utc LIMIT 1", uid).Scan(&day); err != nil || day != "2025-01-02" {
+			t.Fatalf("%s %s %v", table, day, err)
+		}
+	}
+}
+
+func TestMobileHealthKeepsBetterSources(t *testing.T) {
+	pool := fusionTestPool(t)
+	h := newTestHandler(t, pool)
+	uid := insertTestUser(t, pool)
+	ctx := t.Context()
+	for _, tc := range []struct {
+		kind, date, table, columns, values, same, different, field, extra string
+	}{
+		{"weight", "2025-01-01T12:00:00Z", "health_weight_entries", "measured_at_utc,weight_g", "'2025-01-01T12:00:00Z',70000",
+			`{"weight_g":70000}`, `{"weight_g":71000}`, "weight_g", `{"weight_g":70000,"bmi":22.1}`},
+		{"blood_pressure", "2025-01-01T12:00:00Z", "health_blood_pressure", "measured_at_utc,systolic,diastolic", "'2025-01-01T12:00:00Z',120,80",
+			`{"systolic":120,"diastolic":80}`, `{"systolic":122,"diastolic":80}`, "systolic", `{"systolic":120,"diastolic":80,"pulse":61}`},
+		{"hrv", "2025-01-01", "health_snapshots", "measured_at_utc,rmssd_ms,time_of_day", "'2025-01-01T00:00:00Z',54,'night'",
+			`{"rmssd_ms":54}`, `{"rmssd_ms":49}`, "rmssd_ms", `{"sdrr_ms":60.5}`},
+		{"sleep", "2025-01-01", "health_sleep", "calendar_date,sleep_start_utc,sleep_end_utc,deep_seconds", "'2025-01-01','2024-12-31T23:00:00Z','2025-01-01T08:00:00Z',3600",
+			`{"deep_seconds":3600}`, `{"deep_seconds":2500}`, "deep_seconds", `{"rem_seconds":4000}`},
+		{"resting_hr", "2025-01-01", "health_daily_summary", "calendar_date,resting_heart_rate", "'2025-01-01',54",
+			`{"resting_hr_bpm":54}`, `{"resting_hr_bpm":56}`, "resting_heart_rate", `{"resting_hr_bpm":54}`},
+	} {
+		t.Run(tc.kind, func(t *testing.T) {
+			t.Cleanup(func() {
+				if _, err := pool.Exec(context.Background(), "DELETE FROM "+tc.table+" WHERE user_id=$1", uid); err != nil {
+					t.Error(err)
+				}
+			})
+			if _, err := pool.Exec(ctx, "INSERT INTO "+tc.table+" (user_id,source_type,"+tc.columns+") VALUES ($1,'garmin_fit',"+tc.values+")", uid); err != nil {
+				t.Fatal(err)
+			}
+			post := func(data string, notStored ...string) {
+				t.Helper()
+				body, err := json.Marshal(healthIngestRequest{Type: tc.kind, Date: tc.date, Data: json.RawMessage(data)})
+				if err != nil {
+					t.Fatal(err)
+				}
+				req := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(string(body)))
+				req.Header.Set("Content-Type", "application/json")
+				rr := httptest.NewRecorder()
+				h.ingestHealthDataInner(rr, req, uid)
+				var got healthIngestResponse
+				if err := json.Unmarshal(rr.Body.Bytes(), &got); err != nil || rr.Code != 200 || got.Status != "ok" || !slices.Equal(got.NotStored, notStored) {
+					t.Fatalf("want not_stored %v: %d %s %v", notStored, rr.Code, rr.Body, err)
+				}
+			}
+			post(tc.same)
+			post(tc.different, tc.field)
+			post(tc.extra)
+			post(tc.extra)
+			if tc.kind == "sleep" {
+				post(`{"sleep_start_utc":"2024-12-31T22:00:00Z","light_seconds":9000}`, "sleep_start_utc")
+				post(`{"sleep_end_utc":"2025-01-01T07:00:00Z"}`, "sleep_end_utc")
+			}
+		})
 	}
 }

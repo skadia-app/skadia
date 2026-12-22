@@ -11,7 +11,6 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
-
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
@@ -142,6 +141,36 @@ func healthPatch(s *model.HealthSleep) (map[string]any, error) {
 	delete(patch, "created_at")
 	patch["metric_meta"] = healthMetadata(s.SourceType, s.CalendarDate, &s.Origin)
 	return patch, nil
+}
+
+// UpsertMobileSleep accepts a stage-only first reading. The two mandatory
+// timestamps retain the legacy UTC midnight fallback only on insert. Keep
+// placeholders at mobile priority, even for an explicit stage override.
+func (db *DB) UpsertMobileSleep(ctx context.Context, s *model.HealthSleep) error {
+	if s.SleepStartUTC != nil && s.SleepEndUTC != nil {
+		return db.UpsertHealthSleep(ctx, s)
+	}
+	return pgx.BeginFunc(ctx, db.Pool, func(tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `INSERT INTO health_sleep
+		    (user_id,calendar_date,sleep_start_utc,sleep_end_utc,source_type,metric_meta)
+		    VALUES ($1,$2,$2::date::timestamp AT TIME ZONE 'UTC',$2::date::timestamp AT TIME ZONE 'UTC',
+		            'mobile','{"sleep_start_utc":{"source":"mobile","placeholder":true}}')
+		    ON CONFLICT (user_id,calendar_date) DO NOTHING`, s.UserID, s.CalendarDate)
+		if err != nil {
+			return err
+		}
+		if err := writePartialSleep(ctx, tx, s); err != nil {
+			return err
+		}
+		// One end of the night alone does not describe it.
+		if s.SleepStartUTC != nil {
+			s.Origin.NotStored = append(s.Origin.NotStored, "sleep_start_utc")
+		}
+		if s.SleepEndUTC != nil {
+			s.Origin.NotStored = append(s.Origin.NotStored, "sleep_end_utc")
+		}
+		return nil
+	})
 }
 
 func writePartialSleep(ctx context.Context, tx pgx.Tx, s *model.HealthSleep) error {

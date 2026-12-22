@@ -17,13 +17,19 @@ import (
 
 // healthIngestRequest is the body for POST /import/health-data.
 type healthIngestRequest struct {
-	Type string          `json:"type"` // steps|resting_hr|sleep|hrv|spo2|weight
+	Type string          `json:"type"` // resting_hr|sleep|hrv|weight|blood_pressure
 	Date string          `json:"date"` // YYYY-MM-DD
 	Data json.RawMessage `json:"data"`
 }
 
+type healthIngestResponse struct {
+	Status    string   `json:"status"`
+	NotStored []string `json:"not_stored,omitempty"`
+}
+
 // IngestHealthData accepts health data payloads from the mobile app and stores
-// them using the same UPSERT logic as the Garmin importer.
+// them by the same rule as every import. Fields that already hold a value from a
+// better source are kept and named in not_stored.
 //
 // POST /api/v1/import/health-data
 func (h *Handler) IngestHealthData(w http.ResponseWriter, r *http.Request) {
@@ -47,6 +53,34 @@ func (h *Handler) ingestHealthDataInner(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 
+	const source = "mobile"
+	var measured time.Time
+	origin := &model.HealthOrigin{DateOnly: true}
+	if req.Type == "hrv" || req.Type == "weight" || req.Type == "blood_pressure" {
+		instant, err := time.Parse(time.RFC3339, req.Date)
+		if err == nil && req.Type != "hrv" {
+			measured = instant.UTC()
+			origin.DateOnly = false
+		} else {
+			// Date-only readings retain their original UTC day, including
+			// replays after an account time zone change.
+			day, err := time.Parse(time.DateOnly, req.Date)
+			if err != nil {
+				httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "invalid measurement date", r.URL.Path)
+				return
+			}
+			measured = day
+			if req.Type != "hrv" {
+				// Weight and blood pressure allow multiple daily readings.
+				now := time.Now().UTC()
+				measured = day.Add(now.Truncate(time.Second).Sub(now.Truncate(24 * time.Hour)))
+			}
+		}
+	}
+
+	var saveErr error
+	var hasPulse bool
+
 	switch req.Type {
 
 	case "hrv":
@@ -59,28 +93,21 @@ func (h *Handler) ingestHealthDataInner(w http.ResponseWriter, r *http.Request, 
 			httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "invalid hrv data", r.URL.Path)
 			return
 		}
-		ts, err := time.Parse("2006-01-02", req.Date)
-		if err != nil {
-			httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "invalid date format, use YYYY-MM-DD", r.URL.Path)
-			return
-		}
 		timeOfDay := "daily_avg"
 		if d.TimeOfDay != nil && *d.TimeOfDay != "" {
 			timeOfDay = *d.TimeOfDay
 		}
 		snap := &model.HealthHRVSnapshot{
+			Origin:        *origin,
 			UserID:        userID,
-			MeasuredAtUTC: ts,
+			MeasuredAtUTC: measured,
 			RmssdMS:       d.RmssdMS,
 			SdrrMS:        d.SdrrMS,
 			TimeOfDay:     &timeOfDay,
-			SourceType:    "mobile",
+			SourceType:    source,
 		}
-		if err := h.DB.UpsertHealthHRVSnapshot(r.Context(), snap); err != nil {
-			slog.Error("ingest hrv failed", "error", err)
-			httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to save hrv data", r.URL.Path)
-			return
-		}
+		saveErr = h.DB.UpsertHealthHRVSnapshot(r.Context(), snap)
+		origin = &snap.Origin
 
 	case "sleep":
 		var d struct {
@@ -96,36 +123,40 @@ func (h *Handler) ingestHealthDataInner(w http.ResponseWriter, r *http.Request, 
 			httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "invalid sleep data", r.URL.Path)
 			return
 		}
-		midnight, _ := time.Parse("2006-01-02", req.Date)
-		sleepStart := midnight
-		sleepEnd := midnight
-		if d.SleepStartUTC != "" {
-			if t, err := time.Parse(time.RFC3339, d.SleepStartUTC); err == nil {
-				sleepStart = t
-			}
+		if _, err := time.Parse(time.DateOnly, req.Date); err != nil {
+			httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "invalid sleep date", r.URL.Path)
+			return
 		}
-		if d.SleepEndUTC != "" {
-			if t, err := time.Parse(time.RFC3339, d.SleepEndUTC); err == nil {
-				sleepEnd = t
+		var start, end *time.Time
+		for i, raw := range []string{d.SleepStartUTC, d.SleepEndUTC} {
+			if raw == "" {
+				continue
+			}
+			at, err := time.Parse(time.RFC3339, raw)
+			if err != nil {
+				httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "invalid sleep timestamp", r.URL.Path)
+				return
+			}
+			if i == 0 {
+				start = &at
+			} else {
+				end = &at
 			}
 		}
 		sleep := &model.HealthSleep{
 			UserID:        userID,
 			CalendarDate:  req.Date,
-			SleepStartUTC: &sleepStart,
-			SleepEndUTC:   &sleepEnd,
+			SleepStartUTC: start,
+			SleepEndUTC:   end,
 			DeepSeconds:   d.DeepSeconds,
 			LightSeconds:  d.LightSeconds,
 			RemSeconds:    d.RemSeconds,
 			AwakeSeconds:  d.AwakeSeconds,
 			ScoreOverall:  d.ScoreOverall,
-			SourceType:    "mobile",
+			SourceType:    source,
 		}
-		if err := h.DB.UpsertHealthSleep(r.Context(), sleep); err != nil {
-			slog.Error("ingest sleep failed", "error", err)
-			httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to save sleep data", r.URL.Path)
-			return
-		}
+		saveErr = h.DB.UpsertMobileSleep(r.Context(), sleep)
+		origin = &sleep.Origin
 
 	case "blood_pressure":
 		var d struct {
@@ -141,30 +172,18 @@ func (h *Handler) ingestHealthDataInner(w http.ResponseWriter, r *http.Request, 
 			httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "pulse must be 30-250", r.URL.Path)
 			return
 		}
-		// Try RFC3339 first (with time component) to support multiple daily measurements
-		// (e.g. morning/evening). Fall back to date-only + current time so that same-day
-		// entries don't collapse onto midnight and overwrite each other via ON CONFLICT.
-		ts := parseDateOrRFC3339(req.Date)
 		bp := &model.HealthBloodPressure{
 			UserID:        userID,
-			MeasuredAtUTC: ts,
+			MeasuredAtUTC: measured,
+			Origin:        *origin,
 			Systolic:      &d.Systolic,
 			Diastolic:     &d.Diastolic,
 			Pulse:         d.Pulse,
-			SourceType:    "mobile",
+			SourceType:    source,
 		}
-		if err := h.DB.UpsertHealthBloodPressure(r.Context(), bp); err != nil {
-			slog.Error("ingest blood_pressure failed", "error", err)
-			httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to save blood pressure data", r.URL.Path)
-			return
-		}
-		// A blood_pressure reading with a pulse component is effectively a
-		// resting-HR observation and must invalidate the readiness cache.
-		if d.Pulse != nil && h.AnalyticsInvalidator != nil {
-			if err := h.AnalyticsInvalidator.PublishAnalyticsInvalidate(userID); err != nil {
-				slog.Warn("health ingest: analytics invalidate failed", "type", req.Type, "user_id", userID, "error", err)
-			}
-		}
+		saveErr = h.DB.UpsertHealthBloodPressure(r.Context(), bp)
+		origin = &bp.Origin
+		hasPulse = d.Pulse != nil
 
 	case "weight":
 		var d struct {
@@ -182,24 +201,19 @@ func (h *Handler) ingestHealthDataInner(w http.ResponseWriter, r *http.Request, 
 			httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "weight_g must be positive", r.URL.Path)
 			return
 		}
-		// Same RFC3339-first logic as blood_pressure: morning/evening weigh-ins are
-		// valid and must not overwrite each other via ON CONFLICT (user_id, measured_at_utc).
-		ts := parseDateOrRFC3339(req.Date)
 		entry := &model.HealthWeightEntry{
 			UserID:        userID,
-			MeasuredAtUTC: ts,
+			MeasuredAtUTC: measured,
+			Origin:        *origin,
 			WeightG:       d.WeightG,
 			BMI:           d.BMI,
 			BodyFatPct:    d.BodyFatPct,
 			MuscleMassG:   d.MuscleMassG,
 			BoneMassG:     d.BoneMassG,
-			SourceType:    "mobile",
+			SourceType:    source,
 		}
-		if err := h.DB.UpsertHealthWeightEntry(r.Context(), entry); err != nil {
-			slog.Error("ingest weight failed", "error", err)
-			httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to save weight data", r.URL.Path)
-			return
-		}
+		saveErr = h.DB.UpsertHealthWeightEntry(r.Context(), entry)
+		origin = &entry.Origin
 
 	case "resting_hr":
 		var d struct {
@@ -213,31 +227,34 @@ func (h *Handler) ingestHealthDataInner(w http.ResponseWriter, r *http.Request, 
 			UserID:           userID,
 			CalendarDate:     req.Date,
 			RestingHeartRate: d.RestingHR,
-			SourceType:       "mobile",
+			SourceType:       source,
 		}
-		if err := h.DB.UpsertHealthDailySummary(r.Context(), summary); err != nil {
-			slog.Error("ingest resting_hr failed", "error", err)
-			httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to save resting hr data", r.URL.Path)
-			return
-		}
+		saveErr = h.DB.UpsertHealthDailySummary(r.Context(), summary)
+		origin = &summary.Origin
 
 	default:
 		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "unknown health data type: "+req.Type, r.URL.Path)
 		return
 	}
 
-	// HRV, sleep, and resting-HR directly feed the readiness score. Invalidate
-	// the analytics cache so the ML worker recomputes on the next tick.
-	switch req.Type {
-	case "hrv", "sleep", "resting_hr":
-		if h.AnalyticsInvalidator != nil {
-			if err := h.AnalyticsInvalidator.PublishAnalyticsInvalidate(userID); err != nil {
-				slog.Warn("health ingest: analytics invalidate failed", "type", req.Type, "user_id", userID, "error", err)
-			}
+	if saveErr != nil {
+		if errors.Is(saveErr, database.ErrIncompleteSleep) {
+			httputil.WriteError(w, http.StatusBadRequest, "Bad Request", saveErr.Error(), r.URL.Path)
+			return
+		}
+		slog.Error("health ingest failed", "type", req.Type, "error", saveErr)
+		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to save health data", r.URL.Path)
+		return
+	}
+
+	// Pulse measurements also feed the readiness score.
+	if h.AnalyticsInvalidator != nil && (hasPulse || req.Type == "hrv" || req.Type == "sleep" || req.Type == "resting_hr") {
+		if err := h.AnalyticsInvalidator.PublishAnalyticsInvalidate(userID); err != nil {
+			slog.Warn("health ingest: analytics invalidate failed", "type", req.Type, "user_id", userID, "error", err)
 		}
 	}
 
-	httputil.WriteJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+	httputil.WriteJSON(w, http.StatusOK, healthIngestResponse{Status: "ok", NotStored: origin.NotStored})
 }
 
 // defaultRange returns from/to query params, defaulting to the last 30 days.
@@ -454,22 +471,6 @@ func parseOrNow(s string) time.Time {
 		return t.UTC()
 	}
 	return time.Now().UTC()
-}
-
-// parseDateOrRFC3339 parses s as RFC3339 first (preserving the time component),
-// then falls back to date-only (YYYY-MM-DD) combined with the current wall-clock
-// time. This prevents same-day measurements from colliding on midnight UTC when
-// the table has ON CONFLICT (user_id, measured_at_utc).
-func parseDateOrRFC3339(s string) time.Time {
-	if t, err := time.Parse(time.RFC3339, s); err == nil {
-		return t.UTC()
-	}
-	now := time.Now().UTC()
-	if dateOnly, err := time.Parse("2006-01-02", s); err == nil {
-		return time.Date(dateOnly.Year(), dateOnly.Month(), dateOnly.Day(),
-			now.Hour(), now.Minute(), now.Second(), 0, time.UTC)
-	}
-	return now
 }
 
 // GET /health/overview
