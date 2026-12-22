@@ -952,11 +952,7 @@ func (db *DB) SetRecordingGroupSportTypeTx(ctx context.Context, tx pgx.Tx, group
 		     is_electric = COALESCE($4, a.is_electric),
 		     is_indoor = COALESCE($5, a.is_indoor),
 		     is_virtual = COALESCE($6, a.is_virtual),
-		     exclude_from_heatmap = CASE
-		       WHEN $6 IS TRUE THEN TRUE
-		       WHEN $6 IS FALSE THEN FALSE
-		       ELSE a.exclude_from_heatmap
-		     END,
+		     exclude_from_heatmap = `+HeatmapExclusionSQL("a.", "$6::boolean")+`,
 		     sport_type_is_manual = CASE
 		       WHEN $2 IS NULL AND $4 IS NULL AND $5 IS NULL AND $6 IS NULL THEN a.sport_type_is_manual
 		       ELSE TRUE

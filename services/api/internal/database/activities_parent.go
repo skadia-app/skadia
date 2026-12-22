@@ -738,7 +738,7 @@ func aggregateParentMetrics(ctx context.Context, tx pgx.Tx, parentID string) (bo
   UPDATE activities SET started_at=COALESCE($2,started_at),ended_at=$3,
    elapsed_time_s=$4,timer_time_s=$5,moving_time_s=$6,
    distance_m=$7,elevation_gain_m=$8,elevation_loss_m=$9,total_calories=$10,
-   is_indoor=$11,is_electric=$12,is_virtual=$13,exclude_from_heatmap=$13,has_gps=$14
+   is_indoor=$11,is_electric=$12,is_virtual=$13,has_gps=$14
   WHERE id=$1 AND user_id=$15`, parentID, nilIfZeroTime(window.Start), nilIfZeroTime(window.End),
 		window.Elapsed(), window.Timer, moving, distance, gain, loss, calories, indoor, electric, virtual, gps, userID)
 	return err == nil, err
