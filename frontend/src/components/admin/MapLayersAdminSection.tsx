@@ -20,6 +20,7 @@ import ConfirmModal from '@/components/ConfirmModal'
 import { ApiError } from '@/api/client'
 import { featureAvailable } from '@/lib/deploymentCapabilities'
 import MapAddressField from '@/components/MapAddressField'
+import MapProxyField from '@/components/MapProxyField'
 import MapTemplateField from '@/components/MapTemplateField'
 import MapTileFields from '@/components/MapTileFields'
 import { AREA_FIELDS } from '@/lib/mapLayerArea'
@@ -36,9 +37,9 @@ import {
   layerSaveErrorText,
   layerToForm,
   type MapLayerForm,
+  testableProxiedTiles,
   zoomLimitsInvalid,
 } from '@/lib/mapLayerForm'
-import { layerTileTemplate } from '@/lib/mapLayerSource'
 import { changedTileTemplateError } from '@/lib/tileTemplate'
 
 function mapLayerLabels(t: TFunction) {
@@ -69,8 +70,7 @@ function mapLayerLabels(t: TFunction) {
     toastSortSaved: t('mapLayersAdmin.toasts.sortSaved'),
     toastError: t('common.viewLoadError'),
     conflict: (err: unknown) => layerConflictText(err, t),
-    toastPrivateAddress: t('mapLayersAdmin.toasts.privateAddress'),
-    saveError: (code: string) => layerSaveErrorText(code, t),
+    saveError: (code: string, form: MapLayerForm) => layerSaveErrorText(code, form, t),
     fieldName: t('mapLayersAdmin.fields.name'),
     fieldRole: t('mapLayersAdmin.fields.role'),
     fieldRoleBase: t('mapLayersAdmin.fields.roleBase'),
@@ -89,8 +89,6 @@ function mapLayerLabels(t: TFunction) {
     fieldCapNone: t('mapLayersAdmin.fields.capabilityNone'),
     fixedAfterCreate: t('mapLayersAdmin.fields.fixedAfterCreate'),
     fixedShipped: t('mapLayersAdmin.fields.fixedShipped'),
-    fieldProxy: t('mapLayers.proxy.label'),
-    fieldProxyHint: t('mapLayers.proxy.hint', { variable: 'MAP_PROXY_ALLOWED_ENDPOINTS' }),
     fieldLabelsPeaks: t('mapLayers.labelsPeaks.label'),
     fieldLabelsPeaksHint: t('mapLayers.labelsPeaks.hint'),
     loading: t('mapLayersAdmin.loading'),
@@ -106,29 +104,24 @@ type MapLayerLabels = ReturnType<typeof mapLayerLabels>
 
 interface AdminLayerForm extends MapLayerForm {
   enabled: boolean
-  proxy_through_backend: boolean
   requires_capability: string // empty = none
 }
 
 const emptyForm = (): AdminLayerForm => ({
   ...emptyLayerForm('base'),
   enabled: true,
-  proxy_through_backend: false,
   requires_capability: '',
 })
 
 const adminLayerToForm = (layer: MapLayer): AdminLayerForm => ({
   ...layerToForm(layer),
   enabled: layer.enabled,
-  proxy_through_backend: layer.proxy_through_backend,
   requires_capability: layer.requires_capability ?? '',
 })
 
 const formToBody = (form: AdminLayerForm, storedLayer?: MapLayer) => ({
   ...(storedLayer ? layerFormValues(form, storedLayer.url_template) : newLayerFormValues(form)),
   enabled: form.enabled,
-  // Only raster tiles can be loaded through the server.
-  proxy_through_backend: form.source_kind === 'raster_tiles' && form.proxy_through_backend,
   requires_capability: form.requires_capability || null,
 })
 
@@ -151,12 +144,6 @@ function formChanges(form: AdminLayerForm, layer: MapLayer) {
     for (const field of AREA_FIELDS) delete changes[field]
   }
   return changes
-}
-
-/** Where tiles that the server loads can be tested, null while the form is not what it has stored. */
-function proxiedTiles(form: AdminLayerForm, layer: MapLayer | null): string | null {
-  if (!layer?.proxy_through_backend || !layer.enabled || Object.keys(formChanges(form, layer)).length > 0) return null
-  return layerTileTemplate(layer) ?? null
 }
 
 // ── Layer modal ───────────────────────────────────────────────────────────────
@@ -213,14 +200,7 @@ function LayerModal({ layer, capabilityKeys, labels, onClose, onSaved }: LayerMo
           onClose()
           return
         }
-        if (code === 'private_address_blocked') {
-          // The browser never loads from the home network, but Skadia may.
-          const viaSkadia = form.source_kind === 'raster_tiles' && !form.proxy_through_backend
-          const title = (viaSkadia && labels.saveError('proxy_required')) || labels.toastPrivateAddress
-          addToast({ type: 'error', title, duration: 0 })
-          return
-        }
-        const saveError = labels.saveError(code)
+        const saveError = labels.saveError(code, form)
         if (saveError) {
           addToast({ type: 'error', title: saveError, duration: 0 })
           return
@@ -328,30 +308,13 @@ function LayerModal({ layer, capabilityKeys, labels, onClose, onSaved }: LayerMo
             label={labels.fieldUrlTemplate}
             form={form}
             stored={layer}
-            proxiedTiles={proxiedTiles(form, layer)}
+            proxiedTiles={layer && testableProxiedTiles(layer, formChanges(form, layer))}
             fixedHint={fixedHint}
             onChange={patch}
           />
         )}
         {isRaster && (
-          <div className="space-y-1">
-            <label className="flex items-center gap-2 cursor-pointer has-disabled:cursor-default has-disabled:opacity-50">
-              <input
-                type="checkbox"
-                checked={form.proxy_through_backend}
-                onChange={e => patch({ proxy_through_backend: e.target.checked })}
-                disabled={shipped}
-                aria-describedby={fixedHint ?? 'layer-modal-proxy-hint'}
-                className="h-4 w-4 rounded border-neutral-300 accent-accent-DEFAULT"
-              />
-              <span className="text-sm text-neutral-700 dark:text-neutral-300">{labels.fieldProxy}</span>
-            </label>
-            {!shipped && (
-              <p id="layer-modal-proxy-hint" className="text-xs text-neutral-500 dark:text-neutral-400">
-                {labels.fieldProxyHint}
-              </p>
-            )}
-          </div>
+          <MapProxyField id="layer-modal-proxy" form={form} scope="instance" fixedHint={fixedHint} onChange={patch} />
         )}
         {isVectorStyle && (
           <div className="space-y-1">

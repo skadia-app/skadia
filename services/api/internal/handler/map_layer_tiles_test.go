@@ -8,9 +8,11 @@ import (
 	"image"
 	"image/png"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -18,6 +20,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/mapproxy"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
@@ -57,9 +60,15 @@ func newTestMapProxy(t *testing.T, upstream http.HandlerFunc) *mapproxy.Proxy {
 func requestTile(ctx context.Context, h *Handler, path string) *httptest.ResponseRecorder {
 	r := chi.NewRouter()
 	r.Get("/map-layers/{id}/tiles/{z}/{x}/{y}", h.GetMapLayerTile)
+	r.Get("/map-layers/user/{id}/tiles/{z}/{x}/{y}", h.GetUserMapLayerTile)
 	rr := httptest.NewRecorder()
-	r.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/map-layers/"+path, nil).WithContext(withUserAndAdmin(ctx, "any-user", false)))
+	r.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/map-layers/"+path, nil).WithContext(ctx))
 	return rr
+}
+
+func anyUser(t *testing.T) context.Context {
+	t.Helper()
+	return withUserAndAdmin(t.Context(), "any-user", false)
 }
 
 func insertProxiedMapLayer(t *testing.T, h *Handler, address string) int64 {
@@ -110,7 +119,7 @@ func TestGetMapLayerTile(t *testing.T) {
 	id := insertProxiedMapLayer(t, h, address)
 	logs := captureLogs(t)
 
-	rr := requestTile(t.Context(), h, fmt.Sprintf("%d/tiles/3/4/2", id))
+	rr := requestTile(anyUser(t), h, fmt.Sprintf("%d/tiles/3/4/2", id))
 	if rr.Code != http.StatusOK || !bytes.Equal(rr.Body.Bytes(), tile.Bytes()) {
 		t.Fatalf("tile: got %d with %d bytes: %s", rr.Code, rr.Body.Len(), rr.Body.String())
 	}
@@ -122,7 +131,7 @@ func TestGetMapLayerTile(t *testing.T) {
 			t.Errorf("tile: %s = %q, want %q", name, got, want)
 		}
 	}
-	if rr := requestTile(t.Context(), h, fmt.Sprintf("%d/tiles/3/4/3", id)); rr.Code != http.StatusNoContent || rr.Body.Len() != 0 {
+	if rr := requestTile(anyUser(t), h, fmt.Sprintf("%d/tiles/3/4/3", id)); rr.Code != http.StatusNoContent || rr.Body.Len() != 0 {
 		t.Errorf("empty tile: got %d with %d bytes", rr.Code, rr.Body.Len())
 	}
 
@@ -153,7 +162,7 @@ func TestGetMapLayerTile(t *testing.T) {
 		"x/tiles/3/4/2":                            {http.StatusNotFound, "tile_not_found", 0},
 		fmt.Sprintf("%d/tiles/3/4/2", notAllowed):  {http.StatusForbidden, "proxy_target_not_allowed", 0},
 	} {
-		rr := requestTile(t.Context(), h, path)
+		rr := requestTile(anyUser(t), h, path)
 		var problem model.ProblemDetail
 		_ = json.Unmarshal(rr.Body.Bytes(), &problem)
 		if rr.Code != want.status || problem.Code != want.code || problem.UpstreamStatus != want.upstream {
@@ -174,7 +183,7 @@ func TestGetMapLayerTile(t *testing.T) {
 	}
 
 	h.MapProxy = nil
-	if rr := requestTile(t.Context(), h, fmt.Sprintf("%d/tiles/3/4/2", id)); rr.Code != http.StatusNotFound {
+	if rr := requestTile(anyUser(t), h, fmt.Sprintf("%d/tiles/3/4/2", id)); rr.Code != http.StatusNotFound {
 		t.Errorf("without proxy: got %d", rr.Code)
 	}
 }
@@ -185,7 +194,7 @@ func TestGetMapLayerTile_ServerWithoutAnswer(t *testing.T) {
 	id := insertProxiedMapLayer(t, h, "http://"+homeMapHost+"/{z}/{x}/{y}.png")
 	logs := captureLogs(t)
 
-	rr := requestTile(t.Context(), h, fmt.Sprintf("%d/tiles/3/4/2", id))
+	rr := requestTile(anyUser(t), h, fmt.Sprintf("%d/tiles/3/4/2", id))
 	var problem model.ProblemDetail
 	_ = json.Unmarshal(rr.Body.Bytes(), &problem)
 	if rr.Code != http.StatusGatewayTimeout || problem.Code != "tile_upstream_timeout" ||
@@ -198,7 +207,7 @@ func TestGetMapLayerTile_ServerWithoutAnswer(t *testing.T) {
 
 	// The other tiles fail in the same way, which is not worth a line each.
 	for range 5 {
-		if rr := requestTile(t.Context(), h, fmt.Sprintf("%d/tiles/3/4/2", id)); rr.Code != http.StatusGatewayTimeout {
+		if rr := requestTile(anyUser(t), h, fmt.Sprintf("%d/tiles/3/4/2", id)); rr.Code != http.StatusGatewayTimeout {
 			t.Errorf("got %d", rr.Code)
 		}
 	}
@@ -208,7 +217,7 @@ func TestGetMapLayerTile_ServerWithoutAnswer(t *testing.T) {
 
 	logs.Reset()
 	h.MapProxy = newTestMapProxy(t, http.NotFound)
-	gone, cancel := context.WithCancel(t.Context())
+	gone, cancel := context.WithCancel(anyUser(t))
 	cancel()
 	requestTile(gone, h, fmt.Sprintf("%d/tiles/3/4/2", id))
 	if logs.Len() != 0 {
@@ -228,7 +237,7 @@ func TestGetMapLayerTile_ManyInARow(t *testing.T) {
 	} {
 		h.MapProxy = newTestMapProxy(t, upstream)
 		for range 40 {
-			if rr := requestTile(t.Context(), h, fmt.Sprintf("%d/tiles/3/4/2", id)); rr.Code != want {
+			if rr := requestTile(anyUser(t), h, fmt.Sprintf("%d/tiles/3/4/2", id)); rr.Code != want {
 				t.Fatalf("got %d, want %d: %s", rr.Code, want, rr.Body.String())
 			}
 		}
@@ -307,6 +316,9 @@ func TestMapLayerProxy_SaveAndList(t *testing.T) {
 	if version, _ := public["tile_version"].(string); version == "" || version != admin["tile_version"] {
 		t.Errorf("tile_version: public %v, admin %v", public["tile_version"], admin["tile_version"])
 	}
+	if created.TileVersion != admin["tile_version"] {
+		t.Errorf("tile_version: created with %q, listed with %v", created.TileVersion, admin["tile_version"])
+	}
 
 	// Loading directly is a change of the server the browser talks to.
 	patch := map[string]any{"proxy_through_backend": false, "url_template": handlerTestRasterURLTemplate}
@@ -319,5 +331,116 @@ func TestMapLayerProxy_SaveAndList(t *testing.T) {
 	}
 	if public := list(h.GetMapLayers); public["url_template"] != handlerTestRasterURLTemplate {
 		t.Errorf("a layer loaded directly comes with the address %v", public["url_template"])
+	}
+}
+
+func TestUserMapLayerProxy(t *testing.T) {
+	h := newUserMapLayerHandler(t)
+	h.DB = &database.DB{Pool: fusionTestPool(t)}
+	owner, other := insertTestUser(t, h.DB.Pool), insertTestUser(t, h.DB.Pool)
+	var tile bytes.Buffer
+	if err := png.Encode(&tile, image.NewGray(image.Rect(0, 0, 1, 1))); err != nil {
+		t.Fatal(err)
+	}
+	h.MapProxy = newTestMapProxy(t, func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(tile.Bytes()) })
+	send := func(serve http.HandlerFunc, method string, id int64, body map[string]any) *httptest.ResponseRecorder {
+		t.Helper()
+		content, err := json.Marshal(body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		route := chi.NewRouteContext()
+		route.URLParams.Add("id", strconv.FormatInt(id, 10))
+		ctx := context.WithValue(withUserAndAdmin(t.Context(), owner, false), chi.RouteCtxKey, route)
+		rr := httptest.NewRecorder()
+		serve(rr, httptest.NewRequest(method, "/", bytes.NewReader(content)).WithContext(ctx))
+		return rr
+	}
+
+	// Unlike the layers of the installation, own ones need an entry for a
+	// public https server too.
+	const listed = "http://" + homeMapHost + "/{z}/{x}/{y}.png"
+	for address, want := range map[string]string{
+		"https://tiles.example/{z}/{x}/{y}.png":          "proxy_target_not_allowed",
+		"https://" + secretMapHost + "/{z}/{x}/{y}":      "proxy_target_not_allowed",
+		"http://" + homeMapHost + ":81/{z}/{x}/{y}":      "proxy_target_not_allowed",
+		"http://localhost/{z}/{x}/{y}.png":               "proxy_target_blocked",
+		"http://169.254.169.254/latest/{z}/{x}/{y}":      "proxy_target_blocked",
+		"http://user:pw@" + homeMapHost + "/{z}/{x}/{y}": "credentials_in_url",
+	} {
+		rr := send(h.CreateUserMapLayer, http.MethodPost, 0, map[string]any{"name": "Refused", "url_template": address, "proxy_through_backend": true})
+		if rr.Code != http.StatusUnprocessableEntity || errorCode(t, rr) != want {
+			t.Errorf("%s: got %d %s, want 422 %s", address, rr.Code, rr.Body.String(), want)
+		}
+	}
+	rr := send(h.CreateUserMapLayer, http.MethodPost, 0, map[string]any{"name": "Home", "url_template": listed, "proxy_through_backend": true})
+	if rr.Code != http.StatusCreated {
+		t.Fatalf("create: %d %s", rr.Code, rr.Body.String())
+	}
+	var layer model.UserMapLayer
+	if err := json.Unmarshal(rr.Body.Bytes(), &layer); err != nil {
+		t.Fatal(err)
+	}
+
+	// The owner sees the address, and a version that follows it.
+	version := func() string {
+		t.Helper()
+		var layers []model.UserMapLayer
+		rr := send(h.GetUserMapLayers, http.MethodGet, 0, nil)
+		if err := json.Unmarshal(rr.Body.Bytes(), &layers); err != nil || len(layers) != 1 {
+			t.Fatalf("list: %v %s", err, rr.Body.String())
+		}
+		if layers[0].URLTemplate == nil {
+			t.Error("the list misses the address")
+		}
+		return layers[0].TileVersion
+	}
+	before := version()
+	if layer.TileVersion != before {
+		t.Errorf("tile_version: created with %q, listed with %q", layer.TileVersion, before)
+	}
+
+	path := fmt.Sprintf("user/%d/tiles/3/4/2", layer.ID)
+	rr = requestTile(withUserAndAdmin(t.Context(), owner, false), h, path)
+	if rr.Code != http.StatusOK || !bytes.Equal(rr.Body.Bytes(), tile.Bytes()) || rr.Header().Get("Vary") != "Authorization" {
+		t.Errorf("own tile: got %d, headers %v: %s", rr.Code, rr.Header(), rr.Body.String())
+	}
+	for name, ctx := range map[string]context.Context{
+		"another user":  withUserAndAdmin(t.Context(), other, false),
+		"administrator": withUserAndAdmin(t.Context(), other, true),
+	} {
+		foreign, unknown := requestTile(ctx, h, path), requestTile(ctx, h, "user/999999999/tiles/3/4/2")
+		if foreign.Code != http.StatusNotFound {
+			t.Errorf("%s: got %d", name, foreign.Code)
+		}
+		// The answer must not tell that the layer exists.
+		sameText := strings.ReplaceAll(foreign.Body.String(), fmt.Sprintf("/user/%d/", layer.ID), "/user/999999999/") == unknown.Body.String()
+		if foreign.Code != unknown.Code || !maps.EqualFunc(foreign.Header(), unknown.Header(), slices.Equal) || !sameText {
+			t.Errorf("%s: %s differs from an unknown layer: %s", name, foreign.Body.String(), unknown.Body.String())
+		}
+	}
+	if rr := requestTile(t.Context(), h, path); rr.Code != http.StatusUnauthorized {
+		t.Errorf("nobody signed in: got %d", rr.Code)
+	}
+	if rr := requestTile(withUserAndAdmin(t.Context(), owner, false), h, fmt.Sprintf("%d/tiles/3/4/2", layer.ID)); rr.Code == http.StatusOK {
+		t.Error("the route of the installation serves the layer of a user")
+	}
+
+	for name, tc := range map[string]struct {
+		change map[string]any
+		status int
+		code   string
+	}{
+		"directly":     {map[string]any{"proxy_through_backend": false}, http.StatusUnprocessableEntity, "proxy_required"},
+		"other server": {map[string]any{"url_template": "https://" + secretMapHost + "/{z}/{x}/{y}"}, http.StatusUnprocessableEntity, "proxy_target_not_allowed"},
+		"other path":   {map[string]any{"url_template": "http://" + homeMapHost + "/other/{z}/{x}/{y}.png"}, http.StatusNoContent, ""},
+	} {
+		rr := send(h.PatchUserMapLayer, http.MethodPatch, layer.ID, tc.change)
+		if rr.Code != tc.status || tc.code != "" && errorCode(t, rr) != tc.code {
+			t.Errorf("%s: got %d %s, want %d %s", name, rr.Code, rr.Body.String(), tc.status, tc.code)
+		}
+	}
+	if after := version(); before == "" || after == before {
+		t.Errorf("tile_version %q before, %q after another address", before, after)
 	}
 }

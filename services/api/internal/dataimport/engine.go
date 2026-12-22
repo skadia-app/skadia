@@ -34,6 +34,10 @@ type Engine struct {
 	SettingsStore *settings.SettingsStore
 	Config        EngineConfig
 
+	// MapLayerProxyTarget decides which servers map layers of the account may
+	// load tiles from through the Skadia server; nil: none.
+	MapLayerProxyTarget model.ProxyTargetCheck
+
 	// lookupLayerHost resolves map layer hosts; nil means the system
 	// resolver. Tests replace it.
 	lookupLayerHost model.HostLookup

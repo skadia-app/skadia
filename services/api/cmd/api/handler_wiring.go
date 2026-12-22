@@ -95,13 +95,17 @@ func newShadowFSConfig(cfg *config.Config) *shadowfs.ShadowFSConfig {
 	return shadowFSCfg
 }
 
-func wireMapProxy(h *handler.Handler, cfg *config.Config) error {
+func newMapProxy(cfg *config.Config) (*mapproxy.Proxy, error) {
 	allowlist, err := mapproxy.ParseAllowedEndpoints(cfg.MapProxyAllowedEndpoints)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	h.MapProxy = mapproxy.New(mapproxy.Config{Allowlist: allowlist, Secret: cfg.JWTSecretBytes})
-	return nil
+	return mapproxy.New(mapproxy.Config{Allowlist: allowlist, Secret: cfg.JWTSecretBytes}), nil
+}
+
+func wireMapProxy(h *handler.Handler, cfg *config.Config) (err error) {
+	h.MapProxy, err = newMapProxy(cfg)
+	return err
 }
 
 func wireImporter(h *handler.Handler, cfg *config.Config, settingsStore *settings.SettingsStore) {
@@ -183,6 +187,7 @@ func wireAuth(ctx context.Context, h *handler.Handler, cfg *config.Config, setti
 	authHandler := auth.NewHandler(db, cfg, settingsStore, authMailer, authRL, ctx)
 	authHandler.ShadowFS = h.ShadowFS
 	authHandler.ArtifactStore = artifactStore
+	authHandler.MapLayerProxyTarget = h.MapProxy.TargetCheck(model.OwnMapLayer)
 
 	// Wire settings store and mailer into main handler (needed for admin settings endpoints).
 	h.Settings = settingsStore

@@ -25,6 +25,10 @@ func (h *Handler) GetUserMapLayers(w http.ResponseWriter, r *http.Request) {
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "database error", r.URL.Path)
 		return
 	}
+	for i := range list {
+		layer := &list[i]
+		layer.TileVersion = h.mapLayerTileVersion(model.OwnMapLayer, layer.ID, &layer.MapLayerFields)
+	}
 	httputil.WriteJSON(w, http.StatusOK, list)
 }
 
@@ -63,6 +67,7 @@ func (h *Handler) CreateUserMapLayer(w http.ResponseWriter, r *http.Request) {
 	case insertErr != nil:
 		writeMapLayerSaveError(w, r, insertErr)
 	default:
+		m.TileVersion = h.mapLayerTileVersion(model.OwnMapLayer, m.ID, &m.MapLayerFields)
 		httputil.WriteJSON(w, http.StatusCreated, m)
 	}
 }

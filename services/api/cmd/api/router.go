@@ -629,6 +629,7 @@ func mountAPIRoutes(
 			// User-managed custom tile-URL layers
 			r.Route("/map-layers/user", func(r chi.Router) {
 				r.Get("/", h.GetUserMapLayers)
+				r.With(tileRL).Get("/{id}/tiles/{z}/{x}/{y}", h.GetUserMapLayerTile)
 				rateLimitMapLayerTenMin := func() int {
 					v, err := h.Settings.GetInt("library.user_map_layer_rate_limit_per_10min")
 					if err != nil {

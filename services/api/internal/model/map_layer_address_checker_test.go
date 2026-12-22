@@ -104,3 +104,74 @@ func TestLayerAddressChecker_LimitsTheTimeOfAllLookups(t *testing.T) {
 		}
 	})
 }
+
+// The lookups for layers that the Skadia server loads count towards the same time.
+func TestLayerAddressChecker_LimitsTheTimeOfProxiedLookups(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := model.NewLayerAddressChecker(t.Context(), func(context.Context, string) ([]net.IPAddr, error) {
+			time.Sleep(900 * time.Millisecond)
+			return []net.IPAddr{{IP: net.ParseIP("203.0.113.10")}}, nil
+		})
+		c.ProxyTarget = func(ctx context.Context, _ model.TileServer) error {
+			select {
+			case <-ctx.Done():
+				return model.ErrHostResolutionFailed
+			case <-time.After(2 * time.Second):
+				return nil
+			}
+		}
+		started := time.Now()
+		loaded := 0
+		for i := range 100 {
+			address := "https://t" + strconv.Itoa(i) + ".example.org/{z}/{x}/{y}.png"
+			if c.ProxiedURLTemplate(address) == nil && c.URLTemplate(address) == nil {
+				loaded++
+			}
+		}
+		if took := time.Since(started); loaded < 9 || took > 31*time.Second {
+			t.Errorf("%d layers in %s", loaded, took)
+		}
+	})
+}
+
+// Without DNS, addresses that need no lookup are still checked.
+func TestLayerAddressChecker_ProxiedURLTemplate(t *testing.T) {
+	const listed, other = "http://192.168.1.50:8080/{z}/{x}/{y}.png", "http://192.168.1.51/{z}/{x}/{y}.png"
+	synctest.Test(t, func(t *testing.T) {
+		c := model.NewLayerAddressChecker(t.Context(), func(context.Context, string) ([]net.IPAddr, error) {
+			t.Error("lookup after the time is used up")
+			return nil, context.DeadlineExceeded
+		})
+		if err := c.ProxiedURLTemplate(listed); !errors.Is(err, model.ErrProxyTargetNotAllowed) {
+			t.Errorf("without a check: got %v", err)
+		}
+		c.ProxyTarget = func(ctx context.Context, server model.TileServer) error {
+			switch server.Host {
+			case "192.168.1.50":
+				return nil
+			case "192.168.1.51":
+				return model.ErrProxyTargetNotAllowed
+			}
+			<-ctx.Done()
+			return model.ErrHostResolutionFailed
+		}
+		started := time.Now()
+		for i := range 20 {
+			if err := c.ProxiedURLTemplate("http://t" + strconv.Itoa(i) + ".example.org/{z}/{x}/{y}.png"); !errors.Is(err, model.ErrHostResolutionFailed) {
+				t.Errorf("without DNS: got %v", err)
+			}
+		}
+		if took := time.Since(started); took > 4*time.Second {
+			t.Errorf("20 layers without DNS took %s", took)
+		}
+		if err := c.ProxiedURLTemplate(listed); err != nil {
+			t.Errorf("listed address: got %v", err)
+		}
+		if err := c.ProxiedURLTemplate(other); !errors.Is(err, model.ErrProxyTargetNotAllowed) {
+			t.Errorf("other address: got %v", err)
+		}
+		if err := c.URLTemplate("https://tiles.example.org/{z}/{x}/{y}.png"); !errors.Is(err, model.ErrHostResolutionFailed) {
+			t.Errorf("layer the browser loads: got %v", err)
+		}
+	})
+}
