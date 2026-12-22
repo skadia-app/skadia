@@ -12,6 +12,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - Map layers can use map services (WMS) and tile servers that count rows from the bottom (TMS) or use quadkeys. The layer form translates addresses copied from other map programs, explains why an address cannot be used and can load a tile to test it.
 - A map layer with raster tiles can be limited to the area it covers, so no tiles are requested outside of it, and can use tiles of 512 pixels. The API fields are `tile_size` and `bounds_west`, `bounds_south`, `bounds_east` and `bounds_north`; the four sides are set or cleared together. Exports and imports keep them.
 - Activity details show the device timer separately from duration and moving time when the recording provides an exact value. A stopped timer can read zero. An unknown timer stays hidden.
+- Garmin imports link all recorded gear to an activity with a single sport, such as a bike and shoes. The item that fits the sport best becomes the main gear, and every item counts the activity once in its usage. Main gear you chose yourself stays. Multisport activities receive no gear from the export.
 
 ### Changed
 
@@ -33,6 +34,11 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - A built-in map that an administrator renamed shows its new name on the main map too.
 - `GET /api/v1/activities/{id}/streams` applies the same activity time window to effective measurements whether the activity ID uses uppercase or lowercase letters.
 - Statistics count a merged activity once. Totals, yearly overview, active days, streaks, Eddington number, distributions, personal records and training load no longer include the original recordings behind it, and merging or undoing a merge schedules a training load chart refresh (#546). The same applies to the running form baseline, the maximum heart rate estimate and training clusters.
+- Garmin imports now tell apart running and trail running shoes, road, mountain and gravel bikes, skis and electric bikes, however the export spells the type. If the export names no default sports, the type decides which sports the gear is suggested for. Rackets appear as other gear.
+- Garmin imports find the gear used on an activity in more exports, including those that spread it over several files. Gear from an older export is recognised when a newer one adds another identifier for it, instead of being created a second time.
+- Importing Garmin gear again corrects the type and electric setting of gear added by earlier versions, once per item. Types you choose after this update stay. If you had already changed an item back to exactly the type earlier versions assigned, the import cannot tell and corrects it as well.
+- Importing Garmin activities again adds the recorded gear to activities that have no gear at all, even if you had removed the gear by hand. Activities that already have gear keep their list, even if it is incomplete, unless the recording is replaced. That also happens automatically when the new file holds more sensor data. The option to ignore existing activities skips this step.
+- Restoring a data export no longer drops the activity links of Garmin gear whose type or name has changed since the export.
 - After a recording group is dissolved, the original recordings behind a merged activity no longer count again. Gear totals of groups dissolved before this version are corrected with the next change to the gear or its activities.
 - The chat assistant counts a merged or grouped activity once in statistics, period comparisons, records, segments, visited places and searches.
 - When training load refreshes overlap, a new refresh waits for the one already running. After merging activities or undoing a merge, Skadia makes one more attempt if that wait times out.

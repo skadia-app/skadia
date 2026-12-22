@@ -1101,3 +1101,160 @@ func TestActivityGearAutomaticReplacement(t *testing.T) {
 		})
 	}
 }
+
+// A primary gear the user or a fusion chose stays. The best imported item then
+// joins the other items instead of being left out.
+func TestImportedGearJoinsProtectedPrimary(t *testing.T) {
+	for _, source := range []string{"user", "fusion"} {
+		t.Run(source, func(t *testing.T) {
+			db, user := gearTestDB(t)
+			ctx := t.Context()
+			var ids []string
+			for _, gearType := range []string{"bike", "bike", "shoes"} {
+				item, err := db.CreateGear(ctx, user, &model.GearCreate{Name: "Synthetic " + gearType, Type: gearType})
+				if err != nil {
+					t.Fatal(err)
+				}
+				ids = append(ids, item.ID)
+			}
+			chosen, imported, shoes := ids[0], ids[1], ids[2]
+			id := insertGearAssignmentTestActivity(t, db, user, "protected-primary")
+			if err := SetPrimaryGearForActivityTx(ctx, db.Pool, id, chosen, source); err != nil {
+				t.Fatal(err)
+			}
+			run := func(gearIDs ...string) {
+				t.Helper()
+				if err := db.BeginRuleGearImport(ctx, user, id, gearIDs...); err != nil {
+					t.Fatal(err)
+				}
+				if err := db.FinishRuleGearImport(ctx, user, id, false); err != nil {
+					t.Fatal(err)
+				}
+			}
+			// A single recorded item is what the choice replaced.
+			run(imported)
+			assertGearRoles(t, db, user, id, map[string]string{chosen: "primary"})
+			for range 2 {
+				run(imported, shoes)
+				assertGearRoles(t, db, user, id, map[string]string{chosen: "primary", imported: "additional", shoes: "worn"})
+				assertGearActivities(t, db, map[string]int{chosen: 1, imported: 1, shoes: 1})
+			}
+			var kept string
+			if err := db.Pool.QueryRow(ctx, `SELECT source FROM activity_gear_assignments WHERE activity_id=$1 AND role_key='primary'`, id).Scan(&kept); err != nil || kept != source {
+				t.Fatalf("primary source = %q, want %q: %v", kept, source, err)
+			}
+		})
+	}
+}
+
+func TestImportedAdditionalGearKeepsPrimaryAndCountsOnce(t *testing.T) {
+	db, user := gearTestDB(t)
+	_, stranger := gearTestDB(t)
+	ctx := t.Context()
+	newGear := func(owner, name, gearType string) string {
+		t.Helper()
+		item, err := db.CreateGear(ctx, owner, &model.GearCreate{Name: name, Type: gearType})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return item.ID
+	}
+	bike, second, shoes := newGear(user, "Synthetic bike", "bike"), newGear(user, "Second bike", "bike"), newGear(user, "Synthetic shoes", "shoes")
+	foreign := newGear(stranger, "Foreign shoes", "shoes")
+	link := func(id string) {
+		t.Helper()
+		// The primary and a repeated item must not add further rows.
+		for range 2 {
+			if err := db.BeginRuleGearImport(ctx, user, id, bike, second, shoes, bike, shoes, foreign); err != nil {
+				t.Fatal(err)
+			}
+			if err := db.FinishRuleGearImport(ctx, user, id, false); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+
+	id := insertGearAssignmentTestActivity(t, db, user, "several-imported")
+	link(id)
+	assertGearRoles(t, db, user, id, map[string]string{bike: "primary", second: "additional", shoes: "worn"})
+	assertGearActivities(t, db, map[string]int{bike: 1, second: 1, shoes: 1, foreign: 0})
+
+	// The user lists the best match in another role and chose no primary.
+	// The import must not hand the primary role to a lower-ranked item.
+	manual := insertGearAssignmentTestActivity(t, db, user, "manual-secondary")
+	if _, err := db.AddActivityGearAssignment(ctx, user, manual, bike, "carried"); err != nil {
+		t.Fatal(err)
+	}
+	link(manual)
+	assertGearRoles(t, db, user, manual, map[string]string{bike: "carried", second: "additional", shoes: "worn"})
+	assertGearActivities(t, db, map[string]int{bike: 2, second: 2, shoes: 2, foreign: 0})
+}
+
+// Deleted gear must not cost the remaining items their primary role or usage.
+func TestBackfillActivityGearIgnoresDeletedPrimary(t *testing.T) {
+	db, user := gearTestDB(t)
+	ctx := t.Context()
+	id := insertGearAssignmentTestActivity(t, db, user, "deleted-primary")
+	var ids []string
+	for _, gearType := range []string{"bike", "shoes", "helmet"} {
+		item, err := db.CreateGear(ctx, user, &model.GearCreate{Name: "Synthetic " + gearType, Type: gearType})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, item.ID)
+	}
+	if err := db.DeleteGear(ctx, user, ids[0]); err != nil {
+		t.Fatal(err)
+	}
+	if linked, err := db.BackfillActivityGear(ctx, user, id, ids[:1]); err != nil || linked {
+		t.Fatalf("only deleted gear: linked=%v err=%v", linked, err)
+	}
+	if linked, err := db.BackfillActivityGear(ctx, user, id, ids); err != nil || !linked {
+		t.Fatalf("linked=%v err=%v", linked, err)
+	}
+	assertGearRoles(t, db, user, id, map[string]string{ids[1]: "primary", ids[2]: secondaryActivityGearRole("helmet")})
+	assertGearActivities(t, db, map[string]int{ids[1]: 1, ids[2]: 1})
+}
+
+// Adding backfilled gear by hand reuses its assignment.
+func TestAddGearAfterBackfillKeepsOneAssignment(t *testing.T) {
+	db, user := gearTestDB(t)
+	ctx := t.Context()
+	id := insertGearAssignmentTestActivity(t, db, user, "backfilled-gear")
+	item, err := db.CreateGear(ctx, user, &model.GearCreate{Name: "Synthetic shoes", Type: "shoes"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if linked, err := db.BackfillActivityGear(ctx, user, id, []string{item.ID}); err != nil || !linked {
+		t.Fatalf("linked=%v err=%v", linked, err)
+	}
+	if _, err := db.AddActivityGearAssignment(ctx, user, id, item.ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	assertGearRoles(t, db, user, id, map[string]string{item.ID: "primary"})
+	assertGearActivities(t, db, map[string]int{item.ID: 1})
+}
+
+func TestBackfillActivityGearSkipsMultisport(t *testing.T) {
+	db, user := gearTestDB(t)
+	ctx := t.Context()
+	parent := insertGearAssignmentTestActivity(t, db, user, "multisport-parent")
+	leg := insertGearAssignmentTestActivity(t, db, user, "multisport-leg")
+	if _, err := db.Pool.Exec(ctx, `UPDATE activities SET sport_type='multisport' WHERE id=$1`, parent); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Pool.Exec(ctx, `UPDATE activities SET parent_id=$2 WHERE id=$1`, leg, parent); err != nil {
+		t.Fatal(err)
+	}
+	item, err := db.CreateGear(ctx, user, &model.GearCreate{Name: "Synthetic bike", Type: "bike"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{parent, leg} {
+		if linked, err := db.BackfillActivityGear(ctx, user, id, []string{item.ID}); err != nil || linked {
+			t.Fatalf("linked=%v err=%v", linked, err)
+		}
+		assertGearRoles(t, db, user, id, nil)
+	}
+	assertGearActivities(t, db, map[string]int{item.ID: 0})
+}

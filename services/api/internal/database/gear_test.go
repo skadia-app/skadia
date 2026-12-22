@@ -627,3 +627,148 @@ func TestPendingReviewGearHasEffectiveSportPredicates(t *testing.T) {
 		t.Fatalf("reviewed shoes effective predicates = %#v, want running", reviewed.EffectiveSportPredicates)
 	}
 }
+
+func TestCorrectGarminGearOnReimport(t *testing.T) {
+	db, userID := gearTestDB(t)
+	ctx := t.Context()
+
+	otherUserID := uuid.NewString()
+	if _, err := db.Pool.Exec(ctx,
+		`INSERT INTO users (id, username, email, email_verified, registration_source)
+		 VALUES ($1, $2, $3, true, 'test')`,
+		otherUserID, "gear-other-"+otherUserID[:8], "gear-other-"+otherUserID[:8]+"@example.com"); err != nil {
+		t.Fatalf("insert other user: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = db.Pool.Exec(context.Background(), `DELETE FROM users WHERE id = $1`, otherUserID)
+	})
+
+	// Legacy "other" e-bike with an existing unrelated modifier gets type, scope,
+	// and is_electric merged atomically without losing existing modifiers.
+	ebikeOther, err := db.CreateGear(ctx, userID, &model.GearCreate{
+		Name:      "Legacy E-Bike",
+		Type:      "other",
+		Modifiers: map[string]any{"is_indoor": true},
+	})
+	if err != nil {
+		t.Fatalf("CreateGear ebikeOther: %v", err)
+	}
+
+	// Wrong user must not update.
+	updated, err := db.CorrectGarminGearOnReimport(ctx, otherUserID, ebikeOther.ID, []string{"other"}, "bike", "bike", true, true)
+	if err != nil || updated {
+		t.Fatalf("wrong-user update = (%v, %v), want (false, nil)", updated, err)
+	}
+
+	// Correct user and matching legacy type updates atomically.
+	updated, err = db.CorrectGarminGearOnReimport(ctx, userID, ebikeOther.ID, []string{"other"}, "bike", "bike", true, true)
+	if err != nil || !updated {
+		t.Fatalf("matching update = (%v, %v), want (true, nil)", updated, err)
+	}
+	got, err := db.GetGear(ctx, ebikeOther.ID)
+	if err != nil {
+		t.Fatalf("GetGear: %v", err)
+	}
+	if got.Type != "bike" || got.Scope != "bike" || got.Modifiers["is_electric"] != true || got.Modifiers["is_indoor"] != true {
+		t.Fatalf("ebikeOther after update = type %q scope %q modifiers %#v", got.Type, got.Scope, got.Modifiers)
+	}
+
+	// Second call is a no-op because type is no longer "other".
+	updated, err = db.CorrectGarminGearOnReimport(ctx, userID, ebikeOther.ID, []string{"other"}, "bike", "bike", true, true)
+	if err != nil || updated {
+		t.Fatalf("repeat update = (%v, %v), want (false, nil)", updated, err)
+	}
+
+	// Explicit is_electric=false is never overwritten.
+	manualBike, err := db.CreateGear(ctx, userID, &model.GearCreate{
+		Name:      "Manual Bike",
+		Type:      "bike",
+		Modifiers: map[string]any{"is_electric": false},
+	})
+	if err != nil {
+		t.Fatalf("CreateGear manualBike: %v", err)
+	}
+	updated, err = db.CorrectGarminGearOnReimport(ctx, userID, manualBike.ID, []string{"bike"}, "bike", "bike", true, true)
+	if err != nil || updated {
+		t.Fatalf("manual is_electric=false update = (%v, %v), want (false, nil)", updated, err)
+	}
+	gotManual, err := db.GetGear(ctx, manualBike.ID)
+	if err != nil {
+		t.Fatalf("GetGear manualBike: %v", err)
+	}
+	if gotManual.Modifiers["is_electric"] != false {
+		t.Fatalf("manualBike modifiers = %#v, want is_electric=false preserved", gotManual.Modifiers)
+	}
+
+	// User-changed type (e.g. bike.mtb) does not match legacy "bike".
+	mtb, err := db.CreateGear(ctx, userID, &model.GearCreate{Name: "User MTB", Type: "bike.mtb"})
+	if err != nil {
+		t.Fatalf("CreateGear mtb: %v", err)
+	}
+	updated, err = db.CorrectGarminGearOnReimport(ctx, userID, mtb.ID, []string{"bike"}, "bike.road", "bike", false, true)
+	if err != nil || updated {
+		t.Fatalf("user-changed type update = (%v, %v), want (false, nil)", updated, err)
+	}
+}
+
+func TestGarminCorrectionRequiresLegacyScopeAndModifier(t *testing.T) {
+	db, user := gearTestDB(t)
+	for _, tc := range []struct {
+		name, scope string
+		mods        map[string]any
+	}{
+		{"custom scope", "bike", nil},
+		{"electric enabled", "other", map[string]any{"is_electric": true}},
+		{"electric disabled", "other", map[string]any{"is_electric": false}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			item, err := db.CreateGear(t.Context(), user, &model.GearCreate{Name: "Test item", Type: "other", Scope: tc.scope, Modifiers: tc.mods})
+			if err != nil {
+				t.Fatal(err)
+			}
+			changed, err := db.CorrectGarminGearOnReimport(t.Context(), user, item.ID, []string{"other"}, "bike.road", "bike", false, true)
+			if err != nil || changed {
+				t.Fatalf("changed=%v error=%v", changed, err)
+			}
+		})
+	}
+}
+
+// Only a changed classification settles the type. The gear form also sends
+// unchanged values, for example when the user renames the item.
+func TestUserClassificationSettlesGarminType(t *testing.T) {
+	db, user := gearTestDB(t)
+	ctx := t.Context()
+	for _, tc := range []struct {
+		name    string
+		updates []model.GearUpdate
+		settled bool
+	}{
+		{"rename", []model.GearUpdate{{Name: new("Renamed"), Type: new("bike"), Scope: new("bike"), Modifiers: map[string]any{}}}, false},
+		{"type and back", []model.GearUpdate{{Type: new("bike.mtb")}, {Type: new("bike")}}, true},
+		{"scope and back", []model.GearUpdate{{Scope: new("other")}, {Scope: new("bike")}}, true},
+		{"electric on and off", []model.GearUpdate{{Modifiers: map[string]any{"is_electric": true}}, {Modifiers: map[string]any{}}}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			item, err := db.CreateGear(ctx, user, &model.GearCreate{Name: "Synthetic bike", Type: "bike"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := db.SetGearGarminID(ctx, item.ID, tc.name); err != nil {
+				t.Fatal(err)
+			}
+			for _, update := range tc.updates {
+				if item, err = db.UpdateGear(ctx, item.ID, &update); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, stored := item.Modifiers["is_electric"]; stored {
+				t.Errorf("cleared switch stored as %#v", item.Modifiers)
+			}
+			corrected, err := db.CorrectGarminGearOnReimport(ctx, user, item.ID, []string{"bike"}, "bike", "bike", true, true)
+			if err != nil || corrected == tc.settled {
+				t.Fatalf("corrected=%v err=%v, want %v", corrected, err, !tc.settled)
+			}
+		})
+	}
+}

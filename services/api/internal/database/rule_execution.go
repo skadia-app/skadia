@@ -218,15 +218,14 @@ func (db *DB) RenewRuleGearHandoff(ctx context.Context, userID, activityID, hash
 
 // BeginRuleGearImport transfers protection to the caller's postprocess lock.
 // If a late caller lost its handoff, registerGear collects current gear again.
-func (db *DB) BeginRuleGearImport(ctx context.Context, userID, activityID, importedGearID string) error {
+// Empty gear IDs are ignored.
+func (db *DB) BeginRuleGearImport(ctx context.Context, userID, activityID string, importedGearIDs ...string) error {
+	importedGearIDs = slices.DeleteFunc(slices.Clone(importedGearIDs), func(id string) bool { return id == "" })
 	return db.WithUserTx(ctx, userID, func(tx pgx.Tx) error {
-		if err := registerGear(ctx, tx, userID, activityID, []string{importedGearID}); err != nil {
+		if err := registerGear(ctx, tx, userID, activityID, importedGearIDs); err != nil {
 			return err
 		}
-		if importedGearID == "" {
-			return nil
-		}
-		_, err := setImportPrimaryGear(ctx, tx, userID, activityID, importedGearID, "import")
+		_, err := linkImportedGearTx(ctx, tx, userID, activityID, importedGearIDs)
 		return err
 	})
 }

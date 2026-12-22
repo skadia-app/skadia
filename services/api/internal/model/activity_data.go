@@ -62,8 +62,9 @@ type ActivityData struct {
 	// ImportPendingHash binds this post-processing attempt to the import
 	// that scheduled it. Direct inserts and maintenance jobs leave it empty.
 	ImportPendingHash string `json:"-"`
-	// ImportGearID is resolved for this owner and applied under the activity lock.
-	ImportGearID string `json:"-"`
+	// ImportGearIDs lists the gear resolved for this owner in source order. It
+	// is linked under the activity lock, which also picks the primary item.
+	ImportGearIDs []string `json:"-"`
 	// ImportGearUnavailable distinguishes an unreadable assignment source
 	// from an export with no gear assigned to this activity.
 	ImportGearUnavailable bool `json:"-"`

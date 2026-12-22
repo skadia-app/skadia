@@ -3,6 +3,7 @@ package dataimport
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
@@ -11,9 +12,10 @@ import (
 // findByNaturalKey queries for an existing row of the target user that the
 // imported row matches and returns its ID. Each key of spec.UniqueKeys is
 // tried first, in order, then spec.NaturalKey. A key whose value is nil in row
-// is skipped, since NULL cannot match reliably. Returns ("", false, nil) when
-// no key matches, when no key is defined, or when the user column is absent
-// ("none").
+// is skipped, since NULL cannot match reliably. Rows that carry another value
+// of a unique key are different items, whatever their natural key says.
+// Returns ("", false, nil) when no key matches, when no key is defined, or
+// when the user column is absent ("none").
 // devices use a dedicated lookup (findDeviceByNaturalKey) because their
 // identity is not plain column equality.
 func findByNaturalKey(ctx context.Context, tx pgx.Tx, spec tableSpec, userID string, row map[string]any) (string, bool, error) {
@@ -24,22 +26,34 @@ func findByNaturalKey(ctx context.Context, tx pgx.Tx, spec tableSpec, userID str
 	if userCol == "" {
 		return "", false, nil
 	}
-	keys := make([][]string, 0, len(spec.UniqueKeys)+1)
-	keys = append(keys, spec.UniqueKeys...)
-	keys = append(keys, spec.NaturalKey)
-	for _, key := range keys {
-		id, found, err := findByKeyColumns(ctx, tx, spec.Name, userCol, userID, key, row)
+	for _, key := range spec.UniqueKeys {
+		id, found, err := findByKeyColumns(ctx, tx, spec.Name, userCol, userID, key, nil, row)
 		if err != nil || found {
 			return id, found, err
 		}
 	}
-	return "", false, nil
+	if spec.Name == "gear" {
+		// A Garmin ID identifies an item independently of its name and type.
+		// Without an exact match, restore it separately from manual gear.
+		if row["garmin_gear_id"] != nil {
+			return "", false, nil
+		}
+		return findByKeyColumns(ctx, tx, spec.Name, userCol, userID, spec.NaturalKey, spec.UniqueKeys, row)
+	}
+	var distinct [][]string
+	for _, key := range spec.UniqueKeys {
+		if !slices.ContainsFunc(key, func(col string) bool { return row[col] == nil }) {
+			distinct = append(distinct, key)
+		}
+	}
+	return findByKeyColumns(ctx, tx, spec.Name, userCol, userID, spec.NaturalKey, distinct, row)
 }
 
 // findByKeyColumns looks up a row of table owned by userID whose cols equal
 // the values in row. Returns ("", false, nil) when cols is empty or any value
-// is nil.
-func findByKeyColumns(ctx context.Context, tx pgx.Tx, table, userCol, userID string, cols []string, row map[string]any) (string, bool, error) {
+// is nil. Rows with a complete value in one of the distinct keys do not match;
+// the caller already searched for the value of row there.
+func findByKeyColumns(ctx context.Context, tx pgx.Tx, table, userCol, userID string, cols []string, distinct [][]string, row map[string]any) (string, bool, error) {
 	if len(cols) == 0 {
 		return "", false, nil
 	}
@@ -59,6 +73,14 @@ func findByKeyColumns(ctx context.Context, tx pgx.Tx, table, userCol, userID str
 		}
 		conditions = append(conditions, fmt.Sprintf("%s = $%d", pgx.Identifier{col}.Sanitize(), i+2))
 		args = append(args, val)
+	}
+
+	for _, key := range distinct {
+		absent := make([]string, len(key))
+		for i, col := range key {
+			absent[i] = pgx.Identifier{col}.Sanitize() + " IS NULL"
+		}
+		conditions = append(conditions, "("+strings.Join(absent, " OR ")+")")
 	}
 
 	query := fmt.Sprintf(

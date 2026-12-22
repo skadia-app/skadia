@@ -41,6 +41,15 @@ func defaultActivityGearRole(gearType string) string {
 	return "primary"
 }
 
+// secondaryActivityGearRole is the role of gear next to the primary gear: its
+// type's usual role, or "additional" when that role is primary.
+func secondaryActivityGearRole(gearType string) string {
+	if role := defaultActivityGearRole(gearType); role != "primary" {
+		return role
+	}
+	return "additional"
+}
+
 func (db *DB) ListActivityGearAssignments(ctx context.Context, userID, activityID string) ([]model.ActivityGearAssignment, error) {
 	rows, err := db.Pool.Query(ctx, `
 		SELECT aga.id::text, aga.gear_id::text, g.name, g.type, aga.role_key, aga.quantity
@@ -124,7 +133,7 @@ func (db *DB) assignActivityGear(ctx context.Context, userID, activityID, gearID
 		if role == "primary" {
 			assignmentID, err = assignPrimaryGearTx(ctx, tx, userID, activityID, gearID, explicit)
 		} else {
-			assignmentID, err = addSecondaryGearTx(ctx, tx, userID, activityID, gearID, role, explicit)
+			assignmentID, _, err = addSecondaryGearTx(ctx, tx, userID, activityID, gearID, role, "user", explicit)
 		}
 		if err != nil {
 			return false, err
@@ -142,21 +151,22 @@ func (db *DB) assignActivityGear(ctx context.Context, userID, activityID, gearID
 }
 
 // An implicit add reuses any existing assignment. Explicit requests can
-// still give the same item distinct roles.
-func addSecondaryGearTx(ctx context.Context, tx pgx.Tx, userID, activityID, gearID, role string, explicit bool) (string, error) {
-	var id string
-	err := tx.QueryRow(ctx, `
+// still give the same item distinct roles. source marks a new assignment;
+// added is false when an existing one was reused.
+func addSecondaryGearTx(ctx context.Context, tx pgx.Tx, userID, activityID, gearID, role, source string, explicit bool) (id string, added bool, err error) {
+	err = tx.QueryRow(ctx, `
 		SELECT id::text FROM activity_gear_assignments
 		WHERE user_id=$1 AND activity_id=$2 AND gear_id=$3 AND (NOT $5 OR role_key=$4)
 		ORDER BY (role_key='primary') DESC, created_at, id LIMIT 1`, userID, activityID, gearID, role, explicit).Scan(&id)
 	if errors.Is(err, pgx.ErrNoRows) {
 		err = tx.QueryRow(ctx, `
 			INSERT INTO activity_gear_assignments (user_id, activity_id, gear_id, role_key, source, quantity)
-			VALUES ($1, $2, $3, $4, 'user', 1) RETURNING id::text`, userID, activityID, gearID, role).Scan(&id)
+			VALUES ($1, $2, $3, $4, $5, 1) RETURNING id::text`, userID, activityID, gearID, role, source).Scan(&id)
+		added = err == nil
 	} else if err == nil && explicit {
 		err = confirmGearAssignmentTx(ctx, tx, userID, activityID, id)
 	}
-	return id, err
+	return id, added, err
 }
 
 func confirmGearAssignmentTx(ctx context.Context, tx pgx.Tx, userID, activityID, id string) error {
@@ -187,7 +197,8 @@ func assignPrimaryGearTx(ctx context.Context, tx pgx.Tx, userID, activityID, gea
 		assignmentID = primaryID
 	default:
 		if !explicit {
-			return addSecondaryGearTx(ctx, tx, userID, activityID, gearID, "additional", false)
+			id, _, err := addSecondaryGearTx(ctx, tx, userID, activityID, gearID, "additional", "user", false)
+			return id, err
 		}
 		if err := demotePrimaryGearTx(ctx, tx, userID, activityID, primaryID, primaryGearID, primaryGearType, "user"); err != nil {
 			return "", err
@@ -223,10 +234,6 @@ func assignPrimaryGearTx(ctx context.Context, tx pgx.Tx, userID, activityID, gea
 }
 
 func demotePrimaryGearTx(ctx context.Context, tx Querier, userID, activityID, primaryID, gearID, gearType, source string) error {
-	role := defaultActivityGearRole(gearType)
-	if role == "primary" {
-		role = "additional"
-	}
 	var keep string
 	err := tx.QueryRow(ctx, `SELECT id::text FROM activity_gear_assignments
 	WHERE user_id=$1 AND activity_id=$2 AND gear_id=$3 AND id<>$4
@@ -243,7 +250,7 @@ func demotePrimaryGearTx(ctx context.Context, tx Querier, userID, activityID, pr
 	if !errors.Is(err, pgx.ErrNoRows) {
 		return err
 	}
-	_, err = tx.Exec(ctx, `UPDATE activity_gear_assignments SET role_key=$2,source=COALESCE(NULLIF($3,''),source),updated_at=now() WHERE id=$1`, primaryID, role, source)
+	_, err = tx.Exec(ctx, `UPDATE activity_gear_assignments SET role_key=$2,source=COALESCE(NULLIF($3,''),source),updated_at=now() WHERE id=$1`, primaryID, secondaryActivityGearRole(gearType), source)
 	return err
 }
 
