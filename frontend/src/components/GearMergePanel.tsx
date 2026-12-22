@@ -24,7 +24,8 @@ export default function GearMergePanel({ onClose }: { onClose: () => void }) {
 
   const mergeMut = useMutation({
     mutationFn: ({ primary, from }: { primary: string; from: string }) => mergeGear(primary, from),
-    onSuccess: () => {
+    // Also after a failure: the item may be gone by now.
+    onSettled: () => {
       queryClient.invalidateQueries({ queryKey: ['gear'] })
       queryClient.invalidateQueries({ queryKey: ['gear-duplicate-candidates'] })
     },
@@ -36,9 +37,16 @@ export default function GearMergePanel({ onClose }: { onClose: () => void }) {
     return <div className="text-center py-8 text-neutral-400 text-sm">{t('gearPages.merge.searching')}</div>
   }
 
+  const errorText = mergeMut.isError && (
+    <p role="alert" className="text-sm text-red-600 dark:text-red-400">
+      {t('gearPages.merge.failed')}
+    </p>
+  )
+
   if (visiblePairs.length === 0) {
     return (
       <div className="text-center py-8">
+        {errorText}
         <p className="text-neutral-500 dark:text-neutral-400 text-sm">{t('gearPages.merge.noneFound')}</p>
         <button
           onClick={onClose}
@@ -55,6 +63,7 @@ export default function GearMergePanel({ onClose }: { onClose: () => void }) {
       <p className="text-sm text-neutral-500 dark:text-neutral-400">
         {t('gearPages.merge.found', { count: visiblePairs.length })}
       </p>
+      {errorText}
       {visiblePairs.map(([idA, idB]) => {
         const gA = allGear.find(g => g.id === idA)
         const gB = allGear.find(g => g.id === idB)
