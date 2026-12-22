@@ -19,10 +19,10 @@ func (db *DB) UpsertHealthDailySummary(ctx context.Context, s *model.HealthDaily
 			user_id, calendar_date, total_steps, step_goal, total_distance_m,
 			active_seconds, highly_active_seconds, resting_heart_rate, min_heart_rate, max_heart_rate,
 			total_calories, active_calories, bmr_calories, stress_avg, body_battery_min, body_battery_max,
-			hydration_ml, hydration_goal_ml, source_type, extra_data
+			hydration_ml, hydration_goal_ml, source_type, extra_data, resting_heart_rate_7d_avg
 		) VALUES (
 			$1, $2, $3, $4, $5, $6, $7, $8, $9, $10,
-			$11, $12, $13, $14, $15, $16, $17, $18, $19, $20
+			$11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21
 		)
 		ON CONFLICT (user_id, calendar_date) DO UPDATE SET
 			total_steps            = COALESCE(EXCLUDED.total_steps,            health_daily_summary.total_steps),
@@ -31,6 +31,7 @@ func (db *DB) UpsertHealthDailySummary(ctx context.Context, s *model.HealthDaily
 			active_seconds         = COALESCE(EXCLUDED.active_seconds,         health_daily_summary.active_seconds),
 			highly_active_seconds  = COALESCE(EXCLUDED.highly_active_seconds,  health_daily_summary.highly_active_seconds),
 			resting_heart_rate     = COALESCE(EXCLUDED.resting_heart_rate,     health_daily_summary.resting_heart_rate),
+			resting_heart_rate_7d_avg = COALESCE(EXCLUDED.resting_heart_rate_7d_avg, health_daily_summary.resting_heart_rate_7d_avg),
 			min_heart_rate         = COALESCE(EXCLUDED.min_heart_rate,         health_daily_summary.min_heart_rate),
 			max_heart_rate         = COALESCE(EXCLUDED.max_heart_rate,         health_daily_summary.max_heart_rate),
 			total_calories         = COALESCE(EXCLUDED.total_calories,         health_daily_summary.total_calories),
@@ -49,14 +50,15 @@ func (db *DB) UpsertHealthDailySummary(ctx context.Context, s *model.HealthDaily
 	`, s.UserID, s.CalendarDate, s.TotalSteps, s.StepGoal, s.TotalDistanceM,
 		s.ActiveSeconds, s.HighlyActiveSeconds, s.RestingHeartRate, s.MinHeartRate, s.MaxHeartRate,
 		s.TotalCalories, s.ActiveCalories, s.BmrCalories, s.StressAvg, s.BodyBatteryMin, s.BodyBatteryMax,
-		s.HydrationML, s.HydrationGoalML, s.SourceType, s.ExtraData)
+		s.HydrationML, s.HydrationGoalML, s.SourceType, s.ExtraData, s.RestingHeartRate7dAvg)
 	return err
 }
 
 func (db *DB) GetHealthDailySummaries(ctx context.Context, userID, from, to string) ([]model.HealthDailySummary, error) {
 	rows, err := db.Pool.Query(ctx, `
 		SELECT user_id, calendar_date, total_steps, step_goal, total_distance_m,
-		       active_seconds, highly_active_seconds, resting_heart_rate, min_heart_rate, max_heart_rate,
+		       active_seconds, highly_active_seconds, resting_heart_rate, resting_heart_rate_7d_avg,
+		       min_heart_rate, max_heart_rate,
 		       total_calories, active_calories, bmr_calories, stress_avg, body_battery_min, body_battery_max,
 		       hydration_ml, hydration_goal_ml, source_type, extra_data, created_at
 		FROM health_daily_summary
@@ -74,7 +76,8 @@ func (db *DB) GetHealthDailySummaries(ctx context.Context, userID, from, to stri
 		var calDate time.Time
 		if err := rows.Scan(
 			&s.UserID, &calDate, &s.TotalSteps, &s.StepGoal, &s.TotalDistanceM,
-			&s.ActiveSeconds, &s.HighlyActiveSeconds, &s.RestingHeartRate, &s.MinHeartRate, &s.MaxHeartRate,
+			&s.ActiveSeconds, &s.HighlyActiveSeconds, &s.RestingHeartRate, &s.RestingHeartRate7dAvg,
+			&s.MinHeartRate, &s.MaxHeartRate,
 			&s.TotalCalories, &s.ActiveCalories, &s.BmrCalories, &s.StressAvg, &s.BodyBatteryMin, &s.BodyBatteryMax,
 			&s.HydrationML, &s.HydrationGoalML, &s.SourceType, &s.ExtraData, &s.CreatedAt,
 		); err != nil {
@@ -89,7 +92,8 @@ func (db *DB) GetHealthDailySummaries(ctx context.Context, userID, from, to stri
 func (db *DB) GetLatestHealthDailySummary(ctx context.Context, userID string) (*model.HealthDailySummary, error) {
 	row := db.Pool.QueryRow(ctx, `
 		SELECT user_id, calendar_date, total_steps, step_goal, total_distance_m,
-		       active_seconds, highly_active_seconds, resting_heart_rate, min_heart_rate, max_heart_rate,
+		       active_seconds, highly_active_seconds, resting_heart_rate, resting_heart_rate_7d_avg,
+		       min_heart_rate, max_heart_rate,
 		       total_calories, active_calories, bmr_calories, stress_avg, body_battery_min, body_battery_max,
 		       hydration_ml, hydration_goal_ml, source_type, extra_data, created_at
 		FROM health_daily_summary
@@ -101,7 +105,8 @@ func (db *DB) GetLatestHealthDailySummary(ctx context.Context, userID string) (*
 	var calDate time.Time
 	err := row.Scan(
 		&s.UserID, &calDate, &s.TotalSteps, &s.StepGoal, &s.TotalDistanceM,
-		&s.ActiveSeconds, &s.HighlyActiveSeconds, &s.RestingHeartRate, &s.MinHeartRate, &s.MaxHeartRate,
+		&s.ActiveSeconds, &s.HighlyActiveSeconds, &s.RestingHeartRate, &s.RestingHeartRate7dAvg,
+		&s.MinHeartRate, &s.MaxHeartRate,
 		&s.TotalCalories, &s.ActiveCalories, &s.BmrCalories, &s.StressAvg, &s.BodyBatteryMin, &s.BodyBatteryMax,
 		&s.HydrationML, &s.HydrationGoalML, &s.SourceType, &s.ExtraData, &s.CreatedAt,
 	)
