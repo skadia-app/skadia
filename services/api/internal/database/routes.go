@@ -635,7 +635,16 @@ func (db *DB) CheckRouteBySource(ctx context.Context, userID, platform, sourceID
 // routeGeometryHash is the SQL for the geometry hash of a GeoJSON parameter.
 // Elevation is left out, as stored geometries are two-dimensional.
 func routeGeometryHash(geojson string) string {
-	return "encode(digest(ST_AsEWKB(ST_SnapToGrid(ST_Force2D(ST_GeomFromGeoJSON(" + geojson + ")), 0.00001)), 'sha256'), 'hex')"
+	return routeGeometryHashExpression("ST_GeomFromGeoJSON(" + geojson + ")")
+}
+
+// A short or stationary line can collapse on the grid. Hash its exact 2D
+// coordinates instead of an empty geometry shared by unrelated locations.
+func routeGeometryHashExpression(geometry string) string {
+	flat := "ST_Force2D(" + geometry + ")"
+	snapped := "ST_SnapToGrid(" + flat + ", 0.00001)"
+	canonical := "CASE WHEN " + snapped + " IS NULL OR ST_IsEmpty(" + snapped + ") THEN " + flat + " ELSE " + snapped + " END"
+	return "encode(digest(ST_AsEWKB(" + canonical + "), 'sha256'), 'hex')"
 }
 
 // CheckRouteByGeometryHashFromGeoJSON computes the geometry hash in DB from GeoJSON and checks for duplicates.
@@ -689,6 +698,10 @@ func (db *DB) FindRouteCandidatesByBBox(ctx context.Context, userID string, geoj
 // Imported routes rarely carry a T0 elevation_profile, so route_schema_version is
 // validated dynamically — importers that do supply a compliant profile get v=1.
 func (db *DB) CreateRouteFromImport(ctx context.Context, userID string, r *model.RouteImportData) (string, error) {
+	return db.createRouteFromImport(ctx, userID, r, false)
+}
+
+func (db *DB) createRouteFromImport(ctx context.Context, userID string, r *model.RouteImportData, skipSourceConflict bool) (string, error) {
 	sportType, subType, patch, err := normalizePlannedRouteSportTuple(r.SportType, r.SubType)
 	if err != nil {
 		return "", fmt.Errorf("normalize route import sport tuple: %w", err)
@@ -703,6 +716,11 @@ func (db *DB) CreateRouteFromImport(ctx context.Context, userID string, r *model
 		_ = json.Unmarshal([]byte(r.SegmentsJSON), &segs) // best-effort; invalid JSON → empty slice → v=0
 	}
 	schemaVersion := t0SchemaVersion(segs, r.ElevationProfile)
+	conflict := ""
+	if skipSourceConflict {
+		conflict = ` ON CONFLICT (user_id, source_platform, source_id)
+			WHERE source_platform IS NOT NULL AND source_id IS NOT NULL DO NOTHING`
+	}
 
 	var id string
 	err = db.Pool.QueryRow(ctx, `
@@ -724,7 +742,7 @@ func (db *DB) CreateRouteFromImport(ctx context.Context, userID string, r *model
 			$17, $18, $19,
 			`+routeGeometryHash("$11")+`,
 			$20
-		) RETURNING id`,
+		)`+conflict+` RETURNING id`,
 		userID, r.Name, r.Description, r.SportType, r.SubType,
 		r.IsElectric, r.IsIndoor, r.IsVirtual, r.IsCommute,
 		r.Profile,

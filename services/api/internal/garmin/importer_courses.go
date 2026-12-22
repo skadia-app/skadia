@@ -329,7 +329,7 @@ func (i *CoursesImporter) Import(ctx context.Context, p ImportParams) (*ImportRe
 		elevLoss := course.ElevationLoss
 		d := distM
 
-		_, err = p.DB.CreateRouteFromImport(ctx, p.UserID, &model.RouteImportData{
+		_, created, err := p.DB.CreateRouteFromImportIfAbsent(ctx, p.UserID, &model.RouteImportData{
 			Name:               course.CourseName,
 			SportType:          sportType,
 			SubType:            subType,
@@ -349,6 +349,11 @@ func (i *CoursesImporter) Import(ctx context.Context, p ImportParams) (*ImportRe
 			slog.Warn("garmin courses: create route failed", "module", "courses", "index", current, "reason", importutil.LogReason(err))
 			result.Errors = append(result.Errors, fmt.Sprintf("course %d: %s", current, reason))
 			tracker.Error(ctx, errors.New(reason))
+			return
+		}
+		if !created {
+			result.Skipped++
+			tracker.Skipped(ctx, "duplicate", nil)
 			return
 		}
 		tracker.Completed(ctx, "")
