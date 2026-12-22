@@ -792,7 +792,7 @@ export default function AnalyticsPage() {
     <div className="space-y-4">
       {/* Tab Navigation + Filter Toggle */}
       <div className="flex items-center gap-2 flex-wrap">
-        <div className="flex gap-1 border-b border-neutral-200 dark:border-neutral-800 flex-1 min-w-0">
+        <div className="flex gap-1 border-b border-neutral-200 dark:border-neutral-800 flex-1 min-w-0 overflow-x-auto">
           {visibleTabs.map(tab => (
             <NavLink
               key={tab.to}
