@@ -32,9 +32,6 @@ const (
 	entryBytes = 24
 	// archiveOverheadBytes is added to the decoded size of every archive.
 	archiveOverheadBytes = 512
-	// maxAcquireAttempts bounds how often Acquire reloads an archive that
-	// was evicted between its load and the caller's reference.
-	maxAcquireAttempts = 8
 )
 
 // ErrInvalidArchive is returned for an object that is not a readable
@@ -370,17 +367,9 @@ func dirEntryBytes(entries []pmtiles.EntryV3) int64 {
 	return 64 + int64(cap(entries))*entryBytes
 }
 
-func (a *Archive) tryAcquire() bool {
-	for {
-		n := a.refs.Load()
-		if n <= 0 {
-			return false
-		}
-		if a.refs.CompareAndSwap(n, n+1) {
-			return true
-		}
-	}
-}
+// retain adds a reference while the cache or an outstanding load still owns
+// one. The cache mutex protects this handoff from eviction and shutdown.
+func (a *Archive) retain() { a.refs.Add(1) }
 
 func (a *Archive) release() {
 	if a.refs.Add(-1) == 0 {
@@ -427,10 +416,10 @@ func NewArchiveCache(maxBytes int64) *ArchiveCache {
 	if maxBytes <= 0 {
 		maxBytes = DefaultArchiveCacheBytes
 	}
-	return &ArchiveCache{
-		maxBytes: maxBytes,
-		lru:      newByteLRU[string, *Archive](maxBytes, func(_ string, a *Archive) { a.release() }),
-	}
+	lru := newByteLRU[string, *Archive](maxBytes, func(_ string, a *Archive) { a.release() })
+	lru.retain = (*Archive).retain
+	lru.release = (*Archive).release
+	return &ArchiveCache{maxBytes: maxBytes, lru: lru}
 }
 
 // Acquire returns the open archive id, opening it with open on a miss (one
@@ -453,18 +442,12 @@ func (c *ArchiveCache) Acquire(ctx context.Context, id string, open func(context
 		// every Acquire would reopen it.
 		return a, min(a.size, c.maxBytes), nil
 	}
-	for range maxAcquireAttempts {
-		a, err := c.lru.getOrLoad(ctx, id, load)
-		if err != nil {
-			return nil, nil, err
-		}
-		if a.tryAcquire() {
-			var once sync.Once
-			return a, func() { once.Do(a.release) }, nil
-		}
-		// Evicted and closed between the load and this reference.
+	a, err := c.lru.getOrLoad(ctx, id, load)
+	if err != nil {
+		return nil, nil, err
 	}
-	return nil, nil, fmt.Errorf("offlinemap: archive %s evicted while opening", id)
+	var once sync.Once
+	return a, func() { once.Do(a.release) }, nil
 }
 
 // AcquireKey acquires the archive of a store key.

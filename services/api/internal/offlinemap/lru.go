@@ -21,6 +21,12 @@ type byteLRU[K comparable, V any] struct {
 	maxBytes int64
 	onEvict  func(K, V) // called outside the lock for every entry that leaves the cache
 
+	// Optional reference ownership for getOrLoad. retain runs under mu and must
+	// not block; release runs outside mu. The cache's reference is independent
+	// of the load's handoff reference and each successful caller's reference.
+	retain  func(V)
+	release func(V)
+
 	mu       sync.Mutex
 	bytes    int64
 	order    *list.List // front = most recently used; elements hold *lruEntry[K, V]
@@ -39,9 +45,12 @@ type lruEntry[K comparable, V any] struct {
 }
 
 type lruCall[V any] struct {
-	done  chan struct{}
-	value V
-	err   error
+	done      chan struct{}
+	value     V
+	err       error
+	receivers int // leader and waiters that have not accepted or abandoned the result
+	complete  bool
+	held      bool // a reference protects value until the last receiver leaves
 }
 
 func newByteLRU[K comparable, V any](maxBytes int64, onEvict func(K, V)) *byteLRU[K, V] {
@@ -164,25 +173,37 @@ func (c *byteLRU[K, V]) getOrLoad(ctx context.Context, k K, load func(context.Co
 			return zero, errCacheClosed
 		}
 		if v, ok := c.getLocked(k); ok {
+			if c.retain != nil {
+				c.retain(v)
+			}
 			c.mu.Unlock()
 			return v, nil
 		}
 		if call, ok := c.inflight[k]; ok {
+			call.receivers++
 			c.mu.Unlock()
 			select {
 			case <-call.done:
+				// Do not admit a cancelled archive waiter merely because publication
+				// and cancellation became ready together.
+				if c.retain != nil && ctx.Err() != nil {
+					_, _ = c.finishCall(call, false)
+					return zero, ctx.Err()
+				}
 			case <-ctx.Done():
+				_, _ = c.finishCall(call, false)
 				return zero, ctx.Err()
 			}
-			if call.err == nil {
-				return call.value, nil
+			v, err := c.finishCall(call, true)
+			if err == nil {
+				return v, nil
 			}
-			if isContextError(call.err) && ctx.Err() == nil {
+			if isContextError(err) && ctx.Err() == nil {
 				continue
 			}
-			return zero, call.err
+			return zero, err
 		}
-		call := &lruCall[V]{done: make(chan struct{})}
+		call := &lruCall[V]{done: make(chan struct{}), receivers: 1}
 		c.inflight[k] = call
 		c.mu.Unlock()
 		return c.runLoad(ctx, k, call, load)
@@ -200,14 +221,54 @@ func (c *byteLRU[K, V]) runLoad(ctx context.Context, k K, call *lruCall[V], load
 		c.mu.Lock()
 		delete(c.inflight, k)
 		if err == nil {
+			if c.retain != nil {
+				if c.closed {
+					// A load finishing after close must not admit new archive users.
+					err = errCacheClosed
+				} else {
+					c.retain(v)
+					call.held = true
+				}
+			}
+			// Also releases the load's cache reference when close rejected it.
 			evicted = c.addLocked(k, v, size)
 		}
-		call.value, call.err = v, err
+		call.value, call.err, call.complete = v, err, true
 		c.mu.Unlock()
 		close(call.done)
 		c.evict(evicted)
+		v, err = c.finishCall(call, true)
 	}()
 	v, size, err = load(ctx)
+	return v, err
+}
+
+// finishCall transfers a receiver's result reference or abandons its place in
+// the load. A cancelled waiter may leave before publication; only a completed
+// load can own a handoff reference. Closing objects must never hold mu.
+func (c *byteLRU[K, V]) finishCall(call *lruCall[V], receive bool) (V, error) {
+	c.mu.Lock()
+	var v V
+	err := call.err
+	if receive && err == nil {
+		if c.retain != nil && c.closed {
+			err = errCacheClosed
+		} else {
+			v = call.value
+			if c.retain != nil {
+				c.retain(v)
+			}
+		}
+	}
+	call.receivers--
+	release := call.complete && call.held && call.receivers == 0
+	if release {
+		call.held = false
+	}
+	c.mu.Unlock()
+	if release {
+		c.release(call.value)
+	}
 	return v, err
 }
 
