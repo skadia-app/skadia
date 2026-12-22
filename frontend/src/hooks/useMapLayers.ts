@@ -116,10 +116,6 @@ const NO_USER_LAYERS: UserMapLayer[] = []
  *
  * `isLoading` and `isLoaded` describe the instance maps only: a slow or failing
  * request for the user's own maps must not hold those back.
- *
- * Only raster_tiles user overlays are surfaced in `overlay` — vector_style user
- * layers with role='overlay' are excluded (MapLibre style-composition is out of
- * scope). vector_style user base layers ARE included (they switch the whole style).
  */
 export function useMapLayersMerged(): UseMapLayersMergedResult {
   const systemResult = useMapLayers()
@@ -135,7 +131,7 @@ export function useMapLayersMerged(): UseMapLayersMergedResult {
     return {
       ...systemResult,
       base: [...systemResult.base, ...own.filter(l => l.role === 'base')],
-      overlay: [...systemResult.overlay, ...own.filter(l => l.role === 'overlay' && l.source_kind === 'raster_tiles')],
+      overlay: [...systemResult.overlay, ...own.filter(l => l.role === 'overlay')],
       userLayersLoading,
       userLayersLoaded,
     }

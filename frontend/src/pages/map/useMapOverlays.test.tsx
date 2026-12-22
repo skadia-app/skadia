@@ -1,0 +1,386 @@
+import type { ReactNode } from 'react'
+import { focusManager, onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { MemoryRouter } from 'react-router-dom'
+import { act, renderHook, waitFor } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { MapLayer, UserMapLayer } from '@/api/mapLayers'
+import { ModalProvider } from '@/lib/modal'
+import { reconcileMapLayerOrder } from './mapLayerOrder'
+import type { MapRef } from './mapRef'
+import { useLayerPanel } from './useLayerPanel'
+
+vi.mock('@/lib/maplibre', () => ({}))
+
+interface Layer {
+  id: string
+  type: string
+  source: string
+  layout: { visibility?: string }
+  paint: Record<string, unknown>
+}
+
+/** A map that keeps its layers in order and refuses broken sources and layers. */
+function fakeMap() {
+  const sources = new Map<string, object>()
+  let layers: Layer[] = []
+  const byId = (id: string) => layers.find(layer => layer.id === id)
+  const insert = (layer: Layer, before?: string) => {
+    const at = before ? layers.findIndex(({ id }) => id === before) : layers.length
+    if (at < 0) throw new Error(`no layer ${before}`)
+    layers.splice(at, 0, layer)
+  }
+  const map = {
+    getLayersOrder: () => layers.map(({ id }) => id),
+    getStyle: () => ({ layers }),
+    getLayer: byId,
+    addLayer: vi.fn((layer: Layer, before?: string) => {
+      if (!('broken' in layer.paint)) insert({ ...layer }, before)
+    }),
+    removeLayer: (id: string) => {
+      layers = layers.filter(layer => layer.id !== id)
+    },
+    moveLayer: (id: string, before?: string) => {
+      const layer = byId(id)!
+      layers = layers.filter(other => other !== layer)
+      insert(layer, before)
+    },
+    setLayoutProperty: (id: string, _: string, visibility: string) => {
+      byId(id)!.layout.visibility = visibility
+    },
+    setPaintProperty: (id: string, name: string, value: unknown) => {
+      byId(id)!.paint[name] = value
+    },
+    getSource: (id: string) => sources.get(id),
+    addSource: vi.fn((id: string, source: object) => {
+      if (!('broken' in source)) sources.set(id, source)
+    }),
+    removeSource: (id: string) => {
+      if (layers.some(layer => layer.source === id)) throw new Error('source in use')
+      sources.delete(id)
+    },
+  }
+  return {
+    map,
+    sources,
+    byId,
+    order: () => layers.map(({ id }) => id),
+    /** A new base map: everything else is gone. */
+    reset: (...ids: string[]) => {
+      sources.clear()
+      layers = ids.map(id => ({ id, type: 'line', source: 'base', layout: {}, paint: {} }))
+    },
+  }
+}
+
+const instance = (id: number, extra: Partial<MapLayer> = {}): MapLayer => ({
+  id,
+  key: `style-${id}`,
+  role: 'overlay',
+  name: `Style ${id}`,
+  source_kind: 'vector_style',
+  style_url: `https://maps.example.org/${id}.json`,
+  default_opacity: 100,
+  scope: 'instance',
+  is_system: false,
+  enabled: true,
+  sort_order: id,
+  proxy_through_backend: false,
+  labels_peaks: false,
+  created_at: '',
+  updated_at: '',
+  ...extra,
+})
+const own = (id: number, extra: Partial<UserMapLayer> = {}) => instance(id, extra) as unknown as UserMapLayer
+
+const line = (id: string, paint = {}) => ({ id, type: 'line', source: 'data', 'source-layer': id, paint })
+const styleOf = (name: string, layers: object[]) => ({
+  version: 8,
+  sources: { data: { type: 'vector', url: `https://tiles.example.org/${name}.json` } },
+  layers,
+})
+
+describe('overlays on the main map', () => {
+  let answers: Record<string, () => Response | Promise<Response>>
+  beforeEach(() => {
+    localStorage.clear()
+    const json = (value: object) => () => new Response(JSON.stringify(value))
+    answers = {
+      1: json(styleOf('one', [line('a', { 'line-opacity': 0.5 }), line('b')])),
+      2: json(styleOf('two', [line('a')])),
+    }
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => answers[/(\d+)\.json$/.exec(url)![1]]()),
+    )
+  })
+  afterEach(() => {
+    onlineManager.setOnline(true)
+    focusManager.setFocused(undefined)
+    vi.unstubAllGlobals()
+  })
+
+  function setup({
+    catalog = [],
+    mine = [],
+    caps = {},
+  }: {
+    catalog?: MapLayer[]
+    mine?: UserMapLayer[]
+    caps?: object
+  }) {
+    const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity } } })
+    // The cache tells the page of a change with a delay.
+    const change = (key: string[], value: unknown) =>
+      act(async () => {
+        client.setQueryData(key, value)
+        await new Promise(resolve => setTimeout(resolve))
+      })
+    const setLayers = (layers: MapLayer[]) => change(['map-layers'], { layers, system_visibility: {} })
+    const setOwn = (layers: UserMapLayer[]) => change(['user-map-layers', 'anon'], layers)
+    client.setQueryData(['capabilities'], caps)
+    client.setQueryData(['map-layers'], { layers: catalog, system_visibility: {} })
+    client.setQueryData(['user-map-layers', 'anon'], mine)
+    const fake = fakeMap()
+    fake.reset('land', 'heatmap-lines')
+    const mapRef = { current: fake.map } as unknown as MapRef
+    const { result, rerender } = renderHook(version => useLayerPanel(mapRef, version), {
+      initialProps: 1,
+      wrapper: ({ children }: { children: ReactNode }) => (
+        <QueryClientProvider client={client}>
+          <MemoryRouter>
+            <ModalProvider>{children}</ModalProvider>
+          </MemoryRouter>
+        </QueryClientProvider>
+      ),
+    })
+    const panel = () => result.current.panel
+    const arrange = () => reconcileMapLayerOrder(mapRef.current!, result.current.applyOrder)
+    /** How often a layer with a coverage map was added. */
+    const addedCoverage = () => fake.map.addLayer.mock.calls.filter(([{ id }]) => id.startsWith('coverage-')).length
+    return { ...fake, addedCoverage, client, panel, rerender, setLayers, setOwn, arrange }
+  }
+
+  const A1 = 'user-user-overlay-1:a'
+  const B1 = 'user-user-overlay-1:b'
+  const A2 = 'user-user-overlay-2:a'
+
+  it('keeps two styles with the same names apart and removes one without a trace', async () => {
+    const { sources, order, setOwn } = setup({ mine: [own(1), own(2)] })
+    await waitFor(() => expect(order()).toHaveLength(5))
+    expect([...sources]).toEqual([
+      ['user-user-overlay-1:data', { type: 'vector', url: 'https://tiles.example.org/one.json' }],
+      ['user-user-overlay-2:data', { type: 'vector', url: 'https://tiles.example.org/two.json' }],
+    ])
+    await setOwn([own(2)])
+    expect(order()).not.toContain(A1)
+    expect(order()).not.toContain(B1)
+    expect([...sources.keys()]).toEqual(['user-user-overlay-2:data'])
+    await setOwn([own(2, { enabled: false })])
+    expect(order()).toEqual(['land', 'heatmap-lines'])
+    expect(sources.size).toBe(0)
+  })
+
+  it('moves all layers of an own overlay together', async () => {
+    const { order, panel, arrange } = setup({ mine: [own(1), own(2)] })
+    await waitFor(() => expect(order()).toEqual(['land', A2, A1, B1, 'heatmap-lines']))
+    act(() => panel().onMoveTo('user-2', 'user-1'))
+    arrange()
+    expect(order()).toEqual(['land', A1, B1, A2, 'heatmap-lines'])
+    act(() => panel().onChangeZone('user-1', 'above'))
+    arrange()
+    expect(order()).toEqual(['land', A2, 'heatmap-lines', A1, B1])
+  })
+
+  it('keeps the order of the lower zone when the user has put places of Skadia into it', async () => {
+    const { map, order, panel, arrange } = setup({ mine: [own(2)] })
+    await waitFor(() => expect(order()).toContain(A2))
+    map.addLayer({ id: 'pois-layer', type: 'circle', source: 'base', layout: {}, paint: {} })
+    act(() => panel().onChangeZone('amenities', 'below'))
+    act(() => panel().onMoveTo('user-2', 'amenities'))
+    for (const _ of ['first', 'again']) {
+      arrange()
+      expect(order()).toEqual(['land', 'pois-layer', A2, 'heatmap-lines'])
+    }
+  })
+
+  it('keeps the order of the lower zone when newer coverage maps are loaded', async () => {
+    const { map, order, panel, arrange, client, addedCoverage } = setup({ caps: { coverage_tiles: true } })
+    act(() => panel().onMoveTo('amenities', null, 'below'))
+    map.addLayer({ id: 'pois-layer', type: 'circle', source: 'base', layout: {}, paint: {} })
+    arrange()
+    const before = order()
+    expect(before[1]).toBe('pois-layer')
+    const added = addedCoverage()
+    act(() => client.setQueryData(['coverage-info'], { buildTimestamp: '2031-05-01T00:00:00Z' }))
+    await waitFor(() => expect(addedCoverage()).toBeGreaterThan(added))
+    expect(order()).toEqual(before)
+  })
+
+  it('multiplies the opacity of the style with the one of the user', async () => {
+    const { byId, map, panel, setOwn } = setup({ mine: [own(1, { default_opacity: 80 })] })
+    await waitFor(() => expect(byId(A1)?.paint).toEqual({ 'line-opacity': 0.4 }))
+    expect(byId(B1)?.paint).toEqual({ 'line-opacity': 0.8 })
+    act(() => panel().onLiveOpacityPreview!(1, 50))
+    await waitFor(() => expect(byId(A1)?.paint).toEqual({ 'line-opacity': 0.25 }))
+    await setOwn([own(1, { default_opacity: 100 })])
+    expect(byId(B1)?.paint).toEqual({ 'line-opacity': 1 })
+    expect(map.addSource).toHaveBeenCalledTimes(1)
+  })
+
+  it('leaves the map alone when only the name of an overlay changes', async () => {
+    const { map, order, setOwn } = setup({ mine: [own(1)] })
+    await waitFor(() => expect(order()).toContain(A1))
+    map.addLayer.mockClear()
+    await setOwn([own(1, { name: 'New name' })])
+    expect(map.addLayer).not.toHaveBeenCalled()
+  })
+
+  it('loads an overlay of the instance once it is switched on and keeps it for the session', async () => {
+    const { byId, order, panel } = setup({ catalog: [instance(1), instance(2)] })
+    expect(fetch).not.toHaveBeenCalled()
+    act(() => panel().onToggleSystemOverlay('style-1', true))
+    expect(panel().overlayStatus['instance-style-1'].loading).toBe(true)
+    await waitFor(() => expect(byId('instance-style-1:a')?.layout.visibility).toBe('visible'))
+    act(() => panel().onSetSystemOverlayOpacity('style-1', 50))
+    expect(byId('instance-style-1:a')?.paint).toEqual({ 'line-opacity': 0.25 })
+    act(() => panel().onToggleSystemOverlay('style-1', false))
+    expect(byId('instance-style-1:b')?.layout.visibility).toBe('none')
+    act(() => panel().onToggleSystemOverlay('style-1', true))
+    expect(byId('instance-style-1:b')?.layout.visibility).toBe('visible')
+    expect(fetch).toHaveBeenCalledTimes(1)
+    expect(order()).toEqual(['land', 'instance-style-1:a', 'instance-style-1:b', 'heatmap-lines'])
+  })
+
+  it('keeps the overlays of the instance in their order below all others, whichever loads first', async () => {
+    const raster = instance(3, { source_kind: 'raster_tiles', url_template: 'https://t.example.org/{z}/{x}/{y}.png' })
+    const { order, panel, setLayers } = setup({ catalog: [instance(1), instance(2), raster], mine: [own(1)] })
+    await waitFor(() => expect(order()).toEqual(['land', 'instance-style-3', A1, B1, 'heatmap-lines']))
+    act(() => panel().onToggleSystemOverlay('style-2', true))
+    await waitFor(() => expect(order()).toContain('instance-style-2:a'))
+    act(() => panel().onToggleSystemOverlay('style-1', true))
+    await waitFor(() => expect(order()).toContain('instance-style-1:a'))
+    const [one, two, three] = [
+      ['instance-style-1:a', 'instance-style-1:b'],
+      ['instance-style-2:a'],
+      ['instance-style-3'],
+    ]
+    expect(order()).toEqual(['land', ...one, ...two, ...three, A1, B1, 'heatmap-lines'])
+    await setLayers([instance(2, { sort_order: 0 }), { ...raster, sort_order: 1 }, instance(1, { sort_order: 2 })])
+    expect(order()).toEqual(['land', ...two, ...three, ...one, A1, B1, 'heatmap-lines'])
+  })
+
+  it('puts an overlay of the instance below the activities while a route is planned', async () => {
+    const { order, panel, reset } = setup({ catalog: [instance(2)] })
+    reset('land', 'heatmap-lines', 'route-planner-line-casing')
+    act(() => panel().onToggleSystemOverlay('style-2', true))
+    await waitFor(() =>
+      expect(order()).toEqual(['land', 'instance-style-2:a', 'heatmap-lines', 'route-planner-line-casing']),
+    )
+  })
+
+  it.each([
+    ['without activities', []],
+    ['below the fog', ['terra-fog-ring-0']],
+  ])('keeps the own overlays in their order %s, whichever loads first', async (_, foreground) => {
+    let answer: (response: Response) => void = () => {}
+    answers[1] = () => new Promise(resolve => (answer = resolve))
+    const { order, reset, panel, arrange } = setup({ mine: [own(1), own(2)] })
+    reset('land', ...foreground)
+    await waitFor(() => expect(order()).toContain(A2))
+    answer(new Response(JSON.stringify(styleOf('one', [line('a')]))))
+    await waitFor(() => expect(order()).toEqual(['land', A2, A1, ...foreground]))
+    act(() => panel().onMoveTo('user-2', 'user-1'))
+    arrange()
+    expect(order()).toEqual(['land', A1, A2, ...foreground])
+  })
+
+  it('changes a raster overlay in place and replaces it only for another address', async () => {
+    const raster = (extra: Partial<UserMapLayer>) =>
+      own(1, { source_kind: 'raster_tiles', url_template: 'https://t.example.org/{z}/{x}/{y}.png', ...extra })
+    const { byId, map, order, setOwn, sources } = setup({ mine: [raster({})] })
+    const id = 'user-user-overlay-1'
+    await waitFor(() => expect(order()).toContain(id))
+    await setOwn([raster({ default_opacity: 50 })])
+    expect(byId(id)?.paint).toEqual({ 'raster-opacity': 0.5 })
+    expect(map.addSource).toHaveBeenCalledTimes(1)
+    await setOwn([raster({ url_template: 'https://new.example.org/{z}/{x}/{y}.png' })])
+    expect(sources.get(id)).toMatchObject({ tiles: ['https://new.example.org/{z}/{x}/{y}.png'] })
+    expect(order().filter(layer => layer === id)).toHaveLength(1)
+    await setOwn([raster({ min_zoom: 9, max_zoom: 8 })])
+    expect(order()).not.toContain(id)
+    expect(sources.size).toBe(0)
+  })
+
+  it('hides an overlay at no opacity', async () => {
+    const { byId, panel } = setup({ mine: [own(1)] })
+    await waitFor(() => expect(byId(A1)?.layout.visibility).toBe('visible'))
+    act(() => panel().onLiveOpacityPreview!(1, 0))
+    await waitFor(() => expect(byId(A1)?.layout.visibility).toBe('none'))
+    act(() => panel().onLiveOpacityPreview!(1, 5))
+    await waitFor(() => expect(byId(A1)?.layout.visibility).toBe('visible'))
+  })
+
+  it('names the reason when the map refuses everything, and does not try again on its own', async () => {
+    const broken = { ...styleOf('one', [line('a')]), sources: { data: { type: 'vector', tiles: ['/t'], broken: 1 } } }
+    answers[1] = () => new Response(JSON.stringify(broken))
+    const { map, panel, setOwn } = setup({ mine: [own(1)] })
+    const status = () => panel().overlayStatus['user-user-overlay-1']
+    await waitFor(() => expect(status().problem).toBe('nothing_left'))
+    act(() => panel().onLiveOpacityPreview!(1, 50))
+    await setOwn([own(1, { default_opacity: 40 })])
+    expect(map.addSource).toHaveBeenCalledTimes(1)
+    // The count belongs to the old address.
+    answers[2] = () => new Response('', { status: 403 })
+    await setOwn([own(1, { style_url: 'https://maps.example.org/2.json' })])
+    await waitFor(() => expect(status()).toMatchObject({ problem: 'refused', otherLayers: 0 }))
+  })
+
+  it('says at once that a style cannot be loaded and tries again when the network is back', async () => {
+    onlineManager.setOnline(false)
+    answers[1] = () => Promise.reject(new TypeError('Failed to fetch'))
+    const { order, panel } = setup({ mine: [own(1)] })
+    await waitFor(() => expect(panel().overlayStatus['user-user-overlay-1'].problem).toBe('unreachable'))
+    act(() => focusManager.setFocused(false))
+    act(() => focusManager.setFocused(true))
+    expect(fetch).toHaveBeenCalledTimes(1)
+    answers[1] = answers[2]
+    act(() => onlineManager.setOnline(true))
+    await waitFor(() => expect(order()).toContain(A1))
+  })
+
+  it('puts the overlays back after a change of the base map without loading the style again', async () => {
+    const { order, reset, rerender, sources } = setup({ catalog: [instance(2)], mine: [own(1)] })
+    await waitFor(() => expect(order()).toContain(A1))
+    reset('sea', 'heatmap-lines')
+    rerender(2)
+    await waitFor(() => expect(order()).toEqual(['sea', A1, B1, 'heatmap-lines']))
+    expect([...sources.keys()]).toEqual(['user-user-overlay-1:data'])
+    expect(fetch).toHaveBeenCalledTimes(1)
+  })
+
+  it('draws the new style after a change of its address', async () => {
+    const { order, setOwn, sources } = setup({ mine: [own(1)] })
+    await waitFor(() => expect(order()).toContain(B1))
+    await setOwn([own(1, { style_url: 'https://maps.example.org/2.json' })])
+    await waitFor(() => expect(order()).toEqual(['land', A1, 'heatmap-lines']))
+    expect([...sources.values()]).toEqual([{ type: 'vector', url: 'https://tiles.example.org/two.json' }])
+  })
+
+  it('reports what is missing, and a style that fails does not affect the others', async () => {
+    answers[1] = () => new Response('', { status: 403 })
+    const layers = [line('a'), line('b', { broken: true }), { ...line('names'), type: 'symbol' }]
+    answers[2] = () => new Response(JSON.stringify(styleOf('two', layers)))
+    const { order, panel, setOwn } = setup({ mine: [own(1), own(2)] })
+    await waitFor(() => expect(order()).toEqual(['land', A2, 'heatmap-lines']))
+    expect(panel().overlayStatus).toEqual({
+      'user-user-overlay-1': { loading: false, problem: 'refused', missing: [], otherLayers: 0 },
+      // The map itself refuses the layer with the error.
+      'user-user-overlay-2': { loading: false, problem: null, missing: ['labels'], otherLayers: 1 },
+    })
+    // Switching it off and on tries again.
+    answers[1] = () => new Response(JSON.stringify(styleOf('one', [line('a')])))
+    await setOwn([own(1, { enabled: false }), own(2)])
+    await setOwn([own(1), own(2)])
+    await waitFor(() => expect(order()).toEqual(['land', A2, A1, 'heatmap-lines']))
+  })
+})

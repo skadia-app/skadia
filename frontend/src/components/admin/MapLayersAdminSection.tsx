@@ -23,6 +23,7 @@ import ImageryIndexField from '@/components/ImageryIndexField'
 import MapAddressField from '@/components/MapAddressField'
 import MapProxyField from '@/components/MapProxyField'
 import MapSecretField from '@/components/MapSecretField'
+import VectorOverlayHint from '@/components/VectorOverlayHint'
 import MapServiceField from '@/components/MapServiceField'
 import MapTemplateField from '@/components/MapTemplateField'
 import MapTileFields from '@/components/MapTileFields'
@@ -347,7 +348,7 @@ function LayerModal({ layer, capabilityKeys, labels, onClose, onSaved }: LayerMo
             <input
               id="layer-modal-style-url"
               disabled={shipped}
-              aria-describedby={fixedHint ?? 'layer-modal-style-url-empty'}
+              aria-describedby={fixedHint ?? 'layer-modal-style-url-empty layer-modal-overlay-hint'}
               type="url"
               required
               aria-invalid={addressMissing(form)}
@@ -356,6 +357,7 @@ function LayerModal({ layer, capabilityKeys, labels, onClose, onSaved }: LayerMo
               placeholder="https://example.com/style.json"
               className="w-full rounded-md border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 px-3 py-1.5 text-sm focus:outline-none focus:ring-1 focus:ring-accent-DEFAULT disabled:opacity-50"
             />
+            <VectorOverlayHint id="layer-modal-overlay-hint" form={form} />
             <p id="layer-modal-style-url-empty" role="status" className="text-xs text-red-500 dark:text-red-400">
               {addressMissing(form) && labels.fieldUrlEmptyHint}
             </p>
