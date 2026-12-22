@@ -19,3 +19,20 @@ async def test_resting_hr_changepoints_read_the_daily_value(conn):
     found = await detect_changepoints(conn, uid, "resting_hr")
 
     assert len(found) == 1
+
+
+async def test_training_load_changepoints_cover_all_sports(conn):
+    """The load over all sports is steady; the rows of single sports are not part of the series."""
+    uid = await seed_user(conn)
+    await conn.execute(
+        """
+        INSERT INTO pmc_daily (user_id, date, ctl, sport_group)
+        SELECT $1::uuid, (NOW() AT TIME ZONE 'UTC')::date - d, ctl, sport
+          FROM generate_series(1, 90) d
+          CROSS JOIN LATERAL (VALUES (50 + d % 3, '__combined__'),
+                                     (CASE WHEN d < 40 THEN 45 ELSE 5 END, 'cycling')) r(ctl, sport)
+        """,
+        uid,
+    )
+
+    assert await detect_changepoints(conn, uid, "ctl") == []

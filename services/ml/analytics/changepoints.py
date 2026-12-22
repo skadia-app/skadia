@@ -60,7 +60,7 @@ async def detect_changepoints(
         rows = await pool.fetch(
             """
             SELECT date, ctl AS value_num FROM pmc_daily
-            WHERE user_id = $1 AND date >= $2 AND ctl IS NOT NULL
+            WHERE user_id = $1 AND date >= $2 AND sport_group = '__combined__' AND ctl IS NOT NULL
             ORDER BY date
             """,
             user_id,

@@ -32,14 +32,19 @@ var dailySeriesSQL = map[string]string{
 		  AND day > (now() AT TIME ZONE $3)::date - $2::int
 		  AND spo2_pct > 0
 		GROUP BY day`,
-	"tss": `
-		SELECT date::text, tss
+	"tss": combinedLoadSQL("tss"),
+	"atl": combinedLoadSQL("atl"),
+	"ctl": combinedLoadSQL("ctl"),
+}
+
+// combinedLoadSQL reads the load over all sports. The table also holds a row per
+// sport for the same day.
+func combinedLoadSQL(column string) string {
+	return `
+		SELECT date::text, ` + column + `
 		FROM pmc_daily
-		WHERE user_id = $1 AND date > (now() AT TIME ZONE $3)::date - $2::int AND tss IS NOT NULL`,
-	"atl": `
-		SELECT date::text, atl
-		FROM pmc_daily
-		WHERE user_id = $1 AND date > (now() AT TIME ZONE $3)::date - $2::int AND atl IS NOT NULL`,
+		WHERE user_id = $1 AND date > (now() AT TIME ZONE $3)::date - $2::int
+		  AND sport_group = '__combined__' AND ` + column + ` IS NOT NULL`
 }
 
 // fetchDailySeries returns the values of a metric by calendar day for the last

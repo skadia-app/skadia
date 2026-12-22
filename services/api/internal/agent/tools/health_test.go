@@ -341,3 +341,25 @@ func TestRecordHealthMetricReportsHRVDayValue(t *testing.T) {
 		}
 	}
 }
+
+func TestGetTrainingLoadCoversAllSports(t *testing.T) {
+	pool := testdb.Open(t)
+	userID := "00000000-0000-0000-0000-0000000aa207"
+	insertToolTestUser(t, pool, userID, "agent-training-load")
+	clearToolTestRows(t, pool, "pmc_daily", userID)
+	if _, err := pool.Exec(t.Context(), `
+		INSERT INTO pmc_daily (user_id, date, ctl, atl, sport_group) VALUES
+		($1, CURRENT_DATE, 50, 60, '__combined__'), ($1, CURRENT_DATE, 20, 60, 'running')`, userID); err != nil {
+		t.Fatal(err)
+	}
+	load, err := getTrainingLoad(t.Context(), pool, userID, getTrainingLoadArgs{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rows := load["pmc_data"].([]map[string]any); len(rows) != 1 || rows[0]["ctl"] != 50.0 {
+		t.Errorf("pmc_data = %v, want only the combined row", rows)
+	}
+	if acwr := load["current"].(map[string]any)["acwr"]; acwr != 1.2 {
+		t.Errorf("acwr = %v, want 1.2", acwr)
+	}
+}

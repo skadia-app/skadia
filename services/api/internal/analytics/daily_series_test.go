@@ -125,6 +125,29 @@ func TestComputeCorrelationsReadsDailyValues(t *testing.T) {
 	t.Errorf("no correlation between sleep and HRV in %+v", got)
 }
 
+func TestComputeProjectionUsesCombinedLoad(t *testing.T) {
+	db := &database.DB{Pool: testdb.Open(t)}
+	uid := seriesUser(t, db)
+	seriesExec(t, db, `
+		INSERT INTO pmc_daily (user_id, date, ctl, sport_group)
+		SELECT $1::uuid, (now() AT TIME ZONE 'Pacific/Kiritimati')::date - d, CASE sport WHEN '__combined__' THEN 60 - d ELSE 5 END, sport
+		FROM generate_series(1, 20) d, unnest(ARRAY['__combined__', 'cycling', 'running']) sport`, uid)
+	if err := ComputeProjection(t.Context(), db, uid); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := db.GetAnalyticsCache(t.Context(), uid, projectionCacheKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got ProjectionResult
+	if err := json.Unmarshal(raw, &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.DataPoints != 20 || got.CurrentCTL == nil || *got.CurrentCTL != 59 || *got.Slope != 1 {
+		t.Errorf("projection = %s, want 20 days rising by 1 to 59", raw)
+	}
+}
+
 func TestDailySeriesQueriesRun(t *testing.T) {
 	db := &database.DB{Pool: testdb.Open(t)}
 	uid := seriesUser(t, db)
