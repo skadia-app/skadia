@@ -514,6 +514,62 @@ func TestSegmentsHandlerParityExplicitQueryParsing(t *testing.T) {
 	}
 }
 
+func TestNewSegmentsArePrivateAndListedForTheirCreator(t *testing.T) {
+	pool := fusionTestPool(t)
+	h := newTestHandler(t, pool)
+	r := chi.NewRouter()
+	r.Get("/api/v1/segments", h.ListSegments)
+	r.Post("/api/v1/segments", h.CreateSegment)
+	shutdown.Shutdown(time.Millisecond)
+	t.Cleanup(shutdown.Reset)
+
+	userID := insertTestUser(t, pool)
+	otherID := insertTestUser(t, pool)
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), `DELETE FROM segments WHERE created_by = $1`, userID)
+	})
+	list := func(viewerID, query string) []model.Segment {
+		t.Helper()
+		rec := performSegmentRequest(t, r, http.MethodGet, "/api/v1/segments?limit=-1&course_kinds=line,checkpoint_sequence&"+query, "", viewerID)
+		var result model.ListSegmentsResult
+		if err := json.Unmarshal(rec.Body.Bytes(), &result); err != nil || rec.Code != http.StatusOK {
+			t.Fatalf("list status = %d, error = %v", rec.Code, err)
+		}
+		return result.Segments
+	}
+
+	for name, geometry := range map[string]string{
+		"line": `"geojson_track":"{\"type\":\"LineString\",\"coordinates\":[[8,49],[8.001,49.001]]}"`,
+		"checkpoints": `"course_kind":"checkpoint_sequence","controls":[
+			{"sequence_index":0,"role":"start","primitive":"point","geometry_shape":"point","geometry":{"type":"Point","coordinates":[8,49]},"hit_radius_m":30,"required":true},
+			{"sequence_index":1,"role":"finish","primitive":"point","geometry_shape":"point","geometry":{"type":"Point","coordinates":[8.02,49.02]},"hit_radius_m":30,"required":true}
+		]`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			rec := performSegmentRequest(t, r, http.MethodPost, "/api/v1/segments", `{"name":"default `+name+`",`+geometry+`}`, userID)
+			if rec.Code != http.StatusCreated {
+				t.Fatalf("create status = %d; body: %s", rec.Code, rec.Body.String())
+			}
+			var segment model.Segment
+			if err := json.Unmarshal(rec.Body.Bytes(), &segment); err != nil {
+				t.Fatal(err)
+			}
+			if segment.Visibility != "private" {
+				t.Errorf("visibility = %q, want private", segment.Visibility)
+			}
+			if !segmentListContains(list(userID, "ridden_or_own=true"), segment.ID) {
+				t.Error("the creator does not see the new segment before the first ride")
+			}
+			if segmentListContains(list(userID, "completed_only=true"), segment.ID) {
+				t.Error("completed_only lists a segment without efforts")
+			}
+			if segmentListContains(list(otherID, "ridden_or_own=true"), segment.ID) {
+				t.Error("another account sees the private segment")
+			}
+		})
+	}
+}
+
 func TestSegmentSharedVisibilityHandlersEnforceAccessScope(t *testing.T) {
 	pool := fusionTestPool(t)
 	h := newTestHandler(t, pool)

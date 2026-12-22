@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"strings"
 
 	"github.com/jackc/pgx/v5"
 
@@ -120,10 +119,7 @@ func (db *DB) createSegmentTx(ctx context.Context, tx pgx.Tx, userID string, cre
 	if create.ElevationKind != nil {
 		elevationKind = *create.ElevationKind
 	}
-	visibility := strings.TrimSpace(create.Visibility)
-	if visibility == "" {
-		visibility = "public"
-	}
+	visibility := model.SegmentVisibilityOrDefault(create.Visibility)
 	if err := validateSegmentAccessScopeForOwner(ctx, tx, visibility, create.AccessScopeID, userID); err != nil {
 		return nil, err
 	}

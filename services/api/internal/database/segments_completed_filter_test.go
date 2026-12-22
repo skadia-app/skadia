@@ -562,3 +562,33 @@ func TestListSegmentsRiddenOrOwn(t *testing.T) {
 		}
 	})
 }
+
+func TestNewSegmentsArePrivateByDefault(t *testing.T) {
+	db, userID := activitiesParentTestDB(t)
+	ctx := t.Context()
+	segment, err := db.CreateSegment(ctx, userID, &model.SegmentCreate{
+		Name: "default-line", SportGroup: "bike", SegmentType: "standard",
+		GeoJSONTrack: `{"type":"LineString","coordinates":[[7,47],[7.001,47.001]]}`,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	course, err := db.CreateCheckpointCourse(ctx, userID, &model.CheckpointCourseCreate{
+		Name: "default-controls", SportGroup: "bike",
+		Controls: []model.CheckpointControl{
+			checkpointPoint(0, model.CheckpointControlStart, 11, 45, 30),
+			checkpointPoint(1, model.CheckpointControlFinish, 11.01, 45.01, 30),
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = db.Pool.Exec(context.Background(), "DELETE FROM segments WHERE id = ANY($1::uuid[])", []string{segment.ID, course.ID})
+	})
+	for _, created := range []*model.Segment{segment, course} {
+		if created.Visibility != "private" {
+			t.Errorf("%s: visibility = %q, want private", created.Name, created.Visibility)
+		}
+	}
+}

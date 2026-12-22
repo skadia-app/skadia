@@ -1,7 +1,9 @@
 package model
 
 import (
+	"cmp"
 	"encoding/json"
+	"strings"
 	"time"
 
 	"github.com/skadia-app/skadia/services/api/internal/sport"
@@ -42,6 +44,15 @@ type Segment struct {
 	TrackGeoJSON *string `json:"track_geojson,omitempty" db:"track_geojson"`
 }
 
+// DefaultSegmentVisibility applies to new segments and checkpoint courses
+// without a chosen visibility.
+const DefaultSegmentVisibility = "private"
+
+// SegmentVisibilityOrDefault returns the chosen visibility of a new segment.
+func SegmentVisibilityOrDefault(visibility string) string {
+	return cmp.Or(strings.TrimSpace(visibility), DefaultSegmentVisibility)
+}
+
 type SegmentCreate struct {
 	Name              string              `json:"name"`
 	SportGroup        string              `json:"sport_group"`
@@ -53,7 +64,7 @@ type SegmentCreate struct {
 	TerrainType       string              `json:"terrain_type"`
 	ClimbType         string              `json:"climb_type"`
 	ElevationKind     *string             `json:"elevation_kind,omitempty"`
-	Visibility        string              `json:"visibility,omitempty"`         // "public" | "private" | "shared"; default "public"
+	Visibility        string              `json:"visibility,omitempty"`         // "public" | "private" | "shared"; empty = DefaultSegmentVisibility
 	AccessScopeID     *string             `json:"access_scope_id,omitempty"`    // required for shared, forbidden for public/private
 	AllowedPredicates []sport.Predicate   `json:"allowed_predicates,omitempty"` // nil = legacy match-all inside stored sport_group; [] = none; entries = tuple predicates
 	Bidirectional     *bool               `json:"bidirectional,omitempty"`      // nil = use sport-group default

@@ -28,7 +28,6 @@ export interface SegmentMetadata {
   difficultyColor: 'blue' | 'red' | 'black' | null
   bidirectional: boolean
   userEditedBidirectional: boolean
-  isPublic: boolean
   visibility: SegmentVisibility
   accessScopeId?: string | null
   climbType?: ClimbType
@@ -364,7 +363,6 @@ export function SegmentSidebar(props: SegmentSidebarProps) {
               const visibility = e.target.value as SegmentVisibility
               onMetaChange({
                 visibility,
-                isPublic: visibility === 'public',
                 accessScopeId: visibility === 'shared' ? (meta.accessScopeId ?? null) : null,
               })
             }}

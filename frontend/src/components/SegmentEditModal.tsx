@@ -99,7 +99,7 @@ export default function SegmentEditModal({ segment: initialSegment, onClose }: P
   const [climbType, setClimbType] = useState<ClimbType>(initialClimbType)
   const [climbTypeTouched, setClimbTypeTouched] = useState(false)
 
-  const [visibility, setVisibility] = useState<SegmentVisibility>(initialSegment.visibility ?? 'public')
+  const [visibility, setVisibility] = useState<SegmentVisibility>(initialSegment.visibility)
   const [accessScopeId, setAccessScopeId] = useState<string | null>(initialSegment.access_scope_id ?? null)
   const [allowedSportTypes, setAllowedSportTypes] = useState<string[] | null>(() => {
     if (initialSegment.allowed_predicates != null) {
