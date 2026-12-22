@@ -508,7 +508,7 @@ func layerAddressErrorCode(err error, fallback string) string {
 		return form.Code
 	}
 	switch {
-	case errors.Is(err, ErrPrivateIPBlocked), errors.Is(err, ErrIPv6ULABlocked), errors.Is(err, ErrBlockedHostname):
+	case errors.Is(err, ErrPrivateIPBlocked), errors.Is(err, ErrBlockedHostname):
 		return "private_address_blocked"
 	case errors.Is(err, ErrHostResolutionFailed):
 		return "host_resolution_failed"

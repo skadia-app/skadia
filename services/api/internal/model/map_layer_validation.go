@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/netip"
 	"net/url"
 	"regexp"
 	"slices"
@@ -12,16 +13,15 @@ import (
 	"time"
 
 	"github.com/microcosm-cc/bluemonday"
+
+	"github.com/skadia-app/skadia/services/api/internal/outbound"
 )
 
 // Sentinel errors returned by ValidateURLTemplate. Callers should use errors.Is.
 var (
 	// ErrPrivateIPBlocked is returned when blockPrivateIPs=true and the URL resolves
-	// to an RFC1918, loopback, or link-local address.
+	// to an address in mapLayerBlocked.
 	ErrPrivateIPBlocked = errors.New("tile-URL on private network address blocked")
-	// ErrIPv6ULABlocked is returned when blockPrivateIPs=true and the URL resolves
-	// to an IPv6 ULA address (fc00::/7).
-	ErrIPv6ULABlocked = errors.New("tile-URL on IPv6 ULA blocked")
 	// ErrStyleURLTooLong is returned when style_url exceeds 2048 chars (DB CHECK).
 	ErrStyleURLTooLong = errors.New("style_url too long (max 2048)")
 	// ErrStyleURLEmpty is returned when style_url is required but empty.
@@ -255,20 +255,17 @@ func parseLayerURL(address string) (*url.URL, error) {
 	return u, nil
 }
 
-// checkIPBlocked returns the appropriate sentinel error for a private/loopback/
-// link-local/ULA address, or nil if the IP is publicly routable.
+// mapLayerBlocked holds the classes a map layer address must not lead to.
+// The browser loads the map, not the server, so shared addresses stay allowed:
+// that is how it reaches a map server in a VPN. A NAT64 address leads through
+// the network of the browser too, so the IPv4 address inside it does not count.
+const mapLayerBlocked = outbound.Invalid | outbound.Unspecified | outbound.Loopback |
+	outbound.LinkLocal | outbound.Metadata | outbound.Private | outbound.Multicast
+
 func checkIPBlocked(ip net.IP) error {
-	if ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() ||
-		ip.IsPrivate() || ip.IsUnspecified() || ip.IsInterfaceLocalMulticast() {
-		return ErrPrivateIPBlocked
-	}
-	// IPv6 ULA (fc00::/7) — not covered by IsPrivate in all Go versions; double-check.
-	if ip4 := ip.To4(); ip4 == nil && len(ip) == 16 && (ip[0]&0xfe) == 0xfc {
-		return ErrIPv6ULABlocked
-	}
-	// 0.0.0.0/8 — Go's IsUnspecified covers only the bare 0.0.0.0; explicitly
-	// reject the rest of the /8 ("this network").
-	if ip4 := ip.To4(); ip4 != nil && ip4[0] == 0 {
+	// An unreadable address becomes the zero address, which is Invalid.
+	addr, _ := netip.AddrFromSlice(ip)
+	if mapLayerBlocked.Contain(addr) {
 		return ErrPrivateIPBlocked
 	}
 	return nil
@@ -307,7 +304,7 @@ func lookupName(host string) string {
 
 // blockPrivateHost is the SSRF gatekeeper used by both validators when
 // blockPrivateIPs=true. It rejects:
-//  1. IP literals in private/loopback/link-local/ULA/0.0.0.0/8 ranges.
+//  1. IP literals in mapLayerBlocked.
 //  2. Hostnames in the exact-match blockedHostnames list (covers DNS-lying cases).
 //  3. Hostnames that resolve via DNS to any blocked address (any A/AAAA record).
 //
@@ -366,8 +363,8 @@ func blockResolvedHost(ctx context.Context, host string, lookup HostLookup) erro
 // ValidateStyleURL checks a vector_style / protomaps_offline style document URL.
 // Accepted shapes:
 //   - same-origin relative path beginning with "/api/v1/" (e.g. "/api/v1/tiles/style.json")
-//   - absolute https URL (plain http: ErrHTTPSRequired); for blockPrivateIPs=true, IP-literal hosts in the
-//     RFC1918 / loopback / link-local / ULA ranges are rejected (SSRF defense).
+//   - absolute https URL (plain http: ErrHTTPSRequired); for blockPrivateIPs=true, hosts are
+//     checked like in ValidateURLTemplate (SSRF defense).
 //
 // The 2048-char limit mirrors the DB CHECK constraint.
 func ValidateStyleURL(ctx context.Context, s string, blockPrivateIPs bool) error {

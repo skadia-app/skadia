@@ -1,11 +1,16 @@
 package llmwire
 
 import (
+	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
 func TestIsBlockedLLMIP(t *testing.T) {
@@ -81,5 +86,46 @@ func TestSSRFProtectedHTTPClientDoesNotFollowRedirects(t *testing.T) {
 	}
 	if targetCalled {
 		t.Fatal("redirect target was called despite CheckRedirect guard")
+	}
+}
+
+// The public client constructor applies the policy before resolving a host.
+func TestSSRFProtectedHTTPClientAppliesThePolicy(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		allowed string
+		blocked bool
+	}{
+		{"default policy", "", true},
+		{"explicit endpoint", "ollama:12345", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			policy, err := model.ParseLLMEndpointAllowlist(tc.allowed)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var lookups atomic.Int32
+			stop := errors.New("test resolver reached")
+			policy = policy.WithLookupHost(func(_ context.Context, host string) ([]string, error) {
+				lookups.Add(1)
+				if host != "ollama" {
+					t.Errorf("lookup host = %q, want ollama", host)
+				}
+				return nil, stop
+			})
+			client := NewSSRFProtectedHTTPClientWithPolicy(0, policy)
+			defer client.CloseIdleConnections()
+			resp, err := client.Get("http://ollama:12345/v1/models")
+			if resp != nil {
+				resp.Body.Close()
+			}
+			if tc.blocked {
+				if !errors.Is(err, model.ErrLLMEndpointBlocked) || lookups.Load() != 0 {
+					t.Fatalf("err = %v, lookups = %d; want blocked without lookup", err, lookups.Load())
+				}
+			} else if !errors.Is(err, stop) || lookups.Load() != 1 {
+				t.Fatalf("err = %v, lookups = %d; want the single fake resolver error", err, lookups.Load())
+			}
+		})
 	}
 }
