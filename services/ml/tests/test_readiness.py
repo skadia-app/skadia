@@ -493,6 +493,19 @@ async def test_load_sleep_short_duration(conn):
     assert f.missing_reason == "stale"
 
 
+async def test_load_sleep_without_stages(conn):
+    uid = await seed_user(conn)
+    await _insert_sleep(conn, uid, score=80, hours_ago_end=2.0)
+    await conn.execute(
+        """UPDATE health_sleep SET deep_seconds = NULL, light_seconds = NULL, rem_seconds = NULL
+            WHERE user_id = $1::uuid""",
+        uid,
+    )
+    f = await _load_sleep_factor(conn, uid, "UTC")
+    assert not f.missing
+    assert f.value == 80
+
+
 async def test_load_training_load_no_data(conn):
     uid = await seed_user(conn)
     # No pmc_daily row at all → no_data

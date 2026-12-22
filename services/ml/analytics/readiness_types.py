@@ -22,7 +22,7 @@ MFR_FACTOR_COL = {
     "training_load": "acwr_pct",
 }
 
-# Sleep minimum recorded duration (deep+light+rem ≥ 4h)
+# Sleep minimum recorded duration (health_sleep_seconds ≥ 4h)
 SLEEP_MIN_RECORDED_SECONDS = 4 * 3600
 
 # Canonical set of reason strings used in missing_factors entries.

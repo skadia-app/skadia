@@ -158,45 +158,22 @@ type SleepAnalyticsPoint struct {
 
 // GetSleepAnalytics returns sleep metrics per day for the given time range.
 func (db *DB) GetSleepAnalytics(ctx context.Context, userID string, from, to time.Time) ([]SleepAnalyticsPoint, error) {
-	rows, err := db.Pool.Query(ctx, `
-		SELECT
-			calendar_date::text,
-			CASE
-				WHEN (COALESCE(deep_seconds,0) + COALESCE(light_seconds,0) + COALESCE(rem_seconds,0)) > 0
-				THEN (COALESCE(deep_seconds,0) + COALESCE(light_seconds,0) + COALESCE(rem_seconds,0)) / 60
-				ELSE NULL
-			END AS duration_min,
-			score_overall,
-			CASE WHEN COALESCE(deep_seconds,0) + COALESCE(light_seconds,0) + COALESCE(rem_seconds,0) > 0
-				THEN deep_seconds * 100.0 / NULLIF(deep_seconds + light_seconds + rem_seconds, 0)
-				ELSE NULL
-			END AS deep_sleep_pct,
-			CASE WHEN COALESCE(deep_seconds,0) + COALESCE(light_seconds,0) + COALESCE(rem_seconds,0) > 0
-				THEN rem_seconds * 100.0 / NULLIF(deep_seconds + light_seconds + rem_seconds, 0)
-				ELSE NULL
-			END AS rem_sleep_pct
-		FROM health_sleep
-		WHERE user_id = $1
-		  AND calendar_date BETWEEN $2::date AND $3::date
-		ORDER BY calendar_date
-	`, userID, from.Format("2006-01-02"), to.Format("2006-01-02"))
+	nights, err := db.GetHealthSleep(ctx, userID, from.Format(time.DateOnly), to.Format(time.DateOnly))
 	if err != nil {
 		return nil, fmt.Errorf("get sleep analytics: %w", err)
 	}
-	defer rows.Close()
-
-	var result []SleepAnalyticsPoint
-	for rows.Next() {
-		var p SleepAnalyticsPoint
-		if err := rows.Scan(&p.Date, &p.DurationMin, &p.ScoreOverall, &p.DeepSleepPct, &p.RemSleepPct); err != nil {
-			return nil, fmt.Errorf("scan sleep analytics: %w", err)
+	result := make([]SleepAnalyticsPoint, len(nights))
+	for i, n := range nights {
+		result[i] = SleepAnalyticsPoint{Date: n.CalendarDate, DurationMin: wholeMinutes(n.SleepSeconds), ScoreOverall: n.ScoreOverall}
+		// Shares need every stage.
+		if n.DeepSeconds != nil && n.LightSeconds != nil && n.RemSeconds != nil {
+			if total := *n.DeepSeconds + *n.LightSeconds + *n.RemSeconds; total > 0 {
+				result[i].DeepSleepPct = new(float64(*n.DeepSeconds) * 100 / float64(total))
+				result[i].RemSleepPct = new(float64(*n.RemSeconds) * 100 / float64(total))
+			}
 		}
-		result = append(result, p)
 	}
-	if result == nil {
-		result = []SleepAnalyticsPoint{}
-	}
-	return result, rows.Err()
+	return result, nil
 }
 
 // WeightPoint is a single body-weight measurement for analytics.
@@ -300,45 +277,23 @@ func (db *DB) healthMetricFromHRV(ctx context.Context, userID string, from, to t
 	return buildMetricFromPoints(points, "hrv_rmssd", "ms"), nil
 }
 
-// healthMetricsFromSleep reads duration and score together, retaining each metric's
-// own sparse series. A score-only row must not become a zero-duration point.
+// healthMetricsFromSleep builds the series of the sleep duration and of the
+// sleep score. A night without one of them has no point in that series.
 func (db *DB) healthMetricsFromSleep(ctx context.Context, userID string, from, to time.Time) (duration, score *HealthMetric, err error) {
-	rows, err := db.Pool.Query(ctx, `
-		SELECT
-			calendar_date::text,
-			CASE WHEN deep_seconds IS NOT NULL OR light_seconds IS NOT NULL OR rem_seconds IS NOT NULL
-				THEN ((COALESCE(deep_seconds,0) + COALESCE(light_seconds,0) + COALESCE(rem_seconds,0)) / 60.0)::float
-			END,
-			score_overall::float
-		FROM health_sleep
-		WHERE user_id = $1
-		  AND calendar_date BETWEEN $2::date AND $3::date
-		  AND (deep_seconds IS NOT NULL OR light_seconds IS NOT NULL OR rem_seconds IS NOT NULL OR score_overall IS NOT NULL)
-		ORDER BY calendar_date
-	`, userID, from.Format("2006-01-02"), to.Format("2006-01-02"))
+	nights, err := db.GetHealthSleep(ctx, userID, from.Format(time.DateOnly), to.Format(time.DateOnly))
 	if err != nil {
 		return nil, nil, err
 	}
-	defer rows.Close()
-	var durationPoints, scorePoints []HealthMetricPoint
-	for rows.Next() {
-		var date string
-		var durationMin, scoreOverall *float64
-		if err := rows.Scan(&date, &durationMin, &scoreOverall); err != nil {
-			return nil, nil, fmt.Errorf("scan sleep metrics: %w", err)
+	var durations, scores []HealthMetricPoint
+	for _, n := range nights {
+		if n.SleepSeconds != nil {
+			durations = append(durations, HealthMetricPoint{Date: n.CalendarDate, Value: float64(*n.SleepSeconds) / 60})
 		}
-		if durationMin != nil {
-			durationPoints = append(durationPoints, HealthMetricPoint{Date: date, Value: *durationMin})
-		}
-		if scoreOverall != nil {
-			scorePoints = append(scorePoints, HealthMetricPoint{Date: date, Value: *scoreOverall})
+		if n.ScoreOverall != nil {
+			scores = append(scores, HealthMetricPoint{Date: n.CalendarDate, Value: float64(*n.ScoreOverall)})
 		}
 	}
-	if err := rows.Err(); err != nil {
-		return nil, nil, err
-	}
-	return buildMetricFromPoints(durationPoints, "sleep_duration", "min"),
-		buildMetricFromPoints(scorePoints, "sleep_score", "pts"), nil
+	return buildMetricFromPoints(durations, "sleep_duration", "min"), buildMetricFromPoints(scores, "sleep_score", "pts"), nil
 }
 
 // healthMetricFromWeight builds a HealthMetric from the weight entries.

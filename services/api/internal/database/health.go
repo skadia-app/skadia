@@ -232,6 +232,14 @@ type HealthContext struct {
 	RestingHR        *int     `json:"resting_hr,omitempty"`
 }
 
+// wholeMinutes converts seconds to minutes, rounded down.
+func wholeMinutes(seconds *int) *int {
+	if seconds == nil {
+		return nil
+	}
+	return new(*seconds / 60)
+}
+
 // GetHealthContextForActivity returns health context (sleep, HRV, resting HR)
 // from the night/morning before the given activity start time.
 func (db *DB) GetHealthContextForActivity(ctx context.Context, userID, activityID string, activityStartedAt time.Time) (*HealthContext, error) {
@@ -247,21 +255,18 @@ func (db *DB) GetHealthContextForActivity(ctx context.Context, userID, activityI
 	}
 	prevDate := day.AddDate(0, 0, -1).Format(time.DateOnly)
 
-	// Sleep: prefer the sleep record on activityDate, fall back to previous night.
-	// Duration = (sleep_end_utc - sleep_start_utc) in minutes.
-	row := db.Pool.QueryRow(ctx, `
-		SELECT
-			EXTRACT(EPOCH FROM (sleep_end_utc - sleep_start_utc))::int / 60,
-			score_overall,
-			deep_seconds / 60,
-			rem_seconds / 60
-		FROM health_sleep
-		WHERE user_id = $1
-		  AND calendar_date = ANY($2::date[])
-		ORDER BY calendar_date DESC
-		LIMIT 1
-	`, userID, []string{activityDate, prevDate})
-	_ = row.Scan(&hc.SleepDurationMin, &hc.SleepScore, &hc.DeepSleepMin, &hc.RemSleepMin)
+	// Sleep: the night of activityDate, else the one before.
+	nights, err := db.GetHealthSleep(ctx, userID, prevDate, activityDate)
+	if err != nil {
+		return nil, err
+	}
+	if len(nights) > 0 {
+		night := nights[len(nights)-1]
+		hc.SleepDurationMin = wholeMinutes(night.SleepSeconds)
+		hc.SleepScore = night.ScoreOverall
+		hc.DeepSleepMin = wholeMinutes(night.DeepSeconds)
+		hc.RemSleepMin = wholeMinutes(night.RemSeconds)
+	}
 
 	// HRV: value of the day from readings before the activity start, else of
 	// the previous day.
@@ -292,7 +297,7 @@ func (db *DB) GetHealthContextForActivity(ctx context.Context, userID, activityI
 		return nil, fmt.Errorf("get resting heart rate of the activity day: %w", err)
 	}
 
-	if hc.SleepDurationMin == nil && hc.HrvRmssd == nil && hc.RestingHR == nil {
+	if hc.SleepDurationMin == nil && hc.SleepScore == nil && hc.HrvRmssd == nil && hc.RestingHR == nil {
 		return nil, nil
 	}
 	return hc, nil

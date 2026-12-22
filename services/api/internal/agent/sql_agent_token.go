@@ -531,6 +531,9 @@ var allowedSQLFunctions = map[string]bool{
 	"to_tsvector": true, "plainto_tsquery": true, "websearch_to_tsquery": true, "phraseto_tsquery": true,
 	"ts_rank": true, "ts_rank_cd": true, "ts_headline": true,
 
+	// Skadia rules
+	"health_sleep_seconds": true,
+
 	// Null / conditional helpers
 	"coalesce": true, "nullif": true, "greatest": true, "least": true,
 	"num_nulls": true, "num_nonnulls": true,

@@ -36,6 +36,8 @@ export interface HealthSleep {
   light_seconds: number | null
   rem_seconds: number | null
   awake_seconds: number | null
+  /** Time asleep. A night without stages counts from falling asleep to waking. */
+  sleep_seconds: number | null
   score_overall: number | null
   score_quality: number | null
   score_duration: number | null

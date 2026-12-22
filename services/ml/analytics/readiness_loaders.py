@@ -133,9 +133,8 @@ async def _load_sleep_factor(conn, user_id: str, user_tz: str) -> FactorInput:
         """
         SELECT calendar_date,
                score_overall,
-               COALESCE(deep_seconds, 0)
-                 + COALESCE(light_seconds, 0)
-                 + COALESCE(rem_seconds, 0) AS recorded_s,
+               health_sleep_seconds(deep_seconds, light_seconds, rem_seconds,
+                                    sleep_start_utc, sleep_end_utc) AS recorded_s,
                sleep_end_utc,
                EXTRACT(EPOCH FROM (NOW() - sleep_end_utc)) / 3600.0 AS age_h
           FROM health_sleep

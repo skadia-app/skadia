@@ -10,7 +10,7 @@ vi.mock('@/providers/UserProvider', () => ({ useUser: () => ({ locale: 'en', uni
 vi.mock('@/api/stats', () => ({ fetchPMC: async () => [] }))
 vi.mock('@/api/health', () => ({
   fetchHealthDailySummary: async () => [],
-  fetchHealthSleep: async () => [],
+  fetchHealthSleep: async () => [{ calendar_date: format(new Date(), 'yyyy-MM-dd'), sleep_seconds: 27_000 }],
   fetchHealthHRV: async () => [],
 }))
 vi.mock('@/api/activities', () => ({
@@ -36,4 +36,16 @@ it('adds moving time to the week and falls back to duration only for absent move
     </QueryClientProvider>,
   )
   expect(await screen.findByText('1:20')).toBeTruthy()
+})
+
+it('shows the time asleep of a night without stages', async () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  render(
+    <QueryClientProvider client={client}>
+      <MemoryRouter>
+        <CalendarPage />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  )
+  expect(await screen.findByText('7.5h')).toBeTruthy()
 })

@@ -156,10 +156,13 @@ func (db *DB) GetLatestHealthDailySummary(ctx context.Context, userID string) (*
 	return dailySummaryRecords.latest(ctx, db, userID)
 }
 
+// SleepSecondsSQL is the time asleep of a row of health_sleep, NULL if unknown.
+const SleepSecondsSQL = `health_sleep_seconds(deep_seconds, light_seconds, rem_seconds, sleep_start_utc, sleep_end_utc)`
+
 var sleepRecords = healthRows[model.HealthSleep]{
 	table: "health_sleep", key: "calendar_date", window: dayWindow,
 	columns: `user_id, ` + healthDay + `, sleep_start_utc, sleep_end_utc,
-		deep_seconds, light_seconds, rem_seconds, awake_seconds,
+		deep_seconds, light_seconds, rem_seconds, awake_seconds, ` + SleepSecondsSQL + `,
 		score_overall, score_quality, score_duration, score_deep, score_rem,
 		respiration_avg, awake_count, restless_moments, avg_sleep_stress,
 		source_type, extra_data,
@@ -169,7 +172,7 @@ var sleepRecords = healthRows[model.HealthSleep]{
 	fields: func(s *model.HealthSleep) []any {
 		return []any{
 			&s.UserID, &s.CalendarDate, &s.SleepStartUTC, &s.SleepEndUTC,
-			&s.DeepSeconds, &s.LightSeconds, &s.RemSeconds, &s.AwakeSeconds,
+			&s.DeepSeconds, &s.LightSeconds, &s.RemSeconds, &s.AwakeSeconds, &s.SleepSeconds,
 			&s.ScoreOverall, &s.ScoreQuality, &s.ScoreDuration, &s.ScoreDeep, &s.ScoreRem,
 			&s.RespirationAvg, &s.AwakeCount, &s.RestlessMoments, &s.AvgSleepStress,
 			&s.SourceType, &s.ExtraData,

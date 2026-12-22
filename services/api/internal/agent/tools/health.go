@@ -224,7 +224,7 @@ func getHealthHRV(ctx context.Context, pool *pgxpool.Pool, userID, zone string, 
 func getHealthSleep(ctx context.Context, pool *pgxpool.Pool, userID string, since time.Time) (map[string]any, error) {
 	data, err := queryRowsFromPoolForUser(ctx, pool, userID, `
 		SELECT calendar_date AS date,
-		       (COALESCE(deep_seconds, 0) + COALESCE(light_seconds, 0) + COALESCE(rem_seconds, 0)) AS total_sleep_s,
+		       `+database.SleepSecondsSQL+` AS total_sleep_s,
 		       deep_seconds, light_seconds, rem_seconds, awake_seconds, score_overall AS score
 		FROM health_sleep
 		WHERE user_id = $1::uuid AND calendar_date >= $2
@@ -233,23 +233,27 @@ func getHealthSleep(ctx context.Context, pool *pgxpool.Pool, userID string, sinc
 		return nil, err
 	}
 	normalizeDateFields(data, "date")
-	var scoreTotal float64
-	var sleepTotal float64
-	for _, row := range data {
-		scoreTotal += numberValue(row["score"])
-		sleepTotal += numberValue(row["total_sleep_s"])
-	}
-	var avgScore any
-	var avgTotalH any
-	if len(data) > 0 {
-		avgScore = math.Round((scoreTotal/float64(len(data)))*10) / 10
-		avgTotalH = math.Round((sleepTotal/3600.0/float64(len(data)))*10) / 10
-	}
 	return map[string]any{
 		"data":        data,
-		"avg_score":   avgScore,
-		"avg_total_h": avgTotalH,
+		"avg_score":   averageOf(data, "score", 1),
+		"avg_total_h": averageOf(data, "total_sleep_s", 3600),
 	}, nil
+}
+
+// averageOf returns the mean of one column in the given unit, rounded to one
+// decimal. Rows without a value do not count; nil if none has one.
+func averageOf(rows []map[string]any, column string, unit float64) any {
+	var total, count float64
+	for _, row := range rows {
+		if row[column] != nil {
+			total += numberValue(row[column])
+			count++
+		}
+	}
+	if count == 0 {
+		return nil
+	}
+	return math.Round(total/unit/count*10) / 10
 }
 
 func getTrainingLoad(ctx context.Context, pool *pgxpool.Pool, userID string, args getTrainingLoadArgs) (map[string]any, error) {

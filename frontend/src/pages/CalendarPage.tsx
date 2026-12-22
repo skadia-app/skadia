@@ -700,9 +700,7 @@ function DayCell({
   const hrv = healthHRV ? readHrvEntry(healthHRV) : null
 
   // Task 5: Sleep duration in hours
-  const sleepH = healthSleep
-    ? ((healthSleep.deep_seconds ?? 0) + (healthSleep.light_seconds ?? 0) + (healthSleep.rem_seconds ?? 0)) / 3600
-    : null
+  const sleepH = healthSleep?.sleep_seconds != null ? healthSleep.sleep_seconds / 3600 : null
 
   return (
     <td

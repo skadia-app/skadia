@@ -75,6 +75,7 @@ type HealthSleep struct {
 	LightSeconds       *int         `json:"light_seconds"`
 	RemSeconds         *int         `json:"rem_seconds"`
 	AwakeSeconds       *int         `json:"awake_seconds"`
+	SleepSeconds       *int         `json:"sleep_seconds"` // time asleep, derived on read
 	ScoreOverall       *int         `json:"score_overall"`
 	ScoreQuality       *int         `json:"score_quality"`
 	ScoreDuration      *int         `json:"score_duration"`
