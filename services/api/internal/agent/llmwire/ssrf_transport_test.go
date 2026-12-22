@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -88,28 +89,43 @@ func TestSSRFProtectedHTTPClientDoesNotFollowRedirects(t *testing.T) {
 	}
 }
 
-// The client connects only where the configured policy allows it.
+// The public client constructor applies the policy before resolving a host.
 func TestSSRFProtectedHTTPClientAppliesThePolicy(t *testing.T) {
-	// A benchmark address is restricted by default, and hardly any server has one.
 	for _, tc := range []struct {
+		name    string
 		allowed string
 		blocked bool
 	}{
-		{"", true},
-		{"llm.example:8000", false},
+		{"default policy", "", true},
+		{"explicit endpoint", "ollama:12345", false},
 	} {
-		policy, err := model.ParseLLMEndpointAllowlist(tc.allowed)
-		if err != nil {
-			t.Fatal(err)
-		}
-		client := NewSSRFProtectedHTTPClientWithPolicy(20*time.Millisecond, policy.WithLookupHost(
-			func(context.Context, string) ([]string, error) { return []string{"198.18.0.1"}, nil }))
-		resp, err := client.Get("http://llm.example:8000/v1/models")
-		if err == nil {
-			resp.Body.Close()
-		}
-		if errors.Is(err, model.ErrLLMEndpointBlocked) != tc.blocked {
-			t.Errorf("allowed %q: err = %v, want blocked = %v", tc.allowed, err, tc.blocked)
-		}
+		t.Run(tc.name, func(t *testing.T) {
+			policy, err := model.ParseLLMEndpointAllowlist(tc.allowed)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var lookups atomic.Int32
+			stop := errors.New("test resolver reached")
+			policy = policy.WithLookupHost(func(_ context.Context, host string) ([]string, error) {
+				lookups.Add(1)
+				if host != "ollama" {
+					t.Errorf("lookup host = %q, want ollama", host)
+				}
+				return nil, stop
+			})
+			client := NewSSRFProtectedHTTPClientWithPolicy(0, policy)
+			defer client.CloseIdleConnections()
+			resp, err := client.Get("http://ollama:12345/v1/models")
+			if resp != nil {
+				resp.Body.Close()
+			}
+			if tc.blocked {
+				if !errors.Is(err, model.ErrLLMEndpointBlocked) || lookups.Load() != 0 {
+					t.Fatalf("err = %v, lookups = %d; want blocked without lookup", err, lookups.Load())
+				}
+			} else if !errors.Is(err, stop) || lookups.Load() != 1 {
+				t.Fatalf("err = %v, lookups = %d; want the single fake resolver error", err, lookups.Load())
+			}
+		})
 	}
 }
