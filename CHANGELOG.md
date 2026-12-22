@@ -12,7 +12,8 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - Map layers can use map services (WMS) and tile servers that count rows from the bottom (TMS) or use quadkeys. The layer form translates addresses copied from other map programs, explains why an address cannot be used and can load a tile to test it.
 - A map layer with raster tiles can be limited to the area it covers, so no tiles are requested outside of it, and can use tiles of 512 pixels. The API fields are `tile_size` and `bounds_west`, `bounds_south`, `bounds_east` and `bounds_north`; the four sides are set or cleared together. Exports and imports keep them.
 - Activity details show the device timer separately from duration and moving time when the recording provides an exact value. A stopped timer can read zero. An unknown timer stays hidden.
-- Garmin imports link all recorded gear to an activity with a single sport, such as a bike and shoes. The item that fits the sport best becomes the main gear, and every item counts the activity once in its usage. Main gear you chose yourself stays. Multisport activities receive no gear from the export.
+- Garmin imports link all recorded gear to an activity with a single sport, such as a bike and shoes. The item that fits the sport best becomes the main gear, and every item counts the activity once in its usage. Main gear you chose yourself stays.
+- Garmin activity imports use the activity type from Garmin Connect to fill in a missing subtype, such as mountain biking, and the electric, indoor and virtual settings of new activities. Virtual activities are left out of the heatmap. If the recording and Garmin Connect name different sports or subtypes, the import queue asks which one is right. Existing activities keep their sport unless they have none, and the queue only asks about real contradictions, never about a sport you chose yourself.
 
 ### Changed
 
@@ -56,6 +57,13 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - The reprocessing page shows how many activities could only be processed in part because their original file is missing, and which steps were skipped.
 - Strava imports check privacy zones before importing activities. An unreadable or ambiguous zone file, including one that lists the same address with different areas, stops the import. Existing zones with the same name stay unchanged.
 - Garmin and Strava export jobs show localized errors with the affected item number where available. Export, hot folder, upload and URL history entries omit source names. Strava imports also report gear files they cannot read.
+- Garmin course imports find courses in the current and older export layouts, keep distinct courses that share a name when course IDs are missing, recognize road cycling courses and store named course waypoints, also from FIT files. GPX exports contain them, but the route planner does not show them yet. Courses you imported earlier do not receive waypoints afterwards.
+- A sport question you have answered does not come back when you import the same Garmin, Strava or Komoot activity again.
+- Recalculating activities from their original file keeps the subtype and the electric, indoor and virtual settings that a connected service added.
+- Importing a route with elevation data again recognizes the identical route right away.
+- Garmin activity imports find the Garmin Connect ID of multisport recordings and of files whose start time differs slightly from the export summary. Recordings of two devices on the same ride stay separate. Only an unambiguous recording receives the summary’s ID, gear and activity type.
+- Garmin imports of multisport activities respect the date filter, link the recorded gear to each leg, also to legs without gear when you import them again, and no longer store another copy of files that were already imported.
+- Scanning a Garmin export counts the activities you already have correctly.
 - Hot folder, upload and URL imports report file, storage and download failures. URL downloads return HTTP 502 for upstream failures and HTTP 413 for files over 100 MiB.
 - `POST /api/v1/upload/media` returns HTTP 413 instead of 400 for files that are too large. Uploading an export returns HTTP 503 when the server cannot reserve storage for it, instead of reporting an invalid archive.
 - Multipart restore uploads cannot start after expiry. Cleanup of expired uploads leaves started imports untouched and retains failed cleanup attempts for retry.

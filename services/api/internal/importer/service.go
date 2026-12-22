@@ -968,17 +968,27 @@ func (s *Service) processDuplicate(ctx context.Context, userID, id string, data 
 	if existing == nil || existing.UserID != userID {
 		return nil, pgx.ErrNoRows
 	}
-	result := &ActivityResult{ActivityID: id, Status: "skipped"}
+	result := &ActivityResult{ActivityID: id, Status: "skipped", Stored: existing}
 	if meta.ParentID != "" && (existing.ParentID == nil || *existing.ParentID != meta.ParentID) {
 		return nil, fmt.Errorf("session belongs to a different recording")
+	}
+	fusionResult, err := s.DB.IsFusionResult(ctx, userID, id)
+	if err != nil {
+		return nil, fmt.Errorf("check fusion result: %w", err)
+	}
+	if fusionResult {
+		result.ProtectedRecording = true
+		return result, nil
 	}
 	// An individual export identifies the child, never the whole recording.
 	// Keep its original, platform IDs and membership intact, even on replace.
 	if meta.ParentID == "" && existing.ParentID != nil {
+		result.ProtectedRecording = true
 		return result, nil
 	}
 	if meta.ParentID == "" && existing.SportType == "multisport" {
 		if existing.ImportPendingHash == nil || *existing.ImportPendingHash != data.FileHash {
+			result.ProtectedRecording = true
 			return result, nil
 		}
 		standalone, err := s.DB.IsStandaloneImport(ctx, userID, id)
@@ -986,6 +996,7 @@ func (s *Service) processDuplicate(ctx context.Context, userID, id string, data 
 			return nil, fmt.Errorf("check standalone recording: %w", err)
 		}
 		if !standalone {
+			result.ProtectedRecording = true
 			return result, nil
 		}
 	}
@@ -1040,7 +1051,7 @@ func (s *Service) processDuplicate(ctx context.Context, userID, id string, data 
 			return nil, fmt.Errorf("compare stream richness: %w", err)
 		}
 		if richness <= 0 {
-			count, err := EnrichActivity(ctx, s.DB, id, existing, data)
+			count, err := enrichActivity(ctx, s.DB, id, existing, data, meta.PreserveExistingSport)
 			if err != nil {
 				return nil, fmt.Errorf("enrich duplicate: %w", err)
 			}
@@ -1052,7 +1063,7 @@ func (s *Service) processDuplicate(ctx context.Context, userID, id string, data 
 		}
 		result.Status = "enriched"
 	}
-	if err := s.replaceActivityLocked(ctx, existing, data); err != nil {
+	if err := s.replaceActivityLocked(ctx, existing, data, meta.PreserveExistingSport); err != nil {
 		return nil, fmt.Errorf("replace activity %s: %w", id, err)
 	}
 	result.PostProcessRequired = true

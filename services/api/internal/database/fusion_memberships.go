@@ -59,6 +59,16 @@ func DeleteFusionMembershipsForMerged(ctx context.Context, tx pgx.Tx, mergedID s
 	return err
 }
 
+// IsFusionResult reports whether this account's activity is a derived result.
+// Original recordings remain eligible even when they are fusion sources.
+func (db *DB) IsFusionResult(ctx context.Context, userID, activityID string) (bool, error) {
+	var result bool
+	err := db.Pool.QueryRow(ctx, `SELECT EXISTS (
+		SELECT 1 FROM activity_fusion_memberships
+		WHERE user_id = $1 AND merged_id = $2)`, userID, activityID).Scan(&result)
+	return result, err
+}
+
 // GetFusionMembershipsForMerged returns all memberships for a merged activity.
 func (db *DB) GetFusionMembershipsForMerged(ctx context.Context, mergedID string) ([]FusionMembership, error) {
 	return getFusionMembershipsForMergedOnQuerier(ctx, db.Pool, mergedID)

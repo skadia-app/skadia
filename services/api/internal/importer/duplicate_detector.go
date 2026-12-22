@@ -100,18 +100,18 @@ func checkTier1(ctx context.Context, db *database.DB, userID string, fileBytes [
 				if c.ParentID != nil && !sameLegDuration(c, data) {
 					continue
 				}
-				existingStreams, err := db.GetStreams(ctx, c.ID)
+				existingStreams, err := db.GetActivityGPSStream(ctx, c.ID)
 				if err != nil {
 					return nil, fmt.Errorf("load duplicate candidate: %w", err)
 				}
-				trackExisting := extractLatLng(existingStreams)
-				if len(trackExisting) < 10 {
+				// A trimmed display start must not make a later ride on the
+				// same route look like the original. Untrimmed candidates keep
+				// their existing tolerance for a delayed first GPS fix.
+				if len(existingStreams) > 0 && existingStreams[0].Time.Before(c.StartedAt) &&
+					!sameRecordingGPSStart(data.Streams, existingStreams) {
 					continue
 				}
-				// A partial route is a fusion candidate. Identity requires
-				// 98% coverage within 10 m in both directions.
-				a, b := subsample(trackNew, 300), subsample(trackExisting, 300)
-				if overlapDirection(a, b, 10) >= 98 && overlapDirection(b, a, 10) >= 98 {
+				if sameRecordingGPS(trackNew, existingStreams) {
 					return &DuplicateMatch{
 						ExistingActivityID: c.ID,
 						Confidence:         "gps_identity",
@@ -123,6 +123,73 @@ func checkTier1(ctx context.Context, db *database.DB, userID string, fileBytes [
 	}
 
 	return nil, nil
+}
+
+// MatchesActivityRecording checks one already identified account-owned holder,
+// without using its edited display start to discover candidates. A hash that
+// identifies another original takes precedence over spatial resemblance.
+func MatchesActivityRecording(ctx context.Context, db *database.DB, userID, activityID string, fileBytes []byte, data *model.ActivityData) (bool, error) {
+	holder, err := db.GetActivity(ctx, activityID)
+	if err != nil || holder == nil || holder.UserID != userID {
+		return false, err
+	}
+	hash := fmt.Sprintf("%x", sha256.Sum256(fileBytes))
+	original, err := db.CheckDuplicate(ctx, userID, hash)
+	if err != nil {
+		return false, err
+	}
+	if original != nil {
+		return original.ID == activityID, nil
+	}
+	fusionResult, err := db.IsFusionResult(ctx, userID, activityID)
+	if err != nil || fusionResult {
+		return false, err
+	}
+	if data == nil || data.SportType == "multisport" || holder.SportType == "multisport" ||
+		(holder.ParentID != nil && !sameLegDuration(*holder, data)) {
+		return false, nil
+	}
+	track := extractLatLngFromData(data.Streams)
+	if len(track) < 10 {
+		// Without a matching original or GPS evidence, another export format
+		// may import separately. A timestamp or platform ID alone is not proof.
+		return false, nil
+	}
+	stored, err := db.GetActivityGPSStream(ctx, activityID)
+	if err != nil || len(stored) < 10 {
+		return false, err
+	}
+	return sameRecordingGPSStart(data.Streams, stored) && sameRecordingGPS(track, stored), nil
+}
+
+// Trimming changes the display window, not the original recording time.
+// Keep the normal timestamp tolerance; the same route later is not proof
+// of the same recording. Stored GPS points are ordered chronologically.
+func sameRecordingGPSStart(incoming []model.StreamPoint, stored []database.GPSStreamPoint) bool {
+	if len(stored) == 0 || stored[0].Time.IsZero() {
+		return false
+	}
+	var rawStart time.Time
+	for _, point := range incoming {
+		if point.Lat != nil && point.Lng != nil && (rawStart.IsZero() || point.Time.Before(rawStart)) {
+			rawStart = point.Time
+		}
+	}
+	return !rawStart.IsZero() && math.Abs(rawStart.Sub(stored[0].Time).Seconds()) <= 60
+}
+
+func sameRecordingGPS(incoming []LatLng, stored []database.GPSStreamPoint) bool {
+	if len(incoming) < 10 || len(stored) < 10 {
+		return false
+	}
+	existing := make([]LatLng, len(stored))
+	for i, point := range stored {
+		existing[i] = LatLng{Lat: point.Lat, Lng: point.Lng}
+	}
+	// A partial route is a fusion candidate. Identity requires 98% coverage
+	// within 10 m in both directions, not one route merely containing another.
+	a, b := subsample(incoming, 300), subsample(existing, 300)
+	return overlapDirection(a, b, 10) >= 98 && overlapDirection(b, a, 10) >= 98
 }
 
 // A legacy leg can report a duration that excludes long record gaps.
@@ -246,17 +313,6 @@ func loadFusionRoute(ctx context.Context, db *database.DB, userID, activityID st
 		}
 	}
 	return route, nil
-}
-
-// extractLatLng extrahiert lat/lng aus Streams (filtert nil).
-func extractLatLng(streams []model.StreamResponse) []LatLng {
-	out := make([]LatLng, 0, len(streams))
-	for _, s := range streams {
-		if s.Lat != nil && s.Lng != nil {
-			out = append(out, LatLng{Lat: *s.Lat, Lng: *s.Lng})
-		}
-	}
-	return out
 }
 
 // extractLatLngFromData extrahiert lat/lng aus geparsten StreamPoints (filtert nil).

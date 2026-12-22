@@ -38,6 +38,9 @@ type ReprocessInfo struct {
 	IsIndoor        bool
 	IsVirtual       bool
 	IsCommute       bool
+	// PlatformLinked marks activities a connected service knows by ID. Their
+	// sport can hold details the file lacks.
+	PlatformLinked bool
 }
 
 // GetActivityReprocessInfo loads the fields needed to re-parse an activity from S3 or ShadowFS.
@@ -105,7 +108,9 @@ func getActivityReprocessInfo(ctx context.Context, q Querier, activityID string)
 		        COALESCE(a.sport_type, ''), COALESCE(a.sub_type, ''),
 		        COALESCE(a.parsed_sport_type, ''), COALESCE(a.parsed_sub_type, ''),
 		        COALESCE(a.is_electric, false), COALESCE(a.is_indoor, false), COALESCE(a.is_virtual, false),
-		        COALESCE(a.is_commute, false)
+		        COALESCE(a.is_commute, false),
+		        COALESCE(a.garmin_activity_id, a.strava_activity_id, a.komoot_tour_id,
+		                 p.garmin_activity_id, p.strava_activity_id, p.komoot_tour_id) IS NOT NULL
 		 FROM activities a
 		 LEFT JOIN activities p ON p.id = a.parent_id AND p.user_id = a.user_id AND p.sport_type = 'multisport'
 		     AND NOT EXISTS (SELECT 1 FROM activity_fusion_memberships m WHERE m.source_id = a.id)
@@ -115,7 +120,8 @@ func getActivityReprocessInfo(ctx context.Context, q Querier, activityID string)
 		&info.ParentID, &info.ParentFileID, &info.ParentFileHash, &info.ParentFilename, &info.ImportPending, &info.TotalsUnavailable,
 		&info.SportType, &info.SubType,
 		&info.ParsedSportType, &info.ParsedSubType,
-		&info.IsElectric, &info.IsIndoor, &info.IsVirtual, &info.IsCommute)
+		&info.IsElectric, &info.IsIndoor, &info.IsVirtual, &info.IsCommute,
+		&info.PlatformLinked)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}

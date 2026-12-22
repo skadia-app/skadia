@@ -3,6 +3,147 @@ aliases:
 - raw: e_biking
   sport_type: cycling
   modifiers: {is_electric: true}
+- raw: e_bike
+  sport_type: cycling
+  modifiers: {is_electric: true}
+- raw: e_bike_fitness
+  sport_type: cycling
+  modifiers: {is_electric: true}
+- raw: e_bike_mountain
+  sport_type: cycling
+  sub_type: mountain
+  modifiers: {is_electric: true}
+- raw: e_bike_enduro
+  sport_type: cycling
+  sub_type: mountain
+  modifiers: {is_electric: true}
+- raw: e_gravel_cycling
+  sport_type: cycling
+  sub_type: gravel_cycling
+  modifiers: {is_electric: true}
+- raw: e_road_biking
+  sport_type: cycling
+  sub_type: road
+  modifiers: {is_electric: true}
+- raw: indoor_cycling
+  sport_type: cycling
+  sub_type: indoor_cycling
+  modifiers: {is_indoor: true}
+- raw: virtual_ride
+  sport_type: cycling
+  modifiers: {is_virtual: true}
+- raw: cyclocross
+  sport_type: cycling
+  sub_type: cyclocross
+- raw: downhill_biking
+  sport_type: cycling
+  sub_type: downhill
+- raw: recumbent_cycling
+  sport_type: cycling
+  sub_type: recumbent
+- raw: track_cycling
+  sport_type: cycling
+  sub_type: track_cycling
+- raw: hand_cycling
+  sport_type: cycling
+  sub_type: hand_cycling
+- raw: bmx
+  sport_type: cycling
+  sub_type: bmx
+- raw: mixed_surface_cycling
+  sport_type: cycling
+  sub_type: mixed_surface
+- raw: street_running
+  sport_type: running
+  sub_type: street
+- raw: track_running
+  sport_type: running
+  sub_type: track
+- raw: treadmill_running
+  sport_type: running
+  sub_type: treadmill
+  modifiers: {is_indoor: true}
+- raw: indoor_running
+  sport_type: running
+  sub_type: indoor_running
+  modifiers: {is_indoor: true}
+- raw: ultra_run
+  sport_type: running
+  sub_type: ultra
+- raw: obstacle_run
+  sport_type: running
+  sub_type: obstacle
+- raw: virtual_run
+  sport_type: running
+  modifiers: {is_virtual: true}
+- raw: casual_walking
+  sport_type: walking
+  sub_type: casual_walking
+- raw: speed_walking
+  sport_type: walking
+  sub_type: speed_walking
+- raw: indoor_walking
+  sport_type: walking
+  sub_type: indoor_walking
+  modifiers: {is_indoor: true}
+- raw: rucking
+  sport_type: hiking
+  sub_type: rucking
+- raw: lap_swimming
+  sport_type: swimming
+  sub_type: lap_swimming
+- raw: open_water_swimming
+  sport_type: swimming
+  sub_type: open_water
+- raw: climbing
+  sport_type: rock_climbing
+- raw: bouldering
+  sport_type: rock_climbing
+  sub_type: bouldering
+- raw: indoor_climbing
+  sport_type: rock_climbing
+  sub_type: indoor_climbing
+  modifiers: {is_indoor: true}
+- raw: resort_skiing
+  sport_type: alpine_skiing
+  sub_type: resort
+- raw: resort_skiing_snowboarding_ws
+  sport_type: alpine_skiing
+  sub_type: resort
+- raw: backcountry_skiing_snowboarding_ws
+  sport_type: backcountry_skiing
+- raw: cross_country_skiing_ws
+  sport_type: cross_country_skiing
+- raw: skate_skiing_ws
+  sport_type: cross_country_skiing
+  sub_type: skate_skiing
+- raw: resort_snowboarding
+  sport_type: snowboarding
+  sub_type: resort
+- raw: backcountry_snowboarding
+  sport_type: snowboarding
+  sub_type: backcountry
+- raw: snow_shoe_ws
+  sport_type: snowshoeing
+- raw: snowshoe_ws
+  sport_type: snowshoeing
+- raw: indoor_rowing
+  sport_type: rowing
+  sub_type: indoor_rowing
+  modifiers: {is_indoor: true}
+- raw: indoor_cardio
+  sport_type: training
+  sub_type: cardio_training
+  modifiers: {is_indoor: true}
+- raw: elliptical
+  sport_type: fitness_equipment
+  sub_type: elliptical
+- raw: stair_climbing
+  sport_type: fitness_equipment
+  sub_type: stair_climbing
+- raw: breathwork
+  sport_type: training
+  sub_type: breathing
 - raw: grinding
   sport_type: unknown
 - raw: motor_sports
@@ -29,6 +170,9 @@ aliases:
 - raw: cycling
   sport_type: cycling
 - raw: road_cycling
+  sport_type: cycling
+  sub_type: road
+- raw: road_biking
   sport_type: cycling
   sub_type: road
 - raw: mountain_biking

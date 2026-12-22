@@ -3,6 +3,7 @@ package handler
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -10,8 +11,6 @@ import (
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
-	"github.com/skadia-app/skadia/services/api/internal/model"
-	"github.com/skadia-app/skadia/services/api/internal/sport"
 )
 
 // invalidSportTupleCode marks a resolve request whose sport tuple is unknown
@@ -37,12 +36,6 @@ func (h *Handler) ResolveSportConflict(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Already resolved?
-	if !activity.SportConflictPending {
-		httputil.WriteJSON(w, http.StatusOK, map[string]string{"status": "already_resolved"})
-		return
-	}
-
 	var req resolveSportConflictRequest
 	if r.Body != nil {
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil && err != io.EOF {
@@ -52,44 +45,28 @@ func (h *Handler) ResolveSportConflict(w http.ResponseWriter, r *http.Request) {
 
 	var resolution *database.SportConflictResolution
 	if req.SportType != "" || req.IsElectric != nil || req.IsIndoor != nil || req.IsVirtual != nil {
-		rawSportType := req.SportType
-		rawSubType := req.SubType
-		if rawSportType == "" {
-			rawSportType = activity.SportType
-			rawSubType = derefSubType(activity.SubType)
-		}
-		tuple, patch, err := sport.NormalizeSelectableSportTuple(rawSportType, rawSubType)
-		if err != nil {
-			// Unknown or non-selectable tuple; the conflict stays pending.
-			httputil.WriteProblem(w, http.StatusBadRequest, "Bad Request", err.Error(), invalidSportTupleCode, r.URL.Path)
-			return
-		}
 		resolution = &database.SportConflictResolution{
-			SportType:  tuple.SportType,
-			SubType:    tuple.SubType,
-			IsElectric: firstBool(req.IsElectric, patch.IsElectric),
-			IsIndoor:   firstBool(req.IsIndoor, patch.IsIndoor),
-			IsVirtual:  req.IsVirtual,
+			SportType: req.SportType, SubType: req.SubType,
+			IsElectric: req.IsElectric, IsIndoor: req.IsIndoor, IsVirtual: req.IsVirtual,
 		}
 	}
-
-	// Resolve via DB method (TOCTOU-safe: WHERE sport_conflict_pending = true)
-	affected, err := h.DB.ResolveSportConflict(r.Context(), activityID, userID, resolution)
+	result, err := h.DB.ResolveSportConflictWithResult(r.Context(), activityID, userID, resolution)
+	if errors.Is(err, database.ErrInvalidSportConflictResolution) {
+		httputil.WriteProblem(w, http.StatusBadRequest, "Bad Request", err.Error(), invalidSportTupleCode, r.URL.Path)
+		return
+	}
 	if err != nil {
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to resolve conflict", r.URL.Path)
 		return
 	}
-	if !affected {
+	if !result.Resolved {
 		// Another request resolved first (TOCTOU)
 		httputil.WriteJSON(w, http.StatusOK, map[string]string{"status": "already_resolved"})
 		return
 	}
 
-	// Resolve queue entry (graceful if missing)
-	_ = h.DB.ResolveImportQueueByActivity(r.Context(), userID, activityID)
-
 	// Reprocess the activity if its sport changed.
-	if sportConflictResolutionChangesActivity(activity, resolution) {
+	if result.Changed {
 		// Create background_jobs entry so ActiveJobsIndicator shows progress
 		entityID := activityID
 		activityTitle := activityID
@@ -124,37 +101,4 @@ func (h *Handler) ResolveSportConflict(w http.ResponseWriter, r *http.Request) {
 	}
 
 	httputil.WriteJSON(w, http.StatusOK, map[string]string{"status": "resolved"})
-}
-
-func firstBool(preferred, fallback *bool) *bool {
-	if preferred != nil {
-		return preferred
-	}
-	return fallback
-}
-
-func derefSubType(v *string) string {
-	if v == nil {
-		return ""
-	}
-	return *v
-}
-
-func sportConflictResolutionChangesActivity(activity *model.Activity, resolution *database.SportConflictResolution) bool {
-	if activity == nil || resolution == nil {
-		return false
-	}
-	if resolution.SportType != activity.SportType || derefSubType(activity.SubType) != resolution.SubType {
-		return true
-	}
-	if resolution.IsElectric != nil && *resolution.IsElectric != activity.IsElectric {
-		return true
-	}
-	if resolution.IsIndoor != nil && *resolution.IsIndoor != activity.IsIndoor {
-		return true
-	}
-	if resolution.IsVirtual != nil && *resolution.IsVirtual != activity.IsVirtual {
-		return true
-	}
-	return false
 }

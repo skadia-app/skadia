@@ -199,16 +199,6 @@ func segmentMatchSportTupleForReprocess(data *model.ActivityData, activity *mode
 	return data.SportType, data.SubType
 }
 
-// sportCarriesNoInformation reports whether a parsed sport type is the
-// placeholder for a file without a usable activity type.
-func sportCarriesNoInformation(sportType string) bool {
-	switch sport.CanonicalSportTypeID(sportType) {
-	case "", sport.GenericSportType, sport.UnknownSportType:
-		return true
-	}
-	return false
-}
-
 // prepareReprocessSport reconciles the re-parsed sport with the stored sport
 // state and returns the sport tuple the activity carries after the reprocess.
 //
@@ -220,7 +210,8 @@ func sportCarriesNoInformation(sportType string) bool {
 // stored electric, indoor, virtual and commute flags are kept along with it.
 // data's tuple is written to parsed_sport_type/parsed_sub_type, and to
 // sport_type/sub_type when rewritesSport is true. A file with a sport is used
-// as parsed. A manually set sport is never used as the system reference.
+// as parsed, completed with the details a connected service added. A manually
+// set sport is never used as the system reference.
 //
 // The kept tuple also goes to parsed_sport_type on purpose. That column is the
 // reference a later sport edit is compared with (sport_type_is_manual = edited
@@ -238,18 +229,22 @@ func sportCarriesNoInformation(sportType string) bool {
 // returned tuple (the parser used its own sport's threshold): from the
 // streams for GPX, bounded by the device timer for FIT and TCX.
 func prepareReprocessSport(data *model.ActivityData, info *database.ReprocessInfo, rewritesSport, recomputeMovingTime bool) (string, string) {
-	if info != nil && sportCarriesNoInformation(data.SportType) {
+	if info != nil && sport.IsUnspecified(data.SportType) {
 		sportType, subType := info.ParsedSportType, info.ParsedSubType
-		if sportCarriesNoInformation(sportType) && !info.SportTypeIsManual {
+		if sport.IsUnspecified(sportType) && !info.SportTypeIsManual {
 			sportType, subType = info.SportType, info.SubType
 		}
-		if !sportCarriesNoInformation(sportType) {
+		if !sport.IsUnspecified(sportType) {
 			data.SportType, data.SubType = sportType, subType
 			data.IsElectric = data.IsElectric || info.IsElectric
 			data.IsIndoor = data.IsIndoor || info.IsIndoor
 			data.IsVirtual = data.IsVirtual || info.IsVirtual
 			data.IsCommute = data.IsCommute || info.IsCommute
 		}
+	}
+
+	if info != nil && info.PlatformLinked && data.SportType == info.ParsedSportType {
+		keepPlatformSportDetails(data, info)
 	}
 
 	sportType, subType := data.SportType, data.SubType
@@ -261,6 +256,20 @@ func prepareReprocessSport(data *model.ActivityData, info *database.ReprocessInf
 		activityutil.RecomputeMovingTimeForSport(data, sportType, subType)
 	}
 	return sportType, subType
+}
+
+// keepPlatformSportDetails restores what an importer added from a connected
+// service to the sport of the file: a missing subtype and set modifiers. The
+// file does not record them, so parsing it again would drop them.
+func keepPlatformSportDetails(data *model.ActivityData, info *database.ReprocessInfo) {
+	if sport.CanonicalSubTypeID(data.SubType) == "" && info.ParsedSubType != "" {
+		data.SubType = info.ParsedSubType
+	}
+	if !info.SportTypeIsManual {
+		data.IsElectric = data.IsElectric || info.IsElectric
+		data.IsIndoor = data.IsIndoor || info.IsIndoor
+		data.IsVirtual = data.IsVirtual || info.IsVirtual
+	}
 }
 
 // reprocessFinalActivityData returns a copy of data that carries the sport

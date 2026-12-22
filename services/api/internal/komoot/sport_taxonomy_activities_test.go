@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/skadia-app/skadia/services/api/internal/importer"
 	"github.com/skadia-app/skadia/services/api/internal/importmetrics"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
@@ -179,8 +180,8 @@ func TestApplyKomootSportMappingPromotesModifierSignals(t *testing.T) {
 }
 
 func TestKomootSportConflictDetectsSpecificSubtypeMismatch(t *testing.T) {
-	platform := komootSportConflictSnapshot{Sport: "cycling", SubType: "mountain"}
-	file := komootSportConflictSnapshot{Sport: "cycling", SubType: "road"}
+	platform := importer.SportSnapshot{Sport: "cycling", SubType: "mountain"}
+	file := importer.SportSnapshot{Sport: "cycling", SubType: "road"}
 
 	if !komootSportConflictSnapshotsConflict(platform, file) {
 		t.Fatal("expected Komoot platform MTB vs file road cycling to queue a sport conflict")
@@ -188,8 +189,8 @@ func TestKomootSportConflictDetectsSpecificSubtypeMismatch(t *testing.T) {
 }
 
 func TestKomootSportConflictIgnoresBroadFileSubtype(t *testing.T) {
-	platform := komootSportConflictSnapshot{Sport: "cycling", SubType: "mountain"}
-	file := komootSportConflictSnapshot{Sport: "cycling"}
+	platform := importer.SportSnapshot{Sport: "cycling", SubType: "mountain"}
+	file := importer.SportSnapshot{Sport: "cycling"}
 
 	if komootSportConflictSnapshotsConflict(platform, file) {
 		t.Fatal("broad file cycling should accept the platform subtype without conflict")

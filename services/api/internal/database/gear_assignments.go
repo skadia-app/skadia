@@ -236,10 +236,25 @@ func importedGearCandidates(ctx context.Context, tx pgx.Tx, userID, activityID s
 	return items, removed, nil
 }
 
+// RecordingGearAssigned reports whether any gear is linked to a multisport
+// recording as a whole, and whether any is linked to one of its legs.
+func (db *DB) RecordingGearAssigned(ctx context.Context, userID, parentID string) (recording, legs bool, err error) {
+	err = db.Pool.QueryRow(ctx, `
+		SELECT COALESCE(bool_or(a.id = $2), false), COALESCE(bool_or(a.parent_id = $2), false)
+		  FROM activity_gear_assignments g JOIN activities a ON a.id = g.activity_id
+		 WHERE g.user_id = $1 AND a.user_id = $1 AND (a.id = $2 OR a.parent_id = $2)`,
+		userID, parentID).Scan(&recording, &legs)
+	if err != nil {
+		return false, false, fmt.Errorf("check recording gear: %w", err)
+	}
+	return recording, legs, nil
+}
+
 // BackfillActivityGear links imported gear to an activity without any gear
 // and refreshes usage without delivering rules. The activity is locked before
 // the callback, whose own statement therefore sees assignments committed while
-// waiting. Multisport recordings and their legs stay as they are.
+// waiting. Multisport recordings stay as they are, and so do their legs when
+// the recording as a whole already has gear.
 func (db *DB) BackfillActivityGear(ctx context.Context, userID, activityID string, gearIDs []string) (bool, error) {
 	if len(gearIDs) == 0 {
 		return false, nil
@@ -248,8 +263,8 @@ func (db *DB) BackfillActivityGear(ctx context.Context, userID, activityID strin
 	err := db.changeAndRefreshKnownUsage(ctx, userID, activityID, gearIDs, false, func(tx pgx.Tx) (bool, error) {
 		var eligible bool
 		err := tx.QueryRow(ctx, `
-			SELECT parent_id IS NULL AND sport_type IS DISTINCT FROM 'multisport'
-			       AND NOT EXISTS (SELECT FROM activity_gear_assignments WHERE activity_id=a.id)
+			SELECT sport_type IS DISTINCT FROM 'multisport'
+			       AND NOT EXISTS (SELECT FROM activity_gear_assignments WHERE activity_id IN (a.id, a.parent_id))
 			  FROM activities a WHERE a.id=$1 AND a.user_id=$2`, activityID, userID).Scan(&eligible)
 		if err != nil {
 			return false, fmt.Errorf("check activity for gear backfill: %w", err)

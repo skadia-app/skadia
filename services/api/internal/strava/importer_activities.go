@@ -18,7 +18,6 @@ import (
 	"time"
 
 	"github.com/skadia-app/skadia/services/api/internal/activityutil"
-	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/fitimport"
 	"github.com/skadia-app/skadia/services/api/internal/gpximport"
 	"github.com/skadia-app/skadia/services/api/internal/importer"
@@ -139,12 +138,7 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 		}
 
 		// --- Date filter ---
-		if params.Options.DateFrom != nil && startedAt.Before(*params.Options.DateFrom) {
-			result.Skipped++
-			tracker.Skipped(ctx, "date_filtered", nil)
-			continue
-		}
-		if params.Options.DateTo != nil && startedAt.After(*params.Options.DateTo) {
+		if !params.Options.InDateRange(startedAt) {
 			result.Skipped++
 			tracker.Skipped(ctx, "date_filtered", nil)
 			continue
@@ -289,8 +283,8 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 		var fileBytes []byte
 		var format string
 		var fileSportType string // set during parse if file has a sport type
-		var conflictPlatformSnapshot sportConflictSnapshot
-		var conflictFileSnapshot sportConflictSnapshot
+		var conflictPlatformSnapshot importer.SportSnapshot
+		var conflictFileSnapshot importer.SportSnapshot
 
 		// Preserve the CSV fallback, but expose a failed track in both the
 		// module result and the history of a successfully imported activity.
@@ -410,20 +404,14 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 				if fileSportType != "" && fileSportType != "unknown" {
 					csvGroup := sport.SegmentGroup(sportType) // sportType from CSV (post E-Bike normalization)
 					fileGroup := sport.SegmentGroup(fileSportType)
-					platformSnapshot := sportConflictSnapshot{
+					platformSnapshot := importer.SportSnapshot{
 						Sport:      sportType,
 						SubType:    subType,
 						IsElectric: isElectric,
 						IsIndoor:   isIndoor,
 						IsVirtual:  isVirtual,
 					}
-					fileSnapshot := sportConflictSnapshot{
-						Sport:      parsedData.SportType,
-						SubType:    parsedData.SubType,
-						IsElectric: parsedData.IsElectric,
-						IsIndoor:   parsedData.IsIndoor,
-						IsVirtual:  parsedData.IsVirtual,
-					}
+					fileSnapshot := importer.SportSnapshotOf(parsedData)
 
 					conflict := false
 					if csvGroup == "generic" && fileGroup == "generic" {
@@ -438,7 +426,7 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 						if parsedData != nil {
 							data.SubType = parsedData.SubType
 						}
-					} else if sportConflictSnapshotsConflict(platformSnapshot, fileSnapshot) {
+					} else if platformSnapshot.Sport == fileSnapshot.Sport && platformSnapshot.DetailsDiffer(fileSnapshot) {
 						conflict = true
 					}
 					// csvGroup == "generic" && fileGroup != "generic" → file already wins (from merge)
@@ -588,16 +576,15 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 		// Create sport conflict queue entry if detected
 		if data.SportConflictPending {
 			if conflictPlatformSnapshot.Sport == "" {
-				conflictPlatformSnapshot = sportConflictSnapshot{Sport: sportType, SubType: subType, IsElectric: isElectric, IsIndoor: isIndoor, IsVirtual: isVirtual}
+				conflictPlatformSnapshot = importer.SportSnapshot{Sport: sportType, SubType: subType, IsElectric: isElectric, IsIndoor: isIndoor, IsVirtual: isVirtual}
 			}
 			if conflictFileSnapshot.Sport == "" {
-				conflictFileSnapshot = sportConflictSnapshot{Sport: data.SportType, SubType: data.SubType, IsElectric: data.IsElectric, IsIndoor: data.IsIndoor, IsVirtual: data.IsVirtual}
+				conflictFileSnapshot = importer.SportSnapshotOf(data)
 			}
-			if qErr := createSportConflictQueueEntry(ctx, params.DB, params.UserID,
-				actResult.ActivityID,
-				conflictPlatformSnapshot,
-				conflictFileSnapshot,
-				format); qErr != nil {
+			if qErr := importer.QueueSportConflict(ctx, params.DB, params.UserID, actResult.ActivityID, importer.SportConflict{
+				PlatformSource: "strava", Platform: conflictPlatformSnapshot,
+				FileSource: format, File: conflictFileSnapshot,
+			}); qErr != nil {
 				slog.Warn("sport conflict: failed to create queue entry", "activity", actResult.ActivityID, "row", i+1, "reason", importutil.LogReason(qErr))
 			}
 		}
@@ -981,60 +968,4 @@ func traitsOverlap(a, b []string) bool {
 		}
 	}
 	return false
-}
-
-type sportConflictSnapshot struct {
-	Sport      string
-	SubType    string
-	IsElectric bool
-	IsIndoor   bool
-	IsVirtual  bool
-}
-
-func sportConflictSnapshotsConflict(platform, file sportConflictSnapshot) bool {
-	if platform.Sport != file.Sport {
-		return false
-	}
-	if platform.SubType != "" && platform.SubType != "generic" && file.SubType != "" && file.SubType != "generic" && platform.SubType != file.SubType {
-		return true
-	}
-	return platform.IsElectric != file.IsElectric ||
-		platform.IsIndoor != file.IsIndoor ||
-		platform.IsVirtual != file.IsVirtual
-}
-
-func sportConflictMetadata(platform, file sportConflictSnapshot, fileFormat string) map[string]any {
-	return map[string]any{
-		"activity_id":          "",
-		"file_sport":           file.Sport,
-		"file_sub_type":        file.SubType,
-		"file_is_electric":     file.IsElectric,
-		"file_is_indoor":       file.IsIndoor,
-		"file_is_virtual":      file.IsVirtual,
-		"file_source":          fileFormat,
-		"platform_sport":       platform.Sport,
-		"platform_sub_type":    platform.SubType,
-		"platform_is_electric": platform.IsElectric,
-		"platform_is_indoor":   platform.IsIndoor,
-		"platform_is_virtual":  platform.IsVirtual,
-		"platform_source":      "strava",
-	}
-}
-
-// createSportConflictQueueEntry creates a sport_conflict import queue entry.
-// Deduplicates: skips if a pending entry already exists for this activity.
-func createSportConflictQueueEntry(ctx context.Context, db *database.DB, userID, activityID string, platform, file sportConflictSnapshot, fileFormat string) error {
-	exists, err := db.SportConflictQueueExists(ctx, userID, activityID)
-	if err != nil || exists {
-		return err
-	}
-	meta := sportConflictMetadata(platform, file, fileFormat)
-	meta["activity_id"] = activityID
-
-	_, err = db.CreateImportQueueItem(ctx, database.ImportQueueItem{
-		UserID:    userID,
-		QueueType: "sport_conflict",
-		Metadata:  meta,
-	})
-	return err
 }

@@ -80,4 +80,20 @@ func TestGetActivityReprocessInfoReturnsStoredSportState(t *testing.T) {
 	if !bare.IsIndoor || bare.IsCommute {
 		t.Errorf("bare indoor=%v commute=%v, want true false", bare.IsIndoor, bare.IsCommute)
 	}
+
+	// A leg is linked through its recording.
+	if info.PlatformLinked || bare.PlatformLinked {
+		t.Error("activities without a service ID count as linked")
+	}
+	if _, err := pool.Exec(ctx, `UPDATE activities SET garmin_activity_id = 970001, sport_type = 'multisport', sub_type = NULL WHERE id = $1`, typedID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE activities SET parent_id = $1 WHERE id = $2`, typedID, bareID); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{typedID, bareID} {
+		if info, err := db.GetActivityReprocessInfo(ctx, id); err != nil || !info.PlatformLinked {
+			t.Errorf("GetActivityReprocessInfo(%s) = %+v, %v, want it linked", id, info, err)
+		}
+	}
 }

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -15,15 +16,6 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/middleware"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
-
-func TestSportConflictResolutionChangeIncludesModifiers(t *testing.T) {
-	activity := &model.Activity{SportType: "cycling", IsElectric: false, IsIndoor: false, IsVirtual: false}
-	resolution := &database.SportConflictResolution{SportType: "cycling", IsElectric: new(true)}
-
-	if !sportConflictResolutionChangesActivity(activity, resolution) {
-		t.Fatal("modifier-only sport conflict resolution should trigger recompute")
-	}
-}
 
 func sportConflictTestHandler(t *testing.T) (*Handler, string) {
 	t.Helper()
@@ -81,5 +73,67 @@ func TestResolveSportConflictRejectsNonSelectableTupleWithCode(t *testing.T) {
 	}
 	if !reloaded.SportConflictPending || reloaded.SportType != "running" {
 		t.Fatalf("pending/sport = %v/%q, want true/running", reloaded.SportConflictPending, reloaded.SportType)
+	}
+}
+
+func TestResolveSportConflictUppercaseIDClosesQuestionAndRepeats(t *testing.T) {
+	h, userID := sportConflictTestHandler(t)
+	act, err := h.DB.InsertActivity(t.Context(), userID, &model.ActivityData{SportType: "cycling", StartedAt: time.Now().UTC()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := h.DB.QueueSportConflict(t.Context(), userID, act.ID, map[string]any{"activity_id": act.ID, "platform_source": "garmin", "platform_sport": "running"}); err != nil {
+		t.Fatal(err)
+	}
+	id := strings.ToUpper(act.ID)
+	for _, want := range []string{"resolved", "already_resolved"} {
+		req := httptest.NewRequest(http.MethodPatch, "/api/v1/activities/"+id+"/resolve-sport-conflict", nil)
+		req = injectChiURLParam(req, "id", id)
+		req = req.WithContext(context.WithValue(req.Context(), middleware.UserIDKey, userID))
+		rr := httptest.NewRecorder()
+		h.ResolveSportConflict(rr, req)
+		var response map[string]string
+		if err := json.Unmarshal(rr.Body.Bytes(), &response); err != nil || rr.Code != http.StatusOK || response["status"] != want {
+			t.Fatalf("status=%d body=%s err=%v", rr.Code, rr.Body.String(), err)
+		}
+		var pending bool
+		var questions int
+		if err := h.DB.Pool.QueryRow(t.Context(), `SELECT sport_conflict_pending,
+			(SELECT count(*) FROM import_queue WHERE user_id=$2 AND metadata->>'activity_id'=$1::text AND queue_type='sport_conflict' AND status='pending')
+			FROM activities WHERE id=$1::text::uuid AND user_id=$2`, act.ID, userID).Scan(&pending, &questions); err != nil || pending || questions != 0 {
+			t.Fatalf("pending=%v questions=%d err=%v", pending, questions, err)
+		}
+	}
+}
+
+func TestResolveSportConflictSubtypeAloneIsNotANewSelection(t *testing.T) {
+	for _, modifier := range []bool{false, true} {
+		t.Run(map[bool]string{false: "subtype only", true: "unchanged modifier with subtype"}[modifier], func(t *testing.T) {
+			h, user := sportConflictTestHandler(t)
+			act, err := h.DB.InsertActivity(t.Context(), user, &model.ActivityData{SportType: "cycling", SubType: "road", IsElectric: true, StartedAt: time.Now().UTC(), SportConflictPending: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			body := map[string]any{"sub_type": "mountain"}
+			if modifier {
+				body["is_electric"] = true
+			}
+			raw, err := json.Marshal(body)
+			if err != nil {
+				t.Fatal(err)
+			}
+			req := httptest.NewRequest(http.MethodPatch, "/api/v1/activities/"+act.ID+"/resolve-sport-conflict", bytes.NewReader(raw))
+			req = injectChiURLParam(req, "id", act.ID)
+			req = req.WithContext(context.WithValue(req.Context(), middleware.UserIDKey, user))
+			rr := httptest.NewRecorder()
+			h.ResolveSportConflict(rr, req)
+			if rr.Code != http.StatusOK {
+				t.Fatalf("status=%d body=%s", rr.Code, rr.Body.String())
+			}
+			got, err := h.DB.GetActivity(t.Context(), act.ID)
+			if err != nil || got.SubType == nil || *got.SubType != "road" || got.SportType != "cycling" || !got.IsElectric || got.SportConflictPending || got.SportTypeIsManual != modifier {
+				t.Fatalf("activity=%+v err=%v", got, err)
+			}
+		})
 	}
 }

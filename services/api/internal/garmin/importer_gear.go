@@ -340,10 +340,10 @@ func parseGarminGearActivityTypeDefault(raw json.RawMessage) ([]string, string) 
 	keys := garminGearDefaultKeys(pk, stringValue(obj["gearUuid"], obj["gearUUID"], obj["uuid"]))
 	rawSport := stringValue(obj["activityTypeKey"], obj["typeKey"], obj["sportType"])
 	if rawSport == "" {
-		rawSport = stringFromNested(obj["activityType"], "typeKey", "activityTypeKey", "key", "sportType")
+		rawSport = garminActivityTypeKey(obj["activityType"])
 	}
 	if rawSport == "" {
-		rawSport = stringFromNested(obj["activityTypeDTO"], "typeKey", "activityTypeKey", "key", "sportType")
+		rawSport = garminActivityTypeKey(obj["activityTypeDTO"])
 	}
 	return keys, rawSport
 }
@@ -454,6 +454,11 @@ func stringValue(values ...any) string {
 		}
 	}
 	return ""
+}
+
+// garminActivityTypeKey reads an activity type given as a key or as an object with a key.
+func garminActivityTypeKey(value any) string {
+	return stringFromNested(value, "typeKey", "activityTypeKey", "key", "sportType")
 }
 
 func stringFromNested(value any, keys ...string) string {

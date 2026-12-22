@@ -80,6 +80,33 @@ func TestPrepareReprocessSport(t *testing.T) {
 		wantMovingS     int
 	}{
 		{
+			name:    "typed file keeps the details a connected service added",
+			trkType: "cycling",
+			info: database.ReprocessInfo{
+				SportType: "cycling", SubType: "mountain",
+				ParsedSportType: "cycling", ParsedSubType: "mountain",
+				IsElectric: true, PlatformLinked: true,
+			},
+			rewritesSport:   true,
+			wantParsedSport: "cycling", wantParsedSub: "mountain",
+			wantSport: "cycling", wantSub: "mountain",
+			wantElectric: true,
+			wantMovingS:  600,
+		},
+		{
+			name:    "typed file without a connected service is used as parsed",
+			trkType: "cycling",
+			info: database.ReprocessInfo{
+				SportType: "cycling", SubType: "mountain",
+				ParsedSportType: "cycling", ParsedSubType: "mountain",
+				IsElectric: true,
+			},
+			rewritesSport:   true,
+			wantParsedSport: "cycling",
+			wantSport:       "cycling",
+			wantMovingS:     600,
+		},
+		{
 			name:    "untyped file keeps the platform sport and modifiers on a sport rewrite",
 			trkType: "",
 			info: database.ReprocessInfo{

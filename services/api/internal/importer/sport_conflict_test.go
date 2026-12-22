@@ -1,13 +1,14 @@
-package strava
+package importer
 
 import "testing"
 
 func TestSportConflictMetadataKeepsTupleAndModifiers(t *testing.T) {
-	meta := sportConflictMetadata(
-		sportConflictSnapshot{Sport: "cycling", SubType: "road", IsElectric: true},
-		sportConflictSnapshot{Sport: "cycling", SubType: "mountain", IsIndoor: true, IsVirtual: true},
-		"fit",
-	)
+	meta := SportConflict{
+		PlatformSource: "strava",
+		Platform:       SportSnapshot{Sport: "cycling", SubType: "road", IsElectric: true},
+		FileSource:     "fit",
+		File:           SportSnapshot{Sport: "cycling", SubType: "mountain", IsIndoor: true, IsVirtual: true},
+	}.metadata("example")
 
 	if meta["platform_sub_type"] != "road" {
 		t.Fatalf("platform_sub_type = %#v, want road", meta["platform_sub_type"])

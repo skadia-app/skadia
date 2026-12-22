@@ -42,6 +42,11 @@ type ImportOptions struct {
 	ConflictStrategy ConflictStrategy
 }
 
+// InDateRange reports whether an activity that started at t is selected.
+func (o ImportOptions) InDateRange(t time.Time) bool {
+	return (o.DateFrom == nil || !t.Before(*o.DateFrom)) && (o.DateTo == nil || !t.After(*o.DateTo))
+}
+
 // HasCategory prüft ob eine Kategorie in den Options enthalten ist.
 // nil Options oder leere Categories = alle Kategorien erlaubt.
 func (o *ImportOptions) HasCategory(name string) bool {

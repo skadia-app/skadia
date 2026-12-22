@@ -1244,7 +1244,7 @@ func TestAddGearAfterBackfillKeepsOneAssignment(t *testing.T) {
 	assertGearActivities(t, db, map[string]int{item.ID: 1})
 }
 
-func TestBackfillActivityGearSkipsMultisport(t *testing.T) {
+func TestBackfillActivityGearCountsMultisportOnce(t *testing.T) {
 	db, user := gearTestDB(t)
 	ctx := t.Context()
 	parent := insertGearAssignmentTestActivity(t, db, user, "multisport-parent")
@@ -1259,11 +1259,28 @@ func TestBackfillActivityGearSkipsMultisport(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, id := range []string{parent, leg} {
-		if linked, err := db.BackfillActivityGear(ctx, user, id, []string{item.ID}); err != nil || linked {
-			t.Fatalf("linked=%v err=%v", linked, err)
-		}
-		assertGearRoles(t, db, user, id, nil)
+	other, err := db.CreateGear(ctx, user, &model.GearCreate{Name: "Synthetic shoes", Type: "shoes"})
+	if err != nil {
+		t.Fatal(err)
 	}
-	assertGearActivities(t, db, map[string]int{item.ID: 0})
+	backfill := func(id, gearID string, want bool) {
+		t.Helper()
+		if linked, err := db.BackfillActivityGear(ctx, user, id, []string{gearID}); err != nil || linked != want {
+			t.Fatalf("linked=%v err=%v, want %v", linked, err, want)
+		}
+	}
+	backfill(parent, item.ID, false)
+	assertGearRoles(t, db, user, parent, nil)
+
+	// Gear on the whole recording already covers the legs.
+	if _, err := db.AddActivityGearAssignment(ctx, user, parent, other.ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	backfill(leg, item.ID, false)
+	assertGearRoles(t, db, user, leg, nil)
+	if _, err := db.Pool.Exec(ctx, `DELETE FROM activity_gear_assignments WHERE activity_id=$1`, parent); err != nil {
+		t.Fatal(err)
+	}
+	backfill(leg, item.ID, true)
+	assertGearRoles(t, db, user, leg, map[string]string{item.ID: "primary"})
 }

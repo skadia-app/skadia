@@ -3,7 +3,6 @@ package garmin
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"fmt"
 	"log/slog"
 	"math"
@@ -25,11 +24,18 @@ import (
 // processCourseFIT parses a Garmin course FIT file (type 6) and imports the
 // GPS track as a planned route in Skadia.
 func processCourseFIT(ctx context.Context, db *database.DB, fs shadowfs.ShadowFS, data []byte, userID string) error {
+	_, err := processCourseFITWithResult(ctx, db, fs, data, userID)
+	return err
+}
+
+// processCourseFITWithResult also reports whether a route was created, so the
+// archive importer can count a repeat or a file without geometry as skipped.
+func processCourseFITWithResult(ctx context.Context, db *database.DB, fs shadowfs.ShadowFS, data []byte, userID string) (bool, error) {
 	// Decode FIT messages.
 	dec := decoder.New(bytes.NewReader(data), decoder.WithIgnoreChecksum())
 	fit, err := dec.Decode()
 	if err != nil {
-		return fmt.Errorf("processCourseFIT: decode: %w", err)
+		return false, fmt.Errorf("processCourseFIT: decode: %w", err)
 	}
 
 	// Store original FIT file in ShadowFS with file_type "route".
@@ -47,7 +53,7 @@ func processCourseFIT(ctx context.Context, db *database.DB, fs shadowfs.ShadowFS
 			}
 		}
 		if err := storeHealthFIT(ctx, db, fs, data, userID, "route", fmt.Sprintf("%s_course.fit", fileTS.Format("2006-01-02")), fileTS); err != nil {
-			return err
+			return false, err
 		}
 	}
 
@@ -64,14 +70,7 @@ func processCourseFIT(ctx context.Context, db *database.DB, fs shadowfs.ShadowFS
 	}
 	var points []gpsPoint
 
-	type coursePoint struct {
-		Lat      float64
-		Lng      float64
-		Type     string
-		Name     string
-		Distance float64
-	}
-	var coursePoints []coursePoint
+	var markers []model.RouteWaypoint
 
 	var totalDistanceM *float64
 	var totalAscent *float64
@@ -111,21 +110,11 @@ func processCourseFIT(ctx context.Context, db *database.DB, fs shadowfs.ShadowFS
 			}
 			lat := float64(cp.PositionLat) * (180.0 / math.Pow(2, 31))
 			lng := float64(cp.PositionLong) * (180.0 / math.Pow(2, 31))
-			dist := 0.0
-			if cp.Distance != basetype.Uint32Invalid {
-				dist = float64(cp.Distance) / 100.0
-			}
 			name := ""
 			if cp.Name != basetype.StringInvalid {
 				name = cp.Name
 			}
-			coursePoints = append(coursePoints, coursePoint{
-				Lat:      lat,
-				Lng:      lng,
-				Type:     coursePointTypeName(cp.Type),
-				Name:     name,
-				Distance: dist,
-			})
+			markers = append(markers, routeMarker(lat, lng, name, coursePointTypeName(cp.Type)))
 
 		case 19: // Lap (msg 19) — aggregate distance and elevation
 			lap := mesgdef.NewLap(msg)
@@ -146,7 +135,7 @@ func processCourseFIT(ctx context.Context, db *database.DB, fs shadowfs.ShadowFS
 
 	if len(points) < 2 {
 		slog.Info("processCourseFIT: skipping course with < 2 GPS points")
-		return nil
+		return false, nil
 	}
 
 	// --- Build GeoJSON LineString ---
@@ -156,22 +145,15 @@ func processCourseFIT(ctx context.Context, db *database.DB, fs shadowfs.ShadowFS
 	}
 	geoJSON := fmt.Sprintf(`{"type":"LineString","coordinates":[%s]}`, strings.Join(coords, ","))
 
-	// --- Build waypoints JSONB from CoursePoints ---
-	waypointsJSON := "[]"
-	if len(coursePoints) > 0 {
-		b, err := json.Marshal(coursePoints)
-		if err == nil {
-			waypointsJSON = string(b)
-		}
-	}
+	first, last := points[0], points[len(points)-1]
+	waypointsJSON := routeWaypointsJSON([2]float64{first.Lat, first.Lng}, [2]float64{last.Lat, last.Lng}, markers)
 
 	// --- Map FIT sport enum to taxonomy sport type ---
 	sportType, routeSubType, modifierPatch := fitSportToRouteSport(sport, subSport)
 	profile := defaultProfileForSportTuple(sportType, routeSubType)
 
-	// --- SourceID: SHA256(name + sport string) for dedup ---
-	sourceIDRaw := fmt.Sprintf("%s|%s|%s", courseName, sportType, ptrStringValue(routeSubType))
-	sourceIDHash := sha256hex([]byte(sourceIDRaw))
+	// FIT courses have no Connect ID. Let the database derive their identity
+	// from the path rather than the editable name and sport.
 	sourcePlatform := "garmin_fit"
 
 	route := &model.RouteImportData{
@@ -187,16 +169,17 @@ func processCourseFIT(ctx context.Context, db *database.DB, fs shadowfs.ShadowFS
 		TotalElevationGain: totalAscent,
 		TotalElevationLoss: totalDescent,
 		SourcePlatform:     &sourcePlatform,
-		SourceID:           &sourceIDHash,
 	}
 
-	_, err = db.CreateRouteFromImport(ctx, userID, route)
+	_, created, err := db.CreateRouteFromImportIfAbsent(ctx, userID, route)
 	if err != nil {
-		return fmt.Errorf("processCourseFIT: create route: %w", err)
+		return false, fmt.Errorf("processCourseFIT: create route: %w", err)
 	}
 
-	slog.Info("processCourseFIT: route imported", "sport", sportType, "points", len(points))
-	return nil
+	if created {
+		slog.Info("processCourseFIT: route imported", "sport", sportType, "points", len(points))
+	}
+	return created, nil
 }
 
 // coursePointTypeName maps a FIT CoursePoint enum to a string label.

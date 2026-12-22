@@ -2,19 +2,24 @@ package handler
 
 import (
 	"archive/zip"
+	"crypto/sha256"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
 
+	"github.com/muktihari/fit/profile/typedef"
+
 	"github.com/skadia-app/skadia/services/api/internal/garmin"
 )
 
-func TestImportGarminScanUsesConfinedZIP(t *testing.T) {
+func TestImportGarminScanReadsOnlyTheExport(t *testing.T) {
 	pool := fusionTestPool(t)
 	h := newTestHandler(t, pool)
 	userID := insertTestUser(t, pool)
 	activityID := insertMinimalActivity(t, h.DB, userID)
-	if _, err := pool.Exec(t.Context(), "UPDATE activities SET garmin_activity_id=1234 WHERE id=$1", activityID); err != nil {
+	raw := encodeReprocessFIT(t, typedef.SportCycling)
+	if _, err := pool.Exec(t.Context(), "UPDATE activities SET file_hash=$2 WHERE id=$1", activityID, fmt.Sprintf("%x", sha256.Sum256(raw))); err != nil {
 		t.Fatal(err)
 	}
 
@@ -24,18 +29,22 @@ func TestImportGarminScanUsesConfinedZIP(t *testing.T) {
 		t.Fatal(err)
 	}
 	outside := filepath.Join(t.TempDir(), "sample.zip")
-	f, err := os.Create(outside)
+	file, err := os.Create(outside)
 	if err != nil {
 		t.Fatal(err)
 	}
-	w := zip.NewWriter(f)
-	if _, err := w.Create("sample_1234_track.fit"); err != nil {
+	writer := zip.NewWriter(file)
+	entry, err := writer.Create("recording.fit")
+	if err != nil {
 		t.Fatal(err)
 	}
-	if err := w.Close(); err != nil {
+	if _, err := entry.Write(raw); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.Close(); err != nil {
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := file.Close(); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Symlink(outside, filepath.Join(folder, "UploadedFiles_external.zip")); err != nil {

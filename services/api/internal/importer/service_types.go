@@ -1,6 +1,11 @@
 package importer
 
-import "time"
+import (
+	"context"
+	"time"
+
+	"github.com/skadia-app/skadia/services/api/internal/model"
+)
 
 // ImportMetadata carries platform-specific identifiers from the platform importer.
 type ImportMetadata struct {
@@ -11,15 +16,31 @@ type ImportMetadata struct {
 	SourcePlatform   string           // "garmin" | "strava" | "komoot" | "webui" | "url" | "hotfolder"
 	ParentID         string           // non-empty for multisport child activities
 	ConflictStrategy ConflictStrategy // "enrich_missing" | "replace_all" | "skip" — empty = enrich_missing
+	// ImportGearIDs are resolved for this owner and applied to the multisport parent
+	// under the parent lock when no per-leg gear is assigned.
+	ImportGearIDs []string
+	// ImportGearUnavailable marks the gear rule source unavailable on the multisport
+	// parent when the platform assignment source could not be read.
+	ImportGearUnavailable bool
+	// StoreOriginal, when set and fileID is empty, is invoked by ProcessMultisport
+	// only after duplicate and conflict checks confirm the original must be stored.
+	StoreOriginal func(ctx context.Context) (string, error)
+	// PreserveExistingSport prevents duplicate enrichment or replacement from
+	// modifying an already-stored activity's sport tuple or sport modifiers
+	// (even when sport_type_is_manual is false). The importer queues a sport
+	// conflict instead of overriding another platform's sport.
+	PreserveExistingSport bool
 }
 
 // ActivityResult is returned by ProcessActivity.
 type ActivityResult struct {
 	ActivityID            string
-	Status                string   // "created" | "enriched" | "replaced" | "skipped"
-	PlatformIDsBackfilled []string // e.g. ["strava_activity_id"]
-	ResumeStorage         bool     // The original failed to link on the first attempt.
-	PostProcessRequired   bool     // true when imported child data must be written for this result
+	Status                string          // "created" | "enriched" | "replaced" | "skipped"
+	PlatformIDsBackfilled []string        // e.g. ["strava_activity_id"]
+	ResumeStorage         bool            // The original failed to link on the first attempt.
+	ProtectedRecording    bool            // A derived result or recording container must remain unchanged.
+	PostProcessRequired   bool            // true when imported child data must be written for this result
+	Stored                *model.Activity // the activity as it was before this import, nil for a new one
 }
 
 func (r *ActivityResult) ShouldPostProcess() bool {

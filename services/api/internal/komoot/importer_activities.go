@@ -106,12 +106,7 @@ func (i *ActivitiesImporter) Import(ctx context.Context, p KomootImportParams) (
 		tracker.Processing(ctx)
 
 		// Date filter
-		if p.Options.DateFrom != nil && tour.Date.Before(*p.Options.DateFrom) {
-			result.Skipped++
-			tracker.Skipped(ctx, "date_filtered", nil)
-			continue
-		}
-		if p.Options.DateTo != nil && tour.Date.After(*p.Options.DateTo) {
+		if !p.Options.InDateRange(tour.Date) {
 			result.Skipped++
 			tracker.Skipped(ctx, "date_filtered", nil)
 			continue
@@ -201,23 +196,17 @@ func (i *ActivitiesImporter) Import(ctx context.Context, p KomootImportParams) (
 			data, platformMapping, platformMapped = activityDataFromKomootTourWithRecorder(tour, fileBytes, format, p.UserID, importmetrics.RecordUnmappedSport)
 		}
 
-		var conflictPlatformSnapshot komootSportConflictSnapshot
-		var conflictFileSnapshot komootSportConflictSnapshot
+		var conflictPlatformSnapshot importer.SportSnapshot
+		var conflictFileSnapshot importer.SportSnapshot
 		if platformMapped {
-			platformSnapshot := komootSportConflictSnapshot{
+			platformSnapshot := importer.SportSnapshot{
 				Sport:      platformMapping.SportType,
 				SubType:    platformMapping.SubType,
 				IsElectric: platformMapping.IsElectric,
 				IsIndoor:   platformMapping.IsIndoor,
 				IsVirtual:  platformMapping.IsVirtual,
 			}
-			fileSnapshot := komootSportConflictSnapshot{
-				Sport:      data.SportType,
-				SubType:    data.SubType,
-				IsElectric: data.IsElectric,
-				IsIndoor:   data.IsIndoor,
-				IsVirtual:  data.IsVirtual,
-			}
+			fileSnapshot := importer.SportSnapshotOf(data)
 			if komootSportConflictSnapshotsConflict(platformSnapshot, fileSnapshot) {
 				conflictPlatformSnapshot = platformSnapshot
 				conflictFileSnapshot = fileSnapshot
@@ -248,15 +237,12 @@ func (i *ActivitiesImporter) Import(ctx context.Context, p KomootImportParams) (
 
 		if data.SportConflictPending {
 			if conflictFileSnapshot.Sport == "" {
-				conflictFileSnapshot = komootSportConflictSnapshot{Sport: data.SportType, SubType: data.SubType, IsElectric: data.IsElectric, IsIndoor: data.IsIndoor, IsVirtual: data.IsVirtual}
+				conflictFileSnapshot = importer.SportSnapshotOf(data)
 			}
-			if _, markErr := p.DB.Pool.Exec(ctx,
-				`UPDATE activities SET sport_conflict_pending = TRUE WHERE id = $1 AND user_id = $2`,
-				actResult.ActivityID, p.UserID,
-			); markErr != nil {
-				slog.Warn("komoot sport conflict: failed to mark activity", "activity", actResult.ActivityID, "error", markErr)
-			}
-			if qErr := createKomootSportConflictQueueEntry(ctx, p.DB, p.UserID, actResult.ActivityID, conflictPlatformSnapshot, conflictFileSnapshot, format); qErr != nil {
+			if qErr := importer.QueueSportConflict(ctx, p.DB, p.UserID, actResult.ActivityID, importer.SportConflict{
+				PlatformSource: "komoot", Platform: conflictPlatformSnapshot,
+				FileSource: format, File: conflictFileSnapshot,
+			}); qErr != nil {
 				slog.Warn("komoot sport conflict: failed to create queue entry", "activity", actResult.ActivityID, "error", qErr)
 			}
 		}
@@ -459,15 +445,7 @@ func applyKomootSportMapping(data *model.ActivityData, mapping SportMapping) {
 	activityutil.RecomputeMovingTimeForSport(data, data.SportType, data.SubType)
 }
 
-type komootSportConflictSnapshot struct {
-	Sport      string
-	SubType    string
-	IsElectric bool
-	IsIndoor   bool
-	IsVirtual  bool
-}
-
-func komootSportConflictSnapshotsConflict(platform, file komootSportConflictSnapshot) bool {
+func komootSportConflictSnapshotsConflict(platform, file importer.SportSnapshot) bool {
 	if platform.Sport == "" || file.Sport == "" || file.Sport == "unknown" {
 		return false
 	}
@@ -482,45 +460,7 @@ func komootSportConflictSnapshotsConflict(platform, file komootSportConflictSnap
 	if platform.Sport != file.Sport {
 		return true
 	}
-	if platform.SubType != "" && platform.SubType != "generic" && file.SubType != "" && file.SubType != "generic" && platform.SubType != file.SubType {
-		return true
-	}
-	return platform.IsElectric != file.IsElectric ||
-		platform.IsIndoor != file.IsIndoor ||
-		platform.IsVirtual != file.IsVirtual
-}
-
-func komootSportConflictMetadata(platform, file komootSportConflictSnapshot, fileFormat string) map[string]any {
-	return map[string]any{
-		"activity_id":          "",
-		"file_sport":           file.Sport,
-		"file_sub_type":        file.SubType,
-		"file_is_electric":     file.IsElectric,
-		"file_is_indoor":       file.IsIndoor,
-		"file_is_virtual":      file.IsVirtual,
-		"file_source":          fileFormat,
-		"platform_sport":       platform.Sport,
-		"platform_sub_type":    platform.SubType,
-		"platform_is_electric": platform.IsElectric,
-		"platform_is_indoor":   platform.IsIndoor,
-		"platform_is_virtual":  platform.IsVirtual,
-		"platform_source":      "komoot",
-	}
-}
-
-func createKomootSportConflictQueueEntry(ctx context.Context, db *database.DB, userID, activityID string, platform, file komootSportConflictSnapshot, fileFormat string) error {
-	exists, err := db.SportConflictQueueExists(ctx, userID, activityID)
-	if err != nil || exists {
-		return err
-	}
-	meta := komootSportConflictMetadata(platform, file, fileFormat)
-	meta["activity_id"] = activityID
-	_, err = db.CreateImportQueueItem(ctx, database.ImportQueueItem{
-		UserID:    userID,
-		QueueType: "sport_conflict",
-		Metadata:  meta,
-	})
-	return err
+	return platform.DetailsDiffer(file)
 }
 
 // buildKnownKomootIDs fetches all known komoot_tour_ids for a user (for incremental sync).
