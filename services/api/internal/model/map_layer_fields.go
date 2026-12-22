@@ -499,26 +499,20 @@ func checkAddressKind(f *MapLayerFields, _ MapLayerScope) error {
 		errors.New("url_template/style_url must match source_kind: raster_tiles needs url_template, vector_style needs style_url, protomaps_offline needs neither")}
 }
 
-func checkProxyKind(f *MapLayerFields, scope MapLayerScope) error {
-	switch {
-	case !f.ProxyThroughBackend:
+func checkProxyKind(f *MapLayerFields, _ MapLayerScope) error {
+	if !f.ProxyThroughBackend || f.SourceKind == "raster_tiles" {
 		return nil
-	case f.SourceKind != "raster_tiles":
-		return &MapLayerFieldError{"proxy_through_backend", "proxy_requires_raster",
-			errors.New("only raster_tiles can be loaded through the Skadia server")}
-	case scope == OwnMapLayer:
-		return &MapLayerFieldError{"proxy_through_backend", "proxy_target_not_allowed",
-			errors.New("layers of users cannot be loaded through the Skadia server")}
 	}
-	return nil
+	return &MapLayerFieldError{"proxy_through_backend", "proxy_requires_raster",
+		errors.New("only raster_tiles can be loaded through the Skadia server")}
 }
 
 // checkDirectAddress refuses addresses that only the Skadia server could load:
 // plain http and private IP addresses. Whether it may is checked once the layer
 // asks for it. A name that leads to a private address is left to the check of
 // the address.
-func checkDirectAddress(f *MapLayerFields, scope MapLayerScope) error {
-	if f.URLTemplate == nil || f.ProxyThroughBackend || scope == OwnMapLayer {
+func checkDirectAddress(f *MapLayerFields, _ MapLayerScope) error {
+	if f.URLTemplate == nil || f.ProxyThroughBackend {
 		return nil
 	}
 	servers, err := tileTemplateServers(*f.URLTemplate, true)
@@ -529,7 +523,7 @@ func checkDirectAddress(f *MapLayerFields, scope MapLayerScope) error {
 		addr, _ := netip.ParseAddr(server.Host)
 		if server.Scheme == "http" || outbound.Private.Contain(addr) {
 			return &MapLayerFieldError{"proxy_through_backend", "proxy_required",
-				errors.New("an http address or a private IP address needs proxy_through_backend")}
+				errors.New("a browser does not load an address with http or a private IP address, only proxy_through_backend allows it")}
 		}
 	}
 	return nil

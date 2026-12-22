@@ -25,11 +25,11 @@ export function layerTileSize(layer: Pick<MapLayer, 'tile_size'>): number {
  * layer, or from Skadia when that loads them. Undefined for other layers.
  */
 export function layerTileTemplate(
-  layer: Pick<MapLayer, 'id' | 'url_template' | 'proxy_through_backend' | 'tile_version'>,
+  layer: Pick<MapLayer, 'id' | 'scope' | 'url_template' | 'proxy_through_backend' | 'tile_version'>,
 ): string | undefined {
   if (!layer.proxy_through_backend) return layer.url_template
   const version = encodeURIComponent(layer.tile_version ?? '')
-  return `${getLayerTileBaseUrl(layer.id)}/{z}/{x}/{y}?tv=${version}`
+  return `${getLayerTileBaseUrl(layer)}/{z}/{x}/{y}?tv=${version}`
 }
 
 /** Raster source of a layer with `source_kind: 'raster_tiles'`. */

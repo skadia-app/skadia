@@ -34,7 +34,16 @@ interface FormProps {
   proxiedTiles?: string | null
 }
 
-function Form({ address = '', stored, min = '0', max = '22', tiles, proxied, storedProxied, proxiedTiles }: FormProps) {
+function Form({
+  address = '',
+  stored,
+  min = '0',
+  max = '22',
+  tiles,
+  proxied = false,
+  storedProxied = false,
+  proxiedTiles,
+}: FormProps) {
   const [form, setForm] = useState({
     ...emptyLayerForm('base'),
     url_template: address,

@@ -219,12 +219,12 @@ const AMBIGUOUS_CHARACTERS = /[\\\x00-\x1f\x7f]|%(?![0-9a-f]{2})/i
 const HOST =
   /^https?:\/\/(?:\[[0-9a-f:.]+\]|(?!\.+(?::|[/?#]|$))[^\s[\]:%<>^|"`/?#]+)(?::(?!0+(?:[/?#]|$))[0-9]*)?(?:[/?#]|$)/i
 
-function checkAddress(template: string, proxied: boolean | undefined): TileTemplateErrorCode | null {
+function checkAddress(template: string, proxied: boolean): TileTemplateErrorCode | null {
   const [, scheme, host] = template.match(/^(https?):\/\/(?=[^/])([^/\\?#]*)/i) ?? []
   if (scheme === undefined) return 'invalid_url'
   if (host.match(PLACEHOLDER)?.some(placeholder => !isSwitch(placeholder))) return 'placeholder_in_host'
   if (host.includes('@')) return 'credentials_in_url'
-  if (scheme.toLowerCase() === 'http' && !proxied) return proxied === undefined ? 'https_required' : 'proxy_required'
+  if (scheme.toLowerCase() === 'http' && !proxied) return 'proxy_required'
   if (AMBIGUOUS_CHARACTERS.test(template)) return 'invalid_url'
   const samples = expandSwitch(template).map(server => fillTileTemplate(server, { z: 1, x: 0, y: 0 }, TILE_SIZE) ?? '')
   if (!samples.every(sample => HOST.test(sample) && URL.canParse(sample))) return 'invalid_url'
@@ -236,9 +236,9 @@ function checkAddress(template: string, proxied: boolean | undefined): TileTempl
 /**
  * Checks the form of a new or changed tile address. Whether its server may be
  * used is decided by the API. `proxied` tells whether the Skadia server loads
- * the tiles, which it can also do over http; undefined when that is no choice.
+ * the tiles, which it can also do over http.
  */
-export function tileTemplateError(address: string, proxied?: boolean): TileTemplateErrorCode | null {
+export function tileTemplateError(address: string, proxied: boolean): TileTemplateErrorCode | null {
   const template = address.trim()
   // Characters, not UTF-16 units, like the API and the database.
   if ([...template].length > MAX_LENGTH) return 'url_template_too_long'
@@ -250,8 +250,7 @@ export function tileTemplateError(address: string, proxied?: boolean): TileTempl
 /** A tile address and who loads from it. */
 export interface TileSourceChoice {
   url_template?: string | null
-  /** Undefined when it is no choice. */
-  proxy_through_backend?: boolean
+  proxy_through_backend: boolean
 }
 
 /**
@@ -265,8 +264,7 @@ export function changedTileTemplateError(
 ): TileTemplateErrorCode | null {
   const entered = form.url_template?.trim() ?? ''
   const proxied = form.proxy_through_backend
-  const unchanged =
-    entered === stored?.url_template?.trim() && (proxied === undefined || proxied === stored.proxy_through_backend)
+  const unchanged = entered === stored?.url_template?.trim() && proxied === stored.proxy_through_backend
   return entered === '' || unchanged ? null : tileTemplateError(translateTileTemplate(entered).template, proxied)
 }
 

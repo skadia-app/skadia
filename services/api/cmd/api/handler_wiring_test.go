@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/skadia-app/skadia/services/api/internal/config"
+	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/event"
 	"github.com/skadia-app/skadia/services/api/internal/handler"
 	"github.com/skadia-app/skadia/services/api/internal/model"
@@ -21,6 +22,24 @@ func TestMapProxyWiring(t *testing.T) {
 		err := h.MapProxy.CheckTarget(t.Context(), model.InstanceMapLayer, model.TileServer{Scheme: "http", Host: "192.168.1.50", Port: port})
 		if (err == nil) != want {
 			t.Errorf("port %d: got %v, allowed %t", port, err, want)
+		}
+	}
+}
+
+// An import may keep only the servers that own layers may use.
+func TestAuthWiring_MapLayerProxyTarget(t *testing.T) {
+	h := &handler.Handler{DB: &database.DB{}}
+	cfg := &config.Config{MapProxyAllowedEndpoints: "192.168.1.50:8080"}
+	if err := wireMapProxy(h, cfg); err != nil {
+		t.Fatal(err)
+	}
+	allowed := wireAuth(t.Context(), h, cfg, nil, nil).MapLayerProxyTarget
+	for server, want := range map[model.TileServer]bool{
+		{Scheme: "http", Host: "192.168.1.50", Port: 8080}: true,
+		{Scheme: "https", Host: "8.8.4.4", Port: 443}:      false,
+	} {
+		if err := allowed(t.Context(), server); (err == nil) != want {
+			t.Errorf("%s: got %v, allowed %t", server, err, want)
 		}
 	}
 }

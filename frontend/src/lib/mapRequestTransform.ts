@@ -1,10 +1,11 @@
 import type { RequestParameters } from 'maplibre-gl'
+import type { MapLayer } from '@/api/mapLayers'
 import { getToken } from '@/lib/auth'
 
 /** Tiles made from the geodata of the instance. */
 const GEODATA_TILE_PATH = '/api/v1/tiles/'
 /** Tiles of map layers that the Skadia server loads. */
-const LAYER_TILE_PATH = /^\/api\/v1\/map-layers\/\d+\/tiles\//
+const LAYER_TILE_PATH = /^\/api\/v1\/map-layers\/(?:user\/)?\d+\/tiles\//
 
 /** Query parameter that carries the geodata version on tile requests. */
 export const GEODATA_VERSION_PARAM = 'v'
@@ -42,8 +43,8 @@ export function getTileBaseUrl(): string {
 }
 
 /** Returns the absolute address below which the server offers the tiles of a map layer. */
-export function getLayerTileBaseUrl(layerId: number): string {
-  return `${window.location.origin}/api/v1/map-layers/${layerId}/tiles`
+export function getLayerTileBaseUrl({ id, scope }: Pick<MapLayer, 'id' | 'scope'>): string {
+  return `${window.location.origin}/api/v1/map-layers/${scope === 'user' ? 'user/' : ''}${id}/tiles`
 }
 
 function isTilePath(url: URL): boolean {

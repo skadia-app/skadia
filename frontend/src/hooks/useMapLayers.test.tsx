@@ -171,6 +171,7 @@ describe('useMapLayersMerged', () => {
     default_opacity: 100,
     enabled: true,
     sort_order: 0,
+    proxy_through_backend: false,
     created_at: '',
     updated_at: '',
   }

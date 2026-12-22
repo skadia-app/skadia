@@ -35,35 +35,36 @@ describe('expandSwitch', () => {
 
 describe('tileTemplateError', () => {
   it.each(cases.valid)('accepts $name', ({ template }) => {
-    expect(tileTemplateError(template)).toBeNull()
+    expect(tileTemplateError(template, false)).toBeNull()
   })
 
   it.each(cases.invalid)('rejects $name', ({ template, code }) => {
-    expect(tileTemplateError(template)).toBe(code)
+    // The API has this code for style addresses, where the Skadia server cannot help.
+    expect(tileTemplateError(template, false)).toBe(code === 'https_required' ? 'proxy_required' : code)
   })
 
   it('limits the length and ignores surrounding spaces', () => {
     const address = 'https://tiles.example.org/{z}/{x}/{y}.png'
-    expect(tileTemplateError(` ${address} `)).toBeNull()
+    expect(tileTemplateError(` ${address} `, false)).toBeNull()
     const fits = `${address}?${'🗺'.repeat(2048 - address.length - 1)}`
-    expect(tileTemplateError(` ${fits} `)).toBeNull()
-    expect(tileTemplateError(`${fits}a`)).toBe('url_template_too_long')
+    expect(tileTemplateError(` ${fits} `, false)).toBeNull()
+    expect(tileTemplateError(`${fits}a`, false)).toBe('url_template_too_long')
   })
 
   it('leaves the stored address and an empty field alone', () => {
     const older = 'https://{switch:a,b}.example.org/{switch:c,d}/{z}/{x}/{y}.png'
-    expect(changedTileTemplateError({ url_template: older }, { url_template: older })).toBeNull()
-    expect(
-      changedTileTemplateError({ url_template: older }, { url_template: 'https://tiles.example.org/{z}/{x}/{y}.png' }),
-    ).toBe('multiple_switches')
-    expect(changedTileTemplateError({ url_template: ' ' }, undefined)).toBeNull()
+    const direct = (address: string) => ({ url_template: address, proxy_through_backend: false })
+    expect(changedTileTemplateError(direct(older), direct(older))).toBeNull()
+    expect(changedTileTemplateError(direct(older), direct('https://tiles.example.org/{z}/{x}/{y}.png'))).toBe(
+      'multiple_switches',
+    )
+    expect(changedTileTemplateError(direct(' '), undefined)).toBeNull()
   })
 
   describe('with a choice of who loads the tiles', () => {
     const plain = 'http://maps.example.org/{z}/{x}/{y}.png'
 
     it('accepts http only when the Skadia server loads them', () => {
-      expect(tileTemplateError(plain)).toBe('https_required')
       expect(tileTemplateError(plain, false)).toBe('proxy_required')
       expect(tileTemplateError(plain, true)).toBeNull()
       expect(tileTemplateError('http://user@maps.example.org/{z}/{x}/{y}.png', true)).toBe('credentials_in_url')
@@ -83,7 +84,10 @@ describe('tileTemplateError', () => {
 
   it('accepts an address that is translated when the field is left', () => {
     expect(
-      changedTileTemplateError({ url_template: 'https://tiles.example.org/{zoom}/{x}/{y}.png' }, undefined),
+      changedTileTemplateError(
+        { url_template: 'https://tiles.example.org/{zoom}/{x}/{y}.png', proxy_through_backend: false },
+        undefined,
+      ),
     ).toBeNull()
   })
 })
@@ -164,7 +168,7 @@ describe('translateTileTemplate', () => {
   ])('translates %s', (address, expected) => {
     const result = translateTileTemplate(address)
     expect(result).toEqual(expected)
-    expect(tileTemplateError(result.template)).toBeNull()
+    expect(tileTemplateError(result.template, false)).toBeNull()
   })
 
   it.each([...cases.valid.map(({ template }) => template), 'tms:', 'https://{s}.example.org/{z}/{x}/{y}.png'])(

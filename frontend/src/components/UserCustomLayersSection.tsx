@@ -10,6 +10,7 @@ import { ModalShell } from '@/components/ui/ModalShell'
 import ConfirmModal from '@/components/ConfirmModal'
 import { ApiError } from '@/api/client'
 import MapAddressField from '@/components/MapAddressField'
+import MapProxyField from '@/components/MapProxyField'
 import MapTemplateField from '@/components/MapTemplateField'
 import MapTileFields from '@/components/MapTileFields'
 import MapZoomFields from '@/components/MapZoomFields'
@@ -25,9 +26,11 @@ import {
   layerSaveErrorText,
   layerToForm,
   type MapLayerForm,
+  testableProxiedTiles,
   zoomLimitsInvalid,
 } from '@/lib/mapLayerForm'
 import { changedTileTemplateError } from '@/lib/tileTemplate'
+import { userLayerToMapLayer } from '@/lib/userMapLayer'
 
 // ── i18n-ready labels ─────────────────────────────────────────────────────────
 
@@ -64,6 +67,7 @@ function useCustomLayerLabels() {
     fieldLabelsPeaksHint: t('mapLayers.labelsPeaks.hint'),
     privacyTitle: t('components.userCustomLayers.privacy.title'),
     privacyLine1: t('components.userCustomLayers.privacy.line1'),
+    privacyLine1Proxied: t('components.userCustomLayers.privacy.line1Proxied'),
     privacyLine3: t('components.userCustomLayers.privacy.line2'),
     deleteConfirmTitle: t('components.userCustomLayers.deleteConfirm.title'),
     deleteConfirmMsg: (name: string) => t('components.userCustomLayers.deleteConfirm.message', { name }),
@@ -72,8 +76,7 @@ function useCustomLayerLabels() {
     toastUpdated: t('components.userCustomLayers.toasts.updated'),
     toastDeleted: t('components.userCustomLayers.toasts.deleted'),
     toastError: t('common.error'),
-    toast422PrivateIP: t('components.userCustomLayers.toasts.privateIp'),
-    saveError: (code: string) => layerSaveErrorText(code, t),
+    saveError: (code: string, form: MapLayerForm) => layerSaveErrorText(code, form, t),
     conflict: (err: unknown) => layerConflictText(err, t),
     toast409Duplicate: t('components.userCustomLayers.toasts.duplicate'),
     toastFieldImmutable: t('components.userCustomLayers.toasts.fieldImmutable'),
@@ -110,7 +113,7 @@ interface MapLayerErrorBody {
 }
 
 function classifyError(err: unknown): {
-  kind: 'private_ip' | 'refused' | 'duplicate' | 'limit_reached' | 'rate_limit' | 'field_immutable' | 'generic'
+  kind: 'refused' | 'duplicate' | 'limit_reached' | 'rate_limit' | 'field_immutable' | 'generic'
   /** Error code of a layer the server refused. */
   code?: string
   retryAfter?: string
@@ -120,9 +123,6 @@ function classifyError(err: unknown): {
   if (err instanceof ApiError) {
     const body = (err.json ?? {}) as MapLayerErrorBody
     const code = typeof body.error === 'string' ? body.error : ''
-    if (err.status === 422 && code === 'private_address_blocked') {
-      return { kind: 'private_ip' }
-    }
     if (err.status === 409 || code === 'duplicate_name') {
       return { kind: 'duplicate' }
     }
@@ -146,11 +146,9 @@ function classifyError(err: unknown): {
   // wrap with plain Error). Keep the substring matchers so we degrade
   // gracefully rather than swallowing the signal.
   const msg = err instanceof Error ? err.message : String(err)
-  if (msg.includes('422') && msg.includes('private_address_blocked')) {
-    return { kind: 'private_ip' }
-  }
-  if (msg.includes('422') && msg.includes('https_required')) {
-    return { kind: 'refused', code: 'https_required' }
+  const refused = ['private_address_blocked', 'https_required'].find(code => msg.includes('422') && msg.includes(code))
+  if (refused) {
+    return { kind: 'refused', code: refused }
   }
   if (msg.includes('409') || msg.includes('duplicate_name') || msg.includes('Name bereits')) {
     return { kind: 'duplicate' }
@@ -198,9 +196,6 @@ function LayerModal({ layer, usedCount, maxCount, onClose }: LayerModalProps) {
     }
     const classification = classifyError(err)
     switch (classification.kind) {
-      case 'private_ip':
-        addToast({ type: 'error', title: LABELS.toast422PrivateIP, duration: 0 })
-        break
       case 'duplicate':
         addToast({ type: 'error', title: LABELS.toast409Duplicate, duration: 0 })
         break
@@ -221,7 +216,7 @@ function LayerModal({ layer, usedCount, maxCount, onClose }: LayerModalProps) {
         addToast({ type: 'error', title: LABELS.toastFieldImmutable, duration: 0 })
         break
       default: {
-        const reason = LABELS.saveError(classification.code ?? '')
+        const reason = LABELS.saveError(classification.code ?? '', form)
         const msg = err instanceof Error ? err.message : String(err)
         addToast({
           type: 'error',
@@ -247,17 +242,18 @@ function LayerModal({ layer, usedCount, maxCount, onClose }: LayerModalProps) {
     !zoomInvalid &&
     formArea(form).problem === null
 
+  const stored = layer?.url_template
+  const body = layer ? layerFormValues(form, stored) : newLayerFormValues(form)
+  const changes = layer && changedValues(body, layerFormValues(layerToForm(layer), stored))
+  // A style owns these fields, even after a temporary source selection.
+  if (changes && layer.source_kind === 'vector_style' && isVectorSource) {
+    delete changes.attribution
+    delete changes.min_zoom
+    delete changes.max_zoom
+  }
+
   function handleSave() {
-    const stored = layer?.url_template
-    const body = layer ? layerFormValues(form, stored) : newLayerFormValues(form)
-    if (layer) {
-      const changes = changedValues(body, layerFormValues(layerToForm(layer), stored))
-      // A style owns these fields, even after a temporary source selection.
-      if (layer.source_kind === 'vector_style' && form.source_kind === 'vector_style') {
-        delete changes.attribution
-        delete changes.min_zoom
-        delete changes.max_zoom
-      }
+    if (changes) {
       mutations.update.mutate(
         { id: layer.id, body: changes },
         {
@@ -295,7 +291,9 @@ function LayerModal({ layer, usedCount, maxCount, onClose }: LayerModalProps) {
         {/* Privacy hint — always visible in add/edit dialog */}
         <div className="rounded-lg bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 px-3 py-2.5 space-y-1">
           <p className="text-xs font-semibold text-amber-800 dark:text-amber-400">{LABELS.privacyTitle}</p>
-          <p className="text-xs text-amber-700 dark:text-amber-300 leading-relaxed">{LABELS.privacyLine1}</p>
+          <p className="text-xs text-amber-700 dark:text-amber-300 leading-relaxed">
+            {body.proxy_through_backend ? LABELS.privacyLine1Proxied : LABELS.privacyLine1}
+          </p>
           <p className="text-xs text-amber-700 dark:text-amber-300 leading-relaxed">{LABELS.privacyLine3}</p>
         </div>
 
@@ -376,6 +374,7 @@ function LayerModal({ layer, usedCount, maxCount, onClose }: LayerModalProps) {
             label={LABELS.fieldUrlTemplate}
             form={form}
             stored={layer}
+            proxiedTiles={changes && testableProxiedTiles(userLayerToMapLayer(layer), changes)}
             onChange={patch}
           />
         ) : (
@@ -400,6 +399,8 @@ function LayerModal({ layer, usedCount, maxCount, onClose }: LayerModalProps) {
             )}
           </div>
         )}
+
+        {!isVectorSource && <MapProxyField id="user-layer-modal-proxy" form={form} scope="user" onChange={patch} />}
 
         {/* A vector style supplies its own attribution and zoom range. */}
         {!isVectorSource && (

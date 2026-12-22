@@ -19,6 +19,7 @@ const own: UserMapLayer = {
   default_opacity: 80,
   enabled: true,
   sort_order: 3,
+  proxy_through_backend: false,
   created_at: '',
   updated_at: '',
 }
@@ -37,6 +38,13 @@ describe('userLayerToMapLayer', () => {
       default_opacity: 80,
       scope: 'user',
       labels_peaks: false,
+    })
+  })
+
+  it('keeps who loads the tiles', () => {
+    expect(userLayerToMapLayer({ ...own, proxy_through_backend: true, tile_version: 'v1' })).toMatchObject({
+      proxy_through_backend: true,
+      tile_version: 'v1',
     })
   })
 

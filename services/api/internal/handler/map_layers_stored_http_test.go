@@ -102,8 +102,8 @@ func TestPatchUserMapLayer_UnchangedStoredHTTPAddress(t *testing.T) {
 	h.PatchUserMapLayer(rr, patchMapLayerRequest(raster, map[string]any{
 		"url_template": "http://203.0.113.11/{z}/{x}/{y}.png",
 	}, asUser))
-	if rr.Code != http.StatusUnprocessableEntity || errorCode(t, rr) != "https_required" {
-		t.Errorf("changed url_template: expected 422 https_required, got %d: %s", rr.Code, rr.Body.String())
+	if rr.Code != http.StatusUnprocessableEntity || errorCode(t, rr) != "proxy_required" {
+		t.Errorf("changed url_template: expected 422 proxy_required, got %d: %s", rr.Code, rr.Body.String())
 	}
 
 	// Another user's layer with the same address is not found.

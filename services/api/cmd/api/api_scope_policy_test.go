@@ -242,12 +242,17 @@ func TestAPIScopePolicy_ChiWalkParityAndSecurityInvariants(t *testing.T) {
 // Tiles loaded through the server are for the maps of the web interface only.
 func TestAPIScopePolicy_MapLayerTilesAreSessionOnly(t *testing.T) {
 	policy, validRoutes := middleware.DefaultAPIScopePolicy(), middleware.CollectValidChiRoutes(buildLiveTestRouter(t, nil))
-	rk := middleware.RouteKey{Method: http.MethodGet, Pattern: middleware.NormalizeChiPattern("/api/v1/map-layers/{id}/tiles/{z}/{x}/{y}")}
-	if _, ok := validRoutes[rk]; !ok {
-		t.Errorf("route %s is not registered", rk.Pattern)
-	}
-	if _, ok := policy[rk]; ok {
-		t.Errorf("route %s must stay session only", rk.Pattern)
+	for _, pattern := range []string{
+		"/api/v1/map-layers/{id}/tiles/{z}/{x}/{y}",
+		"/api/v1/map-layers/user/{id}/tiles/{z}/{x}/{y}",
+	} {
+		rk := middleware.RouteKey{Method: http.MethodGet, Pattern: middleware.NormalizeChiPattern(pattern)}
+		if _, ok := validRoutes[rk]; !ok {
+			t.Errorf("route %s is not registered", rk.Pattern)
+		}
+		if _, ok := policy[rk]; ok {
+			t.Errorf("route %s must stay session only", rk.Pattern)
+		}
 	}
 }
 

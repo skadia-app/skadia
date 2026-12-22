@@ -130,6 +130,11 @@ func (p *Proxy) CheckTarget(ctx context.Context, scope model.MapLayerScope, serv
 	return err
 }
 
+// TargetCheck is CheckTarget for the layers of one scope.
+func (p *Proxy) TargetCheck(scope model.MapLayerScope) model.ProxyTargetCheck {
+	return func(ctx context.Context, server model.TileServer) error { return p.CheckTarget(ctx, scope, server) }
+}
+
 // checkHost judges a host before it is looked up. A name that no allowlist entry
 // can match is refused here, so neither an import without DNS has to look it up
 // nor does the answer tell whether an internal name exists. An entry for an

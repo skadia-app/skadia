@@ -153,22 +153,22 @@ func TestCreateUserMapLayer_PrivateIP_Blocked(t *testing.T) {
 	if err := json.Unmarshal(rr.Body.Bytes(), &resp); err != nil {
 		t.Fatalf("decode: %v", err)
 	}
-	if resp["error"] != "private_address_blocked" {
-		t.Errorf("expected error=private_address_blocked, got %q", resp["error"])
+	if resp["error"] != "proxy_required" {
+		t.Errorf("expected error=proxy_required, got %q", resp["error"])
 	}
 }
 
-// Layers are loaded by the browser, which only accepts https servers, so a
-// plain http layer is rejected with its own code instead of staying empty.
+// The browser only accepts https servers, so a plain http layer is rejected with
+// its own code instead of staying empty. The Skadia server can load raster tiles.
 func TestCreateUserMapLayer_PlainHTTP_Rejected(t *testing.T) {
 	pool := fusionTestPool(t)
 	uid := insertTestUser(t, pool)
 	h := newUserMapLayerHandler(t)
 	h.DB = &database.DB{Pool: pool}
 
-	for _, body := range []map[string]any{
-		{"name": "Plain raster", "url_template": "http://tiles.example.org/{z}/{x}/{y}.png"},
-		{"name": "Plain style", "source_kind": "vector_style", "style_url": "http://tiles.example.org/styles/basic.json"},
+	for want, body := range map[string]map[string]any{
+		"proxy_required": {"name": "Plain raster", "url_template": "http://tiles.example.org/{z}/{x}/{y}.png"},
+		"https_required": {"name": "Plain style", "source_kind": "vector_style", "style_url": "http://tiles.example.org/styles/basic.json"},
 	} {
 		b, _ := json.Marshal(body)
 		req := httptest.NewRequest(http.MethodPost, "/map-layers/user/", bytes.NewReader(b))
@@ -185,8 +185,8 @@ func TestCreateUserMapLayer_PlainHTTP_Rejected(t *testing.T) {
 		if err := json.Unmarshal(rr.Body.Bytes(), &resp); err != nil {
 			t.Fatalf("decode: %v", err)
 		}
-		if resp["error"] != "https_required" {
-			t.Errorf("%s: expected error=https_required, got %q", body["name"], resp["error"])
+		if resp["error"] != want {
+			t.Errorf("%s: expected error=%s, got %q", body["name"], want, resp["error"])
 		}
 	}
 }

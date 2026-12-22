@@ -45,13 +45,8 @@ func (h *Handler) getMapLayersInternal(w http.ResponseWriter, r *http.Request, i
 	}
 	for i := range layers {
 		layer := &layers[i]
-		if !layer.ProxyThroughBackend {
-			continue
-		}
-		if h.MapProxy != nil {
-			layer.TileVersion = h.MapProxy.Version(model.InstanceMapLayer, layer.ID, &layer.MapLayerFields)
-		}
-		if !includeDisabled {
+		layer.TileVersion = h.mapLayerTileVersion(model.InstanceMapLayer, layer.ID, &layer.MapLayerFields)
+		if layer.ProxyThroughBackend && !includeDisabled {
 			layer.URLTemplate = nil
 		}
 	}
@@ -118,6 +113,7 @@ func (h *Handler) CreateMapLayer(w http.ResponseWriter, r *http.Request) {
 	case err != nil:
 		writeMapLayerSaveError(w, r, err)
 	default:
+		m.TileVersion = h.mapLayerTileVersion(model.InstanceMapLayer, m.ID, &m.MapLayerFields)
 		httputil.WriteJSON(w, http.StatusCreated, m)
 	}
 }
@@ -260,9 +256,7 @@ func (h *Handler) BulkSortMapLayers(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) newLayerAddress(ctx context.Context, scope model.MapLayerScope) model.NewLayerAddress {
 	address := model.NewLayerAddress{Context: ctx}
 	if h.MapProxy != nil {
-		address.ProxyTarget = func(ctx context.Context, server model.TileServer) error {
-			return h.MapProxy.CheckTarget(ctx, scope, server)
-		}
+		address.ProxyTarget = h.MapProxy.TargetCheck(scope)
 	}
 	return address
 }

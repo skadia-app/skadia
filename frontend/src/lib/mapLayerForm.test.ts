@@ -28,6 +28,7 @@ const layer: UserMapLayer = {
   default_opacity: 0,
   enabled: true,
   sort_order: 0,
+  proxy_through_backend: false,
   created_at: '2025-01-01T00:00:00Z',
   updated_at: '2025-01-01T00:00:00Z',
 }
@@ -45,6 +46,13 @@ describe('mapLayerForm', () => {
       name: 'Summits',
     })
     expect(changes({ min_zoom: '', max_zoom: '14' })).toEqual({ min_zoom: null, max_zoom: 14 })
+  })
+
+  it('leaves the choice of who loads the tiles to raster tiles', () => {
+    expect(changes({ proxy_through_backend: true })).toEqual({ proxy_through_backend: true })
+    expect(changes({ proxy_through_backend: true, source_kind: 'vector_style' })).not.toHaveProperty(
+      'proxy_through_backend',
+    )
   })
 
   it('sends the sides of the area together and clears them together', () => {
@@ -141,7 +149,11 @@ describe('mapLayerForm', () => {
     async (language, resource) => {
       const translator = createInstance()
       await translator.init({ lng: language, fallbackLng: false, resources: { [language]: { translation: resource } } })
-      const message = layerSaveErrorText('host_resolution_failed', translator.t.bind(translator))
+      const message = layerSaveErrorText(
+        'host_resolution_failed',
+        emptyLayerForm('base'),
+        translator.t.bind(translator),
+      )
       expect(message).toBe(resource.mapLayers.saveErrors.host_resolution_failed)
       expect(message).not.toBe('mapLayers.saveErrors.host_resolution_failed')
       expect(message?.length).toBeGreaterThan(20)
