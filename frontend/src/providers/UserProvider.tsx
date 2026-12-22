@@ -12,8 +12,10 @@ interface UserContextType {
   user: MeData | undefined
   locale: SupportedLanguage
   units: UnitSystem
+  timezone: string
   setLocale: (locale: SupportedLanguage) => Promise<void>
   setUnits: (units: UnitSystem) => Promise<void>
+  setTimezone: (timezone: string) => Promise<void>
   isAdmin: boolean
   isVerified: boolean
   hasPassword: boolean
@@ -58,6 +60,7 @@ function SessionUserProvider({ children }: { children: React.ReactNode }) {
 
   const locale = user?.locale ?? FALLBACK_LANGUAGE
   const units = user?.units ?? 'metric'
+  const timezone = user?.timezone || 'UTC'
 
   return (
     <UserContext.Provider
@@ -66,6 +69,7 @@ function SessionUserProvider({ children }: { children: React.ReactNode }) {
         user,
         locale,
         units,
+        timezone,
         setLocale: async nextLocale => {
           // A profile save can succeed even when the catalog download fails.
           if (nextLocale === user?.locale) {
@@ -76,6 +80,13 @@ function SessionUserProvider({ children }: { children: React.ReactNode }) {
         },
         setUnits: async nextUnits => {
           await preferenceMutation.mutateAsync({ units: nextUnits })
+        },
+        setTimezone: async nextTimezone => {
+          await preferenceMutation.mutateAsync({ timezone: nextTimezone })
+          // Any answer that depends on calendar days may be stale. The moved
+          // training load follows with the background job, whose end
+          // refreshes its readers again (useActiveJobTransitions).
+          void queryClient.invalidateQueries({ predicate: query => query.queryKey[0] !== 'me' })
         },
         isAdmin: user?.is_admin ?? false,
         isVerified: user?.email_verified ?? false,

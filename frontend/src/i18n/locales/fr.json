@@ -883,9 +883,14 @@
     },
     "preferences": {
       "title": "Affichage",
-      "description": "Langue et unités de ton compte.",
+      "description": "Langue, unités et fuseau horaire de ton compte.",
       "languageLabel": "Langue",
-      "unitsLabel": "Unités"
+      "unitsLabel": "Unités",
+      "timezoneLabel": "Fuseau horaire",
+      "timezoneHint": "Ce fuseau horaire détermine le jour de la charge d’entraînement des activités sans fuseau enregistré, du sommeil importé et de la préparation. Tes nouvelles planifications l’utilisent aussi. Si tu le modifies, la charge est mise à jour en arrière-plan.",
+      "useBrowserTimezone": "Utiliser le fuseau horaire du navigateur ({{timezone}})",
+      "saveTimezone": "Enregistrer le fuseau horaire",
+      "timezoneSaved": "Fuseau horaire enregistré"
     },
     "email": {
       "title": "E-mail",
@@ -1235,6 +1240,7 @@
       "provider_error": "Échec du Social Login. Réessaie.",
       "exchange_failed": "Échec de la connexion. Réessaie.",
       "invalid_state": "Session invalide. Réessaie.",
+      "invalid_timezone": "Fuseau horaire non pris en charge.",
       "email_required": "Adresse e-mail requise.",
       "token_and_password_required": "Token et nouveau mot de passe requis.",
       "account_deletion_started": "La suppression définitive a déjà commencé. Ce compte ne peut plus être restauré.",

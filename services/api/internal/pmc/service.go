@@ -1,6 +1,7 @@
 package pmc
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -37,6 +38,9 @@ func pmcLockKey(userID string) int64 {
 // Service handles PMC recalculation triggered by events.
 type Service struct {
 	DB *database.DB
+	// LockWait bounds the wait for a running recalculation of the same user;
+	// 0 means pmcLockWait.
+	LockWait time.Duration
 }
 
 // RecomputeAllTSS recalculates TSS for all activities of a user,
@@ -95,11 +99,11 @@ func (s *Service) recomputeStoredTSS(ctx context.Context, userID, id string) err
 	return s.computeTSS(ctx, userID, id, sport, sub, moving, power, hr, distance, started)
 }
 
-// lockRecalc takes the user's recalculation lock. It waits for a running
+// LockRecalc takes the user's recalculation lock. It waits for a running
 // recalculation, because that one may have read the activities before the
 // caller's change. Waiting holds no database connection.
-func (s *Service) lockRecalc(ctx context.Context, userID string) (unlock func(), err error) {
-	waitCtx, cancel := context.WithTimeoutCause(ctx, pmcLockWait, ErrRecalcLockTimeout)
+func (s *Service) LockRecalc(ctx context.Context, userID string) (unlock func(), err error) {
+	waitCtx, cancel := context.WithTimeoutCause(ctx, cmp.Or(s.LockWait, pmcLockWait), ErrRecalcLockTimeout)
 	defer cancel()
 	ticker := time.NewTicker(pmcLockPoll)
 	defer ticker.Stop()
@@ -138,7 +142,7 @@ func waitForRecalcLock(ctx context.Context, tick <-chan time.Time, try func(cont
 // Recalculations of a user run one after another. A nil result means the
 // stored curve covers every change committed before the call.
 func (s *Service) RecalculatePMC(ctx context.Context, userID string, activityDate time.Time) error {
-	unlock, err := s.lockRecalc(ctx, userID)
+	unlock, err := s.LockRecalc(ctx, userID)
 	if err != nil {
 		return err
 	}
@@ -153,8 +157,8 @@ func (s *Service) RecalculatePMC(ctx context.Context, userID string, activityDat
 		return nil // no activities yet, nothing to calculate
 	}
 	// Start 42 days before the first activity so CTL/ATL can seed properly.
-	from := earliest.AddDate(0, 0, -42)
-	to := time.Now().AddDate(0, 0, 90)
+	from := earliest.UTC().Truncate(24*time.Hour).AddDate(0, 0, -42)
+	to := time.Now().UTC().Truncate(24*time.Hour).AddDate(0, 0, 90)
 
 	// Seed combined CTL/ATL from day before `from`.
 	prevCTL, prevATL, err := s.DB.GetPMCDayBefore(ctx, userID, from)
@@ -169,7 +173,7 @@ func (s *Service) RecalculatePMC(ctx context.Context, userID string, activityDat
 	}
 
 	// Get daily TSS split by sport group.
-	dailyTSSBySport, err := s.DB.GetDailyTSSBySport(ctx, userID, from, to)
+	dailyTSSBySport, err := s.DB.GetDailyTSSBySport(ctx, userID, from, to.AddDate(0, 0, 1))
 	if err != nil {
 		return err
 	}
@@ -244,7 +248,7 @@ func (s *Service) ComputeActivityTSS(ctx context.Context, userID, activityID str
 func (s *Service) computeTSS(ctx context.Context, userID, activityID string,
 	sport, subSport int16, movingTimeS int, avgPowerW, avgHR, distanceM *float64,
 	startedAt time.Time) error {
-	th, err := EffectiveThresholds(ctx, s.DB, userID, sport, subSport, startedAt)
+	th, err := activityThresholds(ctx, s.DB, userID, activityID, sport, subSport, startedAt)
 	if err != nil {
 		return err
 	}

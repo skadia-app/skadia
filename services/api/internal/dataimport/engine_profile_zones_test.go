@@ -58,7 +58,7 @@ func TestRestoreZoneProfileNullMissingAndHighWaterMark(t *testing.T) {
 				}
 			}
 			source := openZipSource(t, buildExportZip(t, zipBuildOpts{profile: tc.profile}))
-			if _, err := newEngine(pool).runPhase1(t.Context(), ImportInput{Source: source, TargetUserID: user}, nil); err != nil {
+			if _, err := newEngine(pool).runPhase1(t.Context(), ImportInput{Source: source, TargetUserID: user}, nil, &ImportResult{}); err != nil {
 				t.Fatal(err)
 			}
 			profile, err := db.GetUserProfile(t.Context(), user)
@@ -93,7 +93,7 @@ func TestRestoreViewportAndZoneProfileValidateBeforeOneUpdate(t *testing.T) {
 	apply := func(profile map[string]any) (*restoredMapViewport, error) {
 		t.Helper()
 		source := openZipSource(t, buildExportZip(t, zipBuildOpts{profile: profile}))
-		return newEngine(pool).runPhase1(t.Context(), ImportInput{Source: source, TargetUserID: target}, nil)
+		return newEngine(pool).runPhase1(t.Context(), ImportInput{Source: source, TargetUserID: target}, nil, &ImportResult{})
 	}
 	valid := model.MapViewport{Center: [2]float64{370, 0}, Zoom: 0, ViewMode: "off", BaseStyle: "user-base-17"}
 	invalid := valid

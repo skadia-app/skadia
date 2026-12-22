@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/skadia-app/skadia/services/api/internal/settings"
+	"github.com/skadia-app/skadia/services/api/internal/timezone"
 )
 
 // Schedule kinds.
@@ -80,7 +80,7 @@ func (t Timing) Normalize(defaultZone string, now time.Time) Timing {
 			out.Day = t.Day
 		}
 		if out.Every > 1 && out.Anchor == "" {
-			if loc, err := time.LoadLocation(out.Timezone); err == nil {
+			if loc, err := timezone.Load(out.Timezone); err == nil {
 				out.Anchor = now.In(loc).Format(anchorLayout)
 			}
 		}
@@ -128,7 +128,7 @@ func (t Timing) Validate() error {
 		if t.Timezone == "" {
 			return timingErr("timezone is required")
 		}
-		if _, err := settings.LoadZone(t.Timezone); err != nil {
+		if _, err := timezone.Load(t.Timezone); err != nil {
 			return timingErr("unknown timezone %q", t.Timezone)
 		}
 		if t.Anchor != "" {
@@ -143,7 +143,7 @@ func (t Timing) Validate() error {
 			return timingErr("run_at is required")
 		}
 		if t.Timezone != "" {
-			if _, err := settings.LoadZone(t.Timezone); err != nil {
+			if _, err := timezone.Load(t.Timezone); err != nil {
 				return timingErr("unknown timezone %q", t.Timezone)
 			}
 		}
@@ -241,10 +241,8 @@ func maxCivil(a, b civil) civil {
 }
 
 func nextCalendar(spec Timing, after time.Time) (time.Time, error) {
-	loc, err := time.LoadLocation(spec.Timezone)
-	if err != nil {
-		return time.Time{}, timingErr("unknown timezone %q", spec.Timezone)
-	}
+	// Validate rejects an unknown zone; a stored one must not stop the schedule.
+	_, loc := timezone.Resolve(spec.Timezone)
 	hour, minute, err := parseClock(spec.Time)
 	if err != nil {
 		return time.Time{}, timingErr("time: %v", err)

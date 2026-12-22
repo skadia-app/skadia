@@ -19,7 +19,7 @@ func TestMapViewportProfileRestoreValidation(t *testing.T) {
 	apply := func(profile map[string]any) error {
 		t.Helper()
 		src := openZipSource(t, buildExportZip(t, zipBuildOpts{profile: profile}))
-		_, err := newEngine(pool).runPhase1(t.Context(), ImportInput{Source: src, TargetUserID: target}, nil)
+		_, err := newEngine(pool).runPhase1(t.Context(), ImportInput{Source: src, TargetUserID: target}, nil, &ImportResult{})
 		return err
 	}
 	if err := apply(map[string]any{"display_name": "Restored label"}); err != nil {

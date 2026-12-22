@@ -13,6 +13,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/skadia-app/skadia/services/api/internal/timezone"
 )
 
 // KeyDef describes a single configurable setting.
@@ -574,7 +576,7 @@ var AllKeys = []KeyDef{
 			if v == "" {
 				return fmt.Errorf("tasks.timezone must not be empty")
 			}
-			if _, err := LoadZone(v); err != nil {
+			if _, err := timezone.Load(v); err != nil {
 				return fmt.Errorf("tasks.timezone: %w", err)
 			}
 			return nil
@@ -676,18 +678,4 @@ func init() {
 		KeysByKey[kd.Key] = kd
 		KeysByGroup[kd.Group] = append(KeysByGroup[kd.Group], kd)
 	}
-}
-
-// LoadZone loads an IANA time zone by name. Unlike time.LoadLocation it
-// rejects "" and "Local", which name the process's own zone and therefore
-// differ between instances.
-func LoadZone(name string) (*time.Location, error) {
-	if name == "" || name == "Local" {
-		return nil, fmt.Errorf("%q is not an IANA time zone name", name)
-	}
-	loc, err := time.LoadLocation(name)
-	if err != nil {
-		return nil, fmt.Errorf("unknown time zone %q", name)
-	}
-	return loc, nil
 }

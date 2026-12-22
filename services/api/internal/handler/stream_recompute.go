@@ -14,6 +14,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/capabilities"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/enrichment"
+	"github.com/skadia-app/skadia/services/api/internal/pmc"
 )
 
 // The stream-only recompute: when an effective value of an activity changes,
@@ -37,6 +38,10 @@ import (
 // segment ranks, the PMC and the analytics cache are refreshed once per
 // batch.
 const streamRecomputeBatch = 20
+
+// streamRecomputeBusyDelay is the pause before a job runs again after another
+// recalculation of the training load curve held its lock for too long.
+const streamRecomputeBusyDelay = time.Minute
 
 // streamRecomputeFaultHook injects errors into the job in tests; nil in
 // production. Stage "recheck" runs before a queued re-check of the totals,
@@ -211,6 +216,11 @@ func (h *Handler) runStreamRecomputeJob(ctx context.Context, job *database.Lease
 			if !res.StartedAt.IsZero() && (earliest.IsZero() || res.StartedAt.Before(earliest)) {
 				earliest = res.StartedAt
 			}
+			if errors.Is(errs[i], pmc.ErrRecalcLockTimeout) {
+				// The next activities would wait for the same lock.
+				items, errs = items[:i+1], errs[:i+1]
+				break
+			}
 		}
 
 		if err := run.Advance(); err != nil {
@@ -231,7 +241,14 @@ func (h *Handler) runStreamRecomputeJob(ctx context.Context, job *database.Lease
 		if err := run.Advance(); err != nil {
 			return onErr(err)
 		}
+		curveBusy := false
 		for i, it := range items {
+			if errors.Is(errs[i], pmc.ErrRecalcLockTimeout) {
+				// Another recalculation was still running. That is no fault
+				// of the activity, so the row keeps its attempts.
+				curveBusy = true
+				continue
+			}
 			errText := ""
 			if errs[i] != nil {
 				errText = errs[i].Error()
@@ -251,6 +268,11 @@ func (h *Handler) runStreamRecomputeJob(ctx context.Context, job *database.Lease
 		}
 		if err := run.Advance(); err != nil {
 			return onErr(err)
+		}
+		if curveBusy {
+			slog.Warn("stream_recompute job: training load curve is busy, retrying later",
+				"job_id", job.ID, "user_id", job.UserID, "retry_in", streamRecomputeBusyDelay)
+			return run.RetryLater(streamRecomputeBusyDelay)
 		}
 	}
 	if budget.spent() {
@@ -413,6 +435,8 @@ func (h *Handler) recomputeStreamDerived(ctx context.Context, activityID, userID
 		return res, err
 	}
 	if parent {
+		// The parent's own training load still counts for its day.
+		res.StartedAt = act.StartedAt
 		return res, nil
 	}
 

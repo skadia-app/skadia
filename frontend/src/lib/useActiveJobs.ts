@@ -279,6 +279,8 @@ export function useActiveJobTransitions(jobs: ActiveJob[] | undefined) {
       const wasRunning = prevJob?.status === 'running'
       const newlyCompletedSilentRefresh =
         initialized && !prevJob && SILENT_REFRESH_JOB_TYPES.has(job.job_type) && job.status === 'completed'
+      const recomputeFailed =
+        initialized && (wasRunning || !prevJob) && job.job_type === 'stream_recompute' && job.status === 'failed'
 
       if (wasRunning && (job.status === 'completed' || job.status === 'failed')) {
         const suppressDesktopNotification = job.job_type === 'fusion_queue_compute' && job.status === 'completed'
@@ -304,6 +306,7 @@ export function useActiveJobTransitions(jobs: ActiveJob[] | undefined) {
       if (
         (wasRunning && (job.status === 'completed' || job.status === 'cancelled')) ||
         newlyCompletedSilentRefresh ||
+        recomputeFailed ||
         bulkRunEnded
       ) {
         invalidateQueriesForCompletedJob(queryClient, job, current)
