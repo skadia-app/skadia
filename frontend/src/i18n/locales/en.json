@@ -961,10 +961,15 @@
         "current": "Current",
         "earlier": "{{name}}: earlier time",
         "later": "{{name}}: later time",
+        "slider": "{{name}}: timeline",
+        "play": "{{name}}: play the times",
+        "pause": "{{name}}: pause",
+        "showCurrent": "{{name}}: show the current state",
         "loading": "Loading the times …",
         "unreachable": "The available times cannot be loaded at the moment.",
         "none": "The service does not list any times.",
-        "drawing": "Loading the map for this time …",
+        "drawing": "Loading the map …",
+        "outdated": "No newer state yet. Last loaded: {{time}}.",
         "noData": "No data for this time (checked in the middle of the map).",
         "failed": "The service does not deliver the map for this time at the moment."
       }

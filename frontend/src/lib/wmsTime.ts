@@ -1,9 +1,5 @@
 // Reads the times a map service (WMS) can draw a map for: a list of values, of
 // intervals `start/end/period` or of both, as in annex D of its standard.
-import { loadMapService } from '@/lib/mapService'
-import { requestedLayers } from '@/lib/mapServiceAddress'
-import type { MapLayer, UserMapLayer } from '@/api/mapLayers'
-import { expandSwitch } from '@/lib/tileTemplate'
 
 /** How exactly a time is given. */
 type Precision = 'year' | 'month' | 'day' | 'time'
@@ -202,6 +198,16 @@ export function neighbours(
   }
 }
 
+/** Most steps on the slider and in an animation. */
+const WINDOW_STEPS = 24
+
+/** The times around `at`, the oldest first: as many before it as after it, more on one side when the other has fewer. */
+export function timesAround(steps: TimeStep[], at: number): TimeStep[] {
+  const later = steps.filter(step => step.at > at).length
+  const end = Math.min(steps.length, Math.max(later - WINDOW_STEPS / 2, 0) + WINDOW_STEPS)
+  return steps.slice(Math.max(end - WINDOW_STEPS, 0), end).reverse()
+}
+
 /** Texts for times: those with a time of day in the zone of the browser, dates as the service means them. */
 export function timeFormatter(language: string): (step: TimeStep) => string {
   const options: Record<Precision, Intl.DateTimeFormatOptions> = {
@@ -218,17 +224,20 @@ export function timeFormatter(language: string): (step: TimeStep) => string {
     (precision === 'time' && at % 60_000 !== 0 ? withSeconds : formats.get(precision)!).format(at)
 }
 
-/** The times a map can show at the moment, as its service lists them. Throws when the service does not answer. */
-export async function loadTimes(layer: MapLayer | UserMapLayer, signal: AbortSignal): Promise<TimeStep[]> {
-  const [address] = expandSwitch(layer.url_template ?? '')
-  const result = await loadMapService(address, signal)
-  if (result === null) throw new DOMException('stopped', 'AbortError')
-  if ('problem' in result) throw new Error(`map times: ${result.problem.kind}`)
-  const { layers } = result.service
-  const names = requestedLayers(
-    address,
-    layers.flatMap(({ name }) => name ?? []),
-  )
-  const listed = layers.find(({ name, times }) => times !== null && names.includes(name))?.times
-  return listed ? parseTimes(listed, Date.now()) : []
+/**
+ * Shorter texts for the two ends of a section, where the full time of a step is
+ * shown elsewhere: without the year within one year, and without the date
+ * within one day.
+ */
+export function endFormatter(language: string, first: TimeStep, last: TimeStep): (step: TimeStep) => string {
+  if (first.precision !== 'time' || last.precision !== 'time') return timeFormatter(language)
+  const [from, to] = [new Date(first.at), new Date(last.at)]
+  const sameDay = from.toDateString() === to.toDateString()
+  const format = new Intl.DateTimeFormat(language, {
+    ...(from.getFullYear() !== to.getFullYear() && { year: 'numeric' }),
+    ...(!sameDay && { month: '2-digit', day: '2-digit' }),
+    hour: '2-digit',
+    minute: '2-digit',
+  })
+  return ({ at }) => format.format(at)
 }

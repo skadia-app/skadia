@@ -30,15 +30,20 @@ interface OverlayView {
   visible: boolean
 }
 
-/** The ids of an overlay start with this when it has several sources or layers, or shows a time. */
+/**
+ * The ids of an overlay start with this when it has several sources or layers,
+ * shows a time or is a second one of the current state.
+ */
 export const overlayPrefix = (id: string): string => `${id}:`
 
 /**
  * The overlay of a raster map for a time or the current state, null when it has
- * no zoom level to show. Two times can be on the map together.
+ * no zoom level to show. Two times can be on the map together, and so can two
+ * of the current state when one is the `second`.
  */
-export function rasterOverlay(layer: MapLayer, time: string | null): MapOverlay | null {
-  const id = time === null ? mapLayerId(layer) : `${overlayPrefix(mapLayerId(layer))}${time}`
+export function rasterOverlay(layer: MapLayer, time: string | null, second = false): MapOverlay | null {
+  const own = mapLayerId(layer)
+  const id = time === null && !second ? own : `${overlayPrefix(own)}${time ?? 'current'}`
   const source = buildRasterSource(layer, time)
   if (!source) return null
   // One time replaces the other at once.

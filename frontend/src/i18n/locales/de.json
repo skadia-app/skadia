@@ -961,10 +961,15 @@
         "current": "Aktuell",
         "earlier": "{{name}}: frühere Zeit",
         "later": "{{name}}: spätere Zeit",
+        "slider": "{{name}}: Zeitleiste",
+        "play": "{{name}}: Zeiten abspielen",
+        "pause": "{{name}}: Abspielen anhalten",
+        "showCurrent": "{{name}}: aktuellen Stand zeigen",
         "loading": "Zeiten werden geladen …",
         "unreachable": "Die verfügbaren Zeiten lassen sich gerade nicht laden.",
         "none": "Der Dienst nennt keine Zeiten.",
-        "drawing": "Die Karte für diese Zeit wird geladen …",
+        "drawing": "Die Karte wird geladen …",
+        "outdated": "Noch kein neuer Stand. Zuletzt geladen: {{time}}.",
         "noData": "Für diese Zeit keine Daten (geprüft in der Kartenmitte).",
         "failed": "Der Dienst liefert die Karte für diese Zeit gerade nicht."
       }
