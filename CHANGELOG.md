@@ -41,6 +41,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 - FIT imports keep samples of 0 W. They had been dropped, so freewheeling was missing from the recording. In activities imported earlier the samples return when the activity is recomputed from its original file. Until then Skadia reads a recording that has power but not a single 0 W as if the missing samples were 0 W. This does not apply to merged activities: recompute activities imported earlier before you merge them. For an existing merge, undo it, recompute the originals and merge them again.
 - A recording that contains nothing but 0 W is treated as one without a power meter.
+- Power records cover exactly their duration, count freewheeling and count a pause as 0 W after 10 seconds. Activities without a power meter no longer get records of 0 W.
 - Average power counts freewheeling for trimmed and split activities, segments, detected laps, intervals and a selected range in the comparison. The stored average of a trimmed or split activity changes when the activity is recomputed. The second part of a split activity keeps its stored average power.
 - Charts, route colors and the comparison show freewheeling as 0 W in activities imported earlier. Before, the line had a gap. `GET /api/v1/activities/{id}/streams` returns `power_w` accordingly; `values=stored` still returns the stored samples. Exported GPX, TCX and FIT files contain the 0 W as well if Skadia generates them.
 - Your own map overlays keep their place in the layer list when the map is opened again.

@@ -3,7 +3,9 @@ package bestefforts
 import (
 	"math"
 	"slices"
+	"time"
 
+	"github.com/skadia-app/skadia/services/api/internal/activityutil"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
@@ -26,50 +28,46 @@ type StuckRegion struct {
 
 // findStuckPowerRegions scans the entire stream for regions where power values
 // are identical for >minDuration seconds AND value > threshold × medianPower.
-// Uses timestamps (not sample count) for Smart Recording compatibility.
+// Uses timestamps (not sample count) for Smart Recording compatibility. Like
+// the timeline, a region continues over dropouts and pauses of at most
+// activityutil.SampleHold.
 func findStuckPowerRegions[T model.BestEffortPoint](stream []T, medianPower float64, minDurationS float64, thresholdMultiplier float64) []StuckRegion {
 	if len(stream) == 0 || medianPower <= 0 {
 		return nil
 	}
 	var regions []StuckRegion
-	flushRun := func(startIdx, endIdx int) {
-		val := powerVal(stream[startIdx])
-		if val > 0 && val > medianPower*thresholdMultiplier {
-			durationS := stream[endIdx].BETime().Sub(stream[startIdx].BETime()).Seconds()
-			if durationS >= minDurationS {
-				regions = append(regions, StuckRegion{StartIdx: startIdx, EndIdx: endIdx})
-			}
+	var first, last activityutil.Sample
+	flushRun := func() {
+		if first.Value > medianPower*thresholdMultiplier && last.Time.Sub(first.Time).Seconds() >= minDurationS {
+			regions = append(regions, StuckRegion{StartIdx: first.First, EndIdx: last.End - 1})
 		}
 	}
-	runStart := 0
-	for i := 1; i < len(stream); i++ {
-		pCur := powerVal(stream[i])
-		pPrev := powerVal(stream[runStart])
-		if pCur > 0 && pPrev > 0 && math.Abs(pCur-pPrev) < 0.5 {
+	for sample := range activityutil.Samples(stream, effortPower[T]) {
+		if sample.Missing {
 			continue
 		}
-		flushRun(runStart, i-1)
-		runStart = i
+		if sample.Value != first.Value || sample.Time.Sub(last.Time) > activityutil.SampleHold {
+			flushRun()
+			first = sample
+		}
+		last = sample
 	}
-	flushRun(runStart, len(stream)-1)
+	flushRun()
 	return regions
 }
 
-// powerVal extracts the power value from a BestEffortPoint. Returns 0 for nil.
-func powerVal[T model.BestEffortPoint](p T) float64 {
-	if pw := p.BEPowerW(); pw != nil {
-		return float64(*pw)
-	}
-	return 0
+// effortPower returns time and power of a point.
+func effortPower[T model.BestEffortPoint](p *T) (time.Time, *int16) {
+	return (*p).BETime(), (*p).BEPowerW()
 }
 
 // medianPowerFromStream computes the median non-zero power value across the
 // stream. It should be called once per activity, not per category.
 func medianPowerFromStream[T model.BestEffortPoint](stream []T) float64 {
 	var vals []float64
-	for _, p := range stream {
-		if pw := p.BEPowerW(); pw != nil && *pw > 0 {
-			vals = append(vals, float64(*pw))
+	for sample := range activityutil.Samples(stream, effortPower[T]) {
+		if sample.Value > 0 {
+			vals = append(vals, sample.Value)
 		}
 	}
 	if len(vals) == 0 {
@@ -235,97 +233,83 @@ func ComputeElevationBestEffort[T model.BestEffortPoint](stream []T, cat Categor
 	}
 }
 
-// ComputePowerBestEffort finds the highest time-weighted mean power over a time
-// window of exactly cat.DurationS seconds using a time-based sliding window.
+// PowerTimeline is the power of a recording over time. Build it once per
+// activity and reuse it for every duration.
+type PowerTimeline struct {
+	segments activityutil.Timeline
+	// work is the sum of watts x ms before each segment.
+	work []float64
+}
+
+// NewPowerTimeline builds the timeline of a whole recording with filled power
+// (activityutil.FillPower). In a record a gap counts as 0 W. The timeline is
+// empty when the recording has no power measurement.
+func NewPowerTimeline[T model.BestEffortPoint](stream []T) PowerTimeline {
+	segments := activityutil.NewTimeline(stream, effortPower[T])
+	work := make([]float64, len(segments))
+	for i := 1; i < len(segments); i++ {
+		before := segments[i-1]
+		work[i] = work[i-1] + before.Value*float64(before.EndMs-before.StartMs)
+	}
+	return PowerTimeline{segments: segments, work: work}
+}
+
+// ComputePowerBestEffort finds the highest mean power over any stretch of
+// exactly cat.DurationS seconds of the timeline.
 //
-// Nil PowerW values are treated as 0 W (coasting), consistent with the NP
-// standard where stopped/freewheeling seconds still count.
+// The mean of a sliding window over constant stretches is highest when the
+// window starts or ends at a boundary between two of them, so only those
+// positions are checked.
 //
-// Each sample i is weighted by its duration: the interval from time[i] to
-// time[i+1] (or 1 s for the last sample in the stream). This correctly handles
-// Smart Recording where the device may record at 2–7 s intervals rather than 1 Hz.
-// At 1 Hz the time-weighted mean equals the simple sample average.
-//
-// The window advances by time[right] - time[left] >= targetDuration.
 // stuckRegions must be computed once per activity via findStuckPowerRegions;
-// pass nil if no stuck-region detection is needed (e.g. when no power data).
-// Returns nil when the stream is shorter than the target duration.
-func ComputePowerBestEffort[T model.BestEffortPoint](stream []T, cat Category, stuckRegions []StuckRegion) *EffortResult {
-	targetDuration := float64(cat.DurationS)
-	n := len(stream)
-	if n == 0 || targetDuration <= 0 {
+// pass nil if no stuck-region detection is needed.
+// Returns nil when the recording is shorter than the duration or the best mean
+// is 0 W.
+func ComputePowerBestEffort(timeline PowerTimeline, cat Category, stuckRegions []StuckRegion) *EffortResult {
+	segs := timeline.segments
+	duration := int64(cat.DurationS) * 1000
+	if len(segs) == 0 || duration <= 0 {
 		return nil
 	}
-
-	// Precompute per-sample duration (seconds to next sample; 1 s for last).
-	dt := make([]float64, n)
-	for i := 0; i < n-1; i++ {
-		d := stream[i+1].BETime().Sub(stream[i].BETime()).Seconds()
-		if d <= 0 {
-			d = 1
-		}
-		dt[i] = d
-	}
-	dt[n-1] = 1
-
-	// Precompute power values (nil → 0).
-	power := make([]float64, n)
-	for i, p := range stream {
-		if pw := p.BEPowerW(); pw != nil {
-			power[i] = float64(*pw)
-		}
+	first, last := segs[0].StartMs, segs[len(segs)-1].EndMs
+	workUntil := func(i int, at int64) float64 {
+		return timeline.work[i] + segs[i].Value*float64(at-segs[i].StartMs)
 	}
 
-	// Prefix sums for O(1) time-weighted mean queries over [left, right]:
-	//   mean = (cumPowerTime[right+1] - cumPowerTime[left]) /
-	//          (cumTime[right+1]      - cumTime[left])
-	cumPowerTime := make([]float64, n+1)
-	cumTime := make([]float64, n+1)
-	for i := range n {
-		cumPowerTime[i+1] = cumPowerTime[i] + power[i]*dt[i]
-		cumTime[i+1] = cumTime[i] + dt[i]
-	}
-
-	var bestMean float64 = -1
+	var best float64
 	var bestStart, bestEnd int
-	found := false
-
-	left := 0
-	for right := 1; right < n; right++ {
-		// Advance left to keep window at exactly the target duration.
-		for left < right-1 {
-			nextWindowSec := stream[right].BETime().Sub(stream[left+1].BETime()).Seconds()
-			if nextWindowSec >= targetDuration {
-				left++
-			} else {
-				break
-			}
+	// from is the segment that contains the window start, to the one that
+	// contains its last moment; both only move forward.
+	from, to := 0, 0
+	check := func(start int64) {
+		end := start + duration
+		if start < first || end > last {
+			return
 		}
-		windowSec := stream[right].BETime().Sub(stream[left].BETime()).Seconds()
-		if windowSec < targetDuration {
-			continue
+		for segs[from].EndMs <= start {
+			from++
 		}
-		// Time-weighted mean power over [left, right] inclusive.
-		totalTime := cumTime[right+1] - cumTime[left]
-		if totalTime <= 0 {
-			continue
+		for segs[to].EndMs < end {
+			to++
 		}
-		mean := (cumPowerTime[right+1] - cumPowerTime[left]) / totalTime
-		if !found || mean > bestMean {
-			bestMean = mean
-			bestStart = left
-			bestEnd = right
-			found = true
+		if work := workUntil(to, end) - workUntil(from, start); work > best {
+			best, bestStart, bestEnd = work, segs[from].Index, segs[to].Index
 		}
 	}
-
-	if !found {
+	for _, s := range segs {
+		check(s.StartMs)
+	}
+	from, to = 0, 0
+	for _, s := range segs {
+		check(s.EndMs - duration)
+	}
+	if best == 0 {
 		return nil
 	}
 	return &EffortResult{
 		Category:       cat.Key,
 		ElapsedTimeS:   cat.DurationS,
-		ValueNumeric:   bestMean,
+		ValueNumeric:   best / float64(duration),
 		StreamStartIdx: bestStart,
 		StreamEndIdx:   bestEnd,
 		Suspicious:     isInStuckRegion(bestStart, bestEnd, stuckRegions),

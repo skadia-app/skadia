@@ -2,9 +2,12 @@ package bestefforts
 
 import (
 	"math"
+	"math/rand/v2"
+	"slices"
 	"testing"
 	"time"
 
+	"github.com/skadia-app/skadia/services/api/internal/activityutil"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
@@ -130,7 +133,7 @@ func TestComputePowerBestEffort_5min(t *testing.T) {
 	}
 
 	cat := Category{Key: "5min_power", Type: TypeValueHigher, DurationS: 300}
-	result := ComputePowerBestEffort(pts, cat, nil)
+	result := ComputePowerBestEffort(NewPowerTimeline(filled(pts, false)), cat, nil)
 	if result == nil {
 		t.Fatal("expected non-nil result for 5-min power in 10-min stream")
 	}
@@ -159,16 +162,12 @@ func TestComputePowerBestEffort_NilIsZero(t *testing.T) {
 	}
 
 	cat := Category{Key: "1min_power", Type: TypeValueHigher, DurationS: 60}
-	result := ComputePowerBestEffort(pts, cat, nil)
+	result := ComputePowerBestEffort(NewPowerTimeline(filled(pts, false)), cat, nil)
 	if result == nil {
 		t.Fatal("expected non-nil result")
 	}
-	// Best window is the first 61 points (0–60), mean = sum(200*60 + 0) / 61 ≈ 196.7 W.
-	// Or window 0–59 (60 points, 59 s < 60 s target) — the algorithm needs exactly 60 s.
-	// Window [0..60] is 60 s with 60×200 + 1×0 = 12000 W·s / 61 pts ≈ 196.7 W.
-	// Either way, it must be clearly better than the nil-only windows (~0 W).
-	if result.ValueNumeric < 150.0 {
-		t.Errorf("ValueNumeric = %.2f, expected >=150 (best window should prefer 200W segment)", result.ValueNumeric)
+	if result.ValueNumeric != 200 {
+		t.Errorf("ValueNumeric = %.2f, want 200 (the 200 W segment alone)", result.ValueNumeric)
 	}
 }
 
@@ -196,7 +195,7 @@ func TestComputePowerBestEffort_VariableSampling(t *testing.T) {
 	}
 
 	cat := Category{Key: "1min_power", Type: TypeValueHigher, DurationS: 60}
-	result := ComputePowerBestEffort(pts, cat, nil)
+	result := ComputePowerBestEffort(NewPowerTimeline(filled(pts, false)), cat, nil)
 	if result == nil {
 		t.Fatal("expected non-nil result for variable-sampling stream")
 	}
@@ -215,7 +214,7 @@ func TestComputePowerBestEffort_VariableSampling(t *testing.T) {
 		ts2 = ts2.Add(5 * time.Second)
 	}
 	cat2 := Category{Key: "1min_power", Type: TypeValueHigher, DurationS: 60}
-	result2 := ComputePowerBestEffort(pts5s, cat2, nil)
+	result2 := ComputePowerBestEffort(NewPowerTimeline(filled(pts5s, false)), cat2, nil)
 	if result2 == nil {
 		t.Fatal("expected non-nil result for 5 s stream")
 	}
@@ -390,6 +389,36 @@ func TestFindStuckPowerRegions_SmartRecording(t *testing.T) {
 	}
 }
 
+// A second row per second without power, as some devices write it, or the
+// points of another device do not hide a stuck sensor. A long gap ends the run.
+func TestFindStuckPowerRegions_EmptyRows(t *testing.T) {
+	interleaved := func(offset time.Duration) []model.StreamPoint {
+		var pts []model.StreamPoint
+		for _, p := range makePowerStream(200, 800) {
+			pts = append(pts, p, model.StreamPoint{Time: p.Time.Add(offset)})
+		}
+		return pts
+	}
+	apart := makePowerStream(200, 800)
+	for i := 100; i < len(apart); i++ {
+		apart[i].Time = apart[i].Time.Add(time.Minute)
+	}
+	for _, c := range []struct {
+		name   string
+		pts    []model.StreamPoint
+		merged bool
+		want   int
+	}{
+		{"same second", interleaved(0), false, 1},
+		{"merged activity", interleaved(500 * time.Millisecond), true, 1},
+		{"pause in between", apart, false, 0},
+	} {
+		if got := findStuckPowerRegions(filled(c.pts, c.merged), 200, 120, 2); len(got) != c.want {
+			t.Errorf("%s: %d regions, want %d", c.name, len(got), c.want)
+		}
+	}
+}
+
 // TestIsInStuckRegion: overlap, no overlap, partial overlap.
 func TestIsInStuckRegion(t *testing.T) {
 	regions := []StuckRegion{{StartIdx: 50, EndIdx: 100}}
@@ -455,7 +484,7 @@ func TestComputePowerBestEffort_SuspiciousFlag(t *testing.T) {
 	// 800 > 1.5 × 500 = 750 → yes, stuck region detected.
 
 	cat := Category{Key: "5min_power", Type: TypeValueHigher, DurationS: 300}
-	result := ComputePowerBestEffort(pts, cat, stuckRegions)
+	result := ComputePowerBestEffort(NewPowerTimeline(filled(pts, false)), cat, stuckRegions)
 	if result == nil {
 		t.Fatal("expected non-nil result")
 	}
@@ -499,7 +528,7 @@ func TestComputePowerBestEffort_NotSuspicious(t *testing.T) {
 	stuckRegions := []StuckRegion{{StartIdx: 400, EndIdx: 599}}
 
 	cat := Category{Key: "1min_power", Type: TypeValueHigher, DurationS: 60}
-	result := ComputePowerBestEffort(pts, cat, stuckRegions)
+	result := ComputePowerBestEffort(NewPowerTimeline(filled(pts, false)), cat, stuckRegions)
 	if result == nil {
 		t.Fatal("expected non-nil result")
 	}
@@ -521,7 +550,7 @@ func TestComputePowerBestEffort_NotSuspicious(t *testing.T) {
 		}
 	}
 	stuckRegions2 := []StuckRegion{{StartIdx: 300, EndIdx: 599}}
-	result2 := ComputePowerBestEffort(pts2, cat, stuckRegions2)
+	result2 := ComputePowerBestEffort(NewPowerTimeline(filled(pts2, false)), cat, stuckRegions2)
 	if result2 == nil {
 		t.Fatal("expected non-nil result for pts2")
 	}
@@ -554,5 +583,135 @@ func TestMedianPowerFromStream(t *testing.T) {
 	pts3 := []model.StreamPoint{{Time: t0}}
 	if m := medianPowerFromStream(pts3); m != 0 {
 		t.Errorf("median = %.2f, want 0 for nil power", m)
+	}
+}
+
+// filled is the stream as the effective load returns it.
+func filled(stream []model.StreamPoint, merged bool) []model.StreamPoint {
+	activityutil.FillStreamPower(stream, merged)
+	return stream
+}
+
+// powerStream builds one point per second.
+func powerStream(watts ...float64) []model.StreamPoint {
+	samples := make([][2]float64, len(watts))
+	for i, w := range watts {
+		samples[i] = [2]float64{float64(i), w}
+	}
+	return powerAt(samples...)
+}
+
+// The window covers exactly the duration: a 1 s best is the highest sample and
+// a stream of exactly the duration has a result.
+func TestComputePowerBestEffort_ExactWindow(t *testing.T) {
+	stream := powerStream(100, 700, 400, 100)
+	for duration, want := range map[int]float64{1: 700, 2: 550, 4: 325} {
+		got := ComputePowerBestEffort(NewPowerTimeline(filled(stream, false)), Category{DurationS: duration}, nil)
+		if got == nil || got.ValueNumeric != want {
+			t.Errorf("%d s best = %+v, want %.0f W", duration, got, want)
+		}
+	}
+	if got := ComputePowerBestEffort(NewPowerTimeline(filled(stream, false)), Category{DurationS: 5}, nil); got != nil {
+		t.Errorf("stream shorter than the duration: got %+v, want nil", got)
+	}
+}
+
+func TestComputePowerBestEffort_NoMeasurement(t *testing.T) {
+	for name, watts := range map[string]float64{"only zeros": 0, "no samples": -1} {
+		stream := powerStream(slices.Repeat([]float64{watts}, 30)...)
+		if got := ComputePowerBestEffort(NewPowerTimeline(filled(stream, false)), Category{DurationS: 5}, nil); got != nil {
+			t.Errorf("%s: got %+v, want nil", name, got)
+		}
+	}
+}
+
+// powerAt builds a stream from second/watts pairs; a negative value is a point
+// without power.
+func powerAt(samples ...[2]float64) []model.StreamPoint {
+	t0 := time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)
+	pts := make([]model.StreamPoint, len(samples))
+	for i, s := range samples {
+		pts[i].Time = t0.Add(time.Duration(s[0] * float64(time.Second)))
+		if s[1] >= 0 {
+			pts[i].PowerW = new(int16(s[1]))
+		}
+	}
+	return pts
+}
+
+func TestComputePowerBestEffort_TimeRules(t *testing.T) {
+	cases := []struct {
+		name     string
+		stream   []model.StreamPoint
+		merged   bool
+		duration int
+		want     float64
+	}{
+		{"a sample holds at most 10 s of a pause", powerAt([2]float64{0, 300}, [2]float64{60, 0}, [2]float64{61, 0}), false, 60, 50},
+		{"a missing sample is 0 W without recorded zeros", powerAt([2]float64{0, 300}, [2]float64{1, -1}, [2]float64{2, 300}, [2]float64{3, -1}), false, 4, 150},
+		{"a missing sample is a dropout next to recorded zeros", powerAt([2]float64{0, 300}, [2]float64{1, -1}, [2]float64{2, 300}, [2]float64{3, 0}), false, 3, 300},
+		{"a long dropout ends in 0 W", powerAt([2]float64{0, 300}, [2]float64{5, -1}, [2]float64{15, -1}, [2]float64{20, 0}), false, 20, 150},
+		{"points of another device do not halve a merged activity", powerAt([2]float64{0, 300}, [2]float64{0.5, -1}, [2]float64{1, 300}, [2]float64{1.5, -1}, [2]float64{2, 300}), true, 2, 300},
+		{"the window is exact between sparse samples", powerAt([2]float64{0, 400}, [2]float64{2, 100}, [2]float64{4, 100}), false, 3, 300},
+		{"the window may end at a boundary", powerAt([2]float64{0, 100}, [2]float64{2, 400}, [2]float64{4, 0}), false, 3, 300},
+		{"an empty row after the power of the same second", powerAt([2]float64{0, 200}, [2]float64{0, -1}, [2]float64{1, 200}, [2]float64{1, -1}), false, 2, 200},
+		{"an empty row before the power of the same second", powerAt([2]float64{0, -1}, [2]float64{0, 200}, [2]float64{1, -1}, [2]float64{1, 200}), false, 2, 200},
+		{"rows with the same time do not add time", powerAt([2]float64{0, 100}, [2]float64{0, 200}, [2]float64{1, 200}), false, 2, 200},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			got := ComputePowerBestEffort(NewPowerTimeline(filled(c.stream, c.merged)), Category{DurationS: c.duration}, nil)
+			if got == nil || got.ValueNumeric != c.want {
+				t.Fatalf("best = %+v, want %v W", got, c.want)
+			}
+		})
+	}
+}
+
+// The boundary scan finds the same best as trying every start on the
+// half-second grid the samples lie on.
+func TestComputePowerBestEffort_MatchesExhaustiveSearch(t *testing.T) {
+	rng := rand.New(rand.NewPCG(1, 2))
+	for run := range 200 {
+		var samples [][2]float64
+		at := 0.0
+		for range 40 {
+			samples = append(samples, [2]float64{at, float64(rng.IntN(4) * 100)})
+			at += float64(1+rng.IntN(30)) / 2
+		}
+		grid := make([]float64, 0, 1200)
+		for i, s := range samples {
+			end := s[0] + 1
+			if i < len(samples)-1 {
+				end = samples[i+1][0]
+			}
+			for at := s[0]; at < end; at += 0.5 {
+				if at-s[0] < 10 {
+					grid = append(grid, s[1])
+				} else {
+					grid = append(grid, 0)
+				}
+			}
+		}
+		timeline := NewPowerTimeline(powerAt(samples...))
+		for _, duration := range []int{1, 7, 30} {
+			want, sum := 0.0, 0.0
+			for i, w := range grid {
+				sum += w
+				if i >= 2*duration {
+					sum -= grid[i-2*duration]
+				}
+				if i >= 2*duration-1 {
+					want = max(want, sum/float64(2*duration))
+				}
+			}
+			got := 0.0
+			if r := ComputePowerBestEffort(timeline, Category{DurationS: duration}, nil); r != nil {
+				got = r.ValueNumeric
+			}
+			if math.Abs(got-want) > 1e-9 {
+				t.Fatalf("run %d, %d s: best = %v, want %v", run, duration, got, want)
+			}
+		}
 	}
 }
