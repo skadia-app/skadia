@@ -133,6 +133,28 @@ func TestMergeHealthMetricsOrder(t *testing.T) {
 	}
 }
 
+func TestHealthNightValuesOrder(t *testing.T) {
+	db := &DB{Pool: testdb.Open(t)}
+	uid := insertHealthTestUser(t, db, "UTC")
+	at := time.Date(2026, 3, 1, 3, 0, 0, 0, time.UTC)
+	value := func(ms float64, day string) []model.HealthHRVNightValue {
+		return []model.HealthHRVNightValue{{TS: at, RmssdMS: ms, CalendarDate: day, SourceType: "garmin_fit"}}
+	}
+	for i, batch := range [][]model.HealthHRVNightValue{value(45, ""), value(41, "2026-03-01"), value(47, ""), value(45, "2026-03-01")} {
+		if err := db.UpsertHealthHRVNightValuesBatch(t.Context(), uid, batch); err != nil {
+			t.Fatal(err)
+		}
+		var ms float64
+		var day *string
+		if err := db.Pool.QueryRow(t.Context(), `SELECT rmssd_ms, calendar_date::text FROM health_hrv_night_values WHERE user_id=$1`, uid).Scan(&ms, &day); err != nil {
+			t.Fatal(err)
+		}
+		if want := []float64{45, 45, 47, 47}[i]; ms != want || (day == nil) != (i == 0) {
+			t.Errorf("step %d: %v ms on %v", i, ms, day)
+		}
+	}
+}
+
 func TestMonitoringOxygenPair(t *testing.T) {
 	db := &DB{Pool: testdb.Open(t)}
 	at := time.Date(2026, 3, 1, 3, 0, 0, 0, time.UTC)

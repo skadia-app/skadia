@@ -202,12 +202,13 @@ type HealthFitnessAge struct {
 }
 
 // HealthHRVNightValue is a 5-minute RMSSD measurement during sleep.
-// Sourced from Garmin monitoring FIT files (message hrv_value / 281).
+// Sourced from Garmin monitoring FIT files (message 371).
 type HealthHRVNightValue struct {
-	UserID     string    `json:"user_id"`
-	TS         time.Time `json:"ts"`
-	RmssdMS    float64   `json:"rmssd_ms"`
-	SourceType string    `json:"source_type"`
+	CalendarDate string    `json:"calendar_date,omitempty"` // day on which the recording ends
+	UserID       string    `json:"user_id"`
+	TS           time.Time `json:"ts"`
+	RmssdMS      float64   `json:"rmssd_ms"`
+	SourceType   string    `json:"source_type"`
 }
 
 // MonitoringSample represents one row in health_monitoring_samples.

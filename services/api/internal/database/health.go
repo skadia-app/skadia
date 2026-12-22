@@ -986,8 +986,9 @@ func (db *DB) GetHealthOverview(ctx context.Context, userID string) (*model.Heal
 	return overview, nil
 }
 
-// UpsertHealthHRVNightValuesBatch inserts or ignores a batch of 5-minute RMSSD night values.
-// Uses ON CONFLICT DO NOTHING to avoid overwriting existing data.
+// UpsertHealthHRVNightValuesBatch stores 5-minute RMSSD values of a night. Of
+// two values for one instant the higher one counts, as in merge_health_metrics.
+// The day may be missing on rows from earlier imports and is added here.
 func (db *DB) UpsertHealthHRVNightValuesBatch(ctx context.Context, userID string, values []model.HealthHRVNightValue) error {
 	if len(values) == 0 {
 		return nil
@@ -995,10 +996,14 @@ func (db *DB) UpsertHealthHRVNightValuesBatch(ctx context.Context, userID string
 	batch := &pgx.Batch{}
 	for _, v := range values {
 		batch.Queue(`
-			INSERT INTO health_hrv_night_values (user_id, ts, rmssd_ms, source_type)
-			VALUES ($1, $2, $3, $4)
-			ON CONFLICT (user_id, ts) DO NOTHING
-		`, userID, v.TS, v.RmssdMS, v.SourceType)
+			INSERT INTO health_hrv_night_values AS stored (user_id, ts, rmssd_ms, source_type, calendar_date)
+			VALUES ($1, $2, $3, $4, NULLIF($5, '')::date)
+			ON CONFLICT (user_id, ts) DO UPDATE SET
+				rmssd_ms = GREATEST(stored.rmssd_ms, EXCLUDED.rmssd_ms),
+				calendar_date = GREATEST(stored.calendar_date, EXCLUDED.calendar_date)
+			WHERE stored.rmssd_ms < EXCLUDED.rmssd_ms
+			   OR stored.calendar_date IS DISTINCT FROM GREATEST(stored.calendar_date, EXCLUDED.calendar_date)
+		`, userID, v.TS, v.RmssdMS, v.SourceType, v.CalendarDate)
 	}
 	return db.Pool.SendBatch(ctx, batch).Close()
 }
