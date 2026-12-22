@@ -499,6 +499,14 @@ func visibleSegmentAccessWithScopesSQL(alias, userExpr, adminExpr, resolvedScope
 	return visibleSegmentAccessWithGrantSQL(alias, userExpr, adminExpr, grantExpr)
 }
 
+// readableSegmentSQL decides who may read a segment and lists the courses and
+// route publications in collections: visible access as above, or a governance
+// permission on the course. userExpr must have type uuid.
+func readableSegmentSQL(alias, userExpr, adminExpr, resolvedScopesExpr string) string {
+	return "(" + visibleSegmentAccessWithScopesSQL(alias, userExpr, adminExpr, resolvedScopesExpr) +
+		" OR " + governanceTargetVisibleSQL("'course'", alias+".id", userExpr) + ")"
+}
+
 // VisibleSegmentAccessForCurrentUserSQL applies segment visibility for a
 // transaction-bound account without an administrative override or link scopes.
 // The caller must set app.current_user_id transaction-locally before querying.

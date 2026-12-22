@@ -807,22 +807,14 @@ func (db *DB) listTargetCollectionMembers(ctx context.Context, collectionID, use
 		           )
 		           WHEN m.member_kind = 'course' THEN (
 		               course.id IS NOT NULL
-		               AND (
-		                   course.visibility = 'public'
-		                   OR course.created_by = $2::uuid
-		                   OR (course.visibility = 'shared' AND course.access_scope_id = ANY($3::uuid[]))
-		                   OR `+governanceTargetVisibleSQL("'course'", "course.id", "$2::uuid")+`
-		               )
+		               AND `+readableSegmentSQL("course", "$2::uuid", "false", "$3::uuid[]")+`
 		           )
 		           WHEN m.member_kind = 'route_publication' THEN (
 		               publication.id IS NOT NULL
 		               AND publication.retired_at IS NULL
 		               AND (
 		                   publication.actor_user_id = $2::uuid
-		                   OR publication_course.visibility = 'public'
-		                   OR publication_course.created_by = $2::uuid
-		                   OR (publication_course.visibility = 'shared' AND publication_course.access_scope_id = ANY($3::uuid[]))
-		                   OR `+governanceTargetVisibleSQL("'course'", "publication_course.id", "$2::uuid")+`
+		                   OR `+readableSegmentSQL("publication_course", "$2::uuid", "false", "$3::uuid[]")+`
 		               )
 		           )
 		           WHEN m.member_kind = 'privacy_zone' THEN privacy_zone.id IS NOT NULL
@@ -956,14 +948,9 @@ func targetCourseVisible(ctx context.Context, db *DB, id, userID string, visible
 	if err := db.Pool.QueryRow(ctx, `
 		SELECT EXISTS (
 			SELECT 1
-			FROM segments
-			WHERE id = $1
-			  AND (
-				visibility = 'public'
-				OR created_by = $2::uuid
-				OR (visibility = 'shared' AND access_scope_id = ANY($3::uuid[]))
-				OR `+governanceTargetVisibleSQL("'course'", "id", "$2::uuid")+`
-			  )
+			FROM segments s
+			WHERE s.id = $1
+			  AND `+readableSegmentSQL("s", "$2::uuid", "false", "$3::uuid[]")+`
 		)
 	`, id, userArg, visibleScopes).Scan(&exists); err != nil {
 		return false, err
@@ -986,10 +973,7 @@ func targetRoutePublicationVisible(ctx context.Context, db *DB, id, userID strin
 			  AND rcp.retired_at IS NULL
 			  AND (
 				rcp.actor_user_id = $2::uuid
-				OR s.visibility = 'public'
-				OR s.created_by = $2::uuid
-				OR (s.visibility = 'shared' AND s.access_scope_id = ANY($3::uuid[]))
-				OR `+governanceTargetVisibleSQL("'course'", "s.id", "$2::uuid")+`
+				OR `+readableSegmentSQL("s", "$2::uuid", "false", "$3::uuid[]")+`
 			  )
 		)
 	`, id, userArg, visibleScopes).Scan(&exists); err != nil {
