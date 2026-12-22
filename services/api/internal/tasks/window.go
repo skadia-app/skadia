@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/skadia-app/skadia/services/api/internal/settings"
+	"github.com/skadia-app/skadia/services/api/internal/timezone"
 )
 
 // Setting keys read by the engine (registered in internal/settings/keys.go).
@@ -40,11 +41,10 @@ func settingValue(src SettingsSource, key string) string {
 // and location: the registered default when src is nil or has no value, UTC
 // (logged) for a value that is not a zone.
 func EffectiveTimezone(src SettingsSource) (string, *time.Location) {
-	name := settingValue(src, SettingTimezone)
-	loc, err := settings.LoadZone(name)
-	if err != nil {
-		slog.Warn("tasks: invalid timezone setting, using UTC", "value", name)
-		return "UTC", time.UTC
+	stored := settingValue(src, SettingTimezone)
+	name, loc := timezone.Resolve(stored)
+	if name != stored {
+		slog.Warn("tasks: invalid timezone setting, using UTC", "value", stored)
 	}
 	return name, loc
 }
@@ -112,11 +112,7 @@ func WindowOpenAt(w settings.MaintenanceWindow, loc *time.Location, t time.Time)
 // NextWindowOpening returns the next instant after t at which the window
 // opens. For a disabled or open window it returns t.
 func NextWindowOpening(w settings.MaintenanceWindow, zone string, t time.Time) time.Time {
-	loc, err := time.LoadLocation(zone)
-	if err != nil {
-		loc = time.UTC
-		zone = "UTC"
-	}
+	zone, loc := timezone.Resolve(zone)
 	if WindowOpenAt(w, loc, t) {
 		return t
 	}

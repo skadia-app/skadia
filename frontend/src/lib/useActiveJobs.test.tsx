@@ -508,6 +508,14 @@ describe('useActiveJobs job transitions', () => {
     }
   })
 
+  it('refreshes the training load after a partially failed recompute', async () => {
+    const job = makeJob({ job_type: 'stream_recompute', status: 'running' })
+    const { invalidateSpy, push } = await setupHook([job])
+    invalidateSpy.mockClear()
+    await push([{ ...job, status: 'failed' }])
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['calendar-pmc'] })
+  })
+
   it('refreshes activities and gear after a partially failed enrichment backfill', async () => {
     const job = makeJob({ job_type: 'enrichment_backfill', status: 'running' })
     const { invalidateSpy, push } = await setupHook([job])

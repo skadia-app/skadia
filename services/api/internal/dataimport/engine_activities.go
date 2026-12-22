@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"fmt"
 
+	"github.com/jackc/pgx/v5/pgxpool"
+
 	"github.com/skadia-app/skadia/services/api/internal/database"
 )
 
@@ -57,6 +59,7 @@ func (e *Engine) runPhase5Activities(
 
 	activityCount := 0
 	activitiesWithMissingFile := 0
+	zones := activityZones{known: map[string]bool{}}
 	i := 0
 
 	for dec.More() {
@@ -96,6 +99,10 @@ func (e *Engine) runPhase5Activities(
 			if _, exists := idMap.GetIfExists(fileID); !exists {
 				activitiesWithMissingFile++
 			}
+		}
+
+		if err := zones.dropUnknown(ctx, e.DB, rawRow); err != nil {
+			return activityCount, fmt.Errorf("activity row %d: check time zone: %w", i, err)
 		}
 
 		// Per-activity transaction.
@@ -199,9 +206,41 @@ func (e *Engine) runPhase5Activities(
 		result.Warnings = append(result.Warnings,
 			fmt.Sprintf("%d activities reference files not found in the export — sensor data (streams) cannot be reconstructed", activitiesWithMissingFile))
 	}
+	if zones.dropped > 0 {
+		result.Warnings = append(result.Warnings,
+			fmt.Sprintf("%d activities have an unknown time zone — they use the account time zone", zones.dropped))
+	}
 	result.flushClearedRefWarnings()
 
 	return activityCount, nil
+}
+
+// activityZones checks the time zones of imported activities, each zone once.
+type activityZones struct {
+	known   map[string]bool
+	dropped int
+}
+
+// dropUnknown clears the row's time zone when the database cannot compute
+// local days in it (database.KnowsTimeZone).
+func (z *activityZones) dropUnknown(ctx context.Context, db *pgxpool.Pool, row map[string]any) error {
+	zone, ok := stringVal(row["timezone"])
+	if !ok || zone == "" {
+		return nil
+	}
+	known, checked := z.known[zone]
+	if !checked {
+		var err error
+		if known, err = database.KnowsTimeZone(ctx, db, zone); err != nil {
+			return err
+		}
+		z.known[zone] = known
+	}
+	if !known {
+		row["timezone"] = nil
+		z.dropped++
+	}
+	return nil
 }
 
 // finishRestoredGear fills legacy assignments and releases known empty
