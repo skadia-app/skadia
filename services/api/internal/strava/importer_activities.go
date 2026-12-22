@@ -160,7 +160,7 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 			continue
 		}
 		tags := stravaTags(row, hdr)
-		electricFromTag := sportFields.applyElectricTag(tags)
+		sportFields.applyElectricTag(tags)
 		sportType, subType := sportFields.SportType, sportFields.SubType
 		isElectric := sportFields.IsElectric
 		isVirtual := sportFields.IsVirtual
@@ -270,9 +270,20 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 
 		var fileBytes []byte
 		var format, storedName string
-		var fileSportType string // set during parse if file has a sport type
-		var conflictPlatformSnapshot importer.SportSnapshot
-		var conflictFileSnapshot importer.SportSnapshot
+		importMeta := importer.ImportMetadata{
+			StravaActivityID:      stravaID,
+			SourcePlatform:        "strava",
+			ConflictStrategy:      params.Options.ConflictStrategy,
+			PreserveExistingSport: true,
+		}
+		reported := reportedSport(data)
+		if filename == "" || fileRows[filename] <= 1 {
+			importMeta.PlatformSport = reported
+		} else if reported != nil {
+			// The row names the sport of one part. It can add what the
+			// recording lacks, but not correct all of it.
+			reported.Corrects = false
+		}
 
 		// Preserve the CSV fallback, but expose a failed track in both the
 		// module result and the history of a successfully imported activity.
@@ -315,11 +326,8 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 							leg.Source = "Strava"
 						}
 					}
-					importMeta := importer.ImportMetadata{
-						StravaActivityID: stravaID,
-						SourcePlatform:   "strava",
-						ConflictStrategy: params.Options.ConflictStrategy,
-					}
+					// The parts name their own sports.
+					importMeta.PlatformSport = nil
 					// A row describes the whole recording unless several rows
 					// share the file. Then each row stands for one leg.
 					if fileRows[filename] == 1 {
@@ -385,61 +393,12 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 			if parseErr != nil {
 				warnTrack(format, parseErr)
 			} else if parsedData != nil {
-				// Save file sport type BEFORE merge (merge may change it)
-				fileSportType = parsedData.SportType
-
-				// Merge parsed data: prefer parsed GPS/stream data, keep CSV metrics where missing
 				mergeActivityData(data, parsedData)
-
-				// --- Sport conflict check ---
-				// Compare CSV sport (post E-Bike normalization) vs file sport using SegmentGroup.
-				// Only check if we have a real file sport (not empty/unknown).
-				// Note: "generic" is allowed through — generic vs generic triggers a queue entry.
-				if fileSportType != "" && fileSportType != "unknown" {
-					csvGroup := sport.SegmentGroup(sportType) // sportType from CSV (post E-Bike normalization)
-					fileGroup := sport.SegmentGroup(fileSportType)
-					platformSnapshot := importer.SportSnapshot{
-						Sport:      sportType,
-						SubType:    subType,
-						IsElectric: isElectric,
-						IsIndoor:   isIndoor,
-						IsVirtual:  isVirtual,
-					}
-					fileSnapshot := importer.SportSnapshotOf(parsedData)
-
-					// Recordings rarely name the motor. A tag that does is no
-					// contradiction, unlike an activity type.
-					compared := platformSnapshot
-					if electricFromTag {
-						compared.IsElectric = fileSnapshot.IsElectric
-					}
-
-					conflict := false
-					if csvGroup == "generic" && fileGroup == "generic" {
-						// Both unknown → queue
-						conflict = true
-					} else if csvGroup != "generic" && fileGroup != "generic" && csvGroup != fileGroup {
-						// Different specific groups → queue, file wins
-						conflict = true
-						data.SportType = fileSportType
-						// Restore SubType from parsed file too — SportType + SubType are a pair,
-						// mixing sources creates inconsistent combinations (e.g. cycling type + hiking subtype)
-						if parsedData != nil {
-							data.SubType = parsedData.SubType
-						}
-					} else if platformSnapshot.Sport == fileSnapshot.Sport && compared.DetailsDiffer(fileSnapshot) {
-						conflict = true
-					}
-					// csvGroup == "generic" && fileGroup != "generic" → file already wins (from merge)
-					// csvGroup != "generic" && fileGroup == "generic" → CSV already wins (from merge)
-					// Same group → merge result stands
-
-					if conflict {
-						applyOffroadTag(platformSnapshot.Sport, &platformSnapshot.SubType, tags)
-						conflictPlatformSnapshot = platformSnapshot
-						conflictFileSnapshot = fileSnapshot
-						data.SportConflictPending = true
-					}
+				data.FileFormat = format
+				reported.Apply(data)
+				if reported != nil && reported.ContradictsRecording() {
+					// Only now the coarse tag matters for the question.
+					applyOffroadTag(sportType, &reported.Reported.SubType, tags)
 				}
 			}
 
@@ -469,7 +428,7 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 				slog.Warn("strava activities: build CSV-only source file failed", "row", i+1, "reason", importutil.LogReason(csvErr))
 			} else {
 				hashStr = csvSourceFile.hash
-				format = "strava_csv"
+				format = importutil.SidecarFormatStravaCSV
 				storedName = csvSourceFile.entry.FileName
 				data.FileHash = hashStr
 				data.FileFormat = format
@@ -478,16 +437,11 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 
 		// Normalize the internal sidecar name for diagnostics.
 		sourceFormat := format
-		if sourceFormat == "strava_csv" || sourceFormat == "" {
+		if sourceFormat == importutil.SidecarFormatStravaCSV || sourceFormat == "" {
 			sourceFormat = "csv"
 		}
 
 		// --- ImportService pipeline ---
-		importMeta := importer.ImportMetadata{
-			StravaActivityID: stravaID,
-			SourcePlatform:   "strava",
-			ConflictStrategy: params.Options.ConflictStrategy,
-		}
 		if gearName != "" {
 			gearID, err := resolveStravaActivityGear(ctx, params, gearName, i+1)
 			if err != nil {
@@ -572,22 +526,6 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 			continue
 		}
 		tracker.CompletedWithWarning(ctx, actResult.ActivityID, trackWarning)
-
-		// Create sport conflict queue entry if detected
-		if data.SportConflictPending {
-			if conflictPlatformSnapshot.Sport == "" {
-				conflictPlatformSnapshot = importer.SportSnapshot{Sport: sportType, SubType: subType, IsElectric: isElectric, IsIndoor: isIndoor, IsVirtual: isVirtual}
-			}
-			if conflictFileSnapshot.Sport == "" {
-				conflictFileSnapshot = importer.SportSnapshotOf(data)
-			}
-			if qErr := importer.QueueSportConflict(ctx, params.DB, params.UserID, actResult.ActivityID, importer.SportConflict{
-				PlatformSource: "strava", Platform: conflictPlatformSnapshot,
-				FileSource: format, File: conflictFileSnapshot,
-			}); qErr != nil {
-				slog.Warn("sport conflict: failed to create queue entry", "activity", actResult.ActivityID, "row", i+1, "reason", importutil.LogReason(qErr))
-			}
-		}
 
 		result.Imported++
 	}
@@ -674,7 +612,7 @@ type stravaCSVSourceFile struct {
 func buildStravaCSVSourceFile(userID string, stravaID int64, data *model.ActivityData, activityName string, row []string, hdr map[string]int) (*stravaCSVSourceFile, error) {
 	csvJSON := &sidecar.ManualActivityFile{
 		SchemaVersion:  1,
-		FileFormat:     "strava_csv",
+		FileFormat:     importutil.SidecarFormatStravaCSV,
 		SportType:      data.SportType,
 		SubType:        data.SubType,
 		Title:          activityName,
@@ -719,7 +657,7 @@ func buildStravaCSVSourceFile(userID string, stravaID int64, data *model.Activit
 			SizeBytes:   int64(len(jsonBytes)),
 			FileHash:    hex.EncodeToString(contentHash[:]),
 			Tags: shadowfs.ActivitySchemaTags(func() shadowfs.ActivitySchemaTagsInput {
-				input := importer.ActivitySchemaTagsInputFromData("strava_csv", "strava", data)
+				input := importer.ActivitySchemaTagsInputFromData(importutil.SidecarFormatStravaCSV, "strava", data)
 				input.Title = activityName
 				return input
 			}()),
@@ -865,40 +803,21 @@ func mergeActivityData(base, parsed *model.ActivityData) {
 		base.NormalizedPowerW = parsed.NormalizedPowerW
 	}
 
-	// Sport type merge strategy:
-	// - Strava CSV "Aktivitätsart" is a lossy localized string that collapses specific
-	//   types into broad categories (e.g., cycling/mountain → "Radfahren", bouldering → "Klettern")
-	// - FIT/GPX files contain precise sport/sub-sport IDs from the recording device
-	// - When Strava gave a broad category and the device has a more specific variant
-	//   in the same sport family, prefer the device data
-	// - When they disagree on family, prefer Strava (user may have corrected it,
-	//   e.g. Wahoo ELEMNT records hiking as cycling but Strava shows "Wandern")
+	// The recorded sport replaces the one of the row, which is reconciled with
+	// it afterwards. See importer.PlatformSport.
 	base.FitSportID = parsed.FitSportID
 	base.FitSubSportID = parsed.FitSubSportID
-	if parsed.SportType != "" && parsed.SportType != "generic" && parsed.SportType != "unknown" {
-		if base.SportType == "" || base.SportType == "generic" || base.SportType == "unknown" {
-			// Strava couldn't map the sport → use device data
-			base.SportType = parsed.SportType
-			base.SubType = parsed.SubType
-		} else if isSportRefinement(base.SportType, parsed.SportType) {
-			// Device has more specific sport in same family → prefer device
-			base.SportType = parsed.SportType
-			base.SubType = parsed.SubType
-		} else if base.SportType == parsed.SportType && base.SubType == "" && parsed.SubType != "" && parsed.SubType != "generic" {
-			// Same sport type but device has sub-type that Strava CSV lost (e.g. bouldering)
-			base.SubType = parsed.SubType
+	if !sport.IsUnspecified(parsed.SportType) {
+		base.SportType, base.SubType = parsed.SportType, parsed.SubType
+		base.IsElectric, base.IsIndoor, base.IsVirtual = parsed.IsElectric, parsed.IsIndoor, parsed.IsVirtual
+	} else {
+		// Taken over by the reconciliation, which then adjusts the moving time.
+		if base.SportType != "multisport" {
+			base.SportType, base.SubType = "unknown", ""
 		}
-	}
-
-	// IsElectric: device data is authoritative (FIT has sub-sport ID for e-bike detection)
-	if parsed.IsElectric {
-		base.IsElectric = true
-	}
-	if parsed.IsIndoor {
-		base.IsIndoor = true
-	}
-	if parsed.IsVirtual {
-		base.IsVirtual = true
+		base.IsElectric = base.IsElectric || parsed.IsElectric
+		base.IsIndoor = base.IsIndoor || parsed.IsIndoor
+		base.IsVirtual = base.IsVirtual || parsed.IsVirtual
 	}
 	if parsed.IsCommute {
 		base.IsCommute = true
@@ -943,19 +862,27 @@ type normalizedStravaSport struct {
 }
 
 // applyElectricTag adds the motor an activity type such as "Ride" leaves out.
-// It reports whether only the tag names it.
-func (s *normalizedStravaSport) applyElectricTag(tags []string) bool {
+func (s *normalizedStravaSport) applyElectricTag(tags []string) {
 	if !slices.Contains(tags, "e_riding") {
-		return false
+		return
 	}
 	if sport.IsUnspecified(s.SportType) {
 		s.SportType, s.SubType = "cycling", ""
 	}
-	if s.SportType != "cycling" || s.IsElectric {
-		return false
+	s.IsElectric = s.IsElectric || s.SportType == "cycling"
+}
+
+// reportedSport returns the sport the row of an activity names, nil if that is
+// no specific one. It wins over the recording: unlike the profile chosen on
+// the device, the user can correct it afterwards.
+func reportedSport(row *model.ActivityData) *importer.PlatformSport {
+	reported := importer.SportSnapshotOf(row)
+	if !reported.IsSpecific() {
+		return nil
 	}
-	s.IsElectric = true
-	return true
+	return &importer.PlatformSport{
+		Source: "strava", Reported: reported, Corrects: true, SummaryFormat: importutil.SidecarFormatStravaCSV,
+	}
 }
 
 // applyOffroadTag makes a ride a mountain bike ride when neither its activity
@@ -994,44 +921,4 @@ func normalizeStravaSportFieldsWithRecorder(stravaSport string, recordUnmappedSp
 		IsVirtual:  modifiers.IsVirtual,
 	}
 	return out, nil
-}
-
-// isSportRefinement returns true when 'specific' is a known more-specific variant
-// of 'broad' within the same sport family.
-func isSportRefinement(broad, specific string) bool {
-	if broad == specific {
-		return false
-	}
-	if broad == "" || specific == "" || broad == "generic" || broad == "unknown" || specific == "generic" || specific == "unknown" {
-		return false
-	}
-	broadDef, broadOK := sport.GetSportDef(broad)
-	specificDef, specificOK := sport.GetSportDef(specific)
-	if !broadOK || !specificOK {
-		return false
-	}
-	if broadDef.Traits.ActivityForm != "fallback" && broadDef.Traits.ActivityForm != "family" {
-		return false
-	}
-	if specificDef.Traits.ActivityForm == "fallback" || specificDef.Traits.ActivityForm == "family" {
-		return false
-	}
-	if broadDef.CategoryKey != specificDef.CategoryKey {
-		return false
-	}
-	return traitsOverlap(broadDef.Traits.Environments, specificDef.Traits.Environments) ||
-		traitsOverlap(broadDef.Traits.MovementFamilies, specificDef.Traits.MovementFamilies) ||
-		traitsOverlap(broadDef.Traits.EquipmentFamilies, specificDef.Traits.EquipmentFamilies)
-}
-
-func traitsOverlap(a, b []string) bool {
-	for _, left := range a {
-		if left == "" || left == "generic" {
-			continue
-		}
-		if slices.Contains(b, left) {
-			return true
-		}
-	}
-	return false
 }
