@@ -16,7 +16,7 @@ describe('HealthOverviewCards', () => {
     await i18n.changeLanguage('en')
 
     const data: HealthOverview = {
-      weight: {
+      latest_weight: {
         user_id: 'user-1',
         measured_at_utc: '2026-05-31T00:00:00Z',
         weight_g: 70_000,
@@ -39,7 +39,7 @@ describe('HealthOverviewCards', () => {
     await i18n.changeLanguage('de')
 
     const data: HealthOverview = {
-      readiness: {
+      latest_readiness: {
         user_id: 'user-1',
         calendar_date: '2026-05-31',
         score: 72,

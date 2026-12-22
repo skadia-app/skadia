@@ -50,6 +50,7 @@ export interface HealthSleep {
 }
 
 export interface HealthHRVSnapshot {
+  calendar_date: string
   user_id: string
   measured_at_utc: string
   rmssd_ms: number | null
@@ -110,11 +111,11 @@ export interface HealthTrainingLoad {
 }
 
 export interface HealthOverview {
-  daily_summary?: HealthDailySummary
-  sleep?: HealthSleep
-  hrv?: HealthHRVSnapshot
-  weight?: HealthWeightEntry
-  readiness?: HealthReadinessScore
+  latest_daily_summary?: HealthDailySummary | null
+  latest_sleep?: HealthSleep | null
+  latest_hrv?: HealthHRVSnapshot | null
+  latest_weight?: HealthWeightEntry | null
+  latest_readiness?: HealthReadinessScore | null
 }
 
 // ── API Functions ─────────────────────────────────────────────────────────────

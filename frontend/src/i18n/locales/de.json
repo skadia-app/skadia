@@ -4938,9 +4938,9 @@
     "stageTooltip": "{{stage}}: {{duration}}"
   },
   "healthOverview": {
-    "stepsToday": "Schritte heute",
+    "steps": "Schritte",
     "goal": "Ziel: {{value}}",
-    "sleepLastNight": "Schlaf letzte Nacht",
+    "sleep": "Schlaf",
     "score": "Score: {{value}}",
     "noMeasurement": "Keine Messung",
     "weight": "Gewicht",

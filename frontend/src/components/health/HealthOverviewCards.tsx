@@ -1,5 +1,6 @@
 import { useTranslation } from 'react-i18next'
 import type { HealthOverview } from '@/api/health'
+import { parseLocalISO, toLocalISO } from '@/lib/dateUtils'
 import { formatWeight } from '@/lib/units'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
 
@@ -42,37 +43,57 @@ function readinessLabel(level: string | null, t: ReturnType<typeof useTranslatio
   return t('healthReadiness.levels.unknown')
 }
 
+/** Name of the card and the day of its value, which can be some time ago. */
+function CardHeader({ label, day }: { label: string; day?: string | null }) {
+  const { i18n } = useTranslation()
+  const date = day ? parseLocalISO(day.slice(0, 10)) : null
+  return (
+    <div className="mb-1 flex flex-wrap items-baseline justify-between gap-x-2 text-xs text-neutral-500 dark:text-neutral-400">
+      <span>{label}</span>
+      {date && (
+        <time dateTime={toLocalISO(date)} className="text-neutral-400 dark:text-neutral-500">
+          {date.toLocaleDateString(i18n.language, {
+            day: 'numeric',
+            month: 'short',
+            year: date.getFullYear() === new Date().getFullYear() ? undefined : 'numeric',
+          })}
+        </time>
+      )}
+    </div>
+  )
+}
+
 export default function HealthOverviewCards({ data }: Props) {
   const { t, i18n } = useTranslation()
   const { options: unitOptions } = useUnitFormatters()
-  const { daily_summary, sleep, hrv, weight, readiness } = data
+  const { latest_daily_summary, latest_sleep, latest_hrv: hrv, latest_weight, latest_readiness } = data
 
   // Steps
-  const steps = daily_summary?.total_steps
-  const stepGoal = daily_summary?.step_goal
+  const steps = latest_daily_summary?.total_steps
+  const stepGoal = latest_daily_summary?.step_goal
   const stepProgress =
     steps != null && stepGoal != null && stepGoal > 0 ? Math.min(100, (steps / stepGoal) * 100) : null
 
   // Sleep
-  const sleepTotal = sleep ? totalSleepSeconds(sleep) : null
-  const sleepScore = sleep?.score_overall
+  const sleepTotal = latest_sleep ? totalSleepSeconds(latest_sleep) : null
+  const sleepScore = latest_sleep?.score_overall
 
   // HRV
   const rmssd = hrv?.rmssd_ms
 
   // Weight
-  const weightKg = weight ? weight.weight_g / 1000 : null
-  const bmi = weight?.bmi
+  const weightKg = latest_weight ? latest_weight.weight_g / 1000 : null
+  const bmi = latest_weight?.bmi
 
   // Readiness
-  const readinessScore = readiness?.score
-  const readinessLevel = readiness?.level
+  const readinessScore = latest_readiness?.score
+  const readinessLevel = latest_readiness?.level
 
   return (
     <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
       {/* Steps */}
       <div className="rounded-lg border border-neutral-200 dark:border-neutral-800 p-3">
-        <div className="text-xs text-neutral-500 dark:text-neutral-400 mb-1">{t('healthOverview.stepsToday')}</div>
+        <CardHeader label={t('healthOverview.steps')} day={latest_daily_summary?.calendar_date} />
         <div className="text-xl font-semibold text-neutral-900 dark:text-neutral-100 tabular-nums">
           {steps != null ? steps.toLocaleString(i18n.language) : '—'}
         </div>
@@ -93,7 +114,7 @@ export default function HealthOverviewCards({ data }: Props) {
 
       {/* Sleep */}
       <div className="rounded-lg border border-neutral-200 dark:border-neutral-800 p-3">
-        <div className="text-xs text-neutral-500 dark:text-neutral-400 mb-1">{t('healthOverview.sleepLastNight')}</div>
+        <CardHeader label={t('healthOverview.sleep')} day={latest_sleep?.calendar_date} />
         <div className="text-xl font-semibold text-neutral-900 dark:text-neutral-100 tabular-nums">
           {sleepTotal != null ? formatSleepDuration(sleepTotal) : '—'}
         </div>
@@ -104,7 +125,7 @@ export default function HealthOverviewCards({ data }: Props) {
 
       {/* HRV */}
       <div className="rounded-lg border border-neutral-200 dark:border-neutral-800 p-3">
-        <div className="text-xs text-neutral-500 dark:text-neutral-400 mb-1">HRV</div>
+        <CardHeader label="HRV" day={hrv?.calendar_date} />
         <div className="text-xl font-semibold text-neutral-900 dark:text-neutral-100 tabular-nums">
           {rmssd != null ? `${Math.round(rmssd)} ms` : '—'}
         </div>
@@ -114,7 +135,10 @@ export default function HealthOverviewCards({ data }: Props) {
 
       {/* Weight */}
       <div className="rounded-lg border border-neutral-200 dark:border-neutral-800 p-3">
-        <div className="text-xs text-neutral-500 dark:text-neutral-400 mb-1">{t('healthOverview.weight')}</div>
+        <CardHeader
+          label={t('healthOverview.weight')}
+          day={latest_weight && toLocalISO(new Date(latest_weight.measured_at_utc))}
+        />
         <div className="text-xl font-semibold text-neutral-900 dark:text-neutral-100 tabular-nums">
           {weightKg != null ? formatWeight(weightKg, unitOptions) : '—'}
         </div>
@@ -125,7 +149,7 @@ export default function HealthOverviewCards({ data }: Props) {
       <div
         className={`rounded-lg border p-3 ${readinessScore != null ? readinessBg(readinessScore) : 'border-neutral-200 dark:border-neutral-800'}`}
       >
-        <div className="text-xs text-neutral-500 dark:text-neutral-400 mb-1">{t('healthOverview.readiness')}</div>
+        <CardHeader label={t('healthOverview.readiness')} day={latest_readiness?.calendar_date} />
         <div
           className={`text-xl font-semibold tabular-nums ${readinessScore != null ? readinessColor(readinessScore) : 'text-neutral-900 dark:text-neutral-100'}`}
         >
