@@ -37,10 +37,10 @@ const (
 	fitFileTypeMonitoringDaily = 28 // Monitoring daily aggregates
 	fitFileTypeMonitoringB     = 32 // Monitoring B
 	fitFileTypeSegment         = 34 // Segment definition
-	fitFileTypeHRVNight        = 44 // Nächtliche HRV-5-Minuten-Werte (msg 281, proprietary)
+	fitFileTypeMetrics         = 44 // Training readiness (msg 369); contains no HRV
 	fitFileTypeSleep           = 49 // Sleep data
 	fitFileTypeSpO2            = 58 // Blood oxygen (SpO2)
-	fitFileTypeMonitorMain     = 68 // Haupt-Monitoring: HRV-Status, Schlaf, Stress, Ruhepuls
+	fitFileTypeMonitorMain     = 68 // HRV status (msg 370) and 5-minute HRV of the night (msg 371)
 )
 
 // monitoringFITResult holds all health data extracted from a single monitoring FIT file.
@@ -48,7 +48,7 @@ type monitoringFITResult struct {
 	// From hrv_status_summary (msg 370): daily HRV status and baseline.
 	HRVSnapshots []model.HealthHRVSnapshot
 
-	// From hrv_value (msg 371, SDK standard) or proprietary msg 281: 5-min night RMSSD.
+	// From hrv_value (msg 371): 5-min night RMSSD.
 	HRVNightValues []model.HealthHRVNightValue
 
 	// From MonitoringHrData (msg 211).
@@ -441,8 +441,8 @@ func routeFITByType(ctx context.Context, db *database.DB, fs shadowfs.ShadowFS, 
 	switch ftype {
 	case fitFileTypeMonitorMain:
 		return true, processMonitorMainFIT(ctx, db, fs, data, userID)
-	case fitFileTypeHRVNight:
-		return true, processHRVNightFIT(ctx, db, fs, data, userID)
+	case fitFileTypeMetrics:
+		return true, processMetricsFIT(ctx, db, fs, data, userID)
 	case fitFileTypeMonitoringA, fitFileTypeMonitoringDaily, fitFileTypeMonitoringB:
 		return true, processMonitoringBFIT(ctx, db, fs, data, userID, window)
 	case fitFileTypeSleep:
@@ -514,18 +514,15 @@ func processMonitorMainFIT(ctx context.Context, db *database.DB, fs shadowfs.Sha
 	return writes.err
 }
 
-func processHRVNightFIT(ctx context.Context, db *database.DB, fs shadowfs.ShadowFS, data []byte, userID string) error {
-	result := parseHRVNightFIT(data, userID)
+func processMetricsFIT(ctx context.Context, db *database.DB, fs shadowfs.ShadowFS, data []byte, userID string) error {
+	result := parseMetricsFIT(data, userID)
 	if result == nil {
 		return errors.New("invalid format")
 	}
 
 	// Store original FIT file in ShadowFS for GDPR export.
-	// Derive timestamp from parsed data (HRVNightValues preferred, else TrainingReadiness).
 	fileTS := time.Now().UTC()
-	if len(result.HRVNightValues) > 0 {
-		fileTS = result.HRVNightValues[0].TS
-	} else if len(result.TrainingReadiness) > 0 {
+	if len(result.TrainingReadiness) > 0 {
 		if cd, err := time.Parse("2006-01-02", result.TrainingReadiness[0].CalendarDate); err == nil {
 			fileTS = cd
 		}
@@ -533,9 +530,6 @@ func processHRVNightFIT(ctx context.Context, db *database.DB, fs shadowfs.Shadow
 	var writes fitWrites
 	if err := storeHealthFIT(ctx, db, fs, data, userID, "hrv_night", fmt.Sprintf("hrv_night_%s.fit", fileTS.Format("20060102_150405")), fileTS); err != nil {
 		return err
-	}
-	if len(result.HRVNightValues) > 0 {
-		writes.record(db.UpsertHealthHRVNightValuesBatch(ctx, userID, result.HRVNightValues))
 	}
 	for _, readiness := range result.TrainingReadiness {
 		writes.record(db.UpsertHealthReadinessScore(ctx, readiness))
@@ -637,13 +631,9 @@ func parseMonitorMainFIT(data []byte, userID string, account *time.Location) *mo
 	return result
 }
 
-// parseHRVNightFIT decodes a Garmin HRV-night FIT file (type 44) and extracts
-// proprietary hrv night values (msg 281) — one 5-minute RMSSD window per message.
-// Msg 281 is not in the FIT SDK standard; fields are read raw:
-//
-//	field 253 = timestamp (uint32, FIT epoch)
-//	field 0   = RMSSD value (uint16, scale 128, ms)
-func parseHRVNightFIT(data []byte, userID string) *monitoringFITResult {
+// parseMetricsFIT decodes a Garmin metrics FIT file (type 44) and extracts
+// Training Readiness (msg 369).
+func parseMetricsFIT(data []byte, userID string) *monitoringFITResult {
 	result := &monitoringFITResult{}
 
 	dec := decoder.New(bytes.NewReader(data), decoder.WithIgnoreChecksum())
@@ -655,24 +645,6 @@ func parseHRVNightFIT(data []byte, userID string) *monitoringFITResult {
 	for i := range fit.Messages {
 		msg := &fit.Messages[i]
 		switch msg.Num {
-		case 281: // Proprietary HRV night 5-min windows.
-			// Raw field access: field 253 = timestamp, field 0 = RMSSD (uint16, scale 128).
-			rawTS := msg.FieldValueByNum(253).Uint32()
-			rawVal := msg.FieldValueByNum(0).Uint16()
-			if rawTS == basetype.Uint32Invalid || rawVal == basetype.Uint16Invalid {
-				continue
-			}
-			ts := datetime.ToTime(rawTS)
-			if ts.IsZero() {
-				continue
-			}
-			result.HRVNightValues = append(result.HRVNightValues, model.HealthHRVNightValue{
-				UserID:     userID,
-				TS:         ts,
-				RmssdMS:    float64(rawVal) / 128.0,
-				SourceType: "garmin_fit",
-			})
-
 		case 369: // Training Readiness (proprietary)
 			rawTS := msg.FieldValueByNum(253).Uint32()
 			if rawTS == basetype.Uint32Invalid {
@@ -857,7 +829,7 @@ func importTypeForFIT(ftype uint8) (importType string, known bool) {
 	case fitFileTypeWeight,
 		fitFileTypeMonitoringA, fitFileTypeMonitoringDaily, fitFileTypeMonitoringB,
 		fitFileTypeSleep, fitFileTypeSpO2, fitFileTypeMonitorMain,
-		fitFileTypeHRVNight, fitFileTypeSport:
+		fitFileTypeMetrics, fitFileTypeSport:
 		return model.ImportTypeMonitoring, true
 	}
 	return "", false
