@@ -9,6 +9,7 @@ import (
 	"iter"
 	"log/slog"
 	"path"
+	"slices"
 	"strings"
 	"time"
 
@@ -550,7 +551,11 @@ func (s *StepsImporter) importUDS(ctx context.Context, params ImportParams, stat
 
 func (s *StepsImporter) importSleep(ctx context.Context, params ImportParams, state string, result *ImportResult) int {
 	records := readJSONFiles[garminSleepRecord](ctx, params.Source, sleepGlob, "sleep", result)
-	total := 0
+	type night struct {
+		pos   healthPosition
+		sleep *model.HealthSleep
+	}
+	var nights []night
 	for pos, rec := range records {
 		if rec.SleepStartTimestampGMT == "" {
 			continue
@@ -636,8 +641,22 @@ func (s *StepsImporter) importSleep(ctx context.Context, params ImportParams, st
 			SourceType:         "garmin",
 		}
 
-		if err := params.DB.UpsertHealthSleep(ctx, sleep); err != nil {
-			pos.fail(result, "sleep", err)
+		nights = append(nights, night{pos, sleep})
+	}
+	// Device files may have stored a night under the day before. The latest
+	// night first collects its row before the night of that day needs the
+	// place, and the longest sleep of a day first keeps its device scores.
+	slices.SortStableFunc(nights, func(a, b night) int {
+		length := func(s *model.HealthSleep) time.Duration { return s.SleepEndUTC.Sub(*s.SleepStartUTC) }
+		return cmp.Or(cmp.Compare(b.sleep.CalendarDate, a.sleep.CalendarDate), cmp.Compare(length(b.sleep), length(a.sleep)))
+	})
+	total := 0
+	for _, n := range nights {
+		if ctx.Err() != nil {
+			break
+		}
+		if err := params.DB.UpsertHealthSleep(ctx, n.sleep); err != nil {
+			n.pos.fail(result, "sleep", err)
 			continue
 		}
 		total++
