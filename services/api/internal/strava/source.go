@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"regexp"
 	"strings"
 
 	"github.com/skadia-app/skadia/services/api/internal/importutil"
@@ -232,11 +233,13 @@ func hdrVal(row []string, hdr map[string]int, col string) string {
 	return colVal(row, idx)
 }
 
+var commaThousands = regexp.MustCompile(`^[+-]?[1-9]\d{0,2}(,\d{3})+$`)
+
 // parseNumber parses numeric strings in either German (comma decimal, dot
 // thousand separator) or English (dot decimal, comma thousand separator) format.
-// Heuristic: if the string contains both '.' and ',' the LAST separator is the
-// decimal mark. If only one separator type exists, commas are treated as decimal
-// (German) when followed by ≤2 digits at end, otherwise as thousand separators.
+// If the string contains both '.' and ',', the LAST separator is the decimal
+// mark. Commas alone separate thousands only when they form complete groups of
+// three digits behind a number without a leading zero.
 func parseNumber(s string) (float64, bool) {
 	s = strings.TrimSpace(s)
 	if s == "" || s == "--" {
@@ -260,15 +263,11 @@ func parseNumber(s string) (float64, bool) {
 			s = strings.ReplaceAll(s, ",", "")
 		}
 	case hasComma:
-		// Only commas. "1,384" (thousand sep) vs "10,52" (decimal).
-		// Heuristic: if exactly 3 digits after the LAST comma → thousand separator.
-		lastComma := strings.LastIndex(s, ",")
-		afterComma := s[lastComma+1:]
-		if len(afterComma) == 3 && !strings.ContainsAny(afterComma, ".,") {
-			// Thousand separator — just remove
+		// Only commas: a thousand separator needs complete groups ("1,384"),
+		// anything else is a decimal comma ("10,52", "0,125", "1000,125").
+		if commaThousands.MatchString(s) {
 			s = strings.ReplaceAll(s, ",", "")
 		} else {
-			// Decimal comma (German)
 			s = strings.ReplaceAll(s, ",", ".")
 		}
 		// hasDot only: standard float, nothing to do
