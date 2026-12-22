@@ -6467,7 +6467,7 @@
       "saveFailed": "Save failed."
     },
     "merge": {
-      "failed": "The merge failed. The list was reloaded.",
+      "failed": "The merge failed.",
       "found": "{{count}} possible duplicates found.",
       "ignore": "Ignore",
       "keepName": "Keep {{name}}",

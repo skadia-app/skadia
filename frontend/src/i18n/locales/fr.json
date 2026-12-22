@@ -6467,7 +6467,7 @@
       "saveFailed": "Échec de l’enregistrement."
     },
     "merge": {
-      "failed": "La fusion a échoué. La liste a été rechargée.",
+      "failed": "La fusion a échoué.",
       "found": "{{count}} doublons possibles trouvés.",
       "ignore": "Ignorer",
       "keepName": "Garder {{name}}",

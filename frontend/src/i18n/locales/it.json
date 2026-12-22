@@ -6467,7 +6467,7 @@
       "saveFailed": "Salvataggio non riuscito."
     },
     "merge": {
-      "failed": "L'unione non è riuscita. L'elenco è stato ricaricato.",
+      "failed": "L'unione non è riuscita.",
       "found": "{{count}} possibili duplicati trovati.",
       "ignore": "Ignora",
       "keepName": "Mantieni {{name}}",

@@ -2,7 +2,9 @@ package database
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/jackc/pgx/v5"
 
@@ -60,32 +62,35 @@ func (db *DB) ListPendingReviewGear(ctx context.Context, userID string) ([]model
 	return items, rows.Err()
 }
 
+// ErrGearMergeActivitiesChanged means the affected activity set changed while
+// the merge acquired its locks. The merge rolls back without changes.
+var ErrGearMergeActivitiesChanged = errors.New("gear merge activity selection changed")
+
 // MergeGear merges secondaryID into primaryID.
 // Fields of the secondary fill gaps of the primary (via COALESCE), activities,
 // activity_gear_assignments, and components are reassigned, and the secondary
 // record is deleted — all within a single transaction. It returns ErrNotFound
-// unless both are different items of the user.
+// unless both are different items of the user, or ErrGearMergeActivitiesChanged
+// when the source activity set changes while acquiring locks.
 //
 // aga.gear_id has ON DELETE CASCADE on gear, so the final
 // `DELETE FROM gear WHERE id = secondaryID` would destroy any aga row still
 // pointing at the secondary. We reassign aga rows to primaryID before the DELETE.
 func (db *DB) MergeGear(ctx context.Context, userID, primaryID, secondaryID string) error {
-	tx, err := db.Pool.Begin(ctx)
+	// The activity recheck after locking gear must see a fresh snapshot,
+	// even when the database defaults to a stronger isolation level.
+	tx, err := db.Pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback(ctx)
 
-	// Like other gear changes, lock the activities first and then all gear in
-	// ID order. That includes gear pending on them, which the assignment
-	// trigger locks during an import.
-	rows, err := tx.Query(ctx, `
-		SELECT activity_id::text FROM activity_gear_assignments
-		 WHERE user_id = $1 AND gear_id = ANY($2::uuid[])`, userID, []string{primaryID, secondaryID})
-	if err != nil {
-		return fmt.Errorf("load activities for gear merge: %w", err)
-	}
-	activityIDs, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	// Only source assignments are changed. A target assignment compared for
+	// deduplication belongs to the same activity as a source assignment, and
+	// the usage refresh reads target-only activities without locking them.
+	// Lock the source activities first, then gear in ID order, including gear
+	// pending on those activities that the assignment trigger may lock.
+	activityIDs, err := gearMergeActivityIDs(ctx, tx, userID, secondaryID)
 	if err != nil {
 		return fmt.Errorf("load activities for gear merge: %w", err)
 	}
@@ -99,6 +104,11 @@ func (db *DB) MergeGear(ctx context.Context, userID, primaryID, secondaryID stri
 	}
 	if len(owned) != 2 {
 		return ErrNotFound
+	}
+	// Recheck after locking the gear so we never extend the activity lock set
+	// here, out of the usual activity-before-gear lock order.
+	if err := validateGearMergeActivities(ctx, tx, userID, secondaryID, activityIDs); err != nil {
+		return err
 	}
 
 	// 1. Fill empty fields of primary from secondary (COALESCE keeps primary value when non-NULL).
@@ -178,6 +188,31 @@ func (db *DB) MergeGear(ctx context.Context, userID, primaryID, secondaryID stri
 
 	if err := tx.Commit(ctx); err != nil {
 		return err
+	}
+	return nil
+}
+
+// An activity can reference the source in several roles. Compare sorted
+// activity sets, not assignment counts or query row order.
+func gearMergeActivityIDs(ctx context.Context, tx pgx.Tx, userID, secondaryID string) ([]string, error) {
+	rows, err := tx.Query(ctx, `
+		SELECT activity_id::text FROM activity_gear_assignments
+		 WHERE user_id = $1 AND gear_id = $2
+		 GROUP BY activity_id ORDER BY activity_id`, userID, secondaryID)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[string])
+}
+
+// Call after locking both gear items and before making any changes.
+func validateGearMergeActivities(ctx context.Context, tx pgx.Tx, userID, secondaryID string, lockedActivityIDs []string) error {
+	currentIDs, err := gearMergeActivityIDs(ctx, tx, userID, secondaryID)
+	if err != nil {
+		return fmt.Errorf("recheck activities for gear merge: %w", err)
+	}
+	if !slices.Equal(lockedActivityIDs, currentIDs) {
+		return ErrGearMergeActivitiesChanged
 	}
 	return nil
 }

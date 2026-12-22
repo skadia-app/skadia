@@ -54,16 +54,25 @@ func (h *Handler) MergeGear(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	for _, id := range []string{primaryID, req.MergeFromID} {
-		if uuid.Validate(id) != nil {
-			httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "invalid gear ID", r.URL.Path)
-			return
-		}
+	primaryUUID, primaryErr := parseGearMergeID(primaryID)
+	secondaryUUID, secondaryErr := parseGearMergeID(req.MergeFromID)
+	if primaryErr != nil || secondaryErr != nil {
+		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "invalid gear ID", r.URL.Path)
+		return
 	}
+	if primaryUUID == secondaryUUID {
+		httputil.WriteError(w, http.StatusNotFound, "Not Found", "gear not found", r.URL.Path)
+		return
+	}
+	primaryID, req.MergeFromID = primaryUUID.String(), secondaryUUID.String()
 
 	err := h.DB.MergeGear(r.Context(), userID, primaryID, req.MergeFromID)
 	if errors.Is(err, database.ErrNotFound) {
 		httputil.WriteError(w, http.StatusNotFound, "Not Found", "gear not found", r.URL.Path)
+		return
+	}
+	if errors.Is(err, database.ErrGearMergeActivitiesChanged) {
+		httputil.WriteError(w, http.StatusConflict, "Conflict", "gear assignments changed; retry merge", r.URL.Path)
 		return
 	}
 	if err != nil {
@@ -73,4 +82,13 @@ func (h *Handler) MergeGear(w http.ResponseWriter, r *http.Request) {
 	}
 
 	httputil.WriteJSON(w, http.StatusOK, map[string]string{"status": "merged", "primary_id": primaryID})
+}
+
+// Preserve the accepted UUID formats: Parse alone ignores the outer bytes of
+// a 38-byte value, whereas bracketed gear IDs require actual braces.
+func parseGearMergeID(id string) (uuid.UUID, error) {
+	if len(id) == 38 && (id[0] != '{' || id[37] != '}') {
+		return uuid.Nil, errors.New("invalid gear ID")
+	}
+	return uuid.Parse(id)
 }
