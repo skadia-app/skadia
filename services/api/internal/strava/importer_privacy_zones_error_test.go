@@ -60,7 +60,7 @@ func TestPrivacyZoneStoreErrorPreservesCancellation(t *testing.T) {
 				}})
 				probe := &zoneImportActivityProbe{}
 				reg.Register(probe)
-				diagnostics, err := reg.RunModules(t.Context(), []string{"privacy_zones", "activities"}, ImportParams{})
+				diagnostics, err := reg.RunModules(t.Context(), []string{"privacy_zones", "activities"}, ImportParams{Source: memorySource{}})
 				if !errors.Is(err, importutil.ErrFatalImport) || probe.called {
 					t.Fatalf("fatal privacy failure did not stop modules: err=%v activities=%v", err, probe.called)
 				}

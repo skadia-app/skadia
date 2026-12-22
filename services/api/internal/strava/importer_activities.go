@@ -124,11 +124,11 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 		tracker.Processing(ctx)
 
 		// --- Parse Strava activity ID ---
-		stravaIDStr := colVal(row, hdr["Aktivitäts-ID"])
+		stravaIDStr := hdrVal(row, hdr, "Aktivitäts-ID")
 		stravaID, _ := strconv.ParseInt(stravaIDStr, 10, 64)
 
 		// --- Parse started_at: "DD.MM.YYYY, HH:MM:SS" ---
-		dateStr := colVal(row, hdr["Aktivitätsdatum"])
+		dateStr := hdrVal(row, hdr, "Aktivitätsdatum")
 		startedAt, err := parseStravaDateTime(dateStr)
 		if err != nil {
 			slog.Warn("strava activities: cannot parse date", "module", "activities", "row", i+1, "reason", "invalid date format")
@@ -145,16 +145,13 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 		}
 
 		// --- Get file path ---
-		var filename string
-		if col, ok := hdr["Dateiname"]; ok {
-			filename = colVal(row, col)
-		}
+		filename := hdrVal(row, hdr, "Dateiname")
 		gearName := stravaActivityGearName(row, hdr)
 
 		// --- Build ActivityData ---
-		activityName := colVal(row, hdr["Name der Aktivität"])
-		description := colVal(row, hdr["Aktivitätsbeschreibung"])
-		sportStr := colVal(row, hdr["Aktivitätsart"])
+		activityName := hdrVal(row, hdr, "Name der Aktivität")
+		description := hdrVal(row, hdr, "Aktivitätsbeschreibung")
+		sportStr := hdrVal(row, hdr, "Aktivitätsart")
 		sportFields, err := normalizeStravaSportFields(sportStr, i+1)
 		if err != nil {
 			slog.Warn("strava activities: cannot normalize sport type", "source", "strava", "row", i+1, "reason", importutil.LogReason(err))
@@ -165,10 +162,10 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 		sportType, subType := sportFields.SportType, sportFields.SubType
 		isElectric := sportFields.IsElectric
 		isVirtual := sportFields.IsVirtual
-		isCommute, _ := parseBool(colVal(row, hdr["Pendeln"]))
+		isCommute, _ := parseBool(hdrVal(row, hdr, "Pendeln"))
 
 		// Distances: column 17 is metres
-		distanceM, _ := parseGermanFloat(colVal(row, hdr["Distanz"]))
+		distanceM, _ := parseGermanFloat(hdrVal(row, hdr, "Distanz"))
 		// But multiple "Distanz"/"Distance" columns exist — use the 2nd explicitly for metres.
 		if distance2Idx >= 0 {
 			if v, ok := parseNumber(colVal(row, distance2Idx)); ok {
@@ -177,20 +174,20 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 		}
 
 		// Elevation gain
-		elevGainM, _ := parseGermanFloat(colVal(row, hdr["Höhenzunahme"]))
-		elevLossM, _ := parseGermanFloat(colVal(row, hdr["Höhenunterschied"]))
+		elevGainM, _ := parseGermanFloat(hdrVal(row, hdr, "Höhenzunahme"))
+		elevLossM, _ := parseGermanFloat(hdrVal(row, hdr, "Höhenunterschied"))
 		// Max / min elevation
-		maxElevM, hasMaxElev := parseGermanFloat(colVal(row, hdr["Max. Höhe"]))
-		minElevM, hasMinElev := parseGermanFloat(colVal(row, hdr["Min. Höhe"]))
+		maxElevM, hasMaxElev := parseGermanFloat(hdrVal(row, hdr, "Max. Höhe"))
+		minElevM, hasMinElev := parseGermanFloat(hdrVal(row, hdr, "Min. Höhe"))
 
 		// Speed
-		maxSpeedMS, _ := parseGermanFloat(colVal(row, hdr["Höchstgeschw."]))
-		avgSpeedMS, _ := parseGermanFloat(colVal(row, hdr["Durchschnittliche Geschwindigkeit"]))
+		maxSpeedMS, _ := parseGermanFloat(hdrVal(row, hdr, "Höchstgeschw."))
+		avgSpeedMS, _ := parseGermanFloat(hdrVal(row, hdr, "Durchschnittliche Geschwindigkeit"))
 
 		// Heart rate — two "Max. Herzfrequenz"/"Max Heart Rate" columns: col 7 and col 30
 		// Use the second occurrence (col 30) which is numeric bpm.
-		avgHR, _ := parseNumber(colVal(row, hdr["Durchschnittliche Herzfrequenz"]))
-		maxHR, _ := parseInt(colVal(row, hdr["Max. Herzfrequenz"]))
+		avgHR, _ := parseNumber(hdrVal(row, hdr, "Durchschnittliche Herzfrequenz"))
+		maxHR, _ := parseInt(hdrVal(row, hdr, "Max. Herzfrequenz"))
 		// Prefer the second Max. HR occurrence (col 30) if col 7 is the same
 		if maxHR2Idx >= 0 {
 			if v, ok := parseInt(colVal(row, maxHR2Idx)); ok && v > 0 {
@@ -202,16 +199,16 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 		// even without a power meter. Values are taken from the activity file only.
 
 		// Cadence
-		avgCadence, _ := parseGermanFloat(colVal(row, hdr["Durchschnittliche Trittfrequenz"]))
+		avgCadence, _ := parseGermanFloat(hdrVal(row, hdr, "Durchschnittliche Trittfrequenz"))
 
 		// Calories
-		calories, _ := parseGermanInt(colVal(row, hdr["Kalorien"]))
+		calories, _ := parseGermanInt(hdrVal(row, hdr, "Kalorien"))
 
 		// Temperature
-		avgTempC, hasTempC := parseGermanFloat(colVal(row, hdr["Durchschnittliche Temperatur"]))
+		avgTempC, hasTempC := parseGermanFloat(hdrVal(row, hdr, "Durchschnittliche Temperatur"))
 
 		// TSS (from training load if available)
-		tss, _ := parseGermanFloat(colVal(row, hdr["Trainingsbelastung"]))
+		tss, _ := parseGermanFloat(hdrVal(row, hdr, "Trainingsbelastung"))
 
 		// Strava: filename=="" is a valuable signal (no GPS file = often indoor).
 		// Combine with taxonomy-based classification.
@@ -602,7 +599,7 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 
 func stravaActivityGearName(row []string, hdr map[string]int) string {
 	for _, col := range []string{"Ausrüstung", "Aktivitätsausrüstung", "Activity Gear", "Gear"} {
-		if value := strings.TrimSpace(colVal(row, hdr[col])); value != "" {
+		if value := hdrVal(row, hdr, col); value != "" {
 			return value
 		}
 	}
@@ -738,18 +735,14 @@ func readStravaActivityFile(src ExportSource, relPath string) ([]byte, string, e
 }
 
 // The CSV elapsed column includes pauses. Only a recording can distinguish
-// a running timer at rest from a stopped one. Missing columns must not
-// resolve to column zero, which can be a numeric activity ID.
+// a running timer at rest from a stopped one.
 func applyCSVTimes(data *model.ActivityData, row []string, hdr map[string]int) {
-	if idx, ok := hdr["Verstrichene Zeit"]; ok {
-		elapsed, _ := parseGermanInt(colVal(row, idx))
+	if elapsed, ok := parseGermanInt(hdrVal(row, hdr, "Verstrichene Zeit")); ok {
 		data.ElapsedTimeS = max(0, elapsed)
 	}
-	if idx, ok := hdr["Bewegungszeit"]; ok {
-		if moving, _ := parseGermanInt(colVal(row, idx)); moving > 0 {
-			data.MovingTimeS = moving
-			data.TotalsOrigins.MovingTime = model.OriginPlatform
-		}
+	if moving, _ := parseGermanInt(hdrVal(row, hdr, "Bewegungszeit")); moving > 0 {
+		data.MovingTimeS = moving
+		data.TotalsOrigins.MovingTime = model.OriginPlatform
 	}
 	activityutil.ApplySummaryTimes(data)
 }

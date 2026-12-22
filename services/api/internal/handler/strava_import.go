@@ -266,8 +266,7 @@ func scanExistingStravaActivities(ctx context.Context, h *Handler, userID string
 	hdr := stravaCSVHeader(rows[0])
 	idColIdx, ok := hdr["Aktivitäts-ID"]
 	if !ok {
-		// Fallback: column 0 is always the activity ID
-		idColIdx = 0
+		return 0, nil
 	}
 
 	var stravaIDs []int64

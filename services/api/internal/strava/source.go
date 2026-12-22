@@ -222,6 +222,16 @@ func colVal(row []string, idx int) string {
 	return strings.TrimSpace(row[idx])
 }
 
+// hdrVal returns the value of the named column, empty when the export does not
+// have that column.
+func hdrVal(row []string, hdr map[string]int, col string) string {
+	idx, ok := hdr[col]
+	if !ok {
+		return ""
+	}
+	return colVal(row, idx)
+}
+
 // parseNumber parses numeric strings in either German (comma decimal, dot
 // thousand separator) or English (dot decimal, comma thousand separator) format.
 // Heuristic: if the string contains both '.' and ',' the LAST separator is the

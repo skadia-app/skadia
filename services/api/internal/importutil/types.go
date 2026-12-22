@@ -102,9 +102,47 @@ func (r *ImportRegistry[S]) Detect(src S) []DetectedModule {
 	return modules
 }
 
+// sourceChecker is implemented by importers that can tell beforehand whether
+// they can read their part of the source. An error marked as fatal means that
+// the source as a whole is unreadable.
+type sourceChecker[S any] interface{ CheckSource(src S) error }
+
+// CheckSource asks the requested modules (or all of them when modules is empty)
+// whether the source as a whole is readable and names the first one that
+// denies it. A module that only cannot read its own part fails when it runs.
+func (r *ImportRegistry[S]) CheckSource(src S, modules []string) (module string, err error) {
+	for _, imp := range r.importers {
+		check, ok := imp.(sourceChecker[S])
+		if !ok || (len(modules) > 0 && !slices.Contains(modules, imp.Name())) {
+			continue
+		}
+		if err := check.CheckSource(src); errors.Is(err, ErrFatalImport) {
+			return imp.Name(), err
+		}
+	}
+	return "", nil
+}
+
+// runModule imports nothing when the module cannot read its part of the source.
+func runModule[S any](ctx context.Context, imp DataImporter[S], params ImportParams[S]) (*ImportResult, error) {
+	if check, ok := imp.(sourceChecker[S]); ok {
+		if err := check.CheckSource(params.Source); err != nil {
+			return nil, err
+		}
+	}
+	return imp.Import(ctx, params)
+}
+
 // RunModules executes the requested modules (or all available ones when modules is empty).
 // The returned list includes module diagnostics even on a fatal error.
 func (r *ImportRegistry[S]) RunModules(ctx context.Context, modules []string, params ImportParams[S]) ([]string, error) {
+	// An export that cannot be read stops before any module has imported
+	// something.
+	if module, err := r.CheckSource(params.Source, modules); err != nil {
+		failure := fmt.Errorf("%s: %w", importdiag.Module(module), FatalError(err))
+		return []string{importdiag.ModuleError(module, SafeErrorReason(err))}, failure
+	}
+
 	var toRun []DataImporter[S]
 	for _, imp := range r.importers {
 		// A module may have to validate its input for another selected module
@@ -145,7 +183,7 @@ func (r *ImportRegistry[S]) RunModules(ctx context.Context, modules []string, pa
 		if params.OnProgress != nil {
 			params.OnProgress(0, 0, module)
 		}
-		result, err := imp.Import(ctx, params)
+		result, err := runModule(ctx, imp, params)
 		if result != nil {
 			for _, e := range result.Errors {
 				allErrors = append(allErrors, importdiag.ModuleError(module, e))

@@ -4020,6 +4020,7 @@
       "quota": "Speicherkontingent überschritten. Gib Speicherplatz frei und versuche es erneut.",
       "maintenance": "Der Speicher wird gewartet. Versuche es später erneut.",
       "unsupportedFormat": "Nicht unterstütztes Dateiformat",
+      "unsupportedLanguage": "Skadia kann die Sprache dieses Exports nicht lesen. Es wurde nichts importiert. Stelle die E-Mail-Sprache deines Strava-Kontos auf Deutsch oder Englisch, fordere einen neuen Export an und versuche es erneut.",
       "missingTrack": "Streckendaten fehlen",
       "photoLimit": "Fotolimit für diese Aktivität erreicht",
       "timestamp": "Ungültiges Zeitformat",
