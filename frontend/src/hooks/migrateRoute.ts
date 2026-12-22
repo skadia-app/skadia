@@ -12,7 +12,8 @@
 import type { PlannedRoute, RouteSegment, RouteElevationPoint } from '@/api/routes'
 import { legacyToRouteProfile } from '@/api/routes'
 import { getElevationAtVerticesChunked } from '@/api/elevation-chunked'
-import { haversineM } from '@/lib/geoUtils'
+import { cumulativeDistancesM } from '@/lib/geoUtils'
+import { routeLengthM, segmentCoordinates } from './routePlanner/routeAxis'
 
 // ─── Segment composite key ────────────────────────────────────────────────────
 // RouteSegment has no id field — use from_waypoint:to_waypoint as stable key.
@@ -39,22 +40,12 @@ export function needsMigration(route: PlannedRoute): boolean {
 
 // ─── buildProfileFromCoordZ ───────────────────────────────────────────────────
 // Extracts elevation from inline-Z of GeoJSON coordinates (coord[2]).
-// Returns [] when fewer than 2 valid Z-values are available.
+// Returns [] when fewer than 2 valid Z-values are available. Points without
+// one, such as those of approaches, become gaps, so the length stays complete.
 function buildProfileFromCoordZ(coords: number[][]): RouteElevationPoint[] {
-  const out: RouteElevationPoint[] = []
-  let cum = 0
-  for (let i = 0; i < coords.length; i++) {
-    if (i > 0) {
-      const [lon1, lat1] = coords[i - 1]
-      const [lon2, lat2] = coords[i]
-      cum += haversineM(lat1, lon1, lat2, lon2)
-    }
-    const c = coords[i]
-    if (c.length >= 3 && typeof c[2] === 'number' && Number.isFinite(c[2])) {
-      out.push({ dist_m: cum, ele_m: c[2] })
-    }
-  }
-  return out.length >= 2 ? out : []
+  if (coords.filter(c => Number.isFinite(c[2])).length < 2) return []
+  const cumulative = cumulativeDistancesM(coords)
+  return coords.map((c, i) => ({ dist_m: cumulative[i], ele_m: Number.isFinite(c[2]) ? c[2] : null }))
 }
 
 // ─── fillSegmentsViaConcatHop ─────────────────────────────────────────────────
@@ -88,13 +79,12 @@ async function fillSegmentsViaConcatHop(segs: RouteSegment[]): Promise<Map<strin
       segVertexRanges.push({ key: segKey(seg), seg, start: allCoords.length, end: allCoords.length })
       continue
     }
-    const coords = seg.geometry.coordinates as number[][]
+    const coords = segmentCoordinates(seg)
     // No cross-segment junction-dedup here: segs is the stillNeedsDem batch, which
     // may be non-contiguous (e.g. only positions 1, 2, 4 of the original route).
     // Deduping across batch-index boundaries would drop junction vertices from
-    // physically non-adjacent segments, corrupting per-segment vertex ranges and
-    // breaking buildProfileToCoordMap's 1:1 assumption. Each segment is sampled
-    // independently at its full geometry.
+    // physically non-adjacent segments, corrupting per-segment vertex ranges.
+    // Each segment is sampled independently at its full geometry.
     const startIdx = allCoords.length
     for (let j = 0; j < coords.length; j++) {
       allCoords.push(coords[j])
@@ -153,15 +143,9 @@ function tryFillSegmentFromLocalSources(
   topLevelProfile: Array<{ fraction: number; elevation: number | null }> | null,
   totalDistM: number,
 ): RouteSegment {
-  const coords = seg.geometry?.coordinates as number[][] | undefined
-
   // Stage 1: inline-Z
-  if (coords && coords.length >= 2) {
-    const fromZ = buildProfileFromCoordZ(coords)
-    if (fromZ.length >= 2) {
-      return { ...seg, elevation_profile: fromZ }
-    }
-  }
+  const fromZ = buildProfileFromCoordZ(segmentCoordinates(seg))
+  if (fromZ.length >= 2) return { ...seg, elevation_profile: fromZ }
 
   // Stage 2: top-level fraction profile (valid for single-segment routes only,
   // where distance attribution is unambiguous).
@@ -209,7 +193,7 @@ export async function migrateRoute(route: PlannedRoute): Promise<RouteSegment[]>
   const topLevel = isSingleSegment
     ? ((route.elevation_profile ?? null) as Array<{ fraction: number; elevation: number | null }> | null)
     : null
-  const totalDistM = route.segments.reduce((acc, s) => acc + (s.distance_m ?? 0), 0)
+  const totalDistM = routeLengthM(route.segments)
 
   // Stage 1+2: try local sources first. Collect remaining (no-profile) for DEM.
   const stageFilledMap = new Map<string, RouteSegment>()

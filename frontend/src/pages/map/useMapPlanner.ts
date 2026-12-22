@@ -5,6 +5,7 @@ import type { RoutePlannerMapHandle } from '@/components/route-planner/RoutePlan
 import { getRoute, type PlannedRoute, type RouteSuggestion } from '@/api/routes'
 import { useRoutePlanner } from '@/hooks/useRoutePlanner'
 import { appendCoordinates, segmentsInWaypointOrder } from '@/hooks/routePlanner/geometry'
+import { segmentCoordinates } from '@/hooks/routePlanner/routeAxis'
 import {
   bboxForProfileDistRange,
   buildFallbackProfileToCoordMap,
@@ -106,8 +107,10 @@ export function useMapPlanner(mapRef: MapRef, styleVersion: number, catalog: Use
   }, [planner])
 
   const plannerCombinedCoords = useMemo<[number, number][]>(() => {
-    const out: number[][] = []
-    for (const segment of segmentsInWaypointOrder(planner.segments, planner.waypoints)) appendCoordinates(out, segment)
+    const out: GeoJSON.Position[] = []
+    for (const segment of segmentsInWaypointOrder(planner.segments, planner.waypoints)) {
+      appendCoordinates(out, segmentCoordinates(segment))
+    }
     return out as [number, number][]
   }, [planner.segments, planner.waypoints])
 

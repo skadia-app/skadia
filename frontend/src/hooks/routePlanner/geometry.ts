@@ -1,6 +1,7 @@
 import type { RouteElevationPoint, RouteSegment, RouteSubSegment, RouteWaypoint } from '@/api/routes'
 import { catmullRom, polylineDistanceM } from '@/lib/catmull-rom'
 import { haversineM } from '@/lib/geoUtils'
+import { joinProfiles, placeSegments, routeLengthM } from './routeAxis'
 
 export function assignWaypointTypes(waypoints: RouteWaypoint[]): RouteWaypoint[] {
   if (waypoints.length === 0) return waypoints
@@ -85,14 +86,28 @@ export function rebuildOffroadGeometry(seg: RouteSegment): RouteSegment {
   }
 }
 
+/** Climb and descent over all known elevations. */
+export function climbAndDescent(elevations: (number | null | undefined)[]): [number, number] {
+  let up = 0
+  let down = 0
+  let last: number | undefined
+  for (const elevation of elevations) {
+    if (elevation == null || !Number.isFinite(elevation)) continue
+    const diff = elevation - (last ?? elevation)
+    if (diff > 0) up += diff
+    else down -= diff
+    last = elevation
+  }
+  return [up, down]
+}
+
 export function segmentTotals(segments: RouteSegment[]): {
   distance_m: number
   elevation_gain: number
   elevation_loss: number
 } {
   return {
-    // Include approaches when the router reports them.
-    distance_m: segments.reduce((acc, seg) => acc + (seg.total_distance_m ?? seg.distance_m), 0),
+    distance_m: routeLengthM(segments),
     elevation_gain: segments.reduce((acc, seg) => acc + seg.elevation_gain, 0),
     elevation_loss: segments.reduce((acc, seg) => acc + seg.elevation_loss, 0),
   }
@@ -101,15 +116,16 @@ export function segmentTotals(segments: RouteSegment[]): {
 // Concurrent requests may finish out of order. Keep unknown waypoints at the end.
 export function segmentsInWaypointOrder(segments: RouteSegment[], waypoints: RouteWaypoint[]): RouteSegment[] {
   const wpOrder = new Map(waypoints.map((wp, i) => [wp.id, i]))
-  return [...segments].sort(
-    (a, b) => (wpOrder.get(a.from_waypoint) ?? Infinity) - (wpOrder.get(b.from_waypoint) ?? Infinity),
-  )
+  const position = (segment: RouteSegment) => wpOrder.get(segment.from_waypoint) ?? waypoints.length
+  // A repeated ID does not tell which of its places a segment starts from.
+  if (wpOrder.size < waypoints.length) return segments
+  if (segments.every((segment, i) => i === 0 || position(segments[i - 1]) <= position(segment))) return segments
+  return [...segments].sort((a, b) => position(a) - position(b))
 }
 
-/** Appends the line of a leg. Its first point repeats the end of the line so far. */
-export function appendCoordinates(target: number[][], segment: RouteSegment) {
-  const coords = segment.geometry?.coordinates ?? []
-  for (let i = target.length === 0 ? 0 : 1; i < coords.length; i++) target.push(coords[i])
+/** Appends the next line of a route. Its first point repeats the end of the line so far. */
+export function appendCoordinates(target: GeoJSON.Position[], line: GeoJSON.Position[] = []) {
+  for (let i = target.length === 0 ? 0 : 1; i < line.length; i++) target.push(line[i])
 }
 
 // Saving and elevation sampling both keep the repeated vertices at segment junctions.
@@ -117,31 +133,11 @@ export function combinedCoordinates(orderedSegments: RouteSegment[]): GeoJSON.Po
   return orderedSegments.flatMap(seg => seg.geometry?.coordinates ?? [])
 }
 
-export function profileFromOrderedSegments(orderedSegments: RouteSegment[]): RouteElevationPoint[] | null {
-  const out: RouteElevationPoint[] = []
-  let offset = 0
-  for (const seg of orderedSegments) {
-    const profile = seg.elevation_profile
-    if (!profile?.length) {
-      // Preserve the distance gap when this segment has no elevation samples.
-      offset += seg.distance_m ?? 0
-      continue
-    }
-    // The first sample of every subsequent profile repeats the junction.
-    for (let i = out.length > 0 ? 1 : 0; i < profile.length; i++) {
-      out.push({ dist_m: offset + profile[i].dist_m, ele_m: profile[i].ele_m })
-    }
-    // Distances are local to the profile and can differ from the segment total.
-    offset += profile[profile.length - 1].dist_m
-  }
-  return out.length > 0 ? out : null
-}
-
 export function buildCombinedProfileFromSegments(
   segments: RouteSegment[],
   waypoints: RouteWaypoint[],
 ): RouteElevationPoint[] | null {
-  return profileFromOrderedSegments(segmentsInWaypointOrder(segments, waypoints))
+  return joinProfiles(placeSegments(segmentsInWaypointOrder(segments, waypoints)))
 }
 
 /** Subdivide long edges for elevation sampling, preserving all original vertices. */

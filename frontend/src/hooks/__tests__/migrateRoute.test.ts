@@ -203,6 +203,19 @@ it('TestMigrationPathStillReachable', () => {
 // ─── migrateRoute: Stage 1 (coord-Z) ─────────────────────────────────────────
 
 describe('migrateRoute — Stage 1 (coord-Z fill)', () => {
+  it('leaves gaps over approaches without elevations', async () => {
+    const seg = makeSegment3D('w1', 'w2')
+    const coords = seg.geometry!.coordinates
+    seg.approach_from = [[10.9, 47], coords[0].slice(0, 2)]
+    seg.approach_to = [coords.at(-1)!.slice(0, 2), [11.2, 47.1]]
+
+    const [filled] = await migrateRoute(makeRoute({ segments: [seg] }))
+
+    expect(filled.elevation_profile!.map(p => p.ele_m)).toEqual([null, 500, 510, 520, null])
+    expect(filled.elevation_profile![0].dist_m).toBe(0)
+    expect(getElevationAtVerticesChunkedMock).not.toHaveBeenCalled()
+  })
+
   it('M2: segment with 3D coords and no profile → filled from inline-Z', async () => {
     const seg = makeSegment3D('w1', 'w2')
     const route = makeRoute({ segments: [seg] })
@@ -266,6 +279,23 @@ describe('migrateRoute — Stage 3 (DEM concat-hop)', () => {
     // First point is normalised to dist_m=0
     expect(result[0].elevation_profile![0].dist_m).toBe(0)
     expect(result[0].elevation_profile![0].ele_m).toBe(800)
+  })
+
+  it('samples the approaches of a segment too', async () => {
+    getElevationAtVerticesChunkedMock.mockImplementation(async (sampled: GeoJSON.LineString) =>
+      sampled.coordinates.map((_, i) => ({ dist_m: i * 1000, ele_m: 800 })),
+    )
+    // Elevations of the line alone would end the profile before the segment does.
+    const seg = makeSegment2D('w1', 'w2')
+    const coords = seg.geometry!.coordinates
+    seg.approach_from = [[10.9, 47], coords[0].slice(0, 2)]
+    seg.approach_to = [coords.at(-1)!.slice(0, 2), [11.9, 47]]
+
+    const [filled] = await migrateRoute(makeRoute({ segments: [seg] }))
+
+    expect(getElevationAtVerticesChunkedMock).toHaveBeenCalledOnce()
+    expect(getElevationAtVerticesChunkedMock.mock.lastCall![0].coordinates).toEqual([[10.9, 47], ...coords, [11.9, 47]])
+    expect(filled.elevation_profile).toHaveLength(coords.length + 2)
   })
 
   it('M5: DEM returns empty → segment profile stays undefined, no throw', async () => {

@@ -17,6 +17,7 @@ import {
   buildCombinedProfileFromSegments,
   buildSegmentFromFeature,
   extractElevationProfile,
+  segmentsInWaypointOrder,
 } from './geometry'
 import { routeWithGeometryFallback, sampleViaPointsFromGeometry } from './legacyGeometry'
 import { placeOnRecalculatedLine, splitAtWaypoints } from './waypointLegs'
@@ -64,7 +65,7 @@ function withLoadedRoute(
 function joinedLegs(route: PlannedRoute): { line: GeoJSON.LineString; cuts: number[] } {
   const coordinates: GeoJSON.Position[] = []
   const ends = route.segments.map(segment => {
-    appendCoordinates(coordinates, segment)
+    appendCoordinates(coordinates, segment.geometry?.coordinates)
     return coordinates.length - 1
   })
   return { line: { type: 'LineString', coordinates }, cuts: ends.slice(0, -1) }
@@ -122,7 +123,8 @@ export function useRouteLoading(
   const load = useCallback(
     (incoming: PlannedRoute, mode: 'saved' | 'draft') => {
       resetScalePin()
-      const route = routeWithGeometryFallback(incoming)
+      const loaded = routeWithGeometryFallback(incoming)
+      const route = { ...loaded, segments: segmentsInWaypointOrder(loaded.segments, loaded.waypoints) }
       const saved = mode === 'saved'
       const { profile, cached, skipFetch } = resolveProfile(route, saved ? route.id : null)
       updateState(s => withLoadedRoute(s, route, saved, cached ?? (skipFetch ? { profile } : s.profileConfig)))

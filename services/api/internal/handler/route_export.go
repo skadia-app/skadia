@@ -1,11 +1,13 @@
 package handler
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"html"
 	"io"
 	"net/http"
+	"slices"
 
 	"github.com/go-chi/chi/v5"
 
@@ -108,8 +110,9 @@ func writeRouteGPX(w io.Writer, route *model.PlannedRoute) {
 		// Per-segment trkseg path. The profile covers the whole route, so each
 		// segment starts where the previous one ended.
 		var segStartM float64
-		for i := range route.Segments {
-			seg := &route.Segments[i]
+		segments := segmentsInWaypointOrder(route)
+		for i := range segments {
+			seg := &segments[i]
 			geometryStartM, lengthM := segmentProfileRange(seg)
 			fmt.Fprint(w, `    <trkseg>
 `)
@@ -193,6 +196,28 @@ func writeRouteGPX(w io.Writer, route *model.PlannedRoute) {
 `)
 }
 
+// segmentsInWaypointOrder returns the segments in travel order, which the route
+// profile follows. Older routes can store them in another order.
+func segmentsInWaypointOrder(route *model.PlannedRoute) []model.RouteSegment {
+	position := make(map[string]int, len(route.Waypoints))
+	for i, wp := range route.Waypoints {
+		position[wp.ID] = i
+	}
+	// A repeated ID does not tell which of its places a segment starts from.
+	if len(position) < len(route.Waypoints) {
+		return route.Segments
+	}
+	indexOf := func(seg model.RouteSegment) int {
+		if i, ok := position[seg.FromWaypoint]; ok {
+			return i
+		}
+		return len(route.Waypoints)
+	}
+	return slices.SortedStableFunc(slices.Values(route.Segments), func(a, b model.RouteSegment) int {
+		return cmp.Compare(indexOf(a), indexOf(b))
+	})
+}
+
 // parsePersistedProfile decodes route.ElevationProfile (json.RawMessage from
 // the planned_routes.elevation_profile JSONB column, Migration 000325) into
 // []routing.ElevationPoint. Returns nil on null/empty/parse-error so callers
@@ -209,19 +234,29 @@ func parsePersistedProfile(raw json.RawMessage) []routing.ElevationPoint {
 }
 
 // segmentProfileRange returns where the geometry of a segment starts within the
-// segment's part of the route profile, and how long that part is. Only a profile
-// of the segment itself can include the approaches before and after the geometry.
-// The planner builds the route profile by the same rule.
+// segment's part of the route profile, and how long that part is. The geometry
+// starts after the first approach unless the length leaves out the approaches.
+// The planner builds the route profile by the same rules (routeAxis.ts).
 func segmentProfileRange(seg *model.RouteSegment) (startM, lengthM float64) {
-	own := parsePersistedProfile(seg.ElevationProfile)
-	if own == nil {
-		return 0, seg.DistanceM
-	}
 	var geometryM float64
+	// Without elevations for the last ways, profile and total end well before
+	// the line. A recorded distance can be longer than the drawn line, so a
+	// length that reaches the end of the line is complete too.
+	lineM := seg.DistanceM
 	if seg.Geometry != nil {
 		geometryM = lineLengthM(seg.Geometry.Coordinates)
+		lineM = min(lineM, geometryM)
 	}
-	lengthM = own[len(own)-1].DistM
+	minM := max(lineM/2, lineM*0.98-50)
+	if own := parsePersistedProfile(seg.ElevationProfile); own != nil {
+		lengthM = own[len(own)-1].DistM
+	}
+	if (lengthM <= 0 || lengthM < minM) && seg.TotalDistanceM != nil {
+		lengthM = *seg.TotalDistanceM
+	}
+	if lengthM <= 0 || lengthM < minM {
+		lengthM = seg.DistanceM
+	}
 	beforeM := lineLengthM(seg.ApproachFrom)
 	if lengthM >= geometryM+(beforeM+lineLengthM(seg.ApproachTo))/2 {
 		startM = beforeM
@@ -249,7 +284,8 @@ func coordDistanceM(a, b []float64) float64 {
 // overrideCoord2FromProfile returns a copy of coords where each element's
 // coord[2] (elevation) is replaced by a value linearly interpolated from
 // profile at the cumulative Haversine distance of that point. startM is the
-// position of the first point in the profile.
+// position of the first point in the profile. Points keep their own elevation
+// where the profile has none, such as next to approaches.
 //
 // Spec Rev 2.3 §6.3 Option A. Works on [][]float64 (GeoJSON coordinate
 // format: [lon, lat, ele]) rather than the routing-internal LatLonEle slice,
@@ -270,7 +306,9 @@ func overrideCoord2FromProfile(coords [][]float64, profile []routing.ElevationPo
 		if i > 0 {
 			distAccum += coordDistanceM(coords[i-1], c)
 		}
-		nc[2] = routing.InterpolateProfileEleAt(profile, distAccum)
+		if ele, ok := routing.SampleProfileAt(profile, distAccum); ok {
+			nc[2] = ele
+		}
 		out[i] = nc
 	}
 	return out

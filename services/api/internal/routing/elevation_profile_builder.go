@@ -93,13 +93,13 @@ func buildElevationProfile(
 // Empty profiles and interpolation brackets containing missing elevations
 // return zero.
 func InterpolateProfileEleAt(profile []ElevationPoint, distM float64) float64 {
-	ele, _ := sampleProfileAt(profile, distM)
+	ele, _ := SampleProfileAt(profile, distM)
 	return ele
 }
 
-// sampleProfileAt returns both elevation and availability from the same
+// SampleProfileAt returns both elevation and availability from the same
 // interpolation bracket. A genuine zero elevation remains valid.
-func sampleProfileAt(profile []ElevationPoint, distM float64) (float64, bool) {
+func SampleProfileAt(profile []ElevationPoint, distM float64) (float64, bool) {
 	if len(profile) == 0 {
 		return 0, false
 	}
@@ -156,7 +156,7 @@ func applyProfileToCoords(coords []LatLonEle, profile []ElevationPoint) {
 				coords[i].Lat, coords[i].Lon,
 			)
 		}
-		ele, valid := sampleProfileAt(profile, distAccum)
+		ele, valid := SampleProfileAt(profile, distAccum)
 		coords[i].Ele = ele
 		coords[i].EleValid = valid
 	}
