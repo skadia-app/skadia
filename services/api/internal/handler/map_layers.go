@@ -22,7 +22,9 @@ import (
 )
 
 // GetMapLayers — public (any authenticated user).
-// Returns only enabled layers so users never see disabled URLs.
+// Returns only enabled layers so users never see disabled URLs. A layer that is
+// loaded through the Skadia server comes without its address, which may name an
+// internal server.
 // Returns { layers: [...], system_visibility: { key: {...}, ... } }.
 func (h *Handler) GetMapLayers(w http.ResponseWriter, r *http.Request) {
 	h.getMapLayersInternal(w, r, false)
@@ -40,6 +42,18 @@ func (h *Handler) getMapLayersInternal(w http.ResponseWriter, r *http.Request, i
 	if err != nil {
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "database error", r.URL.Path)
 		return
+	}
+	for i := range layers {
+		layer := &layers[i]
+		if !layer.ProxyThroughBackend {
+			continue
+		}
+		if h.MapProxy != nil {
+			layer.TileVersion = h.MapProxy.Version(model.InstanceMapLayer, layer.ID, &layer.MapLayerFields)
+		}
+		if !includeDisabled {
+			layer.URLTemplate = nil
+		}
 	}
 	vis, err := h.DB.ListSystemLayerVisibility(r.Context())
 	if err != nil {

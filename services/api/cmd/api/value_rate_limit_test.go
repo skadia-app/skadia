@@ -85,3 +85,36 @@ func TestValueRoutes_RateLimitedThroughRouter(t *testing.T) {
 		}
 	}
 }
+
+// A map loads many tiles at once, which must not lock out the user, but a user
+// cannot ask for them without end.
+func TestMapLayerTiles_RateLimitedThroughRouter(t *testing.T) {
+	pool := testdb.Open(t)
+	r := buildLiveTestRouter(t, &database.DB{Pool: pool})
+	id := uuid.NewString()
+	if _, err := pool.Exec(t.Context(), `
+		INSERT INTO users (id, username, email, email_verified, registration_source, is_active)
+		VALUES ($1, $2, $3, true, 'test', true)`, id, "tiles_"+id[:8], "tiles_"+id[:8]+"@example.test"); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = pool.Exec(context.Background(), `DELETE FROM users WHERE id = $1`, id) })
+	tok, err := auth.IssueJWT(id, false, true, false, []byte(strings.Repeat("a", 32)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const burst = 600
+	for i := range 20 * burst {
+		req := httptest.NewRequest(http.MethodGet, "/api/v1/map-layers/unknown/tiles/0/0/0", nil)
+		req.Header.Set("Authorization", "Bearer "+tok)
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, req)
+		if rec.Code == http.StatusNotFound {
+			continue
+		}
+		if i < burst || rec.Code != http.StatusTooManyRequests || rec.Header().Get("Retry-After") != "1" {
+			t.Errorf("request %d: %d, Retry-After %q", i+1, rec.Code, rec.Header().Get("Retry-After"))
+		}
+		return
+	}
+	t.Error("no limit")
+}

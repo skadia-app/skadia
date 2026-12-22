@@ -13,10 +13,13 @@ type MapLayer struct {
 	ID  int64  `json:"id"`
 	Key string `json:"key"`
 	MapLayerFields
-	IsSystem           bool      `json:"is_system"` // shipped with Skadia: protected fields, cannot be deleted
-	RequiresCapability *string   `json:"requires_capability,omitempty"`
-	CreatedAt          time.Time `json:"created_at"`
-	UpdatedAt          time.Time `json:"updated_at"`
+	IsSystem           bool    `json:"is_system"` // shipped with Skadia: protected fields, cannot be deleted
+	RequiresCapability *string `json:"requires_capability,omitempty"`
+	// TileVersion changes when a layer that is loaded through the Skadia server
+	// gets other tiles. It is set for the response only.
+	TileVersion string    `json:"tile_version,omitempty"`
+	CreatedAt   time.Time `json:"created_at"`
+	UpdatedAt   time.Time `json:"updated_at"`
 }
 
 // ImmutableChanges returns the fields that differ from before although they
