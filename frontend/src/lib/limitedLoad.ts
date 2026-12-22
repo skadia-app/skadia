@@ -16,6 +16,7 @@ interface LoadLimits {
   maxBytes: number
   /** Ends the time for the answer, also that of several requests together. */
   timeout: AbortSignal
+  headers?: Record<string, string>
 }
 
 /** Reads an answer up to the limit, null when it is larger. */
@@ -40,15 +41,16 @@ async function readLimited(response: Response, maxBytes: number): Promise<Uint8A
   return new Uint8Array(await new Blob(chunks).arrayBuffer())
 }
 
-/** Sends neither cookies nor a login. Resolves to null when `signal` stops it. */
+/** Sends no cookies, and a login only when the caller adds one. Resolves to null when `signal` stops it. */
 export async function loadLimited(
   address: string,
-  { signal, maxBytes, timeout }: LoadLimits,
+  { signal, maxBytes, timeout, headers }: LoadLimits,
 ): Promise<LoadedDocument | { problem: LoadProblem } | null> {
   try {
     const response = await fetch(address, {
       mode: 'cors',
       credentials: 'omit',
+      headers,
       signal: AbortSignal.any([signal, timeout]),
     })
     const bytes = await readLimited(response, maxBytes)
