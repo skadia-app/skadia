@@ -156,3 +156,20 @@ func TestGearImporterE2E_ImportsBikeAndComponent(t *testing.T) {
 		t.Fatalf("gear.Components len after second import = %d, want 4", len(gear.Components))
 	}
 }
+
+func TestGearImporterLeavesMissingColumnsEmpty(t *testing.T) {
+	db := &database.DB{Pool: testdb.Open(t)}
+	userID := insertStravaTestUser(t, db)
+	src := memorySource{files: map[string][][]string{"bikes.csv": {{"Fahrradname"}, {"Synthetic bike"}}}}
+	result, err := (&GearImporter{}).Import(t.Context(), ImportParams{Source: src, UserID: userID, DB: db})
+	if err != nil || result.Imported != 1 || len(result.Errors) != 0 {
+		t.Fatalf("import = %+v, error %v", result, err)
+	}
+	var brand, model *string
+	if err := db.Pool.QueryRow(t.Context(), `SELECT brand, model FROM gear WHERE user_id = $1`, userID).Scan(&brand, &model); err != nil {
+		t.Fatal(err)
+	}
+	if brand != nil || model != nil {
+		t.Fatalf("missing columns were filled with the first one: brand %v, model %v", brand, model)
+	}
+}
