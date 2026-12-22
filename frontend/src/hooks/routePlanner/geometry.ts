@@ -94,6 +94,12 @@ export function segmentsInWaypointOrder(segments: RouteSegment[], waypoints: Rou
   )
 }
 
+/** Appends the line of a leg. Its first point repeats the end of the line so far. */
+export function appendCoordinates(target: number[][], segment: RouteSegment) {
+  const coords = segment.geometry?.coordinates ?? []
+  for (let i = target.length === 0 ? 0 : 1; i < coords.length; i++) target.push(coords[i])
+}
+
 // Saving and elevation sampling both keep the repeated vertices at segment junctions.
 export function combinedCoordinates(orderedSegments: RouteSegment[]): GeoJSON.Position[] {
   return orderedSegments.flatMap(seg => seg.geometry?.coordinates ?? [])
