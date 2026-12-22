@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/skadia-app/skadia/services/api/internal/bestefforts"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
@@ -89,44 +90,21 @@ func (h *Handler) GetPowerCurve(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	powerStreams, err := h.DB.GetPowerStreamsForPeriod(r.Context(), userID, fromTime, toTime, sportType)
+	durations := []int{1, 5, 10, 30, 60, 120, 300, 600, 1200, 1800, 3600}
+	bestPower := make(map[int]float64, len(durations))
+	err := h.DB.ForEachPowerStream(r.Context(), userID, fromTime, toTime, sportType, func(stream []model.StreamPointLight) {
+		timeline := bestefforts.NewPowerTimeline(stream)
+		for _, duration := range durations {
+			effort := bestefforts.ComputePowerBestEffort(timeline, bestefforts.Category{DurationS: duration}, nil)
+			if effort != nil {
+				bestPower[duration] = max(bestPower[duration], effort.ValueNumeric)
+			}
+		}
+	})
 	if err != nil {
 		slog.Error("get power streams for period failed", "error", err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to load power data", r.URL.Path)
 		return
-	}
-
-	durations := []int{1, 5, 10, 30, 60, 120, 300, 600, 1200, 1800, 3600}
-	bestPower := make(map[int]float64)
-	for _, duration := range durations {
-		bestPower[duration] = 0
-	}
-
-	for _, stream := range powerStreams {
-		if len(stream) == 0 {
-			continue
-		}
-		for _, duration := range durations {
-			if len(stream) < duration {
-				continue
-			}
-			// Sliding window mean
-			var windowSum float64
-			for i := range duration {
-				windowSum += float64(stream[i])
-			}
-			best := windowSum / float64(duration)
-			for i := duration; i < len(stream); i++ {
-				windowSum += float64(stream[i]) - float64(stream[i-duration])
-				avg := windowSum / float64(duration)
-				if avg > best {
-					best = avg
-				}
-			}
-			if best > bestPower[duration] {
-				bestPower[duration] = best
-			}
-		}
 	}
 
 	profile, _ := h.DB.GetUserProfile(r.Context(), userID)
