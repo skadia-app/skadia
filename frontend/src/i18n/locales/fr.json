@@ -5170,6 +5170,9 @@
     "noTrainingLoadData": "Aucune donnée de charge d'entraînement disponible"
   },
   "healthDialogs": {
+    "conflictTitle": "Remplacer les valeurs existantes ?",
+    "conflictMessage": "Une mesure à cette heure contient des valeurs différentes. Seuls les champs que tu as renseignés seront remplacés.",
+    "replaceValues": "Remplacer les valeurs",
     "manualMeasurement": "Saisir une mesure manuelle",
     "dateTime": "Date & heure",
     "save": "Enregistrer",
@@ -7934,8 +7937,11 @@
           "retired": "retiré"
         },
         "metric": {
+          "hrv_rmssd_override": "HRV (RMSSD) (remplacer la valeur existante)",
           "hrv_rmssd": "HRV (RMSSD)",
+          "sleep_hours_override": "durée de sommeil (heures) (remplacer la valeur existante)",
           "sleep_hours": "durée de sommeil (heures)",
+          "weight_kg_override": "poids (kg) (remplacer la valeur existante)",
           "weight_kg": "poids (kg)"
         },
         "description": {

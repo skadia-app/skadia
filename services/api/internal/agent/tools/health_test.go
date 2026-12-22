@@ -50,6 +50,9 @@ func TestRecordHealthMetricWeightWriteTool(t *testing.T) {
 	pool := testdb.Open(t)
 	userID := "00000000-0000-0000-0000-0000000aa201"
 	insertToolTestUser(t, pool, userID, "agent-health-write")
+	if _, err := pool.Exec(ctx, "UPDATE users SET timezone='UTC' WHERE id=$1", userID); err != nil {
+		t.Fatal(err)
+	}
 	envelope := healthWriteEnvelope(t, pool, userID)
 	sessionID := uuid.NewString()
 	args := json.RawMessage(`{"metric_kind":"weight_kg","date_iso":"2026-05-12","kg":82.4,"body_fat_pct":18.5}`)
@@ -203,4 +206,53 @@ func healthWriteEnvelope(t *testing.T, pool *pgxpool.Pool, userID string) *Execu
 			}, nil
 		}},
 	})
+}
+
+func TestRecordHealthMetricExplicitOverride(t *testing.T) {
+	pool := testdb.Open(t)
+	ctx := t.Context()
+	uid := uuid.NewString()
+	insertToolTestUser(t, pool, uid, "health-"+uid[:8])
+	t.Cleanup(func() {
+		if _, err := pool.Exec(context.Background(), "DELETE FROM users WHERE id=$1", uid); err != nil {
+			t.Error(err)
+		}
+	})
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(context.Background())
+	if _, err := tx.Exec(ctx, "UPDATE users SET timezone='Etc/GMT+5' WHERE id=$1", uid); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO health_weight_entries(user_id,measured_at_utc,weight_g,body_fat_pct,source_type) VALUES($1,'2025-01-03T12:00:00Z',70000,15,'garmin_fit')`, uid); err != nil {
+		t.Fatal(err)
+	}
+	raw := json.RawMessage(`{"metric_kind":"weight_kg","kg":68,"date_iso":"2025-01-03","override":true}`)
+	summary, err := summarizeRecordHealthMetric(ctx, nil, uid, raw)
+	if err != nil || summary.Params["metric"] != "weight_kg_override" {
+		t.Fatalf("override visibility: %+v %v", summary, err)
+	}
+	out, err := executeRecordHealthMetric(ctx, &WriteExecutionDeps{Deps: &Deps{DB: &database.DB{Pool: pool}}, Tx: tx}, uid, raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved := out.(map[string]any)
+	if saved["weight_g"] != 68000 || saved["body_fat_pct"] == nil || *saved["body_fat_pct"].(*float64) != 15 {
+		t.Fatalf("persisted result: %+v", saved)
+	}
+
+	if _, err := tx.Exec(ctx, `INSERT INTO health_sleep(user_id,calendar_date,sleep_start_utc,sleep_end_utc,deep_seconds,rem_seconds,source_type)
+        VALUES($1,'2025-01-03','2025-01-03 04:00Z','2025-01-03 12:00Z',3600,3600,'garmin_fit')`, uid); err != nil {
+		t.Fatal(err)
+	}
+	out, err = executeRecordHealthMetric(ctx, &WriteExecutionDeps{Deps: &Deps{DB: &database.DB{Pool: pool}}, Tx: tx}, uid, json.RawMessage(`{"metric_kind":"sleep_hours","date_iso":"2025-01-03","total_minutes":420,"override":true}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved = out.(map[string]any)
+	if *saved["light_seconds"].(*int) != 18000 || *saved["deep_seconds"].(*int) != 3600 || *saved["rem_seconds"].(*int) != 3600 {
+		t.Fatalf("incorrect total: %+v", saved)
+	}
 }
