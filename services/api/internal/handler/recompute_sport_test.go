@@ -94,6 +94,18 @@ func TestPrepareReprocessSport(t *testing.T) {
 			wantMovingS:  600,
 		},
 		{
+			name:    "typed file keeps the stored commute flag",
+			trkType: "cycling",
+			info: database.ReprocessInfo{
+				SportType: "cycling", ParsedSportType: "cycling", IsCommute: true,
+			},
+			rewritesSport:   true,
+			wantParsedSport: "cycling",
+			wantSport:       "cycling",
+			wantCommute:     true,
+			wantMovingS:     600,
+		},
+		{
 			name:    "typed file without a connected service is used as parsed",
 			trkType: "cycling",
 			info: database.ReprocessInfo{
@@ -243,6 +255,18 @@ func TestPrepareReprocessSportLeavesMovingTimeWithoutMetricWrite(t *testing.T) {
 
 	if data.MovingTimeS != parsedMoving {
 		t.Fatalf("MovingTimeS = %d, want parsed %d", data.MovingTimeS, parsedMoving)
+	}
+}
+
+// A summary file still names the flag of the import after the user cleared it.
+func TestPrepareReprocessSportKeepsClearedCommute(t *testing.T) {
+	data := &model.ActivityData{SportType: "cycling", IsCommute: true}
+	info := database.ReprocessInfo{SportType: "cycling", ParsedSportType: "cycling"}
+
+	prepareReprocessSport(data, &info, true, false)
+
+	if data.IsCommute {
+		t.Fatal("rewriting the sport brought the cleared commute flag back")
 	}
 }
 

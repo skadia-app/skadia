@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/skadia-app/skadia/services/api/internal/importutil"
@@ -300,30 +301,30 @@ func parseBool(s string) (bool, bool) {
 		return false, false
 	}
 	switch normalized {
-	case "1", "true", "t", "yes", "y", "ja", "j", "wahr":
+	case "1", "1.0", "1,0", "true", "t", "yes", "y", "ja", "j", "wahr":
 		return true, true
-	case "0", "false", "f", "no", "n", "nein", "falsch":
+	case "0", "0.0", "0,0", "false", "f", "no", "n", "nein", "falsch":
 		return false, true
 	}
 	return false, false
 }
 
-// findNthColMulti finds the nth (1-based) occurrence of any of the given column
-// names in the raw header row. Useful for columns that appear multiple times
-// (e.g. "Distance"/"Distanz" at cols 6 and 17).
-func findNthColMulti(headerRow []string, n int, names ...string) int {
-	count := 0
+// findCols returns the indexes of all columns with one of the given names, in
+// header order. An export repeats some names, such as "Distance" or "Commute".
+func findCols(headerRow []string, names ...string) []int {
+	var cols []int
 	for i, h := range headerRow {
-		h = strings.TrimSpace(h)
-		for _, name := range names {
-			if h == name {
-				count++
-				if count == n {
-					return i
-				}
-				break
-			}
+		if slices.Contains(names, strings.TrimSpace(h)) {
+			cols = append(cols, i)
 		}
+	}
+	return cols
+}
+
+// findNthColMulti returns the index of the nth (1-based) of these columns, or -1.
+func findNthColMulti(headerRow []string, n int, names ...string) int {
+	if cols := findCols(headerRow, names...); len(cols) >= n {
+		return cols[n-1]
 	}
 	return -1
 }

@@ -98,6 +98,7 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 	hdr := CSVHeader(rows[0])
 	distance2Idx := findNthColMulti(rows[0], 2, "Distanz", "Distance")
 	maxHR2Idx := findNthColMulti(rows[0], 2, "Max. Herzfrequenz", "Max Heart Rate")
+	commuteCols := findCols(rows[0], "Pendeln", "Commute")
 	total := len(rows) - 1
 
 	// Detect locale for logging (aliases make both languages work transparently).
@@ -162,7 +163,7 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 		sportType, subType := sportFields.SportType, sportFields.SubType
 		isElectric := sportFields.IsElectric
 		isVirtual := sportFields.IsVirtual
-		isCommute, _ := parseBool(hdrVal(row, hdr, "Pendeln"))
+		isCommute := isStravaCommute(row, commuteCols, stravaTags(row, hdr))
 
 		// Distances: column 17 is metres
 		distanceM, _ := parseGermanFloat(hdrVal(row, hdr, "Distanz"))
@@ -595,6 +596,25 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 		"errors", len(result.Errors),
 	)
 	return result, nil
+}
+
+// stravaTags returns the lower-case tokens of the "Tag" column, such as
+// "riding|commute". Older exports do not have the column.
+func stravaTags(row []string, hdr map[string]int) []string {
+	tags := strings.Split(strings.ToLower(hdrVal(row, hdr, "Tag")), "|")
+	for i := range tags {
+		tags[i] = strings.TrimSpace(tags[i])
+	}
+	return tags
+}
+
+// isStravaCommute reads the flag from every commute column. Exports have two
+// of them, and which one is filled depends on the age of the export.
+func isStravaCommute(row []string, cols []int, tags []string) bool {
+	return slices.Contains(tags, "commute") || slices.ContainsFunc(cols, func(col int) bool {
+		commute, _ := parseBool(colVal(row, col))
+		return commute
+	})
 }
 
 func stravaActivityGearName(row []string, hdr map[string]int) string {
