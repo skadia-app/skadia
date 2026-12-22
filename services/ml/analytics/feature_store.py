@@ -19,6 +19,23 @@ logger = logging.getLogger(__name__)
 TSFEL_CONFIG = tsfel.get_features_by_domain("statistical")
 
 
+def fill_power(times: list, watts: list, merged: bool) -> list:
+    """Return the power a recording stands for, like activityutil.FillPower of the API.
+
+    Rows of one time share the highest value. A recording that never rises above
+    0 W has no power. Earlier imports dropped zeros: without a single recorded
+    zero a missing value is 0 W, except in a merged activity.
+    """
+    by_time: dict = {}
+    for time, value in zip(times, watts, strict=True):
+        if value is not None and value >= 0:
+            by_time[time] = max(value, by_time.get(time, 0))
+    if not any(by_time.values()):
+        return [None] * len(watts)
+    missing = None if merged or 0 in by_time.values() else 0
+    return [by_time.get(time, missing) for time in times]
+
+
 async def compute_activity_features(
     pool,
     user_id: UUID,
@@ -28,10 +45,12 @@ async def compute_activity_features(
     """Extract TSFEL features from activity streams."""
     rows = await pool.fetch(
         """
-        SELECT heart_rate, speed_ms, cadence, power_w, altitude_m
-        FROM activity_streams
-        WHERE activity_id = $1
-        ORDER BY time
+        SELECT s.time, s.heart_rate, s.speed_ms, s.cadence, s.power_w, s.altitude_m,
+               COALESCE(a.source, '') = 'fusion' AS merged
+        FROM activity_streams s
+        JOIN activities a ON a.id = s.activity_id
+        WHERE s.activity_id = $1
+        ORDER BY s.time
         """,
         activity_id,
     )
@@ -42,11 +61,12 @@ async def compute_activity_features(
     import pandas as pd
 
     # Build DataFrame from available columns
+    columns = {col: [r[col] for r in rows] for col in ["heart_rate", "speed_ms", "cadence", "power_w", "altitude_m"]}
+    columns["power_w"] = fill_power([r["time"] for r in rows], columns["power_w"], rows[0]["merged"])
     data = {}
-    for col in ["heart_rate", "speed_ms", "cadence", "power_w", "altitude_m"]:
-        values = [r[col] for r in rows if r[col] is not None]
-        if len(values) > len(rows) * 0.3:  # Need at least 30% coverage
-            arr = np.array([r[col] if r[col] is not None else np.nan for r in rows], dtype=np.float64)
+    for col, values in columns.items():
+        if sum(v is not None for v in values) > len(rows) * 0.3:  # Need at least 30% coverage
+            arr = np.array([v if v is not None else np.nan for v in values], dtype=np.float64)
             # Forward fill NaN
             mask = np.isnan(arr)
             if mask.any():

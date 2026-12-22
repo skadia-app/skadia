@@ -128,6 +128,8 @@ type ActivityData struct {
 	AvgCoreTemperatureC          float64
 	ThresholdPowerW              int
 	MinHeartRateValid            bool
+	AvgPowerValid                bool // set by an edit window only: 0 W is measured
+	MaxPowerValid                bool
 	TotalCaloriesValid           bool
 	AerobicTrainingEffectValid   bool
 	AnaerobicTrainingEffectValid bool

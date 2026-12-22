@@ -41,6 +41,8 @@ type ReprocessInfo struct {
 	// PlatformLinked marks activities a connected service knows by ID. Their
 	// sport can hold details the file lacks.
 	PlatformLinked bool
+	// Merged marks an activity merged from several recordings.
+	Merged bool
 }
 
 // GetActivityReprocessInfo loads the fields needed to re-parse an activity from S3 or ShadowFS.
@@ -110,7 +112,8 @@ func getActivityReprocessInfo(ctx context.Context, q Querier, activityID string)
 		        COALESCE(a.is_electric, false), COALESCE(a.is_indoor, false), COALESCE(a.is_virtual, false),
 		        COALESCE(a.is_commute, false),
 		        COALESCE(a.garmin_activity_id, a.strava_activity_id, a.komoot_tour_id,
-		                 p.garmin_activity_id, p.strava_activity_id, p.komoot_tour_id) IS NOT NULL
+		                 p.garmin_activity_id, p.strava_activity_id, p.komoot_tour_id) IS NOT NULL,
+		        `+MergedActivitySQL("a")+`
 		 FROM activities a
 		 LEFT JOIN activities p ON p.id = a.parent_id AND p.user_id = a.user_id AND p.sport_type = 'multisport'
 		     AND NOT EXISTS (SELECT 1 FROM activity_fusion_memberships m WHERE m.source_id = a.id)
@@ -121,7 +124,7 @@ func getActivityReprocessInfo(ctx context.Context, q Querier, activityID string)
 		&info.SportType, &info.SubType,
 		&info.ParsedSportType, &info.ParsedSubType,
 		&info.IsElectric, &info.IsIndoor, &info.IsVirtual, &info.IsCommute,
-		&info.PlatformLinked)
+		&info.PlatformLinked, &info.Merged)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}

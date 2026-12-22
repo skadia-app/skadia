@@ -121,10 +121,12 @@ async def test_tsfel_activity_features_numerical_regression_and_coverage_filter(
     for i in range(120):
         rows.append(
             {
+                "time": i,
+                "merged": False,
                 "heart_rate": None if i in (15, 60) else 145.0 + 10.0 * math.sin(2.0 * math.pi * i / 30.0),
                 "speed_ms": 3.5 + 0.4 * math.cos(2.0 * math.pi * i / 20.0),
                 "cadence": 172.0 + 2.0 * math.sin(2.0 * math.pi * i / 10.0),
-                "power_w": 240.0 if i < 10 else None,
+                "power_w": 240.0 * (i % 2) if i < 10 else None,
                 "altitude_m": 500.0 + 0.5 * i,
             }
         )
@@ -147,6 +149,25 @@ async def test_tsfel_activity_features_numerical_regression_and_coverage_filter(
     assert len(blob_writes) == 1
     parsed_blob = json.loads(blob_writes[0])
     assert parsed_blob == features
+
+
+@pytest.mark.parametrize(
+    ("times", "watts", "merged", "want"),
+    [
+        ([0, 1, 2], [200, None, 100], False, [200, 0, 100]),
+        ([0, 1, 2], [200, None, 100], True, [200, None, 100]),
+        ([0, 1, 2], [200, None, 0], False, [200, None, 0]),
+        ([0, 0, 1, 1], [None, 200, 0, 150], False, [200, 200, 150, 150]),
+        ([0, 1, 2], [200, -5, 0], False, [200, None, 0]),
+        ([0, 1], [0, 0], False, [None, None]),
+        ([0, 1], [None, None], False, [None, None]),
+    ],
+)
+def test_fill_power(times, watts, merged, want):
+    _require_or_skip("tsfel")
+    from analytics.feature_store import fill_power
+
+    assert fill_power(times, watts, merged) == want
 
 
 @pytest.mark.asyncio

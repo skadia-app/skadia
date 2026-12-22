@@ -298,8 +298,8 @@ func TestRunStreamEnrichment_FileActivityUnchanged(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, err := effectiveEnrichmentStream(e.ctx, e.db, id, raw)
-	if err != nil || len(got) != len(raw) || &got[0] != &raw[0] {
-		t.Fatalf("file activity: effective stream is not the stored slice (err %v)", err)
+	if err != nil || !reflect.DeepEqual(got, raw) {
+		t.Fatalf("file activity: effective stream differs from the stored rows (err %v)", err)
 	}
 
 	if err := RunStreamEnrichment(e.ctx, e.db, e.user, id, seStopsAndClimbs()); err != nil {

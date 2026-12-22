@@ -475,6 +475,128 @@ func TestEffectiveStreams_WindowWithoutRowsLoadsUnwindowed(t *testing.T) {
 	}
 }
 
+// A device can write the position and the power of one second into two rows.
+// The row with the position gets the power of that second, not 0 W.
+func TestEffectiveGPSStreamReadsPowerOfRowsWithoutPosition(t *testing.T) {
+	e := newVTEnv(t)
+	id := e.activity(vtAct{hike: vtDefaultHike(), noStream: true})
+	var points []model.StreamPoint
+	for i := range 4 {
+		at := vtStart.Add(time.Duration(i) * time.Second)
+		points = append(points, model.StreamPoint{Time: at, Lat: new(vtLat0 + float64(i)*1e-5), Lng: new(vtLng0)})
+		if i != 2 { // the import dropped the zero of this second
+			points = append(points, model.StreamPoint{Time: at, DistanceM: new(float64(i)), PowerW: new(int16(200))})
+		}
+	}
+	if err := e.db.InsertStreams(e.ctx, id, points); err != nil {
+		t.Fatal(err)
+	}
+	gps, _, err := e.db.GetEffectiveGPSStream(e.ctx, id)
+	if err != nil || len(gps) != 4 {
+		t.Fatalf("%d points, %v, want 4", len(gps), err)
+	}
+	for i, want := range []int{200, 200, 0, 200} {
+		if p := gps[i].PowerW; p == nil || *p != want {
+			t.Errorf("point %d: power = %v, want %d", i, p, want)
+		}
+	}
+}
+
+// Positions outside the activity window stay out, also when the window itself
+// has rows but no position.
+func TestEffectiveGPSStreamWindowWithoutPosition(t *testing.T) {
+	e := newVTEnv(t)
+	id := e.activity(vtAct{hike: vtDefaultHike(), noStream: true})
+	points := []model.StreamPoint{{Time: vtStart.Add(-time.Hour), Lat: new(vtLat0), Lng: new(vtLng0)}}
+	for i := range 4 {
+		points = append(points, model.StreamPoint{Time: vtStart.Add(time.Duration(i) * time.Second), HeartRate: new(int16(120))})
+	}
+	if err := e.db.InsertStreams(e.ctx, id, points); err != nil {
+		t.Fatal(err)
+	}
+	if gps, _, err := e.db.GetEffectiveGPSStream(e.ctx, id); err != nil || len(gps) != 0 {
+		t.Fatalf("%d points, %v, want none", len(gps), err)
+	}
+}
+
+// Every effective loader returns filled power (activityutil.FillPower): here the
+// import dropped the zeros. In an activity merged from several recordings a
+// point without power stays empty.
+func TestEffectiveLoadersFillPower(t *testing.T) {
+	const missing = -1
+	e := newVTEnv(t)
+	for name, c := range map[string]struct {
+		merged, derives bool
+		want            []int
+	}{
+		"single recording":              {want: []int{200, 0, 100}},
+		"single recording, GPS totals":  {derives: true, want: []int{200, 0, 100}},
+		"merged recordings":             {merged: true, want: []int{200, missing, 100}},
+		"merged recordings, GPS totals": {merged: true, derives: true, want: []int{200, missing, 100}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			id := e.activity(vtAct{hike: vtDefaultHike(), noStream: true})
+			points := make([]model.StreamPoint, 3)
+			for i := range points {
+				points[i] = model.StreamPoint{Time: vtStart.Add(time.Duration(i) * time.Second),
+					Lat: new(vtLat0 + float64(i)*1e-5), Lng: new(vtLng0)}
+			}
+			points[0].PowerW, points[2].PowerW = new(int16(200)), new(int16(100))
+			if err := e.db.InsertStreams(e.ctx, id, points); err != nil {
+				t.Fatal(err)
+			}
+			if c.merged {
+				e.exec(`UPDATE activities SET source = 'fusion' WHERE id = $1`, id)
+			}
+			sources, err := LoadEffectiveStreamSources(e.ctx, e.pool, []string{id})
+			if err != nil {
+				t.Fatal(err)
+			}
+			src := sources[id]
+			if c.derives {
+				src.DistanceSource = string(valuecheck.SourceGPS)
+			}
+			if src.Merged != c.merged || src.Derives() != c.derives {
+				t.Fatalf("fixture: merged %v, derives %v", src.Merged, src.Derives())
+			}
+
+			check := func(loader string, n int, power func(int) *int, err error) {
+				t.Helper()
+				if err != nil {
+					t.Fatalf("%s: %v", loader, err)
+				}
+				got := make([]int, n)
+				for i := range got {
+					got[i] = missing
+					if p := power(i); p != nil {
+						got[i] = *p
+					}
+				}
+				if !slices.Equal(got, c.want) {
+					t.Errorf("%s: power = %v, want %v", loader, got, c.want)
+				}
+			}
+			pts, _, err := e.db.GetEffectiveStreamPointsFor(e.ctx, src)
+			check("GetEffectiveStreamPointsFor", len(pts), func(i int) *int { return esIntPtr(pts[i].PowerW) }, err)
+			light, err := e.db.GetEffectiveStreamPointsLightweight(e.ctx, src)
+			check("GetEffectiveStreamPointsLightweight", len(light), func(i int) *int { return esIntPtr(light[i].PowerW) }, err)
+			pmc, _, err := e.db.GetEffectiveStreamPointsPMC(e.ctx, src)
+			check("GetEffectiveStreamPointsPMC", len(pmc), func(i int) *int { return esIntPtr(pmc[i].PowerW) }, err)
+			if c.derives {
+				return // the other loaders read the sources themselves
+			}
+			streams, _, err := e.db.GetEffectiveStreams(e.ctx, id)
+			check("GetEffectiveStreams", len(streams), func(i int) *int { return esIntPtr(streams[i].PowerW) }, err)
+			gps, _, err := e.db.GetEffectiveGPSStream(e.ctx, id)
+			check("GetEffectiveGPSStream", len(gps), func(i int) *int { return gps[i].PowerW }, err)
+			reprocess, err := e.db.GetActivityReprocessInfo(e.ctx, id)
+			if err != nil || reprocess == nil || reprocess.Merged != c.merged {
+				t.Errorf("GetActivityReprocessInfo = %+v, %v, want merged %v", reprocess, err, c.merged)
+			}
+		})
+	}
+}
+
 func TestEffectiveStreams_FileOnlyOpenWindowEnd(t *testing.T) {
 	e := newVTEnv(t)
 	ref := vtReference(t, vtDefaultHike())

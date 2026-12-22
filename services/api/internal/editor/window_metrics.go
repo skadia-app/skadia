@@ -37,7 +37,8 @@ type WindowTotals struct {
 // tell movement from rest: the recorded time without long gaps stands in, or
 // the device timer of the window when ApplyTiming knows it. A device timer
 // otherwise covers the whole recording and does not bound a window.
-// Distance and average speed follow WindowStreamMetrics.
+// Distance and average speed follow WindowStreamMetrics. The points carry
+// filled power (activityutil.FillPower).
 func WindowMetrics(points []model.StreamPoint, sportType, subType string) (WindowTotals, error) {
 	if len(points) < 2 {
 		return WindowTotals{}, ErrWindowTooFewPoints

@@ -1,0 +1,21 @@
+import { describe, expect, it } from 'vitest'
+import type { StreamPoint } from '@/api/types'
+import { buildChartData } from './chartData'
+
+function footPodPower(...watts: (number | undefined)[]): number[] {
+  const streams = watts.map((w, i) => ({
+    time: new Date(Date.UTC(2026, 0, 1, 10, 0, i)).toISOString(),
+    developer_fields: w === undefined ? {} : { Power: w },
+  })) as StreamPoint[]
+  return buildChartData(streams).strydPower
+}
+
+describe('foot pod power in the activity charts', () => {
+  it('keeps 0 W and drops placeholders', () => {
+    expect(footPodPower(250, 0, 65535, undefined)).toEqual([250, 0, NaN, NaN])
+  })
+
+  it('shows nothing for a sensor without any reading above 0 W', () => {
+    expect(footPodPower(0, 65535, 0)).toEqual([NaN, NaN, NaN])
+  })
+})

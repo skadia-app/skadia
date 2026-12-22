@@ -10,6 +10,7 @@ import (
 
 	"github.com/paulmach/orb"
 
+	"github.com/skadia-app/skadia/services/api/internal/activityutil"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/geo"
 	"github.com/skadia-app/skadia/services/api/internal/model"
@@ -594,6 +595,8 @@ func extractFinishPoint(meta map[string]any) (lat, lng float64, ok bool) {
 	return lat, lng, ok1 && ok2
 }
 
+func gpsPointPower(p *database.GPSStreamPoint) (time.Time, *int) { return p.Time, p.PowerW }
+
 // computeEffortMetrics computes average speed, heart rate, power and total
 // elevation gain from the GPS stream slice [startIdx, endIdx] (inclusive).
 // Returns nil pointers for metrics that have no data points.
@@ -607,8 +610,6 @@ func computeEffortMetrics(stream []database.GPSStreamPoint, startIdx, endIdx int
 	var speedCount int
 	var sumHR float64
 	var hrCount int
-	var sumPower float64
-	var powerCount int
 
 	for _, p := range sub {
 		if p.SpeedMs != nil {
@@ -618,10 +619,6 @@ func computeEffortMetrics(stream []database.GPSStreamPoint, startIdx, endIdx int
 		if p.HeartRate != nil {
 			sumHR += float64(*p.HeartRate)
 			hrCount++
-		}
-		if p.PowerW != nil {
-			sumPower += float64(*p.PowerW)
-			powerCount++
 		}
 	}
 
@@ -633,8 +630,7 @@ func computeEffortMetrics(stream []database.GPSStreamPoint, startIdx, endIdx int
 		v := sumHR / float64(hrCount)
 		avgHR = &v
 	}
-	if powerCount > 0 {
-		v := sumPower / float64(powerCount)
+	if v, ok := activityutil.MeanPower(sub, gpsPointPower); ok {
 		avgPower = &v
 	}
 

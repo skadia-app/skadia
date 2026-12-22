@@ -148,8 +148,8 @@ func setParserSessionMetrics(b *setBuilder, data *model.ActivityData, opts parse
 	b.Set("min_heart_rate", sessionIntMetric(data.MinHeartRate, data.MinHeartRateValid))
 
 	// Power
-	b.Set("avg_power_w", nilIfZeroF64(data.AvgPowerW))
-	b.Set("max_power_w", nilIfZeroInt(data.MaxPowerW))
+	b.Set("avg_power_w", sessionF64Metric(data.AvgPowerW, data.AvgPowerValid))
+	b.Set("max_power_w", sessionIntMetric(data.MaxPowerW, data.MaxPowerValid))
 	b.Set("normalized_power_w", nilIfZeroF64(data.NormalizedPowerW))
 
 	// Cadence / temperature

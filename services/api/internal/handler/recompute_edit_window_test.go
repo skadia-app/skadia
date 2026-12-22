@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"math"
 	"net/http"
@@ -252,7 +253,7 @@ func TestApplyEditWindowRejectsTooFewPoints(t *testing.T) {
 	} {
 		data := parseReprocessSportTestGPX(t, "cycling")
 		from, to := editWindowBase.Add(bounds[0]), editWindowBase.Add(bounds[1])
-		err := applyEditWindow(data, editor.Window{From: &from, To: &to}, "cycling", "")
+		err := applyEditWindow(data, editor.Window{From: &from, To: &to}, "cycling", "", false)
 		if !errors.Is(err, editor.ErrWindowTooFewPoints) {
 			t.Errorf("%s: err = %v, want ErrWindowTooFewPoints", name, err)
 		}
@@ -267,7 +268,7 @@ func TestApplyEditWindowKeepsStreams(t *testing.T) {
 	data := parseReprocessSportTestGPX(t, "cycling")
 	streams, track := len(data.Streams), len(data.TrackPoints)
 	from, to := editWindowBase.Add(5*time.Minute), editWindowBase.Add(15*time.Minute)
-	if err := applyEditWindow(data, editor.Window{From: &from, To: &to}, "cycling", ""); err != nil {
+	if err := applyEditWindow(data, editor.Window{From: &from, To: &to}, "cycling", "", false); err != nil {
 		t.Fatalf("applyEditWindow: %v", err)
 	}
 	if len(data.Streams) != streams || len(data.TrackPoints) != track {
@@ -284,4 +285,78 @@ func scopeLabel(scope []string) string {
 	}
 	b, _ := json.Marshal(scope)
 	return string(b)
+}
+
+// powerTCXFile is a recording with one point per second from editWindowBase; a
+// negative value is a point without power.
+func powerTCXFile(watts []int) []byte {
+	var b bytes.Buffer
+	at := func(i int) string { return editWindowBase.Add(time.Duration(i) * time.Second).Format(time.RFC3339) }
+	fmt.Fprintf(&b, `<?xml version="1.0"?>
+<TrainingCenterDatabase xmlns="http://www.garmin.com/xmlschemas/TrainingCenterDatabase/v2">
+<Activities><Activity Sport="Biking"><Id>%[1]s</Id><Lap StartTime="%[1]s"><TotalTimeSeconds>%[2]d</TotalTimeSeconds><Track>`, at(0), len(watts)-1)
+	for i, w := range watts {
+		fmt.Fprintf(&b, `<Trackpoint><Time>%s</Time><DistanceMeters>%d</DistanceMeters>`, at(i), 5*i)
+		if w >= 0 {
+			fmt.Fprintf(&b, `<Extensions><TPX xmlns="http://www.garmin.com/xmlschemas/ActivityExtension/v2"><Watts>%d</Watts></TPX></Extensions>`, w)
+		}
+		b.WriteString(`</Trackpoint>`)
+	}
+	b.WriteString(`</Track></Lap></Activity></Activities></TrainingCenterDatabase>`)
+	return b.Bytes()
+}
+
+// Trim and recompute agree on the average power of a window: freewheeling
+// counts, an average of 0 W is kept, and in a merged activity the points of
+// the other device do not count.
+func TestTrimmedPowerSurvivesReprocess(t *testing.T) {
+	alternating := make([]int, 121)
+	coasting := make([]int, 121)
+	for i := range alternating {
+		alternating[i], coasting[i] = 250, 250
+		if i%2 == 1 {
+			alternating[i] = -1
+		}
+		if i >= 60 {
+			coasting[i] = 0
+		}
+	}
+	for _, c := range []struct {
+		name     string
+		watts    []int
+		merged   bool
+		from, to int
+		want     float64
+	}{
+		{"missing samples of one recording", alternating, false, 1, 60, 125},
+		{"missing samples of a merged activity", alternating, true, 1, 60, 250},
+		{"freewheeling window", coasting, false, 70, 110, 0},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := newEditWindowFixture(t)
+			id := f.importedFile(t, "tcx", powerTCXFile(c.watts))
+			if c.merged {
+				if _, err := f.pool.Exec(t.Context(), `UPDATE activities SET source = 'fusion' WHERE id = $1`, id); err != nil {
+					t.Fatal(err)
+				}
+			}
+			check := func(label string) {
+				t.Helper()
+				var avg *float64
+				if err := f.pool.QueryRow(t.Context(), `SELECT avg_power_w FROM activities WHERE id = $1`, id).Scan(&avg); err != nil {
+					t.Fatal(err)
+				}
+				if avg == nil || math.Abs(*avg-c.want) > 0.5 {
+					t.Errorf("%s: average power = %v, want %.0f", label, avg, c.want)
+				}
+			}
+			f.postEdit(t, "trim", id, map[string]string{
+				"trim_start": editWindowBase.Add(time.Duration(c.from) * time.Second).Format(time.RFC3339),
+				"trim_end":   editWindowBase.Add(time.Duration(c.to) * time.Second).Format(time.RFC3339),
+			})
+			check("trim")
+			f.reprocess(t, id, "metrics")
+			check("recompute")
+		})
+	}
 }

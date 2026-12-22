@@ -37,17 +37,19 @@ type streamConsumer struct {
 	reason string
 }
 
-// streamLoaderNames are the raw loaders whose calls are inventoried.
+// streamLoaderNames are the loaders without derived values whose calls are
+// inventoried.
 var streamLoaderNames = map[string]bool{
-	"GetStreams":                 true,
-	"GetStreamPoints":            true,
-	"GetStreamPointsTx":          true,
-	"GetStreamPointsLightweight": true,
-	"GetActivityStreams":         true,
-	"GetActivityGPSStream":       true,
-	"getEnrichmentStream":        true,
-	"GetEnrichmentStream":        true,
-	"loadValueCheckStream":       true,
+	"GetStreams":                       true,
+	"GetStreamPoints":                  true,
+	"GetStreamPointsTx":                true,
+	"GetStreamPointsLightweight":       true,
+	"GetActivityStreams":               true,
+	"GetActivityGPSStream":             true,
+	"getEnrichmentStream":              true,
+	"GetEnrichmentStream":              true,
+	"loadValueCheckStream":             true,
+	"getWindowStreamPointsLightweight": true,
 }
 
 // selectedStreamLoaderNames are account-bound loaders with an explicit mode.
@@ -104,8 +106,6 @@ var streamConsumers = map[string]streamConsumer{
 	"internal/database/effective_session.go:EffectiveSessionGradeStats:GetEffectiveStreamPointsPMC":   {consumerEffective, "session grade statistics from the effective per-point grade"},
 	"internal/database/effective_streams.go:GetEffectiveStreamPoints:GetEffectiveStreamPointsFor":     {consumerEffective, "effective loader"},
 	"internal/database/effective_streams.go:effectiveAllSQL:sql":                                      {consumerEffective, "unwindowed fallback of the effective loads when the activity window holds none of the rows (stored values, stale)"},
-	"internal/database/effective_streams.go:effectiveGPSRawAllSQL:sql":                                {consumerEffective, "unwindowed fallback of the file-only effective GPS load (stored values, stale)"},
-	"internal/database/effective_streams.go:effectiveGPSRawWindowSQL:sql":                             {consumerEffective, "file-only effective GPS load: window rows with a position"},
 	"internal/database/effective_streams.go:effectiveWindowSQL:sql":                                   {consumerEffective, "window suffix of every effective stream load"},
 	"internal/database/effective_streams.go:pmcFileSQL:sql":                                           {consumerEffective, "unwindowed fallback of the file-only training-load load (stored values, stale)"},
 	"internal/database/effective_streams.go:pmcFileWindowSQL:sql":                                     {consumerEffective, "file-only training-load load: window rows"},
@@ -180,9 +180,11 @@ var streamConsumers = map[string]streamConsumer{
 	"internal/importer/service.go:PostProcess:GetEffectiveStreamPoints":                               {consumerEffective, "best efforts on import"},
 	"internal/pmc/service.go:loadTSSStreams:GetEffectiveStreamPointsPMC":                              {consumerEffective, "training load uses effective speed and grade"},
 
+	"internal/database/effective_streams.go:GetEffectiveStreamPointsLightweight:getWindowStreamPointsLightweight": {consumerEffective, "effective loader for an activity whose values are the stored ones"},
+
 	// Readers outside the API (collectPythonStreamConsumers), keyed by the
 	// path relative to services.
-	"ml/analytics/feature_store.py:compute_activity_features:sql": {consumerRaw, "statistical features of the recorded signal for the daily feature store; they describe the recording, not the corrected totals or window"},
+	"ml/analytics/feature_store.py:compute_activity_features:sql": {consumerRaw, "statistical features of the recorded signal for the daily feature store; they describe the recording, not the corrected totals or window. Power is filled like in activityutil.FillPower"},
 }
 
 // testOnlyPackageDirs are packages (relative to services/api) whose files

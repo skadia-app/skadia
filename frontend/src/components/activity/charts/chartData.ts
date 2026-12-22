@@ -103,7 +103,8 @@ export function buildChartData(streams: StreamPoint[]) {
     // Coros developer fields — "Effort Pace" in m/s like GAP
     corosEffortPaceMinKm.push(msToMinPerKm(s.developer_fields?.['Effort Pace'] as number | undefined))
     const strydPowerVal = s.developer_fields?.['Power'] as number | undefined
-    strydPower.push(strydPowerVal != null && strydPowerVal > 0 ? strydPowerVal : NaN)
+    // 0 W is a measurement; values beyond the stored range are placeholders.
+    strydPower.push(strydPowerVal != null && strydPowerVal >= 0 && strydPowerVal <= 32767 ? strydPowerVal : NaN)
 
     // Deco data (diving)
     ndlMin.push(s.ndl_time_s != null ? Math.min(Math.round(s.ndl_time_s / 60), 60) : NaN)
@@ -113,6 +114,9 @@ export function buildChartData(streams: StreamPoint[]) {
     po2.push(s.po2 != null && s.po2 > 0 ? s.po2 : NaN)
     runningSmoothness.push(s.running_smoothness_pct ?? NaN)
   }
+
+  // A sensor that never rises above 0 W measured nothing.
+  if (!strydPower.some(v => v > 0)) strydPower.fill(NaN)
 
   const rawMax = finiteMinMax(distanceKm)?.max ?? 1
   const maxDist = Math.ceil(rawMax * 10) / 10

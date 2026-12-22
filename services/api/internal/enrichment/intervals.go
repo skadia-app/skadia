@@ -10,6 +10,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/skadia-app/skadia/services/api/internal/activityutil"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/sport"
 )
@@ -188,6 +189,8 @@ type intervalStream struct {
 	SpeedMS   *float64
 	Cadence   *float64
 }
+
+func intervalPower(p *intervalStream) (time.Time, *float64) { return p.T, p.PowerW }
 
 // intervalSegment is a contiguous slice of the stream.
 type intervalSegment struct {
@@ -516,7 +519,10 @@ func forwardBackfill(raw []float64, isValid []bool) {
 
 // extractSignal picks the best signal channel (power > HR) and applies
 // forward-backfill for nulls then rolling-mean smoothing.
-// Returns nil if neither power nor HR has >50 % non-null coverage.
+// Returns nil if neither power nor HR has >50 % non-null coverage. Power also has
+// to be above 0 W in more than a quarter of the points: an interval session with
+// long recoveries spends more than half of its time freewheeling, but little
+// pedalling is no training signal.
 //
 // Speed is intentionally NOT used as a fallback. Speed variations on outdoor
 // activities are driven by terrain (hills, traffic lights, wind) and, for
@@ -533,21 +539,21 @@ func extractSignal(pts []intervalStream, isElectric bool) []float64 {
 
 	// Power — skipped on e-bikes (motor assistance masks rider effort).
 	if !isElectric {
-		cnt := 0
-		for _, p := range pts {
-			if p.PowerW != nil {
-				cnt++
-			}
-		}
-		if cnt > n/2 {
-			raw := make([]float64, n)
-			valid := make([]bool, n)
-			for i, p := range pts {
-				if p.PowerW != nil {
-					raw[i] = *p.PowerW
-					valid[i] = true
+		raw := make([]float64, n)
+		valid := make([]bool, n)
+		cnt, pedalling := 0, 0
+		for sample := range activityutil.Samples(pts, intervalPower) {
+			for i := sample.First; i < sample.End; i++ {
+				raw[i], valid[i] = sample.Value, !sample.Missing
+				if !sample.Missing {
+					cnt++
+				}
+				if sample.Value > 0 {
+					pedalling++
 				}
 			}
+		}
+		if cnt > n/2 && pedalling > n/4 {
 			forwardBackfill(raw, valid)
 			return rollingMean(raw, intervalSmoothWindow)
 		}
@@ -724,8 +730,6 @@ func classifySegments(segs []intervalSegment, signal []float64, pts []intervalSt
 
 		segPts := pts[seg.startIdx : seg.endIdx+1]
 
-		var powerSum float64
-		var powerCnt int
 		var hrSum, hrCnt int
 		var speedSum float64
 		var speedCnt int
@@ -733,10 +737,6 @@ func classifySegments(segs []intervalSegment, signal []float64, pts []intervalSt
 		var cadCnt int
 
 		for _, p := range segPts {
-			if p.PowerW != nil {
-				powerSum += *p.PowerW
-				powerCnt++
-			}
 			if p.HeartRate != nil {
 				hrSum += *p.HeartRate
 				hrCnt++
@@ -759,8 +759,7 @@ func classifySegments(segs []intervalSegment, signal []float64, pts []intervalSt
 			durationS: durationS,
 			intensity: intensity,
 		}
-		if powerCnt > 0 {
-			v := powerSum / float64(powerCnt)
+		if v, ok := activityutil.MeanPower(segPts, intervalPower); ok {
 			cs.avgPower = &v
 		}
 		if hrCnt > 0 {

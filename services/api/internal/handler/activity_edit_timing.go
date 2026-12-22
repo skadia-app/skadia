@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"github.com/skadia-app/skadia/services/api/internal/activityutil"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/editor"
 )
@@ -198,12 +199,13 @@ func (h *Handler) discardTrimsTx(ctx context.Context, tx pgx.Tx, activityID, use
 // window leaves an open bound at the first or last point.
 func (h *Handler) restoreWindowTx(ctx context.Context, tx pgx.Tx, activityID string, info *database.ReprocessInfo, window editor.Window, timing editor.Timing) (database.TotalsChange, error) {
 	var none database.TotalsChange
-	points, err := h.DB.GetStreamPointsTx(ctx, tx, activityID)
+	streams, err := h.DB.GetStreamPointsTx(ctx, tx, activityID)
 	if err != nil {
 		return none, err
 	}
+	activityutil.FillStreamPower(streams, info.Merged)
 	window = window.Within(timing.Window)
-	points = window.Filter(points)
+	points := window.Filter(streams)
 	totals, err := editor.WindowMetrics(points, info.SportType, info.SubType)
 	if err != nil {
 		return none, err
