@@ -9,6 +9,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/skadia-app/skadia/services/api/internal/gear"
+	"github.com/skadia-app/skadia/services/api/internal/importdiag"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
@@ -32,57 +33,14 @@ func (db *DB) CreateGarminImportJob(ctx context.Context, userID, sourcePath stri
 // GetGarminImportJob returns a job row as a generic map (for JSON serialisation).
 func (db *DB) GetGarminImportJob(ctx context.Context, userID, jobID string) (map[string]any, error) {
 	row := db.Pool.QueryRow(ctx,
-		`SELECT id, user_id, status, source_path, total_modules, completed_modules,
+		`SELECT id, status, total_modules, completed_modules,
 		        current_module, errors, started_at, completed_at, created_at
 		 FROM garmin_import_jobs
 		 WHERE id = $1 AND user_id = $2`,
 		jobID, userID,
 	)
 
-	var (
-		id               string
-		uid              string
-		status           string
-		sourcePath       string
-		totalModules     int
-		completedModules int
-		currentModule    *string
-		errBytes         []byte
-		startedAt        *time.Time
-		completedAt      *time.Time
-		createdAt        time.Time
-	)
-
-	err := row.Scan(
-		&id, &uid, &status, &sourcePath, &totalModules, &completedModules,
-		&currentModule, &errBytes, &startedAt, &completedAt, &createdAt,
-	)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, pgx.ErrNoRows
-	}
-	if err != nil {
-		return nil, fmt.Errorf("get garmin import job: %w", err)
-	}
-
-	var parsedErrors []string
-	if len(errBytes) > 0 {
-		_ = json.Unmarshal(errBytes, &parsedErrors)
-	}
-
-	result := map[string]any{
-		"id":                id,
-		"user_id":           uid,
-		"status":            status,
-		"source_path":       sourcePath,
-		"total_modules":     totalModules,
-		"completed_modules": completedModules,
-		"current_module":    currentModule,
-		"errors":            parsedErrors,
-		"started_at":        startedAt,
-		"completed_at":      completedAt,
-		"created_at":        createdAt,
-	}
-	return result, nil
+	return scanExportImportJob(row)
 }
 
 // UpdateGarminImportJob updates progress on a running job.
@@ -90,8 +48,8 @@ func (db *DB) UpdateGarminImportJob(ctx context.Context, jobID string, completed
 	_, err := db.Pool.Exec(ctx,
 		`UPDATE garmin_import_jobs
 		 SET completed_modules = $2, total_modules = $3, current_module = $4
-		 WHERE id = $1`,
-		jobID, completed, total, currentModule,
+		 WHERE id = $1 AND status = 'running'`,
+		jobID, completed, total, importdiag.SafeProgress(currentModule),
 	)
 	if err != nil {
 		return fmt.Errorf("update garmin import job: %w", err)
@@ -102,8 +60,8 @@ func (db *DB) UpdateGarminImportJob(ctx context.Context, jobID string, completed
 // UpdateGarminImportCurrentModule updates only the current_module log string (per-item progress).
 func (db *DB) UpdateGarminImportCurrentModule(ctx context.Context, jobID, currentModule string) error {
 	_, err := db.Pool.Exec(ctx,
-		`UPDATE garmin_import_jobs SET current_module = $2 WHERE id = $1`,
-		jobID, currentModule,
+		`UPDATE garmin_import_jobs SET current_module = $2 WHERE id = $1 AND status = 'running'`,
+		jobID, importdiag.SafeProgress(currentModule),
 	)
 	return err
 }
@@ -111,7 +69,7 @@ func (db *DB) UpdateGarminImportCurrentModule(ctx context.Context, jobID, curren
 // UpdateGarminImportModuleProgress updates module-level completed/total counts.
 func (db *DB) UpdateGarminImportModuleProgress(ctx context.Context, jobID string, completed, total int) error {
 	_, err := db.Pool.Exec(ctx,
-		`UPDATE garmin_import_jobs SET completed_modules = $2, total_modules = $3 WHERE id = $1`,
+		`UPDATE garmin_import_jobs SET completed_modules = $2, total_modules = $3, current_module = NULL WHERE id = $1 AND status = 'running'`,
 		jobID, completed, total,
 	)
 	return err
@@ -123,11 +81,11 @@ func (db *DB) UpdateGarminImportModuleProgress(ctx context.Context, jobID string
 func (db *DB) CompleteGarminImportJob(ctx context.Context, jobID string, errs []string) error {
 	var errJSON []byte
 	if len(errs) > 0 {
-		errJSON, _ = json.Marshal(errs)
+		errJSON, _ = json.Marshal(importdiag.JobErrors(errs))
 	}
 	_, err := db.Pool.Exec(ctx,
 		`UPDATE garmin_import_jobs
-		 SET status = 'completed', completed_at = now(), errors = $2
+		 SET status = 'completed', current_module = NULL, completed_at = now(), errors = $2
 		 WHERE id = $1 AND status = 'running'`,
 		jobID, errJSON,
 	)
@@ -139,13 +97,13 @@ func (db *DB) CompleteGarminImportJob(ctx context.Context, jobID string, errs []
 
 // FailGarminImportJob marks a running job as failed. A job that already ended is
 // left unchanged.
-func (db *DB) FailGarminImportJob(ctx context.Context, jobID, errMsg string) error {
+func (db *DB) FailGarminImportJob(ctx context.Context, jobID string, errs []string) error {
+	errJSON, _ := json.Marshal(importdiag.JobErrors(errs))
 	_, err := db.Pool.Exec(ctx,
 		`UPDATE garmin_import_jobs
-		 SET status = 'failed', completed_at = now(),
-		     errors = jsonb_build_array($2::text)
+		 SET status = 'failed', current_module = NULL, completed_at = now(), errors = $2
 		 WHERE id = $1 AND status = 'running'`,
-		jobID, errMsg,
+		jobID, errJSON,
 	)
 	if err != nil {
 		return fmt.Errorf("fail garmin import job: %w", err)
@@ -365,10 +323,16 @@ func (db *DB) CorrectGarminGearOnReimport(
 }
 
 // SetUserBirthDateIfNull sets birth_date on users only when it is not already set.
+// Validates YYYY-MM-DD syntax before sending to PostgreSQL so malformed input
+// never echoes back in database error messages.
 func (db *DB) SetUserBirthDateIfNull(ctx context.Context, userID, isoDate string) error {
-	_, err := db.Pool.Exec(ctx,
+	parsed, err := time.Parse("2006-01-02", isoDate)
+	if err != nil {
+		return errors.New("invalid birth date format")
+	}
+	_, err = db.Pool.Exec(ctx,
 		`UPDATE users SET birth_date = $2::date WHERE id = $1 AND birth_date IS NULL`,
-		userID, isoDate,
+		userID, parsed.Format("2006-01-02"),
 	)
 	return err
 }

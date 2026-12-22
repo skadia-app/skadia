@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/fsnotify/fsnotify"
+	"github.com/skadia-app/skadia/services/api/internal/importdiag"
 	"github.com/skadia-app/skadia/services/api/internal/settings"
 )
 
@@ -113,15 +114,14 @@ func (w *Watcher) processFile(filePath string) {
 		return
 	default:
 	}
-	slog.Info("hotfolder: processing file", "path", filePath)
+	slog.Info("hotfolder: processing file")
 	if err := w.callback(filePath); err != nil {
 		slog.Error("hotfolder: import failed, file left in place",
-			"path", filePath,
-			"error", err,
+			"reason", importdiag.LogReason(err),
 		)
 		return
 	}
-	slog.Info("hotfolder: import succeeded", "path", filePath)
+	slog.Info("hotfolder: import succeeded")
 }
 
 // readActivityEntries lists the hotfolder directory without following a
@@ -150,7 +150,7 @@ func readActivityEntries(dir string) ([]os.DirEntry, error) {
 func (w *Watcher) scanExisting() {
 	entries, err := readActivityEntries(w.dir)
 	if err != nil {
-		slog.Warn("hotfolder: scan failed", "dir", w.dir, "error", err)
+		slog.Warn("hotfolder: scan failed", "reason", importdiag.LogReason(err))
 		return
 	}
 	count := 0
@@ -179,7 +179,7 @@ func (w *Watcher) scanExisting() {
 		}()
 	}
 	if count > 0 {
-		slog.Info("hotfolder: scan complete", "dir", w.dir, "files", count)
+		slog.Info("hotfolder: scan complete", "files", count)
 	}
 }
 
@@ -300,6 +300,6 @@ func (wm *WatcherManager) enableUserLocked(userID string) error {
 	wm.watchers[userID] = w
 	// Import files dropped while the server was down.
 	w.requestScan()
-	slog.Info("hotfolder watcher started", "dir", userPath)
+	slog.Info("hotfolder watcher started")
 	return nil
 }

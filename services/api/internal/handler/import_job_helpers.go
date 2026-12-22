@@ -2,13 +2,13 @@ package handler
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"net/http"
-	"os"
-	"path/filepath"
-	"strings"
+	"syscall"
 
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
+	"github.com/skadia-app/skadia/services/api/internal/importdiag"
 	"github.com/skadia-app/skadia/services/api/internal/importutil"
 )
 
@@ -18,8 +18,8 @@ type importJobCallbacks struct {
 	label string
 	// createJob inserts a new import job row and returns the job UUID.
 	createJob func(ctx context.Context, userID, sourcePath string) (string, error)
-	// failJob marks a job as failed with the given error message.
-	failJob func(ctx context.Context, jobID, errMsg string) error
+	// failJob marks a job as failed with all diagnostics up to the fatal error.
+	failJob func(ctx context.Context, jobID string, errs []string) error
 	// completeJob marks a job as completed with the collected non-fatal errors.
 	completeJob func(ctx context.Context, jobID string, errs []string) error
 	// updateCurrentModule updates the "current_module" field of the job row.
@@ -38,33 +38,27 @@ type categoryStats struct {
 // startImportAsync creates the job row, starts the async goroutine via runFn and writes
 // 202 Accepted with the job ID. It is the shared core of StartGarminImport /
 // StartStravaImport and UploadGarminZIP / UploadStravaZIP.
-//
-// runFn receives the job ID and must execute the import synchronously (it runs inside a
-// goroutine started by this helper).  When isTempPath is true the goroutine defers
-// os.RemoveAll(sourcePath) so the caller does not need to clean up.
 func (h *Handler) startImportAsync(
-	w http.ResponseWriter,
-	r *http.Request,
-	userID, sourcePath string,
-	isTempPath bool,
-	cb importJobCallbacks,
-	runFn func(ctx context.Context, jobID string),
+	w http.ResponseWriter, r *http.Request, userID, sourcePath string,
+	isTempPath bool, cb importJobCallbacks,
+	runFn func(context.Context, string, importutil.DirSource),
 ) {
+	source, ok := h.openImportSource(w, r, userID, sourcePath, isTempPath)
+	if !ok {
+		return
+	}
+	finish := func() { defer source.Close(); _ = source.RemoveUpload() }
 	jobID, err := cb.createJob(r.Context(), userID, sourcePath)
 	if err != nil {
-		slog.Error("create "+cb.label+" import job failed", "error", err)
-		if isTempPath {
-			removeTempImportDir(sourcePath)
-		}
+		slog.Error("create "+cb.label+" import job failed", "reason", importdiag.LogReason(err))
+		finish()
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to create import job", r.URL.Path)
 		return
 	}
 
 	go func() {
-		if isTempPath {
-			defer removeTempImportDir(sourcePath)
-		}
-		runFn(context.Background(), jobID)
+		defer finish()
+		runFn(context.Background(), jobID, source)
 	}()
 
 	httputil.WriteJSON(w, http.StatusAccepted, map[string]string{"job_id": jobID})
@@ -76,17 +70,36 @@ func makeProgressCallbacks(cb importJobCallbacks, logTag, jobID string) (
 	onProgress func(current, total int, msg string),
 	onModuleComplete func(completed, total int, name string),
 ) {
-	onProgress = func(_, _ int, msg string) {
-		if err := cb.updateCurrentModule(context.Background(), jobID, msg); err != nil {
-			slog.Warn(logTag+": update current module failed", "error", err)
+	onProgress = func(current, total int, msg string) {
+		progressMsg := importdiag.Progress(current, total, msg)
+		if err := cb.updateCurrentModule(context.Background(), jobID, progressMsg); err != nil {
+			slog.Warn(logTag+": update current module failed", "job_id", jobID, "reason", importdiag.LogReason(err))
 		}
 	}
 	onModuleComplete = func(completed, total int, _ string) {
 		if err := cb.updateModuleProgress(context.Background(), jobID, completed, total); err != nil {
-			slog.Warn(logTag+": update module progress failed", "error", err)
+			slog.Warn(logTag+": update module progress failed", "job_id", jobID, "reason", importdiag.LogReason(err))
 		}
 	}
 	return
+}
+
+// finish keeps the fatal classification separate from the safe messages.
+// RunModules includes the terminal failure in errs, after any earlier warnings.
+func (cb importJobCallbacks) finish(ctx context.Context, jobID string, errs []string, runErr error) bool {
+	finish := cb.completeJob
+	if runErr != nil {
+		finish = cb.failJob
+		if len(errs) == 0 {
+			errs = []string{importdiag.SafeErrorReason(runErr)}
+		}
+		slog.Error(cb.label+" import failed", "job_id", jobID, "reason", importdiag.JobError(errs[len(errs)-1]))
+	}
+	if err := finish(context.WithoutCancel(ctx), jobID, errs); err != nil {
+		slog.Warn(cb.label+" import: failed to record job result", "job_id", jobID, "reason", importdiag.LogReason(err))
+		return false
+	}
+	return runErr == nil
 }
 
 // buildScanResult iterates detected modules, fills per-module categoryStats, and calls
@@ -108,7 +121,7 @@ func buildScanResult(
 		stats := categoryStats{Found: m.ItemCount}
 		existing, err := existingFn(ctx, m.Name)
 		if err != nil {
-			slog.Warn(logPrefix+": existence check failed", "module", m.Name, "error", err)
+			slog.Warn(logPrefix+": existence check failed", "module", importdiag.Module(m.Name), "reason", importdiag.LogReason(err))
 		} else {
 			stats.Existing = existing
 		}
@@ -118,51 +131,64 @@ func buildScanResult(
 	return result
 }
 
-const tempImportDirPrefix = "skadia-import-"
-
-func resolvedOSTempDir() string {
-	tmpDir := filepath.Clean(os.TempDir())
-	if resolved, err := filepath.EvalSymlinks(tmpDir); err == nil {
-		return resolved
-	}
-	return tmpDir
-}
-
-// isTempSourcePath reports whether sourcePath is a Skadia-created temporary
-// import directory (skadia-import-*) directly inside the OS temp directory and
-// therefore should be cleaned up after the import finishes.
-func isTempSourcePath(sourcePath string) bool {
-	if sourcePath == "" {
-		return false
-	}
-	cleaned := filepath.Clean(sourcePath)
-	if resolved, err := filepath.EvalSymlinks(cleaned); err == nil {
-		cleaned = resolved
-	}
-	tmpDir := resolvedOSTempDir()
-	base := filepath.Base(cleaned)
-	return filepath.Dir(cleaned) == tmpDir && strings.HasPrefix(base, tempImportDirPrefix)
-}
-
-// removeTempImportDir deletes a Skadia-created temporary import directory via
-// os.OpenRoot(os.TempDir()), guaranteeing deletion can never target os.TempDir()
-// itself or escape outside it.
-func removeTempImportDir(sourcePath string) {
-	if !isTempSourcePath(sourcePath) {
-		return
-	}
-	cleaned := filepath.Clean(sourcePath)
-	if resolved, err := filepath.EvalSymlinks(cleaned); err == nil {
-		cleaned = resolved
-	}
-	base := filepath.Base(cleaned)
-	if !strings.HasPrefix(base, tempImportDirPrefix) || strings.ContainsAny(base, "/\\") || base == "." || base == ".." {
-		return
-	}
-	root, err := os.OpenRoot(resolvedOSTempDir())
+// resolveImportSourcePath validates sourcePath for userID, enforces the
+// capability gate for non-temp paths, and confirms the target directory exists
+// before any detect, scan, or job-creation work begins.
+func (h *Handler) resolveImportSourcePath(w http.ResponseWriter, r *http.Request, userID, sourcePath string) (cleaned string, isTemp bool, ok bool) {
+	cleaned, isTemp, err := importutil.ValidateImportSourcePathForUser(sourcePath, userID, h.importAllowedDirs())
 	if err != nil {
+		code, detail := "import_invalid_path", "invalid path"
+		if errors.Is(err, importutil.ErrUploadDirUnavailable) {
+			code, detail = "import_upload_unavailable", importutil.ErrUploadDirUnavailable.Error()
+		}
+		httputil.WriteProblem(w, http.StatusBadRequest, "Bad Request", detail, code, r.URL.Path)
+		return "", false, false
+	}
+	if !h.requireImportPathAvailable(w, r, isTemp) {
+		return "", false, false
+	}
+	if !isTemp {
+		if err := importutil.RequireExistingDir(cleaned, h.importAllowedDirs()); err != nil {
+			httputil.WriteProblem(w, http.StatusBadRequest, "Bad Request", importutil.ErrImportSourceUnavailable.Error(), "import_source_unavailable", r.URL.Path)
+			return "", false, false
+		}
+	}
+	return cleaned, isTemp, true
+}
+
+// writeImportStorageUnavailable reports a server-side storage failure without
+// exposing filesystem paths or untrusted error text in the response or log.
+func writeImportStorageUnavailable(w http.ResponseWriter, path string, err error) {
+	reason := "unavailable"
+	switch {
+	case errors.Is(err, syscall.ENOSPC):
+		reason = "no space"
+	case errors.Is(err, syscall.EDQUOT):
+		reason = "disk quota"
+	case errors.Is(err, importutil.ErrImportLockUnavailable):
+		reason = "lock unavailable"
+	}
+	slog.Error("import storage unavailable", "reason", reason)
+	httputil.WriteProblem(w, http.StatusServiceUnavailable, "Service Unavailable", "file access failed", "import_failed", path)
+}
+
+func (h *Handler) openImportSource(w http.ResponseWriter, r *http.Request, userID, path string, temp bool) (importutil.DirSource, bool) {
+	src, err := importutil.OpenImportSource(path, userID, temp, h.importAllowedDirs())
+	if err == nil {
+		return src, true
+	}
+	writeImportSourceProblem(w, r.URL.Path, err)
+	return src, false
+}
+
+func writeImportSourceProblem(w http.ResponseWriter, path string, err error) {
+	if errors.Is(err, importutil.ErrImportLockUnavailable) {
+		writeImportStorageUnavailable(w, path, err)
 		return
 	}
-	defer root.Close()
-	_ = root.RemoveAll(base)
+	code := "import_upload_unavailable"
+	if errors.Is(err, importutil.ErrUploadDirBusy) {
+		code = "import_upload_busy"
+	}
+	httputil.WriteProblem(w, http.StatusConflict, "Conflict", "file access failed", code, path)
 }

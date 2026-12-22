@@ -13,6 +13,8 @@ import (
 	"strings"
 
 	"github.com/google/uuid"
+
+	"github.com/skadia-app/skadia/services/api/internal/importdiag"
 )
 
 // LocalBackend implements StorageBackend for the local filesystem.
@@ -80,7 +82,7 @@ func (b *LocalBackend) WriteStream(ctx context.Context, path string, data io.Rea
 	defer func() {
 		if removeTmp {
 			if rmErr := root.Remove(tmpRel); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
-				slog.Warn("shadowfs: cleanup temp file failed", "path", tmpRel, "err", rmErr)
+				slog.Warn("shadowfs: cleanup temp file failed", "reason", importdiag.LogReason(rmErr))
 			}
 		}
 	}()

@@ -2,8 +2,12 @@ package database
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/skadia-app/skadia/services/api/internal/importdiag"
 )
 
 // listActiveImportJobs queries active import jobs from the given table and returns
@@ -72,4 +76,53 @@ func (db *DB) listActiveImportJobs(ctx context.Context, userID, tableName, entit
 		jobs = []BackgroundJob{}
 	}
 	return jobs, rows.Err()
+}
+
+// Both export job endpoints expose the same counters and safe diagnostics.
+func scanExportImportJob(row pgx.Row) (map[string]any, error) {
+	var (
+		id               string
+		status           string
+		totalModules     int
+		completedModules int
+		currentModule    *string
+		errBytes         []byte
+		startedAt        *time.Time
+		completedAt      *time.Time
+		createdAt        time.Time
+	)
+
+	err := row.Scan(
+		&id, &status, &totalModules, &completedModules,
+		&currentModule, &errBytes, &startedAt, &completedAt, &createdAt,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("get export import job: %w", err)
+	}
+
+	var parsedErrors []string
+	if len(errBytes) > 0 {
+		_ = json.Unmarshal(errBytes, &parsedErrors)
+		parsedErrors = importdiag.JobErrors(parsedErrors)
+	}
+
+	if currentModule != nil {
+		if safe := importdiag.SafeProgress(*currentModule); safe != "" && status == "running" {
+			currentModule = &safe
+		} else {
+			currentModule = nil
+		}
+	}
+	result := map[string]any{
+		"id":                id,
+		"status":            status,
+		"total_modules":     totalModules,
+		"completed_modules": completedModules,
+		"current_module":    currentModule,
+		"errors":            parsedErrors,
+		"started_at":        startedAt,
+		"completed_at":      completedAt,
+		"created_at":        createdAt,
+	}
+	return result, nil
 }

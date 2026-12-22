@@ -3,13 +3,24 @@ import { render, screen } from '@testing-library/react'
 import { MemoryRouter, Outlet, useLocation } from 'react-router-dom'
 import { describe, expect, it, vi } from 'vitest'
 import App from '@/App'
+import { ApiError } from '@/api/client'
+
+const { apiClient, addToast } = vi.hoisted(() => ({ apiClient: vi.fn(), addToast: vi.fn() }))
+vi.mock('@/api/client', async importOriginal => ({
+  ...(await importOriginal<typeof import('@/api/client')>()),
+  apiClient,
+}))
+vi.mock('@/pages/DashboardPage', () => ({ default: () => <div>Dashboard</div> }))
 
 vi.mock('@/lib/theme', () => ({ ThemeProvider: ({ children }: { children: React.ReactNode }) => children }))
 vi.mock('@/lib/accentColor', () => ({ AccentColorProvider: ({ children }: { children: React.ReactNode }) => children }))
 vi.mock('@/lib/globalSportSettings', () => ({
   GlobalSportSettingsProvider: ({ children }: { children: React.ReactNode }) => children,
 }))
-vi.mock('@/lib/toast', () => ({ ToastProvider: ({ children }: { children: React.ReactNode }) => children }))
+vi.mock('@/lib/toast', () => ({
+  useToast: () => ({ addToast }),
+  ToastProvider: ({ children }: { children: React.ReactNode }) => children,
+}))
 vi.mock('@/lib/modal', () => ({ ModalProvider: ({ children }: { children: React.ReactNode }) => children }))
 vi.mock('@/components/Toast', () => ({ ToastContainer: () => null }))
 vi.mock('@/components/Modal', () => ({ ModalContainer: () => null }))
@@ -40,6 +51,18 @@ function renderAppAt(path: string) {
 }
 
 describe('legacy import routes', () => {
+  it('reports a URL import failure without showing the URL or provider response', async () => {
+    apiClient.mockRejectedValueOnce(new ApiError(400, 'private response', { detail: 'network request failed' }))
+    renderAppAt('/import/url?url=https%3A%2F%2Fexample.invalid%2Fprivate.fit')
+    await screen.findByText('Dashboard')
+    expect(addToast).toHaveBeenCalledWith({
+      type: 'error',
+      title: 'Import fehlgeschlagen',
+      message: 'Netzwerkanfrage fehlgeschlagen',
+      duration: 0,
+    })
+  })
+
   it.each([
     ['/settings/import?tab=garmin', '/imports?source=garmin'],
     ['/settings/import?tab=strava', '/imports?source=strava'],

@@ -23,6 +23,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - `GET /api/v1/activities/{id}/track-summary` now returns `404 Not Found` instead of `403 Forbidden` for another account's activity, matching an unknown activity. These responses use `Cache-Control: no-store`, and requests for another account's activity no longer produce a warning log. Successful responses and their conditional caching are unchanged.
 - Dependency inventories are now available as a download from the Third-party inventory workflow or through the local generator. Generated lists are no longer checked into the repository.
 - Upgrades no longer stop because unrelated database roles belong to `pg_read_all_data` or `pg_write_all_data`. After the upgrade, non-owner roles without `BYPASSRLS` are subject to row-level security and may not see every enrichment error. API requests remain limited to the requesting account.
+- Import responses omit internal details. Media upload results omit `filename`. Import jobs omit `source_path` and `user_id`. Import queue items omit `user_id`, `storage_backend`, `storage_path` and internal `metadata` entries. The upload warning `time_overlap:<id>` is now `time_overlap` with the activity in `overlap_activity_id`.
 
 ### Fixed
 
@@ -53,11 +54,17 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - Deleting a leg of a multisport activity updates the totals of the whole activity. Recalculating a manually entered multisport activity keeps its values.
 - Discarding the edits of an activity restores its trimmed parts even when the original file is no longer available.
 - The reprocessing page shows how many activities could only be processed in part because their original file is missing, and which steps were skipped.
+- Strava imports check privacy zones before importing activities. An unreadable or ambiguous zone file, including one that lists the same address with different areas, stops the import. Existing zones with the same name stay unchanged.
+- Garmin and Strava export jobs show localized errors with the affected item number where available. Export, hot folder, upload and URL history entries omit source names. Strava imports also report gear files they cannot read.
+- Hot folder, upload and URL imports report file, storage and download failures. URL downloads return HTTP 502 for upstream failures and HTTP 413 for files over 100 MiB.
+- `POST /api/v1/upload/media` returns HTTP 413 instead of 400 for files that are too large. Uploading an export returns HTTP 503 when the server cannot reserve storage for it, instead of reporting an invalid archive.
+- Multipart restore uploads cannot start after expiry. Cleanup of expired uploads leaves started imports untouched and retains failed cleanup attempts for retry.
 
 ### Security
 
 - Similar routes now use the shared ownership rules for the signed-in account.
 - Merging gear now uses the shared ownership rules for the signed-in account. Unknown items return `404 Not Found`.
+- Uploaded exports now use the shared ownership rules for the signed-in account.
 
 ---
 

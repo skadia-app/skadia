@@ -2,9 +2,9 @@ package main
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -15,6 +15,8 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/event"
 	"github.com/skadia-app/skadia/services/api/internal/handler"
+	"github.com/skadia-app/skadia/services/api/internal/importdiag"
+	"github.com/skadia-app/skadia/services/api/internal/importutil"
 	"github.com/skadia-app/skadia/services/api/internal/pmc"
 	"github.com/skadia-app/skadia/services/api/internal/shadowfs"
 	"github.com/skadia-app/skadia/services/api/internal/shutdown"
@@ -129,24 +131,41 @@ func startBackgroundJobs(ctx context.Context, cfg *config.Config, h *handler.Han
 // ZIP scans abandoned before import leave temporary directories behind.
 func cleanupImportDirs() {
 	tmpBase := os.TempDir()
-	entries, err := os.ReadDir(tmpBase)
+	parent, err := os.OpenRoot(tmpBase)
+	if err != nil {
+		return
+	}
+	defer parent.Close()
+	dir, err := parent.Open(".")
+	if err != nil {
+		return
+	}
+	defer dir.Close()
+	entries, err := dir.ReadDir(-1)
 	if err != nil {
 		return
 	}
 	threshold := time.Now().Add(-2 * time.Hour)
 	for _, e := range entries {
-		if !e.IsDir() || !strings.HasPrefix(e.Name(), "skadia-import-") {
+		if !e.IsDir() || !strings.HasPrefix(e.Name(), importutil.TempImportDirPrefix) {
 			continue
 		}
-		info, err := e.Info()
+		info, err := parent.Lstat(e.Name())
 		if err != nil || info.ModTime().After(threshold) {
 			continue
 		}
-		path := filepath.Join(tmpBase, e.Name())
-		if rmErr := os.RemoveAll(path); rmErr != nil {
-			slog.Warn("startup cleanup: failed to remove orphaned temp dir", "path", path, "error", rmErr)
+		rmErr := importutil.RemoveAbandonedImportDir(parent, e.Name(), info)
+		if errors.Is(rmErr, importutil.ErrUploadDirUnavailable) {
+			continue
+		}
+		if errors.Is(rmErr, importutil.ErrImportLockUnavailable) {
+			slog.Warn("startup cleanup: cannot claim import directory", "reason", importutil.ErrImportLockUnavailable.Error())
+			continue
+		}
+		if rmErr != nil {
+			slog.Warn("startup cleanup: failed to remove orphaned temp dir", "reason", importdiag.LogReason(rmErr))
 		} else {
-			slog.Info("startup cleanup: removed orphaned temp dir", "path", path)
+			slog.Info("startup cleanup: removed orphaned temp dir")
 		}
 	}
 }

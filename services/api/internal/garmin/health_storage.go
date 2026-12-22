@@ -9,14 +9,15 @@ import (
 	"time"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/importutil"
 	"github.com/skadia-app/skadia/services/api/internal/shadowfs"
 )
 
 // storeHealthFIT stores a health FIT file in ShadowFS for GDPR export and storage migration.
-// Returns the file record ID. Skips storage if fs is nil or file already exists (file_hash dedup).
-func storeHealthFIT(ctx context.Context, db *database.DB, fs shadowfs.ShadowFS, data []byte, userID, fileType, filename string, ts time.Time) (string, error) {
+// Skips storage if fs is nil or file already exists (file_hash dedup).
+func storeHealthFIT(ctx context.Context, db *database.DB, fs shadowfs.ShadowFS, data []byte, userID, fileType, filename string, ts time.Time) error {
 	if fs == nil {
-		return "", nil
+		return nil
 	}
 
 	fileHash := sha256hex(data)
@@ -27,10 +28,10 @@ func storeHealthFIT(ctx context.Context, db *database.DB, fs shadowfs.ShadowFS, 
 		`SELECT id FROM user_files WHERE user_id = $1 AND file_type = 'health' AND file_hash = $2`,
 		userID, fileHash).Scan(&existingID)
 	if err == nil {
-		return existingID, nil
+		return nil
 	}
 
-	rec, err := fs.Put(ctx, shadowfs.FileEntry{
+	_, err = fs.Put(ctx, shadowfs.FileEntry{
 		UserID:      userID,
 		FileType:    "health",
 		ContentType: "application/vnd.ant.fit",
@@ -45,10 +46,10 @@ func storeHealthFIT(ctx context.Context, db *database.DB, fs shadowfs.ShadowFS, 
 		},
 	}, bytes.NewReader(data))
 	if err != nil {
-		slog.Warn("storeHealthFIT: ShadowFS.Put failed", "type", fileType, "error", err)
-		return "", nil // non-fatal
+		slog.Warn("storeHealthFIT: ShadowFS.Put failed", "type", fileType, "reason", importutil.LogReason(err))
+		return err
 	}
-	return rec.ID, nil
+	return nil
 }
 
 func sha256hex(data []byte) string {

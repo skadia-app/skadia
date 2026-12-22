@@ -14,7 +14,9 @@ function problem(status: number, detail: string): ApiError {
 
 describe('classifyUploadResponse', () => {
   it('maps a newly created activity (UploadResponse) to imported', () => {
-    expect(classifyUploadResponse({ activity: { id: 'act-1' }, warnings: ['time_overlap:act-0'] })).toEqual({
+    expect(
+      classifyUploadResponse({ activity: { id: 'act-1' }, warnings: ['time_overlap'], overlap_activity_id: 'act-0' }),
+    ).toEqual({
       state: 'imported',
       activityId: 'act-1',
     })
@@ -51,36 +53,38 @@ describe('classifyUploadResponse', () => {
 
 describe('classifyUploadError', () => {
   it.each([
+    'unsupported format',
     'unsupported or unreadable file: unsupported format: notes.fit',
     'unsupported or unreadable file: unsupported format after decompression: notes.fit.gz',
   ])('maps an unsupported format rejection (400) to unsupported', detail => {
     expect(classifyUploadError(problem(400, detail))).toEqual({ state: 'unsupported' })
   })
 
-  it('treats a corrupt gzip file under the same 400 prefix as a failure with its reason', () => {
-    const detail = 'unsupported or unreadable file: decompress .gz: gzip: invalid header'
-    expect(classifyUploadError(problem(400, detail))).toEqual({ state: 'failed', error: detail })
-  })
-
-  it('keeps the server reason for parse failures (422)', () => {
-    const err = problem(422, 'failed to parse FIT file: bad header')
-    expect(classifyUploadError(err)).toEqual({ state: 'failed', error: 'failed to parse FIT file: bad header' })
-  })
-
-  it('keeps the server reason for other 400 responses', () => {
-    const err = problem(400, "missing 'file' field")
-    expect(classifyUploadError(err)).toEqual({ state: 'failed', error: "missing 'file' field" })
-  })
-
-  it('keeps the server reason for oversized files (413)', () => {
-    const err = problem(413, 'file exceeds maximum upload size')
-    expect(classifyUploadError(err)).toEqual({ state: 'failed', error: 'file exceeds maximum upload size' })
+  it('keeps actionable reasons and discards free-form failure details', () => {
+    expect(classifyUploadError(problem(422, 'missing track data'))).toEqual({
+      state: 'failed',
+      error: 'missing track data',
+    })
+    expect(
+      classifyUploadError(problem(400, 'unsupported or unreadable file: decompress .gz: private response')),
+    ).toEqual({ state: 'failed', httpStatus: 400 })
+    expect(classifyUploadError(problem(413, 'file too large'))).toEqual({ state: 'failed', error: 'file too large' })
   })
 
   it('does not surface non-JSON bodies such as proxy error pages, only the status', () => {
     const html = '<html><body><h1>502 Bad Gateway</h1></body></html>'
     expect(classifyUploadError(new ApiError(502, html))).toEqual({ state: 'failed', httpStatus: 502 })
-    expect(classifyUploadError(new ApiError(413, ''))).toEqual({ state: 'failed', httpStatus: 413 })
+    expect(classifyUploadError(new ApiError(413, ''))).toEqual({ state: 'failed', error: 'file too large' })
+  })
+
+  it.each([
+    ['storage_quota_exceeded', 'storage quota exceeded'],
+    ['activity_photo_limit_reached', 'activity photo limit exceeded'],
+  ])('prefers the registered problem code %s to arbitrary detail', (code, error) => {
+    expect(classifyUploadError(new ApiError(409, 'private body', { code, detail: 'private detail' }))).toEqual({
+      state: 'failed',
+      error,
+    })
   })
 
   it('reports a JSON error without a usable reason by status', () => {
@@ -90,8 +94,8 @@ describe('classifyUploadError', () => {
     })
   })
 
-  it('reports network failures by message', () => {
-    expect(classifyUploadError(new TypeError('Failed to fetch'))).toEqual({ state: 'failed', error: 'Failed to fetch' })
+  it('categorizes a network error without its message', () => {
+    expect(classifyUploadError(new TypeError('Failed to fetch'))).toEqual({ state: 'failed', error: 'network error' })
   })
 })
 

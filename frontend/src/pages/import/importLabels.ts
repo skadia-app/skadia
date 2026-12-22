@@ -1,4 +1,5 @@
 import type { TFunction } from 'i18next'
+import { importReasonLabel, isImportReason } from '@/lib/importDiagnostics'
 import type { ConflictStrategy } from '@/api/importWizard'
 
 function safeBackendIdentifier(value: string): string {
@@ -14,7 +15,11 @@ const IMPORT_CATEGORY_KEYS = new Set([
   'media',
   'health',
   'monitoring',
+  'courses',
+  'routes',
 ])
+
+const PROGRESS_PATTERN = /^(?:([a-z_]+): )?([1-9]\d{0,8}\/[1-9]\d{0,8})$/
 
 export interface KomootImportSelection {
   importRecorded: boolean
@@ -109,8 +114,82 @@ export function importJobStatusLabel(status: string | null | undefined, t: TFunc
 }
 
 export function importCurrentModuleLabel(module: string, t: TFunction): string {
+  const match = PROGRESS_PATTERN.exec(module)
+  if (match && !match[1]) return match[2]
+  const category = match?.[1] ?? module
+  const label = importCategoryLabel(category, t)
   return t('importsPage.currentModule', {
-    module: importCategoryLabel(module, t),
+    module: match && IMPORT_CATEGORY_KEYS.has(category) ? `${label} (${match[2]})` : label,
+  })
+}
+
+// The module, item subtype and field are independently allowlisted. Only
+// bounded numeric positions and recognized file formats are shown verbatim.
+const ITEM =
+  /^([a-z_]+(?: (?!file |row |record )[a-z_]+)?)(?: file ([1-9]\d{0,8}))?(?: (?:(row|record) )?([1-9]\d{0,8}))?(?: \(([a-z0-9_]+)\))?$/
+const FORMATS = new Set(
+  'fit gpx tcx csv json zip jpg jpeg png gif webp tiff tif heic heif avif jxl mp4 m4v mov avi mkv webm'.split(' '),
+)
+const BASE_ITEMS = new Set([
+  'activity',
+  'monitoring',
+  'gear',
+  'profile',
+  'course',
+  'courses',
+  'route',
+  'media',
+  'privacy zone',
+  'health',
+])
+const ITEM_LABELS = new Map([
+  ['activity gear', 'activityGear'],
+  ['activity summary', 'activitySummary'],
+  ['gear bike', 'bike'],
+  ['gear shoes', 'shoes'],
+  ['gear component', 'component'],
+  ['health uds', 'uds'],
+  ['health sleep', 'sleep'],
+  ['health weight', 'weight'],
+  ['health hrv', 'hrv'],
+  ['health stress', 'stress'],
+  ['health spo2', 'spo2'],
+  ['health blood_pressure', 'bloodPressure'],
+  ['health readiness', 'readiness'],
+  ['health training_load', 'trainingLoad'],
+  ['health fitness_age', 'fitnessAge'],
+  ['health hydration', 'hydration'],
+])
+const FIELD_LABELS = new Map([
+  ['sleep_start', 'sleepStart'],
+  ['sleep_end', 'sleepEnd'],
+  ['start_time', 'startTime'],
+  ['measured_at', 'measuredAt'],
+])
+
+export function importJobErrorLabel(message: string, t: TFunction): string {
+  const match = /^([a-z_]+)(?:\/([^:]+))?: (.+)$/.exec(message)
+  if (!match || !IMPORT_CATEGORY_KEYS.has(match[1])) return importReasonLabel(message, t)
+  const [, category, item, reason] = match
+  if (!isImportReason(reason)) return importReasonLabel(undefined, t)
+  const labels = [importCategoryLabel(category, t)]
+  if (item) {
+    const parts = ITEM.exec(item)
+    if (!parts) return importReasonLabel(undefined, t)
+    const [, name, file, position, index, format] = parts
+    const subtype = ITEM_LABELS.get(name)
+    if (!subtype && !BASE_ITEMS.has(name)) return importReasonLabel(undefined, t)
+    const field = FIELD_LABELS.get(format)
+    if (format && format !== 'unknown' && !field && !FORMATS.has(format)) return importReasonLabel(undefined, t)
+    if (subtype) labels.push(t(`importsPage.diagnostics.${subtype}`))
+    if (file) labels.push(t('importsPage.diagnostics.file', { index: file }))
+    if (index) labels.push(t(`importsPage.diagnostics.${position ?? 'item'}`, { index }))
+    if (format && FORMATS.has(format)) labels.push(format.toUpperCase())
+    if (field) labels.push(t(`importsPage.diagnostics.${field}`))
+  }
+  return t('importsPage.diagnostics.context', {
+    contextLabel: labels.join(' · '),
+    reason: importReasonLabel(reason, t),
   })
 }
 

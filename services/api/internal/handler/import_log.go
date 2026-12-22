@@ -1,7 +1,6 @@
 package handler
 
 import (
-	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
@@ -40,7 +39,7 @@ func (h *Handler) GetImports(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 			if _, ok := validStatuses[s]; !ok {
-				httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "invalid status: "+s, r.URL.Path)
+				httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "invalid status", r.URL.Path)
 				return
 			}
 			statusFilter = append(statusFilter, s)
@@ -69,12 +68,9 @@ func (h *Handler) GetImports(w http.ResponseWriter, r *http.Request) {
 	}
 
 	entries, total, err := h.DB.ListImportLog(r.Context(), userID, statusFilter, sourcePlatform, importType, limit, offset)
-	if err != nil {
-		slog.Error("list import log", "error", err)
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to load import log", r.URL.Path)
+	if httputil.HandleImportDBErr(w, r, err, "import history not found") {
 		return
 	}
-
 	httputil.WriteJSON(w, http.StatusOK, importLogResponse{
 		Entries: entries,
 		Total:   total,

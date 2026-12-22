@@ -3,9 +3,15 @@ import { useTranslation } from 'react-i18next'
 import { useEscapeKey } from '@/hooks/useEscapeKey'
 import { useNavigate, Link } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
+import { importReasonLabel, importRequestReason } from '@/lib/importDiagnostics'
 import { apiUpload } from '@/api/client'
 import { getHotfolderSettings } from '@/api/settings'
-import { fetchImportQueueCount, type MediaUploadResult, type MediaUploadResultItem } from '@/api/importQueue'
+import {
+  fetchImportQueueCount,
+  uploadMedia,
+  type MediaUploadResult,
+  type MediaUploadResultItem,
+} from '@/api/importQueue'
 import {
   classifyUploadError,
   classifyUploadResponse,
@@ -219,12 +225,6 @@ async function uploadActivityFile(file: File, signal: AbortSignal): Promise<unkn
   return apiUpload<unknown>('/activities/upload', fd, { idempotencyKey: crypto.randomUUID(), signal })
 }
 
-async function uploadMediaFiles(files: File[], signal: AbortSignal): Promise<MediaUploadResult> {
-  const fd = new FormData()
-  for (const f of files) fd.append('files', f)
-  return apiUpload<MediaUploadResult>('/upload/media', fd, { signal })
-}
-
 // ---------------------------------------------------------------------------
 // Media results display
 // ---------------------------------------------------------------------------
@@ -239,7 +239,7 @@ function MediaResultItem({ item }: { item: MediaUploadResultItem }) {
           <span className="font-medium">{item.filename}</span>
           {' → '}
           <Link to={`/activities/${item.activity_id}`} className="text-accent-DEFAULT hover:underline">
-            {item.activity_title ?? item.activity_id}
+            {item.activity_title || t('importHub.openActivity')}
           </Link>
         </span>
       </div>
@@ -284,7 +284,7 @@ function MediaResultItem({ item }: { item: MediaUploadResultItem }) {
       <span className="text-neutral-600 dark:text-neutral-300 truncate">
         <span className="font-medium">{item.filename}</span>
         {' – '}
-        {item.error ?? t('importHub.media.status.error')}
+        {importReasonLabel(item.status === 'storage_quota_exceeded' ? 'storage quota exceeded' : item.error, t)}
       </span>
     </div>
   )
@@ -471,8 +471,10 @@ function BatchEntryList({
               )}
             </span>
             {(entry.error || entry.httpStatus !== undefined) && (
-              <span className="block text-red-600 dark:text-red-400 break-words line-clamp-3" title={entry.error}>
-                {entry.error ?? t('importHub.batch.errorHttp', { status: entry.httpStatus })}
+              <span className="block text-red-600 dark:text-red-400 break-words line-clamp-3">
+                {entry.error
+                  ? importReasonLabel(entry.error, t)
+                  : t('importHub.batch.errorHttp', { status: entry.httpStatus })}
               </span>
             )}
           </span>
@@ -709,25 +711,6 @@ function useImportHubUpload(refetchQueueCount: () => unknown) {
         return
       }
 
-      const hasActivity = files.some(isActivityFile)
-      const hasMedia = files.some(isMediaFile)
-      if (!hasActivity && !hasMedia) {
-        const unsupportedFiles = files
-        const shownNames = unsupportedFiles
-          .slice(0, 3)
-          .map(f => f.name)
-          .join(', ')
-        const suffix = unsupportedFiles.length > 3 ? '…' : ''
-        setUploadState({
-          type: 'error',
-          message: t('importHub.unsupportedFile', {
-            count: unsupportedFiles.length,
-            names: shownNames + suffix,
-          }),
-        })
-        return
-      }
-
       clearTimeout(successTimerRef.current)
       abortRef.current ??= new AbortController()
       const { signal } = abortRef.current
@@ -767,14 +750,14 @@ function useImportHubUpload(refetchQueueCount: () => unknown) {
             run.media.attempted = true
             publish()
             try {
-              const result = await uploadMediaFiles(mediaFiles, signal)
+              const result = await uploadMedia(mediaFiles, signal)
               if (signal.aborted) return
               run.media.results.push(...result.results)
               run.media.succeeded = true
               refetchQueueCount()
             } catch (err) {
               if (signal.aborted) return
-              const msg = err instanceof Error ? err.message : String(err)
+              const msg = importRequestReason(err) ?? 'processing failed'
               run.media.failure = msg
               run.media.results.push(
                 ...mediaFiles.map((f): MediaUploadResultItem => ({ filename: f.name, status: 'error', error: msg })),
@@ -801,7 +784,7 @@ function useImportHubUpload(refetchQueueCount: () => unknown) {
             publish()
           }
         } else if (!media.succeeded && entries.length === 0) {
-          setUploadState({ type: 'error', message: media.failure ?? '' })
+          setUploadState({ type: 'error', message: importReasonLabel(media.failure, t) })
         } else {
           setUploadState({
             type: 'media_success',

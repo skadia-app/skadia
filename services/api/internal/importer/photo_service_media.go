@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/skadia-app/skadia/services/api/internal/imageutil"
+	"github.com/skadia-app/skadia/services/api/internal/importdiag"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/phash"
 	_ "golang.org/x/image/tiff"
@@ -50,7 +51,7 @@ func inspectActivityPhoto(ctx context.Context, photoBytes []byte, meta PhotoMeta
 		if vm, err := imageutil.ProbeMediaContext(ctx, photoBytes, ext); err == nil {
 			videoMeta = &vm
 		} else {
-			slog.Warn("importer: ffprobe failed", "filename", meta.OriginalFilename, "error", err)
+			slog.Warn("importer: ffprobe failed", "reason", importdiag.LogReason(err))
 		}
 	}
 
@@ -68,7 +69,7 @@ func inspectActivityPhoto(ctx context.Context, photoBytes []byte, meta PhotoMeta
 			pHashVal = int64(h)
 			pHashOk = true
 		} else {
-			slog.Warn("importer: video phash failed", "err", err)
+			slog.Warn("importer: video phash failed", "reason", importdiag.LogReason(err))
 		}
 	} else {
 		if h, err := phash.ComputeFromBytes(photoBytes); err == nil {
@@ -79,7 +80,7 @@ func inspectActivityPhoto(ctx context.Context, photoBytes []byte, meta PhotoMeta
 				pHashVal = int64(h2)
 				pHashOk = true
 			} else {
-				slog.Warn("importer: phash computation failed, importing with phash=NULL", "err", err)
+				slog.Warn("importer: phash computation failed, importing with phash=NULL", "reason", importdiag.LogReason(err))
 			}
 		}
 	}
@@ -96,13 +97,13 @@ func buildNewActivityPhotoDerivatives(ctx context.Context, photoBytes []byte, me
 		if td, err := imageutil.GenerateThumbnailFFmpegContext(ctx, photoBytes, ext, 200, 0); err == nil {
 			thumbData = td
 		} else {
-			slog.Warn("importer: ffmpeg video thumbnail failed", "filename", meta.OriginalFilename, "error", err)
+			slog.Warn("importer: ffmpeg video thumbnail failed", "reason", importdiag.LogReason(err))
 		}
 	case usesFFmpegStillPipeline(ct):
 		if td, err := imageutil.GenerateThumbnailFFmpegContext(ctx, photoBytes, ext, 200, 0); err == nil {
 			thumbData = td
 		} else {
-			slog.Warn("importer: ffmpeg image thumbnail failed", "ct", ct, "error", err)
+			slog.Warn("importer: ffmpeg image thumbnail failed", "reason", importdiag.LogReason(err))
 		}
 	default:
 		thumbData, _ = imageutil.Resize(photoBytes, 200, 200, 80)
@@ -118,7 +119,7 @@ func buildNewActivityPhotoDerivatives(ctx context.Context, photoBytes []byte, me
 		if pd, err := imageutil.GenerateThumbnailFFmpegContext(ctx, photoBytes, ext, 2560, midOffset); err == nil {
 			previewData = pd
 		} else {
-			slog.Warn("importer: ffmpeg video preview failed", "filename", meta.OriginalFilename, "error", err)
+			slog.Warn("importer: ffmpeg video preview failed", "reason", importdiag.LogReason(err))
 		}
 	} else {
 		// Load user preview size setting; default to 2048px on error.

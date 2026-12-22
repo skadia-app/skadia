@@ -119,16 +119,19 @@ func decodeSpO2(raw []byte, userID string) (parsedSpo2Data, error) {
 func processSpO2FIT(ctx context.Context, db *database.DB, fs shadowfs.ShadowFS, data []byte, userID string) error {
 	parsed, err := decodeSpO2(data, userID)
 	if err != nil {
-		slog.Warn("processSpO2FIT: decode failed", "error", err)
-		return nil
+		return err
 	}
 
-	storeHealthFIT(ctx, db, fs, data, userID, "spo2", fmt.Sprintf("spo2_%s.fit", parsed.FileTS.Format("20060102_150405")), parsed.FileTS) //nolint:errcheck // non-fatal
+	if err := storeHealthFIT(ctx, db, fs, data, userID, "spo2", fmt.Sprintf("spo2_%s.fit", parsed.FileTS.Format("20060102_150405")), parsed.FileTS); err != nil {
+		return err
+	}
 
+	var writes fitWrites
 	count := 0
 	for i := range parsed.Snapshots {
 		if upsertErr := db.UpsertHealthSpO2Snapshot(ctx, &parsed.Snapshots[i]); upsertErr != nil {
-			slog.Warn("processSpO2FIT: upsert snapshot failed", "ts", parsed.Snapshots[i].MeasuredAtUTC, "error", upsertErr)
+			slog.Warn("processSpO2FIT: upsert snapshot failed", "record", i+1, "reason", "database error")
+			writes.record(upsertErr)
 			continue
 		}
 		count++
@@ -137,5 +140,5 @@ func processSpO2FIT(ctx context.Context, db *database.DB, fs shadowfs.ShadowFS, 
 	if count > 0 {
 		slog.Info("processSpO2FIT: upserted snapshots", "user_id", userID, "count", count)
 	}
-	return nil
+	return writes.err
 }

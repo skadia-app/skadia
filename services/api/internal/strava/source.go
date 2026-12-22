@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 	"strings"
 
 	"github.com/skadia-app/skadia/services/api/internal/importutil"
@@ -31,17 +30,7 @@ func NewDirSource(path string) *DirSource {
 // openContained opens relativePath inside s.Dir using os.Root so path
 // traversal and symlink escapes are enforced by the OS.
 func (s *DirSource) openContained(relativePath string) (*os.File, error) {
-	cleaned := filepath.Clean(relativePath)
-	if cleaned == "" || cleaned == "." || filepath.IsAbs(cleaned) ||
-		cleaned == ".." || strings.HasPrefix(cleaned, ".."+string(filepath.Separator)) {
-		return nil, fmt.Errorf("path traversal detected: %q", relativePath)
-	}
-	root, err := os.OpenRoot(s.Dir)
-	if err != nil {
-		return nil, err
-	}
-	defer root.Close()
-	return root.Open(cleaned)
+	return s.OpenContained(relativePath)
 }
 
 // ReadCSV reads a CSV file and returns all rows (including header as row 0).

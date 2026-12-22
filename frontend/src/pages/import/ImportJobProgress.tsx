@@ -49,10 +49,7 @@ export function ImportJobProgress({
             >
               {importJobStatusLabel(status, t)}
             </span>
-            <span className="text-xs text-neutral-500 tabular-nums font-mono">
-              {t('importsPage.jobShort', { id: jobId.slice(0, 8) })}
-              {progressLabel}
-            </span>
+            <span className="text-xs text-neutral-500 tabular-nums font-mono">{progressLabel}</span>
           </div>
 
           <div className="w-full h-2 bg-neutral-200 dark:bg-neutral-700 rounded-full overflow-hidden">

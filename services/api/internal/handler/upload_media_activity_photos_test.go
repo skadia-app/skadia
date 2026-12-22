@@ -199,8 +199,8 @@ func TestUploadMediaUsesConfiguredUploadLimit(t *testing.T) {
 
 	h.UploadMedia(rr, req)
 
-	if rr.Code != http.StatusBadRequest {
-		t.Fatalf("UploadMedia status = %d, want %d; body=%s", rr.Code, http.StatusBadRequest, rr.Body.String())
+	if rr.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("UploadMedia status = %d, want %d; body=%s", rr.Code, http.StatusRequestEntityTooLarge, rr.Body.String())
 	}
 }
 

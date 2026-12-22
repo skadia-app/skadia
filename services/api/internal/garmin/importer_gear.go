@@ -12,6 +12,7 @@ import (
 	"unicode"
 
 	"github.com/skadia-app/skadia/services/api/internal/gear"
+	"github.com/skadia-app/skadia/services/api/internal/importutil"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/sport"
 )
@@ -63,22 +64,24 @@ func (g *GearImporter) Detect(src ExportSource) (bool, int, error) {
 	if err != nil || len(files) == 0 {
 		return false, 0, nil
 	}
-	decoded := false
+	available := false
 	total := 0
 	for _, f := range files {
 		var wrapper []garminGearFile
 		if err := src.ReadJSON(f, &wrapper); err != nil {
+			// Keep the module selectable so Import can report the failed file.
+			available = true
 			continue
 		}
 		if len(wrapper) == 0 {
 			continue
 		}
-		decoded = true
+		available = true
 		for _, section := range wrapper {
 			total += len(section.GearDTOS)
 		}
 	}
-	return decoded, total, nil
+	return available, total, nil
 }
 
 func (g *GearImporter) Import(ctx context.Context, params ImportParams) (*ImportResult, error) {
@@ -100,7 +103,9 @@ func (g *GearImporter) Import(ctx context.Context, params ImportParams) (*Import
 	for fileIndex, f := range files {
 		var wrapper []garminGearFile
 		if err := params.Source.ReadJSON(f, &wrapper); err != nil {
-			slog.Warn("garmin gear: cannot read gear file", "file_number", fileIndex+1)
+			reason := importutil.SafeErrorReason(err)
+			slog.Warn("garmin gear: cannot read gear file", "file_index", fileIndex+1, "reason", importutil.LogReason(err))
+			result.Errors = append(result.Errors, fmt.Sprintf("gear file %d (json): %s", fileIndex+1, reason))
 			continue
 		}
 		for _, section := range wrapper {
@@ -137,18 +142,17 @@ func (g *GearImporter) Import(ctx context.Context, params ImportParams) (*Import
 	for i, item := range items {
 		dto := item.dto
 		if params.OnProgress != nil {
-			params.OnProgress(i+1, total, "gear: "+dto.CustomMakeModel)
+			params.OnProgress(i+1, total, fmt.Sprintf("gear: %d/%d", i+1, total))
 		}
 
 		create := gearCreateFromGarminDTO(dto, item.defaultSports)
-		gearName := create.Name
 
-		tracker := params.DB.NewImportTracker(ctx, params.UserID, "garmin", gearName, nil, batchIDPtr, model.ImportTypeGear)
+		tracker := params.DB.NewImportTracker(ctx, params.UserID, "garmin", "", nil, batchIDPtr, model.ImportTypeGear)
 		tracker.Processing(ctx)
 
 		if len(item.keys) == 0 {
-			err := errors.New("invalid or conflicting gear identifier")
-			result.Errors = append(result.Errors, err.Error())
+			err := errors.New("invalid format")
+			result.Errors = append(result.Errors, fmt.Sprintf("gear row %d: %s", i+1, importutil.SafeErrorReason(err)))
 			tracker.Error(ctx, err)
 			continue
 		}
@@ -160,16 +164,18 @@ func (g *GearImporter) Import(ctx context.Context, params ImportParams) (*Import
 		retired := strings.EqualFold(dto.GearStatusName, "RETIRED") || strings.EqualFold(dto.GearStatusName, "NOT_ACTIVE")
 		existingID, created, err := params.DB.ImportGarminGear(ctx, params.UserID, item.keys, create, retired, classification.specific)
 		if err != nil {
-			slog.Warn("garmin gear: item import failed", "item", i+1)
-			result.Errors = append(result.Errors, "import gear "+gearName+": "+err.Error())
+			reason := importutil.SafeErrorReason(err)
+			slog.Warn("garmin gear: item import failed", "row", i+1, "reason", importutil.LogReason(err))
+			result.Errors = append(result.Errors, fmt.Sprintf("gear row %d: %s", i+1, reason))
 			tracker.Error(ctx, err)
 			continue
 		}
 		if !created {
 			updated, corrErr := correctExistingGarminGear(ctx, params, existingID, classification)
 			if corrErr != nil {
-				slog.Warn("garmin gear: update existing gear failed", "gear_id", existingID, "error", corrErr)
-				result.Errors = append(result.Errors, "update gear "+gearName+": "+corrErr.Error())
+				reason := importutil.SafeErrorReason(corrErr)
+				slog.Warn("garmin gear: update existing gear failed", "gear_id", existingID, "row", i+1, "reason", importutil.LogReason(corrErr))
+				result.Errors = append(result.Errors, fmt.Sprintf("gear row %d: %s", i+1, reason))
 				tracker.Error(ctx, corrErr)
 				continue
 			}
@@ -591,10 +597,6 @@ func correctExistingGarminGear(ctx context.Context, params ImportParams, gearID 
 	if err != nil || !updated {
 		return false, err
 	}
-	slog.Info("garmin gear: corrected existing gear on re-import",
-		"gear_id", gearID,
-		"new_type", plan.newType,
-		"add_electric", plan.addElectric,
-	)
+	slog.Info("garmin gear: corrected existing gear on re-import", "gear_id", gearID, "new_type", plan.newType, "add_electric", plan.addElectric)
 	return true, nil
 }

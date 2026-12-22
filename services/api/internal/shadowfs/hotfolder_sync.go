@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/importdiag"
 )
 
 // SyncUser applies the committed account state, including changes made by a
@@ -38,7 +39,7 @@ func (wm *WatcherManager) syncUser(ctx context.Context, db *database.DB, userID 
 	if wm.hotfolderEnabled(ctx) {
 		enabled, err := db.HotfolderEligible(ctx, userID)
 		if err != nil {
-			slog.Warn("hotfolder: account lookup failed", "error", err)
+			slog.Warn("hotfolder: account lookup failed", "reason", importdiag.LogReason(err))
 		} else if enabled {
 			wm.startConfiguredUserLocked(userID)
 			wm.mu.Unlock()
@@ -59,7 +60,7 @@ func (wm *WatcherManager) SyncUsers(ctx context.Context, db *database.DB) {
 		ids, err = db.GetUsersWithHotfolderEnabled(ctx)
 		if err != nil {
 			wm.mu.Unlock()
-			slog.Warn("hotfolder: failed to load enabled users", "error", err)
+			slog.Warn("hotfolder: failed to load enabled users", "reason", importdiag.LogReason(err))
 			return
 		}
 	}
@@ -98,7 +99,7 @@ func (wm *WatcherManager) SyncUsers(ctx context.Context, db *database.DB) {
 func (wm *WatcherManager) hotfolderEnabled(ctx context.Context) bool {
 	mode, err := wm.settings.HotfolderMode(ctx)
 	if err != nil {
-		slog.Warn("hotfolder: mode lookup failed", "error", err)
+		slog.Warn("hotfolder: mode lookup failed", "reason", importdiag.LogReason(err))
 		return false
 	}
 	return mode != "disabled"
@@ -111,7 +112,7 @@ func (wm *WatcherManager) startConfiguredUserLocked(userID string) {
 	// The server applies previously authorized preferences in either enabled mode.
 	// The account's settings report the hot folder as inactive (IsWatching).
 	if err := wm.enableUserLocked(userID); err != nil {
-		slog.Error("hotfolder: watcher start failed", "user_id", userID, "error", err)
+		slog.Error("hotfolder: watcher start failed", "user_id", userID, "reason", importdiag.LogReason(err))
 	}
 }
 
@@ -147,7 +148,7 @@ func (w *Watcher) drain() {
 	w.mu.Unlock()
 	w.wg.Wait()
 	w.processWg.Wait() // wait for in-flight imports to complete
-	slog.Info("hotfolder watcher stopped", "dir", w.dir)
+	slog.Info("hotfolder watcher stopped")
 }
 
 // stopLocked detaches a watcher immediately. Wait for the returned channel

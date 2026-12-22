@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/skadia-app/skadia/services/api/internal/importdiag"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
@@ -25,8 +26,7 @@ type ImportTracker struct {
 // The tracker is always non-nil; if the DB insert fails, subsequent calls are no-ops.
 func (db *DB) NewImportTracker(ctx context.Context, userID, platform, filename string, fileSize *int64, batchID *string, importType string) *ImportTracker {
 	if importType != "" && !model.IsValidImportType(importType) {
-		slog.Warn("import_log: unknown import_type",
-			"type", importType, "platform", platform, "file", filename)
+		slog.Warn("import_log: unknown import_type")
 	}
 	// Empty-string guard — otherwise "" lands in the column instead of NULL.
 	var importTypePtr *string
@@ -45,7 +45,7 @@ func (db *DB) NewImportTracker(ctx context.Context, userID, platform, filename s
 	}
 	logID, err := db.InsertImportLog(ctx, entry)
 	if err != nil {
-		slog.Warn("import_log: failed to create tracker", "file", filename, "error", err)
+		slog.Warn("import_log: failed to create tracker", "reason", importdiag.LogReason(err))
 		logID = ""
 	}
 	return &ImportTracker{db: db, logID: logID, start: time.Now()}
@@ -59,7 +59,7 @@ func (t *ImportTracker) SetImportType(ctx context.Context, importType string) {
 		return
 	}
 	if importType != "" && !model.IsValidImportType(importType) {
-		slog.Warn("import_log: unknown import_type in SetImportType", "type", importType, "id", t.logID)
+		slog.Warn("import_log: unknown import_type in SetImportType", "id", t.logID)
 	}
 	var importTypePtr *string
 	if importType != "" {
@@ -70,7 +70,7 @@ func (t *ImportTracker) SetImportType(ctx context.Context, importType string) {
 		`UPDATE import_log SET import_type = $2 WHERE id = $1`,
 		t.logID, importTypePtr,
 	); err != nil {
-		slog.Warn("import_log: failed to set import_type", "id", t.logID, "error", err)
+		slog.Warn("import_log: failed to set import_type", "id", t.logID, "reason", importdiag.LogReason(err))
 	}
 }
 
@@ -95,7 +95,7 @@ func (t *ImportTracker) Queued(ctx context.Context, queueID string) {
 		t.logID, elapsed, meta,
 	)
 	if err != nil {
-		slog.Warn("import_log: failed to set queued", "id", t.logID, "error", err)
+		slog.Warn("import_log: failed to set queued", "id", t.logID, "reason", importdiag.LogReason(err))
 	}
 }
 
@@ -108,7 +108,7 @@ func (t *ImportTracker) Processing(ctx context.Context) {
 		return
 	}
 	if err := t.db.UpdateImportLogStatus(ctx, t.logID, "processing", nil, nil, nil); err != nil {
-		slog.Warn("import_log: failed to set processing", "id", t.logID, "error", err)
+		slog.Warn("import_log: failed to set processing", "id", t.logID, "reason", importdiag.LogReason(err))
 	}
 }
 
@@ -119,12 +119,21 @@ func (t *ImportTracker) SetFileHash(ctx context.Context, hash string) {
 		return
 	}
 	if err := t.db.UpdateImportLogFileHash(ctx, t.logID, hash); err != nil {
-		slog.Warn("import_log: failed to set file_hash", "id", t.logID, "error", err)
+		slog.Warn("import_log: failed to set file_hash", "id", t.logID, "reason", importdiag.LogReason(err))
 	}
 }
 
 // Completed marks the entry as completed. activityID may be empty (e.g. monitoring FITs).
 func (t *ImportTracker) Completed(ctx context.Context, activityID string) {
+	t.CompletedWithWarning(ctx, activityID, nil)
+}
+
+// CompletedWithWarning preserves a successful fallback alongside its diagnostic.
+func (t *ImportTracker) CompletedWithWarning(ctx context.Context, activityID string, warning error) {
+	var msg *string
+	if warning != nil {
+		msg = new(importdiag.SafeErrorReason(warning))
+	}
 	if t.logID == "" {
 		return
 	}
@@ -133,8 +142,8 @@ func (t *ImportTracker) Completed(ctx context.Context, activityID string) {
 	if activityID != "" {
 		actPtr = &activityID
 	}
-	if err := t.db.UpdateImportLogStatus(ctx, t.logID, "completed", nil, actPtr, &elapsed); err != nil {
-		slog.Warn("import_log: failed to set completed", "id", t.logID, "error", err)
+	if err := t.db.UpdateImportLogStatus(ctx, t.logID, "completed", msg, actPtr, &elapsed); err != nil {
+		slog.Warn("import_log: failed to set completed", "id", t.logID, "reason", importdiag.LogReason(err))
 	}
 }
 
@@ -149,7 +158,7 @@ func (t *ImportTracker) Skipped(ctx context.Context, reason string, activityID *
 	elapsed := int(time.Since(t.start).Milliseconds())
 	var reasonPtr *string
 	if reason != "" {
-		reasonPtr = &reason
+		reasonPtr = new(importdiag.SkipReason(reason))
 	}
 	_, err := t.db.Pool.Exec(ctx, `
 		UPDATE import_log
@@ -158,19 +167,20 @@ func (t *ImportTracker) Skipped(ctx context.Context, reason string, activityID *
 		t.logID, activityID, reasonPtr, elapsed,
 	)
 	if err != nil {
-		slog.Warn("import_log: failed to set skipped", "id", t.logID, "error", err)
+		slog.Warn("import_log: failed to set skipped", "id", t.logID, "reason", importdiag.LogReason(err))
 	}
 }
 
-// Error marks the entry as error with the given error message.
+// Error marks the entry as error with a sanitized diagnostic message so
+// filesystem paths and request URLs are never persisted in import_log.
 func (t *ImportTracker) Error(ctx context.Context, err error) {
 	if t.logID == "" {
 		return
 	}
 	elapsed := int(time.Since(t.start).Milliseconds())
-	msg := err.Error()
+	msg := importdiag.SafeErrorReason(err)
 	if dbErr := t.db.UpdateImportLogStatus(ctx, t.logID, "error", &msg, nil, &elapsed); dbErr != nil {
-		slog.Warn("import_log: failed to set error", "id", t.logID, "error", dbErr)
+		slog.Warn("import_log: failed to set error", "id", t.logID, "reason", importdiag.LogReason(dbErr))
 	}
 }
 
@@ -180,6 +190,6 @@ func (t *ImportTracker) SetMetadata(ctx context.Context, metadata []byte) {
 		return
 	}
 	if err := t.db.UpdateImportLogMetadata(ctx, t.logID, metadata); err != nil {
-		slog.Warn("import_log: failed to set metadata", "id", t.logID, "error", err)
+		slog.Warn("import_log: failed to set metadata", "id", t.logID, "reason", importdiag.LogReason(err))
 	}
 }

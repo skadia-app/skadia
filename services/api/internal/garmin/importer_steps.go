@@ -3,13 +3,14 @@ package garmin
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"iter"
 	"log/slog"
-	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
+	"github.com/skadia-app/skadia/services/api/internal/importutil"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
@@ -37,13 +38,8 @@ func (s *StepsImporter) Detect(src ExportSource) (bool, int, error) {
 	// Count actual JSON records instead of using a fixed heuristic.
 	total := 0
 	for _, f := range files {
-		data, err := os.ReadFile(filepath.Join(src.BaseDir(), f))
-		if err != nil {
-			continue
-		}
-		// UDSFile_*.json is a JSON array — count elements cheaply via json.RawMessage.
-		var records []json.RawMessage
-		if err := json.Unmarshal(data, &records); err != nil {
+		var records []struct{}
+		if err := src.ReadJSON(f, &records); err != nil {
 			continue
 		}
 		total += len(records)
@@ -58,7 +54,7 @@ func parseGarminTime(s string) (time.Time, error) {
 			return t.UTC(), nil
 		}
 	}
-	return time.Time{}, fmt.Errorf("cannot parse %q", s)
+	return time.Time{}, errors.New("invalid timestamp format")
 }
 
 // parseBodyBattery extracts min/max values from Garmin's bodyBattery JSON field.
@@ -201,21 +197,48 @@ type garminHydrationLog struct {
 	ValueInML    float64 `json:"valueInML"`    // intake in ml (0 for sweat-loss entries)
 }
 
-// readJSONFiles reads all files matching glob, deserializes each as []T, and appends
-// read errors to result. Returns the combined slice of all records across all files.
-func readJSONFiles[T any](src ExportSource, glob, logName string, result *ImportResult) []T {
-	files, _ := src.FindFiles(glob)
-	var all []T
-	for _, f := range files {
-		var records []T
-		if err := src.ReadJSON(f, &records); err != nil {
-			slog.Warn("garmin health: cannot read "+logName+" file", "file", f, "error", err)
-			result.Errors = append(result.Errors, "read "+f+": "+err.Error())
-			continue
+type healthPosition struct {
+	file, record int
+}
+
+// Yield one file at a time and retain one-based source positions for diagnostics.
+func readJSONFiles[T any](ctx context.Context, src ExportSource, glob, category string, result *ImportResult) iter.Seq2[healthPosition, T] {
+	return func(yield func(healthPosition, T) bool) {
+		files, _ := src.FindFiles(glob)
+		for fileIdx, f := range files {
+			if ctx.Err() != nil {
+				return
+			}
+			var records []T
+			if err := src.ReadJSON(f, &records); err != nil {
+				reason := importutil.SafeErrorReason(err)
+				slog.Warn("garmin health: cannot read file", "module", "health", "category", category, "file_index", fileIdx+1, "format", "json", "reason", importutil.LogReason(err))
+				result.Errors = append(result.Errors, fmt.Sprintf("health %s file %d (json): %s", category, fileIdx+1, reason))
+				continue
+			}
+			for i, record := range records {
+				if ctx.Err() != nil || !yield(healthPosition{fileIdx + 1, i + 1}, record) {
+					return
+				}
+			}
 		}
-		all = append(all, records...)
 	}
-	return all
+}
+
+func (pos healthPosition) fail(result *ImportResult, category string, err error) {
+	pos.add(result, category, "", importutil.SafeErrorReason(err), importutil.LogReason(err))
+}
+
+func (pos healthPosition) report(result *ImportResult, category, field, reason string) {
+	pos.add(result, category, field, reason, reason)
+}
+
+func (pos healthPosition) add(result *ImportResult, category, field, reason, logReason string) {
+	slog.Warn("garmin health: record failed", "module", "health", "category", category, "file_index", pos.file, "record", pos.record, "field", field, "reason", logReason)
+	if field != "" {
+		field = " (" + field + ")"
+	}
+	result.Errors = append(result.Errors, fmt.Sprintf("health %s file %d record %d%s: %s", category, pos.file, pos.record, field, reason))
 }
 
 func (s *StepsImporter) Import(ctx context.Context, params ImportParams) (*ImportResult, error) {
@@ -233,7 +256,7 @@ func (s *StepsImporter) Import(ctx context.Context, params ImportParams) (*Impor
 
 	// Monitoring FIT files (HRV, Ruhepuls) sind jetzt im separaten MonitoringFITImporter.
 
-	return result, nil
+	return result, ctx.Err()
 }
 
 func (s *StepsImporter) importUDS(ctx context.Context, params ImportParams, result *ImportResult) int {
@@ -245,21 +268,33 @@ func (s *StepsImporter) importUDS(ctx context.Context, params ImportParams, resu
 		batchIDPtr = &params.JobID
 	}
 
-	for _, f := range files {
-		tracker := params.DB.NewImportTracker(ctx, params.UserID, "garmin", filepath.Base(f), nil, batchIDPtr, model.ImportTypeMonitoring)
+	for fileIdx, f := range files {
+		if ctx.Err() != nil {
+			break
+		}
+		tracker := params.DB.NewImportTracker(ctx, params.UserID, "garmin", "", nil, batchIDPtr, model.ImportTypeMonitoring)
 		tracker.Processing(ctx)
 
 		var records []garminUDSRecord
 		if err := params.Source.ReadJSON(f, &records); err != nil {
-			slog.Warn("garmin health: cannot read UDS file", "file", f, "error", err)
-			result.Errors = append(result.Errors, "read "+f+": "+err.Error())
-			tracker.Error(ctx, err)
+			reason := importutil.SafeErrorReason(err)
+			slog.Warn("garmin health: cannot read UDS file", "module", "health", "category", "uds", "file_index", fileIdx+1, "format", "json", "reason", importutil.LogReason(err))
+			result.Errors = append(result.Errors, fmt.Sprintf("health uds file %d (json): %s", fileIdx+1, reason))
+			tracker.Error(ctx, errors.New(reason))
 			continue
 		}
 
 		fileImported := 0
-		for _, rec := range records {
+		var failure error
+		for recIdx, rec := range records {
+			if err := ctx.Err(); err != nil {
+				failure = err
+				break
+			}
+			pos := healthPosition{fileIdx + 1, recIdx + 1}
 			if rec.CalendarDate == "" {
+				failure = errors.New("invalid format")
+				pos.fail(result, "uds", failure)
 				continue
 			}
 
@@ -306,39 +341,44 @@ func (s *StepsImporter) importUDS(ctx context.Context, params ImportParams, resu
 			}
 
 			if err := params.DB.UpsertHealthDailySummary(ctx, summary); err != nil {
-				slog.Warn("garmin health: upsert daily summary failed", "date", rec.CalendarDate, "error", err)
-				result.Errors = append(result.Errors, "upsert UDS "+rec.CalendarDate+": "+err.Error())
+				failure = err
+				pos.fail(result, "uds", err)
 				continue
 			}
 			fileImported++
 		}
 
 		total += fileImported
-		tracker.Completed(ctx, "")
+		switch {
+		case failure == nil:
+			tracker.Completed(ctx, "")
+		case fileImported == 0:
+			tracker.Error(ctx, failure)
+		default:
+			tracker.Error(ctx, errors.New("some records failed"))
+		}
 	}
 	slog.Info("garmin health: imported daily summaries", "count", total)
 	return total
 }
 
 func (s *StepsImporter) importSleep(ctx context.Context, params ImportParams, result *ImportResult) int {
-	records := readJSONFiles[garminSleepRecord](params.Source,
+	records := readJSONFiles[garminSleepRecord](ctx, params.Source,
 		"DI_CONNECT/DI-Connect-Wellness/*_sleepData.json", "sleep", result)
 	total := 0
-	for _, rec := range records {
+	for pos, rec := range records {
 		if rec.SleepStartTimestampGMT == "" {
 			continue
 		}
 
 		startUTC, err := parseGarminTime(rec.SleepStartTimestampGMT)
 		if err != nil {
-			slog.Warn("garmin health: cannot parse sleep start", "date", rec.CalendarDate, "error", err)
-			result.Errors = append(result.Errors, "parse sleep start "+rec.CalendarDate+": "+err.Error())
+			pos.report(result, "sleep", "sleep_start", "invalid timestamp format")
 			continue
 		}
 		endUTC, err := parseGarminTime(rec.SleepEndTimestampGMT)
 		if err != nil {
-			slog.Warn("garmin health: cannot parse sleep end", "date", rec.CalendarDate, "error", err)
-			result.Errors = append(result.Errors, "parse sleep end "+rec.CalendarDate+": "+err.Error())
+			pos.report(result, "sleep", "sleep_end", "invalid timestamp format")
 			continue
 		}
 
@@ -383,8 +423,7 @@ func (s *StepsImporter) importSleep(ctx context.Context, params ImportParams, re
 		}
 
 		if err := params.DB.UpsertHealthSleep(ctx, sleep); err != nil {
-			slog.Warn("garmin health: upsert sleep failed", "date", rec.CalendarDate, "error", err)
-			result.Errors = append(result.Errors, "upsert sleep "+rec.CalendarDate+": "+err.Error())
+			pos.fail(result, "sleep", err)
 			continue
 		}
 		total++
@@ -394,18 +433,17 @@ func (s *StepsImporter) importSleep(ctx context.Context, params ImportParams, re
 }
 
 func (s *StepsImporter) importHRV(ctx context.Context, params ImportParams, result *ImportResult) int {
-	records := readJSONFiles[garminWellnessActivity](params.Source,
-		"DI_CONNECT/DI-Connect-Wellness/*_wellnessActivities.json", "wellness activities", result)
+	records := readJSONFiles[garminWellnessActivity](ctx, params.Source,
+		"DI_CONNECT/DI-Connect-Wellness/*_wellnessActivities.json", "hrv", result)
 	total := 0
-	for _, rec := range records {
+	for pos, rec := range records {
 		if rec.WellnessActivityType != "HEALTH_MONITORING" {
 			continue
 		}
 
 		measuredAt, err := parseGarminTime(rec.StartTimestampGMT)
 		if err != nil {
-			slog.Warn("garmin health: cannot parse HRV timestamp", "ts", rec.StartTimestampGMT, "error", err)
-			result.Errors = append(result.Errors, "parse HRV ts "+rec.StartTimestampGMT+": "+err.Error())
+			pos.report(result, "hrv", "start_time", "invalid timestamp format")
 			continue
 		}
 
@@ -460,8 +498,7 @@ func (s *StepsImporter) importHRV(ctx context.Context, params ImportParams, resu
 				SourceType:      "garmin",
 			}
 			if err := params.DB.UpsertHealthHRVSnapshot(ctx, snap); err != nil {
-				slog.Warn("garmin health: upsert HRV snapshot failed", "ts", rec.StartTimestampGMT, "error", err)
-				result.Errors = append(result.Errors, "upsert HRV "+rec.StartTimestampGMT+": "+err.Error())
+				pos.fail(result, "hrv", err)
 			} else {
 				total++
 			}
@@ -477,8 +514,7 @@ func (s *StepsImporter) importHRV(ctx context.Context, params ImportParams, resu
 				SourceType:    "garmin",
 			}
 			if err := params.DB.UpsertHealthStressSnapshot(ctx, ss); err != nil {
-				slog.Warn("garmin health: upsert stress snapshot failed", "ts", rec.StartTimestampGMT, "error", err)
-				result.Errors = append(result.Errors, "upsert stress "+rec.StartTimestampGMT+": "+err.Error())
+				pos.fail(result, "stress", err)
 			}
 		}
 
@@ -492,8 +528,7 @@ func (s *StepsImporter) importHRV(ctx context.Context, params ImportParams, resu
 				SourceType:    "garmin",
 			}
 			if err := params.DB.UpsertHealthSpO2Snapshot(ctx, sp); err != nil {
-				slog.Warn("garmin health: upsert SpO2 snapshot failed", "ts", rec.StartTimestampGMT, "error", err)
-				result.Errors = append(result.Errors, "upsert spo2 "+rec.StartTimestampGMT+": "+err.Error())
+				pos.fail(result, "spo2", err)
 			}
 		}
 	}
@@ -502,18 +537,17 @@ func (s *StepsImporter) importHRV(ctx context.Context, params ImportParams, resu
 }
 
 func (s *StepsImporter) importWeight(ctx context.Context, params ImportParams, result *ImportResult) int {
-	records := readJSONFiles[garminBioMetrics](params.Source,
-		"DI_CONNECT/DI-Connect-Wellness/*_userBioMetrics.json", "bioMetrics", result)
+	records := readJSONFiles[garminBioMetrics](ctx, params.Source,
+		"DI_CONNECT/DI-Connect-Wellness/*_userBioMetrics.json", "weight", result)
 	total := 0
-	for _, rec := range records {
+	for pos, rec := range records {
 		if rec.Weight == nil || rec.Weight.Weight <= 0 {
 			continue
 		}
 
 		measuredAt, err := parseGarminTime(rec.Weight.TimestampGMT)
 		if err != nil {
-			slog.Warn("garmin health: cannot parse weight timestamp", "ts", rec.Weight.TimestampGMT, "error", err)
-			result.Errors = append(result.Errors, "parse weight ts "+rec.Weight.TimestampGMT+": "+err.Error())
+			pos.report(result, "weight", "measured_at", "invalid timestamp format")
 			continue
 		}
 
@@ -533,8 +567,7 @@ func (s *StepsImporter) importWeight(ctx context.Context, params ImportParams, r
 		}
 
 		if err := params.DB.UpsertHealthWeightEntry(ctx, entry); err != nil {
-			slog.Warn("garmin health: upsert weight entry failed", "ts", rec.Weight.TimestampGMT, "error", err)
-			result.Errors = append(result.Errors, "upsert weight "+rec.Weight.TimestampGMT+": "+err.Error())
+			pos.fail(result, "weight", err)
 			continue
 		}
 		total++
@@ -544,10 +577,10 @@ func (s *StepsImporter) importWeight(ctx context.Context, params ImportParams, r
 }
 
 func (s *StepsImporter) importBloodPressure(ctx context.Context, params ImportParams, result *ImportResult) int {
-	records := readJSONFiles[garminBloodPressure](params.Source,
-		"DI_CONNECT/DI-Connect-Wellness/BloodPressureFile_*.json", "blood pressure", result)
+	records := readJSONFiles[garminBloodPressure](ctx, params.Source,
+		"DI_CONNECT/DI-Connect-Wellness/BloodPressureFile_*.json", "blood_pressure", result)
 	total := 0
-	for _, rec := range records {
+	for pos, rec := range records {
 		if rec.BloodPressure == nil || rec.MetaData == nil {
 			continue
 		}
@@ -569,8 +602,7 @@ func (s *StepsImporter) importBloodPressure(ctx context.Context, params ImportPa
 		}
 
 		if err := params.DB.UpsertHealthBloodPressure(ctx, bp); err != nil {
-			slog.Warn("garmin health: upsert blood pressure failed", "ts", measuredAt, "error", err)
-			result.Errors = append(result.Errors, "upsert bp "+measuredAt.String()+": "+err.Error())
+			pos.fail(result, "blood_pressure", err)
 			continue
 		}
 		total++
@@ -580,10 +612,10 @@ func (s *StepsImporter) importBloodPressure(ctx context.Context, params ImportPa
 }
 
 func (s *StepsImporter) importTrainingReadiness(ctx context.Context, params ImportParams, result *ImportResult) int {
-	records := readJSONFiles[garminTrainingReadiness](params.Source,
-		"DI_CONNECT/DI-Connect-Metrics/TrainingReadinessDTO_*.json", "training readiness", result)
+	records := readJSONFiles[garminTrainingReadiness](ctx, params.Source,
+		"DI_CONNECT/DI-Connect-Metrics/TrainingReadinessDTO_*.json", "readiness", result)
 	total := 0
-	for _, rec := range records {
+	for pos, rec := range records {
 		if rec.CalendarDate == "" {
 			continue
 		}
@@ -605,8 +637,7 @@ func (s *StepsImporter) importTrainingReadiness(ctx context.Context, params Impo
 		}
 
 		if err := params.DB.UpsertHealthReadinessScore(ctx, r); err != nil {
-			slog.Warn("garmin health: upsert readiness score failed", "date", rec.CalendarDate, "error", err)
-			result.Errors = append(result.Errors, "upsert readiness "+rec.CalendarDate+": "+err.Error())
+			pos.fail(result, "readiness", err)
 			continue
 		}
 		total++
@@ -616,10 +647,10 @@ func (s *StepsImporter) importTrainingReadiness(ctx context.Context, params Impo
 }
 
 func (s *StepsImporter) importTrainingLoad(ctx context.Context, params ImportParams, result *ImportResult) int {
-	records := readJSONFiles[garminTrainingLoad](params.Source,
-		"DI_CONNECT/DI-Connect-Metrics/MetricsAcuteTrainingLoad_*.json", "training load", result)
+	records := readJSONFiles[garminTrainingLoad](ctx, params.Source,
+		"DI_CONNECT/DI-Connect-Metrics/MetricsAcuteTrainingLoad_*.json", "training_load", result)
 	total := 0
-	for _, rec := range records {
+	for pos, rec := range records {
 		if rec.CalendarDate == 0 {
 			continue
 		}
@@ -637,8 +668,7 @@ func (s *StepsImporter) importTrainingLoad(ctx context.Context, params ImportPar
 		}
 
 		if err := params.DB.UpsertHealthTrainingLoad(ctx, load); err != nil {
-			slog.Warn("garmin health: upsert training load failed", "date", calDate, "error", err)
-			result.Errors = append(result.Errors, "upsert training load "+calDate+": "+err.Error())
+			pos.fail(result, "training_load", err)
 			continue
 		}
 		total++
@@ -648,10 +678,10 @@ func (s *StepsImporter) importTrainingLoad(ctx context.Context, params ImportPar
 }
 
 func (s *StepsImporter) importFitnessAge(ctx context.Context, params ImportParams, result *ImportResult) int {
-	records := readJSONFiles[garminFitnessAge](params.Source,
-		"DI_CONNECT/DI-Connect-Wellness/*_fitnessAgeData.json", "fitnessAge", result)
+	records := readJSONFiles[garminFitnessAge](ctx, params.Source,
+		"DI_CONNECT/DI-Connect-Wellness/*_fitnessAgeData.json", "fitness_age", result)
 	total := 0
-	for _, rec := range records {
+	for pos, rec := range records {
 		if rec.AsOfDateGmt == "" || rec.CurrentBioAge <= 0 {
 			continue
 		}
@@ -668,8 +698,7 @@ func (s *StepsImporter) importFitnessAge(ctx context.Context, params ImportParam
 			SourceType:   "garmin",
 		}
 		if err := params.DB.UpsertHealthFitnessAge(ctx, fa); err != nil {
-			slog.Warn("garmin health: upsert fitness age failed", "date", calDate, "error", err)
-			result.Errors = append(result.Errors, "upsert fitness age "+calDate+": "+err.Error())
+			pos.fail(result, "fitness_age", err)
 			continue
 		}
 		total++
@@ -681,20 +710,30 @@ func (s *StepsImporter) importFitnessAge(ctx context.Context, params ImportParam
 func (s *StepsImporter) importHydration(ctx context.Context, params ImportParams, result *ImportResult) int {
 	// Per-day valueInML entries are aggregated and saved to health_daily_summary.hydration_ml.
 	// Only entries with valueInML > 0 (actual intake, not sweat-loss) are counted.
-	records := readJSONFiles[garminHydrationLog](params.Source,
+	records := readJSONFiles[garminHydrationLog](ctx, params.Source,
 		"DI_CONNECT/DI-Connect-Aggregator/HydrationLogFile_*.json", "hydration", result)
 
-	hydrationByDate := map[string]float64{}
-	for _, rec := range records {
+	type dayTotal struct {
+		first healthPosition
+		ml    float64
+	}
+	hydrationByDate := map[string]*dayTotal{}
+	var days []string
+	for pos, rec := range records {
 		if rec.CalendarDate == "" || rec.ValueInML <= 0 {
 			continue
 		}
-		hydrationByDate[rec.CalendarDate] += rec.ValueInML
+		if hydrationByDate[rec.CalendarDate] == nil {
+			hydrationByDate[rec.CalendarDate] = &dayTotal{first: pos}
+			days = append(days, rec.CalendarDate)
+		}
+		hydrationByDate[rec.CalendarDate].ml += rec.ValueInML
 	}
 
 	total := 0
-	for calDate, totalML := range hydrationByDate {
-		ml := totalML
+	for _, calDate := range days {
+		day := hydrationByDate[calDate]
+		pos, ml := day.first, day.ml
 		summary := &model.HealthDailySummary{
 			UserID:       params.UserID,
 			CalendarDate: calDate,
@@ -702,8 +741,7 @@ func (s *StepsImporter) importHydration(ctx context.Context, params ImportParams
 			SourceType:   "garmin",
 		}
 		if err := params.DB.UpsertHealthDailySummary(ctx, summary); err != nil {
-			slog.Warn("garmin health: upsert hydration failed", "date", calDate, "error", err)
-			result.Errors = append(result.Errors, "upsert hydration "+calDate+": "+err.Error())
+			pos.fail(result, "hydration", err)
 			continue
 		}
 		total++

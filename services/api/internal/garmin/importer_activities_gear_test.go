@@ -78,7 +78,7 @@ func TestLoadGearActivityAssignmentsGroupedObject(t *testing.T) {
 		}
 	}]`)
 
-	assignments, complete := loadGearActivityAssignments(src)
+	assignments, complete := loadGearActivityAssignments(src, &ImportResult{})
 	if !complete {
 		t.Fatalf("complete = false, want true for well-formed grouped object")
 	}
@@ -118,7 +118,7 @@ func TestLoadGearActivityAssignmentsLegacyArray(t *testing.T) {
 		]
 	}]`)
 
-	assignments, complete := loadGearActivityAssignments(src)
+	assignments, complete := loadGearActivityAssignments(src, &ImportResult{})
 	if !complete {
 		t.Fatalf("complete = false, want true for well-formed legacy array")
 	}
@@ -141,7 +141,7 @@ func TestLoadGearActivityAssignmentsMalformedAndEmpty(t *testing.T) {
 				]
 			}
 		}]`)
-		assignments, complete := loadGearActivityAssignments(src)
+		assignments, complete := loadGearActivityAssignments(src, &ImportResult{})
 		if complete {
 			t.Fatal("complete = true, want false when an entry misses activityId")
 		}
@@ -157,7 +157,7 @@ func TestLoadGearActivityAssignmentsMalformedAndEmpty(t *testing.T) {
 				"not-a-pk": [{"activityId": 5000002}]
 			}
 		}]`)
-		_, complete := loadGearActivityAssignments(src)
+		_, complete := loadGearActivityAssignments(src, &ImportResult{})
 		if complete {
 			t.Fatal("complete = true, want false when gearPk cannot be determined")
 		}
@@ -168,7 +168,7 @@ func TestLoadGearActivityAssignmentsMalformedAndEmpty(t *testing.T) {
 			"gearDTOS": [],
 			"gearActivityDTOs": {"1001": "unexpected"}
 		}]`)
-		_, complete := loadGearActivityAssignments(src)
+		_, complete := loadGearActivityAssignments(src, &ImportResult{})
 		if complete {
 			t.Fatal("complete = true, want false for non-array group value")
 		}
@@ -179,7 +179,7 @@ func TestLoadGearActivityAssignmentsMalformedAndEmpty(t *testing.T) {
 			"gearDTOS": [],
 			"gearActivityDTOs": "unexpected"
 		}]`)
-		_, complete := loadGearActivityAssignments(src)
+		_, complete := loadGearActivityAssignments(src, &ImportResult{})
 		if complete {
 			t.Fatal("complete = true, want false for scalar gearActivityDTOs")
 		}
@@ -190,7 +190,7 @@ func TestLoadGearActivityAssignmentsMalformedAndEmpty(t *testing.T) {
 			"gearDTOS": [{"gearPk": 1001, "uuid": "11111111-1111-1111-1111-111111111111"}],
 			"gearActivityDTOs": {"1001": []}
 		}]`)
-		assignments, complete := loadGearActivityAssignments(src)
+		assignments, complete := loadGearActivityAssignments(src, &ImportResult{})
 		if !complete {
 			t.Fatal("complete = false, want true for empty group")
 		}
@@ -260,7 +260,7 @@ func TestResolveGarminActivityGearFromGroupedAssignments(t *testing.T) {
 		}
 	}]`)
 
-	assignments, complete := loadGearActivityAssignments(assignSrc)
+	assignments, complete := loadGearActivityAssignments(assignSrc, &ImportResult{})
 	if !complete {
 		t.Fatalf("loadGearActivityAssignments complete = false, want true")
 	}
@@ -354,7 +354,7 @@ func TestGarminGearAndAssignmentsReadAllFilesAndTrimUUID(t *testing.T) {
 		t.Fatalf("FindGearIDByGarminID second file: %v", err)
 	}
 
-	assignments, complete := loadGearActivityAssignments(src)
+	assignments, complete := loadGearActivityAssignments(src, &ImportResult{})
 	if !complete {
 		t.Fatal("complete = false, want true")
 	}

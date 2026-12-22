@@ -10,6 +10,8 @@ import (
 	"syscall"
 
 	"github.com/fsnotify/fsnotify"
+
+	"github.com/skadia-app/skadia/services/api/internal/importdiag"
 )
 
 // newFileWatch creates the kernel watch instance. Tests replace it to simulate
@@ -87,9 +89,9 @@ func (s *sharedWatch) remove(dir string) {
 	case err == nil:
 	case errors.Is(err, fsnotify.ErrNonExistentWatch), errors.Is(err, syscall.EINVAL):
 		// The directory was deleted or moved and its watch already ended.
-		slog.Debug("hotfolder: watch already gone", "dir", dir, "error", err)
+		slog.Debug("hotfolder: watch already gone", "reason", importdiag.LogReason(err))
 	default:
-		slog.Warn("hotfolder: unwatch failed", "dir", dir, "error", err)
+		slog.Warn("hotfolder: unwatch failed", "reason", importdiag.LogReason(err))
 	}
 }
 
@@ -107,7 +109,7 @@ func (s *sharedWatch) close() {
 	clear(s.routes)
 	s.mu.Unlock()
 	if err := s.fsw.Close(); err != nil {
-		slog.Warn("hotfolder: closing file watch failed", "error", err)
+		slog.Warn("hotfolder: closing file watch failed", "reason", importdiag.LogReason(err))
 	}
 	s.wg.Wait()
 }
@@ -134,11 +136,11 @@ func (s *sharedWatch) dispatch() {
 			if errors.Is(err, fsnotify.ErrEventOverflow) {
 				// The kernel dropped events of unknown directories. Files
 				// that arrived meanwhile would wait for the next restart.
-				slog.Error("hotfolder: file events were lost, rescanning all hot folders", "error", err)
+				slog.Error("hotfolder: file events were lost, rescanning all hot folders", "reason", importdiag.LogReason(err))
 				s.rescanAll()
 				continue
 			}
-			slog.Error("hotfolder watcher error", "error", err)
+			slog.Error("hotfolder watcher error", "reason", importdiag.LogReason(err))
 		}
 	}
 }

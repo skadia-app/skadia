@@ -188,8 +188,8 @@ func TestSingleZipImportRejectsActiveArtifactBudgetBeforeArtifactWrite(t *testin
 	if w.Code != http.StatusRequestEntityTooLarge {
 		t.Fatalf("DataImport status = %d body=%s", w.Code, w.Body.String())
 	}
-	if store.createWriterCalls != 0 {
-		t.Fatalf("artifact writer calls = %d, want 0 before quota admission", store.createWriterCalls)
+	if store.createWriterCalls.Load() != 0 {
+		t.Fatalf("artifact writer calls = %d, want 0 before quota admission", store.createWriterCalls.Load())
 	}
 }
 
@@ -583,7 +583,7 @@ func TestExpiredImportArtifactCleanupKeepsMetadataWhenDeleteFails(t *testing.T) 
 	pool := testdb.Open(t)
 	userID := createArtifactExportUser(t, pool)
 	jobID, store, ref := expiredImportArtifactJobForTest(t, ctx, pool, userID)
-	store.failDeletePrefix = true
+	store.failDeletePrefix.Store(true)
 
 	h := &Handler{DB: &database.DB{Pool: pool}, ArtifactStore: store}
 	if err := h.cleanupStaleImportJobs(ctx); err != nil {

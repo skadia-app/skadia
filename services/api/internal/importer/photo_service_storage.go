@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/skadia-app/skadia/services/api/internal/event"
+	"github.com/skadia-app/skadia/services/api/internal/importdiag"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/shadowfs"
 )
@@ -54,7 +55,7 @@ func (s *Service) deleteStoredPhotoOriginal(ctx context.Context, userID, fileID,
 	if err := runQueuedPhotoCleanup(ctx, func(cleanupCtx context.Context) error {
 		return s.ShadowFS.Delete(cleanupCtx, userID, fileID)
 	}); err != nil {
-		slog.Warn("importer: ShadowFS.Delete stored photo failed", "file_id", fileID, "reason", reason, "err", err)
+		slog.Warn("importer: ShadowFS.Delete stored photo failed", "file_id", fileID, "operation", reason, "reason", importdiag.LogReason(err))
 	}
 }
 
@@ -103,7 +104,7 @@ func (s *Service) archivePreviousPhotoDerivatives(ctx context.Context, userID, p
 		}
 		return s.archivePhotoDerivativeRows(ctx, rows, userID, replacementID)
 	}); err != nil {
-		slog.Warn("importer: archive replaced photo derivatives failed", "photo_id", photoID, "file_type", fileType, "err", err)
+		slog.Warn("importer: archive replaced photo derivatives failed", "photo_id", photoID, "file_type", fileType, "reason", importdiag.LogReason(err))
 	}
 }
 
@@ -139,6 +140,6 @@ func (s *Service) publishPhotoEmbed(userID, photoID, fileID, contentType string,
 		VideoClipFrames: clipFrames,
 	}
 	if err := s.PhotoEmbedPublisher.PublishPhotoEmbed(ev); err != nil {
-		slog.Warn("importer: publish photo embed event failed", "photo_id", photoID, "err", err)
+		slog.Warn("importer: publish photo embed event failed", "photo_id", photoID, "reason", importdiag.LogReason(err))
 	}
 }

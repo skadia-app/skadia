@@ -11,6 +11,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/automation"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/enrichment"
+	"github.com/skadia-app/skadia/services/api/internal/importdiag"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
@@ -47,7 +48,7 @@ func (s *Service) abortGearImport(ctx context.Context, userID, activityID string
 	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
 	if err := s.DB.FinishRuleGearImport(cleanup, userID, activityID, false); err != nil {
-		slog.Error("finish aborted gear import", "activity_id", activityID, "error", err)
+		slog.Error("finish aborted gear import", "activity_id", activityID, "reason", importdiag.LogReason(err))
 	}
 }
 
@@ -86,7 +87,7 @@ func (s *Service) afterImportRules(ctx context.Context, before *model.Activity, 
 		d := *data
 		d.IsVirtual = a.IsVirtual
 		if err := enrichment.RefreshImportLight(ctx, s.DB, a.ID, &d); err != nil {
-			slog.Warn("update light after import rule", "activity_id", a.ID, "error", err)
+			slog.Warn("update light after import rule", "activity_id", a.ID, "reason", importdiag.LogReason(err))
 		} else {
 			ready = append(ready, "light")
 		}
@@ -125,10 +126,10 @@ func (s *Service) matchImported(ctx context.Context, a *model.Activity) error {
 		slog.Warn("no segment matcher configured", "activity_id", a.ID)
 	}
 	if matchErr != nil {
-		slog.Warn("segment matching failed", "activity_id", a.ID, "error", matchErr)
+		slog.Warn("segment matching failed", "activity_id", a.ID, "reason", importdiag.LogReason(matchErr))
 	}
 	if lapErr != nil {
-		slog.Warn("lap detection failed", "activity_id", a.ID, "error", lapErr)
+		slog.Warn("lap detection failed", "activity_id", a.ID, "reason", importdiag.LogReason(lapErr))
 	}
 	return nil
 }
@@ -141,7 +142,7 @@ func (s *Service) deriveImported(ctx context.Context, a *model.Activity, data *m
 	d.HasGPS, d.IsVirtual = a.HasGPS, a.IsVirtual
 	locationErr := enrichment.RefreshImportLocations(ctx, s.DB, user, id, &d, s.Stage1Deps)
 	if locationErr != nil {
-		slog.Warn("import location lookup failed", "activity_id", id, "error", locationErr)
+		slog.Warn("import location lookup failed", "activity_id", id, "reason", importdiag.LogReason(locationErr))
 	} else if err := s.DB.SetRuleSourcesUnavailable(ctx, user, id, false, "geo"); err != nil {
 		return nil, err
 	}
@@ -156,19 +157,19 @@ func (s *Service) deriveImported(ctx context.Context, a *model.Activity, data *m
 			err = enrichment.RunStreamEnrichment(ctx, s.DB, user, id, stream)
 		}
 		if err != nil {
-			slog.Warn("import stream enrichment failed", "activity_id", id, "error", err)
+			slog.Warn("import stream enrichment failed", "activity_id", id, "reason", importdiag.LogReason(err))
 		}
 		geoErr := enrichment.RunImportGeo(ctx, s.DB, user, id, a.SportType, a.IsVirtual, s.graphReader())
 		countriesErr := s.DB.RefreshActivityVisitedCountries(ctx, id)
 		if err := errors.Join(geoErr, countriesErr); err != nil {
-			slog.Warn("import geo failed", "activity_id", id, "error", err)
+			slog.Warn("import geo failed", "activity_id", id, "reason", importdiag.LogReason(err))
 		}
 	} else if err := s.DB.RefreshActivityVisitedCountries(ctx, id); err != nil {
-		slog.Warn("refresh visited countries", "activity_id", id, "error", err)
+		slog.Warn("refresh visited countries", "activity_id", id, "reason", importdiag.LogReason(err))
 	}
 	if initial {
 		if err := enrichment.RunAutoTitle(ctx, s.DB, user, id); err != nil {
-			slog.Warn("generate import title", "activity_id", id, "error", err)
+			slog.Warn("generate import title", "activity_id", id, "reason", importdiag.LogReason(err))
 		}
 	}
 	a, err := s.reloadImported(ctx, user, id)
@@ -180,7 +181,7 @@ func (s *Service) deriveImported(ctx context.Context, a *model.Activity, data *m
 			return nil, err
 		}
 		if err := enrichment.RefreshImportWeather(ctx, s.DB, user, id, &d, s.Stage1Deps); err != nil {
-			slog.Warn("import weather failed", "activity_id", id, "error", err)
+			slog.Warn("import weather failed", "activity_id", id, "reason", importdiag.LogReason(err))
 		} else if err := s.DB.SetRuleSourcesUnavailable(ctx, user, id, false, "weather"); err != nil {
 			return nil, err
 		}
@@ -198,7 +199,7 @@ func (s *Service) deriveImported(ctx context.Context, a *model.Activity, data *m
 			moving = *a.MovingTimeS
 		}
 		if err := s.PMC.ComputeActivityTSS(ctx, user, id, sportID, subSportID, moving, a.AvgPowerW, a.AvgHeartRate, a.DistanceM, a.StartedAt); err != nil {
-			slog.Warn("compute import training load", "activity_id", id, "error", err)
+			slog.Warn("compute import training load", "activity_id", id, "reason", importdiag.LogReason(err))
 		}
 	}
 	if err := s.matchImported(ctx, a); err != nil {

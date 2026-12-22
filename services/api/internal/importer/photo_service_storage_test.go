@@ -161,7 +161,7 @@ func TestPhotoOriginalCleanupBoundsDetachedWork(t *testing.T) {
 			return nil // Some storage paths commit before physical cleanup fails.
 		}}
 		(&Service{ShadowFS: fs}).deleteStoredPhotoOriginal(ctx, "user-a", "file-a", "rollback")
-		if !strings.Contains(logs.String(), context.DeadlineExceeded.Error()) {
+		if !strings.Contains(logs.String(), "reason=timeout") {
 			t.Fatalf("expired original cleanup was not reported: %s", logs.String())
 		}
 	})

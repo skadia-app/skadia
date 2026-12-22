@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { ApiError } from '@/api/client'
 import type { FusionQueueResponse, FusionQueueEntry } from '@/api/importWizard'
 import { ImportSourcePanel, type ImportSource, type KomootImportSelection } from './ImportPage'
 
@@ -485,6 +486,60 @@ describe.each(['garmin', 'strava', 'komoot'] as const)('%s job polling', source 
   }
 
   if (source !== 'komoot') {
+    it('clears the current item and logs the same counter again after a module transition', async () => {
+      const current = { ...importJob('running'), current_module: '4/8' }
+      readJob
+        .mockResolvedValueOnce(importJob('running'))
+        .mockResolvedValueOnce(current)
+        .mockResolvedValueOnce({ ...current, current_module: '' })
+        .mockResolvedValue(current)
+      mountImportSource(source)
+      await advance(2000)
+      expect(screen.getAllByText('4/8')).toHaveLength(2)
+      await advance(2000)
+      expect(screen.getAllByText('4/8')).toHaveLength(1)
+      await advance(2000)
+      expect(screen.getAllByText('4/8')).toHaveLength(3)
+    })
+
+    it('explains expired uploads without disclosing the server response', async () => {
+      readJob.mockResolvedValueOnce(importJob('running')).mockResolvedValue(importJob('completed'))
+      const panel = mountImportSource(source)
+      await advance(2000)
+      fireEvent.click(screen.getByRole('button', { name: /Neuen Import starten/ }))
+      startJob.mockRejectedValueOnce(new ApiError(400, 'private response', { code: 'import_upload_unavailable' }))
+      await startFromWizard(source, panel.container)
+      expect(screen.getByText(/Lade den Export erneut hoch/)).toBeInTheDocument()
+      expect(panel.container.textContent).not.toContain('private response')
+      fireEvent.click(screen.getByRole('button', { name: /Neuen Import starten/ }))
+      startJob.mockResolvedValue({ job_id: 'retry' })
+      await startFromWizard(source, panel.container)
+      expect(startJob).toHaveBeenCalledTimes(2)
+      expect(localStorage.getItem(`skadia-import-job-${source}`)).toBe(JSON.stringify({ jobId: 'retry' }))
+    })
+
+    it.each(['completed', 'failed'] as const)(
+      'localizes %s job diagnostics and suppresses unsafe details',
+      async status => {
+        const job = {
+          ...importJob(status),
+          errors: [
+            'health/health sleep file 1 record 2 (sleep_start): invalid timestamp format',
+            'activities/activity row 3 (fit): file too large',
+            'gear/gear file 7 (json): file too large',
+            'activities/activity row 4 (secret): private response',
+          ],
+        }
+        readJob.mockResolvedValueOnce(importJob('running')).mockResolvedValue(job)
+        const panel = mountImportSource(source)
+        await advance(2000)
+        expect(panel.container.textContent).toMatch(/Schlaf.*Datei 1.*Datensatz 2.*Schlafbeginn.*Ungültiges Zeitformat/)
+        expect(panel.container.textContent).toMatch(/Zeile 3.*FIT.*Datei zu groß/)
+        expect(panel.container.textContent).toMatch(/Datei 7.*JSON.*Datei zu groß/)
+        expect(panel.container.textContent).not.toMatch(/secret|private response|invalid timestamp|file too large/)
+      },
+    )
+
     it.each(['success', 'failure'] as const)(
       'ignores an old fusion lookup %s after the next job completes',
       async outcome => {

@@ -13,6 +13,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/event"
 	"github.com/skadia-app/skadia/services/api/internal/gdprartifacts"
 	"github.com/skadia-app/skadia/services/api/internal/handler"
+	"github.com/skadia-app/skadia/services/api/internal/importdiag"
 	"github.com/skadia-app/skadia/services/api/internal/importer"
 	"github.com/skadia-app/skadia/services/api/internal/middleware"
 	"github.com/skadia-app/skadia/services/api/internal/model"
@@ -88,7 +89,7 @@ func newShadowFSConfig(cfg *config.Config) *shadowfs.ShadowFSConfig {
 			HotfolderPath:    cfg.HotfolderPath,
 			HotfolderEnabled: cfg.HotfolderEnabled,
 		}
-		slog.Info("shadow file system configured", "base_path", cfg.ShadowFSBasePath)
+		slog.Info("shadow file system configured")
 	}
 	return shadowFSCfg
 }
@@ -112,7 +113,7 @@ func wireImporter(h *handler.Handler, cfg *config.Config, settingsStore *setting
 			FileID:     fileID,
 		})
 		if refreshErr != nil {
-			slog.Warn("activity file path refresh after import failed", "activity_id", activityID, "file_id", fileID, "error", refreshErr)
+			slog.Warn("activity file path refresh after import failed", "activity_id", activityID, "file_id", fileID, "reason", importdiag.LogReason(refreshErr))
 			return
 		}
 		if refreshed {

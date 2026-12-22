@@ -24,11 +24,12 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/importdiag"
 	"github.com/skadia-app/skadia/services/api/internal/settings"
 )
 
-var ErrQuotaExceeded = errors.New("shadowfs: storage quota exceeded")
-var ErrStorageMaintenance = errors.New("shadowfs: storage maintenance active")
+var ErrQuotaExceeded = importdiag.ErrQuotaExceeded
+var ErrStorageMaintenance = importdiag.ErrStorageMaintenance
 
 // UnifiedShadowFS implements ShadowFS with per-file backend dispatch.
 // Replaces LocalShadowFS + S3ShadowFS.
@@ -194,7 +195,7 @@ func (u *UnifiedShadowFS) effectiveMaxUserBytes(ctx context.Context) int64 {
 				return n
 			}
 			slog.WarnContext(ctx, "shadowfs: ignoring invalid live storage quota",
-				"value", cs.Value, "source", cs.Source, "error", err)
+				"reason", importdiag.SafeErrorReason(err))
 		}
 	}
 	return u.maxUserBytes
@@ -261,7 +262,7 @@ func (u *UnifiedShadowFS) getUserDirOrFallback(ctx context.Context, userID strin
 	if err == nil {
 		return dir
 	}
-	slog.Warn("shadowfs: getUserDir failed, falling back to userID", "userID", userID, "err", err)
+	slog.Warn("shadowfs: getUserDir failed, falling back to userID", "userID", userID, "reason", importdiag.LogReason(err))
 	return userID // User row gone (CASCADE) — fall back to UUID
 }
 
@@ -518,7 +519,7 @@ func (u *UnifiedShadowFS) PutStream(ctx context.Context, entry FileEntry, data i
 		// Cleanup written file on DB failure.
 		if delErr := be.Delete(ctx, storagePath, opts); delErr != nil {
 			slog.Error("shadowfs: cleanup after DB error failed",
-				"path", storagePath, "dbErr", err, "delErr", delErr)
+				"database_reason", importdiag.LogReason(err), "cleanup_reason", importdiag.LogReason(delErr))
 		}
 		return FileRecord{}, fmt.Errorf("shadowfs: insert user_files: %w", err)
 	}
@@ -527,11 +528,11 @@ func (u *UnifiedShadowFS) PutStream(ctx context.Context, entry FileEntry, data i
 	if entry.FileType != "thumb" && entry.FileType != "preview" && maxUserBytes > 0 && written > 0 {
 		used, qErr := u.diskUsageWithQuotaCredit(ctx, entry.UserID, entry.QuotaCreditFileID)
 		if qErr != nil {
-			slog.Warn("shadowfs: post-write quota check failed", "error", qErr)
+			slog.Warn("shadowfs: post-write quota check failed", "reason", importdiag.LogReason(qErr))
 		} else if used > maxUserBytes {
 			// Roll back: delete file + DB row.
 			if delErr := be.Delete(ctx, storagePath, opts); delErr != nil {
-				slog.Error("shadowfs: quota rollback delete failed", "path", storagePath, "err", delErr)
+				slog.Error("shadowfs: quota rollback delete failed", "file_id", rec.ID, "reason", importdiag.LogReason(delErr))
 			}
 			_, _ = u.pool.Exec(ctx, `DELETE FROM user_files WHERE id = $1`, rec.ID)
 			return FileRecord{}, fmt.Errorf("%w: post-write used %d > %d", ErrQuotaExceeded, used, maxUserBytes)
@@ -649,18 +650,18 @@ func (u *UnifiedShadowFS) deleteWithCleanup(ctx context.Context, userID, fileID 
 
 	be, err := u.backendFor(backend)
 	if err != nil {
-		slog.Warn("shadowfs: backend not available for cleanup", "backend", backend, "err", err)
+		slog.Warn("shadowfs: backend not available for cleanup", "file_id", fileID, "backend", backend, "reason", importdiag.LogReason(err))
 		return true, nil // DB record deleted, physical cleanup skipped
 	}
 
 	if delErr := be.Delete(ctx, storagePath, u.bucketOpts(fileType)); delErr != nil {
-		slog.Warn("shadowfs: physical delete failed; manual cleanup may be required", "path", storagePath, "err", delErr)
+		slog.Warn("shadowfs: physical delete failed; manual cleanup may be required", "file_id", fileID, "reason", importdiag.LogReason(delErr))
 		cleanupPending = true
 	}
 
 	if file.hasSidecar {
 		if err := deleteInlineCompanions(ctx, be, storagePath, fileType, u.bucketOpts(fileType)); err != nil {
-			slog.Warn("shadowfs: companion delete failed; manual cleanup may be required", "path", storagePath+".meta", "err", err)
+			slog.Warn("shadowfs: companion delete failed; manual cleanup may be required", "file_id", fileID, "reason", importdiag.LogReason(err))
 			cleanupPending = true
 		}
 	}
@@ -718,8 +719,7 @@ func (u *UnifiedShadowFS) Resolve(ctx context.Context, userID, fileID string) (R
 	case "s3":
 		s3be, ok := u.s3.(*S3Backend)
 		if !ok {
-			slog.Warn("shadowfs: S3 backend does not implement *S3Backend, presigning not available",
-				"file_id", fileID, "backend_type", fmt.Sprintf("%T", u.s3))
+			slog.Warn("shadowfs: S3 backend does not implement *S3Backend, presigning not available", "file_id", fileID, "backend_type", fmt.Sprintf("%T", u.s3))
 			return ResolvedFile{}, fmt.Errorf("shadowfs: S3 backend does not support presigning")
 		}
 		presigned, err := s3be.Presigner().PresignGetObject(ctx, &s3.GetObjectInput{
@@ -908,21 +908,21 @@ func (u *UnifiedShadowFS) StreamExportFiles(ctx context.Context, userID string, 
 			zipPath = "_versions/" + zipPath
 		}
 		if strings.Contains(zipPath, "..") || strings.HasPrefix(zipPath, "/") {
-			slog.Warn("shadowfs: skip suspicious path in zip", "path", zipPath)
+			slog.Warn("shadowfs: skip suspicious path in zip", "file_id", rec.ID)
 			failedPaths = append(failedPaths, zipPath)
 			continue
 		}
 
 		be, beErr := u.backendFor(rec.StorageBackend)
 		if beErr != nil {
-			slog.Warn("shadowfs: skip file in zip (backend unavailable)", "file_id", rec.ID, "err", beErr)
+			slog.Warn("shadowfs: skip file in zip (backend unavailable)", "file_id", rec.ID, "reason", importdiag.LogReason(beErr))
 			failedPaths = append(failedPaths, zipPath)
 			continue
 		}
 
 		rc, readErr := be.Read(ctx, rec.StoragePath, u.bucketOpts(rec.FileType))
 		if readErr != nil {
-			slog.Warn("shadowfs: skip file in zip", "file_id", rec.ID, "err", readErr)
+			slog.Warn("shadowfs: skip file in zip", "file_id", rec.ID, "reason", importdiag.LogReason(readErr))
 			failedPaths = append(failedPaths, zipPath)
 			continue
 		}
@@ -942,8 +942,7 @@ func (u *UnifiedShadowFS) StreamExportFiles(ctx context.Context, userID string, 
 			}
 			// A single corrupt/short file must NOT abort the entire export —
 			// otherwise one bad blob hides all subsequent files.
-			slog.Warn("shadowfs: zip copy failed, continuing with next file",
-				"file_id", rec.ID, "path", zipPath, "error", copyErr)
+			slog.Warn("shadowfs: zip copy failed, continuing with next file", "file_id", rec.ID, "reason", importdiag.LogReason(copyErr))
 			failedPaths = append(failedPaths, zipPath)
 			continue
 		}
@@ -961,7 +960,7 @@ func (u *UnifiedShadowFS) StreamExportFiles(ctx context.Context, userID string, 
 					Modified:  rec.UpdatedAt,
 				}, crc)
 				if cwErr != nil {
-					slog.Warn("shadowfs: write .meta companion failed", "path", zipPath+".meta", "error", cwErr)
+					slog.Warn("shadowfs: write .meta companion failed", "file_id", rec.ID, "reason", importdiag.LogReason(cwErr))
 					failedPaths = append(failedPaths, zipPath+".meta")
 				}
 				crc.Close()
@@ -1137,8 +1136,7 @@ func (u *UnifiedShadowFS) PutCompanion(ctx context.Context, userID, fileID, suff
 	if _, flagErr := u.pool.Exec(ctx,
 		`UPDATE user_files SET has_sidecar = true, updated_at = NOW() WHERE id = $1 AND user_id = $2`,
 		fileID, userID); flagErr != nil {
-		slog.Warn("shadowfs: companion written but has_sidecar flag update failed",
-			"file_id", fileID, "error", flagErr)
+		slog.Warn("shadowfs: companion written but has_sidecar flag update failed", "file_id", fileID, "reason", importdiag.LogReason(flagErr))
 	}
 	return nil
 }

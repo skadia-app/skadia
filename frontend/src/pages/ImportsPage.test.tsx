@@ -132,6 +132,22 @@ describe('ImportsPage', () => {
     })
   })
 
+  it('localizes import history and never repeats free-form errors', async () => {
+    const entries = [
+      makeLogEntry({ source_platform: 'hotfolder', status: 'error', error_msg: 'storage quota exceeded' }),
+      makeLogEntry({ id: 'log-2', source_platform: 'url', status: 'error', error_msg: 'private response' }),
+    ]
+    mocks.getImports.mockResolvedValue({ entries, total: entries.length })
+    const user = userEvent.setup()
+    const { container } = renderImportsPage('/imports?view=history')
+    for (const button of await screen.findAllByRole('button', { name: 'Fehlermeldung anzeigen' })) {
+      await user.click(button)
+    }
+    expect(container.textContent).toContain('Speicherkontingent überschritten')
+    expect(container.textContent).toContain('Verarbeitung fehlgeschlagen')
+    expect(container.textContent).not.toContain('private response')
+  })
+
   it('opens the unresolved tab by default when manual review items are pending', async () => {
     mocks.fetchImportQueueCount.mockResolvedValue(1)
     mocks.fetchImportQueue.mockResolvedValue([reviewItem])

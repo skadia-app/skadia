@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"strings"
+
 	"testing"
 
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
@@ -53,8 +53,8 @@ func TestGetImports_ImportTypeQueryParam(t *testing.T) {
 	if resp.Total != 1 || len(resp.Entries) != 1 {
 		t.Fatalf("want 1 photo entry, got total=%d len=%d", resp.Total, len(resp.Entries))
 	}
-	if !strings.Contains(resp.Entries[0].Filename, "img.jpg") {
-		t.Fatalf("want img.jpg, got %s", resp.Entries[0].Filename)
+	if resp.Entries[0].ImportType == nil || *resp.Entries[0].ImportType != photoType || resp.Entries[0].Filename != "" {
+		t.Fatalf("wrong type or unexpected filename %q", resp.Entries[0].Filename)
 	}
 }
 
@@ -102,8 +102,8 @@ func TestGetImports_UnknownIsNullFilter(t *testing.T) {
 	if resp.Total != 1 || len(resp.Entries) != 1 {
 		t.Fatalf("want 1 null-type entry, got total=%d len=%d", resp.Total, len(resp.Entries))
 	}
-	if !strings.Contains(resp.Entries[0].Filename, "noType.fit") {
-		t.Fatalf("want noType.fit, got %s", resp.Entries[0].Filename)
+	if resp.Entries[0].ImportType != nil || resp.Entries[0].Filename != "" {
+		t.Fatalf("wrong type or unexpected filename %q", resp.Entries[0].Filename)
 	}
 }
 

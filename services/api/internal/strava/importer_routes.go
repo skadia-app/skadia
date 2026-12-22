@@ -2,10 +2,12 @@ package strava
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
 	"github.com/skadia-app/skadia/services/api/internal/importer"
+	"github.com/skadia-app/skadia/services/api/internal/importutil"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	sporttax "github.com/skadia-app/skadia/services/api/internal/sport"
 )
@@ -62,10 +64,14 @@ func (i *RoutesImporter) Import(ctx context.Context, p ImportParams) (*ImportRes
 	}
 
 	result := &ImportResult{}
+	total := len(rows) - 1
 
-	for _, row := range rows[1:] {
+	for idx, row := range rows[1:] {
 		if ctx.Err() != nil {
 			break
+		}
+		if p.OnProgress != nil {
+			p.OnProgress(idx+1, total, fmt.Sprintf("routes: %d/%d", idx+1, total))
 		}
 		if len(row) == 0 {
 			continue
@@ -82,7 +88,7 @@ func (i *RoutesImporter) Import(ctx context.Context, p ImportParams) (*ImportRes
 			continue
 		}
 
-		tracker := p.DB.NewImportTracker(ctx, p.UserID, "strava", gpxFile, nil, batchIDPtr, model.ImportTypeRoute)
+		tracker := p.DB.NewImportTracker(ctx, p.UserID, "strava", "", nil, batchIDPtr, model.ImportTypeRoute)
 		tracker.Processing(ctx)
 
 		gpxPath := gpxFile
@@ -94,15 +100,20 @@ func (i *RoutesImporter) Import(ctx context.Context, p ImportParams) (*ImportRes
 		}
 		gpxBytes, err := p.Source.ReadFile(gpxPath)
 		if err != nil {
-			result.Errors = append(result.Errors, fmt.Sprintf("read gpx %s: %v", gpxPath, err))
-			tracker.Error(ctx, err)
+			reason := importutil.SafeErrorReason(err)
+			result.Errors = append(result.Errors, fmt.Sprintf("route row %d (gpx): %s", idx+1, reason))
+			tracker.Error(ctx, errors.New(reason))
 			continue
 		}
 
 		geojson, distM, elevGain, elevLoss, err := importer.GPXToGeoJSON(gpxBytes)
 		if err != nil || geojson == "" {
-			result.Errors = append(result.Errors, fmt.Sprintf("parse gpx %s: %v", gpxPath, err))
-			tracker.Error(ctx, err)
+			reason := importutil.SafeErrorReason(err)
+			if reason == "" {
+				reason = "invalid format"
+			}
+			result.Errors = append(result.Errors, fmt.Sprintf("route row %d (gpx): %s", idx+1, reason))
+			tracker.Error(ctx, errors.New(reason))
 			continue
 		}
 
@@ -120,8 +131,9 @@ func (i *RoutesImporter) Import(ctx context.Context, p ImportParams) (*ImportRes
 			settings.RouteDuplicateLengthDiffKm,
 		)
 		if err != nil {
-			result.Errors = append(result.Errors, fmt.Sprintf("dup check %s: %v", name, err))
-			tracker.Error(ctx, err)
+			reason := importutil.SafeErrorReason(err)
+			result.Errors = append(result.Errors, fmt.Sprintf("route row %d: %s", idx+1, reason))
+			tracker.Error(ctx, errors.New(reason))
 			continue
 		}
 		if dup != nil {
@@ -152,8 +164,9 @@ func (i *RoutesImporter) Import(ctx context.Context, p ImportParams) (*ImportRes
 			SourceID:           &sid,
 		})
 		if err != nil {
-			result.Errors = append(result.Errors, fmt.Sprintf("create route %s: %v", name, err))
-			tracker.Error(ctx, err)
+			reason := importutil.SafeErrorReason(err)
+			result.Errors = append(result.Errors, fmt.Sprintf("route row %d: %s", idx+1, reason))
+			tracker.Error(ctx, errors.New(reason))
 			continue
 		}
 		tracker.Completed(ctx, "")

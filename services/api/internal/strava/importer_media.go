@@ -2,6 +2,7 @@ package strava
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -25,11 +26,7 @@ func (m *MediaImporter) Description() string { return "Fotos aus dem media/-Verz
 func (m *MediaImporter) Priority() int       { return 50 }
 
 func (m *MediaImporter) Detect(src ExportSource) (bool, int, error) {
-	rows, err := src.ReadCSV("media.csv")
-	if err != nil || len(rows) < 2 {
-		return false, 0, nil
-	}
-	return true, len(rows) - 1, nil
+	return detectCSV(src, "media.csv")
 }
 
 func (m *MediaImporter) Import(ctx context.Context, params ImportParams) (*ImportResult, error) {
@@ -37,7 +34,9 @@ func (m *MediaImporter) Import(ctx context.Context, params ImportParams) (*Impor
 
 	rows, err := params.Source.ReadCSV("media.csv")
 	if err != nil {
-		slog.Warn("strava media: cannot read media.csv", "error", err)
+		reason := importutil.SafeErrorReason(err)
+		slog.Warn("strava media: cannot read media.csv", "reason", importutil.LogReason(err))
+		result.Errors = append(result.Errors, "media file 1 (csv): "+reason)
 		return result, nil
 	}
 	if len(rows) < 2 {
@@ -62,32 +61,34 @@ func (m *MediaImporter) Import(ctx context.Context, params ImportParams) (*Impor
 			break
 		}
 
+		if params.OnProgress != nil {
+			params.OnProgress(i+1, total, fmt.Sprintf("media: %d/%d", i+1, total))
+		}
+
 		relPath := colVal(row, hdr["Medien-Dateiname"])
 		if relPath == "" {
 			result.Skipped++
 			continue
 		}
 
-		if params.OnProgress != nil {
-			params.OnProgress(i+1, total, fmt.Sprintf("media: %d/%d %s", i+1, total, filepath.Base(relPath)))
-		}
-
+		mediaFmt := importutil.FileFormatFromName(relPath)
 		data, err := params.Source.ReadFile(relPath)
-		if err != nil {
-			slog.Warn("strava media: cannot read photo", "file", relPath, "error", err)
-			result.Skipped++
-			continue
-		}
-
-		// Detect content type from file bytes + extension fallback.
+		// Keep failed reads visible in the owner's history. If reading fails,
+		// the extension still distinguishes a video from a photo.
 		contentType := detectMediaContentType(data, relPath)
 		isVideo := isVideoContentType(contentType)
-
 		importType := model.ImportTypePhoto
 		if isVideo {
 			importType = model.ImportTypeVideo
 		}
-		tracker := params.DB.NewImportTracker(ctx, params.UserID, "strava", filepath.Base(relPath), nil, batchIDPtr, importType)
+		tracker := params.DB.NewImportTracker(ctx, params.UserID, "strava", "", nil, batchIDPtr, importType)
+		if err != nil {
+			reason := importutil.SafeErrorReason(err)
+			slog.Warn("strava media: cannot read photo", "module", "media", "row", i+1, "format", mediaFmt, "reason", importutil.LogReason(err))
+			result.Errors = append(result.Errors, fmt.Sprintf("media row %d (%s): %s", i+1, mediaFmt, reason))
+			tracker.Error(ctx, err)
+			continue
+		}
 		tracker.Processing(ctx)
 
 		// EXIF: extract taken_at and GPS coords (only for images, not videos).
@@ -132,9 +133,10 @@ func (m *MediaImporter) Import(ctx context.Context, params ImportParams) (*Impor
 		if activityID != "" {
 			photoResult, processErr := params.ImportService.ProcessPhoto(ctx, params.UserID, activityID, data, photoMeta)
 			if processErr != nil {
-				slog.Warn("strava media: ProcessPhoto failed", "file", relPath, "error", processErr)
-				result.Errors = append(result.Errors, fmt.Sprintf("process %s: %s", relPath, processErr))
-				tracker.Error(ctx, processErr)
+				reason := importutil.SafeErrorReason(processErr)
+				slog.Warn("strava media: ProcessPhoto failed", "module", "media", "row", i+1, "format", mediaFmt, "reason", importutil.LogReason(processErr))
+				result.Errors = append(result.Errors, fmt.Sprintf("media row %d (%s): %s", i+1, mediaFmt, reason))
+				tracker.Error(ctx, errors.New(reason))
 				continue
 			}
 			switch photoResult.Status {
@@ -148,9 +150,10 @@ func (m *MediaImporter) Import(ctx context.Context, params ImportParams) (*Impor
 		} else {
 			orphanResult, orphanErr := params.ImportService.ProcessOrphanPhoto(ctx, params.UserID, data, photoMeta)
 			if orphanErr != nil {
-				slog.Warn("strava media: ProcessOrphanPhoto failed", "file", relPath, "error", orphanErr)
-				result.Errors = append(result.Errors, fmt.Sprintf("orphan %s: %s", relPath, orphanErr))
-				tracker.Error(ctx, orphanErr)
+				reason := importutil.SafeErrorReason(orphanErr)
+				slog.Warn("strava media: ProcessOrphanPhoto failed", "module", "media", "row", i+1, "format", mediaFmt, "reason", importutil.LogReason(orphanErr))
+				result.Errors = append(result.Errors, fmt.Sprintf("media row %d (%s): %s", i+1, mediaFmt, reason))
+				tracker.Error(ctx, errors.New(reason))
 				continue
 			}
 			switch orphanResult.Status {

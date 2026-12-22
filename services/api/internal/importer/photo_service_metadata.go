@@ -6,6 +6,7 @@ import (
 	"log/slog"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/importdiag"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
@@ -92,7 +93,7 @@ func (s *Service) enrichActivityPhotoMetadata(ctx context.Context, photoID, user
 		meta.TakenAt, meta.Lat, meta.Lng, locSrc,
 		photoID, userID,
 	); err != nil {
-		slog.Error("importer: enrich photo metadata failed", "photo", photoID, "err", err)
+		slog.Error("importer: enrich photo metadata failed", "photo", photoID, "reason", importdiag.LogReason(err))
 		return fmt.Errorf("enrich photo metadata in DB: %w", err)
 	}
 	return nil

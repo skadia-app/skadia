@@ -7,7 +7,8 @@ import { ConfigPhase, ScanResultsView, StepIndicator, type WizardPhase } from '.
 import { ExportImportProgress } from './ExportImportProgress'
 import { exportImportApi, type ExportImportJob, type ExportImportSource } from './exportImportApi'
 import { saveImportJob } from './importJobStorage'
-import { importCurrentModuleLabel } from './importLabels'
+import { importReasonLabel, importRequestReason, isImportUploadBusy } from '@/lib/importDiagnostics'
+import { importCurrentModuleLabel, importJobErrorLabel } from './importLabels'
 
 import { useImportJobLog } from './ImportJobLog'
 import { useImportJobCompletion, useImportJobReconnect } from './useImportJobLifecycle'
@@ -57,6 +58,7 @@ export function ExportImportPanel({ platform, pathImportEnabled, capsLoading }: 
   const [job, setJob] = useState<ExportImportJob | null>(null)
   const [importing, setImporting] = useState(false)
   const [importError, setImportError] = useState<string | null>(null)
+  const [uploadBusy, setUploadBusy] = useState(false)
   const { log, appendLog, clearLog } = useImportJobLog()
 
   const [fusionSummary, setFusionSummary] = useState<{ jobId: string; count: number } | null>(null)
@@ -66,17 +68,18 @@ export function ExportImportPanel({ platform, pathImportEnabled, capsLoading }: 
   useImportJobPolling(jobId, source.fetchJob, j => {
     setJob(j)
 
-    if (j.current_module && j.current_module !== lastModuleRef.current) {
-      lastModuleRef.current = j.current_module
-      appendLog(importCurrentModuleLabel(j.current_module, t))
-    }
+    const current = j.status === 'running' ? j.current_module : null
+    if (current && current !== lastModuleRef.current) appendLog(importCurrentModuleLabel(current, t))
+    lastModuleRef.current = current
 
     if (j.status === 'completed') {
       appendLog(t('importsPage.log.completedModules', { count: j.completed_modules }), 'completed')
     }
     if (j.status === 'failed') {
       appendLog(t('importsPage.log.importFailed'), 'error')
-      j.errors?.forEach(err => appendLog(t('importsPage.log.errorWithMessage', { message: err }), 'error'))
+      j.errors?.forEach(err =>
+        appendLog(t('importsPage.log.errorWithMessage', { message: importJobErrorLabel(err, t) }), 'error'),
+      )
     }
   })
 
@@ -121,7 +124,7 @@ export function ExportImportPanel({ platform, pathImportEnabled, capsLoading }: 
       setScanResult(result)
       // Phase stays "scan"; the user reviews results and continues explicitly.
     } catch (e) {
-      setScanError(e instanceof Error ? e.message : String(e))
+      setScanError(importReasonLabel(importRequestReason(e), t))
     } finally {
       setScanning(false)
     }
@@ -143,7 +146,7 @@ export function ExportImportPanel({ platform, pathImportEnabled, capsLoading }: 
       setImportOptions(prev => ({ ...prev, categories: cats }))
       setPhase('config')
     } catch (e) {
-      setScanError(e instanceof Error ? e.message : String(e))
+      setScanError(importReasonLabel(importRequestReason(e), t))
     } finally {
       setUploadStatus('idle')
     }
@@ -155,6 +158,7 @@ export function ExportImportPanel({ platform, pathImportEnabled, capsLoading }: 
     setPhase('import')
     setImporting(true)
     setImportError(null)
+    setUploadBusy(false)
     setJob(null)
     setJobId(null)
     clearLog()
@@ -183,12 +187,13 @@ export function ExportImportPanel({ platform, pathImportEnabled, capsLoading }: 
       setJobId(id)
       setImporting(true)
       clearLog()
-      appendLog(t('importsPage.log.jobStarted', { id: id.slice(0, 8) }))
+      appendLog(t('importsPage.status.running'))
 
       // Refresh the active-job indicator immediately.
       queryClient.invalidateQueries({ queryKey: ['active-jobs'] })
     } catch (e) {
-      setImportError(e instanceof Error ? e.message : String(e))
+      setImportError(importReasonLabel(importRequestReason(e), t))
+      setUploadBusy(isImportUploadBusy(e))
       setImporting(false)
       // Stay on import phase so the error is visible — do NOT go back to config silently
     }
@@ -351,6 +356,16 @@ export function ExportImportPanel({ platform, pathImportEnabled, capsLoading }: 
           />
         )}
 
+        {phase === 'import' && importError && uploadBusy && (
+          <button
+            onClick={handleStartImport}
+            disabled={importing}
+            className="cursor-pointer mt-4 px-3 py-1.5 rounded-lg text-sm font-medium text-white bg-accent-DEFAULT hover:bg-accent-600 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+          >
+            {t('common.retry')}
+          </button>
+        )}
+
         {/* Back navigation */}
         {phase === 'config' && (
           <button
@@ -365,8 +380,7 @@ export function ExportImportPanel({ platform, pathImportEnabled, capsLoading }: 
             {t('importsPage.backToAnalysis')}
           </button>
         )}
-        {/* New import button — only after import completes */}
-        {phase === 'import' && job && (job.status === 'completed' || job.status === 'failed') && (
+        {phase === 'import' && (importError || job?.status === 'completed' || job?.status === 'failed') && (
           <button
             onClick={() => {
               setPhase('scan')
@@ -374,6 +388,8 @@ export function ExportImportPanel({ platform, pathImportEnabled, capsLoading }: 
               setScanError(null)
               setJob(null)
               setJobId(null)
+              setImportError(null)
+              if (importError) setSourcePath('')
               clearLog()
               setImportOptions({ conflict_strategy: 'enrich_missing' })
             }}

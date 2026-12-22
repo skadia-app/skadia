@@ -1,11 +1,16 @@
 package strava
 
 import (
+	"cmp"
 	"context"
+	"errors"
+	"fmt"
+	"io/fs"
 	"log/slog"
 	"strings"
 
 	"github.com/skadia-app/skadia/services/api/internal/gear"
+	"github.com/skadia-app/skadia/services/api/internal/importutil"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/sport"
 )
@@ -29,15 +34,18 @@ func (g *GearImporter) Name() string        { return "gear" }
 func (g *GearImporter) Description() string { return "Ausrustung (Fahrräder, Schuhe, Komponenten)" }
 func (g *GearImporter) Priority() int       { return 20 }
 
+var gearFiles = []string{"bikes.csv", "shoes.csv", "components.csv"}
+
 func (g *GearImporter) Detect(src ExportSource) (bool, int, error) {
-	count := 0
-	if rows, err := src.ReadCSV("bikes.csv"); err == nil && len(rows) > 1 {
-		count += len(rows) - 1
+	found, count := false, 0
+	var firstErr error
+	for _, file := range gearFiles {
+		detected, rows, err := detectCSV(src, file)
+		found = found || detected
+		count += rows
+		firstErr = cmp.Or(firstErr, err)
 	}
-	if rows, err := src.ReadCSV("shoes.csv"); err == nil && len(rows) > 1 {
-		count += len(rows) - 1
-	}
-	return count > 0, count, nil
+	return found, count, firstErr
 }
 
 func (g *GearImporter) Import(ctx context.Context, params ImportParams) (*ImportResult, error) {
@@ -51,13 +59,36 @@ func (g *GearImporter) Import(ctx context.Context, params ImportParams) (*Import
 		batchIDPtr = &params.JobID
 	}
 
+	bikesRows, bikesErr := params.Source.ReadCSV(gearFiles[0])
+	shoesRows, shoesErr := params.Source.ReadCSV(gearFiles[1])
+	compRows, compErr := params.Source.ReadCSV(gearFiles[2])
+	for i, err := range []error{bikesErr, shoesErr, compErr} {
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			reason := importutil.SafeErrorReason(err)
+			slog.Warn("strava gear: cannot read file", "file_index", i+1, "reason", importutil.LogReason(err))
+			result.Errors = append(result.Errors, fmt.Sprintf("gear file %d (csv): %s", i+1, reason))
+		}
+	}
+
+	total := 0
+	if bikesErr == nil && len(bikesRows) >= 2 {
+		total += len(bikesRows) - 1
+	}
+	if shoesErr == nil && len(shoesRows) >= 2 {
+		total += len(shoesRows) - 1
+	}
+	if compErr == nil && len(compRows) >= 2 {
+		total += len(compRows) - 1
+	}
+	current := 0
+
 	// --- Bikes ---
-	if rows, err := params.Source.ReadCSV("bikes.csv"); err == nil && len(rows) >= 2 {
-		hdr := CSVHeader(rows[0])
-		total := len(rows) - 1
-		for i, row := range rows[1:] {
+	if bikesErr == nil && len(bikesRows) >= 2 {
+		hdr := CSVHeader(bikesRows[0])
+		for i, row := range bikesRows[1:] {
+			current++
 			if params.OnProgress != nil {
-				params.OnProgress(i+1, total, "gear (bikes): "+colVal(row, hdr["Fahrradname"]))
+				params.OnProgress(current, total, fmt.Sprintf("gear: %d/%d", current, total))
 			}
 
 			name := colVal(row, hdr["Fahrradname"])
@@ -68,7 +99,7 @@ func (g *GearImporter) Import(ctx context.Context, params ImportParams) (*Import
 			// Derive a meaningful display name
 			displayName := buildGearName(name, brand, modelStr)
 
-			tracker := params.DB.NewImportTracker(ctx, params.UserID, "strava", displayName, nil, batchIDPtr, model.ImportTypeGear)
+			tracker := params.DB.NewImportTracker(ctx, params.UserID, "strava", "", nil, batchIDPtr, model.ImportTypeGear)
 			tracker.Processing(ctx)
 
 			modifiers := map[string]any{}
@@ -79,7 +110,11 @@ func (g *GearImporter) Import(ctx context.Context, params ImportParams) (*Import
 			// Check for duplicate by name
 			exists, gearID, err := params.DB.GearExistsByNameForUser(ctx, params.UserID, displayName)
 			if err != nil {
-				slog.Warn("strava gear: check exists failed", "name", displayName, "error", err)
+				reason := importutil.SafeErrorReason(err)
+				slog.Warn("strava gear: check exists failed", "module", "gear", "category", "bike", "row", i+1, "reason", importutil.LogReason(err))
+				result.Errors = append(result.Errors, fmt.Sprintf("gear bike row %d: %s", i+1, reason))
+				tracker.Error(ctx, err)
+				continue
 			}
 			if exists {
 				result.Skipped++
@@ -113,25 +148,26 @@ func (g *GearImporter) Import(ctx context.Context, params ImportParams) (*Import
 
 			gear, err := params.DB.CreateGear(ctx, params.UserID, create)
 			if err != nil {
-				slog.Warn("strava gear: create bike failed", "name", displayName, "error", err)
-				result.Errors = append(result.Errors, "create bike "+displayName+": "+err.Error())
-				tracker.Error(ctx, err)
+				reason := importutil.SafeErrorReason(err)
+				slog.Warn("strava gear: create bike failed", "module", "gear", "category", "bike", "row", i+1, "reason", importutil.LogReason(err))
+				result.Errors = append(result.Errors, fmt.Sprintf("gear bike row %d: %s", i+1, reason))
+				tracker.Error(ctx, errors.New(reason))
 				continue
 			}
 			bikeNameToID[name] = gear.ID
 			tracker.Completed(ctx, "")
 			result.Imported++
-			slog.Info("strava gear: imported bike", "name", displayName, "id", gear.ID)
+			slog.Info("strava gear: imported bike", "id", gear.ID)
 		}
 	}
 
 	// --- Shoes ---
-	if rows, err := params.Source.ReadCSV("shoes.csv"); err == nil && len(rows) >= 2 {
-		hdr := CSVHeader(rows[0])
-		total := len(rows) - 1
-		for i, row := range rows[1:] {
+	if shoesErr == nil && len(shoesRows) >= 2 {
+		hdr := CSVHeader(shoesRows[0])
+		for i, row := range shoesRows[1:] {
+			current++
 			if params.OnProgress != nil {
-				params.OnProgress(i+1, total, "gear (shoes): "+colVal(row, hdr["Schuhname"]))
+				params.OnProgress(current, total, fmt.Sprintf("gear: %d/%d", current, total))
 			}
 
 			name := colVal(row, hdr["Schuhname"])
@@ -141,13 +177,17 @@ func (g *GearImporter) Import(ctx context.Context, params ImportParams) (*Import
 
 			displayName := buildGearName(name, brand, modelStr)
 
-			tracker := params.DB.NewImportTracker(ctx, params.UserID, "strava", displayName, nil, batchIDPtr, model.ImportTypeGear)
+			tracker := params.DB.NewImportTracker(ctx, params.UserID, "strava", "", nil, batchIDPtr, model.ImportTypeGear)
 			tracker.Processing(ctx)
 
 			// Check for duplicate by name
 			exists, _, err := params.DB.GearExistsByNameForUser(ctx, params.UserID, displayName)
 			if err != nil {
-				slog.Warn("strava gear: check exists failed", "name", displayName, "error", err)
+				reason := importutil.SafeErrorReason(err)
+				slog.Warn("strava gear: check exists failed", "module", "gear", "category", "shoes", "row", i+1, "reason", importutil.LogReason(err))
+				result.Errors = append(result.Errors, fmt.Sprintf("gear shoes row %d: %s", i+1, reason))
+				tracker.Error(ctx, err)
+				continue
 			}
 			if exists {
 				result.Skipped++
@@ -179,22 +219,27 @@ func (g *GearImporter) Import(ctx context.Context, params ImportParams) (*Import
 
 			gear, err := params.DB.CreateGear(ctx, params.UserID, create)
 			if err != nil {
-				slog.Warn("strava gear: create shoes failed", "name", displayName, "error", err)
-				result.Errors = append(result.Errors, "create shoes "+displayName+": "+err.Error())
-				tracker.Error(ctx, err)
+				reason := importutil.SafeErrorReason(err)
+				slog.Warn("strava gear: create shoes failed", "module", "gear", "category", "shoes", "row", i+1, "reason", importutil.LogReason(err))
+				result.Errors = append(result.Errors, fmt.Sprintf("gear shoes row %d: %s", i+1, reason))
+				tracker.Error(ctx, errors.New(reason))
 				continue
 			}
 			tracker.Completed(ctx, "")
 			result.Imported++
-			slog.Info("strava gear: imported shoes", "name", displayName, "id", gear.ID)
+			slog.Info("strava gear: imported shoes", "id", gear.ID)
 		}
 	}
 
 	// --- Components ---
-	if rows, err := params.Source.ReadCSV("components.csv"); err == nil && len(rows) >= 2 {
-		hdr := CSVHeader(rows[0])
-		total := len(rows) - 1
-		for i, row := range rows[1:] {
+	if compErr == nil && len(compRows) >= 2 {
+		hdr := CSVHeader(compRows[0])
+		for i, row := range compRows[1:] {
+			current++
+			if params.OnProgress != nil {
+				params.OnProgress(current, total, fmt.Sprintf("gear: %d/%d", current, total))
+			}
+
 			bikeName := colVal(row, hdr["Fahrradname"])
 			compType := colVal(row, hdr["Komponentenart"])
 			compBrand := colVal(row, hdr["Komponentenmarke"])
@@ -203,17 +248,17 @@ func (g *GearImporter) Import(ctx context.Context, params ImportParams) (*Import
 			gearID, ok := bikeNameToID[bikeName]
 			if !ok || gearID == "" {
 				// Try to look up gear by name
-				exists, id, _ := params.DB.GearExistsByNameForUser(ctx, params.UserID, bikeName)
+				exists, id, err := params.DB.GearExistsByNameForUser(ctx, params.UserID, bikeName)
+				if err != nil {
+					result.Errors = append(result.Errors, fmt.Sprintf("gear component row %d: %s", i+1, importutil.SafeErrorReason(err)))
+					continue
+				}
 				if !exists {
 					result.Skipped++
 					continue
 				}
 				gearID = id
 				bikeNameToID[bikeName] = gearID
-			}
-
-			if params.OnProgress != nil {
-				params.OnProgress(i+1, total, "components: "+compType)
 			}
 
 			compName := compType
@@ -232,7 +277,12 @@ func (g *GearImporter) Import(ctx context.Context, params ImportParams) (*Import
 			}
 
 			mappedType := mapComponentType(compType)
-			if g.skipOrUpdateExistingComponent(ctx, params, gearID, compName, mappedType) {
+			exists, err := g.skipOrUpdateExistingComponent(ctx, params, gearID, compName, mappedType, i+1)
+			if err != nil {
+				result.Errors = append(result.Errors, fmt.Sprintf("gear component row %d: %s", i+1, importutil.SafeErrorReason(err)))
+				continue
+			}
+			if exists {
 				result.Skipped++
 				continue
 			}
@@ -245,8 +295,8 @@ func (g *GearImporter) Import(ctx context.Context, params ImportParams) (*Import
 			}
 
 			if _, err := params.DB.CreateComponent(ctx, gearID, create); err != nil {
-				slog.Warn("strava gear: create component failed", "type", compType, "error", err)
-				// Don't count as error — components are optional
+				slog.Warn("strava gear: create component failed", "module", "gear", "category", "component", "row", i+1, "type", mappedType, "reason", importutil.LogReason(err))
+				result.Errors = append(result.Errors, fmt.Sprintf("gear component row %d: %s", i+1, importutil.SafeErrorReason(err)))
 				continue
 			}
 			result.Imported++
@@ -427,19 +477,20 @@ func containsAnyFolded(value string, needles ...string) bool {
 	return false
 }
 
-func (g *GearImporter) skipOrUpdateExistingComponent(ctx context.Context, params ImportParams, gearID, name, mappedType string) bool {
+func (g *GearImporter) skipOrUpdateExistingComponent(ctx context.Context, params ImportParams, gearID, name, mappedType string, rowNum int) (bool, error) {
 	candidates, err := params.DB.FindComponentsByName(ctx, gearID, name)
 	if err != nil {
-		slog.Warn("strava gear: find existing component failed", "name", name, "error", err)
-		return false
+		slog.Warn("strava gear: find existing component failed", "module", "gear", "category", "component", "row", rowNum, "reason", importutil.LogReason(err))
+		return false, err
 	}
 	if len(candidates) == 0 {
-		return false
+		return false, nil
 	}
 	if mappedType != "" && candidates[0].Type != mappedType {
 		if _, err := params.DB.UpdateComponent(ctx, candidates[0].ID, nil, &mappedType, nil, nil, nil, nil, nil, nil, nil, nil, nil); err != nil {
-			slog.Warn("strava gear: update existing component type failed", "name", name, "type", mappedType, "error", err)
+			slog.Warn("strava gear: update existing component type failed", "module", "gear", "category", "component", "row", rowNum, "type", mappedType, "reason", importutil.LogReason(err))
+			return true, err
 		}
 	}
-	return true
+	return true, nil
 }

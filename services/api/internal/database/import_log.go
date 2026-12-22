@@ -7,11 +7,18 @@ import (
 	"strings"
 	"time"
 
+	"github.com/skadia-app/skadia/services/api/internal/importdiag"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
 // InsertImportLog inserts a new import_log entry and returns the generated ID.
 func (db *DB) InsertImportLog(ctx context.Context, entry model.ImportLogEntry) (string, error) {
+	if privateHistory(entry.SourcePlatform) {
+		entry.Filename = ""
+	}
+	if entry.SkipReason != nil {
+		entry.SkipReason = new(importdiag.SkipReason(*entry.SkipReason))
+	}
 	var id string
 	err := db.Pool.QueryRow(ctx, `
 		INSERT INTO import_log
@@ -21,7 +28,7 @@ func (db *DB) InsertImportLog(ctx context.Context, entry model.ImportLogEntry) (
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
 		RETURNING id`,
 		entry.UserID, entry.SourcePlatform, entry.Filename, entry.FileHash,
-		entry.FileSizeBytes, entry.Status, entry.ActivityID, entry.ErrorMsg,
+		entry.FileSizeBytes, entry.Status, entry.ActivityID, importdiag.HistoryReason(entry.ErrorMsg),
 		entry.DurationMs, entry.Metadata, entry.BatchID, entry.SkipReason,
 		entry.ImportType,
 	).Scan(&id)
@@ -37,7 +44,7 @@ func (db *DB) UpdateImportLogStatus(ctx context.Context, id, status string, erro
 		UPDATE import_log
 		SET status = $2, error_msg = $3, activity_id = $4, duration_ms = $5
 		WHERE id = $1`,
-		id, status, errorMsg, activityID, durationMs,
+		id, status, importdiag.HistoryReason(errorMsg), activityID, durationMs,
 	)
 	if err != nil {
 		return fmt.Errorf("update import log status: %w", err)
@@ -67,7 +74,7 @@ func (db *DB) UpdateImportLogFileHash(ctx context.Context, id, fileHash string) 
 func (db *DB) UpdateImportLogSkipReason(ctx context.Context, id, skipReason string) error {
 	result, err := db.Pool.Exec(ctx, `
 		UPDATE import_log SET skip_reason = $2 WHERE id = $1`,
-		id, skipReason,
+		id, importdiag.SkipReason(skipReason),
 	)
 	if err != nil {
 		return fmt.Errorf("update import log skip_reason: %w", err)
@@ -177,7 +184,7 @@ func (db *DB) SetQueuedDocumentImportError(ctx context.Context, userID, queueID 
 		WHERE user_id = $1
 		  AND metadata->>'queue_id' = $2
 		  AND status IN ('queued', 'completed', 'processing')`,
-		userID, queueID, errMsg,
+		userID, queueID, importdiag.HistoryReason(&errMsg),
 	)
 	if err != nil {
 		return fmt.Errorf("set queued document import error: %w", err)
@@ -257,8 +264,22 @@ func (db *DB) ListImportLog(ctx context.Context, userID string, statusFilter []s
 		); err != nil {
 			return nil, 0, fmt.Errorf("scan import log: %w", err)
 		}
+		entry.ErrorMsg = importdiag.HistoryReason(entry.ErrorMsg)
+		if entry.SkipReason != nil {
+			entry.SkipReason = new(importdiag.SkipReason(*entry.SkipReason))
+		}
 		if metaBytes != nil {
 			entry.Metadata = json.RawMessage(metaBytes)
+		}
+		if privateHistory(entry.SourcePlatform) {
+			entry.Filename = ""
+			entry.UserID = ""
+			entry.FileHash = nil
+			entry.BatchID = nil
+			entry.Metadata = historySteps(metaBytes)
+			if entry.ImportType != nil && !model.IsValidImportType(*entry.ImportType) {
+				entry.ImportType = nil
+			}
 		}
 		entries = append(entries, entry)
 	}
@@ -275,7 +296,7 @@ func (db *DB) CleanupStaleProcessing(ctx context.Context, olderThan time.Duratio
 	result, err := db.Pool.Exec(ctx, `
 		UPDATE import_log
 		SET status = 'error',
-		    error_msg = 'processing timeout — server may have restarted'
+		    error_msg = 'timeout'
 		WHERE status = 'processing' AND updated_at < $1`,
 		cutoff,
 	)
@@ -283,4 +304,51 @@ func (db *DB) CleanupStaleProcessing(ctx context.Context, olderThan time.Duratio
 		return 0, fmt.Errorf("cleanup stale processing: %w", err)
 	}
 	return int(result.RowsAffected()), nil
+}
+
+func privateHistory(platform string) bool {
+	switch platform {
+	case "garmin", "strava", "upload", "hotfolder", "url":
+		return true
+	}
+	return false
+}
+
+// Queue, document and deduplication links are internal. Expose only the
+// progress fields used by the history view, including for legacy entries.
+func historySteps(raw []byte) json.RawMessage {
+	type step struct {
+		Key    string `json:"key"`
+		Status string `json:"status"`
+	}
+	var metadata struct {
+		Steps    []step `json:"steps,omitempty"`
+		DataType string `json:"data_type,omitempty"`
+	}
+	if json.Unmarshal(raw, &metadata) != nil {
+		return nil
+	}
+	if metadata.DataType != "monitoring" {
+		metadata.DataType = ""
+	}
+	safe := metadata.Steps[:0]
+	for _, v := range metadata.Steps {
+		switch v.Key {
+		case "upload", "text_extraction", "markdown":
+		default:
+			continue
+		}
+		switch v.Status {
+		case "pending", "processing", "completed", "skipped", "failed":
+		default:
+			continue
+		}
+		safe = append(safe, v)
+	}
+	if len(safe) == 0 && metadata.DataType == "" {
+		return nil
+	}
+	metadata.Steps = safe
+	data, _ := json.Marshal(metadata)
+	return data
 }

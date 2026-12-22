@@ -134,7 +134,8 @@ describe('ImportHub', () => {
     const zipFile = new File(['zip'], 'export.zip', { type: 'application/zip' })
     fireEvent.change(input, { target: { files: [zipFile] } })
 
-    expect(await screen.findByText(/Nicht unterstütztes Dateiformat: export\.zip/)).toBeInTheDocument()
+    expect(await screen.findByText('Nicht unterstütztes Dateiformat')).toBeInTheDocument()
+    expect(screen.getByText('export.zip')).toBeInTheDocument()
     expect(mocks.apiUpload).not.toHaveBeenCalled()
   })
 
@@ -217,8 +218,8 @@ describe('ImportHub', () => {
       mocks.apiUpload
         .mockResolvedValueOnce({ activity: { id: 'act-1' } })
         .mockResolvedValueOnce({ status: 'duplicate', activity_id: 'act-2' })
-        .mockRejectedValueOnce(problem(400, 'unsupported or unreadable file: unsupported format: weird.xml'))
-        .mockRejectedValueOnce(problem(422, 'failed to parse FIT file: bad header'))
+        .mockRejectedValueOnce(problem(400, 'unsupported format'))
+        .mockRejectedValueOnce(problem(422, 'invalid format'))
         .mockResolvedValueOnce({ status: 'enriched', activity_id: 'act-5' })
         .mockResolvedValueOnce({ status: 'completed', data_type: 'non_activity', fit_type: 32 })
         .mockRejectedValueOnce(problem(400, 'unsupported or unreadable file: decompress .gz: gzip: invalid header'))
@@ -246,14 +247,26 @@ describe('ImportHub', () => {
       expect(screen.getByText(/^Duplikat/)).toBeInTheDocument()
       expect(screen.getByText('Nicht unterstütztes Dateiformat')).toBeInTheDocument()
       expect(screen.getAllByText('Fehlgeschlagen')).toHaveLength(2)
-      expect(screen.getByText('failed to parse FIT file: bad header')).toBeInTheDocument()
-      expect(screen.getByText(/decompress \.gz: gzip: invalid header/)).toBeInTheDocument()
+      expect(screen.getByText('Ungültiges Dateiformat')).toBeInTheDocument()
+      expect(screen.queryByText(/decompress/)).not.toBeInTheDocument()
       expect(screen.getAllByRole('button', { name: 'Aktivität öffnen' })).toHaveLength(3)
       expect(screen.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '7')
 
       await userEvent.setup().click(screen.getByRole('button', { name: 'Weitere hochladen' }))
       expect(screen.queryByText('ride.fit')).not.toBeInTheDocument()
       expect(container.querySelector('input[type="file"]')).not.toBeNull()
+    })
+
+    it('localizes a media quota failure and hides provider details', async () => {
+      mocks.apiUpload.mockResolvedValueOnce({
+        results: [{ filename: 'private-server-name.jpg', status: 'storage_quota_exceeded', error: 'private response' }],
+      })
+      const { container } = renderUploadPanel()
+      dropFiles(container, ['photo.jpg'])
+      expect(await screen.findByText(/Speicherkontingent überschritten/)).toBeInTheDocument()
+      expect(container.textContent).not.toContain('private response')
+      expect(container.textContent).not.toContain('private-server-name')
+      expect(container.textContent).toContain('photo.jpg')
     })
 
     it('shows a generic message with the status instead of a raw proxy error page', async () => {
@@ -277,7 +290,7 @@ describe('ImportHub', () => {
 
       expect(await screen.findByText('2 Dateien verarbeitet')).toBeInTheDocument()
       expect(screen.getByText('1 importiert · 1 fehlgeschlagen')).toBeInTheDocument()
-      expect(screen.getByText('Failed to fetch')).toBeInTheDocument()
+      expect(screen.getByText('Netzwerkfehler')).toBeInTheDocument()
       expect(mocks.apiUpload).toHaveBeenCalledTimes(2)
     })
 
@@ -357,9 +370,7 @@ describe('ImportHub', () => {
 
     it('uploads media picked during a running batch after the activity files', async () => {
       const first = deferred<unknown>()
-      mocks.apiUpload
-        .mockReturnValueOnce(first.promise)
-        .mockResolvedValueOnce({ results: [{ filename: 'photo.jpg', status: 'queued' }] })
+      mocks.apiUpload.mockReturnValueOnce(first.promise).mockResolvedValueOnce({ results: [{ status: 'queued' }] })
 
       const { container } = renderUploadPanel()
       dropFiles(container, ['a.fit'])
@@ -521,7 +532,7 @@ describe('ImportHub', () => {
     it('keeps activity outcomes visible next to the media result of the same drop', async () => {
       mocks.apiUpload
         .mockResolvedValueOnce({ activity: { id: 'act-1' } })
-        .mockResolvedValueOnce({ results: [{ filename: 'photo.jpg', status: 'queued' }] })
+        .mockResolvedValueOnce({ results: [{ status: 'queued' }] })
 
       const { container } = renderUploadPanel()
       dropFiles(container, ['ride.fit', 'photo.jpg'])

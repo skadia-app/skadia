@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"fmt"
-	"log/slog"
 	"sort"
 	"time"
 
@@ -156,15 +155,13 @@ func decodeSport(raw []byte) (parsedSportData, error) {
 // processSportFIT parses a Garmin sport FIT file (type 3) and upserts training zone
 // definitions for HR, power and speed zones into the database.
 func processSportFIT(ctx context.Context, db *database.DB, fs shadowfs.ShadowFS, data []byte, userID string) error {
-	if _, err := storeHealthFIT(ctx, db, fs, data, userID, "sport", "sport.fit", time.Now().UTC()); err != nil {
-		slog.Warn("processSportFIT: storeHealthFIT failed", "error", err)
-		// non-fatal — continue with parsing
+	if err := storeHealthFIT(ctx, db, fs, data, userID, "sport", "sport.fit", time.Now().UTC()); err != nil {
+		return err
 	}
 
 	parsed, err := decodeSport(data)
 	if err != nil {
-		// undecodable file — skip silently (preserve original behaviour)
-		return nil
+		return err
 	}
 
 	sortEntries := func(entries []sportZoneEntry) ([]string, []float64) {
@@ -180,6 +177,7 @@ func processSportFIT(ctx context.Context, db *database.DB, fs shadowfs.ShadowFS,
 		return names, highs
 	}
 
+	var writes fitWrites
 	upsert := func(zoneType string, names []string, highs []float64) {
 		zone := &model.TrainingZone{
 			UserID:                   userID,
@@ -195,14 +193,7 @@ func processSportFIT(ctx context.Context, db *database.DB, fs shadowfs.ShadowFS,
 			ZoneHighs:                highs,
 			SourceType:               "garmin_fit",
 		}
-		if err := db.UpsertTrainingZones(ctx, zone); err != nil {
-			slog.Warn("processSportFIT: upsert training zones failed",
-				"zone_type", zoneType,
-				"sport", parsed.Sport,
-				"sub_sport", parsed.SubSport,
-				"error", err,
-			)
-		}
+		writes.record(db.UpsertTrainingZones(ctx, zone))
 	}
 
 	if len(parsed.HREntries) > 0 {
@@ -227,5 +218,5 @@ func processSportFIT(ctx context.Context, db *database.DB, fs shadowfs.ShadowFS,
 		upsert("thresholds", nil, nil)
 	}
 
-	return nil
+	return writes.err
 }

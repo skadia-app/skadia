@@ -165,3 +165,17 @@ func ParsePagination(r *http.Request, defaultLimit, maxLimit int) (limit, offset
 	}
 	return limit, offset
 }
+
+// HandleImportDBErr excludes request paths, job identifiers and driver text.
+func HandleImportDBErr(w http.ResponseWriter, _ *http.Request, err error, notFoundMsg string) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, pgx.ErrNoRows) {
+		WriteError(w, http.StatusNotFound, "Not Found", notFoundMsg, "")
+		return true
+	}
+	slog.Error("import database operation failed", "reason", "database error")
+	WriteProblem(w, 500, "Internal Error", "database error", "import_failed", "")
+	return true
+}

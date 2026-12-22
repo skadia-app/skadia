@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/importdiag"
 )
 
 // ResolveQueuedPhoto assigns a queued image_no_match item to a specific activity.
@@ -96,7 +97,7 @@ func (s *Service) ResolveQueuedPhotoWithOptions(callerCtx context.Context, userI
 				if cleanupErr := s.cleanupResolvedQueuedPhoto(processingCtx, userID, shadowFSID, thumbFileID); cleanupErr != nil {
 					// The assignment is committed. Preserve success rather than invite
 					// another assignment, but make incomplete staging cleanup explicit.
-					slog.Warn("importer: resolved photo staging cleanup incomplete", "queue_id", queueEntryID, "err", cleanupErr)
+					slog.Warn("importer: resolved photo staging cleanup incomplete", "queue_id", queueEntryID, "reason", importdiag.LogReason(cleanupErr))
 				}
 			}
 			return nil

@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+
+	"github.com/skadia-app/skadia/services/api/internal/importdiag"
 )
 
 // Allow slow media decoding without using the much shorter cleanup budget.
@@ -120,6 +122,6 @@ func closePhotoDedupSession(conn *pgx.Conn) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	if err := conn.Close(ctx); err != nil {
-		slog.Warn("photo dedup session close failed", "error", err)
+		slog.Warn("photo dedup session close failed", "reason", importdiag.LogReason(err))
 	}
 }

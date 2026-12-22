@@ -2,7 +2,7 @@ import { useTranslation } from 'react-i18next'
 import type { ExportImportJob } from './exportImportApi'
 import { ImportJobLog, type ImportLogEntry } from './ImportJobLog'
 import { ImportJobProgress } from './ImportJobProgress'
-import { importCurrentModuleLabel } from './importLabels'
+import { importCurrentModuleLabel, importJobErrorLabel } from './importLabels'
 
 interface ImportPhaseProps {
   jobId: string | null
@@ -78,7 +78,7 @@ export function ExportImportProgress({ jobId, job, importing, importError, log, 
               <ul className="mt-1 space-y-0.5 max-h-32 overflow-y-auto">
                 {job.errors.map((err, i) => (
                   <li key={i} className="text-xs text-yellow-700 dark:text-yellow-400 font-mono break-all">
-                    {err}
+                    {importJobErrorLabel(err, t)}
                   </li>
                 ))}
               </ul>
@@ -114,7 +114,7 @@ export function ExportImportProgress({ jobId, job, importing, importError, log, 
             <ul className="mt-1 space-y-0.5">
               {job.errors.map((err, i) => (
                 <li key={i} className="text-xs text-red-700 dark:text-red-400 font-mono">
-                  {err}
+                  {importJobErrorLabel(err, t)}
                 </li>
               ))}
             </ul>

@@ -40,7 +40,8 @@ func (h *Handler) loadImportUpload(ctx context.Context, jobID, userID string) ([
 	var status string
 	err := h.DB.Pool.QueryRow(ctx, `
 		SELECT status, metadata FROM background_jobs
-		WHERE id = $1 AND user_id = $2 AND job_type = 'data_import'`,
+		WHERE id = $1 AND user_id = $2 AND job_type = 'data_import'
+		  AND (metadata #>> '{import_upload,expires_at}')::timestamptz > clock_timestamp()`,
 		jobID, userID).Scan(&status, &metadata)
 	if err != nil {
 		return nil, importUploadMetadata{}, err
