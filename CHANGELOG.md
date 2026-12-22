@@ -60,6 +60,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - The power curve in the training analysis counts freewheeling and pauses. Before, it joined the pedalling sections without the time in between, which made longer durations too high. It also leaves out the parts of a recording that were trimmed off.
 - Opening an imported route in the route planner keeps its named waypoints, such as huts, springs or turn hints, and saving no longer drops them. The route planner used to keep only start and finish. Courses that an earlier version imported from FIT files still show only these two.
 - Removing a waypoint of an imported route in the route planner keeps the current line of the route, including a detour to a waypoint you have moved. A gap remains only if the line is already interrupted there, leads off the ways or is still being calculated.
+- Removing a waypoint in the route planner while the route next to it is being calculated no longer brings back a part of the old line.
 - Updating the elevation data of an old route saves the route as currently edited. Before, segments of removed waypoints could come back.
 - GPX downloads of planned routes with several segments contain the right elevations. Before, every segment started with the elevations of the route's start.
 - The highlights for forest, protected areas and difficulty start at the right point on routes with several segments. Routes that are already saved need a recalculation.

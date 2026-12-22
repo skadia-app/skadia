@@ -2,7 +2,7 @@ import { useCallback } from 'react'
 import type { RouteSegment, RouteWaypoint } from '@/api/routes'
 import { getElevationAtVerticesChunked } from '@/api/elevation-chunked'
 import { useToast } from '@/lib/toast'
-import { densifyLineString, rebuildOffroadGeometry, segmentsInWaypointOrder } from './geometry'
+import { densifyLineString, legEnds, rebuildOffroadGeometry, segmentsInWaypointOrder } from './geometry'
 import { errorWithoutSegments, isSegment } from './routingErrors'
 import type { PlannerActions, SegmentKey } from './state'
 
@@ -71,10 +71,9 @@ export function useOffroadEditing(
   const makeSegmentOffroad = useCallback(
     (key: SegmentKey) => {
       const s = getState()
-      const fromIdx = s.waypoints.findIndex(w => w.id === key.from)
-      const to = s.waypoints[fromIdx + 1]
-      if (fromIdx < 0 || !to || to.id !== key.to) return
-      const from = s.waypoints[fromIdx]
+      const ends = legEnds(s.waypoints, key.from, key.to)
+      if (!ends) return
+      const [from, to] = ends
       const isTarget = matches(key)
       const existing = s.segments.find(isTarget)
       const offroad = rebuildOffroadGeometry({
