@@ -914,8 +914,11 @@ func parseStravaDateTime(s string) (time.Time, error) {
 	if t, err := time.Parse("Jan 2, 2006, 3:04:05 PM", s); err == nil {
 		return t, nil
 	}
-	// English 24h variant (some locales)
+	// English 24h variants (some locales), month or day first
 	if t, err := time.Parse("Jan 2, 2006, 15:04:05", s); err == nil {
+		return t, nil
+	}
+	if t, err := time.Parse("2 Jan 2006, 15:04:05", s); err == nil {
 		return t, nil
 	}
 
