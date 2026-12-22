@@ -15,6 +15,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/iotest"
 	"time"
@@ -159,7 +161,7 @@ func TestSingleZipImportOpensArtifactSourceForS3Backend(t *testing.T) {
 
 	h.runImportJob(jobID, userID, zipPath)
 
-	if !store.openReaderAtCalled {
+	if !store.openReaderAtCalled.Load() {
 		t.Fatal("single ZIP import did not open artifact through OpenReaderAt")
 	}
 }
@@ -271,8 +273,8 @@ func TestSingleZipImportRejectsOversizedRequestBeforeArtifactWrite(t *testing.T)
 	if w.Code != http.StatusRequestEntityTooLarge {
 		t.Fatalf("oversized single import status = %d body=%s", w.Code, w.Body.String())
 	}
-	if store.createWriterCalls != 0 {
-		t.Fatalf("artifact writer calls = %d, want 0 before quota admission", store.createWriterCalls)
+	if store.createWriterCalls.Load() != 0 {
+		t.Fatalf("artifact writer calls = %d, want 0 before quota admission", store.createWriterCalls.Load())
 	}
 }
 
@@ -349,14 +351,14 @@ func TestSingleZipImportAdmissionRunsBeforeArtifactWrite(t *testing.T) {
 	if w.Code != http.StatusTooManyRequests {
 		t.Fatalf("import while export running status = %d body=%s", w.Code, w.Body.String())
 	}
-	if store.createWriterCalls != 0 {
-		t.Fatalf("artifact writer calls = %d, want 0 before admission", store.createWriterCalls)
+	if store.createWriterCalls.Load() != 0 {
+		t.Fatalf("artifact writer calls = %d, want 0 before admission", store.createWriterCalls.Load())
 	}
 }
 
 func TestMultipartImportCancelPreservesUploadingStateWhenDeleteFails(t *testing.T) {
 	h, userID, store := newMultipartImportHandlerForTest(t)
-	store.failDeletePrefix = true
+	store.failDeletePrefix.Store(true)
 	data := minimalImportZip(t)
 	jobID := createMultipartImportSessionForTest(t, h, userID, []multipartExpectedPart{{name: "metadata.zip", role: "metadata", data: data}})
 
@@ -387,8 +389,8 @@ func TestMultipartImportCancelDoesNotDeleteRunningJobArtifacts(t *testing.T) {
 	if w.Code != http.StatusNotFound {
 		t.Fatalf("cancel running status = %d body=%s", w.Code, w.Body.String())
 	}
-	if store.deletePrefixCalls != 0 {
-		t.Fatalf("DeletePrefix calls = %d, want 0 before uploading row is locked", store.deletePrefixCalls)
+	if store.deletePrefixCalls.Load() != 0 {
+		t.Fatalf("DeletePrefix calls = %d, want 0 before uploading row is locked", store.deletePrefixCalls.Load())
 	}
 }
 
@@ -448,7 +450,7 @@ func TestMultipartImportStatusReturnsUploadProgress(t *testing.T) {
 }
 
 func TestMultipartImportStartUsesArtifactMultiPartSource(t *testing.T) {
-	h, userID, store := newMultipartImportHandlerForTest(t)
+	h, userID, _ := newMultipartImportHandlerForTest(t)
 	metaZip := minimalImportZip(t)
 	filesZip := zipWithEntry(t, "files/activity/a.fit", []byte("a"))
 	jobID := createMultipartImportSessionForTest(t, h, userID, []multipartExpectedPart{
@@ -458,13 +460,30 @@ func TestMultipartImportStartUsesArtifactMultiPartSource(t *testing.T) {
 	uploadMultipartPartForTest(t, h, userID, jobID, "metadata.zip", metaZip, http.StatusAccepted)
 	uploadMultipartPartForTest(t, h, userID, jobID, "files-0001.zip", filesZip, http.StatusAccepted)
 
+	workerCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	t.Cleanup(cancel)
+	events := make(chan artifactWorkerReaderEvent, 4)
+	h.shutdownCtx = context.WithValue(workerCtx, artifactWorkerReaderContextKey{}, events)
+
 	w := httptest.NewRecorder()
 	h.DataImportMultipartStart(w, newJobActionRequest(t, userID, http.MethodPost, "/api/v1/auth/data-import/"+jobID+"/start", jobID))
 	if w.Code != http.StatusAccepted {
 		t.Fatalf("start status = %d body=%s", w.Code, w.Body.String())
 	}
-	if !store.openReaderAtCalled {
-		t.Fatal("multipart import start did not use artifact-backed source")
+	// HTTP preflight opens the same parts. Only the marked worker context
+	// contributes events, and reader closure follows the worker's DB cleanup.
+	waitMultipartWorkerReadersForTest(t, workerCtx, events, userID, jobID)
+	var status, jobError string
+	var released bool
+	if err := h.DB.Pool.QueryRow(workerCtx, `
+		SELECT j.status, COALESCE(j.error, ''), r.released_at IS NOT NULL
+		FROM background_jobs j
+		JOIN gdpr_artifact_reservations r ON r.job_id = j.id AND r.user_id::text = j.user_id
+		WHERE j.id = $1 AND j.user_id = $2`, jobID, userID).Scan(&status, &jobError, &released); err != nil {
+		t.Fatalf("query completed import worker: %v", err)
+	}
+	if status != "completed" || jobError != "" || !released {
+		t.Fatalf("worker cleanup status=%q error=%q released=%v, want completed/no error/released", status, jobError, released)
 	}
 }
 
@@ -849,28 +868,96 @@ func canceledContext() context.Context {
 	return ctx
 }
 
+// Only h.shutdownCtx carries this marker; request preflight stays unmarked.
+type artifactWorkerReaderContextKey struct{}
+
+type artifactWorkerReaderEvent struct {
+	ref    gdprartifacts.ObjectRef
+	closed bool
+	err    error
+}
+
+type artifactWorkerReader struct {
+	gdprartifacts.SizedReaderAt
+	ref      gdprartifacts.ObjectRef
+	events   chan<- artifactWorkerReaderEvent
+	once     sync.Once
+	closeErr error
+}
+
+func (r *artifactWorkerReader) Close() error {
+	r.once.Do(func() {
+		r.closeErr = r.SizedReaderAt.Close()
+		r.events <- artifactWorkerReaderEvent{ref: r.ref, closed: true, err: r.closeErr}
+	})
+	return r.closeErr
+}
+
+func waitMultipartWorkerReadersForTest(t *testing.T, ctx context.Context, events <-chan artifactWorkerReaderEvent, userID, jobID string) {
+	t.Helper()
+	opened := make(map[string]int)
+	closed := make(map[string]int)
+	paths := make(map[string]string)
+	for range 4 {
+		select {
+		case event := <-events:
+			if event.ref.UserID != userID || event.ref.JobID != jobID {
+				t.Errorf("worker opened a different artifact: %#v", event.ref)
+			}
+			if event.err != nil {
+				t.Errorf("worker reader close %q: %v", event.ref.Name, event.err)
+			}
+			if event.closed {
+				closed[event.ref.Path]++
+			} else {
+				opened[event.ref.Path]++
+				paths[event.ref.Name] = event.ref.Path
+			}
+		case <-ctx.Done():
+			t.Fatalf("wait for worker readers: %v (opened=%v closed=%v)", ctx.Err(), opened, closed)
+		}
+	}
+	if len(opened) != 2 || len(closed) != 2 {
+		t.Fatalf("worker reader paths opened=%v closed=%v, want both distinct parts", opened, closed)
+	}
+	for _, name := range []string{"metadata.zip", "files-0001.zip"} {
+		path := paths[name]
+		if path == "" || opened[path] != 1 || closed[path] != 1 {
+			t.Errorf("worker part %q path=%q opened=%d closed=%d, want one real open and close", name, path, opened[path], closed[path])
+		}
+	}
+}
+
 type recordingArtifactStore struct {
 	*gdprartifacts.LocalStore
-	openReaderAtCalled bool
-	createWriterCalls  int
-	deletePrefixCalls  int
-	failDeletePrefix   bool
+	openReaderAtCalled atomic.Bool
+	createWriterCalls  atomic.Int32
+	deletePrefixCalls  atomic.Int32
+	failDeletePrefix   atomic.Bool
 }
 
 func (s *recordingArtifactStore) CreateWriter(ctx context.Context, spec gdprartifacts.ObjectSpec) (gdprartifacts.ObjectWriter, error) {
-	s.createWriterCalls++
+	s.createWriterCalls.Add(1)
 	return s.LocalStore.CreateWriter(ctx, spec)
 }
 
 func (s *recordingArtifactStore) OpenReaderAt(ctx context.Context, ref gdprartifacts.ObjectRef) (gdprartifacts.SizedReaderAt, error) {
-	s.openReaderAtCalled = true
+	s.openReaderAtCalled.Store(true)
 	ref.Backend = "local"
-	return s.LocalStore.OpenReaderAt(ctx, ref)
+	reader, err := s.LocalStore.OpenReaderAt(ctx, ref)
+	if err != nil {
+		return nil, err
+	}
+	if events, ok := ctx.Value(artifactWorkerReaderContextKey{}).(chan artifactWorkerReaderEvent); ok {
+		events <- artifactWorkerReaderEvent{ref: ref}
+		return &artifactWorkerReader{SizedReaderAt: reader, ref: ref, events: events}, nil
+	}
+	return reader, nil
 }
 
 func (s *recordingArtifactStore) DeletePrefix(ctx context.Context, prefix gdprartifacts.ArtifactPrefix) error {
-	s.deletePrefixCalls++
-	if s.failDeletePrefix {
+	s.deletePrefixCalls.Add(1)
+	if s.failDeletePrefix.Load() {
 		return fmt.Errorf("delete prefix failed")
 	}
 	return s.LocalStore.DeletePrefix(ctx, prefix)
@@ -1167,7 +1254,7 @@ func TestMultipartImportStartRejectsExpiredCompleteUpload(t *testing.T) {
 		t.Fatalf("expired start: status=%d body=%s", w.Code, w.Body.String())
 	}
 	assertMultipartStateAndReservationForTest(t, h, jobID, "uploading", false)
-	if store.deletePrefixCalls != 0 {
+	if store.deletePrefixCalls.Load() != 0 {
 		t.Fatal("rejected start deleted staging objects")
 	}
 	stat, err := store.Stat(context.Background(), *upload.Parts[0].Artifact)
@@ -1201,8 +1288,8 @@ func TestExpiredMultipartCleanupRechecksSelectedJob(t *testing.T) {
 			if err := h.cleanupExpiredImportUpload(context.Background(), jobID, cleanupUserID); err != nil {
 				t.Fatal(err)
 			}
-			if store.deletePrefixCalls != 0 {
-				t.Fatalf("unexpected artifact deletion: %d", store.deletePrefixCalls)
+			if store.deletePrefixCalls.Load() != 0 {
+				t.Fatalf("unexpected artifact deletion: %d", store.deletePrefixCalls.Load())
 			}
 			assertMultipartStateAndReservationForTest(t, h, jobID, wantStatus, false)
 		})
@@ -1215,12 +1302,12 @@ func TestExpiredMultipartCleanupDeleteFailureCanRetry(t *testing.T) {
 	jobID := createMultipartImportSessionForTest(t, h, userID, []multipartExpectedPart{{name: "metadata.zip", role: "metadata", data: data}})
 	uploadMultipartPartForTest(t, h, userID, jobID, "metadata.zip", data, http.StatusAccepted)
 	setMultipartExpiryForTest(t, h, jobID, time.Now().Add(-time.Minute))
-	store.failDeletePrefix = true
+	store.failDeletePrefix.Store(true)
 	if err := h.cleanupExpiredImportUpload(context.Background(), jobID, userID); err == nil {
 		t.Fatal("cleanup did not report deletion failure")
 	}
 	assertMultipartStateAndReservationForTest(t, h, jobID, "uploading", false)
-	store.failDeletePrefix = false
+	store.failDeletePrefix.Store(false)
 	if err := h.cleanupExpiredImportUpload(context.Background(), jobID, userID); err != nil {
 		t.Fatal(err)
 	}
@@ -1228,11 +1315,11 @@ func TestExpiredMultipartCleanupDeleteFailureCanRetry(t *testing.T) {
 	if err := assertImportArtifactPrefixMissing(t, store.LocalStore, userID, jobID); err != nil {
 		t.Fatal(err)
 	}
-	calls := store.deletePrefixCalls
+	calls := store.deletePrefixCalls.Load()
 	if err := h.cleanupExpiredImportUpload(context.Background(), jobID, userID); err != nil {
 		t.Fatal(err)
 	}
-	if store.deletePrefixCalls != calls {
+	if store.deletePrefixCalls.Load() != calls {
 		t.Fatal("completed cleanup attempted another deletion")
 	}
 }
@@ -1322,16 +1409,16 @@ func TestExpiredMultipartCleanupAbortFailureCanRetry(t *testing.T) {
 		t.Fatal("cleanup did not report incomplete-upload abort failure")
 	}
 	assertMultipartStateAndReservationForTest(t, h, jobID, "uploading", false)
-	if abortStore.calls != 1 || store.deletePrefixCalls != 0 {
-		t.Fatalf("abort/delete calls=%d/%d, want 1/0", abortStore.calls, store.deletePrefixCalls)
+	if abortStore.calls != 1 || store.deletePrefixCalls.Load() != 0 {
+		t.Fatalf("abort/delete calls=%d/%d, want 1/0", abortStore.calls, store.deletePrefixCalls.Load())
 	}
 	abortStore.failAbort = false
 	if err := h.cleanupExpiredImportUpload(context.Background(), jobID, userID); err != nil {
 		t.Fatal(err)
 	}
 	assertMultipartStateAndReservationForTest(t, h, jobID, "failed", true)
-	if abortStore.calls != 2 || store.deletePrefixCalls != 1 {
-		t.Fatalf("abort/delete calls=%d/%d, want 2/1", abortStore.calls, store.deletePrefixCalls)
+	if abortStore.calls != 2 || store.deletePrefixCalls.Load() != 1 {
+		t.Fatalf("abort/delete calls=%d/%d, want 2/1", abortStore.calls, store.deletePrefixCalls.Load())
 	}
 }
 
