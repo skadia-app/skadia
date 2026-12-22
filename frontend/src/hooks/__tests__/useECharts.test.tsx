@@ -211,4 +211,27 @@ describe('useECharts — DOM-containment dispose guard', () => {
     // Reset so later tests get the standard no-op dispose
     mockDispose.mockImplementation(() => {})
   })
+
+  it('redraws an open chart when the theme changes, and only then', async () => {
+    function Fixture() {
+      const ref = useECharts(theme => ({ color: theme.textColor }), [])
+      return <div ref={ref} />
+    }
+    const { unmount } = render(<Fixture />)
+    expect(mockSetOption).toHaveBeenCalledTimes(1)
+
+    document.documentElement.classList.add('dark')
+    await waitFor(() => expect(mockSetOption).toHaveBeenCalledTimes(2))
+    const [[light], [dark]] = mockSetOption.mock.calls
+    expect(dark).not.toEqual(light)
+
+    document.documentElement.classList.add('other')
+    await Promise.resolve()
+    expect(mockSetOption).toHaveBeenCalledTimes(2)
+
+    unmount()
+    document.documentElement.className = ''
+    await Promise.resolve()
+    expect(mockSetOption).toHaveBeenCalledTimes(2)
+  })
 })
