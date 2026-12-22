@@ -5,9 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"sort"
 	"time"
 
+	"github.com/skadia-app/skadia/services/api/internal/activityutil"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/sport"
@@ -71,7 +73,7 @@ func GetEnrichmentStream(ctx context.Context, db *database.DB, activityID string
 // inside the activity window when the activity's effective per-point values
 // are the stored ones (windowEnrichmentStream); otherwise the effective
 // stream (database.GetEffectiveStreamPointsFor: windowed rows with the
-// effective distance and speed).
+// effective distance and speed). Its power is filled (activityutil.FillPower).
 func effectiveEnrichmentStream(ctx context.Context, db *database.DB, activityID string, raw []EnrichmentStreamPoint) ([]EnrichmentStreamPoint, error) {
 	srcs, err := database.LoadEffectiveStreamSources(ctx, db.Pool, []string{activityID})
 	if err != nil {
@@ -82,7 +84,10 @@ func effectiveEnrichmentStream(ctx context.Context, db *database.DB, activityID 
 		return raw, nil
 	}
 	if !src.Derives() {
-		return windowEnrichmentStream(raw, src), nil
+		// raw also serves modules that read the stored values.
+		pts := slices.Clone(windowEnrichmentStream(raw, src))
+		activityutil.FillPower(pts, func(p *EnrichmentStreamPoint) (time.Time, **float64) { return p.Time, &p.PowerW }, src.Merged)
+		return pts, nil
 	}
 	pts, meta, err := db.GetEffectiveStreamPointsFor(ctx, src)
 	if err != nil {

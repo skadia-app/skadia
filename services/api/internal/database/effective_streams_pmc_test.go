@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/skadia-app/skadia/services/api/internal/activityutil"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/valuecheck"
 )
@@ -34,8 +35,8 @@ func (e *vtEnv) pmcLoad(id string) ([]model.StreamPoint, EffectiveStreamMeta, mo
 }
 
 // The training-load loader of an activity with stored values equals the
-// window rows of getStreamPoints on its fields; rows of one second are
-// ordered by device distance, which getStreamPoints leaves open.
+// window rows of getStreamPoints with filled power on its fields; rows of one
+// second are ordered by device distance, which getStreamPoints leaves open.
 func TestEffectiveStreamPointsPMC_FileOnlyEqualsRawWindow(t *testing.T) {
 	e := newVTEnv(t)
 	id := e.esActivity(esFixture{extras: true})
@@ -47,6 +48,7 @@ func TestEffectiveStreamPointsPMC_FileOnlyEqualsRawWindow(t *testing.T) {
 		t.Fatal(err)
 	}
 	raw := esWindowSorted(all, src.StartedAt, *src.EndedAt)
+	activityutil.FillStreamPower(raw, false)
 	if len(raw) != len(all)-5 || len(pts) != len(raw) {
 		t.Fatalf("%d rows, want the %d window rows of %d", len(pts), len(raw), len(all))
 	}

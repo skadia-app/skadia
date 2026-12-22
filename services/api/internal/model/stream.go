@@ -305,6 +305,8 @@ type EffectiveStreamSources struct {
 	// ElevationDEM marks stored altitude rewritten from the elevation
 	// model (activities.elevation_source = 'dem').
 	ElevationDEM bool
+	// Merged marks an activity merged from several recordings.
+	Merged bool
 	// MirrorStale marks a distance_source mirror that says computed while
 	// no applicable distance decision backs it; the file distance applies.
 	MirrorStale bool

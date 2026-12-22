@@ -122,6 +122,7 @@ func computeBestEffortRecordsForSportGroup[T model.BestEffortPoint](info Activit
 	// Compute stuck-power regions once for the whole stream so that every power
 	// category can reuse the result without re-scanning.
 	medianPower := medianPowerFromStream(stream)
+	power := NewPowerTimeline(stream)
 	stuckRegions := findStuckPowerRegions(stream, medianPower, 120.0, 2.0)
 
 	var efforts []BestEffortRecord
@@ -134,7 +135,7 @@ func computeBestEffortRecordsForSportGroup[T model.BestEffortPoint](info Activit
 		case cat.ElevationM > 0:
 			result = ComputeElevationBestEffort(stream, cat, liftIndices)
 		case cat.DurationS > 0:
-			result = ComputePowerBestEffort(stream, cat, stuckRegions)
+			result = ComputePowerBestEffort(power, cat, stuckRegions)
 		case cat.Type == TypeValueSuperlative:
 			result = ComputeSuperlative(cat, info.DistanceM, info.ElevationGainM, info.BiggestClimbM, float64(info.ElapsedTimeS))
 		}

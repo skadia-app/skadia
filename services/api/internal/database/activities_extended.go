@@ -109,53 +109,58 @@ func (db *DB) SaveTimeInZones(ctx context.Context, activityID string, lapID *str
 	return nil
 }
 
-// GetPowerStreamsForPeriod loads power streams for all activities in a date range.
-// Returns a map of activityID to ordered power values (one per stream point).
-// sportType is optional; pass an empty string to include all sport types.
-func (db *DB) GetPowerStreamsForPeriod(ctx context.Context, userID string, from, to time.Time, sportType string) (map[string][]int16, error) {
-	var rows pgx.Rows
-	var err error
-	if sportType != "" {
-		rows, err = db.Pool.Query(ctx,
-			`SELECT a.id, s.power_w
-			 FROM activities a
-			 JOIN activity_streams s ON s.activity_id = a.id
-			 WHERE a.user_id = $1
-			   AND a.started_at >= $2 AND a.started_at <= $3
-			   AND a.sport_type = $4
-			   AND s.power_w IS NOT NULL AND s.power_w > 0
-			 ORDER BY a.id, s.time`,
-			userID, from, to, sportType,
-		)
-	} else {
-		rows, err = db.Pool.Query(ctx,
-			`SELECT a.id, s.power_w
-			 FROM activities a
-			 JOIN activity_streams s ON s.activity_id = a.id
-			 WHERE a.user_id = $1
-			   AND a.started_at >= $2 AND a.started_at <= $3
-			   AND s.power_w IS NOT NULL AND s.power_w > 0
-			 ORDER BY a.id, s.time`,
-			userID, from, to,
-		)
-	}
+// ForEachPowerStream calls fn with the time-ordered samples of every
+// activity with power in a date range, one activity at a time and limited to
+// the window its trims and splits leave. Samples without power are included,
+// so gaps keep their place in time. sportType is optional; pass an empty string
+// to include all sport types.
+func (db *DB) ForEachPowerStream(ctx context.Context, userID string, from, to time.Time, sportType string, fn func(stream []model.StreamPointLight)) error {
+	sources, err := db.powerStreamSources(ctx, userID, from, to, sportType)
 	if err != nil {
-		return nil, fmt.Errorf("get power streams: %w", err)
+		return err
+	}
+	for _, src := range sources {
+		stream, err := db.getWindowStreamPointsLightweight(ctx, src)
+		if err != nil {
+			return fmt.Errorf("get power stream: %w", err)
+		}
+		fn(stream)
+	}
+	return nil
+}
+
+// powerStreamSources lists the activities of a date range that hold a power
+// sample above 0 W. The bound on the sample time only spares the query the
+// older chunks: an activity's window never starts before from. If no sample
+// lies in the window, the loader falls back to all samples; such an activity is
+// listed only when one of them is not older than from.
+// The statement is planned for its values (see queryEffectiveWindow).
+func (db *DB) powerStreamSources(ctx context.Context, userID string, from, to time.Time, sportType string) ([]model.EffectiveStreamSources, error) {
+	rows, err := db.Pool.Query(ctx, effectiveStreamSourcesSelectSQL+effectiveStreamSourcesJoinSQL+`
+		WHERE a.user_id = $1
+		  AND a.started_at >= $2 AND a.started_at <= $3
+		  AND ($4 = '' OR a.sport_type = $4)
+		  AND EXISTS (
+			SELECT 1 FROM activity_streams p
+			WHERE p.activity_id = a.id AND p.time >= $2 AND p.power_w > 0
+		  )`,
+		pgx.QueryExecModeCacheDescribe, userID, from, to, sportType)
+	if err != nil {
+		return nil, fmt.Errorf("list activities with power: %w", err)
 	}
 	defer rows.Close()
-	result := make(map[string][]int16)
+	var out []model.EffectiveStreamSources
 	for rows.Next() {
-		var actID string
-		var power int16
-		if err := rows.Scan(&actID, &power); err != nil {
-			return nil, fmt.Errorf("scan power stream: %w", err)
+		var r effectiveStreamSourceRow
+		if err := rows.Scan(r.dest()...); err != nil {
+			return nil, fmt.Errorf("scan activity with power: %w", err)
 		}
-		result[actID] = append(result[actID], power)
+		out = append(out, r.sources())
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("get power streams: %w", err)
+		return nil, fmt.Errorf("list activities with power: %w", err)
 	}
-	return result, nil
+	return out, nil
 }
 
 // GetActivityStreams loads all stream points for an activity as StreamPoint slices.

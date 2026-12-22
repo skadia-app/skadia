@@ -4,11 +4,13 @@ import (
 	"time"
 
 	"github.com/skadia-app/skadia/services/api/internal/activitytime"
+	"github.com/skadia-app/skadia/services/api/internal/activityutil"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
 // MetricsFromStreams recalculates summary metrics from a slice of stream points.
-// WindowStreamMetrics builds the values of an edit window on it.
+// WindowStreamMetrics builds the values of an edit window on it. The points
+// carry filled power (activityutil.FillPower).
 func MetricsFromStreams(points []model.StreamPoint) StreamMetrics {
 	if len(points) == 0 {
 		return StreamMetrics{}
@@ -23,8 +25,6 @@ func MetricsFromStreams(points []model.StreamPoint) StreamMetrics {
 		hrSum     float64
 		hrCount   int
 		maxHR     int
-		pwSum     float64
-		pwCount   int
 		maxPW     int
 		cadSum    float64
 		cadCount  int
@@ -52,12 +52,8 @@ func MetricsFromStreams(points []model.StreamPoint) StreamMetrics {
 				maxHR = int(*p.HeartRate)
 			}
 		}
-		if p.PowerW != nil && *p.PowerW > 0 {
-			pwSum += float64(*p.PowerW)
-			pwCount++
-			if int(*p.PowerW) > maxPW {
-				maxPW = int(*p.PowerW)
-			}
+		if p.PowerW != nil {
+			maxPW = max(maxPW, int(*p.PowerW))
 		}
 		if p.Cadence != nil && *p.Cadence > 0 {
 			cadSum += float64(*p.Cadence)
@@ -90,8 +86,7 @@ func MetricsFromStreams(points []model.StreamPoint) StreamMetrics {
 		m.AvgHR = &avg
 		m.MaxHR = &maxHR
 	}
-	if pwCount > 0 {
-		avg := pwSum / float64(pwCount)
+	if avg, ok := activityutil.MeanPower(points, activityutil.StreamPointPower); ok {
 		m.AvgPW = &avg
 		m.MaxPW = &maxPW
 	}

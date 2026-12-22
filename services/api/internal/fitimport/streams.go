@@ -96,8 +96,10 @@ func ExtractStreams(records []*mesgdef.Record, fieldDescs []*mesgdef.FieldDescri
 			sp.HeartRate = &hr
 		}
 
-		// Power
-		if rec.Power != 0xFFFF && rec.Power != 0 {
+		// Power. Zero is a measurement: freewheeling counts in averages.
+		// The upper half of the range is no plausible power; its top is the
+		// marker for an invalid value.
+		if rec.Power <= math.MaxInt16 {
 			pw := int16(rec.Power)
 			sp.PowerW = &pw
 		}

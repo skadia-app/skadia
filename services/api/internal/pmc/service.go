@@ -255,15 +255,27 @@ func (s *Service) computeTSS(ctx context.Context, userID, activityID string,
 	} else {
 		src = m[activityID]
 	}
-	streams, err := s.loadTSSStreams(ctx, src, activityID)
+	points, err := s.loadTSSStreams(ctx, src, activityID)
 	if err != nil {
 		return err
 	}
-	result := ComputeTSS(sport, subSport, movingTimeS,
-		avgPowerW, avgHR, distanceM,
-		ExtractPowerStream(streams, sport), ExtractHRStream(streams),
-		ExtractSpeedStream(streams), ExtractGradeStream(streams),
-		ExtractGAPStream(streams), th)
+	streams := DeduplicateStreamsByTimestamp(points)
+	power, covers := ExtractPowerStream(points, sport, movingTimeS)
+	compute := func(power []float64) *TSSResult {
+		return ComputeTSS(sport, subSport, movingTimeS,
+			avgPowerW, avgHR, distanceM,
+			power, ExtractHRStream(streams),
+			ExtractSpeedStream(streams), ExtractGradeStream(streams),
+			ExtractGAPStream(streams), th)
+	}
+	var result *TSSResult
+	if covers {
+		result = compute(power)
+	} else if result = compute(nil); result.ComputedTSS == nil {
+		// Without pace and heart rate, power of a part of the activity is
+		// the only measure of its load.
+		result = compute(power)
+	}
 
 	if err := s.DB.UpdateActivityTSS(ctx, activityID,
 		result.ComputedTSS, result.ComputedNPW, result.ComputedNGPMps,
@@ -273,9 +285,9 @@ func (s *Service) computeTSS(ctx context.Context, userID, activityID string,
 	return s.DB.SetRuleSourcesUnavailable(ctx, userID, activityID, false, "load")
 }
 
-// loadTSSStreams loads the deduplicated stream points the training load
-// reads, with the effective speed and grade of the activity. src is the
-// zero value for an activity without sources (stored values). Only a successful empty load
+// loadTSSStreams loads the stream points the training load reads, with the
+// effective speed and grade of the activity. src is the zero value for an
+// activity without sources (stored values). Only a successful empty load
 // permits the calculation to fall back to session values.
 func (s *Service) loadTSSStreams(ctx context.Context, src model.EffectiveStreamSources, activityID string) ([]model.StreamPoint, error) {
 	src.ActivityID = activityID
@@ -283,5 +295,5 @@ func (s *Service) loadTSSStreams(ctx context.Context, src model.EffectiveStreamS
 	if err != nil {
 		return nil, fmt.Errorf("load TSS stream: %w", err)
 	}
-	return DeduplicateStreamsByTimestamp(pts), nil
+	return pts, nil
 }

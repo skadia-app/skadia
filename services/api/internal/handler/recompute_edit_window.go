@@ -3,7 +3,9 @@ package handler
 import (
 	"context"
 	"fmt"
+	"slices"
 
+	"github.com/skadia-app/skadia/services/api/internal/activityutil"
 	"github.com/skadia-app/skadia/services/api/internal/editor"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
@@ -11,7 +13,7 @@ import (
 // keepStoredEditWindow narrows re-parsed data to the window the user trimmed
 // or split the activity to, so a reprocess does not restore the whole file.
 // Activities without trims or splits keep the parse unchanged.
-func (h *Handler) keepStoredEditWindow(ctx context.Context, activityID, userID string, data *model.ActivityData, sportType, subType string) error {
+func (h *Handler) keepStoredEditWindow(ctx context.Context, activityID, userID string, data *model.ActivityData, sportType, subType string, merged bool) error {
 	edits, err := h.DB.ListActivityWindowEdits(ctx, activityID, userID)
 	if err != nil {
 		return err
@@ -23,7 +25,7 @@ func (h *Handler) keepStoredEditWindow(ctx context.Context, activityID, userID s
 	if !ok {
 		return nil
 	}
-	if err := applyEditWindow(data, window, sportType, subType); err != nil {
+	if err := applyEditWindow(data, window, sportType, subType, merged); err != nil {
 		return fmt.Errorf("activity %s: %w", activityID, err)
 	}
 	return nil
@@ -51,13 +53,19 @@ func (h *Handler) keepStoredEditWindow(ctx context.Context, activityID, userID s
 // unedited activity. A window with fewer than two points fails
 // (editor.ErrWindowTooFewPoints) instead of restoring the whole file.
 //
+// merged marks an activity merged from several recordings: its file holds the
+// points of all of them (activityutil.FillPower).
+//
 // Streams, track points and laps stay whole: edits are non-destructive and
 // the stored streams keep the full recording. Session totals the edits do not
 // window (calories, training load and other device totals) keep the parsed
 // whole-file values.
-func applyEditWindow(data *model.ActivityData, window editor.Window, sportType, subType string) error {
+func applyEditWindow(data *model.ActivityData, window editor.Window, sportType, subType string, merged bool) error {
 	window = window.Within(editor.ParsedTiming(data).Window)
-	points := window.Filter(data.Streams)
+	// The parsed points are stored later and keep their power.
+	filled := slices.Clone(data.Streams)
+	activityutil.FillStreamPower(filled, merged)
+	points := window.Filter(filled)
 	if len(points) == len(data.Streams) && len(points) >= 2 && window.Contains(data.StartedAt) && window.Contains(data.EndedAt) {
 		return nil
 	}
@@ -90,10 +98,10 @@ func applyEditWindow(data *model.ActivityData, window editor.Window, sportType, 
 		data.MaxHeartRate = *w.MaxHR
 	}
 	if w.AvgPW != nil {
-		data.AvgPowerW = *w.AvgPW
+		data.AvgPowerW, data.AvgPowerValid = *w.AvgPW, true
 	}
 	if w.MaxPW != nil {
-		data.MaxPowerW = *w.MaxPW
+		data.MaxPowerW, data.MaxPowerValid = *w.MaxPW, true
 	}
 	if w.AvgCad != nil {
 		data.AvgCadence = *w.AvgCad

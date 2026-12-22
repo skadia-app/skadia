@@ -192,7 +192,7 @@ func TestApplyEditWindowWithoutPositions(t *testing.T) {
 		data.Streams[i].Lat, data.Streams[i].Lng = nil, nil
 	}
 	from, to := editWindowBase.Add(5*time.Minute), editWindowBase.Add(15*time.Minute)
-	if err := applyEditWindow(data, editor.Window{From: &from, To: &to}, "cycling", ""); err != nil {
+	if err := applyEditWindow(data, editor.Window{From: &from, To: &to}, "cycling", "", false); err != nil {
 		t.Fatalf("applyEditWindow: %v", err)
 	}
 	if data.StartLat != 0 || data.StartLng != 0 || data.EndLat != 0 || data.EndLng != 0 {
@@ -206,7 +206,7 @@ func TestApplyEditWindowWholeRecordingKeepsParse(t *testing.T) {
 	data := parseReprocessSportTestGPX(t, "cycling")
 	want := *data
 	from, to := editWindowBase.Add(-time.Minute), editWindowBase.Add(time.Hour)
-	if err := applyEditWindow(data, editor.Window{From: &from, To: &to}, "cycling", ""); err != nil {
+	if err := applyEditWindow(data, editor.Window{From: &from, To: &to}, "cycling", "", false); err != nil {
 		t.Fatalf("applyEditWindow: %v", err)
 	}
 	if data.StartedAt != want.StartedAt || data.EndedAt != want.EndedAt || data.MovingTimeS != want.MovingTimeS ||

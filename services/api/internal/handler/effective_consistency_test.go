@@ -265,8 +265,9 @@ func TestEffectiveConsumersAgree(t *testing.T) {
 		t.Fatal(err)
 	}
 	dedup := pmc.DeduplicateStreamsByTimestamp(effPts)
+	power, _ := pmc.ExtractPowerStream(effPts, ecRunSport, moving)
 	wantTSS := pmc.ComputeTSS(ecRunSport, 0, moving, nil, nil, c.DistanceM,
-		pmc.ExtractPowerStream(dedup, ecRunSport), pmc.ExtractHRStream(dedup),
+		power, pmc.ExtractHRStream(dedup),
 		pmc.ExtractSpeedStream(dedup), pmc.ExtractGradeStream(dedup), pmc.ExtractGAPStream(dedup), th)
 	var gotTSS, gotNGP *float64
 	if err := e.pool.QueryRow(e.ctx, `SELECT computed_tss, computed_ngp_mps FROM activities WHERE id = $1`, id).Scan(&gotTSS, &gotNGP); err != nil {
