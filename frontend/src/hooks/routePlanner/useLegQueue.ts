@@ -10,7 +10,7 @@ import {
 import { CAPABILITIES_QUERY_KEY, type useCapabilities } from '@/hooks/useCapabilities'
 import { featureAvailable, isFeatureUnavailableError } from '@/lib/deploymentCapabilities'
 import { buildSegmentFromFeature } from './geometry'
-import { legKey, withFailedLeg, withRoutedLeg } from './legWork'
+import { legKey, withFailedLeg, withRetriedLegs, withRoutedLeg } from './legWork'
 import { routingFailureOf, type RoutingFailure } from './routingErrors'
 import type { RoutePlannerState, usePlannerState } from './state'
 import { extractRouteStatsFromFeature } from './stats'
@@ -98,4 +98,14 @@ export function useLegQueue(
       running.clear()
     }
   }, [])
+
+  const { refetch } = capabilities
+  const retryFailedLegs = useCallback(async () => {
+    const { failedLegs, editSession } = getState()
+    // The server may have the router by now.
+    if (Object.values(failedLegs).some(failure => failure.status === 'unavailable')) await refetch()
+    updateState(s => (s.editSession === editSession ? withRetriedLegs(s) : s))
+  }, [getState, updateState, refetch])
+
+  return { retryFailedLegs }
 }

@@ -147,6 +147,33 @@ describe('useRoutePlanner keeps every line in step with its waypoints', () => {
     expect(result.current.segments).toHaveLength(2)
   })
 
+  it('calculates all failed legs again', async () => {
+    const { result, requests } = await renderWith(savedRoute(['a', 'b', 'c', 'd']))
+    await act(async () => void result.current.profile.setAndRecalculate({ profile: 'mtb' }))
+    for (let i = 0; i < 3; i++) await requests[i].fail('timeout')
+    expect(failedLegs(result)).toEqual(['a-b', 'b-c', 'c-d'])
+    // The waypoints did not move, so the old lines still fit.
+    expect(legs(result)).toEqual(['a-b', 'b-c', 'c-d'])
+
+    await act(() => result.current.retryFailedLegs())
+    expect(result.current).toMatchObject({ calculationError: null, isCalculating: true })
+    for (let i = 3; i < 6; i++) await requests[i].succeed()
+
+    expect(requests).toHaveLength(6)
+    expect(requests.slice(3).map(request => request.from)).toEqual(requests.slice(0, 3).map(request => request.from))
+    expect(result.current).toMatchObject({ calculationError: null, isCalculating: false })
+  })
+
+  it('forgets failed legs when the notice is closed', async () => {
+    const { result, requests } = await renderWith(savedRoute(['a', 'b']))
+    await act(async () => result.current.moveWaypoint('b', [47.2, 11.2]))
+    await requests[0].fail()
+    act(() => result.current.clearError())
+    await act(() => result.current.retryFailedLegs())
+    expect(result.current.calculationError).toBeNull()
+    expect(requests).toHaveLength(1)
+  })
+
   it('uses BRouter for waypoints set before it is known that the built-in router is missing', async () => {
     const { getCapabilities, capabilities } = await mockCapabilities(false)
     let arrive!: () => void
@@ -170,7 +197,7 @@ describe('useRoutePlanner keeps every line in step with its waypoints', () => {
     expect(result.current.segments).toHaveLength(1)
   })
 
-  it('reports a missing router of a loaded route', async () => {
+  it('reports a missing router of a loaded route and asks for the routers again on retry', async () => {
     const { getCapabilities, capabilities } = await mockCapabilities(false)
     getCapabilities.mockResolvedValueOnce(capabilities)
     const { result, requests } = await renderWith({ ...savedRoute(['a', 'b']), routing_engine: 'badrouter' })
@@ -179,6 +206,12 @@ describe('useRoutePlanner keeps every line in step with its waypoints', () => {
     expect(requests).toHaveLength(0)
     expect(result.current.calculationError).toMatchObject({ kind: 'routing', status: 'unavailable' })
     expect(result.current).toMatchObject({ segments: [], isCalculating: false })
+
+    // The router has come back.
+    await act(() => result.current.retryFailedLegs())
+    await waitFor(() => expect(requests).toHaveLength(1))
+    await requests[0].succeed()
+    expect(ends(result)).toEqual([[11.2, 47.2]])
   })
 
   it('calculates although it cannot be found out which routers exist', async () => {

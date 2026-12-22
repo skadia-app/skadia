@@ -46,7 +46,7 @@ export function useRoutePlanner() {
   const scheduleFill = useOffroadElevation(planner)
   // The router is chosen before the queue asks it.
   useAvailableEngine(planner, capabilities.data)
-  useLegQueue(planner, capabilities, scheduleFill)
+  const { retryFailedLegs } = useLegQueue(planner, capabilities, scheduleFill)
   const routing = useRouting(planner, capabilities.data)
   const waypoints = useWaypointEditing(planner)
   const offroad = useOffroadEditing(planner, scheduleFill)
@@ -124,6 +124,7 @@ export function useRoutePlanner() {
     ...loading,
     clear,
     clearError,
+    retryFailedLegs,
     capabilities: capabilities.data ?? null,
     capabilitiesLoading: capabilities.isLoading,
     ...elevation,

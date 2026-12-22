@@ -94,6 +94,7 @@ export function PlannerSidebar({
             onClose={handlePlannerClose}
             calculationError={planner.calculationError}
             onClearError={planner.clearError}
+            onRetryFailedLegs={() => void planner.retryFailedLegs()}
             editingRouteId={planner.editingRouteId}
             editingRouteVersion={planner.editingRouteVersion}
             isSaving={planner.profile.isSaving}
