@@ -60,7 +60,7 @@ export function buildChartData(streams: StreamPoint[]) {
     grade.push(s.grade_pct ?? NaN)
     heartRate.push(s.heart_rate ?? NaN)
     power.push(s.power_w ?? NaN)
-    cadence.push(s.cadence != null && s.cadence > 0 ? s.cadence : NaN)
+    cadence.push(s.cadence ?? NaN)
     speed.push(s.speed_ms != null ? s.speed_ms * 3.6 : NaN)
     speedMs.push(s.speed_ms ?? NaN)
     temperature.push(s.temperature_c ?? NaN)

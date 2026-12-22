@@ -53,7 +53,7 @@ func TestMeanPower(t *testing.T) {
 	}
 }
 
-func TestCleanParsedPower(t *testing.T) {
+func TestCleanParsedZeros(t *testing.T) {
 	start := time.Date(2026, 3, 1, 9, 0, 0, 0, time.UTC)
 	// Two rows per second: 0-1, 2-3, 4-5.
 	cases := []struct {
@@ -69,7 +69,7 @@ func TestCleanParsedPower(t *testing.T) {
 			for i := range pts {
 				pts[i].Time = start.Add(time.Duration(i/2) * time.Second)
 			}
-			cleanParsedPower(pts)
+			cleanParsedZeros(pts, func(p *model.StreamPoint) **int16 { return &p.PowerW })
 			for i := range pts {
 				if got, w := pts[i].PowerW, want[i].PowerW; (got == nil) != (w == nil) || got != nil && *got != *w {
 					t.Errorf("point %d = %v, want %d", i, got, c.want[i])

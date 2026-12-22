@@ -469,7 +469,8 @@ func fileMeta(src model.EffectiveStreamSources) EffectiveStreamMeta {
 // GetEffectiveStreams is GetStreams with effective per-point values, limited
 // to the activity window (queryEffectiveRows: rows outside a window that
 // holds none of them are served unwindowed, stored and stale). Like in every
-// effective load, the power is filled in any case (activityutil.FillPower).
+// effective load, the power is filled in any case (activityutil.FillPower). A
+// cadence that never rises above 0 is left out.
 func (db *DB) GetEffectiveStreams(ctx context.Context, activityID string) ([]model.StreamResponse, EffectiveStreamMeta, error) {
 	return getEffectiveStreamsWithLoad(ctx, db.Pool, activityID, effectiveFullLoad)
 }
@@ -496,6 +497,7 @@ func getEffectiveStreamsWithLoad(ctx context.Context, q Querier, activityID stri
 		return nil, EffectiveStreamMeta{}, fmt.Errorf("get effective streams: %w", err)
 	}
 	activityutil.FillPower(streams, func(p *model.StreamResponse) (time.Time, **int16) { return p.Time, &p.PowerW }, src.Merged)
+	activityutil.ClearIdleCadence(streams, func(p *model.StreamResponse) **int16 { return &p.Cadence })
 	switch {
 	case unwindowed:
 		return streams, unwindowedMeta(src), nil

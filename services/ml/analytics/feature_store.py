@@ -45,7 +45,9 @@ async def compute_activity_features(
     """Extract TSFEL features from activity streams."""
     rows = await pool.fetch(
         """
-        SELECT s.time, s.heart_rate, s.speed_ms, s.cadence, s.power_w, s.altitude_m,
+        SELECT s.time, s.heart_rate, s.speed_ms, s.power_w, s.altitude_m,
+               -- Earlier FIT imports dropped zeros: read all recordings alike.
+               NULLIF(s.cadence, 0) AS cadence,
                COALESCE(a.source, '') = 'fusion' AS merged
         FROM activity_streams s
         JOIN activities a ON a.id = s.activity_id

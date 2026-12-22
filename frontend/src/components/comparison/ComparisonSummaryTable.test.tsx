@@ -1,9 +1,10 @@
 import '@testing-library/jest-dom/vitest'
 import { render, screen } from '@testing-library/react'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
-import type { Activity } from '@/api/types'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { Activity, StreamPoint } from '@/api/types'
 import { SourcesProvider } from './SourcesContext'
 import ComparisonSummaryTable from './ComparisonSummaryTable'
+import { setTimeRange } from './useComparisonStore'
 
 const mockUserPrefs = vi.hoisted((): { locale: string; units: 'metric' | 'imperial' } => ({
   locale: 'en',
@@ -90,5 +91,25 @@ describe('ComparisonSummaryTable units', () => {
     expect(screen.queryByText('1.6 km')).not.toBeInTheDocument()
     expect(screen.queryByText('305 m')).not.toBeInTheDocument()
     expect(screen.queryByText('16.1 km/h')).not.toBeInTheDocument()
+  })
+})
+
+describe('ComparisonSummaryTable range', () => {
+  afterEach(() => setTimeRange(null))
+
+  it('leaves coasting out of the average cadence of a range', () => {
+    setTimeRange([0, 2])
+    const streams = [80, 0, 90].map((cadence, i) => ({
+      time: new Date(Date.UTC(2026, 4, 31, 8, 0, i)).toISOString(),
+      cadence,
+    })) as StreamPoint[]
+    render(
+      <SourcesProvider
+        sources={[{ id: 'source-a', label: 'Source A', color: '#3b82f6', activity: activity({ id: 'a' }), streams }]}
+      >
+        <ComparisonSummaryTable />
+      </SourcesProvider>,
+    )
+    expect(screen.getByText('85 rpm')).toBeInTheDocument()
   })
 })

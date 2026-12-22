@@ -60,7 +60,8 @@ function computeRangeStats(streams: StreamPoint[] | undefined, timeRange: [numbe
     avgHr: nanFallback(avg(filtered.map(s => s.heart_rate ?? NaN)) ?? NaN),
     maxHr: nanFallback(max(filtered.map(s => s.heart_rate ?? NaN)) ?? NaN),
     avgPower: nanFallback(avg(filtered.map(s => s.power_w ?? NaN)) ?? NaN),
-    avgCadence: nanFallback(avg(filtered.map(s => s.cadence ?? NaN)) ?? NaN),
+    // Without zeros, like the stored averages: coasting is no cadence.
+    avgCadence: nanFallback(avg(filtered.map(s => s.cadence || NaN)) ?? NaN),
   }
 }
 

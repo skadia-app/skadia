@@ -96,6 +96,31 @@ func TestReadFusionTotalsColumns_ChosenSources(t *testing.T) {
 	check("metadata source and fuse", ft, 1000, 1, 2, 10, 11)
 }
 
+// The average cadence of a merged activity leaves out coasting.
+func TestRecomputeFusionAggregates_Cadence(t *testing.T) {
+	pool := fusionTestPool(t)
+	db := &database.DB{Pool: pool}
+	start := time.Date(2032, 7, 1, 7, 0, 0, 0, time.UTC)
+	id := insertMinimalActivity(t, db, insertTestUser(t, pool))
+	if err := db.InsertStreams(t.Context(), id, []model.StreamPoint{
+		{Time: start, Cadence: new(int16(80))},
+		{Time: start.Add(time.Second), Cadence: new(int16(0))},
+		{Time: start.Add(2 * time.Second), Cadence: new(int16(90))},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := recomputeFusionAggregates(t.Context(), pool, id); err != nil {
+		t.Fatal(err)
+	}
+	var avg float64
+	if err := pool.QueryRow(t.Context(), `SELECT avg_cadence FROM activities WHERE id = $1`, id).Scan(&avg); err != nil {
+		t.Fatal(err)
+	}
+	if avg != 85 {
+		t.Errorf("average cadence = %v, want 85", avg)
+	}
+}
+
 // The average power of a merged activity counts every second once and skips the
 // points of devices without power.
 func TestRecomputeFusionAggregates_Power(t *testing.T) {

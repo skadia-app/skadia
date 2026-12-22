@@ -26,8 +26,6 @@ func MetricsFromStreams(points []model.StreamPoint) StreamMetrics {
 		hrCount   int
 		maxHR     int
 		maxPW     int
-		cadSum    float64
-		cadCount  int
 		tempSum   float64
 		tempCount int
 		maxSpd    float64
@@ -54,10 +52,6 @@ func MetricsFromStreams(points []model.StreamPoint) StreamMetrics {
 		}
 		if p.PowerW != nil {
 			maxPW = max(maxPW, int(*p.PowerW))
-		}
-		if p.Cadence != nil && *p.Cadence > 0 {
-			cadSum += float64(*p.Cadence)
-			cadCount++
 		}
 		if p.TemperatureC != nil {
 			tempSum += float64(*p.TemperatureC)
@@ -90,8 +84,7 @@ func MetricsFromStreams(points []model.StreamPoint) StreamMetrics {
 		m.AvgPW = &avg
 		m.MaxPW = &maxPW
 	}
-	if cadCount > 0 {
-		avg := cadSum / float64(cadCount)
+	if avg, ok := activityutil.MeanCadence(points, func(p *model.StreamPoint) *int16 { return p.Cadence }); ok {
 		m.AvgCad = &avg
 	}
 	if tempCount > 0 {
