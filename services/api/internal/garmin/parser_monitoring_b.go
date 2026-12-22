@@ -506,7 +506,7 @@ func hsaInterval(processingInterval uint16) time.Duration {
 }
 
 // mergeMonitoringSample merges non-nil fields from src into dst.
-// Existing non-nil fields in dst are NOT overwritten (first writer wins).
+// Except for SpO2, existing fields in dst are not overwritten.
 func mergeMonitoringSample(dst, src *model.MonitoringSample) {
 	if dst.HeartRate == nil && src.HeartRate != nil {
 		dst.HeartRate = src.HeartRate
@@ -538,11 +538,12 @@ func mergeMonitoringSample(dst, src *model.MonitoringSample) {
 	if dst.RespirationRate == nil && src.RespirationRate != nil {
 		dst.RespirationRate = src.RespirationRate
 	}
-	if dst.SpO2Pct == nil && src.SpO2Pct != nil {
-		dst.SpO2Pct = src.SpO2Pct
-	}
-	if dst.SpO2Confidence == nil && src.SpO2Confidence != nil {
-		dst.SpO2Confidence = src.SpO2Confidence
+	// Value and confidence belong to one reading. Of two readings the higher
+	// value counts, then the higher confidence, as in InsertMonitoringSamples.
+	if src.SpO2Pct != nil && (dst.SpO2Pct == nil || *src.SpO2Pct > *dst.SpO2Pct ||
+		*src.SpO2Pct == *dst.SpO2Pct && src.SpO2Confidence != nil &&
+			(dst.SpO2Confidence == nil || *src.SpO2Confidence > *dst.SpO2Confidence)) {
+		dst.SpO2Pct, dst.SpO2Confidence = src.SpO2Pct, src.SpO2Confidence
 	}
 	if dst.WristTemperatureC == nil && src.WristTemperatureC != nil {
 		dst.WristTemperatureC = src.WristTemperatureC
