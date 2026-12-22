@@ -3,6 +3,7 @@ import * as maplibregl from '@/lib/maplibre'
 import type { StyleSpecification } from 'maplibre-gl'
 import { mapRequestTransform } from '@/lib/mapRequestTransform'
 import { pickMaxZoomForBounds } from '@/lib/geoUtils'
+import { saveViewport, type StoredViewport } from '@/lib/mapViewport'
 
 export interface RoutePlannerMapHandle {
   setHoverPoint(p: { lat: number; lng: number } | null): void
@@ -23,12 +24,7 @@ interface RoutePlannerMapProps {
   onStyleLoad: (map: maplibregl.Map) => void
   onTilesLoadingChange: (loading: boolean) => void
   fullRouteCoords?: [number, number][]
-  getViewportSnapshot: () => {
-    center: [number, number]
-    zoom: number
-    viewMode: string
-    baseStyle: string
-  }
+  getViewportSnapshot: () => StoredViewport
 }
 
 export const RoutePlannerMap = forwardRef<RoutePlannerMapHandle, RoutePlannerMapProps>(function RoutePlannerMap(
@@ -142,14 +138,7 @@ export const RoutePlannerMap = forwardRef<RoutePlannerMapHandle, RoutePlannerMap
       viewportSaveTimer = setTimeout(() => {
         const c = map.getCenter()
         const snapshot = getViewportSnapshot()
-        localStorage.setItem(
-          'skadia-map-viewport',
-          JSON.stringify({
-            ...snapshot,
-            center: [c.lng, c.lat],
-            zoom: map.getZoom(),
-          }),
-        )
+        saveViewport({ ...snapshot, center: [c.lng, c.lat], zoom: map.getZoom() })
       }, 500)
     }
     map.on('moveend', scheduleViewportSave)

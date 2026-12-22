@@ -4,6 +4,7 @@ import { useQuery } from '@tanstack/react-query'
 import type { MeData } from '@/api/auth'
 import { apiClient } from '@/api/client'
 import type * as maplibregl from '@/lib/maplibre'
+import { INITIAL_MAP_CENTER, INITIAL_MAP_ZOOM } from '@/lib/mapViewport'
 import MapFilters from '@/components/MapFilters'
 import CustomMapsPanel from '@/components/CustomMapsPanel'
 import IndoorAssignPanel from '@/components/IndoorAssignPanel'
@@ -128,8 +129,8 @@ export default function MapPage() {
               ref={routePlannerMapRef}
               className="w-full h-full"
               initialStyle={initialMapStyle}
-              initialCenter={savedViewport ? savedViewport.center : [10.45, 51.16]}
-              initialZoom={savedViewport ? savedViewport.zoom : 6}
+              initialCenter={savedViewport ? savedViewport.center : INITIAL_MAP_CENTER}
+              initialZoom={savedViewport ? savedViewport.zoom : INITIAL_MAP_ZOOM}
               onMapReady={map => {
                 mapRef.current = map
                 summitImagesCleanupRef.current?.()

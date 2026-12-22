@@ -6,17 +6,7 @@ import { useMemo } from 'react'
 import { useBaseMapStyle } from '@/hooks/useBaseMapStyle'
 import { fillTileTemplate, lowestTileZoom, TILE_SIZE as TILE_PX } from '@/lib/tileTemplate'
 import { cn } from '@/lib/utils'
-
-/** Longitude -> world pixel X at zoom z */
-function lngToWorldX(lng: number, z: number): number {
-  return ((lng + 180) / 360) * TILE_PX * Math.pow(2, z)
-}
-
-/** Latitude -> world pixel Y at zoom z (Web Mercator) */
-function latToWorldY(lat: number, z: number): number {
-  const r = (lat * Math.PI) / 180
-  return ((1 - Math.log(Math.tan(r) + 1 / Math.cos(r)) / Math.PI) / 2) * TILE_PX * Math.pow(2, z)
-}
+import { latToWorldY, lngToWorldX } from '@/lib/webMercator'
 
 function attributionToPlainText(html: string): string {
   let out = ''

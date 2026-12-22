@@ -1,6 +1,13 @@
 import { useRef, useEffect, useState, useCallback, useMemo } from 'react'
 import type * as maplibregl from '@/lib/maplibre'
 import type { BaseStyle } from '@/lib/mapStyles'
+import {
+  INITIAL_MAP_CENTER,
+  INITIAL_MAP_ZOOM,
+  loadViewport,
+  saveViewport,
+  type StoredViewport,
+} from '@/lib/mapViewport'
 import { loadDefaultBaseStyle } from '@/lib/mapDefaults'
 import { useBaseMapStyle, type UseBaseMapStyleResult } from '@/hooks/useBaseMapStyle'
 import { useTheme } from '@/lib/theme'
@@ -8,33 +15,6 @@ import { removeTerraIncognitaLayers } from '@/lib/mapTerraIncognita'
 import { type ViewMode, VIEW_MODES } from '@/lib/mapFilterState'
 import type { MapRef } from './mapRef'
 import { removeOverlayLayers } from './activityLayers'
-
-// Viewport persistence
-const VIEWPORT_KEY = 'skadia-map-viewport'
-
-interface StoredViewport {
-  center: [number, number]
-  zoom: number
-  viewMode: ViewMode
-  baseStyle: BaseStyle
-}
-
-function loadViewport(): StoredViewport | null {
-  try {
-    const s = localStorage.getItem(VIEWPORT_KEY)
-    return s ? JSON.parse(s) : null
-  } catch {
-    return null
-  }
-}
-
-function saveViewport(v: StoredViewport) {
-  try {
-    localStorage.setItem(VIEWPORT_KEY, JSON.stringify(v))
-  } catch {
-    /* ignore */
-  }
-}
 
 export function useMapViewport() {
   const { theme: uiTheme, setTheme: setUiTheme } = useTheme()
@@ -98,8 +78,8 @@ export function useMapViewport() {
   }, [baseStyle])
   const getViewportSnapshot = useCallback(
     () => ({
-      center: savedViewport ? savedViewport.center : ([10.45, 51.16] as [number, number]),
-      zoom: savedViewport ? savedViewport.zoom : 6,
+      center: savedViewport ? savedViewport.center : INITIAL_MAP_CENTER,
+      zoom: savedViewport ? savedViewport.zoom : INITIAL_MAP_ZOOM,
       viewMode: viewModeRef.current,
       baseStyle: baseStyleRef.current,
     }),
