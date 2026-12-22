@@ -18,6 +18,7 @@ describe('HealthOverviewCards', () => {
     const data: HealthOverview = {
       latest_weight: {
         user_id: 'user-1',
+        calendar_date: '2026-05-31',
         measured_at_utc: '2026-05-31T00:00:00Z',
         weight_g: 70_000,
         bmi: 22.5,

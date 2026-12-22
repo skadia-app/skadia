@@ -341,6 +341,7 @@ export interface HealthSpO2Entry {
 
 export interface HealthBloodPressureEntry {
   user_id: string
+  calendar_date: string
   measured_at_utc: string
   systolic: number | null
   diastolic: number | null

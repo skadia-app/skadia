@@ -36,3 +36,18 @@ async def test_training_load_changepoints_cover_all_sports(conn):
     )
 
     assert await detect_changepoints(conn, uid, "ctl") == []
+
+
+async def test_hrv_changepoints_read_the_value_of_the_day(conn):
+    uid = await seed_user(conn)
+    await conn.execute(
+        """
+        INSERT INTO health_snapshots (user_id, measured_at_utc, rmssd_ms, source_type)
+        SELECT $1::uuid, ((NOW() AT TIME ZONE 'UTC')::date - d)::timestamp AT TIME ZONE 'UTC' + INTERVAL '6 hours',
+               CASE WHEN d < 40 THEN 64 ELSE 50 END + d % 3, 'garmin_fit'
+          FROM generate_series(1, 90) d
+        """,
+        uid,
+    )
+
+    assert len(await detect_changepoints(conn, uid, "hrv_rmssd")) == 1

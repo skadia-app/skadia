@@ -2,6 +2,7 @@ package database
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"time"
@@ -281,13 +282,15 @@ func (db *DB) GetHealthContextForActivity(ctx context.Context, userID, activityI
 	}
 
 	// Resting HR from daily summary on activity date.
-	row = db.Pool.QueryRow(ctx, `
+	err = db.Pool.QueryRow(ctx, `
 		SELECT resting_heart_rate
 		FROM health_daily_summary
 		WHERE user_id = $1
 		  AND calendar_date = $2::date
-	`, userID, activityDate)
-	_ = row.Scan(&hc.RestingHR)
+	`, userID, activityDate).Scan(&hc.RestingHR)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return nil, fmt.Errorf("get resting heart rate of the activity day: %w", err)
+	}
 
 	if hc.SleepDurationMin == nil && hc.HrvRmssd == nil && hc.RestingHR == nil {
 		return nil, nil

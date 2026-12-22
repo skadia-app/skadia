@@ -7,11 +7,14 @@ Results stored in analytics_cache as JSONB.
 import asyncio
 import json
 import logging
-from datetime import date, timedelta
+from datetime import datetime, timedelta
 from uuid import UUID
+from zoneinfo import ZoneInfo
 
 import numpy as np
 import ruptures as rpt
+
+from .readiness_loaders import _load_user_timezone
 
 logger = logging.getLogger(__name__)
 
@@ -31,18 +34,22 @@ async def detect_changepoints(
     lookback_days: int = 180,
 ) -> list[dict]:
     """Detect changepoints in a user's time series."""
-    since = date.today() - timedelta(days=lookback_days)
+    zone = await _load_user_timezone(pool, user_id)
+    today = datetime.now(ZoneInfo(zone)).date()
+    since = today - timedelta(days=lookback_days)
 
     if metric == "hrv_rmssd":
         rows = await pool.fetch(
             """
-            SELECT date, value_num FROM user_daily_features
-            WHERE user_id = $1 AND feature_key = 'hrv.HRV_RMSSD'
-              AND date >= $2 AND value_num IS NOT NULL
-            ORDER BY date
+            SELECT calendar_date AS date, rmssd_ms AS value_num
+            FROM health_hrv_days($1::uuid, $2::date, $3::date, $4)
+            WHERE rmssd_ms IS NOT NULL
+            ORDER BY calendar_date
             """,
             user_id,
             since,
+            today,
+            zone,
         )
     elif metric == "resting_hr":
         rows = await pool.fetch(
