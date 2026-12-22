@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { useWarnBeforeUnload } from '@/hooks/useWarnBeforeUnload'
 
 export function useSegmentDismissal(isDirty: boolean, onClose: () => void) {
   // ── Discard-confirmation dialog ──────────────────────────────────────────
@@ -21,15 +22,7 @@ export function useSegmentDismissal(isDirty: boolean, onClose: () => void) {
     return () => window.removeEventListener('keydown', h)
   }, [handleClose])
 
-  useEffect(() => {
-    if (!isDirty) return
-    const onBeforeUnload = (e: BeforeUnloadEvent) => {
-      e.preventDefault()
-      e.returnValue = ''
-    }
-    window.addEventListener('beforeunload', onBeforeUnload)
-    return () => window.removeEventListener('beforeunload', onBeforeUnload)
-  }, [isDirty])
+  useWarnBeforeUnload(isDirty)
 
   // ── Body-scroll-lock (B2) ────────────────────────────────────────────────
   useEffect(() => {
