@@ -67,10 +67,7 @@ func executeRecordHealthMetric(ctx context.Context, deps *WriteExecutionDeps, us
 	if err := json.Unmarshal(raw, &args); err != nil {
 		return nil, err
 	}
-	source := "manual"
-	if args.Override {
-		source = "manual_override"
-	}
+	source := model.ManualSource(args.Override)
 	switch args.MetricKind {
 	case "hrv_rmssd":
 		if args.ValueMS == nil || *args.ValueMS <= 0 {
@@ -92,7 +89,7 @@ func executeRecordHealthMetric(ctx context.Context, deps *WriteExecutionDeps, us
 			return nil, err
 		}
 		result := map[string]any{"affected_id": measuredAt.UTC().Format(time.RFC3339), "metric_kind": args.MetricKind, "status": "ok", "rmssd_ms": entry.RmssdMS}
-		zone, err := deps.DB.AccountTimeZone(ctx, userID)
+		zone, err := database.ReadAccountTimeZone(ctx, deps.Tx, userID)
 		if err != nil {
 			return nil, err
 		}
@@ -114,12 +111,11 @@ func executeRecordHealthMetric(ctx context.Context, deps *WriteExecutionDeps, us
 		}
 		deepSeconds := optionalMinutesToSeconds(args.DeepMinutes)
 		remSeconds := optionalMinutesToSeconds(args.RemMinutes)
-		lightSeconds := new(*args.TotalMinutes * 60)
 		// Keep omitted stages under the same row lock as the patch. Only
 		// explicitly supplied stages should acquire override priority.
-		var oldDeep, oldREM int
+		var deep, rem int
 		err := deps.Tx.QueryRow(ctx, `SELECT COALESCE(deep_seconds,0),COALESCE(rem_seconds,0)
-         FROM health_sleep WHERE user_id=$1 AND calendar_date=$2 FOR UPDATE`, userID, args.DateISO).Scan(&oldDeep, &oldREM)
+         FROM health_sleep WHERE user_id=$1 AND calendar_date=$2 FOR UPDATE`, userID, args.DateISO).Scan(&deep, &rem)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, database.ErrIncompleteSleep
 		}
@@ -127,20 +123,20 @@ func executeRecordHealthMetric(ctx context.Context, deps *WriteExecutionDeps, us
 			return nil, err
 		}
 		if deepSeconds != nil {
-			oldDeep = *deepSeconds
+			deep = *deepSeconds
 		}
 		if remSeconds != nil {
-			oldREM = *remSeconds
+			rem = *remSeconds
 		}
-		*lightSeconds -= oldDeep + oldREM
-		if *lightSeconds < 0 {
+		light := *args.TotalMinutes*60 - deep - rem
+		if light < 0 {
 			return nil, fmt.Errorf("INVALID_SLEEP_STAGES")
 		}
 		entry := &model.HealthSleep{
 			UserID:       userID,
 			CalendarDate: args.DateISO,
 			DeepSeconds:  deepSeconds,
-			LightSeconds: lightSeconds,
+			LightSeconds: &light,
 			RemSeconds:   remSeconds,
 			SourceType:   source,
 		}

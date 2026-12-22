@@ -2,7 +2,6 @@ package database
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"slices"
 	"time"
@@ -46,16 +45,11 @@ func HRVDays(ctx context.Context, q healthReader, userID string, from, to any, z
 // RecentHRVByDay returns the HRV value of each of the last days that has one,
 // up to today in the account zone.
 func (db *DB) RecentHRVByDay(ctx context.Context, userID string, days int) (map[string]float64, error) {
-	zone, err := db.AccountTimeZone(ctx, userID)
+	now, err := db.AccountNow(ctx, userID)
 	if err != nil {
 		return nil, err
 	}
-	loc, err := time.LoadLocation(zone)
-	if err != nil {
-		return nil, err
-	}
-	today := time.Now().In(loc)
-	found, err := HRVDays(ctx, db.Pool, userID, today.AddDate(0, 0, 1-days).Format(time.DateOnly), today.Format(time.DateOnly), zone, nil)
+	found, err := HRVDays(ctx, db.Pool, userID, now.AddDate(0, 0, 1-days).Format(time.DateOnly), now.Format(time.DateOnly), now.Location().String(), nil)
 	if err != nil {
 		return nil, err
 	}
@@ -146,11 +140,16 @@ func ReadHealthHRV(ctx context.Context, q healthReader, userID, zone, from, to s
 	return entries, nil
 }
 
+// hrvDaysAround returns the days on which a reading taken at the given instant
+// can count. Its local day differs from the UTC day by at most one.
+func hrvDaysAround(ctx context.Context, q healthReader, userID, zone string, at time.Time) ([]HRVDay, error) {
+	return HRVDays(ctx, q, userID, at.UTC().AddDate(0, 0, -1), at.UTC().AddDate(0, 0, 1), zone, nil)
+}
+
 // IsHRVDayValue reports whether the single reading taken at the given instant is
 // the value of its calendar day.
 func IsHRVDayValue(ctx context.Context, q healthReader, userID, zone string, at time.Time) (bool, error) {
-	// The local day of an instant differs from the UTC day by at most one.
-	days, err := HRVDays(ctx, q, userID, at.UTC().AddDate(0, 0, -1), at.UTC().AddDate(0, 0, 1), zone, nil)
+	days, err := hrvDaysAround(ctx, q, userID, zone, at)
 	if err != nil {
 		return false, err
 	}
@@ -184,48 +183,27 @@ func (db *DB) GetLatestHealthHRV(ctx context.Context, userID string) (*model.Hea
 	if err != nil {
 		return nil, err
 	}
-	var reading, weekly *time.Time
+	var last *time.Time
 	if err := db.Pool.QueryRow(ctx, `SELECT GREATEST(
 			(SELECT measured_at_utc FROM health_snapshots WHERE user_id = $1 AND rmssd_ms > 0 ORDER BY measured_at_utc DESC LIMIT 1),
-			(SELECT ts FROM health_hrv_night_values WHERE user_id = $1 AND rmssd_ms > 0 ORDER BY ts DESC LIMIT 1)),
-		(SELECT calendar_date FROM health_readiness_scores WHERE user_id = $1 AND hrv_weekly_avg_ms > 0 ORDER BY calendar_date DESC LIMIT 1)`,
-		userID).Scan(&reading, &weekly); err != nil {
+			(SELECT ts FROM health_hrv_night_values WHERE user_id = $1 AND rmssd_ms > 0 ORDER BY ts DESC LIMIT 1),
+			(SELECT calendar_date::timestamp AT TIME ZONE 'UTC' FROM health_readiness_scores
+			  WHERE user_id = $1 AND hrv_weekly_avg_ms > 0 ORDER BY calendar_date DESC LIMIT 1))`,
+		userID).Scan(&last); err != nil {
 		return nil, fmt.Errorf("find latest hrv: %w", err)
 	}
-	var latest *model.HealthHRVEntry
-	for _, at := range []*time.Time{weekly, reading} {
-		if at == nil {
-			continue
-		}
-		// The local day of an instant differs from the UTC day by at most one.
-		days, err := HRVDays(ctx, db.Pool, userID, at.UTC().AddDate(0, 0, -1), at.UTC().AddDate(0, 0, 1), zone, nil)
-		if err != nil {
-			return nil, err
-		}
-		for _, d := range days {
-			for _, e := range d.entries(userID) {
-				if latest == nil || e.CalendarDate > latest.CalendarDate || (e.CalendarDate == latest.CalendarDate && e.IsDayValue) {
-					latest = &e
-				}
-			}
+	if last == nil {
+		return nil, nil
+	}
+	days, err := hrvDaysAround(ctx, db.Pool, userID, zone, *last)
+	if err != nil {
+		return nil, err
+	}
+	for _, d := range slices.Backward(days) {
+		// The value of the day comes last.
+		if entries := d.entries(userID); len(entries) > 0 {
+			return &entries[len(entries)-1], nil
 		}
 	}
-	return latest, nil
-}
-
-// AccountTimeZone returns the zone of the account (users.timezone), UTC when
-// it is unset or unknown.
-func (db *DB) AccountTimeZone(ctx context.Context, userID string) (string, error) {
-	var zone *string
-	err := db.Pool.QueryRow(ctx, `SELECT timezone FROM users WHERE id = $1`, userID).Scan(&zone)
-	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-		return "", fmt.Errorf("read account time zone: %w", err)
-	}
-	if zone == nil || *zone == "" {
-		return "UTC", nil
-	}
-	if _, err := time.LoadLocation(*zone); err != nil {
-		return "UTC", nil
-	}
-	return *zone, nil
+	return nil, nil
 }
