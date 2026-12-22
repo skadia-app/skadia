@@ -33,12 +33,17 @@ func TestHealthAnalyticsEndOnAccountDay(t *testing.T) {
 		WeightG: 71000, SourceType: "manual"}); err != nil {
 		t.Fatal(err)
 	}
-	for name, get := range map[string]http.HandlerFunc{"weight": h.GetWeight, "metrics": h.GetHealthMetrics} {
+	if err := h.DB.UpsertHealthReadinessScore(t.Context(), &model.HealthReadinessScore{UserID: id, CalendarDate: at.Format(time.DateOnly),
+		HRVWeeklyAvgMS: new(54.0), SourceType: "garmin"}); err != nil {
+		t.Fatal(err)
+	}
+	for name, get := range map[string]http.HandlerFunc{"weight": h.GetWeight, "metrics": h.GetHealthMetrics,
+		"hrv-correlation": h.GetHRVCorrelation, "hrv-correlation?to=invalid": h.GetHRVCorrelation} {
 		req := httptest.NewRequest(http.MethodGet, "/api/v1/analytics/"+name, nil)
 		rec := httptest.NewRecorder()
 		get(rec, req.WithContext(context.WithValue(t.Context(), middleware.UserIDKey, id)))
 		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), at.Format(time.DateOnly)) {
-			t.Errorf("%s: %d %s, want the weight of %s", name, rec.Code, rec.Body.String(), at.Format(time.DateOnly))
+			t.Errorf("%s: %d %s, want a value of %s", name, rec.Code, rec.Body.String(), at.Format(time.DateOnly))
 		}
 	}
 }

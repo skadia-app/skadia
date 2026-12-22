@@ -3,6 +3,7 @@ package handler
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -10,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/skadia-app/skadia/services/api/internal/middleware"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
@@ -271,5 +273,41 @@ func TestCreateHealthRestingHeartRate(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// Without an end the lists contain the whole present day of the account, also a
+// reading of this second or from a clock that is slightly ahead.
+func TestHealthListsIncludeTheWholePresentDay(t *testing.T) {
+	pool := fusionTestPool(t)
+	h := newTestHandler(t, pool)
+	uid := insertTestUser(t, pool)
+	t.Cleanup(func() {
+		for _, table := range []string{"health_weight_entries", "health_blood_pressure"} {
+			if _, err := pool.Exec(context.Background(), "DELETE FROM "+table+" WHERE user_id=$1", uid); err != nil {
+				t.Error(err)
+			}
+		}
+	})
+	// Midday of the account, so that the reading stays on the present day.
+	zone := fmt.Sprintf("Etc/GMT%+d", time.Now().UTC().Hour()-12)
+	if _, err := pool.Exec(t.Context(), `UPDATE users SET timezone=$2 WHERE id=$1`, uid, zone); err != nil {
+		t.Fatal(err)
+	}
+	at := time.Now().UTC().Add(30 * time.Second)
+	if err := h.DB.UpsertHealthWeightEntry(t.Context(), &model.HealthWeightEntry{UserID: uid, MeasuredAtUTC: at, WeightG: 70100, SourceType: "manual"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.DB.UpsertHealthBloodPressure(t.Context(), &model.HealthBloodPressure{UserID: uid, MeasuredAtUTC: at, Systolic: new(121), Diastolic: new(79), SourceType: "manual"}); err != nil {
+		t.Fatal(err)
+	}
+	for name, get := range map[string]http.HandlerFunc{"weight": h.GetHealthWeight, "blood pressure": h.GetHealthBloodPressure} {
+		req := httptest.NewRequest(http.MethodGet, "/?from="+at.AddDate(-1, 0, 0).Format(time.DateOnly), nil)
+		rr := httptest.NewRecorder()
+		get(rr, req.WithContext(context.WithValue(t.Context(), middleware.UserIDKey, uid)))
+		var rows []map[string]any
+		if err := json.Unmarshal(rr.Body.Bytes(), &rows); err != nil || len(rows) != 1 {
+			t.Errorf("%s: %d %s, want one reading", name, rr.Code, rr.Body)
+		}
 	}
 }
