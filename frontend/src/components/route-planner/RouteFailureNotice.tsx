@@ -39,6 +39,10 @@ const FAILURE_TEXT: Record<RoutingFailureStatus, { title: string; description: s
     title: 'routePlanner.panel.failure.errorTitle',
     description: 'routePlanner.panel.failure.errorDescription',
   },
+  unavailable: {
+    title: 'routePlanner.panel.failure.routerMissingTitle',
+    description: 'routePlanner.panel.failure.routerMissingDescription',
+  },
 }
 
 export interface RouteFailureNoticeProps {
@@ -77,8 +81,6 @@ export default function RouteFailureNotice({
     enabled: offersAdminLink,
     staleTime: 60_000,
   })
-  // The router being unavailable is announced by a toast already.
-  if (error.kind === 'unavailable') return null
 
   // Admins can add the missing area: the link opens the add dialog of the
   // Daten tab on it, or the Daten tab itself when no point is named. Until

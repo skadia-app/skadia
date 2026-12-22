@@ -525,9 +525,14 @@ export async function removeRouteTag(routeId: string, tagId: string): Promise<vo
 
 // === BRouter Proxy (Compute Route) ===
 
-export async function computeRoute(waypoints: [number, number][], profile: string): Promise<GeoJSON.FeatureCollection> {
+export async function computeRoute(
+  waypoints: [number, number][],
+  profile: string,
+  signal?: AbortSignal,
+): Promise<GeoJSON.FeatureCollection> {
   return apiClient('/routing/route', {
     method: 'POST',
+    signal,
     body: { waypoints, profile },
   })
 }
@@ -656,9 +661,11 @@ export async function computeInternalRoute(
   to: [number, number],
   config?: ProfileConfig,
   via?: [number, number][],
+  signal?: AbortSignal,
 ): Promise<GeoJSON.FeatureCollection> {
   return apiClient('/routing/route-internal', {
     method: 'POST',
+    signal,
     body: {
       from,
       to,

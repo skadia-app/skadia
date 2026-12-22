@@ -1,30 +1,26 @@
 import { useEffect } from 'react'
-import type { useCapabilities } from '@/hooks/useCapabilities'
+import type { Capabilities } from '@/api/routes'
 import { featureAvailable } from '@/lib/deploymentCapabilities'
-import type { PlannerActions } from './state'
+import { withPendingLegs } from './legWork'
+import type { RoutePlannerState, usePlannerState } from './state'
 
-/** Nothing is routed before it is known which routers exist, or that this cannot be found out. */
-export const routersKnown = (capabilities: ReturnType<typeof useCapabilities>) =>
-  // Unlike isError, the counter keeps its value while the query is tried again.
-  capabilities.data !== undefined || capabilities.errorUpdateCount > 0
+const isNewRoute = (s: RoutePlannerState) => s.editingRouteId === null && s.segments.length === 0
 
-/** A new route uses BRouter when the built-in router is missing. */
+/** A new route uses BRouter when the built-in router is missing. Its pending legs stay pending. */
 export function useAvailableEngine(
-  { getState, updateState }: PlannerActions,
-  capabilities: ReturnType<typeof useCapabilities>,
-  recalculateAll: () => Promise<void>,
+  { state, updateState }: ReturnType<typeof usePlannerState>,
+  capabilities: Capabilities | undefined,
 ) {
-  const known = routersKnown(capabilities)
-  const badRouterAvailable = featureAvailable(capabilities.data, 'badrouter')
+  const badRouterMissing = capabilities !== undefined && !featureAvailable(capabilities, 'badrouter')
+
+  const mustSwitch = badRouterMissing && state.routingEngine === 'badrouter' && isNewRoute(state)
 
   useEffect(() => {
-    if (!known) return
-    const { editingRouteId, segments, waypoints } = getState()
-    if (editingRouteId !== null || segments.length > 0) return
-    if (!badRouterAvailable) {
-      updateState(s => (s.routingEngine === 'badrouter' ? { ...s, routingEngine: 'brouter' } : s))
-    }
-    // Waypoints that were set before.
-    if (waypoints.length >= 2) void recalculateAll()
-  }, [known, badRouterAvailable])
+    if (!mustSwitch) return
+    updateState(s =>
+      s.routingEngine === 'badrouter' && isNewRoute(s)
+        ? withPendingLegs({ ...s, routingEngine: 'brouter' }, Object.keys(s.pendingLegs))
+        : s,
+    )
+  }, [mustSwitch, updateState])
 }

@@ -68,7 +68,7 @@ describe('useRoutePlanner removing a waypoint named by an imported course', () =
     computeInternalRouteMock.mockResolvedValue({ status: 'no_data', waypoints: [0] })
     const { result } = await renderReady()
     act(() => result.current.loadRoute(importedRoute()))
-    await act(async () => result.current.profile.recalculate())
+    await act(async () => result.current.profile.setAndRecalculate({ profile: 'mtb' }))
     const failed = () => {
       const error = result.current.calculationError
       return error?.kind === 'routing' ? error.segments.map(seg => `${seg.fromWaypointId}-${seg.toWaypointId}`) : null
@@ -160,22 +160,21 @@ describe('useRoutePlanner removing a waypoint named by an imported course', () =
     ],
     ['failure', { status: 'no_data', waypoints: [0] }],
   ])('ignores a late %s for a segment of the removed waypoint', async (_, answer) => {
-    let finish!: () => void
-    computeInternalRouteMock.mockImplementation(
-      () =>
-        new Promise(resolve => {
-          finish = () => resolve(answer)
-        }),
-    )
+    const finish: (() => void)[] = []
+    computeInternalRouteMock.mockImplementation(() => new Promise(resolve => finish.push(() => resolve(answer))))
     const { result } = await renderReady()
     act(() => result.current.loadRoute(importedRoute()))
     await act(async () => result.current.moveWaypoint('b', [47.2, 11.2]))
-    act(() => result.current.removeWaypoint('b'))
+    expect(finish).toHaveLength(2)
+    await act(async () => result.current.removeWaypoint('b'))
 
-    await act(async () => finish())
+    await act(async () => {
+      finish[0]()
+      finish[1]()
+    })
 
     expect(legs(result)).toEqual(['c-d'])
     expect(result.current).toMatchObject({ isCalculating: false, calculationError: null })
-    expect(computeInternalRouteMock).toHaveBeenCalledTimes(1)
+    expect(computeInternalRouteMock).toHaveBeenCalledTimes(2)
   })
 })

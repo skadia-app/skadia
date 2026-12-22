@@ -2701,6 +2701,8 @@
       "failure": {
         "unavailableTitle": "Routing-Dienst nicht erreichbar",
         "unavailableDescription": "Versuche es später noch einmal.",
+        "routerMissingTitle": "{{router}} ist nicht verfügbar",
+        "routerMissingDescription": "Versuche es später noch einmal oder wähle einen anderen Router.",
         "timeoutTitle": "Berechnung hat zu lange gedauert",
         "timeoutDescription": "Setze die Wegpunkte näher zusammen oder versuche es noch einmal.",
         "errorTitle": "Route konnte nicht berechnet werden",
@@ -2718,7 +2720,6 @@
       "profileDefaultsLoadFailed": "Profil-Defaults konnten nicht geladen werden",
       "notAvailable": "nicht verfügbar",
       "badRouterUnavailable": "BadRouter nicht verfügbar",
-      "recalculateUnavailable": "Diese Route kann in diesem Profil nicht neu berechnet werden ({{reason}}).",
       "elevationMigrationFailed": "Höhenprofil-Migration fehlgeschlagen",
       "elevationMigrationIncomplete": "Höhenprofil bleibt unvollständig - bitte Seite neu laden.",
       "invalidSuggestionGeometry": "Suggestion-Geometrie fehlt oder ungültig",

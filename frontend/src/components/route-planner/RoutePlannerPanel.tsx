@@ -262,7 +262,6 @@ export interface RoutePlannerPanelProps {
   onProfileChange: (config: ProfileConfig) => void
   onRemoveWaypoint: (id: string) => void
   onReorderWaypoints: (waypoints: RouteWaypoint[]) => void
-  onRecalculateAll: () => void
   /** Draws the segment between two neighbouring waypoints offroad (also when routing it failed). */
   onMakeSegmentOffroad: (key: SegmentKey) => void
   onToggleHeatmap: (enabled: boolean) => void
@@ -278,6 +277,8 @@ export interface RoutePlannerPanelProps {
   editingRouteId?: string | null
   editingRouteVersion?: number | null
   isSaving?: boolean
+  /** False while the route is being calculated: a saved gap would never be filled. */
+  canSave: boolean
   lazyFillPendingSave?: boolean
 }
 
@@ -299,7 +300,6 @@ export default function RoutePlannerPanel({
   onProfileChange,
   onRemoveWaypoint,
   onReorderWaypoints,
-  onRecalculateAll,
   onMakeSegmentOffroad,
   onToggleHeatmap,
   onClearRoute,
@@ -310,6 +310,7 @@ export default function RoutePlannerPanel({
   onClearError,
   editingRoute,
   isSaving = false,
+  canSave,
   lazyFillPendingSave = false,
 }: RoutePlannerPanelProps) {
   const { t } = useTranslation()
@@ -484,10 +485,9 @@ export default function RoutePlannerPanel({
         type: i === 0 ? ('start' as const) : i === reordered.length - 1 ? ('end' as const) : ('via' as const),
       }))
       onReorderWaypoints(reassigned)
-      void onRecalculateAll()
       setDragOverIndex(null)
     },
-    [waypoints, onReorderWaypoints, onRecalculateAll],
+    [waypoints, onReorderWaypoints],
   )
 
   const handleDragEnd = useCallback(() => {
@@ -959,7 +959,7 @@ export default function RoutePlannerPanel({
             <div className="flex gap-2">
               <button
                 onClick={onSave}
-                disabled={!hasRoute || isSaving}
+                disabled={!hasRoute || isSaving || !canSave}
                 className={[
                   'flex-1 flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg bg-accent-DEFAULT text-white hover:bg-accent-600 disabled:opacity-40 disabled:cursor-not-allowed text-xs font-medium transition-colors cursor-pointer',
                   lazyFillPendingSave && !isSaving ? 'ring-2 ring-amber-400 animate-pulse' : '',

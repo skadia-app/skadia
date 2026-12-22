@@ -2701,6 +2701,8 @@
       "failure": {
         "unavailableTitle": "Routing service not reachable",
         "unavailableDescription": "Try again later.",
+        "routerMissingTitle": "{{router}} is unavailable",
+        "routerMissingDescription": "Try again later or choose another router.",
         "timeoutTitle": "Calculation took too long",
         "timeoutDescription": "Place the waypoints closer together or try again.",
         "errorTitle": "Route could not be calculated",
@@ -2718,7 +2720,6 @@
       "profileDefaultsLoadFailed": "Profile defaults could not be loaded",
       "notAvailable": "not available",
       "badRouterUnavailable": "BadRouter unavailable",
-      "recalculateUnavailable": "This route cannot be recalculated with this profile ({{reason}}).",
       "elevationMigrationFailed": "Elevation profile migration failed",
       "elevationMigrationIncomplete": "Elevation profile remains incomplete - please reload the page.",
       "invalidSuggestionGeometry": "Suggestion geometry is missing or invalid",

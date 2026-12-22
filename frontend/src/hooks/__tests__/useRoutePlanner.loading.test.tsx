@@ -252,23 +252,6 @@ describe('useRoutePlanner loading', () => {
     expect(result.current.scalePin).toBeNull()
   })
 
-  it('recalculateAll setzt scalePin auf null zurück', async () => {
-    const { result } = renderHook(() => useRoutePlanner(), { wrapper })
-    await waitFor(() => {
-      expect(result.current.capabilities).not.toBeNull()
-    })
-
-    act(() => {
-      result.current.togglePin('mtb')
-    })
-    expect(result.current.scalePin).toBe('mtb')
-
-    await act(async () => {
-      await result.current.profile.recalculate()
-    })
-    expect(result.current.scalePin).toBeNull()
-  })
-
   it('loadRoute (cache-hit) setzt scalePin auf null zurück', async () => {
     const { result } = renderHook(() => useRoutePlanner(), { wrapper })
     await waitFor(() => {
