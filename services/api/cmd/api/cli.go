@@ -22,6 +22,7 @@ var apiCommands = map[string]func([]string) int{
 	"repair-activity-formats": runRepairActivityFormatsCLI,
 	"geodata-adopt":           runGeodataAdoptCLI,
 	"build-coverage":          runBuildCoverageCLI,
+	"brouter-segments":        runBRouterSegmentsCLI,
 	"import":                  runImportCLI,
 }
 

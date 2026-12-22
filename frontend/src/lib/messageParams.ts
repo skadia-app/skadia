@@ -14,12 +14,14 @@ export interface PreparedMessageParams {
  * Message codes whose plural form follows a param other than `count`
  * (geodata.errors.areas_failed: failed of total areas;
  * geodata.errors.landmarks_failed: failures on the same routing tiles;
- * geodata.errors.offline_cells_failed: failed of total offline map cells).
+ * geodata.errors.offline_cells_failed: failed of total offline map cells;
+ * geodata.errors.segments_not_replaced: unreadable routing segments left).
  */
 export const MESSAGE_COUNT_PARAM: Readonly<Record<string, string>> = {
   'geodata.errors.areas_failed': 'failed',
   'geodata.errors.landmarks_failed': 'failures',
   'geodata.errors.offline_cells_failed': 'failed',
+  'geodata.errors.segments_not_replaced': 'failed',
 }
 
 /** Message code of the progress of the offline map run; its `cell` is a tile id or `overview`. */

@@ -17,7 +17,7 @@ import { authSession } from './authSession'
 export type { ActiveJob }
 
 /** Task keys of geodata runs whose end changes the areas of the Daten tab. */
-const GEODATA_AREA_TASKS = new Set(['geodata.reconcile', 'geodata.refresh'])
+const GEODATA_AREA_TASKS = new Set(['geodata.reconcile', 'geodata.refresh', 'geodata.segment_format'])
 
 /**
  * Expert geodata jobs outside the area runs (local segment build, landmark

@@ -181,7 +181,8 @@ func (h *Handler) collectBRouterComponent(_ context.Context, caps capabilities.C
 			snap.Reachable = state.Available
 		}
 		snap.ProfileCount = countFilesWithSuffix(h.Config.BRouterProfilesDir, ".brf", false)
-		snap.SegmentCount = countFilesWithSuffix(h.Config.BRouterSegmentsDir, ".rd5", true)
+		// Not recursive: directories below hold segments kept for a rollback.
+		snap.SegmentCount = countFilesWithSuffix(h.Config.BRouterSegmentsDir, ".rd5", false)
 		if rep, state, err := h.brouterSegmentVersions(); state == brouterSegmentsChecked {
 			snap.SegmentCheckFailed = err != nil
 			snap.LookupVersion = rep.LookupVersion

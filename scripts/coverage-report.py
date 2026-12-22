@@ -169,6 +169,9 @@ def changed_lines(base: str) -> dict[str, set[int]]:
         check=True,
         capture_output=True,
         text=True,
+        # The diff holds the bytes of the files, which need not be UTF-8.
+        encoding="utf-8",
+        errors="surrogateescape",
     ).stdout
     changed: dict[str, set[int]] = defaultdict(set)
     current = None
