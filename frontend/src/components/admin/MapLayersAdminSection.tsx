@@ -585,9 +585,9 @@ export function MapLayersAdminSection() {
           return (
             <>
               {/* Layer info */}
-              <div className="flex-1 min-w-0 space-y-0.5">
+              <div className="flex-1 basis-40 min-w-0 space-y-0.5">
                 <div className="flex items-center gap-2 flex-wrap">
-                  <span className="text-sm font-medium text-neutral-900 dark:text-neutral-100 truncate">
+                  <span className="max-w-full text-sm font-medium text-neutral-900 dark:text-neutral-100 truncate">
                     {layer.name}
                   </span>
                   {layer.is_system && (
@@ -629,7 +629,7 @@ export function MapLayersAdminSection() {
               </div>
 
               {/* Actions */}
-              <div className="flex items-center gap-1 shrink-0">
+              <div className="ml-auto flex items-center gap-1 shrink-0">
                 <button
                   type="button"
                   onClick={() => {

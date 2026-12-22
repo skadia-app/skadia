@@ -627,9 +627,11 @@ export function UserCustomLayersSection() {
               </div>
 
               {/* Info */}
-              <div className="flex-1 min-w-0">
-                <div className="flex items-center gap-1.5 min-w-0">
-                  <p className="text-sm font-medium text-neutral-900 dark:text-neutral-100 truncate">{layer.name}</p>
+              <div className="flex-1 basis-40 min-w-0">
+                <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+                  <p className="max-w-full text-sm font-medium text-neutral-900 dark:text-neutral-100 truncate">
+                    {layer.name}
+                  </p>
                   <span className="shrink-0 text-[10px] uppercase font-medium px-1.5 py-0.5 rounded bg-neutral-200 dark:bg-neutral-700 text-neutral-600 dark:text-neutral-300">
                     {layer.role === 'base' ? LABELS.badgeBase : LABELS.badgeOverlay}
                   </span>
@@ -652,7 +654,7 @@ export function UserCustomLayersSection() {
               </div>
 
               {/* Actions */}
-              <div className="flex items-center gap-1 shrink-0">
+              <div className="ml-auto flex items-center gap-1 shrink-0">
                 <button
                   type="button"
                   onClick={() => {

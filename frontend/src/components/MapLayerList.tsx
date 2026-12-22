@@ -52,6 +52,7 @@ interface MapLayerListProps<Layer extends ListedLayer> {
   /** While an order is saved, no other can be chosen. */
   isSorting: boolean
   onSort: (positions: Pick<MapLayer, 'id' | 'sort_order'>[]) => void
+  /** What a layer shows beside the buttons. Where it is too wide for a row, its last part moves below. */
   children: (layer: Layer) => ReactNode
 }
 
@@ -128,7 +129,7 @@ function CategorizedLayers<Layer extends ListedLayer>({
               {grouped.map((layer, index) => (
                 <li
                   key={layer.id}
-                  className="flex items-center gap-2 rounded-lg border border-neutral-200 dark:border-neutral-700 px-3 py-2"
+                  className="flex flex-wrap items-center gap-2 rounded-lg border border-neutral-200 dark:border-neutral-700 px-3 py-2"
                 >
                   <div className="flex flex-col gap-0.5 shrink-0 empty:hidden">
                     <MoveButtons
