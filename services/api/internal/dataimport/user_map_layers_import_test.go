@@ -555,3 +555,44 @@ func TestImportUserMapLayerTime(t *testing.T) {
 		t.Errorf("imported %q, want %q", got, want)
 	}
 }
+
+// A layer keeps its category. One from an archive without categories belongs to
+// the others, and one with an unknown category is skipped.
+func TestImportUserMapLayerCategory(t *testing.T) {
+	pool := testDB(t)
+	userID := createTestUser(t, pool)
+	sourceUserID := uuid.New().String()
+	importLayers := func(columns []string, rows []map[string]any) *ImportResult {
+		t.Helper()
+		for _, row := range rows {
+			row["user_id"], row["role"], row["source_kind"] = sourceUserID, "overlay", "raster_tiles"
+			row["url_template"] = "https://203.0.113.10/{z}/{x}/{y}.png"
+		}
+		zipPath := buildExportZip(t, zipBuildOpts{
+			sourceUserID: sourceUserID,
+			columns:      map[string][]string{"user_map_layers": append([]string{"id", "user_id", "role", "name", "source_kind", "url_template"}, columns...)},
+			extraFiles:   map[string][]byte{"data/user_map_layers.json": mustMarshalJSON(t, rows)},
+		})
+		res, err := newEngine(pool).RunImport(context.Background(), ImportInput{Source: openZipSource(t, zipPath), TargetUserID: userID})
+		if err != nil {
+			t.Fatalf("RunImport: %v", err)
+		}
+		return res
+	}
+	res := importLayers([]string{"category"}, []map[string]any{
+		{"id": 1, "name": "Synthetic Rain", "category": "weather"},
+		{"id": 2, "name": "Synthetic Unknown", "category": "synthetic"},
+	})
+	if got := strings.Count(strings.Join(res.Warnings, "\n"), "skipped (invalid category"); got != 1 {
+		t.Errorf("%d layers skipped for their category, want 1: %q", got, res.Warnings)
+	}
+	importLayers(nil, []map[string]any{{"id": 3, "name": "Synthetic Old"}})
+	var got string
+	if err := pool.QueryRow(context.Background(), `
+		SELECT string_agg(name || ' ' || category, '; ' ORDER BY name) FROM user_map_layers WHERE user_id = $1`, userID).Scan(&got); err != nil {
+		t.Fatal(err)
+	}
+	if want := "Synthetic Old other; Synthetic Rain weather"; got != want {
+		t.Errorf("imported %q, want %q", got, want)
+	}
+}
