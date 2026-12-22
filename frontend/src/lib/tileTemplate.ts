@@ -2,6 +2,8 @@
 // Support for a further placeholder is added here and nowhere else in the web
 // interface. The API checks new addresses by the same rules with the same codes
 // (services/api/internal/model/tile_template.go).
+import type { MapLayerRole } from '@/api/mapLayers'
+import { queryValue } from '@/lib/wmsAddress'
 
 /** Tile column, row and zoom, counted from the north-west corner. */
 export interface TileCoordinate {
@@ -19,6 +21,7 @@ export const TILE_SIZE = 256
 const ROW_FROM_BOTTOM = '{-y}'
 const EXTENT = '{bbox-epsg-3857}'
 const SECRET = '{secret}'
+const TIME = '{time}'
 const PLACEHOLDER = /\{[^}]*\}/g
 const SWITCH = /\{switch:([a-z0-9]+(?:,[a-z0-9]+)*)\}/
 const MAX_SERVERS = 20
@@ -77,16 +80,38 @@ const PLACEHOLDER_VALUES = new Map<string, (tile: TileCoordinate, tileSize: numb
   // Only the Skadia server knows the key and fills it in. This stands for it when
   // an address is checked.
   [SECRET, () => 'key'],
+  // `withTime` replaces it before an address is filled.
+  [TIME, () => ''],
 ])
+
+/** Splits an address before the `?`, in the parts of its query and before the `#`; no parts without a query. */
+function splitQuery(address: string): { start: string; parts: string[]; fragment: string } {
+  const [, start, query, fragment] = /^([^?#]*)(\?[^#]*)?(.*)$/s.exec(address)!
+  return { start, parts: query ? query.slice(1).split('&') : [], fragment }
+}
+
+const isTimeParameter = (part: string): boolean => /^[Tt][Ii][Mm][Ee]=\{time\}$/.test(part)
+
+/** True when the user can choose the time a map shows. */
+export const usesTime = (template: string): boolean => template.includes(TIME)
+
+/** The address for one time. Without one the parameter is left out, and a map service shows its current state. */
+export function withTime(template: string, time: string | null): string {
+  if (!usesTime(template)) return template
+  if (time !== null) return template.replaceAll(TIME, () => queryValue(time))
+  const { start, parts, fragment } = splitQuery(template)
+  return `${start}?${parts.filter(part => !isTimeParameter(part)).join('&')}${fragment}`
+}
 
 /**
  * Fills a template with one tile. Neighbouring tiles are spread over the
  * servers of a `{switch:…}`. `tileSize` is the edge length of the image to
- * request. Returns null when the template contains a placeholder that is not
+ * request. A map with a choice of times shows its current state unless
+ * `withTime` has filled one in. Returns null when the template contains a placeholder that is not
  * supported.
  */
 export function fillTileTemplate(template: string, tile: TileCoordinate, tileSize: number): string | null {
-  const servers = expandSwitch(template)
+  const servers = expandSwitch(withTime(template, null))
   let supported = true
   const url = servers[Math.abs(tile.x + tile.y) % servers.length].replace(PLACEHOLDER, match => {
     const value = PLACEHOLDER_VALUES.get(match)
@@ -147,10 +172,14 @@ export function clampTileZoom(
   return Math.max(lowestTileZoom(template, minZoom), Math.min(maxZoom ?? DEFAULT_MAX_ZOOM, zoom))
 }
 
-/** Addresses and row order of a template as the map library takes them. */
-export function mapTileAddresses(template: string, tileSize: number): { tiles: string[]; scheme: 'xyz' | 'tms' } {
+/** Addresses and row order of a template as the map library takes them. `time` is null for the current state. */
+export function mapTileAddresses(
+  template: string,
+  tileSize: number,
+  time: string | null = null,
+): { tiles: string[]; scheme: 'xyz' | 'tms' } {
   return {
-    tiles: expandSwitch(template).map(address =>
+    tiles: expandSwitch(withTime(template, time)).map(address =>
       address
         .replaceAll(ROW_FROM_BOTTOM, '{y}')
         .replaceAll('{width}', String(tileSize))
@@ -172,6 +201,8 @@ const TILE_TEMPLATE_ERROR_CODES = [
   'placeholder_in_host',
   'credentials_in_url',
   'unsupported_projection',
+  'invalid_time_placeholder',
+  'time_requires_direct_overlay',
   'https_required',
   'proxy_required',
   'secret_requires_proxy',
@@ -219,6 +250,15 @@ function checkAddressing(placeholders: string[]): TileTemplateErrorCode | null {
   if (ways > 1 || (row && rowFromBottom)) return 'tile_address_ambiguous'
   if (ways === 0 || (grid && !(has('{z}') && has('{x}') && (row || rowFromBottom)))) return 'tile_address_missing'
   return (has('{width}') || has('{height}')) && !has(EXTENT) ? 'size_without_bbox' : null
+}
+
+/** `{time}` has to be the whole parameter `TIME={time}` of a map service, only once, so that it can be left out. */
+function checkTime(template: string, placeholders: string[]): TileTemplateErrorCode | null {
+  if (!usesTime(template)) return null
+  const { parts } = splitQuery(template)
+  const named = parts.filter(part => /^time(?:=|$)/i.test(part))
+  const once = template.split(TIME).length === 2 && named.length === 1 && isTimeParameter(named[0])
+  return once && placeholders.includes(EXTENT) ? null : 'invalid_time_placeholder'
 }
 
 // Web Mercator under its current code and the ones it had before, also as URN
@@ -271,13 +311,19 @@ export function tileTemplateError(address: string, proxied: boolean): TileTempla
   if ([...template].length > MAX_LENGTH) return 'url_template_too_long'
   const placeholders = template.match(PLACEHOLDER) ?? []
   const addressing = tileAddressingPart(template).match(PLACEHOLDER) ?? []
-  return checkPlaceholders(placeholders, template) ?? checkAddressing(addressing) ?? checkAddress(template, proxied)
+  return (
+    checkPlaceholders(placeholders, template) ??
+    checkAddressing(addressing) ??
+    checkTime(template, addressing) ??
+    checkAddress(template, proxied)
+  )
 }
 
-/** A tile address and who loads from it. */
+/** A tile address, who loads from it and what for. */
 export interface TileSourceChoice {
   url_template?: string | null
   proxy_through_backend: boolean
+  role: MapLayerRole
 }
 
 /**
@@ -292,7 +338,10 @@ export function changedTileTemplateError(
   const entered = form.url_template?.trim() ?? ''
   const proxied = form.proxy_through_backend
   const unchanged = entered === stored?.url_template?.trim() && proxied === stored.proxy_through_backend
-  return entered === '' || unchanged ? null : tileTemplateError(translateTileTemplate(entered).template, proxied)
+  if (entered === '' || (unchanged && form.role === stored.role)) return null
+  const { template } = translateTileTemplate(entered)
+  if (usesTime(template) && (proxied || form.role === 'base')) return 'time_requires_direct_overlay'
+  return unchanged ? null : tileTemplateError(template, proxied)
 }
 
 /** Notations of other map programs and what they mean here. */

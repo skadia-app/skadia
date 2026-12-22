@@ -354,7 +354,7 @@
     },
     "addressErrors": {
       "url_template_too_long": "L'adresse est trop longue (2048 caractères au maximum)",
-      "unsupported_placeholder": "L'adresse contient une variable inconnue. Sont autorisées {z}, {x}, {y}, {-y}, {quadkey}, {bbox-epsg-3857}, {width}, {height}, {ratio}, {secret} et {switch:a,b,c}",
+      "unsupported_placeholder": "L'adresse contient une variable inconnue. Sont autorisées {z}, {x}, {y}, {-y}, {quadkey}, {bbox-epsg-3857}, {width}, {height}, {ratio}, {secret}, {time} et {switch:a,b,c}",
       "invalid_switch": "La liste de serveurs n'est pas valide. Écris-la sous la forme {switch:a,b,c}, avec 20 noms au maximum composés de minuscules et de chiffres",
       "multiple_switches": "L'adresse ne peut contenir qu'une seule liste de serveurs {switch:a,b,c}",
       "multiple_secrets": "L'adresse ne peut contenir {secret} qu'une seule fois",
@@ -364,6 +364,8 @@
       "placeholder_in_host": "La seule variable autorisée dans le nom du serveur est {switch:a,b,c}",
       "credentials_in_url": "L'adresse ne doit contenir ni nom d'utilisateur ni mot de passe",
       "unsupported_projection": "Le service cartographique doit utiliser la projection EPSG:3857. Indique-la dans l'adresse (CRS, SRS, bboxSR et imageSR)",
+      "invalid_time_placeholder": "{time} ne peut figurer qu'une seule fois, comme paramètre TIME={time} d'un service cartographique avec {bbox-epsg-3857}",
+      "time_requires_direct_overlay": "Seules les superpositions que le navigateur charge lui-même peuvent proposer un choix de dates avec {time}. Choisis « Superposition » et désactive « Charger via Skadia », ou retire TIME={time} de l'adresse",
       "https_required": "L'adresse doit commencer par https://",
       "proxy_required": "Le navigateur ne peut pas charger cette adresse. Active « Charger via Skadia » ou utilise une adresse publique en https://",
       "secret_requires_proxy": "Seul Skadia peut insérer la clé {secret}. Active « Charger via Skadia » ou retire {secret} de l'adresse",
@@ -397,7 +399,8 @@
       "serverHint": "{s} représente plusieurs serveurs. Écris plutôt leurs noms, par exemple {switch:a,b,c}",
       "helpTitle": "Quelles adresses fonctionnent ?",
       "helpTiles": "Serveur de tuiles : {z}, {x} et {y} représentent le zoom, la colonne et la ligne, {-y} une ligne comptée depuis le bas, {quadkey} une clé de tuile. Skadia traduit autant que possible les adresses d'autres logiciels de cartographie lorsque tu les colles.",
-      "helpWms": "Service cartographique (WMS) : indique le nom de la couche après LAYERS, par exemple :"
+      "helpWms": "Service cartographique (WMS) : indique le nom de la couche après LAYERS, par exemple :",
+      "helpTime": "Superpositions d'un service cartographique avec des dates, par exemple un radar de pluie : avec TIME={time} dans l'adresse, tu peux choisir la date sur la carte principale."
     }
   },
   "mapLayerTemplates": {
@@ -502,6 +505,7 @@
     "removeLayer": "Retirer « {{title}} »",
     "role": "Utiliser comme",
     "group": "Groupe avec d’autres couches. Certains services ne dessinent rien pour lui.",
+    "times": "Tu peux choisir la date sur la carte si tu l’utilises en superposition.",
     "imageHost": "Les images de la carte viennent de {{host}}.",
     "noCommonProjection": "Ces couches ne peuvent pas être combinées, car le service les propose dans des projections différentes."
   },

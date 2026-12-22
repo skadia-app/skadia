@@ -30,6 +30,8 @@ export interface MapLayer {
   bounds_south?: number
   bounds_east?: number
   bounds_north?: number
+  /** `wms` when the address has the parameter `TIME={time}`, so that a time can be chosen. Missing means `none`. */
+  time_mode?: 'none' | 'wms'
   default_opacity: number
   /** Shipped with Skadia: keeps its address and cannot be deleted. Says nothing about the owner. */
   is_system: boolean
@@ -90,6 +92,8 @@ export interface UserMapLayer {
   bounds_south?: number
   bounds_east?: number
   bounds_north?: number
+  /** See MapLayer. */
+  time_mode?: 'none' | 'wms'
   default_opacity: number
   enabled: boolean
   sort_order: number

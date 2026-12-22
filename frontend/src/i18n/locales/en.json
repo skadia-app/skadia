@@ -354,7 +354,7 @@
     },
     "addressErrors": {
       "url_template_too_long": "The address is too long (at most 2048 characters)",
-      "unsupported_placeholder": "The address contains an unknown placeholder. Allowed are {z}, {x}, {y}, {-y}, {quadkey}, {bbox-epsg-3857}, {width}, {height}, {ratio}, {secret} and {switch:a,b,c}",
+      "unsupported_placeholder": "The address contains an unknown placeholder. Allowed are {z}, {x}, {y}, {-y}, {quadkey}, {bbox-epsg-3857}, {width}, {height}, {ratio}, {secret}, {time} and {switch:a,b,c}",
       "invalid_switch": "The server list is invalid. Write it as {switch:a,b,c}, with at most 20 names made of lower-case letters and digits",
       "multiple_switches": "The address may contain only one server list {switch:a,b,c}",
       "multiple_secrets": "The address may contain {secret} only once",
@@ -364,6 +364,8 @@
       "placeholder_in_host": "The only placeholder allowed in the server name is {switch:a,b,c}",
       "credentials_in_url": "The address must not contain a user name or password",
       "unsupported_projection": "The map service has to use the projection EPSG:3857. Set it in the address (CRS, SRS, bboxSR and imageSR)",
+      "invalid_time_placeholder": "{time} may occur only once, as the parameter TIME={time} of a map service with {bbox-epsg-3857}",
+      "time_requires_direct_overlay": "Only overlays that the browser loads itself can have a choice of times with {time}. Choose \"Overlay\" and turn off \"Load through Skadia\", or remove TIME={time} from the address",
       "https_required": "The address must start with https://",
       "proxy_required": "The browser cannot load this address. Turn on \"Load through Skadia\" or use a public address with https://",
       "secret_requires_proxy": "Only Skadia can fill in the key {secret}. Turn on \"Load through Skadia\" or remove {secret} from the address",
@@ -397,7 +399,8 @@
       "serverHint": "{s} stands for several servers. Write their names instead, for example {switch:a,b,c}",
       "helpTitle": "Which addresses work?",
       "helpTiles": "Tile server: {z}, {x} and {y} stand for zoom, column and row, {-y} for a row counted from the bottom, {quadkey} for a tile key. Skadia translates addresses from other map programs when you paste them, as far as possible.",
-      "helpWms": "Map service (WMS): enter the name of the layer after LAYERS, for example:"
+      "helpWms": "Map service (WMS): enter the name of the layer after LAYERS, for example:",
+      "helpTime": "Overlays of a map service with times, for example a rain radar: with TIME={time} in the address you can choose the time on the main map."
     }
   },
   "mapLayerTemplates": {
@@ -502,6 +505,7 @@
     "removeLayer": "Remove “{{title}}”",
     "role": "Use as",
     "group": "Group with further layers. Some services draw nothing for it.",
+    "times": "You can choose the time on the map if you use it as an overlay.",
     "imageHost": "The map images come from {{host}}.",
     "noCommonProjection": "These layers cannot be combined, because the service offers them in different projections."
   },

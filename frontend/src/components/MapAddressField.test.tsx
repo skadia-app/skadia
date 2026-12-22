@@ -57,7 +57,7 @@ function Form({
         id="address"
         label="Adresse"
         form={{ ...form, proxy_through_backend: proxied }}
-        stored={stored === undefined ? null : { url_template: stored, proxy_through_backend: storedProxied }}
+        stored={stored === undefined ? null : { ...form, url_template: stored, proxy_through_backend: storedProxied }}
         proxiedTiles={proxiedTiles}
         onChange={update => setForm(previous => ({ ...previous, ...update }))}
       />

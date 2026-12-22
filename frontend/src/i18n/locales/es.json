@@ -354,7 +354,7 @@
     },
     "addressErrors": {
       "url_template_too_long": "La dirección es demasiado larga (2048 caracteres como máximo)",
-      "unsupported_placeholder": "La dirección contiene un marcador desconocido. Se permiten {z}, {x}, {y}, {-y}, {quadkey}, {bbox-epsg-3857}, {width}, {height}, {ratio}, {secret} y {switch:a,b,c}",
+      "unsupported_placeholder": "La dirección contiene un marcador desconocido. Se permiten {z}, {x}, {y}, {-y}, {quadkey}, {bbox-epsg-3857}, {width}, {height}, {ratio}, {secret}, {time} y {switch:a,b,c}",
       "invalid_switch": "La lista de servidores no es válida. Escríbela como {switch:a,b,c}, con un máximo de 20 nombres formados por minúsculas y cifras",
       "multiple_switches": "La dirección solo puede contener una lista de servidores {switch:a,b,c}",
       "multiple_secrets": "La dirección solo puede contener {secret} una vez",
@@ -364,6 +364,8 @@
       "placeholder_in_host": "El único marcador permitido en el nombre del servidor es {switch:a,b,c}",
       "credentials_in_url": "La dirección no debe contener nombre de usuario ni contraseña",
       "unsupported_projection": "El servicio de mapas debe usar la proyección EPSG:3857. Indícala en la dirección (CRS, SRS, bboxSR e imageSR)",
+      "invalid_time_placeholder": "{time} solo puede aparecer una vez, como parámetro TIME={time} de un servicio de mapas con {bbox-epsg-3857}",
+      "time_requires_direct_overlay": "Solo las superposiciones que carga el propio navegador pueden ofrecer una selección de fechas con {time}. Elige «Superposición» y desactiva «Cargar a través de Skadia», o quita TIME={time} de la dirección",
       "https_required": "La dirección debe empezar por https://",
       "proxy_required": "El navegador no puede cargar esta dirección. Activa «Cargar a través de Skadia» o usa una dirección pública con https://",
       "secret_requires_proxy": "Solo Skadia puede insertar la clave {secret}. Activa «Cargar a través de Skadia» o quita {secret} de la dirección",
@@ -397,7 +399,8 @@
       "serverHint": "{s} representa varios servidores. Escribe en su lugar sus nombres, por ejemplo {switch:a,b,c}",
       "helpTitle": "¿Qué direcciones funcionan?",
       "helpTiles": "Servidor de teselas: {z}, {x} e {y} representan el zoom, la columna y la fila; {-y}, una fila contada desde abajo; {quadkey}, una clave de tesela. Al pegar direcciones de otros programas de mapas, Skadia las traduce en la medida de lo posible.",
-      "helpWms": "Servicio de mapas (WMS): indica el nombre de la capa después de LAYERS, por ejemplo:"
+      "helpWms": "Servicio de mapas (WMS): indica el nombre de la capa después de LAYERS, por ejemplo:",
+      "helpTime": "Superposiciones de un servicio de mapas con fechas, por ejemplo un radar de lluvia: con TIME={time} en la dirección puedes elegir la fecha en el mapa principal."
     }
   },
   "mapLayerTemplates": {
@@ -502,6 +505,7 @@
     "removeLayer": "Quitar «{{title}}»",
     "role": "Usar como",
     "group": "Grupo con más capas. Algunos servicios no dibujan nada para él.",
+    "times": "Puedes elegir la fecha en el mapa si la usas como superposición.",
     "imageHost": "Las imágenes del mapa vienen de {{host}}.",
     "noCommonProjection": "Estas capas no se pueden combinar, porque el servicio las ofrece en proyecciones distintas."
   },
