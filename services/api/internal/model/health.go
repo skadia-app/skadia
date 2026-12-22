@@ -128,6 +128,7 @@ type HealthWeightEntry struct {
 
 // HealthWeightCreate is used when manually creating a weight entry.
 type HealthWeightCreate struct {
+	Override           bool     `json:"override"`
 	MeasuredAtUTC      string   `json:"measured_at_utc"` // RFC3339 string
 	WeightG            int      `json:"weight_g"`
 	BMI                *float64 `json:"bmi"`
@@ -146,7 +147,6 @@ type HealthWeightCreate struct {
 	SkeletalMusclePct  *float64 `json:"skeletal_muscle_pct"`
 	LeanBodyMassG      *int     `json:"lean_body_mass_g"`
 	TotalBodyWaterL    *float64 `json:"total_body_water_l"`
-	SourceType         string   `json:"source_type"`
 }
 
 // HealthReadinessScore holds daily readiness and recovery factors.

@@ -3,10 +3,12 @@ package handler
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
 	"time"
 
+	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
@@ -319,9 +321,9 @@ func (h *Handler) createHealthWeightEntryInner(w http.ResponseWriter, r *http.Re
 
 	measuredAt := parseOrNow(create.MeasuredAtUTC)
 
-	sourceType := create.SourceType
-	if sourceType == "" {
-		sourceType = "manual"
+	sourceType := "manual"
+	if create.Override {
+		sourceType = "manual_override"
 	}
 
 	entry := &model.HealthWeightEntry{
@@ -348,6 +350,10 @@ func (h *Handler) createHealthWeightEntryInner(w http.ResponseWriter, r *http.Re
 	}
 
 	if err := h.DB.UpsertHealthWeightEntry(r.Context(), entry); err != nil {
+		if errors.Is(err, database.ErrHealthConflict) {
+			httputil.WriteError(w, http.StatusConflict, "Conflict", err.Error(), r.URL.Path)
+			return
+		}
 		slog.Error("create health weight entry failed", "error", err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to save weight entry", r.URL.Path)
 		return
@@ -357,6 +363,7 @@ func (h *Handler) createHealthWeightEntryInner(w http.ResponseWriter, r *http.Re
 
 // bloodPressureCreate is the request body for POST /health/blood-pressure.
 type bloodPressureCreate struct {
+	Override   bool   `json:"override"`
 	MeasuredAt string `json:"measured_at"` // RFC3339
 	Systolic   int    `json:"systolic"`
 	Diastolic  int    `json:"diastolic"`
@@ -405,7 +412,14 @@ func (h *Handler) createHealthBloodPressureInner(w http.ResponseWriter, r *http.
 		SourceType:    "manual",
 	}
 
+	if req.Override {
+		entry.SourceType = "manual_override"
+	}
 	if err := h.DB.UpsertHealthBloodPressure(r.Context(), entry); err != nil {
+		if errors.Is(err, database.ErrHealthConflict) {
+			httputil.WriteError(w, http.StatusConflict, "Conflict", err.Error(), r.URL.Path)
+			return
+		}
 		slog.Error("create blood pressure entry failed", "error", err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to save blood pressure entry", r.URL.Path)
 		return
