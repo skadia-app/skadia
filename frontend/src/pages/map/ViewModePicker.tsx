@@ -5,6 +5,8 @@ import { type ViewMode, VIEW_MODES } from '@/lib/mapFilterState'
 
 interface ViewModePickerProps {
   viewModeGroupRef: RefObject<HTMLDivElement | null>
+  /** Whether the layer buttons take the lower edge of the map. */
+  raised: boolean
   viewMode: ViewMode
   setViewMode: (mode: ViewMode) => void
   isMapTilesLoading: boolean
@@ -14,6 +16,7 @@ interface ViewModePickerProps {
 
 export function ViewModePicker({
   viewModeGroupRef,
+  raised,
   viewMode,
   setViewMode,
   isMapTilesLoading,
@@ -28,7 +31,9 @@ export function ViewModePicker({
     terra_incognita: t('map.viewModes.terraIncognitaShort'),
   }
   return (
-    <div className="absolute bottom-4 left-1/2 -translate-x-1/2 z-10 flex flex-col items-center gap-1.5">
+    <div
+      className={`absolute ${raised ? 'bottom-[calc(var(--map-controls-bottom,1rem)+2.25rem)]' : 'bottom-[var(--map-controls-bottom,1rem)]'} left-1/2 -translate-x-1/2 z-10 flex flex-col items-center gap-1.5`}
+    >
       {/* Loading indicator */}
       {(isMapTilesLoading || (viewMode === 'terra_incognita' && terraIncognitaFetching)) && (
         <div className="flex items-center justify-center gap-2 px-3 py-1.5 rounded-lg bg-white/90 dark:bg-neutral-800/90 backdrop-blur-sm border border-neutral-300 dark:border-neutral-600 shadow-md pointer-events-none">

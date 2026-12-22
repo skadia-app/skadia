@@ -12,6 +12,8 @@ interface MapLayerPickerProps {
   panel: LayerPanelProps
   baseStylesCollapsed: boolean
   baseStylesFullRowRef: RefObject<HTMLDivElement | null>
+  /** The row shown while the base styles are collapsed. */
+  collapsedRowRef: RefObject<HTMLDivElement | null>
 }
 
 export function MapLayerPicker({
@@ -20,6 +22,7 @@ export function MapLayerPicker({
   panel,
   baseStylesCollapsed,
   baseStylesFullRowRef,
+  collapsedRowRef,
 }: MapLayerPickerProps) {
   const { t } = useTranslation()
   const { selectedKey, baseLayers, disabledLayers } = catalog
@@ -77,7 +80,7 @@ export function MapLayerPicker({
       <div
         ref={baseStylesFullRowRef}
         aria-hidden={baseStylesCollapsed || undefined}
-        className={`absolute bottom-4 left-4 z-10 max-w-[calc(100%-2rem)] flex items-stretch shadow-md ${baseStylesCollapsed ? 'invisible pointer-events-none' : ''}`}
+        className={`absolute bottom-[var(--map-controls-bottom,1rem)] left-4 z-10 max-w-[calc(100%-2rem)] flex items-stretch shadow-md ${baseStylesCollapsed ? 'invisible pointer-events-none' : ''}`}
       >
         {/* Scrollable base-layer area — overflow-hidden kept here so LayerPanel can overflow upward */}
         <div className="rounded-l-lg overflow-hidden border border-neutral-300 dark:border-neutral-600 bg-white/90 dark:bg-neutral-800/90 backdrop-blur-sm flex-shrink min-w-0">
@@ -91,16 +94,22 @@ export function MapLayerPicker({
         </div>
       </div>
       {baseStylesCollapsed && (
-        <div className="absolute bottom-4 left-4 z-10 flex items-end gap-1">
+        // Above the view modes: the panel opens over them on a phone.
+        <div
+          ref={collapsedRowRef}
+          className="absolute bottom-[var(--map-controls-bottom,1rem)] left-4 z-20 flex items-end gap-1"
+        >
           {layerMenuOpen && <div className="fixed inset-0 z-[9]" onClick={() => setLayerMenuOpen(false)} />}
           <div className="relative">
             <button
               onClick={() => setLayerMenuOpen(o => !o)}
               className="flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-lg border border-neutral-300 dark:border-neutral-600 bg-white/90 dark:bg-neutral-800/90 backdrop-blur-sm shadow-md text-neutral-600 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-700 cursor-pointer transition-colors"
             >
-              {selectedBaseLayer ? <MapLayerLabel layer={selectedBaseLayer} /> : selectedKey}
+              <span className="max-w-32 truncate">
+                {selectedBaseLayer ? <MapLayerLabel layer={selectedBaseLayer} /> : selectedKey}
+              </span>
               <svg
-                className={`w-3 h-3 transition-transform ${layerMenuOpen ? 'rotate-180' : ''}`}
+                className={`w-3 h-3 shrink-0 transition-transform ${layerMenuOpen ? 'rotate-180' : ''}`}
                 viewBox="0 0 20 20"
                 fill="currentColor"
               >

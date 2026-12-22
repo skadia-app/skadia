@@ -28,6 +28,7 @@ describe('MapLayerPicker', () => {
         panel={{} as never}
         baseStylesCollapsed={false}
         baseStylesFullRowRef={createRef()}
+        collapsedRowRef={createRef()}
       />,
     )
     expect(screen.getByRole('button', { name: 'Sample' })).toHaveClass('bg-accent-DEFAULT')
