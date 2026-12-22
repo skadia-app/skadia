@@ -126,7 +126,7 @@ still carry attribution and usage obligations:
 
 - BRouter is used for external routing, RD5 segment handling, and shipped
   routing profiles. The shipped profile files match `abrensch/brouter` `v1.7.8`
-  `misc/profiles2` for the local filenames.
+  `misc/profiles2` for the local filenames; `lookups.dat` matches `v1.7.11`.
 - OpenStreetMap-derived data is used for map layers, routing, enrichment, and
   local imports. Preserve OpenStreetMap attribution and ODbL compliance where
   applicable.
