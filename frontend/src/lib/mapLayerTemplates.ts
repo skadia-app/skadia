@@ -3,8 +3,9 @@
 //
 // Every entry needs a license that allows showing the map in other
 // applications. License, attribution, extent and zoom range come from the
-// service or its product page. `checked` is the day on which they were read and
-// each address returned a visible tile that a browser may load.
+// service or its product page. `checked` records when this catalog metadata
+// was checked; it does not certify current availability or browser access for
+// every template.
 import type { TFunction } from 'i18next'
 import type { UserMapLayer } from '@/api/mapLayers'
 import { escapeHtml } from '@/lib/html'
