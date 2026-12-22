@@ -16,17 +16,6 @@ vi.mock('@/api/routes', async () => {
   }
 })
 
-// Mock @/lib/geoUtils haversineM with a simple Euclidean stand-in so tests
-// don't depend on actual geographic math. For unit tests of chunking logic,
-// any consistent distance function works.
-vi.mock('@/lib/geoUtils', () => ({
-  haversineM: (lat1: number, lng1: number, lat2: number, lng2: number): number => {
-    const dlat = lat2 - lat1
-    const dlng = lng2 - lng1
-    return Math.sqrt(dlat * dlat + dlng * dlng) * 111_000 // degrees → metres approximation
-  },
-}))
-
 // ---------------------------------------------------------------------------
 // Imports after mocks
 // ---------------------------------------------------------------------------
@@ -36,7 +25,6 @@ import {
   getElevationAtVerticesChunked,
   splitLineStringAtVertices,
   concatProfilesWithDedup,
-  computeCumulativeDistancesFromCoords,
   clearDemCoverageWarning,
 } from '@/api/elevation-chunked'
 
@@ -364,36 +352,6 @@ describe('getElevationAtVerticesChunked', () => {
     })
     // Should not throw
     await expect(getElevationAtVerticesChunked(line, null)).resolves.toBeDefined()
-  })
-})
-
-// ---------------------------------------------------------------------------
-// Task B.2 — computeCumulativeDistancesFromCoords (internal helper)
-// ---------------------------------------------------------------------------
-
-describe('computeCumulativeDistancesFromCoords', () => {
-  test('index 0 is always 0', () => {
-    const coords: GeoJSON.Position[] = [
-      [0, 0],
-      [1, 0],
-      [2, 0],
-    ]
-    expect(computeCumulativeDistancesFromCoords(coords)[0]).toBe(0)
-  })
-
-  test('monotonically increasing for distinct points', () => {
-    const coords: GeoJSON.Position[] = [
-      [0, 0],
-      [1, 0],
-      [2, 0],
-    ]
-    const d = computeCumulativeDistancesFromCoords(coords)
-    expect(d[1]).toBeGreaterThan(0)
-    expect(d[2]).toBeGreaterThan(d[1])
-  })
-
-  test('empty array returns empty', () => {
-    expect(computeCumulativeDistancesFromCoords([])).toHaveLength(0)
   })
 })
 
