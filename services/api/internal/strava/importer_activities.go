@@ -811,6 +811,10 @@ func mergeActivityData(base, parsed *model.ActivityData) {
 	base.ClimbProEvents = parsed.ClimbProEvents
 	base.TimeInZoneData = parsed.TimeInZoneData
 
+	// The clock of the device gives the local time of a recording without GPS.
+	base.LocalTimestamp, base.LocalTimestampUTC = parsed.LocalTimestamp, parsed.LocalTimestampUTC
+	base.DeviceTzOffsetQuarters = parsed.DeviceTzOffsetQuarters
+
 	// Use a complete file window together with its timer, including a
 	// genuine zero. Reprocessing the stored track must yield the same times.
 	if parsed.ElapsedTimeS > 0 {
