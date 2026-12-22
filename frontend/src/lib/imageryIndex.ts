@@ -1,6 +1,7 @@
 // Reads the public Editor Layer Index, a list of aerial images and maps for
 // map editors, and turns its entries into settings of a map layer.
 import type { MapLayerRole } from '@/api/mapLayers'
+import { isRecord } from '@/lib/isRecord'
 import { type LoadProblem, loadLimited } from '@/lib/limitedLoad'
 import type { MapArea } from '@/lib/mapLayerArea'
 import type { MapLayerForm } from '@/lib/mapLayerForm'
@@ -63,8 +64,6 @@ export class ImageryIndexError extends Error {
     this.problem = problem
   }
 }
-
-const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null
 
 const textOf = (value: unknown): string | null => (typeof value === 'string' && readable(value)) || null
 
