@@ -209,7 +209,8 @@ OpenStreetMap regions are always imported by the API itself (**Settings -> Admin
 **Optional CLI helpers:** For headless server workflows:
 
 ```bash
-# BRouter routing segments (required for routing in both core and full; regions: alps, dach, europe)
+# BRouter routing segments (required for routing in both core and full; regions: alps, dach, europe).
+# Runs in the API container, so run ./scripts/setup.sh first.
 ./scripts/brouter-download-segments.sh alps
 
 # CLI Copernicus GLO-30 DEM download + import (full profile; requires raster2pgsql and psql on host)

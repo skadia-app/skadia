@@ -2759,6 +2759,44 @@ test_segment_build_copies_to_a_temporary_name() {
     assert_file_mode "$dir/data/brouter/segments/E5_N45.rd5" 644
 }
 
+# Prepares $1 with the download script and a compose stub that logs its calls;
+# "exec" answers with status $2.
+prepare_segment_download() {
+    mkdir -p "$1/scripts"
+    cp "$ROOT/scripts/brouter-download-segments.sh" "$1/scripts/"
+    printf '#!/bin/sh\necho "$*" >> "%s/calls"\ncase "$1" in exec) exit %s ;; esac\n' "$1" "$2" >"$1/scripts/compose.sh"
+    chmod +x "$1/scripts/compose.sh"
+}
+
+test_segment_download_uses_the_running_api() {
+    local dir
+    dir="$(mktemp -d)"
+    prepare_segment_download "$dir" 0
+    bash "$dir/scripts/brouter-download-segments.sh" dach
+    [ "$(cat "$dir/calls")" = "exec -T api true
+exec -T api /api brouter-segments dach" ] || fail "calls: $(cat "$dir/calls")"
+}
+
+test_segment_download_installs_the_lookup_file_first() {
+    local dir
+    dir="$(mktemp -d)"
+    prepare_segment_download "$dir" 1
+    bash "$dir/scripts/brouter-download-segments.sh"
+    [ "$(cat "$dir/calls")" = "exec -T api true
+run --rm --no-deps brouter-profile-init
+run --rm --no-deps -T api /api brouter-segments alps" ] || fail "calls: $(cat "$dir/calls")"
+}
+
+test_segment_download_rejects_an_unknown_region() {
+    local dir
+    dir="$(mktemp -d)"
+    prepare_segment_download "$dir" 0
+    if bash "$dir/scripts/brouter-download-segments.sh" nowhere 2>/dev/null; then
+        fail "unknown region accepted"
+    fi
+    [ ! -e "$dir/calls" ] || fail "compose called for an unknown region"
+}
+
 # Runs one test and prints its output unless it passes, also when the run is
 # interrupted while the test is still going.
 run_test() {

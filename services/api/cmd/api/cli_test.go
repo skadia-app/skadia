@@ -21,6 +21,11 @@ func TestCommandExitCodesWithoutDatabase(t *testing.T) {
 		{"repair-activity-formats", []string{"-user=invalid"}, 1},
 		{"geodata-adopt", nil, 2},
 		{"build-coverage", []string{"-workers=invalid"}, 2},
+		{"brouter-segments", []string{"-help"}, 0},
+		{"brouter-segments", nil, 2},
+		{"brouter-segments", []string{"nowhere"}, 2},
+		{"brouter-segments", []string{"alps", "dach"}, 2},
+		{"brouter-segments", []string{"alps"}, 1},
 		{"import", nil, 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
