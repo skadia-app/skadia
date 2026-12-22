@@ -926,8 +926,9 @@ func (h *Handler) splitActivityTx(ctx context.Context, tx pgx.Tx, s activitySpli
 	// Create the new activity for part 2 by copying the original's
 	// properties, including the check inputs that come from the recording
 	// (flags, recording device and, below, its sensors), so both parts are
-	// checked alike. The governed totals of the INSERT are its initial
-	// values; applyWindowTotals stores them as file values below.
+	// checked alike, and all settings that limit where and to whom it is
+	// shown. The governed totals of the INSERT are its initial values;
+	// applyWindowTotals stores them as file values below.
 	_, err = tx.Exec(ctx, `
 		INSERT INTO activities (
 			id, user_id,
@@ -936,7 +937,7 @@ func (h *Handler) splitActivityTx(ctx context.Context, tx pgx.Tx, s activitySpli
 			title, description,
 			is_indoor, is_electric, is_virtual, is_manual_entry,
 			recording_device_id,
-			visibility,
+			visibility, hide_map, data_visibility, exclude_from_heatmap, exclude_from_stats,
 			enrichment_status,
 			source, source_device,
 			original_filename, original_file_format,
@@ -956,7 +957,7 @@ func (h *Handler) splitActivityTx(ctx context.Context, tx pgx.Tx, s activitySpli
 			$3, description,
 			is_indoor, is_electric, is_virtual, is_manual_entry,
 			recording_device_id,
-			visibility,
+			visibility, hide_map, data_visibility, exclude_from_heatmap, exclude_from_stats,
 			'pending',
 			source, source_device,
 			original_filename, original_file_format,

@@ -68,10 +68,9 @@ func (db *DB) ReplaceActivityMetrics(ctx context.Context, userID, id string, dat
 		// These minima can come from a fused recording and have no parser
 		// equivalent. Invalidate derived rule inputs in the same commit.
 		if _, err := tx.Exec(ctx, `UPDATE activities SET min_power_w=NULL, min_speed_ms=NULL,
-			exclude_from_heatmap=CASE WHEN $3 THEN exclude_from_heatmap ELSE is_virtual END,
 			rule_unavailable_sources=ARRAY(SELECT DISTINCT k FROM
-				unnest(rule_unavailable_sources || $4::text[]) k ORDER BY k)
-			WHERE id=$1 AND user_id=$2`, id, userID, keepSport, ImportRuleSources()); err != nil {
+				unnest(rule_unavailable_sources || $3::text[]) k ORDER BY k)
+			WHERE id=$1 AND user_id=$2`, id, userID, ImportRuleSources()); err != nil {
 			return fmt.Errorf("invalidate replacement inputs: %w", err)
 		}
 		if err := setReplacedFileIdentity(ctx, tx, id, data.FileHash, data.FileFormat, data.OriginalName); err != nil {

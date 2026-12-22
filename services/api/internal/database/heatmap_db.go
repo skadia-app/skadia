@@ -333,3 +333,15 @@ func (db *DB) RebuildRuleActivityHeatmap(ctx context.Context, a *model.Activity)
 	}
 	return db.RebuildActivityHeatmapAtomic(ctx, a.UserID, a.ID)
 }
+
+// HeatmapExclusionSQL returns the value of exclude_from_heatmap for an UPDATE
+// of activities that sets is_virtual to the user's choice, given as a boolean
+// SQL expression (NULL keeps the flag). Only a change from virtual to real
+// lifts the exclusion, any other one was set on its own. qualifier is the
+// table alias with its dot, or empty. Writes that are not a choice of the
+// user leave the column out: they never lift the exclusion, and the trigger
+// sync_system_flags_and_tags excludes every activity that becomes virtual.
+func HeatmapExclusionSQL(qualifier, isVirtual string) string {
+	return "CASE WHEN " + isVirtual + " IS TRUE THEN TRUE WHEN " + isVirtual + " IS FALSE AND " +
+		qualifier + "is_virtual THEN FALSE ELSE " + qualifier + "exclude_from_heatmap END"
+}

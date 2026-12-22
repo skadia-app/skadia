@@ -94,6 +94,26 @@ func TestApplyFusionSportSelectionKeepsParsedSnapshotAndClearsVirtualHeatmap(t *
 	}
 }
 
+func TestApplyFusionSportSelectionKeepsHeatmapExclusion(t *testing.T) {
+	pool := fusionTestPool(t)
+	ctx := t.Context()
+	db := &database.DB{Pool: pool}
+	activityID := insertMinimalActivity(t, db, insertTestUser(t, pool))
+	if _, err := pool.Exec(ctx, `UPDATE activities SET exclude_from_heatmap = true WHERE id = $1`, activityID); err != nil {
+		t.Fatal(err)
+	}
+	if err := applyFusionSportSelection(ctx, pool, db, activityID, &FusionSportSelection{SportType: "cycling"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	var virtual, excluded bool
+	if err := pool.QueryRow(ctx, `SELECT is_virtual, exclude_from_heatmap FROM activities WHERE id = $1`, activityID).Scan(&virtual, &excluded); err != nil {
+		t.Fatal(err)
+	}
+	if virtual || !excluded {
+		t.Fatalf("virtual/excluded = %v/%v, want false/true", virtual, excluded)
+	}
+}
+
 func TestFusionRowToEntryCarriesIndoorVirtualModifiers(t *testing.T) {
 	entry := fusionRowToEntry(database.FusionCandidateRow{
 		ActivityIDA: "a",

@@ -103,7 +103,7 @@ func resolveSportConflictTx(ctx context.Context, tx pgx.Tx, activityID, userID s
 			query = `UPDATE activities SET sport_type=$1, sub_type=NULLIF($2,''),
 				is_electric=COALESCE($3,is_electric), is_indoor=COALESCE($4,is_indoor),
 				is_virtual=COALESCE($5,is_virtual),
-				exclude_from_heatmap=CASE WHEN $5 IS TRUE THEN TRUE WHEN $5 IS FALSE AND is_virtual THEN FALSE ELSE exclude_from_heatmap END,
+				exclude_from_heatmap=` + HeatmapExclusionSQL("", "$5::boolean") + `,
 				sport_type_is_manual=true, has_edits=true, sport_conflict_pending=false
 				WHERE id=$6 AND user_id=$7`
 			args = []any{answer.SportType, answer.SubType, answer.IsElectric, answer.IsIndoor, answer.IsVirtual, activityID, userID}
@@ -329,7 +329,6 @@ func correctSportTx(ctx context.Context, tx pgx.Tx, userID, activityID string, c
 			parsed_sub_type = CASE WHEN $8 <> '' THEN NULLIF($9,'') WHEN parsed_sport_type IS NULL THEN sub_type ELSE parsed_sub_type END,
 			parsed_sport_type = COALESCE(NULLIF($8,''), parsed_sport_type, sport_type),
 			sport_type=$3, sub_type=NULLIF($4,''), is_electric=$5, is_indoor=$6, is_virtual=$7,
-			exclude_from_heatmap = exclude_from_heatmap OR $7,
 			sport_type_is_manual=$10, sport_conflict_pending=$10
 			WHERE id=$1 AND user_id=$2`,
 			activityID, userID, c.SportType, c.SubType, c.IsElectric, c.IsIndoor, c.IsVirtual, c.ParsedSportType, c.ParsedSubType, open)
