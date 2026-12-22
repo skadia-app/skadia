@@ -1,7 +1,7 @@
 import type { RouteSegment, RouteSubSegment, RouteWaypoint } from '@/api/routes'
 import { cumulativeDistancesM } from '@/lib/geoUtils'
 import { profileIdxAtDist } from '../profileToCoordMap'
-import { extractElevationProfile } from './geometry'
+import { appendCoordinates, extractElevationProfile, profileFromOrderedSegments } from './geometry'
 
 /** Vertices of a line where its interior waypoints split it into legs. */
 interface Placement {
@@ -197,4 +197,45 @@ export function splitAtWaypoints(segment: RouteSegment, waypoints: RouteWaypoint
       clipSubSegments(segment.sub_segments, bounds[i], bounds[i + 1], networkAxisM[i], networkAxisM[i + 1]),
     elevation_profile: leg.profile,
   }))
+}
+
+/**
+ * Joins the legs before and after a waypoint into one with the same line. Returns
+ * null unless both follow ways and meet at the same place: only then do line,
+ * profile and distances simply add up.
+ */
+export function joinLegs(first: RouteSegment, second: RouteSegment): RouteSegment | null {
+  const legs = [first, second]
+  if (legs.some(leg => leg.mode !== 'routed' || (leg.geometry?.coordinates.length ?? 0) < 2)) return null
+  if (first.approach_to?.length || second.approach_from?.length) return null
+  // Legs that were routed separately can end at different places on the way.
+  const [end, start] = [first.geometry!.coordinates.at(-1)!, second.geometry!.coordinates[0]]
+  if (cumulativeDistancesM([end, start])[1] > 1) return null
+
+  const coordinates: GeoJSON.Position[] = []
+  for (const leg of legs) appendCoordinates(coordinates, leg)
+  const junctionIdx = first.geometry!.coordinates.length - 1
+  return {
+    ...first,
+    to_waypoint: second.to_waypoint,
+    geometry: { type: 'LineString', coordinates },
+    distance_m: first.distance_m + second.distance_m,
+    total_distance_m: legs.some(leg => leg.total_distance_m != null)
+      ? (first.total_distance_m ?? first.distance_m) + (second.total_distance_m ?? second.distance_m)
+      : undefined,
+    elevation_gain: first.elevation_gain + second.elevation_gain,
+    elevation_loss: first.elevation_loss + second.elevation_loss,
+    approach_to: second.approach_to,
+    sub_segments: [
+      ...(first.sub_segments ?? []),
+      ...(second.sub_segments ?? []).map(sub => ({
+        ...sub,
+        from_idx: sub.from_idx + junctionIdx,
+        to_idx: sub.to_idx + junctionIdx,
+        ...(sub.from_dist_m != null && { from_dist_m: sub.from_dist_m + first.distance_m }),
+        ...(sub.to_dist_m != null && { to_dist_m: sub.to_dist_m + first.distance_m }),
+      })),
+    ],
+    elevation_profile: legs.every(leg => leg.elevation_profile?.length) ? profileFromOrderedSegments(legs) : null,
+  }
 }

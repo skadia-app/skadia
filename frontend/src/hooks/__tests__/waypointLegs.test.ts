@@ -3,7 +3,7 @@ import type { RouteSegment, RouteWaypoint } from '@/api/routes'
 import { combinedCoordinates, profileFromOrderedSegments, segmentTotals } from '../routePlanner/geometry'
 import { routeWithGeometryFallback, sampleViaPointsFromGeometry } from '../routePlanner/legacyGeometry'
 import { cumulativeDistancesM } from '@/lib/geoUtils'
-import { placeOnLine, placeOnRecalculatedLine, splitAtWaypoints } from '../routePlanner/waypointLegs'
+import { joinLegs, placeOnLine, placeOnRecalculatedLine, splitAtWaypoints } from '../routePlanner/waypointLegs'
 import { makeTestRoute, makeWpList } from './useRoutePlanner.test-support'
 
 const via = (id: string, lat: number, lng = 11): RouteWaypoint => ({
@@ -132,10 +132,61 @@ describe('splitAtWaypoints', () => {
     ])
   })
 
+  it('is undone by joining the legs again', () => {
+    const joined = joinLegs(joinLegs(legs[0], legs[1])!, legs[2])!
+    expect([joined.from_waypoint, joined.to_waypoint]).toEqual(['start', 'end'])
+    expect(joined.geometry!.coordinates).toEqual(straight)
+    expect(joined.elevation_profile!.map(p => p.ele_m)).toEqual(elevations)
+    for (const [i, point] of joined.elevation_profile!.entries()) expect(point.dist_m).toBeCloseTo(cumulative[i], 6)
+    expect(joined.distance_m).toBeCloseTo(segment.distance_m, 6)
+    expect(joined.total_distance_m).toBeCloseTo(segment.total_distance_m!, 6)
+    expect(joined.elevation_gain).toBeCloseTo(100, 6)
+    expect([joined.approach_from, joined.approach_to]).toEqual([segment.approach_from, segment.approach_to])
+    // The cuts split both ways once more, without a gap.
+    expect(joined.sub_segments!.map(sub => [sub.highway, sub.from_idx, sub.to_idx])).toEqual([
+      ['track', 0, 3],
+      ['track', 3, 4],
+      ['path', 4, 7],
+      ['path', 7, 10],
+    ])
+    expect(joined.sub_segments!.at(-1)!.to_dist_m).toBeCloseTo(cumulative[10], 6)
+  })
+
   it('shares the climb by distance without elevation data', () => {
     const flat = splitAtWaypoints({ ...segment, elevation_profile: null }, waypoints, [5, 6])
     expect(flat.map(leg => Math.round(leg.elevation_gain))).toEqual([50, 10, 40])
     expect(flat.every(leg => leg.elevation_profile === null)).toBe(true)
+  })
+})
+
+describe('joinLegs', () => {
+  // As the API delivers it: without empty lists.
+  const leg = (from: number, to: number, overrides: Partial<RouteSegment> = {}) =>
+    ({
+      from_waypoint: `w${from}`,
+      to_waypoint: `w${to}`,
+      mode: 'routed',
+      geometry: { type: 'LineString', coordinates: straight.slice(from, to + 1) },
+      distance_m: (to - from) * 100,
+      ...overrides,
+    }) as RouteSegment
+
+  it('joins legs without elevations or way details', () => {
+    expect(joinLegs(leg(0, 4), leg(4, 10))).toMatchObject({
+      distance_m: 1000,
+      elevation_profile: null,
+      sub_segments: [],
+    })
+  })
+
+  it.each([
+    ['an offroad leg', {}, { mode: 'offroad' }],
+    ['no line', {}, { geometry: undefined }],
+    ['a gap between them', {}, { geometry: { type: 'LineString', coordinates: straight.slice(5) } }],
+    ['a way to the waypoint', { approach_to: [straight[4], [11.001, 47.004]] }, {}],
+    ['a way from the waypoint', {}, { approach_from: [[11.001, 47.004], straight[4]] }],
+  ] as [string, Partial<RouteSegment>, Partial<RouteSegment>][])('leaves legs apart with %s', (_, first, second) => {
+    expect(joinLegs(leg(0, 4, first), leg(4, 10, second))).toBeNull()
   })
 })
 
