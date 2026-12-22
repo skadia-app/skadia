@@ -173,6 +173,10 @@ func TestActivityWithoutFileIsNotIndoor(t *testing.T) {
 		bool_or(is_indoor) FILTER (WHERE strava_activity_id = 502) FROM activities WHERE user_id = $1`, userID).Scan(&ride, &yoga); err != nil {
 		t.Fatal(err)
 	}
+	var name string
+	if err := db.Pool.QueryRow(t.Context(), `SELECT original_filename FROM activities WHERE user_id = $1 AND strava_activity_id = 501`, userID).Scan(&name); err != nil || name != "strava_501.json" {
+		t.Fatalf("file name = %q, error %v, want strava_501.json", name, err)
+	}
 	if ride || !yoga {
 		t.Fatalf("indoor: ride=%v yoga=%v, want false and true", ride, yoga)
 	}
