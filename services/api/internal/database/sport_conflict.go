@@ -3,11 +3,14 @@ package database
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
+
+	"github.com/skadia-app/skadia/services/api/internal/sport"
 )
 
 type SportConflictResolution struct {
@@ -18,72 +21,105 @@ type SportConflictResolution struct {
 	IsVirtual  *bool
 }
 
-// ResolveSportConflict atomically clears the sport_conflict_pending flag.
-// Uses WHERE sport_conflict_pending = true as TOCTOU guard.
-// A virtual resolution excludes the activity from the heatmap; clearing
-// is_virtual only lifts that exclusion when the activity was virtual before,
-// so a manual exclusion of a non-virtual activity survives.
-// Returns true if a row was updated (conflict was pending), false if already resolved.
+// SportConflictResult records the decision made against the row-locked state.
+type SportConflictResult struct {
+	Resolved bool
+	Changed  bool
+}
+
+var ErrInvalidSportConflictResolution = errors.New("invalid sport conflict resolution")
+
+// ResolveSportConflict retains the existing bool API for callers.
 func (db *DB) ResolveSportConflict(ctx context.Context, activityID, userID string, resolution *SportConflictResolution) (bool, error) {
-	var query string
-	var args []any
+	result, err := db.ResolveSportConflictWithResult(ctx, activityID, userID, resolution)
+	return result.Resolved, err
+}
 
-	if resolution != nil {
-		var sportType any
-		if resolution.SportType != "" {
-			sportType = resolution.SportType
-		}
-		var subType any
-		if resolution.SubType != "" {
-			subType = resolution.SubType
-		}
-		query = `
-			UPDATE activities
-			SET sport_type = COALESCE($1, sport_type),
-			    sub_type = CASE WHEN $1 IS NULL THEN sub_type ELSE $2 END,
-			    is_electric = COALESCE($3, is_electric),
-			    is_indoor = COALESCE($4, is_indoor),
-			    is_virtual = COALESCE($5, is_virtual),
-			    exclude_from_heatmap = CASE WHEN $5 IS TRUE THEN TRUE WHEN $5 IS FALSE AND is_virtual THEN FALSE ELSE exclude_from_heatmap END,
-			    sport_type_is_manual = true,
-			    has_edits = true,
-			    sport_conflict_pending = false
-			WHERE id = $6 AND user_id = $7 AND sport_conflict_pending = true`
-		args = []any{
-			sportType, subType,
-			resolution.IsElectric, resolution.IsIndoor, resolution.IsVirtual,
-			activityID, userID,
-		}
-	} else {
-		query = `
-			UPDATE activities
-			SET sport_conflict_pending = false
-			WHERE id = $1 AND user_id = $2 AND sport_conflict_pending = true`
-		args = []any{activityID, userID}
-	}
-
-	// The sport tuple and the indoor and virtual flags are check inputs of
-	// the governed totals: a resolution that changes them queues a re-check
-	// in the same transaction.
+// ResolveSportConflictWithResult commits both the activity and its question.
+func (db *DB) ResolveSportConflictWithResult(ctx context.Context, activityID, userID string, resolution *SportConflictResolution) (SportConflictResult, error) {
 	tx, err := db.Pool.Begin(ctx)
 	if err != nil {
-		return false, fmt.Errorf("resolve sport conflict: begin: %w", err)
+		return SportConflictResult{}, fmt.Errorf("resolve sport conflict: begin: %w", err)
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck
-	var affected bool
-	recheckUsers, err := watchValueCheckInputsTx(ctx, tx, activityID, userID, func() error {
-		tag, err := tx.Exec(ctx, query, args...)
-		affected = tag.RowsAffected() > 0
-		return err
-	})
+	result, recheckUsers, err := resolveSportConflictTx(ctx, tx, activityID, userID, resolution)
 	if err != nil {
-		return false, err
+		return SportConflictResult{}, err
 	}
 	if err := tx.Commit(ctx); err != nil {
-		return false, fmt.Errorf("resolve sport conflict: commit: %w", err)
+		return SportConflictResult{}, fmt.Errorf("resolve sport conflict: commit: %w", err)
 	}
 	db.StartQueuedRecompute(ctx, recheckUsers...)
-	return affected, nil
+	return result, nil
+}
+
+func resolveSportConflictTx(ctx context.Context, tx pgx.Tx, activityID, userID string, resolution *SportConflictResolution) (SportConflictResult, []string, error) {
+	if err := LockUserTagAutomationLifecycleTx(ctx, tx, userID); err != nil {
+		return SportConflictResult{}, nil, err
+	}
+	var currentSport, currentSubType string
+	var electric, indoor, virtual, pending bool
+	if err := tx.QueryRow(ctx, `SELECT id::text, sport_type, COALESCE(sub_type,''),
+		is_electric, is_indoor, is_virtual, sport_conflict_pending
+		FROM activities WHERE id=$1 AND user_id=$2 FOR UPDATE`, activityID, userID).
+		Scan(&activityID, &currentSport, &currentSubType, &electric, &indoor, &virtual, &pending); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return SportConflictResult{}, nil, nil
+		}
+		return SportConflictResult{}, nil, err
+	}
+	result := SportConflictResult{Resolved: pending}
+	var recheckUsers []string
+	if pending {
+		var query string
+		var args []any
+		if resolution == nil {
+			query = `UPDATE activities SET sport_conflict_pending=false WHERE id=$1 AND user_id=$2`
+			args = []any{activityID, userID}
+		} else {
+			answer := *resolution
+			if answer.SportType == "" {
+				answer.SportType = currentSport
+				answer.SubType = currentSubType
+			}
+			tuple, patch, err := sport.NormalizeSelectableSportTuple(answer.SportType, answer.SubType)
+			if err != nil {
+				return SportConflictResult{}, nil, fmt.Errorf("%w: %v", ErrInvalidSportConflictResolution, err)
+			}
+			answer.SportType, answer.SubType = tuple.SportType, tuple.SubType
+			if answer.IsElectric == nil {
+				answer.IsElectric = patch.IsElectric
+			}
+			if answer.IsIndoor == nil {
+				answer.IsIndoor = patch.IsIndoor
+			}
+			result.Changed = answer.SportType != currentSport || answer.SubType != currentSubType ||
+				(answer.IsElectric != nil && *answer.IsElectric != electric) ||
+				(answer.IsIndoor != nil && *answer.IsIndoor != indoor) ||
+				(answer.IsVirtual != nil && *answer.IsVirtual != virtual)
+			query = `UPDATE activities SET sport_type=$1, sub_type=NULLIF($2,''),
+				is_electric=COALESCE($3,is_electric), is_indoor=COALESCE($4,is_indoor),
+				is_virtual=COALESCE($5,is_virtual),
+				exclude_from_heatmap=CASE WHEN $5 IS TRUE THEN TRUE WHEN $5 IS FALSE AND is_virtual THEN FALSE ELSE exclude_from_heatmap END,
+				sport_type_is_manual=true, has_edits=true, sport_conflict_pending=false
+				WHERE id=$6 AND user_id=$7`
+			args = []any{answer.SportType, answer.SubType, answer.IsElectric, answer.IsIndoor, answer.IsVirtual, activityID, userID}
+		}
+		var err error
+		recheckUsers, err = watchValueCheckInputsTx(ctx, tx, activityID, userID, func() error {
+			_, err := tx.Exec(ctx, query, args...)
+			return err
+		})
+		if err != nil {
+			return SportConflictResult{}, nil, err
+		}
+	}
+	// Also close an older question on an already-resolved retry. The ID above
+	// is canonical even when the normal request used uppercase UUID text.
+	if err := resolveImportQueueByActivity(ctx, tx, userID, activityID); err != nil {
+		return SportConflictResult{}, nil, err
+	}
+	return result, recheckUsers, nil
 }
 
 // QueueSportConflict asks the user about an activity's sport: it adds the
@@ -103,11 +139,14 @@ func (db *DB) QueueSportConflict(ctx context.Context, userID, activityID string,
 	}
 	err = pgx.BeginFunc(ctx, db.Pool, func(tx pgx.Tx) error {
 		// Parallel imports wait here and then see each other's question.
-		var pending bool
+		var pending, manual bool
 		if err := tx.QueryRow(ctx,
-			`SELECT sport_conflict_pending FROM activities WHERE id = $1 AND user_id = $2 FOR UPDATE`,
-			activityID, userID).Scan(&pending); err != nil {
+			`SELECT sport_conflict_pending, sport_type_is_manual FROM activities WHERE id = $1 AND user_id = $2 FOR UPDATE`,
+			activityID, userID).Scan(&pending, &manual); err != nil {
 			return err
+		}
+		if manual {
+			return nil
 		}
 		if _, err := tx.Exec(ctx, `
 			INSERT INTO import_queue (user_id, queue_type, original_filename, content_type, metadata)

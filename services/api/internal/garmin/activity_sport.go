@@ -84,7 +84,7 @@ func applyPlatformSport(data *model.ActivityData, rawActivityType string) *platf
 		snowboarding: strings.Contains(strings.ToLower(rawActivityType), "skiing_snowboarding"),
 	}
 	broad := sport.IsUnspecified(report.file.Sport)
-	if !broad && platform.Sport != report.file.Sport {
+	if !broad && (platform.Sport != report.file.Sport || report.contradicts(report.file)) {
 		return report
 	}
 	if broad || (!report.file.HasSubType() && platform.HasSubType()) {

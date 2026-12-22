@@ -907,7 +907,7 @@ func TestEveryValueCheckInputWriterRechecks(t *testing.T) {
 	// The scanner must see known writers, and the re-check of those that
 	// queue one themselves.
 	for want, self := range map[string]bool{
-		"internal/database/sport_conflict.go:ResolveSportConflict":      true,
+		"internal/database/sport_conflict.go:resolveSportConflictTx":    true,
 		"internal/database/lift_candidates_db.go:ConfirmLiftCandidate":  true,
 		"internal/database/recording_groups.go:addMemberTx":             true,
 		"internal/database/device_value_rules.go:DeleteDeviceValueRule": true,

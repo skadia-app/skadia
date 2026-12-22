@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log/slog"
 
 	"github.com/jackc/pgx/v5"
 
@@ -73,15 +72,15 @@ func (db *DB) updateLockedActivity(ctx context.Context, tx pgx.Tx, before *model
 	if err != nil {
 		return nil, err
 	}
+	if clearSportConflict {
+		if err := resolveImportQueueByActivity(ctx, tx, userID, id); err != nil {
+			return nil, fmt.Errorf("update activity: resolve sport conflict queue: %w", err)
+		}
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return nil, fmt.Errorf("update activity: commit: %w", err)
 	}
 	db.StartQueuedRecompute(ctx, recheckUsers...)
-	if clearSportConflict {
-		if err := db.ResolveImportQueueByActivity(ctx, userID, id); err != nil {
-			slog.Warn("update activity: failed to resolve sport conflict queue", "activity_id", id, "user_id", userID, "error", err)
-		}
-	}
 
 	if len(impacted) > 0 {
 		if err := db.RefreshDirectGearUsage(ctx, userID, impacted); err != nil {
@@ -330,9 +329,9 @@ func (db *DB) UpdateActivityMetadataTx(ctx context.Context, tx pgx.Tx, id, userI
 		var currentSportType string
 		var currentSubType, parsedSportType, parsedSubType *string
 		if err := tx.QueryRow(ctx,
-			`SELECT sport_type, sub_type, parsed_sport_type, parsed_sub_type FROM activities WHERE id = $1 AND user_id = $2`,
+			`SELECT id::text, sport_type, sub_type, parsed_sport_type, parsed_sub_type FROM activities WHERE id = $1 AND user_id = $2 FOR NO KEY UPDATE`,
 			id, userID,
-		).Scan(&currentSportType, &currentSubType, &parsedSportType, &parsedSubType); err != nil {
+		).Scan(&id, &currentSportType, &currentSubType, &parsedSportType, &parsedSubType); err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
 				return nil, ErrActivityNotFound
 			}
@@ -358,6 +357,11 @@ func (db *DB) UpdateActivityMetadataTx(ctx context.Context, tx pgx.Tx, id, userI
 		// caller calls StartQueuedRecompute after the commit.
 		if _, err := updateActivityColumnsTx(ctx, tx, id, userID, b); err != nil {
 			return nil, fmt.Errorf("update activity metadata: %w", err)
+		}
+	}
+	if clearSportConflict {
+		if err := resolveImportQueueByActivity(ctx, tx, userID, id); err != nil {
+			return nil, fmt.Errorf("update activity metadata: resolve sport conflict queue: %w", err)
 		}
 	}
 	var a model.Activity

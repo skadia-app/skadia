@@ -548,3 +548,26 @@ func TestActivitiesImporterKeepsStoredSportUnlessUnspecified(t *testing.T) {
 		}
 	}
 }
+
+func TestConcreteGarminSubtypeConflictKeepsRecordedModifiers(t *testing.T) {
+	for _, platform := range []string{"e_bike_mountain", "indoor_cycling"} {
+		for _, recordedElectric := range []bool{false, true} {
+			data := &model.ActivityData{SportType: "cycling", SubType: "road", IsElectric: recordedElectric, IsVirtual: true}
+			before := importer.SportSnapshotOf(data)
+			report := applyPlatformSport(data, platform)
+			if report == nil || !report.contradicts(report.file) || importer.SportSnapshotOf(data) != before {
+				t.Fatalf("%s changed recorded tuple: before=%+v after=%+v report=%+v", platform, before, importer.SportSnapshotOf(data), report)
+			}
+		}
+	}
+}
+
+func TestGarminSubtypeOnlyRecomputesMovingTime(t *testing.T) {
+	start := time.Date(2026, 6, 1, 10, 0, 0, 0, time.UTC)
+	data := &model.ActivityData{SportType: "wheelchair_push", FileFormat: "gpx", StartedAt: start, ElapsedTimeS: 30, MovingTimeS: 30,
+		Streams: []model.StreamPoint{{Time: start, SpeedMS: new(0.3)}, {Time: start.Add(30 * time.Second), SpeedMS: new(0.3)}},
+	}
+	if report := applyPlatformSport(data, "wheelchair_push_run"); report == nil || data.SubType != "run_speed" || data.MovingTimeS != 0 {
+		t.Fatalf("subtype=%s moving=%d report=%+v", data.SubType, data.MovingTimeS, report)
+	}
+}
