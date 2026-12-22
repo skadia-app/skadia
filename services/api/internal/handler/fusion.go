@@ -70,7 +70,7 @@ func (h *Handler) GetFusionCandidates(w http.ResponseWriter, r *http.Request) {
 			b.is_indoor,
 			b.is_virtual,
 			(b.avg_heart_rate IS NOT NULL)    AS has_hr,
-			(b.avg_power_w IS NOT NULL)       AS has_power,
+			COALESCE(GREATEST(b.avg_power_w, b.max_power_w, b.normalized_power_w) > 0, false) AS has_power,
 			b.has_gps,
 			(b.avg_temperature_c IS NOT NULL) AS has_temperature,
 			(b.avg_cadence IS NOT NULL)       AS has_cadence,

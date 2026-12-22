@@ -521,3 +521,49 @@ func TestFITRecordingReadsBackAsGenerated(t *testing.T) {
 		}
 	}
 }
+
+// The session power of a merged file follows the rule of every other average:
+// recorded zeros count, records without power do not, and a recording of
+// nothing but zeros has none.
+func TestMergeFITFiles_SessionPower(t *testing.T) {
+	base := time.Date(2026, 6, 1, 10, 0, 0, 0, time.UTC)
+	const none = basetype.Uint16Invalid
+	for name, c := range map[string]struct {
+		watts    []uint16
+		avg, max uint16
+	}{
+		"freewheeling counts":      {[]uint16{200, 0, none, 101}, 100, 200},
+		"zeros are no measurement": {[]uint16{0, 0, none, 0}, none, none},
+	} {
+		t.Run(name, func(t *testing.T) {
+			end := base.Add(time.Duration(len(c.watts)) * time.Second)
+			messages := []proto.Message{makeFileID(base)}
+			for i, w := range c.watts {
+				rec := mesgdef.NewRecord(nil)
+				rec.Timestamp = base.Add(time.Duration(i) * time.Second)
+				rec.HeartRate = 140
+				rec.Power = w
+				messages = append(messages, rec.ToMesg(nil))
+			}
+			target := encodeTestFIT(t, proto.V1, append(messages, makeSession(base, end, typedef.SportCycling), makeActivity(end)))
+			other := mesgdef.NewRecord(nil)
+			other.Timestamp = end
+			other.HeartRate = 141
+			source := encodeTestFIT(t, proto.V1, []proto.Message{
+				makeFileID(end), other.ToMesg(nil), makeSession(end, end, typedef.SportCycling), makeActivity(end),
+			})
+			res, err := MergeFITFiles(target, source, nil, "src")
+			if err != nil {
+				t.Fatalf("MergeFITFiles: %v", err)
+			}
+			for _, m := range decodeTestFIT(t, res.Data).Messages {
+				if m.Num != typedef.MesgNumSession {
+					continue
+				}
+				if s := mesgdef.NewSession(&m); s.AvgPower != c.avg || s.MaxPower != c.max {
+					t.Errorf("session power = %d avg, %d max, want %d, %d", s.AvgPower, s.MaxPower, c.avg, c.max)
+				}
+			}
+		})
+	}
+}

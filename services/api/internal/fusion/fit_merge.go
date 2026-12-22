@@ -3,6 +3,7 @@ package fusion
 import (
 	"bytes"
 	"fmt"
+	"math"
 	"slices"
 	"sort"
 	"strings"
@@ -17,6 +18,7 @@ import (
 	"github.com/muktihari/fit/proto"
 
 	"github.com/skadia-app/skadia/services/api/internal/activitytime"
+	"github.com/skadia-app/skadia/services/api/internal/activityutil"
 )
 
 // FITMergeResult contains the merged FIT file bytes and metadata.
@@ -335,6 +337,12 @@ func findMessageByNum(messages []proto.Message, num typedef.MesgNum) *proto.Mess
 	return nil
 }
 
+// recordPower is time and power of a Record message.
+type recordPower struct {
+	at    time.Time
+	watts *uint16
+}
+
 // buildMergedSession creates a Session message summarizing the merged records.
 // targetMeta is used to preserve Sport/SubSport from the original target session.
 func buildMergedSession(records []proto.Message, allTimes []time.Time, targetMeta, sourceMeta []proto.Message) proto.Message {
@@ -388,14 +396,12 @@ func buildMergedSession(records []proto.Message, allTimes []time.Time, targetMet
 		maxHR       uint8
 		sumHR       uint32
 		hrCount     uint32
-		maxPower    uint16
-		sumPower    uint32
-		powerCount  uint32
 		totalAscent float64
 		prevAlt     float64
 		hasPrevAlt  bool
 	)
 
+	power := make([]recordPower, 0, len(records))
 	for _, m := range records {
 		rec := mesgdef.NewRecord(&m)
 
@@ -409,13 +415,7 @@ func buildMergedSession(records []proto.Message, allTimes []time.Time, targetMet
 				maxHR = rec.HeartRate
 			}
 		}
-		if rec.Power != 0xFFFF {
-			sumPower += uint32(rec.Power)
-			powerCount++
-			if rec.Power > maxPower {
-				maxPower = rec.Power
-			}
-		}
+		power = append(power, recordPower{at: rec.Timestamp, watts: new(rec.Power)})
 
 		// Elevation gain from enhanced altitude (scale: 5, offset: 500).
 		if rec.EnhancedAltitude != 0xFFFFFFFF {
@@ -435,9 +435,15 @@ func buildMergedSession(records []proto.Message, allTimes []time.Time, targetMet
 		sess.AvgHeartRate = uint8(sumHR / hrCount)
 		sess.MaxHeartRate = maxHR
 	}
-	if powerCount > 0 {
-		sess.AvgPower = uint16(sumPower / powerCount)
-		sess.MaxPower = maxPower
+	activityutil.FillPower(power, func(p *recordPower) (time.Time, **uint16) { return p.at, &p.watts }, true)
+	if avg, ok := activityutil.MeanPower(power, func(p *recordPower) (time.Time, *uint16) { return p.at, p.watts }); ok {
+		sess.AvgPower = uint16(math.Round(avg))
+		sess.MaxPower = 0
+		for _, p := range power {
+			if p.watts != nil {
+				sess.MaxPower = max(sess.MaxPower, *p.watts)
+			}
+		}
 	}
 	if totalAscent > 0 {
 		sess.TotalAscent = uint16(totalAscent)

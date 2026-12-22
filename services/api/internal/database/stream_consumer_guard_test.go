@@ -164,6 +164,7 @@ var streamConsumers = map[string]streamConsumer{
 	"internal/handler/fusion_postcommit.go:recomputeFusionEfforts:GetEffectiveStreamPoints":           {consumerEffective, "best efforts after fusion"},
 	"internal/handler/fusion_merge_files.go:fitLevelMerge:GetStreamPoints":                            {consumerRaw, "serialize stored fusion measurements for replay"},
 	"internal/handler/fusion_merge_totals.go:recomputeFusionAggregates:sql":                           {consumerRaw, "fusion aggregates are file values of the fused recording"},
+	"internal/handler/fusion_merge_totals.go:mergedStreamPower:sql":                                   {consumerNA, "power only"},
 	"internal/handler/lap_detection.go:DetectAndStoreLaps:GetEffectiveGPSStream":                      {consumerEffective, "laps are detected on the effective GPS speed"},
 	"internal/handler/recompute_enrichment.go:enrichGeo:GetEnrichmentStream":                          {consumerNA, "surface analysis reads geometry only"},
 	"internal/handler/recompute_enrichment.go:smoothSpeed:GetStreamPoints":                            {consumerRaw, "speed smoothing rewrites the stored speed"},

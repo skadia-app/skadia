@@ -4,8 +4,10 @@ import (
 	"context"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
 // TestFusionOverrideColumnsExcludeGovernedTotals keeps the governed totals
@@ -92,4 +94,54 @@ func TestReadFusionTotalsColumns_ChosenSources(t *testing.T) {
 		t.Fatalf("readFusionTotalsColumns: %v", err)
 	}
 	check("metadata source and fuse", ft, 1000, 1, 2, 10, 11)
+}
+
+// The average power of a merged activity counts every second once and skips the
+// points of devices without power.
+func TestRecomputeFusionAggregates_Power(t *testing.T) {
+	pool := fusionTestPool(t)
+	ctx := context.Background()
+	db := &database.DB{Pool: pool}
+	start := time.Date(2032, 7, 1, 7, 0, 0, 0, time.UTC)
+	for name, c := range map[string]struct {
+		points   []model.StreamPoint
+		avg, top int
+	}{
+		"zeros count, missing does not": {
+			points: []model.StreamPoint{
+				{Time: start, PowerW: new(int16(200)), DistanceM: new(1.0)},
+				{Time: start, PowerW: new(int16(0)), DistanceM: new(2.0)},
+				{Time: start.Add(time.Second), PowerW: new(int16(0))},
+				{Time: start.Add(2 * time.Second), HeartRate: new(int16(140))},
+				{Time: start.Add(3 * time.Second), PowerW: new(int16(100))},
+			},
+			avg: 100, top: 200,
+		},
+		"nothing but zeros keeps the values of the source": {
+			points: []model.StreamPoint{
+				{Time: start, PowerW: new(int16(0))}, {Time: start.Add(time.Second), PowerW: new(int16(0))},
+			},
+			avg: 77, top: 99,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			id := insertMinimalActivity(t, db, insertTestUser(t, pool))
+			if _, err := pool.Exec(ctx, `UPDATE activities SET avg_power_w = 77, max_power_w = 99 WHERE id = $1`, id); err != nil {
+				t.Fatal(err)
+			}
+			if err := db.InsertStreams(ctx, id, c.points); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := recomputeFusionAggregates(ctx, pool, id); err != nil {
+				t.Fatal(err)
+			}
+			var avg, top int
+			if err := pool.QueryRow(ctx, `SELECT avg_power_w::int, max_power_w::int FROM activities WHERE id = $1`, id).Scan(&avg, &top); err != nil {
+				t.Fatal(err)
+			}
+			if avg != c.avg || top != c.top {
+				t.Errorf("power = %d avg, %d max, want %d, %d", avg, top, c.avg, c.top)
+			}
+		})
+	}
 }

@@ -271,7 +271,7 @@ export default function FusionPage() {
       for (const p of pts) {
         if (!hasGpsStream && p.lat != null) hasGpsStream = true
         if (!hasHr && p.heart_rate != null) hasHr = true
-        if (!hasPower && p.power_w != null) hasPower = true
+        if (!hasPower && p.power_w != null && p.power_w > 0) hasPower = true
         if (!hasAlt && p.altitude_m != null) hasAlt = true
         if (!hasCad && p.cadence != null) hasCad = true
         if (!hasTemp && p.temperature_c != null) hasTemp = true
