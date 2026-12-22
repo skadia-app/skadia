@@ -3,6 +3,7 @@ package database
 import (
 	"encoding/json"
 	"fmt"
+	"sync"
 	"testing"
 	"time"
 
@@ -130,6 +131,71 @@ func TestMergeHealthMetricsOrder(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// Two imports of one day at the same time end like two in a row, whether the
+// row exists or not.
+func TestHealthConcurrentImports(t *testing.T) {
+	db := &DB{Pool: testdb.Open(t)}
+	uid := insertHealthTestUser(t, db, "UTC")
+	for i := range 10 {
+		day := time.Date(2026, 3, 1+i, 0, 0, 0, 0, time.UTC).Format(time.DateOnly)
+		if i%2 == 0 {
+			if err := db.UpsertHealthDailySummary(t.Context(), &model.HealthDailySummary{UserID: uid, CalendarDate: day, TotalSteps: new(1), SourceType: "garmin_fit"}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		var wg sync.WaitGroup
+		for _, s := range []*model.HealthDailySummary{
+			{SourceType: "garmin", TotalSteps: new(9000), RestingHeartRate: new(52), Origin: model.HealthOrigin{ExportState: "2026-06-01"}},
+			{SourceType: "garmin", TotalSteps: new(9500), RestingHeartRate: new(55), Origin: model.HealthOrigin{ExportState: "2026-05-01"}},
+			{SourceType: "garmin_fit", RestingHeartRate: new(48), MaxHeartRate: new(170), Origin: model.HealthOrigin{ObservedAt: time.UnixMicro(5)}},
+		} {
+			s.UserID, s.CalendarDate = uid, day
+			wg.Go(func() {
+				if err := db.UpsertHealthDailySummary(t.Context(), s); err != nil {
+					t.Error(err)
+				}
+			})
+		}
+		wg.Wait()
+		rows, err := db.GetHealthDailySummaries(t.Context(), uid, day, day)
+		if err != nil || len(rows) != 1 || *rows[0].TotalSteps != 9000 || *rows[0].RestingHeartRate != 52 || *rows[0].MaxHeartRate != 170 {
+			t.Errorf("%s: %+v %v", day, rows, err)
+		}
+	}
+}
+
+func TestHealthConfirmedEntry(t *testing.T) {
+	db := &DB{Pool: testdb.Open(t)}
+	uid := insertHealthTestUser(t, db, "UTC")
+	at := time.Date(2026, 3, 1, 6, 0, 0, 0, time.UTC)
+	write := func(source, state string, grams int) error {
+		return db.UpsertHealthWeightEntry(t.Context(), &model.HealthWeightEntry{UserID: uid, MeasuredAtUTC: at, WeightG: grams, SourceType: source, Origin: model.HealthOrigin{ExportState: state}})
+	}
+	for i, step := range []struct {
+		source, state string
+		grams, want   int
+		err           error
+	}{
+		{"garmin", "2026-05-01", 70000, 70000, nil},
+		{"manual", "", 70000, 70000, nil},
+		{"manual", "", 71000, 70000, ErrHealthConflict},
+		{"manual_override", "", 70000, 70000, nil}, // the same value, now confirmed
+		{"garmin", "2026-06-01", 69000, 70000, nil},
+		{"garmin", "2026-04-01", 72000, 70000, nil},
+		{"garmin_fit", "", 73000, 70000, nil},
+		{"manual_override", "", 68000, 68000, nil}, // the last confirmed entry
+		{"manual", "", 67000, 68000, ErrHealthConflict},
+	} {
+		if err := write(step.source, step.state, step.grams); err != step.err {
+			t.Fatalf("step %d: %v, want %v", i, err, step.err)
+		}
+		row, err := db.GetLatestHealthWeight(t.Context(), uid)
+		if err != nil || row.WeightG != step.want {
+			t.Errorf("step %d: %+v %v, want %d", i, row, err, step.want)
+		}
 	}
 }
 

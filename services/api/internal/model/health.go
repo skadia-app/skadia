@@ -2,30 +2,47 @@ package model
 
 import "time"
 
+// HealthOrigin describes where the values of a health record come from. The
+// database uses it to decide which of several readings counts.
+type HealthOrigin struct {
+	ObservedAt       time.Time // when the reading was taken, if it is not part of the key
+	ExportState      string    // latest data day of the platform export, YYYY-MM-DD
+	ExportFile       string    // position in the export, for records without a time
+	ExportRecord     int
+	FITOffsetSeconds *int   // UTC offset recorded in the device file
+	DateOnly         bool   // the source names a date, not a time
+	MeasurementKey   string // recognizes the same measurement in another export
+
+	// NotStored lists the fields that lost to a better source. Set on return
+	// from a write.
+	NotStored []string
+}
+
 // HealthDailySummary aggregates daily activity and wellness metrics.
 type HealthDailySummary struct {
-	UserID                string    `json:"user_id"`
-	CalendarDate          string    `json:"calendar_date"` // YYYY-MM-DD
-	TotalSteps            *int      `json:"total_steps"`
-	StepGoal              *int      `json:"step_goal"`
-	TotalDistanceM        *float64  `json:"total_distance_m"`
-	ActiveSeconds         *int      `json:"active_seconds"`
-	HighlyActiveSeconds   *int      `json:"highly_active_seconds"`
-	RestingHeartRate      *int      `json:"resting_heart_rate"`
-	RestingHeartRate7dAvg *int      `json:"resting_heart_rate_7d_avg,omitempty"`
-	MinHeartRate          *int      `json:"min_heart_rate"`
-	MaxHeartRate          *int      `json:"max_heart_rate"`
-	TotalCalories         *float64  `json:"total_calories"`
-	ActiveCalories        *float64  `json:"active_calories"`
-	BmrCalories           *float64  `json:"bmr_calories"`
-	StressAvg             *float64  `json:"stress_avg"`
-	BodyBatteryMin        *int      `json:"body_battery_min"`
-	BodyBatteryMax        *int      `json:"body_battery_max"`
-	HydrationML           *float64  `json:"hydration_ml"`
-	HydrationGoalML       *float64  `json:"hydration_goal_ml"`
-	SourceType            string    `json:"source_type"`
-	ExtraData             *string   `json:"extra_data,omitempty"`
-	CreatedAt             time.Time `json:"created_at"`
+	Origin                HealthOrigin `json:"-"`
+	UserID                string       `json:"user_id"`
+	CalendarDate          string       `json:"calendar_date"` // YYYY-MM-DD
+	TotalSteps            *int         `json:"total_steps"`
+	StepGoal              *int         `json:"step_goal"`
+	TotalDistanceM        *float64     `json:"total_distance_m"`
+	ActiveSeconds         *int         `json:"active_seconds"`
+	HighlyActiveSeconds   *int         `json:"highly_active_seconds"`
+	RestingHeartRate      *int         `json:"resting_heart_rate"`
+	RestingHeartRate7dAvg *int         `json:"resting_heart_rate_7d_avg,omitempty"`
+	MinHeartRate          *int         `json:"min_heart_rate"`
+	MaxHeartRate          *int         `json:"max_heart_rate"`
+	TotalCalories         *float64     `json:"total_calories"`
+	ActiveCalories        *float64     `json:"active_calories"`
+	BmrCalories           *float64     `json:"bmr_calories"`
+	StressAvg             *float64     `json:"stress_avg"`
+	BodyBatteryMin        *int         `json:"body_battery_min"`
+	BodyBatteryMax        *int         `json:"body_battery_max"`
+	HydrationML           *float64     `json:"hydration_ml"`
+	HydrationGoalML       *float64     `json:"hydration_goal_ml"`
+	SourceType            string       `json:"source_type"`
+	ExtraData             *string      `json:"extra_data,omitempty"`
+	CreatedAt             time.Time    `json:"created_at"`
 }
 
 // HealthSleep holds sleep stage breakdown and score for a night.
@@ -62,45 +79,47 @@ type HealthSleep struct {
 // HealthHRVSnapshot is a single health snapshot measurement (Garmin Health Snapshot feature).
 // Contains HRV, heart rate, SpO2, respiration, and stress from a 2-minute measurement.
 type HealthHRVSnapshot struct {
-	UserID          string    `json:"user_id"`
-	MeasuredAtUTC   time.Time `json:"measured_at_utc"`
-	RmssdMS         *float64  `json:"rmssd_ms"`
-	SdrrMS          *float64  `json:"sdrr_ms"`
-	AvgHeartRateBPM *int16    `json:"avg_heart_rate_bpm"`
-	SpO2Pct         *int16    `json:"spo2_pct"`
-	RespirationBRPM *int16    `json:"respiration_brpm"`
-	StressLevel     *int16    `json:"stress_level"`
-	Title           *string   `json:"title"`
-	TimeOfDay       *string   `json:"time_of_day"`
-	SourceType      string    `json:"source_type"`
-	ExtraData       *string   `json:"extra_data,omitempty"`
-	CreatedAt       time.Time `json:"created_at"`
+	Origin          HealthOrigin `json:"-"`
+	UserID          string       `json:"user_id"`
+	MeasuredAtUTC   time.Time    `json:"measured_at_utc"`
+	RmssdMS         *float64     `json:"rmssd_ms"`
+	SdrrMS          *float64     `json:"sdrr_ms"`
+	AvgHeartRateBPM *int16       `json:"avg_heart_rate_bpm"`
+	SpO2Pct         *int16       `json:"spo2_pct"`
+	RespirationBRPM *int16       `json:"respiration_brpm"`
+	StressLevel     *int16       `json:"stress_level"`
+	Title           *string      `json:"title"`
+	TimeOfDay       *string      `json:"time_of_day"`
+	SourceType      string       `json:"source_type"`
+	ExtraData       *string      `json:"extra_data,omitempty"`
+	CreatedAt       time.Time    `json:"created_at"`
 }
 
 // HealthWeightEntry is a single body composition measurement.
 type HealthWeightEntry struct {
-	UserID             string    `json:"user_id"`
-	MeasuredAtUTC      time.Time `json:"measured_at_utc"`
-	WeightG            int       `json:"weight_g"`
-	BMI                *float64  `json:"bmi"`
-	BodyFatPct         *float64  `json:"body_fat_pct"`
-	MuscleMassG        *int      `json:"muscle_mass_g"`
-	BoneMassG          *int      `json:"bone_mass_g"`
-	PercentHydration   *float64  `json:"percent_hydration,omitempty"`
-	VisceralFatMassG   *int32    `json:"visceral_fat_mass_g,omitempty"`
-	BasalMet           *float64  `json:"basal_met,omitempty"`
-	ActiveMet          *float64  `json:"active_met,omitempty"`
-	PhysiqueRating     *int16    `json:"physique_rating,omitempty"`
-	MetabolicAge       *int16    `json:"metabolic_age,omitempty"`
-	VisceralFatRating  *int16    `json:"visceral_fat_rating,omitempty"`
-	SubcutaneousFatPct *float64  `json:"subcutaneous_fat_pct,omitempty"`
-	ProteinPct         *float64  `json:"protein_pct,omitempty"`
-	SkeletalMusclePct  *float64  `json:"skeletal_muscle_pct,omitempty"`
-	LeanBodyMassG      *int      `json:"lean_body_mass_g,omitempty"`
-	TotalBodyWaterL    *float64  `json:"total_body_water_l,omitempty"`
-	SourceType         string    `json:"source_type"`
-	ExtraData          *string   `json:"extra_data,omitempty"`
-	CreatedAt          time.Time `json:"created_at"`
+	Origin             HealthOrigin `json:"-"`
+	UserID             string       `json:"user_id"`
+	MeasuredAtUTC      time.Time    `json:"measured_at_utc"`
+	WeightG            int          `json:"weight_g"`
+	BMI                *float64     `json:"bmi"`
+	BodyFatPct         *float64     `json:"body_fat_pct"`
+	MuscleMassG        *int         `json:"muscle_mass_g"`
+	BoneMassG          *int         `json:"bone_mass_g"`
+	PercentHydration   *float64     `json:"percent_hydration,omitempty"`
+	VisceralFatMassG   *int32       `json:"visceral_fat_mass_g,omitempty"`
+	BasalMet           *float64     `json:"basal_met,omitempty"`
+	ActiveMet          *float64     `json:"active_met,omitempty"`
+	PhysiqueRating     *int16       `json:"physique_rating,omitempty"`
+	MetabolicAge       *int16       `json:"metabolic_age,omitempty"`
+	VisceralFatRating  *int16       `json:"visceral_fat_rating,omitempty"`
+	SubcutaneousFatPct *float64     `json:"subcutaneous_fat_pct,omitempty"`
+	ProteinPct         *float64     `json:"protein_pct,omitempty"`
+	SkeletalMusclePct  *float64     `json:"skeletal_muscle_pct,omitempty"`
+	LeanBodyMassG      *int         `json:"lean_body_mass_g,omitempty"`
+	TotalBodyWaterL    *float64     `json:"total_body_water_l,omitempty"`
+	SourceType         string       `json:"source_type"`
+	ExtraData          *string      `json:"extra_data,omitempty"`
+	CreatedAt          time.Time    `json:"created_at"`
 }
 
 // HealthWeightCreate is used when manually creating a weight entry.
@@ -128,77 +147,83 @@ type HealthWeightCreate struct {
 
 // HealthReadinessScore holds daily readiness and recovery factors.
 type HealthReadinessScore struct {
-	UserID                 string    `json:"user_id"`
-	CalendarDate           string    `json:"calendar_date"` // YYYY-MM-DD
-	Score                  *int      `json:"score"`
-	Level                  *string   `json:"level"`
-	SleepScore             *int      `json:"sleep_score"`
-	HRVWeeklyAvgMS         *float64  `json:"hrv_weekly_avg_ms"`
-	RecoveryTimeMin        *int      `json:"recovery_time_min"`
-	AcwrPct                *float64  `json:"acwr_pct"`
-	HRVFactorPct           *float64  `json:"hrv_factor_pct"`
-	SleepHistoryFactorPct  *float64  `json:"sleep_history_factor_pct"`
-	StressHistoryFactorPct *float64  `json:"stress_history_factor_pct"`
-	RecoveryTimeFactorPct  *float64  `json:"recovery_time_factor_pct"`
-	SourceType             string    `json:"source_type"`
-	ExtraData              *string   `json:"extra_data,omitempty"`
-	CreatedAt              time.Time `json:"created_at"`
+	Origin                 HealthOrigin `json:"-"`
+	UserID                 string       `json:"user_id"`
+	CalendarDate           string       `json:"calendar_date"` // YYYY-MM-DD
+	Score                  *int         `json:"score"`
+	Level                  *string      `json:"level"`
+	SleepScore             *int         `json:"sleep_score"`
+	HRVWeeklyAvgMS         *float64     `json:"hrv_weekly_avg_ms"`
+	RecoveryTimeMin        *int         `json:"recovery_time_min"`
+	AcwrPct                *float64     `json:"acwr_pct"`
+	HRVFactorPct           *float64     `json:"hrv_factor_pct"`
+	SleepHistoryFactorPct  *float64     `json:"sleep_history_factor_pct"`
+	StressHistoryFactorPct *float64     `json:"stress_history_factor_pct"`
+	RecoveryTimeFactorPct  *float64     `json:"recovery_time_factor_pct"`
+	SourceType             string       `json:"source_type"`
+	ExtraData              *string      `json:"extra_data,omitempty"`
+	CreatedAt              time.Time    `json:"created_at"`
 }
 
 // HealthTrainingLoad holds daily training load (ATL/CTL/ACWR).
 type HealthTrainingLoad struct {
-	UserID       string    `json:"user_id"`
-	CalendarDate string    `json:"calendar_date"` // YYYY-MM-DD
-	ATLAcute     *float64  `json:"atl_acute"`
-	CTLChronic   *float64  `json:"ctl_chronic"`
-	AcwrPct      *float64  `json:"acwr_pct"`
-	AcwrStatus   *string   `json:"acwr_status"`
-	SourceType   string    `json:"source_type"`
-	ExtraData    *string   `json:"extra_data,omitempty"`
-	CreatedAt    time.Time `json:"created_at"`
+	Origin       HealthOrigin `json:"-"`
+	UserID       string       `json:"user_id"`
+	CalendarDate string       `json:"calendar_date"` // YYYY-MM-DD
+	ATLAcute     *float64     `json:"atl_acute"`
+	CTLChronic   *float64     `json:"ctl_chronic"`
+	AcwrPct      *float64     `json:"acwr_pct"`
+	AcwrStatus   *string      `json:"acwr_status"`
+	SourceType   string       `json:"source_type"`
+	ExtraData    *string      `json:"extra_data,omitempty"`
+	CreatedAt    time.Time    `json:"created_at"`
 }
 
 // HealthStressSnapshot is a point-in-time stress measurement.
 type HealthStressSnapshot struct {
-	UserID        string    `json:"user_id"`
-	MeasuredAtUTC time.Time `json:"measured_at_utc"`
-	StressLevel   *float64  `json:"stress_level"`
-	SourceType    string    `json:"source_type"`
-	ExtraData     *string   `json:"extra_data,omitempty"`
-	CreatedAt     time.Time `json:"created_at"`
+	Origin        HealthOrigin `json:"-"`
+	UserID        string       `json:"user_id"`
+	MeasuredAtUTC time.Time    `json:"measured_at_utc"`
+	StressLevel   *float64     `json:"stress_level"`
+	SourceType    string       `json:"source_type"`
+	ExtraData     *string      `json:"extra_data,omitempty"`
+	CreatedAt     time.Time    `json:"created_at"`
 }
 
 // HealthSpO2Snapshot is a point-in-time blood oxygen measurement.
 type HealthSpO2Snapshot struct {
-	UserID        string    `json:"user_id"`
-	MeasuredAtUTC time.Time `json:"measured_at_utc"`
-	SpO2Pct       *float64  `json:"spo2_pct"`
-	Confidence    *int16    `json:"confidence,omitempty"`
-	SourceType    string    `json:"source_type"`
-	ExtraData     *string   `json:"extra_data,omitempty"`
-	CreatedAt     time.Time `json:"created_at"`
+	Origin        HealthOrigin `json:"-"`
+	UserID        string       `json:"user_id"`
+	MeasuredAtUTC time.Time    `json:"measured_at_utc"`
+	SpO2Pct       *float64     `json:"spo2_pct"`
+	Confidence    *int16       `json:"confidence,omitempty"`
+	SourceType    string       `json:"source_type"`
+	ExtraData     *string      `json:"extra_data,omitempty"`
+	CreatedAt     time.Time    `json:"created_at"`
 }
 
 // HealthBloodPressure is a single blood pressure measurement.
 type HealthBloodPressure struct {
-	UserID        string    `json:"user_id"`
-	MeasuredAtUTC time.Time `json:"measured_at_utc"`
-	Systolic      *int      `json:"systolic"`
-	Diastolic     *int      `json:"diastolic"`
-	Pulse         *int      `json:"pulse"`
-	SourceType    string    `json:"source_type"`
-	ExtraData     *string   `json:"extra_data,omitempty"`
-	CreatedAt     time.Time `json:"created_at"`
+	Origin        HealthOrigin `json:"-"`
+	UserID        string       `json:"user_id"`
+	MeasuredAtUTC time.Time    `json:"measured_at_utc"`
+	Systolic      *int         `json:"systolic"`
+	Diastolic     *int         `json:"diastolic"`
+	Pulse         *int         `json:"pulse"`
+	SourceType    string       `json:"source_type"`
+	ExtraData     *string      `json:"extra_data,omitempty"`
+	CreatedAt     time.Time    `json:"created_at"`
 }
 
 // HealthFitnessAge holds a computed or device-reported fitness age.
 type HealthFitnessAge struct {
-	UserID       string    `json:"user_id"`
-	CalendarDate string    `json:"calendar_date"` // YYYY-MM-DD
-	FitnessAge   *float64  `json:"fitness_age"`
-	SourceType   string    `json:"source_type"`
-	ExtraData    *string   `json:"extra_data,omitempty"`
-	CreatedAt    time.Time `json:"created_at"`
+	Origin       HealthOrigin `json:"-"`
+	UserID       string       `json:"user_id"`
+	CalendarDate string       `json:"calendar_date"` // YYYY-MM-DD
+	FitnessAge   *float64     `json:"fitness_age"`
+	SourceType   string       `json:"source_type"`
+	ExtraData    *string      `json:"extra_data,omitempty"`
+	CreatedAt    time.Time    `json:"created_at"`
 }
 
 // HealthHRVNightValue is a 5-minute RMSSD measurement during sleep.
