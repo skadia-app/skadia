@@ -293,6 +293,13 @@ export function getSportDef(sportType: string): SportDef | undefined {
   return sportMap.get(sportType.trim())
 }
 
+/** Traits of a sport with its subtype; an unknown subtype has those of the sport. */
+export function sportTraits(sportType: string, subType: string | null = null): SportTraits | undefined {
+  const tuple = normalizeSportTuple(sportType, subType)
+  const def = getSportDef(tuple.sportType)
+  return def?.subTypes.find(st => st.subType === tuple.subType)?.traits ?? def?.traits
+}
+
 /**
  * Get the segment group for a sport type. Returns 'generic' for unknown types.
  */

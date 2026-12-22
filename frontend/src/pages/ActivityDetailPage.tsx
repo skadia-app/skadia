@@ -697,6 +697,7 @@ export default function ActivityDetailPage() {
 
       <ActivityOverview
         activity={activity}
+        streams={streams}
         recordingGroup={recordingGroup}
         valueCheck={valueCheck}
         activeActivityId={activeActivityId}

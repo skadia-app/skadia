@@ -3026,6 +3026,7 @@
     "maxHeartRate": "Max. Herzfrequenz",
     "minHeartRate": "Min. Herzfrequenz",
     "normalizedPower": "Normalisierte Leistung",
+    "powerWhilePedalling": "{{power}} beim Treten",
     "avgTemperature": "Ø Temperatur",
     "temperatureMinMax": "Temperatur (Min-Max)",
     "strengthHrTssWarning": "- bei Krafttraining möglicherweise ungenau",

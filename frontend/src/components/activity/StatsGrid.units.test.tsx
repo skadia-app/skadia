@@ -1,7 +1,7 @@
 import '@testing-library/jest-dom/vitest'
 import { fireEvent, render, screen, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import type { Activity } from '@/api/types'
+import type { Activity, StreamPoint } from '@/api/types'
 import type { ValueCheck, ValueMetricState, ValueSource } from '@/api/valueCheck'
 import { i18n } from '@/i18n/i18n'
 import { StatsGrid } from './StatsGrid'
@@ -157,6 +157,33 @@ function valueCheck(sources: {
 }
 
 const tile = (label: string) => screen.getByText(label).closest('div.rounded-lg') as HTMLElement
+
+describe('StatsGrid average power while pedalling', () => {
+  beforeEach(async () => {
+    await i18n.changeLanguage('en')
+  })
+
+  const streams = [200, 0, 0, 200].map((power_w, i) => ({
+    time: new Date(Date.UTC(2026, 4, 1, 7, 0, i)).toISOString(),
+    power_w,
+  })) as StreamPoint[]
+
+  it('is shown below an average that counts coasting', () => {
+    render(<StatsGrid activity={activity({ avg_power_w: 100 })} streams={streams} />)
+    expect(screen.getByText('200 W while pedalling')).toBeInTheDocument()
+  })
+
+  it.each([
+    ['both round to the same value', { avg_power_w: 199.6 }, streams],
+    ['the average is the same', { avg_power_w: 200 }, streams],
+    ['nobody pedals in the sport', { avg_power_w: 100, sport_type: 'running' }, streams],
+    ['the activity has no average', {}, streams],
+    ['the recording is not loaded', { avg_power_w: 100 }, undefined],
+  ])('is left out if %s', (_, overrides, points) => {
+    render(<StatsGrid activity={activity(overrides)} streams={points} />)
+    expect(screen.queryByText(/while pedalling/)).not.toBeInTheDocument()
+  })
+})
 
 describe('StatsGrid value sources', () => {
   beforeEach(async () => {
