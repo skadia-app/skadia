@@ -32,7 +32,7 @@ export function SegmentEditorToolbar({
       <div className="flex-1" />
 
       {/* B1 — Map-Style toggles: genuine segmented control */}
-      <div className="flex items-center gap-0.5 rounded-lg bg-neutral-100 dark:bg-neutral-800 p-1">
+      <div className="flex min-w-0 flex-wrap items-center gap-0.5 rounded-lg bg-neutral-100 dark:bg-neutral-800 p-1">
         <MapLayerRow layers={supportedBase}>
           {l => (
             <button

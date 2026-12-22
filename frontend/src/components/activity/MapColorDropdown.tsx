@@ -172,7 +172,7 @@ export default function MapColorDropdown({
           role="menu"
           onKeyDown={handleMenuKeyDown}
           tabIndex={-1}
-          className="absolute top-full left-0 mt-1 min-w-[160px] rounded-lg bg-white dark:bg-neutral-800 shadow-lg border border-neutral-200 dark:border-neutral-700 py-1 z-20 focus:outline-none"
+          className="absolute top-full left-0 mt-1 min-w-[160px] max-h-[max(8rem,calc(100dvh-27.5rem))] overflow-y-auto rounded-lg bg-white dark:bg-neutral-800 shadow-lg border border-neutral-200 dark:border-neutral-700 py-1 z-20 focus:outline-none"
         >
           {availableOptions.map((opt, i) => {
             const isZonable = opt.key === 'hr' || opt.key === 'power' || opt.key === 'speed'
