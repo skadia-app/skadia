@@ -58,105 +58,209 @@ type monitoringFITResult struct {
 	TrainingReadiness []*model.HealthReadinessScore
 }
 
+// monitoringImport carries the state of one module run across its archives.
+type monitoringImport struct {
+	params   ImportParams
+	batchID  *string
+	window   monitoringWindow
+	total    int
+	current  int
+	reported time.Time // last progress report
+	imported int
+	failed   int
+	errs     []string
+}
+
 // importMonitoringFITs reads all UploadedFiles ZIPs and extracts health data from
 // monitoring FIT files (types 68, 44). Skips activity FIT files (type 4) and
-// all other unknown types silently.
+// all other unknown types silently. total is the detected number of files.
 // Returns import counts and any non-fatal errors.
-func importMonitoringFITs(ctx context.Context, params ImportParams) (imported int, errs []string) {
+func importMonitoringFITs(ctx context.Context, params ImportParams, total int) (imported int, errs []string) {
 	zips, err := params.Source.FindFiles("DI_CONNECT/DI-Connect-Uploaded-Files/UploadedFiles_*.zip")
 	if err != nil {
 		return 0, []string{importutil.SafeErrorReason(err)}
 	}
 
-	var window monitoringWindow
-	fitErrors := 0
-
+	run := &monitoringImport{params: params, total: total}
+	if params.JobID != "" {
+		run.batchID = &params.JobID
+	}
 	for zipIdx, z := range zips {
-		entryIdx := 0
 		if ctx.Err() != nil {
 			break
 		}
-		zr, err := OpenExportZIP(params.Source, z)
-		if err != nil {
-			errs = append(errs, fmt.Sprintf("monitoring file %d (zip): %s", zipIdx+1, importutil.SafeErrorReason(err)))
-			slog.Warn("garmin monitoring fit: cannot open zip", "module", "monitoring", "zip_index", zipIdx+1, "format", "zip", "reason", importutil.LogReason(err))
-			continue
-		}
-
-		for index, f := range zr.File {
-			if ctx.Err() != nil {
-				break
-			}
-			if !strings.HasSuffix(strings.ToLower(f.Name), ".fit") {
-				continue
-			}
-			entryIdx++
-			probe := zr.probe(index)
-			kind, prefixErr := probe.classify(nil)
-			if prefixErr == nil && (kind == fitFileTypeActivity || kind == 0) {
-				continue
-			}
-			if prefixErr != nil && prefixErr != errLateFITID {
-				errs = append(errs, fmt.Sprintf("monitoring file %d row %d (fit): %s", zipIdx+1, entryIdx, importutil.SafeErrorReason(prefixErr)))
-				fitErrors++
-				continue
-			}
-
-			data, err := readZipEntry(f)
-			if err != nil {
-				errs = append(errs, fmt.Sprintf("monitoring file %d row %d (fit): %s", zipIdx+1, entryIdx, importutil.SafeErrorReason(err)))
-				fitErrors++
-				continue
-			}
-
-			ftype, probeErr := probe.classify(data)
-			if probeErr != nil {
-				errs = append(errs, fmt.Sprintf("monitoring file %d row %d (fit): invalid format", zipIdx+1, entryIdx))
-				fitErrors++
-				continue
-			}
-			handled, procErr := routeFITByType(ctx, params.DB, params.ShadowFS, data, params.UserID, ftype, &window)
-			if !handled {
-				continue // activity or unknown → skip
-			}
-
-			fileSize := int64(len(data))
-			var batchIDPtr *string
-			if params.JobID != "" {
-				batchIDPtr = &params.JobID
-			}
-			tracker := params.DB.NewImportTracker(ctx, params.UserID, "garmin", "", &fileSize, batchIDPtr, ImportTypeForFITType(ftype))
-			tracker.Processing(ctx)
-			hashArr := sha256.Sum256(data)
-			tracker.SetFileHash(ctx, hex.EncodeToString(hashArr[:]))
-
-			if procErr != nil {
-				reason := importutil.SafeErrorReason(procErr)
-				slog.Warn("garmin monitoring fit: process failed", "module", "monitoring", "file_index", zipIdx+1, "row", entryIdx, "format", "fit", "fit_type", ftype, "reason", importutil.LogReason(procErr))
-				errs = append(errs, fmt.Sprintf("monitoring file %d row %d (fit): %s", zipIdx+1, entryIdx, reason))
-				tracker.Error(ctx, procErr)
-				fitErrors++
-				continue
-			}
-
-			imported++
-			tracker.Completed(ctx, "")
-		}
-		zr.Close()
+		run.importArchive(ctx, zipIdx+1, z)
 	}
 
 	// The database compression policy stays in place during all imports.
 	// Refresh historical days outside the scheduled refresh window as well.
-	if err := window.refresh(ctx, params.DB); err != nil {
-		errs = append(errs, importutil.SafeErrorReason(err))
+	if err := run.window.refresh(ctx, params.DB); err != nil {
+		slog.Warn("garmin monitoring fit: daily refresh failed", "module", "monitoring", "reason", importutil.LogReason(err))
+		run.errs = append(run.errs, importutil.SafeErrorReason(err))
 	}
 
 	slog.Info("garmin monitoring fit: import done",
-		"imported", imported,
-		"fit_errors", fitErrors,
+		"imported", run.imported,
+		"fit_errors", run.failed,
 	)
 
-	return imported, errs
+	return run.imported, run.errs
+}
+
+func (r *monitoringImport) importArchive(ctx context.Context, archive int, name string) {
+	zr, err := OpenExportZIP(r.params.Source, name)
+	if err != nil {
+		r.errs = append(r.errs, fmt.Sprintf("monitoring file %d (zip): %s", archive, importutil.SafeErrorReason(err)))
+		slog.Warn("garmin monitoring fit: cannot open zip", "module", "monitoring", "zip_index", archive, "format", "zip", "reason", importutil.LogReason(err))
+		return
+	}
+	defer zr.Close()
+
+	history := monitoringArchiveHistory{size: zr.info.Size()}
+	defer func() { history.finish(ctx) }()
+	entry := 0
+	fail := func(err error) {
+		slog.Warn("garmin monitoring fit: process failed", "module", "monitoring", "file_index", archive, "row", entry, "format", "fit", "reason", importutil.LogReason(err))
+		r.errs = append(r.errs, fmt.Sprintf("monitoring file %d row %d (fit): %s", archive, entry, importutil.SafeErrorReason(err)))
+		r.failed++
+	}
+
+	for index, f := range zr.File {
+		if ctx.Err() != nil {
+			return
+		}
+		history.refresh(ctx)
+		if !strings.HasSuffix(strings.ToLower(f.Name), ".fit") {
+			continue
+		}
+		entry++
+		probe := zr.probe(index)
+		kind, err := probe.classify(nil)
+		if err == nil && (kind == fitFileTypeActivity || kind == 0) {
+			continue
+		}
+		if err != nil && err != errLateFITID {
+			fail(err)
+			history.failed(err)
+			continue
+		}
+		if err == nil {
+			r.progress()
+		}
+
+		data, err := readZipEntry(f)
+		if err != nil {
+			fail(err)
+			history.failed(err)
+			continue
+		}
+		ftype, err := probe.classify(data)
+		if err != nil {
+			fail(err)
+			history.failed(err)
+			continue
+		}
+		importType, known := importTypeForFIT(ftype)
+		if !known || importType == model.ImportTypeActivity {
+			continue
+		}
+
+		// Sensor files number in the tens of thousands per export and have no
+		// target of their own, so they share one history entry per archive.
+		// Workouts, courses and segments keep an entry each.
+		if importType == model.ImportTypeMonitoring {
+			history.begin(ctx, r)
+			if _, err := routeFITByType(ctx, r.params.DB, r.params.ShadowFS, data, r.params.UserID, ftype, &r.window); err != nil {
+				fail(err)
+				history.failed(err)
+				continue
+			}
+			history.imported++
+			r.imported++
+			continue
+		}
+
+		tracker := r.newTracker(ctx, int64(len(data)), importType)
+		hash := sha256.Sum256(data)
+		tracker.SetFileHash(ctx, hex.EncodeToString(hash[:]))
+		if _, err := routeFITByType(ctx, r.params.DB, r.params.ShadowFS, data, r.params.UserID, ftype, &r.window); err != nil {
+			fail(err)
+			tracker.Error(context.WithoutCancel(ctx), err)
+			continue
+		}
+		r.imported++
+		tracker.Completed(ctx, "")
+	}
+	history.complete = true
+}
+
+func (r *monitoringImport) newTracker(ctx context.Context, size int64, importType string) *database.ImportTracker {
+	tracker := r.params.DB.NewImportTracker(ctx, r.params.UserID, "garmin", "", &size, r.batchID, importType)
+	tracker.Processing(ctx)
+	return tracker
+}
+
+// progress counts the files found by detection. Files whose type is only known
+// after a full read are not part of that total. Every report updates the job,
+// so there is at most one per second besides the first and the last.
+func (r *monitoringImport) progress() {
+	r.current++
+	total := max(r.total, r.current)
+	if r.params.OnProgress == nil || (r.current < total && time.Since(r.reported) < time.Second) {
+		return
+	}
+	r.reported = time.Now()
+	r.params.OnProgress(r.current, total, fmt.Sprintf("monitoring: %d/%d", r.current, total))
+}
+
+// monitoringHistoryRefresh keeps a running entry well inside the period after
+// which stale entries are marked as timed out.
+const monitoringHistoryRefresh = 5 * time.Minute
+
+// monitoringArchiveHistory is the import history entry of one archive. It
+// starts with the first sensor file, so archives without any leave no entry.
+type monitoringArchiveHistory struct {
+	tracker  *database.ImportTracker
+	size     int64
+	touched  time.Time
+	imported int
+	first    error
+	complete bool // the import reached the end of the archive
+}
+
+func (h *monitoringArchiveHistory) begin(ctx context.Context, run *monitoringImport) {
+	if h.tracker == nil {
+		h.tracker = run.newTracker(ctx, h.size, model.ImportTypeMonitoring)
+		h.touched = time.Now()
+	}
+}
+
+func (h *monitoringArchiveHistory) refresh(ctx context.Context) {
+	if h.tracker != nil && time.Since(h.touched) >= monitoringHistoryRefresh {
+		h.tracker.Processing(ctx)
+		h.touched = time.Now()
+	}
+}
+
+func (h *monitoringArchiveHistory) failed(err error) {
+	if h.first == nil {
+		h.first = err
+	}
+}
+
+func (h *monitoringArchiveHistory) finish(ctx context.Context) {
+	if h.tracker == nil {
+		return
+	}
+	done := context.WithoutCancel(ctx)
+	switch {
+	case !h.complete:
+		h.tracker.Error(done, ctx.Err())
+	case h.imported == 0:
+		h.tracker.Error(done, h.first)
+	default:
+		h.tracker.CompletedWithWarning(done, "", h.first)
+	}
 }
 
 // Limit detection to a short prefix. An inconclusive prefix still qualifies
@@ -624,7 +728,11 @@ func (m *MonitoringFITImporter) Detect(src ExportSource) (bool, int, error) {
 }
 
 func (m *MonitoringFITImporter) Import(ctx context.Context, params ImportParams) (*ImportResult, error) {
-	imported, errs := importMonitoringFITs(ctx, params)
+	_, total, err := m.Detect(params.Source)
+	if err != nil {
+		return nil, err
+	}
+	imported, errs := importMonitoringFITs(ctx, params, total)
 	return &ImportResult{Imported: imported, Errors: errs}, ctx.Err()
 }
 
@@ -634,15 +742,26 @@ func (m *MonitoringFITImporter) Import(ctx context.Context, params ImportParams)
 // type is known. Unknown / non-routed types fall back to "monitoring" with
 // a warning so future FIT types surface in logs.
 func ImportTypeForFITType(ftype uint8) string {
+	importType, known := importTypeForFIT(ftype)
+	if !known {
+		slog.Warn("ImportTypeForFITType: unknown FIT type, falling back to monitoring",
+			"ftype", ftype)
+		return model.ImportTypeMonitoring
+	}
+	return importType
+}
+
+// importTypeForFIT reports the import type of every FIT type Skadia reads.
+func importTypeForFIT(ftype uint8) (importType string, known bool) {
 	switch ftype {
 	case fitFileTypeActivity:
-		return "activity"
+		return model.ImportTypeActivity, true
 	case fitFileTypeWorkout:
-		return "workout"
+		return model.ImportTypeWorkout, true
 	case fitFileTypeCourse:
-		return "route"
+		return model.ImportTypeRoute, true
 	case fitFileTypeSegment:
-		return "segment"
+		return model.ImportTypeSegment, true
 	// Sport profile FITs (type 3) are intentionally bucketed as "monitoring" to match
 	// Garmin Connect export grouping — they are config blobs, not measurement data,
 	// but the user-facing import history groups them with health uploads.
@@ -650,12 +769,9 @@ func ImportTypeForFITType(ftype uint8) string {
 		fitFileTypeMonitoringA, fitFileTypeMonitoringDaily, fitFileTypeMonitoringB,
 		fitFileTypeSleep, fitFileTypeSpO2, fitFileTypeMonitorMain,
 		fitFileTypeHRVNight, fitFileTypeSport:
-		return "monitoring"
-	default:
-		slog.Warn("ImportTypeForFITType: unknown FIT type, falling back to monitoring",
-			"ftype", ftype)
-		return "monitoring"
+		return model.ImportTypeMonitoring, true
 	}
+	return "", false
 }
 
 // Continue independent upserts, retaining one failure even for large files.
