@@ -44,6 +44,9 @@ scripts/check-licenses.py
 .github/licenses/**
 services/api/**
 .dockerignore
+config/brouter/**
+docker-compose.yml
+scripts/brouter_stack_internal/**
 .github/workflows/images.yml
 .github/actions/changed-paths/**'
 IMAGES_FRONTEND_PATHS='frontend/**
