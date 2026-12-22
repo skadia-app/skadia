@@ -95,7 +95,8 @@ func (db *DB) GetYearProgression(ctx context.Context, userID string, metric stri
 			EXTRACT(MONTH FROM started_at)::int AS month,
 			` + aggExpr + `                     AS value
 		FROM activities a
-		WHERE user_id = $1` + whereClause + `
+		WHERE a.user_id = $1
+		  AND ` + visibleActivityFilter + whereClause + `
 		GROUP BY year, month
 		ORDER BY year, month`
 
@@ -144,7 +145,8 @@ func (db *DB) GetTrainingVolume(ctx context.Context, userID string, granularity 
 			COALESCE(sport_type, 'unknown')          AS sport_type,
 			` + aggExpr + `                           AS value
 		FROM activities a
-		WHERE user_id = $1` + whereClause + `
+		WHERE a.user_id = $1
+		  AND ` + visibleActivityFilter + whereClause + `
 		GROUP BY period, sport_type
 		ORDER BY period, sport_type`
 
@@ -195,7 +197,8 @@ func (db *DB) GetZoneDistribution(ctx context.Context, userID string, zoneType s
 		FROM activity_time_in_zone tz
 		JOIN activities a ON a.id = tz.activity_id
 		WHERE a.user_id = $1
-		  AND tz.zone_type = $2` + whereClause + `
+		  AND tz.zone_type = $2
+		  AND ` + visibleActivityFilter + whereClause + `
 		GROUP BY period, tz.zone_index
 		ORDER BY period, tz.zone_index`
 
@@ -233,8 +236,9 @@ type prRow struct {
 func (db *DB) fetchMaxPR(ctx context.Context, userID, col string, extraWhere string) (prRow, error) {
 	query := `
 		SELECT id, ` + col + ` AS value, started_at
-		FROM activities
-		WHERE user_id = $1
+		FROM activities a
+		WHERE a.user_id = $1
+		  AND ` + visibleActivityFilter + `
 		  AND ` + col + ` IS NOT NULL
 		  AND ` + col + ` > 0` + extraWhere + `
 		ORDER BY value DESC
@@ -247,8 +251,9 @@ func (db *DB) fetchMaxPR(ctx context.Context, userID, col string, extraWhere str
 func (db *DB) fetchMaxPRInWindow(ctx context.Context, userID, col string, extraWhere string, from, to time.Time) (float64, error) {
 	query := `
 		SELECT COALESCE(MAX(` + col + `), 0)
-		FROM activities
-		WHERE user_id = $1
+		FROM activities a
+		WHERE a.user_id = $1
+		  AND ` + visibleActivityFilter + `
 		  AND ` + col + ` IS NOT NULL
 		  AND ` + col + ` > 0
 		  AND started_at >= $2
@@ -366,22 +371,13 @@ type YearProgressionRollingRow struct {
 	Value float64
 }
 
-// EXPLAIN ANALYZE 2026-05-02: 45ms, buffers shared hit=42796 (planning hit=770),
-// plan: Sort(quicksort 106kB) → FunctionScan generate_series → SubPlan Aggregate →
-//
-//	IndexScan activities_user_id_started_at_idx (user_id+started_at range per day,
-//	1827 loops, ~10.5 rows/loop). Filter (exclude_from_stats, is_group_secondary)
-//	removes 0 rows in this dataset. Params: user_id=UUID, metric=distance_m,
-//	period_days=30, granularity=day, span=2021-01-01..2026-01-01 (1827 days).
-//	Well below threshold (800ms / 200k buffers). Index covers the query fully.
-//
 // GetYearProgressionRolling returns rolling-window aggregated metric values for each
 // day (or week) in the requested span, grouped by year for multi-year overlay charts.
 //
 // periodDays is the width of the rolling window (1–365).
 // granularity must be "day" or "week" — any other value falls back to "day".
 // whereClause / filterArgs are produced by AnalyticsFilter.BuildWhereClause(2) and are
-// injected into the per-date subselect so activity filters apply correctly.
+// applied once to the recordings the span can reach. Hidden recordings do not count.
 // fromDate / toDate define the outer generate_series span.
 func (db *DB) GetYearProgressionRolling(
 	ctx context.Context,
@@ -403,27 +399,37 @@ func (db *DB) GetYearProgressionRolling(
 		step = "1 day"
 	}
 
-	// The subselect uses $1 (userID) and the filter args ($2..$N) that were
-	// already offset by BuildWhereClause(2). The generate_series bounds are
-	// appended after the filter args.
-	fromIdx := len(filterArgs) + 2 // $1=userID, $2..$N=filter; from is next
+	// $1 is the user and $2..$N the filter args, already offset by
+	// BuildWhereClause(2). The generate_series bounds follow them.
+	fromIdx := len(filterArgs) + 2
 	toIdx := fromIdx + 1
 
+	// The recordings are selected once instead of per date: the visibility
+	// condition would otherwise run for every recording on every date. With
+	// 8000 activities, six years of days and a 365-day window that took 21 s
+	// instead of 2 s.
 	query := fmt.Sprintf(`
+		WITH counted AS MATERIALIZED (
+			SELECT a.started_at, a.%[1]s AS value
+			FROM activities a
+			WHERE a.user_id = $1
+			  AND %[2]s
+			  %[3]s
+			  AND a.started_at >= $%[4]d::date - INTERVAL '%[6]d days'
+			  AND a.started_at < $%[5]d::date
+		)
 		SELECT
 			EXTRACT(YEAR FROM d)::int AS year,
 			d::date                   AS date,
 			(
-				SELECT COALESCE(SUM(a.%s), 0)
-				FROM activities a
-				WHERE a.user_id = $1
-				  %s
-				  AND a.started_at >= d - INTERVAL '%d days'
-				  AND a.started_at < d
+				SELECT COALESCE(SUM(c.value), 0)
+				FROM counted c
+				WHERE c.started_at >= d - INTERVAL '%[6]d days'
+				  AND c.started_at < d
 			) AS value
-		FROM generate_series($%d::date, $%d::date, '%s'::interval) AS d
+		FROM generate_series($%[4]d::date, $%[5]d::date, '%[7]s'::interval) AS d
 		ORDER BY year, date`,
-		col, whereClause, periodDays, fromIdx, toIdx, step,
+		col, visibleActivityFilter, whereClause, fromIdx, toIdx, periodDays, step,
 	)
 
 	allArgs := make([]any, 0, 2+len(filterArgs))

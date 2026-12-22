@@ -1236,10 +1236,13 @@ async def _insert_hrv_night_history(conn, uid: str, n_days: int = 30):
 
 
 async def _insert_hrv_today(conn, uid: str, rmssd: float = 60.0):
+    """Keep the sample on the UTC fixture user's day, including before 02:00."""
     await conn.execute(
         """
         INSERT INTO health_snapshots (user_id, measured_at_utc, rmssd_ms, source_type)
-        VALUES ($1::uuid, NOW() - INTERVAL '2 hours', $2, 'garmin_fit')
+        VALUES ($1::uuid,
+                GREATEST(date_trunc('day', NOW(), 'UTC'), NOW() - INTERVAL '2 hours'),
+                $2, 'garmin_fit')
         """,
         uid,
         rmssd,
@@ -1406,6 +1409,7 @@ async def test_pref_race_triggers_publisher(conn, patch_pool):
     finally:
         readiness_mod._read_pref = orig
 
+    assert call_count["n"] == 2, "preference race re-check was not reached"
     assert pub.calls == [uid], f"expected one re-publish, got {pub.calls!r}"
 
 

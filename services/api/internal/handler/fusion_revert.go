@@ -45,6 +45,8 @@ func (h *Handler) RevertFusion(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	// The sources count again even if deleting the result fails.
+	defer h.scheduleFusionAnalyticsRefresh(userID, "revert:"+id)
 	if err := h.deleteFusionResult(ctx, userID, id, sourceIDs); err != nil {
 		slog.Error("revert-fusion: delete result failed", "error", err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to delete fusion result", r.URL.Path)

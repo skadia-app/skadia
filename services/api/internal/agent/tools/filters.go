@@ -3,6 +3,8 @@ package tools
 import (
 	"fmt"
 	"strings"
+
+	"github.com/skadia-app/skadia/services/api/internal/database"
 )
 
 type ActivityFilters struct {
@@ -24,6 +26,16 @@ type SegmentEffortFilters struct {
 	IsVirtual     *bool
 	IsCommute     *bool
 	InLeaderboard *bool
+}
+
+// visibleUnlessNamed leaves out recordings hidden by a merge or a recording
+// group, so a search returns each recording once. An activity named by its ID
+// stays reachable. The activity row must be aliased as a.
+func visibleUnlessNamed(conditions []string, named bool) []string {
+	if named {
+		return conditions
+	}
+	return append(conditions, database.VisibleActivitySQL())
 }
 
 func applyActivityFilters(conditions []string, params []any, filters ActivityFilters) ([]string, []any) {

@@ -163,7 +163,7 @@ func (db *DB) GetDailyTSSBySport(ctx context.Context, userID string, from, to ti
 		  AND a.computed_tss IS NOT NULL AND a.computed_tss > 0
 		  AND NOT (a.rule_unavailable_sources && ARRAY['load','totals'])
 		  AND NOT a.exclude_from_stats
-		  AND NOT a.is_group_secondary
+		  AND `+visibleActivityFilter+`
 		GROUP BY 1, 2
 	`, userID, from, to)
 	if err != nil {
@@ -185,38 +185,6 @@ func (db *DB) GetDailyTSSBySport(ctx context.Context, userID string, from, to ti
 			result[dateStr] = make(map[string]float64)
 		}
 		result[dateStr][sg] += tss
-	}
-	return result, rows.Err()
-}
-
-// GetDailyTSS aggregates pre-computed TSS values per day.
-func (db *DB) GetDailyTSS(ctx context.Context, userID string, from, to time.Time) (map[string]float64, error) {
-	rows, err := db.Pool.Query(ctx, `
-		SELECT date_trunc('day', a.started_at AT TIME ZONE u.timezone)::date AS day,
-		       COALESCE(SUM(a.computed_tss), 0) AS tss
-		FROM activities a
-		JOIN users u ON u.id = a.user_id
-		WHERE a.user_id = $1
-		  AND a.started_at >= $2 AND a.started_at < $3
-		  AND a.computed_tss IS NOT NULL AND a.computed_tss > 0
-		  AND NOT (a.rule_unavailable_sources && ARRAY['load','totals'])
-		  AND NOT a.exclude_from_stats
-		  AND NOT a.is_group_secondary
-		GROUP BY 1
-	`, userID, from, to)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	result := make(map[string]float64)
-	for rows.Next() {
-		var day time.Time
-		var tss float64
-		if err := rows.Scan(&day, &tss); err != nil {
-			return nil, err
-		}
-		result[day.Format("2006-01-02")] = tss
 	}
 	return result, rows.Err()
 }

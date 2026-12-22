@@ -17,6 +17,7 @@ import (
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
+	"github.com/skadia-app/skadia/services/api/internal/event"
 	"github.com/skadia-app/skadia/services/api/internal/middleware"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/shutdown"
@@ -118,6 +119,8 @@ func TestFusionMerge_AdHocGearUsageAndRevert(t *testing.T) {
 			ctx := t.Context()
 			user := insertFusionGearUsageUser(t, pool)
 			t.Cleanup(shutdown.Reset)
+			invalidator := &event.FakeInvalidator{}
+			h.AnalyticsInvalidator = invalidator
 			gearA := insertFusionGearUsageGear(t, h, user, "Road Bike")
 			gearB := insertFusionGearUsageGear(t, h, user, "Gravel Bike")
 			accessory := insertFusionGearUsageGear(t, h, user, "Spare Equipment")
@@ -319,6 +322,12 @@ func TestFusionMerge_AdHocGearUsageAndRevert(t *testing.T) {
 			if choice == "revert_delete_failure" {
 				if rr.Code != http.StatusInternalServerError {
 					t.Fatalf("revert delete must fail: %d %s", rr.Code, rr.Body.String())
+				}
+				// One refresh for the merge and one for the restored sources.
+				for deadline := time.Now().Add(20 * time.Second); len(invalidator.CallsCopy()) < 2; time.Sleep(20 * time.Millisecond) {
+					if time.Now().After(deadline) {
+						t.Fatalf("analytics refreshes = %d, want 2", len(invalidator.CallsCopy()))
+					}
 				}
 				// Restoring the sources already committed; both the surviving
 				// result and visible metadata source currently use its bike.

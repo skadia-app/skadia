@@ -314,7 +314,7 @@ func TestRunBackgroundJobRetentionSkipsWhileAnotherInstanceHoldsTheLock(t *testi
 	old := 40 * 24 * time.Hour
 	jobID := insertRetentionTestJob(t, ctx, db, userID, retentionTestJob{"retention_advisory", "completed", old, new(old), nil, ""})
 
-	unlock, acquired, err := db.tryAcquireSessionAdvisoryLock(ctx, LockBackgroundJobRetention, "test")
+	unlock, acquired, err := db.TryAcquireSessionAdvisoryLock(ctx, LockBackgroundJobRetention, "test")
 	if err != nil || !acquired {
 		t.Fatalf("hold retention lock: acquired=%v err=%v", acquired, err)
 	}
@@ -334,7 +334,7 @@ func TestRunBackgroundJobRetentionSkipsWhileAnotherInstanceHoldsTheLock(t *testi
 		t.Fatal("expired job survived the run after unlock")
 	}
 	// The lock is released again after the run.
-	unlock, acquired, err = db.tryAcquireSessionAdvisoryLock(ctx, LockBackgroundJobRetention, "test")
+	unlock, acquired, err = db.TryAcquireSessionAdvisoryLock(ctx, LockBackgroundJobRetention, "test")
 	if err != nil || !acquired {
 		t.Fatalf("retention lock still held after the run: acquired=%v err=%v", acquired, err)
 	}

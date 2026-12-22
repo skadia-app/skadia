@@ -184,7 +184,8 @@ func (db *DB) GetMaxHRPercentile(ctx context.Context, userID string) (int, error
 	var maxHR int
 	err := db.Pool.QueryRow(ctx,
 		`SELECT COALESCE(PERCENTILE_CONT(0.9) WITHIN GROUP (ORDER BY max_heart_rate), 0)::int
-		 FROM activities WHERE user_id = $1 AND max_heart_rate IS NOT NULL AND max_heart_rate > 0`,
+		 FROM activities a WHERE a.user_id = $1 AND max_heart_rate IS NOT NULL AND max_heart_rate > 0
+		   AND `+visibleActivityFilter,
 		userID,
 	).Scan(&maxHR)
 	if err != nil {

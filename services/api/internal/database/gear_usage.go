@@ -10,25 +10,6 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
-// gearUsageActivityFilter preserves visible multisport legs and selected group
-// primaries. A fusion membership hides a source only while its parent points at
-// that same owner's result. Legs inherit their immediate parent's visibility.
-// Every usage query aliases the activity as a.
-const gearUsageActivityFilter = `NOT a.is_group_secondary
-    AND NOT EXISTS (
-        SELECT 1 FROM activities source
-        JOIN activity_fusion_memberships fm
-          ON fm.source_id = source.id AND fm.user_id = source.user_id
-        JOIN activities merged ON merged.id = fm.merged_id AND merged.user_id = fm.user_id
-        WHERE source.user_id = a.user_id AND source.id IN (a.id, a.parent_id)
-          AND source.parent_id = fm.merged_id
-    )
-    AND NOT EXISTS (
-        SELECT 1 FROM activities parent
-        WHERE parent.id = a.parent_id AND parent.user_id = a.user_id
-          AND parent.is_group_secondary
-    )`
-
 // UpdateGearStatsOwnerVerified refreshes the aggregate counters on the gear row
 // for gearID (total_distance_m, total_time_s, total_moving_time_s,
 // total_elevation_gain_m, total_elevation_loss_m, total_activities).
@@ -53,19 +34,19 @@ func (db *DB) updateGearStatsOwnerVerifiedOn(ctx context.Context, q Querier, gea
 		        0))
 		      FROM activity_gear_assignments aga
 		      JOIN activities a ON a.id = aga.activity_id
-		      WHERE aga.gear_id = $1 AND `+gearUsageActivityFilter+`
+		      WHERE aga.gear_id = $1 AND `+visibleActivityFilter+`
 		   ), 0),
 		   total_moving_time_s = COALESCE((
 		      SELECT SUM(COALESCE(aga.moving_time_s_override, a.moving_time_s, 0))
 		      FROM activity_gear_assignments aga
 		      JOIN activities a ON a.id = aga.activity_id
-		      WHERE aga.gear_id = $1 AND `+gearUsageActivityFilter+`
+		      WHERE aga.gear_id = $1 AND `+visibleActivityFilter+`
 		   ), 0),
 		   total_time_s = COALESCE((
 		      SELECT SUM(COALESCE(a.elapsed_time_s, 0))
 		      FROM activity_gear_assignments aga
 		      JOIN activities a ON a.id = aga.activity_id
-		      WHERE aga.gear_id = $1 AND `+gearUsageActivityFilter+`
+		      WHERE aga.gear_id = $1 AND `+visibleActivityFilter+`
 		   ), 0),
 		   total_elevation_gain_m = COALESCE((
 		      SELECT SUM(GREATEST(0,
@@ -74,7 +55,7 @@ func (db *DB) updateGearStatsOwnerVerifiedOn(ctx context.Context, q Querier, gea
 		             ELSE COALESCE(a.lift_ascent_m, 0) END))
 		      FROM activity_gear_assignments aga
 		      JOIN activities a ON a.id = aga.activity_id
-		      WHERE aga.gear_id = $1 AND `+gearUsageActivityFilter+`
+		      WHERE aga.gear_id = $1 AND `+visibleActivityFilter+`
 		   ), 0),
 		   total_elevation_loss_m = COALESCE((
 		      SELECT SUM(GREATEST(0,
@@ -83,13 +64,13 @@ func (db *DB) updateGearStatsOwnerVerifiedOn(ctx context.Context, q Querier, gea
 		             ELSE COALESCE(a.lift_descent_m, 0) END))
 		      FROM activity_gear_assignments aga
 		      JOIN activities a ON a.id = aga.activity_id
-		      WHERE aga.gear_id = $1 AND `+gearUsageActivityFilter+`
+		      WHERE aga.gear_id = $1 AND `+visibleActivityFilter+`
 		   ), 0),
 		   total_activities = COALESCE((
 		      SELECT COUNT(*)
 		      FROM activity_gear_assignments aga
 		      JOIN activities a ON a.id = aga.activity_id
-		      WHERE aga.gear_id = $1 AND `+gearUsageActivityFilter+`
+		      WHERE aga.gear_id = $1 AND `+visibleActivityFilter+`
 		   ), 0)
 		 WHERE id = $1`, gearID,
 	)
@@ -141,7 +122,7 @@ func (db *DB) updateComponentUsageStatsOwnerVerifiedOn(ctx context.Context, q Qu
 			LEFT JOIN component_assignments ca ON ca.component_id = gc.id AND ca.removed_at IS NULL
 			LEFT JOIN activity_gear_assignments aga ON aga.gear_id = gc.gear_id
 			LEFT JOIN activities a ON a.id = aga.activity_id
-				AND `+gearUsageActivityFilter+`
+				AND `+visibleActivityFilter+`
 				AND a.started_at >= COALESCE(ca.installed_at, gc.installed_at, '-infinity'::timestamptz)
 				AND a.started_at < COALESCE(ca.removed_at, gc.removed_at, 'infinity'::timestamptz)
 			WHERE gc.id = $1
@@ -224,7 +205,7 @@ func (db *DB) updateChainRotationMemberStatsOwnerVerifiedOn(ctx context.Context,
 			JOIN activity_gear_assignments aga ON aga.gear_id = crg.gear_id
 			JOIN activities a ON a.id = aga.activity_id
 			WHERE cm.id = $1
-			  AND `+gearUsageActivityFilter+`
+			  AND `+visibleActivityFilter+`
 			  AND a.started_at >= COALESCE(cm.last_swapped_at, crg.created_at)
 			  AND a.started_at >= COALESCE(gc.installed_at, '-infinity'::timestamptz)
 			  AND a.started_at < COALESCE(gc.removed_at, 'infinity'::timestamptz)
@@ -465,7 +446,7 @@ func (db *DB) GetGearSummary(ctx context.Context, userID string, filter GearSumm
 		JOIN activity_gear_assignments aga ON aga.activity_id = a.id AND aga.role_key = 'primary' AND aga.user_id = $1
 		JOIN gear g ON g.id = aga.gear_id AND g.user_id = a.user_id
 		WHERE a.user_id = $1
-		  AND `+gearUsageActivityFilter+`
+		  AND `+visibleActivityFilter+`
 		  AND ($2::text IS NULL OR g.scope = $2)
 		  AND ($3::text IS NULL OR g.type = $3)
 		  AND ($4::date IS NULL OR a.started_at >= $4)

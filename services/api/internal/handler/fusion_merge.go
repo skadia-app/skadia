@@ -186,6 +186,8 @@ func (h *Handler) FusionMerge(w http.ResponseWriter, r *http.Request) {
 		h.postCommitFusionCleanup(bgCtx, fp)
 	})
 
+	h.scheduleFusionAnalyticsRefresh(userID, "merge:"+merged.ID)
+
 	slog.Info("fusion-merge: completed", "new_id", merged.ID, "sources", req.Sources)
 	httputil.WriteJSON(w, http.StatusCreated, fusionMergeResponse{
 		ID:       merged.ID,

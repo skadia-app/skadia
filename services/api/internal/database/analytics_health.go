@@ -66,6 +66,7 @@ func hrvCorrelationQuery() string {
 		LEFT JOIN activities a
 			ON  a.user_id      = h.user_id
 			AND ` + activityLocalDateSQL("a") + ` = h.calendar_date - INTERVAL '1 day'
+			AND ` + visibleActivityFilter + `
 		WHERE h.user_id = $1
 		  AND h.hrv_weekly_avg_ms IS NOT NULL
 		  AND h.calendar_date BETWEEN $2::date AND $3::date
@@ -520,6 +521,7 @@ func (db *DB) GetActivityGlucose(ctx context.Context, userID string, from, to ti
 		FROM activities a
 		JOIN activity_streams s ON s.activity_id = a.id
 		WHERE a.user_id = $1
+		  AND `+visibleActivityFilter+`
 		  AND s.glucose_mg_dl IS NOT NULL
 		  AND a.started_at BETWEEN $2 AND $3
 		  AND s.time >= $2 AND s.time < $3

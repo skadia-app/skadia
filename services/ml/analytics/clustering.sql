@@ -16,5 +16,26 @@ SELECT a.id,
 FROM activities a
 JOIN users u ON u.id = a.user_id
 WHERE a.user_id = $1::uuid AND a.elapsed_time_s > 0
+    -- Count each recording once. The API owns this rule (activity_visibility.go)
+    -- and tests that both copies match.
+    AND NOT a.is_group_secondary
+    AND NOT EXISTS (
+        SELECT 1 FROM activities source
+        JOIN activity_fusion_memberships fm
+          ON fm.source_id = source.id AND fm.user_id = source.user_id
+        JOIN activities merged ON merged.id = fm.merged_id AND merged.user_id = fm.user_id
+        WHERE source.user_id = a.user_id AND source.id IN (a.id, a.parent_id)
+          AND (source.parent_id = fm.merged_id
+               OR (source.parent_id IS NULL AND NOT (merged.is_group_secondary AND EXISTS (
+                   SELECT 1 FROM recording_group_members sm
+                   JOIN recording_group_members mm ON mm.group_id = sm.group_id
+                   WHERE sm.activity_id = source.id AND mm.activity_id = merged.id
+               ))))
+    )
+    AND NOT EXISTS (
+        SELECT 1 FROM activities parent
+        WHERE parent.id = a.parent_id AND parent.user_id = a.user_id
+          AND parent.is_group_secondary
+    )
 ORDER BY a.started_at DESC, a.id
 LIMIT 2000

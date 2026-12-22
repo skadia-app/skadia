@@ -414,6 +414,7 @@ func buildSearchRoutesSQL(userID string, args searchRoutesArgs, now time.Time) (
 		IsCommute:    args.IsCommute,
 		CountryCodes: args.CountryCodes,
 	})
+	conditions = visibleUnlessNamed(conditions, strings.TrimSpace(args.ActivityID) != "")
 	if strings.TrimSpace(args.ActivityID) != "" {
 		activityID, err := uuid.Parse(args.ActivityID)
 		if err != nil {

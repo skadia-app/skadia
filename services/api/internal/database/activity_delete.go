@@ -254,7 +254,7 @@ func lockOwnedActivityDeleteTargets(ctx context.Context, tx pgx.Tx, userID strin
 func loadActivityDeleteVisibilityRoots(ctx context.Context, tx pgx.Tx, userID string, lockedDeleteIDs []string) ([]string, error) {
 	rows, err := tx.Query(ctx, `SELECT a.id::text FROM activities a
 		WHERE a.user_id = $1 AND (
-            (a.id = ANY($2::uuid[]) AND NOT (`+gearUsageActivityFilter+`))
+            (a.id = ANY($2::uuid[]) AND NOT (`+visibleActivityFilter+`))
             OR EXISTS (
                 SELECT 1 FROM activity_fusion_memberships fm
                 JOIN activities merged ON merged.id = fm.merged_id AND merged.user_id = fm.user_id

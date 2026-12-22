@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/skadia-app/skadia/services/api/internal/database"
 )
 
 type querySegmentsArgs struct {
@@ -124,7 +126,7 @@ func buildQuerySegmentsSQL(userID string, args querySegmentsArgs) (string, []any
 		return "", nil, err
 	}
 	segmentConditions := []string{"(s.created_by = $1::uuid OR s.visibility = 'public')"}
-	effortConditions := []string{"se.user_id = $1::uuid"}
+	effortConditions := []string{"se.user_id = $1::uuid", database.VisibleActivitySQL()}
 	params := []any{userID}
 	if strings.TrimSpace(args.Query) != "" {
 		params = append(params, "%"+args.Query+"%")
@@ -191,7 +193,7 @@ func queryRecentSegmentEfforts(ctx context.Context, pool *pgxpool.Pool, userID s
 	if err != nil {
 		return nil, err
 	}
-	conditions := []string{"se.user_id = $1::uuid", "se.segment_id = ANY($2::uuid[])"}
+	conditions := []string{"se.user_id = $1::uuid", "se.segment_id = ANY($2::uuid[])", database.VisibleActivitySQL()}
 	params := []any{userID, segmentIDs}
 	if criteria.DateFrom == "" {
 		params = append(params, sinceDate(time.Now().UTC(), args.days()))

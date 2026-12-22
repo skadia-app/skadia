@@ -87,8 +87,9 @@ func executeResolveEntity(ctx context.Context, deps *Deps, userID string, raw js
 		sql = `
 			SELECT id::text, COALESCE(title, sport_type) AS name, 'activity' AS entity_type,
 			       started_at, sport_type, distance_m
-			FROM activities
-			WHERE user_id = $1 AND COALESCE(title, '') ILIKE $2
+			FROM activities a
+			WHERE a.user_id = $1 AND COALESCE(title, '') ILIKE $2
+			  AND ` + database.VisibleActivitySQL() + `
 			ORDER BY started_at DESC
 			LIMIT $3`
 		params = []any{userID, query, limit}

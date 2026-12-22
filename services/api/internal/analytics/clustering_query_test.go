@@ -2,9 +2,11 @@ package analytics
 
 import (
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 )
 
@@ -14,6 +16,9 @@ func TestClusteringQuery(t *testing.T) {
 	query, err := os.ReadFile("../../../ml/analytics/clustering.sql")
 	if err != nil {
 		t.Fatal(err)
+	}
+	if fields := strings.Join(strings.Fields(string(query)), " "); !strings.Contains(fields, strings.Join(strings.Fields(database.VisibleActivitySQL()), " ")) {
+		t.Fatal("clustering.sql does not use the current visibility rule")
 	}
 	ctx := t.Context()
 	tx, err := testdb.Open(t).Begin(ctx)
@@ -39,6 +44,15 @@ func TestClusteringQuery(t *testing.T) {
 		}
 		if _, err := tx.Exec(ctx, `INSERT INTO activities (user_id, sport_type, title, started_at, elapsed_time_s, avg_heart_rate)
  VALUES ($1, 'running', 'Sample', now(), 3600, 130), ($1, 'running', 'Empty', now(), 0, 0)`, uid); err != nil {
+			t.Fatal(err)
+		}
+
+		// A merged recording and its hidden source are one sample.
+		if _, err := tx.Exec(ctx, `WITH merged AS (SELECT id FROM activities WHERE user_id = $1 AND title = 'Sample'),
+ source AS (INSERT INTO activities (user_id, sport_type, title, started_at, elapsed_time_s, parent_id)
+  SELECT $1, 'running', 'Source', now(), 3600, id FROM merged RETURNING id)
+ INSERT INTO activity_fusion_memberships (merged_id, source_id, field_key, user_id)
+ SELECT merged.id, source.id, 'gps', $1 FROM merged, source`, uid); err != nil {
 			t.Fatal(err)
 		}
 

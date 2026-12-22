@@ -1615,16 +1615,19 @@ func TestGearUsageExcludesOnlyHiddenFusionSources(t *testing.T) {
 		secondaryParent bool
 		hiddenParent    bool
 		secondary       bool
+		resultSecondary bool
 		wantCount       int64
 	}{
 		{name: "standalone", wantCount: 1},
 		{name: "multisport_child", parent: true, wantCount: 1},
-		{name: "group_primary_source", member: "activity", wantCount: 1},
+		{name: "group_primary_source", member: "activity", resultSecondary: true, wantCount: 1},
+		{name: "source_after_group_dissolved", member: "activity"},
 		{name: "group_secondary_source", member: "activity", secondary: true},
 		{name: "source_under_other_parent", parent: true, member: "activity", wantCount: 1},
 		{name: "ad_hoc_hidden_source", parent: true, member: "activity", sameParent: true},
 		{name: "leg_of_hidden_fused_parent", parent: true, member: "parent", hiddenParent: true},
-		{name: "leg_of_group_primary_source", parent: true, member: "parent", wantCount: 1},
+		{name: "leg_of_group_primary_source", parent: true, member: "parent", resultSecondary: true, wantCount: 1},
+		{name: "leg_of_source_after_group_dissolved", parent: true, member: "parent"},
 		{name: "leg_of_secondary_parent", parent: true, secondaryParent: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1691,6 +1694,9 @@ func TestGearUsageExcludesOnlyHiddenFusionSources(t *testing.T) {
 				if _, err := db.Pool.Exec(ctx, `INSERT INTO activity_fusion_memberships (user_id, merged_id, source_id, field_key)
 					VALUES ($1, $2, $3, 'hr'), ($1, $2, $3, 'power')`, userID, fusedID, sourceID); err != nil {
 					t.Fatal(err)
+				}
+				if tc.resultSecondary {
+					visibilityFixture{db: db, userID: userID}.group(t, sourceID, fusedID)
 				}
 			}
 			if err := db.UpdateGearStatsOwnerVerified(ctx, gearID); err != nil {

@@ -90,3 +90,26 @@ func TestGetSimilarRoutesUsesAutoTitleForEmptySourceUnlessManual(t *testing.T) {
 		}
 	}
 }
+
+func TestGetSimilarRoutesComparesOwnActivities(t *testing.T) {
+	db, userID := routeSimilarityTitleTestDB(t)
+	_, otherID := routeSimilarityTitleTestDB(t)
+	now := time.Now().UTC()
+	own := insertRouteSimilarityActivity(t, db, userID, "Own route", nil, false, now)
+	insertRouteSimilarityActivity(t, db, userID, "Own repeat", nil, false, now.Add(-time.Minute))
+	other := insertRouteSimilarityActivity(t, db, otherID, "Other route", nil, false, now)
+
+	for target, want := range map[string]int{own: 1, other: 0} {
+		req := httptest.NewRequest(http.MethodGet, "/api/v1/analytics/similar-routes?activity_id="+target, nil)
+		req = req.WithContext(context.WithValue(req.Context(), middleware.UserIDKey, userID))
+		rec := httptest.NewRecorder()
+		(&Handler{DB: db}).GetSimilarRoutes(rec, req)
+		var routes []SimilarRoute
+		if err := json.Unmarshal(rec.Body.Bytes(), &routes); err != nil || rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, body = %s, err = %v", rec.Code, rec.Body, err)
+		}
+		if len(routes) != want {
+			t.Errorf("routes = %+v, want %d", routes, want)
+		}
+	}
+}
