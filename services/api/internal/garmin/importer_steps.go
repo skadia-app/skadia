@@ -370,14 +370,18 @@ func exportState(ctx context.Context, src ExportSource, now time.Time) string {
 
 func (s *StepsImporter) Import(ctx context.Context, params ImportParams) (*ImportResult, error) {
 	result := &ImportResult{}
-	state := exportState(ctx, params.Source, time.Now().In(loadUserLocation(ctx, params.DB, params.UserID)))
+	account, err := loadUserLocation(ctx, params.DB, params.UserID)
+	if err != nil {
+		return nil, err
+	}
+	state := exportState(ctx, params.Source, time.Now().In(account))
 
 	result.Imported += s.importUDS(ctx, params, state, result)
 	result.Imported += s.importSleep(ctx, params, state, result)
 	result.Imported += s.importHRV(ctx, params, state, result)
-	result.Imported += s.importWeight(ctx, params, state, result)
-	result.Imported += s.importBloodPressure(ctx, params, state, result)
-	result.Imported += s.importTrainingReadiness(ctx, params, state, result)
+	result.Imported += s.importWeight(ctx, params, state, account, result)
+	result.Imported += s.importBloodPressure(ctx, params, state, account, result)
+	result.Imported += s.importTrainingReadiness(ctx, params, state, account, result)
 	result.Imported += s.importTrainingLoad(ctx, params, state, result)
 	result.Imported += s.importFitnessAge(ctx, params, state, result)
 
@@ -771,9 +775,8 @@ func (s *StepsImporter) importHRV(ctx context.Context, params ImportParams, stat
 	return total
 }
 
-func (s *StepsImporter) importWeight(ctx context.Context, params ImportParams, state string, result *ImportResult) int {
+func (s *StepsImporter) importWeight(ctx context.Context, params ImportParams, state string, loc *time.Location, result *ImportResult) int {
 	records := readJSONFiles[garminBioMetrics](ctx, params.Source, weightGlob, "weight", result)
-	loc := loadUserLocation(ctx, params.DB, params.UserID)
 	total := 0
 	for pos, rec := range records {
 		if rec.Weight == nil || rec.Weight.Weight <= 0 {
@@ -816,9 +819,8 @@ func (s *StepsImporter) importWeight(ctx context.Context, params ImportParams, s
 	return total
 }
 
-func (s *StepsImporter) importBloodPressure(ctx context.Context, params ImportParams, state string, result *ImportResult) int {
+func (s *StepsImporter) importBloodPressure(ctx context.Context, params ImportParams, state string, loc *time.Location, result *ImportResult) int {
 	records := readJSONFiles[garminBloodPressure](ctx, params.Source, pressureGlob, "blood_pressure", result)
-	loc := loadUserLocation(ctx, params.DB, params.UserID)
 	total := 0
 	for pos, rec := range records {
 		if rec.BloodPressure == nil || rec.MetaData == nil {
@@ -852,12 +854,11 @@ func (s *StepsImporter) importBloodPressure(ctx context.Context, params ImportPa
 	return total
 }
 
-func (s *StepsImporter) importTrainingReadiness(ctx context.Context, params ImportParams, state string, result *ImportResult) int {
+func (s *StepsImporter) importTrainingReadiness(ctx context.Context, params ImportParams, state string, loc *time.Location, result *ImportResult) int {
 	records := readJSONFiles[garminTrainingReadiness](ctx, params.Source, readinessGlob, "readiness", result)
 
 	// Submit every non-empty observation to the same per-field merge used
 	// across files and separate imports. Count unique days for progress.
-	loc := loadUserLocation(ctx, params.DB, params.UserID)
 	days := make(map[string]bool)
 	for pos, rec := range records {
 		calDate := exportDay(rec.CalendarDate)

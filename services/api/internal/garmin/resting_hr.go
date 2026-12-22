@@ -33,7 +33,7 @@ func (r *restingHR) add(msg *proto.Message, offsets fitOffsets, account *time.Lo
 	if m.Timestamp.IsZero() || m.Timestamp.Before(minSaneTimestamp) {
 		return
 	}
-	day := m.Timestamp.In(resolveLocation(offsets.at(m.Timestamp), account)).Format(time.DateOnly)
+	day := localDay(m.Timestamp, offsets.at(m.Timestamp), account)
 	keepLatestReading(&r.Daily, day, m.CurrentDayRestingHeartRate, m.Timestamp)
 	keepLatestReading(&r.Mean7d, day, m.RestingHeartRate, m.Timestamp)
 }
@@ -55,22 +55,33 @@ func keepLatestReading(days *map[string]restingHRReading, day string, value uint
 
 func validRestingHR(bpm int) bool { return bpm > 0 && bpm < 250 }
 
-// store writes each quantity with the time of its own reading.
+// store writes each quantity with the time of its own reading. Usually one
+// message holds both, which then take a single statement.
 func (r *restingHR) store(ctx context.Context, db *database.DB, userID string, writes *fitWrites) {
-	write := func(day string, reading restingHRReading, set func(*model.HealthDailySummary)) {
-		s := &model.HealthDailySummary{
-			Origin:       model.HealthOrigin{ObservedAt: reading.TS},
-			UserID:       userID,
-			CalendarDate: day,
-			SourceType:   "garmin_fit",
+	type key struct {
+		day string
+		at  time.Time
+	}
+	summaries := map[key]*model.HealthDailySummary{}
+	summary := func(day string, at time.Time) *model.HealthDailySummary {
+		k := key{day, at}
+		if summaries[k] == nil {
+			summaries[k] = &model.HealthDailySummary{
+				Origin:       model.HealthOrigin{ObservedAt: at},
+				UserID:       userID,
+				CalendarDate: day,
+				SourceType:   "garmin_fit",
+			}
 		}
-		set(s)
-		writes.record(db.UpsertHealthDailySummary(ctx, s))
+		return summaries[k]
 	}
 	for day, reading := range r.Daily {
-		write(day, reading, func(s *model.HealthDailySummary) { s.RestingHeartRate = &reading.Value })
+		summary(day, reading.TS).RestingHeartRate = &reading.Value
 	}
 	for day, reading := range r.Mean7d {
-		write(day, reading, func(s *model.HealthDailySummary) { s.RestingHeartRate7dAvg = &reading.Value })
+		summary(day, reading.TS).RestingHeartRate7dAvg = &reading.Value
+	}
+	for _, s := range summaries {
+		writes.record(db.UpsertHealthDailySummary(ctx, s))
 	}
 }

@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/muktihari/fit/decoder"
-	"github.com/muktihari/fit/kit/datetime"
 	"github.com/muktihari/fit/profile/basetype"
 	"github.com/muktihari/fit/profile/mesgdef"
 	"github.com/muktihari/fit/profile/typedef"
@@ -35,19 +34,6 @@ func decodeMonitoringB(raw []byte, userID string, account *time.Location) (parse
 	fit, err := dec.Decode()
 	if err != nil {
 		return parsedMonitoringBData{}, fmt.Errorf("decode monitoring_b FIT: %w", err)
-	}
-
-	// Derive file timestamp from first valid message timestamp for ShadowFS tags.
-	fileTS := time.Now().UTC()
-	for i := range fit.Messages {
-		rawTS := fit.Messages[i].FieldValueByNum(253) // field 253 = timestamp
-		if rawTS.Valid(basetype.Uint32) {
-			ts := datetime.ToTime(rawTS.Uint32())
-			if !ts.IsZero() && !ts.Before(minSaneTimestamp) {
-				fileTS = ts
-				break
-			}
-		}
 	}
 
 	// --- Pass 1: Collect all messages into typed slices ---
@@ -437,7 +423,7 @@ func decodeMonitoringB(raw []byte, userID string, account *time.Location) (parse
 	return parsedMonitoringBData{
 		Samples:   samples,
 		RestingHR: resting,
-		FileTS:    fileTS,
+		FileTS:    firstFITTimestamp(fit.Messages),
 	}, nil
 }
 
@@ -450,7 +436,11 @@ func decodeMonitoringB(raw []byte, userID string, account *time.Location) (parse
 //  2. Merge into final []model.MonitoringSample with source priority (HSA > legacy).
 func processMonitoringBFIT(ctx context.Context, db *database.DB, fs shadowfs.ShadowFS, data []byte, userID string, window *monitoringWindow) error {
 	var writes fitWrites
-	parsed, err := decodeMonitoringB(data, userID, loadUserLocation(ctx, db, userID))
+	account, err := loadUserLocation(ctx, db, userID)
+	if err != nil {
+		return err
+	}
+	parsed, err := decodeMonitoringB(data, userID, account)
 	if err != nil {
 		return err
 	}

@@ -124,7 +124,7 @@ func decodeSleep(raw []byte, userID string) (parsedSleepData, error) {
 // calendarDate returns the local day of waking, the same day under which the
 // platform export lists the night.
 func (p parsedSleepData) calendarDate(account *time.Location) string {
-	return p.SleepEndUTC.In(resolveLocation(p.Local, account)).Format(time.DateOnly)
+	return localDay(p.SleepEndUTC, p.Local, account)
 }
 
 // processSleepFIT decodes a Garmin sleep FIT file (type 49) and persists:
@@ -160,9 +160,14 @@ func processSleepFIT(ctx context.Context, db *database.DB, fs shadowfs.ShadowFS,
 		return writes.err
 	}
 
+	account, err := loadUserLocation(ctx, db, userID)
+	if err != nil {
+		writes.record(err)
+		return writes.err
+	}
 	sleep := &model.HealthSleep{
 		UserID:       userID,
-		CalendarDate: parsed.calendarDate(loadUserLocation(ctx, db, userID)),
+		CalendarDate: parsed.calendarDate(account),
 		SourceType:   "garmin_fit",
 	}
 

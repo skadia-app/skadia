@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/muktihari/fit/decoder"
-	"github.com/muktihari/fit/kit/datetime"
 	"github.com/muktihari/fit/profile/basetype"
 	"github.com/muktihari/fit/profile/mesgdef"
 	"github.com/muktihari/fit/profile/typedef"
@@ -31,19 +30,6 @@ func decodeWeight(raw []byte, userID string) (parsedWeightData, error) {
 	fit, err := dec.Decode()
 	if err != nil {
 		return parsedWeightData{}, fmt.Errorf("decode weight FIT: %w", err)
-	}
-
-	// Derive file timestamp from first valid message timestamp for ShadowFS tags.
-	fileTS := time.Now().UTC()
-	for i := range fit.Messages {
-		rawTS := fit.Messages[i].FieldValueByNum(253) // field 253 = timestamp
-		if rawTS.Valid(basetype.Uint32) {
-			ts := datetime.ToTime(rawTS.Uint32())
-			if !ts.IsZero() && !ts.Before(minSaneTimestamp) {
-				fileTS = ts
-				break
-			}
-		}
 	}
 
 	var entries []*model.HealthWeightEntry
@@ -128,7 +114,7 @@ func decodeWeight(raw []byte, userID string) (parsedWeightData, error) {
 		}
 	}
 
-	return parsedWeightData{Entries: entries, FileTS: fileTS}, nil
+	return parsedWeightData{Entries: entries, FileTS: firstFITTimestamp(fit.Messages)}, nil
 }
 
 // processWeightFIT parses a Garmin weight-scale FIT file (type 9) and upserts

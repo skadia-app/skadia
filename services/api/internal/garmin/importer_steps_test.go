@@ -218,16 +218,19 @@ func TestStepsImporter_WeightAndBloodPressureDates(t *testing.T) {
 		t.Fatalf("write bp: %v", err)
 	}
 
+	ny, err := time.LoadLocation("America/New_York")
+	if err != nil {
+		t.Fatal(err)
+	}
 	imp := &StepsImporter{}
 	res := &ImportResult{}
-	if got := imp.importWeight(ctx, ImportParams{DB: db, Source: NewDirSource(dir), UserID: userID}, "2099-01-01", res); got != 2 {
+	if got := imp.importWeight(ctx, ImportParams{DB: db, Source: NewDirSource(dir), UserID: userID}, "2099-01-01", ny, res); got != 2 {
 		t.Fatalf("importWeight = %d, want 2 (USER_SETTING skipped)", got)
 	}
-	if got := imp.importBloodPressure(ctx, ImportParams{DB: db, Source: NewDirSource(dir), UserID: userID}, "2099-01-01", res); got != 1 {
+	if got := imp.importBloodPressure(ctx, ImportParams{DB: db, Source: NewDirSource(dir), UserID: userID}, "2099-01-01", ny, res); got != 1 {
 		t.Fatalf("importBloodPressure = %d, want 1", got)
 	}
 
-	ny, _ := time.LoadLocation("America/New_York")
 	weights, err := db.GetHealthWeight(ctx, userID, "2026-06-13T00:00:00Z", "2026-06-17T00:00:00Z")
 	if err != nil {
 		t.Fatalf("GetHealthWeight: %v", err)
@@ -308,7 +311,7 @@ func TestStepsImporter_LatestTimestampWinsForLoadAndReadiness(t *testing.T) {
 
 	imp := &StepsImporter{}
 	res := &ImportResult{}
-	imp.importTrainingReadiness(ctx, ImportParams{DB: db, Source: NewDirSource(dir), UserID: userID}, "2099-01-01", res)
+	imp.importTrainingReadiness(ctx, ImportParams{DB: db, Source: NewDirSource(dir), UserID: userID}, "2099-01-01", time.UTC, res)
 	imp.importTrainingLoad(ctx, ImportParams{DB: db, Source: NewDirSource(dir), UserID: userID}, "2099-01-01", res)
 
 	readiness, err := db.GetHealthReadiness(ctx, userID, "2026-06-15", "2026-06-15")

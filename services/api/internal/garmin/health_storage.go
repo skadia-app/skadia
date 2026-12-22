@@ -28,6 +28,17 @@ func fitTimestamp(msg *proto.Message) time.Time {
 	return time.Time{}
 }
 
+// firstFITTimestamp returns the first timestamp of a file, which names its
+// archived copy, or the present time.
+func firstFITTimestamp(messages []proto.Message) time.Time {
+	for i := range messages {
+		if ts := fitTimestamp(&messages[i]); !ts.IsZero() {
+			return ts
+		}
+	}
+	return time.Now().UTC()
+}
+
 // storeHealthFIT stores a health FIT file in ShadowFS for GDPR export and storage migration.
 // Skips storage if fs is nil or file already exists (file_hash dedup).
 func storeHealthFIT(ctx context.Context, db *database.DB, fs shadowfs.ShadowFS, data []byte, userID, fileType, filename string, ts time.Time) error {
