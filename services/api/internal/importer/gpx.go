@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"encoding/xml"
 	"fmt"
+	"strings"
 
 	"github.com/skadia-app/skadia/services/api/internal/geo"
 )
@@ -16,6 +17,7 @@ type gpxDoc struct {
 }
 
 type gpxTrack struct {
+	Type     string        `xml:"type"`
 	Segments []gpxTrackSeg `xml:"trkseg"`
 }
 
@@ -24,6 +26,7 @@ type gpxTrackSeg struct {
 }
 
 type gpxRoute struct {
+	Type   string     `xml:"type"`
 	Points []gpxPoint `xml:"rtept"`
 }
 
@@ -31,6 +34,25 @@ type gpxPoint struct {
 	Lat float64 `xml:"lat,attr"`
 	Lon float64 `xml:"lon,attr"`
 	Ele float64 `xml:"ele"`
+}
+
+// GPXType returns the activity type of the first track or route that names one.
+func GPXType(data []byte) string {
+	var doc gpxDoc
+	if err := xml.Unmarshal(data, &doc); err != nil {
+		return ""
+	}
+	for _, trk := range doc.Tracks {
+		if t := strings.TrimSpace(trk.Type); t != "" {
+			return t
+		}
+	}
+	for _, rte := range doc.Routes {
+		if t := strings.TrimSpace(rte.Type); t != "" {
+			return t
+		}
+	}
+	return ""
 }
 
 // GPXToGeoJSON parses GPX data (trk/trkseg/trkpt and rte/rtept) and returns

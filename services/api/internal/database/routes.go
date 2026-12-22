@@ -632,6 +632,48 @@ func (db *DB) CheckRouteBySource(ctx context.Context, userID, platform, sourceID
 	return &id, nil
 }
 
+// RouteSourcesAmong returns which of the identifiers of a platform belong to
+// imported routes.
+func (db *DB) RouteSourcesAmong(ctx context.Context, userID, platform string, sourceIDs []string) ([]string, error) {
+	rows, err := db.Pool.Query(ctx, `
+		SELECT source_id FROM planned_routes
+		WHERE user_id = $1 AND source_platform = $2 AND source_id = ANY($3)`,
+		userID, platform, sourceIDs)
+	if err != nil {
+		return nil, fmt.Errorf("find route sources: %w", err)
+	}
+	found, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return nil, fmt.Errorf("find route sources: %w", err)
+	}
+	return found, nil
+}
+
+// RenameRouteSource gives an imported route with one of the old identifiers a
+// new one of its platform and reports whether there was one. The route has to
+// have the course of geojson or, unless sameCourse is set, at least lie in the
+// same area. Nothing changes when another route already has the new identifier.
+// The version stays, as nothing that can be edited changes.
+func (db *DB) RenameRouteSource(ctx context.Context, userID, platform string, oldIDs []string, newID, geojson string, sameCourse bool) (bool, error) {
+	// About one kilometre around the course.
+	match := "geometry && ST_Expand(ST_GeomFromGeoJSON($5), 0.01)"
+	if sameCourse {
+		match = "geometry_hash = " + routeGeometryHash("$5")
+	}
+	tag, err := db.Pool.Exec(ctx, `
+		UPDATE planned_routes SET source_id = $4
+		WHERE id = (SELECT id FROM planned_routes
+		      WHERE user_id = $1 AND source_platform = $2 AND source_id = ANY($3)
+		        AND `+match+`
+		      ORDER BY created_at, id LIMIT 1)
+		  AND NOT EXISTS (SELECT FROM planned_routes
+		      WHERE user_id = $1 AND source_platform = $2 AND source_id = $4)`, userID, platform, oldIDs, newID, geojson)
+	if err != nil {
+		return false, fmt.Errorf("rename route source: %w", err)
+	}
+	return tag.RowsAffected() > 0, nil
+}
+
 // routeGeometryHash is the SQL for the geometry hash of a GeoJSON parameter.
 // Elevation is left out, as stored geometries are two-dimensional.
 func routeGeometryHash(geojson string) string {
