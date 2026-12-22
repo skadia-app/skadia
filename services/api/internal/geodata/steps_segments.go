@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/skadia-app/skadia/services/api/internal/fileutil"
 	"github.com/skadia-app/skadia/services/api/internal/httpfetch"
 	"github.com/skadia-app/skadia/services/api/internal/osm"
 	"github.com/skadia-app/skadia/services/api/internal/tasks"
@@ -674,19 +675,5 @@ func (s *steps) removeEmptySegment(c Cell) (freed int64, removed bool, err error
 // returns its size.
 func removeSegmentFile(dir string, c Cell) (int64, error) {
 	name, _ := c.FileName()
-	p := filepath.Join(dir, name)
-	fi, err := os.Lstat(p)
-	if errors.Is(err, fs.ErrNotExist) {
-		return 0, nil
-	}
-	if err != nil {
-		return 0, err
-	}
-	if !fi.Mode().IsRegular() {
-		return 0, fmt.Errorf("segment %s is not a regular file", name)
-	}
-	if err := os.Remove(p); err != nil {
-		return 0, err
-	}
-	return fi.Size(), nil
+	return fileutil.RemoveRegular(filepath.Join(dir, name), name)
 }
