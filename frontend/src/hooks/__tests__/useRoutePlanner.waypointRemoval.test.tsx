@@ -1,8 +1,9 @@
-import { describe, it, expect, beforeEach } from 'vitest'
-import { act } from '@testing-library/react'
+import { describe, it, expect, beforeEach, vi } from 'vitest'
+import { act, waitFor } from '@testing-library/react'
 import {
   computeInternalRouteMock,
   createCurrentStateFixture,
+  getElevationAtVerticesChunkedMock,
   makeProfileSeg,
   makeStats,
   makeTestRoute,
@@ -100,5 +101,52 @@ describe('useRoutePlanner removing a waypoint named by an imported course', () =
     act(() => result.current.removeWaypoint('b'))
 
     expect(legs(result)).toEqual(['c-d'])
+  })
+
+  it('adds missing elevations to the edited segments, not to those of the saved route', async () => {
+    const { result } = await renderReady()
+    act(() => result.current.loadRoute({ ...importedRoute(), route_schema_version: 0 }))
+    await waitFor(() => expect(result.current.lazyFillInProgress).toBe(false))
+    act(() => result.current.removeWaypoint('b'))
+
+    await act(async () => {
+      await result.current.forceMigrateAndSave()
+    })
+
+    expect(readyProfile(result).saveError).toBeNull()
+    expect(legs(result)).toEqual(['a-c', 'c-d'])
+  })
+
+  it('keeps edits made while missing elevations are being added', async () => {
+    const { updateRoute } = await import('@/api/routes')
+    vi.mocked(updateRoute).mockClear()
+    const { result } = await renderReady()
+    const route = importedRoute()
+    route.segments = route.segments.map(seg => ({ ...seg, elevation_profile: undefined }))
+    act(() => result.current.loadRoute(route))
+    await waitFor(() => expect(result.current.lazyFillInProgress).toBe(false))
+    let finish!: () => void
+    getElevationAtVerticesChunkedMock.mockImplementationOnce(
+      (line: GeoJSON.LineString) =>
+        new Promise(resolve => {
+          finish = () => resolve(line.coordinates.map((_, i) => ({ dist_m: i * 1000, ele_m: 500 + i })))
+        }),
+    )
+    let forced!: Promise<unknown>
+    act(() => {
+      forced = result.current.forceMigrateAndSave()
+      result.current.removeWaypoint('b')
+    })
+
+    await act(async () => {
+      finish()
+      await forced
+    })
+
+    expect(legs(result)).toEqual(['a-c', 'c-d'])
+    expect(result.current.segments[1].elevation_profile).toHaveLength(2)
+    const payload = vi.mocked(updateRoute).mock.calls[0][1]
+    expect(payload.waypoints?.map(wp => wp.id)).toEqual(['a', 'c', 'd'])
+    expect(payload.segments).toEqual(result.current.segments)
   })
 })

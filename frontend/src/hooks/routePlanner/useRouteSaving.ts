@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next'
 import { storeETagForPath } from '@/api/client'
 import { createRoute, updateRoute, type PlannedRoute } from '@/api/routes'
 import { useToast } from '@/lib/toast'
-import { migrateRouteCached } from '../migrateRoute'
+import { migrateRoute } from '../migrateRoute'
 import {
   buildCombinedProfileFromSegments,
   combinedCoordinates,
@@ -134,21 +134,27 @@ export function useRouteSaving({ getState, updateState }: PlannerActions, loadRo
       segments,
       elevation_profile: effectiveProfile,
     }
-    const migratedSegments = await migrateRouteCached(routeForMigration)
+    // The session cache belongs to the saved route, not to its edited segments.
+    const migratedSegments = await migrateRoute(routeForMigration)
     if (getState().editSession !== editSession) return null
-    const migratedProfile = buildCombinedProfileFromSegments(migratedSegments, waypoints)
 
-    updateState(s => ({
-      ...s,
-      segments: migratedSegments,
-      effectiveProfile: migratedProfile,
-      routeSchemaVersion: 1,
-      pendingFill: null,
-    }))
+    // Edits made in the meantime win: only segments that still exist get their elevations.
+    const migrated = new Map(segments.map((segment, i) => [segment, migratedSegments[i]]))
+    updateState(s => {
+      const merged = s.segments.map(segment => migrated.get(segment) ?? segment)
+      return {
+        ...s,
+        segments: merged,
+        effectiveProfile: buildCombinedProfileFromSegments(merged, s.waypoints),
+        routeSchemaVersion: 1,
+        pendingFill: null,
+      }
+    })
 
+    const current = getState()
     const saved = await saveRouteAsync({
-      segments: migratedSegments,
-      elevation_profile: migratedProfile,
+      segments: current.segments,
+      elevation_profile: current.effectiveProfile,
       route_schema_version: 1,
     })
     updateState(s => (s.editSession === editSession ? { ...s, loadedRoute: saved } : s))
