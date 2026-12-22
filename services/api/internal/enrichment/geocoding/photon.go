@@ -29,6 +29,9 @@ type Photon struct {
 // Name implements Provider.
 func (p *Photon) Name() string { return ProviderPhoton }
 
+// Endpoint implements Provider.
+func (p *Photon) Endpoint() string { return p.BaseURL }
+
 // photonResponse is the subset of the Photon GeoJSON payload we consume.
 // Photon returns a FeatureCollection — we take the first feature only. City
 // may be missing for rural points; we fall back to county. country_code is

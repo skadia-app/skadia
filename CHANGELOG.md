@@ -95,6 +95,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - Merging gear now uses the shared ownership rules for the signed-in account. Unknown items return `404 Not Found`.
 - Importing an activity file from a web address checks more reserved address ranges before connecting. Standard NAT64 addresses follow the embedded IPv4 address; local-use NAT64 is refused because its translation prefix is unknown. Documentation and benchmark ranges keep their existing treatment. A redirect to a refused address is answered with `400` instead of `502`.
 - Your own geocoding service must be reachable at a public address. Names that lead to an internal or reserved address, such as a container name or a name in the home network, are now refused on every connection, also after a redirect. For an IPv6 address that contains an IPv4 address, the IPv4 address decides. Requests to your own service no longer use an HTTP proxy from the environment. Nothing changes while the address field is empty and the public default service is used.
+- Place names from your own geocoding service are only reused for accounts that use the same service. The upgrade empties the stored place names once; Skadia asks for them again when it needs them.
 - When a request to a geocoding service fails, the server log no longer repeats the full address with its parameters.
 - Uploaded exports now use the shared ownership rules for the signed-in account.
 

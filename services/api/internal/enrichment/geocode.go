@@ -98,8 +98,9 @@ type GeoResult struct {
 // user_enrichment_settings.geocode_fallback_provider.
 //
 // The fallback is strictly opt-in; default is "off". All external requests go
-// through a system-wide cache (reverse_geocode_cache) with 100 m coordinate
-// rounding, and Nominatim additionally through a global 1-req/s rate limiter.
+// out with 100 m coordinate rounding and, unless the user entered an endpoint of
+// their own, through a system-wide cache (reverse_geocode_cache). Nominatim
+// additionally goes through a global 1-req/s rate limiter.
 //
 // userID may be empty — the external fallback is simply skipped in that case.
 //
@@ -302,36 +303,47 @@ func externalReverseGeocode(ctx context.Context, db *database.DB, userID string,
 		slog.Warn("reverse geocode fallback: build provider failed", "error", err, "provider", settings.GeocodeFallbackProvider)
 		return nil
 	}
-	providerName := provider.Name()
+	return convertResult(reverseThroughCache(ctx, geocoding.NewCache(db.Pool), provider, lat, lng))
+}
 
-	cache := geocoding.NewCache(db.Pool)
+// ownGeocodeEndpoint returns the endpoint the user entered, "" for the public
+// default of the provider.
+func ownGeocodeEndpoint(s *model.EnrichmentSettings) string {
+	if s.GeocodeFallbackURL == nil {
+		return ""
+	}
+	return strings.TrimSpace(*s.GeocodeFallbackURL)
+}
 
+// reverseThroughCache asks provider unless cache knows the answer. It returns
+// nil if there is no place or the request failed.
+func reverseThroughCache(ctx context.Context, cache *geocoding.Cache, provider geocoding.Provider, lat, lng float64) *geocoding.Result {
 	// Cache hit → return early (including cached negative results).
-	if cached, found, err := cache.Lookup(ctx, lat, lng, providerName); err != nil {
+	if cached, found, err := cache.Lookup(ctx, lat, lng, provider); err != nil {
 		slog.Warn("reverse geocode cache lookup failed", "error", err)
 	} else if found {
 		if cached.Empty() {
 			return nil
 		}
-		return convertResult(cached)
+		return cached
 	}
 
 	// Outbound request (rate-limited inside the provider for Nominatim).
 	result, err := provider.Reverse(ctx, lat, lng, "de,en")
 	if err != nil {
 		slog.Warn("reverse geocode fallback request failed",
-			"provider", providerName, "error", err, "lat", geocoding.RoundCoord(lat), "lng", geocoding.RoundCoord(lng))
+			"provider", provider.Name(), "error", err, "lat", geocoding.RoundCoord(lat), "lng", geocoding.RoundCoord(lng))
 		return nil
 	}
 
 	// Cache BOTH positive and negative results.
-	if storeErr := cache.Store(ctx, lat, lng, providerName, result); storeErr != nil {
+	if storeErr := cache.Store(ctx, lat, lng, provider, result); storeErr != nil {
 		slog.Warn("reverse geocode cache store failed", "error", storeErr)
 	}
 	if result == nil || result.Empty() {
 		return nil
 	}
-	return convertResult(result)
+	return result
 }
 
 func buildProvider(s *model.EnrichmentSettings) (geocoding.Provider, error) {
@@ -339,10 +351,7 @@ func buildProvider(s *model.EnrichmentSettings) (geocoding.Provider, error) {
 	if timeout <= 0 {
 		timeout = 5 * time.Second
 	}
-	var customURL string
-	if s.GeocodeFallbackURL != nil {
-		customURL = *s.GeocodeFallbackURL
-	}
+	customURL := ownGeocodeEndpoint(s)
 
 	switch s.GeocodeFallbackProvider {
 	case geocoding.ProviderNominatim:

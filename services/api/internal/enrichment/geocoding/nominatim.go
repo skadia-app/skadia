@@ -27,6 +27,9 @@ type Nominatim struct {
 // Name implements Provider.
 func (n *Nominatim) Name() string { return ProviderNominatim }
 
+// Endpoint implements Provider.
+func (n *Nominatim) Endpoint() string { return n.BaseURL }
+
 // nominatimResponse is the subset of the jsonv2 reverse-geocode payload we
 // consume. `address` bundles the different place-level names — the exact field
 // populated depends on settlement size (city for big cities, town/village for

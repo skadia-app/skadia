@@ -2,6 +2,8 @@ package geocoding
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 
@@ -25,6 +27,10 @@ const CacheTTLDays = 30
 
 // Cache wraps a pgxpool for the reverse_geocode_cache table. It is safe for
 // concurrent use (the DB handles locking).
+//
+// All users share the table. An answer is found again only by a provider with
+// the same endpoint, so the answers of a service a user runs reach nobody who
+// does not use that service.
 type Cache struct {
 	Pool *pgxpool.Pool
 }
@@ -32,6 +38,17 @@ type Cache struct {
 // NewCache constructs a Cache bound to the given pool.
 func NewCache(pool *pgxpool.Pool) *Cache {
 	return &Cache{Pool: pool}
+}
+
+// endpointKey identifies the endpoint in the cache, "" for the public service.
+// It is a hash, because the address may contain a key.
+func endpointKey(p Provider) string {
+	endpoint := p.Endpoint()
+	if endpoint == "" {
+		return ""
+	}
+	sum := sha256.Sum256([]byte(endpoint))
+	return hex.EncodeToString(sum[:])
 }
 
 // Lookup returns (result, found, err). `found=true, result=non-nil-empty` is a
@@ -42,17 +59,17 @@ func NewCache(pool *pgxpool.Pool) *Cache {
 //
 // Negative-cache semantics: when a provider returns no useful address fields
 // for a coordinate (ocean points, remote wilderness, coverage gaps), Store
-// persists an all-NULL row with the same (lat_key, lng_key, provider) PK.
+// persists an all-NULL row with the same (lat_key, lng_key, provider, endpoint) PK.
 // Lookup materialises that as a non-nil *Result whose Empty() method
 // returns true, and signals found=true so the caller skips the outbound
 // request. Without this the hot path would re-fetch the same "no match"
 // coordinate on every retry — wasting rate-limiter tokens and risking
 // upstream ban for a result that will never change.
 //
-// The query uses make_interval(days => $4) rather than string-interpolating
+// The query uses make_interval(days => $5) rather than string-interpolating
 // CacheTTLDays so the statement is fully parameterized (prepared-statement
 // cacheable, no dynamic SQL).
-func (c *Cache) Lookup(ctx context.Context, lat, lng float64, provider string) (*Result, bool, error) {
+func (c *Cache) Lookup(ctx context.Context, lat, lng float64, provider Provider) (*Result, bool, error) {
 	if c == nil || c.Pool == nil {
 		return nil, false, nil
 	}
@@ -68,9 +85,9 @@ func (c *Cache) Lookup(ctx context.Context, lat, lng float64, provider string) (
 	err := c.Pool.QueryRow(ctx, `
 		SELECT city, state, country, country_code
 		FROM reverse_geocode_cache
-		WHERE lat_key = $1 AND lng_key = $2 AND provider = $3
-		  AND fetched_at >= NOW() - make_interval(days => $4)`,
-		latKey, lngKey, provider, CacheTTLDays,
+		WHERE lat_key = $1 AND lng_key = $2 AND provider = $3 AND endpoint = $4
+		  AND fetched_at >= NOW() - make_interval(days => $5)`,
+		latKey, lngKey, provider.Name(), endpointKey(provider), CacheTTLDays,
 	).Scan(&city, &state, &country, &countryCode)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, false, nil
@@ -98,7 +115,7 @@ func (c *Cache) Lookup(ctx context.Context, lat, lng float64, provider string) (
 // Store writes (or upserts) a cache entry. A nil result is persisted as a
 // negative-cache entry (all fields NULL). Caller should pass the ORIGINAL
 // caller-supplied coordinates; rounding to the cache grid happens here.
-func (c *Cache) Store(ctx context.Context, lat, lng float64, provider string, r *Result) error {
+func (c *Cache) Store(ctx context.Context, lat, lng float64, provider Provider, r *Result) error {
 	if c == nil || c.Pool == nil {
 		return nil
 	}
@@ -127,15 +144,15 @@ func (c *Cache) Store(ctx context.Context, lat, lng float64, provider string, r 
 
 	_, err := c.Pool.Exec(ctx, `
 		INSERT INTO reverse_geocode_cache
-			(lat_key, lng_key, provider, city, state, country, country_code, fetched_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, NOW())
-		ON CONFLICT (lat_key, lng_key, provider) DO UPDATE SET
+			(lat_key, lng_key, provider, endpoint, city, state, country, country_code, fetched_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NOW())
+		ON CONFLICT (lat_key, lng_key, provider, endpoint) DO UPDATE SET
 			city = EXCLUDED.city,
 			state = EXCLUDED.state,
 			country = EXCLUDED.country,
 			country_code = EXCLUDED.country_code,
 			fetched_at = EXCLUDED.fetched_at`,
-		latKey, lngKey, provider, city, state, country, countryCode,
+		latKey, lngKey, provider.Name(), endpointKey(provider), city, state, country, countryCode,
 	)
 	if err != nil {
 		return fmt.Errorf("reverse_geocode_cache store: %w", err)
