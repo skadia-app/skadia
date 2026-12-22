@@ -50,6 +50,10 @@ func TestMigration_HealthHRVDays_RoundTrip(t *testing.T) {
 	    FROM pg_class c WHERE c.oid IN ('health_readiness_scores'::regclass, 'health_hrv_night_values'::regclass)`)
 }
 
+func TestMigration_HealthSleepSeconds_RoundTrip(t *testing.T) {
+	checkHealthMigration(t, "health_sleep_seconds", `SELECT to_regprocedure('health_sleep_seconds(integer,integer,integer,timestamptz,timestamptz)') IS NOT NULL`)
+}
+
 func TestMigration_HealthMetricProvenance_RoundTrip(t *testing.T) {
 	checkHealthMigration(t, "health_metric_provenance", `SELECT to_regprocedure('merge_health_metrics(jsonb,jsonb)') IS NOT NULL AND count(*)=10 FROM information_schema.columns WHERE table_schema='public' AND table_name LIKE 'health_%' AND column_name='metric_meta' AND data_type='jsonb'`)
 }

@@ -1,7 +1,7 @@
 import '@testing-library/jest-dom/vitest'
 import { render, screen } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
-import type { HealthOverview } from '@/api/health'
+import type { HealthOverview, HealthSleep } from '@/api/health'
 import { i18n } from '@/i18n/i18n'
 import HealthOverviewCards from './HealthOverviewCards'
 
@@ -90,5 +90,17 @@ describe('HealthOverviewCards', () => {
     )
     expect(screen.getByText('48 ms')).toBeInTheDocument()
     expect(screen.getByText(i18n.t('healthCharts.hrvKinds.nightAverage'))).toBeInTheDocument()
+  })
+
+  it('shows the time asleep of a night without stages', () => {
+    const sleep = {
+      calendar_date: '2020-06-16',
+      deep_seconds: null,
+      light_seconds: null,
+      rem_seconds: null,
+      sleep_seconds: 27_000,
+    } as HealthSleep
+    render(<HealthOverviewCards data={{ latest_sleep: sleep }} />)
+    expect(screen.getByText('7:30')).toBeInTheDocument()
   })
 })

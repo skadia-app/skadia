@@ -363,3 +363,43 @@ func TestGetTrainingLoadCoversAllSports(t *testing.T) {
 		t.Errorf("acwr = %v, want 1.2", acwr)
 	}
 }
+
+func TestGetHealthSleepAverages(t *testing.T) {
+	ctx := context.Background()
+	pool := testdb.Open(t)
+	userID := "00000000-0000-0000-0000-0000000aa104"
+	insertToolTestUser(t, pool, userID, "agent-health-sleep")
+	cleanup := func() {
+		if _, err := pool.Exec(ctx, `DELETE FROM health_sleep WHERE user_id = $1::uuid`, userID); err != nil {
+			t.Errorf("cleanup health_sleep: %v", err)
+		}
+	}
+	cleanup()
+	t.Cleanup(cleanup)
+	since := time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC)
+	empty, err := getHealthSleep(ctx, pool, userID, since)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if empty["avg_total_h"] != nil || empty["avg_score"] != nil {
+		t.Errorf("averages without data = %v h, %v", empty["avg_total_h"], empty["avg_score"])
+	}
+	// Stages, no stages and no score, only a score.
+	if _, err := pool.Exec(ctx, `INSERT INTO health_sleep
+		(user_id, calendar_date, sleep_start_utc, sleep_end_utc, light_seconds, awake_seconds, score_overall) VALUES
+		($1, '2026-06-02', '2026-06-01T22:00:00Z', '2026-06-02T06:00:00Z', 21600, 7200, 70),
+		($1, '2026-06-03', '2026-06-02T22:00:00Z', '2026-06-03T06:00:00Z', NULL, NULL, NULL),
+		($1, '2026-06-04', '2026-06-04T00:00:00Z', '2026-06-04T00:00:00Z', NULL, NULL, 90)`, userID); err != nil {
+		t.Fatal(err)
+	}
+	got, err := getHealthSleep(ctx, pool, userID, since)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got["avg_total_h"] != 7.0 || got["avg_score"] != 80.0 {
+		t.Errorf("averages = %v h, %v, want 7 h, 80", got["avg_total_h"], got["avg_score"])
+	}
+	if last := got["data"].([]map[string]any)[2]; last["total_sleep_s"] != nil {
+		t.Errorf("sleep of a night with only a score = %v, want none", last["total_sleep_s"])
+	}
+}

@@ -15,15 +15,6 @@ function formatSleepDuration(seconds: number): string {
   return `${h}:${m.toString().padStart(2, '0')}`
 }
 
-function totalSleepSeconds(sleep: {
-  deep_seconds: number | null
-  light_seconds: number | null
-  rem_seconds: number | null
-  awake_seconds: number | null
-}): number {
-  return (sleep.deep_seconds ?? 0) + (sleep.light_seconds ?? 0) + (sleep.rem_seconds ?? 0)
-}
-
 function readinessColor(score: number): string {
   if (score < 40) return 'text-rose-500'
   if (score < 70) return 'text-accent-DEFAULT'
@@ -77,7 +68,7 @@ export default function HealthOverviewCards({ data }: Props) {
     steps != null && stepGoal != null && stepGoal > 0 ? Math.min(100, (steps / stepGoal) * 100) : null
 
   // Sleep
-  const sleepTotal = latest_sleep ? totalSleepSeconds(latest_sleep) : null
+  const sleepTotal = latest_sleep?.sleep_seconds
   const sleepScore = latest_sleep?.score_overall
 
   // HRV

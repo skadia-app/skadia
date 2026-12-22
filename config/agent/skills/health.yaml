@@ -5,7 +5,8 @@ schema_excerpt: |
     time_of_day TEXT, source_type TEXT, extra_data JSONB (weekly_avg_ms, hrv_status,
     baseline_balanced_lower_ms, baseline_balanced_upper_ms)
   health_sleep: user_id, calendar_date DATE, deep_seconds INT, light_seconds INT,
-    rem_seconds INT, awake_seconds INT, score_overall INT
+    rem_seconds INT, awake_seconds INT, score_overall INT,
+    sleep_start_utc TIMESTAMPTZ, sleep_end_utc TIMESTAMPTZ
   health_weight_entries: user_id, measured_at_utc TIMESTAMPTZ, weight_g INT, body_fat_pct REAL
   health_daily_summary: user_id, calendar_date DATE, resting_heart_rate INT,
     resting_heart_rate_7d_avg INT, total_steps INT, stress_avg REAL
@@ -16,6 +17,7 @@ domain_knowledge: |
   - platform_weekly_avgs is the platform's own weekly mean, never mix it with rmssd_ms
   - HRV trend: 7-day mean vs. 90-day baseline → recovery trend
   - HRV CV (coefficient of variation): 3-5% = well adapted, >10% = acute fatigue
+  - Time asleep: health_sleep_seconds(deep_seconds, light_seconds, rem_seconds, sleep_start_utc, sleep_end_utc), also for nights without stages; NULL = unknown, never 0
   - Sleep score: <60 poor, 60-80 ok, >80 good
   - resting_hr_bpm is the value of the day, platform_7d_avg_bpm the platform's 7-day mean; never mix them in one trend
   - resting_hr_origin "unknown" = older value that may be a 7-day mean
