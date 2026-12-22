@@ -10,6 +10,7 @@ import { getProfileDefaults, cacheServerDefaults } from '@/lib/routingProfiles'
 import { getProfileDefaults as fetchProfileDefaults } from '@/api/routes'
 import { isFeatureUnavailableError } from '@/lib/deploymentCapabilities'
 import { CAPABILITIES_QUERY_KEY } from '@/hooks/useCapabilities'
+import { segmentLengthM } from '@/hooks/routePlanner/routeAxis'
 import { fmtDurationMin } from '@/lib/format'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
 import type { RouteCalculationError, SegmentKey } from '@/hooks/useRoutePlanner'
@@ -173,7 +174,7 @@ const WaypointItem = memo(function WaypointItem({
         {/* Segment info between waypoints */}
         {segmentAfter && (
           <div className="flex items-center gap-2 mt-0.5 text-[10px] text-neutral-400 dark:text-neutral-500">
-            <span>{formatDistanceCompact(segmentAfter.distance_m)}</span>
+            <span>{formatDistanceCompact(segmentLengthM(segmentAfter))}</span>
             {segmentAfter.elevation_gain > 0 && (
               <span className="text-green-600 dark:text-green-500">
                 ↑{segmentAfter.elevation_estimated ? '~' : ''}

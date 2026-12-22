@@ -15,9 +15,11 @@ import { CanvasRenderer } from 'echarts/renderers'
 import type { RouteElevationPoint, RouteSegment } from '@/api/routes'
 import type { RouteStats } from '@/hooks/useRoutePlanner'
 import { useECharts } from '@/hooks/useECharts'
+import { placeSegments } from '@/hooks/routePlanner/routeAxis'
 import { aggregateScaleLevels } from '@/lib/scaleAggregation'
 import { ScaleBadge } from './ScaleBadge'
 import { SummitBadge } from './SummitBadge'
+import { cumulativeDistancesM } from '@/lib/geoUtils'
 import { escapeHtml } from '@/lib/html'
 import { highwayLabel, surfaceGroupKey, surfaceGroupLabel } from '@/lib/surfaceConstants'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
@@ -97,16 +99,9 @@ export function buildProfile(raw: RouteElevationPoint[], segments: RouteSegment[
   )
   if (safeRaw.length < 2) return []
 
-  // Pre-compute offroad dist_m ranges from segments
-  let coveredM = 0
-  const offroadRanges: Array<{ start: number; end: number }> = []
-  for (const seg of segments) {
-    const len = seg.distance_m
-    if (seg.mode === 'offroad') {
-      offroadRanges.push({ start: coveredM, end: coveredM + len })
-    }
-    coveredM += len
-  }
+  const offroadRanges = placeSegments(segments)
+    .filter(({ segment }) => segment.mode === 'offroad')
+    .map(({ startM, lengthM }) => ({ start: startM, end: startM + lengthM }))
 
   // Spec §6 Class A: null ele_m = DEM coverage gap. Keep null points so ECharts
   // renders an honest visual gap rather than linearly interpolating fake heights.
@@ -232,33 +227,37 @@ export function normalizeRouteProfileInput(
   return out
 }
 
-/** Flatten all segments' sub_segments into global-dist-based ranges so the
- *  tooltip can binary-search highway+surface at the hovered position. */
-function buildSubSegmentRanges(segments: RouteSegment[]): DistRangeWaySurface[] {
+/** Way details of all segments as ranges on the route axis, for the tooltip.
+ *  Approaches have none.
+ *
+ * @internal Exported for unit-testing only.
+ */
+export function buildSubSegmentRanges(segments: RouteSegment[]): DistRangeWaySurface[] {
   const out: DistRangeWaySurface[] = []
-  let offset = 0
-  for (const seg of segments) {
+  for (const { segment: seg, startM, lengthM, lineStartM, lineLengthM } of placeSegments(segments)) {
     const subs = seg.sub_segments
     if (subs && subs.length > 0) {
+      // The stored distances of the way details leave out the first partial way.
+      const cumulative = cumulativeDistancesM(seg.geometry?.coordinates ?? [])
+      const scale = lineLengthM / (cumulative.at(-1) || 1)
       for (const sub of subs) {
-        const from = sub.from_dist_m ?? 0
-        const to = sub.to_dist_m ?? seg.distance_m
+        const from = (cumulative[sub.from_idx] ?? 0) * scale
+        const to = (cumulative[sub.to_idx] ?? cumulative.at(-1) ?? 0) * scale
         out.push({
-          startDistM: offset + from,
-          endDistM: offset + to,
+          startDistM: lineStartM + from,
+          endDistM: lineStartM + to,
           highway: sub.highway,
           surface: sub.surface,
         })
       }
     } else if (seg.mode === 'offroad') {
       out.push({
-        startDistM: offset,
-        endDistM: offset + seg.distance_m,
+        startDistM: startM,
+        endDistM: startM + lengthM,
         highway: 'offroad',
         surface: 'offroad',
       })
     }
-    offset += seg.distance_m
   }
   return out
 }

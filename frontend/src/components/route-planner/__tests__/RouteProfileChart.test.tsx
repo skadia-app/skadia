@@ -386,7 +386,14 @@ describe('RouteProfileChart — tooltip text', () => {
       {
         mode: 'routed',
         distance_m: 11700,
-        sub_segments: [{ from_dist_m: 0, to_dist_m: 11700, highway: MARKUP_NAME, surface: 'asphalt' }],
+        geometry: {
+          type: 'LineString',
+          coordinates: [
+            [11, 47],
+            [11.1, 47.1],
+          ],
+        },
+        sub_segments: [{ from_idx: 0, to_idx: 1, highway: MARKUP_NAME, surface: 'asphalt' }],
       },
     ] as unknown as RouteSegment[]
     render(

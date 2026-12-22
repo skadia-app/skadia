@@ -1,3 +1,5 @@
+import { haversineM } from '@/lib/geoUtils'
+
 // ─── Types ────────────────────────────────────────────────────────────────────
 
 export interface RouteSubSegment {
@@ -20,19 +22,6 @@ export interface RouteSubSegment {
 export interface RouteSurfaceData {
   subSegments: RouteSubSegment[]
   totalDistanceM: number
-}
-
-// ─── Internal: Haversine ──────────────────────────────────────────────────────
-
-/** Haversine distance in meters between two GeoJSON [lon, lat] points. */
-function haversineM(a: number[], b: number[]): number {
-  const R = 6371000
-  const dLat = ((b[1] - a[1]) * Math.PI) / 180
-  const dLon = ((b[0] - a[0]) * Math.PI) / 180
-  const sinDLat = Math.sin(dLat / 2)
-  const sinDLon = Math.sin(dLon / 2)
-  const h = sinDLat * sinDLat + Math.cos((a[1] * Math.PI) / 180) * Math.cos((b[1] * Math.PI) / 180) * sinDLon * sinDLon
-  return 2 * R * Math.asin(Math.sqrt(h))
 }
 
 // ─── Public API ───────────────────────────────────────────────────────────────
@@ -61,7 +50,7 @@ export function computeSubSegmentDistances(
     const end = Math.min(coordinates.length - 1, seg.to_idx)
     let distanceM = 0
     for (let i = start; i < end; i++) {
-      distanceM += haversineM(coordinates[i], coordinates[i + 1])
+      distanceM += haversineM(coordinates[i][1], coordinates[i][0], coordinates[i + 1][1], coordinates[i + 1][0])
     }
     return {
       highway: seg.highway,

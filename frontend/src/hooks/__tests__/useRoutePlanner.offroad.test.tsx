@@ -7,8 +7,10 @@ import {
   clearMigrationCache,
   getElevationAtVerticesChunkedMock,
   addToastMock,
+  readyProfile,
 } from './useRoutePlanner.test-support'
 import type { RouteSegment, PlannedRoute, RouteWaypoint } from '@/api/routes'
+import { cumulativeDistancesM } from '@/lib/geoUtils'
 
 describe('offroad elevation after segment edits', () => {
   let qc: QueryClient
@@ -124,6 +126,181 @@ describe('offroad elevation after segment edits', () => {
     expect(seg?.elevation_profile).toHaveLength(3)
     expect(seg?.elevation_profile![0].ele_m).toBe(500)
     expect(getElevationAtVerticesChunkedMock).toHaveBeenCalled()
+  })
+
+  it.each(['toggleOffroad', 'makeSegmentOffroad'] as const)(
+    '%s drops what belonged to the routed line',
+    async action => {
+      const { result } = renderHook(() => useRoutePlanner(), { wrapper })
+      await waitFor(() => expect(result.current.profile.status).toBe('ready'))
+      const route = makeOffroadRoute('wp1', 'wp2')
+      route.segments = [
+        {
+          ...route.segments[0],
+          mode: 'routed',
+          control_points: [],
+          total_distance_m: 90000,
+          approach_from: [
+            [11, 47],
+            [11.01, 47],
+          ],
+          sub_segments: [
+            { from_idx: 0, to_idx: 2, highway: 'track', surface: 'gravel' },
+          ] as RouteSegment['sub_segments'],
+        },
+      ]
+      act(() => result.current.loadRoute(route))
+      getElevationAtVerticesChunkedMock.mockReturnValue(new Promise(() => {}))
+
+      await act(async () => result.current[action]({ from: 'wp1', to: 'wp2' }))
+
+      const [segment] = result.current.segments
+      expect(segment).toMatchObject({ mode: 'offroad', sub_segments: [] })
+      expect(segment.approach_from).toBeUndefined()
+      expect(segment.elevation_profile).toBeUndefined()
+      expect(result.current.totals.distance_m).toBe(segment.distance_m)
+      expect(segment.distance_m).toBeLessThan(20000)
+      expect(getElevationAtVerticesChunkedMock).toHaveBeenCalledOnce()
+    },
+  )
+
+  /** A saved route of a drawn leg of 5 km and another one, both with elevations. */
+  function makeTwoLegRoute(): PlannedRoute {
+    const route = makeOffroadRoute('wp1', 'wp2')
+    const samples = Array.from({ length: 201 }, (_, i) => ({ dist_m: i * 100, ele_m: 500 + i }))
+    const routed: RouteSegment = {
+      ...route.segments[0],
+      mode: 'routed',
+      control_points: [],
+      distance_m: 20000,
+      elevation_gain: 700,
+      elevation_loss: 600,
+      elevation_profile: samples,
+    }
+    return {
+      ...route,
+      waypoints: [
+        ...route.waypoints.map(w => ({ ...w, type: w.id === 'wp1' ? ('start' as const) : ('via' as const) })),
+        { id: 'wp3', latlng: [47.2, 11.2], type: 'end' },
+      ],
+      segments: [routed, makeOffroadSeg('wp2', 'wp3')],
+      elevation_profile: [...samples, { dist_m: 25000, ele_m: 510 }],
+      total_distance_m: 25000,
+    }
+  }
+
+  it('replaces profile and climbs of a saved route when a leg is drawn', async () => {
+    const { result } = renderHook(() => useRoutePlanner(), { wrapper })
+    await waitFor(() => expect(result.current.profile.status).toBe('ready'))
+    act(() => result.current.loadRoute(makeTwoLegRoute()))
+    expect(result.current.elevationProfile).toHaveLength(202)
+
+    let drawnM = 0
+    getElevationAtVerticesChunkedMock.mockImplementation(async (line: GeoJSON.LineString) => {
+      drawnM = cumulativeDistancesM(line.coordinates).at(-1)!
+      return [500, 520, 510].map((ele_m, i) => ({ dist_m: (drawnM * i) / 2, ele_m }))
+    })
+    act(() => result.current.toggleOffroad({ from: 'wp1', to: 'wp2' }))
+    // Three samples of the drawn leg and one more of the next.
+    await waitFor(() => expect(result.current.elevationProfile).toHaveLength(4))
+
+    const { totals } = result.current
+    expect(totals.elevation_gain).toBe(20 + 50)
+    expect(totals.elevation_loss).toBe(10 + 10)
+    expect(totals.distance_m).toBe(drawnM + 5000)
+    expect(result.current.elevationProfile!.at(-1)!.dist_m).toBe(totals.distance_m)
+
+    act(() => readyProfile(result).saveRoute())
+    const { updateRoute } = await import('@/api/routes')
+    await waitFor(() => expect(updateRoute).toHaveBeenCalled())
+    const payload = vi.mocked(updateRoute).mock.lastCall![1]
+    expect(payload.total_distance_m).toBe(totals.distance_m)
+    expect(payload.elevation_profile!.at(-1)!.dist_m).toBe(totals.distance_m)
+  })
+
+  it('drops the old elevations when those of the new line cannot be loaded', async () => {
+    const { result } = renderHook(() => useRoutePlanner(), { wrapper })
+    await waitFor(() => expect(result.current.profile.status).toBe('ready'))
+    act(() => result.current.loadRoute(makeOffroadRoute('wp1', 'wp2')))
+    getElevationAtVerticesChunkedMock.mockRejectedValue(new Error('unavailable'))
+
+    await act(async () => result.current.updateControlPoint({ from: 'wp1', to: 'wp2' }, 1, [47.05, 11.3]))
+
+    await waitFor(() => expect(result.current.segments[0].elevation_profile).toBeNull())
+    expect(result.current.totals).toMatchObject({ elevation_gain: 0, elevation_loss: 0 })
+  })
+
+  it('leaves no elevations of the replaced line in the profile of a saved route', async () => {
+    const { result } = renderHook(() => useRoutePlanner(), { wrapper })
+    await waitFor(() => expect(result.current.profile.status).toBe('ready'))
+    act(() => result.current.loadRoute(makeTwoLegRoute()))
+    getElevationAtVerticesChunkedMock.mockRejectedValue(new Error('unavailable'))
+
+    await act(async () => result.current.toggleOffroad({ from: 'wp1', to: 'wp2' }))
+
+    const { segments, elevationProfile } = result.current
+    expect(elevationProfile!.map(p => p.dist_m)).toEqual([segments[0].distance_m, segments[0].distance_m + 5000])
+  })
+
+  it('leaves no elevations of the old line in a saved route when a control point moves', async () => {
+    const { result } = renderHook(() => useRoutePlanner(), { wrapper })
+    await waitFor(() => expect(result.current.profile.status).toBe('ready'))
+    act(() => result.current.loadRoute(makeTwoLegRoute()))
+    getElevationAtVerticesChunkedMock.mockRejectedValue(new Error('unavailable'))
+
+    await act(async () => result.current.updateControlPoint({ from: 'wp2', to: 'wp3' }, 1, [47.05, 11.3]))
+
+    await waitFor(() => expect(result.current.elevationProfile).toHaveLength(201))
+  })
+
+  it('drops the saved profile when a control point moves while another leg has no elevations', async () => {
+    const { result } = renderHook(() => useRoutePlanner(), { wrapper })
+    await waitFor(() => expect(result.current.profile.status).toBe('ready'))
+    getElevationAtVerticesChunkedMock.mockReturnValue(new Promise(() => {}))
+    const route = makeTwoLegRoute()
+    route.segments[0].elevation_profile = undefined
+    await act(async () => result.current.loadRoute(route))
+
+    await act(async () => result.current.updateControlPoint({ from: 'wp2', to: 'wp3' }, 1, [47.05, 11.3]))
+
+    expect(result.current.elevationProfile).toHaveLength(2)
+  })
+
+  it.each([
+    ['is finer than', Array.from({ length: 501 }, (_, i) => ({ dist_m: i * 50, ele_m: 900 }))],
+    ['is empty unlike', []],
+  ])('shows the elevations of the legs when the saved route profile %s theirs', async (_, saved) => {
+    const { result } = renderHook(() => useRoutePlanner(), { wrapper })
+    await waitFor(() => expect(result.current.profile.status).toBe('ready'))
+
+    act(() => result.current.loadRoute({ ...makeTwoLegRoute(), elevation_profile: saved }))
+
+    expect(result.current.elevationProfile).toHaveLength(202)
+  })
+
+  it('keeps the profile of a saved route while only some legs have elevations', async () => {
+    const { result } = renderHook(() => useRoutePlanner(), { wrapper })
+    await waitFor(() => expect(result.current.profile.status).toBe('ready'))
+    getElevationAtVerticesChunkedMock.mockReturnValue(new Promise(() => {}))
+    const route = makeTwoLegRoute()
+    route.segments[0].elevation_profile = undefined
+
+    await act(async () => result.current.loadRoute(route))
+
+    expect(result.current.elevationProfile).toHaveLength(202)
+  })
+
+  it('counts the new length at once when a control point moves', async () => {
+    const { result } = renderHook(() => useRoutePlanner(), { wrapper })
+    await waitFor(() => expect(result.current.profile.status).toBe('ready'))
+    act(() => result.current.loadRoute(makeOffroadRoute('wp1', 'wp2')))
+    getElevationAtVerticesChunkedMock.mockReturnValue(new Promise(() => {}))
+
+    await act(async () => result.current.updateControlPoint({ from: 'wp1', to: 'wp2' }, 1, [47.05, 11.3]))
+
+    const [segment] = result.current.segments
+    expect(segment.distance_m).toBeGreaterThan(20000)
+    expect(result.current.totals.distance_m).toBeCloseTo(segment.distance_m, 3)
   })
 
   it('keeps the latest control point while its elevation request is pending', async () => {
